@@ -167,6 +167,7 @@ export function createWebAudioAdapter(opts = {}) {
       governor.disarm('adapter-close');
       teardownGlobal();
       s.offGov?.();
+      s.capture.port.postMessage({ type: 'end', role: 'live' });
       s.stream.getTracks().forEach((t) => t.stop());
       const { ctx, release } = s;
       s = null;
@@ -202,6 +203,14 @@ export function createWebAudioAdapter(opts = {}) {
       playing = { src, stop: () => { stopped = true; rampDown(); } };
       emit('state', 'playing');
       return { startFrame: Math.round(t0 * FS), durationFrames: n, stop: () => playing?.stop(), done };
+    },
+
+    /** Live-analysis port (architecture §13.1): continuous mic chunks from the capture worklet until close(). */
+    livePort() {
+      if (!s) throw new SafetyError('not-open', 'adapter not open');
+      const { port1, port2 } = new MessageChannel();
+      s.capture.port.postMessage({ type: 'port', role: 'live', port: port2 }, [port2]);
+      return port1;
     },
 
     capture(startFrame, nFrames, port) {

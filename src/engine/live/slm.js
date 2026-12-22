@@ -1,0 +1,59 @@
+// Sound level meter (architecture §13.1, AE ruling): weighted per-sample signal, exponential time weighting F (125 ms)
+// / S (1 s), Leq since reset, rolling Leq_T (T = 1/5/15/30/60 min) from a ring of 1 s Leq values, LCpeak (C-weighted
+// SAMPLE peak since reset). Levels in dBFS (E-01: sample RMS). SPL is not derived here (OI-1 open). The SLM ignores
+// the mic cal frequency curve in v1 (≤ 0.5 dB on A/C-weighted programme, AE). Pure; Node-testable.
+
+import { WeightingFilter } from './weighting.js';
+
+export const TIME_CONSTANTS_S = Object.freeze({ F: 0.125, S: 1 });
+export const LEQ_T_MIN = Object.freeze([1, 5, 15, 30, 60]);
+const db10 = (x) => (x > 0 ? 10 * Math.log10(x) : -Infinity);
+
+export class SoundLevelMeter {
+  /** weighting 'A'|'C'|'Z', timeWeighting 'F'|'S' */
+  constructor({ fs, weighting = 'A', timeWeighting = 'F' }) {
+    this.fs = fs; this.weighting = weighting; this.timeWeighting = timeWeighting;
+    this.w = new WeightingFilter(weighting, fs);
+    this.c = new WeightingFilter('C', fs);                              // LCpeak is always C-weighted
+    this.alpha = 1 - Math.exp(-1 / (TIME_CONSTANTS_S[timeWeighting] * fs));
+    this.sec = new Float64Array(3600);                                  // ring of 1 s mean squares (60 min)
+    this.ms = 0;
+    this.reset();
+  }
+  /** Reset Leq, Leq_T and LCpeak (the running filters and the F/S level keep running, like a real SLM). */
+  reset() {
+    this.sum = 0; this.n = 0; this.peak = 0;
+    this.secAcc = 0; this.secN = 0; this.secCount = 0; this.secHead = 0; this.sec.fill(0);
+  }
+  push(x) {
+    const y = this.w.process(x), yc = this.c.process(x), a = this.alpha, spS = this.fs;
+    let ms = this.ms;
+    for (let i = 0; i < y.length; i++) {
+      const v = y[i] * y[i];
+      ms += a * (v - ms);
+      this.sum += v; this.n++;
+      this.secAcc += v; this.secN++;
+      if (this.secN === spS) {
+        this.sec[this.secHead] = this.secAcc / spS; this.secHead = (this.secHead + 1) % this.sec.length;
+        this.secCount = Math.min(this.secCount + 1, this.sec.length); this.secAcc = 0; this.secN = 0;
+      }
+      const p = Math.abs(yc[i]); if (p > this.peak) this.peak = p;
+    }
+    this.ms = ms;
+  }
+  /** Rolling Leq over the last T minutes (partial: fewer seconds available so far). */
+  leqT(minutes) {
+    const want = minutes * 60, have = Math.min(want, this.secCount);
+    if (!have) return { dbfs: -Infinity, partial: true };
+    let s = 0;
+    for (let i = 1; i <= have; i++) s += this.sec[(this.secHead - i + this.sec.length) % this.sec.length];
+    return { dbfs: db10(s / have), partial: have < want };
+  }
+  read() {
+    const leqT = {};
+    for (const m of LEQ_T_MIN) leqT[m] = this.leqT(m);
+    return { weighting: this.weighting, timeWeighting: this.timeWeighting, levelDbfs: db10(this.ms),
+             leqDbfs: db10(this.n ? this.sum / this.n : 0), leqT, lcpeakDbfs: this.peak > 0 ? 20 * Math.log10(this.peak) : -Infinity,
+             peakKind: 'sample', splOffsetDb: null, calibrated: false };
+  }
+}

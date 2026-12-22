@@ -25,6 +25,7 @@ export function createSimAdapter(opts = {}) {
   const devices = { inputs: [{ id: 'sim-in', label: opts.inputLabel ?? 'Sim mic (UMIK-1 model)' }],
                     outputs: [{ id: 'sim-out', label: opts.outputLabel ?? 'BlackHole 16ch' }] };   // passes the strict label rule (D-026)
   let open = null, t0Real = 0, playback = null, outputTap = null;
+  const liveTimers = new Set();
   const meters = new Set();
 
   const nowFrame = () => (open ? Math.floor((Date.now() - t0Real) / 1000 * speed * fs) : 0);
@@ -48,7 +49,11 @@ export function createSimAdapter(opts = {}) {
       emit('state', 'open');
       return open.info;
     },
-    async close() { adapter.stopAll(); governor.disarm('adapter-close'); open = null; emit('state', 'closed'); },
+    async close() {
+      adapter.stopAll(); governor.disarm('adapter-close');
+      for (const stop of liveTimers) stop(); liveTimers.clear();
+      open = null; emit('state', 'closed');
+    },
     deviceKey() { return open?.deviceKey ?? null; },
 
     play(program, { startFrame } = {}) {
@@ -111,6 +116,37 @@ export function createSimAdapter(opts = {}) {
         wait();
       });
       return { done };
+    },
+
+    /**
+     * Live-analysis port: real-time-rate simulated mic (room noise + the playing buffers scaled by each channel's gain,
+     * no room convolution — indicative only), chunks of 4096 frames on the sim's own continuous live clock.
+     */
+    livePort() {
+      if (!open) throw new SafetyError('not-open', 'adapter not open');
+      const { port1, port2 } = new MessageChannel();
+      let frame = 0, closed = false;
+      const nz = cfg.noise ? Math.pow(10, cfg.noise.rmsDbfs / 20) : 0;
+      let seed = 12345;
+      const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff - 0.5; };
+      const timer = setInterval(() => {
+        if (closed || !open) { clearInterval(timer); return; }
+        const n = CAPTURE_CHUNK_FRAMES, d = new Float32Array(n), pb = playback && !playback.finished ? playback : null;
+        const r0 = pb ? nowFrame() - pb.startFrame : 0;
+        for (let i = 0; i < n; i++) {
+          let v = nz * rnd() * 3.46;                                    // uniform → RMS ≈ nz
+          if (pb) for (const [out, b] of pb.program.buffers) {
+            const j = r0 + i;
+            if (j >= 0 && j < b.length) v += b[j] * (cfg.channels?.[out]?.gain ?? 1) * programGainAt(pb.program, j);
+          }
+          d[i] = v;
+        }
+        port2.postMessage({ type: 'chunk', frame, data: d }, [d.buffer]);
+        frame += n;
+      }, Math.round(CAPTURE_CHUNK_FRAMES / fs * 1000));
+      port1.addEventListener?.('close', () => { closed = true; });
+      liveTimers.add(() => { closed = true; clearInterval(timer); port2.close(); });
+      return port1;
     },
 
     meter(cb) {

@@ -1,0 +1,61 @@
+// Live analysis core (architecture §13.1): consumes frame-stamped mic chunks, computes only what subscribers need
+// (per-layer: 'slm' | 'rta'), emits ≤ 20 Hz per subscription with latest-value semantics. Never writes anywhere but
+// its own state; never slows the capture worklet (gaps/falling behind → `dropped` frames reported). Pure; Node-testable.
+
+import { SoundLevelMeter } from './slm.js';
+import { Rta, rtaSizes } from './rta.js';
+
+export const LIVE_MAX_RATE_HZ = 20;
+export const LIVE_LAYERS = Object.freeze(['slm', 'rta', 'programme-rta']);
+
+export class LiveCore {
+  /** emit(subId, event) is called with transferable-friendly plain objects. */
+  constructor({ fs, emit }) {
+    this.fs = fs; this.emit = emit;
+    const { nLF } = rtaSizes(fs);
+    this.ring = new Float64Array(nLF + 8192); this.head = 0; this.filled = 0;
+    this.subs = new Map(); this.nextFrame = null; this.dropped = 0; this.sinceHop = 0; this.hop = Math.round(fs / 15);
+    this.splOffsetDb = null;
+  }
+
+  subscribe(id, { layer, bands = 3, weighting, timeWeighting = 'F', averaging = 'F', peakHold = false }) {
+    if (layer === 'slm') this.subs.set(id, { layer, inst: new SoundLevelMeter({ fs: this.fs, weighting: weighting ?? 'A', timeWeighting }), lastEmit: -Infinity });
+    else if (layer === 'rta') this.subs.set(id, { layer, inst: new Rta({ fs: this.fs, bands, weighting: weighting ?? 'Z', averaging, peakHold }), lastEmit: -Infinity });
+    else if (layer === 'programme-rta') throw Object.assign(new Error('programme input not available yet (§13.2)'), { code: 'layer-unavailable' });
+    else throw Object.assign(new Error(`unknown layer ${layer}`), { code: 'layer-unknown' });
+  }
+  unsubscribe(id) { this.subs.delete(id); }
+  reset(layer) { for (const s of this.subs.values()) if (!layer || s.layer === layer) s.inst.reset(); }
+  /** Mic cal: SPL offset stays null until the Sens Factor → SPL rule is verified (engine-spec OI-1). Data stays raw. */
+  setMicCal(micCal) { this.micCal = micCal ?? null; this.splOffsetDb = null; }
+
+  /** Feed one chunk { frame, data }. Gaps (missed chunks, worker behind) are counted, never filled. */
+  push(frame, data) {
+    if (this.nextFrame !== null && frame !== this.nextFrame) {
+      if (frame > this.nextFrame) this.dropped += frame - this.nextFrame;
+      else return;                                                      // overlap/old chunk: ignore
+    }
+    this.nextFrame = frame + data.length;
+    const R = this.ring, N = R.length;
+    for (let i = 0; i < data.length; i++) { R[this.head] = data[i]; this.head = (this.head + 1) % N; }
+    this.filled = Math.min(N, this.filled + data.length);
+    const tS = this.nextFrame / this.fs;
+    for (const s of this.subs.values()) if (s.layer === 'slm') s.inst.push(data);
+    this.sinceHop += data.length;
+    let rtaDue = false;
+    if (this.sinceHop >= this.hop) { this.sinceHop %= this.hop; rtaDue = true; }
+    for (const [id, s] of this.subs) {
+      if (s.layer === 'rta') {
+        if (!rtaDue || this.filled < s.inst.nLF) continue;
+        s.inst.frame(R, this.head);
+      }
+      if (tS - s.lastEmit >= 1 / LIVE_MAX_RATE_HZ) {
+        s.lastEmit = tS;
+        const ev = s.inst.read();
+        if (s.layer === 'slm') ev.splOffsetDb = this.splOffsetDb;
+        this.emit(id, { layer: s.layer, ...ev, at: tS, dropped: this.dropped });
+      }
+    }
+    this.dropped = 0;
+  }
+}
