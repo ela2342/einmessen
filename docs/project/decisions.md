@@ -278,3 +278,20 @@ faders as the owner set them) is the owner-authorised reference for D-018. The e
 manual REAPER fader setting. The app's limits (D-007/D-014/D-026) stay in place in addition.
 **Rationale:** Explicit owner confirmation.
 **Impact:** The QE marks the reference as approved by the owner (quoting this). Every deviation from the reference still means no sound (D-018).
+
+## D-029: einmessen is standalone; mugge out of scope for now (defers D-013, US-006) (2026-12-22)
+
+**Context:** Owner: "Do not think about mugge design for now. This is supposed a standalone tool. We consider mugge later."
+**Decision:** No design work, interfaces, compatibility constraints or open questions for mugge. D-013 (einmessen_design as successor/import
+by mugge) is **deferred**, not an owner question. US-006 (mugge adapter) is deferred. Decisions are made purely for the standalone tool
+(browser, BlackHole/REAPER, WAV/zip export).
+**Rationale:** Explicit owner decision; keeps the focus.
+**Impact:** PM: US-006 → deferred, remove D-013 from the owner questions. Architect: remove mugge points from the architecture as "later", don't introduce new ones.
+
+## D-030: The UMIK-1 calibration file may go into the repo (resolves S-4) (2026-12-22)
+
+**Context:** S-4: may the UMIK-1 calibration file (serial 7161942) be versioned (repo possibly public later)?
+**Decision:** Owner: "Mic calibration can go into the repo, sure." The file may be committed (e.g. as a test fixture).
+**Rationale:** Explicit owner approval.
+**Impact:** QE (owner of `tests/fixtures/`) moves the file out of the ignored `tests/fixtures/private/` to a versioned place and
+updates `.gitignore` and the references accordingly (low priority, after the safety fixes); change-manager commits.

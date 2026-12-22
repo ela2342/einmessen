@@ -13,7 +13,7 @@ State: `docs/project/` (stories, status, decisions, defects). **ToDos, stories a
 ## Related
 - `../rew-api/design/METHOD.md` — the method developed with REW, with the rationale for every step. **The reference.**
 - `../rew-api/scripts/design_fir.py` — numpy implementation of that method.
-- `../mugge` — target system for re-integration. Its own team process applies there (`.claude/team/`); this
+- `../mugge` — **out of scope for now (D-029)**; considered later. Target system for later re-integration. Its own team process applies there (`.claude/team/`); this
   directory is standalone. **Never access mugge's Pi from here.**
 - mugge `src/room-correction/room_correction/` — pure numpy/scipy library (cut-only correction, crossover, verify,
   coeffs_store). Can be reused via Pyodide.

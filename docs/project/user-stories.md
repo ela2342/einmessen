@@ -159,7 +159,7 @@ Reference: `~/hacks/rew-api/scripts/design_fir.py`, method in `~/hacks/rew-api/d
 **I want** einmessen results re-integrated into mugge,
 **so that** the measured filters are used by mugge directly.
 
-**Status:** draft
+**Status:** deferred (D-029: einmessen is standalone, mugge out of scope for now)
 **Depends on:** US-005 (export format), mugge US-121, US-160, US-171, F-037
 **Blocks:** none
 **Decisions:** D-003, D-005

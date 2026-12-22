@@ -181,7 +181,7 @@ No deep imports across modules (`src/ui/**` may not import `src/engine/analysis.
 ```js
 /** @interface AudioAdapter */
 {
-  kind: 'webaudio' | 'sim',                       // 'mugge' later (US-006)
+  kind: 'webaudio' | 'sim',
   async listDevices(): { inputs: Device[], outputs: Device[] }       // Device = { id, label }
   async open({ outputId, inputId, sampleRate: 48000, inputChannel: 0 }): OpenInfo
       // refuses (throws) unless the context really plays to outputId: verifies ctx.sinkId === outputId and the device
@@ -427,7 +427,7 @@ Abort = `{ op: 'cancel', id }`; the worker checks between passes.
   - A live update has the `ChannelResult` shape (without `ir` persistence), so the Analyze plots can render it unchanged.
   - UI: the view slot `#/live` and state key `live` are reserved; nothing else in the router or store depends on them.
 - **Log sweep** (D-006: optional/later). `signalType: 'sweep'` reserved; the strict policy rejects it (only an owner unlock could allow it).
-- **mugge adapter** (US-006).
+- **mugge adapter** (US-006): later / out of scope (D-029).
 
 ---
 
@@ -474,7 +474,7 @@ DesignParams = {
   schemaVersion: 1, preset: 'dj' | 'dj-lowlatency' | 'live' | 'custom', name: 'EA',
   measurementIds: [...],
   channels: [{ out: 0, role: 'L', kind: 'main' }, { out: 1, role: 'R', kind: 'main' }, { out: 2, role: 'Sub', kind: 'sub' }],
-                                       // v1: ≥ 1 main, ≤ 1 sub (schema allows more; two subs later for mugge)
+                                       // v1: ≥ 1 main, ≤ 1 sub (schema allows more)
   fft: { n: 262144 },  grid: { fminHz: 10, fmaxHz: 23000, ppo: 96 },
   irWindow: { startS: -0.020, fadeInS: 0.010, fadeOutStartS: 0.300, endS: 0.500 },
   micCalId: string | null,  allowUncalibrated: false,   // micCalId null → refused unless allowUncalibrated
@@ -834,13 +834,10 @@ Wave 3: U5–U8, Q5–Q7.
 ---
 
 ## 9. Future-proofing notes
-- **mugge (US-006):** a third adapter (`kind: 'mugge'`) behind the same interface; mugge keeps its own cap/gate/lease. The
-  filter `meta.json` is the integration contract with mugge's `coeffs_store`; mugge must allow > 16,384 taps (D-005).
-  mugge's `room_correction` library is **not** imported directly (verified by AD: `soundfile` in export/verify/coeffs_store/
-  spatial_average, so it doesn't load in Pyodide; it also assumes 16,384-tap minimum-phase filters). einmessen ports the
-  rew-api method instead. **`einmessen_design` is the successor implementation** (D-013, owner confirmation pending) (pure, CPython- and Pyodide-capable): on
-  re-integration mugge imports `einmessen_design`, not the other way round, so there is one truth for the method
-  (AD A-10; rew-api `design_fir.py` stays as the frozen reference for A8).
+- **mugge — later / out of scope (D-029).** einmessen is a standalone tool; no requirement in this document is derived from
+  mugge (adapter, `coeffs_store`, F-037, D-013 are parked). Kept for the record only: mugge's `room_correction` library is not
+  used (it imports `soundfile`, so it doesn't load in Pyodide); einmessen ports the rew-api method, with rew-api
+  `design_fir.py` as the frozen reference for A8.
 - **Two subs / more channels:** schema allows n mains / n subs and Hadamard order 8; v1 design rejects > 1 sub explicitly.
 - **PWA/offline:** relative paths only, one Pyodide URL constant; a service worker can later cache `/`, `vendor/`, and a
   vendored Pyodide.
@@ -852,7 +849,7 @@ All interface questions are resolved (AE ruling 2026-12-22, UX review, AD challe
 change:
 1. ~~AE: align engine-spec~~ → done (engine-spec v1.2).
 2. **AE, after D3:** reference PreRinging values for FIR_EA_*/FIR_EA0_*; A9 full-band result for EA/EA0.
-3. **Owner:** D-013 confirmation (einmessen_design as the successor that mugge imports).
+3. ~~Owner: D-013~~ → parked with all mugge topics (D-029).
 4. **AE (method, non-blocking):** the design applies cal *after* the IR window (as design_fir → bit-exact A8). The AD measured
    that cal-*before*-window differs by up to 0.075 dB smoothed (0.29 dB / 1.5° per bin) in the sub roll-off region, and
    called cal-before physically more correct. The location (design `spectra.py`) is fixed either way; only the order
