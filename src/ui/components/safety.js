@@ -36,7 +36,7 @@ export function SafetyDialog() {
       <div><span class="dim" data-tip="term.hard-cap" tabindex="0">Hard cap:</span> <span class="num">${num(gov.capDbfs, 0)}</span> dBFS RMS per channel (${gov.policy === 'strict' ? 'strict' : 'owner unlock'}).${' '}
         <span class="dim">Start level:</span> <span class="num">${num(session.setup.levelDbfsRms, 1)}</span> dBFS RMS.</div>
     </div>
-    ${noChainGain ? html`<div class="msg warn" style="margin-top: var(--sp-3)"><span class="glyph">!</span><span><span class="term" tabindex="0" data-tip="term.direct-output">Direct output</span> to an interface bypasses DAW attenuation.</span></div>` : null}
+    ${noChainGain ? html`<div class="msg warn" style="margin-top: var(--sp-3)"><span class="glyph">!</span><span><span class="term" tabindex="0" data-tip="term.direct-output" data-term="term.direct-output">Direct output</span> to an interface bypasses DAW attenuation.</span></div>` : null}
     <p class="dim small" style="margin-top: var(--sp-3)">Confirming enables the start buttons. It never starts any sound by itself.</p>
   </${Dialog}>`;
 }

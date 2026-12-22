@@ -1,0 +1,59 @@
+// Bridges the engine's AudioAdapter + SafetyGovernor (src/engine/index.js, architecture §3.1/§3.4) to the UI audio
+// service's small interface (the same one mock-adapter.js implements). The engine stays the guard: every play goes
+// through its governor.check() on the regenerated buffers. This file adds no safety of its own.
+
+/** Policy reasons the UI can show BEFORE trying (start-button tooltips): pure, mirrors the policy fields. */
+export function policyReason(policy, { outs = [], levelsDbfs = {}, signalType = 'pink', outputLabel, outputLabelAllowed }) {
+  if (!policy.signalTypes.includes(signalType)) return `signal type ${signalType} is not allowed by the ${policy.kind} policy`;
+  for (const o of outs) if (!policy.channels.includes(o)) return `output channel ${o + 1} is not allowed by the ${policy.kind} policy (channels ${policy.channels.map((c) => c + 1).join(', ')} only)`;
+  for (const [o, l] of Object.entries(levelsDbfs)) if (l > policy.capDbfsRms + 1e-9) return `level ${l} dBFS RMS on channel ${Number(o) + 1} is above the cap ${policy.capDbfsRms}`;
+  if (outputLabel !== undefined && outputLabelAllowed && !outputLabelAllowed(policy, outputLabel)) return `output “${outputLabel}” is not allowed by the ${policy.kind} policy`;
+  return null;
+}
+
+export async function createEngineBridge(eng, kind) {
+  const { policy, reasons } = await eng.loadSafetyPolicy();
+  const gov = new eng.SafetyGovernor({ policy });
+  const a = eng.createAdapter(kind, { governor: gov });
+  let info = null;
+  return {
+    kind: a.kind,
+    policyReasons: reasons,
+    governor: {
+      policy,
+      get armed() { return gov.armed; },
+      arm(deviceKey) { gov.arm(a.deviceKey ? a.deviceKey() || deviceKey : deviceKey); },
+      disarm(reason) { gov.disarm(reason); },
+      check(req) {
+        if (!info) return Object.assign(new Error('Audio is not open.'), { code: 'not-open' });
+        if (!gov.armed) return Object.assign(new Error('Complete the safety check first.'), { code: 'not-armed' });
+        const r = policyReason(policy, { outs: req.channels, levelsDbfs: req.levelsDbfs, signalType: req.signalType,
+          outputLabel: info.outputLabel, outputLabelAllowed: eng.outputLabelAllowed });
+        return r ? Object.assign(new Error(r), { code: 'policy' }) : null;
+      },
+      on: (cb) => gov.on(cb),
+    },
+    listDevices: () => a.listDevices(),
+    async open(o) { info = await a.open(o); return info; },
+    async close() { info = null; return a.close(); },
+    /** req: { signalType: 'pink', channels: [out], levelsDbfs: { out: dB }, maxDurationS }. Throws SafetyError on refusal. */
+    play(req) {
+      if (req.signalType !== 'pink' || req.channels.length !== 1) throw Object.assign(new Error('only single-channel pink here'), { code: 'program' });
+      const out = req.channels[0];
+      const program = eng.pinkProgram({ out, levelDbfsRms: req.levelsDbfs[out], durationS: req.maxDurationS });
+      const pb = a.play(program);
+      return {
+        done: pb.done,
+        stop: () => pb.stop(),
+        // The engine's level is inside the buffer (E-03.7): no live level change. The service stops instead.
+        setLevels() { throw Object.assign(new Error('The level is part of the generated buffer; the level check stops when you change it.'), { code: 'live-level-change' }); },
+      };
+    },
+    meter: (cb) => a.meter(cb),
+    stopAll: () => a.stopAll(),
+    on: (ev, cb) => a.on(ev, cb),
+    deviceKey: () => (a.deviceKey ? a.deviceKey() : null),
+    raw: a,
+    engine: eng,
+  };
+}

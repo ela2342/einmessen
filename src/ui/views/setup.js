@@ -243,11 +243,13 @@ function SafetySection({ status }) {
         <div class="level-checks">${session.setup.channels.map((c) => {
           const eff = effective(level, c.trimDb);
           const why = services.audio.blockReason({ outs: [c.out], kind: 'levelCheck' });
+          const note = a.levelCheckNote && a.levelCheckNote.out === c.out ? a.levelCheckNote : null;
           return html`<div class="lc-row" key=${c.out}><span class=${`chip ch ${chClass(c.role)}`}>${c.name}</span>
             <${StartButton} kind="" tip="ctl.level-check" reason=${why} testid=${`level-check-${c.out}`}
-              label=${html`Level check ${c.name} · <span class="num">${num(eff, 0)}</span> dBFS · <span class="num">${DURATION.levelCheck}</span> s`}
+              label=${html`Level check ${c.name} · <span class="num">${num(eff, 1)}</span> dBFS · <span class="num">${DURATION.levelCheck}</span> s`}
               value=${`Continuous pink noise on channel ${c.out + 1} only, ${num(eff, 1)} dBFS RMS, stops after ${DURATION.levelCheck} s`}
-              run=${() => services.audio.start('levelCheck', c.out)} /></div>`;
+              run=${() => services.audio.start('levelCheck', c.out)} />
+            ${note ? html`<span class="lc-note small" role="status" data-testid=${`level-check-note-${c.out}`}>Stopped: level changed to <span class="num">${num(note.levelDbfs, 1)}</span> dBFS. Start again to hear it.</span>` : null}</div>`;
         })}<${SafetyLink} /></div>
         <${MicMeter} />
       </div>

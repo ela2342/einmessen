@@ -7,17 +7,19 @@
 import { setIn } from '../state/store.js';
 import { nextLevel, levelOnLoad, effective, LEVEL_DEFAULT } from './level.js';
 import { createMockAdapter } from './mock-adapter.js';
+import { createEngineBridge } from './engine-bridge.js';
 
 export const DURATION = { levelCheck: 30, identify: 1 };
 const BACKSTOP_EXTRA_S = 2;
 const STOPPED_SHOW_MS = 2000;
 
-/** Pick the engine adapter if src/engine exposes one, else the UI mock (never produces sound). */
+/** Use the engine's adapter + governor (src/engine/index.js); the UI mock (no sound) only if the engine isn't there. */
 export async function resolveAdapter(kind) {
-  try {
-    const eng = await import('../../engine/index.js');
-    if (typeof eng.createUiAdapter === 'function') return { adapter: await eng.createUiAdapter(kind), source: 'engine' };
-  } catch { /* engine entry not there yet */ }
+  let eng = null;
+  try { eng = await import('../../engine/index.js'); } catch { /* engine entry not there yet */ }
+  if (eng && typeof eng.createAdapter === 'function' && typeof eng.SafetyGovernor === 'function' && typeof eng.pinkProgram === 'function') {
+    return { adapter: await createEngineBridge(eng, kind), source: 'engine' };
+  }
   return { adapter: createMockAdapter(), source: 'mock' };
 }
 
@@ -43,7 +45,17 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     adapter = a; adapterSource = source;
     setAudio((x) => ({ ...x, adapterKind: source === 'mock' ? 'mock' : a.kind, outputState: 'idle' }));
     syncGovernor();
-    a.on && a.on('state', (st) => { if (st !== 'open') { stopAll('device'); disarm('audio closed'); } });
+    // engine events: context lost/closed/suspended → stop; errors (gate trip, device lost, tab hidden) → stop + banner;
+    // any disarm by the engine (e.g. heartbeat trip) → the checklist must be completed again (UI follows the governor)
+    a.on && a.on('state', (st) => {
+      if (st === 'closed' || st === 'suspended' || st === 'interrupted') { stopAll('device'); disarm('audio ' + st); }
+    });
+    a.on && a.on('error', (e) => {
+      stopAll(e && e.code === 'aborted' && /hidden/.test(e.message || '') ? 'hidden' : 'device');
+      store.set((s) => setIn(s, ['ui', 'banner'], { kind: 'error', text: `Output stopped: ${e && e.message ? e.message : 'audio error'}.` }));
+      syncGovernor();
+    });
+    a.governor.on && a.governor.on((ev) => { if (ev && (ev.type === 'disarmed' || ev.type === 'armed')) syncGovernor(); });
   }
 
   /** Emergency stop: synchronous, idempotent, safe when nothing plays. Returns true if something was stopped. */
@@ -106,6 +118,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
       setAudio((a) => ({ ...a, outputState: 'refused', refusal: e.code || 'error', refusalText: e.message }));
       return { ok: false, reason: e.message };
     }
+    setAudio((a) => ({ ...a, levelCheckNote: null }));
     const entry = { playback, kind };
     entry.backstop = setTimeout(() => { if (current === entry) stopAll('backstop'); }, (durationS + BACKSTOP_EXTRA_S) * 1000);
     current = entry;
@@ -115,6 +128,11 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
       playing: { kind, outs: [out], channels: [ch ? ch.role : String(out + 1)], names: [ch ? ch.name : String(out + 1)], levelDbfs: levels[out],
         startedAt: Date.now(), durationS, label } }));
     return { ok: true };
+  }
+
+  /** UX (§5.4 interim): an inline note in the level-check row; stays until the next start. Never restarts. */
+  function noteStopped(out) {
+    setAudio((x) => ({ ...x, levelCheckNote: { out, levelDbfs: channelLevels([out])[out] } }));
   }
 
   /** Global level change (slider, field, buttons, arrows). Returns the nextLevel result (reason drives the warn flash). */
@@ -129,7 +147,13 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     applySetup({ levelDbfsRms: r.level });
     if (current && current.kind === 'levelCheck') {
       const levels = channelLevels(get().audio.playing.outs);
-      try { current.playback.setLevels(levels); } catch (e) { stopAll('refused'); setAudio((x) => ({ ...x, outputState: 'refused', refusal: e.code })); }
+      try { current.playback.setLevels(levels); } catch (e) {
+        const out = get().audio.playing.outs[0];
+        stopAll('level-change');
+        if (e.code === 'live-level-change') noteStopped(out);
+        else setAudio((x) => ({ ...x, outputState: 'refused', refusal: e.code, refusalText: e.message }));
+        return r;
+      }
       setAudio((x) => (x.playing ? { ...x, playing: { ...x.playing, levelDbfs: levels[x.playing.outs[0]] } } : x));
     }
     return r;
@@ -139,7 +163,10 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     const t = Math.max(-20, Math.min(0, Math.round(trimDb * 10) / 10));
     const s = get().session;
     applySetup({ channels: s.setup.channels.map((c) => (c.out === out ? { ...c, trimDb: t } : c)) });
-    if (current && current.kind === 'levelCheck') { try { current.playback.setLevels(channelLevels(get().audio.playing.outs)); } catch { stopAll('refused'); } }
+    if (current && current.kind === 'levelCheck') {
+      try { current.playback.setLevels(channelLevels(get().audio.playing.outs)); }
+      catch (e) { const o = get().audio.playing.outs[0]; stopAll('level-change'); if (e.code === 'live-level-change') noteStopped(o); }
+    }
   }
 
   function applySetup(patch) {
@@ -190,7 +217,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
   function arm() {
     const sel = get().audio.selected;
     if (!sel) return false;
-    const key = deviceKey(sel.outputId, sel.inputId);
+    const key = (adapter.deviceKey && adapter.deviceKey()) || deviceKey(sel.outputId, sel.inputId);
     adapter.governor.arm(key);
     store.set((st) => (st.session ? { ...st, session: { ...st.session, safety: { ackAt: new Date().toISOString(), deviceKey: key } } } : st));
     syncGovernor();

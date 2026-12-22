@@ -31,7 +31,7 @@ export function Msg({ kind = 'warn', text, fix, action }) {
 
 /** A technical term in running text: dotted underline, focusable, tooltip. */
 export function Term({ tip, children }) {
-  return html`<span class="term" tabindex="0" data-tip=${tip}>${children}</span>`;
+  return html`<span class="term" tabindex="0" data-tip=${tip} data-term=${tip}>${children}</span>`;
 }
 
 export function Empty({ icon = '○', line, action }) {

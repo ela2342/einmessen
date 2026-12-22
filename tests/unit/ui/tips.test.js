@@ -39,7 +39,7 @@ test('UI_TIPS do not override glossary keys; every entry is well-formed', () => 
     assert.ok(t.title && t.short, `${k}: title + short`);
   }
   const VERBATIM = new Set(['term.local-only']);   // text given verbatim elsewhere in ux-spec (§1.2)
-  for (const [k, t] of Object.entries(UI_TIPS)) if (!VERBATIM.has(k)) assert.ok(t.short.length <= 90, `${k}: short line > 90 characters (ux-spec §3.2): ${t.short.length}`);
+  for (const [k, t] of Object.entries(TIPS)) if (!VERBATIM.has(k)) assert.ok(t.short.length <= 90, `${k}: short line > 90 characters (ux-spec §3.2): ${t.short.length}`);
 });
 
 function srcFiles(dir, out = []) {

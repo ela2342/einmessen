@@ -58,3 +58,4 @@
 .meter .mark.clip span { color: var(--error); }
 .meter-num .big { font-size: var(--fs-hero); font-weight: 600; line-height: 1.1; }
 .guidance { color: var(--text-dim); }
+.lc-note { color: var(--warn); }
