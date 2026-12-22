@@ -265,3 +265,18 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 .check-row input { margin-top: 2px; }
 .kv-block { display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-base); }
 .trim-row .chip { justify-self: start; }
+
+/* ---------------------------------------------------------------- narrow top bar (ux-spec §6.4: numbers + icons, STOP always visible) */
+@media (max-width: 1279px) {
+  .output-panel .cap { display: none; }
+  .session-btn { max-width: 140px; }
+}
+@media (max-width: 1023px) {
+  .stepnav .step .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }   /* still named for AT */
+  .step { padding: 0 9px; }
+  .output-panel { gap: var(--sp-2); padding: 0 var(--sp-2); }
+  .output-panel .lvl-btn .unit { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .output-panel.live .bar, .output-panel.live .chips { display: none; }
+  .brand { font-size: 0; gap: 0; } .brand .dot { font-size: var(--fs-base); }
+  .topbar .help { display: none; }
+}

@@ -53,26 +53,32 @@ a { color: var(--primary); }
 
 @media (max-width: 1439px) { :root { --rail-w: 220px; --inspector-w: 288px; } }
 @media (max-width: 1279px) {
-  .workspace, .workspace.rail-collapsed, .workspace.inspector-collapsed { grid-template-columns: var(--rail-w) minmax(0, 1fr); grid-template-areas: "rail main"; }
-  .workspace.rail-collapsed.inspector-collapsed, .workspace.rail-collapsed { grid-template-columns: 28px minmax(0, 1fr); }
+  .workspace, .workspace.rail-collapsed, .workspace.inspector-collapsed, .workspace.rail-collapsed.inspector-collapsed {
+    grid-template-columns: var(--rail-w) minmax(0, 1fr); grid-template-areas: "rail main"; }
+  .workspace.rail-collapsed, .workspace.rail-collapsed.inspector-collapsed { grid-template-columns: 28px minmax(0, 1fr); }
+  /* inspector becomes a right drawer, closed by default (ux-spec §6.4) */
   .inspector {
     position: fixed; right: 0; top: calc(var(--topbar-h) + var(--guide-h)); bottom: var(--statusbar-h);
     width: var(--inspector-w); z-index: 30; box-shadow: -8px 0 24px rgba(0, 0, 0, .45);
-    transform: translateX(0); transition: transform var(--dur) var(--ease);
+    transform: translateX(100%); visibility: hidden; transition: transform var(--dur) var(--ease), visibility 0s linear var(--dur);
   }
-  .workspace.inspector-collapsed .inspector { transform: translateX(calc(100% - 0px)); box-shadow: none; }
+  .workspace.inspector-open .inspector { transform: none; visibility: visible; transition: transform var(--dur) var(--ease); }
   .no-guide .inspector { top: var(--topbar-h); }
 }
 @media (max-width: 1023px) {
   .workspace, .workspace.rail-collapsed, .workspace.inspector-collapsed, .workspace.rail-collapsed.inspector-collapsed {
     grid-template-columns: minmax(0, 1fr); grid-template-areas: "main";
   }
+  /* rail becomes a left drawer, closed by default */
   .rail {
     position: fixed; left: 0; top: calc(var(--topbar-h) + var(--guide-h)); bottom: var(--statusbar-h);
-    width: var(--rail-w); z-index: 30; box-shadow: 8px 0 24px rgba(0, 0, 0, .45);
-    transition: transform var(--dur) var(--ease);
+    width: min(300px, 85vw); z-index: 30; box-shadow: 8px 0 24px rgba(0, 0, 0, .45);
+    transform: translateX(-100%); visibility: hidden; transition: transform var(--dur) var(--ease), visibility 0s linear var(--dur);
   }
+  .workspace.rail-open .rail { transform: none; visibility: visible; transition: transform var(--dur) var(--ease); }
   .no-guide .rail { top: var(--topbar-h); }
-  .workspace.rail-collapsed .rail { transform: translateX(-100%); box-shadow: none; }
   .main { padding: var(--sp-3); }
 }
+html { color-scheme: dark; }   /* dark native scrollbars and form controls */
+.rail > .section-title:first-of-type { padding-right: 32px; }
+.inspector > .section-title:first-of-type { padding-left: 34px; }

@@ -21,7 +21,7 @@ test('policy reasons mirror the strict policy', { skip }, () => {
 test('sim: open → arm → level check through the engine governor → STOP', { skip }, async () => {
   const store = createStore({ ...initialState(), session: makeSession('t') });
   const svc = createAudioService({ store, toast: () => {} });
-  const bridge = await createEngineBridge(eng, 'sim');
+  const bridge = await createEngineBridge(eng, 'sim', { speed: 50 });
   svc.init(bridge, 'engine');
   assert.equal(store.get().audio.governor.capDbfs, -35);
   assert.equal(store.get().audio.governor.policy, 'strict');
@@ -42,7 +42,7 @@ test('sim: a level change during a level check stops it (level is in the buffer)
   const msgs = [];
   const store = createStore({ ...initialState(), session: makeSession('t') });
   const svc = createAudioService({ store, toast: (m) => msgs.push(m) });
-  const bridge = await createEngineBridge(eng, 'sim');
+  const bridge = await createEngineBridge(eng, 'sim', { speed: 50 });
   svc.init(bridge, 'engine');
   const d = await svc.listDevices();
   await svc.open({ outputId: d.outputs[0].id, inputId: d.inputs[0].id });
@@ -62,7 +62,7 @@ test('sim: a level change during a level check stops it (level is in the buffer)
 test('sim: output ending or STOP never disarms; the governor stays armed for the next deliberate start', { skip }, async () => {
   const store = createStore({ ...initialState(), session: makeSession('t') });
   const svc = createAudioService({ store, toast: () => {} });
-  const bridge = await createEngineBridge(eng, 'sim');
+  const bridge = await createEngineBridge(eng, 'sim', { speed: 50 });
   svc.init(bridge, 'engine');
   const d = await svc.listDevices();
   await svc.open({ outputId: d.outputs[0].id, inputId: d.inputs[0].id });

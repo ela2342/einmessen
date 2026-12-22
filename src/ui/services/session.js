@@ -4,6 +4,7 @@
 import { exportSession, importSession } from '../../store/index.js';
 import { setIn } from '../state/store.js';
 import { hhmm } from '../format.js';
+import { summarize } from './measure.js';
 
 export const APP_VERSION = '0.1.0';
 const SAVE_DEBOUNCE_MS = 400;
@@ -98,7 +99,7 @@ export function createSessionService({ store, db, toast, download, onOpened = ()
 
   async function create(name) {
     const s = makeSession(name.trim() || defaultSessionName());
-    store.set((st) => ({ ...st, session: s, route: 'setup' }));
+    store.set((st) => ({ ...st, session: s, measurements: {}, route: 'setup' }));
     onOpened();
     await saveNow();
     await refreshList();
@@ -108,7 +109,8 @@ export function createSessionService({ store, db, toast, download, onOpened = ()
   async function open(id) {
     const loaded = await db.loadSession(id);
     if (!loaded) { toast('Session not found.'); return; }
-    store.set((st) => ({ ...st, session: loaded.session, ui: { ...st.ui, savedAt: loaded.session.updatedAt } }));
+    const measurements = Object.fromEntries(loaded.measurements.filter((m) => loaded.session.measurementIds.includes(m.id)).map((m) => [m.id, summarize(m)]));
+    store.set((st) => ({ ...st, session: loaded.session, measurements, measure: { ...st.measure, phase: 'idle', pendingResult: null, activePositionId: null }, ui: { ...st.ui, savedAt: loaded.session.updatedAt } }));
     onOpened();
     await db.setSetting('lastSessionId', id);
     if (!location.hash || location.hash === '#/' || location.hash === '#') location.hash = '#/setup';

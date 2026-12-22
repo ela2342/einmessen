@@ -14,7 +14,7 @@ export function StatusBar() {
   const drift = useStore((s) => s.ui.lastDriftPpm);
   if (!session) return html`<footer class="statusbar"><span class="item" data-tip="term.local-only" tabindex="0">Runs entirely in your browser. Nothing is uploaded.</span></footer>`;
   const open = a.status === 'open', info = a.openInfo;
-  const rateOk = info && info.sampleRate === 48000;
+  const rateOk = info && [44100, 48000, 96000].includes(info.sampleRate);
   const nCh = session.setup.channels.length;
   const sep = html`<span class="sep" aria-hidden="true">·</span>`;
   return html`<footer class="statusbar" data-testid="statusbar">

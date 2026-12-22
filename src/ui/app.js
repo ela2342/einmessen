@@ -13,9 +13,12 @@ import { Overlays, Banner } from './components/overlays.js';
 import { Landing } from './views/landing.js';
 import { Placeholder } from './views/placeholder.js';
 import { SetupView } from './views/setup.js';
+import { MeasureView } from './views/measure.js';
+import { createMeasureService } from './services/measure.js';
+import { engine } from './services/engine.js';
 import { Button } from './components/ui.js';
 
-const VIEWS = { setup: SetupView };   // route → function returning { rail, main, inspector }; filled as views are built (U4–U8)
+const VIEWS = { setup: SetupView, measure: MeasureView };   // route → function returning { rail, main, inspector }; filled as views are built (U4–U8)
 
 function isTyping(el) {
   return !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
@@ -31,6 +34,7 @@ export function onGlobalKey(e) {
     services.audio.stopAll('esc');
     if (st.ui.dialog) setUi({ dialog: null });
     else if (st.ui.overlay) setUi({ overlay: null });
+    else if (st.ui.railOpen || st.ui.inspectorOpen) setUi({ railOpen: false, inspectorOpen: false });
     return;
   }
   if (e.key === ' ' && (st.audio.playing || st.audio.countdown)) {
@@ -47,8 +51,9 @@ export function onGlobalKey(e) {
   if (e.key === '?') { e.preventDefault(); setUi({ overlay: st.ui.overlay === 'glossary' ? null : 'glossary' }); return; }
   if (st.ui.overlay) return;
   if (/^[1-5]$/.test(e.key) && st.session && !e.shiftKey) { location.hash = `#/${ROUTES[Number(e.key) - 1]}`; return; }
-  if (e.key === '[') setUi({ railCollapsed: !st.ui.railCollapsed });
-  else if (e.key === ']') setUi({ inspectorCollapsed: !st.ui.inspectorCollapsed });
+  const w = window.innerWidth;
+  if (e.key === '[') setUi(w < 1024 ? { railOpen: !st.ui.railOpen, inspectorOpen: false } : { railCollapsed: !st.ui.railCollapsed });
+  else if (e.key === ']') setUi(w < 1280 ? { inspectorOpen: !st.ui.inspectorOpen, railOpen: false } : { inspectorCollapsed: !st.ui.inspectorCollapsed });
 }
 
 function Workspace({ route }) {
@@ -56,7 +61,9 @@ function Workspace({ route }) {
   const inspCollapsed = useStore((s) => s.ui.inspectorCollapsed);
   const View = VIEWS[route] || null;
   const parts = View ? View() : Placeholder({ route });
-  const cls = ['workspace', railCollapsed && 'rail-collapsed', inspCollapsed && 'inspector-collapsed'].filter(Boolean).join(' ');
+  const railOpen = useStore((s) => s.ui.railOpen);
+  const inspOpen = useStore((s) => s.ui.inspectorOpen);
+  const cls = ['workspace', railCollapsed && 'rail-collapsed', inspCollapsed && 'inspector-collapsed', railOpen && 'rail-open', inspOpen && 'inspector-open'].filter(Boolean).join(' ');
   return html`<div class=${cls}>
     <aside class="rail" aria-label="Left panel">
       <button type="button" class="btn quiet icon small collapse-btn" aria-label=${railCollapsed ? 'Show left panel' : 'Hide left panel'}
@@ -65,8 +72,8 @@ function Workspace({ route }) {
     </aside>
     <main class="main" id="main">
       <div class="drawer-toggles">
-        <${Button} kind="small rail-toggle" tip="ctl.collapse-rail" onClick=${() => setUi({ railCollapsed: !railCollapsed })}>☰ Panel</${Button}>
-        <${Button} kind="small" tip="ctl.collapse-inspector" onClick=${() => setUi({ inspectorCollapsed: !inspCollapsed })}>Inspector ☰</${Button}>
+        <${Button} kind="small rail-toggle" tip="ctl.collapse-rail" aria-expanded=${!!railOpen} onClick=${() => setUi({ railOpen: !railOpen, inspectorOpen: false })}>☰ Panel</${Button}>
+        <${Button} kind="small" tip="ctl.collapse-inspector" aria-expanded=${!!inspOpen} onClick=${() => setUi({ inspectorOpen: !inspOpen, railOpen: false })}>Inspector ☰</${Button}>
       </div>
       ${parts.main}
     </main>
@@ -110,16 +117,20 @@ async function boot() {
   }
   services.audio = createAudioService({ store, toast });
   window.addEventListener('keydown', onGlobalKey, true);   // once, at start, never removed (Esc = STOP)
-  const { adapter, source } = await resolveAdapter(new URLSearchParams(location.search).get('audio') === 'sim' ? 'sim' : 'webaudio');
+  const q = new URLSearchParams(location.search);
+  const simSpeed = Number(q.get('simspeed'));
+  const { adapter, source } = await resolveAdapter(q.get('audio') === 'sim' ? 'sim' : 'webaudio',
+    { speed: Number.isFinite(simSpeed) && simSpeed > 0 ? simSpeed : 1, room: q.get('room') || undefined });
   services.audio.init(adapter, source);
   let db = null;
   try { db = await openDb(); } catch (e) { setUi({ dbError: `${e.message} Work in this tab is not saved.` }); }
   services.db = db;
+  services.measure = createMeasureService({ store, audio: services.audio, db, toast, getEngine: engine });
   services.session = createSessionService({ store, db, toast, download, onOpened: () => services.audio.onSessionOpened() });
 
   const onHash = () => {
     const route = parseRoute(location.hash);
-    store.set((s) => ({ ...s, route }));
+    store.set((s) => ({ ...s, route, ui: { ...s.ui, railOpen: false, inspectorOpen: false } }));
   };
   window.addEventListener('hashchange', onHash);
   onHash();

@@ -1,3 +1,4 @@
+import { SAMPLE_RATES } from '../../contracts/constants.js';
 // Derived state (architecture §5.2: never stored). Pure functions of the app state, unit-tested in Node.
 
 export const CHANNEL_COLOUR_VAR = { L: '--ch-l', R: '--ch-r', Sub: '--ch-sub', C: '--ch-c', 'Sub 2': '--ch-sub2', 'Fill L': '--ch-fill-l', 'Fill R': '--ch-fill-r' };
@@ -10,7 +11,16 @@ export function deviceProblems(state) {
   const a = state.audio, info = a.openInfo, s = state.session;
   if (a.status !== 'open' || !info) return [];
   const out = [];
-  if (info.sampleRate !== 48000) out.push({ text: `Sample rate is ${info.sampleRate} Hz.`, fix: 'Set the interface (and macOS Audio MIDI Setup) to 48000 Hz, then Re-open audio.' });
+  const kHz = (r) => (r / 1000).toLocaleString('en', { maximumFractionDigits: 1 });
+  const thin = (r) => String(r).replace(/\B(?=(\d{3})+(?!\d))/g, '\u2009');
+  if (!SAMPLE_RATES.includes(info.sampleRate)) {
+    out.push({ text: `Sample rate is ${thin(info.sampleRate)} Hz. Supported: 44.1, 48, 96 kHz.`, fix: 'Change the interface rate (on macOS: Audio MIDI Setup), then Re-open audio.' });
+  } else {
+    const measuredAt = Object.values(state.measurements || {}).map((m) => m && m.sampleRate).find(Boolean);
+    if (measuredAt && measuredAt !== info.sampleRate) {
+      out.push({ text: `This session was measured at ${kHz(measuredAt)} kHz; the device now runs at ${kHz(info.sampleRate)} kHz.`, fix: `Set the device back to ${kHz(measuredAt)} kHz, or start a new session.` });
+    }
+  }
   const maxOut = Math.max(0, ...(s ? s.setup.channels.map((c) => c.out + 1) : [0]));
   if (info.maxOutChannels < maxOut) out.push({ text: `Output has ${info.maxOutChannels} channels; the map uses channel ${maxOut}.`, fix: `Choose a device with ≥ ${maxOut} outputs or disable a channel.` });
   const st = info.inputSettings || {};
@@ -64,7 +74,8 @@ export function stepBadges(state) {
   else out.setup = { glyph: `${done}/5`, cls: 'progress', text: `${done} of 5 sections done` };
 
   const positions = (s.positions || []).filter((p) => !p.excluded);
-  const measured = positions.filter((p) => p.measurementId).length;
+  const measuredIds = new Set(Object.values(state.measurements || {}).map((m) => m.positionId));
+  const measured = positions.filter((p) => measuredIds.has(p.id)).length;
   if (positions.length) {
     out.measure = measured >= positions.length ? { glyph: '✓', cls: 'ok', text: `${measured} positions measured` }
       : { glyph: `${measured}/${positions.length}`, cls: 'progress', text: `${measured} of ${positions.length} positions measured` };

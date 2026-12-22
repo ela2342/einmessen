@@ -11,10 +11,11 @@ export function policyReason(policy, { outs = [], levelsDbfs = {}, signalType = 
   return null;
 }
 
-export async function createEngineBridge(eng, kind) {
+/** opts (sim only): { room, speed } — the UI runs the sim in real time (speed 1) unless told otherwise (E2E: ?simspeed=). */
+export async function createEngineBridge(eng, kind, opts = {}) {
   const { policy, reasons } = await eng.loadSafetyPolicy();
   const gov = new eng.SafetyGovernor({ policy });
-  const a = eng.createAdapter(kind, { governor: gov });
+  const a = eng.createAdapter(kind, kind === 'sim' ? { governor: gov, speed: opts.speed ?? 1, ...(opts.room ? { room: opts.room } : {}) } : { governor: gov });
   let info = null;
   return {
     kind: a.kind,

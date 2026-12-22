@@ -1,0 +1,274 @@
+// Step 2 — Measure (ux-spec §1.5, §5.5): position list, guidance, meter, explicit start, segmented progress, result card.
+import { html } from '../html.js';
+import { useState, useEffect, useRef } from 'preact/hooks';
+import { useStore, services, setUi, store } from '../context.js';
+import { Button, KV, Msg, Empty } from '../components/ui.js';
+import { StartButton, SafetyLink } from '../components/safety.js';
+import { MicMeter } from '../components/meter.js';
+import { readyToMeasure, setupStatus, chClass } from '../state/selectors.js';
+import { num, ms as fmtMs, ppm, clock, hhmm, freq, samples as fmtSamples } from '../format.js';
+import { gradeInfo, lagSpread, likelyCause, makePositions, nextPosition } from '../services/measure.js';
+import { MEASUREMENT_CODES } from '../../contracts/measurement.js';
+
+const updateSession = (fn) => services.session.update(fn);
+
+function GradeDots({ m, channels }) {
+  return html`<span class="grade-dots">${channels.map((c) => {
+    const ch = m ? m.channels.find((x) => x.out === c.out) : null;
+    const g = gradeInfo(ch ? ch.grade : null);
+    return html`<span class=${`gd ${g.cls}`} data-tip="term.q10" tabindex="0"
+      data-tip-value=${ch ? `${c.name}: ${g.text}${ch.q10Db !== null ? `, Q10 ${num(ch.q10Db, 1)} dB` : ''}` : `${c.name}: not measured`}>${g.glyph}</span>`;
+  })}</span>`;
+}
+
+function PositionMenu({ p, onClose }) {
+  const act = (fn) => () => { onClose(); fn(); };
+  const setPos = (patch) => updateSession((s) => ({ ...s, positions: s.positions.map((q) => (q.id === p.id ? { ...q, ...patch } : q)) }));
+  return html`<div class="menu pos-menu" role="menu">
+    <button class="menu-item" role="menuitem" data-tip="ctl.pos-rename" onClick=${act(() => setUi({ dialog: { kind: 'rename-position', id: p.id } }))}>Rename…</button>
+    <button class="menu-item" role="menuitem" data-tip="term.mlp" aria-disabled=${p.isMlp ? 'true' : undefined}
+      onClick=${act(() => { if (!p.isMlp) updateSession((s) => ({ ...s, positions: s.positions.map((q) => ({ ...q, isMlp: q.id === p.id, bassCluster: q.id === p.id ? true : q.bassCluster })) })); })}>Set as MLP ★</button>
+    <button class="menu-item" role="menuitem" data-tip="term.cluster" aria-disabled=${p.isMlp ? 'true' : undefined}
+      onClick=${act(() => { if (!p.isMlp) setPos({ bassCluster: !p.bassCluster }); })}>${p.bassCluster ? 'Remove from cluster' : 'Add to cluster ◎'}</button>
+    <button class="menu-item" role="menuitem" data-tip="ctl.pos-exclude" onClick=${act(() => setPos({ excluded: !p.excluded }))}>${p.excluded ? 'Include in average' : 'Exclude from average'}</button>
+    <div class="menu-sep"></div>
+    <button class="menu-item danger" role="menuitem" data-tip="ctl.pos-delete" aria-disabled=${p.isMlp ? 'true' : undefined}
+      onClick=${act(() => { if (!p.isMlp) setUi({ dialog: { kind: 'delete-position', id: p.id } }); })}>Delete…</button>
+  </div>`;
+}
+
+function PositionList() {
+  const session = useStore((s) => s.session);
+  const measurements = useStore((s) => s.measurements);
+  const active = useStore((s) => s.measure.activePositionId);
+  const [menu, setMenu] = useState(null);
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!menu) return undefined;
+    const close = (e) => { if (ref.current && !ref.current.contains(e.target)) setMenu(null); };
+    document.addEventListener('pointerdown', close);
+    return () => document.removeEventListener('pointerdown', close);
+  }, [menu]);
+  const byPos = {};
+  for (const m of Object.values(measurements)) byPos[m.positionId] = m;
+  const chans = session.setup.channels;
+  const positions = [...session.positions].sort((a, b) => a.order - b.order);
+  const add = () => updateSession((s) => {
+    const n = Math.max(0, ...s.positions.map((p) => Number(String(p.id).replace(/^P/, '')) || 0)) + 1;
+    return { ...s, positions: [...s.positions, { id: `P${n}`, label: 'custom', order: s.positions.length, weight: 1, bassCluster: false, isMlp: s.positions.length === 0, excluded: false, patternSlot: null, note: '' }] };
+  });
+  return html`<div class="section-title">Positions</div>
+    <div class="pos-list" ref=${ref} role="listbox" aria-label="Positions">
+      ${positions.map((p) => {
+        const m = byPos[p.id];
+        return html`<div class=${`pos-row${p.id === active ? ' active' : ''}${p.excluded ? ' excluded' : ''}`} key=${p.id} role="option" aria-selected=${p.id === active}
+          tabindex="0" data-tip="ctl.position" data-tip-value=${`${p.id} · ${p.label}${p.note ? ` — ${p.note}` : ''}${m ? ` · measured ${hhmm(m.createdAt)}` : ' · not measured'}`}
+          onClick=${() => store.set((s) => (s.measure.phase === 'idle' ? { ...s, measure: { ...s.measure, activePositionId: p.id } } : s))}
+          onContextMenu=${(e) => { e.preventDefault(); setMenu(p.id); }}>
+          <span class="star" aria-label=${p.isMlp ? 'MLP' : undefined}>${p.isMlp ? '★' : ''}</span>
+          <span class="pid num">${p.id}</span>
+          <span class="plabel">${p.label}${p.bassCluster ? html` <span class="cluster" data-tip="term.cluster" tabindex="0" aria-label="cluster">◎</span>` : null}</span>
+          <${GradeDots} m=${m} channels=${chans} />
+          <span class="ptime num">${m ? hhmm(m.createdAt) : ''}</span>
+          <button type="button" class="btn quiet icon small" aria-label=${`Options for ${p.id}`} data-tip="ctl.pos-menu" onClick=${(e) => { e.stopPropagation(); setMenu(menu === p.id ? null : p.id); }}>⋯</button>
+          ${menu === p.id ? html`<${PositionMenu} p=${p} onClose=${() => setMenu(null)} />` : null}
+        </div>`;
+      })}
+    </div>
+    <div class="panel-pad"><${Button} kind="small" tip="ctl.add-position" onClick=${add} testid="add-position">+ Add position</${Button}></div>`;
+}
+
+function Schematic({ positions, done, active }) {
+  // top-down, head at centre (ux-spec §1.5): cluster at ±10 cm, wide ring at ~45 cm; slots from the default pattern
+  // not to scale: the 10 cm cluster is drawn at 1/3 of the wide ring so the points stay readable
+  const slotXY = [[0, 0], [-1.5, 0], [1.5, 0], [0, -1.5], [0, 1.5], [-4.5, 0], [4.5, 0], [0, -4.5], [0, 4.5]];
+  const sc = 20, c = 110;
+  return html`<svg class="schematic" viewBox="0 0 220 220" width="220" height="220" role="img" aria-label="Measurement positions, top view" data-tip="ctl.pattern" tabindex="0">
+    <circle cx=${c} cy=${c} r=${4.5 * sc} class="ring" />
+    <circle cx=${c} cy=${c} r=${1.5 * sc} class="ring inner" />
+    <text x=${c} y="12" class="lbl" text-anchor="middle">speakers ↑</text><text x="4" y="216" class="lbl">not to scale</text>
+    ${positions.map((p) => {
+      const xy = p.patternSlot !== null && p.patternSlot !== undefined && slotXY[p.patternSlot] ? slotXY[p.patternSlot] : null;
+      if (!xy) return null;
+      const x = c + xy[0] * sc, y = c + xy[1] * sc;
+      const cls = `pt${done.has(p.id) ? ' done' : ''}${p.id === active ? ' next' : ''}${p.excluded ? ' excluded' : ''}`;
+      return html`<g class=${cls} key=${p.id}><circle cx=${x} cy=${y} r=${p.isMlp ? 7 : 5.5} />
+        <text x=${x} y=${y - 10} text-anchor="middle">${p.id}</text></g>`;
+    })}
+  </svg>`;
+}
+
+function Guidance() {
+  const session = useStore((s) => s.session);
+  const measurements = useStore((s) => s.measurements);
+  const active = useStore((s) => s.measure.activePositionId);
+  const done = new Set(Object.values(measurements).map((m) => m.positionId));
+  const p = session.positions.find((x) => x.id === active);
+  const mlp = session.positions.find((x) => x.isMlp);
+  const all = session.positions.filter((x) => !x.excluded).every((x) => done.has(x.id));
+  return html`<section class="card guidance">
+    <div class="guidance-text">
+      <h2 class="guide-heading">${all ? 'All positions measured' : p ? html`Next: ${p.id} — ${p.note || p.label}` : 'Choose a position'}</h2>
+      <p class="dim">Mic: same orientation as ${mlp ? mlp.id : 'P1'} (${session.setup.micOrientation}°), ear height, nothing within 50 cm.</p>
+      ${all ? html`<p>Re-measure any position from the list, or go on to <a href="#/analyze">Analyze</a> / <a href="#/design">Design</a>.</p>` : null}
+      <p class="small dim"><span class="term" tabindex="0" data-tip="ctl.pattern" data-term="ctl.pattern">Pattern</span>: head cluster + wide (${session.positions.length})</p>
+    </div>
+    <${Schematic} positions=${session.positions} done=${done} active=${active} />
+  </section>`;
+}
+
+function Progress({ pr }) {
+  const total = pr.blocks * pr.M;
+  const played = Math.max(0, pr.elapsedS - pr.prerollS);
+  const seg = Math.min(total, Math.floor(played / pr.segS));
+  const left = Math.max(0, pr.totalS - pr.elapsedS);
+  const blk = Math.min(pr.blocks, Math.floor(seg / pr.M) + 1), sIn = (seg % pr.M) + 1;
+  return html`<div class="progress" data-testid="measure-progress">
+    <div class="progress-head"><span><span class="term" tabindex="0" data-tip="term.block" data-term="term.block">Block</span> <span class="num">${blk}/${pr.blocks}</span> ·
+      <span class="term" tabindex="0" data-tip="term.segment" data-term="term.segment">segment</span> <span class="num">${Math.min(sIn, pr.M)}/${pr.M}</span></span>
+      <span class="num">${clock(left)} left</span></div>
+    <div class="segments" role="progressbar" aria-valuemin="0" aria-valuemax=${total} aria-valuenow=${seg} aria-label="Captured segments">
+      ${Array.from({ length: total }, (_, i) => html`<span class=${`seg${i < seg ? ' done' : i === seg ? ' current' : ''}${i % pr.M === 0 ? ' block-start' : ''}`}></span>`)}
+    </div>
+  </div>`;
+}
+
+function codeText(code) { return MEASUREMENT_CODES[code] || code; }
+
+function ResultCard({ pr }) {
+  const m = pr.measurement;
+  const session = useStore((s) => s.session);
+  const [left, setLeft] = useState(null);
+  const keepRef = useRef(null);
+  useEffect(() => { if (keepRef.current) keepRef.current.focus(); }, [m]);   // Keep has default focus (it starts nothing)
+  useEffect(() => {
+    if (!pr.autoKeepAt) { setLeft(null); return undefined; }
+    const t = setInterval(() => setLeft(Math.max(0, Math.ceil((pr.autoKeepAt - Date.now()) / 1000))), 200);
+    return () => clearInterval(t);
+  }, [pr.autoKeepAt]);
+  const ref = m.channels.find((c) => c.out === m.plan?.timingRef?.out) || m.channels[0];
+  const cause = likelyCause(m);
+  const invalid = m.status === 'invalid';
+  return html`<section class=${`card result-card${invalid ? ' invalid' : ''}`} data-testid="result-card" onPointerDown=${() => pr.autoKeepAt && services.measure.cancelAutoKeep()}>
+    <header class="result-head"><h3>Result ${m.positionId}</h3>
+      ${invalid ? html`<span class="status error">✕ invalid</span>` : null}</header>
+    ${invalid ? (m.analysis?.errors || []).map((e) => html`<${Msg} kind="error" text=${codeText(e)} fix="Measurement invalid — Redo." />`) : null}
+    <table class="table result-table">
+      <thead><tr><th></th><th data-tip="term.q10" tabindex="0">Grade</th><th data-tip="term.q10" tabindex="0" class="r">Q10</th>
+        <th data-tip="term.lag-spread" tabindex="0" class="r">Lag spread</th><th data-tip="term.arrival" tabindex="0" class="r">Arrival</th>
+        <th data-tip="term.relative-delay" tabindex="0" class="r">re ${ref ? ref.role : 'ref'}</th></tr></thead>
+      <tbody>${m.channels.map((c) => {
+        const g = gradeInfo(c.quality?.grade), band = c.quality?.usefulBandHz;
+        const ls = lagSpread(c), arr = c.tPeakS !== null && c.tPeakS !== undefined ? c.tPeakS * 1000 : null;
+        const rel = ref && arr !== null && ref.tPeakS !== null ? (c.tPeakS - ref.tPeakS) * 1000 : null;
+        const ch = session.setup.channels.find((x) => x.out === c.out);
+        return html`<tr key=${c.out}>
+          <td><span class=${`chip ch ${chClass(c.role)}`}>${ch ? ch.name : c.role}</span></td>
+          <td><span class=${`grade ${g.cls}`}>${g.glyph} ${g.text}</span></td>
+          <td class="r num" data-tip="term.q10" data-tip-value=${c.quality ? `Q10 ${num(c.quality.q10Db, 2)} dB in ${band ? `${freq(band[0])}–${freq(band[1])}` : '—'} · Q50 ${num(c.quality.q50Db, 1)} dB` : undefined}>
+            ${c.quality ? html`${num(c.quality.q10Db, 0)} dB <span class="dim small">${band ? `${freq(band[0], { unit: false })}–${freq(band[1])}` : ''}</span>` : '—'}</td>
+          <td class="r num" data-tip="term.lag-spread" data-tip-value=${ls !== null ? fmtSamples(ls) : undefined}>${ls !== null ? fmtSamples(ls) : '—'}</td>
+          <td class="r num" data-tip="term.arrival" data-tip-value=${arr !== null ? `${num(arr, 4)} ms after playback start` : undefined}>${arr !== null ? fmtMs(arr, { sign: true }) : '—'}</td>
+          <td class="r num" data-tip="term.relative-delay">${c === ref ? html`<span class="dim">ref</span>` : rel !== null ? fmtMs(rel, { sign: true }) : '—'}</td></tr>`;
+      })}</tbody>
+    </table>
+    <div class="run-row small">
+      <span data-tip="term.drift" tabindex="0">Drift <span class="num">${m.analysis?.driftPpm !== undefined ? ppm(m.analysis.driftPpm) : '—'}</span></span>
+      <span data-tip="term.residual-drift" tabindex="0">residual <span class="num">${m.analysis?.residualDriftPpm !== undefined ? ppm(m.analysis.residualDriftPpm) : '—'}</span></span>
+      <span data-tip="term.clipping" tabindex="0">clipping ${m.capture?.clipped ? html`<span class="err-glyph">yes</span>` : 'none'}</span>
+      ${(m.analysis?.warnings || []).map((w) => html`<span class="status warn" data-tip="ctl.measure-warning" tabindex="0" data-tip-value=${codeText(w)}>! ${w}</span>`)}
+    </div>
+    ${cause ? html`<p class="cause">${cause}</p>` : null}
+    <div class="result-actions">
+      <button type="button" ref=${keepRef} class=${`btn ${invalid ? '' : 'primary'}`} data-tip="ctl.keep" aria-disabled=${invalid ? 'true' : undefined}
+        data-tip-reason=${invalid ? 'An invalid run can\'t be kept. Redo it.' : undefined} data-testid="keep" onClick=${() => !invalid && services.measure.keep()}>
+        Keep${left !== null ? html` <span class="num">(${left})</span>` : null}</button>
+      <${Button} tip="ctl.redo" onClick=${() => services.measure.redo()} testid="redo">Redo</${Button}>
+      <${Button} kind="quiet" tip="ctl.discard" onClick=${() => services.measure.discard()} testid="discard">Discard</${Button}>
+    </div>
+  </section>`;
+}
+
+function RunPanel() {
+  const session = useStore((s) => s.session);
+  const meas = useStore((s) => s.measure);
+  useStore((s) => `${s.audio.status}|${s.audio.governor.armed}|${!!s.audio.playing}|${!!s.audio.countdown}|${s.session.setup.levelDbfsRms}`);
+  const [durS, setDurS] = useState(null);
+  const p = session.positions.find((x) => x.id === meas.activePositionId);
+  useEffect(() => { services.measure.plannedDurationS().then(setDurS); }, [session.setup.blocks, session.setup.channels, store.get().audio.status, store.get().audio.openInfo]);
+  const chans = session.setup.channels;
+  const why = !p ? 'Choose a position first.' : services.audio.blockReason({ outs: chans.map((c) => c.out), kind: 'measure' }) || (durS === null ? 'The measurement engine is not ready.' : null);
+  const label = html`Measure ${p ? p.id : '—'} · ${chans.map((c) => c.name).join(' ')} · <span class="num">${num(session.setup.levelDbfsRms, 0)}</span> dBFS · <span class="num">${durS !== null ? Math.round(durS) : '—'}</span> s`;
+  const err = p ? meas.errors[p.id] : null;
+  return html`<section class="card run-panel" data-testid="run-panel" data-phase=${meas.phase}>
+    <${MicMeter} />
+    <div class="row start-row">
+      <${StartButton} label=${label} reason=${why} tip="ctl.measure-start" testid="measure-start"
+        value=${durS !== null ? `Multi-noise on ${chans.map((c) => `ch ${c.out + 1}`).join(', ')}, ${num(session.setup.levelDbfsRms, 1)} dBFS RMS per channel, ${num(durS, 1)} s` : undefined}
+        run=${async () => { const r = await services.measure.start(p.id); if (!r.ok) store.set((s) => ({ ...s, measure: { ...s.measure, errors: { ...s.measure.errors, [p.id]: { code: 'refused', message: r.reason } } } })); }} />
+      <label class="lbl small" data-tip="ctl.start-delay">Start delay</label>
+      <select class="select slim" value=${meas.startDelayS} data-tip="ctl.start-delay" aria-label="Start delay" disabled=${meas.phase !== 'idle'}
+        onChange=${(e) => store.set((s) => ({ ...s, measure: { ...s.measure, startDelayS: Number(e.target.value) } }))}>
+        ${[0, 3, 5, 10].map((v) => html`<option value=${v}>${v} s</option>`)}</select>
+      <${SafetyLink} />
+    </div>
+    ${meas.phase === 'countdown' ? html`<p class="countdown-note">Starts in <span class="num">${Math.max(0, Math.ceil((meas.countdownEndsAt - Date.now()) / 1000))}</span> s · <span class="dim">Esc cancels</span></p>` : null}
+    ${meas.phase === 'playing' && meas.progress ? html`<${Progress} pr=${meas.progress} />` : null}
+    ${meas.phase === 'analysing' ? html`<p class="analysing"><span class="spinner" aria-hidden="true"></span> Analysing… <span class="dim small">Esc cancels</span></p>` : null}
+    ${err ? html`<${Msg} kind="error" text=${err.code === 'refused' ? err.message : `Measurement ${p.id} failed: ${codeText(err.code)}`} fix=${err.code === 'refused' ? null : err.message} />` : null}
+  </section>`;
+}
+
+function MeasureMain() {
+  const ready = useStore(readyToMeasure);
+  const st = useStore(setupStatus);
+  const session = useStore((s) => s.session);
+  const meas = useStore((s) => s.measure);
+  const measurements = useStore((s) => s.measurements);
+  useEffect(() => {
+    if (!session.positions.length) updateSession((s) => ({ ...s, positions: makePositions() }));
+    else if (!meas.activePositionId) store.set((s) => ({ ...s, measure: { ...s.measure, activePositionId: nextPosition(s.session, s.measurements) } }));
+  }, [session.positions.length]);
+  if (!ready && meas.phase === 'idle') {
+    const missing = [st.devices !== 'ok' && 'audio devices', st.channels !== 'ok' && 'channel map', st.safety !== 'ok' && 'safety check'].filter(Boolean).join(', ');
+    return html`<${Empty} icon="◎" line=${`Finish setup first: ${missing}.`} action=${html`<${Button} kind="primary" tip="nav.setup" onClick=${() => { location.hash = '#/setup'; }}>Go to Setup</${Button}>`} />`;
+  }
+  void measurements;
+  return html`<div class="measure">
+    <${Guidance} />
+    <${RunPanel} />
+    ${meas.phase === 'review' && meas.pendingResult ? html`<${ResultCard} pr=${meas.pendingResult} />` : null}
+  </div>`;
+}
+
+function MeasureInspector() {
+  const session = useStore((s) => s.session);
+  const meas = useStore((s) => s.measure);
+  const last = meas.pendingResult?.measurement;
+  const locked = meas.phase !== 'idle' ? 'Locked while a run is in progress or under review.' : false;
+  const setBlocks = (b) => services.session.update((s) => ({ ...s, setup: { ...s.setup, blocks: Math.max(1, Math.min(10, b)) } }));
+  return html`<div class="section-title">Run parameters</div>
+    <div class="panel-pad">
+      <div class="kv"><span class="k" data-tip="term.block" tabindex="0">Blocks</span>
+        <span class="v"><label class="field numeric" data-tip="ctl.blocks" data-tip-reason=${locked || undefined}>
+          <input type="number" min="1" max="10" step="1" value=${session.setup.blocks} readOnly=${!!locked} aria-label="Blocks" data-testid="blocks"
+            onChange=${(e) => setBlocks(parseInt(e.target.value, 10) || 3)} /></label></span></div>
+    </div>
+    <${KV} k="Channels in run" v=${session.setup.channels.map((c) => c.name).join(' ')} tip="term.multi-noise" />
+    <${KV} k="Stimulus" v="Periodic pink (multi-noise)" tip="term.periodic-noise" />
+    <${KV} k="Period" v=${last?.plan ? `${last.plan.periodSamples} samples` : 'auto (per rate)'} tip="term.period" />
+    <${KV} k="Hadamard order" v=${last?.plan ? String(last.plan.hadamardOrder) : '—'} tip="term.hadamard" />
+    <${KV} k="Log sweep" v="planned" tip="term.log-sweep" cls="dim" />
+    ${last ? html`<div class="section-title">Last run (raw)</div>
+      <${KV} k="Status" v=${last.status} tip="ctl.measure-warning" />
+      <${KV} k="Engine" v=${last.analysis?.engineVersion ?? '—'} tip="status.engine" />
+      <${KV} k="Drift" v=${last.analysis?.driftPpm !== undefined ? ppm(last.analysis.driftPpm) : '—'} tip="term.drift" />
+      <${KV} k="Residual drift" v=${last.analysis?.residualDriftPpm !== undefined ? ppm(last.analysis.residualDriftPpm) : '—'} tip="term.residual-drift" />
+      <${KV} k="Ambient" v=${last.analysis?.ambientDbfs !== undefined ? `${num(last.analysis.ambientDbfs, 1)} dBFS` : '—'} tip="term.room-noise" />
+      <${KV} k="Input peak" v=${last.capture?.peakDbfs !== undefined ? `${num(last.capture.peakDbfs, 1)} dBFS` : '—'} tip="term.clipping" />
+      ${last.channels.map((c) => html`<${KV} k=${`${c.role} IR peak/noise`} v=${c.quality?.irPeakToNoiseDb !== undefined ? `${num(c.quality.irPeakToNoiseDb, 1)} dB` : '—'} tip="term.noise-floor" />`)}` : null}`;
+}
+
+export function MeasureView() {
+  return { rail: html`<${PositionList} />`, main: html`<${MeasureMain} />`, inspector: html`<${MeasureInspector} />` };
+}

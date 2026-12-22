@@ -1,7 +1,7 @@
 // Overlays: glossary + shortcuts (ux-spec §3.2, §6.3), dialogs, toasts, banner.
 import { html } from '../html.js';
 import { useState, useEffect, useRef } from 'preact/hooks';
-import { useStore, setUi, services } from '../context.js';
+import { useStore, setUi, services, store } from '../context.js';
 import { TIPS, GROUPS } from '../tips.js';
 import { Button } from './ui.js';
 import { SafetyDialog } from './safety.js';
@@ -88,6 +88,39 @@ function DeleteDialog({ id }) {
   </${Dialog}>`;
 }
 
+function RenamePositionDialog({ id }) {
+  const session = useStore((s) => s.session);
+  const p = session && session.positions.find((x) => x.id === id);
+  const [label, setLabel] = useState(p ? p.label : '');
+  const [note, setNote] = useState(p ? p.note || '' : '');
+  const close = () => setUi({ dialog: null });
+  if (!p) return null;
+  const ok = () => { services.session.update((s) => ({ ...s, positions: s.positions.map((q) => (q.id === id ? { ...q, label: label.trim() || q.label, note: note.trim() } : q)) })); close(); };
+  return html`<${Dialog} heading=${`Rename ${id}`} onClose=${close} footer=${html`
+      <${Button} kind="quiet" tip="ctl.close-dialog" onClick=${close}>Cancel</${Button}>
+      <${Button} kind="primary" tip="ctl.pos-rename" onClick=${ok}>Save</${Button}>`}>
+    <div class="form-grid"><label class="lbl">Label</label><input class="text-input" value=${label} onInput=${(e) => setLabel(e.target.value)} aria-label="Position label" data-tip="ctl.pos-rename" />
+      <label class="lbl">Placement</label><input class="text-input" value=${note} onInput=${(e) => setNote(e.target.value)} aria-label="Placement note" data-tip="ctl.position" /></div>
+  </${Dialog}>`;
+}
+
+function DeletePositionDialog({ id }) {
+  const close = () => setUi({ dialog: null });
+  const del = async () => {
+    close();
+    const st = store.get();
+    const ids = Object.values(st.measurements).filter((m) => m.positionId === id).map((m) => m.id);
+    store.set((x) => { const measurements = { ...x.measurements }; for (const i of ids) delete measurements[i]; return { ...x, measurements }; });
+    services.session.update((s) => ({ ...s, positions: s.positions.filter((q) => q.id !== id), measurementIds: s.measurementIds.filter((i) => !ids.includes(i)) }));
+    if (services.db) for (const i of ids) await services.db.measurements.delete(i);
+  };
+  return html`<${Dialog} heading=${`Delete ${id}`} onClose=${close} footer=${html`
+      <${Button} kind="quiet" tip="ctl.close-dialog" onClick=${close}>Cancel</${Button}>
+      <${Button} kind="danger" tip="ctl.pos-delete" onClick=${del}>Delete</${Button}>`}>
+    <p>Delete position <b>${id}</b> and its measurement? This can't be undone.</p>
+  </${Dialog}>`;
+}
+
 export function Overlays() {
   const overlay = useStore((s) => s.ui.overlay);
   const dialog = useStore((s) => s.ui.dialog);
@@ -97,6 +130,8 @@ export function Overlays() {
     ${dialog && dialog.kind === 'rename' ? html`<${RenameDialog} />` : null}
     ${dialog && dialog.kind === 'delete' ? html`<${DeleteDialog} id=${dialog.id} />` : null}
     ${dialog && dialog.kind === 'safety' ? html`<${SafetyDialog} />` : null}
+    ${dialog && dialog.kind === 'rename-position' ? html`<${RenamePositionDialog} id=${dialog.id} />` : null}
+    ${dialog && dialog.kind === 'delete-position' ? html`<${DeletePositionDialog} id=${dialog.id} />` : null}
     <div class="toasts" role="status" aria-live="polite">${toasts.map((t) => html`<div class="toast" key=${t.id}>${t.text}</div>`)}</div>`;
 }
 

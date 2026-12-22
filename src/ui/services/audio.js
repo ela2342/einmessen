@@ -14,11 +14,11 @@ const BACKSTOP_EXTRA_S = 2;
 const STOPPED_SHOW_MS = 2000;
 
 /** Use the engine's adapter + governor (src/engine/index.js); the UI mock (no sound) only if the engine isn't there. */
-export async function resolveAdapter(kind) {
+export async function resolveAdapter(kind, opts = {}) {
   let eng = null;
   try { eng = await import('../../engine/index.js'); } catch { /* engine entry not there yet */ }
   if (eng && typeof eng.createAdapter === 'function' && typeof eng.SafetyGovernor === 'function' && typeof eng.pinkProgram === 'function') {
-    return { adapter: await createEngineBridge(eng, kind), source: 'engine' };
+    return { adapter: await createEngineBridge(eng, kind, opts), source: 'engine' };
   }
   return { adapter: createMockAdapter(), source: 'mock' };
 }
@@ -29,6 +29,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
   let current = null;                // { playback, kind, backstop }
   let stoppedTimer = 0;
   let lastRaiseAt = -Infinity;
+  const stopListeners = new Set();   // notified after every effective stop (reason): the measure service discards its run
 
   const get = () => store.get();
   const setAudio = (fn) => store.set((s) => ({ ...s, audio: fn(s.audio) }));
@@ -49,6 +50,8 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     // any disarm by the engine (e.g. heartbeat trip) → the checklist must be completed again (UI follows the governor)
     a.on && a.on('state', (st) => {
       if (st === 'closed' || st === 'suspended' || st === 'interrupted') { stopAll('device'); disarm('audio ' + st); }
+      // the output itself has ended (a measurement still captures its silent post-roll): the backstop is satisfied
+      else if (st === 'idle' && current) clearTimeout(current.backstop);
     });
     a.on && a.on('error', (e) => {
       stopAll(e && e.code === 'aborted' && /hidden/.test(e.message || '') ? 'hidden' : 'device');
@@ -62,9 +65,10 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
   function stopAll(reason = 'button') {
     if (adapter) adapter.stopAll();                        // first, before anything else
     const had = !!current || !!get().audio.countdown;
-    if (current) { clearTimeout(current.backstop); current = null; }
+    if (current) { clearTimeout(current.backstop); const pb = current.playback; current = null; try { pb.stop(); } catch { /* idempotent */ } }
     const cd = get().audio.countdown;
     if (cd && cd.timer) clearTimeout(cd.timer);
+    for (const fn of stopListeners) { try { fn(reason, had); } catch { /* never block a stop */ } }   // also when silent (analysing)
     if (!had) return false;
     clearTimeout(stoppedTimer);
     setAudio((a) => ({ ...a, playing: null, countdown: null, outputState: 'stopped', stopReason: reason, stoppedAt: Date.now() }));
@@ -90,17 +94,42 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     return levels;
   }
 
-  /** Why output can't start now (ux-spec §5.3 priority), or null. */
+  /** Why output can't start now (ux-spec §5.5 priority), or null. */
   function blockReason({ outs = [], kind } = {}) {
     const a = get().audio;
     if (!adapter || a.status !== 'open') return 'Open audio in Setup first.';
     if (!adapter.governor.armed) return 'Complete the safety check first.';
-    if (a.playing || a.countdown) return 'Stop the current output first.';
-    if (kind === 'measure' && get().measure.phase === 'review') return 'Keep or discard the last result first.';
     const levels = outs.length ? channelLevels(outs) : {};
     const err = adapter.governor.check({ signalType: kind === 'measure' ? 'multinoise' : 'pink', channels: outs, levelsDbfs: levels, maxDurationS: 1 });
     if (err && err.code !== 'not-armed' && err.code !== 'not-open') return `Not allowed by the safety policy: ${err.message}`;
+    if (a.playing || a.countdown) return 'Stop the current output first.';
+    if (kind === 'measure' && get().measure.phase === 'review') return 'Keep or discard the last result first.';
+    if (kind === 'measure' && get().measure.phase === 'analysing') return 'The last run is still being analysed.';
     return null;
+  }
+
+  /**
+   * Output driven by another service (measurement: runMeasurement plays through the same adapter + governor).
+   * `stop` is called synchronously by stopAll (it must abort the run). Returns a handle with end().
+   */
+  function beginExternal({ kind, label, outs, levelDbfs, durationS, outputEndsS = durationS }, stop) {
+    const s = get().session;
+    const chs = outs.map((o) => s.setup.channels.find((c) => c.out === o));
+    const entry = { playback: { stop }, kind };
+    // AE: backstop = end of the actual output + 2 s; it must never fire in a normal run (post-roll is silent)
+    entry.backstop = setTimeout(() => { if (current === entry) stopAll('backstop'); }, (outputEndsS + BACKSTOP_EXTRA_S) * 1000);
+    current = entry;
+    setAudio((a) => ({ ...a, refusal: null, countdown: null, outputState: 'playing',
+      playing: { kind, outs, channels: chs.map((c, i) => (c ? c.role : String(outs[i] + 1))), names: chs.map((c, i) => (c ? c.name : String(outs[i] + 1))),
+        levelDbfs, startedAt: Date.now(), durationS, label } }));
+    return { end: () => onEnded(entry), active: () => current === entry };
+  }
+
+  /** Visible, cancellable countdown before a run (Esc/STOP cancel it through stopAll). */
+  function countdown(seconds, label, onDone) {
+    const endsAt = Date.now() + seconds * 1000;
+    const timer = setTimeout(() => { if (get().audio.countdown && get().audio.countdown.endsAt === endsAt) { setAudio((a) => ({ ...a, countdown: null })); onDone(); } }, seconds * 1000);
+    setAudio((a) => ({ ...a, countdown: { endsAt, label, timer } }));
   }
 
   /** Start a fixed-duration pink-noise output on one channel. Never called by keyboard shortcuts. */
@@ -200,11 +229,12 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     stopAll('device'); disarm('device change');
     setAudio((a) => ({ ...a, status: 'opening', error: null }));
     try {
-      const info = await adapter.open({ outputId, inputId, sampleRate: 48000, inputChannel });
+      const info = await adapter.open({ outputId, inputId, inputChannel });
       const d = get().audio.devices;
       const outL = d.outputs.find((x) => x.id === outputId)?.label ?? null, inL = d.inputs.find((x) => x.id === inputId)?.label ?? null;
       setAudio((a) => ({ ...a, status: 'open', openInfo: info, selected: { outputId, inputId, inputChannel } }));
-      applySetup({ outputLabel: outL, inputLabel: inL });
+      const hasMeasurements = (get().session?.measurementIds || []).length > 0;
+      applySetup({ outputLabel: outL, inputLabel: inL, ...(hasMeasurements ? {} : { sampleRate: info.sampleRate }) });   // D-035: one rate per session
       syncGovernor();
       return info;
     } catch (e) {
@@ -237,7 +267,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
   }
 
   return {
-    init, stopAll, start, blockReason, setLevel, setTrim, onSessionOpened, restoreLevel, listDevices, open, arm, disarm,
+    init, stopAll, start, blockReason, beginExternal, countdown, onStop: (fn) => { stopListeners.add(fn); return () => stopListeners.delete(fn); }, setLevel, setTrim, onSessionOpened, restoreLevel, listDevices, open, arm, disarm,
     get adapter() { return adapter; }, get source() { return adapterSource; }, LEVEL_DEFAULT,
   };
 }

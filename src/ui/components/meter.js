@@ -1,0 +1,37 @@
+// Live mic input meter (ux-spec §1.5): RMS bar, peak-hold tick, room-noise and clip marks, target zone, numbers.
+import { html } from '../html.js';
+import { useState, useEffect, useRef } from 'preact/hooks';
+import { useStore, services } from '../context.js';
+import { num } from '../format.js';
+
+export function MicMeter() {
+  const open = useStore((s) => s.audio.status === 'open');
+  const roomNoise = useStore((s) => s.session?.roomNoise);
+  const [m, setM] = useState(null);
+  const peakHold = useRef({ v: -120, at: 0 });
+  useEffect(() => {
+    if (!open || !services.audio.adapter?.meter) return undefined;
+    return services.audio.adapter.meter((x) => setM(x));
+  }, [open]);
+  if (!open) return html`<div class="meter off" data-tip="ctl.mic-meter" tabindex="0"><span class="dim small">Mic meter: open audio first.</span></div>`;
+  const rms = m ? m.rmsDbfs : -120, peak = m ? m.peakDbfs : -120;
+  const nowT = Date.now();
+  if (peak > peakHold.current.v || nowT - peakHold.current.at > 1500) peakHold.current = { v: peak, at: nowT };
+  const lo = -90, hi = 0, pos = (v) => `${(100 * (Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo)).toFixed(2)}%`;
+  const noise = roomNoise ? roomNoise.dbfsRms : null;
+  const above = noise !== null ? rms - noise : null;
+  return html`<div class="meter-wrap">
+    <div class="meter" data-tip="ctl.mic-meter" tabindex="0" data-tip-value=${`RMS ${num(rms, 2)} dBFS · peak ${num(peak, 2)} dBFS${noise !== null ? ` · room noise ${num(noise, 1)} dBFS` : ''}`} data-testid="mic-meter">
+      ${noise !== null ? html`<div class="zone" style=${`left:${pos(noise + 25)}; right:${`calc(100% - ${pos(-12)})`}`}></div>` : null}
+      <div class="rms" style=${`width:${pos(rms)}`}></div>
+      <div class="peak" style=${`left:${pos(peakHold.current.v)}`}></div>
+      ${noise !== null ? html`<div class="mark noise" style=${`left:${pos(noise)}`}><span>room</span></div>` : null}
+      <div class="mark clip" style=${`left:${pos(-1)}`}><span>clip</span></div>
+    </div>
+    <div class="meter-num"><span class="num big">${num(rms, 1)}</span><span class="unit"> dBFS RMS</span> <span class="dim">/</span> <span class="num">${num(peak, 1)}</span><span class="unit"> peak</span></div>
+    <div class="small meter-guide">Mic <span class="num">${num(rms, 0)}</span> dBFS${noise !== null ? html` · room <span class="num">${num(noise, 0)}</span> → <span class="num">${num(above, 0, { sign: true })}</span> dB above room ${above >= 25 ? html`<span class="ok-glyph">✓</span>` : html`<span class="warn-glyph">!</span>`}` : html` · <span class="dim">record room noise for the SNR guide</span>`}${' '}
+      · peak <span class="num">${num(peak, 0)}</span> ${peak <= -12 ? html`<span class="ok-glyph">✓</span>` : html`<span class="warn-glyph">!</span>`}
+      <span class="dim"> (rough guide: ≥ +25 dB above room, peak ≤ −12 dBFS)</span></div>
+  </div>`;
+}
+
