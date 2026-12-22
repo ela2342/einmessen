@@ -1,7 +1,7 @@
 # einmessen — UX specification
 
 Owner: UX Specialist (advisory). Implemented by worker-ui (`src/ui/`, `index.html`, `src/styles/`).
-Status: v1.16, 2026-12-22 (AD challenge X-1…X-12 incorporated, docs/challenges.md §3; AE answers incorporated, engine-spec §5; presets dj/dj-lowlatency/live per design-spec v1.1). Questions go to the UX Specialist; changes to this file go through the UX Specialist.
+Status: v1.17, 2026-12-22 (AD challenge X-1…X-12 incorporated, docs/challenges.md §3; AE answers incorporated, engine-spec §5; presets dj/dj-lowlatency/live per design-spec v1.1). Questions go to the UX Specialist; changes to this file go through the UX Specialist.
 
 Owner requirement (verbatim): *"Make sure the UI looks slick, is usable and easy to understand, tooltips everywhere, good
 flows, good information density suitable for engineers."*
@@ -650,6 +650,7 @@ Short line, then *Why* line. Use these texts verbatim; improve wording only thro
 | `term.mlp` | MLP | Main listening position: where the head is. Marked ★. | Reference for guidance and weighting. |
 | `term.cluster` | Cluster | Positions tagged as head cluster (◎); preset from the pattern, editable. MLP always in. | Used for the bass when "Bass from head cluster" is on. |
 | `term.position-spread` | Position spread | Min, max and σ across positions at the cursor frequency. | Large spread → no single filter fits all positions there. |
+| `ctl.spread-band` | Spread band | Shaded ±σ of the positions around each average. | Narrow: one filter suits the whole area. Wide: no single filter can. |
 | `term.smoothing` | Fractional-octave smoothing | Averages the response over a band 1/n octave wide around each frequency. | Fine where room modes are real and fixable, broad where only tonal balance is audible. |
 | `term.var-smoothing` | Variable smoothing | 1/24 oct below 150 Hz → 1/6 at 600 Hz → 1/3 from 2 kHz. | Matches modal vs statistical room behaviour and hearing. Validated by leave-one-out. |
 | `term.complex-smoothing` | Complex smoothing | Smoothing of the complex response (used for phase and group delay). | Smoothing magnitude alone would make phase meaningless. |
@@ -674,6 +675,7 @@ Short line, then *Why* line. Use these texts verbatim; improve wording only thro
 | `term.cut-only` | Cut only | The correction never goes above 0 dB at any frequency, checked after windowing. | Boosts cost headroom and sub excursion, can't fill nulls and add ringing. Owner decision (D-002). |
 | `metric.max-cut` | Max cut | Deepest attenuation of the correction, with its frequency. | Deep cuts are usually room modes. Check that they aren't at a position-specific peak. |
 | `metric.max-gain` | Max gain | Highest gain of the final filter, 10 Hz–20 kHz. Must be ≤ 0 dB. | Proves cut-only survived windowing. Export is blocked above 0 dB. |
+| `metric.cut-only-trim` | Cut-only trim | Equal level cut applied to all filters so none goes above 0 dB after windowing. | Keeps the balance between drivers; 0.00 dB means none was needed. |
 | `ctl.cut-floor` | Cut floor | Deepest cut allowed (optional). | Limits the effect of a cut that only one position needs. |
 | `term.min-phase` | Minimum phase | Filter with the least possible delay for its magnitude. No pre-ringing. | Room modes and roll-offs are minimum phase, so a min-phase cut fixes their level and phase. |
 | `term.linear-phase` | Linear phase | Constant delay at all frequencies (symmetric IR). Adds latency and pre-ringing. | A linear-phase crossover sums with no phase rotation. |
@@ -1001,6 +1003,8 @@ doesn't explain. Coverage: required for every key in the groups *Safety and leve
 | `ctl.live-extend` | The live measurement stops after two minutes for safety. Click to keep going for another two minutes. | `ctl.stop` |
 | `term.reference-trace` | A frozen curve you saved, shown dashed, so you can see what changed since. | `term.snapshot` |
 | `term.continuous-verify` | Play test noise through your playback system with the new filters and watch how close the result is to the prediction. | `term.verify`, `term.prediction` |
+| `metric.cut-only-trim` | If windowing pushed any filter slightly above 0 dB, all filters are turned down by the same small amount so the cut-only rule holds and the balance between speakers stays the same. Usually 0. | `term.cut-only`, `metric.max-gain` |
+| `ctl.spread-band` | The shaded area shows how much the positions differ. Where it's narrow, the correction helps everywhere; where it's wide (often in the bass), it can only help on average. | `term.position-spread` |
 
 ### 3.5 Help panel
 

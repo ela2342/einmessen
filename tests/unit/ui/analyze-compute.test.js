@@ -1,7 +1,7 @@
 // Analyze curves from a REAL engine measurement (sim adapter, inline client): finite, plausible, average/spread maths.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { channelCurves, spatialAverage, spreadAt, timeCurves, analyzeGrid, varWidthOct, smoothedPower } from '../../../src/ui/analyze/compute.js';
+import { channelCurves, spatialAverage, spreadAt, timeCurves, analyzeGrid, varWidthOct, smoothedPower, computeAnalyze } from '../../../src/ui/analyze/compute.js';
 
 let eng = null;
 try { eng = await import('../../../src/engine/index.js'); } catch { /* not there */ }
@@ -72,4 +72,30 @@ test('spatial average of P identical results = same magnitude, SNR + 10·log10(P
   const single = 10 * Math.log10((1e-5 - 1e-8) / 1e-8);
   assert.ok(Math.abs(avg.snrDb[0] - (single + 10 * Math.log10(4))) < 1e-9);
   assert.deepEqual(spreadAt([c, c], 0), { min: -50, max: -50, sigma: 0, n: 2 });
+});
+
+test('BUG-011 / A21: a cal loaded AFTER measuring (measurement.micCalId = null) moves Analyze by exactly −3 dB', { skip, timeout: 60000 }, async () => {
+  const m = { ...(await measurement()), id: 'M1', micCalId: null };
+  const lines = Array.from({ length: 20 }, (_, i) => `${(10 * 2 ** (i * 0.6)).toFixed(3)} 3`).join('\n');
+  const cal = { id: 'C3', ...eng.parseMicCal(`${lines}\n`, 'plus3.txt') };
+  const args = { display: eng.display, ids: ['M1'], smoothing: '1/6', getMeasurement: async () => m, getMicCal: async (id) => (id === 'C3' ? cal : null) };
+  const before = await computeAnalyze({ ...args, calId: null });
+  const after = await computeAnalyze({ ...args, calId: 'C3' });
+  assert.equal(before.records.M1.uncalibrated, true);
+  assert.equal(after.records.M1.uncalibrated, false, 'label updates');
+  const a = before.byRole.L.avg.magDb, b = after.byRole.L.avg.magDb;
+  for (let i = 0; i < a.length; i += 31) if (Number.isFinite(a[i])) assert.ok(Math.abs(b[i] - a[i] + 3) < 1e-6, `${before.fHz[i]} Hz: ${b[i] - a[i]}`);
+});
+
+test('UX A1: Var smoothing applies the variable width everywhere (at 300 Hz it equals a fixed varWidth(300) smoothing)', { skip }, () => {
+  const n = 32769, df = 48000 / 65536, u = (() => { let a = 7; return () => { a = (a * 1103515245 + 12345) % 2147483648; return a / 2147483648; }; })();
+  const p = Float64Array.from({ length: n }, () => 0.5 + u());
+  const fHz = Float64Array.from([60, 300, 600, 5000]);
+  const v = smoothedPower(eng.display, p, df, fHz, 'var');
+  for (let i = 0; i < fHz.length; i++) {
+    const w = Math.round(varWidthOct(fHz[i]) * 96) / 96;
+    const fixed = eng.display.smoothPower(p, df, Float64Array.from([fHz[i]]), { oct: w, minBins: 1, kMin: 1 })[0];
+    assert.ok(Math.abs(v[i] - fixed) < 1e-12, `${fHz[i]} Hz`);
+  }
+  assert.ok(varWidthOct(300) > 1 / 12 && varWidthOct(300) < 1 / 6);
 });

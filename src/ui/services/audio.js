@@ -13,8 +13,16 @@ export const DURATION = { levelCheck: 30, identify: 1 };
 const BACKSTOP_EXTRA_S = 2;
 const STOPPED_SHOW_MS = 2000;
 
+/** Audio off (architecture §3.1 AD ruling: no ?audio= parameter → no adapter at all). Refuses everything, no device access. */
+export function createOffAdapter() {
+  const refuse = () => { throw Object.assign(new Error('Audio is off.'), { code: 'audio-off' }); };
+  return { kind: 'off', governor: { policy: { kind: 'strict', capDbfsRms: -35, channels: [], signalTypes: [] }, armed: false, arm: refuse, disarm() {}, check: () => Object.assign(new Error('Audio is off.'), { code: 'audio-off' }) },
+    listDevices: async () => ({ inputs: [], outputs: [] }), open: async () => refuse(), close: async () => {}, play: refuse, meter: () => () => {}, stopAll() {}, on: () => () => {} };
+}
+
 /** Use the engine's adapter + governor (src/engine/index.js); the UI mock (no sound) only if the engine isn't there. */
 export async function resolveAdapter(kind, opts = {}) {
+  if (kind !== 'sim' && kind !== 'webaudio') return { adapter: createOffAdapter(), source: 'off' };
   let eng = null;
   try { eng = await import('../../engine/index.js'); } catch { /* engine entry not there yet */ }
   if (eng && typeof eng.createAdapter === 'function' && typeof eng.SafetyGovernor === 'function' && typeof eng.pinkProgram === 'function') {
@@ -44,7 +52,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
 
   function init(a, source) {
     adapter = a; adapterSource = source;
-    setAudio((x) => ({ ...x, adapterKind: source === 'mock' ? 'mock' : a.kind, outputState: 'idle' }));
+    setAudio((x) => ({ ...x, adapterKind: source === 'mock' ? 'mock' : source === 'off' ? 'off' : a.kind, outputState: 'idle' }));
     syncGovernor();
     // engine events: context lost/closed/suspended → stop; errors (gate trip, device lost, tab hidden) → stop + banner;
     // any disarm by the engine (e.g. heartbeat trip) → the checklist must be completed again (UI follows the governor)

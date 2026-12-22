@@ -101,20 +101,44 @@ function VariantRail() {
     <p class="panel-pad dim small">Shift+click a second card to compare.</p>`;
 }
 
-function curvePanels(r, rB) {
+/** Main panel "Target & correction (per channel)" (UX D2): target, measured before (40 %), corrected, compare dashed. */
+function targetPanels(r, rB) {
   if (!r?.grid?.f) return [];
   const f = r.grid.f, c = r.curves || {};
-  const mag = [], pred = [];
-  for (const [role, y] of Object.entries(c.measured || {})) mag.push({ id: `m-${role}`, role: 'before', channelRole: role, source: 'design', x: f, y, label: `${role} measured` });
-  if (c.target) { mag.push({ id: 'target', role: 'target', channelRole: 'target', source: 'design', x: f, y: c.target }); pred.push({ id: 'p-target', role: 'target', channelRole: 'target', source: 'design', x: f, y: c.target }); }
-  for (const [role, y] of Object.entries(c.correction || {})) mag.push({ id: `c-${role}`, role: 'correction', channelRole: role, source: 'design', x: f, y: Float32Array.from(y, (v, i) => v + (c.measured?.[role]?.[i] ?? 0)), label: `${role} corrected` });
-  if (c.predicted) for (const [pos, pairs] of Object.entries(c.predicted)) for (const [pair, y] of Object.entries(pairs)) pred.push({ id: `pp-${pos}-${pair}`, role: 'position', channelRole: pair.split('+')[0], positionId: `${pos} ${pair}`, source: 'design', x: f, y });
-  if (c.predictedAverage) pred.push({ id: 'pavg', role: 'prediction', channelRole: 'sum', source: 'design', x: f, y: c.predictedAverage, label: 'Predicted avg' });
-  if (rB?.curves?.predictedAverage && rB.grid?.f) pred.push({ id: 'pavgB', role: 'compare', channelRole: 'sum', source: 'design', x: rB.grid.f, y: rB.curves.predictedAverage, label: 'B predicted avg' });
-  if (rB?.curves?.correction && rB.grid?.f) for (const [role, y] of Object.entries(rB.curves.correction)) mag.push({ id: `cB-${role}`, role: 'compare', channelRole: role, compare: true, source: 'design', x: rB.grid.f, y: Float32Array.from(y, (v, i) => v + (rB.curves.measured?.[role]?.[i] ?? 0)), label: `B ${role} corrected` });
-  const panels = [{ id: 'target', kind: 'mag', height: 3, series: mag }];
-  if (pred.length > 1) panels.push({ id: 'pred', kind: 'mag', height: 2, series: pred });
-  return panels;
+  const s = [];
+  if (c.target) s.push({ id: 'target', role: 'target', channelRole: 'target', source: 'design', x: f, y: c.target });
+  for (const [role, y] of Object.entries(c.measured || {})) s.push({ id: `m-${role}`, role: 'before', channelRole: role, source: 'design', x: f, y, label: `${role} before` });
+  for (const [role, y] of Object.entries(c.correction || {})) s.push({ id: `c-${role}`, role: 'average', channelRole: role, source: 'design', x: f, y: Float32Array.from(y, (v, i) => v + (c.measured?.[role]?.[i] ?? 0)), label: `${role} corrected` });
+  if (rB?.curves?.correction && rB.grid?.f) for (const [role, y] of Object.entries(rB.curves.correction)) s.push({ id: `cB-${role}`, role: 'compare', channelRole: role, compare: true, source: 'design', x: rB.grid.f, y: Float32Array.from(y, (v, i) => v + (rB.curves.measured?.[role]?.[i] ?? 0)), label: `B ${role} corrected` });
+  return [{ id: 'target', kind: 'mag', height: 1, series: s, overlays: designOverlays(r) }];
+}
+
+/** Prediction panel "Prediction (summed per input)": per-position thin, predicted average bold, target dashed. */
+function predictionPanels(r, rB, showBefore) {
+  if (!r?.grid?.f) return [];
+  const f = r.grid.f, c = r.curves || {};
+  const s = [];
+  if (c.target) s.push({ id: 'p-target', role: 'target', channelRole: 'target', source: 'design', x: f, y: c.target });
+  if (c.predicted) for (const [pos, pairs] of Object.entries(c.predicted)) for (const [pair, y] of Object.entries(pairs)) s.push({ id: `pp-${pos}-${pair}`, role: 'position', channelRole: pair.split('+')[0], positionId: `${pos} ${pair}`, source: 'design', x: f, y });
+  if (c.predictedAverage) s.push({ id: 'pavg', role: 'prediction', channelRole: 'sum', source: 'design', x: f, y: c.predictedAverage, label: 'Predicted avg' });
+  if (showBefore) for (const [role, y] of Object.entries(c.measured || {})) s.push({ id: `pm-${role}`, role: 'before', channelRole: role, source: 'design', x: f, y, label: `${role} before` });
+  if (rB?.curves?.predictedAverage && rB.grid?.f) s.push({ id: 'pavgB', role: 'compare', channelRole: 'sum', source: 'design', x: rB.grid.f, y: rB.curves.predictedAverage, label: 'B predicted avg' });
+  return s.length > 1 ? [{ id: 'pred', kind: 'mag', height: 1, series: s }] : [];
+}
+
+/** UX D3 (P0): correction ranges as translucent bands (held regions hatched), static crossover and sub HP markers. */
+function designOverlays(r) {
+  const p = r.params || {}, o = [];
+  const roles = (p.channels || []).map((c) => c.role);
+  const band = (role, lohi) => { if (!lohi) return; o.push({ type: 'xband', x0: lohi[0], x1: lohi[1], channelRole: role, alpha: 0.07 }); };
+  for (const c of p.channels || []) band(c.role, c.kind === 'sub' ? p.correction?.bandsHz?.sub : p.correction?.bandsHz?.main);
+  const lo = Math.min(...[p.correction?.bandsHz?.main?.[0], p.correction?.bandsHz?.sub?.[0]].filter(Number.isFinite));
+  const hi = Math.max(...[p.correction?.bandsHz?.main?.[1], p.correction?.bandsHz?.sub?.[1]].filter(Number.isFinite));
+  if (Number.isFinite(lo)) o.push({ type: 'xband', x0: 10, x1: lo, hatch: 'rgba(200,205,214,0.10)', label: 'held' });
+  if (Number.isFinite(hi)) o.push({ type: 'xband', x0: hi, x1: 24000, hatch: 'rgba(200,205,214,0.10)', label: 'held' });
+  if (p.crossover?.fcHz) o.push({ type: 'vline', x: p.crossover.fcHz, dash: [4, 3], label: `L-R${p.crossover.order ?? 4} ${p.crossover.fcHz} Hz` });
+  if (p.subHighpass?.fcHz && roles.includes('Sub')) o.push({ type: 'vline', x: p.subHighpass.fcHz, dash: [2, 3], label: `HP L-R${p.subHighpass.order ?? 8} ${p.subHighpass.fcHz} Hz` });
+  return o;
 }
 
 function DesignMain() {
@@ -141,7 +165,9 @@ function DesignMain() {
     }
   }, [playing, n, presetsLoaded, (session.designIds || []).join(','), Object.keys(measurements).join(',')]);
   const r = designs[sel]?.result, rB = cmp ? designs[cmp]?.result : null;
-  const panels = useMemo(() => curvePanels(r, rB), [r, rB]);
+  const [showBefore, setShowBefore] = useState(false);
+  const tPanels = useMemo(() => targetPanels(r, rB), [r, rB]);
+  const pPanels = useMemo(() => predictionPanels(r, rB, showBefore), [r, rB, showBefore]);
   if (n < 3) {
     return html`<${Empty} icon="◇" line=${`Design needs at least 3 positions (you have ${n}). 5–7 recommended.`}
       action=${html`<${Button} kind="primary" tip="nav.measure" onClick=${() => { location.hash = '#/measure'; }}>Go to Measure</${Button}>`} />`;
@@ -163,13 +189,22 @@ function DesignMain() {
       action=${html`<${Button} kind="small" tip="ctl.allow-uncalibrated" onClick=${() => services.design.allowUncalibratedAll()} testid="allow-uncalibrated">Design without calibration</${Button}>`} />` : null}
     ${status === 'error' ? html`<${Msg} kind="error" text=${store.get().design.variants[sel].error} fix="Check the parameters; if the DSP engine failed to load, reload the page." />` : null}
     ${learning ? html`<div class="learn-caption"><div><b>Target:</b> ${PLOT_CAPTIONS.mag}</div><div><b>Prediction:</b> ${PLOT_CAPTIONS.prediction}</div></div>` : null}
-    <div class="plot-area">${r ? html`<${PlotStack} panels=${panels} xRange=${range.r} resetRange=${FREQ_PRESETS[range.k] || FREQ_PRESETS.full}
-      onXRange=${(rr) => setRange({ k: null, r: rr })} fade=${false} computing=${status === 'running'} stale=${services.design.isStale(sel)} heading="Target and prediction" testid="design-plot" />`
-      : html`<${Empty} icon="◌" line=${status === 'running' ? 'Computing…' : 'Not computed yet.'} />`}</div>
+    ${r ? html`<div class="design-plots">
+      <div class="plot-title small"><b data-tip="term.correction-range" tabindex="0">Target & correction</b> <span class="dim">(per channel)</span></div>
+      <div class="plot-area"><${PlotStack} panels=${tPanels} xRange=${range.r} resetRange=${FREQ_PRESETS[range.k] || FREQ_PRESETS.full} syncKey="design"
+        onXRange=${(rr) => setRange({ k: null, r: rr })} fade=${false} computing=${status === 'running'} stale=${services.design.isStale(sel)} heading="Target and correction" testid="design-plot" /></div>
+      ${pPanels.length ? html`<div class="plot-title small"><b data-tip="term.prediction" tabindex="0">Prediction</b> <span class="dim">(summed per input, e.g. L+Sub)</span>
+        <label class="small" data-tip="ctl.show-before"><input type="checkbox" checked=${showBefore} onChange=${(e) => setShowBefore(e.target.checked)} /> measured before</label></div>
+      <div class="plot-area"><${PlotStack} panels=${pPanels} xRange=${range.r} resetRange=${FREQ_PRESETS[range.k] || FREQ_PRESETS.full} syncKey="design"
+        onXRange=${(rr) => setRange({ k: null, r: rr })} fade=${false} computing=${status === 'running'} heading="Prediction" testid="design-prediction" /></div>` : null}
+    </div>` : html`<${Empty} icon="◌" line=${status === 'running' ? 'Computing…' : 'Not computed yet.'} />`}
   </div>`;
 }
 
 // ---------------------------------------------------------------------------------------------------- inspector
+
+const GROUP_TIPS = { Target: 'term.target', Averaging: 'term.spatial-average', Correction: 'term.correction-range', Crossover: 'term.crossover',
+  Sub: 'term.sub-align', 'LF phase correction': 'term.lf-phase', Filter: 'term.pre-delay' };
 
 const FIELDS = [
   ['Target', [['target.shelfDb', 'Bass shelf', 'dB', 'term.bass-shelf', 0.5], ['target.shelfFlatBelowHz', 'Shelf low corner', 'Hz', 'term.bass-shelf', 1],
@@ -206,9 +241,9 @@ function ParamField({ id, params, preset, path, label, unit, tip, step }) {
   const dot = mod ? html`<button type="button" class="mod-dot" aria-label=${`Reset ${label} to default`} data-tip="ctl.reset-default"
     data-tip-value=${`Default: ${JSON.stringify(def)}`} onClick=${() => services.design.resetParam(id, resetPath)}>●</button>` : html`<span class="mod-dot-spacer"></span>`;
   let input;
-  if (unit === 'bool') input = html`<input type="checkbox" checked=${!!val} aria-label=${label} onChange=${(e) => setField(id, params, path, e.target.checked)} />`;
-  else if (Array.isArray(unit)) input = html`<select class="select slim" value=${val} aria-label=${label} onChange=${(e) => setField(id, params, path, e.target.value)}>${unit.map((u) => html`<option value=${u}>${u}</option>`)}</select>`;
-  else input = html`<label class="field numeric"><input type="number" step=${step} value=${val ?? ''} aria-label=${label}
+  if (unit === 'bool') input = html`<input type="checkbox" checked=${!!val} aria-label=${label} data-tip=${tip} onChange=${(e) => setField(id, params, path, e.target.checked)} />`;
+  else if (Array.isArray(unit)) input = html`<select class="select slim" value=${val} aria-label=${label} data-tip=${tip} onChange=${(e) => setField(id, params, path, e.target.value)}>${unit.map((u) => html`<option value=${u}>${u}</option>`)}</select>`;
+  else input = html`<label class="field numeric"><input type="number" step=${step} value=${val ?? ''} aria-label=${label} data-tip=${tip}
     onChange=${(e) => { const x = parseFloat(e.target.value); if (Number.isFinite(x)) setField(id, params, path, x); }} /><span class="unit">${unit}</span></label>`;
   return html`<div class="param-row" data-tip=${tip}><span class="k">${label}</span>${dot}${input}</div>`;
 }
@@ -228,12 +263,13 @@ function DesignInspector() {
     ${FIELDS.map(([group, fields]) => {
       const key = `design.${group}`, open = disc[key] ?? (group === 'Target');
       return html`<div class="param-group" key=${group}>
-        <button type="button" class="param-head" aria-expanded=${open} onClick=${() => setUi({ disclosures: { ...disc, [key]: !open } })}>${open ? '▾' : '▸'} ${group}</button>
+        <button type="button" class="param-head" aria-expanded=${open} aria-label=${`${group} parameters`} data-tip=${GROUP_TIPS[group] || 'term.variant'}
+          data-tip-value=${`${open ? 'Hide' : 'Show'} the ${group} parameters`} onClick=${() => setUi({ disclosures: { ...disc, [key]: !open } })}>${open ? '▾' : '▸'} ${group}</button>
         ${open ? fields.map(([path, label, unit, tip, step]) => html`<${ParamField} key=${path} id=${v.id} params=${params} preset=${preset} path=${path} label=${label} unit=${unit} tip=${tip} step=${step} />`) : null}
       </div>`;
     })}
-    <div class="param-row"><span class="k" data-tip="metric.latency">Latency budget</span><span class="mod-dot-spacer"></span>
-      <label class="field numeric"><input type="number" step="1" value=${v.latencyBudgetMs ?? ''} placeholder="—" aria-label="Latency budget"
+    <div class="param-row" data-tip="ctl.latency-budget"><span class="k">Latency budget</span><span class="mod-dot-spacer"></span>
+      <label class="field numeric" data-tip="ctl.latency-budget"><input type="number" step="1" value=${v.latencyBudgetMs ?? ''} placeholder="—" aria-label="Latency budget"
         onChange=${(e) => { const x = parseFloat(e.target.value); services.design.update(v.id, { latencyBudgetMs: Number.isFinite(x) ? x : null }); }} /><span class="unit">ms</span></label></div>
     ${r ? html`<div class="section-title">Metrics</div>
       ${Object.entries(typeof r.latencyMs === 'object' ? r.latencyMs : {}).map(([k, x]) => html`<${KV} k=${`Latency ${k}`} v=${fmtMs(x)} tip="metric.latency" />`)}
@@ -241,7 +277,7 @@ function DesignInspector() {
       <${KV} k="Summation loss" v=${r.alignment ? `${num(r.alignment.lossDb, 1)} dB (worst ${num(r.alignment.worstDb, 1)})` : '—'} tip="metric.summation-loss" />
       <${KV} k="Target level" v=${r.level ? `${num(r.level.targetLevelDb, 1)} dB` : '—'} tip="term.target-level" />
       <${KV} k="Make-up proposal" v=${r.makeupDb !== null && r.makeupDb !== undefined ? `${num(r.makeupDb, 1, { sign: true })} dB` : '—'} tip="metric.makeup" />
-      <${KV} k="Cut-only trim" v=${`${num(r.checks?.cutOnlyTrimDb ?? 0, 2)} dB`} tip="term.cut-only" />
+      <${KV} k="Cut-only trim" v=${`${num(r.checks?.cutOnlyTrimDb ?? 0, 2)} dB`} tip="metric.cut-only-trim" />
       ${Object.entries(r.checks?.maxGainDb || {}).map(([k, x]) => html`<${KV} k=${`Max gain ${k}`} v=${`${num(x, 2)} dB`} tip="metric.max-gain" />`)}
       ${Object.entries(r.checks?.firErrorDb || {}).map(([k, x]) => html`<${KV} k=${`FIR error ${k}`} v=${`${num(x, 2)} dB / ${num(r.checks.firErrorDeg?.[k], 1)}°`} tip="term.windowing" />`)}
       <${KV} k="Runtime" v=${r.runtimeMs ? `${int(r.runtimeMs)} ms` : '—'} tip="term.dsp" />` : null}`;

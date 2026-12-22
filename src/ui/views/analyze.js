@@ -10,12 +10,15 @@ import { FREQ_PRESETS, TIME_PRESETS, nearestIndex } from '../plot/data.js';
 import { chClass } from '../state/selectors.js';
 import { num, ms as fmtMs, freq } from '../format.js';
 import { engine } from '../services/engine.js';
-import { channelCurves, spatialAverage, spreadAt, timeCurves, analyzeGrid, SMOOTHING_LABELS } from '../analyze/compute.js';
+import { spatialAverage, spreadAt, computeAnalyze, SMOOTHING_LABELS } from '../analyze/compute.js';
 
 export const ANALYZE_DEFAULTS = { panels: ['mag', 'snr'], tab: 'freq', rangePreset: 'full', xRange: FREQ_PRESETS.full, timePreset: 'room',
   smoothing: 'var', fadeByCoherence: true, traces: { average: true, individual: false, spread: true }, hiddenRoles: [], positionsOff: [], irMode: 'ir' };
 
 const SMOOTH_KEYS = ['none', '1/48', '1/24', '1/12', '1/6', '1/3', 'var'];
+const SMOOTH_SHORT = { none: '—', '1/48': '48', '1/24': '24', '1/12': '12', '1/6': '6', '1/3': '3', var: 'Var' };
+/** The design's IR window (presets irWindow, METHOD): shown on the IR/ETC tab (UX I3). */
+const ANALYSIS_WINDOW = { startS: -0.02, fadeInS: 0.01, fadeOutStartS: 0.3, endS: 0.5 };
 const PANEL_LABEL = { mag: 'Magnitude', phase: 'Phase', gd: 'Group delay', snr: 'SNR' };
 const PANEL_TIP = { mag: 'term.magnitude', phase: 'term.phase', gd: 'term.group-delay', snr: 'term.snr' };
 
@@ -34,12 +37,17 @@ function useAnalyze() {
 }
 function setAnalyze(patch) { store.set((s) => ({ ...s, analyze: { ...ANALYZE_DEFAULTS, ...s.analyze, ...patch } })); }
 
-/** Loads measurements and computes curves (never while output plays: architecture §1 principle 8). */
+/**
+ * Loads measurements and computes curves (never while output plays: architecture §1 principle 8).
+ * Calibration is a view (D-016): every measurement is shown with the session's CURRENT mic cal (setup.micCalId), applied
+ * once via display.applyCal, so a cal loaded after measuring applies to Analyze exactly as to Design (A21 / BUG-011).
+ */
 function useCurves(ids, smoothing) {
   const setRes = (r) => view.set((v) => ({ ...v, res: typeof r === 'function' ? r(v.res) : r }));
   const sessionId = useStore((s) => s.session?.id);
   const playing = useStore((s) => !!s.audio.playing);
-  const key = `${ids.join(',')}|${smoothing}`;
+  const calId = useStore((s) => s.session?.setup?.micCalId ?? null);
+  const key = `${ids.join(',')}|${smoothing}|${calId}`;
   useEffect(() => {
     if (cacheSession !== sessionId) { recordCache.clear(); cacheSession = sessionId; }
     if (!ids.length) { setRes({ status: 'empty', data: null }); return undefined; }
@@ -49,26 +57,11 @@ function useCurves(ids, smoothing) {
     (async () => {
       const eng = await engine();
       if (!eng || !eng.display) { if (!cancelled) setRes({ status: 'error', data: null, error: 'The measurement engine is not available.' }); return; }
-      const fHz = analyzeGrid(eng.display, 10, 24000);
-      const cals = new Map();
-      const out = { fHz, byRole: {}, records: {} };
-      for (const id of ids) {
-        let m = recordCache.get(id);
-        if (!m && services.db) { m = await services.db.measurements.get(id); if (m) recordCache.set(id, m); }
-        if (!m || cancelled) continue;
-        let cal = null;
-        if (m.micCalId) {
-          if (!cals.has(m.micCalId)) cals.set(m.micCalId, services.db ? await services.db.micCals.get(m.micCalId) : null);
-          cal = cals.get(m.micCalId) || null;
-        }
-        out.records[id] = { positionId: m.positionId, timeRefS: m.timeRefS, plan: m.plan, uncalibrated: !cal, channels: m.channels.map((c) => ({ out: c.out, role: c.role, kind: c.kind, tPeakS: c.tPeakS, polarity: c.polarity, quality: c.quality })) };
-        for (const ch of m.channels) {
-          const c = channelCurves(eng.display, m, ch, { fHz, smoothing, micCal: cal });
-          (out.byRole[ch.role] ||= { kind: ch.kind, out: ch.out, positions: [] }).positions.push({ id, positionId: m.positionId, curves: c, time: timeCurves(eng.display, m, ch) });
-        }
-        await new Promise((r) => setTimeout(r, 0));   // keep the main thread responsive between measurements
-      }
-      for (const r of Object.values(out.byRole)) r.avg = spatialAverage(r.positions.map((p) => p.curves));
+      const out = await computeAnalyze({ display: eng.display, ids, smoothing, calId,
+        getMeasurement: async (id) => { let m = recordCache.get(id); if (!m && services.db) { m = await services.db.measurements.get(id); if (m) recordCache.set(id, m); } return m; },
+        getMicCal: async (cid) => (services.db ? (await services.db.micCals.get(cid)) || null : null),
+        isCancelled: () => cancelled, yieldFn: () => new Promise((r) => setTimeout(r, 0)) });
+      if (!out) return;
       if (!cancelled) setRes({ status: 'ready', data: out });
     })().catch((e) => { if (!cancelled) setRes({ status: 'error', data: null, error: e.message }); });
     return () => { cancelled = true; };
@@ -125,7 +118,24 @@ function buildTimePanels(data, st, mlpId) {
     for (const p of show) series.push({ id: `${role}-${p.id}-t`, role: 'average', channelRole: role, positionId: p.positionId, label: `${role} ${p.positionId}`,
       source: 'measurement', x: p.time.tMs, y: st.irMode === 'etc' ? p.time.etcDb : p.time.ir });
   }
-  return [{ id: st.irMode, kind: st.irMode, height: 1, series }];
+  // UX I3 (§4.6): arrival marker per channel (re the timing reference channel) + the design's analysis window with fades
+  const overlays = [];
+  const rec0 = Object.values(data.records)[0];
+  const refOut = rec0?.plan?.timingRef?.out;
+  for (const role of Object.keys(data.byRole).filter((r) => !st.hiddenRoles.includes(r))) {
+    const p = data.byRole[role].positions.find((x) => x.positionId === mlpId) || data.byRole[role].positions[0];
+    const rec = p && data.records[p.id];
+    const ch = rec?.channels.find((c) => c.role === role), ref = rec?.channels.find((c) => c.out === refOut) || rec?.channels[0];
+    if (!ch || ch.tPeakS === null || ch.tPeakS === undefined) continue;
+    const t = (ch.tPeakS - rec.timeRefS) * 1000;
+    overlays.push({ type: 'vline', x: t, channelRole: role, dash: [3, 3], label: ch === ref ? `${role} (ref)` : `${role} ${fmtMs((ch.tPeakS - ref.tPeakS) * 1000, { sign: true })} re ${ref.role}` });
+  }
+  const w = ANALYSIS_WINDOW;
+  overlays.push({ type: 'xband', x0: w.startS * 1000, x1: (w.startS + w.fadeInS) * 1000, fill: 'rgba(242,242,247,0.06)', label: 'window' });
+  overlays.push({ type: 'xband', x0: w.fadeOutStartS * 1000, x1: w.endS * 1000, fill: 'rgba(242,242,247,0.06)' });
+  overlays.push({ type: 'xband', x0: -1e4, x1: w.startS * 1000, fill: 'rgba(0,0,0,0.25)' });
+  overlays.push({ type: 'xband', x0: w.endS * 1000, x1: 1e4, fill: 'rgba(0,0,0,0.25)' });
+  return [{ id: st.irMode, kind: st.irMode, height: 1, series, overlays }];
 }
 
 function AnalyzeRail() {
@@ -157,9 +167,10 @@ function AnalyzeRail() {
       <label class="rail-check" data-tip="ctl.individual"><input type="checkbox" checked=${st.traces.individual} onChange=${(e) => setAnalyze({ traces: { ...st.traces, individual: e.target.checked } })} /> Individual positions <kbd class="micro">I</kbd></label>
       <label class="rail-check" data-tip="ctl.fade-coherence"><input type="checkbox" checked=${st.fadeByCoherence} onChange=${(e) => setAnalyze({ fadeByCoherence: e.target.checked })} /> Fade by coherence <kbd class="micro">C</kbd></label>
     </div>
-    <div class="section-title" data-tip="term.smoothing" tabindex="0">Smoothing</div>
-    <div class="panel-pad"><div class="segmented wrap" role="group" aria-label="Smoothing">${SMOOTH_KEYS.map((k) => html`<button type="button" aria-pressed=${st.smoothing === k}
-      data-tip=${k === 'var' ? 'term.var-smoothing' : 'term.smoothing'} onClick=${() => setAnalyze({ smoothing: k })}>${SMOOTHING_LABELS[k]}</button>`)}</div></div>`;
+    <div class="section-title" data-tip="term.smoothing" tabindex="0">Smoothing <span class="dim">(1/n oct)</span></div>
+    <div class="panel-pad"><div class="segmented compact" role="group" aria-label="Smoothing">${SMOOTH_KEYS.map((k) => html`<button type="button" aria-pressed=${st.smoothing === k}
+      aria-label=${SMOOTHING_LABELS[k]} data-tip=${k === 'var' ? 'term.var-smoothing' : 'term.smoothing'} data-tip-value=${k === 'none' ? 'No smoothing' : k === 'var' ? 'Variable: 1/24 → 1/6 → 1/3 oct' : `${k} octave`}
+      onClick=${() => setAnalyze({ smoothing: k })}>${SMOOTH_SHORT[k]}</button>`)}</div></div>`;
 }
 
 function AnalyzeMain({ ids }) {

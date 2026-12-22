@@ -74,7 +74,8 @@ export function installTooltips(doc = document, { isLearning = () => false, onEx
   }
 
   doc.addEventListener('mouseover', (e) => {
-    const t = trigger(e.target);
+    let t = trigger(e.target);
+    if (t && 'tipFocusOnly' in t.dataset) t = null;   // plots: tooltip on keyboard focus only (ux-spec §3.1: plots use the readout)
     if (!t) return;
     if (t === current) { clearTimeout(hideTimer); return; }
     scheduleShow(t);

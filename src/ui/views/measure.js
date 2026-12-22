@@ -110,7 +110,7 @@ function Guidance() {
     <div class="guidance-text">
       <h2 class="guide-heading" tabindex="-1" id="guide-heading">${all ? 'All positions measured' : p ? html`Next: ${p.id} — ${p.note || p.label}` : 'Choose a position'}</h2>
       <p class="dim">Mic: same orientation as ${mlp ? mlp.id : 'P1'} (${session.setup.micOrientation}°), ear height, nothing within 50 cm.</p>
-      ${all ? html`<p>Re-measure any position from the list, or go on to <a href="#/analyze">Analyze</a> / <a href="#/design">Design</a>.</p>` : null}
+      ${all ? html`<p>Re-measure any position from the list, or go on to <a href="#/analyze" data-tip="nav.analyze">Analyze</a> / <a href="#/design" data-tip="nav.design">Design</a>.</p>` : null}
       <p class="small dim"><span class="term" tabindex="0" data-tip="ctl.pattern" data-term="ctl.pattern">Pattern</span>: head cluster + wide (${session.positions.length})</p>
     </div>
     <${Schematic} positions=${session.positions} done=${done} active=${active} />

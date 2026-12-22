@@ -15,6 +15,21 @@ import { reduceMinMax, align, snrOpacity, logTicks, linTicks, nearestIndex, fitM
 import { freq as fmtFreq, freqTick, num, ms as fmtMs } from '../format.js';
 
 let groupSeq = 0;
+
+/** Min/max per pixel column over the visible range (linear x): an envelope that reads as a signal (UX I2). */
+function envelope(x, y, [a, b], cols) {
+  const w = (b - a) / cols, lo = new Float64Array(cols).fill(NaN), hi = new Float64Array(cols).fill(NaN);
+  for (let i = 0; i < x.length; i++) {
+    const c = Math.floor((x[i] - a) / w);
+    if (c < 0 || c >= cols) continue;
+    const v = y[i];
+    if (!Number.isFinite(v)) continue;
+    if (!(v >= lo[c])) lo[c] = v;   // NaN-aware min
+    if (!(v <= hi[c])) hi[c] = v;
+  }
+  const x0 = Float64Array.from({ length: cols }, (_, c) => a + c * w), x1 = Float64Array.from({ length: cols }, (_, c) => a + (c + 1) * w);
+  return { x: x0, x0, x1, lo, hi };
+}
 const FREQ_LIMITS = [10, 24000];
 const KEY_STEP_OCT = 1 / 48, KEY_STEP_OCT_SHIFT = 1 / 6;
 
@@ -63,6 +78,7 @@ export class PlotGroup {
     root.tabIndex = 0;
     root.setAttribute('role', 'group');
     root.setAttribute('aria-label', opts.title || 'Plot');
+    root.dataset.tip = 'ctl.plot'; root.dataset.tipFocusOnly = '';   // keyboard help on focus; hovering a plot shows the readout instead
     this.panelsEl = document.createElement('div'); this.panelsEl.className = 'plot-panels';
     this.legendEl = document.createElement('div'); this.legendEl.className = 'plot-legend';
     this.readoutEl = document.createElement('div'); this.readoutEl.className = 'plot-readout'; this.readoutEl.hidden = true;
@@ -197,6 +213,7 @@ export class PlotGroup {
   }
 
   _stroke(p, si, st) {
+    if (p.cfg.kind === 'ir') return 'rgba(0,0,0,0)';   // IR is drawn as a min/max envelope per pixel column (UX I2)
     const base = withAlpha(st.colour, st.alpha);
     const op = p.opacity && p.opacity[si - 1];
     const fadeKinds = p.cfg.kind === 'mag' || p.cfg.kind === 'phase';
@@ -235,7 +252,7 @@ export class PlotGroup {
       axes: [...this._xAxes(p), ...this._yAxes(p)],
       series,
       cursor: {
-        sync: { key: this.id, setSeries: false },
+        sync: { key: this.opts.syncKey || this.id, setSeries: false },   // syncKey: several stacks share one cursor
         drag: { x: true, y: false, setScale: false },
         points: { size: 6, width: 1.5, fill: (u, si) => this.theme.bgPlot, stroke: (u, si) => u.series[si]._stroke || this.theme.text },
         focus: { prox: -1 },
@@ -280,6 +297,7 @@ export class PlotGroup {
       return reduceMinMax(s.x, y, { xmin: pad[0], xmax: pad[1], columns: cols, log });
     });
     const data = reduced.length ? align(reduced) : [[]];
+    if (p.cfg.kind === 'ir') p.envelopes = p.cfg.series.map((s) => envelope(s.x, s.y, this.xRange, cols));
     // opacity per aligned point, from the series' own SNR at the nearest original x
     p.opacity = p.cfg.series.map((s, si) => {
       if (!s.snr) return null;
@@ -414,7 +432,7 @@ export class PlotGroup {
     const head = this.opts.xKind === 'freq' ? fmtFreq(xVal) : fmtMs(xVal);
     const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
     let h = `<div class="ro-head"><span>${esc(head)}</span>${this.opts.readoutNote ? `<span class="dim">${esc(this.opts.readoutNote)}</span>` : ''}</div>`;
-    const kinds = [...this.panels.values()].map((q) => q.cfg.kind);
+    const kinds = [...new Set([...this.panels.values()].map((q) => q.cfg.kind))];   // two mag panels (Design) → one column
     const hasSnrCol = kinds.includes('snr') || rows.some((r) => r.snr !== undefined);
     if (hasSnrCol) h += `<div class="ro-row ro-cols"><span class="ro-sw" style="background:transparent"></span><span class="ro-l"></span><span class="ro-v">value</span><span class="ro-v">SNR dB</span></div>`;
     for (const r of rows) {
@@ -440,6 +458,8 @@ export class PlotGroup {
       h += `<div class="ro-row${lowSnr ? ' low' : ''}">${sw}<span class="ro-l">${esc(r.label)}</span>${vals.map((v) => `<span class="ro-v">${v}</span>`).join('')}</div>`;
     }
     this.readoutEl.innerHTML = h;
+    // read-only, full precision, for tests (A21 0.01 dB checks); never an input path
+    this.readoutEl.dataset.readoutPrecise = JSON.stringify({ x: xVal, rows: rows.map((r) => ({ label: r.label, cols: r.cols, snr: r.snr ?? null, positions: r.positions.map((q) => ({ id: q.id, kind: q.kind, v: q.v })) })) });
     this.readoutEl.hidden = false;
     // follow the pointer, flip near the right/bottom edge
     const rootRect = this.root.getBoundingClientRect(), overRect = p.u.over.getBoundingClientRect();
@@ -524,10 +544,23 @@ export class PlotGroup {
       ctx.fillStyle = t.errorBg; ctx.fillRect(bb.left, bb.top, bb.width, y0 - bb.top);
       ctx.strokeStyle = t.textDim; ctx.lineWidth = dpr; ctx.beginPath(); ctx.moveTo(bb.left, y0); ctx.lineTo(bb.left + bb.width, y0); ctx.stroke();
     }
+    if (p.cfg.kind === 'ir' && p.envelopes) {
+      p.cfg.series.forEach((s, si) => {
+        if (u.series[si + 1]?.show === false || !p.envelopes[si]) return;
+        const st = styleFor(t, s), e = p.envelopes[si];
+        ctx.fillStyle = withAlpha(st.colour, 0.9);
+        for (let i = 0; i < e.x.length; i++) {
+          if (!Number.isFinite(e.lo[i])) continue;
+          const x0 = X(e.x0[i]), x1 = X(e.x1[i]), y0 = Y(e.hi[i]), y1 = Y(e.lo[i]);
+          ctx.fillRect(x0, y0, Math.max(dpr, x1 - x0), Math.max(dpr, y1 - y0));
+        }
+      });
+    }
     for (const o of p.cfg.overlays || []) {
       if (o.type === 'xband') {
         const a = X(o.x0), b = X(o.x1);
-        if (o.fill) { ctx.fillStyle = o.fill; ctx.fillRect(a, bb.top, b - a, bb.height); }
+        const fill = o.channelRole ? withAlpha(t.channels[o.channelRole] || t.other, o.alpha ?? 0.08) : o.fill;
+        if (fill) { ctx.fillStyle = fill; ctx.fillRect(a, bb.top, b - a, bb.height); }
         if (o.hatch) {
           ctx.strokeStyle = o.hatch; ctx.lineWidth = dpr;
           for (let x = a - bb.height; x < b; x += 8 * dpr) { ctx.beginPath(); ctx.moveTo(x, bb.top + bb.height); ctx.lineTo(x + bb.height, bb.top); ctx.stroke(); }
@@ -538,9 +571,10 @@ export class PlotGroup {
         ctx.beginPath(); ctx.moveTo(bb.left, Y(o.y)); ctx.lineTo(bb.left + bb.width, Y(o.y)); ctx.stroke(); ctx.setLineDash([]);
         if (o.label) { ctx.fillStyle = o.stroke || t.textDim; ctx.font = font; ctx.textBaseline = 'bottom'; ctx.fillText(o.label, bb.left + 6 * dpr, Y(o.y) - 2 * dpr); }
       } else if (o.type === 'vline') {
-        ctx.strokeStyle = o.stroke || t.textDim; ctx.lineWidth = (o.width || 1) * dpr; ctx.setLineDash((o.dash || []).map((d) => d * dpr));
+        const vc = o.channelRole ? (t.channels[o.channelRole] || t.other) : (o.stroke || t.textDim);
+        ctx.strokeStyle = vc; ctx.lineWidth = (o.width || 1) * dpr; ctx.setLineDash((o.dash || []).map((d) => d * dpr));
         ctx.beginPath(); ctx.moveTo(X(o.x), bb.top); ctx.lineTo(X(o.x), bb.top + bb.height); ctx.stroke(); ctx.setLineDash([]);
-        if (o.label) { ctx.fillStyle = o.stroke || t.textDim; ctx.font = font; ctx.textBaseline = 'top'; ctx.fillText(o.label, X(o.x) + 4 * dpr, bb.top + 4 * dpr); }
+        if (o.label) { ctx.fillStyle = vc; ctx.font = font; ctx.textBaseline = 'top'; ctx.fillText(o.label, X(o.x) + 4 * dpr, bb.top + 4 * dpr); }
       } else if (o.type === 'yband') {
         ctx.fillStyle = o.channelRole ? withAlpha(t.channels[o.channelRole] || t.other, o.alpha ?? 0.14) : (o.fill || t.bandFill);
         // one closed path per finite run (NaN breaks the band)

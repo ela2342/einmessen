@@ -24,9 +24,9 @@ export function makeSession(name, now = new Date()) {
     setup: {
       adapterKind: 'webaudio', outputLabel: null, inputLabel: null, sampleRate: 48000,
       channels: [
-        { out: 0, role: 'L', kind: 'main', name: 'L', group: 'tops', chainGainDb: null, trimDb: 0 },
-        { out: 1, role: 'R', kind: 'main', name: 'R', group: 'tops', chainGainDb: null, trimDb: 0 },
-        { out: 2, role: 'Sub', kind: 'sub', name: 'Sub', group: 'sub', chainGainDb: null, trimDb: 0 },
+        { out: 0, role: 'L', kind: 'main', name: 'L', group: 'Mains', chainGainDb: null, trimDb: 0 },
+        { out: 1, role: 'R', kind: 'main', name: 'R', group: 'Mains', chainGainDb: null, trimDb: 0 },
+        { out: 2, role: 'Sub', kind: 'sub', name: 'Sub', group: 'Sub', chainGainDb: null, trimDb: 0 },
       ],
       levelDbfsRms: -45, timingRefOut: 0, micCalId: null, micOrientation: 0, blocks: 3,
     },

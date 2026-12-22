@@ -1,9 +1,10 @@
-// Filter-set export (architecture §6, US-005, D-002, D-005): store-only zip with
-//   FIR_<variant>_Tops.wav (2 ch: L, R) + FIR_<variant>_Sub.wav (mono)    layout 'tops-sub' (default, METHOD §9)
-//   FIR_<variant>_<role>.wav (mono each)                                    layout 'per-channel'
+// Filter-set export (architecture §6 v1.1, D-034/D-035, ux-spec §1.8): store-only zip with
+//   layout 'group' (default): one multichannel WAV per Setup group, channels in Setup row (= output) order
+//   layout 'per-driver':      one mono WAV per driver (driver = channel until the Topology lands)
 //   meta.json (integration contract, also for mugge) + README.txt (human summary).
-// WAVs: 48 kHz IEEE float 32-bit, taps written exactly as designed (no normalisation, no make-up gain).
-// The gains statement is computed here, at export time (not by the design).
+// WAVs: session rate (44.1/48/96 kHz), IEEE float 32-bit, taps exactly as designed (no normalisation, no make-up gain).
+// The gains statement is generated here, generically (no product-specific default); routing statements come from
+// design.result.routing.summing when the design provides them (single source), else from the Setup channel map.
 
 import { encodeWavFloat32 } from './wav.js';
 import { writeZip } from './zip.js';
@@ -11,174 +12,221 @@ import { safeName } from './codec.js';
 import { stripDiagnostics } from './strip.js';
 import { SAMPLE_RATES } from '../contracts/constants.js';
 
-/** JSON replacer: typed arrays (e.g. a roll-off modelOverride in params) as plain number lists. */
 const plainArrays = (k, v) => (ArrayBuffer.isView(v) ? Array.from(v) : v);
 
 export const FILTER_FORMAT = 'einmessen-filters';
 export const FILTER_FORMAT_VERSION = 1;
+export const MAX_FILTER_S = 2.0;          // F-93 / PV-9
+export const LAYOUTS = ['group', 'per-driver'];
 
 export class ExportError extends Error {
   constructor(code, message) { super(message || code); this.name = 'ExportError'; this.code = code; }
 }
 
 /**
- * How the target system feeds the sub (audio-engineer ruling): the design assumes sub input = L + R (sum). A system that
- * averages, (L+R)/2 (e.g. a stereo track on a mono output), needs +6.02 dB on the sub. A required choice for
- * every export that contains a sub filter: no silent default.
+ * How the target system feeds a shared driver (e.g. a sub fed by L and R), audio-engineer: the design assumes the SUM.
+ * A system that averages its n inputs needs +20·log10(n) dB. A required choice in the Export view when a shared
+ * driver exists (no silent default); recorded on the driver's routing entry.
  */
 export const SUB_FEED = {
-  sum: { label: 'L+R sum', gainDb: 0, reason: 'Sub fed with L+R (sum), as the design assumes: no extra sub gain.' },
-  average: { label: '(L+R)/2 average, e.g. a stereo track on a mono output', gainDb: 20 * Math.log10(2),
-    reason: 'The target system feeds the sub with (L+R)/2 (e.g. a stereo track summed to a mono output); the design assumes L+R, so the sub needs +6.02 dB.' },
+  sum: { label: 'Sum of the inputs (e.g. L+R)', factor: () => 0 },
+  average: { label: 'Average of the inputs (e.g. (L+R)/2)', factor: (n) => 20 * Math.log10(n) },
 };
 
 /** Conditions the playback chain must meet (audio-engineer ruling, METHOD §10/§11). */
 export const PLAYBACK_CONDITIONS = [
-  'No extra delay or polarity on the sub path: both are in the sub filter. Set existing host delays to 0 and polarity to normal.',
+  'No extra delay or polarity on any driver path: both are in the filters. Set existing host delays to 0 and polarity to normal.',
   'The host must apply the same plugin-delay compensation to all filter files (they share the same pre-delay).',
   'Unfiltered parallel paths (monitors, IEM) need the filter latency as extra delay to stay in time.',
   'The chain must be the same as during the measurement: no extra EQ, crossover or protection filter.',
 ];
 
-export const SAFETY_NOTE = 'Make-up and the +6.02 dB sub-feed term are POSITIVE gains. Apply them only together with the measurement chain attenuation, and raise carefully. With the filter bypassed, the chain passes the signal at 0 dB.';
+/** Safety note (UX E1 + AE wording, setup-neutral). */
+export const SAFETY_NOTE = 'Make-up and routing gains are positive. Apply them only together with the filters and your measurement-time chain gains, and raise carefully. Warning: if your playback system bypasses the filters, the attenuation they apply may be gone and the signal can play noticeably louder. Check the chain before playing.';
 
 export const sanitizeName = (s) => safeName(s ?? '', 'variant');
 
-/** Plan the files of a variant without encoding anything (used by the Export view's file list too). */
-export function planFiles(design, { layout = 'tops-sub' } = {}) {
+/**
+ * File group name: legacy values 'tops'/'sub' (old sessions, the owner's setup) map to 'Tops'/'Sub' so existing file
+ * names (FIR_EA_Tops.wav) stay; free text is used as typed; only a missing group falls back to 'Mains'/'Sub' (orchestrator).
+ */
+export function groupName(group, kind) {
+  const g = typeof group === 'string' ? group.trim() : '';
+  if (g === 'tops') return 'Tops';
+  if (g === 'sub') return 'Sub';
+  return g || (kind === 'sub' ? 'Sub' : 'Mains');
+}
+
+/** Drivers of a design: one per filter, with Setup group/name (driver = channel until the Topology lands). */
+export function driversOf(design, session) {
+  const chans = session?.setup?.channels || [];
+  const roleKind = new Map((design.result?.params?.channels || design.params?.channels || []).map((c) => [c.role, c.kind]));
+  return (design.result?.filters || []).map((f) => {
+    const ch = chans.find((c) => c.out === f.out) || chans.find((c) => c.role === f.role) || {};
+    const kind = roleKind.get(f.role) || ch.kind || (f.role === 'Sub' ? 'sub' : 'main');
+    return { f, driverId: f.driver ?? String(f.out), driverName: ch.name || f.role, group: groupName(ch.group, kind), kind,
+      out: f.out, chainGainDb: ch.chainGainDb ?? null, trimDb: ch.trimDb ?? 0, role: f.role };
+  });
+}
+
+/** Plan the files of a variant (also used by the Export view's file list). Refuses name clashes (no silent suffix). */
+export function planFiles(design, { layout = 'group', session } = {}) {
+  if (!LAYOUTS.includes(layout)) throw new ExportError('bad-layout', `unknown layout ${layout}`);
   const filters = design?.result?.filters || [];
   if (!filters.length) throw new ExportError('no-filters', 'This variant has no filters yet.');
   const variant = sanitizeName(design.label || design.params?.name);
-  const roleKind = new Map((design.params?.channels || []).map((c) => [c.role, c.kind]));
-  const kindOf = (f) => roleKind.get(f.role) || (f.role === 'Sub' ? 'sub' : 'main');
-  const mains = filters.filter((f) => kindOf(f) === 'main'), subs = filters.filter((f) => kindOf(f) === 'sub');
-  if (layout === 'tops-sub') {
-    const l = mains.find((f) => f.role === 'L'), r = mains.find((f) => f.role === 'R');
-    if (mains.length !== 2 || !l || !r || subs.length > 1) {
-      throw new ExportError('layout-mismatch',
-        `“Tops stereo + Sub mono” needs exactly L and R mains and at most one sub (this variant has ${filters.map((f) => f.role).join(', ')}). Use “One file per channel”.`);
+  const drivers = driversOf(design, session).sort((a, b) => a.out - b.out);
+  let files;
+  if (layout === 'group') {
+    const groups = new Map();
+    for (const d of drivers) { if (!groups.has(d.group)) groups.set(d.group, []); groups.get(d.group).push(d); }
+    files = [...groups].map(([g, ds]) => ({ name: `FIR_${variant}_${sanitizeName(g)}.wav`, group: g, drivers: ds }));
+    for (const fl of files) {
+      const n = fl.drivers[0].f.taps.length;
+      if (fl.drivers.some((d) => d.f.taps.length !== n)) throw new ExportError('length-mismatch', `Drivers of group “${fl.group}” have different filter lengths; use “One mono file per driver”.`);
     }
-    if (l.lengthSamples !== r.lengthSamples || l.taps.length !== r.taps.length) {
-      throw new ExportError('length-mismatch', 'L and R filters differ in length; they can\'t share one stereo file. Use “One file per channel”.');
-    }
-    const files = [{ name: `FIR_${variant}_Tops.wav`, filters: [l, r] }];
-    if (subs.length) files.push({ name: `FIR_${variant}_Sub.wav`, filters: [subs[0]] });
-    return { variant, files };
+  } else {
+    files = drivers.map((d) => ({ name: `FIR_${variant}_${sanitizeName(d.driverName)}.wav`, group: d.group, drivers: [d] }));
   }
-  if (layout === 'per-channel') {
-    const seen = new Set();
-    const files = filters.map((f) => {
-      const n = `FIR_${variant}_${sanitizeName(f.role)}.wav`;
-      if (seen.has(n)) throw new ExportError('duplicate-role', `two filters would both be written as ${n}`);
-      seen.add(n);
-      return { name: n, filters: [f] };
-    });
-    return { variant, files };
+  const seen = new Map();
+  for (const fl of files) {
+    if (seen.has(fl.name)) throw new ExportError('name-clash', `Two files would both be named ${fl.name} (“${seen.get(fl.name)}” and “${fl.group}”). Rename a ${layout === 'group' ? 'group' : 'driver'} in Setup.`);
+    seen.set(fl.name, layout === 'group' ? fl.group : fl.drivers[0].driverName);
   }
-  throw new ExportError('bad-layout', `unknown layout ${layout}`);
+  return { variant, files };
 }
 
-/** Mean magnitude in dB over 1/24-octave points of `band` (direct DFT of the taps; for orientation only). */
-export function passbandGainDb(taps, sampleRate, [lo, hi]) {
-  let sum = 0, n = 0;
-  for (let f = lo; f <= hi * 1.0001; f *= 2 ** (1 / 24)) {
-    const w = -2 * Math.PI * f / sampleRate;
-    let re = 0, im = 0;
-    const c = Math.cos(w), sn = Math.sin(w);
-    let cr = 1, ci = 0;
-    for (let k = 0; k < taps.length; k++) {
-      re += taps[k] * cr; im += taps[k] * ci;
-      const t = cr * c - ci * sn; ci = cr * sn + ci * c; cr = t;
-      if ((k & 4095) === 4095) { const m = Math.hypot(cr, ci); cr /= m; ci /= m; }   // keep the rotator on the unit circle
-    }
-    sum += 10 * Math.log10(re * re + im * im || 1e-30); n++;
-  }
-  return n ? sum / n : null;
-}
-const PASSBAND = { main: [500, 2000], sub: [50, 100] };
+// ---------------------------------------------------------------------------------------------------- validation
 
-/** Gains statement (AD S-5): what the files carry and what the playback side must provide. */
-export function gainsStatement(design, session, subFeed) {
-  const r = design.result;
-  const roleKind = new Map((design.params?.channels || r.params?.channels || []).map((c) => [c.role, c.kind]));
-  const kindOf = (f) => roleKind.get(f.role) || (f.role === 'Sub' ? 'sub' : 'main');
-  const subs = r.filters.filter((f) => kindOf(f) === 'sub');
-  if (subs.length && !SUB_FEED[subFeed]) {
-    throw new ExportError('sub-feed-required', 'Choose how the target system feeds the sub: L+R sum or (L+R)/2 average.');
+function fftMag2(x, N) {
+  const re = new Float64Array(N), im = new Float64Array(N);
+  re.set(x.subarray(0, Math.min(x.length, N)));
+  for (let i = 1, j = 0; i < N; i++) { let b = N >> 1; for (; j & b; b >>= 1) j ^= b; j ^= b; if (i < j) { [re[i], re[j]] = [re[j], re[i]]; } }
+  for (let len = 2; len <= N; len <<= 1) {
+    const ang = -2 * Math.PI / len, wr = Math.cos(ang), wi = Math.sin(ang);
+    for (let i = 0; i < N; i += len) {
+      let cr = 1, ci = 0;
+      for (let k = 0; k < len / 2; k++) {
+        const a = i + k, b = a + len / 2;
+        const tr = re[b] * cr - im[b] * ci, ti = re[b] * ci + im[b] * cr;
+        re[b] = re[a] - tr; im[b] = im[a] - ti; re[a] += tr; im[a] += ti;
+        const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t;
+      }
+    }
   }
-  const roles = new Set(r.filters.map((f) => f.role));
-  const playbackMustProvide = [];
-  for (const c of session?.setup?.channels || []) {
-    if (!roles.has(c.role) || c.chainGainDb === null || c.chainGainDb === undefined) continue;
-    playbackMustProvide.push({ role: c.role, gainDb: c.chainGainDb, kind: 'chain-gain',
-      reason: 'Chain gain during measurement. The filters are relative to it; keep the relation between channels exactly.' });
+  const out = new Float64Array(N / 2 + 1);
+  for (let k = 0; k <= N / 2; k++) out[k] = re[k] * re[k] + im[k] * im[k];
+  return out;
+}
+
+/**
+ * Tap re-validation on the exact float32 taps that go into the WAV (PV-9): finite, ≤ 2.0 s, max gain ≤ 0.0 dB over
+ * the full band (zero-padded DFT, 4× oversampled). TODO: switch to the shared PV-9 check in src/contracts once published.
+ */
+export function validateTaps(taps, sampleRate) {
+  if (!(taps instanceof Float32Array) || !taps.length) return { ok: false, reason: 'no taps' };
+  for (let i = 0; i < taps.length; i++) if (!Number.isFinite(taps[i])) return { ok: false, reason: `non-finite tap at ${i}` };
+  if (taps.length / sampleRate > MAX_FILTER_S + 1e-9) return { ok: false, reason: `filter is ${(taps.length / sampleRate).toFixed(3)} s long (max ${MAX_FILTER_S} s)` };
+  let N = 1; while (N < 4 * taps.length) N <<= 1;
+  const m2 = fftMag2(taps, N);
+  let mx = 0, at = 0;
+  for (let k = 0; k < m2.length; k++) if (m2[k] > mx) { mx = m2[k]; at = k; }
+  const maxGainDb = 10 * Math.log10(mx || 1e-300);
+  if (maxGainDb > 0) return { ok: false, reason: `max gain +${maxGainDb.toFixed(3)} dB at ${(at * sampleRate / N).toFixed(1)} Hz`, maxGainDb };
+  return { ok: true, maxGainDb };
+}
+
+async function sha256Hex(bytes) {
+  const d = await globalThis.crypto.subtle.digest('SHA-256', bytes);
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+// ---------------------------------------------------------------------------------------------------- gains
+
+/** latencyMs per driver id; older results carried one number. */
+function latencyPerDriver(r, drivers) {
+  return Object.fromEntries(drivers.map((d) => {
+    const v = r.latencyMs && typeof r.latencyMs === 'object' ? (r.latencyMs[d.driverId] ?? r.latencyMs[d.role]) : r.latencyMs;
+    return [d.driverId, typeof v === 'number' ? v : ((d.f.preDelaySamples + Math.max(0, d.f.extraDelaySamples || 0)) / d.f.sampleRate) * 1000];
+  }));
+}
+
+/** Inputs feeding each driver: from the design's routing (single source) or, legacy 2.1, mains → Sub shares all mains. */
+function feedsOf(design, drivers) {
+  const summing = design.result?.routing?.summing;
+  if (Array.isArray(summing)) return new Map(summing.map((s) => [String(s.driverId ?? s.driver), s]));
+  const mains = drivers.filter((d) => d.kind === 'main').map((d) => d.role);
+  return new Map(drivers.map((d) => [d.driverId, { inputs: d.kind === 'sub' ? mains.map((m) => ({ input: m, gainDb: 0 })) : [{ input: d.role, gainDb: 0 }] }]));
+}
+
+/** Drivers fed by more than one input (they need the sum-vs-average statement and the Export view's choice). */
+export function sharedDrivers(design, session) {
+  const drivers = driversOf(design, session), feeds = feedsOf(design, drivers);
+  return drivers.filter((d) => (feeds.get(d.driverId)?.inputs || []).length > 1);
+}
+
+/** Gains statement (architecture §6): generic kinds routing | makeup | chain | rate | latency. */
+export function gainsStatement(design, session, { subFeed = null, files = null } = {}) {
+  const r = design.result, drivers = driversOf(design, session), feeds = feedsOf(design, drivers);
+  const shared = drivers.filter((d) => (feeds.get(d.driverId)?.inputs || []).length > 1);
+  if (shared.length && !SUB_FEED[subFeed]) {
+    throw new ExportError('sub-feed-required', `Choose how your playback system feeds ${shared.map((d) => d.driverName).join(', ')}: sum or average of its inputs.`);
+  }
+  const out = [];
+  for (const d of drivers) {
+    const ins = feeds.get(d.driverId)?.inputs || [];
+    const terms = ins.map((i) => (i.gainDb ? `${i.input} × 10^(${i.gainDb}/20)` : i.input)).join(' + ') || d.role;
+    const n = ins.length;
+    const e = { kind: 'routing', driverId: d.driverId, group: d.group, gainDb: n > 1 ? SUB_FEED[subFeed].factor(n) : 0,
+      text: `Feed ${d.driverName} with ${n > 1 ? `the sum ${terms}` : terms}.${n > 1 ? ` If your playback system averages its ${n} inputs instead of summing, add +${(20 * Math.log10(n)).toFixed(2)} dB.` : ''}` };
+    if (n > 1) e.subFeed = subFeed;
+    out.push(e);
   }
   if (r.makeupDb !== null && r.makeupDb !== undefined) {
-    playbackMustProvide.push({ role: 'all', gainDb: r.makeupDb, kind: 'makeup',
-      reason: 'Make-up gain proposal, the same for all channels (level change 500 Hz–2 kHz, rounded to 0.5 dB). Not in the WAV files (cut only, D-002).' });
+    out.push({ kind: 'makeup', gainDb: r.makeupDb, text: 'Make-up gain proposal, the same for all drivers of this system (level change 500 Hz–2 kHz, rounded to 0.5 dB). Not applied in the files (cut only, D-002).' });
   }
-  if (subs.length) {
-    for (const f of subs) playbackMustProvide.push({ role: f.role, gainDb: SUB_FEED[subFeed].gainDb, kind: 'sub-feed', subFeed, reason: SUB_FEED[subFeed].reason });
+  for (const d of drivers) {
+    if (d.chainGainDb === null && !d.trimDb) continue;
+    out.push({ kind: 'chain', driverId: d.driverId, gainDb: d.chainGainDb, trimDb: d.trimDb, text: `${d.driverName}: the filters assume the measurement-time chain gain${d.chainGainDb !== null ? ` of ${d.chainGainDb} dB` : ''}${d.trimDb ? ` and a trim of ${d.trimDb} dB` : ''}. Keep the relation between drivers exactly.` });
   }
-  const sr = r.filters[0]?.sampleRate || 48000;
-  return {
-    carriedByFiles: {
-      makeupDb: 0,
-      cutOnlyTrimDb: r.checks?.cutOnlyTrimDb ?? 0,
-      subDelaySamples: r.alignment?.subDelaySamples ?? null,
-      subDelayMs: r.alignment?.subDelayMs ?? null,
-      subPolarity: r.alignment?.polarity ?? null,
-      passbandGainDb: Object.fromEntries(r.filters.map((f) => [f.role, passbandGainDb(f.taps, sr, PASSBAND[kindOf(f)])])),
-      passbandBandsHz: PASSBAND,
-      contains: 'Cut-only correction, common target-level cut, crossover, LF phase correction, sub high-pass, sub delay and polarity, pre-delay (= latency).',
-      note: 'Taps are written exactly as designed: no normalisation, no make-up gain.',
-    },
-    playbackMustProvide,
-    subFeed: subs.length ? subFeed : null,
-  };
+  const rate = r.filters[0]?.sampleRate;
+  out.push({ kind: 'rate', text: `Your playback system must run at ${rate} Hz.` });
+  if (files) for (const fl of files) out.push({ kind: 'latency', file: fl.name, text: `${fl.name} adds ${Math.max(...fl.channels.map((c) => c.latencyMs)).toFixed(3)} ms of latency.` });
+  return { carriedByFiles: { makeupApplied: false, cutOnlyTrimDb: r.checks?.cutOnlyTrimDb ?? 0,
+    note: 'Taps are written exactly as designed: no normalisation, no make-up gain. Alignment delays and polarity are in the filters.' }, playbackMustProvide: out };
 }
 
-/** latencyMs per role (v1.0.3); older results carried one number for all filters. */
-function latencyPerRole(r) {
-  if (r.latencyMs && typeof r.latencyMs === 'object') return { ...r.latencyMs };
-  return Object.fromEntries(r.filters.map((f) => [f.role, typeof r.latencyMs === 'number' ? r.latencyMs : ((f.preDelaySamples + Math.max(0, f.extraDelaySamples || 0)) / f.sampleRate) * 1000]));
-}
-
-/** meta.json content (architecture §6). */
-export function buildMeta(design, { session, measurements = [], micCal = null, layout, subFeed, appVersion, createdAt = new Date() } = {}) {
+/** meta.json content (architecture §6). `fileInfo`: [{ name, sha256 }] once the WAVs are encoded. */
+export function buildMeta(design, { session, measurements = [], micCal = null, layout = 'group', subFeed, appVersion, createdAt = new Date(), fileInfo = null, designFingerprint = null, notes = [] } = {}) {
   const r = design.result;
-  const { variant, files } = planFiles(design, { layout });
-  const used = new Set(r.positions || []);
+  const { variant, files } = planFiles(design, { layout, session });
+  const drivers = driversOf(design, session);
+  const lat = latencyPerDriver(r, drivers);
   const ids = new Set(r.params?.measurementIds || design.params?.measurementIds || []);
+  const metaFiles = files.map((fl) => ({ name: fl.name, group: fl.group, sha256: fileInfo?.find((x) => x.name === fl.name)?.sha256 ?? null,
+    lengthSamples: fl.drivers[0].f.lengthSamples, format: 'WAV, IEEE float 32-bit', sampleRate: fl.drivers[0].f.sampleRate,
+    channels: fl.drivers.map((d, i) => ({ index: i + 1, driverId: d.driverId, driverName: d.driverName, out: d.out,
+      preDelaySamples: d.f.preDelaySamples, extraDelaySamples: d.f.extraDelaySamples ?? 0, latencyMs: lat[d.driverId] })) }));
+  const latMax = r.latencyMaxMs ?? Math.max(...Object.values(lat));
   return {
-    format: FILTER_FORMAT,
-    formatVersion: FILTER_FORMAT_VERSION,
-    appVersion: appVersion ?? null,
-    variant,
-    label: design.label ?? null,
-    preset: r.params?.preset ?? design.params?.preset ?? null,
-    createdAt: createdAt.toISOString(),
-    designedAt: r.createdAt ?? null,
+    format: FILTER_FORMAT, formatVersion: FILTER_FORMAT_VERSION, appVersion: appVersion ?? null,
+    variant, label: design.label ?? null, template: design.template ?? r.params?.preset ?? null,
+    createdAt: createdAt.toISOString(), designedAt: r.createdAt ?? null,
     session: session ? { id: session.id, name: session.name } : null,
-    sampleRate: r.filters[0].sampleRate,
-    latencyMs: latencyPerRole(r),
-    latencyMaxMs: r.latencyMaxMs ?? Math.max(...Object.values(latencyPerRole(r))),
-    files: files.map((f) => ({ name: f.name, lengthSamples: f.filters[0].lengthSamples, format: 'WAV, IEEE float 32-bit', sampleRate: f.filters[0].sampleRate,
-      channels: f.filters.map((x) => ({ role: x.role, out: x.out, preDelaySamples: x.preDelaySamples, extraDelaySamples: x.extraDelaySamples ?? 0 })) })),
-    gains: gainsStatement(design, session, subFeed),
-    conditions: PLAYBACK_CONDITIONS,
-    safetyNote: SAFETY_NOTE,
+    sampleRate: r.filters[0].sampleRate, designFingerprint,
+    latencyMs: lat, latencyMaxMs: latMax,
+    files: metaFiles,
+    topology: { drivers: drivers.map((d) => ({ driverId: d.driverId, name: d.driverName, group: d.group, out: d.out, kind: d.kind })),
+      source: r.routing ? 'design' : 'setup.channels' },
+    gains: gainsStatement(design, session, { subFeed, files: metaFiles }),
+    notes, conditions: PLAYBACK_CONDITIONS, safetyNote: SAFETY_NOTE,
     alignment: r.alignment ? { subDelaySamples: r.alignment.subDelaySamples, subDelayMs: r.alignment.subDelayMs, polarity: r.alignment.polarity,
       lossDb: r.alignment.lossDb, worstDb: r.alignment.worstDb, lossNoAlignDb: r.alignment.lossNoAlignDb } : null,
-    checks: r.checks,
-    preRinging: r.preRinging ?? null,
-    params: r.params ?? design.params,
-    weighting: (r.params ?? design.params)?.weighting ?? null,
-    measurements: measurements.filter((m) => ids.has(m.id) || used.has(m.positionId))
-      .map((m) => ({ id: m.id, positionId: m.positionId, createdAt: m.createdAt })),
-    micCal: micCal ? { name: micCal.name ?? null, serial: micCal.serial ?? null, sha256: micCal.sha256 ?? r.micCal?.sha256 ?? null,
-      orientation: r.micCal?.orientation ?? session?.setup?.micOrientation ?? null } : null,
-    uncalibrated: !r.micCal,
+    checks: r.checks, preRinging: r.preRinging ?? null,
+    params: r.params ?? design.params, weighting: (r.params ?? design.params)?.weighting ?? null,
+    micCal: micCal ? { name: micCal.name ?? null, serial: micCal.serial ?? null, sha256: micCal.sha256 ?? r.micCal?.sha256 ?? null } : null,
+    allowUncalibrated: !!(r.params?.allowUncalibrated ?? design.allowUncalibrated),
+    measurements: measurements.filter((m) => ids.has(m.id)).map((m) => ({ id: m.id, positionId: m.positionId, take: m.take ?? null, createdAt: m.createdAt })),
     warnings: r.warnings || [],
   };
 }
@@ -188,22 +236,22 @@ const f2 = (x, d = 2) => (x === null || x === undefined || Number.isNaN(x) ? '�
 /** README.txt: the same facts for humans. */
 export function buildReadme(meta) {
   const L = [];
-  L.push(`einmessen filter set: ${meta.label || meta.variant}${meta.preset ? ` (preset ${meta.preset})` : ''}`);
+  L.push(`einmessen filter set: ${meta.label || meta.variant}${meta.template ? ` (template ${meta.template})` : ''}`);
   if (meta.session) L.push(`Session: ${meta.session.name}`);
-  L.push(`Exported: ${meta.createdAt}`, '');
+  L.push(`Exported: ${meta.createdAt}`, `Sample rate: ${meta.sampleRate} Hz`, '');
   L.push('Files (WAV, IEEE float 32-bit, no normalisation):');
-  for (const f of meta.files) L.push(`  ${f.name}  ${f.channels.map((c) => c.role).join(' + ')}, ${f.lengthSamples} taps @ ${f.sampleRate} Hz`);
-  L.push('', `Latency: ${Object.entries(meta.latencyMs).map(([k, v]) => `${k} ${+v.toFixed(3)} ms`).join(', ')} (max ${+meta.latencyMaxMs.toFixed(3)} ms)`);
-  if (meta.alignment) L.push(`Sub alignment (in the sub filter): delay ${f2(meta.alignment.subDelayMs)} ms, polarity ${meta.alignment.polarity === -1 ? 'inverted' : 'normal'}`);
+  for (const f of meta.files) L.push(`  ${f.name}  ${f.channels.map((c) => `ch${c.index} ${c.driverName}`).join(', ')}, ${f.lengthSamples} taps`);
+  L.push('', `Latency: ${Object.entries(meta.latencyMs).map(([k, v]) => `driver ${k} ${+v.toFixed(3)} ms`).join(', ')} (max ${+meta.latencyMaxMs.toFixed(3)} ms)`);
+  if (meta.alignment) L.push(`Alignment (in the filters): delay ${f2(meta.alignment.subDelayMs)} ms, polarity ${meta.alignment.polarity === -1 ? 'inverted' : 'normal'}`);
   if (meta.checks) {
     L.push(`Cut-only check: ${meta.checks.cutOnlyPass ? 'PASS' : 'FAIL'}; max gain ${Object.entries(meta.checks.maxGainDb || {}).map(([k, v]) => `${k} ${f2(v)} dB`).join(', ')}`);
-    if (meta.checks.cutOnlyTrimDb) L.push(`Cut-only trim applied equally to all channels: ${f2(meta.checks.cutOnlyTrimDb)} dB`);
+    if (meta.checks.cutOnlyTrimDb) L.push(`Cut-only trim applied equally to all filters: ${f2(meta.checks.cutOnlyTrimDb)} dB`);
   }
-  L.push('', 'Gains: the files carry no make-up gain. The playback system must provide:');
-  if (!meta.gains.playbackMustProvide.length) L.push('  (nothing)');
-  for (const g of meta.gains.playbackMustProvide) L.push(`  ${g.role}: ${f2(g.gainDb, 2)} dB. ${g.reason}`);
+  L.push('', 'Your playback system must provide:');
+  for (const g of meta.gains.playbackMustProvide) L.push(`  - ${g.text}${g.gainDb ? ` (${f2(g.gainDb, 2)} dB)` : ''}`);
   L.push('', `SAFETY: ${meta.safetyNote}`, '', 'Conditions:');
   for (const c of meta.conditions) L.push(`  - ${c}`);
+  for (const n of meta.notes || []) L.push(`Note${n.group ? ` (${n.group})` : ''}: ${n.text}`);
   L.push('', `Mic calibration: ${meta.micCal ? `${meta.micCal.name || ''} ${meta.micCal.serial ? `(serial ${meta.micCal.serial})` : ''}`.trim() : 'none (uncalibrated)'}`);
   L.push(`Positions: ${meta.measurements.map((m) => m.positionId).join(', ') || '—'}`);
   if (meta.warnings.length) L.push(`Warnings: ${meta.warnings.join(', ')}`);
@@ -212,28 +260,35 @@ export function buildReadme(meta) {
 }
 
 /**
- * Build the zip for one variant. Throws ExportError('cut-only') if the cut-only check did not pass (D-002).
- * @returns {Promise<{ blob: Blob, name: string, files: string[], meta: object }>}
+ * Build the zip for one variant. Throws ExportError('cut-only') unless checks.cutOnlyPass AND the tap re-validation pass.
+ * @returns {Promise<{ blob, name, files: string[], meta, record }>}  record = the §13.4 export record (to be stored by the caller)
  */
-export async function buildFilterZip(designIn, { session, measurements = [], micCal = null, layout = 'tops-sub', subFeed, appVersion, date = new Date() } = {}) {
+export async function buildFilterZip(designIn, { session, measurements = [], micCal = null, layout = 'group', subFeed, appVersion, notes = [], date = new Date(), newId = () => globalThis.crypto.randomUUID() } = {}) {
   const design = stripDiagnostics(designIn);
   const r = design?.result;
   if (!r) throw new ExportError('no-result', 'This variant hasn\'t been computed yet.');
-  if (!r.checks || r.checks.cutOnlyPass !== true) {
-    throw new ExportError('cut-only', 'Export is blocked: this variant does not pass the cut-only check (D-002).');
-  }
+  if (!r.checks || r.checks.cutOnlyPass !== true) throw new ExportError('cut-only', 'Export is blocked: this variant does not pass the cut-only check (D-002).');
+  const rate = r.filters[0]?.sampleRate;
   for (const f of r.filters) {
     if (!(f.taps instanceof Float32Array)) throw new ExportError('bad-filter', `${f.role}: taps must be a Float32Array`);
-    if (!SAMPLE_RATES.includes(f.sampleRate)) throw new ExportError('bad-filter', `${f.role}: sample rate ${f.sampleRate}, expected one of ${SAMPLE_RATES.join('/')}`);
-    if (f.sampleRate !== r.filters[0].sampleRate) throw new ExportError('bad-filter', 'filters of one variant must share one sample rate (D-035)');
+    if (!SAMPLE_RATES.includes(f.sampleRate) || f.sampleRate !== rate) throw new ExportError('bad-filter', `${f.role}: sample rate ${f.sampleRate}; all filters must share one of ${SAMPLE_RATES.join('/')} Hz (D-035)`);
     if (f.lengthSamples !== f.taps.length) throw new ExportError('bad-filter', `${f.role}: lengthSamples ${f.lengthSamples} ≠ ${f.taps.length} taps`);
+    const v = validateTaps(f.taps, f.sampleRate);
+    if (!v.ok) throw new ExportError('cut-only', `Export is blocked: ${f.role} fails the tap check (${v.reason}).`);
   }
-  const { variant, files } = planFiles(design, { layout });
-  const meta = buildMeta(design, { session, measurements, micCal, layout, subFeed, appVersion, createdAt: date });
-  const entries = files.map((f) => ({ name: f.name, data: encodeWavFloat32(f.filters.map((x) => x.taps), f.filters[0].sampleRate) }));
-  entries.push({ name: 'meta.json', data: JSON.stringify(meta, plainArrays, 2) + '\n' });
-  entries.push({ name: 'README.txt', data: buildReadme(meta) });
+  const { variant, files } = planFiles(design, { layout, session });
+  const wavs = [];
+  for (const fl of files) {
+    const blob = encodeWavFloat32(fl.drivers.map((d) => d.f.taps), rate);
+    wavs.push({ name: fl.name, data: blob, sha256: await sha256Hex(await blob.arrayBuffer()) });
+  }
+  const fileInfo = wavs.map((w) => ({ name: w.name, sha256: w.sha256 }));
+  const meta0 = buildMeta(design, { session, measurements, micCal, layout, subFeed, appVersion, createdAt: date, fileInfo, notes });
+  const designFingerprint = await sha256Hex(new TextEncoder().encode(fileInfo.map((f) => f.sha256).join(',') + JSON.stringify({ ...meta0, createdAt: null }, plainArrays)));
+  const meta = { ...meta0, designFingerprint };
+  const entries = [...wavs.map((w) => ({ name: w.name, data: w.data })), { name: 'meta.json', data: JSON.stringify(meta, plainArrays, 2) + '\n' }, { name: 'README.txt', data: buildReadme(meta) }];
   const blob = await writeZip(entries, { date });
   const name = `einmessen_${sanitizeName(session?.name || 'session')}_${variant}.zip`;
-  return { blob, name, files: entries.map((e) => e.name), meta };
+  const record = { schemaVersion: 1, id: newId(), sessionId: session?.id ?? null, designId: design.id ?? null, designFingerprint, createdAt: date.toISOString(), files: fileInfo };
+  return { blob, name, files: entries.map((e) => e.name), meta, record };
 }

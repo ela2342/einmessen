@@ -16,7 +16,7 @@ function Entry({ k, t, open }) {
     <p>${t.short}</p>
     ${t.why ? html`<p class="dim small">Why: ${t.why}</p>` : null}
     ${t.learn ? html`<p class="learn small">${t.learn}</p>` : null}
-    ${t.related && t.related.length ? html`<p class="small">Related: ${t.related.filter((r) => TIPS[r]).map((r, i) => html`${i ? ', ' : ''}<button type="button" class="link" onClick=${() => setUi({ help: { tab: 'glossary', key: r } })}>${TIPS[r].title}</button>`)}</p>` : null}
+    ${t.related && t.related.length ? html`<p class="small">Related: ${t.related.filter((r) => TIPS[r]).map((r, i) => html`${i ? ', ' : ''}<button type="button" class="link" data-tip=${r} onClick=${() => setUi({ help: { tab: 'glossary', key: r } })}>${TIPS[r].title}</button>`)}</p>` : null}
     ${views.length ? html`<p class="small dim">Where you see it: ${views.map((v, i) => html`${i ? ' · ' : ''}<a href=${`#/${v}`}>${VIEW_NAMES[v]}</a>`)}</p>` : null}
   </article>`;
 }
@@ -32,7 +32,7 @@ export function HelpPanel() {
   return html`<aside class="help-panel" role="complementary" aria-label="Help" data-testid="help-panel">
     <header class="help-head">
       <div class="segmented" role="tablist">${[['glossary', 'Glossary'], ['guides', 'Guides'], ['shortcuts', 'Shortcuts']].map(([k, l]) => html`
-        <button type="button" role="tab" aria-pressed=${tab === k} aria-selected=${tab === k} onClick=${() => setTab(k)}>${l}</button>`)}</div>
+        <button type="button" role="tab" aria-pressed=${tab === k} aria-selected=${tab === k} data-tip="ctl.help-tab" data-tip-value=${l} onClick=${() => setTab(k)}>${l}</button>`)}</div>
       <button type="button" class="btn quiet icon" aria-label="Close help" data-tip="ctl.close-dialog" onClick=${close}>✕</button>
     </header>
     <div class="help-body">

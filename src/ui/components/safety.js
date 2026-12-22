@@ -26,7 +26,7 @@ export function SafetyDialog() {
       <${Button} kind="quiet" tip="ctl.close-dialog" onClick=${close} testid="safety-cancel">Cancel</${Button}>
       <${Button} kind="primary" tip="ctl.safety-confirm" disabled=${ok ? false : 'Tick the first and the third box first.'} onClick=${confirm} testid="safety-confirm">I've checked — enable output</${Button}>`}>
     <div class="checklist">
-      ${ITEMS.map((i) => html`<label class="check-row" key=${i.id}>
+      ${ITEMS.map((i) => html`<label class="check-row" key=${i.id} data-tip="ctl.safety-item" data-tip-value=${i.required ? "Required before output can be enabled." : "Recommended."}>
         <input type="checkbox" checked=${!!ticks[i.id]} data-testid=${`safety-${i.id}`}
           onChange=${(e) => setTicks({ ...ticks, [i.id]: e.target.checked })} onKeyDown=${(e) => { if (e.key === 'Enter') e.preventDefault(); }} />
         <span>${i.text}</span></label>`)}

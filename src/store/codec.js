@@ -79,6 +79,7 @@ export async function exportSession(data, { includeRecordings = true, date = new
     designs: (data.designs || []).map(stripDiagnostics),
     micCals: data.micCals || [],
     profiles: data.profiles || [],
+    exports: data.exports || [],
   }, arrays);
   const entries = [{ name: 'session.json', data: JSON.stringify(doc) }, ...arrays];
   const blob = await writeZip(entries, { date });
@@ -148,6 +149,7 @@ export function importSession(input, { existingIds = new Set(), newId = () => gl
     designs: data.designs || [],
     micCals: data.micCals || [],
     profiles: data.profiles || [],
+    exports: data.exports || [],
     exportedAt: data.exportedAt,
   };
   if (validate) validateImport(out);
@@ -159,7 +161,12 @@ export function importSession(input, { existingIds = new Set(), newId = () => gl
 function validateImport(d) {
   const problems = [];
   const add = (what, r) => { if (!r.ok) problems.push(...r.errors.slice(0, 3).map((e) => `${what}: ${typeof e === 'string' ? e : `${e.path} ${e.message}`}`)); };
-  add('session', validateSession(d.session));
+  // TODO(worker-engine): validateSession still allows only tops/sub groups; free-text groups (≤ 64 chars, architecture §6)
+  // are accepted here until the contract is relaxed.
+  const sv = validateSession(d.session);
+  const groupOk = (e) => /setup\.channels\[\d+\]\.group/.test(typeof e === 'string' ? e : e.path);
+  const groups = (d.session?.setup?.channels || []).every((c) => typeof c.group === 'string' && c.group.trim() && c.group.length <= 64);
+  add('session', { ok: sv.ok || (groups && sv.errors.every(groupOk)), errors: sv.errors.filter((e) => !(groups && groupOk(e))) });
   d.measurements.forEach((m, i) => add(`measurement ${m && m.positionId ? m.positionId : i}`, validateMeasurement(m)));
   d.micCals.forEach((c, i) => add(`mic calibration ${i}`, validateMicCal(c)));
   if (problems.length) throw new CodecError('invalid', `The session file is damaged or incompatible: ${problems.slice(0, 5).join('; ')}`);
@@ -181,7 +188,9 @@ function getPath(obj, parts, visit) {
 }
 
 function forEachRef(data, visit) {
-  for (const [kind, paths] of Object.entries(ID_REFERENCES)) {
+  // exports records (§13.4): until src/contracts lists them, remap their own fields here
+  const refs = { ...ID_REFERENCES, ...(ID_REFERENCES.exports ? {} : { exports: ['id', 'sessionId', 'designId'] }) };
+  for (const [kind, paths] of Object.entries(refs)) {
     const list = kind === 'session' ? [data.session] : data[kind] || [];
     for (const rec of list) for (const p of paths) getPath(rec, p.split('.'), visit);
   }
@@ -190,7 +199,7 @@ function forEachRef(data, visit) {
 /** Remap colliding entity ids in place; returns old → new for the ids that changed. */
 export function remapIds(data, existingIds, newId) {
   const has = typeof existingIds === 'function' ? existingIds : (id) => existingIds.has(id);
-  const own = [data.session, ...data.measurements, ...data.designs, ...data.micCals, ...data.profiles].map((r) => r && r.id);
+  const own = [data.session, ...data.measurements, ...data.designs, ...data.micCals, ...data.profiles, ...(data.exports || [])].map((r) => r && r.id);
   const idMap = new Map();
   for (const id of own) if (typeof id === 'string' && has(id) && !idMap.has(id)) idMap.set(id, newId());
   if (!idMap.size) return idMap;

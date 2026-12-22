@@ -2,7 +2,6 @@
 import { html } from '../html.js';
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { useStore, setUi, services, store } from '../context.js';
-import { TIPS, GROUPS } from '../tips.js';
 import { Button } from './ui.js';
 import { SafetyDialog } from './safety.js';
 
@@ -31,35 +30,6 @@ export function Dialog({ heading, wide, children, footer, onClose, testid }) {
       <div class="body">${children}</div>
       ${footer ? html`<footer>${footer}</footer>` : null}
     </div></div>`;
-}
-
-function Glossary() {
-  const [q, setQ] = useState('');
-  const [tab, setTab] = useState('glossary');
-  const ql = q.trim().toLowerCase();
-  const entries = Object.entries(TIPS).filter(([k, t]) => !ql || k.includes(ql) || t.title.toLowerCase().includes(ql) || t.short.toLowerCase().includes(ql));
-  const close = () => setUi({ overlay: null });
-  return html`<${Dialog} heading="Glossary and shortcuts" wide onClose=${close} testid="glossary">
-    <div class="tabs" role="tablist" style="margin-bottom: var(--sp-3)">
-      <div class="segmented">
-        <button role="tab" aria-pressed=${tab === 'glossary'} aria-selected=${tab === 'glossary'} onClick=${() => setTab('glossary')}>Glossary</button>
-        <button role="tab" aria-pressed=${tab === 'keys'} aria-selected=${tab === 'keys'} onClick=${() => setTab('keys')}>Shortcuts</button>
-      </div>
-    </div>
-    ${tab === 'glossary' ? html`
-      <input class="text-input glossary-search" type="search" placeholder="Search terms…" value=${q} onInput=${(e) => setQ(e.target.value)}
-        data-tip="ctl.glossary-search" aria-label="Search glossary" />
-      ${GROUPS.map((g) => {
-        const list = entries.filter(([, t]) => t.group === g);
-        if (!list.length) return null;
-        return html`<section class="glossary-group"><h3>${g}</h3>${list.map(([k, t]) => html`
-          <div class="glossary-entry" data-key=${k}><span class="t">${t.title}${t.keys ? html` <kbd class="micro">${t.keys}</kbd>` : null}</span><span>${t.short}</span>
-          ${t.why ? html`<span class="w">Why: ${t.why}</span>` : null}</div>`)}</section>`;
-      })}
-      ${entries.length ? null : html`<p class="dim">No term matches “${q}”.</p>`}` : html`
-      <div class="shortcuts">${SHORTCUTS.map(([k, d]) => html`<kbd>${k}</kbd><span>${d}</span>`)}</div>
-      <p class="dim small" style="margin-top: var(--sp-3)">No shortcut starts any output. Single-key shortcuts are ignored while typing in a field, except Esc.</p>`}
-  </${Dialog}>`;
 }
 
 function RenameDialog() {
@@ -122,11 +92,9 @@ function DeletePositionDialog({ id }) {
 }
 
 export function Overlays() {
-  const overlay = useStore((s) => s.ui.overlay);
   const dialog = useStore((s) => s.ui.dialog);
   const toasts = useStore((s) => s.ui.toasts);
   return html`
-    ${overlay === 'glossary' ? html`<${Glossary} />` : null}
     ${dialog && dialog.kind === 'rename' ? html`<${RenameDialog} />` : null}
     ${dialog && dialog.kind === 'delete' ? html`<${DeleteDialog} id=${dialog.id} />` : null}
     ${dialog && dialog.kind === 'safety' ? html`<${SafetyDialog} />` : null}

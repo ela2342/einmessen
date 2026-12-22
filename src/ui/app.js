@@ -141,7 +141,9 @@ async function boot() {
   window.addEventListener('keydown', onGlobalKey, true);   // once, at start, never removed (Esc = STOP)
   const q = new URLSearchParams(location.search);
   const simSpeed = Number(q.get('simspeed'));
-  const { adapter, source } = await resolveAdapter(q.get('audio') === 'sim' ? 'sim' : 'webaudio',
+  // AD ruling (architecture §3.1): ?audio=live → WebAudio, ?audio=sim → simulated room, nothing → audio off
+  const audioParam = q.get('audio');
+  const { adapter, source } = await resolveAdapter(audioParam === 'live' ? 'webaudio' : audioParam === 'sim' ? 'sim' : null,
     { speed: Number.isFinite(simSpeed) && simSpeed > 0 ? simSpeed : 1, room: q.get('room') || undefined });
   services.audio.init(adapter, source);
   let db = null;

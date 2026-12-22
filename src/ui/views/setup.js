@@ -16,7 +16,7 @@ import { MicMeter } from '../components/meter.js';
 const STATUS_TEXT = { ok: 'ok', warn: 'check', error: 'needed', none: 'not started' };
 const ROLES = ['L', 'R', 'Sub'];
 const kindOf = (role) => (role === 'Sub' ? 'sub' : 'main');
-const groupOf = (role) => (role === 'Sub' ? 'sub' : 'tops');
+const groupOf = (role) => (role === 'Sub' ? 'Sub' : 'Mains');   // suggestion only; free text (D-039)
 
 function updateSetup(patch) {
   services.session.update((s) => ({ ...s, setup: { ...s.setup, ...(typeof patch === 'function' ? patch(s.setup) : patch) } }));
@@ -63,6 +63,7 @@ function DevicesSection({ status }) {
   return html`<${Section} n="1" id="devices" heading="Audio devices" tip="term.discrete-channel" status=${status} summary=${summary}>
     ${a.permission === 'prompt' ? html`<div class="row"><${Button} tip="ctl.mic-permission" onClick=${() => services.audio.requestPermission && services.audio.requestPermission()}>Allow microphone access</${Button}>
       <span class="dim small">Needed to list devices by name and to record.</span></div>` : null}
+    ${a.adapterKind === 'off' ? html`<${Msg} kind="warn" text="Audio is off: no device is touched." fix="To measure, reload the page with ?audio=live in the address (real devices), or ?audio=sim for the simulated room." />` : null}
     ${a.adapterKind === 'webaudio' && !outs.length ? html`<div class="row"><${Button} tip="ctl.list-devices" onClick=${() => services.audio.listDevices().catch(() => {})} testid="list-devices">List audio devices</${Button}>
       <span class="dim small">Reads the device list from the browser. Produces no sound.</span></div>` : null}
     <div class="form-grid">
@@ -113,6 +114,7 @@ function ChannelMapSection({ status }) {
   });
   const summary = chans.map((c) => `${c.out + 1}→${c.name}`).join(' · ');
   return html`<${Section} n="2" id="channels" heading="Channel map" tip="term.channel-map" status=${status} summary=${summary}>
+    <datalist id="group-suggestions"><option value="Mains"></option><option value="Sub"></option></datalist>
     <table class="table channel-map">
       <thead><tr>
         <th data-tip="ctl.channel-on" tabindex="0">On</th><th data-tip="term.discrete-channel" tabindex="0">Ch</th>
@@ -133,8 +135,8 @@ function ChannelMapSection({ status }) {
           <td>${on ? html`<span class="role-cell"><span class=${`swatch ${chClass(c.role)}`}></span><select class="select slim" value=${c.role} data-tip="term.role" aria-label=${`Role of channel ${out + 1}`}
             onChange=${(e) => { const r = e.target.value; setCh(out, { role: r, kind: kindOf(r), group: groupOf(r), name: c.name === c.role ? r : c.name }); }}>
             ${ROLES.map((r) => html`<option value=${r}>${r}</option>`)}</select></span>` : null}</td>
-          <td>${on ? html`<select class="select slim" value=${c.group} data-tip="ctl.channel-group" aria-label=${`Group of channel ${out + 1}`} onChange=${(e) => setCh(out, { group: e.target.value })}>
-            <option value="tops">Tops</option><option value="sub">Sub</option></select>` : null}</td>
+          <td>${on ? html`<input class="text-input slim" list="group-suggestions" value=${c.group} maxlength="64" data-tip="ctl.channel-group" aria-label=${`Group of channel ${out + 1}`}
+            onChange=${(e) => setCh(out, { group: e.target.value.trim() || groupOf(c.role) })} />` : null}</td>
           <td class="r">${on ? html`<label class="field numeric" data-tip="term.chain-gain"><input type="number" step="0.5" value=${c.chainGainDb ?? ''} placeholder="—"
             aria-label=${`Chain gain of channel ${out + 1}`} onChange=${(e) => { const v = parseFloat(e.target.value); setCh(out, { chainGainDb: Number.isFinite(v) ? v : null }); }} /><span class="unit">dB</span></label>` : null}</td>
           <td>${on ? html`<${StartButton} kind="small" label="1 s" tip="ctl.identify" reason=${why} testid=${`identify-${out}`}

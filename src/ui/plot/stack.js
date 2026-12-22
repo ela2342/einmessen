@@ -5,11 +5,11 @@ import { useEffect, useRef } from 'preact/hooks';
 import { PlotGroup } from './group.js';
 import { FREQ_PRESETS, FREQ_PRESET_LABELS } from './data.js';
 
-export function PlotStack({ panels, xKind = 'freq', xRange, resetRange, onXRange, onCursor, fade = true, stale = false, computing = false, heading, readoutNote, testid, class: cls = '' }) {
+export function PlotStack({ panels, xKind = 'freq', xRange, resetRange, onXRange, onCursor, syncKey, fade = true, stale = false, computing = false, heading, readoutNote, testid, class: cls = '' }) {
   const el = useRef(null), group = useRef(null), cb = useRef(onXRange), cc = useRef(onCursor);
   cb.current = onXRange; cc.current = onCursor;
   useEffect(() => {
-    group.current = new PlotGroup(el.current, { xKind, xRange, resetRange, title: heading, readoutNote, fade, onXRange: (r) => cb.current && cb.current(r), onCursor: (c) => cc.current && cc.current(c) });
+    group.current = new PlotGroup(el.current, { xKind, xRange, resetRange, syncKey, title: heading, readoutNote, fade, onXRange: (r) => cb.current && cb.current(r), onCursor: (c) => cc.current && cc.current(c) });
     return () => { group.current.destroy(); group.current = null; };
   }, []);
   useEffect(() => { group.current.setPanels(panels); }, [panels]);

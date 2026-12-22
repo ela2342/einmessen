@@ -169,3 +169,11 @@ kbd.micro { font-family: var(--font-num); font-size: 9.5px; color: var(--text-mi
 .meta-preview { background: var(--bg-input); border: 1px solid var(--border); border-radius: var(--radius); padding: var(--sp-2); max-height: 60vh; overflow: auto; white-space: pre-wrap; }
 .note { color: var(--text-dim); margin: 4px 0; }
 .warn-text { color: var(--warn); }
+.design-plots { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 4px; }
+.design-plots .plot-area { min-height: 180px; }
+.plot-title { display: flex; align-items: center; gap: var(--sp-2); }
+.plot-title label { margin-left: auto; display: inline-flex; gap: 4px; align-items: center; }
+.meta-kv { display: grid; grid-template-columns: max-content 1fr; gap: 2px var(--sp-3); margin: var(--sp-2) 0; max-height: 60vh; overflow: auto; }
+.meta-kv dt { color: var(--text-dim); } .meta-kv dd { margin: 0; overflow-wrap: anywhere; }
+.gains-list { margin: 0; padding: 0 var(--sp-3) var(--sp-3) calc(var(--sp-3) + 14px); display: flex; flex-direction: column; gap: 4px; }
+.segmented.compact button { padding: 0 7px; font-family: var(--font-num); }

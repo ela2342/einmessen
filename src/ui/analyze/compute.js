@@ -130,3 +130,28 @@ export function timeCurves(display, m, ch) {
 }
 
 export function analyzeGrid(display, fmin = 10, fmax = 24000) { return display.logGrid(fmin, fmax, GRID_PPO); }
+
+/**
+ * All Analyze curves for a set of measurements. The mic cal is the session's CURRENT one (calId), never the
+ * measurement's own micCalId: calibration is a view (D-016), so a cal loaded later applies to every take (A21).
+ * Returns { fHz, byRole: {role: {kind, out, positions[], avg}}, records, calId } or null if cancelled.
+ */
+export async function computeAnalyze({ display, ids, smoothing, calId, getMeasurement, getMicCal, isCancelled = () => false, yieldFn = async () => {} }) {
+  const fHz = analyzeGrid(display, 10, 24000);
+  const cal = calId ? await getMicCal(calId) : null;
+  const out = { fHz, byRole: {}, records: {}, calId: cal ? cal.id : null };
+  for (const id of ids) {
+    const m = await getMeasurement(id);
+    if (isCancelled()) return null;
+    if (!m) continue;
+    out.records[id] = { positionId: m.positionId, timeRefS: m.timeRefS, plan: m.plan, uncalibrated: !cal,
+      channels: m.channels.map((c) => ({ out: c.out, role: c.role, kind: c.kind, tPeakS: c.tPeakS, polarity: c.polarity, quality: c.quality })) };
+    for (const ch of m.channels) {
+      const c = channelCurves(display, m, ch, { fHz, smoothing, micCal: cal });
+      (out.byRole[ch.role] ||= { kind: ch.kind, out: ch.out, positions: [] }).positions.push({ id, positionId: m.positionId, curves: c, time: timeCurves(display, m, ch) });
+    }
+    await yieldFn();
+  }
+  for (const r of Object.values(out.byRole)) r.avg = spatialAverage(r.positions.map((p) => p.curves));
+  return out;
+}
