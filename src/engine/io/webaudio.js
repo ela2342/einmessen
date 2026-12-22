@@ -14,7 +14,7 @@
 
 import { SafetyGovernor } from './adapter.js';
 import { SafetyError } from './safety-error.js';
-import { outputLabelAllowed } from './safety-policy.js';
+import { outputLabelAllowed, isDeployablePolicy } from './safety-policy.js';
 import { GATE_HEARTBEAT_MS, GATE_PROCESSOR_NAME, CAPTURE_PROCESSOR_NAME, GATE_FADE_MS } from './gate-constants.js';
 
 const FS = 48000;
@@ -66,6 +66,8 @@ export function createWebAudioAdapter(opts = {}) {
 
     async open({ outputId, inputId } = {}) {
       if (s) throw new Error('adapter already open');
+      const policy = governor.policy;                                 // remembered: play() refuses if it changes (SP-1)
+      if (!isDeployablePolicy(policy)) throw new SafetyError('policy-not-deployable', 'only the strict policy or the owner unlock file may drive real audio output');
       if (!outputId || outputId === 'default') throw new SafetyError('sink-not-verified', 'an explicit output device is required (no default output)');
       const release = await acquireLock('einmessen-audio');
       let ctx = null, stream = null;
@@ -79,6 +81,8 @@ export function createWebAudioAdapter(opts = {}) {
         if (ctx.sinkId !== outputId) throw new SafetyError('sink-not-verified', `context plays to "${ctx.sinkId || 'default'}", not the selected output; refusing`);
         if (ctx.sampleRate !== FS) throw new SafetyError('sample-rate', `AudioContext runs at ${ctx.sampleRate} Hz, need 48000 (E-02)`);
         const maxOut = ctx.destination.maxChannelCount;
+        if (policy.requiredMaxChannelCount != null && maxOut !== policy.requiredMaxChannelCount)
+          throw new SafetyError('channel-count', `output reports ${maxOut} channels, the ${policy.kind} policy requires ${policy.requiredMaxChannelCount} (D-026)`);
         const nOut = Math.min(maxOut, Math.max(...governor.policy.channels) + 1);
         ctx.destination.channelCount = nOut;
         ctx.destination.channelCountMode = 'explicit';
@@ -88,7 +92,8 @@ export function createWebAudioAdapter(opts = {}) {
           deviceId: inputId ? { exact: inputId } : undefined, echoCancellation: false, noiseSuppression: false,
           autoGainControl: false, channelCount: { ideal: 1 }, sampleRate: FS } });
         const track = stream.getAudioTracks()[0], st = track.getSettings();
-        const rawInputOk = st.echoCancellation !== true && st.noiseSuppression !== true && st.autoGainControl !== true &&
+        // SP-6: the three processing flags must be REPORTED as false (absent/unknown → refuse); rate 48 kHz if reported (E-16)
+        const rawInputOk = st.echoCancellation === false && st.noiseSuppression === false && st.autoGainControl === false &&
                            (st.sampleRate === undefined || st.sampleRate === FS);
         if (!rawInputOk) throw new SafetyError('raw-input-not-confirmed', `input processing not off or rate ≠ 48 kHz: ${JSON.stringify(st)}`);
         await ctx.audioWorklet.addModule(new URL('./gate-worklet.js', import.meta.url));
@@ -107,7 +112,7 @@ export function createWebAudioAdapter(opts = {}) {
         const outLabel = out.label;
         const inLabel = (await adapter.listDevices()).inputs.find((d) => d.id === st.deviceId)?.label ?? track.label;
         const deviceKey = `${outputId}|${st.deviceId ?? inputId ?? ''}|${ctx.sinkId}`;
-        s = { ctx, stream, track, master, gate, capture, analyser, release, nOut, deviceKey,
+        s = { ctx, stream, track, master, gate, capture, analyser, release, nOut, deviceKey, policy,
               graphInfo: { destinationInputs: ['gate'], captureOutputs: capture.numberOfOutputs, gateOutputs: gate.numberOfOutputs },
               info: { sampleRate: ctx.sampleRate, maxOutChannels: maxOut, usedOutChannels: nOut, inputSettings: st,
                       baseLatencyS: ctx.baseLatency ?? 0, outputLatencyS: ctx.outputLatency ?? 0, rawInputOk,
@@ -168,7 +173,8 @@ export function createWebAudioAdapter(opts = {}) {
 
     play(program, { startFrame } = {}) {
       if (!s) throw new SafetyError('not-open', 'adapter not open');
-      governor.check(program, { outputLabel: s.info.outputLabel, deviceKey: s.deviceKey, maxOutChannels: s.nOut });
+      if (governor.policy !== s.policy || !isDeployablePolicy(governor.policy)) throw new SafetyError('policy-changed', 'safety policy changed since open(); refusing');
+      governor.check(program, { outputLabel: s.info.outputLabel, deviceKey: s.deviceKey, maxOutChannels: s.info.maxOutChannels });
       if (playing) throw new SafetyError('busy', 'already playing');
       const { ctx, master, gate, nOut } = s;
       const n = program.playFrames;

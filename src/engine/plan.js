@@ -76,7 +76,7 @@ export function buildPlan(partial, opts = {}) {
   const L = p.periodSamples, fs = p.sampleRate;
   if (p.tPrerollS * fs < L) throw new PlanError('preroll', `tPrerollS must be ≥ L/fs = ${(L / fs).toFixed(3)} s (E-39)`);
   if (p.tSuffixS < p.tFadeS + 0.01 - 1e-12) throw new PlanError('suffix', 'tSuffixS must be ≥ tFadeS + 10 ms (E-09)');
-  if (!(p.tFadeS > 0 && p.tFadeS <= 0.05 + 1e-12)) throw new PlanError('fade', 'tFadeS must be in (0, 0.05]');
+  if (p.tFadeS !== 0.05) throw new SafetyError('fade', 'tFadeS is fixed at 0.05 s (E-10, AD SP-3)');
   if (!(p.tPreS >= 0.05 && p.tPreS <= 0.7)) throw new PlanError('tpre', 'tPreS must be 0.05…0.7 s');
   // post-roll rule (engine-spec v1.2 §0): max(1.5 s, latency from the Setup level check + 0.5 s), unless given explicitly
   let tPostrollS = p.tPostrollS;

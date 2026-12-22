@@ -8,7 +8,7 @@ import { SimRoom, ROOMS } from './sim-room.js';
 import { CAPTURE_CHUNK_FRAMES, GATE_FADE_MS } from './gate-constants.js';
 
 /**
- * opts: { room: name | SimRoom config, governor, speed (virtual s per real s, default 50), outputLabel ('BlackHole 16ch (sim)'),
+ * opts: { room: name | SimRoom config, governor, speed (virtual s per real s, default 50), outputLabel ('BlackHole 16ch'),
  *         inputLabel, dropChunkAtS (capture-gap injection, S11b), maxOutChannels (16) }
  */
 export function createSimAdapter(opts = {}) {
@@ -21,7 +21,7 @@ export function createSimAdapter(opts = {}) {
   const listeners = { state: new Set(), error: new Set(), devicechange: new Set() };
   const emit = (ev, x) => { for (const cb of listeners[ev]) cb(x); };
   const devices = { inputs: [{ id: 'sim-in', label: opts.inputLabel ?? 'Sim mic (UMIK-1 model)' }],
-                    outputs: [{ id: 'sim-out', label: opts.outputLabel ?? 'BlackHole 16ch (sim)' }] };
+                    outputs: [{ id: 'sim-out', label: opts.outputLabel ?? 'BlackHole 16ch' }] };   // passes the strict label rule (D-026)
   let open = null, t0Real = 0, playback = null;
   const meters = new Set();
 

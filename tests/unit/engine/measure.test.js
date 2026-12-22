@@ -2,18 +2,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildPlan } from '../../../src/engine/plan.js';
-import { SafetyGovernor, programFromPlan, pinkProgram } from '../../../src/engine/io/adapter.js';
+import { SafetyGovernor, programFromPlan, pinkProgram, maxWindowRmsDbfs } from '../../../src/engine/io/adapter.js';
+import { createWebAudioAdapter } from '../../../src/engine/io/webaudio.js';
 import { createSimAdapter } from '../../../src/engine/io/sim.js';
 import { createEngineClient } from '../../../src/engine/client.js';
 import { runMeasurement } from '../../../src/engine/measure.js';
-import { STRICT_POLICY, createSafetyPolicy } from '../../../src/engine/io/safety-policy.js';
+import { STRICT_POLICY, createSafetyPolicy, isDeployablePolicy } from '../../../src/engine/io/safety-policy.js';
 import { validateMeasurement } from '../../../src/contracts/measurement.js';
 
 const chans = [{ out: 0, role: 'L' }, { out: 1, role: 'R' }, { out: 2, role: 'Sub', kind: 'sub' }];
-const ctx = { outputLabel: 'BlackHole 16ch', deviceKey: 'k' };
+const ctx = { outputLabel: 'BlackHole 16ch (Virtual)', deviceKey: 'k', maxOutChannels: 16 };
 const armed = (policy) => { const g = new SafetyGovernor(policy ? { policy } : {}); g.arm('k'); return g; };
 
-test('U2 governor: not armed, wrong device, label, signal type, loop, channel, declared/actual level, peak', () => {
+test('U2 governor: not armed, wrong device, label, channel count, signal type, loop, level, manipulated buffers', () => {
   const plan = buildPlan({ channels: chans });
   const prog = programFromPlan(plan);
   const g = new SafetyGovernor();
@@ -24,28 +25,75 @@ test('U2 governor: not armed, wrong device, label, signal type, loop, channel, d
   assert.throws(() => g.check(prog, { ...ctx, outputLabel: 'MacBook Pro Speakers' }), (e) => e.code === 'output-not-allowed');
   assert.throws(() => g.check({ ...prog, signalType: 'sweep' }, ctx), (e) => e.code === 'signal-not-allowed');
   assert.throws(() => g.check({ ...prog, loop: true }, ctx), (e) => e.code === 'loop');
-  assert.throws(() => g.check({ ...prog, maxDurationS: 500 }, ctx), (e) => e.code === 'duration');
-  assert.throws(() => g.check({ ...prog, levelDbfsRms: { ...prog.levelDbfsRms, 0: -20 } }, ctx), (e) => e.code === 'level-above-cap');
-  // manipulated buffer: +6 dB (actual RMS −29 vs declared −35) and a −6 dBFS peak
+  assert.throws(() => g.check({ ...prog, levelDbfsRms: { ...prog.levelDbfsRms, 0: -20 } }, ctx), (e) => e.code === 'provenance');
   const loud = new Map(prog.buffers); loud.set(0, Float32Array.from(prog.buffers.get(0), (v) => v * 2));
-  assert.throws(() => g.check({ ...prog, buffers: loud }, ctx), (e) => e.code === 'level-above-cap');
-  const spiky = new Map(prog.buffers); const b = Float32Array.from(prog.buffers.get(1)); b[1000] = 0.5; spiky.set(1, b);
-  assert.throws(() => g.check({ ...prog, buffers: spiky }, ctx), (e) => e.code === 'peak');
-  const extra = new Map(prog.buffers); extra.set(3, new Float32Array(10));
-  assert.throws(() => g.check({ ...prog, buffers: extra, levelDbfsRms: { ...prog.levelDbfsRms, 3: -40 } }, ctx), (e) => e.code === 'channel-not-allowed');
+  assert.throws(() => g.check({ ...prog, buffers: loud }, ctx), (e) => e.code === 'provenance');
+  const extra = new Map(prog.buffers); extra.set(3, new Float32Array(prog.playFrames));
+  assert.throws(() => g.check({ ...prog, buffers: extra }, ctx), (e) => e.code === 'provenance');
   g.disarm();
   assert.throws(() => g.check(prog, ctx), (e) => e.code === 'not-armed');
   assert.throws(() => new SafetyGovernor({ policy: { ...STRICT_POLICY } }), (e) => e.code === 'invalid-policy');
 });
 
-test('program: exactly buildProgram buffers, declared level incl. trim; pink program ≤ −35 passes', () => {
-  const plan = buildPlan({ channels: [{ out: 0, role: 'L' }, { out: 2, role: 'Sub', kind: 'sub', trimDb: -6 }] });
-  const prog = programFromPlan(plan);
-  assert.deepEqual(prog.levelDbfsRms, { 0: -35, 2: -41 });
-  assert.ok(armed().check(prog, ctx));
-  assert.ok(armed().check(pinkProgram({ out: 1, levelDbfsRms: -50, durationS: 3 }), ctx));
-  assert.throws(() => armed().check(pinkProgram({ out: 1, levelDbfsRms: -30, durationS: 3 }), ctx), (e) => e.code === 'level-above-cap');
-  assert.ok(armed(createSafetyPolicy({ capDbfsRms: -30 })).check(pinkProgram({ out: 1, levelDbfsRms: -30, durationS: 3 }), ctx));
+test('D-026 strict device rule: exact BlackHole 16ch label (+ " (Virtual)") and exactly 16 output channels', () => {
+  const prog = programFromPlan(buildPlan({ channels: chans }));
+  const g = armed();
+  for (const label of ['BlackHole 16ch', 'BlackHole 16ch (Virtual)']) assert.ok(g.check(prog, { ...ctx, outputLabel: label }), label);
+  for (const label of ['BlackHole 2ch', 'BlackHole + USBStreamer', 'BlackHole 16ch + USBStreamer', 'Aggregate Device',
+                       'blackhole 16ch', 'BlackHole 16ch (Virtual) ', 'USBStreamer'])
+    assert.throws(() => g.check(prog, { ...ctx, outputLabel: label }), (e) => e.code === 'output-not-allowed', label);
+  for (const n of [2, 8, 15, 17, 32, undefined]) assert.throws(() => g.check(prog, { ...ctx, maxOutChannels: n }), (e) => e.code === 'channel-count', String(n));
+});
+
+test('SP-1 policy cannot be swapped: no setter, frozen governor, test-only policies not deployable, not in index.js', async () => {
+  const g = new SafetyGovernor();
+  const owner = createSafetyPolicy({ outputLabels: ['USBStreamer'], channels: [0, 1, 2, 3, 4, 5, 6, 7], capDbfsRms: -30 });
+  assert.throws(() => { 'use strict'; g.policy = owner; }, TypeError);
+  assert.throws(() => { 'use strict'; g.armedKey = 'x'; }, TypeError);
+  assert.equal(g.policy, STRICT_POLICY);
+  assert.ok(!isDeployablePolicy(owner) && isDeployablePolicy(STRICT_POLICY));
+  const idx = await import('../../../src/engine/index.js');
+  assert.ok(!('createSafetyPolicy' in idx) && !('parseSafetyUnlock' in idx));
+  // WebAudio adapter refuses a test-only policy before touching any device (Node: fails before window/navigator use)
+  const wa = createWebAudioAdapter({ governor: new SafetyGovernor({ policy: owner }) });
+  await assert.rejects(wa.open({ outputId: 'x' }), (e) => e.code === 'policy-not-deployable');
+});
+
+test('SP-2 provenance: a non-pink buffer labelled pink, a re-seeded buffer, a missing provenance → refused', () => {
+  const g = armed(), pk = pinkProgram({ out: 1, levelDbfsRms: -40, durationS: 2 });
+  assert.ok(g.check(pk, ctx));
+  const sine = Float32Array.from({ length: pk.playFrames }, (_, i) => 0.01 * Math.sin(2 * Math.PI * 1000 * i / 48000));
+  assert.throws(() => g.check({ ...pk, buffers: new Map([[1, sine]]) }, ctx), (e) => e.code === 'provenance');
+  const clicks = Float32Array.from(pk.buffers.get(1)); clicks[50000] = 0.2;
+  assert.throws(() => g.check({ ...pk, buffers: new Map([[1, clicks]]) }, ctx), (e) => e.code === 'provenance');
+  const other = pinkProgram({ out: 1, levelDbfsRms: -40, durationS: 2, seed: 99 });
+  assert.throws(() => g.check({ ...pk, buffers: other.buffers }, ctx), (e) => e.code === 'provenance');
+  const { provenance, ...bare } = pk;
+  assert.throws(() => g.check(bare, ctx), (e) => e.code === 'provenance');
+  assert.throws(() => g.check({ ...pk, provenance: { ...provenance, levelDbfsRms: -20 } }, ctx), (e) => e.code === 'level-above-cap');
+  assert.throws(() => g.check({ ...pk, provenance: { ...provenance, out: 5 } }, ctx), (e) => e.code === 'provenance' || e.code === 'channel-not-allowed');
+  const plan = buildPlan({ channels: chans }), prog = programFromPlan(plan);
+  assert.throws(() => g.check({ ...prog, provenance: { kind: 'plan', plan: { ...plan, levelDbfsRms: -20 } } }, ctx), (e) => e.code === 'level-above-cap');
+  assert.throws(() => g.check({ ...prog, provenance: { kind: 'magic' } }, ctx), (e) => e.code === 'provenance');
+});
+
+test('SP-3 fade/length/period are not caller-controlled; buildPlan fixes tFadeS = 0.05', () => {
+  const g = armed(), prog = programFromPlan(buildPlan({ channels: chans }));
+  for (const fade of [{ ...prog.fade, fadeInEndFrame: 0 }, { ...prog.fade, fadeFrames: 1, fadeInEndFrame: 1 }, { ...prog.fade, fadeOutStartFrame: prog.playFrames }])
+    assert.throws(() => g.check({ ...prog, fade }, ctx), (e) => e.code === 'fade');
+  assert.throws(() => g.check({ ...prog, playFrames: prog.playFrames + 48000 }, ctx), (e) => e.code === 'fade');
+  assert.throws(() => g.check({ ...prog, periodSamples: 1 << 24 }, ctx), (e) => e.code === 'provenance');
+  assert.throws(() => g.check({ ...prog, maxDurationS: 500 }, ctx), (e) => e.code === 'provenance');
+  assert.throws(() => buildPlan({ channels: chans, tFadeS: 1 / 48000 }), (e) => e.code === 'fade');
+  assert.throws(() => buildPlan({ channels: chans, tFadeS: 0.02 }), (e) => e.code === 'fade');
+});
+
+test('SP-3/SP-4 measurement primitives: sliding-window RMS catches a short loud burst; window ≤ length', () => {
+  const n = 48000 * 10, buf = new Float32Array(n).fill(0.001);           // −60 dBFS
+  for (let i = 100000; i < 106554; i++) buf[i] = 0.1;                     // 10 % of one 65536 window at −20 dBFS
+  assert.ok(maxWindowRmsDbfs(buf, 2400, n - 2400) > -31, 'a −20 dBFS burst over 10 % of a window reads above −35');
+  const short = new Float32Array(48000).fill(0.01);
+  assert.ok(Math.abs(maxWindowRmsDbfs(short, 2400, 45600) + 40) < 1e-6);
 });
 
 async function setup(room = 'default', extra = {}) {

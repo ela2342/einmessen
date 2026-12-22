@@ -1,112 +1,180 @@
 // AudioAdapter interface (JSDoc) + SafetyGovernor + program builders (architecture §3.1, engine-spec §1.4,
-// D-007/D-011/D-014). Pure: no WebAudio here; every adapter calls governor.check() before it schedules anything.
+// D-007/D-011/D-014/D-026, AD SP-1…SP-6). Pure: no WebAudio here; every adapter calls governor.check() before it
+// schedules anything.
 //
 // @interface AudioAdapter
 // { kind: 'webaudio'|'sim', listDevices(), open({ outputId, inputId }), close(), play(program, { startFrame }) → Playback,
 //   capture(startFrame, nFrames, port) → Capture, meter(cb) → unsubscribe, stopAll(), on(event, cb) → unsubscribe,
 //   nowFrame() → current output frame, governor, openInfo }
 // Program  = { signalType: 'pink'|'multinoise', buffers: Map<out, Float32Array> (level IN the buffer, E-03.7),
-//              levelDbfsRms: { [out]: dB } (declared), periodSamples, fade, loop: false, maxDurationS }
+//              levelDbfsRms: { [out]: dB } (declared), periodSamples, fade, playFrames, loop: false, maxDurationS,
+//              provenance: { kind: 'plan', plan } | { kind: 'pink', out, levelDbfsRms, durationS, seed } }
 // Playback = { startFrame, durationFrames, stop(), done: Promise<'ended'|'stopped'|'error'> }
+//
+// The governor never trusts the program (SP-2/SP-3): it re-validates the provenance under its own policy, REGENERATES
+// the program with the engine's generator and requires every buffer to be bit-identical; fade, length and level are
+// then checked on the regenerated values (fade exactly 50 ms, sliding-window RMS, crest-limited peak).
 
 import { SafetyError } from './safety-error.js';
 import { STRICT_POLICY, isPolicy, outputLabelAllowed } from './safety-policy.js';
 import { buildProgram, channelStimulus } from '../stimulus.js';
+import { buildPlan } from '../plan.js';
 
 export { SafetyError };
 
 export const MAX_DURATION_S = 120;
 export const PEAK_LIMIT_DBFS = -12;
+export const CREST_LIMIT_DB = 14.1;          // E-03.6 crest ≤ 14 dB + float32/rotation margin (AE, SP-4)
+export const FADE_S = 0.05;                  // E-10, fixed (AE ruling SP-3)
+export const RMS_WINDOW = 65536;             // SP-3: sliding RMS window (≤), hop below
+export const RMS_HOP = 16384;
 const TOL_DB = 0.01;
 const db10 = (x) => 10 * Math.log10(Math.max(x, 1e-300));
 
-/** Multinoise program for a plan: exactly buildProgram()'s buffers, nothing regenerated elsewhere (QE request a). */
+/** Multinoise program for a plan: exactly buildProgram()'s buffers (QE request a), with provenance. */
 export function programFromPlan(plan) {
   const p = buildProgram(plan);
   const levelDbfsRms = {};
   for (const ch of plan.channels) levelDbfsRms[ch.out] = plan.levelDbfsRms + (ch.trimDb ?? 0);
   return { signalType: 'multinoise', buffers: p.buffers, levelDbfsRms, periodSamples: plan.periodSamples, fade: p.fade,
            playFrames: p.playFrames, loop: false, maxDurationS: Math.ceil(p.playFrames / plan.sampleRate) + 1, timeline: p.timeline,
-           sampleRate: plan.sampleRate };
+           sampleRate: plan.sampleRate, provenance: { kind: 'plan', plan: structuredClone(plan) } };
 }
 
 /**
  * Plain periodic pink noise on ONE output (level check / identify, D-007). durationS ≤ 30. The period is the stimulus
- * generator's (E-03), so the same governor checks apply. Fades 50 ms on the master gain.
+ * generator's (E-03). Fades 50 ms on the master gain.
  */
 export function pinkProgram({ out, levelDbfsRms, durationS, seed = 4242 + 17 * out, sampleRate = 48000, periodSamples = 65536 }) {
   if (!(durationS > 0 && durationS <= 30)) throw new SafetyError('duration', 'pink program: durationS must be in (0, 30]');
+  if (!Number.isInteger(out) || out < 0) throw new SafetyError('program', 'pink program: out must be an integer ≥ 0');
+  if (sampleRate !== 48000 || periodSamples !== 65536) throw new SafetyError('program', 'pink program: 48 kHz, L = 65536 only');
   const st = channelStimulus({ seed, L: periodSamples, fs: sampleRate, bandHz: [16, 21000], levelDbfsRms });
   const n = Math.round(durationS * sampleRate), buf = new Float32Array(n);
   for (let i = 0; i < n; i++) buf[i] = st.period[i % periodSamples];
-  const fadeFrames = Math.round(0.05 * sampleRate);
+  const fadeFrames = Math.round(FADE_S * sampleRate);
   return { signalType: 'pink', buffers: new Map([[out, buf]]), levelDbfsRms: { [out]: levelDbfsRms }, periodSamples,
            fade: { fadeFrames, fadeInEndFrame: fadeFrames, fadeOutStartFrame: n - fadeFrames, endFrame: n },
-           playFrames: n, loop: false, maxDurationS: Math.ceil(durationS) + 1, sampleRate };
+           playFrames: n, loop: false, maxDurationS: Math.ceil(durationS) + 1, sampleRate,
+           provenance: { kind: 'pink', out, levelDbfsRms, durationS, seed } };
+}
+
+function sameBits(a, b) {
+  if (!(a instanceof Float32Array) || !(b instanceof Float32Array) || a.length !== b.length) return false;
+  const x = new Uint32Array(a.buffer, a.byteOffset, a.length), y = new Uint32Array(b.buffer, b.byteOffset, b.length);
+  for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return false;
+  return true;
+}
+
+/** Max RMS (dBFS) over windows of min(RMS_WINDOW, length) between the fades, hop RMS_HOP, last window end-aligned. */
+export function maxWindowRmsDbfs(buf, from, to) {
+  const n = to - from, W = Math.min(RMS_WINDOW, n);
+  if (W <= 0) return -Infinity;
+  const starts = [];
+  for (let o = from; o + W <= to; o += RMS_HOP) starts.push(o);
+  if (starts[starts.length - 1] !== to - W) starts.push(to - W);
+  let worst = -Infinity;
+  for (const o of starts) {
+    let s = 0; for (let i = o; i < o + W; i++) s += buf[i] * buf[i];
+    worst = Math.max(worst, db10(s / W));
+  }
+  return worst;
 }
 
 /**
  * SafetyGovernor: arming (operator ack) + the policy guard (D-007). check() throws SafetyError and never modifies the
- * program. Every adapter calls it immediately before scheduling.
+ * program. Policy and arm state are private (SP-1): no setter exists, the instance is frozen.
  */
 export class SafetyGovernor {
+  #policy; #armedKey = null; #listeners = new Set(); #log = [];
   constructor({ policy = STRICT_POLICY } = {}) {
     if (!isPolicy(policy)) throw new SafetyError('invalid-policy', 'SafetyGovernor: policy must come from safety-policy.js');
-    this.policy = policy;
-    this.armedKey = null;
-    this.listeners = new Set();
-    this.log = [];
+    this.#policy = policy;
+    Object.freeze(this);
   }
-  get armed() { return this.armedKey !== null; }
-  get capDbfsRms() { return this.policy.capDbfsRms; }
-  on(cb) { this.listeners.add(cb); return () => this.listeners.delete(cb); }
-  emit(e) { this.log.push({ ...e, at: Date.now() }); for (const cb of this.listeners) cb(e); }
+  get policy() { return this.#policy; }
+  get armed() { return this.#armedKey !== null; }
+  get capDbfsRms() { return this.#policy.capDbfsRms; }
+  get log() { return this.#log.slice(); }
+  on(cb) { this.#listeners.add(cb); return () => this.#listeners.delete(cb); }
+  #emit(e) { this.#log.push({ ...e, at: Date.now() }); for (const cb of this.#listeners) { try { cb(e); } catch { /* listeners never block safety */ } } }
 
   /** Called by the UI after the before-any-sound checklist; deviceKey = hash(outputId, inputId, sinkId). */
   arm(deviceKey) {
     if (typeof deviceKey !== 'string' || !deviceKey) throw new SafetyError('arm', 'arm(deviceKey) needs the device key');
-    this.armedKey = deviceKey; this.emit({ type: 'armed', deviceKey });
+    this.#armedKey = deviceKey; this.#emit({ type: 'armed', deviceKey });
   }
-  disarm(reason = 'disarm') { if (this.armedKey !== null) { this.armedKey = null; this.emit({ type: 'disarmed', reason }); } }
+  disarm(reason = 'disarm') { if (this.#armedKey !== null) { this.#armedKey = null; this.#emit({ type: 'disarmed', reason }); } }
+
+  /** Regenerate the program from its provenance under this governor's policy (SP-2). */
+  #regenerate(program) {
+    const pv = program?.provenance;
+    if (!pv || typeof pv !== 'object') throw new SafetyError('provenance', 'program has no provenance: only engine-generated programs can play');
+    if (pv.kind === 'plan') {
+      const plan = buildPlan(pv.plan, { policy: this.#policy });         // re-validated: cap, channels, fade, rows
+      return programFromPlan(plan);
+    }
+    if (pv.kind === 'pink') {
+      const { out, levelDbfsRms, durationS, seed } = pv;
+      if (typeof levelDbfsRms !== 'number' || levelDbfsRms > this.#policy.capDbfsRms + 1e-9)
+        throw new SafetyError('level-above-cap', `pink level ${levelDbfsRms} dBFS RMS > cap ${this.#policy.capDbfsRms}`, { requested: levelDbfsRms, cap: this.#policy.capDbfsRms });
+      return pinkProgram({ out, levelDbfsRms, durationS, seed });
+    }
+    throw new SafetyError('provenance', `unknown provenance ${pv.kind}`);
+  }
 
   /**
    * @param {object} program  see header
    * @param {{ outputLabel: string, deviceKey: string, maxOutChannels?: number }} ctx  the OPEN device, as verified by the adapter
    */
   check(program, ctx) {
-    const P = this.policy, fail = (code, msg, details) => { this.emit({ type: 'refused', code, msg }); throw new SafetyError(code, msg, details); };
+    const P = this.#policy;
+    const fail = (code, msg, details) => { this.#emit({ type: 'refused', code, msg }); throw new SafetyError(code, msg, details); };
     if (!this.armed) fail('not-armed', 'not armed: complete the before-any-sound checklist');
-    if (ctx?.deviceKey !== this.armedKey) fail('device-changed', 'armed for a different device; re-arm');
+    if (ctx?.deviceKey !== this.#armedKey) fail('device-changed', 'armed for a different device; re-arm');
     if (!outputLabelAllowed(P, ctx?.outputLabel)) fail('output-not-allowed', `output "${ctx?.outputLabel}" not allowed by the ${P.kind} policy`);
+    if (P.requiredMaxChannelCount != null && ctx?.maxOutChannels !== P.requiredMaxChannelCount)
+      fail('channel-count', `device reports ${ctx?.maxOutChannels} output channels, the ${P.kind} policy requires ${P.requiredMaxChannelCount}`);
     if (!P.signalTypes.includes(program?.signalType)) fail('signal-not-allowed', `signal type ${program?.signalType} not allowed`);
     if (program.loop !== false) fail('loop', 'looping playback is not allowed in v1');
-    const fs = program.sampleRate ?? 48000;
-    if (!(program.maxDurationS > 0 && program.maxDurationS <= MAX_DURATION_S)) fail('duration', `maxDurationS must be in (0, ${MAX_DURATION_S}]`);
-    if (!(program.buffers instanceof Map) || !program.buffers.size) fail('program', 'no buffers');
-    const L = program.periodSamples;
-    for (const [out, buf] of program.buffers) {
-      if (!(buf instanceof Float32Array)) fail('program', `buffer ${out} is not a Float32Array`);
-      if (buf.length / fs > program.maxDurationS) fail('duration', `buffer ${out} longer than maxDurationS`);
+
+    // SP-2 provenance: regenerate and compare bit-exactly
+    let ref;
+    try { ref = this.#regenerate(program); }
+    catch (e) { fail(e.code === 'level-above-cap' || e.code === 'channel-not-allowed' || e.code === 'fade' ? e.code : 'provenance', `provenance: ${e.message}`, e.details); }
+    if (ref.signalType !== program.signalType) fail('provenance', 'signal type does not match the provenance');
+    if (!(program.buffers instanceof Map) || program.buffers.size !== ref.buffers.size) fail('provenance', 'buffer set does not match the provenance');
+    for (const [out, b] of ref.buffers) if (!sameBits(program.buffers.get(out), b)) fail('provenance', `buffer ${out + 1} is not the engine-generated stimulus`);
+    for (const k of ['playFrames', 'periodSamples', 'maxDurationS', 'sampleRate'])
+      if (program[k] !== ref[k]) fail(k === 'playFrames' ? 'fade' : 'provenance', `${k} does not match the provenance`);
+    for (const [out, v] of Object.entries(ref.levelDbfsRms)) if (program.levelDbfsRms?.[out] !== v) fail('provenance', `declared level of output ${Number(out) + 1} does not match`);
+    const fd = program.fade ?? {};
+    for (const k of ['fadeFrames', 'fadeInEndFrame', 'fadeOutStartFrame', 'endFrame']) if (fd[k] !== ref.fade[k]) fail('fade', `fade.${k} does not match the engine schedule`);
+
+    // SP-3 fixed fade, consistent length (on the regenerated program)
+    const fs = ref.sampleRate, F = Math.round(FADE_S * fs), n = ref.playFrames;
+    if (ref.fade.fadeFrames !== F || ref.fade.fadeInEndFrame !== F || ref.fade.fadeOutStartFrame !== n - F || ref.fade.endFrame !== n)
+      fail('fade', `fade must be exactly ${F} frames in and out`);
+    if (!(ref.maxDurationS > 0 && ref.maxDurationS <= MAX_DURATION_S) || n > ref.maxDurationS * fs) fail('duration', `program longer than ${MAX_DURATION_S} s / maxDurationS`);
+
+    for (const [out, buf] of ref.buffers) {
+      if (buf.length !== n) fail('fade', `buffer ${out + 1} length ≠ playFrames`);
       if (!P.channels.includes(out)) fail('channel-not-allowed', `output channel ${out + 1} not allowed by the ${P.kind} policy`);
       if (ctx.maxOutChannels !== undefined && out >= ctx.maxOutChannels) fail('channel-missing', `device has no output ${out + 1}`);
-      const declared = program.levelDbfsRms?.[out];
+      const declared = ref.levelDbfsRms[out];
       if (typeof declared !== 'number' || !Number.isFinite(declared)) fail('level-missing', `no declared level for output ${out + 1}`);
       if (declared > P.capDbfsRms + 1e-9) fail('level-above-cap', `declared ${declared} dBFS RMS > cap ${P.capDbfsRms}`, { requested: declared, cap: P.capDbfsRms });
-      // E-12: measured on the finished buffer, every full period (fades are on the master gain, not in the buffer)
+      // SP-4 peak ≤ min(−12 dBFS, declared + 14.1 dB)
       let peak = 0;
-      for (let i = 0; i < buf.length; i++) { const a = Math.abs(buf[i]); if (a > peak) peak = a; if (!(a === a)) fail('program', 'NaN in buffer'); }
-      if (20 * Math.log10(Math.max(peak, 1e-300)) > PEAK_LIMIT_DBFS) fail('peak', `buffer ${out}: peak ${(20 * Math.log10(peak)).toFixed(2)} dBFS > ${PEAK_LIMIT_DBFS}`);
-      const nPer = Math.max(1, Math.floor(buf.length / L));
-      let worst = -Infinity;
-      for (let p = 0; p < nPer; p++) {
-        let s = 0; const o = p * L, e = Math.min(buf.length, o + L);
-        for (let i = o; i < e; i++) s += buf[i] * buf[i];
-        worst = Math.max(worst, db10(s / (e - o)));
-      }
+      for (let i = 0; i < n; i++) { const a = Math.abs(buf[i]); if (!(a <= 1e9)) fail('program', 'non-finite sample'); if (a > peak) peak = a; }
+      const peakDb = 20 * Math.log10(Math.max(peak, 1e-300)), peakLim = Math.min(PEAK_LIMIT_DBFS, declared + CREST_LIMIT_DB);
+      if (peakDb > peakLim) fail('peak', `buffer ${out + 1}: peak ${peakDb.toFixed(2)} dBFS > ${peakLim.toFixed(2)}`);
+      // SP-3 RMS: max over sliding windows between the fades
+      const worst = maxWindowRmsDbfs(buf, F, n - F);
       if (worst > declared + TOL_DB || worst > P.capDbfsRms + TOL_DB)
-        fail('level-above-cap', `buffer ${out}: RMS ${worst.toFixed(3)} dBFS > declared ${declared} / cap ${P.capDbfsRms}`, { requested: worst, cap: P.capDbfsRms });
+        fail('level-above-cap', `buffer ${out + 1}: RMS ${worst.toFixed(3)} dBFS > declared ${declared} / cap ${P.capDbfsRms}`, { requested: worst, cap: P.capDbfsRms });
     }
-    this.emit({ type: 'checked', signalType: program.signalType, outs: [...program.buffers.keys()] });
+    this.#emit({ type: 'checked', signalType: ref.signalType, outs: [...ref.buffers.keys()] });
     return true;
   }
 }

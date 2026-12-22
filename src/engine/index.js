@@ -18,7 +18,8 @@ export { createEngineClient } from './client.js';
 export { parseMicCal, decodeCalBytes, sha256Hex, CalError } from './cal.js';
 export { SafetyError } from './io/safety-error.js';
 export { SafetyGovernor, programFromPlan, pinkProgram, MAX_DURATION_S } from './io/adapter.js';
-export { STRICT_POLICY, loadSafetyPolicy, createSafetyPolicy, parseSafetyUnlock, outputLabelAllowed, ABSOLUTE_CEILING_DBFS_RMS } from './io/safety-policy.js';
+// createSafetyPolicy / parseSafetyUnlock are deliberately NOT exported (AD SP-1): tests import io/safety-policy.js.
+export { STRICT_POLICY, loadSafetyPolicy, outputLabelAllowed, isDeployablePolicy, ABSOLUTE_CEILING_DBFS_RMS } from './io/safety-policy.js';
 export { GATE_HEARTBEAT_MS, GATE_TRIP_MS, GATE_FADE_MS } from './io/gate-constants.js';
 export { ROOMS as SIM_ROOMS } from './io/sim-room.js';
 export { runMeasurement } from './measure.js';
