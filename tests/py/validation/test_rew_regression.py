@@ -12,7 +12,7 @@ import numpy as np
 import helpers
 
 SHELF = 5.0
-VARIANTS = {"EA": "dj", "EA0": "live"}
+VARIANTS = {"EA": "dj", "EA0": "dj-lowlatency"}   # D-023 preset names
 
 
 def ed():
