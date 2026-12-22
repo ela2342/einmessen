@@ -177,3 +177,18 @@ kbd.micro { font-family: var(--font-num); font-size: 9.5px; color: var(--text-mi
 .meta-kv dt { color: var(--text-dim); } .meta-kv dd { margin: 0; overflow-wrap: anywhere; }
 .gains-list { margin: 0; padding: 0 var(--sp-3) var(--sp-3) calc(var(--sp-3) + 14px); display: flex; flex-direction: column; gap: 4px; }
 .segmented.compact button { padding: 0 7px; font-family: var(--font-num); }
+
+/* ---------------------------------------------------------------- run monitor (ux-spec §11) */
+.guidance-line { padding: 6px var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-panel); }
+.run-monitor.stopped .rm-main { filter: grayscale(1); opacity: .6; }
+.rm-body { display: grid; grid-template-columns: minmax(0, 1fr) 220px; gap: var(--sp-3); }
+@media (max-width: 1279px) { .rm-body { grid-template-columns: 1fr; } }
+.rm-main { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
+.rm-plot { height: 300px; min-height: 240px; }
+.rm-empty { height: 100%; display: flex; align-items: center; justify-content: center; gap: var(--sp-2); border: 1px dashed var(--border); border-radius: var(--radius-l); }
+.rm-tabs { margin-left: auto; display: inline-flex; gap: 4px; }
+.rm-driver { display: grid; grid-template-columns: 52px 1fr; gap: 2px var(--sp-2); align-items: center; padding: 3px 0; }
+.rm-driver .dim { grid-column: 2; }
+.convergence { display: flex; flex-direction: column; gap: 2px; }
+.conv-row { display: flex; align-items: center; gap: var(--sp-2); min-height: 24px; flex-wrap: wrap; }
+.conv-cell { font-size: var(--fs-small); color: var(--text-dim); min-width: 150px; }

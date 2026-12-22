@@ -339,3 +339,4 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 .lane-empty { display: flex; align-items: center; gap: var(--sp-2); }
 .context-lane { height: 76px; flex: none; }
 .context-lane .plot-host { min-height: 0; height: 100%; border-radius: 0; border: 0; border-top: 1px solid var(--border); }
+.live-lane .plot-host { min-height: 0; height: 100%; width: 100%; border: 0; border-radius: 0; }

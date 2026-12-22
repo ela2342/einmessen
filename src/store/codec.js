@@ -161,12 +161,7 @@ export function importSession(input, { existingIds = new Set(), newId = () => gl
 function validateImport(d) {
   const problems = [];
   const add = (what, r) => { if (!r.ok) problems.push(...r.errors.slice(0, 3).map((e) => `${what}: ${typeof e === 'string' ? e : `${e.path} ${e.message}`}`)); };
-  // TODO(worker-engine): validateSession still allows only tops/sub groups; free-text groups (≤ 64 chars, architecture §6)
-  // are accepted here until the contract is relaxed.
-  const sv = validateSession(d.session);
-  const groupOk = (e) => /setup\.channels\[\d+\]\.group/.test(typeof e === 'string' ? e : e.path);
-  const groups = (d.session?.setup?.channels || []).every((c) => typeof c.group === 'string' && c.group.trim() && c.group.length <= 64);
-  add('session', { ok: sv.ok || (groups && sv.errors.every(groupOk)), errors: sv.errors.filter((e) => !(groups && groupOk(e))) });
+  add('session', validateSession(d.session));
   d.measurements.forEach((m, i) => add(`measurement ${m && m.positionId ? m.positionId : i}`, validateMeasurement(m)));
   d.micCals.forEach((c, i) => add(`mic calibration ${i}`, validateMicCal(c)));
   if (problems.length) throw new CodecError('invalid', `The session file is damaged or incompatible: ${problems.slice(0, 5).join('; ')}`);

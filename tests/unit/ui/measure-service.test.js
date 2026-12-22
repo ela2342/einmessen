@@ -102,3 +102,30 @@ test('summarize keeps only small fields', () => {
   assert.ok(!JSON.stringify(s).includes('ir'));
   assert.equal(s.channels[0].grade, 'good');
 });
+
+test('run monitor helpers: labels per §11.3, Q10 trend per §11.4, first-result ETA', async () => {
+  const { interimLabel, q10Trend, firstResultEtaS } = await import('../../../src/ui/services/measure.js');
+  assert.equal(interimLabel({ block: 1 }, 3).text, 'preliminary (block 1/3)');
+  assert.equal(interimLabel({ block: 2, deltaDb: 0.6 }, 3).key, 'converging');
+  assert.equal(interimLabel({ block: 2, deltaDb: 0.15 }, 3).key, 'stable');
+  assert.equal(interimLabel({ block: 2, deltaDb: 2.4 }, 3).cls, 'warn');
+  assert.equal(q10Trend(28, 31, 2).arrow, '↗'); assert.equal(q10Trend(28, 28.3, 2).arrow, '→'); assert.equal(q10Trend(30, 27, 3).arrow, '↘');
+  assert.equal(q10Trend(null, 30, 2), null);
+  const pr = { prerollS: 1.5, segS: 2.73, M: 4, elapsedS: 0 };
+  assert.ok(Math.abs(firstResultEtaS(pr, 3) - (1.5 + 4 * 2.73 + 0.3)) < 1e-9);
+  assert.ok(firstResultEtaS(pr, 1) < 5);
+});
+
+test('sim run delivers prepare + block events into measure.monitor (D-040)', { skip, timeout: 60000 }, async () => {
+  const { store, measure, bridge } = await setup();
+  assert.ok((await measure.start('P1')).ok);
+  const t0 = Date.now();
+  while (store.get().measure.phase !== 'review' && Date.now() - t0 < 40000) await new Promise((r) => setTimeout(r, 50));
+  const mo = store.get().measure.monitor;
+  assert.ok(mo.stimulus && Object.keys(mo.stimulus).length === 3, 'stimulus per output');
+  assert.ok(mo.blocks.length >= 1, 'block events');
+  assert.ok(mo.grid && mo.grid.length > 10, 'grid from block 1');
+  const b = mo.blocks.at(-1);
+  assert.ok(b.perDriver['0'] && b.perDriver['0'].magDb.length === mo.grid.length);
+  await bridge.close();
+});

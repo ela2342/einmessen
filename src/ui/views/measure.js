@@ -9,6 +9,7 @@ import { readyToMeasure, setupStatus, chClass } from '../state/selectors.js';
 import { num, ms as fmtMs, ppm, clock, hhmm, freq, freqRange, samples as fmtSamples } from '../format.js';
 import { gradeInfo, lagSpread, likelyCause, makePositions, nextPosition } from '../services/measure.js';
 import { MEASUREMENT_CODES } from '../../contracts/measurement.js';
+import { RunMonitor } from '../components/run-monitor.js';
 
 const updateSession = (fn) => services.session.update(fn);
 
@@ -115,6 +116,14 @@ function Guidance() {
     </div>
     <${Schematic} positions=${session.positions} done=${done} active=${active} />
   </section>`;
+}
+
+/** Guidance collapsed to one line while a run is active (ux-spec §11.1). */
+function GuidanceLine() {
+  const session = useStore((s) => s.session);
+  const active = useStore((s) => s.measure.activePositionId);
+  const p = session.positions.find((x) => x.id === active);
+  return html`<div class="guidance-line small"><b>${p ? p.id : ''}</b> — ${p ? p.note || p.label : ''} · mic ${session.setup.micOrientation}°, ear height</div>`;
 }
 
 function Progress({ pr }) {
@@ -252,9 +261,12 @@ function MeasureMain() {
     return html`<${Empty} icon="◎" line=${`Finish setup first: ${missing}.`} action=${html`<${Button} kind="primary" tip="nav.setup" onClick=${() => { location.hash = '#/setup'; }}>Go to Setup</${Button}>`} />`;
   }
   void measurements;
+  const running = meas.phase === 'countdown' || meas.phase === 'playing' || meas.phase === 'analysing';
+  const showMonitor = running || meas.phase === 'review' || (meas.monitor && meas.monitor.stopped);
   return html`<div class="measure">
-    <${Guidance} />
+    ${running ? html`<${GuidanceLine} />` : html`<${Guidance} />`}
     <${RunPanel} />
+    ${showMonitor && meas.monitor ? html`<${RunMonitor} />` : null}
     ${meas.phase === 'review' && meas.pendingResult ? html`<${ResultCard} pr=${meas.pendingResult} />` : null}
   </div>`;
 }

@@ -52,6 +52,14 @@ export function resolveParams(variant, preset, session, measurements) {
   p.measurementIds = ms.map((m) => m.id).sort();
   p.channels = session.setup.channels.map((c) => ({ out: c.out, role: c.role, kind: c.kind }));
   p.micCalId = session.setup.micCalId ?? null;
+  // with a topology (architecture §11.2): the variant's crossover/sub-HP phase goes into every crossover / protect-hp
+  // edge; the topology keeps fc/order (the design warns 'phase-mismatch' if they disagree)
+  if (session.setup.topology) {
+    const t = clone(session.setup.topology);
+    t.edges = (t.edges || []).map((e) => (e.kind === 'crossover' ? { ...e, phase: p.crossover?.phase ?? e.phase }
+      : e.kind === 'protect-hp' ? { ...e, phase: p.subHighpass?.phase ?? e.phase } : e));
+    p.topology = t;
+  }
   p.allowUncalibrated = !!variant.allowUncalibrated;
   p.name = variant.label;
   p.preset = variant.template;

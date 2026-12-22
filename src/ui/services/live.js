@@ -1,4 +1,4 @@
-// Live data for the monitor dock (ux-spec §12, architecture §13.1). Uses the engine's `live.subscribe` when it exists;
+// Live data for the monitor dock (ux-spec §12, architecture §13.1). Uses the engine's createLive() when it exists;
 // until then a UI-side STAND-IN derived from adapter.meter (unweighted RMS/peak, no spectrum), clearly labelled as such.
 // Sound-level figures (ux-spec §10.2.1): L_S (slow, 1 s exponential), Leq since reset (energy mean), peak since reset.
 
@@ -30,10 +30,28 @@ export function createSlm() {
  * Returns { unsubscribe, reset(), clearClip(), source }.
  */
 export function subscribeLive(adapter, cb, { now = () => Date.now() } = {}) {
-  const engineLive = adapter && adapter.engine && adapter.engine.live;
-  if (engineLive && typeof engineLive.subscribe === 'function') {
-    const off = engineLive.subscribe({ layer: 'slm' }, (x) => cb({ slm: x, rta: null, source: 'engine' }));
-    return { unsubscribe: off, reset: () => engineLive.reset && engineLive.reset(), clearClip: () => engineLive.clearClip && engineLive.clearClip(), source: 'engine' };
+  // engine live API (architecture §13.1): createLive({mode}) → { subscribe(spec, cb), reset(layer), attach(adapter), setMicCal }
+  const eng = adapter && adapter.engine;
+  if (eng && typeof eng.createLive === 'function' && adapter.raw) {
+    const live = eng.createLive({ mode: typeof Worker === 'function' ? 'worker' : 'inline' });
+    live.attach(adapter.raw);
+    let slm = null, rta = null, since = now(), peak = null, clipAt = null;
+    const emit = () => cb({ slm, rta, source: 'engine' });
+    const offS = live.subscribe({ layer: 'slm', weighting: 'A', timeWeighting: 'S' }, (e) => {
+      if (e.lcpeakDbfs !== null && e.lcpeakDbfs !== undefined && e.lcpeakDbfs >= -1) clipAt = e.at ?? now();
+      peak = e.lcpeakDbfs ?? peak;
+      slm = { ls: e.levelDbfs, leq: e.leqDbfs, peak, since, clipAt, splOffsetDb: e.splOffsetDb ?? null, weighting: e.weighting, timeWeighting: e.timeWeighting };
+      emit();
+    });
+    // the live RTA arrives already calibrated when a cal is set (calibrated + micCalSha): plot as source 'live', never applyCal
+    const offR = live.subscribe({ layer: 'rta', bands: 3, weighting: 'Z', averaging: 'S' }, (e) => { rta = e; emit(); });
+    return {
+      unsubscribe: () => { offS(); offR(); },
+      reset: () => { live.reset('slm'); since = now(); peak = null; return null; },
+      clearClip: () => { clipAt = null; if (slm) slm = { ...slm, clipAt }; emit(); },
+      setMicCal: (c) => live.setMicCal && live.setMicCal(c),
+      source: 'engine',
+    };
   }
   const slm = createSlm();
   const off = adapter && adapter.meter ? adapter.meter((m) => { slm.push(m, now()); cb({ slm: slm.get(), rta: null, source: 'stand-in' }); }) : () => {};

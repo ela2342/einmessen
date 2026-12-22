@@ -15,6 +15,13 @@ export const TRACE_STYLES = {
   compare: { width: 2, dash: [3, 3], alpha: 1, colour: 'channel', label: 'B', order: 3 },
   noise: { width: 1, dash: [2, 3], alpha: 1, colour: 'noise', label: 'Room noise', order: 7 },
   correction: { width: 1.5, dash: null, alpha: 1, colour: 'channel', label: 'corr', order: 1 },
+  // run monitor (ux-spec §11.7)
+  interim: { width: 2, dash: null, alpha: 0.8, colour: 'channel', label: 'interim', order: 1 },
+  final: { width: 2, dash: null, alpha: 1, colour: 'channel', label: 'final', order: 1 },
+  stimulus: { width: 1, dash: [4, 3], alpha: 0.9, colour: 'channel', label: 'output (digital)', order: 6 },
+  'ambient-ref': { width: 1, dash: [2, 3], alpha: 1, colour: 'noise', label: 'ambient', order: 7 },
+  'previous-take': { width: 1, dash: [3, 3], alpha: 0.6, colour: 'channel', label: 'previous take', order: 5 },
+  live: { width: 1.5, dash: null, alpha: 1, colour: 'target', label: 'mic', order: 0 },
 };
 
 export function readTheme(el = document.documentElement) {
@@ -58,7 +65,7 @@ export function styleFor(theme, s) {
   const st = TRACE_STYLES[s.role] || TRACE_STYLES.average;
   let dash = st.dash;
   if (s.compare && s.role !== 'compare') dash = [3, 3];      // variant B drawn like A but dashed 3-3
-  return { colour: traceColour(theme, s), width: st.width, dash, alpha: st.alpha, order: st.order };
+  return { colour: traceColour(theme, s), width: st.width, dash, alpha: s.alpha ?? st.alpha, order: st.order };
 }
 
 /** Readout/legend label: "L avg", "Sub P3", "Target". */

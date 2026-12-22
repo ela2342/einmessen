@@ -8,6 +8,8 @@ import { PlotStack } from '../plot/stack.js';
 import { FREQ_PRESETS } from '../plot/data.js';
 import { num, hhmm } from '../format.js';
 import { subscribeLive } from '../services/live.js';
+import { engine } from '../services/engine.js';
+import { chClass } from '../state/selectors.js';
 
 const SLOTS = ['ls', 'leq', 'peak'];
 const SLOT_LABEL = { ls: 'L·S', leq: 'L·eq', peak: 'L·peak' };
@@ -75,6 +77,31 @@ export function Dock() {
     return () => { sub.unsubscribe(); services.live = null; document.removeEventListener('visibilitychange', vis); };
   }, [open, adapterKind]);
   const ctx = useMemo(() => contextFor(store.get()), [ctxKey]);
+  const [eng, setEng] = useState(null);
+  useEffect(() => { engine().then(setEng); }, []);
+  const micCal = useStore((s) => (s.micCal && s.session && s.micCal.id === s.session.setup.micCalId ? s.micCal : null));
+  const stimulus = useStore((s) => (s.measure.phase === 'playing' || s.measure.phase === 'countdown' ? s.measure.monitor?.stimulus : null));
+  const channels = useStore((s) => s.session?.setup?.channels || []);
+  // live lane: mic RTA (raw unless the event says calibrated: then never applyCal again, architecture §13.1) + output lines
+  const livePanels = useMemo(() => {
+    const rta = live?.rta;
+    const s = [];
+    if (rta && rta.fHz) {
+      const db = !rta.calibrated && micCal && eng ? eng.display.applyCal({ db: rta.dbfs }, rta.fHz, micCal).db : rta.dbfs;
+      s.push({ id: 'mic', role: 'live', channelRole: 'mic', source: 'live', x: rta.fHz, y: db, label: 'mic' });
+    }
+    if (stimulus) {
+      const seen = new Map();
+      for (const [out, sp] of Object.entries(stimulus)) {
+        const k = sp.dbfs ? Array.from(sp.dbfs).slice(0, 8).join(',') : out;
+        const ch = channels.find((c) => String(c.out) === out);
+        if (seen.has(k)) { seen.get(k).label += `, ${ch ? ch.name : out}`; continue; }
+        const e = { id: `stim-${out}`, role: 'stimulus', channelRole: ch ? ch.role : out, source: 'live', x: sp.fHz, y: sp.dbfs, label: `output (digital): ${ch ? ch.name : out}` };
+        seen.set(k, e); s.push(e);
+      }
+    }
+    return s.length ? [{ id: 'live', kind: 'mag', height: 1, window: 60, unit: 'dBFS', series: s }] : [];
+  }, [live && live.rta, stimulus, micCal, eng]);
   const panels = useMemo(() => (ctx ? [{ id: 'ctx', kind: 'mag', height: 1, window: 30, series: ctx.series }] : []), [ctx]);
   if (!hasSession) return null;
   const setSize = (v) => { setUi({ dockSize: v }); services.db && services.db.setSetting('dockSize', v); };
@@ -90,7 +117,8 @@ export function Dock() {
         <button type="button" class="btn quiet small" aria-label=${size === 'strip' ? 'Normal size' : 'Strip size'} data-tip="ctl.dock-size" onClick=${() => setSize(size === 'strip' ? 'normal' : 'strip')}>${size === 'strip' ? '▔' : '▁'}</button>
       </div>
       ${size !== 'strip' ? html`<div class="dock-lanes">
-        <div class="live-lane">${open ? html`<div class="lane-empty dim small">Live spectrum (mic RTA) appears here once the live analyser is available.</div>`
+        <div class="live-lane">${open && livePanels.length ? html`<${PlotStack} panels=${livePanels} xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${false} syncKey="dock" heading="Live lane" testid="dock-live" />`
+          : open ? html`<div class="lane-empty dim small">${live?.source === 'stand-in' ? 'Live spectrum needs the live analyser.' : 'Waiting for the live spectrum…'}</div>`
           : html`<div class="lane-empty small">Audio not open — the live spectrum and SPL appear here. <${Button} kind="small" tip="ctl.open-audio" onClick=${() => { location.hash = '#/setup'; }}>Open audio</${Button}></div>`}</div>
         ${ctx ? html`<div class="context-lane"><${PlotStack} panels=${panels} xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${false} heading="Context lane" /></div>` : null}
       </div>` : html`<div class="live-lane strip dim small">${open ? 'Live spectrum pending (live analyser).' : 'Audio not open — SPL and spectrum appear here.'}</div>`}

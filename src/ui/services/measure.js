@@ -74,6 +74,8 @@ export function createMeasureService({ store, audio, db, toast, getEngine, newId
 
   const get = () => store.get();
   const setMeasure = (fn) => store.set((s) => ({ ...s, measure: fn(s.measure) }));
+  const setMonitor = (fn) => setMeasure((m) => ({ ...m, monitor: fn(m.monitor || emptyMonitor()) }));
+  const emptyMonitor = () => ({ stimulus: null, grid: null, blocks: [], driftPpm: null, startedAt: Date.now(), stopped: false });
   const posLabel = (id) => id;
 
   audio.onStop((reason) => {
@@ -81,7 +83,7 @@ export function createMeasureService({ store, audio, db, toast, getEngine, newId
     if (!run || !(ph === 'countdown' || ph === 'playing' || ph === 'analysing')) return;
     const r = run; run = null;
     r.ctl.abort();
-    setMeasure((m) => ({ ...m, phase: 'idle', progress: null }));
+    setMeasure((m) => ({ ...m, phase: 'idle', progress: null, monitor: m.monitor ? { ...m.monitor, stopped: true } : null }));
     const word = ph === 'analysing' ? 'cancelled' : 'stopped';
     if (reason === 'hidden') store.set((s) => setIn(s, ['ui', 'banner'], { kind: 'warn', text: `Output stopped because the tab was hidden — measurement ${posLabel(r.positionId)} discarded.` }));
     else if (reason === 'device') store.set((s) => setIn(s, ['ui', 'banner'], { kind: 'error', text: `Output device lost — output stopped, measurement ${posLabel(r.positionId)} discarded.` }));
@@ -118,7 +120,7 @@ export function createMeasureService({ store, audio, db, toast, getEngine, newId
     try { plan = planFor(eng); } catch (e) { return { ok: false, reason: e.message }; }
     clearTimeout(autoKeepTimer);
     const delay = get().measure.startDelayS || 0;
-    setMeasure((m) => ({ ...m, activePositionId: positionId, errors: { ...m.errors, [positionId]: null } }));
+    setMeasure((m) => ({ ...m, activePositionId: positionId, monitor: emptyMonitor(), errors: { ...m.errors, [positionId]: null } }));
     const ctl = new AbortController();
     run = { ctl, positionId };
     const go = () => { if (run && run.ctl === ctl) execute(eng, plan, positionId, ctl); };
@@ -143,6 +145,14 @@ export function createMeasureService({ store, audio, db, toast, getEngine, newId
         meta: { sessionId: s.id, positionId, micCalId: s.setup.micCalId },
         onProgress: (p) => {
           if (!run || run.ctl !== ctl) return;
+          // D-040 interim contract (architecture §3.4): display only, never stored
+          if (p.type === 'prepare') { setMonitor((mo) => ({ ...mo, stimulus: p.stimulusSpectrum })); return; }
+          if (p.type === 'block') {
+            setMonitor((mo) => ({ ...mo, grid: p.grid?.fHz ? p.grid.fHz : mo.grid, driftPpm: p.driftPpm ?? mo.driftPpm,
+              blocks: [...mo.blocks, { block: p.block, blocks: p.blocks, status: p.status, perDriver: p.perDriver, at: Date.now() }] }));
+            return;
+          }
+          if (p.type === 'done') return;
           if (p.phase === 'playing') setMeasure((x) => ({ ...x, progress: { ...x.progress, elapsedS: p.elapsedS, totalS: p.totalS } }));
           if (p.phase === 'analysing') { if (handle.active()) handle.end(); setMeasure((x) => (x.phase === 'analysing' ? x : { ...x, phase: 'analysing' })); }
         } });
@@ -188,7 +198,7 @@ export function createMeasureService({ store, audio, db, toast, getEngine, newId
       const measurementIds = [...sess.measurementIds.filter((id) => !old.includes(id)), m.id];
       const measurements = { ...st.measurements }; for (const id of old) delete measurements[id];
       measurements[m.id] = summarize(m);
-      return { ...st, measurements, measure: { ...st.measure, phase: 'idle', pendingResult: null, activePositionId: nextPosition(sess, measurements, m.positionId) },
+      return { ...st, measurements, measure: { ...st.measure, phase: 'idle', pendingResult: null, monitor: null, activePositionId: nextPosition(sess, measurements, m.positionId) },
         session: { ...sess, measurementIds, updatedAt: new Date().toISOString() } };
     });
     // one measurement per position in v1: a re-measured position replaces the old run in storage too
@@ -199,13 +209,13 @@ export function createMeasureService({ store, audio, db, toast, getEngine, newId
   function redo() {
     clearTimeout(autoKeepTimer);
     const pr = get().measure.pendingResult;
-    setMeasure((x) => ({ ...x, phase: 'idle', pendingResult: null, activePositionId: pr ? pr.measurement.positionId : x.activePositionId }));
+    setMeasure((x) => ({ ...x, phase: 'idle', pendingResult: null, monitor: null, activePositionId: pr ? pr.measurement.positionId : x.activePositionId }));
   }
 
   function discard() {
     clearTimeout(autoKeepTimer);
     const pr = get().measure.pendingResult;
-    setMeasure((x) => ({ ...x, phase: 'idle', pendingResult: null }));
+    setMeasure((x) => ({ ...x, phase: 'idle', pendingResult: null, monitor: null }));
     if (pr) toast(`Measurement ${pr.measurement.positionId} discarded`);
   }
 
@@ -219,4 +229,32 @@ export function nextPosition(session, measurements, after = null) {
   const i = after ? list.findIndex((p) => p.id === after) : -1;
   const rest = [...list.slice(i + 1), ...list.slice(0, i + 1)];
   return (rest.find((p) => !done.has(p.id)) || list.find((p) => p.id === after) || list[0] || {}).id ?? null;
+}
+
+// ---------------------------------------------------------------------------------------------------- run monitor (D-040)
+
+/** Label per driver after a block (ux-spec §11.3 table). */
+export function interimLabel(ev, B) {
+  const d = ev.deltaDb;
+  if (d === undefined || d === null) return { key: 'preliminary', text: `preliminary (block ${ev.block}/${B})`, cls: 'none', alpha: 0.8 };
+  if (d > 1) return { key: 'unsettled', text: `unsettled (Δ ${d.toFixed(1)} dB)`, cls: 'warn', alpha: 0.8 };
+  if (d <= 0.2) return { key: 'stable', text: 'stable (Δ ≤ 0.2 dB)', cls: 'ok', alpha: 1 };
+  return { key: 'converging', text: `converging (Δ ${d.toFixed(1)} dB)`, cls: 'none', alpha: 0.8 };
+}
+
+/** Q10 trend against the expectation (≈ +3 dB from 1→2 blocks, ≈ +1.8 dB from 2→3; ux-spec §11.4). */
+export function q10Trend(prev, cur, block) {
+  if (!Number.isFinite(prev) || !Number.isFinite(cur) || block < 2) return null;
+  const expected = 10 * Math.log10(block / (block - 1));
+  const gain = cur - prev;
+  if (gain < -0.5) return { arrow: '↘', hint: 'Q10 fell: a disturbance during this block?' };
+  if (gain < expected * 0.4) return { arrow: '→', hint: 'Less gain than expected: non-stationary noise?' };
+  return { arrow: '↗', hint: `As expected (≈ +${expected.toFixed(1)} dB)` };
+}
+
+/** ETA until the first separated result (ux-spec §11.3): pre-roll + one Hadamard cycle (+ latency margin). */
+export function firstResultEtaS(progress, nDrivers) {
+  if (!progress) return null;
+  const until = progress.prerollS + (nDrivers === 1 ? progress.segS : progress.M * progress.segS) + 0.3;
+  return Math.max(0, until - (progress.elapsedS || 0));
 }

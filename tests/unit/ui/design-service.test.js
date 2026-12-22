@@ -41,3 +41,14 @@ test('pre-ringing summary picks the worst channel; fnv is stable', () => {
   assert.equal(preRingSummary({ preRinging: null }), null);
   assert.equal(fnv('abc'), fnv('abc'));
 });
+
+test('resolveParams writes the variant phases into topology edges, keeping fc/order (architecture §11.2)', () => {
+  const s = { ...makeSession('t'), positions: makePositions() };
+  s.setup.topology = { edges: [{ id: 'xo', kind: 'crossover', fcHz: 200, order: 4, phase: 'zero' }, { id: 'hp-22', kind: 'protect-hp', fcHz: 22, order: 8, phase: 'zero' }, { id: 'lp', kind: 'protect-lp', fcHz: 20000 }] };
+  const p = resolveParams({ template: 'dj-lowlatency', label: 'x', overrides: {} }, presets['dj-lowlatency'], s, {});
+  const e = Object.fromEntries(p.topology.edges.map((x) => [x.id, x]));
+  assert.equal(e['hp-22'].phase, presets['dj-lowlatency'].subHighpass.phase);
+  assert.equal(e.xo.phase, presets['dj-lowlatency'].crossover.phase);
+  assert.equal(e.xo.fcHz, 200); assert.equal(e['hp-22'].order, 8); assert.equal(e.lp.phase, undefined);
+  assert.equal(s.setup.topology.edges[1].phase, 'zero', 'session not mutated');
+});

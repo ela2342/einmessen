@@ -27,3 +27,18 @@ test('subscribeLive falls back to the adapter meter (stand-in) and unsubscribes'
   assert.equal(got[0].source, 'stand-in'); assert.ok(Math.abs(got[0].slm.ls + 50) < 1e-9);
   sub.unsubscribe(); assert.ok(off);
 });
+
+test('subscribeLive uses the engine createLive API (architecture §13.1) when present', () => {
+  const subs = {};
+  const live = { attach: (a) => { live.attached = a; }, subscribe: (spec, cb) => { subs[spec.layer] = cb; return () => { delete subs[spec.layer]; }; }, reset: (l) => { live.resetLayer = l; } };
+  const adapter = { raw: { id: 'raw' }, engine: { createLive: () => live } };
+  const got = [];
+  const sub = subscribeLive(adapter, (x) => got.push(x));
+  assert.equal(sub.source, 'engine'); assert.equal(live.attached.id, 'raw');
+  subs.slm({ levelDbfs: -40, leqDbfs: -42, lcpeakDbfs: -0.5, splOffsetDb: null, weighting: 'A', timeWeighting: 'S', at: 5 });
+  assert.equal(got.at(-1).slm.ls, -40); assert.equal(got.at(-1).slm.leq, -42); assert.equal(got.at(-1).slm.clipAt, 5);
+  subs.rta({ fHz: [100], dbfs: [-50], calibrated: true, micCalSha: 'x' });
+  assert.equal(got.at(-1).rta.calibrated, true);
+  sub.reset(); assert.equal(live.resetLayer, 'slm');
+  sub.unsubscribe(); assert.deepEqual(Object.keys(subs), []);
+});
