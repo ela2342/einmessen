@@ -11,6 +11,8 @@
 export const ABSOLUTE_CEILING_DBFS_RMS = -30;
 export const KNOWN_SIGNAL_TYPES = Object.freeze(['pink', 'multinoise']);
 const UNLOCK_URL_FROM_HERE = '../../../local/safety-unlock.json';     // src/engine/io/ → repo root/local/
+// AD SP-10: reference to fetch taken at module load, so later page code can't substitute it for the unlock read
+const fetchRef = typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : null;
 
 import { SafetyError } from './safety-error.js';
 
@@ -123,10 +125,10 @@ export function createSafetyPolicy(limits) {
  * Returns { policy, reasons }.
  */
 export async function loadSafetyPolicy() {
-  if (typeof window === 'undefined' || typeof fetch !== 'function') return { policy: STRICT_POLICY, reasons: ['not a browser: strict'] };
+  if (typeof window === 'undefined' || !fetchRef) return { policy: STRICT_POLICY, reasons: ['not a browser: strict'] };
   try {
     const url = new URL(UNLOCK_URL_FROM_HERE, import.meta.url);
-    const r = await fetch(url, { cache: 'no-store', credentials: 'same-origin' });
+    const r = await fetchRef(url, { cache: 'no-store', credentials: 'same-origin' });
     if (!r.ok) return { policy: STRICT_POLICY, reasons: [`no owner unlock (${r.status})`] };
     const text = await r.text();
     try { return { policy: fromLimits(parseSafetyUnlock(text), true), reasons: [] }; }

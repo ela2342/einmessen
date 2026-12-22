@@ -22,13 +22,15 @@ export function createSimAdapter(opts = {}) {
   const emit = (ev, x) => { for (const cb of listeners[ev]) cb(x); };
   const devices = { inputs: [{ id: 'sim-in', label: opts.inputLabel ?? 'Sim mic (UMIK-1 model)' }],
                     outputs: [{ id: 'sim-out', label: opts.outputLabel ?? 'BlackHole 16ch' }] };   // passes the strict label rule (D-026)
-  let open = null, t0Real = 0, playback = null;
+  let open = null, t0Real = 0, playback = null, outputTap = null;
   const meters = new Set();
 
   const nowFrame = () => (open ? Math.floor((Date.now() - t0Real) / 1000 * speed * fs) : 0);
 
   const adapter = {
     kind: 'sim', governor,
+    /** Test hook (QE Q-PROV): the program actually scheduled by the last play(). */
+    get outputTap() { return outputTap; },
     get openInfo() { return open?.info ?? null; },
     nowFrame,
     async listDevices() { return structuredClone(devices); },
@@ -49,8 +51,10 @@ export function createSimAdapter(opts = {}) {
 
     play(program, { startFrame } = {}) {
       if (!open) throw new SafetyError('not-open', 'adapter not open');
-      governor.check(program, { outputLabel: open.out.label, deviceKey: open.deviceKey, maxOutChannels: open.info.maxOutChannels });
+      const checked = governor.check(program, { outputLabel: open.out.label, deviceKey: open.deviceKey, maxOutChannels: open.info.maxOutChannels });
+      program = checked;                                              // SP-9: schedule only the governor's program
       if (playback && !playback.finished) throw new SafetyError('busy', 'already playing');
+      outputTap = checked;
       const start = startFrame ?? nowFrame() + Math.round(0.3 * fs);
       let resolveDone;
       const pb = {

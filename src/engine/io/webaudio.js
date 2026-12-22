@@ -174,7 +174,7 @@ export function createWebAudioAdapter(opts = {}) {
     play(program, { startFrame } = {}) {
       if (!s) throw new SafetyError('not-open', 'adapter not open');
       if (governor.policy !== s.policy || !isDeployablePolicy(governor.policy)) throw new SafetyError('policy-changed', 'safety policy changed since open(); refusing');
-      governor.check(program, { outputLabel: s.info.outputLabel, deviceKey: s.deviceKey, maxOutChannels: s.info.maxOutChannels });
+      program = governor.check(program, { outputLabel: s.info.outputLabel, deviceKey: s.deviceKey, maxOutChannels: s.info.maxOutChannels });   // SP-9: only the governor's program
       if (playing) throw new SafetyError('busy', 'already playing');
       const { ctx, master, gate, nOut } = s;
       const n = program.playFrames;

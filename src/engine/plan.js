@@ -39,6 +39,10 @@ export function buildPlan(partial, opts = {}) {
   const L0 = PERIOD_SAMPLES_BY_RATE[p.sampleRate];
   if (partial.periodSamples === undefined) p.periodSamples = L0;              // engine-spec v1.9 §0.1
   if (p.stimulusVersion !== 1) throw new PlanError('stimulus-version', `unknown stimulusVersion ${p.stimulusVersion}`);
+  // AD SP-8 / E-12a (1): the bands are part of stimulusVersion 1, not plan parameters (a narrow band = a sine)
+  const sameBand = (a, b) => Array.isArray(a) && a.length === 2 && a[0] === b[0] && a[1] === b[1];
+  if (!sameBand(p.stimulusBandHz, [16, 21000]) || !sameBand(p.validBandHz, [20, 20000]))
+    throw new PlanError('band', 'stimulusVersion 1 has stimulusBandHz [16, 21000] and validBandHz [20, 20000]; they are not adjustable')
   if (p.periodSamples !== L0 && p.periodSamples !== 2 * L0) throw new PlanError('period', `periodSamples must be ${L0} or ${2 * L0} at ${p.sampleRate} Hz`);
   if (p.periodsPerSegment !== 2) throw new PlanError('periods-per-segment', 'periodsPerSegment must be 2 (cyclic prefix, E-08)');
   if (!Number.isInteger(p.blocks) || p.blocks < 1 || p.blocks > 10) throw new PlanError('blocks', 'blocks must be 1…10');

@@ -146,3 +146,63 @@ test('abort mid-run → status aborted, not analysed; capture gap → aborted ca
       (e) => e.code === 'output-not-allowed');
   }
 });
+
+test('SP-8: narrow stimulus bands are not plan parameters; E-12a refuses sine / narrow-band periods', async () => {
+  const { signalShapeIssues } = await import('../../../src/engine/io/signal-shape.js');
+  const { periodicPinkUnit, channelStimulus } = await import('../../../src/engine/stimulus.js');
+  for (const b of [[997, 998], [1000, 1002], [997, 1200], [20, 20000]])
+    assert.throws(() => buildPlan({ channels: chans, stimulusBandHz: b }), (e) => e.code === 'band', String(b));
+  assert.throws(() => buildPlan({ channels: chans, validBandHz: [100, 1000] }), (e) => e.code === 'band');
+  // the real stimulus passes at every rate
+  for (const [L, fs] of [[65536, 44100], [65536, 48000], [131072, 96000]])
+    for (const out of [0, 1, 2, 3]) assert.deepEqual(signalShapeIssues(channelStimulus({ seed: 4242 + 17 * out, L, fs, bandHz: [16, 21000], levelDbfsRms: -35 }).period, fs), []);
+  const narrow = (b) => Float32Array.from(periodicPinkUnit({ seed: 7, L: 65536, fs: 48000, bandHz: b }).x, (v) => v * 0.0178);
+  const sine = Float32Array.from({ length: 65536 }, (_, i) => 0.025 * Math.sin(2 * Math.PI * 1365 * i / 65536));
+  assert.ok(signalShapeIssues(sine, 48000).some((m) => /not pink/.test(m)));
+  const nb = signalShapeIssues(narrow([997, 1200]), 48000);
+  assert.ok(nb.some((m) => /not pink/.test(m)) && !nb.some((m) => /crest/.test(m)), 'narrow-band noise is refused by the octave check, not by crest: ' + nb);
+  assert.ok(signalShapeIssues(narrow([997, 998]), 48000).some((m) => /not pink/.test(m)));
+});
+
+test('SP-9: a Map subclass with a lying get()/entries() — refused or the adapter schedules only the governor program', async () => {
+  const adapter = createSimAdapter({ room: 'ideal', speed: 1000 }); await adapter.open(); adapter.governor.arm(adapter.deviceKey());
+  const pk = pinkProgram({ out: 1, levelDbfsRms: -40, durationS: 2 });
+  const dc = new Float32Array(pk.playFrames).fill(0.5);                      // −6 dBFS DC
+  // (a) stores DC, get() lies with the real buffer → the governor reads through Map.prototype → refused
+  class LyingGet extends Map { get(k) { return pk.buffers.get(k); } }
+  assert.throws(() => adapter.play({ ...pk, buffers: new LyingGet([[1, dc]]) }), (e) => e.code === 'provenance');
+  // (b) stores the real buffer, iteration lies with DC → passes the check, but only the regenerated program is scheduled
+  class LyingIter extends Map { *entries() { yield [1, dc]; } [Symbol.iterator]() { return this.entries(); } values() { return [dc].values(); } }
+  const pb = adapter.play({ ...pk, buffers: new LyingIter([[1, pk.buffers.get(1)]]) });
+  const tap = adapter.outputTap;
+  assert.ok(tap.checked && Object.isFrozen(tap));
+  const ref = pk.buffers.get(1);
+  for (const [, b] of tap.buffers) assert.ok(b.length === ref.length && b.every((v, i) => v === ref[i]), 'scheduled buffer is the regenerated one, not the DC');
+  pb.stop(); await pb.done; await adapter.close();
+});
+
+test('SP-9: check() returns a frozen regenerated program; its buffers cannot be replaced', () => {
+  const g = armed(), pk = pinkProgram({ out: 0, levelDbfsRms: -40, durationS: 2 });
+  const c = g.check(pk, ctx);
+  assert.ok(Object.isFrozen(c) && Object.isFrozen(c.fade) && c.checked === true);
+  assert.notEqual(c.buffers.get(0), pk.buffers.get(0), 'own copy, not the caller array');
+  assert.equal(typeof c.buffers.set, 'undefined');
+  assert.throws(() => { 'use strict'; c.buffers = new Map(); }, TypeError);
+});
+
+test('BUG-007 / E-03.7a: a 1 s identify burst passes at every output and seed; its RMS between the fades = declared', async () => {
+  const g = armed();
+  for (const out of [0, 1, 2]) for (const level of [-35, -45, -50]) for (const durationS of [0.5, 1, 1.3]) {
+    const pk = pinkProgram({ out, levelDbfsRms: level, durationS });
+    assert.ok(g.check(pk, ctx), `out ${out} ${level} dBFS ${durationS} s`);
+    const b = pk.buffers.get(out), F = 2400; let s = 0;
+    for (let i = F; i < b.length - F; i++) s += b[i] * b[i];
+    assert.ok(Math.abs(10 * Math.log10(s / (b.length - 2 * F)) - level) < 0.001);
+  }
+});
+
+test('SP-10: the policy loader holds its own fetch reference (module load)', async () => {
+  const src = (await import('node:fs')).readFileSync(new URL('../../../src/engine/io/safety-policy.js', import.meta.url), 'utf8');
+  assert.match(src, /const fetchRef = typeof globalThis\.fetch === 'function' \? globalThis\.fetch\.bind\(globalThis\) : null;/);
+  assert.ok(!/await fetch\(/.test(src), 'no late global fetch lookup');
+});

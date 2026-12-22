@@ -17,7 +17,8 @@
 
 import { SafetyError } from './safety-error.js';
 import { STRICT_POLICY, isPolicy, outputLabelAllowed } from './safety-policy.js';
-import { buildProgram, channelStimulus } from '../stimulus.js';
+import { buildProgram, channelStimulus, periodicPinkUnit } from '../stimulus.js';
+import { signalShapeIssues, crestDb, CREST_MIN_DB, CREST_MAX_DB } from './signal-shape.js';
 import { buildPlan } from '../plan.js';
 
 export { SafetyError };
@@ -49,14 +50,36 @@ export function pinkProgram({ out, levelDbfsRms, durationS, seed = 4242 + 17 * o
   if (!(durationS > 0 && durationS <= 30)) throw new SafetyError('duration', 'pink program: durationS must be in (0, 30]');
   if (!Number.isInteger(out) || out < 0) throw new SafetyError('program', 'pink program: out must be an integer ≥ 0');
   if (sampleRate !== 48000 || periodSamples !== 65536) throw new SafetyError('program', 'pink program: 48 kHz, L = 65536 only');
-  const st = channelStimulus({ seed, L: periodSamples, fs: sampleRate, bandHz: [16, 21000], levelDbfsRms });
   const n = Math.round(durationS * sampleRate), buf = new Float32Array(n);
-  for (let i = 0; i < n; i++) buf[i] = st.period[i % periodSamples];
   const fadeFrames = Math.round(FADE_S * sampleRate);
+  if (n - 2 * fadeFrames < periodSamples) {
+    // E-03.7a (BUG-007): shorter than one RMS window → scale the excerpt so that its RMS BETWEEN THE FADES (the region the
+    // governor measures) equals the declared level exactly; g' in float64 from the unit-RMS period, then Float32.
+    const u = periodicPinkUnit({ seed, L: periodSamples, fs: sampleRate, bandHz: [16, 21000] });
+    let s = 0; for (let i = fadeFrames; i < n - fadeFrames; i++) s += u.x[i] * u.x[i];
+    const g = Math.pow(10, levelDbfsRms / 20) / Math.sqrt(s / (n - 2 * fadeFrames));
+    for (let i = 0; i < n; i++) buf[i] = u.x[i] * g;
+  } else {
+    const st = channelStimulus({ seed, L: periodSamples, fs: sampleRate, bandHz: [16, 21000], levelDbfsRms });
+    for (let i = 0; i < n; i++) buf[i] = st.period[i % periodSamples];
+  }
   return { signalType: 'pink', buffers: new Map([[out, buf]]), levelDbfsRms: { [out]: levelDbfsRms }, periodSamples,
            fade: { fadeFrames, fadeInEndFrame: fadeFrames, fadeOutStartFrame: n - fadeFrames, endFrame: n },
            playFrames: n, loop: false, maxDurationS: Math.ceil(durationS) + 1, sampleRate,
            provenance: { kind: 'pink', out, levelDbfsRms, durationS, seed } };
+}
+
+/** Map-like read-only view of the governor's own buffers (SP-9): no set/delete; iteration = the regenerated buffers. */
+class ReadonlyBuffers {
+  #m;
+  constructor(map) { this.#m = new Map(map); Object.freeze(this); }
+  get size() { return this.#m.size; }
+  get(k) { return this.#m.get(k); }
+  has(k) { return this.#m.has(k); }
+  keys() { return this.#m.keys(); }
+  values() { return this.#m.values(); }
+  entries() { return this.#m.entries(); }
+  [Symbol.iterator]() { return this.#m.entries(); }
 }
 
 function sameBits(a, b) {
@@ -126,6 +149,7 @@ export class SafetyGovernor {
   /**
    * @param {object} program  see header
    * @param {{ outputLabel: string, deviceKey: string, maxOutChannels?: number }} ctx  the OPEN device, as verified by the adapter
+   * @returns {object} the frozen, governor-regenerated program — the ONLY object an adapter may schedule (SP-9)
    */
   check(program, ctx) {
     const P = this.#policy;
@@ -143,8 +167,11 @@ export class SafetyGovernor {
     try { ref = this.#regenerate(program); }
     catch (e) { fail(e.code === 'level-above-cap' || e.code === 'channel-not-allowed' || e.code === 'fade' ? e.code : 'provenance', `provenance: ${e.message}`, e.details); }
     if (ref.signalType !== program.signalType) fail('provenance', 'signal type does not match the provenance');
-    if (!(program.buffers instanceof Map) || program.buffers.size !== ref.buffers.size) fail('provenance', 'buffer set does not match the provenance');
-    for (const [out, b] of ref.buffers) if (!sameBits(program.buffers.get(out), b)) fail('provenance', `buffer ${out + 1} is not the engine-generated stimulus`);
+    // caller buffers: read through Map.prototype (a subclass can't lie via get/entries); play() uses only the returned program
+    if (!(program.buffers instanceof Map)) fail('provenance', 'buffers must be a Map');
+    const callerBuf = (k) => Map.prototype.get.call(program.buffers, k);
+    if (Reflect.apply(Object.getOwnPropertyDescriptor(Map.prototype, 'size').get, program.buffers, []) !== ref.buffers.size) fail('provenance', 'buffer set does not match the provenance');
+    for (const [out, b] of ref.buffers) if (!sameBits(callerBuf(out), b)) fail('provenance', `buffer ${out + 1} is not the engine-generated stimulus`);
     for (const k of ['playFrames', 'periodSamples', 'maxDurationS', 'sampleRate'])
       if (program[k] !== ref[k]) fail(k === 'playFrames' ? 'fade' : 'provenance', `${k} does not match the provenance`);
     for (const [out, v] of Object.entries(ref.levelDbfsRms)) if (program.levelDbfsRms?.[out] !== v) fail('provenance', `declared level of output ${Number(out) + 1} does not match`);
@@ -173,9 +200,22 @@ export class SafetyGovernor {
       const worst = maxWindowRmsDbfs(buf, F, n - F);
       if (worst > declared + TOL_DB || worst > P.capDbfsRms + TOL_DB)
         fail('level-above-cap', `buffer ${out + 1}: RMS ${worst.toFixed(3)} dBFS > declared ${declared} / cap ${P.capDbfsRms}`, { requested: worst, cap: P.capDbfsRms });
+      // SP-8 / E-12a: signal shape on a steady period with the governor's own FFT (own copy, never the generator's X)
+      const L = ref.periodSamples;
+      let period;
+      if (ref.provenance.kind === 'plan') period = buf.slice(L, 2 * L);           // segment 0, second period: no fades
+      else period = channelStimulus({ seed: ref.provenance.seed, L, fs, bandHz: [16, 21000], levelDbfsRms: declared }).period;
+      const shape = signalShapeIssues(period, fs);
+      if (shape.length) fail('signal-shape', `buffer ${out + 1}: ${shape.join('; ')}`);
+      if (ref.provenance.kind === 'pink' && n - 2 * F < L) {                       // excerpt: crest on the scaled excerpt
+        const cr = crestDb(buf, F, n - F);
+        if (!(cr >= CREST_MIN_DB && cr <= CREST_MAX_DB)) fail('signal-shape', `buffer ${out + 1}: excerpt crest ${cr.toFixed(2)} dB`);
+      }
     }
     this.#emit({ type: 'checked', signalType: ref.signalType, outs: [...ref.buffers.keys()] });
-    return true;
+    // SP-9: the adapter schedules ONLY this object (regenerated by the governor), never the caller's program
+    return Object.freeze({ ...ref, buffers: new ReadonlyBuffers(ref.buffers), fade: Object.freeze({ ...ref.fade }),
+                           levelDbfsRms: Object.freeze({ ...ref.levelDbfsRms }), checked: true });
   }
 }
 
