@@ -135,8 +135,8 @@ def track_snapshot(r, tr, master=False):
     if not (isinstance(res, (list, tuple)) and res[0] and isinstance(chunk, str) and chunk.lstrip().startswith("<TRACK")
             and chunk.rstrip().endswith(">") and len(chunk) < CHUNK_MAX - 1):
         raise Unreadable(f"track {t['name']!r}: state chunk unreadable or truncated")
-    # FILELDR = ReaVerb IR file module state ("!FILELDR" = off, ReaVerb then passes at 0 dB: METHOD §14)
-    t["fileldr"] = [ln.strip() for ln in chunk.splitlines() if "FILELDR" in ln]
+    # No separate FILELDR field (AD, challenges.md §13, option a): the ReaVerb state is encoded in the chunk, so a text search
+    # finds nothing; ReaVerb changes are caught by chunkSha256 and fx[].enabled/params, fail-safe.
     t["chunkSha256"] = hashlib.sha256(chunk.encode()).hexdigest()
     return t
 
@@ -215,7 +215,7 @@ def main():
     if a.reference:
         # AD G-2 + orchestrator: the reference is taken by the QE once, before the first live sound. It counts as
         # owner-authorised via D-007, but the owner has not confirmed this snapshot; every live report must say so.
-        cur.update(takenBy="quality-engineer", approvedByOwner=False,
+        cur.update(takenBy="quality-engineer", approvedByOwner=False,   # an owner confirmation is recorded later by hand (D-028), never by this script
                    authorisedVia="D-007: owner, 2026-12-22 ~20:25: \"as long as you stay at -35 db and play pink noise, "
                                  "we're good ... I will not touch any controls\"",
                    approvalNote="owner-authorised via D-007; owner confirmation of this reference snapshot pending (status.md)")

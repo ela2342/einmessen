@@ -226,3 +226,67 @@ class CalRefusal(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LivePreset(unittest.TestCase):
+    """D-LIVE = design-spec v1.4 F-44 on the EA inputs (preset `live`, D-023; no rew-api reference)."""
+
+    @staticmethod
+    @functools.lru_cache(maxsize=None)
+    def live():
+        p = R.select_cal(ed().preset("live"), 1.0)
+        p["phaseCorrection"]["modelSource"] = "override"; p["phaseCorrection"]["modelOverride"] = R.rolloff(1.0)
+        return ed().design(list(R.measurements("new")), p, R.cal()), p
+
+    def test_latency_causality_cutonly(self):
+        res, p = self.live()
+        lat = res["latencyMs"]
+        for f in res["filters"]:
+            r, pre, extra = f["role"], f["preDelaySamples"], f.get("extraDelaySamples", 0)
+            self.assertAlmostEqual(lat[r], (pre + extra) / SR * 1e3, delta=1e-9, msg=f"{r}: latency = pre + alignment share (F-34)")
+            self.assertLessEqual(lat[r], 10.0, f"{r}: latency ≤ 10 ms")
+            self.assertEqual(pre, round(p["fir"]["preS"] * SR))
+            y = np.asarray(f["taps"], dtype=float)
+            t = (np.arange(len(y)) - pre) / SR
+            e = 10 * np.log10(max(np.sum(y[t < -0.0005] ** 2), 1e-300) / np.sum(y ** 2))
+            self.assertLessEqual(e, -80, f"{r}: energy before −0.5 ms {e:.1f} dB (F-44.2)")
+            print(f"\n  live {r}: latency {lat[r]:.3f} ms, energy before −0.5 ms {e:.1f} dB, max gain {max_gain_db(y):+.4f} dB")
+        self.assertEqual(res["latencyMaxMs"], max(lat.values()))
+        self.assertEqual(res["checks"]["cutOnlyTrimDb"], 0.0)
+        for r, h in taps(res).items():
+            self.assertLessEqual(max_gain_db(h), 0.0, f"{r}: cut-only")
+
+    def test_fir_error_reported(self):
+        """F-44.4 binding ≤ 0.05 dB / 0.5°. Note: the design's own check values (the QE has no independent ideal H for live)."""
+        res, _ = self.live()
+        for r in ("L", "R", "Sub"):
+            self.assertLessEqual(res["checks"]["firErrorDb"][r], 0.05, r); self.assertLessEqual(res["checks"]["firErrorDeg"][r], 0.5, r)
+
+    def test_summation_vs_dj_lowlatency(self):
+        res, _ = self.live()
+        ref = R.result("EA0")
+        self.assertGreaterEqual(res["alignment"]["lossDb"], ref["alignment"]["lossDb"] - 0.5)
+        self.assertGreaterEqual(res["alignment"]["worstDb"], ref["alignment"]["worstDb"] - 1.0)
+        fl = np.asarray(res["grid"]["f"], dtype=float); sel = (fl >= 35) & (fl <= 12500)
+        a, b = (np.asarray(x["curves"]["predictedAverage"], dtype=float) for x in (res, ref))
+        d = float(np.max(np.abs(a[sel] - b[sel])))
+        print(f"\n  live vs dj-lowlatency: loss {res['alignment']['lossDb']:.3f} vs {ref['alignment']['lossDb']:.3f} dB, "
+              f"worst {res['alignment']['worstDb']:.3f} vs {ref['alignment']['worstDb']:.3f}, predictedAverage max |Δ| {d:.3f} dB")
+        self.assertLessEqual(d, 1.0)
+
+    def test_min_phase_lr4_sums_flat(self):
+        """F-44.1 as a property of the method, computed with the oracle's cepstrum (independent of einmessen_design)."""
+        D = oracle()
+        with np.errstate(divide="ignore"):
+            x4 = (D.f / 200.0) ** 4
+        hp, lp = D.minphase(x4 / (1 + x4)), D.minphase(1 / (1 + x4))
+        sel = (D.f >= 10) & (D.f <= 20000)
+        dev = float(np.max(np.abs(20 * np.log10(np.abs(hp[sel] + lp[sel])))))
+        self.assertLessEqual(dev, 0.01, f"|HP_min + LP_min| deviates {dev:.4f} dB")
+
+    def test_pre_ringing_none_means_no_taps_before_5ms(self):
+        res, _ = self.live()
+        for f in res["filters"]:
+            pr = res["preRinging"][f["role"]]
+            if pr["preEnergy5msDb"] is None:
+                self.assertLess(f["preDelaySamples"], 0.005 * SR, "None only when the filter has no taps before −5 ms")

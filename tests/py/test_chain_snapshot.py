@@ -6,6 +6,16 @@ spec = importlib.util.spec_from_file_location("chain_snapshot", os.path.join(hel
 cs = importlib.util.module_from_spec(spec); spec.loader.exec_module(cs)
 
 
+class _NoNetwork:
+    """Hard guard: these tests must never reach the real reapy server (127.0.0.1:2306). Any socket use fails the test."""
+    def __getattr__(self, name):
+        raise AssertionError(f"chain_snapshot test tried to use socket.{name}: no REAPER access from tests")
+
+
+cs.socket = _NoNetwork()
+cs.REFERENCE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "__no_reference__.json")   # never the real one
+
+
 class Whitelist(unittest.TestCase):
     def test_selftest(self):
         self.assertEqual(cs.selftest(), 0)

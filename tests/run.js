@@ -15,6 +15,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SKIP_DIRS = new Set(['node_modules', '.git', '__pycache__', '.claude']);
 const SKIP_PATHS = new Set(['tests/fixtures/rew', 'tests/reports']);   // generated data
 const TIERS = ['static', 'unit', 'sim', 'py'];
+const EMPTY = 3;   // a tier without tests is never green (orchestrator, 2026-12-22)
 
 function walk(dir, pred, out = []) {
   if (!existsSync(dir)) return out;
@@ -77,7 +78,7 @@ const tiers = {
   sim: () => nodeTests('sim'),
   py() {
     const files = walk(join(ROOT, 'tests/py'), (n) => /^test_.*\.py$/.test(n));
-    if (!files.length) { console.log('no python tests'); return 0; }
+    if (!files.length) { console.log('EMPTY: no python tests'); return EMPTY; }
     // Each directory under tests/py (tests/py, tests/py/unit [worker-design], tests/py/validation [QE]) is discovered
     // as its own top level, so no __init__.py is needed; tests/py is on sys.path for `import helpers`.
     // Test module names must be unique across directories (checked).
@@ -109,7 +110,7 @@ const tiers = {
 
 function nodeTests(dir) {
   const files = walk(join(ROOT, 'tests', dir), (n) => n.endsWith('.test.js'));
-  if (!files.length) { console.log(`no tests in tests/${dir}`); return 0; }
+  if (!files.length) { console.log(`EMPTY: no tests in tests/${dir}`); return EMPTY; }
   return run(process.execPath, ['--test', '--test-reporter=spec', ...files.map(rel)]);
 }
 
@@ -125,6 +126,6 @@ for (const t of sel) {
   results.push({ t, status, s: ((Date.now() - t0) / 1000).toFixed(1) });
 }
 console.log('\n=== summary ===');
-for (const r of results) console.log(`${r.status === 0 ? 'PASS' : 'FAIL'}  ${r.t.padEnd(7)} ${r.s} s`);
+for (const r of results) console.log(`${r.status === 0 ? 'PASS ' : r.status === EMPTY ? 'EMPTY' : 'FAIL '} ${r.t.padEnd(7)} ${r.s} s`);
 console.log(`node ${process.version}`);
 process.exit(results.every((r) => r.status === 0) ? 0 : 1);
