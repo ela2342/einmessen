@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><link rel="icon" href="data:,"><title>einmessen browser tests</title>
+<style>body{font:13px/1.4 ui-monospace,Menlo,monospace;margin:1rem;background:#111;color:#ddd}pre{white-space:pre-wrap}</style></head>
+<body>
+<h1 style="font-size:15px">einmessen browser tests (T4)</h1>
+<p>Suites: <code>?suite=lib</code> (default). Add suites in <code>SUITES</code> below. Results: <code>window.__testResults</code>.
+This page never opens an audio device.</p>
+<pre id="out">loading…</pre>
+<script type="module">
+  import { runAll } from './harness.js';
+  // suite name -> test module (relative to this page). Pyodide parity and sim-mode suites are added here.
+  const SUITES = { lib: './lib.browser.js' };
+  const names = (new URLSearchParams(location.search).get('suite') ?? 'lib').split(',');
+  try {
+    for (const n of names) {
+      if (!SUITES[n]) throw new Error(`unknown suite ${n}; known: ${Object.keys(SUITES).join(', ')}`);
+      await import(SUITES[n]);
+    }
+    await runAll(names.join(','));
+  } catch (e) {
+    window.__testResults = { done: true, pass: 0, fail: 1, skip: 0, results: [{ name: 'load', status: 'fail', error: String(e?.stack ?? e) }] };
+    document.getElementById('out').textContent = 'LOAD FAILED\n' + (e?.stack ?? e);
+  }
+</script>
+</body>
+</html>
