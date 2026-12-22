@@ -44,6 +44,8 @@ export function validateSession(s) {
     c.str(u.micCalId, 'setup.micCalId', { nullable: true });
     if (u.micOrientation !== 0 && u.micOrientation !== 90) c.fail('setup.micOrientation', 'must be 0 or 90');
     c.num(u.blocks, 'setup.blocks', { int: true, min: 1, max: 10 });
+    if (u.topology !== undefined && u.topology !== null)
+      for (const i of validateTopology(u.topology)) if (i.severity === 'error') c.fail(`setup.topology`, `${i.code}: ${i.message}`);
   }
   if (s.safety !== null && c.obj(s.safety, 'safety')) { if (!isIsoDate(s.safety.ackAt)) c.fail('safety.ackAt', 'ISO date'); c.str(s.safety.deviceKey, 'safety.deviceKey'); }
   if (s.roomNoise !== null && c.obj(s.roomNoise, 'roomNoise')) { c.num(s.roomNoise.dbfsRms, 'roomNoise.dbfsRms'); c.f32(s.roomNoise.spectrum, 'roomNoise.spectrum'); }
@@ -81,3 +83,180 @@ export function validateMicCal(m) {
   if (typeof m.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(m.sha256)) c.fail('sha256', 'lowercase hex SHA-256');
   return c.result();
 }
+
+// ------------------------------------------------------------------------------------------------------------------
+// Topology (D-034, architecture §11.2): routing matrix inputs → drivers, shared crossover edges, protection filters.
+
+/**
+ * @typedef {{ id: string, name: string, refDriver: string }} TopologyInput     programme channel; refDriver = its alignment reference
+ * @typedef {{ id: string, name: string, out: number, band: { low: string|null, high: string|null }, trimDb: number,
+ *             group: string }} TopologyDriver                               out = physical output (0-based), unique
+ * @typedef {{ id: string, kind: 'crossover'|'protect-hp'|'protect-lp', fcHz: number, type: 'lr', order: number,
+ *             phase: 'zero'|'minimum' }} TopologyEdge   a 'crossover' edge is ONE object shared by both neighbours
+ * @typedef {{ input: string, driver: string, gainDb: number }} TopologyRoute  a driver with several routes is shared (sum)
+ * @typedef {{ inputs: TopologyInput[], drivers: TopologyDriver[], edges: TopologyEdge[], routes: TopologyRoute[],
+ *             timingRefDriver: string }} Topology
+ * @typedef {{ code: string, severity: 'error'|'warning'|'info', entity: 'input'|'driver'|'route'|'edge'|'topology',
+ *             id: string|null, field?: string, message: string }} TopologyIssue
+ * ids are stable session-scoped strings (never remapped on import); names are unique per entity kind.
+ */
+
+/** Issue codes → default severity (architecture §11.2). 'field-invalid' covers malformed fields (schema). */
+export const TOPOLOGY_ISSUE_CODES = Object.freeze({
+  'field-invalid': 'error',
+  'duplicate-id': 'error',
+  'duplicate-name': 'error',
+  'duplicate-output': 'error',
+  'duplicate-route': 'error',          // AD PV-10: two routes (input, driver) add coherently, up to +6 dB
+  'output-out-of-range': 'error',
+  'unknown-ref': 'error',
+  'input-unrouted': 'error',
+  'driver-unrouted': 'warning',
+  'ref-driver-not-routed': 'error',
+  'timing-ref-missing': 'error',
+  'band-invalid': 'error',
+  'xo-mismatch': 'error',
+  'band-gap': 'warning',               // > 1/3 octave; info below (AE)
+  'band-overlap': 'warning',           // > 1/3 octave; info below (AE)
+  'shared-driver': 'info',
+});
+
+const EDGE_KINDS = ['crossover', 'protect-hp', 'protect-lp'];
+
+/**
+ * Validate a topology. opts: { maxOutChannels } (device outputs; default 32). Returns TopologyIssue[] (empty = clean).
+ * Errors block measurement and design; warnings and info are shown.
+ */
+export function validateTopology(t, opts = {}) {
+  const issues = [];
+  const add = (code, entity, id, message, field, severity = TOPOLOGY_ISSUE_CODES[code]) =>
+    issues.push({ code, severity, entity, id: id ?? null, ...(field ? { field } : {}), message });
+  if (!t || typeof t !== 'object' || Array.isArray(t)) { add('field-invalid', 'topology', null, 'topology must be an object'); return issues; }
+  const list = (k) => (Array.isArray(t[k]) ? t[k] : (add('field-invalid', 'topology', null, `${k} must be an array`, k), []));
+  const inputs = list('inputs'), drivers = list('drivers'), edges = list('edges'), routes = list('routes');
+  const maxOut = opts.maxOutChannels ?? 32;
+  const str = (v) => typeof v === 'string' && v.length > 0;
+
+  // ids and names per kind
+  for (const [entity, arr] of [['input', inputs], ['driver', drivers], ['edge', edges]]) {
+    const ids = new Set(), names = new Set();
+    arr.forEach((x, i) => {
+      if (!x || typeof x !== 'object') { add('field-invalid', entity, null, `${entity} ${i} is not an object`); return; }
+      if (!str(x.id)) add('field-invalid', entity, null, `${entity} ${i}: id must be a non-empty string`, 'id');
+      else if (ids.has(x.id)) add('duplicate-id', entity, x.id, `duplicate ${entity} id ${x.id}`, 'id');
+      else ids.add(x.id);
+      if (entity !== 'edge') {
+        if (!str(x.name)) add('field-invalid', entity, x.id, `${entity} ${x.id}: name must be a non-empty string`, 'name');
+        else if (names.has(x.name)) add('duplicate-name', entity, x.id, `duplicate ${entity} name "${x.name}"`, 'name');
+        else names.add(x.name);
+      }
+    });
+  }
+  const inputById = new Map(inputs.filter((x) => str(x?.id)).map((x) => [x.id, x]));
+  const driverById = new Map(drivers.filter((x) => str(x?.id)).map((x) => [x.id, x]));
+  const edgeById = new Map(edges.filter((x) => str(x?.id)).map((x) => [x.id, x]));
+
+  // edges
+  for (const e of edges) {
+    if (!e || !str(e.id)) continue;
+    if (!EDGE_KINDS.includes(e.kind)) add('field-invalid', 'edge', e.id, `kind must be ${EDGE_KINDS.join('|')}`, 'kind');
+    if (!(typeof e.fcHz === 'number' && Number.isFinite(e.fcHz) && e.fcHz > 0)) add('field-invalid', 'edge', e.id, 'fcHz must be a positive number', 'fcHz');
+    if (e.type !== 'lr') add('field-invalid', 'edge', e.id, "type must be 'lr'", 'type');
+    if (!(Number.isInteger(e.order) && e.order >= 2 && e.order % 2 === 0)) add('field-invalid', 'edge', e.id, 'order must be an even integer ≥ 2', 'order');
+    if (e.phase !== 'zero' && e.phase !== 'minimum') add('field-invalid', 'edge', e.id, "phase must be 'zero' or 'minimum'", 'phase');
+  }
+
+  // drivers
+  const outs = new Map();
+  for (const d of drivers) {
+    if (!d || !str(d.id)) continue;
+    if (!Number.isInteger(d.out) || d.out < 0) add('field-invalid', 'driver', d.id, 'out must be an integer ≥ 0', 'out');
+    else {
+      if (d.out >= maxOut) add('output-out-of-range', 'driver', d.id, `output ${d.out + 1} exceeds the device's ${maxOut} outputs`, 'out');
+      if (outs.has(d.out)) add('duplicate-output', 'driver', d.id, `output ${d.out + 1} already used by driver ${outs.get(d.out)}`, 'out');
+      else outs.set(d.out, d.id);
+    }
+    if (!(typeof d.trimDb === 'number' && d.trimDb <= 0 && d.trimDb >= -20)) add('field-invalid', 'driver', d.id, 'trimDb must be 0…−20', 'trimDb');
+    if (!str(d.group)) add('field-invalid', 'driver', d.id, 'group must be a non-empty string', 'group');
+    const b = d.band;
+    if (!b || typeof b !== 'object') { add('field-invalid', 'driver', d.id, 'band must be { low, high }', 'band'); continue; }
+    for (const side of ['low', 'high']) {
+      const ref = b[side];
+      if (ref === null) continue;
+      const e = edgeById.get(ref);
+      if (!e) { add('unknown-ref', 'driver', d.id, `band.${side} references unknown edge ${ref}`, `band.${side}`); continue; }
+      const okKind = side === 'low' ? ['crossover', 'protect-hp'] : ['crossover', 'protect-lp'];
+      if (!okKind.includes(e.kind)) add('band-invalid', 'driver', d.id, `band.${side} cannot be a ${e.kind} edge`, `band.${side}`);
+    }
+    const lo = edgeById.get(b.low)?.fcHz, hi = edgeById.get(b.high)?.fcHz;
+    if (b.low !== null && b.low === b.high) add('band-invalid', 'driver', d.id, 'band.low and band.high are the same edge', 'band');
+    else if (Number.isFinite(lo) && Number.isFinite(hi) && !(lo < hi)) add('band-invalid', 'driver', d.id, `band low ${lo} Hz ≥ high ${hi} Hz`, 'band');
+  }
+
+  // routes
+  const pairs = new Set(), routedInputs = new Map(), routedDrivers = new Map();
+  routes.forEach((r, i) => {
+    if (!r || typeof r !== 'object') { add('field-invalid', 'route', null, `route ${i} is not an object`); return; }
+    const rid = `${r.input}→${r.driver}`;
+    let ok = true;
+    if (!inputById.has(r.input)) { add('unknown-ref', 'route', rid, `route ${i}: unknown input ${r.input}`, 'input'); ok = false; }
+    if (!driverById.has(r.driver)) { add('unknown-ref', 'route', rid, `route ${i}: unknown driver ${r.driver}`, 'driver'); ok = false; }
+    if (!(typeof r.gainDb === 'number' && Number.isFinite(r.gainDb))) add('field-invalid', 'route', rid, 'gainDb must be a finite number', 'gainDb');
+    if (!ok) return;
+    if (pairs.has(rid)) { add('duplicate-route', 'route', rid, `input ${r.input} → driver ${r.driver} appears more than once (coherent sum, up to +6 dB)`); return; }
+    pairs.add(rid);
+    (routedInputs.get(r.input) ?? routedInputs.set(r.input, []).get(r.input)).push(r.driver);
+    (routedDrivers.get(r.driver) ?? routedDrivers.set(r.driver, []).get(r.driver)).push(r.input);
+  });
+
+  // inputs: routed, reference driver
+  for (const inp of inputs) {
+    if (!inp || !str(inp.id)) continue;
+    const ds = routedInputs.get(inp.id) ?? [];
+    if (!ds.length) add('input-unrouted', 'input', inp.id, `input ${inp.name ?? inp.id} feeds no driver`);
+    if (!str(inp.refDriver)) add('field-invalid', 'input', inp.id, 'refDriver must be a driver id', 'refDriver');
+    else if (!driverById.has(inp.refDriver)) add('unknown-ref', 'input', inp.id, `refDriver ${inp.refDriver} is not a driver`, 'refDriver');
+    else if (!ds.includes(inp.refDriver)) add('ref-driver-not-routed', 'input', inp.id, `reference driver ${inp.refDriver} is not fed by input ${inp.id}`, 'refDriver');
+  }
+  for (const d of drivers) {
+    if (!d || !str(d.id)) continue;
+    const ins = routedDrivers.get(d.id) ?? [];
+    if (!ins.length) add('driver-unrouted', 'driver', d.id, `driver ${d.name ?? d.id} is fed by no input`);
+    if (ins.length > 1) add('shared-driver', 'driver', d.id,
+      `driver ${d.name ?? d.id} is shared by ${ins.join(', ')}: the playback system must feed it Σ(input·10^(gainDb/20)) (+20·log10(${ins.length}) dB if it averages instead of sums)`);
+  }
+
+  // timing reference
+  if (!str(t.timingRefDriver)) add('timing-ref-missing', 'topology', null, 'timingRefDriver is required (every run includes it)', 'timingRefDriver');
+  else if (!driverById.has(t.timingRefDriver)) add('unknown-ref', 'topology', null, `timingRefDriver ${t.timingRefDriver} is not a driver`, 'timingRefDriver');
+
+  // per input: crossover consistency, gaps and overlaps between its drivers' bands
+  for (const [inputId, dIds] of routedInputs) {
+    const ds = dIds.map((id) => driverById.get(id)).filter((d) => d?.band && typeof d.band === 'object');
+    const asLow = new Set(), asHigh = new Set();
+    for (const d of ds) {
+      if (edgeById.get(d.band.low)?.kind === 'crossover') asLow.add(d.band.low);
+      if (edgeById.get(d.band.high)?.kind === 'crossover') asHigh.add(d.band.high);
+    }
+    for (const e of new Set([...asLow, ...asHigh])) if (asLow.has(e) !== asHigh.has(e))
+      add('xo-mismatch', 'edge', e, `crossover ${e} is used only as ${asLow.has(e) ? 'low' : 'high'} edge by the drivers of input ${inputId}`);
+    const bands = ds.map((d) => ({ d, lo: d.band.low === null ? 0 : edgeById.get(d.band.low)?.fcHz ?? NaN,
+                                   hi: d.band.high === null ? Infinity : edgeById.get(d.band.high)?.fcHz ?? NaN }))
+      .filter((b) => Number.isFinite(b.lo) && !Number.isNaN(b.hi)).sort((a, b) => a.lo - b.lo);
+    for (let i = 0; i + 1 < bands.length; i++) {
+      const a = bands[i], b = bands[i + 1];
+      if (a.d.band.high !== null && a.d.band.high === b.d.band.low) continue;     // shared crossover: exact boundary
+      if (a.hi === Infinity) {
+        add('band-overlap', 'input', inputId, `drivers ${a.d.id} and ${b.d.id} overlap above ${b.lo} Hz`, undefined, 'warning');
+        continue;
+      }
+      if (b.lo === 0) continue;
+      const oct = Math.log2(b.lo / a.hi);
+      if (oct > 0) add('band-gap', 'input', inputId, `gap of ${oct.toFixed(2)} oct between ${a.d.id} (${a.hi} Hz) and ${b.d.id} (${b.lo} Hz)`, undefined, oct > 1 / 3 ? 'warning' : 'info');
+      else if (oct < 0) add('band-overlap', 'input', inputId, `overlap of ${(-oct).toFixed(2)} oct between ${a.d.id} (${a.hi} Hz) and ${b.d.id} (${b.lo} Hz)`, undefined, -oct > 1 / 3 ? 'warning' : 'info');
+    }
+  }
+  return issues;
+}
+
+export const topologyErrors = (issues) => issues.filter((i) => i.severity === 'error');
