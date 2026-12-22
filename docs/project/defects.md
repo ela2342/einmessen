@@ -101,3 +101,29 @@ Critical and high defects block DoD.
 
 **Root cause:** the declared level refers to the period RMS, while the governor measures the excerpt RMS. Not yet fixed; fix has to keep the governor strict (see BUG-002 AE ruling on the RMS window).
 
+## BUG-008: Sim adapter intermittently reports capture-gap at default speed (2026-12-22)
+
+**Severity:** medium
+**Status:** open
+**Found in:** sim adapter (`src/engine/io/*`), inline client
+**Affects:** US-001, US-002; QE E2E
+**Found by:** team-lead report (QE/worker-ui E2E)
+**Owner:** worker-engine
+
+**Description:** At the default speed 50x the sim adapter intermittently fails with `capture-gap` ("capture gap at frame ... (stopped)") on a busy page when the inline client is used; the worker client passes. Workaround: the UI uses speed 1 (`?simspeed=` for E2E).
+
+**Root cause:** not yet understood.
+
+## BUG-009: Console 404 for local/safety-unlock.json on every load (2026-12-22)
+
+**Severity:** low
+**Status:** open
+**Found in:** `loadSafetyPolicy`
+**Affects:** QE console checks (U-LOAD), standalone
+**Found by:** team-lead report
+**Owner:** worker-engine / QE
+
+**Description:** `loadSafetyPolicy` logs a console 404 for `local/safety-unlock.json` on every load when no unlock file exists. This is expected behaviour but adds noise to console-cleanliness checks. Fix: probe differently or whitelist the request in the checks.
+
+**Root cause:** the missing optional file is fetched directly.
+

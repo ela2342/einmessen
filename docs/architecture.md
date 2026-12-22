@@ -413,6 +413,36 @@ display: { logGrid(fminHz, fmaxHz, ppo), smoothPower(...), smoothComplex(...), s
 SafetyGovernor, SafetyError                      // createSafetyPolicy / parseSafetyUnlock are NOT exported (test-only,
                                                  // imported by tests directly from io/safety-policy.js)
 ```
+**Interim results during a run (D-040; display only, never persisted):** `runMeasurement`'s `onProgress` additionally emits
+```js
+{ type: 'prepare', stimulusSpectrum: { [driverId]: { fHz: Float32Array /* 1/3-oct centres */, dbfs: Float32Array } } }
+{ type: 'block', block: n, blocks: B, status: 'preliminary' /* block 1 */ | 'converging' /* ≥ 2 */,
+  grid: { fHz: Float32Array },                      // display log grid, 1/48-oct points, 20 Hz–20 kHz (sent once)
+  perDriver: { [driverId]: { magDb: Float32Array,   // running average, magnitude only, smoothed 1/6 oct (E-44), raw
+                                                    // (UI applies applyCal)
+                             snrDb: Float32Array,   // block 1: from room noise (pre-roll, E-39); from block 2: block variation
+                             snrSource: 'ambient' | 'blocks',
+                             q10Db?: number, deltaDb?: number /* median |Δ| vs previous running average, valid band */,
+                             warnings: Array<'hf-preliminary' | 'unsettled' | 'drift-provisional'> } } }
+{ type: 'done', measurement }                       // the final, fully analysed result (the only thing that is saved)
+```
+- Keys are driver ids (D-034); before the topology lands in contracts, output indices as strings.
+- **Where:** the engine worker already receives the capture chunks (§1.2). After each block's last analysed window has been
+  captured, it runs the interim pass of **engine-spec E-44 (v1.12)** in parallel with capture: provisional drift ε from
+  all segment lags so far, applied as a **per-segment phase correction (no resampling**, for the < 1 s target), separation,
+  running average; magnitude only (1/6 oct), convergence Δ, SNR as above — never stored. Worker → client event
+  `interimUpdate`, mapped by `runMeasurement` to the `block` progress event.
+- **Streaming capture path:** no new adapter API is needed — the capture worklet already streams frame-stamped chunks
+  directly to the engine worker over the capture `MessagePort` (§1.2, §3.1); the worker assembles the recording *and* feeds
+  the interim pass from the same chunks. `captureStream` (reserved for US-007, §3.5) stays reserved; if US-007 needs an
+  open-ended stream, it reuses this port mechanism. **Target latency block end → event < 1 s.** The heavy final analysis
+  runs only after the run (unchanged).
+- **No interference:** capture chunks queue in the worker's port while an interim pass runs (no loss; contiguity is checked
+  by frame stamps, not wall-clock); the live worker (§13.1) is a separate thread and keeps feeding the mic RTA; the acoustic
+  watchdog runs worklet → gate. A test asserts that interim passes don't change the final Measurement (bit-identical with
+  interim on/off) and don't cause frame gaps.
+- **Cancel:** unchanged — STOP aborts, nothing is saved; the UI keeps the last interim state greyed ("stopped — not saved").
+
 Worker RPC: `{ id, op, args }` → `{ id, ok, result | error }`, plus `{ id, progress }`. Transfer lists for all typed arrays.
 Abort = `{ op: 'cancel', id }`; the worker checks between passes.
 
@@ -1059,6 +1089,19 @@ channels + watchdogs.
   semantics, dropped frames allowed), like the hover cursor (§5.2). The store keeps only settings (weighting, time
   constant, bands).
 - Safety-neutral: no output; the live path has no route to `destination` (same rule and test as the mic, PV-7).
+- **Lifecycle (D-041, persistent spectrum pane):** the live worker starts when the adapter opens the mic (`open()`) and runs
+  **continuously while audio is open** — idle, during level checks, during runs (D-040) and while the design runs in
+  Pyodide — and stops on `close()`. **One pipeline** feeds the shell's spectrum pane, the dashboard and the D-040 run
+  monitor; consumers **subscribe per layer** (`live.subscribe({ layer: 'rta' | 'slm' | 'programme-rta', bands, weighting },
+  cb)` → unsubscribe). The worker computes only what at least one subscriber needs. Context layers (run interim results
+  §3.4, design curves, Analyze/Verify curves) come from their own sources; the pane overlays them — it doesn't route them
+  through the live worker.
+- **CPU budget:** live worker ≤ ~5 % of one core at 48 kHz for mic + one programme input (per-sample IIR weighting, one
+  FFT frame per ~1/15 s); UI rendering ≤ 15 fps via `setData`, latest-value semantics (frames are dropped, never queued),
+  paused when the tab is hidden. The engine worker (interim passes, final analysis) and the Pyodide worker run on their own
+  threads; under load the pane may update less often, but neither capture nor the measurement result is affected (§3.4 test).
+  Principle 8 still holds: no heavy main-thread work while output plays — the pane's rendering is the only main-thread cost
+  and is bounded by the fps cap.
 
 ### 13.2 Programme input (analysis only)
 - A second `getUserMedia` stream (raw: EC/NS/AGC off) as its own `MediaStreamSource` in the same AudioContext → its own

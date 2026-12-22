@@ -396,3 +396,29 @@ and that no known term appears without a marker.
 5. **Extras:** DIN 15905-5 preset wanted; "mic − programme" difference (rough, labelled) wanted, before US-007.
 6. **Raw recordings of superseded takes:** not kept by default (the owner didn't pick "keep") → dropped automatically, results stay;
    the user can pin a take to keep its raw data.
+
+## D-040: Live spectra during a measurement (2026-12-22)
+
+**Context:** Owner, after seeing the UI tests: "if there is a measurement running, I absolutely want to see a spectrum. Maybe multiple, the test
+signal and the measurement. All of the measurements when we can separate them."
+**Decision:** The Measure view shows **during** a measurement run, live:
+(1) the spectrum of the **test signal** played (per output channel),
+(2) the spectrum of the **mic signal** (live RTA),
+(3) the **separated transfer functions per driver**, as soon as they can be separated (after every complete Hadamard cycle/block, updated
+progressively as a running average, with coherence/quality per frequency).
+Nothing about safety or the stimulus changes; it's purely an analysis/display addition. A measurement without a visible spectrum isn't acceptable.
+**Impact:** UX (Measure view layout), AE (which interim results are metrologically valid, from when), architect (engine progress events with
+interim results, data flow alongside the live analysis from §13), worker-engine (progressive analysis API), worker-ui (display). Part of US-002/US-001.
+
+## D-041: Persistent spectrum view — "always seeing what happens" (2026-12-22)
+
+**Context:** Owner: "Consider that there's something like a default spectrum view that is essentially always there. And while parts of the UI
+change, there should be a constant sense of 'seeing what happens'."
+**Decision:** A **persistent spectrum pane** is part of the app shell (not a single view): visible in every view and step, stays in place
+when the rest of the UI changes. Base layer always: live RTA of the input (mic; optionally programme input) as soon as audio is open.
+On top, context-dependent: during a run the test signal + separated drivers (D-040), in Design target/predicted, in Analyze the selected
+measurement, in Verify verified vs predicted. Same axes/scaling everywhere, so the eye stays oriented; collapsible to a strip, never
+fully hidden while audio is open. The dashboard (US-010) is the "large" version of the same pane.
+Safety-neutral: input analysis only, no output.
+**Impact:** UX (shell layout, layering, density/responsiveness), architect (live analysis runs continuously while audio is open; one pipeline for the
+pane, dashboard and D-040), worker-ui (shell component), PM (AC in US-002/US-010).

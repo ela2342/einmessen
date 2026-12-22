@@ -1,7 +1,7 @@
 # einmessen — UX specification
 
 Owner: UX Specialist (advisory). Implemented by worker-ui (`src/ui/`, `index.html`, `src/styles/`).
-Status: v1.9, 2026-12-22 (AD challenge X-1…X-12 incorporated, docs/challenges.md §3; AE answers incorporated, engine-spec §5; presets dj/dj-lowlatency/live per design-spec v1.1). Questions go to the UX Specialist; changes to this file go through the UX Specialist.
+Status: v1.10, 2026-12-22 (AD challenge X-1…X-12 incorporated, docs/challenges.md §3; AE answers incorporated, engine-spec §5; presets dj/dj-lowlatency/live per design-spec v1.1). Questions go to the UX Specialist; changes to this file go through the UX Specialist.
 
 Owner requirement (verbatim): *"Make sure the UI looks slick, is usable and easy to understand, tooltips everywhere, good
 flows, good information density suitable for engineers."*
@@ -1621,3 +1621,125 @@ Tooltip texts (they go into §3.3 together with the implementation; see §9.7 fo
 | `term.verify` | Verify measurement | Plays into your playback system's inputs with the exported filters loaded. | Checks the prediction against reality. Never used for the design. |
 | `term.reference` | Reference (pinned) | A frozen result of this variant to compare changes against. | See at once whether a tweak made things better. |
 | `term.invalid` | Invalid | Can't be used as is: rate changed, driver removed, run invalid or routing error. | Excluded until fixed; the badge says how. |
+
+---
+
+## 11. Measure view during a run: live spectra and progressive results (D-040) — P0 for U5
+
+Owner (verbatim): *"If there is a measurement running, I absolutely want to see a spectrum. Maybe multiple, the test signal
+and the measurement. All of the measurements when we can separate them."*
+
+Confirmed by the audio engineer (validity, labels, metrics) and the architect (events, architecture §3.4).
+
+### 11.1 Layout while a run is active (1440×900)
+
+While `measure.phase` is `countdown`, `playing` or `analysing`, the guidance card collapses to one line
+(`P3 — 10 cm right of head · mic 0°, ear height`), and the main area becomes the **run monitor**:
+
+```
+┌ Run P3 · Main-L Main-R Sub · −40 dBFS · block 2/3 · segment 3/4 · 00:14 left  ▕■■■■■■□□□□□□▏ ───────────┐
+├ Played & heard ─────────────────────────────────────────────── [1/3 ▾] [Slow ▾] [Ambient ✓] ┬ Mic ────────┤
+│ mic RTA (white), ambient from pre-roll (grey dashed), output (digital) reference (thin dashed)      │ ▕████░▏    │
+│ y: dBFS per band                                                                          │ −31.2 dBFS │
+├ Separated per driver ────────────────────────── preliminary · block 2/3 ─ [1/6 ▾] [Fade ✓] ┤ peak −19.0 │
+│ running-average magnitude per driver (driver colours), faded by SNR from block 2              │ clip: none │
+│ before block 1 completes: "Separating after block 1 — 00:12"                                  ├ Drivers ───┤
+├ Convergence ─────────────────────────────────────────────────────────────────────────────┤ Main-L     │
+│ Main-L  ▪ b1 —      ▪ b2 Δ 0.9 dB  Q10 31   ▪ b3 …        converging                         │  Q10 31 ↗  │
+│ Main-R  ▪ b1 —      ▪ b2 Δ 1.1 dB  Q10 29   ▪ b3 …        converging                         │ Main-R … │
+│ Sub     ▪ b1 —      ▪ b2 Δ 2.4 dB  Q10 22   ▪ b3 …        unsettled                          │ Sub …      │
+└───────────────────────────────────────────────────────────────────────────────────────────┴────────────┘
+```
+Heights: run header 36 px; *Played & heard* 240 px; *Separated per driver* 330 px; *Convergence* 3 × 24 px + header. Right
+column 220 px: mic meter (big) and per-driver interim numbers. Both spectrum panels share one log-f axis, cursor and readout
+(§4.3).
+
+Smaller sizes: at 1024–1279 the right column moves into the run header (mic meter inline, driver numbers in the convergence
+rows). At 768–1023 the panels stack full width and the convergence strip becomes one line per driver under the separated panel.
+
+### 11.2 Panel "Played & heard"
+
+- **Mic RTA**: the live mic spectrum (same live worker and settings as the dashboard, §10.2.4: 1/3 oct, Slow), `--trace-mic`
+  1.5px. During multi-noise it's the power sum of all drivers (they're uncorrelated); the tooltip says so.
+- **Ambient reference**: the room-noise spectrum from **this run's pre-roll** (grey dashed), so the in-band headroom is visible
+  at a glance; that headroom is what Q10 grows from. During the countdown, the Setup room-noise recording stands in (labelled
+  `room noise (Setup)`). Readout chip (P1): `Headroom over ambient: median {x} dB (1/3 oct, in the drivers' correction bands)`.
+- **Stimulus (digital output)**: the known spectrum of what each output plays, from the `prepare` event: pink → flat at
+  `level − 14.9 dB` per 1/3 oct (the two edge bands of 16 Hz–21 kHz drawn truncated). Thin dashed line in the driver colour,
+  labelled `output (digital)`. Outputs with the same level share one line with a combined label (`Main-L, Main-R, Sub ·
+  −54.9 dBFS/band`).
+  - It's a **reference, not a comparison**: input and output are different converters, and the gap between the stimulus and
+    the mic RTA is the path gain, not an error. Tooltip and Learning caption say so. No difference trace between them.
+- Clipping or a noise event shows as a red/amber marker on the run header's time strip, at the segment where it happened.
+
+### 11.3 Panel "Separated per driver"
+
+- Shows the **running average** of the separated transfer function per driver, magnitude only, smoothed to 1/6 oct (selector
+  1/6 · 1/12 · 1/3), updated once per completed block from the engine's `block` event (latency < 1 s after the block ends).
+- **Before block 1 is complete:** an empty state with a progress ring and the ETA from the plan: `Separating after block 1 —
+  00:12` (pre-roll + one Hadamard cycle + latency; ≈ 12.5 s at 48 kHz). Nothing per driver is shown before that: a partial
+  cycle still contains the other drivers at full level.
+  - Exception, a single driver in the run: a valid estimate exists after the first analysed segment (≈ 4 s), and the panel
+    starts then.
+- Interim results use a **provisional drift correction** from the data so far (engine). They're still preliminary:
+  - magnitude only; the phase, group delay and IR tabs are disabled with "Available when the run is analysed";
+  - the region above 10 kHz is hatched and labelled `preliminary above 10 kHz`.
+- **Labels** (chip in the panel header = worst driver; per driver in the convergence strip):
+
+  | Label | When | Style |
+  |---|---|---|
+  | `preliminary (block 1/B)` | after block 1, no Δ yet | trace 80 % |
+  | `converging (Δ x.x dB)` | 0.2 dB < Δ ≤ 1 dB | trace 80 % |
+  | `stable (Δ ≤ 0.2 dB)` | Δ ≤ 0.2 dB before the run ends | trace 100 % |
+  | `unsettled (Δ x.x dB)` | Δ > 1 dB | trace 80 %, `--warn` chip, hint "Disturbance or time variance? Someone walked through, the mic moved?" |
+  | `final` | after the full analysis | trace 100 %, solid |
+
+  The final result can differ slightly from the last interim one. It replaces it in one visible step (a 300 ms crossfade, none
+  with `prefers-reduced-motion`), and the chip turns to `final`.
+- **SNR / fade by SNR**, with a source label in the readout and on the SNR tab:
+  - after block 1: `SNR (est. from room noise)`, from the pre-roll ambient;
+  - after block 2: `SNR (preliminary, 2 blocks)`, from block variation, shown only smoothed (≥ 1/6 oct);
+  - from block 3 / final: normal SNR (§4.2, §4.5).
+- Overlay option `Previous take` (thin, dashed) when the position already has a take, so a re-measure can be judged live.
+- Hover readout per driver: magnitude, SNR with its source, block count.
+
+### 11.4 Convergence strip
+
+- One row per driver, one cell per block (`b1 b2 b3`). Each cell shows **Δ** (RMS over the 1/6-oct bands in the driver's
+  correction band of the change between the running averages after block n and n−1, in dB; none for b1) and **Q10**.
+- Trend arrows on Q10 against the expectation (≈ +3 dB from 1 → 2 blocks, ≈ +1.8 dB from 2 → 3): `↗` as expected, `→` much
+  less than expected, with the hint "less gain than expected: non-stationary noise?"; `↘` falling, a disturbance.
+- The row ends with the label (§11.3). The strip header states the expectation: `Q10 should rise ~3 dB from block 1 to 2,
+  ~1.8 dB from 2 to 3`.
+- If a driver ends poor or unsettled, the result card (§1.5) already suggests "use 6 blocks" or "measure again".
+
+### 11.5 States and safety
+
+- **countdown**: the run monitor is shown with empty panels and `Starts in 3…`; the stimulus lines are drawn once the
+  `prepare` event has arrived, and the ambient reference uses the Setup recording.
+- **playing**: as above. The level control is locked (§5.4). STOP/Esc/hidden tab work as always.
+- **analysing**: panels keep the last interim state, header `Analysing… (drift correction, final separation)`.
+- **review**: final traces, chip `final`; the result card (§1.5) appears beside/below the panels; the monitor stays until
+  Keep/Redo/Discard.
+- **Stopped**: everything greys out at its last state with `Stopped — not saved` in the header. Interim results are display
+  only and never stored.
+- Data (architecture §3.4): `prepare` (stimulus spectrum per driver, the 1/48-oct display grid, once), `block` (per driver:
+  running-average magnitude (raw; the UI applies the cal), SNR from block 2, Q10, Δ, status), `done` (the measurement; only
+  this is saved). Events arrive outside the store; the mic RTA comes via the live channel at ≤ 20 Hz. Keys are driver ids
+  (output indices as strings until the topology lands).
+
+### 11.6 Learning mode captions (§3.6)
+
+- Played & heard: `White: what the mic hears. Grey: the room's own noise; the further above it, the better. Dashed: the digital
+  test signal per output (a reference: the gap to the white line is your system's gain, not an error).`
+- Separated per driver: `Each speaker's response, pulled apart from the mix. It gets steadier with every block.`
+- Convergence: `Δ shrinking and Q10 rising means the result is settling. Big jumps suggest a noise event.`
+
+### 11.7 Changes to U5 (P0) and to the plot wrapper (U2)
+
+- U5: run monitor layout (§11.1–§11.5) replaces the plain progress bar + meter during runs; the result card stays.
+- U2: series roles `stimulus` (thin dashed, driver colour), `interim` (80 %), `ambient-ref` (grey dashed), `previous-take`
+  (thin dashed); a hatched `preliminary` frequency region; a panel-level `disabledTabs` with reason; a run time strip with
+  event markers.
+- Glossary: new keys `term.run-monitor`, `term.stimulus-spectrum`, `term.ambient-ref`, `term.interim-result`,
+  `term.convergence`, `metric.block-delta`, `term.unsettled` go into §3.3 with learn texts in the pending glossary sync.

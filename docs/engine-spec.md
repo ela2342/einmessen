@@ -1,6 +1,6 @@
 # Measurement engine: method specification (US-001)
 
-Owner: audio-engineer. Status: v1.10, 2026-12-22 (v1.10: E-03.7a excerpt scaling; v1.9: rates 44.1/48/96 kHz §0.1, E-14b acoustic watchdog; v1.8: E-12a signal-shape checks; v1.7: B = 1 iteration at high drift; v1.6: B = 1 pass 1 via segment IR peaks; v1.5: drift pass 1 at block level, E-26b identical-segment check; v1.4: worker-engine findings: E-23 template, E-28 refinement, peak interpolation, E-21c margin, E-38 factor; v1.3: A0 level ladder, E-26 known limitation; v1.1: aligned with D-011/D-014/D-015 and the architect consultation; v1.2: AD challenge §4 and the row-product ruling; changes marked v1.1/v1.2). Audience: worker-engine (implements), quality-engineer (derives tests),
+Owner: audio-engineer. Status: v1.12, 2026-12-22 (v1.12: E-44 interim pass without resampling; v1.11: §11 E-44 interim results; v1.10: E-03.7a excerpt scaling; v1.9: rates 44.1/48/96 kHz §0.1, E-14b acoustic watchdog; v1.8: E-12a signal-shape checks; v1.7: B = 1 iteration at high drift; v1.6: B = 1 pass 1 via segment IR peaks; v1.5: drift pass 1 at block level, E-26b identical-segment check; v1.4: worker-engine findings: E-23 template, E-28 refinement, peak interpolation, E-21c margin, E-38 factor; v1.3: A0 level ladder, E-26 known limitation; v1.1: aligned with D-011/D-014/D-015 and the architect consultation; v1.2: AD challenge §4 and the row-product ruling; changes marked v1.1/v1.2). Audience: worker-engine (implements), quality-engineer (derives tests),
 architect (data contract). Sources: `../rew-api/design/METHOD.md` (the reference), `spike/index.html`, `spike/README.md`,
 `spike/sim_t4.js`, D-002, D-006, D-007.
 
@@ -509,6 +509,22 @@ absolute SPL (Sens Factor is only stored).
 3. **Stimulus band 16 Hz–21 kHz** (valid 20 Hz–20 kHz) instead of 20 Hz–20 kHz, so the IR taper lies outside the band of interest.
 4. **Analysis windows shifted by D_shift** (from the arrival detection): latency doesn't have to be < period any more (only decay + spread + pre-window).
 5. US-001 AC "in-band SNR L/R ≥ 50 dB" refers to the broadband IR peak/noise metric (spike). Per-frequency quality is in E-37a/A5 (Q10 ≥ 25 dB); the two must not be confused (§5.3).
+
+## 11. Interim results during a run (D-040, v1.12; contract: architecture §3.4)
+- **E-44 (MUST) Interim pass** after each complete block b (C = 1: after each analysed segment). Target < 1 s after block end, so **no resampling**:
+  1. Provisional drift ε_b = fit over **all segment lags so far** (b = 1: segment IR peaks per E-23 B = 1 method, without iteration; b ≥ 2: block lags + segment lags).
+  2. Drift handling per segment in the frequency domain: Y_s ← Y_s · e^(+j2πk·ε_b·t_s/L) (removes the lag between segments, the dominant error). The smear inside
+     a period (ε·L: 0.5 samples at 8 ppm, 6.5 at 100 ppm) remains → **at |ε_b| > 20 ppm, magnitude above 10 kHz is flagged `hf-preliminary`**.
+  3. Separation per block (E-29), running average H̄^(b), 1/6-oct smoothed magnitude on the display grid (1/48 oct): `magDb`.
+- **SNR:** b = 1: from the room noise (E-39; or a spare row ≠ 0), `snrSource: 'ambient'`. b ≥ 2: block variation (E-35), smoothed ≥ 1/6 oct, `snrSource: 'blocks'`,
+  labelled "preliminary (b blocks)". Yes, show it from 2 blocks, but only smoothed: per bin it has 2 dof.
+- **q10Db:** E-37a on the interim values (with the same snrSource).
+- **deltaDb** (b ≥ 2) = sqrt(mean over the 1/6-oct bands inside the driver's correction band of (magDb^(b) − magDb^(b−1))²).
+  Labels: b = 1 `preliminary`; Δ ≤ 0.2 dB `stable`; 0.2 < Δ ≤ 1 dB `converging`; Δ > 1 dB `unsettled`. `final` only from the full analysis.
+- **Warnings next to interim curves (UI):** always "preliminary: magnitude only, final values after analysis"; `hf-preliminary` (above); `unsettled`
+  ("level changed between blocks: disturbance or mic moved?"); `drift-provisional` if ε_b changes by > 0.5 ppm from ε_{b−1}.
+- The interim pass is never stored and never feeds the design. Test (QE): in sim, the final result vs the last interim magDb within the correction band ≤ 0.2 dB
+  (1/6 oct) at |ε| ≤ 20 ppm; at 100 ppm ≤ 0.2 dB below 10 kHz.
 
 ## 12. Open AE items
 - **OI-1 (SPL from the Sens Factor, v1.9):** before any absolute SPL is shown (ux-spec §10 dashboard), pin down and verify the dBFS → dB SPL formula
