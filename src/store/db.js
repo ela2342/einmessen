@@ -2,6 +2,8 @@
 // Records carry `schemaVersion`; older ones are upgraded on read via MIGRATIONS, newer ones are refused.
 // The IndexedDB factory is injected (tests use a fake); no DOM access at module top level.
 
+import { stripDiagnostics } from './strip.js';
+
 export const DB_NAME = 'einmessen';
 export const DB_VERSION = 1;
 export const SCHEMA_VERSION = 1;
@@ -95,9 +97,10 @@ class Collection {
   async put(rec) {
     if (!rec || typeof rec.id !== 'string' || !rec.id) throw new StoreError('bad-record', `${this.name}: record needs a string id`);
     if (rec.schemaVersion !== SCHEMA_VERSION) throw new StoreError('bad-record', `${this.name}: record must have schemaVersion ${SCHEMA_VERSION}`);
-    await this.owner._run(this.name, 'readwrite', (s) => req(s.put(rec)));
+    const r = this.name === 'designs' ? stripDiagnostics(rec) : rec;
+    await this.owner._run(this.name, 'readwrite', (s) => req(s.put(r)));
     this.owner._firstSave();
-    return rec;
+    return r;
   }
   async delete(id) { await this.owner._run(this.name, 'readwrite', (s) => req(s.delete(id))); }
   async list() {
@@ -147,7 +150,7 @@ class Db {
 
   /** Save a session with its measurements/designs atomically (one transaction). */
   async saveAll({ session, measurements = [], designs = [], micCals = [], profiles = [] }) {
-    const batch = [['sessions', session ? [session] : []], ['measurements', measurements], ['designs', designs],
+    const batch = [['sessions', session ? [session] : []], ['measurements', measurements], ['designs', designs.map(stripDiagnostics)],
       ['micCals', micCals], ['profiles', profiles]];
     for (const [n, list] of batch) {   // validate everything before the transaction: a half-written batch can't happen
       for (const r of list) {

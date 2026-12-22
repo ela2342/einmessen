@@ -8,6 +8,7 @@
 import { encodeWavFloat32 } from './wav.js';
 import { writeZip } from './zip.js';
 import { safeName } from './codec.js';
+import { stripDiagnostics } from './strip.js';
 
 /** JSON replacer: typed arrays (e.g. a roll-off modelOverride in params) as plain number lists. */
 const plainArrays = (k, v) => (ArrayBuffer.isView(v) ? Array.from(v) : v);
@@ -213,7 +214,8 @@ export function buildReadme(meta) {
  * Build the zip for one variant. Throws ExportError('cut-only') if the cut-only check did not pass (D-002).
  * @returns {Promise<{ blob: Blob, name: string, files: string[], meta: object }>}
  */
-export async function buildFilterZip(design, { session, measurements = [], micCal = null, layout = 'tops-sub', subFeed, appVersion, date = new Date() } = {}) {
+export async function buildFilterZip(designIn, { session, measurements = [], micCal = null, layout = 'tops-sub', subFeed, appVersion, date = new Date() } = {}) {
+  const design = stripDiagnostics(designIn);
   const r = design?.result;
   if (!r) throw new ExportError('no-result', 'This variant hasn\'t been computed yet.');
   if (!r.checks || r.checks.cutOnlyPass !== true) {

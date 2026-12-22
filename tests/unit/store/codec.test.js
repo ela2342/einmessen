@@ -149,3 +149,11 @@ test('import validates records against src/contracts and refuses damaged files',
   const buf = await (await exportSession(data)).blob.arrayBuffer();
   assert.throws(() => importSession(buf), (e) => e.code === 'invalid' && /levelDbfsRms/.test(e.message));
 });
+
+test('DesignResult.diagnostics is never exported (architecture §4.3), even with Uint8Array content', async () => {
+  const data = fixture();
+  data.designs[0].result.diagnostics = { mask: new Uint8Array([1, 0, 1]), taps64: new Float64Array(4) };
+  const back = importSession(await (await exportSession(data)).blob.arrayBuffer(), { validate: false });
+  assert.ok(!('diagnostics' in back.designs[0].result));
+  assert.ok('diagnostics' in data.designs[0].result, 'input not mutated');
+});

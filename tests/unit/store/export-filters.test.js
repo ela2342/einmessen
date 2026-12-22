@@ -113,3 +113,11 @@ test('variant names are sanitised; bad filters refused', async () => {
   const bad = design(); bad.result.filters[0].lengthSamples = 1;
   await assert.rejects(buildFilterZip(bad, { session, subFeed: 'sum' }), (e) => e.code === 'bad-filter');
 });
+
+test('filter export ignores DesignResult.diagnostics', async () => {
+  const d = design(); d.result.diagnostics = { mask: new Uint8Array(2) };
+  const { meta, blob } = await buildFilterZip(d, { session, subFeed: 'sum' });
+  const z = readZip(await blob.arrayBuffer());
+  assert.ok(!new TextDecoder().decode(z.get('meta.json')).includes('diagnostics'));
+  assert.ok(meta);
+});

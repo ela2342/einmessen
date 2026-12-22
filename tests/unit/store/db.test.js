@@ -104,3 +104,11 @@ test('persist() is asked once on the first save and reports the result', async (
 test('no IndexedDB → clear error', async () => {
   await assert.rejects(openDb({ indexedDB: null }), (e) => e.code === 'no-idb');
 });
+
+test('designs are stored without DesignResult.diagnostics', async () => {
+  const { db } = await fresh();
+  const d = { schemaVersion: 1, id: 'D1', sessionId: 'S1', result: { latencyMaxMs: 1, diagnostics: { mask: new Uint8Array(3) } } };
+  await db.designs.put(d);
+  await db.saveAll({ designs: [{ ...d, id: 'D2' }] });
+  for (const id of ['D1', 'D2']) { const r = await db.designs.get(id); assert.ok(!('diagnostics' in r.result)); assert.equal(r.result.latencyMaxMs, 1); }
+});

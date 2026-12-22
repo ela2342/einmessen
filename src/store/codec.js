@@ -5,6 +5,7 @@
 // (JSON would turn them into null). Pure: no DOM, no IndexedDB.
 
 import { writeZip, readZip } from './zip.js';
+import { stripDiagnostics } from './strip.js';
 import { ID_REFERENCES, validateSession, validateMicCal } from '../contracts/session.js';
 import { validateMeasurement } from '../contracts/measurement.js';
 
@@ -75,7 +76,7 @@ export async function exportSession(data, { includeRecordings = true, date = new
     exportedAt: date.toISOString(),
     session: data.session,
     measurements,
-    designs: data.designs || [],
+    designs: (data.designs || []).map(stripDiagnostics),
     micCals: data.micCals || [],
     profiles: data.profiles || [],
   }, arrays);
