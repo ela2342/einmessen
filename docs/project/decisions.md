@@ -295,3 +295,28 @@ by mugge) is **deferred**, not an owner question. US-006 (mugge adapter) is defe
 **Rationale:** Explicit owner approval.
 **Impact:** QE (owner of `tests/fixtures/`) moves the file out of the ignored `tests/fixtures/private/` to a versioned place and
 updates `.gitignore` and the references accordingly (low priority, after the safety fixes); change-manager commits.
+
+## D-031: REAPER runs on an aggregate device (BlackHole + USBStreamer) (2026-12-22)
+
+**Context:** AD (challenges.md §13): REAPER's audio device reports "CoreAudio Hauptgerät"; the input numbering suggests an aggregate.
+**Decision:** Owner: "since reaper needs to read from blackhole and write to usbstreamer, it needs a composite device." This is the intended setup.
+The app plays only to "BlackHole 16ch" (D-026), never to the aggregate device; channels 1–3 arrive in REAPER behind the aggregate's 8 inputs.
+**Impact:** Informational; the chain snapshot treats a changed audio device as NO-GO.
+
+## D-032: einmessen is setup-agnostic; the owner setup is only the test profile (2026-12-22)
+
+**Context:** Owner: "Mind you: this is my current local setup. einmessen is supposed to be universal, independent of concrete setup."
+Several decisions/specs hard-code the owner setup: BlackHole 16ch + REAPER chain (D-007, D-018, D-020, D-026, D-031), 2 tops + 1 sub on
+channels 1–3, crossover 200 Hz, sub HP 22 Hz, the sub +6 dB note (REAPER L+R averaging), UMIK-1 cal.
+**Decision:**
+1. **Product:** universal. Output/input device freely chosen by the user (explicitly, never a silent fallback), any speaker topology
+   (number of mains/subs, channel map), crossover/HP/target as parameters with the owner values as defaults/examples, any mic calibration file.
+   Export metadata describes the gains generically (what the export contains, what the playback system has to provide).
+2. **Owner setup = test/automation profile:** BlackHole 16ch, channels 1–3, REAPER chain snapshot, −35 dBFS pink noise are the
+   **profile for autonomous agent tests on this machine** (D-007 stays fully in force for agents), not product defaults.
+3. **Safety mechanisms stay universal:** provenance, fixed fades, level governor/gate, reject-never-clamp, no device fallback,
+   emergency stop. Which limits apply to a human user in the product (start level, cap, unlock) is redesigned (architect + AE + UX + AD);
+   under automation (`navigator.webdriver` or the test profile) the strict D-007 profile must apply unbypassably.
+**Rationale:** Explicit owner decision; the product shouldn't be built around one studio.
+**Impact:** Architect: impact analysis + architecture update (consult AE, UX, AD). PM: adjust stories/ACs. worker-engine: hold device/channel rules
+as policy data, not hard-coded. The owner-specific checks (REAPER snapshot, ladder) stay as the test profile.
