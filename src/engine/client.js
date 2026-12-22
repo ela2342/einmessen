@@ -54,7 +54,7 @@ export function createEngineClient({ mode = 'worker' } = {}) {
     },
     /** Start assembling capture chunks arriving on `port` (MessagePort from the capture worklet). */
     capture(startFrame, nFrames, port, opts = {}) {
-      return call('capture', { startFrame, nFrames, port }, mode === 'worker' ? [port] : [], opts).promise;
+      return call('capture', { startFrame, nFrames, port, interimPlan: opts.interimPlan ?? null }, mode === 'worker' ? [port] : [], opts).promise;
     },
     terminate() {
       worker?.terminate();

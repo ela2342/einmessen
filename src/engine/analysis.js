@@ -523,9 +523,12 @@ export function analyse(recording, plan, opts = {}) {
     if (ch.kind === 'main' && ch.lagSpreadSamples > 0.5 && !warnings.includes('block-lag-step')) warnings.push('block-lag-step');
   }
 
-  // ---- E-21 window checks
+  // ---- E-21 window checks — only on channels that carry signal (BUG-012, S6/A6): a silent channel (below ambient + 20 dB,
+  // E-25, or graded 'unusable' = no signal) is analysed and reported normally, but its "arrival" is noise and must not
+  // trigger arrival warnings or the spread error.
   const tPreSamples = plan.tPreS * fs;
-  for (const ch of channels) {
+  const withSignal = channels.filter((ch) => ch.driftValid && ch.quality.grade !== 'unusable');
+  for (const ch of withSignal) {
     if (ch.onsetIdx == null || ch.onsetIdx < tPreSamples / 2 || ch.onsetIdx > tPreSamples + 0.5 * fs) {
       if (!warnings.includes('arrival-outside-window')) warnings.push('arrival-outside-window');
     }
@@ -539,10 +542,10 @@ export function analyse(recording, plan, opts = {}) {
     const noiseFloor = vs / (L * L);
     if (e > Math.max(ch.peakAbs ** 2 * 1e-5, 2 * noiseFloor) && !warnings.includes('decay-longer-than-window')) warnings.push('decay-longer-than-window');
   }
-  const onsets = channels.map((c) => c.onsetIdx).filter((v) => v != null);
+  const onsets = withSignal.map((c) => c.onsetIdx).filter((v) => v != null);
   if (onsets.length > 1 && Math.max(...onsets) - Math.min(...onsets) > 0.5 * fs)
     throw new AnalysisError('arrival-spread', 'channel arrivals differ by more than 0.5 s');
-  for (const ch of channels) if (!ch.driftValid && !warnings.includes('channel-low-level')) warnings.push('channel-low-level');
+  for (const ch of channels) if (!withSignal.includes(ch) && !warnings.includes('channel-low-level')) warnings.push('channel-low-level');
 
   progress({ phase: 'analysing', pass: 'done' });
   return {
@@ -693,3 +696,6 @@ function estimateDrift(Ys, plan, stim, M, kLo, kHi, L, tCentres, validity, cance
 }
 
 export { LN10_20 };
+
+/** Internals shared with the interim pass (interim.js, D-040). Not part of the public API. */
+export const _internal = Object.freeze({ windowStarts, segmentSpectra, separateBlocks, blockDrift, peakDrift, autoUsefulBand });

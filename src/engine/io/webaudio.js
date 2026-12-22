@@ -15,6 +15,7 @@
 import { SafetyGovernor } from './adapter.js';
 import { SafetyError } from './safety-error.js';
 import { outputLabelAllowed, isDeployablePolicy } from './safety-policy.js';
+import { assertAdapterAllowed } from './audio-mode.js';
 import { GATE_HEARTBEAT_MS, GATE_PROCESSOR_NAME, CAPTURE_PROCESSOR_NAME, GATE_FADE_MS } from './gate-constants.js';
 
 const FS = 48000;
@@ -36,6 +37,7 @@ async function acquireLock(name) {
 
 /** opts: { governor } (required in practice: the UI's governor holding the active policy). */
 export function createWebAudioAdapter(opts = {}) {
+  assertAdapterAllowed('webaudio');                                    // ?audio=live only (AD §17), before anything else
   const governor = opts.governor ?? new SafetyGovernor();
   const listeners = { state: new Set(), error: new Set(), devicechange: new Set() };
   const emit = (ev, x) => { for (const cb of listeners[ev]) { try { cb(x); } catch (e) { console.error(e); } } };
@@ -65,6 +67,7 @@ export function createWebAudioAdapter(opts = {}) {
     },
 
     async open({ outputId, inputId } = {}) {
+      assertAdapterAllowed('webaudio');                                // re-checked before any AudioContext/getUserMedia/enumerateDevices
       if (s) throw new Error('adapter already open');
       const policy = governor.policy;                                 // remembered: play() refuses if it changes (SP-1)
       if (!isDeployablePolicy(policy)) throw new SafetyError('policy-not-deployable', 'only the strict policy or the owner unlock file may drive real audio output');

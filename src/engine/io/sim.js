@@ -6,12 +6,14 @@ import { SafetyGovernor, programGainAt } from './adapter.js';
 import { SafetyError } from './safety-error.js';
 import { SimRoom, ROOMS } from './sim-room.js';
 import { CAPTURE_CHUNK_FRAMES, GATE_FADE_MS } from './gate-constants.js';
+import { assertAdapterAllowed } from './audio-mode.js';
 
 /**
  * opts: { room: name | SimRoom config, governor, speed (virtual s per real s, default 50), outputLabel ('BlackHole 16ch'),
  *         inputLabel, dropChunkAtS (capture-gap injection, S11b), maxOutChannels (16), sampleRate (48000) }
  */
 export function createSimAdapter(opts = {}) {
+  assertAdapterAllowed('sim');                                         // ?audio=sim (or Node); refused on a live page
   const fs = opts.sampleRate ?? 48000;                                   // D-035: 44100 | 48000 | 96000
   const cfg = typeof opts.room === 'string' || opts.room === undefined ? ROOMS[opts.room ?? 'default'] : opts.room;
   if (!cfg) throw new Error(`unknown sim room ${opts.room}`);

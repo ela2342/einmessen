@@ -54,9 +54,9 @@ test('SP-1 policy cannot be swapped: no setter, frozen governor, test-only polic
   assert.ok(!isDeployablePolicy(owner) && isDeployablePolicy(STRICT_POLICY));
   const idx = await import('../../../src/engine/index.js');
   assert.ok(!('createSafetyPolicy' in idx) && !('parseSafetyUnlock' in idx));
-  // WebAudio adapter refuses a test-only policy before touching any device (Node: fails before window/navigator use)
-  const wa = createWebAudioAdapter({ governor: new SafetyGovernor({ policy: owner }) });
-  await assert.rejects(wa.open({ outputId: 'x' }), (e) => e.code === 'policy-not-deployable');
+  // in Node the WebAudio adapter is refused outright (audio mode); the test-only-policy refusal on a live page is
+  // tested in audio-mode-live.test.js (own process with a fake ?audio=live page)
+  assert.throws(() => createWebAudioAdapter({ governor: new SafetyGovernor({ policy: owner }) }), (e) => e.code === 'audio-mode');
 });
 
 test('SP-2 provenance: a non-pink buffer labelled pink, a re-seeded buffer, a missing provenance → refused', () => {

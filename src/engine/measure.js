@@ -4,6 +4,7 @@
 
 import { programFromPlan } from './io/adapter.js';
 import { timeline } from './stimulus.js';
+import { stimulusSpectrum } from './interim.js';
 
 const abortedMeasurement = (plan, code, message, meta) => ({
   schemaVersion: 1, id: meta.id ?? null, sessionId: meta.sessionId ?? null, positionId: meta.positionId ?? null,
@@ -14,10 +15,13 @@ const abortedMeasurement = (plan, code, message, meta) => ({
 
 /**
  * @param {{ adapter, client, plan, signal?: AbortSignal, onProgress?: (p) => void,
- *           meta?: { sessionId, positionId, micCalId, source }, testHooks? }} a
+ *           meta?: { sessionId, positionId, micCalId, source }, testHooks?, interim?: boolean (default true) }} a
+ * Progress: { phase: 'prepare'|'playing'|'analysing'|'done', … } plus the D-040 interim contract (architecture §3.4):
+ * { type: 'prepare', stimulusSpectrum }, { type: 'block', block, blocks, status, grid?, perDriver, driftPpm },
+ * { type: 'done', measurement }. Keys of stimulusSpectrum/perDriver: output index as string (until drivers land).
  * @returns {Promise<Measurement>}  status 'ok' | 'invalid' | 'aborted' (aborted runs are never analysed, E-14)
  */
-export async function runMeasurement({ adapter, client, plan, signal, onProgress = () => {}, meta = {}, testHooks }) {
+export async function runMeasurement({ adapter, client, plan, signal, onProgress = () => {}, meta = {}, testHooks, interim = true }) {
   const fs = plan.sampleRate, tl = timeline(plan);
   const info = adapter.openInfo;
   if (!info) throw new Error('runMeasurement: adapter not open');
@@ -29,6 +33,7 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
   const fullMeta = { ...meta, capture: capMeta, capDbfsRms: adapter.governor.capDbfsRms, policyKind: adapter.governor.policy.kind,
                      source: meta.source ?? (adapter.kind === 'sim' ? 'sim' : 'einmessen') };
   onProgress({ phase: 'prepare' });
+  if (interim) onProgress({ type: 'prepare', stimulusSpectrum: stimulusSpectrum(plan) });
   const program = programFromPlan(plan);
   if (signal?.aborted) return abortedMeasurement(plan, 'aborted', 'aborted before start', fullMeta);
 
@@ -37,7 +42,8 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
   const capStart = f0 - tl.preroll, capFrames = tl.recFrames;
   const { port1, port2 } = new MessageChannel();
   const abortCtl = new AbortController();
-  const captureP = client.capture(capStart, capFrames, port1, { signal: abortCtl.signal });
+  const captureP = client.capture(capStart, capFrames, port1, { signal: abortCtl.signal, interimPlan: interim ? plan : null,
+    onProgress: (p) => { if (p?.type === 'interimUpdate' && !abortReason) { const { type, ...ev } = p; onProgress({ ...ev, type: 'block' }); } } });
   let playback = null, abortReason = null;
   const abort = (code, message) => {
     if (abortReason) return;
@@ -81,6 +87,7 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
     if (m.analysis && Number.isFinite(micRate) && micRate !== info.sampleRate && !m.analysis.warnings.includes('mic-resampled'))
       m.analysis.warnings.push('mic-resampled');
     onProgress({ phase: 'done' });
+    if (interim) onProgress({ type: 'done', measurement: m });
     return m;
   } catch (e) {
     abort(e?.code ?? 'internal', e?.message ?? String(e));

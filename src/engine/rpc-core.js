@@ -4,6 +4,7 @@
 import { analyse, AnalysisError } from './analysis.js';
 import { toMeasurement } from './result.js';
 import { CaptureAssembler } from './io/capture-assembler.js';
+import { InterimAnalyser } from './interim.js';
 
 /** Collect the ArrayBuffers of all typed arrays in a value (for postMessage transfer lists), deduplicated. */
 export function transferablesOf(value, out = new Set()) {
@@ -47,14 +48,23 @@ export function createEngineCore() {
      * args: { startFrame, nFrames, port } — assembles worklet chunks from `port` ({ frame, data }) until complete.
      * Rejects with code 'capture-gap' on any gap/overlap (E-17). Resolves { samples, frameGaps, peakDbfs }.
      */
-    capture(id, { startFrame, nFrames, port }) {
+    capture(id, { startFrame, nFrames, port, interimPlan }, progress) {
       return new Promise((resolve, reject) => {
         const asm = new CaptureAssembler(startFrame, nFrames);
+        // D-040: interim pass on the frames captured so far (read-only; chunks queue on the port meanwhile)
+        const interim = interimPlan ? new InterimAnalyser(interimPlan) : null;
         const finish = (fn, v) => { port.onmessage = null; try { port.close?.(); } catch { /* ignore */ } captures.delete(id); fn(v); };
         captures.set(id, { cancel: () => finish(reject, Object.assign(new Error('capture cancelled'), { code: 'aborted' })) });
         port.onmessage = ({ data }) => {
           try {
-            if (data?.type === 'chunk') asm.push(data.frame, data.data);
+            if (data?.type === 'chunk') {
+              asm.push(data.frame, data.data);
+              if (interim && !asm.done) {
+                let evs = [];
+                try { evs = interim.update(asm.samples, asm.filled); } catch (e) { evs = []; }   // interim never breaks capture
+                for (const ev of evs) progress({ ...ev, type: 'interimUpdate' });
+              }
+            }
             else if (data?.type === 'gap') throw Object.assign(new Error(`capture gap at frame ${data.frame} (${data.reason ?? 'missing input'})`), { code: 'capture-gap' });
             if (asm.done) {
               const r = asm.result();
@@ -78,7 +88,7 @@ export function createEngineCore() {
     const fn = ops[op];
     if (!fn) { send({ id, ok: false, error: { code: 'unknown-op', message: `unknown op ${op}` } }); return; }
     try {
-      const result = await fn(id, args ?? {}, (p) => send({ id, progress: p }));
+      const result = await fn(id, args ?? {}, (p) => send({ id, progress: p }, [...transferablesOf(p)]));
       send({ id, ok: true, result }, [...transferablesOf(result)]);
     } catch (e) {
       send({ id, ok: false, error: errorToWire(e) });

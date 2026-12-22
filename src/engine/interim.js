@@ -1,0 +1,158 @@
+// Interim results during a run (D-040, engine-spec v1.12 E-44, architecture §3.4). Display only, never stored, never
+// replaces the final analysis. Runs in the engine worker on the recording captured so far:
+//   provisional ε from the segment lags so far (block 1: segment IR peaks, no iteration; block ≥ 2: block-lag fit),
+//   applied as a per-segment phase correction Y_s·e^(+j2πk·ε·t_s/L) (NO resampling, < 1 s target), Hadamard separation
+//   of the complete blocks, running average H̄^(b); magnitude only, 1/6-oct smoothed on the 1/48-oct display grid;
+//   SNR from room noise (b = 1) or block variation (b ≥ 2); Q10 (E-37a); Δ vs the previous update; labels.
+// Pure; reads the recording, never writes it (the final Measurement is bit-identical with interim on/off).
+
+import { rfft } from './dsp/fft.js';
+import { logGrid, smoothPowers } from './dsp/smoothing.js';
+import { median } from './dsp/stats.js';
+import { channelStimulus, segmentSign, stimulusBins, timeline } from './stimulus.js';
+import { pass0, bandQuality, USEFUL_BAND_BY_KIND, _internal } from './analysis.js';
+
+const { windowStarts, segmentSpectra, blockDrift, peakDrift } = _internal;
+const db10 = (x) => 10 * Math.log10(Math.max(x, 1e-300));
+
+export const INTERIM_GRID_PPO = 48;
+export const INTERIM_SMOOTH_OCT = 1 / 6;
+
+/** 1/3-octave stimulus spectrum per channel in dBFS (power of the written period per band), for the 'prepare' event. */
+export function stimulusSpectrum(plan) {
+  const L = plan.periodSamples, fs = plan.sampleRate, df = fs / L, out = {};
+  const centres = []; for (let i = -17; i <= 13; i++) centres.push(1000 * Math.pow(2, i / 3));   // 20 Hz … 20 kHz
+  for (const ch of plan.channels) {
+    const st = channelStimulus({ seed: ch.seed, L, fs, bandHz: plan.stimulusBandHz, levelDbfsRms: plan.levelDbfsRms + (ch.trimDb ?? 0), version: plan.stimulusVersion });
+    const dbfs = Float32Array.from(centres, (fc) => {
+      let s = 0;
+      for (let k = Math.ceil(fc * Math.pow(2, -1 / 6) / df); k <= Math.floor(fc * Math.pow(2, 1 / 6) / df); k++) s += st.Xre[k] ** 2 + st.Xim[k] ** 2;
+      return db10(2 * s / (L * L));                                    // one-sided power → mean square (E-01 convention)
+    });
+    out[String(ch.out)] = { fHz: Float32Array.from(centres), dbfs };
+  }
+  return out;
+}
+
+export class InterimAnalyser {
+  constructor(plan) {
+    this.plan = plan;
+    this.tl = timeline(plan);
+    const { kLo, kHi } = stimulusBins(this.tl.L, plan.sampleRate, plan.stimulusBandHz);
+    this.kLo = kLo; this.kHi = kHi;
+    this.stim = plan.channels.map((ch) => channelStimulus({ seed: ch.seed, L: this.tl.L, fs: plan.sampleRate, bandHz: plan.stimulusBandHz,
+      levelDbfsRms: plan.levelDbfsRms + (ch.trimDb ?? 0), version: plan.stimulusVersion }));
+    this.grid = logGrid(20, 20000, INTERIM_GRID_PPO);
+    this.dShift = null; this.ambient = null; this.Ys = []; this.done = 0; this.prevMag = null; this.prevEps = null; this.gridSent = false;
+  }
+
+  /**
+   * Called with the recording buffer and the number of valid frames so far (index 0 = r = −preroll).
+   * Returns the interim events for every block completed since the last call ([] if none).
+   */
+  update(rec, frames) {
+    const { plan, tl } = this, P = tl.preroll, L = tl.L, M = tl.M, B = plan.blocks, fs = plan.sampleRate;
+    if (this.dShift === null) {
+      if (frames < P + Math.round(0.05 * fs)) return [];
+      const p0 = pass0(rec.subarray(0, frames), P, fs, frames - P);
+      if (p0.dEnvSamples == null) return [];
+      this.dShift = Math.round(p0.dEnvSamples - plan.tPreS * fs);
+      this.starts = windowStarts(plan, tl, P, this.dShift, {});
+      this.tCentres = this.starts.map((st) => st - P + L / 2);
+      this.ambient = P >= L ? rfft(rec, L, P - L) : null;
+    }
+    const events = [];
+    while (this.done < B && this.starts[(this.done + 1) * M - 1] + L <= frames) {
+      const b = this.done + 1;
+      for (let s = this.Ys.length; s < b * M; s++) this.Ys.push(segmentSpectra(rec, [this.starts[s]], L)[0]);
+      events.push(this.#block(b));
+      this.done = b;
+    }
+    return events;
+  }
+
+  #block(b) {
+    const { plan, tl, kLo, kHi, stim } = this, L = tl.L, M = tl.M, fs = plan.sampleRate, S = b * M, h = L / 2;
+    const Ys = this.Ys.slice(0, S), t = this.tCentres.slice(0, S);
+    // provisional ε (median over channels)
+    const eps = median(plan.channels.map((ch, c) => {
+      const X = { re: stim[c].Xre, im: stim[c].Xim };
+      return (b === 1 ? peakDrift(Ys, ch, X, M, kLo, kHi, L, t) : blockDrift(Ys, ch, X, M, b, kLo, kHi, L, t)).eps;
+    }));
+    // per-segment phase correction instead of resampling
+    const Yc = Ys.map((Y, s) => {
+      const re = new Float64Array(h + 1), im = new Float64Array(h + 1), d = eps * t[s];
+      for (let k = kLo; k <= kHi; k++) {
+        const ph = 2 * Math.PI * k * d / L, c = Math.cos(ph), sn = Math.sin(ph);
+        re[k] = Y.re[k] * c - Y.im[k] * sn; im[k] = Y.re[k] * sn + Y.im[k] * c;
+      }
+      return { re, im };
+    });
+    const warnings = [];
+    if (this.prevEps !== null && Math.abs(eps - this.prevEps) > 0.5e-6) warnings.push('drift-provisional');
+    const hf = Math.abs(eps) > 20e-6;
+    if (hf) warnings.push('hf-preliminary');
+    const df = fs / L, perDriver = {}, mags = {};
+    plan.channels.forEach((ch, c) => {
+      const X = stim[c];
+      // separation per completed block → running average and block variance
+      const blocks = [];
+      for (let bb = 0; bb < b; bb++) {
+        const re = new Float64Array(h + 1), im = new Float64Array(h + 1);
+        for (let j = 0; j < M; j++) { const s = bb * M + j, sg = segmentSign(ch.row, s, M) / M, Y = Yc[s];
+          for (let k = kLo; k <= kHi; k++) { re[k] += sg * Y.re[k]; im[k] += sg * Y.im[k]; } }
+        for (let k = kLo; k <= kHi; k++) {
+          const xr = X.Xre[k], xi = X.Xim[k], m = xr * xr + xi * xi, zr = re[k], zi = im[k];
+          re[k] = (zr * xr + zi * xi) / m; im[k] = (zi * xr - zr * xi) / m;
+        }
+        blocks.push({ re, im });
+      }
+      const H2 = new Float64Array(h + 1), Nbar = new Float64Array(h + 1);
+      const mr = new Float64Array(h + 1), mi = new Float64Array(h + 1);
+      for (const bl of blocks) for (let k = kLo; k <= kHi; k++) { mr[k] += bl.re[k] / b; mi[k] += bl.im[k] / b; }
+      let snrSource;
+      if (b >= 2) {
+        snrSource = 'blocks';
+        for (const bl of blocks) for (let k = kLo; k <= kHi; k++) Nbar[k] += ((bl.re[k] - mr[k]) ** 2 + (bl.im[k] - mi[k]) ** 2) / ((b - 1) * b);
+      } else {
+        snrSource = 'ambient';
+        if (this.ambient) for (let k = kLo; k <= kHi; k++)
+          Nbar[k] = (this.ambient.re[k] ** 2 + this.ambient.im[k] ** 2) / (M * b * (X.Xre[k] ** 2 + X.Xim[k] ** 2));
+      }
+      for (let k = kLo; k <= kHi; k++) H2[k] = mr[k] ** 2 + mi[k] ** 2;
+      const [sH, sN] = smoothPowers([H2, Nbar], df, this.grid, { oct: INTERIM_SMOOTH_OCT, minBins: 5, kMin: kLo, kMax: kHi });
+      const magDb = Float32Array.from(sH, (v) => db10(v));
+      const snrDb = Float32Array.from(sH, (v, i) => db10(Math.max(v - sN[i], 0) / Math.max(sN[i], 1e-300)));
+      const band = USEFUL_BAND_BY_KIND[ch.kind] ?? [150, 12000];
+      const q = bandQuality(H2, Nbar, band, L, fs);
+      // Δ: RMS over 1/6-oct bands of the correction band (≤ 10 kHz when hf-preliminary) vs the previous update
+      const key = String(ch.out);
+      let deltaDb;
+      const prev = this.prevMag?.[key];
+      if (prev) {
+        const hi = hf ? Math.min(band[1], 10000) : band[1];
+        let s = 0, n = 0;
+        for (let f = band[0]; f * Math.pow(2, 1 / 6) <= hi * (1 + 1e-9); f *= Math.pow(2, 1 / 6)) {
+          const i = this.grid.findIndex((g) => g >= f * Math.pow(2, 1 / 12));
+          if (i < 0) continue;
+          s += (magDb[i] - prev[i]) ** 2; n++;
+        }
+        deltaDb = n ? Math.sqrt(s / n) : undefined;
+      }
+      const w = [...warnings];
+      if (deltaDb !== undefined && deltaDb > 1) w.push('unsettled');
+      perDriver[key] = { magDb, snrDb, snrSource, q10Db: q.q10Db, ...(deltaDb !== undefined ? { deltaDb } : {}), warnings: w };
+      mags[key] = magDb;
+    });
+    // status (E-44 labels): preliminary (b = 1) | stable ≤ 0.2 | converging ≤ 1 | unsettled > 1 (worst driver)
+    let status = 'preliminary';
+    if (b >= 2) {
+      const worst = Math.max(...Object.values(perDriver).map((d) => d.deltaDb ?? 0));
+      status = worst <= 0.2 ? 'stable' : worst <= 1 ? 'converging' : 'unsettled';
+    }
+    this.prevMag = mags; this.prevEps = eps;
+    const ev = { type: 'block', block: b, blocks: plan.blocks, status, driftPpm: eps * 1e6, perDriver };
+    if (!this.gridSent) { ev.grid = { fHz: Float32Array.from(this.grid) }; this.gridSent = true; }
+    return ev;
+  }
+}

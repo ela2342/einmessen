@@ -4,9 +4,15 @@
 import * as display from './display.js';
 import { createSimAdapter } from './io/sim.js';
 import { createWebAudioAdapter } from './io/webaudio.js';
+import { assertAdapterAllowed } from './io/audio-mode.js';
 
-/** createAdapter('sim', { room, governor, speed }) | createAdapter('webaudio', { governor }). */
+/**
+ * createAdapter('sim', { room, governor, speed }) | createAdapter('webaudio', { governor }).
+ * Guard (architecture §3.1, AD §17): WebAudio only with ?audio=live, sim only with ?audio=sim (or in Node);
+ * no audio parameter → no adapter (SafetyError 'audio-mode').
+ */
 export function createAdapter(kind, opts = {}) {
+  assertAdapterAllowed(kind);                                          // first statement: before any device/API access
   if (kind === 'sim') return createSimAdapter(opts);
   if (kind === 'webaudio') return createWebAudioAdapter(opts);
   throw new Error(`createAdapter: unknown kind ${kind}`);
@@ -23,5 +29,6 @@ export { STRICT_POLICY, loadSafetyPolicy, outputLabelAllowed, isDeployablePolicy
 export { GATE_HEARTBEAT_MS, GATE_TRIP_MS, GATE_FADE_MS } from './io/gate-constants.js';
 export { ROOMS as SIM_ROOMS } from './io/sim-room.js';
 export { runMeasurement } from './measure.js';
+export { audioMode, audioModeFromSearch } from './io/audio-mode.js';
 export { ENGINE_VERSION } from './analysis.js';
 export { display };

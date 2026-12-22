@@ -17,6 +17,9 @@ export const ID_REFERENCES = Object.freeze({
 });
 
 /** @typedef {Object} Session see architecture §6. */
+
+/** Export/level group name (D-039): free text, non-empty, trimmed, ≤ 64 characters. */
+export const isGroupName = (g) => typeof g === 'string' && g.length > 0 && g.length <= 64 && g.trim() === g;
 /** @typedef {{ id, name, serial, sensFactorDb, f: Float64Array, db: Float64Array, filename, text, sha256 }} MicCal */
 
 export function validateSession(s) {
@@ -35,7 +38,7 @@ export function validateSession(s) {
       const q = `setup.channels[${i}]`;
       if (!c.obj(ch, q)) return;
       c.num(ch.out, `${q}.out`, { int: true, min: 0 }); c.str(ch.role, `${q}.role`); c.oneOf(ch.kind, CHANNEL_KINDS, `${q}.kind`);
-      c.oneOf(ch.group, ['tops', 'sub'], `${q}.group`);
+      if (!isGroupName(ch.group)) c.fail(`${q}.group`, 'group must be a non-empty, trimmed string of ≤ 64 characters (D-039)');
       c.num(ch.chainGainDb, `${q}.chainGainDb`, { nullable: true });
       c.num(ch.trimDb, `${q}.trimDb`, { min: -20, max: 0 });
     });
@@ -110,7 +113,7 @@ export const TOPOLOGY_ISSUE_CODES = Object.freeze({
   'duplicate-route': 'error',          // AD PV-10: two routes (input, driver) add coherently, up to +6 dB
   'output-out-of-range': 'error',
   'unknown-ref': 'error',
-  'input-unrouted': 'error',
+  'input-unrouted': 'warning',         // architect: a deliberately unused programme channel is legitimate
   'driver-unrouted': 'warning',
   'ref-driver-not-routed': 'error',
   'timing-ref-missing': 'error',
@@ -177,7 +180,7 @@ export function validateTopology(t, opts = {}) {
       else outs.set(d.out, d.id);
     }
     if (!(typeof d.trimDb === 'number' && d.trimDb <= 0 && d.trimDb >= -20)) add('field-invalid', 'driver', d.id, 'trimDb must be 0…−20', 'trimDb');
-    if (!str(d.group)) add('field-invalid', 'driver', d.id, 'group must be a non-empty string', 'group');
+    if (!isGroupName(d.group)) add('field-invalid', 'driver', d.id, 'group must be a non-empty, trimmed string of ≤ 64 characters (D-039)', 'group');
     const b = d.band;
     if (!b || typeof b !== 'object') { add('field-invalid', 'driver', d.id, 'band must be { low, high }', 'band'); continue; }
     for (const side of ['low', 'high']) {

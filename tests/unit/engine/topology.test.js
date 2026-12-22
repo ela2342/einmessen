@@ -70,3 +70,17 @@ test('session.setup.topology is validated (errors block)', () => {
   const v = validateSession({ ...s, setup: { ...s.setup, topology: bad } });
   assert.ok(!v.ok && v.errors.some((e) => /duplicate-route/.test(e)));
 });
+
+test('D-039: group is free text (non-empty, trimmed, ≤ 64) in session channels and topology drivers; input-unrouted = warning', () => {
+  const s = decodeGolden(JSON.parse(readFileSync(new URL('../../../src/contracts/golden/session.json', import.meta.url), 'utf8')));
+  const withGroup = (g) => validateSession({ ...s, setup: { ...s.setup, channels: s.setup.channels.map((c) => ({ ...c, group: g })) } });
+  for (const g of ['tops', 'sub', 'Delay line 2', 'Front-fill L+R', 'x'.repeat(64)]) assert.ok(withGroup(g).ok, g);
+  for (const g of ['', ' tops', 'tops ', 'x'.repeat(65), 3, null]) assert.ok(!withGroup(g).ok, JSON.stringify(g));
+  const t = owner(); t.drivers[0].group = 'Front fill';
+  assert.equal(topologyErrors(validateTopology(t)).length, 0);
+  t.drivers[0].group = ' padded';
+  assert.ok(validateTopology(t).some((i) => i.code === 'field-invalid' && i.field === 'group'));
+  const u = owner(); u.inputs.push({ id: 'in-C', name: 'C', refDriver: 'drv-tops-l' });
+  const iss = validateTopology(u).find((i) => i.code === 'input-unrouted');
+  assert.equal(iss.severity, 'warning');
+});

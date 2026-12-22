@@ -26,6 +26,7 @@ export const SAFETY_ERROR_CODES = Object.freeze({
   'raw-input-not-confirmed': 'mic processing (EC/NS/AGC) not reported off, or rate ≠ 48 kHz (E-16, SP-6)',
   'audio-locked': 'audio is open in another tab',
   'audio-lock': 'Web Locks API unavailable',
+  'audio-mode': 'adapter not allowed by the page URL (WebAudio needs ?audio=live, sim ?audio=sim; none → audio off)',
   'not-open': 'adapter not open',
   'busy': 'already playing',
   'late': 'start time too close to now (fade could not be scheduled)',

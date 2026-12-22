@@ -151,3 +151,19 @@ test('S17-like (D-035): 44.1 and 96 kHz — drift, t_peak, Q10 as at 48 kHz; pla
   assert.throws(() => buildPlan({ channels: [{ out: 0 }], sampleRate: 88200 }), (e) => e.code === 'sample-rate');
   assert.throws(() => buildPlan({ channels: [{ out: 0 }], sampleRate: 96000, periodSamples: 65536 }), (e) => e.code === 'period');
 });
+
+test('BUG-012 (S6/A6): one silent channel among three, white noise −30 dB re mic RMS → analysed normally, graded no signal, others unchanged', () => {
+  const chans = [{ out: 0, role: 'L' }, { out: 1, role: 'R' }, { out: 2, role: 'Sub', kind: 'sub' }];
+  const plan = buildPlan({ channels: chans });
+  const prog = buildProgram(plan), tl = timeline(plan);
+  const irs = { 0: { delayMs: 10 }, 2: { delayMs: 13, filters: [{ type: 'lp', fHz: 120 }, { type: 'lp', fHz: 120 }] } };
+  const clean = new SimRoom({ channels: irs }).render(prog.buffers, -tl.preroll, tl.recFrames, (i) => fadeGainAt(prog.fade, i));
+  let s = 0; for (let i = tl.preroll; i < tl.preroll + tl.playFrames; i++) s += clean[i] ** 2;
+  const rmsDb = 10 * Math.log10(s / tl.playFrames);
+  const rec = new SimRoom({ channels: irs, noise: { rmsDbfs: rmsDb - 30, color: 'white', seed: 11 } }).render(prog.buffers, -tl.preroll, tl.recFrames, (i) => fadeGainAt(prog.fade, i));
+  const r = analyse(rec, plan);                                       // must not throw arrival-spread
+  assert.equal(r.channels[1].quality.grade, 'unusable');
+  assert.ok(r.channels[0].quality.grade !== 'unusable' && r.channels[2].quality.grade !== 'unusable');
+  assert.ok(r.warnings.includes('channel-low-level'));
+  assert.ok(Math.abs((r.dShiftSamples + r.channels[0].peakIdx) - 480) < 0.1);
+});
