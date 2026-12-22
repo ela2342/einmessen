@@ -596,3 +596,78 @@ Status: no `local/` exists, `preview.js` doesn't exist yet → pure design revie
   source rule −35 − 10·log10(n_max) with distinct seeds (uncorrelated → power sum ≤ cap). AD: consistent. **Low note PV-10:** the argument requires every (input, driver) pair to occur
   at most once in the routing (two routes of the same input to the same driver add coherently, up to +6 dB); the topology validation should enforce uniqueness. The output-byte check
   (PV-1) would catch it anyway, so this isn't blocking.
+- **QE (2026-12-22, checked):** FILELDR removed from the script and the reference (no track carries the field any more); `--check` 22:48:50 GO; READ_ONLY/EXEMPT unchanged.
+  `approvedByOwner = true` set by hand with the D-028 quote: legitimate (D-028 states it explicitly), and the script still writes `false` for new references ✓. Path gains (§13) as live checklist
+  item 9e, D-024/D-026 as 9c/9d, SP attack paths in Q-POLICY (test-plan v2.8), socket guard in the snapshot tests ✓. **§10/§13 closed.**
+
+## 17. Live preflight: `navigator.webdriver` is `false` in playwright-mcp too (QE, 2026-12-22)
+
+**Assumption broken:** the QE observed that the playwright-mcp Chrome (own profile `~/Library/Caches/ms-playwright/mcp-chrome-*`, random debug port) starts with
+`--disable-features=AutomationControlled` → `navigator.webdriver === false`. (The AD couldn't verify it right now: at the time of checking, only the owner's normal Chrome was running,
+without debugging flags.) So `navigator.webdriver` isn't a signal **anywhere** on this machine; DS32-1 already doubted it for playwright-chrome, and now it doesn't hold for the launched
+mode either. Under D-033 (strict profile only, `PRODUCT_PROFILE_AVAILABLE = false`) that's not a safety gap: the limits apply in every browser. But architecture §11.3 must no longer cite
+webdriver as part of any guarantee.
+
+**AD decision on the preflight (replaces "step 0: webdriver === true"):** the QE proposal, tightened. Before every live session, by the QE outside the page:
+1. **Every** running Chrome/Chromium main process with `--remote-debugging-port` or `--remote-debugging-pipe` has a `--user-data-dir` under `~/Library/Caches/ms-playwright/mcp-chrome-`;
+   there is no other (the owner's normal Chrome has no debugging flags and therefore can't be automated).
+2. Nothing listens on `127.0.0.1:9222` (no playwright-chrome instance).
+3. In the page (read-only): `location.origin === 'http://localhost:8765'`, the adapter indicator as expected, the active policy `kind === 'strict'`.
+4. `test -e local/safety-unlock.json` → doesn't exist.
+All four in the live report; any deviation → no sound. Until this replacement is in the test plan, the old preflight counts as failed (QE: correct).
+
+**Ruling for the orchestrator (2026-12-22), additions to §17:**
+- **Is the identity check enough? Yes**, as the four-part preflight above (process/profile check of **all** debuggable Chromes, no 9222, in-page origin/adapter/`policy.kind === 'strict'`, `local/`
+  unlock absent). What it protects is no longer "automation is detected" but "agents only drive the isolated MCP browser, and only the strict profile is active".
+- **The unlock under automation:** "ignored under webdriver" is void. A replacement that doesn't depend on detection: preflight check 3 requires `policy.kind === 'strict'` → **as soon as an
+  owner unlock is active, agents don't play live sound at all** (D-033: the unlock stays the owner's tool). Plus "agents never write `local/`" (D-014) and check 4.
+- **Additional demand: an explicit live opt-in in the app (against accidental live sound).** Real risk: an E2E test meant for sim forgets `?adapter=sim` and gets the WebAudio adapter →
+  sound through BlackHole → REAPER → speakers, **without** the live preflight. Demand: the WebAudio adapter's `open()` only works with an explicit URL flag `?audio=live`; without it the app
+  opens only the sim adapter (or none) and shows it. It's not a security boundary (an agent can set it), but it turns "forgot the flag" into "no sound" (fail-safe). The QE harness sets it
+  **only** in the live harness after the preflight. (Product mode later: the UX decides how humans opt in; under D-033 there's no product mode.)
+- **Owner presence for live: not needed.** D-007 explicitly authorises autonomous tests; with the strict profile, the chain reference (D-028) and ≈ −62 dBFS at the interface (§13), the
+  risk is low. The owner is needed only for widening (unlock, programme, product mode).
+- **§17 ruling incorporated (architecture §3.1/§11.3, checked 2026-12-22):** webdriver remains only as a "not a signal" note, the live preflight is in, `?audio=live` is required for the WebAudio adapter.
+  Open until the code review: the implementation in worker-engine/worker-ui + the QE test "no real output without the flag".
+
+## 18. Re-review SP-8/SP-9/SP-10 (+ BUG-007), commit 7f588cf (2026-12-22)
+
+Checked in the code and **attacked again**:
+- **SP-8 resolved.** `buildPlan` refuses any band ≠ [16, 21000] / [20, 20000] (PlanError `band`); AD script `/tmp/ad-sp/band.mjs`: [1000, 1002] and [997, 998] → **refused**.
+  Second line E-12a (`io/signal-shape.js`): own `rfft` on a steady period (plan: `buf.slice(L, 2L)` of segment 0; pink: the regenerated parent period), not the generator's `X` ✓.
+  AD script `/tmp/ad-sp/shape.mjs` directly against `signalShapeIssues`: pink passes; narrowband noise 997–1200 Hz → refused (octave bands −9…−16 dB); white noise → refused
+  (out-of-band +26.5 dB); sine → refused. The AE's argument (crest alone is weak, octaves discriminate) confirmed.
+- **SP-9 resolved.** `check()` returns the frozen, regenerated program; the caller's buffers are read through `Map.prototype.get/size` (a Proxy/subclass can't lie); `webaudio.play()` and `sim.play()`
+  schedule only the returned object. AD script `/tmp/ad-sp/mapsub.mjs` → **refused (`provenance`)**.
+- **SP-10 resolved.** `fetchRef` is bound at module load.
+- **BUG-007:** short excerpts are scaled to the declared RMS between the fades; crest is checked on the excerpt. Plausible, consistent with E-03.7a.
+- Tiers (AD run on the working tree): **unit 159 pass / 0 fail / 1 todo** (the todo is UI: "learn present for every key…", UX is filling it in), **sim 19/19**.
+- **Low note SP-11:** `ReadonlyBuffers.get()` returns the governor's own `Float32Array`s, which are still writable. No exploitable window (play() copies synchronously in the same task, and the caller never sees
+  these arrays before that), so not blocking; for completeness, `play()` could copy defensively or freeze (`Object.freeze` doesn't work on typed arrays; copy it is).
+
+**Engine safety path: no high/critical findings open.** Before the first live sound, still open (not engine findings): `?audio=live` guard (worker-engine, §17), the new live preflight in the test plan
++ T4-W (QE), the QE test "no real output without the flag".
+
+## 19. Continuation chunks (architecture §14, E-54, read 2026-12-22)
+
+### High
+
+- **CC-1 "Schedule new first, cancel old second" doesn't work on the current graph.** The fades live on **one** shared `master.gain` (webaudio.js: `cancelScheduledValues` +
+  `linearRampToValueAtTime`). An AudioParam can only cancel "everything from t onwards": `cancelScheduledValues(fadeOutStart_A)` also deletes B's fade-out scheduled before it (end_B > fadeOutStart_A).
+  So on the master param only "cancel first, then schedule" is possible, which has a failure case without a fade-out. Demand: **per-chunk gain node** (`src_i → g_i → master → gate`):
+  every chunk pre-schedules **its own** fade-in (or 1.0 for a continuation), fade-out and `src.stop` when it's created; master stays at 1 and is used only by `rampDown()`/STOP. Order:
+  (1) build B completely (source, g_B, fade-out + stop at end_B), (2) `g_A.cancelScheduledValues(fadeOutStart_A)` + `setValueAtTime(1, …)`. `try/catch` around both: an exception in (2) →
+  `B.stop(now)` (B never sounds, A fades normally). Then no hang window: every source has its own fade-out + stop at all times.
+  On "JS dies in between": synchronous JS can't be interrupted between two statements, only by an exception, which is what the try/catch covers; a hung main thread is caught by the dead-man (gate).
+- **CC-2 The handle must be unforgeable.** `continues: handle` is the only path to a fade-less start. If the governor/adapter believes a caller object `{ endFrame }`, a fabricated handle is a fade-less
+  start. Demand: the handle is an adapter-issued, frozen object in a module-private `WeakSet`; the adapter checks **its own** state: `playing.handle === handle`, not stopped (no STOP/`stopAll`/gate trip since
+  then), single use (one continuation per chunk, then the handle is consumed), `startFrame === handle.endFrame`, ≥ 1 s before `fadeOutStart` on `ctx.currentTime`. The governor gets the continuation
+  information **from the adapter**, not from the program: the fixed-fade rule (SP-3) has exactly this one exception, with the provenance including the phase offset `(endFrame_A − startFrame_A) mod L`
+  (regenerated bit-identically).
+
+### Medium
+
+- **CC-3 No automatic Extend.** Every continuation needs its own user action (UI); no "keep going" toggle, no timer re-extend (otherwise `loop` comes in by the back door). For agents (D-007): at most N
+  continuations per session, or a total duration cap (e.g. 10 min), in the harness.
+- **CC-4 Invariant wording:** when B is scheduled, end_B − now can be up to (remaining time of A) + 120 s > 120 s. Either cap B so that end_B − now ≤ 120 s, or write the invariant as "the next
+  fade-out + stop is at most 120 s after the end of the currently playing chunk". Then also test it (T4-W: schedule a continuation, block the main thread → the gate trips; STOP during a continuation → both stop).

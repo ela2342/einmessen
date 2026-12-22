@@ -422,3 +422,28 @@ fully hidden while audio is open. The dashboard (US-010) is the "large" version 
 Safety-neutral: input analysis only, no output.
 **Impact:** UX (shell layout, layering, density/responsiveness), architect (live analysis runs continuously while audio is open; one pipeline for the
 pane, dashboard and D-040), worker-ui (shell component), PM (AC in US-002/US-010).
+
+## D-042: A readable SPL meter is part of the "always on" UX (addendum to D-041) (2026-12-22)
+
+**Decision:** Owner: "A well readable SPL meter is also a part of the 'always on' ux." Next to the persistent spectrum pane (D-041), a
+**large, easily readable SPL meter** is permanently visible in the shell (in every view, not only on the dashboard and not only as a small
+status-bar readout): value readable from a distance, weighting/time constant visibly labelled, peak/clip state clearly visible. SPL
+calibration per D-039 (relative dBFS until the REW check, unit always visible). Collapsible together with the spectrum pane, never fully hidden while audio is open.
+**Impact:** UX (shell layout), worker-ui, PM (AC in US-002).
+
+## D-043: Mic permission for the Playwright browser is granted by the owner by hand (2026-12-22)
+
+**Context:** QE: the Playwright MCP browser has no mic permission; granting it from code (`browser_run_code`/grantPermissions) hung the tool for 30 min twice.
+**Decision:** Owner: grants the permission once by hand ("Allow" in the Playwright window for http://127.0.0.1:8765) when the QE asks.
+No change to the MCP config, no `browser_run_code` for permissions. Only after the owner has handed the audio back.
+**Impact:** QE: ask the orchestrator when step 1 is ready; the orchestrator asks the owner.
+
+## D-044: No audio tests until the owner is back; work continues autonomously (2026-12-22)
+
+**Context:** Owner (night): "Audio is safe again, but people are asleep - so am I in a second. So no audio tests before tomorrow. And don't
+prompt me with blocking tools, it will be a while. Make progress."
+**Decision:** Until the owner's next message: **no access to audio devices** (no live sound, no silent browser step with real devices,
+no getUserMedia/sinkId/enumerateDevices with permission), no REAPER reads. Sim/mock/Node/Python/browser without audio devices are allowed.
+No blocking owner questions; open questions are collected in status.md ("Open Questions for the Owner") and the team works on according to
+recorded decisions and sensible defaults (each documented as a decision).
+**Impact:** All agents; QE: E2E only in sim mode.

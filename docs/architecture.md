@@ -1,6 +1,6 @@
 # einmessen — Architecture
 
-Status: **v1.1 — final; §11 = D-032/033/034/035 decided; §12 = US-008 final (render-then-play, D-036); §13 = dashboard/takes/verify** (v1.0.1: AD V-2, calibrated design curves; v1.0.2: engine-spec v1.2 — cut-only trim, post-roll
+Status: **v1.1 — final; §11 = D-032/033/034/035 decided; §12 = US-008 final (render-then-play, D-036); §13 = dashboard/takes/verify; §14 = US-007 live TF** (v1.0.1: AD V-2, calibrated design curves; v1.0.2: engine-spec v1.2 — cut-only trim, post-roll
 rule, 4-ch rows; v1.0.3: design-spec v1.1 — presets dj/dj-lowlatency/live, crossover phase, per-filter latency) (architect, 2026-12-22). Reviews: ux-specialist (§5), advocatus-diaboli (A-1…A-17),
 audio-engineer (ruling on §3/§4/§7, 2026-12-22). Method details: `docs/engine-spec.md` + D-015 (AE). **Binding where this
 document and engine-spec disagree on a contract (format, timing, cal location, cap behaviour): this document; on method:
@@ -259,7 +259,8 @@ create or edit `local/` (D-011, D-014). The UI's level control can only go *belo
 clock drift (ppm), additive noise (level, colour), optional injected **sample insertions/losses in the captured signal**
 (how real USB/resampler glitches look, AD A-4), clipping, deterministic seed. Rooms can also be
 built **from measured IRs** (e.g. converted `irs.npz`), which lets the QE run REW data through the full engine.
-Selected by `?audio=sim[&room=<name>]` so Playwright can drive every flow without hardware.
+Selected by `?audio=sim[&room=<name>]` so Playwright can drive every flow without hardware. The WebAudio adapter requires
+`?audio=live`; with no `audio` parameter there is **no** audio adapter (UI shows "audio off", §11.3).
 
 ### 3.2 Measurement plan and stimulus
 
@@ -455,7 +456,7 @@ Abort = `{ op: 'cancel', id }`; the worker checks between passes.
   - The analysis is per-segment internally (`analysis.js` exports the per-segment separation step), so a streaming
     analyser (`live.js`, engine worker ops `liveStart/liveStop`, `liveUpdate` events) reuses it on a rolling block.
   - A live update has the `ChannelResult` shape (without `ir` persistence), so the Analyze plots can render it unchanged.
-  - UI: the view slot `#/live` and state key `live` are reserved; nothing else in the router or store depends on them.
+  - UI: superseded by §14 (Live is a mode of the dock/Measure view, no own route).
 - **Log sweep** (D-006: optional/later). `signalType: 'sweep'` reserved; the strict policy rejects it (only an owner unlock could allow it).
 - **mugge adapter** (US-006): later / out of scope (D-029).
 
@@ -707,7 +708,7 @@ result (otherwise Chrome may evict a venue measurement under storage pressure, A
 |---|---|---|---|
 | `sessions` | `id` | `updatedAt` | `Session` (small) |
 | `measurements` | `id` | `sessionId`, `positionId` | `Measurement` (typed arrays stored natively; structured clone) |
-| `designs` | `id` | `sessionId` | `{ id, sessionId, label, template: 'dj'\|'dj-lowlatency'\|'live'\|'custom', latencyBudgetMs (live default 20), params, inputsFingerprint, result: DesignResult, note }` |
+| `designs` | `id` | `sessionId` | `{ schemaVersion, id, sessionId, label, template: 'dj'\|'dj-lowlatency'\|'live'\|'custom', latencyBudgetMs (live default 20), overrides, allowUncalibrated, params, inputsFingerprint, result: DesignResult, note }` — **`overrides`** = the user's edits as a sparse diff against the template's preset (the editing source of truth; undo history works on it); **`allowUncalibrated`** = the variant-level user confirmation, resolved into `params.allowUncalibrated`; **`params`** = the resolved DesignParams snapshot that produced `result` (template preset ⊕ overrides ⊕ session: measurementIds, topology, weighting, micCalId). Before a run the UI resolves params from template + overrides; staleness compares fingerprints of the resolved params (§13.4). |
 | `micCals` | `id` | — | `MicCal = { id, name, serial, sensFactorDb, f: Float64Array, db: Float64Array, filename, text /* file content */, sha256 }` (E-40/E-42; orientation lives in the session setup) |
 | `profiles` | `id` | — | reusable roll-off models `{ id, name, f, db, sourceDesignId }` |
 | `settings` | `key` | — | last devices, level, UI prefs |
@@ -715,7 +716,8 @@ result (otherwise Chrome may evict a venue measurement under storage pressure, A
 ```js
 Session = { schemaVersion: 1, id, name, createdAt, updatedAt, appVersion,
   setup: { adapterKind, outputLabel, inputLabel, sampleRate: 48000,
-           channels: [{ out, role, kind, name, group: 'tops'|'sub', chainGainDb /* metadata only */,
+           channels: [{ out, role, kind, name, group /* free text, non-empty, trimmed, ≤ 64 chars (D-039) */,
+                        chainGainDb /* metadata only */,
                         trimDb /* 0…−20, applied before the governor's check */ }],
            levelDbfsRms, timingRefOut, micCalId, micOrientation: 0 | 90, blocks },
   safety: { ackAt, deviceKey } | null,   // before-any-sound checklist; deviceKey = hash(outputId, inputId, sinkId)
@@ -747,22 +749,38 @@ The golden contract fixtures (§2) use the same `$array` convention with base64 
 **WAV format:** RIFF/WAVE, `WAVE_FORMAT_IEEE_FLOAT` (3), 32-bit, fmt chunk 18 bytes (cbSize = 0) + `fact` chunk; any
 length (D-005); > 4 GB refused. The reader accepts fmt 16/18/40 (extensible), float32 and PCM 16/24/32 (tests, imports).
 
-**Filter export** (US-005): zip (store-only) `einmessen_<session>_<variant>.zip`:
-`FIR_<variant>_Tops.wav` (2 ch L/R) + `FIR_<variant>_Sub.wav` (mono), or one mono WAV per channel; WAV = 48 kHz, IEEE
-float 32-bit, any length (D-005). `meta.json`: `{ format: 'einmessen-filters', formatVersion: 1, variant, preset, createdAt,
-sampleRate, latencyMs: { [role]: ms }, latencyMaxMs, files: [{ name, channels: [{ role, out, preDelaySamples,
-extraDelaySamples }], lengthSamples }],
-gains: { carriedByFiles: { makeupDb, … }, playbackMustProvide: [{ role, gainDb, reason }] }, alignment, checks,
-params (full DesignParams), weighting, measurements: [{ id, positionId, createdAt }], micCal: { name, serial } }`.
-`README.txt` = human summary of the same. Export button disabled unless `checks.cutOnlyPass` (and `export-filters.js`
-throws if it is false). Layout `tops-sub` requires exactly 2 mains (L, R) + ≤ 1 sub; otherwise it is **refused** with a
-message suggesting `per-channel` (no silent fallback). File names: `FIR_<variant>_Tops.wav`, `FIR_<variant>_Sub.wav`,
-per-channel `FIR_<variant>_<role>.wav`; variant name sanitised to `[A-Za-z0-9._-]`.
-**Gains statement:** computed at export time in `export-filters.js`, not by the design: the files carry no make-up gain
-(D-002); `design.result.makeupDb` is listed as the gain the playback side should add; `session.setup.channels[].chainGainDb`
-are listed as the measurement-time chain gains the filters assume; a **playback profile** chosen in the Export view
-(e.g. `reaper-stereo-to-mono-sub`: +6 dB on the sub because REAPER averages L+R, METHOD §10) adds its entries to
-`playbackMustProvide`. The exact rule text per profile comes from the audio-engineer (worker-ui consults the AE).
+**Filter export** (US-005, D-034, D-035; ux-spec §1.8/§8.7): zip (store-only) `einmessen_<session>_<variant>.zip`.
+- **Layouts:** `group` (default) — one multichannel WAV per Setup group, channel order = the drivers' row order in the
+  Setup editor; `per-driver` — one mono WAV per driver. ("Tops + Sub" is not a layout any more; it is the 2.1 Setup
+  template's grouping.)
+- **File names:** `FIR_<variant>_<group>.wav` / `FIR_<variant>_<driverName>.wav`; variant, group and driver names
+  sanitised to `[A-Za-z0-9._-]`. If two files would get the same name after sanitising → **refuse** with a message naming
+  the clash (no silent suffixing).
+- **WAV:** the session rate (44.1/48/96 kHz, D-035), IEEE float 32-bit, any length (D-005; ≤ 2.0 s per F-93).
+- **`meta.json`:** `{ format: 'einmessen-filters', formatVersion: 1, variant, template, createdAt, sampleRate,
+  designFingerprint, latencyMs: { [driverId]: ms }, latencyMaxMs,
+  files: [{ name, group?, sha256, lengthSamples, channels: [{ index /* 1-based in the file */, driverId, driverName, out,
+            preDelaySamples, extraDelaySamples, latencyMs }] }],
+  topology /* resolved: inputs, drivers, edges, routes — the routing matrix the filters assume */,
+  gains: { carriedByFiles: { makeupApplied: false /* D-002 */ },
+           playbackMustProvide: [{ kind, driverId?, group?, gainDb?, text }] },
+  notes: [{ group?, text }] /* optional user playback notes */,
+  alignment, checks, params /* resolved DesignParams */, weighting, micCal: { name, serial, sha256 } | null,
+  allowUncalibrated, measurements: [{ id, positionId, take, createdAt }] }`.
+- **Gains statement** (`playbackMustProvide`, generated in `export-filters.js`, generic — no product-specific default):
+  - `kind: 'routing'` per driver: "feed driver X with Σ (input × 10^(gainDb/20)) over its routes" — for a **shared driver**
+    additionally "if your playback system *averages* its n inputs instead of summing, add +20·log10(n) dB" (AE; n = 2:
+    +6.02 dB, the REAPER case);
+  - `kind: 'makeup'` per connected component (D-034 level rule): the make-up gain the playback side may add
+    (`design.result.makeupDb`), never applied in the files;
+  - `kind: 'chain'` per driver: the measurement-time chain gain the filters assume (`drivers[].chainGainDb`, metadata
+    only, optional) and the driver trim (`trimDb`);
+  - `kind: 'rate'`: "your playback system must run at <sampleRate>";
+  - `kind: 'latency'` per file.
+  User notes (ux-spec §8.7, "Insert example ▾", e.g. the REAPER text) go into `notes`, never into `playbackMustProvide`.
+- `README.txt` = human summary of the same. `export-filters.js` throws unless `checks.cutOnlyPass` **and** its own tap
+  re-validation passes (finite, ≤ 2.0 s, max gain ≤ 0.0 dB — the PV-9 check is shared with the engine via
+  `src/contracts/`); an export record (§13.4) is written after a successful download.
 
 ---
 
@@ -921,9 +939,16 @@ refuse. `sampleRate` is already in every format; what changes is that it is now 
 ```js
 Topology = {                          // in Session.setup; referenced by DesignParams (resolved copy)
   inputs:  [{ id, name, refDriver }], // programme channels, e.g. L, R, C; refDriver = the input's alignment reference
+  speakers: [{ id, name, kind: 'full' | '2way' | '3way' | 'sub', drivers: [driverId] }],
+                                      // physical boxes — UI grouping only (speaker-centred editor), ignored by the design
   drivers: [{ id, name, out,          // physical output channel (0-based), unique
+              way: 'full' | 'low' | 'mid' | 'high' | 'sub',   // role of this way (= the AE's driver "kind"): colour,
+                                                              // defaults, validation, stimulus safety
+              protectionHpHz: number | null,  // user's physical protection limit for this driver (stimulus safety only,
+                                              // not a design edge; E-03b)
               band: { low: edgeId | null, high: edgeId | null },   // lower / upper band edge; null = open
-              trimDb, group }],       // group → export file grouping (§6)
+              trimDb, chainGainDb?, group }],   // chainGainDb: measurement-time chain gain, metadata only;
+                                                 // group → export file grouping (§6)
   edges:   [{ id, kind: 'crossover' | 'protect-hp' | 'protect-lp',
               fcHz, type: 'lr', order, phase: 'zero' | 'minimum' }],
       // a 'crossover' edge is ONE shared object referenced as `high` by the lower driver(s) and `low` by the upper
@@ -938,14 +963,64 @@ Topology = {                          // in Session.setup; referenced by DesignP
 TopologyIssue = { code, severity: 'error' | 'warning' | 'info', entity: 'input' | 'driver' | 'route' | 'edge' | 'topology',
                   id, field? }
 // validateTopology(topology) → TopologyIssue[] (src/contracts/session.js), used by UI rows/cells and by the design.
+// Codes (additions for speakers/ways): 'driver-in-several-speakers' (error), 'speaker-kind-mismatch' (warning: kind vs
+// number/ways of its drivers), 'unprotected-hf-driver' (error: a 'mid'/'high' driver without a lower edge — AE),
 // Codes: 'duplicate-id', 'duplicate-name', 'duplicate-output', 'duplicate-route' (error: an (input, driver) pair may
 // appear at most once — two routes add coherently, up to +6 dB; AD PV-10), 'output-out-of-range', 'unknown-ref', 'input-unrouted',
 // 'driver-unrouted', 'ref-driver-not-routed', 'timing-ref-missing', 'band-invalid' (low ≥ high), 'xo-mismatch' (error:
 // a crossover edge used inconsistently, e.g. only as `low` by drivers of an input that has no driver using it as `high`),
 // 'band-gap' / 'band-overlap' (warning above ⅓ octave, info below; AE), 'shared-driver' (info, carries the summing note)
 ```
+- **Outside the topology (session/settings, UI-owned, design ignores them):**
+  - `session.setup.outputNames: { [out]: string }` — user names for outputs ("Amp 1 A"); a snapshot so a session export is
+    self-contained;
+  - device profiles in IDB `settings` under `device:<sha256(label, channelCount)>` = `{ deviceKey, label, channelCount,
+    outputNames, savedTopologies: [{ name, topology }] }` — **offered** when the opened device matches, never auto-applied;
+  - `session.setup.identify: { [driverId]: { result: 'expected' | 'other' | 'nothing' | 'several', at } }` — the identify
+    walkthrough's results; invalidated (selector) when the topology or device changes.
+- **Stimulus protection high-pass (engine-spec v1.13 E-03b):** per output, an LR4-magnitude, zero-phase high-pass applied in
+  the spectrum of the periodic sequence, **mandatory** when `way ∈ {mid, high}` or the driver's lower crossover ≥ 500 Hz, at
+  `max(protectionHpHz, lowerXo/2)`; a `high` driver without a lower edge → refused (`unprotected-hf-driver`). Not
+  renormalised (the level only drops; D-037). Plan: `plan.channels[].stimulusHpHz: number | null`. Format: **stimulusVersion
+  2** = the generator with this shaping (new golden hashes, A-6/A18); `buildPlan` uses version 1 when every
+  `stimulusHpHz` is null — the owner setup stays on v1, so A8 and the spike are unaffected. The governor's E-12a check
+  compares the buffer against the expected *shaped* profile.
+  One rule for identify, level check, ladder and measurement. Why XO/2 and not 0.7·fc (AE): at the start of the correction
+  band (0.75·XO) the stimulus is −1.6 dB instead of −4.9 dB; LR4 gives −24.6 dB at XO/4 (one octave below the HP) and
+  −48 dB at XO/8 — enough, because protection comes mainly from the low level (−35 dBFS) plus band-limiting, and excursion
+  falls steeply with frequency; a user who needs more sets a higher `protectionHpHz`. Validity below the HP:
+  f ≥ f_HP/1.5; below that the SNR is just lower (shown, not hidden). `unprotected-hf-driver` stays an **error** for mid and
+  high (AE confirmed: a mid without a lower edge is a misconfiguration or really `full`).
+- **Identify:** `play({ kind: 'identify', out })` = 1 s generated pink (D-007), level per ladder ≤ cap, with the same
+  E-03b protection high-pass as the driver's measurement stimulus.
+- **Policy for the UI:** `governor.describePolicy()` → frozen read-only copy `{ kind, capDbfsRms, channels, signalTypes,
+  outputLabelRule }` and `governor.allowedOutputs(openInfo)` → `{ [out]: { allowed, reason? } }`, so the editor can show
+  disallowed outputs disabled with the reason. Display only — the governor still enforces on every `play()`.
 - **Measurement is per driver** (drivers are the outputs the engine plays); the engine is otherwise unchanged (≤ 7 drivers
   per run, more → several runs per position with the merge rule of the AE, see below).
+- **How DesignParams/DesignResult carry the topology** (worker-design proposal, ratified with two amendments):
+  - `params.topology: Topology | null` (resolved copy). `null` → the design builds the equivalent topology from the legacy
+    `channels` + `crossover` + `subHighpass` (one code path; A8 runs through it bit-exactly). With a topology, the edges'
+    `fcHz`/`order` are authoritative; legacy `fcHz`/`order` that differ → warning `legacy-xo-ignored`.
+    **Amendment 1:** the *phase* stays an application choice (D-003): the variant's `crossover.phase` overrides the phase of
+    all `crossover` edges and `subHighpass.phase` that of all `protect-hp` edges, so dj / dj-lowlatency / live keep their
+    meaning on any topology.
+  - Driver ↔ measurement channel: **Amendment 2:** match by `ChannelResult.driverId` when present (the engine writes it
+    once the topology is in the plan), else by `out`; a take whose `out` → driver mapping no longer matches the topology is
+    `invalid` (selector, §13.4). One measurement per driver and position serves every feeding input.
+  - Per-driver bands: `correction.bandsHz` / `level.bandsHz` accept `{ [driverId]: [lo, hi] }` overrides besides the legacy
+    `{ main, sub }`; drivers without an override get the derived bands (F-81).
+  - Result keys = **driver ids** (with a topology; legacy path keeps L/R/Sub): `filters[].driver`, `latencyMs`, `checks.*`,
+    `preRinging`, `curves.{measured, correction, filter*}`; `curves.predicted[positionId][inputId]` = Σ over the input's
+    drivers (route gain × X × Hw); `predictedAverage` over positions × inputs.
+  - `alignment`: legacy fields kept for exactly one shared low driver (else null), plus `drivers { [driverId]: { delaySamples,
+    delayMs, polarity, alignedTo, edge } }`, `pairs [{ edge, a, b, inputs, lossDb, worstDb, lossNoAlignDb, lossPerInputDb,
+    scan }]`, `offsetSamples { [componentId] }`.
+  - `level`: `targetLevelDb` (one component, else null), `perChannelDb` by driver, `components [{ id, inputs, drivers,
+    targetLevelDb }]`.
+  - `result.routing { matrix, summing: [{ driver, inputs, statement }] }` is the **single source** of the routing / summing
+    statements; `export-filters.js` copies them into `meta.json` (`topology`, and `playbackMustProvide` entries of kind
+    `'routing'`) instead of generating its own.
 - **Design is per driver** (design-spec §11, F-80…F-88): correction within the driver's band edges; band table per edge kind
   (crossover / protective HP / open) reproduces the owner values. **One measurement per driver and position serves every
   input that feeds it.**
@@ -955,7 +1030,11 @@ TopologyIssue = { code, severity: 'error' | 'warning' | 'info', entity: 'input' 
     [0.45, 2]·fc; a shared driver gets one delay/polarity scored over all feeding inputs (generalises "sub vs L and R").
   - **Causality:** one latency offset per component; **AP** identical within a component and only after the METHOD §8
     validation; makeup band narrowed if a crossover cuts into it.
-- **Validation** via `validateTopology`: errors block measurement/design; warnings and info are shown (codes above).
+- **Validation** via `validateTopology` (src/contracts/session.js, landed 88aef1f): errors block measurement/design;
+  warnings and info are shown. **Severities (ratified):** `input-unrouted` = **warning** (a deliberately unused programme
+  channel is legitimate; the design ignores it), `driver-unrouted` = warning (measurable, but it gets no feed — no filter
+  is exported for it), `band-gap`/`band-overlap` = warning above ⅓ oct / info below, `shared-driver` = info,
+  `field-invalid` = error (added by worker-engine), all others as listed above.
 - **Export:** one filter per **driver** (WAV per group or mono per driver, §6). Summing for shared drivers is done by the
   playback system, so `meta.json` carries the routing matrix and the generic statement "driver X must be fed with
   Σ (input × 10^(gainDb/20))" plus "+20·log10(n) dB if your system averages instead of sums" (AE).
@@ -973,10 +1052,17 @@ TopologyIssue = { code, severity: 'error' | 'warning' | 'info', entity: 'input' 
 
 - The strict profile (D-007 in full + D-026 device, ch 1–3, pink/multinoise, ≤ −35 dBFS RMS/ch) is the **only** profile.
   `PRODUCT_PROFILE_AVAILABLE = false` stays; no UI/URL/console path raises the limit; the owner unlock file (D-014, ceiling −30)
-  stays as it is and is **ignored when `navigator.webdriver === true`**.
-- **Agent rule (approved):** einmessen is driven only with the `playwright-mcp` tool (launched browser, webdriver true),
-  never by CDP attach to a Chrome or a copy of the owner profile. QE preflight step 0: `navigator.webdriver === true`, else
-  abort; plus a read-only check of what our Playwright reports.
+  stays as it is. (`navigator.webdriver` is **not** a signal on this machine — it is false even in our playwright-mcp Chrome,
+  which runs with `--disable-features=AutomationControlled`; AD ruling, challenges.md §17. It is part of no guarantee.)
+- **Agent rule (approved):** einmessen is driven only with the `playwright-mcp` tool, never by CDP attach to a Chrome or a
+  copy of the owner profile.
+- **Live preflight (replaces the webdriver check; AD §17):** before any live sound, the QE harness checks (read-only):
+  all debuggable Chrome processes and their profiles, nothing listening on port 9222, in-page `policy.kind === 'strict'`,
+  and no `local/` unlock file present. Any failure → no live sound. So under an owner unlock agents play no live sound at
+  all; owner presence is not required for live tests that pass the preflight.
+- **Live audio needs an explicit URL flag (fail-safe, not a security boundary):** the WebAudio adapter opens only with
+  `?audio=live`; without it the app uses `sim` (with `?audio=sim`) or **no audio adapter at all**. This prevents accidental
+  live sound from sim tests or a stray page load.
 - **Acoustic watchdog (approved, AD DS32-3; engine-spec E-14b; worker-engine after SP-1…6):** on the audio thread, the
   capture worklet reports mic RMS/peak per render quantum to the gate worklet over a dedicated `MessageChannel`; the gate
   trips (fade to 0, stays muted, `stopAll`) at (a) mic peak ≥ −6 dBFS, (b) mic RMS (300 ms) > −25 dBFS absolute, (c) mic RMS >
@@ -989,10 +1075,10 @@ TopologyIssue = { code, severity: 'error' | 'warning' | 'info', entity: 'input' 
 
 | Lane | Now | Next (after AE spec for D-034/D-035) |
 |---|---|---|
-| E | SP-1…SP-6; then acoustic watchdog; `PRODUCT_PROFILE_AVAILABLE = false`; unlock ignored under webdriver | rate ∈ {44.1, 48, 96} kHz with timings in seconds; rows for 5–7 drivers; multi-run merge per position; plan/measurement per driver id |
+| E | SP-1…SP-6 (…SP-10); then acoustic watchdog; E-03b stimulus protection HP (stimulusVersion 2) after SP-8…10; `PRODUCT_PROFILE_AVAILABLE = false`; WebAudio adapter only with `?audio=live` | rate ∈ {44.1, 48, 96} kHz with timings in seconds; rows for 5–7 drivers; multi-run merge per position; plan/measurement per driver id |
 | D | D3/D4; A8 on the owner topology | topology model (drivers with low/high Xo, routes, shared drivers), alignment per input, bands per driver, fs as a parameter |
 | U | U1–U3 | speakers/routing editor (ux-spec §8.4 → matrix), export per driver + routing in meta, rate display |
-| Q | preflight step 0; webdriver read-only check | tests per rate (sim), topology cases (3-way, shared sub for L/R/C, mains-only), merge refusal |
+| Q | live preflight (Chrome processes/profiles, no 9222, policy strict, no `local/` unlock) | tests per rate (sim), topology cases (3-way, shared sub for L/R/C, mains-only), merge refusal |
 | contracts | — | `Topology` typedef in `src/contracts/session.js`; DesignParams carry a resolved copy; ID_REFERENCES add input/driver ids (session-scoped, not remapped) |
 
 ### 11.5 Owner decisions (answered)
@@ -1141,6 +1227,61 @@ channels + watchdogs.
 - "Verified vs predicted": design-client op `predict({ designId, positionId })` → predicted curves at that position from the
   active design-input take × the design's filters; if the position has no design-input take, the UI shows the verify curve
   against the target only.
+
+## 14. US-007: continuous live TF (architecture answer to UX, ux-spec v1.14+)
+
+- **Placement:** a Live mode of the monitor dock/dashboard plus the Measure mode switch `Measure | Verify | Live` (UX) —
+  no new route; §3.5's reserved `#/live` slot is dropped.
+- **Two reference modes:**
+  - `stimulus`: einmessen plays generated periodic pink on one driver output (single channel, no Hadamard) → output-
+    producing → governor path like a level check.
+  - `programme-input`: the reference is a second input (the playback system's input, e.g. a BlackHole loopback channel)
+    while the music comes from elsewhere → **einmessen plays nothing** → safety-neutral. Two inputs = independent clocks →
+    drift handling per AE.
+- **Output under D-033 (stimulus mode):** no `loop` (v1 rule stays). A live-TF program is finite, `maxDurationS ≤ 120 s`;
+  **Extend** (explicit user action) schedules the next program **seamlessly** at the exact end frame (periodic noise →
+  phase-continuous), each program separately checked by the governor (provenance, E-12, cap) — the strict profile is
+  untouched (pink, ≤ −35 dBFS RMS/ch, ch 1–3).
+  **Continuation chunks (governor exception, E-54; AD challenge challenges.md §19 CC-1…CC-4 adopted):** a fade at the seam
+  would break the steady state, so the new chunk has no fade-in — under these rules only:
+  - **Per-chunk gain (CC-1):** graph `src_i → g_i → master → gate → destination`. Each chunk pre-schedules on its *own*
+    `g_i` at creation: fade-in (or constant 1.0 for a continuation), fade-out and `src_i.stop` at its end. `master` stays at
+    1 and is used only for STOP/ramp-down. Order for Extend: (1) build chunk B completely (its own fade-out/stop scheduled),
+    (2) cancel `g_A`'s fade-out in `try/catch`; an exception in (2) → `B.stop(now)` (A then fades out as scheduled). No hang
+    window: synchronous JS only fails by exception (caught); a hung main thread is caught by the dead-man gate.
+  - **Unforgeable handle (CC-2):** continuation handles are adapter-issued, frozen, registered in a module-private
+    `WeakSet`, **single use**. The adapter checks its own state: `playing.handle === handle`, no STOP/`stopAll`/gate trip
+    since it was issued, `startFrame === handle.endFrame`, request ≥ 1 s before A's fade-out start (on `currentTime`). The
+    governor receives the continuation info from the adapter, never from the program. Provenance includes the sequence phase
+    offset `(endA − startA) mod L`; B is regenerated bit-identically from plan + offset.
+  - **One user action per Extend (CC-3):** no auto-extend, no timer — otherwise it is a loop by the back door. Agents: the
+    QE harness caps total live-TF output at 10 min per session.
+  - **Invariant (CC-4):** at every moment the scheduled stop is ≤ 120 s ahead on the audio clock — so B's duration is capped
+    at `120 s − (endA − now)`.
+  - Tests (T4-W): continuation + blocked main thread → gate trip; STOP during a continuation → both chunks stop; forged,
+    reused or stale handle → refused; Extend after a gate trip → refused.
+  If a continuation can't be made gap-free, the AE's rule applies (windows across the seam are discarded) — never a silent
+  fade-less *start*. Without Extend it auto-stops. Level check stays 30 s. Acoustic + output
+  watchdogs active. Agents may use it within D-007 like any pink output.
+- **Pipeline:** new live-worker layer (§13.1) `live.subscribe({ layer: 'tf', reference: 'stimulus' | 'programme-input',
+  driverId?, fft, averaging, delayMs }, cb)` → events `{ fHz, magDb, phaseDeg, coherence, delayMs }` at ≤ 10 Hz,
+  latest-value. It runs in the **live worker** (continuous stream, independent of the engine worker's measurement work).
+  Method: engine-spec v1.14 §12 (E-50…E-57): stimulus mode = frames of length L at any offset (steady state makes every
+  L-window one exact period), hop 0.1 s, drift per frame + phase ramp (slip → reset); coherence = classic MSC, bias-corrected
+  with N_eff (independent periods), labelled "1-period frames" (not directly comparable to E-35 γ²); `delayMs` = t_peak of
+  the averaged IR, with Freeze for the phase display; E-03b applies (blank below f_HP/1.5). Programme-input mode (later):
+  dual-FFT H1 + MSC, findDelay = GCC-PHAT (validity rules in E-5x), drift via repeated findDelay + linear fit.
+- **Stimulus reference:** the live worker **recomputes X from the plan** (seed, stimulusVersion, stimulusHpHz — the
+  generator is a format, A-6) plus the program's `startFrame`; the engine passes `{ plan, startFrame }`, no buffer transfer.
+  The same derivation the governor uses for provenance, so both agree by construction.
+- **Delay finder:** one-shot `live.findDelay({ driverId })` → result shown and applied as `delayMs` in the TF layer. Kept
+  **per open audio session in memory only** (latency is constant only within one AudioContext session, engine-spec §2.1);
+  after reopen the UI asks to find it again.
+- **Snapshots:** a live TF can be stored as a **reference trace** in the session (`session.traces[]`, like RTA snapshots),
+  never as a take — takes come only from the exact multi-noise measurement. A trace never enters a design or a verify result.
+- **Stories:** US-007 = the live TF pipeline (both modes, delay finder, traces); US-010 = the dock that hosts it; US-012 =
+  the exact verification measurement (`kind: 'verify'`, §13.5). Live TF through the playback system is a qualitative
+  "continuous check" inside US-007, not a verify measurement.
 
 ## 10. Open questions
 All interface questions are resolved (AE ruling 2026-12-22, UX review, AD challenge). Remaining items need no architecture

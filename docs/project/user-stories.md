@@ -49,11 +49,13 @@ Owner requirements (verbatim): "the UI looks slick, is usable and easy to unders
 **Status:** in-progress
 **Depends on:** US-001 (engine, simulated adapter), US-003 (Design view), US-005 (Export view)
 **Blocks:** none
-**Decisions:** D-041, D-040, D-001, D-004, D-007, D-010, D-038
+**Decisions:** D-042, D-041, D-040, D-001, D-004, D-007, D-010, D-038
 
 **Acceptance criteria:**
 - [ ] Setup view: devices, channel map/names, level, safety status
+- [ ] P0 (D-034, ux-spec section 9): Speakers & routing editor in Setup (speaker builder with templates + routing matrix of input channels to drivers, per-driver crossovers, shared drivers, validation display); after the monitor dock
 - [ ] P0 (D-041): persistent spectrum pane in the app shell, visible in every view: base layer is the live input RTA, with context layers per view; collapsible, but never fully hidden while audio is open
+- [ ] P0 (D-042): a large, easily readable SPL meter is always visible in the shell (every view, next to the spectrum pane); unit and weighting visible, peak/clip visible; never fully hidden while audio is open
 - [ ] Measure view: positions, live input meter, progress, per-position quality
 - [ ] P0 (D-040, U5): during a measurement run the Measure view shows live (1) the test-signal spectrum per output, (2) the mic RTA, (3) the separated per-driver transfer functions as soon as they can be separated (progressively per block); details from the UX specialist
 - [ ] Analyze view: per channel/position magnitude with selectable smoothing, phase, group delay, impulse response/ETC, SNR/coherence; overlays; spatial average
@@ -153,7 +155,10 @@ Reference: `~/hacks/rew-api/scripts/design_fir.py`, method in `~/hacks/rew-api/d
 **Acceptance criteria:**
 - [ ] Sessions in IndexedDB (measurements, settings, mic calibration)
 - [ ] JSON export/import of sessions (round trip lossless)
-- [ ] WAV export: one filter per driver per the topology (D-034), 32-bit float, at the device/target rate 44.1/48/96 kHz (D-035); the owner setup (Tops stereo L/R + Sub mono, 48 kHz) is one example
+- [ ] WAV export: one file per Setup group or one mono file per driver, named `FIR_<variant>_<group|driver>.wav`, 32-bit float, at the session rate (44.1/48/96 kHz, D-035); the 2.1 template = Tops + Sub (the owner setup is one example) (architecture section 6, D-034)
+- [ ] Generic gains statement per driver; for shared drivers +20*log10(n) dB if the inputs are averaged instead of summed
+- [ ] `meta.json` carries the routing matrix, the designFingerprint and the SHA-256 of each file
+- [ ] The export re-validates the taps itself (PV-9: finite, length within the limit, max gain <= 0.0 dB by exact DFT)
 - [ ] Zip with metadata: latency/pre-delay, gains, variant, design parameters
 - [ ] Mic calibration file loading (REW/miniDSP format)
 - [ ] Arbitrary filter lengths exportable (D-005)
@@ -195,15 +200,22 @@ Deferred to later; acceptance criteria not yet defined.
 
 Origin: the owner's original idea (README goal). Limitation: with music as the reference, only the combined system can be measured (L/R are correlated, sub = mono sum), not individual channels.
 
-**Status:** draft
+**Status:** selected (owner request: "don't forget in the target UX that we already planned things like continuous measurement with coherency display"; priority after US-010; the UX specialist folds it into the target concept)
 **Depends on:** US-001 (engine, audio adapter), US-010 (shared live pipeline `src/engine/live/`)
 **Blocks:** none
 **Decisions:** D-001, D-007
 
-Draft; the owner selects it later. Acceptance criteria not yet defined.
+Acceptance criteria to be defined with the UX concept (ux-spec); the dashboard (US-010) and this story share the live-analysis pipeline `src/engine/live/`. Dual-channel needs drift handling because the two inputs have independent clocks (architecture section 13.2).
 
-**Acceptance criteria:**
-- [ ] To be defined (continuous dual-FFT, coherence display, program/stimulus as reference)
+**Boundaries (architecture section 14):** US-007 is the live transfer-function pipeline (shared `src/engine/live/`); US-010 is the dock that hosts it; US-012 is the exact verification measurement (kind 'verify'). Live TF through the playback system is a qualitative check inside US-007 and never a verify measurement. The method spec comes from the AE.
+
+**Acceptance criteria:** (from architecture section 14; to be extended with the AE method spec and the UX concept)
+- [ ] Continuous dual-channel transfer function with a per-frequency coherence display
+- [ ] Two reference modes: (a) stimulus: einmessen plays pink noise on one driver; (b) programme input: einmessen plays nothing and uses the programme input as the reference
+- [ ] Delay finder (alignment of reference and mic) and reference traces
+- [ ] Programs are <= 120 s with an explicit seamless Extend, within D-033 (strict level limit)
+- [ ] Handling of the independent clocks of the two inputs (drift)
+- [ ] The result through the playback system is labelled a qualitative check, never stored as a verify measurement
 
 **DoD:**
 - [ ] Code written
@@ -284,7 +296,7 @@ Owner quote: "Maybe have a UX specialist think about how an audio engineer would
 **Blocks:** US-007 (shared live pipeline)
 **Decisions:** D-041, D-007, D-033, D-038, D-039
 
-Split with US-007 (decided by the architect, section 13.3): US-010 is single-channel analysis (SPL, RTA of mic and programme, no output); US-007 stays the dual-channel live transfer function. Both share the pipeline `src/engine/live/`. Affected lanes: E (live worker, second capture port), U (dashboard view), contracts.
+Boundaries (architecture sections 13.3 and 14): US-010 is single-channel analysis (SPL, RTA of mic and programme, no output) and the dock that hosts the live TF of US-007; US-007 is the dual-channel live transfer function pipeline. Both share the pipeline `src/engine/live/`. Affected lanes: E (live worker, second capture port), U (dashboard view), contracts.
 
 Concept: ux-spec section 10; data flow: architecture section 13. Constraints known so far: the dashboard must respect the safety rules (D-007/D-033); any live sound only via the app's normal play path.
 
@@ -345,6 +357,8 @@ Concept: ux-spec section 10; data flow: architecture section 13. Constraints kno
 **As** a sound engineer,
 **I want** to measure the system again after applying the filters and compare the result with the prediction,
 **so that** I can check that the correction does what the design predicted.
+
+Boundary (architecture section 14): US-012 is the exact verification measurement (kind 'verify'); the live transfer function through the playback system in US-007 is only a qualitative check.
 
 **Status:** selected (owner: "build now", D-039 section 4; P1; live only under the owner's supervision, never autonomously by agents; architecture section 13.5)
 **Depends on:** US-001 (measurement), US-003 (design, predict op), US-011 (takes)

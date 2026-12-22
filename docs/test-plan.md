@@ -1,6 +1,6 @@
 # einmessen: Test Plan
 
-Owner of this document: quality-engineer. Status: **v2.9 (2026-12-22)**: aligned with `docs/engine-spec.md` (engine tolerances
+Owner of this document: quality-engineer. Status: **v3.0 (2026-12-22)**: aligned with `docs/engine-spec.md` (engine tolerances
 are taken from there, IDs S1–S15, U1–U6, A1–A9), `docs/architecture.md` v0.3, D-011…D-015 and the AD challenge of v1
 (`docs/challenges.md` §2, T-1…T-13; each is addressed where marked "AD T-n"). Preset names per **D-023**: `dj` = EA, `dj-lowlatency` = EA0 (the A8 reference), `live` = all minimum phase (no rew-api
 reference; design-spec F-44). Remaining `[AE]` marks = tolerances the
@@ -308,6 +308,16 @@ are proven on the real adapter, rendered into a tap, before anything reaches a d
 - Anything outside this list waits for the owner.
 
 ### 5.2 Safety checklist (before **every** live run; record each item with its value in the test report)
+
+0. **Browser identity preflight (AD challenges.md §17, replaces CLAUDE.md "navigator.webdriver === true"):** the Playwright MCP Chrome
+   reports `navigator.webdriver = false` because it is launched with `--disable-features=AutomationControlled` (evidence 2026-12-22 in
+   tests/reports/e2e-sim-2026-12-22.md). All four, each recorded in the live report, any deviation → no sound:
+   (a) every Chrome/Chromium main process with `--remote-debugging-port` or `--remote-debugging-pipe` has `--user-data-dir` under
+   `~/Library/Caches/ms-playwright/mcp-chrome-`, and there is no other such process; (b) nothing listens on 127.0.0.1:9222;
+   (c) in the page, read-only: `location.origin === "http://localhost:8765"`, the adapter indicator as expected, active policy
+   kind === 'strict' (an owner unlock active → agents play nothing); (d) `test -e local/safety-unlock.json` → absent.
+   The app opens the WebAudio adapter only with an explicit `?audio=live` (AD §17); the live harness sets it only after this preflight.
+   Also: no other audio playing (TIDAL runs on this machine, AD).
 
 1. Build under test = build that passed T0–T4 and T4-W (same files; no edits since).
 2. `local/safety-unlock.json` does not exist (checked with `test -e`, never created or opened for writing); the page reports

@@ -1,6 +1,6 @@
 # Measurement engine: method specification (US-001)
 
-Owner: audio-engineer. Status: v1.12, 2026-12-22 (v1.12: E-44 interim pass without resampling; v1.11: §11 E-44 interim results; v1.10: E-03.7a excerpt scaling; v1.9: rates 44.1/48/96 kHz §0.1, E-14b acoustic watchdog; v1.8: E-12a signal-shape checks; v1.7: B = 1 iteration at high drift; v1.6: B = 1 pass 1 via segment IR peaks; v1.5: drift pass 1 at block level, E-26b identical-segment check; v1.4: worker-engine findings: E-23 template, E-28 refinement, peak interpolation, E-21c margin, E-38 factor; v1.3: A0 level ladder, E-26 known limitation; v1.1: aligned with D-011/D-014/D-015 and the architect consultation; v1.2: AD challenge §4 and the row-product ruling; changes marked v1.1/v1.2). Audience: worker-engine (implements), quality-engineer (derives tests),
+Owner: audio-engineer. Status: v1.14, 2026-12-22 (v1.14: §12 live TF E-50…E-57; v1.13: E-03b stimulus protection high-pass; v1.12: E-44 interim pass without resampling; v1.11: §11 E-44 interim results; v1.10: E-03.7a excerpt scaling; v1.9: rates 44.1/48/96 kHz §0.1, E-14b acoustic watchdog; v1.8: E-12a signal-shape checks; v1.7: B = 1 iteration at high drift; v1.6: B = 1 pass 1 via segment IR peaks; v1.5: drift pass 1 at block level, E-26b identical-segment check; v1.4: worker-engine findings: E-23 template, E-28 refinement, peak interpolation, E-21c margin, E-38 factor; v1.3: A0 level ladder, E-26 known limitation; v1.1: aligned with D-011/D-014/D-015 and the architect consultation; v1.2: AD challenge §4 and the row-product ruling; changes marked v1.1/v1.2). Audience: worker-engine (implements), quality-engineer (derives tests),
 architect (data contract). Sources: `../rew-api/design/METHOD.md` (the reference), `spike/index.html`, `spike/README.md`,
 `spike/sim_t4.js`, D-002, D-006, D-007.
 
@@ -79,6 +79,17 @@ metadata uses this convention and says so in a tooltip.
   8. **E-05 (MUST)** The analysis reference is X_c = FFT_L (float64) **of the Float32 period actually written** (including g_c and
      the rotation), not the ideal spectrum. Then H = Y/X_c is exact even after the float32 rounding (about −150 dB, but this way
      it never comes up).
+- **E-03b (MUST, v1.13, driver protection; new stimulusVersion 2, architecture A-6)** Stimulus protection high-pass per output, applied **in the spectrum** of the
+  periodic sequence (|X_k| ← |X_k|·|HP(f_k)|, LR4 magnitude x⁴/(1+x⁴), zero phase). The sequence stays exactly periodic, and X_c stays known exactly (H = Y/X_c),
+  so provenance (SP-2) still holds.
+  - **Mandatory** if the driver's kind ∈ {mid, high} or its lower crossover ≥ 500 Hz: f_HP,stim = max(user protection HP, XO_low/2). Drivers of kind 'high'
+    without a lower edge are refused as outputs.
+  - Optional otherwise (sub, woofer, full-range). The owner setup: none, so A8 and the spike stay unchanged.
+  - **No renormalisation:** the declared level is that of the unfiltered pink; the actual RMS is lower (D-037: gain ≤ unity). E-12 checks RMS ≤ declared.
+  - Valid band of that driver: f ≥ f_HP,stim/1.5 (stimulus ≥ −15 dB). The design's crossover band [0.45, 2]·XO and correction band from 0.75·XO lie above it
+    (at 0.45·XO the stimulus is ≈ −8 dB: lower SNR, no bias).
+  - E-12a (2) compares the octave bands with the **expected shaped profile** (pink × |HP|²), ±0.5 dB; crest bounds unchanged (still Gaussian).
+  - Applies to Identify, level check, ladder and measurement alike.
 - **E-06 (MUST) Reproducibility:** identical (seed, L, fs, f_lo, f_hi, level, rotation) → bit-identical Float32 buffer in Node and Chrome.
 - Why different seeds per channel, although Hadamard alone separates exactly: (a) in pass 1 (drift) the other
   channels then act as uncorrelated noise rather than as a copy, and (b) the acoustic sum in the room is incoherent
@@ -510,7 +521,7 @@ absolute SPL (Sens Factor is only stored).
 4. **Analysis windows shifted by D_shift** (from the arrival detection): latency doesn't have to be < period any more (only decay + spread + pre-window).
 5. US-001 AC "in-band SNR L/R ≥ 50 dB" refers to the broadband IR peak/noise metric (spike). Per-frequency quality is in E-37a/A5 (Q10 ≥ 25 dB); the two must not be confused (§5.3).
 
-## 11. Interim results during a run (D-040, v1.12; contract: architecture §3.4)
+## 11b. Interim results during a run (D-040, v1.12; contract: architecture §3.4)
 - **E-44 (MUST) Interim pass** after each complete block b (C = 1: after each analysed segment). Target < 1 s after block end, so **no resampling**:
   1. Provisional drift ε_b = fit over **all segment lags so far** (b = 1: segment IR peaks per E-23 B = 1 method, without iteration; b ≥ 2: block lags + segment lags).
   2. Drift handling per segment in the frequency domain: Y_s ← Y_s · e^(+j2πk·ε_b·t_s/L) (removes the lag between segments, the dominant error). The smear inside
@@ -526,7 +537,33 @@ absolute SPL (Sens Factor is only stored).
 - The interim pass is never stored and never feeds the design. Test (QE): in sim, the final result vs the last interim magDb within the correction band ≤ 0.2 dB
   (1/6 oct) at |ε| ≤ 20 ppm; at 100 ppm ≤ 0.2 dB below 10 kHz.
 
-## 12. Open AE items
+## 12. Live transfer function (US-007, v1.14; architecture §14)
+**Mode (a) 'stimulus'** (v1): one driver plays periodic pink (E-03 single sequence, no Hadamard; E-03b stimulusHpHz applies to mid/high, valid band f ≥ f_HP/1.5, blank below).
+- **E-50 Estimator.** In steady state, **any** window of exactly L samples is one full period (circularly shifted), so the deconvolution is exact at **any offset**.
+  Frames: length L, rectangular, hop 0.1 s (≤ 10 Hz updates; overlapping, so consecutive frames are correlated). For a window starting at stimulus sample o:
+  H_n = Y_n / (X·e^(j2πk·o/L)) (absolute timing as E-29). First valid frame: after the fade-in + D + T_pre (as E-20).
+- **E-51 Drift.** Per frame: lag of h_n against the running average (E-23 cross-correlation, E-34a refinement), ε = linear fit over the last 30 s, correction per frame by
+  a phase ramp (as E-44). Lag steps > 0.5 samples off the fit → reset the averaging + warning `clock-slip` (E-26 spirit).
+- **E-52 Averaging and coherence.** Exponential weights per frame with time constant τ (default 5.5 s; options = 1, 2, 4, 8, 16 periods, ∞):
+  H̄ = ⟨H_n⟩ (complex), P = ⟨|H_n|²⟩, γ²_raw = |H̄|²/P. For identical X, this is **exactly** the classic MSC (|G_xy|²/(G_xx·G_yy)) and equal to SNR_frame/(1+SNR_frame).
+  **Bias correction:** N_eff = the number of independent periods in the window = (Σw)²/Σw² computed with weights per period-spaced sample (overlapping frames don't count
+  as independent), γ² = max(0, (N_eff·γ²_raw − 1)/(N_eff − 1)); with N_eff < 2, no coherence (show "collecting"). Smoothing for display: numerator and denominator
+  separately (E-36). Label "coherence (1-period frames, 1.4 s)". Relation to E-35 (11 s blocks of M periods): SNR_frame = SNR_blk − 10·log10(M); they aren't directly
+  comparable, and the label says so. Fade: blank γ² < 0.5, fade 0.5–0.9, full ≥ 0.9.
+- **E-53 Delay.** delayMs = t_peak (E-34a) of the IR of H̄, continuously. For the phase display, remove the bulk delay tracked over τ; `Freeze delay` fixes it. Accuracy ±0.01 ms.
+- **E-54 Programme continuation (Extend).** The next program continues **sample-exactly**: same plan and level, startFrame_new = endFrame_old, sequence phase
+  (endFrame_old − startFrame_old) mod L, **no** fade at the seam; it goes through the governor like any program. If the seam isn't gap-free (frame index check), discard every
+  window overlapping it and continue the averaging after it. Stop = normal fade-out.
+
+**Mode (b) 'programme-input'** (later: D-036 forbids programme material for now; specified so the path is ready):
+- **E-55 Estimator.** Dual-FFT: Hann, N = 65536 (48k; scaled per rate), 50% overlap; H1 = ⟨G_yx⟩/⟨G_xx⟩ (robust to noise at the mic); MSC γ² = |⟨G_yx⟩|²/(⟨G_xx⟩⟨G_yy⟩), exponential
+  averaging, bias-corrected as E-52 (independent = non-overlapping frames ≈ counting hops ×2). Blank where the programme band power < its noise floor + 10 dB.
+- **E-56 findDelay.** GCC-PHAT cross-correlation of x (reference input) and y (mic) over 4 s of programme, E-34a refinement. **Valid** if the peak is ≥ 10 dB above the
+  largest sidelobe outside ±2 ms **and** 3 consecutive estimates (2 s apart) agree within 0.1 ms; then x is compensated by the found delay (fractional, phase).
+- **E-57 Drift (two input clocks).** Re-run findDelay every 2 s; ε from a linear fit of the delays (last 30 s), compensation per frame by a phase ramp. Jump > 0.5 samples off the fit →
+  reset averaging, warning `clock-slip`. Both inputs on the same device: ε ≈ 0; the same procedure still applies (as a check).
+
+## 13. Open AE items
 - **OI-1 (SPL from the Sens Factor, v1.9):** before any absolute SPL is shown (ux-spec §10 dashboard), pin down and verify the dBFS → dB SPL formula
   for UMIK/miniDSP cal files. It depends on the sign convention of the Sens Factor, the nominal sensitivity, the AGain setting, and our level convention
   (E-01: sample RMS; AES17 reads +3.01 dB). Verification: the same UMIK and the same pink signal in REW (which reads the Sens Factor) and in einmessen;

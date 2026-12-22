@@ -1,7 +1,7 @@
 # einmessen — UX specification
 
 Owner: UX Specialist (advisory). Implemented by worker-ui (`src/ui/`, `index.html`, `src/styles/`).
-Status: v1.10, 2026-12-22 (AD challenge X-1…X-12 incorporated, docs/challenges.md §3; AE answers incorporated, engine-spec §5; presets dj/dj-lowlatency/live per design-spec v1.1). Questions go to the UX Specialist; changes to this file go through the UX Specialist.
+Status: v1.16, 2026-12-22 (AD challenge X-1…X-12 incorporated, docs/challenges.md §3; AE answers incorporated, engine-spec §5; presets dj/dj-lowlatency/live per design-spec v1.1). Questions go to the UX Specialist; changes to this file go through the UX Specialist.
 
 Owner requirement (verbatim): *"Make sure the UI looks slick, is usable and easy to understand, tooltips everywhere, good
 flows, good information density suitable for engineers."*
@@ -66,19 +66,24 @@ P0 = needed for a US-002 acceptance criterion or for safety. P1 = if time allows
 ### 1.1 App shell
 
 ```
-┌ Top bar (44px) ─────────────────────────────────────────────────────────────────────────────────┐
-│ ◉ einmessen  Venue ▾ │ 1 Setup ✓ │ 2 Measure 5/7 │ 3 Analyze │ 4 Design ↻ │ 5 Export │  [Output panel] [■ STOP] │
-├──────────────┬──────────────────────────────────────────────────────────────┬────────────────────┤
-│ Left rail    │ Main area (plots, guidance)                                  │ Inspector          │
-│ 248px        │ flexible                                                     │ 320px              │
-│ channels,    │                                                              │ parameters,        │
-│ positions,   │                                                              │ metrics,           │
-│ trace toggles│                                                              │ key/value rows     │
-├──────────────┴──────────────────────────────────────────────────────────────┴────────────────────┤
+┌ Top bar (44px) ─────────────────────────────────────────────────────────────────────────────────────────┐
+│ ◉ einmessen  Venue ▾ │ 0 Dashboard │ 1 Setup ✓ │ 2 Measure 5/7 │ 3 Analyze │ 4 Design ↻ │ 5 Export │ [Output] [■ STOP] │
+├──────────────┬──────────────────────────────────────────────────────────────────┬──────────────────────┤
+│ Left rail    │ Main area (the view: guidance, tables, plots)                     │ Inspector            │
+│ 248px        │ flexible                                                          │ 320px                │
+├──────────────┴──────────────────────────────────────────────────────────────────┴──────────────────────┤
+│ Monitor dock (200px, full width, every view, never moves — §12)                                       │
+│ ┌ SPL (264px) ─────────┬ Spectrum pane: live RTA lane + context lane, log f 20 Hz–20 kHz ───────────────┐ │
+│ │ LAS   −31.0          │ ▁▂▃▅▆▆▅▅▆▆▅▅▄▄▃▃  mic (white) · programme (lilac) · ambient (grey)          │ │
+│ │ dBFS(A) Slow · rel.  │ ─ context: {Design: target + predicted | Analyze: selection | Run: …}       │ │
+│ └──────────────────────┴───────────────────────────────────────────────────────────────────────────────┘ │
+├─────────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │ Status bar (24px): ● 48000 Hz · Out: {output device} (3/8) · In: {mic} · Cal ✓ · Drift 8.07 ppm · DSP ready · Saved 12:41 │
-└─────────────────────────────────────────────────────────────────────────────────────────────────┘
+└─────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
+- **Monitor dock** (D-041, D-042): the persistent SPL meter + spectrum pane, specified in §12. It sits between the views and
+  the status bar, spans the full window width (so it never shifts when rails collapse), and is the same in every view.
 - **Step nav** (tabs in the top bar): numbered 1–5, each with a status badge:
   `✓` complete, `n/m` progress, `↻` stale (inputs changed since last compute), `!` warning, `✕` blocking error, none = not started.
   Steps are never locked. Going to a step whose inputs are missing shows its empty state (§6.1) with a button to the step
@@ -212,7 +217,7 @@ Layout: left rail = **position list**; main = **guidance + run panel**; inspecto
 resulting duration, period length (65536, read-only, Details), stimulus `Periodic pink noise (multi-noise + Hadamard)`;
 `Log sweep` greyed out with tooltip "Planned; not available yet". Below: the last run's raw numbers (all metrics, monospace).
 
-**Live view — P2, US-007, not built in v1** (toggle in the Measure header, `Live TF`): continuous multi-noise, a magnitude plot with coherence fade and
+**Live view — superseded by §13 (US-007, Measure mode `Live`).** Old sketch, kept for reference: (toggle in the Measure header, `Live TF`): continuous multi-noise, a magnitude plot with coherence fade and
 an SNR band updated every block (10.9 s at 3 channels). It's output, so the same start
 rules apply. Auto-stops after 120 s; "+60 s" button extends. Not used for the design; `Snapshot` saves it as a position.
 
@@ -284,7 +289,9 @@ Layout: left rail = **variants**; main = **target editor + predicted response** 
   latency budget — move the sub or use another preset.` The chosen delay is shown as clamped at the limit.
 
 **Main area**:
-1. **Target editor** (magnitude plot with the spatial average per channel, the target curve, and the corrected prediction):
+1. **Target & correction (per channel)**, the target editor. Traces: target (dashed), measured average before (40 %),
+   corrected = measured × correction (bold), compare variant (dashed). No individual positions and no predicted average here.
+   Title line + legend chips. Ranges and markers are drawn statically in P0; dragging is P1:
    - Target curve as a white dashed line with draggable handles: tilt corner (200 Hz), tilt slope, shelf gain, shelf low corner
      (40 Hz) and high corner (120 Hz). Dragging snaps to 0.5 dB / 1/24 octave (Alt for free). Numeric fields mirror every handle.
    - Presets select: `Harman-style +5 dB (A)` (default), `Harman-style +8 dB (B, loudness)`, `Flat`, `Custom`.
@@ -293,8 +300,9 @@ Layout: left rail = **variants**; main = **target editor + predicted response** 
    - **Correction ranges** per channel as translucent bands on the x axis in the channel colour (sub 30–250 Hz, mains
      150 Hz–12 kHz), edges draggable. Outside: hatched "held" region.
    - **Crossover** marker: vertical line at 200 Hz with `L-R4 200 Hz` label, draggable; **Sub HP** marker `L-R8 22 Hz`.
-2. **Prediction panel** (default visible below): predicted response per position (thin) and average (bold) for the summed
-   system (L+Sub, R+Sub, combined), measured average before correction (thin, 40 % opacity) and target. A ±dB deviation band
+2. **Prediction (summed per input, e.g. L+Sub, R+Sub)** (default visible below), with its own title line and legend chips:
+   predicted response per position (thin) and average (bold), and the target. Measured-before is an optional toggle here,
+   off by default. A ±dB deviation band
    (shaded, 1/6-oct) around the target. Toggle `Per channel / Summed`.
 3. Optional panels (chips): `Correction filter` (magnitude of C, cut only, 0 dB line emphasised), `Group delay before/after`,
    `Filter IR` (time axis with pre-ringing region shaded, see §4.5), `Sub alignment scan` (loss in dB vs delay −10…+20 ms,
@@ -427,6 +435,8 @@ colour. einmessen uses a proportional UI font for labels (mugge is all mono) for
 
   /* Sizes */
   --topbar-h: 44px; --guide-h: 32px; --statusbar-h: 24px;
+  --dock-h: 200px; --dock-strip-h: 48px; --dock-spl-w: 264px;   /* monitor dock, §12 */
+  --fs-spl: 72px; --fs-spl-strip: 32px;                           /* SPL digits, readable from a distance */
   --rail-w: 248px; --inspector-w: 320px;
   --ctl-h: 28px;            /* dense controls on fine pointers */
   --hit-min: 28px;
@@ -557,7 +567,7 @@ Short line, then *Why* line. Use these texts verbatim; improve wording only thro
 | `term.fade` | Fade | Every start and stop ramps the gain over 50 ms. | Avoids clicks that would stress drivers. |
 | `ctl.stop` | STOP | Stops all output now (50 ms fade). Always available. [Esc; Space while playing] | Space stops even while you type in a field during output; that's intended. |
 | `term.direct-output` | Direct output | Sending straight to the interface bypasses any attenuation in a DAW or mixer. | With a DAW in between, its fixed gain is part of the measurement chain. |
-| `term.chain-gain` | Chain gain | Fixed gain between the browser and the speakers during measurement, e.g. −27 dB. | The filters correct relative to the level at measurement. The Tops/Sub relation must be kept. |
+| `term.chain-gain` | Chain gain | Fixed gain between the browser and the speakers during measurement, e.g. −27 dB. | The filters correct relative to the level at measurement. Keep the level relation between drivers unchanged. |
 | `ctl.level-check` | Level check | Plays continuous pink noise on one channel, auto-stops after 30 s. | Set the level by watching the mic meter, not by ear. |
 | `ctl.identify` | Identify | Plays 1 s pink noise on this channel only. | Confirms routing: exactly one speaker must sound. |
 | `term.room-noise` | Room noise | Mic level with all outputs silent, 5 s average. | Sets the SNR baseline. Measure again if the room gets louder. |
@@ -596,11 +606,29 @@ Short line, then *Why* line. Use these texts verbatim; improve wording only thro
 | `term.drift-correction` | Drift correction | Lag fit across segments, then resampling (Lanczos-3) before separation. | Restores sample-accurate timing over a 33 s run. |
 | `term.arrival` | Arrival | Time of the first direct sound, from output to mic. | Absolute value includes interface and DAW delay; only differences matter. |
 | `term.relative-delay` | Relative delay | Arrival time difference to the reference channel, within one run. | The sub alignment uses it. Only meaningful if the mic didn't move during the run. |
-| `term.timing-reference` | Timing reference | All channels of one run share one recording: their relative timing in that run is exact. | Replaces REW's acoustic reference; no loopback needed. That's why v1 measures all channels in one run. |
+| `term.timing-reference` | Timing reference | All channels of one run share one recording: their relative timing in that run is exact. | No separate reference signal or loopback needed. That's why all drivers of a position are measured in one run where possible. |
 | `term.lag-spread` | Lag spread | Variation of the arrival across blocks, in samples. | > 1 sample means the mic or something in the chain moved. |
 | `term.noise-event` | Noise event | A segment with clearly more noise than the others. | A cough or door; redo if it hits the sub's band. |
+| `term.clock-discontinuity` | Clock discontinuity | Samples were dropped or inserted during the recording. The run can't be used. | Usually CPU load or a USB hiccup. Measure again. |
+| `term.run-monitor` | Run monitor | Live view during a run: what's played, what the mic hears, each driver's result so far. | Lets you judge a run while it happens and stop early if something's wrong. |
+| `term.stimulus-spectrum` | Output (digital) | Spectrum each output plays, in dBFS per band. Pink: flat at level − 14.9 dB per 1/3 oct. | A reference: the gap to the mic RTA is the path gain, not an error. |
+| `term.ambient-ref` | Ambient (pre-roll) | Room noise recorded just before this run's stimulus starts. | The distance above it is the headroom the SNR grows from. |
+| `term.interim-result` | Interim result | A driver's running-average response after each completed block, magnitude only. | Preliminary until the final analysis; it can still change slightly. |
+| `term.convergence` | Convergence | How the interim result settles from block to block: Δ shrinks, Q10 rises. | Stable at Δ ≤ 0.2 dB; Δ > 1 dB hints at a disturbance. |
+| `metric.block-delta` | Δ (block) | RMS change of the 1/6-oct running average from the previous block, in the correction band. | ≤ 0.2 dB stable, ≤ 1 dB converging, > 1 dB unsettled. |
+| `term.unsettled` | Unsettled | The result changed by more than 1 dB between blocks. | Someone walked through, the mic moved, or the noise isn't steady. |
+| `term.hf-preliminary` | HF preliminary | Above 10 kHz the interim result can still shift; the final analysis settles it. | Small timing errors matter most at high frequencies. |
+| `term.drift-provisional` | Drift provisional | Clock drift estimated from the blocks so far; the final analysis uses the whole run. | Interim results are corrected with this estimate. |
+| `term.snr-source` | SNR source | Interim SNR: from room noise after block 1, from block variation from block 2. | Block 1 has nothing to compare against yet. |
 | `term.log-sweep` | Log sweep | Exponential sine sweep; separates distortion from the IR. | Planned. Not allowed in autonomous tests. |
-| `term.live-tf` | Live TF | (Later, US-007) Continuous multi-noise, TF updated every block. Auto-stops after 120 s. | Quick checks while moving the mic or adjusting speakers. |
+| `term.live-tf` | Live TF | Continuously updating transfer function of one driver with pink noise, per 1.4 s frame. | Quick feedback while you change something. Never used for the design. |
+| `term.live-coherence` | Coherence (1.4 s frames) | Live-TF coherence per frame, 0–1. Blank below 0.5, faded to 0.9. | Not comparable with the measurement's 11 s-block coherence. |
+| `ctl.live-source` | Live source | One driver (pink on its output) or one input through your playback system. | Through the system with filters loaded, it's a continuous verify. |
+| `ctl.tf-averaging` | Averaging | Exponential average over frames: 1, 2, 4, 8, 16 or ∞. Default 4 (≈ 5.5 s). | More frames are steadier but react slower. |
+| `ctl.freeze-delay` | Freeze delay | Fixes the tracked delay used to make the phase readable. | Tracking follows the IR peak; freeze it to compare phase over time. |
+| `ctl.live-extend` | +120 s | Continues the live TF for another 120 s without a gap. Each program stops by itself. | No endless output: every extension is an explicit click. |
+| `term.reference-trace` | Reference trace | A saved live TF or RTA snapshot for comparison. Never a take. | Compare now with earlier, without touching the design data. |
+| `term.continuous-verify` | Continuous verify | Live TF through your playback system with the filters loaded, against the prediction. | A quick check; the exact one is Verify mode. |
 
 **Analysis**
 
@@ -613,7 +641,7 @@ Short line, then *Why* line. Use these texts verbatim; improve wording only thro
 | `term.group-delay` | Group delay | Delay per frequency: −dφ/dω, in ms, after 1/12-oct complex smoothing. | Shows the sub's roll-off lag (e.g. 70 ms at 32 Hz) and what the phase correction removes. |
 | `term.ir` | Impulse response | Response to a single click, in time. t = 0 is the shared timing reference. | Shows arrival, reflections and decay. |
 | `term.etc` | ETC | Energy-time curve: envelope of the IR in dB. | Makes reflections and noise floor visible over 60–80 dB. |
-| `term.snr` | SNR per frequency | Signal-to-noise of the averaged result per frequency, from block-to-block variation. | Shown at the plot's current smoothing. A broadband figure hides that the sub's noise lies in its own band; per frequency tells you where to trust the curve. |
+| `term.snr` | SNR per frequency | Signal-to-noise of the averaged result per frequency, from block-to-block variation. | Shown at the plot's current smoothing. On an average it's the measurement noise of the average; position-to-position variation is shown by the spread band, not here. A broadband figure hides that the sub's noise lies in its own band; per frequency tells you where to trust the curve. |
 | `term.q10` | Q10 | 10th percentile of the 1/12-oct SNR in the channel's correction band. | Good ≥ 30 dB, usable 20–30, poor < 20. The weakest tenth decides, so a noisy sub-band can't hide behind a good median. |
 | `term.coherence` | SNR-based coherence (γ²) | Coherence per measuring block (~11 s), 0–1, derived from SNR, not from a cross-spectrum. | γ² = SNR_blk/(1+SNR_blk), SNR_blk = SNR − 10·log10(blocks). The familiar Smaart-style reading; the SNR of the averaged result is what matters for the design. |
 | `ctl.fade-coherence` | Fade by coherence | Draws low-SNR parts of a trace transparent: full at ≥ 20 dB SNR, 15 % at 0 dB. | Uses the SNR at the current smoothing. Unreliable data shouldn't look as solid as reliable data. |
@@ -663,7 +691,7 @@ Short line, then *Why* line. Use these texts verbatim; improve wording only thro
 | `metric.pre-onset` | Pre-ringing onset | Earliest time the envelope reaches −40 dB re max, in ms before t = 0. | How far ahead of the beat the filter starts to sound. Under 2 ms shows as "none (< 2 ms)", the metric's resolution. |
 | `term.pre-delay` | Pre-delay | Time before the filter's main peak. Room for pre-ringing. | Equals the latency. Cut too short, the filter deviates. |
 | `metric.latency` | Latency | Delay this filter adds, in ms: pre-delay plus any alignment delay it carries. | Shown per filter. Live use needs ≤ 10 ms per filter; DJ playback can take 500 ms. |
-| `warn.fir-truncation` | Filter truncated | The finished FIR deviates more than 0.2 dB / 2° from the ideal filter. | Usually the pre-delay is too short for the phase correction: increase latency or disable phase correction. |
+| `warn.fir-truncation` | Filter truncated | The finished FIR deviates more than 0.3 dB or 2° from the ideal filter. | Usually the pre-delay is too short for the phase correction: increase latency or disable phase correction. |
 | `term.taps` | Taps | Filter length in samples at the session rate. 57 600 taps = 1.2 s at 48 kHz. | Long is fine; CPU isn't the limit, latency is (D-005). |
 | `term.windowing` | Windowing | Cuts the filter to length with raised-cosine fades. | Can slightly change the response; that's why max gain is checked after it. |
 | `term.prediction` | Prediction | Each position's measurement × filter, summed per output combination. | What the filter will do, before you play it. |
@@ -682,6 +710,94 @@ Short line, then *Why* line. Use these texts verbatim; improve wording only thro
 | `term.session-file` | Session file | All measurements and parameters of this venue in one file. | Re-open later, on another machine, or redesign without re-measuring. |
 | `term.autosave` | Autosave | Saved in this browser after every completed measurement and every change. | A reload keeps your work. Clearing browser data deletes it; export a session file for safekeeping. |
 | `term.dsp` | DSP engine | Python (numpy/scipy) in the browser via Pyodide. Loads in a few seconds when needed. | No server: your data stays in the browser. Offline only if the app ships Pyodide locally (status bar shows the source). |
+| `term.gains-statement` | Gains statement | Two lists: what the files contain, and what your playback system must provide. | Gains, delays and sums outside the WAV still shape the result. |
+| `term.playback-must-provide` | Playback must provide | Gains, sample rate, latency handling and input sums your playback system applies. | Without them the filters won't sound as predicted. |
+| `term.feed-sum` | Feed sum | A shared driver must be fed with the sum of its inputs × route gains. | If your system averages instead of summing, add +20·log10(n) dB. |
+| `term.export-record` | Export record | When, and from which design state, files were exported. | Shows whether exported files are older than the current design. |
+
+**Routing**
+
+| Key | Term | Short | Why |
+|---|---|---|---|
+| `term.input` | Input | A programme channel coming into the system, e.g. L, R or C. | Alignment and level are per input, across the drivers it feeds. |
+| `term.driver` | Driver | One physical output and the speaker (or way) it drives. Measured and filtered on its own. | Every driver gets its own correction within its band. |
+| `term.route` | Route | Connects an input to a driver, with a matrix gain in dB. | One input can feed several drivers (ways); one driver can take several inputs. |
+| `term.shared-driver` | Shared driver (Σ) | A driver fed by the sum of several inputs, e.g. one sub for L and R. | Gets one delay/polarity, scored over all inputs that feed it. |
+| `term.band` | Band | A driver's working range between its lower and upper band edge. | Correction and assessment bands follow it unless overridden. |
+| `term.xo-low` | Lower band edge | A shared crossover (⇄), a protection high-pass (⛨), or open. | Hands the range below to another driver, or protects this one. |
+| `term.xo-high` | Upper band edge | A shared crossover (⇄), a protection low-pass (⛨), or open. | Hands the range above to another driver. |
+| `term.crossover-edge` | Crossover (⇄) | One shared filter edge: the top of the lower driver and the bottom of the upper one. | Shared, so neighbours can't disagree. Editing it changes both. |
+| `term.protect-edge` | Protection filter (⛨) | A driver's own high- or low-pass with no neighbour, e.g. a sub's 22 Hz HP. | Keeps energy the driver can't reproduce out of the filter. |
+| `ctl.xo-phase` | Crossover phase | zero: linear phase after pre-delay. minimum: no pre-ringing, phase rotation. | Zero sums without phase rotation but adds latency and pre-ringing. |
+| `term.ref-driver` | Reference driver | The driver of an input that the input's other drivers are aligned to. | Usually its widest-band driver. |
+| `term.timing-ref-driver` | Timing reference (⏱) | Driver included in every measurement run, so runs share one time axis. | Needed when more than 7 drivers are measured in several runs. |
+| `ctl.route-gain` | Route gain | Matrix gain of this input → driver route, in dB. Default 0. | Separate from the driver trim, which is a measurement-time offset. |
+| `term.driver-group` | Group | Drivers with the same group are exported as one multichannel WAV. | Match how your playback system loads filter files. |
+| `term.level-group` | Level group | Inputs and drivers linked by routes. They share one target level. | Linked drivers must meet at the same level, or the sum fails. |
+| `ctl.template` | Template | Fills drivers, inputs and routes for a common layout. Everything stays editable. | Faster than building the matrix by hand. |
+| `term.speaker` | Speaker | One physical box: full-range, 2-way, 3-way or sub. Groups its ways (drivers). | Matches how you think about the system; the design works per driver. |
+| `term.way` | Way | One frequency range of a speaker with its own amplifier output: low, mid, high or sub. | Each way is a driver with its own band and filter. |
+| `term.stimulus-protection` | Stimulus limit | Lowest frequency einmessen plays to this driver; test noise is high-passed there. | Keeps bass out of tweeters during Identify, level checks and measurements. Not a filter edge. |
+| `ctl.identify-heard` | What did you hear? | After an Identify burst: confirm the speaker, pick another one, or report nothing/several. | Catches swapped or missing outputs before measuring. |
+| `ctl.check-outputs` | Check all outputs | Steps through every driver; each burst needs its own click. | A quick routing check after setting up or changing cables. |
+| `term.output-name` | Output name | Your name for an output of the device, e.g. Amp 1 A. Shown next to the number. | The browser doesn't know channel names; you do. |
+| `term.device-profile` | Device profile | Output names and saved setups for one device, offered when it's opened again. | Re-use a venue's setup without re-entering it. Never applied automatically. |
+| `ctl.guide-me` | Guide me | Builds the routing from a few questions: programme, speakers, subs, outputs. | Faster than starting from an empty matrix. Everything stays editable. |
+| `ctl.view-speakers-matrix` | Speakers / Matrix | Two views of the same routing: speaker cards, or the dense matrix. | Switching never changes the routing. |
+
+**Live analysis**
+
+| Key | Term | Short | Why |
+|---|---|---|---|
+| `term.spl` | SPL meter | Weighted level at the mic. Relative dBFS until SPL calibration is verified. | Then dB re 20 µPa, indicative only, not a class 1/2 meter. Never shown as dB SPL without calibration. |
+| `term.weighting` | Weighting | A: hearing at moderate levels. C: flatter, keeps the bass. Z: none. | Noise limits mostly use A (LAeq) and C for peaks (LCpeak). |
+| `term.time-weighting` | Time weighting | Fast 125 ms or Slow 1 s exponential averaging of the level. | Slow is calmer to read; Fast follows transients. |
+| `term.leq` | Leq | Energy-average level over the chosen period (or since reset). | The figure most venue limits are written in. |
+| `term.lcpeak` | LCpeak | Highest C-weighted instantaneous peak since reset. | Hearing-safety limits often cap it (e.g. 135 dB). |
+| `ctl.din-15905` | DIN 15905-5 preset | LAeq 30 min rolling (≤ 99 dB(A)) and LCpeak (≤ 135 dB(C)) at the mic position. | Indicative only; not a compliance measurement. |
+| `term.rta` | FFT RTA | Real-time spectrum in fractional-octave bands, summed from an FFT. Pink noise reads flat. | Shows what the mic hears right now; not a transfer function. |
+| `term.resolution-limited` | Resolution-limited | Bands narrower than the FFT can resolve; merged and greyed. | Shows no detail that isn't really there. |
+| `term.programme-input` | Programme input | An input carrying the mix you're playing, analysed only. einmessen never plays it. | Comparing it with the mic shows what the room and system add. |
+| `term.rta-diff` | Mic − programme | Power ratio of the long-averaged spectra: an approximate magnitude response from music. | No phase, no coherence, biased by room noise and reverb. A quick look, not a measurement. |
+| `term.monitor-dock` | Monitor dock | The SPL meter and live spectrum at the bottom, the same in every view. | You always see what's happening, whatever view you're in. |
+| `term.live-lane` | Live lane | Top lane of the dock: what the mic (and programme input) hears now, dBFS per band. | Base layer, always on while audio is open. |
+| `term.context-lane` | Context lane | Bottom lane of the dock: the response the current view is about, in dB. | Separate axis: band power and response magnitude aren't the same quantity. |
+| `ctl.dock-size` | Dock size | Strip or normal; maximised is the dashboard. Never fully hidden while audio is open. | `\` toggles strip/normal, `0` opens the dashboard. |
+| `term.clip-led` | Clip LED | Lights red when the mic input clipped, and stays lit until you click it. | A clipped run is invalid; lower the level or the mic gain. |
+| `term.snapshot` | Snapshot | Frozen copy of the current RTA traces, named and stored in the session. | Compare now with before. |
+
+**Workflow**
+
+| Key | Term | Short | Why |
+|---|---|---|---|
+| `term.take` | Take | One measurement of a position. The newest good take is used; older ones are kept. | Re-measure a noisy position without losing the old data. |
+| `term.verify` | Verify measurement | Plays into your playback system's inputs with the exported filters loaded. | Checks the prediction against reality. Never used for the design. |
+| `term.pin-take` | Pin take | Keeps this take's raw recording when a newer take replaces it. | Raw data is only needed to re-analyse with a newer engine; unpinned superseded takes keep their results only. |
+| `term.reference` | Reference (pinned) | A frozen result of this variant to compare changes against. | See at once whether a tweak made things better. |
+| `term.invalid` | Invalid | Can't be used as is: rate changed, driver removed, run invalid or routing error. | Excluded until fixed; the badge says how. |
+| `term.learning-mode` | Learning mode | Adds plain-language explanations, plot captions and verdicts. Changes nothing else. | Off (Pro) keeps the views dense. |
+
+**Preview**
+
+| Key | Term | Short | Why |
+|---|---|---|---|
+| `term.preview` | Preview | Plays generated pink noise through the designed filters to the driver outputs. | An audition test, not production playback. v1 uses pink noise only. |
+| `term.offline-render` | Offline render | The filters are applied first; only the finished buffer plays. | The safety check inspects exactly what will play; nothing changes during playback. |
+| `metric.preview-latency` | Preview latency | Input-to-output delay per driver: filter latency plus browser output latency. | Long 96 kHz filters may glitch under CPU load. |
+| `term.convolution` | Convolution | Applying a FIR filter: each output sample sums input samples × filter taps. | How every convolver uses the exported filters. |
+
+**Units and basics**
+
+| Key | Term | Short | Why |
+|---|---|---|---|
+| `term.db` | dB | Decibel: a ratio on a log scale. +6 dB ≈ double amplitude; +10 dB ≈ twice as loud. | Hearing works in ratios, so levels are given in dB. |
+| `term.db-rel` | dB (relative) | dB re an arbitrary reference; only differences between traces matter. | Without SPL calibration all levels are relative. |
+| `term.octave` | Octave | A doubling of frequency, e.g. 100 → 200 Hz. 1/3 oct is a third of that step. | Hearing and rooms behave per octave. |
+| `term.log-axis` | Log frequency axis | Each octave takes the same width; 20 Hz–20 kHz spans 10 octaves. | Bass detail would be invisible on a linear axis. |
+| `term.ppm` | ppm | Parts per million: 10 ppm = 10 µs per second = 0.6 ms per minute. | Used for clock drift. |
+| `term.sample` | Sample | One audio value. At 48 kHz a sample lasts 20.8 µs. | Timing errors are often given in samples. |
+| `term.pink-noise` | Pink noise | Noise with equal energy per octave: sounds balanced, reads flat on an RTA. | The standard test signal for sound systems. |
+| `term.polarity` | Polarity | Whether a signal is inverted (+/−). | Inverting a sub can fix cancellation at the crossover; the alignment scan tries both. |
 
 Every displayed metric not in this table still needs a tooltip (short line + value line). The worker-ui adds the key, and the
 UX Specialist reviews the text at PR time.
@@ -743,6 +859,148 @@ doesn't explain. Coverage: required for every key in the groups *Safety and leve
 | `term.prediction` | What the filters will do, calculated from your measurements before you play anything. Check it with a verify measurement afterwards. | `term.verify` |
 | `term.variant` | A complete filter set for one use, e.g. DJ (long, tightest bass) or Live (short, low latency). You can make several and compare them. | `metric.latency` |
 | `term.stale` | Something this result depends on changed (a position re-measured, a parameter edited). It recomputes automatically when nothing is playing; exported files have to be exported again. | `term.invalid` |
+| `ctl.trim` | Turns one speaker down relative to the others during measurement, e.g. a sub that is much louder. It can only lower, never raise, so the level ceiling always holds. | `ctl.level` |
+| `term.fade` | Every sound fades in and out over a twentieth of a second instead of starting abruptly. Sudden starts click, and clicks are hard on tweeters. | `ctl.stop` |
+| `ctl.stop` | Stops every sound immediately. Esc does the same from anywhere, and Space does while something plays. When in doubt, stop. | `term.fade` |
+| `term.direct-output` | If this app's output goes straight to the interface feeding the amps, nothing turns it down on the way. Make sure some attenuation sits after it (DAW fader, mixer, amp gain) before raising the level. | `term.chain-gain` |
+| `ctl.level-check` | Plays noise on one speaker so you can set a sensible level while watching the mic meter. It stops by itself after 30 s, or when you change the level. | `ctl.level`, `term.room-noise` |
+| `ctl.start-delay` | Waits a few seconds before playing so you can step away from the mic. Your body reflects sound and would end up in the measurement. | — |
+| `term.periodic-noise` | Noise that repeats exactly, like a loop. Because the loop fits the analysis exactly, every frequency is measured cleanly without blurring. | `term.period`, `term.pink-noise` |
+| `term.period` | How long one loop of the test noise is (about 1.4 s). Sound reflections in the room must have died down within that time; in big halls the app may need longer loops. | `term.periodic-noise` |
+| `term.segment` | One step of the measurement pattern: the noise loop played twice, the first time to let the room settle. | `term.cyclic-prefix`, `term.block` |
+| `term.cyclic-prefix` | The first loop of each step is played but not analysed, so the room has reached a steady state. That keeps echoes from one step out of the next. | `term.segment` |
+| `term.separation` | How completely the other speakers are removed from one speaker's result. Around 60 dB means they're effectively gone. | `term.hadamard` |
+| `term.residual-drift` | Clock drift that remains after the correction. It should be about zero; if not, the correction didn't work and the run is graded down. | `term.drift` |
+| `term.drift-correction` | The app measures how far the clocks drift apart over the run and stretches the recording to match, so the timing stays exact over 30 s and more. | `term.drift` |
+| `term.timing-reference` | All speakers in one run are recorded together, so their timing relative to each other is exact. That's what lets the app time sub and mains. | `term.relative-delay` |
+| `term.noise-event` | Something loud happened during part of the run: a door, a cough, a truck. If it hit the bass range, measure again. | `term.snr` |
+| `term.log-sweep` | A sine tone gliding from low to high, the classic measurement signal. Planned for later; the noise method is used now. | `term.multi-noise` |
+| `term.live-tf` | A continuously updating measurement of one speaker, like Smaart's transfer function: you see the response change while you move the mic or adjust something. It's for quick checks; the design uses the exact measurements. | `term.tf`, `term.live-coherence` |
+| `term.clock-discontinuity` | The recording lost or gained a few samples, usually because the computer was busy or USB hiccupped. The timing would be wrong, so the run is rejected. Close heavy apps and measure again. | `term.drift` |
+| `term.phase-unwrapped` | Phase drawn without jumping back at ±180°, so you can see its overall slope. A steady slope means a plain delay. | `term.phase` |
+| `ctl.fade-coherence` | Makes unreliable parts of a curve transparent so you don't read too much into them. Solid = trustworthy, faint = noisy. | `term.snr` |
+| `term.weighted-average` | In the bass, positions a few centimetres apart can differ a lot. This option uses only the positions around the head for the bass, so the filter fits where you actually listen. | `term.cluster`, `term.spatial-average` |
+| `term.cluster` | The positions close around the head (about ±10 cm). They're used for the bass when "Bass from head cluster" is on. | `term.mlp`, `term.weighted-average` |
+| `term.position-spread` | How different the positions are at one frequency. A big spread means no filter can suit all of them there; the room needs other fixes (speaker or seat position). | `term.spatial-average` |
+| `term.var-smoothing` | Fine detail in the bass, where room resonances are real and fixable; broad smoothing in the treble, where details change with every head movement. | `term.smoothing` |
+| `term.complex-smoothing` | Smoothing that keeps magnitude and phase consistent. Needed for phase and group-delay plots to stay meaningful. | `term.smoothing` |
+| `term.schroeder` | Below roughly a few hundred Hz, a room behaves like a set of resonances; above, like a diffuse field. That's why corrections are narrow in the bass and broad above. | `term.room-mode` |
+| `term.noise-floor` | How quiet the impulse response is before the sound arrives. Lower is cleaner: −80 dB is excellent, −40 dB is noisy. | `term.etc` |
+| `term.normalise` | Shifts curves up or down so they meet at one frequency. Good for comparing shapes; turn it off to compare real levels. | — |
+| `term.tilt` | How much the target falls towards the treble, in dB per octave. A gentle downward slope sounds natural in a room; flat often sounds harsh. | `term.target` |
+| `term.bass-shelf` | Extra bass in the target. Rooms and listeners usually want some; too much makes room resonances boom. | `term.target` |
+| `term.dips-excluded` | Narrow dips are ignored when placing the target, so a single cancellation doesn't drag the whole target down. | `term.target-level`, `term.null` |
+| `term.assessment-band` | The range used to decide how high the target sits: only where the speaker really works and the measurement is reliable. | `term.target-level` |
+| `term.held` | Outside its range the filter keeps the value it has at the edge instead of jumping back. Jumping would create an artificial bump. | `term.correction-range` |
+| `metric.max-cut` | The deepest the filter turns any frequency down. Deep cuts are usually room resonances. If one is at a peak only one position shows, check that position. | `term.room-mode` |
+| `ctl.cut-floor` | Limits how deep any cut may go. Useful if a cut only helps one position and hurts others. | `metric.max-cut` |
+| `term.zero-phase` | A filter designed with no delay of its own; in practice it becomes linear phase once it's shifted to be playable. | `term.linear-phase` |
+| `term.sub-hp` | Removes the deepest bass the sub can't play anyway. That saves amplifier power and keeps the sub's cone under control. | `term.crossover` |
+| `metric.summation-loss` | How much level sub and mains lose by not adding perfectly around the crossover. 0 dB is perfect; the alignment scan tries to get close to it. | `term.sub-align` |
+| `term.rolloff-model` | A model of how the sub falls off at its lowest notes. The phase correction undoes the delay this fall-off causes. | `term.lf-phase` |
+| `metric.pre-energy-5` | Energy arriving more than 5 ms before the beat, mostly from the crossover. Very negative values (e.g. −40 dB) are inaudible. | `metric.pre-ringing` |
+| `metric.pre-energy-30` | Energy arriving more than 30 ms before the beat, mostly from the bass phase correction. Lower is better. | `metric.pre-ringing` |
+| `metric.pre-peak` | The loudest single moment before the beat. A distinct pre-echo is easier to hear than spread-out energy. | `metric.pre-ringing` |
+| `metric.pre-onset` | How long before the beat the filter starts to sound at all. Under 2 ms counts as none. | `metric.pre-ringing` |
+| `term.pre-delay` | Room the filter needs before its main peak. It equals the latency. Too short and the filter can't do what it was designed to. | `metric.latency` |
+| `warn.fir-truncation` | The filter had to be cut short and no longer does exactly what was designed. Allow more latency, or turn off the bass phase correction. | `term.pre-delay` |
+| `term.taps` | The filter's length in samples. Long filters are fine for computers; what limits them is the latency they add. | `metric.latency` |
+| `term.windowing` | Cutting the filter to its final length with smooth edges. The app checks afterwards that it still only cuts. | `metric.max-gain` |
+| `metric.gd-low` | How late the lowest bass arrives after correction. Close to zero means tight bass. | `term.group-delay`, `term.lf-phase` |
+| `metric.makeup` | Because the filters only cut, everything gets a bit quieter. This is the gain to add back in your playback system so the music is as loud as before. | `term.cut-only` |
+| `term.input` | A signal coming into the system, such as the left or right channel of the mix. The routing decides which speakers play it. | `term.route`, `term.driver` |
+| `term.driver` | One amplifier output and the speaker (or the woofer or tweeter in a multi-way box) on it. Each gets its own measurement and filter. | `term.band` |
+| `term.route` | A connection from an input to a driver. Each check mark in the matrix is one route; its number is the gain in dB. | `term.input`, `term.driver` |
+| `term.shared-driver` | A speaker that plays the sum of several inputs, typically one sub fed by left and right. Your playback system has to sum them. | `term.route` |
+| `term.band` | The frequency range a driver covers, from its lower to its upper edge. Woofers cover the low part, tweeters the high part. | `term.crossover-edge` |
+| `term.xo-low` | Where this driver's range starts: either a crossover shared with the driver below, a protection filter, or nothing. | `term.crossover-edge`, `term.protect-edge` |
+| `term.xo-high` | Where this driver's range ends: either a crossover shared with the driver above, a protection filter, or nothing. | `term.crossover-edge` |
+| `term.crossover-edge` | The handover point between two drivers, e.g. sub to mains at 200 Hz. It's one shared setting, so both sides always agree. | `term.crossover` |
+| `term.protect-edge` | A filter that protects a driver at the edge of its range, without handing over to another driver, e.g. the sub's lowest-bass cut. | `term.sub-hp` |
+| `ctl.xo-phase` | Zero: drivers add up perfectly in time, at the cost of latency. Minimum: no latency, but a little timing shift at the crossover. | `term.linear-phase`, `term.min-phase` |
+| `term.ref-driver` | The driver the others of an input are timed against, usually the one covering the most range. | `term.sub-align` |
+| `term.timing-ref-driver` | A driver that plays in every measurement run. With many drivers, measuring takes several runs; this one ties their timing together. | `term.timing-reference` |
+| `ctl.route-gain` | How strongly this input feeds this driver. 0 dB = fully; −6 dB = half the amplitude. Usually 0. | `term.route` |
+| `term.driver-group` | Drivers in the same group end up in one multichannel filter file, e.g. both tops in one stereo file. | — |
+| `term.level-group` | Everything connected by routes shares one target level, so sub and mains meet at the same level at the crossover. | `term.target-level` |
+| `ctl.template` | Fills in a common setup (stereo, stereo + sub, …) so you don't build the matrix by hand. Adjust it afterwards. | — |
+| `term.spl` | How loud it is at the mic. Until the calibration is verified it shows relative dBFS: good for comparing, not an absolute SPL reading. | `term.weighting`, `term.leq` |
+| `term.weighting` | A-weighting reflects how ears hear at moderate levels (less bass); C keeps most of the bass; Z is unweighted. Venue limits usually use A. | `term.spl` |
+| `term.time-weighting` | How quickly the meter reacts: Fast follows drum hits, Slow is calmer and easier to read. | `term.spl` |
+| `term.leq` | The average level over time, counting loud moments by their energy. Noise limits are almost always written as Leq over a period. | `term.spl` |
+| `term.lcpeak` | The loudest instantaneous peak. Hearing-safety rules limit it separately from the average. | `term.spl` |
+| `ctl.din-15905` | A German rule for event sound levels: average over 30 min at most 99 dB(A), peaks at most 135 dB(C). Shown here only as a guide at the mic position. | `term.leq`, `term.lcpeak` |
+| `term.rta` | A live picture of how loud each frequency band is at the mic right now. Pink noise looks flat; music looks lumpy. | `term.pink-noise` |
+| `term.resolution-limited` | The analysis can't separate very narrow bands at very low frequencies in real time. Those bands are merged and greyed rather than showing fake detail. | `term.rta` |
+| `term.programme-input` | The actual mix you're playing, fed to the app for analysis. Comparing it with the mic shows what the room and system change. | `term.rta-diff` |
+| `term.rta-diff` | The mic spectrum minus the programme spectrum: a rough idea of how the room and system colour the music. Rough only: for a real measurement use Measure. | `term.tf` |
+| `term.snapshot` | Freezes the current spectrum so you can compare later readings with it, e.g. before and after a change. | `term.rta` |
+| `term.take` | Each time you measure a position you get a take. Re-measuring keeps the old take, so you can compare or go back. | `term.stale` |
+| `term.verify` | After loading the filters into your playback system, measure through it to check that reality matches the prediction. | `term.prediction` |
+| `term.reference` | Pins the current result so you can see whether your next tweak improves or worsens it. | `term.variant` |
+| `term.invalid` | Something can't be used at all any more, e.g. the sample rate changed or a driver was removed. The badge tells you how to fix it. | `term.stale` |
+| `term.learning-mode` | Shows these explanations directly in the tooltips, plus hints on plots and results. Turn it off when you know your way around. | — |
+| `term.db` | The unit for level differences. Every 6 dB doubles the signal's amplitude; 10 dB sounds roughly twice as loud; 1 dB is a small but audible change. | `term.db-rel` |
+| `term.octave` | Doubling the frequency is one octave: 50, 100, 200, 400 Hz … Smoothing like 1/3 octave averages over a third of that step. | `term.smoothing` |
+| `term.pink-noise` | A hiss that has the same energy in every octave, so it sounds balanced and looks flat on a spectrum analyser. | `term.rta` |
+| `term.polarity` | Flipping a signal upside down. If sub and mains cancel at the crossover, flipping one of them can make them add up instead. | `term.sub-align` |
+| `term.pin-take` | Old takes keep their results but drop the large raw audio to save space. Pin a take if you might want to re-analyse it later. | `term.take` |
+| `term.run-monitor` | While a measurement runs you see three things: what the mic hears, the room's own noise, and each speaker's result building up block by block. If something looks wrong, press STOP; nothing is saved. | `term.interim-result` |
+| `term.stimulus-spectrum` | The test signal as the computer sends it. It always looks flat for pink noise. It sits at a different height than the mic curve because amplifiers, speakers and the mic all change the level; that's normal. | `term.pink-noise`, `term.rta` |
+| `term.ambient-ref` | The room's background noise, recorded a moment before the test signal starts. The further the mic curve is above it, the cleaner the measurement. | `term.room-noise`, `term.snr` |
+| `term.interim-result` | Each speaker's response so far, updated after every block. It's a preview: phase and timing come only with the final analysis, and the top octave may still shift. | `term.convergence` |
+| `term.convergence` | Each block refines the result. If the change from block to block gets small (below 0.2 dB) and the quality number rises, the measurement is settling as it should. | `metric.block-delta`, `term.q10` |
+| `metric.block-delta` | How much the result changed with the latest block. Small numbers mean it has settled; large ones mean something disturbed the measurement. | `term.convergence` |
+| `term.unsettled` | The result jumped between blocks: someone walked past, a door slammed, or the mic moved. Let the run finish and check the grade, or stop and measure again. | `term.noise-event` |
+| `term.monitor-dock` | The strip at the bottom with the big level number and the live spectrum. It stays put while you switch views, so you always see what the mic hears. | `term.spl`, `term.rta` |
+| `term.live-lane` | The live spectrum: what the mic hears right now, band by band. | `term.rta` |
+| `term.context-lane` | A second, smaller curve area under the live spectrum showing what you're working on in this view, e.g. the target and the predicted result in Design. | `term.target`, `term.prediction` |
+| `ctl.dock-size` | Make the dock a thin strip to give the view more room, or open the dashboard to see it large. It never disappears completely while audio is open. | `term.monitor-dock` |
+| `term.clip-led` | A warning light for the mic input. If it's red, the mic signal was too loud at some point; reset it by clicking, lower the level and check again. | `term.clipping` |
+| `term.hf-preliminary` | The very top of the frequency range is the last part to settle during a run. Wait for the final result before judging it. | `term.interim-result` |
+| `term.drift-provisional` | While the run is still going, the clock correction is a first estimate. The final result uses the whole run and is more exact. | `term.drift` |
+| `term.snr-source` | After the first block the quality estimate comes from the room noise; from the second block on it comes from comparing blocks, which is more reliable. | `term.snr` |
+| `term.sample-rate` | How many audio values per second the device uses: 44.1, 48 or 96 thousand. Measuring, designing and playing back must all use the same rate, so pick it once per session. | `term.sample` |
+| `term.base-latency` | A delay the browser adds before sound leaves the computer. It doesn't affect the measurement, because timing is measured from the sound itself. | — |
+| `term.discrete-channel` | Each output is used on its own, without the computer mixing channels together. That's needed so each speaker can be measured separately. | `term.channel-map` |
+| `term.channel-map` | The list of which output feeds which speaker. Get it right first: everything else is calculated per output. | `ctl.identify` |
+| `term.role` | What a speaker does (left, right, sub, …). It sets sensible defaults for its colour and frequency ranges. | `term.channel-map` |
+| `term.input-processing` | Browsers like to "clean up" microphone audio for calls (echo cancelling, noise removal, auto level). For measuring, all of that must be off, and the app checks it. | — |
+| `term.sensitivity` | How the mic's digital level relates to real sound pressure. Only needed for absolute dB SPL readings; the correction doesn't depend on it. | `term.spl` |
+| `term.uncalibrated` | No calibration file is loaded. Bass results are still fine; the treble may be a few dB off because the mic's own response isn't removed. | `term.cal-file` |
+| `term.wav-float` | The filter files are saved as high-precision audio files that most convolution plugins and processors can load. | `term.convolution` |
+| `term.metadata` | A small file next to the filters that says how to use them: delays, latency, gains, which channel is which. | `term.gains-statement` |
+| `term.session-file` | Everything from this venue (measurements, settings, designs) in one file. Keep it to redesign later without measuring again. | `term.autosave` |
+| `term.autosave` | Your work is saved in this browser automatically. Clearing browser data deletes it, so export a session file for anything you want to keep. | `term.session-file` |
+| `term.dsp` | The filter calculations run in your browser using Python. It loads the first time it's needed and then stays ready. | — |
+| `term.gains-statement` | Two lists in the export: what the filter files already do, and what your playback system still has to do (gains, summing, sample rate). | `term.playback-must-provide` |
+| `term.playback-must-provide` | Settings outside the filter files that your playback system must apply, or the result won't sound as predicted. | `term.gains-statement` |
+| `term.feed-sum` | A speaker fed by several inputs (like a sub for L and R) has to get their sum. If your system averages instead, add the stated extra gain. | `term.shared-driver` |
+| `term.export-record` | A note of when you exported and from which design, so the app can tell you when your files are out of date. | `term.stale` |
+| `term.preview` | Plays test noise through the designed filters so you can hear the correction before using it elsewhere. It's a test, not for shows. | `term.offline-render` |
+| `term.offline-render` | The filtered sound is calculated completely first, checked for safety, and only then played. Nothing can change while it plays. | `term.preview` |
+| `metric.preview-latency` | How long the preview takes from input to speaker. Long filters at high sample rates may stutter on a busy computer. | `metric.latency` |
+| `term.convolution` | How a filter file is applied to sound: every output sample is a weighted sum of recent input samples. Every convolver does this. | `term.taps` |
+| `term.db-rel` | dB without an absolute reference: you can compare curves with each other, but the numbers aren't sound pressure. | `term.db` |
+| `term.log-axis` | The frequency axis is stretched so every octave gets the same width. That's how we hear, and it keeps the bass readable. | `term.octave` |
+| `term.ppm` | A tiny ratio used for clock differences: 10 ppm means the clocks drift apart by 0.6 ms per minute. | `term.drift` |
+| `term.sample` | One audio value. At 48 kHz there are 48,000 per second, so one sample is about 0.02 ms. | `term.sample-rate` |
+| `term.speaker` | A physical speaker box. A passive box is one way; an active 2-way box has separate amplifier outputs for woofer and tweeter. | `term.way` |
+| `term.way` | One part of a speaker covering one frequency range, with its own amplifier output, e.g. the tweeter of a 2-way box. | `term.speaker`, `term.band` |
+| `term.stimulus-protection` | Tweeters and midrange drivers can be damaged by bass. einmessen never plays below this frequency to such a driver. Use the manufacturer's minimum crossover. | `term.way` |
+| `ctl.identify-heard` | Tell the app which speaker actually played. If it's the wrong one, it can swap the outputs for you. | `ctl.identify` |
+| `ctl.check-outputs` | Plays each output in turn, one click each, so you can confirm every speaker is where you think it is. | `ctl.identify-heard` |
+| `term.output-name` | Give outputs names you recognise, like "Amp 1 A", so the routing is easier to read. | — |
+| `term.device-profile` | Remembers your output names and setups for this device, so the next time you can reuse them with one click. | `term.output-name` |
+| `ctl.guide-me` | Answer a few questions about your system and the app builds the routing for you. You can change everything afterwards. | `ctl.template` |
+| `ctl.view-speakers-matrix` | Speakers shows one card per box, easier to start with. Matrix shows everything in a dense table, faster once you know it. | `term.speaker` |
+| `term.live-coherence` | How trustworthy each frequency is right now, from 0 to 1. Faded or missing parts of the curve are unreliable at the moment, e.g. because of noise. | `term.coherence` |
+| `ctl.live-source` | Choose what to watch: one speaker on its own, or a whole input through your playback system to see the finished result. | `term.continuous-verify` |
+| `ctl.tf-averaging` | How many recent frames are averaged. Few frames react quickly but jump around; many frames are calm but slow. | `term.live-tf` |
+| `ctl.freeze-delay` | The app removes the sound's travel time so the phase stays readable. Freeze it if you want changes in timing to show up in the phase. | `term.phase` |
+| `ctl.live-extend` | The live measurement stops after two minutes for safety. Click to keep going for another two minutes. | `ctl.stop` |
+| `term.reference-trace` | A frozen curve you saved, shown dashed, so you can see what changed since. | `term.snapshot` |
+| `term.continuous-verify` | Play test noise through your playback system with the new filters and watch how close the result is to the prediction. | `term.verify`, `term.prediction` |
 
 ### 3.5 Help panel
 
@@ -917,7 +1175,7 @@ Limit: {active limit} dBFS RMS per channel. Start level: {level} dBFS RMS.
   output first".
 - Double-click protection: a start button ignores further activations for 1 s.
 - Every output has a fixed maximum duration: measurement = its computed length + 2 s tail; level check 30 s; identify 1 s;
-  live TF 120 s (extendable by explicit `+60 s`). The app stops itself at the end.
+  live TF 120 s per program (extendable by an explicit `+120 s`, §13.3). The app stops itself at the end.
 - Switching between views (steps) never starts or stops output; the output band stays visible in every view.
 - Page hidden (tab switch, minimised window) during output: **output stops and a running measurement is aborted** (STOP
   isn't visible and timers are throttled; architecture §3.1, AD A-14). On return: banner `Output stopped because the tab was
@@ -940,12 +1198,13 @@ Active (live band; the whole top bar gets the `--live` bottom border):
 - `Level ▾` opens the level popover (also embedded in Setup section 4):
   - Horizontal slider −80…−20 dBFS (the scale shows context above the cap; the handle can't go there). The region above the cap is drawn with `--cap-hatch` and a vertical cap line labelled
     `cap −30`. The handle stops at the cap; the numeric field clamps and flashes `--warn` for 600 ms if you type more.
-  - Buttons `−6` `−1` `+1` `+3`. Arrow keys ±1 dB, Shift ±3 dB. During a **level check**, raising is limited to +3 dB per
-    action, at most one raise per 500 ms (lowering is unlimited). Changes ramp over 50 ms.
+  - Buttons `−6` `−1` `+1` `+3`. Arrow keys ±1 dB, Shift ±3 dB. Changes ramp over 50 ms. (Raising while a level check
+    plays, limited to +3 dB per action and one raise per 500 ms, is **later (D-033)**: it needs a governed live gain. Until
+    then the interim below applies.)
   - **Interim (engine has no live gain yet):** any level or trim change during a level check stops it. Inline in the
     level-check row, not as a toast: `Stopped: level changed to −42.0 dBFS. Start again to hear it.` Next to it the start button
-    with the updated label, not focused and never auto-restarted. If the engine gets a governed live gain (AE), the +3 dB /
-    500 ms rule above applies instead.
+    with the updated label, not focused and never auto-restarted. The AE has confirmed this interim; the governed live gain
+    with the +3 dB / 500 ms rule is later (D-033).
   - During a **measurement run** the level is locked (it would change the stimulus): the control is disabled with that reason.
     STOP is the only way to change anything. Identify (1 s) also uses a fixed level.
   - Per-channel trims (0…−20 dB) listed below with channel chips. Effective level per channel shown: `Sub −43.0`.
@@ -1215,14 +1474,201 @@ Automation profile stays active until you confirm. A reload returns to it.
 
 ---
 
-## 9. Setup: speakers & routing editor (D-034) — DRAFT sketch
+## 9. Setup: speakers & routing (D-034, owner request 2026-12-22 "neat interfaces for speaker and channel assignment") — concept v2
 
-Data model: architecture §11.2 `Topology` (inputs, drivers with `band.low/high`, routes, `refDriver`, `timingRefDriver`,
-`validateTopology()` → `TopologyIssue[]`). This replaces the channel map (§1.4 item 2) and §8.3–§8.5/§8.7 once it's scheduled.
-Until then §1.4 stays as is. Priorities: matrix + driver table + validation **P0**; band strip **P1**; dragging band edges
-**P2**.
+Data model: architecture §11.2 `Topology` (inputs, drivers with band edges, routes, `refDriver`, `timingRefDriver`,
+`validateTopology()` → `TopologyIssue[]`), plus the UI additions requested in §9.F. This replaces the channel map (§1.4 item
+2) and §8.3–§8.5/§8.7 once it's scheduled. Until then §1.4 stays as is.
 
-### 9.1 Layout
+Owner (verbatim): *"Have UX think about neat interfaces for configuring things like speaker and channel assignment that is
+not hard coding our setup, easy to understand and to use."*
+
+### 9.A Three interaction models compared
+
+| | **A. Matrix + driver table** (§9.1–§9.5) | **B. Patchbay graph** (inputs → drivers as nodes, cables) | **C. Speaker builder** ("add a speaker → 1/2/3-way → outputs") |
+|---|---|---|---|
+| Mental model | DSP processor / console routing page | Patch cables, signal flow | Physical boxes on the stage |
+| Pros | Dense, every number visible, fast with the keyboard, scales to 16+ outputs, familiar from speaker processors | Shows signal flow and shared drivers at a glance; good for explaining | Matches how people think ("I have two 2-way tops and a sub"); defaults per box type; hard to build nonsense |
+| Cons | Abstract for newcomers; the "why" of a route isn't visible; crossovers are cell contents | Crossovers don't fit a cable view; cluttered beyond ~8 drivers; slow to edit precisely; drag-heavy (poor on touch and keyboard) | Unusual routings (one input into many boxes, delay fills fed from a mix) need an escape hatch; less dense |
+| Pros (D-038) | ★★★ | ★ | ★★ |
+| Newcomers (D-038) | ★ | ★★ | ★★★ |
+| Accessibility / keyboard | ★★★ | ★ | ★★ |
+
+**Recommendation:** C as the default view and A as the pro view of the **same** model, switchable with a segmented control
+`Speakers | Matrix` (remembered per browser). B isn't an editor: a **read-only routing diagram** (P2) in the help panel and in
+Learning mode, generated from the model, for explaining. Both editors edit the same Topology, so switching never loses or
+converts anything.
+
+### 9.B Speakers view (default) — mockup 1440×900, Setup section 2
+
+```
+┌ 2 Speakers & routing ─ [Speakers | Matrix] ─ Template ▾ ─ [Guide me…] ─ [▶ Check all outputs…] ──── ✓ valid · 5 drivers · 1 run ┐
+│ Inputs:  [L] [R]  + input                                                   Profile limit: outputs 1–3 (strict) ⓘ          │
+│ ┌ Main L · 2-way ───────────────┐ ┌ Main R · 2-way ───────────────┐ ┌ Sub · shared Σ ──────────────┐ ┌ + Speaker ──────┐ │
+│ │ plays  L                      │ │ plays  R                      │ │ plays  L + R                 │ │ full-range      │ │
+│ │ ■ Low   out 1 ▾  ▶ ✓ heard    │ │ ■ Low   out 3 ▾  ▶ — not yet  │ │ ■ Sub   out 5 ▾  ▶ ✓ heard   │ │ 2-way · 3-way   │ │
+│ │   ⇄ XO1 1.6 kHz LR4 zero      │ │   ⇄ XO2 1.6 kHz LR4 zero      │ │   ⛨ HP 25 Hz LR4 min         │ │ sub · custom    │ │
+│ │ ■ High  out 2 ▾  ▶ ✓ heard    │ │ ■ High  out 4 ▾  ▶ — not yet  │ │   ⇄ XO3 100 Hz LR4 zero      │ └─────────────────┘ │
+│ │   stim HP 800 Hz ✓ confirmed  │ │   stim HP 800 Hz · confirm?   │ │                              │                     │
+│ │ ▕▁▂▅██████▇▇▇▆▆▅▅▅▅▅▅▅▅▅▅▅▅▏ │ │ ▕▁▂▅██████▇▇▇▆▆▅▅▅▅▅▅▅▅▅▅▅▅▏ │ │ ▕███▇▅▂▁                   ▏ │                     │
+│ │ group Mains · trim 0.0 · ⋯    │ │ group Mains · trim 0.0 · ⋯    │ │ group Sub · trim 0.0 · ⋯     │                     │
+│ └───────────────────────────────┘ └───────────────────────────────┘ └──────────────────────────────┘                     │
+├ Bands per input ───────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ L  ▕Sub ███████▏▕Main L Low ███████████▏▕Main L High ████████████████████████▏      20 Hz … 20 kHz                      │
+│ R  ▕Sub ███████▏▕Main R Low ███████████▏▕Main R High ████████████████████████▏                                          │
+├ Outputs ───────────────────────────────────────── [Used ✓] [Unused] [Search…] ─ device: {output device} (16) ─ Names… ─┤
+│ 1 Main L Low · 2 Main L High · 3 Main R Low · 4 Main R High · 5 Sub · 6–16 unused                                     │
+└────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+- **Speaker cards** (240 px wide, wrap to rows): name, kind (`full-range`, `2-way`, `3-way`, `sub`, `custom`), what it plays
+  (input chips, multi-select; more than one input = shared Σ), and one row per **way** (driver):
+  - colour swatch, way name, output select (`out 1 ▾`, with output names if given, used outputs disabled, outputs blocked by the
+    safety profile disabled with the reason), `▶` Identify, identification state (`✓ heard`, `— not yet`, `✕ mismatch`);
+  - its band edges in the compact form of §9.2 (shared `⇄`, protection `⛨`). Between two ways of the same box, the crossover
+    is created automatically as one shared edge.
+- A mini **band strip** per card (the box's ways on a log-f axis) and, below the cards, the full **bands per input** strip
+  (§9.1) with gap/overlap hatching. Both update live while editing.
+- Card footer: group, trim, `⋯` (rename, duplicate, change kind, delete with undo).
+- `+ Speaker` card: choosing a kind adds a card with default ways, default edges (§9.D) and the next free outputs.
+- Header: `Template ▾` (§9.3), `Guide me…` (§9.C), `▶ Check all outputs…` (§9.E), and the validation summary.
+- The profile-limit chip shows which outputs the active safety profile allows (strict: 1–3), from `governor.allowedOutputs()`,
+  with a tooltip naming the reason (`describePolicy()`). Display only; the governor still enforces.
+- **Validation** as in §9.4, on the card/way/edge it concerns, with a plain-language line in Learning mode (e.g. `Main L's
+  tweeter has no protection filter, so it would get bass. Add a high-pass.`).
+
+**Ways and colours:** drivers get a colour per speaker (palette §2.3, speaker order), and ways of a multi-way box share the
+hue with a pattern: `low` solid, `mid` dashed 6-3, `high` dotted 2-3 (traces and chips). Beyond 8 speakers, colours repeat with
+a numeric badge. Names default to `{speaker} {way}` (`Main L Low`).
+
+### 9.C Guided setup: "What do you have?" (mini-wizard, `Guide me…`)
+
+A 5-step panel inside Setup section 2 (not a modal; the dock and STOP stay visible). Every step has `Back`, `Skip` and a live
+preview of the resulting cards and band strip on the right. It produces a normal Topology, editable afterwards.
+
+1. **Programme:** `Stereo (L, R)` · `Mono` · `L C R` · `Custom: [n] inputs`.
+2. **Main speakers:** kind (`full-range` · `2-way active` · `3-way active`) and count per input (default 1 per input).
+   Learning line: "Active = each way has its own amplifier output. If your boxes have one input each, choose full-range."
+3. **Subs:** `none` · `1 shared (all inputs summed)` · `1 per side` · `custom`.
+4. **Outputs:** auto-assigned in order (Main L Low → 1, Main L High → 2, …). A list lets you change each; outputs blocked by the
+   safety profile are skipped automatically, with a note.
+5. **Check:** `▶ Check all outputs…` (§9.E) or `Later`.
+
+At the end: `Done — 2 inputs, 3 speakers, 5 drivers` and the speakers view. Crossover values come from the defaults (§9.D),
+marked `default — adjust or measure` until changed.
+
+### 9.D Defaults (decided by UX, AE to confirm; all are editable examples)
+
+| Template / kind | Ways and edges | Routes / groups |
+|---|---|---|
+| `2.0 stereo` | 2 × full-range, no edges | L → Main L, R → Main R; group `Mains` |
+| `2.1` | 2 × full-range + 1 sub; ⇄ 100 Hz LR4 zero; sub ⛨ HP 25 Hz LR4 min | L, R → mains; L + R → sub at 0 dB each (sum, AE: the design assumes the sum; −6 dB would leave the sub 6 dB short); groups `Mains`, `Sub` |
+| `2-way active stereo` | per side low + high; ⇄ 1.6 kHz LR4 zero; high: stimulus limit **to confirm** (prefilled 800 Hz = XO/2) | per side; group `Mains` |
+| `2-way active + sub` | as above + sub; ⇄ 100 Hz; sub ⛨ HP 25 Hz | as 2.1 |
+| `3-way active + sub` | low/mid/high + sub; ⇄ 250 Hz, ⇄ 2.5 kHz, sub ⇄ 100 Hz; mid stimulus HP automatic 125 Hz (XO/2); high: stimulus limit **to confirm** (prefilled 1.25 kHz); sub ⛨ HP 25 Hz | as 2.1 |
+| `L C R + sub` | 3 × full-range + sub; ⇄ 100 Hz; sub ⛨ HP 25 Hz | L, C, R → their mains; L + C + R → sub |
+| `Custom` | empty | — |
+
+- All template values are labelled `example — check against your speaker`. Once a measurement exists, the measurement-based
+  suggestion (§9.E, architecture §11) is offered instead, as a suggestion only.
+- The owner example (2 tops + 1 sub at 200 Hz / 22 Hz) is the `2.1` template with other values. It isn't a default.
+- **Two subs:** `1 per side` works in v1 (aligned per side, warning `cross-sum-ignored`); several shared subs work with
+  independent alignment and the warning `multi-sub-independent`. Joint alignment comes later (D-034).
+- **Stimulus protection (safety, AE engine-spec E-03b):**
+  - Two different things, kept apart in the UI: a **protection edge ⛨** is part of the designed filter (§9.2); the **stimulus
+    limit** (`drivers[].protectionHpHz`, chip `stim HP 800 Hz`) is the driver's physical limit and only affects what einmessen
+    plays to it (Identify, level check, measurement). It's never a design edge.
+  - **Mandatory** for ways `mid` and `high`, and for any driver whose lower crossover is ≥ 500 Hz: the stimulus is high-passed
+    at max(`protectionHpHz`, lower XO/2), LR4. Optional for `sub`, `low` and `full` (off by default: the sub's low end
+    is needed for the roll-off model).
+  - Applies to Identify, level check and measurement. The engine applies it in the spectrum of the periodic stimulus, so the
+    measurement stays exact.
+  - **The level isn't renormalised:** the set level is that of the unfiltered pink, and the filtered output is quieter. The way
+    row shows it: `stimulus HP 800 Hz · plays −47.1 dBFS RMS at level −40` (tooltip `term.stimulus-protection`).
+  - **A `high` way's stimulus limit (`protectionHpHz`) must be confirmed by the user**, never taken from a default silently: the field is prefilled
+    with XO/2 and shows `confirm: manufacturer's minimum crossover?` with a `Confirm` button. Until confirmed, `▶` and
+    measurements including this driver are disabled with "Confirm the tweeter's protection filter first". A compression driver
+    often needs more than a dome tweeter.
+  - A `mid`/`high` way without any lower edge → error `unprotected-hf-driver`; its `▶` is disabled.
+- Defaults are marked `default` in the card until edited; Design shows the same edges (§9.2) and marks them `from Setup`.
+
+### 9.E Physical identification ("which speaker did you hear?")
+
+- **Identify** (`▶` per way): 1 s band-limited pink (§9.D) at the current level (≤ cap, safety §5.3; the checklist applies). The
+  dock shows the output line and the mic RTA (§12.4), so you also *see* low vs high.
+- After the burst, an inline question in the row (no modal, no sound): `What did you hear? [Main L Low ✓] [another speaker ▾]
+  [nothing] [several]`.
+  - `✓` marks `heard` (timestamped).
+  - `another speaker` → pick it → offer `Swap outputs 1 ↔ 3` (one click, undoable).
+  - `nothing` → hints: amp on? routing in the playback chain? mute? The row stays `not yet`.
+  - `several` → hint: the output feeds more than one box, or a crossover outside einmessen is in the chain.
+- **Check all outputs…**: a walkthrough over all drivers in order, one row at a time. **Each burst needs its own click** on
+  `▶ Play output n` (no auto-advance into sound, §5.3); the next row is highlighted after an answer. Progress `3/5 checked`.
+- Identification state is stored as `session.setup.identify {driverId: {result, at}}` and is invalidated automatically when the
+  topology or the device changes. Measure shows `! 2 drivers not identified yet` as a
+  warning (not blocking).
+- **Automatic detection (P2, audio only after D-044).** It has to be safe for unknown outputs (a tweeter could be on any of
+  them), so it never starts full band. Per output, a descending probe at −45 dBFS:
+  1. Start with the stimulus HP at 2 kHz.
+  2. Lower the HP one octave at a time (1 k, 500, 250, 125 Hz, full band), but only while the response one octave below the
+     current HP stays within 12 dB of the in-band level.
+  3. Otherwise stop: it's a mid/high driver with its lower edge there.
+
+  Then suggest the type from the −10 dB edges (sub: upper < 200 Hz; tweeter: lower > 1 kHz; mid: lower 100–500 Hz and upper
+  2–8 kHz; otherwise woofer/full-range), and a crossover per neighbouring pair (geometric mean of the overlapping −6 dB points,
+  rounded). The UI shows a per-output progress (`out 2: probing 500 Hz…`) and suggestion chips (`Looks like a tweeter
+  (−10 dB at 1.9 kHz)`, `Use`). The user confirms type, crossover and protection HP; nothing is applied silently.
+
+### 9.F Device-agnostic outputs and device profiles
+
+- The app knows only the chosen output device's **label and channel count**. Outputs are `1…n`; no system names are assumed.
+- **Output names**: `Names…` opens an inline list to name outputs (`Amp 1 A`, `Rack 2 ch 3`). Names appear in all selects next to
+  the number (`3 · Amp 2 A`).
+- **Many channels**: the outputs bar filters `Used` / `Unused` / search; selects show used + the next 8 unused first, then
+  `More…`. Default view shows used outputs only once more than 16 exist.
+- **Device profiles**: saved per device label + channel count (output names and named topologies, e.g. `Club X`, `Home`). When
+  the same device is opened again: `ⓘ Saved setups for this device: [Club X] [Home]`. One click applies one (with undo), never
+  automatically. Stored per browser (IDB settings `device:<hash>`, architecture §11.2); the session keeps a snapshot of the
+  output names, so exports stay self-contained.
+- Wording rule (D-039): only `output device`, `output 1…n`, the device's own label and the user's names. Never a DAW, a virtual
+  device or a product as a concept.
+
+### 9.G Effects on other parts
+
+- **Monitor dock / Measure:** Identify and level checks show the output line in the dock's live lane (§12.4). Measure lists
+  drivers grouped by speaker (`Main L: Low ● High ●`), with the way patterns of §9.B in all traces. The runs line counts drivers.
+  Unidentified drivers produce a warning before the first run.
+- **Design:** edges come from Setup (`from Setup`), editable in both places (§9.2).
+- **Export:** groups from the speaker cards (default `Mains`, `Sub`); one file per group or per driver (architecture §6).
+- **Glossary (D-038):** new keys `term.speaker`, `term.way`, `term.stimulus-protection`, `ctl.identify-heard`,
+  `ctl.check-outputs`, `term.output-name`, `term.device-profile`, `ctl.guide-me`, `ctl.view-speakers-matrix` go into §3.3 with
+  learn texts in the next glossary batch (after the current sync is confirmed).
+
+### 9.H Priorities
+
+| Item | Prio |
+|---|---|
+| Speakers view (cards, ways, outputs, edges compact, validation, mini band strip), templates, defaults §9.D, stimulus protection | P0 |
+| Identify per way + "what did you hear?" + swap fix | P0 |
+| Matrix view (§9.1–§9.5) as the pro view of the same model, switch `Speakers \| Matrix` | P0 |
+| Bands-per-input strip with gap/overlap hatching | P0 (was P1: newcomers need the visual feedback) |
+| Guided setup (`Guide me…`) | P1 |
+| Check-all walkthrough, output names, filter/search | P1 |
+| Device profiles (saved setups per device) | P1 |
+| Routing diagram (read-only patchbay) in help/Learning mode | P2 |
+| Automatic driver/crossover detection | P2 (audio only after D-044) |
+| Dragging band edges in the strip | P2 |
+
+### 9.I Owner questions (collected, not blocking; D-044)
+
+1. Are the template crossover defaults (§9.D, 100 Hz / 1.6 kHz / 250 Hz + 2.5 kHz) sensible starting points for your use, or
+   should templates require an explicit value?
+2. Two subs: one per side and several shared subs work in v1 with per-side / independent alignment and a warning. Is joint
+   alignment of several subs needed soon?
+3. Saved device profiles per browser: wanted (P1)?
+4. Automatic detection by measurement (P2): interested?
+
+### 9.1 Matrix view (pro): layout
 
 Setup section 2 becomes **Speakers & routing**: one card, full main width, three parts stacked.
 
@@ -1282,8 +1728,7 @@ fcHz, type, order, phase}`. A driver's `band.low/high` reference an edge or are 
 
 ### 9.3 Templates
 
-`2.0 stereo` · `2.1 — L/R mains + shared sub` (example values 200 Hz / 22 Hz) · `2-way stereo` (woofer + tweeter per
-side) · `2-way stereo + shared sub` · `L C R + shared sub` · `Custom (empty)`. A template fills drivers on outputs 1…n,
+The template list and its defaults are in §9.D (shared by both views). A template fills drivers on the next allowed outputs,
 creates inputs and routes, sets refs and the timing reference. Applying a template over an existing topology asks
 `Replace the current routing (3 drivers, 2 inputs)? Measurements of drivers that disappear stay in the session but are
 excluded.` with Cancel as the default.
@@ -1298,14 +1743,20 @@ excluded.` with Cancel as the default.
 | `duplicate-output` | Out cell ✕ | Output {n} is already used by {driver}. |
 | `output-out-of-range` | Out cell ✕ | Output {n} doesn't exist on this device ({m} outputs). |
 | `unknown-ref` / `ref-driver-not-routed` | ref select ✕ | Reference driver must be one this input feeds. |
-| `input-unrouted` | input header ! | {input} feeds no driver. |
-| `driver-unrouted` | row ! | {driver} gets no input; it won't be designed. |
+| `input-unrouted` | input header ! (warning) | {input} feeds no driver. Fine if it's an unused programme channel. |
+| `driver-unrouted` | row ! (warning) | {driver} gets no input; no filter is exported for it. |
 | `timing-ref-missing` | ⏱ column ✕ | Pick one driver as the timing reference for measurement runs. |
 | `band-invalid` | edge cells ✕ | Low edge must be below the high edge. |
 | `xo-mismatch` | edge cells ✕ | These drivers should share one crossover here. Link them to the same ⇄ edge. |
 | `band-gap` | band strip ! (warning > ⅓ oct; info ⓘ below) | Gap {f1}–{f2} Hz between {a} and {b} for input {input}. |
 | `band-overlap` | band strip ! (warning > ⅓ oct; info ⓘ below) | {a} and {b} overlap {f1}–{f2} Hz for input {input}. |
 | `shared-driver` | Σ badge (info) | Fed by the sum of {inputs}. Your playback system must sum them (see export notes). |
+| `unprotected-hf-driver` | way row ✕ | {driver} is a {mid/high} way without a lower edge or protection filter. Set one before it can play. |
+| `driver-in-several-speakers` | card ✕ | {driver} belongs to more than one speaker. Remove it from one of them. |
+| `speaker-kind-mismatch` | card ! | {speaker} is set as {kind} but has {n} ways. Change the kind or the ways. |
+| `cross-sum-ignored` | sub cards ! | One sub per side: alignment is per side; bass summing across sides (Sub L with Main R) isn't optimised. |
+| `multi-sub-independent` | sub cards ! | Several shared subs are aligned independently. Joint alignment comes later. |
+| `field-invalid` | the field ✕ | {field}: {reason} (e.g. not a number, out of range). |
 | `duplicate-id` | summary only | Internal error: duplicate id. Please keep the session file. |
 
 - Severities: error ✕ (blocks), warning ! (shown), info ⓘ (shown in the row tooltip and the summary count, not highlighted).
@@ -1331,26 +1782,9 @@ The table and matrix form one grid. Arrows move between cells, Enter edits, Esc 
   drivers get the summing statement from meta.json: `Feed {driver} with Σ(input × gain). If your system averages instead of
   summing, add +20·log10(n) dB.`
 
-### 9.7 Tooltip texts (go into §3.3 together with the implementation, so the glossary test stays green until then)
+### 9.7 Tooltip texts
 
-| Key | Term | Short | Why |
-|---|---|---|---|
-| `term.input` | Input | A programme channel coming into the system, e.g. L, R or C. | Alignment and level are per input, across the drivers it feeds. |
-| `term.driver` | Driver | One physical output and the speaker (or way) it drives. Measured and filtered on its own. | Every driver gets its own correction within its band. |
-| `term.route` | Route | Connects an input to a driver, with a matrix gain in dB. | One input can feed several drivers (ways); one driver can take several inputs. |
-| `term.shared-driver` | Shared driver (Σ) | A driver fed by the sum of several inputs, e.g. one sub for L and R. | Gets one delay/polarity, scored over all inputs that feed it. |
-| `term.band` | Band | A driver's working range between its low (HP) and high (LP) crossover. | Correction and assessment bands follow it unless overridden. |
-| `term.xo-low` | Low crossover (HP) | High-pass at the bottom of the driver's band. Open = none. | Protects the driver and hands the range below to another driver. |
-| `term.xo-high` | High crossover (LP) | Low-pass at the top of the driver's band. Open = none. | Hands the range above to another driver. |
-| `ctl.xo-phase` | Crossover phase | zero: linear phase after pre-delay. minimum: no pre-ringing, phase rotation. | Zero sums without phase rotation but adds latency and pre-ringing. |
-| `term.ref-driver` | Reference driver | The driver of an input that the input's other drivers are aligned to. | Usually its widest-band driver. |
-| `term.timing-ref-driver` | Timing reference (⏱) | Driver included in every measurement run, so runs share one time axis. | Needed when more than 7 drivers are measured in several runs. |
-| `ctl.route-gain` | Route gain | Matrix gain of this input → driver route, in dB. Default 0. | Separate from the driver trim, which is a measurement-time offset. |
-| `term.driver-group` | Group | Drivers with the same group are exported as one multichannel WAV. | Match how your playback system loads filter files. |
-| `term.crossover-edge` | Crossover (⇄) | One shared filter edge: the top of the lower driver and the bottom of the upper one. | Shared, so neighbours can't disagree. Editing it changes both. |
-| `term.protect-edge` | Protection filter (⛨) | A driver's own high- or low-pass with no neighbour, e.g. a sub's 22 Hz HP. | Keeps energy the driver can't reproduce out of the filter. |
-| `term.level-group` | Level group | Inputs and drivers linked by routes. They share one target level. | Linked drivers must meet at the same level, or the sum fails. |
-| `ctl.template` | Template | Fills drivers, inputs and routes for a common layout. Everything stays editable. | Faster than building the matrix by hand. |
+Moved into the central glossary, §3.3 group *Routing*, with learn texts in §3.4.
 
 ---
 
@@ -1400,6 +1834,10 @@ Route `#/dashboard`, nav entry `0 Dashboard` left of `1 Setup`, key `0`. It's th
 with a complete setup opens (otherwise Setup). It produces no sound. The only output-related control is STOP, plus (P1) one
 labelled re-measure button (§10.2.6) that follows all §5.3 rules.
 
+**The dashboard is the monitor dock maximised (D-041, §12.5):** on this view the dock grows upward and fills the main area. Its
+SPL block becomes the SPL tile (§10.2.1), its spectrum pane becomes the RTA panel (live lane, §10.2.4) and the response panel
+(context lane, §10.2.5), plus the tiles and the positions column. There's no second copy of the dock below it.
+
 **Layout at 1440×900** (main area ≈ 1440 × 830 px, rails collapsed by default on this view):
 ```
 ┌ SPL ───────────────────────┬ Meters ──────────────────────────┬ Status ───────────────────────────┐
@@ -1447,7 +1885,7 @@ and cursor (§4.3); their readouts show both.
   approximations above 10 kHz; the tooltip says "indicative".
 - (P1) Sparkline of the big figure over the last 10 min, and an optional user limit (`Warn above 99 dB(A) LAeq 30 min`) that
   turns the tile border `--warn` with the text `above limit`. It's only a display, the app has nothing to do with the PA's level.
-- The status bar on every view shows a mini readout `LAS 87.4 dB(A)` (P1), clickable to the dashboard.
+- On every other view the same meter is the monitor dock's SPL block (§12.2). No separate status-bar readout.
 
 #### 10.2.2 Meters tile
 
@@ -1604,23 +2042,8 @@ Engine (not UX scope): a continuous live-analysis path for SPL/RTA, and a second
 --trace-programme: #b39ddb;  /* programme RTA, dashed 6-3 */
 /* verified traces: driver/input colour, dotted 2-3; reference traces: driver/input colour, dashed 3-3, 60 % */
 ```
-Tooltip texts (they go into §3.3 together with the implementation; see §9.7 for the reason):
 
-| Key | Term | Short | Why |
-|---|---|---|---|
-| `term.spl` | SPL meter | Weighted level at the mic. Relative dBFS until SPL calibration is verified. | Then dB re 20 µPa, indicative only, not a class 1/2 meter. Never shown as dB SPL without calibration. |
-| `term.weighting` | Weighting | A: hearing at moderate levels. C: flatter, keeps the bass. Z: none. | Noise limits mostly use A (LAeq) and C for peaks (LCpeak). |
-| `term.time-weighting` | Time weighting | Fast 125 ms or Slow 1 s exponential averaging of the level. | Slow is calmer to read; Fast follows transients. |
-| `term.leq` | Leq | Energy-average level over the chosen period (or since reset). | The figure most venue limits are written in. |
-| `term.lcpeak` | LCpeak | Highest C-weighted instantaneous peak since reset. | Hearing-safety limits often cap it (e.g. 135 dB). |
-| `term.rta` | FFT RTA | Real-time spectrum in fractional-octave bands, summed from an FFT. Pink noise reads flat. | Shows what the mic hears right now; not a transfer function. Greyed bands are limited by FFT resolution. |
-| `term.programme-input` | Programme input | An input carrying the mix you're playing, analysed only. einmessen never plays it. | Comparing it with the mic shows what the room and system add. |
-| `term.rta-diff` | Mic − programme | Power ratio of the long-averaged spectra: an approximate magnitude response from music. | No phase, no coherence, biased by room noise and reverb. A quick look, not a measurement. |
-| `term.snapshot` | Snapshot | Frozen copy of the current RTA traces, named and stored in the session. | Compare now with before. |
-| `term.take` | Take | One measurement of a position. The newest good take is used; older ones are kept. | Re-measure a noisy position without losing the old data. |
-| `term.verify` | Verify measurement | Plays into your playback system's inputs with the exported filters loaded. | Checks the prediction against reality. Never used for the design. |
-| `term.reference` | Reference (pinned) | A frozen result of this variant to compare changes against. | See at once whether a tweak made things better. |
-| `term.invalid` | Invalid | Can't be used as is: rate changed, driver removed, run invalid or routing error. | Excluded until fixed; the badge says how. |
+Moved into the central glossary, §3.3 groups *Live analysis* and *Workflow*, with learn texts in §3.4.
 
 ---
 
@@ -1634,7 +2057,9 @@ Confirmed by the audio engineer (validity, labels, metrics) and the architect (e
 ### 11.1 Layout while a run is active (1440×900)
 
 While `measure.phase` is `countdown`, `playing` or `analysing`, the guidance card collapses to one line
-(`P3 — 10 cm right of head · mic 0°, ear height`), and the main area becomes the **run monitor**:
+(`P3 — 10 cm right of head · mic 0°, ear height`), and the main area becomes the **run monitor**. Since D-041 the
+*Played & heard* layers live in the **monitor dock** (§12.4: live lane = mic RTA + ambient + output (digital)); the main
+area holds *Separated per driver* and *Convergence* at full height. The sketch below shows the logical content:
 
 ```
 ┌ Run P3 · Main-L Main-R Sub · −40 dBFS · block 2/3 · segment 3/4 · 00:14 left  ▕■■■■■■□□□□□□▏ ───────────┐
@@ -1657,7 +2082,7 @@ column 220 px: mic meter (big) and per-driver interim numbers. Both spectrum pan
 Smaller sizes: at 1024–1279 the right column moves into the run header (mic meter inline, driver numbers in the convergence
 rows). At 768–1023 the panels stack full width and the convergence strip becomes one line per driver under the separated panel.
 
-### 11.2 Panel "Played & heard"
+### 11.2 "Played & heard" (in the monitor dock's live lane during runs, §12.4)
 
 - **Mic RTA**: the live mic spectrum (same live worker and settings as the dashboard, §10.2.4: 1/3 oct, Slow), `--trace-mic`
   1.5px. During multi-noise it's the power sum of all drivers (they're uncorrelated); the tooltip says so.
@@ -1696,10 +2121,18 @@ rows). At 768–1023 the panels stack full width and the convergence strip becom
 
   The final result can differ slightly from the last interim one. It replaces it in one visible step (a 300 ms crossfade, none
   with `prefers-reduced-motion`), and the chip turns to `final`.
-- **SNR / fade by SNR**, with a source label in the readout and on the SNR tab:
-  - after block 1: `SNR (est. from room noise)`, from the pre-roll ambient;
-  - after block 2: `SNR (preliminary, 2 blocks)`, from block variation, shown only smoothed (≥ 1/6 oct);
-  - from block 3 / final: normal SNR (§4.2, §4.5).
+- **SNR / fade by SNR**, labelled from the event's `snrSource`, in the readout and on the SNR tab:
+  - `ambient` (block 1): `SNR (est. from room noise)`;
+  - `blocks` with 2 blocks: `SNR (preliminary, 2 blocks)`, shown smoothed (the interim magnitude is 1/6 oct anyway);
+  - `blocks` from block 3 / final: normal SNR (§4.2, §4.5).
+- **Interim warnings** (event `warnings[]` per driver), shown as chips on the driver's row in the convergence strip and in the
+  readout, each with a tooltip:
+
+  | Flag | Chip | Tooltip short |
+  |---|---|---|
+  | `hf-preliminary` | `HF preliminary` (and the hatch above 10 kHz) | Above 10 kHz the interim result can still shift; the final analysis settles it. |
+  | `unsettled` | `unsettled` (`--warn`) | Changed by more than 1 dB since the last block: disturbance or time variance? |
+  | `drift-provisional` | `drift provisional` | Clock drift is estimated from the blocks so far; the final analysis uses the whole run. |
 - Overlay option `Previous take` (thin, dashed) when the position already has a take, so a re-measure can be judged live.
 - Hover readout per driver: magnitude, SNR with its source, block count.
 
@@ -1743,3 +2176,225 @@ rows). At 768–1023 the panels stack full width and the convergence strip becom
   event markers.
 - Glossary: new keys `term.run-monitor`, `term.stimulus-spectrum`, `term.ambient-ref`, `term.interim-result`,
   `term.convergence`, `metric.block-delta`, `term.unsettled` go into §3.3 with learn texts in the pending glossary sync.
+
+---
+
+## 12. Monitor dock: persistent spectrum pane + SPL meter (D-041, D-042) — P0 (U1 shell, U2)
+
+Owner (verbatim): *"Consider that there's something like a default spectrum view that is essentially always there. And while
+parts of the UI change, there should be a constant sense of 'seeing what happens'."* and *"A well readable SPL meter is also a
+part of the 'always on' ux."*
+
+### 12.1 Principles
+
+- **Always there, never moving.** One dock at the bottom of the window, full width, above the status bar, in every view. Views
+  change above it; the dock's position, axes and scaling don't.
+- **One instrument.** The dock, the dashboard (its maximised form, §12.5) and the run monitor (§11) use the same pipeline
+  (`live.subscribe`, architecture §13.1), the same axes and the same settings. Changing bands/averaging/weighting in one place
+  changes it everywhere.
+- **Live first, context second.** The base layer always shows what the mic hears now. The view adds context, never the other
+  way round.
+- **Never fully hidden while audio is open.** Sizes: `strip` and `normal`; `maximised` is the dashboard.
+
+### 12.2 Layout
+
+**Normal (default, 200 px high):**
+```
+┌ SPL ─────────────────────────┬ Spectrum ─ [Mic ✓][Prog][Peak][Ambient] · 1/3 · Slow · context: Design DJ ▾ ──── [▁][⤢] ┐
+│ LAS · since 23:10 reset ↺    │ dBFS │ live lane (RTA, dBFS per band)                                             │
+│                              │  −20 │ ▁▂▃▅▆▆▆▅▅▆▆▅▅▄▄▃▃▃▂   mic white, programme lilac dashed, ambient grey dashed      │
+│  −31.0                       │  −60 │                                                                            │
+│ dBFS(A) · Slow · relative    ├──────┼ context lane (responses, dB) ───────────────────────────────────────────────┤
+│ LAeq −33.8   LCpeak −12.3    │ dB   │ ─ ─ target   ━ predicted DJ (per input)                                      │
+│ ● clip   ◌ peak −19.0        │      │ 20    50   100   200   500   1k    2k    5k   10k  20k                       │
+└──────────────────────────────┴──────┴────────────────────────────────────────────────────────────────────────────┘
+```
+- **SPL block** (left, `--dock-spl-w` 264 px):
+  - Label line: the figure's name and state (`LAS`, `LAeq since 23:10`, …), with `↺` to reset Leq/peak (10 s undo).
+  - **Big number** in `--fs-spl` (72 px, mono, tabular): readable from about 3 m, e.g. from the mic position across the room.
+  - **Unit line, always visible**: `dBFS(A) · Slow · relative` (P0, D-039) or `dB(A) · Slow · indicative SPL` (once SPL is
+    enabled). The unit is never omitted or abbreviated to a bare number.
+  - Secondary figures: `LAeq` and `LCpeak` (the two not in the big slot).
+  - **Clip / peak state**: `● clip` LED (latched red until clicked, with the time of the last clip in the tooltip); `peak` value.
+  - Click on the big number cycles the big slot (LAS → LAeq → LCpeak). Weighting `A|C|Z` and `F|S` via a small menu on the unit
+    line. Settings are shared with the dashboard's SPL tile (§10.2.1). Default big slot in the dock: **LAS** (live, calm to read).
+    The dashboard tile defaults to LAeq since reset (§10.2.1).
+  - Limit warning (P1, §10.2.1): the whole block border turns `--warn` and the label says `above limit`.
+- **Spectrum pane** (rest of the width): one log-f axis 20 Hz–20 kHz with the same ticks as §4.1, two lanes:
+  - **Live lane** (top, ~110 px): RTA layers in dBFS per band (dB SPL once enabled), fixed 60 dB window that follows slowly
+    (or fixed range from the pane menu).
+  - **Context lane** (bottom, ~70 px): response layers in dB (relative, auto-fit to a 30 dB window), only when the view has a
+    context. Without a context, the live lane takes the full height. The lane split changes, the dock height never does.
+  - Separate y axes per lane with their units (`dBFS`, `dB`), because RTA band power and transfer-function magnitude aren't the
+    same quantity. Nothing is overlaid across units.
+- Header row (24 px): layer chips (toggle), resolution and averaging (shared, §10.2.4), the context selector (`context: Design
+  DJ ▾`, its options per view, §12.4), size buttons `[▁]` strip / `[⤢]` dashboard. All with tooltips (D-038).
+
+**Strip (48 px):** SPL big number in `--fs-spl-strip` (32 px) + unit line in one row + clip LED, then a 32 px live lane (mic RTA
+as bars, 1/3 oct) across the remaining width, then the run badge if a run is active. The context lane is hidden in the strip.
+
+**Size rules:**
+- Keys: `\` toggles strip ↔ normal; `0` goes to the dashboard (maximised). Chevron buttons do the same.
+- The size is remembered per browser. The default is `normal` when the window is ≥ 820 px tall, otherwise `strip`.
+- The app never changes the dock size by itself (no auto-expand on runs), so nothing jumps.
+- Widths: 1024–1279 → SPL block 216 px, digits 56 px. 768–1023 → normal height 160 px, SPL block 180 px, digits 48 px.
+  < 768 → strip only; a tap opens the normal dock as an overlay above the strip.
+
+### 12.3 States
+
+| State | Dock shows |
+|---|---|
+| No session / audio not open | strip-sized empty state: `Audio not open — the live spectrum and SPL appear here.` + `Open audio` (navigates to Setup §1, never opens by itself). Context lane still shows stored context if the view has one. |
+| Audio open, idle | live lane: mic RTA (+ programme, ambient); SPL running |
+| Level check / identify | + `output (digital)` line of the playing output in the live lane; run badge `● Level check L` |
+| Measurement run | + output (digital) lines and ambient-from-pre-roll (§11.2); run badge `● RUN P3 · block 2/3`; context lane hidden (the separated results are in the main area) |
+| Tab hidden | display paused (output stops anyway, §5.3); on return it resumes |
+| CPU busy | the pane may update less often (latest value only); a small `↓ fps` hint in the header tooltip. Capture and results are never affected. |
+| Mic clipping | clip LED latched red; the live lane's top edge flashes `--error` once |
+
+### 12.4 Context layer per view
+
+| View | Context lane (dB) | Live lane extras (dBFS) |
+|---|---|---|
+| Dashboard | (maximised, §10.2.5 response panel) | all live layers, snapshots |
+| Setup | none (live lane full height) | room-noise recording (grey dashed); output line during level check/identify |
+| Measure, idle | last take of the selected position, per driver (1/6 oct) | ambient |
+| Measure, run | none (main area shows the separated drivers) | output (digital) lines, ambient from pre-roll |
+| Analyze | the current selection's average (same traces as the main plot, 1/6 oct) | — |
+| Design | target + predicted of the selected variant (per input), compare variant dashed | — |
+| Export | predicted of the selected variants | — |
+| Verify mode | verified vs predicted for the current position | as Measure, run |
+
+- The context selector lists the view's options plus `none`. A choice is remembered per view.
+- **Cursor sync:** when the main area has a frequency plot (Analyze, Design, Measure run), hovering either one shows the cursor
+  in both, and the dock's readout lists the live and context values at that frequency.
+- Learning mode caption for the dock (§3.6): `Bottom: what the mic hears right now (top lane) and, for this view, the
+  response you're working on (bottom lane). The big number is the sound level at the mic.`
+
+### 12.5 Dashboard = dock maximised
+
+`[⤢]` or `0` goes to the dashboard (§10.2). The dock's SPL block becomes the SPL tile, the live lane becomes the RTA panel,
+and the context lane becomes the response panel, each at full dashboard size. On the dashboard the bottom dock isn't drawn
+(it's what you're looking at). Leaving the dashboard returns the dock to its previous size.
+
+### 12.6 Effects on other sections and tasks
+
+- §1.1 shell: dock added (done). Main area height at 1440×900 with guide strip and normal dock: ≈ 600 px. Views must fit
+  that: Setup auto-collapses ✓ sections (worker-ui Q1), Analyze defaults to 2 panels, Design to editor + prediction.
+- §10.2: dashboard = maximised dock (done). The status-bar SPL readout is dropped (the dock has it).
+- §11: *Played & heard* moves into the dock's live lane (done); the run monitor's main area keeps the separated drivers and
+  convergence at full height.
+- U1 (shell): dock frame, sizes, keys, states, empty state; P0.
+- U2 (plot wrapper): pane mode with two lanes and separate y axes, ≤ 15 fps latest-value updates, cursor sync with a main plot,
+  bars mode for the strip; P0.
+- Engine (architecture §13.1): `live.subscribe` for `rta`, `slm`, `programme-rta`, running from `open()` to `close()`.
+- Glossary: `term.monitor-dock`, `term.live-lane`, `term.context-lane`, `ctl.dock-size`, `term.clip-led`, plus the interim flags
+  `term.drift-provisional`, `term.snr-source` (§11.3) go into the pending glossary batch.
+
+---
+
+## 13. Live transfer function with coherence (US-007) — part of the target picture
+
+Owner (verbatim): *"And don't forget in the target UX that we already planned things like continuous measurement with coherency
+display."* Agreed with the audio engineer (metrology) and the architect (architecture §14).
+
+### 13.1 What it is, and what it isn't
+
+- **Live TF** = a continuously updating transfer function of **one** driver (or one input through the user's playback system)
+  with periodic pink noise as the reference, updated every frame (one period, ≈ 1.4 s). Magnitude, phase, coherence and IR.
+- It's for **looking while you change things**: moving the mic, turning a speaker, adjusting a delay in the playback system,
+  checking a tweak.
+- It **never produces takes**. Design inputs come only from the exact multi-noise measurement (Measure). A live result can be
+  kept as a **reference trace** (snapshot) for comparison.
+- **v1: noise reference only.** Programme (music) as the reference comes later (needs drift tracking between two input clocks;
+  programme material is blocked by D-036 anyway). The UI shows `Reference: test noise` with `programme — later` greyed and its
+  reason in the tooltip.
+- One driver at a time. All drivers at once is the run monitor (§11), because multi-noise needs whole blocks to separate.
+
+### 13.2 Where it lives
+
+- **Measure, mode switch `Measure | Verify | Live`.** `Live` turns the main area into the live TF view (§13.3).
+- **Monitor dock, Live context.** While a live TF runs, the dock's context selector offers `Live TF {driver}` on **every** view,
+  and selects it automatically when the live TF starts (that's a context change, not a resize). So you can, for example, edit a
+  design parameter in Design and watch the live response in the dock. Navigation never stops output (§5.3).
+- **Dashboard:** the response panel can show the live TF (magnitude + coherence + phase) at full size.
+- No route of its own.
+
+### 13.3 Live view in Measure (1440×900, dock normal)
+
+```
+┌ Measure · [Measure | Verify | Live] ─────────────────────────────────────────────────────────────────────────────────┐
+│ ┌ Live TF ─ Main L Low · test noise · coherence (1.4 s frames) · avg 4 frames · delay 12.41 ms (tracking) [❄ Freeze] ┐ │
+│ │ magnitude (dB), faded by coherence; reference traces dashed; target dashed white                                 │ │
+│ │                                                                                                                  │ │
+│ ├ Coherence ──────────────────────────────────────────────────────────────────────────── 0 … 1, blank < 0.5 ──────┤ │
+│ ├ Phase (bulk delay removed) ──────────────────────────────────────────────────────────── −180 … +180° ───────────┤ │
+│ └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘ │
+│  ▶ Live TF · Main L Low · −40 dBFS · 120 s     [+120 s]   frame 37 · 00:51 left   Snapshot   Compare ▾   [IR/ETC]     │
+├ right column (inspector) ─────────────────────────────────────────────────────────────────────────────────────────────┤
+│ Source: driver [Main L Low ▾] / input through playback system [L ▾] · Averaging [1 2 4 8 16 ∞] · Smoothing [Var ▾]     │
+│ Compare: target · previous take of position [P3 ▾] · prediction at position [P3 ▾] · reference traces                 │
+└────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+- **Source:** a driver (pink on that output, with its stimulus protection, §9.D), or an **input through the playback system**
+  (pink into the system's input, filters loaded: continuous verify, §13.5).
+- **Start/extend (safety, §5):** the start button carries the label rule (`▶ Live TF · Main L Low · −40 dBFS · 120 s`). A
+  program runs at most 120 s and stops by itself. `+120 s` (explicit) continues seamlessly at the end of the current program;
+  each program is checked by the governor. No auto-continuation, no shortcut. The output band shows the countdown. The level is
+  locked while it plays (the level-check interim applies: changing it stops the live TF). The hidden-tab stop and all watchdogs
+  apply.
+- **Panels:** magnitude (default), coherence band, and phase (toggle `P`). IR/ETC in a side tab with the peak marker used for
+  the delay.
+- **Coherence display:** blank where coherence < 0.5, fade from 0.5 to 0.9, full ≥ 0.9. The label always names the frame length:
+  `coherence (1.4 s frames)`. In the measurement it's `coherence (11 s blocks)`. Same room, different values, so they're never
+  shown on one axis.
+- **Averaging:** exponential over frames, `1 · 2 · 4 · 8 · 16 · ∞`, default 4 (≈ 5.5 s). `Reset average` restarts it.
+- **Smoothing:** variable by default (1/24 below 300 Hz → 1/12 → 1/6 above 2 kHz); 1/48 … 1/3 selectable. Optional view mode
+  `Frequency-dependent window` (P2, shows the direct sound), off by default.
+- **Delay:** tracked continuously from the IR peak, smoothed over 4 frames, used only to remove the bulk delay from the phase.
+  `❄ Freeze` fixes the current value. It's kept for this audio session only; after reopening audio it's tracked again.
+- **Compare (overlays, dashed):** target; the previous take of a chosen position; the prediction at a chosen position (§13.5);
+  reference traces (snapshots).
+- **Snapshot** stores the current live TF as a named reference trace in the session (`session.traces`), listed with the RTA
+  snapshots. Never as a take.
+
+### 13.4 How it relates to the other modes
+
+| | Measure (wizard, §1.5) | Run monitor (§11) | Live TF (§13) | Verify (§10.3.5) |
+|---|---|---|---|---|
+| What plays | multi-noise, all drivers | the same, during a run | pink on one driver / one input | multi-noise into the playback inputs |
+| Result | takes → design | interim view of a run | live view, reference traces | verify takes vs prediction |
+| Exactness | exact, drift-corrected | preliminary until `final` | per frame, tracked drift | exact |
+| Speed | 33 s per position | per block (≈ 11 s) | per frame (≈ 1.4 s) | 33 s per input/position |
+| Coherence | SNR-based, 11 s blocks | from block 2 | 1.4 s frames | 11 s blocks |
+
+- Learning mode explains the choice in one line in the mode switch tooltip: `Measure: exact, for the design. Live: quick
+  feedback while you change something. Verify: check the finished filters.`
+
+### 13.5 Continuous verify
+
+- Source `input through playback system` with the filters of a variant loaded = continuous verify (a qualitative check; the
+  exact one is Verify mode).
+- Compare against the **prediction at the position the mic is at**: the user picks it (`Mic is at: [P3 ▾]`). If the mic isn't at
+  a measured position: `predicted average`, labelled `unmeasured position: deviations below ~300 Hz are expected`.
+- The comparison is the Verify one: 1/3 oct, level-aligned at the median over 500 Hz–2 kHz, guide ±1.5 dB; the deviation
+  readout `Live vs predicted ±x dB` sits in the panel header.
+- With dj-style filters (long pre-ringing), the engine uses the longer pre-window automatically; nothing for the user to set.
+- The checklist line `Filters loaded: {variant}` applies as in Verify.
+
+### 13.6 Priorities (within US-007)
+
+| Item | Prio |
+|---|---|
+| Measure `Live` mode: one driver, pink, magnitude + coherence (blank/fade) + averaging + smoothing, start/extend/auto-stop, delay tracking for phase | P0 |
+| Dock Live context on every view; dashboard response panel live | P0 |
+| Phase panel, IR/ETC with peak marker, Freeze delay | P0 |
+| Snapshots as reference traces, compare overlays (target, previous take) | P1 |
+| Input through playback system + continuous verify against the prediction at a chosen position | P1 |
+| Frequency-dependent window view | P2 |
+| Programme as reference (dual-channel, two clocks) | P2 / later (D-036, needs drift tracking) |
+
+### 13.7 Tooltips (D-038)
+
+In the central glossary (§3.3 group *Measurement method*, learn texts in §3.4): `term.live-tf`, `term.live-coherence`,
+`ctl.live-source`, `ctl.tf-averaging`, `ctl.freeze-delay`, `ctl.live-extend`, `term.reference-trace`, `term.continuous-verify`.

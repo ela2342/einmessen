@@ -127,3 +127,30 @@ Critical and high defects block DoD.
 
 **Root cause:** the missing optional file is fetched directly.
 
+## BUG-010: Controls without tooltips in the Design and Analyze views (U-TIP) (2026-12-22)
+
+**Severity:** high
+**Status:** open
+**Found in:** `src/ui/views/design.js` (inspector), `src/ui/views/analyze.js`
+**Affects:** US-002 (AC "tooltips on every control and every technical term", D-038)
+**Found by:** quality-engineer, E2E sim pass 2026-12-22 23:3x (report `tests/reports/e2e-sim-2026-12-22.md`)
+
+**Description:** On `index.html?audio=sim`, a sweep of all visible interactive elements (button, input, select, a[href], role=button/slider/tab, focusable tabindex) checked for `data-tip` on the element or an ancestor, `aria-describedby`, or `title`. Expected: 0 misses per view. Actual: Setup 0, Measure 0, Export 0. Analyze: the focusable plot container `analyze-plot`. Design: the 7 inspector section toggles "Target", "Averaging", "Correction", "Crossover", "Sub", "LF phase correction", "Filter", plus the "Latency budget" input.
+
+**Repro:** create a session, open audio (sim), confirm the safety check, measure 3 positions, then "Design without calibration"; open each view and run the sweep.
+
+**Root cause:** (not yet analysed; QE expects a small fix.)
+
+## BUG-011: Analyze view ignores a mic calibration loaded after measuring (A21 / D-016) (2026-12-22)
+
+**Severity:** high
+**Status:** open
+**Found in:** `src/ui/views/analyze.js`, `src/ui/analyze/compute.js` (cal lookup)
+**Affects:** US-002 (Analyze view), US-003 AC "mic calibration applied", A21 (architecture v1.0.1)
+**Found by:** quality-engineer, E2E sim pass 2 (`tests/reports/e2e-sim-2026-12-22.md`)
+**Owner:** worker-ui
+
+**Description:** Breaks A21 (+3 dB cal moves the design curves, Analyze plot and Design plot by exactly -3.000 dB; Analyze average vs Design measured <= 0.01 dB) and D-016/D-019. In sim mode: P1-P3 measured without a cal, then `tests/fixtures/cal_plus3.txt` (constant +3.000 dB) loaded in Setup; the status bar shows "Cal ok". Expected: every view's measured magnitude moves by -3.0 dB. Actual: the Design view moves by exactly -3.0 dB (L/R/Sub at 158 Hz, 1.26 kHz, 7.05 kHz); the Analyze view is unchanged (e.g. L avg 2.6 dB at 158 Hz before and after) and still shows "uncalibrated". The user sees the uncalibrated response next to the calibrated design.
+
+**Root cause:** (to be confirmed by worker-ui) likely Analyze resolves the cal per measurement (`records[].uncalibrated = !cal`, set at measurement time) instead of using the session's current calibration, as the D-016 view model requires.
+

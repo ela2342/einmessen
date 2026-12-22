@@ -1,6 +1,6 @@
 # Filter design: method specification (US-003)
 
-Owner: audio-engineer. Status: v1.8, 2026-12-22 (v1.8: F-45 threshold 0.3 dB; v1.7: FL cap 0.96·fs/2, F-92 metric, rate results; v1.6: F-93 tap length limit; v1.5: §11 routing matrix D-034, §12 rates D-035, §13 US-008 preview; v1.4: live values confirmed, F-44.4 binding, latency/null definitions; v1.3: F-60 resolution, F-45 truncation warning, reference values; v1.1: AD challenge §11, DS-1…DS-4; v1.2: orchestrator ruling on DS-1: live ≤ 10 ms, EA0 = `dj-lowlatency`). Normative for worker-design (D1–D3) and the QE. Reference method:
+Owner: audio-engineer. Status: v1.9, 2026-12-22 (v1.9: F-83a, F-86a; v1.8: F-45 threshold 0.3 dB; v1.7: FL cap 0.96·fs/2, F-92 metric, rate results; v1.6: F-93 tap length limit; v1.5: §11 routing matrix D-034, §12 rates D-035, §13 US-008 preview; v1.4: live values confirmed, F-44.4 binding, latency/null definitions; v1.3: F-60 resolution, F-45 truncation warning, reference values; v1.1: AD challenge §11, DS-1…DS-4; v1.2: orchestrator ruling on DS-1: live ≤ 10 ms, EA0 = `dj-lowlatency`). Normative for worker-design (D1–D3) and the QE. Reference method:
 `../rew-api/design/METHOD.md` + `../rew-api/scripts/design_fir.py` (the "original"). Field names: `docs/architecture.md` v1.0.2 §4.
 Decisions: D-002 (cut only), D-003 (variants), D-004 (pre-ringing), D-005 (long filters), D-016 (cal model), D-019 (curves calibrated,
 equal trim). Requirements are numbered `F-xx`; MUST/SHOULD/MAY as in `engine-spec.md`.
@@ -192,6 +192,10 @@ routes is **shared** (fed with the sum). The owner setup (L, R → Tops-L, Tops-
 - **F-83 Alignment per input:** reference driver r_i = the driver of input i whose band contains 1 kHz (none: the timingRefDriver, else the widest band).
   Going outward along the neighbour chain from r_i, each driver d is aligned to its already-aligned neighbour n: integer delay + polarity scan as in F-33
   on the pair (n, d) in the band [0.45·fc, 2·fc] of their shared crossover; H including route gains; score = mean over positions of the summation loss.
+- **F-83a (v1.9) Delay range per pair:** at fc ≥ 500 Hz, ±(4/fc) around the measured arrival difference (tPeak_d − tPeak_n), clipped to `alignment.delayRangeMs`
+  (at 2.5 kHz the score has near-equal lobes every 0.4 ms; a wide range jumps to a remote lobe). Below 500 Hz the params range applies (A8 unchanged). Integer samples
+  are enough (2.5 kHz at 48k: 18.75° per sample, ±9° ≤ 0.05 dB). Route gains: H_eff = g·X·Hw in scan, prediction and summation; M_d (level, correction) stays the
+  driver's own response, so route gains are user intent and are not compensated. `alignment.negativeDelay`: 'advance-sub' (dj presets) | 'delay-mains' (live, F-85).
 - **F-84 Shared driver:** one delay/polarity, scored as the mean over positions × **all inputs that feed it** (pair with its neighbour in each input).
   This is today's "sub vs L and R". Report the loss per input.
 - **F-85 Causality:** after all delays: offset per component = max(0, −min delay), added to every driver of the component, so all delays are ≥ 0.
@@ -200,6 +204,9 @@ routes is **shared** (fed with the sum). The owner setup (L, R → Tops-L, Tops-
 - **F-86 Phase correction (AP):** only if enabled **and** the METHOD §8 validation passes for the lowest driver of the component (GD fit error ≤ 15% over
   f6_lo…1.36·f6_lo; slope = the best of {24…72} − one step). The AP is then identical in **every** driver of the component (keeps the alignment).
   Unknown drivers: off by default. Owner: override model as today.
+- **F-86a (v1.9) AP validation details:** measured GD from **X alone** (a speaker property): X referenced to timeRefS, minus the driver's bulk arrival (tPeak_d − timeRefS),
+  1/12-oct complex smoothing, median over positions, over f6_lo…1.36·f6_lo. Model GD from minphase(R) per slope ∈ {24, 32, …, 72}; best = the smallest mean relative error;
+  pass ≤ 15%; slope used = best − 8. Fail → AP off + warning `ap-validation-failed`. modelSource 'override': no validation (owner/A8).
 - **F-87 Makeup:** per component, over the reference drivers r_i of its inputs. Band = [500, 2000] Hz, narrowed to [max(500, 2·fc_low,r), min(2000, fc_high,r/2)]
   if r's crossovers cut into it (at least 1 octave, else `makeup-band-too-narrow` and makeup = null). Owner: unchanged (7.5 dB).
 - **F-88 Export summing statement (meta, generic):** "Driver X must be fed with Σ_i (input_i · 10^(gainDb_i/20)), **summed** before its filter. If your system
