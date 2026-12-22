@@ -1,0 +1,171 @@
+// Simulated rooms for the sim adapter (architecture §3.1): per channel an IR (delay, gain, simple filters, decay tail),
+// mic clock drift, additive noise, clipping, sample insertions/losses in the captured signal (AD A-4). Pure,
+// deterministic (seeded). This is the ENGINE's simulator for development and E2E; the QE's acceptance truth comes from
+// the independent tests/lib/sim-room.js (E-43), so a bug here cannot hide the same bug in the engine.
+//
+// Clock convention: r = frames since playback start on the output clock. The mic sample at r records the acoustic
+// signal at output time r/(1 + ε) (lag grows by ε per sample; ε = ppm·1e-6), i.e. the engine should estimate ε.
+
+import { fft, nextPow2 } from '../dsp/fft.js';
+import { mulberry32 } from '../dsp/prng.js';
+import { interpAt, kaiserSinc } from '../dsp/resample.js';
+
+function gaussian(seed) {
+  const u = mulberry32(seed);
+  let spare = null;
+  return () => {
+    if (spare !== null) { const v = spare; spare = null; return v; }
+    let a, b, s;
+    do { a = 2 * u() - 1; b = 2 * u() - 1; s = a * a + b * b; } while (s >= 1 || s === 0);
+    const m = Math.sqrt(-2 * Math.log(s) / s);
+    spare = b * m; return a * m;
+  };
+}
+
+/** Fractional delay (Kaiser sinc, half-width 32) of `gain`, length ⌈delay⌉ + 33. */
+export function delayIR(delay, gain = 1, length = Math.ceil(delay) + 33) {
+  const h = new Float64Array(length);
+  for (let k = Math.max(0, Math.floor(delay) - 31); k < length && k <= delay + 32; k++) h[k] = gain * kaiserSinc(k - delay, 32, 9);
+  return h;
+}
+
+/** RBJ biquad coefficients. type: 'lp' | 'hp' | 'peak'. */
+export function biquad(type, f0, q, fs, gainDb = 0) {
+  const w = 2 * Math.PI * f0 / fs, c = Math.cos(w), s = Math.sin(w), al = s / (2 * q), A = Math.pow(10, gainDb / 40);
+  let b0, b1, b2, a0, a1, a2;
+  if (type === 'lp') { b0 = (1 - c) / 2; b1 = 1 - c; b2 = b0; a0 = 1 + al; a1 = -2 * c; a2 = 1 - al; }
+  else if (type === 'hp') { b0 = (1 + c) / 2; b1 = -(1 + c); b2 = b0; a0 = 1 + al; a1 = -2 * c; a2 = 1 - al; }
+  else if (type === 'peak') { b0 = 1 + al * A; b1 = -2 * c; b2 = 1 - al * A; a0 = 1 + al / A; a1 = -2 * c; a2 = 1 - al / A; }
+  else throw new Error(`biquad type ${type}`);
+  return { b: [b0 / a0, b1 / a0, b2 / a0], a: [1, a1 / a0, a2 / a0] };
+}
+
+export function applyBiquad(x, { b, a }) {
+  const y = new Float64Array(x.length);
+  let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+  for (let i = 0; i < x.length; i++) {
+    const v = b[0] * x[i] + b[1] * x1 + b[2] * x2 - a[1] * y1 - a[2] * y2;
+    x2 = x1; x1 = x[i]; y2 = y1; y1 = v; y[i] = v;
+  }
+  return y;
+}
+
+/**
+ * Build a channel IR from a description:
+ * { delayMs, gain = 1, polarity = 1, filters: [{ type, fHz, q, gainDb }], tail: { rt60S, levelDb, startMs }, lengthS = 0.5 }
+ * or { ir: Float64Array|Float32Array } (e.g. converted irs.npz IRs).
+ */
+export function channelIR(desc, fs = 48000, seed = 1) {
+  if (desc.ir) return Float64Array.from(desc.ir);
+  const n = Math.round((desc.lengthS ?? 0.5) * fs);
+  let h = delayIR(desc.delayMs * fs / 1000, (desc.gain ?? 1) * (desc.polarity ?? 1), n);
+  for (const f of desc.filters ?? []) h = applyBiquad(h, biquad(f.type, f.fHz, f.q ?? Math.SQRT1_2, fs, f.gainDb ?? 0));
+  if (desc.tail) {
+    const g = gaussian(seed), start = Math.round((desc.delayMs + (desc.tail.startMs ?? 2)) * fs / 1000);
+    const k = Math.log(1000) / (desc.tail.rt60S * fs), lvl = Math.pow(10, desc.tail.levelDb / 20) * (desc.gain ?? 1);
+    for (let i = start; i < n; i++) h[i] += lvl * g() * Math.exp(-k * (i - start)) * 0.05;
+  }
+  return h;
+}
+
+/** Linear convolution via FFT overlap-add. x: input (any array), h: IR. Returns Float64Array of length x.length + h.length − 1. */
+export function fftConvolve(x, h) {
+  const n = x.length + h.length - 1, out = new Float64Array(n);
+  const N = Math.max(nextPow2(2 * h.length), 1 << 16), blk = N - h.length + 1;
+  const Hr = new Float64Array(N), Hi = new Float64Array(N);
+  Hr.set(h); fft(Hr, Hi);
+  for (let o = 0; o < x.length; o += blk) {
+    const re = new Float64Array(N), im = new Float64Array(N), m = Math.min(blk, x.length - o);
+    let any = false;
+    for (let i = 0; i < m; i++) { re[i] = x[o + i]; if (re[i] !== 0) any = true; }
+    if (!any) continue;
+    fft(re, im);
+    for (let k = 0; k < N; k++) { const r = re[k] * Hr[k] - im[k] * Hi[k]; im[k] = re[k] * Hi[k] + im[k] * Hr[k]; re[k] = r; }
+    fft(re, im, true);
+    const lim = Math.min(N, n - o);
+    for (let i = 0; i < lim; i++) out[o + i] += re[i];
+  }
+  return out;
+}
+
+/** Seeded noise of length n with RMS `rms`; color 'white' | 'pink' (spectral 1/f shaping) | 'red' (1/f²). */
+export function coloredNoise(n, rms, color = 'white', seed = 7) {
+  const g = gaussian(seed), N = nextPow2(n), re = new Float64Array(N), im = new Float64Array(N);
+  for (let i = 0; i < N; i++) re[i] = g();
+  if (color !== 'white') {
+    fft(re, im);
+    const p = color === 'pink' ? 0.5 : 1;
+    for (let k = 1; k < N; k++) { const kk = Math.min(k, N - k), s = Math.pow(kk, -p); re[k] *= s; im[k] *= s; }
+    re[0] = 0; im[0] = 0;
+    fft(re, im, true);
+  }
+  let s = 0; for (let i = 0; i < n; i++) s += re[i] * re[i];
+  const k = rms / Math.sqrt(s / n), out = new Float64Array(n);
+  for (let i = 0; i < n; i++) out[i] = re[i] * k;
+  return out;
+}
+
+/**
+ * SimRoom: { channels: { [out]: channelIR desc }, driftPpm, noise: { rmsDbfs, color, seed }, clip: boolean,
+ *            insertions: [{ atS, samples }] (+ = samples inserted (repeat), − = lost), seed }
+ */
+export class SimRoom {
+  constructor(cfg = {}, fs = 48000) {
+    this.cfg = cfg; this.fs = fs;
+    this.irs = new Map();
+    for (const [out, desc] of Object.entries(cfg.channels ?? {})) this.irs.set(Number(out), channelIR(desc, fs, (cfg.seed ?? 1) + Number(out)));
+  }
+
+  /**
+   * Mic signal for frames r ∈ [rStart, rStart + n) relative to playback start (r = 0), given the played buffers
+   * (Map<out, Float32Array>, starting at r = 0) and the master gain per frame (function r → gain).
+   */
+  render(buffers, rStart, n, gainAt = () => 1) {
+    const total = Math.max(0, ...[...buffers.values()].map((b) => b.length));
+    let acoustic = null;
+    for (const [out, buf] of buffers) {
+      const h = this.irs.get(out);
+      if (!h) continue;                                                 // unconnected output: silent
+      const x = new Float64Array(total);
+      for (let i = 0; i < buf.length; i++) x[i] = buf[i] * gainAt(i);
+      const y = fftConvolve(x, h);
+      if (!acoustic) acoustic = y;
+      else { if (y.length > acoustic.length) { const t = new Float64Array(y.length); t.set(acoustic); acoustic = t; } for (let i = 0; i < y.length; i++) acoustic[i] += y[i]; }
+    }
+    acoustic ??= new Float64Array(1);
+    const eps = (this.cfg.driftPpm ?? 0) * 1e-6, fs = this.fs;
+    const ins = [...(this.cfg.insertions ?? [])].sort((a, b) => a.atS - b.atS);
+    const mic = new Float64Array(n);
+    for (let j = 0; j < n; j++) {
+      const r = rStart + j;
+      let shift = 0; for (const s of ins) if (r >= s.atS * fs) shift += s.samples;
+      const t = (r - shift) / (1 + eps);
+      mic[j] = eps === 0 && Number.isInteger(t) ? (t >= 0 && t < acoustic.length ? acoustic[t] : 0) : interpAt(acoustic, t);
+    }
+    if (this.cfg.noise) {
+      const nz = coloredNoise(n, Math.pow(10, this.cfg.noise.rmsDbfs / 20), this.cfg.noise.color ?? 'white', this.cfg.noise.seed ?? 11);
+      for (let j = 0; j < n; j++) mic[j] += nz[j];
+    }
+    const out = new Float32Array(n);
+    for (let j = 0; j < n; j++) out[j] = this.cfg.clip === false ? mic[j] : Math.max(-1, Math.min(1, mic[j]));
+    return out;
+  }
+}
+
+/** Named rooms for `?audio=sim&room=<name>` and tests. Gains keep the mic well below clipping at −35 dBFS. */
+export const ROOMS = {
+  ideal: { channels: { 0: { delayMs: 10 }, 1: { delayMs: 12.5, gain: 0.8 }, 2: { delayMs: 13.37, gain: 1.5 } } },
+  default: {
+    driftPpm: 8,
+    noise: { rmsDbfs: -80, color: 'pink', seed: 3 },
+    channels: {
+      0: { delayMs: 10, gain: 1, filters: [{ type: 'hp', fHz: 60 }, { type: 'peak', fHz: 2000, q: 2, gainDb: 6 }], tail: { rt60S: 0.5, levelDb: -10 } },
+      1: { delayMs: 10.6, gain: 0.9, filters: [{ type: 'hp', fHz: 60 }], tail: { rt60S: 0.5, levelDb: -10 } },
+      2: { delayMs: 11.5, gain: 2, filters: [{ type: 'lp', fHz: 120 }, { type: 'lp', fHz: 120 }, { type: 'hp', fHz: 25 }], tail: { rt60S: 0.6, levelDb: -12 } },
+    },
+  },
+  noisy: { driftPpm: 8, noise: { rmsDbfs: -50, color: 'pink', seed: 4 }, channels: { 0: { delayMs: 10 }, 1: { delayMs: 12.5 }, 2: { delayMs: 13.37 } } },
+  slip: { driftPpm: 8, insertions: [{ atS: 17, samples: -1 }], channels: { 0: { delayMs: 10 }, 1: { delayMs: 12.5 }, 2: { delayMs: 13.37 } } },
+  clip: { channels: { 0: { delayMs: 10, gain: 200 }, 1: { delayMs: 12.5 }, 2: { delayMs: 13.37 } } },
+  silent: { channels: {} },
+};

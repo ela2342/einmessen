@@ -1,0 +1,119 @@
+// Simulated-room adapter (architecture §3.1): same interface as the WebAudio adapter, virtual clock faster than real
+// time, output through a SimRoom. Pure JS (no DOM/WebAudio); works in Node and the browser. Capture chunks go to a
+// MessagePort exactly like the capture worklet's, so the engine worker path is identical.
+
+import { SafetyGovernor, programGainAt } from './adapter.js';
+import { SafetyError } from './safety-error.js';
+import { SimRoom, ROOMS } from './sim-room.js';
+import { CAPTURE_CHUNK_FRAMES, GATE_FADE_MS } from './gate-constants.js';
+
+/**
+ * opts: { room: name | SimRoom config, governor, speed (virtual s per real s, default 50), outputLabel ('BlackHole 16ch (sim)'),
+ *         inputLabel, dropChunkAtS (capture-gap injection, S11b), maxOutChannels (16) }
+ */
+export function createSimAdapter(opts = {}) {
+  const fs = 48000;
+  const cfg = typeof opts.room === 'string' || opts.room === undefined ? ROOMS[opts.room ?? 'default'] : opts.room;
+  if (!cfg) throw new Error(`unknown sim room ${opts.room}`);
+  const room = new SimRoom(cfg, fs);
+  const governor = opts.governor ?? new SafetyGovernor();
+  const speed = opts.speed ?? 50;
+  const listeners = { state: new Set(), error: new Set(), devicechange: new Set() };
+  const emit = (ev, x) => { for (const cb of listeners[ev]) cb(x); };
+  const devices = { inputs: [{ id: 'sim-in', label: opts.inputLabel ?? 'Sim mic (UMIK-1 model)' }],
+                    outputs: [{ id: 'sim-out', label: opts.outputLabel ?? 'BlackHole 16ch (sim)' }] };
+  let open = null, t0Real = 0, playback = null;
+  const meters = new Set();
+
+  const nowFrame = () => (open ? Math.floor((Date.now() - t0Real) / 1000 * speed * fs) : 0);
+
+  const adapter = {
+    kind: 'sim', governor,
+    get openInfo() { return open?.info ?? null; },
+    nowFrame,
+    async listDevices() { return structuredClone(devices); },
+    async open({ outputId = 'sim-out', inputId = 'sim-in' } = {}) {
+      const out = devices.outputs.find((d) => d.id === outputId), inp = devices.inputs.find((d) => d.id === inputId);
+      if (!out) throw new SafetyError('sink-not-verified', `output ${outputId} not found (no fallback)`);
+      if (!inp) throw new Error(`input ${inputId} not found`);
+      t0Real = Date.now();
+      open = { out, inp, deviceKey: `sim|${outputId}|${inputId}`, info: {
+        sampleRate: fs, maxOutChannels: opts.maxOutChannels ?? 16, outputLabel: out.label, inputLabel: inp.label,
+        inputSettings: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, sampleRate: fs, channelCount: 1 },
+        baseLatencyS: 0, outputLatencyS: 0, rawInputOk: true, deviceKey: `sim|${outputId}|${inputId}` } };
+      emit('state', 'open');
+      return open.info;
+    },
+    async close() { adapter.stopAll(); governor.disarm('adapter-close'); open = null; emit('state', 'closed'); },
+    deviceKey() { return open?.deviceKey ?? null; },
+
+    play(program, { startFrame } = {}) {
+      if (!open) throw new SafetyError('not-open', 'adapter not open');
+      governor.check(program, { outputLabel: open.out.label, deviceKey: open.deviceKey, maxOutChannels: open.info.maxOutChannels });
+      if (playback && !playback.finished) throw new SafetyError('busy', 'already playing');
+      const start = startFrame ?? nowFrame() + Math.round(0.3 * fs);
+      let resolveDone;
+      const pb = {
+        startFrame: start, durationFrames: program.playFrames, program, stopFrame: null, finished: false,
+        done: new Promise((r) => { resolveDone = r; }),
+        stop() { if (!pb.finished && pb.stopFrame === null) { pb.stopFrame = Math.max(start, nowFrame()); finish('stopped'); } },
+      };
+      const finish = (how) => { if (!pb.finished) { pb.finished = true; clearTimeout(pb.timer); emit('state', 'idle'); resolveDone(how); } };
+      const endFrame = start + program.playFrames;
+      pb.timer = setTimeout(() => finish('ended'), Math.max(0, (endFrame - nowFrame()) / fs / speed * 1000));
+      playback = pb;
+      emit('state', 'playing');
+      return { startFrame: pb.startFrame, durationFrames: pb.durationFrames, stop: pb.stop, done: pb.done };
+    },
+
+    /**
+     * Render the mic signal for [startFrame, startFrame + nFrames) and post it as frame-stamped chunks on `port`
+     * once the virtual clock has passed the end. Returns { done: Promise<void> }.
+     */
+    capture(startFrame, nFrames, port) {
+      if (!open) throw new SafetyError('not-open', 'adapter not open');
+      const end = startFrame + nFrames;
+      const done = new Promise((resolve) => {
+        const deliver = () => {
+          const pb = playback;
+          const bufs = pb ? pb.program.buffers : new Map();
+          const r0 = pb ? startFrame - pb.startFrame : 0;
+          const stopRel = pb?.stopFrame != null ? pb.stopFrame - pb.startFrame : null;
+          const stopFade = Math.round(GATE_FADE_MS / 1000 * fs);
+          const gain = (i) => {
+            let g = pb ? programGainAt(pb.program, i) : 0;
+            if (stopRel !== null && i >= stopRel) g *= Math.max(0, 1 - (i - stopRel) / stopFade);
+            return g;
+          };
+          const mic = room.render(bufs, r0, nFrames, gain);
+          const dropAt = opts.dropChunkAtS != null ? Math.round(opts.dropChunkAtS * fs) : null;
+          for (let o = 0; o < nFrames; o += CAPTURE_CHUNK_FRAMES) {
+            const d = mic.slice(o, Math.min(nFrames, o + CAPTURE_CHUNK_FRAMES));
+            if (dropAt !== null && pb && startFrame + o - pb.startFrame <= dropAt && dropAt < startFrame + o - pb.startFrame + d.length) continue;
+            port.postMessage({ type: 'chunk', frame: startFrame + o, data: d }, [d.buffer]);
+          }
+          resolve();
+        };
+        const wait = () => {
+          const pb = playback;
+          const stoppedEarly = pb?.stopFrame != null;
+          if (nowFrame() >= end || stoppedEarly && nowFrame() >= pb.stopFrame) {
+            if (stoppedEarly && nowFrame() < end) { port.postMessage({ type: 'gap', frame: nowFrame(), reason: 'stopped' }); resolve(); return; }
+            deliver();
+          } else setTimeout(wait, Math.min(200, Math.max(1, (end - nowFrame()) / fs / speed * 1000)));
+        };
+        wait();
+      });
+      return { done };
+    },
+
+    meter(cb) {
+      meters.add(cb);
+      const t = setInterval(() => cb({ rmsDbfs: cfg.noise ? cfg.noise.rmsDbfs : -120, peakDbfs: cfg.noise ? cfg.noise.rmsDbfs + 10 : -120 }), 100);
+      return () => { clearInterval(t); meters.delete(cb); };
+    },
+    stopAll() { if (playback && !playback.finished) playback.stop(); },
+    on(ev, cb) { listeners[ev].add(cb); return () => listeners[ev].delete(cb); },
+  };
+  return adapter;
+}

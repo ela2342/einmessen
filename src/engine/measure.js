@@ -1,0 +1,89 @@
+// runMeasurement (architecture §3.4, engine-spec §1.3/§2.1/E-14): play + capture + analyse orchestration with abort.
+// Works with any adapter (sim, webaudio) and any engine client (worker, inline). Capture chunks travel adapter →
+// MessagePort → engine (worker), never through a buffer on the main thread.
+
+import { programFromPlan } from './io/adapter.js';
+import { timeline } from './stimulus.js';
+
+const abortedMeasurement = (plan, code, message, meta) => ({
+  schemaVersion: 1, id: meta.id ?? null, sessionId: meta.sessionId ?? null, positionId: meta.positionId ?? null,
+  createdAt: new Date().toISOString(), source: meta.source ?? 'einmessen', status: 'aborted', sampleRate: plan.sampleRate,
+  plan, analysis: { engineVersion: null, warnings: [], errors: [code], errorMessages: [message] }, capture: meta.capture ?? null,
+  micCalId: meta.micCalId ?? null, timeRefS: null, recording: null, channels: [],
+});
+
+/**
+ * @param {{ adapter, client, plan, signal?: AbortSignal, onProgress?: (p) => void,
+ *           meta?: { sessionId, positionId, micCalId, source }, testHooks? }} a
+ * @returns {Promise<Measurement>}  status 'ok' | 'invalid' | 'aborted' (aborted runs are never analysed, E-14)
+ */
+export async function runMeasurement({ adapter, client, plan, signal, onProgress = () => {}, meta = {}, testHooks }) {
+  const fs = plan.sampleRate, tl = timeline(plan);
+  const info = adapter.openInfo;
+  if (!info) throw new Error('runMeasurement: adapter not open');
+  const capMeta = { inputLabel: info.inputLabel, outputLabel: info.outputLabel, inputSettings: info.inputSettings,
+                    baseLatencyS: info.baseLatencyS, outputLatencyS: info.outputLatencyS,
+                    browser: typeof navigator !== 'undefined' ? navigator.userAgent : `node ${globalThis.process?.version ?? ''}` };
+  const fullMeta = { ...meta, capture: capMeta, capDbfsRms: adapter.governor.capDbfsRms, policyKind: adapter.governor.policy.kind,
+                     source: meta.source ?? (adapter.kind === 'sim' ? 'sim' : 'einmessen') };
+  onProgress({ phase: 'prepare' });
+  const program = programFromPlan(plan);
+  if (signal?.aborted) return abortedMeasurement(plan, 'aborted', 'aborted before start', fullMeta);
+
+  // E-18 timeline: t0 = now + 0.3 s + pre-roll (frame-exact); capture from t0 − pre-roll to t0 + play + post-roll
+  const f0 = adapter.nowFrame() + Math.round(0.3 * fs) + tl.preroll;
+  const capStart = f0 - tl.preroll, capFrames = tl.recFrames;
+  const { port1, port2 } = new MessageChannel();
+  const abortCtl = new AbortController();
+  const captureP = client.capture(capStart, capFrames, port1, { signal: abortCtl.signal });
+  let playback = null, abortReason = null;
+  const abort = (code, message) => {
+    if (abortReason) return;
+    abortReason = { code, message };
+    try { adapter.stopAll(); } catch { /* stopAll is idempotent; never mask the abort */ }
+    playback?.stop();
+    abortCtl.abort();
+  };
+  const offErr = adapter.on('error', (e) => abort(e?.code ?? 'aborted', e?.message ?? 'adapter error'));
+  const onAbort = () => abort('aborted', 'stopped by the user');
+  signal?.addEventListener('abort', onAbort, { once: true });
+  let progressTimer = null;
+  try {
+    const cap = adapter.capture(capStart, capFrames, port2);
+    playback = adapter.play(program, { startFrame: f0 });           // governor check inside; may throw SafetyError
+    const total = capFrames / fs;
+    onProgress({ phase: 'playing', elapsedS: 0, totalS: total });
+    progressTimer = setInterval(() => {
+      const el = Math.max(0, (adapter.nowFrame() - capStart) / fs);
+      onProgress({ phase: 'playing', elapsedS: Math.min(el, total), totalS: total });
+    }, 100);
+    let recording;
+    try {
+      const [res] = await Promise.all([captureP, cap.done, playback.done]);
+      recording = res.samples;
+    } catch (e) {
+      abort(e?.code === 'capture-gap' ? 'capture-gap' : abortReason?.code ?? 'aborted', e?.message ?? String(e));
+    }
+    if (abortReason) {
+      await Promise.allSettled([captureP, cap.done, playback?.done]);
+      return abortedMeasurement(plan, abortReason.code, abortReason.message, fullMeta);
+    }
+    clearInterval(progressTimer); progressTimer = null;
+    onProgress({ phase: 'analysing', pass: 0 });
+    const m = await client.analyse(recording, plan, { meta: fullMeta, testHooks, signal,
+      onProgress: (p) => onProgress({ phase: 'analysing', pass: p.pass }) });
+    if (signal?.aborted) return abortedMeasurement(plan, 'aborted', 'stopped during analysis', fullMeta);
+    let peak = 0; for (let i = 0; i < recording.length; i++) { const a = Math.abs(recording[i]); if (a > peak) peak = a; }
+    m.capture = { ...capMeta, peakDbfs: 20 * Math.log10(Math.max(peak, 1e-12)), clipped: peak >= 0.99 };
+    onProgress({ phase: 'done' });
+    return m;
+  } catch (e) {
+    abort(e?.code ?? 'internal', e?.message ?? String(e));
+    await Promise.allSettled([captureP, playback?.done]);
+    throw e;                                                         // SafetyError etc.: refused, no sound
+  } finally {
+    if (progressTimer) clearInterval(progressTimer);
+    offErr?.();
+    signal?.removeEventListener('abort', onAbort);
+  }
+}

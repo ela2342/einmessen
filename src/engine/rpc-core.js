@@ -1,0 +1,88 @@
+// Engine RPC handlers, shared by the module worker (worker.js) and the inline client (Node, tests). Pure: no Worker,
+// DOM or WebAudio. Protocol (architecture §3.4): { id, op, args } → { id, ok, result | error }, plus { id, progress }.
+
+import { analyse, AnalysisError } from './analysis.js';
+import { toMeasurement } from './result.js';
+import { CaptureAssembler } from './io/capture-assembler.js';
+
+/** Collect the ArrayBuffers of all typed arrays in a value (for postMessage transfer lists), deduplicated. */
+export function transferablesOf(value, out = new Set()) {
+  if (value && typeof value === 'object') {
+    if (ArrayBuffer.isView(value)) { out.add(value.buffer); return out; }
+    if (value instanceof ArrayBuffer) { out.add(value); return out; }
+    for (const v of Array.isArray(value) ? value : Object.values(value)) transferablesOf(v, out);
+  }
+  return out;
+}
+
+export function errorToWire(e) {
+  return { name: e?.name ?? 'Error', code: e?.code ?? 'internal', message: String(e?.message ?? e) };
+}
+
+export function wireToError(w) {
+  const e = new Error(w.message);
+  e.name = w.name; e.code = w.code;
+  return e;
+}
+
+/** Engine core: one instance per worker (or per inline client). */
+export function createEngineCore() {
+  const cancels = new Map();      // id → { aborted }
+  const captures = new Map();     // id → { asm, port, resolve, reject }
+
+  const ops = {
+    /** args: { recording: Float32Array, plan, meta } → Measurement without ids (status 'ok' | 'invalid'). */
+    async analyse(id, { recording, plan, meta = {}, testHooks }, progress) {
+      const signal = { aborted: false };
+      cancels.set(id, signal);
+      try {
+        let res = null, err = null;
+        try { res = analyse(recording, plan, { signal, testHooks, onProgress: progress }); }
+        catch (e) { if (e instanceof AnalysisError && e.code !== 'aborted') err = e; else throw e; }
+        return toMeasurement({ result: res, error: err, plan, recording, meta });
+      } finally { cancels.delete(id); }
+    },
+
+    /**
+     * args: { startFrame, nFrames, port } — assembles worklet chunks from `port` ({ frame, data }) until complete.
+     * Rejects with code 'capture-gap' on any gap/overlap (E-17). Resolves { samples, frameGaps, peakDbfs }.
+     */
+    capture(id, { startFrame, nFrames, port }) {
+      return new Promise((resolve, reject) => {
+        const asm = new CaptureAssembler(startFrame, nFrames);
+        const finish = (fn, v) => { port.onmessage = null; try { port.close?.(); } catch { /* ignore */ } captures.delete(id); fn(v); };
+        captures.set(id, { cancel: () => finish(reject, Object.assign(new Error('capture cancelled'), { code: 'aborted' })) });
+        port.onmessage = ({ data }) => {
+          try {
+            if (data?.type === 'chunk') asm.push(data.frame, data.data);
+            else if (data?.type === 'gap') throw Object.assign(new Error(`capture gap at frame ${data.frame} (${data.reason ?? 'missing input'})`), { code: 'capture-gap' });
+            if (asm.done) {
+              const r = asm.result();
+              finish(resolve, { ...r, peakDbfs: 20 * Math.log10(Math.max(asm.peak, 1e-12)) });
+            }
+          } catch (e) { finish(reject, e); }
+        };
+        port.start?.();
+      });
+    },
+
+    cancel(_id, { target }) {
+      const c = cancels.get(target); if (c) c.aborted = true;
+      const k = captures.get(target); if (k) k.cancel();
+      return true;
+    },
+  };
+
+  /** Dispatch one request. send(msg, transfer) posts replies. */
+  async function handle({ id, op, args }, send) {
+    const fn = ops[op];
+    if (!fn) { send({ id, ok: false, error: { code: 'unknown-op', message: `unknown op ${op}` } }); return; }
+    try {
+      const result = await fn(id, args ?? {}, (p) => send({ id, progress: p }));
+      send({ id, ok: true, result }, [...transferablesOf(result)]);
+    } catch (e) {
+      send({ id, ok: false, error: errorToWire(e) });
+    }
+  }
+  return { handle, ops };
+}

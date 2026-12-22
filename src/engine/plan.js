@@ -1,0 +1,94 @@
+// buildPlan(): fills defaults and validates a MeasurementPlan (architecture §3.2, engine-spec §0/§1).
+import { hadamardOrderFor, hadamardRowsFor } from './stimulus.js';
+import { STRICT_POLICY, isPolicy } from './io/safety-policy.js';
+import { SafetyError } from './io/safety-error.js';
+
+export const PLAN_DEFAULTS = Object.freeze({
+  sampleRate: 48000,
+  stimulusVersion: 1,
+  periodSamples: 65536,
+  periodsPerSegment: 2,
+  blocks: 3,
+  stimulusBandHz: [16, 21000],
+  validBandHz: [20, 20000],
+  levelDbfsRms: -35,
+  tPrerollS: 1.5,
+  tSuffixS: 0.1,
+  tPostrollS: 1.5,
+  tFadeS: 0.05,
+  tPreS: 0.2,
+});
+
+export const defaultSeed = (out) => 4242 + 17 * out;               // E-03.1
+
+export class PlanError extends Error {
+  constructor(code, message) { super(message ?? code); this.code = code; }
+}
+
+/**
+ * @param {object} partial  any subset of MeasurementPlan; `channels` required ([{ out, role, kind, seed?, trimDb? }]).
+ * @param {object} [opts]   { policy } active SafetyPolicy (default strict); { latencyS } from the Setup level check.
+ * Level above the active cap → SafetyError('level-above-cap') (engine-spec E-11 v1.1: reject, never clamp).
+ */
+export function buildPlan(partial, opts = {}) {
+  const policy = opts.policy ?? STRICT_POLICY;
+  if (!isPolicy(policy)) throw new SafetyError('invalid-policy', 'buildPlan: policy must come from safety-policy.js');
+  const p = { ...PLAN_DEFAULTS, ...partial };
+  if (p.sampleRate !== 48000) throw new PlanError('sample-rate', `sampleRate must be 48000 in v1 (E-02), got ${p.sampleRate}`);
+  if (p.stimulusVersion !== 1) throw new PlanError('stimulus-version', `unknown stimulusVersion ${p.stimulusVersion}`);
+  if (p.periodSamples !== 65536 && p.periodSamples !== 131072) throw new PlanError('period', 'periodSamples must be 65536 or 131072');
+  if (p.periodsPerSegment !== 2) throw new PlanError('periods-per-segment', 'periodsPerSegment must be 2 (cyclic prefix, E-08)');
+  if (!Number.isInteger(p.blocks) || p.blocks < 1 || p.blocks > 10) throw new PlanError('blocks', 'blocks must be 1…10');
+  if (!Array.isArray(p.channels) || !p.channels.length) throw new PlanError('channels', 'at least one channel');
+  if (p.channels.length > 7) throw new PlanError('channels', 'at most 7 channels (M = 8)');
+  const outs = new Set();
+  const channels = p.channels.map((c, i) => {
+    if (!Number.isInteger(c.out) || c.out < 0) throw new PlanError('channels', `channel ${i}: out must be an integer ≥ 0`);
+    if (outs.has(c.out)) throw new PlanError('channels', `duplicate out ${c.out}`);
+    outs.add(c.out);
+    const kind = c.kind ?? (c.role === 'Sub' ? 'sub' : 'main');
+    if (kind !== 'main' && kind !== 'sub') throw new PlanError('channels', `channel ${i}: kind must be main|sub`);
+    const trimDb = c.trimDb ?? 0;
+    if (!(trimDb <= 0 && trimDb >= -20)) throw new PlanError('channels', `channel ${i}: trimDb must be 0…−20`);
+    return { out: c.out, role: c.role ?? `ch${c.out + 1}`, kind, seed: c.seed ?? defaultSeed(c.out), row: 0, trimDb };
+  });
+  const M = hadamardOrderFor(channels.length);
+  const rows = hadamardRowsFor(channels.length);
+  channels.forEach((c, i) => { c.row = rows[i]; });
+  if (partial.hadamardOrder !== undefined && partial.hadamardOrder !== M)
+    throw new PlanError('hadamard', `hadamardOrder ${partial.hadamardOrder} does not match ${channels.length} channels (M = ${M})`);
+  // timing reference (AD A-9): must be one of the channels and a main
+  const ref = p.timingRef?.out ?? channels.find((c) => c.kind === 'main')?.out;
+  const refCh = channels.find((c) => c.out === ref);
+  if (!refCh) throw new PlanError('timing-ref', 'timingRef must be one of the measured channels (re-measuring always plays the reference)');
+  if (refCh.kind !== 'main') throw new PlanError('timing-ref', 'timingRef must be a main channel');
+  // level (E-11): reject above the active cap
+  if (typeof p.levelDbfsRms !== 'number' || !Number.isFinite(p.levelDbfsRms)) throw new PlanError('level', 'levelDbfsRms must be a number');
+  for (const c of [{ trimDb: 0 }, ...channels]) {
+    const requested = p.levelDbfsRms + c.trimDb;
+    if (requested > policy.capDbfsRms + 1e-9)
+      throw new SafetyError('level-above-cap', `requested ${requested} dBFS RMS exceeds the active cap ${policy.capDbfsRms} dBFS RMS (${policy.kind}); never clamped`,
+                            { requested, cap: policy.capDbfsRms });
+  }
+  for (const c of channels) if (!policy.channels.includes(c.out))
+    throw new SafetyError('channel-not-allowed', `output channel ${c.out + 1} is not allowed by the ${policy.kind} policy`);
+  if (!policy.signalTypes.includes('multinoise')) throw new SafetyError('signal-not-allowed', 'multinoise not allowed by policy');
+  const L = p.periodSamples, fs = p.sampleRate;
+  if (p.tPrerollS * fs < L) throw new PlanError('preroll', `tPrerollS must be ≥ L/fs = ${(L / fs).toFixed(3)} s (E-39)`);
+  if (p.tSuffixS < p.tFadeS + 0.01 - 1e-12) throw new PlanError('suffix', 'tSuffixS must be ≥ tFadeS + 10 ms (E-09)');
+  if (!(p.tFadeS > 0 && p.tFadeS <= 0.05 + 1e-12)) throw new PlanError('fade', 'tFadeS must be in (0, 0.05]');
+  if (!(p.tPreS >= 0.05 && p.tPreS <= 0.7)) throw new PlanError('tpre', 'tPreS must be 0.05…0.7 s');
+  // post-roll rule (engine-spec v1.2 §0): max(1.5 s, latency from the Setup level check + 0.5 s), unless given explicitly
+  let tPostrollS = p.tPostrollS;
+  if (partial.tPostrollS === undefined && Number.isFinite(opts.latencyS)) tPostrollS = Math.max(1.5, opts.latencyS + 0.5);
+  return {
+    sampleRate: fs, stimulusVersion: p.stimulusVersion, periodSamples: L,
+    hadamardOrder: M, hadamardRows: channels.map((c) => c.row), periodsPerSegment: 2, blocks: p.blocks,
+    stimulusBandHz: [...p.stimulusBandHz], validBandHz: [...p.validBandHz],
+    levelDbfsRms: p.levelDbfsRms, channels, timingRef: { out: ref },
+    tPrerollS: p.tPrerollS, tSuffixS: p.tSuffixS, tPostrollS, tFadeS: p.tFadeS, tPreS: p.tPreS,
+  };
+}
+
+/** Per-channel requested level including trim (trimDb ≤ 0 only lowers). */
+export const channelLevel = (plan, ch) => plan.levelDbfsRms + (ch.trimDb ?? 0);

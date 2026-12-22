@@ -1,0 +1,26 @@
+// Public engine API (architecture §3.4): the only module the UI imports from src/engine/. Node-importable: nothing
+// here touches DOM, window, Worker or WebAudio at module load.
+
+import * as display from './display.js';
+import { createSimAdapter } from './io/sim.js';
+import { createWebAudioAdapter } from './io/webaudio.js';
+
+/** createAdapter('sim', { room, governor, speed }) | createAdapter('webaudio', { governor }). */
+export function createAdapter(kind, opts = {}) {
+  if (kind === 'sim') return createSimAdapter(opts);
+  if (kind === 'webaudio') return createWebAudioAdapter(opts);
+  throw new Error(`createAdapter: unknown kind ${kind}`);
+}
+
+export { buildPlan, PLAN_DEFAULTS, PlanError } from './plan.js';
+export { buildProgram, timeline, STIMULUS_VERSIONS } from './stimulus.js';
+export { createEngineClient } from './client.js';
+export { parseMicCal, decodeCalBytes, sha256Hex, CalError } from './cal.js';
+export { SafetyError } from './io/safety-error.js';
+export { SafetyGovernor, programFromPlan, pinkProgram, MAX_DURATION_S } from './io/adapter.js';
+export { STRICT_POLICY, loadSafetyPolicy, createSafetyPolicy, parseSafetyUnlock, outputLabelAllowed, ABSOLUTE_CEILING_DBFS_RMS } from './io/safety-policy.js';
+export { GATE_HEARTBEAT_MS, GATE_TRIP_MS, GATE_FADE_MS } from './io/gate-constants.js';
+export { ROOMS as SIM_ROOMS } from './io/sim-room.js';
+export { runMeasurement } from './measure.js';
+export { ENGINE_VERSION } from './analysis.js';
+export { display };
