@@ -30,6 +30,7 @@ State: `docs/project/` (stories, status, decisions, defects). **ToDos, stories a
   newly unbypassed FX with gain > 0 dB, different routing) or can't be read → **don't play**, report to the orchestrator.
   Plus at the start of every live session the **level ladder** (pink noise −50 → at most −35 dBFS RMS per channel, abort if the mic levels look wrong). Both: D-018.
 - Commit regularly via the Change Manager (D-027); never commit local/ or private fixtures.
+- **Playwright browser: one user only.** The QE drives the shared Playwright browser; no other agent (including the orchestrator) uses it while the QE works, unless the orchestrator explicitly hands it over. `context.route`-blocking of all external requests hung the tool for 30 min (QE, 2026-12-22): use the request log instead.
 - Autonomous tests: only pink noise, ≤ −35 dBFS RMS, channels 1–3, never change REAPER/REW (D-007).
 
 ## ToDo (historical; new work items → `docs/project/user-stories.md` and `defects.md`)

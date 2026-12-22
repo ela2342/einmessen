@@ -461,3 +461,17 @@ are rejected; the level is reject-only in `buildPlan` and in the governor.
   RMS window per the AE: maximum over complete periods L, shorter than L → whole buffer without fades. **AD condition for the re-review:** L comes from the
   **validated plan** of the regenerated program (65536 | 131072), never from `program.periodSamples`. With the provenance check in place, my fixed-window proposal and the AE rule
   are equivalent; the AE rule applies.
+
+## 13. chain_snapshot first run (QE, 22:10) and FILELDR (2026-12-22)
+
+- Reference + 2× `--check` GO, `EXEMPT` stays empty, the master chunk passes the `<TRACK` check. ✓
+- **FILELDR field: decision (a), remove it.** The marker sits base64-encoded inside the VST state; the field is always empty and suggests coverage it doesn't provide. ReaVerb changes
+  are detected fail-safe by the chunk SHA-256 + FX enabled/params. (b) (decoding base64) would be fragile and doesn't add level information, because with FX **OFF** (bypass)
+  REAPER passes the signal through unchanged anyway, and that's already in `fx[].enabled`.
+- **AD reading of the reference** (from `chain_reference.json`, read-only): Tops track −26.8 dB, Sub −26.2 dB, each ReaVerb **OFF**, hw out +0 dB; mixxx main out
+  (BlackHole 1/2) → Tops 0 dB; mixxx hp out → Sub 0 dB; Main Mix receive muted, master −inf with no hw out; monitoring FX 0; REAPER stopped, 48 kHz, buffer 32.
+  ⇒ the electrical chain gain BlackHole → USBStreamer is ≈ **−26.8 dB (Tops) / −26.2 dB (Sub)**; at −35 dBFS from the browser that's ≈ −62 dBFS at the interface.
+  No digital L/R → Sub path (precondition of the row-product ruling, engine-spec §1.2 v1.2, holds). The Tops/Sub relation is +0.6 dB (METHOD's REW series: +2 dB) — for the
+  `chainGainDb` metadata, not safety.
+- **For the owner:** REAPER's audio device reports `IDENT_IN/OUT = "CoreAudio Hauptgerät"` (presumably an aggregate device; the input index pattern 1032/10 fits "8 inputs before
+  BlackHole"). Confirm on return, together with `approvedByOwner`.
