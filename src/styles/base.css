@@ -26,10 +26,10 @@ a { color: var(--primary); }
 /* ---------------------------------------------------------------- app grid */
 .app {
   height: 100vh; display: grid;
-  grid-template-rows: var(--topbar-h) auto 1fr var(--statusbar-h);
+  grid-template-rows: var(--topbar-h) auto minmax(0, 1fr) auto var(--statusbar-h);
   grid-template-columns: 100%;
 }
-.app.no-guide { grid-template-rows: var(--topbar-h) 0 1fr var(--statusbar-h); }
+.app.no-guide { grid-template-rows: var(--topbar-h) 0 minmax(0, 1fr) auto var(--statusbar-h); }
 .workspace {
   min-height: 0; display: grid;
   grid-template-columns: var(--rail-w) minmax(0, 1fr) var(--inspector-w);

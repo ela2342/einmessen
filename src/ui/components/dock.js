@@ -1,0 +1,108 @@
+// Monitor dock (ux-spec §12, D-041/D-042): always at the bottom, same in every view, never moves. SPL block + spectrum
+// pane (live lane = mic RTA, context lane = the view's responses). The app never resizes it by itself.
+import { html } from '../html.js';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useStore, services, setUi, store } from '../context.js';
+import { Button } from './ui.js';
+import { PlotStack } from '../plot/stack.js';
+import { FREQ_PRESETS } from '../plot/data.js';
+import { num, hhmm } from '../format.js';
+import { subscribeLive } from '../services/live.js';
+
+const SLOTS = ['ls', 'leq', 'peak'];
+const SLOT_LABEL = { ls: 'L·S', leq: 'L·eq', peak: 'L·peak' };
+
+/** Context series per view (ux-spec §12.4); design curves are `source: 'design'` (already calibrated). */
+function contextFor(st) {
+  const route = st.route;
+  if (route === 'design' || route === 'export') {
+    const ids = route === 'design' ? [st.design.selectedId, st.design.compareId].filter(Boolean) : (st.session?.designIds || []);
+    const out = [];
+    ids.forEach((id, n) => {
+      const r = st.designs?.[id]?.result;
+      if (!r?.grid?.f) return;
+      if (n === 0 && r.curves?.target) out.push({ id: `ctx-target`, role: 'target', channelRole: 'target', source: 'design', x: r.grid.f, y: r.curves.target });
+      if (r.curves?.predictedAverage) out.push({ id: `ctx-pred-${id}`, role: n === 0 ? 'prediction' : 'compare', channelRole: 'sum', source: 'design', x: r.grid.f, y: r.curves.predictedAverage, label: `${st.designs[id].label} predicted` });
+    });
+    return out.length ? { label: route === 'design' ? `Design ${st.designs?.[st.design.selectedId]?.label ?? ''}` : 'Export: predicted', series: out } : null;
+  }
+  return null;
+}
+
+function SplBlock({ live, size }) {
+  const a = useStore((s) => s.audio);
+  const [slot, setSlot] = useState('ls');
+  const [undo, setUndo] = useState(null);
+  const open = a.status === 'open';
+  const slm = live?.slm;
+  const weighting = live?.source === 'engine' ? 'A' : 'Z';
+  const unit = `dBFS(${weighting}) · ${live?.source === 'engine' ? 'Slow' : 'Slow, input meter'} · relative`;
+  const big = slm ? slm[slot] : null;
+  const others = SLOTS.filter((x) => x !== slot);
+  const clip = slm?.clipAt;
+  const run = a.playing ? (a.playing.kind === 'measure' ? `● RUN ${a.playing.label.replace(/^Measure /, '')}` : `● ${a.playing.label}`) : null;
+  return html`<div class="dock-spl" data-testid="dock-spl">
+    <div class="spl-label"><span data-tip="term.spl" data-term="term.spl" tabindex="0">${SLOT_LABEL[slot].replace('·', weighting)}${slot !== 'ls' && slm ? ` since ${hhmm(slm.since)}` : ''}</span>
+      ${slot !== 'ls' && open ? html`<button type="button" class="btn quiet small" aria-label="Reset Leq and peak" data-tip="ctl.spl-reset"
+        onClick=${() => { const u = services.live?.reset(); setUndo(() => u); setTimeout(() => setUndo(null), 10000); }}>↺</button>` : null}
+      ${undo ? html`<button type="button" class="btn quiet small" data-tip="ctl.spl-reset" onClick=${() => { undo && undo(); setUndo(null); }}>undo</button>` : null}
+      ${run ? html`<span class="run-badge">${run}</span>` : null}</div>
+    <button type="button" class="spl-big num" data-tip="ctl.spl-slot" data-tip-value=${big !== null && big !== undefined ? `${num(big, 2)} ${unit}` : 'no value yet'}
+      onClick=${() => setSlot(SLOTS[(SLOTS.indexOf(slot) + 1) % SLOTS.length])} data-testid="spl-big">${open && big !== null && big !== undefined ? num(big, 1) : '—'}</button>
+    <div class="spl-unit" data-tip="ctl.spl-unit" tabindex="0">${unit}</div>
+    ${size !== 'strip' ? html`<div class="spl-secondary small">${others.map((o) => html`<span data-tip="term.spl" tabindex="0">${SLOT_LABEL[o].replace('·', weighting)} <span class="num">${slm && slm[o] !== null ? num(slm[o], 1) : '—'}</span></span>`)}</div>
+      <div class="spl-clip small"><button type="button" class=${`clip-led${clip ? ' on' : ''}`} aria-label=${clip ? 'Clip: click to clear' : 'No clip'}
+        data-tip="term.clip-led" data-tip-value=${clip ? `last clip ${hhmm(clip)}` : 'no clip since reset'} onClick=${() => services.live?.clearClip()}>●</button> clip
+        <span class="dim">· peak <span class="num">${slm && slm.peak !== null ? num(slm.peak, 1) : '—'}</span></span></div>` : null}
+  </div>`;
+}
+
+export function Dock() {
+  const size = useStore((s) => s.ui.dockSize || (typeof window !== 'undefined' && window.innerHeight >= 820 ? 'normal' : 'strip'));
+  const open = useStore((s) => s.audio.status === 'open');
+  const adapterKind = useStore((s) => s.audio.adapterKind);
+  const hasSession = useStore((s) => !!s.session);
+  const ctxKey = useStore((s) => `${s.route}|${s.design.selectedId}|${s.design.compareId}|${Object.keys(s.designs || {}).length}|${(s.session?.designIds || []).join(',')}|${Object.values(s.designs || {}).map((d) => d.result?.createdAt).join(',')}`);
+  const [live, setLive] = useState(null);
+  const hidden = useRef(false);
+  useEffect(() => {
+    if (!open || !services.audio.adapter) { setLive(null); return undefined; }
+    let last = 0;
+    const sub = subscribeLive(services.audio.adapter, (x) => { const t = performance.now(); if (hidden.current || t - last < 66) return; last = t; setLive(x); });   // ≤ 15 fps
+    services.live = sub;
+    const vis = () => { hidden.current = document.visibilityState === 'hidden'; };
+    document.addEventListener('visibilitychange', vis);
+    return () => { sub.unsubscribe(); services.live = null; document.removeEventListener('visibilitychange', vis); };
+  }, [open, adapterKind]);
+  const ctx = useMemo(() => contextFor(store.get()), [ctxKey]);
+  const panels = useMemo(() => (ctx ? [{ id: 'ctx', kind: 'mag', height: 1, window: 30, series: ctx.series }] : []), [ctx]);
+  if (!hasSession) return null;
+  const setSize = (v) => { setUi({ dockSize: v }); services.db && services.db.setSetting('dockSize', v); };
+  return html`<section class=${`dock ${size}`} aria-label="Monitor dock" data-testid="dock" data-size=${size}>
+    <${SplBlock} live=${live} size=${size} />
+    <div class="dock-pane">
+      <div class="dock-head small">
+        <span data-tip="term.monitor-dock" tabindex="0" class="dim">Spectrum</span>
+        <span class="chip-toggle mini" aria-pressed="true" data-tip="term.live-lane">Mic</span>
+        ${live?.source === 'stand-in' ? html`<span class="status none" data-tip="term.live-lane" data-tip-value="The live analyser (engine §13.1) isn't available yet; the SPL figures come from the input meter, unweighted.">stand-in</span>` : null}
+        <span class="dim" data-tip="term.context-lane" tabindex="0">context: ${ctx ? ctx.label : 'none'}</span>
+        <span class="spacer"></span>
+        <button type="button" class="btn quiet small" aria-label=${size === 'strip' ? 'Normal size' : 'Strip size'} data-tip="ctl.dock-size" onClick=${() => setSize(size === 'strip' ? 'normal' : 'strip')}>${size === 'strip' ? '▔' : '▁'}</button>
+      </div>
+      ${size !== 'strip' ? html`<div class="dock-lanes">
+        <div class="live-lane">${open ? html`<div class="lane-empty dim small">Live spectrum (mic RTA) appears here once the live analyser is available.</div>`
+          : html`<div class="lane-empty small">Audio not open — the live spectrum and SPL appear here. <${Button} kind="small" tip="ctl.open-audio" onClick=${() => { location.hash = '#/setup'; }}>Open audio</${Button}></div>`}</div>
+        ${ctx ? html`<div class="context-lane"><${PlotStack} panels=${panels} xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${false} heading="Context lane" /></div>` : null}
+      </div>` : html`<div class="live-lane strip dim small">${open ? 'Live spectrum pending (live analyser).' : 'Audio not open — SPL and spectrum appear here.'}</div>`}
+    </div>
+  </section>`;
+}
+
+/** `\` toggles strip ↔ normal (ux-spec §12.2). */
+export function dockKey(e) {
+  if (e.key !== '\\') return false;
+  const cur = store.get().ui.dockSize || (window.innerHeight >= 820 ? 'normal' : 'strip');
+  const v = cur === 'strip' ? 'normal' : 'strip';
+  setUi({ dockSize: v }); services.db && services.db.setSetting('dockSize', v);
+  return true;
+}

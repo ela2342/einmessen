@@ -42,6 +42,8 @@ export function initialState() {
     session: null,
     sessions: [],                      // recent sessions for the landing page (summaries)
     measurements: {},
+    designs: {},
+    micCal: null,
     audio: {
       adapterKind: 'webaudio', status: 'closed', devices: { inputs: [], outputs: [] }, openInfo: null, permission: 'unknown',
       governor: { capDbfs: -35, policy: 'strict', armed: false, gateOk: true },

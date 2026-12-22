@@ -21,7 +21,7 @@ export function placeTip(anchor, tip, viewport) {
 function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]); }
 
 /** HTML for one tip (title [keys], short, why, value, disabled reason). Exported for tests. */
-export function renderTip(key, { value, reason } = {}) {
+export function renderTip(key, { value, reason, learning = false } = {}) {
   const t = TIPS[key];
   if (!t) return `<div class="tip-title">${esc(key)}</div><div class="tip-short">Missing tooltip text (bug).</div>`;
   let h = `<div class="tip-head"><span class="tip-title">${esc(t.title)}</span>${t.keys ? `<kbd>${esc(t.keys)}</kbd>` : ''}</div>`;
@@ -29,10 +29,12 @@ export function renderTip(key, { value, reason } = {}) {
   h += `<div class="tip-short">${esc(t.short)}</div>`;
   if (t.why) h += `<div class="tip-why">Why: ${esc(t.why)}</div>`;
   if (value) h += `<div class="tip-value">${esc(value)}</div>`;
+  if (t.learn && learning) h += `<div class="tip-learn">${esc(t.learn)}</div>`;
+  if (t.learn) h += `<div class="tip-more">? Explain</div>`;
   return h;
 }
 
-export function installTooltips(doc = document) {
+export function installTooltips(doc = document, { isLearning = () => false, onExplain = () => {} } = {}) {
   const el = doc.createElement('div');
   el.className = 'tooltip'; el.id = 'tooltip'; el.setAttribute('role', 'tooltip'); el.hidden = true;
   doc.body.appendChild(el);
@@ -45,7 +47,7 @@ export function installTooltips(doc = document) {
     clearTimeout(showTimer); clearTimeout(hideTimer);
     if (current && current !== t) current.removeAttribute('aria-describedby');
     current = t;
-    lastHtml = renderTip(t.dataset.tip, { value: t.dataset.tipValue, reason: t.dataset.tipReason });
+    lastHtml = renderTip(t.dataset.tip, { value: t.dataset.tipValue, reason: t.dataset.tipReason, learning: isLearning() });
     el.innerHTML = lastHtml;
     el.hidden = false;
     t.setAttribute('aria-describedby', 'tooltip');
@@ -106,10 +108,12 @@ export function installTooltips(doc = document) {
   const mo = new MutationObserver(() => {
     if (!current) return;
     if (!current.isConnected) { hide(); return; }
-    const html = renderTip(current.dataset.tip, { value: current.dataset.tipValue, reason: current.dataset.tipReason });
+    const html = renderTip(current.dataset.tip, { value: current.dataset.tipValue, reason: current.dataset.tipReason, learning: isLearning() });
     if (html !== lastHtml) { lastHtml = html; el.innerHTML = html; position(); }   // compare first: no observer loop
   });
   mo.observe(doc.body, { subtree: true, attributes: true, attributeFilter: ['data-tip', 'data-tip-value', 'data-tip-reason'], childList: true });
 
-  return { hide, isOpen: () => !!current, element: el };
+  // a click on a dotted term opens the help panel at that entry (ux-spec §3.1)
+  doc.addEventListener('click', (e) => { const t = e.target.closest && e.target.closest('.term[data-tip]'); if (t) onExplain(t.dataset.tip); });
+  return { hide, isOpen: () => !!current, currentKey: () => (current ? current.dataset.tip : null), element: el };
 }

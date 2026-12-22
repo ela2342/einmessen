@@ -16,6 +16,12 @@ export function toast(text) {
 
 export function setUi(patch) { store.set((s) => ({ ...s, ui: { ...s.ui, ...patch } })); }
 
+/** Guidance setting (ux-spec §3.6): only adds text, never changes behaviour. Stored per browser. */
+export function setLearning(on) {
+  setUi({ learning: !!on, guidanceAsked: true });
+  if (services.db) services.db.setSetting('guidance', on ? 'learning' : 'pro');
+}
+
 /** Trigger a browser download of a Blob. */
 export function download(blob, name) {
   const url = URL.createObjectURL(blob);

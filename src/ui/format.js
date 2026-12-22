@@ -77,3 +77,10 @@ export function hhmm(dateOrIso) {
   const d = dateOrIso instanceof Date ? dateOrIso : new Date(dateOrIso);
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
+
+/** Frequency range with an en dash (ux-spec §2.5): `30–250 Hz`, `150 Hz–12 kHz` (unit once if shared, trailing .0 dropped). */
+export function freqRange(lo, hi) {
+  const split = (f) => { const s = freq(f); const i = s.lastIndexOf(THIN); return [s.slice(0, i).replace(/\.0+$/, ''), s.slice(i + 1)]; };
+  const [a, ua] = split(lo), [b, ub] = split(hi);
+  return ua === ub ? `${a}–${b}${THIN}${ub}` : `${a}${THIN}${ua}–${b}${THIN}${ub}`;
+}

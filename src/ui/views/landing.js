@@ -1,21 +1,26 @@
 // Landing (ux-spec §1.2): new session, continue, recent sessions, import.
 import { html } from '../html.js';
 import { useState, useRef } from 'preact/hooks';
-import { useStore, services, setUi } from '../context.js';
+import { useStore, services, setUi, setLearning } from '../context.js';
 import { Button, Term } from '../components/ui.js';
 import { defaultSessionName, sessionSummary } from '../services/session.js';
 
-const date = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : d.toISOString().slice(0, 16).replace('T', ' '); };
+const date = (iso) => { const d = new Date(iso); if (isNaN(d)) return ''; const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };   // local time
 
 export function Landing() {
   const sessions = useStore((s) => s.sessions);
   const dbError = useStore((s) => s.ui.dbError);
+  const asked = useStore((s) => s.ui.guidanceAsked !== false);
   const [name, setName] = useState(defaultSessionName());
   const file = useRef(null);
   const [last, ...recent] = sessions;
   const create = () => services.session.create(name);
   return html`<div class="landing" data-testid="landing"><div class="landing-card">
     <div><h1>einmessen</h1><p class="tagline">Measure a PA in a room and compute cut-only correction filters for it.</p></div>
+    ${!asked ? html`<section class="card learn-ask" data-testid="guidance-ask"><p>New to measuring PA systems?</p><div class="row">
+      <${Button} kind="primary small" tip="ctl.guidance" onClick=${() => setLearning(true)}>Turn on learning mode</${Button}>
+      <${Button} kind="small" tip="ctl.guidance" onClick=${() => setLearning(false)}>I know this</${Button}></div>
+      <p class="dim small">You can change this any time (session menu or the chip in the top bar).</p></section>` : null}
     ${dbError ? html`<div class="msg error" role="alert"><span class="glyph">✕</span><span>${dbError}</span></div>` : null}
     <section class="card">
       <h2 class="card-title" style="margin-bottom: var(--sp-2)">New venue session</h2>

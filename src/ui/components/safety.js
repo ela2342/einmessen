@@ -7,7 +7,7 @@ import { Button } from './ui.js';
 import { num } from '../format.js';
 
 const ITEMS = [
-  { id: 'gain', text: 'The amp chain is set to a safe gain (e.g. DAW/mixer attenuation in place).', required: true },
+  { id: 'gain', text: 'The amplifier chain is at a safe gain (any DAW, mixer or amp attenuation in place).', required: true },
   { id: 'limiter', text: 'A limiter is in the chain (recommended).', required: false },
   { id: 'people', text: 'Nobody is next to a speaker; hearing protection at hand.', required: true },
 ];
@@ -33,10 +33,10 @@ export function SafetyDialog() {
     </div>
     <div class="kv-block">
       <div><span class="dim">Output:</span> ${session.setup.outputLabel || '—'} → channels ${chans.map((c) => c.out + 1).join(', ')} (${chans.map((c) => c.name).join(', ')})</div>
-      <div><span class="dim" data-tip="term.hard-cap" tabindex="0">Hard cap:</span> <span class="num">${num(gov.capDbfs, 0)}</span> dBFS RMS per channel (${gov.policy === 'strict' ? 'strict' : 'owner unlock'}).${' '}
+      <div><span class="dim" data-tip="term.hard-cap" data-term="term.hard-cap" tabindex="0">Limit:</span> <span class="num">${num(gov.capDbfs, 0)}</span> dBFS RMS per channel.${' '}
         <span class="dim">Start level:</span> <span class="num">${num(session.setup.levelDbfsRms, 1)}</span> dBFS RMS.</div>
     </div>
-    ${noChainGain ? html`<div class="msg warn" style="margin-top: var(--sp-3)"><span class="glyph">!</span><span><span class="term" tabindex="0" data-tip="term.direct-output" data-term="term.direct-output">Direct output</span> to an interface bypasses DAW attenuation.</span></div>` : null}
+    ${noChainGain ? html`<div class="msg warn" style="margin-top: var(--sp-3)"><span class="glyph">!</span><span>Output goes straight to this device: any <span class="term" tabindex="0" data-tip="term.chain-gain" data-term="term.chain-gain">attenuation</span> must come after it.</span></div>` : null}
     <p class="dim small" style="margin-top: var(--sp-3)">Confirming enables the start buttons. It never starts any sound by itself.</p>
   </${Dialog}>`;
 }

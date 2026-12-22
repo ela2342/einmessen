@@ -39,3 +39,14 @@ test('measure badge counts positions with kept measurements', () => {
   assert.equal(b.measure.glyph, '2/7');
   assert.equal(b.analyze.glyph, '✓');
 });
+
+test('guide strip: one next action along the primary path; actions only navigate', async () => {
+  const { nextGuide } = await import('../../../src/ui/state/selectors.js');
+  const st = base();
+  assert.match(nextGuide(st).text, /open audio/);
+  const armed = open(st);
+  assert.match(nextGuide(armed).text, /place the mic at P1/);
+  const all = { ...armed, measurements: Object.fromEntries(armed.session.positions.map((p) => [p.id, { positionId: p.id }])) };
+  assert.match(nextGuide(all).text, /Design/);
+  for (const g of [nextGuide(st), nextGuide(armed), nextGuide(all)]) assert.deepEqual(Object.keys(g.action), ['route', 'label']);
+});

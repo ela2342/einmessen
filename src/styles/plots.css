@@ -26,3 +26,7 @@
 .u-select { background: rgba(179, 157, 219, .12); border-left: 1px solid var(--primary); border-right: 1px solid var(--primary); }
 .u-cursor-x { border-right: 1px solid var(--cursor) !important; }
 .u-cursor-y { display: none; }
+.ro-row.low { opacity: .5; }
+.ro-cols { font-size: 9.5px; text-transform: uppercase; letter-spacing: .05em; }
+.ro-row.low { opacity: .5; }
+.ro-cols { font-size: 9.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--text-micro); }

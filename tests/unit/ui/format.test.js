@@ -15,6 +15,16 @@ test('frequency formatting per ux-spec §2.5', () => {
   assert.equal(f.freqTick(1000), '1k'); assert.equal(f.freqTick(20), '20'); assert.equal(f.freqTick(20000), '20k');
 });
 
+test('frequency ranges with en dash and units', () => {
+  assert.equal(f.freqRange(30, 250), `30.0–250${T}Hz`.replace('30.0', '30'));
+  assert.equal(f.freqRange(150, 12000), `150${T}Hz–12${T}kHz`);
+  assert.equal(f.freqRange(500, 2000), `500${T}Hz–2${T}kHz`);
+});
+
+test('no hyphen-minus in any formatted negative number (ux-spec §2.5)', () => {
+  for (const s of [f.num(-1), f.db(-57), f.dbfs(-35), f.ms(-1.88, { sign: true }), f.int(-1200), f.ppm(-3)]) assert.ok(!s.includes('-'), s);
+});
+
 test('dB, signs and minus', () => {
   assert.equal(f.db(-40), `${M}40.0${T}dB`);
   assert.equal(f.db(-0.04, { precise: true }), `${M}0.04${T}dB`);

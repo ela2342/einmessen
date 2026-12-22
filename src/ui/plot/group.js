@@ -37,6 +37,7 @@ function fmtY(kind, v) {
   if (kind === 'gd') return fmtMs(v);
   if (kind === 'ir') return num(v, 3);
   if (kind === 'snr') return num(v, 0);
+  if (v < -120) return `< ${num(-120, 0)} dB`;
   return `${num(v, 1)} dB`;
 }
 
@@ -188,7 +189,7 @@ export class PlotGroup {
       scale: 'y',
       width: st.width,
       dash: st.dash || undefined,
-      spanGaps: false,
+      spanGaps: p.cfg.kind === 'ir' || p.cfg.kind === 'etc',   // time traces have different x grids (union → nulls), never real gaps
       points: { show: false },
       show: !this.hidden.has(groupKey(s)),
       stroke: (u, si) => self._stroke(p, si, st),
@@ -414,8 +415,11 @@ export class PlotGroup {
     const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
     let h = `<div class="ro-head"><span>${esc(head)}</span>${this.opts.readoutNote ? `<span class="dim">${esc(this.opts.readoutNote)}</span>` : ''}</div>`;
     const kinds = [...this.panels.values()].map((q) => q.cfg.kind);
+    const hasSnrCol = kinds.includes('snr') || rows.some((r) => r.snr !== undefined);
+    if (hasSnrCol) h += `<div class="ro-row ro-cols"><span class="ro-sw" style="background:transparent"></span><span class="ro-l"></span><span class="ro-v">value</span><span class="ro-v">SNR dB</span></div>`;
     for (const r of rows) {
       const st = styleFor(this.theme, r.s);
+      const lowSnr = (r.snr !== undefined && r.snr < 10) || (r.cols.snr !== undefined && r.cols.snr < 10);
       const sw = `<span class="ro-sw" style="background:${st.colour};${st.dash ? 'height:2px' : ''}"></span>`;
       let vals;
       if (r.positions.length) {
@@ -430,10 +434,10 @@ export class PlotGroup {
         });
       } else {
         const KL = { snr: 'SNR', phase: '', gd: 'GD' };
-        vals = kinds.filter((k) => k in r.cols).map((k, j) => (j > 0 && KL[k] ? `<span class="dim">${KL[k]}</span> ` : '') + esc(fmtY(k, r.cols[k])));
-        if (r.snr !== undefined && !kinds.includes('snr')) vals.push(`<span class="dim">SNR</span> ${esc(num(r.snr, 0))}`);
+        vals = kinds.filter((k) => k in r.cols).map((k, j) => (j > 0 && KL[k] && k !== 'snr' ? `<span class="dim">${KL[k]}</span> ` : '') + esc(fmtY(k, r.cols[k])));
+        if (r.snr !== undefined && !kinds.includes('snr')) vals.push(esc(num(r.snr, 0)));
       }
-      h += `<div class="ro-row">${sw}<span class="ro-l">${esc(r.label)}</span>${vals.map((v) => `<span class="ro-v">${v}</span>`).join('')}</div>`;
+      h += `<div class="ro-row${lowSnr ? ' low' : ''}">${sw}<span class="ro-l">${esc(r.label)}</span>${vals.map((v) => `<span class="ro-v">${v}</span>`).join('')}</div>`;
     }
     this.readoutEl.innerHTML = h;
     this.readoutEl.hidden = false;
@@ -511,8 +515,9 @@ export class PlotGroup {
     if (p.cfg.kind === 'snr') {
       const y10 = Y(AXES.snr.unreliableBelow), y0 = bb.top + bb.height;
       ctx.fillStyle = t.warnBg; ctx.fillRect(bb.left, y10, bb.width, y0 - y10);
-      ctx.fillStyle = t.warn; ctx.font = font; ctx.textBaseline = 'bottom';
-      ctx.fillText('unreliable (< 10 dB)', bb.left + 6 * dpr, y10 - 2 * dpr);
+      ctx.fillStyle = t.warn; ctx.font = font; ctx.textBaseline = 'middle'; ctx.textAlign = 'right';
+      if (y0 - y10 > 12 * dpr) ctx.fillText('unreliable (< 10 dB)', bb.left + bb.width - 28 * dpr, (y10 + y0) / 2);
+      ctx.textAlign = 'left';
     }
     if (p.cfg.kind === 'correction') {
       const y0 = Y(0);
@@ -537,18 +542,45 @@ export class PlotGroup {
         ctx.beginPath(); ctx.moveTo(X(o.x), bb.top); ctx.lineTo(X(o.x), bb.top + bb.height); ctx.stroke(); ctx.setLineDash([]);
         if (o.label) { ctx.fillStyle = o.stroke || t.textDim; ctx.font = font; ctx.textBaseline = 'top'; ctx.fillText(o.label, X(o.x) + 4 * dpr, bb.top + 4 * dpr); }
       } else if (o.type === 'yband') {
-        ctx.fillStyle = o.fill || t.bandFill; ctx.beginPath();
-        let started = false;
-        for (let i = 0; i < o.x.length; i++) { const px = X(o.x[i]), py = Y(o.hi[i]); if (!started) { ctx.moveTo(px, py); started = true; } else ctx.lineTo(px, py); }
-        for (let i = o.x.length - 1; i >= 0; i--) ctx.lineTo(X(o.x[i]), Y(o.lo[i]));
-        ctx.closePath(); ctx.fill();
+        ctx.fillStyle = o.channelRole ? withAlpha(t.channels[o.channelRole] || t.other, o.alpha ?? 0.14) : (o.fill || t.bandFill);
+        // one closed path per finite run (NaN breaks the band)
+        let i = 0; const n = o.x.length;
+        while (i < n) {
+          while (i < n && !(Number.isFinite(o.lo[i]) && Number.isFinite(o.hi[i]))) i++;
+          const a = i;
+          while (i < n && Number.isFinite(o.lo[i]) && Number.isFinite(o.hi[i])) i++;
+          if (i - a < 2) continue;
+          ctx.beginPath(); ctx.moveTo(X(o.x[a]), Y(o.hi[a]));
+          for (let k = a + 1; k < i; k++) ctx.lineTo(X(o.x[k]), Y(o.hi[k]));
+          for (let k = i - 1; k >= a; k--) ctx.lineTo(X(o.x[k]), Y(o.lo[k]));
+          ctx.closePath(); ctx.fill();
+        }
       }
     }
+    // direct labels at the right end of the average/prediction traces (ux-spec §2.3 colour redundancy), ≤ 6 traces
+    const labelled = p.cfg.series.map((s2, i) => ({ s2, i })).filter(({ s2, i }) => ['average', 'weighted', 'prediction'].includes(s2.role) && u.series[i + 1]?.show !== false);
+    if (labelled.length && labelled.length <= 6) {
+      const xs = u.data[0], taken = [];
+      ctx.font = `${parseFloat(t.fsSmall) * dpr}px ${t.fontNum}`; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+      for (const { s2, i } of labelled) {
+        const col = u.data[i + 1];
+        let j = xs.length - 1;
+        while (j >= 0 && (col[j] === null || !Number.isFinite(col[j]) || xs[j] > u.scales.x.max)) j--;
+        if (j < 0) continue;
+        let y = Y(col[j]);
+        if (y < bb.top || y > bb.top + bb.height) continue;
+        for (const ty of taken) if (Math.abs(ty - y) < 12 * dpr) y = ty + 12 * dpr;
+        taken.push(y);
+        ctx.fillStyle = styleFor(t, s2).colour;
+        ctx.fillText(traceLabel(s2), bb.left + bb.width - 6 * dpr, y - 8 * dpr);
+      }
+      ctx.textAlign = 'left';
+    }
     // unit once at the right end of the frequency axis (ux-spec §4.1)
-    if (p.isLast && this.opts.xKind === 'freq') {
+    if (p.isLast) {
       ctx.restore(); ctx.save();
       ctx.fillStyle = t.axisText; ctx.font = font; ctx.textAlign = 'right'; ctx.textBaseline = 'bottom';
-      ctx.fillText('Hz', bb.left + bb.width - 4 * dpr, bb.top + bb.height - 3 * dpr);
+      ctx.fillText(this.opts.xKind === 'freq' ? 'Hz' : 'ms', bb.left + bb.width - 4 * dpr, bb.top + bb.height - 3 * dpr);
     }
     ctx.restore();
   }

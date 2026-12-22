@@ -6,30 +6,34 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GLOSSARY, UI_TIPS, TIPS, GROUPS } from '../../../src/ui/tips.js';
 import { placeTip, renderTip } from '../../../src/ui/tooltip.js';
+import { buildGlossary, parseLearn } from '../../../src/ui/tools/sync-glossary.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../../..');
 
-function specGlossary() {
-  const src = readFileSync(join(ROOT, 'docs/ux-spec.md'), 'utf8');
-  const sec = src.slice(src.indexOf('### 3.3 Glossary'), src.indexOf('## 4. Plot conventions'));
-  const out = {}; let group = null;
-  for (const line of sec.split('\n')) {
-    const g = /^\*\*(.+)\*\*$/.exec(line.trim()); if (g) { group = g[1]; continue; }
-    const m = /^\| `([a-z0-9.-]+)` \| (.*?) \| (.*?) \| (.*?) \|$/.exec(line);
-    if (m) out[m[1]] = { group, title: m[2], short: m[3], why: m[4] === '—' ? undefined : m[4] };
-  }
-  return out;
-}
+const SPEC = readFileSync(join(ROOT, 'docs/ux-spec.md'), 'utf8');
 
-test('GLOSSARY equals ux-spec §3.3 verbatim (keys, groups, texts)', () => {
-  const spec = specGlossary();
-  assert.ok(Object.keys(spec).length > 90, 'spec table parsed');
-  assert.deepEqual(Object.keys(GLOSSARY).sort(), Object.keys(spec).sort());
-  for (const [k, s] of Object.entries(spec)) {
-    const t = GLOSSARY[k];
-    assert.equal(t.group, s.group, `${k} group`); assert.equal(t.title, s.title, `${k} title`);
-    assert.equal(t.short, s.short, `${k} short`); assert.equal(t.why, s.why, `${k} why`);
+test('GLOSSARY equals ux-spec §3.3 + §3.4 verbatim (keys, groups, texts, learn, related) and GROUPS follow the spec order', () => {
+  const { entries, groups } = buildGlossary(SPEC);
+  assert.ok(entries.length > 90, 'spec table parsed');
+  assert.deepEqual(Object.keys(GLOSSARY).sort(), entries.map(([k]) => k).sort());
+  for (const [k, e] of entries) assert.deepEqual(GLOSSARY[k], e, k);
+  assert.deepEqual(GROUPS, [...groups, 'App']);
+});
+
+test('learn level (ux-spec §3.7): learn rows refer to existing keys, related keys exist, learn ≤ 400 characters', () => {
+  const learn = parseLearn(SPEC);
+  assert.ok(learn.size > 0, 'learn table parsed');
+  for (const [k, l] of learn) {
+    assert.ok(k in TIPS, `learn row for unknown key ${k}`);
+    assert.ok(l.learn.length <= 400, `${k}: learn ${l.learn.length} > 400 characters`);
+    for (const r of l.related) assert.ok(r in TIPS, `${k}: related key ${r} does not exist`);
   }
+});
+
+const REQUIRED_LEARN_GROUPS = ['Safety and level', 'Measurement method', 'Analysis', 'Design', 'Routing', 'Live analysis'];
+test('learn present for every key of the required groups (ux-spec §3.4, §3.7)', () => {
+  const missing = Object.entries(GLOSSARY).filter(([, t]) => REQUIRED_LEARN_GROUPS.includes(t.group) && !t.learn).map(([k]) => k);
+  assert.deepEqual(missing, []);
 });
 
 test('UI_TIPS do not override glossary keys; every entry is well-formed', () => {
@@ -54,7 +58,7 @@ test('every data-tip / tip key referenced in src/ui exists', () => {
   const used = new Set();
   for (const f of srcFiles(join(ROOT, 'src/ui'))) {
     const s = readFileSync(f, 'utf8');
-    for (const m of s.matchAll(/(?:data-tip|tip)=\\?"([a-z][a-z0-9.-]+)"/g)) used.add(m[1]);
+    for (const m of s.matchAll(/(?:data-tip|data-term|tip)=\\?"([a-z][a-z0-9.-]+)"/g)) used.add(m[1]);
     for (const m of s.matchAll(/tip:\s*'([a-z][a-z0-9.-]+)'/g)) used.add(m[1]);
     assert.ok(!/\stitle=/.test(s), `${f}: title= attribute (ux-spec §3: tooltips only)`);
   }

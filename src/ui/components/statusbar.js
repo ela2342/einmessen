@@ -1,5 +1,6 @@
 // Status bar (ux-spec §1.1): system facts, each with a tooltip; click jumps to where it is configured.
 import { html } from '../html.js';
+import { useState } from 'preact/hooks';
 import { useStore } from '../context.js';
 import { int, ppm, hhmm } from '../format.js';
 
@@ -17,16 +18,21 @@ export function StatusBar() {
   const rateOk = info && [44100, 48000, 96000].includes(info.sampleRate);
   const nCh = session.setup.channels.length;
   const sep = html`<span class="sep" aria-hidden="true">·</span>`;
+  const [more, setMore] = useState(false);
   return html`<footer class="statusbar" data-testid="statusbar">
     <button class="item" data-tip="status.engine" onClick=${go('#/setup')}>${a.adapterKind === 'sim' ? html`<span class="warn">◆ Simulated room (no sound)</span>` : a.adapterKind === 'mock' ? html`<span class="warn">◆ UI mock (no sound, engine not loaded)</span>` : 'WebAudio'}</button>${sep}
     <button class="item" data-tip="status.sample-rate" data-tip-value=${info ? `${info.sampleRate} Hz` : 'Audio not open'} onClick=${go('#/setup')}>
       <span class=${open ? (rateOk ? 'ok' : 'error') : ''}>●</span> <span class="num">${info ? int(info.sampleRate) : '—'}</span> Hz</button>${sep}
     <button class="item" data-tip="status.output" onClick=${go('#/setup')}>Out: ${session.setup.outputLabel || '—'}${info ? html` <span class="num">(${nCh}/${info.maxOutChannels})</span>` : null}</button>${sep}
-    <button class="item" data-tip="status.input" onClick=${go('#/setup')}>In: ${session.setup.inputLabel || '—'}</button>${sep}
+    <span class="lp"><button class="item" data-tip="status.input" onClick=${go('#/setup')}>In: ${session.setup.inputLabel || '—'}</button>${sep}</span>
     <button class="item" data-tip="status.cal" onClick=${go('#/setup')}>Cal ${session.setup.micCalId ? html`<span class="ok">✓</span>` : html`<span class="warn">! none</span>`}</button>${sep}
-    <button class="item" data-tip="status.drift" onClick=${go('#/measure')}>Drift <span class="num">${drift !== undefined && drift !== null ? ppm(drift) : '—'}</span></button>${sep}
-    <button class="item" data-tip="status.dsp" onClick=${go('#/design')}>DSP ${dsp === 'ready' ? html`<span class="ok">ready</span>` : dsp === 'error' ? html`<span class="error">✕ error</span>` : dsp === 'idle' ? 'not loaded' : `${dsp}…`}</button>${sep}
+    <span class="lp"><button class="item" data-tip="status.drift" onClick=${go('#/measure')}>Drift <span class="num">${drift !== undefined && drift !== null ? ppm(drift) : '—'}</span></button>${sep}
+    <button class="item" data-tip="status.dsp" onClick=${go('#/design')}>DSP ${dsp === 'ready' ? html`<span class="ok">ready</span>` : dsp === 'error' ? html`<span class="error">✕ error</span>` : dsp === 'idle' ? 'not loaded' : `${dsp}…`}</button>${sep}</span>
     <span class="item" data-tip="status.saved" tabindex="0">${savedAt ? `Saved ${hhmm(savedAt)}` : 'Not saved yet'}</span>
-    ${storage && storage.supported && !storage.persisted ? html`${sep}<span class="item warn" data-tip="status.storage" tabindex="0">! storage not persistent</span>` : null}
+    ${storage && storage.supported && !storage.persisted ? html`<span class="lp">${sep}<span class="item warn" data-tip="status.storage" tabindex="0">! storage not persistent</span></span>` : null}
+    <button class="item more" aria-expanded=${more} aria-label="More status" data-tip="ctl.status-more" onClick=${() => setMore(!more)}>…</button>
+    ${more ? html`<div class="status-more popover" role="dialog" aria-label="Status">
+      <div>In: ${session.setup.inputLabel || '—'}</div><div>Drift: ${drift !== undefined && drift !== null ? ppm(drift) : '—'}</div>
+      <div>DSP: ${dsp}</div>${storage && storage.supported && !storage.persisted ? html`<div class="warn">! storage not persistent</div>` : null}</div>` : null}
   </footer>`;
 }

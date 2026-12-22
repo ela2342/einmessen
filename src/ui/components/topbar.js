@@ -1,7 +1,7 @@
 // Top bar (ux-spec §1.1): brand, session menu, step nav with badges, output panel, glossary, STOP.
 import { html } from '../html.js';
 import { useState, useEffect, useRef } from 'preact/hooks';
-import { useStore, services, setUi } from '../context.js';
+import { useStore, services, setUi, setLearning } from '../context.js';
 import { stepBadges } from '../state/selectors.js';
 import { ROUTES } from '../state/store.js';
 import { OutputPanel, StopButton, OutputStatus } from './output.js';
@@ -44,6 +44,7 @@ function SessionMenu() {
     ${open ? html`<div class="menu" role="menu">
       <button role="menuitem" class="menu-item" data-tip="ctl.rename-session" onClick=${act(() => setUi({ dialog: { kind: 'rename' } }))}>Rename…</button>
       <button role="menuitem" class="menu-item" data-tip="ctl.export-session" onClick=${act(() => services.session.exportFile())}>Export session file…<kbd>Ctrl/Cmd+S</kbd></button>
+      <button role="menuitem" class="menu-item" data-tip="ctl.guidance" onClick=${act(() => setLearning(!services.learningOn()))}>Guidance: toggle Pro / Learning</button>
       <button role="menuitem" class="menu-item" data-tip="ctl.close-session" onClick=${act(() => services.session.close())}>Close (all sessions)…</button>
       <div class="menu-sep"></div>
       <button role="menuitem" class="menu-item danger" data-tip="ctl.delete-session" onClick=${act(() => setUi({ dialog: { kind: 'delete', id: session.id } }))}>Delete session…</button>
@@ -53,6 +54,12 @@ function SessionMenu() {
 
 const FAVICON_IDLE = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6' fill='none' stroke='%23b39ddb' stroke-width='2.5'/%3E%3C/svg%3E";
 const FAVICON_LIVE = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6' fill='none' stroke='%23b39ddb' stroke-width='2.5'/%3E%3Ccircle cx='12' cy='4' r='4' fill='%23f0a030'/%3E%3C/svg%3E";
+
+function LearningChip() {
+  const on = useStore((s) => !!s.ui.learning);
+  return html`<button type="button" class=${`btn quiet small learning-chip${on ? ' on' : ''}`} aria-pressed=${on} data-tip="ctl.guidance"
+    data-tip-value=${on ? 'Learning: extra explanations are shown.' : 'Pro: no extra explanations.'} onClick=${() => setLearning(!on)}>${on ? 'Learning' : 'Pro'}</button>`;
+}
 
 export function TopBar() {
   const live = useStore((s) => !!s.audio.playing);
@@ -67,9 +74,10 @@ export function TopBar() {
     <${SessionMenu} />
     <${StepNav} />
     <div class="spacer"></div>
+    <${LearningChip} />
     <${OutputPanel} />
     <button type="button" class="btn quiet icon help" aria-label="Glossary and shortcuts" data-tip="ctl.help"
-      onClick=${() => setUi({ overlay: 'glossary' })} data-testid="help">?</button>
+      onClick=${() => setUi({ help: { tab: 'glossary', key: null } })} data-testid="help">?</button>
     <${StopButton} />
     <${OutputStatus} />
     ${busy ? html`<div class="busy-line" aria-hidden="true"></div>` : null}

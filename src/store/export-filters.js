@@ -9,6 +9,7 @@ import { encodeWavFloat32 } from './wav.js';
 import { writeZip } from './zip.js';
 import { safeName } from './codec.js';
 import { stripDiagnostics } from './strip.js';
+import { SAMPLE_RATES } from '../contracts/constants.js';
 
 /** JSON replacer: typed arrays (e.g. a roll-off modelOverride in params) as plain number lists. */
 const plainArrays = (k, v) => (ArrayBuffer.isView(v) ? Array.from(v) : v);
@@ -22,24 +23,24 @@ export class ExportError extends Error {
 
 /**
  * How the target system feeds the sub (audio-engineer ruling): the design assumes sub input = L + R (sum). A system that
- * averages, (L+R)/2 (e.g. REAPER: stereo track on a mono output), needs +6.02 dB on the sub. A required choice for
+ * averages, (L+R)/2 (e.g. a stereo track on a mono output), needs +6.02 dB on the sub. A required choice for
  * every export that contains a sub filter: no silent default.
  */
 export const SUB_FEED = {
   sum: { label: 'L+R sum', gainDb: 0, reason: 'Sub fed with L+R (sum), as the design assumes: no extra sub gain.' },
-  average: { label: '(L+R)/2 average, e.g. REAPER stereo→mono', gainDb: 20 * Math.log10(2),
-    reason: 'The target system feeds the sub with (L+R)/2 (e.g. REAPER: stereo track on a mono output); the design assumes L+R, so the sub needs +6.02 dB.' },
+  average: { label: '(L+R)/2 average, e.g. a stereo track on a mono output', gainDb: 20 * Math.log10(2),
+    reason: 'The target system feeds the sub with (L+R)/2 (e.g. a stereo track summed to a mono output); the design assumes L+R, so the sub needs +6.02 dB.' },
 };
 
 /** Conditions the playback chain must meet (audio-engineer ruling, METHOD §10/§11). */
 export const PLAYBACK_CONDITIONS = [
   'No extra delay or polarity on the sub path: both are in the sub filter. Set existing host delays to 0 and polarity to normal.',
-  'The host must apply the same plugin-delay compensation to the Tops and Sub files (both have the same pre-delay).',
+  'The host must apply the same plugin-delay compensation to all filter files (they share the same pre-delay).',
   'Unfiltered parallel paths (monitors, IEM) need the filter latency as extra delay to stay in time.',
   'The chain must be the same as during the measurement: no extra EQ, crossover or protection filter.',
 ];
 
-export const SAFETY_NOTE = 'Make-up and the +6.02 dB sub-feed term are POSITIVE gains. Apply them only together with the measurement chain attenuation, and raise carefully. With the filter bypassed, REAPER passes at 0 dB.';
+export const SAFETY_NOTE = 'Make-up and the +6.02 dB sub-feed term are POSITIVE gains. Apply them only together with the measurement chain attenuation, and raise carefully. With the filter bypassed, the chain passes the signal at 0 dB.';
 
 export const sanitizeName = (s) => safeName(s ?? '', 'variant');
 
@@ -223,7 +224,8 @@ export async function buildFilterZip(designIn, { session, measurements = [], mic
   }
   for (const f of r.filters) {
     if (!(f.taps instanceof Float32Array)) throw new ExportError('bad-filter', `${f.role}: taps must be a Float32Array`);
-    if (f.sampleRate !== 48000) throw new ExportError('bad-filter', `${f.role}: sample rate ${f.sampleRate}, expected 48000`);
+    if (!SAMPLE_RATES.includes(f.sampleRate)) throw new ExportError('bad-filter', `${f.role}: sample rate ${f.sampleRate}, expected one of ${SAMPLE_RATES.join('/')}`);
+    if (f.sampleRate !== r.filters[0].sampleRate) throw new ExportError('bad-filter', 'filters of one variant must share one sample rate (D-035)');
     if (f.lengthSamples !== f.taps.length) throw new ExportError('bad-filter', `${f.role}: lengthSamples ${f.lengthSamples} ≠ ${f.taps.length} taps`);
   }
   const { variant, files } = planFiles(design, { layout });

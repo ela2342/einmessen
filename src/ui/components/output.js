@@ -70,7 +70,9 @@ export function OutputPanel() {
         data-tip-value=${`${num(level, 2)} dBFS RMS per channel (before trims)`} data-testid="level-open" onClick=${() => setOpen(!open)}>
         Level <span class="num">${num(level, 1)}</span><span class="unit"> dBFS</span> ▾</button>` : null}
     ${capLine}
-    ${open && session ? html`<div class="popover level-popover" role="dialog" aria-label="Output level"><${LevelControl} /></div>` : null}
+    ${open && session ? html`<div class="popover level-popover" role="dialog" aria-label="Output level">
+      <div class="popover-head"><b>Output level</b><span class="dim small" data-tip="term.hard-cap" data-term="term.hard-cap" tabindex="0">Cap <span class="num">${num(g.capDbfs, 0)}</span> dBFS RMS · ${g.policy === 'strict' ? 'strict' : 'owner unlock'}</span></div>
+      <${LevelControl} /></div>` : null}
   </div>`;
 }
 

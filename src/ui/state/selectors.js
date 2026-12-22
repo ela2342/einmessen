@@ -83,7 +83,10 @@ export function stepBadges(state) {
   if (measured) out.analyze = { glyph: '✓', cls: 'ok', text: 'measurements available' };
   const designs = Object.values(state.designs || {});
   if (designs.length) {
-    if (designs.some((d) => d.stale)) out.design = { glyph: '↻', cls: 'stale', text: 'out of date' };
+    const vs = state.design?.variants || {};
+    if (Object.values(vs).some((v) => v.status === 'error')) out.design = { glyph: '✕', cls: 'error', text: 'a variant failed' };
+    else if (Object.values(vs).some((v) => v.status === 'needs-confirm')) out.design = { glyph: '!', cls: 'warn', text: 'needs calibration or confirmation' };
+    else if (designs.some((d) => d.stale)) out.design = { glyph: '↻', cls: 'stale', text: 'out of date' };
     else if (designs.some((d) => d.result?.checks && !d.result.checks.cutOnlyPass)) out.design = { glyph: '✕', cls: 'error', text: 'cut-only check failed' };
     else out.design = { glyph: '✓', cls: 'ok', text: `${designs.length} variants` };
     if (designs.some((d) => d.result?.checks?.cutOnlyPass)) out.export = { glyph: '', cls: 'none', text: 'ready to export' };
@@ -91,3 +94,24 @@ export function stepBadges(state) {
   return out;
 }
 
+
+/** The single next action on the primary path (ux-spec §1.3 Guide strip). Its action only navigates, never plays. */
+export function nextGuide(state) {
+  const s = state.session;
+  if (!s) return null;
+  const a = state.audio, st = setupStatus(state);
+  const go = (route, label) => ({ route, label });
+  if (a.status !== 'open') return { text: 'Next: choose the audio devices and open audio.', why: 'The app needs to know which outputs drive which speakers.', action: go('setup', 'Go to Setup') };
+  if (st.channels !== 'ok') return { text: 'Next: fix the channel map.', why: 'Each speaker needs its own output channel and role.', action: go('setup', 'Go to Setup') };
+  if (!a.governor.armed) return { text: 'Next: run the safety check, then a level check per channel.', why: 'Nothing plays before you confirm the amplifier chain is safe.', action: go('setup', 'Go to Setup') };
+  const done = new Set(Object.values(state.measurements || {}).map((m) => m.positionId));
+  const todo = [...(s.positions || [])].sort((x, y) => x.order - y.order).filter((p) => !p.excluded && !done.has(p.id));
+  if (!s.positions?.length || todo.length) {
+    const p = todo[0];
+    return { text: p ? `Next: place the mic at ${p.id} (${p.note || p.label}) and press Measure ${p.id}.` : 'Next: measure the head position (P1, MLP).',
+      why: 'Several positions around the head average out local room effects.', action: go('measure', 'Go to Measure') };
+  }
+  const designs = (s.designIds || []).map((id) => state.designs?.[id]).filter(Boolean);
+  if (!designs.some((d) => d.result?.checks?.cutOnlyPass)) return { text: 'Next: review the filter variants in Design.', why: 'Each variant trades latency against pre-ringing.', action: go('design', 'Go to Design') };
+  return { text: 'Next: download the filters in Export and load them into your processor.', why: 'The metadata lists the gains your playback system must add.', action: go('export', 'Go to Export') };
+}

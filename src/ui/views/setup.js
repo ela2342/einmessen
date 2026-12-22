@@ -22,11 +22,21 @@ function updateSetup(patch) {
   services.session.update((s) => ({ ...s, setup: { ...s.setup, ...(typeof patch === 'function' ? patch(s.setup) : patch) } }));
 }
 
+// UX Q1: ✓ sections collapse to their summary when the user works in another section; Safety & level stays open,
+// sections with ! stay open; a click re-expands any section.
 function Section({ n, id, heading, tip, status, summary, children, stayOpen = false }) {
   const disc = useStore((s) => s.ui.disclosures[`setup.${id}`]);
-  const open = disc === undefined ? (stayOpen || status !== 'ok') : disc;
-  const toggle = () => setUi({ disclosures: { ...store.get().ui.disclosures, [`setup.${id}`]: !open } });
-  return html`<section class=${`setup-section card${open ? ' open' : ''}`} id=${`setup-${id}`} data-testid=${`setup-${id}`}>
+  const focus = useStore((s) => s.ui.setupFocus);
+  const auto = stayOpen || status === 'warn' || status === 'error' || status === 'none' || (status === 'ok' && focus === id);
+  const open = disc === undefined ? auto : disc;
+  const toggle = () => setUi({ disclosures: { ...store.get().ui.disclosures, [`setup.${id}`]: !open }, setupFocus: id });
+  const work = () => {
+    if (store.get().ui.setupFocus === id) return;
+    const d = { ...store.get().ui.disclosures };
+    for (const k of Object.keys(d)) if (k.startsWith('setup.') && k !== `setup.${id}` && d[k] === true) delete d[k];   // let ✓ sections collapse again
+    setUi({ setupFocus: id, disclosures: d });
+  };
+  return html`<section class=${`setup-section card${open ? ' open' : ''}`} id=${`setup-${id}`} data-testid=${`setup-${id}`} onPointerDown=${work} onFocusIn=${work}>
     <header class="setup-head">
       <button type="button" class="setup-toggle" aria-expanded=${open} onClick=${toggle} data-tip=${tip}>
         <span class="n num">${n}</span><span class="title">${heading}</span></button>
@@ -43,7 +53,8 @@ function DevicesSection({ status }) {
   const a = useStore((s) => s.audio);
   const problems = useStore(deviceProblems);
   const [outId, setOut] = useState(null), [inId, setIn] = useState(null), [inCh, setInCh] = useState(0);
-  useEffect(() => { services.audio.listDevices().catch(() => {}); }, []);
+  // sim/mock list devices on their own; real WebAudio only on an explicit click (no device access without the user)
+  useEffect(() => { if (a.adapterKind !== 'webaudio') services.audio.listDevices().catch(() => {}); }, [a.adapterKind]);
   const outs = a.devices.outputs, ins = a.devices.inputs;
   const o = outId ?? a.selected?.outputId ?? outs[0]?.id ?? '', i = inId ?? a.selected?.inputId ?? ins[0]?.id ?? '';
   const info = a.openInfo;
@@ -52,6 +63,8 @@ function DevicesSection({ status }) {
   return html`<${Section} n="1" id="devices" heading="Audio devices" tip="term.discrete-channel" status=${status} summary=${summary}>
     ${a.permission === 'prompt' ? html`<div class="row"><${Button} tip="ctl.mic-permission" onClick=${() => services.audio.requestPermission && services.audio.requestPermission()}>Allow microphone access</${Button}>
       <span class="dim small">Needed to list devices by name and to record.</span></div>` : null}
+    ${a.adapterKind === 'webaudio' && !outs.length ? html`<div class="row"><${Button} tip="ctl.list-devices" onClick=${() => services.audio.listDevices().catch(() => {})} testid="list-devices">List audio devices</${Button}>
+      <span class="dim small">Reads the device list from the browser. Produces no sound.</span></div>` : null}
     <div class="form-grid">
       <label class="lbl" data-tip="ctl.output-device">Output device</label>
       <select class="select" value=${o} onChange=${(e) => setOut(e.target.value)} data-tip="ctl.output-device" data-testid="output-device">

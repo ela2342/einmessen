@@ -3,6 +3,8 @@ import { render } from 'preact';
 import { html } from './html.js';
 import { store, useStore, services, setUi, toast, download } from './context.js';
 import { parseRoute, ROUTES } from './state/store.js';
+import { nextGuide } from './state/selectors.js';
+const nextGuideKey = (s) => { const g = nextGuide(s); return g ? JSON.stringify(g) : null; };
 import { installTooltips } from './tooltip.js';
 import { openDb } from '../store/index.js';
 import { createSessionService } from './services/session.js';
@@ -10,15 +12,22 @@ import { createAudioService, resolveAdapter } from './services/audio.js';
 import { TopBar } from './components/topbar.js';
 import { StatusBar } from './components/statusbar.js';
 import { Overlays, Banner } from './components/overlays.js';
+import { HelpPanel } from './components/help.js';
+import { Dock, dockKey } from './components/dock.js';
 import { Landing } from './views/landing.js';
 import { Placeholder } from './views/placeholder.js';
 import { SetupView } from './views/setup.js';
 import { MeasureView } from './views/measure.js';
+import { AnalyzeView, analyzeKey } from './views/analyze.js';
+import { DesignView } from './views/design.js';
+import { ExportView } from './views/export.js';
+import { createDesignService } from './services/design.js';
 import { createMeasureService } from './services/measure.js';
 import { engine } from './services/engine.js';
 import { Button } from './components/ui.js';
 
-const VIEWS = { setup: SetupView, measure: MeasureView };   // route → function returning { rail, main, inspector }; filled as views are built (U4–U8)
+let tips = null;
+const VIEWS = { setup: SetupView, measure: MeasureView, analyze: AnalyzeView, design: DesignView, export: ExportView };   // route → function returning { rail, main, inspector }; filled as views are built (U4–U8)
 
 function isTyping(el) {
   return !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
@@ -34,6 +43,7 @@ export function onGlobalKey(e) {
     services.audio.stopAll('esc');
     if (st.ui.dialog) setUi({ dialog: null });
     else if (st.ui.overlay) setUi({ overlay: null });
+    else if (st.ui.help) setUi({ help: null });
     else if (st.ui.railOpen || st.ui.inspectorOpen) setUi({ railOpen: false, inspectorOpen: false });
     return;
   }
@@ -44,14 +54,17 @@ export function onGlobalKey(e) {
   }
   if (e.ctrlKey || e.metaKey) {
     if (e.key === 's' && st.session) { e.preventDefault(); services.session.exportFile(); }
+    else if ((e.key === 'z' || e.key === 'Z') && st.route === 'design' && st.design.selectedId && !isTyping(e.target)) { e.preventDefault(); services.design.undo(st.design.selectedId, e.shiftKey); }
     else if (e.key === 'e' && st.session) { e.preventDefault(); location.hash = '#/export'; }
     return;
   }
   if (e.altKey || isTyping(e.target) || st.ui.dialog) return;
-  if (e.key === '?') { e.preventDefault(); setUi({ overlay: st.ui.overlay === 'glossary' ? null : 'glossary' }); return; }
+  if (e.key === '?') { e.preventDefault(); const k = tips && tips.currentKey(); setUi({ help: k ? { tab: 'glossary', key: k } : st.ui.help ? null : { tab: 'glossary', key: null } }); return; }
   if (st.ui.overlay) return;
   if (/^[1-5]$/.test(e.key) && st.session && !e.shiftKey) { location.hash = `#/${ROUTES[Number(e.key) - 1]}`; return; }
   const w = window.innerWidth;
+  if (dockKey(e)) { e.preventDefault(); return; }
+  if (st.route === 'analyze' && !e.ctrlKey && !e.metaKey && analyzeKey(e)) { e.preventDefault(); return; }
   if (e.key === '[') setUi(w < 1024 ? { railOpen: !st.ui.railOpen, inspectorOpen: false } : { railCollapsed: !st.ui.railCollapsed });
   else if (e.key === ']') setUi(w < 1280 ? { inspectorOpen: !st.ui.inspectorOpen, railOpen: false } : { inspectorCollapsed: !st.ui.inspectorCollapsed });
 }
@@ -63,7 +76,9 @@ function Workspace({ route }) {
   const parts = View ? View() : Placeholder({ route });
   const railOpen = useStore((s) => s.ui.railOpen);
   const inspOpen = useStore((s) => s.ui.inspectorOpen);
-  const cls = ['workspace', railCollapsed && 'rail-collapsed', inspCollapsed && 'inspector-collapsed', railOpen && 'rail-open', inspOpen && 'inspector-open'].filter(Boolean).join(' ');
+  const single = !parts.rail && !parts.inspector;
+  const cls = ['workspace', single && 'single', railCollapsed && 'rail-collapsed', inspCollapsed && 'inspector-collapsed', railOpen && 'rail-open', inspOpen && 'inspector-open'].filter(Boolean).join(' ');
+  if (single) return html`<div class=${cls}><main class="main" id="main">${parts.main}</main></div>`;
   return html`<div class=${cls}>
     <aside class="rail" aria-label="Left panel">
       <button type="button" class="btn quiet icon small collapse-btn" aria-label=${railCollapsed ? 'Show left panel' : 'Hide left panel'}
@@ -86,24 +101,30 @@ function Workspace({ route }) {
 }
 
 function Guide() {
-  const g = useStore((s) => s.ui.guide);
+  const g = useStore(nextGuideKey);
   const dismissed = useStore((s) => s.ui.guideDismissed);
+  const learning = useStore((s) => !!s.ui.learning);
+  const route = useStore((s) => s.route);
   if (!g || dismissed) return null;
-  return html`<div class="guide" data-testid="guide"><span class="label" data-tip="ctl.guide" tabindex="0">Next</span>
-    <span class="text">${g.text}</span>
-    ${g.action ? html`<${Button} kind="small" tip="ctl.guide" onClick=${g.action.run}>${g.action.label}</${Button}>` : null}
+  const guide = JSON.parse(g);
+  return html`<div class=${`guide${learning ? ' two' : ''}`} data-testid="guide"><span class="label" data-tip="ctl.guide" tabindex="0">Next</span>
+    <span class="text">${guide.text.replace(/^Next: /, '')}${learning ? html`<span class="why dim small">${guide.why}</span>` : null}</span>
+    ${guide.action && guide.action.route !== route ? html`<${Button} kind="small" tip="ctl.guide" onClick=${() => { location.hash = `#/${guide.action.route}`; }}>${guide.action.label}</${Button}>` : null}
     <${Button} kind="quiet small" tip="ctl.guide-dismiss" aria-label="Hide guide" onClick=${() => setUi({ guideDismissed: true })}>✕</${Button}></div>`;
 }
 
 function App() {
   const route = useStore((s) => s.route);
   const hasSession = useStore((s) => !!s.session);
-  const showGuide = useStore((s) => !!s.ui.guide && !s.ui.guideDismissed && !!s.session);
+  const showGuide = useStore((s) => !!s.session && !s.ui.guideDismissed);
+  const booted = useStore((s) => !!s.ui.booted);
   return html`<div class=${`app${showGuide ? '' : ' no-guide'}`}>
     <${TopBar} />
     <div><${Guide} /><${Banner} /></div>
-    ${hasSession && route ? html`<${Workspace} route=${route} />` : html`<${Landing} />`}
+    ${hasSession && route ? html`<${Workspace} route=${route} />` : booted ? html`<${Landing} />` : html`<div class="boot" aria-busy="true"></div>`}
+    <${Dock} />
     <${StatusBar} />
+    <${HelpPanel} />
     <${Overlays} />
   </div>`;
 }
@@ -111,11 +132,12 @@ function App() {
 async function boot() {
   if (new URLSearchParams(location.search).get('dev') === 'plots') {   // developer demo for the U2 screenshot review
     const { PlotsDemo } = await import('./dev/plots-demo.js');
-    installTooltips(document);
+    tips = installTooltips(document);
     render(html`<${PlotsDemo} />`, document.getElementById('root'));
     return;
   }
   services.audio = createAudioService({ store, toast });
+  services.learningOn = () => store.get().ui.learning === true;
   window.addEventListener('keydown', onGlobalKey, true);   // once, at start, never removed (Esc = STOP)
   const q = new URLSearchParams(location.search);
   const simSpeed = Number(q.get('simspeed'));
@@ -125,6 +147,7 @@ async function boot() {
   let db = null;
   try { db = await openDb(); } catch (e) { setUi({ dbError: `${e.message} Work in this tab is not saved.` }); }
   services.db = db;
+  services.design = createDesignService({ store, db, toast, loadClient: () => import('../design/client.js') });
   services.measure = createMeasureService({ store, audio: services.audio, db, toast, getEngine: engine });
   services.session = createSessionService({ store, db, toast, download, onOpened: () => services.audio.onSessionOpened() });
 
@@ -135,15 +158,20 @@ async function boot() {
   window.addEventListener('hashchange', onHash);
   onHash();
 
-  installTooltips(document);
+  tips = installTooltips(document, { isLearning: () => store.get().ui.learning === true, onExplain: (key) => setUi({ help: { tab: 'glossary', key } }) });
   render(html`<${App} />`, document.getElementById('root'));
 
   if (db) {
     await services.session.refreshList();
     const r = parseRoute(location.hash);
     const lastId = await db.getSetting('lastSessionId');
-    if (r && lastId) await services.session.open(lastId);   // deep link / reload into a step reopens the last session
+    const dockSize = await db.getSetting('dockSize', null);
+    if (dockSize) setUi({ dockSize });
+    const guidance = await db.getSetting('guidance', null);   // per browser (ux-spec §3.6): 'pro' | 'learning' | null (not asked yet)
+    setUi({ learning: guidance === 'learning', guidanceAsked: guidance !== null });
+    if (r && lastId) await services.session.open(lastId).catch(() => {});   // deep link / reload into a step reopens the last session
   }
+  setUi({ booted: true });
 }
 
 boot();

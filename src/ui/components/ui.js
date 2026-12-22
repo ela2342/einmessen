@@ -37,3 +37,14 @@ export function Term({ tip, children }) {
 export function Empty({ icon = '○', line, action }) {
   return html`<div class="empty"><div class="icon" aria-hidden="true">${icon}</div><div class="line">${line}</div>${action || null}</div>`;
 }
+
+/** Learning-mode plot captions, verbatim from ux-spec §3.6. */
+export const PLOT_CAPTIONS = {
+  mag: 'Peaks: frequencies the room boosts. Dips: cancellations. The dashed line is the target.',
+  phase: 'Where sub and mains overlap, their phases should match.',
+  gd: 'How late each frequency arrives; flatter is tighter.',
+  snr: 'Above 30 dB is solid; faded curve parts are unreliable.',
+  ir: 'First peak = direct sound, then reflections and decay.', etc: 'First peak = direct sound, then reflections and decay.',
+  rta: 'What the mic hears right now; pink noise reads flat.',
+  prediction: 'What the filters will do; compare with the dashed target.',
+};

@@ -6,7 +6,7 @@ import { Button, KV, Msg, Empty } from '../components/ui.js';
 import { StartButton, SafetyLink } from '../components/safety.js';
 import { MicMeter } from '../components/meter.js';
 import { readyToMeasure, setupStatus, chClass } from '../state/selectors.js';
-import { num, ms as fmtMs, ppm, clock, hhmm, freq, samples as fmtSamples } from '../format.js';
+import { num, ms as fmtMs, ppm, clock, hhmm, freq, freqRange, samples as fmtSamples } from '../format.js';
 import { gradeInfo, lagSpread, likelyCause, makePositions, nextPosition } from '../services/measure.js';
 import { MEASUREMENT_CODES } from '../../contracts/measurement.js';
 
@@ -67,7 +67,7 @@ function PositionList() {
           onContextMenu=${(e) => { e.preventDefault(); setMenu(p.id); }}>
           <span class="star" aria-label=${p.isMlp ? 'MLP' : undefined}>${p.isMlp ? '★' : ''}</span>
           <span class="pid num">${p.id}</span>
-          <span class="plabel">${p.label}${p.bassCluster ? html` <span class="cluster" data-tip="term.cluster" tabindex="0" aria-label="cluster">◎</span>` : null}</span>
+          <span class="plabel">${p.label}${p.bassCluster && !p.label.startsWith('◎') ? html` <span class="cluster" data-tip="term.cluster" data-term="term.cluster" tabindex="0" aria-label="cluster">◎</span>` : null}</span>
           <${GradeDots} m=${m} channels=${chans} />
           <span class="ptime num">${m ? hhmm(m.createdAt) : ''}</span>
           <button type="button" class="btn quiet icon small" aria-label=${`Options for ${p.id}`} data-tip="ctl.pos-menu" onClick=${(e) => { e.stopPropagation(); setMenu(menu === p.id ? null : p.id); }}>⋯</button>
@@ -108,7 +108,7 @@ function Guidance() {
   const all = session.positions.filter((x) => !x.excluded).every((x) => done.has(x.id));
   return html`<section class="card guidance">
     <div class="guidance-text">
-      <h2 class="guide-heading">${all ? 'All positions measured' : p ? html`Next: ${p.id} — ${p.note || p.label}` : 'Choose a position'}</h2>
+      <h2 class="guide-heading" tabindex="-1" id="guide-heading">${all ? 'All positions measured' : p ? html`Next: ${p.id} — ${p.note || p.label}` : 'Choose a position'}</h2>
       <p class="dim">Mic: same orientation as ${mlp ? mlp.id : 'P1'} (${session.setup.micOrientation}°), ear height, nothing within 50 cm.</p>
       ${all ? html`<p>Re-measure any position from the list, or go on to <a href="#/analyze">Analyze</a> / <a href="#/design">Design</a>.</p>` : null}
       <p class="small dim"><span class="term" tabindex="0" data-tip="ctl.pattern" data-term="ctl.pattern">Pattern</span>: head cluster + wide (${session.positions.length})</p>
@@ -133,10 +133,22 @@ function Progress({ pr }) {
   </div>`;
 }
 
+/** Learning-mode verdict line (ux-spec §3.6). */
+function verdict(m) {
+  if (m.status === 'invalid') return 'Poor: measure this position again; the run is invalid.';
+  const order = ['unusable', 'weak', 'ok', 'good'];
+  const worst = m.channels.reduce((w, c) => (order.indexOf(c.quality?.grade) < order.indexOf(w.quality?.grade) ? c : w), m.channels[0]);
+  const g = worst?.quality?.grade;
+  if (g === 'good') return 'Good: clean enough for the design.';
+  if (g === 'ok') return `Usable: fine, but ${worst.role} is a bit noisy in its band.`;
+  return 'Poor: measure this position again; raise the level by 6 dB.';
+}
+
 function codeText(code) { return MEASUREMENT_CODES[code] || code; }
 
 function ResultCard({ pr }) {
   const m = pr.measurement;
+  const learning = useStore((s) => !!s.ui.learning);
   const session = useStore((s) => s.session);
   const [left, setLeft] = useState(null);
   const keepRef = useRef(null);
@@ -166,7 +178,7 @@ function ResultCard({ pr }) {
           <td><span class=${`chip ch ${chClass(c.role)}`}>${ch ? ch.name : c.role}</span></td>
           <td><span class=${`grade ${g.cls}`}>${g.glyph} ${g.text}</span></td>
           <td class="r num" data-tip="term.q10" data-tip-value=${c.quality ? `Q10 ${num(c.quality.q10Db, 2)} dB in ${band ? `${freq(band[0])}–${freq(band[1])}` : '—'} · Q50 ${num(c.quality.q50Db, 1)} dB` : undefined}>
-            ${c.quality ? html`${num(c.quality.q10Db, 0)} dB <span class="dim small">${band ? `${freq(band[0], { unit: false })}–${freq(band[1])}` : ''}</span>` : '—'}</td>
+            ${c.quality ? html`${num(c.quality.q10Db, 0)} dB <span class="dim small">${band ? freqRange(band[0], band[1]) : ''}</span>` : '—'}</td>
           <td class="r num" data-tip="term.lag-spread" data-tip-value=${ls !== null ? fmtSamples(ls) : undefined}>${ls !== null ? fmtSamples(ls) : '—'}</td>
           <td class="r num" data-tip="term.arrival" data-tip-value=${arr !== null ? `${num(arr, 4)} ms after playback start` : undefined}>${arr !== null ? fmtMs(arr, { sign: true }) : '—'}</td>
           <td class="r num" data-tip="term.relative-delay">${c === ref ? html`<span class="dim">ref</span>` : rel !== null ? fmtMs(rel, { sign: true }) : '—'}</td></tr>`;
@@ -178,10 +190,11 @@ function ResultCard({ pr }) {
       <span data-tip="term.clipping" tabindex="0">clipping ${m.capture?.clipped ? html`<span class="err-glyph">yes</span>` : 'none'}</span>
       ${(m.analysis?.warnings || []).map((w) => html`<span class="status warn" data-tip="ctl.measure-warning" tabindex="0" data-tip-value=${codeText(w)}>! ${w}</span>`)}
     </div>
+    ${learning ? html`<p class="verdict">${verdict(m)}</p>` : null}
     ${cause ? html`<p class="cause">${cause}</p>` : null}
     <div class="result-actions">
       <button type="button" ref=${keepRef} class=${`btn ${invalid ? '' : 'primary'}`} data-tip="ctl.keep" aria-disabled=${invalid ? 'true' : undefined}
-        data-tip-reason=${invalid ? 'An invalid run can\'t be kept. Redo it.' : undefined} data-testid="keep" onClick=${() => !invalid && services.measure.keep()}>
+        data-tip-reason=${invalid ? 'An invalid run can\'t be kept. Redo it.' : undefined} data-testid="keep" onClick=${() => { if (!invalid) services.measure.keep().then(() => document.getElementById('guide-heading')?.focus()); }}>
         Keep${left !== null ? html` <span class="num">(${left})</span>` : null}</button>
       <${Button} tip="ctl.redo" onClick=${() => services.measure.redo()} testid="redo">Redo</${Button}>
       <${Button} kind="quiet" tip="ctl.discard" onClick=${() => services.measure.discard()} testid="discard">Discard</${Button}>
@@ -225,6 +238,11 @@ function MeasureMain() {
   const session = useStore((s) => s.session);
   const meas = useStore((s) => s.measure);
   const measurements = useStore((s) => s.measurements);
+  const prevPhase = useRef(meas.phase);
+  useEffect(() => {   // UX Q3: after Keep / auto-keep focus goes to the guidance heading, never to the start button
+    if (prevPhase.current === 'review' && meas.phase === 'idle') { const a = document.activeElement; if (!a || a === document.body || !a.isConnected) document.getElementById('guide-heading')?.focus(); }
+    prevPhase.current = meas.phase;
+  }, [meas.phase]);
   useEffect(() => {
     if (!session.positions.length) updateSession((s) => ({ ...s, positions: makePositions() }));
     else if (!meas.activePositionId) store.set((s) => ({ ...s, measure: { ...s.measure, activePositionId: nextPosition(s.session, s.measurements) } }));

@@ -1,0 +1,252 @@
+// Step 4 — Design (ux-spec §1.7): variant cards (latency, pre-ringing, max cut, cut-only, fit), compare (Shift+click),
+// target + predicted response plot, numeric parameter form with "modified from default" dots, metrics.
+// Plot series from a DesignResult are `source: 'design'`: already calibrated, never passed through applyCal (D-019).
+import { html } from '../html.js';
+import { useEffect, useMemo, useState } from 'preact/hooks';
+import { useStore, services, store, setUi } from '../context.js';
+import { Button, KV, Empty, Msg, PLOT_CAPTIONS } from '../components/ui.js';
+import { PlotStack, RangePresets } from '../plot/stack.js';
+import { FREQ_PRESETS } from '../plot/data.js';
+import { num, ms as fmtMs, freq, freqRange, int } from '../format.js';
+import { TEMPLATES, TEMPLATE_LABELS, LIVE_BUDGET_MS, modifiedPaths, preRingSummary, deepMerge } from '../services/design.js';
+
+const setDesignUi = (patch) => store.set((s) => ({ ...s, design: { ...s.design, ...patch } }));
+const get = (o, path) => path.split('.').reduce((x, k) => (x == null ? undefined : x[k]), o);
+
+/** Max cut of the correction curves: deepest attenuation with its frequency. */
+function maxCut(result) {
+  const f = result?.grid?.f, c = result?.curves?.correction;
+  if (!f || !c) return null;
+  let best = null;
+  for (const [role, arr] of Object.entries(c)) for (let i = 0; i < arr.length; i++) if (!best || arr[i] < best.db) best = { role, db: arr[i], f: f[i] };
+  return best;
+}
+/** Fit: range of predictedMinusTarget within the main correction range (null until the design delivers it). */
+function fitRange(result) {
+  const f = result?.grid?.f, d = result?.curves?.predictedMinusTarget;
+  if (!f || !d) return null;
+  const [lo, hi] = result.params?.correction?.bandsHz?.main || [150, 12000];
+  let mn = Infinity, mx = -Infinity;
+  for (let i = 0; i < f.length; i++) if (f[i] >= lo && f[i] <= hi && Number.isFinite(d[i])) { mn = Math.min(mn, d[i]); mx = Math.max(mx, d[i]); }
+  return Number.isFinite(mn) ? { lo, hi, mn, mx } : null;
+}
+function maxGain(result) {
+  const g = result?.checks?.maxGainDb;
+  if (!g) return null;
+  let best = null;
+  for (const [role, v] of Object.entries(g)) if (!best || v > best.db) best = { role, db: v, f: result.checks.maxGainAtHz?.[role] };
+  return best;
+}
+
+function VariantCard({ v, selected, compare }) {
+  const status = useStore((s) => s.design.variants[v.id]);
+  const stale = services.design.isStale(v.id);
+  const r = v.result;
+  const t = TEMPLATE_LABELS[v.template] || TEMPLATE_LABELS.custom;
+  const pr = preRingSummary(r);
+  const mc = maxCut(r), mg = maxGain(r), fit = fitRange(r);
+  const pass = r?.checks?.cutOnlyPass;
+  const lat = r ? (typeof r.latencyMs === 'object' ? r.latencyMs : null) : null;
+  const latMax = r ? (r.latencyMaxMs ?? (typeof r.latencyMs === 'number' ? r.latencyMs : null)) : null;
+  const overBudget = v.latencyBudgetMs && latMax !== null && latMax > v.latencyBudgetMs;
+  const taps = r?.filters?.[0]?.lengthSamples;
+  const click = (e) => { if (e.shiftKey && !selected) setDesignUi({ compareId: compare ? null : v.id }); else setDesignUi({ selectedId: v.id, compareId: null }); };
+  return html`<button type="button" class=${`variant-card${selected ? ' selected' : ''}${compare ? ' compare' : ''}${stale ? ' stale' : ''}`} onClick=${click}
+    data-tip="term.variant" data-tip-value=${'Click: select. Shift+click: compare with the selected variant.'} data-testid=${`variant-${v.template}`}>
+    <div class="vc-head"><span class="vc-title">${v.label}</span><span class="vc-sub dim">${t.sub}</span>
+      ${compare ? html`<span class="status none">B</span>` : null}</div>
+    ${status?.status === 'running' ? html`<div class="vc-busy"><span class="spinner"></span> computing…</div>` : null}
+    ${status?.status === 'queued' ? html`<div class="vc-busy dim">queued until output ends</div>` : null}
+    ${status?.status === 'error' ? html`<div class="vc-err" data-tip="ctl.design-warning" tabindex="0" data-tip-value=${status.error}>✕ ${status.error}</div>` : null}
+    ${status?.status === 'needs-confirm' ? html`<div class="vc-warn">! needs calibration or your confirmation</div>` : null}
+    ${stale ? html`<div class="status stale">↻ Out of date — recomputing</div>` : null}
+    ${r ? html`<div class="vc-grid">
+      <span class="k" data-tip="metric.latency">Latency</span>
+      <span class="v num" data-tip="metric.latency" data-tip-value=${lat ? Object.entries(lat).map(([k, x]) => `${k} ${num(x, 2)} ms`).join(' · ') : undefined}>${latMax !== null ? fmtMs(latMax) : '—'}${overBudget ? html` <span class="warn-glyph">!</span>` : ''}</span>
+      <span class="k" data-tip="metric.pre-ringing">Pre-ring</span>
+      <span class="v num" data-tip="metric.pre-ringing" data-tip-value=${pr ? `${pr.role}: −30 ms ${num(pr.preEnergy30msDb, 1)} dB, −5 ms ${num(pr.preEnergy5msDb, 1)} dB, peak ${num(pr.prePeakDb, 1)} dB, onset ${num(pr.onsetMs, 1)} ms` : 'not computed yet'}>
+        ${pr ? (Number.isFinite(pr.preEnergy30msDb) ? `${num(pr.preEnergy30msDb, 0)} dB · ${Math.abs(pr.onsetMs) < 2 ? 'none' : fmtMs(Math.abs(pr.onsetMs))}` : `none · ${Math.abs(pr.onsetMs) < 2 ? 'none (< 2 ms)' : fmtMs(Math.abs(pr.onsetMs))}`) : '—'}</span>
+      <span class="k" data-tip="metric.max-cut">Max cut</span>
+      <span class="v num" data-tip="metric.max-cut" data-tip-value=${mc ? `${num(mc.db, 2)} dB at ${freq(mc.f)} (${mc.role})` : undefined}>${mc ? html`${num(mc.db, 1)} dB <span class="dim">@ ${freq(mc.f)}</span>` : '—'}</span>
+      <span class="k" data-tip="metric.max-gain">Max gain</span>
+      <span class=${`v num ${pass ? 'ok' : 'err'}`} data-tip="metric.max-gain" data-tip-value=${mg ? `${num(mg.db, 3)} dB (${mg.role}${mg.f ? ` @ ${freq(mg.f)}` : ''}), checked on the float32 taps too` : undefined}>
+        ${mg ? html`${num(mg.db, 2)} ${pass ? '✓ cut only' : '✕ export blocked'}` : '—'}</span>
+      <span class="k" data-tip="metric.fit">Fit</span>
+      <span class="v num" data-tip="metric.fit">${fit ? html`±${num((fit.mx - fit.mn) / 2, 1)} dB <span class="dim">(${freqRange(fit.lo, fit.hi)})</span>` : '—'}</span>
+      <span class="k" data-tip="term.taps">Taps</span><span class="v num" data-tip="term.taps">${taps ? int(taps) : '—'}</span>
+    </div>
+    ${overBudget ? html`<div class="vc-warn">! ${num(latMax, 1)} ms > ${v.latencyBudgetMs} ms live budget</div>` : null}
+    ${pass === false ? html`<div class="vc-err">✕ Internal error: the cut-only check failed. Export is blocked. This is a bug, not a setting.</div>` : null}
+    ${(r.warnings || []).map((w) => html`<div class="vc-warn" data-tip="ctl.design-warning" tabindex="0" data-tip-value=${w}>! ${w}</div>`)}` : status?.status !== 'running' ? html`<div class="dim small">Not computed yet.</div>` : null}
+  </button>`;
+}
+
+function VariantRail() {
+  const session = useStore((s) => s.session);
+  const designs = useStore((s) => s.designs || {});
+  const sel = useStore((s) => s.design.selectedId);
+  const cmp = useStore((s) => s.design.compareId);
+  const [tpl, setTpl] = useState('dj-lowlatency');
+  const list = (session.designIds || []).map((id) => designs[id]).filter(Boolean);
+  const selected = designs[sel];
+  return html`<div class="section-title">Variants</div>
+    <div class="variant-list">${list.map((v) => html`<${VariantCard} key=${v.id} v=${v} selected=${v.id === sel} compare=${v.id === cmp} />`)}</div>
+    <div class="panel-pad variant-actions">
+      <select class="select slim" value=${tpl} onChange=${(e) => setTpl(e.target.value)} aria-label="Template" data-tip="ctl.variant-template">
+        ${TEMPLATES.map((t) => html`<option value=${t}>${TEMPLATE_LABELS[t].label}</option>`)}</select>
+      <${Button} kind="small" tip="ctl.variant-new" onClick=${() => services.design.addVariant(tpl)}>+ New</${Button}>
+      <${Button} kind="small" tip="ctl.variant-duplicate" disabled=${selected ? false : 'Select a variant first.'} onClick=${() => services.design.addVariant(selected.template, { from: selected })}>⧉ Duplicate</${Button}>
+      <${Button} kind="small quiet" tip="ctl.variant-delete" disabled=${selected ? false : 'Select a variant first.'} onClick=${() => services.design.removeVariant(sel)}>Delete</${Button}>
+    </div>
+    <p class="panel-pad dim small">Shift+click a second card to compare.</p>`;
+}
+
+function curvePanels(r, rB) {
+  if (!r?.grid?.f) return [];
+  const f = r.grid.f, c = r.curves || {};
+  const mag = [], pred = [];
+  for (const [role, y] of Object.entries(c.measured || {})) mag.push({ id: `m-${role}`, role: 'before', channelRole: role, source: 'design', x: f, y, label: `${role} measured` });
+  if (c.target) { mag.push({ id: 'target', role: 'target', channelRole: 'target', source: 'design', x: f, y: c.target }); pred.push({ id: 'p-target', role: 'target', channelRole: 'target', source: 'design', x: f, y: c.target }); }
+  for (const [role, y] of Object.entries(c.correction || {})) mag.push({ id: `c-${role}`, role: 'correction', channelRole: role, source: 'design', x: f, y: Float32Array.from(y, (v, i) => v + (c.measured?.[role]?.[i] ?? 0)), label: `${role} corrected` });
+  if (c.predicted) for (const [pos, pairs] of Object.entries(c.predicted)) for (const [pair, y] of Object.entries(pairs)) pred.push({ id: `pp-${pos}-${pair}`, role: 'position', channelRole: pair.split('+')[0], positionId: `${pos} ${pair}`, source: 'design', x: f, y });
+  if (c.predictedAverage) pred.push({ id: 'pavg', role: 'prediction', channelRole: 'sum', source: 'design', x: f, y: c.predictedAverage, label: 'Predicted avg' });
+  if (rB?.curves?.predictedAverage && rB.grid?.f) pred.push({ id: 'pavgB', role: 'compare', channelRole: 'sum', source: 'design', x: rB.grid.f, y: rB.curves.predictedAverage, label: 'B predicted avg' });
+  if (rB?.curves?.correction && rB.grid?.f) for (const [role, y] of Object.entries(rB.curves.correction)) mag.push({ id: `cB-${role}`, role: 'compare', channelRole: role, compare: true, source: 'design', x: rB.grid.f, y: Float32Array.from(y, (v, i) => v + (rB.curves.measured?.[role]?.[i] ?? 0)), label: `B ${role} corrected` });
+  const panels = [{ id: 'target', kind: 'mag', height: 3, series: mag }];
+  if (pred.length > 1) panels.push({ id: 'pred', kind: 'mag', height: 2, series: pred });
+  return panels;
+}
+
+function DesignMain() {
+  const session = useStore((s) => s.session);
+  const measurements = useStore((s) => s.measurements);
+  const designs = useStore((s) => s.designs || {});
+  const sel = useStore((s) => s.design.selectedId);
+  const cmp = useStore((s) => s.design.compareId);
+  const status = useStore((s) => s.design.variants[sel]?.status);
+  const worker = useStore((s) => s.design.workerStatus);
+  const playing = useStore((s) => !!s.audio.playing);
+  const learning = useStore((s) => !!s.ui.learning);
+  const [range, setRange] = useState({ k: 'full', r: FREQ_PRESETS.full });
+  const done = new Set(Object.values(measurements).filter((m) => m.status === 'ok').map((m) => m.positionId));
+  const n = session.positions.filter((p) => !p.excluded && done.has(p.id)).length;
+  const presetsLoaded = useStore((s) => !!s.design.presets);
+  useEffect(() => { if (n >= 3 && !playing) services.design.getPresets().then(() => services.design.ensureDefaults()).then(() => { const ids = store.get().session.designIds; if (!store.get().design.selectedId && ids.length) setDesignUi({ selectedId: ids[0] }); })
+    .catch((e) => store.set((s) => ({ ...s, ui: { ...s.ui, banner: { kind: 'error', text: `DSP engine failed to load: ${e.message}. Reload. If you're offline and Pyodide isn't bundled locally, connect once and reload.` } } }))); }, [n, playing]);
+  useEffect(() => {   // compute variants that have no result yet (never while output plays)
+    if (playing || n < 3) return;
+    for (const id of session.designIds || []) {
+      const v = designs[id], st = store.get().design.variants[id]?.status;
+      if (v && (!v.result || services.design.isStale(id)) && st !== 'running' && st !== 'queued' && st !== 'error') services.design.runVariant(id);
+    }
+  }, [playing, n, presetsLoaded, (session.designIds || []).join(','), Object.keys(measurements).join(',')]);
+  const r = designs[sel]?.result, rB = cmp ? designs[cmp]?.result : null;
+  const panels = useMemo(() => curvePanels(r, rB), [r, rB]);
+  if (n < 3) {
+    return html`<${Empty} icon="◇" line=${`Design needs at least 3 positions (you have ${n}). 5–7 recommended.`}
+      action=${html`<${Button} kind="primary" tip="nav.measure" onClick=${() => { location.hash = '#/measure'; }}>Go to Measure</${Button}>`} />`;
+  }
+  if (worker && worker.startsWith('loading')) {
+    return html`<${Empty} icon="◌" line="Loading the DSP engine (Python in the browser)…" />`;
+  }
+  if (!sel || !designs[sel]) return html`<${Empty} icon="◇" line="Select a variant on the left." />`;
+  const uncal = !session.setup.micCalId;
+  const v = designs[sel];
+  return html`<div class="design">
+    <div class="plot-toolbar">
+      <span class="card-title">${v.label}${rB ? html` <span class="dim">vs</span> ${designs[cmp].label} <span class="dim">(dashed)</span>` : null}</span>
+      <${RangePresets} value=${range.k} onChange=${(k, rr) => setRange({ k, r: rr })} />
+      <span class="spacer"></span>
+      ${uncal ? html`<span class="status warn" data-tip="term.uncalibrated" tabindex="0">! uncalibrated</span>` : null}
+    </div>
+    ${uncal && !v.allowUncalibrated ? html`<${Msg} kind="warn" text="No mic calibration: the design refuses uncalibrated measurements unless you confirm it."
+      action=${html`<${Button} kind="small" tip="ctl.allow-uncalibrated" onClick=${() => services.design.allowUncalibratedAll()} testid="allow-uncalibrated">Design without calibration</${Button}>`} />` : null}
+    ${status === 'error' ? html`<${Msg} kind="error" text=${store.get().design.variants[sel].error} fix="Check the parameters; if the DSP engine failed to load, reload the page." />` : null}
+    ${learning ? html`<div class="learn-caption"><div><b>Target:</b> ${PLOT_CAPTIONS.mag}</div><div><b>Prediction:</b> ${PLOT_CAPTIONS.prediction}</div></div>` : null}
+    <div class="plot-area">${r ? html`<${PlotStack} panels=${panels} xRange=${range.r} resetRange=${FREQ_PRESETS[range.k] || FREQ_PRESETS.full}
+      onXRange=${(rr) => setRange({ k: null, r: rr })} fade=${false} computing=${status === 'running'} stale=${services.design.isStale(sel)} heading="Target and prediction" testid="design-plot" />`
+      : html`<${Empty} icon="◌" line=${status === 'running' ? 'Computing…' : 'Not computed yet.'} />`}</div>
+  </div>`;
+}
+
+// ---------------------------------------------------------------------------------------------------- inspector
+
+const FIELDS = [
+  ['Target', [['target.shelfDb', 'Bass shelf', 'dB', 'term.bass-shelf', 0.5], ['target.shelfFlatBelowHz', 'Shelf low corner', 'Hz', 'term.bass-shelf', 1],
+    ['target.shelfZeroAtHz', 'Shelf high corner', 'Hz', 'term.bass-shelf', 1], ['target.tiltDbPerOct', 'HF tilt', 'dB/oct', 'term.tilt', 0.1],
+    ['target.tiltFromHz', 'Tilt corner', 'Hz', 'term.tilt', 1], ['level.percentile', 'Level percentile', '%', 'term.target-level', 1],
+    ['level.dipThresholdDb', 'Dip threshold', 'dB', 'term.dips-excluded', 0.5]]],
+  ['Averaging', [['weighting.bass.enabled', 'Bass from head cluster', 'bool', 'term.weighted-average'], ['weighting.bass.belowHz', 'Blend frequency', 'Hz', 'term.weighted-average', 1]]],
+  ['Correction', [['correction.bandsHz.main.0', 'Mains from', 'Hz', 'term.correction-range', 1], ['correction.bandsHz.main.1', 'Mains to', 'Hz', 'term.correction-range', 100],
+    ['correction.bandsHz.sub.0', 'Sub from', 'Hz', 'term.correction-range', 1], ['correction.bandsHz.sub.1', 'Sub to', 'Hz', 'term.correction-range', 1],
+    ['correction.boxcarPoints', 'Correction smoothing', 'points', 'term.correction-range', 1]]],
+  ['Crossover', [['crossover.fcHz', 'Frequency', 'Hz', 'term.crossover', 1], ['crossover.phase', 'Phase', ['zero', 'minimum'], 'term.zero-phase']]],
+  ['Sub', [['subHighpass.fcHz', 'High-pass', 'Hz', 'term.sub-hp', 1], ['alignment.polarity', 'Polarity', ['scan', 'normal', 'inverted'], 'term.sub-align']]],
+  ['LF phase correction', [['phaseCorrection.enabled', 'Enabled', 'bool', 'term.lf-phase'], ['phaseCorrection.slopeDbPerOct', 'Continuation slope', 'dB/oct', 'term.rolloff-model', 1],
+    ['phaseCorrection.rolloffTopHz', 'Fade band top', 'Hz', 'term.rolloff-model', 1]]],
+  ['Filter', [['fir.preS', 'Pre-delay (latency)', 's', 'term.pre-delay', 0.01], ['fir.postS', 'Post window', 's', 'term.windowing', 0.05]]],
+];
+
+/** Arrays in the path ('correction.bandsHz.main.0') are edited element-wise; override stores the whole array. */
+function setField(id, params, path, value) {
+  const keys = path.split('.');
+  const last = keys.at(-1);
+  if (/^\d+$/.test(last)) {
+    const arrPath = keys.slice(0, -1).join('.');
+    const arr = [...(get(params, arrPath) || [])];
+    arr[Number(last)] = value;
+    services.design.setParam(id, arrPath, arr);
+  } else services.design.setParam(id, path, value);
+}
+
+function ParamField({ id, params, preset, path, label, unit, tip, step }) {
+  const val = get(params, path), def = get(preset, path);
+  const mod = JSON.stringify(val) !== JSON.stringify(def);
+  const resetPath = /\.\d+$/.test(path) ? path.replace(/\.\d+$/, '') : path;
+  const dot = mod ? html`<button type="button" class="mod-dot" aria-label=${`Reset ${label} to default`} data-tip="ctl.reset-default"
+    data-tip-value=${`Default: ${JSON.stringify(def)}`} onClick=${() => services.design.resetParam(id, resetPath)}>●</button>` : html`<span class="mod-dot-spacer"></span>`;
+  let input;
+  if (unit === 'bool') input = html`<input type="checkbox" checked=${!!val} aria-label=${label} onChange=${(e) => setField(id, params, path, e.target.checked)} />`;
+  else if (Array.isArray(unit)) input = html`<select class="select slim" value=${val} aria-label=${label} onChange=${(e) => setField(id, params, path, e.target.value)}>${unit.map((u) => html`<option value=${u}>${u}</option>`)}</select>`;
+  else input = html`<label class="field numeric"><input type="number" step=${step} value=${val ?? ''} aria-label=${label}
+    onChange=${(e) => { const x = parseFloat(e.target.value); if (Number.isFinite(x)) setField(id, params, path, x); }} /><span class="unit">${unit}</span></label>`;
+  return html`<div class="param-row" data-tip=${tip}><span class="k">${label}</span>${dot}${input}</div>`;
+}
+
+function DesignInspector() {
+  const sel = useStore((s) => s.design.selectedId);
+  const designs = useStore((s) => s.designs || {});
+  const presets = useStore((s) => s.design.presets);
+  const disc = useStore((s) => s.ui.disclosures);
+  const v = designs[sel];
+  if (!v || !presets) return html`<div class="section-title">Parameters</div><div class="panel-pad dim small">Select a variant.</div>`;
+  const preset = presets[v.template];
+  const params = deepMerge(structuredClone(preset), v.overrides || {});
+  const mods = modifiedPaths(preset, params);
+  const r = v.result;
+  return html`<div class="section-title">Parameters <span class="dim">${mods.length ? `· ${mods.length} modified` : '· defaults'}</span></div>
+    ${FIELDS.map(([group, fields]) => {
+      const key = `design.${group}`, open = disc[key] ?? (group === 'Target');
+      return html`<div class="param-group" key=${group}>
+        <button type="button" class="param-head" aria-expanded=${open} onClick=${() => setUi({ disclosures: { ...disc, [key]: !open } })}>${open ? '▾' : '▸'} ${group}</button>
+        ${open ? fields.map(([path, label, unit, tip, step]) => html`<${ParamField} key=${path} id=${v.id} params=${params} preset=${preset} path=${path} label=${label} unit=${unit} tip=${tip} step=${step} />`) : null}
+      </div>`;
+    })}
+    <div class="param-row"><span class="k" data-tip="metric.latency">Latency budget</span><span class="mod-dot-spacer"></span>
+      <label class="field numeric"><input type="number" step="1" value=${v.latencyBudgetMs ?? ''} placeholder="—" aria-label="Latency budget"
+        onChange=${(e) => { const x = parseFloat(e.target.value); services.design.update(v.id, { latencyBudgetMs: Number.isFinite(x) ? x : null }); }} /><span class="unit">ms</span></label></div>
+    ${r ? html`<div class="section-title">Metrics</div>
+      ${Object.entries(typeof r.latencyMs === 'object' ? r.latencyMs : {}).map(([k, x]) => html`<${KV} k=${`Latency ${k}`} v=${fmtMs(x)} tip="metric.latency" />`)}
+      <${KV} k="Sub delay" v=${r.alignment ? `${fmtMs(r.alignment.subDelayMs, { sign: true })} · ${r.alignment.polarity === -1 ? 'inverted' : 'normal'}` : '—'} tip="term.sub-align" />
+      <${KV} k="Summation loss" v=${r.alignment ? `${num(r.alignment.lossDb, 1)} dB (worst ${num(r.alignment.worstDb, 1)})` : '—'} tip="metric.summation-loss" />
+      <${KV} k="Target level" v=${r.level ? `${num(r.level.targetLevelDb, 1)} dB` : '—'} tip="term.target-level" />
+      <${KV} k="Make-up proposal" v=${r.makeupDb !== null && r.makeupDb !== undefined ? `${num(r.makeupDb, 1, { sign: true })} dB` : '—'} tip="metric.makeup" />
+      <${KV} k="Cut-only trim" v=${`${num(r.checks?.cutOnlyTrimDb ?? 0, 2)} dB`} tip="term.cut-only" />
+      ${Object.entries(r.checks?.maxGainDb || {}).map(([k, x]) => html`<${KV} k=${`Max gain ${k}`} v=${`${num(x, 2)} dB`} tip="metric.max-gain" />`)}
+      ${Object.entries(r.checks?.firErrorDb || {}).map(([k, x]) => html`<${KV} k=${`FIR error ${k}`} v=${`${num(x, 2)} dB / ${num(r.checks.firErrorDeg?.[k], 1)}°`} tip="term.windowing" />`)}
+      <${KV} k="Runtime" v=${r.runtimeMs ? `${int(r.runtimeMs)} ms` : '—'} tip="term.dsp" />` : null}`;
+}
+
+export function DesignView() {
+  return { rail: html`<${VariantRail} />`, main: html`<${DesignMain} />`, inspector: html`<${DesignInspector} />` };
+}
