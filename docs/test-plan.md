@@ -1,6 +1,6 @@
 # einmessen: Test Plan
 
-Owner of this document: quality-engineer. Status: **v2.6 (2026-12-22)**: aligned with `docs/engine-spec.md` (engine tolerances
+Owner of this document: quality-engineer. Status: **v2.7 (2026-12-22)**: aligned with `docs/engine-spec.md` (engine tolerances
 are taken from there, IDs S1–S15, U1–U6, A1–A9), `docs/architecture.md` v0.3, D-011…D-015 and the AD challenge of v1
 (`docs/challenges.md` §2, T-1…T-13; each is addressed where marked "AD T-n"). Preset names per **D-023**: `dj` = EA, `dj-lowlatency` = EA0 (the A8 reference), `live` = all minimum phase (no rew-api
 reference; design-spec F-44). Remaining `[AE]` marks = tolerances the
@@ -176,11 +176,11 @@ Reference = rew-api `design_fir.py` semantics. "Golden" = values regenerated fro
 |---|---|---|---|
 | P-IDB | T4 | IndexedDB | save session, reload page, session restored; values bit-identical (Float32/Float64 arrays compared element by element) |
 | P-BIG | T4 | realistic data volume (AD T-10) | session with 8 positions × 3 ch incl. raw recordings (≈ 7 MB each): IDB save + reload, `navigator.storage.persist()` requested and its result shown, session export/import round trip bit-identical; timings logged, main thread never blocked > 100 ms (Long Tasks observer, architecture A15) `[spec: limits]` |
-| P-JSON | T1 | JSON export/import | round trip lossless for all fields incl. typed arrays, NaN/±Inf handling defined `[spec]`; schema version field present; unknown future version → clear error |
+| P-JSON | T1 | JSON export/import | round trip lossless for all fields incl. typed arrays, NaN/±Inf handling defined `[spec]`; schema version field present; unknown future version → clear error Partly verified 2026-12-22: Float32 incl. −0, denormal, NaN and Float64 t0S round trip bit-identical; schema-version/malformed cases still open (P-BAD). |
 | P-BAD | T1 | malformed input | truncated JSON, wrong types, missing fields, huge arrays → error message, no exception escapes, existing session untouched |
-| P-WAV | T1 + T3 | WAV writer | 48 kHz, IEEE float 32, Tops 2 ch (ch1 L, ch2 R), Sub 1 ch; parsed by an **independent** parser (Python `scipy.io.wavfile`, T3) → samples bit-identical to the in-memory filter; header fields exact (RIFF sizes, fmt 3, block align) |
-| P-LONG | T1 | lengths | 57,600 and 2^17 taps export correctly (D-005) |
-| P-ZIP | T1 + T3 | zip | readable by Python `zipfile` (independent implementation); CRCs valid; contains both WAVs + metadata JSON |
+| P-WAV | T1 + T3 | WAV writer | 48 kHz, IEEE float 32, Tops 2 ch (ch1 L, ch2 R), Sub 1 ch; parsed by an **independent** parser (Python `scipy.io.wavfile`, T3) → samples bit-identical to the in-memory filter; header fields exact (RIFF sizes, fmt 3, block align) **Verified 2026-12-22 (U3)**: `tests/sim/store-artifacts.test.js` → `tests/py/validation/test_store_independent.py`: EA Tops/Sub through `encodeWavFloat32`, read by scipy (warnings = errors): bit-identical to the source taps and to the rew-api WAVs; header fields exact (fmt 3, 18-byte fmt + fact). |
+| P-LONG | T1 | lengths | 57,600 and 2^17 taps export correctly (D-005) Verified 2026-12-22: 2^17-tap mono and a 1-frame 3-channel file, bit-identical via scipy. |
+| P-ZIP | T1 + T3 | zip | readable by Python `zipfile` (independent implementation); CRCs valid; contains both WAVs + metadata JSON Verified 2026-12-22: `writeZip` (binary, UTF-8 text, empty, nested name) and `buildFilterZip` (EA, tops-sub) pass Python `zipfile.testzip()`; WAVs inside bit-identical; cut-only-failing design → `ExportError(cut-only)`. |
 | P-META | T1 | metadata | latency/pre-delay (= PRE in ms and samples), variant name, design parameters, weights (D-WEIGHT), gains: each gain is labelled as "in the filter" vs "to be applied by the playback system" (AD S-5, e.g. sub +6 dB for REAPER's (L+R)/2) |
 | P-CAL | T1 | cal file import | REW format (the fixture file) and miniDSP format (synthetic sample) parse to the same curve; malformed file → error |
 

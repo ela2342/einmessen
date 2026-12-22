@@ -85,6 +85,9 @@ const tiers = {
     const boot = [
       'import sys, os, unittest, collections',
       "sys.path.insert(0, 'tests/py')",
+      // warnings raised in finalizers (e.g. an unclosed file) are only printed as "Exception ignored": count them as failures
+      'unraisable = []',
+      'sys.unraisablehook = lambda u: unraisable.append(f"{u.exc_type.__name__}: {u.exc_value} ({u.object!r})")',
       'names = collections.Counter(os.path.basename(f) for f in sys.argv[1:])',
       'dup = [n for n, c in names.items() if c > 1]',
       "if dup: print('duplicate python test module names:', dup); sys.exit(2)",
@@ -94,7 +97,9 @@ const tiers = {
       'r = unittest.TextTestRunner(verbosity=2).run(suite)',
       "print(f'python: {r.testsRun} run, {len(r.failures)} failures, {len(r.errors)} errors, {len(r.skipped)} skipped')",
       'for t, why in r.skipped: print(f"SKIP {t.id()}: {why}")',
-      'sys.exit(0 if r.wasSuccessful() else 1)',
+      'import gc; gc.collect()',
+      'for u in unraisable: print("UNRAISABLE", u)',
+      'sys.exit(0 if r.wasSuccessful() and not unraisable else 1)',
     ].join('\n');
     console.log(`python test dirs: ${dirs.join(', ')}`);
     const [cmd, ...pre] = python();
