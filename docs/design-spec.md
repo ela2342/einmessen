@@ -1,6 +1,6 @@
 # Filter design: method specification (US-003)
 
-Owner: audio-engineer. Status: v1.13, 2026-12-22 (v1.13: §14 US-012; v1.12: F-86a boundary rule; v1.11: F-81 factors 1.0/1.08; v1.10: F-86a metric = band-mean GD; v1.9: F-83a, F-86a; v1.8: F-45 threshold 0.3 dB; v1.7: FL cap 0.96·fs/2, F-92 metric, rate results; v1.6: F-93 tap length limit; v1.5: §11 routing matrix D-034, §12 rates D-035, §13 US-008 preview; v1.4: live values confirmed, F-44.4 binding, latency/null definitions; v1.3: F-60 resolution, F-45 truncation warning, reference values; v1.1: AD challenge §11, DS-1…DS-4; v1.2: orchestrator ruling on DS-1: live ≤ 10 ms, EA0 = `dj-lowlatency`). Normative for worker-design (D1–D3) and the QE. Reference method:
+Owner: audio-engineer. Status: v1.15, 2026-12-23 (v1.15: F-89 stimulus HP in the design; v1.14: F-112 cross-spectrum timing, F-113 verify window; v1.13: §14 US-012; v1.12: F-86a boundary rule; v1.11: F-81 factors 1.0/1.08; v1.10: F-86a metric = band-mean GD; v1.9: F-83a, F-86a; v1.8: F-45 threshold 0.3 dB; v1.7: FL cap 0.96·fs/2, F-92 metric, rate results; v1.6: F-93 tap length limit; v1.5: §11 routing matrix D-034, §12 rates D-035, §13 US-008 preview; v1.4: live values confirmed, F-44.4 binding, latency/null definitions; v1.3: F-60 resolution, F-45 truncation warning, reference values; v1.1: AD challenge §11, DS-1…DS-4; v1.2: orchestrator ruling on DS-1: live ≤ 10 ms, EA0 = `dj-lowlatency`). Normative for worker-design (D1–D3) and the QE. Reference method:
 `../rew-api/design/METHOD.md` + `../rew-api/scripts/design_fir.py` (the "original"). Field names: `docs/architecture.md` v1.0.2 §4.
 Decisions: D-002 (cut only), D-003 (variants), D-004 (pre-ringing), D-005 (long filters), D-016 (cal model), D-019 (curves calibrated,
 equal trim). Requirements are numbered `F-xx`; MUST/SHOULD/MAY as in `engine-spec.md`.
@@ -221,6 +221,13 @@ routes is **shared** (fed with the sum). The owner setup (L, R → Tops-L, Tops-
   averages over n inputs instead of summing, add +20·log10(n) dB on that driver. No further delay, polarity or EQ on any driver path (delay and polarity
   are in the taps). The same plugin-delay compensation applies to every driver. Gains relative to the measurement chain: chain gain per driver during
   measurement = …; makeup = … (positive, not in the taps)." Plus the full routing matrix.
+- **F-89 (v1.15) Stimulus protection HP (engine E-03b) in the design:** per driver f_valid = max over the used measurements of stimulusHpHz/1.5 (none → no restriction;
+  owner/A8 unchanged). Correction and level band lower edges := max(edge, f_valid) → warning `band-clipped-stimulus-hp`; lo ≥ hi → error `band-empty-stimulus-hp`.
+  f6_lo is searched only down to f_valid. Alignment band clipped at f_valid: 1/2–1 octave left → warning `alignment-band-narrow`; < 1/2 octave → **error**
+  `alignment-band-empty` (never a silent delay 0 / polarity +1), unless `alignment.manual[pair] = {delaySamples, polarity}` is set (then warning `alignment-manual`).
+  Any pair with SNR_β(1/12 oct) < 20 dB in > 25 % of its alignment band → warning `alignment-low-snr`. With the mandatory f_HP = XO/2, f_valid = XO/3 < 0.45·XO,
+  so nothing is clipped; clipping only happens with a user protection HP above XO/2. A self roll-off model on a driver with a stimulus HP → none (AP off unless override).
+  Display: result.validFromHz per driver, greyed out below it; predict/compareVerify exclude points below it (reason `stimulus-hp`).
 - **Fit with the §11.2 model:** it fits. Additions: (1) the crossover point as a shared object (F-80); (2) `routes[].gainDb` must enter the prediction,
   alignment and level (H_eff = g·X·Hw); (3) a driver's measurement is used for every input that feeds it (one measurement per position, not per input).
   Main-to-main alignment between different inputs (e.g. L vs R delay) stays out of scope.
@@ -274,6 +281,13 @@ routes is **shared** (fed with the sum). The owner setup (L, R → Tops-L, Tops-
 - **F-111 compareVerify (Python, one implementation):** per input, 1/3-oct deviation D = verify − predicted, level-aligned on the median over 500 Hz–2 kHz, inside the
   union of the drivers' correction ranges. Guide |D| ≤ 1.5 dB over 35 Hz–12.5 kHz. Excluded bands (with reason): the design's level.dipsHz of the feeding drivers;
   position nulls (predicted Z_i > 10 dB below its 1-oct running median, ±1/12 oct); verify SNR_β(1/3 oct) < 20 dB.
-- **F-112 Timing and polarity from the summed per-input response:** both referenced to their own t_peak (the playback latency is unknown).
-  ΔGD_xo = [GD(H_i)|[0.45, 2]·fc − GD(H_i)|1–4 kHz] − [the same for Z_i] (1/12-oct complex smoothing, band means): **≤ ±0.25 ms**, valid only if the mic is at P.
-  Polarity: sign(Re Σ conj(Z_i)·H_i) over the crossover band. A timing or polarity error also shows in F-111 as a summation dip (second line).
+- **F-112 (v1.14) Timing and polarity from the summed per-input response.** v1.13 (band-mean GD of the sum over [0.45, 2]·fc) was **unusable**
+  (worker-design, synthetic verify from real EA IRs: jumps at summation nulls, inverted sign, an inverted sub not detected).
+  Now, on the **cross-spectrum** C = H_i·conj(Z_i) (the room cancels, since Z contains the same X), 1/12-oct complex smoothing:
+  - Timing: weighted least-squares phase slope of C (weights |H||Z|) in the **low driver's half** [0.3, 0.75]·fc, minus the slope in the high side's band
+    (sub/main pair: 1–4 kHz; in general [1.33, 3.3]·fc). Result = the relative timing error of the low driver: **≤ ±0.25 ms**, valid only if the mic is at P.
+  - Polarity: sign of Re Σ C over [0.45, 1]·fc (ρ normalised; |ρ| < 0.3 → `polarity-inconclusive`).
+  - Measured: sub +1/+0.2/−1 ms → 0.95/0.19/−0.95 ms; clean 0.002 ms; inverted sub → ρ = −0.96. The magnitude comparison F-111 is the second line
+    (fails from ≈ 0.5 ms and for an inverted sub).
+- **F-113 (v1.14) Window for verify measurements:** start = −max(0.6 s, preS + 0.1 s) with a 50 ms fade-in, otherwise as the design window (so the dj
+  pre-ringing isn't cut off, METHOD §11). Clean verify at P3 (EA): deviation 0.02 dB.

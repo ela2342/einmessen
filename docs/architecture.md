@@ -380,8 +380,9 @@ marked by their source, a second application can't happen; there is no `calAppli
   ± 0.001 dB (0× or 2× would show 0 or −6 dB). Cross-view checks are **like-for-like only** (BUG-014, AE + architect): the Analyze average
   computed **with the design's IR window** (−20 … +500 ms; test-only path in `tests/py/validation`, no product code) vs Design
   `curves.measured` for the same positions and smoothing ≤ 0.01 dB. Analyze's normal curve is the steady-state response over
-  the full period, a different, legitimate quantity — its difference to Design measured (expected ≤ 0.1 dB below 2 kHz, mode
-  energy in the tail) is informational, no pass/fail. Labels: Analyze "measured (steady state, full period)", Design
+  the full period, a different, legitimate quantity — its difference to Design measured is a **pure report without a bound**
+  (it states the room's tail energy after 500 ms; e.g. 1–1.7 dB below 200 Hz at RT60 0.8 s is physically correct).
+  Like-for-like verified by the QE: max 0.00001 dB. Labels: Analyze "measured (steady state, full period)", Design
   "measured as the design uses it (IR window −20 … +500 ms)". MAY later: an Analyze toggle "window: full / as in design"
   (needs a JS IR-window helper with a golden test against Python).
 - Parsing (E-40) happens once, in `engine/cal.js` → `MicCal { f, db, sensFactorDb, serial, sha256, … }`; the design receives
@@ -816,7 +817,7 @@ length (D-005); > 4 GB refused. The reader accepts fmt 16/18/40 (extensible), fl
 | A18 | Stimulus golden test: SHA-256 of program buffers for fixed plans per `stimulusVersion` unchanged | AD A-6 | tests/unit/engine |
 | A19 | Golden contract fixtures validate in JS (`src/contracts`) and Python (`tests/py/unit`) | AD A-8 | tests/unit/engine + tests/py/unit |
 | A20 | Window checks E-21 fire as specified (S8/S10); with L = 131072 and `tPreS = 0.6`, a sim room with a 0.5 + 0.7 s filter in the path separates within S3 tolerances | AD A-5, E-21 | tests/sim |
-| A21 | Cal exactly once per consumer: stored measurements are raw (no calibrated field exists); DesignResult curves are calibrated and never pass `applyCal`; JS `applyCal` and Python `spectra.py` agree within 0.001 dB on a golden cal file (held edges, UMIK header); constant +3 dB cal → design curves, Analyze plot and Design-view plot each move by exactly −3.000 ± 0.001 dB; cross-view like-for-like only: Analyze average computed with the design IR window vs Design measured (same positions/smoothing) ≤ 0.01 dB; Analyze full-period vs Design measured informational (≤ 0.1 dB below 2 kHz expected, BUG-014); design without cal refused unless `allowUncalibrated` | E-42 (AE ruling) | tests/unit/engine + tests/py/unit (golden fixture in `src/contracts/golden/`) |
+| A21 | Cal exactly once per consumer: stored measurements are raw (no calibrated field exists); DesignResult curves are calibrated and never pass `applyCal`; JS `applyCal` and Python `spectra.py` agree within 0.001 dB on a golden cal file (held edges, UMIK header); constant +3 dB cal → design curves, Analyze plot and Design-view plot each move by exactly −3.000 ± 0.001 dB; cross-view like-for-like only: Analyze average computed with the design IR window vs Design measured (same positions/smoothing) ≤ 0.01 dB; Analyze full-period vs Design measured = report only, no bound (tail energy after 500 ms; BUG-014); design without cal refused unless `allowUncalibrated` | E-42 (AE ruling) | tests/unit/engine + tests/py/unit (golden fixture in `src/contracts/golden/`) |
 | A17 | End-to-end consistency: sim room built from irs.npz IRs → engine → design ≈ design directly on irs.npz (same delay/polarity, ±0.2 dB) | US-004 | tests/py/validation |
 
 ---
@@ -994,6 +995,12 @@ TopologyIssue = { code, severity: 'error' | 'warning' | 'info', entity: 'input' 
   2** = the generator with this shaping (new golden hashes, A-6/A18); `buildPlan` uses version 1 when every
   `stimulusHpHz` is null — the owner setup stays on v1, so A8 and the spike are unaffected. The governor's E-12a check
   compares the buffer against the expected *shaped* profile.
+  **Valid band, one rule computed in the engine:** `ChannelResult.validFromHz` = `stimulusHpHz / 1.5` (E-03b), else the
+  plan's valid band lower edge (20 Hz). The design reads `ChannelResult.validFromHz` (older measurements without the field:
+  `plan.validBandHz[0]`), never re-derives it from `stimulusHpHz`. Design output: `DesignResult.validFromHz { [driverId |
+  legacy role]: Hz | null }` always (null = unrestricted); PredictResult/VerifyComparison exclusion reason `'stimulus-hp'`;
+  warnings `band-clipped-stimulus-hp`, `alignment-band-narrow`; error `band-empty-stimulus-hp`. The UI greys out below
+  `validFromHz`.
   One rule for identify, level check, ladder and measurement. Why XO/2 and not 0.7·fc (AE): at the start of the correction
   band (0.75·XO) the stimulus is −1.6 dB instead of −4.9 dB; LR4 gives −24.6 dB at XO/4 (one octave below the HP) and
   −48 dB at XO/8 — enough, because protection comes mainly from the low level (−35 dBFS) plus band-limiting, and excursion
@@ -1281,6 +1288,26 @@ channels + watchdogs.
   re-smoothing of power), no drivers/timing. `predict` refuses a `kind: 'verify'` measurement as its take, and the design
   refuses verify measurements as inputs (assert in spectra/select). Contract: `validatePredictResult` in
   `src/contracts/design.js` + a golden fixture (worker-engine), checked by JS and Python (A19).
+- **`compareVerify`** (AE: the comparison is computed in Python only): `designClient.compareVerify(design: DesignResult,
+  verifyMeasurement /* kind 'verify' */, { positionId?, measurementId?, micAtPosition = true, sessionKey? })
+  → VerifyComparison`. The verify measurement is passed directly and **never enters the design session cache**.
+  ```js
+  VerifyComparison = { schemaVersion: 1, positionId, verifyMeasurementId, designMeasurementId | null,
+    source: 'position' | 'average', grid: { f },
+    inputs: { [inputId | legacy key]: { bandHz: [lo, hi], levelOffsetDb, verifiedDb3, predictedDb3, deviationDb3,
+      used: Float32Array /* 0/1 per FL point — Float32, not Uint8, because comparisons may be persisted (principle 4) */,
+      excluded: [{ loHz, hiHz, reason: 'design-dip:<driverId>' | 'position-null' | 'low-snr' }],
+      maxAbsDeviationDb, toleranceDb, pass,
+      timing: [{ edge, fcHz, deltaGdMs, toleranceMs, withinTolerance, polarity, polarityCorrelation, polarityOk,
+                 informational }] } },
+    micCal, notes: [{ code, text }] }        // codes: 'average-no-take', 'no-snr', 'timing-informational'
+  ```
+  `PredictResult.timing` per input: `{ tPeakS, edges: [{ edge, fcHz, gdXoMinusRefMs }] }`, informational (AE to confirm
+  the band; the shape is fixed). Contract: `validateVerifyComparison` next to `validatePredictResult` (worker-engine, golden).
+- **Which input a verify channel played:** in a verify run einmessen's outputs feed the *playback system's inputs* (the
+  filters are loaded there), not drivers. So `plan.channels[].inputId` is **required** for `kind: 'verify'` plans and the
+  engine copies it into `ChannelResult.inputId` (`driverId` = null). No fallback via `role` — an implicit mapping is
+  exactly the kind of guess that produces wrong comparisons.
 
 ## 14. US-007: continuous live TF (architecture answer to UX, ux-spec v1.14+)
 

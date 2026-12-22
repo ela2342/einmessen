@@ -104,7 +104,7 @@ Critical and high defects block DoD.
 ## BUG-008: Sim adapter intermittently reports capture-gap at default speed (2026-12-22)
 
 **Severity:** medium
-**Status:** open
+**Status:** verified
 **Found in:** sim adapter (`src/engine/io/*`), inline client
 **Affects:** US-001, US-002; QE E2E
 **Found by:** team-lead report (QE/worker-ui E2E)
@@ -113,6 +113,10 @@ Critical and high defects block DoD.
 **Description:** At the default speed 50x the sim adapter intermittently fails with `capture-gap` ("capture gap at frame ... (stopped)") on a busy page when the inline client is used; the worker client passes. Workaround: the UI uses speed 1 (`?simspeed=` for E2E).
 
 **Root cause:** not yet understood.
+
+**Fix:** worker-engine, in `src/engine/io/sim.js`, plus their unit test "BUG-013/BUG-008".
+
+**Verified:** quality-engineer, sim E2E pass 5 (2026-12-23 00:11-00:14, 127.0.0.1:8766), `tests/reports/e2e-sim-2026-12-22.md`. 8/8 measurements in a row at the default 50x with no capture-gap.
 
 ## BUG-009: Console 404 for local/safety-unlock.json on every load (2026-12-22)
 
@@ -186,7 +190,7 @@ Critical and high defects block DoD.
 ## BUG-013: After a level check is stopped with Esc, every following measurement fails with capture-gap until reload (2026-12-22)
 
 **Severity:** high
-**Status:** open
+**Status:** verified
 **Found in:** sim adapter / capture path (`src/engine/io/sim.js`, capture assembler) or the measure service (`src/ui/services/measure.js`); owner to be decided
 **Affects:** US-001, US-002 (the Setup to Measure flow is unusable after a normal Esc stop)
 **Found by:** quality-engineer, E2E sim pass 3, 2026-12-22 23:5x, on `http://127.0.0.1:8766/index.html?audio=sim&simspeed=10` (report `tests/reports/e2e-sim-2026-12-22.md`)
@@ -198,10 +202,14 @@ Critical and high defects block DoD.
 
 **Root cause:** not yet analysed.
 
+**Fix:** worker-engine, in `src/engine/io/sim.js`, plus their unit test "BUG-013/BUG-008".
+
+**Verified:** quality-engineer, sim E2E pass 5 (2026-12-23 00:11-00:14, 127.0.0.1:8766), `tests/reports/e2e-sim-2026-12-22.md`. After an Esc-stopped level check (stop in 50-53 ms): 4/4 measurements ok at speed 10 and 2/2 ok at 50x; before the fix 0/10.
+
 ## BUG-014: Analyze spatial average and Design "measured before" differ by up to 0.077 dB below 2 kHz (A21: <= 0.01 dB) (2026-12-23)
 
 **Severity:** high (per the definitions, architecture acceptance criterion A21 v1.0.1); may need a spec decision instead of a code fix
-**Status:** triaged (spec-clarification pending verification)
+**Status:** verified (resolved, spec clarification)
 **Found in:** `src/ui/views/analyze.js` / `src/ui/analyze/compute.js` vs `src/design` (`curves.measured`)
 **Affects:** US-002, US-003, A21
 **Found by:** quality-engineer, E2E sim pass 4
@@ -219,4 +227,32 @@ Critical and high defects block DoD.
 **AE ruling (confirmed by the architect, architecture section 3.3 / A21 section 7, 2026-12-23):** a spec clarification, not a computation defect. The two curves are legitimately different (Analyze = full period, Design = after the IR window). A21 is reworded: the calibration shift per view stays exact; the cross-view comparison is like-for-like only (<= 0.01 dB); full vs windowed is informational (<= 0.1 dB).
 
 **Close condition:** the QE's like-for-like test passes (this proves the cause) and worker-ui has unambiguous labels in the views (full period vs IR-windowed). The like-for-like test is test-only in `tests/py/validation` (QE), with no new product code.
+
+**Verified:** quality-engineer, 2026-12-23: an independently computed IR-windowed average of the same positions matches the Design `curves.measured` within 0.00001 dB (limit 0.01 dB); `tests/py/validation/test_bug014_like_for_like.py`, part of `node tests/run.js all`, currently green. The Analyze full-period difference is informational, as ruled. Still to confirm: worker-ui's unambiguous labels (full period vs IR-windowed), part of the close condition; the QE did not report them.
+
+## BUG-015: Interim deltaDb is NaN at blocks >= 2 (D-040) (2026-12-23)
+
+**Severity:** medium
+**Status:** open
+**Found in:** `src/engine/interim.js` lines 133-140 (the delta loop)
+**Affects:** US-001 (D-040 interim results); the run monitor status/worst are affected
+**Found by:** team-lead report
+**Owner:** worker-engine
+
+**Description:** The interim `deltaDb` is NaN at blocks >= 2, because of -Inf bins in the delta loop; the status and worst values are affected. The UI shows "Delta -" as a workaround.
+
+**Root cause:** -Inf bins in the delta loop (per the report; not yet fixed).
+
+## BUG-016: Sim adapter posts capture chunks only at the end of the run (2026-12-23)
+
+**Severity:** low
+**Status:** open
+**Found in:** sim adapter (`src/engine/io/sim.js`)
+**Affects:** US-001 / US-002 (D-040 run monitor cannot be seen in sim and E2E)
+**Found by:** team-lead report
+**Owner:** worker-engine
+
+**Description:** The sim adapter posts capture chunks only at the end of the run, so the D-040 run monitor shows nothing progressive in sim/E2E. Expected: chunks posted progressively during the run, as the real adapter does.
+
+**Root cause:** not yet analysed.
 

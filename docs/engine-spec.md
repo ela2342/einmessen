@@ -1,6 +1,6 @@
 # Measurement engine: method specification (US-001)
 
-Owner: audio-engineer. Status: v1.14, 2026-12-22 (v1.14: §12 live TF E-50…E-57; v1.13: E-03b stimulus protection high-pass; v1.12: E-44 interim pass without resampling; v1.11: §11 E-44 interim results; v1.10: E-03.7a excerpt scaling; v1.9: rates 44.1/48/96 kHz §0.1, E-14b acoustic watchdog; v1.8: E-12a signal-shape checks; v1.7: B = 1 iteration at high drift; v1.6: B = 1 pass 1 via segment IR peaks; v1.5: drift pass 1 at block level, E-26b identical-segment check; v1.4: worker-engine findings: E-23 template, E-28 refinement, peak interpolation, E-21c margin, E-38 factor; v1.3: A0 level ladder, E-26 known limitation; v1.1: aligned with D-011/D-014/D-015 and the architect consultation; v1.2: AD challenge §4 and the row-product ruling; changes marked v1.1/v1.2). Audience: worker-engine (implements), quality-engineer (derives tests),
+Owner: audio-engineer. Status: v1.15, 2026-12-23 (v1.15: E-14b expected-level formula, ladder validity; v1.14: §12 live TF E-50…E-57; v1.13: E-03b stimulus protection high-pass; v1.12: E-44 interim pass without resampling; v1.11: §11 E-44 interim results; v1.10: E-03.7a excerpt scaling; v1.9: rates 44.1/48/96 kHz §0.1, E-14b acoustic watchdog; v1.8: E-12a signal-shape checks; v1.7: B = 1 iteration at high drift; v1.6: B = 1 pass 1 via segment IR peaks; v1.5: drift pass 1 at block level, E-26b identical-segment check; v1.4: worker-engine findings: E-23 template, E-28 refinement, peak interpolation, E-21c margin, E-38 factor; v1.3: A0 level ladder, E-26 known limitation; v1.1: aligned with D-011/D-014/D-015 and the architect consultation; v1.2: AD challenge §4 and the row-product ruling; changes marked v1.1/v1.2). Audience: worker-engine (implements), quality-engineer (derives tests),
 architect (data contract). Sources: `../rew-api/design/METHOD.md` (the reference), `spike/index.html`, `spike/README.md`,
 `spike/sim_t4.js`, D-002, D-006, D-007.
 
@@ -168,6 +168,9 @@ gain:      0        | ramp 0→1 in the first T_fade of seg 0's prefix  …  1  
       (+ ambient), converted to the run's level. During the ladder itself: the previous step's measured RMS + 5 dB.
       Without a ladder result in this session, (c) uses the A0 step rule only, and the run can't start before the ladder has run;
   (d) the mic delivers no quantum for > 200 ms during playback (sensor lost, fail-safe).
+  (v1.15) Expected for (c): expected = 10·log10(P_amb + Σ_c P_c·10^((L_run,c − L_step,c)/10)), with P_c the **broadband** mic power (ambient-subtracted) of channel c at its
+  highest successful A0 step L_step,c, and L_run,c = plan level + trim. The ladder plays each channel with exactly the run's stimulus shape (E-03b). Ladder results are valid
+  only for the current AudioContext/device/routing/trim state; any change or a reload → run the ladder again. Implementation: engine runLevelLadder, every step through the governor.
   The watchdog is armed before the first output sample (ambient from the pre-roll) and is active in every playback, including previews (US-008).
 - **E-15** The recorder (§2.1) has no audio path to the destination (`numberOfOutputs: 0`). If Chrome won't process the node like that, use a
   constant gain-0 sink that no code path ever changes, and a test confirms it.
