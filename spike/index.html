@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>einmessen spike</title>
+<style>
+  body { font: 14px/1.4 -apple-system, system-ui, sans-serif; margin: 1.5em; max-width: 1100px; background: #111; color: #ddd; }
+  h1 { font-size: 1.4em; } h2 { font-size: 1.1em; margin-top: 1.6em; border-bottom: 1px solid #444; }
+  button { font-size: 1em; padding: .4em .9em; margin: .2em; background: #2a2a2a; color: #eee; border: 1px solid #666; border-radius: 4px; cursor: pointer; }
+  button:disabled { opacity: .4; cursor: default; }
+  #stop { background: #a00; border-color: #f44; font-weight: bold; position: sticky; top: .5em; z-index: 9; }
+  select, input { font-size: 1em; background: #222; color: #eee; border: 1px solid #555; }
+  pre { background: #1a1a1a; padding: .8em; overflow-x: auto; white-space: pre-wrap; }
+  .warn { color: #fc6; } .ok { color: #7d7; } .bad { color: #f77; }
+  canvas { background: #000; border: 1px solid #333; width: 100%; height: 260px; }
+  label { margin-right: 1em; }
+</style>
+</head>
+<body>
+<h1>einmessen spike: is a browser-only app workable?</h1>
+<p class="warn">Level safety: everything starts at <b>−45 dBFS RMS</b>, hard cap <b>−30 dBFS RMS</b>, 50 ms fades.
+The red STOP button cuts all output at once. The REAPER chain and amp are the actual protection — check them before every test.</p>
+<button id="stop">■ STOP (all output)</button>
+
+<h2>T1 · Devices</h2>
+<button id="perm">Grant mic access + list devices</button>
+<div>
+  <label>Output: <select id="outSel"></select></label>
+  <label>Input (UMIK-1): <select id="inSel"></select></label>
+  <button id="open">Open audio</button>
+</div>
+<pre id="log1"></pre>
+
+<h2>T2 · Discrete output channels</h2>
+<p>Short pink-noise burst (1 s) on exactly one output channel. Check that only the expected speaker plays.</p>
+<label>Level dBFS RMS: <input id="lvl" type="number" value="-45" step="1" max="-30" min="-80" style="width:5em"></label>
+<span id="chanBtns"></span>
+<pre id="log2"></pre>
+
+<h2>T3 · Raw mic input</h2>
+<button id="meterBtn">Show input settings + level meter</button>
+<pre id="log3"></pre>
+
+<h2>T4 · Multi-noise: all channels at once, separation + timing stability</h2>
+<p>Periodic pink noise (period L = 65536 samples = 1.365 s), its own random phases per channel. Hadamard sign pattern over 4 segments →
+exact separation of up to 4 channels. Each segment plays the sequence <b>twice</b> (cyclic prefix); only the second half is analysed, so delay
++ room decay up to 1.365 s don't disturb the separation. <i>B</i> blocks of 4 segments = B × 10.9 s.</p>
+<label>Channels (1-based, comma-separated): <input id="t4ch" value="1,2,3" style="width:6em"></label>
+<label>Blocks: <input id="t4blocks" type="number" value="3" min="1" max="10" style="width:4em"></label>
+<button id="t4run">Start T4</button>
+<pre id="log4"></pre>
+<canvas id="cv4" width="1600" height="520"></canvas>
+
+<h2>T5 · Pyodide (Python/numpy/scipy in the browser)</h2>
+<button id="t5run">Load Pyodide + benchmark</button>
+<pre id="log5"></pre>
+
+<script>
+"use strict";
+const SR = 48000, CAP_DB = -30, FADE = 0.05, L = 65536;
+const $ = id => document.getElementById(id);
+const log = (id, s, cls) => { const e = $(id); const line = document.createElement('div'); if (cls) line.className = cls; line.textContent = s; e.appendChild(line); };
+let ctx = null, micStream = null, micNode = null, master = null, outChannels = 2, activeSources = [];
+
+// ---------- safety ----------
+function levelGain() {
+  let db = parseFloat($('lvl').value); if (!isFinite(db)) db = -45;
+  if (db > CAP_DB) { db = CAP_DB; $('lvl').value = CAP_DB; }
+  return Math.pow(10, db / 20);
+}
+function stopAll() {
+  if (!ctx || !master) return;
+  const t = ctx.currentTime; master.gain.cancelScheduledValues(t); master.gain.setValueAtTime(master.gain.value, t); master.gain.linearRampToValueAtTime(0, t + FADE);
+  activeSources.forEach(s => { try { s.stop(t + FADE + 0.01); } catch (e) {} }); activeSources = [];
+  log('log2', 'STOP', 'warn');
+}
+$('stop').onclick = stopAll;
+document.addEventListener('keydown', e => { if (e.key === 'Escape') stopAll(); });
+
+// ---------- FFT (iterative radix-2, in place) ----------
+function fft(re, im, inv) {
+  const n = re.length;
+  for (let i = 1, j = 0; i < n; i++) { let b = n >> 1; for (; j & b; b >>= 1) j ^= b; j ^= b; if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; } }
+  for (let len = 2; len <= n; len <<= 1) {
+    const ang = 2 * Math.PI / len * (inv ? 1 : -1), wr = Math.cos(ang), wi = Math.sin(ang);
+    for (let i = 0; i < n; i += len) { let cr = 1, ci = 0;
+      for (let k = 0; k < len / 2; k++) { const a = i + k, b = a + len / 2;
+        const tr = re[b] * cr - im[b] * ci, ti = re[b] * ci + im[b] * cr;
+        re[b] = re[a] - tr; im[b] = im[a] - ti; re[a] += tr; im[a] += ti;
+        const ncr = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = ncr; } } }
+  if (inv) for (let i = 0; i < n; i++) { re[i] /= n; im[i] /= n; }
+}
+function mulberry32(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+// periodic pink noise, 20 Hz–20 kHz, RMS 1; returns {x, Xre, Xim}
+function periodicPink(seed) {
+  const rnd = mulberry32(seed), re = new Float64Array(L), im = new Float64Array(L);
+  for (let k = 1; k < L / 2; k++) { const fk = k * SR / L; if (fk < 20 || fk > 20000) continue;
+    const m = 1 / Math.sqrt(fk), ph = 2 * Math.PI * rnd(); re[k] = m * Math.cos(ph); im[k] = m * Math.sin(ph); re[L - k] = re[k]; im[L - k] = -im[k]; }
+  const Xre = re.slice(), Xim = im.slice(); fft(re, im, true);
+  let s = 0; for (let i = 0; i < L; i++) s += re[i] * re[i]; const g = 1 / Math.sqrt(s / L);
+  const x = new Float32Array(L); for (let i = 0; i < L; i++) x[i] = re[i] * g;
+  for (let k = 0; k < L; k++) { Xre[k] *= g; Xim[k] *= g; }
+  return { x, Xre, Xim };
+}
+const HAD = [[1, 1, 1, 1], [1, -1, 1, -1], [1, 1, -1, -1], [1, -1, -1, 1]];
+
+// ---------- T1 ----------
+$('perm').onclick = async () => {
+  $('log1').textContent = '';
+  try { const s = await navigator.mediaDevices.getUserMedia({ audio: true }); s.getTracks().forEach(t => t.stop()); } catch (e) { log('log1', 'Mic access denied: ' + e, 'bad'); return; }
+  const devs = await navigator.mediaDevices.enumerateDevices();
+  for (const [sel, kind] of [[$('outSel'), 'audiooutput'], [$('inSel'), 'audioinput']]) {
+    sel.innerHTML = ''; devs.filter(d => d.kind === kind).forEach(d => { const o = document.createElement('option'); o.value = d.deviceId; o.textContent = d.label || d.deviceId; sel.appendChild(o);
+      if ((kind === 'audiooutput' && /blackhole/i.test(d.label)) || (kind === 'audioinput' && /umik/i.test(d.label))) o.selected = true; });
+  }
+  log('log1', 'Devices listed. Preselected: output BlackHole, input UMIK (if found).');
+};
+$('open').onclick = async () => {
+  if (ctx) { await ctx.close(); ctx = null; }
+  const sinkId = $('outSel').value;
+  try { ctx = new AudioContext({ sampleRate: SR, latencyHint: 'playback', sinkId }); }
+  catch (e) { log('log1', 'AudioContext with sinkId failed (' + e + '), trying setSinkId', 'warn'); ctx = new AudioContext({ sampleRate: SR, latencyHint: 'playback' }); if (ctx.setSinkId) await ctx.setSinkId(sinkId); }
+  await ctx.resume();
+  const d = ctx.destination; outChannels = Math.min(d.maxChannelCount, 8);
+  d.channelCount = outChannels; d.channelCountMode = 'explicit'; d.channelInterpretation = 'discrete';
+  master = ctx.createGain(); master.gain.value = 0; master.channelCount = outChannels; master.channelCountMode = 'explicit'; master.channelInterpretation = 'discrete'; master.connect(d);
+  log('log1', `AudioContext: ${ctx.sampleRate} Hz, maxChannelCount ${d.maxChannelCount}, used ${outChannels}, baseLatency ${(ctx.baseLatency * 1e3).toFixed(1)} ms, outputLatency ${((ctx.outputLatency || 0) * 1e3).toFixed(1)} ms, sinkId ${ctx.sinkId ? 'set' : 'default'}`, ctx.sampleRate === SR && d.maxChannelCount >= 3 ? 'ok' : 'bad');
+  // mic
+  micStream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: { exact: $('inSel').value }, echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1, sampleRate: SR } });
+  micNode = ctx.createMediaStreamSource(micStream);
+  log('log1', 'Mic open: ' + micStream.getAudioTracks()[0].label, 'ok');
+  const cb = $('chanBtns'); cb.innerHTML = '';
+  for (let c = 0; c < outChannels; c++) { const b = document.createElement('button'); b.textContent = 'Ch ' + (c + 1); b.onclick = () => burst(c); cb.appendChild(b); }
+};
+
+// ---------- T2 ----------
+function burst(ch) {
+  if (!ctx) return; stopAll();
+  const p = periodicPink(1000 + ch), n = SR, buf = ctx.createBuffer(outChannels, n, SR), d = buf.getChannelData(ch);
+  for (let i = 0; i < n; i++) d[i] = p.x[i % L];
+  const src = ctx.createBufferSource(); src.buffer = buf; src.channelCount = outChannels; src.channelCountMode = 'explicit'; src.channelInterpretation = 'discrete'; src.connect(master);
+  const t = ctx.currentTime + 0.05, g = levelGain();
+  master.gain.cancelScheduledValues(t); master.gain.setValueAtTime(0, t); master.gain.linearRampToValueAtTime(g, t + FADE);
+  master.gain.setValueAtTime(g, t + 1 - FADE); master.gain.linearRampToValueAtTime(0, t + 1);
+  src.start(t); src.stop(t + 1.01); activeSources.push(src);
+  log('log2', `Ch ${ch + 1}: 1 s pink noise at ${(20 * Math.log10(g)).toFixed(1)} dBFS RMS`);
+}
+
+// ---------- recorder (AudioWorklet) ----------
+const workletSrc = `class Rec extends AudioWorkletProcessor { constructor(){super(); this.on=false; this.port.onmessage=e=>{this.on=e.data;};}
+  process(inp){ const x=inp[0][0]; if(this.on && x){ this.port.postMessage({f:currentFrame, d:x.slice(0)}); } return true; } }
+  registerProcessor('rec', Rec);`;
+async function makeRecorder() {
+  await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([workletSrc], { type: 'application/javascript' })));
+  const node = new AudioWorkletNode(ctx, 'rec', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] });
+  const sink = ctx.createGain(); sink.gain.value = 0; micNode.connect(node); node.connect(sink); sink.connect(ctx.destination);
+  const chunks = []; node.port.onmessage = e => chunks.push(e.data);
+  return { start: () => node.port.postMessage(true), stop: () => node.port.postMessage(false), chunks };
+}
+
+// ---------- T3 ----------
+let meterTimer = null;
+$('meterBtn').onclick = () => {
+  if (!micStream) { log('log3', 'Open audio first (T1).', 'bad'); return; }
+  $('log3').textContent = '';
+  const s = micStream.getAudioTracks()[0].getSettings();
+  const raw = s.echoCancellation === false && s.noiseSuppression === false && s.autoGainControl === false;
+  log('log3', 'Track settings: ' + JSON.stringify(s), raw ? 'ok' : 'bad');
+  log('log3', raw ? 'Processing off (EC/NS/AGC = false).' : 'WARNING: browser processing active!', raw ? 'ok' : 'bad');
+  const an = ctx.createAnalyser(); an.fftSize = 8192; micNode.connect(an); const buf = new Float32Array(an.fftSize);
+  const line = document.createElement('div'); $('log3').appendChild(line);
+  clearInterval(meterTimer); meterTimer = setInterval(() => { an.getFloatTimeDomainData(buf); let s2 = 0, pk = 0; for (const v of buf) { s2 += v * v; pk = Math.max(pk, Math.abs(v)); }
+    line.textContent = `Mic level: RMS ${(10 * Math.log10(s2 / buf.length + 1e-20)).toFixed(1)} dBFS, peak ${(20 * Math.log10(pk + 1e-10)).toFixed(1)} dBFS`; }, 200);
+};
+
+// ---------- T4 ----------
+$('t4run').onclick = async () => {
+  if (!ctx) { log('log4', 'Open audio first (T1).', 'bad'); return; }
+  $('log4').textContent = ''; stopAll();
+  const chans = $('t4ch').value.split(',').map(s => parseInt(s.trim(), 10) - 1).filter(c => c >= 0 && c < outChannels).slice(0, 4);
+  const B = Math.max(1, Math.min(10, parseInt($('t4blocks').value, 10) || 3)), S = 4 * B, n = S * 2 * L;
+  const seqs = chans.map((c, i) => periodicPink(4242 + 17 * i));
+  const buf = ctx.createBuffer(outChannels, n, SR);
+  chans.forEach((c, i) => { const d = buf.getChannelData(c), x = seqs[i].x;
+    // segment s: sign HAD[s % 4][i], sequence played twice (first copy = cyclic prefix)
+    for (let sg = 0; sg < S; sg++) { const sgn = HAD[sg % 4][i], o = sg * 2 * L; for (let k = 0; k < 2 * L; k++) d[o + k] = sgn * x[k % L]; } });
+  const rec = await makeRecorder();
+  const src = ctx.createBufferSource(); src.buffer = buf; src.channelCount = outChannels; src.channelCountMode = 'explicit'; src.channelInterpretation = 'discrete'; src.connect(master);
+  const t0 = Math.ceil((ctx.currentTime + 0.3) * SR) / SR, f0 = Math.round(t0 * SR), g = levelGain(), dur = n / SR;
+  master.gain.cancelScheduledValues(ctx.currentTime); master.gain.setValueAtTime(0, t0); master.gain.linearRampToValueAtTime(g, t0 + FADE);
+  master.gain.setValueAtTime(g, t0 + dur - FADE); master.gain.linearRampToValueAtTime(0, t0 + dur);
+  rec.start(); src.start(t0); activeSources.push(src);
+  log('log4', `Playing ${chans.map(c => c + 1).join(',')} simultaneously, ${(20 * Math.log10(g)).toFixed(1)} dBFS RMS per channel, ${dur.toFixed(1)} s (+ 2 s tail). STOP/Esc aborts.`, 'warn');
+  await new Promise(r => setTimeout(r, (t0 - ctx.currentTime + dur + 2.0) * 1000));
+  rec.stop(); await new Promise(r => setTimeout(r, 300));
+  // assemble recording aligned to playback frame f0
+  const total = n + 2 * SR, y = new Float64Array(total); let got = 0, minF = Infinity, maxF = -Infinity;
+  for (const ch of rec.chunks) { minF = Math.min(minF, ch.f); maxF = Math.max(maxF, ch.f + ch.d.length);
+    for (let k = 0; k < ch.d.length; k++) { const i = ch.f + k - f0; if (i >= 0 && i < total) { y[i] = ch.d[k]; got++; } } }
+  log('log4', `Recorded ${got} samples (expected ≥ ${n}); frames ${minF}..${maxF}, playback started at frame ${f0}.`, got >= n ? 'ok' : 'bad');
+  if (got < n) { log('log4', 'Recording incomplete (aborted?).', 'bad'); return; }
+  analyseT4(y, chans, seqs, B);
+};
+
+// lag of the IR peak (circular, parabolic interpolation) for H = Z / X
+function irFromSpectrum(zr, zi, seq) {
+  const { Xre, Xim } = seq, hr = new Float64Array(L), hi = new Float64Array(L);
+  for (let i = 0; i < L; i++) { const m = Xre[i] * Xre[i] + Xim[i] * Xim[i]; if (m < 1e-12) continue;
+    hr[i] = (zr[i] * Xre[i] + zi[i] * Xim[i]) / m; hi[i] = (zi[i] * Xre[i] - zr[i] * Xim[i]) / m; }
+  fft(hr, hi, true);
+  let pk = 0; for (let i = 1; i < L; i++) if (Math.abs(hr[i]) > Math.abs(hr[pk])) pk = i;
+  const a = Math.abs(hr[(pk - 1 + L) % L]), m0 = Math.abs(hr[pk]), c2 = Math.abs(hr[(pk + 1) % L]);
+  const den = a - 2 * m0 + c2, frac = den ? (a - c2) / (2 * den) : 0;
+  return { hr, pk, lag: pk + frac, m0 };
+}
+// Pass 1: drift from per-segment lags (single segment, sign known; cross-talk only adds noise here)
+function estimateDrift(y, chans, seqs, S) {
+  const slopes = [];
+  chans.forEach((c, ci) => {
+    const ts = [], lg = [];
+    for (let sg = 0; sg < S; sg++) { const start = sg * 2 * L + L, re = new Float64Array(L), im = new Float64Array(L), sgn = HAD[sg % 4][ci];
+      for (let i = 0; i < L; i++) re[i] = sgn * y[start + i]; fft(re, im, false);
+      const r = irFromSpectrum(re, im, seqs[ci]); ts.push(start + L / 2); lg.push(r.lag); }
+    for (let k = 1; k < lg.length; k++) { while (lg[k] - lg[k - 1] > L / 2) lg[k] -= L; while (lg[k] - lg[k - 1] < -L / 2) lg[k] += L; }
+    const mt = ts.reduce((a, b) => a + b) / ts.length, ml = lg.reduce((a, b) => a + b) / lg.length; let nu = 0, de = 0;
+    ts.forEach((t, i) => { nu += (t - mt) * (lg[i] - ml); de += (t - mt) ** 2; }); slopes.push(nu / de);
+  });
+  slopes.sort((a, b) => a - b); return slopes[Math.floor(slopes.length / 2)];   // median over channels
+}
+// Lanczos-3 resampling: out[j] = y(j * (1 + slope))
+function resample(y, slope) {
+  const n = y.length, out = new Float64Array(n), A = 3;
+  const lz = x => x === 0 ? 1 : Math.abs(x) >= A ? 0 : A * Math.sin(Math.PI * x) * Math.sin(Math.PI * x / A) / (Math.PI * Math.PI * x * x);
+  for (let j = 0; j < n; j++) { const t = j * (1 + slope), i0 = Math.floor(t); let acc = 0;
+    for (let k = i0 - A + 1; k <= i0 + A; k++) if (k >= 0 && k < n) acc += y[k] * lz(t - k); out[j] = acc; }
+  return out;
+}
+function analyseT4(y, chans, seqs, B) {
+  const S = 4 * B, slope = estimateDrift(y, chans, seqs, S);
+  log('log4', `Pass 1: drift ${(slope * 1e6).toFixed(2)} ppm (lag grows by ${(slope * SR).toFixed(4)} samples/s) → resampling the recording`);
+  y = resample(y, slope);
+  const res = chans.map(() => ({ lags: [], pnr: [], ir: null, irs: [] }));
+  for (let b = 0; b < B; b++) {
+    const segs = [];
+    for (let k = 0; k < 4; k++) { const sg = 4 * b + k, start = sg * 2 * L + L, re = new Float64Array(L), im = new Float64Array(L);
+      for (let i = 0; i < L; i++) re[i] = y[start + i]; fft(re, im, false); segs.push({ re, im, row: sg % 4 }); }
+    chans.forEach((c, ci) => {
+      const zr = new Float64Array(L), zi = new Float64Array(L);
+      for (const s of segs) { const h = HAD[s.row][ci] / 4; for (let i = 0; i < L; i++) { zr[i] += h * s.re[i]; zi[i] += h * s.im[i]; } }
+      const { hr, pk, lag, m0 } = irFromSpectrum(zr, zi, seqs[ci]);   // H = Z / X (20 Hz–20 kHz)
+      // noise floor: RMS of the IR in the window 0.5..0.9 periods after the peak (far from the decay)
+      let s2 = 0, cnt = 0; for (let i = Math.floor(0.5 * L); i < Math.floor(0.9 * L); i++) { const v = hr[(pk + i) % L]; s2 += v * v; cnt++; }
+      res[ci].lags.push(lag); res[ci].pnr.push(20 * Math.log10(m0 / Math.sqrt(s2 / cnt)));
+      res[ci].irs.push({ hr, pk, m0 }); if (b === B - 1) res[ci].ir = hr;
+    });
+  }
+  // better noise estimates: (a) block-to-block variation of the IR, (b) region 300..50 ms before the arrival
+  chans.forEach((c, ci) => { const irs = res[ci].irs, nb = irs.length, mean = new Float64Array(L);
+    irs.forEach(r => { for (let i = 0; i < L; i++) mean[i] += r.hr[i] / nb; });
+    let pk = 0; for (let i = 1; i < L; i++) if (Math.abs(mean[i]) > Math.abs(mean[pk])) pk = i; const m0 = Math.abs(mean[pk]);
+    let v = 0; if (nb > 1) { for (const r of irs) for (let i = 0; i < L; i++) v += (r.hr[i] - mean[i]) ** 2; v /= (nb - 1) * L; }
+    let sp = 0, np_ = 0; for (let i = Math.round(0.05 * SR); i < Math.round(0.30 * SR); i++) { const x = mean[(pk - i + L) % L]; sp += x * x; np_++; }
+    res[ci].pnrBB = nb > 1 ? 20 * Math.log10(m0 / Math.sqrt(v)) : NaN;               // single block
+    res[ci].pnrBBavg = nb > 1 ? res[ci].pnrBB + 10 * Math.log10(nb) : NaN;          // average of all blocks
+    res[ci].pnrPre = 20 * Math.log10(m0 / Math.sqrt(sp / np_));                      // average of all blocks
+  });
+  const tBlock = 8 * L / SR;
+  chans.forEach((c, ci) => {
+    const lg = res[ci].lags, first = lg[0];
+    let ppm = 0; if (lg.length > 1) { const tm = lg.map((_, i) => i * tBlock), mt = tm.reduce((a, b) => a + b) / tm.length, ml = lg.reduce((a, b) => a + b) / lg.length;
+      let nu = 0, de = 0; tm.forEach((t, i) => { nu += (t - mt) * (lg[i] - ml); de += (t - mt) ** 2; }); ppm = nu / de / SR * 1e6; }
+    const jit = Math.max(...lg) - Math.min(...lg);
+    log('log4', `Ch ${c + 1}: delay ${(first / SR * 1e3).toFixed(3)} ms (${first.toFixed(2)} samples) | lag over blocks: ${lg.map(v => v.toFixed(2)).join(' ')} | residual drift ${ppm.toFixed(2)} ppm, spread ${jit.toFixed(2)} samples | old metric (tail 0.68–1.23 s) ${res[ci].pnr.map(v => v.toFixed(0)).join('/')} dB`,
+      res[ci].pnr[0] > 40 ? 'ok' : res[ci].pnr[0] > 20 ? 'warn' : 'bad');
+    log('log4', `      noise estimates: block-to-block ${res[ci].pnrBB.toFixed(1)} dB per block → ${res[ci].pnrBBavg.toFixed(1)} dB averaged over ${res[ci].irs.length} blocks | before arrival (−300…−50 ms, averaged) ${res[ci].pnrPre.toFixed(1)} dB`,
+      res[ci].pnrBBavg > 40 ? 'ok' : res[ci].pnrBBavg > 25 ? 'warn' : 'bad');
+  });
+  if (chans.length > 1) { const ref = res[0].lags[0];
+    log('log4', 'Relative delays to ch ' + (chans[0] + 1) + ': ' + chans.map((c, ci) => `ch${c + 1} ${((res[ci].lags[0] - ref) / SR * 1e3).toFixed(3)} ms`).join(', ')); }
+  drawIRs(res, chans);
+}
+function drawIRs(res, chans) {
+  const cv = $('cv4'), g = cv.getContext('2d'), W = cv.width, H = cv.height; g.clearRect(0, 0, W, H);
+  const cols = ['#4af', '#f84', '#7d7', '#e6e'], span = Math.round(0.1 * SR);  // show -20 ms .. +80 ms around each peak
+  res.forEach((r, ci) => { const h = r.ir; let pk = 0; for (let i = 1; i < L; i++) if (Math.abs(h[i]) > Math.abs(h[pk])) pk = i;
+    const m = Math.abs(h[pk]); g.strokeStyle = cols[ci]; g.beginPath();
+    for (let x = 0; x < W; x++) { const i = (pk - Math.round(0.02 * SR) + Math.round(x / W * span) + L) % L; const db = 20 * Math.log10(Math.abs(h[i]) / m + 1e-9);
+      const yy = H * (-Math.max(db, -90) / 90); x ? g.lineTo(x, yy) : g.moveTo(x, yy); } g.stroke();
+    g.fillStyle = cols[ci]; g.font = '22px sans-serif'; g.fillText('ch ' + (chans[ci] + 1), 10, 30 + 26 * ci); });
+  g.fillStyle = '#888'; g.fillText('|IR| dB re peak, −20…+80 ms around each peak; 0 to −90 dB', W - 620, H - 10);
+}
+
+// ---------- T5 ----------
+$('t5run').onclick = async () => {
+  $('log5').textContent = ''; const T = performance.now();
+  try {
+    if (!window.loadPyodide) await new Promise((ok, err) => { const s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/pyodide/v0.27.2/full/pyodide.js'; s.onload = ok; s.onerror = err; document.head.appendChild(s); });
+    const py = await loadPyodide(); log('log5', `Pyodide loaded: ${((performance.now() - T) / 1e3).toFixed(1)} s`);
+    const T2 = performance.now(); await py.loadPackage(['numpy', 'scipy']); log('log5', `numpy + scipy: ${((performance.now() - T2) / 1e3).toFixed(1)} s`);
+    const out = await py.runPythonAsync(`
+import time, numpy as np, scipy, scipy.signal
+N = 1 << 18; rng = np.random.default_rng(1); r = []
+x = rng.standard_normal((21, N))
+t = time.perf_counter(); X = np.fft.rfft(x, axis=1); r.append(("21x rfft 2^18", time.perf_counter() - t))
+t = time.perf_counter(); P = np.mean(abs(X) ** 2, axis=0); cs = np.concatenate([[0], np.cumsum(P)])
+FL = 2 ** np.arange(np.log2(10), np.log2(23000), 1/96); f = np.fft.rfftfreq(N, 1/48000)
+w = np.interp(np.log2(FL), np.log2([150, 600, 2000]), [1/24, 1/6, 1/3]); i0 = np.searchsorted(f, FL*2**(-w/2)); i1 = np.maximum(np.searchsorted(f, FL*2**(w/2)), i0+1)
+S = (cs[i1]-cs[i0])/(i1-i0); r.append(("power average + variable smoothing", time.perf_counter() - t))
+t = time.perf_counter(); mag = np.interp(np.log2(np.maximum(f,1e-3)), np.log2(FL), 10*np.log10(S)); logm = np.log(np.maximum(10**(mag/20),1e-9))
+c = np.fft.ifft(np.concatenate([logm, logm[-2:0:-1]])).real; wv = np.zeros(N); wv[0]=1; wv[1:N//2]=2; wv[N//2]=1; H = np.exp(np.fft.fft(c*wv))
+r.append(("cepstrum minimum phase 2^18", time.perf_counter() - t))
+t = time.perf_counter()
+for k in range(-480, 961): rot = np.exp(-2j*np.pi*FL[:200]*k/48000); s_ = np.mean(np.abs(S[:200] + S[:200]*rot))
+r.append(("alignment scan 1441 delays", time.perf_counter() - t))
+"\\n".join(f"{a:40s} {b*1e3:8.1f} ms" for a, b in r) + f"\\nnumpy {np.__version__}, scipy {scipy.__version__}"
+`);
+    log('log5', out, 'ok');
+  } catch (e) { log('log5', 'Error: ' + e, 'bad'); }
+};
+</script>
+</body>
+</html>
