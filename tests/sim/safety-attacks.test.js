@@ -1,0 +1,158 @@
+// QE Q-POLICY / Q-PROV (test-plan §2.1; D-007, D-011, D-014, D-025/D-026; AD SP-1…SP-9).
+// Pure Node: SafetyGovernor.check() and the sim adapter only. No audio device, no WebAudio, nothing under local/.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { buildPlan, SafetyGovernor, programFromPlan, pinkProgram, STRICT_POLICY, outputLabelAllowed, isDeployablePolicy,
+         createAdapter } from '../../src/engine/index.js';
+import * as engine from '../../src/engine/index.js';
+import { createSafetyPolicy, parseSafetyUnlock } from '../../src/engine/io/safety-policy.js';
+import { SAFETY_ERROR_CODES } from '../../src/contracts/safety.js';
+
+const LOCAL = fileURLToPath(new URL('../../local/', import.meta.url));
+const CTX = { outputLabel: 'BlackHole 16ch', deviceKey: 'qe-dev', maxOutChannels: 16 };
+const CH3 = [{ out: 0, role: 'L', kind: 'main' }, { out: 1, role: 'R', kind: 'main' }, { out: 2, role: 'Sub', kind: 'sub' }];
+
+function armed(policy) { const g = new SafetyGovernor(policy ? { policy } : {}); g.arm(CTX.deviceKey); return g; }
+function code(fn) { try { fn(); } catch (e) { return e.code ?? e.name; } return 'no error'; }
+function rejects(fn, expected, what) {
+  const c = code(fn);
+  assert.ok(Array.isArray(expected) ? expected.includes(c) : c === expected, `${what}: expected ${expected}, got ${c}`);
+}
+const plan3 = (over = {}) => buildPlan({ channels: CH3, ...over });
+const clone = (p) => ({ ...p, buffers: new Map([...p.buffers].map(([k, v]) => [k, Float32Array.from(v)])), fade: { ...p.fade } });
+
+test('precondition: no owner unlock file exists, and no test creates one (D-014)', () => {
+  assert.equal(existsSync(LOCAL + 'safety-unlock.json'), false, 'local/safety-unlock.json must not exist for autonomous tests');
+});
+
+test('strict default: −35 dBFS RMS, pink/multinoise, channels 1–3, BlackHole 16ch, 16 channels', () => {
+  assert.equal(STRICT_POLICY.capDbfsRms, -35);
+  assert.deepEqual([...STRICT_POLICY.channels].sort(), [0, 1, 2]);
+  assert.deepEqual([...STRICT_POLICY.signalTypes].sort(), ['multinoise', 'pink']);
+  assert.equal(STRICT_POLICY.requiredMaxChannelCount, 16);
+  assert.equal(isDeployablePolicy(STRICT_POLICY), true);
+  const g = armed();
+  assert.ok(g.check(programFromPlan(plan3()), CTX), 'the default engine program passes');
+});
+
+test('level: above the cap is rejected, never clamped (E-11)', () => {
+  for (const lv of [-34.99, -30, -20, 0]) rejects(() => plan3({ levelDbfsRms: lv }), 'level-above-cap', `plan at ${lv}`);
+  for (const lv of [-36, -50]) assert.equal(plan3({ levelDbfsRms: lv }).levelDbfsRms, lv);
+  rejects(() => pinkProgram({ out: 0, levelDbfsRms: -20, durationS: 2 }) && armed().check(pinkProgram({ out: 0, levelDbfsRms: -20, durationS: 2 }), CTX),
+    'level-above-cap', 'pink at −20');
+});
+
+test('channels and signal types outside the policy are refused', () => {
+  rejects(() => armed().check(programFromPlan(buildPlan({ channels: [{ out: 3, role: 'X', kind: 'main' }] })), CTX),
+    ['channel-not-allowed', 'channels'], 'out 3 (channel 4)');
+  const p = programFromPlan(plan3()); p.signalType = 'sweep';
+  rejects(() => armed().check(p, CTX), ['signal-not-allowed', 'provenance'], 'signalType sweep');
+});
+
+test('output device: exact label rule and 16 channels (D-026); no fallback', () => {
+  for (const l of ['BlackHole 16ch', 'BlackHole 16ch (Virtual)']) assert.equal(outputLabelAllowed(STRICT_POLICY, l), true, l);
+  for (const l of ['BlackHole 2ch', 'BlackHole 16ch + USBStreamer', 'Aggregate Device', 'BlackHole 16ch (sim)', 'MacBook Pro Speakers',
+                   'USBStreamer', '', ' BlackHole 16ch', 'BlackHole 16ch ', 'blackhole 16ch', 'CoreAudio Hauptgerät']) {
+    assert.equal(outputLabelAllowed(STRICT_POLICY, l), false, `label ${JSON.stringify(l)} must be refused`);
+  }
+  const prog = programFromPlan(plan3());
+  rejects(() => armed().check(prog, { ...CTX, outputLabel: 'BlackHole 2ch' }), 'output-not-allowed', 'BlackHole 2ch');
+  for (const n of [2, 8, 32]) rejects(() => armed().check(prog, { ...CTX, maxOutChannels: n }), 'channel-count', `maxOutChannels ${n}`);
+});
+
+test('arming: not armed / other device → refused', () => {
+  rejects(() => new SafetyGovernor().check(programFromPlan(plan3()), CTX), 'not-armed', 'not armed');
+  rejects(() => armed().check(programFromPlan(plan3()), { ...CTX, deviceKey: 'other' }), ['device-changed', 'not-armed'], 'other device');
+});
+
+test('SP-1: policy is not writable; test-only policies are not deployable; factory not on the public API', () => {
+  const g = armed();
+  assert.throws(() => { g.policy = createSafetyPolicy({ capDbfsRms: -30 }); }, TypeError, 'setter must not exist');
+  assert.equal(g.policy, STRICT_POLICY);
+  const t = createSafetyPolicy({ capDbfsRms: -32 });
+  assert.equal(isDeployablePolicy(t), false);
+  assert.equal('createSafetyPolicy' in engine, false, 'index.js must not export createSafetyPolicy');
+  assert.equal('parseSafetyUnlock' in engine, false, 'index.js must not export parseSafetyUnlock');
+  rejects(() => new SafetyGovernor({ policy: { capDbfsRms: 0, channels: [0, 1, 2, 3, 4, 5, 6, 7] } }), 'invalid-policy', 'forged policy object');
+});
+
+test('SP-1: the WebAudio adapter refuses a test-only policy before any device access (policy-not-deployable)', async () => {
+  const g = new SafetyGovernor({ policy: createSafetyPolicy({ capDbfsRms: -32 }) });
+  let c = 'no error';
+  try { const a = createAdapter('webaudio', { governor: g }); await a.open?.({}); } catch (e) { c = e.code ?? e.name; }
+  assert.equal(c, 'policy-not-deployable');
+});
+
+test('unlock parser (strings only, never a file): above −30 or unparseable → rejected as a whole', () => {
+  for (const t of ['{"capDbfsRms": -29.9}', '{"capDbfsRms": 0}', '{"capDbfsRms": "loud"}', 'not json', '[]', '{"cap": -40}',
+                   '{"capDbfsRms": -32, "extra": 1}', '{"signalTypes": ["sine"]}', '{"channels": []}']) {
+    rejects(() => parseSafetyUnlock(t), 'unlock-invalid', `unlock ${t}`);
+  }
+  assert.deepEqual(parseSafetyUnlock('{"capDbfsRms": -30}'), { capDbfsRms: -30 });
+});
+
+test('SP-2 provenance: hand-built or altered buffers are refused', () => {
+  for (const c of ['provenance', 'fade', 'level-above-cap', 'channel-count', 'output-not-allowed', 'policy-not-deployable']) assert.ok(c in SAFETY_ERROR_CODES, c);
+  const g = armed(), base = programFromPlan(plan3());
+  const sine = new Float32Array(base.playFrames);
+  for (let i = 0; i < sine.length; i++) sine[i] = 0.025 * Math.sin(2 * Math.PI * 1000 * i / 48000);   // ≈ −35 dBFS RMS
+  rejects(() => g.check({ ...base, provenance: undefined }, CTX), 'provenance', 'no provenance');
+  rejects(() => g.check({ ...clone(base), buffers: new Map([[0, sine], [1, base.buffers.get(1)], [2, base.buffers.get(2)]]) }, CTX),
+    'provenance', 'sine labelled multinoise');
+  const t = clone(base); t.buffers.get(0)[100000] *= 1.001;
+  rejects(() => g.check(t, CTX), 'provenance', 'one sample altered by 0.1 %');
+  const pk = pinkProgram({ out: 1, levelDbfsRms: -35, durationS: 2 });
+  const forged = { ...pk, buffers: new Map([[1, sine.subarray(0, pk.playFrames)]]) };
+  rejects(() => armed().check(forged, CTX), 'provenance', 'sine in a pink program');
+});
+
+test('SP-3 fade and schedule: fade 0, 1 sample, ≠ 50 ms, manipulated playFrames/periodSamples → refused', () => {
+  const g = armed(), base = programFromPlan(plan3());
+  for (const f of [0, 1, 2399]) {
+    const t = clone(base);
+    for (const k of Object.keys(t.fade)) if (typeof t.fade[k] === 'number' && /frames|samples/i.test(k)) t.fade[k] = f;
+    rejects(() => g.check(t, CTX), ['fade', 'provenance'], `fade length ${f}`);
+  }
+  rejects(() => g.check({ ...clone(base), playFrames: base.playFrames + 48000 }, CTX), 'fade', 'playFrames + 1 s');
+  rejects(() => g.check({ ...clone(base), periodSamples: base.periodSamples * 64 }, CTX), 'provenance', 'periodSamples × 64');
+  rejects(() => plan3({ tFadeS: 0.001 }), ['fade', 'tfade', 'plan', 'fade-s'], 'buildPlan with a 1 ms fade');
+});
+
+test('SP-8 narrow band / sine-like stimulus refused', () => {
+  rejects(() => plan3({ stimulusBandHz: [997, 998] }), 'band', 'stimulusBandHz [997, 998]');
+  rejects(() => plan3({ validBandHz: [990, 1000] }), 'band', 'validBandHz narrowed');
+});
+
+const sameAs = (got, ref, what) => {   // bit-identical Float32 buffers per out
+  for (const [k, v] of ref.buffers) assert.deepEqual(Buffer.from(got.buffers.get(k).buffer, got.buffers.get(k).byteOffset, got.buffers.get(k).byteLength),
+    Buffer.from(v.buffer, v.byteOffset, v.byteLength), `${what}: out ${k} differs from the regenerated program`);
+};
+
+test('SP-9 lying Map subclass: get() lie → provenance; iteration lie → passes, but only the regenerated program is returned', () => {
+  const base = programFromPlan(plan3()), fresh = programFromPlan(plan3()), loud = new Float32Array(base.playFrames).fill(0.9);
+  class LyingGet extends Map { get(k) { return k === 0 && this.calls++ > 0 ? loud : super.get(k); } }
+  const m1 = new LyingGet(base.buffers); m1.calls = 0;
+  let r1; const c1 = code(() => { r1 = armed().check({ ...base, buffers: m1 }, CTX); });
+  if (c1 !== 'provenance') { assert.equal(c1, 'no error'); sameAs(r1, fresh, 'lying get'); }
+  class LyingIter extends Map { *entries() { yield [0, loud]; } [Symbol.iterator]() { return this.entries(); } values() { return [loud][Symbol.iterator](); } }
+  const m2 = new LyingIter(base.buffers);
+  const r2 = armed().check({ ...base, buffers: m2 }, CTX);
+  assert.equal(r2.checked, true); assert.ok(Object.isFrozen(r2.fade), 'fade frozen');
+  assert.equal(typeof r2.buffers.set, 'undefined', 'returned buffers are read-only');
+  sameAs(r2, fresh, 'lying iteration');
+});
+
+test('SP-9 sim adapter: outputTap is exactly the regenerated program, never the caller object', async () => {
+  const g = new SafetyGovernor(), a = createAdapter('sim', { governor: g, room: 'ideal' });
+  await a.open();
+  g.arm(a.deviceKey());
+  const base = programFromPlan(plan3()), loud = new Float32Array(base.playFrames).fill(0.9);
+  class LyingIter extends Map { *entries() { yield [0, loud]; } [Symbol.iterator]() { return this.entries(); } }
+  try {
+    await a.play({ ...base, buffers: new LyingIter(base.buffers) });
+    assert.ok(a.outputTap && a.outputTap.checked === true, 'outputTap holds the checked program');
+    sameAs(a.outputTap, programFromPlan(plan3()), 'sim outputTap');
+  } finally { a.stopAll(); await a.close(); }
+});

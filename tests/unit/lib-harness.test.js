@@ -85,3 +85,17 @@ test('renderRoom: clock slips drop or insert samples from a given index', () => 
   const ins = renderRoom({ stimuli: [x], irs: [one], slips: [{ at: 500, samples: -2 }], length: 990 }).clean;
   assert.equal(ins[499], 500); assert.equal(ins[500], 499); assert.equal(ins[502], 501);
 });
+
+test('renderRoom: resampling accuracy at 44.1 and 96 kHz up to 20 kHz (engine-spec S17, D-035)', () => {
+  for (const fs of [44100, 96000]) {
+    const n = 16384;
+    for (const f of [1000, 15000, 20000]) {
+      const x = Float64Array.from({ length: n }, (_, i) => Math.sin(2 * Math.PI * f * i / fs));
+      const ppm = 100, { clean } = renderRoom({ stimuli: [x], irs: [Float64Array.of(1)], ppm, length: n - 200 });
+      let e = 0, s = 0;
+      for (let i = 2000; i < n - 2000; i++) { const d = clean[i] - Math.sin(2 * Math.PI * f * i * (1 - ppm * 1e-6) / fs); e += d * d; s += 0.5; }
+      const errDb = 10 * Math.log10(e / s);
+      assert.ok(errDb < -100, `${fs} Hz, ${f} Hz: resampling error ${errDb.toFixed(1)} dB (need < -100 dB)`);
+    }
+  }
+});
