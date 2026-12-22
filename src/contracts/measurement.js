@@ -8,7 +8,7 @@ import { Checker, isIsoDate } from './validate.js';
 /**
  * @typedef {Object} MeasurementPlan
  * @property {44100|48000|96000} sampleRate     D-035
- * @property {1} stimulusVersion
+ * @property {1|2} stimulusVersion                 2 iff a channel has stimulusHpHz (E-03b)
  * @property {number} periodSamples                L: PERIOD_SAMPLES_BY_RATE[fs] or twice that
  * @property {number} hadamardOrder                 M (4 for 1–3 channels, 8 for 4–7)
  * @property {number[]} hadamardRows                row per channel, never 0 (M = 4: [1,2,3]; M = 8: [1,2,4,7,…])
@@ -107,7 +107,9 @@ const FORBIDDEN_TOP_KEYS = ['cal', 'calApplied'];
 function validatePlan(c, p, path) {
   if (!c.obj(p, path)) return;
   c.oneOf(p.sampleRate, SAMPLE_RATES, `${path}.sampleRate`);
-  c.num(p.stimulusVersion, `${path}.stimulusVersion`, { int: true, min: 1 });
+  c.num(p.stimulusVersion, `${path}.stimulusVersion`, { int: true, min: 1, max: 2 });
+  if (Array.isArray(p.channels) && (p.stimulusVersion === 2) !== p.channels.some((ch) => ch?.stimulusHpHz != null))
+    c.fail(`${path}.stimulusVersion`, 'stimulusVersion 2 iff a channel has stimulusHpHz (E-03b)');
   const L0 = PERIOD_SAMPLES_BY_RATE[p.sampleRate];
   if (L0 && p.periodSamples !== L0 && p.periodSamples !== 2 * L0) c.fail(`${path}.periodSamples`, `must be ${L0} or ${2 * L0} at ${p.sampleRate} Hz`);
   c.num(p.hadamardOrder, `${path}.hadamardOrder`, { int: true, min: 4 });
@@ -129,6 +131,7 @@ function validatePlan(c, p, path) {
       c.num(ch.seed, `${q}.seed`, { int: true });
       c.num(ch.row, `${q}.row`, { int: true, min: 1 });
       if (ch.trimDb !== undefined) c.num(ch.trimDb, `${q}.trimDb`, { min: -20, max: 0 });
+      if (ch.stimulusHpHz !== undefined && ch.stimulusHpHz !== null) c.num(ch.stimulusHpHz, `${q}.stimulusHpHz`, { min: 20, max: 10000 });   // E-03b
     });
     if (Array.isArray(p.hadamardRows) && p.hadamardRows.length !== p.channels.length) c.fail(`${path}.hadamardRows`, 'one row per channel');
   }
@@ -138,6 +141,8 @@ function validatePlan(c, p, path) {
     else if (ref.kind !== 'main') c.fail(`${path}.timingRef`, 'must be a main channel');
   }
   for (const k of ['tPrerollS', 'tSuffixS', 'tPostrollS', 'tFadeS', 'tPreS']) c.num(p[k], `${path}.${k}`, { min: 0 });
+  if (p.kind !== undefined) c.oneOf(p.kind, ['design', 'verify'], `${path}.kind`);
+  if (p.kind === 'verify' && Array.isArray(p.channels)) p.channels.forEach((ch, i) => { if (!(typeof ch?.inputId === 'string' && ch.inputId)) c.fail(`${path}.channels[${i}].inputId`, 'required for verify plans (§13.5)'); });
 }
 
 /**
@@ -155,6 +160,11 @@ export function validateMeasurement(m, opts = {}) {
   c.oneOf(m.sampleRate, SAMPLE_RATES, 'sampleRate');
   if (m.plan && m.plan.sampleRate !== m.sampleRate) c.fail('sampleRate', 'differs from plan.sampleRate');
   c.str(m.micCalId, 'micCalId', { nullable: true });
+  // §13.5 verification measurements: kind 'design' (default) | 'verify' (+ verify { designId, designFingerprint })
+  if (m.kind !== undefined) c.oneOf(m.kind, ['design', 'verify'], 'kind');
+  if (m.plan && (m.plan.kind === 'verify') !== (m.kind === 'verify')) c.fail('kind', 'must match plan.kind');
+  if (m.kind === 'verify') { if (c.obj(m.verify, 'verify')) { c.str(m.verify.designId, 'verify.designId'); c.str(m.verify.designFingerprint, 'verify.designFingerprint'); } }
+  else if (m.verify !== undefined && m.verify !== null) c.fail('verify', "only for kind 'verify'");
   c.forbid(m, FORBIDDEN_TOP_KEYS, 'measurement');
   c.f32(m.recording, 'recording', { nullable: true });
   const imported = m.source === 'rew-import';
@@ -199,6 +209,8 @@ export function validateMeasurement(m, opts = {}) {
         return;
       }
       c.num(ch.row, `${q}.row`, { int: true, min: 1 });
+      if (m.plan?.kind === 'verify') { c.str(ch.inputId, `${q}.inputId`); if (ch.driverId !== null) c.fail(`${q}.driverId`, 'must be null in a verify run'); }
+      else { if (ch.inputId !== undefined) c.fail(`${q}.inputId`, 'only in verify runs'); if (ch.driverId !== undefined) c.str(ch.driverId, `${q}.driverId`); }
       c.f32(ch.sigma2Raw, `${q}.sigma2Raw`, { length: nb, nullable: m.status !== 'ok' });
       c.f32(ch.ambientNoiseRaw, `${q}.ambientNoiseRaw`, { length: nb, nullable: true });
       c.oneOf(ch.noiseSource, ['blocks', 'spare-row', 'ambient'], `${q}.noiseSource`);

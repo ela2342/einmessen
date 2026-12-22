@@ -1,0 +1,35 @@
+{
+ "schemaVersion": 1,
+ "positionId": "MLP",
+ "designVersion": "golden",
+ "grid": {
+  "f": {
+   "$f32": "AACgQQAAIEIAAKBCAAAgQwAAoEMAACBEAACgRAAAIEU="
+  }
+ },
+ "micCal": {
+  "id": "golden-cal1",
+  "sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+  "orientation": 0
+ },
+ "source": "average",
+ "measurementId": null,
+ "inputs": {
+  "in-L": {
+   "magDb6": {
+    "$f32": "AACAvwAAgL8AAIC/AACAvwAAgL8AAIC/AACAvwAAgL8="
+   },
+   "magDb3": {
+    "$f32": "AACAvwAAgL8AAIC/AACAvwAAgL8AAIC/AACAvwAAgL8="
+   }
+  }
+ },
+ "drivers": null,
+ "timing": null,
+ "notes": [
+  {
+   "code": "average-no-take",
+   "text": "No design-input take at this position: deviations below 300 Hz are expected."
+  }
+ ]
+}

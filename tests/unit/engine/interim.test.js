@@ -99,3 +99,32 @@ test('E-44 at 100 ppm: hf-preliminary flagged, last interim vs final ≤ 0.2 dB 
     assert.ok(worst <= 0.2, `${ch.role} @100 ppm: ${worst.toFixed(3)} dB`);
   }
 });
+
+test('BUG-015: deltaDb finite at blocks 2/3 even when the event arrays are transferred (detached) after each update', async () => {
+  const { InterimAnalyser } = await import('../../../src/engine/interim.js');
+  const { buildProgram, fadeGainAt, timeline } = await import('../../../src/engine/stimulus.js');
+  const { SimRoom, ROOMS } = await import('../../../src/engine/io/sim-room.js');
+  const plan = buildPlan({ channels: chans }), prog = buildProgram(plan), tl = timeline(plan);
+  const rec = new SimRoom(ROOMS.default).render(prog.buffers, -tl.preroll, tl.recFrames, (i) => fadeGainAt(prog.fade, i));
+  const a = new InterimAnalyser(plan), evs = [];
+  for (let f = 4096; f <= rec.length; f += 4096) for (const e of a.update(rec, f)) {
+    evs.push(JSON.parse(JSON.stringify({ status: e.status, d: Object.fromEntries(Object.entries(e.perDriver).map(([k, v]) => [k, v.deltaDb ?? null])) })));
+    for (const v of Object.values(e.perDriver)) structuredClone(v.magDb, { transfer: [v.magDb.buffer] });   // detach like postMessage
+  }
+  assert.equal(evs.length, 3);
+  for (const e of evs.slice(1)) for (const v of Object.values(e.d)) assert.ok(Number.isFinite(v), `deltaDb ${v}`);
+  assert.notEqual(evs[2].status, 'unsettled');
+});
+
+test('BUG-016: the sim streams capture chunks in virtual real time → block events arrive DURING the run', async () => {
+  const adapter = createSimAdapter({ room: 'default', speed: 20 });
+  await adapter.open(); adapter.governor.arm(adapter.deviceKey());
+  const t0 = Date.now(), at = {};
+  const m = await runMeasurement({ adapter, client: createEngineClient({ mode: 'inline' }), plan: buildPlan({ channels: chans }),
+    onProgress: (p) => { if (p.type === 'block') at[p.block] = Date.now() - t0; } });
+  const total = Date.now() - t0;
+  await adapter.close();
+  assert.equal(m.status, 'ok');
+  // run ≈ 35.9 s virtual / 20 ≈ 1.8 s real; block 1 ends after ~12.4 s virtual ≈ 0.6 s
+  assert.ok(at[1] < total * 0.6 && at[2] < at[3], `block events at ${JSON.stringify(at)} of ${total} ms`);
+});

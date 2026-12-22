@@ -1,0 +1,65 @@
+{
+ "schemaVersion": 1,
+ "positionId": "MLP",
+ "designVersion": "golden",
+ "grid": {
+  "f": {
+   "$f32": "AACgQQAAIEIAAKBCAAAgQwAAoEMAACBEAACgRAAAIEU="
+  }
+ },
+ "micCal": {
+  "id": "golden-cal1",
+  "sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+  "orientation": 0
+ },
+ "source": "position",
+ "measurementId": "golden-m1",
+ "inputs": {
+  "in-L": {
+   "magDb6": {
+    "$f32": "AACAvwAAgL8AAIC/AACAvwAAgL8AAIC/AACAvwAAgL8="
+   },
+   "magDb3": {
+    "$f32": "AACAvwAAgL8AAIC/AACAvwAAgL8AAIC/AACAvwAAgL8="
+   }
+  },
+  "in-R": {
+   "magDb6": {
+    "$f32": "mpmZv5qZmb+amZm/mpmZv5qZmb+amZm/mpmZv5qZmb8="
+   },
+   "magDb3": {
+    "$f32": "mpmZv5qZmb+amZm/mpmZv5qZmb+amZm/mpmZv5qZmb8="
+   }
+  }
+ },
+ "drivers": {
+  "drv-tops-l": {
+   "magDb3": {
+    "$f32": "AAAAwAAAAMAAAADAAAAAwAAAAMAAAADAAAAAwAAAAMA="
+   }
+  },
+  "drv-tops-r": {
+   "magDb3": {
+    "$f32": "AAAAwAAAAMAAAADAAAAAwAAAAMAAAADAAAAAwAAAAMA="
+   }
+  },
+  "drv-sub": {
+   "magDb3": {
+    "$f32": "AADAwAAAwMAAAMDAAADAwAAAwMAAAMDAAADAwAAAwMA="
+   }
+  }
+ },
+ "timing": {
+  "in-L": {
+   "tPeakS": 0.0105,
+   "edges": [
+    {
+     "edge": "xo-200",
+     "fcHz": 200,
+     "gdXoMinusRefMs": 0.4
+    }
+   ]
+  }
+ },
+ "notes": []
+}

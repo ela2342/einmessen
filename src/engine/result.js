@@ -15,6 +15,7 @@ export function toMeasurement({ result, error, plan, recording, meta = {} }) {
     id: meta.id ?? null, sessionId: meta.sessionId ?? null, positionId: meta.positionId ?? null,
     createdAt: meta.createdAt ?? new Date().toISOString(),
     source: meta.source ?? 'einmessen',
+    ...(plan.kind === 'verify' ? { kind: 'verify', verify: meta.verify ?? null } : {}),
     sampleRate: fs,
     plan,
     capture: meta.capture ?? null,
@@ -28,6 +29,8 @@ export function toMeasurement({ result, error, plan, recording, meta = {} }) {
   const r = result, t0S = r.dShiftSamples / fs;
   const channels = r.channels.map((c) => ({
     out: c.out, role: c.role, kind: c.kind, row: c.row,
+    ...(plan.kind === 'verify' ? { inputId: plan.channels.find((p) => p.out === c.out).inputId, driverId: null }
+                               : (plan.channels.find((p) => p.out === c.out).driverId ? { driverId: plan.channels.find((p) => p.out === c.out).driverId } : {})),
     ir: c.ir, t0S,
     sigma2Raw: Float32Array.from(c.sigma2),
     noiseSource: c.noiseSource,

@@ -121,3 +121,88 @@ export function validateDesignResult(r) {
   }
   return c.result();
 }
+
+/**
+ * PredictResult (US-012 "verified vs predicted", architecture §13.5). Curves are CALIBRATED like DesignResult curves
+ * (series source 'design', never applyCal, A21).
+ * { schemaVersion: 1, source: 'position'|'average', positionId, measurementId|null, designVersion, grid: { f },
+ *   inputs: { [key]: { magDb6, magDb3 } }, drivers: { [key]: { magDb3 } } | null, timing: object | null,
+ *   micCal: { id, sha256, orientation } | null, notes: [{ code, text }] }
+ */
+export function validatePredictResult(r) {
+  const c = new Checker();
+  if (!c.obj(r, 'predict')) return c.result();
+  c.num(r.schemaVersion, 'schemaVersion', { min: 1, max: 1 });
+  c.oneOf(r.source, ['position', 'average'], 'source');
+  c.str(r.positionId, 'positionId');
+  c.str(r.measurementId, 'measurementId', { nullable: true });
+  c.str(r.designVersion, 'designVersion');
+  let n;
+  if (c.obj(r.grid, 'grid') && c.f32(r.grid.f, 'grid.f')) n = r.grid.f.length;
+  const curves = (obj, path, keys) => {
+    if (!c.obj(obj, path)) return;
+    if (!Object.keys(obj).length) c.fail(path, 'at least one entry');
+    for (const [k, v] of Object.entries(obj)) if (c.obj(v, `${path}.${k}`)) for (const key of keys) c.f32(v[key], `${path}.${k}.${key}`, n !== undefined ? { length: n } : {});
+  };
+  curves(r.inputs, 'inputs', ['magDb6', 'magDb3']);
+  if (r.drivers !== null) curves(r.drivers, 'drivers', ['magDb3']);
+  // timing per input: { [inputId]: { tPeakS, edges: [{ edge, fcHz, gdXoMinusRefMs }] } } (informational)
+  if (r.timing !== null && c.obj(r.timing, 'timing')) for (const [k, t] of Object.entries(r.timing)) {
+    if (!c.obj(t, `timing.${k}`)) continue;
+    c.num(t.tPeakS, `timing.${k}.tPeakS`);
+    if (c.arr(t.edges, `timing.${k}.edges`)) t.edges.forEach((e, i) => { const q = `timing.${k}.edges[${i}]`;
+      if (c.obj(e, q)) { c.str(e.edge, `${q}.edge`); c.num(e.fcHz, `${q}.fcHz`, { min: 0 }); c.num(e.gdXoMinusRefMs, `${q}.gdXoMinusRefMs`); } });
+  }
+  if (r.source === 'average') {
+    if (r.drivers !== null) c.fail('drivers', "must be null for source 'average'");
+    if (r.timing !== null) c.fail('timing', "must be null for source 'average'");
+  }
+  if (r.micCal !== null && c.obj(r.micCal, 'micCal')) {
+    c.str(r.micCal.id, 'micCal.id');
+    if (typeof r.micCal.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(r.micCal.sha256)) c.fail('micCal.sha256', 'lowercase hex SHA-256');
+    if (r.micCal.orientation !== 0 && r.micCal.orientation !== 90) c.fail('micCal.orientation', 'must be 0 or 90');
+  }
+  if (c.arr(r.notes, 'notes')) r.notes.forEach((x, i) => { if (c.obj(x, `notes[${i}]`)) { c.str(x.code, `notes[${i}].code`); c.str(x.text, `notes[${i}].text`); } });
+  return c.result();
+}
+
+/**
+ * VerifyComparison (US-012, architecture §13.5): computed in Python only (compareVerify). Curves on the design grid.
+ */
+export function validateVerifyComparison(r) {
+  const c = new Checker();
+  if (!c.obj(r, 'verify')) return c.result();
+  c.num(r.schemaVersion, 'schemaVersion', { min: 1, max: 1 });
+  c.str(r.positionId, 'positionId'); c.str(r.verifyMeasurementId, 'verifyMeasurementId');
+  c.str(r.designMeasurementId, 'designMeasurementId', { nullable: true });
+  c.oneOf(r.source, ['position', 'average'], 'source');
+  let n;
+  if (c.obj(r.grid, 'grid') && c.f32(r.grid.f, 'grid.f')) n = r.grid.f.length;
+  if (c.obj(r.inputs, 'inputs')) {
+    if (!Object.keys(r.inputs).length) c.fail('inputs', 'at least one entry');
+    for (const [k, v] of Object.entries(r.inputs)) {
+      const q = `inputs.${k}`;
+      if (!c.obj(v, q)) continue;
+      c.range(v.bandHz, `${q}.bandHz`);
+      c.num(v.levelOffsetDb, `${q}.levelOffsetDb`);
+      for (const key of ['verifiedDb3', 'predictedDb3', 'deviationDb3', 'used']) c.f32(v[key], `${q}.${key}`, n !== undefined ? { length: n } : {});
+      if (v.used instanceof Float32Array && v.used.some((x) => x !== 0 && x !== 1)) c.fail(`${q}.used`, 'values must be 0 or 1');
+      if (c.arr(v.excluded, `${q}.excluded`)) v.excluded.forEach((e, i) => { const p = `${q}.excluded[${i}]`;
+        if (!c.obj(e, p)) return;
+        c.num(e.loHz, `${p}.loHz`, { min: 0 }); c.num(e.hiHz, `${p}.hiHz`, { min: 0 });
+        if (!(typeof e.reason === 'string' && /^(design-dip:.+|position-null|low-snr)$/.test(e.reason))) c.fail(`${p}.reason`, "design-dip:<driverId> | position-null | low-snr");
+      });
+      c.num(v.maxAbsDeviationDb, `${q}.maxAbsDeviationDb`, { min: 0 }); c.num(v.toleranceDb, `${q}.toleranceDb`, { min: 0 }); c.bool(v.pass, `${q}.pass`);
+      if (c.arr(v.timing, `${q}.timing`)) v.timing.forEach((t, i) => { const p = `${q}.timing[${i}]`;
+        if (!c.obj(t, p)) return;
+        c.str(t.edge, `${p}.edge`); c.num(t.fcHz, `${p}.fcHz`, { min: 0 }); c.num(t.deltaGdMs, `${p}.deltaGdMs`); c.num(t.toleranceMs, `${p}.toleranceMs`, { min: 0 });
+        for (const b of ['withinTolerance', 'polarityOk', 'informational']) c.bool(t[b], `${p}.${b}`);
+        if (t.polarity !== 1 && t.polarity !== -1) c.fail(`${p}.polarity`, '1 or −1');
+        c.num(t.polarityCorrelation, `${p}.polarityCorrelation`, { min: -1, max: 1 });
+      });
+    }
+  }
+  if (r.micCal !== null && c.obj(r.micCal, 'micCal')) { c.str(r.micCal.id, 'micCal.id'); if (typeof r.micCal.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(r.micCal.sha256)) c.fail('micCal.sha256', 'lowercase hex SHA-256'); }
+  if (c.arr(r.notes, 'notes')) r.notes.forEach((x, i) => { if (c.obj(x, `notes[${i}]`)) { c.str(x.code, `notes[${i}].code`); c.str(x.text, `notes[${i}].text`); } });
+  return c.result();
+}

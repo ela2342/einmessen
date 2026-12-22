@@ -46,27 +46,33 @@ export function programFromPlan(plan) {
  * Plain periodic pink noise on ONE output (level check / identify, D-007). durationS ≤ 30. The period is the stimulus
  * generator's (E-03). Fades 50 ms on the master gain.
  */
-export function pinkProgram({ out, levelDbfsRms, durationS, seed = 4242 + 17 * out, sampleRate = 48000, periodSamples = 65536 }) {
+export function pinkProgram({ out, levelDbfsRms, durationS, seed = 4242 + 17 * out, sampleRate = 48000, periodSamples = 65536, stimulusHpHz = null }) {
   if (!(durationS > 0 && durationS <= 30)) throw new SafetyError('duration', 'pink program: durationS must be in (0, 30]');
   if (!Number.isInteger(out) || out < 0) throw new SafetyError('program', 'pink program: out must be an integer ≥ 0');
   if (sampleRate !== 48000 || periodSamples !== 65536) throw new SafetyError('program', 'pink program: 48 kHz, L = 65536 only');
+  if (stimulusHpHz !== null && !(typeof stimulusHpHz === 'number' && stimulusHpHz >= 20 && stimulusHpHz <= 10000))
+    throw new SafetyError('program', 'pink program: stimulusHpHz must be 20…10000 Hz or null');
+  const version = stimulusHpHz !== null ? 2 : 1;                       // E-03b: same rule as the measurement stimulus
   const n = Math.round(durationS * sampleRate), buf = new Float32Array(n);
   const fadeFrames = Math.round(FADE_S * sampleRate);
   if (n - 2 * fadeFrames < periodSamples) {
     // E-03.7a (BUG-007): shorter than one RMS window → scale the excerpt so that its RMS BETWEEN THE FADES (the region the
     // governor measures) equals the declared level exactly; g' in float64 from the unit-RMS period, then Float32.
-    const u = periodicPinkUnit({ seed, L: periodSamples, fs: sampleRate, bandHz: [16, 21000] });
-    let s = 0; for (let i = fadeFrames; i < n - fadeFrames; i++) s += u.x[i] * u.x[i];
+    // v2 (E-03b, AE): g' from the UNFILTERED excerpt between the fades, applied to the filtered excerpt (declared =
+    // unfiltered pink level, no renormalisation; actual RMS ≤ declared)
+    const u = periodicPinkUnit({ seed, L: periodSamples, fs: sampleRate, bandHz: [16, 21000], version, hpHz: stimulusHpHz });
+    const ref = u.xUnfiltered ?? u.x;
+    let s = 0; for (let i = fadeFrames; i < n - fadeFrames; i++) s += ref[i] * ref[i];
     const g = Math.pow(10, levelDbfsRms / 20) / Math.sqrt(s / (n - 2 * fadeFrames));
     for (let i = 0; i < n; i++) buf[i] = u.x[i] * g;
   } else {
-    const st = channelStimulus({ seed, L: periodSamples, fs: sampleRate, bandHz: [16, 21000], levelDbfsRms });
+    const st = channelStimulus({ seed, L: periodSamples, fs: sampleRate, bandHz: [16, 21000], levelDbfsRms, version, hpHz: stimulusHpHz });
     for (let i = 0; i < n; i++) buf[i] = st.period[i % periodSamples];
   }
   return { signalType: 'pink', buffers: new Map([[out, buf]]), levelDbfsRms: { [out]: levelDbfsRms }, periodSamples,
            fade: { fadeFrames, fadeInEndFrame: fadeFrames, fadeOutStartFrame: n - fadeFrames, endFrame: n },
            playFrames: n, loop: false, maxDurationS: Math.ceil(durationS) + 1, sampleRate,
-           provenance: { kind: 'pink', out, levelDbfsRms, durationS, seed } };
+           provenance: { kind: 'pink', out, levelDbfsRms, durationS, seed, stimulusHpHz } };
 }
 
 /** Map-like read-only view of the governor's own buffers (SP-9): no set/delete; iteration = the regenerated buffers. */
@@ -138,10 +144,10 @@ export class SafetyGovernor {
       return programFromPlan(plan);
     }
     if (pv.kind === 'pink') {
-      const { out, levelDbfsRms, durationS, seed } = pv;
+      const { out, levelDbfsRms, durationS, seed, stimulusHpHz = null } = pv;
       if (typeof levelDbfsRms !== 'number' || levelDbfsRms > this.#policy.capDbfsRms + 1e-9)
         throw new SafetyError('level-above-cap', `pink level ${levelDbfsRms} dBFS RMS > cap ${this.#policy.capDbfsRms}`, { requested: levelDbfsRms, cap: this.#policy.capDbfsRms });
-      return pinkProgram({ out, levelDbfsRms, durationS, seed });
+      return pinkProgram({ out, levelDbfsRms, durationS, seed, stimulusHpHz });
     }
     throw new SafetyError('provenance', `unknown provenance ${pv.kind}`);
   }
@@ -202,10 +208,16 @@ export class SafetyGovernor {
         fail('level-above-cap', `buffer ${out + 1}: RMS ${worst.toFixed(3)} dBFS > declared ${declared} / cap ${P.capDbfsRms}`, { requested: worst, cap: P.capDbfsRms });
       // SP-8 / E-12a: signal shape on a steady period with the governor's own FFT (own copy, never the generator's X)
       const L = ref.periodSamples;
-      let period;
-      if (ref.provenance.kind === 'plan') period = buf.slice(L, 2 * L);           // segment 0, second period: no fades
-      else period = channelStimulus({ seed: ref.provenance.seed, L, fs, bandHz: [16, 21000], levelDbfsRms: declared }).period;
-      const shape = signalShapeIssues(period, fs);
+      let period, hpHz;
+      if (ref.provenance.kind === 'plan') {
+        period = buf.slice(L, 2 * L);                                    // segment 0, second period: no fades
+        hpHz = ref.provenance.plan.channels.find((c) => c.out === out)?.stimulusHpHz ?? null;
+      } else {
+        hpHz = ref.provenance.stimulusHpHz ?? null;
+        period = channelStimulus({ seed: ref.provenance.seed, L, fs, bandHz: [16, 21000], levelDbfsRms: declared,
+                                   version: hpHz !== null ? 2 : 1, hpHz }).period;
+      }
+      const shape = signalShapeIssues(period, fs, [16, 21000], hpHz);
       if (shape.length) fail('signal-shape', `buffer ${out + 1}: ${shape.join('; ')}`);
       if (ref.provenance.kind === 'pink' && n - 2 * F < L) {                       // excerpt: crest on the scaled excerpt
         const cr = crestDb(buf, F, n - F);

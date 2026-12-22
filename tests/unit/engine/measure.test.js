@@ -158,10 +158,10 @@ test('SP-8: narrow stimulus bands are not plan parameters; E-12a refuses sine / 
     for (const out of [0, 1, 2, 3]) assert.deepEqual(signalShapeIssues(channelStimulus({ seed: 4242 + 17 * out, L, fs, bandHz: [16, 21000], levelDbfsRms: -35 }).period, fs), []);
   const narrow = (b) => Float32Array.from(periodicPinkUnit({ seed: 7, L: 65536, fs: 48000, bandHz: b }).x, (v) => v * 0.0178);
   const sine = Float32Array.from({ length: 65536 }, (_, i) => 0.025 * Math.sin(2 * Math.PI * 1365 * i / 65536));
-  assert.ok(signalShapeIssues(sine, 48000).some((m) => /not pink/.test(m)));
+  assert.ok(signalShapeIssues(sine, 48000).some((m) => /not the expected/.test(m)));
   const nb = signalShapeIssues(narrow([997, 1200]), 48000);
-  assert.ok(nb.some((m) => /not pink/.test(m)) && !nb.some((m) => /crest/.test(m)), 'narrow-band noise is refused by the octave check, not by crest: ' + nb);
-  assert.ok(signalShapeIssues(narrow([997, 998]), 48000).some((m) => /not pink/.test(m)));
+  assert.ok(nb.some((m) => /not the expected/.test(m)) && !nb.some((m) => /crest/.test(m)), 'narrow-band noise is refused by the octave check, not by crest: ' + nb);
+  assert.ok(signalShapeIssues(narrow([997, 998]), 48000).some((m) => /not the expected/.test(m)));
 });
 
 test('SP-9: a Map subclass with a lying get()/entries() — refused or the adapter schedules only the governor program', async () => {
@@ -205,4 +205,24 @@ test('SP-10: the policy loader holds its own fetch reference (module load)', asy
   const src = (await import('node:fs')).readFileSync(new URL('../../../src/engine/io/safety-policy.js', import.meta.url), 'utf8');
   assert.match(src, /const fetchRef = typeof globalThis\.fetch === 'function' \? globalThis\.fetch\.bind\(globalThis\) : null;/);
   assert.ok(!/await fetch\(/.test(src), 'no late global fetch lookup');
+});
+
+test('BUG-013/BUG-008: level check stopped with Esc → the next measurements are OK (no stale "stopped" capture gap)', async () => {
+  const adapter = createSimAdapter({ room: 'default', speed: 400 }); await adapter.open(); adapter.governor.arm(adapter.deviceKey());
+  const client = createEngineClient({ mode: 'inline' }), plan = buildPlan({ channels: chans });
+  assert.equal((await runMeasurement({ adapter, client, plan, interim: false })).status, 'ok');
+  // level check R, stopped like Esc (stopAll) shortly after start
+  const pb = adapter.play(pinkProgram({ out: 1, levelDbfsRms: -45, durationS: 5 }));
+  await new Promise((r) => setTimeout(r, 5));
+  adapter.stopAll();
+  assert.equal(await pb.done, 'stopped');
+  for (let i = 0; i < 3; i++) {
+    const m = await runMeasurement({ adapter, client, plan, interim: false });
+    assert.equal(m.status, 'ok', `measurement ${i + 1} after the Esc: ${JSON.stringify(m.analysis.errors)}`);
+  }
+  // an abort of the measurement itself still aborts (capture-gap/aborted), and the following one is fine again
+  const ac = new AbortController(); setTimeout(() => ac.abort(), 10);
+  assert.equal((await runMeasurement({ adapter, client, plan, signal: ac.signal, interim: false })).status, 'aborted');
+  assert.equal((await runMeasurement({ adapter, client, plan, interim: false })).status, 'ok');
+  await adapter.close();
 });

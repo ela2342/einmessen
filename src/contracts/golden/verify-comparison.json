@@ -1,0 +1,72 @@
+{
+ "schemaVersion": 1,
+ "positionId": "MLP",
+ "verifyMeasurementId": "golden-v1",
+ "designMeasurementId": "golden-m1",
+ "source": "position",
+ "grid": {
+  "f": {
+   "$f32": "AACgQQAAIEIAAKBCAAAgQwAAoEMAACBEAACgRAAAIEU="
+  }
+ },
+ "inputs": {
+  "in-L": {
+   "bandHz": [
+    40,
+    16000
+   ],
+   "levelOffsetDb": -0.3,
+   "verifiedDb3": {
+    "$f32": "zcyMv83MjL/NzIy/zcyMv83MjL/NzIy/zcyMv83MjL8="
+   },
+   "predictedDb3": {
+    "$f32": "AACAvwAAgL8AAIC/AACAvwAAgL8AAIC/AACAvwAAgL8="
+   },
+   "deviationDb3": {
+    "$f32": "zczMvc3MzL3NzMy9zczMvc3MzL3NzMy9zczMvc3MzL0="
+   },
+   "used": {
+    "$f32": "AAAAAAAAgD8AAIA/AACAPwAAgD8AAIA/AACAPwAAgD8="
+   },
+   "excluded": [
+    {
+     "loHz": 18,
+     "hiHz": 30,
+     "reason": "position-null"
+    },
+    {
+     "loHz": 60,
+     "hiHz": 70,
+     "reason": "design-dip:drv-sub"
+    }
+   ],
+   "maxAbsDeviationDb": 0.4,
+   "toleranceDb": 1.5,
+   "pass": true,
+   "timing": [
+    {
+     "edge": "xo-200",
+     "fcHz": 200,
+     "deltaGdMs": 0.2,
+     "toleranceMs": 1,
+     "withinTolerance": true,
+     "polarity": 1,
+     "polarityCorrelation": 0.93,
+     "polarityOk": true,
+     "informational": true
+    }
+   ]
+  }
+ },
+ "micCal": {
+  "id": "golden-cal1",
+  "sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+  "orientation": 0
+ },
+ "notes": [
+  {
+   "code": "timing-informational",
+   "text": "Timing is informational."
+  }
+ ]
+}

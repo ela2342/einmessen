@@ -1,0 +1,13 @@
+{
+  "note": "Q-STIM-HASH (test-plan §2.1, AD T-7): SHA-256 of the Float32 LE stimulus period / final seed / rotation, L = 65536, 48 kHz, −35 dBFS RMS, band 16–21000 Hz. A change fails until the AE confirms it was intended (old raw recordings must stay re-analysable). v1 = A18 (worker-engine stimulus.test.js), v2 = E-03b (f_HP 1000 Hz, worker-engine 2026-12-23).",
+  "v1": {
+    "4242": "154469505ce99fe7d936326d45f71653df13ebccf9a657cd67cc0149ce58d0f7/4242/14458",
+    "4259": "85c37581e896dddf6d8309e7a8b7f7b4ce11240b3fb295c78a5345af04be7b0e/4259/55886",
+    "4276": "dfa276f4dedd126b7d9de3b7e4a52fc57ede1dc760c5b81e22c8b9c1280538ac/4276/58253"
+  },
+  "v2_hp1000": {
+    "4242": "84952fdc45f82f9b73e60ad6d55ecae4f1bbe2c856597de490581f107eed25ff/4242/37223",
+    "4259": "1055357353d2bbed4d058aeffa969e7763b051cf65bb85466ab4580fc1ee64e7/4259/62145",
+    "4276": "94aebac7b8b9a0f8b06b8cdafccb8cda69c88f2a050552f62a5a7f7432642064/4276/37720"
+  }
+}

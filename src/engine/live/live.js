@@ -20,14 +20,24 @@ export class LiveCore {
 
   subscribe(id, { layer, bands = 3, weighting, timeWeighting = 'F', averaging = 'F', peakHold = false }) {
     if (layer === 'slm') this.subs.set(id, { layer, inst: new SoundLevelMeter({ fs: this.fs, weighting: weighting ?? 'A', timeWeighting }), lastEmit: -Infinity });
-    else if (layer === 'rta') this.subs.set(id, { layer, inst: new Rta({ fs: this.fs, bands, weighting: weighting ?? 'Z', averaging, peakHold }), lastEmit: -Infinity });
+    else if (layer === 'rta') {
+      const inst = new Rta({ fs: this.fs, bands, weighting: weighting ?? 'Z', averaging, peakHold });
+      if (this.micCal) inst.setMicCal(this.micCal);
+      this.subs.set(id, { layer, inst, lastEmit: -Infinity });
+    }
     else if (layer === 'programme-rta') throw Object.assign(new Error('programme input not available yet (§13.2)'), { code: 'layer-unavailable' });
     else throw Object.assign(new Error(`unknown layer ${layer}`), { code: 'layer-unknown' });
   }
   unsubscribe(id) { this.subs.delete(id); }
   reset(layer) { for (const s of this.subs.values()) if (!layer || s.layer === layer) s.inst.reset(); }
-  /** Mic cal: SPL offset stays null until the Sens Factor → SPL rule is verified (engine-spec OI-1). Data stays raw. */
-  setMicCal(micCal) { this.micCal = micCal ?? null; this.splOffsetDb = null; }
+  /**
+   * Mic cal: the RTA applies it per bin before banding (calibrated: true, micCalSha). The SLM ignores the cal curve in v1
+   * (AE). splOffsetDb stays null until the Sens Factor → SPL rule is released (engine-spec OI-1, owner D-039).
+   */
+  setMicCal(micCal) {
+    this.micCal = micCal ?? null; this.splOffsetDb = null;
+    for (const s of this.subs.values()) if (s.layer === 'rta') s.inst.setMicCal(this.micCal);
+  }
 
   /** Feed one chunk { frame, data }. Gaps (missed chunks, worker behind) are counted, never filled. */
   push(frame, data) {

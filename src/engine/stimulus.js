@@ -24,9 +24,15 @@ export function stimulusBins(L, fs, bandHz) {
  * Unit-RMS periodic pink noise, float64, before scaling (E-03 steps 1–6, E-04).
  * Returns { x: Float64Array (rotated, RMS 1), seed (final, after the crest rule), seedRequested, rotation, crestDb }.
  */
-export function periodicPinkUnit({ seed, L, fs, bandHz, version = 1 }) {
-  if (version !== 1) throw new Error(`unknown stimulusVersion ${version}`);
-  const key = `${version}|${seed}|${L}|${fs}|${bandHz[0]}|${bandHz[1]}`;
+/** LR4 high-pass magnitude x⁴/(1+x⁴), x = f/fc (E-03b; zero phase). */
+export const lr4HpMag = (f, fc) => { const x4 = Math.pow(f / fc, 4); return x4 / (1 + x4); };
+
+export function periodicPinkUnit({ seed, L, fs, bandHz, version = 1, hpHz = null }) {
+  if (version !== 1 && version !== 2) throw new Error(`unknown stimulusVersion ${version}`);
+  if (version === 1 && hpHz != null) throw new Error('stimulusVersion 1 has no protection high-pass');
+  if (hpHz != null && !(hpHz > 0)) throw new Error('hpHz must be > 0');
+  // v2 channels without an HP are generated exactly as v1 (only shaped channels differ)
+  const key = `${version}|${seed}|${L}|${fs}|${bandHz[0]}|${bandHz[1]}|${hpHz}`;
   const hit = pinkCache.get(key);
   if (hit) return hit;
   const { kLo, kHi } = stimulusBins(L, fs, bandHz);
@@ -44,20 +50,31 @@ export function periodicPinkUnit({ seed, L, fs, bandHz, version = 1 }) {
     const g = 1 / Math.sqrt(ss / L);
     let peak = 0;
     for (let i = 0; i < L; i++) { x[i] *= g; const a = Math.abs(x[i]); if (a > peak) peak = a; }
-    const crestDb = 20 * Math.log10(peak);
+    let crestDb = 20 * Math.log10(peak);
+    // E-03b (v2): shape the spectrum with the LR4 HP magnitude, same phases, NO renormalisation (scale g of the unfiltered)
+    let played = x, unfiltered = null;
+    if (version === 2 && hpHz != null) {
+      for (let k = kLo; k <= kHi; k++) { const h = lr4HpMag(k * df, hpHz); re[k] *= h; im[k] *= h; }
+      played = irfft(re, im, L);
+      let s2 = 0, pk = 0;
+      for (let i = 0; i < L; i++) { played[i] *= g; s2 += played[i] * played[i]; const a = Math.abs(played[i]); if (a > pk) pk = a; }
+      crestDb = 20 * Math.log10(pk / Math.sqrt(s2 / L));                   // crest of the PLAYED (filtered) signal
+      unfiltered = x;
+    }
     if (crestDb > CREST_MAX_DB) continue;                               // E-03.6
     // E-04: rotate so sample 0 is the zero crossing (sign change x[r−1] → x[r]) with the smallest |x[r]| + |x[r] − x[r−1]|
     let best = -1, bestV = Infinity;
     for (let r = 0; r < L; r++) {
-      const a = x[r], b = x[(r - 1 + L) % L];
+      const a = played[r], b = played[(r - 1 + L) % L];
       if (!(a === 0 || (a > 0) !== (b > 0))) continue;
       const v = Math.abs(a) + Math.abs(a - b);
       if (v < bestV) { bestV = v; best = r; }
     }
     if (best < 0) best = 0;
     const xr = new Float64Array(L);
-    for (let i = 0; i < L; i++) xr[i] = x[(i + best) % L];
-    const out = { x: xr, seed: s, seedRequested: seed, rotation: best, crestDb };
+    for (let i = 0; i < L; i++) xr[i] = played[(i + best) % L];
+    const out = { x: xr, seed: s, seedRequested: seed, rotation: best, crestDb, version, hpHz };
+    if (unfiltered) { const ur = new Float64Array(L); for (let i = 0; i < L; i++) ur[i] = unfiltered[(i + best) % L]; out.xUnfiltered = ur; }
     pinkCache.set(key, out);
     return out;
   }
@@ -68,14 +85,14 @@ export function periodicPinkUnit({ seed, L, fs, bandHz, version = 1 }) {
  * The Float32 period actually written for channel c (E-03.7) and its analysis reference X_c = FFT_L(float64 of that
  * Float32 period) (E-05). Returns { period: Float32Array, Xre, Xim (bins 0…L/2), seed, rotation, crestDb, levelDbfsRms }.
  */
-export function channelStimulus({ seed, L, fs, bandHz, levelDbfsRms, version = 1 }) {
-  const u = periodicPinkUnit({ seed, L, fs, bandHz, version });
+export function channelStimulus({ seed, L, fs, bandHz, levelDbfsRms, version = 1, hpHz = null }) {
+  const u = periodicPinkUnit({ seed, L, fs, bandHz, version, hpHz });
   const g = Math.pow(10, levelDbfsRms / 20);
   const period = new Float32Array(L);
   for (let i = 0; i < L; i++) period[i] = u.x[i] * g;
   const X = rfft(period, L);
   return { period, Xre: X.re, Xim: X.im, seed: u.seed, seedRequested: u.seedRequested, rotation: u.rotation,
-           crestDb: u.crestDb, levelDbfsRms };
+           crestDb: u.crestDb, levelDbfsRms, hpHz: u.hpHz };
 }
 
 /** Sylvester Hadamard entry H_M[i][j] = (−1)^popcount(i AND j) (E-07). */
@@ -131,7 +148,7 @@ export function buildProgram(plan, opts = {}) {
   const { L, M, S, segSamples, suffix, playFrames } = tl;
   const buffers = new Map(), perChannel = [];
   for (const ch of plan.channels) {
-    const st = channelStimulus({ seed: ch.seed, L, fs: plan.sampleRate, bandHz: plan.stimulusBandHz,
+    const st = channelStimulus({ seed: ch.seed, L, fs: plan.sampleRate, bandHz: plan.stimulusBandHz, hpHz: ch.stimulusHpHz ?? null,
                                  levelDbfsRms: plan.levelDbfsRms + (ch.trimDb ?? 0), version: plan.stimulusVersion });
     const buf = new Float32Array(playFrames);
     const per = plan.periodsPerSegment;

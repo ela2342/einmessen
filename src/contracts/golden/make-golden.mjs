@@ -127,3 +127,30 @@ write('topology-owner.json', {
     { input: 'in-L', driver: 'drv-sub', gainDb: 0 }, { input: 'in-R', driver: 'drv-sub', gainDb: 0 }],
   timingRefDriver: 'drv-tops-l',
 });
+
+// --- PredictResult (US-012, architecture §13.5): one per source
+{
+  const n = 8, f = Float32Array.from({ length: n }, (_, i) => 20 * 2 ** i), curve = (v) => new Float32Array(n).fill(v);
+  const base = { schemaVersion: 1, positionId: 'MLP', designVersion: 'golden', grid: { f },
+                 micCal: { id: 'golden-cal1', sha256: 'f'.repeat(64), orientation: 0 } };
+  write('predict-result-position.json', { ...base, source: 'position', measurementId: 'golden-m1',
+    inputs: { 'in-L': { magDb6: curve(-1), magDb3: curve(-1) }, 'in-R': { magDb6: curve(-1.2), magDb3: curve(-1.2) } },
+    drivers: { 'drv-tops-l': { magDb3: curve(-2) }, 'drv-tops-r': { magDb3: curve(-2) }, 'drv-sub': { magDb3: curve(-6) } },
+    timing: { 'in-L': { tPeakS: 0.0105, edges: [{ edge: 'xo-200', fcHz: 200, gdXoMinusRefMs: 0.4 }] } }, notes: [] });
+  write('predict-result-average.json', { ...base, source: 'average', measurementId: null,
+    inputs: { 'in-L': { magDb6: curve(-1), magDb3: curve(-1) } }, drivers: null, timing: null,
+    notes: [{ code: 'average-no-take', text: 'No design-input take at this position: deviations below 300 Hz are expected.' }] });
+}
+
+// --- VerifyComparison (US-012, architecture §13.5)
+{
+  const n = 8, f = Float32Array.from({ length: n }, (_, i) => 20 * 2 ** i), curve = (v) => new Float32Array(n).fill(v);
+  write('verify-comparison.json', { schemaVersion: 1, positionId: 'MLP', verifyMeasurementId: 'golden-v1', designMeasurementId: 'golden-m1',
+    source: 'position', grid: { f },
+    inputs: { 'in-L': { bandHz: [40, 16000], levelOffsetDb: -0.3, verifiedDb3: curve(-1.1), predictedDb3: curve(-1), deviationDb3: curve(-0.1),
+      used: Float32Array.of(0, 1, 1, 1, 1, 1, 1, 1), excluded: [{ loHz: 18, hiHz: 30, reason: 'position-null' }, { loHz: 60, hiHz: 70, reason: 'design-dip:drv-sub' }],
+      maxAbsDeviationDb: 0.4, toleranceDb: 1.5, pass: true,
+      timing: [{ edge: 'xo-200', fcHz: 200, deltaGdMs: 0.2, toleranceMs: 1, withinTolerance: true, polarity: 1, polarityCorrelation: 0.93, polarityOk: true, informational: true }] } },
+    micCal: { id: 'golden-cal1', sha256: 'f'.repeat(64), orientation: 0 },
+    notes: [{ code: 'timing-informational', text: 'Timing is informational.' }] });
+}

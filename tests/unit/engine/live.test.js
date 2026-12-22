@@ -124,3 +124,22 @@ test('inline live client attached to the sim adapter: follows open/close, emits 
   assert.deepEqual(got, n, 'stops on close');
   off1(); off2(); live.close();
 });
+
+test('A21 for the live RTA: cal applied per bin before banding; constant +3 dB cal → exactly −3.000 ± 0.001 dB; flags', async () => {
+  const { parseMicCal } = await import('../../../src/engine/cal.js');
+  const plus3 = parseMicCal(['* +3', ...[10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 24000].map((f) => `${f}\t3.0`)].join('\n'));
+  plus3.sha256 = 'a'.repeat(64);
+  const fs = 48000, rnd = mulberry32(5);
+  const x = Float32Array.from({ length: 65536 + 8192 + 4096 * 30 }, () => (rnd() - 0.5) * 0.05);
+  const run = (cal) => {
+    const core = new LiveCore({ fs, emit: (id, e) => { if (e.dbfs) last = e; } }); let last = null;
+    core.subscribe(1, { layer: 'rta', bands: 6, averaging: 'inf' });
+    if (cal) core.setMicCal(cal);
+    for (let o = 0; o + 4096 <= x.length; o += 4096) core.push(o, x.subarray(o, o + 4096));
+    return last;
+  };
+  const raw = run(null), cal = run(plus3);
+  assert.equal(raw.calibrated, false); assert.equal(raw.micCalSha, null);
+  assert.equal(cal.calibrated, true); assert.equal(cal.micCalSha, 'a'.repeat(64));
+  for (let i = 0; i < raw.dbfs.length; i++) assert.ok(Math.abs(cal.dbfs[i] - raw.dbfs[i] + 3) <= 0.001, `${raw.fHz[i]} Hz: ${cal.dbfs[i] - raw.dbfs[i]}`);
+});

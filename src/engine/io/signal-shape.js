@@ -8,7 +8,7 @@
 
 import { rfft } from '../dsp/fft.js';
 import { median } from '../dsp/stats.js';
-import { stimulusBins } from '../stimulus.js';
+import { stimulusBins, lr4HpMag } from '../stimulus.js';
 
 export const SHAPE_OUT_OF_BAND_DB = -120;
 export const SHAPE_OCTAVE_TOL_DB = 0.5;
@@ -25,9 +25,14 @@ export function crestDb(x, from = 0, to = x.length) {
 
 /**
  * Check one steady period (length L, power of two) of a stimulus at fs. band = the stimulus band of the version
- * ([16, 21000] for v1). Returns [] if the period is pink-shaped, else a list of human-readable reasons.
+ * ([16, 21000] for v1/v2); hpHz = the E-03b protection HP of the channel (v2) or null.
+ * (2) compares each octave's measured power with the EXPECTED profile (pink, × |LR4 HP|² for v2) computed per bin over
+ * the same coverage: measured/expected within ±0.5 dB of the median ratio. Octaves whose expected power is > 60 dB below
+ * the strongest expected octave (deep HP stopband, float32 floor) are checked one-sided instead: measured ≤ strongest
+ * measured − 55 dB (AE) — a missing or wrong HP would put energy exactly there.
+ * Returns [] if the period has the expected shape, else a list of human-readable reasons.
  */
-export function signalShapeIssues(period, fs, band = [16, 21000]) {
+export function signalShapeIssues(period, fs, band = [16, 21000], hpHz = null) {
   const L = period.length, issues = [];
   const X = rfft(period, L), { kLo, kHi } = stimulusBins(L, fs, band), df = fs / L;
   const P = new Float64Array(L / 2 + 1);
@@ -38,16 +43,23 @@ export function signalShapeIssues(period, fs, band = [16, 21000]) {
   for (let k = 0; k <= L / 2; k++) if ((k < kLo || k > kHi) && P[k] > worstOut) worstOut = P[k];
   const outDb = 10 * Math.log10(Math.max(worstOut, 1e-300) / inMean);
   if (outDb > SHAPE_OUT_OF_BAND_DB) issues.push(`energy outside ${band[0]}–${band[1]} Hz at ${outDb.toFixed(1)} dB re in-band (limit ${SHAPE_OUT_OF_BAND_DB})`);
-  // (2) power per octave of coverage
-  const perOct = OCTAVE_CENTRES_HZ.map((fc) => {
+  // (2) measured vs expected per octave (expected: 1/f per bin, × |HP|² for v2)
+  const oct = OCTAVE_CENTRES_HZ.map((fc) => {
     const lo = Math.max(fc / Math.SQRT2, band[0]), hi = Math.min(fc * Math.SQRT2, band[1]);
-    let s = 0;
-    for (let k = Math.ceil(lo / df); k <= Math.floor(hi / df); k++) s += P[k];
-    return { fc, db: 10 * Math.log10(Math.max(s, 1e-300) / Math.log2(hi / lo)) };
+    let m = 0, e = 0;
+    for (let k = Math.max(kLo, Math.ceil(lo / df)); k <= Math.min(kHi, Math.floor(hi / df)); k++) {
+      const f = k * df, h = hpHz ? lr4HpMag(f, hpHz) : 1;
+      m += P[k]; e += (h * h) / f;
+    }
+    return { fc, mDb: 10 * Math.log10(Math.max(m, 1e-300)), eDb: 10 * Math.log10(Math.max(e, 1e-300)) };
   });
-  const med = median(perOct.map((b) => b.db));
-  const bad = perOct.filter((b) => Math.abs(b.db - med) > SHAPE_OCTAVE_TOL_DB);
-  if (bad.length) issues.push(`not pink: octave bands ${bad.map((b) => `${b.fc} Hz ${(b.db - med).toFixed(1)} dB`).join(', ')} re median (±${SHAPE_OCTAVE_TOL_DB} dB)`);
+  const eMax = Math.max(...oct.map((b) => b.eDb)), mMax = Math.max(...oct.map((b) => b.mDb));
+  const ratioBands = oct.filter((b) => b.eDb >= eMax - 60), stopBands = oct.filter((b) => b.eDb < eMax - 60);
+  const med = median(ratioBands.map((b) => b.mDb - b.eDb));
+  const bad = ratioBands.filter((b) => Math.abs(b.mDb - b.eDb - med) > SHAPE_OCTAVE_TOL_DB);
+  if (bad.length) issues.push(`not the expected ${hpHz ? `pink × HP ${hpHz} Hz` : 'pink'} shape: octave bands ${bad.map((b) => `${b.fc} Hz ${(b.mDb - b.eDb - med).toFixed(1)} dB`).join(', ')} re median (±${SHAPE_OCTAVE_TOL_DB} dB)`);
+  const loud = stopBands.filter((b) => b.mDb > mMax - 55);
+  if (loud.length) issues.push(`energy in the HP stopband: ${loud.map((b) => `${b.fc} Hz at ${(b.mDb - mMax).toFixed(1)} dB re max (limit −55)`).join(', ')}`);
   const cr = crestDb(period);
   if (!(cr >= CREST_MIN_DB && cr <= CREST_MAX_DB)) issues.push(`crest ${cr.toFixed(2)} dB outside ${CREST_MIN_DB}…${CREST_MAX_DB} dB`);
   return issues;

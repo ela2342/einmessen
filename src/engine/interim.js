@@ -23,7 +23,7 @@ export function stimulusSpectrum(plan) {
   const L = plan.periodSamples, fs = plan.sampleRate, df = fs / L, out = {};
   const centres = []; for (let i = -17; i <= 13; i++) centres.push(1000 * Math.pow(2, i / 3));   // 20 Hz … 20 kHz
   for (const ch of plan.channels) {
-    const st = channelStimulus({ seed: ch.seed, L, fs, bandHz: plan.stimulusBandHz, levelDbfsRms: plan.levelDbfsRms + (ch.trimDb ?? 0), version: plan.stimulusVersion });
+    const st = channelStimulus({ seed: ch.seed, L, fs, bandHz: plan.stimulusBandHz, hpHz: ch.stimulusHpHz ?? null, levelDbfsRms: plan.levelDbfsRms + (ch.trimDb ?? 0), version: plan.stimulusVersion });
     const dbfs = Float32Array.from(centres, (fc) => {
       let s = 0;
       for (let k = Math.ceil(fc * Math.pow(2, -1 / 6) / df); k <= Math.floor(fc * Math.pow(2, 1 / 6) / df); k++) s += st.Xre[k] ** 2 + st.Xim[k] ** 2;
@@ -40,7 +40,7 @@ export class InterimAnalyser {
     this.tl = timeline(plan);
     const { kLo, kHi } = stimulusBins(this.tl.L, plan.sampleRate, plan.stimulusBandHz);
     this.kLo = kLo; this.kHi = kHi;
-    this.stim = plan.channels.map((ch) => channelStimulus({ seed: ch.seed, L: this.tl.L, fs: plan.sampleRate, bandHz: plan.stimulusBandHz,
+    this.stim = plan.channels.map((ch) => channelStimulus({ seed: ch.seed, L: this.tl.L, fs: plan.sampleRate, bandHz: plan.stimulusBandHz, hpHz: ch.stimulusHpHz ?? null,
       levelDbfsRms: plan.levelDbfsRms + (ch.trimDb ?? 0), version: plan.stimulusVersion }));
     this.grid = logGrid(20, 20000, INTERIM_GRID_PPO);
     this.dShift = null; this.ambient = null; this.Ys = []; this.done = 0; this.prevMag = null; this.prevEps = null; this.gridSent = false;
@@ -134,20 +134,23 @@ export class InterimAnalyser {
         let s = 0, n = 0;
         for (let f = band[0]; f * Math.pow(2, 1 / 6) <= hi * (1 + 1e-9); f *= Math.pow(2, 1 / 6)) {
           const i = this.grid.findIndex((g) => g >= f * Math.pow(2, 1 / 12));
-          if (i < 0) continue;
-          s += (magDb[i] - prev[i]) ** 2; n++;
+          if (i < 0 || i >= prev.length) continue;
+          const d = magDb[i] - prev[i];
+          if (!Number.isFinite(d)) continue;                            // bins without signal (−∞ dB) never enter Δ
+          s += d * d; n++;
         }
         deltaDb = n ? Math.sqrt(s / n) : undefined;
       }
       const w = [...warnings];
       if (deltaDb !== undefined && deltaDb > 1) w.push('unsettled');
       perDriver[key] = { magDb, snrDb, snrSource, q10Db: q.q10Db, ...(deltaDb !== undefined ? { deltaDb } : {}), warnings: w };
-      mags[key] = magDb;
+      // BUG-015: keep a PRIVATE copy — the event's magDb is transferred to the main thread (worker mode) and detached here
+      mags[key] = Float32Array.from(magDb);
     });
     // status (E-44 labels): preliminary (b = 1) | stable ≤ 0.2 | converging ≤ 1 | unsettled > 1 (worst driver)
     let status = 'preliminary';
     if (b >= 2) {
-      const worst = Math.max(...Object.values(perDriver).map((d) => d.deltaDb ?? 0));
+      const worst = Math.max(0, ...Object.values(perDriver).map((d) => d.deltaDb).filter(Number.isFinite));
       status = worst <= 0.2 ? 'stable' : worst <= 1 ? 'converging' : 'unsettled';
     }
     this.prevMag = mags; this.prevEps = eps;

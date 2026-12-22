@@ -380,7 +380,7 @@ export function analyse(recording, plan, opts = {}) {
   if (peak >= 0.99) throw new AnalysisError('input-clipping', `input peak ${peakDbfs.toFixed(2)} dBFS (≥ 0.99 FS)`);
 
   // stimulus references (E-05)
-  const stim = plan.channels.map((ch) => channelStimulus({ seed: ch.seed, L, fs, bandHz: plan.stimulusBandHz,
+  const stim = plan.channels.map((ch) => channelStimulus({ seed: ch.seed, L, fs, bandHz: plan.stimulusBandHz, hpHz: ch.stimulusHpHz ?? null,
     levelDbfsRms: plan.levelDbfsRms + (ch.trimDb ?? 0), version: plan.stimulusVersion }));
 
   // ---- pass 0
@@ -492,7 +492,8 @@ export function analyse(recording, plan, opts = {}) {
     // quality
     const Nbar = new Float64Array(h + 1), Shat = new Float64Array(h + 1), H2 = new Float64Array(h + 1);
     for (let k = kLo; k <= kHi; k++) { Nbar[k] = sigma2[k] / B; H2[k] = hRe[k] ** 2 + hIm[k] ** 2; Shat[k] = Math.max(H2[k] - Nbar[k], 0); }
-    const usefulBandHz = USEFUL_BAND_BY_KIND[ch.kind] ?? autoUsefulBand(Shat, L, fs);
+    let usefulBandHz = USEFUL_BAND_BY_KIND[ch.kind] ?? autoUsefulBand(Shat, L, fs);
+    if (ch.stimulusHpHz) usefulBandHz = [Math.max(usefulBandHz[0], ch.stimulusHpHz / 1.5), usefulBandHz[1]];   // E-03b valid band
     const q = bandQuality(H2, Nbar, usefulBandHz, L, fs);
     // E-37b spike metric via Parseval: mean_i var_b(ir_b[i]) = (1/L²)·Σ_full σ²·W²
     let vs = 0;

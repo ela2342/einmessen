@@ -62,3 +62,49 @@ test('session: exactly one MLP, trim range; ID_REFERENCES covers the architectur
   assert.ok(ID_REFERENCES.designs.includes('result.micCal.id'));
   assert.ok(ID_REFERENCES.session.includes('setup.micCalId'));
 });
+
+test('PredictResult (§13.5): golden fixtures validate; average has no drivers/timing; curve lengths; Measurement.kind verify', async () => {
+  const { validatePredictResult } = await import('../../../src/contracts/design.js');
+  const pos = load('predict-result-position.json'), avg = load('predict-result-average.json');
+  ok(validatePredictResult(pos)); ok(validatePredictResult(avg));
+  bad(validatePredictResult({ ...avg, drivers: pos.drivers }), /drivers/);
+  bad(validatePredictResult({ ...avg, timing: {} }), /timing/);
+  bad(validatePredictResult({ ...pos, inputs: { x: { magDb6: new Float32Array(3), magDb3: pos.inputs['in-L'].magDb3 } } }), /length 8/);
+  bad(validatePredictResult({ ...pos, inputs: {} }), /at least one/);
+  bad(validatePredictResult({ ...pos, micCal: { ...pos.micCal, orientation: 45 } }), /orientation/);
+  bad(validatePredictResult({ ...pos, notes: [{ code: 1 }] }), /notes/);
+  const m = load('measurement-einmessen.json');
+  // kind must match plan.kind (a design-plan measurement can't claim to be a verify run); verify runs: see the §13.5 test
+  bad(validateMeasurement({ ...m, kind: 'verify', verify: { designId: 'd1', designFingerprint: 'abc' } }), /plan\.kind/);
+  bad(validateMeasurement({ ...m, plan: { ...m.plan, kind: 'verify' }, kind: 'verify' }), /verify/);
+  bad(validateMeasurement({ ...m, verify: { designId: 'd1', designFingerprint: 'abc' } }), /verify/);
+});
+
+test('§13.5 verify: plan inputId required; ChannelResult inputId/driverId; VerifyComparison golden + rules; PredictResult timing per input', async () => {
+  const { validateVerifyComparison, validatePredictResult } = await import('../../../src/contracts/design.js');
+  const { buildPlan } = await import('../../../src/engine/plan.js');
+  assert.throws(() => buildPlan({ kind: 'verify', channels: [{ out: 0, role: 'L' }] }), (e) => e.code === 'verify-input');
+  const vp = buildPlan({ kind: 'verify', channels: [{ out: 0, role: 'L', inputId: 'in-L' }, { out: 1, role: 'R', inputId: 'in-R' }] });
+  assert.equal(vp.kind, 'verify'); assert.equal(vp.channels[1].inputId, 'in-R');
+  const dp = buildPlan({ channels: [{ out: 0, role: 'L', driverId: 'drv-tops-l' }] });
+  assert.ok(!('kind' in dp) && dp.channels[0].driverId === 'drv-tops-l');
+  const { toMeasurement } = await import('../../../src/engine/result.js');
+  const fake = { engineVersion: 'x', warnings: [], errors: [], dEnvSamples: 0, dShiftSamples: 0, ambientDbfs: -90, peakDbfs: -20, driftPpm: 0,
+    residualDriftPpm: 0, driftIterations: 0, driftPerChannel: [], stimulus: [], spareRows: [], kLo: 22, kHi: 28672,
+    channels: vp.channels.map((c) => ({ out: c.out, role: c.role, kind: 'main', row: c.row, ir: new Float32Array(65536), sigma2: new Float64Array(32769),
+      ambientNoise: new Float64Array(32769), noiseSource: 'blocks', peakIdx: 100, onsetIdx: 90, polarity: 1, polarityConfidence: 1,
+      lagPerBlockSamples: new Float32Array(3), quality: { usefulBandHz: [150, 12000], q10Db: 40, q50Db: 45, coverage: 1, irPeakToNoiseDb: 60, grade: 'good' } })) };
+  const m = toMeasurement({ result: fake, error: null, plan: vp, recording: null, meta: { verify: { designId: 'd1', designFingerprint: 'fp' } } });
+  assert.equal(m.kind, 'verify'); assert.equal(m.channels[0].inputId, 'in-L'); assert.equal(m.channels[0].driverId, null);
+  ok(validateMeasurement(m));
+  bad(validateMeasurement({ ...m, channels: [{ ...m.channels[0], driverId: 'x' }, m.channels[1]] }), /driverId/);
+  const v = load('verify-comparison.json');
+  ok(validateVerifyComparison(v));
+  const inL = v.inputs['in-L'];
+  bad(validateVerifyComparison({ ...v, inputs: { 'in-L': { ...inL, used: Float32Array.of(0, 2, 1, 1, 1, 1, 1, 1) } } }), /0 or 1/);
+  bad(validateVerifyComparison({ ...v, inputs: { 'in-L': { ...inL, excluded: [{ loHz: 1, hiHz: 2, reason: 'guess' }] } } }), /reason/);
+  bad(validateVerifyComparison({ ...v, inputs: { 'in-L': { ...inL, timing: [{ ...inL.timing[0], polarity: 0 }] } } }), /polarity/);
+  const pos = load('predict-result-position.json');
+  ok(validatePredictResult(pos));
+  bad(validatePredictResult({ ...pos, timing: { 'in-L': { tPeakS: 'x', edges: [] } } }), /tPeakS/);
+});

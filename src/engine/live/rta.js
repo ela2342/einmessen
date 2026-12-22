@@ -3,10 +3,12 @@
 // 1/1, 1/3, 1/6, 1/12, 1/24 with base-2 centres 1000·2^(i/b) Hz, 20 Hz–20 kHz. Band power = Σ |X_k|² weighted by the
 // overlap fraction of each bin with the band, scaled so that Σ bands = mean square of the frame (Hann power correction).
 // Bands narrower than 2·ENBW of their FFT are widened symmetrically (in log f) to 2·ENBW and flagged resolution-limited.
-// Averaging: none | F | S | inf (since reset), optional peak hold. dBFS, raw (calibrated: false; the UI applies applyCal).
+// Averaging: none | F | S | inf (since reset), optional peak hold. dBFS. Mic cal (architecture §13.1, AE): applied PER FFT BIN
+// before banding with engine/cal.js (|X|² · 10^(−cal(f)/10)); events say calibrated: true + micCalSha, else false/null.
 
 import { rfft } from '../dsp/fft.js';
 import { analogWeightingDb } from './weighting.js';
+import { calDbAt } from '../cal.js';
 
 export const RTA_SPLIT_HZ = 500;
 export const BAND_FRACTIONS = Object.freeze([1, 3, 6, 12, 24]);
@@ -50,6 +52,13 @@ function bandPower(P, df, f1, f2) {
   return s;
 }
 
+/** Per-bin power correction 10^(−cal(f)/10) on an n-point FFT grid (E-41 rule, held edges). */
+function calPowerFactors(micCal, n, fs) {
+  const h = n / 2, K = new Float64Array(h + 1);
+  for (let k = 0; k <= h; k++) K[k] = Math.pow(10, -calDbAt(micCal, k * fs / n) / 10);
+  return K;
+}
+
 export class Rta {
   /** opts: { fs, bands: 1|3|6|12|24, weighting 'A'|'C'|'Z', averaging 'none'|'F'|'S'|'inf', peakHold } */
   constructor({ fs, bands = 3, weighting = 'Z', averaging = 'F', peakHold = false }) {
@@ -73,9 +82,17 @@ export class Rta {
     this.reset();
   }
   reset() { this.avg = null; this.count = 0; this.hold = null; }
+  /** Set/clear the mic cal: per-bin power factors for both FFT grids (exact for any spectrum). Resets averaging. */
+  setMicCal(micCal) {
+    this.micCal = micCal ?? null;
+    this.calLF = micCal ? calPowerFactors(micCal, this.nLF, this.fs) : null;
+    this.calHF = micCal ? calPowerFactors(micCal, this.nHF, this.fs) : null;
+    this.reset();
+  }
   /** Compute one frame from the ring buffer (needs ≥ nLF samples). Returns band mean squares (linear). */
   frame(ring, head) {
     const PL = frameSpectrum(ring, head, this.nLF), PH = frameSpectrum(ring, head, this.nHF);
+    if (this.calLF) { for (let k = 0; k < PL.length; k++) PL[k] *= this.calLF[k]; for (let k = 0; k < PH.length; k++) PH[k] *= this.calHF[k]; }
     const cur = Float64Array.from(this.edges, (e) => {
       const P = e.n === this.nLF ? PL : PH, df = this.fs / e.n;
       return bandPower(P, df, e.f1, e.f2) * Math.pow(10, e.wDb / 10);
@@ -91,6 +108,6 @@ export class Rta {
     return { fHz: Float32Array.from(this.fc), dbfs: this.avg ? Float32Array.from(this.avg, db10) : null,
              peakDbfs: this.hold ? Float32Array.from(this.hold, db10) : null,
              resolutionLimited: Uint8Array.from(this.resolutionLimited), bands: this.bands, weighting: this.weighting,
-             averaging: this.averaging, calibrated: false };
+             averaging: this.averaging, calibrated: !!this.micCal, micCalSha: this.micCal?.sha256 ?? null };
   }
 }

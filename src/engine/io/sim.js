@@ -18,13 +18,16 @@ export function createSimAdapter(opts = {}) {
   const cfg = typeof opts.room === 'string' || opts.room === undefined ? ROOMS[opts.room ?? 'default'] : opts.room;
   if (!cfg) throw new Error(`unknown sim room ${opts.room}`);
   const room = new SimRoom(cfg, fs);
+  let quiet = null;
+  const quietRoom = () => (quiet ??= new SimRoom({ ...cfg, noise: undefined }, fs));
   const governor = opts.governor ?? new SafetyGovernor();
   const speed = opts.speed ?? 50;
   const listeners = { state: new Set(), error: new Set(), devicechange: new Set() };
   const emit = (ev, x) => { for (const cb of listeners[ev]) cb(x); };
   const devices = { inputs: [{ id: 'sim-in', label: opts.inputLabel ?? 'Sim mic (UMIK-1 model)' }],
                     outputs: [{ id: 'sim-out', label: opts.outputLabel ?? 'BlackHole 16ch' }] };   // passes the strict label rule (D-026)
-  let open = null, t0Real = 0, playback = null, outputTap = null;
+  let open = null, t0Real = 0, playback = null, outputTap = null, playSeq = 0;
+  const history = [];                                                   // recent playbacks (a capture renders the ones it belongs to)
   const liveTimers = new Set();
   const meters = new Set();
 
@@ -65,7 +68,7 @@ export function createSimAdapter(opts = {}) {
       const start = startFrame ?? nowFrame() + Math.round(0.3 * fs);
       let resolveDone;
       const pb = {
-        startFrame: start, durationFrames: program.playFrames, program, stopFrame: null, finished: false,
+        seq: ++playSeq, startFrame: start, durationFrames: program.playFrames, program, stopFrame: null, finished: false,
         done: new Promise((r) => { resolveDone = r; }),
         stop() { if (!pb.finished && pb.stopFrame === null) { pb.stopFrame = Math.max(start, nowFrame()); finish('stopped'); } },
       };
@@ -73,6 +76,7 @@ export function createSimAdapter(opts = {}) {
       const endFrame = start + program.playFrames;
       pb.timer = setTimeout(() => finish('ended'), Math.max(0, (endFrame - nowFrame()) / fs / speed * 1000));
       playback = pb;
+      history.push(pb); if (history.length > 8) history.shift();
       emit('state', 'playing');
       return { startFrame: pb.startFrame, durationFrames: pb.durationFrames, stop: pb.stop, done: pb.done };
     },
@@ -84,36 +88,46 @@ export function createSimAdapter(opts = {}) {
     capture(startFrame, nFrames, port) {
       if (!open) throw new SafetyError('not-open', 'adapter not open');
       const end = startFrame + nFrames;
+      // BUG-013/BUG-008: a capture belongs to the playbacks that were running when it was created or started after it —
+      // never to an earlier, already finished (e.g. Esc-stopped level check) playback.
+      const seqAtCreate = playSeq, activeAtCreate = new Set(history.filter((p) => !p.finished).map((p) => p.seq));
+      const mine = () => history.filter((p) => (p.seq > seqAtCreate || activeAtCreate.has(p.seq)) && p.startFrame < end && p.startFrame + p.durationFrames > startFrame);
       const done = new Promise((resolve) => {
-        const deliver = () => {
-          const pb = playback;
-          const bufs = pb ? pb.program.buffers : new Map();
-          const r0 = pb ? startFrame - pb.startFrame : 0;
-          const stopRel = pb?.stopFrame != null ? pb.stopFrame - pb.startFrame : null;
-          const stopFade = Math.round(GATE_FADE_MS / 1000 * fs);
-          const gain = (i) => {
-            let g = pb ? programGainAt(pb.program, i) : 0;
-            if (stopRel !== null && i >= stopRel) g *= Math.max(0, 1 - (i - stopRel) / stopFade);
-            return g;
-          };
-          const mic = room.render(bufs, r0, nFrames, gain);
-          const dropAt = opts.dropChunkAtS != null ? Math.round(opts.dropChunkAtS * fs) : null;
-          for (let o = 0; o < nFrames; o += CAPTURE_CHUNK_FRAMES) {
-            const d = mic.slice(o, Math.min(nFrames, o + CAPTURE_CHUNK_FRAMES));
-            if (dropAt !== null && pb && startFrame + o - pb.startFrame <= dropAt && dropAt < startFrame + o - pb.startFrame + d.length) continue;
-            port.postMessage({ type: 'chunk', frame: startFrame + o, data: d }, [d.buffer]);
+        // BUG-016: stream in VIRTUAL real time. The mic signal is rendered once, on the first tick after creation (by then
+        // the measurement's playback is scheduled), and posted chunk by chunk as the virtual clock passes each chunk end,
+        // so interim events (D-040) arrive during the run. A stop of one of its playbacks → gap (abort), as before.
+        let mic = null, next = 0, pbsAtRender = null;
+        const render = () => {
+          pbsAtRender = mine();
+          return mixFor(pbsAtRender);
+        };
+        const mixFor = (pbs) => {
+          let m = null;
+          for (const pb of (pbs.length ? pbs : [null])) {
+            const bufs = pb ? pb.program.buffers : new Map(), r0 = pb ? startFrame - pb.startFrame : 0;
+            const gain = (i) => (pb ? programGainAt(pb.program, i) : 0);
+            const part = (m ? quietRoom() : room).render(bufs, r0, nFrames, gain);
+            if (!m) m = part; else for (let i = 0; i < nFrames; i++) m[i] += part[i];
           }
-          resolve();
+          return m;
         };
-        const wait = () => {
-          const pb = playback;
-          const stoppedEarly = pb?.stopFrame != null;
-          if (nowFrame() >= end || stoppedEarly && nowFrame() >= pb.stopFrame) {
-            if (stoppedEarly && nowFrame() < end) { port.postMessage({ type: 'gap', frame: nowFrame(), reason: 'stopped' }); resolve(); return; }
-            deliver();
-          } else setTimeout(wait, Math.min(200, Math.max(1, (end - nowFrame()) / fs / speed * 1000)));
+        const dropAt = opts.dropChunkAtS != null ? Math.round(opts.dropChunkAtS * fs) : null;
+        const tick = () => {
+          const pbs = mine();
+          const stopped = pbs.find((p) => p.stopFrame != null && p.stopFrame < end);
+          if (stopped && nowFrame() >= stopped.stopFrame) { port.postMessage({ type: 'gap', frame: nowFrame(), reason: 'stopped' }); resolve(); return; }
+          if (!mic) mic = render();
+          const pb0 = pbsAtRender[0] ?? null;
+          while (next < nFrames && startFrame + Math.min(nFrames, next + CAPTURE_CHUNK_FRAMES) <= nowFrame()) {
+            const d = mic.slice(next, Math.min(nFrames, next + CAPTURE_CHUNK_FRAMES));
+            const skip = dropAt !== null && pb0 && startFrame + next - pb0.startFrame <= dropAt && dropAt < startFrame + next - pb0.startFrame + d.length;
+            if (!skip) port.postMessage({ type: 'chunk', frame: startFrame + next, data: d }, [d.buffer]);
+            next += CAPTURE_CHUNK_FRAMES;
+          }
+          if (next >= nFrames) { resolve(); return; }
+          setTimeout(tick, Math.max(1, Math.min(50, CAPTURE_CHUNK_FRAMES / fs / speed * 1000)));
         };
-        wait();
+        setTimeout(tick, 0);
       });
       return { done };
     },
