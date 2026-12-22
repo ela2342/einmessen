@@ -1,6 +1,9 @@
 // Shared constants (architecture §2, change-controlled by the architect). No imports, no side effects.
 
-export const SAMPLE_RATE = 48000;
+export const SAMPLE_RATE = 48000;                       // reference rate (A8, live acceptance)
+/** Supported device rates (D-035, engine-spec v1.9 §0.1) and the default period L per rate. */
+export const SAMPLE_RATES = Object.freeze([44100, 48000, 96000]);
+export const PERIOD_SAMPLES_BY_RATE = Object.freeze({ 44100: 65536, 48000: 65536, 96000: 131072 });
 
 export const SCHEMA_VERSIONS = Object.freeze({
   measurement: 1,

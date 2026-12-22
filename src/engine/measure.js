@@ -21,6 +21,8 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
   const fs = plan.sampleRate, tl = timeline(plan);
   const info = adapter.openInfo;
   if (!info) throw new Error('runMeasurement: adapter not open');
+  if (info.sampleRate !== plan.sampleRate)
+    throw Object.assign(new Error(`plan at ${plan.sampleRate} Hz, device at ${info.sampleRate} Hz (D-035: measure at the device rate)`), { code: 'sample-rate' });
   const capMeta = { inputLabel: info.inputLabel, outputLabel: info.outputLabel, inputSettings: info.inputSettings,
                     baseLatencyS: info.baseLatencyS, outputLatencyS: info.outputLatencyS,
                     browser: typeof navigator !== 'undefined' ? navigator.userAgent : `node ${globalThis.process?.version ?? ''}` };
@@ -75,6 +77,9 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
     if (signal?.aborted) return abortedMeasurement(plan, 'aborted', 'stopped during analysis', fullMeta);
     let peak = 0; for (let i = 0; i < recording.length; i++) { const a = Math.abs(recording[i]); if (a > peak) peak = a; }
     m.capture = { ...capMeta, peakDbfs: 20 * Math.log10(Math.max(peak, 1e-12)), clipped: peak >= 0.99 };
+    const micRate = info.inputSettings?.sampleRate;                  // E-16 v1.9
+    if (m.analysis && Number.isFinite(micRate) && micRate !== info.sampleRate && !m.analysis.warnings.includes('mic-resampled'))
+      m.analysis.warnings.push('mic-resampled');
     onProgress({ phase: 'done' });
     return m;
   } catch (e) {

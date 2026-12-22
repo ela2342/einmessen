@@ -92,9 +92,9 @@ export function createWebAudioAdapter(opts = {}) {
           deviceId: inputId ? { exact: inputId } : undefined, echoCancellation: false, noiseSuppression: false,
           autoGainControl: false, channelCount: { ideal: 1 }, sampleRate: FS } });
         const track = stream.getAudioTracks()[0], st = track.getSettings();
-        // SP-6: the three processing flags must be REPORTED as false (absent/unknown → refuse); rate 48 kHz if reported (E-16)
-        const rawInputOk = st.echoCancellation === false && st.noiseSuppression === false && st.autoGainControl === false &&
-                           (st.sampleRate === undefined || st.sampleRate === FS);
+        // SP-6: the three processing flags must be REPORTED as false (absent/unknown → refuse). E-16 v1.9: no mic rate
+        // constraint (a differing rate → warning 'mic-resampled' on the measurement).
+        const rawInputOk = st.echoCancellation === false && st.noiseSuppression === false && st.autoGainControl === false;
         if (!rawInputOk) throw new SafetyError('raw-input-not-confirmed', `input processing not off or rate ≠ 48 kHz: ${JSON.stringify(st)}`);
         await ctx.audioWorklet.addModule(new URL('./gate-worklet.js', import.meta.url));
         await ctx.audioWorklet.addModule(new URL('./capture-worklet.js', import.meta.url));

@@ -9,10 +9,10 @@ import { CAPTURE_CHUNK_FRAMES, GATE_FADE_MS } from './gate-constants.js';
 
 /**
  * opts: { room: name | SimRoom config, governor, speed (virtual s per real s, default 50), outputLabel ('BlackHole 16ch'),
- *         inputLabel, dropChunkAtS (capture-gap injection, S11b), maxOutChannels (16) }
+ *         inputLabel, dropChunkAtS (capture-gap injection, S11b), maxOutChannels (16), sampleRate (48000) }
  */
 export function createSimAdapter(opts = {}) {
-  const fs = 48000;
+  const fs = opts.sampleRate ?? 48000;                                   // D-035: 44100 | 48000 | 96000
   const cfg = typeof opts.room === 'string' || opts.room === undefined ? ROOMS[opts.room ?? 'default'] : opts.room;
   if (!cfg) throw new Error(`unknown sim room ${opts.room}`);
   const room = new SimRoom(cfg, fs);
@@ -39,7 +39,7 @@ export function createSimAdapter(opts = {}) {
       t0Real = Date.now();
       open = { out, inp, deviceKey: `sim|${outputId}|${inputId}`, info: {
         sampleRate: fs, maxOutChannels: opts.maxOutChannels ?? 16, outputLabel: out.label, inputLabel: inp.label,
-        inputSettings: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, sampleRate: fs, channelCount: 1 },
+        inputSettings: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, sampleRate: opts.micSampleRate ?? fs, channelCount: 1 },
         baseLatencyS: 0, outputLatencyS: 0, rawInputOk: true, deviceKey: `sim|${outputId}|${inputId}` } };
       emit('state', 'open');
       return open.info;

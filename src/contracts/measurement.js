@@ -2,14 +2,14 @@
 // Invariants (D-016): measurement data is NEVER calibrated (no hRaw, no cal object, no calApplied flag); all time fields
 // are float64 numbers on the measurement's own axis (einmessen: playback start = 0).
 
-import { SAMPLE_RATE, SCHEMA_VERSIONS, CHANNEL_KINDS, MEASUREMENT_SOURCES, MEASUREMENT_STATUS, QUALITY_GRADES } from './constants.js';
+import { SAMPLE_RATES, PERIOD_SAMPLES_BY_RATE, SCHEMA_VERSIONS, CHANNEL_KINDS, MEASUREMENT_SOURCES, MEASUREMENT_STATUS, QUALITY_GRADES } from './constants.js';
 import { Checker, isIsoDate } from './validate.js';
 
 /**
  * @typedef {Object} MeasurementPlan
- * @property {48000} sampleRate
+ * @property {44100|48000|96000} sampleRate     D-035
  * @property {1} stimulusVersion
- * @property {65536|131072} periodSamples          L
+ * @property {number} periodSamples                L: PERIOD_SAMPLES_BY_RATE[fs] or twice that
  * @property {number} hadamardOrder                 M (4 for 1–3 channels, 8 for 4–7)
  * @property {number[]} hadamardRows                row per channel, never 0 (M = 4: [1,2,3]; M = 8: [1,2,4,7,…])
  * @property {2} periodsPerSegment
@@ -56,7 +56,7 @@ import { Checker, isIsoDate } from './validate.js';
  * @property {string} createdAt                     ISO 8601
  * @property {'einmessen'|'rew-import'|'sim'} source
  * @property {'ok'|'invalid'|'aborted'} status
- * @property {48000} sampleRate
+ * @property {44100|48000|96000} sampleRate
  * @property {MeasurementPlan|null} plan
  * @property {Object|null} analysis               { engineVersion, stimulus, dEnvSamples, dShiftSamples, ambientDbfs, peakDbfs,
  *                                                  driftPpm, residualDriftPpm, driftPerChannel, warnings, errors }
@@ -86,6 +86,7 @@ export const MEASUREMENT_ERRORS = Object.freeze({
 });
 
 export const MEASUREMENT_WARNINGS = Object.freeze({
+  'mic-resampled': 'E-16 (v1.9): mic rate ≠ context rate; the browser resampled it (warning only, drift correction handles the rest)',
   'drift-inconsistent': 'E-25: channel drifts differ by > 0.5 ppm',
   'drift-residual-high': 'E-28: residual drift > 0.02 ppm after 2 iterations',
   'slip-detection-unreliable': 'E-26: common lag noise σ > 0.1 samples',
@@ -105,9 +106,10 @@ const FORBIDDEN_TOP_KEYS = ['cal', 'calApplied'];
 
 function validatePlan(c, p, path) {
   if (!c.obj(p, path)) return;
-  c.num(p.sampleRate, `${path}.sampleRate`, { min: SAMPLE_RATE, max: SAMPLE_RATE });
+  c.oneOf(p.sampleRate, SAMPLE_RATES, `${path}.sampleRate`);
   c.num(p.stimulusVersion, `${path}.stimulusVersion`, { int: true, min: 1 });
-  if (p.periodSamples !== 65536 && p.periodSamples !== 131072) c.fail(`${path}.periodSamples`, 'must be 65536 or 131072');
+  const L0 = PERIOD_SAMPLES_BY_RATE[p.sampleRate];
+  if (L0 && p.periodSamples !== L0 && p.periodSamples !== 2 * L0) c.fail(`${path}.periodSamples`, `must be ${L0} or ${2 * L0} at ${p.sampleRate} Hz`);
   c.num(p.hadamardOrder, `${path}.hadamardOrder`, { int: true, min: 4 });
   if (c.arr(p.hadamardRows, `${path}.hadamardRows`) && p.hadamardRows.some((r) => !Number.isInteger(r) || r <= 0 || r >= p.hadamardOrder))
     c.fail(`${path}.hadamardRows`, 'rows must be integers in 1…M−1 (row 0 never assigned)');
@@ -150,7 +152,8 @@ export function validateMeasurement(m, opts = {}) {
   if (!isIsoDate(m.createdAt)) c.fail('createdAt', 'expected an ISO 8601 date string');
   c.oneOf(m.source, MEASUREMENT_SOURCES, 'source');
   c.oneOf(m.status, MEASUREMENT_STATUS, 'status');
-  c.num(m.sampleRate, 'sampleRate', { min: SAMPLE_RATE, max: SAMPLE_RATE });
+  c.oneOf(m.sampleRate, SAMPLE_RATES, 'sampleRate');
+  if (m.plan && m.plan.sampleRate !== m.sampleRate) c.fail('sampleRate', 'differs from plan.sampleRate');
   c.str(m.micCalId, 'micCalId', { nullable: true });
   c.forbid(m, FORBIDDEN_TOP_KEYS, 'measurement');
   c.f32(m.recording, 'recording', { nullable: true });

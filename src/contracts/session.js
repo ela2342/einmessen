@@ -1,6 +1,6 @@
 // Session + MicCal contracts (architecture v1.0 §6) and ID_REFERENCES (every global-id field; import remapping).
 
-import { SAMPLE_RATE, SCHEMA_VERSIONS, CHANNEL_KINDS } from './constants.js';
+import { SAMPLE_RATES, SCHEMA_VERSIONS, CHANNEL_KINDS } from './constants.js';
 import { Checker, isIsoDate } from './validate.js';
 
 /**
@@ -30,7 +30,7 @@ export function validateSession(s) {
     const u = s.setup;
     c.oneOf(u.adapterKind, ['webaudio', 'sim', 'mugge'], 'setup.adapterKind');
     c.str(u.outputLabel, 'setup.outputLabel', { nullable: true }); c.str(u.inputLabel, 'setup.inputLabel', { nullable: true });
-    c.num(u.sampleRate, 'setup.sampleRate', { min: SAMPLE_RATE, max: SAMPLE_RATE });
+    c.oneOf(u.sampleRate, SAMPLE_RATES, 'setup.sampleRate');
     if (c.arr(u.channels, 'setup.channels')) u.channels.forEach((ch, i) => {
       const q = `setup.channels[${i}]`;
       if (!c.obj(ch, q)) return;

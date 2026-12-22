@@ -93,3 +93,24 @@ test('U4 resampler: sines 1/10/15/20 kHz at ε = 100 ppm within the E-27 budget'
     console.log(`  U4 ${f} Hz: amplitude ${ampDb.toExponential(2)} dB, time-varying ${tvDb.toFixed(1)} dB`);
   }
 });
+
+test('U4 v1.9: 44.1 kHz kernel (32/β10) and 96 kHz kernel (16/β8) within the E-27 budget at 20 kHz, ε = 100 ppm', async () => {
+  const { kernelForRate } = await import('../../../src/engine/dsp/resample.js');
+  assert.deepEqual(kernelForRate(44100), { halfWidth: 32, beta: 10 });
+  assert.deepEqual(kernelForRate(48000), { halfWidth: 16, beta: 8 });
+  for (const fs of [44100, 96000]) {
+    const n = fs, eps = 100e-6, origin = 1000, kernel = kernelForRate(fs);
+    for (const f of [1000, 10000, 15000, 20000]) {
+      const w = 2 * Math.PI * f / fs, ex = (i) => origin + (i - origin) * (1 + eps);
+      const out = resampleDrift(Float64Array.from({ length: n }, (_, i) => Math.sin(w * i)), eps, origin, kernel);
+      let ss = 0, sc = 0, cc = 0, os = 0, oc = 0;
+      for (let i = 200; i < n - 2000; i++) { const s = Math.sin(w * ex(i)), c = Math.cos(w * ex(i)); ss += s * s; sc += s * c; cc += c * c; os += out[i] * s; oc += out[i] * c; }
+      const det = ss * cc - sc * sc, gs = (os * cc - oc * sc) / det, gc = (oc * ss - os * sc) / det;
+      let er = 0, sig = 0;
+      for (let i = 200; i < n - 2000; i++) { const s = Math.sin(w * ex(i)), c = Math.cos(w * ex(i)), m = gs * s + gc * c; er += (out[i] - m) ** 2; sig += m * m; }
+      const ampDb = 20 * Math.log10(Math.hypot(gs, gc)), tvDb = 10 * Math.log10(er / sig);
+      assert.ok(Math.abs(ampDb) <= 0.01 && tvDb <= -70, `${fs} Hz, ${f} Hz: amplitude ${ampDb} dB, time-varying ${tvDb} dB`);
+      if (f === 20000) console.log(`  U4 ${fs}: 20 kHz amplitude ${ampDb.toExponential(2)} dB, time-varying ${tvDb.toFixed(1)} dB`);
+    }
+  }
+});

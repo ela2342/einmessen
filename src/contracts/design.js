@@ -2,7 +2,7 @@
 // Default VALUES live only in src/design/presets.json (worker-design, AE-owned content); this file checks shape and
 // ranges, it defines no defaults. Extra keys inside sections are tolerated (the design may add explicit parameters).
 
-import { SAMPLE_RATE, SCHEMA_VERSIONS, CHANNEL_KINDS } from './constants.js';
+import { SAMPLE_RATES, SCHEMA_VERSIONS, CHANNEL_KINDS } from './constants.js';
 import { Checker } from './validate.js';
 
 export const DESIGN_PRESETS = Object.freeze(['dj', 'dj-lowlatency', 'live', 'custom']);
@@ -75,7 +75,7 @@ export function validateDesignResult(r) {
     if (!c.obj(f, q)) return;
     c.num(f.out, `${q}.out`, { int: true, min: 0 }); c.str(f.role, `${q}.role`);
     c.f32(f.taps, `${q}.taps`);
-    c.num(f.sampleRate, `${q}.sampleRate`, { min: SAMPLE_RATE, max: SAMPLE_RATE });
+    c.oneOf(f.sampleRate, SAMPLE_RATES, `${q}.sampleRate`);
     c.num(f.preDelaySamples, `${q}.preDelaySamples`, { int: true, min: 0 });
     if (f.extraDelaySamples !== undefined) c.num(f.extraDelaySamples, `${q}.extraDelaySamples`, { int: true, min: 0 });
     if (f.taps instanceof Float32Array) c.num(f.lengthSamples, `${q}.lengthSamples`, { min: f.taps.length, max: f.taps.length });

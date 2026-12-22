@@ -132,3 +132,22 @@ test('E-23 v1.6: B = 1 with channels disagreeing by > 0.5 ppm → drift-not-dete
   const rec = Float32Array.from(a, (v, i) => v + b[i]);
   assert.throws(() => analyse(rec, plan), (e) => e.code === 'drift-not-determinable');
 });
+
+test('S17-like (D-035): 44.1 and 96 kHz — drift, t_peak, Q10 as at 48 kHz; plan constants per rate', () => {
+  for (const fs of [44100, 96000]) {
+    const chans = [{ out: 0, role: 'L' }, { out: 1, role: 'R' }, { out: 2, role: 'Sub', kind: 'sub' }];
+    const plan = buildPlan({ channels: chans, sampleRate: fs });
+    assert.equal(plan.periodSamples, fs === 96000 ? 131072 : 65536);
+    const prog = buildProgram(plan), tl = timeline(plan);
+    const room = { driftPpm: 50, noise: { rmsDbfs: -80, color: 'pink', seed: 4 },
+                   channels: { 0: { delayMs: 10 }, 1: { delayMs: 12.5 }, 2: { delayMs: 13, filters: [{ type: 'lp', fHz: 120 }, { type: 'lp', fHz: 120 }] } } };
+    const rec = new SimRoom(room, fs).render(prog.buffers, -tl.preroll, tl.recFrames, (i) => fadeGainAt(prog.fade, i));
+    const r = analyse(rec, plan);
+    assert.ok(Math.abs(r.driftPpm - 50) < 0.005, `${fs}: drift ${r.driftPpm}`);
+    const tL = (r.dShiftSamples + r.channels[0].peakIdx) / fs, tR = (r.dShiftSamples + r.channels[1].peakIdx) / fs;
+    assert.ok(Math.abs(tL - 0.010) < 0.02 / fs && Math.abs(tR - tL - 0.0025) < 0.02 / fs, `${fs}: t_peak ${tL} ${tR}`);
+    for (const c of r.channels) assert.ok(c.quality.q10Db > 50 && c.quality.grade === 'good', `${fs} ${c.role}: Q10 ${c.quality.q10Db}`);
+  }
+  assert.throws(() => buildPlan({ channels: [{ out: 0 }], sampleRate: 88200 }), (e) => e.code === 'sample-rate');
+  assert.throws(() => buildPlan({ channels: [{ out: 0 }], sampleRate: 96000, periodSamples: 65536 }), (e) => e.code === 'period');
+});

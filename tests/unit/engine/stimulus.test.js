@@ -77,7 +77,7 @@ test('buildPlan defaults: M = 4, rows 1–3, seeds 4242 + 17·out, timing ref L'
   assert.equal(p.levelDbfsRms, -35);
   assert.throws(() => buildPlan({ channels: [{ out: 2, role: 'Sub', kind: 'sub' }] }), /timingRef/);
   assert.throws(() => buildPlan({ channels: [{ out: 0 }, { out: 2, role: 'Sub', kind: 'sub' }], timingRef: { out: 2 } }), /main/);
-  assert.throws(() => buildPlan({ channels: [{ out: 0 }], sampleRate: 44100 }), /48000/);
+  assert.throws(() => buildPlan({ channels: [{ out: 0 }], sampleRate: 22050 }), (e) => e.code === 'sample-rate');
   assert.throws(() => buildPlan({ channels: [{ out: 0 }, { out: 0 }] }), /duplicate/);
 });
 

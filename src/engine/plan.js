@@ -2,6 +2,7 @@
 import { hadamardOrderFor, hadamardRowsFor } from './stimulus.js';
 import { STRICT_POLICY, isPolicy } from './io/safety-policy.js';
 import { SafetyError } from './io/safety-error.js';
+import { SAMPLE_RATES, PERIOD_SAMPLES_BY_RATE } from '../contracts/constants.js';
 
 export const PLAN_DEFAULTS = Object.freeze({
   sampleRate: 48000,
@@ -34,9 +35,11 @@ export function buildPlan(partial, opts = {}) {
   const policy = opts.policy ?? STRICT_POLICY;
   if (!isPolicy(policy)) throw new SafetyError('invalid-policy', 'buildPlan: policy must come from safety-policy.js');
   const p = { ...PLAN_DEFAULTS, ...partial };
-  if (p.sampleRate !== 48000) throw new PlanError('sample-rate', `sampleRate must be 48000 in v1 (E-02), got ${p.sampleRate}`);
+  if (!SAMPLE_RATES.includes(p.sampleRate)) throw new PlanError('sample-rate', `sampleRate must be one of ${SAMPLE_RATES.join('/')} (E-02, D-035), got ${p.sampleRate}`);
+  const L0 = PERIOD_SAMPLES_BY_RATE[p.sampleRate];
+  if (partial.periodSamples === undefined) p.periodSamples = L0;              // engine-spec v1.9 §0.1
   if (p.stimulusVersion !== 1) throw new PlanError('stimulus-version', `unknown stimulusVersion ${p.stimulusVersion}`);
-  if (p.periodSamples !== 65536 && p.periodSamples !== 131072) throw new PlanError('period', 'periodSamples must be 65536 or 131072');
+  if (p.periodSamples !== L0 && p.periodSamples !== 2 * L0) throw new PlanError('period', `periodSamples must be ${L0} or ${2 * L0} at ${p.sampleRate} Hz`);
   if (p.periodsPerSegment !== 2) throw new PlanError('periods-per-segment', 'periodsPerSegment must be 2 (cyclic prefix, E-08)');
   if (!Number.isInteger(p.blocks) || p.blocks < 1 || p.blocks > 10) throw new PlanError('blocks', 'blocks must be 1…10');
   if (!Array.isArray(p.channels) || !p.channels.length) throw new PlanError('channels', 'at least one channel');

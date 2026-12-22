@@ -8,7 +8,7 @@
 
 import { fft, nextPow2 } from '../dsp/fft.js';
 import { mulberry32 } from '../dsp/prng.js';
-import { interpAt, kaiserSinc } from '../dsp/resample.js';
+import { interpAt, kaiserSinc, kernelForRate } from '../dsp/resample.js';
 
 function gaussian(seed) {
   const u = mulberry32(seed);
@@ -140,7 +140,7 @@ export class SimRoom {
       const r = rStart + j;
       let shift = 0; for (const s of ins) if (r >= s.atS * fs) shift += s.samples;
       const t = (r - shift) / (1 + eps);
-      mic[j] = eps === 0 && Number.isInteger(t) ? (t >= 0 && t < acoustic.length ? acoustic[t] : 0) : interpAt(acoustic, t);
+      mic[j] = eps === 0 && Number.isInteger(t) ? (t >= 0 && t < acoustic.length ? acoustic[t] : 0) : interpAt(acoustic, t, kernelForRate(fs));
     }
     if (this.cfg.noise) {
       const nz = coloredNoise(n, Math.pow(10, this.cfg.noise.rmsDbfs / 20), this.cfg.noise.color ?? 'white', this.cfg.noise.seed ?? 11);

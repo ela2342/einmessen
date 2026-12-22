@@ -5,7 +5,7 @@
 // Recording convention: recording[0] is r = −preroll, i.e. playback start (r = 0) is at index P = round(tPrerollS·fs).
 
 import { rfft, irfft, fft } from './dsp/fft.js';
-import { resampleDrift } from './dsp/resample.js';
+import { resampleDrift, kernelForRate } from './dsp/resample.js';
 import { median, percentile, lineFit, parabolicPeak, madSigma } from './dsp/stats.js';
 import { refinePeak } from './dsp/peak.js';
 import { channelStimulus, segmentSign, stimulusBins, timeline } from './stimulus.js';
@@ -367,6 +367,7 @@ export function gradeFor(q10Db, caps) {
 export function analyse(recording, plan, opts = {}) {
   const tl = timeline(plan), fs = plan.sampleRate, L = tl.L, M = tl.M, B = plan.blocks, S = tl.S;
   const P = tl.preroll, warnings = [], errors = [];
+  const kernel = kernelForRate(fs);                                       // engine-spec v1.9 §0.1
   const progress = opts.onProgress ?? (() => {});
   const check = () => { if (opts.signal?.aborted) throw new AnalysisError('aborted', 'analysis cancelled'); };
   const { kLo, kHi } = stimulusBins(L, fs, plan.stimulusBandHz);
@@ -416,7 +417,7 @@ export function analyse(recording, plan, opts = {}) {
       if (it > 0 && Math.abs(d) <= 0.01e-6) { converged = true; est = r; break; }
       if (it === 3) break;
       eps0 += d;
-      Yi = segmentSpectra(resampleDrift(recording, eps0, P), starts, L);
+      Yi = segmentSpectra(resampleDrift(recording, eps0, P, kernel), starts, L);
     }
     if (!converged) throw new AnalysisError('drift-not-determinable', 'drift not determinable with B = 1, use B ≥ 2');
     est.eps = eps0 + (est.valid.length ? est.eps : 0);
@@ -437,7 +438,7 @@ export function analyse(recording, plan, opts = {}) {
   let driftFinal = est;
   if (!opts.testHooks?.disableDriftCorrection) {
     for (;;) {
-      y = resampleDrift(recording, eps, P);
+      y = resampleDrift(recording, eps, P, kernel);
       Ys = segmentSpectra(y, starts, L);
       if (iterations === 0 && B >= 2) {
         // E-26 (v1.2) on the drift-corrected segment lags, without crosstalk removal (a slip corrupts Z̄_d)
