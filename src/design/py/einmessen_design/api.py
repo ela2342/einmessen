@@ -10,6 +10,9 @@ Ops (meta["op"]):
   loadMeasurements {sessionKey, measurements, micCal|null}   → {sessionKey, positions, count}
   run              {sessionKey, params, diagnostics?}          → DesignResult
   rolloffModel     {sessionKey, params, shelfDb}              → {f, db}
+  predict          {sessionKey, design: {params, filters, curves?, grid?}, positionId, measurementId?} → PredictResult
+  compareVerify    {sessionKey, design: {params, filters, level, bands?, curves, grid}, verifyMeasurement, positionId?,
+                    measurementId?, micAtPosition?} → VerifyComparison
   importNpz        {npz: $a (uint8), sessionId?, micCalId?}   → {measurements}
   dropSession      {sessionKey}                                → {}
 The worker keeps measurements and the spectrum cache per sessionKey, so variant runs don't resend the IRs.
@@ -21,6 +24,7 @@ import time
 import numpy as np
 
 from . import design as _design
+from . import verify
 from .npz_import import import_npz
 
 _TYPES = {np.dtype(np.float32): "f32", np.dtype(np.float64): "f64", np.dtype(np.uint8): "u8",
@@ -118,6 +122,18 @@ def call(meta, arrays):
         s = _session(meta)
         return _design.rolloff_model(s.measurements, meta["params"], s.mic_cal,
                                      shelf_db=float(meta.get("shelfDb", 5.0)), cache=s.cache)
+    if op == "predict":
+        s = _session(meta)
+        d = meta["design"]
+        return verify.predict_at(s.measurements, d["params"], d["filters"], s.mic_cal, meta.get("positionId"),
+                                 meta.get("measurementId"), cache=s.cache,
+                                 predicted_average=(d.get("curves") or {}).get("predictedAverage"),
+                                 grid_f=(d.get("grid") or {}).get("f"))
+    if op == "compareVerify":
+        s = _session(meta)
+        return verify.compare_verify(s.measurements, meta["design"], s.mic_cal, meta["verifyMeasurement"],
+                                     meta.get("positionId"), meta.get("measurementId"),
+                                     mic_at_position=bool(meta.get("micAtPosition", True)), cache=s.cache)
     if op == "importNpz":
         raw = np.asarray(meta["npz"], dtype=np.uint8)
         return {"measurements": import_npz(raw.tobytes(), session_id=meta.get("sessionId", "rew-import"),

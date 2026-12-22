@@ -22,14 +22,24 @@ OWNER_BANDS = {"correction": {"drv-tops-l": [150, 12000], "drv-tops-r": [150, 12
 WAV_ROLE = {"drv-tops-l": ("tops", 0), "drv-tops-r": ("tops", 1), "drv-sub": ("sub", 0)}
 
 
+def resolve_phases(t, preset):
+    """What the UI's resolver does (architecture §11.2, amendment 1 revised): write the variant's phases into the
+    edges (crossover.phase → crossover edges, subHighpass.phase → protect-hp edges)."""
+    t = copy.deepcopy(t)
+    p = ed.preset(preset)
+    for e in t["edges"]:
+        if e["kind"] == "crossover":
+            e["phase"] = p["crossover"]["phase"]
+        elif e["kind"] == "protect-hp":
+            e["phase"] = p["subHighpass"]["phase"]
+    return t
+
+
 def owner_topology(variant):
     c.require(GOLDEN)
     with open(GOLDEN, encoding="utf-8") as fh:
         t = json.load(fh)
-    # the preset decides the edge phases (dj-lowlatency: minimum-phase protective HP), the topology fc/order
-    if variant == "EA0":
-        next(e for e in t["edges"] if e["id"] == "hp-22")["phase"] = "minimum"
-    return t
+    return resolve_phases(t, {"EA": "dj", "EA0": "dj-lowlatency"}[variant])
 
 
 def owner_params(variant):
@@ -187,9 +197,7 @@ class SimCases(unittest.TestCase):
         self.assertTrue(res["checks"]["cutOnlyPass"])
 
     def test_live_offset_per_component(self):
-        t = copy.deepcopy(owner_topology("EA"))
-        for e in t["edges"]:
-            e["phase"] = "minimum"
+        t = resolve_phases(owner_topology("EA"), "live")
         p = ed.preset("live"); p["allowUncalibrated"] = True; p["topology"] = t
         for which in ("correction", "level"):
             p[which]["bandsHz"] = dict(p[which]["bandsHz"], **OWNER_BANDS[which])
@@ -199,6 +207,139 @@ class SimCases(unittest.TestCase):
             np.testing.assert_array_equal(fa["taps"], fb["taps"])
             self.assertEqual(fa["extraDelaySamples"], fb["extraDelaySamples"])
         self.assertLessEqual(res["latencyMaxMs"], 10.0)
+
+
+class ArchitectRules(unittest.TestCase):
+    """architecture §11.2 amendments: variant phases override edge phases; driverId matching; legacy-xo-ignored."""
+
+    def test_topology_as_given_with_guards(self):
+        from einmessen_design.topology import resolve
+        p = ed.preset("live"); p["topology"] = owner_topology("EA")       # edges zero-phase, variant minimum
+        plan = resolve(p)
+        self.assertEqual({e["id"]: e["phase"] for e in plan.edges.values()}, {"xo-200": "zero", "hp-22": "zero"})
+        self.assertEqual(sorted(w.split(":")[0] for w in plan.warnings), ["phase-mismatch", "phase-mismatch"])
+        p["topology"] = resolve_phases(p["topology"], "live")
+        self.assertEqual(resolve(p).warnings, [])
+        p["crossover"] = dict(p["crossover"], fcHz=250)
+        self.assertTrue(any(w.startswith("legacy-xo-ignored") for w in resolve(p).warnings))
+        self.assertEqual(resolve(p).edges["xo-200"]["fcHz"], 200)          # topology fc is authoritative
+
+    def test_driver_id_matching(self):
+        c.require(c.NEW_NPZ, c.OLD_NPZ, c.CAL)
+        ms = copy.deepcopy(list(c.measurements("new")))
+        for m in ms:                                                      # outputs scrambled, driverId set
+            for ch, (drv, out) in zip(m["channels"], (("drv-tops-l", 7), ("drv-tops-r", 5), ("drv-sub", 6))):
+                ch["driverId"], ch["out"] = drv, out
+        r = ed.design(ms, owner_params("EA"), c.cal())
+        ref = ed.design(list(c.measurements("new")), owner_params("EA"), c.cal())
+        for a, b in zip(r["filters"], ref["filters"]):
+            np.testing.assert_array_equal(a["taps"], b["taps"])
+
+
+class DerivedBands(unittest.TestCase):
+    """F-81 (design-spec v1.11) without overrides on the owner topology: within ±0.5 Hz of the owner values."""
+
+    @classmethod
+    def setUpClass(cls):
+        c.require(c.NEW_NPZ, c.OLD_NPZ, c.CAL)
+        cls.r = {}
+        for seat in ("new", "old"):
+            p = c.params_for("EA"); p["topology"] = owner_topology("EA")     # no per-driver bands → derived
+            cls.r[seat] = ed.design(list(c.measurements(seat)), p, c.cal())
+
+    def test_tops(self):
+        for seat, r in self.r.items():
+            for d in ("drv-tops-l", "drv-tops-r"):
+                b = r["bands"][d]
+                self.assertEqual(b["source"], "derived")
+                np.testing.assert_allclose(b["correctionHz"], [150, 12000], atol=0.5, err_msg=f"{seat} {d}")
+                np.testing.assert_allclose(b["levelHz"], [250, 10000], atol=0.5, err_msg=f"{seat} {d}")
+
+    def test_sub(self):
+        for seat, r in self.r.items():
+            b = r["bands"]["drv-sub"]
+            np.testing.assert_allclose(b["correctionHz"], [30, 250], atol=0.5, err_msg=seat)
+            np.testing.assert_allclose(b["levelHz"], [32, 180], atol=0.5, err_msg=seat)
+
+
+class HfAlignment(unittest.TestCase):
+    """F-83a: at fc ≥ 500 Hz the scan range is ±4/fc around the measured arrival difference."""
+
+    def test_range_around_arrival(self):
+        import test_design_rates as tr
+        t = {"inputs": [{"id": "A", "name": "A", "refDriver": "lo"}],
+             "drivers": [{"id": "lo", "name": "Lo", "out": 0, "band": {"low": None, "high": "x"}, "trimDb": 0, "group": "g"},
+                         {"id": "hi", "name": "Hi", "out": 1, "band": {"low": "x", "high": None}, "trimDb": 0, "group": "g"}],
+             "edges": [{"id": "x", "kind": "crossover", "fcHz": 2500, "type": "lr", "order": 4, "phase": "zero"}],
+             "routes": [{"input": "A", "driver": "lo", "gainDb": 0}, {"input": "A", "driver": "hi", "gainDb": 0}],
+             "timingRefDriver": "lo"}
+        p = ed.preset("dj-lowlatency"); p["allowUncalibrated"] = True; p["topology"] = t
+        p["phaseCorrection"]["modelSource"] = "self"
+        for which in ("correction", "level"):
+            p[which]["bandsHz"] = dict(p[which]["bandsHz"], lo=[150, 3000], hi=[2000, 12000])
+        r = ed.design(tr.room(48000), p, None, internal=True)
+        pair = r["alignment"]["pairs"][0]
+        tp = r["_internal"]["plan"]
+        self.assertEqual(pair["driver"], "hi")
+        dms = np.asarray(pair["scan"]["delayMs"], dtype=float)
+        self.assertLessEqual(dms[-1] - dms[0], 2 * 4 / 2500 * 1e3 + 0.05)   # ±1.6 ms, not −10…+20 ms
+        self.assertIsNotNone(tp)
+
+
+class ApValidation(unittest.TestCase):
+    """F-86a (design-spec v1.10): self roll-off model only after the GD validation (band-mean GD error ≤ 10 %,
+    lowest near-equal slope − 8). The owner A8 uses the override: untouched."""
+
+    def run_self(self, which):
+        c.require(c.NEW_NPZ, c.OLD_NPZ, c.CAL)
+        return ed.design(list(c.measurements(which)), c.with_cal_params(ed.preset("dj")), c.cal())
+
+    def test_old_seat_passes_slope_48(self):
+        r = self.run_self("old")
+        v = list(r["phaseCorrection"].values())[0]
+        self.assertTrue(v["validated"], v)
+        self.assertEqual(v["bestSlopeDbPerOct"], 56)
+        self.assertEqual(v["usedSlopeDbPerOct"], 48)
+        self.assertFalse(any(w.startswith("ap-validation-failed") for w in r["warnings"]))
+
+    def test_old_seat_method_range_gives_40(self):
+        """Consistency with METHOD §8 (30–38 Hz): 48/56 near-equal → lowest 48 − 8 = 40, METHOD's choice."""
+        dm = sys.modules["einmessen_design.design"]
+        c.require(c.OLD_NPZ, c.CAL)
+        p = c.with_cal_params(ed.preset("dj"))
+        a = dm.analyse(list(c.measurements("old")), p, c.cal())
+        _, v = dm._validate_self_model(p, a, a["comps"][0], a["grid"], range_hz=(30, 38))
+        self.assertTrue(v["validated"])
+        self.assertEqual(v["usedSlopeDbPerOct"], 40)
+
+    def test_new_seat_self_model_fails(self):
+        """F-86a v1.12: new seat best = 24 dB/oct (4.2 %), the edge of the candidates → slope-at-range-limit."""
+        r = self.run_self("new")
+        v = list(r["phaseCorrection"].values())[0]
+        self.assertFalse(v["validated"])                                     # METHOD §8: implausible at the new seat
+        self.assertEqual((v["bestSlopeDbPerOct"], v["reason"]), (24, "slope-at-range-limit"))
+        self.assertTrue(any(w.startswith("ap-validation-failed") for w in r["warnings"]))
+        self.assertEqual(set(v["errorPctBySlope"]), {"24", "32", "40", "48", "56", "64", "72"})
+
+    def test_best_at_72_fails(self):
+        """Artificial case: measured GD scaled up so the steepest model fits best → slope-at-range-limit at 72."""
+        dm = sys.modules["einmessen_design.design"]
+        c.require(c.OLD_NPZ, c.CAL)
+        p = c.with_cal_params(ed.preset("dj"))
+        a = dm.analyse(list(c.measurements("old")), p, c.cal())
+        real = dm.predict.group_delay_ms
+        dm.predict.group_delay_ms = lambda Z, fl: 3.0 * real(Z, fl)        # 3× the measured GD (beyond any model)
+        try:
+            _, v = dm._validate_self_model(p, a, a["comps"][0], a["grid"])
+        finally:
+            dm.predict.group_delay_ms = real
+        self.assertEqual(v["bestSlopeDbPerOct"], 72, v["errorPctBySlope"])
+        self.assertFalse(v["validated"])
+        self.assertEqual(v["reason"], "slope-at-range-limit")
+
+    def test_override_skips_validation(self):
+        c.require(c.NEW_NPZ, c.OLD_NPZ, c.CAL)
+        self.assertNotIn("phaseCorrection", c.einmessen_result("EA"))
 
 
 if __name__ == "__main__":

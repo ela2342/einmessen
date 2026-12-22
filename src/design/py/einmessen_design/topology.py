@@ -158,8 +158,29 @@ class Plan:
 
 
 def resolve(params):
+    """Plan for params. With a topology, it is taken as given (architecture §11.2, amendment 1 revised): the UI's
+    resolver has already written the variant's phases into the edges. Guards: 'phase-mismatch' if the variant's
+    crossover.phase / subHighpass.phase differ from the edges, 'legacy-xo-ignored' if its fc/order differ (edges win)."""
     topo = params.get("topology")
-    return Plan(topo if topo else from_legacy(params))
+    if not topo:
+        plan = Plan(from_legacy(params))
+        plan.warnings = []
+        return plan
+    xo, hp = params.get("crossover") or {}, params.get("subHighpass") or {}
+    warnings = []
+    for e in topo.get("edges", []):
+        src = xo if e["kind"] == "crossover" else hp if e["kind"] == "protect-hp" else None
+        if not src:
+            continue
+        if "phase" in src and src["phase"] != e["phase"]:
+            warnings.append(f"phase-mismatch: edge {e['id']} is {e['phase']}-phase, the variant says {src['phase']}; "
+                            "the edge is used")
+        if (src.get("fcHz"), src.get("order")) != (e["fcHz"], e["order"]):
+            warnings.append(f"legacy-xo-ignored: edge {e['id']} uses {e['fcHz']} Hz / order {e['order']} from the "
+                            f"topology, not {src.get('fcHz')} Hz / {src.get('order')} from the variant")
+    plan = Plan(topo)
+    plan.warnings = warnings
+    return plan
 
 
 def edge_factor(f, n, e, side):
@@ -176,14 +197,15 @@ def edge_factor(f, n, e, side):
 
 
 def driver_band_defaults(plan, d, which, params):
-    """Correction/level band for driver d: explicit override {driverId: [lo, hi]} wins, else the legacy {main, sub}
-    entry by kind (F-81 derived bands: see bands.py, used only when neither exists)."""
+    """Explicit correction/level band for driver d: {driverId: [lo, hi]} override; on the legacy path also the
+    {main, sub} entry by kind. None → derive it (F-81, bands.py)."""
     table = params[which]["bandsHz"]
     if d in table:
         return tuple(table[d])
-    k = plan.kind(d)
-    if k in table:
-        return tuple(table[k])
+    if not params.get("topology"):
+        k = plan.kind(d)
+        if k in table:
+            return tuple(table[k])
     return None
 
 

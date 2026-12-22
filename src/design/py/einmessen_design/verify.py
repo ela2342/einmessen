@@ -1,0 +1,353 @@
+"""US-012: predicted response at a measured position for a given design, and the verified-vs-predicted comparison
+(architecture §13.5; method: audio-engineer, US-012 answers).
+
+predict_at: the filters are evaluated as exported (exact DFT of the float32 taps, t = 0 at preDelaySamples; polarity and
+alignment delay are in the taps). X_d of the design take at that position exactly as in the design (IR window, N, cal
+after the window, t0S − timeRefS). Per input Z_i = Σ_d g·X_d·Hw_d. Curves calibrated (A21: never applyCal).
+
+compare_verify (one implementation; the UI only displays): per input, the verify measurement H_i (raw → calibrated here,
+same window/N/cal as the design) vs Z_i at 1/3 oct, level-aligned over 500 Hz–2 kHz, inside the union of the feeding
+drivers' correction bands ∩ 35 Hz–12.5 kHz, tolerance ±1.5 dB. Excluded (union, reason per band): (a) level.dipsHz of the
+feeding drivers, (b) position nulls of Z_i (> 10 dB below its 1-oct running median, ± 1/12 oct), (c) SNR_β(1/3 oct)
+< 20 dB of the verify measurement. Timing per shared crossover: both referenced to their own t_peak,
+ΔGD_xo = [GD(H) over [0.45, 2]·fc − GD(H) over 1–4 kHz] − [same for Z], 1/12-oct complex smoothing, band means;
+tolerance ±0.25 ms (informational if the mic is not at P). Polarity: sign(Re Σ conj(Z)·H) over the xo band.
+"""
+import numpy as np
+
+from . import spectra, topology
+from .design import DESIGN_VERSION, _driver_spectra, _peak_time, _resolve_cal
+from .grid import make_grid
+from .predict import group_delay_ms
+from .smoothing import db_pow, smooth
+
+NOTES = {
+    "average-no-take": "No design measurement at this position: compared with the predicted average over all positions. "
+                       "Deviations below about 300 Hz are expected, because room modes depend on position.",
+    "no-snr": "The verify measurement carries no noise estimate (sigma2Raw): no SNR exclusion applied.",
+    "timing-informational": "The mic is not at the design position: timing is informational only.",
+}
+DEV_TOL_DB, TIMING_TOL_MS, SNR_MIN_DB, NULL_DB = 1.5, 0.25, 20.0, 10.0
+# PENDING AE (worker-design proposal from synthetic tests): timing and polarity are judged in the LOW driver's half of
+# the crossover, where its share of the sum dominates; over [0.45, 2]·fc a sub error is diluted by the main (and the
+# band-mean GD jumps at summation nulls).
+TIMING_BAND_FC, POLARITY_BAND_FC = (0.3, 0.75), (0.45, 1.0)
+GUIDE_HZ, ALIGN_HZ, GD_REF_HZ = (35.0, 12500.0), (500.0, 2000.0), (1000.0, 4000.0)
+
+
+def verify_window(params):
+    """IR window for a verify measurement: the design window, opened on the left to −max(0.6 s, preS + 0.1 s) so the
+    filters' pre-ringing is kept (METHOD §11: live checks −0.6 … +0.5 s; a −20 ms window distorts the bass). PENDING AE."""
+    w = dict(params["irWindow"])
+    w["startS"] = -max(0.6, params["fir"]["preS"] + 0.1)
+    w["fadeInS"] = 0.05
+    return w
+
+
+def _f32(a):
+    return None if a is None else np.asarray(a, dtype=np.float32)
+
+
+def _note(code):
+    return {"code": code, "text": NOTES[code]}
+
+
+def _take(measurements, position_id, measurement_id):
+    if measurement_id is not None:
+        ms = [m for m in measurements if m["id"] == measurement_id]
+        if not ms:
+            raise ValueError(f"predict: measurement {measurement_id!r} not loaded")
+    else:
+        ms = [m for m in measurements if m["positionId"] == position_id and m.get("kind", "design") != "verify"]
+        if len(ms) > 1:
+            raise ValueError(f"predict: {len(ms)} design measurements at position {position_id!r}; pass measurementId")
+    if not ms:
+        return None
+    m = ms[0]
+    if m.get("kind", "design") == "verify":
+        raise ValueError(f"predict: measurement {m['id']} is a verify measurement, not a design input")
+    return m
+
+
+def _resmooth_log(db, fl, width_oct):
+    """Power box average over ±width/2 octave on a log grid (for curves that exist only on FL)."""
+    p = 10 ** (np.asarray(db, dtype=float) / 10)
+    lf = np.log2(fl)
+    cs = np.concatenate([[0], np.cumsum(p)])
+    i0 = np.searchsorted(lf, lf - width_oct / 2)
+    i1 = np.maximum(np.searchsorted(lf, lf + width_oct / 2, side="right"), i0 + 1)
+    return db_pow((cs[i1] - cs[i0]) / (i1 - i0))
+
+
+def _band_mean(v, fl, lo, hi):
+    sel = (fl >= lo) & (fl <= hi)
+    return float(np.mean(v[sel])) if np.any(sel) else float("nan")
+
+
+def _gd_xo_minus_ref(Z, grid, fc):
+    """Predicted: band-mean GD over [0.45, 2]·fc minus band-mean GD over 1–4 kHz (1/12-oct complex smoothing), ms."""
+    gd = group_delay_ms(smooth(Z, grid.f, grid.fl, 1 / 12), grid.fl)
+    return _band_mean(gd, grid.fl, 0.45 * fc, 2 * fc) - _band_mean(gd, grid.fl, *GD_REF_HZ)
+
+
+def _phase_slope_ms(H, Z, grid, lo, hi):
+    """GD(H) − GD(Z) over [lo, hi] as the weighted least-squares phase slope of the 1/12-oct smoothed cross-spectrum
+    H·conj(Z) (weights |H|·|Z|) — robust where the band-mean GD of a sum jumps at nulls."""
+    sel = (grid.fl >= lo) & (grid.fl <= hi)
+    fl = grid.fl[sel]
+    xs = smooth(H * np.conj(Z), grid.f, fl, 1 / 12)
+    w = np.sqrt(np.abs(smooth(np.abs(H) * np.abs(Z), grid.f, fl, 1 / 12)))
+    ph = np.unwrap(np.angle(xs))
+    om = 2 * np.pi * fl
+    A = np.vstack([om, np.ones_like(om)]).T * w[:, None]
+    return float(-np.linalg.lstsq(A, ph * w, rcond=None)[0][0] * 1e3)
+
+
+def _ir_peak(Z, n, sr):
+    """Arrival of a spectrum's impulse response (parabolic peak of |irfft|; indices past n/2 are negative time)."""
+    h = np.abs(np.fft.irfft(Z, n))
+    i = int(np.argmax(h))
+    a, b, c = h[i - 1], h[i], h[(i + 1) % n]
+    den = a - 2 * b + c
+    d = 0.5 * (a - c) / den if den != 0 else 0.0
+    k = i + d
+    return (k - n if k > n / 2 else k) / sr
+
+
+def _xo_edges(plan, inp):
+    """Crossover edges between the drivers of one input (where timing can be checked)."""
+    ds = [d for d, _ in plan.of_input[inp]]
+    out = {}
+    for d in ds:
+        for nb, e in plan.neighbours(inp, d):
+            out[e["id"]] = e
+    return list(out.values())
+
+
+def _prediction(measurements, params, filters, mic_cal, position_id, measurement_id, cache):
+    """Complex Z_i per input at the take (+ context), or None if there is no take."""
+    m = _take(measurements, position_id, measurement_id)
+    if m is None:
+        return None
+    plan = topology.resolve(params)
+    cal = _resolve_cal(params, mic_cal)
+    grid = make_grid(params, m["sampleRate"])
+    cal_inv = None if cal is None else 10 ** (-spectra.cal_db_on(grid.f, cal) / 20)
+    by_role = {f.get("driver") or f["role"]: f for f in filters}
+    drivers = [d["id"] for d in plan.drivers if d["id"] in by_role and plan.feeds[d["id"]]]
+    if not drivers:
+        raise ValueError("predict: the filters match no driver of the design's topology")
+    X, _ = _driver_spectra(m, plan, drivers, grid, params, cal_inv, cal is not None, cache)
+    Hw = {}
+    for d in drivers:
+        flt = by_role[d]
+        if int(flt.get("sampleRate", grid.sr)) != grid.sr:
+            raise ValueError(f"predict: filter {d} is at {flt.get('sampleRate')} Hz, the take at {grid.sr} Hz")
+        y = np.asarray(flt["taps"], dtype=np.float32).astype(float)
+        Hw[d] = np.fft.rfft(y, grid.n) * np.exp(2j * np.pi * grid.f * int(flt["preDelaySamples"]) / grid.sr)
+    legacy = not params.get("topology")
+    Z, keys = {}, {}
+    for i in plan.inputs:
+        terms = [(d, g) for d, g in plan.of_input[i["id"]] if d in Hw]
+        if not terms:
+            continue
+        z = None
+        for d, g in terms:
+            term = X[d] * Hw[d]
+            if g != 1:
+                term = term * g
+            z = term if z is None else z + term
+        Z[i["id"]] = z
+        keys[i["id"]] = "+".join(d for d, _ in terms) if legacy else i["id"]
+    return {"m": m, "plan": plan, "cal": cal, "cal_inv": cal_inv, "grid": grid, "X": X, "Hw": Hw, "Z": Z,
+            "keys": keys, "drivers": drivers}
+
+
+def _mic(cal, params):
+    return None if cal is None else {"id": cal.get("id", params.get("micCalId")), "sha256": cal.get("sha256"),
+                                     "orientation": cal.get("orientation")}
+
+
+def predict_at(measurements, params, filters, mic_cal, position_id, measurement_id=None, cache=None,
+               predicted_average=None, grid_f=None):
+    """PredictResult (architecture §13.5). filters: DesignResult.filters (float32 taps, preDelaySamples)."""
+    pz = _prediction(measurements, params, filters, mic_cal, position_id, measurement_id, cache)
+    if pz is None:
+        if predicted_average is None or grid_f is None:
+            raise ValueError(f"predict: no design measurement at position {position_id!r} and no predictedAverage")
+        fl = np.asarray(grid_f, dtype=float)
+        pa = np.asarray(predicted_average, dtype=float)
+        return {"schemaVersion": 1, "source": "average", "positionId": position_id, "measurementId": None,
+                "designVersion": DESIGN_VERSION, "grid": {"f": _f32(fl)},
+                "inputs": {"average": {"magDb6": _f32(pa), "magDb3": _f32(_resmooth_log(pa, fl, 1 / 3))}},
+                "drivers": None, "timing": None, "micCal": None, "notes": [_note("average-no-take")]}
+    grid, plan = pz["grid"], pz["plan"]
+    inputs, timing = {}, {}
+    for i, z in pz["Z"].items():
+        P = abs(z) ** 2
+        inputs[pz["keys"][i]] = {"magDb6": _f32(db_pow(smooth(P, grid.f, grid.fl, 1 / 6))),
+                                 "magDb3": _f32(db_pow(smooth(P, grid.f, grid.fl, 1 / 3)))}
+        tp = _ir_peak(z, grid.n, grid.sr)
+        zr = z * np.exp(2j * np.pi * grid.f * tp)
+        timing[pz["keys"][i]] = {"tPeakS": tp, "edges": [
+            {"edge": e["id"], "fcHz": e["fcHz"], "gdXoMinusRefMs": _gd_xo_minus_ref(zr, grid, e["fcHz"])}
+            for e in _xo_edges(plan, i)]}
+    drv = {d: {"magDb3": _f32(db_pow(smooth(abs(pz["X"][d] * pz["Hw"][d]) ** 2, grid.f, grid.fl, 1 / 3)))}
+           for d in pz["drivers"]}
+    return {"schemaVersion": 1, "source": "position", "positionId": pz["m"]["positionId"],
+            "measurementId": pz["m"]["id"], "designVersion": DESIGN_VERSION, "grid": {"f": _f32(grid.fl)},
+            "inputs": inputs, "drivers": drv, "timing": timing, "micCal": _mic(pz["cal"], params), "notes": []}
+
+
+# ---------------------------------------------------------------------------------------------------- comparison
+def _bands_from_mask(mask, fl, reason):
+    out, i = [], 0
+    while i < len(mask):
+        if mask[i]:
+            j = i
+            while j + 1 < len(mask) and mask[j + 1]:
+                j += 1
+            out.append({"loHz": float(fl[i]), "hiHz": float(fl[j]), "reason": reason})
+            i = j + 1
+        else:
+            i += 1
+    return out
+
+
+def _snr_beta_db(ch, fl, sr, width_oct=1 / 3):
+    """E-37 SNR_β = n_β·ΣŜ/ΣN̄ per FL band of width_oct, on the IR's own rfft grid; None without sigma2Raw."""
+    s2 = ch.get("sigma2Raw")
+    if s2 is None or not ch.get("blocks"):
+        return None
+    ir = np.asarray(ch["ir"], dtype=float)
+    H2 = np.abs(np.fft.rfft(ir)) ** 2
+    Nb = np.asarray(s2, dtype=float) / float(ch["blocks"])
+    if len(Nb) != len(H2):
+        raise ValueError(f"sigma2Raw has {len(Nb)} bins, the IR spectrum {len(H2)}")
+    S = np.maximum(H2 - Nb, 0)
+    f = np.fft.rfftfreq(len(ir), 1 / sr)
+    cS, cN = np.concatenate([[0], np.cumsum(S)]), np.concatenate([[0], np.cumsum(Nb)])
+    i0 = np.searchsorted(f, fl * 2 ** (-width_oct / 2))
+    i1 = np.maximum(np.searchsorted(f, fl * 2 ** (width_oct / 2)), i0 + 1)
+    n = i1 - i0
+    return 10 * np.log10(np.maximum(n * (cS[i1] - cS[i0]), 1e-30) / np.maximum(cN[i1] - cN[i0], 1e-30))
+
+
+def _verify_channel(vm, inp, plan):
+    """The verify measurement's channel for input `inp` via ChannelResult.inputId (required for kind 'verify',
+    architecture §13.5; no fallback)."""
+    for ch in vm["channels"]:
+        if ch.get("inputId") == inp:
+            return ch
+    return None
+
+
+def compare_verify(measurements, design, mic_cal, verify_measurement, position_id=None, measurement_id=None,
+                   mic_at_position=True, cache=None):
+    """VerifyComparison: per input deviation (1/3 oct), exclusions with reasons, pass/fail, timing and polarity."""
+    vm = verify_measurement
+    if vm.get("kind") != "verify":
+        raise ValueError("compareVerify: the measurement to check must have kind 'verify'")
+    missing = [i for i, ch in enumerate(vm["channels"]) if not ch.get("inputId")]
+    if missing:
+        raise ValueError(f"compareVerify: verify measurement {vm.get('id')} channels {missing} carry no inputId "
+                         "(required for kind 'verify')")
+    params, filters = design["params"], design["filters"]
+    pos = position_id or vm["positionId"]
+    pz = _prediction(measurements, params, filters, mic_cal, pos, measurement_id, cache)
+    notes = []
+    plan = topology.resolve(params)
+    cal = _resolve_cal(params, mic_cal)
+    grid = pz["grid"] if pz else make_grid(params, vm["sampleRate"])
+    if int(vm["sampleRate"]) != grid.sr:
+        raise ValueError(f"compareVerify: verify measurement at {vm['sampleRate']} Hz, design take at {grid.sr} Hz")
+    cal_inv = None if cal is None else 10 ** (-spectra.cal_db_on(grid.f, cal) / 20)
+    fl = grid.fl
+    if pz is None:
+        notes.append(_note("average-no-take"))
+        avg = np.asarray(design["curves"]["predictedAverage"], dtype=float)
+        avg_fl = np.asarray(design["grid"]["f"], dtype=float)
+        pred3_avg = np.interp(np.log2(fl), np.log2(avg_fl), _resmooth_log(avg, avg_fl, 1 / 3))
+    if not mic_at_position:
+        notes.append(_note("timing-informational"))
+    level = design.get("level") or {}
+    corr_bands = {d: tuple(v["correctionHz"]) for d, v in (design.get("bands") or {}).items()}
+    out, any_snr = {}, False
+    for i in plan.inputs:
+        iid = i["id"]
+        feeding = [d for d, _ in plan.of_input[iid]]
+        ch = _verify_channel(vm, iid, plan)
+        if ch is None or not feeding:
+            continue
+        t0 = float(ch["t0S"]) - float(vm.get("timeRefS") or 0.0)
+        H = spectra.spectrum(ch["ir"], t0, grid, verify_window(params), cal_inv)
+        ver3 = db_pow(smooth(abs(H) ** 2, grid.f, fl, 1 / 3))
+        if pz is not None and iid in pz["Z"]:
+            Z = pz["Z"][iid]
+            pred3 = db_pow(smooth(abs(Z) ** 2, grid.f, fl, 1 / 3))
+            pred6 = db_pow(smooth(abs(Z) ** 2, grid.f, fl, 1 / 6))
+        else:
+            Z, pred3, pred6 = None, pred3_avg, None
+        # band of the comparison: union of the feeding drivers' correction bands ∩ 35 Hz–12.5 kHz
+        cb = [corr_bands[d] for d in feeding if d in corr_bands]
+        if not cb:
+            cb = [tuple(params["correction"]["bandsHz"].get(d) or params["correction"]["bandsHz"][plan.kind(d)])
+                  for d in feeding]
+        lo = max(GUIDE_HZ[0], min(b[0] for b in cb))
+        hi = min(GUIDE_HZ[1], max(b[1] for b in cb))
+        inband = (fl >= lo) & (fl <= hi)
+        # exclusions (a) design dips, (b) position nulls of the prediction, (c) low SNR of the verify measurement
+        excl = []
+        for d in feeding:
+            for a, b in (level.get("dipsHz") or {}).get(d, []):
+                excl.append({"loHz": float(a), "hiHz": float(b), "reason": f"design-dip:{d}"})
+        if pred6 is not None:
+            lf = np.log2(fl)
+            med = np.array([np.median(pred6[(lf >= x - 0.5) & (lf <= x + 0.5)]) for x in lf])
+            null = pred6 < med - NULL_DB
+            grow = np.zeros_like(null)
+            for k in np.flatnonzero(null):
+                grow |= np.abs(lf - lf[k]) <= 1 / 12
+            excl += _bands_from_mask(grow, fl, "position-null")
+        snr = _snr_beta_db(ch, fl, grid.sr)
+        if snr is None:
+            any_snr = True
+        else:
+            excl += _bands_from_mask(snr < SNR_MIN_DB, fl, "low-snr")
+        xmask = np.zeros(len(fl), dtype=bool)
+        for e in excl:
+            xmask |= (fl >= e["loHz"]) & (fl <= e["hiHz"])
+        use = inband & ~xmask
+        al = use & (fl >= ALIGN_HZ[0]) & (fl <= ALIGN_HZ[1])
+        offset = float(np.mean(ver3[al] - pred3[al])) if np.any(al) else float(np.mean(ver3[use] - pred3[use]))
+        dev = ver3 - pred3 - offset
+        maxdev = float(np.max(np.abs(dev[use]))) if np.any(use) else float("nan")
+        res = {"bandHz": [float(lo), float(hi)], "levelOffsetDb": offset, "verifiedDb3": _f32(ver3),
+               "predictedDb3": _f32(pred3), "deviationDb3": _f32(dev), "used": use.astype(np.float32),   # 0/1, Float32 (persistable)
+               "excluded": excl, "maxAbsDeviationDb": maxdev, "pass": bool(np.any(use) and maxdev <= DEV_TOL_DB),
+               "toleranceDb": DEV_TOL_DB, "timing": []}
+        if Z is not None:
+            tz, th = _ir_peak(Z, grid.n, grid.sr), _ir_peak(H, grid.n, grid.sr)
+            zr, hr = Z * np.exp(2j * np.pi * grid.f * tz), H * np.exp(2j * np.pi * grid.f * th)
+            for e in _xo_edges(plan, iid):
+                fc = e["fcHz"]
+                # ΔGD = [GD(H) in the timing band − GD(H) in 1–4 kHz] − [same for Z]: the reference cancels the bulk
+                dgd = (_phase_slope_ms(hr, zr, grid, TIMING_BAND_FC[0] * fc, TIMING_BAND_FC[1] * fc)
+                       - _phase_slope_ms(hr, zr, grid, *GD_REF_HZ))
+                band = (grid.f >= POLARITY_BAND_FC[0] * fc) & (grid.f <= POLARITY_BAND_FC[1] * fc)
+                rho = float(np.real(np.sum(np.conj(zr[band]) * hr[band])) / np.sum(np.abs(zr[band]) * np.abs(hr[band])))
+                pol = 1 if rho >= 0 else -1
+                res["timing"].append({"edge": e["id"], "fcHz": fc, "deltaGdMs": dgd, "toleranceMs": TIMING_TOL_MS,
+                                      "polarityCorrelation": rho,
+                                      "withinTolerance": bool(abs(dgd) <= TIMING_TOL_MS), "polarity": pol,
+                                      "polarityOk": pol == 1, "informational": not mic_at_position})
+        res["pass"] = res["pass"] and all(t["polarityOk"] and (t["withinTolerance"] or t["informational"])
+                                          for t in res["timing"])
+        key = pz["keys"][iid] if pz is not None and iid in pz["keys"] else iid
+        out[key] = res
+    if any_snr:
+        notes.append(_note("no-snr"))
+    return {"schemaVersion": 1, "positionId": pos, "verifyMeasurementId": vm["id"],
+            "designMeasurementId": None if pz is None else pz["m"]["id"],
+            "source": "position" if pz is not None else "average", "grid": {"f": _f32(fl)}, "inputs": out,
+            "micCal": _mic(cal, params), "notes": notes}

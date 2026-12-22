@@ -152,6 +152,26 @@ export function createDesignClient(opts = {}) {
       await useSession(sessionKey, o);
       return call({ op: 'rolloffModel', sessionKey, params, shelfDb }, o);
     },
+    /** US-012: predicted response at a measured position for a design (DesignResult), from the session's take at that
+     *  position (or o.measurementId); without a take: the design's predicted average + note. The UI resolves
+     *  designId → DesignResult (this client has no store access). */
+    async predict(design, { positionId, measurementId = null, sessionKey, ...o } = {}) {
+      const key = sessionKey ?? current;
+      await useSession(key, o);
+      const slim = { params: design.params, filters: design.filters,
+        curves: { predictedAverage: design.curves?.predictedAverage ?? null }, grid: { f: design.grid?.f ?? null } };
+      return call({ op: 'predict', sessionKey: key, design: slim, positionId, measurementId }, o);
+    },
+    /** US-012: verified vs predicted for one verify measurement (kind 'verify', passed directly — it never enters the
+     *  design session). Returns per input the 1/3-oct deviation, exclusions with reasons, pass/fail, timing, polarity. */
+    async compareVerify(design, verifyMeasurement, { positionId, measurementId = null, micAtPosition = true, sessionKey, ...o } = {}) {
+      const key = sessionKey ?? current;
+      await useSession(key, o);
+      const slim = { params: design.params, filters: design.filters, level: design.level, bands: design.bands ?? null,
+        curves: { predictedAverage: design.curves?.predictedAverage ?? null }, grid: { f: design.grid?.f ?? null } };
+      return call({ op: 'compareVerify', sessionKey: key, design: slim, verifyMeasurement, positionId, measurementId,
+        micAtPosition }, o);
+    },
     async importNpz(bytes, { sessionId = 'rew-import', micCalId = null, ...o } = {}) {
       const u8 = bytes instanceof ArrayBuffer ? new Uint8Array(bytes)
         : new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);

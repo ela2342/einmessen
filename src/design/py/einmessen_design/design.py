@@ -16,6 +16,7 @@ import time
 import numpy as np
 
 from . import align, correction, fir, predict, rolloff, spectra, target, topology
+from . import bands as band_rules
 from .average import Averager
 from .grid import make_grid
 from .smoothing import db_pow, smooth, width_oct
@@ -48,9 +49,25 @@ def _select(measurements, params):
     if len(set(pos)) != len(pos):
         raise ValueError("more than one measurement per position (not supported in v1)")
     for m in ms:
+        if m.get("kind", "design") == "verify":
+            raise ValueError(f"measurement {m['id']}: kind 'verify' can never be a design input (US-012)")
         if (m.get("cal") or {}).get("applied"):
             raise ValueError(f"measurement {m['id']}: already calibrated; measurements must be raw (D-016)")
     return ms, srs.pop()
+
+
+def _peak_time(ch, t0, sr):
+    """Arrival of a channel on the design time axis: the engine's tPeakS if present, else the parabolic peak of |ir|."""
+    if ch.get("tPeakS") is not None:
+        return float(ch["tPeakS"]) - (float(ch["t0S"]) - t0)
+    x = np.abs(np.asarray(ch["ir"], dtype=float))
+    i = int(np.argmax(x))
+    d = 0.0
+    if 0 < i < len(x) - 1:
+        a, b, c = x[i - 1], x[i], x[i + 1]
+        den = a - 2 * b + c
+        d = 0.5 * (a - c) / den if den != 0 else 0.0
+    return t0 + (i + d) / sr
 
 
 def _resolve_cal(params, mic_cal):
@@ -90,6 +107,31 @@ def _check_fixed_options(params):
         raise ValueError("level.common = false is not supported (one level for all channels, METHOD §5)")
 
 
+def _driver_spectra(m, plan, drivers, grid, params, cal_inv, calibrated, cache=None):
+    """X_d (complex, t = 0 at timeRefS, IR window, cal after the window) and arrival time per driver for one
+    measurement. Drivers are matched by ChannelResult.driverId, else by output (architecture §11.2)."""
+    X, t_peak = {}, {}
+    win_key = tuple(sorted(params["irWindow"].items()))
+    by_drv = {c["driverId"]: c for c in m["channels"] if c.get("driverId")}
+    by_out = {c["out"]: c for c in m["channels"]}
+    for d in drivers:
+        out = plan.by_id[d]["out"]
+        ch = by_drv.get(d) or (None if by_drv else by_out.get(out))
+        if ch is None:
+            raise ValueError(f"measurement {m['id']}: no channel for driver {d!r} (output {out})")
+        t0 = float(ch["t0S"]) - float(m.get("timeRefS") or 0.0)          # float64; t = 0 at the timing reference
+        t_peak[d] = _peak_time(ch, t0, grid.sr)
+        key = (m["id"], ch["out"], grid.n, grid.sr, t0, win_key, calibrated)
+        if cache is not None and key in cache:
+            X[d] = cache[key]
+            continue
+        Xc = spectra.spectrum(ch["ir"], t0, grid, params["irWindow"], cal_inv)
+        if cache is not None:
+            cache[key] = Xc
+        X[d] = Xc
+    return X, t_peak
+
+
 def analyse(measurements, params, mic_cal=None, cache=None):
     """Spectra, spatial average, target, level and cut-only correction (everything before the filter assembly),
     per driver of the routing matrix (D-034; legacy channels are converted into the equivalent topology).
@@ -107,25 +149,12 @@ def analyse(measurements, params, mic_cal=None, cache=None):
     positions = [m["positionId"] for m in ms]
     drivers = [d["id"] for d in plan.drivers if plan.feeds[d["id"]]]          # unrouted drivers get no filter
 
-    # one measurement per driver and position (matched by output), used for every input that feeds the driver
-    X = {}
-    win_key = tuple(sorted(params["irWindow"].items()))
+    # one measurement per driver and position (matched by driverId, else output), used for every input that feeds it
+    X, t_peak = {}, {}
     for m in ms:
-        by_out = {c["out"]: c for c in m["channels"]}
-        for d in drivers:
-            out = plan.by_id[d]["out"]
-            if out not in by_out:
-                raise ValueError(f"measurement {m['id']}: no channel for driver {d!r} (output {out})")
-            ch = by_out[out]
-            t0 = float(ch["t0S"]) - float(m.get("timeRefS") or 0.0)      # float64; t = 0 at the timing reference
-            key = (m["id"], out, grid.n, grid.sr, t0, win_key, cal is not None)
-            if cache is not None and key in cache:
-                X[(m["positionId"], d)] = cache[key]
-                continue
-            Xc = spectra.spectrum(ch["ir"], t0, grid, params["irWindow"], cal_inv)
-            if cache is not None:
-                cache[key] = Xc
-            X[(m["positionId"], d)] = Xc
+        Xm, tm = _driver_spectra(m, plan, drivers, grid, params, cal_inv, cal is not None, cache)
+        X.update({(m["positionId"], d): v for d, v in Xm.items()})
+        t_peak.update({(m["positionId"], d): v for d, v in tm.items()})
 
     bass = (params.get("weighting") or {}).get("bass") or {}
     if bass.get("enabled"):
@@ -139,13 +168,20 @@ def analyse(measurements, params, mic_cal=None, cache=None):
 
     S = target.shape(grid.fl, params["target"])
     lvp, cp = params["level"], params["correction"]
-    bands = {}
+    bands, band_info = {}, {}
     for d in drivers:
         lb = topology.driver_band_defaults(plan, d, "level", params)
         cb = topology.driver_band_defaults(plan, d, "correction", params)
-        if lb is None or cb is None:
-            raise ValueError(f"driver {d!r}: no level/correction band (give level/correction.bandsHz[{d!r}])")
+        if lb is None or cb is None:                                         # F-81 derived from edges + f6
+            P = avg.mean([abs(X[(p, d)]) ** 2 for p in positions])
+            der = band_rules.derive(plan.edge(d, "low"), plan.edge(d, "high"),
+                                    db_pow(smooth(P, grid.f, grid.fl, 1 / 3)), grid.fl)
+            lb, cb = lb or der["level"], cb or der["correction"]
+            band_info[d] = {"source": "derived", "f6Hz": list(der["f6"]), "inBandDb": der["inBandDb"]}
+        else:
+            band_info[d] = {"source": "explicit"}
         bands[d] = {"level": lb, "correction": cb}
+        band_info[d].update(correctionHz=[float(cb[0]), float(cb[1])], levelHz=[float(lb[0]), float(lb[1])])
     levels, dips, dip_mask, use_mask = {}, {}, {}, {}
     for d in drivers:
         levels[d], dips[d], dip_mask[d], use_mask[d] = target.channel_level(M[d], S, grid.fl, grid.ppo,
@@ -166,7 +202,7 @@ def analyse(measurements, params, mic_cal=None, cache=None):
     return dict(grid=grid, measurements=ms, positions=positions, plan=plan, drivers=drivers, X=X, M=M, S=S,
                 comps=comps, comp_of=comp_of, T=first["T"], L0=first["L0"], levels=levels, dips=dips,
                 dipMask=dip_mask, levelMask=use_mask, C=C, R_self=R_self[first["id"]], R_by_comp=R_self,
-                bands=bands, averager=avg, widths=widths, cal=cal)
+                bands=bands, bandInfo=band_info, tPeak=t_peak, averager=avg, widths=widths, cal=cal)
 
 
 def rolloff_model(measurements, params, mic_cal=None, shelf_db=5.0, cache=None):
@@ -186,6 +222,59 @@ def rolloff_model(measurements, params, mic_cal=None, shelf_db=5.0, cache=None):
 def _gain_db(hw, sel):
     i = int(np.argmax(abs(hw[sel])))
     return float(20 * np.log10(abs(hw[sel][i]))), i
+
+
+AP_SLOPES = (24, 32, 40, 48, 56, 64, 72)        # design-spec F-86: candidate continuation slopes, dB/oct
+AP_MAX_ERR = 0.10                              # design-spec v1.10 F-86a: relative error of the band-mean GD
+AP_NEAR_EQUAL = 0.01                           # slopes within 1 percentage point of the best are near-equal
+
+
+def _validate_self_model(params, a, comp, grid, range_hz=None):
+    """F-86/F-86a (METHOD §8): the self roll-off model is only trusted if its minimum-phase group delay matches the
+    measured excess GD of the component's lowest driver: relative error of the band-mean GD over f6_lo…1.36·f6_lo
+    ≤ 10 %. Measured GD: X alone, bulk arrival removed (tPeak), 1/12-oct complex smoothing (fixed), median over
+    positions. Slope: the lowest of the near-equal best slopes (≤ best + 1 pp), minus 8 dB/oct (min 24).
+    range_hz overrides the band (tests only). Returns (R or None, info)."""
+    plan = a["plan"]
+    low = [d for d in comp["drivers"] if plan.kind(d) == "sub"]
+    if not low:
+        return None, {"validated": False, "reason": "no low driver"}
+    d = low[0]
+    info = a["bandInfo"].get(d, {})
+    if "f6Hz" in info:
+        f6 = info["f6Hz"][0]
+    else:
+        P = a["averager"].mean([abs(a["X"][(p, d)]) ** 2 for p in a["positions"]])
+        lo, hi = band_rules._prelim(plan.edge(d, "low"), plan.edge(d, "high"))
+        f6 = band_rules.f6_points(db_pow(smooth(P, grid.f, grid.fl, 1 / 3)), grid.fl, lo, hi)[1]
+    rng = tuple(range_hz) if range_hz else (f6, 1.36 * f6)
+    sel = (grid.fl >= rng[0]) & (grid.fl <= rng[1])
+    gds = []
+    for p in a["positions"]:
+        Xp = a["X"][(p, d)] * np.exp(2j * np.pi * grid.f * a["tPeak"][(p, d)])
+        gds.append(predict.group_delay_ms(smooth(Xp, grid.f, grid.fl, 1 / 12), grid.fl))
+    meas = np.median(np.array(gds), axis=0)[sel]
+    pc = params["phaseCorrection"]
+    errs = {}
+    for slope in AP_SLOPES:
+        R = rolloff.rolloff_model(a["M"][d], next(c for c in a["comps"] if c["id"] == comp["id"])["T"], grid,
+                                  dict(pc, slopeDbPerOct=slope))
+        _, Rmin = rolloff.allpass(R, grid)
+        gd = -np.gradient(np.unwrap(np.angle(Rmin)), 2 * np.pi * grid.f) * 1e3
+        model = np.interp(grid.fl[sel], grid.f, gd)
+        errs[slope] = float(abs(np.mean(model) - np.mean(meas)) / max(abs(float(np.mean(meas))), 1e-9))
+    best = min(errs, key=errs.get)
+    near = [k for k in AP_SLOPES if errs[k] <= errs[best] + AP_NEAR_EQUAL]
+    used = max(AP_SLOPES[0], min(near) - 8)
+    at_limit = best in (AP_SLOPES[0], AP_SLOPES[-1])       # F-86a v1.12: optimum may lie outside the model family
+    reason = "slope-at-range-limit" if at_limit else ("error-too-large" if errs[best] > AP_MAX_ERR else None)
+    out = {"validated": reason is None, "reason": reason, "driver": d, "rangeHz": [float(rng[0]), float(rng[1])],
+           "errorPct": errs[best] * 100, "bestSlopeDbPerOct": best, "nearEqualSlopes": near, "usedSlopeDbPerOct": used,
+           "errorPctBySlope": {str(k): v * 100 for k, v in errs.items()}}
+    if not out["validated"]:
+        return None, out
+    T = next(c for c in a["comps"] if c["id"] == comp["id"])["T"]
+    return rolloff.rolloff_model(a["M"][d], T, grid, dict(pc, slopeDbPerOct=used)), out
 
 
 def _model_for(params, a, comp, grid, warnings):
@@ -213,7 +302,7 @@ def design(measurements, params, mic_cal=None, internal=False, cache=None, diagn
     grid, plan, drivers = a["grid"], a["plan"], a["drivers"]
     f, n = grid.f, grid.n
     legacy = not params.get("topology")
-    warnings = []
+    warnings = list(plan.warnings)
 
     for d, c in a["C"].items():
         if np.max(c) > 0:
@@ -224,8 +313,21 @@ def design(measurements, params, mic_cal=None, internal=False, cache=None, diagn
     # roll-off model / all-pass per component (F-86: identical in every driver of the component)
     pc = params["phaseCorrection"]
     R_comp, AP_comp, Rmin_comp = {}, {}, {}
+    ap_validation = {}
     for comp in a["comps"]:
         R_comp[comp["id"]] = _model_for(params, a, comp, grid, warnings)
+        if pc["enabled"] and pc["modelSource"] == "self":
+            R_val, ap_validation[comp["id"]] = _validate_self_model(params, a, comp, grid)
+            if R_val is None:
+                v = ap_validation[comp["id"]]
+                why = (f"best slope {v.get('bestSlopeDbPerOct')} dB/oct at the edge of the candidates"
+                       if v.get("reason") == "slope-at-range-limit" else
+                       f"GD error {v.get('errorPct', float('nan')):.1f} % > {AP_MAX_ERR * 100:.0f} %")
+                warnings.append(f"ap-validation-failed ({v.get('reason')}): component {comp['id']}: self roll-off model "
+                                f"not confirmed ({why}, {v.get('rangeHz')} Hz); phase correction off (F-86a). "
+                                "Use an override/profile.")
+                continue
+            R_comp[comp["id"]] = R_val
         if pc["enabled"]:
             if R_comp[comp["id"]] is None:
                 raise ValueError("phase correction needs a roll-off model (a low driver or a modelOverride)")
@@ -248,8 +350,9 @@ def design(measurements, params, mic_cal=None, internal=False, cache=None, diagn
             e = plan.edge(d, side)
             if e is not None and e["kind"] == "crossover":
                 h = h * factor(e, side)
-        if pc["enabled"]:
-            h = h * AP_comp[a["comp_of"][d]["id"]]
+        ap = AP_comp.get(a["comp_of"][d]["id"]) if pc["enabled"] else None
+        if ap is not None:
+            h = h * ap
         for side in ("low", "high"):
             e = plan.edge(d, side)
             if e is not None and e["kind"] != "crossover":
@@ -281,7 +384,17 @@ def design(measurements, params, mic_cal=None, internal=False, cache=None, diagn
             fc = fcs.pop()
             pairs = [(gx(p, i, nb), gx(p, i, d)) for p in a["positions"] for i, nb, _ in links]
             hn = [delayed(nb) for p in a["positions"] for i, nb, _ in links]
-            res = align.scan(pairs, hn, H[d], grid, dict(al, bandHz=[0.45 * fc, 2 * fc]))
+            al_d = dict(al, bandHz=[0.45 * fc, 2 * fc])
+            if fc >= 500:
+                # F-83a: HF pairs scan ±4/fc around the measured arrival difference (no jump to a remote lobe)
+                dt = float(np.median([a["tPeak"][(p, d)] - a["tPeak"][(p, nb)] for p in a["positions"]
+                                      for _, nb, _ in links]))
+                c0, half = int(round(dt * grid.sr)), int(round(4 / fc * grid.sr))
+                lo_k, hi_k = max(k_lo, c0 - half), min(k_hi, c0 + half)
+                if lo_k > hi_k:
+                    lo_k = hi_k = min(max(c0, k_lo), k_hi)
+                al_d["delayRangeMs"] = [lo_k / grid.sr * 1e3, hi_k / grid.sr * 1e3]
+            res = align.scan(pairs, hn, H[d], grid, al_d)
             delay[d], pol[d] = res["subDelaySamples"], res["polarity"]
             scanned.add(d)
             per_input = {}
@@ -289,12 +402,14 @@ def design(measurements, params, mic_cal=None, internal=False, cache=None, diagn
                 sub_pairs = [(gx(p, i, nb), gx(p, i, d)) for p in a["positions"] for ii, nb, _ in links if ii == i]
                 sub_h = [delayed(nb) for p in a["positions"] for ii, nb, _ in links if ii == i]
                 rot = pol[d] * np.exp(-2j * np.pi * grid.fl[(grid.fl >= 0.45 * fc) & (grid.fl <= 2 * fc)] * delay[d] / grid.sr)
-                per_input[i] = align.pair_loss_at(sub_pairs, sub_h, H[d], grid, dict(al, bandHz=[0.45 * fc, 2 * fc]), rot)
+                per_input[i] = align.pair_loss_at(sub_pairs, sub_h, H[d], grid, al_d, rot)
             pairs_out.append({"driver": d, "alignedTo": [nb for _, nb, _ in links][0], "edge": links[0][2]["id"],
                               "inputs": list(per_input), "delaySamples": delay[d], "delayMs": delay[d] / grid.sr * 1e3,
                               "polarity": pol[d], "lossDb": res["lossDb"], "worstDb": res["worstDb"],
                               "lossNoAlignDb": res["lossNoAlignDb"], "lossPerInputDb": per_input, "scan": res["scan"]})
-            if delay[d] in (k_lo, k_hi):
+            r_lo = int(round(al_d["delayRangeMs"][0] * 1e-3 * grid.sr))
+            r_hi = int(round(al_d["delayRangeMs"][1] * 1e-3 * grid.sr))
+            if delay[d] in (r_lo, r_hi):
                 warnings.append(f"alignment-at-range-limit: {d} delay {delay[d]} samples is at the end of "
                                 f"{al['delayRangeMs']} ms; move the driver or choose another preset (F-34)")
             if plan.kind(d) == "sub" and legacy_alignment is None:
@@ -453,7 +568,8 @@ def design(measurements, params, mic_cal=None, internal=False, cache=None, diagn
         "warnings": warnings,
     }
     if not legacy:
-        result["routing"] = {"routes": plan.topology["routes"], "summing": [
+        result["bands"] = a["bandInfo"]
+        result["routing"] = {"matrix": plan.topology["routes"], "summing": [
             {"driver": d, "inputs": [i for i, _ in plan.feeds[d]],
              "statement": f"Driver {plan.by_id[d].get('name', d)} must be fed with "
                           + " + ".join(f"{i}·10^({20 * np.log10(g):g}/20)" for i, g in plan.feeds[d])
@@ -461,6 +577,8 @@ def design(measurements, params, mic_cal=None, internal=False, cache=None, diagn
                             f"add +{20 * np.log10(len(plan.feeds[d])):.2f} dB on that driver. No further delay, polarity "
                             "or EQ on any driver path (delay and polarity are in the taps)."}
             for d in drivers if len(plan.feeds[d]) > 1]}
+    if ap_validation:
+        result["phaseCorrection"] = ap_validation
     if internal:
         result["_internal"] = {"grid": grid, "gainBandHz": gb, "H": H, "Hw": Hw, "X": a["X"], "AP": AP, "Rmin": Rmin,
                                "R": R, "T": a["T"], "M": a["M"], "C": a["C"], "taps": taps, "plan": plan}
