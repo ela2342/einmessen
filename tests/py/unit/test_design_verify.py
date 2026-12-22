@@ -1,5 +1,5 @@
 """US-012 predict-at-position (architecture §13.5): the predicted response at a measured position for a design,
-from the exported float32 taps. Method details (timing/polarity, comparison) pending AE.
+from the exported float32 taps, and compareVerify (design-spec v1.14 F-112/F-113).
 
     nix develop ~/hacks/rew-api --command python3 -I tests/py/unit/test_design_verify.py -v
 """
@@ -49,8 +49,9 @@ class Predict(unittest.TestCase):
         self.assertEqual([n["code"] for n in pr["notes"]], ["average-no-take"])
         self.assertIn("below about 300 Hz", pr["notes"][0]["text"])
         self.assertIsNone(pr["drivers"]); self.assertIsNone(pr["timing"])
-        np.testing.assert_array_equal(pr["inputs"]["average"]["magDb6"], r["curves"]["predictedAverage"])
-        self.assertEqual(pr["inputs"]["average"]["magDb3"].shape, r["curves"]["predictedAverage"].shape)
+        self.assertEqual(set(pr["inputs"]), {"L+Sub", "R+Sub"})              # same keys as 'position'
+        np.testing.assert_array_equal(pr["inputs"]["L+Sub"]["magDb6"], r["curves"]["predictedAverage"])
+        self.assertEqual(pr["inputs"]["L+Sub"]["magDb3"].shape, r["curves"]["predictedAverage"].shape)
 
     def test_verify_measurements_refused(self):
         need()
@@ -169,6 +170,24 @@ class CompareVerify(unittest.TestCase):
         self.assertEqual(cv["source"], "average")
         self.assertIn("average-no-take", [n["code"] for n in cv["notes"]])
         self.assertEqual([v["timing"] for v in cv["inputs"].values()], [[], []])
+
+    def test_polarity_inconclusive(self):
+        """F-112b: |ρ| < 0.3 → polarity None + note, no verdict (sub at −20 dB: hardly any low-side share)."""
+        dm = sys.modules["einmessen_design.verify"]
+        real = dm.POLARITY_MIN_RHO
+        dm.POLARITY_MIN_RHO = 1.01                                          # force every ρ below the threshold
+        try:
+            cv = self.cmp()
+        finally:
+            dm.POLARITY_MIN_RHO = real
+        self.assertIn("polarity-inconclusive", [n["code"] for n in cv["notes"]])
+        for v in cv["inputs"].values():
+            self.assertIsNone(v["timing"][0]["polarity"])
+            self.assertTrue(v["timing"][0]["polarityOk"])                   # inconclusive is not a fail
+
+    def test_reference_band(self):
+        t = self.cmp()["inputs"]["L+Sub"]["timing"][0]
+        self.assertEqual(t["referenceHz"], [1000.0, 4000.0])               # sub/main: 1–4 kHz (F-112a)
 
     def test_used_is_float32_and_inputid_required(self):
         cv = self.cmp()

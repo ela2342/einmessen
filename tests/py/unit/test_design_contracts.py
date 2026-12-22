@@ -88,5 +88,42 @@ class Contracts(unittest.TestCase):
         self.assertEqual(sorted(g["latencyMs"]), sorted(r["latencyMs"]))
 
 
+class PredictContracts(unittest.TestCase):
+    """A19 for US-012: our PredictResult has the golden's shape (predict-result-position/-average.json)."""
+
+    def mine(self, pos):
+        import test_design_topology as tt
+        c.require(c.NEW_NPZ, c.OLD_NPZ, c.CAL)
+        r = ed.design(list(c.measurements("new")), tt.owner_params("EA"), c.cal())
+        return ed.predict_at(list(c.measurements("new")), r["params"], r["filters"], c.cal(), pos,
+                             predicted_average=r["curves"]["predictedAverage"], grid_f=r["grid"]["f"],
+                             design_mic_cal=r["micCal"])
+
+    def check(self, g, m):
+        self.assertEqual(sorted(g), sorted(m))
+        self.assertEqual(g["source"], m["source"])
+        self.assertEqual(sorted(g["inputs"]), sorted(m["inputs"]))
+        for k in g["inputs"]:
+            self.assertEqual(sorted(g["inputs"][k]), sorted(m["inputs"][k]))
+            for key in ("magDb6", "magDb3"):
+                self.assertEqual(m["inputs"][k][key].dtype, np.float32)
+        self.assertEqual([n["code"] for n in g["notes"]], [n["code"] for n in m["notes"]])
+
+    def test_position(self):
+        g, m = load("predict-result-position.json"), self.mine("P3")
+        self.check(g, m)
+        self.assertEqual(sorted(g["drivers"]), sorted(m["drivers"]))
+        self.assertIsInstance(m["timing"], dict)
+
+    def test_average(self):
+        g, m = load("predict-result-average.json"), self.mine("P99")
+        self.assertIsNone(m["drivers"]); self.assertIsNone(m["timing"])
+        self.assertEqual(g["drivers"], m["drivers"])
+        self.assertEqual(sorted(g), sorted(m))
+        self.assertEqual([n["code"] for n in g["notes"]], [n["code"] for n in m["notes"]])
+        self.assertTrue(set(g["inputs"]) <= set(m["inputs"]))
+        self.assertEqual(m["micCal"]["id"], c.CAL_ID)
+
+
 if __name__ == "__main__":
     unittest.main()

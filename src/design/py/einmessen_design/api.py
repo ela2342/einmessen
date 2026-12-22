@@ -128,7 +128,7 @@ def call(meta, arrays):
         return verify.predict_at(s.measurements, d["params"], d["filters"], s.mic_cal, meta.get("positionId"),
                                  meta.get("measurementId"), cache=s.cache,
                                  predicted_average=(d.get("curves") or {}).get("predictedAverage"),
-                                 grid_f=(d.get("grid") or {}).get("f"))
+                                 grid_f=(d.get("grid") or {}).get("f"), design_mic_cal=d.get("micCal"))
     if op == "compareVerify":
         s = _session(meta)
         return verify.compare_verify(s.measurements, meta["design"], s.mic_cal, meta["verifyMeasurement"],

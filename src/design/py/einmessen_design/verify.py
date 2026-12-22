@@ -26,18 +26,21 @@ NOTES = {
                        "Deviations below about 300 Hz are expected, because room modes depend on position.",
     "no-snr": "The verify measurement carries no noise estimate (sigma2Raw): no SNR exclusion applied.",
     "timing-informational": "The mic is not at the design position: timing is informational only.",
+    "polarity-inconclusive": "Polarity could not be judged at a crossover (|ρ| < 0.3); see the magnitude check.",
 }
 DEV_TOL_DB, TIMING_TOL_MS, SNR_MIN_DB, NULL_DB = 1.5, 0.25, 20.0, 10.0
-# PENDING AE (worker-design proposal from synthetic tests): timing and polarity are judged in the LOW driver's half of
-# the crossover, where its share of the sum dominates; over [0.45, 2]·fc a sub error is diluted by the main (and the
-# band-mean GD jumps at summation nulls).
-TIMING_BAND_FC, POLARITY_BAND_FC = (0.3, 0.75), (0.45, 1.0)
+# design-spec v1.14 F-112: timing and polarity are judged in the LOW driver's half of the crossover, where its share
+# of the sum dominates (over [0.45, 2]·fc a low-driver error is diluted and the band-mean GD of a sum jumps at nulls).
+# High-side reference band: 1–4 kHz for a sub/main crossover, else [1.33, 3.3]·fc (mirrors the low side).
+TIMING_BAND_FC, POLARITY_BAND_FC, REF_BAND_FC = (0.3, 0.75), (0.45, 1.0), (1.33, 3.3)
+POLARITY_MIN_RHO = 0.3                         # |ρ| below → 'polarity-inconclusive' (F-112b)
 GUIDE_HZ, ALIGN_HZ, GD_REF_HZ = (35.0, 12500.0), (500.0, 2000.0), (1000.0, 4000.0)
 
 
 def verify_window(params):
     """IR window for a verify measurement: the design window, opened on the left to −max(0.6 s, preS + 0.1 s) so the
-    filters' pre-ringing is kept (METHOD §11: live checks −0.6 … +0.5 s; a −20 ms window distorts the bass). PENDING AE."""
+    filters' pre-ringing is kept (design-spec F-113; METHOD §11: live checks −0.6 … +0.5 s). The prediction Z keeps the
+    design window (its pre-ringing is in Hw); only the verify H needs the longer start."""
     w = dict(params["irWindow"])
     w["startS"] = -max(0.6, params["fir"]["preS"] + 0.1)
     w["fadeInS"] = 0.05
@@ -169,7 +172,7 @@ def _mic(cal, params):
 
 
 def predict_at(measurements, params, filters, mic_cal, position_id, measurement_id=None, cache=None,
-               predicted_average=None, grid_f=None):
+               predicted_average=None, grid_f=None, design_mic_cal=None):
     """PredictResult (architecture §13.5). filters: DesignResult.filters (float32 taps, preDelaySamples)."""
     pz = _prediction(measurements, params, filters, mic_cal, position_id, measurement_id, cache)
     if pz is None:
@@ -177,10 +180,16 @@ def predict_at(measurements, params, filters, mic_cal, position_id, measurement_
             raise ValueError(f"predict: no design measurement at position {position_id!r} and no predictedAverage")
         fl = np.asarray(grid_f, dtype=float)
         pa = np.asarray(predicted_average, dtype=float)
+        curve = {"magDb6": _f32(pa), "magDb3": _f32(_resmooth_log(pa, fl, 1 / 3))}
+        # the spatial average is one curve (over positions × inputs); listed under every input key like 'position'
+        plan = topology.resolve(params)
+        legacy = not params.get("topology")
+        keys = ["+".join(d for d, _ in plan.of_input[i["id"]]) if legacy else i["id"]
+                for i in plan.inputs if plan.of_input[i["id"]]]
         return {"schemaVersion": 1, "source": "average", "positionId": position_id, "measurementId": None,
                 "designVersion": DESIGN_VERSION, "grid": {"f": _f32(fl)},
-                "inputs": {"average": {"magDb6": _f32(pa), "magDb3": _f32(_resmooth_log(pa, fl, 1 / 3))}},
-                "drivers": None, "timing": None, "micCal": None, "notes": [_note("average-no-take")]}
+                "inputs": {k: dict(curve) for k in keys},
+                "drivers": None, "timing": None, "micCal": design_mic_cal, "notes": [_note("average-no-take")]}
     grid, plan = pz["grid"], pz["plan"]
     inputs, timing = {}, {}
     for i, z in pz["Z"].items():
@@ -331,16 +340,21 @@ def compare_verify(measurements, design, mic_cal, verify_measurement, position_i
             zr, hr = Z * np.exp(2j * np.pi * grid.f * tz), H * np.exp(2j * np.pi * grid.f * th)
             for e in _xo_edges(plan, iid):
                 fc = e["fcHz"]
-                # ΔGD = [GD(H) in the timing band − GD(H) in 1–4 kHz] − [same for Z]: the reference cancels the bulk
+                low_is_sub = any(plan.kind(d) == "sub" and plan.by_id[d]["band"].get("high") == e["id"]
+                                 for d, _ in plan.of_input[iid])
+                ref = GD_REF_HZ if low_is_sub else (REF_BAND_FC[0] * fc, REF_BAND_FC[1] * fc)
+                # ΔGD = [GD(H) in the timing band − GD(H) in the high-side reference] − [same for Z] (F-112)
                 dgd = (_phase_slope_ms(hr, zr, grid, TIMING_BAND_FC[0] * fc, TIMING_BAND_FC[1] * fc)
-                       - _phase_slope_ms(hr, zr, grid, *GD_REF_HZ))
+                       - _phase_slope_ms(hr, zr, grid, *ref))
                 band = (grid.f >= POLARITY_BAND_FC[0] * fc) & (grid.f <= POLARITY_BAND_FC[1] * fc)
                 rho = float(np.real(np.sum(np.conj(zr[band]) * hr[band])) / np.sum(np.abs(zr[band]) * np.abs(hr[band])))
-                pol = 1 if rho >= 0 else -1
-                res["timing"].append({"edge": e["id"], "fcHz": fc, "deltaGdMs": dgd, "toleranceMs": TIMING_TOL_MS,
-                                      "polarityCorrelation": rho,
+                pol = None if abs(rho) < POLARITY_MIN_RHO else (1 if rho > 0 else -1)
+                if pol is None:
+                    notes.append(_note("polarity-inconclusive"))
+                res["timing"].append({"edge": e["id"], "fcHz": fc, "referenceHz": [float(ref[0]), float(ref[1])],
+                                      "deltaGdMs": dgd, "toleranceMs": TIMING_TOL_MS, "polarityCorrelation": rho,
                                       "withinTolerance": bool(abs(dgd) <= TIMING_TOL_MS), "polarity": pol,
-                                      "polarityOk": pol == 1, "informational": not mic_at_position})
+                                      "polarityOk": pol != -1, "informational": not mic_at_position})
         res["pass"] = res["pass"] and all(t["polarityOk"] and (t["withinTolerance"] or t["informational"])
                                           for t in res["timing"])
         key = pz["keys"][iid] if pz is not None and iid in pz["keys"] else iid

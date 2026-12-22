@@ -158,7 +158,7 @@ export function createDesignClient(opts = {}) {
     async predict(design, { positionId, measurementId = null, sessionKey, ...o } = {}) {
       const key = sessionKey ?? current;
       await useSession(key, o);
-      const slim = { params: design.params, filters: design.filters,
+      const slim = { params: design.params, filters: design.filters, micCal: design.micCal ?? null,
         curves: { predictedAverage: design.curves?.predictedAverage ?? null }, grid: { f: design.grid?.f ?? null } };
       return call({ op: 'predict', sessionKey: key, design: slim, positionId, measurementId }, o);
     },
