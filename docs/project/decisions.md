@@ -1,0 +1,280 @@
+# Decisions
+
+Append-only. Superseding decisions reference the decision they replace.
+
+## D-001: Browser-only, no server (2026-12-22)
+
+**Context:** The spike (`spike/README.md`) tested discrete multichannel output, raw mic input, sample-accurate simultaneous
+measurement and Python in the browser.
+**Decision:** einmessen is a single-page app without a server component. Audio via WebAudio (`AudioContext` with `sinkId`,
+discrete channels, mic via `getUserMedia` with EC/NS/AGC off). Filter design in Python via Pyodide (numpy/scipy).
+Offline-capable as a PWA later.
+**Rationale:** All spike tests passed. Timing matches REW to within 0.001–0.02 ms. Drift 8 ppm, correctable. Pyodide loads in about 3 s,
+core operations take about 20–40 ms.
+**Impact:** No backend. A static file server only for development (`python3 -m http.server --bind 127.0.0.1 8765`).
+
+## D-002: Strict cut only (2026-12-22)
+
+**Context:** The owner's standing preference (also mugge D-009).
+**Decision:** No filter may be above 0 dB at any frequency, also checked after windowing.
+**Rationale:** Headroom, sub excursion, and boosts into room nulls do nothing but add ringing.
+**Impact:** Target level is chosen robustly (percentile, dips excluded); the bass shelf comes from cutting above it.
+
+## D-003: Filter sets per application (2026-12-22)
+
+**Context:** mugge assumed one minimum-phase set for every mode.
+**Decision:** Multiple filter sets per venue are allowed, e.g. DJ (linear-phase crossover + low-end phase correction, long) and
+live (short minimum phase, minimal latency).
+**Rationale:** Linear phase with phase correction was clearly better in the listening test; live mode needs latency < 20 ms.
+**Impact:** The design produces variants; the export carries the latency (pre-delay) in its metadata.
+
+## D-004: Pre-ringing can be acceptable (2026-12-22)
+
+**Context:** Listening test of the rew-api variants CA vs CA0.
+**Decision:** Pre-ringing from the linear-phase crossover and the low-end phase correction is acceptable where it's justified.
+**Rationale:** Not audible on the test track; kick and bass sounded markedly tighter.
+**Impact:** The UI shows pre-ringing and latency transparently per variant, and the user picks.
+
+## D-005: Long filters allowed (2026-12-22)
+
+**Context:** The phase-corrected sub filter needs about 1.2 s (57,600 taps @ 48 kHz).
+**Decision:** Filter length isn't capped at 16,384. Plenty of compute is available.
+**Rationale:** Owner: "57600 taps is fine". Latency (= pre-delay) is the real limit, not CPU.
+**Impact:** Export supports any length; mugge's coeffs_store/verify must allow longer filters when re-integrated.
+
+## D-006: Measurement method: periodic multi-noise + Hadamard (2026-12-22)
+
+**Context:** The owner's idea (decorrelated noise per channel); the spike validated it.
+**Decision:** Main stimulus: periodic pink noise per channel (L = 65536, own random phases/seed), Hadamard sign pattern over
+4 segments, each segment 2 periods (cyclic prefix), two-pass drift correction (lag fit → Lanczos-3 resampling), then exact
+separation H_c = (Σ ±Y_seg/4) / X_c. SNR/coherence per frequency from the block-to-block variation.
+**Rationale:** Spike: drift 8 ppm corrected, L/R about 60 dB separation, sub−L timing = REW to within 0.001 ms.
+**Impact:** Up to 4 channels at once (more → larger Hadamard matrix). Sweeps are optional/later.
+
+## D-007: Audio safety for autonomous tests (2026-12-22)
+
+**Context:** The owner is away and has authorised autonomous tests with the Playwright browser.
+**Decision:** Autonomous tests may play **only pink noise** (including the multi-noise stimulus), **at most −35 dBFS RMS per
+channel**, on channels 1–3 (L, R, Sub). No sweeps, sines, bursts above that level, or other signals. Never change the
+REAPER/REW state (routing, faders, plugins). Output only via BlackHole.
+**Rationale:** Owner: "as long as you stay at -35 db and play pink noise, we're good". The owner has set the REAPER channels so
+this is safe.
+**Impact:** The app has a hard level cap (default −30 dBFS RMS); test code sets −35 explicitly. Every playback has fades and stops itself.
+
+## D-008: No commits while the owner is away (2026-12-22)
+
+**Context:** Rule 13 (stakeholder approval) and the owner's global rule "commit only when asked". The owner asked for one commit
+(the spike state, `b06ca0b`) and asked for state to be kept on disk.
+**Decision:** Further work stays uncommitted in the working tree until the owner is back. State is tracked on disk in `docs/project/`.
+**Rationale:** Commits and pushes are the owner's call; the GitHub repo doesn't exist yet anyway (tokens invalid, see status.md).
+**Impact:** No Change Manager during this session phase.
+
+## D-009: Lean team roster (2026-12-22)
+
+**Context:** The owner asked: "read the team orchestration protocol, build a team". Greenfield single-repo project, no deployment.
+**Decision:** Core: PM, Architect, Audio Engineer, UX Specialist, QE, Advocatus Diaboli; workers: engine, design, ui. No CM (D-008),
+security or technical writer (rationale in `.claude/team/config.md`).
+**Rationale:** Proportional to the project; keeps the protocol's quality gates (consultation, test, review).
+**Impact:** See `.claude/team/config.md`. `TeamCreate` isn't available in this environment; agents are spawned as named agents.
+
+## D-010: Owner selects US-001…US-005 (2026-12-22)
+
+**Context:** The owner: "make it so … see what you can do … Make sure the UI looks slick, is usable and easy to understand, tooltips
+everywhere, good flows, good information density suitable for engineers."
+**Decision:** The stories for the measurement engine, the SPA shell + UX, the design pipeline in Pyodide, validation against REW
+and persistence/export (US-001…US-005 in `user-stories.md`) count as **selected** by the owner.
+**Rationale:** An explicit instruction to implement this scope autonomously.
+**Impact:** The team implements these stories; owner acceptance (done) happens after the owner returns.
+
+## D-011: Strict output limits are the default; only the owner widens them, outside the UI (2026-12-22)
+
+**Context:** AD challenge: the D-007 limits applied only with `?test=1`; Playwright can click through the safety checklist itself, and the UX spec
+allowed raising the cap in Settings. In the spike, a failed `sinkId` silently fell back to the system default device (possibly MacBook
+speakers or the USBStreamer directly, bypassing REAPER).
+**Decision:** (1) The app's **default** is the D-007 limit: only pink noise/multi-noise, ≤ −35 dBFS RMS per channel, at most 3 output channels.
+(2) It can be widened **only by the owner** via a local, non-versioned config file (e.g. `local-limits.json`, git-ignored), not via the UI, a URL parameter or
+the console in normal use. (3) If the selected output device can't be set, the app **refuses** to play (no fallback). (4) There's a stop
+mechanism that doesn't depend on the main thread (e.g. a watchdog on the audio side that mutes when the heartbeat is missing).
+**Rationale:** Implements D-007 robustly against automation and mistakes; the owner keeps control. Reversible.
+**Impact:** Architecture §3.1, UX spec (level control/Settings), test plan (tests that prove the limits hold). Superseded or
+widened only by the owner.
+
+## D-012: UI stack: Preact + htm + uPlot, vendored, no build step (2026-12-22)
+
+**Context:** Architect (architecture.md v0.3), after the AD challenge.
+**Decision:** Plain ES modules without a build step; Preact + htm for views, uPlot for plots; files vendored locally in `vendor/`,
+SHA-256 pinned, loaded via an import map.
+**Rationale:** No build tooling, offline-capable, small footprint; uPlot is fast for large traces.
+**Impact:** worker-ui vendors and pins; changes to the vendored libraries go through the Architect.
+
+## D-013: einmessen's design core as the successor implementation of the method (2026-12-22) — *owner confirmation pending*
+
+**Context:** Architect: mugge's `room_correction` depends on soundfile/yaml/file I/O and assumes 16,384 taps; the method is in rew-api.
+**Decision:** `einmessen_design` (Python, Pyodide-capable) is the successor implementation of the method; on re-integration mugge imports
+einmessen_design (not the other way round).
+**Rationale:** One implementation of the method instead of two diverging ones; matches D-005 (long filters).
+**Impact:** Affects mugge's architecture (D-001/D-088 there) → the owner confirms this when they're back.
+
+## D-014: Concrete safety mechanism for D-011 (2026-12-22)
+
+**Context:** Architect + AD (architecture.md §3.1, challenges.md §1); details D-011.
+**Decision:** A `SafetyPolicy` that is strict by default (only pink/multi-noise, ≤ −35 dBFS RMS, channels 1–3, output only to the BlackHole device),
+independent of any dialog or URL parameter. Widened only via the owner-only file `local/safety-unlock.json` (git-ignored) with
+an **absolute ceiling of −30 dBFS RMS**. **Agents and tests never create or change anything under `local/`.** Plus a watchdog/gate on the audio
+side (`io/gate-worklet.js`) that mutes when the main-thread heartbeat is missing.
+**Rationale:** D-011 made concrete; the file name from D-011 ("local-limits.json") is replaced by `local/safety-unlock.json`.
+**Impact:** worker-engine owns `src/engine/io/safety-policy.js` and `io/gate-worklet.js`; the QE tests that the limits hold.
+
+## D-015: Refinements to the measurement method (refines D-006) (2026-12-22)
+
+**Context:** Audio Engineer, `docs/engine-spec.md` §11 (departures from D-006 and the US-001 AC).
+**Decision:**
+1. Drift resampling with a **Kaiser sinc (32 taps)** instead of Lanczos-3 (Lanczos-3: −2.2 dB / −11 dB time-varying error at 20 kHz → HF noise/crosstalk).
+2. **Hadamard row 0 stays unused** (it collects even-order distortion). 1–3 channels: M=4, rows 1–3; 4 channels: M=8.
+   *(Under review: intermodulation through row products, see the consultation with the AE; may be adjusted via a follow-up decision.)*
+3. Stimulus band **16 Hz–21 kHz**, valid analysis band **20 Hz–20 kHz**.
+4. Analysis windows are **shifted by the detected arrival** → latency may exceed one period.
+5. Two quality figures, not interchangeable: **E-37b** broadband IR peak/noise (the old "≥ 50 dB L/R" criterion) and **Q10** per-frequency quality
+   (E-37a, live threshold ≥ 25 dB, provisional until the first engine run).
+**Rationale:** Numerically justified in engine-spec.md; avoids errors the spike didn't yet show.
+**Impact:** The US-001 AC are updated (PM); architecture.md follows engine-spec.md for method details.
+
+## D-016: Mic calibration as a view, level cap rejects, timing convention; Hadamard rows stay (2026-12-22)
+
+**Context:** Contradiction architecture v0.4 (cal in the engine) vs. engine-spec v1.1 (cal in design/display); AD measurement: cal before windowing
+deviates by up to 0.075 dB on the sub from rew-api (`docs/challenges.md` V-1). Open Hadamard question from D-015.
+**Decision (architecture.md v1.0, binding):**
+1. **Stored measurement data is never calibrated.** Calibration is a view, applied **exactly once by each of exactly two consumers**:
+   the design (`src/design/py/…/spectra.py`, after the IR window as in rew-api) and the display (`src/engine/cal.js`). Test hook A21: JS vs. Python
+   golden ≤ 0.001 dB; a constant +3 dB calibration → exactly −3 dB.
+2. **Level cap: reject, never clamp** (`SafetyError 'level-above-cap'` in buildPlan and governor). An unlock file > −30 dBFS RMS or
+   unparseable → rejected as a whole, strict default stays active (refines D-014).
+3. **Timing:** `t0S = D_shift/fs` on the measurement's own axis, `timeRefS` = peak of the reference main (REW import = 0); the design uses `t0S − timeRefS`, float64.
+4. **Hadamard rows 1–3 stay** for 1–3 channels (closes the D-015 caveat): intermodulation via row products would need a nonlinearity shared by both
+   channels. The only shared stage is the mic chain (UMIK-1), whose nonlinearity is negligible at measurement levels (~75–80 dB SPL).
+**Rationale:** Excludes 0×/2× calibration by construction, keeps the bit-exact EA reproduction valid, fail-safe level behaviour.
+**Impact:** worker-engine: `cal.js` only as a display view, no calibration in stored data. worker-design: cal code stays in spectra.py
+(after the window). The AE aligns engine-spec.md (E-11, E-33/34, E-42).
+
+## D-017: Hadamard row assignment (follow-up to D-015/D-016) (2026-12-22)
+
+**Context:** AE ruling (engine-spec v1.2 E-07 / §1.2) on intermodulation via Hadamard row products.
+**Decision:** 1–3 channels: **M=4, rows {1,2,3}**. 4 channels: **M=8, rows {1,2,4,7}** (all pairwise products 3, 5, 6 land on unused rows;
+triple products unavoidable and negligible). Precondition: one output per speaker, no digital summing of measured channels into another
+speaker's feed.
+**Rationale:** The only shared nonlinearity is mic + preamp + ADC; UMIK-1 at ~80 dB SPL is ~50 dB below 1 % THD → IM2 ≈ −90 dB re signal,
+below the room noise. M=8 for 3 channels would cost double the measuring time with no benefit.
+**Impact:** Engine stimulus/analysis per E-07; replaces the "under review" note in D-015.
+
+## D-018: Live test protocol: read-only chain snapshot + level ladder (2026-12-22)
+
+**Context:** CLAUDE.md (orchestrator) required a read-only REAPER snapshot before live output; the AE ruled the level ladder instead and
+classed read-only REAPER calls as forbidden. Both are compatible with D-007 (reads aren't changes; −50 dBFS < −35 dBFS).
+**Decision:** Every live session needs **both**: (1) the **read-only snapshot** (script only reads, no Set*/SetTrackStateChunk, reviewed by the AD
+before its first use) compared with the owner-authorised reference; if anything would be louder or can't be read → no sound.
+(2) The AE's **level ladder**: pink noise per channel from −50 dBFS in steps up to at most −35 dBFS RMS; abort and wait for the owner if
+the mic levels deviate from the expected range (thresholds in engine-spec / test-plan).
+**Rationale:** The snapshot catches routing/plugin changes before the first sound; the ladder measures what actually comes out of the speakers.
+**Impact:** QE: checklist + scripts; AE: ladder thresholds. CLAUDE.md is consistent with this.
+
+## D-019: Design curves already calibrated; cut-only by construction via equal trim (2026-12-22)
+
+**Context:** AD V-2 (architecture v1.0.1) and AD T-3 / AE ruling on cut-only in flat rooms.
+**Decision:** (1) The design result's curves are the only calibrated product (with micCal ID + SHA-256); they **never** get the display calibration
+(plot series are marked measurement vs. design; A21 extended to the Design view, Analyze vs. Design ≤ 0.01 dB). Addendum to D-016.
+(2) **Cut-only is guaranteed by construction:** if windowing pushes any channel of a set above 0 dB, **all channels of the set are trimmed
+equally** and the trim is recorded (relative balance preserved, export never blocked by ripple).
+**Rationale:** Excludes double calibration in the display; makes D-002 robust without blocking flat rooms.
+**Impact:** worker-ui (plot series), worker-design (D3 trim), QE (A21, A9).
+
+## D-020: Read-only REAPER access only through a whitelist (addendum to D-018) (2026-12-22)
+
+**Context:** The AE's objection: reapy is a risky interface (the server executes any named function; METHOD.md §14).
+**Decision:** The D-018 snapshot (`tests/live/chain_snapshot.py`) accesses REAPER **only through a whitelist wrapper** that allows exclusively
+`Get*`/`Count*`/`Enum*` RPR functions and read-only reapy properties, and aborts on any other name before the call. No `Set*`, no
+`SetTrackStateChunk`, no actions. AD review before the first run.
+**Rationale:** Turns "read-only" from a convention into a technical guarantee; the snapshot's benefit (catching changes before the first sound) stays.
+**Impact:** QE implements; the AE's level ladder stays mandatory in addition.
+
+## D-021: Preset "live" is minimum phase; EA0 stays as a low-latency DJ preset (2026-12-22)
+
+**Context:** AD DS-1 (challenges.md §11): preset `live` = EA0 (linear-phase L-R4, 50 ms latency) contradicts D-003 (live: short minimum phase,
+latency < 20 ms for the singer). The design core doesn't offer a minimum-phase crossover yet.
+**Decision:** (1) `live` = **minimum phase**: minimum-phase L-R4 crossover, minimum-phase sub HP, no low-end phase correction, pre-delay only as long
+as the window needs (target ≤ 10 ms total filter latency); the sub alignment scan runs on that phase. (2) EA0 stays as its own preset
+(e.g. `dj-lowlatency`, 50 ms). (3) `dj` = EA unchanged.
+**Rationale:** Follows directly from the owner decision D-003 (Rule 12); no owner question needed.
+**Impact:** The AE specifies it in design-spec.md; worker-design implements; UX/UI show latency per variant.
+
+## D-022: Refinement of D-021 (live ≤ 15 ms, EA0 = "short") (2026-12-22)
+
+**Context:** AE, design-spec v1.1 (implementing D-021).
+**Decision:** `live` = everything minimum phase (minimum-phase L-R4 via cepstrum, sums flat ≤ 0.0034 dB; no AP), pre-delay 5 ms; a negative sub delay
+goes onto the mains (the system stays causal) → **total latency ≤ 15 ms** (replaces the "≤ 10 ms" target of D-021; D-003's < 20 ms is met).
+EA0 is the preset **`short`** (A8 reference); `dj` = EA. Also: makeup from smoothed values; the bass cluster is a user tag; warning for a
+self-derived roll-off with the cluster on.
+**Rationale:** 5 ms of pre-delay is enough for the windowing; moving the delay onto the mains avoids non-causal sub filters.
+**Impact:** Format: `crossover.phase`, latency per filter, preset `short` (architect); UX labels (UX specialist); implementation worker-design.
+
+## D-023: Final preset names and live latency (supersedes D-022 in these points) (2026-12-22)
+
+**Context:** AE design-spec v1.2 tightens D-022 again; D-022/architecture v1.0.3/UX v1.3 still say "short" and ≤ 15 ms.
+**Decision:** Preset names are **final and frozen**: `dj` (= EA, linear-phase XO + low-end phase correction, 500 ms), **`dj-lowlatency`** (= EA0,
+linear-phase XO, 50 ms; A8 reference), `live` (everything minimum phase). `live`: pre-delay 2 ms / fade-in 1 ms, alignment scan on the live phase in
+the range ±8 ms (a negative sub delay goes onto the mains; warning at the range limit), **every filter ≤ 10 ms latency**. Tests per design-spec v1.2 F-44.
+Further renames only with an owner decision.
+**Rationale:** Avoids churn between documents; ≤ 10 ms gives margin to D-003's < 20 ms.
+**Impact:** The architect and UX specialist bring architecture/ux-spec to "dj-lowlatency" and ≤ 10 ms; the PM adjusts the US-003 AC.
+
+## D-024: No arbitrary page code during live sound (follow-up to D-011/D-014, AD SP-1) (2026-12-22)
+
+**Context:** AD review of the engine safety path (`docs/challenges.md` §12). Even with a frozen policy, code run in the page
+(DevTools console, Playwright `browser_evaluate` / `browser_run_code`) can always create its own `AudioContext` and bypass the governor.
+**Decision:** While a live session is possible (audio device BlackHole reachable, live test running or prepared),
+agents and tests may run page code **only read-only** (reading state/DOM/measurement results); no code that creates or changes
+audio objects, no import/call of engine functions outside the app's UI flow. Live sound is started only through the app's UI or
+the QE harness reviewed by the AD. Simulated tests (`?adapter=sim` without a real output) are unaffected.
+**Rationale:** Closes the residual risk of SP-1 procedurally, since it can't be closed technically.
+**Impact:** QE: the live checklist gets this point; AD reviews live harnesses. Applies in addition to D-007/D-018/D-020.
+
+## D-025: Output device narrowed to BlackHole 16ch (tightens D-014, AD SP-5) (2026-12-22)
+
+**Context:** AD SP-5: `/^BlackHole/` also matches "BlackHole 2ch" and user-named aggregate devices (e.g. "BlackHole + USBStreamer").
+The owner-authorised REAPER routing (D-007) refers to inputs 1–3 of **BlackHole 16ch**. The actual Chrome label (spike protocol
+`~/Downloads/einmessen spike.pdf`) is **"BlackHole 16ch (Virtual)"**, so an exact `^BlackHole 16ch$` would refuse the right device (AE).
+**Decision:** The strict policy allows only outputs whose label matches `/^BlackHole 16ch\b/` **and** whose
+`destination.maxChannelCount === 16` after `open()`. Anything else → refuse (no fallback, D-011). Widening only through the owner's
+unlock file (D-014).
+**Rationale:** Tightening within the owner's instruction "only via BlackHole" and the authorised routing; reversible, so no owner decision
+needed (Rule 12). Two features (name + channel count) make a renamed aggregate device less likely to slip through.
+**Impact:** worker-engine implements in `safety-policy.js`/`webaudio.js` (BUG-005) with tests, including the label "BlackHole 16ch (Virtual)" → allowed,
+"BlackHole 2ch" / "BlackHole + USBStreamer" / 16ch label with maxChannelCount ≠ 16 → refused.
+
+## D-026: Exact BlackHole label (supersedes D-025 for the label rule) (2026-12-22)
+
+**Context:** Architect ruling (architecture §3.1) at the same time as D-025. D-025's `/^BlackHole 16ch\b/` would also accept an aggregate device named
+"BlackHole 16ch + USBStreamer" (word boundary after "16ch") — a hole.
+**Decision:** The strict policy allows only outputs whose label matches **exactly** `/^BlackHole 16ch( \(Virtual\))?$/` **and** whose
+`destination.maxChannelCount === 16` after `open()` (the stricter of the architect's "≥ 3" and D-025's "=== 16"). Anything else → refuse.
+**Rationale:** Exact name (architect) + channel count (AE/D-025) combined; tighter than both individual proposals.
+**Impact:** worker-engine (BUG-005), tests as in D-025 plus "BlackHole 16ch + USBStreamer" → refused. The QE verifies the real Chrome label
+via `enumerateDevices()` without sound.
+
+## D-027: Commit regularly, without waiting for the owner (supersedes D-008) (2026-12-22)
+
+**Context:** Owner: "Keep committing. This is how you roll back if you break something by accident. Do not wait for me."
+**Decision:** Commits are made regularly and autonomously (at least after every verified work package), by a Change Manager
+(`change-manager`). Local commits only; push as soon as the GitHub repo/auth exists (status.md). No history rewriting
+(no rebase/amend/force) of existing commits; never commit `local/`, `vendor/pyodide/`, `tests/fixtures/private/`, `tests/fixtures/rew/` or
+`tests/reports/`.
+**Rationale:** Commits are the rollback mechanism; the owner has delegated the decision.
+**Impact:** The orchestrator spawns the Change Manager; `.claude/team/config.md` Git Workflow is updated.
+
+## D-028: Owner confirms the REAPER reference state; the limit is manual in REAPER (2026-12-22)
+
+**Context:** Open question in status.md: the REAPER reference snapshot was taken by an agent (approvedByOwner=false).
+**Decision:** Owner: "Limit for now is manual using REAPER, so your read is correct." The snapshot state (ReaVerbs on Tops/Sub bypassed,
+faders as the owner set them) is the owner-authorised reference for D-018. The effective level limit downstream of the app is the owner's
+manual REAPER fader setting. The app's limits (D-007/D-014/D-026) stay in place in addition.
+**Rationale:** Explicit owner confirmation.
+**Impact:** The QE marks the reference as approved by the owner (quoting this). Every deviation from the reference still means no sound (D-018).

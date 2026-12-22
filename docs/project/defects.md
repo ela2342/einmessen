@@ -1,0 +1,89 @@
+# Defects
+
+Format: see `~/mobile/gabriela-bogk/team-protocol/project-state/format.md` (BUG-NNN, severity critical/high/medium/low).
+Critical and high defects block DoD.
+
+
+## BUG-001: SP-1: safety policy can be widened without local/ (2026-12-22)
+
+**Severity:** high
+**Status:** open
+**Found in:** `src/engine/io/*` (engine safety path)
+**Affects:** US-001 (blocks any live sound; D-007, D-011, D-014)
+**Found by:** Advocatus Diaboli, review of the engine safety path (`docs/challenges.md` section 12, SP-1)
+**Owner:** worker-engine
+
+**Description:** `governor.policy` is writable and `createSafetyPolicy()` is exported, so any module or console code can set a policy with arbitrary device and channels (e.g. directly to the USBStreamer, bypassing REAPER's gain staging), contradicting D-011/D-014. Demanded: do not export `createSafetyPolicy` to the browser (Node-only factory), private `#policy` with getter only and a frozen instance, adapter remembers the policy at `open()` and refuses `play()` on mismatch, plus a test. Residual risk (hand-written console code can create its own AudioContext) to be documented; during live tests `browser_evaluate` is read-only.
+
+**Root cause:** see challenges.md section 12 SP-1.
+
+## BUG-002: SP-2: 'only pink noise' is only a label (2026-12-22)
+
+**Severity:** high
+**Status:** open
+**Found in:** `src/engine/io/*` (engine safety path)
+**Affects:** US-001 (blocks any live sound; D-007, D-011, D-014)
+**Found by:** Advocatus Diaboli, review of the engine safety path (`docs/challenges.md` section 12, SP-2)
+**Owner:** worker-engine
+
+**Description:** `check()` trusts `program.signalType`. Any buffer with RMS <= -35 dBFS and peak <= -12 dBFS plays (sine, click train, burst, DC), which D-007 forbids. Demanded: provenance check in the governor (regenerate the expected buffer from seed/level/plan and require bit-identical periods up to the sign pattern), or the governor builds the buffers itself.
+
+**Root cause:** see challenges.md section 12 SP-2.
+
+**AE ruling (challenges.md section 12):** provenance by regeneration from the plan (bit-identical / SHA-256) is accepted; the RMS is measured by the governor over the plan's periods (maximum over complete periods L; a buffer shorter than L is measured whole, without fades). AD condition applies for the re-review.
+
+## BUG-003: SP-3: fade and window parameters are caller-supplied and unchecked (2026-12-22)
+
+**Severity:** high
+**Status:** open
+**Found in:** `src/engine/io/*` (engine safety path)
+**Affects:** US-001 (blocks any live sound; D-007, D-011, D-014)
+**Found by:** Advocatus Diaboli, review of the engine safety path (`docs/challenges.md` section 12, SP-3)
+**Owner:** worker-engine
+
+**Description:** `program.fade`, `program.playFrames` and `program.periodSamples` are taken unchecked: no fade-in is possible (step at full level), and the RMS window can be made to hide a loud part. `buildPlan` allows `tFadeS` down to 1 sample. Demanded: governor enforces fadeFrames = round(0.05*fs), fadeInEndFrame, fadeOutStartFrame, playFrames === buffer.length, duration <= maxDurationS, RMS over a fixed 65536-sample sliding window (hop <= 16384), and `buildPlan` tFadeS === 0.05.
+
+**Root cause:** see challenges.md section 12 SP-3.
+
+**AE ruling (challenges.md section 12):** fixed 50 ms fade accepted.
+
+## BUG-004: SP-4: peak limit not relative to the declared level (crest rule) (2026-12-22)
+
+**Severity:** medium
+**Status:** open
+**Found in:** `src/engine/io/*` (engine safety path)
+**Affects:** US-001 (blocks any live sound; D-007, D-011, D-014)
+**Found by:** Advocatus Diaboli, review of the engine safety path (`docs/challenges.md` section 12, SP-4)
+**Owner:** worker-engine
+
+**Description:** The peak limit of -12 dBFS is 23 dB above the cap and allows bursts. Demanded: additionally peak <= declared level + 14.0 + 0.1 dB (crest rule), keeping -12 dBFS as the absolute ceiling.
+
+**Root cause:** see challenges.md section 12 SP-4.
+
+**AE ruling (challenges.md section 12):** peak <= min(level + 14.1 dB, -12 dBFS) accepted.
+
+## BUG-005: SP-5: output device match too broad (exact name '^BlackHole 16ch$') (2026-12-22)
+
+**Severity:** medium
+**Status:** open
+**Found in:** `src/engine/io/*` (engine safety path)
+**Affects:** US-001 (blocks any live sound; D-007, D-011, D-014)
+**Found by:** Advocatus Diaboli, review of the engine safety path (`docs/challenges.md` section 12, SP-5)
+**Owner:** worker-engine
+
+**Description:** The pattern `'^BlackHole'` also matches 'BlackHole 2ch' and user-named aggregate/multi-output devices that could route directly into the interface. Demanded: strict policy `^BlackHole 16ch$` (D-007).
+
+**Root cause:** see challenges.md section 12 SP-5.
+
+## BUG-006: SP-6: raw-input check accepts undefined for EC/NS/AGC (2026-12-22)
+
+**Severity:** low
+**Status:** open
+**Found in:** `src/engine/io/*` (`rawInputOk`)
+**Affects:** US-001 (E-16)
+**Found by:** Advocatus Diaboli, review of the engine safety path (`docs/challenges.md` section 12, SP-6)
+**Owner:** worker-engine
+
+**Description:** `rawInputOk` accepts `undefined` for echoCancellation/noiseSuppression/autoGainControl (`!== true`), but E-16 demands `false`. Chrome reports the fields, so in practice it is fine. Required: strict comparison, each of the three must be exactly `=== false`.
+
+**Root cause:** loose comparison.

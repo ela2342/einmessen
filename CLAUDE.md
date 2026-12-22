@@ -2,6 +2,14 @@
 
 Read `README.md` first (goal, architecture, the owner's decisions).
 
+## Current Mission
+Measurement engine + SPA + Pyodide design pipeline (US-001…US-005, selected per D-010). Details and status: `docs/project/status.md`.
+
+## Team process
+Protocol: `~/mobile/gabriela-bogk/team-protocol/orchestration.md`. Project config: `.claude/team/config.md`,
+consultation matrix: `.claude/team/consultation-matrix.md`, project lessons: `.claude/team/lessons-learned.md`.
+State: `docs/project/` (stories, status, decisions, defects). **ToDos, stories and bugs live there, not in this file.**
+
 ## Related
 - `../rew-api/design/METHOD.md` — the method developed with REW, with the rationale for every step. **The reference.**
 - `../rew-api/scripts/design_fir.py` — numpy implementation of that method.
@@ -15,10 +23,16 @@ Read `README.md` first (goal, architecture, the owner's decisions).
 - **Level safety:** every audio output has a hard cap, fade ramps and an emergency stop. The amp chain is far
   more powerful than needed. Warn the owner before anything produces sound; she chooses the level.
 - Be clear about direct output to the USBStreamer: that bypasses REAPER's attenuation (−27/−25 dB).
-- With ReaVerb **bypassed**, REAPER passes at 0 dB (the wet attenuation is gone too). Check the chain state before any output.
-- Commit only when asked.
+- With ReaVerb **bypassed**, REAPER passes at 0 dB (the wet attenuation is gone too).
+- **Chain check before any live output = read only** (D-007 forbids only changes): read the REAPER state (track volumes, FX enabled/bypass,
+  ReaVerb wet/dry, routing) without writing, and compare it with the **reference snapshot** of the owner-authorised state (2026-12-22:
+  ReaVerbs on Tops/Sub bypassed, faders as the owner left them). If anything would be louder than the reference (higher fader/wet,
+  newly unbypassed FX with gain > 0 dB, different routing) or can't be read → **don't play**, report to the orchestrator.
+  Plus at the start of every live session the **level ladder** (pink noise −50 → at most −35 dBFS RMS per channel, abort if the mic levels look wrong). Both: D-018.
+- Commit regularly via the Change Manager (D-027); never commit local/ or private fixtures.
+- Autonomous tests: only pink noise, ≤ −35 dBFS RMS, channels 1–3, never change REAPER/REW (D-007).
 
-## ToDo
+## ToDo (historical; new work items → `docs/project/user-stories.md` and `defects.md`)
 - [x] Spike T1, T3–T5 passed (2026-12-22, results in `spike/README.md`): browser-only works; T4 timing matches REW within 0.02 ms
 - [x] Spike T2: Ch 1/2/3 play L/R/Sub correctly (owner, 2026-12-22)
 - [x] Decided after the spike: browser-only (WebAudio + Pyodide), no helper needed

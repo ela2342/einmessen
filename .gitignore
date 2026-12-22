@@ -3,3 +3,14 @@ node_modules/
 __pycache__/
 *.pyc
 .playwright-mcp/
+tests/fixtures/private/
+
+# owner-only safety unlock (D-014): agents and tests never create or change anything here
+local/
+# vendored Pyodide (large, fetched separately)
+vendor/pyodide/
+# generated test data and reports (tests/fixtures/make_fixtures.py)
+tests/fixtures/rew/
+tests/reports/
+# REAPER reference snapshot (owner state; tests/live/chain_snapshot.py)
+tests/live/reference/
