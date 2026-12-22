@@ -1,7 +1,7 @@
 # einmessen — UX specification
 
 Owner: UX Specialist (advisory). Implemented by worker-ui (`src/ui/`, `index.html`, `src/styles/`).
-Status: v1.6, 2026-12-22 (AD challenge X-1…X-12 incorporated, docs/challenges.md §3; AE answers incorporated, engine-spec §5; presets dj/dj-lowlatency/live per design-spec v1.1). Questions go to the UX Specialist; changes to this file go through the UX Specialist.
+Status: v1.9, 2026-12-22 (AD challenge X-1…X-12 incorporated, docs/challenges.md §3; AE answers incorporated, engine-spec §5; presets dj/dj-lowlatency/live per design-spec v1.1). Questions go to the UX Specialist; changes to this file go through the UX Specialist.
 
 Owner requirement (verbatim): *"Make sure the UI looks slick, is usable and easy to understand, tooltips everywhere, good
 flows, good information density suitable for engineers."*
@@ -138,8 +138,8 @@ output channel count, input track settings), each with tooltip.
 | Ch | output channel number (mono) |
 | Name | editable text, default from role (`L`, `R`, `Sub`) |
 | Role | select, v1: L, R, Sub (P0), C (P1, a main channel, only if the design supports it). Sub 2, Fill, Delay are P2 (need delay alignment to the mains, which the design doesn't do yet). Role decides colour (§2.3), assessment band and correction range defaults (§5 of METHOD) |
-| Group | Tops / Sub (for the level relation and the crossover); derived from role, overridable |
-| Chain gain | optional number, dB, e.g. `−27`: the fixed gain after the browser during measurement. Metadata only; it documents the Tops/Sub relation (METHOD §1) |
+| Group | free text (e.g. `Mains`, `Sub`); groups the export files and the level relation; suggested from the role, editable |
+| Chain gain | optional number, dB, e.g. `−27`: the fixed gain after the browser during measurement. Metadata only; it documents the level relation between groups |
 | Identify | button `▶ 1 s` plays 1 s pink noise on this channel at the current level. Disabled until the safety checklist is done |
 
 Below the table: `3 channels enabled → 1 run per position (all channels at once)`. A 5th checkbox is disabled with the tip "v1 measures up to 4 channels at once, so their relative timing is exact. More channels need a larger Hadamard pattern (later)."
@@ -249,16 +249,16 @@ Layout: left rail = **variants**; main = **target editor + predicted response** 
 **Variants (left rail)**: cards, one per variant. Default three, from the presets (design-spec v1.1): `dj`, `dj-lowlatency`, `live`.
 ```
 ┌ DJ ─ linear phase + LF phase correction ──────┐
-│ Latency  Tops 500.0 · Sub 500.0 ms            │
+│ Latency  Mains 500.0 · Sub 500.0 ms           │
 │ Pre-ring −21 dB · 180 ms   Max gain −0.04 ✓   │
 │ Max cut  −14.2 dB @ 47 Hz  Fit ±1.5 dB        │
 └───────────────────────────────────────────────┘
 ┌ DJ low latency ─ linear-phase crossover, 50 ms┐
-│ Latency  Tops 50.0 · Sub 50.0 ms              │
+│ Latency  Mains 50.0 · Sub 50.0 ms             │
 │ ...                                           │
 └───────────────────────────────────────────────┘
 ┌ Live ─ minimum phase ─────────────────────────┐
-│ Latency  Tops 1.0 · Sub 0.2 ms  ✓ ≤ 10 ms     │
+│ Latency  Mains 1.0 · Sub 0.2 ms  ✓ ≤ 10 ms    │
 │ ...                                           │
 └───────────────────────────────────────────────┘
 + New variant   ⧉ Duplicate   Compare ▾
@@ -268,7 +268,7 @@ Layout: left rail = **variants**; main = **target editor + predicted response** 
   pre-delay and which is alignment delay.
 - Only the `live` preset may be labelled "minimum phase". `dj-lowlatency` is labelled "DJ low latency — linear-phase crossover, 50 ms" (it has
   crossover pre-ringing). Labels come from the presets, never from the UI.
-- Numbers in the sketch are illustrative. `Pre-ring` on the card = `preEnergy30msDb · onsetMs` (worst channel of the variant); an onset with |value| < 2 ms is shown
+- Numbers and group names in the sketch are illustrative (groups come from Setup). `Pre-ring` on the card = `preEnergy30msDb · onsetMs` (worst channel of the variant); an onset with |value| < 2 ms is shown
   as `none (< 2 ms)` (the metric's resolution: a pure delay reads about −1.3 ms because of the Hilbert tail);
   the tooltip lists all four pre-ringing metrics per channel (§3.3).
 - Click selects; Shift+click adds a second for **Compare** (overlays both predicted responses, second one dashed, and puts
@@ -277,7 +277,7 @@ Layout: left rail = **variants**; main = **target editor + predicted response** 
 - Cut-only status on each card: `Max gain −0.04 dB ✓ cut only`. If it were ever > 0 dB: red `✕ boost +0.3 dB @ 12 kHz — export
   blocked` (D-002). The export of that variant is disabled.
 - Latency over budget shows `! 12 ms > 10 ms budget` (budget per filter, from the preset: `live` ≤ 10 ms; editable in Details).
-- Warning `fir-truncation-large` (from the design: the FIR deviates > 0.2 dB / 2° from the ideal), on the card and in *Filter*:
+- Warning `fir-truncation-large` (from the design: the FIR deviates > 0.3 dB or > 2° from the ideal, design-spec F-45), on the card and in *Filter*:
   `! Filter is truncated — increase latency (pre-delay) or disable phase correction.` The value line names the worst deviation
   and its frequency.
 - Warning `alignment-at-range-limit` (from the design), on the card and in *Sub*: `! Sub/mains offset is bigger than the live
@@ -327,9 +327,9 @@ and redo parameter changes (per session, 50 steps).
 
 Single panel, two columns.
 - Left: variant checklist (only cut-only-valid variants enabled), per variant: files that will be written, e.g.
-  `FIR_DJ_Tops.wav (stereo L/R, 57 600 taps)`, `FIR_DJ_Sub.wav (mono)`, `meta.json`, `README.txt`, in
-  `einmessen_<session>_DJ.zip` (names per architecture §6; the owner's existing playback setup expects `FIR_<variant>_{Tops,Sub}.wav`). Layout option: `Tops stereo + Sub mono` (one predefined grouping; generic groups follow D-034,
-  METHOD §9) / `One file per channel`.
+  `FIR_DJ_Mains.wav (2 ch: L, R, 57 600 taps)`, `FIR_DJ_Sub.wav (mono)`, `meta.json`, `README.txt`, in
+  `einmessen_<session>_DJ.zip`. File names are `FIR_<variant>_<group>.wav` with the groups from Setup (architecture §6).
+  Layout option: `One file per group` (default) / `One mono file per driver`.
 - Format line (read-only): `WAV · {session rate} kHz · 32-bit float` with the note `Your playback system must run at {rate} kHz.`
 - **Metadata preview** (right, monospace, collapsible JSON-like key list): latency (pre-delay), sub delay/polarity, make-up gain
   proposal per group, measurement chain gains, cal file, positions used, design parameters, cut-only check, app version.
@@ -502,6 +502,14 @@ The result card names the rule that capped a grade (e.g. `usable — lag spread 
 
 ## 3. Tooltip system
 
+**Binding rule (D-038).** Every technical term in every view has a tooltip: labels, values, units, column headers, warnings,
+errors, plot axes and legends, dashboard tiles, the routing editor, the preview, the export metadata view, and drafts once
+they're built. A missing tooltip is a defect. Each term has **two levels**:
+1. **Pro level** (always): a short, precise definition plus an optional *why* line (§3.2). Professional density stays as it is.
+2. **Learn level** (optional, on demand): a plain-language explanation for newcomers: what it means in practice, what good
+   and bad values look like, what to do (§3.4). It's reachable from every tooltip and lives in the help panel (§3.5).
+   In Learning mode (§3.6) it is shown inline.
+
 ### 3.1 Behaviour
 
 - **Every** control, technical term, column header, metric and displayed number has a tooltip. Disabled controls say why.
@@ -509,8 +517,10 @@ The result card names the rule that capped a grade (e.g. `usable — lag spread 
   long-press 400 ms on controls, tap on dotted-underlined terms. Dismiss: mouse leave (with 100 ms grace), blur, Esc.
   (Esc also stops output. Both are intended: stopping is always safe.)
 - Technical terms in running text get a 1px dotted underline in `--text-dim` and are focusable (tabindex 0).
-- ARIA: the trigger has `aria-describedby` pointing to a `role="tooltip"` element. Tooltips contain no interactive elements
-  (the glossary link is the `?` panel, not inside the tooltip).
+- ARIA: the trigger has `aria-describedby` pointing to a `role="tooltip"` element. Tooltips contain no interactive elements.
+- **Getting to the learn level:** if a term has a learn text, the tooltip ends with a dim footer `? Explain`. Pressing `?` while
+  a tooltip is visible, clicking a dotted term, or (touch) tapping `Explain` in the long-press tip opens the help panel at that
+  entry (§3.5). Without a visible tooltip, `?` opens the help panel at the search field.
 - Placement: above by default, flips to stay on screen; 8px offset; max width 340px; `--bg-elevated`, 1px `--border-strong`,
   radius `--radius`, padding 8px 10px, shadow `0 6px 20px rgba(0,0,0,.5)`.
 - Plots don't use tooltips for data; they use the hover readout (§4.3). Axis labels and legend chips do have tooltips.
@@ -522,6 +532,8 @@ Term or control name                         [shortcut]
 Short line: what it is / what it does. ≤ 90 characters.
 Why: one line on why it matters or why this default. (optional, --text-dim)
 Value: −40.0 dBFS RMS = −39.98 exactly; computed from … (numbers only, --font-num)
+Learn: plain-language explanation (only in Learning mode, §3.6; --fs-small, max 3 sentences)
+? Explain                                    (footer, only if a learn text exists)
 ```
 - Title in `--fs-base` semibold, short line `--fs-base`, why/value lines `--fs-small`.
 - Tooltip texts live in **one** data table keyed by term id (e.g. `term.snr`, `ctl.blocks`, `metric.latency`); views reference
@@ -673,6 +685,108 @@ Short line, then *Why* line. Use these texts verbatim; improve wording only thro
 
 Every displayed metric not in this table still needs a tooltip (short line + value line). The worker-ui adds the key, and the
 UX Specialist reviews the text at PR time.
+
+
+### 3.4 Learn level (explanations for newcomers)
+
+Format: one row per glossary key (3 columns: key, learn text, related keys). 2–4 sentences, at most 400 characters, plain
+language. Rules: say what it means in practice, give good/bad values where they exist, say what to do. Use other terms only
+if they're glossary terms themselves (listed under *Related*, rendered as links in the help panel). No jargon the glossary
+doesn't explain. Coverage: required for every key in the groups *Safety and level*, *Measurement method* (core terms),
+*Analysis*, *Design*, *Routing* and *Live analysis*; recommended for the rest. The unit test (§3.7) checks the required set.
+
+| Key | Learn | Related |
+|---|---|---|
+| `term.dbfs-rms` | How loud the test signal is in the computer, before any amplifier. 0 dBFS is the loudest a digital signal can be; −40 is much quieter. How loud it is in the room depends on your amplifiers, so start low and raise slowly while watching the mic meter. | `term.hard-cap`, `ctl.level` |
+| `term.hard-cap` | A ceiling the app will never exceed, whatever you type or drag. It protects speakers and ears if a number is mistyped. If you need more level, turn up the amplifier chain instead. | `term.dbfs-rms`, `term.chain-gain` |
+| `ctl.level` | The test-signal level. Too low and room noise drowns the measurement; too high is unpleasant and can stress speakers. Aim for the mic reading at least 25 dB above room noise, with peaks below −12 dBFS. | `term.room-noise`, `term.clipping` |
+| `term.chain-gain` | The fixed volume change between this app and the speakers (DAW faders, mixer, amp settings). Keep it the same for all measurements, and write it down: the filters assume the speakers play at the same relative levels later. | `term.direct-output` |
+| `ctl.identify` | Plays a short burst on one output so you can check which speaker it is. Only one speaker should sound. If another one does, or none, fix the routing before measuring. | `term.channel-map` |
+| `term.room-noise` | The background noise in the room with nothing playing: air conditioning, traffic, people. The measurement has to be clearly louder than this. Record it again if the room gets noisier. | `term.snr` |
+| `term.clipping` | The mic signal hit the digital maximum and got cut off. That distorts the whole measurement. Lower the level (or the mic gain) by about 6 dB and measure again. | `ctl.level` |
+| `term.cal-file` | Every measurement mic has its own small frequency errors. The cal file from the manufacturer lists them so the app can remove them. Without it, the filters would also try to "fix" the mic. | `term.orientation`, `term.uncalibrated` |
+| `term.orientation` | Which way the mic points: at the speakers (0°) or at the ceiling (90°). The cal file is made for one of these. Keep the same orientation for every position. | `term.cal-file` |
+| `term.multi-noise` | Instead of measuring each speaker one after another, all of them play at once, each with its own noise pattern. The app separates them afterwards exactly. That's faster, and all speakers are measured from the same mic position at the same moment. | `term.hadamard`, `term.periodic-noise` |
+| `term.hadamard` | A trick for playing several speakers at once and still separating them. Each speaker flips its signal's sign in a different pattern; adding the recordings with the right signs cancels every speaker but one. | `term.multi-noise` |
+| `term.block` | One full round of the measurement pattern (about 11 s). More blocks take longer but average out more noise: twice the blocks gain about 3 dB. | `term.snr` |
+| `term.drift` | The computer's output and the USB mic each have their own clock, and they run very slightly apart. The app measures this and corrects it. Values of 5–20 ppm are normal; above 100 ppm something is odd, e.g. a device at the wrong sample rate. | `term.residual-drift` |
+| `term.arrival` | How long the sound took to get from the app to the mic. The absolute number includes computer and interface delay; what matters is the difference between speakers. | `term.relative-delay` |
+| `term.relative-delay` | How much later one speaker's sound arrives than the reference speaker's. The design uses it to time the sub and the mains so they add up instead of cancelling. Don't move the mic during a run. | `term.sub-align` |
+| `term.lag-spread` | How much a speaker's arrival time wandered during the run. Near zero is good. More than half a sample on the mains usually means the mic or a stand moved; measure again. | `term.arrival` |
+| `term.tf` | How a speaker plus the room changes a signal on its way to the mic, frequency by frequency. It's what the correction is calculated from. | `term.magnitude`, `term.phase` |
+| `term.magnitude` | How loud each frequency arrives, relative to what was sent. Peaks are frequencies the room or speaker boosts; dips are frequencies that cancel. | `term.room-mode`, `term.null` |
+| `term.phase` | Where in its cycle each frequency arrives. It matters where two speakers overlap (sub and mains): if their phases disagree, they cancel instead of adding. | `term.group-delay` |
+| `term.group-delay` | How late each frequency arrives. Bass usually arrives later than the mids; large values (tens of ms) make a kick sound soft. Phase correction can reduce it at the cost of latency. | `term.lf-phase` |
+| `term.ir` | The response to a single click. The big first peak is the direct sound; what follows are reflections and the room's decay. | `term.etc` |
+| `term.etc` | The impulse response's energy in dB over time. Easier to see reflections and how quickly the room goes quiet. | `term.ir`, `term.noise-floor` |
+| `term.snr` | How far the measured signal is above the noise, frequency by frequency. Above 30 dB is solid, 20–30 dB usable, below 20 dB treat with caution. Faded parts of a curve are low-SNR. Raise the level or add blocks to improve it. | `term.q10`, `term.room-noise` |
+| `term.q10` | One number for how clean a measurement is: the SNR of its weakest tenth within the range that matters for the filter. Good ≥ 30 dB, usable 20–30, poor below 20. | `term.snr` |
+| `term.coherence` | A 0-to-1 score of how trustworthy each frequency is (1 = perfectly clean). It's the same information as SNR, on the scale Smaart users know. | `term.snr` |
+| `term.spatial-average` | The average over several mic positions. Any single spot has its own peaks and dips from reflections; the average shows what's common to the listening area, which is what a filter can fix. | `term.mlp`, `term.weighted-average` |
+| `term.mlp` | The main listening position: where the listener's (or engineer's) head is. Measure it first and mark it with ★. | `term.cluster` |
+| `term.smoothing` | Blurs the curve over a band of frequencies so you see the trend instead of every tiny wiggle. 1/3 octave is coarse, 1/24 is fine. | `term.var-smoothing` |
+| `term.room-mode` | A bass frequency at which the room itself resonates: a narrow peak that rings on after the music stops. Cutting it with a filter tightens the bass. | `term.null` |
+| `term.null` | A frequency that cancels at this spot because reflections arrive out of phase. Boosting it doesn't help: more energy only cancels more. Moving the speaker or the listener does. | `term.cut-only` |
+| `term.target` | The response the correction aims for. A good room usually sounds best slightly bass-heavy and gently falling towards the treble, not dead flat. | `term.tilt`, `term.bass-shelf` |
+| `term.target-level` | How high the target sits. Set automatically so most of the response is cut down onto the target and only real dips stay below. | `term.cut-only` |
+| `term.correction-range` | The frequency range the filter is allowed to change. Outside it the filter leaves things alone, e.g. above ~12 kHz where the mic angle matters too much. | `term.held` |
+| `term.cut-only` | The filters only ever turn frequencies down, never up. That keeps headroom, protects speakers, and avoids pumping energy into cancellations it can't fix. | `metric.max-gain` |
+| `metric.max-gain` | The loudest the filter ever gets, at any frequency. It must be 0 dB or below (cut only). If it isn't, the app refuses to export: that would be a bug, not a setting. | `term.cut-only` |
+| `term.min-phase` | A filter type that adds no "pre-echo" and almost no delay. Ideal for live use where latency matters. | `term.linear-phase`, `metric.latency` |
+| `term.linear-phase` | A filter type that delays all frequencies equally, so it doesn't smear timing between sub and mains. The price: latency and a little sound before the beat (pre-ringing). | `metric.pre-ringing` |
+| `term.crossover` | Splits the signal so each speaker gets the range it does well: bass to the sub, the rest to the mains. Put it where the mains still play cleanly. | `term.sub-hp` |
+| `term.sub-align` | Times the sub against the mains so they add up around the crossover instead of cancelling. The app tries delays and both polarities and picks what works best across all positions. | `metric.summation-loss` |
+| `term.lf-phase` | Makes the lowest bass arrive on time with the rest (normally it lags tens of ms). Kick and bass get tighter. It costs latency, so it's for playback (DJ), not live sound. | `term.group-delay`, `metric.latency` |
+| `metric.pre-ringing` | Sound the filter produces slightly before the beat. With linear phase and phase correction a little is unavoidable; usually you don't hear it. Lower (more negative) dB numbers are better. | `term.linear-phase` |
+| `metric.latency` | How much later the corrected sound comes out than it went in. Fine for playing back music; on stage more than ~10 ms makes musicians and lip-sync feel off. | `term.pre-delay` |
+| `metric.fit` | How closely the predicted result follows the target. ±1.5 dB is good; much more usually means room problems a filter can't fix. | `term.prediction` |
+| `term.prediction` | What the filters will do, calculated from your measurements before you play anything. Check it with a verify measurement afterwards. | `term.verify` |
+| `term.variant` | A complete filter set for one use, e.g. DJ (long, tightest bass) or Live (short, low latency). You can make several and compare them. | `metric.latency` |
+| `term.stale` | Something this result depends on changed (a position re-measured, a parameter edited). It recomputes automatically when nothing is playing; exported files have to be exported again. | `term.invalid` |
+
+### 3.5 Help panel
+
+- Opened by `?`, the top-bar `?` icon, a dotted term, or `? Explain` (§3.1). A right-side drawer, 420 px, non-modal: plots stay
+  visible and interactive, and it never covers the top bar or STOP. Esc closes it (and stops output, as always).
+- Tabs: **Glossary** · **Guides** · **Shortcuts**.
+  - *Glossary*: searchable (title, short, why, learn, synonyms like `RTA`, `FR`, `RT60`), grouped as §3.3. An entry shows title,
+    short, why, learn, related terms as links, and `Where you see it` (view names, clickable for navigation).
+  - *Guides*: the scenarios S1–S6 (§10.1) as short step lists in plain language. Each step links to the view where it happens.
+    Links only navigate, they never start output.
+  - *Shortcuts*: §6.3.
+- On narrow screens (< 1024) the drawer is full-width over the main area, still below the top bar.
+
+### 3.6 Learning mode (guided aids for newcomers)
+
+- A per-browser setting `Guidance: Pro | Learning`, in the session menu and as a small chip in the top bar (`Learning` when on;
+  click toggles). Default `Pro`. The landing page asks once: `New to measuring PA systems? [Turn on learning mode] [I know
+  this]` (it can be changed any time).
+- **In Learning mode only:**
+  - tooltips show the learn text inline (§3.2);
+  - the Guide strip shows a second line: why this step matters;
+  - each plot panel shows a one-line caption `What to look for: …` (dismissible per panel, remembered);
+  - result cards and grades get a plain verdict line, e.g. `Good: clean enough for the design.` / `Usable: fine, but the
+    sub is a bit noisy below 40 Hz.` / `Poor: measure this position again; raise the level by 6 dB.`;
+  - empty states add a 3-step mini how-to;
+  - the help panel opens its Guides tab on the first visit of each view.
+- **Never** in Learning mode: different defaults, different safety behaviour, auto-actions, or hidden pro information.
+  Learning mode only adds text; Pro mode shows none of it, so the pro views keep their density.
+- Plot captions (Learning mode), one per panel: Magnitude `Peaks: frequencies the room boosts. Dips: cancellations. The
+  dashed line is the target.` · Phase `Where sub and mains overlap, their phases should match.` · Group delay `How late each
+  frequency arrives; flatter is tighter.` · SNR `Above 30 dB is solid; faded curve parts are unreliable.` · IR/ETC `First peak
+  = direct sound, then reflections and decay.` · RTA `What the mic hears right now; pink noise reads flat.` · Prediction
+  `What the filters will do; compare with the dashed target.`
+
+### 3.7 Coverage and tests (D-038 (3))
+
+- One source: the glossary (§3.3) plus the learn table (§3.4). `src/ui/tips.js` is generated from both by
+  `src/ui/tools/sync-glossary.js`; the glossary groups (bold headings in §3.3) are generated as well.
+- Unit: every key a view references exists; every glossary entry has short ≤ 90 chars; every key in the required groups (§3.4)
+  has a learn text; every learn key exists in the glossary; related keys exist.
+- E2E (QE, per view, sim adapter): every element marked as a term (`data-tip`) resolves to an entry; **no glossary title or
+  synonym appears in visible text without a marker** (an allowlist covers prose such as the Guides tab, where terms are links).
+- Process: the UX Specialist changes §3.3/§3.4 and tells worker-ui, who syncs `tips.js` in the same step, so the test never
+  stays red.
 
 ---
 
@@ -949,7 +1063,12 @@ No shortcut starts any output.
 - [ ] No path starts output without a labelled start button; no shortcut starts output; start buttons never auto-focus.
 - [ ] Safety checklist gates the first sound per session/device.
 - [ ] Level can't exceed the cap by slider, field, arrow keys or stored session; raising while playing is rate-limited; the UI can never raise the cap.
-- [ ] Every interactive element, term, metric and number has a tooltip from the central table; disabled controls say why.
+- [ ] Every interactive element, term, metric, number, unit, axis label, warning and error text has a tooltip from the central
+      table, in every view (D-038); disabled controls say why.
+- [ ] Two levels: pro tooltip (short + why) everywhere; `? Explain` opens the help panel at the entry; learn texts exist for
+      all required groups (§3.4).
+- [ ] Learning mode only adds text (inline learn, plot captions, verdict lines, guide why-line); Pro mode shows none of it.
+- [ ] No glossary term appears in visible text without a marker (E2E coverage check per view).
 - [ ] Channel colours by role; every status has a glyph and text.
 - [ ] Plots: log axis, shared cursor and readout, presets, zoom/pan, fade by coherence with SNR panel.
 - [ ] Variant cards show latency, pre-ringing, max cut, max gain (cut-only check), fit; export blocked if max gain > 0 dB.
@@ -967,7 +1086,7 @@ No shortcut starts any output.
 > once the architect's data model (architecture §11) is fixed. Nothing in §1–§7 depends on this section. worker-ui doesn't
 > implement any of §8.
 
-einmessen is setup-agnostic. The owner's studio (BlackHole 16ch, REAPER, channels 1–3, −35 dBFS, 2.1, 200 Hz / 22 Hz) is only
+einmessen is setup-agnostic. The development test setup (channels 1–3, −35 dBFS, 2.1, 200 Hz / 22 Hz) is only
 the **automation profile** for agent tests and an *example* elsewhere. Sections 1–7 stay valid; where they show owner values,
 read them as examples. Until §11.5 is decided, worker-ui keeps building §1–§7 against the current contracts.
 
@@ -1036,7 +1155,7 @@ Automation profile stays active until you confirm. A reload returns to it.
 | Name | free text, unique (e.g. `L`, `R`, `Front fill`); validation inline |
 | Output | select of the device outputs; outputs already used are disabled |
 | Kind | `main` / `sub` (segmented) |
-| Group | free text with suggestions (`Tops`, `Sub`, existing groups); one export file per group |
+| Group | free text with suggestions (`Mains`, `Sub`, existing groups); one export file per group |
 | Trim | 0…−20 dB |
 | Ref | radio: the timing-reference main (exactly one; default the first main) |
 | Identify | `▶ 1 s` |
@@ -1082,16 +1201,15 @@ Automation profile stays active until you confirm. A reload returns to it.
 
 ### 8.7 Export with generic groups
 
-- Grouping select: `By speaker group` (default; groups from Setup), `One mono file per speaker`, `Tops + Sub (2.1)` (only offered
-  if the topology fits it).
+- Grouping select: `By speaker group` (default; groups from Setup), `One mono file per speaker`.
 - Files: `FIR_<variant>_<group>.wav`, with group names made filename-safe (preview shows the result). Each multichannel file
   lists its channel order: `ch1 = L (out 1) · ch2 = R (out 2)`.
 - **Gains statement**, always two lists, worded generically:
   - `Contained in the files`: correction, crossover, alignment delay, polarity.
   - `Your playback system must provide`: make-up gain proposal per group, the measurement-time chain gains, the sample rate
     (48 kHz), the latency per file.
-- **Playback notes** (optional, per group): a free text field plus `Insert example ▾` (e.g. "REAPER: a stereo track on a mono
-  output averages L+R → add +6 dB on the sub track"). There's none by default. Notes go into `meta.json` and `README.txt`.
+- **Playback notes** (optional, per group): a free text field plus `Insert example ▾` (e.g. "If your system averages the inputs of a
+  shared driver instead of summing them, add +6 dB on that driver"). There's none by default. Notes go into `meta.json` and `README.txt`.
 - Wording rule: never name a specific DAW, interface or mic as the expected setup. Say "your playback system", "your
   interface", "your mic". Specific products appear only as labelled examples.
 
@@ -1109,19 +1227,19 @@ Until then §1.4 stays as is. Priorities: matrix + driver table + validation **P
 Setup section 2 becomes **Speakers & routing**: one card, full main width, three parts stacked.
 
 ```
-Template [2.1 — L/R tops + shared sub ▾]      2 inputs · 3 drivers · 1 run per position · timing ref Tops-L      ✓ valid
+Template [2.1 — L/R mains + shared sub ▾]      2 inputs · 3 drivers · 1 run per position · timing ref Main-L      ✓ valid
 ┌ Drivers ───────────────────────────────────────────────────────────────┬ Inputs ──────────┐
 │    Name     Out  Low (HP)            High (LP)           Trim  Group  ⏱ │  L      R        │
-│ ■ Tops-L    1    LR4 200 Hz zero     open                0.0   Tops   ◉ │ [0.0]   ·        │
-│ ■ Tops-R    2    LR4 200 Hz zero     open                0.0   Tops   ○ │  ·     [0.0]     │
-│ ■ Sub    Σ  3    LR8 22 Hz min       LR4 200 Hz zero     0.0   Sub    ○ │ [0.0]  [0.0]     │
+│ ■ Main-L    1    ⇄ XO1 200 Hz        open                0.0   Mains  ◉ │ [0.0]   ·        │
+│ ■ Main-R    2    ⇄ XO1 200 Hz        open                0.0   Mains  ○ │  ·     [0.0]     │
+│ ■ Sub    Σ  3    ⛨ HP 22 Hz LR8 min  ⇄ XO1 200 Hz        0.0   Sub    ○ │ [0.0]  [0.0]     │
 │ + Driver                                                    ▶ 1 s each  │ + Input          │
 ├─────────────────────────────────────────────────────────────────────────┴──────────────────┤
-│ Inputs:  L  ref [Tops-L ▾]      R  ref [Tops-R ▾]                                          │
+│ Inputs:  L  ref [Main-L ▾]      R  ref [Main-R ▾]                                          │
 ├────────────────────────────────────────────────────────────────────────────────────────────┤
 │ Band strip (log f 20 Hz–20 kHz), one lane per input:                                       │
-│ L  ▕Sub ████████▏▕Tops-L ███████████████████████████████████████████▏                      │
-│ R  ▕Sub ████████▏▕Tops-R ███████████████████████████████████████████▏                      │
+│ L  ▕Sub ████████▏▕Main-L ███████████████████████████████████████████▏                      │
+│ R  ▕Sub ████████▏▕Main-R ███████████████████████████████████████████▏                      │
 └────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -1138,19 +1256,33 @@ Template [2.1 — L/R tops + shared sub ▾]      2 inputs · 3 drivers · 1 run
   threshold are hatched in `--warn` with a label (`gap 125–200 Hz`). Hovering a bar highlights its row; clicking an end opens
   that crossover field.
 
-### 9.2 Crossover cells
+### 9.2 Band edges: shared crossovers and protection filters
 
-- Compact display: `LR4 200 Hz zero` / `LR8 22 Hz min` / `open`. Click opens a popover:
-  `Open ☐ · Frequency [200] Hz · Type Linkwitz-Riley · Order [2|4|8] · Phase [zero|minimum]`. Type is read-only while `lr` is
-  the only type.
+Model (architecture §11.2): band edges are objects of their own, `edges[] = {id, kind: crossover | protect-hp | protect-lp,
+fcHz, type, order, phase}`. A driver's `band.low/high` reference an edge or are open.
+
+- **Crossover edge (⇄)**: one shared object, the upper edge of the lower driver(s) and the lower edge of the upper driver(s).
+  It's shown in both cells with the same short name and number: `⇄ XO1 200 Hz`. Hovering one cell highlights every cell that
+  uses the same edge (and its marker in the band strip). Editing it edits it for all of them, so the neighbours can't disagree.
+  The popover says so: `Shared by Main-L, Main-R (low) and Sub (high).`
+- **Protection edge (⛨)**: a driver's own HP or LP without a neighbour, e.g. the sub's 22 Hz: `⛨ HP 22 Hz LR8 min`.
+- Popover: `Frequency [200] Hz · Type Linkwitz-Riley · Order [2|4|8] · Phase [zero|minimum]`, plus the edge kind. Actions:
+  `Open (no filter)`, `Use existing crossover ▾` (link this cell to an existing ⇄ edge), `New crossover`, `Make protection
+  filter`. Type is read-only while `lr` is the only type. Unlinking a shared edge from one cell asks `Split XO1? Sub keeps
+  200 Hz as its own edge.` with Cancel as the default.
 - Phase tooltip states the consequence: zero = linear phase after pre-delay, pre-ringing, no phase rotation; minimum = no
   pre-ringing, phase rotation at the crossover.
-- One source of truth: the same fields appear in the Design inspector (*Crossovers*, per driver). Editing either place updates
-  both, and the design marks itself stale (↻).
+- The edges list appears as a compact third part under the inputs bar: `XO1 200 Hz LR4 zero · used by 3 · HP 22 Hz LR8 min
+  (Sub)`. Each entry opens the same popover.
+- One source of truth: the same edges appear in the Design inspector (*Crossovers*). Editing either place updates both, and the
+  design marks itself stale (↻).
+- **Route gain** affects the prediction, alignment and level, so changing it marks the design stale like any design parameter.
+  The level is common per **connected group** of the routing graph (inputs and drivers linked by routes), not per input; the
+  inputs bar shows groups as `Level group A: L, R, Main-L, Main-R, Sub` (tooltip `term.level-group`).
 
 ### 9.3 Templates
 
-`2.0 stereo` · `2.1 — L/R tops + shared sub` (the owner example: 200 Hz / 22 Hz) · `2-way stereo` (woofer + tweeter per
+`2.0 stereo` · `2.1 — L/R mains + shared sub` (example values 200 Hz / 22 Hz) · `2-way stereo` (woofer + tweeter per
 side) · `2-way stereo + shared sub` · `L C R + shared sub` · `Custom (empty)`. A template fills drivers on outputs 1…n,
 creates inputs and routes, sets refs and the timing reference. Applying a template over an existing topology asks
 `Replace the current routing (3 drivers, 2 inputs)? Measurements of drivers that disappear stay in the session but are
@@ -1169,12 +1301,15 @@ excluded.` with Cancel as the default.
 | `input-unrouted` | input header ! | {input} feeds no driver. |
 | `driver-unrouted` | row ! | {driver} gets no input; it won't be designed. |
 | `timing-ref-missing` | ⏱ column ✕ | Pick one driver as the timing reference for measurement runs. |
-| `band-invalid` | crossover cells ✕ | Low crossover must be below the high one. |
-| `band-gap` | band strip ! + cells | Gap {f1}–{f2} Hz between {a} and {b} for input {input}. |
-| `band-overlap` | band strip ! + cells | {a} and {b} overlap {f1}–{f2} Hz for input {input}. |
+| `band-invalid` | edge cells ✕ | Low edge must be below the high edge. |
+| `xo-mismatch` | edge cells ✕ | These drivers should share one crossover here. Link them to the same ⇄ edge. |
+| `band-gap` | band strip ! (warning > ⅓ oct; info ⓘ below) | Gap {f1}–{f2} Hz between {a} and {b} for input {input}. |
+| `band-overlap` | band strip ! (warning > ⅓ oct; info ⓘ below) | {a} and {b} overlap {f1}–{f2} Hz for input {input}. |
 | `shared-driver` | Σ badge (info) | Fed by the sum of {inputs}. Your playback system must sum them (see export notes). |
 | `duplicate-id` | summary only | Internal error: duplicate id. Please keep the session file. |
 
+- Severities: error ✕ (blocks), warning ! (shown), info ⓘ (shown in the row tooltip and the summary count, not highlighted).
+  Issues on an edge (entity `edge`) mark every cell that uses it.
 - Summary at the card's top right: `✓ valid` or `2 errors · 1 warning — measurement blocked` (click jumps to the first issue).
   Errors block Measure and Design (their start buttons give this as the disabled reason). Warnings don't.
 - Below the table: `{n} drivers → {r} run(s) per position · every run includes {timing ref}` (more than 7 drivers → several
@@ -1212,4 +1347,277 @@ The table and matrix form one grid. Arrows move between cells, Enter edits, Esc 
 | `term.timing-ref-driver` | Timing reference (⏱) | Driver included in every measurement run, so runs share one time axis. | Needed when more than 7 drivers are measured in several runs. |
 | `ctl.route-gain` | Route gain | Matrix gain of this input → driver route, in dB. Default 0. | Separate from the driver trim, which is a measurement-time offset. |
 | `term.driver-group` | Group | Drivers with the same group are exported as one multichannel WAV. | Match how your playback system loads filter files. |
+| `term.crossover-edge` | Crossover (⇄) | One shared filter edge: the top of the lower driver and the bottom of the upper one. | Shared, so neighbours can't disagree. Editing it changes both. |
+| `term.protect-edge` | Protection filter (⛨) | A driver's own high- or low-pass with no neighbour, e.g. a sub's 22 Hz HP. | Keeps energy the driver can't reproduce out of the filter. |
+| `term.level-group` | Level group | Inputs and drivers linked by routes. They share one target level. | Linked drivers must meet at the same level, or the sum fails. |
 | `ctl.template` | Template | Fills drivers, inputs and routes for a common layout. Everything stays editable. | Faster than building the matrix by hand. |
+
+---
+
+## 10. Dashboard and flexible workflow (owner request 2026-12-22) — concept v1.8 (owner answers D-039)
+
+Owner (verbatim): *"I think there needs to be some sort of dashboard view. Definitely needs to include an SPL meter, needs to
+display spectrum as seen by the measurement microphone, the spectrum of the audio input, visualization of target curve, etc.
+And while a wizard type of workflow is good, there also needs to be flexibility in the workflow."*
+
+Confirmed by the audio engineer (metrology) and the architect (data flow, architecture §13). Owner answers (D-039):
+- The dashboard is its own story, **US-010**, alongside US-002. Dual-channel live TF stays US-007. Both share the
+  live-analysis worker `src/engine/live/`.
+- SPL in three steps: relative dBFS (P0) → indicative SPL after the REW check together with the owner (P1) → calibrator (P2).
+- The programme input is just an input device + channels chosen in Setup. The UI never names or assumes a specific device,
+  DAW or virtual/physical distinction.
+- Verify mode: build now (P1); live use only with the owner present.
+- DIN 15905-5 preset: yes (P1). Mic − programme difference: yes (P1, before US-007).
+- Raw recordings of superseded takes are dropped automatically; results stay. `Pin take` keeps the raw data.
+
+### 10.1 Persona and scenarios
+
+**Persona.** A system or FOH engineer who knows Smaart, REW or SysTune. Habits that matter here:
+- The **SPL meter is always on screen** (noise limits, hearing, the band's requests), usually LAeq over a period plus peak.
+- **RTA** during soundcheck and the show: where's the room ringing, what's the mic hearing vs what the desk sends.
+- **Transfer function + coherence** to align and EQ; captures/snapshots to compare "before / after / last time".
+- **Non-linear work:** measure, look, change one delay or one crossover, re-measure one position, compare, repeat. Nobody
+  goes through a wizard twice.
+- Under time pressure, at arm's length, often with the laptop on a road case next to the desk.
+
+**Scenarios and what must be visible at the same time:**
+
+| # | Scenario | Steps | Visible together |
+|---|---|---|---|
+| S1 | **Unfamiliar room, full setup** (1–3 h before doors) | devices → routing → level → 5–7 positions → design → export → load into processor → verify | guidance, mic level/SPL, output state + STOP, position quality, then response + target + prediction |
+| S2 | **Quick re-check** (same venue/PA, session reopened) | identify drivers → measure MLP only → compare against the stored take → decide whether to redesign | SPL, new take vs old take vs target, staleness of the design and of exported files |
+| S3 | **Before / after** | measured average (before) → predicted (after) → verified (after, measured through the loaded filters) | three traces + target on one plot, deviation numbers, active variant + latency |
+| S4 | **Tweak a single driver** (sub delay, one crossover, one trim) | change a parameter → prediction updates → A/B against the pinned reference | parameter field, prediction, reference, metrics delta (fit, latency, pre-ring) |
+| S5 | **Re-measure one position** (P4 was noisy) | re-measure P4 → new take replaces the old in the average → design ↻ → recompute → compare | position grid with grades + take count, stale badges, before/after of that position |
+| S6 | **Soundcheck / show, no stimulus** | app plays nothing; it only listens | SPL (LAeq period, LCpeak), mic RTA vs programme RTA, mic input meter |
+
+Derived rule: **SPL, mic level, output state/STOP and design staleness are visible on every view** (top bar + status bar);
+the dashboard adds the large versions plus RTA and response.
+
+### 10.2 Dashboard view
+
+Route `#/dashboard`, nav entry `0 Dashboard` left of `1 Setup`, key `0`. It's the default view when a session
+with a complete setup opens (otherwise Setup). It produces no sound. The only output-related control is STOP, plus (P1) one
+labelled re-measure button (§10.2.6) that follows all §5.3 rules.
+
+**Layout at 1440×900** (main area ≈ 1440 × 830 px, rails collapsed by default on this view):
+```
+┌ SPL ───────────────────────┬ Meters ──────────────────────────┬ Status ───────────────────────────┐
+│  LAeq −33.8 dBFS(A) since  │ Mic in    ▕██████░░░░▏ −31.2 dBFS │ ○ Output off   strict · cap −35   │
+│  reset · relative          │ Programme ▕████░░░░░░▏ −24.0 dBFS │ 48 kHz · Cal ✓ (Sens −1.37 dB)    │
+│  LAS −31.0  LCpeak −12.3   │ Out (last run) L −40 R −40 S −40  │ Variant DJ · latency 500 ms       │
+│  [A C Z] [F S] [Reset Leq] │ Clip: none                         │ Design ✓ current · Export ↻ older │
+├────────────────────────────┴──────────────────────────────────┴────────────┬ Positions ───────────┤
+│ RTA  [1/3 ▾] [Slow ▾] [Mic ✓] [Programme ✓] [Diff] [Peak] [📌 Snapshot]      │ ★P1 ● ● ●  2 takes  │
+│ 20 Hz … 20 kHz, dB SPL (or dBFS), mic = solid white, programme = dashed lilac│  P2 ● ● ◐           │
+│                                                                              │  P3 ● ● ●           │
+├──────────────────────────────────────────────────────────────────────────────┤  P4 ◐ ● ○  ↻ redo?  │
+│ Response  [Input: L ▾] [Measured avg ✓] [Predicted ✓] [Verified] [Target ✓]  │  P5 — — —           │
+│ measured average (thin), predicted for the active variant (bold),            ├ Last run ───────────┤
+│ target (dashed white), verified (dotted), SNR band below                     │ P3 · 12:41 · good   │
+│                                                                              │ Q10 L 41 R 39 S 33  │
+└──────────────────────────────────────────────────────────────────────────────┴─────────────────────┘
+```
+Heights: top tiles 132 px; RTA 300 px; response 330 px; right column 280 px wide. The RTA and response panels share a log-f axis
+and cursor (§4.3); their readouts show both.
+
+**Smaller sizes:**
+- 1280–1439: same grid, right column 240 px.
+- 1024–1279: right column moves below the response panel; tiles stay in one row.
+- 768–1023 (P1): SPL and status tiles in one row (sticky), meters collapse into the SPL tile, RTA and response stacked full
+  width, positions below.
+- < 768: P2.
+
+#### 10.2.1 SPL tile
+
+- **Big number** (`--fs-hero`, 44 px on this tile): `LAeq since reset`. Next to it, smaller: `LAS` and `LCpeak max`. Each
+  figure is clickable to swap it into the big slot.
+- Controls: weighting `A | C | Z`, time `F | S` (Fast 125 ms / Slow 1 s), Leq period select `since reset | 1 | 5 | 15 | 30 |
+  60 min` (sliding), `Reset` (resets Leq and peak max; one-click undo for 10 s in the tile). Preset `DIN 15905-5` (P1):
+  LAeq,30 min rolling (reference ≤ 99 dB(A)) + LCpeak (≤ 135 dB(C)), with the note `At the mic position, indicative — not a
+  compliance measurement.`
+- **Calibration state is part of the number, never only colour:**
+  - **P0: relative only.** Unit `dBFS(A)` / `dBFS(C)` / `dBFS(Z)` with the caption `relative — no SPL calibration`. Never shown as
+    dB SPL, even with a cal file. (The dBFS→SPL formula from the Sens Factor isn't verified yet: sign convention, nominal
+    sensitivity, gain setting, RMS convention.)
+  - **P1: indicative SPL** from the cal file's sensitivity, enabled only after the AE has verified the formula against REW
+    (engine-spec open item). Unit `dB(A)` etc. with the caption `indicative SPL ±2 dB — not a class 1/2 meter`.
+  - **P2: calibrator** `Calibrate with 94 dB @ 1 kHz…`; takes precedence over the Sens Factor and shows `calibrated 12:05`.
+- Weighting runs on the audio thread (time-domain IIR, as needed for F/S and LCpeak). At 44.1 kHz the A/C curves are
+  approximations above 10 kHz; the tooltip says "indicative".
+- (P1) Sparkline of the big figure over the last 10 min, and an optional user limit (`Warn above 99 dB(A) LAeq 30 min`) that
+  turns the tile border `--warn` with the text `above limit`. It's only a display, the app has nothing to do with the PA's level.
+- The status bar on every view shows a mini readout `LAS 87.4 dB(A)` (P1), clickable to the dashboard.
+
+#### 10.2.2 Meters tile
+
+- Mic input: RMS bar + peak tick + numbers, clip indicator (latched until clicked).
+- Programme input (if configured): the same.
+- Output: during playback the live level per driver; otherwise `last run` levels, greyed.
+
+#### 10.2.3 Status tile
+
+Output state (mirrors the top-bar band), profile and cap, sample rate, cal state, active variant + its latency per group,
+**staleness summary**: `Design ✓ current / ↻ stale / ✕ invalid` and `Export ✓ matches design / ↻ older than design`. Each
+line is clickable to the view where it's resolved.
+
+#### 10.2.4 RTA panel
+
+- Labelled `FFT RTA` (no IEC 61260 claim). Fractional-octave band power summed from a Hann-windowed FFT (pink noise reads flat),
+  default `1/3 oct`, options `1/6 · 1/12 · 1/24`. Averaging on band powers: `Fast 125 ms · Slow 1 s · Infinite (since reset)`,
+  frame hop ~20 ms. Display as line (default) or bars (1/3 oct only).
+- **Resolution limit:** a band must be at least 2 × the window's ENBW wide. With the engine's multi-resolution FFT, the valid
+  lower limits at 48 kHz are 1/3 oct ≥ 10 Hz, 1/6 ≥ 19 Hz, 1/12 ≥ 38 Hz, 1/24 ≥ 76 Hz (scaled with the rate). Below that,
+  bands are merged and drawn greyed with the axis label `resolution-limited`. Never fake detail.
+- Traces: **mic** (`--trace-mic`, solid) and **programme input** (`--trace-programme`, dashed). Both are optional, and both use
+  the same level reference.
+- `Diff` (P1): mic − programme, magnitude only, as a ratio of **long-averaged** power spectra. It's enabled only with
+  averaging `Slow` or `Infinite` and ≥ 10 s of data, and smoothed to at least 1/6 oct. Bands where the programme is less than
+  10 dB above the mic noise floor are hidden. Label on the trace: `≈ magnitude from programme (power ratio) — no phase, no
+  coherence, biased by room noise and reverb`.
+- `Peak` hold per band (thin, 50 % opacity), cleared by `Reset`.
+- `Snapshot` (P1): freezes the current traces as a named capture (`Snap 12:44`), up to 8, listed as legend chips (toggle,
+  rename, delete). They're stored in the session.
+- **Target overlay on the RTA** only in `Diff` mode or with `Reference: pink noise` selected, as **shape only, level-matched**
+  (median of measured − target over 500 Hz–2 kHz), at most 1/3-oct resolution, labelled `target shape, level-matched`.
+  Otherwise the toggle is disabled with the reason "The programme's own spectrum would dominate; use Diff or pink noise".
+- Y axis: `dBFS` (P0), `dB SPL` once SPL is enabled (P1); 60 dB window, auto-follow (slow) or fixed.
+- Programme input = an **input device + channels chosen in Setup** (one or two channels), like any other device. einmessen
+  doesn't know or care whether it's physical or virtual. If the same device is also the output device, Setup shows
+  `ⓘ This device is also your output. Pick programme channels that carry your mix, not einmessen's test signal.`
+
+#### 10.2.5 Response panel
+
+- The Analyze plot wrapper with defaults: selector `Input: {name}` (summed system over its drivers) or `Driver: {name}`.
+- Traces: measured spatial average (before, thin), **predicted** for the active variant (bold), **target** (dashed white),
+  **verified** (P1, dotted, from verify measurements, §10.3.5), the pinned **reference** variant (P1, thin dashed). SNR band
+  below (§4.2).
+- Deviation readout in the panel header: `Predicted vs target ±1.5 dB · Verified vs predicted ±0.9 dB (35 Hz–12.5 kHz)`.
+- A stale design shows its traces at 50 % with `↻ out of date — Recompute` in the header (a button that only recomputes,
+  never plays).
+
+#### 10.2.6 Positions column
+
+- The same grid as Measure (★ MLP, ◎ cluster, per-driver grade glyphs, take count), plus `Last run` details.
+- Click → selects the position in Analyze/Measure. (P1) a `▶ Re-measure P4 · L R Sub · −40 dBFS · 33 s` button under the
+  grid. It is **never** a single click on the grid itself: the labelled button follows §5.3, and the run state machine (§5.5)
+  shows on the dashboard as a compact progress bar in the Last-run card.
+
+#### 10.2.7 Live analysis rules
+
+- Runs whenever audio is open, idle or during measurements, and never produces output. It runs in its own live-analysis
+  worker, so it can't disturb recordings and post-run analysis can't stall the meters. The programme input has no route to any
+  output (an analysis worklet with 0 outputs).
+- During a measurement run SPL and both RTAs keep running (you see the stimulus level).
+- Updates ≤ 20 Hz, latest value only, outside the store. A hidden tab pauses the display (and stops output as before).
+- Programme input: up to 2 channels on macOS (select). One mic permission covers both inputs.
+
+### 10.3 Flexible workflow
+
+#### 10.3.1 Free navigation, wizard as guidance
+
+- Every view is reachable at any time (nav, keys 0–5). Views never block. Missing inputs show the empty state of §6.1.
+- The **Guide strip** (§1.3) stays the wizard: it always names the next useful step for the primary path, and it can be
+  dismissed. `Guide ▸` in the nav re-opens it.
+- New: **"Do this next" per scenario** in the Guide strip menu: `Full setup (S1)`, `Quick re-check (S2)`, `Verify filters (S3)`.
+  Choosing one changes only the guidance texts, never the data.
+
+#### 10.3.2 Takes per position
+
+- Re-measuring a position creates a **new take**; the newest good take is active, and older takes are kept as `superseded`.
+- Position row: `P4 · 2 takes`. The `⋯` menu has: `Compare takes` (overlay in Analyze), `Use this take` (restore), `Delete take`
+  (undo for 10 s).
+- Checks on a new take (AE):
+  - different rate, cal file, routing or chain gains than the session → refused: `✕ Setup changed since the other takes
+    ({what}). Re-measure all positions or restore the setup.`
+  - level vs the previous take of the same position (timing-ref driver, 1/3 oct, 500 Hz–2 kHz) differs by > 1 dB →
+    `! P4 is {x} dB {louder/quieter} than its previous take. Chain gain or mic changed?`
+  - from a different audio session (new device/AudioContext, or > 24 h apart) → `ⓘ Takes from different sessions.`
+- **Raw recordings of superseded takes are dropped automatically** when a new take becomes active; their results (transfer
+  functions, SNR, timing) stay, so they can still be compared and restored. `Pin take` (in the `⋯` menu, shown as 📌 in the
+  row) keeps a take's raw recording. Settings shows the used storage quota.
+- A restored take without its raw recording works for the design as before. Only re-analysis with a newer engine needs the
+  raw data: `Re-analyse` is then disabled with the reason "Raw recording was dropped; pin takes to keep it".
+
+#### 10.3.3 Current / stale / invalid
+
+One dependency chain, one vocabulary, the same badges everywhere (§2.4):
+`Setup (devices, rate, routing, cal) → Takes → Analysis → Design variants → Exports`
+
+| State | Meaning | Badge | What happens |
+|---|---|---|---|
+| current | computed from the current inputs | `✓` or none | — |
+| stale | inputs changed; can be recomputed | `↻` + "out of date" | Analysis/design recompute automatically when idle (debounced, never while output plays); exports can't be recomputed, so they stay `↻ older than design` until exported again |
+| invalid | can't be used as is (rate changed, driver removed, take invalid, topology error) | `✕` + reason | excluded from averages/designs, with a one-line fix |
+
+- Every stale/invalid badge has a tooltip saying **what changed** (`Design ↻: P4 re-measured 12:51, sub XO 200 → 160 Hz`).
+- Exports remember the design fingerprint (IDB store `exports`), so the Export view and the status tile can say `Files
+  exported 12:20 are older than the current design`. The dependency states are selectors (architecture §13).
+
+#### 10.3.4 Undo and comparison
+
+- Undo/redo (Ctrl/Cmd+Z) covers design parameters (§1.7), routing edits, exclude/include and delete of positions/takes, and
+  snapshot deletion. Measurements themselves aren't undone, but their deletion is.
+- **Pin as reference** (P1) in Design: freezes the current result of a variant as `Ref` (params + result). After that every
+  metric shows its delta to the reference (`Fit ±1.5 (Ref ±1.8)`), and the response panel draws `Ref` thin dashed. One
+  reference per variant; `Unpin` clears it.
+- `Duplicate variant` stays the way to keep two versions permanently.
+
+#### 10.3.5 Verify measurement (P1, build now; live use only with the owner present)
+
+- In Measure, a mode switch `Measure | Verify`. Verify = the user has loaded the exported filters of a variant into their
+  playback system and measures through it.
+- **What plays where:** the stimulus goes to the playback system's **inputs** (L, R, …), not to the drivers, because the
+  user's system runs the filters and the routing. Verify mode therefore shows its own feed map: `Feed L → out {n}, R → out {m}`
+  (outputs of the chosen device that reach the playback system's inputs). Same stimulus, same safety rules, same checklist.
+- Default: **each input on its own** (L alone, then R alone). `L+R together` is an option with the note `At one point L+R shows
+  HF comb filtering that isn't a filter error.`
+- The checklist adds `Filters loaded: {variant} in your playback system` (checkbox), because the chain changes.
+- Verify takes are tagged with the variant, never used in the design, and shown as `Verified` traces (dashboard, Design,
+  Analyze). Per position the card shows:
+  - `Verified vs predicted ±{x} dB (1/3 oct, level-aligned at 500 Hz–2 kHz, {f1}–{f2})`. Guide ±1.5 dB at 35 Hz–12.5 kHz; dips
+    the design flagged as nulls are excluded and drawn hatched.
+  - Timing: `Sub vs main arrival {+0.04} ms of predicted (±0.1)` and polarity `✓`.
+  - Without a design take at that position: `Verified vs target` only, with that note.
+- Verify takes after a design change keep their variant tag and become `↻ verified against an older design`.
+
+### 10.4 What changes in the current US-002 work
+
+| Task | Change | Prio |
+|---|---|---|
+| U1 shell | nav entry `0 Dashboard` + route `#/dashboard` + default-view rule; status-bar SPL mini readout (P1) | P0 |
+| U2 plot wrapper | RTA mode (band line/bars, ~15 fps updates via setData), new roles `mic-rta`, `programme-rta`, `rta-diff`, `snapshot`, `verified`, `reference`, peak-hold overlay | P0 (RTA, mic), P1 (rest) |
+| U4 Setup | SPL calibration line in the mic section (sensitivity found / not found); optional programme input device (analysis only) | P0 / P1 |
+| U5 Measure | takes per position (re-measure keeps the old take); verify mode | P0 / P1 |
+| U6 Analyze | `Compare takes`; consistent stale/invalid badges | P1 / P0 |
+| U7 Design | stale tooltips "what changed"; pin as reference | P0 / P1 |
+| U8 Export | "exported files older than design" state | P0 |
+| US-010 (new story) | Dashboard view (§10.2) | P0: SPL tile (relative dBFS), meters, status, mic RTA, response, positions. P1: programme RTA, Diff, snapshots, sparkline/limit, re-measure button, tablet layout. P2: calibrator, SPL log export, phone, custom tile layout |
+| State/store | takes, exports' design fingerprint, snapshots, dashboard settings; the live analysis channel stays outside the store | P0 |
+
+Engine (not UX scope): a continuous live-analysis path for SPL/RTA, and a second input stream (P1).
+
+### 10.5 Tokens and tooltips added by §10
+
+```css
+--trace-mic:       #f2f2f7;  /* mic RTA, solid */
+--trace-programme: #b39ddb;  /* programme RTA, dashed 6-3 */
+/* verified traces: driver/input colour, dotted 2-3; reference traces: driver/input colour, dashed 3-3, 60 % */
+```
+Tooltip texts (they go into §3.3 together with the implementation; see §9.7 for the reason):
+
+| Key | Term | Short | Why |
+|---|---|---|---|
+| `term.spl` | SPL meter | Weighted level at the mic. Relative dBFS until SPL calibration is verified. | Then dB re 20 µPa, indicative only, not a class 1/2 meter. Never shown as dB SPL without calibration. |
+| `term.weighting` | Weighting | A: hearing at moderate levels. C: flatter, keeps the bass. Z: none. | Noise limits mostly use A (LAeq) and C for peaks (LCpeak). |
+| `term.time-weighting` | Time weighting | Fast 125 ms or Slow 1 s exponential averaging of the level. | Slow is calmer to read; Fast follows transients. |
+| `term.leq` | Leq | Energy-average level over the chosen period (or since reset). | The figure most venue limits are written in. |
+| `term.lcpeak` | LCpeak | Highest C-weighted instantaneous peak since reset. | Hearing-safety limits often cap it (e.g. 135 dB). |
+| `term.rta` | FFT RTA | Real-time spectrum in fractional-octave bands, summed from an FFT. Pink noise reads flat. | Shows what the mic hears right now; not a transfer function. Greyed bands are limited by FFT resolution. |
+| `term.programme-input` | Programme input | An input carrying the mix you're playing, analysed only. einmessen never plays it. | Comparing it with the mic shows what the room and system add. |
+| `term.rta-diff` | Mic − programme | Power ratio of the long-averaged spectra: an approximate magnitude response from music. | No phase, no coherence, biased by room noise and reverb. A quick look, not a measurement. |
+| `term.snapshot` | Snapshot | Frozen copy of the current RTA traces, named and stored in the session. | Compare now with before. |
+| `term.take` | Take | One measurement of a position. The newest good take is used; older ones are kept. | Re-measure a noisy position without losing the old data. |
+| `term.verify` | Verify measurement | Plays into your playback system's inputs with the exported filters loaded. | Checks the prediction against reality. Never used for the design. |
+| `term.reference` | Reference (pinned) | A frozen result of this variant to compare changes against. | See at once whether a tweak made things better. |
+| `term.invalid` | Invalid | Can't be used as is: rate changed, driver removed, run invalid or routing error. | Excluded until fixed; the badge says how. |

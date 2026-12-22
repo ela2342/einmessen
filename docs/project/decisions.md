@@ -360,3 +360,39 @@ produced by resampling taps (AE). The AE checks stimulus length/timing/windows p
    output channels (refuse otherwise), plus the acoustic/output-level watchdog. The "device source = output device → refuse" rule is dropped.
    The device-input path is designed so it's ready for US-009.
 **Impact:** Architect §12, US-008 ACs (PM), later worker-engine (preview.js).
+
+## D-037: Filtered pink noise counts as pink noise if the filter gain is ≤ unity (clarifies D-007, AD PV-6) (2026-12-22)
+
+**Context:** In the US-008 preview, every driver gets pink noise through its filter (the sub gets low-passed pink). D-007 only says "pink noise".
+**Decision:** Owner: "filtered pink noise counts as noise, as long as the filter gain is no more than unity." Allowed if the whole path
+from the pink source to the output has **gain ≤ 0 dB at every frequency**: the filter recomputed (PV-9, max ≤ 0.0 dB), route gains ≤ 0 dB, no
+other gain stage. The source rule stays: each input ≤ −35 − 10·log10(n_max) dBFS RMS (AE, so shared drivers don't sum above the cap).
+**Impact:** Closes PV-6 / §12 Q-b. US-008 AC unchanged (already covered by PV-9 + route gains).
+
+## D-038: Tooltips for every technical term everywhere; pros and newcomers alike (2026-12-22)
+
+**Context:** Owner: "Make sure every technical term has tooltips everywhere. As a principle, we need to cater to professionals, but at the same
+time also to newcomers and people just learning."
+**Decision:** (1) **Every** technical term in the UI (labels, values, units, warnings, errors, plot axes, tiles, export metadata view) has
+a tooltip, in **every** view, including dashboard, routing editor and preview. No exceptions; a missing tooltip is a defect.
+(2) **Two levels:** tooltip = short, precise definition (for professionals); expandable "why/how" (for newcomers: what it means,
+what's good/bad, what to do) plus a link to a help/glossary page. Information density for professionals isn't reduced; explanations
+stay optional (progressive disclosure).
+(3) **Testable:** a central glossary as the single source; an automated test checks that every term marked in the UI has a glossary entry
+and that no known term appears without a marker.
+**Impact:** UX (glossary coverage incl. §9/§10, two levels, help page), worker-ui (markers + coverage test), QE (E2E check per view).
+
+## D-039: Dashboard decisions (owner answers to ux-spec §10) (2026-12-22)
+
+1. **Dashboard = its own story US-010**, priority alongside US-002 (orchestrator, per the architect's recommendation).
+2. **SPL:** relative dBFS (A/C/Z) first; dB SPL "indicative ±2 dB" only after the AE has verified the formula against REW with the owner's UMIK
+   (owner present); calibrator step (94 dB @ 1 kHz) later. Owner: "Yes, that order".
+3. **Inputs/outputs are just audio devices.** Owner: "For einmessen, there is only audio devices. The difference between virtual and physical
+   inputs is outside the application, in the computer's audio configuration. For our development, that will be blackhole, and we route whatever
+   we need there using reaper (which is test scaffolding, not product). In real life, this might very well be a physical input."
+   → The programme input is a freely chosen input device + channels in Setup; the app knows no "BlackHole"/"REAPER" concept. BlackHole/REAPER
+   appear only in the test profile and the test docs (consistent with D-032).
+4. **Verify mode:** build now (P1); live only under the owner's supervision, never autonomously by agents.
+5. **Extras:** DIN 15905-5 preset wanted; "mic − programme" difference (rough, labelled) wanted, before US-007.
+6. **Raw recordings of superseded takes:** not kept by default (the owner didn't pick "keep") → dropped automatically, results stay;
+   the user can pin a take to keep its raw data.

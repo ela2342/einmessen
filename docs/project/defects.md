@@ -87,3 +87,17 @@ Critical and high defects block DoD.
 **Description:** `rawInputOk` accepts `undefined` for echoCancellation/noiseSuppression/autoGainControl (`!== true`), but E-16 demands `false`. Chrome reports the fields, so in practice it is fine. Required: strict comparison, each of the three must be exactly `=== false`.
 
 **Root cause:** loose comparison.
+
+## BUG-007: pinkProgram 1 s (Identify) refused by the governor (2026-12-22)
+
+**Severity:** medium
+**Status:** open
+**Found in:** `src/engine/io/*` (governor RMS check) / `pinkProgram`
+**Affects:** US-001, US-002 (the Identify function)
+**Found by:** team-lead (repro `/tmp/einm-gen/t.mjs`)
+**Owner:** worker-engine
+
+**Description:** `pinkProgram` with a 1 s duration (Identify) is refused by the governor with "level-above-cap ... RMS -44.942 > declared -45", because the RMS of the 1 s excerpt differs from the RMS of the period. The refusal is fail-safe (nothing plays), but it blocks Identify.
+
+**Root cause:** the declared level refers to the period RMS, while the governor measures the excerpt RMS. Not yet fixed; fix has to keep the governor strict (see BUG-002 AE ruling on the RMS window).
+

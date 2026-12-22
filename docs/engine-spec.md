@@ -1,6 +1,6 @@
 # Measurement engine: method specification (US-001)
 
-Owner: audio-engineer. Status: v1.9, 2026-12-22 (v1.9: rates 44.1/48/96 kHz §0.1, E-14b acoustic watchdog; v1.8: E-12a signal-shape checks; v1.7: B = 1 iteration at high drift; v1.6: B = 1 pass 1 via segment IR peaks; v1.5: drift pass 1 at block level, E-26b identical-segment check; v1.4: worker-engine findings: E-23 template, E-28 refinement, peak interpolation, E-21c margin, E-38 factor; v1.3: A0 level ladder, E-26 known limitation; v1.1: aligned with D-011/D-014/D-015 and the architect consultation; v1.2: AD challenge §4 and the row-product ruling; changes marked v1.1/v1.2). Audience: worker-engine (implements), quality-engineer (derives tests),
+Owner: audio-engineer. Status: v1.10, 2026-12-22 (v1.10: E-03.7a excerpt scaling; v1.9: rates 44.1/48/96 kHz §0.1, E-14b acoustic watchdog; v1.8: E-12a signal-shape checks; v1.7: B = 1 iteration at high drift; v1.6: B = 1 pass 1 via segment IR peaks; v1.5: drift pass 1 at block level, E-26b identical-segment check; v1.4: worker-engine findings: E-23 template, E-28 refinement, peak interpolation, E-21c margin, E-38 factor; v1.3: A0 level ladder, E-26 known limitation; v1.1: aligned with D-011/D-014/D-015 and the architect consultation; v1.2: AD challenge §4 and the row-product ruling; changes marked v1.1/v1.2). Audience: worker-engine (implements), quality-engineer (derives tests),
 architect (data contract). Sources: `../rew-api/design/METHOD.md` (the reference), `spike/index.html`, `spike/README.md`,
 `spike/sim_t4.js`, D-002, D-006, D-007.
 
@@ -37,7 +37,7 @@ All times in this spec are **seconds** and are converted with round(t·fs); dela
 
 | fs | L | period | Δf | k_lo / k_hi (16 Hz / 21 kHz) | block M = 4 | resampler (E-27) |
 |---|---|---|---|---|---|---|
-| 44 100 | 65 536 | 1.486 s | 0.6729 Hz | 24 / 31 208 | 11.89 s | **Kaiser half-width 32, β = 10** |
+| 44 100 | 65 536 | 1.486 s | 0.6729 Hz | 24 / 31 207 | 11.89 s | **Kaiser half-width 32, β = 10** |
 | 48 000 | 65 536 | 1.365 s | 0.7324 Hz | 22 / 28 672 | 10.92 s | Kaiser half-width 16, β = 8 |
 | 96 000 | 131 072 | 1.365 s | 0.7324 Hz | 22 / 28 672 | 10.92 s | Kaiser half-width 16, β = 8 |
 
@@ -73,6 +73,9 @@ metadata uses this convention and says so in a tooltip.
      only the phase of X, which the analysis uses as computed in step 8.
   6. Crest factor (peak/RMS) ≤ 14 dB, otherwise seed_c ← seed_c + 1 and repeat (deterministic; it happens in about 4% of seeds).
   7. Scale by g_c = 10^(level_c/20) and convert to **Float32**. That's what the buffer holds.
+  7a. **(v1.10, BUG-007)** Programs shorter than L (identify burst): the excerpt x[0:n] is scaled so that its RMS **between the fades** equals the declared
+     level exactly (g' computed in float64 inside the generator; the governor regenerates it identically; check ≤ declared + 0.01 dB). An unscaled 1 s
+     excerpt deviates from the period RMS by ≈ ±0.1 dB depending on the seed.
   8. **E-05 (MUST)** The analysis reference is X_c = FFT_L (float64) **of the Float32 period actually written** (including g_c and
      the rotation), not the ideal spectrum. Then H = Y/X_c is exact even after the float32 rounding (about −150 dB, but this way
      it never comes up).
@@ -506,3 +509,10 @@ absolute SPL (Sens Factor is only stored).
 3. **Stimulus band 16 Hz–21 kHz** (valid 20 Hz–20 kHz) instead of 20 Hz–20 kHz, so the IR taper lies outside the band of interest.
 4. **Analysis windows shifted by D_shift** (from the arrival detection): latency doesn't have to be < period any more (only decay + spread + pre-window).
 5. US-001 AC "in-band SNR L/R ≥ 50 dB" refers to the broadband IR peak/noise metric (spike). Per-frequency quality is in E-37a/A5 (Q10 ≥ 25 dB); the two must not be confused (§5.3).
+
+## 12. Open AE items
+- **OI-1 (SPL from the Sens Factor, v1.9):** before any absolute SPL is shown (ux-spec §10 dashboard), pin down and verify the dBFS → dB SPL formula
+  for UMIK/miniDSP cal files. It depends on the sign convention of the Sens Factor, the nominal sensitivity, the AGain setting, and our level convention
+  (E-01: sample RMS; AES17 reads +3.01 dB). Verification: the same UMIK and the same pink signal in REW (which reads the Sens Factor) and in einmessen;
+  the offset must agree within ±0.5 dB. Until then: dBFS only. P2: calibrator step (94 dB @ 1 kHz) takes precedence.
+- **OI-2 (cal order, architecture §10 item 4):** after vs before the IR window. It stays "after" (A8 bit-exact) until the AE has reviewed the AD measurement.

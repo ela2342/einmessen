@@ -1,6 +1,6 @@
 # Filter design: method specification (US-003)
 
-Owner: audio-engineer. Status: v1.6, 2026-12-22 (v1.6: F-93 tap length limit; v1.5: §11 routing matrix D-034, §12 rates D-035, §13 US-008 preview; v1.4: live values confirmed, F-44.4 binding, latency/null definitions; v1.3: F-60 resolution, F-45 truncation warning, reference values; v1.1: AD challenge §11, DS-1…DS-4; v1.2: orchestrator ruling on DS-1: live ≤ 10 ms, EA0 = `dj-lowlatency`). Normative for worker-design (D1–D3) and the QE. Reference method:
+Owner: audio-engineer. Status: v1.8, 2026-12-22 (v1.8: F-45 threshold 0.3 dB; v1.7: FL cap 0.96·fs/2, F-92 metric, rate results; v1.6: F-93 tap length limit; v1.5: §11 routing matrix D-034, §12 rates D-035, §13 US-008 preview; v1.4: live values confirmed, F-44.4 binding, latency/null definitions; v1.3: F-60 resolution, F-45 truncation warning, reference values; v1.1: AD challenge §11, DS-1…DS-4; v1.2: orchestrator ruling on DS-1: live ≤ 10 ms, EA0 = `dj-lowlatency`). Normative for worker-design (D1–D3) and the QE. Reference method:
 `../rew-api/design/METHOD.md` + `../rew-api/scripts/design_fir.py` (the "original"). Field names: `docs/architecture.md` v1.0.2 §4.
 Decisions: D-002 (cut only), D-003 (variants), D-004 (pre-ringing), D-005 (long filters), D-016 (cal model), D-019 (curves calibrated,
 equal trim). Requirements are numbered `F-xx`; MUST/SHOULD/MAY as in `engine-spec.md`.
@@ -86,7 +86,8 @@ Every extension in this document is a no-op in that configuration, including the
   - trim ≥ −0.5 dB: silent; the value is shown in the result
   - −0.5 > trim ≥ −3 dB: warning `cut-only-trim-large` (unusual; worth looking at the design)
   - trim < −3 dB: error, export blocked. This means a design defect, not a property of the room.
-- **F-45 (v1.3)** Truncation warning `fir-truncation-large` if, for any filter, firErrorDb > 0.2 dB or firErrorDeg > 2° (F-43 band). A pre that's too short
+- **F-45 (v1.3)** Truncation warning `fir-truncation-large` if, for any filter, firErrorDb > **0.3 dB** or firErrorDeg > 2° (F-43 band). (v1.8: 0.2 dB was too close to dj-lowlatency on the real data, EA0 mains 0.195 dB / 1.34°,
+  the 50 ms pre truncating the zero-phase LR4 and rate-independent; 0.3 dB still flags METHOD's problem case, pre 0.3 s → 0.41 dB.) A pre that's too short
   shows up here, not in the trim (measured by worker-design, EA sub: pre 0.1/0.2/0.3 s → 2.41/0.71/0.41 dB error, max gain still < 0; METHOD §9: 300 ms gave 0.4 dB).
 - **F-43** Further checks unchanged from the original: FIR error vs ideal over `errorBandHz` [28, 20000] where |H| > `errorFloorDb` −40 dB; truncation energy.
   A10: mains ≤ 0.02 dB / 0.1°, sub ≤ 0.09 dB / 1.3° (EA, pre 500 ms).
@@ -211,16 +212,20 @@ routes is **shared** (fed with the sum). The owner setup (L, R → Tops-L, Tops-
 
 ## 12. Rates (D-035, v1.5)
 - **F-90** Design at fs ∈ {44.1, 48, 96} kHz; never resample taps. All time parameters are seconds → round(t·fs) (irWindow, fir pre/post/fades, alignment
-  range in ms → integer samples at fs). N: 2^18 at 44.1/48 kHz (0.168/0.183 Hz), **2^19 at 96 kHz** (0.183 Hz). FL grid: 10 Hz … min(23 kHz, 0.95·fs/2),
+  range in ms → integer samples at fs). N: 2^18 at 44.1/48 kHz (0.168/0.183 Hz), **2^19 at 96 kHz** (0.183 Hz). FL grid: 10 Hz … min(fmaxHz = 23 kHz, **0.96**·fs/2) (v1.7: 48 kHz → 23 kHz unchanged, so A8 keeps the original grid; 44.1 kHz → 21.17 kHz; 96 kHz → 23 kHz),
   96 ppo. Frequency-domain parameters (octaves, Hz, boxcar on FL) are rate-independent. Filter length = (pre + post)·fs (96 kHz dj: 115 200 taps).
 - **F-93 (v1.6) Tap length limit:** pre + post ≤ **2.0 s** at every rate = 88 200 / 96 000 / 192 000 taps at 44.1/48/96 kHz. DesignParams validation and the
   engine's PV-9 re-validation (finite values, length, exact DFT ≥ 8× zero-padded ≤ 0.0 dB) use the same limit. The longest preset (dj) is 1.2 s; 2.0 s leaves
   room for pre up to about 1 s. D-005 (long filters fine) is respected; raising the limit is an owner/AE decision.
 - **F-91** Above 20 kHz (96 kHz: up to 48 kHz) the correction is held (cut-only, held from 12 kHz anyway), and the XO/HP follow their formulas.
   Cut-only check over 0…fs/2 at the rate (F-41).
-- **F-92** A8 stays at 48 kHz. Per-rate check (S/D tests): the same sim room designed at 44.1/96 vs 48 kHz → 1/6-oct filter magnitude ≤ 0.1 dB over 28 Hz–19 kHz,
+- **F-92** A8 stays at 48 kHz. Per-rate check (S/D tests): the same sim room (analytic H(f) sampled at each rate) designed at 44.1/96 vs 48 kHz → 1/6-oct filter
+  magnitude ≤ 0.1 dB over 28 Hz–19 kHz (v1.7 metric: DTFT of the taps on a fine grid ≈ 0.01 Hz, only where the filter > −40 dB, so different rfft box edges don't
+  count as an error),
   alignment delay equal within ±1 sample of the coarser rate (in ms) and polarity identical, L0 ±0.05 dB, FIR error per F-43/F-44 at every rate.
   Mixing rates within a session is refused.
+  Results (worker-design, v1.7): 44.1 vs 48: Δ magnitude 0.023 dB, Δ delay ≤ 3.8 µs, ΔL0 0.009 dB; 96 vs 48: 0.000 dB, Δ delay ≤ 10.4 µs (live); FIR error at every
+  rate ≤ 0.015 dB (dj), ≤ 0.146 dB (dj-lowlatency mains), ≤ 0.007 dB (live); trim 0 everywhere.
 
 ## 13. US-008 convolution preview (v1.5, method side)
 - **F-100 ConvolverNode:** acceptable. Conditions: mono IR buffer at the context rate (Chrome refuses any other), `disableNormalization: true`; mono input

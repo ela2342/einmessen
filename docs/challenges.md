@@ -592,3 +592,7 @@ Status: no `local/` exists, `preview.js` doesn't exist yet → pure design revie
 - **PV-8/PV-9 resolved (architecture §12.1/§12.3, checked 2026-12-22):** renders only from the engine-internal render function, frozen + module-private WeakSet brand, otherwise
   `SafetyError('unbranded-render')`; file renders never branded; taps re-validated before every render (finite, length limit, exact DFT ≥ 8×, 0…fs/2 ≤ 0.0 dB), `cutOnlyPass` only a hint.
   To be checked in the code review of `preview.js`.
+- **PV-6 closed by the owner (D-037):** "filtered pink noise counts as noise, as long as the filter gain is no more than unity"; architecture §12.2: every path ≤ 0 dB per frequency,
+  source rule −35 − 10·log10(n_max) with distinct seeds (uncorrelated → power sum ≤ cap). AD: consistent. **Low note PV-10:** the argument requires every (input, driver) pair to occur
+  at most once in the routing (two routes of the same input to the same driver add coherently, up to +6 dB); the topology validation should enforce uniqueness. The output-byte check
+  (PV-1) would catch it anyway, so this isn't blocking.

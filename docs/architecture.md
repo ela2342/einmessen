@@ -908,7 +908,8 @@ Topology = {                          // in Session.setup; referenced by DesignP
 TopologyIssue = { code, severity: 'error' | 'warning' | 'info', entity: 'input' | 'driver' | 'route' | 'edge' | 'topology',
                   id, field? }
 // validateTopology(topology) → TopologyIssue[] (src/contracts/session.js), used by UI rows/cells and by the design.
-// Codes: 'duplicate-id', 'duplicate-name', 'duplicate-output', 'output-out-of-range', 'unknown-ref', 'input-unrouted',
+// Codes: 'duplicate-id', 'duplicate-name', 'duplicate-output', 'duplicate-route' (error: an (input, driver) pair may
+// appear at most once — two routes add coherently, up to +6 dB; AD PV-10), 'output-out-of-range', 'unknown-ref', 'input-unrouted',
 // 'driver-unrouted', 'ref-driver-not-routed', 'timing-ref-missing', 'band-invalid' (low ≥ high), 'xo-mismatch' (error:
 // a crossover edge used inconsistently, e.g. only as `low` by drivers of an input that has no driver using it as `high`),
 // 'band-gap' / 'band-overlap' (warning above ⅓ octave, info below; AE), 'shared-driver' (info, carries the summing note)
@@ -1012,6 +1013,10 @@ No streaming convolution graph in v1. Instead:
   ≤ −35 − 10·log10(n_max) dBFS RMS where n_max = the largest number of inputs feeding one driver (owner topology: −38),
   re-validated cut-only taps as a precondition. (A level rule at the output alone would let a band-limited sub carry ~5 dB
   more per band than during measurement.) Filtered pink is then within D-007 (AE + AD, PV-6).
+  **Owner confirmed (D-037, closes Q-b):** "filtered pink noise counts as noise, as long as the filter gain is no more than
+  unity" → every path from a pink source to an output must have gain ≤ 0 dB at every frequency: re-validated taps (PV-9),
+  route gains ≤ 0 dB, **no other gain stage** in the preview graph (asserted in the render). Summation of several inputs at a
+  shared driver is covered by the source rule above (distinct seeds → incoherent sum).
 - **Programme material (audio files, device input): not in v1 — US-009**, not even via the unlock file (D-033 unchanged).
 - **Prepared for US-009, not enabled:** the source abstraction (`source.kind: 'pink' | 'file' | 'device'`) exists in the
   interface, but `'file'` and `'device'` are refused by `preview.render`/`play` in v1. Rules already fixed for US-009:

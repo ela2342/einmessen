@@ -48,7 +48,7 @@ Owner requirements (verbatim): "the UI looks slick, is usable and easy to unders
 **Status:** in-progress
 **Depends on:** US-001 (engine, simulated adapter), US-003 (Design view), US-005 (Export view)
 **Blocks:** none
-**Decisions:** D-001, D-004, D-007, D-010
+**Decisions:** D-001, D-004, D-007, D-010, D-038
 
 **Acceptance criteria:**
 - [ ] Setup view: devices, channel map/names, level, safety status
@@ -56,7 +56,12 @@ Owner requirements (verbatim): "the UI looks slick, is usable and easy to unders
 - [ ] Analyze view: per channel/position magnitude with selectable smoothing, phase, group delay, impulse response/ETC, SNR/coherence; overlays; spatial average
 - [ ] Design view: target, variants, predicted response (pre-ringing and latency shown per variant, D-004)
 - [ ] Export view
-- [ ] Tooltips on every control and every technical term
+- [ ] Tooltips (D-038): every technical term in every view (labels, values, units, axis labels, legends, warnings, errors, tiles, export metadata view) has a tooltip from the central glossary; a missing one is a defect
+- [ ] Two levels: pro tooltip (short, <= 90 chars, plus why); learn text for newcomers reachable via the `? Explain` footer, the `?` key or a click on a dotted term, which opens the help panel at the entry; learn texts exist for every key in the groups Safety and level, Measurement method, Analysis, Design, Routing, Live analysis
+- [ ] Help panel: non-modal right drawer that never covers the top bar/STOP; tabs Glossary (searchable incl. synonyms, related links, "where you see it"), Guides (scenarios S1-S6; links navigate only, never start output), Shortcuts
+- [ ] Learning mode (per-browser setting Pro | Learning, default Pro, one-time question on the landing page) only adds text (inline learn text, plot captions, verdict lines, guide why-line); it never changes defaults, safety behaviour or data; Pro mode shows none of it
+- [ ] Tooltip tests: glossary = ux-spec section 3.3/3.4 verbatim (generated tips.js); learn coverage for the required groups; E2E per view: no glossary term visible without a tooltip marker
+- [ ] No setup-specific wording in the product UI (D-039 section 3): no BlackHole/REAPER/USBStreamer, no fixed "Tops/Sub"; owner values only as "example" in tooltips; export file names come from the Setup groups
 - [ ] Esc = stop everywhere
 - [ ] Hover readouts on all plots
 - [ ] Look and feel: slick, easy to understand, good flows, information density suitable for engineers (reviewed by UX Specialist)
@@ -65,7 +70,7 @@ Owner requirements (verbatim): "the UI looks slick, is usable and easy to unders
 **DoD:**
 - [ ] Code written
 - [ ] Statically validated (lint, types, syntax)
-- [ ] Tested (unit, integration, E2E per project)
+- [ ] Tested (unit, integration, E2E per project), tooltip coverage test green (D-038)
 - [ ] Deployed and verified: not applicable (deploy-verify disabled)
 
 ## US-003: Design pipeline in Pyodide
@@ -188,7 +193,7 @@ Deferred to later; acceptance criteria not yet defined.
 Origin: the owner's original idea (README goal). Limitation: with music as the reference, only the combined system can be measured (L/R are correlated, sub = mono sum), not individual channels.
 
 **Status:** draft
-**Depends on:** US-001 (engine, audio adapter)
+**Depends on:** US-001 (engine, audio adapter), US-010 (shared live pipeline `src/engine/live/`)
 **Blocks:** none
 **Decisions:** D-001, D-007
 
@@ -209,10 +214,10 @@ Draft; the owner selects it later. Acceptance criteria not yet defined.
 **I want** to run an audio input (programme) through the designed filters to the driver outputs in real time, in the browser,
 **so that** I can audition the correction as a test/preview before using the filters elsewhere (not production use).
 
-**Status:** ready (owner request counts as selection; priority after US-001..US-005)
+**Status:** ready (selected by the owner request; ACs final; priority after US-001..US-005)
 **Depends on:** US-001 (audio adapter), US-003 (designed filters), US-005 (filter data)
 **Blocks:** none
-**Decisions:** D-007, D-033, D-034, D-035, D-036
+**Decisions:** D-007, D-033, D-034, D-035, D-036, D-037
 
 Owner request ("Could we do the convolution in the browser too? ... certainly useful enough to test"). Acceptance criteria from architecture section 12. Notes so far:
 - Scope v1 (D-036): offline render plus live preview with generated pink/multinoise only; no programme material (files, device input) until US-009.
@@ -233,6 +238,7 @@ Owner request ("Could we do the convolution in the browser too? ... certainly us
 - [ ] Latency per driver is shown (filter latency + baseLatency + outputLatency), with a UI note that long 96 kHz filters may glitch under CPU load; the acoustic watchdog (E-14b) is active during previews too
 - [ ] PV-8: only branded renders play. Renders come exclusively from the engine-internal render function (frozen, module-private registration); an unbranded, copied or modified render is refused (AD challenges section 16, architecture section 12.1)
 - [ ] PV-9: the taps are re-validated before rendering, independently of the stored cutOnlyPass flag: all values finite, length within the limit, max gain <= 0.0 dB by exact DFT (>= 8x zero-padding, 0..fs/2); a mismatch is refused (AD challenges section 16, architecture section 12.1)
+- [ ] Unity-gain rule (D-037: filtered pink counts as noise if the filter gain is <= unity): every path from the pink source to an output has gain <= 0 dB at every frequency, i.e. re-validated taps (PV-9), route gains <= 0 dB, and no other gain stage in the preview graph, which the render asserts; the source rule (-35 - 10*log10(n_max), distinct seeds) stays
 
 **DoD:**
 - [ ] Code written
@@ -270,17 +276,88 @@ Scope noted by the owner: gradual ramp-up, max-RMS calculation, SPL watchdog, au
 
 Owner quote: "Maybe have a UX specialist think about how an audio engineer would use this. I think there needs to be some sort of dashboard view. Definitely needs to include an SPL meter, needs to display spectrum as seen by the measurement microphone, the spectrum of the audio input, visualization of target curve, etc. And while a wizard type of workflow is good, there also needs to be flexibility in the workflow."
 
-**Status:** draft (owner request counts as selection; priority alongside US-002, since it changes its flows)
+**Status:** selected (owner request, D-039 section 1; priority alongside US-002; ACs still depend on the UX build list)
 **Depends on:** US-001 (capture path, input meter), US-002 (shell and views), US-003 (target curve)
+**Blocks:** US-007 (shared live pipeline)
+**Decisions:** D-007, D-033, D-038, D-039
+
+Split with US-007 (decided by the architect, section 13.3): US-010 is single-channel analysis (SPL, RTA of mic and programme, no output); US-007 stays the dual-channel live transfer function. Both share the pipeline `src/engine/live/`. Affected lanes: E (live worker, second capture port), U (dashboard view), contracts.
+
+Concept: ux-spec section 10; data flow: architecture section 13. Constraints known so far: the dashboard must respect the safety rules (D-007/D-033); any live sound only via the app's normal play path.
+
+**Acceptance criteria:** (from ux-spec section 10 and architecture section 13; P0 = first build, P1 = next)
+- [ ] Dashboard view `#/dashboard` (key 0) as a sixth view, left of Setup; default when a session with a complete setup opens; it produces no sound (only STOP, plus one labelled P1 re-measure button that follows the safety rules)
+- [ ] SPL tile (D-039 section 2): relative dBFS(A/C/Z) first, caption "relative, no SPL calibration", never shown as dB SPL until verified; weighting A/C/Z, time F/S, Leq period selector, Reset with 10 s undo, LAeq / LAS / LCpeak max; weighting runs on the audio thread
+- [ ] Indicative dB SPL (+/-2 dB, caption "indicative SPL, not a class 1/2 meter") only after the AE has verified the dBFS-to-SPL formula against REW with the owner's UMIK (owner needed, later); calibrator step (94 dB @ 1 kHz) later
+- [ ] DIN 15905-5 preset (P1): LAeq 30 min rolling (reference <= 99 dB(A)) + LCpeak (<= 135 dB(C)), with the note "At the mic position, indicative, not a compliance measurement"; optional user limit warning
+- [ ] Meters tile (mic, programme input, last-run output levels with clip indicator) and status tile (output state, profile and cap, rate, cal state, active variant + latency, design/export staleness, each line links to where it is resolved)
+- [ ] RTA of the measurement mic ("FFT RTA", Hann-windowed fractional-octave band power, 1/3 default, 1/6 / 1/12 / 1/24, Fast/Slow/Infinite averaging, bars or line); resolution-limited bands are merged and greyed, never faked detail; peak hold; Y axis dBFS (dB SPL once verified)
+- [ ] Programme input (P1): a freely chosen input device and channels in Setup (D-039 section 3: the app knows only audio devices, no BlackHole or REAPER concept), 1-2 channels, analysis only with no route to any output; if the programme device is also the output device, an info hint asks the user to pick the channels carrying the mix (the app cannot know which channel carries what)
+- [ ] Mic minus programme difference "Diff" (P1): ratio of long-averaged power spectra, only with Slow/Infinite averaging and >= 10 s of data, smoothed to at least 1/6 oct, bands where the programme is less than 10 dB above the mic noise floor hidden, labelled "approx. magnitude from programme (power ratio), no phase, no coherence, biased by room noise and reverb"
+- [ ] RTA snapshots (P1, up to 8, stored in the session); target overlay on the RTA as level-matched shape only (in Diff mode or with the pink-noise reference), otherwise disabled with the reason
+- [ ] Response panel: measured spatial average, predicted for the active variant, target, verified (P1), pinned reference (P1), SNR band; deviation readout; stale designs drawn at 50 % with "out of date, Recompute"
+- [ ] Positions column with per-driver grades, take counts and last run; status-bar mini SPL readout on every view (P1)
+- [ ] Safety-neutral: no output, no route to destination (tested, same rule as the mic, PV-7); live analysis in its own worker so measurements and meters never disturb each other; updates <= 20 Hz, latest value only, outside the store; a hidden tab pauses the display; plot wrapper RTA mode at about 15 fps
+- [ ] Flexible workflow (ux-spec 10.3): every view reachable at any time (keys 0-5) and never blocking; the guide strip is the dismissable wizard and offers "do this next" per scenario (full setup, quick re-check, verify filters) that changes only guidance texts; the current/stale/invalid vocabulary and badges are the same everywhere, each badge tooltip says what changed; undo/redo covers design parameters, routing edits, exclude/include and deletions; pin variant result as reference (P1)
+- [ ] Tooltips (D-038): every technical term in the dashboard has a two-level tooltip (short definition plus expandable why/how and glossary link); the tooltip coverage test is green
+- [ ] Learning-mode captions for the SPL tile, RTA and response panel (ux-spec section 3.6)
+
+**DoD:**
+- [ ] Code written
+- [ ] Statically validated (lint, types, syntax)
+- [ ] Tested (unit, integration, E2E per project), tooltip coverage test green (D-038)
+- [ ] Deployed and verified: not applicable (deploy-verify disabled)
+
+## US-011: Takes, dependency model and export records
+
+**As** a sound engineer,
+**I want** several takes per measurement position with a clear active take, and to see which designs and exports are out of date when a take or the setup changes,
+**so that** I can re-measure a position without losing data and always know whether my exported files match the current design.
+
+**Status:** selected (part of the owner's flexible-workflow request; architecture section 13.4, D-039 section 6)
+**Depends on:** US-001 (measurement), US-003 (designs), US-005 (store/export)
 **Blocks:** none
-**Decisions:** D-007, D-033
-
-Overlap with US-007 (live transfer function, draft): the dashboard's live spectra (mic spectrum, input spectrum) share the real-time FFT analysis and capture plumbing with US-007's continuous dual-FFT. The transfer function with coherence (input vs. mic as reference) stays in US-007; US-010 covers spectra, SPL meter, target visualization and the dashboard/flow concept. To be reconciled when the UX concept is available (shared analysis module vs. one story).
-
-The UX specialist is drafting the concept (ux-spec, new section); the acceptance criteria follow from it. Constraints known so far: the dashboard must respect the safety rules (D-007/D-033); any live sound only via the app's normal play path.
+**Decisions:** D-034, D-035, D-039
 
 **Acceptance criteria:**
-- [ ] To be defined from the UX specialist's concept. Elements named by the owner: SPL meter; spectrum as seen by the measurement microphone; spectrum of the audio input; visualization of the target curve; flexible (non-linear) workflow alongside a wizard-style guided path
+- [ ] `Measurement.take` (1, 2, ... per position, set by the store) and `positions[].activeTakeId` (default = newest); designs use the active takes
+- [ ] Changing the active take makes dependent designs stale automatically (`inputsFingerprint` over the measurement ids)
+- [ ] Dependency states are selectors, never stored: setup/topology hash, then takes (`invalid` if its drivers or rate don't match the current topology/rate), then designs (`stale` if the fingerprint differs, `invalid` if any input take is invalid), then exports; shown in the UI
+- [ ] Exports are records: new IndexedDB store `exports` { id, sessionId, designId, designFingerprint (SHA-256 over the exported taps + meta), createdAt, files: [{ name, sha256 }] }, metadata only, no blobs; the UI states when exported files are older than the current design
+- [ ] Session export includes the export records; ID_REFERENCES gain export.id/sessionId/designId
+- [ ] `Pin take` keeps the raw recording of a superseded take; unpinned superseded takes keep only their results
+- [ ] A take without raw data remains usable for the design; `Re-analyse` is disabled with the reason "Raw recording was dropped; pin takes to keep it"
+- [ ] New take checks (AE): refused if rate, cal, routing or chain gains differ from the session; warning if the level vs the previous take of the same position differs by > 1 dB (timing-ref driver, 1/3 oct, 500 Hz-2 kHz); info if the takes come from different audio sessions or are > 24 h apart
+- [ ] Storage (D-039 section 6): raw recordings of superseded takes are dropped automatically by default (their results stay); the user can pin a take to keep its raw data; quota/persistence status shown (`navigator.storage.estimate()`, `persist()`)
+
+**DoD:**
+- [ ] Code written
+- [ ] Statically validated (lint, types, syntax)
+- [ ] Tested (unit, integration, E2E per project)
+- [ ] Deployed and verified: not applicable (deploy-verify disabled)
+
+## US-012: Verification measurements
+
+**As** a sound engineer,
+**I want** to measure the system again after applying the filters and compare the result with the prediction,
+**so that** I can check that the correction does what the design predicted.
+
+**Status:** selected (owner: "build now", D-039 section 4; P1; live only under the owner's supervision, never autonomously by agents; architecture section 13.5)
+**Depends on:** US-001 (measurement), US-003 (design, predict op), US-011 (takes)
+**Blocks:** none
+**Decisions:** D-007, D-033, D-039
+
+**Acceptance criteria:**
+- [ ] `Measurement.kind: 'design' | 'verify'` (default `'design'`); verify adds `verify: { designId, designFingerprint }`
+- [ ] The design refuses verify measurements as inputs (assert in `spectra.py`); they can never enter an average
+- [ ] Stimulus and safety identical to any measurement (D-007/D-033); the plan uses the verification settings (tPreS = 0.6, periodSamples = 131072 at 44.1/48 kHz when the design has phase correction)
+- [ ] Design-client op `predict({ designId, positionId })` returns predicted curves at that position from the active design-input take times the design's filters; without a design-input take the UI shows the verify curve against the target only
+- [ ] "Verified vs predicted" view (ux-spec 10.3.5): Measure | Verify mode with its own feed map, filters-loaded checklist, per-input measurement; per position deviation, timing and polarity
+- [ ] The verify stimulus goes to the playback system's inputs via a feed map (input to output channel), not to the drivers; default one input at a time (L, then R); L+R together is optional with the comb-filter note
+- [ ] The before-any-sound checklist adds "Filters loaded: {variant} in your playback system" in verify mode
+- [ ] Per position: verified vs predicted at 1/3 oct, level-aligned at 500 Hz-2 kHz, within the drivers' correction ranges, guide +/-1.5 dB at 35 Hz-12.5 kHz, design-flagged nulls excluded; timing sub vs main within +/-0.1 ms of predicted; polarity check
+- [ ] Verify takes stay tagged with their variant and are marked "verified against an older design" after a design change
+- [ ] Autonomous tests use only the simulated adapter; a live verify run is not done by agents (D-039)
 
 **DoD:**
 - [ ] Code written
