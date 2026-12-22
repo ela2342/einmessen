@@ -22,6 +22,7 @@ export const TRACE_STYLES = {
   'ambient-ref': { width: 1, dash: [2, 3], alpha: 1, colour: 'noise', label: 'ambient', order: 7 },
   'previous-take': { width: 1, dash: [3, 3], alpha: 0.6, colour: 'channel', label: 'previous take', order: 5 },
   live: { width: 1.5, dash: null, alpha: 1, colour: 'target', label: 'mic', order: 0 },
+  'peak-hold': { width: 1, dash: [1, 2], alpha: 0.55, colour: 'target', label: 'peak hold', order: 6 },
 };
 
 export function readTheme(el = document.documentElement) {

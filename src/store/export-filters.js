@@ -225,7 +225,8 @@ export function buildMeta(design, { session, measurements = [], micCal = null, l
     checks: r.checks, preRinging: r.preRinging ?? null,
     params: r.params ?? design.params, weighting: (r.params ?? design.params)?.weighting ?? null,
     micCal: micCal ? { name: micCal.name ?? null, serial: micCal.serial ?? null, sha256: micCal.sha256 ?? r.micCal?.sha256 ?? null } : null,
-    allowUncalibrated: !!(r.params?.allowUncalibrated ?? design.allowUncalibrated),
+    // state at design time: true only if the design really ran without a cal (user consent recorded in params)
+    allowUncalibrated: !!(r.params?.allowUncalibrated ?? design.allowUncalibrated) && !(r.micCal || r.params?.micCalId || micCal),
     measurements: measurements.filter((m) => ids.has(m.id)).map((m) => ({ id: m.id, positionId: m.positionId, take: m.take ?? null, createdAt: m.createdAt })),
     warnings: r.warnings || [],
   };

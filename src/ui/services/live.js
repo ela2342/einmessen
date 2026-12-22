@@ -44,10 +44,10 @@ export function subscribeLive(adapter, cb, { now = () => Date.now() } = {}) {
       emit();
     });
     // the live RTA arrives already calibrated when a cal is set (calibrated + micCalSha): plot as source 'live', never applyCal
-    const offR = live.subscribe({ layer: 'rta', bands: 3, weighting: 'Z', averaging: 'S' }, (e) => { rta = e; emit(); });
+    const offR = live.subscribe({ layer: 'rta', bands: 3, weighting: 'Z', averaging: 'S', peakHold: true }, (e) => { rta = e; emit(); });
     return {
       unsubscribe: () => { offS(); offR(); },
-      reset: () => { live.reset('slm'); since = now(); peak = null; return null; },
+      reset: () => { live.reset('slm'); live.reset('rta'); since = now(); peak = null; return null; },   // the dock reset also clears the RTA peak hold
       clearClip: () => { clipAt = null; if (slm) slm = { ...slm, clipAt }; emit(); },
       setMicCal: (c) => live.setMicCal && live.setMicCal(c),
       source: 'engine',
@@ -56,4 +56,23 @@ export function subscribeLive(adapter, cb, { now = () => Date.now() } = {}) {
   const slm = createSlm();
   const off = adapter && adapter.meter ? adapter.meter((m) => { slm.push(m, now()); cb({ slm: slm.get(), rta: null, source: 'stand-in' }); }) : () => {};
   return { unsubscribe: off, reset: () => slm.reset(now()), clearClip: () => { slm.clearClip(); cb({ slm: slm.get(), rta: null, source: 'stand-in' }); }, source: 'stand-in' };
+}
+
+/**
+ * Bands the RTA can't resolve at its FFT length (event.resolutionLimited, AE multi-resolution rule, architecture §13.1):
+ * contiguous runs → hatched x-bands. Band edges = centre · 2^(±1/(2·bands)).
+ */
+export function limitedBands(rta) {
+  if (!rta || !rta.fHz || !rta.resolutionLimited) return [];
+  const half = Math.pow(2, 1 / (2 * (rta.bands || 3)));
+  const out = [];
+  let run = null;
+  for (let i = 0; i < rta.fHz.length; i++) {
+    if (rta.resolutionLimited[i]) {
+      if (!run) run = { type: 'xband', x0: rta.fHz[i] / half, x1: rta.fHz[i] * half, hatch: 'rgba(160,160,170,0.22)', label: 'resolution-limited' };
+      else run.x1 = rta.fHz[i] * half;
+    } else if (run) { out.push(run); run = null; }
+  }
+  if (run) out.push(run);
+  return out;
 }

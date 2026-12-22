@@ -18,6 +18,15 @@ test('modified paths ignore session-derived fields', () => {
   assert.deepEqual(modifiedPaths(presets.dj, p), ['target.shelfDb']);
 });
 
+test('resolveParams: uncalibrated consent is dropped once a cal is set (QE pass 4)', () => {
+  const s = { ...makeSession('t'), positions: makePositions() };
+  const ms = { a: { id: 'a', positionId: 'P1', status: 'ok' } };
+  const v = { template: 'dj', label: 'DJ', overrides: {}, allowUncalibrated: true };
+  assert.equal(resolveParams(v, presets.dj, s, ms).allowUncalibrated, true);
+  s.setup.micCalId = 'C1';
+  assert.equal(resolveParams(v, presets.dj, s, ms).allowUncalibrated, false);
+});
+
 test('resolveParams: included ok measurements, channels, cal, cluster tags → bass positions', () => {
   const s = { ...makeSession('t'), positions: makePositions() };
   s.positions[6].excluded = true;

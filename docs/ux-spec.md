@@ -1,7 +1,7 @@
 # einmessen — UX specification
 
 Owner: UX Specialist (advisory). Implemented by worker-ui (`src/ui/`, `index.html`, `src/styles/`).
-Status: v1.17, 2026-12-22 (AD challenge X-1…X-12 incorporated, docs/challenges.md §3; AE answers incorporated, engine-spec §5; presets dj/dj-lowlatency/live per design-spec v1.1). Questions go to the UX Specialist; changes to this file go through the UX Specialist.
+Status: v1.18, 2026-12-22 (AD challenge X-1…X-12 incorporated, docs/challenges.md §3; AE answers incorporated, engine-spec §5; presets dj/dj-lowlatency/live per design-spec v1.1). Questions go to the UX Specialist; changes to this file go through the UX Specialist.
 
 Owner requirement (verbatim): *"Make sure the UI looks slick, is usable and easy to understand, tooltips everywhere, good
 flows, good information density suitable for engineers."*
@@ -646,6 +646,8 @@ Short line, then *Why* line. Use these texts verbatim; improve wording only thro
 | `term.coherence` | SNR-based coherence (γ²) | Coherence per measuring block (~11 s), 0–1, derived from SNR, not from a cross-spectrum. | γ² = SNR_blk/(1+SNR_blk), SNR_blk = SNR − 10·log10(blocks). The familiar Smaart-style reading; the SNR of the averaged result is what matters for the design. |
 | `ctl.fade-coherence` | Fade by coherence | Draws low-SNR parts of a trace transparent: full at ≥ 20 dB SNR, 15 % at 0 dB. | Uses the SNR at the current smoothing. Unreliable data shouldn't look as solid as reliable data. |
 | `term.spatial-average` | Spatial average | Power average (mean of |H|²) over included positions, per channel. Phase isn't averaged. | One point is dominated by local interference; the average shows what a filter can fix for the area. |
+| `metric.measured-full-period` | Measured (steady state, full period) | The room response over the whole 1.4 s measuring period. | Includes the late reverberant tail, unlike the design's IR window. |
+| `metric.measured-design-window` | Measured as the design uses it (IR window −20…+500 ms) | The design ignores reflections later than 0.5 s. | In the bass, especially in reverberant rooms, Analyze can therefore show a few dB more than this curve; above ~200 Hz the two are nearly identical. |
 | `term.weighted-average` | Bass from head cluster | Below 150 Hz the average uses only MLP + cluster positions; above, all. 1-oct crossfade. | Below ~150 Hz positions differ by up to 24 dB; the average should fit where the head is. Needs ≥ 3 cluster positions incl. MLP. |
 | `term.mlp` | MLP | Main listening position: where the head is. Marked ★. | Reference for guidance and weighting. |
 | `term.cluster` | Cluster | Positions tagged as head cluster (◎); preset from the pattern, editable. MLP always in. | Used for the bass when "Bass from head cluster" is on. |
@@ -759,6 +761,7 @@ Short line, then *Why* line. Use these texts verbatim; improve wording only thro
 | `ctl.din-15905` | DIN 15905-5 preset | LAeq 30 min rolling (≤ 99 dB(A)) and LCpeak (≤ 135 dB(C)) at the mic position. | Indicative only; not a compliance measurement. |
 | `term.rta` | FFT RTA | Real-time spectrum in fractional-octave bands, summed from an FFT. Pink noise reads flat. | Shows what the mic hears right now; not a transfer function. |
 | `term.resolution-limited` | Resolution-limited | Bands narrower than the FFT can resolve; merged and greyed. | Shows no detail that isn't really there. |
+| `term.peak-hold` | Peak hold | Highest level each band has reached since reset, drawn dotted. | Shows short peaks that the averaged trace smooths away. |
 | `term.programme-input` | Programme input | An input carrying the mix you're playing, analysed only. einmessen never plays it. | Comparing it with the mic shows what the room and system add. |
 | `term.rta-diff` | Mic − programme | Power ratio of the long-averaged spectra: an approximate magnitude response from music. | No phase, no coherence, biased by room noise and reverb. A quick look, not a measurement. |
 | `term.monitor-dock` | Monitor dock | The SPL meter and live spectrum at the bottom, the same in every view. | You always see what's happening, whatever view you're in. |
@@ -1005,6 +1008,9 @@ doesn't explain. Coverage: required for every key in the groups *Safety and leve
 | `term.continuous-verify` | Play test noise through your playback system with the new filters and watch how close the result is to the prediction. | `term.verify`, `term.prediction` |
 | `metric.cut-only-trim` | If windowing pushed any filter slightly above 0 dB, all filters are turned down by the same small amount so the cut-only rule holds and the balance between speakers stays the same. Usually 0. | `term.cut-only`, `metric.max-gain` |
 | `ctl.spread-band` | The shaded area shows how much the positions differ. Where it's narrow, the correction helps everywhere; where it's wide (often in the bass), it can only help on average. | `term.position-spread` |
+| `metric.measured-full-period` | The response including everything the room adds over time, also the late echo. In a reverberant room the bass looks a bit stronger here than in Design. That's expected. | `metric.measured-design-window` |
+| `metric.measured-design-window` | The same measurement, but cut off after half a second, as the filter design sees it. Late echoes can't be corrected by a filter anyway, so the design leaves them out. | `metric.measured-full-period`, `term.ir` |
+| `term.peak-hold` | A thin dotted line that remembers the loudest level each band reached. Useful to catch short bursts; press Reset to start over. | `term.rta` |
 
 ### 3.5 Help panel
 

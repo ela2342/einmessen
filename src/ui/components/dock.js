@@ -7,8 +7,7 @@ import { Button } from './ui.js';
 import { PlotStack } from '../plot/stack.js';
 import { FREQ_PRESETS } from '../plot/data.js';
 import { num, hhmm } from '../format.js';
-import { subscribeLive } from '../services/live.js';
-import { engine } from '../services/engine.js';
+import { subscribeLive, limitedBands } from '../services/live.js';
 import { chClass } from '../state/selectors.js';
 
 const SLOTS = ['ls', 'leq', 'peak'];
@@ -77,19 +76,23 @@ export function Dock() {
     return () => { sub.unsubscribe(); services.live = null; document.removeEventListener('visibilitychange', vis); };
   }, [open, adapterKind]);
   const ctx = useMemo(() => contextFor(store.get()), [ctxKey]);
-  const [eng, setEng] = useState(null);
-  useEffect(() => { engine().then(setEng); }, []);
   const micCal = useStore((s) => (s.micCal && s.session && s.micCal.id === s.session.setup.micCalId ? s.micCal : null));
+  useEffect(() => { const l = services.live; if (l && l.setMicCal) { try { l.setMicCal(micCal || null); } catch { /* cal is display-only */ } } }, [micCal, live && live.source]);
   const stimulus = useStore((s) => (s.measure.phase === 'playing' || s.measure.phase === 'countdown' ? s.measure.monitor?.stimulus : null));
   const channels = useStore((s) => s.session?.setup?.channels || []);
-  // live lane: mic RTA (raw unless the event says calibrated: then never applyCal again, architecture §13.1) + output lines
+  // live lane: mic RTA as delivered (calibrated in the worker after setMicCal, architecture §13.1) + output lines
   const livePanels = useMemo(() => {
     const rta = live?.rta;
     const s = [];
     if (rta && rta.fHz) {
-      const db = !rta.calibrated && micCal && eng ? eng.display.applyCal({ db: rta.dbfs }, rta.fHz, micCal).db : rta.dbfs;
+      const db = rta.dbfs;   // never applyCal on live series: the worker calibrates when setMicCal was given (team-lead ruling)
       s.push({ id: 'mic', role: 'live', channelRole: 'mic', source: 'live', x: rta.fHz, y: db, label: 'mic' });
+      if (rta.peakDbfs) {
+        const pk = rta.peakDbfs;
+        s.push({ id: 'mic-peak', role: 'peak-hold', channelRole: 'mic', source: 'live', x: rta.fHz, y: pk, label: 'peak hold' });
+      }
     }
+    const overlays = limitedBands(rta);
     if (stimulus) {
       const seen = new Map();
       for (const [out, sp] of Object.entries(stimulus)) {
@@ -100,8 +103,8 @@ export function Dock() {
         seen.set(k, e); s.push(e);
       }
     }
-    return s.length ? [{ id: 'live', kind: 'mag', height: 1, window: 60, unit: 'dBFS', series: s }] : [];
-  }, [live && live.rta, stimulus, micCal, eng]);
+    return s.length ? [{ id: 'live', kind: 'mag', height: 1, window: 60, unit: 'dBFS', series: s, overlays }] : [];
+  }, [live && live.rta, stimulus]);
   const panels = useMemo(() => (ctx ? [{ id: 'ctx', kind: 'mag', height: 1, window: 30, series: ctx.series }] : []), [ctx]);
   if (!hasSession) return null;
   const setSize = (v) => { setUi({ dockSize: v }); services.db && services.db.setSetting('dockSize', v); };
@@ -119,7 +122,9 @@ export function Dock() {
       ${size !== 'strip' ? html`<div class="dock-lanes">
         <div class="live-lane">${open && livePanels.length ? html`<${PlotStack} panels=${livePanels} xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${false} syncKey="dock" heading="Live lane" testid="dock-live" />`
           : open ? html`<div class="lane-empty dim small">${live?.source === 'stand-in' ? 'Live spectrum needs the live analyser.' : 'Waiting for the live spectrum…'}</div>`
-          : html`<div class="lane-empty small">Audio not open — the live spectrum and SPL appear here. <${Button} kind="small" tip="ctl.open-audio" onClick=${() => { location.hash = '#/setup'; }}>Open audio</${Button}></div>`}</div>
+          : html`<div class="lane-empty small">Audio not open — the live spectrum and SPL appear here. <${Button} kind="small" tip="ctl.open-audio" testid="dock-open-audio"
+            disabled=${adapterKind === 'off' ? 'Audio is off. Reload the page with ?audio=sim (simulated room) or ?audio=live (real devices) to enable it.' : false}
+            onClick=${() => { location.hash = '#/setup'; }}>Open audio</${Button}></div>`}</div>
         ${ctx ? html`<div class="context-lane"><${PlotStack} panels=${panels} xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${false} heading="Context lane" /></div>` : null}
       </div>` : html`<div class="live-lane strip dim small">${open ? 'Live spectrum pending (live analyser).' : 'Audio not open — SPL and spectrum appear here.'}</div>`}
     </div>

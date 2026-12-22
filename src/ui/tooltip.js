@@ -7,6 +7,31 @@ import { TIPS } from './tips.js';
 
 const HOVER_DELAY = 350, WARM_WINDOW = 500, GRACE = 100, LONG_PRESS = 400, OFFSET = 8;
 
+/** Focusable generic elements with a tip and no own name (controls get theirs from content/labels). */
+const AUTO_BASE = '[data-tip][tabindex]:not(button):not(input):not(select):not(textarea):not(a):not([aria-hidden="true"])';
+export const AUTO_LABEL_SELECTOR = `${AUTO_BASE}:not([role]):not([aria-label]), [data-auto-label]`;
+
+/** Accessible name for a tip trigger: visible text plus the tip title (pure; exported for tests). */
+export function autoLabel(text, key) {
+  const t = (text || '').replace(/\s+/g, ' ').trim();
+  const title = TIPS[key]?.title || '';
+  if (!t) return title;
+  if (!title || t.toLowerCase() === title.toLowerCase()) return t;
+  return `${t} — ${title}`;
+}
+
+function applyAutoLabel(n) {
+  // Preact reuses DOM nodes: a node we labelled may since have become something else → take our attributes back
+  const label = n.matches(AUTO_BASE) ? autoLabel(n.textContent, n.dataset.tip) : '';
+  if (!label) {
+    if (n.hasAttribute('data-auto-label')) { n.removeAttribute('data-auto-label'); n.removeAttribute('aria-label'); n.removeAttribute('role'); }
+    return;
+  }
+  n.dataset.autoLabel = '';
+  if (n.getAttribute('aria-label') !== label) n.setAttribute('aria-label', label);
+  if (!n.hasAttribute('role')) n.setAttribute('role', 'note');
+}
+
 /** Pure placement: above by default, flip below if no room, clamp horizontally. Returns {left, top, side}. */
 export function placeTip(anchor, tip, viewport) {
   let side = 'top';
@@ -113,6 +138,13 @@ export function installTooltips(doc = document, { isLearning = () => false, onEx
     if (html !== lastHtml) { lastHtml = html; el.innerHTML = html; position(); }   // compare first: no observer loop
   });
   mo.observe(doc.body, { subtree: true, attributes: true, attributeFilter: ['data-tip', 'data-tip-value', 'data-tip-reason'], childList: true });
+
+  // a11y (QE pass 4): focusable non-control tip triggers (value chips, swatches, labels) get an accessible name
+  let labelQueued = false;
+  const labelAll = () => { labelQueued = false; for (const n of doc.querySelectorAll(AUTO_LABEL_SELECTOR)) applyAutoLabel(n); };
+  const queueLabels = () => { if (!labelQueued) { labelQueued = true; (doc.defaultView?.requestAnimationFrame || setTimeout)(labelAll); } };
+  new MutationObserver(queueLabels).observe(doc.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['data-tip', 'data-tip-value', 'tabindex', 'aria-hidden', 'class'] });
+  queueLabels();
 
   // a click on a dotted term opens the help panel at that entry (ux-spec §3.1)
   doc.addEventListener('click', (e) => { const t = e.target.closest && e.target.closest('.term[data-tip]'); if (t) onExplain(t.dataset.tip); });

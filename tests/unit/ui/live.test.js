@@ -30,7 +30,7 @@ test('subscribeLive falls back to the adapter meter (stand-in) and unsubscribes'
 
 test('subscribeLive uses the engine createLive API (architecture §13.1) when present', () => {
   const subs = {};
-  const live = { attach: (a) => { live.attached = a; }, subscribe: (spec, cb) => { subs[spec.layer] = cb; return () => { delete subs[spec.layer]; }; }, reset: (l) => { live.resetLayer = l; } };
+  const live = { attach: (a) => { live.attached = a; }, subscribe: (spec, cb) => { subs[spec.layer] = cb; return () => { delete subs[spec.layer]; }; }, reset: (l) => { (live.resets ||= []).push(l); } };
   const adapter = { raw: { id: 'raw' }, engine: { createLive: () => live } };
   const got = [];
   const sub = subscribeLive(adapter, (x) => got.push(x));
@@ -39,6 +39,16 @@ test('subscribeLive uses the engine createLive API (architecture §13.1) when pr
   assert.equal(got.at(-1).slm.ls, -40); assert.equal(got.at(-1).slm.leq, -42); assert.equal(got.at(-1).slm.clipAt, 5);
   subs.rta({ fHz: [100], dbfs: [-50], calibrated: true, micCalSha: 'x' });
   assert.equal(got.at(-1).rta.calibrated, true);
-  sub.reset(); assert.equal(live.resetLayer, 'slm');
+  sub.reset(); assert.deepEqual(live.resets, ['slm', 'rta']);
   sub.unsubscribe(); assert.deepEqual(Object.keys(subs), []);
+});
+
+test('limitedBands: contiguous resolution-limited RTA bands merge into hatched x-bands', async () => {
+  const { limitedBands } = await import('../../../src/ui/services/live.js');
+  const fHz = Float32Array.from([20, 25, 31.5, 40, 50]);
+  const b = limitedBands({ fHz, bands: 3, resolutionLimited: Uint8Array.from([1, 1, 0, 1, 0]) });
+  assert.equal(b.length, 2);
+  assert.ok(Math.abs(b[0].x0 - 20 / 2 ** (1 / 6)) < 1e-3 && Math.abs(b[0].x1 - 25 * 2 ** (1 / 6)) < 1e-3);
+  assert.equal(b[1].label, 'resolution-limited');
+  assert.deepEqual(limitedBands(null), []);
 });

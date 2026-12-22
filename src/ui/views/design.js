@@ -183,6 +183,7 @@ function DesignMain() {
       <span class="card-title">${v.label}${rB ? html` <span class="dim">vs</span> ${designs[cmp].label} <span class="dim">(dashed)</span>` : null}</span>
       <${RangePresets} value=${range.k} onChange=${(k, rr) => setRange({ k, r: rr })} />
       <span class="spacer"></span>
+      <span class="dim small" data-tip="metric.measured-design-window" tabindex="0" data-testid="design-basis">before = measured as the design uses it (IR window −20…+500 ms)</span>
       ${uncal ? html`<span class="status warn" data-tip="term.uncalibrated" tabindex="0">! uncalibrated</span>` : null}
     </div>
     ${uncal && !v.allowUncalibrated ? html`<${Msg} kind="warn" text="No mic calibration: the design refuses uncalibrated measurements unless you confirm it."

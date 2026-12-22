@@ -201,6 +201,7 @@ function AnalyzeMain({ ids }) {
           ${[['arrival', 'Arrival'], ['room', 'Room'], ['full', 'Full']].map(([k, l]) => html`<button type="button" aria-pressed=${st.timePreset === k} data-tip="ctl.time-preset" onClick=${() => setAnalyze({ timePreset: k })}>${l}</button>`)}</div>`}
       <span class="spacer"></span>
       ${anyUncal ? html`<span class="status warn" data-tip="term.uncalibrated" tabindex="0">! uncalibrated</span>` : null}
+      ${st.tab === 'freq' ? html`<span class="dim small" data-tip="metric.measured-full-period" tabindex="0" data-testid="analyze-basis">measured (steady state, full period)</span>` : null}
       ${st.tab === 'freq' ? html`<span class="dim small" data-tip="term.smoothing" tabindex="0">${SMOOTHING_LABELS[st.smoothing]} smoothing</span>` : null}
     </div>
     ${learning ? html`<div class="learn-caption">${(st.tab === 'freq' ? st.panels : [st.irMode]).map((k) => PLOT_CAPTIONS[k] ? html`<div><b>${PANEL_LABEL[k] || k.toUpperCase()}:</b> ${PLOT_CAPTIONS[k]}</div>` : null)}</div>` : null}

@@ -120,3 +120,9 @@ test('legacy groups tops/sub keep the old file names (FIR_EA_Tops.wav); missing 
   const legacy = { ...session, setup: { channels: session.setup.channels.map((c) => ({ ...c, group: c.kind === 'sub' ? 'sub' : 'tops' })) } };
   assert.deepEqual(planFiles(design({ label: 'EA' }), { session: legacy }).files.map((f) => f.name), ['FIR_EA_Tops.wav', 'FIR_EA_Sub.wav']);
 });
+
+test('meta.allowUncalibrated is the design-time state: false once the design used a cal (QE pass 4)', async () => {
+  const d = design(); d.result.micCal = { sha256: 'ab'.repeat(32) };
+  const { meta } = await buildFilterZip(d, { session, subFeed: 'sum' });
+  assert.equal(meta.allowUncalibrated, false);
+});

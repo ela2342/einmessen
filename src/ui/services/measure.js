@@ -236,7 +236,7 @@ export function nextPosition(session, measurements, after = null) {
 /** Label per driver after a block (ux-spec §11.3 table). */
 export function interimLabel(ev, B) {
   const d = ev.deltaDb;
-  if (d === undefined || d === null) return { key: 'preliminary', text: `preliminary (block ${ev.block}/${B})`, cls: 'none', alpha: 0.8 };
+  if (!Number.isFinite(d)) return { key: 'preliminary', text: `preliminary (block ${ev.block}/${B})`, cls: 'none', alpha: 0.8 };
   if (d > 1) return { key: 'unsettled', text: `unsettled (Δ ${d.toFixed(1)} dB)`, cls: 'warn', alpha: 0.8 };
   if (d <= 0.2) return { key: 'stable', text: 'stable (Δ ≤ 0.2 dB)', cls: 'ok', alpha: 1 };
   return { key: 'converging', text: `converging (Δ ${d.toFixed(1)} dB)`, cls: 'none', alpha: 0.8 };

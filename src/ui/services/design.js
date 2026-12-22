@@ -60,7 +60,8 @@ export function resolveParams(variant, preset, session, measurements) {
       : e.kind === 'protect-hp' ? { ...e, phase: p.subHighpass?.phase ?? e.phase } : e));
     p.topology = t;
   }
-  p.allowUncalibrated = !!variant.allowUncalibrated;
+  // consent to design uncalibrated only means anything without a cal: with a cal it's false (QE pass 4 item 4)
+  p.allowUncalibrated = !!variant.allowUncalibrated && !p.micCalId;
   p.name = variant.label;
   p.preset = variant.template;
   const posIds = ms.map((m) => m.positionId);

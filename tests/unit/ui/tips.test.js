@@ -79,3 +79,10 @@ test('renderTip escapes and shows reason/value lines', () => {
   assert.ok(h.includes('STOP') && h.includes('&lt;b&gt;') && h.includes('x &amp; y'));
   assert.ok(renderTip('nope.key').includes('Missing tooltip'));
 });
+
+test('autoLabel: accessible name = visible text + tip title (QE pass 4 a11y)', async () => {
+  const { autoLabel } = await import('../../../src/ui/tooltip.js');
+  assert.equal(autoLabel('Q10 63', 'metric.measured-full-period'), 'Q10 63 — Measured (steady state, full period)');
+  assert.equal(autoLabel('', 'metric.measured-full-period'), 'Measured (steady state, full period)');
+  assert.equal(autoLabel('  x ', 'no.such.key'), 'x');
+});

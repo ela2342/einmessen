@@ -14,6 +14,10 @@ import { readTheme, styleFor, traceLabel, groupKey, withAlpha } from './styles.j
 import { reduceMinMax, align, snrOpacity, logTicks, linTicks, nearestIndex, fitMagnitude, zoomRange, AXES } from './data.js';
 import { freq as fmtFreq, freqTick, num, ms as fmtMs } from '../format.js';
 
+/** uPlot's pxRatioFont matches /(\d+)px/ — a fractional size like 10.5px becomes "10.10px" at dpr 2 (≈5 css px).
+ *  Axis fonts therefore get an integer px size. */
+export const uFont = (size, family) => `${Math.round(parseFloat(size) || 11)}px ${family}`;
+
 let groupSeq = 0;
 
 /** Min/max per pixel column over the visible range (linear x): an envelope that reads as a signal (UX I2). */
@@ -161,7 +165,7 @@ export class PlotGroup {
   // ------------------------------------------------------------------------------------------------- uPlot
 
   _xAxes(p) {
-    const t = this.theme, font = `${t.fsMicro} ${t.fontNum}`;
+    const t = this.theme, font = uFont(t.fsMicro, t.fontNum);
     const labels = p.isLast;
     const blank = (u, s) => s.map(() => '');
     const all = (u, s) => s;   // keep every split (uPlot's log filter would drop 20, 50, 200, …)
@@ -183,7 +187,7 @@ export class PlotGroup {
   }
 
   _yAxes(p) {
-    const t = this.theme, font = `${t.fsMicro} ${t.fontNum}`, d = yDefaults(p.cfg.kind);
+    const t = this.theme, font = uFont(t.fsMicro, t.fontNum), d = yDefaults(p.cfg.kind);
     const label = p.cfg.unit ?? d.unit;
     const major = (u) => (d.step ? linTicks(u.scales.y.min, u.scales.y.max, 6, d.step) : linTicks(u.scales.y.min, u.scales.y.max, 5));
     const axes = [];
