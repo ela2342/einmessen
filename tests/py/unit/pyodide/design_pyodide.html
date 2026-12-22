@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><link rel="icon" href="data:,"><title>einmessen design — Pyodide parity</title>
+<style>body{font:13px/1.4 ui-monospace,Menlo,monospace;margin:1rem;background:#111;color:#ddd}pre{white-space:pre-wrap}</style></head>
+<body>
+<h1 style="font-size:15px">einmessen_design in Pyodide (D4 parity, A8 in the browser)</h1>
+<p>Serve the repo root (<code>python3 -m http.server --bind 127.0.0.1 8765</code>) and open
+<code>/tests/py/unit/pyodide/design_pyodide.html</code>. Results: <code>window.__testResults</code>. No audio.</p>
+<pre id="out">loading…</pre>
+<script type="module">
+  import { runAll } from '../../../browser/harness.js';
+  try {
+    await import('./design_pyodide.browser.js');
+    await runAll('design-pyodide');
+  } catch (e) {
+    window.__testResults = { done: true, pass: 0, fail: 1, skip: 0, results: [{ name: 'load', status: 'fail', error: String(e?.stack ?? e) }] };
+    document.getElementById('out').textContent = 'LOAD FAILED\n' + (e?.stack ?? e);
+  }
+</script>
+</body>
+</html>
