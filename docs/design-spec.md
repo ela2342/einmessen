@@ -1,6 +1,6 @@
 # Filter design: method specification (US-003)
 
-Owner: audio-engineer. Status: v1.9, 2026-12-22 (v1.9: F-83a, F-86a; v1.8: F-45 threshold 0.3 dB; v1.7: FL cap 0.96·fs/2, F-92 metric, rate results; v1.6: F-93 tap length limit; v1.5: §11 routing matrix D-034, §12 rates D-035, §13 US-008 preview; v1.4: live values confirmed, F-44.4 binding, latency/null definitions; v1.3: F-60 resolution, F-45 truncation warning, reference values; v1.1: AD challenge §11, DS-1…DS-4; v1.2: orchestrator ruling on DS-1: live ≤ 10 ms, EA0 = `dj-lowlatency`). Normative for worker-design (D1–D3) and the QE. Reference method:
+Owner: audio-engineer. Status: v1.13, 2026-12-22 (v1.13: §14 US-012; v1.12: F-86a boundary rule; v1.11: F-81 factors 1.0/1.08; v1.10: F-86a metric = band-mean GD; v1.9: F-83a, F-86a; v1.8: F-45 threshold 0.3 dB; v1.7: FL cap 0.96·fs/2, F-92 metric, rate results; v1.6: F-93 tap length limit; v1.5: §11 routing matrix D-034, §12 rates D-035, §13 US-008 preview; v1.4: live values confirmed, F-44.4 binding, latency/null definitions; v1.3: F-60 resolution, F-45 truncation warning, reference values; v1.1: AD challenge §11, DS-1…DS-4; v1.2: orchestrator ruling on DS-1: live ≤ 10 ms, EA0 = `dj-lowlatency`). Normative for worker-design (D1–D3) and the QE. Reference method:
 `../rew-api/design/METHOD.md` + `../rew-api/scripts/design_fir.py` (the "original"). Field names: `docs/architecture.md` v1.0.2 §4.
 Decisions: D-002 (cut only), D-003 (variants), D-004 (pre-ringing), D-005 (long filters), D-016 (cal model), D-019 (curves calibrated,
 equal trim). Requirements are numbered `F-xx`; MUST/SHOULD/MAY as in `engine-spec.md`.
@@ -180,12 +180,14 @@ routes is **shared** (fed with the sum). The owner setup (L, R → Tops-L, Tops-
   | Edge of the driver | Correction band edge | Level band edge |
   |---|---|---|
   | low = crossover to a neighbour | max(0.75·fc, f6_lo) | max(1.25·fc, f6_lo) |
-  | low = protective HP (no neighbour below) | max(1.36·fc, 1.07·f6_lo) | max(1.45·fc, 1.15·f6_lo) |
-  | low = open | max(20 Hz, 1.07·f6_lo) | 1.15·f6_lo |
+  | low = protective HP (no neighbour below) | max(1.36·fc, 1.0·f6_lo) | max(1.45·fc, 1.08·f6_lo) |
+  | low = open | max(20 Hz, 1.0·f6_lo) | 1.08·f6_lo |
   | high = crossover to a neighbour | 1.25·fc | 0.9·fc |
   | high = open (top driver) | 12 kHz | 10 kHz |
 
-  Owner check: Tops 150–12k / 250–10k, Sub 30–250 / 32–180 (f6_lo ≈ 28 Hz) → identical to A8 (within 1 Hz; A8 uses the explicit owner values anyway).
+  Owner check (v1.11, measured by worker-design on M at 1/3 oct): Tops f6_lo 146–149 Hz → 150–12k / 250–10k exactly; Sub f6_lo 29.1 (old seat) / 29.75 Hz (new) →
+  correction 29.9 Hz, level 31.9 / 32.1 Hz vs owner 30 / 32 (within 0.2 Hz). v1 had 1.07/1.15·f6_lo on the assumption f6_lo ≈ 28 Hz, which gave 31.2–31.8 / 33.5–34.2 Hz.
+  1.0·f6_lo as the correction edge is safe: cut-only never boosts, and C = 0 in the roll-off anyway. A8 uses the explicit owner values.
 - **F-82 Level:** one target per **connected component** of the input–driver graph (inputs and drivers connected by routes; a shared driver joins its inputs).
   L0 = min of the per-driver levels lv (F-20) within the component. Owner: {L, R, Tops-L, Tops-R, Sub} is one component → min over 3, as today.
   Warning `level-outlier` if a driver's lv differs from the component median by > 6 dB, with the option to exclude it from the minimum.
@@ -205,8 +207,14 @@ routes is **shared** (fed with the sum). The owner setup (L, R → Tops-L, Tops-
   f6_lo…1.36·f6_lo; slope = the best of {24…72} − one step). The AP is then identical in **every** driver of the component (keeps the alignment).
   Unknown drivers: off by default. Owner: override model as today.
 - **F-86a (v1.9) AP validation details:** measured GD from **X alone** (a speaker property): X referenced to timeRefS, minus the driver's bulk arrival (tPeak_d − timeRefS),
-  1/12-oct complex smoothing, median over positions, over f6_lo…1.36·f6_lo. Model GD from minphase(R) per slope ∈ {24, 32, …, 72}; best = the smallest mean relative error;
-  pass ≤ 15%; slope used = best − 8. Fail → AP off + warning `ap-validation-failed`. modelSource 'override': no validation (owner/A8).
+  1/12-oct complex smoothing (as METHOD §11), median over positions, over f6_lo…1.36·f6_lo. Model GD from minphase(R) per slope ∈ {24, 32, …, 72}.
+  **Metric (v1.10): relative error of the band-mean GD**, e = |mean(GD_model) − mean(GD_meas)| / mean(GD_meas), not the mean of point-wise errors: room modes make the
+  point-wise GD ragged (±50%), while the band mean (= phase drop across the band) is the speaker property. Pass if the best e ≤ **10 %** (METHOD: "within about 10 %").
+  Slope used: candidates = slopes with e ≤ e_best + 1 percentage point; take the **lowest** candidate, then one step lower (−8 dB/oct, minimum 24). That follows METHOD's
+  principle that residual GD is less harmful than over-correction. **Boundary rule (v1.12):** if the best slope is at the edge of the candidate range (24 or 72),
+  the validation **fails** (`ap-validation-failed`, reason `slope-at-range-limit`): the minimum may lie outside the model family, i.e. the model doesn't fit.
+  Measured (worker-design): old seat e_best 0.7 % (56) → used 48, pass; new seat over its own range 29.8–40.5 Hz: best 24 (4.2 %), at the boundary → fails
+  (matches METHOD §8: the 40–45 Hz mode distorts 31–38 Hz); old seat over 30–38 Hz: 48/56 near-equal → 40 = METHOD's choice. Fail → AP off + warning `ap-validation-failed`. modelSource 'override': no validation (owner/A8).
 - **F-87 Makeup:** per component, over the reference drivers r_i of its inputs. Band = [500, 2000] Hz, narrowed to [max(500, 2·fc_low,r), min(2000, fc_high,r/2)]
   if r's crossovers cut into it (at least 1 octave, else `makeup-band-too-narrow` and makeup = null). Owner: unchanged (7.5 dB).
 - **F-88 Export summing statement (meta, generic):** "Driver X must be fed with Σ_i (input_i · 10^(gainDb_i/20)), **summed** before its filter. If your system
@@ -257,3 +265,15 @@ routes is **shared** (fed with the sum). The owner setup (L, R → Tops-L, Tops-
 - **F-104 Latency and alignment:** relative timing comes only from the taps (pre-delay + extraDelaySamples, as exported); F-100 proves the ConvolverNode adds
   0 samples. Shown latency per driver = filter latency (F-85) + ctx.baseLatency + ctx.outputLatency (what you hear). Under CPU load Chrome may compute later
   partitions late → glitches in real time only; this doesn't affect correctness, but the UI shows a note with long filters at 96 kHz.
+
+## 14. Predict at position and Verify comparison (US-012, v1.13)
+- **F-110** Prediction at position P: X_d as in F-02 (same take, irWindow, N, cal after the window, t0S − timeRefS); Hw_d = exact DFT of the **exported float32** taps
+  (pre-delay, polarity and extra delay included); Z_i = Σ_d g·X_d·Hw_d per input. Curves calibrated, 1/6 oct (design-compatible) and 1/3 oct (comparison).
+  Without a design take at P: predictedAverage, with the note "No design measurement at this position: compared with the predicted average over all positions.
+  Deviations below about 300 Hz are expected, because room modes depend on position." Measurements of kind 'verify' are never design inputs or predict takes.
+- **F-111 compareVerify (Python, one implementation):** per input, 1/3-oct deviation D = verify − predicted, level-aligned on the median over 500 Hz–2 kHz, inside the
+  union of the drivers' correction ranges. Guide |D| ≤ 1.5 dB over 35 Hz–12.5 kHz. Excluded bands (with reason): the design's level.dipsHz of the feeding drivers;
+  position nulls (predicted Z_i > 10 dB below its 1-oct running median, ±1/12 oct); verify SNR_β(1/3 oct) < 20 dB.
+- **F-112 Timing and polarity from the summed per-input response:** both referenced to their own t_peak (the playback latency is unknown).
+  ΔGD_xo = [GD(H_i)|[0.45, 2]·fc − GD(H_i)|1–4 kHz] − [the same for Z_i] (1/12-oct complex smoothing, band means): **≤ ±0.25 ms**, valid only if the mic is at P.
+  Polarity: sign(Re Σ conj(Z_i)·H_i) over the crossover band. A timing or polarity error also shows in F-111 as a summation dip (second line).

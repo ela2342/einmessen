@@ -671,3 +671,24 @@ Checked in the code and **attacked again**:
   continuations per session, or a total duration cap (e.g. 10 min), in the harness.
 - **CC-4 Invariant wording:** when B is scheduled, end_B − now can be up to (remaining time of A) + 120 s > 120 s. Either cap B so that end_B − now ≤ 120 s, or write the invariant as "the next
   fade-out + stop is at most 120 s after the end of the currently playing chunk". Then also test it (T4-W: schedule a continuation, block the main thread → the gate trips; STOP during a continuation → both stop).
+- **CC-1…CC-4 resolved (architecture §3.1 line ~211, §14 lines ~1248–1261, checked 2026-12-22):** per-chunk gain `src_i → g_i → master → gate`, Extend order with try/catch → `B.stop(now)`,
+  handle adapter-issued/frozen/WeakSet/single-use with the adapter's own state check, one user action per Extend + 10 min harness cap, B ≤ 120 s − (end_A − now), T4-W tests listed.
+  To be checked in the code review of the WebAudio adapter (the per-chunk gain also changes the existing `play()`/`rampDown()` paths, so a full re-check of SP-3/E-10 is needed then).
+
+## 20. `?audio=live` guard (`io/audio-mode.js`, review 2026-12-22)
+
+**Resolved (§17 demand).** Mode read once at module load from `location.search` (hash ignored, exactly one `audio` parameter, exact values `live|sim`, otherwise `off`); `assertAdapterAllowed`
+as the first statement in `createAdapter`, `createWebAudioAdapter` (factory **and** `open()`), sim factory; WebAudio only with `live`, sim only with `sim`/Node, `off` → no adapter. Parser tests cover
+`?audio=LIVE`, whitespace, `%00`, repetition, the `#audio=live` fragment, `?audio=webaudio` ✓. The worker's assessment "fail-safe, not a boundary" is correct and matches §17.
+- Unit tier (AD run on the working tree): **178/178**.
+- **Sim tier: 30 pass / 2 fail / 1 todo**, both failures **not** in the guard:
+  - **GS-1 (medium, QE):** `tests/sim/safety-attacks.test.js:81` "SP-1: the WebAudio adapter refuses a test-only policy … (policy-not-deployable)" now gets `audio-mode`, because in Node the guard fires
+    first (correct). Consequence: the **`policy-not-deployable` check is no longer covered by any test**. Demand: move the test into a separate process with a fake `?audio=live` page (pattern
+    `audio-mode-live.test.js`) and expect `policy-not-deployable` there; keep the Node test, expecting `audio-mode`.
+  - **GS-2 (worker-ui, not safety):** `tests/sim/store-artifacts.test.js` doesn't load: `src/store/index.js` exports `passbandGainDb`, which `export-filters.js` doesn't provide (working-tree state of the
+    store/export work).
+- Low: the test plan/E2E still mention `?adapter=sim` in places; with the guard that means `off` (fail-safe, but the tests then run without an adapter). QE: switch to `?audio=sim`.
+- **GS-1 resolved (QE, checked 2026-12-23):** `tests/sim/safety-live-page.test.js` in its own process with a fake `?audio=live` page, all audio APIs as traps; asserts `policy-not-deployable` **and** that no
+  trap was touched; Node variant expects `audio-mode`. No `?adapter=sim` left (outside this file). New Q-AUDIOMODE row. **GS-2 resolved as well:** the AD run of the sim tier is **39/39**.
+- **QE observation (UI consistency, low):** on a page without `?audio`, "Open audio" in the monitor dock is enabled (in Setup it's disabled); no adapter exists in the engine (`createAdapter` throws `audio-mode`),
+  so it's not safety-relevant, but misleading → worker-ui (reported by the QE). To be checked in the UI review.

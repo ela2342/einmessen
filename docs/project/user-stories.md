@@ -30,7 +30,7 @@ US-001 to US-005 were selected by the owner (D-010).
 - [ ] Live test at -35 dBFS RMS reproduces the spike: relative delays stable within +/-0.05 ms between runs
 - [ ] Live test: E-37b broadband IR peak/noise reproduces the spike's L/R figure (the former >= 50 dB criterion; threshold per engine-spec A5)
 - [ ] Live test: Q10 per-frequency quality >= 25 dB in the valid band (provisional; live thresholds per engine-spec A5, to be confirmed after the first engine run)
-- [ ] A21: calibration exactly once in every view: a constant +3 dB calibration file moves the design-result curves, the Analyze plot and the Design-view plot each by exactly -3.000 +/- 0.001 dB (not -6); JS cal.js vs. Python golden <= 0.001 dB; Analyze spatial average vs. the Design view's measured curve for the same positions/smoothing <= 0.01 dB. Measurement data stays uncalibrated; design curves are calibrated and never get the display calibration (D-016, D-019)
+- [ ] A21: calibration exactly once in every view: a constant +3 dB calibration file moves the design-result curves, the Analyze plot and the Design-view plot each by exactly -3.000 +/- 0.001 dB (not -6); JS cal.js vs. Python golden <= 0.001 dB; cross-view comparison is like-for-like only (Analyze vs Design measured curve for the same positions, smoothing and the same window: <= 0.01 dB); full-period (Analyze) vs IR-windowed (Design) curves are informational (<= 0.1 dB) and labelled unambiguously in the views. Measurement data stays uncalibrated; design curves are calibrated and never get the display calibration (D-016, D-019; BUG-014 ruling, confirmed by the architect)
 
 **DoD:**
 - [ ] Code written
@@ -108,7 +108,7 @@ Reference: `~/hacks/rew-api/scripts/design_fir.py`, method in `~/hacks/rew-api/d
 - [ ] Topology (D-034): arbitrary routing matrix from input channels (programme, e.g. L/R/C) to drivers; each driver has its own lower and upper crossover point (HP/LP, multi-way allowed); shared drivers (e.g. one sub fed from several input channels, summed); measurement and design per driver, alignment per input channel across its drivers; the owner setup (2 tops + 1 sub, 200 Hz / 22 Hz) is one example configuration (details: architecture section 11)
 - [ ] Sample rate (D-035): filters are designed at the device/target rate (44.1/48/96 kHz), never produced by resampling taps; crossover/HP/target are parameters (D-032)
 - [ ] Head-position weighting (METHOD.md section 12): measurements/positions can be weighted, e.g. a tight cluster around the actual head position for the bass below ~150 Hz and the broad spatial average above; weights are visible in the UI and saved in the export metadata
-- [ ] A21: calibration exactly once in every view: a constant +3 dB calibration file moves the design-result curves, the Analyze plot and the Design-view plot each by exactly -3.000 +/- 0.001 dB (not -6); JS cal.js vs. Python golden <= 0.001 dB; Analyze spatial average vs. the Design view's measured curve for the same positions/smoothing <= 0.01 dB. Measurement data stays uncalibrated; design curves are calibrated and never get the display calibration (D-016, D-019)
+- [ ] A21: calibration exactly once in every view: a constant +3 dB calibration file moves the design-result curves, the Analyze plot and the Design-view plot each by exactly -3.000 +/- 0.001 dB (not -6); JS cal.js vs. Python golden <= 0.001 dB; cross-view comparison is like-for-like only (Analyze vs Design measured curve for the same positions, smoothing and the same window: <= 0.01 dB); full-period (Analyze) vs IR-windowed (Design) curves are informational (<= 0.1 dB) and labelled unambiguously in the views. Measurement data stays uncalibrated; design curves are calibrated and never get the display calibration (D-016, D-019; BUG-014 ruling, confirmed by the architect)
 - [ ] Preset `live`: everything minimum phase, <= 10 ms per filter, HP+LP sum +/-0.01 dB, causality <= -80 dB, summation vs. dj-lowlatency >= -0.5 dB (worst >= -1 dB); presets `dj` (= EA) and `dj-lowlatency` (= EA0) reproduce bit-exact (D-021, D-022, D-023)
 - [ ] Long filters supported (no 16,384-tap cap; 57,600 taps works, D-005)
 - [ ] On the same input data (EA = new seat, `~/hacks/rew-api/design/irs.npz`, 7 positions, with the roll-off model from `~/hacks/rew-api/design/old_position_1/irs.npz`, 8 positions; cached) the pipeline reproduces the rew-api variant EA within stated tolerances (tolerances documented)
@@ -209,18 +209,22 @@ Acceptance criteria to be defined with the UX concept (ux-spec); the dashboard (
 
 **Boundaries (architecture section 14):** US-007 is the live transfer-function pipeline (shared `src/engine/live/`); US-010 is the dock that hosts it; US-012 is the exact verification measurement (kind 'verify'). Live TF through the playback system is a qualitative check inside US-007 and never a verify measurement. The method spec comes from the AE.
 
-**Acceptance criteria:** (from architecture section 14; to be extended with the AE method spec and the UX concept)
-- [ ] Continuous dual-channel transfer function with a per-frequency coherence display
-- [ ] Two reference modes: (a) stimulus: einmessen plays pink noise on one driver; (b) programme input: einmessen plays nothing and uses the programme input as the reference
-- [ ] Delay finder (alignment of reference and mic) and reference traces
-- [ ] Programs are <= 120 s with an explicit seamless Extend, within D-033 (strict level limit)
-- [ ] Handling of the independent clocks of the two inputs (drift)
-- [ ] The result through the playback system is labelled a qualitative check, never stored as a verify measurement
+**Acceptance criteria:** (ux-spec section 13, architecture section 14, engine-spec section 12)
+- [ ] v1 = noise reference only (periodic pink noise, einmessen plays it) and a single driver at a time, or one input through the user's playback system; the UI shows "Reference: test noise" with "programme - later" greyed and the reason in the tooltip
+- [ ] Continuously updating transfer function per frame (one period, about 1.4 s) with magnitude, phase (bulk delay removed), coherence and IR/ETC; exponential averaging over frames (1/2/4/8/16/infinity, default 4), variable smoothing by default
+- [ ] Delay from IR-peak tracking (smoothed over 4 frames) with a Freeze button; no separate delay finder
+- [ ] Coherence display: blank below 0.5, fade from 0.5 to 0.9, full at >= 0.9; the label always names the frame length ("coherence (1.4 s frames)"), never on one axis with the measurement's block coherence
+- [ ] Programs run at most 120 s and stop by themselves; an explicit seamless "+120 s" continues at the end of the current program; no auto-continuation; each program is checked by the governor; level locked while it plays; hidden-tab stop and all watchdogs apply. (An AD challenge on the fade-less continuation is still open.)
+- [ ] Never produces takes or design inputs; a live result can only be kept as a snapshot reference trace; a live TF through the playback system is a qualitative check, never a verify measurement
+- [ ] Reachable via Measure mode `Measure | Verify | Live`; dock context lane `Live TF {driver}` in every view, selected automatically when it starts (a context change, navigation never stops output); the dashboard response panel can show it at full size
+- [ ] Compare overlays: target, previous take of a position, prediction at a position, reference traces
+- [ ] Tooltips on every term (D-038), including coherence and frame length
+- [ ] Programme reference (music as the reference, drift tracking between two input clocks) = P2, later; not part of v1
 
 **DoD:**
 - [ ] Code written
 - [ ] Statically validated (lint, types, syntax)
-- [ ] Tested (unit, integration, E2E per project)
+- [ ] Tested (unit, integration, E2E per project), tooltip coverage test green (D-038)
 - [ ] Deployed and verified: not applicable (deploy-verify disabled)
 
 ## US-008: Convolution in the browser (live preview)
@@ -373,7 +377,7 @@ Boundary (architecture section 14): US-012 is the exact verification measurement
 - [ ] "Verified vs predicted" view (ux-spec 10.3.5): Measure | Verify mode with its own feed map, filters-loaded checklist, per-input measurement; per position deviation, timing and polarity
 - [ ] The verify stimulus goes to the playback system's inputs via a feed map (input to output channel), not to the drivers; default one input at a time (L, then R); L+R together is optional with the comb-filter note
 - [ ] The before-any-sound checklist adds "Filters loaded: {variant} in your playback system" in verify mode
-- [ ] Per position: verified vs predicted at 1/3 oct, level-aligned at 500 Hz-2 kHz, within the drivers' correction ranges, guide +/-1.5 dB at 35 Hz-12.5 kHz, design-flagged nulls excluded; timing sub vs main within +/-0.1 ms of predicted; polarity check
+- [ ] Per position: verified vs predicted at 1/3 oct, level-aligned at 500 Hz-2 kHz, within the drivers' correction ranges, guide +/-1.5 dB at 35 Hz-12.5 kHz, design-flagged nulls excluded; timing sub vs main within +/-0.25 ms of predicted (determined from the group delay of the summed response in the crossover band; valid only when the mic is at a measured position, otherwise informational; AE, ux-spec section 10.3.5 v1.17); polarity check
 - [ ] Verify takes stay tagged with their variant and are marked "verified against an older design" after a design change
 - [ ] Autonomous tests use only the simulated adapter; a live verify run is not done by agents (D-039)
 

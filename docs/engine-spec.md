@@ -88,7 +88,9 @@ metadata uses this convention and says so in a tooltip.
   - **No renormalisation:** the declared level is that of the unfiltered pink; the actual RMS is lower (D-037: gain ≤ unity). E-12 checks RMS ≤ declared.
   - Valid band of that driver: f ≥ f_HP,stim/1.5 (stimulus ≥ −15 dB). The design's crossover band [0.45, 2]·XO and correction band from 0.75·XO lie above it
     (at 0.45·XO the stimulus is ≈ −8 dB: lower SNR, no bias).
-  - E-12a (2) compares the octave bands with the **expected shaped profile** (pink × |HP|²), ±0.5 dB; crest bounds unchanged (still Gaussian).
+  - E-12a (2) compares the octave bands with the **expected shaped profile** (pink × |HP|²), ±0.5 dB of the median ratio; octaves whose expected power is > 60 dB below the
+    strongest octave are checked one-sided instead (measured ≤ strongest − 55 dB), so a missing HP is caught. Crest bounds unchanged, evaluated on the filtered (played)
+    signal; the seed rule applies to it. Excerpts (E-03.7a): g' from the **unfiltered** excerpt, applied to the filtered one (declared = the unfiltered pink level).
   - Applies to Identify, level check, ladder and measurement alike.
 - **E-06 (MUST) Reproducibility:** identical (seed, L, fs, f_lo, f_hi, level, rotation) → bit-identical Float32 buffer in Node and Chrome.
 - Why different seeds per channel, although Hadamard alone separates exactly: (a) in pass 1 (drift) the other

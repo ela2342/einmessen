@@ -130,7 +130,7 @@ Critical and high defects block DoD.
 ## BUG-010: Controls without tooltips in the Design and Analyze views (U-TIP) (2026-12-22)
 
 **Severity:** high
-**Status:** open
+**Status:** verified
 **Found in:** `src/ui/views/design.js` (inspector), `src/ui/views/analyze.js`
 **Affects:** US-002 (AC "tooltips on every control and every technical term", D-038)
 **Found by:** quality-engineer, E2E sim pass 2026-12-22 23:3x (report `tests/reports/e2e-sim-2026-12-22.md`)
@@ -141,10 +141,14 @@ Critical and high defects block DoD.
 
 **Root cause:** (not yet analysed; QE expects a small fix.)
 
+**Fix:** (worker-ui; details in the QE report)
+
+**Verified:** quality-engineer, E2E sim pass 4 (2026-12-23 00:0x), `tests/reports/e2e-sim-2026-12-22.md`. Tooltip sweep on all five views finds 0 controls without a tooltip.
+
 ## BUG-011: Analyze view ignores a mic calibration loaded after measuring (A21 / D-016) (2026-12-22)
 
 **Severity:** high
-**Status:** open
+**Status:** verified
 **Found in:** `src/ui/views/analyze.js`, `src/ui/analyze/compute.js` (cal lookup)
 **Affects:** US-002 (Analyze view), US-003 AC "mic calibration applied", A21 (architecture v1.0.1)
 **Found by:** quality-engineer, E2E sim pass 2 (`tests/reports/e2e-sim-2026-12-22.md`)
@@ -153,4 +157,66 @@ Critical and high defects block DoD.
 **Description:** Breaks A21 (+3 dB cal moves the design curves, Analyze plot and Design plot by exactly -3.000 dB; Analyze average vs Design measured <= 0.01 dB) and D-016/D-019. In sim mode: P1-P3 measured without a cal, then `tests/fixtures/cal_plus3.txt` (constant +3.000 dB) loaded in Setup; the status bar shows "Cal ok". Expected: every view's measured magnitude moves by -3.0 dB. Actual: the Design view moves by exactly -3.0 dB (L/R/Sub at 158 Hz, 1.26 kHz, 7.05 kHz); the Analyze view is unchanged (e.g. L avg 2.6 dB at 158 Hz before and after) and still shows "uncalibrated". The user sees the uncalibrated response next to the calibrated design.
 
 **Root cause:** (to be confirmed by worker-ui) likely Analyze resolves the cal per measurement (`records[].uncalibrated = !cal`, set at measurement time) instead of using the session's current calibration, as the D-016 view model requires.
+
+**Fix:** (worker-ui; details in the QE report)
+
+**Verified:** quality-engineer, E2E sim pass 4 (2026-12-23 00:0x), `tests/reports/e2e-sim-2026-12-22.md`. With a +3 dB cal loaded after measuring, Analyze and Design both move by exactly -3.00000 dB at 9 points (full-precision readout); Analyze no longer says "uncalibrated".
+
+## BUG-012: analyse() rejects the whole measurement ('arrival-spread') when one channel is silent (2026-12-22)
+
+**Severity:** high
+**Status:** verified
+**Found in:** `src/engine/analysis.js` (E-21 arrival-spread check)
+**Affects:** US-001 (AC "simulation tests with known truth pass"); engine-spec section 8.2 S6, live acceptance A6
+**Found by:** quality-engineer, `tests/sim/engine-acceptance.test.js` "S6" (currently a node:test `todo` referencing this defect)
+**Owner:** worker-engine
+
+**Description:** engine-spec section 8.2 S6 requires a silent channel to be analysed normally (verdict "no signal", band-mean SNR 0 +/- 1.5 dB) with the other channels unchanged; live acceptance A6 relies on exactly this. Actual: `analyse()` throws AnalysisError 'arrival-spread' ("channel arrivals differ by more than 0.5 s") because the noise-only channel's onset lands at a random place.
+
+**Repro:** `buildPlan` with 3 channels (L/R/Sub). Simulator: ch 0 = delta(480)*1.0, ch 1 plays nothing, ch 2 = delta(641.76)*1.5, white noise -30 dB re mic RMS (seed 5), no drift. Call `analyse(recording, plan)`. Expected: a result with ch 1 graded not-good and SNR about 0 dB.
+
+**Root cause:** (QE hypothesis, to be confirmed) the arrival-spread check also includes channels whose level/validity check failed (driftValid false / channel-low-level); they should be excluded, as the drift estimator already does.
+
+**Note (QE, low, no defect unless the AE wants one):** a +4-sample clock slip at 9 s is rejected with 'no-valid-drift-channel' instead of 'clock-discontinuity'. The measurement is invalid either way, so it is safe, but the code differs from S11a's.
+
+**Fix:** (worker-engine; details in the QE report)
+
+**Verified:** quality-engineer, E2E sim pass 4 (2026-12-23 00:0x), `tests/reports/e2e-sim-2026-12-22.md`. `tests/sim` S6 passes and the `todo` is removed.
+
+## BUG-013: After a level check is stopped with Esc, every following measurement fails with capture-gap until reload (2026-12-22)
+
+**Severity:** high
+**Status:** open
+**Found in:** sim adapter / capture path (`src/engine/io/sim.js`, capture assembler) or the measure service (`src/ui/services/measure.js`); owner to be decided
+**Affects:** US-001, US-002 (the Setup to Measure flow is unusable after a normal Esc stop)
+**Found by:** quality-engineer, E2E sim pass 3, 2026-12-22 23:5x, on `http://127.0.0.1:8766/index.html?audio=sim&simspeed=10` (report `tests/reports/e2e-sim-2026-12-22.md`)
+**Related:** BUG-008 (same symptom, different trigger; this one is deterministic)
+
+**Description:** After "Level check R" is stopped with Esc, every following measurement fails with "Measurement P4 failed: E-17: gap or overlap in the capture stream (run aborted) - capture gap at frame 67657920 (stopped)"; the frame counter keeps growing (e.g. 76753440) on each retry. 8 of 8 attempts in one session and 2 of 2 in a second failed; a page reload is the only way out. The output stopped in 52 ms as it should. Measurements before the level check work. Unknown whether the real WebAudio adapter is affected (cannot be tested while D-044 holds).
+
+**Repro:** new session, open audio, safety check, measure P1-P3 (all work). Setup, "Level check R", press Esc after about 0.5 s. Then measure P4. Expected: a normal measurement.
+
+**Root cause:** not yet analysed.
+
+## BUG-014: Analyze spatial average and Design "measured before" differ by up to 0.077 dB below 2 kHz (A21: <= 0.01 dB) (2026-12-23)
+
+**Severity:** high (per the definitions, architecture acceptance criterion A21 v1.0.1); may need a spec decision instead of a code fix
+**Status:** triaged (spec-clarification pending verification)
+**Found in:** `src/ui/views/analyze.js` / `src/ui/analyze/compute.js` vs `src/design` (`curves.measured`)
+**Affects:** US-002, US-003, A21
+**Found by:** quality-engineer, E2E sim pass 4
+
+**Description:** Same 3 sim positions, both views on "Var" smoothing, read via `data-readout-precise`:
+
+| Freq | L | R | Sub |
+|---|---|---|---|
+| 158 Hz | 0.029 | 0.077 | 0.075 dB |
+| 1.26 kHz | 0.008 | 0.003 | 0.032 dB |
+| 7.05 kHz | 0.001 | 0.0003 | 0.0015 dB |
+
+**Root cause:** (QE hypothesis) different processing: the design windows the IR (-20...+500 ms) on a 2^18 grid, while Analyze uses the engine's averaged H over the full 65,536-sample period. Decision owner: architect/AE (is 0.01 dB the right bound, or must Analyze replicate the design's IR window?); then worker-ui or worker-design.
+
+**AE ruling (confirmed by the architect, architecture section 3.3 / A21 section 7, 2026-12-23):** a spec clarification, not a computation defect. The two curves are legitimately different (Analyze = full period, Design = after the IR window). A21 is reworded: the calibration shift per view stays exact; the cross-view comparison is like-for-like only (<= 0.01 dB); full vs windowed is informational (<= 0.1 dB).
+
+**Close condition:** the QE's like-for-like test passes (this proves the cause) and worker-ui has unambiguous labels in the views (full period vs IR-windowed). The like-for-like test is test-only in `tests/py/validation` (QE), with no new product code.
 

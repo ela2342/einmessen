@@ -447,3 +447,8 @@ no getUserMedia/sinkId/enumerateDevices with permission), no REAPER reads. Sim/m
 No blocking owner questions; open questions are collected in status.md ("Open Questions for the Owner") and the team works on according to
 recorded decisions and sensible defaults (each documented as a decision).
 **Impact:** All agents; QE: E2E only in sim mode.
+
+## D-045: Wording fix for D-024 — `?audio=sim` instead of `?adapter=sim` (2026-12-23)
+
+**Context:** AD (challenges.md §20): after the `?audio=live` guard (architecture §3.1) the audio mode is set exclusively via `?audio=live|sim`; no parameter = audio off.
+**Decision:** In D-024, "Simulated tests (`?adapter=sim` without a real output)" means **`?audio=sim`**. Real output only with `?audio=live` after the four-part live preflight (CLAUDE.md).

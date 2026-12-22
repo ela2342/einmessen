@@ -208,7 +208,8 @@ No deep imports across modules (`src/ui/**` may not import `src/engine/analysis.
 }
 ```
 
-**Output graph** (WebAudio adapter): `sources → master gain → gate worklet → destination`. The gate worklet's node is the
+**Output graph** (WebAudio adapter): `src_i → g_i (per-playback gain: its own fade-in/fade-out/stop, pre-scheduled at
+creation) → master gain (1; STOP/ramp-down only) → gate worklet → destination` (AD CC-1). The gate worklet's node is the
 **only** input of `destination`; the capture worklet has no output (`numberOfOutputs: 0`; if Chrome then doesn't process it, a constant gain-0 sink that
 no code path changes — E4 verifies which, and a test asserts the graph either way) (AD A-13, engine-spec E-15).
 
@@ -376,8 +377,13 @@ marked by their source, a second application can't happen; there is no `calAppli
   JS and Python agree within 0.001 dB, including held edges and the UMIK header.
 - **"Exactly once" test hook** (A21): a synthetic cal file with a constant +3.000 dB → the design's measured curve, the
   Analyze view's magnitude **and the Design view's plotted measured/predicted curves** all move by exactly −3.000 dB
-  ± 0.001 dB (0× or 2× would show 0 or −6 dB). Cross-check: Analyze spatial average vs Design `curves.measured` for the
-  same positions and smoothing within 0.01 dB.
+  ± 0.001 dB (0× or 2× would show 0 or −6 dB). Cross-view checks are **like-for-like only** (BUG-014, AE + architect): the Analyze average
+  computed **with the design's IR window** (−20 … +500 ms; test-only path in `tests/py/validation`, no product code) vs Design
+  `curves.measured` for the same positions and smoothing ≤ 0.01 dB. Analyze's normal curve is the steady-state response over
+  the full period, a different, legitimate quantity — its difference to Design measured (expected ≤ 0.1 dB below 2 kHz, mode
+  energy in the tail) is informational, no pass/fail. Labels: Analyze "measured (steady state, full period)", Design
+  "measured as the design uses it (IR window −20 … +500 ms)". MAY later: an Analyze toggle "window: full / as in design"
+  (needs a JS IR-window helper with a golden test against Python).
 - Parsing (E-40) happens once, in `engine/cal.js` → `MicCal { f, db, sensFactorDb, serial, sha256, … }`; the design receives
   the parsed arrays, never the file.
 - The DesignResult records `micCal: { id, sha256, orientation } | null`. `micCal = null` → the design runs only with
@@ -665,8 +671,9 @@ per-channel grades, channel colours) are **selectors, never stored**.
 
 ### 5.3 Plot wrapper contract (U2, `src/ui/plot/`)
 - Semantic series API: `{ role: 'average'|'weighted'|'position'|'mlp'|'target'|'prediction'|'before'|'compare'|'noise'|
-  'correction', channelRole, source: 'measurement'|'design', data }`. Cal (`applyCal`) is applied only to
-  `source: 'measurement'` series; `design` series are already calibrated (§3.3, A21). The style table (ux-spec §4.5) lives **only** in the wrapper; colours come from CSS
+  'correction', channelRole, source: 'measurement'|'design'|'live', data }`. Cal (`applyCal`) is applied only to
+  `source: 'measurement'` series; `design` series and `live` series with `calibrated: true` are already calibrated
+  (§3.3, §13.1, A21). The style table (ux-spec §4.5) lives **only** in the wrapper; colours come from CSS
   variables and are re-read on theme change.
 - Panels in a stack share the log x scale (default 20 Hz–20 kHz), cursor and zoom (uPlot sync). The IR/ETC view is the same
   wrapper with a linear ms axis and presets Arrival/Room/Full/Pre-ring.
@@ -756,6 +763,8 @@ length (D-005); > 4 GB refused. The reader accepts fmt 16/18/40 (extensible), fl
 - **File names:** `FIR_<variant>_<group>.wav` / `FIR_<variant>_<driverName>.wav`; variant, group and driver names
   sanitised to `[A-Za-z0-9._-]`. If two files would get the same name after sanitising → **refuse** with a message naming
   the clash (no silent suffixing).
+  Legacy group values `'tops'` / `'sub'` map to the file-name parts `Tops` / `Sub` (`FIR_<variant>_Tops.wav`, keeps the
+  owner's existing file names); a channel with no group gets the default group `Mains` (orchestrator decision).
 - **WAV:** the session rate (44.1/48/96 kHz, D-035), IEEE float 32-bit, any length (D-005; ≤ 2.0 s per F-93).
 - **`meta.json`:** `{ format: 'einmessen-filters', formatVersion: 1, variant, template, createdAt, sampleRate,
   designFingerprint, latencyMs: { [driverId]: ms }, latencyMaxMs,
@@ -807,7 +816,7 @@ length (D-005); > 4 GB refused. The reader accepts fmt 16/18/40 (extensible), fl
 | A18 | Stimulus golden test: SHA-256 of program buffers for fixed plans per `stimulusVersion` unchanged | AD A-6 | tests/unit/engine |
 | A19 | Golden contract fixtures validate in JS (`src/contracts`) and Python (`tests/py/unit`) | AD A-8 | tests/unit/engine + tests/py/unit |
 | A20 | Window checks E-21 fire as specified (S8/S10); with L = 131072 and `tPreS = 0.6`, a sim room with a 0.5 + 0.7 s filter in the path separates within S3 tolerances | AD A-5, E-21 | tests/sim |
-| A21 | Cal exactly once per consumer: stored measurements are raw (no calibrated field exists); DesignResult curves are calibrated and never pass `applyCal`; JS `applyCal` and Python `spectra.py` agree within 0.001 dB on a golden cal file (held edges, UMIK header); constant +3 dB cal → design curves, Analyze plot and Design-view plot each move by exactly −3.000 ± 0.001 dB; Analyze average vs Design measured curve (same positions/smoothing) within 0.01 dB; design without cal refused unless `allowUncalibrated` | E-42 (AE ruling) | tests/unit/engine + tests/py/unit (golden fixture in `src/contracts/golden/`) |
+| A21 | Cal exactly once per consumer: stored measurements are raw (no calibrated field exists); DesignResult curves are calibrated and never pass `applyCal`; JS `applyCal` and Python `spectra.py` agree within 0.001 dB on a golden cal file (held edges, UMIK header); constant +3 dB cal → design curves, Analyze plot and Design-view plot each move by exactly −3.000 ± 0.001 dB; cross-view like-for-like only: Analyze average computed with the design IR window vs Design measured (same positions/smoothing) ≤ 0.01 dB; Analyze full-period vs Design measured informational (≤ 0.1 dB below 2 kHz expected, BUG-014); design without cal refused unless `allowUncalibrated` | E-42 (AE ruling) | tests/unit/engine + tests/py/unit (golden fixture in `src/contracts/golden/`) |
 | A17 | End-to-end consistency: sim room built from irs.npz IRs → engine → design ≈ design directly on irs.npz (same delay/polarity, ±0.2 dB) | US-004 | tests/py/validation |
 
 ---
@@ -1002,9 +1011,12 @@ TopologyIssue = { code, severity: 'error' | 'warning' | 'info', entity: 'input' 
   - `params.topology: Topology | null` (resolved copy). `null` → the design builds the equivalent topology from the legacy
     `channels` + `crossover` + `subHighpass` (one code path; A8 runs through it bit-exactly). With a topology, the edges'
     `fcHz`/`order` are authoritative; legacy `fcHz`/`order` that differ → warning `legacy-xo-ignored`.
-    **Amendment 1:** the *phase* stays an application choice (D-003): the variant's `crossover.phase` overrides the phase of
-    all `crossover` edges and `subHighpass.phase` that of all `protect-hp` edges, so dj / dj-lowlatency / live keep their
-    meaning on any topology.
+    **Amendment 1 (revised):** the *phase* stays an application choice (D-003): the variant's `crossover.phase` applies to
+    all `crossover` edges and `subHighpass.phase` to all `protect-hp` edges, so dj / dj-lowlatency / live keep their meaning
+    on any topology. **Where it is resolved:** when params are resolved (template ⊕ overrides ⊕ session, the UI's design
+    service), the phases are **written into `params.topology`'s edges**; the design takes `params.topology` as given, so
+    the stored params snapshot shows the phases actually used. Guard: if `params.crossover.phase` / `params.subHighpass.phase`
+    are present and differ from the edges, the design emits warning `phase-mismatch` (and uses the edges).
   - Driver ↔ measurement channel: **Amendment 2:** match by `ChannelResult.driverId` when present (the engine writes it
     once the topology is in the plan), else by `out`; a take whose `out` → driver mapping no longer matches the topology is
     `invalid` (selector, §13.4). One measurement per driver and position serves every feeding input.
@@ -1182,7 +1194,33 @@ channels + watchdogs.
   cb)` → unsubscribe). The worker computes only what at least one subscriber needs. Context layers (run interim results
   §3.4, design curves, Analyze/Verify curves) come from their own sources; the pane overlays them — it doesn't route them
   through the live worker.
-- **CPU budget:** live worker ≤ ~5 % of one core at 48 kHz for mic + one programme input (per-sample IIR weighting, one
+- **API (worker-engine proposal, ratified):** `createLive({ mode: 'worker' | 'inline' })` exported from
+  `src/engine/index.js` → `{ subscribe(spec, cb) → unsubscribe, reset(layer), attach(adapter), setMicCal(micCal | null) }`.
+  `attach` listens to the adapter's open/close: on `open()` the adapter hands the live worker a second capture port
+  (`{ type: 'port', role: 'live' }`, same chunk format, streams continuously from `open()` to `close()`, no frame window),
+  on `close()` it stops. Specs: `rta { bands: 1 | 3 | 6 | 12 (per octave), weighting: 'A'|'C'|'Z' }`,
+  `slm { weighting, timeWeighting: 'F'|'S'|'none' }`, `programme-rta` like `rta`; later `tf` (§14).
+  Events (≤ 20 Hz, latest value): `rta → { fHz, dbfs /* NaN = empty band */, peakDbfs /* peak hold */,
+  resolutionLimited: Uint8Array /* per band, AE multi-resolution rule */, weighting, bands, calibrated, micCalSha, at }`,
+  `slm → { weighting, timeWeighting, levelDbfs, leqDbfs, leqT, lcpeakDbfs, peakKind: 'sample', splOffsetDb, at }`.
+  **`splOffsetDb` stays `null` — SPL only after AE release** (owner decision D-039 §2: the AE checks the Sens Factor → SPL
+  formula against REW together with the owner; engine-spec OI-1). The dashboard shows dBFS only until then; switching it on
+  is a one-line change in `live/live.js` after that release.
+  `Uint8Array` is fine in transient events; a persisted snapshot (reference trace, §14) stores `resolutionLimited` as a
+  `Float32Array` (0/1) so the persisted-contract rule (principle 4: Float32/Float64 only) holds. **Calibration of live data (agreed with the AE):** the live worker is the *display consumer* for live data and
+  applies the cal **per FFT bin before banding** (exact for any spectrum — applying it at band centres afterwards is only
+  approximate for wide bands and steep cal slopes, and per-band weights can't be exact without the in-band spectrum).
+  It uses the same JS cal implementation (`engine/cal.js`, A21 golden). Events carry `calibrated: true` + `micCalSha`
+  (false/null without a cal). The UI **never** applies `applyCal` to series with `calibrated: true` (series source
+  `'live'`, like `'design'` in §5.3) — so it is still exactly one application per view (D-016 spirit). Snapshots of live
+  data (reference traces, §14) store the flag and `micCalSha`. SPL = dBFS + `splOffsetDb`. A21 extends to the live RTA:
+  a constant +3 dB cal moves it by exactly −3.000 ± 0.001 dB.
+  Backpressure: the live worker never slows the worklet — if it falls behind it drops chunks (and says so in the next
+  event, `dropped: n`); the measurement port is unaffected.
+- **CPU budget (scales with the rate):** live worker ≤ ~5 % of one core per 48 kHz of sample rate for mic + one programme
+  input — i.e. ≤ 5 % at 44.1/48 kHz, **≤ 10 % at 96 kHz** (measured: 2.7 % / 7.1 %). The per-sample work (weighting, SLM)
+  is inherently proportional to the rate; slimming the RTA only at 96 kHz would make the display behave differently per
+  rate for ~2 % of a core, so it is not done. Re-evaluate only if a target machine misses the budget (per-sample IIR weighting, one
   FFT frame per ~1/15 s); UI rendering ≤ 15 fps via `setData`, latest-value semantics (frames are dropped, never queued),
   paused when the tab is hidden. The engine worker (interim passes, final analysis) and the Pyodide worker run on their own
   threads; under load the pane may update less often, but neither capture nor the measurement result is affected (§3.4 test).
@@ -1224,9 +1262,25 @@ channels + watchdogs.
   The design **refuses** verify measurements as inputs (assert in `spectra.py`), so they can never enter an average.
 - The stimulus and safety are identical to any measurement (D-007/D-033); the plan uses the verification settings
   (`tPreS = 0.6`, `periodSamples = 131072` at 44.1/48 kHz when the design has phase correction, §3.2/A-5).
-- "Verified vs predicted": design-client op `predict({ designId, positionId })` → predicted curves at that position from the
-  active design-input take × the design's filters; if the position has no design-input take, the UI shows the verify curve
-  against the target only.
+- "Verified vs predicted" (US-012; worker-design proposal, ratified): `designClient.predict(design: DesignResult,
+  { positionId, measurementId?, sessionKey? }) → PredictResult`. The **DesignResult object** is passed, not an id (the design
+  client has no store access, §2 dependency rules); the UI resolves the design and the active design-input take. Measurements
+  come from the loaded session (`loadMeasurements` cache). Filters are evaluated **as exported** (exact DFT of the float32
+  taps, t = 0 at `preDelaySamples`).
+  ```js
+  PredictResult = { schemaVersion: 1, source: 'position' | 'average', positionId, measurementId | null, designVersion,
+    grid: { f },                                   // the design's FL
+    inputs: { [inputId | legacy key]: { magDb6, magDb3 } },   // 1/6 and 1/3 oct; CALIBRATED like DesignResult curves
+                                                   // (series source 'design', never applyCal, A21)
+    drivers: { [driverId]: { magDb3 } } | null,    // per-driver contribution g·X·Hw (diagnosis); null for 'average'
+    timing: { … } | null,                          // relative arrival/polarity per input — method pending AE
+    micCal: { id, sha256, orientation } | null,
+    notes: [{ code, text }] }                      // e.g. 'average-no-take' ("deviations < 300 Hz expected", AE)
+  ```
+  `source: 'average'` when the position has no design-input take: the design's `curves.predictedAverage` (+ 1/3-oct
+  re-smoothing of power), no drivers/timing. `predict` refuses a `kind: 'verify'` measurement as its take, and the design
+  refuses verify measurements as inputs (assert in spectra/select). Contract: `validatePredictResult` in
+  `src/contracts/design.js` + a golden fixture (worker-engine), checked by JS and Python (A19).
 
 ## 14. US-007: continuous live TF (architecture answer to UX, ux-spec v1.14+)
 

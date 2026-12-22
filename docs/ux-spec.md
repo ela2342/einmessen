@@ -2019,7 +2019,9 @@ One dependency chain, one vocabulary, the same badges everywhere (§2.4):
   Analyze). Per position the card shows:
   - `Verified vs predicted ±{x} dB (1/3 oct, level-aligned at 500 Hz–2 kHz, {f1}–{f2})`. Guide ±1.5 dB at 35 Hz–12.5 kHz; dips
     the design flagged as nulls are excluded and drawn hatched.
-  - Timing: `Sub vs main arrival {+0.04} ms of predicted (±0.1)` and polarity `✓`.
+  - Timing: `Sub vs main timing {+0.04} ms of predicted (±0.25)` and polarity `✓`, from the group delay of the summed
+    response in the crossover band (verify measures per input, sub and main together). Valid only if the mic is at the
+    measured position; otherwise shown greyed as `info — mic not at a measured position`.
   - Without a design take at that position: `Verified vs target` only, with that note.
 - Verify takes after a design change keep their variant tag and become `↻ verified against an older design`.
 
