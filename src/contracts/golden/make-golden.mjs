@@ -1,0 +1,113 @@
+// Generates the golden contract fixtures (architecture A19) in this directory. Deterministic; no audio, no network.
+//   nix shell nixpkgs#nodejs --command node src/contracts/golden/make-golden.mjs
+// The fixtures are validated by tests/unit/engine/contracts.test.js (JS) and tests/py/unit (Python, worker-design).
+// a21-cal-golden.json is NOT made here (worker-design's tests/py/unit/make_cal_golden.py, Python reference).
+
+import { writeFileSync, readFileSync } from 'node:fs';
+import { encodeGolden } from '../golden-codec.js';
+import { buildPlan } from '../../engine/plan.js';
+import { buildProgram, fadeGainAt, timeline } from '../../engine/stimulus.js';
+import { SimRoom } from '../../engine/io/sim-room.js';
+import { createEngineCore } from '../../engine/rpc-core.js';
+import { parseMicCal } from '../../engine/cal.js';
+
+const here = (n) => new URL(n, import.meta.url);
+const write = (name, value) => {
+  const text = JSON.stringify(encodeGolden(value), null, 1) + '\n';
+  writeFileSync(here(name), text);
+  console.log(`${name}: ${(text.length / 1024).toFixed(0)} kB`);
+};
+const CREATED = '2026-12-22T12:00:00.000Z';
+
+// --- einmessen Measurement: 1 channel (L), engine sim room, analysed by the real engine core
+{
+  const plan = buildPlan({ channels: [{ out: 0, role: 'L', kind: 'main' }] });
+  const prog = buildProgram(plan), tl = timeline(plan);
+  const rec = new SimRoom({ channels: { 0: { delayMs: 10, filters: [{ type: 'hp', fHz: 60 }] } }, noise: { rmsDbfs: -80, color: 'pink', seed: 1 } })
+    .render(prog.buffers, -tl.preroll, tl.recFrames, (i) => fadeGainAt(prog.fade, i));
+  const core = createEngineCore();
+  const m = await core.ops.analyse(1, { recording: rec, plan, meta: {
+    id: 'golden-m1', sessionId: 'golden-s1', positionId: 'MLP', createdAt: CREATED, source: 'sim', micCalId: 'golden-cal1',
+    keepRecording: false, capDbfsRms: -35, policyKind: 'strict',
+    capture: { inputLabel: 'sim mic', outputLabel: 'BlackHole 16ch (sim)', inputSettings: { echoCancellation: false, noiseSuppression: false,
+      autoGainControl: false, sampleRate: 48000, channelCount: 1 }, baseLatencyS: 0, outputLatencyS: 0, browser: 'node', peakDbfs: -30, clipped: false },
+  } }, () => {});
+  m.analysis.engineVersion = 'golden';   // keep the fixture stable across engine versions
+  write('measurement-einmessen.json', m);
+}
+
+// --- REW import Measurement: 3 channels, short synthetic IRs (shape of npz_import output)
+{
+  const mk = (d, g) => { const ir = new Float32Array(4096); ir[d] = g; ir[d + 1] = g * 0.3; return ir; };
+  write('measurement-rew-import.json', {
+    schemaVersion: 1, id: 'golden-m2', sessionId: 'golden-s1', positionId: 'P2', createdAt: CREATED, source: 'rew-import',
+    status: 'ok', sampleRate: 48000, plan: null, analysis: null, capture: null, micCalId: 'golden-cal1', timeRefS: 0,
+    recording: null,
+    channels: [['L', 0, 'main', 100], ['R', 1, 'main', 104], ['Sub', 2, 'sub', 140]].map(([role, out, kind, d]) => ({
+      out, role, kind, ir: mk(d, 0.5), t0S: -1.0 + out * 1e-3, sigma2Raw: null, ambientNoiseRaw: null, blocks: 0, quality: null })),
+  });
+}
+
+// --- DesignParams per preset (values from src/design/presets.json, the only defaults table)
+{
+  const presets = JSON.parse(readFileSync(here('../../design/presets.json'), 'utf8'));
+  for (const name of ['dj', 'dj-lowlatency', 'live']) {
+    const p = { ...presets[name], measurementIds: ['golden-m1', 'golden-m2'], micCalId: 'golden-cal1' };
+    write(`design-params-${name}.json`, p);
+  }
+}
+
+// --- DesignResult: small synthetic (8-point grid, 64-tap filters)
+{
+  const presets = JSON.parse(readFileSync(here('../../design/presets.json'), 'utf8'));
+  const params = { ...presets.dj, measurementIds: ['golden-m1', 'golden-m2'], micCalId: 'golden-cal1' };
+  const n = 8, f = Float32Array.from({ length: n }, (_, i) => 20 * 2 ** i);
+  const curve = (v) => new Float32Array(n).fill(v);
+  const taps = (k) => { const t = new Float32Array(64); t[k] = 0.5; return t; };
+  write('design-result.json', {
+    schemaVersion: 1, designVersion: 'golden', params, createdAt: CREATED, runtimeMs: 1, positions: ['MLP', 'P2'],
+    micCal: { id: 'golden-cal1', sha256: 'f'.repeat(64), orientation: 0 },
+    grid: { f },
+    filters: [['L', 0], ['R', 1], ['Sub', 2]].map(([role, out]) => ({ out, role, taps: taps(10), sampleRate: 48000,
+      preDelaySamples: 10, extraDelaySamples: 0, lengthSamples: 64 })),
+    latencyMs: { L: 10 / 48, R: 10 / 48, Sub: 10 / 48 }, latencyMaxMs: 10 / 48,
+    alignment: { subDelaySamples: 39, subDelayMs: 39 / 48, polarity: -1, lossDb: -1, worstDb: -3, lossNoAlignDb: -6,
+                 scan: { delayMs: Float32Array.of(-1, 0, 1), lossDb: Float32Array.of(-2, -1, -2), lossDbInverted: Float32Array.of(-3, -3, -3) } },
+    level: { targetLevelDb: -12.415, perChannelDb: { L: -12.4, R: -12.4, Sub: -12.4 }, dipsHz: { L: [], R: [], Sub: [[40, 45]] } },
+    makeupDb: 3.5, splOffsetDb: null,
+    checks: { maxGainDb: { L: -0.01, R: -0.02, Sub: -0.01 }, maxGainAtHz: { L: 1000, R: 1000, Sub: 50 },
+              maxGainDbFloat32: { L: -0.01, R: -0.02, Sub: -0.01 }, maxGainDb10to20k: { L: -0.01, R: -0.02, Sub: -0.01 },
+              cutOnlyTrimDb: 0, cutOnlyPass: true,
+              firErrorDb: { L: 0.01, R: 0.01, Sub: 0.05 }, firErrorDeg: { L: 0.1, R: 0.1, Sub: 1 }, truncationDb: { L: -80, R: -80, Sub: -60 } },
+    preRinging: null,
+    curves: { measured: { L: curve(0), R: curve(0), Sub: curve(0) }, measuredPerPosition: { L: { MLP: curve(0) } },
+              target: curve(0), correction: { L: curve(-1) }, rolloffModel: curve(0),
+              filterMagDb: { L: curve(-1) }, filterPhaseDeg: { L: curve(0) }, filterGroupDelayMs: { L: curve(0.2) },
+              predicted: null, predictedAverage: null, predictedMinusTarget: null, systemGroupDelayMedianMs: curve(1) },
+    warnings: [],
+  });
+}
+
+// --- MicCal and Session
+{
+  const text = '"Sens Factor =-1.378dB, AGain =18dB, SERNO: 0000000"\n' +
+    Array.from({ length: 12 }, (_, i) => `${(10 * 2 ** i).toFixed(1)}\t${(Math.sin(i) * 0.5).toFixed(4)}`).join('\n') + '\n';
+  const c = parseMicCal(text, 'golden-cal.txt');
+  const { createHash } = await import('node:crypto');
+  write('mic-cal.json', { id: 'golden-cal1', name: c.name, serial: c.serial, sensFactorDb: c.sensFactorDb, f: c.f, db: c.db,
+    filename: 'golden-cal.txt', text, sha256: createHash('sha256').update(text, 'utf8').digest('hex') });
+  write('session.json', {
+    schemaVersion: 1, id: 'golden-s1', name: 'Golden venue', createdAt: CREATED, updatedAt: CREATED, appVersion: 'golden',
+    setup: { adapterKind: 'sim', outputLabel: 'BlackHole 16ch (sim)', inputLabel: 'sim mic', sampleRate: 48000,
+      channels: [
+        { out: 0, role: 'L', kind: 'main', name: 'Left', group: 'tops', chainGainDb: null, trimDb: 0 },
+        { out: 1, role: 'R', kind: 'main', name: 'Right', group: 'tops', chainGainDb: null, trimDb: 0 },
+        { out: 2, role: 'Sub', kind: 'sub', name: 'Sub', group: 'sub', chainGainDb: null, trimDb: -3 }],
+      levelDbfsRms: -35, timingRefOut: 0, micCalId: 'golden-cal1', micOrientation: 0, blocks: 3 },
+    safety: null, roomNoise: null,
+    positions: [
+      { id: 'MLP', label: 'MLP', order: 0, weight: 1, bassCluster: true, isMlp: true, excluded: false, patternSlot: null, note: '' },
+      { id: 'P2', label: 'P2', order: 1, weight: 1, bassCluster: false, isMlp: false, excluded: false, patternSlot: null, note: '' }],
+    measurementIds: ['golden-m1', 'golden-m2'], designIds: [], activeDesignId: null,
+  });
+}

@@ -1,0 +1,355 @@
+{
+ "schemaVersion": 1,
+ "designVersion": "golden",
+ "params": {
+  "schemaVersion": 1,
+  "preset": "dj",
+  "name": "EA",
+  "measurementIds": [
+   "golden-m1",
+   "golden-m2"
+  ],
+  "channels": [
+   {
+    "out": 0,
+    "role": "L",
+    "kind": "main"
+   },
+   {
+    "out": 1,
+    "role": "R",
+    "kind": "main"
+   },
+   {
+    "out": 2,
+    "role": "Sub",
+    "kind": "sub"
+   }
+  ],
+  "fft": {
+   "n": 262144
+  },
+  "grid": {
+   "fminHz": 10,
+   "fmaxHz": 23000,
+   "ppo": 96
+  },
+  "irWindow": {
+   "startS": -0.02,
+   "fadeInS": 0.01,
+   "fadeOutStartS": 0.3,
+   "endS": 0.5
+  },
+  "micCalId": "golden-cal1",
+  "allowUncalibrated": false,
+  "weighting": {
+   "positions": {},
+   "bass": {
+    "enabled": false,
+    "belowHz": 150,
+    "transitionOct": 1,
+    "positions": {}
+   }
+  },
+  "smoothing": {
+   "breakpointsHz": [
+    150,
+    600,
+    2000
+   ],
+   "widthsOct": [
+    0.041666666666666664,
+    0.16666666666666666,
+    0.3333333333333333
+   ]
+  },
+  "target": {
+   "shelfDb": 5,
+   "shelfFlatBelowHz": 40,
+   "shelfZeroAtHz": 120,
+   "tiltDbPerOct": -1,
+   "tiltFromHz": 200
+  },
+  "level": {
+   "percentile": 10,
+   "dipThresholdDb": 3,
+   "dipMedianWindowOct": 1,
+   "bandsHz": {
+    "main": [
+     250,
+     10000
+    ],
+    "sub": [
+     32,
+     180
+    ]
+   },
+   "common": true
+  },
+  "correction": {
+   "bandsHz": {
+    "main": [
+     150,
+     12000
+    ],
+    "sub": [
+     30,
+     250
+    ]
+   },
+   "outsideBand": "hold",
+   "boxcarPoints": 9,
+   "boxcarPad": "edge",
+   "phase": "minimum"
+  },
+  "crossover": {
+   "type": "lr",
+   "order": 4,
+   "fcHz": 200,
+   "phase": "zero"
+  },
+  "subHighpass": {
+   "fcHz": 22,
+   "order": 8,
+   "phase": "zero"
+  },
+  "phaseCorrection": {
+   "enabled": true,
+   "rolloffTopHz": 38,
+   "rolloffFadeHz": 3,
+   "fitLoHz": 27,
+   "slopeDbPerOct": 40,
+   "floorDb": -60,
+   "appliesTo": "all",
+   "modelSource": "self",
+   "modelOverride": null
+  },
+  "alignment": {
+   "bandHz": [
+    90,
+    400
+   ],
+   "smoothingOct": 0.041666666666666664,
+   "delayRangeMs": [
+    -10,
+    20
+   ],
+   "polarity": "scan",
+   "positionWeights": "equal",
+   "negativeDelay": "advance-sub"
+  },
+  "fir": {
+   "preS": 0.5,
+   "postS": 0.7,
+   "fadeInS": 0.05,
+   "fadeOutS": 0.1
+  },
+  "checks": {
+   "errorBandHz": [
+    28,
+    20000
+   ],
+   "errorFloorDb": -40,
+   "gainBandHz": [
+    0,
+    24000
+   ]
+  },
+  "makeup": {
+   "bandHz": [
+    500,
+    2000
+   ],
+   "roundDb": 0.5
+  }
+ },
+ "createdAt": "2026-12-22T12:00:00.000Z",
+ "runtimeMs": 1,
+ "positions": [
+  "MLP",
+  "P2"
+ ],
+ "micCal": {
+  "id": "golden-cal1",
+  "sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+  "orientation": 0
+ },
+ "grid": {
+  "f": {
+   "$f32": "AACgQQAAIEIAAKBCAAAgQwAAoEMAACBEAACgRAAAIEU="
+  }
+ },
+ "filters": [
+  {
+   "out": 0,
+   "role": "L",
+   "taps": {
+    "$f32": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+   },
+   "sampleRate": 48000,
+   "preDelaySamples": 10,
+   "extraDelaySamples": 0,
+   "lengthSamples": 64
+  },
+  {
+   "out": 1,
+   "role": "R",
+   "taps": {
+    "$f32": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+   },
+   "sampleRate": 48000,
+   "preDelaySamples": 10,
+   "extraDelaySamples": 0,
+   "lengthSamples": 64
+  },
+  {
+   "out": 2,
+   "role": "Sub",
+   "taps": {
+    "$f32": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+   },
+   "sampleRate": 48000,
+   "preDelaySamples": 10,
+   "extraDelaySamples": 0,
+   "lengthSamples": 64
+  }
+ ],
+ "latencyMs": {
+  "L": 0.20833333333333334,
+  "R": 0.20833333333333334,
+  "Sub": 0.20833333333333334
+ },
+ "latencyMaxMs": 0.20833333333333334,
+ "alignment": {
+  "subDelaySamples": 39,
+  "subDelayMs": 0.8125,
+  "polarity": -1,
+  "lossDb": -1,
+  "worstDb": -3,
+  "lossNoAlignDb": -6,
+  "scan": {
+   "delayMs": {
+    "$f32": "AACAvwAAAAAAAIA/"
+   },
+   "lossDb": {
+    "$f32": "AAAAwAAAgL8AAADA"
+   },
+   "lossDbInverted": {
+    "$f32": "AABAwAAAQMAAAEDA"
+   }
+  }
+ },
+ "level": {
+  "targetLevelDb": -12.415,
+  "perChannelDb": {
+   "L": -12.4,
+   "R": -12.4,
+   "Sub": -12.4
+  },
+  "dipsHz": {
+   "L": [],
+   "R": [],
+   "Sub": [
+    [
+     40,
+     45
+    ]
+   ]
+  }
+ },
+ "makeupDb": 3.5,
+ "splOffsetDb": null,
+ "checks": {
+  "maxGainDb": {
+   "L": -0.01,
+   "R": -0.02,
+   "Sub": -0.01
+  },
+  "maxGainAtHz": {
+   "L": 1000,
+   "R": 1000,
+   "Sub": 50
+  },
+  "maxGainDbFloat32": {
+   "L": -0.01,
+   "R": -0.02,
+   "Sub": -0.01
+  },
+  "maxGainDb10to20k": {
+   "L": -0.01,
+   "R": -0.02,
+   "Sub": -0.01
+  },
+  "cutOnlyTrimDb": 0,
+  "cutOnlyPass": true,
+  "firErrorDb": {
+   "L": 0.01,
+   "R": 0.01,
+   "Sub": 0.05
+  },
+  "firErrorDeg": {
+   "L": 0.1,
+   "R": 0.1,
+   "Sub": 1
+  },
+  "truncationDb": {
+   "L": -80,
+   "R": -80,
+   "Sub": -60
+  }
+ },
+ "preRinging": null,
+ "curves": {
+  "measured": {
+   "L": {
+    "$f32": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+   },
+   "R": {
+    "$f32": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+   },
+   "Sub": {
+    "$f32": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+   }
+  },
+  "measuredPerPosition": {
+   "L": {
+    "MLP": {
+     "$f32": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+    }
+   }
+  },
+  "target": {
+   "$f32": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+  },
+  "correction": {
+   "L": {
+    "$f32": "AACAvwAAgL8AAIC/AACAvwAAgL8AAIC/AACAvwAAgL8="
+   }
+  },
+  "rolloffModel": {
+   "$f32": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+  },
+  "filterMagDb": {
+   "L": {
+    "$f32": "AACAvwAAgL8AAIC/AACAvwAAgL8AAIC/AACAvwAAgL8="
+   }
+  },
+  "filterPhaseDeg": {
+   "L": {
+    "$f32": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+   }
+  },
+  "filterGroupDelayMs": {
+   "L": {
+    "$f32": "zcxMPs3MTD7NzEw+zcxMPs3MTD7NzEw+zcxMPs3MTD4="
+   }
+  },
+  "predicted": null,
+  "predictedAverage": null,
+  "predictedMinusTarget": null,
+  "systemGroupDelayMedianMs": {
+   "$f32": "AACAPwAAgD8AAIA/AACAPwAAgD8AAIA/AACAPwAAgD8="
+  }
+ },
+ "warnings": []
+}

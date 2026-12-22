@@ -1,0 +1,15 @@
+{
+ "id": "golden-cal1",
+ "name": "golden-cal",
+ "serial": "0000000",
+ "sensFactorDb": -1.378,
+ "f": {
+  "$f64": "AAAAAAAAJEAAAAAAAAA0QAAAAAAAAERAAAAAAAAAVEAAAAAAAABkQAAAAAAAAHRAAAAAAAAAhEAAAAAAAACUQAAAAAAAAKRAAAAAAAAAtEAAAAAAAADEQAAAAAAAANRA"
+ },
+ "db": {
+  "$f64": "AAAAAAAAAAA/V1uxv+zaPw6+MJkqGN0/UPwYc9cSsj8PnDOitDfYv+Olm8QgsN6/UiegibDhwb+gGi/dJAbVP2EyVTAqqd8/GlHaG3xhyj+cxCCwcmjRvwAAAAAAAOC/"
+ },
+ "filename": "golden-cal.txt",
+ "text": "\"Sens Factor =-1.378dB, AGain =18dB, SERNO: 0000000\"\n10.0\t0.0000\n20.0\t0.4207\n40.0\t0.4546\n80.0\t0.0706\n160.0\t-0.3784\n320.0\t-0.4795\n640.0\t-0.1397\n1280.0\t0.3285\n2560.0\t0.4947\n5120.0\t0.2061\n10240.0\t-0.2720\n20480.0\t-0.5000\n",
+ "sha256": "1b391a1307e95b5fa5b779942b56809abf29b6398325912b6d71c98e8f147c34"
+}

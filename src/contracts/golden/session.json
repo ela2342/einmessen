@@ -1,0 +1,80 @@
+{
+ "schemaVersion": 1,
+ "id": "golden-s1",
+ "name": "Golden venue",
+ "createdAt": "2026-12-22T12:00:00.000Z",
+ "updatedAt": "2026-12-22T12:00:00.000Z",
+ "appVersion": "golden",
+ "setup": {
+  "adapterKind": "sim",
+  "outputLabel": "BlackHole 16ch (sim)",
+  "inputLabel": "sim mic",
+  "sampleRate": 48000,
+  "channels": [
+   {
+    "out": 0,
+    "role": "L",
+    "kind": "main",
+    "name": "Left",
+    "group": "tops",
+    "chainGainDb": null,
+    "trimDb": 0
+   },
+   {
+    "out": 1,
+    "role": "R",
+    "kind": "main",
+    "name": "Right",
+    "group": "tops",
+    "chainGainDb": null,
+    "trimDb": 0
+   },
+   {
+    "out": 2,
+    "role": "Sub",
+    "kind": "sub",
+    "name": "Sub",
+    "group": "sub",
+    "chainGainDb": null,
+    "trimDb": -3
+   }
+  ],
+  "levelDbfsRms": -35,
+  "timingRefOut": 0,
+  "micCalId": "golden-cal1",
+  "micOrientation": 0,
+  "blocks": 3
+ },
+ "safety": null,
+ "roomNoise": null,
+ "positions": [
+  {
+   "id": "MLP",
+   "label": "MLP",
+   "order": 0,
+   "weight": 1,
+   "bassCluster": true,
+   "isMlp": true,
+   "excluded": false,
+   "patternSlot": null,
+   "note": ""
+  },
+  {
+   "id": "P2",
+   "label": "P2",
+   "order": 1,
+   "weight": 1,
+   "bassCluster": false,
+   "isMlp": false,
+   "excluded": false,
+   "patternSlot": null,
+   "note": ""
+  }
+ ],
+ "measurementIds": [
+  "golden-m1",
+  "golden-m2"
+ ],
+ "designIds": [],
+ "activeDesignId": null
+}

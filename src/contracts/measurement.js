@@ -1,0 +1,218 @@
+// Measurement contract (architecture v1.0 §3.2/§3.3, engine-spec §7). Typedefs, stable codes, validator.
+// Invariants (D-016): measurement data is NEVER calibrated (no hRaw, no cal object, no calApplied flag); all time fields
+// are float64 numbers on the measurement's own axis (einmessen: playback start = 0).
+
+import { SAMPLE_RATE, SCHEMA_VERSIONS, CHANNEL_KINDS, MEASUREMENT_SOURCES, MEASUREMENT_STATUS, QUALITY_GRADES } from './constants.js';
+import { Checker, isIsoDate } from './validate.js';
+
+/**
+ * @typedef {Object} MeasurementPlan
+ * @property {48000} sampleRate
+ * @property {1} stimulusVersion
+ * @property {65536|131072} periodSamples          L
+ * @property {number} hadamardOrder                 M (4 for 1–3 channels, 8 for 4–7)
+ * @property {number[]} hadamardRows                row per channel, never 0 (M = 4: [1,2,3]; M = 8: [1,2,4,7,…])
+ * @property {2} periodsPerSegment
+ * @property {number} blocks                        B, 1–10
+ * @property {[number, number]} stimulusBandHz      [16, 21000]
+ * @property {[number, number]} validBandHz         [20, 20000]
+ * @property {number} levelDbfsRms                  requested per channel (≤ active cap, never clamped)
+ * @property {{out:number, role:string, kind:'main'|'sub', seed:number, row:number, trimDb?:number}[]} channels
+ * @property {{out:number}} timingRef               a main channel of this plan
+ * @property {number} tPrerollS
+ * @property {number} tSuffixS
+ * @property {number} tPostrollS
+ * @property {number} tFadeS
+ * @property {number} tPreS
+ */
+
+/**
+ * @typedef {Object} ChannelResult
+ * @property {number} out
+ * @property {string} role
+ * @property {'main'|'sub'} kind
+ * @property {number|null} row
+ * @property {Float32Array} ir                      RAW, length L for einmessen; ir[i] at t0S + i/fs
+ * @property {number} t0S                           float64
+ * @property {Float32Array|null} sigma2Raw          σ² per bin 0…L/2 (one-block noise power of H̄), raw
+ * @property {number} blocks                        B (0 for imports)
+ * @property {'blocks'|'spare-row'|'ambient'|null} noiseSource
+ * @property {Float32Array|null} ambientNoiseRaw    N_amb per bin 0…L/2 (E-39)
+ * @property {number|null} tPeakS
+ * @property {number|null} tOnsetS
+ * @property {1|-1|null} polarity
+ * @property {number|null} polarityConfidence
+ * @property {Float32Array|null} lagPerBlockSamples
+ * @property {{usefulBandHz:[number,number], q10Db:number, q50Db:number, coverage:number, irPeakToNoiseDb:number,
+ *             grade:'good'|'ok'|'weak'|'unusable'}|null} quality
+ */
+
+/**
+ * @typedef {Object} Measurement
+ * @property {1} schemaVersion
+ * @property {string|null} id
+ * @property {string|null} sessionId
+ * @property {string|null} positionId
+ * @property {string} createdAt                     ISO 8601
+ * @property {'einmessen'|'rew-import'|'sim'} source
+ * @property {'ok'|'invalid'|'aborted'} status
+ * @property {48000} sampleRate
+ * @property {MeasurementPlan|null} plan
+ * @property {Object|null} analysis               { engineVersion, stimulus, dEnvSamples, dShiftSamples, ambientDbfs, peakDbfs,
+ *                                                  driftPpm, residualDriftPpm, driftPerChannel, warnings, errors }
+ * @property {Object|null} capture
+ * @property {string|null} micCalId               cal that belongs to this run — NOT applied
+ * @property {number|null} timeRefS               float64; null unless status 'ok'
+ * @property {Float32Array|null} recording        raw capture, index 0 = r = −preroll
+ * @property {ChannelResult[]} channels
+ */
+
+/** Stable codes (errors make a run invalid/aborted; warnings don't). Text for tooltips lives in the UI (tips.js). */
+export const MEASUREMENT_ERRORS = Object.freeze({
+  'input-clipping': 'E-18: input sample ≥ 0.99 FS',
+  'clock-discontinuity': 'E-26/E-26b: clock slip / dropout, or lag step between identical segments (mic moved); no repair',
+  'capture-gap': 'E-17: gap or overlap in the capture stream (run aborted)',
+  'no-signal': 'E-19: no signal at the microphone',
+  'latency-exceeds-postroll': 'E-21c: last analysed window ends after the recording (− 50 ms margin)',
+  'arrival-spread': 'E-21: channel arrivals differ by more than 0.5 s',
+  'arrival-before-window': 'E-20: analysis window would start before the recording',
+  'no-valid-drift-channel': 'E-25: no channel usable for the drift estimate',
+  'drift-not-determinable': 'E-23: B = 1 and the channels disagree by > 0.5 ppm; measure with B ≥ 2',
+  'recording-too-short': 'recording shorter than the plan',
+  'raw-input-not-confirmed': 'E-16: EC/NS/AGC not off or sample rate ≠ 48 kHz',
+  'aborted': 'E-14: stopped (STOP/Esc, hidden tab, device loss, gate trip, …); never analysed',
+  'gate-tripped': 'output gate muted during the run (heartbeat lost)',
+  'internal': 'unexpected engine error',
+});
+
+export const MEASUREMENT_WARNINGS = Object.freeze({
+  'drift-inconsistent': 'E-25: channel drifts differ by > 0.5 ppm',
+  'drift-residual-high': 'E-28: residual drift > 0.02 ppm after 2 iterations',
+  'slip-detection-unreliable': 'E-26: common lag noise σ > 0.1 samples',
+  'arrival-ambiguous': 'E-34: second peak within ±5 ms and 1 dB',
+  'arrival-outside-window': 'E-21a: arrival not within [T_pre/2, T_pre + 0.5 s] of the window',
+  'decay-longer-than-window': 'E-21b: IR energy in the last 50 ms above −50 dB re peak',
+  'channel-low-level': 'E-25: channel below ambient + 20 dB (not used for the drift)',
+  'noise-from-ambient': 'E-39: B = 1 without spare row, noise from the pre-roll',
+  'noise-from-spare-row': 'E-38: B = 1, noise from a spare Hadamard row',
+  'block-lag-step': 'E-31: per-block lags jump after correction (possible slip in the last segment)',
+});
+
+export const MEASUREMENT_CODES = Object.freeze({ ...MEASUREMENT_ERRORS, ...MEASUREMENT_WARNINGS });
+
+const FORBIDDEN_CHANNEL_KEYS = ['hRaw', 'calApplied', 'cal', 'irCal', 'hCal'];
+const FORBIDDEN_TOP_KEYS = ['cal', 'calApplied'];
+
+function validatePlan(c, p, path) {
+  if (!c.obj(p, path)) return;
+  c.num(p.sampleRate, `${path}.sampleRate`, { min: SAMPLE_RATE, max: SAMPLE_RATE });
+  c.num(p.stimulusVersion, `${path}.stimulusVersion`, { int: true, min: 1 });
+  if (p.periodSamples !== 65536 && p.periodSamples !== 131072) c.fail(`${path}.periodSamples`, 'must be 65536 or 131072');
+  c.num(p.hadamardOrder, `${path}.hadamardOrder`, { int: true, min: 4 });
+  if (c.arr(p.hadamardRows, `${path}.hadamardRows`) && p.hadamardRows.some((r) => !Number.isInteger(r) || r <= 0 || r >= p.hadamardOrder))
+    c.fail(`${path}.hadamardRows`, 'rows must be integers in 1…M−1 (row 0 never assigned)');
+  c.num(p.periodsPerSegment, `${path}.periodsPerSegment`, { min: 2, max: 2 });
+  c.num(p.blocks, `${path}.blocks`, { int: true, min: 1, max: 10 });
+  c.range(p.stimulusBandHz, `${path}.stimulusBandHz`);
+  c.range(p.validBandHz, `${path}.validBandHz`);
+  c.num(p.levelDbfsRms, `${path}.levelDbfsRms`, { max: -30 });
+  if (c.arr(p.channels, `${path}.channels`)) {
+    if (!p.channels.length) c.fail(`${path}.channels`, 'empty');
+    p.channels.forEach((ch, i) => {
+      const q = `${path}.channels[${i}]`;
+      if (!c.obj(ch, q)) return;
+      c.num(ch.out, `${q}.out`, { int: true, min: 0 });
+      c.str(ch.role, `${q}.role`);
+      c.oneOf(ch.kind, CHANNEL_KINDS, `${q}.kind`);
+      c.num(ch.seed, `${q}.seed`, { int: true });
+      c.num(ch.row, `${q}.row`, { int: true, min: 1 });
+      if (ch.trimDb !== undefined) c.num(ch.trimDb, `${q}.trimDb`, { min: -20, max: 0 });
+    });
+    if (Array.isArray(p.hadamardRows) && p.hadamardRows.length !== p.channels.length) c.fail(`${path}.hadamardRows`, 'one row per channel');
+  }
+  if (c.obj(p.timingRef, `${path}.timingRef`) && Array.isArray(p.channels)) {
+    const ref = p.channels.find((ch) => ch.out === p.timingRef.out);
+    if (!ref) c.fail(`${path}.timingRef`, 'not one of the channels');
+    else if (ref.kind !== 'main') c.fail(`${path}.timingRef`, 'must be a main channel');
+  }
+  for (const k of ['tPrerollS', 'tSuffixS', 'tPostrollS', 'tFadeS', 'tPreS']) c.num(p[k], `${path}.${k}`, { min: 0 });
+}
+
+/**
+ * Validate a Measurement. opts.requireIds (default false): id/sessionId/positionId must be strings (stored records).
+ * Returns { ok, errors: string[] }.
+ */
+export function validateMeasurement(m, opts = {}) {
+  const c = new Checker();
+  if (!c.obj(m, 'measurement')) return c.result();
+  c.num(m.schemaVersion, 'schemaVersion', { min: SCHEMA_VERSIONS.measurement, max: SCHEMA_VERSIONS.measurement });
+  for (const k of ['id', 'sessionId', 'positionId']) c.str(m[k], k, { nullable: !opts.requireIds });
+  if (!isIsoDate(m.createdAt)) c.fail('createdAt', 'expected an ISO 8601 date string');
+  c.oneOf(m.source, MEASUREMENT_SOURCES, 'source');
+  c.oneOf(m.status, MEASUREMENT_STATUS, 'status');
+  c.num(m.sampleRate, 'sampleRate', { min: SAMPLE_RATE, max: SAMPLE_RATE });
+  c.str(m.micCalId, 'micCalId', { nullable: true });
+  c.forbid(m, FORBIDDEN_TOP_KEYS, 'measurement');
+  c.f32(m.recording, 'recording', { nullable: true });
+  const imported = m.source === 'rew-import';
+  if (imported) {
+    for (const k of ['plan', 'analysis', 'recording']) if (m[k] !== null) c.fail(k, 'must be null for rew-import');
+  } else {
+    validatePlan(c, m.plan, 'plan');
+    if (c.obj(m.analysis, 'analysis')) {
+      for (const k of ['warnings', 'errors']) if (c.arr(m.analysis[k], `analysis.${k}`))
+        m.analysis[k].forEach((code, i) => { if (!(code in MEASUREMENT_CODES)) c.fail(`analysis.${k}[${i}]`, `unknown code ${code}`); });
+      if (m.status === 'ok') {
+        for (const k of ['dEnvSamples', 'dShiftSamples']) c.num(m.analysis[k], `analysis.${k}`, { int: true });
+        for (const k of ['driftPpm', 'residualDriftPpm', 'ambientDbfs']) c.num(m.analysis[k], `analysis.${k}`, { min: -Infinity });
+        c.str(m.analysis.engineVersion, 'analysis.engineVersion');
+        if (c.obj(m.analysis.stimulus, 'analysis.stimulus')) c.arr(m.analysis.stimulus.perChannel, 'analysis.stimulus.perChannel');
+        c.arr(m.analysis.driftPerChannel, 'analysis.driftPerChannel');
+        if (m.analysis.errors?.length) c.fail('analysis.errors', 'status ok with errors');
+      } else if (Array.isArray(m.analysis.errors) && !m.analysis.errors.length) c.fail('analysis.errors', `status ${m.status} needs an error code`);
+    }
+  }
+  if (m.status === 'ok') c.num(m.timeRefS, 'timeRefS');
+  else if (m.timeRefS !== null && m.timeRefS !== undefined) c.num(m.timeRefS, 'timeRefS');
+  if (c.arr(m.channels, 'channels')) {
+    if (m.status === 'ok' && !m.channels.length) c.fail('channels', 'status ok needs channels');
+    const L = m.plan?.periodSamples;
+    const outs = new Set();
+    m.channels.forEach((ch, i) => {
+      const q = `channels[${i}]`;
+      if (!c.obj(ch, q)) return;
+      c.forbid(ch, FORBIDDEN_CHANNEL_KEYS, q);
+      c.num(ch.out, `${q}.out`, { int: true, min: 0 });
+      if (outs.has(ch.out)) c.fail(`${q}.out`, 'duplicate');
+      outs.add(ch.out);
+      c.str(ch.role, `${q}.role`);
+      c.oneOf(ch.kind, CHANNEL_KINDS, `${q}.kind`);
+      c.f32(ch.ir, `${q}.ir`, L ? { length: L } : {});
+      c.num(ch.t0S, `${q}.t0S`);
+      c.num(ch.blocks, `${q}.blocks`, { int: true, min: 0, max: 10 });
+      const nb = ch.ir instanceof Float32Array ? ch.ir.length / 2 + 1 : undefined;
+      if (imported) {
+        for (const k of ['sigma2Raw', 'ambientNoiseRaw', 'quality']) if (ch[k] !== null && ch[k] !== undefined) c.fail(`${q}.${k}`, 'must be null for rew-import');
+        return;
+      }
+      c.num(ch.row, `${q}.row`, { int: true, min: 1 });
+      c.f32(ch.sigma2Raw, `${q}.sigma2Raw`, { length: nb, nullable: m.status !== 'ok' });
+      c.f32(ch.ambientNoiseRaw, `${q}.ambientNoiseRaw`, { length: nb, nullable: true });
+      c.oneOf(ch.noiseSource, ['blocks', 'spare-row', 'ambient'], `${q}.noiseSource`);
+      c.num(ch.tPeakS, `${q}.tPeakS`);
+      c.num(ch.tOnsetS, `${q}.tOnsetS`, { nullable: true });
+      if (ch.polarity !== 1 && ch.polarity !== -1) c.fail(`${q}.polarity`, 'must be 1 or −1');
+      c.num(ch.polarityConfidence, `${q}.polarityConfidence`, { min: 0, max: 1 });
+      c.f32(ch.lagPerBlockSamples, `${q}.lagPerBlockSamples`, { length: m.plan?.blocks });
+      if (c.obj(ch.quality, `${q}.quality`)) {
+        c.range(ch.quality.usefulBandHz, `${q}.quality.usefulBandHz`);
+        for (const k of ['q10Db', 'q50Db', 'irPeakToNoiseDb']) c.num(ch.quality[k], `${q}.quality.${k}`);
+        c.num(ch.quality.coverage, `${q}.quality.coverage`, { min: 0, max: 1 });
+        c.oneOf(ch.quality.grade, QUALITY_GRADES, `${q}.quality.grade`);
+      }
+    });
+    if (m.status === 'ok' && m.plan?.timingRef && !m.channels.some((ch) => ch.out === m.plan.timingRef.out))
+      c.fail('channels', 'timing-reference channel missing');
+  }
+  return c.result();
+}
