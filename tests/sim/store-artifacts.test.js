@@ -64,11 +64,13 @@ test('P-ZIP: writeZip artifacts (binary, text, empty, nested name) + readZip rou
 test('P-ZIP/P-META: buildFilterZip for EA (tops-sub) is a valid zip with both WAVs + meta.json', { skip: !haveRef && 'REW fixtures missing' }, async () => {
   const [l, r] = readRefWav(FIX + 'FIR_EA_Tops.wav'), [s] = readRefWav(FIX + 'FIR_EA_Sub.wav');
   const flt = (role, out, taps) => ({ role, out, taps, sampleRate: 48000, preDelaySamples: 24000, lengthSamples: taps.length });
-  const design = { label: 'EA', params: { name: 'EA', channels: [{ out: 0, role: 'L', kind: 'main' }, { out: 1, role: 'R', kind: 'main' }, { out: 2, role: 'Sub', kind: 'sub' }] },
+  const design = { label: 'EA', params: { name: 'EA', channels: [{ out: 0, role: 'L', kind: 'main', group: 'tops' }, { out: 1, role: 'R', kind: 'main', group: 'tops' }, { out: 2, role: 'Sub', kind: 'sub', group: 'sub' }] },   // legacy groups → FIR_EA_Tops/Sub (orchestrator)
     result: { filters: [flt('L', 0, l), flt('R', 1, r), flt('Sub', 2, s)], checks: { cutOnlyPass: true, cutOnlyTrimDb: 0 },
       latencyMs: { L: 500, R: 500, Sub: 500 }, latencyMaxMs: 500, makeupDb: 7.5, alignment: { subDelaySamples: 39, polarity: -1 } } };
   let res;
-  try { res = await buildFilterZip(design, { session: { name: 'qe-u3' }, subFeed: 'average', date: new Date('2026-12-22T12:00:00Z') }); }
+  // groups come from the session Setup (architecture §6 v1.1); legacy 'tops'/'sub' → FIR_EA_Tops/Sub (orchestrator)
+  const session = { name: 'qe-u3', setup: { channels: design.params.channels.map((c) => ({ out: c.out, role: c.role, kind: c.kind, group: c.group })) } };
+  try { res = await buildFilterZip(design, { session, subFeed: 'average', date: new Date('2026-12-22T12:00:00Z') }); }
   catch (e) { writeFileSync(OUT + 'filterzip_error.txt', String(e?.stack ?? e)); throw e; }
   writeFileSync(OUT + 'EA_filters.zip', await bytes(res.blob));
   writeFileSync(OUT + 'EA_filters_expected.json', JSON.stringify({ files: res.files, name: res.name }));

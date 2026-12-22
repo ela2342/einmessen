@@ -52,3 +52,16 @@ Tests that need missing fixtures are **skipped with a reason**. A REVIEW gate ru
 - No audio output from any automated test. Live tests (T5) are run only by the quality-engineer under D-007
   (test plan §5).
 - `tests/lib` must stay isomorphic: no `node:` imports except behind the `isNode` guard in `fixtures.js`.
+
+## Browser tests: which server
+
+- Sim-mode E2E and the browser runner: `python3 -I tests/serve.py` → `http://127.0.0.1:8766/` (repo root, `Cache-Control: no-store`).
+  The shared server on :8765 sends no cache headers, so Chrome serves stale ES modules after edits. :8766 also has its own
+  IndexedDB, so test sessions don't mix with others.
+- Live tests only on `http://localhost:8765/` with `?audio=live`, after the preflight (test-plan §5.2 item 0).
+- Take `/tmp/einmessen-browser.lock` before using the shared Playwright browser and remove it afterwards (CLAUDE.md).
+
+## Engine simulation acceptance
+
+`tests/sim/engine-acceptance.test.js`: engine-spec S1, S2, S3, S5a, S6 (todo until the arrival-spread defect is fixed), S11, S16,
+Q-SLIP, Q-SENS against `src/engine/analysis.js`, with truth from `tests/lib/sim-room.js`. Takes about 20 s.

@@ -152,7 +152,7 @@ test('S5a: white noise −30 dB re mic RMS → N̄ = truth ± 2 dB (1/3 oct), ac
   }
 });
 
-test('S6: silent channel (plays 0, analysed) → band-mean 10·log10(⟨|H̄|²⟩/⟨N̄⟩) = 0 ± 1.5 dB, not graded good', { todo: 'defect filed 2026-12-22: analyse throws arrival-spread when one channel is silent' }, () => {
+test('S6: silent channel (plays 0, analysed) → band-mean 10·log10(⟨|H̄|²⟩/⟨N̄⟩) = 0 ± 1.5 dB, not graded good', () => {   // BUG-012 fixed 2026-12-22
   const plan = buildPlan({ channels: CH3 }), irs = [fracDelayIR(480, 1), null, fracDelayIR(641.76, 1.5)];
   const { clean } = record(plan, irs);
   let s = 0; for (const v of clean) s += v * v;

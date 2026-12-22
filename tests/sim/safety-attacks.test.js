@@ -78,11 +78,14 @@ test('SP-1: policy is not writable; test-only policies are not deployable; facto
   rejects(() => new SafetyGovernor({ policy: { capDbfsRms: 0, channels: [0, 1, 2, 3, 4, 5, 6, 7] } }), 'invalid-policy', 'forged policy object');
 });
 
-test('SP-1: the WebAudio adapter refuses a test-only policy before any device access (policy-not-deployable)', async () => {
+test('SP-1 / ?audio=live guard in Node: the WebAudio adapter is refused outright (audio-mode)', async () => {
+  // In Node there is no ?audio=live page, so the guard fires before the policy check (fail-safe). The policy-not-deployable
+  // path is covered in tests/sim/safety-live-page.test.js (own process with a fake ?audio=live page).
   const g = new SafetyGovernor({ policy: createSafetyPolicy({ capDbfsRms: -32 }) });
   let c = 'no error';
   try { const a = createAdapter('webaudio', { governor: g }); await a.open?.({}); } catch (e) { c = e.code ?? e.name; }
-  assert.equal(c, 'policy-not-deployable');
+  assert.equal(c, 'audio-mode');
+  assert.ok('audio-mode' in SAFETY_ERROR_CODES);
 });
 
 test('unlock parser (strings only, never a file): above −30 or unparseable → rejected as a whole', () => {
