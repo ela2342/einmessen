@@ -1,6 +1,6 @@
 # Measurement engine: method specification (US-001)
 
-Owner: audio-engineer. Status: v1.7, 2026-12-22 (v1.7: B = 1 iteration at high drift; v1.6: B = 1 pass 1 via segment IR peaks; v1.5: drift pass 1 at block level, E-26b identical-segment check; v1.4: worker-engine findings: E-23 template, E-28 refinement, peak interpolation, E-21c margin, E-38 factor; v1.3: A0 level ladder, E-26 known limitation; v1.1: aligned with D-011/D-014/D-015 and the architect consultation; v1.2: AD challenge §4 and the row-product ruling; changes marked v1.1/v1.2). Audience: worker-engine (implements), quality-engineer (derives tests),
+Owner: audio-engineer. Status: v1.8, 2026-12-22 (v1.8: E-12a signal-shape checks; v1.7: B = 1 iteration at high drift; v1.6: B = 1 pass 1 via segment IR peaks; v1.5: drift pass 1 at block level, E-26b identical-segment check; v1.4: worker-engine findings: E-23 template, E-28 refinement, peak interpolation, E-21c margin, E-38 factor; v1.3: A0 level ladder, E-26 known limitation; v1.1: aligned with D-011/D-014/D-015 and the architect consultation; v1.2: AD challenge §4 and the row-product ruling; changes marked v1.1/v1.2). Audience: worker-engine (implements), quality-engineer (derives tests),
 architect (data contract). Sources: `../rew-api/design/METHOD.md` (the reference), `spike/index.html`, `spike/README.md`,
 `spike/sim_t4.js`, D-002, D-006, D-007.
 
@@ -111,6 +111,15 @@ gain:      0        | ramp 0→1 in the first T_fade of seg 0's prefix  …  1  
   (SafetyError, no sound), not clamped, so a wrong level is visible. The actual level goes into the metadata.
 - **E-12** Check before `start()`, on the finished buffer: per selected channel RMS (one period, without fades) ≤ level_c + 0.01 dB and
   ≤ CAP + 0.01 dB; peak ≤ −12 dBFS; **every non-selected channel exactly 0.0**. If any check fails → refuse, no sound.
+- **E-12a (MUST, v1.8, AD SP-8) Signal-shape checks** in the governor, after the provenance check, on the stimulus period of each channel:
+  (1) stimulus band fixed at [16, 21000] Hz for stimulusVersion 1 (not a plan parameter); bins outside k_lo…k_hi ≤ −120 dB re the in-band power;
+  (2) octave-band power (centres 31.5 Hz…16 kHz) **per octave of coverage** (band power / log2(f_hi/f_lo) of the part inside [16, 21000]; the 16 kHz
+      octave covers only 0.89 octave), every band within ±0.5 dB of the median (seed 4242 float32: within ±0.05 dB; [997, 1200] fails by > 20 dB);
+  (1) and (2) are computed by the governor with **its own FFT** of one period of the **regenerated** buffer (a steady period: segment 0, analysed
+  half, samples L…2L, no fades), never from the X returned by the generator, so the check doesn't check itself (AD). Programs shorter than L
+  (identify burst): check the regenerated parent period the same way, and the provenance check proves the buffer is an excerpt of it;
+  (3) crest factor ≥ 10.5 dB and ≤ 14.0 dB (E-03.6). Simulated over 3000 seeds of the E-03 generator: min 11.47, 0.1st percentile 11.63, median 12.77 dB.
+  (2) is the real discriminator: crest alone doesn't separate narrow-band noise (also ≈ 12 dB) from pink; it only catches sines and deterministic signals.
 - **E-13** Only pink noise as described in §1.1 (the multi-noise stimulus with sign flips counts as pink noise, D-007). There is no
   other signal source in the engine.
 - **E-14 Emergency stop** (STOP button, Esc, `visibilitychange`→hidden, `pagehide`, AudioContext `statechange`≠running,

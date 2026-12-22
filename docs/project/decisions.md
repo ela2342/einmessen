@@ -320,3 +320,30 @@ channels 1–3, crossover 200 Hz, sub HP 22 Hz, the sub +6 dB note (REAPER L+R a
 **Rationale:** Explicit owner decision; the product shouldn't be built around one studio.
 **Impact:** Architect: impact analysis + architecture update (consult AE, UX, AD). PM: adjust stories/ACs. worker-engine: hold device/channel rules
 as policy data, not hard-coded. The owner-specific checks (REAPER snapshot, ladder) stay as the test profile.
+
+## D-033: Level limit stays hard-coded for now; no human unlock in the UI (owner answer to architecture §11.5 Q1/Q2) (2026-12-22)
+
+**Context:** Architect §11.5 Q1 (UI raise up to −20 dBFS) and Q2 (human proof, e.g. Touch ID; AD: navigator.webdriver is probably false under CDP attach).
+**Decision:** Owner: "Hardcode the limit for now, so nothing bad happens during unsupervised testing. Later we build a mechanism to ramp
+up volumes gradually, calculate max RMS, etc." → The strict profile (D-007: pink/multi-noise, ≤ −35 dBFS RMS/ch, D-026 device, ch 1–3) is
+**the only profile**; `PRODUCT_PROFILE_AVAILABLE = false` stays; no UI/URL/console path raises the limit. The local unlock file (D-014, ceiling −30)
+stays as it is. No Touch ID/WebAuthn now. The product level mechanism (gradual ramp-up, max-RMS calculation, SPL watchdog, auto level) is
+**later** (a separate story).
+**Impact:** Architect: §11 records Q1/Q2 as "later"; nothing is built for product mode. The acoustic watchdog (AD DS32-3) is allowed as an
+additional tightening.
+
+## D-034: Topology: arbitrary routing matrix inputs → drivers (owner answer to §11.5 Q3) (2026-12-22)
+
+**Decision:** Owner: "I want to be able to map an arbitrary number of input channels to an arbitrary number of drivers with their individual
+low and high crossover points, including shared subs for multiple channels." → The model is: **input channels** (programme, e.g. L/R/C) →
+**drivers** (physical outputs/ways), each driver with its own **lower and upper crossover point** (HP/LP; multi-way speakers allowed),
+and **shared drivers** (e.g. one sub fed from several input channels, summed). Measurement and design per driver; alignment per
+input channel across its drivers. Replaces the "n mains + ≤ 1 sub group" proposal.
+**Impact:** Architect + AE: data model, design pipeline (crossover per driver, summation/alignment of shared drivers), export (one filter per
+driver; the summing/gain notes generic). The owner values (2 tops + 1 sub at 200 Hz/22 Hz) are one example configuration of it.
+
+## D-035: Sample rate = the device rate (44.1/48/96 kHz) (owner answer to §11.5 Q4) (2026-12-22)
+
+**Decision:** Measure and design at the rate the device runs at; export at that rate. Filters are **designed** at the target rate, never
+produced by resampling taps (AE). The AE checks stimulus length/timing/windows per rate. (The AE recommended 48 kHz only for v1; the owner decided otherwise.)
+**Impact:** Engine (stimulus L, timings in seconds instead of samples), design (fs as a parameter), export, tests per rate.

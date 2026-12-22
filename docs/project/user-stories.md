@@ -12,15 +12,17 @@ US-001 to US-005 were selected by the owner (D-010).
 **Status:** in-progress
 **Depends on:** none
 **Blocks:** US-002 (UI consumes the engine), US-004 (live comparison), US-005 (persists measurements)
-**Decisions:** D-001, D-006, D-007, D-011, D-014, D-015, D-016
+**Decisions:** D-001, D-006, D-007, D-011, D-014, D-015, D-016, D-032, D-033, D-035
 
 **Acceptance criteria:**
 - [ ] Stimulus generation for 1-4 channels: periodic pink noise, L=65536, own seed/random phases per channel, Hadamard sign pattern with row 0 unused (M=4 segments, rows {1,2,3}, for 1-3 channels; M=8, rows {1,2,4,7}, for 4 channels; D-017), each segment = 2 periods (cyclic prefix); stimulus band 16 Hz-21 kHz, valid analysis band 20 Hz-20 kHz (D-015)
+- [ ] Setup-agnostic (D-032): output/input device chosen explicitly by the user (never a silent fallback), any channel map; the owner setup (BlackHole 16ch, channels 1-3) is only the test/automation profile
+- [ ] Device sample rate 44.1/48/96 kHz (D-035): stimulus length, timings and windows defined in seconds and valid per rate; tests per rate
 - [ ] Capture via AudioWorklet with frame-accurate alignment to the playback start
 - [ ] Two-pass drift correction (lag fit, then Kaiser sinc resampling, 32 taps, D-015)
 - [ ] Exact separation per channel into a complex transfer function and impulse response with absolute timing (Hadamard sum over the segments, divided by X_c); analysis windows shifted by the detected arrival, so latency may exceed one period (D-015)
 - [ ] SNR and coherence per frequency, derived from the block-to-block variation
-- [ ] Safety: hard level cap (default -30 dBFS RMS), fades on start/stop, emergency stop
+- [ ] Safety: hard-coded strict limit (D-007/D-033: pink/multi-noise only, <= -35 dBFS RMS per channel, no UI/URL/console path raises it), fades on start/stop, emergency stop
 - [ ] Pure DSP functions are separate from WebAudio I/O and testable in Node
 - [ ] Audio-adapter interface with a WebAudio implementation and a simulated-room implementation (development and E2E without hardware)
 - [ ] Simulation tests with known truth (delays, drift, filtering, noise) pass
@@ -77,7 +79,7 @@ Reference: `~/hacks/rew-api/scripts/design_fir.py`, method in `~/hacks/rew-api/d
 **Status:** in-progress
 **Depends on:** US-001 (measurement data format)
 **Blocks:** US-002 (Design view), US-004 (offline comparison), US-005 (export of variants)
-**Decisions:** D-001, D-002, D-003, D-004, D-005, D-016, D-021, D-022, D-023
+**Decisions:** D-001, D-002, D-003, D-004, D-005, D-016, D-032, D-034, D-035, D-021, D-022, D-023
 
 **Acceptance criteria:**
 - [ ] Mic calibration applied
@@ -93,6 +95,8 @@ Reference: `~/hacks/rew-api/scripts/design_fir.py`, method in `~/hacks/rew-api/d
 - [ ] Optional low-end phase correction
 - [ ] Windowing
 - [ ] Checks: cut-only holds after windowing (no bin above 0 dB), truncation error reported
+- [ ] Topology (D-034): arbitrary routing matrix from input channels (programme, e.g. L/R/C) to drivers; each driver has its own lower and upper crossover point (HP/LP, multi-way allowed); shared drivers (e.g. one sub fed from several input channels, summed); measurement and design per driver, alignment per input channel across its drivers; the owner setup (2 tops + 1 sub, 200 Hz / 22 Hz) is one example configuration (details: architecture section 11)
+- [ ] Sample rate (D-035): filters are designed at the device/target rate (44.1/48/96 kHz), never produced by resampling taps; crossover/HP/target are parameters (D-032)
 - [ ] Head-position weighting (METHOD.md section 12): measurements/positions can be weighted, e.g. a tight cluster around the actual head position for the bass below ~150 Hz and the broad spatial average above; weights are visible in the UI and saved in the export metadata
 - [ ] A21: calibration exactly once in every view: a constant +3 dB calibration file moves the design-result curves, the Analyze plot and the Design-view plot each by exactly -3.000 +/- 0.001 dB (not -6); JS cal.js vs. Python golden <= 0.001 dB; Analyze spatial average vs. the Design view's measured curve for the same positions/smoothing <= 0.01 dB. Measurement data stays uncalibrated; design curves are calibrated and never get the display calibration (D-016, D-019)
 - [ ] Preset `live`: everything minimum phase, <= 10 ms per filter, HP+LP sum +/-0.01 dB, causality <= -80 dB, summation vs. dj-lowlatency >= -0.5 dB (worst >= -1 dB); presets `dj` (= EA) and `dj-lowlatency` (= EA0) reproduce bit-exact (D-021, D-022, D-023)
@@ -136,16 +140,16 @@ Reference: `~/hacks/rew-api/scripts/design_fir.py`, method in `~/hacks/rew-api/d
 **Status:** in-progress
 **Depends on:** US-001 (measurement data), US-003 (variants)
 **Blocks:** US-002 (Export view), US-006 (mugge adapter)
-**Decisions:** D-001, D-003, D-005
+**Decisions:** D-001, D-003, D-005, D-032, D-034, D-035
 
 **Acceptance criteria:**
 - [ ] Sessions in IndexedDB (measurements, settings, mic calibration)
 - [ ] JSON export/import of sessions (round trip lossless)
-- [ ] WAV export: Tops stereo L/R + Sub mono, 32-bit float, 48 kHz
+- [ ] WAV export: one filter per driver per the topology (D-034), 32-bit float, at the device/target rate 44.1/48/96 kHz (D-035); the owner setup (Tops stereo L/R + Sub mono, 48 kHz) is one example
 - [ ] Zip with metadata: latency/pre-delay, gains, variant, design parameters
 - [ ] Mic calibration file loading (REW/miniDSP format)
 - [ ] Arbitrary filter lengths exportable (D-005)
-- [ ] Export states explicitly which gains it carries and which the playback system provides (AD S-5), e.g. sub +6 dB because REAPER averages L+R at the mono output
+- [ ] Export states explicitly which gains it carries and which the playback system provides (AD S-5), stated generically, D-032; e.g. in the owner setup sub +6 dB because REAPER averages L+R at the mono output; shared drivers: how the inputs are summed
 
 **DoD:**
 - [ ] Code written
@@ -192,6 +196,53 @@ Draft; the owner selects it later. Acceptance criteria not yet defined.
 
 **Acceptance criteria:**
 - [ ] To be defined (continuous dual-FFT, coherence display, program/stimulus as reference)
+
+**DoD:**
+- [ ] Code written
+- [ ] Statically validated (lint, types, syntax)
+- [ ] Tested (unit, integration, E2E per project)
+- [ ] Deployed and verified: not applicable (deploy-verify disabled)
+
+## US-008: Convolution in the browser (live preview)
+
+**As** a sound engineer,
+**I want** to run an audio input (programme) through the designed filters to the driver outputs in real time, in the browser,
+**so that** I can audition the correction as a test/preview before using the filters elsewhere (not production use).
+
+**Status:** draft
+**Depends on:** US-001 (audio adapter), US-003 (designed filters), US-005 (filter data)
+**Blocks:** none
+**Decisions:** D-007, D-033, D-034, D-035
+
+Owner request. Acceptance criteria to be written after the architect's approach sketch. Notes so far:
+- Safety under D-007/D-033: agents only with a pink-noise input or an offline render; no programme material through the live path in autonomous tests.
+- Latency is displayed (input to output, per variant).
+- Long filters (D-005, e.g. 57,600 taps) must be supported.
+
+**Acceptance criteria:**
+- [ ] To be defined after the architect's approach sketch
+
+**DoD:**
+- [ ] Code written
+- [ ] Statically validated (lint, types, syntax)
+- [ ] Tested (unit, integration, E2E per project)
+- [ ] Deployed and verified: not applicable (deploy-verify disabled)
+
+## US-009: Product level mechanism
+
+**As** a sound engineer,
+**I want** a mechanism that raises playback level gradually, calculates the maximum RMS and watches SPL,
+**so that** I can measure at useful levels with safety instead of the fixed test limit.
+
+**Status:** deferred (D-033: the strict limit stays hard-coded for now; the product mechanism comes later)
+**Depends on:** US-001
+**Blocks:** none
+**Decisions:** D-007, D-011, D-014, D-033
+
+Scope noted by the owner: gradual ramp-up, max-RMS calculation, SPL watchdog, auto level. Acceptance criteria not yet defined.
+
+**Acceptance criteria:**
+- [ ] To be defined
 
 **DoD:**
 - [ ] Code written

@@ -14,6 +14,8 @@ US-001, US-002, US-003, US-005 in IMPLEMENT; US-004 still selected (DECOMPOSE; d
 | Persistence + export | in progress | local commits (D-027) | US-005, U3 (store/export) delivered, QE verification pending |
 | mugge adapter | deferred | - | US-006, deferred per D-029 (mugge out of scope) |
 | Live transfer function | backlog | - | US-007, draft, owner selects later |
+| Browser convolution (live preview) | backlog | - | US-008, draft; ACs after the architect's approach sketch |
+| Product level mechanism | deferred | - | US-009, deferred per D-033 |
 
 ## DoD Tracking
 | Story | Phase | Score | Status |
@@ -24,10 +26,12 @@ US-001, US-002, US-003, US-005 in IMPLEMENT; US-004 still selected (DECOMPOSE; d
 | US-004 | DECOMPOSE | 0/4 (deploy N/A) | selected |
 | US-005 | IMPLEMENT | 0/4 (deploy N/A) | in-progress |
 
-Acceptance criteria: US-001 12, US-002 10, US-003 18, US-004 3, US-005 7 (all open).
+Acceptance criteria: US-001 14, US-002 10, US-003 20, US-004 3, US-005 7 (all open).
 
 ## Backlog
 - US-006 mugge adapter (deferred, D-029)
+- US-008 Convolution in the browser, live preview (draft, owner request; ACs follow the architect's approach sketch)
+- US-009 Product level mechanism (deferred, D-033)
 - US-007 Live transfer function, Smaart-like (draft, owner selects later; depends on US-001)
 
 ## In Progress
@@ -54,7 +58,6 @@ Acceptance criteria: US-001 12, US-002 10, US-003 18, US-004 3, US-005 7 (all op
 | Open high defects BUG-001..003 (engine safety path, AD SP-1..3): no live sound until fixed and verified | US-001 live ACs, US-004 live comparison | worker-engine | 2026-12-22 |
 
 ## Open Questions for the Owner
-- D-011: the owner should check/approve the limits mechanism (`local-limits.json`, superseded by `local/safety-unlock.json` per D-014) as soon as they're back.
 - D-015 (method refinements: Kaiser resampler instead of Lanczos-3, Hadamard row 0 unused, M=8 for 4 channels, stimulus 16 Hz-21 kHz): owner review requested by the AD, since it departs from D-006 (the owner's idea). The Hadamard-rows caveat is closed by D-016 (rows 1-3 stay).
 
 ## External Dependencies
@@ -96,3 +99,7 @@ Acceptance criteria: US-001 12, US-002 10, US-003 18, US-004 3, US-005 7 (all op
 - D-028: The owner confirmed the REAPER reference snapshot
 - D-029: einmessen is standalone; mugge is out of scope for now (US-006 deferred; D-013 deferred, not open)
 - D-030: The owner allows the UMIK-1 calibration file (7161942) in the repo (resolves open question S-4)
+- D-032: einmessen is setup-agnostic; the owner setup is only the test/automation profile
+- D-033: Strict level limit stays hard-coded (only profile); product level mechanism later (US-009); answers the D-011/D-014 owner question
+- D-034: Topology: arbitrary routing matrix input channels to drivers, each driver with its own low/high crossover, shared subs
+- D-035: Sample rate = device rate (44.1/48/96 kHz); design at the target rate

@@ -475,3 +475,77 @@ are rejected; the level is reject-only in `buildPlan` and in the governor.
   `chainGainDb` metadata, not safety.
 - **For the owner:** REAPER's audio device reports `IDENT_IN/OUT = "CoreAudio Hauptgerät"` (presumably an aggregate device; the input index pattern 1032/10 fits "8 inputs before
   BlackHole"). Confirm on return, together with `approvedByOwner`.
+
+## 14. D-032 safety model (architecture §11.3 DRAFT, read 2026-12-22)
+
+Threat model (my premise, please write it down): we protect against **agents' mistakes and misguided good intentions**, not against an agent deliberately
+manipulating the system. Under that model:
+
+### High
+
+- **DS32-1 `navigator.webdriver` fails on exactly one tool configured on this machine.** `~/.claude.json` defines, besides `playwright-mcp` (Playwright-launched
+  system Chrome → webdriver `true`), the MCP server **`playwright-chrome`**: `~/mcp/playwright-mcp/flake.nix` starts the system Chrome with only
+  `--remote-debugging-port=9222` and a **copy of the owner's Chrome profile**, then connects over `--cdp-endpoint`. Chrome only sets `navigator.webdriver`
+  with `--enable-automation`/`--headless`/`--remote-debugging-pipe`, not with `--remote-debugging-port` → very likely **`false`** (QE: verify read-only,
+  `browser_evaluate('navigator.webdriver')` in both modes, no sound). The profile copy also contains the owner's mic permissions. An agent in that mode
+  clicks the human confirmation (trusted event), passes hold-to-confirm (mouse down/wait/up) and the typed value → `product`: any device (USBStreamer directly,
+  without REAPER's −27 dB) and up to −20 dBFS RMS = **~40 dB more** at the interface than today's test path (≈ −62 dBFS, §13).
+  The harness flag only helps if the agent sets it; that's convention, not detection.
+  Demand (in this order):
+  1. **The product profile isn't reachable in the code (`PRODUCT_PROFILE_AVAILABLE = false`, a code constant) until the owner has decided §11.5 Q1/Q2.** Then today
+     there's nothing that detection could get wrong.
+  2. **Human confirmation = WebAuthn with a platform authenticator and `userVerification: 'required'` (Touch ID)** instead of (or before) the click/hold dialog. The OS
+     dialog isn't reachable by CDP input events; only a deliberately set-up CDP virtual authenticator would bypass it (outside the threat model). The credential is created by
+     the owner on first use (`allowCredentials` = that ID). Without a platform authenticator: product mode isn't available (or the owner decides the fallback).
+  3. **Agent rule (D-024 addendum, CLAUDE.md):** for einmessen only `playwright-mcp` (launched mode), never `playwright-chrome`/CDP attach to an existing Chrome or the owner's
+     profile; QE preflight step 0: `navigator.webdriver === true`, otherwise abort.
+- **DS32-2 "Chosen at startup and frozen" contradicts "a human confirmed in this page session".** The confirmation happens after startup. Demand: the profile is fixed
+  **at the latest at `adapter.open()`** (confirmation before that), frozen afterwards; switching only via a page reload; the governor/adapter refuse a profile change after `open()`
+  (analogous to SP-1 (c)).
+
+### Medium
+
+- **DS32-3 A dBFS ceiling isn't an SPL limit.** −20 dBFS RMS means nothing without the chain gain, which the app doesn't know (that's why D-011 had it "outside the UI").
+  Demand: an **acoustic watchdog in both profiles**: the mic level is monitored during every playback (preferably on the audio thread: the capture worklet or a second gate input,
+  without an output path); if the mic RMS rises above the expected value from the level ladder by > 10 dB, or above an absolute limit (e.g. −10 dBFS at the input, AE value) → `stopAll`
+  + gate trip. That also catches an unexpectedly changed REAPER chain in the automation profile, independently of the snapshot.
+- **DS32-4 (c) In-UI raising for humans: defensible**, provided DS32-1/-2/-3 are in: REW/Smaart have no cap at all; soft limit −30, a deliberate step ≤ +6 dB, reset on device
+  change/reload and a code ceiling is more than they offer. That D-011's "outside the UI" no longer applies to humans is the owner's decision (§11.5 Q1). I support it,
+  **only** with DS32-1 (1) as the transition.
+
+### Low
+
+- **DS32-5** The harness flag `?profile=automation` should stay (it only tightens), but it is not part of the guarantee; describe it that way in §11.3.
+
+## 15. Re-review of the engine safety path after SP-1…SP-6 (2026-12-22)
+
+Checked in the code: `#policy`/`#armedKey` private + `Object.freeze` ✓; deployable vs test brand, the adapter refuses non-deployable policies at `open()` and refuses a
+policy change at `play()` ✓; `index.js` doesn't export the factory ✓; provenance regeneration + bit comparison ✓; fade exactly 2400 frames ✓; sliding RMS
+65536/16384 between the fades ✓; peak ≤ min(−12, level + 14.1) ✓; D-026 label + `requiredMaxChannelCount` 16 ✓; raw flags `=== false` ✓; `tFadeS === 0.05` ✓.
+Unit tier (AD run 2026-12-22): **111/112**. The only failure is outside the engine: `GLOSSARY equals ux-spec §3.3 verbatim` (ux-spec.md is modified in the working tree →
+glossary/UI out of sync), reported to the orchestrator.
+Worker residuals (a) test factory importable: acceptable (not deployable, the adapter refuses it); (c) ✓; (d) T4-W is the QE's job ✓; (b) see SP-9.
+
+### High
+
+- **SP-8 The provenance proves "engine-generated", not "pink": `stimulusBandHz` comes unchecked from the plan.** `buildPlan` takes `p.stimulusBandHz` without validation;
+  the generator builds "pink" noise over whatever band it's given. AD test (`/tmp/ad-sp/band.mjs`, strict governor, armed, BlackHole ctx): band `[997, 998]` →
+  **ACCEPTED, RMS −35.0 dBFS, peak −32.0 dBFS** (crest 3 dB = a **pure sine** at ~997.6 Hz, 1 bin); `[1000, 1002]` → accepted (2-bin beat). D-007 forbids sines.
+  Demand: `stimulusVersion 1` fixes the band: `buildPlan` requires `stimulusBandHz` exactly `[16, 21000]` (and `validBandHz [20, 20000]`), otherwise PlanError; additionally
+  the governor checks a **minimum crest factor** (pink with ~28,650 bins: crest ≥ ~9 dB; the AE sets the value) as a second line of defence; a test with narrow bands → refused.
+  Also check the other free plan fields for this: seeds (any integer ok, still pink), `tSuffixS` has no upper bound (caught by maxDurationS, ok).
+
+### Medium
+
+- **SP-9 Check and play read the buffers through different paths.** `check()` reads `program.buffers.get(out)`, `play()` iterates `program.buffers` (entries). A `Map` subclass with
+  an overridden `get()` passes the check while play() plays different data. AD test (`/tmp/ad-sp/mapsub.mjs`): DC at −6 dBFS → **ACCEPTED**. That's deliberate code (outside the
+  threat model, D-024), but the fix is trivial and removes the whole class: `check()` **returns the regenerated, frozen program**, and the adapter schedules **only** its buffers
+  (never the caller's `program.buffers`). The same applies to `fade`/`playFrames`.
+- **SP-10** `loadSafetyPolicy()` uses the global `fetch`; page code that replaces `window.fetch` beforehand could inject a deployable unlock. Same class as SP-9 (D-024);
+  low effort: keep a reference to `fetch` at module load time (`const fetchRef = globalThis.fetch`) and load the policy once before any other app code (in `app.js` boot, first).
+- **AE on SP-8 (engine-spec v1.8 E-12a, 2026-12-22):** band fixed at [16, 21000]; governor second line: (1) out-of-band bins ≤ −120 dB re in-band, (2) octave-band power
+  31.5 Hz–16 kHz equal within ±0.5 dB, (3) crest 10.5…14.0 dB (simulated over 3000 seeds: min 11.47 dB). **AD: agreed; the AE is right that crest alone doesn't separate narrowband
+  noise (Gaussian, ~12 dB); (2) is the discriminator.** Condition for the re-review: (1)/(2) are computed by the governor **with its own FFT on the period of the
+  played/regenerated buffer**, not taken from the generator's returned spectrum `X` (otherwise the check checks itself).
+- **AE (2026-12-22): own-FFT condition adopted into E-12a** (own FFT over a steady period L…2L of the regenerated buffer; short programs: the parent period + bit identity of the excerpt
+  via provenance; octave power normalised per octave of coverage, ±0.5 dB from the median, measured ±0.05 dB). AD: ok, to be checked in the code re-review of SP-8/SP-9.

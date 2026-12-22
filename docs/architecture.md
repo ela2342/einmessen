@@ -1,6 +1,6 @@
 # einmessen — Architecture
 
-Status: **v1.0.3 — final** (v1.0.1: AD V-2, calibrated design curves; v1.0.2: engine-spec v1.2 — cut-only trim, post-roll
+Status: **v1.1 — final; §11 = D-032/033/034/035 decided; §12 = US-008 DRAFT** (v1.0.1: AD V-2, calibrated design curves; v1.0.2: engine-spec v1.2 — cut-only trim, post-roll
 rule, 4-ch rows; v1.0.3: design-spec v1.1 — presets dj/dj-lowlatency/live, crossover phase, per-filter latency) (architect, 2026-12-22). Reviews: ux-specialist (§5), advocatus-diaboli (A-1…A-17),
 audio-engineer (ruling on §3/§4/§7, 2026-12-22). Method details: `docs/engine-spec.md` + D-015 (AE). **Binding where this
 document and engine-spec disagree on a contract (format, timing, cal location, cap behaviour): this document; on method:
@@ -843,6 +843,161 @@ Wave 3: U5–U8, Q5–Q7.
   vendored Pyodide.
 - **Sample rate:** 48 kHz only in v1; every format carries `sampleRate`, so 44.1/96 kHz is a validation change, not a
   format change.
+
+## 11. D-032: universal product, owner setup as the automation profile
+
+Status: **decided** (owner answers D-033, D-034, D-035; 2026-12-22). Consulted: audio-engineer, ux-specialist (ux-spec §8),
+advocatus-diaboli (challenges.md §14). Method details for D-034/D-035 follow in engine-spec/design-spec (AE); this section
+fixes the model and the boundaries.
+
+### 11.1 Where the owner setup is hard-coded today
+
+| Item | Where | Owner-setup assumption | Classification |
+|---|---|---|---|
+| Strict safety policy: BlackHole label + `maxChannelCount === 16`, channels 0–2, −35 dBFS RMS, pink only | D-007, D-011, D-014, D-026; §3.1 SafetyPolicy | the owner's routing | → **automation profile data** |
+| Unlock only via `local/safety-unlock.json`, ceiling −30, never via UI | D-011, D-014; §3.1 | owner is the only human user | → stays (D-033); human product mode later |
+| REAPER read-only chain snapshot + level ladder, whitelist | D-018, D-020, D-028, D-031 | REAPER behind an aggregate device | → **QE live harness only** (already outside the product code) |
+| Topology: 2 mains (L, R) + 1 sub, roles `L`/`R`/`Sub`, design rejects > 1 sub | §4.2 `channels`, design-spec §4 | 2.1 system | → routing matrix (D-034, §11.2) |
+| Channel count: governor channels 0–2; plan ≤ 4; Hadamard rows defined for ≤ 4 | §3.1, §3.2, D-017 | 3 outputs | → profile data + engine limit 7 (M = 8); > 7 via several runs |
+| `maxDurationS ≤ 120 s` | §3.1 | ≤ 4 channels | M = 16 (8–15 ch) × B = 3 = 131 s → split into runs instead of raising it |
+| XO 200 Hz L-R4, sub HP L-R8 22 Hz, roll-off model 38/27/40 dB/oct/−60, alignment band 90–400 Hz, level/correction bands (250–10k / 32–180; 150–12k / 30–250) | presets.json (dj / dj-lowlatency / live), design-spec §3–§4 | the owner's speakers and amp subsonic | → **example values**; bands must follow the user's XO/HP (AE) |
+| Export layout `tops-sub` (`FIR_<v>_Tops.wav` 2 ch + `FIR_<v>_Sub.wav`) | §6, US-005 AC | 2.1 | → generic channel groups; `tops-sub` = one predefined grouping |
+| Playback profile `reaper-stereo-to-mono-sub` (+6 dB sub) | §6 gains statement, METHOD §10 | REAPER stereo→mono | → one optional example profile; gains statement generic |
+| Mic: UMIK-1 (2-ch device, use ch 0), cal file 7161942 | engine-spec E-16/E-40, fixtures | UMIK-1 | already generic (any REW/miniDSP cal, input channel selectable); fixture stays a fixture |
+| 48 kHz only | E-02, all formats | owner's chain at 48 kHz | → device rate 44.1/48/96 (D-035, §11.2) |
+| Guidance/wording mentioning REAPER/BlackHole | ux-spec (checklist, examples) | owner | → UX: generic wording, owner setup only in the test profile |
+
+### 11.2 Decided target picture
+
+**Devices.** Output and input chosen explicitly by the user from `enumerateDevices()`; `open()` verifies sinkId + label and
+refuses on mismatch, never falls back (D-011(3), universal). The session stores label + channel count; a mismatch on reopen
+blocks (ux-spec §8.3). *Under the only active profile (D-033) the output is still restricted to the D-026 device.*
+
+**Sample rate (D-035).** The AudioContext runs at the device rate, one of **44 100 / 48 000 / 96 000 Hz**; anything else →
+refuse. `sampleRate` is already in every format; what changes is that it is now a *variable*:
+- Engine: stimulus period, windows, fades, pre-roll etc. are specified in **seconds** and converted per rate (AE fixes L per
+  rate in engine-spec, e.g. L = 65 536 at 44.1/48 kHz, 131 072 at 96 kHz); E-02 becomes "rate ∈ {44.1, 48, 96} kHz".
+- Design: `fs` is a parameter; N per rate (AE); filters are **designed at the target rate** — never resampled taps (AE).
+- Export: WAV at the session rate; `meta.json.sampleRate` = that rate. A8 stays at 48 kHz (the reference data); other rates
+  get their own checks (cut-only 0…fs/2, FIR error, design-spec per rate).
+- Measurements and designs of one session share one rate; mixing rates is refused.
+
+**Topology (D-034): routing matrix inputs → drivers** (replaces "n mains + ≤ 1 sub").
+```js
+Topology = {                          // in Session.setup; referenced by DesignParams (resolved copy)
+  inputs:  [{ id, name }],            // programme channels, e.g. L, R, C
+  drivers: [{ id, name, out,          // physical output channel (0-based), unique
+              band: { low: Xo | null, high: Xo | null },   // own lower (HP) and upper (LP) crossover point
+              trimDb, group }],       // group → export file grouping (§6)
+  routes:  [{ input, driver, gainDb }],   // matrix; a driver with several routes is a SHARED driver (fed by their sum)
+  timingRefDriver,                    // a driver every measurement run includes (A-9 rule)
+}
+Xo = { fcHz, type: 'lr', order, phase: 'zero' | 'minimum' }   // low: HP at fcHz; high: LP at fcHz; null = open
+```
+- **Measurement is per driver** (drivers are the outputs the engine plays); the engine is otherwise unchanged (≤ 7 drivers
+  per run, more → several runs per position with the merge rule of the AE, see below).
+- **Design is per driver** (correction within the driver's band, its HP/LP), and **alignment is per input** across the
+  drivers it routes to: delay/polarity per driver relative to the input's reference driver, scored over positions; a
+  shared driver gets one delay/polarity, scored over *all* inputs that feed it (the generalisation of today's "sub vs L and
+  R"). Level: one common target per input; outlier rule (`level-outlier`, AE) per driver.
+- **Validation** (blocking): every route references existing ids; every input reaches ≥ 1 driver; outputs unique; per
+  input, adjacent drivers' bands should meet (gap or overlap > ⅓ octave → warning `band-gap` / `band-overlap`, AE).
+- **Export:** one filter per **driver** (WAV per group or mono per driver, §6). Summing for shared drivers is done by the
+  playback system, so `meta.json` carries the routing matrix and the generic statement "driver X must be fed with
+  Σ (input × 10^(gainDb/20))" plus "+20·log10(n) dB if your system averages instead of sums" (AE).
+- The owner setup is one example configuration: inputs L, R; drivers Tops-L (high open, low 200 Hz), Tops-R (same),
+  Sub (low 22 Hz HP, high 200 Hz) fed by L + R. A8 reproduces EA/EA0 with exactly this topology.
+- **Bands derived from the crossover points** (AE rule from the §11 consultation, now per driver): correction/assessment
+  bands of each driver follow its `band.low/high` and its measured −6 dB points unless overridden; phase correction (AP) off
+  by default for unknown drivers, enable only when the METHOD §8 validation passes; crossover suggestions never applied
+  silently (ux-spec §8.5).
+- **Merge of several runs per position** (AE final): every run contains `timingRefDriver`; its H (referenced to `timeRefS`)
+  must repeat — 1/6-oct magnitude ≤ 0.5 dB where SNR_β(1/6 oct) ≥ 20 dB, complex NE ≤ −20 dB per 1/3-oct band 40 Hz–1 kHz —
+  else `merge-refused`.
+
+### 11.3 Safety: one profile now (D-033)
+
+- The strict profile (D-007 in full + D-026 device, ch 1–3, pink/multinoise, ≤ −35 dBFS RMS/ch) is the **only** profile.
+  `PRODUCT_PROFILE_AVAILABLE = false` stays; no UI/URL/console path raises the limit; the owner unlock file (D-014, ceiling −30)
+  stays as it is and is **ignored when `navigator.webdriver === true`**.
+- **Agent rule (approved):** einmessen is driven only with the `playwright-mcp` tool (launched browser, webdriver true),
+  never by CDP attach to a Chrome or a copy of the owner profile. QE preflight step 0: `navigator.webdriver === true`, else
+  abort; plus a read-only check of what our Playwright reports.
+- **Acoustic watchdog (approved, AD DS32-3; spec with the AE, worker-engine after SP-1…6):** on the audio thread, the capture
+  worklet reports mic RMS/peak per render quantum to the gate worklet over a dedicated `MessageChannel`; the gate trips
+  (fade to 0, stays muted, `stopAll`) at mic peak ≥ −6 dBFS, mic RMS > expected-from-the-level-ladder + 10 dB, or an absolute
+  mic RMS limit (AE numbers). Active in every playback, including US-008 previews.
+- **Later (separate story, parked):** product mode for humans — gradual ramp-up, max-RMS calculation, SPL watchdog, auto
+  level, human confirmation (ux-spec §8.1/§8.2/§8.6, challenges.md §14 hold the worked-out proposals). Nothing is built for it now.
+
+### 11.4 Work affected
+
+| Lane | Now | Next (after AE spec for D-034/D-035) |
+|---|---|---|
+| E | SP-1…SP-6; then acoustic watchdog; `PRODUCT_PROFILE_AVAILABLE = false`; unlock ignored under webdriver | rate ∈ {44.1, 48, 96} kHz with timings in seconds; rows for 5–7 drivers; multi-run merge per position; plan/measurement per driver id |
+| D | D3/D4; A8 on the owner topology | topology model (drivers with low/high Xo, routes, shared drivers), alignment per input, bands per driver, fs as a parameter |
+| U | U1–U3 | speakers/routing editor (ux-spec §8.4 → matrix), export per driver + routing in meta, rate display |
+| Q | preflight step 0; webdriver read-only check | tests per rate (sim), topology cases (3-way, shared sub for L/R/C, mains-only), merge refusal |
+| contracts | — | `Topology` typedef in `src/contracts/session.js`; DesignParams carry a resolved copy; ID_REFERENCES add input/driver ids (session-scoped, not remapped) |
+
+### 11.5 Owner decisions (answered)
+1. Q1/Q2 (human level/unlock) → **D-033**: hard-coded strict limit; product mode later.
+2. Q3 (topology) → **D-034**: arbitrary routing matrix, multi-way drivers, shared drivers.
+3. Q4 (sample rate) → **D-035**: 44.1/48/96 kHz, design at the target rate.
+
+## 12. US-008: real-time convolution preview in the browser (DRAFT)
+
+Status: **DRAFT** (architect, 2026-12-22) — consultation running with audio-engineer (method, latency, verification) and
+advocatus-diaboli (safety). Owner intent: hear a programme through the designed filters, **test/preview only, not
+production**.
+
+### 12.1 Approach
+- **Graph (inside `src/engine/io/preview.js`, worker-engine — the UI never builds audio graphs):**
+  `source → ChannelSplitter → per driver: Σ routed inputs (GainNodes with route gainDb) → ConvolverNode (mono buffer = the
+  driver's taps, `disableNormalization: true`) → ChannelMerger (driver.out) → master gain → gate worklet → destination`.
+  Shared drivers sum their inputs *before* their convolver, exactly like the playback system the export describes.
+- **ConvolverNode, not a JS worklet, in v1:** Chrome's ConvolverNode is partitioned FFT convolution with a zero-latency first
+  partition; 57 600 taps × a handful of drivers is cheap. A partitioned-FFT AudioWorklet (or WASM) is the fallback only if
+  verification fails. **Verification (blocking):** the same graph rendered in an `OfflineAudioContext` must match an exact
+  float64 convolution of the same input with the taps (AE tolerance, e.g. ≤ −100 dB error re signal), per rate.
+- **Latency** = filter pre-delay per driver (dj 500 ms, dj-lowlatency 50 ms, live 2 ms, plus `extraDelaySamples`) + output +
+  input latency. Shown in the UI; for preview it doesn't matter, but drivers of one input must stay aligned → the graph
+  uses the taps exactly as exported (pre-delay included), so relative timing is the designed one.
+- **Sources:** (1) **generated pink / multinoise** (allowed under the strict profile), (2) **audio file** (decoded with
+  `decodeAudioData`, resampled by the browser only if its rate ≠ context rate — that's the programme, not the filter),
+  (3) **live device input** (`getUserMedia`, EC/NS/AGC off) — later/optional (Chrome's getUserMedia channel count on macOS is
+  limited; AE/QE to check). Input channels map to `Topology.inputs`.
+- **Offline render** (no audio output at all): source × filters → WAV download, for listening elsewhere and for tests.
+
+### 12.2 Safety implications
+- **Programme ≠ pink noise:** a programme or file conflicts with D-007 and with the SP-2 provenance check (the governor can
+  only verify generator-made buffers). Therefore, under the only active profile (D-033):
+  - allowed: **offline render** (no output), and **live preview with generated pink/multinoise as the source**, ≤ −35 dBFS
+    RMS per channel **measured at the output of the convolution** (see watchdog below), ch 1–3, D-026 device;
+  - **not allowed:** file or device programme as a live source. It needs `signalTypes` to include `'programme'`, which only
+    the owner unlock file can grant — and the unlock is ignored under `navigator.webdriver` (§11.3), so agents can never play
+    programme material.
+- **Provenance can't cover a streaming graph → output-level watchdog in the gate (new):** the gate worklet measures the
+  actual output it passes, per channel (RMS over a sliding window, e.g. 300 ms, plus peak), and trips (fade to 0, stays
+  muted) above the active cap + 0.5 dB or peak > −6 dBFS. This is the real-time equivalent of the E-12 buffer check and is
+  needed because a shared driver sums correlated inputs (L + R → up to +6 dB) even though every filter is cut-only.
+- **Feedback:** input and output on the same device (BlackHole loops output channel n back to input channel n) can form a
+  loop through the convolver → runaway. Rules: the live device source must **not** be the output device (label/deviceId
+  compare → refuse); additionally the acoustic watchdog (§11.3) and the output-level watchdog trip on a rising level. No
+  device source at all in v1 (see 12.1) removes the main risk.
+- **Long filters and STOP:** STOP/Esc/hidden tab fade the gate within 50 ms regardless of the convolver's tail; after a stop
+  the convolvers are disconnected and discarded (no tail resumes on restart).
+- **Level start:** preview starts at the level ladder's first step (−50 dBFS RMS/ch) and only rises in the ladder's steps up
+  to the cap; the level is locked while the source plays (as in measurement runs).
+
+### 12.3 Interfaces (sketch)
+```js
+engine.preview.open({ adapter, design: DesignResult, topology, source: { kind: 'pink' | 'file', file?, levelDbfsRms } })
+  → PreviewHandle { start(), stop(), setLevel(db) /* ladder steps only */, latencyMs: { [driverId]: ms }, on('trip', cb) }
+engine.preview.renderOffline({ design, topology, source, durationS }) → Promise<{ wavBlob, peakDbfs, rmsDbfs }>
+```
+Story owner: PM (US-008). Lanes: E (preview.js, gate output watchdog), U (Preview panel in Design/Export), Q (offline
+verification, safety tests: programme refused under webdriver, feedback refusal, output watchdog trip with a shared driver).
 
 ## 10. Open questions
 All interface questions are resolved (AE ruling 2026-12-22, UX review, AD challenge). Remaining items need no architecture

@@ -75,7 +75,7 @@ P0 = needed for a US-002 acceptance criterion or for safety. P1 = if time allows
 │ positions,   │                                                              │ metrics,           │
 │ trace toggles│                                                              │ key/value rows     │
 ├──────────────┴──────────────────────────────────────────────────────────────┴────────────────────┤
-│ Status bar (24px): ● 48000 Hz · Out: BlackHole 16ch (3/16) · In: UMIK-1 · Cal ✓ · Drift 8.07 ppm · DSP ready · Saved 12:41 │
+│ Status bar (24px): ● 48000 Hz · Out: {output device} (3/8) · In: {mic} · Cal ✓ · Drift 8.07 ppm · DSP ready · Saved 12:41 │
 └─────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -101,7 +101,7 @@ Centered card, max width 560px:
 
 **Primary path ("venue under time pressure")** — target: first usable filter set in ≤ 15 minutes for 3 channels and 7 positions (a UX goal, not a test criterion).
 
-1. Setup: pick devices → channel map (auto-proposed L/R/Sub for ch 1/2/3) → load cal file → safety checklist → room noise
+1. Setup: pick devices → speakers (pick a layout template, e.g. 2.1, then adjust) → load cal file → safety checklist → room noise
    (5 s silent) → level check per channel → "Ready to measure".
 2. Measure: guided positions, one explicit Start per position, auto-keep good runs, auto-advance guidance.
 3. Analyze: skip it if you like; it opens with spatial average + quality matrix, so a glance is enough.
@@ -124,7 +124,7 @@ output channel count, input track settings), each with tooltip.
 
 **1. Audio devices**
 - Button `Allow microphone access` (only if permission not granted; explains: "Needed to list devices by name and to record.").
-- `Output device` select, `Input device` select (mic), `Input channel` (1/2; default 1, tooltip on UMIK reporting 2 channels).
+- `Output device` select, `Input device` select (mic), `Input channel` (1/2; default 1, tooltip: "Some USB mics report 2 channels; the signal is usually on channel 1.").
 - `Open audio` creates the AudioContext. Result row: `48000 Hz ✓ · 16 output channels · base latency 21.3 ms`.
 - Blocking checks (shown as red rows with a fix hint, never as alerts): sample rate ≠ 48000; output channels < mapped channels;
   mic track reports echoCancellation/noiseSuppression/autoGainControl ≠ false.
@@ -327,7 +327,7 @@ and redo parameter changes (per session, 50 steps).
 Single panel, two columns.
 - Left: variant checklist (only cut-only-valid variants enabled), per variant: files that will be written, e.g.
   `FIR_DJ_Tops.wav (stereo L/R, 57 600 taps)`, `FIR_DJ_Sub.wav (mono)`, `meta.json`, `README.txt`, in
-  `einmessen_<session>_DJ.zip` (names per architecture §6; rew-api's `switch_variant.py` and the REAPER setup expect `FIR_<variant>_{Tops,Sub}.wav`). Layout option: `Tops stereo + Sub mono` (default,
+  `einmessen_<session>_DJ.zip` (names per architecture §6; the owner's existing playback setup expects `FIR_<variant>_{Tops,Sub}.wav`). Layout option: `Tops stereo + Sub mono` (one predefined grouping; generic groups in §8,
   METHOD §9) / `One file per channel`.
 - Format line (read-only defaults): `WAV · 48 kHz · 32-bit float`.
 - **Metadata preview** (right, monospace, collapsible JSON-like key list): latency (pre-delay), sub delay/polarity, make-up gain
@@ -555,7 +555,7 @@ Short line, then *Why* line. Use these texts verbatim; improve wording only thro
 
 | Key | Term | Short | Why |
 |---|---|---|---|
-| `term.sample-rate` | Sample rate | Audio clock of the AudioContext. Must be 48 000 Hz. | Filters are designed and exported at 48 kHz. |
+| `term.sample-rate` | Sample rate | Audio clock of the AudioContext. Must be 48 000 Hz. | Filters are designed and exported at 48 kHz; your playback system must run at 48 kHz. |
 | `term.base-latency` | Base latency | Output buffering reported by the browser. | Irrelevant for timing: delays are measured acoustically. |
 | `term.discrete-channel` | Discrete output channel | One interface output, addressed alone, with no up/down-mix. | Each speaker must be driven on its own. |
 | `term.channel-map` | Channel map | Which output channel drives which speaker, with its name and role. | Role sets colour, bands and crossover side. |
@@ -627,8 +627,8 @@ Short line, then *Why* line. Use these texts verbatim; improve wording only thro
 | `term.bass-shelf` | Bass shelf | Extra level in the bass: full below the low corner, 0 dB at the high corner. | +5 dB is the middle of the preference range; more feeds room modes. |
 | `term.target-level` | Target level | Vertical position of the target, shared by all channels. Auto: 10th percentile of measurement − target, dips excluded. | Cut-only: everything above the target is cut down; a low percentile flattens most of the response. One level so sub and mains meet at the crossover. |
 | `term.dips-excluded` | Dips excluded | Points > 3 dB below the running ½-oct median don't count for the target level. | A single room null would otherwise pull the whole target down by 3–4 dB. |
-| `term.assessment-band` | Assessment band | Range used to set the target level (sub 32–180 Hz, mains 250 Hz–10 kHz). | Only where the speaker works and the measurement is reliable. |
-| `term.correction-range` | Correction range | Where the correction acts (sub 30–250 Hz, mains 150 Hz–12 kHz). Outside, its value is held. | Above ~12 kHz the measurement depends on mic angle; below 30 Hz the sub produces nothing. |
+| `term.assessment-band` | Assessment band | Range used to set the target level. Derived from crossover/HP unless overridden (example: sub 32–180 Hz, mains 250 Hz–10 kHz). | Only where the speaker works and the measurement is reliable. |
+| `term.correction-range` | Correction range | Where the correction acts. Derived from crossover and sub high-pass unless overridden (example: sub 30–250 Hz, mains 150 Hz–12 kHz). Outside, its value is held. | Above ~12 kHz the measurement depends on mic angle; below its working range a speaker produces nothing to correct. |
 | `term.held` | Held | Outside the range the correction stays at its edge value instead of returning to 0 dB. | Returning to 0 dB would create an artificial peak. |
 | `term.cut-only` | Cut only | The correction never goes above 0 dB at any frequency, checked after windowing. | Boosts cost headroom and sub excursion, can't fill nulls and add ringing. Owner decision (D-002). |
 | `metric.max-cut` | Max cut | Deepest attenuation of the correction, with its frequency. | Deep cuts are usually room modes. Check that they aren't at a position-specific peak. |
@@ -637,8 +637,8 @@ Short line, then *Why* line. Use these texts verbatim; improve wording only thro
 | `term.min-phase` | Minimum phase | Filter with the least possible delay for its magnitude. No pre-ringing. | Room modes and roll-offs are minimum phase, so a min-phase cut fixes their level and phase. |
 | `term.linear-phase` | Linear phase | Filter with constant delay at all frequencies (symmetric IR). Adds latency and pre-ringing. | A linear-phase crossover sums with no phase rotation. |
 | `term.zero-phase` | Zero phase | Designed with no phase; becomes linear phase once shifted by the pre-delay. | — |
-| `term.crossover` | Crossover | Splits sub and mains: L-R4 at 200 Hz, zero phase by default. | L-R4 magnitudes add up to exactly 1, so the sum is flat. 200 Hz is where the mains start working properly. |
-| `term.sub-hp` | Sub high-pass | L-R8 at 22 Hz on the sub. | Below ~20 Hz the measurement is only room noise; that energy costs headroom. |
+| `term.crossover` | Crossover | Splits sub and mains: Linkwitz-Riley, frequency and order as set (example: L-R4 at 200 Hz). | L-R magnitudes add up to exactly 1, so the sum is flat. Put it where your mains still work properly; the app suggests a value from the measurement. |
+| `term.sub-hp` | Sub high-pass | High-pass on the sub, just below where it stops producing output (example: L-R8 at 22 Hz). | Below that the measurement is only room noise; that energy costs headroom. |
 | `term.sub-align` | Sub delay & polarity | Delay (−10…+20 ms, whole samples) and polarity chosen by a scan over all positions. | One position alone would put a notch where another position's optimum is. |
 | `metric.summation-loss` | Summation loss | Level lost vs perfect in-phase summation of mains and sub, 90–400 Hz, mean over positions. | 0 dB = perfect. The scan minimises it. |
 | `term.lf-phase` | LF phase correction | All-pass that removes the sub roll-off's group delay; identical in all channels. | Kick and bass sound tighter. Costs pre-ringing and latency (D-004). |
@@ -655,7 +655,7 @@ Short line, then *Why* line. Use these texts verbatim; improve wording only thro
 | `term.windowing` | Windowing | Cuts the filter to length with raised-cosine fades. | Can slightly change the response; that's why max gain is checked after it. |
 | `term.prediction` | Prediction | Each position's measurement × filter, summed per output combination. | What the filter will do, before you play it. |
 | `metric.fit` | Fit | Range of the predicted average around the target, 1/6 oct, within the correction range, room nulls excluded. | ±1.5 dB is a good result. |
-| `metric.gd-low` | Low-end group delay | Group delay 32–50 Hz after correction (min…max). | Shows the effect of LF phase correction (e.g. 33–55 ms → −3…+8 ms). |
+| `metric.gd-low` | Low-end group delay | Group delay in the sub's lowest working octave after correction (min…max; band derived from the sub HP). | Shows the effect of LF phase correction (e.g. 33–55 ms → −3…+8 ms). |
 | `metric.makeup` | Make-up gain | Proposed gain to restore loudness: level change 500 Hz–2 kHz, pink-weighted, rounded to 0.5 dB. | Metadata for the target system; not applied in the WAV. |
 | `term.variant` | Variant | One complete filter set for one application: DJ, DJ low latency or Live. | Different uses need different trade-offs (D-003). |
 | `term.stale` | Out of date | Inputs (positions, parameters) changed since this was computed. | — |
@@ -775,12 +775,12 @@ UX Specialist reviews the text at PR time.
 Modal "Before any sound", primary focus on the checklist, Start can't be the default button:
 ```
 Before any sound
-☐ The amp chain is set to a safe gain (e.g. DAW/mixer attenuation in place).
+☐ The amplifier chain is at a safe gain (any DAW, mixer or amp attenuation in place).
 ☐ A limiter is in the chain (recommended).
 ☐ Nobody is next to a speaker; hearing protection at hand.
-Output: BlackHole 16ch → channels 1, 2, 3 (L, R, Sub)
-Hard cap: −30 dBFS RMS per channel. Start level: −45 dBFS RMS.
-! Direct output to an interface bypasses DAW attenuation.        (shown if no chain gain is entered)
+Output: {output device} → channels {list} ({speaker names})
+Limit: {active limit} dBFS RMS per channel. Start level: {level} dBFS RMS.
+! Output goes straight to this device: any attenuation must come after it.   (shown if no chain gain is entered)
                                          [Cancel]  [I've checked — enable output]
 ```
 - The confirm button is enabled only when the first and third boxes are ticked. The result is recorded in the session
@@ -831,7 +831,7 @@ Active (live band; the whole top bar gets the `--live` bottom border):
     STOP is the only way to change anything. Identify (1 s) also uses a fixed level.
   - Per-channel trims (0…−20 dB) listed below with channel chips. Effective level per channel shown: `Sub −43.0`.
   - The cap is **not editable in the UI at all** (no Settings field, D-011/D-014); the level can only be set at or below the
-    active cap. The active safety policy is shown next to the cap: `strict (tests: −35)` or `owner unlock (−30)`. Widening happens only through the owner's local unlock
+    active cap. The active safety profile is shown next to the cap (§8). Widening happens only through the owner's local unlock
     file outside the app (architecture §3.1), and v1's absolute ceiling is −30 dBFS RMS even with the unlock.
 - Level-check target guidance next to the mic meter: `Mic −41 dBFS · room −79 → +38 dB above room ✓ · peak −27 ✓` (rough
   guide: ≥ +25 dB above room, peak ≤ −12 dBFS).
@@ -950,3 +950,135 @@ No shortcut starts any output.
 - [ ] All numbers mono, tabular, U+2212 minus, units dim.
 - [ ] Empty and error states as in §6; no `alert()`.
 - [ ] 1440×900 shows each step without page scroll; 1024 and 768 layouts work; phone Measure works.
+
+---
+
+## 8. Universal product (D-032) — DRAFT until the owner decides architecture §11.5
+
+einmessen is setup-agnostic. The owner's studio (BlackHole 16ch, REAPER, channels 1–3, −35 dBFS, 2.1, 200 Hz / 22 Hz) is only
+the **automation profile** for agent tests and an *example* elsewhere. Sections 1–7 stay valid; where they show owner values,
+read them as examples. Until §11.5 is decided, worker-ui keeps building §1–§7 against the current contracts.
+
+### 8.1 Safety profile display
+
+- A profile chip sits in the top bar left of the output panel, always visible:
+  - `⚙ Automation profile` (outline `--text-dim`). Tooltip: "Strict test limits: {device rule}, channels {list}, ≤ {cap} dBFS
+    RMS, pink noise only. Active because: {automated browser detected | test flag in URL | manual operation not confirmed}."
+  - `● Manual operation` (outline `--primary`). Tooltip: "You confirmed you're operating einmessen yourself, for this page
+    load only. Limits: soft {−30}, ceiling {−20}."
+- While the automation profile is active and the reason is only "not confirmed", Setup §1 and §4 show an info row: `Automation
+  profile: output is limited to the test setup. Operating this yourself? Confirm under "Who is operating?" (Setup §1).`
+- If `navigator.webdriver` or the harness flag is set, the manual-operation option doesn't exist in the UI (not just disabled):
+  the info row reads `Automated browser — the automation profile is fixed for this page.`
+
+### 8.2 Manual-operation confirmation (before audio opens)
+
+The profile latches automation → product **once per page load, and only before `adapter.open()`** (architecture §11.3, AD
+DS32-2). For that reason the confirmation is no longer a box in the before-any-sound checklist (which comes after open). It's
+a step in Setup §1 *Audio devices*, directly above `Open audio`, where the profile also decides which devices are allowed.
+The before-any-sound checklist (§5.2) stays as it is.
+
+Shown only when manual operation is possible (build flag on, no `navigator.webdriver`, no harness flag). If the build flag is
+off (`PRODUCT_PROFILE_AVAILABLE = false`, AD DS32-1), the block doesn't exist, and the info row reads `Automation profile —
+manual operation isn't enabled in this build.`
+
+```
+Who is operating?
+☐ I'm operating einmessen myself (this isn't an automated test).
+[ Switch to manual operation ]                         ← variant A (box alone)
+[ Verify with Touch ID / Windows Hello… ]              ← variant B (WebAuthn, owner question Q2)
+Automation profile stays active until you confirm. A reload returns to it.
+```
+- The box is required in both variants and is never pre-ticked or persisted. The button stays disabled until it's ticked.
+- **Variant A:** the button latches the product profile.
+- **Variant B:** the button opens the OS dialog (platform authenticator, user verification required). Success latches it.
+  Cancel or failure shows `Not verified — still in the automation profile.` with the box unticked again. The UI states:
+  - No platform authenticator: `Manual operation needs Touch ID or Windows Hello on this device. Not available here.` The
+    button is disabled with that reason, and there's no fallback unless the owner decides one.
+  - First use (no credential registered yet): the button reads `Register this device for manual operation…` and creates
+    the credential (OS dialog). Then the normal verify follows right away. The stored credential id selects nothing; it only
+    says which credential to ask for.
+- **Audio already open** (opened under automation): the button label adds `· reopens audio`. On success:
+  1. If output is active, the button is disabled with "Stop the current output first".
+  2. Otherwise a banner `Reopening audio under manual operation…`. The adapter closes and reopens with the product profile.
+     Then the result row is updated, and the before-any-sound checklist is required again.
+- After the latch: the profile chip turns to `● Manual operation`, the block collapses to `✓ Manual operation (this page
+  load) — verified 12:20` (variant B) or `confirmed 12:20` (variant A). There's no way back except a reload.
+
+### 8.3 Setup: devices
+
+- Output and input are free choices from the device list, with no pre-selection on first use. Each option shows its label and,
+  after opening, its channel count.
+- The session stores output label + channel count. On reopen, a mismatch is blocking: `✕ This session was set up on "{label}"
+  ({n} outputs). The selected device is "{label2}" ({m} outputs). Choose the original device, or Use this device (re-checks
+  speakers and the safety check).` Never a silent fallback.
+
+### 8.4 Setup: speakers (topology editor, replaces the channel map table)
+
+- **Template** picker first: `2.0 stereo`, `2.1`, `L C R + Sub`, `Mono + Sub`, `Custom`. It fills the table starting at
+  output 1, and everything stays editable.
+- Table, one row per speaker (not per device output):
+
+| Column | Content |
+|---|---|
+| Name | free text, unique (e.g. `L`, `R`, `Front fill`); validation inline |
+| Output | select of the device outputs; outputs already used are disabled |
+| Kind | `main` / `sub` (segmented) |
+| Group | free text with suggestions (`Tops`, `Sub`, existing groups); one export file per group |
+| Trim | 0…−20 dB |
+| Ref | radio: the timing-reference main (exactly one; default the first main) |
+| Identify | `▶ 1 s` |
+
+- `+ Add speaker`, row drag handle for order (order = channel order in exported multichannel files), `⋯` remove.
+- Colours: names `L`, `R`, `C`, `Sub` keep their fixed colours (§2.3). Other mains take the next free colour in the order
+  `--ch-fill-l`, `--ch-fill-r`, `--ch-c`, `--ch-sub2`, `--ch-other`, and subs take `--ch-sub` / `--ch-sub2`. Name + colour
+  chips everywhere, as before.
+- Inline validation (blocking, ✕ in the row): duplicate output, duplicate name, no main, output beyond the device, more than
+  one sub group (v1: "Several independent subs come later. Put all subs in one group.").
+- Below the table: `{n} speakers → {r} run(s) per position · {duration}`. With more than 7 speakers: `2 runs per position,
+  each includes the reference {name}`. The tooltip states the cross-run timing accuracy **[AE]**.
+
+### 8.5 Crossover and sub high-pass for any system
+
+- Both are Design parameters (inspector *Crossover*, *Sub*), with example presets. Without a sub, the crossover group is hidden
+  and `No sub: mains run full range` is shown.
+- **Suggestion from the measurement:** next to each field, a chip `Suggested 160 Hz` with tooltip giving the rule and the data
+  ("mains −6 dB re their 1–2 kHz level at 125 Hz, averaged over positions" **[AE rule]**) and a `Use` button. On the plot,
+  the suggestion appears as a ghost marker. Nothing is ever applied automatically.
+- Bands (assessment, correction) show `auto (from XO 200 Hz)` and follow the crossover/HP. Editing one switches it to
+  manual, with the modified dot and a "back to auto" reset.
+
+### 8.6 Level for humans (product profile)
+
+- Start level −45 dBFS RMS per channel. After a reload, min(stored, −45) (§5.5).
+- **Limit** (what the slider can reach) starts at the soft limit −30. Above it, the slider track is drawn in two zones:
+  `needs unlock` (light hatch) up to the ceiling, and `never` (dense `--cap-hatch`) above it.
+- **Raising the limit** is a separate action from setting the level. It's only possible while no output is active. Button
+  `Raise limit…` opens an inline panel:
+  ```
+  Raise the output limit for this page load
+  New limit  [ −24 ] dBFS RMS        (max +6 dB per step, ceiling −20)
+  [ Hold to raise to −24 ]  (hold 1.5 s; progress fills the button)
+  ```
+  The typed value is required (no default above the current limit), and the hold button shows the exact number. Releasing
+  early does nothing. Each further step needs the same action.
+- After raising, the profile chip and the output panel show `Limit −24 (raised)` in `--warn` until reset. The limit resets to
+  the soft limit on reload, on a device change and when a new session opens, with a hint `Limit reset to −30`. It's never
+  persisted.
+- Agreed with the rules from before: raising the *level* while playing stays limited to +3 dB per action (level check only),
+  and the level is locked during measurement runs.
+
+### 8.7 Export with generic groups
+
+- Grouping select: `By speaker group` (default; groups from Setup), `One mono file per speaker`, `Tops + Sub (2.1)` (only offered
+  if the topology fits it).
+- Files: `FIR_<variant>_<group>.wav`, with group names made filename-safe (preview shows the result). Each multichannel file
+  lists its channel order: `ch1 = L (out 1) · ch2 = R (out 2)`.
+- **Gains statement**, always two lists, worded generically:
+  - `Contained in the files`: correction, crossover, alignment delay, polarity.
+  - `Your playback system must provide`: make-up gain proposal per group, the measurement-time chain gains, the sample rate
+    (48 kHz), the latency per file.
+- **Playback notes** (optional, per group): a free text field plus `Insert example ▾` (e.g. "REAPER: a stereo track on a mono
+  output averages L+R → add +6 dB on the sub track"). There's none by default. Notes go into `meta.json` and `README.txt`.
+- Wording rule: never name a specific DAW, interface or mic as the expected setup. Say "your playback system", "your
+  interface", "your mic". Specific products appear only as labelled examples.
