@@ -1,0 +1,862 @@
+# einmessen — Architecture
+
+Status: **v1.0.3 — final** (v1.0.1: AD V-2, calibrated design curves; v1.0.2: engine-spec v1.2 — cut-only trim, post-roll
+rule, 4-ch rows; v1.0.3: design-spec v1.1 — presets dj/dj-lowlatency/live, crossover phase, per-filter latency) (architect, 2026-12-22). Reviews: ux-specialist (§5), advocatus-diaboli (A-1…A-17),
+audio-engineer (ruling on §3/§4/§7, 2026-12-22). Method details: `docs/engine-spec.md` + D-015 (AE). **Binding where this
+document and engine-spec disagree on a contract (format, timing, cal location, cap behaviour): this document; on method:
+engine-spec.** Changes to §3/§4/§6 contracts go through the architect.
+
+Scope: US-001…US-005 (`docs/project/user-stories.md`). Governing decisions: D-001…D-010 (`docs/project/decisions.md`).
+Method references: D-006 + `spike/` + `docs/engine-spec.md` (measurement), `docs/design-spec.md` (design), `~/hacks/rew-api/design/METHOD.md` + `scripts/design_fir.py` (design).
+
+---
+
+## 1. Principles
+
+1. **No server, no build step.** Static files, plain ES modules (`<script type="module">`), served for development by
+   `python3 -m http.server --bind 127.0.0.1 8765` **from the repo root** (so `/index.html`, `/src/…` and
+   `/tests/browser/runner.html` share one origin; the spike stays reachable at `/spike/`). **Zero runtime network access**
+   when `vendor/pyodide/` is present (v1 default, AD A-11); the Pyodide CDN is only a fallback, with a visible warning.
+2. **Three threads, one direction of data.**
+   - *Main thread:* UI, WebAudio graph (must live here), safety governor (checks before scheduling).
+   - *Audio thread:* **output gate worklet** (dead-man switch, §3.1) — safety must not depend on a responsive main thread
+     (AD A-1).
+   - *AudioWorklet:* capture only. It streams frames **directly to the engine worker** through a `MessagePort`
+     (no detour via the main thread, so a busy UI can't drop samples).
+   - *Engine worker* (module worker): all measurement DSP. *Design worker* (classic worker, Pyodide): all filter design.
+   - No `SharedArrayBuffer` (needs COOP/COEP headers that the dev server and a plain static host don't send).
+3. **Pure DSP is separate from I/O.** Everything in `src/engine/` except `io/webaudio*.js`, `io/capture-worklet.js`,
+   `worker.js` and `client.js` is DOM-free and runs unchanged in Node. **No module touches DOM, `window`, `Worker` or
+   WebAudio at module top level** — only inside functions of those adapter/entry files — so Node can import
+   `src/engine/index.js` (the browser-only parts are reached only when you call `createAdapter('webaudio')` or
+   `createEngineClient({mode:'worker'})`). The Python design package runs unchanged in
+   CPython (numpy/scipy) and in Pyodide.
+4. **Typed arrays at every boundary.** Arrays cross thread and JS↔Python boundaries as `Float32Array`/`Float64Array`
+   (transferred, or copied once into the WASM heap). Never as JSON number lists, never as Python lists. **Contracts use only
+   Float32Array and Float64Array** (no other typed array types); scalar times are JS numbers (float64).
+5. **Everything explicit.** Every design parameter has a named field with its value stored in the result and the export
+   (METHOD §5: "All parameters explicit"). No hidden defaults inside the Python code: defaults live in one presets table (`src/design/presets.json`).
+6. **Safety is a layer, not a convention.** All audio output goes through one `SafetyGovernor` that measures the
+   actual buffer (not the declared level), enforces the cap, fades, auto-stop and the D-007 limits — **strict by default**
+   (§3.1) — and through one output gate on the audio thread.
+8. **Nothing heavy on the main thread while output plays** (AD A-1): no IDB writes of measurements, no exports/imports, no
+   Pyodide marshalling, **no design runs and no Pyodide load** while `audio.playing ≠ null` (ux-spec v1.1). The measurement is persisted after playback has ended.
+7. **Units in names.** `…Hz`, `…S` (seconds), `…Ms`, `…Db`, `…Dbfs`, `…Samples`. Channel indices are 0-based in code,
+   1-based in the UI.
+
+### Framework decision (D-012; AD challenge: accepted, A-15)
+
+**Preact + htm (vendored ES modules, no build) for views; uPlot (vendored) for plots; no other runtime dependencies.**
+
+| Option | For | Against |
+|---|---|---|
+| Plain DOM + hand-rolled `h()` | zero deps | 5 views with live-updating, cross-linked state (selection, overlays, hover readouts) → manual DOM patching, the classic source of stale-UI bugs |
+| **Preact + htm** (~4 kB + ~1 kB, MIT) | declarative components, hooks, no JSX compiler needed (htm tagged templates), loads as plain ESM via an import map | one vendored dependency, pinned |
+| React/Vue/Svelte | ecosystem | need a build step or a much larger runtime; Svelte needs a compiler |
+| Own canvas plot | full control | log-f axes, cursor sync, hover readouts, zoom, many series, HiDPI: weeks of work |
+| **uPlot** (~45 kB, MIT) | fast canvas plots, log x-axis, cursor sync between plots, hover hooks, handles 10⁵ points | API is low-level → wrapped once in `src/ui/plot/` so it's replaceable |
+
+Vendored files live in `vendor/` with `vendor/README.md` (name, version, source URL, licence, SHA-256 — mandatory). Imports go through
+an import map in `index.html` (`"preact"`, `"preact/hooks"`, `"htm"`, `"uplot"`), so no module ever references `vendor/`
+paths directly. `src/engine/`, `src/design/`, `src/store/` must **not** import any vendored UI library.
+The plot wrapper is the only module that touches uPlot.
+
+---
+
+## 2. File layout and ownership
+
+```
+index.html                     U  app entry, import map, CSP meta, mounts src/ui/app.js
+vendor/                        U  preact, htm, uplot (pinned) + README.md
+vendor/pyodide/                D  Pyodide core + numpy + scipy wheels (git-ignored, fetched once by
+                                  src/design/tools/fetch-pyodide.sh, SHA-256 list in vendor/pyodide/README.md)
+src/contracts/                 E  shared JSDoc typedefs, constants, validators (change-controlled by the architect)
+  constants.js                     SAMPLE_RATE=48000, schema versions, role enums
+  measurement.js                   typedefs + validateMeasurement()
+  design.js                        typedefs + validateDesignParams()/validateDesignResult()
+  session.js                       typedefs + validateSession() + ID_REFERENCES (every field holding a global id, §6)
+  golden-codec.js                  decode helper for `{ "$f32": base64 }` / `{ "$f64": … }` in golden fixtures
+  golden/*.json                    golden contract fixtures (small Measurement, imported Measurement, DesignParams dj/dj-lowlatency/live,
+                                   DesignResult, Session) — validated by the JS validators AND by tests/py/unit (AD A-8)
+src/engine/                    E  measurement engine
+  index.js                         public API (the only module the UI imports from src/engine/)
+  dsp/fft.js                       radix-2 complex FFT, rfft/irfft helpers
+  dsp/prng.js                      mulberry32 (deterministic seeds)
+  dsp/resample.js                  Kaiser-windowed sinc resampling (half-width 16, β 8; D-015, E-27)
+  dsp/smoothing.js                 log grid + fractional-octave smoothing for display
+  dsp/stats.js                     line fit, median, peak refinement (golden-section on the band-limited continuous signal, E-34a)
+  stimulus.js                      periodic pink noise, Hadamard matrices, multinoise program builder
+  analysis.js                      pass 1 drift, pass 2 resample + separation, IR, timing, SNR/coherence, quality flags
+  timing.js                        peak/arrival detection, timing reference, IR rotation
+  cal.js                           mic calibration: parser (E-40) + display-side application (Python twin in spectra.py)
+  measure.js                       runMeasurement(): play + capture + analyse orchestration, abort, progress
+  client.js                        engine-worker RPC client (worker mode in the browser, inline mode in Node)
+  worker.js                        engine-worker entry (module worker): RPC dispatch + capture-port assembly
+  io/adapter.js                    AudioAdapter interface (JSDoc) + SafetyGovernor
+  io/webaudio.js                   WebAudio adapter (AudioContext with sinkId, discrete channels, getUserMedia raw)
+  io/capture-worklet.js            AudioWorkletProcessor: frame-stamped chunks → MessagePort; **writes no output**
+  io/gate-worklet.js               output gate on the audio thread: dead-man switch + STOP fade (AD A-1)
+  io/safety-policy.js              strict D-007 policy + owner-unlock loading (AD A-3)
+  io/sim.js                        simulated-room adapter (virtual clock, known truth)
+  io/sim-room.js                   room models: delays, gains, filters, drift, noise, sample insertions/losses (pure)
+src/design/                    D  filter design
+  client.js                        design-worker RPC client (lazy: spawns the worker on first use)
+  worker.js                        design-worker entry: loads Pyodide + numpy/scipy, mounts the Python package
+  config.js                        PYODIDE_LOCAL_URL ('vendor/pyodide/'), PYODIDE_CDN_URL (fallback, pinned 0.27.2),
+                                   package list, Python file manifest
+  tools/fetch-pyodide.sh           downloads + verifies the pinned Pyodide files into vendor/pyodide/
+  presets.json                     the ONLY place with default parameter values (dj = EA, dj-lowlatency = EA0, live = all minimum phase), read by JS and Python
+  py/einmessen_design/             Python package (CPython 3.12 + Pyodide 0.27.x, numpy 2, scipy; nothing else)
+    __init__.py                    run_design(), load_measurements(), import_npz(), version
+    grid.py                        N, rfft grid, log grid FL (from params)
+    spectra.py                     IR → windowed spectrum with absolute timing (t0S − timeRefS), then mic cal (design twin)
+    average.py                     weighted power average, head-position (bass cluster) blend
+    smoothing.py                   variable fractional-octave smoothing
+    target.py                      target shape, robust level (percentile, dips)
+    correction.py                  cut-only correction, edge hold, boxcar, minimum phase (cepstrum)
+    crossover.py                   L-R zero-phase crossover, sub high-pass (zero/min phase)
+    rolloff.py                     low-end roll-off model + all-pass
+    align.py                       sub delay/polarity scan over all positions
+    fir.py                         windowing, exact-DFT checks, truncation, pre-ringing metrics
+    predict.py                     per-position predictions, group delay, summary curves
+    presets.py                     loads ../../presets.json (mounted into the Pyodide FS / read from disk in CPython)
+    npz_import.py                  rew-api irs.npz → Measurement dicts (US-004 fixtures)
+  py/pyodide_entry.py              Pyodide glue ONLY (JsProxy → ndarray, ndarray → buffers, calls einmessen_design);
+                                   the package itself never imports `js`/`pyodide` and runs unchanged in CPython
+src/store/                     U  persistence and export
+  index.js                         public API
+  db.js                            IndexedDB schema v1, migrations
+  codec.js                         session export/import as zip (session.json + arrays/<n>.f32), lossless
+  wav.js                           WAV writer (float32, any length, n channels) + reader (for import/tests)
+  zip.js                           store-only zip writer/reader (no compression; built from Blob parts, no giant strings)
+  export-filters.js                filter-set zip: WAVs + meta.json + README.txt
+src/ui/                        U  SPA
+  app.js                           root component, router (hash), global keyboard (Esc), STOP
+  state/                           app state store (observable), selectors, actions
+  views/                           setup.js, measure.js, analyze.js, design.js, export.js
+  components/                      header/status bar, stop button, meters, tables, forms, position list, …
+  plot/                            uPlot wrapper: freq (log), phase, group delay, time (IR/ETC), overlays, hover readout
+  tips.js                          central tooltip/glossary dictionary (all user-visible explanatory text)
+src/styles/                    U  tokens.css (colours, spacing, type scale), base.css, components.css, plots.css
+tests/run.js                   Q  runner: `node tests/run.js [static|unit|py|all]` (node:test, no npm)
+tests/lib/                     Q  shared test helpers: seeded RNG, dB/approx asserts, fixture loader (Node + browser),
+                                  **independent reference room simulator** (deliberately separate from src/engine/io/sim-room.js,
+                                  so a bug in the engine's simulator can't hide the same bug in the engine)
+tests/unit/engine/             E  unit tests for src/engine + src/contracts (`*.test.js`, node:test)
+tests/unit/store/, tests/unit/ui/  U  unit tests for pure store/ui logic (node:test)
+tests/py/unit/                 D  unit tests for the Python package (CPython, stdlib unittest, `python3 -I`)
+tests/py/validation/           Q  rew-api regression (A8–A10), irs.npz → engine → design consistency (A17)
+tests/sim/                     Q  system-level simulation acceptance (engine end-to-end against known truth)
+tests/browser/runner.html      Q  in-browser ES-module test page (Pyodide parity, sim-mode checks); Playwright reads
+                                  `window.__testResults`
+tests/e2e/                     Q  Playwright flow scripts (sim adapter by default)
+tests/fixtures/                Q  small committed synthetic fixtures + make_fixtures.py; tests/fixtures/rew/ (derived from
+                                  irs.npz, .f32 + manifest.json, regenerated, not committed); tests/fixtures/private/
+                                  git-ignored (UMIK cal file, status.md S-4)
+package.json                   Q  `{ "type": "module", "private": true }` only — no dependencies, no scripts beyond `test`
+local/                         —  git-ignored, owner-only: `local/safety-unlock.json` (§3.1). **No agent or test creates
+                                  or edits anything here.**
+flake.nix                      Q  dev shell: nodejs (v24), python3 + numpy + scipy (Playwright via MCP, no npm)
+```
+E = worker-engine, D = worker-design, U = worker-ui, Q = quality-engineer. **The sets are disjoint.** A worker that needs a
+change in another owner's files asks that owner (via the orchestrator); contracts changes go through the architect, who
+notifies all workers.
+
+### Dependency rules (enforced in review)
+
+```
+ui ──▶ engine/index.js, design/client.js, store/index.js, contracts/*
+engine ──▶ contracts/*            (never ui, design, store)
+design (JS) ──▶ contracts/*       (never ui, engine, store)
+store ──▶ contracts/*             (never ui, engine, design)
+```
+No deep imports across modules (`src/ui/**` may not import `src/engine/analysis.js`; it goes through `index.js`).
+
+---
+
+## 3. Engine
+
+### 3.1 Audio adapter interface (`src/engine/io/adapter.js`)
+
+```js
+/** @interface AudioAdapter */
+{
+  kind: 'webaudio' | 'sim',                       // 'mugge' later (US-006)
+  async listDevices(): { inputs: Device[], outputs: Device[] }       // Device = { id, label }
+  async open({ outputId, inputId, sampleRate: 48000, inputChannel: 0 }): OpenInfo
+      // refuses (throws) unless the context really plays to outputId: verifies ctx.sinkId === outputId and the device
+      // label; NEVER falls back to the default output (AD A-2). Takes the single-instance audio lock
+      // (navigator.locks 'einmessen-audio', ifAvailable) — a second tab can view but not open audio (AD A-12).
+      // OpenInfo = { sampleRate, maxOutChannels, inputSettings: { echoCancellation, noiseSuppression,
+      //   autoGainControl, sampleRate, channelCount }, baseLatencyS, outputLatencyS, rawInputOk: boolean }
+  async close()
+  play(program: Program): Playback                 // goes through the SafetyGovernor, may throw SafetyError
+      // Program  = { signalType: 'pink' | 'multinoise', buffers: Map<outChannel, Float32Array>,  // level already in the
+      //              buffer (E-03.7); levelDbfsRms: { [out]: dB } declared, checked against the actual buffer (E-12),
+      //              loop: false, maxDurationS,
+      //              provenance }   // engine-defined (AD SP-1/SP-2): ties the buffer to the stimulus generator + plan;
+      //                             // the governor re-derives and verifies it, so hand-made buffers are refused
+      // Playback = { startFrame, durationFrames, stop(), done: Promise<'ended'|'stopped'|'error'> }
+  capture(startFrame, nFrames, port?): Capture     // frames on the same clock as Playback.startFrame
+      // Capture  = { done: Promise<{ samples: Float32Array, frameGaps: Array<[frame, n]> }> }
+      //   frameGaps only catches worklet-level gaps; real input glitches are detected in the signal (§3.3, AD A-4)
+      //   Contiguity (E-17) is checked in the engine worker, which receives the capture port; a gap → worker posts
+      //   'capture-gap' → runMeasurement calls stopAll() and marks the run aborted
+  meter(cb: ({ rmsDbfs, peakDbfs }) => void): unsubscribe     // input level, ~10 Hz
+  stopAll(): void                                  // emergency: synchronous, idempotent, 50 ms fade (via the gate)
+  on(event: 'state'|'error'|'devicechange', cb): unsubscribe
+}
+```
+
+**Output graph** (WebAudio adapter): `sources → master gain → gate worklet → destination`. The gate worklet's node is the
+**only** input of `destination`; the capture worklet has no output (`numberOfOutputs: 0`; if Chrome then doesn't process it, a constant gain-0 sink that
+no code path changes — E4 verifies which, and a test asserts the graph either way) (AD A-13, engine-spec E-15).
+
+**Gate worklet** (`io/gate-worklet.js`, audio thread, AD A-1): passes audio only while (a) armed and (b) it receives a
+heartbeat from the main thread at least every 200 ms (sent every 50 ms). A missed heartbeat, a STOP message or disarm →
+50 ms fade to zero and it stays muted until re-armed explicitly. A gate trip during a measurement aborts it with a clear error
+(it never yields a silently corrupted result).
+
+**Binding: D-011 + D-014** (strict limits by default, owner-only widening outside UI/URL/console, no device fallback, stop mechanism
+independent of the main thread). The gate worklet above implements D-011 (4); `open()` (§3.1 interface) implements D-011 (3).
+
+**SafetyPolicy** (`io/safety-policy.js`, D-011/D-014, AD A-3) — **strict by default**, so D-007 holds without anyone clicking anything:
+`capDbfsRms −35`, `signalTypes {pink, multinoise}`, `channels {0,1,2}`, output label must match
+`/^BlackHole 16ch( \(Virtual\))?$/` exactly **and** the device must report `maxChannelCount === 16` (**D-026**,
+supersedes D-025; AD SP-5: `/^BlackHole/` also matched
+"BlackHole 2ch" and aggregate/multi-output devices; the real Chrome label is "BlackHole 16ch (Virtual)").
+A differently named BlackHole needs the owner unlock (`outputLabels`).
+The only way to widen it is an **owner-only unlock file** `local/safety-unlock.json` (git-ignored), read at startup, e.g.
+`{ "capDbfsRms": -30, "channels": [0,1,2,3], "outputLabels": ["…"], "signalTypes": ["pink","multinoise"] }`; an unlock file
+with any value above the absolute ceiling `−30 dBFS RMS` (CLAUDE.md/D-007 default cap), or that doesn't parse, is **rejected as a
+whole** — the strict policy stays active and the header shows why (never clamped, never partially applied).
+Not via URL parameters, not via any dialog or Settings field, not via the console API, never by test code; agents never
+create or edit `local/` (D-011, D-014). The UI's level control can only go *below* the active cap. The UI shows which policy is active (strict / owner unlock) in the header.
+
+**SafetyGovernor** (in `adapter.js`, used by every adapter, also unit-tested in Node):
+- **Armed only after the safety acknowledgement** (`governor.arm(deviceKey)`, called by the UI when the before-any-sound
+  checklist is confirmed; `session.safety`). Disarmed by: any device/sinkId change, AudioContext close, or a state change
+  to `interrupted`/`suspended` not initiated by us. **Never re-armed automatically after a reload**: the checklist reappears
+  with all boxes **unticked** and must be completed again (ux-spec §5.2, AD X-5). `play()` throws
+  `SafetyError('not armed')` while disarmed. The ack is an operator aid, **not** the D-007 guard (that is the policy).
+- Enforces the active SafetyPolicy (cap, signal types, channels, output label); the user level can go lower, never higher.
+- **Reject, never clamp (binding, D-011/D-014):** a level request above the active cap is refused with a clear
+  `SafetyError('level-above-cap', { requested, cap })` — in `buildPlan` and again in the governor. Nothing anywhere silently
+  turns a request into a different level (the UI's level control simply can't go above the cap). engine-spec E-11 is
+  aligned to this. The governor then checks the **finished buffer** (E-12): per selected channel RMS (one period,
+  without fades) ≤ requested level + 0.01 dB and ≤ cap + 0.01 dB; peak ≤ −12 dBFS; every non-selected channel exactly 0.0.
+  Any failure → refuse (throw), no sound.
+- Fades on the master gain inside the cyclic prefix/suffix (E-9/E-10); the source stop is **scheduled when it starts**, so
+  playback ends even if JS hangs; no `loop` in v1; `maxDurationS` mandatory (≤ 120 s).
+- `stopAll()` (ramp ≤ 50 ms, E-14) bound to the STOP button and Esc by the UI; also triggered by `pagehide`, AudioContext
+  `statechange` ≠ running, mic track `ended`, a capture gap, adapter close, device loss and any exception in the measurement
+  flow. An aborted measurement is marked `aborted` and **not analysed** (no partial results). Navigation between views does **not** stop output (UX). **Hidden tab
+  (`visibilitychange → hidden`) stops output and aborts a running measurement** (AD A-14; timers are throttled and STOP
+  is out of sight).
+
+**Sim adapter**: same interface. Virtual clock, runs faster than real time; output passes through a `SimRoom`
+(`io/sim-room.js`): per channel IR (delay, gain, simple filters incl. a band-limited "sub" and a minimum-phase roll-off),
+clock drift (ppm), additive noise (level, colour), optional injected **sample insertions/losses in the captured signal**
+(how real USB/resampler glitches look, AD A-4), clipping, deterministic seed. Rooms can also be
+built **from measured IRs** (e.g. converted `irs.npz`), which lets the QE run REW data through the full engine.
+Selected by `?audio=sim[&room=<name>]` so Playwright can drive every flow without hardware.
+
+### 3.2 Measurement plan and stimulus
+
+**Method authority: `docs/engine-spec.md` (audio-engineer, E-01…E-43) + D-015.** This section fixes only formats and
+boundaries; where it seems to differ from the engine spec on method, the engine spec wins and the architect fixes this text.
+
+```js
+MeasurementPlan = {
+  sampleRate: 48000,             // fixed in v1 (E-02)
+  stimulusVersion: 1,            // generator version (E-03…E-06); old generators are kept forever (AD A-6)
+  periodSamples: 65536,          // L; 131072 allowed (verification through long filters, AD A-5)
+  hadamardOrder: 4,              // M: 4 for 1–3 channels, 8 for 4 (D-015; AE: rows 1–3 stay for 3 ch, no IM path)
+  hadamardRows: [1, 2, 3],       // row per channel; row 0 never assigned (D-015, E-07); 4 ch on M = 8: [1, 2, 4, 7] (v1.2)
+  periodsPerSegment: 2,          // first period = cyclic prefix, second analysed
+  blocks: 3,                     // B, default 3 (2–10; 1 = quick check, noise from ambient only)
+  stimulusBandHz: [16, 21000],   // D-015; valid analysis band 20 Hz–20 kHz
+  validBandHz: [20, 20000],
+  levelDbfsRms: -35,             // per channel; > active cap → buildPlan throws (never clamped); E-01 convention (not AES17)
+  channels: [{ out: 0, role: 'L', kind: 'main', seed: 4242, row: 1, trimDb: 0 }, …],   // default seed 4242 + 17·c (E-03);
+                                 // trimDb 0…−20 from session.setup.channels; effective level = levelDbfsRms + trimDb
+  timingRef: { out: 0 },         // must be in `channels` and of kind 'main' (buildPlan enforces it, AD A-9);
+                                 // re-measuring a single channel always plays the reference too
+  tPrerollS: 1.5, tSuffixS: 0.1, tFadeS: 0.05,
+  tPostrollS: 1.5,               // buildPlan: max(1.5 s, latency from the level check + 0.5 s) (engine-spec v1.2)
+  tPreS: 0.2,                    // IR pre-window; 0.6 when measuring through a phase-corrected FIR
+}
+```
+The stimulus **as actually generated** is recorded in the result (`analysis.stimulus`: per channel the final seed after the
+crest-factor rule E-03.6, the rotation index E-04, the level actually written). Programs are deterministic from plan +
+stimulusVersion (bit-identical in Node and Chrome, E-06), so `X_c` (the FFT of the Float32 period actually written, E-05) is
+recomputed in the worker, never stored. **This makes the generator a format** (AD A-6): a golden test pins SHA-256 of the
+buffers for fixed plans per version; any change = a new version, and the old generator stays callable.
+
+**Latency and the cyclic prefix** (AD A-5, engine-spec §2.2/§2.3): pass 0 finds the coarse arrival from the energy onset
+after the pre-roll; the analysis windows are shifted by `D_shift`, so latency can be any size (covered by the post-roll);
+only fade + arrival spread + `tPreS` + IR decay must fit in one period. E-21 checks fire `decay-longer-than-window` /
+`latency-exceeds-postroll`; the UI suggests `periodSamples = 131072` or `tPreS = 0.6` for verification measurements.
+
+### 3.3 Measurement result (`src/contracts/measurement.js`)
+
+One `Measurement` = one run at one position, all channels of that run. Content per engine-spec §7.
+
+```js
+Measurement = {
+  schemaVersion: 1,
+  id, sessionId, positionId, createdAt,           // ISO 8601
+  source: 'einmessen' | 'rew-import' | 'sim',
+  status: 'ok' | 'invalid' | 'aborted',           // aborted runs are never analysed (E-14); invalid = E-18/E-26 etc.
+  sampleRate: 48000,
+  plan: MeasurementPlan,                           // exactly what was requested
+  analysis: {
+    engineVersion,
+    stimulus: { perChannel: [{ out, seed, rotation, levelDbfsRms }], capDbfsRms },
+    dEnvSamples, dShiftSamples, ambientDbfs,       // pass 0 (E-19)
+    driftPpm, residualDriftPpm, driftPerChannel: [{ out, ppm, rhoSamples }],   // E-24…E-28
+    warnings: string[], errors: string[],          // stable string codes, e.g. 'clock-discontinuity', 'input-clipping'
+  },
+  capture: { inputLabel, outputLabel, inputSettings, baseLatencyS, outputLatencyS, browser, peakDbfs, clipped: boolean },
+  micCalId: string | null,                         // cal that belongs to this run (orientation in session setup); NOT applied
+  timeRefS: number,                                // float64: where the design's t = 0 lies on this measurement's time axis
+  recording: Float32Array | null,                  // raw capture, r = 0 at playback start, incl. pre-roll offset (§6)
+  channels: [ChannelResult],
+}
+ChannelResult = {
+  out, role: 'L' | 'R' | 'Sub' | string, kind: 'main' | 'sub', row,
+  ir: Float32Array,             // RAW (never calibrated), built from H̄ · taper W (E-32); length L for einmessen
+  t0S: number,                  // float64: time of ir[0] on the measurement's time axis (einmessen: D_shift/fs, E-33)
+  sigma2Raw: Float32Array | null,   // σ² per bin of ir (one-block noise power, E-35), raw units
+  blocks: number,               // B (σ² has 2(B−1) dof)
+  noiseSource: 'blocks' | 'spare-row' | 'ambient',   // B = 1: spare row ≠ 0 if one exists, else pre-roll ambient (AE)
+  ambientNoiseRaw: Float32Array | null,   // N_amb per bin from the pre-roll (E-39)
+  tPeakS, tOnsetS,              // E-34, same time axis as t0S
+  polarity: 1 | -1, polarityConfidence,
+  lagPerBlockSamples: Float32Array,
+  quality: { usefulBandHz: [lo, hi], q10Db, q50Db, coverage, irPeakToNoiseDb /* E-37b, diagnostics only */,
+             grade: 'good' | 'ok' | 'weak' | 'unusable' },     // E-37a
+}
+```
+Derived per-bin quantities (`N̄ = σ²/B`, bias-corrected `Ŝ = max(|H̄|² − N̄, 0)`, `SNR_avg = Ŝ/N̄` for the design,
+`SNR_blk = SNR_avg/B`, `γ² = SNR_blk/(1+SNR_blk)` for display, E-35) and their display
+smoothing (numerator and denominator separately, E-36), band SNR (E-37) are computed by engine helpers
+(`display.snr(channel, …)`), **not stored** — one implementation, no stale copies. The valid/edge mask follows from
+`plan.stimulusBandHz`/`validBandHz`. Spare Hadamard rows: a row ≠ 0 that no channel uses is a valid independent noise
+estimate (fallback for B = 1); row 0 = noise + even-order distortion, diagnostic only (E-38).
+
+**Timing convention — binding (resolves the engine-spec/architecture contradiction).** Each measurement has its own
+time axis: einmessen = playback start (r = 0), REW import = REW's acoustic reference. On that axis:
+- `t0S` (float64) = time of `ir[0]`. einmessen: `t0S = D_shift/fs` with `D_shift = round(D_env − tPreS·fs)` (E-19, E-33),
+  so the earliest arrival sits ≈ `tPreS` into the IR (0.2 s raw → window −0.2 … +1.165 s; 0.6 s through phase-corrected
+  filters). No other rotation.
+- No `rawLagSamples` field: `analysis.dShiftSamples` and the absolute `tPeakS` carry the latency.
+- `tPeakS` (float64) per channel = peak of |ir| of the **band-limited** (tapered) IR, refined by golden-section search on the exact band-limited continuous IR (E-34a; the parabola has ~0.1 sample bias; same refinement for cross-correlation lags); warning
+  `arrival-ambiguous` if a second local maximum within ±5 ms is within 1 dB of the peak (AE).
+- `timeRefS` (float64) = `tPeakS` of the timing-reference main of the same run (REW-equivalent acoustic reference);
+  REW import: 0.
+- The design uses `t0S − timeRefS` for every channel: `X(f) = DFT_N(ir) · e^(−j2πf·(t0S − timeRefS))`, then the
+  −20 … +500 ms window — exactly `design_fir.fr()`. All channels of a run share the axis → relative L/R/Sub timing exact.
+  The alignment scan uses this complex spectrum, never `tPeakS` differences (E-34).
+- All time fields are JS numbers / Python floats (float64), never Float32.
+Matches engine-spec v1.2 E-33/E-34.
+
+**Mic calibration — binding (D-016; = engine-spec v1.2 E-42).**
+Invariant: **measurement data is never calibrated; calibration is a view applied by the consumer.** `ir`, `sigma2Raw`,
+`ambientNoiseRaw` and the recording are always raw. **DesignResult curves are the one calibrated product**: they come out
+of `spectra.py`, carry `result.micCal`, and **never go through `applyCal`** (AD V-2). The plot layer therefore applies
+`applyCal` only to series derived from a Measurement, never to series derived from a DesignResult; the series metadata
+says which (`source: 'measurement' | 'design'`). Exactly two consumers apply it, each exactly once, to raw data:
+the design (`spectra.py`, after the IR window on the 2^18 grid, bit-identical to `design_fir.fr()`) and the display
+(`engine/cal.js` `applyCal`). Because no calibrated *measurement* is ever stored or passed on, and design curves are
+marked by their source, a second application can't happen; there is no `calApplied` flag to get wrong.
+- One rule, two implementations (JS display, Python design): `H_true = H_meas · 10^(−cal(f)/20)`, cal interpolated linearly
+  in dB over log₂ f, held constant outside the file range. **Golden cross-language test** (A21): same cal file, same grid →
+  JS and Python agree within 0.001 dB, including held edges and the UMIK header.
+- **"Exactly once" test hook** (A21): a synthetic cal file with a constant +3.000 dB → the design's measured curve, the
+  Analyze view's magnitude **and the Design view's plotted measured/predicted curves** all move by exactly −3.000 dB
+  ± 0.001 dB (0× or 2× would show 0 or −6 dB). Cross-check: Analyze spatial average vs Design `curves.measured` for the
+  same positions and smoothing within 0.01 dB.
+- Parsing (E-40) happens once, in `engine/cal.js` → `MicCal { f, db, sensFactorDb, serial, sha256, … }`; the design receives
+  the parsed arrays, never the file.
+- The DesignResult records `micCal: { id, sha256, orientation } | null`. `micCal = null` → the design runs only with
+  `DesignParams.allowUncalibrated = true` (explicit "no calibration" confirmation); the export carries the flag.
+- SNR/γ² are cal-independent (cal scales H and σ alike), so the engine's quality figures need no cal.
+- REW imports are raw too (REW IRs exclude the cal, METHOD §3.4) → both sources are treated identically.
+
+**Imported measurements** (`source: 'rew-import'`, D2 `npz_import.py`): one Measurement per position (`positionId` =
+`'MLP'`, `'P2'`, …), channels `[{out 0, L, main}, {out 1, R, main}, {out 2, Sub, sub}]`, `ir` float32, `t0S` per channel from
+`<pos>_<ch>_t0` (REW: each channel has its own t0S ≈ −1 s), `timeRefS = 0`, `micCalId` set by the importer; `plan`,
+`analysis`, `capture`, `recording`, `sigma2Raw`, `ambientNoiseRaw` = null, `blocks` = 0, `quality` = null. Consumers handle the
+nulls (Analyze hides SNR panels; the design doesn't need them).
+
+**Key style across JS and Python:** the Python package uses the same camelCase keys as the JS typedefs (plain dicts,
+arrays as `np.ndarray`), so marshalling is 1:1.
+
+**Errors and warnings** are stable string codes from engine-spec (e.g. E-17 capture gap → abort, E-18 `input-clipping` →
+invalid, E-26 `clock-discontinuity` → invalid (no repair), E-25 `drift-inconsistent`, E-21 window checks, E-16 raw input
+not confirmed → refuse). The list of codes lives in `src/contracts/measurement.js` so the UI can map each to a tooltip.
+
+### 3.4 Engine public API (`src/engine/index.js`)
+
+```js
+createAdapter(kind, opts) → AudioAdapter          // 'webaudio' | 'sim'
+createEngineClient({ mode: 'worker' | 'inline' }) → EngineClient
+EngineClient.analyse(recording: Float32Array, plan) → Promise<Measurement-without-ids>      // progress events
+runMeasurement({ adapter, client, plan, governor, signal: AbortSignal, onProgress })
+    → Promise<Measurement>       // phases: 'prepare' | 'playing' (elapsed/total) | 'analysing' (pass 1/2) | 'done'
+buildPlan(partial) → MeasurementPlan              // fills defaults, validates (channels ≤ order etc.)
+parseMicCal(text, filename) → MicCal                 // E-40
+display: { logGrid(fminHz, fmaxHz, ppo), smoothPower(...), smoothComplex(...), snr(channel, opts) /* E-35…E-37 */,
+           applyCal(tf, freqs, micCal) /* the JS cal implementation, display only */,
+           groupDelayMs(...), etc(...), irToTf(ir, t0S, nfft) }         // display-only helpers
+SafetyGovernor, SafetyError                      // createSafetyPolicy / parseSafetyUnlock are NOT exported (test-only,
+                                                 // imported by tests directly from io/safety-policy.js)
+```
+Worker RPC: `{ id, op, args }` → `{ id, ok, result | error }`, plus `{ id, progress }`. Transfer lists for all typed arrays.
+Abort = `{ op: 'cancel', id }`; the worker checks between passes.
+
+### 3.5 Deferred (interfaces reserved, not scheduled)
+- **Live TF view → US-007** (draft, owner selects later): continuous Smaart-like TF + coherence. Not in US-001…005.
+  Constraints that keep it addable without breaking anything:
+  - `Program.loop` is already part of the adapter interface (v1 governor rejects `true`; US-007 would allow it with
+    a heartbeat-bounded duration); `capture()` gets a streaming sibling `captureStream(startFrame, port)` that emits chunks
+    instead of resolving once — the worklet → engine-worker `MessagePort` path is the same in both.
+  - The analysis is per-segment internally (`analysis.js` exports the per-segment separation step), so a streaming
+    analyser (`live.js`, engine worker ops `liveStart/liveStop`, `liveUpdate` events) reuses it on a rolling block.
+  - A live update has the `ChannelResult` shape (without `ir` persistence), so the Analyze plots can render it unchanged.
+  - UI: the view slot `#/live` and state key `live` are reserved; nothing else in the router or store depends on them.
+- **Log sweep** (D-006: optional/later). `signalType: 'sweep'` reserved; the strict policy rejects it (only an owner unlock could allow it).
+- **mugge adapter** (US-006).
+
+---
+
+## 4. Design
+
+### 4.1 Boundary
+
+The design worker is spawned lazily on first use (Design view opened, or "Design" pressed). It loads Pyodide from
+`vendor/pyodide/` (`PYODIDE_LOCAL_URL`; CDN `PYODIDE_CDN_URL`, pinned 0.27.2 like the spike, only as fallback with a visible
+"online" warning; AD A-11), `loadPackage(['numpy','scipy'])`, fetches the files of
+`src/design/py/einmessen_design/` (a manifest in `config.js`) into the Pyodide FS and imports the package. Progress states:
+`idle → loading-runtime → loading-packages → ready → running → ready | error`.
+
+```js
+DesignClient = {
+  status, on('status', cb),
+  async getPresets() → { dj, 'dj-lowlatency', live: DesignParams }
+      // reads src/design/presets.json (fetch) — available WITHOUT loading Pyodide, so the inspector can show
+      // "modified from default" immediately
+  async loadMeasurements(sessionKey, measurements: Measurement[], micCal: MicCal | null)   // parsed cal arrays (f, db)
+      // sends IRs once per session (transferred); the worker caches the windowed spectra X(pos, ch) keyed by
+      // measurement id + content hash, so variant runs don't resend ~8 MB
+  async run(params: DesignParams, { onProgress, signal }) → DesignResult
+  async importNpz(bytes: ArrayBuffer, opts) → Measurement[]     // rew-api irs.npz → Measurements (US-004)
+  terminate()                                                    // also = hard cancel
+}
+```
+Marshalling: JS passes one JSON string (params + metadata without arrays) and a flat list of typed arrays referenced by
+index (`{ "$a": 3 }`). `pyodide_entry.py` converts each with `np.asarray(buf.to_py(), dtype=np.float32)` (one copy) and
+calls `einmessen_design.run_design(meta: dict, arrays: list[np.ndarray])`. Back: Python returns
+`(json_str, [ndarray…])`; JS copies each via `getBuffer()` into a fresh `Float32Array` and transfers it to the main thread.
+The CPython tests call the same `run_design(meta, arrays)`, so Pyodide and CPython run identical code apart from the glue.
+
+### 4.2 Design parameters (`DesignParams`, all explicit; defaults only in `presets.json`)
+
+Presets (design-spec v1.1, AE; D-003): **`dj` = rew-api EA** (field values below); **`dj-lowlatency` = EA0**
+(`phaseCorrection.enabled=false`, `subHighpass.phase='minimum'`, `fir.preS=0.05`); **`live`** = new: everything minimum phase
+(`crossover.phase='minimum'`, `subHighpass.phase='minimum'`), phase correction off, `fir.preS=0.002`, `fir.fadeInS=0.001`, `alignment.delayRangeMs=[-8, 8]`, latency per filter
+≤ 10 ms (design-spec v1.2 F-34/F-44).
+Exact preset values live only in `presets.json` (AE-owned content, worker-design file).
+
+```js
+DesignParams = {
+  schemaVersion: 1, preset: 'dj' | 'dj-lowlatency' | 'live' | 'custom', name: 'EA',
+  measurementIds: [...],
+  channels: [{ out: 0, role: 'L', kind: 'main' }, { out: 1, role: 'R', kind: 'main' }, { out: 2, role: 'Sub', kind: 'sub' }],
+                                       // v1: ≥ 1 main, ≤ 1 sub (schema allows more; two subs later for mugge)
+  fft: { n: 262144 },  grid: { fminHz: 10, fmaxHz: 23000, ppo: 96 },
+  irWindow: { startS: -0.020, fadeInS: 0.010, fadeOutStartS: 0.300, endS: 0.500 },
+  micCalId: string | null,  allowUncalibrated: false,   // micCalId null → refused unless allowUncalibrated
+  weighting: {                          // US-003 head-position weighting (METHOD §12, AE ruling)
+    positions: { [positionId]: number },               // broad average weights (default 1, normalised within the set)
+    bass: { enabled: false, belowHz: 150, transitionOct: 1, positions: { [positionId]: number } },
+      // M = α·P_cluster + (1−α)·P_broad in power; α = raised cosine in log₂ f, 1 below 106 Hz → 0 above 212 Hz;
+      // same α for mains and sub; default disabled in all presets (EA reproducibility); UI suggests it once ≥ 3 cluster
+      // positions incl. the MLP exist. The cluster is a user tag per position (`session.positions[].bassCluster`);
+      // the UI resolves the tags into these explicit weights, so the params stay self-contained
+  },
+  smoothing: { breakpointsHz: [150, 600, 2000], widthsOct: [1/24, 1/6, 1/3] },
+  target: { shelfDb: 5, shelfFlatBelowHz: 40, shelfZeroAtHz: 120, tiltDbPerOct: -1, tiltFromHz: 200 },
+  level: { percentile: 10, dipThresholdDb: 3, dipMedianWindowOct: 1,
+           bandsHz: { main: [250, 10000], sub: [32, 180] }, common: true },
+  correction: { bandsHz: { main: [150, 12000], sub: [30, 250] }, outsideBand: 'hold', boxcarPoints: 9, boxcarPad: 'edge',
+                phase: 'minimum' },
+  crossover: { type: 'lr', order: 4, fcHz: 200, phase: 'zero' | 'minimum' },
+  subHighpass: { fcHz: 22, order: 8, phase: 'zero' | 'minimum' },
+  phaseCorrection: { enabled: true, rolloffTopHz: 38, rolloffFadeHz: 3, fitLoHz: 27, slopeDbPerOct: 40, floorDb: -60,
+                     appliesTo: 'all',          // the all-pass is identical in every channel (keeps XO alignment)
+                     modelSource: 'self' | 'override', modelOverride: { f: Float32Array, db: Float32Array } | null },
+  alignment: { bandHz: [90, 400], smoothingOct: 1/24, delayRangeMs: [-10, 20], polarity: 'scan' | 'normal' | 'inverted',
+               positionWeights: 'equal',         // scan stays unweighted over all positions, even with bass weighting
+               negativeDelay: 'advance-sub' | 'delay-mains' },
+      // how a negative sub delay k is realised: dj/dj-lowlatency 'advance-sub' (inside the sub filter, within its
+      // pre-delay), live 'delay-mains' (+|k| on the mains, F-34). filters[].extraDelaySamples = alignment delay contained
+      // in that filter; latencyMs[role] = (preDelaySamples + max(0, extraDelaySamples)) / fs. Validation: fadeInS ≤ preS
+  fir: { preS: 0.5, postS: 0.7, fadeInS: 0.05, fadeOutS: 0.1 },
+  checks: { errorBandHz: [28, 20000], errorFloorDb: -40, gainBandHz: [0, 24000] },
+      // gainBandHz = full band (D-002 "at any frequency", A9) — also the band for the cut-only trim; the 10 Hz–20 kHz
+      // figure is reported too (METHOD §9). (AE's `fadeHz` = `phaseCorrection.rolloffFadeHz`.)
+  makeup: { bandHz: [500, 2000], roundDb: 0.5 },   // metadata only, never applied in the FIR (D-002), see §4.3
+}
+```
+`modelOverride` = `{ f, db }` on any grid, interpolated linearly in log₂ f onto FL. Helper
+`rolloff_model(measurements, params, shelfDb = 5) → { f: FL, db: R }` (Python, also design-client op `rolloffModel`; `shelfDb`
+explicit because design_fir's `rolloff_from` hard-codes 5.0) computes it from another
+series, e.g. rew-api `old_position_1/irs.npz` for A8. `modelOverride` replaces `--rolloff-from`: the result of any design contains its roll-off model `R`, and the UI can save it as
+a reusable "speaker roll-off profile" (store) and feed it into a design at another seat.
+
+### 4.3 Design result (`DesignResult`)
+
+```js
+DesignResult = {
+  schemaVersion: 1, designVersion, params: DesignParams (resolved, echo), createdAt /* set by JS */, runtimeMs,
+  positions: [positionId…],                      // positions actually used
+  micCal: { id, sha256, orientation } | null,
+  grid: { f: Float32Array },                     // FL, log grid shared by all curves below (~1070 points)
+  filters: [{ out, role, taps: Float32Array, sampleRate: 48000, preDelaySamples, extraDelaySamples, lengthSamples }],
+  latencyMs: { [role]: ms },                     // per filter (design-spec v1.1): pre-delay + any delay moved onto it —
+                                                 // e.g. live: a negative sub delay is applied as +|k| on the mains
+  latencyMaxMs,                                  // max over filters = system latency (D-003/D-004: shown per variant)
+  alignment: { subDelaySamples, subDelayMs, polarity: 1 | -1, lossDb, worstDb, lossNoAlignDb,
+               scan: { delayMs: Float32Array, lossDb: Float32Array, lossDbInverted: Float32Array } },
+  level: { targetLevelDb, perChannelDb: {role: dB}, dipsHz: {role: [[lo, hi], …]} },
+  makeupDb,          // −10·log10(Σ_{pos,mains} Σ_{FL∈500–2000} |X·H|² / Σ|X|²), rounded to 0.5 dB, same for all channels;
+                     // METADATA ONLY (D-002). REAPER's +6 dB sub (stereo→mono averaging) is an export/playback note, not design
+  splOffsetDb: null, // not reproduced in v1
+  checks: { maxGainDb: {role}, maxGainAtHz: {role},          // exact DFT of the windowed float64 FIR over gainBandHz
+            maxGainDbFloat32: {role},                         // re-checked on the exported float32 taps
+            maxGainDb10to20k: {role},                         // METHOD §9 comparison figure
+            cutOnlyTrimDb: number,         // cut-only by construction (AE v1.2): if max over all channels of maxGainDb > 0,
+                                           // ALL channels are scaled by −(max + 0.01 dB) (relations kept); else 0
+            cutOnlyPass: boolean,          // all maxGainDb AND maxGainDbFloat32 ≤ 0.0 exactly (no tolerance) after the trim;
+                                           // otherwise export is blocked (D-002)
+            firErrorDb: {role}, firErrorDeg: {role}, truncationDb: {role} },
+  preRinging: { [role]: PreRinging, system?: { [positionId]: { [pair]: PreRinging } } },   // MAY: system LP 200 Hz
+  curves: {                                       // all Float32Array on grid.f
+    measured: {role: dB},  measuredPerPosition: {role: {positionId: dB}},
+    target: dB,  correction: {role: dB},  rolloffModel: dB,
+    filterMagDb: {role}, filterPhaseDeg: {role}, filterGroupDelayMs: {role},
+    predicted: { [positionId]: { [main+sub]: dB } },  predictedAverage: dB,  predictedMinusTarget: dB,
+    systemGroupDelayMedianMs: Float32Array,
+  },
+  warnings: string[],
+}
+```
+Filters are on the full sample grid; curves are on the log grid only (≈ 4 kB each), so a design result is ~0.7 MB for three
+1.2 s filters and stays cheap to store and compare.
+
+**PreRinging** (AE ruling; per filter, broadband, on the final windowed taps; t relative to the design t = 0 =
+`preDelaySamples`): `{ preEnergy5msDb, preEnergy30msDb, prePeakDb, onsetMs }` —
+`preEnergyXmsDb = 10·log10(Σ_{t<−X ms} y² / Σ y²)` (5 ms ≈ crossover, 30 ms ≈ phase correction); `prePeakDb` = max Hilbert
+envelope at t < −5 ms re the envelope maximum; `onsetMs` = earliest t with envelope ≥ −40 dB re its maximum (negative).
+No band filters (a 1/3-oct filter at 32 Hz smears ±50 ms itself). Reference values = what this definition yields for
+FIR_EA_*/FIR_EA0_*; METHOD's "−18 to −19.5 dB" came from a different evaluation and is **not** a tolerance.
+
+**`diagnostics` (optional, transient — ruling 2026-12-22).** `DesignResult.diagnostics` is an optional top-level key for
+test hooks (QE D-PAR: Pyodide vs native parity) and debugging. Contents:
+`{ tapsFloat64Sha256: {role: hex string}, dipMask: {role: Uint8Array}, levelMask: {role: Uint8Array}, makeupRawDb: number,
+tapsFloat64?: {role: Float64Array} /* only when run(..., { diagnostics: true }) */ }`. Rules:
+- **Transient:** never persisted and never exported. `src/store/` strips `diagnostics` before any IDB write, session export
+  and filter export; it is therefore exempt from the Float32/Float64-only rule (principle 4) — `Uint8Array` masks are
+  allowed here and nowhere else.
+- **Never load-bearing:** no UI, store or export logic may read it; anything a user needs (e.g. dips) has a real field
+  (`level.dipsHz`).
+- The JS validator accepts `diagnostics` as optional with the keys above (extra keys inside it are tolerated for future
+  test hooks; values must be number, string, Uint8Array/Float32Array/Float64Array, or maps of those). `_internal` (CPython
+  `internal=True` only) must never cross into JS; the validator rejects it.
+
+Fields not yet produced by D1 (`makeupDb`, `preRinging`, prediction curves) are `null` until D3; consumers handle null.
+
+---
+
+## 5. UI
+
+**Flows, layout, tokens, tooltip texts and plot conventions are specified in `docs/ux-spec.md` (ux-specialist) — that
+document is binding for worker-ui; this section only fixes the structure and the contracts.** ux-specialist review:
+PROCEED WITH NOTES (2026-12-22), notes incorporated below.
+
+### 5.1 Routes and views
+| Route | View | Notes |
+|---|---|---|
+| `#/` | Landing | new session, continue, recent sessions, import |
+| `#/setup` | Setup | devices, channel map, before-any-sound checklist, level check, mic cal, room noise |
+| `#/measure` | Measure | guidance card, input meter, segmented progress, result card (Keep/Redo/Discard); **no big plots** |
+| `#/analyze` | Analyze | plot stack (magnitude, phase, GD, IR/ETC, SNR/coherence), overlays, timing table |
+| `#/design` | Design | variants incl. **Compare** (Shift+click a second variant card overlays it + metrics side by side) |
+| `#/export` | Export | filter zip, gains statement, session export/import |
+
+- **Free views, no wizard, never locked.** Guidance = one-line Guide strip + step badges in the nav (✓, n/m, ↻ stale,
+  !, ✕), all computed by selectors.
+- Glossary and shortcut list are overlays (`?`), not routes. Live TF (US-007) will be a **mode toggle in Measure**, not a
+  route (the `live` state key stays reserved).
+- **Navigation never starts or stops output.** Output continues across views; the header shows the live output band.
+  STOP/Esc work everywhere.
+- Measure and Analyze share plot **components** (`src/ui/plot/`), not views.
+
+### 5.2 App state (`src/ui/state/`)
+One observable store, plain objects, immutable updates, `useStore(selector)`. Derived things (step badges, stale flags,
+per-channel grades, channel colours) are **selectors, never stored**.
+```
+{ route,
+  session: Session,                                 // persisted, §6 (incl. safety ack, roomNoise, positions flags)
+  measurements: { [id]: MeasurementSummary },       // big arrays in IDB + LRU cache
+  audio: { adapterKind, status, devices, openInfo, governor: { capDbfs, policy: 'strict'|'owner-unlock', armed, gateOk },
+           playing: { kind: 'measure'|'levelCheck'|'identify'|'liveTf', channels, levelDbfs, startedAt, durationS } | null,
+           meter },                                  // `playing` drives the header band and disables start buttons
+  measure: { phase: 'idle'|'countdown'|'playing'|'analysing'|'review', activePositionId, startDelayS,
+             countdownEndsAt, progress, pendingResult: { measurement, grades, autoKeepAt } | null, errors: {} },
+  analyze: { … },                                    // persisted per session in `settings` (see below)
+  design: { workerStatus, presets,                   // presets from DesignClient.getPresets()
+            variants: { [variantId]: { status, progress, error } }, selectedId, compareId,
+            history: { [variantId]: { past: [], future: [] } } },   // undo, 50 steps, memory only
+  ui: { guideDismissed, disclosures: {}, railCollapsed, inspectorCollapsed, theme, overlays } }
+```
+- `analyze` (persisted in `settings` under `analyze:<sessionId>`): `panels, rangePreset, xRange, markers (A–D),
+  fadeByCoherence, normalise, levelUnit ('rel'|'spl'), traces ('individual'|'average'|'weighted')`.
+- **Errors belong to their entity** (setup section, position, run, variant) — no global `lastError`. Toasts only for
+  confirmations.
+- **The hover cursor is not in the store** (60 Hz). It lives in a plot-group-local channel (uPlot sync) and is mirrored to
+  the inspector, throttled.
+- **Stale designs:** each design record stores `inputsFingerprint` = hash(resolved params, included measurement ids +
+  their `analysis.engineVersion`, micCalId). Selector `isStale(design)` compares with the current inputs.
+
+### 5.3 Plot wrapper contract (U2, `src/ui/plot/`)
+- Semantic series API: `{ role: 'average'|'weighted'|'position'|'mlp'|'target'|'prediction'|'before'|'compare'|'noise'|
+  'correction', channelRole, source: 'measurement'|'design', data }`. Cal (`applyCal`) is applied only to
+  `source: 'measurement'` series; `design` series are already calibrated (§3.3, A21). The style table (ux-spec §4.5) lives **only** in the wrapper; colours come from CSS
+  variables and are re-read on theme change.
+- Panels in a stack share the log x scale (default 20 Hz–20 kHz), cursor and zoom (uPlot sync). The IR/ETC view is the same
+  wrapper with a linear ms axis and presets Arrival/Room/Full/Pre-ring.
+- Readout box = custom DOM (ux-spec §4.3), not uPlot's legend; individual positions collapse to a min…max row per channel.
+- Data is reduced to the plotted log grid with min/max preserved (≥ 2 points per pixel column) before `setData`; store
+  changes go through `setData`/`setSeries`, never by rebuilding the instance. ResizeObserver + devicePixelRatio.
+- Fade by coherence: ~6 opacity buckets as sibling paths (or a draw hook); group delay sets points with SNR < 10 dB to null.
+- Overlays via draw hooks (deviation band, correction-range bands, hatched held regions, SNR < 10 dB shading, 0 dB line +
+  tint above it on correction plots, arrival markers, window fades, pre-ringing tint, markers A–D).
+- Interaction, legend chips, `stale`/`computing` props, PNG/CSV export, keyboard + aria-live readout: per ux-spec §4.4
+  and the UX review notes (worker-ui brief).
+
+### 5.4 Tooltip system (`src/ui/tips.js` + one delegated listener)
+- Entry shape: `{ group, title, short, why?, unit?, ref? }`; texts copied verbatim from ux-spec §3.3. `group` drives the
+  glossary overlay.
+- Numbers: every displayed number has a tip with a generated value line (precise value, unit, source) via
+  `data-tip-value` or a formatter.
+- One delegated listener (mouseover/focusin), one tooltip element, `aria-describedby` while shown; delays 350 ms hover,
+  immediate on focus, 400 ms long-press on touch. No `title=` attributes.
+- Disabled controls carry a reason tip → use `aria-disabled` + guard (native `disabled` swallows events).
+- **Esc:** the global handler always stops output first; **nothing may `stopPropagation` Esc** (inputs and dialogs
+  included). Esc also closes an open tip.
+- Tests: every used key exists, no unused keys (unit); every interactive element has a tip (E2E).
+
+### 5.5 UX review gates for worker-ui
+Tier A elements (STOP, header output band, level control/cap, before-any-sound checklist, start buttons, Measure run state
+machine) need ux-specialist consultation **before** they're built. After U1: screenshots at 1440×900 and 768 px width to the
+ux-specialist before the views. U2: screenshot of a magnitude + SNR stack reviewed before U6/U7 use it. Tokens: copy
+ux-spec §2.2 verbatim into `src/styles/tokens.css` (no separate deliverable).
+
+---
+
+## 6. Persistence (`src/store/`)
+
+**IndexedDB** database `einmessen`, version 1. On the first save the store calls `navigator.storage.persist()` and shows the
+result (otherwise Chrome may evict a venue measurement under storage pressure, AD A-7). Object stores (all records carry `schemaVersion`):
+
+| Store | Key | Indexes | Content |
+|---|---|---|---|
+| `sessions` | `id` | `updatedAt` | `Session` (small) |
+| `measurements` | `id` | `sessionId`, `positionId` | `Measurement` (typed arrays stored natively; structured clone) |
+| `designs` | `id` | `sessionId` | `{ id, sessionId, label, template: 'dj'\|'dj-lowlatency'\|'live'\|'custom', latencyBudgetMs (live default 20), params, inputsFingerprint, result: DesignResult, note }` |
+| `micCals` | `id` | — | `MicCal = { id, name, serial, sensFactorDb, f: Float64Array, db: Float64Array, filename, text /* file content */, sha256 }` (E-40/E-42; orientation lives in the session setup) |
+| `profiles` | `id` | — | reusable roll-off models `{ id, name, f, db, sourceDesignId }` |
+| `settings` | `key` | — | last devices, level, UI prefs |
+
+```js
+Session = { schemaVersion: 1, id, name, createdAt, updatedAt, appVersion,
+  setup: { adapterKind, outputLabel, inputLabel, sampleRate: 48000,
+           channels: [{ out, role, kind, name, group: 'tops'|'sub', chainGainDb /* metadata only */,
+                        trimDb /* 0…−20, applied before the governor's check */ }],
+           levelDbfsRms, timingRefOut, micCalId, micOrientation: 0 | 90, blocks },
+  safety: { ackAt, deviceKey } | null,   // before-any-sound checklist; deviceKey = hash(outputId, inputId, sinkId)
+  roomNoise: { dbfsRms, spectrum: Float32Array, at } | null,
+  positions: [{ id, label, order, weight: 1, bassCluster: false, isMlp: false /* exactly one */, excluded: false,
+                patternSlot, note }],
+  measurementIds: [], designIds: [], activeDesignId: null }
+```
+Channel colour is derived from role (not stored). `excluded` positions are kept but never sent to the design.
+
+Migrations: `db.js` holds `MIGRATIONS[n]` per version; records are upgraded on read if `schemaVersion` is older. Unknown
+newer versions are refused with a clear message.
+
+**Raw recordings** (`Measurement.recording`, ~6 MB per position): kept by default so measurements can be re-analysed when the
+engine improves (`engineVersion` tells which ones are stale). Setting to drop them; the session export can omit them.
+
+**Session export/import** (US-005, AD A-7): one zip `<name>.einmessen.zip`: `session.json` =
+`{ format: 'einmessen-session', formatVersion: 1, exportedAt, session, measurements, designs, micCals, profiles }` in which
+every typed array is replaced by `{ "$array": "arrays/<n>.f32" | "arrays/<n>.f64", "length": n }`; the arrays are stored as
+raw little-endian files. Built from Blob parts (no giant strings), never while output is playing. Option "without raw
+recordings" for sharing. Lossless round trip (bit-identical arrays) is a test. Import assigns new ids if they collide and remaps every reference listed in `ID_REFERENCES`
+(`src/contracts/session.js`): `session.id`, `session.measurementIds`, `session.designIds`, `session.activeDesignId`,
+`session.setup.micCalId`, `measurement.id/sessionId/micCalId`, `design.id/sessionId`, `design.params.measurementIds`,
+`design.params.micCalId`, `design.result.params.*` (same fields), `design.result.micCal.id`, `micCal.id`, `profile.id`,
+`profile.sourceDesignId`. Position ids are session-scoped (`session.positions[].id`, `measurement.positionId`,
+`weighting.*.positions` keys, `design.result.positions`) and are **not** remapped. Settings are not part of the export.
+The golden contract fixtures (§2) use the same `$array` convention with base64 inline (`{ "$f32": "…" }`) since they're tiny.
+
+**WAV format:** RIFF/WAVE, `WAVE_FORMAT_IEEE_FLOAT` (3), 32-bit, fmt chunk 18 bytes (cbSize = 0) + `fact` chunk; any
+length (D-005); > 4 GB refused. The reader accepts fmt 16/18/40 (extensible), float32 and PCM 16/24/32 (tests, imports).
+
+**Filter export** (US-005): zip (store-only) `einmessen_<session>_<variant>.zip`:
+`FIR_<variant>_Tops.wav` (2 ch L/R) + `FIR_<variant>_Sub.wav` (mono), or one mono WAV per channel; WAV = 48 kHz, IEEE
+float 32-bit, any length (D-005). `meta.json`: `{ format: 'einmessen-filters', formatVersion: 1, variant, preset, createdAt,
+sampleRate, latencyMs: { [role]: ms }, latencyMaxMs, files: [{ name, channels: [{ role, out, preDelaySamples,
+extraDelaySamples }], lengthSamples }],
+gains: { carriedByFiles: { makeupDb, … }, playbackMustProvide: [{ role, gainDb, reason }] }, alignment, checks,
+params (full DesignParams), weighting, measurements: [{ id, positionId, createdAt }], micCal: { name, serial } }`.
+`README.txt` = human summary of the same. Export button disabled unless `checks.cutOnlyPass` (and `export-filters.js`
+throws if it is false). Layout `tops-sub` requires exactly 2 mains (L, R) + ≤ 1 sub; otherwise it is **refused** with a
+message suggesting `per-channel` (no silent fallback). File names: `FIR_<variant>_Tops.wav`, `FIR_<variant>_Sub.wav`,
+per-channel `FIR_<variant>_<role>.wav`; variant name sanitised to `[A-Za-z0-9._-]`.
+**Gains statement:** computed at export time in `export-filters.js`, not by the design: the files carry no make-up gain
+(D-002); `design.result.makeupDb` is listed as the gain the playback side should add; `session.setup.channels[].chainGainDb`
+are listed as the measurement-time chain gains the filters assume; a **playback profile** chosen in the Export view
+(e.g. `reaper-stereo-to-mono-sub`: +6 dB on the sub because REAPER averages L+R, METHOD §10) adds its entries to
+`playbackMustProvide`. The exact rule text per profile comes from the audio-engineer (worker-ui consults the AE).
+
+---
+
+## 7. Governing specifications → system acceptance criteria
+
+| # | Criterion | Source | Verified by |
+|---|---|---|---|
+| A1 | Stimulus per engine-spec §1 (E-03…E-09) and unit tests U1–U6 (engine-spec §8.3) | D-006, D-015 | tests/unit/engine |
+| A2 | **Simulation cases S1–S15 with the tolerances of engine-spec §8.2** (drift, delays, separation, filters, noise/SNR truth, silent channel, L-P02, room decay, latency > L, FIR in the chain, faults incl. clock slip and capture gap, distortion in row 0, fades, 1/4 channels, B = 2/10). Loosening a tolerance needs AE consent. | engine-spec §8 | tests/sim (QE's independent simulator, E-43) |
+| A3 | Sim without cyclic prefix/drift correction must fail S3 (guards against regressions that silently disable them, L-P01) | L-P01 | tests/sim |
+| A4 | SNR/coherence: S5/S6/S7 — SNR_avg at 1/3 oct = truth ± 2 dB where SNR_true ≥ 0 dB (mains + sub, white/pink/red noise); actual error ⟨\|H̄−H\|²⟩ = ⟨N̄⟩ ± 2 dB; silent channel 0 ± 1.5 dB; sub quality independent of HF noise | L-P02, E-35…E-37a | tests/sim |
+| A5 | Capture frame-aligned to playback start; clock slip → `clock-discontinuity`, invalid (S11a); capture gap → abort (S11b); clip → invalid (S11c) | E-17, E-18, E-26, AD A-4 | tests/sim |
+| A6 | Governor: rejects > cap (actual buffer RMS), fades ≤ 50 ms, auto-stops, STOP/Esc from every view. Default policy strict (pink/multinoise, ≤ −35 dBFS RMS, ch 1–3, BlackHole only) without any unlock; open() refuses when sinkId can't be verified; gate mutes within 250 ms when the main thread stops sending heartbeats (simulated long task); capture path has no route to destination; second tab can't open audio; hidden tab stops output | D-007, CLAUDE.md, AD A-1/2/3/12/13/14 | tests/unit/engine + tests/e2e |
+| A7 | Live acceptance **A1–A9 of engine-spec §9** (D-007 limits; mic not moved between runs, AD A-17): repeatability R−L ≤ 0.01 ms / Sub−L ≤ 0.02 ms, L/R Q10 ≥ 25 dB, sub ≥ 15 dB, E-37b ≥ 50 dB (provisional thresholds, AE reviews after the first run) | US-001, engine-spec §9 | tests/e2e (hardware, opt-in) |
+| A8 | (Expected `cutOnlyTrimDb = 0` for EA/EA0; a non-zero trim is reported as a defect, not absorbed.) Design on rew-api `design/irs.npz` (7 pos) with roll-off model from `old_position_1/irs.npz` (`shelfDb` 5), cal `7161942.txt`: preset dj reproduces `FIR_EA_*.wav`, preset dj-lowlatency `FIR_EA0_*.wav`. Tolerances (AE): delay and polarity identical; L0 ± 0.01 dB; filter ≤ 0.01 dB / ≤ 0.1° (28 Hz–20 kHz where \|H\| > −40 dB); max\|Δtap\| ≤ 1e-6·max\|tap\|; length and pre-delay identical; maxGainDb ≤ 0 (10 Hz–20 kHz). SPL offset not reproduced | US-003, METHOD | tests/py/validation (CPython) and once in Pyodide (tests/browser) |
+| A9 | Cut-only by construction (trim, `cutOnlyTrimDb`) and checked: max gain ≤ 0.0 dB exactly over the **full band 0–24 kHz** (D-002 "at any frequency", CLAUDE.md) after windowing, exact DFT, on float64 and on the exported float32 taps; export blocked otherwise. If EA/EA0 fail only outside 10 Hz–20 kHz, that's a defect for the AE, not a tolerance change | D-002 | tests/py/unit + tests/e2e |
+| A10 | FIR vs ideal (EA, pre 500 ms): mains ≤ 0.02 dB / 0.1°, sub ≤ 0.09 dB / 1.3° (28 Hz–20 kHz) | METHOD §9 | tests/py/unit |
+| A11 | 57,600-tap filters design, export and re-import bit-exactly | D-005 | tests/unit/store + tests/py/validation |
+| A12 | Latency (= pre-delay) and pre-ringing shown per variant and in `meta.json` | D-003, D-004 | tests/e2e |
+| A13 | Session JSON round trip bit-identical; IDB survives reload | US-005 | tests/unit/store + tests/e2e |
+| A14 | Zero runtime network access with `vendor/pyodide/` present (Playwright request log: only same-origin requests) | D-001, AD A-11 | tests/e2e |
+| A15 | Performance: analysis of 3 ch × 3 blocks ≤ 5 s in the worker, main thread never blocked > 100 ms during measure/analyse; design run (EA, 7 pos) ≤ 30 s after Pyodide is loaded | spike T5 | tests/e2e (timings logged) |
+| A16 | Every interactive element and technical term has a tooltip; Esc stops everywhere; hover readouts on all plots | US-002 | tests/unit/ui + tests/e2e |
+| A18 | Stimulus golden test: SHA-256 of program buffers for fixed plans per `stimulusVersion` unchanged | AD A-6 | tests/unit/engine |
+| A19 | Golden contract fixtures validate in JS (`src/contracts`) and Python (`tests/py/unit`) | AD A-8 | tests/unit/engine + tests/py/unit |
+| A20 | Window checks E-21 fire as specified (S8/S10); with L = 131072 and `tPreS = 0.6`, a sim room with a 0.5 + 0.7 s filter in the path separates within S3 tolerances | AD A-5, E-21 | tests/sim |
+| A21 | Cal exactly once per consumer: stored measurements are raw (no calibrated field exists); DesignResult curves are calibrated and never pass `applyCal`; JS `applyCal` and Python `spectra.py` agree within 0.001 dB on a golden cal file (held edges, UMIK header); constant +3 dB cal → design curves, Analyze plot and Design-view plot each move by exactly −3.000 ± 0.001 dB; Analyze average vs Design measured curve (same positions/smoothing) within 0.01 dB; design without cal refused unless `allowUncalibrated` | E-42 (AE ruling) | tests/unit/engine + tests/py/unit (golden fixture in `src/contracts/golden/`) |
+| A17 | End-to-end consistency: sim room built from irs.npz IRs → engine → design ≈ design directly on irs.npz (same delay/polarity, ±0.2 dB) | US-004 | tests/py/validation |
+
+---
+
+## 8. Task breakdown
+
+Legend: **∥** = can run in parallel with the other tasks of its lane once dependencies are met. All tasks of different
+workers touch disjoint file sets (§2), so the three lanes run in parallel.
+
+### Lane E — worker-engine (`src/contracts/`, `src/engine/`, `tests/unit/engine/`)
+| ID | Task | Depends on | Story |
+|---|---|---|---|
+| E0 | Contracts: typedefs, constants, validators from §3.3/§4.2/§4.3/§6 + golden fixtures `src/contracts/golden/` (A19). **First; small** | arch sign-off | all |
+| E1 | DSP core: fft, prng, stats, resampler (Kaiser sinc, E-27), display helpers (log grid, smoothing, `snr()` E-35…E-37, ETC, GD) | E0 | US-001 |
+| E2 | Stimulus + plan per engine-spec §1 (stimulusVersion 1 = E-03…E-09: 16 Hz–21 kHz, crest rule, rotation, row 0 unused, M by C, prefix/suffix fades), `buildPlan` (timingRef rules, reject above cap), golden hash test A18 | E1 | US-001 |
+| E3 | Analysis per engine-spec §2–§5: pass 0 (D_env/D_shift), pass 1 drift (E-22…E-26 incl. clock-slip), pass 2 resample + residual check, separation (E-29…E-31), IR + t0 (E-32/E-33, raw), t_peak/t_onset/polarity (E-34), σ²/ambient (E-35, E-39), quality (E-37a/b), window checks (E-21) | E2 | US-001 |
+| E4 | IO: adapter interface, SafetyPolicy (strict default + owner unlock), SafetyGovernor, gate worklet (dead-man) (∥ with E1–E3); sim-room + sim adapter (incl. sample insertions/losses); WebAudio adapter (sinkId verification, no fallback, audio lock, hidden-tab stop) + capture worklet without output | E0 | US-001 |
+| E5 | Orchestration: engine worker + client (worker/inline), `runMeasurement`, abort, progress | E3, E4 | US-001 |
+| E6 | Mic cal: parser (E-40) + display-side `applyCal` (E-41) + golden cal fixture for A21 ∥ | E0 | US-005 |
+
+### Lane D — worker-design (`src/design/`, `tests/py/unit/`)
+| ID | Task | Depends on | Story |
+|---|---|---|---|
+| D1 | Python port of `design_fir.py` as pure functions with explicit `DesignParams` (no globals, no file I/O), `presets.json` (dj = EA, dj-lowlatency = EA0, live = minimum phase per design-spec) + `getPresets()`; CPython tests against rew-api data | §4.2 sign-off (not E0 code) | US-003 |
+| D2 | `npz_import.py`: irs.npz → Measurement dicts (source `rew-import`, t0S from `… t0`, `timeRefS = 0`, raw) ∥ with D1 | §3.3 | US-004 |
+| D3 | Extensions: weighting + bass cluster, roll-off override, makeup gain, checks, pre-ringing metrics, prediction curves, result packaging on FL | D1 | US-003 |
+| D4 | Pyodide worker + JS client: lazy load from `vendor/pyodide/` (fetch-pyodide.sh, SHA-256) with CDN fallback, status, manifest, marshalling, spectrum cache, cancel/terminate | D1 (can start with a stub entry point) | US-003 |
+
+### Lane U — worker-ui (`index.html`, `vendor/`, `src/ui/`, `src/styles/`, `src/store/`, `tests/unit/ui/`, `tests/unit/store/`)
+| ID | Task | Depends on | Story |
+|---|---|---|---|
+| U1 | Shell: index.html, import map, vendoring, landing route, router, state store, header/status/output band/STOP/Esc, tips system, tokens (ux-spec §2.2 verbatim). Tier A items consulted with UX first; screenshots to UX after U1 | ux-spec | US-002 |
+| U2 | Plot wrapper per §5.3 (semantic series, sync, readout, overlays, coherence fade, keyboard) ∥ U1; screenshot review by UX before U6/U7 | ux-spec | US-002 |
+| U3 | Store: IDB schema + migrations, storage.persist(), session zip export/import, wav, zip, filter export ∥ U1 | E0 | US-005 |
+| U4 | Setup view (works against the sim adapter first) | U1, E4 | US-002 |
+| U5 | Measure view | U4, E5 | US-002 |
+| U6 | Analyze view | U2, E1 (display helpers), U5 or fixtures | US-002 |
+| U7 | Design view + compare | U2, D4 | US-002/003 |
+| U8 | Export view + session import/export UI | U3, U7 | US-005 |
+
+### Lane Q — quality-engineer (`tests/run.js`, `tests/lib/`, `tests/sim/`, `tests/py/validation/`, `tests/browser/`, `tests/e2e/`, `tests/fixtures/`, `flake.nix`, `package.json`)
+| ID | Task | Depends on |
+|---|---|---|
+| Q1 | Test plan per AC table §7; `flake.nix` dev shell; runner commands; Playwright config (static server 127.0.0.1:8765) | arch sign-off |
+| Q2 | Simulation acceptance A2–A5 (incl. 4 channels, sub band-limited, sample insertions/losses, clipping), A20 | E3 (E5 for full flow) |
+| Q3 | Fixtures: irs.npz (new + old seat) → raw Measurements (`tests/fixtures/rew/`); FIR_EA/EA0 reference WAVs; cal file under `private/` | D2 (or own converter using §3.3) |
+| Q4 | Design regression A8–A10 (CPython), A17 (sim from irs.npz → engine → design) | D1/D3, Q3, E5 |
+| Q5 | Safety tests A6 (unit + E2E) | E4, U1 |
+| Q6 | E2E flows in sim mode: setup → measure 3 positions → analyze → design dj + dj-lowlatency + live → compare → export → reimport (A12–A16) | U4–U8 |
+| Q7 | Hardware smoke A7 (D-007 limits, opt-in, BlackHole only) | E5, U5 |
+
+### Order: walking skeleton first (AD A-16)
+
+The risk is in the DSP chain, not in UI breadth. **Milestone M1 (walking skeleton), no UI needed:**
+sim adapter → `runMeasurement` → Measurement → design on irs.npz (CPython **and** Pyodide) → EA/EA0 within A8 tolerances →
+filter zip. Everything on the M1 path has priority; UI breadth (Analyze GD/ETC, compare, polish) is what gets cut if time
+runs out.
+
+```
+M1:  E0 ─▶ E1 ─▶ E2 ─▶ E3 ─▶ E5 ──┐
+        ├─▶ E6 (cal parser + display) ∥
+        └─▶ E4 (governor, sim) ───┘─▶ Q2 (sim acceptance S1–S15)
+     D1 ─▶ D3 ─▶ D4 ──────────────────▶ Q4 (A8 in CPython + Pyodide via tests/browser/runner.html)
+     D2, Q3 (fixtures) ────────────────┘
+     U3 (wav/zip/filter export)  ─────▶ M1 done = zip from an A8 design
+M2:  U1 ─▶ U4 ─▶ U5 (Setup + Measure on the sim adapter)  ; E4 WebAudio adapter ─▶ Q7 hardware smoke (D-007)
+M3:  U2 ─▶ U6 (Analyze), U7 (Design + compare), U8 (Export/session) ─▶ Q6 E2E flows
+```
+Lanes stay parallel (disjoint files): worker-ui may start U1/U2 during M1 (they block nothing), but within its lane U3 comes
+first. Wave 1: E0, E1, E4 (policy/governor/gate/sim), D1, D2, U3, U1, Q1, Q3. Wave 2: E2, E3, E5, D3, D4, U2, U4, Q2, Q4.
+Wave 3: U5–U8, Q5–Q7.
+
+---
+
+## 9. Future-proofing notes
+- **mugge (US-006):** a third adapter (`kind: 'mugge'`) behind the same interface; mugge keeps its own cap/gate/lease. The
+  filter `meta.json` is the integration contract with mugge's `coeffs_store`; mugge must allow > 16,384 taps (D-005).
+  mugge's `room_correction` library is **not** imported directly (verified by AD: `soundfile` in export/verify/coeffs_store/
+  spatial_average, so it doesn't load in Pyodide; it also assumes 16,384-tap minimum-phase filters). einmessen ports the
+  rew-api method instead. **`einmessen_design` is the successor implementation** (D-013, owner confirmation pending) (pure, CPython- and Pyodide-capable): on
+  re-integration mugge imports `einmessen_design`, not the other way round, so there is one truth for the method
+  (AD A-10; rew-api `design_fir.py` stays as the frozen reference for A8).
+- **Two subs / more channels:** schema allows n mains / n subs and Hadamard order 8; v1 design rejects > 1 sub explicitly.
+- **PWA/offline:** relative paths only, one Pyodide URL constant; a service worker can later cache `/`, `vendor/`, and a
+  vendored Pyodide.
+- **Sample rate:** 48 kHz only in v1; every format carries `sampleRate`, so 44.1/96 kHz is a validation change, not a
+  format change.
+
+## 10. Open questions
+All interface questions are resolved (AE ruling 2026-12-22, UX review, AD challenge). Remaining items need no architecture
+change:
+1. ~~AE: align engine-spec~~ → done (engine-spec v1.2).
+2. **AE, after D3:** reference PreRinging values for FIR_EA_*/FIR_EA0_*; A9 full-band result for EA/EA0.
+3. **Owner:** D-013 confirmation (einmessen_design as the successor that mugge imports).
+4. **AE (method, non-blocking):** the design applies cal *after* the IR window (as design_fir → bit-exact A8). The AD measured
+   that cal-*before*-window differs by up to 0.075 dB smoothed (0.29 dB / 1.5° per bin) in the sub roll-off region, and
+   called cal-before physically more correct. The location (design `spectra.py`) is fixed either way; only the order
+   inside `spectra.py` would change. If the AE switches the order, A8 is split per AD V-1 (golden from design_fir with
+   pre-calibrated IRs and CAL_INV = 1 at the tight tolerance; deviation vs the in-use FIR_EA WAVs with its own AE tolerance).
+5. `flake.nix` (Q1) deferred until files can be git-tracked (D-008); until then the rew-api dev shell. When created: pin
+   python312 (= Pyodide 0.27); T0 parses `src/design/` against the 3.12 grammar meanwhile.

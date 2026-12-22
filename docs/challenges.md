@@ -1,0 +1,463 @@
+# Challenges (Advocatus Diaboli)
+
+Prioritised findings per document. Severity: critical / high / medium / low (critical and high block delivery).
+Each finding ends with a concrete question or demand. Status: open / resolved (with reference).
+
+## 0. User stories (`docs/project/user-stories.md`)
+
+- **S-1 (resolved, 2026-12-22):** the roll-off model source for EA (`--rolloff-from design/old_position_1/irs.npz`) was flagged as
+  missing. It exists: `~/hacks/rew-api/design/old_position_1/irs.npz` (old seat, 8 positions, roll-off model source);
+  `~/hacks/rew-api/design/irs.npz` (new seat, 7 positions, the basis for EA). The AD's false alarm came from a truncated listing.
+  US-004 fixtures need **both** files.
+- **S-2 (high, open, passed to the PM):** head-position weighting (METHOD §12, the project ToDo, README "weighting towards the head
+  position") isn't in US-003's acceptance criteria. Demand: add an AC, or record explicitly that it's deferred.
+- **S-3 (high, open, passed to the PM):** US-004's live comparison against REW needs the owner (REW measurement at the same positions,
+  mic placement). D-007 forbids changing REW/REAPER. Demand: split US-004 into an offline part (autonomous) and a live part (owner).
+- **S-4 (medium, open):** the fixture for "mic calibration applied" is `~/Downloads/7161942.txt` (the `MIC_CAL` default in
+  `design_fir.py`), which is outside both repos. Without exactly this file, EA can't be reproduced (it makes up to 1.8 dB at 5–10 kHz).
+  Demand: copy it into the einmessen fixtures (the owner decides whether a cal file belongs in a later public repo).
+- **S-5 (medium, open):** EA's gains/make-up (`switch_variant.py` GAINS, +6 dB sub because of REAPER's (L+R)/2) are REAPER
+  specifics. Demand: US-005 must make clear which gains the export carries as metadata and which belong to the target system.
+
+## 1. Architecture (`docs/architecture.md`, DRAFT v0.1, read 2026-12-22)
+
+Verdict on the six decisions the architect asked about: (1) Preact+htm+uPlot **accepted**, (2) port instead of importing mugge
+**accepted with a condition**, (3) raw recordings by default **accepted, but the export format is wrong**, (4) timing convention
+**accepted with two gaps**, (5) threading **accepted, but safety mustn't depend on the main thread**, (6) contract ownership
+**needs a machine-checkable cross-language contract**.
+
+### High
+
+- **A-1 Safety must not depend on a responsive main thread.** The governor, STOP and Esc all run on the main thread. A main thread
+  blocked by IDB structured clone of 6 MB, a 70 MB base64 session export, a big plot render or a GC pause can't stop a buffer
+  that's already scheduled (up to `maxDurationS` = 120 s). Demand: (a) a dead-man switch on the audio thread: the output goes
+  through a gate worklet that fades to 0 within ≤ 200 ms unless it gets a heartbeat from the main thread; (b) rule plus A15
+  test: no large IDB writes, exports or Pyodide marshalling on the main thread while `audio.playing`; (c) schedule long programs
+  so the scheduled end is at most one plan (no `loop`) — already the case, keep it.
+- **A-2 Never fall back to the default output device silently.** The spike does `new AudioContext({sinkId})`, and on failure
+  `setSinkId` **if it exists**, otherwise it plays to the **system default** (possibly MacBook speakers or the USBStreamer
+  directly = bypassing REAPER's −27/−25 dB, CLAUDE.md). Demand: `open()` verifies `ctx.sinkId === outputId` (and the
+  label) and otherwise refuses. In test mode, additionally an allow-list on the output label (`BlackHole 16ch` only).
+- **A-3 D-007 must hold without a human, and automation must not "acknowledge" it.** Test mode is opt-in (`?test=1`); the
+  default cap is −30. The arming checklist (`session.safety`) is clicked by Playwright in E2E, so it guards nothing when agents
+  are running. Demand: the default is **strict** (−35, pink/multinoise, ch 1–3, BlackHole only), and only an explicit owner
+  unlock widens it to −30 (not URL-parameter based and not via the ack dialog; e.g. a `settings` key the owner sets by hand,
+  and never by test code). Also: `safety.ackAt` must not re-arm automatically after a reload.
+- **A-4 Dropout detection via worklet frame stamps sees nothing.** `currentFrame` in the worklet is always contiguous;
+  input-side glitches (USB mic buffer under/overrun, Chrome's mic resampler) appear as inserted/dropped samples **in the
+  signal**, not as gaps in the frame stamps. A glitch looks like a lag step, which the linear drift fit (pass 1) smears into a wrong
+  ppm. Demand: detect lag steps (residual of the linear fit per segment; > 0.5 samples → warning or refuse), and the sim must inject
+  **sample insertions/losses in the captured signal**, not frame-stamp gaps (adjust A5).
+- **A-5 Cyclic prefix vs. measuring through filters.** Separation is exact only if latency jitter + IR length < L = 1.365 s.
+  The verification measurement (METHOD §11: through the finished 500 ms + 700 ms filter, window −0.6…+0.5 s) plus system
+  latency violates that. In addition, the segment boundaries in the recording depend on absolute latency (REAPER buffers, an
+  active 500 ms FIR). Demand: the engine estimates absolute latency and IR length after pass 1 and warns/refuses if
+  `latency mod L` or the IR length leaves the prefix; reserve a plan option `periodSamples = 131072` for verification
+  measurements (format allows it already; validation must too).
+- **A-6 Stimulus reproducibility is an irreversible format decision.** "X_c is recomputed from the plan, never stored" means
+  stored raw recordings can only be re-analysed if `periodicPink()` + PRNG + band shaping stay **bit-identical forever**. A
+  harmless "fix" to the pink filter makes every old recording worthless. Demand: `plan.stimulusVersion` and a golden test (SHA-256
+  of the buffers for a fixed plan); changes only as a new version, old generators stay.
+
+### Medium
+
+- **A-7 Session export as base64-in-JSON doesn't scale.** 8 positions × ~6.7 MB raw + IRs → ≈ 70–90 MB JSON string;
+  `JSON.stringify`/`parse` of that is memory-hungry and blocks the main thread (see A-1). The format is irreversible
+  (`formatVersion: 1`). Demand: session export as **zip** (the zip writer exists anyway): `session.json` + `arrays/<id>.f32`
+  (raw LE), streamed/in a worker. Plus `navigator.storage.persist()` on first save (otherwise Chrome may evict IDB under storage
+  pressure, which means losing a venue measurement).
+- **A-8 Cross-language contracts.** JSDoc typedefs in `src/contracts/` are invisible to Python; `einmessen_design` reads the
+  same `Measurement`/`DesignParams` as dicts. Drift is pre-programmed. Demand: shared **golden JSON fixtures** (a small
+  measurement, a DesignParams for each of dj/live) that the JS validators **and** the Python tests validate against; or a JSON Schema as the single
+  source. Ownership by worker-engine is a bottleneck for D/U changes; that's fine as long as the architect decides fast.
+- **A-9 Timing reference must be in every run.** t=0 = arrival of `timingRef` in the same run. If a single channel is re-measured at a
+  position (e.g. only Sub, after moving the sub), the reference is missing and relative timing to the old run is lost. Demand: `buildPlan`
+  enforces `timingRef ∈ channels`; "re-measure one channel" always plays the reference too. Also define "arrival" (peak of
+  |analytic IR|? first threshold?) — for the band-limited sub as reference it's ±1 ms ambiguous; the reference may only be a main.
+- **A-10 Three implementations of the same method.** rew-api `design_fir.py`, `einmessen_design`, mugge `room_correction`.
+  I've verified the port decision: `soundfile` is imported in export/verify/coeffs_store/spatial_average, so it won't load in Pyodide.
+  Demand: write down that `einmessen_design` is the **successor** (pure, CPython-capable) and that mugge should import it on re-integration,
+  not the other way round. Otherwise there will be two diverging "truths".
+- **A-11 Pyodide CDN vs. "offline at the venue".** A14 enshrines CDN access as allowed, so an einmessen session at a venue without
+  internet can measure but not design. No SRI either. Demand: `PYODIDE_BASE_URL` already points at `vendor/pyodide/` in v1 (download
+  core + numpy + scipy once, git-ignored, SHA-256 in `vendor/README.md`), CDN only as a fallback; A14 = "zero network" testable.
+- **A-12 Two tabs = double level.** Two einmessen tabs open two AudioContexts on BlackHole and can play at the same time (sum
+  +6 dB); IDB upgrades block each other. Demand: Web Locks (`navigator.locks`) / BroadcastChannel single-instance lock for audio.
+- **A-13 Capture graph as a feedback path.** The spike connects the capture worklet via gain 0 to `destination`. A bug in it
+  (gain ≠ 0, worklet passes input through) = mic → speakers feedback. Demand: the capture worklet writes no output (0 outputs or
+  explicit zeros), and a test asserts that the governor's output node is the **only** input of `destination`.
+- **A-14 Hidden tab [OPEN]:** my position: during measurement, `visibilitychange→hidden` aborts (timers get throttled, the
+  user can't see STOP); test noise on the Setup page stops too. Simple and safe beats convenient.
+
+### Low
+
+- **A-15** Preact/htm/uPlot: OK. Condition: pin SHA-256 + licence in `vendor/README.md`, and the plot wrapper API is the only uPlot
+  contact point (already planned). The fallback micro-layer isn't needed; vendoring can be done once.
+- **A-16 Scope for "autonomous":** 35 tasks over 4 lanes. Demand: a walking skeleton first (sim adapter → engine → design on irs.npz →
+  EA WAVs within tolerance → zip), only then UI breadth (Analyze with GD/ETC/compare). That's where the risk is; the UI
+  breadth can be cut if time runs out.
+- **A-17** A7 "±0.05 ms between runs": the spike saw R−L 0.07 ms between two runs (mic moved slightly). A fixed mic is a precondition for that criterion;
+  write it down, otherwise the test will fail for the wrong reason.
+
+### Status after architecture v0.3 (checked 2026-12-22)
+
+A-1…A-17 **resolved** in v0.3 (checked against the text: gate worklet §3.1, SafetyPolicy strict + `local/safety-unlock.json`, sinkId verification,
+lag step, latency offset + `ir-too-long` + L = 131072, `stimulusVersion` + A18, session zip + `persist()`, golden contracts A19, timingRef rules,
+D-013 successor, vendored Pyodide + A14 zero network, `navigator.locks`, capture without output, hidden tab stops, M1→M3).
+Remaining items (low, non-blocking):
+- **A-18 (low):** `local/` isn't in `.gitignore` yet (currently: `tests/fixtures/private/` only). It must be there before the first unlock file.
+- **A-19 (low):** the unlock is fetched from the static server; a Playwright `route()` could fake it. "Never by test code" is a convention →
+  QE rule: E2E code must not intercept `local/` (a grep check in T0).
+- **A-20 (resolved by ux-spec v1.1):** the hidden tab now **stops** (architecture), but ux-spec §5.3 still says "output continues". Pre-ticked checklist (X-5)
+  is still in the ux-spec; the architecture follows it. Both are with the ux-specialist (§3).
+
+## 2. Test plan (`docs/test-plan.md`, v1, read 2026-12-22)
+
+Overall: strong (independent simulator, golden step by step, zero-skip gate, E-DRIFT-3 sensitivity proof). The gaps are where
+the **WebAudio code path** and the **failure modes of real hardware** are concerned: those are tested for the first time live.
+
+### High
+
+- **T-1 The WebAudio adapter is tested for the first time in T5, i.e. live on the amp chain.** T4 runs only with the sim adapter; the
+  safety-critical code (sinkId check, gain automation `cancelScheduledValues`/`linearRamp`, `src.stop`, channel mapping
+  `discrete`, the capture worklet) runs for the first time in front of real speakers. Demand: a tier **T4-W**: the real WebAudio
+  adapter in Chrome without a real output — Playwright with `--use-fake-device-for-media-stream`/`--use-fake-ui-for-media-stream`,
+  output into a tap (`MediaStreamAudioDestinationNode` or `OfflineAudioContext` with the same graph builder) that measures the
+  actually rendered output: RMS/peak per channel ≤ cap, fades present, silence ≤ fade + quantum after STOP, ch ≥ 4 = 0.
+  Precondition for T5.
+- **T-2 E-ROB-2 tests the wrong failure** (cf. A-4): "missing 128-frame quantum" is something the engine side can't
+  see. Real input glitches = samples inserted/dropped in the signal (lag step). Demand: the sim injects ±1…64 samples in the middle
+  of the recording; pass = flagged (lag-step detection), never a silently wrong drift/ppm.
+- **T-3 D-CUT will fail at exactly the flat cases, and nobody says what the design does then.** Where C = 0 dB over a wide range (mains
+  without a peak, above 12 kHz with the held edge value ~0), the windowing ripple of the linear-phase parts produces
+  +0.00x dB. "No tolerance above 0 dB" is right, but then the export is blocked and the user has no filter. Demand (to the AE/architect,
+  test-plan side): the design guarantees cut-only **by construction** (e.g. global −0.1 dB headroom or iterative clamping after
+  windowing); D-CUT tests that mechanism, including the case "synthetic room with no correction needed".
+- **T-4 Mic calibration exactly once.** METHOD §3 describes exactly this mistake (cal applied 0 times). The architecture splits the
+  application across design (`spectra.py`) and display (`applyCal`). D-CAL tests *that* it's applied, not *how often*. Demand: an
+  end-to-end test sim room with a known mic curve → engine → design/display: the result equals the truth (0× and 2× both fail).
+- **T-5 STOP with a blocked main thread** (cf. A-1): E-SAFE-1/U-ESC only test the responsive case. Demand: test with a
+  main thread blocked for 2 s during (simulated) playback → output silent within the dead-man time.
+
+### Medium
+
+- **T-6 Missing failure modes:** (a) `AudioContext.state === 'suspended'` (autoplay policy, very likely in Playwright): playback
+  doesn't start, capture records silence → there must be a clear refusal, not a garbage measurement; (b) `ctx.sampleRate ≠ 48000`;
+  (c) `devicechange`/UMIK unplugged during measurement → abort, nothing stored as valid; (d) second tab (A-12);
+  (e) hidden tab (A-14); (f) latency + IR > prefix (E-SEP-4 covers only decay, not a large absolute latency, A-5);
+  (g) plans with 1, 2 and non-contiguous channels (out 0 + 2), reference channel not in the plan (A-9).
+- **T-7 Stimulus golden hash** (A-6): SHA-256 of the buffers for a fixed plan as T1, so old raw recordings stay re-analysable.
+- **T-8 V-OFF-ENGINE truth longer than the period.** The REW IRs are 131072 samples (2.73 s, incl. −1 s pre-roll and the noise tail),
+  L = 65536. Played periodically, they alias in time → the "error" is the method's limit, not an engine bug. Demand: truth =
+  the REW IR windowed (−20 ms…+1.0 s) **or** compare against the circularly aliased truth; state which.
+- **T-9 Feasibility of T5 with the Playwright MCP browser** is unproven: does it get permission for the UMIK-1, does `sinkId` reach
+  BlackHole, is it the same Chrome as in the spike? Demand: E-LIVE-0 (no sound) as an explicit go/no-go before planning anything else
+  live, and if it fails, mark T5 as an owner item (not as "deferred").
+- **T-10 Large data:** no test for IDB with a realistic session (8 positions × ~6.7 MB raw), `navigator.storage.persist()`, session
+  export/import of that size (time, memory, main thread), cf. A-7.
+
+### Low
+
+- **T-11 Two Python dev shells:** test plan `nix develop ~/hacks/rew-api`, architecture `flake.nix` in einmessen. Pick one
+  (einmessen's own, with pinned versions; rew-api stays only as the golden source).
+- **T-12 D-PAR 1e-9 relative** between pocketfft builds is fine for continuous values; discrete decisions (alignment argmin,
+  percentile ties, dip mask) can flip on ties and then make everything differ. "Scalars identical" covers that; also compare the dip mask.
+- **T-13** Checked: importing `design_fir.py` has no REW side effects (`rew.py` has no top-level calls); the REW API is only
+  queried for the SPL offset in `main()` (display only). The golden generation is therefore D-007-compliant, as long as it doesn't call `main()`.
+
+## 3. UX spec (`docs/ux-spec.md`, v1, read 2026-12-22)
+
+Overall: very good on safety UX (labelled start buttons, no start shortcut, STOP never covered, rate-limited raising).
+Problems: **scope** far beyond US-002, **contradictions** with the architecture, and some glossary texts that promise
+things the system doesn't do.
+
+### High
+
+- **X-1 Scope and contradiction with the architecture.** Live TF (§1.5) is in the UX spec, but the architecture §3.5 puts it in US-007
+  (out of scope). Live TF is also the biggest new safety surface (120 s continuous output, extendable). On top of that: draggable target
+  handles, a speaker schematic with drag, 50-step undo/redo, phone layout down to 360 px, `dim`/`daylight` themes, CSV/PNG export, markers A–D,
+  a full shortcut set. Demand: mark each feature **P0** (needed for a US-002 AC), **P1** (if time allows), **P2** (later); Live TF = P2/US-007.
+  Otherwise worker-ui builds breadth instead of correctness while the owner is away.
+- **X-2 The cap must not be raisable in the UI.** §5.4: "Cap changeable only in Settings with a confirmation that names the new value."
+  The architecture says "configurable downwards only"; D-007 and A-3 say the same. A confirmation dialog is exactly what an E2E agent clicks.
+  Demand: the UI can only **lower** the cap; raising it beyond the default happens outside the UI (owner unlock, A-3).
+- **X-3 Five to eight channels as "2 runs per position" breaks the timing reference.** §1.4 promises `5–8 enabled → 2 runs per position`, while
+  `term.timing-reference` says "All channels of one run share one recording, so their relative timing is exact". With 2 runs, relative
+  timing between the runs is **not** exact (A-9). Demand: either v1 = max. 4 channels per position (Hadamard 8 later), or every run contains the
+  reference channel and the UI says how accurate the cross-run timing is.
+
+### Medium
+
+- **X-4 Glossary texts that are wrong or promise too much** (use verbatim → they end up in the product):
+  - `term.dsp` "works offline" and error "if offline, the app must have been opened online once": false while Pyodide comes from the CDN and
+    there's no service worker (A-11). Either vendor it or change the text.
+  - `term.relative-delay` "Stable within ±0.02 ms vs REW": one spike result, not a property of the product → remove.
+  - `term.autosave` "A reload or crash loses nothing": only true with `navigator.storage.persist()` and autosave before the crash (A-7).
+  - `metric.pre-ringing` (> 30 ms early, onset at −60 dB) ≠ the architecture proposal (−5/−30 ms, −40 dB). The AE defines it **once**.
+  - `term.coherence`: γ² is **derived** from SNR here, not the classic coherence (cross spectrum). Say so ("SNR-based coherence").
+  - Error `Boost +0.31 dB … Increase the post window or lower the cut floor`: the design should guarantee cut-only by construction (T-3);
+    a boost is then an internal error, not a user tuning task.
+- **X-5 Pre-ticked checklist after reload** (§5.2): pre-ticked boxes + one click = a reflex. Demand: never pre-ticked; the boxes are ticked again.
+- **X-6 Hidden tab** (§5.3: output continues) contradicts my A-14 (abort). Needs a decision from the AE; my vote: abort during
+  measurement, because STOP isn't visible and timers get throttled.
+- **X-7 Auto-design during a measurement.** "Defaults computed automatically as soon as ≥ 3 positions exist" + auto-keep: that can start Pyodide
+  loading/design (network, large marshalling) while P4 is playing → main-thread load during output (A-1). Demand: no design runs or Pyodide loads
+  while output is active; queue them until afterwards.
+- **X-8 Roles the design can't handle.** Role select offers C, Sub 2, Fill L/R, Delay; the architecture v1 rejects > 1 sub and knows only
+  main/sub. Fill/Delay need delay alignment to the mains, which the design doesn't do. Demand: v1 offers only L, R, (C), Sub; the rest as P2.
+- **X-9 Export file names** `DJ_tops_L-R.wav`/`DJ.json` ≠ architecture `FIR_<variant>_Tops.wav` + `meta.json`. rew-api's `switch_variant.py`
+  and the REAPER setup expect `FIR_<name>_{Tops,Sub}.wav`. Demand: the architecture's naming.
+- **X-10 Session file** `.einmessen.json`: see A-7 (zip instead of base64 JSON at ~70–90 MB).
+
+### Low
+
+- **X-11** Space = STOP while output is active also catches Space in text fields (renaming a position during a measurement
+  stops it). Acceptable (safe), but explain it in the tooltip.
+- **X-12** The 15-minute target is plausible (7 × 33 s + repositioning); keep it as a UX goal, not as a test.
+
+### Status after ux-spec v1.1 (checked 2026-12-22)
+
+X-1…X-12 **resolved** (checked against the text: P0/P1/P2 table §0.1 with Live TF = P2; cap never raisable §5.4; ≤ 4 channels and
+"within that run"; glossary corrected; checklist never pre-ticked; hidden tab stops; FIR_<variant>_{Tops,Sub}.wav; `.einmessen.zip`;
+cut-only violation = internal error).
+
+## 4. Engine spec (`docs/engine-spec.md`, v1, read 2026-12-22)
+
+Overall: the strongest document. Its improvements over the spike are convincing (Kaiser resampler with an error budget, row 0 as the distortion
+sink, D_shift instead of a latency < L requirement, fades outside the analysis windows, SNR at the resolution used, Q10 instead of a broadband value).
+Problems: **one wrong detector** (slip), and **three direct contradictions with architecture v0.3** that have to be resolved before E0
+(contracts), otherwise worker-engine implements against two specs.
+
+### High
+
+- **E-1 E-26 doesn't detect a 1-sample clock slip.** A step of 1 sample in the middle of S = 12 segments leaves a maximum residual of **0.44
+  samples** against the linear fit (RMS 0.25; computed: step at s = 6 → 0.437, s = 3 → 0.486, S = 8 → 0.405), i.e. below the
+  threshold `max(0.5, 5·ρ)`. ρ_c = 0.25 also stays "valid" (≤ 0.5). The fit absorbs the step as ~1 ppm of apparent drift (S = 12: 0.96 ppm).
+  S11(a) (1 sample at 17 s ≈ segment 6) would therefore fail against this spec. Demand: detection on the **first differences**
+  Δλ_s = λ_s+1 − λ_s − ε·2L (a slip = a single outlier of ±1, noise ~ρ·√2) with a threshold of 0.5 samples, or a robust fit (Theil–Sen)
+  + residuals; S11 additionally with a slip at s = 1 and s = S−2 (edges) and with S = 8.
+- **E-2 Mic calibration: the engine-spec and the architecture say the opposite.** E-42: the engine applies cal (H̄^cal, `ir` from H̄^cal,
+  `calApplied` flag), and the design **never** applies it. Architecture §3.3: "Mic calibration is not applied in the engine", `ir` raw,
+  the design applies it in `spectra.py`. This is exactly the METHOD §3 class of bug (0× or 2×). Demand: **one** rule, written into both
+  documents and into the golden contracts (A19). My vote: the engine-spec variant (one place, visible flag), **plus**: `rew-import` (irs.npz,
+  without cal per METHOD §3) applies cal on import and sets `calApplied = true`; the design refuses `calApplied == false` without explicit confirmation.
+  T-4 (exactly-once test) checks it end to end.
+- **E-3 Cap: clamp vs reject, −30 vs −35.** E-11 "clamped to CAP + log", CAP = −30 code constant. Architecture v0.3: the governor **rejects**
+  (throws), SafetyPolicy strict by default **−35** (D-012 pending), −30 only as the absolute ceiling with the owner unlock. Demand: the engine-spec
+  adopts the architecture (reject; −35 strict default; −30 ceiling). Clamping hides wrong requests from test code.
+- **E-4 Timing convention for `t0`.** Engine-spec E-33: `t0 = D_shift/fs` = absolute since the playback start (contains the system latency, e.g.
+  0.55 s); the design reference t_ref = t_peak of the reference channel. Architecture §3.3: `t0S` relative to the reference arrival, IR rotated to
+  L/2. Both work, but the contract needs exactly one. Demand: the architect fixes it (my vote: the engine-spec variant — store absolute `t0` and
+  `tRefS` separately, the design computes relative; nothing gets lost) and adapts `Measurement`.
+
+### Medium
+
+- **E-5 The dead-man gate is missing from the engine-spec.** E-10/E-14 rely on main-thread scheduling (`src.stop` at the end, after 36 s).
+  Architecture v0.3 has the gate worklet (A-1). Demand: reference it in E-14, so nobody treats E-14 as sufficient.
+- **E-6 E-17 "the main thread checks contiguity"** ≠ architecture (worklet → engine worker directly). A minor contradiction, but clarify it.
+- **E-7 Departures from D-006 need a decision record.** §11.1–3 change D-006 (resampler, Hadamard rows, M = 8 for 4 channels, stimulus band) and the
+  US-001 ACs. I support the content. Demand: D-014 "supersedes D-006 in points …", PM adjusts the US-001 ACs, and flag it for owner review (D-006
+  came out of the owner's idea and the spike).
+- **E-8 Grade thresholds contradict the UX.** Engine E-37a: Q10 ≥ 30 good / 20–30 OK / 10–20 weak / < 10 unusable (4 grades). UX §2.4: median
+  over bins ≥ 30 / 15–30 / < 15 (3 grades, a different metric). Demand: the UX adopts Q10 and the engine grades; one table.
+- **E-9 The design method has no spec.** The engine-spec explicitly excludes the design (§10). For the new parts of US-003, nobody has defined the
+  method: head-position weighting (blend, transition), the **pre-ringing metric** (architecture and UX wait for the AE definition), make-up,
+  and **cut-only by construction** (T-3: windowing ripple produces +0.00x dB on flat rooms; a test with no tolerance blocks export). Demand: a short
+  `docs/design-spec.md` (or a section) from the AE before D3 starts; minimum: pre-ringing definition, the cut-only mechanism, the weighting blend.
+- **E-10 Post-roll vs unknown latency.** T_postroll = 1.5 s, but latency is only known after the first run (S9: 1.8 s → error). Demand: determine
+  latency once in Setup (Identify / level check gives D_env for free) and size the post-roll from it (latency + 0.5 s).
+
+### Low
+
+- **E-11** E-06 "bit-identical in Node and Chrome": `Math.sin/cos` aren't specified bit-exactly in ECMAScript; V8 uses the same fdlibm port in Node and
+  Chrome, but different V8 versions aren't guaranteed. Thanks to E-05 (X_c from the actual Float32 period) analysis is insensitive to it
+  (~−140 dB). So: golden hash (A18) per runtime, and between Node and Chrome a tolerance instead of bit identity.
+- **E-12** Window constraint E-20: drift shifts the windows over T_play by ε·T_play (100 ppm → 157 samples ≈ 3.3 ms). Negligible, but include it
+  in the constraint formula.
+- **E-13** E-37 `SNR_β = n_β·ΣŜ/ΣN̄` assumes noise independent between bins; time variance (air movement) is correlated between neighbouring bins →
+  SNR_β is optimistic. Fine as a display; don't use it as a hard gate without a margin.
+
+## 5. Architecture v0.4 (engine-spec adopted, read 2026-12-22)
+
+E-2 (cal in one place: engine), E-4 (`t0S = D_shift/fs`, `timeRefS`), clock slip in A5/A2 (S11a) adopted. Cap: clamp at plan time (`buildPlan`, logged,
+actual level in metadata) **plus** the governor rejects at play time on the actual buffer → acceptable, E-3 resolved.
+
+- **V-1 (high, for A8/D-GOLD-EA) Cal before window ≠ design_fir's cal after window — measured.** Script (throwaway, `/tmp/ad-calcheck/calcheck.py`,
+  run in `nix develop ~/hacks/rew-api`): REW IRs (irs.npz, MLP/P2/P5 × L/R/Sub), (A) `design_fir.fr()` as is vs (B) cal applied first on the full
+  IR length (as `engine/cal.js` would), then `fr()` without cal. Result:
+  - Mains in the correction range 150 Hz–12 kHz (variable smoothing): ≤ **0.002 dB**, harmless.
+  - **Sub in the correction range 30–250 Hz: up to 0.075 dB** (P2), maximum at 20–22 Hz with 0.12 dB; per bin (> −40 dB) up to 0.29 dB / 1.5°.
+    That's exactly the region the roll-off model (27–38 Hz), the all-pass and the sub level depend on.
+  - Mains at 20–22 Hz smoothed up to 3 dB (P5 R): irrelevant (below the correction range, crossed over), but it would show in a curve comparison.
+  - Cause: windowing (−20…+500 ms, 200 ms fade) and convolution with the zero-phase cal kernel don't commute; the long LF part of the kernel
+    meets the cut-off sub tail. Physically, B is the more correct variant.
+  Consequence: A8 (±0.05 dB) is at risk at the sub, and the test-plan tolerance D-GOLD-EA (taps ≤ 1e-6 × max) **fails for certain**.
+  Demand (to the QE/architect): golden = `design_fir` with **pre-calibrated** IRs and `CAL_INV = 1` (monkeypatch when generating) → the same algorithm as
+  einmessen, keep the 1e-6 tolerance; the deviation from the in-use `FIR_EA_*.wav` is checked **separately** with its own documented tolerance
+  (proposal: sub ≤ 0.15 dB at 20–40 Hz, otherwise ≤ 0.01 dB), and the AE confirms that it's acceptable.
+
+## 6. Architecture v1.0 (final, read 2026-12-22)
+
+- **V-1 resolved (conditional):** if the AE switches the order (architecture §10.4), A8 gets split as proposed in V-1. Currently the design applies cal after the window, bit-identical to `design_fir.fr()` → A8/D-GOLD-EA unaffected by the cal order.
+- Cap reject-only (also for an unlock above −30), timing `t0S + timeRefS` float64: resolved.
+- **V-2 (medium, open) "Nothing calibrated is ever stored" doesn't hold for DesignResult.** `curves.measured`, `measuredPerPosition`, `predicted*`
+  come out of `spectra.py`, so they're **calibrated**, and they're stored in IDB (`designs`) and exported. If the plot layer applies `applyCal` to
+  "everything that's a measured magnitude", the Design view shows 2× cal. Demand: (a) the invariant reads "**measurement data** is never
+  calibrated; DesignResult curves are calibrated (`micCal` recorded) and are never passed through `applyCal`"; (b) the A21 +3 dB hook explicitly
+  checks the **Design view plot** too (expected −3 dB, not −6), plus Analyze-average vs Design-measured overlay of the same positions agree
+  within 0.01 dB (shows 0×/2× between the two consumers).
+- **E-1 still open:** engine-spec v1.1 E-26 still has the residual threshold `max(0.5, 5ρ)`, which a 1-sample slip doesn't exceed (0.44). Waiting
+  for the AE.
+
+## 7. Test plan v2 (read 2026-12-22)
+
+T-1…T-13 **resolved** (checked against the text: T4-W as a precondition for T5, Q-SLIP ±1/4/64 at 3 positions, Q-CAL1 0×/1×/2×, Q-GATE, Q-FAULT a–e,
+Q-PLAN, Q-STIM-HASH, V-OFF-ENGINE truth −20 ms…+1.0 s, E-LIVE-0 go/no-go → owner item, P-BIG, D-PAR dip mask). D-GOLD-EA already verified
+(taps bit-identical to the in-use WAVs) — consistent with architecture v1.0 (cal after the window).
+- **T-3** depends on the AE (cut-only mechanism), see E-9.
+- Note: Q-SLIP ±1 will **fail** against engine-spec v1.1 E-26 (residual 0.44 < 0.5, E-1). That's intended: the test enforces the fix.
+- **A-19 (low):** Q-POLICY/§5.1 forbid files and URL/console, but not explicitly Playwright `page.route()` on `local/safety-unlock.json`
+  (a faked unlock over HTTP). Add one sentence to the forbidden list.
+
+## 8. Engine spec v1.2 + architecture v1.0.1 (read 2026-12-22)
+
+- **E-1 resolved:** new E-26 (common lag across channels, step model over all splits + edge test, threshold 0.5, `slip-detection-unreliable` at σ > 0.1).
+  Remaining limitation (accepted, low): a slip in the last ~40 % of the last segment stays undetected (error < 0.5 samples in a single segment).
+  Document it as a known limitation in E-26.
+- **E-2 resolved, decided against the AD vote, with good reason:** cal stays out of the engine/import, the design applies it after the window as design_fir does
+  (bit-faithful A8; consistent with my own V-1 measurement). V-2 resolved in architecture v1.0.1 (`source: 'measurement' | 'design'`, A21 extended).
+- E-3, E-4, E-5, E-7 (D-015), E-8 (Q10 grades in the UX), E-10 (post-roll from the level check): resolved.
+- Row assignment v1.2 ({1,2,3} at M = 4; {1,2,4,7} at M = 8, IM2 on unused rows): checked, plausible. The precondition "no digital summing into another
+  feed" is covered live by E-LIVE-1 (channel identity).
+- **E-9 / T-3 partially open (medium):** the cut-only mechanism has been decided (uniform trim −(max + 0.01 dB) across the set, `checks.cutOnlyTrimDb`), but it's
+  **not yet** in architecture `DesignResult.checks` or in test-plan D-CUT (grep: no hit). The pre-ringing definition and the head blend are with the architect;
+  `docs/design-spec.md` waits for the orchestrator. Needed before D3 (design extensions).
+
+## 9. Closures (2026-12-22)
+
+- **A-18 resolved:** `local/` and `vendor/pyodide/` are ignored (`git check-ignore -v` checked by the AD).
+- **E-9 cut-only part resolved:** `checks.cutOnlyTrimDb` is in architecture v1.0.2 (A8: trim = 0 expected, A9 full band 0–24 kHz). Checked against the
+  in-use WAVs (8× zero-padded DFT, `/tmp/ad-calcheck/maxgain.py`): max gain over 0–24 kHz = max over 10 Hz–20 kHz, EA Sub −0.153 dB @ 73 Hz,
+  Tops −1.65/−1.83 dB; EA0 the same → A8 (trim 0) and A9 (full band) are consistent, no hidden conflict at DC/Nyquist.
+- Next: challenge `docs/design-spec.md` (once it exists), later the Phase 7 review of the worker deliveries.
+- **A-19 resolved:** test plan v2.1, Q-POLICY: any faking of `local/safety-unlock.json` is forbidden (incl. `page.route()`), E2E asserts the real 404.
+- **Chain-check conflict (escalated by the QE to the orchestrator), AD position:** CLAUDE.md demands "check the chain state before any output"; D-007 forbids
+  changing REAPER state, and the test plan forbids any REAPER API call. A read-only reapy snapshot is only "read-only" by convention: reapy executes arbitrary
+  functions in REAPER, and a typo (`set_…` instead of `get_…`) changes state. If a snapshot gets approved: (1) a fixed whitelist of getter calls, no free
+  `reapy` access; (2) the script is reviewed by the AD before its first use (the QE has agreed); (3) it only compares against an owner-approved reference state and
+  aborts on any difference — it never "repairs". The level ladder (AE) without REAPER access is the safer default and is enough at −35 dBFS.
+
+## 10. Review `tests/live/chain_snapshot.py` (QE, before first use, 2026-12-22)
+
+Checked against the reapy source (`reapy/tools/network/server.py`, `socket.py`, `tools/json.py` in the installed python3 env): framing (8-byte LE
+length + JSON), greeting, `{"__callable__", module_name, name}` → `operator.attrgetter(name)(module)`, `input.args/kwargs`, result `type/value/traceback`:
+**matches the script.** `attrgetter` would resolve dotted names; the regex excludes dots → no access to attributes beyond `reascript_api`. The output-buffer
+indices (GetTrackName 2, TrackFX_GetParamName 4, GetFXName 3, GetTrackStateChunk 2) match the ReaScript Python signatures.
+
+The QE's questions:
+- **(a) GetTrackStateChunk:** read-only (no undo point with `isundo=False`), but it makes every plugin serialize its state (VST GetChunk) → a CPU spike
+  is possible, so it's only harmless **while nothing is playing** (that's the case: the check runs before the sound). OK. **But (must fix):** the return value is
+  ignored (`or ""`). If the 4 MB buffer is too small or the call fails, `chunk = ""` → `fileldr = []` and the hash of "" is stable → reference and check agree,
+  so **the FILELDR state (bypass = 0 dB!) is never checked and it still says GO.** Demand: `retval` must be true, the chunk starts with `<TRACK` and ends with `>`,
+  otherwise exit 2.
+- **(b) Pointer strings:** that's the normal ReaScript usage. RPR functions don't validate pointers; a stale pointer (track deleted between `GetTrack` and use)
+  could crash REAPER. With the owner away and a single pass, that's negligible (low). Optional: `ValidatePtr2(0, tr, "MediaTrack*")` as a whitelist exception.
+- **(c) Side effects of the whitelisted names:** none of the 17 functions changes project or audio state; `TrackFX_GetFormattedParamValue` only calls the plugin's
+  display formatter. No objection.
+
+Gaps (must fix before first use, medium):
+- **G-1 Level-relevant state outside the track chunk:** monitoring FX (master rec-FX chain, stored in `reaper-hwoutfx.ini`, not in the project) → add
+  `TrackFX_GetRecCount` (master) + names/enabled with index `0x1000000 + i`; the audio device → `GetAudioDeviceInfo("IDENT_OUT"|"IDENT_IN"|"SRATE"|"BSIZE")`;
+  transport → `GetPlayState()` must be 0 (REAPER isn't playing anything on top). Record input/arm/monitoring (`I_RECINPUT`, `I_RECARM`, `I_RECMON`) explicitly
+  as fields (they're in the chunk too, but then the diff only shows a hash).
+- **G-2 Whose reference?** The first `--reference` isn't protected (only `--force` on overwrite). Taken by an agent, it is "the state as the owner left it"
+  (D-007: the owner set it to be safe), **not** owner-approved. Demand: the reference contains `takenBy`, `approvedByOwner: false`; every live report names it;
+  the owner confirms it on return.
+- **G-3 Stability:** parameters that change by themselves (meter/GR parameters of limiters, LFOs) or GUI state in the chunk (`SEL`, FX window `FLOATPOS`/`SHOW`)
+  make `--check` permanently NO-GO. Fail-safe is right, but: run `--check` twice right after `--reference` (≥ 1 min apart); if there are differences, exclusions only
+  via an explicit, AD-reviewed list, never by loosening the comparison generally.
+
+Verdict: **approved after G-1, G-2 and the chunk retval check**; (b) optional.
+
+## 11. Design spec (`docs/design-spec.md`, v1, read 2026-12-22)
+
+Overall: tight and consistent with architecture v1.0.2 (transitionOct 1.0, PreRinging fields, cal after the window, trim). F-00 (every extension a no-op) is
+checkable; checked by the AD for the trim: EA/EA0 max gain over 0–24 kHz −0.15 / −1.65 dB → trim 0 (§9). F-51 (sub feed = L+R, +6.02 dB when averaging)
+is consistent with METHOD §10/§11.
+
+### High
+
+- **DS-1 The `live` preset doesn't meet D-003.** D-003 (owner): live = "short minimum phase, minimal latency", rationale "live mode needs latency < 20 ms".
+  Preset `live` = EA0 = **linear-phase** L-R4 crossover, `preS` 0.05 → **50 ms**; F-32/architecture `crossover.type` only knows `'lr-zero-phase'`. So the live
+  variant is **always** over budget (UX shows `! 50 ms > 20 ms` by default), the UX card is labelled "Live ─ minimum phase" (wrong: the XO is linear-phase),
+  and the UX inspector offers `Crossover phase (zero/minimum)`, which the design can't do. Demand: (a) F-32 gets `crossover.phase: 'zero' | 'minimum'`
+  (minimum phase from |HP|/|LP| via the cepstrum, i.e. the analog LR4 phase; HP+LP then sums as an all-pass with flat magnitude), preset `live` = everything minimum phase,
+  no AP, `preS` a few ms (the AE determines the value so that F-43 holds), latency < 20 ms; (b) EA0 stays as a reference preset (e.g. `short` / `dj-short`) for A8;
+  (c) if that isn't wanted in v1: record explicitly as an owner item that "live < 20 ms" isn't covered in v1, and correct the UX label.
+
+### Low
+
+- **DS-2** F-50: X lives on the rfft grid, "Σ over f ∈ FL" needs a rule (smoothed power at the FL points, as in design_fir, or bins in the band weighted by 1/f).
+  It determines the 0.5 dB rounding at the edge; please state it precisely.
+- **DS-3** F-11: "points within ±10 cm" can't be checked by the app (it doesn't know geometry); it's the user's flag `bassCluster`. Phrase it like that.
+- **DS-4** F-30 `'self'` with bass weighting on: the roll-off model then comes from the cluster, which is even more position-dependent (METHOD §8: a mode at the new seat
+  distorted the model). Warn when `modelSource = 'self'` and `bass.enabled` are combined.
+- **chain_snapshot.py fixes checked (2026-12-22): APPROVED for the first use.** Chunk check (retval, `<TRACK…>`, < buffer), G-1 (monitoring FX
+  `0x1000000+i`, GetAudioDeviceInfo IDENT_IN/OUT/SRATE/BSIZE/MODE, GetPlayState = 0, I_RECINPUT/ARM/MON), G-2 (takenBy/approvedByOwner=false in every
+  line), G-3 (`EXEMPT = ()`, procedure in the docstring) in the code. AD ran it: `--selftest` ok (20 names allowed, 13 refused); `unittest discover` 9/9 OK.
+  Note for the first real run: should the master track's chunk not start with `<TRACK`, that's fail-safe (exit 2), so don't loosen it, bring it to the AD.
+  Any change to `READ_ONLY` or `EXEMPT` → AD review.
+- **DS-1…DS-4 resolved (design-spec v1.1, checked 2026-12-22):** `crossover.phase` zero|minimum; presets dj = EA, short = EA0 (A8 reference), live = all minimum phase,
+  pre 5 ms, F-34 causal alignment (negative sub delay → mains delayed), latency ≤ 15 ms per filter. Propagated to architecture v1.0.3 (presets.json, getPresets)
+  and ux-spec v1.3 (three cards, "minimum phase" only on live). The live error target (≤ 0.1 dB / 2°) is still to be measured by the QE and confirmed by the AE (after D3).
+
+## 12. Phase 7: engine safety path (`src/engine/io/*`, `measure.js`, `plan.js`, read 2026-12-22)
+
+Benchmarks D-007, D-011, D-014, D-016 §2, architecture §3.1. **What holds** (checked in the code): no default fallback (`outputId` required, `'default'`
+refused, `new AudioContext({sinkId})` without a `setSinkId` fallback, `ctx.sinkId === outputId` check); destination channelCount = max(policy.channels) + 1
+(= 3, discrete), so outputs ≥ 4 physically don't exist; the AudioBuffer is zero-initialised; the gate is the only input of destination, capture has
+0 outputs, the analyser isn't connected onwards; the gate core runs on the audio thread, trips after 200 ms without a heartbeat + 50 ms fade, **latched**;
+it only re-opens via `arm`, which only `play()` sends **after** `governor.check()`; a heartbeat trip disarms the governor (checklist required again);
+`busy` prevents overlapping playback; `src.stop()` is scheduled at start; unlock parser rejects whole files, > −30 is impossible, `__proto__`/unknown keys
+are rejected; the level is reject-only in `buildPlan` and in the governor.
+
+### High (block the first sound)
+
+- **SP-1 The policy can be widened without `local/`: `governor.policy` is writable and `createSafetyPolicy()` is exported.**
+  `governor.policy = createSafetyPolicy({ outputLabels: ['USBStreamer'], channels: [0,…,7] })` (or `new SafetyGovernor({ policy: createSafetyPolicy(…) })`)
+  works from any module and from the console/`browser_evaluate`: the brand only proves "comes from safety-policy.js", not "comes from the owner file". The cap
+  stays ≤ −30, but **device and channels** become arbitrary → direct to the USBStreamer = REAPER's −27/−25 dB bypassed (CLAUDE.md). That contradicts
+  D-011/D-014 "not via console". Demand: (a) `createSafetyPolicy` not exported; the only browser path is `loadSafetyPolicy()`; tests get a Node-only
+  factory (`if (typeof window !== 'undefined') throw`); (b) SafetyGovernor holds the policy in a private field (`#policy`), getter only, instance `Object.freeze`;
+  (c) the adapter remembers the policy at `open()` and refuses `play()` if `governor.policy !== thatPolicy`. Plus a test: assignment/construction from the browser
+  context → SafetyError. **Residual risk, write it down honestly (D-014 + test plan §5):** arbitrary console code can always create its own `AudioContext`;
+  the governor protects against app bugs and app-API misuse, not against code written by hand. During T5, `browser_evaluate` is therefore limited to read-only queries.
+- **SP-2 "Only pink noise" is just a label.** `check()` checks `program.signalType ∈ {pink, multinoise}`, i.e. a self-declaration. Any buffer with RMS ≤ −35
+  (per period) and peak ≤ −12 dBFS plays, including a sine, click train, burst or DC (D-007 forbids exactly that). Demand: **provenance check** in the governor:
+  regenerate the expected buffer for the declared seed/level/plan (`channelStimulus`/`buildProgram`, a few ms per channel) and require every period of the buffer to be
+  bit-identical to `±period` (allowing only the sign pattern, or exactly `buildProgram` output); `pinkProgram` the same. Then the program carries seed/plan instead of
+  free buffers, or the governor builds the buffers itself.
+- **SP-3 Fade and window parameters come from the caller and aren't checked.** `program.fade` (fadeInEndFrame = 0 → no fade-in, a step at full level),
+  `program.playFrames` (not compared with the buffer length or maxDurationS) and `program.periodSamples` (the RMS window: with L ≫ buffer length the governor
+  measures the RMS of the **whole** buffer → 10 % of the buffer at −25 dBFS and the rest silent counts as −35) are taken unchecked. `buildPlan` also allows
+  `tFadeS` down to 1 sample ("(0, 0.05]"). Demand: the governor requires `fade.fadeFrames = round(0.05·fs)` (exactly T_fade, engine-spec §0), `fadeInEndFrame =
+  fadeFrames`, `fadeOutStartFrame = playFrames − fadeFrames`, `playFrames === buffer.length`, `playFrames/fs ≤ maxDurationS`; RMS over a **fixed** sliding
+  window of 65536 samples (hop ≤ 16384), independent of `periodSamples` (for the periodic stimulus every such window is exactly the level, including across sign changes);
+  `buildPlan` `tFadeS === 0.05`.
+
+### Medium
+
+- **SP-4 Peak limit −12 dBFS is 23 dB above the cap.** The stimulus has crest ≤ 14 dB (E-03.6), so its peak is ≤ level + 14. A check of only −12 allows bursts.
+  Demand: additionally `peak ≤ declared + 14.0 + 0.1 dB` (crest rule), and keep −12 as an absolute ceiling. Largely redundant once SP-2 is in, but cheap.
+- **SP-5 `'^BlackHole'` is too broad.** It also matches "BlackHole 2ch" and user-named aggregate/multi-output devices ("BlackHole + USBStreamer" would play into
+  BlackHole **and** directly into the interface). Demand: strict policy `^BlackHole 16ch$` (D-007: the owner's routing uses 16ch).
+
+### Low
+
+- **SP-6** `rawInputOk` accepts `undefined` for EC/NS/AGC (`!== true`); E-16 demands `false`. Chrome reports the fields, so in practice it's ok, but compare strictly with `=== false`.
+- **SP-7** Answers to the orchestrator's questions: multiple channels = per channel ≤ cap (acoustic sum +4.8 dB at 3 ch, engine-spec §1.4: intended); rapid re-arm:
+  overlaps are prevented by `busy`, the gate re-opens only via `play()` → ok.
+- **AE on SP-3/SP-4/SP-2 (2026-12-22):** T_fade fixed at 50 ms ✓; peak ≤ min(level + 14.1 dB, −12 dBFS) ✓; provenance = regeneration from the plan, bit-identical/SHA-256 ✓.
+  RMS window per the AE: maximum over complete periods L, shorter than L → whole buffer without fades. **AD condition for the re-review:** L comes from the
+  **validated plan** of the regenerated program (65536 | 131072), never from `program.periodSamples`. With the provenance check in place, my fixed-window proposal and the AE rule
+  are equivalent; the AE rule applies.

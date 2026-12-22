@@ -1,0 +1,952 @@
+# einmessen — UX specification
+
+Owner: UX Specialist (advisory). Implemented by worker-ui (`src/ui/`, `index.html`, `src/styles/`).
+Status: v1.5, 2026-12-22 (AD challenge X-1…X-12 incorporated, docs/challenges.md §3; AE answers incorporated, engine-spec §5; presets dj/dj-lowlatency/live per design-spec v1.1). Questions go to the UX Specialist; changes to this file go through the UX Specialist.
+
+Owner requirement (verbatim): *"Make sure the UI looks slick, is usable and easy to understand, tooltips everywhere, good
+flows, good information density suitable for engineers."*
+
+Sources: `README.md`, `docs/project/decisions.md` (D-001…D-010), `../rew-api/design/METHOD.md` (§ numbers below refer to it),
+`spike/README.md`, mugge web UI (`../mugge/src/web-ui/static/style.css`) for visual kinship.
+
+Numeric thresholds and method details were confirmed by the audio engineer (v1.2, `docs/engine-spec.md` §5). The UI keeps them
+in one config object rather than scattered literals; where the engine computes a value (grades, SNR, pre-ringing), the UI
+displays the engine's value and never recomputes it.
+
+---
+
+## 0. Principles
+
+1. **Safety beats speed.** Nothing produces sound without an explicit, labelled action that says what will play, where, how
+   loud and for how long. STOP is always visible and always works (Esc).
+2. **One screen, no hunting.** Each step fits on a 1440×900 laptop screen without page scrolling. Panels scroll internally
+   if they have to.
+3. **Fast path by default, depth on demand.** Defaults reproduce the METHOD.md pipeline. Every advanced parameter is
+   one click away (a "Details" disclosure), never in the way.
+4. **Every number explains itself.** Hover or focus on any value shows what it is, its unit, how it was computed and, where
+   it matters, why. (§3)
+5. **Status is never colour-only.** Colour + glyph + text, always.
+6. **Nothing is lost.** Autosave to IndexedDB after every measurement and every parameter change. Reloading the page
+   returns to the exact state (except that output is always stopped).
+7. **Results are traceable.** Every plot and metric shows which measurements and parameters it came from, and becomes
+   visibly *stale* when they change.
+
+### 0.1 Scope priorities (AD X-1)
+
+worker-ui builds **P0 first, completely and correctly**, before any P1. P2 isn't built in US-002.
+P0 = needed for a US-002 acceptance criterion or for safety. P1 = if time allows. P2 = later.
+
+| Feature (section) | Prio |
+|---|---|
+| Shell: top bar, step nav with badges, status bar, landing/sessions (§1.1, §1.2) | P0 |
+| All safety UX: STOP/Esc/Space, output band, level control with cap, before-any-sound checklist, start-button rules, fixed durations, hidden-tab stop, device-loss stop (§5) | P0 |
+| Setup: devices, channel map (≤ 4 channels; roles L/R/Sub), cal file + orientation, level check, identify, room noise (§1.4) | P0 |
+| Measure: position list with MLP ★ and grades, guidance card text, live input meter, segmented progress, result card Keep/Redo/Discard (§1.5) | P0 |
+| Measure: top-down schematic with the suggested pattern (static) | P1 |
+| Measure: start delay, auto-keep countdown, quality-matrix toggle | P1 |
+| Analyze: magnitude with smoothing, phase, group delay, SNR, IR/ETC, positions/average overlays, shared cursor + hover readout, presets, wheel/box zoom, double-click reset (§1.6, §4) | P0 |
+| Analyze: markers A–D, position-spread readout, normalise, SPL unit | P1 |
+| Design: variant cards with latency, pre-ringing, max cut, max gain/cut-only, fit; target preset + numeric parameter form; predicted response; compare two variants (§1.7) | P0 |
+| Design: modified-from-default dots, sub alignment scan plot, correction-filter / GD / filter-IR panels | P1 |
+| Design: draggable target/range/crossover handles, undo/redo | P1 (numeric fields are P0) |
+| Export: filter zip, metadata preview, session file export/import (§1.8) | P0 |
+| Tooltips on every control/term/number + glossary overlay (§3) | P0 |
+| Empty and error states (§6.1, §6.2) | P0 |
+| Keyboard: Esc, Space-stop, 1–5, `?` | P0 |
+| Keyboard: the rest of §6.3 | P1 |
+| Layout ≥ 1280 and 1024 (§6.4) | P0 |
+| Tablet 768–1023, touch | P1 |
+| Phone < 768, `dim`/`daylight` themes, plot PNG/CSV export, speaker drag on the schematic, C role | P2 (C role: P1 if the design supports it) |
+| Live TF (§1.5), roles Sub 2/Fill/Delay, > 4 channels, log sweep, Send to mugge | P2 (US-007 / later) |
+
+---
+
+## 1. Information architecture and flows
+
+### 1.1 App shell
+
+```
+┌ Top bar (44px) ─────────────────────────────────────────────────────────────────────────────────┐
+│ ◉ einmessen  Venue ▾ │ 1 Setup ✓ │ 2 Measure 5/7 │ 3 Analyze │ 4 Design ↻ │ 5 Export │  [Output panel] [■ STOP] │
+├──────────────┬──────────────────────────────────────────────────────────────┬────────────────────┤
+│ Left rail    │ Main area (plots, guidance)                                  │ Inspector          │
+│ 248px        │ flexible                                                     │ 320px              │
+│ channels,    │                                                              │ parameters,        │
+│ positions,   │                                                              │ metrics,           │
+│ trace toggles│                                                              │ key/value rows     │
+├──────────────┴──────────────────────────────────────────────────────────────┴────────────────────┤
+│ Status bar (24px): ● 48000 Hz · Out: BlackHole 16ch (3/16) · In: UMIK-1 · Cal ✓ · Drift 8.07 ppm · DSP ready · Saved 12:41 │
+└─────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+- **Step nav** (tabs in the top bar): numbered 1–5, each with a status badge:
+  `✓` complete, `n/m` progress, `↻` stale (inputs changed since last compute), `!` warning, `✕` blocking error, none = not started.
+  Steps are never locked. Going to a step whose inputs are missing shows its empty state (§6.1) with a button to the step
+  that provides them.
+- **Venue ▾**: session menu (rename, new session, open recent, duplicate, export/import session file, delete with confirm).
+- **Output panel** (top bar, right): always shows the global output state (§5). **STOP** sits to its right, always enabled.
+- **Status bar**: system facts, each with a tooltip. Click on an item jumps to where it is configured.
+- **Left rail / inspector** content depends on the step. Both collapse (`[` and `]` keys, chevron buttons); state remembered.
+
+### 1.2 Landing (no session open)
+
+Centered card, max width 560px:
+- **New venue session**: name field (default `Venue 2026-12-22`), Create.
+- **Continue**: the last session, with name, date, "7 positions · 3 channels · 2 variants".
+- Recent sessions list (max 8), each openable; "Import session file…".
+- Footer line: "Runs entirely in your browser. Nothing is uploaded." (tooltip: "Audio, measurements and filters stay in this
+  browser's storage (IndexedDB) unless you export them.")
+
+### 1.3 Primary path vs deep dive
+
+**Primary path ("venue under time pressure")** — target: first usable filter set in ≤ 15 minutes for 3 channels and 7 positions (a UX goal, not a test criterion).
+
+1. Setup: pick devices → channel map (auto-proposed L/R/Sub for ch 1/2/3) → load cal file → safety checklist → room noise
+   (5 s silent) → level check per channel → "Ready to measure".
+2. Measure: guided positions, one explicit Start per position, auto-keep good runs, auto-advance guidance.
+3. Analyze: skip it if you like; it opens with spatial average + quality matrix, so a glance is enough.
+4. Design: defaults computed automatically as soon as ≥ 3 positions exist **and no output is active** (queued otherwise,
+   §5.3); three variant cards (DJ / DJ low latency / Live) ready.
+5. Export: "Download all variants (.zip)".
+
+A **Guide strip** (one line, 32px, below the top bar, dismissible per session) shows the single next action on the primary
+path: e.g. `Next: place the mic at P3 (20 cm left of head) and press Measure P3`, with a button that performs focus/navigation
+(never playback — the user still presses the actual Start).
+
+**Deep dive**: same views, with "Details" disclosures opened, per-position plots, phase/group delay/IR panels, parameter
+editing, variant comparison. Disclosure state is remembered per session. There is no separate "expert mode" toggle.
+
+### 1.4 Step 1 — Setup
+
+Main area is a vertical checklist of five sections. Each section header has a status chip (`✓ ok` / `! check` / `✕ needed` /
+`— not started`) and collapses to one summary line when complete. Inspector: "System facts" (sample rate, base latency,
+output channel count, input track settings), each with tooltip.
+
+**1. Audio devices**
+- Button `Allow microphone access` (only if permission not granted; explains: "Needed to list devices by name and to record.").
+- `Output device` select, `Input device` select (mic), `Input channel` (1/2; default 1, tooltip on UMIK reporting 2 channels).
+- `Open audio` creates the AudioContext. Result row: `48000 Hz ✓ · 16 output channels · base latency 21.3 ms`.
+- Blocking checks (shown as red rows with a fix hint, never as alerts): sample rate ≠ 48000; output channels < mapped channels;
+  mic track reports echoCancellation/noiseSuppression/autoGainControl ≠ false.
+
+**2. Channel map** — a table, one row per output channel of the device (show 1–8 by default, "Show all 16"). **v1: at most 4 channels enabled** (one Hadamard-4 run per position).
+
+| Column | Content |
+|---|---|
+| On | checkbox: channel is part of this venue |
+| Ch | output channel number (mono) |
+| Name | editable text, default from role (`L`, `R`, `Sub`) |
+| Role | select, v1: L, R, Sub (P0), C (P1, a main channel, only if the design supports it). Sub 2, Fill, Delay are P2 (need delay alignment to the mains, which the design doesn't do yet). Role decides colour (§2.3), assessment band and correction range defaults (§5 of METHOD) |
+| Group | Tops / Sub (for the level relation and the crossover); derived from role, overridable |
+| Chain gain | optional number, dB, e.g. `−27`: the fixed gain after the browser during measurement. Metadata only; it documents the Tops/Sub relation (METHOD §1) |
+| Identify | button `▶ 1 s` plays 1 s pink noise on this channel at the current level. Disabled until the safety checklist is done |
+
+Below the table: `3 channels enabled → 1 run per position (all channels at once)`. A 5th checkbox is disabled with the tip "v1 measures up to 4 channels at once, so their relative timing is exact. More channels need a larger Hadamard pattern (later)."
+
+**3. Microphone & calibration**
+- `Load calibration file…` (drag-and-drop too). Shows: file name, sensitivity line if present (`Sens Factor = −1.37 dB`),
+  a 120px-high mini plot of the curve (20 Hz–20 kHz, ±5 dB), point count.
+- `Orientation`: 0° (on-axis, pointing at the speakers) / 90° (pointing up). Must match the cal file; tooltip.
+- No file: yellow `! No calibration — highs will be off by the mic's own response` and the session carries `uncalibrated`
+  into every plot title and the export metadata.
+
+**4. Safety & level** (§5 has the details)
+- Safety checklist (once per session, §5.2), hard cap display, global level control, per-channel trims.
+- Level check: per channel `▶ Level check` (continuous pink noise, auto-stops after 30 s), live mic meter with target zone.
+
+**5. Room noise**
+- `Record room noise (5 s, silent)` — no output; records the mic only. Result: `Room noise −79.0 dBFS RMS (A: …)`, and a small
+  spectrum (1/3 oct) used later as the noise reference in SNR displays. Re-run any time; timestamped.
+
+Footer: primary button `Ready to measure →` (enabled when sections 1–4 are ✓; 3 and 5 can be skipped with a warning).
+
+### 1.5 Step 2 — Measure
+
+Layout: left rail = **position list**; main = **guidance + run panel**; inspector = **run parameters + last-run quality**.
+
+**Position list** (left rail). One row per position:
+```
+★ P1  MLP          ● ● ●   12:31
+  P2  cluster +10 cm L  ● ● ◐  12:33
+  P3  cluster +10 cm R  — — —
+```
+- Dots = per-channel quality grade in channel order (filled ● good, half ◐ usable, ring ○ poor; colour + glyph, §2.4).
+- ★ marks the head position (MLP). Exactly one. A `◎` tag marks **cluster** membership (user tag per position, pre-set from
+  the position pattern; MLP is always in the cluster). Right-click/`⋯` menu: rename, set as MLP, toggle cluster, re-measure, exclude from average
+  (row greyed, struck), delete (confirm).
+- `+ Add position` at the bottom. Multi-select with Shift/Ctrl for batch exclude.
+- Above the list: a **quality matrix** toggle that turns the list into a positions × channels grid of SNR numbers.
+
+**Guidance card** (main, top):
+- Big heading: `Next: P3 — 10 cm right of head, ear height`.
+- A top-down schematic (240×240px) of the listening area: head at center, suggested pattern of points (MLP; 4-point cluster at
+  ±10 cm; wide ring at ~40–50 cm), done points filled, next point pulsing ring, excluded points struck. Speakers drawn as
+  channel-coloured triangles if the user has placed them (P2: dragging speakers on the schematic).
+- Constant reminder line: `Mic: same orientation as P1 (0°), ear height, nothing within 50 cm.`
+- Pattern selector (Details): `Head cluster + wide (7)` (default), `Wide only (5)`, `Custom`. Default order: P1 MLP, P2–P5 the
+  cluster at 10 cm left / right / front / back, P6–P7 wide points at 40–50 cm (up to 4 wide). All in the ear-height plane (no
+  height offsets: they barely change the bass modes and only add HF comb variation), same mic orientation throughout.
+- Rationale tooltip on the pattern: METHOD §2 and §12.
+
+**Run panel** (main, below guidance):
+- Live input meter (horizontal, full width, 28px): RMS bar + peak hold tick + numeric `−42.3 dBFS RMS / −30.1 peak`; markers for
+  room noise and the clip threshold (−1 dBFS); target zone shaded (RMS ≥ room noise + 25 dB, peak ≤ −12 dBFS: the pink crest of ~13 dB plus the 3-channel sum). Tooltip:
+  "A rough guide. The real verdict is the Q10 grade after the run." If calibrated,
+  second numeric `≈ 74 dB SPL` with tooltip on the assumption.
+- **Primary button** (explicit start, §5.3): `▶ Measure P3 · L R Sub · −40 dBFS · 33 s`.
+  Secondary: `Start delay` select 0 / 3 / 5 / 10 s (lets the user step away from the mic; the countdown is cancellable with Esc).
+- **Progress** while running: segmented bar, one cell per segment (blocks × 4 segments); cells fill as captured; the current one
+  shows a sweep animation. Above it: `Block 2/3 · segment 3/4 · 00:14 left`. Next to it the live mic meter keeps running, and
+  a per-segment flag appears if a segment clips or is unusually loud (`! noise event in block 2 seg 1`).
+- After the run (≈ 1 s analysis): **result card** with the quality summary:
+  - Per channel row: colour chip, name, grade, `Q10 30–250 Hz: 38 dB` (its correction band), lag spread, arrival `+12.41 ms`.
+  - Run row: drift `8.07 ppm`, residual `0.1 ppm`, clipping `none`, noise events `0`.
+  - Buttons: `Keep` (default focus), `Redo`, `Discard`. Good runs are kept automatically after 3 s (cancellable,
+    visible countdown on the Keep button); usable/poor runs wait for a decision. Redo never auto-starts — it goes back
+    to the armed state with the Start button.
+  - Poor runs give the likely cause in one line: "Sub SNR low below 40 Hz → raise level or add blocks" / "Clipping → lower level
+    by 6 dB" / "No arrival on R → check routing/amp".
+
+**Inspector (Measure):** run parameters — channels in this run (checkboxes, max 4 per run), blocks (1–10, default 3) with
+resulting duration, period length (65536, read-only, Details), stimulus `Periodic pink noise (multi-noise + Hadamard)`;
+`Log sweep` greyed out with tooltip "Planned; not available yet". Below: the last run's raw numbers (all metrics, monospace).
+
+**Live view — P2, US-007, not built in v1** (toggle in the Measure header, `Live TF`): continuous multi-noise, a magnitude plot with coherence fade and
+an SNR band updated every block (10.9 s at 3 channels). It's output, so the same start
+rules apply. Auto-stops after 120 s; "+60 s" button extends. Not used for the design; `Snapshot` saves it as a position.
+
+### 1.6 Step 3 — Analyze
+
+Layout: left rail = **what to show**; main = **plot stack**; inspector = **readout & metrics** for the cursor and selection.
+
+Left rail:
+- **Channels**: one row per channel, colour swatch, name, visibility checkbox, solo button (`S`).
+- **Positions**: checkbox list with ★ MLP; quick buttons `All` `None` `MLP` `Cluster` `Wide`; excluded positions shown greyed.
+- **Traces**: `Individual positions` (thin), `Spatial average` (bold, default on), `Weighted average (head)` (if weighting set
+  in Design), `Room noise` (dashed grey, on SNR panel only).
+- **Smoothing**: segmented control `None` `1/48` `1/24` `1/12` `1/6` `1/3` `Var` (default `Var` = METHOD §4 variable
+  smoothing). Applies to magnitude; phase/group delay use complex smoothing (tooltip).
+- **Level**: `dB (relative)` / `dB SPL` (only if calibrated) and `Normalise at` (off / 1 kHz / band average).
+
+Main plot stack — panels share one frequency axis and one cursor (§4). Panel selector chips at the top:
+`Magnitude` (always), `Phase`, `Group delay`, `SNR`, and a separate tab `Impulse / ETC` (time axis). Default stack:
+Magnitude (60 % height) + SNR (20 %); adding Phase or Group delay splits the remaining height. Max 4 panels.
+
+Inspector (Analyze):
+- **Cursor readout** (mirrors the hover box, sticky): frequency, then one row per visible trace with value and SNR.
+- **Markers** (pinned with `M` or click): up to 4, with Δ dB / Δ f between two markers.
+- **Per-channel summary**: arrival time and relative delay re the reference channel (`Sub +0.424 ms re L`), polarity guess,
+  band SNR (LF/MF/HF), level in assessment band.
+- **Position spread**: at the cursor frequency, min/max/σ across included positions per channel (engineers use this to see
+  where an average fits nowhere — METHOD §12).
+
+### 1.7 Step 4 — Design
+
+Layout: left rail = **variants**; main = **target editor + predicted response** (+ optional filter/IR panels); inspector =
+**parameters** for the selected variant.
+
+**Variants (left rail)**: cards, one per variant. Default three, from the presets (design-spec v1.1): `dj`, `dj-lowlatency`, `live`.
+```
+┌ DJ ─ linear phase + LF phase correction ──────┐
+│ Latency  Tops 500.0 · Sub 500.0 ms            │
+│ Pre-ring −21 dB · 180 ms   Max gain −0.04 ✓   │
+│ Max cut  −14.2 dB @ 47 Hz  Fit ±1.5 dB        │
+└───────────────────────────────────────────────┘
+┌ DJ low latency ─ linear-phase crossover, 50 ms┐
+│ Latency  Tops 50.0 · Sub 50.0 ms              │
+│ ...                                           │
+└───────────────────────────────────────────────┘
+┌ Live ─ minimum phase ─────────────────────────┐
+│ Latency  Tops 1.0 · Sub 0.2 ms  ✓ ≤ 10 ms     │
+│ ...                                           │
+└───────────────────────────────────────────────┘
++ New variant   ⧉ Duplicate   Compare ▾
+```
+- **Latency is shown per filter** (per output file/group), because in `live` the mains can carry the sub-alignment delay
+  (up to +10 ms). The card shows each filter's latency; the budget check uses the largest. The tooltip explains which part is
+  pre-delay and which is alignment delay.
+- Only the `live` preset may be labelled "minimum phase". `dj-lowlatency` is labelled "DJ low latency — linear-phase crossover, 50 ms" (it has
+  crossover pre-ringing). Labels come from the presets, never from the UI.
+- Numbers in the sketch are illustrative. `Pre-ring` on the card = `preEnergy30msDb · onsetMs` (worst channel of the variant); an onset with |value| < 2 ms is shown
+  as `none (< 2 ms)` (the metric's resolution: a pure delay reads about −1.3 ms because of the Hilbert tail);
+  the tooltip lists all four pre-ringing metrics per channel (§3.3).
+- Click selects; Shift+click adds a second for **Compare** (overlays both predicted responses, second one dashed, and puts
+  the metric cards side by side with differences highlighted).
+- Template on `+ New variant`: one per preset (`DJ`, `DJ low latency`, `Live`, labels from presets.json) plus `Custom`.
+- Cut-only status on each card: `Max gain −0.04 dB ✓ cut only`. If it were ever > 0 dB: red `✕ boost +0.3 dB @ 12 kHz — export
+  blocked` (D-002). The export of that variant is disabled.
+- Latency over budget shows `! 12 ms > 10 ms budget` (budget per filter, from the preset: `live` ≤ 10 ms; editable in Details).
+- Warning `fir-truncation-large` (from the design: the FIR deviates > 0.2 dB / 2° from the ideal), on the card and in *Filter*:
+  `! Filter is truncated — increase latency (pre-delay) or disable phase correction.` The value line names the worst deviation
+  and its frequency.
+- Warning `alignment-at-range-limit` (from the design), on the card and in *Sub*: `! Sub/mains offset is bigger than the live
+  latency budget — move the sub or use another preset.` The chosen delay is shown as clamped at the limit.
+
+**Main area**:
+1. **Target editor** (magnitude plot with the spatial average per channel, the target curve, and the corrected prediction):
+   - Target curve as a white dashed line with draggable handles: tilt corner (200 Hz), tilt slope, shelf gain, shelf low corner
+     (40 Hz) and high corner (120 Hz). Dragging snaps to 0.5 dB / 1/24 octave (Alt for free). Numeric fields mirror every handle.
+   - Presets select: `Harman-style +5 dB (A)` (default), `Harman-style +8 dB (B, loudness)`, `Flat`, `Custom`.
+   - **Target level**: horizontal line labelled `Target level −62.3 dB (auto: 10th pct, dips excluded)`. Toggle Auto/Manual;
+     manual makes it draggable. Points excluded as dips are drawn as small grey ticks on the frequency axis (Details).
+   - **Correction ranges** per channel as translucent bands on the x axis in the channel colour (sub 30–250 Hz, mains
+     150 Hz–12 kHz), edges draggable. Outside: hatched "held" region.
+   - **Crossover** marker: vertical line at 200 Hz with `L-R4 200 Hz` label, draggable; **Sub HP** marker `L-R8 22 Hz`.
+2. **Prediction panel** (default visible below): predicted response per position (thin) and average (bold) for the summed
+   system (L+Sub, R+Sub, combined), measured average before correction (thin, 40 % opacity) and target. A ±dB deviation band
+   (shaded, 1/6-oct) around the target. Toggle `Per channel / Summed`.
+3. Optional panels (chips): `Correction filter` (magnitude of C, cut only, 0 dB line emphasised), `Group delay before/after`,
+   `Filter IR` (time axis with pre-ringing region shaded, see §4.5), `Sub alignment scan` (loss in dB vs delay −10…+20 ms,
+   both polarities as two traces, chosen point marked).
+
+**Inspector (Design)**, grouped, each group collapsible, every field with tooltip and a "modified from default" dot that
+resets on click:
+- *Target*: preset, tilt (dB/oct, corner Hz), shelf (dB, corners Hz), target level (auto/manual, percentile, dip rule).
+- *Averaging*: positions included (link to Analyze); **Bass from head cluster** on/off (default off in the presets, so EA stays
+  reproducible) and its blend frequency (default 150 Hz; 1-octave raised-cosine crossfade in log f, 106–212 Hz, power domain).
+  Cluster set = MLP + cluster positions at equal weight; broad set = all positions at equal weight. Per-position weights only
+  under Advanced. If ≥ 3 cluster positions incl. MLP exist and it's off, show a hint `Head cluster available — use it for the
+  bass?`; with < 3 the switch is disabled with the reason.
+- *Smoothing*: variable (1/24 below 150 Hz → 1/6 at 600 Hz → 1/3 from 2 kHz), editable breakpoints in Details.
+- *Correction*: ranges per channel, correction smoothing (9-point boxcar ≈ 1/11 oct), optional cut floor.
+- *Crossover*: type (L-R4), frequency, phase (zero = linear phase after pre-delay, with pre-ringing / minimum = no pre-ringing,
+  phase rotation at the crossover). `crossover.phase` in the design.
+- *Sub*: HP (L-R8 22 Hz), delay and polarity: `auto (scan)` → result `inverted, +0.92 ms`, manual override.
+- *LF phase correction*: on/off, roll-off model source (this session / another session file), continuation slope (40 dB/oct),
+  fade band (38–41 Hz).
+- *Filter*: pre-delay PRE (= latency), post window, fades, length → taps (read-only).
+- *Metrics* (read-only block, monospace, all with tooltips): latency, pre-ringing (all four numbers, see `metric.pre-ringing`), max cut, max gain,
+  fit error band, GD 32–50 Hz after correction, sub delay/polarity, summation loss (mean / worst), make-up gain proposal.
+
+Recompute: parameter edits recompute the selected variant automatically (debounced 300 ms). While computing, the affected
+plots show a thin progress line on top and keep the old traces at 50 % opacity; metrics show `…`. Ctrl+Z / Ctrl+Shift+Z undo
+and redo parameter changes (per session, 50 steps).
+
+### 1.8 Step 5 — Export
+
+Single panel, two columns.
+- Left: variant checklist (only cut-only-valid variants enabled), per variant: files that will be written, e.g.
+  `FIR_DJ_Tops.wav (stereo L/R, 57 600 taps)`, `FIR_DJ_Sub.wav (mono)`, `meta.json`, `README.txt`, in
+  `einmessen_<session>_DJ.zip` (names per architecture §6; rew-api's `switch_variant.py` and the REAPER setup expect `FIR_<variant>_{Tops,Sub}.wav`). Layout option: `Tops stereo + Sub mono` (default,
+  METHOD §9) / `One file per channel`.
+- Format line (read-only defaults): `WAV · 48 kHz · 32-bit float`.
+- **Metadata preview** (right, monospace, collapsible JSON-like key list): latency (pre-delay), sub delay/polarity, make-up gain
+  proposal per group, measurement chain gains, cal file, positions used, design parameters, cut-only check, app version.
+  A clear note: `Gains in the metadata are proposals for the target system; they're not applied inside the WAV.` (AD S-5)
+- Buttons: `Download selected (.zip)` (primary), `Download session file (.einmessen.zip)` (all measurements + parameters),
+  `Send to mugge` (disabled; tooltip: "Needs the mugge adapter (F-037). Not available yet.").
+- After download: toast `Saved einmessen_Venue_DJ.zip (4 files, 1.9 MB)`.
+
+---
+
+## 2. Layout and visual design system
+
+### 2.1 Character
+
+Dark, quiet, precise. Chrome is low-contrast navy so the traces carry the colour. No gradients except the plot fade-by-
+coherence. Visual kinship with mugge: same surface palette and JetBrains Mono for numbers, mugge's lilac as the interactive
+colour. einmessen uses a proportional UI font for labels (mugge is all mono) for better readability and density.
+
+### 2.2 CSS variables
+
+```css
+:root {
+  /* Surfaces (mugge purple-navy) */
+  --bg:            #0c0b14;   /* app background */
+  --bg-panel:      #131221;   /* rails, inspector, cards */
+  --bg-elevated:   #1e1e30;   /* menus, tooltips, dialogs */
+  --bg-plot:       #0e0d18;   /* plot canvas */
+  --bg-input:      #0f0e1a;
+  --bg-hover:      #22223a;
+  --bg-selected:   #2a2648;
+  --border:        #2c2b42;   /* hairlines between panels */
+  --border-strong: #4a4866;   /* inputs, focusable outlines */
+
+  /* Text */
+  --text:          #d4d8e0;   /* primary, 12.9:1 on --bg-panel */
+  --text-dim:      #9aa3b2;   /* labels, units, 6.9:1 */
+  --text-micro:    #747d8e;   /* axis ticks, captions, 4.5:1 minimum, never for values */
+  --text-on-accent:#0c0b14;
+
+  /* Interactive */
+  --primary:       #b39ddb;   /* buttons, links, focus, selected tab */
+  --primary-strong:#c9b8ec;   /* hover */
+  --primary-dim:   #7e57c2;
+  --focus-ring:    0 0 0 2px var(--bg), 0 0 0 4px var(--primary);
+
+  /* Semantic status (never used for traces) */
+  --ok:            #79e25b;
+  --warn:          #e2c039;
+  --error:         #ff5d52;
+  --error-bg:      rgba(255, 93, 82, 0.14);
+  --warn-bg:       rgba(226, 192, 57, 0.12);
+  --ok-bg:         rgba(121, 226, 91, 0.10);
+  --stale:         #8a94a4;
+
+  /* Output state */
+  --live:          #f0a030;   /* output active band, playing indicators */
+  --live-bg:       rgba(240, 160, 48, 0.16);
+  --stop:          #e5453a;   /* STOP button fill, nothing else */
+  --stop-hover:    #ff5d52;
+  --cap-hatch:     repeating-linear-gradient(135deg, rgba(229,69,58,.35) 0 4px, transparent 4px 8px);
+
+  /* Channel colours (Okabe-Ito based, see 2.3) */
+  --ch-l:      #56b4e9;   /* sky blue */
+  --ch-r:      #e69f00;   /* orange */
+  --ch-sub:    #2fc79a;   /* bluish green (lightened #009e73 for dark bg) */
+  --ch-c:      #f0e442;   /* yellow */
+  --ch-sub2:   #cc79a7;   /* reddish purple */
+  --ch-fill-l: #7fa8ff;   /* light blue */
+  --ch-fill-r: #ff8a5c;   /* vermillion, lightened */
+  --ch-other:  #c8c8d0;   /* neutral */
+  --trace-target: #f2f2f7; /* target curve, dashed */
+  --trace-noise:  #6b7585; /* room noise, dashed */
+
+  /* Plot */
+  --grid-major: rgba(200, 205, 214, 0.16);
+  --grid-minor: rgba(200, 205, 214, 0.06);
+  --axis-text:  var(--text-micro);
+  --cursor:     rgba(242, 242, 247, 0.55);
+  --band-fill:  rgba(242, 242, 247, 0.07);   /* ±dB deviation band, held regions */
+
+  /* Typography */
+  --font-ui:  system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-num: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;  /* bundled woff2 from mugge, OFL */
+  --fs-micro: 10.5px;  /* axis ticks */
+  --fs-small: 11.5px;  /* captions, status bar, units */
+  --fs-base:  13px;    /* body, controls, tables */
+  --fs-mid:   15px;    /* section headings, card titles */
+  --fs-large: 18px;    /* guidance heading */
+  --fs-hero:  28px;    /* big readouts (meter value, countdown) */
+  --lh:       1.4;
+
+  /* Spacing (4px grid) */
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 20px; --sp-6: 24px; --sp-8: 32px;
+  --radius-s: 3px; --radius: 5px; --radius-l: 8px;
+
+  /* Sizes */
+  --topbar-h: 44px; --guide-h: 32px; --statusbar-h: 24px;
+  --rail-w: 248px; --inspector-w: 320px;
+  --ctl-h: 28px;            /* dense controls on fine pointers */
+  --hit-min: 28px;
+
+  /* Motion */
+  --dur-fast: 120ms; --dur: 200ms;
+  --ease: cubic-bezier(.2, .7, .2, 1);
+}
+@media (pointer: coarse) { :root { --ctl-h: 40px; --hit-min: 44px; --fs-base: 14px; } }
+@media (prefers-reduced-motion: reduce) { :root { --dur-fast: 0ms; --dur: 0ms; } }
+```
+
+(P2) Optional theme variants via `[data-theme]` on `<html>` (settings menu): `dim` (text −20 % luminance, for very dark rooms) and
+`daylight` (light surfaces, for open-air setups in sun; channel colours swap to the darker Okabe-Ito originals). Only the
+variables change; components never hard-code colours.
+
+### 2.3 Channel colours
+
+- Colour is assigned by **role**, not by channel number, so `Sub` looks the same in every session and in mugge later.
+- L sky blue / R orange / Sub bluish green are distinguishable under protanopia, deuteranopia and tritanopia (Okabe-Ito set),
+  and each has ≥ 5:1 contrast on `--bg-plot`.
+- Redundancy: every trace has a direct label at its right end (name, in its colour, `--fs-small`) when ≤ 6 traces are visible;
+  legend chips always carry the name. Hovering a legend chip or rail row highlights the trace and dims the rest to 25 %.
+- Status colours (`--ok/--warn/--error`) and `--live` are never used for traces. Channel orange ≠ live amber in context: amber
+  appears only in the chrome (output band), orange only in plots and channel chips.
+
+### 2.4 States
+
+| State | Visual |
+|---|---|
+| Idle | neutral chrome; output panel shows `Output off` with a grey ○ |
+| Armed (Start button focused/ready) | primary button in `--primary`, label states exactly what plays |
+| Countdown | output panel and button show `Starts in 3…` in `--live`, Esc cancels |
+| Playing | top bar gets a 3px `--live` bottom border; output panel turns into the live band (§5.4); favicon gets an amber dot; title `● einmessen — playing` |
+| Analysing | thin indeterminate `--primary` line under the top bar; affected panels at 50 % opacity |
+| Done/ok | `✓` in `--ok` + text |
+| Warning | `!` in `--warn` on `--warn-bg` + text + fix hint |
+| Error / blocking | `✕` in `--error` on `--error-bg` + text + fix hint + action button |
+| Stale | badge `↻` + `--stale` italic caption "Inputs changed — recomputing" or "Out of date — Recompute" |
+| Disabled | 40 % opacity, `cursor: not-allowed`, tooltip says **why** it is disabled and what enables it |
+
+Quality grades (per channel per position): `● good`, `◐ usable`, `○ poor`, drawn in `--ok`/`--warn`/`--error` with the glyph.
+Grades come from the engine (engine-spec §5, E-37a). The grade figure is **Q10**: the 10th percentile of the SNR at 1/12-octave
+resolution over 1/12-octave bands within the channel's correction band (sub 30–250 Hz, mains 150 Hz–12 kHz). Thresholds:
+good ≥ 30 dB, usable 20–30, poor < 20, `no signal` < 3 dB (shown as `✕ no signal`). Caps and overrides:
+- input peak ≥ −1 dBFS → poor (warning); ≥ 0.99 FS → `✕ invalid` (no grade, must redo);
+- lag spread > 0.5 samples (mains) / > 2 samples (sub) → usable at best;
+- |drift| > 100 ppm or residual > 0.1 ppm → usable at best; clock discontinuity (lag step) → `✕ invalid`.
+The result card names the rule that capped a grade (e.g. `usable — lag spread 0.8 samples`).
+
+### 2.5 Typography and number formatting
+
+- Labels in `--font-ui`; **every number** in `--font-num` with `font-variant-numeric: tabular-nums`; units in `--text-dim`,
+  separated by a thin space (U+2009): `−40.0 dBFS`.
+- Real minus sign U+2212 for negatives; explicit `+` where sign matters (gains, deltas, delays): `+0.92 ms`.
+- Frequency: < 100 Hz → 1 decimal (`63.2 Hz`), 100–999 → integer (`250 Hz`), ≥ 1 k → `1.25 kHz`, `12.5 kHz` (3 significant digits).
+- dB: 1 decimal; metrics checked against limits (max gain) 2 decimals. ms: 3 decimals < 1 ms, 2 < 10 ms, 1 ≥ 10 ms.
+  ppm: 2 decimals. Samples: 2 decimals. Taps: integer with thin-space thousands separator (`57 600`).
+- Right-align numeric columns; align on the decimal point by fixed decimals.
+
+### 2.6 Components (densities)
+
+- Buttons: height `--ctl-h`, padding 0 12px, radius `--radius`. Primary = filled `--primary` with `--text-on-accent`;
+  secondary = outline `--border-strong`; quiet = text only. Danger (delete) = outline `--error`. STOP is unique (§5.1).
+- Inputs: numeric fields are 72px wide, mono, right-aligned, unit suffix inside the field in `--text-dim`. Arrow keys step
+  (1 unit), Shift+arrows ×10, Alt+arrows ×0.1. Scrubbing by dragging the label horizontally.
+- Segmented controls for 2–7 exclusive options; selects beyond that.
+- Key/value rows: 22px high, label left `--text-dim`, value right mono `--text`.
+- Cards: `--bg-panel`, 1px `--border`, radius `--radius-l`, padding `--sp-3`.
+- Focus ring: `--focus-ring` on all focusable elements, visible on keyboard focus (`:focus-visible`) only.
+
+---
+
+## 3. Tooltip system
+
+### 3.1 Behaviour
+
+- **Every** control, technical term, column header, metric and displayed number has a tooltip. Disabled controls say why.
+- Trigger: mouse hover after 350 ms (instant when another tooltip was open < 500 ms ago); keyboard focus: immediate; touch:
+  long-press 400 ms on controls, tap on dotted-underlined terms. Dismiss: mouse leave (with 100 ms grace), blur, Esc.
+  (Esc also stops output. Both are intended: stopping is always safe.)
+- Technical terms in running text get a 1px dotted underline in `--text-dim` and are focusable (tabindex 0).
+- ARIA: the trigger has `aria-describedby` pointing to a `role="tooltip"` element. Tooltips contain no interactive elements
+  (the glossary link is the `?` panel, not inside the tooltip).
+- Placement: above by default, flips to stay on screen; 8px offset; max width 340px; `--bg-elevated`, 1px `--border-strong`,
+  radius `--radius`, padding 8px 10px, shadow `0 6px 20px rgba(0,0,0,.5)`.
+- Plots don't use tooltips for data; they use the hover readout (§4.3). Axis labels and legend chips do have tooltips.
+
+### 3.2 Format
+
+```
+Term or control name                         [shortcut]
+Short line: what it is / what it does. ≤ 90 characters.
+Why: one line on why it matters or why this default. (optional, --text-dim)
+Value: −40.0 dBFS RMS = −39.98 exactly; computed from … (numbers only, --font-num)
+```
+- Title in `--fs-base` semibold, short line `--fs-base`, why/value lines `--fs-small`.
+- Tooltip texts live in **one** data table keyed by term id (e.g. `term.snr`, `ctl.blocks`, `metric.latency`); views reference
+  keys, never inline strings. The glossary panel (`?` key or `?` icon in the top bar) renders the same table, searchable,
+  grouped as in §3.3. A unit test checks that every key referenced in the views exists and every interactive element has one.
+- For numbers, the *Value* line is generated: the precise value (more decimals), the unit, and the source ("from 3 blocks, P3,
+  1/24-oct smoothing").
+
+### 3.3 Glossary (tooltip texts)
+
+Short line, then *Why* line. Use these texts verbatim; improve wording only through the UX Specialist.
+
+**Safety and level**
+
+| Key | Term | Short | Why |
+|---|---|---|---|
+| `term.dbfs-rms` | dBFS RMS | RMS level relative to digital full scale, per channel, before the interface. | Pink noise at −30 dBFS RMS has peaks around −18 dBFS. |
+| `term.hard-cap` | Hard cap | Highest output level the app will ever send, per channel. The level control can't pass it. | The amp chain is far more powerful than needed. The cap protects speakers and ears from a typo. |
+| `ctl.level` | Output level | Pink-noise level per channel for level checks and measurements. Changes ramp over 50 ms. | Start low; raise until the mic is ~30 dB above room noise. |
+| `ctl.trim` | Channel trim | Per-channel offset below the global level (0 to −20 dB). Never above it. | Lets you lower one loud channel without breaking the cap. |
+| `term.fade` | Fade | Every start and stop ramps the gain over 50 ms. | Avoids clicks that would stress drivers. |
+| `ctl.stop` | STOP | Stops all output now (50 ms fade). Always available. [Esc; Space while playing] | Space stops even while you type in a field during output; that's intended. |
+| `term.direct-output` | Direct output | Sending straight to the interface bypasses any attenuation in a DAW or mixer. | With a DAW in between, its fixed gain is part of the measurement chain. |
+| `term.chain-gain` | Chain gain | Fixed gain between the browser and the speakers during measurement, e.g. −27 dB. | The filters correct relative to the level at measurement. The Tops/Sub relation must be kept. |
+| `ctl.level-check` | Level check | Plays continuous pink noise on one channel, auto-stops after 30 s. | Set the level by watching the mic meter, not by ear. |
+| `ctl.identify` | Identify | Plays 1 s pink noise on this channel only. | Confirms routing: exactly one speaker must sound. |
+| `term.room-noise` | Room noise | Mic level with all outputs silent, 5 s average. | Sets the SNR baseline. Measure again if the room gets louder. |
+| `term.clipping` | Clipping | Input sample at or above −1 dBFS. The run is graded poor. | Clipped samples corrupt the transfer function at all frequencies. |
+| `ctl.start-delay` | Start delay | Wait before playback starts, with a visible countdown. Esc cancels. | Step away from the mic so you aren't part of the measurement. |
+
+**Devices and calibration**
+
+| Key | Term | Short | Why |
+|---|---|---|---|
+| `term.sample-rate` | Sample rate | Audio clock of the AudioContext. Must be 48 000 Hz. | Filters are designed and exported at 48 kHz. |
+| `term.base-latency` | Base latency | Output buffering reported by the browser. | Irrelevant for timing: delays are measured acoustically. |
+| `term.discrete-channel` | Discrete output channel | One interface output, addressed alone, with no up/down-mix. | Each speaker must be driven on its own. |
+| `term.channel-map` | Channel map | Which output channel drives which speaker, with its name and role. | Role sets colour, bands and crossover side. |
+| `term.role` | Role | Function of the speaker: L, R, C, Sub, Fill, Delay. | Sets defaults: assessment band, correction range, crossover side. |
+| `term.input-processing` | Input processing | Echo cancellation, noise suppression and auto gain must be off. | Any of them changes the signal and invalidates the measurement. |
+| `term.cal-file` | Calibration file | The mic's own frequency response, from the manufacturer (per serial number). | Applied by the app. Without it, the filters would also "correct" the mic. |
+| `term.sensitivity` | Sensitivity | Mic level offset in the cal file, used for the SPL estimate. | Only affects absolute SPL, not the correction. |
+| `term.orientation` | Mic orientation | 0°: pointing at the speakers. 90°: pointing up. Must match the cal file. | The cal file belongs to one orientation; the wrong one shifts the highs. |
+| `term.uncalibrated` | Uncalibrated | No cal file loaded. Results include the mic's response. | Acceptable for bass work; highs may be off by a few dB. |
+
+**Measurement method**
+
+| Key | Term | Short | Why |
+|---|---|---|---|
+| `term.multi-noise` | Multi-noise | All channels play at once, each its own periodic pink noise; separated exactly afterwards. | 3 channels in 33 s, with identical geometry and timing reference. |
+| `term.periodic-noise` | Periodic pink noise | Noise that repeats exactly every 65 536 samples (1.365 s), with an exact pink (−3 dB/oct) spectrum. | Periodic → every FFT bin is exactly excited; no window leakage. |
+| `term.period` | Period length | 65 536 samples = 1.365 s at 48 kHz. Frequency resolution 0.73 Hz. | Delay + room decay must fit in one period. |
+| `term.hadamard` | Hadamard pattern | Each channel's sign flips over 4 segments in a unique orthogonal pattern. | Summing with the right signs cancels the other channels exactly. Up to 4 channels per run. |
+| `term.segment` | Segment | One step of the Hadamard pattern: the period played twice (2.73 s). | — |
+| `term.block` | Block | 4 segments = one complete Hadamard pattern (10.9 s). More blocks → more SNR. | Each doubling of blocks gains ~3 dB SNR. |
+| `term.cyclic-prefix` | Cyclic prefix | The first of the two periods in a segment is discarded; only the second is analysed. | The room reaches steady state first, so delay and decay up to 1.365 s don't leak between segments. |
+| `term.separation` | Channel separation | How far the other channels are suppressed in one channel's result. | ~60 dB measured; limited by noise and drift, not by the method. |
+| `term.drift` | Clock drift | Rate difference between the output and mic clocks, in ppm. | Separate USB devices drift 5–11 ppm; uncorrected, it smears the result. |
+| `term.residual-drift` | Residual drift | Drift left after correction. Should be ≈ 0 ppm. | Proves the correction worked. |
+| `term.drift-correction` | Drift correction | Lag fit across segments, then resampling (Lanczos-3) before separation. | Restores sample-accurate timing over a 33 s run. |
+| `term.arrival` | Arrival | Time of the first direct sound, from output to mic. | Absolute value includes interface and DAW delay; only differences matter. |
+| `term.relative-delay` | Relative delay | Arrival time difference to the reference channel, within one run. | The sub alignment uses it. Only meaningful if the mic didn't move during the run. |
+| `term.timing-reference` | Timing reference | All channels of one run share one recording, so their relative timing within that run is exact. | Replaces REW's acoustic reference; no loopback needed. That's why v1 measures all channels in one run. |
+| `term.lag-spread` | Lag spread | Variation of the arrival across blocks, in samples. | > 1 sample means the mic or something in the chain moved. |
+| `term.noise-event` | Noise event | A segment with clearly more noise than the others. | A cough or door; redo if it hits the sub's band. |
+| `term.log-sweep` | Log sweep | Exponential sine sweep; separates distortion from the IR. | Planned. Not allowed in autonomous tests. |
+| `term.live-tf` | Live TF | (US-007, later) Continuous multi-noise with a transfer function updated every block. Auto-stops after 120 s. | Quick checks while moving the mic or adjusting speakers. |
+
+**Analysis**
+
+| Key | Term | Short | Why |
+|---|---|---|---|
+| `term.tf` | Transfer function | Output-to-mic response per channel: magnitude and phase per frequency. | Everything the design sees: speaker + room + chain. |
+| `term.magnitude` | Magnitude | Level of the transfer function, in dB. | — |
+| `term.phase` | Phase | Phase of the transfer function, wrapped to ±180°, arrival delay removed. | Shows crossover and alignment behaviour; HF phase is position-dependent. |
+| `term.phase-unwrapped` | Unwrapped phase | Phase without the ±180° jumps. | Makes slopes (delays) readable. |
+| `term.group-delay` | Group delay | Delay per frequency: −dφ/dω, in ms, after 1/12-oct complex smoothing. | Shows the sub's roll-off lag (e.g. 70 ms at 32 Hz) and what the phase correction removes. |
+| `term.ir` | Impulse response | Response to a single click, in time. t = 0 is the shared timing reference. | Shows arrival, reflections and decay. |
+| `term.etc` | ETC | Energy-time curve: envelope of the IR in dB. | Makes reflections and noise floor visible over 60–80 dB. |
+| `term.snr` | SNR per frequency | Signal-to-noise of the averaged result, from the block-to-block variation, at the plot's current smoothing. | A broadband figure hides that the sub's noise lies in its own band; per frequency tells you where to trust the curve. |
+| `term.q10` | Q10 | 10th percentile of the 1/12-oct SNR within the channel's correction band. Good ≥ 30 dB, usable 20–30. | The weakest tenth of the band decides, so a single noisy sub-band can't hide behind a good median. |
+| `term.coherence` | SNR-based coherence (γ²) | Coherence per measuring block (~11 s), 0–1: γ² = SNR_blk/(1+SNR_blk), SNR_blk = SNR − 10·log10(blocks). Not from a cross-spectrum. | The familiar Smaart-style reading. SNR (of the averaged result) is what matters for the design. |
+| `ctl.fade-coherence` | Fade by coherence | Draws low-SNR parts of a trace transparent: full opacity at ≥ 20 dB SNR (at the current smoothing), 15 % at 0 dB. | Unreliable data shouldn't look as solid as reliable data. |
+| `term.spatial-average` | Spatial average | Power average (mean of |H|²) over included positions, per channel. Phase isn't averaged. | One point is dominated by local interference; the average shows what a filter can fix for the area. |
+| `term.weighted-average` | Bass from head cluster | Below the blend frequency (150 Hz) the average uses only MLP + cluster positions; above, all positions. 1-octave crossfade. | Below ~150 Hz positions differ by up to 24 dB; the average should fit where the head is. Needs ≥ 3 cluster positions incl. MLP. |
+| `term.mlp` | MLP | Main listening position: where the head is. Marked ★. | Reference for guidance and weighting. |
+| `term.cluster` | Cluster | Positions tagged as the head cluster (◎), set from the pattern, editable per position. MLP is always included. | Used for the bass when "Bass from head cluster" is on. |
+| `term.position-spread` | Position spread | Min, max and σ across positions at the cursor frequency. | Large spread → no single filter fits all positions there. |
+| `term.smoothing` | Fractional-octave smoothing | Averages the response over a band 1/n octave wide around each frequency. | Fine where room modes are real and fixable, broad where only tonal balance is audible. |
+| `term.var-smoothing` | Variable smoothing | 1/24 oct below 150 Hz → 1/6 at 600 Hz → 1/3 from 2 kHz. | Matches modal vs statistical room behaviour and hearing. Validated by leave-one-out. |
+| `term.complex-smoothing` | Complex smoothing | Smoothing of the complex response (used for phase and group delay). | Smoothing magnitude alone would make phase meaningless. |
+| `term.room-mode` | Room mode | Resonance between room surfaces; a narrow peak with long decay, minimum phase. | A cut there fixes level and shortens the decay. |
+| `term.null` | Null | Cancellation dip at a position. | Boosting can't fill it; cut-only leaves it alone. |
+| `term.schroeder` | Transition frequency | Frequency above which the room behaves statistically, not modally (a few hundred Hz). | Below: correct narrowly. Above: correct broadly. |
+| `term.noise-floor` | Noise floor | Level of the IR before the arrival, re peak. | ~−80 dB for mains is clean; the sub is higher because room noise is in its band. |
+| `term.normalise` | Normalise | Shifts all traces so they meet at a frequency or band. | Compare shapes, not levels. Off for absolute comparisons. |
+
+**Design**
+
+| Key | Term | Short | Why |
+|---|---|---|---|
+| `term.target` | Target curve | The in-room response the correction aims for. | A flat in-room response sounds thin; listeners prefer a gentle downward tilt with extra bass. |
+| `term.tilt` | HF tilt | Slope above the corner, in dB/oct (default −1 dB/oct above 200 Hz). | Simplified Harman in-room slope. |
+| `term.bass-shelf` | Bass shelf | Extra level in the bass: full below the low corner, 0 dB at the high corner. | +5 dB is the middle of the preference range; more feeds room modes. |
+| `term.target-level` | Target level | Vertical position of the target, shared by all channels. Auto: 10th percentile of measurement − target, dips excluded. | Cut-only: everything above the target is cut down; a low percentile flattens most of the response. One level so sub and mains meet at the crossover. |
+| `term.dips-excluded` | Dips excluded | Points > 3 dB below the running ½-oct median don't count for the target level. | A single room null would otherwise pull the whole target down by 3–4 dB. |
+| `term.assessment-band` | Assessment band | Range used to set the target level (sub 32–180 Hz, mains 250 Hz–10 kHz). | Only where the speaker works and the measurement is reliable. |
+| `term.correction-range` | Correction range | Where the correction acts (sub 30–250 Hz, mains 150 Hz–12 kHz). Outside, its value is held. | Above ~12 kHz the measurement depends on mic angle; below 30 Hz the sub produces nothing. |
+| `term.held` | Held | Outside the range the correction stays at its edge value instead of returning to 0 dB. | Returning to 0 dB would create an artificial peak. |
+| `term.cut-only` | Cut only | The correction never goes above 0 dB at any frequency, checked after windowing. | Boosts cost headroom and sub excursion, can't fill nulls and add ringing. Owner decision (D-002). |
+| `metric.max-cut` | Max cut | Deepest attenuation of the correction, with its frequency. | Deep cuts are usually room modes. Check that they aren't at a position-specific peak. |
+| `metric.max-gain` | Max gain | Highest gain of the final filter, 10 Hz–20 kHz. Must be ≤ 0 dB. | Proves cut-only survived windowing. Export is blocked above 0 dB. |
+| `ctl.cut-floor` | Cut floor | Deepest cut allowed (optional). | Limits the effect of a cut that only one position needs. |
+| `term.min-phase` | Minimum phase | Filter with the least possible delay for its magnitude. No pre-ringing. | Room modes and roll-offs are minimum phase, so a min-phase cut fixes their level and phase. |
+| `term.linear-phase` | Linear phase | Filter with constant delay at all frequencies (symmetric IR). Adds latency and pre-ringing. | A linear-phase crossover sums with no phase rotation. |
+| `term.zero-phase` | Zero phase | Designed with no phase; becomes linear phase once shifted by the pre-delay. | — |
+| `term.crossover` | Crossover | Splits sub and mains: L-R4 at 200 Hz, zero phase by default. | L-R4 magnitudes add up to exactly 1, so the sum is flat. 200 Hz is where the mains start working properly. |
+| `term.sub-hp` | Sub high-pass | L-R8 at 22 Hz on the sub. | Below ~20 Hz the measurement is only room noise; that energy costs headroom. |
+| `term.sub-align` | Sub delay & polarity | Delay (−10…+20 ms, whole samples) and polarity chosen by a scan over all positions. | One position alone would put a notch where another position's optimum is. |
+| `metric.summation-loss` | Summation loss | Level lost vs perfect in-phase summation of mains and sub, 90–400 Hz, mean over positions. | 0 dB = perfect. The scan minimises it. |
+| `term.lf-phase` | LF phase correction | All-pass that removes the sub roll-off's group delay; identical in all channels. | Kick and bass sound tighter. Costs pre-ringing and latency (D-004). |
+| `term.rolloff-model` | Roll-off model | Minimum-phase model of the sub's low-end roll-off, continued at 40 dB/oct below 27 Hz. | The phase correction inverts it. Taken from a clean seat if a room mode distorts this one. |
+| `metric.pre-ringing` | Pre-ringing | Filter energy before the main impulse (broadband, t re the design's t = 0). Card: energy earlier than −30 ms re total, and onset = earliest point the envelope reaches −40 dB. | The price of linear phase and LF phase correction (D-004). Shown so you can choose. |
+| `metric.pre-energy-5` | Pre-energy (−5 ms) | Energy arriving more than 5 ms early, dB re total. | Mostly the linear-phase crossover. |
+| `metric.pre-energy-30` | Pre-energy (−30 ms) | Energy arriving more than 30 ms early, dB re total. | Mostly the LF phase correction. |
+| `metric.pre-peak` | Pre-peak | Highest envelope level earlier than −5 ms, dB re the maximum. | A single loud pre-echo is more audible than spread energy. |
+| `metric.pre-onset` | Pre-ringing onset | Earliest time the envelope reaches −40 dB re maximum, in ms before t = 0. Below 2 ms: `none (< 2 ms)`, the metric's resolution. | How far ahead of the beat the filter starts to sound. |
+| `term.pre-delay` | Pre-delay | Time before the filter's main peak. Room for pre-ringing. | Equals the latency. Cut too short, the filter deviates. |
+| `metric.latency` | Latency | Delay this filter adds to the signal, in ms: pre-delay plus any alignment delay it carries. Shown per filter. | Live use needs ≤ 10 ms per filter; DJ playback can take 500 ms. |
+| `warn.fir-truncation` | Filter truncated | The finished FIR deviates more than 0.2 dB / 2° from the ideal filter. | Usually the pre-delay is too short for the phase correction: increase latency or disable phase correction. |
+| `term.taps` | Taps | Filter length in samples (48 kHz). 57 600 taps = 1.2 s. | Long is fine; CPU isn't the limit, latency is (D-005). |
+| `term.windowing` | Windowing | Cuts the filter to length with raised-cosine fades. | Can slightly change the response; that's why max gain is checked after it. |
+| `term.prediction` | Prediction | Each position's measurement × filter, summed per output combination. | What the filter will do, before you play it. |
+| `metric.fit` | Fit | Range of the predicted average around the target, 1/6 oct, within the correction range, room nulls excluded. | ±1.5 dB is a good result. |
+| `metric.gd-low` | Low-end group delay | Group delay 32–50 Hz after correction (min…max). | Shows the effect of LF phase correction (e.g. 33–55 ms → −3…+8 ms). |
+| `metric.makeup` | Make-up gain | Proposed gain to restore loudness: level change 500 Hz–2 kHz, pink-weighted, rounded to 0.5 dB. | Metadata for the target system; not applied in the WAV. |
+| `term.variant` | Variant | One complete filter set for one application: DJ, DJ low latency or Live. | Different uses need different trade-offs (D-003). |
+| `term.stale` | Out of date | Inputs (positions, parameters) changed since this was computed. | — |
+
+**Export and session**
+
+| Key | Term | Short | Why |
+|---|---|---|---|
+| `term.wav-float` | WAV 32-bit float | 48 kHz, IEEE float, no normalisation. | Lossless, preserves the exact gain; most convolvers read it. |
+| `term.metadata` | Metadata (.json) | Latency, delays, polarity, gain proposals, parameters and sources of a variant. | Everything the target system needs to use the files correctly. |
+| `term.session-file` | Session file | All measurements and parameters of this venue in one file. | Re-open later, on another machine, or redesign without re-measuring. |
+| `term.autosave` | Autosave | Saved in this browser after every completed measurement and every change. | A reload keeps your work. Clearing browser data deletes it; export a session file for safekeeping. |
+| `term.dsp` | DSP engine | Python (numpy/scipy) running in the browser via Pyodide. Loads in a few seconds when first needed. | No server: your data stays in the browser. Offline only if the app ships Pyodide locally (status bar shows the source). |
+
+Every displayed metric not in this table still needs a tooltip (short line + value line). The worker-ui adds the key, and the
+UX Specialist reviews the text at PR time.
+
+---
+
+## 4. Plot conventions
+
+### 4.1 Frequency axis (all frequency plots)
+
+- Log scale, default 20 Hz–20 kHz. Panels in a stack share the axis, zoom and cursor.
+- Grid: major lines at 100, 1 k, 10 k (`--grid-major`); minor at 20…90, 200…900, 2 k…9 k, 20 k (`--grid-minor`).
+- Labels: `20 50 100 200 500 1k 2k 5k 10k 20k` in `--axis-text`, `--fs-micro`, mono. Unit `Hz` once at the right end.
+- Presets (buttons above the plot, also keys): `Full` 20–20k, `Sub` 15–300 Hz, `XO` 80–500 Hz, `Mains` 100 Hz–20 kHz.
+
+### 4.2 Value axes
+
+| Panel | Default range | Grid | Notes |
+|---|---|---|---|
+| Magnitude | auto-fit to a 50 dB window, rounded to 5 dB; range buttons 30 / 50 / 80 dB | minor 5 dB, labels 10 dB | dB relative unless SPL selected |
+| Correction filter | +3 … −24 dB | 3 dB | 0 dB line in `--text-dim` 1px solid, region above 0 dB tinted `--error-bg` |
+| Phase | −180…+180°, wrapped | 45°, labels 90° | Arrival delay removed per channel (toggle). Wrapped jumps are not drawn as vertical lines |
+| Group delay | auto, clamp −20…+120 ms; buttons `±10` `±50` `0–120` | 5/10 ms | Values where SNR < 15 dB hidden (not faded): group delay is a phase derivative and very noise-sensitive |
+| SNR | 0…60 dB | 10 dB | Shaded `--warn-bg` below 10 dB ("unreliable"), label on the band |
+| IR | linear, ±1 normalised to the largest peak in view | 0.25 | |
+| ETC | 0…−80 dB | 10 dB | Noise floor per channel as a dotted line |
+
+- Y axis label vertical at the left (`dB`, `°`, `ms`), ticks right-aligned, mono.
+- Shift+wheel zooms Y around the cursor, Shift+drag pans Y; `Y` key re-fits Y.
+
+### 4.3 Cursor and hover readout
+
+- Vertical crosshair across all panels of the stack at the pointer frequency (`--cursor`, 1px).
+- Readout box follows the pointer (flips sides near edges), `--bg-elevated`, mono:
+  ```
+  63.2 Hz                         ±1/48 oct
+  ■ L avg      −58.4 dB   SNR 41
+  ■ R avg      −57.9 dB   SNR 39
+  ■ Sub avg    −49.2 dB   SNR 33
+  - - Target   −52.0 dB
+  ```
+  One row per visible trace in legend order, values at the snapped frequency (nearest point of the plotted grid; for raw data the
+  bin). Individual position traces collapse into one row per channel: `L P1…P7  −63.1 … −52.7 dB` (min…max) unless ≤ 3 positions.
+  Each panel's own value appears in the same box (phase, GD, SNR columns) when those panels are visible.
+- A dot marks each trace's value at the cursor.
+- Keyboard: with a plot focused, ←/→ move the cursor by 1/48 oct (Shift: 1/6 oct), Home/End to the range edges; the readout
+  is mirrored in the inspector and announced via `aria-live="polite"` (throttled to once per 500 ms).
+
+### 4.4 Interaction
+
+- Wheel: zoom X around the pointer. Drag: box-zoom (X only by default; Shift adds Y). Middle-drag or Space+drag: pan.
+- Double-click: reset to the current preset. `F` key: fit.
+- Touch: pinch zoom X, one-finger drag moves the cursor, two-finger drag pans, double-tap resets.
+- Click: pin a marker (max 4, labelled A–D); markers are vertical lines with value flags; drag to move, Delete to remove.
+- Legend: chips at the plot's top-left, one per visible trace group; click toggles visibility, Alt+click solos, hover highlights.
+- (P2) Every plot has a `⋯` menu: `Copy as PNG`, `Export CSV (visible traces)`, `Reset view`.
+
+### 4.5 Traces
+
+| Trace | Style |
+|---|---|
+| Spatial average (per channel) | 2px, channel colour, 100 % |
+| Weighted average | 2px, channel colour, dashed 8-3 |
+| Individual positions | 1px, channel colour, 35 %; MLP 1.5px 70 %; hovered position 1.5px 100 % with its name in the readout |
+| Target | 1.5px `--trace-target`, dashed 6-4 |
+| Prediction (after) | 2px channel colour (or `--trace-target`-tinted white for the summed system) |
+| Measured before (in Design) | 1px channel colour, 40 % |
+| Compare variant B | same as A but dashed 3-3 |
+| Room noise | 1px `--trace-noise`, dashed 2-3 |
+| Correction filter | 1.5px channel colour; held region dotted |
+| Deviation band | `--band-fill` area, ±dB around target |
+
+- **Fade by coherence** (default on, toggle `C`): per-segment opacity from the SNR **at the plot's current smoothing** (engine
+  E-37: n_bins·ΣŜ/ΣN̄, not raw per-bin SNR): 100 % at ≥ 20 dB, linear down to 15 % at 0 dB. Applied to magnitude and phase traces; group delay hides low-SNR points instead. The SNR panel shows the real
+  numbers, so the fade is a cue, not the only information.
+- Drawing: canvas with devicePixelRatio scaling; lines with round joins; traces downsampled to the plotted log grid
+  (≥ 2 points per pixel column, min/max preserved) so 2^18-bin data stays fast.
+
+### 4.6 Impulse / ETC view
+
+- X axis in ms; t = 0 is the shared timing reference. Presets: `Arrival` −5…+20 ms, `Room` −20…+500 ms (default),
+  `Full` −1000…+1000 ms; for designed filters `Pre-ring` −PRE−50…+100 ms.
+- Grid: 1 / 5 / 10 / 50 / 100 ms depending on zoom (aim for 6–10 labelled lines).
+- Toggle segmented `IR` / `ETC`. Per channel overlay, same colours.
+- Annotations: arrival marker per channel (small triangle on the X axis in channel colour, label `Sub +0.42 ms re L`);
+  analysis window (−20…+500 ms) drawn as shaded fades at both ends; noise floor dotted line (ETC).
+- For filter IRs: the pre-ringing region (from onset to the main peak) is tinted `--warn-bg` with its metric label.
+
+---
+
+## 5. Safety UX
+
+### 5.1 STOP
+
+- Always in the top bar, right-most, 96×32px (44×44 minimum on touch), fill `--stop`, white `■ STOP` bold, never disabled,
+  never hidden, never covered by a dialog (dialogs leave the top bar uncovered; the backdrop starts below it).
+- Esc stops from anywhere, including inside text fields and dialogs. Space also stops **while output is active** (captured
+  globally and preventDefault-ed so it never activates a focused button).
+- On stop: 50 ms fade, then the output band shows `Stopped` for 2 s. A measurement that was stopped is discarded with a toast
+  `Measurement P3 stopped — nothing saved`.
+
+### 5.2 Before the first sound (once per session, and after a device change)
+
+Modal "Before any sound", primary focus on the checklist, Start can't be the default button:
+```
+Before any sound
+☐ The amp chain is set to a safe gain (e.g. DAW/mixer attenuation in place).
+☐ A limiter is in the chain (recommended).
+☐ Nobody is next to a speaker; hearing protection at hand.
+Output: BlackHole 16ch → channels 1, 2, 3 (L, R, Sub)
+Hard cap: −30 dBFS RMS per channel. Start level: −45 dBFS RMS.
+! Direct output to an interface bypasses DAW attenuation.        (shown if no chain gain is entered)
+                                         [Cancel]  [I've checked — enable output]
+```
+- The confirm button is enabled only when the first and third boxes are ticked. The result is recorded in the session
+  (timestamp), shown in Setup section 4 as `✓ Checked 12:20`.
+- Device change (output or input) or sinkId change resets this. So does an AudioContext that closes or is interrupted/suspended
+  without the app asking for it.
+- After a page reload the stored ack does **not** re-enable output: the dialog reappears with **all boxes unticked** (never
+  pre-ticked), and they have to be ticked again. (Implementation: `SafetyGovernor.arm(deviceKey)`, architecture §5.)
+
+### 5.3 No accidental starts
+
+- Sound starts only from a button whose label states channels, level and duration: `▶ Measure P3 · L R Sub · −40 dBFS · 33 s`,
+  `▶ Level check L · −45 dBFS · 30 s`, `▶ 1 s` (Identify, in its row).
+- **No keyboard shortcut starts output.** Enter/Space on a focused start button work (accessibility), but the start buttons are
+  never auto-focused after navigation, a dialog, or the end of a run.
+- Start buttons are disabled with a reason tooltip while: safety checklist not done; audio not open; another output is active;
+  DSP still loading (for measurements); level above the cap (impossible, but checked).
+- Only one output source at a time. Starting a second stops nothing implicitly: the button is disabled with "Stop the current
+  output first".
+- Double-click protection: a start button ignores further activations for 1 s.
+- Every output has a fixed maximum duration: measurement = its computed length + 2 s tail; level check 30 s; identify 1 s;
+  live TF 120 s (extendable by explicit `+60 s`). The app stops itself at the end.
+- Switching between views (steps) never starts or stops output; the output band stays visible in every view.
+- Page hidden (tab switch, minimised window) during output: **output stops and a running measurement is aborted** (STOP
+  isn't visible and timers are throttled; architecture §3.1, AD A-14). On return: banner `Output stopped because the tab was
+  hidden — measurement P3 discarded`. Closing or reloading with output active triggers `beforeunload`; the output stops either way.
+- No design run and no DSP (Pyodide) load starts while output is active; they queue and start after the output ends. The
+  DSP engine preloads during Setup while nothing plays.
+- Audio device lost or AudioContext interrupted → output stops, red banner `Output device lost — output stopped`, run discarded.
+
+### 5.4 Output panel and level control
+
+Top bar output panel, idle:
+```
+○ Output off   Level −45.0 dBFS ▾   Cap −30
+```
+Active (live band; the whole top bar gets the `--live` bottom border):
+```
+● PLAYING  L R Sub  −40.0 dBFS RMS  ▕████████░░░░▏ 00:21 / 00:33   [■ STOP]
+```
+- Channel letters are channel-coloured chips; the progress bar shows elapsed / total; countdown in `--fs-mid` mono.
+- `Level ▾` opens the level popover (also embedded in Setup section 4):
+  - Horizontal slider −80…−20 dBFS (the scale shows context above the cap; the handle can't go there). The region above the cap is drawn with `--cap-hatch` and a vertical cap line labelled
+    `cap −30`. The handle stops at the cap; the numeric field clamps and flashes `--warn` for 600 ms if you type more.
+  - Buttons `−6` `−1` `+1` `+3`. Arrow keys ±1 dB, Shift ±3 dB. During a **level check**, raising is limited to +3 dB per
+    action, at most one raise per 500 ms (lowering is unlimited). Changes ramp over 50 ms.
+  - During a **measurement run** the level is locked (it would change the stimulus): the control is disabled with that reason.
+    STOP is the only way to change anything. Identify (1 s) also uses a fixed level.
+  - Per-channel trims (0…−20 dB) listed below with channel chips. Effective level per channel shown: `Sub −43.0`.
+  - The cap is **not editable in the UI at all** (no Settings field, D-011/D-014); the level can only be set at or below the
+    active cap. The active safety policy is shown next to the cap: `strict (tests: −35)` or `owner unlock (−30)`. Widening happens only through the owner's local unlock
+    file outside the app (architecture §3.1), and v1's absolute ceiling is −30 dBFS RMS even with the unlock.
+- Level-check target guidance next to the mic meter: `Mic −41 dBFS · room −79 → +38 dB above room ✓ · peak −27 ✓` (rough
+  guide: ≥ +25 dB above room, peak ≤ −12 dBFS).
+
+### 5.5 Tier A decisions (worker-ui consultation, 2026-12-22)
+
+- STOP looks identical when idle (never dimmed), has `aria-keyshortcuts="Escape"`, and dialog focus traps never block pointer
+  clicks on it. The Esc/Space listener is registered once at startup (capture phase) and is never removed. Esc stops even
+  during IME composition.
+- The output band names the kind: `● PLAYING · Measure P3 [L][R][Sub] −40.0 dBFS RMS ▕bar▏ 00:21 / 00:33`, also
+  `· Level check L` and `· Identify Sub`. It has `role="status"` (polite) for started/stopped.
+- After a reload or when a session opens, level = min(stored, −45 dBFS). If that lowered it, an inline hint appears:
+  `Level reset to −45.0 after reload (was −38.0)` with `Restore −38.0`. Restore only sets the value, never plays. The cap
+  clamp always applies.
+- The checklist opens from Setup §4 `Run safety check…` or from a `Safety check…` link next to a disarmed start button.
+  Initial focus is on the first checkbox, and there is no default button (Enter never confirms). Confirming arms output and
+  never starts it.
+- Disabled-reason priority for start buttons: audio not open → safety check not done → not allowed by the safety policy
+  ({reason}) → another output active → DSP loading (measure only) → level > cap.
+- Run state machine: idle → countdown → playing → analysing → review → idle. Esc/STOP in countdown, playing or analysing
+  discards the run (`Measurement P3 stopped/cancelled — nothing saved`). In review, Esc never discards; Discard is explicit.
+  While in review, the next start button is disabled ("Keep or discard the last result first"). Redo → idle on the same
+  position, not focused.
+
+---
+
+## 6. Empty states, errors, shortcuts, responsiveness
+
+### 6.1 Empty states (centered in the main area, icon + one line + one action)
+
+| Where | Text | Action |
+|---|---|---|
+| Setup, no permission | "Microphone access is needed to list devices by name and to record." | `Allow microphone access` |
+| Setup, permission denied | "Microphone access was blocked. Allow it in the address bar's site settings, then reload." | `Reload` |
+| Measure, setup incomplete | "Finish setup first: {missing items}." | `Go to Setup` |
+| Measure, no positions | "Place the mic at the head position (P1, MLP) and start the first measurement." | focuses the start button **without** activating it |
+| Analyze, no measurements | "No measurements yet." | `Go to Measure` |
+| Design, < 3 positions | "Design needs at least 3 positions (you have {n}). 5–7 recommended." With 3–4: computes, with `! few positions` on the variant cards | `Go to Measure` |
+| Design, DSP loading | "Loading the DSP engine (Python in the browser)… {s} s" with a progress line | — |
+| Export, no valid variant | "No variant passes the cut-only check yet." | `Go to Design` |
+
+### 6.2 Errors and warnings
+
+Inline, at the place they concern (section, row, card), never as `alert()`. Format: glyph + one-line cause + one-line fix + action
+button. Global, blocking ones additionally as a banner under the top bar. Examples (microcopy):
+
+- `✕ Sample rate is 44100 Hz. Set the interface (and macOS Audio MIDI Setup) to 48000 Hz, then Re-open audio.`
+- `✕ Output has 2 channels; the map uses 3. Choose a device with ≥ 3 outputs or disable a channel.`
+- `✕ Echo cancellation is on for this input. The browser ignored the request; try another browser (Chrome) or device.`
+- `! No arrival on R (SNR < 6 dB everywhere). Check routing, amp and mute, then Redo.`
+- `! Sub Q10 17 dB in 30–250 Hz (usable needs 20). Raise the level by 6 dB or use 6 blocks.`
+- `! Lag spread 0.8 samples on L (max 0.5). Mic moved? Redo P4.`
+- `! Drift 140 ppm, unusually high. Check that both devices run at 48 kHz.`
+- `✕ Clock discontinuity in block 2 (dropped/inserted samples). Measurement invalid — Redo P4.`
+- `✕ Input clipped (peak 0.99 FS). Measurement invalid — lower the level by 6 dB and Redo.`
+- `✕ DSP engine failed to load: {reason}. Reload. If you're offline and Pyodide isn't bundled locally, connect once and reload.`
+- `✕ Internal error: the cut-only check failed (+0.31 dB at 11.8 kHz). Export is blocked. This is a bug, not a setting. Please keep the session file.`
+  (The design guarantees cut-only by construction; a failed check is a defect, not a user tuning task.)
+- `✕ Storage full. Export the session file, then delete old sessions.`
+Toasts (bottom-right, 4 s, `--bg-elevated`) only for confirmations ("Saved", "Copied PNG"), never for errors.
+
+### 6.3 Keyboard shortcuts
+
+Shown in a `?` overlay (also from the top-bar `?` icon). Single-key shortcuts are ignored while typing in a field, except Esc.
+
+| Key | Action |
+|---|---|
+| Esc | **STOP all output**; cancel countdown; close tooltip/menu/dialog |
+| Space | STOP (only while output is active) |
+| 1–5 | Go to step Setup…Export |
+| ? | Shortcuts and glossary |
+| [ / ] | Collapse left rail / inspector |
+| Shift+1…8 | Toggle channel 1…8 visibility (Alt: solo) |
+| , / . | Previous / next position (Measure: select; Analyze: highlight) |
+| A | Toggle spatial average |
+| I | Toggle individual positions |
+| C | Toggle fade by coherence |
+| P / G / S | Toggle phase / group delay / SNR panel |
+| T | Toggle IR/ETC tab |
+| F | Fit view; Shift+F: Full range |
+| Q W E R | Range presets Full / Sub / XO / Mains |
+| M | Pin marker at cursor |
+| Ctrl/Cmd+Z, Shift+Ctrl/Cmd+Z | Undo / redo design parameter |
+| Ctrl/Cmd+S | Save session file |
+| Ctrl/Cmd+E | Go to Export |
+
+No shortcut starts any output.
+
+### 6.4 Responsiveness
+
+| Width | Layout |
+|---|---|
+| ≥ 1440 | 3 columns (rail 248 / main / inspector 320) |
+| 1280–1439 | rail 220, inspector 288 |
+| 1024–1279 (small laptop, tablet landscape) | inspector becomes a right drawer (toggle button, `]`), rail stays |
+| 768–1023 (tablet portrait) | rail and inspector are drawers; step nav shows numbers + icons only (labels in tooltips); plot stack max 2 panels |
+| < 768 (phone next to the mixer) | single column; Measure is fully usable (guidance, meter, start, STOP, result card); Analyze shows magnitude only; Design shows variant cards and metrics read-only; STOP stays in a sticky top bar |
+
+- Touch (`pointer: coarse`): 44px hit targets, tooltips by long-press, dotted terms by tap, no hover-only information (hover
+  readout = touch-drag cursor).
+- Minimum supported: 360px wide. Landscape phone: same as < 768 with the plot taking full height.
+- The STOP button and the output state are visible at every width without scrolling.
+
+---
+
+## 7. Acceptance checklist (UX review at PR time)
+
+- [ ] STOP visible at every width and in every state; Esc stops from inside text fields and dialogs.
+- [ ] No path starts output without a labelled start button; no shortcut starts output; start buttons never auto-focus.
+- [ ] Safety checklist gates the first sound per session/device.
+- [ ] Level can't exceed the cap by slider, field, arrow keys or stored session; raising while playing is rate-limited; the UI can never raise the cap.
+- [ ] Every interactive element, term, metric and number has a tooltip from the central table; disabled controls say why.
+- [ ] Channel colours by role; every status has a glyph and text.
+- [ ] Plots: log axis, shared cursor and readout, presets, zoom/pan, fade by coherence with SNR panel.
+- [ ] Variant cards show latency, pre-ringing, max cut, max gain (cut-only check), fit; export blocked if max gain > 0 dB.
+- [ ] All numbers mono, tabular, U+2212 minus, units dim.
+- [ ] Empty and error states as in §6; no `alert()`.
+- [ ] 1440×900 shows each step without page scroll; 1024 and 768 layouts work; phone Measure works.

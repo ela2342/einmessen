@@ -1,0 +1,470 @@
+# Measurement engine: method specification (US-001)
+
+Owner: audio-engineer. Status: v1.7, 2026-12-22 (v1.7: B = 1 iteration at high drift; v1.6: B = 1 pass 1 via segment IR peaks; v1.5: drift pass 1 at block level, E-26b identical-segment check; v1.4: worker-engine findings: E-23 template, E-28 refinement, peak interpolation, E-21c margin, E-38 factor; v1.3: A0 level ladder, E-26 known limitation; v1.1: aligned with D-011/D-014/D-015 and the architect consultation; v1.2: AD challenge §4 and the row-product ruling; changes marked v1.1/v1.2). Audience: worker-engine (implements), quality-engineer (derives tests),
+architect (data contract). Sources: `../rew-api/design/METHOD.md` (the reference), `spike/index.html`, `spike/README.md`,
+`spike/sim_t4.js`, D-002, D-006, D-007.
+
+Requirements are numbered `E-xx`. **MUST** = required for US-001, **SHOULD** = expected, deviations need AE consent,
+**MAY** = optional. This document specifies *what is computed and why*. Module layout and data formats belong to the
+architect. Where this spec departs from D-006 or the US-001 acceptance criteria, it is marked **[Δ D-006]** and listed in §11.
+
+---
+
+## 0. Notation and fixed parameters
+
+| Symbol | Meaning | Default | Range |
+|---|---|---|---|
+| fs | sample rate (AudioContext and mic) | 48000 Hz | fixed in v1. Any other rate → refuse to measure (E-02) |
+| L | period length | 65536 samples (1.3653 s, bin spacing Δf = fs/L = 0.7324 Hz) | fixed |
+| C | number of channels measured simultaneously | 1–3 | 1–7 (§1.3) |
+| M | Hadamard order = segments per block | 4 for C ≤ 3, 8 for 4 ≤ C ≤ 7 | power of 2, M ≥ C+1 |
+| B | number of blocks | 3 | 2–10 (B = 1 only for quick checks, §5.6) |
+| S | segments in total | M·B | |
+| f_lo, f_hi | stimulus band | 16 Hz, 21 kHz | |
+| valid band | band where H is reported as valid | 20 Hz–20 kHz | |
+| level_c | per-channel level | −35 dBFS RMS (D-007) | ≤ CAP |
+| CAP | hard level cap | −35 dBFS RMS strict policy (D-011/D-014); only the owner file `local/safety-unlock.json` can raise it, absolute ceiling −30 | never configurable from the UI, a URL or tests |
+| T_fade | start/stop fade | 50 ms, linear | |
+| T_stop | emergency-stop ramp | 50 ms, linear | ≤ 50 ms |
+| T_preroll | silent recording before the stimulus | 1.5 s (≥ L samples) | |
+| B=1 noise | noise estimate without block variance | spare Hadamard row ≠ 0 if one exists, else pre-roll ambient (E-39) | v1.1 |
+| T_sfx | cyclic suffix after the last segment | 0.1 s | ≥ T_fade + 10 ms |
+| T_pre | IR pre-window (time before the earliest arrival) | 0.2 s | 0.05–0.7 s. Use 0.6 s when measuring *through* a phase-corrected FIR (500 ms pre-ringing) |
+| T_postroll | recording after the stimulus ends | max(1.5 s, latency from the Setup level check + 0.5 s) (v1.2) | the last analysed window ends at 2LS + D_shift |
+
+Index convention: recording index r = 0 is the AudioContext frame f0 at which the first stimulus sample is played.
+Pre-roll samples have r < 0. All times are on the **output (AudioContext) clock** after drift correction.
+
+**Level convention (MUST, E-01):** `dBFS RMS = 20·log10(RMS of the sample values)`, full scale = ±1.0. This is the spike's
+convention and the one the owner's −35 dBFS approval refers to. (AES17 reads 3.01 dB higher for the same signal, so a
+reader who assumes AES17 overestimates the level. That's the safe direction.) Every level in the UI, logs and
+metadata uses this convention and says so in a tooltip.
+
+---
+
+## 1. Stimulus
+
+### 1.1 Periodic pink noise per channel
+- **E-03 (MUST)** Generation per channel c, deterministic:
+  1. PRNG = mulberry32(seed_c) (as in the spike). Default seed_c = 4242 + 17·c. Seeds go into the metadata.
+  2. For bins k = k_lo … k_hi **in ascending order**, draw one uniform u per bin and set phase φ_k = 2π·u.
+     k_lo = ceil(f_lo/Δf) = 22, k_hi = floor(f_hi/Δf) = 28672. All other bins (including DC and Nyquist) are exactly 0.
+  3. |X_k| = f_k^(−1/2) (power ∝ 1/f, i.e. pink: equal power per octave). Hermitian symmetry, real IFFT, float64.
+  4. Normalise the time signal to RMS = 1 exactly (float64).
+  5. **E-04 (SHOULD)** Rotate circularly so that sample 0 is the zero crossing with the smallest |x[0]| + |x[0] − x[L−1]|.
+     The sign flips between segments then cause no step (no click). The rotation index goes into the metadata. It changes
+     only the phase of X, which the analysis uses as computed in step 8.
+  6. Crest factor (peak/RMS) ≤ 14 dB, otherwise seed_c ← seed_c + 1 and repeat (deterministic; it happens in about 4% of seeds).
+  7. Scale by g_c = 10^(level_c/20) and convert to **Float32**. That's what the buffer holds.
+  8. **E-05 (MUST)** The analysis reference is X_c = FFT_L (float64) **of the Float32 period actually written** (including g_c and
+     the rotation), not the ideal spectrum. Then H = Y/X_c is exact even after the float32 rounding (about −150 dB, but this way
+     it never comes up).
+- **E-06 (MUST) Reproducibility:** identical (seed, L, fs, f_lo, f_hi, level, rotation) → bit-identical Float32 buffer in Node and Chrome.
+- Why different seeds per channel, although Hadamard alone separates exactly: (a) in pass 1 (drift) the other
+  channels then act as uncorrelated noise rather than as a copy, and (b) the acoustic sum in the room is incoherent
+  (power sum, +4.8 dB for 3 channels) instead of a coherent comb pattern with local level peaks.
+- Why 16 Hz–21 kHz instead of 20 Hz–20 kHz **[Δ D-006: spike 20–20k]**: the IR needs a taper at the band edges (§4.3). Putting
+  it in 16–20 Hz and 20–21 kHz keeps 20 Hz–20 kHz completely untapered (the sub roll-off model in METHOD §8 uses 27–38 Hz,
+  HP22 needs 20 Hz+). Energy in 16–20 Hz is 3% of the total (−15 dB). At −35 dBFS that's about −50 dBFS into the sub, which is harmless.
+
+### 1.2 Hadamard sign pattern and segments
+- **E-07 (MUST)** Sylvester matrix: H_M[i][j] = (−1)^popcount(i AND j). Channel c gets row r_c from the table below (**row 0 stays unused**
+  **[Δ D-006: spike gave channel 1 row 0]**). (v1.2) M = 4: rows {1, 2, 3}. M = 8 (4 channels): rows **{1, 2, 4, 7}**, so every pairwise product
+  (1⊕2 = 3, 1⊕4 = 5, 1⊕7 = 6, 2⊕4 = 6, 2⊕7 = 5, 4⊕7 = 3) lands on an unused row at no extra cost. Triple products land on used rows
+  (unavoidable for 4 rows in M = 8) and are negligible (3-way nonlinearity). For 5–7 channels: rows 1…C.
+  Sign of channel c in segment s: σ_cs = H_M[s mod M][r_c].
+- Why row 0 stays unused: even-order distortion of each speaker (x²·σ² = x², sign always +) lands entirely in the
+  all-ones row 0. If a channel had row 0, it would collect the 2nd harmonic of *all* channels, e.g. the sub's distortion at
+  60–500 Hz in the low end of a main speaker. Odd orders (x³ keeps the sign) stay in the speaker's own channel, as with any
+  noise method. Leftover row 0 = diagnostic (E-38).
+- **E-08 (MUST)** Segment s = 2 periods: σ_cs·x_c, played twice. Only the **second** period is analysed (cyclic prefix).
+- **Larger matrix:** C channels need M = smallest power of 2 ≥ C+1: 1–3 → 4, 4–7 → 8, 8–15 → 16. A block lasts M·2L/fs
+  (M = 4: 10.92 s, M = 8: 21.85 s). The SNR per channel for the same total time is the **same** as if the channel were
+  measured on its own (each channel plays the whole time at full level, and the separation is exact), so simultaneous
+  measurement doesn't cost SNR. It saves a factor of C in time. (MAY later: Paley Hadamard matrices of order 12, 20 for non-powers of 2.)
+- **[Δ D-006 / US-001 AC "4 segments"]** 4 channels therefore need M = 8 (8 segments per block), not 4.
+- (v1.2) Intermodulation via row products (row 1 ⊙ row 2 = row 3): x_L·x_R would land in the sub's estimate, but only through a nonlinearity
+  that **both** signals pass. Each speaker and amp sees only its own channel; air is linear at these levels (≈ −120 dB). The only shared path
+  is mic + preamp + ADC: UMIK-1 at about 80 dB SPL is ≈ 50 dB below its 1% THD point, so IM2 ≈ −90 dB re signal, below the room noise.
+  M = 8 for 3 channels would double the time (65 s) or halve B for nothing → **rows {1, 2, 3} on M = 4 stay**.
+  Precondition (already a measurement rule): one output per speaker, no digital summing of measured channels into another speaker's feed.
+  If the chain did sum (e.g. sub fed from L+R), the linear crosstalk would be the far bigger error anyway.
+
+### 1.3 Timeline, duration, fades
+```
+r:   −T_preroll … 0 | seg 0: [prefix|analysis] seg 1 … seg S−1 | suffix | postroll (recording only)
+gain:      0        | ramp 0→1 in the first T_fade of seg 0's prefix  …  1  …  ramp 1→0 in the last T_fade of the suffix
+```
+- **E-09 (MUST)** The cyclic suffix continues segment S−1 (same sign, same sequence) for T_sfx. The fade-out lies **inside the suffix**,
+  the fade-in **inside the prefix of segment 0**. Why: every analysed window must see a steady-state periodic excitation.
+  The spike faded out in the last analysed window. With a delay shift (§2.3) the fade would land in the analysis
+  window and falsify the last segment.
+  Proof that T_sfx ≥ T_fade is enough: the fade-out reaches the mic at ≥ 2LS + T_sfx − T_fade + D_min; the last analysed window ends at 2LS + D_shift,
+  and D_shift ≤ D_min by construction.
+- **E-10 (MUST)** Fades are on a master GainNode (0 → 1 → 0, `setValueAtTime` + `linearRampToValueAtTime`), the per-channel level g_c
+  is in the buffer. The source stop is **scheduled when it starts** (`src.stop(t_end + 0.01)`), so playback ends even if JS hangs.
+- Duration (C ≤ 3, B = 3): stimulus 12·2.731 = 32.77 s + suffix 0.1 s; with pre-roll and post-roll 35.9 s of recording.
+  In general: T_play = S·2L/fs + T_sfx, T_rec = T_preroll + T_play + T_postroll.
+
+### 1.4 Safety (MUST, D-007)
+- **E-11 (v1.1)** CAP comes from the SafetyPolicy (D-014): strict −35 dBFS RMS, owner unlock at most −30. A request above CAP is **rejected**
+  (SafetyError, no sound), not clamped, so a wrong level is visible. The actual level goes into the metadata.
+- **E-12** Check before `start()`, on the finished buffer: per selected channel RMS (one period, without fades) ≤ level_c + 0.01 dB and
+  ≤ CAP + 0.01 dB; peak ≤ −12 dBFS; **every non-selected channel exactly 0.0**. If any check fails → refuse, no sound.
+- **E-13** Only pink noise as described in §1.1 (the multi-noise stimulus with sign flips counts as pink noise, D-007). There is no
+  other signal source in the engine.
+- **E-14 Emergency stop** (STOP button, Esc, `visibilitychange`→hidden, `pagehide`, AudioContext `statechange`≠running,
+  mic track `ended`, a capture gap (E-17), any exception in the measurement flow): `cancelScheduledValues(now)`, `setValueAtTime(current value, now)`,
+  `linearRampToValueAtTime(0, now + T_stop)`, `src.stop(now + T_stop + 0.01)`. (v1.2) Independently of the main thread, the dead-man gate
+  (D-014, architecture §3.1: heartbeat every 50 ms, mute after 200 ms without one) does the same on the audio thread. Capture ends, the measurement is marked **aborted** and is
+  **not analysed** (no partial results).
+- **E-15** The recorder (§2.1) has no audio path to the destination (`numberOfOutputs: 0`). If Chrome won't process the node like that, use a
+  constant gain-0 sink that no code path ever changes, and a test confirms it.
+- Note for the operator (UI): 3 uncorrelated channels at −35 dBFS each sum acoustically to about +4.8 dB at the mic. If the chain sums digitally
+  (e.g. sub track fed from L+R), the electrical level per output rises accordingly.
+
+---
+
+## 2. Capture and alignment
+
+### 2.1 AudioWorklet
+- **E-16 (MUST)** Mic via `getUserMedia({echoCancellation:false, noiseSuppression:false, autoGainControl:false, channelCount:1, sampleRate:48000})`,
+  same AudioContext as playback. Verify `getSettings()`: EC/NS/AGC must be `false` and sampleRate 48000 (if reported), otherwise refuse. Use channel 0
+  (the UMIK reports 2 channels).
+- **E-17 (MUST)** The worklet sends chunks with **the frame index of their first sample** (`currentFrame` of the render quantum). It MAY collect several
+  quanta (e.g. 4096 frames) per message. The main thread checks contiguity: any gap or overlap → abort (E-14), never fill with zeros.
+- **E-18 (MUST)** Input clip: any |y| ≥ 0.99 → measurement invalid ("input clipping").
+- Playback start: t0 = ceil((currentTime + 0.3 + T_preroll)·fs)/fs, f0 = t0·fs (an integer, so the start is sample-exact). Recording starts
+  before t0 − T_preroll and ends ≥ t0 + T_play + T_postroll.
+- What the delay contains: output latency + chain + air + input latency. It's constant within an AudioContext session (spike: stable), but not
+  between sessions or after a device change. **Relative** timing of channels measured simultaneously is exact (same recording). For channels in
+  separate runs, the engine needs a shared reference channel in every run (e.g. L) and reports times relative to it (E-29).
+
+### 2.2 Pass 0: coarse arrival (handles latency > period)
+- **E-19 (MUST)** From the pre-roll: ambient RMS A (dBFS) in 10 ms frames (median). Arrival D_env = the first 10 ms frame r ≥ 0 whose RMS > A + 10 dB.
+  None within T_play + T_postroll → error "no signal at the microphone".
+- Circular analysis on its own gives the delay only modulo L. D_env resolves that ambiguity: the analysis windows are shifted by
+  **D_shift = round(D_env − T_pre·fs)** (§2.3). After that, IR index i means absolute time (D_shift + i)/fs, with no wrap-around ambiguity.
+  The latency may be any size, as long as the post-roll covers it (E-21).
+
+### 2.3 Analysis windows and the window constraint
+- **E-20 (MUST)** Analysed window of segment s: recording samples [2Ls + L + D_shift, 2Ls + 2L + D_shift).
+- Constraint (all channels; D_c = arrival of channel c, T_ir = time until channel c's IR has decayed to the noise floor or −60 dB, T_pc = channel c's
+  non-causal part, e.g. FIR pre-ringing):
+  **T_fade + (D_max − D_min) + T_pre + T_ir ≤ L/fs = 1.365 s**, with T_pre ≥ max T_pc + 20 ms.
+  Defaults: 0.05 + spread + 0.2 + T_ir → T_ir ≤ 1.11 s − spread. Room with RT60 = 0.8 s: the tail beyond 1.11 s is at −83 dB. Through a 500 ms
+  phase-corrected FIR (T_pre = 0.6 s): T_ir ≤ 0.71 s − spread (−53 dB at RT60 0.8). That's enough for a verification measurement, not for raw measurements.
+- **E-21 (MUST)** Checks after analysis: (a) every channel's arrival (t_onset, §4.4) lies in [D_shift + T_pre/2, D_shift + T_pre + 0.5 s]; (b) IR energy in the
+  last 50 ms of the window (just before the wrap) ≤ −50 dB re the channel's peak, else warn "decay longer than the window / pre-window too short";
+  (c) (v1.4) the last analysed window ends ≤ the end of the recording − 50 ms (covers resampler support and the drift stretch: 100 ppm × 33 s = 3.3 ms),
+  else error "latency > post-roll". Limit: latency ≤ T_postroll + T_sfx + T_pre − 0.05 s (defaults: 1.75 s).
+- Arrivals that differ by more than 0.5 s between channels → error (the constraint can't be met, and it almost certainly means a misconfiguration).
+
+---
+
+## 3. Clock drift
+
+The mic (UMIK-1) and the output (BlackHole/REAPER/USBStreamer) have separate clocks. Chrome resamples the mic at the nominal ratio; what's left over
+is a linear lag trend (spike: 7.9 / 8.07 ppm, REW 5–11 ppm). The spec must handle up to ±100 ppm (about 157 samples over 33 s). Within one analysed period
+the lag moves by ε·L (6.5 samples at 100 ppm, 0.5 at 8 ppm). Without correction this smears the HF and breaks the separation (spike sim: about 30 dB instead of 65 dB).
+
+### 3.1 Estimation (pass 1)
+- **E-22 (MUST)** For each channel c and segment s: Y_s = FFT_L(window s), Z_cs = σ_cs·Y_s, h_cs = IFFT(Z_cs/X_c over the stimulus band, 0 elsewhere).
+  The other channels show up here as uncorrelated noise; that's expected.
+- **E-23 (MUST, v1.5)** Lag estimation, depending on pass and B (worker-engine findings, both reproduced in their sim):
+  - **Pass 1, B ≥ 2: block-level lags.** Z_cb = (1/M)·Σ_s σ_cs·Y_s per block; λ_cb = lag of the cross-correlation of Z_cb with Z_c,b* (b* = middle block),
+    weighted 1/|X_c|², refined as in E-34a; t_b = block centre. The drift smears every block identically (including any residual crosstalk), so the
+    block-to-block lag is unbiased. ε_c from the fit over the B points.
+  - **Pass 1, B = 1 (v1.6):** per segment, the lag of the band-limited IR peak of σ_cs·Y_s/X_c (spike method, refined as in E-34a); the other
+    channels act as random-phase noise. Not the all-segment template: it contains the segment itself and, at ≈ 1 sample of lag change per segment,
+    S separate peaks → biased (sim: 3 ch at 8 ppm → 0.007 ppm; iterating diverged to −1.7 ppm). With v1.6: 3 ch → 7.999 ppm, 2 ch → 8.000 ppm.
+    (v1.7) At high drift (±100 ppm: ε·L ≈ 6.5 samples of lag change inside each window) the peak flattens and ρ > 0.5, so iterate:
+    estimate → resample (always from the original y) → re-estimate, at most 3 resamples, converged when |Δε| ≤ 0.01 ppm. Intermediate iterations
+    use the median ε over the channels valid by the E-25 level criterion, ignoring ρ. ρ ≤ 0.5 and the > 0.5 ppm consistency rule apply to the converged
+    final iteration. Not converged or channels disagree → `drift-not-determinable` ("drift not determinable with B = 1, use B ≥ 2"); no ρ-valid
+    channel at the end → `no-valid-drift-channel`. Sim (worker-engine): 1/2 ch equal gain, ±50/±100 ppm → within 0.0001 ppm.
+  - **Pass 2 (E-28), on y′:** segment lags against the template (unsmeared now), with the other channels removed (E-28).
+  - Why not v1.2 (one segment as the reference): the product Z_cs·conj(Z_c,s*) carries the other channels **coherently** with sign products ±1, so with
+    2 channels of equal level the terms cancel in half of the pairs. Why not v1.4 (the all-segment template in pass 1): at 50 ppm over 33 s it's smeared
+    across 79 samples (box-shaped) → flat correlation top, lag undefined (sim: 1 ch "no valid channel", 3 ch ε = 0.03 instead of 50 ppm).
+    Sim with v1.5: −50…+100 ppm, ε error ≤ 0.0002 ppm.
+- **E-24 (MUST)** Unwrap λ_cs over s (steps > L/2 → ±L). Run the slip test E-26 **before** the fit. Least-squares fit λ_cs = a_c + ε_c·t_s, where t_s = the window centre in recording samples
+  (2Ls + 1.5L + D_shift). ε_c is dimensionless (samples per sample; ppm = 10⁶·ε). Residual RMS ρ_c.
+- **E-25 (MUST)** Valid channels: in-band level of the segments ≥ ambient + 20 dB (in the channel's band) and ρ_c ≤ 0.5 samples.
+  ε = **median** of ε_c over valid channels (with 2 valid channels: the inverse-variance-weighted mean). No valid channel → error.
+  Consistency: max |ε_c − ε| > 0.5 ppm → warning "drift inconsistent between channels" (a channel without signal, or time variance).
+- **E-26 (MUST, v1.2) Clock-slip detection.** v1 tested the residual of the linear fit. That **doesn't work**: the fit absorbs a step. A 1-sample step
+  in the middle of S = 12 leaves max residual 0.44 / RMS 0.25 (S = 8: 0.40), below the threshold (AD challenge E-1, verified numerically).
+  Input (v1.5): the **pass-2 segment lags** (E-23) **without** crosstalk removal. A slip corrupts Z̄_d, so the removal would add ±0.15 samples of
+  pattern noise. Pass-1 block lags have only B points and aren't used for this.
+  Procedure:
+  1. Common lag per segment: λ_s = inverse-variance-weighted mean over valid channels of (λ_cs − mean_s λ_cs). The weights 1/σ_c² come from each
+     channel's first differences, σ_c = 1.4826·MAD(Δλ_cs)/√2. A slip is common to all channels; the weighting lets the mains dominate.
+  2. Step model: for every split k = 1…S−1, fit λ_s = a + ε·t_s + δ·[s ≥ k], and again with segment k excluded (a slip inside an analysed
+     window gives an intermediate value there). δ_max = the largest |δ| over all fits.
+  3. Edge test: the first and last segment each against the line through the others; d_edge = the larger deviation.
+  4. Slip if max(δ_max, d_edge) > 0.5 samples → measurement **invalid** ("clock discontinuity / dropout near t = …"). No repair: a sample slip
+     makes the separation of the affected block wrong in a way you can't see.
+  5. If the common σ (step 1) > 0.1 samples, the test isn't reliable → warning `slip-detection-unreliable`.
+  Simulated (5000 trials, slip position uniform over the whole run, fractional inside windows): with σ ≤ 0.05 samples, 0 false alarms and
+  93–96% detected (S = 8, 12). Every miss lay in the last 40% of the last segment (lag error there < 0.5 samples in one segment of S, visible
+  as raised block variance). With σ = 0.1: false alarms 2.4% at S = 8, 0.03% at S = 12.
+  **E-26b (MUST, v1.5) Identical-segment check:** for every pair (s, s+M) on y′: lag of the cross-correlation of Y_{s+M} with Y_s on the **full mix**.
+  The excitation is identical, so there's no crosstalk and no template; the lag is ≈ 0 unless a slip (or a mic movement) lies between the two. Measurement
+  **invalid** if max − min over all pairs > 0.5 samples ("lag step between identical segments: clock slip or mic moved"). Needs B ≥ 2. Sim (worker-engine):
+  catches slips at segments 1, 6, 10 with S = 8 and S = 12, and no false alarms on clean runs. Temperature drift (0.1 °C over 33 s at 3 m ≈ 0.07 samples) stays well below the threshold.
+  **Known limitation (v1.2):** a slip in the last ~40% of the last segment isn't detected. Its effect is a lag error < 0.5 samples in one of S
+  segments, which shows up only as lower HF SNR in the last block. S11 therefore tests segment S−1 only in its first half.
+
+### 3.2 Resampling (pass 2)
+- **E-27 (MUST)** y′[j] = y(j·(1 + ε)) for j ≥ 0 (origin r = 0 = playback start, so the delay at t = 0 is preserved). Kernel: **Kaiser-windowed sinc,
+  half-width 16 (32 taps), β = 8, cutoff at Nyquist** **[Δ D-006 / US-001 AC: Lanczos-3]**. Direct evaluation, or a polyphase table with ≥ 1024
+  phases and linear interpolation between phases. Zero outside the recording. Computed in float64.
+- **Error budget** (computed numerically for all fractional positions 0–1):
+
+  | Kernel | mean amplitude error 10 kHz / 15 kHz / 20 kHz | time-varying error re signal 10k / 15k / 20k |
+  |---|---|---|
+  | Lanczos-3 (spike) | +0.09 / −0.22 / **−2.2 dB** | −40 / −32 / **−11 dB** |
+  | Lanczos-8 | −0.01 / −0.01 / 0.01 dB | −57 / −57 / −60 dB |
+  | **Kaiser 16, β = 8** | < 0.001 dB | **≤ −83 dB** |
+
+  At 100 ppm the fractional position runs through 0…1 every 0.2 s. With Lanczos-3, the time-varying error would show up above 10 kHz as noise
+  and crosstalk and pull down the HF coherence and separation. Requirement: amplitude error ≤ 0.01 dB and time-varying error ≤ −70 dB re
+  signal at 20 Hz–20 kHz. Cost: about 32 MAC/sample, ≈ 55 M MAC for 35 s.
+- **E-28 (MUST) Residual check:** run E-22…E-24 again on y′ → ε_res. (v1.4) Before the lag estimate, remove the other channels from each segment
+  (Y_s − Σ_{d≠c} σ_ds·Z̄_d, Z̄ from the first separation on y′); that removes a ≈ 0.003 ppm bias. If |ε_res| > 0.001 ppm: resample the **original** y with ε + ε_res
+  (not cumulatively), at most 2 iterations. Report: ε, ε_res, ρ per channel, and lag per block per channel (after correction, from E-31).
+  Why so tight: a residual lag difference of δ samples between blocks costs block coherence at 20 kHz. δ = 0.1 samples ≈ 0.26 rad → SNR_blk ≤ 12 dB
+  at 20 kHz. 0.01 ppm over 11 s ≈ 0.005 samples ≈ −37 dB.
+
+---
+
+## 4. Separation and transfer function
+
+### 4.1 Per block and averaged
+- **E-29 (MUST)** On y′, per block b (segments s = bM … bM+M−1):
+  Z_cb(k) = (1/M)·Σ_s σ_cs·Y_s(k);  **H_cb(k) = Z_cb(k)·e^(−j2πk·D_shift/L) / X_c(k)** for k_lo ≤ k ≤ k_hi, otherwise 0.
+  The phase factor turns the shifted window back into absolute timing on the L-grid. Exact for integer D_shift, and only valid together with t0 (E-33).
+- **E-30 (MUST)** H̄_c = (1/B)·Σ_b H_cb (complex average; no power average, because separation and phase require complex).
+- No Tikhonov regularisation needed: |X_c| inside the band is known exactly and never small (pink, no zeros). Outside the band, H is undefined →
+  value 0 + flag `valid=false`. The band edges 16–20 Hz and 20–21 kHz are valid measurements but get the flag `edge` (taper, §4.3).
+- **E-31 (MUST)** Lag per block and channel (diagnostic and residual drift): cross-correlation of H_cb with H̄_c as in E-23.
+
+### 4.2 Mic calibration
+See §6. H̄_c^cal = H̄_c·K(f), with K = 10^(−cal(f)/20), applied by design and display, not by the engine (E-42, v1.1).
+
+### 4.3 Impulse response with absolute timing
+- **E-32 (MUST)** Taper W(f): 1 in 20 Hz–20 kHz; raised cosine over log2 f from 1 (20 Hz) to 0 (16 Hz) and from 1 (20 kHz) to 0 (21 kHz); 0 outside.
+  ir_c = real(IFFT_L(H̄_c·W·e^(+j2πk·D_shift/L))) (v1.1: uncalibrated, E-42) (i.e. back in the window-shifted rotation). Length L.
+- **E-33 (MUST, v1.2 contract = architecture v1.0 §3.3, binding)** Stored: **t0S = D_shift/fs** (on the measurement's own time axis, t = 0 = playback start,
+  float64), D_shift = round(D_env − tPreS·fs), with no other rotation; **tPeakS** per channel (E-34); **timeRefS** = tPeakS of the reference main (REW import: 0).
+  All time fields float64. Since D_shift = D_env − T_pre·fs, the reference arrival automatically sits
+  near index T_pre·fs (not L/2: the circle content is fixed and the rotation only chooses the cut; L/2 would put a 0.8 s room tail into the
+  "pre" region). The design uses t0S − timeRefS, which is equivalent to REW's startTime. Absolute spectrum for any FFT size N:
+  H(f) = e^(−j2πf·(t0S − timeRefS))·DFT_N(ir zero-padded). The design pipeline (METHOD §3: 2^18, window −20…+500 ms) uses exactly this.
+- Why the taper: a brickwall at 16 Hz / 21 kHz rings in the IR across the whole period (sinc) and spoils the pre-arrival noise floor and the window
+  checks. 20 Hz–20 kHz isn't changed by the taper.
+
+### 4.4 Delay and polarity
+- **E-34 (MUST)** Per channel:
+  - **t_peak** = time of the maximum of |ir_c| (band-limited ir, E-32). **E-34a (v1.4)** Refinement: not a 3-point parabola (≈ 0.1 samples bias for
+    broadband fractional delays, too much for S1/S2 ±0.01). Instead, golden-section search on the exact band-limited continuous IR |ir(t)|, evaluated
+    from the bins (Σ_k H_k·W_k·e^(j2πkt/L)), within ±1 sample of the discrete maximum, to ≤ 0.001 samples. The same for the cross-correlation lags (E-23).
+    Reported absolute (s) and relative to the reference channel. (v1.1) If a second local maximum within ±5 ms is within 1 dB of it → warning
+    `arrival-ambiguous`. This is the
+    **reported delay**: REW-comparable (spike validation Sub−L 0.424 ms vs REW 0.425 ms).
+  - **t_onset** = searching backwards from t_peak: the first point where the Hilbert envelope of ir_c falls below −20 dB re its peak (linearly interpolated).
+    Used for D_shift checks (E-21) and window anchoring.
+  - **Polarity** = sign(ir_c(t_peak)), confidence = |ir_c(t_peak)| / envelope(t_peak) (1 = clear; < 0.7 = "ambiguous", typical for the sub).
+- **What alignment uses later:** neither number. Sub alignment (METHOD §7) scans delay and polarity on the **complex spectrum with absolute timing**
+  (ir, t0) over all positions. So the engine MUST deliver (ir, t0) without loss; t_peak/t_onset are display and diagnostics.
+  **Time reference for the design** (equivalent to REW's acoustic timing reference, METHOD §2/§3): t_ref = t_peak of the reference channel (default: the
+  first main channel, L) **at the same position**. All channels of a position relative to t_ref; window −20…+500 ms around it.
+
+---
+
+## 5. SNR and coherence per frequency (from block-to-block variation)
+
+### 5.1 Per bin (MUST, E-35)
+For each channel c and bin k (inside the band), with B ≥ 2:
+
+| Quantity | Formula | Meaning |
+|---|---|---|
+| σ²(k) | 1/(B−1)·Σ_b \|H_cb − H̄_c\|² | noise power of **one** block (unbiased) |
+| N̄(k) | σ²/B | noise power on the average H̄ |
+| Ŝ(k) | max(\|H̄_c\|² − N̄, 0) | bias-corrected signal power (E\|H̄\|² = \|H\|² + N̄) |
+| SNR_avg(k) | Ŝ/N̄ | SNR of the final result → for the design |
+| SNR_blk(k) | Ŝ/σ² = SNR_avg/B | SNR of one block (10.9 s) |
+| γ²(k) | SNR_blk/(1 + SNR_blk) | **coherence analogue**: like magnitude-squared coherence (γ² = S/(S+N)) for one averaging frame = one block |
+
+- Interpretation of γ²: 0.5 ↔ SNR_blk 0 dB, 0.9 ↔ 9.5 dB, 0.99 ↔ 20 dB. Error of H̄ (1σ) as a function of SNR_avg: 10 dB → ±1.75 dB / ±12.8°,
+  20 dB → ±0.59 dB / ±4.1°, 30 dB → ±0.19 dB / ±1.3°, 40 dB → ±0.06 dB / ±0.4°.
+- σ² also contains genuine **time variance** (air movement, people, temperature, a moving mic) and residual jitter. That's wanted, as with coherence.
+  It does **not** contain deterministic errors (distortion, time aliasing, failed separation), which is why E-38 and the simulation checks exist.
+- Calibration (§6) scales H and σ alike → SNR and γ² are independent of the cal.
+- Reliability of the variance estimate: σ² has 2(B−1) degrees of freedom per bin. 90% interval for B = 3 per bin −3.8/+7.5 dB; smoothed over 5 bins
+  −2.0/+2.7 dB; over 15 bins −1.2/+1.4 dB. Hence the smoothing in §5.2. B = 4 instead of 3 helps per bin (−3.2/+5.6 dB), less after smoothing; default stays 3.
+
+### 5.2 Display smoothing (MUST, E-36)
+- Smooth numerator and denominator **separately**: ⟨|H̄|²⟩, ⟨N̄⟩, ⟨σ²⟩ over a window of max(1/12 octave, 5 bins) (rectangular in bins, centred);
+  then Ŝ_sm = max(⟨|H̄|²⟩ − ⟨N̄⟩, 0), SNR and γ² from those. Never smooth dB values or γ² directly (biased).
+- The display smoothing is **not** the design smoothing (METHOD §4). For the design, the engine delivers unsmoothed per-bin N̄ and Ŝ.
+
+### 5.3 Resolution-dependent SNR (MUST, E-37)
+What matters for a smoothed magnitude is not the per-bin SNR but the SNR **at the resolution used**: averaging n bins with independent noise lowers the
+relative error by n. For a band β with n_β bins:
+**SNR_β = n_β · ΣŜ_k / ΣN̄_k**  (k ∈ β).
+Example: per bin 10 dB at 10 kHz → at 1/12 octave (≈ 790 bins) 39 dB. That's why the spike's broadband IR peak/noise (≈ 48 dB + noise-weighted per-bin SNR)
+is so much higher than the per-bin SNR, and why the two must never be compared.
+
+### 5.4 Broadband quality per channel without the sub problem (MUST, E-37a; L-P02)
+- **Useful band U_c (v1.1):** if the role is known, use the design's correction band: sub 30–250 Hz, mains 150 Hz–12 kHz. Otherwise auto, from Ŝ smoothed to 1/3 octave: P_max = maximum; U_c = [lowest, highest] 1/3-octave centre with P ≥ P_max − 20 dB, clamped to
+  20 Hz–20 kHz.
+- **Q10_c** = 10th percentile of SNR_β over all **1/12-octave bands β ⊂ U_c** (dB). **Headline number "quality".**
+  Additionally Q50_c (median) and coverage = fraction of the bands with SNR_β ≥ 20 dB.
+- Rating (v1.1, agreed with UX): Q10 ≥ 30 dB "good" (±0.2 dB at 1/12 octave), 20–30 "usable" (±0.6 dB), < 20 "poor", < 3 "no signal".
+  Caps at "usable": lag spread > 0.5 samples (mains) / > 2 (sub), |ε| > 100 ppm, |ε_res| > 0.1 ppm, input peak ≥ −1 dBFS (→ poor).
+  Invalid (no grade): clip ≥ 0.99 FS, clock discontinuity, capture gap.
+- Why this removes the sub problem: (a) only bands where the channel carries energy count (the sub's HF noise isn't in U_c); (b) every 1/12-octave band
+  counts equally (log f, matching pink and hearing), not every bin (linear f, HF-dominated); (c) no time-domain peak (the sub's band-limited IR has a low
+  peak relative to its energy); (d) the room decay doesn't enter as "noise", because σ² is the block-to-block variance, not a window after the peak.
+- **E-37b (MUST, continuity with the spike / US-001 AC):** also report the spike metric "IR peak/noise, block-to-block, averaged":
+  20·log10(peak|īr| / sqrt(mean over the whole period of the block-to-block variance of ir / B)). Only meaningful for broadband channels; the UI shows it
+  only in diagnostics.
+
+### 5.5 Free Hadamard rows (MAY, E-38)
+(v1.1) Spare rows ≠ 0 (e.g. 2 channels on M = 4 → row 3) carry pure noise: a valid independent noise estimate, σ²_b = |Z_row,b|²/|X_c|² per block (v1.4: no extra 1/M, because Z already carries the 1/M of E-29; consistent with E-39), used as the B = 1 fallback. Row 0 carries noise **plus** even-order distortion and is never used as a noise estimate.
+Row 0 (and with C < M−1 any other unused row) carries no linear signal. Z_0b = (1/M)·Σ_s H_M[s][0]·Y_s = the sum of noise and even-order distortion, as an
+output spectrum (dBFS per bin). Compared with the noise expected from σ² (|X_c|²·σ² converted to output units), a surplus = distortion indicator
+("2nd harmonic of the sub audible"). Diagnostic only.
+
+### 5.6 Ambient noise from the pre-roll (SHOULD, E-39)
+N_amb,c(k) = |FFT_L(pre-roll period)|² / (M·B·|X_c(k)|²) = the predicted N̄ for stationary noise. Ratio ⟨N̄⟩/⟨N_amb⟩ in 1/3 octave: ≈ 0 dB = stationary;
+≫ 0 dB at HF = time variance or jitter; ≫ 0 dB everywhere = a disturbance during the measurement. For B = 1 (quick check), N_amb is the only noise estimate
+(flag `noiseFromAmbient`).
+
+---
+
+## 6. Mic calibration
+
+- **E-40 (MUST) Parser** for REW/miniDSP text files (UMIK-1: first line e.g. `"Sens Factor =-1.378dB, AGain =18dB, SERNO: 7161942"`):
+  lines whose first token is a number → `freq dB [phase]`; separators space, tab, comma; lines starting with `"`, `*`, `#` or text are ignored or read as a header
+  (Sens Factor and SERNO are stored, not applied). Frequencies strictly increasing, ≥ 10 points, else error. A phase column is ignored (with a note); the UMIK cal is magnitude only.
+  Latin-1/UTF-8 tolerant (METHOD reads latin-1).
+- **E-41 (MUST) Convention** (REW): cal = mic deviation, measured = true + cal → **H_true = H_meas·10^(−cal/20)**. Interpolation linear in dB over log2 f;
+  **held constant** outside the file's range (METHOD §3.4).
+- **E-42 (MUST, v1.1 model = architecture v1.0 §3.3, binding: stored data is never calibrated; test hook A21 adds a constant +3 dB cal that must move design and display by exactly −3.000 ± 0.001 dB) Apply to the transfer function, never to the raw data:** the engine delivers the ir and H **uncalibrated**,
+  the same as REW imports (REW IRs exclude the cal), so both sources are treated identically. The cal is a session object (file content + SHA-256 + file name
+  + orientation) and is applied in exactly two places by the same rule: design `spectra.py` and display `applyCal`. A golden cross-language test (same file,
+  same grid, JS vs Python ≤ 0.001 dB including held edges and the UMIK header) is required. The DesignResult records the cal id and SHA-256. Nothing else
+  applies cal. (This replaces v1's `calApplied` flag on engine products.)
+- **Lesson (METHOD §3.4, §14):** REW applies the cal only to its own frequency responses, **not** to the IRs it hands out. Every filter built before that was noticed
+  "corrected" the microphone too (up to 1.8 dB too much cut at 5–10 kHz). Hence the explicit flag: there must be exactly one place where cal happens, and every
+  consumer must be able to see whether it has happened.
+- Magnitude-only cal is zero-phase (as in METHOD). The resulting tiny non-causal part of the IR is negligible for a smooth ±few-dB cal. MAY later: the minimum-phase version.
+- Without a cal file: measuring is allowed, with a UI warning. The design runs only after an explicit "no calibration" confirmation, and the export carries that flag.
+
+---
+
+## 7. Results per measurement (content, not format; the format is the architect's)
+
+Per measurement: metadata (fs, L, M, rows r_c, B, f_lo/f_hi, seeds + rotation, level_c actually played, CAP, device labels, baseLatency/outputLatency,
+browser version, time, D_env, D_shift, T_pre, ambient A, ε, ε_res, flags/warnings, cal hash), and per channel: H̄ (raw), H̄^cal, σ², N̄, Ŝ, SNR_avg, γ², the valid/edge mask,
+ir (uncalibrated, L samples) + t0S (float64) + tPeakS (absolute, = loop latency of the channel; analysis.dShiftSamples is stored too; no rawLagSamples field, v1.6, as architecture v1.0), t_onset, polarity + confidence, lag per block, ε_c, ρ_c, U_c, Q10/Q50/coverage, spike metric (E-37b).
+SHOULD: keep the raw recording (float32, ≈ 7 MB per 36 s), so changed analysis parameters or a corrected cal can be reapplied without measuring again.
+
+---
+
+## 8. Simulation tests (known truth)
+
+### 8.1 Simulator requirements (MUST, E-43)
+- Separate from the engine code (no shared DSP functions except the stimulus generator, which is tested on its own).
+- Per channel an FIR h_c (fractional delays as a windowed-sinc delay **inside** h_c, so the truth H_c = DFT(h_c) is exact), convolution on the output clock
+  (FFT convolution of the actual buffer including fades and suffix), sum, then **one** mic clock resampling y(i) = z(i·(1 − ε_true)) with a **higher-quality
+  kernel than the engine** (Kaiser sinc half-width 64, β = 12). Linear interpolation, as in `sim_t4.js`, isn't enough for truth. Then noise and faults.
+- Truth after drift: the delays are D_c (on the output clock); the engine's correction recovers them.
+- Comparison metric **NE_β** = 10·log10(Σ|H_est − H_true|² / Σ|H_true|²) per 1/3-octave band β within 20 Hz–20 kHz. That's robust at room dips,
+  unlike per-bin dB errors. Compare **after removing the common delay** only where stated ("relative").
+- Truth noise: for noise with power density P_n(k) = E|FFT_L(noise period)|²: N̄_true(k) = P_n(k)/(M·B·|X_c(k)|²).
+
+### 8.2 Cases and tolerances
+Tolerances are **initial values**. Loosening them needs AE consent; tightening is allowed.
+
+| ID | Setup | Pass if |
+|---|---|---|
+| S1 | 1 ch, h = δ(n − 480), ε = 0, no noise | t_peak = 10.000 ms ± 0.01 samples; \|H\| ± 0.001 dB, phase ± 0.01° (20 Hz–20 kHz); SNR_avg ≥ 100 dB |
+| S2 | 3 ch, delays 480.0 / 600.0 / 641.76 samples, gains 1.0 / 0.8 / 1.5 (spike), ε = 0, no noise | relative delays ± 0.01 samples; NE_β ≤ −80 dB; crosstalk (§S6 setup with this) ≤ −100 dB |
+| S3 | S2 + ε ∈ {−100, −50, −8, 0, +8, +50, +100} ppm | \|ε_est − ε\| ≤ 0.005 ppm; relative delays ± 0.02 samples; absolute delay ± 0.1 samples; NE_β ≤ −50 dB (relative); SNR_avg ≥ 50 dB 20 Hz–20 kHz (no noise → only resampler, drift and aliasing errors); \|ε_res\| ≤ 0.005 ppm |
+| S4 | different filters, ε = +50 ppm: ch1 "main" = HP 2nd order 60 Hz · peaking +6 dB/2 kHz/Q 2 · LP 1st order 15 kHz (min-phase, truncated at 0.5 s); ch2 = ch1 · (−1) · (δ + 0.5·δ(t − 3.1 ms)); ch3 "sub" = LR4 LP 120 Hz · HP 4th order 25 Hz, +1.5 ms (\|H\| at 300 Hz ≈ −32 dB, 1 kHz ≈ −74 dB) | NE_β ≤ −50 dB in bands where \|H_true\| ≥ max − 40 dB, ≤ −30 dB down to max − 60 dB; polarity ch2 = −1 (confidence ≥ 0.9), ch1 = +1; t_peak against truth (peak of h_true band-limited to 16–21k) ± 0.05 samples main, ± 0.5 samples sub |
+| S5 | S4 + noise: (a) white at −30 dB re mic RMS, (b) pink −30 dB, (c) red (1/f², "room") −20 dB below 100 Hz | SNR_avg (1/3-oct smoothed) = truth (N̄_true) ± 2 dB where SNR_true ≥ 0 dB; actual error ⟨\|H̄ − H\|²⟩_β = ⟨N̄⟩_β ± 2 dB (σ² reflects the real error); ε ± 0.05 ppm |
+| S6 | silent channel: S5a, but ch2 plays 0 (analysed as normal) | ch2: mean over 1/3-oct bands of 10·log10(⟨\|H̄\|²⟩/⟨N̄⟩) = 0 ± 1.5 dB (unbiased); Q10 < 3 dB → verdict "no signal"; ch1/ch3 unchanged (NE vs S5a without ch2 ≤ N̄-consistent); with S2 without noise: ch2 ≤ −100 dB re ch1 (separation) |
+| S7 | L-P02: S5a, then additionally +30 dB of noise **only above 1 kHz** | sub Q10 changes by ≤ 1 dB; U_sub ≈ 25–250 Hz (±1/3 octave); mains Q10 drops (expected, for plausibility) |
+| S8 | room: each channel direct + exponentially decaying noise tail from +2 ms, −10 dB re direct, RT60 ∈ {0.3, 0.8} s (frequency-independent; variant: 0.8 s below 200 Hz, 0.4 s above), truncated at 1.6 s | NE_β ≤ −45 dB (RT 0.8), ≤ −60 dB (RT 0.3); E-21b doesn't fire at RT 0.3, may fire at RT 0.8 only with T_pre = 0.6 |
+| S9 | latency: total delay 0.55 s (as through REAPER with a 500 ms FIR) and 1.8 s (> L), otherwise S2 + 8 ppm | same tolerances as S3; t_peak absolute ± 0.1 samples; for 1.8 s with T_postroll = 1.5 s → error "latency > post-roll" (E-21c); with T_postroll = 2.5 s → passes |
+| S10 | linear-phase FIR in the chain: ch1 · symmetric FIR, pre-ringing 0.3 s, T_pre = 0.4 s | NE_β ≤ −50 dB; with T_pre = 0.2 → warning E-21 (a or b) fires |
+| S11 | faults: (a) drop **and** insert 1 sample (clock slip) at: the middle of the run, inside an analysed window, in segment 0, in segment S−1 (first half); for S = 8 and S = 12; ε ∈ {0, ±100 ppm}; noise as S5a, (b) missing 128-frame chunk in capture, (c) a sample at 1.0 (clip) | (a) "clock discontinuity", measurement invalid; (b) abort via E-17; (c) "input clipping" |
+| S12 | distortion: sub y = z + 0.03·z² (per speaker, before summing), otherwise S2 + 50 ppm | ch1/ch2 NE_β in 40–600 Hz vs the run without distortion ≤ −50 dB (row 0 catches it); MAY: E-38 shows the surplus at 2·f_sub |
+| S13 | fades on vs off (simulation only), S3 at +100 ppm | results identical within NE ≤ −100 dB (fades lie outside every analysed window) |
+| S14 | 1 ch (M = 4, row 1) and 4 ch (M = 8, rows 1–4), otherwise S3 | same tolerances as S3 |
+| S16 | (v1.5) drift estimator: 1 ch and 2 ch at equal gain, ε ∈ {−100, −50, +50, +100} ppm, B = 1 and B = 3 | ε error ≤ 0.005 ppm (B = 3); B = 1: converges or reports the defined error, never a wrong ε |
+| S15 | B = 2, B = 10 | B = 2 runs and has dof flags; B = 10: S5 tolerances ± 1 dB |
+
+### 8.3 Unit tests without a simulator (MUST)
+- U1 Stimulus: RMS = level ± 0.01 dB; spectrum exactly 0 outside k_lo…k_hi; crest ≤ 14 dB; bit-identical with the same seed (Node), seed rule E-03.6.
+- U2 Safety (v1.2): request above the active cap (strict −35) → SafetyError('level-above-cap') in buildPlan **and** governor, no sound, never a clamp; non-selected channels exactly 0; buffer check E-12 refuses a manipulated buffer (peak −6 dBFS);
+  gain schedule: 0 at t0, 1 after T_fade, 0 at the end of the suffix; stop scheduled.
+- U3 Hadamard: rows orthogonal; σ_cs as in E-07; M by C (1→4, 3→4, 4→8, 7→8, 8→16).
+- U4 Resampler: amplitude/time-varying error for a sine at 1/10/15/20 kHz, ε = 100 ppm, within the E-27 budget.
+- U5 Cal parser: UMIK file with Sens Factor header; tab/space/comma; phase column; comments; non-increasing → error; held outside the range; H_cal = H/cal ± 0.001 dB; SNR unchanged.
+- U6 Statistics: Ŝ, N̄, γ² against hand-computed examples; smoothing numerator/denominator separately (E-36).
+
+---
+
+## 9. Live acceptance (D-007: pink noise only, −35 dBFS RMS per channel, ch 1–3, never change REAPER/REW, output via BlackHole)
+
+Setup like spike run 2: Mac + Chrome → BlackHole → REAPER (raw chain as set up by the owner) → L/R/Sub; UMIK-1 with its cal file, not moved between runs.
+Defaults otherwise (M = 4, B = 3, about 36 s per run).
+
+**A0 Level ladder before the first run of a session (D-018, together with the read-only REAPER snapshot).** Pink noise only. Per channel
+1, 2, 3 in turn: 2 s each at −50, −45, −40, −35 dBFS RMS (fades as E-10), 0.5 s silence between steps. Measure per step (last 1.5 s) the mic
+broadband RMS and peak, plus the in-band power in the channel's band (mains 200 Hz–5 kHz, sub 40–120 Hz). Subtract ambient power (from the
+1 s before the channel's first step): P_sig = P − P_amb.
+
+| Abort (stop at once, no retry, report for the owner) if | Threshold |
+|---|---|
+| mic peak at any step | ≥ −10 dBFS |
+| mic broadband RMS at any step | > −25 dBFS (UMIK-1 ≈ 87 dB SPL; spike run 2 ambient was −79 dBFS) |
+| level step (once P_sig ≥ ambient + 10 dB in band) | > +7 dB or < +3 dB per +5 dB step (non-linear or a wrong path) |
+| at −35 dBFS, in-band P_sig | < ambient + 10 dB → "no signal: check routing" (stop, don't raise the level) |
+| channel identity at −35 dBFS | ch 3: power 40–120 Hz − power 1–4 kHz ≥ +10 dB; ch 1/2: the same difference ≤ ch 3's − 10 dB. Otherwise "unexpected speaker" |
+| compared with the previous session's snapshot (same setup, if one exists) | in-band level at −35 deviates by > ±6 dB |
+
+The ladder takes about 30 s. Its results (per channel and step) go into the session and become the reference for the next session.
+
+| ID | Check | Threshold |
+|---|---|---|
+| A1 | Safety | every channel's played RMS (from the buffer) ≤ −35.00 dBFS; channels ≥ 4 exactly 0; fades and the scheduled stop present; once per session: Esc during a run → output gain 0 within ≤ 60 ms (gain node state) and the measurement marked aborted |
+| A2 | Capture | no gap, no clip, EC/NS/AGC = false, 48 kHz |
+| A3 | Drift | ε between 2 and 20 ppm (spike 7.9 / 8.07, REW 5–11); channel consistency ≤ 0.3 ppm; \|ε_res\| ≤ 0.1 ppm |
+| A4 | Lag stability across blocks (after correction) | spread L/R ≤ 0.25 samples, sub ≤ 1.0 sample |
+| A5 | Quality (E-37a) | L, R: Q10 ≥ 25 dB (auto band); sub: Q10 ≥ 15 dB (auto band). Spike metric E-37b for L/R ≥ 50 dB (US-001 AC; spike run 2: 60–61 dB) |
+| A6 | Noise estimator in the real room | extra run with ch3 assigned but silent (plays 0): ch3 mean over 1/3-oct bands of 10·log10(⟨\|H̄\|²⟩/⟨N̄⟩) ≤ 3 dB, verdict "no signal" |
+| A7 | Repeatability (2 runs, mic untouched) | R−L and Sub−L (t_peak) differ by ≤ 0.01 ms (L/R) / ≤ 0.02 ms (sub) (US-001 AC asks ±0.05 ms; this is tighter on purpose); 1/6-octave magnitude ≤ 0.5 dB where SNR_β(1/6 oct) ≥ 20 dB; ε ≤ 1 ppm |
+| A8 | Plausibility against REW (same seat, not necessarily the same mic position) | Sub−L t_peak within 0.425 ± 0.1 ms, R−L within 0.00 ± 0.1 ms; outside that only a warning (the mic position may differ: 0.07 ms ≈ 2.5 cm). The proper comparison is US-004 |
+| A9 | Ambient vs block noise (E-39), 200 Hz–4 kHz | ratio within ±3 dB, informational; > 6 dB → note in the report |
+
+The A5 thresholds are provisional: only one comparable run exists (spike run 2, with a different metric). After the first engine live run, the AE checks the values.
+If they're not met, the threshold is **not** lowered silently; the PM/AE decide.
+
+---
+
+## 10. Out of scope here
+Log sweeps, the continuous live TF (US-007), multi-position averaging and head-position weighting (design pipeline), the mugge adapter (US-006),
+absolute SPL (Sens Factor is only stored).
+
+## 11. Departures from D-006 / US-001 acceptance criteria (decision needed, AE recommendation)
+1. **Resampler Kaiser sinc (32 taps, β = 8) instead of Lanczos-3**: Lanczos-3 attenuates 20 kHz by 2.2 dB and produces time-varying error of −11 dB at 20 kHz (§3.2). US-001 AC "Lanczos-3" → "Kaiser-windowed sinc per engine-spec E-27".
+2. **Hadamard row 0 unused**: C ≤ 3 → M = 4 (as before, but rows 1–3); **C = 4 → M = 8** (8 segments per block, 21.8 s per block). Reason: even-order distortion collects in row 0 (§1.2). US-001 AC "over 4 segments" → "M = 4 for 1–3, M = 8 for 4 channels".
+3. **Stimulus band 16 Hz–21 kHz** (valid 20 Hz–20 kHz) instead of 20 Hz–20 kHz, so the IR taper lies outside the band of interest.
+4. **Analysis windows shifted by D_shift** (from the arrival detection): latency doesn't have to be < period any more (only decay + spread + pre-window).
+5. US-001 AC "in-band SNR L/R ≥ 50 dB" refers to the broadband IR peak/noise metric (spike). Per-frequency quality is in E-37a/A5 (Q10 ≥ 25 dB); the two must not be confused (§5.3).
