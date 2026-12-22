@@ -347,3 +347,16 @@ driver; the summing/gain notes generic). The owner values (2 tops + 1 sub at 200
 **Decision:** Measure and design at the rate the device runs at; export at that rate. Filters are **designed** at the target rate, never
 produced by resampling taps (AE). The AE checks stimulus length/timing/windows per rate. (The AE recommended 48 kHz only for v1; the owner decided otherwise.)
 **Impact:** Engine (stimulus L, timings in seconds instead of samples), design (fs as a parameter), export, tests per rate.
+
+## D-036: Convolution preview (US-008): no programme material yet; same device for input/output allowed (2026-12-22)
+
+**Context:** Architect §12 (US-008 approach): programme preview through the unlock file? Device input deferred because of feedback risk, same device refused.
+**Decision:**
+1. **No programme material for now** (owner: "Not until later"): neither files nor device input with music, not even through the unlock file.
+   Comes with the later level story (US-009). D-033 stays unchanged (the unlock file isn't widened).
+   Allowed now: offline render (no output) and live preview with generated pink/multi-noise within D-007.
+2. **Same device for input and output is allowed** (owner: "The device is blackhole, same device is ok."). BlackHole loops every output channel
+   back onto the same input channel → feedback is prevented by **disjoint channels**: the read input channels must not overlap the written
+   output channels (refuse otherwise), plus the acoustic/output-level watchdog. The "device source = output device → refuse" rule is dropped.
+   The device-input path is designed so it's ready for US-009.
+**Impact:** Architect §12, US-008 ACs (PM), later worker-engine (preview.js).

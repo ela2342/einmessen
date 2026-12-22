@@ -549,3 +549,46 @@ Worker residuals (a) test factory importable: acceptable (not deployable, the ad
   played/regenerated buffer**, not taken from the generator's returned spectrum `X` (otherwise the check checks itself).
 - **AE (2026-12-22): own-FFT condition adopted into E-12a** (own FFT over a steady period L…2L of the regenerated buffer; short programs: the parent period + bit identity of the excerpt
   via provenance; octave power normalised per octave of coverage, ±0.5 dB from the median, measured ±0.05 dB). AD: ok, to be checked in the code re-review of SP-8/SP-9.
+
+## 16. US-008 convolution preview (architecture §12 DRAFT, read 2026-12-22)
+
+Status: no `local/` exists, `preview.js` doesn't exist yet → pure design review.
+
+### High
+
+- **PV-1 Render-then-play instead of a streaming graph.** The streaming graph (source → convolver → gate) is exactly what provenance can't cover, and it opens
+  (b) swapping nodes/buffers, (c) rate issues, feedback, normalisation. For "test/preview only", latency doesn't matter. Demand: preview = **offline render** (the same graph in
+  `OfflineAudioContext`, verified against the exact float64 convolution, which is needed anyway) → a **finished output buffer** → governor checks on these **bytes** (sliding RMS
+  ≤ cap per channel, peak, no out-of-policy channels; source = a governor-verified pink program, design `cutOnlyPass`) → playback via the normal `play()` path (fixed fades, gate,
+  STOP). Then there's nothing to swap during playback (answers (b)), a shared driver's sum (L + R) is measured exactly before the first sample, and the output watchdog
+  becomes a second line instead of the only guard.
+- **PV-2 `'programme'` via the unlock contradicts the intent of D-033.** The owner: "Hardcode the limit for now, so nothing bad happens during unsupervised testing", "the unlock file
+  stays as it is" (as it is = pink/multinoise only; the parser rejects other types). A new unlockable signal type is a widening → needs an owner decision. And (a): "ignored under
+  webdriver" doesn't hold technically with `playwright-chrome` (DS32-1); what's left is the procedural agent rule. Demand: v1 = offline render as a WAV download (any programme, **no output**)
+  + live preview only with pink through the filters (PV-1); `'programme'` live only after an owner decision, together with the later level mechanism (D-033 "later").
+- **PV-3 (if the streaming graph stays) watchdog thresholds too lax.** Peak −6 dBFS is **29 dB above the cap −35**: a filter error that produces a click/impulse train passes. Demand: peak ≤
+  cap + 15 dB (≈ −20 dBFS, Gaussian crest of band-limited noise ~12–14 dB); RMS: a 300 ms window over band-limited noise (sub ~180 Hz × 0.3 s ≈ 54 degrees of freedom) fluctuates by
+  ~±1 dB → false trips at cap + 0.5, so the AE sets window/threshold; additionally a short window (~10 ms) against bursts.
+
+### Medium
+
+- **PV-4 Assert `disableNormalization: true`.** With `normalize = true` Chrome scales the IR by its energy, i.e. a quiet cut-only filter gets **amplified**. Test: `convolver.normalize === false`
+  and offline equivalence (−100 dB) per rate; preview refuses designs without `checks.cutOnlyPass` and routes with `gainDb > 0`.
+- **PV-5 (c) rate:** preview refuses if `design.sampleRate !== ctx.sampleRate` (D-035: never resample taps; ConvolverNode would throw anyway, but give a clear message). Files: `decodeAudioData`
+  resamples to the context rate (fine for programme), but float WAVs can contain samples > 1.0 and music has 20 dB dynamics → only via render-then-play (PV-1) with the maximum
+  measured over the **whole** rendered file; never set the level on the intro.
+- **PV-6 Interpreting D-007 for filtered pink:** the output of the sub driver isn't "pink" any more but low-pass noise. Argument: input = governor pink ≤ cap, filters cut-only, so per frequency band
+  ≤ the level at measurement; the shared-driver sum is measured (PV-1). AD+AE consider it compatible with D-007; **flag it for the owner** (D-007 is her wording).
+- **PV-7** The preview graph has no connection to the mic/capture path (test like A-13); device source stays out in v1 (agreed).
+- **PV-1…PV-7 adopted (architecture §12 rewritten, checked 2026-12-22).** Two gaps in the new text:
+  - **PV-8 (high) Output bytes aren't bound to their origin.** §12 step 3 checks the *source's* provenance and RMS/peak of the output bytes, but `engine.preview.play(rendered)`
+    takes a result object whose `provenance?` is optional; nothing proves that `rendered.buffers` really is render(source, taps). That's the SP-2 class again (label instead of proof):
+    any buffer that is quiet enough would pass. Demand: renders are created **only** by an engine-internal render function that itself takes the governor-verified source program and
+    the taps it has validated, and brands the frozen result (module-private `WeakSet`); `preview.play` and the governor accept only branded renders; file renders are never branded (only `toWav`).
+    Alternative: the governor renders itself. Plus a test: an unbranded/modified render object → refused.
+  - **PV-9 (medium) Don't trust `cutOnlyPass` as a flag.** DesignResults come from IDB or a **session import** (a product feature: old, corrupted or foreign files); the flag can be
+    wrong. Demand: before rendering, the engine **recomputes** the maximum gain of the taps (F-41: exact DFT ≥ 8× zero-padded, 0–fs/2, ≤ 0.0 dB), and also checks that the taps
+    are finite and their length ≤ the D-005 limit.
+- **PV-8/PV-9 resolved (architecture §12.1/§12.3, checked 2026-12-22):** renders only from the engine-internal render function, frozen + module-private WeakSet brand, otherwise
+  `SafetyError('unbranded-render')`; file renders never branded; taps re-validated before every render (finite, length limit, exact DFT ≥ 8×, 0…fs/2 ≤ 0.0 dB), `cutOnlyPass` only a hint.
+  To be checked in the code review of `preview.js`.

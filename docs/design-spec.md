@@ -1,6 +1,6 @@
 # Filter design: method specification (US-003)
 
-Owner: audio-engineer. Status: v1.4, 2026-12-22 (v1.4: live values confirmed, F-44.4 binding, latency/null definitions; v1.3: F-60 resolution, F-45 truncation warning, reference values; v1.1: AD challenge §11, DS-1…DS-4; v1.2: orchestrator ruling on DS-1: live ≤ 10 ms, EA0 = `dj-lowlatency`). Normative for worker-design (D1–D3) and the QE. Reference method:
+Owner: audio-engineer. Status: v1.6, 2026-12-22 (v1.6: F-93 tap length limit; v1.5: §11 routing matrix D-034, §12 rates D-035, §13 US-008 preview; v1.4: live values confirmed, F-44.4 binding, latency/null definitions; v1.3: F-60 resolution, F-45 truncation warning, reference values; v1.1: AD challenge §11, DS-1…DS-4; v1.2: orchestrator ruling on DS-1: live ≤ 10 ms, EA0 = `dj-lowlatency`). Normative for worker-design (D1–D3) and the QE. Reference method:
 `../rew-api/design/METHOD.md` + `../rew-api/scripts/design_fir.py` (the "original"). Field names: `docs/architecture.md` v1.0.2 §4.
 Decisions: D-002 (cut only), D-003 (variants), D-004 (pre-ringing), D-005 (long filters), D-016 (cal model), D-019 (curves calibrated,
 equal trim). Requirements are numbered `F-xx`; MUST/SHOULD/MAY as in `engine-spec.md`.
@@ -162,3 +162,86 @@ chosen by hand and confirmed by listening, exactly.
 L/R/Sub 0.008/0.014/0.018 dB; trim 0; score −0.489 dB vs dj-lowlatency −0.493 (worst −0.750 for both); predictedAverage Δ ≤ 0.022 dB.
 System group delay live vs dj-lowlatency is about +3 ms everywhere (32 Hz 83.2/80.0, 200 Hz 8.8/5.5 ms): 1 ms of mains alignment share plus the
 LR4 minimum-phase low-frequency group delay (BW2² at 200 Hz: about 2.25 ms). That's the expected price, and it fits D-003 (latency 3 ms ≪ 20 ms).
+
+
+## 11. Routing matrix (D-034, v1.5)
+Model as in architecture §11.2: inputs → drivers, each driver with band.low (HP) and band.high (LP), routes with gainDb; a driver with several
+routes is **shared** (fed with the sum). The owner setup (L, R → Tops-L, Tops-R; L + R → Sub; XO 200, HP 22) is one instance and must reproduce A8.
+
+- **F-80 Crossover per driver:** XO_d = HP(low) · LP(high), L-R magnitudes x^n/(1+x^n), 1/(1+x^n), phase per Xo. Neighbours = two drivers of the same input
+  whose high/low meet. Validation per neighbouring pair:
+  - phase or order differ → **error** `xo-mismatch` (the sum isn't flat: zero- and minimum-phase L-R aren't in phase)
+  - |log2(fc_low,upper / fc_high,lower)| > 1/3 octave → warning `band-gap` (gap) or `band-overlap` (overlap)
+  - 0 < |Δ| ≤ 1/3 octave → info `xo-offset` (the sum isn't exactly flat)
+  - Recommendation for the data model: a crossover *point* as one shared object referenced by both neighbours, so equality is the default.
+- **F-81 Bands per driver** (from its band and its measured −6 dB points f6_lo/f6_hi re its in-band level, spatial average, 1/3 oct):
+
+  | Edge of the driver | Correction band edge | Level band edge |
+  |---|---|---|
+  | low = crossover to a neighbour | max(0.75·fc, f6_lo) | max(1.25·fc, f6_lo) |
+  | low = protective HP (no neighbour below) | max(1.36·fc, 1.07·f6_lo) | max(1.45·fc, 1.15·f6_lo) |
+  | low = open | max(20 Hz, 1.07·f6_lo) | 1.15·f6_lo |
+  | high = crossover to a neighbour | 1.25·fc | 0.9·fc |
+  | high = open (top driver) | 12 kHz | 10 kHz |
+
+  Owner check: Tops 150–12k / 250–10k, Sub 30–250 / 32–180 (f6_lo ≈ 28 Hz) → identical to A8 (within 1 Hz; A8 uses the explicit owner values anyway).
+- **F-82 Level:** one target per **connected component** of the input–driver graph (inputs and drivers connected by routes; a shared driver joins its inputs).
+  L0 = min of the per-driver levels lv (F-20) within the component. Owner: {L, R, Tops-L, Tops-R, Sub} is one component → min over 3, as today.
+  Warning `level-outlier` if a driver's lv differs from the component median by > 6 dB, with the option to exclude it from the minimum.
+- **F-83 Alignment per input:** reference driver r_i = the driver of input i whose band contains 1 kHz (none: the timingRefDriver, else the widest band).
+  Going outward along the neighbour chain from r_i, each driver d is aligned to its already-aligned neighbour n: integer delay + polarity scan as in F-33
+  on the pair (n, d) in the band [0.45·fc, 2·fc] of their shared crossover; H including route gains; score = mean over positions of the summation loss.
+- **F-84 Shared driver:** one delay/polarity, scored as the mean over positions × **all inputs that feed it** (pair with its neighbour in each input).
+  This is today's "sub vs L and R". Report the loss per input.
+- **F-85 Causality:** after all delays: offset per component = max(0, −min delay), added to every driver of the component, so all delays are ≥ 0.
+  latencyMs per driver = preS + its delay. live: every driver ≤ 10 ms, else warning `alignment-at-range-limit` (D-023). For dj/dj-lowlatency the pre
+  covers negative delays, and the method stays as today (A8).
+- **F-86 Phase correction (AP):** only if enabled **and** the METHOD §8 validation passes for the lowest driver of the component (GD fit error ≤ 15% over
+  f6_lo…1.36·f6_lo; slope = the best of {24…72} − one step). The AP is then identical in **every** driver of the component (keeps the alignment).
+  Unknown drivers: off by default. Owner: override model as today.
+- **F-87 Makeup:** per component, over the reference drivers r_i of its inputs. Band = [500, 2000] Hz, narrowed to [max(500, 2·fc_low,r), min(2000, fc_high,r/2)]
+  if r's crossovers cut into it (at least 1 octave, else `makeup-band-too-narrow` and makeup = null). Owner: unchanged (7.5 dB).
+- **F-88 Export summing statement (meta, generic):** "Driver X must be fed with Σ_i (input_i · 10^(gainDb_i/20)), **summed** before its filter. If your system
+  averages over n inputs instead of summing, add +20·log10(n) dB on that driver. No further delay, polarity or EQ on any driver path (delay and polarity
+  are in the taps). The same plugin-delay compensation applies to every driver. Gains relative to the measurement chain: chain gain per driver during
+  measurement = …; makeup = … (positive, not in the taps)." Plus the full routing matrix.
+- **Fit with the §11.2 model:** it fits. Additions: (1) the crossover point as a shared object (F-80); (2) `routes[].gainDb` must enter the prediction,
+  alignment and level (H_eff = g·X·Hw); (3) a driver's measurement is used for every input that feeds it (one measurement per position, not per input).
+  Main-to-main alignment between different inputs (e.g. L vs R delay) stays out of scope.
+
+## 12. Rates (D-035, v1.5)
+- **F-90** Design at fs ∈ {44.1, 48, 96} kHz; never resample taps. All time parameters are seconds → round(t·fs) (irWindow, fir pre/post/fades, alignment
+  range in ms → integer samples at fs). N: 2^18 at 44.1/48 kHz (0.168/0.183 Hz), **2^19 at 96 kHz** (0.183 Hz). FL grid: 10 Hz … min(23 kHz, 0.95·fs/2),
+  96 ppo. Frequency-domain parameters (octaves, Hz, boxcar on FL) are rate-independent. Filter length = (pre + post)·fs (96 kHz dj: 115 200 taps).
+- **F-93 (v1.6) Tap length limit:** pre + post ≤ **2.0 s** at every rate = 88 200 / 96 000 / 192 000 taps at 44.1/48/96 kHz. DesignParams validation and the
+  engine's PV-9 re-validation (finite values, length, exact DFT ≥ 8× zero-padded ≤ 0.0 dB) use the same limit. The longest preset (dj) is 1.2 s; 2.0 s leaves
+  room for pre up to about 1 s. D-005 (long filters fine) is respected; raising the limit is an owner/AE decision.
+- **F-91** Above 20 kHz (96 kHz: up to 48 kHz) the correction is held (cut-only, held from 12 kHz anyway), and the XO/HP follow their formulas.
+  Cut-only check over 0…fs/2 at the rate (F-41).
+- **F-92** A8 stays at 48 kHz. Per-rate check (S/D tests): the same sim room designed at 44.1/96 vs 48 kHz → 1/6-oct filter magnitude ≤ 0.1 dB over 28 Hz–19 kHz,
+  alignment delay equal within ±1 sample of the coarser rate (in ms) and polarity identical, L0 ±0.05 dB, FIR error per F-43/F-44 at every rate.
+  Mixing rates within a session is refused.
+
+## 13. US-008 convolution preview (v1.5, method side)
+- **F-100 ConvolverNode:** acceptable. Conditions: mono IR buffer at the context rate (Chrome refuses any other), `disableNormalization: true`; mono input
+  (the routed sum in a GainNode with channelCount 1, explicit, discrete).
+  **Verification (blocking, per rate 44.1/48/96):** OfflineAudioContext render of 10 s of multi-noise through the complete graph vs an exact float64 convolution:
+  error RMS ≤ **−90 dB** re output RMS and max error ≤ −80 dB re output peak (Chrome convolves in float32; −100 dB would be the float32 floor and too
+  tight); **lag exactly 0 samples** per driver (cross-correlation); include drivers of very different lengths (2 400 vs 57 600 / 115 200 taps), so different
+  partition schedules can't produce a relative offset. If it fails → AudioWorklet fallback (architecture §12.1).
+- **F-101 Filtered pink under D-007:** yes, it is within D-007, **if** the condition is formulated on the **source** and not on the output: the per-frequency level at
+  every driver must not exceed what the approved measurement stimulus produces. Rule:
+  - source = the E-03 generator, a distinct seed per input (uncorrelated)
+  - per-input level ≤ −35 − 10·log10(n_max) dBFS RMS, n_max = the largest number of inputs feeding one driver (owner: n_max = 2 → −38 dBFS)
+  - cutOnlyPass of the design is a precondition
+  Then every driver at every frequency is ≤ the stimulus level it saw during measurement. Why not "−35 at the output": a band-limited output (sub
+  22–200 Hz) at −35 dBFS RMS would put its whole power into 3 octaves, 5 dB more per band than during measurement.
+- **F-102 Output-level watchdog in the gate** (per channel): trips at RMS (1 s window) > cap + 0.5 dB, **or** RMS (300 ms) > cap + 3 dB (band-limited noise
+  fluctuates over 300 ms; sub ±2 dB), **or** peak > cap + 18 dB (crest 14 + margin; at −35: −17 dBFS), **or** peak ≥ −6 dBFS. With F-101 it never trips in
+  normal operation (the output is ≤ the source); it's the guard against a wrong graph. The acoustic watchdog (engine-spec E-14b) runs as well.
+- **F-103 Device input (getUserMedia) as a source:** not in v1. Reasons: programme ≠ pink (D-007), feedback risk, the multichannel limits of getUserMedia on
+  macOS (often 2 channels unless the device is aggregated and channelCount is set), and the need for raw input. File sources: offline render only (no output)
+  under the strict profile.
+- **F-104 Latency and alignment:** relative timing comes only from the taps (pre-delay + extraDelaySamples, as exported); F-100 proves the ConvolverNode adds
+  0 samples. Shown latency per driver = filter latency (F-85) + ctx.baseLatency + ctx.outputLatency (what you hear). Under CPU load Chrome may compute later
+  partitions late → glitches in real time only; this doesn't affect correctness, but the UI shows a note with long filters at 96 kHz.

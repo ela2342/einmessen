@@ -209,18 +209,30 @@ Draft; the owner selects it later. Acceptance criteria not yet defined.
 **I want** to run an audio input (programme) through the designed filters to the driver outputs in real time, in the browser,
 **so that** I can audition the correction as a test/preview before using the filters elsewhere (not production use).
 
-**Status:** draft
+**Status:** ready (owner request counts as selection; priority after US-001..US-005)
 **Depends on:** US-001 (audio adapter), US-003 (designed filters), US-005 (filter data)
 **Blocks:** none
-**Decisions:** D-007, D-033, D-034, D-035
+**Decisions:** D-007, D-033, D-034, D-035, D-036
 
-Owner request. Acceptance criteria to be written after the architect's approach sketch. Notes so far:
-- Safety under D-007/D-033: agents only with a pink-noise input or an offline render; no programme material through the live path in autonomous tests.
+Owner request ("Could we do the convolution in the browser too? ... certainly useful enough to test"). Acceptance criteria from architecture section 12. Notes so far:
+- Scope v1 (D-036): offline render plus live preview with generated pink/multinoise only; no programme material (files, device input) until US-009.
+- The same device (BlackHole) may be used for input and output, with disjoint input and output channels.
+- Safety under D-007/D-033: agents only with a pink-noise input or an offline render.
 - Latency is displayed (input to output, per variant).
 - Long filters (D-005, e.g. 57,600 taps) must be supported.
 
 **Acceptance criteria:**
-- [ ] To be defined after the architect's approach sketch
+- [ ] Source: the preview uses only generated pink/multinoise; file and device sources are refused in v1 (programme material goes to US-009)
+- [ ] Render-then-play: filters are applied offline (OfflineAudioContext at the session rate; per driver: sum of routed inputs x route gain, then ConvolverNode with the exported taps, disableNormalization asserted) and only the finished buffer is played
+- [ ] The renderer matches an exact float64 convolution at each supported rate (44.1/48/96 kHz) with RMS error <= -90 dB re output, max error <= -80 dB re peak, and lag exactly 0 per driver (AE design-spec section 13)
+- [ ] Before playing, the governor checks the rendered output: per-channel sliding RMS <= active cap (-35 dBFS RMS), peak limit, only allowed channels non-zero, pink provenance, design cutOnlyPass true, no route gain > 0 dB; shared-driver sums above the cap are refused. The check refuses if RMS (1 s) > cap + 0.5 dB, RMS (300 ms) > cap + 3 dB, peak > cap + 18 dB, or peak >= -6 dBFS. Source rule: per-input level <= -35 - 10*log10(n_max) dBFS RMS (owner topology: -38) with a distinct seed per input
+- [ ] Playback goes through the normal play() path (gate, fades, STOP/Esc/hidden tab, scheduled stop, acoustic watchdog); nothing can be swapped during playback
+- [ ] Refusals: design sample rate differs from the device rate; route gains > 0 dB (a missing or false cutOnlyPass is covered by PV-9)
+- [ ] The same render can be downloaded as a WAV (no output)
+- [ ] The preview never connects to the measurement capture path (tested)
+- [ ] Latency per driver is shown (filter latency + baseLatency + outputLatency), with a UI note that long 96 kHz filters may glitch under CPU load; the acoustic watchdog (E-14b) is active during previews too
+- [ ] PV-8: only branded renders play. Renders come exclusively from the engine-internal render function (frozen, module-private registration); an unbranded, copied or modified render is refused (AD challenges section 16, architecture section 12.1)
+- [ ] PV-9: the taps are re-validated before rendering, independently of the stored cutOnlyPass flag: all values finite, length within the limit, max gain <= 0.0 dB by exact DFT (>= 8x zero-padding, 0..fs/2); a mismatch is refused (AD challenges section 16, architecture section 12.1)
 
 **DoD:**
 - [ ] Code written
@@ -237,12 +249,38 @@ Owner request. Acceptance criteria to be written after the architect's approach 
 **Status:** deferred (D-033: the strict limit stays hard-coded for now; the product mechanism comes later)
 **Depends on:** US-001
 **Blocks:** none
-**Decisions:** D-007, D-011, D-014, D-033
+**Decisions:** D-007, D-011, D-014, D-033, D-036
 
-Scope noted by the owner: gradual ramp-up, max-RMS calculation, SPL watchdog, auto level. Acceptance criteria not yet defined.
+Scope noted by the owner: gradual ramp-up, max-RMS calculation, SPL watchdog, auto level. Also in scope (D-036): programme preview in US-008, i.e. programme material (files, device input) through the designed filters. Architect's plan: render-then-play for files, with the governor checking the maximum over the whole file; the same device for input and output is allowed (D-036) with feedback protection by disjoint channels (input channels read and output channels written must not intersect, else refuse) plus watchdogs; a streaming device path needs the PV-3 output watchdog (design work then). Acceptance criteria not yet defined.
 
 **Acceptance criteria:**
 - [ ] To be defined
+
+**DoD:**
+- [ ] Code written
+- [ ] Statically validated (lint, types, syntax)
+- [ ] Tested (unit, integration, E2E per project)
+- [ ] Deployed and verified: not applicable (deploy-verify disabled)
+
+## US-010: Engineer dashboard + flexible workflow
+
+**As** an audio engineer,
+**I want** a dashboard view with the live instruments I rely on (SPL meter, spectrum as seen by the measurement microphone, spectrum of the audio input, visualization of the target curve, etc.) and a workflow that is guided but not rigid,
+**so that** I can work the way an engineer works in the room: monitor, measure, adjust and compare in any order, instead of being forced through a fixed wizard.
+
+Owner quote: "Maybe have a UX specialist think about how an audio engineer would use this. I think there needs to be some sort of dashboard view. Definitely needs to include an SPL meter, needs to display spectrum as seen by the measurement microphone, the spectrum of the audio input, visualization of target curve, etc. And while a wizard type of workflow is good, there also needs to be flexibility in the workflow."
+
+**Status:** draft (owner request counts as selection; priority alongside US-002, since it changes its flows)
+**Depends on:** US-001 (capture path, input meter), US-002 (shell and views), US-003 (target curve)
+**Blocks:** none
+**Decisions:** D-007, D-033
+
+Overlap with US-007 (live transfer function, draft): the dashboard's live spectra (mic spectrum, input spectrum) share the real-time FFT analysis and capture plumbing with US-007's continuous dual-FFT. The transfer function with coherence (input vs. mic as reference) stays in US-007; US-010 covers spectra, SPL meter, target visualization and the dashboard/flow concept. To be reconciled when the UX concept is available (shared analysis module vs. one story).
+
+The UX specialist is drafting the concept (ux-spec, new section); the acceptance criteria follow from it. Constraints known so far: the dashboard must respect the safety rules (D-007/D-033); any live sound only via the app's normal play path.
+
+**Acceptance criteria:**
+- [ ] To be defined from the UX specialist's concept. Elements named by the owner: SPL meter; spectrum as seen by the measurement microphone; spectrum of the audio input; visualization of the target curve; flexible (non-linear) workflow alongside a wizard-style guided path
 
 **DoD:**
 - [ ] Code written

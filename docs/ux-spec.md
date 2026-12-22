@@ -1,7 +1,7 @@
 # einmessen — UX specification
 
 Owner: UX Specialist (advisory). Implemented by worker-ui (`src/ui/`, `index.html`, `src/styles/`).
-Status: v1.5, 2026-12-22 (AD challenge X-1…X-12 incorporated, docs/challenges.md §3; AE answers incorporated, engine-spec §5; presets dj/dj-lowlatency/live per design-spec v1.1). Questions go to the UX Specialist; changes to this file go through the UX Specialist.
+Status: v1.6, 2026-12-22 (AD challenge X-1…X-12 incorporated, docs/challenges.md §3; AE answers incorporated, engine-spec §5; presets dj/dj-lowlatency/live per design-spec v1.1). Questions go to the UX Specialist; changes to this file go through the UX Specialist.
 
 Owner requirement (verbatim): *"Make sure the UI looks slick, is usable and easy to understand, tooltips everywhere, good
 flows, good information density suitable for engineers."*
@@ -126,7 +126,8 @@ output channel count, input track settings), each with tooltip.
 - Button `Allow microphone access` (only if permission not granted; explains: "Needed to list devices by name and to record.").
 - `Output device` select, `Input device` select (mic), `Input channel` (1/2; default 1, tooltip: "Some USB mics report 2 channels; the signal is usually on channel 1.").
 - `Open audio` creates the AudioContext. Result row: `48000 Hz ✓ · 16 output channels · base latency 21.3 ms`.
-- Blocking checks (shown as red rows with a fix hint, never as alerts): sample rate ≠ 48000; output channels < mapped channels;
+- Blocking checks (shown as red rows with a fix hint, never as alerts): sample rate not 44 100 / 48 000 / 96 000 Hz, or
+  different from the rate this session's measurements were made at (D-035: one rate per session); output channels < mapped channels;
   mic track reports echoCancellation/noiseSuppression/autoGainControl ≠ false.
 
 **2. Channel map** — a table, one row per output channel of the device (show 1–8 by default, "Show all 16"). **v1: at most 4 channels enabled** (one Hadamard-4 run per position).
@@ -327,9 +328,9 @@ and redo parameter changes (per session, 50 steps).
 Single panel, two columns.
 - Left: variant checklist (only cut-only-valid variants enabled), per variant: files that will be written, e.g.
   `FIR_DJ_Tops.wav (stereo L/R, 57 600 taps)`, `FIR_DJ_Sub.wav (mono)`, `meta.json`, `README.txt`, in
-  `einmessen_<session>_DJ.zip` (names per architecture §6; the owner's existing playback setup expects `FIR_<variant>_{Tops,Sub}.wav`). Layout option: `Tops stereo + Sub mono` (one predefined grouping; generic groups in §8,
+  `einmessen_<session>_DJ.zip` (names per architecture §6; the owner's existing playback setup expects `FIR_<variant>_{Tops,Sub}.wav`). Layout option: `Tops stereo + Sub mono` (one predefined grouping; generic groups follow D-034,
   METHOD §9) / `One file per channel`.
-- Format line (read-only defaults): `WAV · 48 kHz · 32-bit float`.
+- Format line (read-only): `WAV · {session rate} kHz · 32-bit float` with the note `Your playback system must run at {rate} kHz.`
 - **Metadata preview** (right, monospace, collapsible JSON-like key list): latency (pre-delay), sub delay/polarity, make-up gain
   proposal per group, measurement chain gains, cal file, positions used, design parameters, cut-only check, app version.
   A clear note: `Gains in the metadata are proposals for the target system; they're not applied inside the WAV.` (AD S-5)
@@ -555,7 +556,7 @@ Short line, then *Why* line. Use these texts verbatim; improve wording only thro
 
 | Key | Term | Short | Why |
 |---|---|---|---|
-| `term.sample-rate` | Sample rate | Audio clock of the AudioContext. Must be 48 000 Hz. | Filters are designed and exported at 48 kHz; your playback system must run at 48 kHz. |
+| `term.sample-rate` | Sample rate | Audio clock of the device: 44.1, 48 or 96 kHz. One rate per session. | Measured, designed and exported at this rate; your playback system must run at the same rate. |
 | `term.base-latency` | Base latency | Output buffering reported by the browser. | Irrelevant for timing: delays are measured acoustically. |
 | `term.discrete-channel` | Discrete output channel | One interface output, addressed alone, with no up/down-mix. | Each speaker must be driven on its own. |
 | `term.channel-map` | Channel map | Which output channel drives which speaker, with its name and role. | Role sets colour, bands and crossover side. |
@@ -571,8 +572,8 @@ Short line, then *Why* line. Use these texts verbatim; improve wording only thro
 | Key | Term | Short | Why |
 |---|---|---|---|
 | `term.multi-noise` | Multi-noise | All channels play at once, each its own periodic pink noise; separated exactly afterwards. | 3 channels in 33 s, with identical geometry and timing reference. |
-| `term.periodic-noise` | Periodic pink noise | Noise that repeats exactly every 65 536 samples (1.365 s), with an exact pink (−3 dB/oct) spectrum. | Periodic → every FFT bin is exactly excited; no window leakage. |
-| `term.period` | Period length | 65 536 samples = 1.365 s at 48 kHz. Frequency resolution 0.73 Hz. | Delay + room decay must fit in one period. |
+| `term.periodic-noise` | Periodic pink noise | Noise repeating exactly every period (1.365 s at 48 kHz), pink spectrum (−3 dB/oct). | Periodic → every FFT bin is exactly excited; no window leakage. |
+| `term.period` | Period length | Length of one noise period, set per rate by the engine. 48 kHz: 65 536 samples = 1.365 s. | Delay + room decay must fit in one period. Resolution = 1/period (0.73 Hz at 48 kHz). |
 | `term.hadamard` | Hadamard pattern | Each channel's sign flips over 4 segments in a unique orthogonal pattern. | Summing with the right signs cancels the other channels exactly. Up to 4 channels per run. |
 | `term.segment` | Segment | One step of the Hadamard pattern: the period played twice (2.73 s). | — |
 | `term.block` | Block | 4 segments = one complete Hadamard pattern (10.9 s). More blocks → more SNR. | Each doubling of blocks gains ~3 dB SNR. |
@@ -583,11 +584,11 @@ Short line, then *Why* line. Use these texts verbatim; improve wording only thro
 | `term.drift-correction` | Drift correction | Lag fit across segments, then resampling (Lanczos-3) before separation. | Restores sample-accurate timing over a 33 s run. |
 | `term.arrival` | Arrival | Time of the first direct sound, from output to mic. | Absolute value includes interface and DAW delay; only differences matter. |
 | `term.relative-delay` | Relative delay | Arrival time difference to the reference channel, within one run. | The sub alignment uses it. Only meaningful if the mic didn't move during the run. |
-| `term.timing-reference` | Timing reference | All channels of one run share one recording, so their relative timing within that run is exact. | Replaces REW's acoustic reference; no loopback needed. That's why v1 measures all channels in one run. |
+| `term.timing-reference` | Timing reference | All channels of one run share one recording: their relative timing in that run is exact. | Replaces REW's acoustic reference; no loopback needed. That's why v1 measures all channels in one run. |
 | `term.lag-spread` | Lag spread | Variation of the arrival across blocks, in samples. | > 1 sample means the mic or something in the chain moved. |
 | `term.noise-event` | Noise event | A segment with clearly more noise than the others. | A cough or door; redo if it hits the sub's band. |
 | `term.log-sweep` | Log sweep | Exponential sine sweep; separates distortion from the IR. | Planned. Not allowed in autonomous tests. |
-| `term.live-tf` | Live TF | (US-007, later) Continuous multi-noise with a transfer function updated every block. Auto-stops after 120 s. | Quick checks while moving the mic or adjusting speakers. |
+| `term.live-tf` | Live TF | (Later, US-007) Continuous multi-noise, TF updated every block. Auto-stops after 120 s. | Quick checks while moving the mic or adjusting speakers. |
 
 **Analysis**
 
@@ -600,14 +601,14 @@ Short line, then *Why* line. Use these texts verbatim; improve wording only thro
 | `term.group-delay` | Group delay | Delay per frequency: −dφ/dω, in ms, after 1/12-oct complex smoothing. | Shows the sub's roll-off lag (e.g. 70 ms at 32 Hz) and what the phase correction removes. |
 | `term.ir` | Impulse response | Response to a single click, in time. t = 0 is the shared timing reference. | Shows arrival, reflections and decay. |
 | `term.etc` | ETC | Energy-time curve: envelope of the IR in dB. | Makes reflections and noise floor visible over 60–80 dB. |
-| `term.snr` | SNR per frequency | Signal-to-noise of the averaged result, from the block-to-block variation, at the plot's current smoothing. | A broadband figure hides that the sub's noise lies in its own band; per frequency tells you where to trust the curve. |
-| `term.q10` | Q10 | 10th percentile of the 1/12-oct SNR within the channel's correction band. Good ≥ 30 dB, usable 20–30. | The weakest tenth of the band decides, so a single noisy sub-band can't hide behind a good median. |
-| `term.coherence` | SNR-based coherence (γ²) | Coherence per measuring block (~11 s), 0–1: γ² = SNR_blk/(1+SNR_blk), SNR_blk = SNR − 10·log10(blocks). Not from a cross-spectrum. | The familiar Smaart-style reading. SNR (of the averaged result) is what matters for the design. |
-| `ctl.fade-coherence` | Fade by coherence | Draws low-SNR parts of a trace transparent: full opacity at ≥ 20 dB SNR (at the current smoothing), 15 % at 0 dB. | Unreliable data shouldn't look as solid as reliable data. |
+| `term.snr` | SNR per frequency | Signal-to-noise of the averaged result per frequency, from block-to-block variation. | Shown at the plot's current smoothing. A broadband figure hides that the sub's noise lies in its own band; per frequency tells you where to trust the curve. |
+| `term.q10` | Q10 | 10th percentile of the 1/12-oct SNR in the channel's correction band. | Good ≥ 30 dB, usable 20–30, poor < 20. The weakest tenth decides, so a noisy sub-band can't hide behind a good median. |
+| `term.coherence` | SNR-based coherence (γ²) | Coherence per measuring block (~11 s), 0–1, derived from SNR, not from a cross-spectrum. | γ² = SNR_blk/(1+SNR_blk), SNR_blk = SNR − 10·log10(blocks). The familiar Smaart-style reading; the SNR of the averaged result is what matters for the design. |
+| `ctl.fade-coherence` | Fade by coherence | Draws low-SNR parts of a trace transparent: full at ≥ 20 dB SNR, 15 % at 0 dB. | Uses the SNR at the current smoothing. Unreliable data shouldn't look as solid as reliable data. |
 | `term.spatial-average` | Spatial average | Power average (mean of |H|²) over included positions, per channel. Phase isn't averaged. | One point is dominated by local interference; the average shows what a filter can fix for the area. |
-| `term.weighted-average` | Bass from head cluster | Below the blend frequency (150 Hz) the average uses only MLP + cluster positions; above, all positions. 1-octave crossfade. | Below ~150 Hz positions differ by up to 24 dB; the average should fit where the head is. Needs ≥ 3 cluster positions incl. MLP. |
+| `term.weighted-average` | Bass from head cluster | Below 150 Hz the average uses only MLP + cluster positions; above, all. 1-oct crossfade. | Below ~150 Hz positions differ by up to 24 dB; the average should fit where the head is. Needs ≥ 3 cluster positions incl. MLP. |
 | `term.mlp` | MLP | Main listening position: where the head is. Marked ★. | Reference for guidance and weighting. |
-| `term.cluster` | Cluster | Positions tagged as the head cluster (◎), set from the pattern, editable per position. MLP is always included. | Used for the bass when "Bass from head cluster" is on. |
+| `term.cluster` | Cluster | Positions tagged as head cluster (◎); preset from the pattern, editable. MLP always in. | Used for the bass when "Bass from head cluster" is on. |
 | `term.position-spread` | Position spread | Min, max and σ across positions at the cursor frequency. | Large spread → no single filter fits all positions there. |
 | `term.smoothing` | Fractional-octave smoothing | Averages the response over a band 1/n octave wide around each frequency. | Fine where room modes are real and fixable, broad where only tonal balance is audible. |
 | `term.var-smoothing` | Variable smoothing | 1/24 oct below 150 Hz → 1/6 at 600 Hz → 1/3 from 2 kHz. | Matches modal vs statistical room behaviour and hearing. Validated by leave-one-out. |
@@ -625,38 +626,38 @@ Short line, then *Why* line. Use these texts verbatim; improve wording only thro
 | `term.target` | Target curve | The in-room response the correction aims for. | A flat in-room response sounds thin; listeners prefer a gentle downward tilt with extra bass. |
 | `term.tilt` | HF tilt | Slope above the corner, in dB/oct (default −1 dB/oct above 200 Hz). | Simplified Harman in-room slope. |
 | `term.bass-shelf` | Bass shelf | Extra level in the bass: full below the low corner, 0 dB at the high corner. | +5 dB is the middle of the preference range; more feeds room modes. |
-| `term.target-level` | Target level | Vertical position of the target, shared by all channels. Auto: 10th percentile of measurement − target, dips excluded. | Cut-only: everything above the target is cut down; a low percentile flattens most of the response. One level so sub and mains meet at the crossover. |
+| `term.target-level` | Target level | Height of the target, shared by all channels. Auto: robust low percentile, dips excluded. | Auto = 10th percentile of measurement − target. Cut-only: everything above the target is cut down; a low percentile flattens most of the response. One level so sub and mains meet at the crossover. |
 | `term.dips-excluded` | Dips excluded | Points > 3 dB below the running ½-oct median don't count for the target level. | A single room null would otherwise pull the whole target down by 3–4 dB. |
-| `term.assessment-band` | Assessment band | Range used to set the target level. Derived from crossover/HP unless overridden (example: sub 32–180 Hz, mains 250 Hz–10 kHz). | Only where the speaker works and the measurement is reliable. |
-| `term.correction-range` | Correction range | Where the correction acts. Derived from crossover and sub high-pass unless overridden (example: sub 30–250 Hz, mains 150 Hz–12 kHz). Outside, its value is held. | Above ~12 kHz the measurement depends on mic angle; below its working range a speaker produces nothing to correct. |
+| `term.assessment-band` | Assessment band | Range used to set the target level. Derived from crossover/HP unless overridden. | Example: sub 32–180 Hz, mains 250 Hz–10 kHz. Only where the speaker works and the measurement is reliable. |
+| `term.correction-range` | Correction range | Where the correction acts; derived from crossover/HP unless overridden. Held outside. | Example: sub 30–250 Hz, mains 150 Hz–12 kHz. Above ~12 kHz the measurement depends on mic angle; below its working range a speaker produces nothing to correct. |
 | `term.held` | Held | Outside the range the correction stays at its edge value instead of returning to 0 dB. | Returning to 0 dB would create an artificial peak. |
 | `term.cut-only` | Cut only | The correction never goes above 0 dB at any frequency, checked after windowing. | Boosts cost headroom and sub excursion, can't fill nulls and add ringing. Owner decision (D-002). |
 | `metric.max-cut` | Max cut | Deepest attenuation of the correction, with its frequency. | Deep cuts are usually room modes. Check that they aren't at a position-specific peak. |
 | `metric.max-gain` | Max gain | Highest gain of the final filter, 10 Hz–20 kHz. Must be ≤ 0 dB. | Proves cut-only survived windowing. Export is blocked above 0 dB. |
 | `ctl.cut-floor` | Cut floor | Deepest cut allowed (optional). | Limits the effect of a cut that only one position needs. |
 | `term.min-phase` | Minimum phase | Filter with the least possible delay for its magnitude. No pre-ringing. | Room modes and roll-offs are minimum phase, so a min-phase cut fixes their level and phase. |
-| `term.linear-phase` | Linear phase | Filter with constant delay at all frequencies (symmetric IR). Adds latency and pre-ringing. | A linear-phase crossover sums with no phase rotation. |
+| `term.linear-phase` | Linear phase | Constant delay at all frequencies (symmetric IR). Adds latency and pre-ringing. | A linear-phase crossover sums with no phase rotation. |
 | `term.zero-phase` | Zero phase | Designed with no phase; becomes linear phase once shifted by the pre-delay. | — |
-| `term.crossover` | Crossover | Splits sub and mains: Linkwitz-Riley, frequency and order as set (example: L-R4 at 200 Hz). | L-R magnitudes add up to exactly 1, so the sum is flat. Put it where your mains still work properly; the app suggests a value from the measurement. |
+| `term.crossover` | Crossover | Splits sub and mains: Linkwitz-Riley, frequency/order as set (e.g. L-R4 at 200 Hz). | L-R magnitudes add up to exactly 1, so the sum is flat. Put it where your mains still work properly. |
 | `term.sub-hp` | Sub high-pass | High-pass on the sub, just below where it stops producing output (example: L-R8 at 22 Hz). | Below that the measurement is only room noise; that energy costs headroom. |
 | `term.sub-align` | Sub delay & polarity | Delay (−10…+20 ms, whole samples) and polarity chosen by a scan over all positions. | One position alone would put a notch where another position's optimum is. |
 | `metric.summation-loss` | Summation loss | Level lost vs perfect in-phase summation of mains and sub, 90–400 Hz, mean over positions. | 0 dB = perfect. The scan minimises it. |
 | `term.lf-phase` | LF phase correction | All-pass that removes the sub roll-off's group delay; identical in all channels. | Kick and bass sound tighter. Costs pre-ringing and latency (D-004). |
 | `term.rolloff-model` | Roll-off model | Minimum-phase model of the sub's low-end roll-off, continued at 40 dB/oct below 27 Hz. | The phase correction inverts it. Taken from a clean seat if a room mode distorts this one. |
-| `metric.pre-ringing` | Pre-ringing | Filter energy before the main impulse (broadband, t re the design's t = 0). Card: energy earlier than −30 ms re total, and onset = earliest point the envelope reaches −40 dB. | The price of linear phase and LF phase correction (D-004). Shown so you can choose. |
+| `metric.pre-ringing` | Pre-ringing | Filter energy before the main impulse (broadband, re the design's t = 0). | Card: energy earlier than −30 ms re total, and the onset (envelope first ≥ −40 dB). The price of linear phase and LF phase correction (D-004). Shown so you can choose. |
 | `metric.pre-energy-5` | Pre-energy (−5 ms) | Energy arriving more than 5 ms early, dB re total. | Mostly the linear-phase crossover. |
 | `metric.pre-energy-30` | Pre-energy (−30 ms) | Energy arriving more than 30 ms early, dB re total. | Mostly the LF phase correction. |
 | `metric.pre-peak` | Pre-peak | Highest envelope level earlier than −5 ms, dB re the maximum. | A single loud pre-echo is more audible than spread energy. |
-| `metric.pre-onset` | Pre-ringing onset | Earliest time the envelope reaches −40 dB re maximum, in ms before t = 0. Below 2 ms: `none (< 2 ms)`, the metric's resolution. | How far ahead of the beat the filter starts to sound. |
+| `metric.pre-onset` | Pre-ringing onset | Earliest time the envelope reaches −40 dB re max, in ms before t = 0. | How far ahead of the beat the filter starts to sound. Under 2 ms shows as "none (< 2 ms)", the metric's resolution. |
 | `term.pre-delay` | Pre-delay | Time before the filter's main peak. Room for pre-ringing. | Equals the latency. Cut too short, the filter deviates. |
-| `metric.latency` | Latency | Delay this filter adds to the signal, in ms: pre-delay plus any alignment delay it carries. Shown per filter. | Live use needs ≤ 10 ms per filter; DJ playback can take 500 ms. |
+| `metric.latency` | Latency | Delay this filter adds, in ms: pre-delay plus any alignment delay it carries. | Shown per filter. Live use needs ≤ 10 ms per filter; DJ playback can take 500 ms. |
 | `warn.fir-truncation` | Filter truncated | The finished FIR deviates more than 0.2 dB / 2° from the ideal filter. | Usually the pre-delay is too short for the phase correction: increase latency or disable phase correction. |
-| `term.taps` | Taps | Filter length in samples (48 kHz). 57 600 taps = 1.2 s. | Long is fine; CPU isn't the limit, latency is (D-005). |
+| `term.taps` | Taps | Filter length in samples at the session rate. 57 600 taps = 1.2 s at 48 kHz. | Long is fine; CPU isn't the limit, latency is (D-005). |
 | `term.windowing` | Windowing | Cuts the filter to length with raised-cosine fades. | Can slightly change the response; that's why max gain is checked after it. |
 | `term.prediction` | Prediction | Each position's measurement × filter, summed per output combination. | What the filter will do, before you play it. |
-| `metric.fit` | Fit | Range of the predicted average around the target, 1/6 oct, within the correction range, room nulls excluded. | ±1.5 dB is a good result. |
-| `metric.gd-low` | Low-end group delay | Group delay in the sub's lowest working octave after correction (min…max; band derived from the sub HP). | Shows the effect of LF phase correction (e.g. 33–55 ms → −3…+8 ms). |
-| `metric.makeup` | Make-up gain | Proposed gain to restore loudness: level change 500 Hz–2 kHz, pink-weighted, rounded to 0.5 dB. | Metadata for the target system; not applied in the WAV. |
+| `metric.fit` | Fit | Spread of the predicted average around the target (1/6 oct, correction range). | Room nulls excluded. ±1.5 dB is a good result. |
+| `metric.gd-low` | Low-end group delay | Group delay in the sub's lowest working octave after correction (min…max). | Band derived from the sub HP. Shows the effect of LF phase correction (e.g. 33–55 ms → −3…+8 ms). |
+| `metric.makeup` | Make-up gain | Proposed gain to restore loudness: 500 Hz–2 kHz level change, pink-weighted. | Rounded to 0.5 dB. Metadata for the target system; not applied in the WAV. |
 | `term.variant` | Variant | One complete filter set for one application: DJ, DJ low latency or Live. | Different uses need different trade-offs (D-003). |
 | `term.stale` | Out of date | Inputs (positions, parameters) changed since this was computed. | — |
 
@@ -664,11 +665,11 @@ Short line, then *Why* line. Use these texts verbatim; improve wording only thro
 
 | Key | Term | Short | Why |
 |---|---|---|---|
-| `term.wav-float` | WAV 32-bit float | 48 kHz, IEEE float, no normalisation. | Lossless, preserves the exact gain; most convolvers read it. |
+| `term.wav-float` | WAV 32-bit float | At the session rate, IEEE float, no normalisation. | Lossless, preserves the exact gain; most convolvers read it. |
 | `term.metadata` | Metadata (.json) | Latency, delays, polarity, gain proposals, parameters and sources of a variant. | Everything the target system needs to use the files correctly. |
 | `term.session-file` | Session file | All measurements and parameters of this venue in one file. | Re-open later, on another machine, or redesign without re-measuring. |
 | `term.autosave` | Autosave | Saved in this browser after every completed measurement and every change. | A reload keeps your work. Clearing browser data deletes it; export a session file for safekeeping. |
-| `term.dsp` | DSP engine | Python (numpy/scipy) running in the browser via Pyodide. Loads in a few seconds when first needed. | No server: your data stays in the browser. Offline only if the app ships Pyodide locally (status bar shows the source). |
+| `term.dsp` | DSP engine | Python (numpy/scipy) in the browser via Pyodide. Loads in a few seconds when needed. | No server: your data stays in the browser. Offline only if the app ships Pyodide locally (status bar shows the source). |
 
 Every displayed metric not in this table still needs a tooltip (short line + value line). The worker-ui adds the key, and the
 UX Specialist reviews the text at PR time.
@@ -827,11 +828,15 @@ Active (live band; the whole top bar gets the `--live` bottom border):
     `cap −30`. The handle stops at the cap; the numeric field clamps and flashes `--warn` for 600 ms if you type more.
   - Buttons `−6` `−1` `+1` `+3`. Arrow keys ±1 dB, Shift ±3 dB. During a **level check**, raising is limited to +3 dB per
     action, at most one raise per 500 ms (lowering is unlimited). Changes ramp over 50 ms.
+  - **Interim (engine has no live gain yet):** any level or trim change during a level check stops it. Inline in the
+    level-check row, not as a toast: `Stopped: level changed to −42.0 dBFS. Start again to hear it.` Next to it the start button
+    with the updated label, not focused and never auto-restarted. If the engine gets a governed live gain (AE), the +3 dB /
+    500 ms rule above applies instead.
   - During a **measurement run** the level is locked (it would change the stimulus): the control is disabled with that reason.
     STOP is the only way to change anything. Identify (1 s) also uses a fixed level.
   - Per-channel trims (0…−20 dB) listed below with channel chips. Effective level per channel shown: `Sub −43.0`.
   - The cap is **not editable in the UI at all** (no Settings field, D-011/D-014); the level can only be set at or below the
-    active cap. The active safety profile is shown next to the cap (§8). Widening happens only through the owner's local unlock
+    active cap. Next to the cap the profile name `strict` is shown (the only profile, D-033). Widening happens only through the owner's local unlock
     file outside the app (architecture §3.1), and v1's absolute ceiling is −30 dBFS RMS even with the unlock.
 - Level-check target guidance next to the mic meter: `Mic −41 dBFS · room −79 → +38 dB above room ✓ · peak −27 ✓` (rough
   guide: ≥ +25 dB above room, peak ≤ −12 dBFS).
@@ -878,13 +883,14 @@ Active (live band; the whole top bar gets the `--live` bottom border):
 Inline, at the place they concern (section, row, card), never as `alert()`. Format: glyph + one-line cause + one-line fix + action
 button. Global, blocking ones additionally as a banner under the top bar. Examples (microcopy):
 
-- `✕ Sample rate is 44100 Hz. Set the interface (and macOS Audio MIDI Setup) to 48000 Hz, then Re-open audio.`
+- `✕ Sample rate is 88 200 Hz. Supported: 44.1, 48, 96 kHz. Change the interface rate (on macOS: Audio MIDI Setup), then Re-open audio.`
+- `✕ This session was measured at 48 kHz; the device now runs at 96 kHz. Set the device back to 48 kHz, or start a new session.`
 - `✕ Output has 2 channels; the map uses 3. Choose a device with ≥ 3 outputs or disable a channel.`
 - `✕ Echo cancellation is on for this input. The browser ignored the request; try another browser (Chrome) or device.`
 - `! No arrival on R (SNR < 6 dB everywhere). Check routing, amp and mute, then Redo.`
 - `! Sub Q10 17 dB in 30–250 Hz (usable needs 20). Raise the level by 6 dB or use 6 blocks.`
 - `! Lag spread 0.8 samples on L (max 0.5). Mic moved? Redo P4.`
-- `! Drift 140 ppm, unusually high. Check that both devices run at 48 kHz.`
+- `! Drift 140 ppm, unusually high. Check that both devices run at their nominal rate.`
 - `✕ Clock discontinuity in block 2 (dropped/inserted samples). Measurement invalid — Redo P4.`
 - `✕ Input clipped (peak 0.99 FS). Measurement invalid — lower the level by 6 dB and Redo.`
 - `✕ DSP engine failed to load: {reason}. Reload. If you're offline and Pyodide isn't bundled locally, connect once and reload.`
@@ -953,13 +959,19 @@ No shortcut starts any output.
 
 ---
 
-## 8. Universal product (D-032) — DRAFT until the owner decides architecture §11.5
+## 8. Universal product (D-032) — PARKED
+
+> **Status (D-033, D-034, D-035):** §8.1, §8.2 and §8.6 (profiles, manual-operation confirmation, human level limit) are
+> **deferred (D-033)**: there's one profile (strict), the limit is hard-coded, and nothing is built for them. §8.3–§8.5 and
+> §8.7 (devices, speaker editor, XO/HP, export groups) are **superseded by the routing editor for D-034**, which follows
+> once the architect's data model (architecture §11) is fixed. Nothing in §1–§7 depends on this section. worker-ui doesn't
+> implement any of §8.
 
 einmessen is setup-agnostic. The owner's studio (BlackHole 16ch, REAPER, channels 1–3, −35 dBFS, 2.1, 200 Hz / 22 Hz) is only
 the **automation profile** for agent tests and an *example* elsewhere. Sections 1–7 stay valid; where they show owner values,
 read them as examples. Until §11.5 is decided, worker-ui keeps building §1–§7 against the current contracts.
 
-### 8.1 Safety profile display
+### 8.1 Safety profile display — deferred (D-033)
 
 - A profile chip sits in the top bar left of the output panel, always visible:
   - `⚙ Automation profile` (outline `--text-dim`). Tooltip: "Strict test limits: {device rule}, channels {list}, ≤ {cap} dBFS
@@ -971,7 +983,7 @@ read them as examples. Until §11.5 is decided, worker-ui keeps building §1–�
 - If `navigator.webdriver` or the harness flag is set, the manual-operation option doesn't exist in the UI (not just disabled):
   the info row reads `Automated browser — the automation profile is fixed for this page.`
 
-### 8.2 Manual-operation confirmation (before audio opens)
+### 8.2 Manual-operation confirmation (before audio opens) — deferred (D-033)
 
 The profile latches automation → product **once per page load, and only before `adapter.open()`** (architecture §11.3, AD
 DS32-2). For that reason the confirmation is no longer a box in the before-any-sound checklist (which comes after open). It's
@@ -1048,7 +1060,7 @@ Automation profile stays active until you confirm. A reload returns to it.
 - Bands (assessment, correction) show `auto (from XO 200 Hz)` and follow the crossover/HP. Editing one switches it to
   manual, with the modified dot and a "back to auto" reset.
 
-### 8.6 Level for humans (product profile)
+### 8.6 Level for humans (product profile) — deferred (D-033)
 
 - Start level −45 dBFS RMS per channel. After a reload, min(stored, −45) (§5.5).
 - **Limit** (what the slider can reach) starts at the soft limit −30. Above it, the slider track is drawn in two zones:
@@ -1082,3 +1094,122 @@ Automation profile stays active until you confirm. A reload returns to it.
   output averages L+R → add +6 dB on the sub track"). There's none by default. Notes go into `meta.json` and `README.txt`.
 - Wording rule: never name a specific DAW, interface or mic as the expected setup. Say "your playback system", "your
   interface", "your mic". Specific products appear only as labelled examples.
+
+---
+
+## 9. Setup: speakers & routing editor (D-034) — DRAFT sketch
+
+Data model: architecture §11.2 `Topology` (inputs, drivers with `band.low/high`, routes, `refDriver`, `timingRefDriver`,
+`validateTopology()` → `TopologyIssue[]`). This replaces the channel map (§1.4 item 2) and §8.3–§8.5/§8.7 once it's scheduled.
+Until then §1.4 stays as is. Priorities: matrix + driver table + validation **P0**; band strip **P1**; dragging band edges
+**P2**.
+
+### 9.1 Layout
+
+Setup section 2 becomes **Speakers & routing**: one card, full main width, three parts stacked.
+
+```
+Template [2.1 — L/R tops + shared sub ▾]      2 inputs · 3 drivers · 1 run per position · timing ref Tops-L      ✓ valid
+┌ Drivers ───────────────────────────────────────────────────────────────┬ Inputs ──────────┐
+│    Name     Out  Low (HP)            High (LP)           Trim  Group  ⏱ │  L      R        │
+│ ■ Tops-L    1    LR4 200 Hz zero     open                0.0   Tops   ◉ │ [0.0]   ·        │
+│ ■ Tops-R    2    LR4 200 Hz zero     open                0.0   Tops   ○ │  ·     [0.0]     │
+│ ■ Sub    Σ  3    LR8 22 Hz min       LR4 200 Hz zero     0.0   Sub    ○ │ [0.0]  [0.0]     │
+│ + Driver                                                    ▶ 1 s each  │ + Input          │
+├─────────────────────────────────────────────────────────────────────────┴──────────────────┤
+│ Inputs:  L  ref [Tops-L ▾]      R  ref [Tops-R ▾]                                          │
+├────────────────────────────────────────────────────────────────────────────────────────────┤
+│ Band strip (log f 20 Hz–20 kHz), one lane per input:                                       │
+│ L  ▕Sub ████████▏▕Tops-L ███████████████████████████████████████████▏                      │
+│ R  ▕Sub ████████▏▕Tops-R ███████████████████████████████████████████▏                      │
+└────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+- **Driver table** (left): one row per driver, 28px rows, mono numbers. Columns: colour swatch (click → picker of the 8 palette
+  colours), Name (unique), Σ badge if shared, Out (select of the device outputs; used ones disabled), Low (HP), High (LP),
+  Trim (0…−20 dB), Group (free text with suggestions; export grouping), ⏱ timing-reference radio (exactly one), `▶ 1 s`
+  Identify (in the row's `⋯` and as a hover button; safety rules §5.3 apply). Row drag handle = export channel order.
+- **Routing matrix** (right, aligned to the driver rows): one column per input. A cell is empty (`·`, no route) or shows the
+  route gain in dB in a bordered field. Click or Space on an empty cell creates a route at 0.0 dB; typing edits the gain;
+  Delete/Backspace removes the route. Column header = input name, editable on double-click.
+- **Inputs bar**: per input, its alignment reference driver (`ref`, select from the drivers it routes to).
+- **Band strip** (P1): one lane per input on a log-f axis (same ticks as §4.1). Each routed driver is a bar from its low to its
+  high crossover in the driver colour, with slanted ends whose steepness reflects the order. Gaps and overlaps beyond the AE
+  threshold are hatched in `--warn` with a label (`gap 125–200 Hz`). Hovering a bar highlights its row; clicking an end opens
+  that crossover field.
+
+### 9.2 Crossover cells
+
+- Compact display: `LR4 200 Hz zero` / `LR8 22 Hz min` / `open`. Click opens a popover:
+  `Open ☐ · Frequency [200] Hz · Type Linkwitz-Riley · Order [2|4|8] · Phase [zero|minimum]`. Type is read-only while `lr` is
+  the only type.
+- Phase tooltip states the consequence: zero = linear phase after pre-delay, pre-ringing, no phase rotation; minimum = no
+  pre-ringing, phase rotation at the crossover.
+- One source of truth: the same fields appear in the Design inspector (*Crossovers*, per driver). Editing either place updates
+  both, and the design marks itself stale (↻).
+
+### 9.3 Templates
+
+`2.0 stereo` · `2.1 — L/R tops + shared sub` (the owner example: 200 Hz / 22 Hz) · `2-way stereo` (woofer + tweeter per
+side) · `2-way stereo + shared sub` · `L C R + shared sub` · `Custom (empty)`. A template fills drivers on outputs 1…n,
+creates inputs and routes, sets refs and the timing reference. Applying a template over an existing topology asks
+`Replace the current routing (3 drivers, 2 inputs)? Measurements of drivers that disappear stay in the session but are
+excluded.` with Cancel as the default.
+
+### 9.4 Validation display
+
+`validateTopology()` issues attach to the entity, and to the field if given:
+
+| Code | Where | Text |
+|---|---|---|
+| `duplicate-name` | name cell ✕ | Name already used by another {input/driver}. |
+| `duplicate-output` | Out cell ✕ | Output {n} is already used by {driver}. |
+| `output-out-of-range` | Out cell ✕ | Output {n} doesn't exist on this device ({m} outputs). |
+| `unknown-ref` / `ref-driver-not-routed` | ref select ✕ | Reference driver must be one this input feeds. |
+| `input-unrouted` | input header ! | {input} feeds no driver. |
+| `driver-unrouted` | row ! | {driver} gets no input; it won't be designed. |
+| `timing-ref-missing` | ⏱ column ✕ | Pick one driver as the timing reference for measurement runs. |
+| `band-invalid` | crossover cells ✕ | Low crossover must be below the high one. |
+| `band-gap` | band strip ! + cells | Gap {f1}–{f2} Hz between {a} and {b} for input {input}. |
+| `band-overlap` | band strip ! + cells | {a} and {b} overlap {f1}–{f2} Hz for input {input}. |
+| `shared-driver` | Σ badge (info) | Fed by the sum of {inputs}. Your playback system must sum them (see export notes). |
+| `duplicate-id` | summary only | Internal error: duplicate id. Please keep the session file. |
+
+- Summary at the card's top right: `✓ valid` or `2 errors · 1 warning — measurement blocked` (click jumps to the first issue).
+  Errors block Measure and Design (their start buttons give this as the disabled reason). Warnings don't.
+- Below the table: `{n} drivers → {r} run(s) per position · every run includes {timing ref}` (more than 7 drivers → several
+  runs; the tooltip names the AE merge check).
+
+### 9.5 Keyboard
+
+The table and matrix form one grid. Arrows move between cells, Enter edits, Esc leaves edit mode (and still stops output,
+§5.1), Space toggles a route in a matrix cell, Delete removes a route, Ctrl/Cmd+D duplicates a driver row.
+
+### 9.6 Effect on other steps
+
+- Measure, Analyze and Design use **drivers** where §1–§7 say "channels" (names and colours from the driver table). Analyze
+  gets an extra `Per input (summed)` trace option that shows each input's predicted sum over its drivers (P1).
+- Design: the *Sub* group becomes *Alignment*, one block per input listing each driver's delay and polarity relative to the
+  input's ref driver. Shared drivers show one value, scored over all inputs that feed them. The variant cards show latency per
+  driver group.
+- Export: grouping = by driver group (default) or mono per driver. Each multichannel file lists its channel order. Shared
+  drivers get the summing statement from meta.json: `Feed {driver} with Σ(input × gain). If your system averages instead of
+  summing, add +20·log10(n) dB.`
+
+### 9.7 Tooltip texts (go into §3.3 together with the implementation, so the glossary test stays green until then)
+
+| Key | Term | Short | Why |
+|---|---|---|---|
+| `term.input` | Input | A programme channel coming into the system, e.g. L, R or C. | Alignment and level are per input, across the drivers it feeds. |
+| `term.driver` | Driver | One physical output and the speaker (or way) it drives. Measured and filtered on its own. | Every driver gets its own correction within its band. |
+| `term.route` | Route | Connects an input to a driver, with a matrix gain in dB. | One input can feed several drivers (ways); one driver can take several inputs. |
+| `term.shared-driver` | Shared driver (Σ) | A driver fed by the sum of several inputs, e.g. one sub for L and R. | Gets one delay/polarity, scored over all inputs that feed it. |
+| `term.band` | Band | A driver's working range between its low (HP) and high (LP) crossover. | Correction and assessment bands follow it unless overridden. |
+| `term.xo-low` | Low crossover (HP) | High-pass at the bottom of the driver's band. Open = none. | Protects the driver and hands the range below to another driver. |
+| `term.xo-high` | High crossover (LP) | Low-pass at the top of the driver's band. Open = none. | Hands the range above to another driver. |
+| `ctl.xo-phase` | Crossover phase | zero: linear phase after pre-delay. minimum: no pre-ringing, phase rotation. | Zero sums without phase rotation but adds latency and pre-ringing. |
+| `term.ref-driver` | Reference driver | The driver of an input that the input's other drivers are aligned to. | Usually its widest-band driver. |
+| `term.timing-ref-driver` | Timing reference (⏱) | Driver included in every measurement run, so runs share one time axis. | Needed when more than 7 drivers are measured in several runs. |
+| `ctl.route-gain` | Route gain | Matrix gain of this input → driver route, in dB. Default 0. | Separate from the driver trim, which is a measurement-time offset. |
+| `term.driver-group` | Group | Drivers with the same group are exported as one multichannel WAV. | Match how your playback system loads filter files. |
+| `ctl.template` | Template | Fills drivers, inputs and routes for a common layout. Everything stays editable. | Faster than building the matrix by hand. |

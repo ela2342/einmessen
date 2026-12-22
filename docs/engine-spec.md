@@ -1,6 +1,6 @@
 # Measurement engine: method specification (US-001)
 
-Owner: audio-engineer. Status: v1.8, 2026-12-22 (v1.8: E-12a signal-shape checks; v1.7: B = 1 iteration at high drift; v1.6: B = 1 pass 1 via segment IR peaks; v1.5: drift pass 1 at block level, E-26b identical-segment check; v1.4: worker-engine findings: E-23 template, E-28 refinement, peak interpolation, E-21c margin, E-38 factor; v1.3: A0 level ladder, E-26 known limitation; v1.1: aligned with D-011/D-014/D-015 and the architect consultation; v1.2: AD challenge §4 and the row-product ruling; changes marked v1.1/v1.2). Audience: worker-engine (implements), quality-engineer (derives tests),
+Owner: audio-engineer. Status: v1.9, 2026-12-22 (v1.9: rates 44.1/48/96 kHz §0.1, E-14b acoustic watchdog; v1.8: E-12a signal-shape checks; v1.7: B = 1 iteration at high drift; v1.6: B = 1 pass 1 via segment IR peaks; v1.5: drift pass 1 at block level, E-26b identical-segment check; v1.4: worker-engine findings: E-23 template, E-28 refinement, peak interpolation, E-21c margin, E-38 factor; v1.3: A0 level ladder, E-26 known limitation; v1.1: aligned with D-011/D-014/D-015 and the architect consultation; v1.2: AD challenge §4 and the row-product ruling; changes marked v1.1/v1.2). Audience: worker-engine (implements), quality-engineer (derives tests),
 architect (data contract). Sources: `../rew-api/design/METHOD.md` (the reference), `spike/index.html`, `spike/README.md`,
 `spike/sim_t4.js`, D-002, D-006, D-007.
 
@@ -14,8 +14,8 @@ architect. Where this spec departs from D-006 or the US-001 acceptance criteria,
 
 | Symbol | Meaning | Default | Range |
 |---|---|---|---|
-| fs | sample rate (AudioContext and mic) | 48000 Hz | fixed in v1. Any other rate → refuse to measure (E-02) |
-| L | period length | 65536 samples (1.3653 s, bin spacing Δf = fs/L = 0.7324 Hz) | fixed |
+| fs | sample rate (AudioContext and mic) | the device rate (D-035) | 44100, 48000 or 96000 Hz; anything else → refuse (E-02, v1.9) |
+| L | period length | per rate, table §0.1 | fixed per rate |
 | C | number of channels measured simultaneously | 1–3 | 1–7 (§1.3) |
 | M | Hadamard order = segments per block | 4 for C ≤ 3, 8 for 4 ≤ C ≤ 7 | power of 2, M ≥ C+1 |
 | B | number of blocks | 3 | 2–10 (B = 1 only for quick checks, §5.6) |
@@ -31,6 +31,23 @@ architect. Where this spec departs from D-006 or the US-001 acceptance criteria,
 | T_sfx | cyclic suffix after the last segment | 0.1 s | ≥ T_fade + 10 ms |
 | T_pre | IR pre-window (time before the earliest arrival) | 0.2 s | 0.05–0.7 s. Use 0.6 s when measuring *through* a phase-corrected FIR (500 ms pre-ringing) |
 | T_postroll | recording after the stimulus ends | max(1.5 s, latency from the Setup level check + 0.5 s) (v1.2) | the last analysed window ends at 2LS + D_shift |
+
+### 0.1 Per-rate constants (v1.9, D-035)
+All times in this spec are **seconds** and are converted with round(t·fs); delays and shifts are integer samples at fs.
+
+| fs | L | period | Δf | k_lo / k_hi (16 Hz / 21 kHz) | block M = 4 | resampler (E-27) |
+|---|---|---|---|---|---|---|
+| 44 100 | 65 536 | 1.486 s | 0.6729 Hz | 24 / 31 208 | 11.89 s | **Kaiser half-width 32, β = 10** |
+| 48 000 | 65 536 | 1.365 s | 0.7324 Hz | 22 / 28 672 | 10.92 s | Kaiser half-width 16, β = 8 |
+| 96 000 | 131 072 | 1.365 s | 0.7324 Hz | 22 / 28 672 | 10.92 s | Kaiser half-width 16, β = 8 |
+
+- Why a different kernel at 44.1 kHz: 20 kHz is 0.907 × Nyquist there. Kaiser 16/β 8 gives −0.39 dB and −27 dB time-varying error at 20 kHz (computed);
+  Kaiser 32/β 10 gives −0.002 dB / −74 dB at 20 kHz (21 kHz lies in the IR taper and doesn't matter). At 96 kHz, 20 kHz is 0.42 × Nyquist: ≤ −93 dB.
+  The QE's reference simulator (Kaiser 64/β 12) must be re-verified at 44.1 kHz (≤ −100 dB at 20 kHz).
+- The stimulus band (16 Hz–21 kHz) and the valid band (20 Hz–20 kHz) are the same at every rate; at 96 kHz nothing is excited above 21 kHz.
+- Crest bounds (E-03.6, E-12a) are the same; at 96 kHz (131 072 samples) more seeds exceed 14 dB and are skipped by the seed rule.
+- The window budget (E-20) is L/fs: 1.486 s at 44.1 kHz, 1.365 s otherwise.
+- The live acceptance (§9) and A8 stay at 48 kHz (the reference data). Simulation S17 covers the other rates.
 
 Index convention: recording index r = 0 is the AudioContext frame f0 at which the first stimulus sample is played.
 Pre-roll samples have r < 0. All times are on the **output (AudioContext) clock** after drift correction.
@@ -127,6 +144,15 @@ gain:      0        | ramp 0→1 in the first T_fade of seg 0's prefix  …  1  
   `linearRampToValueAtTime(0, now + T_stop)`, `src.stop(now + T_stop + 0.01)`. (v1.2) Independently of the main thread, the dead-man gate
   (D-014, architecture §3.1: heartbeat every 50 ms, mute after 200 ms without one) does the same on the audio thread. Capture ends, the measurement is marked **aborted** and is
   **not analysed** (no partial results).
+- **E-14b (MUST, v1.9, acoustic watchdog, AD DS32-3)** On the audio thread, the capture worklet sends mic RMS and peak per render quantum to the gate
+  worklet. The gate trips (50 ms fade to 0, stays muted, stopAll, measurement invalid) when any of these holds:
+  (a) mic sample peak ≥ −6 dBFS;
+  (b) mic RMS over a sliding 300 ms window > −25 dBFS (absolute; UMIK-1 ≈ 87 dB SPL; the same limit as A0);
+  (c) mic RMS (300 ms) > expected + 10 dB. Expected = the A0 ladder result for the active channels and level, power-summed over the playing channels
+      (+ ambient), converted to the run's level. During the ladder itself: the previous step's measured RMS + 5 dB.
+      Without a ladder result in this session, (c) uses the A0 step rule only, and the run can't start before the ladder has run;
+  (d) the mic delivers no quantum for > 200 ms during playback (sensor lost, fail-safe).
+  The watchdog is armed before the first output sample (ambient from the pre-roll) and is active in every playback, including previews (US-008).
 - **E-15** The recorder (§2.1) has no audio path to the destination (`numberOfOutputs: 0`). If Chrome won't process the node like that, use a
   constant gain-0 sink that no code path ever changes, and a test confirms it.
 - Note for the operator (UI): 3 uncorrelated channels at −35 dBFS each sum acoustically to about +4.8 dB at the mic. If the chain sums digitally
@@ -137,8 +163,10 @@ gain:      0        | ramp 0→1 in the first T_fade of seg 0's prefix  …  1  
 ## 2. Capture and alignment
 
 ### 2.1 AudioWorklet
-- **E-16 (MUST)** Mic via `getUserMedia({echoCancellation:false, noiseSuppression:false, autoGainControl:false, channelCount:1, sampleRate:48000})`,
-  same AudioContext as playback. Verify `getSettings()`: EC/NS/AGC must be `false` and sampleRate 48000 (if reported), otherwise refuse. Use channel 0
+- **E-16 (MUST)** Mic via `getUserMedia({echoCancellation:false, noiseSuppression:false, autoGainControl:false, channelCount:1})`,
+  same AudioContext as playback. Verify `getSettings()`: EC/NS/AGC must be `false`, otherwise refuse (v1.9: no sampleRate constraint; the mic's native
+  rate, e.g. UMIK-1 48 kHz, may differ from the context rate, Chrome resamples, and the drift correction handles the remainder; the reported rate goes into the metadata). If the mic's rate ≠ the context rate: warning `mic-resampled`. The browser's resampler response then sits
+  inside H, uncorrected by the cal, typically near 20 kHz; recommend running the device at the mic's rate. Use channel 0
   (the UMIK reports 2 channels).
 - **E-17 (MUST)** The worklet sends chunks with **the frame index of their first sample** (`currentFrame` of the render quantum). It MAY collect several
   quanta (e.g. 4096 frames) per message. The main thread checks contiguity: any gap or overlap → abort (E-14), never fill with zeros.
@@ -226,7 +254,7 @@ the lag moves by ε·L (6.5 samples at 100 ppm, 0.5 at 8 ppm). Without correctio
   segments, which shows up only as lower HF SNR in the last block. S11 therefore tests segment S−1 only in its first half.
 
 ### 3.2 Resampling (pass 2)
-- **E-27 (MUST)** y′[j] = y(j·(1 + ε)) for j ≥ 0 (origin r = 0 = playback start, so the delay at t = 0 is preserved). Kernel: **Kaiser-windowed sinc,
+- **E-27 (MUST)** y′[j] = y(j·(1 + ε)) for j ≥ 0 (origin r = 0 = playback start, so the delay at t = 0 is preserved). Kernel per rate: §0.1 (v1.9). At 48/96 kHz: **Kaiser-windowed sinc,
   half-width 16 (32 taps), β = 8, cutoff at Nyquist** **[Δ D-006 / US-001 AC: Lanczos-3]**. Direct evaluation, or a polyphase table with ≥ 1024
   phases and linear interpolation between phases. Zero outside the recording. Computed in float64.
 - **Error budget** (computed numerically for all fractional positions 0–1):
@@ -416,6 +444,7 @@ Tolerances are **initial values**. Loosening them needs AE consent; tightening i
 | S13 | fades on vs off (simulation only), S3 at +100 ppm | results identical within NE ≤ −100 dB (fades lie outside every analysed window) |
 | S14 | 1 ch (M = 4, row 1) and 4 ch (M = 8, rows 1–4), otherwise S3 | same tolerances as S3 |
 | S16 | (v1.5) drift estimator: 1 ch and 2 ch at equal gain, ε ∈ {−100, −50, +50, +100} ppm, B = 1 and B = 3 | ε error ≤ 0.005 ppm (B = 3); B = 1: converges or reports the defined error, never a wrong ε |
+| S17 | (v1.9) rates: S3, S5 and S8 at 44.1 kHz and 96 kHz | same tolerances as at 48 kHz; at 44.1 kHz the resampler budget is checked at 20 kHz explicitly |
 | S15 | B = 2, B = 10 | B = 2 runs and has dof flags; B = 10: S5 tolerances ± 1 dB |
 
 ### 8.3 Unit tests without a simulator (MUST)

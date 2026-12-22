@@ -14,7 +14,8 @@ US-001, US-002, US-003, US-005 in IMPLEMENT; US-004 still selected (DECOMPOSE; d
 | Persistence + export | in progress | local commits (D-027) | US-005, U3 (store/export) delivered, QE verification pending |
 | mugge adapter | deferred | - | US-006, deferred per D-029 (mugge out of scope) |
 | Live transfer function | backlog | - | US-007, draft, owner selects later |
-| Browser convolution (live preview) | backlog | - | US-008, draft; ACs after the architect's approach sketch |
+| Browser convolution (live preview) | ready, queued after US-001..005 | - | US-008, ready; v1 = offline render + generated-noise live preview (D-036); 11 ACs (architecture section 12 + AD PV-8/PV-9) (architect, awaiting selection) |
+| Engineer dashboard + flexible workflow | draft, owner request | - | US-010, alongside US-002; UX specialist drafting the concept; overlap with US-007 noted |
 | Product level mechanism | deferred | - | US-009, deferred per D-033 |
 
 ## DoD Tracking
@@ -30,8 +31,9 @@ Acceptance criteria: US-001 14, US-002 10, US-003 20, US-004 3, US-005 7 (all op
 
 ## Backlog
 - US-006 mugge adapter (deferred, D-029)
-- US-008 Convolution in the browser, live preview (draft, owner request; ACs follow the architect's approach sketch)
-- US-009 Product level mechanism (deferred, D-033)
+- US-008 Convolution in the browser, live preview (ready; owner request counts as selection; priority after US-001..US-005; v1 per D-036; 11 ACs (architecture section 12 + AD PV-8/PV-9); AE thresholds delivered (design-spec section 13))
+- US-010 Engineer dashboard + flexible workflow (draft, owner request counts as selection; priority alongside US-002; ACs follow the UX specialist's concept; overlap with US-007 to reconcile)
+- US-009 Product level mechanism (deferred, D-033; scope includes programme preview, D-036)
 - US-007 Live transfer function, Smaart-like (draft, owner selects later; depends on US-001)
 
 ## In Progress
@@ -103,3 +105,4 @@ Acceptance criteria: US-001 14, US-002 10, US-003 20, US-004 3, US-005 7 (all op
 - D-033: Strict level limit stays hard-coded (only profile); product level mechanism later (US-009); answers the D-011/D-014 owner question
 - D-034: Topology: arbitrary routing matrix input channels to drivers, each driver with its own low/high crossover, shared subs
 - D-035: Sample rate = device rate (44.1/48/96 kHz); design at the target rate
+- D-036: US-008 v1 = offline render + live preview with generated pink/multinoise only; programme material waits for US-009; same device for input and output allowed with disjoint channels
