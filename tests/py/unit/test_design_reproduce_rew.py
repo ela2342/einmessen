@@ -56,6 +56,8 @@ class ReproduceWav(unittest.TestCase):
                 REPORT.append(f"{variant} {role:3}: taps {len(y)} pre {flt['preDelaySamples']} | max|Δtap|/peak "
                               f"{rel:.2e} | spectrum Δ {dm:.2e} dB / {dp:.2e}° (28 Hz–20 kHz, |H|>−40 dB)")
                 self.assertLessEqual(rel, TAP_REL)
+                # orchestrator gate: bit-exact float32 taps (stricter than the AE tolerance; catches last-bit drift)
+                self.assertTrue(np.array_equal(y, w), f"{variant} {role}: taps not bit-identical to the WAV")
                 self.assertLessEqual(dm, MAG_DB)
                 self.assertLessEqual(dp, PH_DEG)
 

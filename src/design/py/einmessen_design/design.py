@@ -21,6 +21,8 @@ from .grid import make_grid
 from .smoothing import db_pow, smooth, width_oct
 
 DESIGN_VERSION = "0.2.0"
+FIR_TRUNC_DB, FIR_TRUNC_DEG = 0.3, 2.0       # design-spec v1.8 F-45 (EA0 on the real data: 0.195 dB)
+MAX_FIR_S = 2.0                     # design-spec F-93: total FIR length limit at every sample rate
 
 
 def _f32(a):
@@ -90,6 +92,9 @@ def _check_fixed_options(params):
         raise ValueError(f"crossover.phase: {params['crossover'].get('phase')!r} ('zero' | 'minimum')")
     if al.get("negativeDelay", "advance-sub") not in ("advance-sub", "delay-mains"):
         raise ValueError(f"alignment.negativeDelay: {al.get('negativeDelay')!r} ('advance-sub' | 'delay-mains')")
+    if params["fir"]["preS"] + params["fir"]["postS"] > MAX_FIR_S:   # = engine preview tap limit (design-spec F-93)
+        raise ValueError(f"fir.preS + fir.postS = {params['fir']['preS'] + params['fir']['postS']:g} s exceeds "
+                         f"{MAX_FIR_S:g} s (design-spec F-93)")
     if not params["fir"]["fadeInS"] <= params["fir"]["preS"]:          # EA0 itself has fadeInS == preS (0.05)
         raise ValueError("fir.fadeInS must be ≤ fir.preS (design-spec F-40)")
     if not params["level"].get("common", True):
@@ -236,14 +241,15 @@ def design(measurements, params, mic_cal=None, internal=False, cache=None, diagn
         al = params["alignment"]
         alignment = align.scan(pairs, hm, H[sr_], grid, al)
         k = alignment["subDelaySamples"]
-        H[sr_] = H[sr_] * alignment["polarity"]
         if k < 0 and al.get("negativeDelay", "advance-sub") == "delay-mains":
             # F-34: never advance the sub (non-causal); delay all mains by |k| instead (same relative alignment)
+            H[sr_] = H[sr_] * alignment["polarity"]
             for m in mains:
                 H[m["role"]] = H[m["role"]] * np.exp(-2j * np.pi * f * (-k) / grid.sr)
                 extra[m["role"]] = -k
         else:
-            H[sr_] = H[sr_] * np.exp(-2j * np.pi * f * k / grid.sr)
+            # one expression, exactly as design_fir (H·pol·delay): splitting it changes the last bit (A8 bit-exactness)
+            H[sr_] = H[sr_] * alignment["polarity"] * np.exp(-2j * np.pi * f * k / grid.sr)
             extra[sr_] = k
         k_lo = int(round(al["delayRangeMs"][0] * 1e-3 * grid.sr))
         k_hi = int(round(al["delayRangeMs"][1] * 1e-3 * grid.sr))
@@ -260,7 +266,9 @@ def design(measurements, params, mic_cal=None, internal=False, cache=None, diagn
 
     # cut-only by construction (design-spec F-41/F-42, D-019): evaluated on the float32-rounded taps, DFT zero-padded to
     # ≥ 8× the length, over the full gain band; one common trim for all channels if any exceeds 0 dB
-    gb = ck["gainBandHz"]
+    # F-91: cut-only over 0…fs/2 at every rate; the preset's 24 kHz upper edge means "full band"
+    gb_hi = ck["gainBandHz"][1]
+    gb = [ck["gainBandHz"][0], grid.sr / 2 if gb_hi >= 24000 else min(gb_hi, grid.sr / 2)]
     g32 = {r: fir.max_gain_padded(_f32(y), grid.sr, gb) for r, y in taps.items()}
     worst = max(v[0] for v in g32.values())
     trim_db = 0.0
@@ -291,10 +299,10 @@ def design(measurements, params, mic_cal=None, internal=False, cache=None, diagn
         chk["truncationDb"][role] = lost[role]
         filters.append({"out": c["out"], "role": role, "taps": _f32(taps[role]), "sampleRate": grid.sr,
                         "preDelaySamples": pre, "extraDelaySamples": int(extra[role]), "lengthSamples": length})
-    if any(chk["firErrorDb"][r] > 0.2 or chk["firErrorDeg"][r] > 2.0 for r in chk["firErrorDb"]):
+    if any(chk["firErrorDb"][r] > FIR_TRUNC_DB or chk["firErrorDeg"][r] > FIR_TRUNC_DEG for r in chk["firErrorDb"]):
         warnings.append("fir-truncation-large: FIR vs ideal " + ", ".join(
             f"{r} {chk['firErrorDb'][r]:.2f} dB/{chk['firErrorDeg'][r]:.1f}°" for r in chk["firErrorDb"])
-            + " (> 0.2 dB or > 2°; fir.preS/postS too short, F-45)")
+            + f" (> {FIR_TRUNC_DB} dB or > {FIR_TRUNC_DEG}°; fir.preS/postS too short, F-45)")
     chk["cutOnlyPass"] = bool(all(v <= 0.0 for v in chk["maxGainDb"].values())
                               and all(v <= 0.0 for v in chk["maxGainDbFloat32"].values())
                               and trim_db >= -3.0)
@@ -362,7 +370,7 @@ def design(measurements, params, mic_cal=None, internal=False, cache=None, diagn
         "warnings": warnings,
     }
     if internal:
-        result["_internal"] = {"grid": grid, "H": H, "Hw": Hw, "X": a["X"], "AP": AP, "Rmin": Rmin, "R": R,
+        result["_internal"] = {"grid": grid, "gainBandHz": gb, "H": H, "Hw": Hw, "X": a["X"], "AP": AP, "Rmin": Rmin, "R": R,
                                "T": a["T"], "M": a["M"], "C": a["C"], "taps": taps}
     result["runtimeMs"] = (time.perf_counter() - t_start) * 1e3
     return result

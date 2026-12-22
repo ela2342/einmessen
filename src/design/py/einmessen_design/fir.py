@@ -4,7 +4,7 @@ import numpy as np
 
 def fir_lengths(fp, sr):
     """(pre-delay samples, total length) — same integer conversion as design_fir.to_fir."""
-    return int(fp["preS"] * sr), int((fp["preS"] + fp["postS"]) * sr)
+    return int(round(fp["preS"] * sr)), int(round((fp["preS"] + fp["postS"]) * sr))   # F-90: round(t·fs)
 
 
 def to_fir(H, grid, fp):
@@ -18,7 +18,7 @@ def to_fir(H, grid, fp):
         raise ValueError(f"FIR length {n} exceeds FFT size {n_fft}")
     h = np.roll(np.fft.irfft(H, n_fft), pre)
     y = h[:n].copy()
-    fi, fo = int(fp["fadeInS"] * sr), int(fp["fadeOutS"] * sr)
+    fi, fo = int(round(fp["fadeInS"] * sr)), int(round(fp["fadeOutS"] * sr))
     if fi:
         y[:fi] *= 0.5 - 0.5 * np.cos(np.pi * np.arange(fi) / fi)
     if fo:

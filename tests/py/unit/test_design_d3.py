@@ -175,14 +175,15 @@ class D3OnEA(unittest.TestCase):
 
 class Truncation(unittest.TestCase):
     def test_short_pre_warns_fir_truncation(self):
-        """F-45: EA with preS 0.3 s → fir-truncation-large (sub ≈ 0.41 dB), no trim."""
+        """F-45 (v1.8: > 0.3 dB or > 2°): EA with preS 0.3 s → fir-truncation-large (sub ≈ 0.41 dB), no trim; EA/EA0 don't warn."""
         need()
         p = c.params_for("EA"); p["fir"]["preS"] = 0.3
         r = ed.design(list(c.measurements("new")), p, c.cal())
         self.assertEqual(r["checks"]["cutOnlyTrimDb"], 0.0)
-        self.assertGreater(r["checks"]["firErrorDb"]["Sub"], 0.2)
+        self.assertGreater(r["checks"]["firErrorDb"]["Sub"], 0.3)
         self.assertTrue(any(w.startswith("fir-truncation-large") for w in r["warnings"]))
-        self.assertFalse(any(w.startswith("fir-truncation-large") for w in c.einmessen_result("EA")["warnings"]))
+        for v in ("EA", "EA0"):                       # v1.8: EA0 (mains 0.195 dB) must not warn in normal use
+            self.assertFalse(any(w.startswith("fir-truncation-large") for w in c.einmessen_result(v)["warnings"]), v)
 
 
 class Synthetic(unittest.TestCase):

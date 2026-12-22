@@ -234,6 +234,17 @@ class Validation(unittest.TestCase):
             with self.assertRaises(ValueError, msg=path):
                 ed.design(ms, p, cal)
 
+    def test_fir_length_limit(self):
+        """design-spec F-93: fir.preS + fir.postS ≤ 2.0 s (engine preview tap limit); presets are within it."""
+        c.require(c.NEW_NPZ, c.CAL)
+        ms, cal = list(c.measurements("new")), c.cal()
+        for name in ("dj", "dj-lowlatency", "live"):
+            fp = ed.preset(name)["fir"]
+            self.assertLessEqual(fp["preS"] + fp["postS"], 2.0, name)
+        p = c.with_cal_params(ed.preset("dj")); p["fir"]["postS"] = 1.6     # 0.5 + 1.6 = 2.1 s
+        with self.assertRaisesRegex(ValueError, "F-93"):
+            ed.design(ms, p, cal)
+
     def test_calibration_rules(self):
         """D-016 / A21: no cal → refused unless allowUncalibrated; id must match; calibrated input refused."""
         c.require(c.NEW_NPZ, c.CAL)
