@@ -1,0 +1,28 @@
+/* Plot styles (uPlot wrapper, readout box, legend chips). */
+.plot-host { position: relative; display: flex; flex-direction: column; min-height: 200px; height: 100%; background: var(--bg-plot);
+  border: 1px solid var(--border); border-radius: var(--radius-l); overflow: hidden; }
+.plot-host:focus-visible { box-shadow: var(--focus-ring); }
+.plot-panels { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.plot-panel { flex: none; }
+.plot-panel + .plot-panel { border-top: 1px solid var(--border); }
+.plot-stack.stale .plot-panels { opacity: .5; transition: opacity var(--dur) var(--ease); }
+.plot-progress { position: absolute; top: 0; left: 0; right: 0; height: 2px; overflow: hidden; z-index: 3; }
+.plot-progress::after { content: ""; position: absolute; top: 0; bottom: 0; width: 30%; background: var(--primary); animation: busy 1.1s var(--ease) infinite; }
+.plot-legend { position: absolute; top: 6px; left: 54px; z-index: 2; display: flex; flex-wrap: wrap; gap: 4px; max-width: calc(100% - 70px); pointer-events: none; }
+.plot-chip { pointer-events: auto; display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 7px; border-radius: 10px;
+  border: 1px solid var(--border); background: rgba(14, 13, 24, .82); color: var(--text); font-size: var(--fs-small); cursor: pointer; }
+.plot-chip[aria-pressed="false"] { color: var(--text-micro); }
+.plot-chip[aria-pressed="false"] .ro-sw { opacity: .3; }
+.plot-chip:hover { border-color: var(--border-strong); }
+.ro-sw { display: inline-block; width: 12px; height: 3px; border-radius: 1px; flex: none; }
+.plot-readout { position: absolute; left: 0; top: 0; z-index: 4; pointer-events: none; background: var(--bg-elevated); border: 1px solid var(--border-strong);
+  border-radius: var(--radius); padding: 6px 8px; box-shadow: 0 6px 20px rgba(0, 0, 0, .5); font-family: var(--font-num);
+  font-variant-numeric: tabular-nums; font-size: var(--fs-small); white-space: nowrap; }
+.ro-head { display: flex; justify-content: space-between; gap: var(--sp-4); font-weight: 700; margin-bottom: 3px; }
+.ro-row { display: flex; align-items: center; gap: 8px; line-height: 17px; }
+.ro-l { min-width: 64px; color: var(--text-dim); }
+.ro-v { min-width: 64px; text-align: right; }
+.plot-toolbar { display: flex; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-2); flex-wrap: wrap; }
+.u-select { background: rgba(179, 157, 219, .12); border-left: 1px solid var(--primary); border-right: 1px solid var(--primary); }
+.u-cursor-x { border-right: 1px solid var(--cursor) !important; }
+.u-cursor-y { display: none; }

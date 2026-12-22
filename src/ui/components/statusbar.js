@@ -1,0 +1,32 @@
+// Status bar (ux-spec §1.1): system facts, each with a tooltip; click jumps to where it is configured.
+import { html } from '../html.js';
+import { useStore } from '../context.js';
+import { int, ppm, hhmm } from '../format.js';
+
+const go = (hash) => () => { location.hash = hash; };
+
+export function StatusBar() {
+  const a = useStore((s) => s.audio);
+  const session = useStore((s) => s.session);
+  const savedAt = useStore((s) => s.ui.savedAt);
+  const storage = useStore((s) => s.ui.storage);
+  const dsp = useStore((s) => s.design.workerStatus);
+  const drift = useStore((s) => s.ui.lastDriftPpm);
+  if (!session) return html`<footer class="statusbar"><span class="item" data-tip="term.local-only" tabindex="0">Runs entirely in your browser. Nothing is uploaded.</span></footer>`;
+  const open = a.status === 'open', info = a.openInfo;
+  const rateOk = info && info.sampleRate === 48000;
+  const nCh = session.setup.channels.length;
+  const sep = html`<span class="sep" aria-hidden="true">·</span>`;
+  return html`<footer class="statusbar" data-testid="statusbar">
+    <button class="item" data-tip="status.engine" onClick=${go('#/setup')}>${a.adapterKind === 'sim' ? html`<span class="warn">◆ Simulated room (no sound)</span>` : a.adapterKind === 'mock' ? html`<span class="warn">◆ UI mock (no sound, engine not loaded)</span>` : 'WebAudio'}</button>${sep}
+    <button class="item" data-tip="status.sample-rate" data-tip-value=${info ? `${info.sampleRate} Hz` : 'Audio not open'} onClick=${go('#/setup')}>
+      <span class=${open ? (rateOk ? 'ok' : 'error') : ''}>●</span> <span class="num">${info ? int(info.sampleRate) : '—'}</span> Hz</button>${sep}
+    <button class="item" data-tip="status.output" onClick=${go('#/setup')}>Out: ${session.setup.outputLabel || '—'}${info ? html` <span class="num">(${nCh}/${info.maxOutChannels})</span>` : null}</button>${sep}
+    <button class="item" data-tip="status.input" onClick=${go('#/setup')}>In: ${session.setup.inputLabel || '—'}</button>${sep}
+    <button class="item" data-tip="status.cal" onClick=${go('#/setup')}>Cal ${session.setup.micCalId ? html`<span class="ok">✓</span>` : html`<span class="warn">! none</span>`}</button>${sep}
+    <button class="item" data-tip="status.drift" onClick=${go('#/measure')}>Drift <span class="num">${drift !== undefined && drift !== null ? ppm(drift) : '—'}</span></button>${sep}
+    <button class="item" data-tip="status.dsp" onClick=${go('#/design')}>DSP ${dsp === 'ready' ? html`<span class="ok">ready</span>` : dsp === 'error' ? html`<span class="error">✕ error</span>` : dsp === 'idle' ? 'not loaded' : `${dsp}…`}</button>${sep}
+    <span class="item" data-tip="status.saved" tabindex="0">${savedAt ? `Saved ${hhmm(savedAt)}` : 'Not saved yet'}</span>
+    ${storage && storage.supported && !storage.persisted ? html`${sep}<span class="item warn" data-tip="status.storage" tabindex="0">! storage not persistent</span>` : null}
+  </footer>`;
+}

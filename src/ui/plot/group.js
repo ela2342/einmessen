@@ -1,0 +1,555 @@
+// Plot wrapper (architecture §5.3, ux-spec §4): the ONLY module that touches uPlot.
+// A PlotGroup is a vertical stack of panels sharing one x scale (log frequency or linear time), one cursor, one zoom
+// and one readout box. Updates go through setData/addSeries/delSeries; instances are created once per panel.
+//
+// Series (semantic API): { id, role, channelRole, source: 'measurement'|'design', label?, positionId?, compare?,
+//                          x: ArrayLike<number>, y: ArrayLike<number>, snr?: ArrayLike<number> (dB, same x) }
+// Panel: { id, kind: 'mag'|'phase'|'gd'|'snr'|'correction'|'ir'|'etc'|'scan', height (fraction), series: Series[],
+//          yRange?, unit?, overlays?: Overlay[] }
+// Overlay: { type: 'xband', x0, x1, fill?, hatch?, label? } | { type: 'hline', y, stroke?, dash? }
+//        | { type: 'vline', x, stroke?, label? } | { type: 'yband', x, lo, hi, fill? }   (yband: per-x band, e.g. ±dB)
+
+import uPlot from 'uplot';
+import { readTheme, styleFor, traceLabel, groupKey, withAlpha } from './styles.js';
+import { reduceMinMax, align, snrOpacity, logTicks, linTicks, nearestIndex, fitMagnitude, zoomRange, AXES } from './data.js';
+import { freq as fmtFreq, freqTick, num, ms as fmtMs } from '../format.js';
+
+let groupSeq = 0;
+const FREQ_LIMITS = [10, 24000];
+const KEY_STEP_OCT = 1 / 48, KEY_STEP_OCT_SHIFT = 1 / 6;
+
+const yDefaults = (kind) => {
+  switch (kind) {
+    case 'phase': return { range: [-180, 180], step: 90, minor: 45, unit: '°' };
+    case 'gd': return { range: [-20, 120], unit: 'ms', auto: 'gd' };
+    case 'snr': return { range: [0, 60], step: 10, unit: 'dB' };
+    case 'correction': return { range: [-24, 3], step: 3, unit: 'dB' };
+    case 'ir': return { range: [-1, 1], step: 0.25, unit: '' };
+    case 'etc': return { range: [-80, 0], step: 10, unit: 'dB' };
+    case 'scan': return { unit: 'dB', auto: 'fit' };
+    default: return { unit: 'dB', auto: 'mag', step: 10, minor: 5 };
+  }
+};
+
+function fmtY(kind, v) {
+  if (v === null || v === undefined || Number.isNaN(v)) return '—';
+  if (kind === 'phase') return `${num(v, 0)}°`;
+  if (kind === 'gd') return fmtMs(v);
+  if (kind === 'ir') return num(v, 3);
+  if (kind === 'snr') return num(v, 0);
+  return `${num(v, 1)} dB`;
+}
+
+export class PlotGroup {
+  /**
+   * @param {HTMLElement} root  empty container; the group fills it
+   * @param {{ xKind?: 'freq'|'time', xRange: [number, number], resetRange?: [number, number], xLimits?: [number, number],
+   *           fade?: boolean, title?: string, onXRange?: (r) => void, onCursor?: (info) => void }} opts
+   */
+  constructor(root, opts) {
+    this.root = root;
+    this.id = `pg${++groupSeq}`;
+    this.opts = { xKind: 'freq', fade: true, ...opts };
+    this.xRange = [...opts.xRange];
+    this.panels = new Map();          // id → { cfg, u, el, seriesIds, opacity[], data }
+    this.hidden = new Set();          // legend group keys hidden
+    this.focusKey = null;
+    this.theme = readTheme();
+    this.kbX = null;
+    this._lastAnnounce = 0;
+
+    root.classList.add('plot-stack');
+    root.tabIndex = 0;
+    root.setAttribute('role', 'group');
+    root.setAttribute('aria-label', opts.title || 'Plot');
+    this.panelsEl = document.createElement('div'); this.panelsEl.className = 'plot-panels';
+    this.legendEl = document.createElement('div'); this.legendEl.className = 'plot-legend';
+    this.readoutEl = document.createElement('div'); this.readoutEl.className = 'plot-readout'; this.readoutEl.hidden = true;
+    this.liveEl = document.createElement('div'); this.liveEl.className = 'sr-only'; this.liveEl.setAttribute('aria-live', 'polite');
+    this.progressEl = document.createElement('div'); this.progressEl.className = 'plot-progress'; this.progressEl.hidden = true;
+    root.append(this.progressEl, this.legendEl, this.panelsEl, this.readoutEl, this.liveEl);
+
+    this._onKey = (e) => this._key(e);
+    root.addEventListener('keydown', this._onKey);
+    this._ro = new ResizeObserver(() => this._resize());
+    this._ro.observe(root);
+    this._onTheme = () => { this.theme = readTheme(); for (const p of this.panels.values()) this._rebuild(p); this._renderLegend(); };
+  }
+
+  /** Re-read CSS variables (call after a theme change). */
+  refreshTheme() { this._onTheme(); }
+
+  setState({ stale = false, computing = false } = {}) {
+    this.root.classList.toggle('stale', !!stale || !!computing);
+    this.progressEl.hidden = !computing;
+  }
+
+  setFade(on) { this.opts.fade = !!on; this._redrawAll(); }
+
+  setXRange(r, { silent = false } = {}) {
+    const lim = this.opts.xLimits || (this.opts.xKind === 'freq' ? FREQ_LIMITS : null);
+    let [a, b] = r;
+    if (lim) { a = Math.max(lim[0], a); b = Math.min(lim[1], b); }
+    if (!(b > a)) return;
+    this.xRange = [a, b];
+    for (const p of this.panels.values()) this._setData(p);
+    if (!silent && this.opts.onXRange) this.opts.onXRange([...this.xRange]);
+  }
+
+  /** Replace the panel list. Panels keep their uPlot instance when their id stays. */
+  setPanels(panels) {
+    const keep = new Set(panels.map((p) => p.id));
+    for (const [id, p] of this.panels) if (!keep.has(id)) { p.u && p.u.destroy(); p.el.remove(); this.panels.delete(id); }
+    panels.forEach((cfg, i) => {
+      let p = this.panels.get(cfg.id);
+      if (!p) {
+        const el = document.createElement('div'); el.className = 'plot-panel'; el.dataset.kind = cfg.kind;
+        p = { cfg, el, u: null, seriesIds: [], yOverride: null };
+        this.panels.set(cfg.id, p);
+      }
+      p.cfg = cfg;
+      p.isLast = i === panels.length - 1;
+      this.panelsEl.appendChild(p.el);   // keeps order
+    });
+    this._layout();
+    for (const p of this.panels.values()) {
+      if (!p.u || p.builtLast !== p.isLast) this._rebuild(p); else this._syncSeries(p);
+    }
+    this._renderLegend();
+  }
+
+  destroy() {
+    this._ro.disconnect();
+    this.root.removeEventListener('keydown', this._onKey);
+    for (const p of this.panels.values()) p.u && p.u.destroy();
+    this.panels.clear();
+    this.root.replaceChildren();
+  }
+
+  // ------------------------------------------------------------------------------------------------- layout
+
+  _layout() {
+    const w = Math.max(100, this.panelsEl.clientWidth || this.root.clientWidth || 600);
+    const total = Math.max(120, this.panelsEl.clientHeight || this.root.clientHeight || 400);
+    const list = [...this.panels.values()];
+    const sum = list.reduce((s, p) => s + (p.cfg.height || 1), 0) || 1;
+    for (const p of list) { p.w = w; p.h = Math.max(60, Math.floor(total * (p.cfg.height || 1) / sum)); }
+  }
+
+  _resize() {
+    this._layout();
+    for (const p of this.panels.values()) if (p.u) { p.u.setSize({ width: p.w, height: p.h }); this._setData(p); }
+  }
+
+  // ------------------------------------------------------------------------------------------------- uPlot
+
+  _xAxes(p) {
+    const t = this.theme, font = `${t.fsMicro} ${t.fontNum}`;
+    const labels = p.isLast;
+    const blank = (u, s) => s.map(() => '');
+    const all = (u, s) => s;   // keep every split (uPlot's log filter would drop 20, 50, 200, …)
+    if (this.opts.xKind === 'freq') {
+      const inRange = (u, pred) => logTicks(u.scales.x.min, u.scales.x.max).filter(pred).map((x) => x.f);
+      return [
+        { scale: 'x', side: 2, size: 0, gap: 0, filter: all, ticks: { show: false }, values: blank, grid: { stroke: t.gridMinor, width: 1 }, splits: (u) => inRange(u, (x) => !x.major) },
+        { scale: 'x', side: 2, size: 0, gap: 0, filter: all, ticks: { show: false }, values: blank, grid: { stroke: t.gridMajor, width: 1 }, splits: (u) => inRange(u, (x) => x.major) },
+        { scale: 'x', side: 2, size: labels ? 20 : 4, gap: 2, font, stroke: t.axisText, grid: { show: false }, filter: all,
+          ticks: { show: true, stroke: t.gridMajor, width: 1, size: 3 }, splits: (u) => inRange(u, (x) => x.label),
+          values: labels ? (u, s) => s.map(freqTick) : blank },
+      ];
+    }
+    return [
+      { scale: 'x', side: 2, size: labels ? 20 : 4, gap: 2, font, stroke: t.axisText, grid: { stroke: t.gridMinor, width: 1 },
+        ticks: { show: true, stroke: t.gridMajor, width: 1, size: 3 }, splits: (u) => linTicks(u.scales.x.min, u.scales.x.max, 8),
+        values: labels ? (u, s) => s.map((v) => num(v, Math.abs(s[1] - s[0]) < 1 ? 1 : 0)) : blank },
+    ];
+  }
+
+  _yAxes(p) {
+    const t = this.theme, font = `${t.fsMicro} ${t.fontNum}`, d = yDefaults(p.cfg.kind);
+    const label = p.cfg.unit ?? d.unit;
+    const major = (u) => (d.step ? linTicks(u.scales.y.min, u.scales.y.max, 6, d.step) : linTicks(u.scales.y.min, u.scales.y.max, 5));
+    const axes = [];
+    if (d.minor) {
+      axes.push({ scale: 'y', side: 3, size: 0, gap: 0, ticks: { show: false }, values: (u, s) => s.map(() => ''), grid: { stroke: t.gridMinor, width: 1 },
+        splits: (u) => linTicks(u.scales.y.min, u.scales.y.max, 10, d.minor) });
+    }
+    axes.push({ scale: 'y', side: 3, size: 46, gap: 4, font, stroke: t.axisText, label, labelSize: 14, labelFont: font, labelGap: 0,
+      grid: { stroke: d.minor ? t.gridMajor : t.gridMinor, width: 1 }, ticks: { show: false }, splits: major,
+      values: (u, s) => s.map((v) => (p.cfg.kind === 'ir' ? num(v, 2) : num(v, 0))) });
+    return axes;
+  }
+
+  _seriesCfg(p, s) {
+    const st = styleFor(this.theme, s);
+    const self = this;
+    return {
+      label: traceLabel(s),
+      scale: 'y',
+      width: st.width,
+      dash: st.dash || undefined,
+      spanGaps: false,
+      points: { show: false },
+      show: !this.hidden.has(groupKey(s)),
+      stroke: (u, si) => self._stroke(p, si, st),
+    };
+  }
+
+  _stroke(p, si, st) {
+    const base = withAlpha(st.colour, st.alpha);
+    const op = p.opacity && p.opacity[si - 1];
+    const fadeKinds = p.cfg.kind === 'mag' || p.cfg.kind === 'phase';
+    if (!this.opts.fade || !op || !fadeKinds || !p.u) return base;
+    const u = p.u, bb = u.bbox, xs = u.data[0];
+    if (!bb.width) return base;
+    const g = u.ctx.createLinearGradient(bb.left, 0, bb.left + bb.width, 0);
+    let last = -1, any = false;
+    for (let i = 0; i < xs.length; i++) {
+      const o = op[i];
+      if (o === null || o === undefined || o === last) continue;
+      const pos = (u.valToPos(xs[i], 'x', true) - bb.left) / bb.width;
+      if (pos < 0 || pos > 1) continue;
+      if (last >= 0) g.addColorStop(pos, withAlpha(st.colour, st.alpha * last));
+      g.addColorStop(pos, withAlpha(st.colour, st.alpha * o));
+      last = o; any = true;
+    }
+    return any ? g : base;
+  }
+
+  _rebuild(p) {
+    if (p.u) { p.u.destroy(); p.u = null; }
+    p.el.replaceChildren();
+    const self = this;
+    const series = [{}, ...p.cfg.series.map((s) => this._seriesCfg(p, s))];
+    const yd = yDefaults(p.cfg.kind);
+    const opts = {
+      width: p.w || 600, height: p.h || 200,
+      legend: { show: false },
+      focus: { alpha: 0.25 },
+      padding: [6, 10, 0, 0],
+      scales: {
+        x: { time: false, distr: this.opts.xKind === 'freq' ? 3 : 1, auto: false, range: () => [...self.xRange] },
+        y: { auto: false, range: (u) => self._yRange(p, yd, u) },
+      },
+      axes: [...this._xAxes(p), ...this._yAxes(p)],
+      series,
+      cursor: {
+        sync: { key: this.id, setSeries: false },
+        drag: { x: true, y: false, setScale: false },
+        points: { size: 6, width: 1.5, fill: (u, si) => this.theme.bgPlot, stroke: (u, si) => u.series[si]._stroke || this.theme.text },
+        focus: { prox: -1 },
+        bind: { dblclick: () => () => null },
+      },
+      hooks: {
+        setSelect: [(u) => self._onSelect(u)],
+        setCursor: [(u) => self._onCursor(p, u)],
+        draw: [(u) => self._drawOverlays(p, u)],
+      },
+    };
+    p.builtLast = p.isLast;
+    p.seriesIds = p.cfg.series.map((s) => s.id);
+    p.data = this._buildData(p);
+    p.u = new uPlot(opts, p.data, p.el);
+    p.u.over.addEventListener('wheel', (e) => this._wheel(p, e), { passive: false });
+    p.u.over.addEventListener('dblclick', () => this._reset());
+    p.u.over.addEventListener('mouseleave', () => { this.readoutEl.hidden = true; });
+  }
+
+  _syncSeries(p) {
+    const ids = p.cfg.series.map((s) => s.id);
+    const same = ids.length === p.seriesIds.length && ids.every((id, i) => id === p.seriesIds[i]);
+    if (!same) {
+      for (let i = p.u.series.length - 1; i >= 1; i--) p.u.delSeries(i);
+      p.cfg.series.forEach((s, i) => p.u.addSeries(this._seriesCfg(p, s), i + 1));
+      p.seriesIds = ids;
+    } else {
+      p.cfg.series.forEach((s, i) => p.u.setSeries(i + 1, { show: !this.hidden.has(groupKey(s)) }, false));
+    }
+    this._setData(p);
+  }
+
+  _buildData(p) {
+    const cols = Math.max(50, Math.floor((p.w || 600) - 56));
+    const [x0, x1] = this.xRange;
+    const log = this.opts.xKind === 'freq';
+    const pad = log ? [x0 / 1.05, x1 * 1.05] : [x0 - (x1 - x0) * 0.02, x1 + (x1 - x0) * 0.02];
+    const reduced = p.cfg.series.map((s) => {
+      let y = s.y;
+      if (p.cfg.kind === 'gd' && s.snr) y = Array.from(s.y, (v, i) => (s.snr[i] < 15 ? NaN : v));   // ux-spec §4.2: hide < 15 dB
+      return reduceMinMax(s.x, y, { xmin: pad[0], xmax: pad[1], columns: cols, log });
+    });
+    const data = reduced.length ? align(reduced) : [[]];
+    // opacity per aligned point, from the series' own SNR at the nearest original x
+    p.opacity = p.cfg.series.map((s, si) => {
+      if (!s.snr) return null;
+      const xs = data[0], col = data[si + 1];
+      return xs.map((x, i) => (col[i] === null ? null : snrOpacity(s.snr[nearestIndex(s.x, x, log)])));
+    });
+    return data;
+  }
+
+  _setData(p) {
+    if (!p.u) return;
+    p.data = this._buildData(p);
+    p.u.setData(p.data, false);
+    p.u.setScale('x', { min: this.xRange[0], max: this.xRange[1] });
+  }
+
+  _yRange(p, yd, u) {
+    if (p.yOverride) return [...p.yOverride];
+    if (p.cfg.yRange) return [...p.cfg.yRange];
+    if (yd.auto === 'mag' || yd.auto === 'fit') {
+      const vals = [];
+      const d = p.data || u.data;
+      for (let si = 1; si < d.length; si++) if (!u.series[si] || u.series[si].show !== false) for (const v of d[si]) if (v !== null) vals.push(v);
+      return fitMagnitude(vals, p.cfg.window || AXES.mag.window, AXES.mag.round);
+    }
+    if (yd.auto === 'gd') {
+      let lo = Infinity, hi = -Infinity;
+      const d = p.data || u.data;
+      for (let si = 1; si < d.length; si++) for (const v of d[si]) if (v !== null && Number.isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+      if (!Number.isFinite(lo)) return [...yd.range];
+      lo = Math.max(-20, Math.floor(lo / 5) * 5 - 5); hi = Math.min(120, Math.ceil(hi / 5) * 5 + 5);
+      return hi > lo ? [lo, hi] : [...yd.range];
+    }
+    return [...yd.range];
+  }
+
+  // ------------------------------------------------------------------------------------------------- interaction
+
+  _onSelect(u) {
+    const sel = u.select;
+    if (sel.width > 4) {
+      const a = u.posToVal(sel.left, 'x'), b = u.posToVal(sel.left + sel.width, 'x');
+      this.setXRange([Math.min(a, b), Math.max(a, b)]);
+    }
+    u.setSelect({ left: 0, top: 0, width: 0, height: 0 }, false);
+  }
+
+  _wheel(p, e) {
+    e.preventDefault();
+    const factor = e.deltaY > 0 ? 1.25 : 0.8;
+    const rect = p.u.over.getBoundingClientRect();
+    if (e.shiftKey) {
+      const yv = p.u.posToVal(e.clientY - rect.top, 'y');
+      const cur = [p.u.scales.y.min, p.u.scales.y.max];
+      p.yOverride = zoomRange(cur, yv, factor, { log: false });
+      p.u.setScale('y', { min: p.yOverride[0], max: p.yOverride[1] });
+      return;
+    }
+    const xv = p.u.posToVal(e.clientX - rect.left, 'x');
+    this.setXRange(zoomRange(this.xRange, xv, factor, { log: this.opts.xKind === 'freq', limits: this.opts.xLimits || (this.opts.xKind === 'freq' ? FREQ_LIMITS : null) }));
+  }
+
+  _reset() {
+    for (const p of this.panels.values()) p.yOverride = null;
+    this.setXRange(this.opts.resetRange || this.opts.xRange);
+  }
+
+  /** Fit Y of every panel to its data (key F). */
+  fitY() { for (const p of this.panels.values()) { p.yOverride = null; if (p.u) p.u.redraw(true); } }
+
+  _key(e) {
+    if (e.target !== this.root) return;
+    const first = [...this.panels.values()][0];
+    if (!first || !first.u) return;
+    const log = this.opts.xKind === 'freq';
+    const [a, b] = this.xRange;
+    if (this.kbX === null) this.kbX = log ? Math.sqrt(a * b) : (a + b) / 2;
+    let x = this.kbX;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      const dir = e.key === 'ArrowRight' ? 1 : -1;
+      if (log) x *= 2 ** (dir * (e.shiftKey ? KEY_STEP_OCT_SHIFT : KEY_STEP_OCT));
+      else x += dir * (b - a) / (e.shiftKey ? 16 : 96);
+    } else if (e.key === 'Home') x = a;
+    else if (e.key === 'End') x = b;
+    else return;
+    e.preventDefault();
+    this.kbX = Math.min(b, Math.max(a, x));
+    const left = first.u.valToPos(this.kbX, 'x');
+    first.u.setCursor({ left, top: first.u.bbox.height / devicePixelRatio / 2 });
+  }
+
+  _onCursor(p, u) {
+    const left = u.cursor.left;
+    if (left === undefined || left < 0 || u.cursor.idx === null || u.cursor.idx === undefined) {
+      if (p === [...this.panels.values()][0]) this.readoutEl.hidden = true;
+      return;
+    }
+    // only the panel under the pointer (or the first one for keyboard) renders the shared readout
+    const xVal = u.posToVal(left, 'x');
+    if (!(u.over.matches(':hover') || p === [...this.panels.values()][0])) return;
+    this._renderReadout(xVal, p, left, u.cursor.top);
+  }
+
+  // ------------------------------------------------------------------------------------------------- readout
+
+  /** Rows: one per visible trace (individual positions collapse to min…max per channel when > 3). */
+  readoutRows(xVal) {
+    const log = this.opts.xKind === 'freq';
+    const rows = new Map();
+    const panels = [...this.panels.values()];
+    panels.forEach((p, pi) => {
+      for (const s of p.cfg.series) {
+        if (this.hidden.has(groupKey(s))) continue;
+        const i = nearestIndex(s.x, xVal, log);
+        if (i < 0) continue;
+        const v = s.y[i];
+        const isPos = s.role === 'position' || s.role === 'mlp';
+        const key = isPos ? `${s.channelRole}:positions` : groupKey(s);
+        let r = rows.get(key);
+        if (!r) { r = { key, label: isPos ? s.channelRole : traceLabel(s), s, cols: {}, positions: [] }; rows.set(key, r); }
+        if (isPos) r.positions.push({ id: s.positionId, v, kind: p.cfg.kind });
+        else r.cols[p.cfg.kind] = r.cols[p.cfg.kind] ?? v;
+        if (s.snr && pi === 0 && !isPos) r.snr = s.snr[i];
+      }
+    });
+    return [...rows.values()];
+  }
+
+  _renderReadout(xVal, p, left, top) {
+    const rows = this.readoutRows(xVal);
+    if (!rows.length) { this.readoutEl.hidden = true; return; }
+    const head = this.opts.xKind === 'freq' ? fmtFreq(xVal) : fmtMs(xVal);
+    const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
+    let h = `<div class="ro-head"><span>${esc(head)}</span>${this.opts.readoutNote ? `<span class="dim">${esc(this.opts.readoutNote)}</span>` : ''}</div>`;
+    const kinds = [...this.panels.values()].map((q) => q.cfg.kind);
+    for (const r of rows) {
+      const st = styleFor(this.theme, r.s);
+      const sw = `<span class="ro-sw" style="background:${st.colour};${st.dash ? 'height:2px' : ''}"></span>`;
+      let vals;
+      if (r.positions.length) {
+        const byKind = {};
+        for (const q of r.positions) (byKind[q.kind] ||= []).push(q);
+        vals = kinds.filter((k) => byKind[k]).map((k) => {
+          const list = byKind[k].filter((q) => q.v !== null && !Number.isNaN(q.v));
+          if (!list.length) return '—';
+          if (list.length <= 3) return list.map((q) => `${esc(q.id)} ${esc(fmtY(k, q.v))}`).join('  ');
+          const vs = list.map((q) => q.v), lo = Math.min(...vs), hi = Math.max(...vs);
+          return `${esc(list[0].id)}…${esc(list.at(-1).id)} ${esc(fmtY(k, lo))} … ${esc(fmtY(k, hi))}`;
+        });
+      } else {
+        const KL = { snr: 'SNR', phase: '', gd: 'GD' };
+        vals = kinds.filter((k) => k in r.cols).map((k, j) => (j > 0 && KL[k] ? `<span class="dim">${KL[k]}</span> ` : '') + esc(fmtY(k, r.cols[k])));
+        if (r.snr !== undefined && !kinds.includes('snr')) vals.push(`<span class="dim">SNR</span> ${esc(num(r.snr, 0))}`);
+      }
+      h += `<div class="ro-row">${sw}<span class="ro-l">${esc(r.label)}</span>${vals.map((v) => `<span class="ro-v">${v}</span>`).join('')}</div>`;
+    }
+    this.readoutEl.innerHTML = h;
+    this.readoutEl.hidden = false;
+    // follow the pointer, flip near the right/bottom edge
+    const rootRect = this.root.getBoundingClientRect(), overRect = p.u.over.getBoundingClientRect();
+    const px = overRect.left - rootRect.left + left, py = overRect.top - rootRect.top + (top || 0);
+    const bw = this.readoutEl.offsetWidth, bh = this.readoutEl.offsetHeight;
+    const lx = px + 16 + bw > rootRect.width ? px - 16 - bw : px + 16;
+    const ly = Math.min(Math.max(4, py - bh / 2), rootRect.height - bh - 4);
+    this.readoutEl.style.transform = `translate(${Math.round(lx)}px, ${Math.round(ly)}px)`;
+    if (this.opts.onCursor) this.opts.onCursor({ x: xVal, rows });
+    const now = performance.now();
+    if (now - this._lastAnnounce > 500) {
+      this._lastAnnounce = now;
+      this.liveEl.textContent = `${head}: ${rows.map((r) => `${r.label} ${Object.entries(r.cols).map(([k, v]) => fmtY(k, v)).join(', ')}`).join('; ')}`;
+    }
+  }
+
+  // ------------------------------------------------------------------------------------------------- legend
+
+  _renderLegend() {
+    const groups = new Map();
+    for (const p of this.panels.values()) for (const s of p.cfg.series) {
+      const k = groupKey(s);
+      if (!groups.has(k)) groups.set(k, { k, s, label: s.role === 'position' || s.role === 'mlp' ? `${s.channelRole} positions` : traceLabel(s) });
+    }
+    this.legendEl.replaceChildren();
+    for (const g of groups.values()) {
+      const st = styleFor(this.theme, g.s);
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'plot-chip'; b.dataset.tip = 'ctl.legend-chip';
+      b.setAttribute('aria-pressed', String(!this.hidden.has(g.k)));
+      b.innerHTML = `<span class="ro-sw" style="background:${st.colour}"></span>`;
+      b.append(document.createTextNode(g.label));
+      b.addEventListener('click', (e) => this._toggle(g.k, e.altKey, groups));
+      b.addEventListener('mouseenter', () => this._focus(g.k));
+      b.addEventListener('mouseleave', () => this._focus(null));
+      b.addEventListener('focus', () => this._focus(g.k));
+      b.addEventListener('blur', () => this._focus(null));
+      this.legendEl.appendChild(b);
+    }
+  }
+
+  _toggle(k, solo, groups) {
+    if (solo) { this.hidden = new Set([...groups.keys()].filter((x) => x !== k)); }
+    else if (this.hidden.has(k)) this.hidden.delete(k); else this.hidden.add(k);
+    for (const p of this.panels.values()) if (p.u) p.cfg.series.forEach((s, i) => p.u.setSeries(i + 1, { show: !this.hidden.has(groupKey(s)) }, false));
+    for (const p of this.panels.values()) if (p.u) p.u.redraw(true);
+    this._renderLegend();
+  }
+
+  /** Highlight one legend group, dim the rest to 25 % (ux-spec §2.3). */
+  _focus(k) {
+    this.focusKey = k;
+    for (const p of this.panels.values()) {
+      if (!p.u) continue;
+      if (k === null) { p.u.setSeries(null, { focus: false }, false); continue; }
+      p.cfg.series.forEach((s, i) => { if (groupKey(s) === k) p.u.setSeries(i + 1, { focus: true }, false); });
+    }
+  }
+
+  setHidden(keys) { this.hidden = new Set(keys); for (const p of this.panels.values()) if (p.u) this._syncSeries(p); this._renderLegend(); }
+
+  _redrawAll() { for (const p of this.panels.values()) if (p.u) p.u.redraw(false); }
+
+  // ------------------------------------------------------------------------------------------------- overlays
+
+  _drawOverlays(p, u) {
+    const ctx = u.ctx, bb = u.bbox, t = this.theme, dpr = devicePixelRatio || 1;
+    const X = (v) => u.valToPos(v, 'x', true), Y = (v) => u.valToPos(v, 'y', true);
+    ctx.save();
+    ctx.beginPath(); ctx.rect(bb.left, bb.top, bb.width, bb.height); ctx.clip();
+    const font = `${parseFloat(t.fsMicro) * dpr}px ${t.fontNum}`;
+    ctx.textAlign = 'left';   // uPlot leaves its last axis alignment on the context
+    if (p.cfg.kind === 'snr') {
+      const y10 = Y(AXES.snr.unreliableBelow), y0 = bb.top + bb.height;
+      ctx.fillStyle = t.warnBg; ctx.fillRect(bb.left, y10, bb.width, y0 - y10);
+      ctx.fillStyle = t.warn; ctx.font = font; ctx.textBaseline = 'bottom';
+      ctx.fillText('unreliable (< 10 dB)', bb.left + 6 * dpr, y10 - 2 * dpr);
+    }
+    if (p.cfg.kind === 'correction') {
+      const y0 = Y(0);
+      ctx.fillStyle = t.errorBg; ctx.fillRect(bb.left, bb.top, bb.width, y0 - bb.top);
+      ctx.strokeStyle = t.textDim; ctx.lineWidth = dpr; ctx.beginPath(); ctx.moveTo(bb.left, y0); ctx.lineTo(bb.left + bb.width, y0); ctx.stroke();
+    }
+    for (const o of p.cfg.overlays || []) {
+      if (o.type === 'xband') {
+        const a = X(o.x0), b = X(o.x1);
+        if (o.fill) { ctx.fillStyle = o.fill; ctx.fillRect(a, bb.top, b - a, bb.height); }
+        if (o.hatch) {
+          ctx.strokeStyle = o.hatch; ctx.lineWidth = dpr;
+          for (let x = a - bb.height; x < b; x += 8 * dpr) { ctx.beginPath(); ctx.moveTo(x, bb.top + bb.height); ctx.lineTo(x + bb.height, bb.top); ctx.stroke(); }
+        }
+        if (o.label) { ctx.fillStyle = o.labelColour || t.textDim; ctx.font = font; ctx.textBaseline = 'top'; ctx.fillText(o.label, a + 4 * dpr, bb.top + 4 * dpr); }
+      } else if (o.type === 'hline') {
+        ctx.strokeStyle = o.stroke || t.textDim; ctx.lineWidth = (o.width || 1) * dpr; ctx.setLineDash((o.dash || []).map((d) => d * dpr));
+        ctx.beginPath(); ctx.moveTo(bb.left, Y(o.y)); ctx.lineTo(bb.left + bb.width, Y(o.y)); ctx.stroke(); ctx.setLineDash([]);
+        if (o.label) { ctx.fillStyle = o.stroke || t.textDim; ctx.font = font; ctx.textBaseline = 'bottom'; ctx.fillText(o.label, bb.left + 6 * dpr, Y(o.y) - 2 * dpr); }
+      } else if (o.type === 'vline') {
+        ctx.strokeStyle = o.stroke || t.textDim; ctx.lineWidth = (o.width || 1) * dpr; ctx.setLineDash((o.dash || []).map((d) => d * dpr));
+        ctx.beginPath(); ctx.moveTo(X(o.x), bb.top); ctx.lineTo(X(o.x), bb.top + bb.height); ctx.stroke(); ctx.setLineDash([]);
+        if (o.label) { ctx.fillStyle = o.stroke || t.textDim; ctx.font = font; ctx.textBaseline = 'top'; ctx.fillText(o.label, X(o.x) + 4 * dpr, bb.top + 4 * dpr); }
+      } else if (o.type === 'yband') {
+        ctx.fillStyle = o.fill || t.bandFill; ctx.beginPath();
+        let started = false;
+        for (let i = 0; i < o.x.length; i++) { const px = X(o.x[i]), py = Y(o.hi[i]); if (!started) { ctx.moveTo(px, py); started = true; } else ctx.lineTo(px, py); }
+        for (let i = o.x.length - 1; i >= 0; i--) ctx.lineTo(X(o.x[i]), Y(o.lo[i]));
+        ctx.closePath(); ctx.fill();
+      }
+    }
+    // unit once at the right end of the frequency axis (ux-spec §4.1)
+    if (p.isLast && this.opts.xKind === 'freq') {
+      ctx.restore(); ctx.save();
+      ctx.fillStyle = t.axisText; ctx.font = font; ctx.textAlign = 'right'; ctx.textBaseline = 'bottom';
+      ctx.fillText('Hz', bb.left + bb.width - 4 * dpr, bb.top + bb.height - 3 * dpr);
+    }
+    ctx.restore();
+  }
+}

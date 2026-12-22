@@ -1,0 +1,216 @@
+// Audio controller: the UI side of output control (ux-spec §5, architecture §3.1, Tier A consulted with UX/AE/QE).
+// The engine's governor is the real guard (it rejects, never clamps); this layer adds: STOP/Esc/Space, labelled fixed-
+// duration starts, one output at a time, the level rules, backstop timers, hidden-tab/pagehide stop, device-change disarm.
+//
+// stopAll() is synchronous and calls the adapter BEFORE any state update or await (QE).
+
+import { setIn } from '../state/store.js';
+import { nextLevel, levelOnLoad, effective, LEVEL_DEFAULT } from './level.js';
+import { createMockAdapter } from './mock-adapter.js';
+
+export const DURATION = { levelCheck: 30, identify: 1 };
+const BACKSTOP_EXTRA_S = 2;
+const STOPPED_SHOW_MS = 2000;
+
+/** Pick the engine adapter if src/engine exposes one, else the UI mock (never produces sound). */
+export async function resolveAdapter(kind) {
+  try {
+    const eng = await import('../../engine/index.js');
+    if (typeof eng.createUiAdapter === 'function') return { adapter: await eng.createUiAdapter(kind), source: 'engine' };
+  } catch { /* engine entry not there yet */ }
+  return { adapter: createMockAdapter(), source: 'mock' };
+}
+
+export function deviceKey(outputId, inputId) { return `${outputId}|${inputId}`; }
+
+export function createAudioService({ store, toast, adapter = null, adapterSource = 'mock', now = () => performance.now() }) {
+  let current = null;                // { playback, kind, backstop }
+  let stoppedTimer = 0;
+  let lastRaiseAt = -Infinity;
+
+  const get = () => store.get();
+  const setAudio = (fn) => store.set((s) => ({ ...s, audio: fn(s.audio) }));
+  const policy = () => adapter.governor.policy;
+  const capDbfs = () => policy().capDbfsRms;
+  const idleState = () => (adapter && adapter.governor.armed ? 'armed' : 'idle');
+
+  function syncGovernor() {
+    setAudio((a) => ({ ...a, governor: { ...a.governor, capDbfs: capDbfs(), policy: policy().kind, armed: adapter.governor.armed },
+      outputState: a.playing ? a.outputState : (a.outputState === 'stopped' || a.outputState === 'refused' ? a.outputState : idleState()) }));
+  }
+
+  function init(a, source) {
+    adapter = a; adapterSource = source;
+    setAudio((x) => ({ ...x, adapterKind: source === 'mock' ? 'mock' : a.kind, outputState: 'idle' }));
+    syncGovernor();
+    a.on && a.on('state', (st) => { if (st !== 'open') { stopAll('device'); disarm('audio closed'); } });
+  }
+
+  /** Emergency stop: synchronous, idempotent, safe when nothing plays. Returns true if something was stopped. */
+  function stopAll(reason = 'button') {
+    if (adapter) adapter.stopAll();                        // first, before anything else
+    const had = !!current || !!get().audio.countdown;
+    if (current) { clearTimeout(current.backstop); current = null; }
+    const cd = get().audio.countdown;
+    if (cd && cd.timer) clearTimeout(cd.timer);
+    if (!had) return false;
+    clearTimeout(stoppedTimer);
+    setAudio((a) => ({ ...a, playing: null, countdown: null, outputState: 'stopped', stopReason: reason, stoppedAt: Date.now() }));
+    stoppedTimer = setTimeout(() => setAudio((a) => (a.outputState === 'stopped' ? { ...a, outputState: idleState() } : a)), STOPPED_SHOW_MS);
+    if (reason === 'hidden') store.set((s) => setIn(s, ['ui', 'banner'], { kind: 'warn', text: 'Output stopped because the tab was hidden.' }));
+    if (reason === 'device') store.set((s) => setIn(s, ['ui', 'banner'], { kind: 'error', text: 'Output device lost — output stopped.' }));
+    if (reason === 'backstop') store.set((s) => setIn(s, ['ui', 'banner'], { kind: 'error', text: 'Output ran past its fixed duration and was stopped by the app (internal error). Nothing was saved.' }));
+    return true;
+  }
+
+  function onEnded(entry) {
+    if (current !== entry) return;
+    clearTimeout(entry.backstop);
+    current = null;
+    setAudio((a) => ({ ...a, playing: null, outputState: idleState() }));
+  }
+
+  /** Channels of the session by output index, with effective levels. */
+  function channelLevels(outs) {
+    const s = get().session, lvl = s.setup.levelDbfsRms;
+    const levels = {};
+    for (const o of outs) { const ch = s.setup.channels.find((c) => c.out === o); levels[o] = effective(lvl, ch ? ch.trimDb : 0); }
+    return levels;
+  }
+
+  /** Why output can't start now (ux-spec §5.3 priority), or null. */
+  function blockReason({ outs = [], kind } = {}) {
+    const a = get().audio;
+    if (!adapter || a.status !== 'open') return 'Open audio in Setup first.';
+    if (!adapter.governor.armed) return 'Complete the safety check first.';
+    if (a.playing || a.countdown) return 'Stop the current output first.';
+    if (kind === 'measure' && get().measure.phase === 'review') return 'Keep or discard the last result first.';
+    const levels = outs.length ? channelLevels(outs) : {};
+    const err = adapter.governor.check({ signalType: kind === 'measure' ? 'multinoise' : 'pink', channels: outs, levelsDbfs: levels, maxDurationS: 1 });
+    if (err && err.code !== 'not-armed' && err.code !== 'not-open') return `Not allowed by the safety policy: ${err.message}`;
+    return null;
+  }
+
+  /** Start a fixed-duration pink-noise output on one channel. Never called by keyboard shortcuts. */
+  function start(kind, out) {
+    const why = blockReason({ outs: [out], kind });
+    if (why) return { ok: false, reason: why };
+    const s = get().session;
+    const ch = s.setup.channels.find((c) => c.out === out);
+    const durationS = DURATION[kind];
+    const levels = channelLevels([out]);
+    let playback;
+    try {
+      playback = adapter.play({ signalType: 'pink', channels: [out], levelsDbfs: levels, maxDurationS: durationS });
+    } catch (e) {
+      setAudio((a) => ({ ...a, outputState: 'refused', refusal: e.code || 'error', refusalText: e.message }));
+      return { ok: false, reason: e.message };
+    }
+    const entry = { playback, kind };
+    entry.backstop = setTimeout(() => { if (current === entry) stopAll('backstop'); }, (durationS + BACKSTOP_EXTRA_S) * 1000);
+    current = entry;
+    playback.done.then(() => onEnded(entry));
+    const label = kind === 'levelCheck' ? `Level check ${ch ? ch.name : out + 1}` : `Identify ${ch ? ch.name : out + 1}`;
+    setAudio((a) => ({ ...a, refusal: null, outputState: 'playing',
+      playing: { kind, outs: [out], channels: [ch ? ch.role : String(out + 1)], names: [ch ? ch.name : String(out + 1)], levelDbfs: levels[out],
+        startedAt: Date.now(), durationS, label } }));
+    return { ok: true };
+  }
+
+  /** Global level change (slider, field, buttons, arrows). Returns the nextLevel result (reason drives the warn flash). */
+  function setLevel(requested) {
+    const s = get().session;
+    if (!s) return null;
+    const a = get().audio;
+    const r = nextLevel({ current: s.setup.levelDbfsRms, requested, capDbfs: capDbfs(), playing: a.playing ? a.playing.kind : null, lastRaiseAt, now: now() });
+    if (r.reason) store.set((st) => setIn(st, ['ui', 'levelFlash'], { at: Date.now(), reason: r.reason }));
+    if (!r.changed) return r;
+    if (a.playing && a.playing.kind === 'levelCheck' && r.level > s.setup.levelDbfsRms) lastRaiseAt = now();
+    applySetup({ levelDbfsRms: r.level });
+    if (current && current.kind === 'levelCheck') {
+      const levels = channelLevels(get().audio.playing.outs);
+      try { current.playback.setLevels(levels); } catch (e) { stopAll('refused'); setAudio((x) => ({ ...x, outputState: 'refused', refusal: e.code })); }
+      setAudio((x) => (x.playing ? { ...x, playing: { ...x.playing, levelDbfs: levels[x.playing.outs[0]] } } : x));
+    }
+    return r;
+  }
+
+  function setTrim(out, trimDb) {
+    const t = Math.max(-20, Math.min(0, Math.round(trimDb * 10) / 10));
+    const s = get().session;
+    applySetup({ channels: s.setup.channels.map((c) => (c.out === out ? { ...c, trimDb: t } : c)) });
+    if (current && current.kind === 'levelCheck') { try { current.playback.setLevels(channelLevels(get().audio.playing.outs)); } catch { stopAll('refused'); } }
+  }
+
+  function applySetup(patch) {
+    store.set((st) => (st.session ? { ...st, session: { ...st.session, updatedAt: new Date().toISOString(), setup: { ...st.session.setup, ...patch } } } : st));
+  }
+
+  /** Called when a session is opened (UX #6): level = min(stored, −45) ≤ cap, with an inline restore hint. */
+  function onSessionOpened() {
+    const s = get().session;
+    if (!s) return;
+    const { level, loweredFrom } = levelOnLoad(s.setup.levelDbfsRms, capDbfs());
+    if (level !== s.setup.levelDbfsRms) applySetup({ levelDbfsRms: level });
+    store.set((st) => setIn(st, ['ui', 'levelRestore'], loweredFrom !== null ? { from: loweredFrom } : null));
+    disarm('session opened');   // never re-armed automatically (ux-spec §5.2)
+  }
+
+  function restoreLevel() {
+    const r = get().ui.levelRestore;
+    if (!r) return;
+    applySetup({ levelDbfsRms: Math.min(r.from, capDbfs()) });   // only sets the value, never plays
+    store.set((st) => setIn(st, ['ui', 'levelRestore'], null));
+  }
+
+  async function listDevices() {
+    const d = await adapter.listDevices();
+    setAudio((a) => ({ ...a, devices: d }));
+    return d;
+  }
+
+  async function open({ outputId, inputId, inputChannel = 0 }) {
+    stopAll('device'); disarm('device change');
+    setAudio((a) => ({ ...a, status: 'opening', error: null }));
+    try {
+      const info = await adapter.open({ outputId, inputId, sampleRate: 48000, inputChannel });
+      const d = get().audio.devices;
+      const outL = d.outputs.find((x) => x.id === outputId)?.label ?? null, inL = d.inputs.find((x) => x.id === inputId)?.label ?? null;
+      setAudio((a) => ({ ...a, status: 'open', openInfo: info, selected: { outputId, inputId, inputChannel } }));
+      applySetup({ outputLabel: outL, inputLabel: inL });
+      syncGovernor();
+      return info;
+    } catch (e) {
+      setAudio((a) => ({ ...a, status: 'error', error: e.message }));
+      return null;
+    }
+  }
+
+  /** Before-any-sound checklist confirmed: arm the governor (never starts output). */
+  function arm() {
+    const sel = get().audio.selected;
+    if (!sel) return false;
+    const key = deviceKey(sel.outputId, sel.inputId);
+    adapter.governor.arm(key);
+    store.set((st) => (st.session ? { ...st, session: { ...st.session, safety: { ackAt: new Date().toISOString(), deviceKey: key } } } : st));
+    syncGovernor();
+    return true;
+  }
+
+  function disarm() {
+    if (adapter) adapter.governor.disarm();
+    if (adapter) syncGovernor();
+  }
+
+  // hidden tab, page hide, unload: stop (architecture §3.1, AD A-14)
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') stopAll('hidden'); });
+    window.addEventListener('pagehide', () => stopAll('pagehide'));
+    window.addEventListener('beforeunload', (e) => { if (stopAll('unload')) e.preventDefault(); });
+  }
+
+  return {
+    init, stopAll, start, blockReason, setLevel, setTrim, onSessionOpened, restoreLevel, listDevices, open, arm, disarm,
+    get adapter() { return adapter; }, get source() { return adapterSource; }, LEVEL_DEFAULT,
+  };
+}

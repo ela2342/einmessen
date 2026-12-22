@@ -1,0 +1,79 @@
+// Trace style table (ux-spec §4.5) — lives ONLY here (architecture §5.3). Colours come from CSS variables and are
+// re-read on theme change (readTheme()).
+
+export const CHANNEL_VARS = { L: '--ch-l', R: '--ch-r', Sub: '--ch-sub', C: '--ch-c', 'Sub 2': '--ch-sub2', 'Fill L': '--ch-fill-l', 'Fill R': '--ch-fill-r' };
+
+/** Semantic roles (architecture §5.3) → stroke width, dash, alpha. `colour`: 'channel' | 'target' | 'noise'. */
+export const TRACE_STYLES = {
+  average: { width: 2, dash: null, alpha: 1, colour: 'channel', label: 'avg', order: 1 },
+  weighted: { width: 2, dash: [8, 3], alpha: 1, colour: 'channel', label: 'weighted', order: 2 },
+  position: { width: 1, dash: null, alpha: 0.35, colour: 'channel', label: '', order: 5 },
+  mlp: { width: 1.5, dash: null, alpha: 0.7, colour: 'channel', label: '★', order: 4 },
+  target: { width: 1.5, dash: [6, 4], alpha: 1, colour: 'target', label: 'Target', order: 0 },
+  prediction: { width: 2, dash: null, alpha: 1, colour: 'channel', label: 'pred', order: 1 },
+  before: { width: 1, dash: null, alpha: 0.4, colour: 'channel', label: 'before', order: 6 },
+  compare: { width: 2, dash: [3, 3], alpha: 1, colour: 'channel', label: 'B', order: 3 },
+  noise: { width: 1, dash: [2, 3], alpha: 1, colour: 'noise', label: 'Room noise', order: 7 },
+  correction: { width: 1.5, dash: null, alpha: 1, colour: 'channel', label: 'corr', order: 1 },
+};
+
+export function readTheme(el = document.documentElement) {
+  const cs = getComputedStyle(el);
+  const v = (name) => cs.getPropertyValue(name).trim();
+  const channels = {};
+  for (const [role, name] of Object.entries(CHANNEL_VARS)) channels[role] = v(name);
+  return {
+    channels, other: v('--ch-other'), target: v('--trace-target'), noise: v('--trace-noise'),
+    gridMajor: v('--grid-major'), gridMinor: v('--grid-minor'), axisText: v('--axis-text') || v('--text-micro'),
+    cursor: v('--cursor'), bandFill: v('--band-fill'), bgPlot: v('--bg-plot'), warnBg: v('--warn-bg'), warn: v('--warn'),
+    errorBg: v('--error-bg'), textDim: v('--text-dim'), text: v('--text'),
+    fontNum: v('--font-num'), fsMicro: v('--fs-micro'), fsSmall: v('--fs-small'),
+  };
+}
+
+/** '#56b4e9' / 'rgb(...)' / 'rgba(...)' + alpha → 'rgba(r,g,b,a)'. */
+export function withAlpha(colour, alpha) {
+  const c = String(colour).trim();
+  let r, g, b, a = 1;
+  let m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(c);
+  if (m) {
+    const h = m[1].length === 3 ? m[1].split('').map((x) => x + x).join('') : m[1];
+    r = parseInt(h.slice(0, 2), 16); g = parseInt(h.slice(2, 4), 16); b = parseInt(h.slice(4, 6), 16);
+  } else if ((m = /^rgba?\(([^)]+)\)$/i.exec(c))) {
+    const p = m[1].split(',').map((x) => parseFloat(x));
+    [r, g, b] = p; if (p.length > 3) a = p[3];
+  } else return c;
+  return `rgba(${r}, ${g}, ${b}, ${+(a * alpha).toFixed(3)})`;
+}
+
+export function traceColour(theme, s) {
+  const st = TRACE_STYLES[s.role] || TRACE_STYLES.average;
+  if (st.colour === 'target') return theme.target;
+  if (st.colour === 'noise') return theme.noise;
+  return theme.channels[s.channelRole] || theme.other;
+}
+
+/** Resolved uPlot-independent style for one series. */
+export function styleFor(theme, s) {
+  const st = TRACE_STYLES[s.role] || TRACE_STYLES.average;
+  let dash = st.dash;
+  if (s.compare && s.role !== 'compare') dash = [3, 3];      // variant B drawn like A but dashed 3-3
+  return { colour: traceColour(theme, s), width: st.width, dash, alpha: st.alpha, order: st.order };
+}
+
+/** Readout/legend label: "L avg", "Sub P3", "Target". */
+export function traceLabel(s) {
+  if (s.label) return s.label;
+  const st = TRACE_STYLES[s.role] || TRACE_STYLES.average;
+  if (st.colour !== 'channel') return st.label;
+  if (s.role === 'position' || s.role === 'mlp') return `${s.channelRole} ${s.positionId || ''}${s.role === 'mlp' ? ' ★' : ''}`.trim();
+  return `${s.channelRole} ${st.label}`.trim();
+}
+
+/** Legend group key: one chip per channel + role (positions of one channel share a chip). */
+export function groupKey(s) {
+  const st = TRACE_STYLES[s.role] || TRACE_STYLES.average;
+  if (st.colour !== 'channel') return s.role;
+  const r = s.role === 'mlp' ? 'position' : s.role;
+  return `${s.channelRole}:${r}${s.compare ? ':B' : ''}`;
+}

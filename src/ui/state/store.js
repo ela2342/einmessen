@@ -1,0 +1,56 @@
+// Observable app store (architecture §5.2): plain objects, immutable updates, selectors for everything derived.
+// Pure: no DOM, no Preact (the hook lives in hooks.js), so it is unit-tested in Node.
+
+export function createStore(initial) {
+  let state = initial;
+  const subs = new Set();
+  return {
+    get: () => state,
+    /** `update` = partial object merged at top level, or a function state → new state. */
+    set(update) {
+      const next = typeof update === 'function' ? update(state) : { ...state, ...update };
+      if (next === state) return;
+      state = next;
+      for (const fn of [...subs]) fn(state);
+    },
+    subscribe(fn) { subs.add(fn); return () => subs.delete(fn); },
+  };
+}
+
+/** Immutable update of a nested path: setIn(obj, ['audio', 'playing'], v). */
+export function setIn(obj, path, value) {
+  if (!path.length) return value;
+  const [k, ...rest] = path;
+  const cur = obj == null ? {} : obj;
+  const nextChild = setIn(cur[k], rest, typeof value === 'function' && !rest.length ? value(cur[k]) : value);
+  if (cur[k] === nextChild) return cur;
+  return Array.isArray(cur) ? Object.assign([...cur], { [k]: nextChild }) : { ...cur, [k]: nextChild };
+}
+
+export const ROUTES = ['setup', 'measure', 'analyze', 'design', 'export'];
+
+/** '#/setup' → 'setup'; unknown/empty → '' (landing). */
+export function parseRoute(hash) {
+  const m = /^#\/?([a-z]*)/.exec(hash || '');
+  const r = m ? m[1] : '';
+  return ROUTES.includes(r) ? r : '';
+}
+
+export function initialState() {
+  return {
+    route: '',
+    session: null,
+    sessions: [],                      // recent sessions for the landing page (summaries)
+    measurements: {},
+    audio: {
+      adapterKind: 'webaudio', status: 'closed', devices: { inputs: [], outputs: [] }, openInfo: null, permission: 'unknown',
+      governor: { capDbfs: -35, policy: 'strict', armed: false, gateOk: true },
+      playing: null, countdown: null, stoppedAt: 0, meter: null, error: null,
+    },
+    measure: { phase: 'idle', activePositionId: null, startDelayS: 0, countdownEndsAt: 0, progress: null, pendingResult: null, errors: {} },
+    analyze: {},
+    design: { workerStatus: 'idle', presets: null, variants: {}, selectedId: null, compareId: null, history: {} },
+    ui: { guideDismissed: false, disclosures: {}, railCollapsed: false, inspectorCollapsed: false, theme: 'default',
+      overlay: null, dialog: null, toasts: [], banner: null, savedAt: null, storage: null },
+  };
+}

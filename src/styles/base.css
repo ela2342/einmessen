@@ -1,0 +1,78 @@
+/* Base: reset, typography, app grid (ux-spec §1.1, §2, §6.4). Colours only via tokens.css variables. */
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  background: var(--bg); color: var(--text);
+  font: var(--fs-base)/var(--lh) var(--font-ui);
+  -webkit-font-smoothing: antialiased; overflow: hidden;
+}
+button, input, select, textarea { font: inherit; color: inherit; }
+h1, h2, h3, h4 { margin: 0; font-weight: 600; }
+p { margin: 0; }
+a { color: var(--primary); }
+.step, .brand { text-decoration: none; color: inherit; }
+:focus { outline: none; }
+:focus-visible { box-shadow: var(--focus-ring); border-radius: var(--radius-s); }
+::selection { background: var(--bg-selected); }
+
+.num, .mono { font-family: var(--font-num); font-variant-numeric: tabular-nums; }
+.unit { color: var(--text-dim); }
+.dim { color: var(--text-dim); }
+.micro { color: var(--text-micro); font-size: var(--fs-small); }
+.small { font-size: var(--fs-small); }
+.term { text-decoration: underline dotted var(--text-dim); text-underline-offset: 3px; cursor: help; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* ---------------------------------------------------------------- app grid */
+.app {
+  height: 100vh; display: grid;
+  grid-template-rows: var(--topbar-h) auto 1fr var(--statusbar-h);
+  grid-template-columns: 100%;
+}
+.app.no-guide { grid-template-rows: var(--topbar-h) 0 1fr var(--statusbar-h); }
+.workspace {
+  min-height: 0; display: grid;
+  grid-template-columns: var(--rail-w) minmax(0, 1fr) var(--inspector-w);
+  grid-template-areas: "rail main inspector";
+}
+.workspace.rail-collapsed { grid-template-columns: 28px minmax(0, 1fr) var(--inspector-w); }
+.workspace.inspector-collapsed { grid-template-columns: var(--rail-w) minmax(0, 1fr) 28px; }
+.workspace.rail-collapsed.inspector-collapsed { grid-template-columns: 28px minmax(0, 1fr) 28px; }
+.workspace.single { grid-template-columns: minmax(0, 1fr); grid-template-areas: "main"; }
+
+.rail, .inspector {
+  min-height: 0; overflow: auto; background: var(--bg-panel);
+  border-right: 1px solid var(--border); position: relative;
+}
+.rail { grid-area: rail; }
+.inspector { grid-area: inspector; border-right: 0; border-left: 1px solid var(--border); }
+.main { grid-area: main; min-width: 0; min-height: 0; overflow: auto; padding: var(--sp-4); }
+.panel-pad { padding: var(--sp-3); }
+
+.collapsed-strip { display: flex; flex-direction: column; align-items: center; padding-top: var(--sp-2); }
+
+@media (max-width: 1439px) { :root { --rail-w: 220px; --inspector-w: 288px; } }
+@media (max-width: 1279px) {
+  .workspace, .workspace.rail-collapsed, .workspace.inspector-collapsed { grid-template-columns: var(--rail-w) minmax(0, 1fr); grid-template-areas: "rail main"; }
+  .workspace.rail-collapsed.inspector-collapsed, .workspace.rail-collapsed { grid-template-columns: 28px minmax(0, 1fr); }
+  .inspector {
+    position: fixed; right: 0; top: calc(var(--topbar-h) + var(--guide-h)); bottom: var(--statusbar-h);
+    width: var(--inspector-w); z-index: 30; box-shadow: -8px 0 24px rgba(0, 0, 0, .45);
+    transform: translateX(0); transition: transform var(--dur) var(--ease);
+  }
+  .workspace.inspector-collapsed .inspector { transform: translateX(calc(100% - 0px)); box-shadow: none; }
+  .no-guide .inspector { top: var(--topbar-h); }
+}
+@media (max-width: 1023px) {
+  .workspace, .workspace.rail-collapsed, .workspace.inspector-collapsed, .workspace.rail-collapsed.inspector-collapsed {
+    grid-template-columns: minmax(0, 1fr); grid-template-areas: "main";
+  }
+  .rail {
+    position: fixed; left: 0; top: calc(var(--topbar-h) + var(--guide-h)); bottom: var(--statusbar-h);
+    width: var(--rail-w); z-index: 30; box-shadow: 8px 0 24px rgba(0, 0, 0, .45);
+    transition: transform var(--dur) var(--ease);
+  }
+  .no-guide .rail { top: var(--topbar-h); }
+  .workspace.rail-collapsed .rail { transform: translateX(-100%); box-shadow: none; }
+  .main { padding: var(--sp-3); }
+}

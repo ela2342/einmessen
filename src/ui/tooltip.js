@@ -1,0 +1,115 @@
+// Tooltip system (architecture §5.4, ux-spec §3.1): one delegated listener, one tooltip element.
+// Triggers carry data-tip="<key>" (tips.js) and optionally data-tip-value="<generated value line>" and
+// data-tip-reason="<why disabled>". No native title attributes anywhere.
+// Esc closes the tip but is never stopped from propagating (the global handler stops output first).
+
+import { TIPS } from './tips.js';
+
+const HOVER_DELAY = 350, WARM_WINDOW = 500, GRACE = 100, LONG_PRESS = 400, OFFSET = 8;
+
+/** Pure placement: above by default, flip below if no room, clamp horizontally. Returns {left, top, side}. */
+export function placeTip(anchor, tip, viewport) {
+  let side = 'top';
+  let top = anchor.top - tip.height - OFFSET;
+  if (top < 4) { side = 'bottom'; top = anchor.bottom + OFFSET; }
+  if (side === 'bottom' && top + tip.height > viewport.height - 4) { side = 'top'; top = Math.max(4, anchor.top - tip.height - OFFSET); }
+  let left = anchor.left + anchor.width / 2 - tip.width / 2;
+  left = Math.max(4, Math.min(left, viewport.width - tip.width - 4));
+  return { left: Math.round(left), top: Math.round(top), side };
+}
+
+function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]); }
+
+/** HTML for one tip (title [keys], short, why, value, disabled reason). Exported for tests. */
+export function renderTip(key, { value, reason } = {}) {
+  const t = TIPS[key];
+  if (!t) return `<div class="tip-title">${esc(key)}</div><div class="tip-short">Missing tooltip text (bug).</div>`;
+  let h = `<div class="tip-head"><span class="tip-title">${esc(t.title)}</span>${t.keys ? `<kbd>${esc(t.keys)}</kbd>` : ''}</div>`;
+  if (reason) h += `<div class="tip-reason">${esc(reason)}</div>`;
+  h += `<div class="tip-short">${esc(t.short)}</div>`;
+  if (t.why) h += `<div class="tip-why">Why: ${esc(t.why)}</div>`;
+  if (value) h += `<div class="tip-value">${esc(value)}</div>`;
+  return h;
+}
+
+export function installTooltips(doc = document) {
+  const el = doc.createElement('div');
+  el.className = 'tooltip'; el.id = 'tooltip'; el.setAttribute('role', 'tooltip'); el.hidden = true;
+  doc.body.appendChild(el);
+  let lastHtml = '';
+  let current = null, showTimer = 0, hideTimer = 0, pressTimer = 0, lastHiddenAt = 0;
+
+  const trigger = (node) => (node && node.closest ? node.closest('[data-tip]') : null);
+
+  function show(t) {
+    clearTimeout(showTimer); clearTimeout(hideTimer);
+    if (current && current !== t) current.removeAttribute('aria-describedby');
+    current = t;
+    lastHtml = renderTip(t.dataset.tip, { value: t.dataset.tipValue, reason: t.dataset.tipReason });
+    el.innerHTML = lastHtml;
+    el.hidden = false;
+    t.setAttribute('aria-describedby', 'tooltip');
+    position();
+  }
+  function position() {
+    if (!current) return;
+    const a = current.getBoundingClientRect();
+    el.style.left = '0px'; el.style.top = '0px';
+    const r = el.getBoundingClientRect();
+    const p = placeTip(a, r, { width: doc.documentElement.clientWidth, height: doc.documentElement.clientHeight });
+    el.style.left = `${p.left}px`; el.style.top = `${p.top}px`; el.dataset.side = p.side;
+  }
+  function hide() {
+    clearTimeout(showTimer); clearTimeout(hideTimer);
+    if (!current) return;
+    current.removeAttribute('aria-describedby');
+    current = null; el.hidden = true; lastHiddenAt = performance.now();
+  }
+  function scheduleShow(t) {
+    clearTimeout(showTimer); clearTimeout(hideTimer);
+    const warm = current || performance.now() - lastHiddenAt < WARM_WINDOW;
+    if (warm) show(t); else showTimer = setTimeout(() => show(t), HOVER_DELAY);
+  }
+
+  doc.addEventListener('mouseover', (e) => {
+    const t = trigger(e.target);
+    if (!t) return;
+    if (t === current) { clearTimeout(hideTimer); return; }
+    scheduleShow(t);
+  });
+  doc.addEventListener('mouseout', (e) => {
+    const t = trigger(e.target);
+    if (!t) return;
+    if (e.relatedTarget && t.contains(e.relatedTarget)) return;
+    clearTimeout(showTimer);
+    if (t === current) hideTimer = setTimeout(hide, GRACE);
+  });
+  doc.addEventListener('focusin', (e) => {
+    const t = trigger(e.target);
+    if (t && t.matches(':focus-visible')) show(t);
+  });
+  doc.addEventListener('focusout', (e) => { if (trigger(e.target) === current) hide(); });
+  doc.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'touch') { hide(); return; }
+    const t = trigger(e.target);
+    clearTimeout(pressTimer);
+    if (!t) { hide(); return; }
+    if (t.classList.contains('term')) { show(t); return; }      // dotted terms: tap
+    pressTimer = setTimeout(() => show(t), LONG_PRESS);         // controls: long-press
+  }, true);
+  doc.addEventListener('pointerup', () => clearTimeout(pressTimer), true);
+  doc.addEventListener('scroll', () => hide(), true);
+  // Esc: close, never stopPropagation (the app's capture-phase handler has already stopped output)
+  doc.addEventListener('keydown', (e) => { if (e.key === 'Escape') hide(); });
+
+  // keep the tip in sync with re-rendered triggers (value lines that change while shown)
+  const mo = new MutationObserver(() => {
+    if (!current) return;
+    if (!current.isConnected) { hide(); return; }
+    const html = renderTip(current.dataset.tip, { value: current.dataset.tipValue, reason: current.dataset.tipReason });
+    if (html !== lastHtml) { lastHtml = html; el.innerHTML = html; position(); }   // compare first: no observer loop
+  });
+  mo.observe(doc.body, { subtree: true, attributes: true, attributeFilter: ['data-tip', 'data-tip-value', 'data-tip-reason'], childList: true });
+
+  return { hide, isOpen: () => !!current, element: el };
+}

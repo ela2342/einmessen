@@ -1,0 +1,77 @@
+// Top bar (ux-spec §1.1): brand, session menu, step nav with badges, output panel, glossary, STOP.
+import { html } from '../html.js';
+import { useState, useEffect, useRef } from 'preact/hooks';
+import { useStore, services, setUi } from '../context.js';
+import { stepBadges } from '../state/selectors.js';
+import { ROUTES } from '../state/store.js';
+import { OutputPanel, StopButton, OutputStatus } from './output.js';
+
+const LABELS = { setup: 'Setup', measure: 'Measure', analyze: 'Analyze', design: 'Design', export: 'Export' };
+
+function StepNav() {
+  const route = useStore((s) => s.route);
+  const badges = useStore(stepBadges);
+  const hasSession = useStore((s) => !!s.session);
+  if (!hasSession) return null;
+  return html`<nav class="stepnav" aria-label="Steps">
+    ${ROUTES.map((r, i) => {
+      const b = badges[r];
+      return html`<a class="step" href=${`#/${r}`} aria-current=${route === r ? 'page' : undefined} data-tip=${`nav.${r}`}
+        data-tip-value=${b ? `Status: ${b.text}` : 'Status: not started'} data-testid=${`nav-${r}`}>
+        <span class="n">${i + 1}</span><span class="label">${LABELS[r]}</span>
+        ${b && b.glyph ? html`<span class=${`badge ${b.cls}`} aria-label=${b.text}>${b.glyph}</span>` : null}
+      </a>`;
+    })}
+  </nav>`;
+}
+
+function SessionMenu() {
+  const session = useStore((s) => s.session);
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const close = (e) => { if (!ref.current || !ref.current.contains(e.target)) setOpen(false); };
+    const esc = (e) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('pointerdown', close); document.addEventListener('keydown', esc);
+    return () => { document.removeEventListener('pointerdown', close); document.removeEventListener('keydown', esc); };
+  }, [open]);
+  if (!session) return null;
+  const act = (fn) => () => { setOpen(false); fn(); };
+  return html`<div class="menu-wrap" ref=${ref}>
+    <button type="button" class="btn quiet session-btn" aria-haspopup="menu" aria-expanded=${open} data-tip="ctl.session-menu"
+      onClick=${() => setOpen(!open)} data-testid="session-menu">${session.name} ▾</button>
+    ${open ? html`<div class="menu" role="menu">
+      <button role="menuitem" class="menu-item" data-tip="ctl.rename-session" onClick=${act(() => setUi({ dialog: { kind: 'rename' } }))}>Rename…</button>
+      <button role="menuitem" class="menu-item" data-tip="ctl.export-session" onClick=${act(() => services.session.exportFile())}>Export session file…<kbd>Ctrl/Cmd+S</kbd></button>
+      <button role="menuitem" class="menu-item" data-tip="ctl.close-session" onClick=${act(() => services.session.close())}>Close (all sessions)…</button>
+      <div class="menu-sep"></div>
+      <button role="menuitem" class="menu-item danger" data-tip="ctl.delete-session" onClick=${act(() => setUi({ dialog: { kind: 'delete', id: session.id } }))}>Delete session…</button>
+    </div>` : null}
+  </div>`;
+}
+
+const FAVICON_IDLE = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6' fill='none' stroke='%23b39ddb' stroke-width='2.5'/%3E%3C/svg%3E";
+const FAVICON_LIVE = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6' fill='none' stroke='%23b39ddb' stroke-width='2.5'/%3E%3Ccircle cx='12' cy='4' r='4' fill='%23f0a030'/%3E%3C/svg%3E";
+
+export function TopBar() {
+  const live = useStore((s) => !!s.audio.playing);
+  useEffect(() => {   // ux-spec §2.4: title + favicon amber dot while playing
+    document.title = live ? '● einmessen — playing' : 'einmessen';
+    const fav = document.getElementById('favicon');
+    if (fav) fav.href = live ? FAVICON_LIVE : FAVICON_IDLE;
+  }, [live]);
+  const busy = useStore((s) => s.measure.phase === 'analysing' || s.design.workerStatus === 'running');
+  return html`<header class=${`topbar${live ? ' live' : ''}`} data-testid="topbar">
+    <a class="brand" href="#/" data-tip="term.local-only"><span class="dot" aria-hidden="true"></span>einmessen</a>
+    <${SessionMenu} />
+    <${StepNav} />
+    <div class="spacer"></div>
+    <${OutputPanel} />
+    <button type="button" class="btn quiet icon help" aria-label="Glossary and shortcuts" data-tip="ctl.help"
+      onClick=${() => setUi({ overlay: 'glossary' })} data-testid="help">?</button>
+    <${StopButton} />
+    <${OutputStatus} />
+    ${busy ? html`<div class="busy-line" aria-hidden="true"></div>` : null}
+  </header>`;
+}

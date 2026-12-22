@@ -1,0 +1,90 @@
+/* Design tokens: copied verbatim from docs/ux-spec.md §2.2 (v1.2). Change only through the UX Specialist. */
+@font-face { font-family: "JetBrains Mono"; src: url("../../vendor/fonts/JetBrainsMono-Regular.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url("../../vendor/fonts/JetBrainsMono-Bold.woff2") format("woff2"); font-weight: 700; font-display: swap; }
+
+:root {
+  /* Surfaces (mugge purple-navy) */
+  --bg:            #0c0b14;   /* app background */
+  --bg-panel:      #131221;   /* rails, inspector, cards */
+  --bg-elevated:   #1e1e30;   /* menus, tooltips, dialogs */
+  --bg-plot:       #0e0d18;   /* plot canvas */
+  --bg-input:      #0f0e1a;
+  --bg-hover:      #22223a;
+  --bg-selected:   #2a2648;
+  --border:        #2c2b42;   /* hairlines between panels */
+  --border-strong: #4a4866;   /* inputs, focusable outlines */
+
+  /* Text */
+  --text:          #d4d8e0;   /* primary, 12.9:1 on --bg-panel */
+  --text-dim:      #9aa3b2;   /* labels, units, 6.9:1 */
+  --text-micro:    #747d8e;   /* axis ticks, captions, 4.5:1 minimum, never for values */
+  --text-on-accent:#0c0b14;
+
+  /* Interactive */
+  --primary:       #b39ddb;   /* buttons, links, focus, selected tab */
+  --primary-strong:#c9b8ec;   /* hover */
+  --primary-dim:   #7e57c2;
+  --focus-ring:    0 0 0 2px var(--bg), 0 0 0 4px var(--primary);
+
+  /* Semantic status (never used for traces) */
+  --ok:            #79e25b;
+  --warn:          #e2c039;
+  --error:         #ff5d52;
+  --error-bg:      rgba(255, 93, 82, 0.14);
+  --warn-bg:       rgba(226, 192, 57, 0.12);
+  --ok-bg:         rgba(121, 226, 91, 0.10);
+  --stale:         #8a94a4;
+
+  /* Output state */
+  --live:          #f0a030;   /* output active band, playing indicators */
+  --live-bg:       rgba(240, 160, 48, 0.16);
+  --stop:          #e5453a;   /* STOP button fill, nothing else */
+  --stop-hover:    #ff5d52;
+  --cap-hatch:     repeating-linear-gradient(135deg, rgba(229,69,58,.35) 0 4px, transparent 4px 8px);
+
+  /* Channel colours (Okabe-Ito based, see 2.3) */
+  --ch-l:      #56b4e9;   /* sky blue */
+  --ch-r:      #e69f00;   /* orange */
+  --ch-sub:    #2fc79a;   /* bluish green (lightened #009e73 for dark bg) */
+  --ch-c:      #f0e442;   /* yellow */
+  --ch-sub2:   #cc79a7;   /* reddish purple */
+  --ch-fill-l: #7fa8ff;   /* light blue */
+  --ch-fill-r: #ff8a5c;   /* vermillion, lightened */
+  --ch-other:  #c8c8d0;   /* neutral */
+  --trace-target: #f2f2f7; /* target curve, dashed */
+  --trace-noise:  #6b7585; /* room noise, dashed */
+
+  /* Plot */
+  --grid-major: rgba(200, 205, 214, 0.16);
+  --grid-minor: rgba(200, 205, 214, 0.06);
+  --axis-text:  var(--text-micro);
+  --cursor:     rgba(242, 242, 247, 0.55);
+  --band-fill:  rgba(242, 242, 247, 0.07);   /* ±dB deviation band, held regions */
+
+  /* Typography */
+  --font-ui:  system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-num: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;  /* bundled woff2 from mugge, OFL */
+  --fs-micro: 10.5px;  /* axis ticks */
+  --fs-small: 11.5px;  /* captions, status bar, units */
+  --fs-base:  13px;    /* body, controls, tables */
+  --fs-mid:   15px;    /* section headings, card titles */
+  --fs-large: 18px;    /* guidance heading */
+  --fs-hero:  28px;    /* big readouts (meter value, countdown) */
+  --lh:       1.4;
+
+  /* Spacing (4px grid) */
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 20px; --sp-6: 24px; --sp-8: 32px;
+  --radius-s: 3px; --radius: 5px; --radius-l: 8px;
+
+  /* Sizes */
+  --topbar-h: 44px; --guide-h: 32px; --statusbar-h: 24px;
+  --rail-w: 248px; --inspector-w: 320px;
+  --ctl-h: 28px;            /* dense controls on fine pointers */
+  --hit-min: 28px;
+
+  /* Motion */
+  --dur-fast: 120ms; --dur: 200ms;
+  --ease: cubic-bezier(.2, .7, .2, 1);
+}
+@media (pointer: coarse) { :root { --ctl-h: 40px; --hit-min: 44px; --fs-base: 14px; } }
+@media (prefers-reduced-motion: reduce) { :root { --dur-fast: 0ms; --dur: 0ms; } }

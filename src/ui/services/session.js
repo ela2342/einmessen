@@ -1,0 +1,153 @@
+// Session lifecycle: create/open/rename/delete, autosave, import/export (ux-spec §1.2, §0.6; architecture §6).
+// Saves are deferred while output plays (architecture §1 principle 8: nothing heavy on the main thread during output).
+
+import { exportSession, importSession } from '../../store/index.js';
+import { setIn } from '../state/store.js';
+import { hhmm } from '../format.js';
+
+export const APP_VERSION = '0.1.0';
+const SAVE_DEBOUNCE_MS = 400;
+
+export function newId() { return globalThis.crypto.randomUUID(); }
+
+export function defaultSessionName(date = new Date()) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `Venue ${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())}`;
+}
+
+/** A fresh Session record (architecture §6). Channels 1/2/3 proposed as L/R/Sub (ux-spec §1.3). */
+export function makeSession(name, now = new Date()) {
+  const iso = now.toISOString();
+  return {
+    schemaVersion: 1, id: newId(), name: name || defaultSessionName(now), createdAt: iso, updatedAt: iso, appVersion: APP_VERSION,
+    setup: {
+      adapterKind: 'webaudio', outputLabel: null, inputLabel: null, sampleRate: 48000,
+      channels: [
+        { out: 0, role: 'L', kind: 'main', name: 'L', group: 'tops', chainGainDb: null, trimDb: 0 },
+        { out: 1, role: 'R', kind: 'main', name: 'R', group: 'tops', chainGainDb: null, trimDb: 0 },
+        { out: 2, role: 'Sub', kind: 'sub', name: 'Sub', group: 'sub', chainGainDb: null, trimDb: 0 },
+      ],
+      levelDbfsRms: -45, timingRefOut: 0, micCalId: null, micOrientation: 0, blocks: 3,
+    },
+    safety: null,
+    roomNoise: null,
+    positions: [],
+    measurementIds: [], designIds: [], activeDesignId: null,
+  };
+}
+
+/** Landing-page summary line: "7 positions · 3 channels · 2 variants". */
+export function sessionSummary(s) {
+  const n = (k, one, many) => `${k} ${k === 1 ? one : many}`;
+  return [n(s.positions?.length || 0, 'position', 'positions'), n(s.setup?.channels?.length || 0, 'channel', 'channels'),
+    n(s.designIds?.length || 0, 'variant', 'variants')].join(' · ');
+}
+
+export function createSessionService({ store, db, toast, download, onOpened = () => {} }) {
+  let saveTimer = 0, pending = false;
+
+  const isPlaying = () => !!(store.get().audio.playing || store.get().audio.countdown);
+
+  async function refreshList() {
+    if (!db) return;
+    const list = await db.listSessions();
+    store.set((s) => ({ ...s, sessions: list.slice(0, 8) }));
+  }
+
+  async function saveNow() {
+    const s = store.get().session;
+    if (!s || !db) return;
+    if (isPlaying()) { pending = true; return; }
+    pending = false;
+    try {
+      await db.sessions.put(s);
+      await db.setSetting('lastSessionId', s.id);
+      const storage = await db.persist();
+      store.set((st) => setIn(setIn(st, ['ui', 'savedAt'], new Date().toISOString()), ['ui', 'storage'], storage));
+    } catch (e) {
+      store.set((st) => setIn(st, ['ui', 'banner'], { kind: 'error', text: e.message }));
+    }
+  }
+
+  function scheduleSave() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(saveNow, SAVE_DEBOUNCE_MS);
+  }
+
+  // autosave on every session change; flush deferred saves when output ends
+  let lastSession = store.get().session, lastPlaying = isPlaying();
+  store.subscribe((st) => {
+    if (st.session !== lastSession) {
+      const prev = lastSession; lastSession = st.session;
+      if (st.session && prev && prev.id === st.session.id) scheduleSave();
+    }
+    const p = !!(st.audio.playing || st.audio.countdown);
+    if (lastPlaying && !p && pending) scheduleSave();
+    lastPlaying = p;
+  });
+
+  /** Update the open session immutably and stamp updatedAt. */
+  function update(fn) {
+    store.set((st) => {
+      if (!st.session) return st;
+      const next = fn(st.session);
+      if (next === st.session) return st;
+      return { ...st, session: { ...next, updatedAt: new Date().toISOString() } };
+    });
+  }
+
+  async function create(name) {
+    const s = makeSession(name.trim() || defaultSessionName());
+    store.set((st) => ({ ...st, session: s, route: 'setup' }));
+    onOpened();
+    await saveNow();
+    await refreshList();
+    location.hash = '#/setup';
+  }
+
+  async function open(id) {
+    const loaded = await db.loadSession(id);
+    if (!loaded) { toast('Session not found.'); return; }
+    store.set((st) => ({ ...st, session: loaded.session, ui: { ...st.ui, savedAt: loaded.session.updatedAt } }));
+    onOpened();
+    await db.setSetting('lastSessionId', id);
+    if (!location.hash || location.hash === '#/' || location.hash === '#') location.hash = '#/setup';
+  }
+
+  function close() {
+    store.set((st) => ({ ...st, session: null }));
+    location.hash = '#/';
+    refreshList();
+  }
+
+  async function remove(id) {
+    await db.deleteSession(id);
+    if (store.get().session?.id === id) close();
+    await refreshList();
+  }
+
+  async function exportFile({ includeRecordings = true } = {}) {
+    if (isPlaying()) { toast('Stop the output first: exports never run while sound is playing.'); return; }
+    const s = store.get().session;
+    if (!s) return;
+    await saveNow();
+    const all = await db.loadSession(s.id);
+    const { blob, name } = await exportSession(all, { includeRecordings });
+    download(blob, name);
+    toast(`Saved ${name}`);
+  }
+
+  async function importFile(file) {
+    if (isPlaying()) { toast('Stop the output first: imports never run while sound is playing.'); return; }
+    const buf = await file.arrayBuffer();
+    const existing = new Set([...(await db.sessions.list()).map((x) => x.id), ...(await db.measurements.list()).map((x) => x.id),
+      ...(await db.designs.list()).map((x) => x.id), ...(await db.micCals.list()).map((x) => x.id), ...(await db.profiles.list()).map((x) => x.id)]);
+    const data = importSession(buf, { existingIds: existing });
+    await db.saveAll(data);
+    await refreshList();
+    toast(`Imported ${data.session.name} (${data.measurements.length} measurements, ${data.designs.length} variants)`);
+    await open(data.session.id);
+  }
+
+  return { refreshList, saveNow, update, create, open, close, remove, exportFile, importFile, savedLabel: (iso) => (iso ? `Saved ${hhmm(iso)}` : 'Not saved yet') };
+}
