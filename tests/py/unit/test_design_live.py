@@ -131,7 +131,8 @@ class Live(unittest.TestCase):
             r = c.einmessen_result(v)
             k = r["alignment"]["subDelaySamples"]
             pre = r["filters"][0]["preDelaySamples"]
-            self.assertEqual([f["extraDelaySamples"] for f in r["filters"]], [0, 0, k])
+            # extraDelaySamples ≥ 0 (contract): a negative sub delay is an advance inside pre, not carried as extra
+            self.assertEqual([f["extraDelaySamples"] for f in r["filters"]], [0, 0, max(0, k)])
             self.assertAlmostEqual(r["latencyMs"]["L"], pre / 48)
             self.assertAlmostEqual(r["latencyMaxMs"], (pre + max(0, k)) / 48)
 

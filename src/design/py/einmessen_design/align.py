@@ -43,3 +43,15 @@ def scan(pairs_X, H_main, H_sub, grid, al):
                  "lossDb": loss_by_pol.get(1, np.full(len(ks), np.nan)).astype(np.float32),
                  "lossDbInverted": loss_by_pol.get(-1, np.full(len(ks), np.nan)).astype(np.float32)},
     }
+
+
+def pair_loss_at(pairs_X, H_main, H_sub, grid, al, rot):
+    """Mean summation loss (dB) over the given pairs for one fixed rotation rot (pol·e^(−jωk) on the band grid) —
+    the F-84 per-input report for a shared driver."""
+    ga = grid.fl[(grid.fl >= al["bandHz"][0]) & (grid.fl <= al["bandHz"][1])]
+    vals = []
+    for (xm, xs), hm in zip(pairs_X, H_main):
+        a = smooth(xm * hm, grid.f, ga, al["smoothingOct"])
+        b = smooth(xs * H_sub, grid.f, ga, al["smoothingOct"])
+        vals.append(float(_pair_loss(a, b, rot[None, :])[0]))
+    return float(np.mean(vals))
