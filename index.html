@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-w0C0W3zHxWWgVROywtAwgcCVR8FIb8pjci66Dcs/78Y=' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; worker-src 'self' blob:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>einmessen</title>
+<link rel="icon" id="favicon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6' fill='none' stroke='%23b39ddb' stroke-width='2.5'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="./src/styles/tokens.css">
+<link rel="stylesheet" href="./src/styles/base.css">
+<link rel="stylesheet" href="./src/styles/components.css">
+<link rel="stylesheet" href="./src/styles/views.css">
+<link rel="stylesheet" href="./vendor/uplot/uPlot.min.css">
+<link rel="stylesheet" href="./src/styles/plots.css">
+<!-- The import map's SHA-256 is pinned in the CSP above; tests/unit/ui/index-html.test.js checks they match. -->
+<script type="importmap">{"imports":{"preact":"./vendor/preact/preact.module.js","preact/hooks":"./vendor/preact/hooks.module.js","htm":"./vendor/htm/htm.module.js","uplot":"./vendor/uplot/uPlot.esm.js"}}</script>
+<script type="module" src="./src/ui/app.js"></script>
+</head>
+<body>
+<div id="root"></div>
+<noscript>einmessen needs JavaScript (ES modules) to run.</noscript>
+</body>
+</html>
