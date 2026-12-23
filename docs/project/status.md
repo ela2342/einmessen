@@ -2,37 +2,38 @@
 
 ## Morning summary for the owner (2026-12-23)
 
-**State.** HEAD `c132661`, 60 local commits, none pushed; green: static ok, unit 257, sim 61, py 163; QE e2e 22/22, STOP-overlap 17/17, F-100 9/9. Everything ran in simulated mode: no sound was played overnight (D-044).
+**State.** HEAD `29f1153`, 83 local commits, none pushed. Green: unit 365/365, sim 99/99, F-114 room-noise rule done (worker-engine); at HEAD `c132661` also py 163, static ok, QE e2e 22/22, STOP-overlap 17/17, F-100 9/9 (not re-run since). Everything ran in simulated mode: no sound was played overnight (D-044).
 
-**Done overnight.** Acoustic watchdog and level ladder (AD WD-1/WD-2), stimulus v2 with tweeter protection, US-008 convolution preview engine (AD-approved), level-ladder UI, run monitor and live dock lane, verification design side (US-012), D-034 topology in the design and contracts, sample rates 44.1/48/96 kHz, the US-004 offline report (54/54 checks, EA/EA0 bit-identical to the rew-api WAVs), a byte-identical session round trip, the UMIK-1 cal file versioned (D-030).
-Acceptance criteria verified (QE audit of 00:35 plus the US-004 report; refresh pending): 34 of 68 for US-001..US-005. Defects: BUG-001..023 verified (incl. the whole safety path and the STOP overlap). BUG-009, 015, 016, 017, 018, 021 and 022 are verified too (018 in Node, browser part in T4-W); the tweeter-protection findings BUG-025..030, 033 and 034 are verified too (closing fully once committed green). Open: BUG-036 (high, live Verify gate used navigator.webdriver; fix in progress), BUG-034 (reopened, a second flaky timing test), BUG-024 (UI, low), BUG-035 (low, backlog); BUG-031 and 032 fixed, QE verification pending. Live sound with HF drivers still needs TG-3 (verify via `setFeedMap`) and the VS-1 enforcement.
+**Done overnight.** Acoustic watchdog and level ladder (AD WD-1/WD-2), stimulus v2 with tweeter protection, US-008 convolution preview engine (AD-approved), level-ladder UI, run monitor and live dock lane, routing/speaker editor, verify design side and safety (US-012), D-034 topology in design and contracts, sample rates 44.1/48/96 kHz, the US-004 offline report (54/54 checks, EA/EA0 bit-identical to the rew-api WAVs), a byte-identical session round trip, the UMIK-1 cal file versioned (D-030).
+**Safety.** All safety findings that stood in the way of live HF drivers are closed: RT-1..RT-6, TG-1..TG-3, VS-1 (BUG-036); BUG-001..030, 033, 036 verified (BUG-034 and 031/032 fixed, QE verification pending; BUG-024 and BUG-035 open, low). Live Verify is refused on the WebAudio adapter (D-046).
+**Acceptance criteria** verified by tests or QE runs: 34 of 68 for US-001..US-005 (QE audit of 00:35 plus the US-004 report; refresh pending).
 
-**In progress.** US-007 live transfer function (worker-engine); dashboard and overlays (worker-ui). Not started: routing/speaker editor, takes (US-011), verify UI.
+**In progress.** US-007 live transfer function (worker-engine); dashboard and overlays (worker-ui); verify UI; takes (US-011) not started.
 
 **Blocked on you.**
-1. GitHub: the repo ela2342/einmessen does not exist and all tokens are invalid. Create it or run `gh auth login`; then the 60 commits can be pushed.
-2. Live test (T4-W): needs your go-ahead, the AD's four-part preflight (challenges section 17) and the microphone permission for the UMIK-1 (one "Allow" click in the Playwright browser). Until then the live ACs of US-001 and the SPL formula check stay open.
-3. Questions, none blocking, each with a recommendation (section "Open Questions for the Owner"): D-015 review, UX-1 template crossover defaults, UX-2 joint sub alignment, UX-3 device profiles, UX-4 driver auto-detection, UX-5 programme reference for the live TF.
+1. GitHub: the repo ela2342/einmessen does not exist and all tokens are invalid. Create it or run `gh auth login`; then the 83 commits can be pushed.
+2. First live sound: only the QE's live preflight (AD four-part check, challenges section 17) and T4-W remain; they wait for your go-ahead (D-044) and the microphone permission for the UMIK-1 (one "Allow" click in the Playwright browser). Until then the live ACs of US-001 and the SPL formula check stay open.
+3. Questions, none blocking, each with a recommendation (section "Open Questions for the Owner"): D-015 review, UX-1..UX-5, D-046 (how presence is established for live Verify), US-013 priority.
 4. Needs you physically later: live REW comparison (US-004), SPL check against REW with your UMIK, a verify run through the real playback chain.
 
 ## Overall Status
-US-001, US-002, US-003, US-005 in IMPLEMENT; US-004 still selected (DECOMPOSE; depends on US-001/US-003). Spike verified; US-003 D1-D4 verified by QE. Health: green, with an external blocker on the GitHub remote (see Blockers). Last updated 2026-12-22.
+US-001, US-002, US-003, US-005 in IMPLEMENT; US-004 selected (offline report done, live comparison needs the owner); US-007, US-010, US-011, US-012 selected (partly built); US-008 ready (engine built). Health: green, with an external blocker on the GitHub remote and first live sound waiting for the owner. Last updated 2026-12-23 (HEAD 29f1153).
 
 ## Component Status
 | Component | Status | Version/Commit | Notes |
 |-----------|--------|----------------|-------|
 | Spike (`spike/`) | verified | b06ca0b (local, not pushed) | See `spike/README.md` |
-| Measurement engine | in progress | local commits (D-027) | US-001, worker-engine: E0-E5 done in the simulator (M1 engine half runs end to end); unit tier 108/108 (verified); browser tier for WebAudio adapter open |
-| SPA shell + UX | in progress | local commits (D-027) | US-002, U1 shell + U2 plot wrapper largely done; Tier A safety elements next |
-| Design pipeline (Pyodide) | in progress | local commits (D-027) | US-003 D1-D4 implemented and independently verified by QE (no defects); D3b preset `live` done and confirmed by the AE (QE verification pending) |
-| REW validation | pending | - | US-004 |
-| Persistence + export | in progress | local commits (D-027) | US-005, U3 (store/export) delivered, QE verification pending |
+| Measurement engine | built, verification partly open | local commits (D-027) | US-001: engine, watchdog + level ladder, interim results (D-040), stimulus v2, safety path all in the simulator; browser/WebAudio tier and live tests need T4-W (owner) |
+| SPA shell + UX | in progress | local commits (D-027) | US-002: Setup, Measure, Analyze, Design, Export, run monitor and dock, routing/speaker editor built; dashboard and overlays in progress |
+| Design pipeline (Pyodide) | built, verified | local commits (D-027) | US-003: bit-exact EA/EA0, presets dj / dj-lowlatency / live, topology (D-034), sample rates; open: topology/rates QE review, head weighting visibility in the UI |
+| REW validation | offline done | - | US-004: offline report 54/54; live comparison needs the owner |
+| Persistence + export | built, verification partly open | local commits (D-027) | US-005: store, JSON round trip (byte-identical), zip + meta.json; 44.1/96 kHz export and miniDSP cal open |
 | mugge adapter | deferred | - | US-006, deferred per D-029 (mugge out of scope) |
-| Live transfer function | selected | - | US-007, owner request; live TF pipeline (11 ACs per ux-spec section 13; v1 noise reference, programme reference P2); priority after US-010; UX specialist folds it into the target concept |
-| Browser convolution (live preview) | ready, queued after US-001..005 | - | US-008, ready; v1 = offline render + generated-noise live preview (D-036); 12 ACs (architecture section 12 + AD PV-8/PV-9 + D-037 unity-gain rule) (architect, awaiting selection) |
-| Engineer dashboard + flexible workflow | selected (D-039) | - | US-010, selected (D-039), alongside US-002; 15 ACs from ux-spec section 10 and architecture section 13; split with US-007 decided |
-| Takes + dependency model | backlog | - | US-011, selected (architecture 13.4) |
-| Verification measurements | backlog | - | US-012, selected; build now as P1, live only with the owner (D-039) |
+| Live transfer function | selected, in progress | - | US-007 (11 ACs per ux-spec section 13; v1 noise reference, programme reference P2); worker-engine |
+| Browser convolution (live preview) | ready, engine built | - | US-008, v1 = offline render + generated-noise live preview (D-036); 12 ACs; AD-approved engine |
+| Engineer dashboard + flexible workflow | selected, in progress | - | US-010 (15 ACs per ux-spec section 10 and architecture section 13); worker-ui |
+| Takes + dependency model | selected, not started | - | US-011 (only the IndexedDB `exports` store exists) |
+| Verification measurements | selected, partly built | - | US-012: design side and safety built (F-114, D-046); UI in progress; live only with the owner |
 | Product level mechanism | deferred | - | US-009, deferred per D-033 |
 
 ## DoD Tracking
@@ -41,7 +42,7 @@ US-001, US-002, US-003, US-005 in IMPLEMENT; US-004 still selected (DECOMPOSE; d
 | US-001 | IMPLEMENT | 5/16 ACs verified; DoD 0/4 (deploy N/A) | in-progress |
 | US-002 | IMPLEMENT | 6/19 ACs verified; DoD 0/4 (deploy N/A) | in-progress |
 | US-003 | IMPLEMENT | 17/20 ACs verified; DoD 0/4 (deploy N/A) | in-progress |
-| US-004 | DECOMPOSE | 1/3 ACs verified; DoD 0/4 (deploy N/A) | selected |
+| US-004 | IMPLEMENT | 2/3 ACs verified; DoD 0/4 (deploy N/A) | in-progress |
 | US-005 | IMPLEMENT | 4/10 ACs verified; DoD 0/4 (deploy N/A) | in-progress |
 
 Acceptance criteria (verified / total, QE audit `tests/reports/ac-audit-2026-12-23.md`): US-001 5/16, US-002 6/19, US-003 17/20, US-004 2/3, US-005 4/10. Not yet audited (mostly not built): US-007 10, US-008 12, US-010 16, US-011 9, US-012 11.
@@ -57,44 +58,18 @@ Acceptance criteria (verified / total, QE audit `tests/reports/ac-audit-2026-12-
 - US-007 Live transfer function, Smaart-like, continuous dual-channel TF + coherence (selected, owner request; priority after US-010; depends on US-001, US-010)
 
 ## In Progress
-- US-002/US-001 (D-040): run monitor and dock live lane built (worker-ui), checked in the browser in sim; limits: BUG-015 (deltaDb NaN, UI shows a dash) and BUG-016 (sim chunks only at run end).
-- US-002 (worker-ui): routing editor (ux-spec section 9, speaker builder + matrix) is a P0 task, after the dock (monitor dock / run monitor).
-- US-002: U5 Measure built (worker-ui), sim end-to-end in the browser; unit tier 141/141 verified.
-- Lanes in IMPLEMENT: US-001 (worker-engine E0-E6), US-002/US-005 (worker-ui U3, then U1...), US-003 (worker-design D3/D4). Architecture v0.4 final for the E/U/Q lanes.
-- US-003 D1+D2 verified by QE: EA/EA0 taps bit-identical to the rew-api WAVs, cut-only 0-24 kHz OK, FIR vs ideal within METHOD section 9, "cal exactly once" test sensitive, `node tests/run.js all` rc=0 (37 py tests).
-- US-003 D3 (design-spec v1) + D4 (Pyodide worker) independently verified by QE, no defects: make-up recomputed, pre-ringing recomputed with scipy, bass blend, cut-only trim, cal refusal; D-PAR closed (browser vs. native float64 <= 6e-16, masks identical). Pyodide vendored locally (26 MB, hash-checked, git-ignored), loads locally in 1.1 s; the A14 zero-network proof with the request log is still with the QE. D3b (preset `live`, min-phase, D-023) done and confirmed by the AE (F-44: latency mains 3.0 / sub 2.0 ms, FIR error <= 0.018 dB vs. binding limit 0.05 dB/0.5 deg; dj/dj-lowlatency bit-exact); independent QE verification of D3b pending.
-- Low-priority task (QE, safety fixes BUG-001..006 are now verified): move the UMIK-1 calibration file (7161942) out of `tests/fixtures/private/` to a versioned location, update `.gitignore` and the references (D-030).
+- US-007 live transfer function (worker-engine); US-010 dashboard and overlays (worker-ui); US-012 verify UI.
+- Pending QE verification: BUG-031 and BUG-032 (fixed by worker-ui), BUG-034 (both sim-stream timing tests hardened); AE F-114 v1.27 room-noise rule ('verify-inconclusive') is done by worker-engine.
+- Open: BUG-024 (low, Live shows only "Stopped." after a level change), BUG-035 (low, protection floor per device, backlog); VS-2 (sub-HP probe in Verify, AE design item).
+- Open items from the AC audit: head-position weighting visible in the UI (US-003 #16), WebAudio tier and live tests (T4-W), 44.1/96 kHz export, miniDSP cal format.
 - Live prerequisite D-024: no arbitrary page code (console, `browser_evaluate`, `browser_run_code`) during live sessions; read-only queries only; live sound only via the app's UI or the QE harness reviewed by the AD.
-- Safety path: BUG-001..007 verified (SP-6 in Node, browser part in T4-W). The AD's E-14b watchdog findings BUG-017 and BUG-018 are verified (018: browser part in T4-W).
-- BUG-023 verified (sim main-thread block, QE: one 61 ms long task per run); the real path is measured in T4-W.
-- Tweeter protection (AD section 30): RT-1..RT-6 and TG-1/TG-2 closed; BUG-025..030 and 033 verified (BUG-034 reopened), closing fully once committed green. Open before live sound with HF drivers: TG-3 (verify via `setFeedMap`, worker-engine in progress) and VS-1 enforcement in the code. BUG-035 (low, floor should persist per device; backlog, later).
-- Open design item (AE): VS-2, the sub-HP probe in Verify (AD section 29).
-- Open UI defects (worker-ui): BUG-024 (low, Live shows only "Stopped."). BUG-031 (Setup ladder chip) and BUG-032 (Measure message) are fixed, QE verification pending; also fixed: the silent-mock fallback (engine-error state).
-- BUG-036 (high, worker-engine, fix in progress): the live Verify gate used `navigator.webdriver`, ineffective in the playwright-mcp Chrome; changing to an unconditional refusal on the WebAudio adapter (D-046).
-- BUG-034 reopened (worker-engine): a second load-sensitive test, `sim-stream.test.js:37`.
-- Verified (QE pass 4, 2026-12-23): BUG-010 (tooltips), BUG-011 (late-loaded cal), BUG-012 (silent channel); BUG-013 and BUG-008 verified (QE pass 5, 2026-12-23); BUG-014 verified 2026-12-23 (spec clarification, like-for-like test green).
-- US-001: E0 done (src/contracts: constants, validate, measurement/design/session validators, ID_REFERENCES, golden codec + 8 fixtures; arch v1.0.3/D-016); engine adapted to engine-spec v1.4/v1.5; unit tier 94/97 (3 red = A21 fixture, being regenerated by worker-design with 12 points). E4/E5 done in the simulator: the M1 engine half runs end to end (sim -> governor -> runMeasurement -> valid Measurement: drift 8.00 ppm, L t_peak 10.000 ms, level -35.00 dBFS). Unit tier 103/106; the 3 red are the A21 golden, which worker-engine regenerates now that the 12-point plus3 cal is in.
-- Open for US-001: (a) browser tier for the WebAudio adapter, the capture worklet with no outputs and the worker client, assigned to the QE (silent first, live only after D-018); (b) the B = 1 drift rule (band-limited IR peak in pass 1) is consented by the AE (engine-spec v1.7 E-23), no longer open.
-- `diagnostics` in DesignResult resolved (architecture section 4.3); the store strip is with worker-ui.
-- US-005: U3 (store/export) delivered, QE verification pending. US-002: U1 shell + U2 plot wrapper largely done, Tier A safety elements next.
-- Architecture v1.0 final; mic calibration location resolved by D-016. Test plan v2 done (verified by the AD).
-- AD high points: E-1 (clock slip, fixed in engine-spec v1.2), T-1..T-13 (test plan v2, verified by the AD) and V-2 (architecture v1.0.1) closed. Still open: design-spec.md (AE, for D3).
-- Project state files created (user-stories, status, defects). No implementation started.
-
-## Overnight plan (D-044)
-The owner is asleep: no audio tests until her next message, and no blocking questions to her. Open Questions for the Owner is the collection point; items go in tidy and with a recommendation.
-- worker-engine: D-040 interim results, then watchdog, then BUG-008/BUG-009
-- worker-design: D-034 topology in the design
-- worker-ui: glossary sync, BUG-010, review fixes, monitor dock / run monitor
-- UX specialist: routing-editor concept
-- QE: sim E2E plus S-tests
-- AD: re-review SP-8..SP-10; live preflight is now the AD's four-part check (challenges section 17: all debuggable Chromes use an ms-playwright mcp-chrome profile, nothing on 127.0.0.1:9222, in-page origin/adapter/strict policy, no `local/safety-unlock.json`), not `navigator.webdriver`
+- Low-priority QE task: move the UMIK-1 calibration file (7161942) out of `tests/fixtures/private/` to a versioned location, update `.gitignore` and the references (D-030).
 
 ## Blockers
 | Blocker | Affects | Owner | Since |
 |---------|---------|-------|-------|
-| GitHub repo ela2342/einmessen does not exist; all gh/keychain tokens are invalid. Owner must create the repo or run `gh auth login`. Local commits (b06ca0b and 9 commits c5a859b..479ce63, D-027) are waiting for a push. | Push of any commit | Owner (Gabriela) | 2026-12-22 |
-| Live sound with HF drivers: open before it, TG-3 (verify via `setFeedMap`, worker-engine in progress) and VS-1 enforcement in the code (BUG-036: unconditional refusal of live Verify on the WebAudio adapter, fix in progress, 'verify-supervised-only', D-046); RT-1..RT-6 and TG-1/TG-2 closed (AD section 30), BUG-025..030, 033, 034 verified, closing fully once committed green | US-001/US-002 live tests with HF drivers | worker-engine | 2026-12-23 |
+| GitHub repo ela2342/einmessen does not exist; all gh/keychain tokens are invalid. Owner must create the repo or run `gh auth login`. 83 local commits (HEAD 29f1153) are waiting for a push. | Push of any commit | Owner (Gabriela) | 2026-12-22 |
+| First live sound: all safety findings are closed (RT-1..RT-6, TG-1..TG-3 verified by the AD in challenges section 33, VS-1/BUG-036). What remains is the QE's live preflight (section 17) and T4-W, which wait for the owner (D-044 and the microphone "Allow" click) | US-001/US-002/US-012 live tests | Owner, QE | 2026-12-23 |
 | Live comparison AC of US-004 needs owner (REW measurement + mic placement) | US-004 live AC | Owner | 2026-12-22 |
 | D-024: no arbitrary page code during live sessions (procedural, closes the SP-1 residual risk) | All live tests | All agents | 2026-12-22 |
 
@@ -163,3 +138,73 @@ Collection point (D-044): each entry with a recommendation; nothing blocks on th
 - D-042: Large, readable SPL meter always visible in the shell (every view, next to the spectrum pane; unit/weighting, peak/clip visible; never fully hidden while audio is open); P0 AC in US-002
 - D-044: Overnight mode: owner asleep, no audio tests until her next message, no blocking questions; open questions are collected in status.md
 - D-046 (amended): under the strict profile every live Verify is refused ('verify-supervised-only'); simulated Verify is allowed (AD section 29 VS-1, AE F-114)
+
+## History (moved from earlier status updates, 2026-12-22 to 2026-12-23)
+
+### Earlier morning summary and overall status (superseded)
+**State.** HEAD `c132661`, 60 local commits, none pushed; green: static ok, unit 257, sim 61, py 163; QE e2e 22/22, STOP-overlap 17/17, F-100 9/9. Everything ran in simulated mode: no sound was played overnight (D-044).
+
+**Done overnight.** Acoustic watchdog and level ladder (AD WD-1/WD-2), stimulus v2 with tweeter protection, US-008 convolution preview engine (AD-approved), level-ladder UI, run monitor and live dock lane, verification design side (US-012), D-034 topology in the design and contracts, sample rates 44.1/48/96 kHz, the US-004 offline report (54/54 checks, EA/EA0 bit-identical to the rew-api WAVs), a byte-identical session round trip, the UMIK-1 cal file versioned (D-030).
+Acceptance criteria verified (QE audit of 00:35 plus the US-004 report; refresh pending): 34 of 68 for US-001..US-005. Defects: BUG-001..023 verified (incl. the whole safety path and the STOP overlap). BUG-009, 015, 016, 017, 018, 021 and 022 are verified too (018 in Node, browser part in T4-W); the tweeter-protection findings BUG-025..030, 033 and 034 are verified too (closing fully once committed green). Open: BUG-034 (fixed, verification pending: both flaky timing tests hardened), BUG-024 (UI, low), BUG-035 (low, backlog); BUG-031 and 032 fixed, QE verification pending. Live sound with HF drivers still needs only the AD review of TG-3 (verify via `setFeedMap`); VS-1 is implemented and verified.
+
+**In progress.** US-007 live transfer function (worker-engine); dashboard and overlays (worker-ui). Not started: routing/speaker editor, takes (US-011), verify UI.
+
+**Blocked on you.**
+1. GitHub: the repo ela2342/einmessen does not exist and all tokens are invalid. Create it or run `gh auth login`; then the 60 commits can be pushed.
+2. Live test (T4-W): needs your go-ahead, the AD's four-part preflight (challenges section 17) and the microphone permission for the UMIK-1 (one "Allow" click in the Playwright browser). Until then the live ACs of US-001 and the SPL formula check stay open.
+3. Questions, none blocking, each with a recommendation (section "Open Questions for the Owner"): D-015 review, UX-1 template crossover defaults, UX-2 joint sub alignment, UX-3 device profiles, UX-4 driver auto-detection, UX-5 programme reference for the live TF.
+4. Needs you physically later: live REW comparison (US-004), SPL check against REW with your UMIK, a verify run through the real playback chain.
+
+US-001, US-002, US-003, US-005 in IMPLEMENT; US-004 still selected (DECOMPOSE; depends on US-001/US-003). Spike verified; US-003 D1-D4 verified by QE. Health: green, with an external blocker on the GitHub remote (see Blockers). Last updated 2026-12-22.
+
+### Earlier component table (superseded)
+| Component | Status | Version/Commit | Notes |
+|-----------|--------|----------------|-------|
+| Spike (`spike/`) | verified | b06ca0b (local, not pushed) | See `spike/README.md` |
+| Measurement engine | in progress | local commits (D-027) | US-001, worker-engine: E0-E5 done in the simulator (M1 engine half runs end to end); unit tier 108/108 (verified); browser tier for WebAudio adapter open |
+| SPA shell + UX | in progress | local commits (D-027) | US-002, U1 shell + U2 plot wrapper largely done; Tier A safety elements next |
+| Design pipeline (Pyodide) | in progress | local commits (D-027) | US-003 D1-D4 implemented and independently verified by QE (no defects); D3b preset `live` done and confirmed by the AE (QE verification pending) |
+| REW validation | pending | - | US-004 |
+| Persistence + export | in progress | local commits (D-027) | US-005, U3 (store/export) delivered, QE verification pending |
+| mugge adapter | deferred | - | US-006, deferred per D-029 (mugge out of scope) |
+| Live transfer function | selected | - | US-007, owner request; live TF pipeline (11 ACs per ux-spec section 13; v1 noise reference, programme reference P2); priority after US-010; UX specialist folds it into the target concept |
+| Browser convolution (live preview) | ready, queued after US-001..005 | - | US-008, ready; v1 = offline render + generated-noise live preview (D-036); 12 ACs (architecture section 12 + AD PV-8/PV-9 + D-037 unity-gain rule) (architect, awaiting selection) |
+| Engineer dashboard + flexible workflow | selected (D-039) | - | US-010, selected (D-039), alongside US-002; 15 ACs from ux-spec section 10 and architecture section 13; split with US-007 decided |
+| Takes + dependency model | backlog | - | US-011, selected (architecture 13.4) |
+| Verification measurements | backlog | - | US-012, selected; build now as P1, live only with the owner (D-039) |
+| Product level mechanism | deferred | - | US-009, deferred per D-033 |
+
+### Earlier In Progress log
+- US-002/US-001 (D-040): run monitor and dock live lane built (worker-ui), checked in the browser in sim; limits: BUG-015 (deltaDb NaN, UI shows a dash) and BUG-016 (sim chunks only at run end).
+- US-002 (worker-ui): routing editor (ux-spec section 9, speaker builder + matrix) is a P0 task, after the dock (monitor dock / run monitor).
+- US-002: U5 Measure built (worker-ui), sim end-to-end in the browser; unit tier 141/141 verified.
+- Lanes in IMPLEMENT: US-001 (worker-engine E0-E6), US-002/US-005 (worker-ui U3, then U1...), US-003 (worker-design D3/D4). Architecture v0.4 final for the E/U/Q lanes.
+- US-003 D1+D2 verified by QE: EA/EA0 taps bit-identical to the rew-api WAVs, cut-only 0-24 kHz OK, FIR vs ideal within METHOD section 9, "cal exactly once" test sensitive, `node tests/run.js all` rc=0 (37 py tests).
+- US-003 D3 (design-spec v1) + D4 (Pyodide worker) independently verified by QE, no defects: make-up recomputed, pre-ringing recomputed with scipy, bass blend, cut-only trim, cal refusal; D-PAR closed (browser vs. native float64 <= 6e-16, masks identical). Pyodide vendored locally (26 MB, hash-checked, git-ignored), loads locally in 1.1 s; the A14 zero-network proof with the request log is still with the QE. D3b (preset `live`, min-phase, D-023) done and confirmed by the AE (F-44: latency mains 3.0 / sub 2.0 ms, FIR error <= 0.018 dB vs. binding limit 0.05 dB/0.5 deg; dj/dj-lowlatency bit-exact); independent QE verification of D3b pending.
+- Low-priority task (QE, safety fixes BUG-001..006 are now verified): move the UMIK-1 calibration file (7161942) out of `tests/fixtures/private/` to a versioned location, update `.gitignore` and the references (D-030).
+- Live prerequisite D-024: no arbitrary page code (console, `browser_evaluate`, `browser_run_code`) during live sessions; read-only queries only; live sound only via the app's UI or the QE harness reviewed by the AD.
+- Safety path: BUG-001..007 verified (SP-6 in Node, browser part in T4-W). The AD's E-14b watchdog findings BUG-017 and BUG-018 are verified (018: browser part in T4-W).
+- BUG-023 verified (sim main-thread block, QE: one 61 ms long task per run); the real path is measured in T4-W.
+- Tweeter protection (AD section 30): RT-1..RT-6 and TG-1/TG-2 closed; BUG-025..030, 033 and 036 verified, closing fully once committed green. Open before live sound with HF drivers: TG-3 (verify via `setFeedMap`, worker-engine in progress) and VS-1 enforcement in the code. BUG-035 (low, floor should persist per device; backlog, later).
+- Open design item (AE): VS-2, the sub-HP probe in Verify (AD section 29).
+- Open UI defects (worker-ui): BUG-024 (low, Live shows only "Stopped."). BUG-031 (Setup ladder chip) and BUG-032 (Measure message) are fixed, QE verification pending; also fixed: the silent-mock fallback (engine-error state).
+- BUG-036 verified (AD section 32): VS-1 is implemented in the code, live Verify is unconditionally refused on the WebAudio adapter (D-046).
+- BUG-034: both load-sensitive sim-stream tests (lines 27 and 37) hardened by worker-engine; verification pending.
+- AE design-spec v1.27 F-114 adds a room-noise rule for Verify plausibility (inconclusive bands, 'verify-inconclusive'); worker-engine is implementing it.
+- Verified (QE pass 4, 2026-12-23): BUG-010 (tooltips), BUG-011 (late-loaded cal), BUG-012 (silent channel); BUG-013 and BUG-008 verified (QE pass 5, 2026-12-23); BUG-014 verified 2026-12-23 (spec clarification, like-for-like test green).
+- US-001: E0 done (src/contracts: constants, validate, measurement/design/session validators, ID_REFERENCES, golden codec + 8 fixtures; arch v1.0.3/D-016); engine adapted to engine-spec v1.4/v1.5; unit tier 94/97 (3 red = A21 fixture, being regenerated by worker-design with 12 points). E4/E5 done in the simulator: the M1 engine half runs end to end (sim -> governor -> runMeasurement -> valid Measurement: drift 8.00 ppm, L t_peak 10.000 ms, level -35.00 dBFS). Unit tier 103/106; the 3 red are the A21 golden, which worker-engine regenerates now that the 12-point plus3 cal is in.
+- Open for US-001: (a) browser tier for the WebAudio adapter, the capture worklet with no outputs and the worker client, assigned to the QE (silent first, live only after D-018); (b) the B = 1 drift rule (band-limited IR peak in pass 1) is consented by the AE (engine-spec v1.7 E-23), no longer open.
+- `diagnostics` in DesignResult resolved (architecture section 4.3); the store strip is with worker-ui.
+- US-005: U3 (store/export) delivered, QE verification pending. US-002: U1 shell + U2 plot wrapper largely done, Tier A safety elements next.
+- Architecture v1.0 final; mic calibration location resolved by D-016. Test plan v2 done (verified by the AD).
+- AD high points: E-1 (clock slip, fixed in engine-spec v1.2), T-1..T-13 (test plan v2, verified by the AD) and V-2 (architecture v1.0.1) closed. Still open: design-spec.md (AE, for D3).
+- Project state files created (user-stories, status, defects). No implementation started.
+
+### Overnight plan (D-044)
+The owner is asleep: no audio tests until her next message, and no blocking questions to her. Open Questions for the Owner is the collection point; items go in tidy and with a recommendation.
+- worker-engine: D-040 interim results, then watchdog, then BUG-008/BUG-009
+- worker-design: D-034 topology in the design
+- worker-ui: glossary sync, BUG-010, review fixes, monitor dock / run monitor
+- UX specialist: routing-editor concept
+- QE: sim E2E plus S-tests
+- AD: re-review SP-8..SP-10; live preflight is now the AD's four-part check (challenges section 17: all debuggable Chromes use an ms-playwright mcp-chrome profile, nothing on 127.0.0.1:9222, in-page origin/adapter/strict policy, no `local/safety-unlock.json`), not `navigator.webdriver`

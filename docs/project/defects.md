@@ -594,7 +594,7 @@ Critical and high defects block DoD.
 ## BUG-034: Flaky wall-clock unit test sim-stream.test.js:27 (AD TG-4) (2026-12-23)
 
 **Severity:** low
-**Status:** open (reopened)
+**Status:** fixed (verification pending)
 **Found in:** `tests/unit/engine/sim-stream.test.js:27` ("longest produce() 79.6 ms")
 **Affects:** US-001 (test reliability; a flake is a defect per test plan section 1)
 **Found by:** Advocatus Diaboli (failed once in the AD's run: unit 344/345, sim 88/88)
@@ -607,6 +607,8 @@ Critical and high defects block DoD.
 **Verified:** Advocatus Diaboli re-review (`docs/challenges.md` section 30). Fixed by worker-engine; the AD saw the test pass.
 
 **Reopened (2026-12-23, team-lead):** a second load-sensitive test, `tests/unit/engine/sim-stream.test.js:37` ("full measurement capture never blocks the event loop"), flaked in 1 of 3 runs for worker-ui. Owner: worker-engine. Both wall-clock budgets need to be made machine-independent.
+
+**Fix (2026-12-23):** worker-engine hardened `sim-stream.test.js:37` as well (after the line 27 fix). Verification pending (repeat runs under load).
 
 ## BUG-035: The tweeter protection floor is per session, not per device (AD RT-7) (2026-12-23)
 
@@ -622,7 +624,7 @@ Critical and high defects block DoD.
 ## BUG-036: The live Verify gate used navigator.webdriver, which is ineffective (D-046) (2026-12-23)
 
 **Severity:** high
-**Status:** in-progress (fix by worker-engine)
+**Status:** verified
 **Found in:** live Verify gate, WebAudio adapter (worker-engine)
 **Affects:** US-001 / US-012 (safety; D-046 'verify-supervised-only')
 **Found by:** team-lead report
@@ -632,3 +634,4 @@ Critical and high defects block DoD.
 
 **Fix (in progress):** worker-engine is changing it to an unconditional refusal on the WebAudio adapter (D-046: under the strict profile every live Verify is refused, 'verify-supervised-only'; simulated Verify stays allowed).
 
+**Verified:** Advocatus Diaboli (`docs/challenges.md` section 32): VS-1 is implemented in the code (unconditional refusal of live Verify on the WebAudio adapter, D-046).

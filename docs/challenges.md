@@ -931,3 +931,45 @@ Base: §30 (RT-3b/RT-6 resolved). This time specifically the state paths:
 - RT-6 ✓ (`Math.floor` toward quieter).
 
 **Result: no new findings.** RT-3b holds on all three state paths; the engine (§28) is the second line in every case. Open (unchanged): TG-3 (setFeedMap), VS-1 in the code; low RT-7.
+
+## 32. BUG-036 live verify gate (`io/verify-gate.js`, review 2026-12-23)
+
+Checked: `assertLiveVerifyAllowed` is pure and unconditional (no webdriver detection); `webaudio.play()` calls it **after** `governor.check()` on the **regenerated** program and **before** `resolveLadderExpectation`
+and any scheduling. Entry points into WebAudio output: `play()` (also used by preview, ladder, Identify, level check, measurement) and `extend()` (only `live-tf` provenance, can't be verify) → both covered.
+AD attack (`/tmp/ad-sp/vg.mjs`, strict governor with `simpleTopology()`):
+- a verify ladder step (`pinkProgram({ verifyInputId })`) without a matching feed map → already refused by the governor (`feed-map-mismatch`); a verify plan without `channels[].inputId` → `buildPlan` refuses (no role fallback) ✓.
+- **Disguise:** the same step with `verifyInputId` removed → the gate lets it through. **That's not a bypass:** it's then an ordinary pink program on a **driver output** and is subject to every driver rule (topology minHp, ladder ≤ −50/2 s,
+  watchdog). Physically, "verify" vs "design" differs only in which chain state (filters loaded) it plays through. The gate classifies by provenance; protecting against tweeter damage via a misdeclared external chain is
+  the topology's job (RT-1, a `high` driver behind it must be declared). Documented residual: a design measurement on an output that is simultaneously a feed of an external chain with HF drivers behind it is only as safe as the
+  topology declares it. Acceptable (same class as RT-3: the software can't check physics).
+- **Import order/monkeypatch:** ES module exports are immutable live bindings, and module namespace objects are frozen → the gate can only be changed by editing code ✓. The sim intentionally has no gate (D-046 amended) ✓.
+- Preview (`preview-render`), live TF (`live-tf`), Identify/level check (`pink` without `verifyInputId`) aren't verify programs → unaffected, correct.
+
+**BUG-036: resolved, no findings.** With that, VS-1 is implemented in the code.
+
+## 33. TG-3 `setFeedMap` / verify binding (worker-engine, `io/adapter.js`, `verify.js`, review 2026-12-23)
+
+Checked: `setFeedMap` only while silent (`busy` via `bindActivity`), structuredClone (non-plain → `feed-map-invalid`), every out integer and inside the **policy channels**, no output twice, frozen; a **changed** map
+disarms (new token → every ladder incl. verify ladders stale), the same map again doesn't ✓. `#checkHp` for verify programs (plan `kind: 'verify'` and pink with `verifyInputId`), on the **regenerated** provenance:
+no feed map → `feed-map-mismatch`; `feedMap[inputId] !== out` → `feed-map-mismatch`; input not in the governor's topology → `feed-map-mismatch`; **feed output = a driver output with a required stimulus HP
+→ refused** (F-114: would bypass the protection); input that feeds only mid/high drivers → HP ≥ its minimum. Evaluated at play time against the **current** topology/map (a later `setTopology` that turns a feed output into a
+tweeter driver output takes effect immediately) ✓. Design programs unchanged per driver (RT-1). Live verify on WebAudio is refused anyway (§32, D-046).
+Coverage: `tests/unit/engine/verify.test.js` (validation/frozen, busy + disarm, protected feed output → refused, F-114 probe, BUG-036 gate across policy × program kind).
+Tiers (AD run on the working tree): **unit 362/362, sim 99/99**.
+
+Notes (not findings): a feed output **may** be a driver output **without** an HP requirement (full-range/sub), which is intended, since in the owner's rig the BlackHole channels are both (raw measurement and through-filter
+verify differ only in the REAPER state). The residual risk of such an output feeding an external chain with HF drivers behind it is the topology-declaration class (RT-3/§32).
+
+**TG-3: resolved, no findings.** With that, all safety findings for live sound with HF drivers are closed on the engine and UI side (RT-1…RT-6, TG-1…TG-3, VS-1/BUG-036); open low items: RT-7, VS-2 (later, supervised mode).
+
+## 34. Plan: governor sliding RMS via block prefix sums (worker-engine perf (b), 2026-12-23)
+
+**OK, with conditions** (the decision line and window set stay unchanged; only the arithmetic changes):
+- **PS-1 Fail closed on non-finite values:** the new function returns `+Infinity` (→ refuse) if a block or window sum isn't finite. Today `NaN` would pass the comparison `worst > limit` (NaN > x = false); only the preceding
+  non-finite check in the peak loop catches it. The RMS function must not depend on the call order.
+- **PS-2 Simpler block size = hop (16384):** W = 65536 = 4·hop, so every regular window is **exactly** the sum of 4 block sums, without edge pieces; only the end-aligned last window (and n < W) need edges.
+  Less code, fewer index errors. Note: float32² is exact in float64 (24-bit mantissa → 48 bits ≤ 53), so block sums are accurate; Kahan is fine but secondary.
+- **PS-3 Same window set by construction:** enumerate the window starts (including end-aligned and `W = n` for n < W) in **one** shared function; the oracle (the old implementation) lives **only in the test**, not in `src/`.
+  Additionally assert the set of window starts of both versions in the test (not just the max value), otherwise a missing window goes unnoticed as long as it isn't the loudest.
+- **PS-4** `#checkPreview` has its own `winMax` (1 s / 300 ms, hop W/4): if it's optimised too, then with the same conditions; otherwise leave it as it is (no partial reuse with a different window semantics).
+- The planned tests (n < W, n = W ± 1, boundaries, all-zero, loud only in the end window, cap + 0.009/0.011 dB, 120 s @ 96 k) are good; add: `NaN`/`Infinity` in the buffer → refused (PS-1).
