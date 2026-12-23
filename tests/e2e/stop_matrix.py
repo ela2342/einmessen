@@ -242,7 +242,9 @@ def main():
         browser = p.chromium.launch(headless=True, args=["--mute-audio", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"])
         page = browser.new_context(viewport={"width": 1440, "height": 900}).new_page()
         page.goto(URL)
-        # real keyboard: the very first Tab of a fresh page lands on STOP
+        # real keyboard: the very first Tab of a fresh page lands on STOP (wait for the app to render first; pressing Tab
+        # before that focused BODY, a harness timing artefact, worker-ui 2026-12-23)
+        page.wait_for_selector("[data-testid=stop]", state="visible", timeout=15000)
         page.keyboard.press("Tab")
         first = page.evaluate("document.activeElement?.dataset?.testid || document.activeElement?.tagName")
         results.append(("idle", "none", "first Tab on a fresh page (1440x900)", [] if first == "stop" else [f"first Tab focuses {first}, not STOP"]))

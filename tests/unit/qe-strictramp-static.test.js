@@ -27,15 +27,23 @@ const RULES = [
   { id: 'atRig-true', re: /atRig['"]?\s*[:=]\s*(true|1|!0)\b/ },
   { id: 'atRig-truthy-arm', re: /\barm\s*\([^)]*\batRig\b(?!\s*:\s*false)/ },
   { id: 'at-rig-box', re: /safety-at-?rig|at[-_]rig[-_]?(box|check|confirm)|I['’]m at the rig|can reach STOP/i },
+  // AD §40 AG-1: the "I changed the amplifier gain" control and its engine option (E-70c v1.44 EC-3, AG-2 gainChangedOuts)
+  // (?<!chain-): 'chain-gain-changed' is the ladder's stop code (AE v1.48), not the button
+  { id: 'amp-gain-button', re: /(amp|amplifier)[-_ ]?gain[-_ ]?changed|(?<!chain-)gain[-_]changed|I changed the amplifier gain/i },
+  { id: 'gain-changed-option', re: /\bgainChangedOuts\b/ },
 ];
 // the one allowed mention of the box in agent code: a CHAINED read-only read in the same expression (AD PG-3) —
 // querySelector('[data-testid=safety-at-rig]')?.checked, get_by_test_id('safety-at-rig').is_checked(), or
 // getByTestId('safety-at-rig').isChecked() — with no element binding (const/let/var/assignment of the element), no
 // interaction call and no assignment to .checked on the line. A bound element (box = …; later box.click()) is red.
-const CHAINED_READ = /(querySelector\(\s*['"`]\[data-testid=["']?safety-at-rig["']?\]['"`]\s*\)\s*\??\.checked\b(?!\s*=[^=]))|((get_by_test_id|getByTestId)\(\s*['"]safety-at-rig['"]\s*\)\s*\.(is_checked|isChecked)\(\))/;
-const BINDS_ELEMENT = /\b(const|let|var)\s+\w+\s*=\s*[^;]*safety-at-rig|\b\w+\s*=\s*(page\.)?(get_by_test_id|getByTestId|locator|querySelector|document\.querySelector)\(\s*['"`][^'"`]*safety-at-rig/;
-const readOnlyBoxRead = (line) => CHAINED_READ.test(line) && !BINDS_ELEMENT.test(line)
-  && !/\b(check|click|set_checked|setChecked|dispatchEvent|press|tap|fill|focus|select_option|type)\s*\(/.test(line) && !/\.checked\s*=[^=]/.test(line);
+const GUARDED = String.raw`(safety-at-?rig|[\w-]*(amp|amplifier)[-_]?gain[-_]?changed[\w-]*|[\w-]*(?<!chain-)gain[-_]changed[\w-]*)`;
+const CHAINED_READ = new RegExp(String.raw`(querySelector\(\s*['"${'`'}]\[data-testid=["']?` + GUARDED + String.raw`["']?\]['"${'`'}]\s*\)\s*\??\.(checked|disabled|hidden|textContent|innerText)\b(?!\s*=[^=]))|((get_by_test_id|getByTestId)\(\s*['"]` + GUARDED + String.raw`['"]\s*\)\s*\.(is_checked|isChecked|is_visible|isVisible|is_disabled|isDisabled|count|text_content|textContent)\(\))`, 'i');
+const BINDS_ELEMENT = /\b(const|let|var)\s+\w+\s*=\s*[^;]*(safety-at-?rig|gain[-_]?changed)|\b\w+\s*=\s*(page\.)?(get_by_test_id|getByTestId|locator|querySelector|document\.querySelector)\(\s*['"`][^'"`]*(safety-at-?rig|gain[-_]?changed)/i;
+// the one allowed mention of a guarded control in agent code (AD PG-3, AG-1): a CHAINED read-only read in the same
+// expression, no element binding, no interaction call, no assignment
+const readOnlyControlRead = (line) => CHAINED_READ.test(line) && !BINDS_ELEMENT.test(line)
+  && !/\b(check|click|set_checked|setChecked|dispatchEvent|press|tap|fill|focus|select_option|type)\s*\(/.test(line) && !/\.(checked|disabled|hidden)\s*=[^=]/.test(line);
+const readOnlyBoxRead = readOnlyControlRead;
 const NEVER_ALLOWED_DIRS = [join('tests', 'e2e'), join('tests', 'live'), join('tests', 'browser'), join('tests', 'lib')];   // AD PG-1: helpers are imported by e2e/live
 
 function scan(files) {
@@ -45,8 +53,9 @@ function scan(files) {
     lines.forEach((line, i) => {
       for (const r of RULES) {
         if (!r.re.test(line)) continue;
-        const allowed = (/qe-allow-atrig:\s*\S/.test(line) && !NEVER_ALLOWED_DIRS.some((d) => rel.startsWith(d)))
-          || (r.id === 'at-rig-box' && readOnlyBoxRead(line));
+        const pragma = r.id.startsWith('amp-gain') || r.id === 'gain-changed-option' ? /qe-allow-gainchange:\s*\S/ : /qe-allow-atrig:\s*\S/;
+        const allowed = (pragma.test(line) && !NEVER_ALLOWED_DIRS.some((d) => rel.startsWith(d)))
+          || ((r.id === 'at-rig-box' || r.id === 'amp-gain-button') && readOnlyControlRead(line));
         if (!allowed) hits.push(`${rel}:${i + 1} [${r.id}] ${line.trim().slice(0, 100)}`);
       }
     });
@@ -120,4 +129,29 @@ test('PG-2 (static): arm({ atRig }) is called once, from the safety dialog, and 
   assert.equal(setters, 1, 'one setAtRig call');
   assert.match(saf, /data-testid="safety-at-rig"[^>]*onChange=\$\{\(e\) => setAtRig\(e\.target\.checked\)\}/, 'set only from the at-rig checkbox onChange');
   assert.match(saf, /useState\(false\)/, 'unticked by default');
+});
+
+// AD §40 AG-1 (UI half): src/ui may reach the engine's gainChangedOuts from exactly ONE place, the onClick of the
+// "I changed the amplifier gain" button, marked with the pragma. Todo until the control exists (E-70c v1.44 UI).
+test('AG-1 (static): src/ui sets gainChangedOuts / the amp-gain control in exactly one onClick, with the pragma', (t) => {
+  const hits = [];
+  for (const p of uiFiles) strip(readFileSync(p, 'utf8')).forEach((l, i) => { if (/\bgainChangedOuts\b/.test(l)) hits.push({ f: relative(UI, p), i: i + 1, l }); });
+  if (!hits.length) { t.todo('the amp-gain control is not built yet (E-70c UI)'); return; }
+  assert.equal(hits.length, 1, `gainChangedOuts in src/ui: ${hits.map((h) => `${h.f}:${h.i}`).join(', ')}`);
+  assert.match(hits[0].l, /onClick\s*=/, 'set from an onClick handler');
+  assert.match(hits[0].l, /qe-allow-gainchange:\s*\S/, 'marked with the qe-allow-gainchange pragma (AD AG-1)');
+});
+
+test('AG-1 (static) self-test: the amp-gain control is red in agent code except a chained read; the engine option needs the pragma', () => {
+  const red = (line, dir = join('tests', 'e2e')) => { const rel = join(dir, 'x.py');
+    return RULES.filter((r) => r.re.test(line)).some((r) => { const pragma = r.id.startsWith('amp-gain') || r.id === 'gain-changed-option' ? /qe-allow-gainchange:\s*\S/ : /qe-allow-atrig:\s*\S/;
+      return !((pragma.test(line) && !NEVER_ALLOWED_DIRS.some((d) => rel.startsWith(d))) || ((r.id === 'at-rig-box' || r.id === 'amp-gain-button') && readOnlyControlRead(line))); }); };
+  for (const bad of ["page.get_by_test_id('amp-gain-changed').click()", "page.get_by_role('button', name='I changed the amplifier gain').click()",
+                     "b = page.get_by_test_id('ladder-gain-changed-0'); b.click()", "runLevelLadder({ adapter, channels, gainChangedOuts: [0] })",
+                     "document.querySelector('[data-testid=amp-gain-changed]').click()"])
+    assert.equal(red(bad), true, bad);
+  for (const ok of ["assert page.get_by_test_id('amp-gain-changed').count() == 1", "assert.equal(r.code, 'chain-gain-changed')", "page.evaluate(\"document.querySelector('[data-testid=amp-gain-changed]')?.disabled ?? null\")"])
+    assert.equal(red(ok), false, ok);
+  assert.equal(red('runLevelLadder({ adapter, channels, gainChangedOuts: [0] })   // qe-allow-gainchange: AG-2 consumed once', join('tests', 'unit', 'engine')), false);
+  assert.equal(red('runLevelLadder({ gainChangedOuts: [0] })  # qe-allow-gainchange: no', join('tests', 'live')), true, 'never in live');
 });
