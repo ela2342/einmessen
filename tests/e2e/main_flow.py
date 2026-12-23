@@ -88,9 +88,7 @@ def main():
         ls = tid(page, "ladder-start"); ls.wait_for(state="visible")
         # abort: Esc during the ladder → plain-language error, no handle
         page.wait_for_function(f"() => ({enabled})('ladder-start')", timeout=15000)   # the ladder plan is computed asynchronously
-        # StartButton drops clicks within 1 s of its last start, counted from t=0 (useRef(0)), so also in the first second of page life;
-        # the sim flow gets here in ~0.25 s. A human never does; wait instead of reporting it on every run (filed separately, low).
-        page.wait_for_function("() => performance.now() > 1100", timeout=5000)
+        # BUG-022 regression: no wait here, the sim flow clicks ~0.25 s after load and the first click must count
         box = ls.bounding_box()
         hit = page.evaluate("([x, y]) => { const e = document.elementFromPoint(x, y); return e ? (e.closest('[data-testid]')?.dataset.testid || e.tagName) : null; }",
                             [box["x"] + box["width"] / 2, box["y"] + box["height"] / 2])

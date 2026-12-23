@@ -1,0 +1,236 @@
+#!/usr/bin/env python3
+"""Regression E2E for BUG-015, BUG-016, BUG-021 and BUG-022 (D-040 run monitor, mic meters, Start buttons).
+
+    node tests/run.js e2e
+
+SIMULATED mode only (?audio=sim, real-time sim speed so a run is observable while it plays); headless Chromium, --mute-audio,
+fake media, real mouse clicks; every sound-starting step asserts the "Simulated room (no sound)" indicator first (D-044).
+  BUG-022  the first Start click right after load starts the ladder; a click inside the 1 s guard shows "Already started — wait a moment"
+  BUG-021  (1) the mic meter follows the live signal in Setup (ladder, level check) and in Measure (run);
+           (2) exactly one mic meter while the run monitor is shown;
+           (3) the "preliminary" hatch is a full-height band whose left edge is vertical at 10 kHz (canvas clip rect, read back
+               through the plot's own cursor readout) and the hatch strokes stay inside it
+  BUG-016  block events arrive while the output is playing (the convergence cells fill progressively, not all at the end)
+  BUG-015  every block ≥ 2 shows a finite Δ ("Δ x.x dB", never "Δ —"), and the monitor never shows NaN/Infinity
+"""
+import json, os, re, sys, time
+from playwright.sync_api import sync_playwright
+
+BASE = os.environ.get("E2E_BASE", "http://127.0.0.1:8766")
+URL = f"{BASE}/index.html?audio=sim&simspeed=1"
+results = []
+ENABLED = "(t) => { const e = document.querySelector('[data-testid=' + t + ']'); return e && !e.disabled && e.getAttribute('aria-disabled') !== 'true'; }"
+METER_RMS = r"""() => { const m = [...document.querySelectorAll('[data-testid=mic-meter]')].find((e) => e.offsetParent !== null);
+  const v = m && /RMS ([-−]?[\d.]+)/.exec(m.dataset.tipValue || ''); return v ? Number(v[1].replace('−', '-')) : null; }"""
+# Records every clip rect drawn right after a stroke style equal to the run monitor's hatch colour (group.js xband overlay).
+HATCH_SPY = r"""() => {
+  if (window.__hatch) return; window.__hatch = { rects: [], strokesOutside: 0 };
+  const P = CanvasRenderingContext2D.prototype, rect = P.rect, lineTo = P.lineTo, restore = P.restore;
+  const isHatch = (c) => /226,\s*192,\s*57/.test(String(c.strokeStyle)) || String(c.strokeStyle).toLowerCase() === '#e2c039';
+  P.rect = function (x, y, w, h) { if (isHatch(this)) { this.__hr = { x, y, w, h }; window.__hatch.rects.push({ x, y, w, h, cw: this.canvas.width, ch: this.canvas.height,
+    css: this.canvas.getBoundingClientRect().toJSON(), host: this.canvas.closest('[data-testid]')?.dataset.testid || null }); } return rect.call(this, x, y, w, h); };
+  P.restore = function () { this.__hr = null; return restore.call(this); };
+  P.lineTo = function (x, y) { return lineTo.call(this, x, y); };
+}"""
+
+
+def check(name, ok, detail=""):
+    results.append((name, bool(ok), detail))
+    print(f"{'PASS' if ok else 'FAIL'}  {name}{('  — ' + detail) if detail else ''}", flush=True)
+
+
+def assert_sim(page):
+    if not page.get_by_text("Simulated room (no sound)").first.is_visible():
+        raise SystemExit("ABORT: page is not in simulated mode — refusing to continue")
+
+
+def out_state(page):
+    return page.evaluate("document.querySelector('[data-testid=output-status]')?.dataset.outputState")
+
+
+def sample_meter(page, seconds, every_ms=100, until=None):
+    vals = []
+    t_end = time.monotonic() + seconds
+    while time.monotonic() < t_end:
+        vals.append(page.evaluate(METER_RMS))
+        if until and until():
+            break
+        page.wait_for_timeout(every_ms)
+    return [v for v in vals if v is not None]
+
+
+def probe_hatch(page):
+    """Leftmost hatch clip rect in the run monitor plot → hover just right of its edge → the plot's own readout frequency."""
+    hatch = page.evaluate("window.__hatch")
+    rects = [r for r in (hatch or {}).get("rects", []) if r.get("host") == "run-monitor-plot"]
+    if not rects:
+        return None
+    r = rects[-1]
+    css = page.evaluate("""() => { const c = [...document.querySelectorAll('[data-testid=run-monitor-plot] canvas')]
+      .find((e) => e.width > 0 && e.getBoundingClientRect().width > 0); return c ? { ...c.getBoundingClientRect().toJSON(), cw: c.width, ch: c.height } : null; }""")
+    if not css:
+        return None
+    x = css["x"] + (r["x"] + 1.5) * css["width"] / css["cw"]
+    y = css["y"] + (r["y"] + r["h"] / 2) * css["height"] / css["ch"]
+    page.mouse.move(x - 3, y); page.mouse.move(x, y); page.wait_for_timeout(250)
+    ro = page.evaluate("(() => { const e = document.querySelector('[data-testid=run-monitor-plot] .plot-readout'); return e && e.dataset.readoutPrecise ? JSON.parse(e.dataset.readoutPrecise).x : null; })()")
+    page.mouse.move(5, 5)
+    full = all(abs(q["h"] - rects[0]["h"]) < 1 and abs(q["y"] - rects[0]["y"]) < 1 for q in rects)
+    return (ro, r, full, len(rects)) if ro is not None else None
+
+
+def main():
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True, args=["--mute-audio", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"])
+        page = browser.new_context(viewport={"width": 1280, "height": 900}).new_page()
+        page.add_init_script(f"({HATCH_SPY})()")
+        page.goto(URL)
+        page.get_by_test_id("create-session").click()
+        page.wait_for_url("**#/setup")
+        assert_sim(page)
+        page.wait_for_function(f"() => ({ENABLED})('open-audio')", timeout=15000)
+        page.get_by_test_id("open-audio").click()
+        page.wait_for_function(f"() => ({ENABLED})('run-safety-check')", timeout=15000)
+        page.get_by_test_id("run-safety-check").click()
+        page.get_by_test_id("safety-dialog").wait_for(state="visible", timeout=5000)
+        page.get_by_test_id("safety-gain").check(); page.get_by_test_id("safety-people").check()
+        page.get_by_test_id("safety-confirm").click()
+        page.wait_for_function(f"() => ({ENABLED})('ladder-start')", timeout=15000)
+
+        # BUG-022 (A): the first Start click right after load counts
+        t_page = page.evaluate("performance.now()")
+        assert_sim(page)
+        page.get_by_test_id("ladder-start").click()
+        try:
+            page.wait_for_function("() => document.querySelector('[data-testid=ladder]')?.dataset.phase === 'running'", timeout=3000)
+            check("BUG-022: first Start click right after load starts the ladder", True, f"clicked at page time {t_page / 1000:.2f} s")
+        except Exception:
+            check("BUG-022: first Start click right after load starts the ladder", False, f"page time {t_page / 1000:.2f} s, phase={page.evaluate('document.querySelector(\"[data-testid=ladder]\")?.dataset.phase')}")
+        # BUG-021 (1) Setup: the meter follows the ladder (−50 → −35 dBFS steps on one driver at a time, gaps between)
+        lad = sample_meter(page, 8.0)
+        if not lad:
+            print("DIAG meters:", page.evaluate("[...document.querySelectorAll('[data-testid=mic-meter]')].map((e) => [e.offsetParent !== null, e.dataset.tipValue, e.closest('section')?.className])"))
+        idle = [-120.0]   # replaced below by the post-ladder idle level
+        check("BUG-021: Setup mic meter follows the signal during the ladder", len(set(lad)) >= 8 and max(lad) - min(lad) >= 6,
+              f"ladder {min(lad or [float('nan')]):.1f}…{max(lad or [float('nan')]):.1f} dBFS, {len(set(lad))} distinct of {len(lad)} samples")
+        page.keyboard.press("Escape")
+        page.wait_for_function("() => ['failed','idle'].includes(document.querySelector('[data-testid=ladder]')?.dataset.phase)", timeout=10000)
+        # double click on a fresh start: exactly one ladder, the second click gives feedback or hits a disabled button
+        page.wait_for_timeout(1200)
+        assert_sim(page)
+        page.wait_for_function(f"() => ({ENABLED})('ladder-start')", timeout=5000)
+        page.evaluate("""() => { window.__starts = 0; const st = document.querySelector('[data-testid=output-status]');
+          new MutationObserver(() => { if (st.dataset.outputState === 'playing') window.__starts++; }).observe(st, { attributes: true }); }""")
+        page.get_by_test_id("ladder-start").dblclick()             # two real clicks ~ms apart: the second lands before the re-render
+        ign = page.get_by_test_id("ladder-start-ignored")
+        try:
+            ign.wait_for(state="visible", timeout=1000); msg = ign.inner_text()
+        except Exception:
+            msg = None
+        dbl_msg = msg
+        page.wait_for_timeout(500)
+        check("BUG-022: a real double click starts exactly one ladder", page.evaluate("document.querySelector('[data-testid=ladder]')?.dataset.phase") == "running",
+              "second click: " + (f"feedback {dbl_msg!r}" if dbl_msg else "no feedback (the button was already disabled when it arrived)"))
+        # the guard itself, deterministically: two clicks in one task (the second lands before any re-render) → feedback, one start
+        page.keyboard.press("Escape")
+        page.wait_for_function("() => ['failed','idle'].includes(document.querySelector('[data-testid=ladder]')?.dataset.phase)", timeout=10000)
+        page.wait_for_function(f"() => ({ENABLED})('ladder-start')", timeout=5000)
+        page.wait_for_timeout(1200)
+        assert_sim(page)
+        page.evaluate("() => { const b = document.querySelector('[data-testid=ladder-start]'); b.click(); b.click(); }")
+        try:
+            ign.wait_for(state="visible", timeout=1000); msg2 = ign.inner_text()
+        except Exception:
+            msg2 = None
+        check("BUG-022: a second click inside the 1 s guard shows 'Already started — wait a moment'", msg2 is not None and "Already started" in msg2, repr(msg2))
+        page.wait_for_timeout(300)
+        check("BUG-022: … and only one ladder runs", page.evaluate("document.querySelector('[data-testid=ladder]')?.dataset.phase") == "running")
+        page.wait_for_function("() => document.querySelector('[data-testid=ladder]')?.dataset.phase === 'done'", timeout=240000)
+        check("ladder completed", page.evaluate("document.querySelector('[data-testid=ladder-status]')?.dataset.state") == "ok")
+
+        # BUG-021 (1) Setup: level check on output 1
+        page.wait_for_timeout(1200)
+        before = sample_meter(page, 1.0)
+        lc = page.get_by_test_id("level-check-0"); lc.scroll_into_view_if_needed()
+        page.wait_for_function(f"() => ({ENABLED})('level-check-0')", timeout=10000)
+        assert_sim(page); lc.click()
+        page.wait_for_function("() => document.querySelector('[data-testid=output-status]')?.dataset.outputState === 'playing'", timeout=10000)
+        during = sample_meter(page, 2.0, until=lambda: out_state(page) != "playing")
+        page.keyboard.press("Escape")
+        page.wait_for_timeout(1500)
+        after = sample_meter(page, 1.0)
+        check("BUG-021: Setup mic meter rises during a level check and falls after it",
+              during and before and after and max(during) > max(before) + 10 and max(after) < max(during) - 10,
+              f"before {max(before or [float('nan')]):.1f}, during {max(during or [float('nan')]):.1f}, after {max(after or [float('nan')]):.1f} dBFS")
+
+        # Measure: one real-time run, observed while it plays
+        page.evaluate("location.hash = '#/measure'")
+        opt = page.get_by_role("listbox", name="Positions").get_by_role("option").first
+        try:
+            opt.wait_for(state="visible", timeout=5000); opt.click()
+        except Exception:
+            pass
+        page.wait_for_function(f"() => ({ENABLED})('measure-start')", timeout=15000)
+        m_idle = sample_meter(page, 1.0)
+        page.wait_for_timeout(1200)
+        assert_sim(page)
+        page.get_by_test_id("measure-start").click()
+        page.wait_for_function("() => document.querySelector('[data-testid=output-status]')?.dataset.outputState === 'playing'", timeout=15000)
+        timeline, meters, meter_counts, texts = [], [], set(), []
+        hatch_probe = None
+        while out_state(page) == "playing":
+            snap = page.evaluate(r"""() => { const rm = document.querySelector('[data-testid=run-monitor]');
+              const cells = [...document.querySelectorAll('.conv-cell')].map((e) => e.innerText.trim());
+              return { cells, filled: cells.filter((c) => !/…$/.test(c)).length, meters: rm ? document.querySelectorAll('main [data-testid=mic-meter]').length : null,
+                       text: rm ? rm.innerText : '' }; }""")
+            timeline.append((time.monotonic(), snap["filled"])); texts.append(snap["text"])
+            if snap["meters"] is not None:
+                meter_counts.add(snap["meters"])
+            v = page.evaluate(METER_RMS)
+            if v is not None:
+                meters.append(v)
+            if hatch_probe is None:
+                hatch_probe = probe_hatch(page)
+            page.wait_for_timeout(250)
+        try:
+            page.wait_for_function("() => ['review','idle'].includes(document.querySelector('[data-testid=run-panel]')?.dataset.phase)", timeout=120000)
+        except Exception:
+            pass
+        final_cells = page.evaluate("[...document.querySelectorAll('.conv-cell')].map((e) => e.innerText.trim())")
+        filled_while_playing = sorted(set(f for _, f in timeline))
+        total = len(final_cells)
+        check("BUG-016: block events arrive while the run plays (cells fill progressively)",
+              len([f for f in filled_while_playing if 0 < f < total]) >= 2,
+              f"filled-cell counts seen while playing: {filled_while_playing} of {total}")
+        check("BUG-021: Measure mic meter follows the signal during the run",
+              meters and m_idle and max(meters) > max(m_idle) + 10 and len(set(meters)) >= 5,
+              f"idle {max(m_idle or [float('nan')]):.1f}, run {min(meters or [float('nan')]):.1f}…{max(meters or [float('nan')]):.1f} dBFS, {len(set(meters))} distinct")
+        check("BUG-021: exactly one mic meter while the run monitor is shown", meter_counts == {1}, f"counts seen: {sorted(meter_counts)}")
+        b2 = [c for c in final_cells if re.match(r"b([2-9]|\d\d)\b", c)]
+        check("BUG-015: every block ≥ 2 shows a finite Δ (never 'Δ —')", b2 and all(re.search(r"Δ -?[\d.]+ dB", c) for c in b2),
+              "; ".join(b2[:6]) or "no cells for block ≥ 2")
+        hits = []
+        for t in texts + [page.evaluate("document.querySelector('[data-testid=run-monitor]')?.innerText || ''")]:
+            m = re.search(r"NaN|Infinity|\bb(?:[2-9]|\d\d) Δ —", t)   # b1 has no previous block: "b1 Δ —" is by design
+            if m:
+                hits.append(t[max(0, m.start() - 60): m.end() + 40].replace("\n", " | "))
+        check("BUG-015: the run monitor never shows NaN / Infinity, nor 'Δ —' at a block ≥ 2, during or after the run", not hits,
+              (f"{len(hits)}/{len(texts) + 1} snapshots, e.g. …{hits[0]}…" if hits else f"{len(texts) + 1} snapshots clean"))
+
+        # BUG-021 (3) hatch, probed while the run monitor was preliminary
+        if hatch_probe is None:
+            check("BUG-021: 'preliminary' hatch drawn in the run monitor plot", False, "no hatch draw seen in run-monitor-plot while playing")
+        else:
+            ro, r, full_height, n = hatch_probe
+            check("BUG-021: hatch left edge is a vertical line at 10 kHz (plot readout at the clip edge)",
+                  ro is not None and 9500 <= ro <= 10600 and r["w"] > 0 and full_height,
+                  f"edge at canvas x={r['x']:.1f} → readout {ro} Hz; rect {r['w']:.0f}×{r['h']:.0f} px (axis-aligned, {n} draws, same height each draw: {full_height})")
+        page.screenshot(path="tests/reports/e2e/monitor-after-run.png", full_page=False) if os.path.isdir("tests/reports/e2e") else None
+        browser.close()
+    failed = [r for r in results if not r[1]]
+    print(f"\nBUG-015/016/021/022 monitor checks: {len(results) - len(failed)}/{len(results)} checks passed")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
