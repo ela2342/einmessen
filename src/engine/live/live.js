@@ -3,10 +3,11 @@
 // its own state; never slows the capture worklet (gaps/falling behind → `dropped` frames reported). Pure; Node-testable.
 
 import { SoundLevelMeter } from './slm.js';
-import { Rta, rtaSizes } from './rta.js';
+import { Rta, rtaSizes, frameSpectrum } from './rta.js';
+import { THIRDS } from '../interim.js';
+import { AMBIENT_MAX_AGE_MS } from './programme.js';
 import { LiveTf, TF_HOP_S } from './tf.js';
 import { ProgrammeDiff } from './programme.js';
-import { NoiseEstimator } from '../roomnoise.js';
 
 export const LIVE_MAX_RATE_HZ = 20;
 export const LIVE_LAYERS = Object.freeze(['slm', 'rta', 'programme-rta', 'programme-slm', 'programme-diff', 'tf']);
@@ -35,7 +36,8 @@ export class LiveCore {
     }
     if (o?.layer === 'programme-diff') {
       // P1 (AE): mic − programme; the programme side is fed by the linked ProgrammeCore (link()), possibly later
-      const inst = new ProgrammeDiff({ fs: this.fs, tauS: o.tauS, ambient: o.ambient ?? null, micCal: this.micCal ?? null });
+      const inst = new ProgrammeDiff({ fs: this.fs, tauS: o.tauS, ambient: o.ambient ?? null, micCal: this.micCal ?? null,
+        live: (rta) => ({ status: this.ambientStatus(), db: this.ambientBands(rta) }) });   // BUG-044: in-memory per-bin ambient
       this.subs.set(id, { layer: 'programme-diff', inst, lastEmit: -Infinity });
       this.programme?.diffs.add(inst);
       return;
@@ -47,12 +49,32 @@ export class LiveCore {
     this.programme = programme;
     if (programme) for (const s of this.subs.values()) if (s.layer === 'programme-diff') programme.diffs.add(s.inst);
   }
-  /** Room noise for the diff rule (b) (AE E-61): the shared NoiseEstimator (roomnoise.js) on the live mic stream. */
-  captureAmbient(seconds = 10, { bands = 6 } = {}) {
+  /**
+   * BUG-044 (architecture §13.2): room noise as an averaged RAW per-bin power spectrum (both RTA FFT sizes), held in this
+   * live session's memory only (a reopen / device / channel / rate change = a new LiveCore = 'missing'; > 30 min =
+   * 'stale', AE). Bands and the CURRENT cal are applied at use (SNR baseline on any RTA's bands; programme-diff 1/6 oct).
+   * Resolves the small 1/3-oct summary { fHz, db, at, micCalSha, calibrated } (+ compatibility fields).
+   */
+  captureAmbient(seconds = 10) {
     return new Promise((resolve) => {
       this.ambientJobs = this.ambientJobs ?? new Set();
-      this.ambientJobs.add({ est: new NoiseEstimator({ fs: this.fs, bands, micCal: this.micCal ?? null }), n: Math.round(seconds * this.fs), resolve });
+      const { nLF, nHF } = rtaSizes(this.fs);
+      this.ambientJobs.add({ PL: new Float64Array(nLF / 2 + 1), PH: new Float64Array(nHF / 2 + 1), frames: 0, n: 0, ss: 0, need: Math.round(seconds * this.fs), seconds, resolve });
     });
+  }
+  /** 'missing' | 'stale' | 'ok' for the held ambient. */
+  ambientStatus(nowMs = Date.now()) { return !this.ambient ? 'missing' : nowMs - this.ambient.atMs > AMBIENT_MAX_AGE_MS ? 'stale' : 'ok'; }
+  /** The held ambient on an RTA's bands (dBFS, its weighting, the current cal), or null. */
+  ambientBands(rta) {
+    if (!this.ambient) return null;
+    return Float32Array.from(rta.bandsFromSpectra(this.ambient.PL, this.ambient.PH), (v) => (v > 0 ? 10 * Math.log10(v) : -Infinity));
+  }
+  #ambientSummary() {
+    const r = new Rta({ fs: this.fs, bands: 3, weighting: 'Z', averaging: 'inf', rangeHz: [THIRDS[0] * 0.999, THIRDS[THIRDS.length - 1] * 1.001] });
+    if (this.micCal) r.setMicCal(this.micCal);
+    const db = this.ambientBands(r);
+    return { fHz: Float32Array.from(r.fc), db, at: new Date(this.ambient.atMs).toISOString(), micCalSha: this.micCal?.sha256 ?? null, calibrated: !!this.micCal,
+             spectrum: db, dbfsRms: this.ambient.dbfsRms, bands: 3, durationS: this.ambient.seconds };
   }
   /** tf: user "Reset averaging" (drift model kept). */
   resetAveraging(id) { const s = this.subs.get(id); if (s?.layer === 'tf') s.inst.resetAveraging(); }
@@ -79,7 +101,7 @@ export class LiveCore {
    * (AE). splOffsetDb stays null until the Sens Factor → SPL rule is released (engine-spec OI-1, owner D-039).
    */
   setMicCal(micCal) {
-    this.micCal = micCal ?? null; this.splOffsetDb = null;
+    this.micCal = micCal ?? null; this.splOffsetDb = null; this.ambientCache = new Map();   // ambient bands re-formed with the new cal
     for (const s of this.subs.values()) if (s.layer === 'rta' || s.layer === 'programme-diff') s.inst.setMicCal(this.micCal);
   }
 
@@ -100,8 +122,21 @@ export class LiveCore {
     let rtaDue = false;
     if (this.sinceHop >= this.hop) { this.sinceHop %= this.hop; rtaDue = true; }
     for (const job of this.ambientJobs ?? []) {
-      job.est.push(data);
-      if (job.est.n >= job.n) { this.ambientJobs.delete(job); job.resolve(job.est.result()); }
+      for (let i = 0; i < data.length; i++) job.ss += data[i] * data[i];
+      job.n += data.length;
+      if (rtaDue && this.filled >= R.length - 8192) {
+        const { nLF, nHF } = rtaSizes(this.fs), PL = frameSpectrum(R, this.head, nLF), PH = frameSpectrum(R, this.head, nHF);
+        for (let k = 0; k < PL.length; k++) job.PL[k] += PL[k];
+        for (let k = 0; k < PH.length; k++) job.PH[k] += PH[k];
+        job.frames++;
+      }
+      if (job.n >= job.need && job.frames > 0) {
+        this.ambientJobs.delete(job);
+        this.ambient = { PL: job.PL.map((v) => v / job.frames), PH: job.PH.map((v) => v / job.frames), atMs: Date.now(), seconds: job.seconds,
+                         dbfsRms: 10 * Math.log10(Math.max(job.ss / job.n, 1e-300)), fs: this.fs };
+        this.ambientCache = new Map();
+        job.resolve(this.#ambientSummary());
+      }
     }
     for (const [id, s] of this.subs) {
       if (s.layer === 'programme-diff') {
@@ -123,6 +158,12 @@ export class LiveCore {
         s.lastEmit = tS;
         const ev = s.inst.read();
         if (s.layer === 'slm') ev.splOffsetDb = this.splOffsetDb;
+        if (s.layer === 'rta') {                                          // BUG-044: SNR baseline on this RTA's bands
+          const st = this.ambientStatus();
+          let db = null;
+          if (st !== 'missing') { const key = s.inst; db = this.ambientCache?.get(key) ?? this.ambientBands(s.inst); this.ambientCache?.set(key, db); }
+          ev.ambient = { status: st, dbfs: db ? Float32Array.from(db) : null };
+        }
         this.emit(id, { layer: s.layer, ...ev, at: tS, dropped: this.dropped });
       }
     }

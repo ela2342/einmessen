@@ -127,9 +127,9 @@ export class ProgrammeCore {
 
 /** P1 'programme-diff' (AE): fed by the mic core (micFrame) and the programme core (progFrame); read() any time. */
 export class ProgrammeDiff {
-  constructor({ fs, tauS = DIFF_DEFAULT_TAU_S, ambient = null, micCal = null, nowMs = () => Date.now() }) {
+  constructor({ fs, tauS = DIFF_DEFAULT_TAU_S, ambient = null, micCal = null, nowMs = () => Date.now(), live = null }) {
     if (!(tauS >= DIFF_MIN_TAU_S)) throw Object.assign(new Error(`programme-diff: tauS ≥ ${DIFF_MIN_TAU_S} s`), { code: 'tf-options' });
-    this.fs = fs; this.tauS = tauS; this.nowMs = nowMs;
+    this.fs = fs; this.tauS = tauS; this.nowMs = nowMs; this.live = live;
     this.mic = new Rta({ fs, bands: 6, weighting: 'Z', averaging: tauS });
     if (micCal) this.mic.setMicCal(micCal);
     this.prog = null; this.progN = 0; this.micT0 = null; this.progT0 = null; this.micT = null; this.progT = null;
@@ -152,11 +152,14 @@ export class ProgrammeDiff {
     if (!m || !p || p.some((x) => !x)) return { ...base, diffDb, hidden, offsetDb: null, settled: false, warnings: [...warnings], status: 'waiting' };
     const P = Float64Array.from(m, (_, i) => p.reduce((s, a) => s + a[i], 0));
     let pmax = 0; for (const v of P) pmax = Math.max(pmax, v);
-    let amb = null;
-    if (!this.ambient) warnings.add('ambient-missing');
-    else if (this.nowMs() - Date.parse(this.ambient.at) > AMBIENT_MAX_AGE_MS) warnings.add('ambient-stale');
-    else if ((this.ambient.bands ?? 6) !== 6 || this.ambient.spectrum?.length !== G) warnings.add('ambient-mismatch');   // not on the 1/6 grid
-    else amb = this.ambient;
+    let amb = null, ambientState;
+    if (!this.ambient && this.live) {                                   // BUG-044: the live session's per-bin ambient, 1/6 oct, current cal
+      const a = this.live(this.mic); ambientState = a.status;
+      if (a.status === 'missing') warnings.add('ambient-missing'); else if (a.status === 'stale') warnings.add('ambient-stale'); else amb = { spectrum: a.db };
+    } else if (!this.ambient) warnings.add('ambient-missing');
+    else if (ambientState === undefined && this.nowMs() - Date.parse(this.ambient.at) > AMBIENT_MAX_AGE_MS) warnings.add('ambient-stale');
+    else if (ambientState === undefined && ((this.ambient.bands ?? 6) !== 6 || this.ambient.spectrum?.length !== G)) warnings.add('ambient-mismatch');   // not on the 1/6 grid
+    else if (ambientState === undefined) amb = this.ambient;
     const raw = new Float64Array(G).fill(NaN);
     for (let i = 0; i < G; i++) {
       if (!(P[i] > pmax * Math.pow(10, -DIFF_PROG_RANGE_DB / 10))) hidden[i] |= 1;
@@ -168,6 +171,7 @@ export class ProgrammeDiff {
     const offsetDb = norm.length ? (norm.length % 2 ? norm[(norm.length - 1) / 2] : 0.5 * (norm[norm.length / 2 - 1] + norm[norm.length / 2])) : null;
     for (let i = 0; i < G; i++) diffDb[i] = Number.isFinite(raw[i]) && offsetDb !== null ? raw[i] - offsetDb : NaN;
     const settled = this.micT - this.micT0 >= this.tauS && this.progT - this.progT0 >= this.tauS;
-    return { ...base, diffDb, hidden, offsetDb, settled, warnings: [...warnings], status: settled ? 'running' : 'collecting' };
+    return { ...base, diffDb, hidden, offsetDb, settled, warnings: [...warnings], status: settled ? 'running' : 'collecting',
+             ambient: ambientState ?? (this.ambient ? (warnings.has('ambient-stale') ? 'stale' : 'ok') : 'missing') };
   }
 }

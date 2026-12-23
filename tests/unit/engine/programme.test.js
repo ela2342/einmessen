@@ -119,15 +119,41 @@ test('sim adapter: programme input opens on loopback/line or the mic device (dis
   live.close(); await a.close();
 });
 
-test('captureAmbient: 1/6-oct room noise with timestamp; feeds programme-diff rule (b)', async () => {
-  const core = new LiveCore({ fs, emit: () => {} });
+test('BUG-044: captureAmbient keeps a per-bin raw ambient in memory; returns the 1/3-oct summary; rta and diff form their bands at use (current cal); stale after 30 min', async () => {
+  const evs = new Map();
+  const core = new LiveCore({ fs, emit: (id, e) => evs.set(id, e) });
+  core.subscribe(1, { layer: 'rta', bands: 6, averaging: 'inf' });
+  const y = white(fs * 6, 0.01, 7);
+  let o = 0; const push = (n) => { for (const end = o + n; o < end; o += 4096) core.push(o, y.subarray(o, Math.min(y.length, o + 4096))); };
+  push(fs * 1.5);
+  assert.equal(evs.get(1).ambient.status, 'missing');
   const p = core.captureAmbient(2);
-  const y = white(fs * 4, 0.01, 7);
-  for (let o = 0; o < y.length; o += 4096) core.push(o, y.subarray(o, Math.min(y.length, o + 4096)));
+  push(fs * 3);
   const amb = await p;
-  assert.ok(Date.parse(amb.at) > 0 && Math.abs(amb.durationS - 2) < 0.1 && amb.bands === 6 && amb.fHz.length === amb.spectrum.length && amb.fHz.length === 59);
-  assert.ok(Math.abs(amb.dbfsRms + 40) < 0.2, `rms ${amb.dbfsRms}`);
-  assert.equal(amb.calibrated, false);
+  // the small summary (+ compatibility fields)
+  assert.equal(amb.fHz.length, 31); assert.equal(amb.db.length, 31); assert.equal(amb.spectrum, amb.db); assert.equal(amb.bands, 3);
+  assert.ok(Date.parse(amb.at) > 0 && amb.micCalSha === null && amb.calibrated === false && Math.abs(amb.dbfsRms + 40) < 0.2);
+  // white noise: 1/3-oct band levels rise 1 dB per band (10 dB per decade)
+  assert.ok(Math.abs(amb.db[25] - amb.db[15] - 10) < 1, `${amb.db[25]} ${amb.db[15]}`);
+  push(fs * 1);
+  const e = evs.get(1);
+  assert.equal(e.ambient.status, 'ok'); assert.equal(e.ambient.dbfs.length, e.fHz.length, 'on the subscription\'s own (1/6-oct) bands');
+  // current cal at use: a +3 dB cal lowers the ambient bands by exactly 3 dB, no new capture
+  const { parseMicCal } = await import('../../../src/engine/cal.js');
+  const before = Float32Array.from(e.ambient.dbfs), cal = parseMicCal(['* +3', ...[10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 24000].map((f) => `${f}\t3.0`)].join('\n'));
+  cal.sha256 = 'b'.repeat(64);
+  core.setMicCal(cal); push(fs * 0.5);
+  const after = evs.get(1).ambient.dbfs;
+  for (let i = 5; i < after.length; i += 7) assert.ok(Math.abs(after[i] - before[i] + 3) < 0.01, `band ${i}: ${before[i]} → ${after[i]}`);
+  // the diff uses it automatically at 1/6 oct; > 30 min → stale (rule b dropped, never a silent pass)
+  const d = new ProgrammeDiff({ fs, tauS: 10, live: (rta) => ({ status: core.ambientStatus(), db: core.ambientBands(rta) }) });
+  const ring = Float64Array.from(white(65536 + 8192, 0.01, 8)); d.progFrame([ring], 0, 0); d.micFrame(ring, 0, 0);
+  assert.equal(d.read().ambient, 'ok');
+  assert.equal(core.ambientStatus(Date.now() + 31 * 60 * 1000), 'stale');
+  const d2 = new ProgrammeDiff({ fs, tauS: 10, live: () => ({ status: 'stale', db: null }) }); d2.progFrame([ring], 0, 0); d2.micFrame(ring, 0, 0);
+  assert.ok(d2.read().warnings.includes('ambient-stale')); assert.equal(d2.read().ambient, 'stale');
+  // a new live session (new core) has no ambient
+  assert.equal(new LiveCore({ fs, emit: () => {} }).ambientStatus(), 'missing');
 });
 
 test('session contract: setup.programmeInput { deviceLabel, channels } | null', () => {

@@ -33,7 +33,7 @@ function hann(n) {
 }
 
 /** One-sided power spectrum of the last n samples of `ring` (Float64Array, `head` = next write index), Hann. */
-function frameSpectrum(ring, head, n) {
+export function frameSpectrum(ring, head, n) {
   const N = ring.length, w = hann(n), x = new Float64Array(n);
   for (let i = 0; i < n; i++) x[i] = ring[(head - n + i + N) % N] * w[i];
   const X = rfft(x, n), P = new Float64Array(n / 2 + 1), scale = 2 / (n * w.s2);
@@ -90,13 +90,17 @@ export class Rta {
     this.reset();
   }
   /** Compute one frame from the ring buffer (needs ≥ nLF samples). Returns band mean squares (linear). */
-  frame(ring, head) {
-    const PL = frameSpectrum(ring, head, this.nLF), PH = frameSpectrum(ring, head, this.nHF);
-    if (this.calLF) { for (let k = 0; k < PL.length; k++) PL[k] *= this.calLF[k]; for (let k = 0; k < PH.length; k++) PH[k] *= this.calHF[k]; }
-    const cur = Float64Array.from(this.edges, (e) => {
+  /** Band mean squares (linear, this RTA's bands, weighting and cal) from raw per-bin spectra of both FFT sizes. */
+  bandsFromSpectra(PLraw, PHraw) {
+    let PL = PLraw, PH = PHraw;
+    if (this.calLF) { PL = Float64Array.from(PLraw, (v, k) => v * this.calLF[k]); PH = Float64Array.from(PHraw, (v, k) => v * this.calHF[k]); }
+    return Float64Array.from(this.edges, (e) => {
       const P = e.n === this.nLF ? PL : PH, df = this.fs / e.n;
       return bandPower(P, df, e.f1, e.f2) * Math.pow(10, e.wDb / 10);
     });
+  }
+  frame(ring, head) {
+    const cur = this.bandsFromSpectra(frameSpectrum(ring, head, this.nLF), frameSpectrum(ring, head, this.nHF));
     if (!this.avg || this.averaging === 'none') this.avg = Float64Array.from(cur);
     else if (this.averaging === 'inf') { const k = this.count + 1; for (let i = 0; i < cur.length; i++) this.avg[i] += (cur[i] - this.avg[i]) / k; }
     else { const a = 1 - Math.exp(-this.hop / (this.tau * this.fs)); for (let i = 0; i < cur.length; i++) this.avg[i] += a * (cur[i] - this.avg[i]); }
