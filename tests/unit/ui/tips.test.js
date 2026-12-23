@@ -20,12 +20,12 @@ test('GLOSSARY equals ux-spec §3.3 + §3.4 verbatim (keys, groups, texts, learn
   assert.deepEqual(GROUPS, [...groups, 'App']);
 });
 
-test('learn level (ux-spec §3.7): learn rows refer to existing keys, related keys exist, learn ≤ 400 characters', () => {
+test('learn level (ux-spec §3.7): learn rows refer to existing keys, related keys exist, learn ≤ 900 characters (D-054, §3.4/§3.7 v1.37)', () => {
   const learn = parseLearn(SPEC);
   assert.ok(learn.size > 0, 'learn table parsed');
   for (const [k, l] of learn) {
     assert.ok(k in TIPS, `learn row for unknown key ${k}`);
-    assert.ok(l.learn.length <= 400, `${k}: learn ${l.learn.length} > 400 characters`);
+    assert.ok(l.learn.length <= 900, `${k}: learn ${l.learn.length} > 900 characters`);
     for (const r of l.related) assert.ok(r in TIPS, `${k}: related key ${r} does not exist`);
   }
 });
@@ -96,4 +96,38 @@ test('D-051: a tooltip never overlaps the STOP rect (moves below it, else right 
   const overlap = q.left < stop.right && q.left + 300 > stop.left && q.top < stop.bottom && q.top + 60 > stop.top;
   assert.equal(overlap, false, JSON.stringify(q));
   assert.deepEqual(placeTip({ top: 400, bottom: 420, left: 700, width: 100 }, tip, vp, stop), placeTip({ top: 400, bottom: 420, left: 700, width: 100 }, tip, vp), 'no change far away');
+});
+
+test('Learning inline tooltip (§3.2/§3.4, D-054): only the first 2 sentences of learn, then ? Explain; abbreviations never end a sentence', async () => {
+  const { firstSentences } = await import('../../../src/ui/tooltip.js');
+  assert.deepEqual(firstSentences('One. Two. Three.'), { text: 'One. Two.', more: true });
+  assert.deepEqual(firstSentences('Only one sentence.'), { text: 'Only one sentence.', more: false });
+  assert.equal(firstSentences('Typical values, e.g. 85 dB. Higher is louder. More here.').text, 'Typical values, e.g. 85 dB. Higher is louder.');
+  assert.equal(firstSentences('It is 0.6 dB/s. Then −35 dBFS is reached. Rest.').text, 'It is 0.6 dB/s. Then −35 dBFS is reached.');
+  for (const [k, t] of Object.entries(TIPS)) if (t.learn) {
+    const html = renderTip(k, { learning: true });
+    const f = firstSentences(t.learn);
+    assert.ok(f.text.length <= t.learn.length && f.text.length > 0, k);
+    assert.ok(html.includes('? Explain'), `${k}: ? Explain missing`);
+  }
+});
+
+test('firstSentences: sentences starting with "+6 dB" or the lower-case product name still count', async () => {
+  const { firstSentences } = await import('../../../src/ui/tooltip.js');
+  assert.equal(firstSentences('A ratio. +6 dB is double. More.').text, 'A ratio. +6 dB is double.');
+  assert.equal(firstSentences('It sums (see export). einmessen aligns it. More.').text, 'It sums (see export). einmessen aligns it.');
+});
+
+// D-054 batch 2: groups whose ctl.* / status.* / nav.* entries moved into the glossary (§3.3), one per UX sync
+const MIGRATED_GROUPS = ['Analysis', 'Safety and level', 'Devices and calibration', 'Measurement method'];   // Live analysis: only its dock UI entries moved so far (v1.39)
+
+test('migrated glossary groups (D-054 batch 2): short starts with the title, a why line, learn 200–900 characters', () => {
+  for (const [k, t] of Object.entries(GLOSSARY)) {
+    if (!MIGRATED_GROUPS.includes(t.group)) continue;
+    const head = t.title.split(' (')[0];
+    assert.ok(t.short.startsWith(head), `${k}: short must start with "${head}": ${t.short}`);
+    assert.ok(t.why && t.why.trim(), `${k}: why missing`);
+    assert.ok(t.learn && t.learn.length >= 200 && t.learn.length <= 900, `${k}: learn ${t.learn ? t.learn.length : 0} not in 200–900`);
+  }
+  for (const k of Object.keys(UI_TIPS)) assert.ok(!(k in GLOSSARY), `${k}: in UI_TIPS and the glossary (shadowing)`);
 });

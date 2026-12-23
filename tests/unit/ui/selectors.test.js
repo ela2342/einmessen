@@ -20,9 +20,11 @@ test('setup status and readiness', () => {
 });
 
 test('device problems: unsupported rate, rate change vs measurements, input processing', () => {
-  assert.match(deviceProblems(open(base(), { sampleRate: 88200 }))[0].text, /88\u2009200 Hz\. Supported: 44\.1, 48, 96 kHz/);
-  assert.equal(deviceProblems(open(base(), { sampleRate: 96000 })).length, 0);
-  const withM = { ...open(base(), { sampleRate: 96000 }), measurements: { a: { positionId: 'P1', sampleRate: 48000 } } };
+  // interim until BUG-055: real devices only at 48 kHz (the D-035 rates stay for sim/mock)
+  assert.match(deviceProblems(open(base(), { sampleRate: 88200 }))[0].text, /88\u2009200 Hz\. This version opens the device at 48 kHz/);
+  const sim = (st) => ({ ...st, audio: { ...st.audio, adapterKind: 'sim' } });
+  assert.equal(deviceProblems(sim(open(base(), { sampleRate: 96000 }))).length, 0);
+  const withM = { ...sim(open(base(), { sampleRate: 96000 })), measurements: { a: { positionId: 'P1', sampleRate: 48000 } } };
   assert.match(deviceProblems(withM)[0].text, /measured at 48 kHz; the device now runs at 96 kHz/);
   assert.match(deviceProblems(open(base(), { inputSettings: { echoCancellation: true, noiseSuppression: false, autoGainControl: false } }))[0].text, /Echo cancellation/);
 });
@@ -108,4 +110,16 @@ test('UX §14 P1-4: safety dialog start level is the pre-ladder limit until the 
   const { startLevelLine } = await import('../../../src/ui/state/selectors.js');
   assert.deepEqual(startLevelLine(-45, false, -50), { value: -50, note: 'until the level ladder has run' });
   assert.deepEqual(startLevelLine(-45, true, -50), { value: -45, note: null });
+});
+
+test('interim until BUG-055: real devices must run at 48 kHz (sim keeps the D-035 rates); the text names the real rate', async () => {
+  const { deviceProblems } = await import('../../../src/ui/state/selectors.js');
+  const st = (kind, rate) => ({ ...initialState(), session: makeSession('x', undefined, { channels: [] }), measurements: {},
+    audio: { ...initialState().audio, adapterKind: kind, status: 'open', openInfo: { sampleRate: rate, maxOutChannels: 8 } } });
+  const p = deviceProblems(st('webaudio', 96000)).filter((x) => /Hz/.test(x.text));
+  assert.equal(p.length, 1);
+  assert.match(p[0].text, /^The device runs at 96\s000 Hz\. This version opens the device at 48 kHz; 44\.1 and 96 kHz follow\.$/u);
+  assert.match(p[0].fix, /Audio MIDI Setup → your device → Format/);
+  assert.equal(deviceProblems(st('webaudio', 48000)).filter((x) => /48 kHz/.test(x.text)).length, 0);
+  assert.equal(deviceProblems(st('sim', 96000)).filter((x) => /This version/.test(x.text)).length, 0, 'sim keeps 96 kHz');
 });

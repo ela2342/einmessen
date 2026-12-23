@@ -11,7 +11,7 @@
 
 import uPlot from 'uplot';
 import { readTheme, styleFor, traceLabel, groupKey, withAlpha, swatchCss, channelColour, channelName } from './styles.js';
-import { reduceMinMax, align, snrOpacity, coherenceOpacity, breakWraps, logTicks, linTicks, nearestIndex, fitMagnitude, zoomRange, AXES, spreadLabels, stackHeights, thinStep } from './data.js';
+import { reduceMinMax, align, snrOpacity, coherenceOpacity, breakWraps, logTicks, linTicks, nearestIndex, fitMagnitude, zoomRange, AXES, spreadLabels, stackHeights, thinStep, fitStack, panelMinPx } from './data.js';
 import { freq as fmtFreq, freqTick, num, ms as fmtMs } from '../format.js';
 
 /** uPlot's pxRatioFont matches /(\d+)px/ — a fractional size like 10.5px becomes "10.10px" at dpr 2 (≈5 css px).
@@ -64,6 +64,9 @@ function fmtY(kind, v) {
   return `${num(v, 1)} dB`;
 }
 
+/** §15.4 tab labels for panels moved out of the stack. */
+const PANEL_TAB_LABEL = { mag: 'Magnitude', phase: 'Phase', gd: 'Group delay', snr: 'SNR', coh: 'Coherence', correction: 'Correction', ir: 'IR', etc: 'ETC' };
+
 export class PlotGroup {
   /**
    * @param {HTMLElement} root  empty container; the group fills it
@@ -92,7 +95,11 @@ export class PlotGroup {
     this.readoutEl = document.createElement('div'); this.readoutEl.className = 'plot-readout'; this.readoutEl.hidden = true;
     this.liveEl = document.createElement('div'); this.liveEl.className = 'sr-only'; this.liveEl.setAttribute('aria-live', 'polite');
     this.progressEl = document.createElement('div'); this.progressEl.className = 'plot-progress'; this.progressEl.hidden = true;
-    root.append(this.progressEl, this.legendEl, this.panelsEl, this.readoutEl, this.liveEl);
+    // §15.4: panels that don't fit at 140 px share one tabbed slot at the bottom (see fitStack)
+    this.tabsEl = document.createElement('div'); this.tabsEl.className = 'plot-tabs'; this.tabsEl.hidden = true;
+    this.tabsEl.setAttribute('role', 'tablist'); this.tabsEl.setAttribute('aria-label', 'Panels shown as tabs');
+    this.activeTab = null; this._tabKey = '';
+    root.append(this.progressEl, this.legendEl, this.panelsEl, this.tabsEl, this.readoutEl, this.liveEl);
 
     this._onKey = (e) => this._key(e);
     root.addEventListener('keydown', this._onKey);
@@ -143,8 +150,7 @@ export class PlotGroup {
         this.panels.set(cfg.id, p);
       }
       p.cfg = cfg;
-      p.isLast = i === panels.length - 1;
-      this.panelsEl.appendChild(p.el);   // keeps order
+      this.panelsEl.appendChild(p.el);   // keeps order (_layout moves a tabbed panel to the end)
     });
     this._layout();
     for (const p of this.panels.values()) {
@@ -171,16 +177,55 @@ export class PlotGroup {
 
   _layout() {
     const w = Math.max(100, this.panelsEl.clientWidth || this.root.clientWidth || 600);
-    const total = Math.max(120, this.panelsEl.clientHeight || this.root.clientHeight || 400);
-    const list = [...this.panels.values()];
-    // UX L2: the stack must fit its host exactly (no clipped x axis); see stackHeights.
-    const hs = stackHeights(total, list.map((p) => p.cfg.height || 1));
-    list.forEach((p, i) => { p.w = w; p.h = hs[i]; });
+    const barNow = this.tabsEl.hidden ? 0 : this.tabsEl.offsetHeight;
+    if (barNow) this._barPx = barNow;
+    // the space of panels + tab bar together, so showing/hiding the bar can't flip the decision back and forth
+    const avail = Math.max(120, (this.panelsEl.clientHeight || this.root.clientHeight || 400) + barNow);
+    const all = [...this.panels.values()];
+    const fit = fitStack(avail, all.map((p) => ({ id: p.cfg.id, kind: p.cfg.kind, minPx: p.cfg.minPx, attach: p.cfg.attach })), { tabBarPx: this._barPx || 24, active: this.activeTab });
+    const list = fit.shown.map((id) => this.panels.get(id));
+    for (const p of all) { p.el.hidden = !fit.shown.includes(p.cfg.id); if (p.el.hidden) p.isLast = false; }
+    const vis = [...this.panelsEl.children].filter((c) => !c.hidden);
+    if (vis.length !== list.length || vis.some((c, i) => c !== list[i].el)) list.forEach((p) => this.panelsEl.appendChild(p.el));   // display order, tabbed slot last
+    list.forEach((p, i) => { p.isLast = i === list.length - 1; });
+    this._renderTabs(fit);
+    const total = Math.max(120, avail - (fit.tabs.length ? (this._barPx || 24) : 0));
+    // UX L2: the stack must fit its host exactly (no clipped x axis); §15.4: no panel below its minimum; see stackHeights.
+    const hs = stackHeights(total, list.map((p) => p.cfg.height || 1), list.map((p) => Math.min(panelMinPx(p.cfg), Math.floor(total / list.length))));
+    for (const p of all) { p.w = w; if (!p.h) p.h = 140; }
+    list.forEach((p, i) => { p.h = hs[i]; });
+  }
+
+  /** The top visible panel (legend, keyboard cursor and readout anchor); a tabbed-away panel never is. */
+  _first() {
+    const el = [...this.panelsEl.children].find((c) => !c.hidden);
+    for (const p of this.panels.values()) if (p.el === el) return p;
+    return this.panels.values().next().value;
+  }
+
+  /** §15.4 tab strip for the panels that share the bottom slot; rebuilt only when the set or the choice changes. */
+  _renderTabs(fit) {
+    const key = fit.tabs.join(',') + '|' + (fit.active || '');
+    if (key === this._tabKey) return;
+    this._tabKey = key;
+    this.tabsEl.hidden = !fit.tabs.length;
+    this.root.classList.toggle('has-tabs', fit.tabs.length > 0);
+    this.tabsEl.replaceChildren(...fit.tabs.map((id) => {
+      const cfg = this.panels.get(id).cfg, b = document.createElement('button');
+      b.type = 'button'; b.className = 'plot-tab'; b.setAttribute('role', 'tab');
+      b.setAttribute('aria-selected', String(id === fit.active)); b.dataset.tip = 'ctl.plot-tab'; b.dataset.testid = `plot-tab-${id}`;
+      const rides = id === fit.tabs[0] ? [...this.panels.values()].filter((q) => q.cfg.attach ?? q.cfg.kind === 'coh') : [];   // strips shown with the lead tab
+      b.textContent = [cfg.label || PANEL_TAB_LABEL[cfg.kind] || cfg.kind, ...rides.map((q) => (PANEL_TAB_LABEL[q.cfg.kind] || q.cfg.kind).toLowerCase())].join(' + ');
+      b.addEventListener('click', () => { if (this.activeTab === id && fit.active === id) return; this.activeTab = id; this._resize(); });
+      return b;
+    }));
   }
 
   _resize() {
     this._layout();
     for (const p of this.panels.values()) {
+      if (p.el.hidden) continue;
+      if (p.u && p.builtLast !== p.isLast) { this._rebuild(p); continue; }   // the x labels moved to another panel
       if (!p.u || (p.u.width === p.w && p.u.height === p.h)) continue;   // unchanged: no redraw
       p.u.setSize({ width: p.w, height: p.h }); this._setData(p);
     }
@@ -411,7 +456,7 @@ export class PlotGroup {
 
   _key(e) {
     if (e.target !== this.root) return;
-    const first = [...this.panels.values()][0];
+    const first = this._first();
     if (!first || !first.u) return;
     const log = this.opts.xKind === 'freq';
     const [a, b] = this.xRange;
@@ -433,12 +478,12 @@ export class PlotGroup {
   _onCursor(p, u) {
     const left = u.cursor.left;
     if (left === undefined || left < 0 || u.cursor.idx === null || u.cursor.idx === undefined) {
-      if (p === [...this.panels.values()][0]) this.readoutEl.hidden = true;
+      if (p === this._first()) this.readoutEl.hidden = true;
       return;
     }
     // only the panel under the pointer (or the first one for keyboard) renders the shared readout
     const xVal = u.posToVal(left, 'x');
-    if (!(u.over.matches(':hover') || p === [...this.panels.values()][0])) return;
+    if (!(u.over.matches(':hover') || p === this._first())) return;
     this._renderReadout(xVal, p, left, u.cursor.top);
   }
 
@@ -618,7 +663,7 @@ export class PlotGroup {
         if (o.label) {   // BUG-021: inside the band, never clipped: right-aligned when the band ends at the plot edge
           ctx.fillStyle = o.labelColour || t.textDim; ctx.font = font; ctx.textBaseline = 'top';
           const tw = ctx.measureText(o.label).width, atEdge = b >= bb.left + bb.width - dpr;
-          const first = this.panels.values().next().value === p, lg = first && this.legendEl ? this.legendEl.offsetHeight + 6 : 0;
+          const first = this._first() === p, lg = first && this.legendEl ? this.legendEl.offsetHeight + 6 : 0;
           const x = atEdge || a + 4 * dpr + tw > b ? Math.max(bb.left + 2 * dpr, b - 4 * dpr - tw) : a + 4 * dpr;
           ctx.fillText(o.label, x, bb.top + (4 + lg) * dpr);
           ctx.textAlign = 'left';
@@ -648,7 +693,7 @@ export class PlotGroup {
         ctx.strokeStyle = vc; ctx.lineWidth = (o.width || 1) * dpr; ctx.setLineDash((o.dash || []).map((d) => d * dpr));
         ctx.beginPath(); ctx.moveTo(X(o.x), bb.top); ctx.lineTo(X(o.x), bb.top + bb.height); ctx.stroke(); ctx.setLineDash([]);
         if (o.label) {   // UX S2: below the HTML legend of the first panel, never under a chip
-          const first = this.panels.values().next().value === p;
+          const first = this._first() === p;
           const lg = first && this.legendEl ? this.legendEl.offsetHeight + 6 : 0;
           ctx.fillStyle = vc; ctx.font = font; ctx.textBaseline = 'top'; ctx.fillText(o.label, X(o.x) + 4 * dpr, bb.top + (4 + lg) * dpr);
         }

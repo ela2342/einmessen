@@ -151,3 +151,39 @@ test('§13.3 compare: interpLog and the level-match offset (median over 500 Hz�
   assert.equal(d.levelMatchOffset(xa, ya, xa, yb), -28);
   assert.equal(d.levelMatchOffset(Float32Array.from([30, 40]), Float32Array.from([0, 0]), xa, yb), null);
 });
+
+test('stackHeights: per-panel floors (§15.4: 140 px plots, 60 px coherence strip)', () => {
+  const hs = d.stackHeights(500, [3, 1.3, 1], [140, 140, 140]);
+  assert.ok(hs.every((h) => h >= 140), String(hs));
+  assert.ok(hs.reduce((a, b) => a + b, 0) + 2 <= 500);
+  const h2 = d.stackHeights(300, [5, 1, 2], [140, 60, 140]);
+  assert.ok(h2[1] >= 60 && h2[0] >= 140 && h2[2] >= 70);
+});
+
+test('fitStack (§15.4): the lowest-priority panels become tabs instead of shrinking below 140 px', () => {
+  const P = (k) => ({ id: k, kind: k });
+  const pick = ({ inline, tabs, active, shown }) => ({ inline, tabs, active, shown });
+  const four = ['mag', 'phase', 'gd', 'snr'].map(P);
+  assert.deepEqual(pick(d.fitStack(800, four)), { inline: ['mag', 'phase', 'gd', 'snr'], tabs: [], active: null, shown: ['mag', 'phase', 'gd', 'snr'] });
+  // 4 × 140 + 3 = 563 doesn't fit 500: three slots → mag, snr inline; phase and gd share the bottom slot (phase first)
+  assert.deepEqual(pick(d.fitStack(500, four, { tabBarPx: 24 })), { inline: ['mag', 'snr'], tabs: ['phase', 'gd'], active: 'phase', shown: ['mag', 'snr', 'phase'] });
+  assert.deepEqual(d.fitStack(500, four, { tabBarPx: 24, active: 'gd' }).shown, ['mag', 'snr', 'gd']);
+  // two slots: mag + one tab among the rest (priority order snr > phase > gd)
+  assert.deepEqual(pick(d.fitStack(320, four, { tabBarPx: 24 })), { inline: ['mag'], tabs: ['snr', 'phase', 'gd'], active: 'snr', shown: ['mag', 'snr'] });
+  // one slot: everything is a tab, magnitude first
+  assert.deepEqual(pick(d.fitStack(150, four, { tabBarPx: 24 })), { inline: [], tabs: ['mag', 'snr', 'phase', 'gd'], active: 'mag', shown: ['mag'] });
+  // display order of the inline panels follows the input, not the priority
+  assert.deepEqual(d.fitStack(500, ['phase', 'mag', 'snr', 'gd'].map(P)).inline, ['mag', 'snr']);
+  // a single panel never becomes a tab
+  assert.deepEqual(d.fitStack(100, [P('mag')]).tabs, []);
+  assert.deepEqual(d.fitStack(0, []).shown, []);
+});
+
+test('fitStack (§15.3): the live TF coherence strip stays with magnitude; phase becomes the tab', () => {
+  const live = [{ id: 'ltf-mag', kind: 'mag' }, { id: 'ltf-coh', kind: 'coh' }, { id: 'ltf-ph', kind: 'phase' }];
+  assert.deepEqual(d.fitStack(420, live).tabs, [], 'mag 140 + coh 60 + phase 140 + 2 fits 420');
+  const f = d.fitStack(330, live, { tabBarPx: 24 });
+  assert.deepEqual(f.tabs, ['ltf-mag', 'ltf-ph']);
+  assert.deepEqual(f.shown, ['ltf-mag', 'ltf-coh'], 'the magnitude tab shows magnitude + coherence');
+  assert.deepEqual(d.fitStack(330, live, { tabBarPx: 24, active: 'ltf-ph' }).shown, ['ltf-ph']);
+});

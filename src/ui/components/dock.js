@@ -10,6 +10,7 @@ import { PlotStack } from '../plot/stack.js';
 import { FREQ_PRESETS, liveWindow, diffYRange } from '../plot/data.js';
 import { num, hhmm, int, ms as fmtMs, freqRange } from '../format.js';
 import { subscribeLive, limitedBands, splLabels } from '../services/live.js';
+import { genTip } from '../tips-gen.js';
 import { engine } from '../services/engine.js';
 import { bandNow } from '../services/ladder.js';
 import { channelCurves } from '../analyze/compute.js';
@@ -57,6 +58,12 @@ const SPL_DEFAULT = { weighting: 'A', time: 'S' };
 const liveMeterListeners = new Set();
 export function onLiveMeter(fn) { liveMeterListeners.add(fn); return () => liveMeterListeners.delete(fn); }
 
+/** §3.8: the unit line `dBFS(A) · Slow · relative`, every token with its own tooltip (unit generated, time weighting, relative). */
+function UnitParts({ spl }) {
+  const w = spl.weighting || 'A', slow = (spl.time || 'S') !== 'F';
+  return html`<span data-tip=${genTip('unit', `dBFS(${w})`)}>dBFS(${w})</span> · <span data-tip="term.time-weighting">${slow ? 'Slow' : 'Fast'}</span> · <span data-tip="term.db-rel">relative</span>`;
+}
+
 function SplBlock({ live, size }) {
   const a = useStore((s) => s.audio);
   const [slot, setSlot] = useState('ls');
@@ -79,22 +86,22 @@ function SplBlock({ live, size }) {
     : bn.stepText ? `● ${bn.label.replace(/^Level ladder/, 'Ladder')} · ${num(bn.levelDbfs, 0)} dBFS · ${bn.stepText}`
       : `● ${bn.label}`;
   return html`<div class="dock-spl" data-testid="dock-spl">
-    <div class="spl-label"><span data-tip="term.spl" data-term="term.spl" tabindex="0">${L[slot]}${slot !== 'ls' && slm ? ` since ${hhmm(slm.since)}` : ''}</span>
+    <div class="spl-label"><span data-tip=${genTip('slm', L[slot])} tabindex="0" data-testid="spl-figure">${L[slot]}</span>${slot !== 'ls' && slm ? html`<span class="dim"> since ${hhmm(slm.since)}</span>` : ''}
       ${slot !== 'ls' && open ? html`<button type="button" class="btn quiet small" aria-label="Reset Leq and peak" data-tip="ctl.spl-reset"
         onClick=${() => { const u = services.live?.reset(); setUndo(() => u); setTimeout(() => setUndo(null), 10000); }}>↺</button>` : null}
       ${undo ? html`<button type="button" class="btn quiet small" data-tip="ctl.spl-reset" onClick=${() => { undo && undo(); setUndo(null); }}>undo</button>` : null}
       ${run ? html`<span class="run-badge">${run}</span>` : null}</div>
     <button type="button" class="spl-big num" data-tip="ctl.spl-slot" data-tip-value=${big !== null && big !== undefined ? `${num(big, 2)} ${unit}` : 'no value yet'}
       onClick=${() => setSlot(SLOTS[(SLOTS.indexOf(slot) + 1) % SLOTS.length])} data-testid="spl-big">${open && big !== null && big !== undefined ? num(big, 1) : '—'}</button>
-    <button type="button" class="spl-unit" data-tip="ctl.spl-unit" aria-expanded=${menu} onClick=${() => setMenu(!menu)} data-testid="spl-unit">${unit}</button>
+    <button type="button" class="spl-unit" data-tip="ctl.spl-unit" aria-expanded=${menu} onClick=${() => setMenu(!menu)} data-testid="spl-unit"><${UnitParts} spl=${spl} /></button>
     ${menu ? html`<div class="spl-menu small" role="group" aria-label="SPL weighting and time">
       <div class="segmented" role="group" aria-label="Frequency weighting">${['A', 'C', 'Z'].map((w) => html`<button type="button" aria-pressed=${spl.weighting === w} data-tip="term.weighting" onClick=${() => setSpl({ weighting: w })}>${w}</button>`)}</div>
       <div class="segmented" role="group" aria-label="Time weighting">${[['F', 'Fast'], ['S', 'Slow']].map(([t, l]) => html`<button type="button" aria-pressed=${spl.time === t} data-tip="term.time-weighting" onClick=${() => setSpl({ time: t })}>${l}</button>`)}</div>
     </div>` : null}
-    ${size !== 'strip' ? html`<div class="spl-secondary small">${others.map((o) => html`<span data-tip="term.spl" tabindex="0">${L[o]} <span class="num">${slm && slm[o] !== null ? num(slm[o], 1) : '—'}</span></span>`)}</div>
+    ${size !== 'strip' ? html`<div class="spl-secondary small">${others.map((o) => html`<span><span data-tip=${genTip('slm', L[o])} tabindex="0">${L[o]}</span> <span class="num">${slm && slm[o] !== null ? num(slm[o], 1) : '—'}</span></span>`)}</div>
       <div class="spl-clip small"><button type="button" class=${`clip-led${clip ? ' on' : ''}`} aria-label=${clip ? 'Clip: click to clear' : 'No clip'}
         data-tip="term.clip-led" data-tip-value=${clip ? `last clip ${hhmm(clip)}` : 'no clip since reset'} onClick=${() => services.live?.clearClip()}>●</button> clip
-        <span class="dim">· peak <span class="num">${slm && slm.peak !== null ? num(slm.peak, 1) : '—'}</span></span></div>` : null}
+        <span class="dim">· <span data-tip="term.peak" tabindex="0">peak</span> <span class="num">${slm && slm.peak !== null ? num(slm.peak, 1) : '—'}</span></span></div>` : null}
   </div>`;
 }
 
@@ -381,8 +388,8 @@ export function Dock() {
       <div class="dash-body">
         <div class="dash-plots">
           <div class="dash-panel"><div class="tile-title diff-head">${diffMode
-              ? html`<span data-tip="term.rta-diff" tabindex="0" data-testid="dash-diff-title">Mic − programme</span> <span class="dim small">· ≥ 1/6 oct · ${tau} s avg · dB</span>`
-              : html`<span data-tip="term.rta" tabindex="0">FFT RTA</span> <span class="dim small">· 1/3 oct · Slow · dBFS</span>`}
+              ? html`<span data-tip="term.rta-diff" tabindex="0" data-testid="dash-diff-title">Mic − programme</span> <span class="dim small">· ≥ <span data-tip=${genTip('oct', '1/6 oct')}>1/6 oct</span> · ${tau} s avg · <span data-tip="term.db">dB</span></span>`
+              : html`<span data-tip="term.rta" tabindex="0">FFT RTA</span> <span class="dim small">· <span data-tip=${genTip('oct', '1/3 oct')}>1/3 oct</span> · <span data-tip="term.time-weighting">Slow</span> · <span data-tip="term.dbfs-rms">dBFS</span></span>`}
             <button type="button" class="chip toggle diff-chip" aria-pressed=${diffMode} data-tip="term.rta-diff" data-testid="dash-diff"
               aria-disabled=${diffWhy ? 'true' : undefined} data-tip-reason=${diffWhy || undefined}
               onClick=${() => { if (!diffWhy) setDiffOn(!diffOn); }}>Diff</button>

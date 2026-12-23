@@ -3,7 +3,7 @@
 // data-tip-reason="<why disabled>". No native title attributes anywhere.
 // Esc closes the tip but is never stopped from propagating (the global handler stops output first).
 
-import { TIPS } from './tips.js';
+import { tipFor, explainKey } from './tips-gen.js';   // TIPS plus §3.8 generated tips (gen:<family>|<label>)
 
 const HOVER_DELAY = 350, WARM_WINDOW = 500, GRACE = 100, LONG_PRESS = 400, OFFSET = 8;
 
@@ -14,7 +14,7 @@ export const AUTO_LABEL_SELECTOR = `${AUTO_BASE}:not([role]):not([aria-label]), 
 /** Accessible name for a tip trigger: visible text plus the tip title (pure; exported for tests). */
 export function autoLabel(text, key) {
   const t = (text || '').replace(/\s+/g, ' ').trim();
-  const title = TIPS[key]?.title || '';
+  const title = tipFor(key)?.title || '';
   if (!t) return title;
   if (!title || t.toLowerCase() === title.toLowerCase()) return t;
   return `${t} — ${title}`;
@@ -57,15 +57,34 @@ export function placeTip(anchor, tip, viewport, avoid = null) {
 function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]); }
 
 /** HTML for one tip (title [keys], short, why, value, disabled reason). Exported for tests. */
+/**
+ * ux-spec §3.2/§3.4 (D-054 batch 1): Learning mode shows only the first `n` sentences of a learn text inline; the help panel
+ * shows it all. A sentence ends at . ! ? followed by space and an upper-case letter, digit or opening mark; abbreviations
+ * (e.g., i.e., approx., vs., etc.) and decimals never end one. Returns { text, more } (more = something was cut).
+ */
+const NO_END = /(?:^|[\s(])(?:e\.g|i\.e|approx|vs|etc|ca|cf|incl|re|no|min|max|Fig|Dr|St)\.$/i;
+export function firstSentences(text, n = 2) {
+  const s = String(text ?? '');
+  let count = 0;
+  const re = /[.!?](?:["”’)\]]*)(?=\s+["“‘(]?(?:[A-Z0-9−\-+±≈★◎Σ⇄⛨Δγτ]|einmessen\b))/g;   // the product name is lower-case
+  let m;
+  while ((m = re.exec(s))) {
+    const end = m.index + m[0].length;
+    if (m[0][0] === '.' && NO_END.test(s.slice(Math.max(0, m.index - 8), m.index + 1))) continue;
+    if (++count === n) { const rest = s.slice(end).trim(); return { text: s.slice(0, end), more: rest.length > 0 }; }
+  }
+  return { text: s, more: false };
+}
+
 export function renderTip(key, { value, reason, learning = false } = {}) {
-  const t = TIPS[key];
+  const t = tipFor(key);
   if (!t) return `<div class="tip-title">${esc(key)}</div><div class="tip-short">Missing tooltip text (bug).</div>`;
   let h = `<div class="tip-head"><span class="tip-title">${esc(t.title)}</span>${t.keys ? `<kbd>${esc(t.keys)}</kbd>` : ''}</div>`;
   if (reason) h += `<div class="tip-reason">${esc(reason)}</div>`;
   h += `<div class="tip-short">${esc(t.short)}</div>`;
   if (t.why) h += `<div class="tip-why">Why: ${esc(t.why)}</div>`;
   if (value) h += `<div class="tip-value">${esc(value)}</div>`;
-  if (t.learn && learning) h += `<div class="tip-learn">${esc(t.learn)}</div>`;
+  if (t.learn && learning) { const f = firstSentences(t.learn, 2); h += `<div class="tip-learn">${esc(f.text)}${f.more ? ' …' : ''}</div>`; }
   if (t.learn) h += `<div class="tip-more">? Explain</div>`;
   return h;
 }
@@ -159,6 +178,6 @@ export function installTooltips(doc = document, { isLearning = () => false, onEx
   queueLabels();
 
   // a click on a dotted term opens the help panel at that entry (ux-spec §3.1)
-  doc.addEventListener('click', (e) => { const t = e.target.closest && e.target.closest('.term[data-tip]'); if (t) onExplain(t.dataset.tip); });
-  return { hide, isOpen: () => !!current, currentKey: () => (current ? current.dataset.tip : null), element: el };
+  doc.addEventListener('click', (e) => { const t = e.target.closest && e.target.closest('.term[data-tip]'); if (t) onExplain(explainKey(t.dataset.tip)); });
+  return { hide, isOpen: () => !!current, currentKey: () => (current ? explainKey(current.dataset.tip) : null), element: el };
 }

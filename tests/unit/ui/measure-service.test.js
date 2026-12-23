@@ -256,3 +256,17 @@ test('band label drops the name its single chip already shows', async () => {
   assert.equal(bandLabel({ label: 'Measure P1', names: ['Main L', 'Main R', 'Sub'] }), 'Measure P1');
   assert.equal(bandLabel({ label: 'Level check Main L', names: ['Main R'] }), 'Level check Main L');
 });
+
+test('live-run texts: capture-gap has its own cause/action; the watchdog shows the level (from the last ramp level if the engine sends none)', async () => {
+  const { ladderAbortText, watchdogText } = await import('../../../src/ui/services/ladder.js');
+  const nameOf = (o) => ({ 0: 'Main L', 1: 'Main R', 2: 'Sub' }[o]);
+  const cg = ladderAbortText({ code: 'capture-gap', channel: null, levelDbfs: null }, nameOf, { lastLevelDbfs: -41.2, lastOut: 1 }).text;
+  assert.match(cg, /Stopped at −41\.2 dBFS: the recording lost audio/); assert.doesNotMatch(cg, /failed on a driver/);
+  assert.match(ladderAbortText({ code: 'capture-late', channel: null }, nameOf).text, /started the recording too late\. That's on our side/);
+  assert.match(ladderAbortText({ code: 'capture-gap', message: 'microphone track ended' }, nameOf).text, /microphone disappeared/);
+  const wd = ladderAbortText({ code: 'watchdog-tripped', channel: null, levelDbfs: null }, nameOf, { lastLevelDbfs: -38, lastOut: 2 }).text;
+  assert.match(wd, /watchdog on Sub at −38\.0 dBFS/); assert.doesNotMatch(wd, /—/);
+  assert.doesNotMatch(ladderAbortText({ code: 'watchdog-tripped', channel: 0 }, nameOf).text, / at — dBFS/, 'no level known: no "at —"');
+  assert.match(watchdogText('mic-peak', 'Main L', -40), /on Main L at −40\.0 dBFS/);
+  assert.match(ladderAbortText({ code: 'weird-new', channel: 0, levelDbfs: -45 }, nameOf).text, /stopped on Main L at −45\.0 dBFS \(weird-new\)/);
+});

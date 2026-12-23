@@ -8,7 +8,11 @@ const T = {
   // errors (the run is invalid or aborted)
   'input-clipping': 'The mic input clipped. Lower the output level or the mic gain, then measure again.',
   'clock-discontinuity': 'A clock slip or dropout was detected, or the mic moved during the run. Measure again.',
-  'capture-gap': 'The recording had a gap, so the run was aborted. Measure again.',
+  // UX final texts after BUG-056 (worker-engine root cause: capture-late is ours, capture-gap is a real dropout)
+  'capture-gap': (m) => (/microphone track ended/i.test(String(m?.message ?? m?.analysis?.errorMessages?.[0] ?? ''))
+    ? 'The microphone disappeared during the recording (unplugged or switched off), so the run was discarded. Nothing was saved. Reconnect it, choose it again in Setup, then measure again.'
+    : "The recording lost audio for a moment (a dropout in the audio stream), so the run was discarded. Nothing was saved. Possible causes: the computer was very busy, the audio interface or USB connection briefly dropped out, or the device's buffer is set very small. Close heavy apps or browser tabs, check the cable, then measure again. If it repeats, keep the session file and report it."),
+  'capture-late': "einmessen started the recording too late. That's on our side, not your computer; nothing was saved. Measure again. If it repeats, keep the session file and report it.",
   'no-signal': 'No test signal found at the microphone: check the output routing, the mic and the input selection.',
   'latency-exceeds-postroll': 'The system delay is longer than the recording allows. Check for extra latency in the playback chain (large buffers, plug-ins).',
   'arrival-spread': 'The speakers’ sound arrives more than 0.5 s apart. Check the routing and any delays in the chain.',
@@ -45,6 +49,7 @@ const SHORT = {
   'drift-residual-high': 'drift residual', 'slip-detection-unreliable': 'unverified', 'arrival-ambiguous': 'arrival ambiguous',
   'arrival-outside-window': 'arrival outside window', 'decay-longer-than-window': 'long decay', 'noise-from-ambient': 'noise from pre-roll',
   'noise-from-spare-row': 'noise from spare row', 'block-lag-step': 'timing jump',
+  'capture-late': 'recording started late', 'capture-gap': 'audio dropout',
 };
 
 /** Strips an engine/spec prefix ("E-19 v1.27: …", "E-16 (v1.9): …") from an unknown code's contracts text. */

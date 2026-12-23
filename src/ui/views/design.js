@@ -209,6 +209,9 @@ function DesignMain() {
   const tPanels = useMemo(() => targetPanels(r, rB, session), [r, rB, session]);
   const [predWin, setPredWin] = useState(null);   // null = auto-fit
   const pPanels = useMemo(() => predictionPanels(r, rB, showBefore, predWin, session), [r, rB, showBefore, predWin, session]);
+  // §15.3: below 700 px tall the two plots become tabs instead of two squeezed stacks
+  const short = useStore((s) => (s.ui.vh ?? (typeof window !== 'undefined' ? window.innerHeight : 900)) < 700);
+  const [plotTab, setPlotTab] = useState('target');
   if (n < 1) {   // ux-spec §6.1 (D-047/D-048): only when no usable take is left
     return html`<${Empty} icon="◇" line=${allUnverified ? 'All takes are unverified. Measure again, or use a take anyway (Measure → take menu).' : 'No usable measurement yet. Measure at least one position (5–7 recommended).'}
       action=${html`<${Button} kind="primary" tip="nav.measure" onClick=${() => { location.hash = '#/measure'; }}>Go to Measure</${Button}>`} />`;
@@ -243,17 +246,26 @@ function DesignMain() {
         <${Button} kind="quiet small" tip="ctl.design-warning" value=${`${it.code}: ${it.raw}`} testid=${`issue-action-${it.action.kind}`} onClick=${() => runIssueAction(it.action)}>${it.action.label}</${Button}></span>`)}</div>` : null;
     })() : null}
     ${learning ? html`<div class="learn-caption"><div><b>Target:</b> ${PLOT_CAPTIONS.mag}</div><div><b>Prediction:</b> ${PLOT_CAPTIONS.prediction}</div></div>` : null}
-    ${r ? html`<div class="design-plots">
-      <div class="plot-title small"><b data-tip="term.correction-range" tabindex="0">Target & correction</b> <span class="dim">(per channel)</span></div>
-      <div class="plot-area"><${PlotStack} panels=${tPanels} xRange=${range.r} resetRange=${FREQ_PRESETS[range.k] || FREQ_PRESETS.full} syncKey="design"
-        onXRange=${(rr) => setRange({ k: null, r: rr })} fade=${false} computing=${status === 'running'} stale=${services.design.isStale(sel)} heading="Target and correction" testid="design-plot" /></div>
-      ${pPanels.length ? html`<div class="plot-title small"><b data-tip="term.prediction" tabindex="0">Prediction</b> <span class="dim">(summed per input, e.g. L+Sub)</span>
-        <label class="small" data-tip="ctl.show-before"><input type="checkbox" checked=${showBefore} onChange=${(e) => setShowBefore(e.target.checked)} /> measured before</label>
+    ${r ? (() => {
+      const tabs = short && pPanels.length, showT = !tabs || plotTab !== 'prediction', showP = pPanels.length && (!tabs || plotTab === 'prediction');
+      const predCtl = html`<label class="small" data-tip="ctl.show-before"><input type="checkbox" checked=${showBefore} onChange=${(e) => setShowBefore(e.target.checked)} /> measured before</label>
         <div class="segmented mini" role="group" aria-label="Prediction y range">${[[null, 'Fit'], [20, '20'], [30, '30'], [50, '50 dB']].map(([v, l]) => html`<button type="button"
-          aria-pressed=${predWin === v} data-tip="ctl.y-window" data-tip-value=${v ? `Fixed ${v} dB window` : 'Fit to data and target (≥ 20 dB, 5 dB steps)'} onClick=${() => setPredWin(v)}>${l}</button>`)}</div></div>
-      <div class="plot-area"><${PlotStack} panels=${pPanels} xRange=${range.r} resetRange=${FREQ_PRESETS[range.k] || FREQ_PRESETS.full} syncKey="design"
+          aria-pressed=${predWin === v} data-tip="ctl.y-window" data-tip-value=${v ? `Fixed ${v} dB window` : 'Fit to data and target (≥ 20 dB, 5 dB steps)'} onClick=${() => setPredWin(v)}>${l}</button>`)}</div>`;
+      return html`<div class=${`design-plots${tabs ? ' tabbed' : ''}`}>
+      ${tabs ? html`<div class="plot-title small">
+        <div class="segmented mini" role="tablist" aria-label="Design plots" data-testid="design-plot-tabs">
+          <button type="button" role="tab" aria-selected=${showT} aria-pressed=${showT} data-tip="term.correction-range" onClick=${() => setPlotTab('target')}>Target & correction</button>
+          <button type="button" role="tab" aria-selected=${!showT} aria-pressed=${!showT} data-tip="term.prediction" onClick=${() => setPlotTab('prediction')}>Prediction</button></div>
+        <span class="dim">${showT ? '(per channel)' : '(summed per input, e.g. L+Sub)'}</span>${showT ? null : predCtl}</div>`
+      : html`<div class="plot-title small"><b data-tip="term.correction-range" tabindex="0">Target & correction</b> <span class="dim">(per channel)</span></div>`}
+      ${showT ? html`<div class="plot-area"><${PlotStack} key="t" panels=${tPanels} xRange=${range.r} resetRange=${FREQ_PRESETS[range.k] || FREQ_PRESETS.full} syncKey="design"
+        onXRange=${(rr) => setRange({ k: null, r: rr })} fade=${false} computing=${status === 'running'} stale=${services.design.isStale(sel)} heading="Target and correction" testid="design-plot" /></div>` : null}
+      ${showP && !tabs ? html`<div class="plot-title small"><b data-tip="term.prediction" tabindex="0">Prediction</b> <span class="dim">(summed per input, e.g. L+Sub)</span>
+        ${predCtl}</div>` : null}
+      ${showP ? html`<div class="plot-area"><${PlotStack} key="p" panels=${pPanels} xRange=${range.r} resetRange=${FREQ_PRESETS[range.k] || FREQ_PRESETS.full} syncKey="design"
         onXRange=${(rr) => setRange({ k: null, r: rr })} fade=${false} computing=${status === 'running'} heading="Prediction" testid="design-prediction" /></div>` : null}
-    </div>` : html`<${Empty} icon="◌" line=${status === 'running' ? 'Computing…' : 'Not computed yet.'} />`}
+    </div>`;
+    })() : html`<${Empty} icon="◌" line=${status === 'running' ? 'Computing…' : 'Not computed yet.'} />`}
   </div>`;
 }
 

@@ -30,3 +30,12 @@
 .ro-cols { font-size: 9.5px; text-transform: uppercase; letter-spacing: .05em; }
 .ro-row.low { opacity: .5; }
 .ro-cols { font-size: 9.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--text-micro); }
+
+/* §15.4: panels that don't fit at 140 px share one tabbed slot at the bottom of the stack */
+.plot-tabs { flex: none; display: flex; gap: 2px; padding: 2px 6px; border-top: 1px solid var(--border); background: var(--bg-plot); overflow-x: auto; }
+.plot-tabs[hidden] { display: none; }
+.plot-tab { height: 1.25rem; padding: 0 .5rem; border: 1px solid transparent; border-radius: var(--radius-s, 4px); background: none; color: var(--text-dim);
+  font: inherit; font-size: var(--fs-small); cursor: pointer; white-space: nowrap; }
+.plot-tab:hover { color: var(--text); }
+.plot-tab[aria-selected="true"] { color: var(--text); border-color: var(--border); background: var(--bg-selected); }
+.plot-tab:focus-visible { box-shadow: var(--focus-ring); outline: none; }

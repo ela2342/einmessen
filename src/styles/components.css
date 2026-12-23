@@ -85,7 +85,10 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 .topbar.live { border-bottom: 3px solid var(--live); }
 .brand { display: flex; align-items: center; gap: 6px; font-weight: 700; letter-spacing: .02em; white-space: nowrap; }
 .brand .dot { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--primary); }
-.session-btn { max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
+.session-btn { max-width: 200px; display: inline-flex; align-items: center; min-width: 0; }
+.session-btn .session-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }   /* §15.1: the name truncates, ▾ stays */
+.session-btn .session-caret { flex: none; white-space: pre; }
+.learning-chip .lc-short { display: none; }
 .stepnav { display: flex; align-items: stretch; height: 100%; margin-left: var(--sp-2); min-width: 0; }
 .step { display: flex; align-items: center; gap: 6px; padding: 0 12px; border: 0; background: transparent; color: var(--text-dim);
   cursor: pointer; border-bottom: 2px solid transparent; white-space: nowrap; height: 100%; }
@@ -303,11 +306,12 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
   .output-panel.live .lvl, .output-panel .cap { display: none; }   /* the level goes first (UX R7) */
   .output-panel.live .chips.multi { display: none; }   /* BUG-050: all-driver chips of a run; a single chip names the speaker and stays */
   .output-panel.live .ramp-left { display: none; }   /* E-70: "ramping up…" stays, the seconds move into its tooltip */
-  .topbar.live .learning-chip { display: none; }
+  .topbar.live .learning-chip .lc-long { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .topbar.live .learning-chip .lc-short { display: inline; }
 }
 @container topbar (max-width: 960px) {
   .output-panel.live .chips { display: none; }
-  .topbar .session-btn { display: none; }
+  .topbar .session-btn .session-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }   /* §15.1: an icon menu ▾ (name in the tooltip) */
   .stepnav .step .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .step { padding: 0 8px; }
 }
@@ -316,7 +320,8 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
   .output-panel .state-long { display: none; } .output-panel .state-short { display: inline; }
   .output-panel .lvl-btn { display: none; }
   .brand .brand-name { display: none; }
-  .learning-chip { display: none; }
+  .learning-chip .lc-long { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }   /* §15.1: icon only */
+  .learning-chip .lc-short { display: inline; }
 }
 @media (max-width: 1023px) {
   .stepnav .step .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }   /* still named for AT */
@@ -371,7 +376,7 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 @media (max-width: 767px) { .dock { height: var(--dock-strip-h); } }
 .dock-spl { display: flex; flex-direction: column; padding: 6px var(--sp-3); border-right: 1px solid var(--border); min-width: 0; overflow: hidden; }
 .dock.strip .dock-spl { flex-direction: row; align-items: center; gap: var(--sp-2); padding: 0 var(--sp-2); }
-.spl-label { display: flex; align-items: center; gap: 4px; font-size: var(--fs-small); color: var(--text-dim); min-height: 20px; }
+.spl-label { display: flex; align-items: center; gap: 4px; font-size: var(--fs-small); color: var(--text-dim); min-height: 20px; position: relative; z-index: 1; }   /* the big digits (line-height 1) overflow upward; the label stays hoverable */
 .run-badge { margin-left: auto; color: var(--live); font-weight: 700; font-family: var(--font-num); white-space: nowrap; }
 .spl-big { font-size: var(--fs-spl); line-height: 1; font-weight: 700; border: 0; background: transparent; text-align: left; padding: 0; cursor: pointer; color: var(--text); }
 .dock.strip .spl-big { font-size: var(--fs-spl-strip); }
@@ -478,7 +483,7 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 .input-chip .text-input { width: 4.5em; text-align: center; }
 .icon-btn { border: 0; background: transparent; color: var(--text-dim); cursor: pointer; padding: 0 4px; font-size: var(--fs-mid); line-height: 1; }
 .icon-btn:hover { color: var(--text); }
-.speaker-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: var(--sp-2); }
+.speaker-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));   /* §15.4 fluid cards */ gap: var(--sp-2); }
 .speaker-card { border: 1px solid var(--border); border-left: 3px solid var(--ch, var(--ch-other)); border-radius: var(--radius-l); background: var(--bg-panel);
   padding: var(--sp-2); display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .speaker-card[data-issue="error"] { border-color: var(--error); border-left-color: var(--ch, var(--ch-other)); }
@@ -622,4 +627,21 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 .topbar.band-compact .output-panel .lvl-extra, .topbar.band-compact .output-panel .ramp-left,
 .topbar.band-compact .output-panel .bar, .topbar.band-compact .output-panel .chips.multi { display: none; }
 .topbar.band-min .output-panel .lvl, .topbar.band-min .output-panel .clock, .topbar.band-min .output-panel .chips,
-.topbar.band-min .learning-chip, .topbar.band-min .brand .brand-name { display: none; }
+.topbar.band-min .brand .brand-name { display: none; }
+.topbar.band-min .learning-chip .lc-long { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.topbar.band-min .learning-chip .lc-short { display: inline; }
+
+/* §15.3: below 700 px tall the guide strip is a `Next ▸` button in the top bar; it yields first when the bar is full */
+.topbar .guide-next { flex: none; white-space: nowrap; color: var(--primary); font-weight: 600; }
+.topbar.guide-hide .guide-next { display: none; }
+
+/* §15.4 tables: scroll horizontally inside their own container, never the page; row names stay visible (sticky) */
+.ladder-grid { overflow-x: auto; max-width: 100%; }
+.ladder-grid .lg-row { min-width: max-content; }
+.ladder-grid .lg-row > :first-child { position: sticky; left: 0; z-index: 1; background: var(--bg-panel); }
+.matrix-wrap { max-width: 100%; min-width: 0; }
+.routing-matrix tr > :first-child { position: sticky; left: 0; z-index: 1; background: var(--bg-panel); }
+.routing-matrix tr[data-issue="error"] > :first-child { background: linear-gradient(var(--error-bg), var(--error-bg)), var(--bg-panel); }
+/* §15.1 step 1: the venue name truncates (full name in the tooltip), then the button is ▾ only */
+.topbar.venue-short .session-btn { max-width: 96px; }
+.topbar.venue-icon .session-btn .session-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

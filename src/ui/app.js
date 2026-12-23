@@ -11,7 +11,7 @@ import { createSessionService } from './services/session.js';
 import { setHpRule, reprojectSetup } from './services/routing.js';
 import { setDriverStyles, driverStyleMap } from './plot/styles.js';
 import { createAudioService, resolveAdapter } from './services/audio.js';
-import { TopBar } from './components/topbar.js';
+import { TopBar, GUIDE_BUTTON_MAX_VH } from './components/topbar.js';
 import { StopButton } from './components/output.js';
 
 /** D-051 §15.2: below 800 × 600 a non-blocking, dismissible notice (CSS shows it only there). */
@@ -122,7 +122,8 @@ function Guide() {
   const dismissed = useStore((s) => s.ui.guideDismissed);
   const learning = useStore((s) => !!s.ui.learning);
   const route = useStore((s) => s.route);
-  if (!g || dismissed) return null;
+  const short = useStore((s) => (s.ui.vh ?? window.innerHeight) < GUIDE_BUTTON_MAX_VH);   // §15.3: a `Next ▸` button in the top bar instead
+  if (!g || dismissed || short) return null;
   const guide = JSON.parse(g);
   return html`<div class=${`guide${learning ? ' two' : ''}`} data-testid="guide"><span class="label" data-tip="ctl.guide" tabindex="0">Next</span>
     <span class="text" data-tip=${learning && guide.why ? 'ctl.guide' : undefined} data-tip-value=${learning && guide.why ? guide.why : undefined}>${guide.text.replace(/^Next: /, '')}${learning ? html`<span class="why dim small">${guide.why}</span>` : null}</span>
@@ -140,7 +141,7 @@ if (typeof window !== 'undefined') {
 function App() {
   const route = useStore((s) => s.route);
   const hasSession = useStore((s) => !!s.session);
-  const showGuide = useStore((s) => !!s.session && !s.ui.guideDismissed);
+  const showGuide = useStore((s) => !!s.session && !s.ui.guideDismissed && (s.ui.vh ?? window.innerHeight) >= GUIDE_BUTTON_MAX_VH);
   const booted = useStore((s) => !!s.ui.booted);
   const dash = hasSession && route === 'dashboard';   // D-041: the dashboard IS the monitor dock, maximised (no second copy)
   return html`<div class=${`app${showGuide ? '' : ' no-guide'}${dash ? ' route-dashboard' : ''}`}>

@@ -112,11 +112,13 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
       if (e && e.code === 'programme-input-lost') { setAudio((x) => ({ ...x, programme: x.programme ? { ...x.programme, lost: true } : { lost: true } })); return; }
       if (e && e.code === 'watchdog-tripped') {
         // E-14b (ux-spec §5.6): stop, banner, the ladder becomes stale; the engine has disarmed the governor
-        const pl = get().audio.playing;
+        const pl = get().audio.playing, ck = get().audio.checked;
         const driver = pl && pl.names && pl.names.length === 1 ? pl.names[0] : null;
+        // the governor-checked level that was playing (never the UI's intent, BUG-047)
+        const lvWd = ck && ck.playing ? Math.max(...ck.outs.map((o) => ck.levelDbfsRms[o]).filter(Number.isFinite)) : null;
         stopAll('watchdog');
         store.set((s) => {
-          let n = setIn(s, ['ui', 'banner'], { kind: 'error', text: watchdogText(e.reason, driver), code: `watchdog-tripped (${e.reason || '?'})` });
+          let n = setIn(s, ['ui', 'banner'], { kind: 'error', text: watchdogText(e.reason, driver, Number.isFinite(lvWd) ? lvWd : null), code: `watchdog-tripped (${e.reason || '?'})` });
           return n;
         });
         for (const fn of watchdogListeners) { try { fn(e); } catch { /* listeners never break the stop path */ } }   // the ladder becomes stale

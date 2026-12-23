@@ -12,6 +12,7 @@ import { chClass } from '../state/selectors.js';
 import { engine } from '../services/engine.js';
 import { interimLabel, q10Trend, firstResultEtaS } from '../services/measure.js';
 import { channelCurves } from '../analyze/compute.js';
+import { genTip } from '../tips-gen.js';
 import { activeTakeMap } from '../state/takes.js';
 
 const WARN_CHIPS = { 'hf-preliminary': ['HF preliminary', 'term.hf-preliminary'], unsettled: ['unsettled', 'term.unsettled'], 'drift-provisional': ['drift provisional', 'term.drift-provisional'] };
@@ -89,7 +90,7 @@ export function RunMonitor() {
     <div class="rm-body">
       <div class="rm-main">
         <div class="plot-title small"><b data-tip="term.interim-result" data-term="term.interim-result" tabindex="0">Separated per driver</b>
-          <span class="dim">1/6 oct · magnitude</span>
+          <span class="dim"><span data-tip=${genTip('oct', '1/6 oct')} tabindex="0">1/6 oct</span> · <span data-tip="term.magnitude" tabindex="0">magnitude</span></span>
           ${worst ? html`<span class=${`status ${worst.cls}`} data-tip=${final ? 'term.interim-result' : 'term.convergence'} tabindex="0">${worst.text}</span>` : null}
           ${stopped ? html`<span class="status error">Stopped — not saved</span>` : phase === 'analysing' ? html`<span class="dim">Analysing… (drift correction, final separation)</span>` : null}
           <span class="rm-tabs">${[['Phase', 'Phase'], ['Group delay', 'GD'], ['Impulse response', 'IR']].map(([t, sh]) => html`<button type="button" class="chip-toggle mini" aria-disabled="true" data-tip="term.interim-result"

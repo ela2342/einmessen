@@ -9,6 +9,7 @@ import { PlotStack, RangePresets } from '../plot/stack.js';
 import { FREQ_PRESETS, TIME_PRESETS, nearestIndex } from '../plot/data.js';
 import { chClass } from '../state/selectors.js';
 import { legacyDriverId } from '../state/topology.js';
+import { genTip } from '../tips-gen.js';
 import { channelName } from '../plot/styles.js';
 import { num, ms as fmtMs, freq } from '../format.js';
 import { engine } from '../services/engine.js';
@@ -203,7 +204,7 @@ function AnalyzeRail() {
     </div>
     <div class="section-title" data-tip="term.smoothing" tabindex="0">Smoothing <span class="dim">(1/n oct)</span></div>
     <div class="panel-pad"><div class="segmented compact" role="group" aria-label="Smoothing">${SMOOTH_KEYS.map((k) => html`<button type="button" aria-pressed=${st.smoothing === k}
-      aria-label=${SMOOTHING_LABELS[k]} data-tip=${k === 'var' ? 'term.var-smoothing' : 'term.smoothing'} data-tip-value=${k === 'none' ? 'No smoothing' : k === 'var' ? 'Variable: 1/24 → 1/6 → 1/3 oct' : `${k} octave`}
+      aria-label=${SMOOTHING_LABELS[k]} data-tip=${genTip('oct', SMOOTH_SHORT[k])} data-tip-value=${k === 'none' ? 'No smoothing' : k === 'var' ? 'Variable: 1/24 → 1/6 → 1/3 oct' : `${k} octave`}
       onClick=${() => setAnalyze({ smoothing: k })}>${SMOOTH_SHORT[k]}</button>`)}</div></div>`;
 }
 
@@ -239,7 +240,7 @@ function AnalyzeMain({ ids }) {
       <span class="spacer"></span>
       ${anyUncal ? html`<span class="status warn" data-tip="term.uncalibrated" tabindex="0">! uncalibrated</span>` : null}
       ${st.tab === 'freq' ? html`<span class="dim small" data-tip="metric.measured-full-period" tabindex="0" data-testid="analyze-basis">measured (steady state, full period)</span>` : null}
-      ${st.tab === 'freq' ? html`<span class="dim small" data-tip="term.smoothing" tabindex="0">${SMOOTHING_LABELS[st.smoothing]} smoothing</span>` : null}
+      ${st.tab === 'freq' ? html`<span class="dim small"><span data-tip=${genTip('oct', SMOOTHING_LABELS[st.smoothing])} tabindex="0">${SMOOTHING_LABELS[st.smoothing]}</span> <span data-tip="term.smoothing" tabindex="0">smoothing</span></span>` : null}
     </div>
     ${learning ? html`<div class="learn-caption">${(st.tab === 'freq' ? st.panels : [st.irMode]).map((k) => PLOT_CAPTIONS[k] ? html`<div><b>${PANEL_LABEL[k] || k.toUpperCase()}:</b> ${k === 'mag' ? PLOT_CAPTIONS.magNoTarget : PLOT_CAPTIONS[k]}</div>` : null)}</div>` : null}
     ${res.status === 'paused' ? html`<${Msg} kind="warn" text="Plots are paused while output plays." fix="They update when the output has ended (nothing heavy runs during output)." />` : null}

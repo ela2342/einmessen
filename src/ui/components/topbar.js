@@ -2,7 +2,7 @@
 import { html } from '../html.js';
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { useStore, services, setUi, setLearning } from '../context.js';
-import { stepBadges } from '../state/selectors.js';
+import { stepBadges, nextGuide } from '../state/selectors.js';
 import { ROUTES } from '../state/store.js';
 import { OutputPanel, StopButton, OutputStatus } from './output.js';
 
@@ -41,8 +41,8 @@ function SessionMenu() {
   if (!session) return null;
   const act = (fn) => () => { setOpen(false); fn(); };
   return html`<div class="menu-wrap" ref=${ref}>
-    <button type="button" class="btn quiet session-btn" aria-haspopup="menu" aria-expanded=${open} data-tip="ctl.session-menu"
-      onClick=${() => setOpen(!open)} data-testid="session-menu">${session.name} ▾</button>
+    <button type="button" class="btn quiet session-btn" aria-haspopup="menu" aria-expanded=${open} data-tip="ctl.session-menu" data-tip-value=${session.name}
+      onClick=${() => setOpen(!open)} data-testid="session-menu"><span class="session-name">${session.name}</span><span class="session-caret"> ▾</span></button>
     ${open ? html`<div class="menu" role="menu">
       <button role="menuitem" class="menu-item" data-tip="ctl.rename-session" onClick=${act(() => setUi({ dialog: { kind: 'rename' } }))}>Rename…</button>
       <button role="menuitem" class="menu-item" data-tip="ctl.export-session" onClick=${act(() => services.session.exportFile())}>Export session file…<kbd>Ctrl/Cmd+S</kbd></button>
@@ -60,7 +60,24 @@ const FAVICON_LIVE = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/sv
 function LearningChip() {
   const on = useStore((s) => !!s.ui.learning);
   return html`<button type="button" class=${`btn quiet small learning-chip${on ? ' on' : ''}`} aria-pressed=${on} data-tip="ctl.guidance"
-    data-tip-value=${on ? 'Learning: extra explanations are shown.' : 'Pro: no extra explanations.'} onClick=${() => setLearning(!on)}>${on ? 'Learning' : 'Pro'}</button>`;
+    data-tip-value=${on ? 'Learning: extra explanations are shown.' : 'Pro: no extra explanations.'} onClick=${() => setLearning(!on)}>
+    <span class="lc-long">${on ? 'Learning' : 'Pro'}</span><span class="lc-short" aria-hidden="true">${on ? 'L' : 'P'}</span></button>`;   // §15.1: icon-only when the bar is full
+}
+
+/** §15.3: below 700 px tall the guide strip collapses into this button (hidden by the yield logic when there's no room). */
+export const GUIDE_BUTTON_MAX_VH = 700;
+const guideKey = (s) => { const g = s.session && !s.ui.guideDismissed ? nextGuide(s) : null; return g ? JSON.stringify(g) : null; };
+function GuideNext() {
+  const short = useStore((s) => (s.ui.vh ?? (typeof window !== 'undefined' ? window.innerHeight : 900)) < GUIDE_BUTTON_MAX_VH);
+  const g = useStore(guideKey);
+  const route = useStore((s) => s.route);
+  if (!short || !g) return null;
+  const guide = JSON.parse(g);
+  const text = guide.text.replace(/^Next: /, '');
+  const go = guide.action && guide.action.route !== route;
+  return html`<button type="button" class="btn quiet small guide-next" data-testid="guide-next" data-tip="ctl.guide"
+    data-tip-value=${`Next: ${text}${guide.why ? ` ${guide.why}` : ''}${go ? ` Click: ${guide.action.label}.` : ' Click: all guides.'}`}
+    onClick=${() => { if (go) location.hash = `#/${guide.action.route}`; else setUi({ help: { tab: 'guides', key: null } }); }}>Next ▸</button>`;
 }
 
 export function TopBar() {
@@ -78,6 +95,7 @@ export function TopBar() {
   // BUG-054 / §15.1 yield order, MEASURED: 0 = full, 1 = nav numbers, 2 = + venue name short and band extras hidden,
   // 3 = + band level/clock into the tooltip. STOP and the band's state word never yield.
   const [yieldLevel, setYieldLevel] = useState(0);
+  const [preLevel, setPreLevel] = useState(0);   // 0 all, 1 no Next button, 2 venue truncated, 3 venue ▾ only
   useEffect(() => {
     const el = left.current;
     if (!el || typeof ResizeObserver === 'undefined') return undefined;
@@ -90,18 +108,24 @@ export function TopBar() {
     // While compact, expand tentatively and synchronously, measure, restore: a forced layout, no paint in between.
     const LEVELS = [[], ['nav-compact'], ['nav-compact', 'band-compact'], ['nav-compact', 'band-compact', 'band-min']];
     const ALL = ['nav-compact', 'band-compact', 'band-min'];
+    const PRE = [[], ['guide-hide'], ['guide-hide', 'venue-short'], ['guide-hide', 'venue-icon']], PRE_ALL = ['guide-hide', 'venue-short', 'venue-icon'];
     const check = () => {
       if (!el.isConnected) return;
       const header = el.parentElement;
-      const had = ALL.filter((c) => header.classList.contains(c));
-      // try each level on the live layout (forced layout, no paint in between), take the first that fits
-      let pick = LEVELS.length - 1;
-      for (let i = 0; i < LEVELS.length; i++) {
+      const had = [...ALL, ...PRE_ALL].filter((c) => header.classList.contains(c));
+      // try each level on the live layout (forced layout, no paint in between), take the first that fits.
+      // Before level 1 (§15.1/§15.3): the `Next ▸` button goes, then the venue name truncates, then becomes ▾ only.
+      // These sub-steps don't change the level numbers (data-yield).
+      let pick = LEVELS.length - 1, pre = PRE.length - 1;
+      outer: for (let i = 0; i < LEVELS.length; i++) {
         for (const c of ALL) header.classList.toggle(c, LEVELS[i].includes(c));
-        if (excess() <= 1) { pick = i; break; }
+        for (let j = i === 0 ? 0 : PRE.length - 1; j < PRE.length; j++) {
+          for (const c of PRE_ALL) header.classList.toggle(c, PRE[j].includes(c));
+          if (excess() <= 1) { pick = i; pre = j; break outer; }
+        }
       }
-      for (const c of ALL) header.classList.toggle(c, had.includes(c));
-      setCompact(pick >= 1); setYieldLevel(pick);
+      for (const c of [...ALL, ...PRE_ALL]) header.classList.toggle(c, had.includes(c));
+      setCompact(pick >= 1); setYieldLevel(pick); setPreLevel(pre);
     };
     const ro = new ResizeObserver(check);
     const observeAll = () => {
@@ -116,12 +140,13 @@ export function TopBar() {
     check();
     return () => { ro.disconnect(); mo.disconnect(); };
   }, []);
-  return html`<header class=${`topbar${live ? ' live' : ''}${compact ? ' nav-compact' : ''}${yieldLevel >= 2 ? ' band-compact' : ''}${yieldLevel >= 3 ? ' band-min' : ''}`} data-testid="topbar"
-    data-nav-compact=${compact ? 'true' : 'false'} data-yield=${yieldLevel}>
+  return html`<header class=${`topbar${live ? ' live' : ''}${compact ? ' nav-compact' : ''}${yieldLevel >= 2 ? ' band-compact' : ''}${yieldLevel >= 3 ? ' band-min' : ''}${preLevel >= 1 ? ' guide-hide' : ''}${preLevel === 2 ? ' venue-short' : ''}${preLevel >= 3 ? ' venue-icon' : ''}`} data-testid="topbar"
+    data-nav-compact=${compact ? 'true' : 'false'} data-yield=${yieldLevel} data-yield-pre=${preLevel}>
     <div class="topbar-left" ref=${left}>   <!-- BUG-020: everything here gives way first (shrinks to nothing before STOP or the output state) -->
       <a class="brand" href="#/" data-tip="term.local-only"><span class="dot" aria-hidden="true"></span><span class="brand-name">einmessen</span></a>
       <${SessionMenu} />
       <${StepNav} />
+      <${GuideNext} />
       <div class="spacer"></div>
       <${LearningChip} />
     </div>

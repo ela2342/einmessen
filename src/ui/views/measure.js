@@ -291,7 +291,7 @@ function RunPanel() {
     ${meas.phase === 'countdown' ? html`<p class="countdown-note">Starts in <span class="num">${Math.max(0, Math.ceil((meas.countdownEndsAt - Date.now()) / 1000))}</span> s · <span class="dim">Esc cancels</span></p>` : null}
     ${meas.phase === 'playing' && meas.progress ? html`<${Progress} pr=${meas.progress} what=${runWhat} />` : null}
     ${meas.phase === 'analysing' ? html`<p class="analysing"><span class="spinner" aria-hidden="true"></span> Analysing… <span class="dim small">Esc cancels</span></p>` : null}
-    ${err ? html`<${Msg} kind="error" text=${err.code === 'refused' ? err.message : `Measurement ${p.id} failed: ${codeText(err.code)}`} fix=${err.code === 'refused' ? null : err.message} />` : null}
+    ${err ? html`<${Msg} kind="error" text=${err.code === 'refused' ? err.message : `Measurement ${p.id} failed: ${codeText(err.code, err)}`} fix=${err.code === 'refused' ? null : err.message} />` : null}
   </section>`;
 }
 

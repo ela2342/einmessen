@@ -1,4 +1,7 @@
 import { SAMPLE_RATES } from '../../contracts/constants.js';
+
+/** Interim until BUG-055 (D-035 in the live adapter): the live rate this version opens. */
+export const LIVE_RATE_V1 = 48000;
 import { validateTopology } from '../../contracts/session.js';
 import { topologyIssueText, topologyFromChannels, checkProgress } from './topology.js';
 import { num, int, ms as fmtMs } from '../format.js';
@@ -20,8 +23,11 @@ export function deviceProblems(state) {
   const out = [];
   const kHz = (r) => (r / 1000).toLocaleString('en', { maximumFractionDigits: 1 });
   const thin = (r) => String(r).replace(/\B(?=(\d{3})+(?!\d))/g, '\u2009');
-  if (!SAMPLE_RATES.includes(info.sampleRate)) {
-    out.push({ text: `Sample rate is ${thin(info.sampleRate)} Hz. Supported: 44.1, 48, 96 kHz.`, fix: 'Change the interface rate (on macOS: Audio MIDI Setup), then Re-open audio.' });
+  // Interim (orchestrator ruling until BUG-055, ux-spec §1.4/§6.2; architect: strict = [48000] for now): this version opens the
+  // device at 48 kHz only. Back to SAMPLE_RATES (D-035) once BUG-055 is verified.
+  if (info.sampleRate !== LIVE_RATE_V1 && !(a.adapterKind !== 'webaudio' && SAMPLE_RATES.includes(info.sampleRate))) {
+    out.push({ text: `The device runs at ${thin(info.sampleRate)} Hz. This version opens the device at 48 kHz; 44.1 and 96 kHz follow.`,
+      fix: 'Set the device to 48 kHz in your system\u2019s audio settings (on macOS: Audio MIDI Setup → your device → Format), then Re-open audio.' });
   } else {
     const measuredAt = Object.values(state.measurements || {}).map((m) => m && m.sampleRate).find(Boolean);
     if (measuredAt && measuredAt !== info.sampleRate) {
@@ -120,7 +126,7 @@ export function nextGuide(state) {
   const go = (route, label) => ({ route, label });
   // UX P1-1: while something runs, the strip names that action (no stale "next" step)
   const mp = state.measure?.phase;
-  if (state.ladder?.phase === 'running') return { text: 'Ladder running — keep quiet.', why: 'Each speaker is raised step by step while the mic checks it follows. Esc stops.', action: null };
+  if (state.ladder?.phase === 'running') return { text: 'Ladder running — keep quiet.', why: 'Each speaker rises slowly (0.6 dB/s) while the mic checks it follows. Esc stops.', action: null };
   if (mp === 'countdown' || mp === 'playing' || mp === 'analysing') {
     const pid = state.measure.activePositionId;
     return { text: mp === 'analysing' ? `Analysing ${pid || 'the run'}…` : `Measuring ${pid || ''} — keep quiet · Esc stops.`.replace('  ', ' '), why: 'Noise and movement in the room end up in the result.', action: null };
@@ -139,7 +145,7 @@ export function nextGuide(state) {
     if (idp && idp.checked === 0 && !s.setup?.levelLadder) return { text: 'Next: identify each output (a quiet 1 s burst each), then run the level ladder.',
       why: 'Confirms every speaker is where you think it is before anything gets louder.', action: go('setup', 'Go to Setup') };
     return { text: s.setup?.levelLadder ? 'Next: repeat the level ladder.' : 'Next: run the level ladder.',
-      why: 'Before measuring, each speaker is raised step by step while the mic checks it follows.', action: go('setup', 'Go to Setup') };
+      why: 'Before measuring, each speaker rises slowly from −50 dBFS while the mic checks it follows.', action: go('setup', 'Go to Setup') };
   }
   const todo = [...(s.positions || [])].sort((x, y) => x.order - y.order).filter((p) => !p.excluded && !done.has(p.id));
   if (!s.positions?.length || todo.length) {

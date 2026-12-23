@@ -9,7 +9,8 @@ test('every measurement code has a UI text without spec references', () => {
     assert.ok(MEASUREMENT_TEXT_CODES.includes(code), `no UI text for ${code}`);
     const t = measurementCodeText(code, null);
     assert.doesNotMatch(t, /\b[EFD]-\d+|\bv1\.\d+/, `${code}: ${t}`);
-    assert.ok(t.length > 10 && t.length <= 200, code);
+    // UX-reviewed: a dropout text names its possible causes (capture-gap, 384); everything else stays short
+    assert.ok(t.length > 10 && t.length <= (code === 'capture-gap' ? 420 : 200), `${code}: ${t.length}`);
   }
 });
 

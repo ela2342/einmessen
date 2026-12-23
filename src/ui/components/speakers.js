@@ -12,6 +12,7 @@ import { effective } from '../services/level.js';
 import { num } from '../format.js';
 import { validateTopology } from '../../contracts/session.js';
 import * as T from '../state/topology.js';
+import { genTip } from '../tips-gen.js';
 
 const VIEW_KEY = 'einmessen.routingView';
 const IDENTIFY_ASK_MS = 60_000;
@@ -480,7 +481,7 @@ function EdgeChip({ d, side, topo, issues, edgeOpen, setEdgeOpen }) {
       : `⛨ ${e.kind === 'protect-hp' ? 'HP' : 'LP'} ${fmtHz(e.fcHz)} LR${e.order} ${PHASE_SHORT[e.phase]}`;
   const users = e ? T.edgeUsers(topo, e.id) : [];
   return html`<button type="button" class=${`edge-chip ${e ? e.kind : 'open'}${open ? ' open' : ''}`} aria-expanded=${open}
-    data-tip=${side === 'low' ? 'term.xo-low' : 'term.xo-high'} data-edge=${e ? e.id : undefined} data-issue=${worst(list) || undefined}
+    data-tip=${e ? genTip('xo', label) : side === 'low' ? 'term.xo-low' : 'term.xo-high'} data-edge=${e ? e.id : undefined} data-issue=${worst(list) || undefined}
     data-tip-value=${e && e.kind === 'crossover' ? `${names[e.id]}${users.length > 1 ? ` · shared by ${users.map((u) => `${u.driver.name} (${u.side})`).join(', ')}` : ''}.` : undefined}
     data-testid=${`edge-${d.name}-${side}`}
     onMouseEnter=${() => e && highlightEdge(e.id, true)} onMouseLeave=${() => e && highlightEdge(e.id, false)}
@@ -773,9 +774,9 @@ function MatrixView({ topo, issues, commit, setup, allowed, maxOut, asking, setA
             ${shared ? html`<span class="chip sigma" data-tip="term.shared-driver" tabindex="0">Σ</span>` : null}
             <${IssueMark} list=${list.filter((i) => i.code !== 'shared-driver')} topo=${topo} /></td>
           <td data-cell=${`${ri},1`}><${OutSelect} d=${d} topo=${topo} allowed=${allowed} blockedWhy=${blockedWhy} maxOut=${maxOut} commit=${commit} issue=${worst(list.filter((i) => i.field === 'out'))} /></td>
-          <td data-cell=${`${ri},2`}><button type="button" class="edge-chip" data-tip="term.xo-low" data-edge=${d.band.low || undefined}
+          <td data-cell=${`${ri},2`}><button type="button" class="edge-chip" data-tip=${d.band.low ? genTip('xo', edgeCell(d, 'low')) : 'term.xo-low'} data-edge=${d.band.low || undefined}
             onClick=${() => setEdgeOpen(edgeOpen === (d.band.low || `${d.id}:low`) ? null : (d.band.low || `${d.id}:low`))}>${edgeCell(d, 'low')}</button></td>
-          <td data-cell=${`${ri},3`}><button type="button" class="edge-chip" data-tip="term.xo-high" data-edge=${d.band.high || undefined}
+          <td data-cell=${`${ri},3`}><button type="button" class="edge-chip" data-tip=${d.band.high ? genTip('xo', edgeCell(d, 'high')) : 'term.xo-high'} data-edge=${d.band.high || undefined}
             onClick=${() => setEdgeOpen(edgeOpen === (d.band.high || `${d.id}:high`) ? null : (d.band.high || `${d.id}:high`))}>${edgeCell(d, 'high')}</button></td>
           <td class="r" data-cell=${`${ri},4`}><input class="text-input slim num" type="number" step="0.5" min="-20" max="0" value=${d.trimDb} aria-label=${`${d.name} trim`} data-tip="ctl.trim"
             onChange=${(e) => { const v = parseFloat(e.target.value); if (v <= 0 && v >= -20) commit(T.setDriver(topo, d.id, { trimDb: v })); }} /></td>

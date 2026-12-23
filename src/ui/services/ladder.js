@@ -1,5 +1,5 @@
 // Level ladder (E-14b, engine runLevelLadder; ux-spec §5.6): pink on one driver at a time, −50 dBFS up to the cap in
-// 2 s steps, the mic must follow. Required before any measurement; the result is stored in the session
+// E-70: per driver a hold at −50, a 0.6 dB/s ramp, a hold at the top, then all together; the mic must follow. Required before any measurement; the result is stored in the session
 // (session.setup.levelLadder) and checked for staleness by the engine (expectedMicDbfs → 'ladder-stale').
 // Output goes through the audio service as an external playback, so STOP/Esc/hidden tab abort it like any other.
 
@@ -22,12 +22,15 @@ const r1 = (x) => (Number.isFinite(x) ? (Math.round(x * 10) / 10).toFixed(1).rep
  * Abort text per ux-spec §5.6 (cause + action). `fail` = the engine's { code, message, channel, levelDbfs, partial };
  * `nameOf(out)` → driver name. Returns { text, code, raw }.
  */
-export function ladderAbortText(fail, nameOf = (o) => `output ${o + 1}`) {
-  const out = fail.channel;
-  const driver = out === null || out === undefined ? 'a driver' : nameOf(out);
+export function ladderAbortText(fail, nameOf = (o) => `output ${o + 1}`, { lastLevelDbfs = null, lastOut = null } = {}) {
+  const out = fail.channel ?? lastOut;
+  const driver = out === null || out === undefined ? 'the speakers' : nameOf(out);
   const steps = fail.partial?.channels?.[out]?.steps || [];
   const last = steps[steps.length - 1];
-  const level = r1(fail.levelDbfs);
+  // the level that played when it stopped: the engine's, else the last level the checked ramp reported (never "—")
+  const lv = Number.isFinite(fail.levelDbfs) ? fail.levelDbfs : Number.isFinite(lastLevelDbfs) ? lastLevelDbfs : null;
+  const level = r1(lv);
+  const atLevel = lv !== null ? ` at ${level} dBFS` : '';
   let text;
   switch (fail.code) {
     case 'ladder-peak':
@@ -42,7 +45,13 @@ export function ladderAbortText(fail, nameOf = (o) => `output ${o + 1}`) {
     case 'ladder-no-signal':
       text = `✕ Stopped: no sound from ${driver} at the mic. Check routing, amplifier and mute, then repeat.`; break;
     case 'watchdog-tripped':
-      text = `✕ Stopped by the acoustic watchdog on ${driver} at ${level} dBFS. Check the chain, then repeat the level ladder.`; break;
+      text = `✕ Stopped by the acoustic watchdog on ${driver}${atLevel}. Check the chain, then repeat the level ladder.`; break;
+    case 'capture-late':   // BUG-056: einmessen's own timing, not the computer or the chain (UX final text)
+      text = `✕ Stopped${atLevel}: einmessen started the recording too late. That's on our side, not your computer; nothing else plays. Repeat the level ladder. If it repeats, keep the session file and report it.`; break;
+    case 'capture-gap':   // a real dropout in the audio stream (or the mic disappeared)
+      text = /microphone track ended/i.test(String(fail.message || ''))
+        ? `✕ Stopped${atLevel}: the microphone disappeared (unplugged or switched off). Reconnect it, choose it again in Setup, then repeat the level ladder.`
+        : `✕ Stopped${atLevel}: the recording lost audio for a moment (a dropout in the audio stream). Close heavy apps or browser tabs, check the cable, then repeat the level ladder. If it repeats, keep the session file and report it.`; break;
     case 'ladder-no-acoustic-input':
       text = '✕ Stopped: the input hears no room at all (digital loopback or dead input?). Choose the measurement mic as input, then repeat.'; break;
     case 'ladder-stale':
@@ -50,14 +59,14 @@ export function ladderAbortText(fail, nameOf = (o) => `output ${o + 1}`) {
     case 'aborted':
       text = '✕ Level ladder stopped. Nothing else plays; repeat it when ready.'; break;
     default:
-      text = `✕ Level ladder failed on ${driver}. Repeat it.`;
+      text = `✕ Level ladder stopped on ${driver}${atLevel} (${fail.code || 'error'}). Repeat it; if it happens again, keep the session file.`;
   }
   return { text, code: fail.code, raw: fail.message || '' };
 }
 
 /** Watchdog trip reasons (adapter 'error' { code: 'watchdog-tripped', reason }) → banner text (ux-spec §5.6). */
-export function watchdogText(reason, driver) {
-  const on = driver ? ` on ${driver}` : '';
+export function watchdogText(reason, driver, levelDbfs = null) {
+  const on = `${driver ? ` on ${driver}` : ''}${Number.isFinite(levelDbfs) ? ` at ${r1(levelDbfs)} dBFS` : ''}`;
   const what = {
     'mic-peak': `the mic peaked near full scale${on}`,
     'mic-rms-abs': `the mic got far too loud${on}`,
@@ -166,7 +175,8 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
         joint: l.joint ? { ...l.joint, status: 'ok' } : (outs.length > 1 ? { status: 'ok' } : null) }));
       return { ok: true };
     }
-    const err = ladderAbortText(res, nameOf);
+    const lr = get().ladder && get().ladder.ramp;
+    const err = ladderAbortText(res, nameOf, { lastLevelDbfs: lr ? lr.levelDbfs : null, lastOut: lr && lr.out !== null && lr.out !== undefined ? lr.out : null });
     setL((l) => ({ ...l, phase: 'failed', current: null, ramp: null, joint: l.joint && l.joint.status === 'running' && res.channel === null ? { ...l.joint, status: 'failed' } : l.joint, error: err,
       rows: Object.fromEntries(Object.entries(l.rows).map(([o, r]) => [o, Number(o) === res.channel ? { ...r, status: 'failed' } : r])) }));
     return { ok: false, reason: err.text, code: res.code };

@@ -58,6 +58,9 @@ const OPEN_ERROR_TEXT = {
   // UX §6.2: no device-type concepts (D-039); the reason comes from what the engine reports
   'input-not-allowed': { text: (msg) => `This input can\u2019t be used as the measurement mic (${/output device/.test(msg || '') ? 'same device as the output' : 'not allowed by the safety profile'}).`, fix: 'Choose your measurement mic as input, then Open audio.' },
   'input-not-verified': { text: 'The browser opened a different input than the one you chose.', fix: 'Choose the mic again (check the system\u2019s audio settings), then Open audio.' },
+  // interim until BUG-055 (ux-spec §6.2): the rate from the engine's message only, never guessed
+  'sample-rate': { text: (msg) => { const m = /(\d{4,6})\s*Hz/.exec(msg || ''); return m ? `The device runs at ${Number(m[1]).toLocaleString('en').replace(/,/g, '\u2009')} Hz. This version opens the device at 48 kHz (44.1 and 96 kHz follow).` : 'The device doesn\u2019t run at 48 kHz. This version opens the device at 48 kHz (44.1 and 96 kHz follow).'; },
+    fix: 'Set the device to 48 kHz in your system\u2019s audio settings (on macOS: Audio MIDI Setup → your device → Format), then Re-open audio.' },
 };
 
 /** §13.2 refusals of openProgrammeInput: cause + fix (pending UX wording). */

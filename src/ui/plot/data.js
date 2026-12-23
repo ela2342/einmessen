@@ -39,24 +39,70 @@ export function niceStep(span, target = 8) {
 }
 /**
  * Panel heights for a vertical plot stack that must fit `total` css px exactly (UX L2): 1 px separators between panels,
- * panels whose proportional share falls below `floor` get the floor, the others share the rest by weight.
+ * panels whose proportional share falls below their floor get the floor, the others share the rest by weight.
+ * `floor` is one number for all panels or one per panel (§15.4: 140 px per plot panel, 60 px for the coherence strip).
  */
 export function stackHeights(total, weights, floor = 60) {
   const n = weights.length;
   if (!n) return [];
-  let budget = Math.max(floor * n, total - (n - 1));
+  const fl = (i) => (Array.isArray(floor) ? floor[i] : floor);
+  let budget = Math.max(weights.reduce((s, w, i) => s + fl(i), 0), total - (n - 1));
   const out = new Array(n).fill(null);
   let changed = true;
   while (changed) {
     changed = false;
     const free = weights.map((w, i) => i).filter((i) => out[i] === null);
     const sum = free.reduce((s, i) => s + weights[i], 0) || 1;
-    for (const i of free) if (budget * weights[i] / sum < floor) { out[i] = floor; budget -= floor; changed = true; }
+    for (const i of free) if (budget * weights[i] / sum < fl(i)) { out[i] = fl(i); budget -= fl(i); changed = true; }
   }
   const free = weights.map((w, i) => i).filter((i) => out[i] === null);
   const sum = free.reduce((s, i) => s + weights[i], 0) || 1;
-  for (const i of free) out[i] = Math.max(floor, Math.floor(budget * weights[i] / sum));
+  for (const i of free) out[i] = Math.max(fl(i), Math.floor(budget * weights[i] / sum));
   return out;
+}
+
+/** §15.4 panel priority (lower = kept longer): magnitude > SNR > phase > group delay. Unknown kinds rank with magnitude. */
+export const PANEL_PRIORITY = { mag: 0, correction: 0, ir: 0, etc: 0, scan: 0, snr: 1, coh: 1, phase: 2, gd: 3 };
+/** §15.4: minimum height per plot panel; the live TF coherence strip is a strip, not a plot (UX L2). */
+export const PANEL_MIN_PX = 140;
+const KIND_MIN_PX = { coh: 60 };
+export const panelMinPx = (p) => p.minPx ?? KIND_MIN_PX[p.kind] ?? PANEL_MIN_PX;
+
+/** Strip panels that ride along with the lead panel instead of becoming tabs (§15.3: Live view keeps magnitude + coherence). */
+const KIND_ATTACHED = { coh: true };
+
+/**
+ * §15.4: which panels of a stack stay stacked and which become tabs. A panel never shrinks below its minimum; when the
+ * stack doesn't fit `total` px, the lowest-priority panels move into one tabbed slot at the bottom (one tab bar of
+ * `tabBarPx`). `active` is the chosen tab; it falls back to the highest-priority tabbed panel. Strip panels (coherence)
+ * are never tabs: they stay with the lead (highest-priority) panel wherever it is shown.
+ * @param {number} total  px for the stack, including the tab bar if one is shown
+ * @param {{id: string, kind: string, minPx?: number, attach?: boolean}[]} panels  in display order
+ * @returns {{ inline: string[], tabs: string[], active: string|null, shown: string[] }}  inline in display order, tabs in
+ *   priority order, shown = every visible panel in display order (the tabbed slot last)
+ */
+export function fitStack(total, panels, { tabBarPx = 24, active = null } = {}) {
+  if (!panels.length) return { inline: [], tabs: [], active: null, shown: [] };
+  const isAtt = (p) => p.attach ?? !!KIND_ATTACHED[p.kind];
+  const hosts = panels.filter((p) => !isAtt(p)), att = panels.filter(isAtt);
+  if (!hosts.length) return { inline: panels.map((p) => p.id), tabs: [], active: null, shown: panels.map((p) => p.id) };
+  const order = hosts.map((p, i) => ({ p, i }))
+    .sort((a, b) => (PANEL_PRIORITY[a.p.kind] ?? 0) - (PANEL_PRIORITY[b.p.kind] ?? 0) || a.i - b.i).map((o) => o.p);
+  const lead = order[0];
+  const need = (list) => { const all = list.includes(lead) ? [...list, ...att] : list; return all.reduce((s, p) => s + panelMinPx(p), 0) + all.length - 1; };
+  const expand = (list) => list.flatMap((p) => (p === lead ? panels.filter((q) => q === lead || isAtt(q)) : [p])).map((p) => p.id);
+  const result = (keep, tabs, act) => {
+    const ids = new Set(keep.map((p) => p.id));
+    const inline = hosts.filter((p) => ids.has(p.id));
+    return { inline: expand(inline), tabs: tabs.map((p) => p.id), active: act ? act.id : null, shown: [...expand(inline), ...(act ? expand([act]) : [])] };
+  };
+  if (hosts.length === 1 || need(hosts) <= total) return { ...result(hosts, [], null), shown: panels.map((p) => p.id) };
+  for (let k = hosts.length - 1; k >= 1; k--) {
+    const keep = order.slice(0, k - 1), tabs = order.slice(k - 1);
+    const act = tabs.find((p) => p.id === active) || tabs[0];
+    if (k === 1 || need([...keep, act]) <= total - tabBarPx) return result(keep, tabs, act);
+  }
+  return result(hosts, [], null);   // unreachable (k === 1 always returns)
 }
 
 /** Double a tick step until at most `maxN` ticks fit in [lo, hi] (short panels must not stack labels on each other). */
