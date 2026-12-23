@@ -12,6 +12,7 @@ import { SafetyError } from './safety-error.js';
 import { SimRoom, ROOMS } from './sim-room.js';
 import { CAPTURE_CHUNK_FRAMES, GATE_FADE_MS } from './gate-constants.js';
 import { assertAdapterAllowed } from './audio-mode.js';
+import { playingEvent, notPlayingEvent } from './playing-event.js';
 
 /** Continuous unit-RMS noise generator: white, or pink (Kellet's refined filter, normalised by a 1 s calibration run). */
 function pinkGen(seed, color = 'pink') {
@@ -45,8 +46,13 @@ export function createSimAdapter(opts = {}) {
   let quiet = null;
   const quietRoom = () => (quiet ??= new SimRoom({ ...cfg, noise: undefined }, fs));
   const governor = opts.governor ?? new SafetyGovernor();
+  // test hook (AD TG-4, load-independent): opts.taskProbe(ms) gets the CPU time of every sim task (process.cpuUsage),
+  // so the "never blocks the main thread" test measures work, not wall-clock gaps under parallel load
+  const timed = (fn) => (opts.taskProbe && globalThis.process?.cpuUsage)
+    ? () => { const c0 = globalThis.process.cpuUsage(); try { fn(); } finally { const d = globalThis.process.cpuUsage(c0); opts.taskProbe((d.user + d.system) / 1000); } }
+    : fn;
   const speed = opts.speed ?? 50;
-  const listeners = { state: new Set(), error: new Set(), devicechange: new Set() };
+  const listeners = { state: new Set(), error: new Set(), devicechange: new Set(), playing: new Set() };
   const emit = (ev, x) => { for (const cb of listeners[ev]) cb(x); };
   const devices = { inputs: [{ id: 'sim-in', label: opts.inputLabel ?? 'Sim mic (UMIK-1 model)' },
                              { id: 'sim-loop', label: opts.outputLabel ?? 'BlackHole 16ch' },          // the output device as an input (loopback)
@@ -103,9 +109,9 @@ export function createSimAdapter(opts = {}) {
           return;
         }
       }
-      if (q * Q < chain.endFrame - chain.startFrame) setTimeout(tick, Math.max(1, Math.min(50, 1024 / fs / speed * 1000)));
+      if (q * Q < chain.endFrame - chain.startFrame) setTimeout(timed(tick), Math.max(1, Math.min(50, 1024 / fs / speed * 1000)));
     };
-    setTimeout(tick, 0);
+    setTimeout(timed(tick), 0);
   }
 
   /** Output gain of chunk pb at frame i relative to its start: own fades (CC-1; fade-out cancelled by a continuation) × STOP ramp. */
@@ -130,7 +136,7 @@ export function createSimAdapter(opts = {}) {
   const userActive = opts.userActivation ?? (() => globalThis.navigator?.userActivation?.isActive === true);
 
   /** Schedule one chunk (governor-checked program) at `start` in `chain`; returns the public Playback. */
-  function schedule(checked, start, chain, prev = null) {
+  function schedule(checked, start, chain, prev = null, ladder = null) {
     // SP-9/SP-11: schedule only private copies of the governor's regenerated buffers
     const program = { ...checked, buffers: new Map([...checked.buffers].map(([k, v]) => [k, Float32Array.from(v)])) };
     let resolveDone;
@@ -143,7 +149,7 @@ export function createSimAdapter(opts = {}) {
     pb.finish = (how) => {
       if (pb.finished) return;
       pb.finished = true; clearTimeout(pb.timer);
-      if (chain.pbs.every((x) => x.finished)) { chain.finished = true; emit('state', 'idle'); }
+      if (chain.pbs.every((x) => x.finished)) { chain.finished = true; emit('playing', notPlayingEvent(chain.stopped ? 'stopped' : 'ended')); emit('state', 'idle'); }
       resolveDone(how === 'ended' && pb.continuedBy ? 'continued' : how);
     };
     const endFrame = start + program.playFrames;
@@ -157,6 +163,7 @@ export function createSimAdapter(opts = {}) {
       pb.handle = Object.freeze({ kind: 'einmessen-continuation', endFrame });
       continuations.set(pb.handle, { pb, used: false });
     }
+    emit('playing', playingEvent(checked, { startFrame: start, endFrame, chunk: chain.pbs.length - 1, ladder }));
     return Object.freeze({ startFrame: pb.startFrame, durationFrames: pb.durationFrames, stop: pb.stop, done: pb.done,
                            continuation: pb.handle, fadeOutStartFrame: start + program.fade.fadeOutStartFrame });
   }
@@ -245,9 +252,9 @@ export function createSimAdapter(opts = {}) {
         next += CH;
         if ((globalThis.performance?.now?.() ?? Date.now()) > deadline) break;
       }
-      setTimeout(tick, Math.max(1, Math.min(50, CH / fs / speed * 1000)));
+      setTimeout(timed(tick), Math.max(1, Math.min(50, CH / fs / speed * 1000)));
     };
-    setTimeout(tick, 0);
+    setTimeout(timed(tick), 0);
     liveTimers.add(() => { closed = true; port2.close(); });
     return port1;
   }
@@ -316,7 +323,7 @@ export function createSimAdapter(opts = {}) {
       if (playback && !playback.finished) throw new SafetyError('busy', 'already playing');
       const start = startFrame ?? nowFrame() + Math.round(0.3 * fs);
       const chain = { startFrame: start, endFrame: start, pbs: [], ladder, expected, stopped: false, finished: false };
-      const pub = schedule(checked, start, chain);
+      const pub = schedule(checked, start, chain, null, ladder);
       playInfo = { startFrame: start, get stopFrame() { return chain.pbs[0].stopFrame; }, tripFrame: null, tripReason: null };
       startWatchdog(chain, expected);
       emit('state', 'playing');
@@ -397,9 +404,9 @@ export function createSimAdapter(opts = {}) {
             next += CAPTURE_CHUNK_FRAMES;
           }
           if (next >= nFrames) { resolve(); return; }
-          setTimeout(tick, Math.max(1, Math.min(50, CAPTURE_CHUNK_FRAMES / fs / speed * 1000)));
+          setTimeout(timed(tick), Math.max(1, Math.min(50, CAPTURE_CHUNK_FRAMES / fs / speed * 1000)));
         };
-        setTimeout(tick, 0);
+        setTimeout(timed(tick), 0);
       });
       return { done };
     },

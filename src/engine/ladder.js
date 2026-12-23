@@ -42,6 +42,11 @@ function issue(kind, d) {
   return h;
 }
 export const isLadderHandle = (h) => brand.has(h);
+/** BUG-047 (AD LD-1): display info of an engine-issued STEP handle (for the adapters' 'playing' event), else null. */
+export function ladderStepInfo(h) {
+  const d = brand.has(h) ? data.get(h) : null;
+  return d && d.kind === 'step' ? Object.freeze({ out: d.out, levelDbfs: d.levelDbfs, index: d.index ?? null, hpHz: d.hpHz ?? null, verify: !!d.verify, probe: !!d.probe }) : null;
+}
 
 /** Plain summary for display/persistence (never accepted back as a handle). */
 export function ladderSummary(handle) {
@@ -111,13 +116,14 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
       const r = { kind: ch.kind, trimDb: ch.trimDb ?? 0, stimulusHpHz: ch.stimulusHpHz ?? null, ambientMs: amb.ms, ambientInBand: amb.inBand,
                   steps: [], refLevelDbfs: null, pBroadband: null };
       result.channels[ch.out] = r;
-      let prev = null;
+      let prev = null, stepIndex = 0;
       // one ladder step: play pink at `level` with HP `hp`, capture, run the safety checks; → { x, st } or a failure object
       const playStep = async (level, hp, record) => {
         if (signal?.aborted) return { failed: fail('aborted', 'ladder stopped', ch, level) };
         const prog = pinkProgram({ out: ch.out, levelDbfsRms: level, durationS: LADDER_STEP_S, stimulusHpHz: hp, sampleRate: fs,
                                    ...(verify ? { verifyInputId: ch.inputId } : {}) });
-        const stepHandle = issue('step', { kind: 'step', ladderId, token, out: ch.out, levelDbfs: level, hpHz: hp,
+        stepIndex++;
+        const stepHandle = issue('step', { kind: 'step', ladderId, token, out: ch.out, levelDbfs: level, hpHz: hp, index: stepIndex, verify, probe: !record,
                                            expected: prev === null ? null : prev + 5, used: false, dead: false });
         issued.push(stepHandle);
         const start = adapter.nowFrame() + Math.round(0.3 * fs);

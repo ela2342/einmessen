@@ -21,6 +21,7 @@ import { SafetyError } from './safety-error.js';
 import { outputLabelAllowed, isDeployablePolicy, micInputAllowed, programmeInputAllowed } from './safety-policy.js';
 import { assertAdapterAllowed } from './audio-mode.js';
 import { assertLiveVerifyAllowed } from './verify-gate.js';
+import { playingEvent, notPlayingEvent } from './playing-event.js';
 import { GATE_HEARTBEAT_MS, GATE_PROCESSOR_NAME, CAPTURE_PROCESSOR_NAME, GATE_FADE_MS } from './gate-constants.js';
 
 const FS = 48000;
@@ -45,7 +46,7 @@ async function acquireLock(name) {
 export function createWebAudioAdapter(opts = {}) {
   assertAdapterAllowed('webaudio');                                    // ?audio=live only (AD §17), before anything else
   const governor = opts.governor ?? new SafetyGovernor();
-  const listeners = { state: new Set(), error: new Set(), devicechange: new Set() };
+  const listeners = { state: new Set(), error: new Set(), devicechange: new Set(), playing: new Set() };
   const emit = (ev, x) => { for (const cb of listeners[ev]) { try { cb(x); } catch (e) { console.error(e); } } };
   let s = null;                 // open state
   let playing = null;
@@ -230,7 +231,7 @@ export function createWebAudioAdapter(opts = {}) {
       playing = { chunks: [], stopped: false, ladder, expected, done: new Promise((r) => { resolveDone = r; }), resolveDone };
       gate.port.postMessage({ type: 'arm' });                    // explicit play by an armed operator re-opens the gate
       gate.port.postMessage({ type: 'expect', dbfs: expected });  // watchdog rule (c) for this playback (after arm: arm resets)
-      const pub = scheduleChunk(program, t0, null);
+      const pub = scheduleChunk(program, t0, null, ladder);
       emit('state', 'playing');
       return pub;
     },
@@ -384,7 +385,7 @@ export function createWebAudioAdapter(opts = {}) {
   };
 
   /** One chunk: src_i → g_i → master, its own fades and stop pre-scheduled (CC-1). prev = the chunk it continues. */
-  function scheduleChunk(program, t0, prev) {
+  function scheduleChunk(program, t0, prev, ladder = null) {
     const { ctx, master, nOut } = s, session = playing;
     const n = program.playFrames;
     const buf = new AudioBuffer({ length: n, numberOfChannels: nOut, sampleRate: FS });   // zero-initialised: unselected channels stay exactly 0
@@ -406,9 +407,10 @@ export function createWebAudioAdapter(opts = {}) {
     src.onended = () => {
       chunk.ended = true; src.disconnect(); g.disconnect();
       resolveChunk(session.stopped ? 'stopped' : chunk.continued ? 'continued' : 'ended');
-      if (session.chunks.every((c) => c.ended)) { if (playing === session) playing = null; emit('state', 'idle'); session.resolveDone(session.stopped ? 'stopped' : 'ended'); }
+      if (session.chunks.every((c) => c.ended)) { if (playing === session) playing = null; emit('playing', notPlayingEvent(session.stopped ? 'stopped' : 'ended')); emit('state', 'idle'); session.resolveDone(session.stopped ? 'stopped' : 'ended'); }
     };
     session.chunks.push(chunk);
+    emit('playing', playingEvent(program, { startFrame: chunk.startFrame, endFrame: chunk.startFrame + n, chunk: session.chunks.length - 1, ladder }));
     let handle = null;
     if (program.provenance.kind === 'live-tf') { handle = Object.freeze({ kind: 'einmessen-continuation', endFrame: chunk.startFrame + n }); continuations.set(handle, { chunk, used: false }); }
     const pub = Object.freeze({ startFrame: chunk.startFrame, durationFrames: n, stop: () => { if (playing === session) playing.stop(); }, done,

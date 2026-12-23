@@ -41,33 +41,32 @@ test('MicStream = SimRoom.render (no noise; drift 8 ppm, reverb tails) within fl
   assert.ok(worst < bound, `longest produce() ${worst.toFixed(1)} ms > bound ${bound.toFixed(1)} ms (block step ${step.toFixed(1)} ms)`);
 });
 
-test('sim adapter: a full measurement capture never blocks the event loop for long (was ~1 s per run)', async () => {
-  const a = createSimAdapter({ room: 'default', speed: 50 }); await a.open(); a.governor.arm(a.deviceKey(), { topology: simpleTopology() });
+test('sim adapter: a full measurement capture never blocks the main thread — every sim task < 50 ms of CPU (was ~1 s per run)', async () => {
+  let worstCpu = 0;
+  const a = createSimAdapter({ room: 'default', speed: 50, taskProbe: (ms) => { worstCpu = Math.max(worstCpu, ms); } }); await a.open(); a.governor.arm(a.deviceKey(), { topology: simpleTopology() });
   const plan = buildPlan({ channels: chans }), ladder = await withLadder(a, chans), tl = timeline(plan);
+  worstCpu = 0;
   const start = a.nowFrame() + 24000;
   a.play(programFromPlan(plan), { startFrame: start + tl.preroll, ladder });
-  let last = performance.now(), worst = 0;
-  const iv = setInterval(() => { const t = performance.now(); worst = Math.max(worst, t - last); last = t; }, 2);
   const { port1, port2 } = new MessageChannel(); port1.onmessage = () => {};
   await a.capture(start, tl.recFrames, port2).done;
-  clearInterval(iv); port1.close(); await a.close();
-  // AD TG-4 / flaky under parallel load: the bound scales with the machine's current block-step time (old code: ~1000 ms)
-  const step = await blockStepMs(), bound = Math.max(150, 8 + 8 * step + 60);
-  assert.ok(worst < bound, `longest event-loop gap during the capture ${worst.toFixed(0)} ms > ${bound.toFixed(0)} ms (block step ${step.toFixed(1)} ms)`);
+  port1.close(); await a.close();
+  // CPU time, not wall-clock: independent of parallel test files (AD TG-4); the 8 ms budget + one block step per channel
+  assert.ok(worstCpu > 0, 'the probe saw the sim tasks');
+  assert.ok(worstCpu < 50, `longest sim task ${worstCpu.toFixed(1)} ms CPU`);
 });
 
 test('audio-clock live stream (US-007) renders lazily too: a 120 s live-TF chunk never blocks for long', async () => {
   let active = true;
-  const a = createSimAdapter({ room: 'default', speed: 20, liveStream: 'audio', userActivation: () => active }); await a.open(); a.governor.arm(a.deviceKey(), { topology: simpleTopology() });
+  let worstCpu = 0;
+  const a = createSimAdapter({ room: 'default', speed: 20, liveStream: 'audio', userActivation: () => active, taskProbe: (ms) => { worstCpu = Math.max(worstCpu, ms); } }); await a.open(); a.governor.arm(a.deviceKey(), { topology: simpleTopology() });
   const ladder = await withLadder(a, [{ out: 0, kind: 'main' }]);
   const { liveTfProgram } = await import('../../../src/engine/io/adapter.js');
   const port = a.livePort(); let chunks = 0; port.onmessage = () => chunks++;
+  worstCpu = 0;
   const pb = a.play(liveTfProgram({ out: 0, levelDbfsRms: -40, durationS: 120 }), { ladder });
-  let last = performance.now(), worst = 0;
-  const iv = setInterval(() => { const t = performance.now(); worst = Math.max(worst, t - last); last = t; }, 2);
   await new Promise((r) => setTimeout(r, 800));
-  clearInterval(iv); pb.stop(); await pb.done; await a.close();
+  pb.stop(); await pb.done; await a.close();
   assert.ok(chunks > 20, `chunks ${chunks}`);
-  const step = await blockStepMs(), bound = Math.max(150, 8 + 8 * step + 60);
-  assert.ok(worst < bound, `longest event-loop gap ${worst.toFixed(0)} ms > ${bound.toFixed(0)} ms (block step ${step.toFixed(1)} ms)`);
+  assert.ok(worstCpu > 0 && worstCpu < 50, `longest sim task ${worstCpu.toFixed(1)} ms CPU (a whole-program render was ~1–3 s)`);
 });
