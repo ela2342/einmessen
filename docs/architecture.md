@@ -242,6 +242,16 @@ whole** — the strict policy stays active and the header shows why (never clamp
 Not via URL parameters, not via any dialog or Settings field, not via the console API, never by test code; agents never
 create or edit `local/` (D-011, D-014). The UI's level control can only go *below* the active cap. The UI shows which policy is active (strict / owner unlock) in the header.
 
+**Governor topology binding (RT-1, final API):** `governor.arm(deviceKey, { topology? })` seeds a validated,
+structured-cloned, deep-frozen copy (re-arming with a different topology disarms first) · `governor.setTopology(t | null)`
+only while silent (`'busy'`), refuses validation errors / `'unprotected-hf-driver'` / `'tweeter-unconfirmed'`; it
+**disarms only on a risk increase** (new output, lowered minimum HP, removed protection) and returns `{ disarmed, reason }`
+· `governor.requiredHpByOutput()` (display) · `check()` enforces per playing output: in the topology
+(`'output-not-in-topology'`), the plan channel's `driverId` on the same `out` (`'driver-mismatch'`), HP ≥ the engine's
+`requiredStimulusHpHz` exactly (`'stimulus-hp-required'`); previews: rendered for the governor's topology
+(`'preview-binding'`) plus HP mask (`'preview-hp-mask'`) · `adapter.play({ provenance })` — the governor itself generates
+the program from provenance. Verify plans use the feed map instead (§13.5).
+
 **SafetyGovernor** (in `adapter.js`, used by every adapter, also unit-tested in Node):
 - **Armed only after the safety acknowledgement** (`governor.arm(deviceKey)`, called by the UI when the before-any-sound
   checklist is confirmed; `session.safety`). Disarmed by: any device/sinkId change, AudioContext close, or a state change
@@ -1371,6 +1381,20 @@ channels + watchdogs.
   ```
   `PredictResult.timing` per input: `{ tPeakS, edges: [{ edge, fcHz, gdXoMinusRefMs }] }`, informational (AE to confirm
   the band; the shape is fixed). Contract: `validateVerifyComparison` next to `validatePredictResult` (worker-engine, golden).
+- **Verify safety (AE, US-012):** verify plays full-band pink into the playback system's *inputs* and relies on the external
+  filters being loaded. Two additions:
+  - **Governor verify mode:** besides `setTopology` (RT-1) the governor holds a **feed map** `governor.setFeedMap({ [inputId]:
+    out })` (set only while silent, validated, frozen). Plans with `kind: 'verify'` are checked against the feed map (every
+    channel's `inputId` maps to its `out`), not against topology drivers: no driver stimulus HP and no
+    `output-not-in-topology` for them; all profile limits (D-033/D-026: pink, cap, channels, device) apply unchanged.
+  - **Plausibility at the first verify ladder step (d):** **before** the verify ladder starts (while silent), the UI obtains
+    the expected 1/3-oct mic spectrum from `designClient.predict` (Pyodide never runs while output plays, principle 8) and
+    passes it to `runLevelLadder(…, { plausibility: { referenceDb3: { fHz, db }, bandHz: [50, 10000], maxDevDb: 6,
+    adjacentBands: 3, alignBandHz: [500, 2000] } })`. The **engine** compares at the first step (−50 dBFS, 2 s): mic 1/3-oct spectrum (cal applied via
+    `engine/cal.js`, level-aligned by the **median of the 1/3-oct differences (mic − predicted) over 500 Hz–2 kHz**, as in
+    compareVerify F-111 — the crossover region the check looks at must not enter the alignment) vs the reference; ≥ 3 adjacent bands > 6 dB off → stop before the next step, error
+    `verify-implausible`, reconfirmation required. In the engine, not a UI callback, so it fails safe (no reference → no
+    verify ladder).
 - **Which input a verify channel played:** in a verify run einmessen's outputs feed the *playback system's inputs* (the
   filters are loaded there), not drivers. So `plan.channels[].inputId` is **required** for `kind: 'verify'` plans and the
   engine copies it into `ChannelResult.inputId` (`driverId` = null). No fallback via `role` — an implicit mapping is

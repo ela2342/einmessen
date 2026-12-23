@@ -452,3 +452,11 @@ recorded decisions and sensible defaults (each documented as a decision).
 
 **Context:** AD (challenges.md §20): after the `?audio=live` guard (architecture §3.1) the audio mode is set exclusively via `?audio=live|sim`; no parameter = audio off.
 **Decision:** In D-024, "Simulated tests (`?adapter=sim` without a real output)" means **`?audio=sim`**. Real output only with `?audio=live` after the four-part live preflight (CLAUDE.md).
+
+## D-046: Verify on tweeter-fed inputs only in supervised mode (2026-12-23)
+
+**Context:** AD challenges.md §29 VS-1 (high): the F-114 v1.25 tweeter-safe probe can't detect a missing tweeter HP above 1.5·HP; the only remaining guard is the "filters loaded" checkbox, which under automation is ticked by an agent. After the probe the full-band ladder could reach −35 dBFS into an unprotected tweeter at an unknown external gain.
+**Decision:** Under the strict profile (the only profile, D-033), Verify (US-012) on an input whose routing reaches a driver of kind 'high' (or any driver with a confirmed HP protection limit, i.e. not full-range/sub) is **refused by the engine** with `verify-tweeter-supervised-only`. Allowed only in a later supervised product mode (not built yet; needs an owner decision). The owner's current test topology (2 full-range tops + sub) is unaffected. VS-2 (second probe below the HP to make a missing tweeter HP acoustically detectable) is handed to the AE for judgement; if adopted it can later relax this rule, only with the AD's re-review.
+**Owner check:** recorded in status.md for confirmation; reversible.
+
+**Amendment (2026-12-23, same day):** The AE (design-spec F-114, AD-agreed in challenges.md §29) rules more strictly, following D-039.4 ("Verify: build now, run with me"): under the strict/automation profile **every live Verify run is refused** with `verify-supervised-only` (replacing `verify-tweeter-supervised-only`). Verify in the simulator stays allowed. Live Verify needs a supervised mode that doesn't exist yet; how the owner's presence is established (cf. D-033, "later we build a mechanism") is an **owner decision** → status.md. VS-2 (sub-HP probe, stop-only, never pass-only) is specified for that supervised mode.

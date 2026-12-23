@@ -1,6 +1,6 @@
 # Filter design: method specification (US-003)
 
-Owner: audio-engineer. Status: v1.22, 2026-12-23 (v1.22: F-106 (4) HP mask; v1.21: F-105b preview level reject; v1.20: F-106 (1) against the actual mix; v1.19: F-105a whole-program RMS; v1.18: F-106 preview signal shape; v1.17: preview only after the ladder; v1.16: F-105 preview source/fades; v1.15: F-89 stimulus HP in the design; v1.14: F-112 cross-spectrum timing, F-113 verify window; v1.13: §14 US-012; v1.12: F-86a boundary rule; v1.11: F-81 factors 1.0/1.08; v1.10: F-86a metric = band-mean GD; v1.9: F-83a, F-86a; v1.8: F-45 threshold 0.3 dB; v1.7: FL cap 0.96·fs/2, F-92 metric, rate results; v1.6: F-93 tap length limit; v1.5: §11 routing matrix D-034, §12 rates D-035, §13 US-008 preview; v1.4: live values confirmed, F-44.4 binding, latency/null definitions; v1.3: F-60 resolution, F-45 truncation warning, reference values; v1.1: AD challenge §11, DS-1…DS-4; v1.2: orchestrator ruling on DS-1: live ≤ 10 ms, EA0 = `dj-lowlatency`). Normative for worker-design (D1–D3) and the QE. Reference method:
+Owner: audio-engineer. Status: v1.26, 2026-12-23 (v1.26: verify refused under automation; v1.25: F-114 tweeter-safe plausibility probe; v1.24: F-114 verify safety; v1.23: HP-mask floor −50 dB; v1.22: F-106 (4) HP mask; v1.21: F-105b preview level reject; v1.20: F-106 (1) against the actual mix; v1.19: F-105a whole-program RMS; v1.18: F-106 preview signal shape; v1.17: preview only after the ladder; v1.16: F-105 preview source/fades; v1.15: F-89 stimulus HP in the design; v1.14: F-112 cross-spectrum timing, F-113 verify window; v1.13: §14 US-012; v1.12: F-86a boundary rule; v1.11: F-81 factors 1.0/1.08; v1.10: F-86a metric = band-mean GD; v1.9: F-83a, F-86a; v1.8: F-45 threshold 0.3 dB; v1.7: FL cap 0.96·fs/2, F-92 metric, rate results; v1.6: F-93 tap length limit; v1.5: §11 routing matrix D-034, §12 rates D-035, §13 US-008 preview; v1.4: live values confirmed, F-44.4 binding, latency/null definitions; v1.3: F-60 resolution, F-45 truncation warning, reference values; v1.1: AD challenge §11, DS-1…DS-4; v1.2: orchestrator ruling on DS-1: live ≤ 10 ms, EA0 = `dj-lowlatency`). Normative for worker-design (D1–D3) and the QE. Reference method:
 `../rew-api/design/METHOD.md` + `../rew-api/scripts/design_fir.py` (the "original"). Field names: `docs/architecture.md` v1.0.2 §4.
 Decisions: D-002 (cut only), D-003 (variants), D-004 (pre-ringing), D-005 (long filters), D-016 (cal model), D-019 (curves calibrated,
 equal trim). Requirements are numbered `F-xx`; MUST/SHOULD/MAY as in `engine-spec.md`.
@@ -283,7 +283,9 @@ routes is **shared** (fed with the sum). The owner setup (L, R → Tops-L, Tops-
   every band 20 Hz–20 kHz; one FFT over the whole signal (≥ input length + filter length − 1, so per bin exactly |H| ≤ 1). (v1.20, worker-engine: the analytic power sum of the
   pink levels would false-alarm in narrow LF bands through the cross terms of uncorrelated inputs); (2) ≥ 3 adjacent 1/3-oct bands within 20 dB of the strongest (≥ 1 octave: a super-tweeter
   10–20 kHz passes, a 1/3-oct band-pass doesn't); (3) crest ≥ 10 dB, no upper bound for filtered outputs (peak ≤ cap + 18 dB and < −6 dBFS cover that).
-  (4) (v1.22, AD RT-1) per output with minHp (mid/high): band energy ≤ Σ_bins |mix|²·|LR4_HP(minHp)|² + 0.5 dB for every 1/3-oct band below 2·minHp ('preview-hp-mask');
+  (4) (v1.23, AD RT-1) per output with minHp (mid/high): band energy ≤ Σ_bins |mix|²·max(|LR4_HP(minHp)|², 10^(−50/10)) + 0.5 dB for every 1/3-oct band below 2·minHp
+  ('preview-hp-mask'). The **−50 dB floor** re the mix accepts real FIR stopband floors (windowed FIRs: ≈ −55…−60 dB; at a −35 dBFS source that's ≤ −85 dBFS in the deep bass, harmless
+  for a tweeter), and still refuses full-band output or an HP one octave too low (at minHp/2: −6 dB vs a mask of −24.6 dB);
   the governor doesn't rely on the design's own crossover.
 - **F-104 Latency and alignment:** relative timing comes only from the taps (pre-delay + extraDelaySamples, as exported); F-100 proves the ConvolverNode adds
   0 samples. Shown latency per driver = filter latency (F-85) + ctx.baseLatency + ctx.outputLatency (what you hear). Under CPU load Chrome may compute later
@@ -307,3 +309,17 @@ routes is **shared** (fed with the sum). The owner setup (L, R → Tops-L, Tops-
     (fails from ≈ 0.5 ms and for an inverted sub).
 - **F-113 (v1.14) Window for verify measurements:** start = −max(0.6 s, preS + 0.1 s) with a 50 ms fade-in, otherwise as the design window (so the dj
   pre-ringing isn't cut off, METHOD §11). Clean verify at P3 (EA): deviation 0.02 dB.
+- **F-114 (v1.24) Verify safety:** a verify run has its own level ladder on the verify plan (design ladders never cover it; a change of variant or of the "filters loaded" state →
+  stale). The stimulus stays full-band (no driver HP: the system's crossovers protect, and an HP would make LF verification impossible). Start is blocked if a feed output is
+  a topology driver output with a required stimulus HP. **Filters-loaded plausibility** at the first ladder step (−50 dBFS, 2 s): the mic's 1/3-oct spectrum vs the predicted Z_i
+  (level-aligned 500 Hz–2 kHz); ≥ 3 adjacent bands in 50 Hz–10 kHz > 6 dB off → stop before the next step, continuing only after the user reconfirms "filters loaded".
+  Default: one input per run; L+R together optional (comb-filter note).
+  (v1.25, QE #2) **Never above the first ladder step (−50 dBFS) before plausibility has passed**, for every verify input. For inputs whose topology routes include a 'high'
+  driver, the plausibility step uses a **tweeter-safe probe**: pink with the stimulus HP at the highest confirmed protection limit among that input's 'high' drivers (E-03b
+  shape), evaluated from 1.5·HP to 10 kHz (≥ 3 adjacent 1/3-oct bands > 6 dB → implausible). A missing crossover/correction shows up there as a summation or level deviation.
+  Only after it passes does the full-band ladder start (at −50). A full-band verify stimulus with a driver HP is **not** used (the woofer/sub LF couldn't be verified).
+  Inputs that feed **only** mid/high drivers: the whole verify run uses the input's highest required stimulus HP. Residual risk (documented): a missing tweeter HP whose
+  absence doesn't change the response above 1.5·HP can't be detected acoustically; the checklist box covers it.
+  (v1.26, AD VS-1, D-039.4) **Under the automation profile every live verify run is refused** ('verify-supervised-only'); sim allowed. (Later, VS-2, supervised mode only:
+  an additional probe HP/4…HP at −50 dBFS, referenced to the HF probe's alignment offset; > +3 dB over the prediction in ≥ 2 adjacent 1/3-oct bands within [HP/2, HP] →
+  stop 'tweeter-hp-missing?'. A stop/warning only, never a pass; it doesn't replace the checkbox.)

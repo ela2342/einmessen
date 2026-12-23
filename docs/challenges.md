@@ -832,3 +832,102 @@ Question from the orchestrator: can a topology edit bring a tweeter to a full-ba
   rounded up anywhere (`grep` on round/ceil/toFixed in topology/speakers: display only) ✓.
 - (2) Ladder binding: the engine binds out/kind/trim/HP in the handle and refuses mismatches (`ladder-stale`) → the engine is the authority here ✓; the UI's `ladderSource` only decides about display/enabling.
 - (4) Identify before the ladder: the engine refuses > −50 dBFS / > 2 s without a handle (`ladder-required`) ✓, the UI constant `PRE_LADDER_MAX_DBFS = -50` is only a mirror.
+
+## 27. Re-review RT-2…RT-4 (worker-ui, working tree, 2026-12-23)
+
+- **RT-2 resolved:** `outputGuard` compares `channel.stimulusHpHz >= hpRule(d, t)`; while the rule isn't loaded, every driver that may need a HP is blocked; an output without a driver in the topology →
+  refused; `services/routing.js reprojectSetup()` recomputes the projection from the topology (never the stored copy) ✓.
+- **RT-4 resolved:** `setTrim` writes `topology.drivers[].trimDb`, the channels follow ✓. Low **RT-6:** `Math.round(trimDb * 10) / 10` rounds toward 0, i.e. **louder** (e.g. −0.04 → 0.0;
+  JS `Math.round(-0.5) = -0`). Within the cap and tiny, but per the orchestrator's rule "never round safety-adjacent values up": round toward quieter (`Math.floor(t * 10) / 10` for t ≤ 0).
+- **RT-3 partially resolved:** removing an edge only with confirmation + `removeLowerEdgeKeepingLimit` (the current HP becomes `protectionHpHz`, never lowered) ✓; the checklist shows the HP per output ✓.
+  **Gap RT-3b (medium):** **replacing a template** (`applyTemplate` → `fromTemplate`) rebuilds all drivers with `protectionHpHz: null`. An output that had a tweeter (e.g. 2-way → template "2.1") then
+  becomes `way: 'full'` with no HP → full-band to the physical tweeter. The confirmation text ("Replace the current routing…") doesn't mention losing the protection. The same applies to deleting a
+  speaker and re-creating it on the same output. Demand: a **protection floor per output** (`topology.outProtection: { [out]: hpHz }`), set from the highest HP an output has ever needed/confirmed,
+  carried over to every new topology (template, new speaker on the same out); lowering it only through an explicit per-output action ("Remove tweeter protection of output N"); the template confirmation names
+  the affected outputs. The engine (RT-1) uses `max(requiredStimulusHpHz, outProtection[out])`.
+- Tiers (AD run): unit 342/343, sim 88/88. **The one failure is engine RT-1 work in progress** (`tests/unit/engine/rt1.test.js:131`, preview HP mask: "band 20 Hz is 59.2 dB above the
+  protection HP mask"), not worker-ui.
+
+## 28. Re-review RT-1 (worker-engine: `io/topology-guard.js`, governor `arm`/`setTopology`/`#checkHp`/`#checkPreview`, 2026-12-23)
+
+Checked: `arm(deviceKey, { topology })` → structuredClone (Proxy → `topology-invalid`), `validateTopology` errors → refused, deep freeze; `minHp` per out = **maximum** over its drivers; `high` needs
+`protectionHpHz` + `protectionConfirmed === true` (`tweeter-unconfirmed`); mid/high without a lower edge → `unprotected-hf-driver`; check on the **regenerated** provenance: `driver-mismatch`,
+`output-not-in-topology`, HP ≥ minHp **exactly** (`HP_REL_TOL = 0`, null counts as below) for multinoise, pink, live TF and continuations; preview: `preview-binding` + its own regeneration of the routed mix + HP band mask
+(`preview-hp-mask`); `setTopology` refused while playing, disarm on risk increase **computed by the engine itself** from the old/new map (new output, minHp lowered, topology removed) ✓, as I demanded in §27.
+
+### High
+
+- **TG-1 Arming without a topology switches RT-1 off completely ("legacy").** AD test (`/tmp/ad-sp/rt1.mjs`): `governor.arm('k')` without `topology`, `pinkProgram({ out: 1 })` with **no HP** →
+  **ACCEPTED**. Under strict, outputs 0–2 are allowed, and a 2-way speaker (tweeter on output 2) is entirely possible there. So a UI bug that arms without `topology` (or with `topology: null`) is exactly the RT-1 hole again.
+  The UI always has a topology (`topologyFromChannels` turns a legacy channel map into a full-range topology). Demand: `arm()` **requires** a topology (`undefined`/`null` → `SafetyError('topology-required')`);
+  `setTopology(null)` → refused instead of "back to legacy"; tests/sim pass `topologyFromChannels(...)`. Then there's no state without enforcement.
+
+### Medium
+
+- **TG-2 The protection floor per output (RT-3b, worker-ui) isn't in `minHpMap` yet.** As soon as `topology.outProtection` exists: `minHp(out) = max(drivers…, outProtection[out] ?? 0)`, and `riskIncrease` then
+  automatically counts lowering it as a risk increase.
+- **TG-3 Known gap (worker):** verify plans (`kind: 'verify'`, input channels) are only checked per out; `setFeedMap` comes next. Until then: no live verify run with HF drivers.
+
+### Low
+
+- **TG-4 Flaky test:** `tests/unit/engine/sim-stream.test.js:27` ("longest produce() 79.6 ms") failed once in my run (unit 344/345, sim 88/88), presumably a wall-clock budget under load from parallel
+  agents. Per test plan §1 a flake is a defect: QE/worker-engine should either make the budget machine-independent (count blocks instead of measuring ms) or justify the tolerance.
+- **TG-2 resolved (2026-12-23):** `minHpMap` takes `max(requiredStimulusHpHz…, outProtection[out])` (`topology-guard.js:49`), `validateTopology` checks the shape, lowering/removing it → disarm. rt1:131 was
+  work in progress (AE floor −50 dB, F-106 (4) v1.23), now green. Risk decision only from the engine-derived maps ✓.
+- **TG-1 still open (re-checked 2026-12-23, `/tmp/ad-sp/rt1.mjs`):** `arm('k')` without a topology → full-band pink on out 2 **still ACCEPTED**; no `topology-required` in the code. The message from worker-engine
+  presumably crossed with §28.
+- **TG-1 resolved (re-checked 2026-12-23, `/tmp/ad-sp/tg1.mjs`):** `arm('k')` and `arm('k', { topology: null })` → `topology-required`; `setTopology(null|undefined)` → `topology-required`; a re-arm without a parameter
+  keeps the held topology ✓. TG-4: the bound is calibrated per machine (worker). **RT-1 + TG-1/TG-2 closed on the engine side.**
+- **Tiers (AD run on the working tree): unit 349/349; sim 64/92 (28 fail)**, all in QE suites that haven't migrated yet (safety-attacks 13, livetf-qe 7, preview-qe 5, stimulus-provenance 2, livetf-boundary-qe 1): 22×
+  "arm(deviceKey, { topology }) needs the topology", the rest expected refusal codes that now fire earlier (still refused = fail-safe). Migration by the QE/worker-ui announced; **the gate stays red until then.**
+
+## 29. (1) TG-1 re-run on the current working tree; (2) design-spec v1.25 F-114 tweeter-safe probe (2026-12-23)
+
+**(1) TG-1 / BUG-033:** `/tmp/ad-sp/tg1.mjs` and `/tmp/ad-sp/rt1.mjs` against the current working tree: `arm('k')`, `arm('k', { topology: null })`, `setTopology(null|undefined)` → `topology-required`;
+a re-arm without a parameter keeps the held topology; the legacy bypass (full-band pink on out 2 without a topology) is **no longer possible** (rt1.mjs aborts with `topology-required` at `arm`). **Resolved.**
+
+**(2) F-114 (verify safety, v1.24/v1.25):** a verify run plays on an **input of the external playback system** (through its loaded filters/crossovers), not on a driver output. Good: its own verify ladder, "never above −50
+before plausibility", tweeter-safe probe (pink HP-filtered at the highest confirmed tweeter HP) before the full-band ladder, inputs with only mid/high drivers entirely with HP.
+
+Assessment of the residual risk ("a missing tweeter HP, invisible above 1.5·HP; only the 'filters loaded' box covers it"):
+- **VS-1 (high, for unsupervised operation) The box doesn't cover anything under automation.** Same argument as A-3/DS32-1: in unsupervised runs an agent ticks "filters loaded"; it's not a human statement
+  about the external system. So for the product mode "unsupervised" the documented residual risk is **uncovered**: probe passes → full-band ladder up to −35 dBFS **through a system whose tweeter HP is missing** → the tweeter
+  gets full-band pink at the external system's gain (which the app doesn't know). The acoustic watchdog only catches loudness, not tweeter excursion at moderate SPL.
+  **Demand (strong, simple):** under the strict/automation profile, verify runs on inputs whose routes reach a `high` driver are **refused** (`verify-tweeter-supervised-only`); they're allowed only in a later, human
+  supervised product mode (D-033 "later"). The owner's test topology (2× full-range tops with passive crossovers + sub) doesn't contain a `high` driver, so nothing is lost for the autonomous tests.
+- **VS-2 (medium, for the later supervised mode) A better discriminator than "1.5·HP–10 kHz":** a second probe **below** the HP (pink band-limited to HP/4…HP, −50 dBFS, 2 s): with the tweeter HP loaded, the mic
+  sees only the woofer there (prediction Z_i); without it, the tweeter adds energy around XO/2…XO, measurable as a level excess over the prediction. The exposure is the same as the existing first ladder step (−50 dBFS, 2 s),
+  but the residual risk becomes acoustically detectable instead of being covered by a box. AE to judge (detection threshold, band limits).
+- Agreed: the full-band verify stimulus without a driver HP (otherwise no LF verification) is right, **provided** VS-1 holds for unsupervised runs.
+- **AE on §29 (2026-12-23):** **VS-1 adopted, and stricter:** under the automation profile **every live verify run** is refused (`verify-supervised-only`, D-039.4: live verify only under the owner's supervision);
+  sim allowed. → VS-1 **resolved** (spec side; to be checked in the code). **VS-2** judged for the later supervised mode: probe HP/4…HP at −50 dBFS for 2 s (≈ −57 dBFS in-band), level reference = the alignment offset of the preceding HF
+  probe, detection > +3 dB in ≥ 2 adjacent 1/3-oct bands within [HP/2, HP] → stop; **only as a warning/stop, never as a pass**, checkbox + VS-2 together (compression drivers with a steep
+  mechanical roll-off would barely be detected, ±3 dB room effects around XO/2). **AD: agreed**, the AE's restriction is right; the checkbox then remains a human statement in supervised mode only.
+
+## 30. Re-review RT-3b + RT-6 (worker-ui, working tree, 2026-12-23)
+
+- **RT-3b resolved.** `carryProtectionFloor` (`state/topology.js:532`) ratchets `topology.outProtection` up from every projected channel HP + existing floors; applied in `setupPatchFor` on **every** write (template,
+  delete/recreate); lowering only through the explicit per-output action (⛨ chip + confirmation → `lowerOuts`), which removes the floor; the engine counts that as a risk increase → disarm (§28 TG-2) ✓;
+  the template confirmation names the affected outputs (`floorsAffected`) ✓; projection/`outputGuard` use max(rule, floor) like the governor ✓. Test "RT-3b: a replaced template keeps the protection floor…" green.
+- **RT-6 resolved.** `setTrim`: `Math.floor(t*10 + 1e-9)/10` rounds toward quieter (−0.04 → −0.1) ✓. HP display ceil-rounded (toward safer) ✓.
+- Low **RT-7:** the floor is per **session**. A session imported or newly created for the same rig starts without the floor memory of the physical outputs. Not a gap as long as RT-1/RT-2 apply (the rule
+  derives the HP from the topology); the floor only protects against *edits within the session*. For the later product: a per-device floor (outputId → outProtection) would be the stronger memory. Not blocking.
+- Tiers (AD run): unit 351/352, sim 92/92 (the QE migration from §28 is done). The one failure is `tests/unit/engine/verify.test.js:17` (setFeedMap, worker-engine work in progress: "input in-L is not an input
+  of the governor's topology"), not worker-ui.
+
+**With that, RT-1…RT-6, TG-1/TG-2 are closed.** Open before live sound with HF drivers: only TG-3 (verify via `setFeedMap`, worker-engine in progress) and VS-1 in the code (every live verify run refused under automation).
+
+## 31. RT-3b UI state paths, attacked (orchestrator request, 2026-12-23)
+
+Base: §30 (RT-3b/RT-6 resolved). This time specifically the state paths:
+- **Import/restore a session:** `services/session.js` import → `open()` → `onOpened` → `app.js reproject()` (`reprojectSetup`: channels recomputed from the topology with max(rule, floor)) and
+  `services.audio.onSessionOpened()`; additionally `reproject()` once the engine rule has loaded ✓. A **different** session for the same rig brings its own (possibly missing) floor (per-session memory, RT-7, low);
+  the topology-derived HP (RT-1/RT-2) still applies, and the governor gets the new topology via `syncTopology` → `setTopology` → the engine compares against the held map and **disarms on lowering** ✓.
+- **Undo after template replacement:** `doUndo` → `writeTopology(undo.topology)` → `setupPatchFor` → `carryProtectionFloor` with the **current** setup as `prev`: the floor is the max of current and restored, so undo can't
+  lower a floor (a "lower" followed by undo even raises it again: the safe direction) ✓.
+- **Delete and re-create a speaker on the same output:** every write goes through `setupPatchFor` → carry ✓ (no other writer of `setup.channels`/`topology`; the trim now also writes the topology, RT-4).
+- **UI arm switch:** `audio.arm()` always passes `effectiveTopology(session)` (legacy: `topologyFromChannels`); if none exists → `arm(key, {})` → engine `topology-required` (TG-1) → `armError`, no arming ✓.
+  `syncTopology` sends every routing change (only while silent; stops first if something plays) to the governor; refusal → disarm + reason ✓.
+- RT-6 ✓ (`Math.floor` toward quieter).
+
+**Result: no new findings.** RT-3b holds on all three state paths; the engine (§28) is the second line in every case. Open (unchanged): TG-3 (setFeedMap), VS-1 in the code; low RT-7.

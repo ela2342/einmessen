@@ -441,7 +441,7 @@ Critical and high defects block DoD.
 ## BUG-025: RT-1: the engine does not enforce the stimulus high-pass; only the UI does (2026-12-23)
 
 **Severity:** high
-**Status:** open
+**Status:** verified (closes fully once committed green)
 **Found in:** `src/engine/io/` governor, `plan.js` (`requiredStimulusHpHz`), `buildPlan`, `pinkProgram`, `liveTfProgram`
 **Affects:** US-001 / US-002 (safety: tweeter protection; trim) ; blocks live sound with mid/HF drivers in the topology (the owner setup with 2.1 passive tops has no HF ways)
 **Found by:** Advocatus Diaboli, review (`docs/challenges.md` section 26, RT-1)
@@ -451,11 +451,14 @@ Critical and high defects block DoD.
 
 **AD demand:** a protection map in the governor, computed by the engine from the topology: `governor.arm(deviceKey, { topology })` computes per output `minHpHz = requiredStimulusHpHz(d, t)` (refuses `unprotected-hf-driver`; a `high` driver without a confirmed `protectionHpHz` gives `tweeter-unconfirmed`) and stores the map privately; `check()` refuses any program whose `provenance.stimulusHpHz < minHpHz(out)` (`stimulus-hp-required`) and outputs not in the map (`output-not-in-topology`); a topology change makes the UI re-arm (stale ladder handles). The UI rule stays as convenience; the engine is the authority.
 
+**Fix:** worker-engine implemented the protection map in the governor (`topology-guard.js`); the AD reviewed it (`docs/challenges.md` section 28), except for TG-1 (BUG-033). TG-2 (the per-output protection floor in `minHpMap`, `max(requiredStimulusHpHz, outProtection[out])`) is done in the engine and AD-confirmed.
+
+**Verified:** Advocatus Diaboli re-review (`docs/challenges.md` section 30). RT-1..RT-6 and TG-1/TG-2 are closed; they close fully once committed green.
 
 ## BUG-026: RT-2: outputGuard only checks 'HP present', not 'HP sufficient' (2026-12-23)
 
 **Severity:** high
-**Status:** open
+**Status:** verified (closes fully once committed green)
 **Found in:** `outputGuard` (UI, worker-ui)
 **Affects:** US-001 / US-002 (safety: tweeter protection; trim) ; blocks live sound with mid/HF drivers in the topology (the owner setup with 2.1 passive tops has no HF ways)
 **Found by:** Advocatus Diaboli, review (`docs/challenges.md` section 26, RT-2)
@@ -465,11 +468,16 @@ Critical and high defects block DoD.
 
 **AD demand:** `channel.stimulusHpHz >= requiredStimulusHpHz(d, t)` (with the engine rule; block while the rule is not loaded), and `setup.channels` is always recomputed from the topology when loading or importing a session (never trust the stored projection). With RT-1 this becomes a second line.
 
+**Fix:** worker-ui.
+
+**Verified:** Advocatus Diaboli re-review (`docs/challenges.md` section 27). `outputGuard` compares `channel.stimulusHpHz >= hpRule(d, t)`; while the rule is not loaded, every driver that may need an HP is blocked; an output without a driver in the topology is refused; `services/routing.js reprojectSetup()` recomputes the projection from the topology, never the stored copy.
+
+**Verified:** Advocatus Diaboli re-review (`docs/challenges.md` section 30). RT-1..RT-6 and TG-1/TG-2 are closed; they close fully once committed green.
 
 ## BUG-027: RT-3: a changed way (high to full) removes the tweeter protection without confirmation (2026-12-23)
 
 **Severity:** medium
-**Status:** open
+**Status:** verified (closes fully once committed green)
 **Found in:** UI topology edit (worker-ui)
 **Affects:** US-001 / US-002 (safety: tweeter protection; trim)
 **Found by:** Advocatus Diaboli, review (`docs/challenges.md` section 26, RT-3)
@@ -479,11 +487,16 @@ Critical and high defects block DoD.
 
 **AD demand:** a driver that was `mid/high` once (or had a confirmed `protectionHpHz`) keeps its HP as `protectionHpHz` on a way change, and the change requires an explicit confirmation ("This removes the tweeter protection for <name> ..."); the before-any-sound checklist shows the HP per output.
 
+**Fix (partial):** removing an edge now needs a confirmation and `removeLowerEdgeKeepingLimit` (the current HP becomes `protectionHpHz`, never lowered); the checklist shows the HP per output.
+
+**Verified (partially):** Advocatus Diaboli re-review (`docs/challenges.md` section 27). The gap (replacing a template) is BUG-029.
+
+**Verified:** Advocatus Diaboli re-review (`docs/challenges.md` section 30). RT-1..RT-6 and TG-1/TG-2 are closed; they close fully once committed green.
 
 ## BUG-028: RT-4: a trim change is written only to setup.channels; a routing edit resets it (2026-12-23)
 
 **Severity:** medium
-**Status:** open
+**Status:** verified (closes fully once committed green)
 **Found in:** `services/audio.js:256` (worker-ui)
 **Affects:** US-001 / US-002 (safety: tweeter protection; trim)
 **Found by:** Advocatus Diaboli, review (`docs/challenges.md` section 26, RT-4)
@@ -492,4 +505,130 @@ Critical and high defects block DoD.
 **Description:** A trim change writes only `setup.channels`, not the topology. The next `writeTopology` projects the old `driver.trimDb` again, so the user's trim is silently reset (e.g. sub -10 dB back to 0 dB). Within the cap and with the ladder then stale, but against "the owner chooses the level".
 
 **AD demand:** a trim change writes `topology.drivers[].trimDb` (single source of truth), and the projection follows.
+
+**Fix:** worker-ui.
+
+**Verified:** Advocatus Diaboli re-review (`docs/challenges.md` section 27). `setTrim` writes `topology.drivers[].trimDb` and the channels follow. (A residual low item is filed as BUG-030.)
+
+**Verified:** Advocatus Diaboli re-review (`docs/challenges.md` section 30). RT-1..RT-6 and TG-1/TG-2 are closed; they close fully once committed green.
+
+## BUG-029: Replacing a template (or re-creating a speaker) rebuilds drivers without protection (AD RT-3b) (2026-12-23)
+
+**Severity:** medium (blocks live sound with HF drivers together with BUG-025)
+**Status:** verified (closes fully once committed green)
+**Found in:** `applyTemplate` / `fromTemplate` (worker-ui), engine RT-1 rule (worker-engine)
+**Affects:** US-002 (routing editor), US-001 (safety: tweeter protection)
+**Found by:** Advocatus Diaboli, re-review (`docs/challenges.md` section 27, RT-3b)
+**Owner:** worker-ui + worker-engine
+
+**Description:** Replacing a template rebuilds all drivers with `protectionHpHz: null`. An output that had a tweeter (e.g. 2-way replaced by the template "2.1") becomes `way: 'full'` with no HP, so full-band pink goes to the physical tweeter. The confirmation text ("Replace the current routing...") does not mention losing the protection. The same applies to deleting a speaker and re-creating it on the same output.
+
+**AD demand:** a protection floor per output (`topology.outProtection: { [out]: hpHz }`), set from the highest HP an output has ever needed or confirmed and carried over to every new topology (template, new speaker on the same output); lowering it only through an explicit per-output action ("Remove tweeter protection of output N"); the template confirmation names the affected outputs. The engine (RT-1) uses `max(requiredStimulusHpHz, outProtection[out])`.
+
+**Progress (AD section 28):** the engine side (TG-2: the floor in `minHpMap`, shape check in `validateTopology`) is done and AD-confirmed; the UI side (`outProtection` set on template replacement and carried over, per-output removal action, template confirmation naming the outputs) is still open with worker-ui.
+
+**Verified:** Advocatus Diaboli re-review (`docs/challenges.md` section 30). RT-1..RT-6 and TG-1/TG-2 are closed; they close fully once committed green.
+
+## BUG-030: Trim rounding goes toward louder (AD RT-6) (2026-12-23)
+
+**Severity:** low
+**Status:** verified (closes fully once committed green)
+**Found in:** `setTrim` (worker-ui): `Math.round(trimDb * 10) / 10`
+**Affects:** US-002 (level/trim)
+**Found by:** Advocatus Diaboli, re-review (`docs/challenges.md` section 27, RT-6)
+**Owner:** worker-ui
+
+**Description:** `Math.round(trimDb * 10) / 10` rounds toward 0, i.e. louder (e.g. -0.04 becomes 0.0; `Math.round(-0.5)` is -0). Within the cap and tiny, but it breaks the rule "never round safety-adjacent values up".
+
+**AD demand:** round toward quieter (`Math.floor(t * 10) / 10` for t <= 0).
+
+**Verified:** Advocatus Diaboli re-review (`docs/challenges.md` section 30). RT-1..RT-6 and TG-1/TG-2 are closed; they close fully once committed green.
+
+## BUG-031: Setup ladder chip stays "ok" after a routing edit that makes the ladder stale (2026-12-23)
+
+**Severity:** medium
+**Status:** fixed (QE verification pending)
+**Found in:** Setup view ladder chip (worker-ui)
+**Affects:** US-002 / D-018 (safety status display in Setup sections 2 and 4)
+**Found by:** quality-engineer, routing-editor E2E (`tests/e2e/routing_checks.py`, sim, real clicks); reproduces deterministically
+**Owner:** worker-ui
+
+**Description:** Steps: 2.1 template, run the ladder, then in section 2 set the Sub's output to out 1 (swaps Sub and Main L). Expected: the chip immediately shows "Level ladder out of date (kind of output 1 changed)". Actual: the chip stays "Level ladder ok - valid for this setup". Measure correctly says "Level ladder out of date (kind of output 1 changed). Repeat it before measuring.", and only after leaving and re-entering Setup does the chip show stale. Enforcement is intact (Measure and the engine refuse), but the safety display in Setup is wrong until a re-render.
+
+**Root cause:** (QE hypothesis) the ladder status does not re-render when the topology changes.
+
+**Close condition:** `routing_checks` "ladder: swapping Sub <-> Main L makes it stale ..." passes.
+
+**Fix:** worker-ui (2026-12-23). Verification pending: the QE's `routing_checks` swap test must pass.
+
+## BUG-032: Measure says "Finish setup first: channel map." when the routing has an error (2026-12-23)
+
+**Severity:** low
+**Status:** fixed (QE verification pending)
+**Found in:** Measure view message (worker-ui)
+**Affects:** US-002 (message wording)
+**Found by:** quality-engineer, routing-editor E2E (`tests/e2e/routing_checks.py`)
+**Owner:** worker-ui
+
+**Description:** With a routing error (for example band low >= high), Measure shows "Finish setup first: channel map." The section is now called "Speakers & routing", and the routing summary says "1 error ... measurement blocked". The wording should name the routing, as the start button's reason "Fix the routing first: ..." already does.
+
+**Fix:** worker-ui (2026-12-23). Verification pending (QE).
+
+## BUG-033: arm() without a topology switches the stimulus-HP protection off (AD TG-1) (2026-12-23)
+
+**Severity:** high (blocks live sound with HF drivers, together with BUG-029)
+**Status:** verified (closes fully once committed green)
+**Found in:** `src/engine/io/` governor `arm()`, `setTopology`
+**Affects:** US-001 (safety: tweeter protection, RT-1)
+**Found by:** Advocatus Diaboli, re-check (`docs/challenges.md` section 28, TG-1; AD test `/tmp/ad-sp/rt1.mjs`)
+**Owner:** worker-engine
+
+**Description:** `governor.arm('k')` without a `topology`, then `pinkProgram({ out: 1 })` with no HP, is accepted: arming without a topology switches RT-1 off completely ("legacy"). Under the strict profile outputs 0-2 are allowed, and a 2-way speaker with its tweeter on output 2 is entirely possible, so full-band pink on out 2 is still accepted. A UI bug that arms without a topology (or with `topology: null`) is exactly the RT-1 hole again.
+
+**AD demand:** `arm()` requires a topology (`undefined`/`null` gives `SafetyError('topology-required')`); `setTopology(null)` is refused instead of "back to legacy"; tests/sim pass `topologyFromChannels(...)`. Then there is no state without enforcement.
+
+**Fix:** worker-engine; resolved on the engine side per the AD re-attack (`docs/challenges.md` sections 28/29). Close condition: the QE and worker-ui test migration (tests that arm without a topology) lands green and is committed.
+
+**Verified:** Advocatus Diaboli re-review (`docs/challenges.md` section 30). RT-1..RT-6 and TG-1/TG-2 are closed; they close fully once committed green.
+
+## BUG-034: Flaky wall-clock unit test sim-stream.test.js:27 (AD TG-4) (2026-12-23)
+
+**Severity:** low
+**Status:** open (reopened)
+**Found in:** `tests/unit/engine/sim-stream.test.js:27` ("longest produce() 79.6 ms")
+**Affects:** US-001 (test reliability; a flake is a defect per test plan section 1)
+**Found by:** Advocatus Diaboli (failed once in the AD's run: unit 344/345, sim 88/88)
+**Owner:** worker-engine
+
+**Description:** The test uses a wall-clock budget and fails under load from parallel agents.
+
+**AD demand:** make the budget machine-independent (count blocks instead of measuring ms), or justify the tolerance.
+
+**Verified:** Advocatus Diaboli re-review (`docs/challenges.md` section 30). Fixed by worker-engine; the AD saw the test pass.
+
+**Reopened (2026-12-23, team-lead):** a second load-sensitive test, `tests/unit/engine/sim-stream.test.js:37` ("full measurement capture never blocks the event loop"), flaked in 1 of 3 runs for worker-ui. Owner: worker-engine. Both wall-clock budgets need to be made machine-independent.
+
+## BUG-035: The tweeter protection floor is per session, not per device (AD RT-7) (2026-12-23)
+
+**Severity:** low (backlog, later)
+**Status:** open
+**Found in:** `topology.outProtection` (worker-ui + engine)
+**Affects:** US-002 (routing editor), US-001 (safety)
+**Found by:** Advocatus Diaboli, re-review (`docs/challenges.md` section 30, RT-7)
+**Owner:** worker-ui + worker-engine (later)
+
+**Description:** The protection floor is stored per session. A session imported or newly created for the same rig starts without the floor memory of the physical outputs. Not a gap as long as RT-1/RT-2 apply (the engine enforces the HP from the topology), but the floor should persist per device.
+
+## BUG-036: The live Verify gate used navigator.webdriver, which is ineffective (D-046) (2026-12-23)
+
+**Severity:** high
+**Status:** in-progress (fix by worker-engine)
+**Found in:** live Verify gate, WebAudio adapter (worker-engine)
+**Affects:** US-001 / US-012 (safety; D-046 'verify-supervised-only')
+**Found by:** team-lead report
+**Owner:** worker-engine
+
+**Description:** The gate that refuses live Verify under automation used `navigator.webdriver`. That check is ineffective, because the playwright-mcp Chrome reports `false` (see the QE evidence in `tests/reports/e2e-sim-2026-12-22.md`).
+
+**Fix (in progress):** worker-engine is changing it to an unconditional refusal on the WebAudio adapter (D-046: under the strict profile every live Verify is refused, 'verify-supervised-only'; simulated Verify stays allowed).
 

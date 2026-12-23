@@ -376,7 +376,7 @@ Boundary (architecture section 14): US-012 is the exact verification measurement
 **Status:** selected (owner: "build now", D-039 section 4; P1; live only under the owner's supervision, never autonomously by agents; architecture section 13.5)
 **Depends on:** US-001 (measurement), US-003 (design, predict op), US-011 (takes)
 **Blocks:** none
-**Decisions:** D-007, D-033, D-039
+**Decisions:** D-007, D-033, D-039, D-046
 
 **Build state (QE audit, tests/reports/ac-audit-2026-12-23.md):** design side built (refuses kind 'verify', predict; worker tests test_design_verify.py, verification open); UI not built.
 
@@ -390,6 +390,7 @@ Boundary (architecture section 14): US-012 is the exact verification measurement
 - [ ] The before-any-sound checklist adds "Filters loaded: {variant} in your playback system" in verify mode
 - [ ] Per position: verified vs predicted at 1/3 oct, level-aligned at 500 Hz-2 kHz, within the drivers' correction ranges, guide +/-1.5 dB at 35 Hz-12.5 kHz, design-flagged nulls excluded; timing sub vs main within +/-0.25 ms of predicted (determined from the group delay of the summed response in the crossover band; valid only when the mic is at a measured position, otherwise informational; AE, ux-spec section 10.3.5 v1.17); polarity check
 - [ ] Verify takes stay tagged with their variant and are marked "verified against an older design" after a design change
+- [ ] D-046 (amended): under the strict profile every live Verify is refused by the engine ('verify-supervised-only', AE F-114, AD-agreed); Verify in the simulated adapter is allowed; live Verify only in a future supervised mode (owner present)
 - [ ] Autonomous tests use only the simulated adapter; a live verify run is not done by agents (D-039)
 
 **DoD:**
