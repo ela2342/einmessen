@@ -28,3 +28,11 @@ export function verifyPrecondition({ designId, filtersLoaded, feed, inputs, toge
   return null;
 }
 
+/**
+ * BUG-045: the display name of a verify take's input id, from the same source as the feed map (verifyInputs: the topology,
+ * legacy sessions the equivalent topology, where non-L/R/C mains are `in-{out+1}`). Unknown ids: the id without "in-".
+ */
+export function verifyInputName(setup, id) {
+  const i = verifyInputs(setup || { channels: [] }).find((x) => x.id === id);
+  return i ? i.name : String(id).replace(/^in-/, '');
+}

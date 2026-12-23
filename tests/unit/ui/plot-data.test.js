@@ -141,3 +141,13 @@ test('diffYRange: symmetric around 0, NaN ignored, ±10…±30 in 5 dB steps', (
   assert.deepEqual(d.diffYRange([80]), [-30, 30]);
   assert.deepEqual(d.diffYRange(null), [-10, 10]);
 });
+
+test('§13.3 compare: interpLog and the level-match offset (median over 500 Hz–2 kHz)', () => {
+  const x = Float32Array.from([100, 1000, 10000]), y = Float32Array.from([0, 10, 20]);
+  assert.ok(Math.abs(d.interpLog(x, y, Math.sqrt(1000 * 10000)) - 15) < 1e-6);
+  assert.ok(Number.isNaN(d.interpLog(x, y, 50)));
+  const xa = Float32Array.from({ length: 50 }, (_, i) => 20 * 1000 ** (i / 49));
+  const ya = Float32Array.from(xa, () => -40), yb = Float32Array.from(xa, () => -12);
+  assert.equal(d.levelMatchOffset(xa, ya, xa, yb), -28);
+  assert.equal(d.levelMatchOffset(Float32Array.from([30, 40]), Float32Array.from([0, 0]), xa, yb), null);
+});

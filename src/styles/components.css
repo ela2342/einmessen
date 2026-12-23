@@ -576,3 +576,4 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 .snap-chip .snap-toggle, .snap-chip .snap-del { border: 0; background: transparent; color: var(--text); cursor: pointer; padding: 0 2px; font: inherit; }
 .snap-chip .snap-del { color: var(--text-dim); } .snap-chip .snap-del:hover { color: var(--error); }
 .snap-chip .snap-name { width: 10em; height: 20px; }
+.live-compare { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-3); align-items: center; padding: 2px 0; }

@@ -1,7 +1,7 @@
 # einmessen — UX specification
 
 Owner: UX Specialist (advisory). Implemented by worker-ui (`src/ui/`, `index.html`, `src/styles/`).
-Status: v1.28, 2026-12-22 (AD challenge X-1…X-12 incorporated, docs/challenges.md §3; AE answers incorporated, engine-spec §5; presets dj/dj-lowlatency/live per design-spec v1.1). Questions go to the UX Specialist; changes to this file go through the UX Specialist.
+Status: v1.29, 2026-12-22 (AD challenge X-1…X-12 incorporated, docs/challenges.md §3; AE answers incorporated, engine-spec §5; presets dj/dj-lowlatency/live per design-spec v1.1). Questions go to the UX Specialist; changes to this file go through the UX Specialist.
 
 Owner requirement (verbatim): *"Make sure the UI looks slick, is usable and easy to understand, tooltips everywhere, good
 flows, good information density suitable for engineers."*
@@ -2061,9 +2061,14 @@ line is clickable to the view where it's resolved.
   - Noise-reference warning chip, by state:
     - no Setup room noise: `! no room-noise reference: noisy bands aren't hidden` + link `Record it in Setup (music off)`
       (navigates to Setup §5, starts nothing);
-    - Setup room noise exists but no Diff noise reference yet (interim): `! noisy bands aren't hidden yet (Diff needs its own
-      noise reference, coming)`, no link;
-    - Diff noise reference current: no chip; stale: `! noise reference out of date: noisy bands may show` + the same link.
+    - room noise recorded in an earlier audio session (the per-band reference lives only in the live worker, so it's gone
+      after a reload or reopen): `! room noise not recorded in this audio session: noisy bands aren't hidden` + link
+      `Record it again in Setup (music off)`;
+    - reference current: no chip; older than 30 min: `! noise reference out of date ({age} ago): noisy bands may show` + link
+      `Record it again in Setup (music off)`.
+  - Setup §5 shows the age next to the time (`07:08 (12 min ago)`) and a prompt when needed: earlier session → `Recorded in
+    an earlier audio session: record it again (music off) so the dashboard Diff can hide noisy bands.`; older than 30 min →
+    `Older than 30 min: record it again (music off), the room may have changed.`
 - **Unit case in tile titles:** the title style uppercases only the tile's name (`FFT RTA`, `MIC − PROGRAMME`, `METERS`).
   Parameters and units keep their case: `FFT RTA · 1/3 oct · Slow · dBFS`. Never `DBFS`, `HZ`, `S`.
 - `Peak` hold per band (thin, 50 % opacity), cleared by `Reset`.

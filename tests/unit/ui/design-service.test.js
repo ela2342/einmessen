@@ -136,3 +136,14 @@ test('resetParam prunes containers it leaves empty (no stray alignment.manual {}
   svc.resetParam('D1', 'alignment.manual.ghost');
   assert.deepEqual(st.get().designs.D1.overrides, { target: { shelfDb: 6 } });
 });
+
+test('§13.3 predictionKeyFor: topology results by the input routing to the driver; legacy results by role', async () => {
+  const { predictionKeyFor } = await import('../../../src/ui/services/design.js');
+  const r = { params: { topology: { routes: [{ input: 'in-L', driver: 'drv-1' }, { input: 'in-L', driver: 'drv-3' }, { input: 'in-R', driver: 'drv-3' }] } },
+    curves: { predicted: { P1: { 'in-L': new Float32Array(1), 'in-R': new Float32Array(1) } } } };
+  assert.equal(predictionKeyFor(r, 'P1', 'drv-1', 'L'), 'in-L');
+  assert.equal(predictionKeyFor(r, 'P1', 'drv-3', 'Sub'), 'in-L');
+  assert.equal(predictionKeyFor(r, 'P2', 'drv-1', 'L'), null);
+  const legacy = { params: {}, curves: { predicted: { P1: { 'L+Sub': 1, 'R+Sub': 1 } } } };
+  assert.equal(predictionKeyFor(legacy, 'P1', 'drv-2', 'R'), 'R+Sub');
+});

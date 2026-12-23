@@ -246,3 +246,29 @@ export function diffYRange(diffDb) {
   const h = Math.min(30, Math.max(10, Math.ceil((m + 1) / 5) * 5));
   return [-h, h];
 }
+
+/** Linear interpolation of y(x) at xq on a log-x axis (x ascending); NaN outside or at blank points. */
+export function interpLog(x, y, xq) {
+  if (!x || !x.length || xq < x[0] || xq > x[x.length - 1]) return NaN;
+  let lo = 0, hi = x.length - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (x[m] <= xq) lo = m; else hi = m; }
+  if (x[hi] === x[lo]) return y[lo];
+  const t = (Math.log(xq) - Math.log(x[lo])) / (Math.log(x[hi]) - Math.log(x[lo]));
+  return y[lo] + t * (y[hi] - y[lo]);
+}
+
+/**
+ * §13.3 Compare overlays: dB offset that level-matches curve B to curve A = median of (A − B) over `band` (default
+ * 500 Hz–2 kHz, the design's alignment band), sampled at A's points. null when they don't overlap there.
+ */
+export function levelMatchOffset(xA, yA, xB, yB, band = [500, 2000]) {
+  const d = [];
+  for (let i = 0; i < xA.length; i++) {
+    if (xA[i] < band[0] || xA[i] > band[1] || !Number.isFinite(yA[i])) continue;
+    const b = interpLog(xB, yB, xA[i]);
+    if (Number.isFinite(b)) d.push(yA[i] - b);
+  }
+  if (!d.length) return null;
+  d.sort((a, b) => a - b);
+  return d.length % 2 ? d[(d.length - 1) / 2] : 0.5 * (d[d.length / 2 - 1] + d[d.length / 2]);
+}

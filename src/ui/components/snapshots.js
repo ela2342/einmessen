@@ -7,13 +7,15 @@ import { useStore, services, toast } from '../context.js';
 import { traceCalState } from '../services/traces.js';
 import { TRACES_PER_KIND_MAX } from '../../contracts/session.js';
 
-const LAYERS = { rta: ['rta', 'programme-rta'], diff: ['programme-diff'] };
+// panel mode → trace kind + source layers (dBFS RTA, Diff dB and live-TF dB never share an axis)
+const MODES = { rta: { kind: 'rta', layers: ['rta', 'programme-rta'] }, diff: { kind: 'rta', layers: ['programme-diff'] }, livetf: { kind: 'livetf', layers: ['tf'] } };
 const PAL = 8;
 
 /** Snapshot traces of this panel mode, oldest first, with their palette slot (stable across modes: by order of all). */
 export function modeTraces(traces, mode) {
-  const all = Object.values(traces || {}).filter((t) => t.kind === 'rta').sort((a, b) => String(a.at).localeCompare(String(b.at)));
-  return all.map((t, i) => ({ t, palette: (i + 1) % PAL })).filter(({ t }) => LAYERS[mode].includes(t.source && t.source.layer));
+  const m = MODES[mode];
+  const all = Object.values(traces || {}).filter((t) => t.kind === m.kind).sort((a, b) => String(a.at).localeCompare(String(b.at)));
+  return all.map((t, i) => ({ t, palette: (i + 1) % PAL })).filter(({ t }) => m.layers.includes(t.source && t.source.layer));
 }
 
 /** Plot series for the visible snapshots of a mode (role 'snapshot', dashed, palette slot). */
@@ -44,13 +46,14 @@ function Chip({ t, palette, calState, onDeleted }) {
 }
 
 /** The snapshot button (title row). `ev` = the curve to freeze now; `why` disables it with a reason. */
-export function SnapshotButton({ mode, ev, source, why }) {
+export function SnapshotButton({ mode, ev, source, why, onClick = null, label = '📌 Snapshot' }) {
   const traces = useStore((s) => s.traces);
-  const full = Object.values(traces || {}).filter((t) => t.kind === 'rta').length >= TRACES_PER_KIND_MAX;
+  const kind = MODES[mode].kind;
+  const full = Object.values(traces || {}).filter((t) => t.kind === kind).length >= TRACES_PER_KIND_MAX;
   const reason = why || (full ? `At most ${TRACES_PER_KIND_MAX} snapshots: delete one first.` : null);
   return html`<button type="button" class="chip snap-btn" data-tip="term.snapshot" data-testid=${`dash-snapshot-${mode}`}
     aria-disabled=${reason ? 'true' : undefined} data-tip-reason=${reason || undefined}
-    onClick=${async () => { if (reason) return; const r = await services.traces.snapshot({ ev: ev(), kind: 'rta', source }); if (!r.ok) toast(r.reason); }}>📌 Snapshot</button>`;
+    onClick=${async () => { if (reason) return; if (onClick) onClick(); const r = await services.traces.snapshot({ ev: ev(), kind, source }); if (!r.ok) toast(r.reason); }}>${label}</button>`;
 }
 
 /** The legend-chip row of a mode's snapshots, with a 10 s undo after a delete. */

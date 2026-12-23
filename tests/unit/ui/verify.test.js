@@ -16,3 +16,12 @@ test('verify preconditions: variant, filters loaded, a distinct allowed output p
   assert.match(V.verifyPrecondition({ ...base, feed: { 'in-L': 0, 'in-R': 0 } }), /its own output/);
   assert.match(V.verifyPrecondition({ ...base, feed: { 'in-L': 0, 'in-R': 5 } }), /Output 6 is blocked/);
 });
+
+test('BUG-045: a verify take names its input from verifyInputs (legacy session: a custom main "Front" on out 4 → in-4 → "Front")', async () => {
+  const { verifyInputName } = await import('../../../src/ui/state/verify.js');
+  const setup = { channels: [{ out: 0, role: 'L', kind: 'main', name: 'L' }, { out: 3, role: 'Front', kind: 'main', name: 'Front' }, { out: 2, role: 'Sub', kind: 'sub', name: 'Sub' }], timingRefOut: 0 };
+  assert.equal(verifyInputName(setup, 'in-L'), 'L');
+  assert.equal(verifyInputName(setup, 'in-4'), 'Front');
+  assert.equal(verifyInputName({ topology: { inputs: [{ id: 'in-x', name: 'Stage' }], drivers: [], routes: [], edges: [], speakers: [] } }, 'in-x'), 'Stage');
+  assert.equal(verifyInputName(setup, 'in-9'), '9');
+});

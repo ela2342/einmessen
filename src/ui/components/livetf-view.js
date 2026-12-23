@@ -8,9 +8,34 @@ import { useStore, services, store } from '../context.js';
 import { Button, Msg } from './ui.js';
 import { StartButton } from './safety.js';
 import { PlotStack } from '../plot/stack.js';
-import { FREQ_PRESETS } from '../plot/data.js';
+import { FREQ_PRESETS, levelMatchOffset } from '../plot/data.js';
 import { num, clock, ms as fmtMs } from '../format.js';
 import { chClass } from '../state/selectors.js';
+import { SnapshotButton, SnapshotChips, snapshotSeries } from './snapshots.js';
+import { predictionKeyFor } from '../services/design.js';
+import { legacyDriverId } from '../state/topology.js';
+import { engine } from '../services/engine.js';
+import { channelCurves } from '../analyze/compute.js';
+
+/**
+ * §13.3 Compare overlays on the live TF magnitude (dashed): target, the previous take of a position, the prediction at a
+ * position, reference traces. Target / take / prediction are on other scales, so each is level-matched to the live
+ * curve over 500 Hz–2 kHz and labelled so; live-TF snapshots share the live scale and are drawn as they are.
+ */
+export function compareSeries(ev, role, { target = null, take = null, prediction = null } = {}) {
+  if (!ev || !ev.magDb || !ev.fHz) return [];
+  const out = [];
+  const add = (c, id, r, label) => {
+    if (!c || !c.x || !c.y) return;
+    const off = levelMatchOffset(ev.fHz, ev.magDb, c.x, c.y);
+    if (off === null) return;
+    out.push({ id, role: r, channelRole: r === 'target' ? 'target' : role, source: 'design', x: c.x, y: Float32Array.from(c.y, (v) => v + off), label: `${label} (level-matched)` });
+  };
+  add(target, 'cmp-target', 'target', 'target');
+  add(take, 'cmp-take', 'previous-take', take && take.label ? take.label : 'previous take');
+  add(prediction, 'cmp-pred', 'compare', prediction && prediction.label ? prediction.label : 'prediction');
+  return out;
+}
 
 export const AVERAGING_CHOICES = [1, 2, 4, 8, 16, 'inf'];
 export const SMOOTHING_CHOICES = [['live', 'Var'], [1 / 48, '1/48'], [1 / 24, '1/24'], [1 / 12, '1/12'], [1 / 6, '1/6'], [1 / 3, '1/3']];
@@ -48,7 +73,42 @@ export function LiveTfMain() {
   const running = lt.phase === 'running';
   const level = session.setup.levelDbfsRms + (ch?.trimDb || 0);
   const why = running ? 'The live TF is running.' : services.liveTf ? services.liveTf.blockReason(out) : 'The live TF engine is not available.';
-  const panels = useMemo(() => (tab === 'tf' ? liveTfPanels(ev, role, { phase: showPhase }) : []), [ev, role, showPhase, tab]);
+  // §13.3 Compare ▾ (component state; only the snapshots persist)
+  const [cmpOpen, setCmpOpen] = useState(false);
+  const [cmp, setCmp] = useState({ target: false, takePos: '', predPos: '', traces: true });
+  const traces = useStore((s) => s.traces);
+  const designs = useStore((s) => s.designs || {});
+  const measSummaries = useStore((s) => s.measurements || {});
+  const micCalT = useStore((s) => (s.micCal && s.session && s.micCal.id === s.session.setup.micCalId ? s.micCal : null));
+  const did = ch ? (ch.driverId || legacyDriverId(ch)) : null;
+  const dr = designs[session.activeDesignId || (session.designIds || [])[0]]?.result || null;
+  const positions = [...(session.positions || [])].sort((a, b) => a.order - b.order);
+  const [takeCurve, setTakeCurve] = useState(null);
+  useEffect(() => {   // the newest usable take of the chosen position, this driver's 1/6-oct curve
+    setTakeCurve(null);
+    if (!cmp.takePos || !services.db || !ch) return undefined;
+    const last = Object.values(measSummaries).filter((m) => m.positionId === cmp.takePos && m.status === 'ok' && m.kind !== 'verify')
+      .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))[0];
+    if (!last) return undefined;
+    let on = true;
+    Promise.all([services.db.measurements.get(last.id), engine()]).then(([m, e]) => {
+      if (!on || !m || !e || !m.channels) return;
+      const c = m.channels.find((x) => (x.driverId && x.driverId === did)) || m.channels.find((x) => x.out === ch.out);
+      if (!c) return;
+      const fHz = e.display.logGrid(20, 20000, 48);
+      try { const cc = channelCurves(e.display, m, c, { fHz, smoothing: '1/6', micCal: micCalT }); if (on) setTakeCurve({ x: fHz, y: cc.magDb, label: `take ${cmp.takePos}` }); } catch { /* no curve */ }
+    }).catch(() => {});
+    return () => { on = false; };
+  }, [cmp.takePos, did, micCalT && micCalT.id, Object.keys(measSummaries).length]);
+  const predKey = dr && cmp.predPos ? predictionKeyFor(dr, cmp.predPos, did, ch?.role) : null;
+  const prediction = predKey && dr.grid?.f ? { x: dr.grid.f, y: dr.curves.predicted[cmp.predPos][predKey], label: `prediction ${cmp.predPos}` } : null;
+  const target = cmp.target && dr?.curves?.target && dr.grid?.f ? { x: dr.grid.f, y: dr.curves.target } : null;
+  const panels = useMemo(() => {
+    if (tab !== 'tf') return [];
+    const p = liveTfPanels(ev, role, { phase: showPhase });
+    if (p.length) p[0] = { ...p[0], series: [...p[0].series, ...compareSeries(ev, role, { target, take: takeCurve, prediction }), ...(cmp.traces ? snapshotSeries(traces, 'livetf') : [])] };
+    return p;
+  }, [ev, role, showPhase, tab, target, takeCurve, prediction, cmp.traces, traces]);
   const etcPanels = useMemo(() => {
     if (tab !== 'etc' || !ev || !ev.etc) return [];
     const e = ev.etc, x = Float32Array.from(e.db, (_, i) => e.t0Ms + i * e.dtMs);
@@ -84,12 +144,26 @@ export function LiveTfMain() {
       ${running ? null : html`<${StartButton} tip="term.live-tf" label=${html`Live TF · ${ch ? ch.name : role} · <span class="num">${num(level, 0)}</span> dBFS · <span class="num">120</span> s`}
         reason=${why} testid="live-start" value=${`Periodic pink on channel ${out + 1} only, ${num(level, 1)} dBFS RMS, stops by itself after 120 s`}
         run=${async () => { const r = await services.liveTf.start(out); if (!r.ok) store.set((s) => ({ ...s, liveTf: { ...(s.liveTf || {}), error: r.reason } })); }} />`}
+      <${SnapshotButton} mode="livetf" label="Snapshot" ev=${() => ev} why=${ev && ev.magDb ? null : 'No live response yet: start the live TF first.'}
+        source=${{ layer: 'tf', driverId: did, out, averaging: String(lt.averaging ?? 4) }} onClick=${() => services.liveTf && services.liveTf.userAction()} />
+      <${Button} kind="quiet small" tip="term.reference-trace" testid="live-compare" aria-expanded=${cmpOpen}
+        onClick=${() => { services.liveTf && services.liveTf.userAction(); setCmpOpen(!cmpOpen); }}>Compare ▾</${Button}>
       ${running ? html`<${Button} kind="" tip="ctl.live-extend" testid="live-extend" onClick=${(e) => { const r = services.liveTf.extendFromButton(e); if (!r.ok) store.set((s) => ({ ...s, liveTf: { ...(s.liveTf || {}), error: r.reason } })); }}>+120 s</${Button}>
         <span class="num small" data-testid="live-status">frame ${Math.max(0, Math.floor((Date.now() - lt.startedAt) / 1000 / (lt.periodS || 1.365)))} · ${clock(left)} left</span>` : null}
       ${!running && lt.stopReason ? html`<span class="dim small" data-testid="live-stopped">${lt.stopReason === 'level-change'
         ? html`Stopped: level changed to <span class="num">${Number.isFinite(lt.stopLevelDbfs) ? num(lt.stopLevelDbfs, 1) : '—'}</span> dBFS. Start again to continue.`
         : STOP_TEXT[lt.stopReason] || 'Stopped.'}</span>` : null}
     </div>
+    ${cmpOpen ? html`<div class="row small live-compare" role="group" aria-label="Compare" data-testid="live-compare-row">
+      <label data-tip="term.reference-trace"><input type="checkbox" checked=${cmp.target} disabled=${!dr} onChange=${(e) => setCmp({ ...cmp, target: e.target.checked })} /> target</label>
+      <label data-tip="term.reference-trace">previous take of <select class="select slim" aria-label="Previous take of position" value=${cmp.takePos} onChange=${(e) => setCmp({ ...cmp, takePos: e.target.value })}>
+        <option value="">—</option>${positions.map((p) => html`<option value=${p.id}>${p.id}${p.label ? ` ${p.label}` : ''}</option>`)}</select></label>
+      <label data-tip="term.reference-trace">prediction at <select class="select slim" aria-label="Prediction at position" value=${cmp.predPos} disabled=${!dr} onChange=${(e) => setCmp({ ...cmp, predPos: e.target.value })}>
+        <option value="">—</option>${positions.map((p) => html`<option value=${p.id}>${p.id}</option>`)}</select></label>
+      <label data-tip="term.reference-trace"><input type="checkbox" checked=${cmp.traces} onChange=${(e) => setCmp({ ...cmp, traces: e.target.checked })} /> reference traces</label>
+      <span class="dim">target, take and prediction are level-matched at 500 Hz–2 kHz${cmp.predPos && !prediction ? ' · no prediction for this driver at that position' : ''}</span>
+    </div>` : null}
+    <${SnapshotChips} mode="livetf" />
     ${lt.error ? html`<${Msg} kind="error" text=${lt.error} fix="Check the ladder and that nothing else plays, then start again." />` : null}
   </section>`;
 }

@@ -123,6 +123,22 @@ export function unmatchedAlignment(params) {
     .map((k) => `alignment-manual-unmatched: ${k} matches no driver of the routing`);
 }
 
+/**
+ * §13.3 Compare "prediction at position": the prediction key (predictions are summed per input) for a live-TF driver:
+ * the first input of the result's topology that routes to `driverId`; pre-topology results: the 'L+Sub'-style key that
+ * contains the driver's role. null when no prediction covers it.
+ */
+export function predictionKeyFor(result, positionId, driverId, role) {
+  const pred = result?.curves?.predicted?.[positionId];
+  if (!pred) return null;
+  const t = result.params?.topology;
+  if (t && Array.isArray(t.routes)) {
+    const k = t.routes.filter((r) => r.driver === driverId).map((r) => r.input).find((i) => i in pred);
+    if (k) return k;
+  }
+  return Object.keys(pred).find((k) => k.split('+').includes(role)) || null;
+}
+
 /** compareVerify options: a design without a topology in its params gets the explicit inputMap (architect, BUG-038). */
 export function verifyCompareOpts(params, session, opts) {
   if (params && params.topology) return opts;

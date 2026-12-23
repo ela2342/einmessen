@@ -5,7 +5,7 @@ import { html } from '../html.js';
 import { useStore, store, services } from '../context.js';
 import { Button, Msg, Empty } from './ui.js';
 import { StartButton } from './safety.js';
-import { verifyInputs, verifiableDesigns, verifyPrecondition } from '../state/verify.js';
+import { verifyInputs, verifiableDesigns, verifyPrecondition, verifyInputName } from '../state/verify.js';
 import { VERIFY_TEXT } from '../services/verify.js';
 import { num } from '../format.js';
 import { outLabel } from '../state/topology.js';
@@ -17,7 +17,7 @@ function VerifyTake({ t, designs, session }) {
   const d = designs[t.designId];
   const older = d && t.designFingerprint && d.inputsFingerprint && d.inputsFingerprint !== t.designFingerprint;
   const c = t.comparison;
-  const inName = (id) => (session.setup.topology?.inputs || []).find((i) => i.id === id)?.name || id.replace(/^in-/, '');
+  const inName = (id) => verifyInputName(session.setup, id);   // BUG-045: same source as the feed map (legacy sessions too)
   return html`<div class="verify-take card" data-testid=${`verify-take-${t.id}`}>
     <div class="row small"><b>${d ? d.label || d.id : t.designId}</b><span class="dim">${t.at.slice(11, 16)}</span>
       ${older ? html`<span class="status stale" data-tip="term.verify" tabindex="0">↻ verified against an older design</span>` : null}</div>
