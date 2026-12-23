@@ -16,7 +16,7 @@ import { gradeInfo, lagSpread, likelyCause, makePositions, nextPosition, runVerd
 import { MEASUREMENT_CODES } from '../../contracts/measurement.js';
 import { measurementCodeText, measurementCodeShort } from '../measurement-texts.js';
 import { takeUseAnyway, withTakeUseAnyway } from '../services/design.js';
-import { activeMeasurements, positionTakeInfo, takeValidity, takeInvalidText } from '../state/takes.js';
+import { activeMeasurements, positionTakeInfo, takeValidity, takeInvalidText, takeNoteTexts } from '../state/takes.js';
 import { RunMonitor } from '../components/run-monitor.js';
 
 const updateSession = (fn) => services.session.update(fn);
@@ -57,6 +57,8 @@ function PositionMenu({ p, take = null, onClose }) {
         <button type="button" class="btn quiet small" data-tip="ctl.close-dialog" onClick=${(e) => { e.stopPropagation(); setConfirmUse(false); }}>Cancel</button></div></div>` : null}
     ${used ? html`<button class="menu-item" role="menuitem" data-tip="term.unverified-take" data-testid=${`use-anyway-off-${p.id}`}
       onClick=${act(() => updateSession((s) => withTakeUseAnyway(s, take.id, false)))}>Leave this take out of designs</button>` : null}
+    ${take ? html`<button class="menu-item" role="menuitem" data-tip="term.pin-take" data-testid=${`pin-take-${p.id}`}
+      onClick=${act(() => services.measure.pinTake(take.id, !take.pinned))}>${take.pinned ? 'Unpin take' : 'Pin take 📌'}</button>` : null}
     <div class="menu-sep"></div>
     <button class="menu-item danger" role="menuitem" data-tip="ctl.pos-delete" aria-disabled=${p.isMlp ? 'true' : undefined}
       onClick=${act(() => { if (!p.isMlp) setUi({ dialog: { kind: 'delete-position', id: p.id } }); })}>Delete…</button>
@@ -67,6 +69,7 @@ export function PositionList({ caption = null } = {}) {
   const session = useStore((s) => s.session);
   const measurements = useStore((s) => s.measurements);
   const active = useStore((s) => s.measure.activePositionId);
+  const takeChecks = useStore((s) => s.measure.takeChecks || {});   // US-011 notes of the last kept take per position
   const [menu, setMenu] = useState(null);
   const ref = useRef(null);
   useEffect(() => {
@@ -100,6 +103,8 @@ export function PositionList({ caption = null } = {}) {
             data-tip-value=${`Take ${ti.takeNo} is active; ${ti.count - 1} older take${ti.count > 2 ? 's are' : ' is'} kept in this session.`}>t${ti.takeNo}</span>` : null}</span>
           ${(() => { const v = m ? takeValidity(session, m) : null; const why = takeInvalidText(v, session); return why ? html`<span class="take-fallback take-invalid small" data-tip="term.take" tabindex="0" data-testid=${`take-invalid-${p.id}`}
             data-tip-value=${`Left out of designs and averages: ${why}. Measure this position again, or restore the setup.`}>✕ invalid: ${why}</span>` : null; })()}
+          ${m && m.pinned ? html`<span class="small" data-tip="term.pin-take" tabindex="0" data-testid=${`pinned-${p.id}`} data-tip-value="This take keeps its raw recording when a newer take replaces it.">📌</span>` : null}
+          ${takeNoteTexts(takeChecks[p.id], p.id).map((n) => html`<span class=${`take-fallback small ${n.kind === 'warn' ? 'warn-text' : 'dim'}`} key=${n.code} data-tip="term.take" tabindex="0" data-testid=${`take-note-${p.id}`}>${n.text}</span>`)}
           ${ti.fallback ? html`<span class="take-fallback warn-text small" data-tip="term.take" tabindex="0" data-testid=${`take-fallback-${p.id}`}
             data-tip-value="The chosen take of this position is gone, so the newest take is used. Designs that used the old take are out of date.">ⓘ newest take used</span>` : null}
           <button type="button" class="btn quiet icon small" aria-label=${`Options for ${p.id}`} data-tip="ctl.pos-menu" onClick=${(e) => { e.stopPropagation(); setMenu(menu === p.id ? null : p.id); }}>⋯</button>

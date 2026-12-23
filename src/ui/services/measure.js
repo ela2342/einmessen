@@ -4,7 +4,8 @@
 
 import { setIn } from '../state/store.js';
 import { legacyDriverId } from '../state/topology.js';
-import { nextTakeNumber } from '../state/takes.js';
+import { nextTakeNumber, rawDropCandidates } from '../state/takes.js';
+import { newTakeChecks } from '../../contracts/dependencies.js';
 
 export const AUTO_KEEP_S = 3;
 
@@ -84,6 +85,7 @@ export function summarize(m) {
     verification: m.analysis?.verification ?? null, verificationReasons: m.analysis?.verificationReasons ?? [],
     plan: m.plan ? { channels: (m.plan.channels || []).map((c) => ({ out: c.out, chainGainDb: c.chainGainDb })) } : null,
     engineVersion: m.analysis?.engineVersion ?? null, driftPpm: m.analysis?.driftPpm ?? null,
+    pinned: !!m.pinned, hasRecording: !!m.recording,   // US-011: Pin take keeps the raw recording of a superseded take
     channels: (m.channels || []).map((c) => ({ out: c.out, role: c.role, kind: c.kind, grade: c.quality?.grade ?? null, q10Db: c.quality?.q10Db ?? null,
       usefulBandHz: c.quality?.usefulBandHz ?? null, tPeakS: c.tPeakS ?? null, ...(c.driverId !== undefined ? { driverId: c.driverId } : {}) })),
   };
@@ -317,17 +319,37 @@ export function createMeasureService({ store, audio, db, toast, getEngine, getLa
     // US-011: a re-measure never replaces: the new run becomes take n+1 and the position's active take; older takes stay
     const take = nextTakeNumber(get().measurements, pr.measurement.positionId);
     const m = { ...pr.measurement, take };
+    // US-011 new-take checks against the position's active take (nothing is refused; notes only)
+    const prevId = (get().session.positions.find((p) => p.id === m.positionId) || {}).activeTakeId || null;
+    let checks = [];
+    try { const prev = prevId && db ? await db.measurements.get(prevId) : null; checks = prev ? newTakeChecks(m, prev) : []; } catch { checks = []; }
     if (db) await db.measurements.put(m);
+    // D-039 §6: the raw recordings of superseded takes go (results stay), unless pinned
+    const dropIds = rawDropCandidates({ ...get().measurements, [m.id]: { ...summarize(m) } }, m.positionId, m.id);
+    const dropped = [];
+    for (const id of dropIds) {
+      try { const rec = db ? await db.measurements.get(id) : null; if (rec && rec.recording && !rec.pinned) { await db.measurements.put({ ...rec, recording: null }); dropped.push(id); } } catch { /* keep the raw data on any error */ }
+    }
     store.set((st) => {
       const sess = st.session;
       const measurementIds = [...sess.measurementIds.filter((id) => id !== m.id), m.id];
       const measurements = { ...st.measurements, [m.id]: summarize(m) };
+      for (const id of dropped) if (measurements[id]) measurements[id] = { ...measurements[id], hasRecording: false };
       const positions = sess.positions.map((p) => (p.id === m.positionId ? { ...p, activeTakeId: m.id } : p));
       const nameOf = (c) => (sess.setup.channels.find((x) => x.out === c.out) || {}).name || c.role;
-      return { ...st, measurements, measure: { ...st.measure, phase: 'idle', pendingResult: null, monitor: null, lastRun: lastRunSummary(m, nameOf), activePositionId: nextPosition(sess, measurements, m.positionId) },
+      return { ...st, measurements, measure: { ...st.measure, phase: 'idle', pendingResult: null, monitor: null, lastRun: lastRunSummary(m, nameOf), takeChecks: { ...(st.measure.takeChecks || {}), [m.positionId]: checks }, activePositionId: nextPosition(sess, measurements, m.positionId) },
         session: { ...sess, positions, measurementIds, updatedAt: new Date().toISOString() } };
     });
     toast(take > 1 ? `Kept ${m.positionId} (take ${take}, now active)` : `Kept ${m.positionId}`);
+  }
+
+  /** US-011 Pin take: keep (or let go) the raw recording of this take when a newer one replaces it. */
+  async function pinTake(id, on) {
+    const rec = db ? await db.measurements.get(id) : null;
+    if (!rec) return { ok: false, reason: 'Take not found.' };
+    await db.measurements.put({ ...rec, pinned: !!on });
+    store.set((st) => (st.measurements[id] ? { ...st, measurements: { ...st.measurements, [id]: { ...st.measurements[id], pinned: !!on } } } : st));
+    return { ok: true };
   }
 
   function redo() {
@@ -343,7 +365,7 @@ export function createMeasureService({ store, audio, db, toast, getEngine, getLa
     if (pr) toast(`Measurement ${pr.measurement.positionId} discarded`);
   }
 
-  return { start, keep, redo, discard, cancelAutoKeep, plannedDurationS, planFor, ladderStatus, ladderState: (eng, plan) => ladderState(eng, plan) };
+  return { start, keep, redo, discard, pinTake, cancelAutoKeep, plannedDurationS, planFor, ladderStatus, ladderState: (eng, plan) => ladderState(eng, plan) };
 }
 
 /** Next position to measure: first non-excluded position without a kept measurement after `after`, else first missing. */

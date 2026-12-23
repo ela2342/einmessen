@@ -26,12 +26,13 @@ async function setup({ withLadder = true } = {}) {
   await audio.open({ outputId: d.outputs[0].id, inputId: d.inputs[0].id });
   audio.arm();
   const saved = [];
-  const db = { measurements: { put: async (m) => saved.push(m), delete: async () => {} } };
+  const rows = new Map();
+  const db = { measurements: { put: async (m) => { saved.push(m); rows.set(m.id, m); }, get: async (id) => rows.get(id), delete: async (id) => { rows.delete(id); } } };
   let ladder = null;
   const measure = createMeasureService({ store, audio, db, toast: (t) => toasts.push(t), getEngine: async () => eng, getLadder: () => ladder && ladder.current() });
   ladder = createLadderService({ store, audio, getEngine: async () => eng, planFor: (e) => measure.planFor(e) });
   if (withLadder) { const r = await ladder.run(); assert.ok(r.ok, r.reason); }
-  return { store, audio, measure, ladder, bridge, toasts, saved };
+  return { store, audio, measure, ladder, bridge, toasts, saved, rows };
 }
 const waitFor = async (pred, ms = 20000) => { const t0 = Date.now(); while (!pred()) { if (Date.now() - t0 > ms) throw new Error('timeout'); await new Promise((r) => setTimeout(r, 20)); } };
 
@@ -291,4 +292,31 @@ test('E-70c ladder texts (ux-spec v1.47 §5.6): stop codes carry their numbers; 
   assert.match(L.ladderWarningText('silent-at-start', 'Sub'), /^ⓘ Sub isn't audible yet at the start level \(−50 dBFS\)/);
   assert.match(L.ladderWarningText('noisy-room'), /^! The room isn't quiet/);
   assert.match(L.referenceResetText({ out: 2, by: 'chain-too-quiet' }, nameOf), /^ⓘ Sub: the comparison with the previous session was reset \(because the chain was too quiet\)/);
+});
+
+test('US-011: a re-measure is take 2 (active); the superseded take loses its raw recording unless pinned (D-039 §6)', { skip, timeout: 120000 }, async () => {
+  const { store, measure, bridge, rows } = await setup();
+  const run = async () => {
+    const r = await measure.start('P1'); assert.ok(r.ok, r.reason);
+    await waitFor(() => store.get().measure.phase === 'review');
+    const id = store.get().measure.pendingResult.measurement.id;
+    await measure.keep();
+    return id;
+  };
+  const t1 = await run();
+  assert.equal(store.get().measurements[t1].hasRecording, !!rows.get(t1).recording);
+  const t2 = await run();
+  assert.equal(rows.get(t2).take, 2);
+  assert.equal(store.get().session.positions.find((p) => p.id === 'P1').activeTakeId, t2);
+  assert.equal(rows.get(t1).recording, null, 'superseded, unpinned: raw recording dropped');
+  assert.equal(store.get().measurements[t1].hasRecording, false);
+  assert.ok(rows.get(t1).channels && rows.get(t1).channels.length, 'its results stay');
+  assert.ok(Array.isArray(store.get().measure.takeChecks.P1), 'new-take checks ran against the active take');
+  // a pinned take keeps its raw recording when the next take replaces it
+  assert.ok((await measure.pinTake(t2, true)).ok);
+  assert.equal(store.get().measurements[t2].pinned, true);
+  const t3 = await run();
+  assert.ok(rows.get(t2).recording, 'pinned: raw recording kept');
+  assert.equal(rows.get(t3).take, 3);
+  await bridge.close();
 });

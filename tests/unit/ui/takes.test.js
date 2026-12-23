@@ -122,3 +122,14 @@ test('store.set: a throwing subscriber neither aborts the change nor starves the
   assert.equal(st.get().session, null);
   assert.deepEqual(seen, [1]);
 });
+
+test('US-011 new-take notes and raw-drop candidates (ux-spec §10.3.2, D-039 §6)', async () => {
+  const T = await import('../../../src/ui/state/takes.js');
+  const n = T.takeNoteTexts([{ code: 'take-level-diff', severity: 'warning', diffDb: 1.64 }, { code: 'take-other-session' }, { code: 'take-far-apart', hours: 30 }], 'P4');
+  assert.deepEqual(n.map((x) => x.text), ['! P4 is 1.6 dB louder than its previous take. Chain gain or mic changed?', 'ⓘ Takes from different sessions.']);
+  assert.match(T.takeNoteTexts([{ code: 'take-level-diff', diffDb: -2 }], 'P1')[0].text, /2\.0 dB quieter/);
+  assert.deepEqual(T.takeNoteTexts([], 'P1'), []);
+  const ms = { a: { id: 'a', positionId: 'P1', hasRecording: true }, b: { id: 'b', positionId: 'P1', hasRecording: true, pinned: true },
+    c: { id: 'c', positionId: 'P1', hasRecording: false }, d: { id: 'd', positionId: 'P1', hasRecording: true }, e: { id: 'e', positionId: 'P2', hasRecording: true } };
+  assert.deepEqual(T.rawDropCandidates(ms, 'P1', 'd'), ['a'], 'not the active, not pinned, not already dropped, not other positions');
+});

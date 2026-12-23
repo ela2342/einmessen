@@ -147,7 +147,7 @@ export function createSessionService({ store, db, toast, download, onOpened = ()
     const buf = await file.arrayBuffer();
     const existing = new Set([...(await db.sessions.list()).map((x) => x.id), ...(await db.measurements.list()).map((x) => x.id),
       ...(await db.designs.list()).map((x) => x.id), ...(await db.micCals.list()).map((x) => x.id), ...(await db.profiles.list()).map((x) => x.id),
-      ...(db.traces ? (await db.traces.list()).map((x) => x.id) : [])]);
+      ...(db.traces ? (await db.traces.list()).map((x) => x.id) : []), ...(db.exports ? (await db.exports.list()).map((x) => x.id) : [])]);   // US-011: export records too
     const data = importSession(buf, { existingIds: existing });
     await db.saveAll(data);
     await refreshList();

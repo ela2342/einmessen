@@ -77,3 +77,23 @@ export function takeInvalidText(v, session) {
   const names = new Map((sessionTopology(session)?.drivers || []).map((d) => [d.id, d.name || d.id]));
   return v.reasons.map((r) => r.replace(/\bdrv-[\w-]+/g, (id) => names.get(id) || id).replace(/^status /, 'run ')).join('; ');
 }
+
+/**
+ * US-011 new-take checks (contracts newTakeChecks; ux-spec §10.3.2 texts): nothing is refused, these are notes.
+ * → [{ kind: 'warn'|'info', text }] (the two "different session" infos collapse into one line).
+ */
+export function takeNoteTexts(checks = [], positionId = '') {
+  const out = [];
+  for (const c of checks || []) {
+    if (c.code === 'take-level-diff' && Number.isFinite(c.diffDb)) {
+      out.push({ kind: 'warn', code: c.code, text: `! ${positionId} is ${Math.abs(c.diffDb).toFixed(1)} dB ${c.diffDb > 0 ? 'louder' : 'quieter'} than its previous take. Chain gain or mic changed?` });
+    }
+  }
+  if ((checks || []).some((c) => c.code === 'take-other-session' || c.code === 'take-far-apart')) out.push({ kind: 'info', code: 'take-other-session', text: 'ⓘ Takes from different sessions.' });
+  return out;
+}
+
+/** US-011 raw-drop (D-039 §6): the superseded takes of a position whose raw recording goes (not pinned, still has one). */
+export function rawDropCandidates(measurements, positionId, activeId) {
+  return Object.values(measurements || {}).filter((m) => m && m.positionId === positionId && m.id !== activeId && !m.pinned && m.hasRecording).map((m) => m.id);
+}
