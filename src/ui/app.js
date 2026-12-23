@@ -150,9 +150,11 @@ async function boot() {
   const simSpeed = Number(q.get('simspeed'));
   // AD ruling (architecture §3.1): ?audio=live → WebAudio, ?audio=sim → simulated room, nothing → audio off
   const audioParam = q.get('audio');
-  const { adapter, source } = await resolveAdapter(audioParam === 'live' ? 'webaudio' : audioParam === 'sim' ? 'sim' : null,
+  const { adapter, source, error: engineError } = await resolveAdapter(audioParam === 'live' ? 'webaudio' : audioParam === 'sim' ? 'sim' : audioParam === 'mock' ? 'mock' : null,
     { speed: Number.isFinite(simSpeed) && simSpeed > 0 ? simSpeed : 1, room: q.get('room') || undefined, liveStream: 'audio' });   // sim: live stream on the audio clock (the dock and the live TF hear playback, US-007)
   services.audio.init(adapter, source);
+  // never a silent mock: a failed engine load is an error state with the fix
+  if (source === 'engine-error') setUi({ banner: { kind: 'error', text: `The measurement engine failed to load (${engineError}). Reload with the cache cleared (Shift+Reload). No sound and no measurement until then.` } });
   let db = null;
   try { db = await openDb(); } catch (e) { setUi({ dbError: `${e.message} Work in this tab is not saved.` }); }
   services.db = db;

@@ -50,7 +50,7 @@ export function fnv(str) {
 export function resolveParams(variant, preset, session, measurements) {
   const p = deepMerge(clone(preset), variant.overrides || {});
   const included = new Set(session.positions.filter((x) => !x.excluded).map((x) => x.id));
-  const ms = Object.values(measurements).filter((m) => m.status === 'ok' && included.has(m.positionId));
+  const ms = Object.values(measurements).filter((m) => m.status === 'ok' && m.kind !== 'verify' && included.has(m.positionId));
   p.measurementIds = ms.map((m) => m.id).sort();
   p.channels = session.setup.channels.map((c) => ({ out: c.out, role: c.role, kind: c.kind }));
   p.micCalId = session.setup.micCalId ?? null;
@@ -113,6 +113,36 @@ export function createDesignService({ store, db, toast, loadClient, newId = () =
     return client;
   }
 
+  /** Load the design session's measurements into the client once per (session, measurements, cal). */
+  async function ensureLoaded(params) {
+    const c = await ensureClient(), st = get();
+    const key = `${st.session.id}:${params.measurementIds.join(',')}:${params.micCalId}`;
+    if (loadedKey !== key) {
+      const recs = [];
+      for (const mid of params.measurementIds) { const m = db ? await db.measurements.get(mid) : null; if (m && m.kind !== 'verify') recs.push({ ...m, recording: null }); }
+      const cal = params.micCalId && db ? await db.micCals.get(params.micCalId) : null;
+      await c.loadMeasurements(st.session.id, recs, cal ? { id: cal.id, f: cal.f, db: cal.db, sha256: cal.sha256, orientation: st.session.setup.micOrientation } : null);
+      loadedKey = key;
+    }
+    return c;
+  }
+
+  /** US-012 (architecture §13.5): predicted response of a designed variant at a position (before any verify sound). */
+  async function predict(designId, positionId) {
+    const rec = get().designs[designId];
+    if (!rec || !rec.result || !rec.params) throw new Error('This variant has no design result yet.');
+    const c = await ensureLoaded(rec.params);
+    return c.predict({ ...rec.result, params: rec.result.params || rec.params }, { positionId, sessionKey: get().session.id });
+  }
+
+  /** US-012: verified vs predicted for one verify measurement (never enters the design session). */
+  async function compareVerify(designId, measurement, { positionId, micAtPosition = true } = {}) {
+    const rec = get().designs[designId];
+    if (!rec || !rec.result || !rec.params) throw new Error('This variant has no design result yet.');
+    const c = await ensureLoaded(rec.params);
+    return c.compareVerify({ ...rec.result, params: rec.result.params || rec.params }, measurement, { positionId, micAtPosition, sessionKey: get().session.id });
+  }
+
   async function getPresets() {
     if (presets) return presets;
     const c = await ensureClient();
@@ -167,15 +197,7 @@ export function createDesignService({ store, db, toast, loadClient, newId = () =
     if (params.measurementIds.length < 1) { setDesign((d) => ({ ...d, variants: { ...d.variants, [id]: { status: 'error', error: 'No usable measurements.' } } })); return; }
     setDesign((d) => ({ ...d, variants: { ...d.variants, [id]: { status: 'running' } } }));
     try {
-      const c = await ensureClient();
-      const key = `${st.session.id}:${params.measurementIds.join(',')}:${params.micCalId}`;
-      if (loadedKey !== key) {
-        const recs = [];
-        for (const mid of params.measurementIds) { const m = db ? await db.measurements.get(mid) : null; if (m) recs.push({ ...m, recording: null }); }
-        const cal = params.micCalId && db ? await db.micCals.get(params.micCalId) : null;
-        await c.loadMeasurements(st.session.id, recs, cal ? { id: cal.id, f: cal.f, db: cal.db, sha256: cal.sha256, orientation: st.session.setup.micOrientation } : null);
-        loadedKey = key;
-      }
+      const c = await ensureLoaded(params);
       const result = await c.run(params);
       const { diagnostics, ...clean } = result || {};   // transient, never stored (architecture §4.3)
       void diagnostics;
@@ -254,7 +276,7 @@ export function createDesignService({ store, db, toast, loadClient, newId = () =
     for (const id of get().session.designIds || []) { update(id, { allowUncalibrated: true }); runVariant(id); }
   }
 
-  return { allowUncalibratedAll, ensureClient, getPresets, ensureDefaults, addVariant, runVariant, setParam, resetParam, undo, removeVariant, update, isStale, currentParams };
+  return { allowUncalibratedAll, ensureClient, getPresets, ensureDefaults, addVariant, runVariant, setParam, resetParam, undo, removeVariant, update, isStale, currentParams, predict, compareVerify };
 }
 
 // ---------------------------------------------------------------------------------------------------- issue texts

@@ -1,5 +1,6 @@
 // US-008 preview (src/engine/io/preview.js): source rule, refusals, branding/TOCTOU, binding, governor F-102, ladder, WAV.
 import test from 'node:test';
+import { simpleTopology } from '../../../src/engine/io/topology-guard.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { withLadder } from './_ladder.js';
@@ -50,7 +51,7 @@ test('refusals: source kind, file/device, duration, taps (NaN, > 0 dB, flag fals
 });
 
 async function simWithLadder(outs = [0, 1, 2]) {
-  const a = createSimAdapter({ room: 'default', speed: 400 }); await a.open(); a.governor.arm(a.deviceKey());
+  const a = createSimAdapter({ room: 'default', speed: 400 }); await a.open(); a.governor.arm(a.deviceKey(), { topology: topo() });
   const kinds = { 0: 'main', 1: 'main', 2: 'sub' };
   const ladder = await withLadder(a, outs.map((o) => ({ out: o, role: `o${o}`, kind: kinds[o] })));
   return { a, ladder };

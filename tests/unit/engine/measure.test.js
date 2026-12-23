@@ -1,5 +1,6 @@
 // E4/E5: governor (U2, E-12), sim adapter, runMeasurement end to end in Node (inline engine), abort and capture gap.
 import test from 'node:test';
+import { simpleTopology } from '../../../src/engine/io/topology-guard.js';
 import { withLadder } from './_ladder.js';
 import assert from 'node:assert/strict';
 import { buildPlan } from '../../../src/engine/plan.js';
@@ -13,14 +14,14 @@ import { validateMeasurement } from '../../../src/contracts/measurement.js';
 
 const chans = [{ out: 0, role: 'L' }, { out: 1, role: 'R' }, { out: 2, role: 'Sub', kind: 'sub' }];
 const ctx = { outputLabel: 'BlackHole 16ch (Virtual)', deviceKey: 'k', maxOutChannels: 16 };
-const armed = (policy) => { const g = new SafetyGovernor(policy ? { policy } : {}); g.arm('k'); return g; };
+const armed = (policy) => { const g = new SafetyGovernor(policy ? { policy } : {}); g.arm('k', { topology: simpleTopology() }); return g; };
 
 test('U2 governor: not armed, wrong device, label, channel count, signal type, loop, level, manipulated buffers', () => {
   const plan = buildPlan({ channels: chans });
   const prog = programFromPlan(plan);
   const g = new SafetyGovernor();
   assert.throws(() => g.check(prog, ctx), (e) => e.code === 'not-armed');
-  g.arm('k');
+  g.arm('k', { topology: simpleTopology() });
   assert.ok(g.check(prog, ctx));
   assert.throws(() => g.check(prog, { ...ctx, deviceKey: 'other' }), (e) => e.code === 'device-changed');
   assert.throws(() => g.check(prog, { ...ctx, outputLabel: 'MacBook Pro Speakers' }), (e) => e.code === 'output-not-allowed');
@@ -100,7 +101,7 @@ test('SP-3/SP-4 measurement primitives: sliding-window RMS catches a short loud 
 async function setup(room = 'default', extra = {}) {
   const adapter = createSimAdapter({ room, speed: 400, ...extra });
   await adapter.open();
-  adapter.governor.arm(adapter.deviceKey());
+  adapter.governor.arm(adapter.deviceKey(), { topology: simpleTopology() });
   return { adapter, client: createEngineClient({ mode: 'inline' }) };
 }
 
@@ -143,7 +144,7 @@ test('abort mid-run → status aborted, not analysed; capture gap → aborted ca
     await assert.rejects(runMeasurement({ adapter, client: createEngineClient({ mode: 'inline' }), plan: buildPlan({ channels: chans }) }),
       (e) => e.code === 'ladder-required');                            // WD-1: refused before anything else
     await assert.rejects(withLadder(adapter, chans), (e) => e.code === 'not-armed');
-    const bad = createSimAdapter({ room: 'ideal', outputLabel: 'MacBook Pro Speakers' }); await bad.open(); bad.governor.arm(bad.deviceKey());
+    const bad = createSimAdapter({ room: 'ideal', outputLabel: 'MacBook Pro Speakers' }); await bad.open(); bad.governor.arm(bad.deviceKey(), { topology: simpleTopology() });
     await assert.rejects(withLadder(bad, chans), (e) => e.code === 'output-not-allowed');
   }
 });
@@ -166,7 +167,7 @@ test('SP-8: narrow stimulus bands are not plan parameters; E-12a refuses sine / 
 });
 
 test('SP-9: a Map subclass with a lying get()/entries() — refused or the adapter schedules only the governor program', async () => {
-  const adapter = createSimAdapter({ room: 'ideal', speed: 1000 }); await adapter.open(); adapter.governor.arm(adapter.deviceKey());
+  const adapter = createSimAdapter({ room: 'ideal', speed: 1000 }); await adapter.open(); adapter.governor.arm(adapter.deviceKey(), { topology: simpleTopology() });
   const pk = pinkProgram({ out: 1, levelDbfsRms: -50, durationS: 2 });     // ≤ −50 dBFS / 2 s: allowed before the ladder
   const dc = new Float32Array(pk.playFrames).fill(0.5);                      // −6 dBFS DC
   // (a) stores DC, get() lies with the real buffer → the governor reads through Map.prototype → refused
@@ -209,7 +210,7 @@ test('SP-10: the policy loader holds its own fetch reference (module load)', asy
 });
 
 test('BUG-013/BUG-008: level check stopped with Esc → the next measurements are OK (no stale "stopped" capture gap)', async () => {
-  const adapter = createSimAdapter({ room: 'default', speed: 400 }); await adapter.open(); adapter.governor.arm(adapter.deviceKey());
+  const adapter = createSimAdapter({ room: 'default', speed: 400 }); await adapter.open(); adapter.governor.arm(adapter.deviceKey(), { topology: simpleTopology() });
   const client = createEngineClient({ mode: 'inline' }), plan = buildPlan({ channels: chans });
   assert.equal((await runMeasurement({ ladder: await withLadder(adapter, plan.channels), adapter, client, plan, interim: false })).status, 'ok');
   // level check R, stopped like Esc (stopAll) shortly after start

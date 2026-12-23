@@ -21,7 +21,9 @@ import { buildProgram, channelStimulus, periodicPinkUnit } from '../stimulus.js'
 import { signalShapeIssues, crestDb, CREST_MIN_DB, CREST_MAX_DB } from './signal-shape.js';
 import { buildPlan } from '../plan.js';
 import { verifyRender } from './preview-brand.js';
-import { previewShapeIssue } from './preview-shape.js';
+import { previewShapeIssue, hpMaskIssue } from './preview-shape.js';
+import { freezeTopology, minHpMap, riskIncrease, hpSatisfies, verifyRouting } from './topology-guard.js';
+import { previewMix, topologyFingerprint } from './preview.js';
 
 export { SafetyError };
 
@@ -49,7 +51,7 @@ export function programFromPlan(plan) {
  * Plain periodic pink noise on ONE output (level check / identify, D-007). durationS ≤ 30. The period is the stimulus
  * generator's (E-03). Fades 50 ms on the master gain.
  */
-export function pinkProgram({ out, levelDbfsRms, durationS, seed = 4242 + 17 * out, sampleRate = 48000, periodSamples = 65536, stimulusHpHz = null }) {
+export function pinkProgram({ out, levelDbfsRms, durationS, seed = 4242 + 17 * out, sampleRate = 48000, periodSamples = 65536, stimulusHpHz = null, verifyInputId }) {
   if (!(durationS > 0 && durationS <= 30)) throw new SafetyError('duration', 'pink program: durationS must be in (0, 30]');
   if (!Number.isInteger(out) || out < 0) throw new SafetyError('program', 'pink program: out must be an integer ≥ 0');
   if (sampleRate !== 48000 || periodSamples !== 65536) throw new SafetyError('program', 'pink program: 48 kHz, L = 65536 only');
@@ -75,7 +77,7 @@ export function pinkProgram({ out, levelDbfsRms, durationS, seed = 4242 + 17 * o
   return { signalType: 'pink', buffers: new Map([[out, buf]]), levelDbfsRms: { [out]: levelDbfsRms }, periodSamples,
            fade: { fadeFrames, fadeInEndFrame: fadeFrames, fadeOutStartFrame: n - fadeFrames, endFrame: n },
            playFrames: n, loop: false, maxDurationS: Math.ceil(durationS) + 1, sampleRate,
-           provenance: { kind: 'pink', out, levelDbfsRms, durationS, seed, stimulusHpHz } };
+           provenance: { kind: 'pink', out, levelDbfsRms, durationS, seed, stimulusHpHz, ...(verifyInputId !== undefined ? { verifyInputId } : {}) } };
 }
 
 export const LIVE_TF_MIN_S = 2;              // a chunk holds at least one full steady period between its fades
@@ -151,6 +153,7 @@ export function maxWindowRmsDbfs(buf, from, to) {
  */
 export class SafetyGovernor {
   #policy; #armedKey = null; #listeners = new Set(); #log = []; #issued = new WeakSet();
+  #topo = null; #topoHash = null; #minHp = null; #busy = new Set(); #feedMap = null;   // RT-1: private frozen topology + per-output minimum HP
   constructor({ policy = STRICT_POLICY } = {}) {
     if (!isPolicy(policy)) throw new SafetyError('invalid-policy', 'SafetyGovernor: policy must come from safety-policy.js');
     this.#policy = policy;
@@ -186,11 +189,118 @@ export class SafetyGovernor {
     return Object.freeze(res);
   }
 
-  /** Called by the UI after the before-any-sound checklist; deviceKey = hash(outputId, inputId, sinkId). */
-  arm(deviceKey) {
+  /**
+   * Called by the UI after the before-any-sound checklist; deviceKey = hash(outputId, inputId, sinkId).
+   * RT-1: { topology } seeds/replaces the governor's private topology (validated, deep-copied, frozen); the engine derives
+   * the minimum stimulus HP per output from it. Arming with a DIFFERENT topology disarms first (adapters stop everything,
+   * new session token → ladders and continuation handles stale). Without a topology: legacy rules.
+   */
+  arm(deviceKey, { topology } = {}) {
     if (typeof deviceKey !== 'string' || !deviceKey) throw new SafetyError('arm', 'arm(deviceKey) needs the device key');
+    // AD TG-1 (§28): no legacy bypass — arming always needs the topology (the UI always has one; legacy channel setups
+    // go through topologyFromChannels). A re-arm may omit it only when the governor already holds one.
+    if (topology === undefined || topology === null) {
+      if (!this.#topo) throw new SafetyError('topology-required', 'arm(deviceKey, { topology }) needs the topology (RT-1: the engine derives the protection HP from it)');
+    } else {
+      const next = this.#prepareTopology(topology);
+      if (this.armed && next.hash !== this.#topoHash) this.disarm('topology-changed');
+      this.#applyTopology(next);
+    }
     this.#armedKey = deviceKey; this.#emit({ type: 'armed', deviceKey });
   }
+  #prepareTopology(t) { const f = freezeTopology(t); return { ...f, map: minHpMap(f.topology) }; }
+  #applyTopology(next) { this.#topo = next?.topology ?? null; this.#topoHash = next?.hash ?? null; this.#minHp = next?.map ?? null; }
+  /** Adapters register their "something is playing" state (setTopology is refused while it is true). */
+  bindActivity(fn) { if (typeof fn === 'function') this.#busy.add(fn); }
+  /**
+   * Topology edit while silent (architect/worker-ui): stays armed unless the risk INCREASES (a new output, a lowered
+   * minimum HP, topology removed) → disarm; returns { disarmed, reason }. Refused while anything plays ('busy'),
+   * for topology errors, unprotected HF drivers and unconfirmed tweeters.
+   */
+  setTopology(topology) {
+    for (const f of this.#busy) { let b = false; try { b = f(); } catch { b = true; } if (b) throw new SafetyError('busy', 'the topology can only change while nothing plays'); }
+    if (topology === null || topology === undefined) throw new SafetyError('topology-required', 'setTopology needs a topology (AD TG-1: no way back to an unrestricted state)');
+    const next = this.#prepareTopology(topology);
+    const reason = riskIncrease(this.#minHp, next.map, this.#topo !== null);
+    const changed = (next?.hash ?? null) !== this.#topoHash;
+    if (changed && reason && this.armed) this.disarm(`topology-risk: ${reason}`);
+    this.#applyTopology(next);
+    if (changed) this.#emit({ type: 'topology', disarmed: !!(reason && changed), reason });
+    return Object.freeze({ disarmed: !!(changed && reason), reason: changed ? reason : null });
+  }
+  /**
+   * §13.5 verify safety (architect, QE #3): which playback-chain INPUT each output feeds, { [inputId]: out }. Only while
+   * silent ('busy'); validated (non-empty ids, integer outs in the policy channels, no out twice), deep-copied, frozen.
+   * A changed feed map disarms an armed governor (new token → every ladder handle, incl. verify ladders, is stale).
+   */
+  setFeedMap(map) {
+    for (const f of this.#busy) { let b = false; try { b = f(); } catch { b = true; } if (b) throw new SafetyError('busy', 'the feed map can only change while nothing plays'); }
+    let copy;
+    try { copy = structuredClone(map); } catch { throw new SafetyError('feed-map-invalid', 'feed map must be a plain object { inputId: out }'); }
+    if (!copy || typeof copy !== 'object' || Array.isArray(copy)) throw new SafetyError('feed-map-invalid', 'feed map must be a plain object { inputId: out }');
+    const outs = new Set();
+    for (const [id, out] of Object.entries(copy)) {
+      if (!id) throw new SafetyError('feed-map-invalid', 'empty inputId');
+      if (!Number.isInteger(out) || !this.#policy.channels.includes(out)) throw new SafetyError('feed-map-invalid', `input ${id}: output ${out} is not an allowed output of the ${this.#policy.kind} policy`);
+      if (outs.has(out)) throw new SafetyError('feed-map-invalid', `output ${out + 1} is fed to two inputs`);
+      outs.add(out);
+    }
+    const hash = JSON.stringify(copy);
+    if (hash !== (this.#feedMap ? JSON.stringify(this.#feedMap) : null) && this.armed) this.disarm('feed-map-changed');
+    this.#feedMap = Object.freeze(copy);
+    return this.#feedMap;
+  }
+  get feedMap() { return this.#feedMap; }
+  /** Display/ladder: how a playback-chain input is routed in the governor's topology (F-114 probe, D-046). */
+  verifyRouting(inputId) { return this.#topo ? verifyRouting(this.#topo, inputId) : null; }
+
+  /** Display only: the minimum stimulus HP the engine requires per output ({ [out]: Hz | null }), or null (legacy). */
+  requiredHpByOutput() {
+    if (!this.#minHp) return null;
+    const o = {}; for (const [out, v] of this.#minHp) o[out] = v.minHp; return Object.freeze(o);
+  }
+  get hasTopology() { return this.#topo !== null; }
+
+  /** RT-1: every playing output must be in the topology with an HP ≥ the engine's minimum (plan channels: their driver). */
+  #checkHp(ref, fail) {
+    const isVerify = (ref.provenance.kind === 'plan' && ref.provenance.plan.kind === 'verify') || (ref.provenance.kind === 'pink' && ref.provenance.verifyInputId !== undefined);
+    if (!this.#minHp && !isVerify) return;
+    const pv = ref.provenance, byId = new Map((this.#topo?.drivers ?? []).map((d) => [d.id, d]));
+    const one = (out, hp, what) => {
+      if (!this.#policy.channels.includes(out)) return;                 // the policy is the outer bound: 'channel-not-allowed' later
+      const m = this.#minHp.get(out);
+      if (!m) fail('output-not-in-topology', `${what}: output ${out + 1} is not in the topology`);
+      if (!hpSatisfies(hp, m.minHp)) fail('stimulus-hp-required', `${what}: output ${out + 1} needs a stimulus HP ≥ ${m.minHp} Hz (E-03b), got ${hp ?? 'none'}`, { out, minHpHz: m.minHp, hpHz: hp ?? null });
+    };
+    // §13.5 verify: outputs feed playback-chain INPUTS (feed map), so the driver-output map doesn't apply; instead the
+    // input's HP rule (F-114). Live verify under the strict/automation profile is refused by the WebAudio adapter (D-046).
+    const verifyInputs = pv.kind === 'plan' && pv.plan.kind === 'verify' ? pv.plan.channels.map((ch) => [ch.inputId, ch.out, ch.stimulusHpHz ?? null])
+      : pv.kind === 'pink' && pv.verifyInputId !== undefined ? [[pv.verifyInputId, pv.out, pv.stimulusHpHz ?? null]] : null;
+    if (verifyInputs) {
+      if (!this.#feedMap) fail('feed-map-mismatch', 'a verify run needs the feed map (governor.setFeedMap) first');
+      for (const [id, out, hp] of verifyInputs) {
+        if (this.#feedMap[id] !== out) fail('feed-map-mismatch', `verify channel out ${out + 1}: input ${id} is ${this.#feedMap[id] === undefined ? 'not in the feed map' : `fed by output ${this.#feedMap[id] + 1}`}`, { inputId: id, out });
+        const r = this.#topo ? verifyRouting(this.#topo, id) : null;
+        if (!r?.known) fail('feed-map-mismatch', `input ${id} is not an input of the governor's topology`);
+        // F-114: a feed output must not be a topology driver output that needs a stimulus HP (it would bypass the protection)
+        const dm = this.#minHp?.get(out);
+        if (dm && dm.minHp !== null) fail('feed-map-mismatch', `verify feed output ${out + 1} is the driver output of ${dm.drivers.join(', ')} (needs a stimulus HP ≥ ${dm.minHp} Hz): not a feed output (F-114)`, { inputId: id, out });
+        if (r.onlyHf && !hpSatisfies(hp, r.minHpHz)) fail('stimulus-hp-required', `verify input ${id} feeds only mid/high drivers: stimulus HP ≥ ${r.minHpHz} Hz (F-114), got ${hp ?? 'none'}`, { out, minHpHz: r.minHpHz, hpHz: hp });
+      }
+      return;
+    }
+    if (pv.kind === 'plan') {
+      for (const ch of pv.plan.channels) {
+        if (ch.inputId === undefined) {                                // design run: per driver (verify runs feed inputs, see below)
+          // a named driver must be on that output; without driverId the channel binds to the driver on its out (outs are unique)
+          if (ch.driverId !== undefined) { const d = byId.get(ch.driverId); if (!d || d.out !== ch.out) fail('driver-mismatch', `plan channel out ${ch.out + 1}: driver ${ch.driverId} is not on that output in the governor's topology`); }
+        }
+        one(ch.out, ch.stimulusHpHz ?? null, 'measurement');
+      }
+    } else one(pv.out, pv.stimulusHpHz ?? null, pv.kind === 'live-tf' ? 'live TF' : 'pink');
+  }
+
+  /** Called by the UI after the before-any-sound checklist; deviceKey = hash(outputId, inputId, sinkId). */
   disarm(reason = 'disarm') { if (this.#armedKey !== null) { this.#armedKey = null; this.#emit({ type: 'disarmed', reason }); } }
 
   /** Regenerate the program from its provenance under this governor's policy (SP-2). */
@@ -209,10 +319,10 @@ export class SafetyGovernor {
       return programFromPlan(plan);
     }
     if (pv.kind === 'pink') {
-      const { out, levelDbfsRms, durationS, seed, stimulusHpHz = null } = pv;
+      const { out, levelDbfsRms, durationS, seed, stimulusHpHz = null, verifyInputId } = pv;
       if (typeof levelDbfsRms !== 'number' || levelDbfsRms > this.#policy.capDbfsRms + 1e-9)
         throw new SafetyError('level-above-cap', `pink level ${levelDbfsRms} dBFS RMS > cap ${this.#policy.capDbfsRms}`, { requested: levelDbfsRms, cap: this.#policy.capDbfsRms });
-      return pinkProgram({ out, levelDbfsRms, durationS, seed, stimulusHpHz });
+      return pinkProgram({ out, levelDbfsRms, durationS, seed, stimulusHpHz, verifyInputId });
     }
     throw new SafetyError('provenance', `unknown provenance ${pv.kind}`);
   }
@@ -228,6 +338,7 @@ export class SafetyGovernor {
     let info;
     try { info = verifyRender(r); } catch (e) { fail('unbranded-render', e.message); }
     const fs = r.sampleRate, n = r.lengthSamples, F = Math.round(FADE_S * fs);
+    if (this.#topo && r.provenance?.topologyFingerprint !== topologyFingerprint(this.#topo)) fail('preview-binding', 'the render was made for another topology than the governor\'s (RT-1)');
     if (!(program.buffers instanceof Map) || Reflect.apply(Object.getOwnPropertyDescriptor(Map.prototype, 'size').get, program.buffers, []) !== r.buffers.size)
       fail('provenance', 'buffer set does not match the render');
     for (const [out, b] of r.buffers) if (!sameBits(Map.prototype.get.call(program.buffers, out), b)) fail('provenance', `buffer ${out + 1} is not the rendered preview`);
@@ -255,6 +366,14 @@ export class SafetyGovernor {
       if (!src) fail('preview-signal-shape', `preview output ${out + 1}: no source spectrum recorded`);
       const why = previewShapeIssue(b, fs, F, n - F, src);
       if (why) fail('preview-signal-shape', `preview output ${out + 1}: ${why}`);
+      if (this.#minHp) {                                                 // RT-1: the governor's topology, its own mix, its own minimum HP
+        const m = this.#minHp.get(out);
+        if (!m) fail('output-not-in-topology', `preview output ${out + 1} is not in the topology`);
+        if (m.minHp !== null) {
+          const mask = hpMaskIssue(b, previewMix(this.#topo, r.provenance, out), fs, m.minHp);
+          if (mask) fail('preview-hp-mask', `preview output ${out + 1}: ${mask}`);
+        }
+      }
       levels[out] = r.rms[out];
     }
     this.#emit({ type: 'checked', signalType: 'preview', outs: [...r.buffers.keys()] });
@@ -276,6 +395,8 @@ export class SafetyGovernor {
     if (!outputLabelAllowed(P, ctx?.outputLabel)) fail('output-not-allowed', `output "${ctx?.outputLabel}" not allowed by the ${P.kind} policy`);
     if (P.requiredMaxChannelCount != null && ctx?.maxOutChannels !== P.requiredMaxChannelCount)
       fail('channel-count', `device reports ${ctx?.maxOutChannels} output channels, the ${P.kind} policy requires ${P.requiredMaxChannelCount}`);
+    if (program && program.buffers === undefined && program.provenance && program.signalType === undefined)   // play({ provenance })
+      program = { ...program, signalType: program.provenance.kind === 'plan' ? 'multinoise' : 'pink', loop: false };
     if (!P.signalTypes.includes(program?.signalType)) fail('signal-not-allowed', `signal type ${program?.signalType} not allowed`);
     if (program.loop !== false) fail('loop', 'looping playback is not allowed in v1');
     if (program.provenance?.kind === 'preview-render') {
@@ -299,16 +420,20 @@ export class SafetyGovernor {
     try { ref = this.#regenerate(program, !!cont); }
     catch (e) { fail(['level-above-cap', 'channel-not-allowed', 'fade', 'continuation-mismatch', 'live-tf-outputs', 'duration'].includes(e.code) ? e.code : 'provenance', `provenance: ${e.message}`, e.details); }
     if (ref.signalType !== program.signalType) fail('provenance', 'signal type does not match the provenance');
+    this.#checkHp(ref, fail);                                            // RT-1 (before anything else about the buffers)
+    const specOnly = program.buffers === undefined;                      // play({ provenance }): the governor generates it
     // caller buffers: read through Map.prototype (a subclass can't lie via get/entries); play() uses only the returned program
-    if (!(program.buffers instanceof Map)) fail('provenance', 'buffers must be a Map');
-    const callerBuf = (k) => Map.prototype.get.call(program.buffers, k);
-    if (Reflect.apply(Object.getOwnPropertyDescriptor(Map.prototype, 'size').get, program.buffers, []) !== ref.buffers.size) fail('provenance', 'buffer set does not match the provenance');
-    for (const [out, b] of ref.buffers) if (!sameBits(callerBuf(out), b)) fail('provenance', `buffer ${out + 1} is not the engine-generated stimulus`);
-    for (const k of ['playFrames', 'periodSamples', 'maxDurationS', 'sampleRate'])
-      if (program[k] !== ref[k]) fail(k === 'playFrames' ? 'fade' : 'provenance', `${k} does not match the provenance`);
-    for (const [out, v] of Object.entries(ref.levelDbfsRms)) if (program.levelDbfsRms?.[out] !== v) fail('provenance', `declared level of output ${Number(out) + 1} does not match`);
-    const fd = program.fade ?? {};
-    for (const k of ['fadeFrames', 'fadeInEndFrame', 'fadeOutStartFrame', 'endFrame']) if (fd[k] !== ref.fade[k]) fail('fade', `fade.${k} does not match the engine schedule`);
+    if (!specOnly) {                                                     // a caller-built program must equal the regeneration
+      if (!(program.buffers instanceof Map)) fail('provenance', 'buffers must be a Map');
+      const callerBuf = (k) => Map.prototype.get.call(program.buffers, k);
+      if (Reflect.apply(Object.getOwnPropertyDescriptor(Map.prototype, 'size').get, program.buffers, []) !== ref.buffers.size) fail('provenance', 'buffer set does not match the provenance');
+      for (const [out, b] of ref.buffers) if (!sameBits(callerBuf(out), b)) fail('provenance', `buffer ${out + 1} is not the engine-generated stimulus`);
+      for (const k of ['playFrames', 'periodSamples', 'maxDurationS', 'sampleRate'])
+        if (program[k] !== ref[k]) fail(k === 'playFrames' ? 'fade' : 'provenance', `${k} does not match the provenance`);
+      for (const [out, v] of Object.entries(ref.levelDbfsRms)) if (program.levelDbfsRms?.[out] !== v) fail('provenance', `declared level of output ${Number(out) + 1} does not match`);
+      const fd = program.fade ?? {};
+      for (const k of ['fadeFrames', 'fadeInEndFrame', 'fadeOutStartFrame', 'endFrame']) if (fd[k] !== ref.fade[k]) fail('fade', `fade.${k} does not match the engine schedule`);
+    }
 
     // SP-3 fixed fade, consistent length (on the regenerated program)
     const fs = ref.sampleRate, F = Math.round(FADE_S * fs), n = ref.playFrames;

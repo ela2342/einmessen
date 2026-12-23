@@ -1,5 +1,6 @@
 // E-03b stimulus protection high-pass (stimulusVersion 2): generator, plan rules, governor, analysis.
 import test from 'node:test';
+import { simpleTopology } from '../../../src/engine/io/topology-guard.js';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { periodicPinkUnit, channelStimulus, buildProgram, lr4HpMag, fadeGainAt, timeline } from '../../../src/engine/stimulus.js';
@@ -12,7 +13,7 @@ import { SimRoom } from '../../../src/engine/io/sim-room.js';
 
 const L = 65536, fs = 48000, band = [16, 21000];
 const ctx = { outputLabel: 'BlackHole 16ch', deviceKey: 'k', maxOutChannels: 16 };
-const armed = () => { const g = new SafetyGovernor(); g.arm('k'); return g; };
+const armed = () => { const g = new SafetyGovernor(); g.arm('k', { topology: simpleTopology() }); return g; };
 
 test('v2 generator: v1 phases shaped by |LR4 HP| exactly, no renormalisation, crest on the played signal', () => {
   const v1 = periodicPinkUnit({ seed: 4242, L, fs, bandHz: band });

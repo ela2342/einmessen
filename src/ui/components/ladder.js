@@ -12,7 +12,7 @@ import { chClass } from '../state/selectors.js';
 export function useLadderStatus() {
   const key = useStore((s) => {
     const u = s.session?.setup;
-    return `${s.audio.status}|${s.audio.openInfo?.sampleRate}|${u?.levelLadder?.at}|${u?.levelLadder?.invalidatedBy}|${(u?.channels || []).map((c) => `${c.out}:${c.trimDb || 0}:${c.stimulusHpHz ?? ''}`).join(',')}|${s.ladder?.phase}|${s.ladder?.tick}|${s.audio.openInfo?.sampleRate}|${s.audio.governor.armed}`;
+    return `${s.audio.status}|${s.audio.openInfo?.sampleRate}|${u?.levelLadder?.at}|${u?.levelLadder?.invalidatedBy}|${(u?.channels || []).map((c) => `${c.out}:${c.trimDb || 0}:${c.stimulusHpHz ?? ''}:${c.driverId || ''}:${c.kind}`).join(',')}|${u?.topology ? JSON.stringify(u.topology.outProtection || {}) : ''}|${s.audio.governor.topoTick || 0}|${s.ladder?.phase}|${s.ladder?.tick}|${s.audio.openInfo?.sampleRate}|${s.audio.governor.armed}`;
   });
   const [st, setSt] = useState(null);
   const [tick, setTick] = useState(0);

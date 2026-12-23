@@ -488,5 +488,9 @@ export function createSimAdapter(opts = {}) {
     stopAll() { if (playback && !playback.chain.finished) stopChain(playback.chain); },
     on(ev, cb) { listeners[ev].add(cb); return () => listeners[ev].delete(cb); },
   };
+  governor.bindActivity(() => adapter.isPlaying);
+  // like the WebAudio adapter: a disarm (topology change, watchdog, checklist) stops everything and renews the session
+  // token, so ladder and continuation handles of the old state are stale
+  governor.on((e) => { if (e.type === 'disarmed' && open) { adapter.stopAll(); if (!String(e.reason).startsWith('watchdog-')) token = Object.freeze({ session: 'sim', after: e.reason }); } });
   return adapter;
 }

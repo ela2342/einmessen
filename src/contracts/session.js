@@ -138,7 +138,7 @@ export function validateMicCal(m) {
  *             phase: 'zero'|'minimum' }} TopologyEdge   a 'crossover' edge is ONE object shared by both neighbours
  * @typedef {{ input: string, driver: string, gainDb: number }} TopologyRoute  a driver with several routes is shared (sum)
  * @typedef {{ inputs: TopologyInput[], speakers?: TopologySpeaker[], drivers: TopologyDriver[], edges: TopologyEdge[],
- *             routes: TopologyRoute[], timingRefDriver: string }} Topology
+ *             routes: TopologyRoute[], timingRefDriver: string, outProtection?: { [out: string]: number } }} Topology
  * @typedef {{ code: string, severity: 'error'|'warning'|'info', entity: 'input'|'driver'|'route'|'edge'|'topology',
  *             id: string|null, field?: string, message: string }} TopologyIssue
  * ids are stable session-scoped strings (never remapped on import); names are unique per entity kind.
@@ -310,6 +310,12 @@ export function validateTopology(t, opts = {}) {
   }
 
   // timing reference
+  // RT-3b (worker-ui, AD §27): per-output protection floor { [out]: hpHz }, survives template replacement
+  if (t.outProtection !== undefined && t.outProtection !== null) {
+    if (typeof t.outProtection !== 'object' || Array.isArray(t.outProtection)) add('field-invalid', 'topology', null, 'outProtection must be an object { [out]: Hz }', 'outProtection');
+    else for (const [k, v] of Object.entries(t.outProtection))
+      if (!/^(0|[1-9]\d*)$/.test(k) || !(typeof v === 'number' && v >= 20 && v <= 10000)) add('field-invalid', 'topology', null, `outProtection.${k}: output index → 20…10000 Hz`, 'outProtection');
+  }
   if (!str(t.timingRefDriver)) add('timing-ref-missing', 'topology', null, 'timingRefDriver is required (every run includes it)', 'timingRefDriver');
   else if (!driverById.has(t.timingRefDriver)) add('unknown-ref', 'topology', null, `timingRefDriver ${t.timingRefDriver} is not a driver`, 'timingRefDriver');
 

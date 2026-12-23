@@ -11,12 +11,13 @@ import { runLevelLadder } from '../../src/engine/ladder.js';
 import { createEngineClient } from '../../src/engine/client.js';
 import { createSafetyPolicy, parseSafetyUnlock } from '../../src/engine/io/safety-policy.js';
 import { SAFETY_ERROR_CODES } from '../../src/contracts/safety.js';
+import { armQe } from '../lib/topology.js';
 
 const LOCAL = fileURLToPath(new URL('../../local/', import.meta.url));
 const CTX = { outputLabel: 'BlackHole 16ch', deviceKey: 'qe-dev', maxOutChannels: 16 };
 const CH3 = [{ out: 0, role: 'L', kind: 'main' }, { out: 1, role: 'R', kind: 'main' }, { out: 2, role: 'Sub', kind: 'sub' }];
 
-function armed(policy) { const g = new SafetyGovernor(policy ? { policy } : {}); g.arm(CTX.deviceKey); return g; }
+function armed(policy) { const g = new SafetyGovernor(policy ? { policy } : {}); armQe(g, CTX.deviceKey); return g; }
 function code(fn) { try { fn(); } catch (e) { return e.code ?? e.name; } return 'no error'; }
 function rejects(fn, expected, what) {
   const c = code(fn);
@@ -153,7 +154,7 @@ test('SP-9 lying Map subclass: get() lie → provenance; iteration lie → passe
 async function simWithLadder(channels = plan3().channels) {
   const g = new SafetyGovernor(), a = createAdapter('sim', { governor: g, room: 'ideal' });
   await a.open();
-  g.arm(a.deviceKey());
+  armQe(g, a.deviceKey());
   const r = await runLevelLadder({ adapter: a, client: createEngineClient({ mode: 'inline' }), channels });
   assert.equal(r.ok, true, `ladder on the ideal sim room: ${r.code} ${r.message}`);
   return { g, a, handle: r.handle };
@@ -197,7 +198,7 @@ test('WD-1: the handle covers only its outputs and trims, and dies with its audi
     assert.equal(await playCode(a, programFromPlan(buildPlan({ channels: trimmed })), { ladder: handle }), 'ladder-stale', 'trim changed since the ladder');
     const two = programFromPlan(buildPlan({ channels: CH3.slice(0, 2) }));
     assert.equal(await playCode(a, two, { ladder: handle }), 'no error', 'same outputs and trims');
-    await a.close(); await a.open(); g.arm(a.deviceKey());
+    await a.close(); await a.open(); armQe(g, a.deviceKey());
     assert.equal(await playCode(a, programFromPlan(buildPlan({ channels: CH3.slice(0, 2) })), { ladder: handle }), 'ladder-stale', 'handle reused after reopen');
   } finally { a.stopAll(); await a.close(); }
 });

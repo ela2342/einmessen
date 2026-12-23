@@ -1,7 +1,7 @@
 # einmessen — UX specification
 
 Owner: UX Specialist (advisory). Implemented by worker-ui (`src/ui/`, `index.html`, `src/styles/`).
-Status: v1.26, 2026-12-22 (AD challenge X-1…X-12 incorporated, docs/challenges.md §3; AE answers incorporated, engine-spec §5; presets dj/dj-lowlatency/live per design-spec v1.1). Questions go to the UX Specialist; changes to this file go through the UX Specialist.
+Status: v1.27, 2026-12-22 (AD challenge X-1…X-12 incorporated, docs/challenges.md §3; AE answers incorporated, engine-spec §5; presets dj/dj-lowlatency/live per design-spec v1.1). Questions go to the UX Specialist; changes to this file go through the UX Specialist.
 
 Owner requirement (verbatim): *"Make sure the UI looks slick, is usable and easy to understand, tooltips everywhere, good
 flows, good information density suitable for engineers."*
@@ -748,6 +748,7 @@ Short line, then *Why* line. Use these texts verbatim; improve wording only thro
 | `term.speaker` | Speaker | One physical box: full-range, 2-way, 3-way or sub. Groups its ways (drivers). | Matches how you think about the system; the design works per driver. |
 | `term.way` | Way | One frequency range of a speaker with its own amplifier output: low, mid, high or sub. | Each way is a driver with its own band and filter. |
 | `term.stimulus-protection` | Stimulus limit | Lowest frequency einmessen plays to this driver; test noise is high-passed there. | Keeps bass out of tweeters during Identify, level checks and measurements. Not a filter edge. |
+| `ctl.out-floor` | Protection floor | Lowest frequency einmessen plays on this output, kept from a driver that was here. | A changed routing must not send bass to a tweeter that is still connected. Lower it only on purpose. |
 | `term.valid-band` | Valid band | Range where this driver's measurement has usable signal. Curves are dimmed below it. | Below the stimulus limit nothing was played, so there's nothing to judge or correct there. |
 | `ctl.identify-heard` | What did you hear? | After an Identify burst: confirm the speaker, pick another one, or report nothing/several. | Catches swapped or missing outputs before measuring. |
 | `ctl.check-outputs` | Check all outputs | Steps through every driver; each burst needs its own click. | A quick routing check after setting up or changing cables. |
@@ -1024,6 +1025,7 @@ doesn't explain. Coverage: required for every key in the groups *Safety and leve
 | `term.ladder-stale` | You changed something that affects loudness (device, trim, a filter). Run the ladder again so the app knows the new levels. | `term.level-ladder` |
 | `term.valid-band` | A tweeter is never played bass, so its measurement says nothing below its stimulus limit. The app dims that part of the curve and doesn't correct there. | `term.stimulus-protection` |
 | `term.profile-limit` | The safety profile decides which outputs einmessen may use at all. You can still set up speakers on other outputs, but they stay silent until the profile allows them. | `term.hard-cap` |
+| `ctl.out-floor` | If a tweeter was ever set up on this output, einmessen keeps playing it only high-passed, even after you change the speakers, in case the tweeter is still plugged in. Lower it only when you're sure nothing delicate is connected there. | `term.stimulus-protection` |
 
 ### 3.5 Help panel
 
@@ -1747,6 +1749,12 @@ marked `default — adjust or measure` until changed.
   2–8 kHz; otherwise woofer/full-range), and a crossover per neighbouring pair (geometric mean of the overlapping −6 dB points,
   rounded). The UI shows a per-output progress (`out 2: probing 500 Hz…`) and suggestion chips (`Looks like a tweeter
   (−10 dB at 1.9 kHz)`, `Use`). The user confirms type, crossover and protection HP; nothing is applied silently.
+
+- **Protection floor per output (AD RT-3b):** an output keeps the highest stimulus HP any driver on it has needed (chip
+  `floor 900 Hz` in the outputs line, not ⛨, which means a designed filter edge). New templates or speakers on that output
+  inherit it. Lowering it is an explicit action per output: `Lower the protection floor of output 2 (900 Hz)? Only if no
+  tweeter or mid driver is connected there any more.` [Lower to {x}] [Keep floor] (Keep is the default focus; {x} is what the
+  current routing needs, or `full range`). Template confirmations name the outputs that keep a floor.
 
 ### 9.F Device-agnostic outputs and device profiles
 

@@ -43,7 +43,7 @@ export function channelProblems(session) {
   const topo = session?.setup?.topology;
   if (topo) {   // Speakers & routing (ux-spec §9.4): validation errors block; warnings are shown in the editor only
     if (!topo.drivers || !topo.drivers.length) out.push({ text: 'No speaker set up.', fix: 'Add a speaker or choose a template.' });
-    for (const i of validateTopology(topo)) if (i.severity === 'error') out.push({ text: topologyIssueText(i, topo).text, fix: 'Fix it in Speakers & routing.' });
+    for (const i of validateTopology(topo)) if (i.severity === 'error') out.push({ code: i.code, text: topologyIssueText(i, topo).text, fix: 'Fix it in Speakers & routing.' });
     if (topo.drivers && topo.drivers.length > 7) out.push({ text: `${topo.drivers.length} drivers need several runs per position — not yet supported (one run measures up to 7).`, fix: 'Remove drivers until 7 remain.' });
     return out;
   }

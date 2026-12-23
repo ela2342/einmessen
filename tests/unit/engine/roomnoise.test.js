@@ -1,5 +1,6 @@
 // Setup §5 room noise (worker-ui request): capture only, refused while playing, 31 × 1/3-oct dBFS like programSpectrum.
 import test from 'node:test';
+import { simpleTopology } from '../../../src/engine/io/topology-guard.js';
 import assert from 'node:assert/strict';
 import { recordRoomNoise, NoiseEstimator } from '../../../src/engine/roomnoise.js';
 import { programSpectrum } from '../../../src/engine/interim.js';
@@ -25,7 +26,7 @@ test('NoiseEstimator (shared Setup/diff): 1/3 oct = programSpectrum\'s 31 centre
 test('recordRoomNoise on the sim (noisy room, −50 dBFS pink): ok, shape, no output; refused while playing; abort', async () => {
   const a = createSimAdapter({ room: 'noisy', speed: 50 }), client = createEngineClient({ mode: 'inline' });
   assert.equal((await recordRoomNoise({ adapter: a, client })).code, 'not-open');
-  await a.open(); a.governor.arm(a.deviceKey());
+  await a.open(); a.governor.arm(a.deviceKey(), { topology: simpleTopology() });
   const r = await recordRoomNoise({ adapter: a, client, durationS: 3 });
   assert.ok(r.ok, JSON.stringify(r));
   assert.ok(Math.abs(r.dbfsRms + 50) < 1, `room noise ${r.dbfsRms}`);
@@ -41,7 +42,7 @@ test('recordRoomNoise on the sim (noisy room, −50 dBFS pink): ok, shape, no ou
 
 test('a playback that starts during the room-noise capture → discarded (busy)', async () => {
   const a = createSimAdapter({ room: 'noisy', speed: 50 }), client = createEngineClient({ mode: 'inline' });
-  await a.open(); a.governor.arm(a.deviceKey());
+  await a.open(); a.governor.arm(a.deviceKey(), { topology: simpleTopology() });
   const p = recordRoomNoise({ adapter: a, client, durationS: 3 });
   const pb = a.play(pinkProgram({ out: 0, levelDbfsRms: -55, durationS: 1 }));
   assert.equal((await p).code, 'busy');

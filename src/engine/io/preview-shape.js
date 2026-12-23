@@ -8,7 +8,9 @@
 // convolution output and its source compare directly).
 
 import { rfft, nextPow2 } from '../dsp/fft.js';
+import { lr4HpMag } from '../stimulus.js';
 
+export const HP_MASK_FLOOR_DB = -50;                                  // AE F-106 (4) v1.23: relative floor for FIR stopbands
 export const F106_TOL_DB = 0.5, F106_WIDTH_DB = 20, F106_MIN_ADJACENT = 3, F106_MIN_CREST_DB = 10;
 export const THIRD_OCT_CENTRES = Object.freeze((() => { const c = []; for (let i = -17; i <= 13; i++) c.push(1000 * Math.pow(2, i / 3)); return c; })());
 
@@ -36,5 +38,25 @@ export function previewShapeIssue(y, fs, from, to, src) {
   let ss = 0, pk = 0; for (let i = from; i < to; i++) { ss += y[i] * y[i]; const a = Math.abs(y[i]); if (a > pk) pk = a; }
   const crest = 20 * Math.log10(pk / Math.sqrt(ss / (to - from)));
   if (crest < F106_MIN_CREST_DB) return `crest ${crest.toFixed(1)} dB < ${F106_MIN_CREST_DB} dB (F-106: deterministic/sinusoid-like)`;
+  return null;
+}
+
+/**
+ * RT-1 (AE, F-106 (4) v1.23): for every 1/3-oct band with centre < 2·minHp, the output's band energy must be ≤ the
+ * actual routed source mix through the LR4 protection HP at minHp, floored at −50 dB (Σ_bins |MIX|²·max(|HP|², 10^−5)) + 0.5 dB. One FFT each, linear
+ * length N ≥ output length. Returns null or the reason ('preview-hp-mask').
+ */
+export function hpMaskIssue(y, mix, fs, minHp) {
+  const N = nextPow2(Math.max(y.length, mix.length)), Y = rfft(y, N), M = rfft(mix, N), df = fs / N, tol = Math.pow(10, F106_TOL_DB / 10), FLOOR = Math.pow(10, HP_MASK_FLOOR_DB / 10);
+  let maxE = 0; const res = [];
+  THIRD_OCT_CENTRES.forEach((fc) => {
+    if (fc >= 2 * minHp) return;
+    const k0 = Math.max(1, Math.ceil(fc * Math.pow(2, -1 / 6) / df)), k1 = Math.min(N / 2 - 1, Math.floor(fc * Math.pow(2, 1 / 6) / df - 1e-9));
+    let ey = 0, em = 0;
+    for (let k = k0; k <= k1; k++) { ey += Y.re[k] ** 2 + Y.im[k] ** 2; const h = lr4HpMag(k * df, minHp); em += (M.re[k] ** 2 + M.im[k] ** 2) * Math.max(h * h, FLOOR); }
+    res.push([fc, ey, em]); maxE = Math.max(maxE, ey);
+  });
+  for (const [fc, ey, em] of res)
+    if (ey > maxE * 1e-12 && ey > em * tol) return `band ${fc.toFixed(0)} Hz is ${(10 * Math.log10(ey / Math.max(em, 1e-300))).toFixed(1)} dB above the protection HP mask at ${minHp} Hz (RT-1)`;
   return null;
 }

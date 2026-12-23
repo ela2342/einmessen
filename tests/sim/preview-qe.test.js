@@ -32,7 +32,7 @@ function design(taps = {}) {
 
 async function simLadder(outs = [0, 1, 2]) {
   const a = createSimAdapter({ room: 'default', speed: 400 });
-  await a.open(); a.governor.arm(a.deviceKey());
+  await a.open(); a.governor.arm(a.deviceKey(), { topology: topo() });   // RT-1: the governor's topology = the one the preview is rendered for
   const kinds = { 0: 'main', 1: 'main', 2: 'sub' };
   const plan = buildPlan({ channels: outs.map((o) => ({ out: o, role: `o${o}`, kind: kinds[o] })) });
   const r = await runLevelLadder({ adapter: a, client: createEngineClient({ mode: 'inline' }), channels: plan.channels });
@@ -103,7 +103,7 @@ test('AE F-105: preview without a ladder → preview-needs-ladder; with a handle
 
 test('AE F-105: before the ladder only Identify (≤ 2 s, ≤ −50 dBFS): 3 s or −49 dBFS → ladder-required; 2 s at −50 → ok', async () => {
   const a = createSimAdapter({ room: 'default', speed: 400 });
-  await a.open(); a.governor.arm(a.deviceKey());
+  await a.open(); a.governor.arm(a.deviceKey(), { topology: topo() });   // RT-1: the governor's topology = the one the preview is rendered for
   try {
     const id = (o) => playCode(() => a.play(pinkProgram({ out: 0, sampleRate: fs, ...o })));
     assert.equal(await id({ levelDbfsRms: -50, durationS: 3 }), 'ladder-required', 'Identify of 3 s');

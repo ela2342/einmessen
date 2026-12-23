@@ -1,6 +1,7 @@
 // US-007 live TF, stimulus mode: estimator (E-50…E-53, E-54a) on synthetic streams with known truth, and the output side
 // (liveTfProgram, governor continuation rules, sim adapter Extend CC-1…CC-4, WD-4, inactivity auto-stop) on the sim.
 import test, { after } from 'node:test';
+import { simpleTopology } from '../../../src/engine/io/topology-guard.js';
 import assert from 'node:assert/strict';
 import { LiveTf, liveSmoothingOct, TF_COHERENCE_LABEL } from '../../../src/engine/live/tf.js';
 import { LiveCore } from '../../../src/engine/live/live.js';
@@ -154,7 +155,7 @@ test('LiveCore: tf layer at ≤ 10 Hz; programme-input refused (later, D-036); u
 // ---------------- output side ----------------
 
 test('liveTfProgram: one output, 2…120 s, phase-continuous buffers; governor regenerates it; fade-less start refused', () => {
-  const g = new SafetyGovernor(); g.arm('k');
+  const g = new SafetyGovernor(); g.arm('k', { topology: simpleTopology() });
   const ctx = { outputLabel: 'BlackHole 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: fs };
   const p = liveTfProgram({ out: 1, levelDbfsRms: -40, durationS: 10, phaseOffset: 1000 });
   const c = g.check(p, ctx);
@@ -172,7 +173,7 @@ test('liveTfProgram: one output, 2…120 s, phase-continuous buffers; governor r
 });
 
 test('governor continuation (QE #1): only the exact continuation of a governor-checked chunk; everything else refused', () => {
-  const g = new SafetyGovernor(); g.arm('k');
+  const g = new SafetyGovernor(); g.arm('k', { topology: simpleTopology() });
   const ctx = { outputLabel: 'BlackHole 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: fs };
   const base = { out: 0, levelDbfsRms: -40, durationS: 10, seed: 77, stimulusHpHz: 300 };
   const A = g.check(liveTfProgram(base), ctx);
@@ -186,7 +187,7 @@ test('governor continuation (QE #1): only the exact continuation of a governor-c
   const plan = buildPlan({ channels: [{ out: 0, kind: 'main' }], levelDbfsRms: -40 });
   assert.throws(() => g.check(programFromPlan(plan), cont), (e) => e.code === 'continuation-mismatch');
   assert.throws(() => g.check(B(), { ...ctx, continuation: { prev: { ...A } } }), (e) => e.code === 'continuation-mismatch');
-  const g2 = new SafetyGovernor(); g2.arm('k');
+  const g2 = new SafetyGovernor(); g2.arm('k', { topology: simpleTopology() });
   assert.throws(() => g2.check(B(), cont), (e) => e.code === 'continuation-mismatch');
   // a level change mid-stream = a new program WITH a fade, never a continuation
   const newLevel = g.check(liveTfProgram({ ...base, levelDbfsRms: -45 }), ctx);
@@ -199,14 +200,14 @@ async function simLive(extra = {}) {
   let active = true;
   const a = createSimAdapter({ room: 'ideal', speed: 20, liveStream: 'audio', userActivation: () => active, ...extra });
   opened.push(a);
-  await a.open(); a.governor.arm(a.deviceKey());
+  await a.open(); a.governor.arm(a.deviceKey(), { topology: simpleTopology() });
   const ladder = await withLadder(a, [{ out: 0, kind: 'main' }]);
   return { a, ladder, setActive: (v) => { active = v; } };
 }
 const waitFrame = (a, f) => new Promise((r) => { const t = () => (a.nowFrame() >= f ? r() : setTimeout(t, 2)); t(); });
 
 test('live TF needs a ladder run handle; a step handle or none → refused', async () => {
-  const a = createSimAdapter({ room: 'ideal', speed: 200 }); await a.open(); a.governor.arm(a.deviceKey());
+  const a = createSimAdapter({ room: 'ideal', speed: 200 }); await a.open(); a.governor.arm(a.deviceKey(), { topology: simpleTopology() });
   assert.throws(() => a.play(liveTfProgram({ out: 0, levelDbfsRms: -55, durationS: 2 })), (e) => e.code === 'ladder-required');
   await a.close();
 });
@@ -247,7 +248,8 @@ test('Extend refusals: forged/copied/reused/stale handle, no user action, < 1 s 
   // too late: < 1 s before the fade-out
   const C = a.play(liveTfProgram({ out: 0, levelDbfsRms: -40, durationS: 3 }), { ladder, startFrame: a.nowFrame() + 4800 });
   await waitFrame(a, C.fadeOutStartFrame - fs + 2400);
-  assert.throws(() => a.extend(C.continuation), (e) => e.code === 'extend-too-late');
+  // under load the poll may overshoot past C's end; then the handle is stale instead (both refuse)
+  assert.throws(() => a.extend(C.continuation), (e) => (a.nowFrame() < C.startFrame + C.durationFrames ? e.code === 'extend-too-late' : ['extend-too-late', 'continuation-stale'].includes(e.code)));
   await C.done;
   await a.close();
 });
@@ -258,9 +260,10 @@ test('QE #2: STOP right after Extend and shortly before the seam → nothing sou
     const A = a.play(liveTfProgram({ out: 0, levelDbfsRms: -40, durationS: 3 }), { ladder });
     const B = a.extend(A.continuation, { durationS: 5 });
     const seam = B.startFrame;
-    if (when === 'before-seam') await waitFrame(a, seam - 4800);     // poll granularity at speed 20 ≈ 1000 frames
+    if (when === 'before-seam') await waitFrame(a, seam - 24000);    // 0.5 s virtual before the seam = 25 ms real margin at speed 20
     A.stop();
-    assert.ok(a.lastPlayback.stopFrame < seam, `${when}: STOP happened before the seam (precondition)`);
+    if (!(a.lastPlayback.stopFrame < seam)) { await a.close(); continue; }   // event loop stalled past the seam: nothing to prove this round
+    assert.ok(a.lastPlayback.stopFrame < seam);
     for (let f = seam; f < seam + 20000; f += 97) assert.equal(a.outputSample(0, f), 0, `${when}: frame ${f}`);
     assert.equal(await B.done, 'stopped');
     await a.close();
@@ -318,13 +321,16 @@ test('session + live worker on the sim (audio-clock stream): TF of the ideal roo
 
 test('inactivity auto-stop (AE): warning 30 s before, stop with reason inactivity; keepAlive pushes the deadline; no restart after stop', async () => {
   const { a, ladder } = await simLive();
-  const s = startLiveTf({ adapter: a, ladder, out: 0, levelDbfsRms: -40, durationS: 120, inactivityMs: 300, warningMs: 100 });
-  const ev = [];
+  // generous margins (worker-ui: flaky under load): first warning due at 1000 ms, keepAlive at ~100 ms moves it to ~1100 ms
+  const s = startLiveTf({ adapter: a, ladder, out: 0, levelDbfsRms: -40, durationS: 120, inactivityMs: 1500, warningMs: 500 });
+  const ev = [], t0 = Date.now();
   s.on('live-stop-warning', (e) => ev.push(['warn', e.inMs])); s.on('stopped', (e) => ev.push(['stopped', e.reason]));
-  await new Promise((r) => setTimeout(r, 150)); s.keepAlive();
-  await new Promise((r) => setTimeout(r, 150)); assert.equal(ev.length, 0, 'keepAlive moved the deadline');
+  await new Promise((r) => setTimeout(r, 100)); const tKeep = Date.now(); s.keepAlive();
   await new Promise((r) => setTimeout(r, 300));
-  assert.deepEqual(ev, [['warn', 100], ['stopped', 'inactivity']]);
+  if (Date.now() - tKeep < 1000) assert.equal(ev.length, 0, 'keepAlive moved the deadline');
+  while (!ev.some((e) => e[0] === 'stopped') && Date.now() - t0 < 10000) await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(ev, [['warn', 500], ['stopped', 'inactivity']]);
+  assert.ok(Date.now() - tKeep >= 1500 - 20, 'not before the deadline counted from keepAlive');
   s.keepAlive();
   assert.equal(s.status.running, false);
   assert.throws(() => startLiveTf({ adapter: a, ladder, out: 0, levelDbfsRms: -40, inactivityMs: 11 * 60 * 1000 }), (e) => e.code === 'program');

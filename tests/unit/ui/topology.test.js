@@ -170,6 +170,8 @@ test('outputGuard (RT-2): tweeters stay silent until confirmed, and the channel 
   const g = (ch, rule = requiredStimulusHpHz) => T.outputGuard(t, hi.out, ch, rule);
   assert.equal(g(proj()), "Confirm the tweeter's protection filter first.");
   t = T.setDriver(t, hi.id, { protectionHpHz: 1000 });
+  assert.equal(g(proj()), "Confirm the tweeter's protection filter first.");   // RT-1: set but not confirmed doesn't count
+  t = T.setDriver(t, hi.id, { protectionConfirmed: true });
   assert.equal(g(proj()), null);
   assert.equal(proj().stimulusHpHz, 1000);
   assert.match(g({ out: hi.out }), /high-passed at 1 kHz or above/);                     // no HP on the channel → silent
@@ -202,4 +204,43 @@ test('RT-2: reprojectSetup recomputes channels from the topology (a stored proje
   assert.deepEqual(fixed.channels.map((c) => c.stimulusHpHz ?? null), [null, 900, null, 800]);
   assert.equal(R.reprojectSetup(fixed), fixed);   // unchanged → same object
   R.setHpRule(null);
+});
+
+test('RT-3b: a replaced template keeps the protection floor of a former tweeter output; only an explicit lowering removes it', async () => {
+  const R = await import('../../../src/ui/services/routing.js');
+  R.setHpRule(requiredStimulusHpHz);
+  let t = T.fromTemplate('2way', STRICT);
+  const hi = t.drivers.find((d) => d.name === 'Main L High');
+  t = T.setDriver(t, hi.id, { protectionHpHz: 900, protectionConfirmed: true });
+  const s1 = R.setupPatchFor(t, null);
+  // replace with 2.1: out 2 (index 1) becomes Main R full-range — must keep the 900 Hz floor
+  const s2 = R.setupPatchFor(T.fromTemplate('2.1', STRICT), s1);
+  assert.equal(s2.topology.outProtection['1'], 900);
+  assert.equal(s2.channels.find((c) => c.out === 1).stimulusHpHz, 900);
+  assert.deepEqual(T.floorsAffected(s1.topology, s1.channels, T.fromTemplate('2.1', STRICT)).map((x) => [x.out, x.hz]), [[1, 900], [3, 800]]);
+  assert.match(T.outputGuard(s2.topology, 1, { out: 1 }, requiredStimulusHpHz), /900 Hz or above/);
+  const s3 = R.setupPatchFor(s2.topology, s2, { lowerOuts: [1] });
+  assert.equal(s3.topology.outProtection?.['1'], undefined);
+  R.setHpRule(null);
+});
+
+test('HP display rounds UP to 0.1 Hz (never shows less protection than applies)', () => {
+  assert.equal(T.fmtHpHz(133.33), '133.4 Hz');
+  assert.equal(T.fmtHpHz(1250), '1.25 kHz');
+  assert.equal(T.fmtHpHz(25), '25 Hz');
+});
+
+test('UX G3: xo-mismatch names both drivers and frequencies; the one-click fix links them to one crossover', () => {
+  let t = T.fromTemplate('2way-sub', STRICT);
+  const sub = t.drivers.find((d) => d.way === 'sub');
+  t = T.setEdge(t, sub.band.high, { fcHz: 80 });
+  const lo = t.drivers.find((d) => d.name === 'Main L Low');
+  t.edges.push({ id: 'hp-x', kind: 'protect-hp', fcHz: 120, type: 'lr', order: 4, phase: 'minimum' });
+  lo.band.low = 'hp-x';
+  const issue = validateTopology(t).find((i) => i.code === 'xo-mismatch');
+  assert.equal(T.topologyIssueText(issue, t).text, 'Sub and Main L Low should share one crossover (80 Hz vs 120 Hz).');
+  const fixed = T.mismatchFix(t, issue).apply(120);
+  assert.deepEqual(validateTopology(fixed).filter((i) => i.code === 'xo-mismatch'), []);
+  assert.equal(fixed.drivers.find((d) => d.name === 'Main L Low').band.low, sub.band.high);
+  assert.equal(fixed.edges.find((e) => e.id === sub.band.high).fcHz, 120);
 });

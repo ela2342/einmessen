@@ -7,8 +7,9 @@ import { StartButton, SafetyLink } from '../components/safety.js';
 import { LadderStatusRow, useLadderStatus } from '../components/ladder.js';
 import { deferUntilPressEnds } from '../press.js';
 import { LiveTfMain, LiveTfInspector } from '../components/livetf-view.js';
+import { VerifyMain } from '../components/verify-view.js';
 import { MicMeter } from '../components/meter.js';
-import { readyToMeasure, setupStatus, chClass } from '../state/selectors.js';
+import { readyToMeasure, setupStatus, chClass, channelProblems } from '../state/selectors.js';
 import { num, ms as fmtMs, ppm, clock, hhmm, freq, freqRange, samples as fmtSamples } from '../format.js';
 import { gradeInfo, lagSpread, likelyCause, makePositions, nextPosition } from '../services/measure.js';
 import { MEASUREMENT_CODES } from '../../contracts/measurement.js';
@@ -263,15 +264,16 @@ function ModeSwitch() {
   const set = (m) => store.set((s) => ({ ...s, measure: { ...s.measure, mode: m } }));
   return html`<div class="segmented mode-switch" role="group" aria-label="Measure mode" data-testid="measure-mode">
     ${[['measure', 'Measure'], ['verify', 'Verify'], ['live', 'Live']].map(([k, l]) => html`<button type="button" aria-pressed=${mode === k} data-tip="ctl.measure-mode"
-      aria-disabled=${(busy && mode !== k) || k === 'verify' ? 'true' : undefined}
-      data-tip-reason=${k === 'verify' ? 'Verify mode isn\u2019t available yet.' : busy && mode !== k ? 'Stop the current output or finish the run first.' : undefined}
-      onClick=${() => { if (k === 'verify' || (busy && mode !== k)) return; set(k); }} data-testid=${`mode-${k}`}>${l}</button>`)}
+      aria-disabled=${busy && mode !== k ? 'true' : undefined}
+      data-tip-reason=${busy && mode !== k ? 'Stop the current output or finish the run first.' : undefined}
+      onClick=${() => { if (busy && mode !== k) return; set(k); }} data-testid=${`mode-${k}`}>${l}</button>`)}
   </div>`;
 }
 
 function MeasureMain() {
   const mode = useStore((s) => s.measure.mode || 'measure');
   if (mode === 'live') return html`<div class="measure live-mode"><${ModeSwitch} /><${LiveTfMain} /></div>`;
+  if (mode === 'verify') return html`<${VerifyMain} ModeSwitch=${ModeSwitch} />`;
   return html`<${MeasureMainExact} />`;
 }
 
@@ -291,8 +293,11 @@ function MeasureMainExact() {
     else if (!meas.activePositionId) store.set((s) => ({ ...s, measure: { ...s.measure, activePositionId: nextPosition(s.session, s.measurements) } }));
   }, [session.positions.length]);
   if (!ready && meas.phase === 'idle') {
-    const missing = [st.devices !== 'ok' && 'audio devices', st.channels !== 'ok' && 'channel map', st.safety !== 'ok' && 'safety check'].filter(Boolean).join(', ');
-    return html`<${Empty} icon="◎" line=${`Finish setup first: ${missing}.`} action=${html`<${Button} kind="primary" tip="nav.setup" onClick=${() => { location.hash = '#/setup'; }}>Go to Setup</${Button}>`} />`;
+    // BUG-032: name the routing (and its first problem) instead of the old "channel map"
+    const routingProblem = st.channels !== 'ok' ? (channelProblems(session)[0] || null) : null;
+    const missing = [st.devices !== 'ok' && 'audio devices', st.safety !== 'ok' && 'safety check'].filter(Boolean).join(', ');
+    const line = routingProblem ? `Fix speakers & routing first: ${routingProblem.text}${missing ? ` Also: ${missing}.` : ''}` : `Finish setup first: ${missing}.`;
+    return html`<${Empty} icon="◎" line=${line} action=${html`<${Button} kind="primary" tip="nav.setup" onClick=${() => { location.hash = '#/setup'; }}>Go to Setup</${Button}>`} />`;
   }
   void measurements;
   const running = meas.phase === 'countdown' || meas.phase === 'playing' || meas.phase === 'analysing';

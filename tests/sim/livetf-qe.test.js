@@ -9,6 +9,7 @@ import { startLiveTf } from '../../src/engine/livetf.js';
 import { runLevelLadder, _setLadderClock, LADDER_MAX_AGE_MS } from '../../src/engine/ladder.js';
 import { createEngineClient } from '../../src/engine/client.js';
 import { buildPlan } from '../../src/engine/plan.js';
+import { armQe } from '../lib/topology.js';
 
 const opened = [];
 after(async () => { for (const a of opened) { try { a.stopAll(); await a.close(); } catch { /* closed */ } } });
@@ -17,7 +18,7 @@ async function sim({ speed = 20, outs = [0] } = {}) {
   let active = true;
   const a = createSimAdapter({ room: 'ideal', speed, liveStream: 'audio', userActivation: () => active });
   opened.push(a);
-  await a.open(); a.governor.arm(a.deviceKey());
+  await a.open(); armQe(a.governor, a.deviceKey());
   const plan = buildPlan({ channels: outs.map((o) => ({ out: o, role: `o${o}`, kind: 'main' })) });
   const r = await runLevelLadder({ adapter: a, client: createEngineClient({ mode: 'inline' }), channels: plan.channels });
   assert.equal(r.ok, true, `sim ladder: ${r.code} ${r.message}`);

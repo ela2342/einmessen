@@ -11,6 +11,7 @@ import { runLevelLadder } from '../../src/engine/ladder.js';
 import { createEngineClient } from '../../src/engine/client.js';
 import { buildPlan } from '../../src/engine/plan.js';
 import { gaussian } from '../lib/rng.js';
+import { armQe } from '../lib/topology.js';
 
 const fs = 48000, L = 65536, SEED = 778, LEVEL = -40, D = 240;
 const P = channelStimulus({ seed: SEED, L, fs, bandHz: [16, 21000], levelDbfsRms: LEVEL }).period;
@@ -172,7 +173,7 @@ after(async () => { for (const a of opened) { try { a.stopAll(); await a.close()
 test('E-54b: STOP less than 50 ms before the seam → the next chunk never starts; A ends at the seam (ramp cut) and nothing after', async () => {
   const a = createSimAdapter({ room: 'ideal', speed: 1, liveStream: 'audio', userActivation: () => true });
   opened.push(a);
-  await a.open(); a.governor.arm(a.deviceKey());
+  await a.open(); armQe(a.governor, a.deviceKey());
   const plan = buildPlan({ channels: [{ out: 0, role: 'o0', kind: 'main' }] });
   const lad = await runLevelLadder({ adapter: a, client: createEngineClient({ mode: 'inline' }), channels: plan.channels });
   assert.equal(lad.ok, true);

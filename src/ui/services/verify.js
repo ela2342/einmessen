@@ -1,0 +1,138 @@
+// US-012 Verify run (ux-spec §10.3.5, architecture §13.5, design-spec F-114 v1.26, D-046):
+//   (1) while silent: predict the position's response (design client) → engine verifyReference;
+//   (2) the feed map {inputId: out} is in the governor (setFeedMap, while silent; a change disarms → checklist again);
+//   (3) per input (default one at a time): a verify LADDER with the plausibility reference — the engine stops at the
+//       first step with 'verify-implausible' if the mic doesn't match the loaded filters ("filters loaded" must be
+//       reconfirmed) — then the verify measurement with that ladder's handle;
+//   (4) after the sound: compareVerify per take (Python), stored with the take. Verify takes never enter the design.
+// No design/Pyodide work while anything plays. Live verify is refused by the engine ('verify-supervised-only', D-046).
+import { setIn } from '../state/store.js';
+
+export const VERIFY_TEXT = {
+  'verify-supervised-only': 'Live Verify runs only with you present — not available yet. Try it in the simulation (?audio=sim).',
+  'verify-implausible': 'The response doesn’t match the loaded filters ({variant}). Are the filters really loaded and not bypassed? Tick “Filters loaded” again to retry.',
+  'verify-reference-missing': 'No prediction for this position yet: design the variant first.',
+  'feed-map-mismatch': 'The feed map doesn’t match what the safety system holds: check the feed map, then run the safety check again.',
+  'feed-map-invalid': 'The feed map isn’t valid: each input needs its own allowed output.',
+};
+
+export function createVerifyService({ store, audio, getEngine, design, db, toast = () => {}, newId = () => globalThis.crypto.randomUUID() }) {
+  const get = () => store.get();
+  const setV = (fn) => store.set((s) => ({ ...s, verify: fn(s.verify || { phase: 'idle' }) }));
+  let client = null, ctl = null, lastFeedHash = null;
+
+  /** Apply the session's feed map to the governor (only while silent; called on edits). Returns { ok, reason? }. */
+  function syncFeedMap() {
+    const g = audio.adapter && audio.adapter.governor;
+    if (!g || typeof g.setFeedMap !== 'function' || get().audio.status !== 'open') return { ok: false };
+    const feed = get().session?.setup?.verifyFeed || {};
+    const map = Object.fromEntries(Object.entries(feed).filter(([, o]) => Number.isInteger(o)));
+    const h = JSON.stringify(map);
+    if (h === lastFeedHash || !Object.keys(map).length) return { ok: true };
+    if (get().audio.playing || get().audio.countdown) return { ok: false, reason: 'busy' };
+    try { g.setFeedMap(map); lastFeedHash = h; return { ok: true }; }
+    catch (e) { setV((v) => ({ ...v, error: { code: e.code || 'error', text: VERIFY_TEXT[e.code] || e.message } })); return { ok: false, reason: e.message }; }
+  }
+  store.subscribe((st) => { if (st.session && st.audio.status === 'open' && st.measure.mode === 'verify') syncFeedMap(); });
+
+  function planFor(eng, inputs) {
+    const s = get().session, a = get().audio, g = audio.adapter.governor;
+    const feed = s.setup.verifyFeed || {};
+    return eng.buildPlan({
+      kind: 'verify', sampleRate: a.openInfo.sampleRate, blocks: s.setup.blocks, levelDbfsRms: s.setup.levelDbfsRms, tPreS: 0.6,
+      channels: inputs.map((i) => {
+        const r = g.verifyRouting ? g.verifyRouting(i.id) : null;   // F-114: inputs feeding only mid/high drivers keep their HP
+        return { out: feed[i.id], role: i.name, kind: 'main', inputId: i.id, trimDb: 0, ...(r && r.onlyHf && r.minHpHz ? { stimulusHpHz: r.minHpHz } : {}) };
+      }),
+      timingRef: { out: feed[inputs[0].id] },
+    }, { policy: g.policy });
+  }
+
+  /**
+   * Run verify at `positionId` for `designId` over `inputs` [{id, name}]: one run per input (default) or one run with all
+   * (`together`). Resolves when done or stopped. Never starts without the UI preconditions (checked by the caller).
+   */
+  async function start({ designId, positionId, inputs, together = false }) {
+    const eng = await getEngine();
+    if (!eng || !audio.adapter.raw) return { ok: false, reason: 'The measurement engine is not available.' };
+    if (get().audio.playing || get().audio.countdown) return { ok: false, reason: 'Stop the current output first.' };
+    const variant = get().designs[designId];
+    const label = variant ? variant.label || variant.id : designId;
+    // (1) prediction while silent (no Pyodide work may run while the ladder plays)
+    setV(() => ({ phase: 'predicting', designId, positionId, error: null, step: null }));
+    let ref;
+    try { ref = eng.verifyReference(await design.predict(designId, positionId)); }
+    catch (e) { setV((v) => ({ ...v, phase: 'idle', error: { code: e.code || 'verify-reference-missing', text: VERIFY_TEXT['verify-reference-missing'] } })); return { ok: false }; }
+    // (2) feed map in the governor
+    const fm = syncFeedMap();
+    if (!fm.ok && fm.reason) { setV((v) => ({ ...v, phase: 'idle' })); return { ok: false, reason: fm.reason }; }
+    if (!client) client = eng.createEngineClient({ mode: typeof Worker === 'function' ? 'worker' : 'inline' });
+    const groups = together ? [inputs] : inputs.map((i) => [i]);
+    const takes = [];
+    for (const group of groups) {
+      let plan;
+      try { plan = planFor(eng, group); } catch (e) { setV((v) => ({ ...v, phase: 'idle', error: { code: e.code || 'error', text: VERIFY_TEXT[e.code] || e.message } })); return { ok: false }; }
+      const why = audio.blockReason({ outs: plan.channels.map((c) => c.out), kind: 'verify' });
+      if (why) { setV((v) => ({ ...v, phase: 'idle', error: { code: 'blocked', text: why } })); return { ok: false, reason: why }; }
+      const names = group.map((i) => i.name).join('+');
+      // (3a) verify ladder with the plausibility reference
+      const myCtl = new AbortController(); ctl = myCtl;
+      setV((v) => ({ ...v, phase: 'ladder', step: { inputs: names } }));
+      const lh = audio.beginExternal({ kind: 'ladder', label: `Verify ladder ${names}`, outs: plan.channels.map((c) => c.out), levelDbfs: plan.levelDbfsRms,
+        durationS: 30, outputEndsS: 31 }, () => myCtl.abort());
+      let lad;
+      try {
+        lad = await eng.runLevelLadder({ adapter: audio.adapter.raw, client, channels: plan.channels, signal: myCtl.signal, plausibility: { reference: ref },
+          onStep: (st) => setV((v) => ({ ...v, step: { inputs: names, levelDbfs: st.levelDbfs, micDbfs: st.rmsDbfs } })) });
+      } catch (e) { lad = { ok: false, code: e.code || 'error', message: e.message }; }
+      finally { if (lh.active()) lh.end(); }
+      if (ctl !== myCtl || myCtl.signal.aborted) { setV((v) => ({ ...v, phase: 'idle', error: { code: 'stopped', text: 'Stopped.' } })); return { ok: false }; }
+      if (!lad.ok) {
+        const text = (VERIFY_TEXT[lad.code] || lad.message || 'The verify ladder stopped.').replace('{variant}', label);
+        // F-114: an implausible response requires the "filters loaded" reconfirmation before any retry
+        store.set((st) => ({ ...st, measure: { ...st.measure, verifyFiltersLoaded: lad.code === 'verify-implausible' ? null : st.measure.verifyFiltersLoaded } }));
+        setV((v) => ({ ...v, phase: 'idle', error: { code: lad.code, text, rows: lad.rows || null } }));
+        return { ok: false, code: lad.code };
+      }
+      // (3b) the verify measurement with that ladder's handle
+      setV((v) => ({ ...v, phase: 'playing' }));
+      const tl = eng.timeline(plan);
+      const mh = audio.beginExternal({ kind: 'measure', label: `Verify ${positionId} · ${names}`, outs: plan.channels.map((c) => c.out), levelDbfs: plan.levelDbfsRms,
+        durationS: tl.recFrames / plan.sampleRate, outputEndsS: 0.3 + tl.preroll / plan.sampleRate + tl.playFrames / plan.sampleRate }, () => myCtl.abort());
+      let m;
+      try {
+        m = await eng.runMeasurement({ adapter: audio.adapter.raw, client, plan, signal: myCtl.signal, ladder: lad.handle,
+          meta: { sessionId: get().session.id, positionId, micCalId: get().session.setup.micCalId,
+            verify: { designId, designFingerprint: variant?.inputsFingerprint || variant?.result?.designFingerprint || designId } } });
+      } catch (e) {
+        if (mh.active()) mh.end();
+        setV((v) => ({ ...v, phase: 'idle', error: { code: e.code || 'error', text: VERIFY_TEXT[e.code] || e.message } }));
+        return { ok: false, code: e.code };
+      }
+      if (mh.active()) mh.end();
+      if (m.status === 'aborted') { setV((v) => ({ ...v, phase: 'idle', error: { code: 'aborted', text: 'Stopped — nothing saved.' } })); return { ok: false }; }
+      m.id = newId();
+      takes.push(m);
+    }
+    // (4) after the sound: compare and store (verify takes never enter session.measurementIds → never the design)
+    setV((v) => ({ ...v, phase: 'comparing' }));
+    for (const m of takes) {
+      let comparison = null, cmpError = null;
+      try { comparison = await design.compareVerify(designId, m, { positionId }); } catch (e) { cmpError = e.message; }
+      if (db) await db.measurements.put(m);
+      const rec = { id: m.id, positionId, designId, designFingerprint: m.verify?.designFingerprint ?? null, at: new Date().toISOString(),
+        inputs: m.channels.map((c) => c.inputId), comparison, cmpError };
+      store.set((st) => {
+        const s = st.session;
+        return setIn({ ...st, session: { ...s, verifyIds: [...(s.verifyIds || []), m.id], updatedAt: new Date().toISOString() } }, ['verifyTakes', m.id], rec);
+      });
+    }
+    setV((v) => ({ ...v, phase: 'idle', error: null }));
+    toast(`Verified ${positionId} (${takes.length} take${takes.length === 1 ? '' : 's'})`);
+    return { ok: true, takes: takes.map((m) => m.id) };
+  }
+
+  function stop() { if (ctl) ctl.abort(); }
+
+  return { start, stop, syncFeedMap, planFor };
+}

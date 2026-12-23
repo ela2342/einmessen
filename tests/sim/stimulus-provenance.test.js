@@ -7,12 +7,13 @@ import { fileURLToPath } from 'node:url';
 import { channelStimulus } from '../../src/engine/stimulus.js';
 import { buildPlan, requiredStimulusHpHz } from '../../src/engine/plan.js';
 import { SafetyGovernor, programFromPlan } from '../../src/engine/index.js';
+import { armQe } from '../lib/topology.js';
 
 const GOLD = JSON.parse(readFileSync(fileURLToPath(new URL('../fixtures/stimulus-hash.json', import.meta.url)), 'utf8'));
 const CTX = { outputLabel: 'BlackHole 16ch', deviceKey: 'qe-dev', maxOutChannels: 16 };
 const hash = (st) => createHash('sha256').update(Buffer.from(st.period.buffer, st.period.byteOffset, st.period.byteLength)).digest('hex') + `/${st.seed}/${st.rotation}`;
 const stim = (seed, version, hpHz) => channelStimulus({ seed, L: 65536, fs: 48000, bandHz: [16, 21000], levelDbfsRms: -35, version, hpHz });
-const armed = () => { const g = new SafetyGovernor(); g.arm(CTX.deviceKey); return g; };
+const armed = () => { const g = new SafetyGovernor(); armQe(g, CTX.deviceKey); return g; };
 const code = (fn) => { try { fn(); } catch (e) { return e.code ?? e.message; } return 'no error'; };
 const clone = (p) => ({ ...p, buffers: new Map([...p.buffers].map(([k, v]) => [k, Float32Array.from(v)])), provenance: structuredClone(p.provenance) });
 

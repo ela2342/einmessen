@@ -126,6 +126,7 @@ function DevicesSection({ status }) {
     ${a.permission === 'prompt' ? html`<div class="row"><${Button} tip="ctl.mic-permission" onClick=${() => services.audio.requestPermission && services.audio.requestPermission()}>Allow microphone access</${Button}>
       <span class="dim small">Needed to list devices by name and to record.</span></div>` : null}
     ${a.adapterKind === 'off' ? html`<${Msg} kind="warn" text="Audio is off: no device is touched." fix="To measure, reload the page with ?audio=live in the address (real devices), or ?audio=sim for the simulated room." />` : null}
+    ${a.adapterKind === 'engine-error' ? html`<${Msg} kind="error" text="The measurement engine failed to load, so nothing can play or be measured." fix="Reload with the cache cleared (Shift+Reload). If it keeps failing, report the message in the banner." />` : null}
     ${a.adapterKind === 'webaudio' && !outs.length ? html`<div class="row"><${Button} tip="ctl.list-devices" onClick=${() => services.audio.listDevices().catch(() => {})} testid="list-devices">List audio devices</${Button}>
       <span class="dim small">Reads the device list from the browser. Produces no sound.</span></div>` : null}
     <div class="form-grid">
@@ -140,7 +141,7 @@ function DevicesSection({ status }) {
       <div class="segmented" role="group" aria-label="Input channel">${[0, 1].map((c) => html`<button type="button" aria-pressed=${inCh === c} data-tip="ctl.input-channel" onClick=${() => setInCh(c)}>${c + 1}</button>`)}</div>
     </div>
     <div class="row">
-      <${Button} kind=${a.status === 'open' ? '' : 'primary'} tip="ctl.open-audio" disabled=${busy || (!o ? 'Choose an output device first.' : !i ? 'Choose the measurement mic as input first.' : false)}
+      <${Button} kind=${a.status === 'open' ? '' : 'primary'} tip="ctl.open-audio" disabled=${busy || (a.adapterKind === 'engine-error' ? 'The measurement engine failed to load: reload with the cache cleared.' : !o ? 'Choose an output device first.' : !i ? 'Choose the measurement mic as input first.' : false)}
         onClick=${() => services.audio.open({ outputId: o, inputId: i, inputChannel: inCh })} testid="open-audio">${a.status === 'open' ? 'Re-open audio' : 'Open audio'}</${Button}>
       ${info ? html`<span class="result-row">
         <span class="num" data-tip="term.sample-rate" tabindex="0" data-tip-value=${`${info.sampleRate} Hz (AudioContext)`}>${int(info.sampleRate)} Hz</span>
@@ -168,7 +169,7 @@ function ChannelMapSection({ status }) {
     <datalist id="group-suggestions"><option value="Mains"></option><option value="Sub"></option></datalist>
     <${SpeakersRouting} />
     <div class="row small"><span class="spacer"></span><${SafetyLink} /></div>
-    ${problems.map((p) => html`<${Msg} kind="error" text=${p.text} fix=${p.fix} />`)}
+    ${problems.filter((p) => p.code !== 'xo-mismatch').map((p) => html`<${Msg} kind="error" text=${p.text} fix=${p.fix} />`)}
   </${Section}>`;
 }
 
@@ -241,6 +242,7 @@ function SafetySection({ status }) {
           onClick=${() => setUi({ dialog: { kind: 'safety' } })} testid="run-safety-check">Run safety check…</${Button}>`}
       <span class="dim small" data-tip="term.hard-cap" tabindex="0">Hard cap <span class="num">${num(a.governor.capDbfs, 0)}</span> dBFS RMS per channel · ${a.governor.policy === 'strict' ? 'strict' : 'owner unlock'} (not editable in the app)</span>
     </div>
+    ${!a.governor.armed && a.armError ? html`<${Msg} kind="error" text=${a.armError} fix="Then run the safety check again." />` : null}
     <div class="two-col">
       <div><div class="sub-title">Output level</div><${LevelControl} />
         <div class="sub-title ladder-title" data-tip="term.level-ladder" tabindex="0">Level ladder</div><${LadderBlock} /></div>
@@ -302,7 +304,7 @@ function SetupMain() {
     <div class="setup-footer">
       ${ready && (st.mic !== 'ok' || st.noise !== 'ok') ? html`<span class="dim small">${[st.mic !== 'ok' && 'no calibration', st.noise !== 'ok' && 'no room noise'].filter(Boolean).join(' · ')} — you can measure anyway.</span>` : null}
       <${Button} kind="primary" tip="ctl.ready-to-measure" testid="ready-to-measure"
-        disabled=${ready ? false : 'Finish sections 1, 2 and 4 first (devices, channel map, safety check).'}
+        disabled=${ready ? false : 'Finish sections 1, 2 and 4 first (devices, speakers & routing, safety check).'}
         onClick=${() => { location.hash = '#/measure'; }}>Ready to measure →</${Button}>
     </div>
   </div>`;

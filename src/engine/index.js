@@ -18,7 +18,7 @@ export function createAdapter(kind, opts = {}) {
   throw new Error(`createAdapter: unknown kind ${kind}`);
 }
 
-export { buildPlan, PLAN_DEFAULTS, PlanError, requiredStimulusHpHz } from './plan.js';
+export { buildPlan, PLAN_DEFAULTS, PlanError, requiredStimulusHpHz, describeStimulus } from './plan.js';
 export { buildProgram, timeline, STIMULUS_VERSIONS } from './stimulus.js';
 export { createEngineClient } from './client.js';
 export { parseMicCal, decodeCalBytes, sha256Hex, CalError } from './cal.js';
@@ -33,6 +33,7 @@ export { ROOMS as SIM_ROOMS } from './io/sim-room.js';
 export { runMeasurement } from './measure.js';
 export { programSpectrum, stimulusSpectrum } from './interim.js';
 export { recordRoomNoise, ROOM_NOISE_DEFAULT_S } from './roomnoise.js';
+export { verifyReference, PLAUSIBILITY } from './verify.js';
 import { render as previewRender, play as previewPlay, toWav as previewToWav, sourceLevelRule as previewSourceLevelRule } from './io/preview.js';
 /** US-008 convolution preview (architecture §12): render → play | toWav. The injectable renderer is NOT exposed here. */
 export const preview = Object.freeze({

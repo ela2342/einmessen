@@ -9,7 +9,7 @@ import { nextLevel, levelOnLoad, effective, LEVEL_DEFAULT } from './level.js';
 import { createMockAdapter } from './mock-adapter.js';
 import { createEngineBridge } from './engine-bridge.js';
 import { watchdogText } from './ladder.js';
-import { outputGuard } from '../state/topology.js';
+import { outputGuard, topologyFromChannels } from '../state/topology.js';
 import { hpRule, setupPatchFor } from './routing.js';
 import { validateTopology } from '../../contracts/session.js';
 
@@ -25,18 +25,41 @@ export function createOffAdapter() {
     listDevices: async () => ({ inputs: [], outputs: [] }), open: async () => refuse(), close: async () => {}, play: refuse, meter: () => () => {}, stopAll() {}, on: () => () => {} };
 }
 
-/** Use the engine's adapter + governor (src/engine/index.js); the UI mock (no sound) only if the engine isn't there. */
-export async function resolveAdapter(kind, opts = {}) {
+/**
+ * Use the engine's adapter + governor (src/engine/index.js). If the engine fails to load for ?audio=sim/live, NEVER fall
+ * back silently to the UI mock (it would pretend to measure): an 'engine-error' off adapter with the reason. The UI mock
+ * only with an explicit ?audio=mock (UI development).
+ * `importEngine` is injectable for tests.
+ */
+export async function resolveAdapter(kind, opts = {}, importEngine = () => import('../../engine/index.js')) {
+  if (kind === 'mock') return { adapter: createMockAdapter(), source: 'mock' };
   if (kind !== 'sim' && kind !== 'webaudio') return { adapter: createOffAdapter(), source: 'off' };
-  let eng = null;
-  try { eng = await import('../../engine/index.js'); } catch { /* engine entry not there yet */ }
+  let eng = null, error = null;
+  try { eng = await importEngine(); } catch (e) { error = (e && e.message) || String(e); }
   if (eng && typeof eng.createAdapter === 'function' && typeof eng.SafetyGovernor === 'function' && typeof eng.pinkProgram === 'function') {
-    return { adapter: await createEngineBridge(eng, kind, opts), source: 'engine' };
+    try { return { adapter: await createEngineBridge(eng, kind, opts), source: 'engine' }; }
+    catch (e) { error = (e && e.message) || String(e); }
   }
-  return { adapter: createMockAdapter(), source: 'mock' };
+  return { adapter: createOffAdapter(), source: 'engine-error', error: error || 'the engine module is incomplete' };
 }
 
 export function deviceKey(outputId, inputId) { return `${outputId}|${inputId}`; }
+
+/** The topology the governor gets: the session's, or the legacy channel map's equivalent (AD TG-1: always one). */
+export function effectiveTopology(session) {
+  const u = session && session.setup;
+  if (!u) return null;
+  if (u.topology) return u.topology;
+  return u.channels && u.channels.length ? topologyFromChannels(u.channels, u.timingRefOut) : null;
+}
+
+const ARM_TEXT = {
+  'tweeter-unconfirmed': 'A tweeter has no confirmed protection limit: confirm it in Speakers & routing first.',
+  'unprotected-hf-driver': 'A mid or high way has no lower edge or protection filter: set one in Speakers & routing first.',
+  'topology-invalid': 'Speakers & routing has errors: fix them first.',
+  'topology-required': 'Set up Speakers & routing first.',
+};
+const armErrorText = (e) => ARM_TEXT[e && e.code] || (e && e.message) || 'The safety check could not enable output.';
 
 const listNames = (n) => (n.length <= 1 ? n.join('') : `${n.slice(0, -1).join(', ')} and ${n.at(-1)}`);
 
@@ -68,7 +91,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
 
   function init(a, source) {
     adapter = a; adapterSource = source;
-    setAudio((x) => ({ ...x, adapterKind: source === 'mock' ? 'mock' : source === 'off' ? 'off' : a.kind, outputState: 'idle' }));
+    setAudio((x) => ({ ...x, adapterKind: source === 'mock' ? 'mock' : source === 'off' ? 'off' : source === 'engine-error' ? 'engine-error' : a.kind, outputState: 'idle' }));
     syncGovernor();
     // engine events: context lost/closed/suspended → stop; errors (gate trip, device lost, tab hidden) → stop + banner;
     // any disarm by the engine (e.g. heartbeat trip) → the checklist must be completed again (UI follows the governor)
@@ -261,7 +284,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
   }
 
   function setTrim(out, trimDb) {
-    const t = Math.max(-20, Math.min(0, Math.round(trimDb * 10) / 10));
+    const t = Math.max(-20, Math.min(0, Math.floor(trimDb * 10 + 1e-9) / 10));   // AD RT-6: round toward quieter, never louder
     const s = get().session;
     // AD §26 RT-4: with a topology the trim lives in topology.drivers[].trimDb (single source); the channels follow
     const topo = s.setup.topology;
@@ -350,7 +373,17 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     const sel = get().audio.selected;
     if (!sel) return false;
     const key = (adapter.deviceKey && adapter.deviceKey()) || deviceKey(sel.outputId, sel.inputId);
-    adapter.governor.arm(key);
+    // RT-1 / AD TG-1: arming always hands the governor the topology (legacy sessions: the equivalent one)
+    const topo = effectiveTopology(get().session);
+    try { adapter.governor.arm(key, topo ? { topology: topo } : {}); }
+    catch (e) {
+      setAudio((a) => ({ ...a, armError: armErrorText(e) }));
+      syncGovernor();
+      return false;
+    }
+    setAudio((a) => ({ ...a, armError: null }));
+    lastTopoHash = topo ? JSON.stringify(topo) : null;
+    store.set((st) => (st.ui.banner && /^Speakers & routing changed/.test(st.ui.banner.text || '') ? setIn(st, ['ui', 'banner'], null) : st));
     store.set((st) => (st.session ? { ...st, session: { ...st.session, safety: { ackAt: new Date().toISOString(), deviceKey: key } } } : st));
     syncGovernor();
     return true;
@@ -360,6 +393,35 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     if (adapter) adapter.governor.disarm();
     if (adapter) syncGovernor();
   }
+
+  // RT-1: every routing edit goes to the governor (setTopology), only while silent; a risk increase disarms (the
+  // checklist is needed again) and an unacceptable topology (e.g. an unconfirmed tweeter) disarms too.
+  let lastTopoHash = null;
+  function syncTopology() {
+    const g = adapter && adapter.governor;
+    if (!g || typeof g.setTopology !== 'function' || get().audio.status !== 'open' || !g.hasTopology) return;
+    const topo = effectiveTopology(get().session);
+    if (!topo) return;
+    const h = JSON.stringify(topo);
+    if (h === lastTopoHash) return;
+    lastTopoHash = h;
+    if (current || get().audio.countdown) stopAll('routing-change');   // the topology only changes while nothing plays
+    let r = null;
+    try { r = g.setTopology(topo); }
+    catch (e) {
+      if (g.armed) g.disarm(`topology: ${e.code || 'error'}`);
+      setAudio((a) => ({ ...a, armError: armErrorText(e) }));
+      syncGovernor();
+      return;
+    }
+    setAudio((a) => ({ ...a, governor: { ...a.governor, topoTick: (a.governor.topoTick || 0) + 1 } }));   // BUG-031: ladder chip re-checks
+    if (r && r.disarmed) {
+      store.set((st) => setIn(st, ['ui', 'banner'], { kind: 'warn', text: `Speakers & routing changed (${r.reason}): run the safety check again before any sound.` }));
+      setAudio((a) => ({ ...a, armError: null }));
+    }
+    syncGovernor();
+  }
+  store.subscribe((st) => { if (st.session && st.audio.status === 'open') syncTopology(); });
 
   // hidden tab, page hide, unload: stop (architecture §3.1, AD A-14)
   if (typeof document !== 'undefined') {

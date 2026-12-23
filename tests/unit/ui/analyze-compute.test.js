@@ -12,8 +12,11 @@ async function measurement() {
   if (M) return M;
   const g = new eng.SafetyGovernor({ policy: eng.STRICT_POLICY });
   const a = eng.createAdapter('sim', { governor: g, speed: 200 });
-  const d = await a.listDevices(); await a.open({ outputId: d.outputs[0].id, inputId: d.inputs[0].id }); g.arm(a.deviceKey());
-  const plan = eng.buildPlan({ blocks: 2, levelDbfsRms: -40, channels: [{ out: 0, role: 'L', kind: 'main' }, { out: 1, role: 'R', kind: 'main' }, { out: 2, role: 'Sub', kind: 'sub' }] });
+  const chans = [{ out: 0, role: 'L', kind: 'main' }, { out: 1, role: 'R', kind: 'main' }, { out: 2, role: 'Sub', kind: 'sub' }];
+  const T = await import('../../../src/ui/state/topology.js');   // RT-1: arming always needs the topology (legacy: the equivalent one)
+  const d = await a.listDevices(); await a.open({ outputId: d.outputs[0].id, inputId: d.inputs[0].id });
+  g.arm(a.deviceKey(), { topology: T.topologyFromChannels(chans.map((c) => ({ ...c, name: c.role, group: c.kind === 'sub' ? 'Sub' : 'Mains', trimDb: 0 })), 0) });
+  const plan = eng.buildPlan({ blocks: 2, levelDbfsRms: -40, channels: chans.map((c) => ({ ...c, driverId: `drv-${c.out + 1}` })) });
   const client = eng.createEngineClient({ mode: 'inline' });
   const lad = await eng.runLevelLadder({ adapter: a, client, channels: plan.channels });   // E-14b / WD-1: the run needs the ladder handle
   assert.ok(lad.ok, lad.message);

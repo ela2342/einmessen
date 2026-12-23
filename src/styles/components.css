@@ -499,7 +499,8 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 .speaker-foot label { display: inline-flex; align-items: center; gap: 4px; }
 .bands-per-input .band-strip { display: block; max-width: 100%; }
 .band-strip .tick { stroke: var(--grid-minor, var(--border)); stroke-width: 1; }
-.band-strip .tick-label, .band-strip .lane-label, .band-strip .band-label, .band-strip .mark-label { font-family: var(--font-num); font-size: 9px; fill: var(--text-dim); }
+.band-strip .tick-label, .band-strip .lane-label, .band-strip .band-label, .band-strip .mark-label { font-family: var(--font-num); font-size: var(--fs-micro, 11px); fill: var(--text-dim); }
+.band-strip .mark-leader { stroke: var(--warn); stroke-width: 1; }
 .band-strip .lane-label { fill: var(--text); font-weight: 600; }
 .band-strip .band-bar { fill: color-mix(in srgb, var(--ch, var(--ch-other)) 55%, transparent); stroke: var(--ch, var(--ch-other)); stroke-width: 1; }
 .band-strip .band-bar.pattern-dashed { stroke-dasharray: 6 3; } .band-strip .band-bar.pattern-dotted { stroke-dasharray: 2 3; }
@@ -509,7 +510,6 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 .band-strip .mark-label { fill: var(--warn); }
 .outputs-bar { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
 .outputs-bar .out-item b { font-family: var(--font-num); margin-right: 2px; }
-.outputs-bar .out-item.blocked { color: var(--text-dim); text-decoration: line-through; }
 .matrix-wrap { overflow-x: auto; display: flex; flex-direction: column; gap: var(--sp-1); }
 .routing-matrix td, .routing-matrix th { padding: 2px 6px; height: 28px; white-space: nowrap; }
 .routing-matrix tr { border-left: 3px solid var(--ch, var(--ch-other)); }
@@ -528,3 +528,7 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 .chip { white-space: nowrap; }
 .hp-list { margin: 4px 0 4px 1.2em; padding: 0; font-size: var(--fs-small); } .hp-list li { margin: 1px 0; }
 .warn-text { color: var(--warn); }
+.outputs-bar .out-item.blocked { color: var(--text-dim); text-decoration: none; }
+.out-wrap { display: inline-flex; align-items: center; gap: 3px; }
+.floor-chip { border: 1px solid var(--border); background: var(--bg-input); color: var(--warn); border-radius: var(--radius-s); padding: 0 4px; height: 18px; font-family: var(--font-num); font-size: var(--fs-small); cursor: pointer; }
+.floor-lower { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }

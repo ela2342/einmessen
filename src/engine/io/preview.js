@@ -45,6 +45,39 @@ export function topologyFingerprint(t) {
     r: (t?.routes ?? []).map((r) => [r.input, r.driver, r.gainDb]), i: (t?.inputs ?? []).map((i) => i.id) })));
 }
 
+/**
+ * The preview source per input (F-101/F-105a): E-03 pink with a distinct seed per input index, excerpt scaled so its
+ * RMS between the 50 ms raised-cosine source fades = level. Shared by render() and the governor's RT-1 HP mask.
+ */
+export function previewInputs(topology, { level, n, fs }) {
+  const L = PERIOD_SAMPLES_BY_RATE[fs], F = Math.round(PREVIEW_SOURCE_FADE_S * fs);
+  const inputs = new Map(), seeds = {};
+  topology.inputs.forEach((inp, i) => {
+    const seed = PREVIEW_SEED_BASE + 17 * i;                           // distinct seed per input (uncorrelated sum)
+    const st = channelStimulus({ seed, L, fs, bandHz: [16, 21000], levelDbfsRms: level });
+    // F-105a (AE, AD PV-12): scale the excerpt so its RMS between the source fades = the declared level exactly (as E-03.7a)
+    let ss = 0; for (let k = F; k < n - F; k++) { const v = st.period[k % L]; ss += v * v; }
+    const g = Math.pow(10, level / 20) / Math.sqrt(ss / (n - 2 * F));
+    const x = new Float32Array(n);
+    for (let k = 0; k < n; k++) {
+      const w = k < F ? 0.5 - 0.5 * Math.cos(Math.PI * k / F) : k >= n - F ? 0.5 - 0.5 * Math.cos(Math.PI * (n - 1 - k) / F) : 1;
+      x[k] = st.period[k % L] * g * w;                                 // raised-cosine source fades before the convolution
+    }
+    inputs.set(inp.id, x); seeds[inp.id] = st.seed;
+  });
+  return { inputs, seeds };
+}
+
+/** RT-1: the routed source mix Σ g·x_i of output `out` regenerated from a render's provenance and a topology. */
+export function previewMix(topology, provenance, out) {
+  const fs = provenance.sampleRate, n = Math.round(provenance.durationS * fs);
+  const { inputs } = previewInputs(topology, { level: provenance.sourceLevelDbfs, n, fs });
+  const mix = new Float64Array(n);
+  for (const d of topology.drivers.filter((x) => x.out === out))
+    for (const r of topology.routes.filter((x) => x.driver === d.id)) { const x = inputs.get(r.input), g = Math.pow(10, r.gainDb / 20); for (let i = 0; i < n; i++) mix[i] += g * x[i]; }
+  return mix;
+}
+
 /** Largest number of inputs feeding one driver, and the source level rule (F-101 / §12.2). */
 export function sourceLevelRule(topology, capDbfsRms = -35) {
   const per = new Map();
@@ -126,21 +159,7 @@ export async function render({ design, topology, source, sampleRate, capDbfsRms 
              kind: d.way === 'sub' ? 'sub' : 'main', trimDb: d.trimDb ?? 0, stimulusHpHz: requiredStimulusHpHz(d, topology) };
   });
   const n = Math.round(durationS * fs), length = n + Math.max(...drivers.map((d) => d.taps.length));
-  const L = PERIOD_SAMPLES_BY_RATE[fs], F = Math.round(PREVIEW_SOURCE_FADE_S * fs);
-  const inputs = new Map(), seeds = {};
-  topology.inputs.forEach((inp, i) => {
-    const seed = PREVIEW_SEED_BASE + 17 * i;                           // distinct seed per input (uncorrelated sum)
-    const st = channelStimulus({ seed, L, fs, bandHz: [16, 21000], levelDbfsRms: level });
-    // F-105a (AE, AD PV-12): scale the excerpt so its RMS between the source fades = the declared level exactly (as E-03.7a)
-    let ss = 0; for (let k = F; k < n - F; k++) { const v = st.period[k % L]; ss += v * v; }
-    const g = Math.pow(10, level / 20) / Math.sqrt(ss / (n - 2 * F));
-    const x = new Float32Array(n);
-    for (let k = 0; k < n; k++) {
-      const w = k < F ? 0.5 - 0.5 * Math.cos(Math.PI * k / F) : k >= n - F ? 0.5 - 0.5 * Math.cos(Math.PI * (n - 1 - k) / F) : 1;
-      x[k] = st.period[k % L] * g * w;                                 // raised-cosine source fades before the convolution
-    }
-    inputs.set(inp.id, x); seeds[inp.id] = st.seed;
-  });
+  const { inputs, seeds } = previewInputs(topology, { level, n, fs });
   const job = { fs, length, inputs, drivers: drivers.map((d) => ({ out: d.out, taps: d.taps, routes: d.routes })) };
   const deployable = renderer === null;
   const fn = renderer ?? (typeof OfflineAudioContext === 'function' ? offlineRenderer : exactRenderer);

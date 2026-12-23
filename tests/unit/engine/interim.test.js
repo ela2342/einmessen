@@ -1,5 +1,6 @@
 // D-040 / E-44 interim results: events per block, labels, convergence; interim on/off → bit-identical final Measurement.
 import test from 'node:test';
+import { simpleTopology } from '../../../src/engine/io/topology-guard.js';
 import { withLadder } from './_ladder.js';
 import assert from 'node:assert/strict';
 import { buildPlan } from '../../../src/engine/plan.js';
@@ -11,7 +12,7 @@ const chans = [{ out: 0, role: 'L' }, { out: 1, role: 'R' }, { out: 2, role: 'Su
 
 async function measure(interim, room = 'default', blocks = 3) {
   const adapter = createSimAdapter({ room, speed: 400 });
-  await adapter.open(); adapter.governor.arm(adapter.deviceKey());
+  await adapter.open(); adapter.governor.arm(adapter.deviceKey(), { topology: simpleTopology() });
   const events = [];
   const m = await runMeasurement({ ladder: await withLadder(adapter, chans), adapter, client: createEngineClient({ mode: 'inline' }), plan: buildPlan({ channels: chans, blocks }),
     interim, onProgress: (p) => { if (p.type) events.push(p); } });
@@ -122,7 +123,7 @@ test('BUG-015: deltaDb finite at blocks 2/3 even when the event arrays are trans
 test('BUG-016: the sim streams capture chunks in virtual real time → block events arrive DURING the run', async () => {
   // virtual audio clock, not wall-clock ratios (a loaded machine slows both the run and the analysis; team-lead 2026-12-23)
   const adapter = createSimAdapter({ room: 'default', speed: 20 });
-  await adapter.open(); adapter.governor.arm(adapter.deviceKey());
+  await adapter.open(); adapter.governor.arm(adapter.deviceKey(), { topology: simpleTopology() });
   const ladder = await withLadder(adapter, chans);
   const at = {};
   const m = await runMeasurement({ ladder, adapter, client: createEngineClient({ mode: 'inline' }), plan: buildPlan({ channels: chans }),

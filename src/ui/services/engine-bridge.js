@@ -23,7 +23,15 @@ export async function createEngineBridge(eng, kind, opts = {}) {
     governor: {
       policy,
       get armed() { return gov.armed; },
-      arm(deviceKey) { gov.arm(a.deviceKey ? a.deviceKey() || deviceKey : deviceKey); },
+      // RT-1: the governor holds its own copy of the topology and derives the minimum stimulus HP per output from it
+      arm(deviceKey, opts = {}) { gov.arm(a.deviceKey ? a.deviceKey() || deviceKey : deviceKey, opts); },
+      setTopology: (t) => gov.setTopology(t),
+      requiredHpByOutput: () => (typeof gov.requiredHpByOutput === 'function' ? gov.requiredHpByOutput() : null),
+      get hasTopology() { return !!gov.hasTopology; },
+      // §13.5 verify: which output feeds which playback-chain input (only while silent; a change disarms)
+      setFeedMap: (m) => gov.setFeedMap(m),
+      get feedMap() { return gov.feedMap || null; },
+      verifyRouting: (inputId) => (typeof gov.verifyRouting === 'function' ? gov.verifyRouting(inputId) : null),
       disarm(reason) { gov.disarm(reason); },
       check(req) {
         if (!info) return Object.assign(new Error('Audio is not open.'), { code: 'not-open' });

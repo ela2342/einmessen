@@ -120,3 +120,15 @@ test('UX B1: Measure names the drivers on outputs the profile blocks', async () 
   const why = svc.blockReason({ outs: t.drivers.map((d) => d.out), kind: 'measure' });
   assert.equal(why, 'Main R High and Sub are on outputs the safety profile blocks.');
 });
+
+test('no silent mock: a failing engine import is an error state with the reason; the mock only with ?audio=mock', async () => {
+  const { resolveAdapter } = await import('../../../src/ui/services/audio.js');
+  const bad = await resolveAdapter('sim', {}, async () => { throw new Error("The requested module './plan.js' does not provide an export named 'x'"); });
+  assert.equal(bad.source, 'engine-error');
+  assert.match(bad.error, /does not provide an export/);
+  assert.equal(bad.adapter.kind, 'off');
+  const live = await resolveAdapter('webaudio', {}, async () => ({}));
+  assert.equal(live.source, 'engine-error');
+  assert.equal((await resolveAdapter('mock')).source, 'mock');
+  assert.equal((await resolveAdapter(null)).source, 'off');
+});

@@ -1,7 +1,7 @@
 // Speakers & routing (ux-spec §9) — the engine's stimulus-protection rule for the UI side (AD §26 RT-2).
 // Holds the engine's requiredStimulusHpHz once loaded (engine() is async), and projects a topology into the legacy
 // setup.channels. No store access: callers write the result.
-import { channelsFromTopology, pruneIdentify, topologyFromChannels } from '../state/topology.js';
+import { channelsFromTopology, pruneIdentify, topologyFromChannels, carryProtectionFloor } from '../state/topology.js';
 
 let rule = null;
 /** Set by app.js once the engine is loaded (also by tests). */
@@ -18,7 +18,9 @@ function hpFor(d, t) {
 }
 
 /** The setup patch for a topology: { topology, channels, timingRefOut, identify } (identify pruned against `prevSetup`). */
-export function setupPatchFor(t, prevSetup) {
+export function setupPatchFor(t0, prevSetup, { lowerOuts = [] } = {}) {
+  // AD §27 RT-3b: protection floors per output carry over to every new topology; only an explicit per-output action lowers one
+  const t = prevSetup ? carryProtectionFloor(t0, prevSetup.topology || null, prevSetup.channels, lowerOuts) : t0;
   const proj = channelsFromTopology(t, hpFor);
   const before = prevSetup ? (prevSetup.topology || topologyFromChannels(prevSetup.channels, prevSetup.timingRefOut)) : null;
   const patch = { topology: t, channels: proj.channels, timingRefOut: proj.timingRefOut };

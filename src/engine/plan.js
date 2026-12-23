@@ -1,5 +1,5 @@
 // buildPlan(): fills defaults and validates a MeasurementPlan (architecture §3.2, engine-spec §0/§1).
-import { hadamardOrderFor, hadamardRowsFor } from './stimulus.js';
+import { hadamardOrderFor, hadamardRowsFor, channelStimulus } from './stimulus.js';
 import { STRICT_POLICY, isPolicy } from './io/safety-policy.js';
 import { SafetyError } from './io/safety-error.js';
 import { SAMPLE_RATES, PERIOD_SAMPLES_BY_RATE } from '../contracts/constants.js';
@@ -130,3 +130,19 @@ export function requiredStimulusHpHz(driver, topology) {
 
 /** Per-channel requested level including trim (trimDb ≤ 0 only lowers). */
 export const channelLevel = (plan, ch) => plan.levelDbfsRms + (ch.trimDb ?? 0);
+
+/**
+ * Architecture §11.2 / E-03b (UI display): per plan channel the level that is ACTUALLY played, computed from the
+ * generator's Float32 period after the protection HP and level (the same numbers the governor checks; v2 HP lowers the
+ * played RMS below the requested level, never above). → [{ out, driverId, requestedDbfsRms, playedDbfsRms, peakDbfs, stimulusHpHz }]
+ */
+export function describeStimulus(plan) {
+  return plan.channels.map((ch) => {
+    const requested = channelLevel(plan, ch);
+    const st = channelStimulus({ seed: ch.seed, L: plan.periodSamples, fs: plan.sampleRate, bandHz: plan.stimulusBandHz, levelDbfsRms: requested,
+                                 version: plan.stimulusVersion, hpHz: ch.stimulusHpHz ?? null });
+    let ss = 0, pk = 0; for (const v of st.period) { ss += v * v; const a = Math.abs(v); if (a > pk) pk = a; }
+    return Object.freeze({ out: ch.out, driverId: ch.driverId ?? null, requestedDbfsRms: requested, playedDbfsRms: 10 * Math.log10(ss / st.period.length),
+                           peakDbfs: 20 * Math.log10(pk), stimulusHpHz: ch.stimulusHpHz ?? null });
+  });
+}

@@ -330,7 +330,8 @@ export function bandsPerInput(t) {
  * then; the UI pre-fills XO/2. Returns the suggested value, or null when no confirmation is needed.
  */
 export function stimulusConfirmNeeded(t, d) {
-  if (d.way !== 'high' || d.protectionHpHz != null) return null;
+  if (d.way !== 'high' || (d.protectionHpHz != null && d.protectionConfirmed === true)) return null;
+  if (d.protectionHpHz != null) return d.protectionHpHz;   // set but not confirmed (e.g. imported): confirm that value
   const lo = t.edges.find((e) => e.id === d.band.low);
   return lo ? Math.round(lo.fcHz / 2) : null;
 }
@@ -356,6 +357,9 @@ export function channelsFromTopology(t, hpFor = () => null) {
     const sp = speakerOf(t, d.id);
     let hp = null;
     try { hp = hpFor(d, t) ?? null; } catch { hp = null; }
+    // AD §27 RT-3b: the per-output protection floor raises the HP (the engine uses the same max)
+    const floor = t.outProtection ? t.outProtection[String(d.out)] : undefined;
+    if (typeof floor === 'number' && (hp === null || floor > hp)) hp = floor;
     return { out: d.out, role: LEGACY_ROLE(d, t), kind: d.way === 'sub' ? 'sub' : 'main', name: d.name, group: d.group || 'Mains',
       chainGainDb: d.chainGainDb ?? null, trimDb: d.trimDb ?? 0, driverId: d.id, way: d.way, ...(sp ? { palette: pal[sp.id] } : {}),
       ...(hp != null ? { stimulusHpHz: hp } : {}) };
@@ -433,7 +437,11 @@ export function topologyIssueText(issue, t) {
     case 'driver-unrouted': return { where: 'row', text: `${nameOf(issue.id)} gets no input; no filter is exported for it.` };
     case 'timing-ref-missing': return { where: 'timing', text: 'Pick one driver as the timing reference for measurement runs.' };
     case 'band-invalid': return { where: 'edge', text: 'Low edge must be below the high edge.' };
-    case 'xo-mismatch': return { where: 'edge', text: 'These drivers should share one crossover here. Link them to the same ⇄ edge.' };
+    case 'xo-mismatch': {
+      const f = mismatchFix(t, issue);
+      if (f && f.fLower && f.fUpper) return { where: 'edge', text: `${f.lower.name} and ${f.upper.name} should share one crossover (${fmtHz(f.fLower)} vs ${fmtHz(f.fUpper)}).` };
+      return { where: 'edge', text: 'These drivers should share one crossover here. Link them to the same ⇄ edge.' };
+    }
     case 'band-gap': case 'band-overlap': {
       const input = inp(issue.id), msg = issue.message || '';
       const pair = t.drivers.filter((x) => msg.includes(x.id)).sort((p, q) => msg.indexOf(p.id) - msg.indexOf(q.id));
@@ -495,14 +503,81 @@ export function outputGuard(t, out, channel, hpRule = null) {
   const lo = t.edges.find((e) => e.id === d.band.low) || null;
   const hf = d.way === 'mid' || d.way === 'high';
   if (hf && !lo) return `Set a lower edge or protection filter for ${d.name} before it can play.`;
-  if (d.way === 'high' && d.protectionHpHz == null) return "Confirm the tweeter's protection filter first.";
+  if (d.way === 'high' && !(d.protectionHpHz != null && d.protectionConfirmed === true)) return "Confirm the tweeter's protection filter first.";
   const have = channel && channel.stimulusHpHz != null ? channel.stimulusHpHz : null;
   if (!hpRule) {
-    const mayNeed = hf || (lo && lo.kind === 'crossover' && lo.fcHz >= 500) || d.protectionHpHz != null;
+    const mayNeed = hf || (lo && lo.kind === 'crossover' && lo.fcHz >= 500) || d.protectionHpHz != null || (t.outProtection && t.outProtection[String(d.out)] != null);
     return mayNeed ? `${d.name} needs the stimulus protection high-pass, which isn't available yet.` : null;
   }
   let need;
   try { need = hpRule(d, t); } catch { return `Set a lower edge or protection filter for ${d.name} before it can play.`; }
-  if (need != null && !(have != null && have >= need)) return `${d.name} needs its stimulus high-passed at ${String(+(need >= 1000 ? (need / 1000).toFixed(2) : Math.round(need)))} ${need >= 1000 ? 'kHz' : 'Hz'} or above; the routing is out of date. Reopen Setup.`;
+  const floor = t.outProtection ? t.outProtection[String(d.out)] : undefined;
+  if (typeof floor === 'number' && (need == null || floor > need)) need = floor;
+  if (need != null && !(have != null && have >= need)) return `${d.name} needs its stimulus high-passed at ${fmtHpHz(need)} or above; the routing is out of date. Reopen Setup.`;
   return null;
+}
+
+
+/** HP values are displayed rounded UP to 0.1 Hz (worker-engine / AE E-03b v1.26: never show less protection than applies). */
+export function fmtHpHz(f) {
+  const c = Math.ceil(f * 10 - 1e-9) / 10;
+  return c >= 1000 ? `${String(+(c / 1000).toFixed(4))} kHz` : `${String(+c.toFixed(1))} Hz`;
+}
+
+/**
+ * AD §27 RT-3b: per-output protection floor. Every HP an output was ever played with (its projected channel HP) becomes
+ * a floor for that output in the NEXT topology too (template replace, a new speaker on the same output), unless the user
+ * lowered it explicitly for that output (`lowerOuts`). Returns the new topology with `outProtection` set.
+ */
+export function carryProtectionFloor(next, prevTopology, prevChannels, lowerOuts = []) {
+  const floor = { ...((prevTopology && prevTopology.outProtection) || {}) };
+  for (const c of prevChannels || []) {
+    if (c.stimulusHpHz == null) continue;
+    const k = String(c.out);
+    if (!(floor[k] >= c.stimulusHpHz)) floor[k] = c.stimulusHpHz;
+  }
+  for (const [k, v] of Object.entries(next.outProtection || {})) if (!(floor[k] >= v)) floor[k] = v;
+  for (const o of lowerOuts) delete floor[String(o)];
+  for (const k of Object.keys(floor)) if (!(floor[k] >= 20 && floor[k] <= 10000)) delete floor[k];
+  const out = { ...next };
+  if (Object.keys(floor).length) out.outProtection = floor; else delete out.outProtection;
+  return out;
+}
+
+/** Outputs whose floor would apply to a different driver than now (for the template confirmation). */
+export function floorsAffected(prevTopology, prevChannels, next) {
+  const carried = carryProtectionFloor(next, prevTopology, prevChannels);
+  return Object.entries(carried.outProtection || {}).map(([k, hz]) => ({ out: Number(k), hz }))
+    .filter((x) => { const d = next.drivers.find((y) => y.out === x.out); return !d || d.way === 'full' || d.way === 'low' || d.way === 'sub'; })
+    .sort((a, b) => a.out - b.out);
+}
+
+/**
+ * UX G3: for an 'xo-mismatch' issue, the two neighbouring drivers that should share the crossover and the two candidate
+ * frequencies, with apply(fc) → a topology where both use ONE ⇄ edge at fc. Returns null when no neighbour is found.
+ */
+export function mismatchFix(t, issue) {
+  if (!issue || issue.code !== 'xo-mismatch') return null;
+  const e = t.edges.find((x) => x.id === issue.id);
+  const m = /input (\S+)$/.exec(issue.message || '');
+  if (!e || !m) return null;
+  const lane = bandsPerInput(t).find((l) => l.input.id === m[1]);
+  if (!lane) return null;
+  const i = lane.bars.findIndex((b) => b.driver.band.high === e.id || b.driver.band.low === e.id);
+  if (i < 0) return null;
+  const asHigh = lane.bars[i].driver.band.high === e.id;
+  const lower = asHigh ? lane.bars[i] : lane.bars[i - 1], upper = asHigh ? lane.bars[i + 1] : lane.bars[i];
+  if (!lower || !upper) return null;
+  const fLow = lower.hi === Infinity ? null : lower.hi, fUp = upper.lo || null;
+  return {
+    lower: lower.driver, upper: upper.driver, fLower: fLow, fUpper: fUp,
+    apply(fc) {
+      const n = JSON.parse(JSON.stringify(t));
+      const edge = n.edges.find((x) => x.id === e.id);
+      edge.fcHz = fc;
+      n.drivers.find((d) => d.id === lower.driver.id).band.high = e.id;
+      n.drivers.find((d) => d.id === upper.driver.id).band.low = e.id;
+      return fixRefs(n);
+    },
+  };
 }

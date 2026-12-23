@@ -140,7 +140,7 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
       const raw = audio.adapter.raw;
       cur = { handle: res.handle, token: raw.sessionToken, policy: raw.governor && raw.governor.policy, summary: res.summary, atMs: Date.now() };
       // the summary is the reference for the next session (AE); never accepted back as a handle
-      store.set((st) => (st.session ? { ...st, session: { ...st.session, setup: { ...st.session.setup, levelLadder: res.summary } } } : st));
+      store.set((st) => (st.session ? { ...st, session: { ...st.session, setup: { ...st.session.setup, levelLadder: { ...res.summary, at: new Date(cur.atMs).toISOString() } } } } : st));
       setL((l) => ({ ...l, phase: 'done', rows: Object.fromEntries(Object.entries(l.rows).map(([o, r]) => [o, { ...r, status: 'ok' }])), current: null }));
       return { ok: true };
     }

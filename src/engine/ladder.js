@@ -14,6 +14,7 @@
 
 import { pinkProgram, SafetyError } from './io/adapter.js';
 import { rfft } from './dsp/fft.js';
+import { isVerifyReference, plausibilityRules, checkPlausibility } from './verify.js';
 
 export const LADDER_STEPS_DBFS = Object.freeze([-50, -45, -40, -35]);
 export const LADDER_STEP_S = 2, LADDER_GAP_S = 0.5, LADDER_AMBIENT_S = 1;
@@ -75,9 +76,18 @@ const sleepVirtual = (adapter, frames) => new Promise((r) => { const end = adapt
  * → { ok: true, handle, summary } | { ok: false, code, message, channel, levelDbfs }
  * An aborted/tripped/refused ladder yields no handle, and every step handle it issued is dead.
  */
-export async function runLevelLadder({ adapter, client, channels, onStep = () => {}, signal }) {
+export async function runLevelLadder({ adapter, client, channels, onStep = () => {}, signal, plausibility, micCal = null }) {
   const info = adapter.openInfo, fs = info.sampleRate, policy = adapter.governor.policy, token = adapter.sessionToken;
   if (!token) throw new SafetyError('not-open', 'adapter not open');
+  // §13.5 verify ladder (channels carry inputId): plausibility against an engine-issued prediction at the first step,
+  // before anything louder (AE F-114: never above −50 dBFS before it passed); inputs with a tweeter get the probe HP
+  const verify = channels.some((c) => c.inputId !== undefined);
+  let rules = null;
+  if (verify) {
+    if (!isVerifyReference(plausibility?.reference)) return { ok: false, code: 'verify-reference-missing', message: 'a verify ladder needs verifyReference(predict) (engine-issued)', channel: null, levelDbfs: null };
+    try { rules = plausibilityRules(plausibility); } catch (e) { return { ok: false, code: e.code, message: e.message, channel: null, levelDbfs: null }; }
+    for (const c of channels) if (!plausibility.reference.perInput[c.inputId]) return { ok: false, code: 'verify-reference-missing', message: `no prediction for input ${c.inputId}`, channel: c.out, levelDbfs: null };
+  }
   const steps = LADDER_STEPS_DBFS.filter((l) => l <= policy.capDbfsRms + 1e-9);
   const ladderId = {}, issued = [];
   const result = { channels: {} };
@@ -98,10 +108,14 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
                   steps: [], refLevelDbfs: null, pBroadband: null };
       result.channels[ch.out] = r;
       let prev = null;
+      const route = verify ? adapter.governor.verifyRouting(ch.inputId) : null;
+      const probeHp = route && route.feedsHigh && !route.onlyHf ? route.probeHpHz : null;
       for (const level of steps) {
         if (signal?.aborted) return fail('aborted', 'ladder stopped', ch, level);
-        const hp = ch.stimulusHpHz ?? null;
-        const prog = pinkProgram({ out: ch.out, levelDbfsRms: level, durationS: LADDER_STEP_S, stimulusHpHz: hp, sampleRate: fs });
+        const first = level === steps[0];
+        const hp = verify && first && probeHp !== null ? probeHp : (ch.stimulusHpHz ?? null);   // F-114 tweeter-safe probe
+        const prog = pinkProgram({ out: ch.out, levelDbfsRms: level, durationS: LADDER_STEP_S, stimulusHpHz: hp, sampleRate: fs,
+                                   ...(verify ? { verifyInputId: ch.inputId } : {}) });
         const stepHandle = issue('step', { kind: 'step', ladderId, token, out: ch.out, levelDbfs: level, hpHz: hp,
                                            expected: prev === null ? null : prev + 5, used: false, dead: false });
         issued.push(stepHandle);
@@ -111,13 +125,19 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
         const [x, how] = await Promise.all([capP.catch((e) => e), pb.done]);
         if (tripped) return fail('watchdog-tripped', tripped.message, ch, level);
         if (how !== 'ended' || !(x instanceof Float32Array)) return fail('aborted', 'ladder step did not complete', ch, level);
+        if (verify && first) {                                         // QE #4: implausible → no further step, ever
+          const pc = checkPlausibility({ x: x.subarray(Math.round(0.5 * fs)), fs, program: prog, ref: plausibility.reference.perInput[ch.inputId], micCal, probeHpHz: hp !== (ch.stimulusHpHz ?? null) ? hp : null, rules });
+          r.plausibility = { ok: pc.ok, offsetDb: pc.offsetDb, rows: pc.rows, probeHpHz: probeHp };
+          if (!pc.ok) { const f = fail('verify-implausible', `input ${ch.inputId}: ${pc.rows.length} band(s) > ${rules.maxDevDb} dB off the prediction (${pc.rows.map((q) => `${Math.round(q.fHz)} Hz ${q.devDb.toFixed(1)} dB`).join(', ')})`, ch, level); f.rows = pc.rows; return f; }
+        }
         const st = stats(x.subarray(Math.round(0.5 * fs)), fs, band);
         const step = { levelDbfs: level, rmsDbfs: st.rmsDbfs, peakDbfs: st.peakDbfs, inBandDbfs: db10(Math.max(st.inBand - amb.inBand, 1e-300)) };
         r.steps.push(step); onStep({ out: ch.out, ...step });
         if (st.peakDbfs >= -10) return fail('ladder-peak', `mic peak ${st.peakDbfs.toFixed(1)} dBFS ≥ −10 at ${level} dBFS`, ch, level);
         if (st.rmsDbfs > -25) return fail('ladder-loud', `mic RMS ${st.rmsDbfs.toFixed(1)} dBFS > −25 at ${level} dBFS`, ch, level);
         const sig = st.inBand - amb.inBand;
-        if (r.steps.length >= 2 && sig >= 10 * amb.inBand) {
+        // the F-114 probe step has a different (HP) spectrum: the +5 dB linearity test starts with the first full-band pair
+        if (r.steps.length >= 2 && sig >= 10 * amb.inBand && !(probeHp !== null && r.steps.length === 2)) {
           const prevSig = Math.pow(10, r.steps[r.steps.length - 2].inBandDbfs / 10);
           if (prevSig >= 10 * amb.inBand) {
             const d = db10(sig) - db10(prevSig);
@@ -131,7 +151,7 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
       }
     }
     if (adapter.sessionToken !== token) return fail('ladder-stale', 'the audio session changed during the ladder', null, null);
-    const handle = issue('run', { kind: 'run', token, deviceKey: adapter.deviceKey(), sampleRate: fs, policy,
+    const handle = issue('run', { kind: 'run', token, deviceKey: adapter.deviceKey(), sampleRate: fs, policy, verify,
                                  outs: new Set(channels.map((c) => c.out)), channels: result.channels, createdAtMs: now() });
     for (const h of issued) data.get(h).dead = true;                  // step handles end with the ladder
     return { ok: true, handle, summary: ladderSummary(handle) };
@@ -198,6 +218,8 @@ export function resolveLadderExpectation(handle, checked, adapter) {
     if (!handle) throw new SafetyError('ladder-required', 'a measurement needs the level ladder of this audio session (E-14b c)');
     const d = data.get(handle);
     if (d.kind !== 'run') throw new SafetyError('ladder-untrusted', 'a step handle cannot start a measurement');
+    // §13.5: a verify run needs a verify ladder (its plausibility passed for every channel); a design run a design ladder
+    if ((pv.plan.kind === 'verify') !== !!d.verify) throw new SafetyError('ladder-stale', pv.plan.kind === 'verify' ? 'a verify run needs the verify ladder (plausibility)' : 'a verify ladder cannot start a design measurement');
     checkRun(d, adapter);
     return planExpectation(d, pv.plan);
   }

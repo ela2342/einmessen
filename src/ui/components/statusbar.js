@@ -20,7 +20,7 @@ export function StatusBar() {
   const sep = html`<span class="sep" aria-hidden="true">·</span>`;
   const [more, setMore] = useState(false);
   return html`<footer class="statusbar" data-testid="statusbar">
-    <button class="item" data-tip="status.engine" onClick=${go('#/setup')}>${a.adapterKind === 'off' ? html`<span class="dim">○ Audio off</span>` : a.adapterKind === 'sim' ? html`<span class="warn">◆ Simulated room (no sound)</span>` : a.adapterKind === 'mock' ? html`<span class="warn">◆ UI mock (no sound, engine not loaded)</span>` : 'WebAudio'}</button>${sep}
+    <button class="item" data-tip="status.engine" onClick=${go('#/setup')}>${a.adapterKind === 'off' ? html`<span class="dim">○ Audio off</span>` : a.adapterKind === 'sim' ? html`<span class="warn">◆ Simulated room (no sound)</span>` : a.adapterKind === 'mock' ? html`<span class="warn">◆ UI mock (no sound)</span>` : a.adapterKind === 'engine-error' ? html`<span class="error" data-testid="engine-error">✕ Engine failed to load</span>` : 'WebAudio'}</button>${sep}
     <button class="item" data-tip="status.sample-rate" data-tip-value=${info ? `${info.sampleRate} Hz` : 'Audio not open'} onClick=${go('#/setup')}>
       <span class=${open ? (rateOk ? 'ok' : 'error') : ''}>●</span> <span class="num">${info ? int(info.sampleRate) : '—'}</span> Hz</button>${sep}
     <button class="item" data-tip="status.output" onClick=${go('#/setup')}>Out: ${session.setup.outputLabel || '—'}${info ? html` <span class="num">(${nCh}/${info.maxOutChannels})</span>` : null}</button>${sep}

@@ -131,7 +131,9 @@ export function createMeasureService({ store, audio, db, toast, getEngine, getLa
       sampleRate: a.openInfo.sampleRate,
       blocks: s.setup.blocks,
       levelDbfsRms: s.setup.levelDbfsRms,
-      channels: s.setup.channels.map((c) => ({ out: c.out, role: c.role, kind: c.kind, trimDb: c.trimDb || 0, ...(c.stimulusHpHz != null ? { stimulusHpHz: c.stimulusHpHz } : {}) })),
+      // RT-1: plan channels name their driver (the governor checks it against its topology; legacy: the equivalent ids)
+      channels: s.setup.channels.map((c) => ({ out: c.out, role: c.role, kind: c.kind, trimDb: c.trimDb || 0, driverId: c.driverId || `drv-${c.out + 1}`,
+        ...(c.stimulusHpHz != null ? { stimulusHpHz: c.stimulusHpHz } : {}) })),
       timingRef: { out: s.setup.timingRefOut ?? s.setup.channels.find((c) => c.kind === 'main')?.out },
     }, { policy: audio.adapter.governor.policy });
   }
@@ -156,7 +158,7 @@ export function createMeasureService({ store, audio, db, toast, getEngine, getLa
       const c = eng.ladderCheck(cur.handle, plan, raw);
       v = c.ok ? { state: 'ok' } : c.code === 'ladder-required' ? { state: 'none' } : { state: 'stale', what: shortWhat(c.what) };
     } else v = ladderValidity(cur, raw, plan, { maxAgeMs: eng.LADDER_MAX_AGE_MS ?? 30 * 60 * 1000 });
-    if (v.state === 'ok') return { state: 'ok', handle: cur.handle, at: cur.summary?.at };
+    if (v.state === 'ok') return { state: 'ok', handle: cur.handle, at: cur.atMs ? new Date(cur.atMs).toISOString() : cur.summary?.at };   // UI wall clock (the summary's time can be the sim clock)
     if (v.state === 'none') return { state: 'none', code: 'ladder-required', reason: LADDER_REQUIRED };
     return { state: 'stale', code: 'ladder-stale', what: v.what, reason: `Level ladder out of date (${v.what}). Repeat it before measuring.` };
   }

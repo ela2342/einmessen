@@ -7,6 +7,7 @@ import { useStore, services } from '../context.js';
 import { Button, Msg } from './ui.js';
 import { StartButton } from './safety.js';
 import { setupPatchFor } from '../services/routing.js';
+import { engine } from '../services/engine.js';
 import { effective } from '../services/level.js';
 import { num } from '../format.js';
 import { validateTopology } from '../../contracts/session.js';
@@ -24,8 +25,8 @@ function updateSetup(fn) {
 }
 
 /** Write a topology (and its projection, RT-2) into the session. */
-export function writeTopology(t) {
-  updateSetup((u) => setupPatchFor(t, u));
+export function writeTopology(t, opts) {
+  updateSetup((u) => setupPatchFor(t, u, opts));
 }
 
 /** Identification results stay valid only for the same output and device (§9.E). */
@@ -77,9 +78,12 @@ export function SpeakersRouting() {
     commit(T.fromTemplate(id, opts), `template ${T.TEMPLATES.find((x) => x.id === id).label}`);
   };
   const summary = T.issueSummary(issues);
+  // AD §27 RT-3b: the template confirmation names the outputs whose protection floor carries over
+  const tplFloors = confirmTpl ? T.floorsAffected(stored, setup.channels, T.fromTemplate(confirmTpl, opts)) : [];
   const onBlocked = allowed ? topo.drivers.filter((d) => !allowed.includes(d.out)) : [];   // UX B1
   const runs = T.runsPerPosition(topo.drivers.length);
-  const ctx = { topo, issues, setup, opts, commit, asking, setAsking, edgeOpen, setEdgeOpen, maxOut, allowed, blockedWhy };
+  const played = usePlayedLevels(setup);   // §9.D: what HP-limited ways actually play (engine's describeStimulus)
+  const ctx = { topo, issues, setup, opts, commit, asking, setAsking, edgeOpen, setEdgeOpen, maxOut, allowed, blockedWhy, played };
 
   return html`<div class="routing" data-testid="routing">
     <div class="routing-head">
@@ -103,7 +107,8 @@ export function SpeakersRouting() {
     </div>
     ${confirmTpl ? html`<div class="msg warn routing-confirm" role="alertdialog" aria-label="Replace routing">
       <span class="glyph" aria-hidden="true">!</span>
-      <span>Replace the current routing (${topo.drivers.length} driver${topo.drivers.length === 1 ? '' : 's'}, ${topo.inputs.length} input${topo.inputs.length === 1 ? '' : 's'})? Measurements of drivers that disappear stay in the session but are excluded.</span>
+      <span>Replace the current routing (${topo.drivers.length} driver${topo.drivers.length === 1 ? '' : 's'}, ${topo.inputs.length} input${topo.inputs.length === 1 ? '' : 's'})? Measurements of drivers that disappear stay in the session but are excluded.
+        ${tplFloors.length ? html` <b data-testid="routing-template-floors">${tplFloors.length === 1 ? 'Output' : 'Outputs'} ${tplFloors.map((x) => `${x.out + 1} (${T.fmtHpHz(x.hz)})`).join(', ')} keep their protection floor: test noise there stays high-passed until you lower it under Outputs.</b>` : null}</span>
       <span class="action"><${Button} kind="small" tip="ctl.template" testid="routing-template-cancel" autofocus onClick=${() => setConfirmTpl(null)}>Cancel</${Button}>
         <${Button} kind="small danger" tip="ctl.template" testid="routing-template-replace" onClick=${() => applyTemplate(confirmTpl)}>Replace</${Button}></span>
     </div>` : null}
@@ -114,6 +119,13 @@ export function SpeakersRouting() {
     <${OutputsBar} topo=${topo} maxOut=${maxOut} allowed=${allowed} blockedWhy=${blockedWhy} />
     <div class="row small"><span class="dim" data-tip="term.timing-ref-driver" tabindex="0">${topo.drivers.length} driver${topo.drivers.length === 1 ? '' : 's'} → ${runs} run${runs === 1 ? '' : 's'} per position${runs > 1 ? ' — several runs per position not yet supported' : ''}${topo.timingRefDriver ? ` · every run includes ${(topo.drivers.find((d) => d.id === topo.timingRefDriver) || {}).name}` : ''}</span></div>
     ${issues.filter((i) => i.entity === 'topology' && i.severity !== 'info').map((i) => html`<${Msg} kind=${i.severity === 'error' ? 'error' : 'warn'} text=${T.topologyIssueText(i, topo).text} />`)}
+    ${issues.filter((i) => i.code === 'xo-mismatch').map((i) => {   // UX G3: one-click fixes, undoable
+      const f = T.mismatchFix(topo, i);
+      if (!f || !f.fLower || !f.fUpper) return null;
+      const opts2 = [...new Set([f.fUpper, f.fLower])];
+      return html`<${Msg} kind="error" text=${T.topologyIssueText(i, topo).text} action=${html`${opts2.map((fc) => html`<${Button} kind="small" tip="ctl.edge-edit" testid=${`xo-fix-${fc}`}
+        onClick=${() => commit(f.apply(fc), `crossover ${fmtHz(fc)} for ${f.lower.name} + ${f.upper.name}`)}>Use ${fmtHz(fc)} for both</${Button}>`)}`} />`;
+    })}
   </div>`;
 }
 
@@ -128,6 +140,35 @@ function legacyNote(t) {
   const xo = t.edges.find((e) => e.kind === 'crossover'), hp = t.edges.find((e) => e.kind === 'protect-hp');
   if (!xo) return '';
   return `; crossover ${fmtHz(xo.fcHz)} LR${xo.order}${hp ? ` and sub high-pass ${fmtHz(hp.fcHz)} LR${hp.order}` : ''} from the design defaults (examples, check them)`;
+}
+
+/**
+ * Played level per output after the stimulus HP, from the engine (describeStimulus on a one-channel plan per HP output,
+ * so a blocked output elsewhere doesn't hide the others). → { [out]: { playedDbfsRms, requestedDbfsRms } }.
+ */
+function usePlayedLevels(setup) {
+  const [res, setRes] = useState({});
+  const rate = useStore((s) => (s.audio.openInfo ? s.audio.openInfo.sampleRate : null));
+  const key = JSON.stringify([rate, setup.levelDbfsRms, (setup.channels || []).filter((c) => c.stimulusHpHz != null).map((c) => [c.out, c.trimDb, c.stimulusHpHz])]);
+  useEffect(() => {
+    let alive = true;
+    engine().then((eng) => {
+      if (!alive || !eng || typeof eng.describeStimulus !== 'function' || !rate) return;
+      const out = {};
+      for (const c of setup.channels || []) {
+        if (c.stimulusHpHz == null) continue;
+        try {
+          const plan = eng.buildPlan({ sampleRate: rate, blocks: 1, levelDbfsRms: setup.levelDbfsRms,
+            channels: [{ out: c.out, role: c.role, kind: 'main', trimDb: c.trimDb || 0, stimulusHpHz: c.stimulusHpHz }], timingRef: { out: c.out } });
+          const d = eng.describeStimulus(plan)[0];
+          out[c.out] = { playedDbfsRms: d.playedDbfsRms, requestedDbfsRms: d.requestedDbfsRms };
+        } catch { /* no number for this output */ }
+      }
+      setRes(out);
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, [key]);
+  return res;
 }
 
 function jumpToFirstIssue() {
@@ -204,7 +245,7 @@ function SpeakerCards(ctx) {
   </div>`;
 }
 
-function SpeakerCard({ sp, palette, topo, issues, commit, setup, asking, setAsking, edgeOpen, setEdgeOpen, allowed, maxOut, blockedWhy }) {
+function SpeakerCard({ sp, palette, topo, issues, commit, setup, asking, setAsking, edgeOpen, setEdgeOpen, allowed, maxOut, blockedWhy, played }) {
   const drivers = sp.drivers.map((id) => topo.drivers.find((d) => d.id === id)).filter(Boolean);
   const plays = new Set(drivers.length ? T.inputsOf(topo, drivers[0].id) : []);
   const cardIssues = issuesFor(issues, null, sp.id);
@@ -230,7 +271,7 @@ function SpeakerCard({ sp, palette, topo, issues, commit, setup, asking, setAski
       ${shared ? html`<span class="dim small" data-tip="term.shared-driver" tabindex="0">Σ ${[...plays].map((id) => topo.inputs.find((i) => i.id === id)?.name).join(' + ')}</span>` : null}
     </div>
     ${drivers.map((d) => html`<${WayRow} key=${d.id} d=${d} sp=${sp} topo=${topo} issues=${issues} commit=${commit} setup=${setup}
-      asking=${asking} setAsking=${setAsking} edgeOpen=${edgeOpen} setEdgeOpen=${setEdgeOpen} allowed=${allowed} maxOut=${maxOut} blockedWhy=${blockedWhy} />`)}
+      asking=${asking} setAsking=${setAsking} edgeOpen=${edgeOpen} setEdgeOpen=${setEdgeOpen} allowed=${allowed} maxOut=${maxOut} blockedWhy=${blockedWhy} played=${played} />`)}
     <${MiniStrip} topo=${topo} drivers=${drivers} />
     <div class="speaker-foot">
       <label data-tip="term.driver-group"><span class="dim small">group</span>
@@ -259,7 +300,7 @@ function OutSelect({ d, topo, allowed, maxOut, commit, issue, blockedWhy }) {
   </select>`;
 }
 
-function WayRow({ d, sp, topo, issues, commit, setup, asking, setAsking, edgeOpen, setEdgeOpen, allowed, maxOut, blockedWhy }) {
+function WayRow({ d, sp, topo, issues, commit, setup, asking, setAsking, edgeOpen, setEdgeOpen, allowed, maxOut, blockedWhy, played }) {
   const list = issuesFor(issues, 'driver', d.id);
   const outIssue = worst(list.filter((i) => i.field === 'out'));
   const level = setup.levelDbfsRms;
@@ -278,7 +319,7 @@ function WayRow({ d, sp, topo, issues, commit, setup, asking, setAsking, edgeOpe
       <span class="way-name" data-tip="term.way" tabindex="0">${sp.drivers.length > 1 ? T.WAY_LABEL[d.way] : d.name}</span>
       <${OutSelect} d=${d} topo=${topo} allowed=${allowed} blockedWhy=${blockedWhy} maxOut=${maxOut} commit=${commit} issue=${outIssue} />
       <${StartButton} kind="small" label=${hasLadder ? '1 s' : '1 s · −50'} tip="ctl.identify" reason=${why} testid=${`identify-${d.out}`}
-        value=${`Pink noise, ${num(lvl, 1)} dBFS RMS, output ${d.out + 1} only, 1 s${hp ? `, high-passed at ${fmtHz(hp)}` : ''}`} run=${identify} />
+        value=${`Pink noise, ${num(lvl, 1)} dBFS RMS, output ${d.out + 1} only, 1 s${hp ? `, high-passed at ${T.fmtHpHz(hp)}` : ''}`} run=${identify} />
       <span class=${`id-state ${idState ? (idState.result === 'expected' ? 'ok' : 'warn') : 'none'}`} data-tip="ctl.identify-heard" tabindex="0"
         data-testid=${`id-state-${d.out}`}>${!idState ? '— not yet' : idState.result === 'expected' ? '✓ heard' : idState.result === 'nothing' ? '! nothing' : idState.result === 'several' ? '! several' : '✕ mismatch'}</span>
       <${IssueMark} list=${list.filter((i) => i.code !== 'shared-driver')} topo=${topo} />
@@ -287,8 +328,8 @@ function WayRow({ d, sp, topo, issues, commit, setup, asking, setAsking, edgeOpe
       <${EdgeChip} d=${d} side="low" topo=${topo} issues=${issues} edgeOpen=${edgeOpen} setEdgeOpen=${setEdgeOpen} />
       <${EdgeChip} d=${d} side="high" topo=${topo} issues=${issues} edgeOpen=${edgeOpen} setEdgeOpen=${setEdgeOpen} />
       ${(d.way === 'mid' || d.way === 'high' || hp) ? html`<span class="stim-chip" data-tip="term.stimulus-protection" tabindex="0"
-        data-tip-value=${hp ? `Test noise to ${d.name} is high-passed at ${fmtHz(hp)} (LR4). The level isn't renormalised: it plays quieter than the set level.` : undefined}>
-        stim HP ${hp ? fmtHz(hp) : confirmHp ? fmtHz(confirmHp) : '—'}${d.way === 'high' ? (d.protectionHpHz != null ? ' ✓ confirmed' : '') : ''}${hp ? ' · plays quieter (stimulus HP)' : ''}</span>` : null}
+        data-tip-value=${hp ? `Test noise to ${d.name} is high-passed at ${T.fmtHpHz(hp)} (LR4). The level isn't renormalised: it plays quieter than the set level.` : undefined}>
+        stim HP ${hp ? T.fmtHpHz(hp) : confirmHp ? T.fmtHpHz(confirmHp) : '—'}${d.way === 'high' ? (d.protectionHpHz != null && d.protectionConfirmed === true ? ' ✓ confirmed' : '') : ''}${hp ? (played && played[d.out] ? ` · plays ${num(played[d.out].playedDbfsRms, 1)} dBFS RMS at level ${num(played[d.out].requestedDbfsRms, 1)}` : ' · plays quieter (stimulus HP)') : ''}</span>` : null}
       ${confirmHp ? html`<${StimConfirm} d=${d} suggested=${confirmHp} topo=${topo} commit=${commit} />` : null}
     </div>
     ${edgeOpen && (edgeOpen === d.band.low || edgeOpen === d.band.high || edgeOpen.startsWith(`${d.id}:`)) && (edgeOpen.startsWith(`${d.id}:`) || isFirstUser(topo, edgeOpen, d.id))
@@ -355,7 +396,7 @@ function EdgeEditor({ edgeKey, d, topo, commit, close }) {
     ${e.kind === 'crossover'
       ? html`<span class="dim small" data-tip="term.crossover-edge" tabindex="0">${T.edgeNames(topo)[e.id]} · shared by ${users.map((u) => `${u.driver.name} (${u.side})`).join(', ')}.</span>`
       : confirmRemove
-        ? html`<span class="small warn-text" role="alert">Remove the high-pass of ${d.name}? Its test noise stays high-passed at ${fmtHz(curHp)} (kept as its stimulus limit).</span>
+        ? html`<span class="small warn-text" role="alert">Remove the high-pass of ${d.name}? Its test noise stays high-passed at ${T.fmtHpHz(curHp)} (kept as its stimulus limit).</span>
           <${Button} kind="small danger" tip="ctl.edge-protect" testid="edge-remove-confirm" onClick=${() => { commit(T.removeLowerEdgeKeepingLimit(topo, d.id, curHp), `remove high-pass of ${d.name}`); close(); }}>Remove</${Button}>
           <${Button} kind="quiet small" tip="ctl.dismiss" onClick=${() => setConfirmRemove(false)}>Cancel</${Button}>`
         : html`<${Button} kind="quiet small" tip="ctl.edge-protect" testid="edge-remove" onClick=${() => {
@@ -372,7 +413,7 @@ function StimConfirm({ d, suggested, topo, commit }) {
     <label class="field numeric slim wide" data-tip="term.stimulus-protection"><input type="number" min="20" max="10000" step="10" value=${v} aria-label=${`${d.name} stimulus limit`}
       onInput=${(e) => setV(parseFloat(e.target.value))} /><span class="unit">Hz</span></label>
     <${Button} kind="small" tip="ctl.stim-confirm" testid=${`stim-confirm-${d.name}`} disabled=${!(v >= 20 && v <= 10000) ? 'Enter 20–10 000 Hz.' : false}
-      onClick=${() => commit(T.setDriver(topo, d.id, { protectionHpHz: v }))}>Confirm</${Button}>
+      onClick=${() => commit(T.setDriver(topo, d.id, { protectionHpHz: v, protectionConfirmed: true }))}>Confirm</${Button}>
   </span>`;
 }
 
@@ -419,7 +460,7 @@ function MiniStrip({ topo, drivers }) {
 function BandsPerInput({ topo }) {
   const lanes = T.bandsPerInput(topo);
   const pal = T.speakerPalette(topo);
-  // drawn at its real pixel width (no non-uniform scaling: labels stay 9 px and readable)
+  // drawn at its real pixel width (no non-uniform scaling)
   const host = useRef(null);
   const [cw, setCw] = useState(900);
   useEffect(() => {
@@ -429,19 +470,22 @@ function BandsPerInput({ topo }) {
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  const W = cw - 56, LANE = 18;
+  // UX G1/G2: per lane a 12 px label row (gap/overlap labels in --warn, with a leader) above a 16 px bar row;
+  // 11 px labels inside a bar only when they fit (otherwise the name is in the bar's tooltip)
+  const W = cw - 56, ROW = 12, BAR = 16, LANE = ROW + BAR + 4;
   if (!lanes.length) return null;
   const ticks = [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000];
-  const H = lanes.length * (LANE + 4) + 14;
+  const H = lanes.length * LANE + 14;
+  const fits = (txt, w) => txt.length * 6.6 + 8 <= w;
   return html`<div class="bands-per-input" data-testid="bands-per-input" ref=${host}>
     <div class="dim small" data-tip="term.band" tabindex="0">Bands per input</div>
     <svg viewBox=${`0 0 ${W + 56} ${H}`} width=${W + 56} height=${H} class="band-strip" role="img"
       aria-label=${lanes.map((l) => `${l.input.name}: ${l.bars.map((b) => `${b.driver.name} ${b.lo ? fmtHz(b.lo) : 'open'}–${b.hi === Infinity ? 'open' : fmtHz(b.hi)}`).join(', ')}`).join('; ')}>
       <defs><pattern id="hatch-warn" width="6" height="6" patternTransform="rotate(45)" patternUnits="userSpaceOnUse"><rect width="3" height="6" class="hatch" /></pattern></defs>
-      ${ticks.map((f) => html`<g key=${f}><line class="tick" x1=${40 + xOf(f, W)} x2=${40 + xOf(f, W)} y1="0" y2=${lanes.length * (LANE + 4)} />
-        <text class="tick-label" x=${40 + xOf(f, W)} y=${lanes.length * (LANE + 4) + 11} text-anchor=${f === 20 ? 'start' : f === 20000 ? 'end' : 'middle'}>${f >= 1000 ? `${f / 1000}k` : f}</text></g>`)}
+      ${ticks.map((f) => html`<g key=${f}><line class="tick" x1=${40 + xOf(f, W)} x2=${40 + xOf(f, W)} y1="0" y2=${lanes.length * LANE} />
+        <text class="tick-label" x=${40 + xOf(f, W)} y=${lanes.length * LANE + 11} text-anchor=${f === 20 ? 'start' : f === 20000 ? 'end' : 'middle'}>${f >= 1000 ? `${f / 1000}k` : f}</text></g>`)}
       ${lanes.map((l, li) => {
-        const y = li * (LANE + 4);
+        const y0 = li * LANE, y = y0 + ROW;
         const marks = [];
         for (let i = 0; i + 1 < l.bars.length; i++) {
           const a = l.bars[i], b = l.bars[i + 1];
@@ -451,19 +495,25 @@ function BandsPerInput({ topo }) {
           else if (b.lo < a.hi) marks.push({ kind: 'overlap', f1: b.lo, f2: a.hi });
         }
         return html`<g key=${l.input.id}>
-          <text class="lane-label" x="0" y=${y + LANE - 5}>${l.input.name}</text>
+          <text class="lane-label" x="0" y=${y + BAR - 4}>${l.input.name}</text>
           ${l.bars.map((b) => {
             const sp = T.speakerOf(topo, b.driver.id);
             const x0 = 40 + xOf(b.lo || F_LO, W), x1 = 40 + xOf(b.hi === Infinity ? F_HI : b.hi, W);
             const slopeL = b.loOrder ? Math.max(3, 30 / b.loOrder) : 0, slopeR = b.hiOrder ? Math.max(3, 30 / b.hiOrder) : 0;
-            const pts = `${x0 - slopeL},${y + LANE} ${x0},${y + 2} ${x1},${y + 2} ${x1 + slopeR},${y + LANE}`;
+            const pts = `${x0 - slopeL},${y + BAR} ${x0},${y} ${x1},${y} ${x1 + slopeR},${y + BAR}`;
+            const tip = `${b.driver.name}: ${b.lo ? fmtHz(b.lo) : 'open'} – ${b.hi === Infinity ? 'open' : fmtHz(b.hi)}`;
             return html`<g key=${b.driver.id} class=${`band pal-${sp ? pal[sp.id] : 7} way-${b.driver.way}`} data-edge=${b.driver.band.high || undefined}>
+              <title>${tip}</title>
               <polygon points=${pts} class=${`band-bar pattern-${T.wayPattern(b.driver.way)}`} />
-              <text class="band-label" x=${x0 + 4} y=${y + LANE - 5}>${b.driver.name}</text></g>`;
+              ${fits(b.driver.name, x1 - x0) ? html`<text class="band-label" x=${x0 + 4} y=${y + BAR - 4}>${b.driver.name}</text>` : null}</g>`;
           })}
-          ${marks.map((m) => html`<g class=${`band-mark ${m.kind}`}>
-            <rect x=${40 + xOf(m.f1, W)} y=${y} width=${Math.max(2, xOf(m.f2, W) - xOf(m.f1, W))} height=${LANE + 2} fill="url(#hatch-warn)" />
-            <text class="mark-label" x=${40 + (xOf(m.f1, W) + xOf(m.f2, W)) / 2} y=${y + 9} text-anchor="middle">${m.kind} ${fmtHz(m.f1)}–${m.f2 >= F_HI ? '' : fmtHz(m.f2)}</text></g>`)}
+          ${marks.map((m) => {
+            const xa = 40 + xOf(m.f1, W), xb = 40 + xOf(m.f2, W), xm = (xa + xb) / 2;
+            return html`<g class=${`band-mark ${m.kind}`}>
+              <rect x=${xa} y=${y} width=${Math.max(2, xb - xa)} height=${BAR} fill="url(#hatch-warn)" />
+              <line class="mark-leader" x1=${xm} x2=${xm} y1=${y0 + ROW - 2} y2=${y} />
+              <text class="mark-label" x=${xm} y=${y0 + ROW - 3} text-anchor="middle">${m.kind} ${fmtHz(m.f1)}${m.f2 >= F_HI ? '+' : `–${fmtHz(m.f2)}`}</text></g>`;
+          })}
         </g>`;
       })}
     </svg>
@@ -472,13 +522,25 @@ function BandsPerInput({ topo }) {
 
 function OutputsBar({ topo, maxOut, allowed, blockedWhy }) {
   const [showUnused, setShowUnused] = useState(false);
+  const [lowering, setLowering] = useState(null);
+  const floors = topo.outProtection || {};
   const used = [...topo.drivers].sort((a, b) => a.out - b.out);
   const usedSet = new Set(used.map((d) => d.out));
   const unused = Array.from({ length: maxOut }, (_, o) => o).filter((o) => !usedSet.has(o));
   return html`<div class="outputs-bar small" role="group" aria-label="Outputs">
     <span class="dim" data-tip="term.discrete-channel" tabindex="0">Outputs</span>
-    ${used.map((d) => html`<span class=${`out-item${allowed && !allowed.includes(d.out) ? ' blocked' : ''}`} key=${d.id} tabindex="0" data-tip="ctl.driver-out"
-      data-tip-value=${allowed && !allowed.includes(d.out) ? `Blocked: ${blockedWhy(d.out)}. Nothing plays there.` : undefined}><b>${d.out + 1}</b> ${d.name}</span>`)}
+    ${used.map((d) => {
+      const blocked = allowed && !allowed.includes(d.out);
+      const fl = floors[String(d.out)];
+      return html`<span class="out-wrap" key=${d.id}><span class=${`out-item${blocked ? ' blocked' : ''}`} tabindex="0" data-tip="ctl.driver-out"
+        data-tip-value=${blocked ? `Blocked: ${blockedWhy(d.out)}. Nothing plays there.` : undefined}><b>${d.out + 1}</b> ${d.name}${blocked ? ' ⊘' : ''}</span>
+        ${typeof fl === 'number' ? html`<button type="button" class="floor-chip" data-tip="ctl.out-floor" data-tip-value=${`Test noise on output ${d.out + 1} stays high-passed at ${T.fmtHpHz(fl)} or above, whatever is routed there now.`}
+          data-testid=${`floor-${d.out}`} onClick=${() => setLowering(lowering === d.out ? null : d.out)}>⛨ ${T.fmtHpHz(fl)}</button>` : null}</span>`;
+    })}
+    ${lowering !== null && typeof floors[String(lowering)] === 'number' ? html`<span class="floor-lower" role="alertdialog" aria-label=${`Lower the protection floor of output ${lowering + 1}`}>
+      <span class="warn-text">Lower the protection floor of output ${lowering + 1} (${T.fmtHpHz(floors[String(lowering)])})? Only if no tweeter or mid driver is connected there any more: test noise may then reach down to what ${(topo.drivers.find((x) => x.out === lowering) || {}).name || 'this output'} needs.</span>
+      <${Button} kind="small danger" tip="ctl.out-floor" testid=${`floor-lower-${lowering}`} onClick=${() => { writeTopology(topo, { lowerOuts: [lowering] }); setLowering(null); }}>Lower</${Button}>
+      <${Button} kind="quiet small" tip="ctl.dismiss" onClick=${() => setLowering(null)}>Cancel</${Button}></span>` : null}
     ${unused.length ? (showUnused
       ? html`<span class="dim">${unused.map((o) => o + 1).join(', ')} unused</span>`
       : html`<span class="dim">${unused.length === 1 ? `${unused[0] + 1}` : `${unused[0] + 1}–${unused.at(-1) + 1}`} unused</span>`) : null}
