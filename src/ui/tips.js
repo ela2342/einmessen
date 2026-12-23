@@ -220,7 +220,7 @@ export const UI_TIPS = {
   'ctl.speaker-plays': { group: 'Routing', title: 'Plays', short: 'Inputs this speaker plays. More than one input = fed by their sum (Σ).' },
   'ctl.speaker-delete': { group: 'Routing', title: 'Delete speaker', short: 'Removes the box, its ways and their routes. Undo is offered right after.' },
   'ctl.driver-out': { group: 'Routing', title: 'Output', short: 'Device output for this way. Picking a used output swaps the two.', why: 'Outputs the safety profile blocks are marked; the profile still enforces on every start.' },
-  'ctl.stim-confirm': { group: 'Routing', title: 'Confirm stimulus limit', short: 'Sets the lowest frequency einmessen plays to this tweeter. Use the manufacturer’s value.', why: 'Until confirmed, Identify and measurements of this driver stay disabled.' },
+  'ctl.stim-confirm': { group: 'Routing', title: 'Confirm stimulus limit', short: 'Sets the lowest frequency einmessen plays to this driver. Use the manufacturer’s value.', why: 'Until confirmed, Identify and measurements of this driver stay disabled.' },
   'ctl.edge-edit': { group: 'Routing', title: 'Band edge', short: 'Frequency, order and phase. A shared crossover changes for every driver using it.' },
   'ctl.edge-protect': { group: 'Routing', title: 'Protection filter', short: 'Adds or removes this driver’s own high- or low-pass (no neighbour).' },
   'ctl.input-add': { group: 'Routing', title: 'Add input', short: 'Adds a programme channel (e.g. C). Then pick which speakers play it.' },
@@ -229,7 +229,7 @@ export const UI_TIPS = {
   'ctl.routing-undo': { group: 'Routing', title: 'Undo', short: 'Restores the routing as it was before the last change.' },
   'ctl.swap-outputs': { group: 'Routing', title: 'Swap outputs', short: 'Exchanges the two outputs in the routing, so each way plays where it really is.' },
   'ctl.heard-answer': { group: 'Routing', title: 'Answer', short: 'What you heard after the Identify burst. Plays nothing.' },
-  'term.routing-status': { group: 'Routing', title: 'Routing check', short: 'Errors block Measure and Design; warnings are shown only.' },
+  'status.routing': { group: 'Routing', title: 'Routing check', short: 'Errors block Measure and Design; warnings are shown only.' },
   'ctl.route-cell': { group: 'Routing', title: 'Route', short: 'Click or Space: add/remove this route. Type a number: its gain in dB.', keys: 'Space · Delete' },
   // App shell (ux-spec §1.1, §1.2). Texts by worker-ui, pending UX review.
   'nav.setup': { group: 'App', title: 'Setup', short: 'Devices, speakers & routing, calibration, safety check, level and room noise.', keys: '1' },

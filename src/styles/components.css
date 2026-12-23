@@ -497,7 +497,7 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 .mini-strip .bar.way-mid { opacity: .65; } .mini-strip .bar.way-high { opacity: .5; }
 .speaker-foot { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .speaker-foot label { display: inline-flex; align-items: center; gap: 4px; }
-.bands-per-input .band-strip { width: 100%; height: auto; display: block; }
+.bands-per-input .band-strip { display: block; max-width: 100%; }
 .band-strip .tick { stroke: var(--grid-minor, var(--border)); stroke-width: 1; }
 .band-strip .tick-label, .band-strip .lane-label, .band-strip .band-label, .band-strip .mark-label { font-family: var(--font-num); font-size: 9px; fill: var(--text-dim); }
 .band-strip .lane-label { fill: var(--text); font-weight: 600; }
@@ -526,3 +526,5 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 .routing-head .tpl .select { width: auto; max-width: 18em; }
 .select.out { min-width: 7.5em; }
 .chip { white-space: nowrap; }
+.hp-list { margin: 4px 0 4px 1.2em; padding: 0; font-size: var(--fs-small); } .hp-list li { margin: 1px 0; }
+.warn-text { color: var(--warn); }

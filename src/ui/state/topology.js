@@ -138,7 +138,7 @@ export function fixRefs(t) {
   const isMain = (id) => { const d = t.drivers.find((x) => x.id === id); return d && d.way !== 'sub'; };
   for (const i of t.inputs) {
     const ds = fed(i.id);
-    if (!ds.includes(i.refDriver)) i.refDriver = ds.find(isMain) || ds[0] || '';
+    if (!ds.includes(i.refDriver)) i.refDriver = ds.find(isMain) || ds[0] || null;   // feeds nothing → null (only 'input-unrouted')
   }
   if (!t.drivers.some((d) => d.id === t.timingRefDriver)) t.timingRefDriver = (t.drivers.find((d) => d.way !== 'sub') || t.drivers[0] || {}).id || '';
   // drop edges no driver uses any more
@@ -152,7 +152,7 @@ export function fromTemplate(id, opts = {}) {
   const tpl = TEMPLATES.find((x) => x.id === id);
   if (!tpl) throw new Error(`unknown template ${id}`);
   let t = emptyTopology();
-  t.inputs = tpl.inputs.map((n) => ({ id: `in-${n}`, name: n, refDriver: '' }));
+  t.inputs = tpl.inputs.map((n) => ({ id: `in-${n}`, name: n, refDriver: null }));
   if (tpl.mains) for (const inp of t.inputs) t = addSpeaker(t, tpl.mains, { ...opts, inputIds: [inp.id], name: `Main ${inp.name}` });
   if (tpl.sub) t = addSpeaker(t, 'sub', { ...opts, name: 'Sub' });
   return fixRefs(t);
@@ -247,6 +247,17 @@ export function setProtection(t0, driverId, side, fcHz) {
   else if (cur) cur.fcHz = fcHz;
   else d.band[side] = edge(t, side === 'low' ? 'protect-hp' : 'protect-lp', fcHz, DEFAULTS.hpPhase);
   return fixRefs(t);
+}
+
+/**
+ * AD §26 RT-3: removing a driver's lower protection edge must not remove its stimulus protection. The driver keeps the
+ * HP it is played with now (`currentHpHz`, the projected channel's) as its own limit `protectionHpHz` (never lowered).
+ */
+export function removeLowerEdgeKeepingLimit(t0, driverId, currentHpHz) {
+  let t = setProtection(t0, driverId, 'low', null);
+  const d = t.drivers.find((x) => x.id === driverId);
+  if (d && currentHpHz != null) t = setDriver(t, driverId, { protectionHpHz: Math.max(d.protectionHpHz ?? 0, currentHpHz) });
+  return t;
 }
 
 /** Crossover display names `XO1`, `XO2`, … in edge order; protection edges get `HP`/`LP`. */
@@ -367,7 +378,7 @@ export function topologyFromChannels(channels = [], timingRefOut = null, legacy 
   const subs = channels.filter((c) => c.kind === 'sub');
   for (const c of mains) {
     const n = ['L', 'R', 'C'].includes(c.role) ? c.role : c.name || `In ${c.out + 1}`;
-    if (!t.inputs.some((i) => i.name === n)) t.inputs.push({ id: `in-${n}`, name: n, refDriver: '' });
+    if (!t.inputs.some((i) => i.name === n)) t.inputs.push({ id: `in-${n}`, name: n, refDriver: null });
   }
   const xo = subs.length ? { id: 'xo-1', kind: 'crossover', fcHz: L.xoHz, type: 'lr', order: L.xoOrder, phase: DEFAULTS.xoPhase } : null;
   if (xo) t.edges.push(xo);
@@ -447,7 +458,7 @@ export function topologyIssueText(issue, t) {
     case 'duplicate-id': return { where: 'summary', text: 'Internal error: duplicate id. Please keep the session file.' };
     case 'field-invalid':
       if (issue.entity === 'input' && issue.field === 'refDriver')
-        return { where: 'ref', text: `${nameOf(issue.id)} feeds no driver, so it has no reference driver. Let a speaker play it, or remove the input.` };
+        return { where: 'ref', text: `${nameOf(issue.id)} feeds no speaker yet. Let a speaker play it, or remove the input.` };
       return { where: 'field', text: `${issue.field || 'Field'}: ${(issue.message || 'invalid value').replace(/\.$/, '')}.` };
     default: return { where: 'field', text: `${issue.message || issue.code}.` };
   }
@@ -470,19 +481,28 @@ export function runsPerPosition(nDrivers) {
 }
 
 /**
- * Safety guard for output to one physical output (§9.D, E-03b), on top of the governor: with a topology, a driver that
- * needs the stimulus protection high-pass may only play when its projected channel carries one, and a tweeter only after
- * the user confirmed its limit. Returns a disabled reason or null. `channel` = the projected setup.channels entry.
+ * Safety guard for output to one physical output (§9.D, E-03b; AD §26 RT-2), on top of the governor. With a topology:
+ * - an output that isn't a driver of the topology never plays (a stale projection can't sneak one in);
+ * - a tweeter plays only after the user confirmed its limit;
+ * - the channel's stimulus HP must be ≥ the HP the engine's rule `hpRule(d, t)` requires (not merely present: an imported
+ *   20 Hz must not pass for a 2.5 kHz tweeter). Without the rule, every driver that may need a HP is blocked.
+ * Returns a disabled reason or null. `channel` = the projected setup.channels entry that will be played.
  */
-export function outputGuard(t, out, channel) {
+export function outputGuard(t, out, channel, hpRule = null) {
   if (!t || !Array.isArray(t.drivers)) return null;
   const d = t.drivers.find((x) => x.out === out);
-  if (!d) return null;
+  if (!d) return `Output ${out + 1} isn't part of Speakers & routing.`;
   const lo = t.edges.find((e) => e.id === d.band.low) || null;
   const hf = d.way === 'mid' || d.way === 'high';
   if (hf && !lo) return `Set a lower edge or protection filter for ${d.name} before it can play.`;
   if (d.way === 'high' && d.protectionHpHz == null) return "Confirm the tweeter's protection filter first.";
-  const mandatory = hf || (lo && lo.kind === 'crossover' && lo.fcHz >= 500);
-  if (mandatory && !(channel && channel.stimulusHpHz != null)) return `${d.name} needs the stimulus protection high-pass, which isn't available yet.`;
+  const have = channel && channel.stimulusHpHz != null ? channel.stimulusHpHz : null;
+  if (!hpRule) {
+    const mayNeed = hf || (lo && lo.kind === 'crossover' && lo.fcHz >= 500) || d.protectionHpHz != null;
+    return mayNeed ? `${d.name} needs the stimulus protection high-pass, which isn't available yet.` : null;
+  }
+  let need;
+  try { need = hpRule(d, t); } catch { return `Set a lower edge or protection filter for ${d.name} before it can play.`; }
+  if (need != null && !(have != null && have >= need)) return `${d.name} needs its stimulus high-passed at ${String(+(need >= 1000 ? (need / 1000).toFixed(2) : Math.round(need)))} ${need >= 1000 ? 'kHz' : 'Hz'} or above; the routing is out of date. Reopen Setup.`;
   return null;
 }

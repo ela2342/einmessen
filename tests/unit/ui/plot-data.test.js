@@ -120,3 +120,17 @@ test('thinStep: a 60 px coherence strip gets 0 / 0.5 / 1, a tall panel keeps the
   assert.equal(d.thinStep(-180, 180, 90, 4), 180);
   assert.equal(d.thinStep(-180, 180, 90, 6), 90);
 });
+
+test('§9.B trace styles: topology drivers get their speaker palette colour and their way pattern; legacy roles unchanged', async () => {
+  const S = await import('../../../src/ui/plot/styles.js');
+  const theme = { channels: { L: '#l', R: '#r', Sub: '#s' }, palette: ['#p0', '#p1', '#p2', '#p3', '#p4', '#p5', '#p6', '#p7'], other: '#o', target: '#t', noise: '#n' };
+  S.setDriverStyles({ 'Main L High': { palette: 0, way: 'high' }, 'Main R Mid': { palette: 1, way: 'mid' }, 'Main R Low': { palette: 1, way: 'low' } });
+  assert.equal(S.styleFor(theme, { role: 'average', channelRole: 'Main L High' }).colour, '#p0');
+  assert.deepEqual(S.styleFor(theme, { role: 'average', channelRole: 'Main L High' }).dash, [2, 3]);
+  assert.deepEqual(S.styleFor(theme, { role: 'average', channelRole: 'Main R Mid' }).dash, [6, 3]);
+  assert.equal(S.styleFor(theme, { role: 'average', channelRole: 'Main R Low' }).dash, null);
+  assert.deepEqual(S.styleFor(theme, { role: 'target', channelRole: 'Main L High' }).dash, [6, 4]);   // role dashes win
+  assert.equal(S.styleFor(theme, { role: 'average', channelRole: 'L' }).colour, '#l');
+  assert.equal(S.styleFor(theme, { role: 'average', channelRole: 'unknown' }).colour, '#o');
+  S.setDriverStyles({});
+});

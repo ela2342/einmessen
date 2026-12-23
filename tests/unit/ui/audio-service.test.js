@@ -93,3 +93,30 @@ test('device change disarms and stops', async () => {
   assert.equal(a().governor.armed, false);
   assert.match(svc.blockReason({ outs: [0], kind: 'levelCheck' }), /safety check/);
 });
+
+test('RT-4: with a topology the trim is written to topology.drivers[].trimDb, so a later routing edit keeps it', async () => {
+  const T = await import('../../../src/ui/state/topology.js');
+  const R = await import('../../../src/ui/services/routing.js');
+  const { svc, store } = await setup();
+  const t = T.topologyFromChannels(store.get().session.setup.channels, 0);
+  store.set((s) => ({ ...s, session: { ...s.session, setup: { ...s.session.setup, ...R.setupPatchFor(t, s.session.setup) } } }));
+  svc.setTrim(1, -10);
+  const u = store.get().session.setup;
+  assert.equal(u.topology.drivers.find((d) => d.out === 1).trimDb, -10);
+  assert.equal(u.channels.find((c) => c.out === 1).trimDb, -10);
+  // the next topology write (e.g. a rename) keeps the trim
+  const next = T.renameSpeaker(u.topology, u.topology.speakers[0].id, 'Left');
+  const after = R.setupPatchFor(next, u);
+  assert.equal(after.channels.find((c) => c.out === 1).trimDb, -10);
+});
+
+test('UX B1: Measure names the drivers on outputs the profile blocks', async () => {
+  const T = await import('../../../src/ui/state/topology.js');
+  const R = await import('../../../src/ui/services/routing.js');
+  const { svc, store } = await setup();
+  const t = T.fromTemplate('2way-sub', { allowed: [0, 1, 2], maxOut: 16 });
+  store.set((s) => ({ ...s, session: { ...s.session, setup: { ...s.session.setup, ...R.setupPatchFor(t, s.session.setup) } },
+    audio: { ...s.audio, governor: { ...s.audio.governor, allowed: null, channels: [0, 1, 2] } } }));
+  const why = svc.blockReason({ outs: t.drivers.map((d) => d.out), kind: 'measure' });
+  assert.equal(why, 'Main R High and Sub are on outputs the safety profile blocks.');
+});

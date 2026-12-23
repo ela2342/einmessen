@@ -2,6 +2,16 @@
 // re-read on theme change (readTheme()).
 
 export const CHANNEL_VARS = { L: '--ch-l', R: '--ch-r', Sub: '--ch-sub', C: '--ch-c', 'Sub 2': '--ch-sub2', 'Fill L': '--ch-fill-l', 'Fill R': '--ch-fill-r' };
+/** Speaker palette (ux-spec §9.B), same order as the CSS classes .pal-0 … .pal-7. */
+export const PALETTE_VARS = ['--ch-l', '--ch-r', '--ch-sub', '--ch-c', '--ch-sub2', '--ch-fill-l', '--ch-fill-r', '--ch-other'];
+/** Way patterns (§9.B): low/full/sub solid, mid dashed 6-3, high dotted 2-3 — for traces without a role dash. */
+export const WAY_DASH = { mid: [6, 3], high: [2, 3] };
+
+// Driver styles by channel role (topology drivers: role = driver name). Set from the session (app.js); empty = legacy.
+let driverStyles = {};
+/** map: { [role]: { palette?: 0…7, way? } } — from setup.channels (projection of the topology). */
+export function setDriverStyles(map) { driverStyles = map && typeof map === 'object' ? map : {}; }
+export const driverStyle = (role) => driverStyles[role] || null;
 
 /** Semantic roles (architecture §5.3) → stroke width, dash, alpha. `colour`: 'channel' | 'target' | 'noise'. */
 export const TRACE_STYLES = {
@@ -32,7 +42,7 @@ export function readTheme(el = document.documentElement) {
   const channels = {};
   for (const [role, name] of Object.entries(CHANNEL_VARS)) channels[role] = v(name);
   return {
-    channels, other: v('--ch-other'), target: v('--trace-target'), noise: v('--trace-noise'), programme: v('--trace-programme') || '#b39ddb',
+    channels, palette: PALETTE_VARS.map(v), other: v('--ch-other'), target: v('--trace-target'), noise: v('--trace-noise'), programme: v('--trace-programme') || '#b39ddb',
     gridMajor: v('--grid-major'), gridMinor: v('--grid-minor'), axisText: v('--axis-text') || v('--text-micro'),
     cursor: v('--cursor'), bandFill: v('--band-fill'), bgPlot: v('--bg-plot'), warnBg: v('--warn-bg'), warn: v('--warn'),
     errorBg: v('--error-bg'), textDim: v('--text-dim'), text: v('--text'),
@@ -60,13 +70,20 @@ export function traceColour(theme, s) {
   if (st.colour === 'target') return theme.target;
   if (st.colour === 'noise') return theme.noise;
   if (st.colour === 'programme') return theme.programme || '#b39ddb';
-  return theme.channels[s.channelRole] || theme.other;
+  if (theme.channels[s.channelRole]) return theme.channels[s.channelRole];
+  const ds = driverStyle(s.channelRole);
+  const p = Number.isInteger(s.palette) ? s.palette : ds && Number.isInteger(ds.palette) ? ds.palette : null;
+  return p !== null && theme.palette && theme.palette[p % 8] ? theme.palette[p % 8] : theme.other;
 }
 
 /** Resolved uPlot-independent style for one series. */
 export function styleFor(theme, s) {
   const st = TRACE_STYLES[s.role] || TRACE_STYLES.average;
   let dash = st.dash;
+  if (!dash && st.colour === 'channel') {                     // §9.B: the way's pattern (mid dashed, high dotted)
+    const way = s.way || (driverStyle(s.channelRole) || {}).way;
+    if (WAY_DASH[way]) dash = WAY_DASH[way];
+  }
   if (s.compare && s.role !== 'compare') dash = [3, 3];      // variant B drawn like A but dashed 3-3
   return { colour: traceColour(theme, s), width: st.width, dash, alpha: s.alpha ?? st.alpha, order: st.order };
 }

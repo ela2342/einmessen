@@ -8,6 +8,8 @@ const nextGuideKey = (s) => { const g = nextGuide(s); return g ? JSON.stringify(
 import { installTooltips } from './tooltip.js';
 import { openDb } from '../store/index.js';
 import { createSessionService } from './services/session.js';
+import { setHpRule, reprojectSetup } from './services/routing.js';
+import { setDriverStyles } from './plot/styles.js';
 import { createAudioService, resolveAdapter } from './services/audio.js';
 import { TopBar } from './components/topbar.js';
 import { StatusBar } from './components/statusbar.js';
@@ -173,7 +175,19 @@ async function boot() {
     if (!ch || (ch.trimDb || 0) !== (was.trimDb || 0) || (ch.stimulusHpHz ?? null) !== (was.stimulusHpHz ?? null) || (was.kind && ch.kind !== was.kind)) return null;
     return cur.handle;
   });
-  services.session = createSessionService({ store, db, toast, download, onOpened: () => services.audio.onSessionOpened() });
+  // AD §26 RT-2: never trust a stored projection — recompute setup.channels from the topology on every open/import and
+  // again once the engine's stimulus-HP rule is loaded
+  const reproject = () => { const s = store.get().session; if (s && s.setup.topology) { const u = reprojectSetup(s.setup); if (u !== s.setup) services.session.update((x) => ({ ...x, setup: reprojectSetup(x.setup) })); } };
+  engine().then((e) => { if (e && typeof e.requiredStimulusHpHz === 'function') { setHpRule(e.requiredStimulusHpHz); reproject(); } }).catch(() => {});
+  // §9.B: plot traces of topology drivers use their speaker's colour and their way's pattern (keyed by channel role)
+  let lastChannels = null;
+  store.subscribe((st) => {
+    const ch = st.session && st.session.setup.channels;
+    if (ch === lastChannels) return;
+    lastChannels = ch;
+    setDriverStyles(Object.fromEntries((ch || []).filter((c) => Number.isInteger(c.palette) || c.way).map((c) => [c.role, { palette: c.palette, way: c.way }])));
+  });
+  services.session = createSessionService({ store, db, toast, download, onOpened: () => { reproject(); services.audio.onSessionOpened(); } });
 
   const onHash = () => {
     const route = parseRoute(location.hash);

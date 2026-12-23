@@ -33,6 +33,9 @@ export async function createEngineBridge(eng, kind, opts = {}) {
         return r ? Object.assign(new Error(r), { code: 'policy' }) : null;
       },
       on: (cb) => gov.on(cb),
+      // architecture §11.2, display only (the governor enforces on every play)
+      describePolicy: () => (typeof gov.describePolicy === 'function' ? gov.describePolicy() : null),
+      allowedOutputs: (openInfo) => (typeof gov.allowedOutputs === 'function' ? gov.allowedOutputs(openInfo || info) : null),
     },
     listDevices: () => a.listDevices(),
     async open(o) { info = await a.open(o); return info; },

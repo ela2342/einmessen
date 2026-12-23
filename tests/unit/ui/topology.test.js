@@ -154,24 +154,52 @@ test('identify results survive only for drivers whose output, way and name are u
   assert.deepEqual(T.pruneIdentify(ids, a, fresh), {});
 });
 
-test('an input that feeds no driver gets a plain-language reference error', () => {
+test('an input that feeds no driver: refDriver null, only the input-unrouted warning (worker-engine contract)', () => {
   let t = T.fromTemplate('2.0', STRICT);
   t = T.removeSpeaker(t, t.speakers.find((s) => s.name === 'Main R').id);
-  const i = validateTopology(t).find((x) => x.field === 'refDriver');
-  assert.equal(T.topologyIssueText(i, t).text, 'R feeds no driver, so it has no reference driver. Let a speaker play it, or remove the input.');
+  assert.equal(t.inputs.find((i) => i.name === 'R').refDriver, null);
+  const issues = validateTopology(t).filter((x) => x.id === 'in-R');
+  assert.deepEqual(issues.map((x) => [x.code, x.severity]), [['input-unrouted', 'warning']]);
+  assert.equal(T.topologyIssueText(issues[0], t).text, "R feeds no driver. Fine if it's an unused programme channel.");
 });
 
-test('outputGuard: tweeters stay silent until confirmed and until their channel carries the protection HP', () => {
+test('outputGuard (RT-2): tweeters stay silent until confirmed, and the channel HP must be ≥ the required HP, not merely present', () => {
   let t = T.fromTemplate('2way', STRICT);
   const hi = t.drivers.find((d) => d.way === 'high');
   const proj = () => T.channelsFromTopology(t, requiredStimulusHpHz).channels.find((c) => c.out === hi.out);
-  assert.equal(T.outputGuard(t, hi.out, proj()), "Confirm the tweeter's protection filter first.");
+  const g = (ch, rule = requiredStimulusHpHz) => T.outputGuard(t, hi.out, ch, rule);
+  assert.equal(g(proj()), "Confirm the tweeter's protection filter first.");
   t = T.setDriver(t, hi.id, { protectionHpHz: 1000 });
-  assert.equal(T.outputGuard(t, hi.out, proj()), null);
+  assert.equal(g(proj()), null);
   assert.equal(proj().stimulusHpHz, 1000);
-  assert.match(T.outputGuard(t, hi.out, { out: hi.out }), /needs the stimulus protection high-pass/);   // no HP on the channel → silent
+  assert.match(g({ out: hi.out }), /high-passed at 1 kHz or above/);                     // no HP on the channel → silent
+  assert.match(g({ out: hi.out, stimulusHpHz: 20 }), /high-passed at 1 kHz or above/);  // an imported 20 Hz doesn't pass
+  assert.match(g(proj(), null), /isn't available yet/);                                   // rule not loaded → blocked
   const lo = t.drivers.find((d) => d.way === 'low');
-  assert.equal(T.outputGuard(t, lo.out, { out: lo.out }), null);
+  assert.equal(T.outputGuard(t, lo.out, { out: lo.out }, requiredStimulusHpHz), null);
+  assert.match(T.outputGuard(t, 9, { out: 9 }, requiredStimulusHpHz), /isn't part of Speakers & routing/);
   t = T.setDriver(t, hi.id, { band: { low: null, high: null } });
-  assert.match(T.outputGuard(t, hi.out, proj()), /Set a lower edge/);
+  assert.match(g(proj()), /Set a lower edge/);
+});
+
+test('RT-3: removing a protection high-pass keeps the driver’s stimulus limit', () => {
+  let t = T.fromTemplate('2.1', STRICT);
+  const sub = t.drivers.find((d) => d.way === 'sub');
+  t = T.removeLowerEdgeKeepingLimit(t, sub.id, 25);
+  const s2 = t.drivers.find((d) => d.id === sub.id);
+  assert.equal(s2.band.low, null);
+  assert.equal(s2.protectionHpHz, 25);
+  assert.equal(requiredStimulusHpHz(s2, t), 25);
+});
+
+test('RT-2: reprojectSetup recomputes channels from the topology (a stored projection is never trusted)', async () => {
+  const R = await import('../../../src/ui/services/routing.js');
+  R.setHpRule(requiredStimulusHpHz);
+  let t = T.fromTemplate('2way', STRICT);
+  t = T.setDriver(t, t.drivers.find((d) => d.way === 'high').id, { protectionHpHz: 900 });
+  const forged = { topology: t, channels: t.drivers.map((d) => ({ out: d.out, role: d.name, kind: 'main', name: d.name, group: 'Mains', trimDb: 0, stimulusHpHz: 20 })), timingRefOut: 0 };
+  const fixed = R.reprojectSetup(forged);
+  assert.deepEqual(fixed.channels.map((c) => c.stimulusHpHz ?? null), [null, 900, null, 800]);
+  assert.equal(R.reprojectSetup(fixed), fixed);   // unchanged → same object
+  R.setHpRule(null);
 });

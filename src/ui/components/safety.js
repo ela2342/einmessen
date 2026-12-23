@@ -34,6 +34,11 @@ export function SafetyDialog() {
     </div>
     <div class="kv-block">
       <div><span class="dim">Output:</span> ${session.setup.outputLabel || '—'} → channels ${chans.map((c) => c.out + 1).join(', ')} (${chans.map((c) => c.name).join(', ')})</div>
+      ${session.setup.topology || chans.some((c) => c.stimulusHpHz != null) ? html`<ul class="hp-list" data-testid="safety-hp-list" aria-label="Stimulus per output">
+        ${chans.map((c) => html`<li key=${c.out}><span class="num">${c.out + 1}</span> ${c.name}: <span data-tip="term.stimulus-protection" tabindex="0">${c.stimulusHpHz != null
+          ? html`test noise high-passed at <span class="num">${c.stimulusHpHz >= 1000 ? `${+(c.stimulusHpHz / 1000).toFixed(2)} kHz` : `${Math.round(c.stimulusHpHz)} Hz`}</span>`
+          : 'full-band test noise'}</span></li>`)}
+      </ul>` : null}
       <div><span class="dim" data-tip="term.hard-cap" data-term="term.hard-cap" tabindex="0">Limit:</span> <span class="num">${num(gov.capDbfs, 0)}</span> dBFS RMS per channel.${' '}
         <span class="dim">Start level:</span> <span class="num">${num(session.setup.levelDbfsRms, 1)}</span> dBFS RMS.</div>
     </div>

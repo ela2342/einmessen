@@ -10,6 +10,7 @@ import { createMockAdapter } from './mock-adapter.js';
 import { createEngineBridge } from './engine-bridge.js';
 import { watchdogText } from './ladder.js';
 import { outputGuard } from '../state/topology.js';
+import { hpRule, setupPatchFor } from './routing.js';
 import { validateTopology } from '../../contracts/session.js';
 
 export const DURATION = { levelCheck: 30, identify: 1 };
@@ -37,6 +38,8 @@ export async function resolveAdapter(kind, opts = {}) {
 
 export function deviceKey(outputId, inputId) { return `${outputId}|${inputId}`; }
 
+const listNames = (n) => (n.length <= 1 ? n.join('') : `${n.slice(0, -1).join(', ')} and ${n.at(-1)}`);
+
 export function createAudioService({ store, toast, adapter = null, adapterSource = 'mock', now = () => performance.now() }) {
   let current = null;                // { playback, kind, backstop }
   let stoppedTimer = 0;
@@ -55,8 +58,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
   function allowedNow(a) {
     const g = adapter && adapter.governor;
     if (!g || typeof g.allowedOutputs !== 'function' || a.status !== 'open' || !a.openInfo) return null;
-    const info = (adapter.raw && adapter.raw.openInfo) || { ...a.openInfo, outputLabel: a.openInfo.outputLabel ?? get().session?.setup?.outputLabel ?? null };
-    try { return JSON.parse(JSON.stringify(g.allowedOutputs(info))); } catch { return null; }
+    try { const r = g.allowedOutputs(a.openInfo); return r ? JSON.parse(JSON.stringify(r)) : null; } catch { return null; }
   }
 
   function syncGovernor() {
@@ -136,13 +138,21 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     const a = get().audio;
     if (!adapter || a.status !== 'open') return 'Open audio in Setup first.';
     if (!adapter.governor.armed) return 'Complete the safety check first.';
+    // UX B1: name the drivers that sit on outputs the profile blocks (Measure plays them all)
+    const tp = get().session && get().session.setup.topology;
+    const allowedMap = a.governor && a.governor.allowed;
+    const allowedList = allowedMap ? Object.keys(allowedMap).map(Number).filter((o) => allowedMap[o].allowed) : (a.governor && a.governor.channels && a.governor.channels.length ? a.governor.channels : null);
+    if (tp && allowedList && outs.length > 1) {
+      const blocked = tp.drivers.filter((d) => outs.includes(d.out) && !allowedList.includes(d.out)).map((d) => d.name);
+      if (blocked.length) return `${listNames(blocked)} ${blocked.length === 1 ? 'is on an output' : 'are on outputs'} the safety profile blocks.`;
+    }
     const levels = outs.length ? channelLevels(outs) : {};
     const err = adapter.governor.check({ signalType: kind === 'measure' ? 'multinoise' : 'pink', channels: outs, levelsDbfs: levels, maxDurationS: 1 });
     if (err && err.code !== 'not-armed' && err.code !== 'not-open') return `Not allowed by the safety policy: ${err.message}`;
     // ux-spec §9.D / E-03b: drivers that need the stimulus protection HP (and unconfirmed tweeters) never play without it
     const setup = get().session && get().session.setup, topo = setup && setup.topology;
     if (topo) {
-      for (const o of outs) { const g = outputGuard(topo, o, setup.channels.find((c) => c.out === o)); if (g) return g; }
+      for (const o of outs) { const g = outputGuard(topo, o, setup.channels.find((c) => c.out === o), hpRule()); if (g) return g; }
       if (kind === 'measure') {
         const n = validateTopology(topo, { maxOutChannels: a.openInfo ? a.openInfo.maxOutChannels : 32 }).filter((i) => i.severity === 'error').length;
         if (n) return `Fix the routing first: ${n} error${n === 1 ? '' : 's'} in Speakers & routing.`;
@@ -253,7 +263,12 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
   function setTrim(out, trimDb) {
     const t = Math.max(-20, Math.min(0, Math.round(trimDb * 10) / 10));
     const s = get().session;
-    applySetup({ channels: s.setup.channels.map((c) => (c.out === out ? { ...c, trimDb: t } : c)) });
+    // AD §26 RT-4: with a topology the trim lives in topology.drivers[].trimDb (single source); the channels follow
+    const topo = s.setup.topology;
+    if (topo && topo.drivers.some((d) => d.out === out)) {
+      const next = { ...topo, drivers: topo.drivers.map((d) => (d.out === out ? { ...d, trimDb: t } : d)) };
+      applySetup(setupPatchFor(next, s.setup));
+    } else applySetup({ channels: s.setup.channels.map((c) => (c.out === out ? { ...c, trimDb: t } : c)) });
     if (current && current.kind === 'liveTf') { stopAll('level-change'); return; }
     if (current && current.kind === 'levelCheck') {
       try { current.playback.setLevels(channelLevels(get().audio.playing.outs)); }
