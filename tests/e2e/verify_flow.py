@@ -161,34 +161,38 @@ def main():
         # the position list counts only design takes
         dpage = page.evaluate("location.hash = '#/design'"); page.wait_for_timeout(800)
         page.evaluate("location.hash = '#/measure'"); open_verify(page)
-        # implausible path: the same session reopened in a different simulated room (the sim has no playback-chain filters,
-        # so "a chain without its filters" = a room the prediction doesn't describe)
-        room = os.environ.get("E2E_VERIFY_ROOM", "noisy")   # no sim room models "chain without filters" yet; noisy → inconclusive
-        page.goto(f"{BASE}/index.html?audio=sim&simspeed=50&room={room}")
-        page.get_by_test_id("continue-session").click(); page.wait_for_url("**#/**"); assert_sim(page)
-        page.evaluate("location.hash = '#/setup'")
-        page.wait_for_function(f"() => ({ENABLED})('open-audio')", timeout=15000); page.get_by_test_id("open-audio").click()
-        page.wait_for_timeout(500)
-        ensure_armed(page, back_to_verify=False)
-        open_verify(page)
-        variant = page.get_by_test_id("verify-variant"); variant.select_option(index=1)
-        page.get_by_test_id("verify-filters-loaded").check()
-        n_verify_before = page.evaluate(f"async () => ({CTX}.store.get().session.verifyIds || []).length")
-        vp2 = run_verify(page)
-        alerts = page.locator("[data-testid=verify-view] .msg").all_inner_texts()
-        implausible = any("match the loaded filters" in a for a in alerts)
-        inconclusive = any("too quiet against the room noise" in a for a in alerts)
-        if implausible or inconclusive:
-            what = "implausible" if implausible else "inconclusive (room noise)"
-            check(f"verify ({what}, room {room}): stops after the −50 dBFS first step, nothing louder", len(vp2) == 1 and vp2[0]["level"] == -50, [(x["level"], x["hp"]) for x in vp2])
-            nv = page.evaluate(f"async () => ({CTX}.store.get().session.verifyIds || []).length")
-            check(f"verify ({what}, room {room}): no verify take is stored", nv == n_verify_before, f"{n_verify_before} → {nv}")
-            if implausible:
-                check(f"verify (implausible, room {room}): the 'Filters loaded' tick is cleared", not page.get_by_test_id("verify-filters-loaded").is_checked())
+        # stop-early paths: the same session reopened in another simulated room. 'unfiltered' (worker-engine): a chain whose
+        # filters are not loaded (+8 dB peaks at 3.3/5.4 kHz) → implausible; 'noisy' → inconclusive (room noise)
+        for room in os.environ.get("E2E_VERIFY_ROOMS", "unfiltered,noisy").split(","):
+            # implausible path: the same session reopened in a different simulated room (the sim has no playback-chain filters,
+            # so "a chain without its filters" = a room the prediction doesn't describe)
+            page.goto(f"{BASE}/index.html?audio=sim&simspeed=50&room={room}")
+            page.get_by_test_id("continue-session").click(); page.wait_for_url("**#/**"); assert_sim(page)
+            page.evaluate("location.hash = '#/setup'")
+            page.wait_for_function(f"() => ({ENABLED})('open-audio')", timeout=15000); page.get_by_test_id("open-audio").click()
+            page.wait_for_timeout(500)
+            ensure_armed(page, back_to_verify=False)
+            open_verify(page)
+            variant = page.get_by_test_id("verify-variant"); variant.select_option(index=1)
+            page.get_by_test_id("verify-filters-loaded").check()
+            n_verify_before = page.evaluate(f"async () => ({CTX}.store.get().session.verifyIds || []).length")
+            vp2 = run_verify(page)
+            alerts = page.locator("[data-testid=verify-view] .msg").all_inner_texts()
+            implausible = any("match the loaded filters" in a for a in alerts)
+            inconclusive = any("too quiet against the room noise" in a for a in alerts)
+            if implausible or inconclusive:
+                what = "implausible" if implausible else "inconclusive (room noise)"
+                check(f"verify ({what}, room {room}): stops after the −50 dBFS first step, nothing louder", len(vp2) == 1 and vp2[0]["level"] == -50, [(x["level"], x["hp"]) for x in vp2])
+                nv = page.evaluate(f"async () => ({CTX}.store.get().session.verifyIds || []).length")
+                check(f"verify ({what}, room {room}): no verify take is stored", nv == n_verify_before, f"{n_verify_before} → {nv}")
+                if implausible:
+                    check(f"verify (implausible, room {room}): the 'Filters loaded' tick is cleared", not page.get_by_test_id("verify-filters-loaded").is_checked())
+                elif room == "unfiltered":
+                    check("verify (implausible): reached in room 'unfiltered'", False, f"got inconclusive instead: {alerts[:1]}")
             else:
-                print("TODO  verify (implausible): not reachable in the sim — no room models a chain without its filters (requested a sim hook)", flush=True)
-        else:
-            check(f"verify stops early in room {room}", False, f"neither implausible nor inconclusive: {alerts[:2]}")
+                check(f"verify stops early in room {room}", False, f"neither implausible nor inconclusive: {alerts[:2]}")
+            if room == "unfiltered":
+                check("verify (implausible): the message names the loaded variant and asks to re-tick 'Filters loaded'", implausible and any("Filters loaded" in a for a in alerts), alerts[:1])
         # D-046 render check: a live adapter (adapter kind in the UI store only; no real adapter exists in this page)
         page.evaluate(f"async () => {{ const {{ store }} = {CTX}; store.set((s) => ({{ ...s, audio: {{ ...s.audio, adapterKind: 'webaudio' }} }})); }}")
         page.wait_for_timeout(300)

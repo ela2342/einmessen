@@ -79,17 +79,36 @@ def probe_hatch(page):
     return (ro, r, full, len(rects)) if ro is not None else None
 
 
-DIFF_LABEL_SPEC = "≈ magnitude from programme (power ratio) — no phase, no coherence, biased by room noise and reverb"   # ux-spec §10.2
+# ux-spec v1.28 §10.2.4 (UX specialist 2026-12-23), verbatim; {n} = average seconds; ’ and ' are equivalent
+DIFF_SPEC = {
+    "chip": "Diff",
+    "title_diff": r"^MIC − PROGRAMME · ≥ 1/6 oct · (\d+) s avg · dB$",
+    "title_rta": "FFT RTA · 1/3 oct · Slow · dBFS",
+    "collecting": "Collecting ({n} s average needed)… The difference needs at least {n} s of music on both the mic and the programme input.",
+    "label": "≈ magnitude from programme · not a measurement",
+    "info": "Approximate magnitude from programme (power ratio): no phase, no coherence, biased by room noise and reverb.",
+    "warn_none": "! no room-noise reference: noisy bands aren't hidden",
+    "warn_interim": "! noisy bands aren't hidden yet (Diff needs its own noise reference, coming)",
+    "link": "Record it in Setup (music off)",
+}
+norm = lambda t: " ".join((t or "").replace("’", "'").split())
+
+
+def panel_title(page):
+    """Rendered title of the dashboard RTA/Diff panel without the chip (innerText: shows the CSS text-transform)."""
+    return norm(page.evaluate("""() => { const h = document.querySelector('.diff-head'); if (!h) return null;
+      return [...h.childNodes].filter((n) => !(n.dataset && n.dataset.testid === 'dash-diff')).map((n) => n.innerText ?? n.textContent).join(' '); }"""))
 
 
 def diff_checks(page):
-    """§10.2 Diff (P1): disabled with a reason until a programme input is open → waiting text → plot with a dB axis and the
-    spec label → toggling off (or closing the programme input) restores the RTA. Texts from ux-spec §10.2, not the build."""
+    """§10.2.4 Diff: disabled with a reason until a programme input is open → collecting text → a dB-only plot with the spec
+    title, label, ⓘ and warning chip → off (or programme closed) restores the RTA. Strings from ux-spec v1.28."""
     page.evaluate("location.hash = '#/dashboard'")
     chip = page.get_by_test_id("dash-diff"); chip.wait_for(state="visible", timeout=10000)
     reason = chip.get_attribute("data-tip-reason") or ""
-    check("Diff: disabled with a reason until a programme input is open", chip.get_attribute("aria-disabled") == "true" and "programme input" in reason.lower(), reason)
-    # open the programme input in Setup (sim line input, channel 1)
+    check("Diff: chip 'Diff', disabled with a reason until a programme input is open",
+          norm(chip.inner_text()) == DIFF_SPEC["chip"] and chip.get_attribute("aria-disabled") == "true" and "programme input" in reason.lower(), reason)
+    check("Diff: normal-mode title 'FFT RTA · 1/3 oct · Slow · dBFS' (units keep their case)", panel_title(page) == DIFF_SPEC["title_rta"], repr(panel_title(page)))
     page.evaluate("location.hash = '#/setup'")
     if not page.get_by_test_id("programme-input").count() or not page.get_by_test_id("programme-input").is_visible():
         page.get_by_test_id("setup-devices").locator(".setup-toggle").click()
@@ -104,28 +123,70 @@ def diff_checks(page):
     page.wait_for_function("() => document.querySelector('[data-testid=dash-diff]')?.getAttribute('aria-disabled') !== 'true'", timeout=15000)
     chip.click()
     wait = page.get_by_test_id("dash-diff-wait")
-    saw_wait = False
     try:
-        wait.wait_for(state="visible", timeout=3000); saw_wait = True
+        wait.wait_for(state="visible", timeout=3000); wt = norm(wait.inner_text())
     except Exception:
-        pass
-    wt = wait.inner_text() if saw_wait else ""
-    check("Diff: first a waiting text that names the long average (≥ 10 s, ux-spec §10.2)", saw_wait and re.search(r"\b(1\d|[2-9]\d)\s*s\b", wt) is not None, wt[:140])
+        wt = ""
+    m = re.search(r"Collecting \((\d+) s", wt); n = m.group(1) if m else "?"
+    check("Diff: collecting text (ux-spec)", m is not None and int(n) >= 10 and wt == norm(DIFF_SPEC["collecting"].format(n=n)), repr(wt[:160]))
     page.get_by_test_id("dash-diff-plot").wait_for(state="visible", timeout=90000)
-    head = page.locator(".diff-head").text_content()                    # textContent: CSS uppercases the title
-    unit_db = page.evaluate("[...document.querySelectorAll('[data-testid=dash-diff-plot] canvas')].length > 0") and re.search(r"\bdB(?!FS)", head) is not None
-    check("Diff: then the plot, on a dB axis (not dBFS)", unit_db, head.replace("\n", " "))
-    label = page.locator("[data-testid=dash-diff-label]").text_content() if page.get_by_test_id("dash-diff-label").count() else ""
-    check("Diff: the trace label is the ux-spec text", DIFF_LABEL_SPEC in label.replace("\n", " "), f"shown: {label.replace(chr(10), ' ')[:160]!r}")
+    t = panel_title(page)
+    tm = re.match(DIFF_SPEC["title_diff"], t or "")
+    check("Diff: title 'MIC − PROGRAMME · ≥ 1/6 oct · {n} s avg · dB' (only the name uppercase)", tm is not None and tm.group(1) == n, repr(t))
+    only_db = page.evaluate("""() => { const p = document.querySelector('.dash-plot'); return { diff: !!p.querySelector('[data-testid=dash-diff-plot]'),
+      others: [...p.querySelectorAll('.plot-host')].filter((h) => h.dataset.testid !== 'dash-diff-plot').length }; }""")
+    check("Diff: a mode with its own dB axis — no dBFS traces drawn while Diff is on", only_db["diff"] and only_db["others"] == 0, str(only_db))
+    lab = page.get_by_test_id("dash-diff-label")
+    ltxt = norm(lab.inner_text()) if lab.count() else ""
+    info = lab.locator(".info-i") if lab.count() else None
+    itip = norm(info.get_attribute("data-tip-value")) if info and info.count() else ""
+    check("Diff: label line '≈ magnitude from programme · not a measurement' + ⓘ", ltxt.startswith(DIFF_SPEC["label"]) and info is not None and info.count() == 1, repr(ltxt[:80]))
+    check("Diff: ⓘ tooltip text (ux-spec)", itip == norm(DIFF_SPEC["info"]), repr(itip[:200]))
+    # warning chip: no room noise recorded in this session → 'no room-noise reference' + the Setup link (navigates only)
+    rn = page.evaluate("async () => { const { store } = await import('/src/ui/context.js'); return !!store.get().session.roomNoise; }")
+    chipw = page.get_by_test_id("dash-diff-noref")
+    wtxt = norm(chipw.inner_text()) if chipw.count() else ""
+    link = page.get_by_test_id("dash-diff-to-noise")
+    if not rn:
+        check("Diff: warning without a room-noise reference + 'Record it in Setup (music off)'", wtxt == norm(DIFF_SPEC["warn_none"]) and link.count() == 1 and norm(link.inner_text()) == DIFF_SPEC["link"], repr(wtxt))
+        before = page.evaluate("document.querySelector('[data-testid=output-status]')?.dataset.outputState")
+        link.click(); page.wait_for_timeout(500)
+        rec = page.evaluate("async () => { const { store } = await import('/src/ui/context.js'); return store.get().roomNoiseRec?.phase || null; }")
+        check("Diff: the link only navigates to Setup → Room noise (nothing plays or records)", page.evaluate("location.hash").startswith("#/setup") and rec != "recording"
+              and page.evaluate("document.querySelector('[data-testid=output-status]')?.dataset.outputState") == before, f"hash {page.evaluate('location.hash')}, rec {rec}")
+        # record the room noise (silent, 10 s): then the interim chip without a link
+        page.get_by_test_id("programme-close").click() if page.get_by_test_id("programme-close").count() else None
+        sec = page.get_by_test_id("setup-noise")
+        if not page.get_by_test_id("record-noise").is_visible():
+            sec.locator(".setup-toggle").click()
+        page.wait_for_function("() => { const e = document.querySelector('[data-testid=record-noise]'); return e && e.getAttribute('aria-disabled') !== 'true'; }", timeout=10000)
+        page.get_by_test_id("record-noise").click()
+        page.wait_for_function("async () => { const { store } = await import('/src/ui/context.js'); return !!store.get().session.roomNoise; }", timeout=30000, polling=500)
+        if not page.get_by_test_id("programme-input").count() or not page.get_by_test_id("programme-input").is_visible():
+            page.get_by_test_id("setup-devices").locator(".setup-toggle").click()
+        page.get_by_test_id("programme-device").select_option(line)
+        grp = page.get_by_role("group", name="Programme channels").get_by_role("button", name="1", exact=True)
+        if grp.get_attribute("aria-pressed") != "true":
+            grp.click()
+        page.get_by_test_id("programme-open").click(); page.get_by_test_id("programme-state").wait_for(state="visible", timeout=5000)
+        page.evaluate("location.hash = '#/dashboard'")
+        chip = page.get_by_test_id("dash-diff"); chip.wait_for(state="visible", timeout=10000)
+        page.wait_for_function("() => document.querySelector('[data-testid=dash-diff]')?.getAttribute('aria-disabled') !== 'true'", timeout=15000)
+        if chip.get_attribute("aria-pressed") != "true":
+            chip.click()
+        page.get_by_test_id("dash-diff-plot").wait_for(state="visible", timeout=90000)
+        chipw = page.get_by_test_id("dash-diff-noref")
+        wtxt = norm(chipw.inner_text()) if chipw.count() else ""
+        check("Diff: with a Setup room-noise reference, the interim chip, without a link", wtxt == norm(DIFF_SPEC["warn_interim"]) and page.get_by_test_id("dash-diff-to-noise").count() == 0, repr(wtxt))
+    chip = page.get_by_test_id("dash-diff")
     chip.click(); page.wait_for_timeout(400)
-    check("Diff: toggling it off restores the RTA", page.get_by_test_id("dash-diff-plot").count() == 0 and "RTA" in page.locator(".diff-head").inner_text(), page.locator(".diff-head").inner_text()[:60])
-    # closing the programme input: Diff disabled again, RTA shown
-    chip.click()
+    check("Diff: toggling it off restores the RTA", page.get_by_test_id("dash-diff-plot").count() == 0 and "fft rta" in panel_title(page).lower(), repr(panel_title(page)))   # exact title: checked above
+    chip.click(); page.wait_for_timeout(300)
     page.evaluate("location.hash = '#/setup'")
     page.get_by_test_id("programme-close").click()
     page.evaluate("location.hash = '#/dashboard'"); page.get_by_test_id("dash-diff").wait_for(state="visible", timeout=10000); page.wait_for_timeout(400)
     check("Diff: closing the programme input disables Diff and restores the RTA", page.get_by_test_id("dash-diff").get_attribute("aria-disabled") == "true"
-          and page.get_by_test_id("dash-diff-plot").count() == 0 and "RTA" in page.locator(".diff-head").inner_text())
+          and page.get_by_test_id("dash-diff-plot").count() == 0 and "fft rta" in panel_title(page).lower())
 
 
 def main():
