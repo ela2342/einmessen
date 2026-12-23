@@ -1001,3 +1001,19 @@ Checked: `services/ladder.js bandNow()`, `components/output.js` (band + `OutputS
 - **Second look at BUG-047 (orchestrator request, 2026-12-23):** additionally checked: `verify-view.js` reads `s.audio.checked` ✓; dock output trace (`dock.js` ~262) takes its level from `checked.levelDbfsRms[out]` ✓; the UI mock
   (`mock-adapter.js`, plays nothing) emits the same event shape ✓; no remaining `ladderNow` ✓. Low **LD-5:** the output trace in the dock takes the stimulus HP for the synthesised display spectrum from the channel projection
   (`ch.stimulusHpHz`), not from the checked program; display only (spectrum shape), harmless; for consistency the event could include `stimulusHpHz` per out. **Stays resolved.**
+
+## 36. E-26/E-26b v1.30 "no verdict when noisy" (AE method change, challenge 2026-12-23)
+
+**Can a real slip now get into a design unnoticed? Yes.** If E-26 (common σ > 0.1 samples) **and** E-26b (correlation peak < 15 dB) are both inconclusive, the run is analysed as normal and only carries the warning
+`slip-detection-unreliable`. A real 1-sample slip then shifts the blocks after it by one sample: H̄ averages H with and without e^(−jω/fs); with, say, 2 of 3 blocks shifted, the magnitude at 10 kHz drops by about
+2–3 dB and much more at 20 kHz (phase difference 75° / 150°), and segments with the slip inside them additionally get crosstalk. Effect on the design: the take looks too quiet at HF → cut-only cuts less there,
+the level percentile can shift, the timing by ±0.5 samples. **Not a safety risk** (cut-only, D-002 holds), but a wrong filter **without** a visible reason. Partially self-revealing: the slip increases the block-to-block
+variance → σ²/SNR at HF drop → worse Q10. But "noisy" is exactly the case where low SNR is expected anyway, so that doesn't help.
+
+**Minimum guard (demand, medium):**
+- **SL-1** A take with `slip-detection-unreliable` gets the quality status **"unverified"** (not "good"), regardless of Q10, and is **excluded from the design by default**. Include it only with an explicit
+  per-take decision ("Use anyway"), which is recorded in the DesignResult (`takesWithUnverifiedClock: [...]`).
+- **SL-2** A design containing such takes shows a **visible issue** on the variant card and in the export metadata ("contains N takes whose clock-slip check was inconclusive"), so the filter never quietly rests on
+  an unverified take.
+- **SL-3** The Measure result card proposes **Redo** with a cause line ("too much noise for the slip check: raise the level/more blocks/quieter room") instead of auto-keep (UX: no auto-keep for "unverified").
+- The AE's planned QE test (a real 1-sample slip at +5 dB, i.e. at low SNR) should check the **guard**, not just the engine verdict: the take is "unverified", not in the design by default, and the issue is visible when it's included.

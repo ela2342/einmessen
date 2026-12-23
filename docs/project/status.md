@@ -6,11 +6,11 @@
 
 **Done overnight.** Acoustic watchdog and level ladder (AD WD-1/WD-2), stimulus v2 with tweeter protection, US-008 convolution preview engine (AD-approved), level-ladder UI, run monitor and live dock lane, routing/speaker editor, verify design side and safety (US-012), D-034 topology in design and contracts, sample rates 44.1/48/96 kHz, the US-004 offline report (54/54 checks, EA/EA0 bit-identical to the rew-api WAVs), a byte-identical session round trip, the UMIK-1 cal file versioned (D-030).
 **Main flow.** BUG-039 (high, Design failed for a session without a routing edit) is fixed (commit 3bf9302) and verified by the QE: `main_flow` 22/22.
-**Safety.** All safety findings that stood in the way of live HF drivers are closed: RT-1..RT-6, TG-1..TG-3, VS-1 (BUG-036); BUG-001..033, 036, 037 verified (BUG-034 fixed, QE verification pending; BUG-035 open, low; BUG-038 open, medium; BUG-047 open, high; BUG-046 fixed, verification pending). Live Verify is refused on the WebAudio adapter (D-046).
-**Open and high.** From the UX review: BUG-046 (a new session started pre-filled with your routing, against D-032) is fixed by worker-ui, QE verification pending. BUG-047 (during the level ladder the output band shows -35 dBFS while -50 is playing) stays open: the AD rejected the first fix, and the fix is now an engine 'playing' event plus a UI that shows only that. It is a display error only: nothing louder than the ladder level was ever played.
+**Safety.** All safety findings that stood in the way of live HF drivers are closed: RT-1..RT-6, TG-1..TG-3, VS-1 (BUG-036); BUG-001..033, 036, 037 verified (BUG-034 fixed, QE verification pending; BUG-035 open, low; BUG-038 open, medium; BUG-046 and BUG-047 verified; BUG-049 open, medium (Esc does not cancel the room-noise recording); BUG-048 open, low, display only). Live Verify is refused on the WebAudio adapter (D-046).
+**UX-review defects.** From the UX review: BUG-046 (a new session started pre-filled with your routing, against D-032) is fixed and verified (QE: routing_checks 33/33, new sessions start with no routing). BUG-047 (during the level ladder the output band showed -35 dBFS while -50 was playing) is verified (AD, and QE `level_display.py` 6/6; engine 'playing' event, the UI shows only that). It was a display error only: nothing louder than the ladder level was ever played.
 **Acceptance criteria** verified by tests or QE runs: 44 of 68 for US-001..US-005 (QE audit and verification sweep of 2026-12-23; sim only, live items open), plus US-010 2/16 and US-012 9/11.
 
-**In progress.** US-007 live transfer function (worker-engine); dashboard and overlays (worker-ui); BUG-038 open (compareVerify for legacy designs); takes (US-011) not started.
+**In progress.** US-007 live transfer function (worker-engine); dashboard and overlays (worker-ui); BUG-038 open (compareVerify for legacy designs). Engine: E-19 (matched-filter arrival, low-mic-snr warning instead of a refusal) is done; the known limit (refused at +5 dB white/pink mic noise or worse, never a wrong drift) is documented, the new refusal text is pending. US-011 (takes) has started: the design fingerprint now comes from the contracts, so existing designs read stale once.
 
 **Blocked on you.**
 1. GitHub: the repo ela2342/einmessen does not exist and all tokens are invalid. Create it or run `gh auth login`; then the 83 commits can be pushed.
@@ -47,7 +47,7 @@ US-001, US-002, US-003, US-005 in IMPLEMENT; US-004 selected (offline report don
 | US-004 | IMPLEMENT | 2/3 ACs verified; DoD 0/4 (deploy N/A) | in-progress |
 | US-005 | IMPLEMENT | 4/10 ACs verified; DoD 0/4 (deploy N/A) | in-progress |
 
-Acceptance criteria (verified / total; QE audit and verification sweep of 2026-12-23): US-001 7/16, US-002 14/19, US-003 17/20, US-004 2/3, US-005 4/10; US-010 2/16, US-012 9/11. Not yet audited: US-007 11, US-008 12, US-011 9, US-013 placeholder.
+Acceptance criteria (verified / total; QE audit and verification sweep of 2026-12-23): US-001 7/16, US-002 14/19, US-003 17/22, US-004 2/3, US-005 4/10; US-010 2/16, US-012 9/11. Not yet audited: US-007 11, US-008 12, US-011 10, US-013 placeholder.
 
 ## Backlog
 - US-006 mugge adapter (deferred, D-029)
@@ -65,13 +65,16 @@ Acceptance criteria (verified / total; QE audit and verification sweep of 2026-1
 - US-012 Verify run path built by worker-ui (predict, setFeedMap, verify ladder, runMeasurement kind 'verify', compareVerify; verify takes excluded from the design; live Verify disabled with the D-046 text). BUG-037 ("CaptureAssembler: integer frames") was a stale module cache on :8765, fixed in the environment (`tests/serve.py`, no-store) and verified by worker-ui's browser run: the sim Verify runs end to end in the browser (L and R, 2 verify takes outside the design). Open: BUG-038 (medium, worker-design): compareVerify returns empty inputs for legacy designs (topology input ids vs legacy keys 'L+Sub'); interim message in the take card. UX floor notes F1-F6 done; glossary synced (200 terms).
 - BUG-040 (refused ladder step leaked a capture) verified; sim 104/104.
 - BUG-041, 042 and 043 verified (QE: all four tiers pass, main_flow 26/26, verify_flow 16/16).
-- UX review (ux-spec section 14 v1.30): BUG-046 (a new session was pre-filled with the owner's routing) is fixed by worker-ui (new sessions start with no routing), QE verification pending. BUG-047 (level shown during the ladder) stays open: the AD (challenges section 35) rejected the UI-intent fix (LD-1, LD-2, LD-4); the fix is now an engine 'playing' event (worker-engine first), with worker-ui showing only that.
+- UX review (ux-spec section 14 v1.30): BUG-046 (a new session was pre-filled with the owner's routing) is verified (QE: routing_checks 33/33). BUG-047 (level shown during the ladder) is verified (AD, and QE `level_display.py` 6/6, 262 samples; engine 'playing' event, UI shows only that; accepted residuals: the band switches up to 0.3 s early at scheduling and stays about 50 ms after STOP until the adapter confirms).
 - worker-ui queue after the P0s: the 10 P1 items of the UX holistic review, see ux-spec section 14.
 - Owner-ask assessment (UX review): spectrum/SPL and live spectra met; tooltips and flexible workflow largely met; setup-agnostic NOT met until BUG-046 is fixed.
 - BUG-045 (verify take card shows "4" instead of the channel name in legacy sessions): fixed by worker-ui, uncommitted, QE verification pending (unit level). BUG-044 (dashboard Diff room-noise reference) verified (QE: monitor_checks 34/34).
 - Routing editor section 9 P1 items done by worker-ui: output names, check-all Identify, Guide me, outputs filter/search (saved device profiles wait for UX-3). Snapshots designed (architecture section 14, traces store, `validateTrace` in the contracts); worker-ui builds them next.
 - Open: BUG-035 (low, protection floor per device, backlog); VS-2 (sub-HP probe in Verify, AE design item).
 - Open items from the AC audit: head-position weighting visible in the UI (US-003 #16), WebAudio tier and live tests (T4-W), 44.1/96 kHz export, miniDSP cal format.
+- D-047 work (quality risk, not a safety risk): AE spec wording, then worker-engine (take status in the measurement quality), worker-design (DesignResult record + issue + export meta), worker-ui (take model, default exclusion, use anyway, no auto-keep, issue on the variant card), then QE (tests of the guard, incl. a real 1-sample slip at +5 dB). New criteria in US-011 (take status) and US-003; D-048 (position counts, 'few-positions', 'no-usable-take') is tracked with it in worker-design.
+- Open: BUG-049 (medium, worker-ui, possibly worker-engine: Esc does not cancel the room-noise recording; the cancel takes effect only after 10 s and is shown as failed; no safety impact).
+- Open: BUG-048 (low, backlog, display only: the dock output trace takes the HP from the channel projection; add stimulusHpHz per out to the 'playing' event; worker-engine then worker-ui).
 - Live prerequisite D-024: no arbitrary page code (console, `browser_evaluate`, `browser_run_code`) during live sessions; read-only queries only; live sound only via the app's UI or the QE harness reviewed by the AD.
 - Low-priority QE task: move the UMIK-1 calibration file (7161942) out of `tests/fixtures/private/` to a versioned location, update `.gitignore` and the references (D-030).
 
@@ -80,7 +83,6 @@ Acceptance criteria (verified / total; QE audit and verification sweep of 2026-1
 |---------|---------|-------|-------|
 | GitHub repo ela2342/einmessen does not exist; all gh/keychain tokens are invalid. Owner must create the repo or run `gh auth login`. 83 local commits (HEAD 29f1153) are waiting for a push. | Push of any commit | Owner (Gabriela) | 2026-12-22 |
 | First live sound: all safety findings are closed (RT-1..RT-6, TG-1..TG-3 verified by the AD in challenges section 33, VS-1/BUG-036). What remains is the QE's live preflight (section 17) and T4-W, which wait for the owner (D-044 and the microphone "Allow" click) | US-001/US-002/US-012 live tests | Owner, QE | 2026-12-23 |
-| BUG-047 (high, safety display): the output band shows the wrong level during the level ladder; AD rejected the UI-intent fix (section 35); engine 'playing' event first (worker-engine), then worker-ui. BUG-046 fixed, QE verification pending | US-002 DoD (safety display) | worker-engine, worker-ui | 2026-12-23 |
 | Live comparison AC of US-004 needs owner (REW measurement + mic placement) | US-004 live AC | Owner | 2026-12-22 |
 | D-024: no arbitrary page code during live sessions (procedural, closes the SP-1 residual risk) | All live tests | All agents | 2026-12-22 |
 
@@ -149,6 +151,8 @@ Collection point (D-044): each entry with a recommendation; nothing blocks on th
 - D-042: Large, readable SPL meter always visible in the shell (every view, next to the spectrum pane; unit/weighting, peak/clip visible; never fully hidden while audio is open); P0 AC in US-002
 - D-044: Overnight mode: owner asleep, no audio tests until her next message, no blocking questions; open questions are collected in status.md
 - D-046 (amended): under the strict profile every live Verify is refused ('verify-supervised-only'); simulated Verify is allowed (AD section 29 VS-1, AE F-114)
+- D-047: Takes with inconclusive slip detection are "unverified", excluded from designs by default; per-take "use anyway" recorded in the DesignResult; a visible design issue on the variant card and in the export metadata; no auto-keep (AD section 36; quality risk, not a safety risk)
+- D-048: Position count per driver: fewer than 3 gives the warning 'few-positions'; 3-4 gives the info "5-7 recommended"; a single position stays allowed; if the D-047 exclusion leaves none, the error 'no-usable-take' (US-003 criterion, worker-design with the D-047 work)
 
 ## History (moved from earlier status updates, 2026-12-22 to 2026-12-23)
 

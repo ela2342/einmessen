@@ -89,7 +89,7 @@ Reference: `~/hacks/rew-api/scripts/design_fir.py`, method in `~/hacks/rew-api/d
 **Status:** in-progress
 **Depends on:** US-001 (measurement data format)
 **Blocks:** US-002 (Design view), US-004 (offline comparison), US-005 (export of variants)
-**Decisions:** D-001, D-002, D-003, D-004, D-005, D-016, D-032, D-034, D-035, D-021, D-022, D-023
+**Decisions:** D-001, D-002, D-003, D-004, D-005, D-016, D-032, D-034, D-035, D-021, D-022, D-023, D-047, D-048
 
 **Acceptance criteria:**
 - [x] Mic calibration applied (verified: bit-exact rew-api EA/EA0 reproduction: tests/py/validation/test_rew_regression.py + test_design_d3_qe.py)
@@ -108,6 +108,8 @@ Reference: `~/hacks/rew-api/scripts/design_fir.py`, method in `~/hacks/rew-api/d
 - [ ] Topology (D-034): arbitrary routing matrix from input channels (programme, e.g. L/R/C) to drivers; each driver has its own lower and upper crossover point (HP/LP, multi-way allowed); shared drivers (e.g. one sub fed from several input channels, summed); measurement and design per driver, alignment per input channel across its drivers; the owner setup (2 tops + 1 sub, 200 Hz / 22 Hz) is one example configuration (details: architecture section 11) (built, verification open: worker test_design_topology.py; QE has not reviewed)
 - [ ] Sample rate (D-035): filters are designed at the device/target rate (44.1/48/96 kHz), never produced by resampling taps; crossover/HP/target are parameters (D-032) (built, verification open: worker test_design_rates.py)
 - [ ] Head-position weighting (METHOD.md section 12): measurements/positions can be weighted, e.g. a tight cluster around the actual head position for the bass below ~150 Hz and the broad spatial average above; weights are visible in the UI and saved in the export metadata (built, verification open: maths verified (test_design_d3_qe BassBlend) and saved in export meta.json (meta.weighting, passes 1/4); not verified as visible in the UI)
+- [ ] D-047: a DesignResult records which unverified takes were used anyway; a design that uses such a take shows a visible issue on the variant card and in the export metadata (quality risk, not a safety risk: cut-only holds)
+- [ ] D-048 (position count per driver): fewer than 3 positions gives the warning `few-positions`; 3-4 positions give the info "5-7 recommended"; a single position stays allowed; if the D-047 exclusion of unverified takes leaves no usable take, the design fails with the error `no-usable-take` (owner: worker-design, with the D-047 work)
 - [x] A21: calibration exactly once in every view: a constant +3 dB calibration file moves the design-result curves, the Analyze plot and the Design-view plot each by exactly -3.000 +/- 0.001 dB (not -6); JS cal.js vs. Python golden <= 0.001 dB; cross-view comparison is like-for-like only (Analyze vs Design measured curve for the same positions, smoothing and the same window: <= 0.01 dB); full-period (Analyze) vs IR-windowed (Design) curves are informational (<= 0.1 dB) and labelled unambiguously in the views. Measurement data stays uncalibrated; design curves are calibrated and never get the display calibration (D-016, D-019; BUG-014 ruling, confirmed by the architect) (verified: as US-001 A21)
 - [x] Preset `live`: everything minimum phase, <= 10 ms per filter, HP+LP sum +/-0.01 dB, causality <= -80 dB, summation vs. dj-lowlatency >= -0.5 dB (worst >= -1 dB); presets `dj` (= EA) and `dj-lowlatency` (= EA0) reproduce bit-exact (D-021, D-022, D-023) (verified: test_rew_regression (dj=EA, dj-lowlatency=EA0 bit-exact), test_design_d3_qe::LivePreset (5 tests))
 - [x] Long filters supported (no 16,384-tap cap; 57,600 taps works, D-005) (verified: 57,600 taps exported and re-read by scipy (test_store_independent), 2^17 taps P-LONG, pass 4)
@@ -344,7 +346,7 @@ Concept: ux-spec section 10; data flow: architecture section 13. Constraints kno
 **Status:** selected (part of the owner's flexible-workflow request; architecture section 13.4, D-039 section 6)
 **Depends on:** US-001 (measurement), US-003 (designs), US-005 (store/export)
 **Blocks:** none
-**Decisions:** D-034, D-035, D-039
+**Decisions:** D-034, D-035, D-039, D-047
 
 **Build state (2026-12-23, from status.md, defects.md and the commit log; the QE per-criterion sweep is pending):** the IndexedDB `exports` store is built; verify takes exist as stored measurements outside the design; takes per position with an active take and the dependency states are to be confirmed by the QE sweep.
 
@@ -356,6 +358,7 @@ Concept: ux-spec section 10; data flow: architecture section 13. Constraints kno
 - [ ] Session export includes the export records; ID_REFERENCES gain export.id/sessionId/designId
 - [ ] `Pin take` keeps the raw recording of a superseded take; unpinned superseded takes keep only their results
 - [ ] A take without raw data remains usable for the design; `Re-analyse` is disabled with the reason "Raw recording was dropped; pin takes to keep it"
+- [ ] Take status (D-047, AD challenges section 36): a take whose slip detection is inconclusive (engine warning `slip-detection-unreliable`) has status "unverified", not "good"; it is excluded from designs by default; an explicit per-take "use anyway" includes it; there is no auto-keep for unverified takes; the run result card proposes Redo with the cause
 - [ ] New take checks (architecture section 13.4, revised): a new take is never refused for a rate, cal, routing or chain-gain mismatch; it becomes the active take, and earlier takes turn invalid via the dependency states on a rate mismatch, a driver no longer in the topology or on a different output, or a recorded chain gain that no longer matches (also a take that did not finish OK); a different cal file never invalidates a take (calibration is applied at display time, D-016); a warning if the level vs the previous take of the same position differs by > 1 dB (timing-ref driver, 1/3 oct, 500 Hz-2 kHz); an info note if the takes come from different audio sessions or are > 24 h apart
 - [ ] Storage (D-039 section 6): raw recordings of superseded takes are dropped automatically by default (their results stay); the user can pin a take to keep its raw data; quota/persistence status shown (`navigator.storage.estimate()`, `persist()`)
 

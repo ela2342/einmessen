@@ -460,3 +460,14 @@ recorded decisions and sensible defaults (each documented as a decision).
 **Owner check:** recorded in status.md for confirmation; reversible.
 
 **Amendment (2026-12-23, same day):** The AE (design-spec F-114, AD-agreed in challenges.md §29) rules more strictly, following D-039.4 ("Verify: build now, run with me"): under the strict/automation profile **every live Verify run is refused** with `verify-supervised-only` (replacing `verify-tweeter-supervised-only`). Verify in the simulator stays allowed. Live Verify needs a supervised mode that doesn't exist yet; how the owner's presence is established (cf. D-033, "later we build a mechanism") is an **owner decision** → status.md. VS-2 (sub-HP probe, stop-only, never pass-only) is specified for that supervised mode.
+
+## D-047: Takes with inconclusive slip detection are "unverified" and excluded from designs by default (2026-12-23)
+
+**Context:** engine-spec v1.30 (AE): under high noise the slip tests E-26/E-26b give no verdict and only warn `slip-detection-unreliable`, instead of a false "clock discontinuity" refusal. AD challenges.md §36: a real 1-sample slip could then enter a design unnoticed (≈ −2…−3 dB at 10 kHz, more at 20 kHz, plus crosstalk): a quality risk, not a safety risk (cut-only holds).
+**Decision:** adopt the AD's minimum guard. SL-1: such a take has status "unverified" (not "good") and is excluded from designs by default; an explicit per-take "use anyway" includes it, and that choice is recorded in the DesignResult. SL-2: a design that uses such a take shows a visible issue on the variant card and in the export metadata. SL-3: the run result card proposes Redo with the cause; no auto-keep for unverified takes.
+**Owners:** AE (spec wording), worker-engine (status in the measurement quality), worker-ui (take model, default exclusion, use anyway, no auto-keep, issue), worker-design (DesignResult record + issue + export meta), QE (tests of the guard, incl. a real 1-sample slip at +5 dB).
+
+## D-048: Few measurement positions are a warning, never an error (2026-12-23)
+
+**Context:** while specifying D-047, design-spec F-122 assumed a minimum-positions error that doesn't exist (the design accepts a single position). The orchestrator ruled out a new hard minimum; the AE proposed a visible warning instead (METHOD §4/§12: the spatial power average is the main protection against cutting position-specific peaks; cut-only alone doesn't prevent that).
+**Decision:** < 3 positions per driver → warning `few-positions` ("With fewer than 3 positions the correction follows position-specific interference (comb filtering, a single room mode) that doesn't hold for the listening area."); 3–4 positions → info "5–7 positions recommended". One position remains allowed (e.g. a deliberate near-field or single-seat design). If excluding unverified takes (D-047) leaves no usable position → error `no-usable-take` with the hint.

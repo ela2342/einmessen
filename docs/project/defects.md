@@ -798,7 +798,7 @@ Critical and high defects block DoD.
 ## BUG-046: A new session starts pre-filled with the owner's routing, marked "ok" (violates D-032) (2026-12-23)
 
 **Severity:** high
-**Status:** fixed (verification pending: QE e2e update)
+**Status:** verified
 **Found in:** Setup defaults / new session (worker-ui)
 **Affects:** US-002 (setup-agnostic UI, D-032)
 **Found by:** UX holistic review (`docs/ux-spec.md` section 14, v1.30), via team-lead
@@ -810,10 +810,12 @@ Critical and high defects block DoD.
 
 **Fix:** worker-ui: new sessions start with no routing ("- not started"). Verification pending the QE's e2e update.
 
+**Verified:** quality-engineer: `routing_checks` 33/33: a new session has stored topology null and no channels, and Measure is blocked with "Set up speakers & routing first: choose a template, or let Guide me build it."; old sessions (a planted channel map) still show the equivalent topology. All E2E suites now set up the owner rig explicitly through the UI (`tests/e2e/owner_rig.py`: template 2.1 + crossover 200 Hz + sub HP 22 Hz on outputs 1-3).
+
 ## BUG-047: During the level ladder the output band shows -35 dBFS while -50 dBFS is playing (2026-12-23)
 
 **Severity:** high
-**Status:** open
+**Status:** verified
 **Found in:** output band / safety display (worker-ui)
 **Affects:** US-002 (safety display), US-001 (level ladder)
 **Found by:** UX holistic review (`docs/ux-spec.md` section 14, v1.30), via team-lead
@@ -823,4 +825,37 @@ Critical and high defects block DoD.
 
 **Fix direction:** the display shows the level currently playing.
 
-**Fix attempt rejected by the AD (`docs/challenges.md` section 35):** the first fix derives the band from UI intent (LD-1); OutputStatus / aria-live still announces -35 (LD-2); the verify ladder shows the wrong state (LD-4). **New fix direction:** an engine 'playing' event (worker-engine first) with worker-ui showing only that. Status stays open.
+**Fix attempt rejected by the AD (`docs/challenges.md` section 35):** the first fix derives the band from UI intent (LD-1); OutputStatus / aria-live still announces -35 (LD-2); the verify ladder shows the wrong state (LD-4). **New fix direction:** an engine 'playing' event (worker-engine first) with worker-ui showing only that. 
+
+**Fix:** the engine 'playing' event (worker-engine) with worker-ui showing only that. **Verified:** Advocatus Diaboli re-review (`docs/challenges.md` section 35). Accepted residuals: the band switches up to 0.3 s early at scheduling; it stays about 50 ms after STOP until the adapter confirms (the safe direction). 
+
+**Verified (QE):** `tests/e2e/level_display.py` passes 6/6 (262 samples: the shown level equals the playing level within 0.05 dB and is never higher; "-" between steps; the cap is shown separately).
+
+## BUG-048: Dock output trace takes the high-pass for its display spectrum from the channel projection (AD LD-5) (2026-12-23)
+
+**Severity:** low (backlog; display only)
+**Status:** open
+**Found in:** dock output trace, synthesised display spectrum (worker-engine, then worker-ui)
+**Affects:** US-002 (dock display)
+**Found by:** Advocatus Diaboli (`docs/challenges.md` section 35, LD-5), via team-lead
+**Owner:** worker-engine, then worker-ui
+
+**Description:** The dock output trace takes the stimulus HP for its synthesised display spectrum from the channel projection instead of from the checked program. Display only; no safety effect.
+
+**Fix direction:** add `stimulusHpHz` per output to the engine's 'playing' event; the UI uses that.
+
+## BUG-049: Esc does not cancel the room-noise recording (2026-12-23)
+
+**Severity:** medium
+**Status:** open
+**Found in:** Setup section 5 "Record room noise" (worker-ui, possibly worker-engine: `captureAmbient` in the live worker)
+**Affects:** US-002 (Esc = stop everywhere), US-010 (Diff room-noise reference, BUG-044)
+**Found by:** quality-engineer
+**Owner:** worker-ui (possibly worker-engine)
+
+**Description:** Steps: Setup section 5 "Record room noise (10 s, silent)", then press Esc after 1.5 s. Expected (ux-spec and the button's own text "Esc or a click cancels; nothing is saved."): the recording stops at once. Actual: `roomNoiseRec` stays in phase 'recording' and the UI keeps showing "Recording... n s" for the full 10 s. Only then does it switch to phase 'failed' with "Stopped - nothing saved." Nothing is saved, which is correct, but the cancel takes effect only when the capture ends, and the cancelled outcome is shown as a failure. No sound is involved, so there is no safety impact; the user believes it is cancelled while it is not.
+
+**Root cause:** it started with BUG-044, since the capture now runs through the live worker's `captureAmbient`.
+
+**Close condition:** `live_checks` "room noise: Esc cancels the recording and nothing is saved" passes, and `stop_overlap` no longer times out at the room-noise step.
+

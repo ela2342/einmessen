@@ -1074,6 +1074,14 @@ TopologyIssue = { code, severity: 'error' | 'warning' | 'info', entity: 'input' 
   - Driver ↔ measurement channel: **Amendment 2:** match by `ChannelResult.driverId` when present (the engine writes it
     once the topology is in the plan), else by `out`; a take whose `out` → driver mapping no longer matches the topology is
     `invalid` (selector, §13.4). One measurement per driver and position serves every feeding input.
+  - **Unverified takes (D-047, design-spec F-120…F-122):** `params.measurementOverrides: { [measurementId]: { useUnverified:
+    boolean } }` (optional, default `{}`; unknown id → warning `override-unknown-measurement`). Measurement ids are
+    **global** ids → the override **keys** are remapped on import (`ID_REFERENCES` gets `design.params.measurementOverrides`
+    keys and the same under `result.params`). Result: `result.unverifiedTakes = { used: [{ measurementId, positionId,
+    reasons }], excluded: [{ measurementId, positionId, reasons }] }`, always present (empty lists = none; named
+    "unverifiedTakes", not "verification", to avoid confusion with `kind: 'verify'` measurements). Warning
+    `design-uses-unverified-take`; no position left → error `no-usable-take` (design-spec v1.29 F-122) with the "{k} unverified takes were
+    excluded" hint. No minimum-positions rule.
   - Per-driver bands: `correction.bandsHz` / `level.bandsHz` accept `{ [driverId]: [lo, hi] }` overrides besides the legacy
     `{ main, sub }`; drivers without an override get the derived bands (F-81).
   - Result keys = **driver ids** (with a topology; legacy path keeps L/R/Sub): `filters[].driver`, `latencyMs`, `checks.*`,
@@ -1369,7 +1377,10 @@ channels + watchdogs.
     current `chainGainDb`. Verify takes are excluded (not design inputs). A different mic cal does **not** invalidate
     (cal is a view).
   - **Design fingerprint moves into `src/contracts/`** (one pure implementation, UI and contracts import it):
-    `inputsFingerprint(resolvedParams, takes' engineVersions, setupHash)`. `designStates({ designs, … })` → `stale` on
+    `inputsFingerprint(resolvedParams, takes' engineVersions, setupHash)`. **It canonicalises `params.topology` itself**
+    (BUG found by worker-ui): before hashing it removes everything result-neutral for the design — `drivers[].name`,
+    `drivers[].group`, `inputs[].name`, the whole `speakers` array — so a rename or regrouping never makes a design stale.
+    (Groups do change the *export* layout; that is caught by the export record's own fingerprint over taps + meta.) `designStates({ designs, … })` → `stale` on
     mismatch, `invalid` if any `params.measurementIds` take is invalid or missing.
   - **Export state:** `current` | `stale` (`record.designFingerprint` ≠ the current design fingerprint — SHA-256, async,
     the caller passes the precomputed value per design) | `orphaned` (design deleted).

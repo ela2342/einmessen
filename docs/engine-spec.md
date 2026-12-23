@@ -1,6 +1,6 @@
 # Measurement engine: method specification (US-001)
 
-Owner: audio-engineer. Status: v1.29, 2026-12-23 (v1.29: E-25 known limit; v1.28: E-25 correlation-based validity; v1.27: E-19 matched-filter arrival; v1.26: E-03b exact boundary; v1.25: E-03b engine enforcement; v1.24: E-51 recovery bound; v1.23: E-51 slip test against the older fit; v1.22: E-51 known limit (superseded); v1.21: §12b programme-input analysis; v1.20: E-51 frame resampling, E-52a formulas, E-54b; v1.19: E-54a live TF details; v1.18: −50 dBFS before the ladder; v1.17: ladder max age, ambient floor; v1.16: E-14b mic-silent; v1.15: E-14b expected-level formula, ladder validity; v1.14: §12 live TF E-50…E-57; v1.13: E-03b stimulus protection high-pass; v1.12: E-44 interim pass without resampling; v1.11: §11 E-44 interim results; v1.10: E-03.7a excerpt scaling; v1.9: rates 44.1/48/96 kHz §0.1, E-14b acoustic watchdog; v1.8: E-12a signal-shape checks; v1.7: B = 1 iteration at high drift; v1.6: B = 1 pass 1 via segment IR peaks; v1.5: drift pass 1 at block level, E-26b identical-segment check; v1.4: worker-engine findings: E-23 template, E-28 refinement, peak interpolation, E-21c margin, E-38 factor; v1.3: A0 level ladder, E-26 known limitation; v1.1: aligned with D-011/D-014/D-015 and the architect consultation; v1.2: AD challenge §4 and the row-product ruling; changes marked v1.1/v1.2). Audience: worker-engine (implements), quality-engineer (derives tests),
+Owner: audio-engineer. Status: v1.31, 2026-12-23 (v1.31: E-26c verification status, D-047; v1.30: E-25 behaviour, E-26 no verdict when unreliable; v1.29: E-25 known limit; v1.28: E-25 correlation-based validity; v1.27: E-19 matched-filter arrival; v1.26: E-03b exact boundary; v1.25: E-03b engine enforcement; v1.24: E-51 recovery bound; v1.23: E-51 slip test against the older fit; v1.22: E-51 known limit (superseded); v1.21: §12b programme-input analysis; v1.20: E-51 frame resampling, E-52a formulas, E-54b; v1.19: E-54a live TF details; v1.18: −50 dBFS before the ladder; v1.17: ladder max age, ambient floor; v1.16: E-14b mic-silent; v1.15: E-14b expected-level formula, ladder validity; v1.14: §12 live TF E-50…E-57; v1.13: E-03b stimulus protection high-pass; v1.12: E-44 interim pass without resampling; v1.11: §11 E-44 interim results; v1.10: E-03.7a excerpt scaling; v1.9: rates 44.1/48/96 kHz §0.1, E-14b acoustic watchdog; v1.8: E-12a signal-shape checks; v1.7: B = 1 iteration at high drift; v1.6: B = 1 pass 1 via segment IR peaks; v1.5: drift pass 1 at block level, E-26b identical-segment check; v1.4: worker-engine findings: E-23 template, E-28 refinement, peak interpolation, E-21c margin, E-38 factor; v1.3: A0 level ladder, E-26 known limitation; v1.1: aligned with D-011/D-014/D-015 and the architect consultation; v1.2: AD challenge §4 and the row-product ruling; changes marked v1.1/v1.2). Audience: worker-engine (implements), quality-engineer (derives tests),
 architect (data contract). Sources: `../rew-api/design/METHOD.md` (the reference), `spike/index.html`, `spike/README.md`,
 `spike/sim_t4.js`, D-002, D-006, D-007.
 
@@ -266,10 +266,9 @@ the lag moves by ε·L (6.5 samples at 100 ppm, 0.5 at 8 ppm). Without correctio
   ≥ 15 dB over the correlation RMS (as E-19), **and** ρ_c ≤ 0.5 samples. ε = **median** of ε_c over valid channels (with 2 valid channels: the inverse-variance-weighted mean).
   No valid channel → error `no-valid-drift-channel`, text: "Too much noise to determine the clock drift between output and mic. Raise the level or reduce the noise."
   Never assume ε = 0 (uncorrected drift breaks the separation at HF).
-  **Known limit (v1.29, QE measurement, 3 ch, 8 ppm, white mic noise re the clean mic RMS):** −3 dB → analysed (ε 8.000, Q10 35.3 dB); 0 dB → analysed (ε 8.006, Q10 31.5 dB);
-  **+5 dB and +10 dB → refused** `no-valid-drift-channel` (never a wrong ε); pink noise at +5 dB is refused as well. The drift estimate is the limiting step, at about **0 dB
-  broadband SNR, white or pink noise**. Accepted: noise as loud as the test signal at the mic is far outside a usable measurement, and the user text says what to do.
-  Consistency: max |ε_c − ε| > 0.5 ppm → warning "drift inconsistent between channels" (a channel without signal, or time variance).
+  **Behaviour (v1.30, measured with the implemented v1.28 rule; supersedes the v1.29 note):** 3 ch, 8 ppm, white mic noise re the clean mic RMS: −3/0/+5 dB → analysed,
+  ε within ±0.03 ppm; +10 dB → analysed in 2 of 3 seeds (ε within ±0.08 ppm, Q10 ≈ 21 dB); pink +5 dB → analysed. **No deliberate SNR refusal threshold:** Q10 grades the
+  result and `low-mic-snr` warns. The only rules are "if analysed, ε correct" and "no false clock-discontinuity" (E-26 step 5).
 - **E-26 (MUST, v1.2) Clock-slip detection.** v1 tested the residual of the linear fit. That **doesn't work**: the fit absorbs a step. A 1-sample step
   in the middle of S = 12 leaves max residual 0.44 / RMS 0.25 (S = 8: 0.40), below the threshold (AD challenge E-1, verified numerically).
   Input (v1.5): the **pass-2 segment lags** (E-23) **without** crosstalk removal. A slip corrupts Z̄_d, so the removal would add ±0.15 samples of
@@ -282,14 +281,19 @@ the lag moves by ε·L (6.5 samples at 100 ppm, 0.5 at 8 ppm). Without correctio
   3. Edge test: the first and last segment each against the line through the others; d_edge = the larger deviation.
   4. Slip if max(δ_max, d_edge) > 0.5 samples → measurement **invalid** ("clock discontinuity / dropout near t = …"). No repair: a sample slip
      makes the separation of the affected block wrong in a way you can't see.
-  5. If the common σ (step 1) > 0.1 samples, the test isn't reliable → warning `slip-detection-unreliable`.
+  5. If the common σ (step 1) > 0.1 samples, the test isn't reliable → warning `slip-detection-unreliable` and **no slip verdict** (v1.30: at low SNR the noisy lags
+     otherwise produce a false 'clock-discontinuity'; my sim: false alarms 2.4 % at σ = 0.1, > 20 % at σ ≥ 0.15).
   Simulated (5000 trials, slip position uniform over the whole run, fractional inside windows): with σ ≤ 0.05 samples, 0 false alarms and
   93–96% detected (S = 8, 12). Every miss lay in the last 40% of the last segment (lag error there < 0.5 samples in one segment of S, visible
   as raised block variance). With σ = 0.1: false alarms 2.4% at S = 8, 0.03% at S = 12.
-  **E-26b (MUST, v1.5) Identical-segment check:** for every pair (s, s+M) on y′: lag of the cross-correlation of Y_{s+M} with Y_s on the **full mix**.
+  **E-26b (MUST, v1.5; v1.30: a verdict only if every pair's correlation peak is ≥ 15 dB over its RMS, else skipped with `slip-detection-unreliable`) Identical-segment check:** for every pair (s, s+M) on y′: lag of the cross-correlation of Y_{s+M} with Y_s on the **full mix**.
   The excitation is identical, so there's no crosstalk and no template; the lag is ≈ 0 unless a slip (or a mic movement) lies between the two. Measurement
   **invalid** if max − min over all pairs > 0.5 samples ("lag step between identical segments: clock slip or mic moved"). Needs B ≥ 2. Sim (worker-engine):
   catches slips at segments 1, 6, 10 with S = 8 and S = 12, and no false alarms on clean runs. Temperature drift (0.1 °C over 33 s at 3 m ≈ 0.07 samples) stays well below the threshold.
+  **E-26c (MUST, v1.31, D-047) Take verification status:** Measurement.analysis.verification = `verified` | `unverified`, with verificationReasons[]. **unverified** iff at least one of:
+  `slip-detection-unreliable:E-26` (σ_common > 0.1); `slip-detection-unreliable:E-26b` (a pair below the peak criterion); `single-block` (B = 1: E-26b impossible).
+  Invalid results (a detected slip, a capture gap, a clip) stay invalid as before; unverified is only for a result whose slip freedom couldn't be **proven**.
+  An unverified take is never auto-kept; the UI proposes Redo with the cause (D-047).
   **Known limitation (v1.2):** a slip in the last ~40% of the last segment isn't detected. Its effect is a lag error < 0.5 samples in one of S
   segments, which shows up only as lower HF SNR in the last block. S11 therefore tests segment S−1 only in its first half.
 
