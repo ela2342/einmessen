@@ -133,7 +133,8 @@ def call(meta, arrays):
         s = _session(meta)
         return verify.compare_verify(s.measurements, meta["design"], s.mic_cal, meta["verifyMeasurement"],
                                      meta.get("positionId"), meta.get("measurementId"),
-                                     mic_at_position=bool(meta.get("micAtPosition", True)), cache=s.cache)
+                                     mic_at_position=bool(meta.get("micAtPosition", True)), cache=s.cache,
+                                     input_map=meta.get("inputMap"))
     if op == "importNpz":
         raw = np.asarray(meta["npz"], dtype=np.uint8)
         return {"measurements": import_npz(raw.tobytes(), session_id=meta.get("sessionId", "rew-import"),

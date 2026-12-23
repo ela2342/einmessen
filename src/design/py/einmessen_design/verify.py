@@ -25,6 +25,7 @@ NOTES = {
     "average-no-take": "No design measurement at this position: compared with the predicted average over all positions. "
                        "Deviations below about 300 Hz are expected, because room modes depend on position.",
     "no-snr": "The verify measurement carries no noise estimate (sigma2Raw): no SNR exclusion applied.",
+    # 'input-unmatched' is built with the ids at hand (see compare_verify)
     "timing-informational": "The mic is not at the design position: timing is informational only.",
     "polarity-inconclusive": "Polarity could not be judged at a crossover (|ρ| < 0.3); see the magnitude check.",
 }
@@ -223,17 +224,24 @@ def _bands_from_mask(mask, fl, reason):
     return out
 
 
-def _verify_channel(vm, inp, plan):
-    """The verify measurement's channel for input `inp` via ChannelResult.inputId (required for kind 'verify',
-    architecture §13.5; no fallback)."""
+def _match_inputs(vm, plan, input_map):
+    """{design input id: verify ChannelResult}. A verify channel's inputId (required, §13.5) names a SESSION input;
+    it is mapped through input_map (session inputId → design input id) when given, else must equal a design input id.
+    No implicit guessing (architect): pre-topology designs get an explicit input_map from the UI."""
+    ids = {i["id"] for i in plan.inputs}
+    out, unmatched = {}, []
     for ch in vm["channels"]:
-        if ch.get("inputId") == inp:
-            return ch
-    return None
+        vid = ch["inputId"]
+        target = (input_map or {}).get(vid, vid)
+        if target in ids and target not in out:
+            out[target] = ch
+        else:
+            unmatched.append(vid)
+    return out, unmatched
 
 
 def compare_verify(measurements, design, mic_cal, verify_measurement, position_id=None, measurement_id=None,
-                   mic_at_position=True, cache=None):
+                   mic_at_position=True, cache=None, input_map=None):
     """VerifyComparison: per input deviation (1/3 oct), exclusions with reasons, pass/fail, timing and polarity."""
     vm = verify_measurement
     if vm.get("kind") != "verify":
@@ -263,10 +271,15 @@ def compare_verify(measurements, design, mic_cal, verify_measurement, position_i
     level = design.get("level") or {}
     corr_bands = {d: tuple(v["correctionHz"]) for d, v in (design.get("bands") or {}).items()}
     out, any_snr = {}, False
+    matched, unmatched = _match_inputs(vm, plan, input_map)
+    if unmatched:
+        notes.append({"code": "input-unmatched",
+                      "text": f"Verify channel input(s) {', '.join(unmatched)} match no input of this design "
+                              f"({', '.join(i['id'] for i in plan.inputs)}); not compared."})
     for i in plan.inputs:
         iid = i["id"]
         feeding = [d for d, _ in plan.of_input[iid]]
-        ch = _verify_channel(vm, iid, plan)
+        ch = matched.get(iid)
         if ch is None or not feeding:
             continue
         t0 = float(ch["t0S"]) - float(vm.get("timeRefS") or 0.0)

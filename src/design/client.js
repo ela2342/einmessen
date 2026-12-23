@@ -164,14 +164,17 @@ export function createDesignClient(opts = {}) {
     },
     /** US-012: verified vs predicted for one verify measurement (kind 'verify', passed directly — it never enters the
      *  design session). Returns per input the 1/3-oct deviation, exclusions with reasons, pass/fail, timing, polarity. */
-    async compareVerify(design, verifyMeasurement, { positionId, measurementId = null, micAtPosition = true, sessionKey, ...o } = {}) {
+    /*  o.inputMap: { [session inputId]: design input id } for designs whose input ids differ from the session's
+     *  (e.g. pre-topology designs with inputs 'L'/'R', built from topologyFromChannels); without it, ids must match.
+     *  Unmatched verify channels → note 'input-unmatched'. */
+    async compareVerify(design, verifyMeasurement, { positionId, measurementId = null, micAtPosition = true, inputMap = null, sessionKey, ...o } = {}) {
       const key = sessionKey ?? current;
       await useSession(key, o);
       const slim = { params: design.params, filters: design.filters, level: design.level, bands: design.bands ?? null,
         validFromHz: design.validFromHz ?? null,
         curves: { predictedAverage: design.curves?.predictedAverage ?? null }, grid: { f: design.grid?.f ?? null } };
       return call({ op: 'compareVerify', sessionKey: key, design: slim, verifyMeasurement, positionId, measurementId,
-        micAtPosition }, o);
+        micAtPosition, inputMap }, o);
     },
     async importNpz(bytes, { sessionId = 'rew-import', micCalId = null, ...o } = {}) {
       const u8 = bytes instanceof ArrayBuffer ? new Uint8Array(bytes)

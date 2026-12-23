@@ -199,6 +199,22 @@ class CompareVerify(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "inputId"):
             ed.compare_verify(self.ms, self.r, c.cal(), vm)
 
+    def test_topology_era_input_ids_on_legacy_design(self):
+        """worker-ui bug: verify channels carry session input ids ('in-L'), a legacy design has inputs 'L'/'R'.
+        No implicit guessing (architect): without inputMap → 'input-unmatched'; with inputMap → compared."""
+        vm = synth_verify(self.ms, self.r, "P3")
+        for ch in vm["channels"]:
+            ch["inputId"] = "in-" + ch["inputId"]
+        cv = ed.compare_verify(self.ms, self.r, c.cal(), vm)
+        self.assertEqual(cv["inputs"], {})
+        un = [n for n in cv["notes"] if n["code"] == "input-unmatched"]
+        self.assertEqual(len(un), 1)
+        self.assertIn("in-L", un[0]["text"])
+        cv = ed.compare_verify(self.ms, self.r, c.cal(), vm, input_map={"in-L": "L", "in-R": "R"})
+        self.assertEqual(set(cv["inputs"]), {"L+Sub", "R+Sub"})
+        self.assertTrue(all(v["pass"] for v in cv["inputs"].values()))
+        self.assertFalse(any(n["code"] == "input-unmatched" for n in cv["notes"]))
+
     def test_refuses_design_measurement(self):
         with self.assertRaisesRegex(ValueError, "kind 'verify'"):
             ed.compare_verify(self.ms, self.r, c.cal(), self.ms[0])
