@@ -50,38 +50,64 @@ export function LadderBlock() {
   const steps = plan ? plan.steps : (lad.steps || []);
   const range = steps.length ? `${num(steps[0], 0)} → ${num(steps[steps.length - 1], 0)}` : '—';
   const repeat = lad.phase === 'failed' || (st && st.state !== 'none');
-  const label = html`${repeat ? 'Repeat level ladder' : 'Level ladder'} · ${chans.map((c) => c.name).join(' ')} · <span class="num">${range}</span> dBFS · 2 s steps · <span class="num">${plan ? Math.round(plan.totalS) : '—'}</span> s`;
+  // E-70: per driver a hold at −50, a slow ramp (0.6 dB/s), a hold at the top; then all drivers together
+  const label = html`${repeat ? 'Repeat level ladder' : 'Level ladder'} · ${chans.map((c) => c.name).join(' ')} · <span class="num">${range}</span> dBFS · ramp 0.6 dB/s · <span class="num">${plan ? Math.round(plan.totalS) : '—'}</span> s`;
   const cur = lad.current;
-  const curName = cur ? (chans.find((c) => c.out === cur.out) || {}).name : null;
+  const rp = lad.ramp || null;
+  const curOut = rp && rp.out !== null && rp.out !== undefined ? rp.out : cur ? cur.out : null;
+  const curName = rp && (rp.out === null || rp.out === undefined) ? 'all together' : curOut !== null ? (chans.find((c) => c.out === curOut) || {}).name : null;
+  const phaseText = rp ? (rp.phase === 'ramp' ? `ramping ${num(rp.levelDbfs, 0)} dBFS` : `${rp.phase === 'top' ? 'top' : 'hold'} ${num(rp.levelDbfs, 0)} dBFS`) : 'starting';
   const left = running && lad.startedAt ? Math.max(0, lad.totalS - (Date.now() - lad.startedAt) / 1000) : 0;
   return html`<div class="ladder" data-testid="ladder" data-phase=${lad.phase}>
     <div class="row">
       <${StartButton} kind=${st && st.state === 'ok' ? '' : 'primary'} tip="term.level-ladder" reason=${why} testid="ladder-start" label=${label}
-        value=${plan ? `Pink on one driver at a time (${chans.map((c) => `ch ${c.out + 1}`).join(', ')}), ${range} dBFS RMS in 2 s steps; stops if the mic doesn't follow` : undefined}
+        value=${plan ? `Pink on one driver at a time (${chans.map((c) => `ch ${c.out + 1}`).join(', ')}): ${num(steps[0], 0)} dBFS RMS, rising at 0.6 dB/s to ${num(steps[steps.length - 1], 0)}${chans.length > 1 ? ', then all together' : ''}; stops if the mic doesn't follow` : undefined}
         run=${() => services.ladder.run()} />
       ${running ? null : html`<${LadderChip} st=${st} />`}
     </div>
-    ${running ? html`<div class="ladder-head small num" role="status" data-testid="ladder-progress">Ladder · ${curName || '—'} · step ${cur ? cur.step : 0}/${steps.length} · ${clock(left)} left</div>` : null}
-    ${lad.rows && lad.phase !== 'idle' ? html`<div class="ladder-caption dim small">mic level (dBFS) per step</div><div class="ladder-grid" role="table" aria-label="Level ladder steps: mic level (dBFS) per output step">
-      <div class="lg-row lg-head" role="row"><span role="columnheader"></span>${(lad.steps || steps).map((l) => html`<span class="lg-cell num dim" role="columnheader">${num(l, 0)}</span>`)}<span role="columnheader"></span></div>
+    ${running ? html`<div class="ladder-head small num" role="status" data-testid="ladder-progress">Ladder · ${curName || '—'} · ${phaseText} · ${clock(left)} left</div>` : null}
+    ${lad.rows && lad.phase !== 'idle' ? (() => {
+      const hs = lad.steps || steps;   // E-70: the two holds; the ramp runs between them
+      const holdCell = (r, i, isCur) => {
+        const x = r.steps[i];
+        // the engine reports a hold's result when the driver's whole hold → ramp → hold program has ended; meanwhile the
+        // live mic level of the running hold (onRamp, every 0.5 s) is shown in its cell, marked as in progress
+        const holdNow = isCur && rp && ((i === 0 && rp.phase === 'hold') || (i === hs.length - 1 && rp.phase === 'top'));
+        const now = !x && (holdNow || (isCur && i === r.steps.length && !(rp && rp.phase === 'ramp')));
+        return html`<span role="cell" class=${`lg-cell num${x ? ' done' : ''}${now ? ' now' : ''}${!x && holdNow ? ' live' : ''}`} data-tip="term.expected-level" tabindex="0"
+          data-testid=${`ladder-cell-${r.out ?? ''}-${i}`}
+          data-tip-value=${x ? `${num(hs[i], 0)} dBFS out → mic ${num(x.rmsDbfs, 1)} dBFS RMS, peak ${num(x.peakDbfs, 1)}`
+            : holdNow && Number.isFinite(rp.micDbfs) ? `holding ${num(hs[i], 0)} dBFS: mic now ${num(rp.micDbfs, 1)} dBFS RMS (measuring…)`
+            : r.live && Number.isFinite(r.live[i]) ? `mic about ${num(r.live[i], 1)} dBFS RMS during the hold; the checked value follows when this driver's ramp is done` : undefined}>${x ? num(x.rmsDbfs, 1)
+            : holdNow && Number.isFinite(rp.micDbfs) ? html`<span class="dim">${num(rp.micDbfs, 1)}…</span>`
+            : r.live && Number.isFinite(r.live[i]) ? html`<span class="dim" data-testid=${`ladder-live-${r.out}-${i}`}>${num(r.live[i], 1)}~</span>` : now ? '…' : ''}</span>`;
+      };
+      const rampCell = (r, isCur) => {
+        const ramping = isCur && rp && rp.phase === 'ramp';
+        const passed = r.steps.length >= 2 || r.status === 'ok';
+        return html`<span role="cell" class=${`lg-cell lg-ramp num${ramping ? ' now' : passed ? ' done' : ''}`} data-tip="term.level-ladder" tabindex="0"
+          data-tip-value=${ramping ? `out ${num(rp.levelDbfs, 1)} dBFS → mic ${num(rp.micDbfs, 1)} dBFS RMS` : undefined}>${ramping ? html`↗ ${num(rp.levelDbfs, 0)}` : passed ? '↗' : ''}</span>`;
+      };
+      return html`<div class="ladder-caption dim small">mic level (dBFS) at each hold; the ramp in between rises 0.6 dB/s</div><div class="ladder-grid ramps" role="table" aria-label="Level ladder: mic level (dBFS) per hold">
+      <div class="lg-row lg-head" role="row"><span role="columnheader"></span>${hs.map((l, i) => html`${i > 0 ? html`<span class="lg-cell dim" role="columnheader">ramp</span>` : null}<span class="lg-cell num dim" role="columnheader">${num(l, 0)}</span>`)}<span role="columnheader"></span></div>
       ${chans.map((c) => {
-        const r = lad.rows[c.out] || { steps: [], status: 'pending' };
-        const isCur = running && cur && cur.out === c.out;
+        const r = { out: c.out, ...(lad.rows[c.out] || { steps: [], status: 'pending' }) };
+        const isCur = running && curOut === c.out && !(rp && (rp.out === null || rp.out === undefined));
         return html`<div class="lg-row" role="row" key=${c.out} data-testid=${`ladder-row-${c.out}`} data-status=${r.status}>
           <span role="rowheader"><span class=${`chip ch ${chClass(c.role, c)}`}>${c.name}</span></span>
-          ${(lad.steps || steps).map((l, i) => {
-            const x = r.steps[i];
-            const now = isCur && i === r.steps.length;
-            return html`<span role="cell" class=${`lg-cell num${x ? ' done' : ''}${now ? ' now' : ''}`} data-tip="term.expected-level" tabindex="0"
-              data-tip-value=${x ? `${num(l, 0)} dBFS out → mic ${num(x.rmsDbfs, 1)} dBFS RMS, peak ${num(x.peakDbfs, 1)}` : undefined}>${x ? num(x.rmsDbfs, 1) : now ? '…' : ''}</span>`;
-          })}
+          ${hs.map((l, i) => html`${i > 0 ? rampCell(r, isCur) : null}${holdCell(r, i, isCur)}`)}
           <span role="cell" class="lg-end small">${r.status === 'ok' ? html`<span class="ok">✓ ok</span>` : r.status === 'failed' ? html`<span class="err">✕ ${lad.error?.code || 'stopped'}</span>` : ''}</span>
         </div>`;
       })}
-    </div>` : null}
+      ${lad.joint ? html`<div class="lg-row lg-joint" role="row" data-testid="ladder-row-joint" data-status=${lad.joint.status}>
+        <span role="rowheader" class="small" data-tip="term.level-ladder" tabindex="0" data-tip-value="All drivers together at the top level: checks the sum in the room.">All together</span>
+        <span role="cell" class=${`lg-cell lg-joint-cell num${lad.joint.status === 'running' ? ' now' : lad.joint.status === 'ok' ? ' done' : ''}`}>${lad.joint.status === 'running' && rp && (rp.out === null || rp.out === undefined) ? html`${rp.phase === 'ramp' ? '↗ ' : ''}${num(rp.levelDbfs, 0)} → mic ${num(rp.micDbfs, 1)}` : lad.joint.status === 'ok' ? '✓' : ''}</span>
+        <span role="cell" class="lg-end small">${lad.joint.status === 'ok' ? html`<span class="ok">✓ ok</span>` : lad.joint.status === 'failed' ? html`<span class="err">✕ ${lad.error?.code || 'stopped'}</span>` : ''}</span>
+      </div>` : null}
+    </div>`; })() : null}
     ${lad.phase === 'failed' && lad.error ? html`<div class="msg error" role="alert" data-tip="term.level-ladder" tabindex="0" data-tip-value=${`${lad.error.code}${lad.error.raw ? `: ${lad.error.raw}` : ''}`} data-testid="ladder-error">
       <span>${lad.error.text}</span></div>` : null}
-    ${learning ? html`<div class="learn-caption">The app raises the level step by step and checks that the mic follows. If anything is louder or stranger than expected, it stops.</div>` : null}
+    ${learning ? html`<div class="learn-caption">The app raises the level slowly, one speaker at a time, and checks that the mic follows. If anything is louder or stranger than expected, it stops.</div>` : null}
   </div>`;
 }
 

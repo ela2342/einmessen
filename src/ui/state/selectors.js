@@ -217,7 +217,7 @@ export function statusLines({ band = null, playingKind = null, policy = 'strict'
   const pol = policy === 'strict' ? 'strict' : 'owner unlock';
   const runView = playingKind === 'measure' || playingKind === 'liveTf' || playingKind === 'verify' ? { route: 'measure' } : { route: 'setup', section: 'safety' };
   L.push(band
-    ? { key: 'output', sev: 'live', text: `● PLAYING · ${band.label}${band.checked ? ` · ${num(band.levelDbfs, 1)} dBFS${band.perOut.length > 1 ? ' max' : ''}${band.stepText ? ` (${band.stepText})` : ''}` : ''}`, go: runView }
+    ? { key: 'output', sev: 'live', text: `● PLAYING · ${band.label}${band.checked ? ` · ${band.ramp ? 'ramping up ' : ''}${num(band.levelDbfs, 1)} dBFS${band.ramp ? ` → ${num(band.ramp.toDbfs, 0)}` : band.perOut.length > 1 ? ' max' : ''}${band.stepText ? ` (${band.stepText})` : ''}` : ''}`, go: runView }
     : { key: 'output', sev: 'none', text: `○ Output off · ${pol} · cap ${num(capDbfs, 0)}`, go: { route: 'setup', section: 'safety' } });
   L.push({ key: 'rate', sev: cal ? 'ok' : 'warn', text: `${sampleRate ? `${int(sampleRate)} Hz` : 'audio closed'} · ${cal ? 'Cal ✓' : 'Cal ! none'}`,
     go: { route: 'setup', section: cal ? 'devices' : 'mic' } });

@@ -65,9 +65,18 @@ export const TRACE_STYLES = {
   snapshot: { width: 1.5, dash: [5, 3], alpha: 0.85, colour: 'channel', label: 'snapshot', order: 3 },   // §14 reference trace (palette by s.palette)
 };
 
+/** '0.65625rem' / '10.5px' → '10.5px' (canvas fonts need px; D-051 type tokens are rem). */
+export function toPx(value, rootPx = 16) {
+  const s = String(value || '').trim();
+  const n = parseFloat(s);
+  if (!Number.isFinite(n)) return s;
+  return s.endsWith('rem') ? `${+(n * rootPx).toFixed(3)}px` : s.endsWith('px') ? s : `${n}px`;
+}
+
 export function readTheme(el = document.documentElement) {
   const cs = getComputedStyle(el);
   const v = (name) => cs.getPropertyValue(name).trim();
+  const rootPx = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
   const channels = {};
   for (const [role, name] of Object.entries(CHANNEL_VARS)) channels[role] = v(name);
   return {
@@ -75,7 +84,7 @@ export function readTheme(el = document.documentElement) {
     gridMajor: v('--grid-major'), gridMinor: v('--grid-minor'), axisText: v('--axis-text') || v('--text-micro'),
     cursor: v('--cursor'), bandFill: v('--band-fill'), bgPlot: v('--bg-plot'), warnBg: v('--warn-bg'), warn: v('--warn'),
     errorBg: v('--error-bg'), textDim: v('--text-dim'), text: v('--text'),
-    fontNum: v('--font-num'), fsMicro: v('--fs-micro'), fsSmall: v('--fs-small'),
+    fontNum: v('--font-num'), fsMicro: toPx(v('--fs-micro'), rootPx), fsSmall: toPx(v('--fs-small'), rootPx),
   };
 }
 

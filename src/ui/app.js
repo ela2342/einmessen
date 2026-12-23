@@ -12,6 +12,15 @@ import { setHpRule, reprojectSetup } from './services/routing.js';
 import { setDriverStyles, driverStyleMap } from './plot/styles.js';
 import { createAudioService, resolveAdapter } from './services/audio.js';
 import { TopBar } from './components/topbar.js';
+import { StopButton } from './components/output.js';
+
+/** D-051 §15.2: below 800 × 600 a non-blocking, dismissible notice (CSS shows it only there). */
+function MinSizeNotice() {
+  const dismissed = useStore((s) => !!s.ui.minSizeNoticeDismissed);
+  return html`<div class=${`min-size-notice${dismissed ? ' dismissed' : ''}`} role="status" data-testid="min-size-notice">
+    <span>einmessen is made for at least 800 × 600; some panels are hidden or narrow.</span>
+    <button type="button" class="btn quiet small" aria-label="Dismiss" data-tip="ctl.close-dialog" onClick=${() => setUi({ minSizeNoticeDismissed: true })}>✕</button></div>`;
+}
 import { StatusBar } from './components/statusbar.js';
 import { Overlays, Banner } from './components/overlays.js';
 import { HelpPanel } from './components/help.js';
@@ -116,9 +125,16 @@ function Guide() {
   if (!g || dismissed) return null;
   const guide = JSON.parse(g);
   return html`<div class=${`guide${learning ? ' two' : ''}`} data-testid="guide"><span class="label" data-tip="ctl.guide" tabindex="0">Next</span>
-    <span class="text">${guide.text.replace(/^Next: /, '')}${learning ? html`<span class="why dim small">${guide.why}</span>` : null}</span>
+    <span class="text" data-tip=${learning && guide.why ? 'ctl.guide' : undefined} data-tip-value=${learning && guide.why ? guide.why : undefined}>${guide.text.replace(/^Next: /, '')}${learning ? html`<span class="why dim small">${guide.why}</span>` : null}</span>
     ${guide.action && guide.action.route !== route ? html`<${Button} kind="small" tip="ctl.guide" onClick=${() => { location.hash = `#/${guide.action.route}`; }}>${guide.action.label}</${Button}>` : null}
     <${Button} kind="quiet small" tip="ctl.guide-dismiss" aria-label="Hide guide" onClick=${() => setUi({ guideDismissed: true })}>✕</${Button}></div>`;
+}
+
+// D-051 §15.3: size-dependent defaults (dock strip/normal) follow window resizes; one store update per frame at most
+if (typeof window !== 'undefined') {
+  let raf = 0;
+  const publish = () => { raf = 0; const u = store.get().ui; if (u.vw !== window.innerWidth || u.vh !== window.innerHeight) setUi({ vw: window.innerWidth, vh: window.innerHeight }); };
+  window.addEventListener('resize', () => { if (!raf) raf = requestAnimationFrame(publish); });
 }
 
 function App() {
@@ -128,8 +144,9 @@ function App() {
   const booted = useStore((s) => !!s.ui.booted);
   const dash = hasSession && route === 'dashboard';   // D-041: the dashboard IS the monitor dock, maximised (no second copy)
   return html`<div class=${`app${showGuide ? '' : ' no-guide'}${dash ? ' route-dashboard' : ''}`}>
+    <${StopButton} />   <!-- D-051: OUTSIDE the top bar (its container query and z-index would trap a fixed child); first tab stop -->
     <${TopBar} />
-    <div><${Guide} /><${Banner} /></div>
+    <div><${MinSizeNotice} /><${Guide} /><${Banner} /></div>
     ${dash ? null : hasSession && route ? html`<${Workspace} route=${route} />` : booted ? html`<${Landing} />` : html`<div class="boot" aria-busy="true"></div>`}
     <${Dock} />
     <${StatusBar} />

@@ -113,18 +113,24 @@ function ProgrammeInput() {
 function DevicesSection({ status }) {
   const a = useStore((s) => s.audio);
   const problems = useStore(deviceProblems);
-  const [outId, setOut] = useState(null), [inId, setIn] = useState(null), [inCh, setInCh] = useState(0);
+  const [outId, setOut] = useState(null), [inId, setIn] = useState(null), [inCh, setInCh] = useState(0), [permBusy, setPermBusy] = useState(false);
+  // BUG-051: the permission as the adapter knows it (no device access; the request itself only on the button)
+  useEffect(() => { if (a.adapterKind === 'webaudio') services.audio.refreshPermission().catch(() => {}); }, [a.adapterKind]);
   // sim/mock list devices on their own; real WebAudio only on an explicit click (no device access without the user)
   useEffect(() => { if (a.adapterKind !== 'webaudio') services.audio.listDevices().catch(() => {}); }, [a.adapterKind]);
   const outs = a.devices.outputs, ins = a.devices.inputs;
   // WD-2: the measurement mic is an explicit choice on real devices (no default input); the sim keeps its fixed ids
-  const o = outId ?? a.selected?.outputId ?? outs[0]?.id ?? '', i = inId ?? a.selected?.inputId ?? (a.adapterKind === 'webaudio' ? '' : ins[0]?.id ?? '');
+  // BUG-052: the output is an explicit choice on real devices too (no pre-selected first entry); the sim keeps its fixed ids
+  const o = outId ?? a.selected?.outputId ?? (a.adapterKind === 'webaudio' ? '' : outs[0]?.id ?? ''), i = inId ?? a.selected?.inputId ?? (a.adapterKind === 'webaudio' ? '' : ins[0]?.id ?? '');
   const info = a.openInfo;
   const busy = a.playing ? 'Stop the current output first.' : a.status === 'opening' ? 'Opening…' : false;
   const summary = info ? `${a.devices.outputs.find((d) => d.id === a.selected?.outputId)?.label ?? ''} · ${int(info.sampleRate)} Hz` : '';
   return html`<${Section} n="1" id="devices" heading="Audio devices" tip="term.discrete-channel" status=${status} summary=${summary}>
-    ${a.permission === 'prompt' ? html`<div class="row"><${Button} tip="ctl.mic-permission" onClick=${() => services.audio.requestPermission && services.audio.requestPermission()}>Allow microphone access</${Button}>
-      <span class="dim small">Needed to list devices by name and to record.</span></div>` : null}
+    ${a.adapterKind === 'webaudio' && a.permission === 'prompt' ? html`<div class="row" data-testid="mic-permission-prompt"><${Button} kind="primary" tip="ctl.mic-permission" testid="allow-mic"
+        disabled=${permBusy ? 'Waiting for your answer in the browser prompt…' : false} onClick=${async () => { setPermBusy(true); const r = await services.audio.requestPermission(); setPermBusy(false); if (!r.ok && r.reason === 'not-available') services.audio.listDevices().catch(() => {}); }}>Allow microphone access</${Button}>
+      <span class="dim small">Microphone access is needed to list devices by name and to record.</span></div>` : null}
+    ${a.adapterKind === 'webaudio' && a.permission === 'denied' ? html`<${Msg} kind="error" text="Microphone access was blocked. Allow it in the address bar's site settings, then reload."
+      action=${html`<${Button} kind="small" tip="ctl.reload" onClick=${() => location.reload()} testid="reload-after-denied">Reload</${Button}>`} />` : null}
     ${a.adapterKind === 'off' ? html`<${Msg} kind="warn" text="Audio is off: no device is touched." fix="To measure, reload the page with ?audio=live in the address (real devices), or ?audio=sim for the simulated room." />` : null}
     ${a.adapterKind === 'engine-error' ? html`<${Msg} kind="error" text="The measurement engine failed to load, so nothing can play or be measured." fix="Reload with the cache cleared (Shift+Reload). If it keeps failing, report the message in the banner." />` : null}
     ${a.adapterKind === 'webaudio' && !outs.length ? html`<div class="row"><${Button} tip="ctl.list-devices" onClick=${() => services.audio.listDevices().catch(() => {})} testid="list-devices">List audio devices</${Button}>
@@ -132,17 +138,19 @@ function DevicesSection({ status }) {
     <div class="form-grid">
       <label class="lbl" data-tip="ctl.output-device">Output device</label>
       <select class="select" value=${o} onChange=${(e) => setOut(e.target.value)} data-tip="ctl.output-device" data-testid="output-device" aria-label="Output device">
-        ${outs.map((d) => html`<option value=${d.id}>${d.label}</option>`)}</select>
+        ${a.adapterKind === 'webaudio' ? html`<option value="" disabled>Choose the output device…</option>` : null}
+        ${outs.map((d) => html`<option value=${d.id}>${d.label || 'Unnamed device (allow microphone access to see names)'}</option>`)}</select>
       <label class="lbl" data-tip="ctl.input-device">Input device</label>
       <select class="select" value=${i} onChange=${(e) => setIn(e.target.value)} data-tip="ctl.input-device" data-testid="input-device" aria-label="Input device">
         ${a.adapterKind === 'webaudio' ? html`<option value="" disabled>Choose the measurement mic…</option>` : null}
-        ${ins.map((d) => html`<option value=${d.id}>${d.label}</option>`)}</select>
+        ${ins.map((d) => html`<option value=${d.id}>${d.label || 'Unnamed device (allow microphone access to see names)'}</option>`)}</select>
       <label class="lbl" data-tip="ctl.input-channel">Input channel</label>
       <div class="segmented" role="group" aria-label="Input channel">${[0, 1].map((c) => html`<button type="button" aria-pressed=${inCh === c} data-tip="ctl.input-channel" onClick=${() => setInCh(c)}>${c + 1}</button>`)}</div>
     </div>
     <div class="row">
       <${Button} kind=${a.status === 'open' ? '' : 'primary'} tip="ctl.open-audio" disabled=${busy || (a.adapterKind === 'engine-error' ? 'The measurement engine failed to load: reload with the cache cleared.' : !o ? 'Choose an output device first.' : !i ? 'Choose the measurement mic as input first.' : false)}
         onClick=${() => services.audio.open({ outputId: o, inputId: i, inputChannel: inCh })} testid="open-audio">${a.status === 'open' ? 'Re-open audio' : 'Open audio'}</${Button}>
+      ${a.status === 'open' ? html`<${Button} kind="quiet" tip="ctl.close-audio" onClick=${() => services.audio.closeAudio()} testid="close-audio">Close audio</${Button}>` : null}
       ${info ? html`<span class="result-row">
         <span class="num" data-tip="term.sample-rate" tabindex="0" data-tip-value=${`${info.sampleRate} Hz (AudioContext)`}>${int(info.sampleRate)} Hz</span>
         ${problems.length === 0 ? html`<span class="ok-glyph">✓</span>` : html`<span class="err-glyph">✕</span>`}
@@ -236,9 +244,11 @@ function SafetySection({ status }) {
   const summary = a.governor.armed && ack ? `Checked ${hhmm(ack.ackAt)} · level ${num(level, 1)} dBFS` : '';
   return html`<${Section} n="4" id="safety" heading="Safety & level" tip="term.hard-cap" status=${status} summary=${summary} stayOpen>
     <div class="row">
-      ${a.governor.armed && ack ? html`<${Status} kind="ok" text=${`Checked ${hhmm(ack.ackAt)}`} tip="ctl.safety-check" />`
+      ${a.governor.armed && ack ? html`<${Status} kind="ok" text=${`Checked ${hhmm(ack.ackAt)}`} tip="ctl.safety-check" />
+          <${Button} kind="small" tip="ctl.disarm" onClick=${() => services.audio.disarm()} testid="disarm">Disable output</${Button}>`
         : html`<${Button} kind="primary" tip="ctl.safety-check" disabled=${a.status !== 'open' ? 'Open audio first.' : false}
           onClick=${() => setUi({ dialog: { kind: 'safety' } })} testid="run-safety-check">Run safety check…</${Button}>`}
+      ${a.status === 'open' ? html`<${Button} kind="quiet small" tip="ctl.close-audio" onClick=${() => services.audio.closeAudio()} testid="close-audio-safety">Close audio</${Button}>` : null}
       <span class="dim small" data-tip="term.hard-cap" tabindex="0">Hard cap <span class="num">${num(a.governor.capDbfs, 0)}</span> dBFS RMS per channel · ${a.governor.policy === 'strict' ? 'strict' : 'owner unlock'} (not editable in the app)</span>
     </div>
     ${!a.governor.armed && a.armError ? html`<${Msg} kind="error" text=${a.armError} fix="Then run the safety check again." />` : null}

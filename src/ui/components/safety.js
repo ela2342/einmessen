@@ -23,6 +23,8 @@ export function SafetyDialog() {
   const armError = useStore((s) => s.audio.armError);
   const ladderSt = useLadderStatus();
   const [ticks, setTicks] = useState({});          // always unticked on open (never pre-ticked)
+  // E-70 / AD §37 ST-1: a SEPARATE control (not part of the checklist), unticked on every open, never persisted (ST-2)
+  const [atRig, setAtRig] = useState(false);
   const close = () => setUi({ dialog: null });
   const verify = useStore((s) => (s.measure.mode === 'verify' && s.measure.verifyDesignId ? (s.designs[s.measure.verifyDesignId] || null) : null));
   if (!session) return null;
@@ -32,7 +34,7 @@ export function SafetyDialog() {
   const ok = items.every((i) => !i.required || ticks[i.id]);
   const start = startLevelLine(session.setup.levelDbfsRms, ladderSt && ladderSt.state === 'ok', PRE_LADDER_MAX_DBFS);
   const noChainGain = chans.every((c) => c.chainGainDb === null || c.chainGainDb === undefined);
-  const confirm = () => { if (!ok) return; if (services.audio.arm() !== false) close(); };   // RT-1: the governor may refuse (shown below)
+  const confirm = () => { if (!ok) return; if (services.audio.arm({ atRig }) !== false) close(); };   // RT-1: the governor may refuse (shown below)
   return html`<${Dialog} heading="Before any sound" onClose=${close} testid="safety-dialog" footer=${html`
       <${Button} kind="quiet" tip="ctl.close-dialog" onClick=${close} testid="safety-cancel">Cancel</${Button}>
       <${Button} kind="primary" tip="ctl.safety-confirm" disabled=${ok ? false : verify ? 'Tick every required box first.' : 'Tick the first and the third box first.'} onClick=${confirm} testid="safety-confirm">I've checked — enable output</${Button}>`}>
@@ -51,6 +53,12 @@ export function SafetyDialog() {
       </ul>` : null}
       <div><span class="dim" data-tip="term.hard-cap" data-term="term.hard-cap" tabindex="0">Limit:</span> <span class="num">${num(gov.capDbfs, 0)}</span> dBFS RMS per channel.${' '}
         <span class="dim" data-tip="term.level-ladder" tabindex="0">Start level:</span> <span class="num" data-testid="safety-start-level">${num(start.value, start.note ? 0 : 1)}</span> dBFS RMS${start.note ? ` ${start.note}` : ''}.</div>
+    </div>
+    <div class="at-rig" data-testid="safety-at-rig-box">
+      <label class="check-row" data-tip="ctl.at-rig">
+        <input type="checkbox" checked=${atRig} data-testid="safety-at-rig" onChange=${(e) => setAtRig(e.target.checked)} onKeyDown=${(e) => { if (e.key === 'Enter') e.preventDefault(); }} />
+        <span>I'm at the rig and can reach STOP</span></label>
+      <div class="dim small">${atRig ? 'Starts use the normal short fade after a confirmed level ladder.' : 'Unticked: every start ramps up slowly from −50 dBFS (0.6 dB/s), so there is time to react.'}</div>
     </div>
     ${noChainGain ? html`<div class="msg warn" style="margin-top: var(--sp-3)"><span class="glyph">!</span><span>Output goes straight to this device: any <span class="term" tabindex="0" data-tip="term.chain-gain" data-term="term.chain-gain">attenuation</span> must come after it.</span></div>` : null}
     ${armError ? html`<div class="msg error" role="alert" data-testid="arm-error"><span class="glyph" aria-hidden="true">✕</span><span>${armError}</span></div>` : null}

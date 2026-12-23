@@ -98,6 +98,16 @@ export class PlotGroup {
     root.addEventListener('keydown', this._onKey);
     this._ro = new ResizeObserver(() => this._resize());
     this._ro.observe(root);
+    // D-051 §15.5: a devicePixelRatio change (zoom, another screen) re-renders the canvases even without a size change
+    this._watchDpr = () => {
+      if (typeof matchMedia !== 'function') return;
+      const mq = matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+      const on = () => { mq.removeEventListener('change', on); if (this._dprOff === off) { this._onTheme(); this._watchDpr(); } };
+      const off = () => mq.removeEventListener('change', on);
+      mq.addEventListener('change', on);
+      this._dprOff = off;
+    };
+    this._watchDpr();
     this._onTheme = () => { this.theme = readTheme(); for (const p of this.panels.values()) this._rebuild(p); this._renderLegend(); };
   }
 
@@ -150,6 +160,7 @@ export class PlotGroup {
 
   destroy() {
     this._ro.disconnect();
+    if (this._dprOff) { this._dprOff(); this._dprOff = null; }
     this.root.removeEventListener('keydown', this._onKey);
     for (const p of this.panels.values()) p.u && p.u.destroy();
     this.panels.clear();

@@ -194,7 +194,15 @@ export function createMeasureService({ store, audio, db, toast, getEngine, getLa
   async function plannedDurationS() {
     const eng = await getEngine();
     if (!eng || get().audio.status !== 'open') return null;
-    try { const p = planFor(eng); const tl = eng.timeline(p); return tl.playFrames / p.sampleRate; } catch { return null; }
+    try {
+      const p = planFor(eng); const tl = eng.timeline(p);
+      // E-70/E-70a: the preamble exactly as the governor will play it (strict/atRig, RA-7 sum floor, ladder confirmations)
+      // from the engine (worker-engine plannedPreamble); the UI computes no level or length itself
+      const raw = audio.adapter && audio.adapter.raw;
+      const lad = getLadder ? getLadder() : null;
+      const pre = typeof eng.plannedPreamble === 'function' && raw ? eng.plannedPreamble({ adapter: raw, ladder: lad && lad.handle ? lad.handle : null, plan: p }).preambleS : 0;
+      return pre + tl.recFrames / p.sampleRate;
+    } catch { return null; }
   }
 
   /**

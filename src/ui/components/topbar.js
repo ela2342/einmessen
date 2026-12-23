@@ -75,6 +75,9 @@ export function TopBar() {
   // ACTUAL width (any band kind, any viewport). Measured on the expanded layout: expand again as soon as the full names fit.
   const left = useRef(null);
   const [compact, setCompact] = useState(false);
+  // BUG-054 / §15.1 yield order, MEASURED: 0 = full, 1 = nav numbers, 2 = + venue name short and band extras hidden,
+  // 3 = + band level/clock into the tooltip. STOP and the band's state word never yield.
+  const [yieldLevel, setYieldLevel] = useState(0);
   useEffect(() => {
     const el = left.current;
     if (!el || typeof ResizeObserver === 'undefined') return undefined;
@@ -85,14 +88,20 @@ export function TopBar() {
     };
     // Decide from the EXPANDED layout every time (no remembered width: the cause can shrink, e.g. a band text or font change).
     // While compact, expand tentatively and synchronously, measure, restore: a forced layout, no paint in between.
+    const LEVELS = [[], ['nav-compact'], ['nav-compact', 'band-compact'], ['nav-compact', 'band-compact', 'band-min']];
+    const ALL = ['nav-compact', 'band-compact', 'band-min'];
     const check = () => {
       if (!el.isConnected) return;
       const header = el.parentElement;
-      const wasCompact = header.classList.contains('nav-compact');
-      if (wasCompact) header.classList.remove('nav-compact');
-      const over = excess();
-      if (wasCompact) header.classList.add('nav-compact');
-      setCompact(over > 1);
+      const had = ALL.filter((c) => header.classList.contains(c));
+      // try each level on the live layout (forced layout, no paint in between), take the first that fits
+      let pick = LEVELS.length - 1;
+      for (let i = 0; i < LEVELS.length; i++) {
+        for (const c of ALL) header.classList.toggle(c, LEVELS[i].includes(c));
+        if (excess() <= 1) { pick = i; break; }
+      }
+      for (const c of ALL) header.classList.toggle(c, had.includes(c));
+      setCompact(pick >= 1); setYieldLevel(pick);
     };
     const ro = new ResizeObserver(check);
     const observeAll = () => {
@@ -107,7 +116,8 @@ export function TopBar() {
     check();
     return () => { ro.disconnect(); mo.disconnect(); };
   }, []);
-  return html`<header class=${`topbar${live ? ' live' : ''}${compact ? ' nav-compact' : ''}`} data-testid="topbar" data-nav-compact=${compact ? 'true' : 'false'}>
+  return html`<header class=${`topbar${live ? ' live' : ''}${compact ? ' nav-compact' : ''}${yieldLevel >= 2 ? ' band-compact' : ''}${yieldLevel >= 3 ? ' band-min' : ''}`} data-testid="topbar"
+    data-nav-compact=${compact ? 'true' : 'false'} data-yield=${yieldLevel}>
     <div class="topbar-left" ref=${left}>   <!-- BUG-020: everything here gives way first (shrinks to nothing before STOP or the output state) -->
       <a class="brand" href="#/" data-tip="term.local-only"><span class="dot" aria-hidden="true"></span><span class="brand-name">einmessen</span></a>
       <${SessionMenu} />
@@ -119,7 +129,6 @@ export function TopBar() {
     <div class="topbar-fixed">   <!-- reserved: never shrinks, never covered -->
       <button type="button" class="btn quiet icon help" aria-label="Glossary and shortcuts" data-tip="ctl.help"
         onClick=${() => setUi({ help: { tab: 'glossary', key: null } })} data-testid="help">?</button>
-      <${StopButton} />
     </div>
     <${OutputStatus} />
     ${busy ? html`<div class="busy-line" aria-hidden="true"></div>` : null}

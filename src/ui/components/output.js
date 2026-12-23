@@ -11,7 +11,8 @@ import { bandNow, bandLabel, bandOutsText } from '../services/ladder.js';
 const SLIDER_MAX = -20;
 
 export function StopButton() {
-  return html`<button type="button" class="stop-btn" data-tip="ctl.stop" data-testid="stop" aria-keyshortcuts="Escape"
+  // D-051 (ux-spec §15.1): fixed top-left, above everything, the first tab stop; Esc/Space unchanged
+  return html`<button type="button" class="stop-btn" data-tip="ctl.stop" data-testid="stop" aria-keyshortcuts="Escape" aria-label="STOP all output"
     onClick=${() => services.audio.stopAll('button')}><span aria-hidden="true">■</span> STOP</button>`;
 }
 
@@ -27,7 +28,10 @@ export function OutputStatus() {
   const chans = useStore((s) => s.session?.setup?.channels || []);
   // BUG-047 LD-2: announce only the governor-checked level (max over outputs), never the UI's intended one
   const b = bandNow(a.playing, a.checked, chans);
-  const text = b && (a.outputState === 'playing' || b.checked) ? `Output started: ${b.label}${b.checked ? `, ${num(b.levelDbfs, 1)} dBFS RMS` : ''}${a.playing ? `, ${Math.round(a.playing.durationS)} s` : ''}`
+  // E-70: announce the ramp once (static text), never every level tick
+  const rp = a.checked && a.checked.playing && a.checked.ramp && a.checked.ramp.rampS > 0 ? a.checked.ramp : null;
+  const lvlText = b && b.checked ? (rp ? `, ramping up from ${num(rp.fromDbfs, 0)} to ${num(b.levelDbfs, 1)} dBFS RMS over ${Math.round(rp.rampS)} s` : `, ${num(b.levelDbfs, 1)} dBFS RMS`) : '';
+  const text = b && (a.outputState === 'playing' || b.checked) ? `Output started: ${b.label}${lvlText}${a.playing ? `, ${Math.round(a.playing.durationS)} s` : ''}`
     : a.outputState === 'stopped' ? 'Stopped' : a.outputState === 'refused' ? `Output refused: ${a.refusalText || a.refusal}` : '';
   return html`<div class="sr-only" role="status" aria-live="polite" data-testid="output-status" data-output-state=${a.outputState || 'idle'}
     data-refusal=${a.outputState === 'refused' ? a.refusal : undefined}>${text}</div>`;
@@ -53,7 +57,7 @@ export function OutputPanel() {
 
   // BUG-047 (AD §35): the band shows ONLY the governor-checked program (adapter 'playing' event); the cap separately.
   // It also appears when the engine reports output the UI didn't register (never hide sound).
-  const b = bandNow(a.playing, a.checked, chans);
+  const b = bandNow(a.playing, a.checked, chans, services.audio.nowFrame ? services.audio.nowFrame() : null, a.openInfo?.sampleRate || 48000);
   if (b) {
     const p = a.playing, el = p ? Math.min(p.durationS, (now - p.startedAt) / 1000) : null;
     const outsTip = bandOutsText(b, (x) => num(x, 1));
@@ -61,7 +65,9 @@ export function OutputPanel() {
       data-tip-value=${`${b.label}${b.stepText ? ` (${b.stepText}${b.hpHz ? `, high-passed at ${num(b.hpHz, 0)} Hz` : ''})` : ''}: ${outsTip}${p ? `, ${clock(el)} of ${clock(p.durationS)}` : ''}`}>
       <span class="state"><span aria-hidden="true">●</span> PLAYING</span><span class="state-label">· ${bandLabel(b)}</span>
       <span class=${`chips${b.roles.length > 1 ? ' multi' : ''}`}>${b.roles.map((r, i) => html`<span class=${`chip ch ${chClass(r)}`}>${b.names[i]}</span>`)}</span>
-      <span class="lvl" data-testid="output-band-level">${b.checked ? html`<span class="num">${num(b.levelDbfs, 1)}</span><span class="unit"> dBFS RMS</span>${b.perOut.length > 1 ? html` <span class="dim small lvl-max">max</span>` : null}${b.stepText ? html` <span class="dim small">(${b.stepText})</span>` : null}`
+      ${b.ramp ? html`<span class="ramp-up" data-testid="output-band-ramp" data-tip="term.level-ladder" tabindex="0"
+        data-tip-value=${`The level rises slowly (0.6 dB/s) to ${num(b.ramp.toDbfs, 1)} dBFS RMS, ${Math.ceil(b.ramp.leftS)} s left, so there is time to react. STOP or Esc stops at once.`}>ramping up…<span class="ramp-left"> <span class="num">${Math.ceil(b.ramp.leftS)}</span> s left</span></span>` : null}
+      <span class="lvl" data-testid="output-band-level">${b.checked ? html`<span class="num">${num(b.levelDbfs, 1)}</span><span class="unit"> dBFS RMS</span>${b.ramp ? html` <span class="dim small lvl-extra">→ ${num(b.ramp.toDbfs, 0)}</span>` : b.perOut.length > 1 ? html` <span class="dim small lvl-max lvl-extra">max</span>` : null}${b.stepText ? html` <span class="dim small lvl-extra">(${b.stepText})</span>` : null}`
         : html`<span class="num">—</span><span class="dim small"> between steps</span>`}</span>
       <span class="dim small cap-sep" data-tip="term.hard-cap" tabindex="0">cap <span class="num">${num(g.capDbfs, 0)}</span></span>
       ${p ? html`<span class="bar" aria-hidden="true"><span style=${`width:${(100 * el / p.durationS).toFixed(1)}%`}></span></span>

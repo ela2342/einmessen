@@ -95,6 +95,10 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     syncGovernor();
     // engine events: context lost/closed/suspended → stop; errors (gate trip, device lost, tab hidden) → stop + banner;
     // any disarm by the engine (e.g. heartbeat trip) → the checklist must be completed again (UI follows the governor)
+    // BUG-051: a plugged-in device or the mic grant refreshes the list without a reload (once a list exists)
+    a.on && a.on('devicechange', () => { if (get().audio.devices.outputs.length || get().audio.permission === 'granted') listDevices().catch(() => {}); });
+    try { a.on && a.on('permissionchange', (st) => { setAudio((x) => ({ ...x, permission: st })); if (st === 'granted') listDevices().catch(() => {}); }); }
+    catch { /* adapters without this event (sim, mock, older engines) */ }
     // BUG-047 (AD §35): the safety display shows only the governor-checked program of the adapter ('playing' event)
     a.on && a.on('playing', (ev) => setAudio((x) => ({ ...x, checked: ev && ev.playing ? ev : null })));
     a.on && a.on('state', (st) => {
@@ -335,8 +339,43 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
 
   async function listDevices() {
     const d = await adapter.listDevices();
-    setAudio((a) => ({ ...a, devices: d }));
+    // BUG-051: the browser names devices only after the mic grant, so named devices also mean "granted" (a fallback when
+    // the adapter can't report the permission state); unnamed ones mean it hasn't been asked (or was refused).
+    const named = [...d.inputs, ...d.outputs].some((x) => x.label);
+    setAudio((a) => ({ ...a, devices: d, permission: named ? 'granted' : a.permission === 'denied' ? 'denied' : (a.adapterKind === 'webaudio' ? 'prompt' : a.permission) }));
     return d;
+  }
+
+  /** BUG-051: the mic permission as the adapter reports it ('granted'|'prompt'|'denied'|'unknown'); sim/mock = 'granted'. */
+  async function refreshPermission() {
+    const raw = adapter && adapter.raw;
+    let st = get().audio.adapterKind === 'webaudio' ? get().audio.permission : 'granted';
+    if (raw && typeof raw.permissionState === 'function') { try { st = await raw.permissionState(); } catch { /* keep */ } }
+    if (st === 'unknown' && raw && typeof raw.requestPermission === 'function') st = 'prompt';   // can be asked: offer the button
+    setAudio((a) => ({ ...a, permission: st }));
+    if (st === 'granted' && !get().audio.devices.outputs.length) await listDevices().catch(() => {});
+    return st;
+  }
+
+  /** Only on the "Allow microphone access" click: the adapter's short getUserMedia (no output, tracks stopped at once). */
+  async function requestPermission() {
+    const raw = adapter && adapter.raw;
+    if (!raw || typeof raw.requestPermission !== 'function') return { ok: false, reason: 'not-available' };
+    let st;
+    try { st = await raw.requestPermission(); } catch (e) { st = e && (e.name === 'NotAllowedError' || e.code === 'denied') ? 'denied' : 'prompt'; }
+    setAudio((a) => ({ ...a, permission: st }));
+    if (st === 'granted') await listDevices().catch(() => {});   // the list gets its names without a reload
+    return { ok: st === 'granted', state: st };
+  }
+
+  /** Close audio (UX: a visible control): stop, disarm, close the devices. Starts nothing; Open audio works again after. */
+  async function closeAudio() {
+    stopAll('close');
+    disarm();
+    closeProgramme();
+    try { if (adapter && adapter.close) await adapter.close(); } catch { /* closing never fails visibly */ }
+    setAudio((a) => ({ ...a, status: 'closed', openInfo: null, checked: null, error: null, errorCode: null, liveAmbient: null }));
+    syncGovernor();
   }
 
   async function open({ outputId, inputId, inputChannel = 0 }) {
@@ -382,13 +421,17 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
   }
 
   /** Before-any-sound checklist confirmed: arm the governor (never starts output). */
-  function arm() {
+  /**
+   * `atRig` (E-70 / AD §37 ST-2): the dialog's separate "I'm at the rig and can reach STOP" box, for THIS arming only. Never
+   * stored anywhere (setting, IDB, session, URL); every arming without it is strictRamp (the default).
+   */
+  function arm({ atRig = false } = {}) {
     const sel = get().audio.selected;
     if (!sel) return false;
     const key = (adapter.deviceKey && adapter.deviceKey()) || deviceKey(sel.outputId, sel.inputId);
     // RT-1 / AD TG-1: arming always hands the governor the topology (legacy sessions: the equivalent one)
     const topo = effectiveTopology(get().session);
-    try { adapter.governor.arm(key, topo ? { topology: topo } : {}); }
+    try { adapter.governor.arm(key, { ...(topo ? { topology: topo } : {}), ...(atRig === true ? { strictRamp: false } : {}) }); }   // qe-allow-atrig: the separate at-rig control, this arming only (AD ST-2/PG-2)
     catch (e) {
       setAudio((a) => ({ ...a, armError: armErrorText(e) }));
       syncGovernor();
@@ -449,7 +492,9 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     setLadderSource: (fn) => { ladderSource = fn; },
     /** Is output on `out` covered by a valid ladder? (no source configured = no ladder rule, e.g. the UI mock) */
     hasLadder: (out) => !ladderSource || !!ladderSource('identify', out),
-    init, stopAll, start, blockReason, beginExternal, countdown, onStop: (fn) => { stopListeners.add(fn); return () => stopListeners.delete(fn); }, setLevel, setTrim, onSessionOpened, restoreLevel, listDevices, open, arm, disarm,
+    init, stopAll, start, blockReason, beginExternal, countdown, onStop: (fn) => { stopListeners.add(fn); return () => stopListeners.delete(fn); }, setLevel, setTrim, onSessionOpened, restoreLevel, listDevices, refreshPermission, requestPermission, closeAudio, open, arm, disarm,
+    /** E-70: the adapter's frame clock (display of the ramp only); null when audio is closed. */
+    nowFrame: () => { try { return adapter && adapter.raw && adapter.raw.nowFrame ? adapter.raw.nowFrame() : null; } catch { return null; } },
     get adapter() { return adapter; }, get source() { return adapterSource; }, LEVEL_DEFAULT,
   };
 }

@@ -86,3 +86,14 @@ test('autoLabel: accessible name = visible text + tip title (QE pass 4 a11y)', a
   assert.equal(autoLabel('', 'metric.measured-full-period'), 'Measured (steady state, full period)');
   assert.equal(autoLabel('  x ', 'no.such.key'), 'x');
 });
+
+test('D-051: a tooltip never overlaps the STOP rect (moves below it, else right of it)', () => {
+  const vp = { width: 1440, height: 900 }, tip = { width: 300, height: 60 };
+  const stop = { left: 8, top: 4, right: 128, bottom: 40 };
+  const p = placeTip({ top: 4, bottom: 40, left: 8, width: 120 }, tip, vp, stop);   // STOP's own tip
+  assert.ok(p.top >= stop.bottom, JSON.stringify(p));
+  const q = placeTip({ top: 50, bottom: 70, left: 10, width: 40 }, tip, vp, stop);   // something just below STOP: top would hit it
+  const overlap = q.left < stop.right && q.left + 300 > stop.left && q.top < stop.bottom && q.top + 60 > stop.top;
+  assert.equal(overlap, false, JSON.stringify(q));
+  assert.deepEqual(placeTip({ top: 400, bottom: 420, left: 700, width: 100 }, tip, vp, stop), placeTip({ top: 400, bottom: 420, left: 700, width: 100 }, tip, vp), 'no change far away');
+});

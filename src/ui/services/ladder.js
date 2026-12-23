@@ -91,8 +91,10 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
     const plan = planFor(eng);
     const cap = audio.adapter.governor.policy.capDbfsRms;
     const steps = ladderSteps(cap, eng.LADDER_STEPS_DBFS ? [...eng.LADDER_STEPS_DBFS] : undefined);
-    const k = { stepS: eng.LADDER_STEP_S, gapS: eng.LADDER_GAP_S, ambientS: eng.LADDER_AMBIENT_S };
-    return { plan, steps, totalS: ladderDurationS(plan.channels.length, steps.length, k) };
+    // E-70: the engine's own duration (ramp per channel + the joint step); the old step formula made the backstop fire early
+    const totalS = typeof eng.ladderDurationS === 'function' ? eng.ladderDurationS(plan.channels.length, cap)
+      : ladderDurationS(plan.channels.length, steps.length, { stepS: eng.LADDER_STEP_S, gapS: eng.LADDER_GAP_S, ambientS: eng.LADDER_AMBIENT_S });
+    return { plan, steps, totalS };
   }
 
   async function plannedInfo() {
@@ -118,10 +120,29 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
     const handle = audio.beginExternal({ kind: 'ladder', label: 'Level ladder', outs, levelDbfs: x.steps[x.steps.length - 1], durationS: x.totalS,
       outputEndsS: x.totalS + 1 }, () => myCtl.abort());
     setL(() => ({ phase: 'running', invalidated: null, rows: Object.fromEntries(outs.map((o) => [o, { steps: [], status: 'pending' }])), current: { out: outs[0], step: 0 },
-      steps: x.steps, error: null, startedAt: Date.now(), totalS: x.totalS }));
+      steps: x.steps, error: null, startedAt: Date.now(), totalS: x.totalS, ramp: null, joint: outs.length > 1 ? { status: 'pending' } : null }));
     let res;
     try {
       res = await eng.runLevelLadder({ adapter: audio.adapter.raw, client, channels: x.plan.channels, signal: myCtl.signal,
+        // E-70: the ramp between the two holds (every 0.5 s); out null = the joint step with all channels
+        onRamp: (rp) => {
+          if (ctl !== myCtl) return;
+          setL((l) => {
+            const rows = { ...l.rows };
+            if (rp.out === null || rp.out === undefined) { for (const o of outs) if (rows[o].status === 'running') rows[o] = { ...rows[o], status: 'ok' }; }
+            else {
+              for (const o of outs) if (o !== rp.out && rows[o].status === 'running') rows[o] = { ...rows[o], status: 'ok' };
+              // the live mic level of the running hold (index 0 = start hold, last = top hold), kept until the engine's
+              // onStep result for that hold arrives (it reports both when the driver's program ends)
+              const live = [...(rows[rp.out].live || [])];
+              if (rp.phase === 'hold' && Number.isFinite(rp.rmsDbfs)) live[0] = rp.rmsDbfs;
+              if (rp.phase === 'top' && Number.isFinite(rp.rmsDbfs)) live[Math.max(1, (l.steps || []).length - 1)] = rp.rmsDbfs;
+              rows[rp.out] = { ...rows[rp.out], status: 'running', live };
+            }
+            const joint = rp.out === null || rp.out === undefined ? { status: 'running', levelDbfs: rp.levelDbfs, micDbfs: rp.rmsDbfs, phase: rp.phase } : l.joint || null;
+            return { ...l, rows, joint, ramp: { out: rp.out ?? null, outs: rp.outs, levelDbfs: rp.levelDbfs, micDbfs: rp.rmsDbfs, phase: rp.phase } };
+          });
+        },
         onStep: (st) => {
           if (ctl !== myCtl) return;
           setL((l) => {
@@ -141,11 +162,12 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
       cur = { handle: res.handle, token: raw.sessionToken, policy: raw.governor && raw.governor.policy, summary: res.summary, atMs: Date.now() };
       // the summary is the reference for the next session (AE); never accepted back as a handle
       store.set((st) => (st.session ? { ...st, session: { ...st.session, setup: { ...st.session.setup, levelLadder: { ...res.summary, at: new Date(cur.atMs).toISOString() } } } } : st));
-      setL((l) => ({ ...l, phase: 'done', rows: Object.fromEntries(Object.entries(l.rows).map(([o, r]) => [o, { ...r, status: 'ok' }])), current: null }));
+      setL((l) => ({ ...l, phase: 'done', rows: Object.fromEntries(Object.entries(l.rows).map(([o, r]) => [o, { ...r, status: 'ok' }])), current: null, ramp: null,
+        joint: l.joint ? { ...l.joint, status: 'ok' } : (outs.length > 1 ? { status: 'ok' } : null) }));
       return { ok: true };
     }
     const err = ladderAbortText(res, nameOf);
-    setL((l) => ({ ...l, phase: 'failed', current: null, error: err,
+    setL((l) => ({ ...l, phase: 'failed', current: null, ramp: null, joint: l.joint && l.joint.status === 'running' && res.channel === null ? { ...l.joint, status: 'failed' } : l.joint, error: err,
       rows: Object.fromEntries(Object.entries(l.rows).map(([o, r]) => [o, Number(o) === res.channel ? { ...r, status: 'failed' } : r])) }));
     return { ok: false, reason: err.text, code: res.code };
   }
@@ -164,21 +186,37 @@ const KIND_LABEL = { plan: 'Measurement', pink: 'Pink noise', 'live-tf': 'Live T
  * Between ladder steps (or before the first chunk) nothing is checked → levelDbfs null ("—").
  * → { label, levelDbfs, perOut: [{ out, name, levelDbfs }], outs, names, roles, stepText, hpHz, checked } | null
  */
-export function bandNow(playing, checked, channels = []) {
+/**
+ * E-70: where the strictRamp preamble stands NOW, from the governor-checked program's `ramp` (playing event) and the
+ * adapter's frame clock: { ramping, levelDbfs, leftS, toDbfs } | null (no ramp, or already at the target).
+ */
+export function rampNow(checked, nowFrame, fs = 48000) {
+  const r = checked && checked.playing ? checked.ramp : null;
+  if (!r || !Number.isFinite(r.rampEndFrame) || !Number.isFinite(nowFrame) || !(fs > 0)) return null;
+  if (nowFrame >= r.rampEndFrame) return null;
+  const rampStart = r.rampEndFrame - (r.rampS || 0) * fs;
+  const t = Math.max(0, (nowFrame - rampStart) / fs);
+  const lv = Math.min(r.toDbfs, r.fromDbfs + (r.rateDbPerS || 0) * t);
+  return { ramping: true, levelDbfs: nowFrame < rampStart ? r.fromDbfs : lv, leftS: Math.max(0, (r.rampEndFrame - nowFrame) / fs), toDbfs: r.toDbfs };
+}
+
+export function bandNow(playing, checked, channels = [], nowFrame = null, fs = 48000) {
   const live = !!(checked && checked.playing);
   if (!playing && !live) return null;
   const ch = (o) => channels.find((c) => c.out === o);
   const nameOf = (o) => (ch(o) && ch(o).name) || `out ${o + 1}`;
   const roleOf = (o) => (ch(o) && ch(o).role) || String(o + 1);
   const label0 = playing ? playing.label : (KIND_LABEL[checked.kind] || 'Output');
-  if (!live) return { label: label0, levelDbfs: null, perOut: [], outs: [], names: [], roles: [], stepText: null, hpHz: null, checked: false };
+  if (!live) return { label: label0, levelDbfs: null, perOut: [], outs: [], names: [], roles: [], stepText: null, hpHz: null, checked: false, ramp: null };
   const outs = [...checked.outs];
   const perOut = outs.map((o) => ({ out: o, name: nameOf(o), levelDbfs: checked.levelDbfsRms[o] }));
   const lv = perOut.map((x) => x.levelDbfs).filter(Number.isFinite);
   const st = checked.ladderStep || null;
+  const ramp = rampNow(checked, nowFrame, fs);   // E-70: during the preamble the band shows the level playing now
   return {
+    ramp,
     label: st ? `${st.verify ? 'Verify ladder' : 'Level ladder'} ${nameOf(st.out)}` : label0,
-    levelDbfs: lv.length ? Math.max(...lv) : null, perOut, outs, names: outs.map(nameOf), roles: outs.map(roleOf),
+    levelDbfs: ramp ? ramp.levelDbfs : lv.length ? Math.max(...lv) : null, perOut, outs, names: outs.map(nameOf), roles: outs.map(roleOf),
     stepText: st ? (st.probe ? 'tweeter probe' : `step ${st.index}`) : null, hpHz: st && Number.isFinite(st.hpHz) ? st.hpHz : null, checked: true,
   };
 }

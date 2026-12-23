@@ -73,8 +73,9 @@ function SplBlock({ live, size }) {
   const clip = slm?.clipAt;
   const chs = useStore((s) => s.session?.setup?.channels || []);
   // ux-spec §5.6 dock: "● Ladder Sub · −41 dBFS · step 4"; BUG-047: level and step only from the checked 'playing' event
-  const bn = bandNow(a.playing, a.checked, chs);
+  const bn = bandNow(a.playing, a.checked, chs, services.audio && services.audio.nowFrame ? services.audio.nowFrame() : null, a.openInfo?.sampleRate || 48000);
   const run = !bn ? null : a.playing && a.playing.kind === 'measure' ? `● RUN ${a.playing.label.replace(/^Measure /, '')}`
+    : bn.ramp ? `● ${bn.label.replace(/^Level ladder/, 'Ladder')} · ramping up ${num(bn.levelDbfs, 0)} dBFS`
     : bn.stepText ? `● ${bn.label.replace(/^Level ladder/, 'Ladder')} · ${num(bn.levelDbfs, 0)} dBFS · ${bn.stepText}`
       : `● ${bn.label}`;
   return html`<div class="dock-spl" data-testid="dock-spl">
@@ -162,7 +163,7 @@ function DashStatus() {
     return () => { on = false; };
   }, [d && d.id, d && d.result && d.result.createdAt, tick]);
   const lines = statusLines({
-    band: bandNow(a.playing, a.checked, session.setup.channels || []), playingKind: a.playing ? a.playing.kind : null,
+    band: bandNow(a.playing, a.checked, session.setup.channels || [], services.audio && services.audio.nowFrame ? services.audio.nowFrame() : null, a.openInfo?.sampleRate || 48000), playingKind: a.playing ? a.playing.kind : null,
     policy: a.governor.policy, capDbfs: a.governor.capDbfs, sampleRate: a.status === 'open' && a.openInfo ? a.openInfo.sampleRate : null,
     cal: !!session.setup.micCalId, ladder: lad, variant: d ? { id: d.id, label: d.label, latencyMs: lat } : null,
     design: !d?.result ? null : stale ? { state: 'stale', what: designChangeWhat(d.params, services.design.currentParams(d.id)) } : { state: 'current' },
@@ -199,7 +200,7 @@ function useDockHeightVar() {
 
 export function Dock() {
   const dockRef = useDockHeightVar();
-  const size = useStore((s) => s.ui.dockSize || (typeof window !== 'undefined' && window.innerHeight >= 820 ? 'normal' : 'strip'));
+  const size = useStore((s) => s.ui.dockSize || (typeof window !== 'undefined' && (s.ui.vh ?? window.innerHeight) >= 820 && (s.ui.vw ?? window.innerWidth) >= 900 ? 'normal' : 'strip'));   // §15.3
   const open = useStore((s) => s.audio.status === 'open');
   const adapterKind = useStore((s) => s.audio.adapterKind);
   const hasSession = useStore((s) => !!s.session);
@@ -430,7 +431,7 @@ export function Dock() {
 /** `\` toggles strip ↔ normal (ux-spec §12.2). */
 export function dockKey(e) {
   if (e.key !== '\\') return false;
-  const cur = store.get().ui.dockSize || (window.innerHeight >= 820 ? 'normal' : 'strip');
+  const cur = store.get().ui.dockSize || (window.innerHeight >= 820 && window.innerWidth >= 900 ? 'normal' : 'strip');
   const v = cur === 'strip' ? 'normal' : 'strip';
   setUi({ dockSize: v }); services.db && services.db.setSetting('dockSize', v);
   return true;

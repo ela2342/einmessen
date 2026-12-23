@@ -159,12 +159,14 @@ function GuidanceLine() {
 
 function Progress({ pr, what = null }) {
   const total = pr.blocks * pr.M;
-  const played = Math.max(0, pr.elapsedS - pr.prerollS);
+  const pre = Number.isFinite(pr.preambleS) ? pr.preambleS : 0;   // E-70: the strictRamp preamble comes before the pre-roll
+  const ramping = pr.elapsedS < pre;
+  const played = Math.max(0, pr.elapsedS - pre - pr.prerollS);
   const seg = Math.min(total, Math.floor(played / pr.segS));
   const left = Math.max(0, pr.totalS - pr.elapsedS);
   const blk = Math.min(pr.blocks, Math.floor(seg / pr.M) + 1), sIn = (seg % pr.M) + 1;
   return html`<div class="progress" data-testid="measure-progress">
-    <div class="progress-head" data-testid=${what ? 'run-header' : undefined}><span class="progress-what">${what ? html`${what} · ` : null}<span class="term" tabindex="0" data-tip="term.block" data-term="term.block">Block</span> <span class="num">${blk}/${pr.blocks}</span>${' · '}<span class="term" tabindex="0" data-tip="term.segment" data-term="term.segment">segment</span> <span class="num">${Math.min(sIn, pr.M)}/${pr.M}</span></span>
+    <div class="progress-head" data-testid=${what ? 'run-header' : undefined}><span class="progress-what">${what ? html`${what} · ` : null}${ramping ? html`<span class="ramp-up" data-testid="measure-ramping" data-tip="term.level-ladder" tabindex="0" data-tip-value="The level rises slowly (0.6 dB/s) before the measurement starts, so there is time to react.">ramping up… <span class="num">${Math.ceil(pre - pr.elapsedS)}</span> s</span>${' · '}` : null}<span class="term" tabindex="0" data-tip="term.block" data-term="term.block">Block</span> <span class="num">${blk}/${pr.blocks}</span>${' · '}<span class="term" tabindex="0" data-tip="term.segment" data-term="term.segment">segment</span> <span class="num">${Math.min(sIn, pr.M)}/${pr.M}</span></span>
       <span><span class="num">${clock(left)} left</span>${what ? html` · <span class="dim">Esc stops</span>` : null}</span></div>
     <div class="segments" role="progressbar" aria-valuemin="0" aria-valuemax=${total} aria-valuenow=${seg} aria-label="Captured segments">
       ${Array.from({ length: total }, (_, i) => html`<span class=${`seg${i < seg ? ' done' : i === seg ? ' current' : ''}${i % pr.M === 0 ? ' block-start' : ''}`}></span>`)}

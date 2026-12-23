@@ -56,6 +56,7 @@ a { color: var(--primary); }
 
 .collapsed-strip { display: flex; flex-direction: column; align-items: center; padding-top: var(--sp-2); }
 
+@media (min-width: 1920px) { :root { --rail-w: 280px; --inspector-w: 360px; } }   /* D-051 §15.2 XL (dock: components.css) */
 @media (max-width: 1439px) { :root { --rail-w: 220px; --inspector-w: 288px; } }
 @media (max-width: 1279px) {
   .workspace, .workspace.rail-collapsed, .workspace.inspector-collapsed, .workspace.rail-collapsed.inspector-collapsed {
@@ -88,3 +89,13 @@ a { color: var(--primary); }
 html { color-scheme: dark; }   /* dark native scrollbars and form controls */
 .rail > .section-title:first-of-type { padding-right: 32px; }
 .inspector > .section-title:first-of-type { padding-left: 34px; }
+
+/* D-051 §15.4: no page-level horizontal scroll at any width ≥ 800 (scrolling happens inside the main area only) */
+html, body { overflow-x: hidden; }
+.app { min-width: 0; width: 100%; }
+/* §15.2: below 800 × 600 a non-blocking notice under the top bar */
+.min-size-notice { display: none; }
+@media (max-width: 799px), (max-height: 599px) {
+  .min-size-notice { display: flex; align-items: center; gap: var(--sp-2); padding: 4px var(--sp-3); background: var(--warn-bg); color: var(--text); font-size: var(--fs-small); }
+  .min-size-notice.dismissed { display: none; }
+}

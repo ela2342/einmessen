@@ -66,20 +66,20 @@
   /* Typography */
   --font-ui:  system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-num: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;  /* bundled woff2 from mugge, OFL */
-  --fs-micro: 10.5px;  /* axis ticks */
-  --fs-small: 11.5px;  /* captions, status bar, units */
-  --fs-base:  13px;    /* body, controls, tables */
-  --fs-mid:   15px;    /* section headings, card titles */
-  --fs-large: 18px;    /* guidance heading */
-  --fs-hero:  28px;    /* big readouts (meter value, countdown) */
-  --lh:       1.4;
+  --fs-micro: 0.65625rem;  /* axis ticks */
+  --fs-small: 0.71875rem;  /* captions, status bar, units */
+  --fs-base:  0.8125rem;    /* body, controls, tables */
+  --fs-mid:   0.9375rem;    /* section headings, card titles */
+  --fs-large: 1.125rem;    /* guidance heading */
+  --fs-hero:  1.75rem;    /* big readouts (meter value, countdown) */
+  --lh:       1.4;   /* D-051 §15.5: type in rem (scales with the root font size); breakpoints stay in px */
 
   /* Spacing (4px grid) */
   --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 20px; --sp-6: 24px; --sp-8: 32px;
   --radius-s: 3px; --radius: 5px; --radius-l: 8px;
 
   /* Sizes */
-  --topbar-h: 44px; --guide-h: 32px; --statusbar-h: 24px;
+  --topbar-h: max(44px, 2.75rem); --guide-h: 32px; --statusbar-h: 24px;
   --rail-w: 248px; --inspector-w: 320px;
   --ctl-h: 28px;            /* dense controls on fine pointers */
   --hit-min: 28px;
@@ -88,5 +88,5 @@
   --dur-fast: 120ms; --dur: 200ms;
   --ease: cubic-bezier(.2, .7, .2, 1);
 }
-@media (pointer: coarse) { :root { --ctl-h: 40px; --hit-min: 44px; --fs-base: 14px; } }
+@media (pointer: coarse) { :root { --ctl-h: 40px; --hit-min: 44px; --fs-base: 0.875rem; } }
 @media (prefers-reduced-motion: reduce) { :root { --dur-fast: 0ms; --dur: 0ms; } }

@@ -97,14 +97,20 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 .badge.ok { color: var(--ok); } .badge.warn { color: var(--warn); } .badge.error { color: var(--error); } .badge.stale { color: var(--stale); }
 .badge.progress { color: var(--text-dim); }
 .topbar .spacer { flex: 1; min-width: 0; }
-.topbar .help { margin-right: var(--sp-1); }
+.topbar .help { margin-right: var(--sp-2); }
 
-/* STOP: unique (ux-spec §5.1) */
-.stop-btn { width: 96px; height: 32px; flex: none; border: 0; border-radius: var(--radius); background: var(--stop); color: #fff;
-  font-weight: 800; letter-spacing: .06em; cursor: pointer; margin: 0 var(--sp-2) 0 var(--sp-1); display: inline-flex; align-items: center;
-  justify-content: center; gap: 6px; }
+/* STOP: unique, D-051 / ux-spec §15.1: fixed TOP-LEFT, above everything (dialogs, drawers, menus, toasts, tooltips), never
+   scrolled, clipped, covered or wrapped away at any size, zoom or font size. rem-sized; the top bar reserves its space. */
+:root { --stop-w: 6.5rem; --stop-h: 2.25rem; --stop-gap: 0.5rem; }                     /* 104×36 below 1280 */
+@media (min-width: 1280px) { :root { --stop-w: 7.5rem; } }                              /* 120×36 at ≥ 1280 */
+@media (pointer: coarse) { :root { --stop-w: max(7.5rem, 120px); --stop-h: max(2.75rem, 44px); } }   /* ≥ 120×44 for touch */
+.stop-btn { position: fixed; top: max(0px, calc((var(--topbar-h) - var(--stop-h)) / 2)); left: 6px; z-index: 2147483000;   /* CSS px: within 8 px of (0,0) at any font size (§15.6) */
+ 
+  width: var(--stop-w); height: var(--stop-h); flex: none; border: 0; border-radius: var(--radius); background: var(--stop); color: #fff;
+  font-weight: 800; letter-spacing: .06em; cursor: pointer; margin: 0; display: inline-flex; align-items: center;
+  justify-content: center; gap: 6px; white-space: nowrap; font-size: 1rem; line-height: 1; box-shadow: 0 0 0 2px var(--bg-panel); }
 .stop-btn:hover { background: var(--stop-hover); }
-@media (pointer: coarse) { .stop-btn { min-width: 96px; height: 44px; } }
+.topbar { padding-left: calc(var(--stop-w) + 2 * var(--stop-gap)); }   /* the top bar's content starts right of STOP */
 
 /* guide strip */
 .guide { height: var(--guide-h); display: flex; align-items: center; gap: var(--sp-3); padding: 0 var(--sp-3); background: var(--bg);
@@ -296,6 +302,7 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 @container topbar (max-width: 1100px) {
   .output-panel.live .lvl, .output-panel .cap { display: none; }   /* the level goes first (UX R7) */
   .output-panel.live .chips.multi { display: none; }   /* BUG-050: all-driver chips of a run; a single chip names the speaker and stays */
+  .output-panel.live .ramp-left { display: none; }   /* E-70: "ramping up…" stays, the seconds move into its tooltip */
   .topbar.live .learning-chip { display: none; }
 }
 @container topbar (max-width: 960px) {
@@ -350,10 +357,13 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 .verdict { margin: var(--sp-2) 0; }
 .guide.two { height: auto; min-height: var(--guide-h); padding: 4px var(--sp-3); }
 .guide .why { display: block; }
+/* D-051 §15.3: below 820 px tall the guide strip keeps one line (the why-line goes to the tooltip/title) */
+@media (max-height: 819px) { .guide.two { height: var(--guide-h); padding: 0 var(--sp-3); } .guide .why { display: none; } }
 
 /* ---------------------------------------------------------------- monitor dock (ux-spec §12) */
 :root { --dock-h: 200px; --dock-strip-h: 48px; --dock-spl-w: 264px; --fs-spl: 72px; --fs-spl-strip: 32px; }
 @media (max-width: 1279px) { :root { --dock-spl-w: 216px; --fs-spl: 56px; } }
+@media (min-width: 1920px) { :root { --dock-h: 240px; --fs-spl: 96px; } }   /* D-051 §15.2 XL */
 @media (max-width: 1023px) { :root { --dock-h: 160px; --dock-spl-w: 180px; --fs-spl: 48px; } }
 .dock { display: grid; grid-template-columns: var(--dock-spl-w) minmax(0, 1fr); height: var(--dock-h); border-top: 1px solid var(--border-strong);
   background: var(--bg-panel); min-width: 0; }
@@ -595,3 +605,21 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 .dash-caption { display: flex; align-items: flex-start; gap: 4px; margin: 2px 0 4px; }
 .dash-caption > span { flex: 1; }
 .dash-caption .caption-x { padding: 0 4px; line-height: 1; }
+
+/* E-70: the strictRamp preamble in the output band */
+.output-panel .ramp-up { flex: none; white-space: nowrap; color: var(--warn); font-weight: 600; }
+/* E-70 ladder: hold · ramp · hold per driver, then one joint row */
+.ladder-grid.ramps .lg-ramp { color: var(--text-dim); }
+.ladder-grid.ramps .lg-ramp.now { color: var(--warn); font-weight: 600; }
+.lg-joint .lg-joint-cell { grid-column: span 3; text-align: center; }
+.lg-joint [role=rowheader] { white-space: nowrap; }
+
+/* E-70 ST-1: the at-rig box is visually separate from the routine checklist */
+.at-rig { margin-top: var(--sp-3); padding: var(--sp-2) var(--sp-3); border: 1px dashed var(--border-strong); border-radius: var(--radius); }
+
+/* BUG-054 / §15.1 measured yielding beyond the nav numbers (topbar data-yield 2/3) */
+.topbar.band-compact .session-btn { max-width: 96px; }
+.topbar.band-compact .output-panel .lvl-extra, .topbar.band-compact .output-panel .ramp-left,
+.topbar.band-compact .output-panel .bar, .topbar.band-compact .output-panel .chips.multi { display: none; }
+.topbar.band-min .output-panel .lvl, .topbar.band-min .output-panel .clock, .topbar.band-min .output-panel .chips,
+.topbar.band-min .learning-chip, .topbar.band-min .brand .brand-name { display: none; }

@@ -32,14 +32,25 @@ function applyAutoLabel(n) {
   if (!n.hasAttribute('role')) n.setAttribute('role', 'note');
 }
 
-/** Pure placement: above by default, flip below if no room, clamp horizontally. Returns {left, top, side}. */
-export function placeTip(anchor, tip, viewport) {
+/**
+ * Pure placement: above by default, flip below if no room, clamp horizontally. `avoid` (D-051 §15.1: the STOP rect) is a
+ * forbidden area: a tip that would overlap it moves below it, else to its right. Returns {left, top, side}.
+ */
+export function placeTip(anchor, tip, viewport, avoid = null) {
   let side = 'top';
   let top = anchor.top - tip.height - OFFSET;
   if (top < 4) { side = 'bottom'; top = anchor.bottom + OFFSET; }
   if (side === 'bottom' && top + tip.height > viewport.height - 4) { side = 'top'; top = Math.max(4, anchor.top - tip.height - OFFSET); }
   let left = anchor.left + anchor.width / 2 - tip.width / 2;
   left = Math.max(4, Math.min(left, viewport.width - tip.width - 4));
+  if (avoid) {
+    const hits = (l, t) => l < avoid.right && l + tip.width > avoid.left && t < avoid.bottom && t + tip.height > avoid.top;
+    if (hits(left, top)) {
+      const below = avoid.bottom + OFFSET;
+      if (below + tip.height <= viewport.height - 4 && !hits(left, below)) { top = below; side = 'bottom'; }
+      else left = Math.min(Math.max(left, avoid.right + OFFSET), viewport.width - tip.width - 4);
+    }
+  }
   return { left: Math.round(left), top: Math.round(top), side };
 }
 
@@ -83,7 +94,8 @@ export function installTooltips(doc = document, { isLearning = () => false, onEx
     const a = current.getBoundingClientRect();
     el.style.left = '0px'; el.style.top = '0px';
     const r = el.getBoundingClientRect();
-    const p = placeTip(a, r, { width: doc.documentElement.clientWidth, height: doc.documentElement.clientHeight });
+    const stop = doc.querySelector('[data-testid=stop]');   // D-051: never over STOP
+    const p = placeTip(a, r, { width: doc.documentElement.clientWidth, height: doc.documentElement.clientHeight }, stop ? stop.getBoundingClientRect() : null);
     el.style.left = `${p.left}px`; el.style.top = `${p.top}px`; el.dataset.side = p.side;
   }
   function hide() {

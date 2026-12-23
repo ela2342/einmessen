@@ -12,6 +12,7 @@ import { FREQ_PRESETS, levelMatchOffset, interpLog } from '../plot/data.js';
 import { num, clock, ms as fmtMs } from '../format.js';
 import { chClass } from '../state/selectors.js';
 import { SnapshotButton, SnapshotChips, snapshotSeries } from './snapshots.js';
+import { rampNow } from '../services/ladder.js';
 import { predictionKeyFor } from '../services/design.js';
 import { legacyDriverId } from '../state/topology.js';
 import { engine } from '../services/engine.js';
@@ -72,6 +73,9 @@ export function LiveTfMain() {
   const ch = chans.find((c) => c.out === out) || chans[0];
   const role = ch ? ch.role : String(out + 1);
   const running = lt.phase === 'running';
+  // E-70: no Extend while chunk A is still ramping up (the engine refuses 'extend-during-ramp'); from the checked program only
+  const checkedNow = useStore((s) => s.audio.checked);
+  const rampNowV = running ? rampNow(checkedNow, services.audio.nowFrame ? services.audio.nowFrame() : null, store.get().audio.openInfo?.sampleRate || 48000) : null;
   const level = session.setup.levelDbfsRms + (ch?.trimDb || 0);
   const why = running ? 'The live TF is running.' : services.liveTf ? services.liveTf.blockReason(out) : 'The live TF engine is not available.';
   // §13.3 Compare ▾ (component state; only the snapshots persist)
@@ -150,7 +154,8 @@ export function LiveTfMain() {
         source=${{ layer: 'tf', driverId: did, out, averaging: String(lt.averaging ?? 4) }} onClick=${() => services.liveTf && services.liveTf.userAction()} />
       <${Button} kind="quiet small" tip="term.reference-trace" testid="live-compare" aria-expanded=${cmpOpen}
         onClick=${() => { services.liveTf && services.liveTf.userAction(); setCmpOpen(!cmpOpen); }}>Compare ▾</${Button}>
-      ${running ? html`<${Button} kind="" tip="ctl.live-extend" testid="live-extend" onClick=${(e) => { const r = services.liveTf.extendFromButton(e); if (!r.ok) store.set((s) => ({ ...s, liveTf: { ...(s.liveTf || {}), error: r.reason } })); }}>+120 s</${Button}>
+      ${running ? html`<${Button} kind="" tip="ctl.live-extend" testid="live-extend"
+        disabled=${rampNowV ? `Wait until the level has ramped up (${Math.ceil(rampNowV.leftS)} s).` : false} onClick=${(e) => { const r = services.liveTf.extendFromButton(e); if (!r.ok) store.set((s) => ({ ...s, liveTf: { ...(s.liveTf || {}), error: r.reason } })); }}>+120 s</${Button}>
         <span class="num small" data-testid="live-status">frame ${Math.max(0, Math.floor((Date.now() - lt.startedAt) / 1000 / (lt.periodS || 1.365)))} · ${clock(left)} left</span>` : null}
       ${!running && lt.stopReason ? html`<span class="dim small" data-testid="live-stopped">${lt.stopReason === 'level-change'
         ? html`Stopped: level changed to <span class="num">${Number.isFinite(lt.stopLevelDbfs) ? num(lt.stopLevelDbfs, 1) : '—'}</span> dBFS. Start again to continue.`
