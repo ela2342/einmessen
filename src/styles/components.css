@@ -567,3 +567,12 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 .gm-list .swatch { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 4px; background: var(--ch, var(--ch-other)); }
 @media (max-width: 1100px) { .gm { grid-template-columns: 1fr; } .gm-preview { border-left: 0; padding-left: 0; border-top: 1px solid var(--border); padding-top: var(--sp-2); } }
 .outputs-bar .outs-search { width: 11em; height: 24px; }
+/* §10.2.4 / §14 snapshots: legend chips under the RTA title (palette swatch, dashed like the trace) */
+.diff-head .snap-btn { text-transform: none; letter-spacing: 0; }
+.snap-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 2px 4px; }
+.snap-chip { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--border); border-radius: var(--radius-s); padding: 0 4px; }
+.snap-chip .swatch { width: 14px; height: 0; border-top: 2px dashed var(--ch, var(--ch-other)); }
+.snap-chip.off { opacity: .45; } .snap-chip.off .snap-toggle { text-decoration: line-through; }
+.snap-chip .snap-toggle, .snap-chip .snap-del { border: 0; background: transparent; color: var(--text); cursor: pointer; padding: 0 2px; font: inherit; }
+.snap-chip .snap-del { color: var(--text-dim); } .snap-chip .snap-del:hover { color: var(--error); }
+.snap-chip .snap-name { width: 10em; height: 20px; }

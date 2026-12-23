@@ -5,7 +5,7 @@
 import { stripDiagnostics } from './strip.js';
 
 export const DB_NAME = 'einmessen';
-export const DB_VERSION = 2;   // v2: `exports` store (architecture §13.4)
+export const DB_VERSION = 3;   // v2: `exports` store (architecture §13.4); v3: `traces` store (§14 reference traces)
 export const SCHEMA_VERSION = 1;
 
 /** Object stores and indexes, exactly per architecture §6. */
@@ -17,13 +17,14 @@ export const STORES = {
   profiles: { keyPath: 'id', indexes: {} },
   settings: { keyPath: 'key', indexes: {} },
   exports: { keyPath: 'id', indexes: { sessionId: 'sessionId', designId: 'designId' } },
+  traces: { keyPath: 'id', indexes: { sessionId: 'sessionId' } },   // §14: RTA / live-TF snapshots, own store (principle 8)
 };
 
 /**
  * Record migrations: MIGRATIONS[store][n] upgrades a record from schemaVersion n to n + 1 (pure function).
  * v1 has none. Add an entry per store when a record schema changes, and bump SCHEMA_VERSION.
  */
-export const MIGRATIONS = { sessions: {}, measurements: {}, designs: {}, micCals: {}, profiles: {}, settings: {}, exports: {} };
+export const MIGRATIONS = { sessions: {}, measurements: {}, designs: {}, micCals: {}, profiles: {}, settings: {}, exports: {}, traces: {} };
 
 export class StoreError extends Error {
   constructor(code, message, cause) { super(message || code); this.name = 'StoreError'; this.code = code; if (cause) this.cause = cause; }
@@ -72,8 +73,9 @@ export function upgradeDatabase(db, oldVersion) {
     const os = db.createObjectStore(name, { keyPath: spec.keyPath });
     for (const [iname, path] of Object.entries(spec.indexes)) os.createIndex(iname, path, { unique: false });
   };
-  if (oldVersion < 1) for (const name of Object.keys(STORES)) if (name !== 'exports') create(name);
+  if (oldVersion < 1) for (const name of Object.keys(STORES)) if (name !== 'exports' && name !== 'traces') create(name);
   if (oldVersion < 2) create('exports');
+  if (oldVersion < 3) create('traces');
 }
 
 /**
@@ -124,6 +126,7 @@ class Db {
     this.micCals = new Collection(this, 'micCals');
     this.profiles = new Collection(this, 'profiles');
     this.exports = new Collection(this, 'exports');
+    this.traces = new Collection(this, 'traces');
   }
 
   async _run(store, mode, fn) {
@@ -143,6 +146,7 @@ class Db {
   listMeasurements(sessionId) { return this.measurements.listBy('sessionId', sessionId); }
   listDesigns(sessionId) { return this.designs.listBy('sessionId', sessionId); }
   listExports(sessionId) { return this.exports.listBy('sessionId', sessionId); }
+  listTraces(sessionId) { return this.traces.listBy('sessionId', sessionId); }
 
   async getSetting(key, fallback = undefined) {
     const r = await this._run('settings', 'readonly', (s) => req(s.get(key)));
@@ -153,9 +157,9 @@ class Db {
   }
 
   /** Save a session with its measurements/designs atomically (one transaction). */
-  async saveAll({ session, measurements = [], designs = [], micCals = [], profiles = [], exports: exportsList = [] }) {
+  async saveAll({ session, measurements = [], designs = [], micCals = [], profiles = [], exports: exportsList = [], traces = [] }) {
     const batch = [['sessions', session ? [session] : []], ['measurements', measurements], ['designs', designs.map(stripDiagnostics)],
-      ['micCals', micCals], ['profiles', profiles], ['exports', exportsList]];
+      ['micCals', micCals], ['profiles', profiles], ['exports', exportsList], ['traces', traces]];
     for (const [n, list] of batch) {   // validate everything before the transaction: a half-written batch can't happen
       for (const r of list) {
         if (!r || typeof r.id !== 'string' || !r.id || r.schemaVersion !== SCHEMA_VERSION) throw new StoreError('bad-record', `${n}: bad record`);
@@ -177,24 +181,25 @@ class Db {
   async loadSession(id) {
     const session = await this.sessions.get(id);
     if (!session) return null;
-    const [measurements, designs, exportsList] = await Promise.all([this.listMeasurements(id), this.listDesigns(id), this.listExports(id)]);
+    const [measurements, designs, exportsList, traces] = await Promise.all([this.listMeasurements(id), this.listDesigns(id), this.listExports(id), this.listTraces(id)]);
     const calIds = new Set([session.setup?.micCalId, ...measurements.map((m) => m.micCalId)].filter(Boolean));
     const micCals = (await Promise.all([...calIds].map((c) => this.micCals.get(c)))).filter(Boolean);
     // profiles are reusable across sessions; the ones made from this session's designs belong to its export
     const designIds = new Set(designs.map((d) => d.id));
     const profiles = (await this.profiles.list()).filter((p) => designIds.has(p.sourceDesignId));
-    return { session, measurements, designs, micCals, profiles, exports: exportsList };
+    return { session, measurements, designs, micCals, profiles, exports: exportsList, traces };
   }
 
-  /** Delete a session and its measurements and designs (mic cals and profiles are shared, kept). */
+  /** Delete a session and its measurements, designs, exports and traces (mic cals and profiles are shared, kept). */
   async deleteSession(id) {
-    const [ms, ds, es] = await Promise.all([this.listMeasurements(id), this.listDesigns(id), this.listExports(id)]);
+    const [ms, ds, es, ts] = await Promise.all([this.listMeasurements(id), this.listDesigns(id), this.listExports(id), this.listTraces(id)]);
     try {
-      const tx = this.db.transaction(['sessions', 'measurements', 'designs', 'exports'], 'readwrite');
+      const tx = this.db.transaction(['sessions', 'measurements', 'designs', 'exports', 'traces'], 'readwrite');
       tx.objectStore('sessions').delete(id);
       ms.forEach((m) => tx.objectStore('measurements').delete(m.id));
       ds.forEach((d) => tx.objectStore('designs').delete(d.id));
       es.forEach((e) => tx.objectStore('exports').delete(e.id));
+      ts.forEach((t) => tx.objectStore('traces').delete(t.id));
       await done(tx);
     } catch (e) { throw mapError(e); }
   }

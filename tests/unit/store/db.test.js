@@ -112,3 +112,21 @@ test('designs are stored without DesignResult.diagnostics', async () => {
   await db.saveAll({ designs: [{ ...d, id: 'D2' }] });
   for (const id of ['D1', 'D2']) { const r = await db.designs.get(id); assert.ok(!('diagnostics' in r.result)); assert.equal(r.result.latencyMaxMs, 1); }
 });
+
+test('v3: own `traces` store (index sessionId); upgrading a v2 database adds it; load/delete include traces', async () => {
+  const { upgradeDatabase } = await import('../../../src/store/db.js');
+  // a v2 database gets exactly the new store on upgrade (no re-create of the old ones)
+  const created = [];
+  upgradeDatabase({ createObjectStore: (n) => { created.push(n); return { createIndex: () => {} }; } }, 2);
+  assert.deepEqual(created, ['traces']);
+  const { db } = await fresh();
+  const tr = (id, sessionId) => ({ schemaVersion: 1, id, sessionId, kind: 'rta', name: id, at: '2026-12-23T12:00:00.000Z', source: { layer: 'rta' },
+    fHz: new Float32Array([20, 40]), db: new Float32Array([-60, -61]), calibrated: false, micCalSha: null, hidden: false });
+  await db.saveAll({ session: session('S1', '2026-12-23T12:00:00Z'), traces: [tr('T1', 'S1'), tr('T2', 'S1')] });
+  await db.traces.put(tr('T9', 'S9'));
+  const loaded = await db.loadSession('S1');
+  assert.deepEqual(loaded.traces.map((t) => t.id).sort(), ['T1', 'T2']);
+  assert.ok(loaded.traces[0].fHz instanceof Float32Array);
+  await db.deleteSession('S1');
+  assert.deepEqual((await db.traces.list()).map((t) => t.id), ['T9'], 'another session\'s trace stays');
+});

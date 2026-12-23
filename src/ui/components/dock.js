@@ -15,7 +15,8 @@ import { ladderNow } from '../services/ladder.js';
 import { channelCurves } from '../analyze/compute.js';
 import { exportState, fitRange, resultNaming } from '../services/design.js';
 import { channelName } from '../plot/styles.js';
-import { chClass } from '../state/selectors.js';
+import { SnapshotButton, SnapshotChips, snapshotSeries } from './snapshots.js';
+import { chClass, diffRefChip } from '../state/selectors.js';
 
 const SLOTS = ['ls', 'leq', 'peak'];
 
@@ -163,12 +164,18 @@ export function Dock() {
   useEffect(() => {
     if (!open || !services.audio.adapter) { setLive(null); return undefined; }
     let last = 0;
-    const sub = subscribeLive(services.audio.adapter, (x) => { if (x.meter) for (const fn of liveMeterListeners) fn(x.meter); const t = performance.now(); if (hidden.current || t - last < 66) return; last = t; setLive(x); },   // ≤ 15 fps
+    let amb;   // BUG-044: the live worker's ambient status ('ok' | 'stale' | 'missing') for Setup §5, only on change
+    const sub = subscribeLive(services.audio.adapter, (x) => {
+      if (x.meter) for (const fn of liveMeterListeners) fn(x.meter);
+      const st = x.rta && x.rta.ambient ? x.rta.ambient.status : undefined;
+      if (st !== undefined && st !== amb) { amb = st; store.set((s) => ({ ...s, audio: { ...s.audio, liveAmbient: st } })); }
+      const t = performance.now(); if (hidden.current || t - last < 66) return; last = t; setLive(x);
+    },   // ≤ 15 fps
       { weighting: splSetting.weighting, time: splSetting.time });
     services.live = sub;
     const vis = () => { hidden.current = document.visibilityState === 'hidden'; };
     document.addEventListener('visibilitychange', vis);
-    return () => { sub.unsubscribe(); services.live = null; document.removeEventListener('visibilitychange', vis); };
+    return () => { sub.unsubscribe(); services.live = null; store.set((s) => ({ ...s, audio: { ...s.audio, liveAmbient: null } })); document.removeEventListener('visibilitychange', vis); };
   }, [open, adapterKind, splSetting.weighting, splSetting.time]);
   // §12.4 Measure, idle: the last take of the selected position, per driver (1/6 oct), as the context lane
   const takeId = useStore((s) => {
@@ -196,6 +203,7 @@ export function Dock() {
   const progOpen = useStore((s) => !!(s.audio.programme && s.audio.programme.channels && !s.audio.programme.lost && !s.audio.programme.error));
   const [respDriver, setRespDriver] = useState('all');
   const [diffOn, setDiffOn] = useState(false);
+  const traces = useStore((s) => s.traces);   // §14 snapshots (dashboard RTA / Diff)
   const [respShow, setRespShow] = useState({ measured: true, predicted: true, target: true });
   const ctx0 = useMemo(() => contextFor(store.get()), [ctxKey]);
   // §13.2: while a live TF runs, its response is the context on every view (selected automatically; a context change)
@@ -242,7 +250,7 @@ export function Dock() {
     const ph = s.measure.phase;
     return s.route === 'setup' || ph === 'countdown' || ph === 'playing' ? rn : null;
   });
-  const ambient = runAmbient || (setupNoise ? { fHz: setupNoise.fHz, dbfs: setupNoise.spectrum, calibrated: false, setup: true } : null);
+  const ambient = runAmbient || (setupNoise ? { fHz: setupNoise.fHz, dbfs: setupNoise.spectrum, calibrated: !!setupNoise.calibrated && !!setupNoise.micCalSha, setup: true } : null);
   const channels = useStore((s) => s.session?.setup?.channels || []);
   // live lane: mic RTA as delivered (calibrated in the worker after setMicCal, architecture §13.1) + output lines
   const livePanels = useMemo(() => {
@@ -258,10 +266,13 @@ export function Dock() {
     }
     const pr = progOpen ? live?.programme?.rta : null;   // only while a programme input is open (the last event stays cached)
     if (pr && pr.fHz) s.push({ id: 'programme', role: 'programme', channelRole: 'programme', source: 'live', x: pr.fHz, y: pr.dbfs, label: 'programme' });
-    if (ambient && ambient.fHz) {
-      // same scale as the mic trace: calibrate the uncalibrated ambient exactly when the live RTA is calibrated
-      const y = rta && rta.calibrated && micCal && eng && eng.display ? eng.display.applyCal({ db: ambient.dbfs }, ambient.fHz, micCal).db : ambient.dbfs;
-      s.push({ id: 'ambient', role: 'ambient-ref', channelRole: 'noise', source: 'live', x: ambient.fHz, y, label: ambient.setup ? 'room noise (Setup)' : 'ambient (pre-roll)' });
+    // BUG-044: the live worker's in-memory room noise on this RTA's own bands (current cal) wins over the stored history
+    const liveAmb = ambient && ambient.setup && rta && rta.ambient && rta.ambient.dbfs && rta.ambient.status !== 'missing' ? { fHz: rta.fHz, dbfs: rta.ambient.dbfs, calibrated: !!rta.calibrated, setup: true, stale: rta.ambient.status === 'stale' } : null;
+    const amb = liveAmb || ambient;
+    if (amb && amb.fHz) {
+      // same scale as the mic trace: calibrate an uncalibrated ambient exactly when the live RTA is calibrated (never twice)
+      const y = !amb.calibrated && rta && rta.calibrated && micCal && eng && eng.display ? eng.display.applyCal({ db: amb.dbfs }, amb.fHz, micCal).db : amb.dbfs;
+      s.push({ id: 'ambient', role: 'ambient-ref', channelRole: 'noise', source: 'live', x: amb.fHz, y, label: amb.setup ? `room noise (Setup${amb.stale ? ', out of date' : ''})` : 'ambient (pre-roll)' });
     }
     const overlays = limitedBands(rta);
     if (stimulus) {
@@ -291,12 +302,8 @@ export function Dock() {
     const diffMode = diffOn && !diffWhy;
     const tau = pd ? Math.round(pd.tauS) : 15;
     const warns = (pd && pd.warnings) || [];
-    // ux-spec §10.2.4 noise-reference chip: no Setup room noise → link; Setup room noise but no Diff reference yet → interim, no link
-    const setupNoise = !!store.get().session?.roomNoise;
-    const noRef = warns.includes('ambient-missing'), oldRef = !noRef && (warns.includes('ambient-stale') || warns.includes('ambient-mismatch'));
-    const refChip = noRef ? (setupNoise ? { text: 'noisy bands aren’t hidden yet (Diff needs its own noise reference, coming)', link: false }
-      : { text: 'no room-noise reference: noisy bands aren’t hidden', link: true })
-      : oldRef ? { text: 'noise reference out of date: noisy bands may show', link: true } : null;
+    // BUG-044 (architecture §13.2): the chip follows the live worker's in-memory ambient ('ok' | 'stale' | 'missing')
+    const refChip = pd ? diffRefChip({ status: pd.ambient, warnings: warns, roomNoise: store.get().session?.roomNoise || null }) : null;
     // UX: the room noise is recorded with the music OFF, so the dashboard only links to Setup §5 and starts nothing
     const toNoise = () => { setUi({ disclosures: { ...store.get().ui.disclosures, 'setup.noise': true }, setupFocus: 'noise' }); location.hash = '#/setup'; };
     const diffAbout = 'Approximate magnitude from programme (power ratio): no phase, no coherence, biased by room noise and reverb.';   // ux-spec v1.28 §10.2.4, verbatim
@@ -305,10 +312,11 @@ export function Dock() {
       : html`<div class="diff-wrap"><div class="small diff-label" data-testid="dash-diff-label"><span class="dim">≈ magnitude from programme · not a measurement</span>
             <span class="info-i" data-tip="term.rta-diff" data-tip-value=${diffAbout} tabindex="0" aria-label="About the mic − programme curve">ⓘ</span>
             ${refChip ? html`<span class="status warn" data-tip="term.room-noise" tabindex="0" data-testid="dash-diff-noref">! ${refChip.text}</span>` : null}
-            ${refChip && refChip.link ? html`<button type="button" class="btn quiet small" data-tip="term.room-noise" data-tip-value="Opens Setup → Room noise. Turn the music off first; nothing starts by itself." data-testid="dash-diff-to-noise" onClick=${toNoise}>Record it in Setup (music off)</button>` : null}</div>
-          <${PlotStack} panels=${[{ id: 'diff', kind: 'mag', height: 1, yRange: diffYRange(pd.diffDb), unit: 'dB', series: [{ id: 'diff', role: 'rta-diff', channelRole: 'programme', source: 'live', x: pd.fHz, y: pd.diffDb, label: 'mic − programme' }] }]}
+            ${refChip && refChip.link ? html`<button type="button" class="btn quiet small" data-tip="term.room-noise" data-tip-value="Opens Setup → Room noise. Turn the music off first; nothing starts by itself." data-testid="dash-diff-to-noise" onClick=${toNoise}>${refChip.link}</button>` : null}</div>
+          <${PlotStack} panels=${[{ id: 'diff', kind: 'mag', height: 1, yRange: diffYRange(pd.diffDb), unit: 'dB', series: [{ id: 'diff', role: 'rta-diff', channelRole: 'programme', source: 'live', x: pd.fHz, y: pd.diffDb, label: 'mic − programme' }, ...snapshotSeries(traces, 'diff')] }]}
             xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${false} syncKey="dash" heading="Mic − programme" testid="dash-diff-plot" /></div>`;
-    const livePlot = open && livePanels.length ? html`<${PlotStack} panels=${livePanels.map((p) => ({ ...p, height: 1 }))} xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${false} syncKey="dash" heading="RTA" testid="dash-rta" />`
+    const dashLive = livePanels.map((p, i) => ({ ...p, height: 1, ...(i === 0 ? { series: [...p.series, ...snapshotSeries(traces, 'rta')] } : {}) }));
+    const livePlot = open && livePanels.length ? html`<${PlotStack} panels=${dashLive} xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${false} syncKey="dash" heading="RTA" testid="dash-rta" />`
       : html`<div class="lane-empty dim small">${open ? 'Waiting for the live spectrum…' : 'Audio not open — open it in Setup to see SPL and the live spectrum. The dashboard plays nothing.'}</div>`;
     // §10.2.5: driver selector, trace toggles, deviation readout
     const roles = ctx ? [...new Set(ctx.series.filter((x) => x.role === 'before').map((x) => x.channelRole))] : [];
@@ -332,7 +340,11 @@ export function Dock() {
               : html`<span data-tip="term.rta" tabindex="0">FFT RTA</span> <span class="dim small">· 1/3 oct · Slow · dBFS</span>`}
             <button type="button" class="chip toggle diff-chip" aria-pressed=${diffMode} data-tip="term.rta-diff" data-testid="dash-diff"
               aria-disabled=${diffWhy ? 'true' : undefined} data-tip-reason=${diffWhy || undefined}
-              onClick=${() => { if (!diffWhy) setDiffOn(!diffOn); }}>Diff</button></div>
+              onClick=${() => { if (!diffWhy) setDiffOn(!diffOn); }}>Diff</button>
+            <${SnapshotButton} mode=${diffMode ? 'diff' : 'rta'} source=${diffMode ? { layer: 'programme-diff', bands: 6, averaging: tau } : { layer: 'rta', bands: 3, weighting: 'Z', averaging: 'S' }}
+              ev=${() => (diffMode ? pd : live?.rta)}
+              why=${diffMode ? (diffReady ? null : 'Wait until the Diff is running.') : (open && live?.rta ? null : 'Open audio first: there is no live spectrum to freeze.')} /></div>
+            <${SnapshotChips} mode=${diffMode ? 'diff' : 'rta'} />
             <div class="dash-plot">${diffMode ? diffPlot : livePlot}</div></div>
           <div class="dash-panel"><div class="tile-title resp-head"><span data-tip="term.context-lane" tabindex="0">Response</span><span class="dim small resp-of">· ${ctx ? ctx.label : '—'}</span>
             ${ctx ? html`<select class="select slim" aria-label="Response driver" data-tip="term.context-lane" value=${respDriver} onChange=${(e) => setRespDriver(e.target.value)}>

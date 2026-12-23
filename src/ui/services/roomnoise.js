@@ -1,8 +1,9 @@
-// Setup §5 "Record room noise (10 s, silent)": capture only, no output (engine recordRoomNoise). The result goes into
-// session.roomNoise and feeds the mic meter's "dB above room", the SNR guide, the countdown reference "room noise (Setup)"
-// and the Setup live-lane trace. Uncalibrated dBFS (the same scale as the mic meter and the live RTA without a cal).
+// Setup §5 "Record room noise (10 s, silent)": capture only, no output. BUG-044 (architecture §13.2, AE): ONE capture
+// through the live pipeline (live.captureAmbient) feeds both the 1/3-oct SNR baseline and the Diff's 1/6-oct noise
+// reference; the per-bin ambient stays in the live worker's memory for this audio session only. session.roomNoise keeps
+// only the small summary (1/3-oct dB, at, micCalSha, dbfsRms) as history. Without a live pipeline: engine recordRoomNoise.
 
-export function createRoomNoiseService({ store, audio, getEngine }) {
+export function createRoomNoiseService({ store, audio, getEngine, getLive = () => null }) {
   let ctl = null, client = null;
   const get = () => store.get();
   const setRn = (patch) => store.set((s) => ({ ...s, roomNoiseRec: { ...(s.roomNoiseRec || {}), ...patch } }));
@@ -27,11 +28,19 @@ export function createRoomNoiseService({ store, audio, getEngine }) {
     const offStop = audio.onStop(() => my.abort());   // STOP/Esc also cancels a recording
     setRn({ phase: 'recording', startedAt: Date.now(), durationS, error: null });
     let r;
-    try { r = await eng.recordRoomNoise({ adapter: audio.adapter.raw, client, durationS, bands: 3, signal: my.signal }); }
-    catch (e) { r = { ok: false, code: e && e.code, message: e && e.message ? e.message : String(e) }; }
+    const live = getLive();
+    const cap = live && live.engineLive && typeof live.engineLive.captureAmbient === 'function' ? live.engineLive : null;
+    try {
+      if (cap) {
+        // the live capture can't be cancelled mid-way; a STOP only discards its result (nothing plays either way)
+        const res = await cap.captureAmbient(durationS);
+        r = my.signal.aborted ? { ok: false, code: 'aborted' } : { ok: true, ...res, spectrum: res.db || res.spectrum, live: true };
+      } else r = await eng.recordRoomNoise({ adapter: audio.adapter.raw, client, durationS, bands: 3, signal: my.signal });
+    } catch (e) { r = { ok: false, code: e && e.code, message: e && e.message ? e.message : String(e) }; }
     finally { offStop(); if (ctl === my) ctl = null; }
     if (!r || !r.ok) { setRn({ phase: 'failed', error: r?.code === 'aborted' ? 'Stopped — nothing saved.' : `Recording failed: ${r?.message || r?.code || 'unknown'}` }); return { ok: false, reason: r?.message }; }
-    const rn = { dbfsRms: r.dbfsRms, spectrum: Float32Array.from(r.spectrum), fHz: Float32Array.from(r.fHz), bands: r.bands, at: r.at || new Date().toISOString(), calibrated: !!r.calibrated };
+    const rn = { dbfsRms: r.dbfsRms, spectrum: Float32Array.from(r.spectrum), fHz: Float32Array.from(r.fHz), bands: r.bands || 3, at: r.at || new Date().toISOString(),
+      calibrated: !!r.calibrated && !!r.micCalSha, micCalSha: r.calibrated ? r.micCalSha || null : null, ...(r.live ? { live: true } : {}) };
     store.set((s) => (s.session ? { ...s, session: { ...s.session, roomNoise: rn } } : s));
     setRn({ phase: 'done', error: null });
     return { ok: true, roomNoise: rn };

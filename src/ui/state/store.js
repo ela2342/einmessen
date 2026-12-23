@@ -43,6 +43,7 @@ export function initialState() {
     sessions: [],                      // recent sessions for the landing page (summaries)
     measurements: {},
     designs: {},
+    traces: {},                        // §14 reference traces (snapshots) of the open session, keyed by id
     micCal: null,
     audio: {
       adapterKind: 'webaudio', status: 'closed', devices: { inputs: [], outputs: [] }, openInfo: null, permission: 'unknown',

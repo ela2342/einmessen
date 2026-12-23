@@ -1,12 +1,12 @@
 // Session export/import as one store-only zip (architecture §6, US-005, AD A-7):
-//   session.json = { format: 'einmessen-session', formatVersion: 1, exportedAt, session, measurements, designs, micCals, profiles }
+//   session.json = { format: 'einmessen-session', formatVersion: 1, exportedAt, session, measurements, designs, micCals, profiles, exports, traces }
 //   arrays/<n>.f32 | arrays/<n>.f64 = raw little-endian typed arrays, referenced as { "$array": "arrays/<n>.f32", "length": n }
 // Lossless: arrays round-trip bit-identically; non-finite numbers are encoded as { "$num": "NaN"|"Infinity"|"-Infinity" }
 // (JSON would turn them into null). Pure: no DOM, no IndexedDB.
 
 import { writeZip, readZip } from './zip.js';
 import { stripDiagnostics } from './strip.js';
-import { ID_REFERENCES, validateSession, validateMicCal } from '../contracts/session.js';
+import { ID_REFERENCES, validateSession, validateMicCal, validateTrace } from '../contracts/session.js';
 import { validateMeasurement } from '../contracts/measurement.js';
 
 export const SESSION_FORMAT = 'einmessen-session';
@@ -80,6 +80,7 @@ export async function exportSession(data, { includeRecordings = true, date = new
     micCals: data.micCals || [],
     profiles: data.profiles || [],
     exports: data.exports || [],
+    traces: data.traces || [],   // §14 reference traces (own IDB store)
   }, arrays);
   const entries = [{ name: 'session.json', data: JSON.stringify(doc) }, ...arrays];
   const blob = await writeZip(entries, { date });
@@ -150,6 +151,7 @@ export function importSession(input, { existingIds = new Set(), newId = () => gl
     micCals: data.micCals || [],
     profiles: data.profiles || [],
     exports: data.exports || [],
+    traces: data.traces || [],
     exportedAt: data.exportedAt,
   };
   if (validate) validateImport(out);
@@ -164,6 +166,7 @@ function validateImport(d) {
   add('session', validateSession(d.session));
   d.measurements.forEach((m, i) => add(`measurement ${m && m.positionId ? m.positionId : i}`, validateMeasurement(m)));
   d.micCals.forEach((c, i) => add(`mic calibration ${i}`, validateMicCal(c)));
+  (d.traces || []).forEach((t, i) => add(`snapshot ${t && t.name ? t.name : i}`, validateTrace(t)));
   if (problems.length) throw new CodecError('invalid', `The session file is damaged or incompatible: ${problems.slice(0, 5).join('; ')}`);
 }
 
@@ -194,7 +197,7 @@ function forEachRef(data, visit) {
 /** Remap colliding entity ids in place; returns old → new for the ids that changed. */
 export function remapIds(data, existingIds, newId) {
   const has = typeof existingIds === 'function' ? existingIds : (id) => existingIds.has(id);
-  const own = [data.session, ...data.measurements, ...data.designs, ...data.micCals, ...data.profiles, ...(data.exports || [])].map((r) => r && r.id);
+  const own = [data.session, ...data.measurements, ...data.designs, ...data.micCals, ...data.profiles, ...(data.exports || []), ...(data.traces || [])].map((r) => r && r.id);
   const idMap = new Map();
   for (const id of own) if (typeof id === 'string' && has(id) && !idMap.has(id)) idMap.set(id, newId());
   if (!idMap.size) return idMap;

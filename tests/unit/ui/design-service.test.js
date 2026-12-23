@@ -125,3 +125,14 @@ test('BUG-042: manual-alignment keys that match no driver of the params topology
   assert.equal(it.action.kind, 'manual-alignment');
   assert.deepEqual(unmatchedAlignment(null), []);
 });
+
+test('resetParam prunes containers it leaves empty (no stray alignment.manual {} → not "modified", same fingerprint)', async () => {
+  const { createDesignService } = await import('../../../src/ui/services/design.js');
+  const { createStore, initialState } = await import('../../../src/ui/state/store.js');
+  const st = createStore({ ...initialState(), designs: { D1: { id: 'D1', overrides: { target: { shelfDb: 6 } } } }, design: { ...initialState().design, history: {} } });
+  const svc = createDesignService({ store: st, db: null, toast: () => {}, loadClient: async () => ({}) });
+  svc.setParam('D1', 'alignment.manual.ghost', { delaySamples: 1, polarity: 1 });
+  assert.deepEqual(st.get().designs.D1.overrides.alignment, { manual: { ghost: { delaySamples: 1, polarity: 1 } } });
+  svc.resetParam('D1', 'alignment.manual.ghost');
+  assert.deepEqual(st.get().designs.D1.overrides, { target: { shelfDb: 6 } });
+});

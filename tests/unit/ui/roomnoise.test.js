@@ -32,3 +32,32 @@ test('room noise: refused before audio is open; recorded in sim without any outp
   assert.equal(store.get().roomNoiseRec.phase, 'done');
   await bridge.close();
 });
+
+test('BUG-044: with a live pipeline, ONE live.captureAmbient feeds both (the Diff ambient stays in the worker); only the 1/3-oct summary is stored', { skip, timeout: 60000 }, async () => {
+  const store = createStore({ ...initialState(), session: makeSession('t') });
+  const audio = createAudioService({ store, toast: () => {} });
+  const bridge = await createEngineBridge(eng, 'sim', { speed: 400 });
+  audio.init(bridge, 'engine');
+  const d = await audio.listDevices();
+  await audio.open({ outputId: d.outputs[0].id, inputId: d.inputs[0].id });
+  const live = eng.createLive({ mode: 'inline' });
+  live.attach(audio.adapter.raw);
+  let calls = 0;
+  const engineLive = { captureAmbient: (s) => { calls++; return live.captureAmbient(s); } };
+  const rn = createRoomNoiseService({ store, audio, getEngine: async () => eng, getLive: () => ({ engineLive }) });
+  const r = await rn.record(1);
+  assert.ok(r.ok, r.reason);
+  assert.equal(calls, 1, 'one capture');
+  const s = store.get().session.roomNoise;
+  assert.equal(s.bands, 3); assert.ok(s.spectrum instanceof Float32Array && s.spectrum.length === s.fHz.length);
+  assert.ok(Number.isFinite(s.dbfsRms)); assert.equal(s.live, true);
+  assert.equal(s.diffAmbient, undefined, 'the per-bin ambient is never persisted');
+  // the live worker now holds it: a programme-diff subscription reports it (status ok), not 'missing'
+  let st = null;
+  const off = live.subscribe({ layer: 'rta', bands: 3, weighting: 'Z', averaging: 'S' }, (e) => { if (e.ambient) st = e.ambient.status; });
+  await new Promise((res) => setTimeout(res, 1500));
+  off();
+  assert.equal(st, 'ok');
+  live.close && live.close();
+  await bridge.close();
+});

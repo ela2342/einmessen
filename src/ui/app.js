@@ -29,6 +29,7 @@ import { createLadderService } from './services/ladder.js';
 import { createRoomNoiseService } from './services/roomnoise.js';
 import { createLiveTfService } from './services/livetf.js';
 import { createVerifyService } from './services/verify.js';
+import { createTracesService } from './services/traces.js';
 import { engine } from './services/engine.js';
 import { Button } from './components/ui.js';
 
@@ -162,8 +163,9 @@ async function boot() {
   services.design = createDesignService({ store, db, toast, loadClient: () => import('../design/client.js') });
   services.measure = createMeasureService({ store, audio: services.audio, db, toast, getEngine: engine, getLadder: () => services.ladder && services.ladder.current() });
   services.ladder = createLadderService({ store, audio: services.audio, getEngine: engine, planFor: (eng) => services.measure.planFor(eng) });
-  services.roomNoise = createRoomNoiseService({ store, audio: services.audio, getEngine: engine });
+  services.roomNoise = createRoomNoiseService({ store, audio: services.audio, getEngine: engine, getLive: () => services.live });   // BUG-044: one capture via the live worker
   services.verify = createVerifyService({ store, audio: services.audio, getEngine: engine, design: services.design, db, toast });
+  services.traces = createTracesService({ store, db, toast });   // §14 reference traces (snapshots)
   services.liveTf = createLiveTfService({ store, audio: services.audio, getEngine: engine, getLadder: () => services.ladder && services.ladder.current(),
     getLive: () => services.live && services.live.engineLive });
   services.audio.onWatchdog(() => services.ladder.invalidate('watchdog'));

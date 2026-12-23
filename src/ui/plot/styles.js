@@ -62,6 +62,7 @@ export const TRACE_STYLES = {
   programme: { width: 1.5, dash: [6, 3], alpha: 1, colour: 'programme', label: 'programme', order: 1 },   // §10.5 --trace-programme
   'rta-diff': { width: 2, dash: null, alpha: 1, colour: 'programme', label: 'mic − programme', order: 1 },   // §10.2 Diff (P1)
   'peak-hold': { width: 1.5, dash: [2, 3], alpha: 0.6, colour: 'target', label: 'peak hold', order: 6 },   // UX M6: dotted 2-3 at 60 %
+  snapshot: { width: 1.5, dash: [5, 3], alpha: 0.85, colour: 'channel', label: 'snapshot', order: 3 },   // §14 reference trace (palette by s.palette)
 };
 
 export function readTheme(el = document.documentElement) {

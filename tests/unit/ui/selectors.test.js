@@ -56,3 +56,17 @@ test('guide strip: one next action along the primary path; actions only navigate
   assert.match(nextGuide(all).text, /Design/);
   for (const g of [nextGuide(st), nextGuide(armed), nextGuide(all)]) assert.deepEqual(Object.keys(g.action), ['route', 'label']);
 });
+
+test('BUG-044: Diff noise-reference chip by live ambient status; age text', async () => {
+  const { diffRefChip, agoText } = await import('../../../src/ui/state/selectors.js');
+  const now = Date.parse('2026-12-23T12:40:00Z');
+  const rn = { at: '2026-12-23T12:05:00Z' };
+  assert.equal(diffRefChip({ status: 'ok', roomNoise: rn, nowMs: now }), null);
+  assert.deepEqual(diffRefChip({ status: 'stale', roomNoise: rn, nowMs: now }), { text: 'noise reference out of date (35 min ago): noisy bands may show', link: 'Record it again in Setup (music off)' });
+  assert.match(diffRefChip({ status: 'missing', roomNoise: rn, nowMs: now }).text, /not recorded in this audio session/);
+  assert.deepEqual(diffRefChip({ status: 'missing', roomNoise: null }), { text: 'no room-noise reference: noisy bands aren’t hidden', link: 'Record it in Setup (music off)' });
+  assert.match(diffRefChip({ warnings: ['ambient-missing'] }).text, /no room-noise reference/, 'older engines: from the warnings');
+  assert.equal(diffRefChip({ warnings: [] }), null);
+  assert.equal(agoText('2026-12-23T12:39:40Z', now), 'just now');
+  assert.equal(agoText('2026-12-23T09:40:00Z', now), '3 h ago');
+});

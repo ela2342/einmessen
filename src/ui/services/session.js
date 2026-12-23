@@ -99,7 +99,7 @@ export function createSessionService({ store, db, toast, download, onOpened = ()
 
   async function create(name) {
     const s = makeSession(name.trim() || defaultSessionName());
-    store.set((st) => ({ ...st, session: s, measurements: {}, designs: {}, route: 'setup' }));
+    store.set((st) => ({ ...st, session: s, measurements: {}, designs: {}, traces: {}, route: 'setup' }));
     onOpened();
     await saveNow();
     await refreshList();
@@ -111,14 +111,15 @@ export function createSessionService({ store, db, toast, download, onOpened = ()
     if (!loaded) { toast('Session not found.'); return; }
     const measurements = Object.fromEntries(loaded.measurements.filter((m) => loaded.session.measurementIds.includes(m.id)).map((m) => [m.id, summarize(m)]));
     const designs = Object.fromEntries(loaded.designs.filter((d) => (loaded.session.designIds || []).includes(d.id)).map((d) => [d.id, d]));
-    store.set((st) => ({ ...st, session: loaded.session, measurements, designs, design: { ...st.design, selectedId: loaded.session.activeDesignId || loaded.session.designIds?.[0] || null, compareId: null, variants: {} }, measure: { ...st.measure, phase: 'idle', pendingResult: null, activePositionId: null }, ui: { ...st.ui, savedAt: loaded.session.updatedAt } }));
+    const traces = Object.fromEntries((loaded.traces || []).map((t) => [t.id, t]));
+    store.set((st) => ({ ...st, session: loaded.session, measurements, designs, traces, design: { ...st.design, selectedId: loaded.session.activeDesignId || loaded.session.designIds?.[0] || null, compareId: null, variants: {} }, measure: { ...st.measure, phase: 'idle', pendingResult: null, activePositionId: null }, ui: { ...st.ui, savedAt: loaded.session.updatedAt } }));
     onOpened();
     await db.setSetting('lastSessionId', id);
     if (!location.hash || location.hash === '#/' || location.hash === '#') location.hash = '#/setup';
   }
 
   function close() {
-    store.set((st) => ({ ...st, session: null }));
+    store.set((st) => ({ ...st, session: null, traces: {} }));
     location.hash = '#/';
     refreshList();
   }
@@ -144,7 +145,8 @@ export function createSessionService({ store, db, toast, download, onOpened = ()
     if (isPlaying()) { toast('Stop the output first: imports never run while sound is playing.'); return; }
     const buf = await file.arrayBuffer();
     const existing = new Set([...(await db.sessions.list()).map((x) => x.id), ...(await db.measurements.list()).map((x) => x.id),
-      ...(await db.designs.list()).map((x) => x.id), ...(await db.micCals.list()).map((x) => x.id), ...(await db.profiles.list()).map((x) => x.id)]);
+      ...(await db.designs.list()).map((x) => x.id), ...(await db.micCals.list()).map((x) => x.id), ...(await db.profiles.list()).map((x) => x.id),
+      ...(db.traces ? (await db.traces.list()).map((x) => x.id) : [])]);
     const data = importSession(buf, { existingIds: existing });
     await db.saveAll(data);
     await refreshList();

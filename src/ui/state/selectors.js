@@ -132,3 +132,27 @@ export function nextGuide(state) {
   if (!designs.some((d) => d.result?.checks?.cutOnlyPass)) return { text: 'Next: review the filter variants in Design.', why: 'Each variant trades latency against pre-ringing.', action: go('design', 'Go to Design') };
   return { text: 'Next: download the filters in Export and load them into your processor.', why: 'The metadata lists the gains your playback system must add.', action: go('export', 'Go to Export') };
 }
+
+/** "12 min ago" / "just now" / "2 h ago" for an ISO time (room-noise age, AE BUG-044). */
+export function agoText(iso, nowMs = Date.now()) {
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return '';
+  const m = Math.max(0, Math.round((nowMs - t) / 60000));
+  if (m < 1) return 'just now';
+  if (m < 90) return `${m} min ago`;
+  return `${Math.round(m / 60)} h ago`;
+}
+
+/**
+ * BUG-044 (architecture §13.2, AE): the Diff noise-reference chip from the live ambient status of the programme-diff event
+ * ('ok' | 'stale' | 'missing'; older engines: the warnings). The ambient lives in the live worker for this audio session
+ * only; session.roomNoise is just the history. Returns null (no chip) or { text, link }.
+ */
+export function diffRefChip({ status, warnings = [], roomNoise = null, nowMs = Date.now() }) {
+  const st = status || (warnings.includes('ambient-missing') ? 'missing' : warnings.includes('ambient-stale') || warnings.includes('ambient-mismatch') ? 'stale' : 'ok');
+  if (st === 'ok') return null;
+  if (st === 'stale') return { text: `noise reference out of date${roomNoise ? ` (${agoText(roomNoise.at, nowMs)})` : ''}: noisy bands may show`, link: 'Record it again in Setup (music off)' };
+  return roomNoise
+    ? { text: 'room noise not recorded in this audio session: noisy bands aren’t hidden', link: 'Re-record it in Setup (music off)' }
+    : { text: 'no room-noise reference: noisy bands aren’t hidden', link: 'Record it in Setup (music off)' };
+}

@@ -288,8 +288,11 @@ export function createDesignService({ store, db, toast, loadClient, newId = () =
     const over = clone(v.overrides || {});
     const keys = path.split('.');
     let o = over;
-    for (const k of keys.slice(0, -1)) { if (!isObj(o[k])) return; o = o[k]; }
+    const chain = [];
+    for (const k of keys.slice(0, -1)) { if (!isObj(o[k])) return; chain.push([o, k]); o = o[k]; }
     delete o[keys.at(-1)];
+    // prune containers the reset left empty (an empty `alignment.manual {}` must not count as "modified" or change the fingerprint)
+    for (let i = chain.length - 1; i >= 0; i--) { const [parent, k] = chain[i]; if (isObj(parent[k]) && !Object.keys(parent[k]).length) delete parent[k]; else break; }
     store.set((s2) => ({ ...s2, designs: { ...s2.designs, [id]: { ...v, overrides: over } } }));
     if (db) db.designs.put(get().designs[id]);
     clearTimeout(timers[id]); timers[id] = setTimeout(() => runVariant(id), 300);

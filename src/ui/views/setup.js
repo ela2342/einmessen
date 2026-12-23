@@ -7,7 +7,7 @@ import { LadderBlock } from '../components/ladder.js';
 import { deferUntilPressEnds } from '../press.js';
 import { LevelControl } from '../components/output.js';
 import { StartButton } from '../components/safety.js';
-import { setupStatus, deviceProblems, channelProblems, readyToMeasure, chClass } from '../state/selectors.js';
+import { setupStatus, deviceProblems, channelProblems, readyToMeasure, chClass, agoText } from '../state/selectors.js';
 import { num, ms as fmtMs, int, hhmm, dbfs } from '../format.js';
 import { effective } from '../services/level.js';
 import { DURATION } from '../services/audio.js';
@@ -270,8 +270,9 @@ function NoiseSection({ status }) {
   const session = useStore((s) => s.session);
   const rec = useStore((s) => s.roomNoiseRec);
   useStore((s) => `${s.audio.status}|${!!s.audio.playing}|${!!s.audio.countdown}`);
+  const liveAmb = useStore((s) => (s.audio.status === 'open' ? s.audio.liveAmbient : null));   // BUG-044: 'ok' | 'stale' | 'missing'
   const [, tick] = useState(0);
-  useEffect(() => { if (rec?.phase !== 'recording') return undefined; const t = setInterval(() => tick((n) => n + 1), 250); return () => clearInterval(t); }, [rec?.phase]);
+  useEffect(() => { const t = setInterval(() => tick((n) => n + 1), rec?.phase === 'recording' ? 250 : 30_000); return () => clearInterval(t); }, [rec?.phase]);   // countdown; the age ticks per 30 s
   const rn = session.roomNoise;
   const summary = rn ? `Room noise ${dbfs(rn.dbfsRms, { rms: true })} · ${hhmm(rn.at)}` : 'Not recorded';
   return html`<${Section} n="5" id="noise" heading="Room noise" tip="term.room-noise" status=${status} summary=${summary}>
@@ -282,8 +283,10 @@ function NoiseSection({ status }) {
           <span class="dim small">Stay quiet · Esc cancels</span>`
         : html`<${Button} tip="ctl.room-noise" disabled=${services.roomNoise ? services.roomNoise.blockReason() || false : 'The measurement engine is not available.'}
             onClick=${() => services.roomNoise.record()} testid="record-noise">${rn ? 'Record room noise again (10 s, silent)' : 'Record room noise (10 s, silent)'}</${Button}>`}
-      ${rn ? html`<span>Room noise <span class="num">${num(rn.dbfsRms, 1)}</span><span class="unit"> dBFS RMS</span> <span class="dim small">· ${hhmm(rn.at)}</span></span>` : rec?.phase === 'recording' ? null : html`<span class="dim small">No output; records the mic only.</span>`}
+      ${rn ? html`<span>Room noise <span class="num">${num(rn.dbfsRms, 1)}</span><span class="unit"> dBFS RMS</span> <span class="dim small" data-testid="noise-age">· ${hhmm(rn.at)} (${agoText(rn.at)})</span></span>` : rec?.phase === 'recording' ? null : html`<span class="dim small">No output; records the mic only.</span>`}
     </div>
+    ${rn && rec?.phase !== 'recording' && (liveAmb === 'missing' || liveAmb === 'stale') ? html`<div class="small warn-text" data-testid="noise-rerecord" data-tip="term.room-noise" tabindex="0">
+      ! ${liveAmb === 'stale' ? 'Older than 30 min: record it again (music off), the room may have changed.' : 'Recorded in an earlier audio session: record it again (music off) so the dashboard Diff can hide noisy bands.'}</div>` : null}
     ${rec?.phase === 'failed' && rec.error ? html`<${Msg} kind="warn" text=${rec.error} fix="Make sure audio is open and nothing plays, then record again." />` : null}
     ${rn ? null : html`<${Msg} kind="warn" text="No room-noise reference yet." fix="SNR displays fall back to the measurement's own noise estimate. Record it once the room is quiet." />`}
   </${Section}>`;

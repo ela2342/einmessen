@@ -157,3 +157,19 @@ test('DesignResult.diagnostics is never exported (architecture §4.3), even with
   assert.ok(!('diagnostics' in back.designs[0].result));
   assert.ok('diagnostics' in data.designs[0].result, 'input not mutated');
 });
+
+test('traces (§14 snapshots) are exported and imported; id/sessionId remapped on collision, driverId/positionId not', async () => {
+  const data = fixture();
+  const trace = { schemaVersion: 1, id: 'T1', sessionId: 'S1', kind: 'livetf', name: 'before EQ', at: '2026-12-23T12:00:00.000Z',
+    source: { layer: 'tf', driverId: 'drv-1', out: 0, positionId: 'P1' }, fHz: f32(10, 70).map((v, i) => 20 * (i + 1)), db: f32(10, 71),
+    phaseDeg: f32(10, 72), coherence: f32(10, 73), calibrated: false, micCalSha: null, hidden: false };
+  data.traces = [trace];
+  const { blob } = await exportSession(data);
+  let n = 0;
+  const back = importSession(await blob.arrayBuffer(), { existingIds: new Set(['S1', 'T1']), newId: () => `new${++n}`, validate: false });
+  const m = Object.fromEntries(back.idMap);
+  const t = back.traces[0];
+  assert.equal(t.id, m.T1); assert.equal(t.sessionId, m.S1);
+  assert.equal(t.source.driverId, 'drv-1'); assert.equal(t.source.positionId, 'P1');
+  sameBits(t.db, trace.db, 'db'); sameBits(t.coherence, trace.coherence, 'coherence');
+});
