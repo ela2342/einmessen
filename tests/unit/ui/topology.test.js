@@ -286,8 +286,9 @@ test('§9.C guided setup: programme, mains kind and count, subs, auto outputs (a
   assert.equal(T.guideSummary(t), '2 inputs, 3 speakers, 5 drivers');
   assert.deepEqual(T.inputsOf(t, t.drivers.find((d) => d.name === 'Sub').id).length, 2, 'shared sub = sum of all inputs');
   t = T.guidedTopology({ programme: 'lcr', subs: 'perSide' });
-  assert.deepEqual(t.speakers.map((s) => s.name), ['Main L', 'Main C', 'Main R', 'Sub L', 'Sub C', 'Sub R']);
-  assert.equal(T.inputsOf(t, t.drivers.find((d) => d.name === 'Sub R').id).length, 1);
+  assert.deepEqual(t.speakers.map((s) => s.name), ['Main L', 'Main C', 'Main R', 'Sub L', 'Sub R'], 'no Sub C (UX + AE)');
+  const subR = t.drivers.find((d) => d.name === 'Sub R').id;
+  assert.deepEqual(t.routes.filter((r) => r.driver === subR).map((r) => [r.input, r.gainDb]), [['in-R', 0], ['in-C', -6]], 'C feeds each side sub at −6 dB');
   t = T.guidedTopology({ programme: 'mono', mainsPerInput: 2, subs: 'custom', customSubs: 2 });
   assert.deepEqual(t.speakers.map((s) => s.name), ['Main Mono 1', 'Main Mono 2', 'Sub 1', 'Sub 2']);
   // outputs the profile allows come first; an override swaps

@@ -329,7 +329,7 @@ function GuideMe({ topo, opts, setup, allowed, maxOut, blockedWhy, onApply, onCl
       <div class="gm-body" data-testid=${`gm-step-${step + 1}`}>${body()}</div>
       <div class="row guide-nav">
         <${Button} kind="quiet small" tip="ctl.guide-me" testid="gm-back" disabled=${step === 0 ? 'This is the first step.' : false} onClick=${() => setStep(step - 1)}>Back</${Button}>
-        ${!last ? html`<${Button} kind="quiet small" tip="ctl.guide-me" value="Keep the defaults of this step" testid="gm-skip" onClick=${next}>Skip</${Button}>
+        ${!last ? html`<${Button} kind="quiet small" tip="ctl.guide-me" value="Keep the defaults for this step and go on." testid="gm-skip" onClick=${next}>Skip</${Button}>
           <${Button} kind="small" tip="ctl.guide-me" testid="gm-next" onClick=${next}>Next</${Button}>` : null}
         <span class="spacer"></span>
         <${Button} kind="quiet small" tip="ctl.guide-me" testid="gm-close" onClick=${onClose}>Close</${Button}>
@@ -338,7 +338,8 @@ function GuideMe({ topo, opts, setup, allowed, maxOut, blockedWhy, onApply, onCl
     <div class="gm-preview" aria-label="Preview">
       <div class="dim small">Preview · ${T.guideSummary(t)}</div>
       <ul class="gm-list small">${t.speakers.map((sp) => html`<li key=${sp.id}><span class=${`swatch pal-${T.speakerPalette(t)[sp.id]}`} aria-hidden="true"></span><b>${sp.name}</b>
-        ${sp.drivers.map((id) => { const d = t.drivers.find((x) => x.id === id); return html` <span class="dim">${sp.drivers.length > 1 ? T.WAY_LABEL[d.way] : ''} ${T.outLabel(d.out, setup.outputNames)}</span>`; })}</li>`)}</ul>
+        ${sp.drivers.map((id) => { const d = t.drivers.find((x) => x.id === id); return html` <span class="dim">${sp.drivers.length > 1 ? T.WAY_LABEL[d.way] : ''} ${T.outLabel(d.out, setup.outputNames)}</span>`; })}
+        ${(() => { const rs = t.routes.filter((r) => r.driver === sp.drivers[0]); return rs.length > 1 || rs.some((r) => r.gainDb) ? html` <span class="dim">· plays ${rs.map((r) => `${(t.inputs.find((i) => i.id === r.input) || {}).name}${r.gainDb ? ` ${num(r.gainDb, 0)} dB` : ''}`).join(' + ')}</span>` : null; })()}</li>`)}</ul>
       <${BandsPerInput} topo=${t} />
     </div>
   </div>`;
@@ -607,6 +608,9 @@ function BandsPerInput({ topo }) {
         for (let i = 0; i + 1 < l.bars.length; i++) {
           const a = l.bars[i], b = l.bars[i + 1];
           if (a.driver.band.high && a.driver.band.high === b.driver.band.low) continue;
+          // parallel units sharing the same edges (e.g. C into both side subs, two shared subs) aren't an overlap
+          if (a.driver.band.high === b.driver.band.high && a.driver.band.low === b.driver.band.low) continue;
+          if (a.lo === b.lo && a.hi === b.hi && a.driver.way === b.driver.way) continue;
           if (a.hi === Infinity) { marks.push({ kind: 'overlap', f1: b.lo, f2: F_HI }); continue; }
           if (b.lo > a.hi) marks.push({ kind: 'gap', f1: a.hi, f2: b.lo });
           else if (b.lo < a.hi) marks.push({ kind: 'overlap', f1: b.lo, f2: a.hi });
@@ -648,8 +652,8 @@ function OutputNames({ topo, maxOut, onClose }) {
     <div class="row small"><span class="dim" data-tip="term.output-name" tabindex="0">Name the outputs of this device, e.g. Amp 1 A. Names appear next to the number in every list.</span>
       <${Button} kind="quiet small" tip="term.output-name" testid="output-names-done" onClick=${onClose}>Done</${Button}></div>
     <div class="out-names-grid">${outs.map((o) => html`<label class="out-name" key=${o} data-tip="term.output-name">
-      <span class="num">out ${o + 1}</span>
-      <input type="text" class="text-input slim" maxlength=${T.OUTPUT_NAME_MAX} value=${names[String(o)] || ''} placeholder=${users.has(o) ? users.get(o).name : 'unused'}
+      <span class="num">out ${o + 1}${users.has(o) ? ` → ${users.get(o).name}` : ' · unused'}</span>
+      <input type="text" class="text-input slim" maxlength=${T.OUTPUT_NAME_MAX} value=${names[String(o)] || ''} placeholder="name…"
         aria-label=${`Name of output ${o + 1}`} data-testid=${`output-name-${o}`}
         onKeyDown=${(e) => { if (e.key === 'Enter') { e.preventDefault(); save(o, e.target.value); } if (e.key === 'Escape') { e.target.value = names[String(o)] || ''; e.target.blur(); } }}
         onBlur=${(e) => save(o, e.target.value)} /></label>`)}</div>

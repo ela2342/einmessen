@@ -134,3 +134,18 @@ test('meta.micCal names the cal the design used (result.micCal), even when no ca
   const b = (await buildFilterZip(d, { session, subFeed: 'sum', micCal: { id: 'C1', name: 'UMIK-1', serial: '700', sha256: 'cd'.repeat(32) } })).meta.micCal;
   assert.deepEqual(b, { name: 'UMIK-1', serial: '700', sha256: 'cd'.repeat(32) });
 });
+
+test('BUG-043: a pre-topology design without routing is marked routingSource assumed-legacy in meta and README; topology designs are not', async () => {
+  const d = design();
+  const { blob, meta } = await buildFilterZip(d, { session, measurements, appVersion: '0.1.0', subFeed: 'average', date: new Date('2026-12-22T14:00:00Z'), newId: () => 'E1' });
+  assert.equal(meta.routingSource, 'assumed-legacy');
+  const readme = new TextDecoder().decode(readZip(await blob.arrayBuffer()).get('README.txt'));
+  assert.match(readme, /routingSource: assumed-legacy.*ASSUMED/);
+  assert.match(readme, /Latency: L 600 ms, R 600 ms/, 'README names drivers, not ids');
+  const t = { inputs: [{ id: 'in-L', name: 'L' }, { id: 'in-R', name: 'R' }], drivers: [], edges: [], speakers: [],
+    routes: [{ input: 'in-L', driver: '0', gainDb: 0 }, { input: 'in-R', driver: '1', gainDb: 0 }, { input: 'in-L', driver: '2', gainDb: 0 }, { input: 'in-R', driver: '2', gainDb: 0 }] };
+  const d2 = design(); d2.result.params.topology = t;
+  const r2 = await buildFilterZip(d2, { session, measurements, appVersion: '0.1.0', subFeed: 'average', date: new Date('2026-12-22T14:00:00Z'), newId: () => 'E2' });
+  assert.equal(r2.meta.routingSource, 'topology');
+  assert.doesNotMatch(new TextDecoder().decode(readZip(await r2.blob.arrayBuffer()).get('README.txt')), /assumed-legacy/);
+});

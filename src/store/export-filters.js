@@ -123,6 +123,16 @@ function latencyPerDriver(r, drivers) {
   }));
 }
 
+/**
+ * Where the routing statements come from (BUG-043, architect F3): 'topology' (every design since B'), 'design-summing'
+ * (the design's own routing.summing) or 'assumed-legacy' (a pre-topology design: mains → Sub sharing all mains is a guess).
+ */
+export function routingSourceOf(design) {
+  const t = design.result?.params?.topology || design.params?.topology;
+  if (t && Array.isArray(t.routes)) return 'topology';
+  return Array.isArray(design.result?.routing?.summing) ? 'design-summing' : 'assumed-legacy';
+}
+
 /** Inputs feeding each driver: from the design's routing (single source) or, legacy 2.1, mains → Sub shares all mains. */
 function feedsOf(design, drivers) {
   // architecture §11.2: the design's topology (every design since B') is the single source: per driver its routes,
@@ -208,6 +218,7 @@ export function buildMeta(design, { session, measurements = [], micCal = null, l
     files: metaFiles,
     topology: { drivers: drivers.map((d) => ({ driverId: d.driverId, name: d.driverName, group: d.group, out: d.out, kind: d.kind })),
       source: r.routing ? 'design' : 'setup.channels' },
+    routingSource: routingSourceOf(design),
     gains: gainsStatement(design, session, { subFeed, files: metaFiles }),
     notes, conditions: PLAYBACK_CONDITIONS, safetyNote: SAFETY_NOTE,
     alignment: r.alignment ? { subDelaySamples: r.alignment.subDelaySamples, subDelayMs: r.alignment.subDelayMs, polarity: r.alignment.polarity,
@@ -233,14 +244,16 @@ export function buildReadme(meta) {
   L.push(`Exported: ${meta.createdAt}`, `Sample rate: ${meta.sampleRate} Hz`, '');
   L.push('Files (WAV, IEEE float 32-bit, no normalisation):');
   for (const f of meta.files) L.push(`  ${f.name}  ${f.channels.map((c) => `ch${c.index} ${c.driverName}`).join(', ')}, ${f.lengthSamples} taps`);
-  L.push('', `Latency: ${Object.entries(meta.latencyMs).map(([k, v]) => `driver ${k} ${+v.toFixed(3)} ms`).join(', ')} (max ${+meta.latencyMaxMs.toFixed(3)} ms)`);
+  const dn = (k) => (meta.topology?.drivers || []).find((d) => d.driverId === k)?.name || k;   // names, never driver ids (§11.2)
+  L.push('', `Latency: ${Object.entries(meta.latencyMs).map(([k, v]) => `${dn(k)} ${+v.toFixed(3)} ms`).join(', ')} (max ${+meta.latencyMaxMs.toFixed(3)} ms)`);
   if (meta.alignment) L.push(`Alignment (in the filters): delay ${f2(meta.alignment.subDelayMs)} ms, polarity ${meta.alignment.polarity === -1 ? 'inverted' : 'normal'}`);
   if (meta.checks) {
-    L.push(`Cut-only check: ${meta.checks.cutOnlyPass ? 'PASS' : 'FAIL'}; max gain ${Object.entries(meta.checks.maxGainDb || {}).map(([k, v]) => `${k} ${f2(v)} dB`).join(', ')}`);
+    L.push(`Cut-only check: ${meta.checks.cutOnlyPass ? 'PASS' : 'FAIL'}; max gain ${Object.entries(meta.checks.maxGainDb || {}).map(([k, v]) => `${dn(k)} ${f2(v)} dB`).join(', ')}`);
     if (meta.checks.cutOnlyTrimDb) L.push(`Cut-only trim applied equally to all filters: ${f2(meta.checks.cutOnlyTrimDb)} dB`);
   }
   L.push('', 'Your playback system must provide:');
   for (const g of meta.gains.playbackMustProvide) L.push(`  - ${g.text}${g.gainDb ? ` (${f2(g.gainDb, 2)} dB)` : ''}`);
+  if (meta.routingSource === 'assumed-legacy') L.push('  ! routingSource: assumed-legacy. This design is older than the speakers & routing model, so the feeds above are ASSUMED from the channel map (every main also feeds the sub). Check them against your playback system, or re-design the variant.');
   L.push('', `SAFETY: ${meta.safetyNote}`, '', 'Conditions:');
   for (const c of meta.conditions) L.push(`  - ${c}`);
   for (const n of meta.notes || []) L.push(`Note${n.group ? ` (${n.group})` : ''}: ${n.text}`);

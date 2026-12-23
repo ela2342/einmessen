@@ -8,7 +8,7 @@ import { Button, KV, Empty, Msg, PLOT_CAPTIONS } from '../components/ui.js';
 import { PlotStack, RangePresets } from '../plot/stack.js';
 import { FREQ_PRESETS, fitWindow } from '../plot/data.js';
 import { num, ms as fmtMs, freq, freqRange, int, tidyNumbers } from '../format.js';
-import { TEMPLATES, TEMPLATE_LABELS, LIVE_BUDGET_MS, modifiedPaths, preRingSummary, deepMerge, issueText, resultNaming, legacyAlignmentKeys, alignableDrivers, variantSubtitle, averagingSummary, fitRange } from '../services/design.js';
+import { TEMPLATES, TEMPLATE_LABELS, LIVE_BUDGET_MS, modifiedPaths, preRingSummary, deepMerge, issueText, resultNaming, legacyAlignmentKeys, unmatchedAlignment, alignableDrivers, variantSubtitle, averagingSummary, fitRange } from '../services/design.js';
 
 const setDesignUi = (patch) => store.set((s) => ({ ...s, design: { ...s.design, ...patch } }));
 const get = (o, path) => path.split('.').reduce((x, k) => (x == null ? undefined : x[k]), o);
@@ -90,7 +90,7 @@ function VariantCard({ v, selected, compare }) {
     </div>
     ${overBudget ? html`<div class="vc-warn">! ${num(latMax, 1)} ms > ${v.latencyBudgetMs} ms live budget</div>` : null}
     ${pass === false ? html`<div class="vc-err">✕ Internal error: the cut-only check failed. Export is blocked. This is a bug, not a setting.</div>` : null}
-    ${(r.warnings || []).map((w) => { const it = issueText(w, ictx); return html`<div class=${SEV_CLASS[it.sev] || 'vc-warn'} data-tip="ctl.design-warning" tabindex="0" data-tip-value=${`${it.code}: ${w}`} data-code=${it.code}>${SEV_GLYPH[it.sev] || '!'} ${it.text}</div>`; })}` : status?.status !== 'running' ? html`<div class="dim small">Not computed yet.</div>` : null}
+    ${[...unmatchedAlignment(services.design.currentParams(v.id)), ...(r.warnings || [])].map((w) => { const it = issueText(w, ictx); return html`<div class=${SEV_CLASS[it.sev] || 'vc-warn'} data-tip="ctl.design-warning" tabindex="0" data-tip-value=${`${it.code}: ${w}`} data-code=${it.code}>${SEV_GLYPH[it.sev] || '!'} ${it.text}</div>`; })}` : status?.status !== 'running' ? html`<div class="dim small">Not computed yet.</div>` : null}
   </button>`;
 }
 
@@ -114,7 +114,8 @@ function VariantRail() {
     <p class="panel-pad dim small">Shift+click a second card to compare.</p>`;
 }
 
-/** DesignResult.validFromHz is keyed by driver id (legacy: role); curves are keyed by role → look up via params.channels. */
+/** DesignResult.validFromHz and the curves are keyed by driver id (architecture §11.2, B'); pre-B' results keyed by role are
+ * still looked up via params.channels (role → driverId/out). */
 export function validFromFor(r, role) {
   const v = r?.validFromHz;
   if (!v || typeof v !== 'object') return undefined;
@@ -231,7 +232,7 @@ function DesignMain() {
     })() : null}
     ${r ? (() => {   // §6.2 actions for the selected variant's warnings (the card itself is a button, so they live here)
       const acts = []; const seen = new Set();
-      for (const w of r.warnings || []) { const it = issueText(w, issueCtx(session, r)); if (it.action && !seen.has(it.action.kind + it.action.label)) { seen.add(it.action.kind + it.action.label); acts.push(it); } }
+      for (const w of [...unmatchedAlignment(services.design.currentParams(sel)), ...(r.warnings || [])]) { const it = issueText(w, issueCtx(session, r)); if (it.action && !seen.has(it.action.kind + it.action.label)) { seen.add(it.action.kind + it.action.label); acts.push(it); } }
       return acts.length ? html`<div class="issue-actions small" data-testid="issue-actions">${acts.map((it) => html`<span class="issue-action"><span class=${it.sev === 'error' ? 'err' : 'warn'}>${SEV_GLYPH[it.sev]}</span> ${it.text}
         <${Button} kind="quiet small" tip="ctl.design-warning" value=${`${it.code}: ${it.raw}`} testid=${`issue-action-${it.action.kind}`} onClick=${() => runIssueAction(it.action)}>${it.action.label}</${Button}></span>`)}</div>` : null;
     })() : null}
@@ -345,6 +346,9 @@ function ManualAlignment({ v, params, open, disc }) {
   return html`<div class="param-group">
     <button type="button" class="param-head" aria-expanded=${open} aria-label="Manual alignment parameters" data-tip="ctl.manual-alignment"
       data-tip-value=${`${open ? 'Hide' : 'Show'} manual delay and polarity`} onClick=${() => setUi({ disclosures: { ...disc, 'design.Manual alignment': !open } })}>${open ? '▾' : '▸'} Manual alignment${n ? html` <span class="dim">· ${n} set</span>` : null}</button>
+    ${open ? unmatchedAlignment(services.design.currentParams(v.id)).map((w) => w.split(' ')[1]).map((k) => html`<div class="param-row manual-row warn-text small" key=${`x-${k}`} data-testid=${`manual-unmatched-${k}`}>
+        <span>! “${k}” matches no driver in Speakers & routing; the design ignores it.</span>
+        <${Button} kind="quiet small" tip="ctl.manual-alignment" onClick=${() => services.design.resetParam(v.id, `alignment.manual.${k}`)}>Remove</${Button}></div>`) : null}
     ${open ? drivers.map((d) => {
       const m = manual[d.key];
       // the last SCAN result (not the manual value the result now echoes): remembered on the variant when the user takes over

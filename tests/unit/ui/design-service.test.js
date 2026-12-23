@@ -111,3 +111,17 @@ test('§10.2.3: export state never / current / older than the design', async () 
   assert.equal(exportState(d, [{ designId: 'D1', createdAt: '2026-12-23T10:05:00Z' }]).state, 'current');
   assert.equal(exportState(d, [{ designId: 'D1', createdAt: '2026-12-23T09:00:00Z' }, { designId: 'D2', createdAt: '2026-12-23T11:00:00Z' }]).state, 'older');
 });
+
+test('BUG-042: manual-alignment keys that match no driver of the params topology are reported, matched ones are not', async () => {
+  const { unmatchedAlignment } = await import('../../../src/ui/services/design.js');
+  const { issueText } = await import('../../../src/ui/services/design.js');
+  const p = { topology: { drivers: [{ id: 'drv-1' }, { id: 'drv-3' }] }, alignment: { manual: { 'drv-3': {}, Ghost: {} } } };
+  const w = unmatchedAlignment(p);
+  assert.deepEqual(w, ['alignment-manual-unmatched: Ghost matches no driver of the routing']);
+  const it = issueText(w[0], { nameOf: (x) => x, fs: 48000 });
+  assert.equal(it.code, 'alignment-manual-unmatched');
+  assert.equal(it.sev, 'warning');
+  assert.match(it.text, /“Ghost”.*ignores it/);
+  assert.equal(it.action.kind, 'manual-alignment');
+  assert.deepEqual(unmatchedAlignment(null), []);
+});

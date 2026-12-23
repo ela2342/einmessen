@@ -113,6 +113,16 @@ export function resultNaming(result, session) {
   return { name, colourKey };
 }
 
+/**
+ * BUG-042: manual-alignment keys of resolved params that match no driver of params.topology (the design ignores them),
+ * as design-style warning strings 'alignment-manual-unmatched: {key}' for the issue templates.
+ */
+export function unmatchedAlignment(params) {
+  const ids = new Set(((params && params.topology && params.topology.drivers) || []).map((d) => d.id));
+  return Object.keys((params && params.alignment && params.alignment.manual) || {}).filter((k) => !ids.has(k))
+    .map((k) => `alignment-manual-unmatched: ${k} matches no driver of the routing`);
+}
+
 /** compareVerify options: a design without a topology in its params gets the explicit inputMap (architect, BUG-038). */
 export function verifyCompareOpts(params, session, opts) {
   if (params && params.topology) return opts;

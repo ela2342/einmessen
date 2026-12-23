@@ -609,6 +609,9 @@ export function checkProgress(t, setup, skipped = []) {
 
 // ------------------------------------------------------------------------------------------ guided setup (§9.C)
 
+/** AE: centre into each of two side subs (equal split of a coherent sum). */
+export const GUIDE_CENTRE_TO_SIDE_SUB_DB = -6;
+
 export const GUIDE_DEFAULTS = Object.freeze({ programme: 'stereo', customInputs: 2, mainKind: 'full', mainsPerInput: 1, subs: 'none', customSubs: 1 });
 
 /** Programme channel names of a guided answer: Stereo L R · Mono M · L C R · Custom In 1…n (1–8). */
@@ -632,7 +635,16 @@ export function guidedTopology(answers, opts = {}) {
   const per = Math.min(4, Math.max(1, a.mainsPerInput | 0));
   for (const inp of t.inputs) for (let k = 0; k < per; k++) t = addSpeaker(t, a.mainKind, { ...opts, inputIds: [inp.id], name: `Main ${inp.name}${per > 1 ? ` ${k + 1}` : ''}` });
   if (a.subs === 'shared') t = addSpeaker(t, 'sub', { ...opts, name: 'Sub' });
-  else if (a.subs === 'perSide') for (const inp of t.inputs) t = addSpeaker(t, 'sub', { ...opts, inputIds: [inp.id], name: t.inputs.length > 1 ? `Sub ${inp.name}` : 'Sub' });
+  else if (a.subs === 'perSide') {
+    // UX + AE: with L C R there is no "Sub C": C feeds both side subs at −6 dB each (coherent sum in the sub range = 0 dB)
+    const lr = t.inputs.some((i) => i.name === 'L') && t.inputs.some((i) => i.name === 'R');
+    const sides = lr ? t.inputs.filter((i) => i.name !== 'C') : t.inputs;
+    const centre = lr ? t.inputs.find((i) => i.name === 'C') : null;
+    for (const inp of sides) {
+      t = addSpeaker(t, 'sub', { ...opts, inputIds: [inp.id], name: sides.length > 1 ? `Sub ${inp.name}` : 'Sub' });
+      if (centre) t.routes.push({ input: centre.id, driver: t.drivers[t.drivers.length - 1].id, gainDb: GUIDE_CENTRE_TO_SIDE_SUB_DB });
+    }
+  }
   else if (a.subs === 'custom') { const n = Math.min(4, Math.max(1, a.customSubs | 0)); for (let k = 0; k < n; k++) t = addSpeaker(t, 'sub', { ...opts, name: n > 1 ? `Sub ${k + 1}` : 'Sub' }); }
   for (const [name, out] of Object.entries(a.outs || {})) {
     const d = t.drivers.find((x) => x.name === name);

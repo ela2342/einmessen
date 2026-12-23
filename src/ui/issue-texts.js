@@ -55,6 +55,13 @@ const T = {
     parse: (s) => ({ d: pick(/^alignment-manual: (\S+) delay/, s), n: pick(/delay (-?\d+) samples/, s), pol: pick(/polarity ([+-]1)/, s) }),
     text: (p, c) => `Delay (${p.n !== null && c.fs ? `${sig((Number(p.n) / c.fs) * 1000, 3)} ms` : '—'}) and polarity (${p.pol === '-1' ? 'inverted' : 'normal'}) of ${c.nameOf(p.d)} are set manually (no scan).`,
   },
+  // BUG-042 (architect F2): a manual-alignment key that matches no driver of the routing is ignored by the design → say so
+  'alignment-manual-unmatched': {
+    sev: 'warning',
+    parse: (s) => ({ d: pick(/^alignment-manual-unmatched: (\S+)/, s) }),
+    text: (p) => `A manual delay/polarity is stored for “${p.d ?? '—'}”, but no driver in Speakers & routing has that name or id, so the design ignores it. Remove it, or set it again on the right driver.`,
+    action: { label: 'Open manual alignment', kind: 'manual-alignment' },
+  },
   'alignment-band-empty': {
     sev: 'error',
     parse: (s) => ({ d: pick(/alignment-band-empty: (\S+) at/, s), fc: pick(/ at ([\d.]+) Hz:/, s) }),
