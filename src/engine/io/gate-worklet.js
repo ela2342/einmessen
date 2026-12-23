@@ -13,6 +13,12 @@ class GateProcessor extends AudioWorkletProcessor {
       else if (data?.type === 'heartbeat') this.core.heartbeat(currentTime);
       else if (data?.type === 'stop') this.core.stop(data.reason ?? 'stop');
       else if (data?.type === 'disarm') this.core.disarm();
+      else if (data?.type === 'expect') { try { this.core.expect(data.dbfs); } catch { this.core.trip('watchdog:bad-expectation'); } }
+      else if (data?.type === 'watchdog-port') {
+        // dedicated capture → gate channel (E-14b): { s: Σx², p: peak, n } per mic render quantum
+        data.port.onmessage = ({ data: q }) => this.core.micQuantum(q.s, q.p, q.n, currentTime);
+        data.port.start?.();
+      }
     };
   }
   process(inputs, outputs) {

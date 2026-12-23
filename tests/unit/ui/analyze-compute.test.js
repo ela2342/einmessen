@@ -14,7 +14,10 @@ async function measurement() {
   const a = eng.createAdapter('sim', { governor: g, speed: 200 });
   const d = await a.listDevices(); await a.open({ outputId: d.outputs[0].id, inputId: d.inputs[0].id }); g.arm(a.deviceKey());
   const plan = eng.buildPlan({ blocks: 2, levelDbfsRms: -40, channels: [{ out: 0, role: 'L', kind: 'main' }, { out: 1, role: 'R', kind: 'main' }, { out: 2, role: 'Sub', kind: 'sub' }] });
-  M = await eng.runMeasurement({ adapter: a, client: eng.createEngineClient({ mode: 'inline' }), plan });
+  const client = eng.createEngineClient({ mode: 'inline' });
+  const lad = await eng.runLevelLadder({ adapter: a, client, channels: plan.channels });   // E-14b / WD-1: the run needs the ladder handle
+  assert.ok(lad.ok, lad.message);
+  M = await eng.runMeasurement({ adapter: a, client, plan, ladder: lad.handle });
   await a.close();
   return M;
 }

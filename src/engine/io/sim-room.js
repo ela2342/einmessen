@@ -154,7 +154,7 @@ export class SimRoom {
 
 /** Named rooms for `?audio=sim&room=<name>` and tests. Gains keep the mic well below clipping at −35 dBFS. */
 export const ROOMS = {
-  ideal: { channels: { 0: { delayMs: 10 }, 1: { delayMs: 12.5, gain: 0.8 }, 2: { delayMs: 13.37, gain: 1.5 } } },
+  ideal: { noise: { rmsDbfs: -100, color: 'white', seed: 1 }, channels: { 0: { delayMs: 10 }, 1: { delayMs: 12.5, gain: 0.8 }, 2: { delayMs: 13.37, gain: 1.5 } } },   // −100 dBFS: passes the WD-2 ambient floor
   default: {
     driftPpm: 8,
     noise: { rmsDbfs: -80, color: 'pink', seed: 3 },

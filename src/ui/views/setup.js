@@ -3,6 +3,8 @@ import { html } from '../html.js';
 import { useState, useEffect, useMemo, useRef } from 'preact/hooks';
 import { useStore, services, setUi, store } from '../context.js';
 import { Button, KV, Msg, Status, Term } from '../components/ui.js';
+import { LadderBlock } from '../components/ladder.js';
+import { deferUntilPressEnds } from '../press.js';
 import { LevelControl } from '../components/output.js';
 import { StartButton, SafetyLink } from '../components/safety.js';
 import { setupStatus, deviceProblems, channelProblems, readyToMeasure, chClass } from '../state/selectors.js';
@@ -30,12 +32,15 @@ function Section({ n, id, heading, tip, status, summary, children, stayOpen = fa
   const auto = stayOpen || status === 'warn' || status === 'error' || status === 'none' || (status === 'ok' && focus === id);
   const open = disc === undefined ? auto : disc;
   const toggle = () => setUi({ disclosures: { ...store.get().ui.disclosures, [`setup.${id}`]: !open }, setupFocus: id });
-  const work = () => {
+  const apply = () => {
     if (store.get().ui.setupFocus === id) return;
     const d = { ...store.get().ui.disclosures };
     for (const k of Object.keys(d)) if (k.startsWith('setup.') && k !== `setup.${id}` && d[k] === true) delete d[k];   // let ✓ sections collapse again
     setUi({ setupFocus: id, disclosures: d });
   };
+  // BUG-019: collapsing the other sections moves this one up. Never do it between press and release, or the release
+  // lands on another element and the click is lost: on a pointer press, apply only after the click has happened.
+  const work = (e) => { if (store.get().ui.setupFocus === id) return; deferUntilPressEnds(apply, e); };
   return html`<section class=${`setup-section card${open ? ' open' : ''}`} id=${`setup-${id}`} data-testid=${`setup-${id}`} onPointerDown=${work} onFocusIn=${work}>
     <header class="setup-head">
       <button type="button" class="setup-toggle" aria-expanded=${open} onClick=${toggle} data-tip=${tip}>
@@ -68,10 +73,10 @@ function DevicesSection({ status }) {
       <span class="dim small">Reads the device list from the browser. Produces no sound.</span></div>` : null}
     <div class="form-grid">
       <label class="lbl" data-tip="ctl.output-device">Output device</label>
-      <select class="select" value=${o} onChange=${(e) => setOut(e.target.value)} data-tip="ctl.output-device" data-testid="output-device">
+      <select class="select" value=${o} onChange=${(e) => setOut(e.target.value)} data-tip="ctl.output-device" data-testid="output-device" aria-label="Output device">
         ${outs.map((d) => html`<option value=${d.id}>${d.label}</option>`)}</select>
       <label class="lbl" data-tip="ctl.input-device">Input device</label>
-      <select class="select" value=${i} onChange=${(e) => setIn(e.target.value)} data-tip="ctl.input-device" data-testid="input-device">
+      <select class="select" value=${i} onChange=${(e) => setIn(e.target.value)} data-tip="ctl.input-device" data-testid="input-device" aria-label="Input device">
         ${ins.map((d) => html`<option value=${d.id}>${d.label}</option>`)}</select>
       <label class="lbl" data-tip="ctl.input-channel">Input channel</label>
       <div class="segmented" role="group" aria-label="Input channel">${[0, 1].map((c) => html`<button type="button" aria-pressed=${inCh === c} data-tip="ctl.input-channel" onClick=${() => setInCh(c)}>${c + 1}</button>`)}</div>
@@ -223,11 +228,13 @@ function SafetySection({ status }) {
       <span class="dim small" data-tip="term.hard-cap" tabindex="0">Hard cap <span class="num">${num(a.governor.capDbfs, 0)}</span> dBFS RMS per channel · ${a.governor.policy === 'strict' ? 'strict' : 'owner unlock'} (not editable in the app)</span>
     </div>
     <div class="two-col">
-      <div><div class="sub-title">Output level</div><${LevelControl} /></div>
-      <div><div class="sub-title">Level check</div>
+      <div><div class="sub-title">Output level</div><${LevelControl} />
+        <div class="sub-title" data-tip="term.level-ladder" tabindex="0">Level ladder</div><${LadderBlock} /></div>
+      <div><div class="sub-title">Level check <span class="dim">(optional)</span></div>
         <div class="level-checks">${session.setup.channels.map((c) => {
           const eff = effective(level, c.trimDb);
-          const why = services.audio.blockReason({ outs: [c.out], kind: 'levelCheck' });
+          const why0 = services.audio.blockReason({ outs: [c.out], kind: 'levelCheck' });
+          const why = why0 === 'Complete the safety check first.' ? 'Complete the safety check first (button above).' : why0;
           const note = a.levelCheckNote && a.levelCheckNote.out === c.out ? a.levelCheckNote : null;
           return html`<div class="lc-row" key=${c.out}><span class=${`chip ch ${chClass(c.role)}`}>${c.name}</span>
             <${StartButton} kind="" tip="ctl.level-check" reason=${why} testid=${`level-check-${c.out}`}
@@ -235,7 +242,7 @@ function SafetySection({ status }) {
               value=${`Continuous pink noise on channel ${c.out + 1} only, ${num(eff, 1)} dBFS RMS, stops after ${DURATION.levelCheck} s`}
               run=${() => services.audio.start('levelCheck', c.out)} />
             ${note ? html`<span class="lc-note small" role="status" data-testid=${`level-check-note-${c.out}`}>Stopped: level changed to <span class="num">${num(note.levelDbfs, 1)}</span> dBFS. Start again to hear it.</span>` : null}</div>`;
-        })}<${SafetyLink} /></div>
+        })}</div>
         <${MicMeter} />
       </div>
     </div>

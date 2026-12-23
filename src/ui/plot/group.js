@@ -6,17 +6,20 @@
 //                          x: ArrayLike<number>, y: ArrayLike<number>, snr?: ArrayLike<number> (dB, same x) }
 // Panel: { id, kind: 'mag'|'phase'|'gd'|'snr'|'correction'|'ir'|'etc'|'scan', height (fraction), series: Series[],
 //          yRange?, unit?, overlays?: Overlay[] }
-// Overlay: { type: 'xband', x0, x1, fill?, hatch?, label? } | { type: 'hline', y, stroke?, dash? }
+// Overlay: { type: 'xband', x0, x1, fill?, hatch?, label? } | { type: 'xstrip', x0, x1, channelRole, row, hatch? } | { type: 'hline', y, stroke?, dash? }
 //        | { type: 'vline', x, stroke?, label? } | { type: 'yband', x, lo, hi, fill? }   (yband: per-x band, e.g. ±dB)
 
 import uPlot from 'uplot';
-import { readTheme, styleFor, traceLabel, groupKey, withAlpha } from './styles.js';
-import { reduceMinMax, align, snrOpacity, logTicks, linTicks, nearestIndex, fitMagnitude, zoomRange, AXES } from './data.js';
+import { readTheme, styleFor, traceLabel, groupKey, withAlpha, swatchCss } from './styles.js';
+import { reduceMinMax, align, snrOpacity, logTicks, linTicks, nearestIndex, fitMagnitude, zoomRange, AXES, spreadLabels } from './data.js';
 import { freq as fmtFreq, freqTick, num, ms as fmtMs } from '../format.js';
 
 /** uPlot's pxRatioFont matches /(\d+)px/ — a fractional size like 10.5px becomes "10.10px" at dpr 2 (≈5 css px).
  *  Axis fonts therefore get an integer px size. */
 export const uFont = (size, family) => `${Math.round(parseFloat(size) || 11)}px ${family}`;
+
+/** Opacity of curve parts below a channel's valid band (validFromHz). */
+export const INVALID_BAND_ALPHA = 0.2;
 
 let groupSeq = 0;
 
@@ -303,10 +306,13 @@ export class PlotGroup {
     const data = reduced.length ? align(reduced) : [[]];
     if (p.cfg.kind === 'ir') p.envelopes = p.cfg.series.map((s) => envelope(s.x, s.y, this.xRange, cols));
     // opacity per aligned point, from the series' own SNR at the nearest original x
+    // and greyed below the series' valid band (validFromHz, E-03b stimulus high-pass; architecture §11.2)
     p.opacity = p.cfg.series.map((s, si) => {
-      if (!s.snr) return null;
+      const vf = log && Number.isFinite(s.validFromHz) ? s.validFromHz : null;
+      if (!s.snr && vf === null) return null;
       const xs = data[0], col = data[si + 1];
-      return xs.map((x, i) => (col[i] === null ? null : snrOpacity(s.snr[nearestIndex(s.x, x, log)])));
+      return xs.map((x, i) => (col[i] === null ? null
+        : Math.min(s.snr ? snrOpacity(s.snr[nearestIndex(s.x, x, log)]) : 1, vf !== null && x < vf ? INVALID_BAND_ALPHA : 1)));
     });
     return data;
   }
@@ -438,11 +444,14 @@ export class PlotGroup {
     let h = `<div class="ro-head"><span>${esc(head)}</span>${this.opts.readoutNote ? `<span class="dim">${esc(this.opts.readoutNote)}</span>` : ''}</div>`;
     const kinds = [...new Set([...this.panels.values()].map((q) => q.cfg.kind))];   // two mag panels (Design) → one column
     const hasSnrCol = kinds.includes('snr') || rows.some((r) => r.snr !== undefined);
+    const below = rows.filter((r) => Number.isFinite(r.s.validFromHz) && xVal < r.s.validFromHz).map((r) => r.label);
+    if (below.length) h += `<div class="ro-row low"><span class="ro-l dim">below valid band: ${esc(below.join(', '))}</span></div>`;
     if (hasSnrCol) h += `<div class="ro-row ro-cols"><span class="ro-sw" style="background:transparent"></span><span class="ro-l"></span><span class="ro-v">value</span><span class="ro-v">SNR dB</span></div>`;
     for (const r of rows) {
       const st = styleFor(this.theme, r.s);
-      const lowSnr = (r.snr !== undefined && r.snr < 10) || (r.cols.snr !== undefined && r.cols.snr < 10);
-      const sw = `<span class="ro-sw" style="background:${st.colour};${st.dash ? 'height:2px' : ''}"></span>`;
+      const invalid = Number.isFinite(r.s.validFromHz) && xVal < r.s.validFromHz;   // below the valid band (E-03b)
+      const lowSnr = invalid || (r.snr !== undefined && r.snr < 10) || (r.cols.snr !== undefined && r.cols.snr < 10);
+      const sw = `<span class="ro-sw" style="${swatchCss(st)}"></span>`;
       let vals;
       if (r.positions.length) {
         const byKind = {};
@@ -494,7 +503,7 @@ export class PlotGroup {
       const b = document.createElement('button');
       b.type = 'button'; b.className = 'plot-chip'; b.dataset.tip = 'ctl.legend-chip';
       b.setAttribute('aria-pressed', String(!this.hidden.has(g.k)));
-      b.innerHTML = `<span class="ro-sw" style="background:${st.colour}"></span>`;
+      b.innerHTML = `<span class="ro-sw" style="${swatchCss(st)}"></span>`;
       b.append(document.createTextNode(g.label));
       b.addEventListener('click', (e) => this._toggle(g.k, e.altKey, groups));
       b.addEventListener('mouseenter', () => this._focus(g.k));
@@ -516,11 +525,14 @@ export class PlotGroup {
   /** Highlight one legend group, dim the rest to 25 % (ux-spec §2.3). */
   _focus(k) {
     this.focusKey = k;
+    this.focusRole = null;
+    for (const p of this.panels.values()) for (const s2 of p.cfg.series) if (k !== null && groupKey(s2) === k) this.focusRole = s2.channelRole;
     for (const p of this.panels.values()) {
       if (!p.u) continue;
       if (k === null) { p.u.setSeries(null, { focus: false }, false); continue; }
       p.cfg.series.forEach((s, i) => { if (groupKey(s) === k) p.u.setSeries(i + 1, { focus: true }, false); });
     }
+    if ([...this.panels.values()].some((p) => (p.cfg.overlays || []).some((o) => o.type === 'xstrip'))) this._redrawAll();
   }
 
   setHidden(keys) { this.hidden = new Set(keys); for (const p of this.panels.values()) if (p.u) this._syncSeries(p); this._renderLegend(); }
@@ -562,14 +574,29 @@ export class PlotGroup {
     }
     for (const o of p.cfg.overlays || []) {
       if (o.type === 'xband') {
-        const a = X(o.x0), b = X(o.x1);
+        const a = Math.max(bb.left, X(o.x0)), b = Math.min(bb.left + bb.width, X(o.x1));   // clamp to the plot area
+        if (!(b > a)) continue;
         const fill = o.channelRole ? withAlpha(t.channels[o.channelRole] || t.other, o.alpha ?? 0.08) : o.fill;
         if (fill) { ctx.fillStyle = fill; ctx.fillRect(a, bb.top, b - a, bb.height); }
         if (o.hatch) {
           ctx.strokeStyle = o.hatch; ctx.lineWidth = dpr;
+          ctx.save(); ctx.beginPath(); ctx.rect(a, bb.top, Math.max(0, b - a), bb.height); ctx.clip();   // hatch stays inside its band
           for (let x = a - bb.height; x < b; x += 8 * dpr) { ctx.beginPath(); ctx.moveTo(x, bb.top + bb.height); ctx.lineTo(x + bb.height, bb.top); ctx.stroke(); }
+          ctx.restore();
         }
         if (o.label) { ctx.fillStyle = o.labelColour || t.textDim; ctx.font = font; ctx.textBaseline = 'top'; ctx.fillText(o.label, a + 4 * dpr, bb.top + 4 * dpr); }
+      } else if (o.type === 'xstrip') {
+        // UX S1: an 8 px strip per channel along the bottom; the full-height band only for the focused channel
+        const a = Math.max(bb.left, X(o.x0)), b = Math.min(bb.left + bb.width, X(o.x1));
+        if (!(b > a)) continue;
+        const colr = t.channels[o.channelRole] || t.other, h = 8 * dpr, y = bb.top + bb.height - (o.row + 1) * (h + 2 * dpr);
+        if (this.focusRole && this.focusRole === o.channelRole && !o.hatch) { ctx.fillStyle = withAlpha(colr, 0.08); ctx.fillRect(a, bb.top, b - a, bb.height); }
+        ctx.save(); ctx.beginPath(); ctx.rect(a, y, b - a, h); ctx.clip();
+        if (o.hatch) {
+          ctx.strokeStyle = withAlpha(colr, 0.55); ctx.lineWidth = dpr;
+          for (let x = a - h; x < b; x += 4 * dpr) { ctx.beginPath(); ctx.moveTo(x, y + h); ctx.lineTo(x + h, y); ctx.stroke(); }
+        } else { ctx.fillStyle = withAlpha(colr, 0.55); ctx.fillRect(a, y, b - a, h); }
+        ctx.restore();
       } else if (o.type === 'hline') {
         ctx.strokeStyle = o.stroke || t.textDim; ctx.lineWidth = (o.width || 1) * dpr; ctx.setLineDash((o.dash || []).map((d) => d * dpr));
         ctx.beginPath(); ctx.moveTo(bb.left, Y(o.y)); ctx.lineTo(bb.left + bb.width, Y(o.y)); ctx.stroke(); ctx.setLineDash([]);
@@ -578,7 +605,11 @@ export class PlotGroup {
         const vc = o.channelRole ? (t.channels[o.channelRole] || t.other) : (o.stroke || t.textDim);
         ctx.strokeStyle = vc; ctx.lineWidth = (o.width || 1) * dpr; ctx.setLineDash((o.dash || []).map((d) => d * dpr));
         ctx.beginPath(); ctx.moveTo(X(o.x), bb.top); ctx.lineTo(X(o.x), bb.top + bb.height); ctx.stroke(); ctx.setLineDash([]);
-        if (o.label) { ctx.fillStyle = vc; ctx.font = font; ctx.textBaseline = 'top'; ctx.fillText(o.label, X(o.x) + 4 * dpr, bb.top + 4 * dpr); }
+        if (o.label) {   // UX S2: below the HTML legend of the first panel, never under a chip
+          const first = this.panels.values().next().value === p;
+          const lg = first && this.legendEl ? this.legendEl.offsetHeight + 6 : 0;
+          ctx.fillStyle = vc; ctx.font = font; ctx.textBaseline = 'top'; ctx.fillText(o.label, X(o.x) + 4 * dpr, bb.top + (4 + lg) * dpr);
+        }
       } else if (o.type === 'yband') {
         ctx.fillStyle = o.channelRole ? withAlpha(t.channels[o.channelRole] || t.other, o.alpha ?? 0.14) : (o.fill || t.bandFill);
         // one closed path per finite run (NaN breaks the band)
@@ -598,20 +629,31 @@ export class PlotGroup {
     // direct labels at the right end of the average/prediction traces (ux-spec §2.3 colour redundancy), ≤ 6 traces
     const labelled = p.cfg.series.map((s2, i) => ({ s2, i })).filter(({ s2, i }) => ['average', 'weighted', 'prediction'].includes(s2.role) && u.series[i + 1]?.show !== false);
     if (labelled.length && labelled.length <= 6) {
-      const xs = u.data[0], taken = [];
-      ctx.font = `${parseFloat(t.fsSmall) * dpr}px ${t.fontNum}`; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+      const xs = u.data[0], fs = parseFloat(t.fsSmall);
+      ctx.font = `${fs * dpr}px ${t.fontNum}`; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+      const items = [];
       for (const { s2, i } of labelled) {
         const col = u.data[i + 1];
         let j = xs.length - 1;
         while (j >= 0 && (col[j] === null || !Number.isFinite(col[j]) || xs[j] > u.scales.x.max)) j--;
         if (j < 0) continue;
-        let y = Y(col[j]);
+        const y = Y(col[j]);
         if (y < bb.top || y > bb.top + bb.height) continue;
-        for (const ty of taken) if (Math.abs(ty - y) < 12 * dpr) y = ty + 12 * dpr;
-        taken.push(y);
-        ctx.fillStyle = styleFor(t, s2).colour;
-        ctx.fillText(traceLabel(s2), bb.left + bb.width - 6 * dpr, y - 8 * dpr);
+        items.push({ s2, y, want: y - 8 * dpr });   // label sits just above its trace end
       }
+      // M5 (UX): ≥ 12 px apart, kept inside the plot, leader line when a label had to move
+      const gap = Math.max(12, fs + 2) * dpr, half = (fs / 2 + 1) * dpr;
+      const placed = spreadLabels(items.map((it) => it.want), gap, bb.top + half, bb.top + bb.height - half);
+      const xText = bb.left + bb.width - 16 * dpr, xEnd = bb.left + bb.width - 2 * dpr;
+      items.forEach((it, k) => {
+        const col = styleFor(t, it.s2).colour, ly = placed[k];
+        if (Math.abs(ly - it.want) > 2 * dpr) {
+          ctx.strokeStyle = withAlpha(col, 0.7); ctx.lineWidth = dpr; ctx.setLineDash([]);
+          ctx.beginPath(); ctx.moveTo(xText + 2 * dpr, ly); ctx.lineTo(xEnd, it.y); ctx.stroke();
+        }
+        ctx.fillStyle = col;
+        ctx.fillText(traceLabel(it.s2), xText, ly);
+      });
       ctx.textAlign = 'left';
     }
     // unit once at the right end of the frequency axis (ux-spec §4.1)

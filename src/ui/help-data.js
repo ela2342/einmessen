@@ -13,7 +13,7 @@ export const VIEW_NAMES = { setup: 'Setup', measure: 'Measure', analyze: 'Analyz
 
 /** Guides S1–S6 (ux-spec §10.1) as short step lists; every step links to the view where it happens. */
 export const GUIDES = [
-  { id: 'S1', title: 'Unfamiliar room, full setup', steps: [['setup', 'Pick devices, map the channels, load the mic calibration.'], ['setup', 'Run the safety check, then a level check per channel.'],
+  { id: 'S1', title: 'Unfamiliar room, full setup', steps: [['setup', 'Pick devices, map the channels, load the mic calibration.'], ['setup', 'Run the safety check, then the level ladder (Safety & level).'],
     ['measure', 'Measure 5–7 positions: head first, then the cluster, then wide points.'], ['design', 'Check the variant cards: latency, pre-ringing, cut-only.'], ['export', 'Download the filters and load them into your processor.']] },
   { id: 'S2', title: 'Quick re-check', steps: [['setup', 'Open audio and identify each driver.'], ['measure', 'Measure the head position (MLP) only.'], ['analyze', 'Compare the new take with the stored one.'], ['design', 'Redesign only if the design shows ↻ out of date.']] },
   { id: 'S3', title: 'Before / after', steps: [['analyze', 'Look at the measured average (before).'], ['design', 'Look at the predicted response (after) against the target.']] },

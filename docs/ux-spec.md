@@ -1,7 +1,7 @@
 # einmessen — UX specification
 
 Owner: UX Specialist (advisory). Implemented by worker-ui (`src/ui/`, `index.html`, `src/styles/`).
-Status: v1.18, 2026-12-22 (AD challenge X-1…X-12 incorporated, docs/challenges.md §3; AE answers incorporated, engine-spec §5; presets dj/dj-lowlatency/live per design-spec v1.1). Questions go to the UX Specialist; changes to this file go through the UX Specialist.
+Status: v1.23, 2026-12-22 (AD challenge X-1…X-12 incorporated, docs/challenges.md §3; AE answers incorporated, engine-spec §5; presets dj/dj-lowlatency/live per design-spec v1.1). Questions go to the UX Specialist; changes to this file go through the UX Specialist.
 
 Owner requirement (verbatim): *"Make sure the UI looks slick, is usable and easy to understand, tooltips everywhere, good
 flows, good information density suitable for engineers."*
@@ -421,8 +421,8 @@ colour. einmessen uses a proportional UI font for labels (mugge is all mono) for
   /* Typography */
   --font-ui:  system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-num: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;  /* bundled woff2 from mugge, OFL */
-  --fs-micro: 10.5px;  /* axis ticks */
-  --fs-small: 11.5px;  /* captions, status bar, units */
+  --fs-micro: 11px;    /* axis ticks (integer px: canvas text scaling breaks on fractional sizes) */
+  --fs-small: 12px;    /* captions, status bar, units */
   --fs-base:  13px;    /* body, controls, tables */
   --fs-mid:   15px;    /* section headings, card titles */
   --fs-large: 18px;    /* guidance heading */
@@ -568,8 +568,12 @@ Short line, then *Why* line. Use these texts verbatim; improve wording only thro
 | `ctl.stop` | STOP | Stops all output now (50 ms fade). Always available. [Esc; Space while playing] | Space stops even while you type in a field during output; that's intended. |
 | `term.direct-output` | Direct output | Sending straight to the interface bypasses any attenuation in a DAW or mixer. | With a DAW in between, its fixed gain is part of the measurement chain. |
 | `term.chain-gain` | Chain gain | Fixed gain between the browser and the speakers during measurement, e.g. −27 dB. | The filters correct relative to the level at measurement. Keep the level relation between drivers unchanged. |
-| `ctl.level-check` | Level check | Plays continuous pink noise on one channel, auto-stops after 30 s. | Set the level by watching the mic meter, not by ear. |
-| `ctl.identify` | Identify | Plays 1 s pink noise on this channel only. | Confirms routing: exactly one speaker must sound. |
+| `ctl.level-check` | Level check | Plays continuous pink noise on one channel, auto-stops after 30 s. Needs a valid ladder. | Set the level by watching the mic meter, not by ear. |
+| `term.level-ladder` | Level ladder | Pink rising in 2 s steps from −50 dBFS to the measurement level, one driver at a time. | Required before measuring: it checks that each speaker responds as expected before it gets louder. |
+| `term.expected-level` | Expected level | The mic level the ladder predicts for the next step from the steps so far. | A big jump above it means something in the chain changed. |
+| `term.watchdog-trip` | Watchdog trip | Output stopped because the mic got much louder than expected. | Protects speakers and ears from a changed amp gain or routing. |
+| `term.ladder-stale` | Ladder out of date | Device, routing, trim or stimulus filter changed, or the ladder is older than 30 min. | The old check no longer holds; repeat it before measuring. |
+| `ctl.identify` | Identify | Plays 1 s pink noise on this channel only; at −50 dBFS until the level ladder has run. | Confirms routing: exactly one speaker must sound. |
 | `term.room-noise` | Room noise | Mic level with all outputs silent, 5 s average. | Sets the SNR baseline. Measure again if the room gets louder. |
 | `term.clipping` | Clipping | Input sample at or above −1 dBFS. The run is graded poor. | Clipped samples corrupt the transfer function at all frequencies. |
 | `ctl.start-delay` | Start delay | Wait before playback starts, with a visible countdown. Esc cancels. | Step away from the mic so you aren't part of the measurement. |
@@ -742,6 +746,7 @@ Short line, then *Why* line. Use these texts verbatim; improve wording only thro
 | `term.speaker` | Speaker | One physical box: full-range, 2-way, 3-way or sub. Groups its ways (drivers). | Matches how you think about the system; the design works per driver. |
 | `term.way` | Way | One frequency range of a speaker with its own amplifier output: low, mid, high or sub. | Each way is a driver with its own band and filter. |
 | `term.stimulus-protection` | Stimulus limit | Lowest frequency einmessen plays to this driver; test noise is high-passed there. | Keeps bass out of tweeters during Identify, level checks and measurements. Not a filter edge. |
+| `term.valid-band` | Valid band | Range where this driver's measurement has usable signal. Curves are dimmed below it. | Below the stimulus limit nothing was played, so there's nothing to judge or correct there. |
 | `ctl.identify-heard` | What did you hear? | After an Identify burst: confirm the speaker, pick another one, or report nothing/several. | Catches swapped or missing outputs before measuring. |
 | `ctl.check-outputs` | Check all outputs | Steps through every driver; each burst needs its own click. | A quick routing check after setting up or changing cables. |
 | `term.output-name` | Output name | Your name for an output of the device, e.g. Amp 1 A. Shown next to the number. | The browser doesn't know channel names; you do. |
@@ -1011,6 +1016,11 @@ doesn't explain. Coverage: required for every key in the groups *Safety and leve
 | `metric.measured-full-period` | The response including everything the room adds over time, also the late echo. In a reverberant room the bass looks a bit stronger here than in Design. That's expected. | `metric.measured-design-window` |
 | `metric.measured-design-window` | The same measurement, but cut off after half a second, as the filter design sees it. Late echoes can't be corrected by a filter anyway, so the design leaves them out. | `metric.measured-full-period`, `term.ir` |
 | `term.peak-hold` | A thin dotted line that remembers the loudest level each band reached. Useful to catch short bursts; press Reset to start over. | `term.rta` |
+| `term.level-ladder` | Before the first measurement, the app turns each speaker up in small steps and listens. Only if every step sounds as expected does it allow measuring. It takes about half a minute. | `term.watchdog-trip`, `ctl.level` |
+| `term.expected-level` | From the first quiet steps the app knows how loud the next step should be at the mic. If it's much louder or doesn't change at all, it stops. | `term.level-ladder` |
+| `term.watchdog-trip` | The app listens all the time while it plays. If the mic suddenly hears much more than expected (for example, someone turned up an amp), it stops immediately. | `ctl.stop` |
+| `term.ladder-stale` | You changed something that affects loudness (device, trim, a filter). Run the ladder again so the app knows the new levels. | `term.level-ladder` |
+| `term.valid-band` | A tweeter is never played bass, so its measurement says nothing below its stimulus limit. The app dims that part of the curve and doesn't correct there. | `term.stimulus-protection` |
 
 ### 3.5 Help panel
 
@@ -1244,6 +1254,63 @@ Active (live band; the whole top bar gets the `--live` bottom border):
   While in review, the next start button is disabled ("Keep or discard the last result first"). Redo → idle on the same
   position, not focused.
 
+
+### 5.6 Level ladder and acoustic watchdog (E-14b) — P0
+
+A measurement starts only after a valid **level ladder**: the engine plays pink on one driver at a time in steps from −50 dBFS
+up to the measurement level (≤ cap), 2 s per step, and checks that the mic level rises as expected. The acoustic watchdog
+also guards every later playback.
+
+- **Where:** Setup §4 *Safety & level*, below the output level, as `Level ladder`, replacing the level checks as the required
+  step (the level checks stay as an optional manual look, available only after the ladder).
+- **Before the ladder** (chain gain unknown, AE E-14b): every output on a channel without a valid ladder is limited to
+  **−50 dBFS RMS**, Identify included. Identify buttons then read `▶ 1 s · quiet test tone, −50 dBFS (before level
+  calibration)`, and the level control shows `−50 until the level ladder has run` for those channels. Level checks are
+  disabled with "Run the level ladder first". Setup order: Identify (quiet) → level ladder → optional level check → measure.
+  If the engine still refuses an output with `ladder-required` (a UI bug, since the UI shouldn't offer it), show inline
+  `✕ Not played: this channel needs the level ladder first (above −50 dBFS).` and log the code. Measure shows a compact ladder status row above the start button.
+- **Start button** (§5.3 label rule): `▶ Level ladder · L R Sub · −50 → −35 dBFS · 2 s steps · 36 s`. It needs the
+  before-any-sound checklist. No shortcut, no auto-start, and STOP/Esc/hidden tab work as always.
+- **Progress:** one row per driver, one cell per step (`−50 −47 −44 …`), filled as each step passes; the current cell is
+  animated and shows the mic level at that step (`−71.2`). Each row ends with `✓ ok` or `✕ {reason}`. Header:
+  `Ladder · Sub · step 4/6 · 00:18 left`. Drivers run one after another.
+- **Result:** `✓ Level ladder ok 23:41 — valid for this setup` (green chip in §4 and in Measure's status row).
+- **Abort texts** (one line cause + one line action; numbers from the event; the code goes in the tooltip's value line):
+
+  | Code | Text |
+  |---|---|
+  | `ladder-peak` | `✕ Stopped: the mic peaked at {x} dBFS on {driver} at {level} dBFS. Lower the amp gain or move the mic away, then repeat.` |
+  | `ladder-loud` | `✕ Stopped: {driver} was louder at the mic than expected at {level} dBFS ({x} dB over). Check the amplifier gain before going on.` |
+  | `ladder-nonlinear` | `✕ Stopped: {driver} didn't get louder in step with the level ({in} dB more in, {out} dB at the mic). Something in the chain may limit or switch. Check it, then repeat.` |
+  | `ladder-no-signal` | `✕ Stopped: no sound from {driver} at the mic. Check routing, amplifier and mute, then repeat.` |
+
+  After an abort, nothing else plays; the button reads `▶ Repeat level ladder · …` (not focused).
+- **Stale** (`ladder-stale`: device, routing, trim or stimulus HP changed, or **older than 30 min**): the chip turns
+  `↻ Level ladder out of date ({what changed} / older than 30 min). Repeat it before measuring.`, and outputs fall back to
+  −50 dBFS. A countdown in the chip's tooltip shows when it expires (`valid for another 12 min`), with the repeat button next to it (navigation only from other views).
+- **Measure:** while the ladder isn't valid, the start button is disabled with the reason `Run the level ladder first (Setup →
+  Safety & level)` and a `Level ladder…` link that only navigates. Disabled-reason priority (§5.5): after "safety check not
+  done" and "not allowed by the safety policy".
+- **Watchdog trip** during any later playback (measurement, live TF, preview): output stops, red banner per reason, and the
+  ladder becomes stale. All start with `Stopped by the acoustic watchdog:` and end with `Nothing saved.` + the action:
+
+  | Reason | Middle | Action |
+  |---|---|---|
+  | `mic-peak` | the mic peaked near full scale on {driver}. | Lower the amplifier gain or move the mic, then repeat the level ladder. |
+  | `mic-rms-abs` | it got too loud at the mic on {driver} (above the safety limit). | Check the amplifier gain, then repeat the level ladder. |
+  | `mic-rms-expected` | the mic got much louder than expected on {driver}. | Something in the chain changed; check it, then repeat the level ladder. |
+  | `mic-lost` | the mic input disappeared. | Reconnect the mic and reopen audio. |
+  | `mic-silent` | the mic went silent while {driver} played. | Check the mic and its cable, then repeat. |
+- More ladder states (worker-ui wording, approved): after a reload or audio reopen, `— Level ladder needed for this audio
+  session (last ok 00:44)` (tip: "The ladder is valid for one audio session and 30 min; the stored result is only a
+  reference."); abort `ladder-no-acoustic-input`: `✕ Stopped: the input hears no room sound at all (a loopback or a dead
+  input?). Choose the measurement mic as input, then repeat.`; abort `ladder-stale`: `✕ Stopped: the audio session changed
+  during the ladder. Repeat it.`
+- **Dock** (§12): run badge `● Ladder Sub · −41 dBFS · step 4/6`; the live lane shows the mic RTA and the `output (digital)`
+  line of the current step; SPL keeps running. Nothing else changes.
+- Learning mode caption: `The app raises the level step by step and checks that the mic follows. If anything is louder or
+  stranger than expected, it stops.`
+
 ---
 
 ## 6. Empty states, errors, shortcuts, responsiveness
@@ -1280,6 +1347,41 @@ button. Global, blocking ones additionally as a banner under the top bar. Exampl
 - `✕ Internal error: the cut-only check failed (+0.31 dB at 11.8 kHz). Export is blocked. This is a bug, not a setting. Please keep the session file.`
   (The design guarantees cut-only by construction; a failed check is a defect, not a user tuning task.)
 - `✕ Storage full. Export the session file, then delete old sessions.`
+**Engine and design warnings** never show raw engine strings in the UI. Each code has a plain-language template (cause + what
+to do, numbers rounded to 2–3 significant digits); the code and the raw text go into the tooltip's value line. A variant card's
+subtitle reflects what was actually designed (e.g. `LF phase correction off` when the design switched it off).
+Design issue templates (all codes from `einmessen_design`; `{…}` from the issue's parameters, numbers rounded to 2–3 significant
+digits; the raw string goes in the tooltip's value line). A code without a template shows `Design message ({code}). Details
+in the tooltip.`
+
+| Code | Sev. | Text | Action |
+|---|---|---|---|
+| `ap-validation-failed` | warning | LF phase correction is off for this variant: the sub's roll-off model couldn't be confirmed (group-delay error {x} % at {f1}–{f2} Hz, limit 10 %). Use a roll-off profile from another measurement, or leave it off. Card subtitle: `LF phase correction off`. | `Choose roll-off profile` |
+| `rolloff-self-with-cluster` | warning | The roll-off model comes from the bass-weighted head-cluster average. A profile from a broad, clean measurement is usually more reliable. | `Choose roll-off profile` |
+| `alignment-at-range-limit` | warning | {driver}'s best delay ({ms} ms) is at the edge of the scan range, so the real optimum may lie outside. Check the routing and speaker placement (in Live: the latency budget limits it). | — |
+| `alignment-band-narrow` | warning | Alignment of {driver} at {fc} used only {lo}–{hi} of valid band, so the delay is less certain. Check it with a verify measurement. | — |
+| `alignment-low-snr` | warning | The alignment band of {driver} at {fc} is noisy (SNR below 20 dB over {pct} % of it), so the delay may be off. Measure with more blocks or a higher level. | — |
+| `alignment-manual` | info | Delay ({ms} ms) and polarity ({normal/inverted}) of {driver} are set manually (no scan). | — |
+| `alignment-band-empty` | error | Automatic alignment of {driver} at {fc} isn't possible: too little valid band near the crossover. Set delay and polarity manually. | `Set alignment manually` |
+| `band-clipped-stimulus-hp` | warning | Correction for {name} starts at {f}: below that the measurement had no usable signal (stimulus limit). | — |
+| `band-empty-stimulus-hp` | error | No correction for {name}: its band {lo}–{hi} lies below the valid measured range (stimulus limit). Check the stimulus limit and the crossover. | `Open {name} in Setup` |
+| `cut-only-trim` | info | All filters were turned down by {trim} dB so none goes above 0 dB (max gain before was {worst} dB). | — |
+| `cut-only-trim-large` | warning | The cut-only trim is unusually large ({trim} dB). Usually the latency (pre-delay) is too short for the phase correction: increase it, or turn the phase correction off. | `Open Filter settings` |
+| `cut-only-trim-excessive` | error | Internal error: the filters needed more than 3 dB of trim to stay cut-only. Export is blocked. This is a bug, not a setting; please keep the session file. | — |
+| `cut-only-violated` | error | Internal error: the cut-only check failed ({gain} dB at {f}). Export is blocked. This is a bug, not a setting; please keep the session file. | — |
+| `fir-truncation-large` | warning | Filter is truncated ({err} dB / {deg}° from the ideal). Increase the latency (pre-delay) or turn the phase correction off. | `Open Filter settings` |
+| `legacy-xo-ignored` | warning | Crossover {edge}: Setup says {fc} / order {n}, this variant says {fc2} / order {n2}. The Setup value is used. | `Open Setup → Speakers` |
+| `level-outlier` | warning | {driver} is {x} dB away from the other drivers' level. Check its trim, amplifier gain and routing; the design keeps one common target level. | — |
+| `phase-mismatch` | warning | Crossover {edge} is {phase} phase in Setup, but this variant says {phase2}. The Setup setting is used. (Usually only with old or hand-edited settings.) | `Open Setup → Speakers` |
+| `cal-not-increasing` | error | The calibration file can't be used: its frequencies aren't in increasing order. Check that it's the right file (REW/miniDSP text). | `Load another file` |
+| `cal-too-few-points` | error | The calibration file has only {n} rows ({min} needed). Check that the file is complete. | `Load another file` |
+| `calibration` | error | The calibration file can't be read ({detail}). Check the file format. | `Load another file` |
+| `topology` | error | The routing has an error: {kind text from §9.4}. Fix it in Setup. | `Open Setup → Speakers` |
+| `predict` | error | Can't compare: {reason}. Reasons: `this is a verify measurement, not a design input` · `no design measurement at this position` · `the sample rates differ` · `the filters match no driver`. | — |
+
+`legacy-xo-ignored` and `phase-mismatch` confirmed by worker-design (topology.py resolve()): one warning per affected edge;
+`protect-lp` edges never trigger them.
+
 Toasts (bottom-right, 4 s, `--bg-elevated`) only for confirmations ("Saved", "Copied PNG"), never for errors.
 
 ### 6.3 Keyboard shortcuts

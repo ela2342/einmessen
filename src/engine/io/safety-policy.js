@@ -11,6 +11,12 @@
 export const ABSOLUTE_CEILING_DBFS_RMS = -30;
 export const KNOWN_SIGNAL_TYPES = Object.freeze(['pink', 'multinoise']);
 const UNLOCK_URL_FROM_HERE = '../../../local/safety-unlock.json';     // src/engine/io/ → repo root/local/
+/**
+ * BUG-009: the one optional request the app makes. A missing file answers 404, and browsers always log a failed fetch in the
+ * console; no client-side code can suppress that. Console-cleanliness checks whitelist exactly this path (and only a
+ * 404 for it). Exported so tests/QE checks use the same string.
+ */
+export const SAFETY_UNLOCK_PATH = '/local/safety-unlock.json';
 // AD SP-10: reference to fetch taken at module load, so later page code can't substitute it for the unlock read
 const fetchRef = typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : null;
 
@@ -25,6 +31,8 @@ function make(fields, isDeployable) {
     channels: Object.freeze([...fields.channels]),
     signalTypes: Object.freeze([...fields.signalTypes]),
     outputLabelPatterns: Object.freeze([...fields.outputLabelPatterns]),
+    micInputRule: Object.freeze({ ...fields.micInputRule, denyLabelPatterns: Object.freeze([...(fields.micInputRule?.denyLabelPatterns ?? [])]) }),
+    programmeInputRule: Object.freeze({ ...fields.programmeInputRule, denyLabelPatterns: Object.freeze([...(fields.programmeInputRule?.denyLabelPatterns ?? [])]) }),
   });
   brand.add(p);
   if (isDeployable) deployable.add(p);
@@ -42,6 +50,10 @@ export const STRICT_POLICY = make({
   signalTypes: ['pink', 'multinoise'],
   outputLabelPatterns: ['^BlackHole 16ch( \\(Virtual\\))?$'],
   requiredMaxChannelCount: 16,
+  // WD-2 (architecture §3.1): the MEASUREMENT MIC must be an acoustic input — not the output device, not a loopback
+  micInputRule: { denyLabelPatterns: ['^BlackHole'], forbidOutputDevice: true, requireVerifiedDeviceId: true },
+  // programme inputs (§13.2, US-007, US-009) may be loopbacks, even the output device with disjoint channels (D-036/D-039)
+  programmeInputRule: { denyLabelPatterns: [], forbidOutputDevice: false },
   source: 'built-in (D-007/D-011/D-014/D-026)',
 }, true);
 
@@ -106,6 +118,8 @@ function fromLimits(limits, isDeployable) {
     // own labels → no channel-count requirement unless the owner states one; strict labels keep the strict rule
     requiredMaxChannelCount: 'requiredMaxChannelCount' in l ? l.requiredMaxChannelCount
       : (l.outputLabels ? null : STRICT_POLICY.requiredMaxChannelCount),
+    micInputRule: STRICT_POLICY.micInputRule,                           // not widenable by the unlock file
+    programmeInputRule: STRICT_POLICY.programmeInputRule,
     source: isDeployable ? 'local/safety-unlock.json' : 'test factory (not deployable)',
   }, isDeployable);
 }
@@ -142,4 +156,17 @@ export async function loadSafetyPolicy() {
 export function outputLabelAllowed(policy, label) {
   if (typeof label !== 'string' || !label) return false;
   return policy.outputLabelPatterns.some((p) => new RegExp(p).test(label));
+}
+
+/**
+ * WD-2: may this input be the MEASUREMENT MIC under the policy? Returns null if allowed, else the reason.
+ * input/output: { id, label }. Programme inputs use programmeInputRule (not checked here).
+ */
+export function micInputAllowed(policy, input, output) {
+  const r = policy.micInputRule;
+  if (!input?.id) return 'no measurement-mic input selected';
+  if (r.denyLabelPatterns.some((p) => new RegExp(p).test(input.label ?? ''))) return `"${input.label}" is a loopback/virtual device and can't be the measurement mic`;
+  if (r.forbidOutputDevice && output && (input.id === output.id || (input.label && input.label === output.label)))
+    return 'the measurement mic must not be the output device';
+  return null;
 }

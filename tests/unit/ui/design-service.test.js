@@ -61,3 +61,45 @@ test('resolveParams writes the variant phases into topology edges, keeping fc/or
   assert.equal(e.xo.fcHz, 200); assert.equal(e['hp-22'].order, 8); assert.equal(e.lp.phase, undefined);
   assert.equal(s.setup.topology.edges[1].phase, 'zero', 'session not mutated');
 });
+
+test('issueText maps design codes to plain text; unknown codes keep only the raw line', async () => {
+  const { issueText } = await import('../../../src/ui/services/design.js');
+  const a = issueText('alignment-band-empty: 2 at 200 Hz: only 0.31 oct of the alignment band');
+  assert.equal(a.code, 'alignment-band-empty'); assert.match(a.text, /manually/);
+  assert.equal(issueText('ValueError: band-empty-stimulus-hp: driver 0 L band 20–60 Hz').code, 'band-empty-stimulus-hp');
+  const u = issueText('some-future-code: x');
+  assert.equal(u.code, 'some-future-code'); assert.equal(u.text, null);
+});
+
+test('alignableDrivers: topology → non-reference drivers by id; legacy → the sub by role', async () => {
+  const { alignableDrivers } = await import('../../../src/ui/services/design.js');
+  const topo = { inputs: [{ id: 'iL', refDriver: 'dL' }, { id: 'iR', refDriver: 'dR' }], drivers: [{ id: 'dL', name: 'L', out: 0 }, { id: 'dR', name: 'R', out: 1 }, { id: 'dS', name: 'Sub', out: 2 }] };
+  assert.deepEqual(alignableDrivers({ setup: { topology: topo } }).map((d) => d.key), ['dS']);
+  assert.deepEqual(alignableDrivers({ setup: { channels: [{ role: 'L', kind: 'main', out: 0 }, { role: 'Sub', kind: 'sub', out: 2 }] } }).map((d) => d.key), ['Sub']);
+});
+
+test('M3/M4: ap-validation-failed → plain template with rounded numbers; card subtitle says LF phase correction off', async () => {
+  const { issueText, variantSubtitle } = await import('../../../src/ui/services/design.js');
+  const raw = 'ap-validation-failed (error-too-large): component c0: self roll-off model not confirmed (GD error 30.7 % > 10 %, [18.20813719614425, 24.76306658675618] Hz); phase correction off (F-86a). Use an override/profile.';
+  assert.equal(issueText(raw).text, "LF phase correction is off: the sub's roll-off model couldn't be confirmed (group-delay error 31 % at 18–25 Hz, limit 10 %). Use a roll-off profile from another measurement, or leave it off.");
+  assert.deepEqual(variantSubtitle('dj', { warnings: [raw] }), { text: 'linear phase · LF phase correction off', warn: true });
+  assert.deepEqual(variantSubtitle('dj', { warnings: [] }), { text: 'linear phase + LF phase correction', warn: false });
+});
+
+test('US-003: averaging summary shows the used positions, the head cluster and whether it is usable', async () => {
+  const { averagingSummary } = await import('../../../src/ui/services/design.js');
+  const s = { ...makeSession('t'), positions: makePositions() };
+  const ms = Object.fromEntries(['P1', 'P2', 'P3', 'P6'].map((id) => [id, { id, positionId: id, status: 'ok' }]));
+  const a = averagingSummary(s, ms);
+  assert.deepEqual(a.used.map((p) => p.id), ['P1', 'P2', 'P3', 'P6']);
+  assert.deepEqual(a.cluster.map((p) => p.id), ['P1', 'P2', 'P3']);
+  assert.equal(a.hasMlp, true); assert.equal(a.clusterUsable, true);
+  assert.equal(averagingSummary(s, { P1: ms.P1, P6: ms.P6 }).clusterUsable, false);
+});
+
+test('ap-validation-failed with reason stimulus-hp and no numbers: no "nan", no empty parenthesis', async () => {
+  const { issueText } = await import('../../../src/ui/services/design.js');
+  const t = issueText('ap-validation-failed (stimulus-hp): component c0: self roll-off model not confirmed (GD error nan % > 10 %, None Hz); phase correction off (F-86a).').text;
+  assert.match(t, /because of the protection high-pass\)\. Use a roll-off profile/);
+  assert.doesNotMatch(t, /nan|None|\(\)/);
+});

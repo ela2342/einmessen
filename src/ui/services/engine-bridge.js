@@ -41,8 +41,8 @@ export async function createEngineBridge(eng, kind, opts = {}) {
     play(req) {
       if (req.signalType !== 'pink' || req.channels.length !== 1) throw Object.assign(new Error('only single-channel pink here'), { code: 'program' });
       const out = req.channels[0];
-      const program = eng.pinkProgram({ out, levelDbfsRms: req.levelsDbfs[out], durationS: req.maxDurationS });
-      const pb = a.play(program);
+      const program = eng.pinkProgram({ out, levelDbfsRms: req.levelsDbfs[out], durationS: req.maxDurationS, stimulusHpHz: req.stimulusHpHz ?? null });
+      const pb = a.play(program, { ladder: req.ladder ?? null });   // WD-1: the engine resolves the watchdog expectation
       return {
         done: pb.done,
         stop: () => pb.stop(),

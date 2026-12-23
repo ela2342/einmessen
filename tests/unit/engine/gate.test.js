@@ -11,6 +11,7 @@ function run(core, fromS, toS, heartbeat, record) {
   for (let t = fromS; t < toS; t += Q / fs) {
     if (heartbeat && t >= nextHb) { core.heartbeat(t); nextHb += GATE_HEARTBEAT_MS / 1000; }
     const out = [new Float32Array(Q)];
+    core.micQuantum(Q * 1e-8, 2e-4, Q, t);                              // quiet mic (−80 dBFS): the watchdog stays calm
     core.process(input, out, t);
     record?.push([t, out[0][Q - 1]]);
   }

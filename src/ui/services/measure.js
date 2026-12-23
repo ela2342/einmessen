@@ -67,7 +67,33 @@ export function likelyCause(m) {
   return c.kind === 'sub' ? `${c.role} SNR low in its band → raise level or add blocks` : `${c.role} SNR low → raise level or add blocks`;
 }
 
-export function createMeasureService({ store, audio, db, toast, getEngine, newId = () => globalThis.crypto.randomUUID() }) {
+export const LADDER_REQUIRED = 'Run the level ladder first (Setup → Safety & level).';
+
+/**
+ * UI mirror of the engine's ladder checks (ladder.js checkRun + per-channel rules) for display and the disabled reason.
+ * The engine stays the guard (adapter.play re-checks the handle). cur = { handle, token, summary, atMs } from the ladder
+ * service. Returns { state: 'ok' | 'none' | 'stale', what }.
+ */
+export function ladderValidity(cur, raw, plan, { maxAgeMs = 30 * 60 * 1000, now = Date.now() } = {}) {
+  if (!cur || !cur.handle) return { state: 'none' };
+  if (cur.invalidatedBy === 'watchdog') return { state: 'stale', what: 'acoustic watchdog tripped' };
+  if (raw && raw.sessionToken !== undefined && raw.sessionToken !== cur.token) return { state: 'stale', what: 'audio was reopened' };
+  const sum = cur.summary || {};
+  if (raw && typeof raw.deviceKey === 'function' && sum.deviceKey && raw.deviceKey() !== sum.deviceKey) return { state: 'stale', what: 'audio device changed' };
+  if (plan && sum.sampleRate && plan.sampleRate !== sum.sampleRate) return { state: 'stale', what: 'sample rate changed' };
+  if (raw && raw.governor && cur.policy && raw.governor.policy !== cur.policy) return { state: 'stale', what: 'safety policy changed' };
+  if (now - cur.atMs > maxAgeMs) return { state: 'stale', what: 'older than 30 min' };
+  for (const ch of plan ? plan.channels : []) {
+    const c = sum.channels ? sum.channels[ch.out] : null;
+    if (!c) return { state: 'stale', what: `output ${ch.out + 1} not in the ladder` };
+    if ((c.trimDb ?? 0) !== (ch.trimDb ?? 0)) return { state: 'stale', what: `trim of output ${ch.out + 1} changed` };
+    if ((c.stimulusHpHz ?? null) !== (ch.stimulusHpHz ?? null)) return { state: 'stale', what: `protection high-pass of output ${ch.out + 1} changed` };
+    if (c.kind && ch.kind && c.kind !== ch.kind) return { state: 'stale', what: `kind of output ${ch.out + 1} changed` };
+  }
+  return { state: 'ok' };
+}
+
+export function createMeasureService({ store, audio, db, toast, getEngine, getLadder = null, newId = () => globalThis.crypto.randomUUID() }) {
   let run = null;               // { ctl, positionId, handle }
   let autoKeepTimer = 0;
   let client = null;
@@ -97,7 +123,7 @@ export function createMeasureService({ store, audio, db, toast, getEngine, newId
       sampleRate: a.openInfo.sampleRate,
       blocks: s.setup.blocks,
       levelDbfsRms: s.setup.levelDbfsRms,
-      channels: s.setup.channels.map((c) => ({ out: c.out, role: c.role, kind: c.kind, trimDb: c.trimDb || 0 })),
+      channels: s.setup.channels.map((c) => ({ out: c.out, role: c.role, kind: c.kind, trimDb: c.trimDb || 0, ...(c.stimulusHpHz != null ? { stimulusHpHz: c.stimulusHpHz } : {}) })),
       timingRef: { out: s.setup.timingRefOut ?? s.setup.channels.find((c) => c.kind === 'main')?.out },
     }, { policy: audio.adapter.governor.policy });
   }
@@ -109,6 +135,26 @@ export function createMeasureService({ store, audio, db, toast, getEngine, newId
     try { const p = planFor(eng); const tl = eng.timeline(p); return tl.playFrames / p.sampleRate; } catch { return null; }
   }
 
+  /**
+   * Level-ladder state for this plan (E-14b, WD-1, ux-spec §5.6): 'ok' (+ the engine handle) | 'none' | 'stale' (+ what changed).
+   * The handle lives in memory only (bound to the audio session); the engine re-checks everything inside play().
+   */
+  function ladderState(eng, plan) {
+    const cur = getLadder ? getLadder() : null;
+    const raw = audio.adapter && audio.adapter.raw;
+    const v = ladderValidity(cur, raw, plan, { maxAgeMs: eng.LADDER_MAX_AGE_MS ?? 30 * 60 * 1000 });
+    if (v.state === 'ok') return { state: 'ok', handle: cur.handle, at: cur.summary?.at };
+    if (v.state === 'none') return { state: 'none', code: 'ladder-required', reason: LADDER_REQUIRED };
+    return { state: 'stale', code: 'ladder-stale', what: v.what, reason: `Level ladder out of date (${v.what}). Repeat it before measuring.` };
+  }
+
+  /** Ladder state for the views (null while the engine or the audio isn't ready). */
+  async function ladderStatus() {
+    const eng = await getEngine();
+    if (!eng || !eng.runLevelLadder || get().audio.status !== 'open') return null;
+    try { return ladderState(eng, planFor(eng)); } catch { return null; }
+  }
+
   async function start(positionId) {
     const s = get().session;
     const outs = s.setup.channels.map((c) => c.out);
@@ -118,12 +164,15 @@ export function createMeasureService({ store, audio, db, toast, getEngine, newId
     if (!eng || !audio.adapter.raw) return { ok: false, reason: 'The measurement engine is not available.' };
     let plan;
     try { plan = planFor(eng); } catch (e) { return { ok: false, reason: e.message }; }
+    // E-14b: no run without a valid level ladder (after the safety check and the policy, ux-spec §5.6)
+    const lad = ladderState(eng, plan);
+    if (lad.state !== 'ok') return { ok: false, reason: lad.reason, code: lad.code };
     clearTimeout(autoKeepTimer);
     const delay = get().measure.startDelayS || 0;
     setMeasure((m) => ({ ...m, activePositionId: positionId, monitor: emptyMonitor(), errors: { ...m.errors, [positionId]: null } }));
     const ctl = new AbortController();
     run = { ctl, positionId };
-    const go = () => { if (run && run.ctl === ctl) execute(eng, plan, positionId, ctl); };
+    const go = () => { if (run && run.ctl === ctl) execute(eng, plan, positionId, ctl, lad.handle); };
     if (delay > 0) {
       setMeasure((m) => ({ ...m, phase: 'countdown', countdownEndsAt: Date.now() + delay * 1000 }));
       audio.countdown(delay, `Measure ${positionId}`, go);
@@ -131,7 +180,7 @@ export function createMeasureService({ store, audio, db, toast, getEngine, newId
     return { ok: true };
   }
 
-  async function execute(eng, plan, positionId, ctl) {
+  async function execute(eng, plan, positionId, ctl, ladder) {
     const tl = eng.timeline(plan), s = get().session;
     const playS = tl.playFrames / plan.sampleRate, recS = tl.recFrames / plan.sampleRate;
     if (!client) client = eng.createEngineClient({ mode: typeof Worker === 'function' ? 'worker' : 'inline' });
@@ -141,7 +190,7 @@ export function createMeasureService({ store, audio, db, toast, getEngine, newId
     setMeasure((m) => ({ ...m, phase: 'playing', progress: { elapsedS: 0, totalS: recS, playS, blocks: plan.blocks, M: plan.hadamardOrder, segS: tl.segSamples / plan.sampleRate, prerollS: tl.preroll / plan.sampleRate } }));
     let m;
     try {
-      m = await eng.runMeasurement({ adapter: audio.adapter.raw, client, plan, signal: ctl.signal,
+      m = await eng.runMeasurement({ adapter: audio.adapter.raw, client, plan, signal: ctl.signal, ladder,
         meta: { sessionId: s.id, positionId, micCalId: s.setup.micCalId },
         onProgress: (p) => {
           if (!run || run.ctl !== ctl) return;
@@ -219,7 +268,7 @@ export function createMeasureService({ store, audio, db, toast, getEngine, newId
     if (pr) toast(`Measurement ${pr.measurement.positionId} discarded`);
   }
 
-  return { start, keep, redo, discard, cancelAutoKeep, plannedDurationS, planFor };
+  return { start, keep, redo, discard, cancelAutoKeep, plannedDurationS, planFor, ladderStatus, ladderState: (eng, plan) => ladderState(eng, plan) };
 }
 
 /** Next position to measure: first non-excluded position without a kept measurement after `after`, else first missing. */

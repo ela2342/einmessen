@@ -13,8 +13,9 @@
 // - Hidden tab, pagehide, context state ≠ running (not initiated by us), mic track ended, device change → stopAll().
 
 import { SafetyGovernor } from './adapter.js';
+import { resolveLadderExpectation } from '../ladder.js';
 import { SafetyError } from './safety-error.js';
-import { outputLabelAllowed, isDeployablePolicy } from './safety-policy.js';
+import { outputLabelAllowed, isDeployablePolicy, micInputAllowed } from './safety-policy.js';
 import { assertAdapterAllowed } from './audio-mode.js';
 import { GATE_HEARTBEAT_MS, GATE_PROCESSOR_NAME, CAPTURE_PROCESSOR_NAME, GATE_FADE_MS } from './gate-constants.js';
 
@@ -58,6 +59,8 @@ export function createWebAudioAdapter(opts = {}) {
     get openInfo() { return s?.info ?? null; },
     get graph() { return s?.graphInfo ?? null; },
     deviceKey() { return s?.deviceKey ?? null; },
+    /** WD-1: identity of this audio session (new per open(); renewed on device loss, context interruption, gate trips). */
+    get sessionToken() { return s?.token ?? null; },
     nowFrame() { return s ? Math.round(s.ctx.currentTime * FS) : 0; },
 
     async listDevices() {
@@ -72,11 +75,17 @@ export function createWebAudioAdapter(opts = {}) {
       const policy = governor.policy;                                 // remembered: play() refuses if it changes (SP-1)
       if (!isDeployablePolicy(policy)) throw new SafetyError('policy-not-deployable', 'only the strict policy or the owner unlock file may drive real audio output');
       if (!outputId || outputId === 'default') throw new SafetyError('sink-not-verified', 'an explicit output device is required (no default output)');
+      // WD-2: the measurement mic must be chosen explicitly (no default-input fallback)
+      if (!inputId || inputId === 'default') throw new SafetyError('input-required', 'an explicit measurement-mic input is required (no default input)');
       const release = await acquireLock('einmessen-audio');
       let ctx = null, stream = null;
       try {
-        const { outputs } = await adapter.listDevices();
+        const { outputs, inputs } = await adapter.listDevices();
         const out = outputs.find((d) => d.id === outputId);
+        const inp = inputs.find((d) => d.id === inputId);
+        if (!inp) throw new SafetyError('input-not-verified', 'measurement-mic input not found (no fallback)');
+        const why = micInputAllowed(policy, { id: inputId, label: inp.label }, out ? { id: outputId, label: out.label } : null);
+        if (why) throw new SafetyError('input-not-allowed', why);
         if (!out) throw new SafetyError('sink-not-verified', 'output device not found (no fallback)');
         if (!outputLabelAllowed(governor.policy, out.label)) throw new SafetyError('output-not-allowed', `output "${out.label}" not allowed by the ${governor.policy.kind} policy`);
         try { ctx = new AudioContext({ sampleRate: FS, latencyHint: 'playback', sinkId: outputId }); }
@@ -95,6 +104,9 @@ export function createWebAudioAdapter(opts = {}) {
           deviceId: inputId ? { exact: inputId } : undefined, echoCancellation: false, noiseSuppression: false,
           autoGainControl: false, channelCount: { ideal: 1 }, sampleRate: FS } });
         const track = stream.getAudioTracks()[0], st = track.getSettings();
+        // WD-2 (AD §22): under the policy's micInputRule an unreported deviceId counts as unverified
+        if ((st.deviceId === undefined && policy.micInputRule.requireVerifiedDeviceId) || (st.deviceId !== undefined && st.deviceId !== inputId))
+          throw new SafetyError('input-not-verified', `the opened mic (${st.deviceId ?? 'unreported'}) is not verifiably the selected input`);
         // SP-6: the three processing flags must be REPORTED as false (absent/unknown → refuse). E-16 v1.9: no mic rate
         // constraint (a differing rate → warning 'mic-resampled' on the measurement).
         const rawInputOk = st.echoCancellation === false && st.noiseSuppression === false && st.autoGainControl === false;
@@ -110,12 +122,18 @@ export function createWebAudioAdapter(opts = {}) {
         const capture = new AudioWorkletNode(ctx, CAPTURE_PROCESSOR_NAME, { numberOfInputs: 1, numberOfOutputs: 0,
           channelCount: Math.max(1, st.channelCount ?? 1), channelCountMode: 'explicit', channelInterpretation: 'discrete' });
         micSrc.connect(capture);                                      // no output → no route to destination (E-15)
+        { // E-14b: dedicated capture → gate channel for the acoustic watchdog (audio thread to audio thread)
+          const { port1, port2 } = new MessageChannel();
+          capture.port.postMessage({ type: 'watchdog-port', port: port1 }, [port1]);
+          gate.port.postMessage({ type: 'watchdog-port', port: port2 }, [port2]);
+        }
         const analyser = new AnalyserNode(ctx, { fftSize: 4096, channelCount: 1, channelCountMode: 'explicit' });
         micSrc.connect(analyser);                                     // analyser is a sink, not connected onwards
         const outLabel = out.label;
         const inLabel = (await adapter.listDevices()).inputs.find((d) => d.id === st.deviceId)?.label ?? track.label;
         const deviceKey = `${outputId}|${st.deviceId ?? inputId ?? ''}|${ctx.sinkId}`;
-        s = { ctx, stream, track, master, gate, capture, analyser, release, nOut, deviceKey, policy,
+        const token = Object.freeze({ session: deviceKey, opened: Date.now() });
+        s = { ctx, stream, track, master, gate, capture, analyser, release, nOut, deviceKey, policy, token,
               graphInfo: { destinationInputs: ['gate'], captureOutputs: capture.numberOfOutputs, gateOutputs: gate.numberOfOutputs },
               info: { sampleRate: ctx.sampleRate, maxOutChannels: maxOut, usedOutChannels: nOut, inputSettings: st,
                       baseLatencyS: ctx.baseLatency ?? 0, outputLatencyS: ctx.outputLatency ?? 0, rawInputOk,
@@ -123,13 +141,20 @@ export function createWebAudioAdapter(opts = {}) {
         // heartbeat (main thread → audio thread)
         s.heartbeat = setInterval(() => s?.gate.port.postMessage({ type: 'heartbeat' }), GATE_HEARTBEAT_MS);
         gate.port.onmessage = ({ data }) => {
-          if (data?.type === 'tripped' && data.reason === 'heartbeat-missed') {
+          if (data?.type !== 'tripped') return;
+          if (data.reason === 'heartbeat-missed') {
             governor.disarm('gate-heartbeat-missed');
             adapter.stopAll();
             emit('error', { code: 'gate-tripped', message: 'output gate muted: main thread unresponsive (heartbeat missed)' });
+          } else if (String(data.reason).startsWith('watchdog:')) {
+            const reason = data.reason.slice(9);
+            governor.disarm(`watchdog-${reason}`);                     // latched: the checklist must be completed again
+            if (s) s.token = Object.freeze({ session: s.deviceKey, after: reason });   // every ladder handle is now stale
+            adapter.stopAll();
+            emit('error', { code: 'watchdog-tripped', reason, message: `acoustic watchdog tripped: ${reason} (E-14b)` });
           }
         };
-        const offGov = governor.on((e) => { if (e.type === 'disarmed') { s?.gate.port.postMessage({ type: 'disarm' }); adapter.stopAll(); } });
+        const offGov = governor.on((e) => { if (e.type === 'disarmed') { s?.gate.port.postMessage({ type: 'disarm' }); adapter.stopAll(); if (s) s.token = Object.freeze({ session: s.deviceKey, after: e.reason }); } });
         s.offGov = offGov;
         ctx.onstatechange = () => {
           emit('state', ctx.state);
@@ -175,10 +200,11 @@ export function createWebAudioAdapter(opts = {}) {
       emit('state', 'closed');
     },
 
-    play(program, { startFrame } = {}) {
+    play(program, { startFrame, ladder } = {}) {
       if (!s) throw new SafetyError('not-open', 'adapter not open');
       if (governor.policy !== s.policy || !isDeployablePolicy(governor.policy)) throw new SafetyError('policy-changed', 'safety policy changed since open(); refusing');
       program = governor.check(program, { outputLabel: s.info.outputLabel, deviceKey: s.deviceKey, maxOutChannels: s.info.maxOutChannels });   // SP-9: only the governor's program
+      const expected = resolveLadderExpectation(ladder, program, adapter);   // WD-1: computed here from the regenerated plan
       if (playing) throw new SafetyError('busy', 'already playing');
       const { ctx, master, gate, nOut } = s;
       const n = program.playFrames;
@@ -195,6 +221,7 @@ export function createWebAudioAdapter(opts = {}) {
       g.setValueAtTime(1, t0 + fd.fadeOutStartFrame / FS);
       g.linearRampToValueAtTime(0, end);
       gate.port.postMessage({ type: 'arm' });                    // explicit play by an armed operator re-opens the gate
+      gate.port.postMessage({ type: 'expect', dbfs: expected });  // watchdog rule (c) for this playback (after arm: arm resets)
       src.start(t0);
       src.stop(end + 0.01);                                      // scheduled at start (E-10): ends even if JS hangs
       let resolveDone, stopped = false;

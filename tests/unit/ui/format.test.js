@@ -44,3 +44,9 @@ test('ms decimals by magnitude, ppm, taps, clock', () => {
   assert.equal(f.clock(33), '00:33'); assert.equal(f.clock(75.4), '01:15');
   assert.equal(f.bytes(1.9 * 1024 * 1024), `1.9${T}MB`);
 });
+
+test('tidyNumbers: long raw floats in engine messages → 3 significant digits, short numbers untouched', async () => {
+  const { tidyNumbers } = await import('../../../src/ui/format.js');
+  assert.equal(tidyNumbers('GD error 30.7 % > 10 %, [18.20813719614425, 24.76306658675618] Hz'), 'GD error 30.7 % > 10 %, [18.2, 24.8] Hz');
+  assert.equal(tidyNumbers('fc 1234.56789 Hz, F-86a'), 'fc 1230 Hz, F-86a');
+});

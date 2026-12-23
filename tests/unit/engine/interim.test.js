@@ -1,5 +1,6 @@
 // D-040 / E-44 interim results: events per block, labels, convergence; interim on/off → bit-identical final Measurement.
 import test from 'node:test';
+import { withLadder } from './_ladder.js';
 import assert from 'node:assert/strict';
 import { buildPlan } from '../../../src/engine/plan.js';
 import { createSimAdapter } from '../../../src/engine/io/sim.js';
@@ -12,7 +13,7 @@ async function measure(interim, room = 'default', blocks = 3) {
   const adapter = createSimAdapter({ room, speed: 400 });
   await adapter.open(); adapter.governor.arm(adapter.deviceKey());
   const events = [];
-  const m = await runMeasurement({ adapter, client: createEngineClient({ mode: 'inline' }), plan: buildPlan({ channels: chans, blocks }),
+  const m = await runMeasurement({ ladder: await withLadder(adapter, chans), adapter, client: createEngineClient({ mode: 'inline' }), plan: buildPlan({ channels: chans, blocks }),
     interim, onProgress: (p) => { if (p.type) events.push(p); } });
   await adapter.close();
   return { m, events };
@@ -119,8 +120,9 @@ test('BUG-015: deltaDb finite at blocks 2/3 even when the event arrays are trans
 test('BUG-016: the sim streams capture chunks in virtual real time → block events arrive DURING the run', async () => {
   const adapter = createSimAdapter({ room: 'default', speed: 20 });
   await adapter.open(); adapter.governor.arm(adapter.deviceKey());
+  const ladder = await withLadder(adapter, chans);
   const t0 = Date.now(), at = {};
-  const m = await runMeasurement({ adapter, client: createEngineClient({ mode: 'inline' }), plan: buildPlan({ channels: chans }),
+  const m = await runMeasurement({ ladder, adapter, client: createEngineClient({ mode: 'inline' }), plan: buildPlan({ channels: chans }),
     onProgress: (p) => { if (p.type === 'block') at[p.block] = Date.now() - t0; } });
   const total = Date.now() - t0;
   await adapter.close();

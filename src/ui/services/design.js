@@ -254,3 +254,73 @@ export function createDesignService({ store, db, toast, loadClient, newId = () =
 
   return { allowUncalibratedAll, ensureClient, getPresets, ensureDefaults, addVariant, runVariant, setParam, resetParam, undo, removeVariant, update, isStale, currentParams };
 }
+
+// ---------------------------------------------------------------------------------------------------- issue texts
+
+/**
+ * Design warnings/errors arrive as "code: detail" strings (design.py). Known codes get a plain-language line;
+ * the raw string stays available for the tooltip value. Texts pending ux-specialist review.
+ */
+export const ISSUE_TEXTS = {
+  'band-clipped-stimulus-hp': 'Correction starts higher for this driver: below its valid band the measurement has no usable signal (tweeter protection high-pass).',
+  'band-empty-stimulus-hp': 'Nothing left to correct for this driver: its whole band lies below the valid band (tweeter protection high-pass).',
+  'alignment-band-narrow': 'Alignment had only ½–1 octave of valid band near the crossover; the delay is less certain.',
+  'alignment-band-empty': 'Automatic alignment isn’t possible: too little valid band near the crossover. Set delay and polarity manually.',
+  'alignment-manual': 'Delay and polarity are set manually (no scan).',
+  'alignment-low-snr': 'The alignment band is noisy (SNR below 20 dB over more than a quarter of it); the delay may be unreliable.',
+};
+
+const sig = (x) => String(Number(Number(x).toPrecision(2))).replace('-', '−');
+
+/** Templates that need numbers from the raw line (ux-spec §6.2: rounded to 2–3 significant digits). */
+const ISSUE_TEMPLATES = {
+  'ap-validation-failed': (s) => {
+    const err = /GD error ([\d.]+) % > (\d+) %/.exec(s);
+    const rng = /\[\s*([\d.]+)\s*,\s*([\d.]+)\s*\]\s*Hz/.exec(s);
+    const at = rng ? ` at ${sig(rng[1])}–${sig(rng[2])} Hz` : '';
+    const reason = (/^\s*ap-validation-failed \(([^)]*)\)/.exec(s) || [])[1] || '';
+    const why = err ? `group-delay error ${Math.round(Number(err[1]))} %${at}, limit ${err[2]} %`
+      : reason === 'slope-at-range-limit' ? `the slope is at its range limit${at}`
+        : reason === 'stimulus-hp' ? 'the valid band doesn\u2019t reach low enough because of the protection high-pass'
+          : at ? at.trim() : '';
+    return `LF phase correction is off: the sub's roll-off model couldn't be confirmed${why ? ` (${why})` : ''}. Use a roll-off profile from another measurement, or leave it off.`;
+  },
+};
+
+export function issueText(raw) {
+  const s = String(raw ?? '');
+  const m = /^\s*(?:[A-Za-z]*Error:\s*)?([a-z0-9]+(?:-[a-z0-9]+)+)\b/.exec(s);
+  const code = m ? m[1] : null;
+  const text = code && ISSUE_TEMPLATES[code] ? ISSUE_TEMPLATES[code](s) : code && ISSUE_TEXTS[code] ? ISSUE_TEXTS[code] : null;
+  return { code, text, raw: s };
+}
+
+/** Variant card subtitle from what was actually designed (ux-spec §6.2): LF phase correction off when the design dropped it. */
+export function variantSubtitle(template, result) {
+  const base = TEMPLATE_LABELS[template]?.sub ?? '';
+  const off = (result?.warnings || []).some((w) => issueText(w).code === 'ap-validation-failed');
+  if (off && /LF phase correction/.test(base)) return { text: base.replace(/\s*\+\s*LF phase correction/, ' · LF phase correction off'), warn: true };
+  return { text: base, warn: false };
+}
+
+/**
+ * Drivers whose delay/polarity can be set manually (design-spec F-89): with a topology every driver that isn't an
+ * input's alignment reference (key = driver id); legacy sessions: the sub (key = role).
+ */
+export function alignableDrivers(session) {
+  const t = session?.setup?.topology;
+  if (t && Array.isArray(t.drivers) && t.drivers.length) {
+    const refs = new Set((t.inputs || []).map((i) => i.refDriver));
+    return t.drivers.filter((d) => !refs.has(d.id)).map((d) => ({ key: d.id, name: d.name, out: d.out }));
+  }
+  return (session?.setup?.channels || []).filter((c) => c.kind === 'sub').map((c) => ({ key: c.role, name: c.name || c.role, out: c.out }));
+}
+
+/** US-003: positions in the average, the head cluster (MLP + ◎) and whether "Bass from head cluster" is usable (≥ 3 incl. MLP). */
+export function averagingSummary(session, measurements = {}) {
+  const measured = new Set(Object.values(measurements).filter((m) => m.status === 'ok').map((m) => m.positionId));
+  const used = [...(session?.positions || [])].sort((a, b) => a.order - b.order).filter((p) => !p.excluded && measured.has(p.id));
+  const cluster = used.filter((p) => p.isMlp || p.bassCluster);
+  const hasMlp = cluster.some((p) => p.isMlp);
+  return { used, cluster, hasMlp, clusterUsable: cluster.length >= 3 && hasMlp };
+}

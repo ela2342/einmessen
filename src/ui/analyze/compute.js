@@ -145,10 +145,13 @@ export async function computeAnalyze({ display, ids, smoothing, calId, getMeasur
     if (isCancelled()) return null;
     if (!m) continue;
     out.records[id] = { positionId: m.positionId, timeRefS: m.timeRefS, plan: m.plan, uncalibrated: !cal,
-      channels: m.channels.map((c) => ({ out: c.out, role: c.role, kind: c.kind, tPeakS: c.tPeakS, polarity: c.polarity, quality: c.quality })) };
+      channels: m.channels.map((c) => ({ out: c.out, role: c.role, kind: c.kind, tPeakS: c.tPeakS, polarity: c.polarity, quality: c.quality, validFromHz: c.validFromHz ?? null })) };
     for (const ch of m.channels) {
       const c = channelCurves(display, m, ch, { fHz, smoothing, micCal: cal });
-      (out.byRole[ch.role] ||= { kind: ch.kind, out: ch.out, positions: [] }).positions.push({ id, positionId: m.positionId, curves: c, time: timeCurves(display, m, ch) });
+      const r = (out.byRole[ch.role] ||= { kind: ch.kind, out: ch.out, positions: [], validFromHz: null });
+      const vf = Number.isFinite(ch.validFromHz) ? ch.validFromHz : null;
+      r.positions.push({ id, positionId: m.positionId, curves: c, time: timeCurves(display, m, ch), validFromHz: vf });
+      if (vf !== null) r.validFromHz = Math.max(r.validFromHz ?? 0, vf);   // the average is valid where every position is
     }
     await yieldFn();
   }

@@ -57,3 +57,25 @@ test('nearest index (log), magnitude fit, zoom', () => {
   const lin = d.zoomRange([0, 100], 50, 0.5, { log: false });
   assert.deepEqual(lin, [25, 75]);
 });
+
+test('M5: spreadLabels keeps order, ≥ gap spacing, stays inside the plot', async () => {
+  const { spreadLabels } = await import('../../../src/ui/plot/data.js');
+  const y = spreadLabels([100, 101, 102], 12, 0, 1000);
+  assert.deepEqual(y, [100, 112, 124]);
+  const z = spreadLabels([995, 996, 10], 12, 0, 1000);
+  assert.ok(z[0] >= 0 && z[1] <= 1000 && Math.abs(z[1] - z[0]) >= 12 && z[2] === 10);
+});
+
+test('M6: swatches carry the trace dash and alpha; peak hold is dotted 2-3 at 60 %', async () => {
+  const { swatchCss, TRACE_STYLES } = await import('../../../src/ui/plot/styles.js');
+  assert.deepEqual([TRACE_STYLES['peak-hold'].dash, TRACE_STYLES['peak-hold'].alpha], [[2, 3], 0.6]);
+  assert.equal(swatchCss({ colour: '#fff', dash: [2, 3], alpha: 0.6 }), 'background:repeating-linear-gradient(90deg, #fff 0 2px, transparent 2px 5px);opacity:0.6');
+  assert.equal(swatchCss({ colour: '#fff', dash: null, alpha: 1 }), 'background:#fff;opacity:1');
+});
+
+test('prediction window: fit around data with ≥ 20 dB, snapped to 5 dB', async () => {
+  const { fitWindow } = await import('../../../src/ui/plot/data.js');
+  assert.deepEqual(fitWindow([Float32Array.from([-10, 1.5]), Float32Array.from([-3])]), [-15, 5]);
+  assert.deepEqual(fitWindow([Float32Array.from([-1, 0])]), [-10, 10]);   // narrow data: centred 20 dB
+  assert.equal(fitWindow([Float32Array.from([NaN])]), null);
+});

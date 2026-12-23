@@ -52,3 +52,17 @@ test('limitedBands: contiguous resolution-limited RTA bands merge into hatched x
   assert.equal(b[1].label, 'resolution-limited');
   assert.deepEqual(limitedBands(null), []);
 });
+
+test('M1/M2: SPL labels follow the one weighting/time setting; the peak is always LCpeak', async () => {
+  const { splLabels } = await import('../../../src/ui/services/live.js');
+  assert.deepEqual(splLabels({ weighting: 'A', time: 'S' }), { ls: 'LAS', leq: 'LAeq', peak: 'LCpeak', unit: 'dBFS(A) · Slow · relative' });
+  assert.deepEqual(splLabels({ weighting: 'Z', time: 'F' }), { ls: 'LZF', leq: 'LZeq', peak: 'LCpeak', unit: 'dBFS(Z) · Fast · relative' });
+});
+
+test('subscribeLive passes the weighting/time setting to the engine SLM', () => {
+  const specs = [];
+  const live = { attach() {}, subscribe: (spec) => { specs.push(spec); return () => {}; }, reset() {} };
+  const adapter = { raw: {}, engine: { createLive: () => live } };
+  subscribeLive(adapter, () => {}, { weighting: 'C', time: 'F' });
+  assert.deepEqual([specs[0].weighting, specs[0].timeWeighting], ['C', 'F']);
+});

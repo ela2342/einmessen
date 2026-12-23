@@ -44,8 +44,14 @@ test('guide strip: one next action along the primary path; actions only navigate
   const { nextGuide } = await import('../../../src/ui/state/selectors.js');
   const st = base();
   assert.match(nextGuide(st).text, /open audio/);
-  const armed = open(st);
+  const armed0 = open(st);
+  assert.match(nextGuide(armed0).text, /run the level ladder/);
+  const armed = { ...armed0, ladder: { phase: 'done' }, session: { ...armed0.session, setup: { ...armed0.session.setup, levelLadder: { at: '2026-12-23T00:00:00Z', channels: {} } } } };
   assert.match(nextGuide(armed).text, /place the mic at P1/);
+  const tripped = { ...armed, ladder: { phase: 'done', invalidated: 'watchdog' } };
+  assert.match(nextGuide(tripped).text, /repeat the level ladder/);
+  const reloaded = { ...armed, ladder: { phase: 'idle' } };   // the handle is per audio session: after a reload it must run again
+  assert.match(nextGuide(reloaded).text, /repeat the level ladder/);
   const all = { ...armed, measurements: Object.fromEntries(armed.session.positions.map((p) => [p.id, { positionId: p.id }])) };
   assert.match(nextGuide(all).text, /Design/);
   for (const g of [nextGuide(st), nextGuide(armed), nextGuide(all)]) assert.deepEqual(Object.keys(g.action), ['route', 'label']);

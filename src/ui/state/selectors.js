@@ -103,8 +103,12 @@ export function nextGuide(state) {
   const go = (route, label) => ({ route, label });
   if (a.status !== 'open') return { text: 'Next: choose the audio devices and open audio.', why: 'The app needs to know which outputs drive which speakers.', action: go('setup', 'Go to Setup') };
   if (st.channels !== 'ok') return { text: 'Next: fix the channel map.', why: 'Each speaker needs its own output channel and role.', action: go('setup', 'Go to Setup') };
-  if (!a.governor.armed) return { text: 'Next: run the safety check, then a level check per channel.', why: 'Nothing plays before you confirm the amplifier chain is safe.', action: go('setup', 'Go to Setup') };
+  if (!a.governor.armed) return { text: 'Next: run the safety check, then the level ladder.', why: 'Nothing plays before you confirm the amplifier chain is safe.', action: go('setup', 'Go to Setup') };
   const done = new Set(Object.values(state.measurements || {}).map((m) => m.positionId));
+  // the ladder handle lives in memory per audio session (WD-1): state.ladder.phase 'done' = valid in this session
+  const ladOk = state.ladder?.phase === 'done' && !state.ladder?.invalidated;
+  if (!ladOk && state.ladder?.phase !== 'running') return { text: s.setup?.levelLadder ? 'Next: repeat the level ladder.' : 'Next: run the level ladder.',
+    why: 'Before measuring, each speaker is raised step by step while the mic checks it follows (E-14b).', action: go('setup', 'Go to Setup') };
   const todo = [...(s.positions || [])].sort((x, y) => x.order - y.order).filter((p) => !p.excluded && !done.has(p.id));
   if (!s.positions?.length || todo.length) {
     const p = todo[0];

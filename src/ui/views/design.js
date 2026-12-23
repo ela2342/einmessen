@@ -6,9 +6,9 @@ import { useEffect, useMemo, useState } from 'preact/hooks';
 import { useStore, services, store, setUi } from '../context.js';
 import { Button, KV, Empty, Msg, PLOT_CAPTIONS } from '../components/ui.js';
 import { PlotStack, RangePresets } from '../plot/stack.js';
-import { FREQ_PRESETS } from '../plot/data.js';
-import { num, ms as fmtMs, freq, freqRange, int } from '../format.js';
-import { TEMPLATES, TEMPLATE_LABELS, LIVE_BUDGET_MS, modifiedPaths, preRingSummary, deepMerge } from '../services/design.js';
+import { FREQ_PRESETS, fitWindow } from '../plot/data.js';
+import { num, ms as fmtMs, freq, freqRange, int, tidyNumbers } from '../format.js';
+import { TEMPLATES, TEMPLATE_LABELS, LIVE_BUDGET_MS, modifiedPaths, preRingSummary, deepMerge, issueText, alignableDrivers, variantSubtitle, averagingSummary } from '../services/design.js';
 
 const setDesignUi = (patch) => store.set((s) => ({ ...s, design: { ...s.design, ...patch } }));
 const get = (o, path) => path.split('.').reduce((x, k) => (x == null ? undefined : x[k]), o);
@@ -53,11 +53,11 @@ function VariantCard({ v, selected, compare }) {
   const click = (e) => { if (e.shiftKey && !selected) setDesignUi({ compareId: compare ? null : v.id }); else setDesignUi({ selectedId: v.id, compareId: null }); };
   return html`<button type="button" class=${`variant-card${selected ? ' selected' : ''}${compare ? ' compare' : ''}${stale ? ' stale' : ''}`} onClick=${click}
     data-tip="term.variant" data-tip-value=${'Click: select. Shift+click: compare with the selected variant.'} data-testid=${`variant-${v.template}`}>
-    <div class="vc-head"><span class="vc-title">${v.label}</span><span class="vc-sub dim">${t.sub}</span>
+    <div class="vc-head"><span class="vc-title">${v.label}</span>${(() => { const sub = variantSubtitle(v.template, r); return html`<span class="vc-sub dim">${sub.text}${sub.warn ? html` <span class="warn-glyph" aria-label="changed by the design">!</span>` : null}</span>`; })()}
       ${compare ? html`<span class="status none">B</span>` : null}</div>
     ${status?.status === 'running' ? html`<div class="vc-busy"><span class="spinner"></span> computing…</div>` : null}
     ${status?.status === 'queued' ? html`<div class="vc-busy dim">queued until output ends</div>` : null}
-    ${status?.status === 'error' ? html`<div class="vc-err" data-tip="ctl.design-warning" tabindex="0" data-tip-value=${status.error}>✕ ${status.error}</div>` : null}
+    ${status?.status === 'error' ? html`<div class="vc-err" data-tip="ctl.design-warning" tabindex="0" data-tip-value=${status.error}>✕ ${issueText(status.error).text || tidyNumbers(status.error)}</div>` : null}
     ${status?.status === 'needs-confirm' ? html`<div class="vc-warn">! needs calibration or your confirmation</div>` : null}
     ${stale ? html`<div class="status stale">↻ Out of date — recomputing</div>` : null}
     ${r ? html`<div class="vc-grid">
@@ -77,7 +77,7 @@ function VariantCard({ v, selected, compare }) {
     </div>
     ${overBudget ? html`<div class="vc-warn">! ${num(latMax, 1)} ms > ${v.latencyBudgetMs} ms live budget</div>` : null}
     ${pass === false ? html`<div class="vc-err">✕ Internal error: the cut-only check failed. Export is blocked. This is a bug, not a setting.</div>` : null}
-    ${(r.warnings || []).map((w) => html`<div class="vc-warn" data-tip="ctl.design-warning" tabindex="0" data-tip-value=${w}>! ${w}</div>`)}` : status?.status !== 'running' ? html`<div class="dim small">Not computed yet.</div>` : null}
+    ${(r.warnings || []).map((w) => html`<div class="vc-warn" data-tip="ctl.design-warning" tabindex="0" data-tip-value=${w}>! ${issueText(w).text || tidyNumbers(w)}</div>`)}` : status?.status !== 'running' ? html`<div class="dim small">Not computed yet.</div>` : null}
   </button>`;
 }
 
@@ -101,14 +101,24 @@ function VariantRail() {
     <p class="panel-pad dim small">Shift+click a second card to compare.</p>`;
 }
 
+/** DesignResult.validFromHz is keyed by driver id (legacy: role); curves are keyed by role → look up via params.channels. */
+export function validFromFor(r, role) {
+  const v = r?.validFromHz;
+  if (!v || typeof v !== 'object') return undefined;
+  if (Number.isFinite(v[role])) return v[role];
+  const ch = (r.params?.channels || []).find((c) => c.role === role);
+  const k = ch ? String(ch.driverId ?? ch.out) : null;
+  return k !== null && Number.isFinite(v[k]) ? v[k] : undefined;
+}
+
 /** Main panel "Target & correction (per channel)" (UX D2): target, measured before (40 %), corrected, compare dashed. */
 function targetPanels(r, rB) {
   if (!r?.grid?.f) return [];
   const f = r.grid.f, c = r.curves || {};
   const s = [];
   if (c.target) s.push({ id: 'target', role: 'target', channelRole: 'target', source: 'design', x: f, y: c.target });
-  for (const [role, y] of Object.entries(c.measured || {})) s.push({ id: `m-${role}`, role: 'before', channelRole: role, source: 'design', x: f, y, label: `${role} before` });
-  for (const [role, y] of Object.entries(c.correction || {})) s.push({ id: `c-${role}`, role: 'average', channelRole: role, source: 'design', x: f, y: Float32Array.from(y, (v, i) => v + (c.measured?.[role]?.[i] ?? 0)), label: `${role} corrected` });
+  for (const [role, y] of Object.entries(c.measured || {})) s.push({ id: `m-${role}`, role: 'before', channelRole: role, source: 'design', x: f, y, label: `${role} before`, validFromHz: validFromFor(r, role) });
+  for (const [role, y] of Object.entries(c.correction || {})) s.push({ id: `c-${role}`, role: 'average', channelRole: role, source: 'design', x: f, y: Float32Array.from(y, (v, i) => v + (c.measured?.[role]?.[i] ?? 0)), label: `${role} corrected`, validFromHz: validFromFor(r, role) });
   if (rB?.curves?.correction && rB.grid?.f) for (const [role, y] of Object.entries(rB.curves.correction)) s.push({ id: `cB-${role}`, role: 'compare', channelRole: role, compare: true, source: 'design', x: rB.grid.f, y: Float32Array.from(y, (v, i) => v + (rB.curves.measured?.[role]?.[i] ?? 0)), label: `B ${role} corrected` });
   return [{ id: 'target', kind: 'mag', height: 1, series: s, overlays: designOverlays(r) }];
 }
@@ -119,23 +129,27 @@ function predictionPanels(r, rB, showBefore) {
   const f = r.grid.f, c = r.curves || {};
   const s = [];
   if (c.target) s.push({ id: 'p-target', role: 'target', channelRole: 'target', source: 'design', x: f, y: c.target });
-  if (c.predicted) for (const [pos, pairs] of Object.entries(c.predicted)) for (const [pair, y] of Object.entries(pairs)) s.push({ id: `pp-${pos}-${pair}`, role: 'position', channelRole: pair.split('+')[0], positionId: `${pos} ${pair}`, source: 'design', x: f, y });
+  if (c.predicted) for (const [pos, pairs] of Object.entries(c.predicted)) for (const [pair, y] of Object.entries(pairs)) s.push({ id: `pp-${pos}-${pair}`, role: 'position', channelRole: pair.split('+')[0], positionId: `${pos} ${pair}`, source: 'design', x: f, y, validFromHz: validFromFor(r, pair.split('+')[0]) });
   if (c.predictedAverage) s.push({ id: 'pavg', role: 'prediction', channelRole: 'sum', source: 'design', x: f, y: c.predictedAverage, label: 'Predicted avg' });
-  if (showBefore) for (const [role, y] of Object.entries(c.measured || {})) s.push({ id: `pm-${role}`, role: 'before', channelRole: role, source: 'design', x: f, y, label: `${role} before` });
+  if (showBefore) for (const [role, y] of Object.entries(c.measured || {})) s.push({ id: `pm-${role}`, role: 'before', channelRole: role, source: 'design', x: f, y, label: `${role} before`, validFromHz: validFromFor(r, role) });
   if (rB?.curves?.predictedAverage && rB.grid?.f) s.push({ id: 'pavgB', role: 'compare', channelRole: 'sum', source: 'design', x: rB.grid.f, y: rB.curves.predictedAverage, label: 'B predicted avg' });
-  return s.length > 1 ? [{ id: 'pred', kind: 'mag', height: 1, series: s }] : [];
+  // UX: fit around data + target (≥ 20 dB, 5 dB steps), from all series of the panel → stable while toggling traces
+  const yRange = fitWindow(s.map((x) => x.y), { xs: f, xRange: [20, 20000] }) || undefined;
+  return s.length > 1 ? [{ id: 'pred', kind: 'mag', height: 1, series: s, yRange }] : [];
 }
 
 /** UX D3 (P0): correction ranges as translucent bands (held regions hatched), static crossover and sub HP markers. */
 function designOverlays(r) {
   const p = r.params || {}, o = [];
   const roles = (p.channels || []).map((c) => c.role);
-  const band = (role, lohi) => { if (!lohi) return; o.push({ type: 'xband', x0: lohi[0], x1: lohi[1], channelRole: role, alpha: 0.07 }); };
-  for (const c of p.channels || []) band(c.role, c.kind === 'sub' ? p.correction?.bandsHz?.sub : p.correction?.bandsHz?.main);
-  const lo = Math.min(...[p.correction?.bandsHz?.main?.[0], p.correction?.bandsHz?.sub?.[0]].filter(Number.isFinite));
-  const hi = Math.max(...[p.correction?.bandsHz?.main?.[1], p.correction?.bandsHz?.sub?.[1]].filter(Number.isFinite));
-  if (Number.isFinite(lo)) o.push({ type: 'xband', x0: 10, x1: lo, hatch: 'rgba(200,205,214,0.10)', label: 'held' });
-  if (Number.isFinite(hi)) o.push({ type: 'xband', x0: hi, x1: 24000, hatch: 'rgba(200,205,214,0.10)', label: 'held' });
+  // UX S1: per channel an 8 px strip at the bottom (correction range solid, held parts hatched); full height only on focus
+  (p.channels || []).forEach((c, row) => {
+    const lohi = (p.correction?.bandsHz && p.correction.bandsHz[String(c.driverId ?? c.out)]) || (c.kind === 'sub' ? p.correction?.bandsHz?.sub : p.correction?.bandsHz?.main);
+    if (!lohi) return;
+    o.push({ type: 'xstrip', x0: lohi[0], x1: lohi[1], channelRole: c.role, row });
+    o.push({ type: 'xstrip', x0: 10, x1: lohi[0], channelRole: c.role, row, hatch: true });
+    o.push({ type: 'xstrip', x0: lohi[1], x1: 24000, channelRole: c.role, row, hatch: true });
+  });
   if (p.crossover?.fcHz) o.push({ type: 'vline', x: p.crossover.fcHz, dash: [4, 3], label: `L-R${p.crossover.order ?? 4} ${p.crossover.fcHz} Hz` });
   if (p.subHighpass?.fcHz && roles.includes('Sub')) o.push({ type: 'vline', x: p.subHighpass.fcHz, dash: [2, 3], label: `HP L-R${p.subHighpass.order ?? 8} ${p.subHighpass.fcHz} Hz` });
   return o;
@@ -188,7 +202,13 @@ function DesignMain() {
     </div>
     ${uncal && !v.allowUncalibrated ? html`<${Msg} kind="warn" text="No mic calibration: the design refuses uncalibrated measurements unless you confirm it."
       action=${html`<${Button} kind="small" tip="ctl.allow-uncalibrated" onClick=${() => services.design.allowUncalibratedAll()} testid="allow-uncalibrated">Design without calibration</${Button}>`} />` : null}
-    ${status === 'error' ? html`<${Msg} kind="error" text=${store.get().design.variants[sel].error} fix="Check the parameters; if the DSP engine failed to load, reload the page." />` : null}
+    ${status === 'error' ? (() => {
+      const err = store.get().design.variants[sel].error, it = issueText(err);
+      if (it.code === 'alignment-band-empty') return html`<${Msg} kind="error" text=${it.text} fix=${tidyNumbers(err)}
+        action=${html`<${Button} kind="small" tip="ctl.manual-alignment" testid="open-manual-alignment"
+          onClick=${() => setUi({ disclosures: { ...store.get().ui.disclosures, 'design.Manual alignment': true }, inspectorCollapsed: false, inspectorOpen: true })}>Set alignment manually</${Button}>`} />`;
+      return html`<${Msg} kind="error" text=${it.text || tidyNumbers(err)} fix=${it.text ? tidyNumbers(err) : 'Check the parameters; if the DSP engine failed to load, reload the page.'} />`;
+    })() : null}
     ${learning ? html`<div class="learn-caption"><div><b>Target:</b> ${PLOT_CAPTIONS.mag}</div><div><b>Prediction:</b> ${PLOT_CAPTIONS.prediction}</div></div>` : null}
     ${r ? html`<div class="design-plots">
       <div class="plot-title small"><b data-tip="term.correction-range" tabindex="0">Target & correction</b> <span class="dim">(per channel)</span></div>
@@ -249,6 +269,68 @@ function ParamField({ id, params, preset, path, label, unit, tip, step }) {
   return html`<div class="param-row" data-tip=${tip}><span class="k">${label}</span>${dot}${input}</div>`;
 }
 
+/**
+ * US-003 / ux-spec §1.7 Averaging: which positions feed the average, the head cluster (MLP ★ + ◎) for the bass,
+ * the "cluster available" hint, and per-position weights under Advanced.
+ */
+function AveragingInfo({ v, params, disc }) {
+  const session = useStore((s) => s.session);
+  const measurements = useStore((s) => s.measurements || {});
+  const { used, cluster, hasMlp } = averagingSummary(session, measurements);
+  const bassOn = !!params.weighting?.bass?.enabled;
+  const adv = !!disc['design.Averaging.advanced'];
+  const setWeight = (id, w) => services.session.update((s) => ({ ...s, positions: s.positions.map((q) => (q.id === id ? { ...q, weight: w } : q)) }));
+  return html`<div class="avg-info small" data-testid="averaging-info">
+    <div class="param-row" data-tip="term.spatial-average"><span class="k">Positions</span><span class="mod-dot-spacer"></span>
+      <span class="num">${used.map((p) => html`<span class="pos-tag" data-tip=${p.isMlp ? 'term.mlp' : p.bassCluster ? 'term.cluster' : 'term.spatial-average'} tabindex="0"
+        data-tip-value=${`${p.id}: weight ${num(p.weight ?? 1, 2)}${p.isMlp ? ', MLP' : ''}${p.bassCluster ? ', head cluster' : ''}`}>${p.id}${p.isMlp ? '★' : p.bassCluster ? '◎' : ''}</span>`)}${used.length ? '' : '—'}</span></div>
+    <div class="param-row" data-tip="term.cluster"><span class="k">Head cluster</span><span class="mod-dot-spacer"></span>
+      <span>${cluster.length} position${cluster.length === 1 ? '' : 's'}${hasMlp ? ' incl. MLP' : ' (no MLP)'}${bassOn ? html` · <span class="ok">used below ${num(params.weighting?.bass?.belowHz ?? 150, 0)} Hz</span>` : ''}</span></div>
+    ${!bassOn && cluster.length >= 3 && hasMlp ? html`<div class="msg-inline small" data-testid="cluster-hint">Head cluster available — use it for the bass?
+      <${Button} kind="quiet small" tip="term.weighted-average" onClick=${() => services.design.setParam(v.id, 'weighting.bass.enabled', true)}>Use it</${Button}></div>` : null}
+    ${bassOn && (cluster.length < 3 || !hasMlp) ? html`<div class="msg-inline small warn">Needs ≥ 3 cluster positions incl. MLP (now ${cluster.length}${hasMlp ? '' : ', no MLP'}). Mark positions with ◎ in Measure.</div>` : null}
+    <button type="button" class="param-head sub" aria-expanded=${adv} data-tip="term.spatial-average" data-tip-value="Per-position weights (Advanced)"
+      onClick=${() => setUi({ disclosures: { ...disc, 'design.Averaging.advanced': !adv } })}>${adv ? '▾' : '▸'} Advanced: position weights</button>
+    ${adv ? used.map((p) => html`<div class="param-row" key=${p.id} data-tip="term.spatial-average"><span class="k">${p.id}${p.isMlp ? ' ★' : p.bassCluster ? ' ◎' : ''}</span><span class="mod-dot-spacer"></span>
+      <label class="field numeric"><input type="number" min="0" max="10" step="0.1" value=${p.weight ?? 1} aria-label=${`Weight of ${p.id}`} data-tip="term.spatial-average"
+        onChange=${(e) => { const x = parseFloat(e.target.value); if (Number.isFinite(x) && x >= 0) setWeight(p.id, x); }} /><span class="unit">×</span></label></div>`) : null}
+  </div>`;
+}
+
+/** Manual delay/polarity per alignable driver (design-spec F-89): replaces the scan for that driver. */
+function ManualAlignment({ v, params, open, disc }) {
+  const session = useStore((s) => s.session);
+  const drivers = alignableDrivers(session);
+  if (!drivers.length) return null;
+  const manual = params.alignment?.manual || {};
+  const fs = session.setup.sampleRate || 48000;
+  const scanned = v.result?.alignment?.drivers || {};
+  const legacy = v.result?.alignment;
+  const seed = (d) => {
+    const x = scanned[d.key] || (legacy && d.key === 'Sub' ? { delaySamples: legacy.subDelaySamples, polarity: legacy.polarity } : null);
+    return { delaySamples: Math.round(x?.delaySamples ?? 0), polarity: x?.polarity === -1 ? -1 : 1 };
+  };
+  const set = (d, m) => services.design.setParam(v.id, `alignment.manual.${d.key}`, m);
+  const n = Object.keys(manual).length;
+  return html`<div class="param-group">
+    <button type="button" class="param-head" aria-expanded=${open} aria-label="Manual alignment parameters" data-tip="ctl.manual-alignment"
+      data-tip-value=${`${open ? 'Hide' : 'Show'} manual delay and polarity`} onClick=${() => setUi({ disclosures: { ...disc, 'design.Manual alignment': !open } })}>${open ? '▾' : '▸'} Manual alignment${n ? html` <span class="dim">· ${n} set</span>` : null}</button>
+    ${open ? drivers.map((d) => {
+      const m = manual[d.key];
+      return html`<div class="param-row" key=${d.key} data-tip="ctl.manual-alignment" data-testid=${`manual-align-${d.key}`}>
+        <span class="k"><label><input type="checkbox" checked=${!!m} aria-label=${`Set ${d.name} manually`} data-tip="ctl.manual-alignment"
+          onChange=${(e) => (e.target.checked ? set(d, seed(d)) : services.design.resetParam(v.id, `alignment.manual.${d.key}`))} /> ${d.name}</label></span>
+        ${m ? html`<label class="field numeric"><input type="number" step="1" value=${m.delaySamples} aria-label=${`${d.name} delay in samples`} data-tip="ctl.manual-alignment"
+            onChange=${(e) => { const x = parseInt(e.target.value, 10); if (Number.isFinite(x)) set(d, { ...m, delaySamples: x }); }} /><span class="unit">smp</span></label>
+          <span class="dim small num">${fmtMs((m.delaySamples / fs) * 1000, { sign: true })}</span>
+          <select class="select slim" value=${String(m.polarity)} aria-label=${`${d.name} polarity`} data-tip="term.sub-align" onChange=${(e) => set(d, { ...m, polarity: Number(e.target.value) })}>
+            <option value="1">normal</option><option value="-1">inverted</option></select>`
+        : html`<span class="dim small">scan</span>`}
+      </div>`;
+    }) : null}
+  </div>`;
+}
+
 function DesignInspector() {
   const sel = useStore((s) => s.design.selectedId);
   const designs = useStore((s) => s.designs || {});
@@ -267,8 +349,10 @@ function DesignInspector() {
         <button type="button" class="param-head" aria-expanded=${open} aria-label=${`${group} parameters`} data-tip=${GROUP_TIPS[group] || 'term.variant'}
           data-tip-value=${`${open ? 'Hide' : 'Show'} the ${group} parameters`} onClick=${() => setUi({ disclosures: { ...disc, [key]: !open } })}>${open ? '▾' : '▸'} ${group}</button>
         ${open ? fields.map(([path, label, unit, tip, step]) => html`<${ParamField} key=${path} id=${v.id} params=${params} preset=${preset} path=${path} label=${label} unit=${unit} tip=${tip} step=${step} />`) : null}
+        ${open && group === 'Averaging' ? html`<${AveragingInfo} v=${v} params=${params} disc=${disc} />` : null}
       </div>`;
     })}
+    <${ManualAlignment} v=${v} params=${params} open=${!!disc['design.Manual alignment']} disc=${disc} />
     <div class="param-row" data-tip="ctl.latency-budget"><span class="k">Latency budget</span><span class="mod-dot-spacer"></span>
       <label class="field numeric" data-tip="ctl.latency-budget"><input type="number" step="1" value=${v.latencyBudgetMs ?? ''} placeholder="—" aria-label="Latency budget"
         onChange=${(e) => { const x = parseFloat(e.target.value); services.design.update(v.id, { latencyBudgetMs: Number.isFinite(x) ? x : null }); }} /><span class="unit">ms</span></label></div>

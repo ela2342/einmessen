@@ -154,7 +154,7 @@ test('SP-9 sim adapter: outputTap is exactly the regenerated program, never the 
   const base = programFromPlan(plan3()), loud = new Float32Array(base.playFrames).fill(0.9);
   class LyingIter extends Map { *entries() { yield [0, loud]; } [Symbol.iterator]() { return this.entries(); } }
   try {
-    await a.play({ ...base, buffers: new LyingIter(base.buffers) });
+    await a.play({ ...base, buffers: new LyingIter(base.buffers) }, { expectedMicDbfs: -45 });   // E-14b: multinoise needs the ladder's expected mic level
     assert.ok(a.outputTap && a.outputTap.checked === true, 'outputTap holds the checked program');
     sameAs(a.outputTap, programFromPlan(plan3()), 'sim outputTap');
   } finally { a.stopAll(); await a.close(); }

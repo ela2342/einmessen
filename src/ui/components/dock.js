@@ -7,11 +7,10 @@ import { Button } from './ui.js';
 import { PlotStack } from '../plot/stack.js';
 import { FREQ_PRESETS } from '../plot/data.js';
 import { num, hhmm } from '../format.js';
-import { subscribeLive, limitedBands } from '../services/live.js';
+import { subscribeLive, limitedBands, splLabels } from '../services/live.js';
 import { chClass } from '../state/selectors.js';
 
 const SLOTS = ['ls', 'leq', 'peak'];
-const SLOT_LABEL = { ls: 'L·S', leq: 'L·eq', peak: 'L·peak' };
 
 /** Context series per view (ux-spec §12.4); design curves are `source: 'design'` (already calibrated). */
 function contextFor(st) {
@@ -30,28 +29,37 @@ function contextFor(st) {
   return null;
 }
 
+const SPL_DEFAULT = { weighting: 'A', time: 'S' };
+
 function SplBlock({ live, size }) {
   const a = useStore((s) => s.audio);
   const [slot, setSlot] = useState('ls');
   const [undo, setUndo] = useState(null);
   const open = a.status === 'open';
   const slm = live?.slm;
-  const weighting = live?.source === 'engine' ? 'A' : 'Z';
-  const unit = `dBFS(${weighting}) · ${live?.source === 'engine' ? 'Slow' : 'Slow, input meter'} · relative`;
+  const spl = useStore((s) => s.ui.spl || SPL_DEFAULT);
+  const [menu, setMenu] = useState(false);
+  const L = splLabels(spl);
+  const unit = L.unit;
+  const setSpl = (x) => { const v = { ...spl, ...x }; setUi({ spl: v }); services.db && services.db.setSetting('spl', v); };
   const big = slm ? slm[slot] : null;
   const others = SLOTS.filter((x) => x !== slot);
   const clip = slm?.clipAt;
   const run = a.playing ? (a.playing.kind === 'measure' ? `● RUN ${a.playing.label.replace(/^Measure /, '')}` : `● ${a.playing.label}`) : null;
   return html`<div class="dock-spl" data-testid="dock-spl">
-    <div class="spl-label"><span data-tip="term.spl" data-term="term.spl" tabindex="0">${SLOT_LABEL[slot].replace('·', weighting)}${slot !== 'ls' && slm ? ` since ${hhmm(slm.since)}` : ''}</span>
+    <div class="spl-label"><span data-tip="term.spl" data-term="term.spl" tabindex="0">${L[slot]}${slot !== 'ls' && slm ? ` since ${hhmm(slm.since)}` : ''}</span>
       ${slot !== 'ls' && open ? html`<button type="button" class="btn quiet small" aria-label="Reset Leq and peak" data-tip="ctl.spl-reset"
         onClick=${() => { const u = services.live?.reset(); setUndo(() => u); setTimeout(() => setUndo(null), 10000); }}>↺</button>` : null}
       ${undo ? html`<button type="button" class="btn quiet small" data-tip="ctl.spl-reset" onClick=${() => { undo && undo(); setUndo(null); }}>undo</button>` : null}
       ${run ? html`<span class="run-badge">${run}</span>` : null}</div>
     <button type="button" class="spl-big num" data-tip="ctl.spl-slot" data-tip-value=${big !== null && big !== undefined ? `${num(big, 2)} ${unit}` : 'no value yet'}
       onClick=${() => setSlot(SLOTS[(SLOTS.indexOf(slot) + 1) % SLOTS.length])} data-testid="spl-big">${open && big !== null && big !== undefined ? num(big, 1) : '—'}</button>
-    <div class="spl-unit" data-tip="ctl.spl-unit" tabindex="0">${unit}</div>
-    ${size !== 'strip' ? html`<div class="spl-secondary small">${others.map((o) => html`<span data-tip="term.spl" tabindex="0">${SLOT_LABEL[o].replace('·', weighting)} <span class="num">${slm && slm[o] !== null ? num(slm[o], 1) : '—'}</span></span>`)}</div>
+    <button type="button" class="spl-unit" data-tip="ctl.spl-unit" aria-expanded=${menu} onClick=${() => setMenu(!menu)} data-testid="spl-unit">${unit}</button>
+    ${menu ? html`<div class="spl-menu small" role="group" aria-label="SPL weighting and time">
+      <div class="segmented" role="group" aria-label="Frequency weighting">${['A', 'C', 'Z'].map((w) => html`<button type="button" aria-pressed=${spl.weighting === w} data-tip="term.weighting" onClick=${() => setSpl({ weighting: w })}>${w}</button>`)}</div>
+      <div class="segmented" role="group" aria-label="Time weighting">${[['F', 'Fast'], ['S', 'Slow']].map(([t, l]) => html`<button type="button" aria-pressed=${spl.time === t} data-tip="term.time-weighting" onClick=${() => setSpl({ time: t })}>${l}</button>`)}</div>
+    </div>` : null}
+    ${size !== 'strip' ? html`<div class="spl-secondary small">${others.map((o) => html`<span data-tip="term.spl" tabindex="0">${L[o]} <span class="num">${slm && slm[o] !== null ? num(slm[o], 1) : '—'}</span></span>`)}</div>
       <div class="spl-clip small"><button type="button" class=${`clip-led${clip ? ' on' : ''}`} aria-label=${clip ? 'Clip: click to clear' : 'No clip'}
         data-tip="term.clip-led" data-tip-value=${clip ? `last clip ${hhmm(clip)}` : 'no clip since reset'} onClick=${() => services.live?.clearClip()}>●</button> clip
         <span class="dim">· peak <span class="num">${slm && slm.peak !== null ? num(slm.peak, 1) : '—'}</span></span></div>` : null}
@@ -65,16 +73,18 @@ export function Dock() {
   const hasSession = useStore((s) => !!s.session);
   const ctxKey = useStore((s) => `${s.route}|${s.design.selectedId}|${s.design.compareId}|${Object.keys(s.designs || {}).length}|${(s.session?.designIds || []).join(',')}|${Object.values(s.designs || {}).map((d) => d.result?.createdAt).join(',')}`);
   const [live, setLive] = useState(null);
+  const splSetting = useStore((s) => s.ui.spl || SPL_DEFAULT);
   const hidden = useRef(false);
   useEffect(() => {
     if (!open || !services.audio.adapter) { setLive(null); return undefined; }
     let last = 0;
-    const sub = subscribeLive(services.audio.adapter, (x) => { const t = performance.now(); if (hidden.current || t - last < 66) return; last = t; setLive(x); });   // ≤ 15 fps
+    const sub = subscribeLive(services.audio.adapter, (x) => { const t = performance.now(); if (hidden.current || t - last < 66) return; last = t; setLive(x); },   // ≤ 15 fps
+      { weighting: splSetting.weighting, time: splSetting.time });
     services.live = sub;
     const vis = () => { hidden.current = document.visibilityState === 'hidden'; };
     document.addEventListener('visibilitychange', vis);
     return () => { sub.unsubscribe(); services.live = null; document.removeEventListener('visibilitychange', vis); };
-  }, [open, adapterKind]);
+  }, [open, adapterKind, splSetting.weighting, splSetting.time]);
   const ctx = useMemo(() => contextFor(store.get()), [ctxKey]);
   const micCal = useStore((s) => (s.micCal && s.session && s.micCal.id === s.session.setup.micCalId ? s.micCal : null));
   useEffect(() => { const l = services.live; if (l && l.setMicCal) { try { l.setMicCal(micCal || null); } catch { /* cal is display-only */ } } }, [micCal, live && live.source]);

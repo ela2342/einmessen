@@ -197,6 +197,13 @@ export function gainsStatement(design, session, { subFeed = null, files = null }
 }
 
 /** meta.json content (architecture §6). `fileInfo`: [{ name, sha256 }] once the WAVs are encoded. */
+function designCal(used, loaded) {
+  if (!used && !loaded) return null;
+  if (!used) return { name: loaded.name ?? null, serial: loaded.serial ?? null, sha256: loaded.sha256 ?? null };
+  const same = loaded && ((used.id && loaded.id === used.id) || (used.sha256 && loaded.sha256 === used.sha256));
+  return { name: same ? loaded.name ?? null : null, serial: same ? loaded.serial ?? null : null, sha256: used.sha256 ?? (same ? loaded.sha256 : null) ?? null };
+}
+
 export function buildMeta(design, { session, measurements = [], micCal = null, layout = 'group', subFeed, appVersion, createdAt = new Date(), fileInfo = null, designFingerprint = null, notes = [] } = {}) {
   const r = design.result;
   const { variant, files } = planFiles(design, { layout, session });
@@ -224,7 +231,8 @@ export function buildMeta(design, { session, measurements = [], micCal = null, l
       lossDb: r.alignment.lossDb, worstDb: r.alignment.worstDb, lossNoAlignDb: r.alignment.lossNoAlignDb } : null,
     checks: r.checks, preRinging: r.preRinging ?? null,
     params: r.params ?? design.params, weighting: (r.params ?? design.params)?.weighting ?? null,
-    micCal: micCal ? { name: micCal.name ?? null, serial: micCal.serial ?? null, sha256: micCal.sha256 ?? r.micCal?.sha256 ?? null } : null,
+    // the cal the DESIGN used (result.micCal: id + sha256); name/serial from the loaded record when it's the same cal
+    micCal: designCal(r.micCal, micCal),
     // state at design time: true only if the design really ran without a cal (user consent recorded in params)
     allowUncalibrated: !!(r.params?.allowUncalibrated ?? design.allowUncalibrated) && !(r.micCal || r.params?.micCalId || micCal),
     measurements: measurements.filter((m) => ids.has(m.id)).map((m) => ({ id: m.id, positionId: m.positionId, take: m.take ?? null, createdAt: m.createdAt })),

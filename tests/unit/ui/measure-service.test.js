@@ -5,14 +5,15 @@ import assert from 'node:assert/strict';
 import { createStore, initialState } from '../../../src/ui/state/store.js';
 import { createAudioService } from '../../../src/ui/services/audio.js';
 import { createEngineBridge } from '../../../src/ui/services/engine-bridge.js';
-import { createMeasureService, makePositions, nextPosition, summarize } from '../../../src/ui/services/measure.js';
+import { createMeasureService, makePositions, nextPosition, summarize, ladderValidity } from '../../../src/ui/services/measure.js';
+import { createLadderService, ladderAbortText, ladderDurationS, watchdogText } from '../../../src/ui/services/ladder.js';
 import { makeSession } from '../../../src/ui/services/session.js';
 
 let eng = null;
 try { eng = await import('../../../src/engine/index.js'); } catch { /* not there */ }
 const skip = !(eng && eng.runMeasurement && eng.createAdapter) && 'engine runMeasurement not available';
 
-async function setup() {
+async function setup({ withLadder = true } = {}) {
   const toasts = [];
   const session = { ...makeSession('t'), positions: makePositions() };
   session.setup.blocks = 2;
@@ -25,8 +26,11 @@ async function setup() {
   audio.arm();
   const saved = [];
   const db = { measurements: { put: async (m) => saved.push(m), delete: async () => {} } };
-  const measure = createMeasureService({ store, audio, db, toast: (t) => toasts.push(t), getEngine: async () => eng });
-  return { store, audio, measure, bridge, toasts, saved };
+  let ladder = null;
+  const measure = createMeasureService({ store, audio, db, toast: (t) => toasts.push(t), getEngine: async () => eng, getLadder: () => ladder && ladder.current() });
+  ladder = createLadderService({ store, audio, getEngine: async () => eng, planFor: (e) => measure.planFor(e) });
+  if (withLadder) { const r = await ladder.run(); assert.ok(r.ok, r.reason); }
+  return { store, audio, measure, ladder, bridge, toasts, saved };
 }
 const waitFor = async (pred, ms = 20000) => { const t0 = Date.now(); while (!pred()) { if (Date.now() - t0 > ms) throw new Error('timeout'); await new Promise((r) => setTimeout(r, 20)); } };
 
@@ -128,4 +132,47 @@ test('sim run delivers prepare + block events into measure.monitor (D-040)', { s
   const b = mo.blocks.at(-1);
   assert.ok(b.perDriver['0'] && b.perDriver['0'].magDb.length === mo.grid.length);
   await bridge.close();
+});
+
+
+test('E-14b: no measurement without a level ladder; the ladder result unlocks it; a trim change makes it stale', { skip, timeout: 90000 }, async () => {
+  const { store, measure, ladder, audio } = await setup({ withLadder: false });
+  let r = await measure.start('P1');
+  assert.equal(r.ok, false); assert.equal(r.code, 'ladder-required'); assert.match(r.reason, /level ladder first/);
+  assert.equal(store.get().audio.playing, null, 'nothing played');
+  const lr = await ladder.run();
+  assert.ok(lr.ok, lr.reason);
+  assert.equal(store.get().ladder.phase, 'done');
+  const lad = store.get().session.setup.levelLadder;
+  assert.ok(lad && lad.deviceKey && Object.keys(lad.channels).length === 3);
+  assert.equal((await measure.ladderStatus()).state, 'ok');
+  // trim change → stale (engine decides), start refused with the §5.6 text
+  store.set((s) => ({ ...s, session: { ...s.session, setup: { ...s.session.setup, channels: s.session.setup.channels.map((c, i) => (i === 1 ? { ...c, trimDb: -3 } : c)) } } }));
+  const st = await measure.ladderStatus();
+  assert.equal(st.state, 'stale'); assert.equal(st.what, 'trim of output 2 changed');
+  r = await measure.start('P1');
+  assert.equal(r.ok, false); assert.equal(r.code, 'ladder-stale'); assert.match(r.reason, /out of date \(trim of output 2 changed\)/);
+  audio.stopAll('test');
+});
+
+test('ladder texts: abort reasons per ux-spec §5.6, stale "what", watchdog banner, duration', () => {
+  const nameOf = (o) => ['L', 'R', 'Sub'][o];
+  const partial = { channels: { 2: { steps: [{ levelDbfs: -50, rmsDbfs: -60, peakDbfs: -48, inBandDbfs: -62 }, { levelDbfs: -45, rmsDbfs: -20, peakDbfs: -8.04, inBandDbfs: -50 }] } } };
+  assert.match(ladderAbortText({ code: 'ladder-peak', channel: 2, levelDbfs: -45, partial }, nameOf).text, /mic peaked at −8\.0 dBFS on Sub at −45\.0 dBFS/);
+  assert.match(ladderAbortText({ code: 'ladder-loud', channel: 2, levelDbfs: -45, partial }, nameOf).text, /Sub was louder .* \(5\.0 dB over\)/);
+  assert.match(ladderAbortText({ code: 'ladder-nonlinear', channel: 2, levelDbfs: -45, partial }, nameOf).text, /5\.0 dB more in, 12\.0 dB at the mic/);
+  assert.match(ladderAbortText({ code: 'ladder-no-signal', channel: 0, levelDbfs: -35 }, nameOf).text, /no sound from L at the mic/);
+  const sum = { deviceKey: 'k', sampleRate: 48000, channels: { 0: { kind: 'main', trimDb: 0, stimulusHpHz: null }, 2: { kind: 'sub', trimDb: 0, stimulusHpHz: null } } };
+  const raw = { sessionToken: 't1', deviceKey: () => 'k' };
+  const plan = { sampleRate: 48000, channels: [{ out: 0, kind: 'main', trimDb: 0 }, { out: 2, kind: 'sub', trimDb: 0 }] };
+  const cur = { handle: {}, token: 't1', summary: sum, atMs: 1000 };
+  assert.equal(ladderValidity(null, raw, plan).state, 'none');
+  assert.equal(ladderValidity(cur, raw, plan, { now: 2000 }).state, 'ok');
+  assert.equal(ladderValidity(cur, { ...raw, sessionToken: 't2' }, plan, { now: 2000 }).what, 'audio was reopened');
+  assert.equal(ladderValidity(cur, { ...raw, deviceKey: () => 'x' }, plan, { now: 2000 }).what, 'audio device changed');
+  assert.equal(ladderValidity(cur, raw, plan, { now: 1000 + 31 * 60 * 1000 }).what, 'older than 30 min');
+  assert.equal(ladderValidity(cur, raw, { ...plan, channels: [{ out: 0, kind: 'main', trimDb: 0, stimulusHpHz: 2000 }] }, { now: 2000 }).what, 'protection high-pass of output 1 changed');
+  assert.equal(ladderValidity({ ...cur, invalidatedBy: 'watchdog' }, raw, plan, { now: 2000 }).what, 'acoustic watchdog tripped');
+  assert.match(watchdogText('mic-rms-expected', 'Sub'), /much louder than expected on Sub\. Nothing saved/);
+  assert.equal(Math.round(ladderDurationS(3, 4)), 37);
 });

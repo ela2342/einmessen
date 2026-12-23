@@ -39,6 +39,11 @@ a { color: var(--primary); }
 .workspace.inspector-collapsed { grid-template-columns: var(--rail-w) minmax(0, 1fr) 28px; }
 .workspace.rail-collapsed.inspector-collapsed { grid-template-columns: 28px minmax(0, 1fr) 28px; }
 .workspace.single { grid-template-columns: minmax(0, 1fr); grid-template-areas: "main"; }
+/* views without a rail or without an inspector don't reserve the column (Export has no rail) */
+.workspace.no-rail, .workspace.no-rail.rail-collapsed { grid-template-columns: minmax(0, 1fr) var(--inspector-w); grid-template-areas: "main inspector"; }
+.workspace.no-rail.inspector-collapsed { grid-template-columns: minmax(0, 1fr) 28px; }
+.workspace.no-inspector, .workspace.no-inspector.inspector-collapsed { grid-template-columns: var(--rail-w) minmax(0, 1fr); grid-template-areas: "rail main"; }
+.workspace.no-inspector.rail-collapsed { grid-template-columns: 28px minmax(0, 1fr); }
 
 .rail, .inspector {
   min-height: 0; overflow: auto; background: var(--bg-panel);
@@ -56,6 +61,7 @@ a { color: var(--primary); }
   .workspace, .workspace.rail-collapsed, .workspace.inspector-collapsed, .workspace.rail-collapsed.inspector-collapsed {
     grid-template-columns: var(--rail-w) minmax(0, 1fr); grid-template-areas: "rail main"; }
   .workspace.rail-collapsed, .workspace.rail-collapsed.inspector-collapsed { grid-template-columns: 28px minmax(0, 1fr); }
+  .workspace.no-rail, .workspace.no-rail.rail-collapsed, .workspace.no-rail.inspector-collapsed { grid-template-columns: minmax(0, 1fr); grid-template-areas: "main"; }
   /* inspector becomes a right drawer, closed by default (ux-spec §6.4) */
   .inspector {
     position: fixed; right: 0; top: calc(var(--topbar-h) + var(--guide-h)); bottom: var(--statusbar-h);

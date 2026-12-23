@@ -2,7 +2,8 @@
 // Works with any adapter (sim, webaudio) and any engine client (worker, inline). Capture chunks travel adapter →
 // MessagePort → engine (worker), never through a buffer on the main thread.
 
-import { programFromPlan } from './io/adapter.js';
+import { programFromPlan, SafetyError } from './io/adapter.js';
+import { isLadderHandle } from './ladder.js';
 import { timeline } from './stimulus.js';
 import { stimulusSpectrum } from './interim.js';
 
@@ -15,13 +16,14 @@ const abortedMeasurement = (plan, code, message, meta) => ({
 
 /**
  * @param {{ adapter, client, plan, signal?: AbortSignal, onProgress?: (p) => void,
- *           meta?: { sessionId, positionId, micCalId, source }, testHooks?, interim?: boolean (default true) }} a
+ *           meta?: { sessionId, positionId, micCalId, source }, testHooks?, interim?: boolean (default true),
+ *           ladder: the handle from runLevelLadder (required; WD-1, E-14b) }} a
  * Progress: { phase: 'prepare'|'playing'|'analysing'|'done', … } plus the D-040 interim contract (architecture §3.4):
  * { type: 'prepare', stimulusSpectrum }, { type: 'block', block, blocks, status, grid?, perDriver, driftPpm },
  * { type: 'done', measurement }. Keys of stimulusSpectrum/perDriver: output index as string (until drivers land).
  * @returns {Promise<Measurement>}  status 'ok' | 'invalid' | 'aborted' (aborted runs are never analysed, E-14)
  */
-export async function runMeasurement({ adapter, client, plan, signal, onProgress = () => {}, meta = {}, testHooks, interim = true }) {
+export async function runMeasurement({ adapter, client, plan, signal, onProgress = () => {}, meta = {}, testHooks, interim = true, ladder }) {
   const fs = plan.sampleRate, tl = timeline(plan);
   const info = adapter.openInfo;
   if (!info) throw new Error('runMeasurement: adapter not open');
@@ -32,6 +34,9 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
                     browser: typeof navigator !== 'undefined' ? navigator.userAgent : `node ${globalThis.process?.version ?? ''}` };
   const fullMeta = { ...meta, capture: capMeta, capDbfsRms: adapter.governor.capDbfsRms, policyKind: adapter.governor.policy.kind,
                      source: meta.source ?? (adapter.kind === 'sim' ? 'sim' : 'einmessen') };
+  // E-14b / WD-1: refuse before any capture/playback starts (the full check runs in adapter.play on the regenerated plan)
+  if (!ladder) throw new SafetyError('ladder-required', 'a measurement needs the level ladder of this audio session (E-14b c)');
+  if (!isLadderHandle(ladder)) throw new SafetyError('ladder-untrusted', 'not an engine-issued ladder handle');
   onProgress({ phase: 'prepare' });
   if (interim) onProgress({ type: 'prepare', stimulusSpectrum: stimulusSpectrum(plan) });
   const program = programFromPlan(plan);
@@ -58,7 +63,7 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
   let progressTimer = null;
   try {
     const cap = adapter.capture(capStart, capFrames, port2);
-    playback = adapter.play(program, { startFrame: f0 });           // governor check inside; may throw SafetyError
+    playback = adapter.play(program, { startFrame: f0, ladder });   // governor + WD-1 expectation; may throw
     const total = capFrames / fs;
     onProgress({ phase: 'playing', elapsedS: 0, totalS: total });
     progressTimer = setInterval(() => {

@@ -34,8 +34,9 @@ class Stream {
 class CaptureProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
-    this.meas = null; this.live = null;
+    this.meas = null; this.live = null; this.wd = null;
     this.port.onmessage = ({ data }) => {
+      if (data?.type === 'watchdog-port') { this.wd = data.port; return; }
       if (data?.type === 'port' && data.role === 'live') { this.live?.port.close(); this.live = new Stream(data.port); }
       else if (data?.type === 'port') { this.meas?.port.close(); this.meas = new Stream(data.port, data.startFrame, data.endFrame); }
       else if (data?.type === 'end' && data.role === 'live') { this.live?.flush(); this.live?.port.close(); this.live = null; }
@@ -47,6 +48,10 @@ class CaptureProcessor extends AudioWorkletProcessor {
     if (!x) {                       // input disconnected (track ended): never fill with zeros (E-17) → report a gap
       if (this.meas) { this.meas.port.postMessage({ type: 'gap', frame: f, reason: 'no input' }); this.meas.port.close(); this.meas = null; }
       return true;
+    }
+    if (this.wd) {                  // E-14b: per-quantum mic power + sample peak to the gate (audio thread → audio thread)
+      let ss = 0, pk = 0; for (let i = 0; i < x.length; i++) { const v = x[i]; ss += v * v; const a = v < 0 ? -v : v; if (a > pk) pk = a; }
+      this.wd.postMessage({ s: ss, p: pk, n: x.length });
     }
     if (this.meas && !this.meas.feed(x, f)) this.meas = null;
     if (this.live) this.live.feed(x, f);

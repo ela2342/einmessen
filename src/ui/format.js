@@ -84,3 +84,8 @@ export function freqRange(lo, hi) {
   const [a, ua] = split(lo), [b, ub] = split(hi);
   return ua === ub ? `${a}–${b}${THIN}${ub}` : `${a}${THIN}${ua}–${b}${THIN}${ub}`;
 }
+
+/** Engine/design messages carry raw floats ("18.20813719614425 Hz"): long decimals → 3 significant digits for display. */
+export function tidyNumbers(text) {
+  return String(text).replace(/-?\d+\.\d{4,}/g, (m) => String(Number(Number(m).toPrecision(3))));
+}

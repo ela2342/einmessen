@@ -23,6 +23,7 @@ import { DesignView } from './views/design.js';
 import { ExportView } from './views/export.js';
 import { createDesignService } from './services/design.js';
 import { createMeasureService } from './services/measure.js';
+import { createLadderService } from './services/ladder.js';
 import { engine } from './services/engine.js';
 import { Button } from './components/ui.js';
 
@@ -77,26 +78,26 @@ function Workspace({ route }) {
   const railOpen = useStore((s) => s.ui.railOpen);
   const inspOpen = useStore((s) => s.ui.inspectorOpen);
   const single = !parts.rail && !parts.inspector;
-  const cls = ['workspace', single && 'single', railCollapsed && 'rail-collapsed', inspCollapsed && 'inspector-collapsed', railOpen && 'rail-open', inspOpen && 'inspector-open'].filter(Boolean).join(' ');
+  const cls = ['workspace', single && 'single', !single && !parts.rail && 'no-rail', !single && !parts.inspector && 'no-inspector', railCollapsed && 'rail-collapsed', inspCollapsed && 'inspector-collapsed', railOpen && 'rail-open', inspOpen && 'inspector-open'].filter(Boolean).join(' ');
   if (single) return html`<div class=${cls}><main class="main" id="main">${parts.main}</main></div>`;
   return html`<div class=${cls}>
-    <aside class="rail" aria-label="Left panel">
+    ${parts.rail ? html`<aside class="rail" aria-label="Left panel">
       <button type="button" class="btn quiet icon small collapse-btn" aria-label=${railCollapsed ? 'Show left panel' : 'Hide left panel'}
         data-tip="ctl.collapse-rail" onClick=${() => setUi({ railCollapsed: !railCollapsed })}>${railCollapsed ? '›' : '‹'}</button>
       ${railCollapsed ? null : parts.rail}
-    </aside>
+    </aside>` : null}
     <main class="main" id="main">
       <div class="drawer-toggles">
-        <${Button} kind="small rail-toggle" tip="ctl.collapse-rail" aria-expanded=${!!railOpen} onClick=${() => setUi({ railOpen: !railOpen, inspectorOpen: false })}>☰ Panel</${Button}>
-        <${Button} kind="small" tip="ctl.collapse-inspector" aria-expanded=${!!inspOpen} onClick=${() => setUi({ inspectorOpen: !inspOpen, railOpen: false })}>Inspector ☰</${Button}>
+        ${parts.rail ? html`<${Button} kind="small rail-toggle" tip="ctl.collapse-rail" aria-expanded=${!!railOpen} onClick=${() => setUi({ railOpen: !railOpen, inspectorOpen: false })}>☰ Panel</${Button}>` : null}
+        ${parts.inspector ? html`<${Button} kind="small" tip="ctl.collapse-inspector" aria-expanded=${!!inspOpen} onClick=${() => setUi({ inspectorOpen: !inspOpen, railOpen: false })}>Inspector ☰</${Button}>` : null}
       </div>
       ${parts.main}
     </main>
-    <aside class="inspector" aria-label="Inspector">
+    ${parts.inspector ? html`<aside class="inspector" aria-label="Inspector">
       <button type="button" class="btn quiet icon small collapse-btn" aria-label=${inspCollapsed ? 'Show inspector' : 'Hide inspector'}
         data-tip="ctl.collapse-inspector" onClick=${() => setUi({ inspectorCollapsed: !inspCollapsed })}>${inspCollapsed ? '‹' : '›'}</button>
       ${inspCollapsed ? null : parts.inspector}
-    </aside>
+    </aside>` : null}
   </div>`;
 }
 
@@ -150,7 +151,16 @@ async function boot() {
   try { db = await openDb(); } catch (e) { setUi({ dbError: `${e.message} Work in this tab is not saved.` }); }
   services.db = db;
   services.design = createDesignService({ store, db, toast, loadClient: () => import('../design/client.js') });
-  services.measure = createMeasureService({ store, audio: services.audio, db, toast, getEngine: engine });
+  services.measure = createMeasureService({ store, audio: services.audio, db, toast, getEngine: engine, getLadder: () => services.ladder && services.ladder.current() });
+  services.ladder = createLadderService({ store, audio: services.audio, getEngine: engine, planFor: (eng) => services.measure.planFor(eng) });
+  services.audio.onWatchdog(() => services.ladder.invalidate('watchdog'));
+  // level checks use the run handle when it's still valid for this channel (the engine re-checks it)
+  services.audio.setLadderSource((kind, out) => {
+    const cur = services.ladder.current();
+    const raw = services.audio.adapter && services.audio.adapter.raw;
+    if (!cur || cur.invalidatedBy || (raw && raw.sessionToken !== cur.token) || !cur.summary?.channels?.[out]) return null;
+    return cur.handle;
+  });
   services.session = createSessionService({ store, db, toast, download, onOpened: () => services.audio.onSessionOpened() });
 
   const onHash = () => {
@@ -169,6 +179,8 @@ async function boot() {
     const lastId = await db.getSetting('lastSessionId');
     const dockSize = await db.getSetting('dockSize', null);
     if (dockSize) setUi({ dockSize });
+    const spl = await db.getSetting('spl', null);   // SPL weighting/time: one per-browser setting for every view (ux-spec §12.2)
+    if (spl && /^[ACZ]$/.test(spl.weighting) && /^[FS]$/.test(spl.time)) setUi({ spl });
     const guidance = await db.getSetting('guidance', null);   // per browser (ux-spec §3.6): 'pro' | 'learning' | null (not asked yet)
     setUi({ learning: guidance === 'learning', guidanceAsked: guidance !== null });
     if (r && lastId) await services.session.open(lastId).catch(() => {});   // deep link / reload into a step reopens the last session

@@ -140,3 +140,37 @@ export function zoomRange([a, b], anchor, factor, { log = true, limits } = {}) {
   }
   return [it(na), it(nb)];
 }
+
+/**
+ * Direct-label placement (pure): keep the wanted y order, push labels apart to ≥ gap, fit them into [lo, hi]
+ * (shifting the whole stack up from the bottom if needed). Returns y per input index.
+ */
+export function spreadLabels(wanted, gap, lo, hi) {
+  const order = wanted.map((y, i) => ({ y: Math.min(Math.max(y, lo), hi), i })).sort((a, b) => a.y - b.y || a.i - b.i);
+  for (let k = 1; k < order.length; k++) order[k].y = Math.max(order[k].y, order[k - 1].y + gap);
+  if (order.length && order[order.length - 1].y > hi) {
+    order[order.length - 1].y = hi;
+    for (let k = order.length - 2; k >= 0; k--) order[k].y = Math.min(order[k].y, order[k + 1].y - gap);
+  }
+  const out = new Array(wanted.length);
+  for (const o of order) out[o.i] = o.y;
+  return out;
+}
+
+/**
+ * Auto-fit window around data + target (UX: prediction panel): [min−2, max+2] snapped to `snap` dB, at least `minWindow`.
+ * Computed from ALL series of the panel (not only the visible ones), so toggling traces never makes the axis jump.
+ */
+export function fitWindow(arrays, { minWindow = 20, snap = 5, xs = null, xRange = null } = {}) {
+  let lo = Infinity, hi = -Infinity;
+  for (const a of arrays) for (let i = 0; i < a.length; i++) {
+    const v = a[i];
+    if (!Number.isFinite(v)) continue;
+    if (xs && xRange && (xs[i] < xRange[0] || xs[i] > xRange[1])) continue;
+    if (v < lo) lo = v; if (v > hi) hi = v;
+  }
+  if (!Number.isFinite(lo)) return null;
+  let a = Math.floor((lo - 2) / snap) * snap, b = Math.ceil((hi + 2) / snap) * snap;
+  if (b - a < minWindow) { const extra = minWindow - (b - a); a -= Math.floor(extra / 2 / snap) * snap; b = a + minWindow; }
+  return [a, b];
+}

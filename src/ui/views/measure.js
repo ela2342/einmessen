@@ -4,6 +4,8 @@ import { useState, useEffect, useRef } from 'preact/hooks';
 import { useStore, services, setUi, store } from '../context.js';
 import { Button, KV, Msg, Empty } from '../components/ui.js';
 import { StartButton, SafetyLink } from '../components/safety.js';
+import { LadderStatusRow, useLadderStatus } from '../components/ladder.js';
+import { deferUntilPressEnds } from '../press.js';
 import { MicMeter } from '../components/meter.js';
 import { readyToMeasure, setupStatus, chClass } from '../state/selectors.js';
 import { num, ms as fmtMs, ppm, clock, hhmm, freq, freqRange, samples as fmtSamples } from '../format.js';
@@ -170,7 +172,7 @@ function ResultCard({ pr }) {
   const ref = m.channels.find((c) => c.out === m.plan?.timingRef?.out) || m.channels[0];
   const cause = likelyCause(m);
   const invalid = m.status === 'invalid';
-  return html`<section class=${`card result-card${invalid ? ' invalid' : ''}`} data-testid="result-card" onPointerDown=${() => pr.autoKeepAt && services.measure.cancelAutoKeep()}>
+  return html`<section class=${`card result-card${invalid ? ' invalid' : ''}`} data-testid="result-card" onPointerDown=${(e) => pr.autoKeepAt && deferUntilPressEnds(() => services.measure.cancelAutoKeep(), e)}>
     <header class="result-head"><h3>Result ${m.positionId}</h3>
       ${invalid ? html`<span class="status error">✕ invalid</span>` : null}</header>
     ${invalid ? (m.analysis?.errors || []).map((e) => html`<${Msg} kind="error" text=${codeText(e)} fix="Measurement invalid — Redo." />`) : null}
@@ -211,6 +213,12 @@ function ResultCard({ pr }) {
   </section>`;
 }
 
+/** The run monitor (with its own mic meter) is shown while running, in review and after a stop. */
+function monitorShown(meas) {
+  const running = meas.phase === 'countdown' || meas.phase === 'playing' || meas.phase === 'analysing';
+  return !!meas.monitor && (running || meas.phase === 'review' || !!meas.monitor.stopped);
+}
+
 function RunPanel() {
   const session = useStore((s) => s.session);
   const meas = useStore((s) => s.measure);
@@ -219,11 +227,14 @@ function RunPanel() {
   const p = session.positions.find((x) => x.id === meas.activePositionId);
   useEffect(() => { services.measure.plannedDurationS().then(setDurS); }, [session.setup.blocks, session.setup.channels, store.get().audio.status, store.get().audio.openInfo]);
   const chans = session.setup.channels;
-  const why = !p ? 'Choose a position first.' : services.audio.blockReason({ outs: chans.map((c) => c.out), kind: 'measure' }) || (durS === null ? 'The measurement engine is not ready.' : null);
+  const lad = useLadderStatus();
+  const why = !p ? 'Choose a position first.' : services.audio.blockReason({ outs: chans.map((c) => c.out), kind: 'measure' })
+    || (lad && lad.state !== 'ok' ? lad.reason : null) || (durS === null ? 'The measurement engine is not ready.' : null);
   const label = html`Measure ${p ? p.id : '—'} · ${chans.map((c) => c.name).join(' ')} · <span class="num">${num(session.setup.levelDbfsRms, 0)}</span> dBFS · <span class="num">${durS !== null ? Math.round(durS) : '—'}</span> s`;
   const err = p ? meas.errors[p.id] : null;
   return html`<section class="card run-panel" data-testid="run-panel" data-phase=${meas.phase}>
-    <${MicMeter} />
+    ${monitorShown(meas) ? null : html`<${MicMeter} />`}
+    <${LadderStatusRow} />
     <div class="row start-row">
       <${StartButton} label=${label} reason=${why} tip="ctl.measure-start" testid="measure-start"
         value=${durS !== null ? `Multi-noise on ${chans.map((c) => `ch ${c.out + 1}`).join(', ')}, ${num(session.setup.levelDbfsRms, 1)} dBFS RMS per channel, ${num(durS, 1)} s` : undefined}
@@ -262,11 +273,11 @@ function MeasureMain() {
   }
   void measurements;
   const running = meas.phase === 'countdown' || meas.phase === 'playing' || meas.phase === 'analysing';
-  const showMonitor = running || meas.phase === 'review' || (meas.monitor && meas.monitor.stopped);
+  const showMonitor = monitorShown(meas);
   return html`<div class="measure">
     ${running ? html`<${GuidanceLine} />` : html`<${Guidance} />`}
     <${RunPanel} />
-    ${showMonitor && meas.monitor ? html`<${RunMonitor} />` : null}
+    ${showMonitor ? html`<${RunMonitor} />` : null}
     ${meas.phase === 'review' && meas.pendingResult ? html`<${ResultCard} pr=${meas.pendingResult} />` : null}
   </div>`;
 }

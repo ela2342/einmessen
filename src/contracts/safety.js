@@ -35,6 +35,7 @@ export const SAFETY_ERROR_CODES = Object.freeze({
   'input-not-verified': 'the opened mic is not the selected input (WD-2)',
   'input-not-allowed': 'the measurement mic must not be a loopback/virtual device or the output device (WD-2)',
   'watchdog-tripped': 'acoustic watchdog muted the output (E-14b)',
+  'test-only': 'a Node test hook was called in a browser',
   'not-open': 'adapter not open',
   'busy': 'already playing',
   'late': 'start time too close to now (fade could not be scheduled)',

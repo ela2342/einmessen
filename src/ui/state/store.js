@@ -49,6 +49,7 @@ export function initialState() {
       governor: { capDbfs: -35, policy: 'strict', armed: false, gateOk: true },
       playing: null, countdown: null, stoppedAt: 0, meter: null, error: null,
     },
+    ladder: { phase: 'idle' },
     measure: { phase: 'idle', activePositionId: null, startDelayS: 0, countdownEndsAt: 0, progress: null, pendingResult: null, errors: {} },
     analyze: {},
     design: { workerStatus: 'idle', presets: null, variants: {}, selectedId: null, compareId: null, history: {} },

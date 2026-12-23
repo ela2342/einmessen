@@ -1,5 +1,6 @@
 // E4/E5: governor (U2, E-12), sim adapter, runMeasurement end to end in Node (inline engine), abort and capture gap.
 import test from 'node:test';
+import { withLadder } from './_ladder.js';
 import assert from 'node:assert/strict';
 import { buildPlan } from '../../../src/engine/plan.js';
 import { SafetyGovernor, programFromPlan, pinkProgram, maxWindowRmsDbfs } from '../../../src/engine/io/adapter.js';
@@ -107,7 +108,7 @@ test('runMeasurement on the sim adapter → valid Measurement (M1 path, inline e
   const { adapter, client } = await setup('default');
   const plan = buildPlan({ channels: chans });
   const phases = new Set();
-  const m = await runMeasurement({ adapter, client, plan, meta: { sessionId: 's', positionId: 'MLP' }, onProgress: (p) => phases.add(p.phase) });
+  const m = await runMeasurement({ ladder: await withLadder(adapter, plan.channels), adapter, client, plan, meta: { sessionId: 's', positionId: 'MLP' }, onProgress: (p) => phases.add(p.phase) });
   assert.equal(m.status, 'ok', JSON.stringify(m.analysis.errors));
   const v = validateMeasurement(m); assert.ok(v.ok, v.errors.join('\n'));
   assert.ok(Math.abs(m.analysis.driftPpm - 8) < 0.01, `drift ${m.analysis.driftPpm}`);
@@ -126,24 +127,24 @@ test('abort mid-run → status aborted, not analysed; capture gap → aborted ca
     const ac = new AbortController();
     const plan = buildPlan({ channels: chans });
     setTimeout(() => ac.abort(), 30);
-    const m = await runMeasurement({ adapter, client, plan, signal: ac.signal });
+    const m = await runMeasurement({ ladder: await withLadder(adapter, plan.channels), adapter, client, plan, signal: ac.signal });
     assert.equal(m.status, 'aborted'); assert.deepEqual(m.channels, []);
     assert.ok(validateMeasurement(m).ok, validateMeasurement(m).errors.join('\n'));
     await adapter.close();
   }
   {
     const { adapter, client } = await setup('ideal', { dropChunkAtS: 10 });
-    const m = await runMeasurement({ adapter, client, plan: buildPlan({ channels: chans }) });
+    const m = await runMeasurement({ ladder: await withLadder(adapter, chans), adapter, client, plan: buildPlan({ channels: chans }) });
     assert.equal(m.status, 'aborted'); assert.deepEqual(m.analysis.errors, ['capture-gap']);
     await adapter.close();
   }
   {
     const adapter = createSimAdapter({ room: 'ideal', speed: 400 }); await adapter.open();
     await assert.rejects(runMeasurement({ adapter, client: createEngineClient({ mode: 'inline' }), plan: buildPlan({ channels: chans }) }),
-      (e) => e.code === 'not-armed');
+      (e) => e.code === 'ladder-required');                            // WD-1: refused before anything else
+    await assert.rejects(withLadder(adapter, chans), (e) => e.code === 'not-armed');
     const bad = createSimAdapter({ room: 'ideal', outputLabel: 'MacBook Pro Speakers' }); await bad.open(); bad.governor.arm(bad.deviceKey());
-    await assert.rejects(runMeasurement({ adapter: bad, client: createEngineClient({ mode: 'inline' }), plan: buildPlan({ channels: chans }) }),
-      (e) => e.code === 'output-not-allowed');
+    await assert.rejects(withLadder(bad, chans), (e) => e.code === 'output-not-allowed');
   }
 });
 
@@ -166,7 +167,7 @@ test('SP-8: narrow stimulus bands are not plan parameters; E-12a refuses sine / 
 
 test('SP-9: a Map subclass with a lying get()/entries() — refused or the adapter schedules only the governor program', async () => {
   const adapter = createSimAdapter({ room: 'ideal', speed: 1000 }); await adapter.open(); adapter.governor.arm(adapter.deviceKey());
-  const pk = pinkProgram({ out: 1, levelDbfsRms: -40, durationS: 2 });
+  const pk = pinkProgram({ out: 1, levelDbfsRms: -50, durationS: 2 });     // ≤ −50 dBFS / 2 s: allowed before the ladder
   const dc = new Float32Array(pk.playFrames).fill(0.5);                      // −6 dBFS DC
   // (a) stores DC, get() lies with the real buffer → the governor reads through Map.prototype → refused
   class LyingGet extends Map { get(k) { return pk.buffers.get(k); } }
@@ -210,19 +211,20 @@ test('SP-10: the policy loader holds its own fetch reference (module load)', asy
 test('BUG-013/BUG-008: level check stopped with Esc → the next measurements are OK (no stale "stopped" capture gap)', async () => {
   const adapter = createSimAdapter({ room: 'default', speed: 400 }); await adapter.open(); adapter.governor.arm(adapter.deviceKey());
   const client = createEngineClient({ mode: 'inline' }), plan = buildPlan({ channels: chans });
-  assert.equal((await runMeasurement({ adapter, client, plan, interim: false })).status, 'ok');
+  assert.equal((await runMeasurement({ ladder: await withLadder(adapter, plan.channels), adapter, client, plan, interim: false })).status, 'ok');
   // level check R, stopped like Esc (stopAll) shortly after start
-  const pb = adapter.play(pinkProgram({ out: 1, levelDbfsRms: -45, durationS: 5 }));
+  const ladder = await withLadder(adapter, plan.channels);              // the level check needs the ladder (E-14b v1.18)
+  const pb = adapter.play(pinkProgram({ out: 1, levelDbfsRms: -45, durationS: 5 }), { ladder });
   await new Promise((r) => setTimeout(r, 5));
   adapter.stopAll();
   assert.equal(await pb.done, 'stopped');
   for (let i = 0; i < 3; i++) {
-    const m = await runMeasurement({ adapter, client, plan, interim: false });
+    const m = await runMeasurement({ ladder: await withLadder(adapter, plan.channels), adapter, client, plan, interim: false });
     assert.equal(m.status, 'ok', `measurement ${i + 1} after the Esc: ${JSON.stringify(m.analysis.errors)}`);
   }
   // an abort of the measurement itself still aborts (capture-gap/aborted), and the following one is fine again
   const ac = new AbortController(); setTimeout(() => ac.abort(), 10);
-  assert.equal((await runMeasurement({ adapter, client, plan, signal: ac.signal, interim: false })).status, 'aborted');
-  assert.equal((await runMeasurement({ adapter, client, plan, interim: false })).status, 'ok');
+  assert.equal((await runMeasurement({ ladder: await withLadder(adapter, plan.channels), adapter, client, plan, signal: ac.signal, interim: false })).status, 'aborted');
+  assert.equal((await runMeasurement({ ladder: await withLadder(adapter, plan.channels), adapter, client, plan, interim: false })).status, 'ok');
   await adapter.close();
 });

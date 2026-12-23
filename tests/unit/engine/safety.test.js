@@ -45,3 +45,9 @@ test('post-roll rule: max(1.5 s, latency + 0.5 s); 4 channels → M = 8 rows 1,2
   const p4 = buildPlan({ channels: [...chans, { out: 3 }] }, { policy: createSafetyPolicy({ channels: [0, 1, 2, 3] }) });
   assert.equal(p4.hadamardOrder, 8); assert.deepEqual(p4.hadamardRows, [1, 2, 4, 7]);
 });
+
+test('BUG-009: the only optional request is the unlock probe; its path is exported for console whitelists', async () => {
+  const { SAFETY_UNLOCK_PATH } = await import('../../../src/engine/io/safety-policy.js');
+  assert.equal(SAFETY_UNLOCK_PATH, '/local/safety-unlock.json');
+  assert.equal(new URL('../../../local/safety-unlock.json', 'http://127.0.0.1:8765/src/engine/io/safety-policy.js').pathname, SAFETY_UNLOCK_PATH);
+});

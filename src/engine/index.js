@@ -29,6 +29,8 @@ export { STRICT_POLICY, loadSafetyPolicy, outputLabelAllowed, isDeployablePolicy
 export { GATE_HEARTBEAT_MS, GATE_TRIP_MS, GATE_FADE_MS } from './io/gate-constants.js';
 export { ROOMS as SIM_ROOMS } from './io/sim-room.js';
 export { runMeasurement } from './measure.js';
+export { runLevelLadder, ladderSummary, isLadderHandle, ladderCheck, LADDER_STEPS_DBFS, LADDER_MAX_AGE_MS, PRE_LADDER_MAX_DBFS } from './ladder.js';
+export { WATCHDOG_PEAK_DBFS, WATCHDOG_RMS_ABS_DBFS, WATCHDOG_EXPECTED_MARGIN_DB, WATCHDOG_WINDOW_S, WATCHDOG_LOST_S } from './io/watchdog.js';
 export { createLive } from './live/client.js';
 export { audioMode, audioModeFromSearch } from './io/audio-mode.js';
 export { ENGINE_VERSION } from './analysis.js';

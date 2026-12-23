@@ -1,0 +1,156 @@
+// Level ladder (E-14b, engine runLevelLadder; ux-spec §5.6): pink on one driver at a time, −50 dBFS up to the cap in
+// 2 s steps, the mic must follow. Required before any measurement; the result is stored in the session
+// (session.setup.levelLadder) and checked for staleness by the engine (expectedMicDbfs → 'ladder-stale').
+// Output goes through the audio service as an external playback, so STOP/Esc/hidden tab abort it like any other.
+
+const STEP_S = 2, GAP_S = 0.5, LEAD_S = 0.3, AMBIENT_S = 1;
+
+/** Ladder steps under the active cap (the engine's LADDER_STEPS_DBFS when available). */
+export function ladderSteps(capDbfs, steps = [-50, -45, -40, -35]) {
+  return steps.filter((l) => l <= capDbfs + 1e-9);
+}
+
+/** Planned duration in s: per driver 1 s ambient + per step (0.3 s lead + 2 s + 0.5 s gap). */
+export function ladderDurationS(nChannels, nSteps, k = {}) {
+  const step = (k.leadS ?? LEAD_S) + (k.stepS ?? STEP_S) + (k.gapS ?? GAP_S);
+  return nChannels * ((k.ambientS ?? AMBIENT_S) + nSteps * step);
+}
+
+const r1 = (x) => (Number.isFinite(x) ? (Math.round(x * 10) / 10).toFixed(1).replace('-', '−') : '—');
+
+/**
+ * Abort text per ux-spec §5.6 (cause + action). `fail` = the engine's { code, message, channel, levelDbfs, partial };
+ * `nameOf(out)` → driver name. Returns { text, code, raw }.
+ */
+export function ladderAbortText(fail, nameOf = (o) => `output ${o + 1}`) {
+  const out = fail.channel;
+  const driver = out === null || out === undefined ? 'a driver' : nameOf(out);
+  const steps = fail.partial?.channels?.[out]?.steps || [];
+  const last = steps[steps.length - 1];
+  const level = r1(fail.levelDbfs);
+  let text;
+  switch (fail.code) {
+    case 'ladder-peak':
+      text = `✕ Stopped: the mic peaked at ${r1(last?.peakDbfs)} dBFS on ${driver} at ${level} dBFS. Lower the amp gain or move the mic away, then repeat.`; break;
+    case 'ladder-loud':
+      text = `✕ Stopped: ${driver} was louder at the mic than expected at ${level} dBFS (${r1(last ? last.rmsDbfs + 25 : NaN)} dB over). Check the amplifier gain before going on.`; break;
+    case 'ladder-nonlinear': {
+      const a = steps[steps.length - 2], b = last;
+      const dOut = a && b ? b.inBandDbfs - a.inBandDbfs : NaN, dIn = a && b ? b.levelDbfs - a.levelDbfs : 5;
+      text = `✕ Stopped: ${driver} didn't get louder in step with the level (${r1(dIn)} dB more in, ${r1(dOut)} dB at the mic). Something in the chain may limit or switch. Check it, then repeat.`; break;
+    }
+    case 'ladder-no-signal':
+      text = `✕ Stopped: no sound from ${driver} at the mic. Check routing, amplifier and mute, then repeat.`; break;
+    case 'watchdog-tripped':
+      text = `✕ Stopped by the acoustic watchdog on ${driver} at ${level} dBFS. Check the chain, then repeat the level ladder.`; break;
+    case 'ladder-no-acoustic-input':
+      text = '✕ Stopped: the input hears no room at all (digital loopback or dead input?). Choose the measurement mic as input, then repeat.'; break;
+    case 'ladder-stale':
+      text = '✕ Stopped: the audio session changed during the ladder. Repeat it.'; break;
+    case 'aborted':
+      text = '✕ Level ladder stopped. Nothing else plays; repeat it when ready.'; break;
+    default:
+      text = `✕ Level ladder failed on ${driver}. Repeat it.`;
+  }
+  return { text, code: fail.code, raw: fail.message || '' };
+}
+
+/** Watchdog trip reasons (adapter 'error' { code: 'watchdog-tripped', reason }) → banner text (ux-spec §5.6). */
+export function watchdogText(reason, driver) {
+  const on = driver ? ` on ${driver}` : '';
+  const what = {
+    'mic-peak': `the mic peaked near full scale${on}`,
+    'mic-rms-abs': `the mic got far too loud${on}`,
+    'mic-rms-expected': `the mic got much louder than expected${on}`,
+    'mic-lost': 'the mic signal was lost',
+    'mic-silent': `the mic heard nothing${on}`,
+  }[reason] || `the mic level was out of range${on}`;
+  return `Stopped by the acoustic watchdog: ${what}. Nothing saved. Check the chain, then repeat the level ladder.`;
+}
+
+/**
+ * createLadderService({ store, audio, getEngine, planFor }) → { run(), stop(), durationS(eng) }.
+ * State in store.ladder: { phase: 'idle'|'running'|'done'|'failed', rows: { [out]: { steps: [], status } }, current, error, startedAt, totalS }.
+ */
+export function createLadderService({ store, audio, getEngine, planFor }) {
+  let ctl = null, client = null;
+  // WD-1: the engine handle stays in memory, bound to the audio session; only its plain summary goes into the session
+  let cur = null;   // { handle, token, policy, summary, atMs, invalidatedBy? }
+  const current = () => cur;
+  const invalidate = (by) => { if (cur && !cur.invalidatedBy) { cur = { ...cur, invalidatedBy: by }; setL((l) => ({ ...l, invalidated: by, tick: (l.tick || 0) + 1 })); } };
+  // a closed/reopened audio session renews the engine token: the handle is gone with it
+  let lastStatus = store.get().audio?.status;
+  store.subscribe((s) => {
+    const st = s.audio?.status;
+    if (st !== lastStatus) { lastStatus = st; if (st !== 'open' && cur) invalidate('audio closed'); }
+  });
+  const get = () => store.get();
+  const setL = (fn) => store.set((s) => ({ ...s, ladder: fn(s.ladder || { phase: 'idle' }) }));
+
+  function info(eng) {
+    const plan = planFor(eng);
+    const cap = audio.adapter.governor.policy.capDbfsRms;
+    const steps = ladderSteps(cap, eng.LADDER_STEPS_DBFS ? [...eng.LADDER_STEPS_DBFS] : undefined);
+    const k = { stepS: eng.LADDER_STEP_S, gapS: eng.LADDER_GAP_S, ambientS: eng.LADDER_AMBIENT_S };
+    return { plan, steps, totalS: ladderDurationS(plan.channels.length, steps.length, k) };
+  }
+
+  async function plannedInfo() {
+    const eng = await getEngine();
+    if (!eng || !eng.runLevelLadder || get().audio.status !== 'open') return null;
+    try { const x = info(eng); return { steps: x.steps, totalS: x.totalS, channels: x.plan.channels.map((c) => c.out) }; } catch { return null; }
+  }
+
+  async function run() {
+    const s = get().session;
+    const outs = s.setup.channels.map((c) => c.out);
+    const why = audio.blockReason({ outs, kind: 'ladder' });
+    if (why) return { ok: false, reason: why };
+    const eng = await getEngine();
+    if (!eng || !eng.runLevelLadder || !audio.adapter.raw) return { ok: false, reason: 'The measurement engine is not available.' };
+    let x;
+    try { x = info(eng); } catch (e) { return { ok: false, reason: e.message }; }
+    if (!client) client = eng.createEngineClient({ mode: typeof Worker === 'function' ? 'worker' : 'inline' });
+    const nameOf = (o) => (s.setup.channels.find((c) => c.out === o) || {}).name || `output ${o + 1}`;
+    const myCtl = new AbortController();
+    ctl = myCtl;
+    cur = null;   // a new ladder replaces the old handle, whatever its outcome
+    const handle = audio.beginExternal({ kind: 'ladder', label: 'Level ladder', outs, levelDbfs: x.steps[x.steps.length - 1], durationS: x.totalS,
+      outputEndsS: x.totalS + 1 }, () => myCtl.abort());
+    setL(() => ({ phase: 'running', invalidated: null, rows: Object.fromEntries(outs.map((o) => [o, { steps: [], status: 'pending' }])), current: { out: outs[0], step: 0 },
+      steps: x.steps, error: null, startedAt: Date.now(), totalS: x.totalS }));
+    let res;
+    try {
+      res = await eng.runLevelLadder({ adapter: audio.adapter.raw, client, channels: x.plan.channels, signal: myCtl.signal,
+        onStep: (st) => {
+          if (ctl !== myCtl) return;
+          setL((l) => {
+            const rows = { ...l.rows, [st.out]: { ...l.rows[st.out], steps: [...(l.rows[st.out]?.steps || []), st], status: 'running' } };
+            for (const o of outs) if (o !== st.out && rows[o].status === 'running') rows[o] = { ...rows[o], status: 'ok' };
+            return { ...l, rows, current: { out: st.out, step: rows[st.out].steps.length, levelDbfs: st.levelDbfs, micDbfs: st.rmsDbfs } };
+          });
+        } });
+    } catch (e) {
+      res = { ok: false, code: e && e.code ? e.code : 'error', message: e && e.message ? e.message : String(e), channel: null, levelDbfs: null };
+    } finally {
+      if (handle.active()) handle.end();
+      if (ctl === myCtl) ctl = null;
+    }
+    if (res.ok) {
+      const raw = audio.adapter.raw;
+      cur = { handle: res.handle, token: raw.sessionToken, policy: raw.governor && raw.governor.policy, summary: res.summary, atMs: Date.now() };
+      // the summary is the reference for the next session (AE); never accepted back as a handle
+      store.set((st) => (st.session ? { ...st, session: { ...st.session, setup: { ...st.session.setup, levelLadder: res.summary } } } : st));
+      setL((l) => ({ ...l, phase: 'done', rows: Object.fromEntries(Object.entries(l.rows).map(([o, r]) => [o, { ...r, status: 'ok' }])), current: null }));
+      return { ok: true };
+    }
+    const err = ladderAbortText(res, nameOf);
+    setL((l) => ({ ...l, phase: 'failed', current: null, error: err,
+      rows: Object.fromEntries(Object.entries(l.rows).map(([o, r]) => [o, Number(o) === res.channel ? { ...r, status: 'failed' } : r])) }));
+    return { ok: false, reason: err.text, code: res.code };
+  }
+
+  function stop() { if (ctl) ctl.abort(); }
+
+  return { run, stop, plannedInfo, current, invalidate };
+}

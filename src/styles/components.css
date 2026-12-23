@@ -270,7 +270,14 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 @media (max-width: 1279px) {
   .output-panel .cap { display: none; }
   .session-btn { max-width: 140px; }
+  /* while output plays, the live band needs the room: step names collapse to numbers (still named for AT) */
+  .topbar.live .stepnav .step .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .topbar.live .step { padding: 0 9px; }
+  .topbar.live .session-btn { max-width: 96px; }
+  .topbar.live .output-panel .bar { display: none; }
 }
+.topbar.live .output-panel { flex: 0 1 auto; overflow: hidden; }
+.topbar.live .output-panel .state { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 @media (max-width: 1023px) {
   .stepnav .step .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }   /* still named for AT */
   .step { padding: 0 9px; }
@@ -324,7 +331,10 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 .run-badge { margin-left: auto; color: var(--live); font-weight: 700; font-family: var(--font-num); white-space: nowrap; }
 .spl-big { font-size: var(--fs-spl); line-height: 1; font-weight: 700; border: 0; background: transparent; text-align: left; padding: 0; cursor: pointer; color: var(--text); }
 .dock.strip .spl-big { font-size: var(--fs-spl-strip); }
-.spl-unit { font-size: var(--fs-small); color: var(--text-dim); white-space: nowrap; }
+.spl-unit { font-size: var(--fs-small); color: var(--text-dim); white-space: nowrap; background: transparent; border: 0; padding: 0; cursor: pointer;
+  text-align: left; font-family: inherit; text-decoration: underline dotted var(--text-micro); text-underline-offset: 3px; }
+.spl-unit:hover { color: var(--text); }
+.spl-menu { display: flex; gap: var(--sp-2); margin: 2px 0; }
 .spl-secondary { display: flex; gap: var(--sp-3); margin-top: 4px; color: var(--text-dim); }
 .spl-clip { display: flex; align-items: center; gap: 4px; margin-top: 2px; color: var(--text-dim); }
 .clip-led { border: 0; background: transparent; color: var(--text-micro); cursor: pointer; padding: 0; font-size: 12px; }
@@ -340,3 +350,18 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 .context-lane { height: 76px; flex: none; }
 .context-lane .plot-host { min-height: 0; height: 100%; border-radius: 0; border: 0; border-top: 1px solid var(--border); }
 .live-lane .plot-host { min-height: 0; height: 100%; width: 100%; border: 0; border-radius: 0; }
+
+/* level ladder (ux-spec §5.6) */
+.ladder { display: flex; flex-direction: column; gap: var(--sp-2); margin-top: var(--sp-1); }
+.ladder-head { color: var(--text-dim); }
+.ladder-grid { display: grid; gap: 2px; font-size: var(--fs-small); }
+.lg-row { display: grid; grid-template-columns: 56px repeat(auto-fill, minmax(44px, 1fr)); grid-auto-flow: column; grid-auto-columns: minmax(44px, 1fr); align-items: center; gap: 2px; }
+.lg-cell { height: 20px; border: 1px solid var(--border); border-radius: 3px; text-align: center; line-height: 18px; color: var(--text-dim); }
+.lg-head .lg-cell { border: 0; }
+.lg-cell.done { background: var(--ok-bg); color: var(--text); }
+.lg-cell.now { border-color: var(--live); animation: lg-pulse 1s ease-in-out infinite; }
+@keyframes lg-pulse { 50% { background: color-mix(in srgb, var(--live) 18%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .lg-cell.now { animation: none; } }
+.lg-row[data-status="failed"] .lg-cell.done:last-of-type { background: color-mix(in srgb, var(--error) 25%, transparent); }
+.lg-end { padding-left: var(--sp-1); white-space: nowrap; }
+.ladder-row { gap: var(--sp-2); align-items: center; }

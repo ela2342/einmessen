@@ -22,7 +22,7 @@ export const TRACE_STYLES = {
   'ambient-ref': { width: 1, dash: [2, 3], alpha: 1, colour: 'noise', label: 'ambient', order: 7 },
   'previous-take': { width: 1, dash: [3, 3], alpha: 0.6, colour: 'channel', label: 'previous take', order: 5 },
   live: { width: 1.5, dash: null, alpha: 1, colour: 'target', label: 'mic', order: 0 },
-  'peak-hold': { width: 1, dash: [1, 2], alpha: 0.55, colour: 'target', label: 'peak hold', order: 6 },
+  'peak-hold': { width: 1.5, dash: [2, 3], alpha: 0.6, colour: 'target', label: 'peak hold', order: 6 },   // UX M6: dotted 2-3 at 60 %
 };
 
 export function readTheme(el = document.documentElement) {
@@ -84,4 +84,10 @@ export function groupKey(s) {
   if (st.colour !== 'channel') return s.role;
   const r = s.role === 'mlp' ? 'position' : s.role;
   return `${s.channelRole}:${r}${s.compare ? ':B' : ''}`;
+}
+
+/** CSS for a legend/readout swatch that matches the trace: dashes and alpha too (UX M6). */
+export function swatchCss(st) {
+  const bg = st.dash && st.dash.length ? `repeating-linear-gradient(90deg, ${st.colour} 0 ${st.dash[0]}px, transparent ${st.dash[0]}px ${st.dash[0] + st.dash[1]}px)` : st.colour;
+  return `background:${bg};opacity:${st.alpha ?? 1}`;
 }

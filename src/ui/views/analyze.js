@@ -82,7 +82,7 @@ function buildPanels(data, st, mlpId) {
     const pos = r.positions.filter((p) => !st.positionsOff.includes(p.positionId));
     if (st.traces.individual) for (const p of pos) {
       const isMlp = p.positionId === mlpId;
-      const base = { role: isMlp ? 'mlp' : 'position', channelRole: role, positionId: p.positionId, source: 'measurement', x: fHz };
+      const base = { role: isMlp ? 'mlp' : 'position', channelRole: role, positionId: p.positionId, source: 'measurement', x: fHz, validFromHz: p.validFromHz ?? undefined };
       series.mag.push({ ...base, id: `${role}-${p.id}-mag`, y: p.curves.magDb, snr: p.curves.snrDb || undefined });
       series.phase.push({ ...base, id: `${role}-${p.id}-ph`, y: p.curves.phaseDeg, snr: p.curves.snrDb || undefined });
       series.gd.push({ ...base, id: `${role}-${p.id}-gd`, y: p.curves.gdMs, snr: p.curves.snrDb || undefined });
@@ -90,7 +90,8 @@ function buildPanels(data, st, mlpId) {
     }
     if (st.traces.average && pos.length) {
       const avg = pos.length === r.positions.length ? r.avg : spatialAverage(pos.map((p) => p.curves));
-      const base = { role: 'average', channelRole: role, source: 'measurement', x: fHz, label: `${role} avg` };
+      const vf = pos.reduce((m, p) => (Number.isFinite(p.validFromHz) ? Math.max(m ?? 0, p.validFromHz) : m), null);
+      const base = { role: 'average', channelRole: role, source: 'measurement', x: fHz, label: `${role} avg`, validFromHz: vf ?? undefined };
       series.mag.push({ ...base, id: `${role}-avg-mag`, y: avg.magDb, snr: avg.snrDb || undefined });
       if (st.traces.spread && pos.length >= 2) {   // position-to-position variation (AE): mean ± σ of the position dB values
         const lo = new Float64Array(fHz.length), hi = new Float64Array(fHz.length);

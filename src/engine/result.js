@@ -32,6 +32,8 @@ export function toMeasurement({ result, error, plan, recording, meta = {} }) {
     ...(plan.kind === 'verify' ? { inputId: plan.channels.find((p) => p.out === c.out).inputId, driverId: null }
                                : (plan.channels.find((p) => p.out === c.out).driverId ? { driverId: plan.channels.find((p) => p.out === c.out).driverId } : {})),
     ir: c.ir, t0S,
+    // E-03b (architecture §11.2): the ONE place the lower valid edge is computed; design and UI read it from here
+    validFromHz: (() => { const hp = plan.channels.find((p) => p.out === c.out)?.stimulusHpHz; return hp ? hp / 1.5 : plan.validBandHz[0]; })(),
     sigma2Raw: Float32Array.from(c.sigma2),
     noiseSource: c.noiseSource,
     blocks: plan.blocks,

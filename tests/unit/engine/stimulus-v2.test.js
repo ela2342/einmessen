@@ -103,7 +103,7 @@ test('governor: v2 program passes E-12/E-12a; v1↔v2 swaps, removed/changed HP 
   assert.deepEqual(signalShapeIssues(channelStimulus({ seed: 4259, L, fs, bandHz: band, levelDbfsRms: -35, version: 2, hpHz: 2000 }).period, fs, band, 2000), []);
 });
 
-test('analysis of a v2 channel: H exact through the HP (X_c known), valid band from f_HP/1.5', () => {
+test('analysis of a v2 channel: H exact through the HP (X_c known), valid band from f_HP/1.5', async () => {
   const plan = buildPlan({ channels: [{ out: 0, role: 'L' }, { out: 1, role: 'Tw', stimulusHpHz: 1000 }] });
   const prog = buildProgram(plan), tl = timeline(plan);
   const rec = new SimRoom({ channels: { 0: { delayMs: 10 }, 1: { delayMs: 11 } } }).render(prog.buffers, -tl.preroll, tl.recFrames, (i) => fadeGainAt(prog.fade, i));
@@ -111,4 +111,7 @@ test('analysis of a v2 channel: H exact through the HP (X_c known), valid band f
   for (const f of [800, 2000, 10000]) { const k = Math.round(f * L / fs); assert.ok(Math.abs(20 * Math.log10(Math.hypot(tw.hRe[k], tw.hIm[k]))) < 0.01, `|H| at ${f} Hz`); }
   assert.ok(Math.abs(tw.quality.usefulBandHz[0] - 1000 / 1.5) < 1e-9);
   assert.ok(r.stimulus[1].levelDbfsRms < -35 - 0.5, 'actual played level of the HP channel is below the declared');
+  const { toMeasurement } = await import('../../../src/engine/result.js');
+  const m = toMeasurement({ result: r, error: null, plan, recording: null, meta: {} });
+  assert.deepEqual(m.channels.map((c) => c.validFromHz), [20, 1000 / 1.5], 'validFromHz written for every channel');
 });

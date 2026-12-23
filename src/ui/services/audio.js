@@ -8,8 +8,10 @@ import { setIn } from '../state/store.js';
 import { nextLevel, levelOnLoad, effective, LEVEL_DEFAULT } from './level.js';
 import { createMockAdapter } from './mock-adapter.js';
 import { createEngineBridge } from './engine-bridge.js';
+import { watchdogText } from './ladder.js';
 
 export const DURATION = { levelCheck: 30, identify: 1 };
+export const PRE_LADDER_MAX_DBFS = -50;   // engine ladder.js (AE v1.18)
 const BACKSTOP_EXTRA_S = 2;
 const STOPPED_SHOW_MS = 2000;
 
@@ -38,6 +40,8 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
   let stoppedTimer = 0;
   let lastRaiseAt = -Infinity;
   const stopListeners = new Set();   // notified after every effective stop (reason): the measure service discards its run
+  const watchdogListeners = new Set();   // E-14b trips (the ladder service invalidates its handle)
+  let ladderSource = null;               // (kind, out) → engine ladder handle or null
 
   const get = () => store.get();
   const setAudio = (fn) => store.set((s) => ({ ...s, audio: fn(s.audio) }));
@@ -62,6 +66,19 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
       else if (st === 'idle' && current) clearTimeout(current.backstop);
     });
     a.on && a.on('error', (e) => {
+      if (e && e.code === 'watchdog-tripped') {
+        // E-14b (ux-spec §5.6): stop, banner, the ladder becomes stale; the engine has disarmed the governor
+        const pl = get().audio.playing;
+        const driver = pl && pl.names && pl.names.length === 1 ? pl.names[0] : null;
+        stopAll('watchdog');
+        store.set((s) => {
+          let n = setIn(s, ['ui', 'banner'], { kind: 'error', text: watchdogText(e.reason, driver), code: `watchdog-tripped (${e.reason || '?'})` });
+          return n;
+        });
+        for (const fn of watchdogListeners) { try { fn(e); } catch { /* listeners never break the stop path */ } }   // the ladder becomes stale
+        syncGovernor();
+        return;
+      }
       stopAll(e && e.code === 'aborted' && /hidden/.test(e.message || '') ? 'hidden' : 'device');
       store.set((s) => setIn(s, ['ui', 'banner'], { kind: 'error', text: `Output stopped: ${e && e.message ? e.message : 'audio error'}.` }));
       syncGovernor();
@@ -111,6 +128,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     const err = adapter.governor.check({ signalType: kind === 'measure' ? 'multinoise' : 'pink', channels: outs, levelsDbfs: levels, maxDurationS: 1 });
     if (err && err.code !== 'not-armed' && err.code !== 'not-open') return `Not allowed by the safety policy: ${err.message}`;
     if (a.playing || a.countdown) return 'Stop the current output first.';
+    if (kind === 'levelCheck' && ladderSource && !ladderSource(kind, outs[0])) return 'Run the level ladder first: the level check plays longer than 2 s above −50 dBFS.';
     if (kind === 'measure' && get().measure.phase === 'review') return 'Keep or discard the last result first.';
     if (kind === 'measure' && get().measure.phase === 'analysing') return 'The last run is still being analysed.';
     return null;
@@ -147,10 +165,15 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     const s = get().session;
     const ch = s.setup.channels.find((c) => c.out === out);
     const durationS = DURATION[kind];
+    const ladder = ladderSource ? ladderSource(kind, out) : null;
     const levels = channelLevels([out]);
+    // AE v1.18: before a valid ladder only short bursts at ≤ −50 dBFS (Identify); the level check needs the ladder
+    if (ladderSource && !ladder && kind === 'identify') levels[out] = Math.min(levels[out], PRE_LADDER_MAX_DBFS);
     let playback;
     try {
-      playback = adapter.play({ signalType: 'pink', channels: [out], levelsDbfs: levels, maxDurationS: durationS });
+      // E-14b/WD-1: the engine computes the watchdog expectation from the ladder handle
+      playback = adapter.play({ signalType: 'pink', channels: [out], levelsDbfs: levels, maxDurationS: durationS,
+        stimulusHpHz: ch && ch.stimulusHpHz != null ? ch.stimulusHpHz : null, ladder });
     } catch (e) {
       setAudio((a) => ({ ...a, outputState: 'refused', refusal: e.code || 'error', refusalText: e.message }));
       return { ok: false, reason: e.message };
@@ -275,6 +298,8 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
   }
 
   return {
+    onWatchdog: (fn) => { watchdogListeners.add(fn); return () => watchdogListeners.delete(fn); },
+    setLadderSource: (fn) => { ladderSource = fn; },
     init, stopAll, start, blockReason, beginExternal, countdown, onStop: (fn) => { stopListeners.add(fn); return () => stopListeners.delete(fn); }, setLevel, setTrim, onSessionOpened, restoreLevel, listDevices, open, arm, disarm,
     get adapter() { return adapter; }, get source() { return adapterSource; }, LEVEL_DEFAULT,
   };

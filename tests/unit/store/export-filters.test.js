@@ -126,3 +126,11 @@ test('meta.allowUncalibrated is the design-time state: false once the design use
   const { meta } = await buildFilterZip(d, { session, subFeed: 'sum' });
   assert.equal(meta.allowUncalibrated, false);
 });
+
+test('meta.micCal names the cal the design used (result.micCal), even when no cal record is passed', async () => {
+  const d = design(); d.result.micCal = { id: 'C1', sha256: 'cd'.repeat(32) };
+  const a = (await buildFilterZip(d, { session, subFeed: 'sum' })).meta.micCal;
+  assert.deepEqual(a, { name: null, serial: null, sha256: 'cd'.repeat(32) });
+  const b = (await buildFilterZip(d, { session, subFeed: 'sum', micCal: { id: 'C1', name: 'UMIK-1', serial: '700', sha256: 'cd'.repeat(32) } })).meta.micCal;
+  assert.deepEqual(b, { name: 'UMIK-1', serial: '700', sha256: 'cd'.repeat(32) });
+});

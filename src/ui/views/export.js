@@ -2,7 +2,7 @@
 // per driver, required feed choice for shared drivers (no default), metadata preview as a key list with tooltips,
 // gains statement in the inspector, session file. Exports never run while output plays. Export records (§13.4).
 import { html } from '../html.js';
-import { useState, useMemo } from 'preact/hooks';
+import { useState, useMemo, useEffect } from 'preact/hooks';
 import { useStore, services, store, toast, download } from '../context.js';
 import { Button, Empty, Msg } from '../components/ui.js';
 import { buildFilterZip, buildMeta, planFiles, sharedDrivers, gainsStatement, SUB_FEED, SAFETY_NOTE } from '../../store/index.js';
@@ -26,15 +26,42 @@ function ctxOf(st) {
   return { session: s, measurements: Object.values(st.measurements), micCal: st.micCal && st.micCal.id === s.setup.micCalId ? st.micCal : null };
 }
 
-function MetaList({ meta }) {
+const fmtScalar = (v) => (v === null || v === undefined ? '—' : typeof v === 'number' ? num(v, Number.isInteger(v) ? 0 : 3) : typeof v === 'boolean' ? String(v) : String(v));
+const isObjLike = (v) => v !== null && typeof v === 'object' && !ArrayBuffer.isView(v);
+
+/** UX S3: objects/arrays expand into an indented sub-list (click), scalars inline. */
+function MetaValue({ v, depth = 0 }) {
+  if (!isObjLike(v)) return ArrayBuffer.isView(v) ? html`<span class="dim">${v.length} values</span>` : html`<span>${fmtScalar(v)}</span>`;
+  const entries = Array.isArray(v) ? v.map((x, i) => [String(i), x]) : Object.entries(v);
+  if (!entries.length) return html`<span class="dim">${Array.isArray(v) ? '0 items' : '{}'}</span>`;
+  const summary = Array.isArray(v) ? `${entries.length} item${entries.length === 1 ? '' : 's'}` : `{ ${entries.slice(0, 3).map(([k]) => k).join(', ')}${entries.length > 3 ? ', …' : ''} }`;
+  if (depth > 3) return html`<span class="dim">${summary}</span>`;
+  return html`<${MetaSub} summary=${summary} entries=${entries} depth=${depth} />`;
+}
+
+/** Collapsed by default; children render only when open (nothing hidden leaks into the accessibility tree). */
+function MetaSub({ summary, entries, depth }) {
+  const [open, setOpen] = useState(false);
+  return html`<div class="meta-sub">
+    <button type="button" class="meta-toggle" aria-expanded=${open} data-tip="term.metadata" onClick=${() => setOpen(!open)}><span aria-hidden="true">${open ? '▾' : '▸'}</span> ${summary}</button>
+    ${open ? html`<dl class="meta-kv">${entries.slice(0, 50).map(([k, x]) => html`<dt>${k}</dt><dd><${MetaValue} v=${x} depth=${depth + 1} /></dd>`)}</dl>` : null}
+  </div>`;
+}
+
+function MetaList({ meta, pending }) {
   const [raw, setRaw] = useState(false);
-  const fmt = (v) => (v === null || v === undefined ? '—' : typeof v === 'number' ? num(v, Number.isInteger(v) ? 0 : 3) : typeof v === 'string' ? v : Array.isArray(v) ? `${v.length} item${v.length === 1 ? '' : 's'}` : '{…}');
+  // driver names for the per-driver maps (latencyMs keys are driver ids)
+  const names = {};
+  for (const f of meta.files || []) for (const c of f.channels || []) names[c.driverId] = c.driverName;
+  const computed = (k) => pending && (k === 'designFingerprint');
   return html`<div class="meta-list">
     <label class="small" data-tip="term.metadata"><input type="checkbox" checked=${raw} onChange=${(e) => setRaw(e.target.checked)} /> Raw JSON</label>
     ${raw ? html`<pre class="meta-preview mono small" data-testid="meta-preview">${JSON.stringify({ ...meta, params: '…full design parameters…' }, plain, 2)}</pre>`
       : html`<dl class="meta-kv mono small" data-testid="meta-preview">${Object.entries(meta).filter(([k]) => k !== 'params').map(([k, v]) => html`
-        <dt data-tip=${META_TIPS[k] || 'term.metadata'} tabindex="0">${k}</dt><dd>${k === 'files' ? v.map((f) => html`<div>${f.name} <span class="dim">· ${f.channels.map((c) => `ch${c.index} ${c.driverName}`).join(', ')} · ${int(f.lengthSamples)} taps</span></div>`)
-          : k === 'latencyMs' ? Object.entries(v).map(([d, x]) => html`<span>driver ${d}: ${fmtMs(x)} </span>`) : fmt(v)}</dd>`)}</dl>`}
+        <dt data-tip=${META_TIPS[k] || 'term.metadata'} tabindex="0">${k}</dt><dd>${computed(k) ? html`<span class="dim">computing…</span>`
+          : k === 'files' ? v.map((f) => html`<div>${f.name} <span class="dim">· ${f.channels.map((c) => `ch${c.index} ${c.driverName}`).join(', ')} · ${int(f.lengthSamples)} taps${f.sha256 ? ` · sha256 ${f.sha256.slice(0, 12)}…` : pending ? ' · sha256 computing…' : ''}</span></div>`)
+          : k === 'latencyMs' && isObjLike(v) ? Object.entries(v).map(([d, x]) => html`<span>${names[d] || `driver ${d}`} ${fmtMs(x)}${'  '}</span>`)
+          : html`<${MetaValue} v=${v} />`}</dd>`)}</dl>`}
   </div>`;
 }
 
@@ -59,6 +86,19 @@ function ExportMain() {
     if (!d || (shared.length && !subFeed) || !plans[d.id]?.ok) return null;
     try { return buildMeta(d, { ...ctx, layout, subFeed, appVersion: APP_VERSION }); } catch { return null; }
   }, [preview, layout, subFeed, valid.length, plans]);
+  // the full meta (file sha256s + designFingerprint) needs the WAV bytes: computed in the background, exactly as at download
+  const [full, setFull] = useState(null);
+  useEffect(() => {
+    setFull(null);
+    const d = valid.find((x) => x.id === preview);
+    if (!meta || !d) return undefined;
+    let on = true;
+    const t = setTimeout(() => {
+      buildFilterZip(d, { ...ctx, layout, subFeed, appVersion: APP_VERSION, newId: () => 'preview' })
+        .then((x) => { if (on) setFull(x.meta); }).catch(() => {});
+    }, 150);
+    return () => { on = false; clearTimeout(t); };
+  }, [meta]);
 
   if (!designs.length || !valid.length) {
     return html`<${Empty} icon="⇩" line="No variant passes the cut-only check yet."
@@ -122,7 +162,7 @@ function ExportMain() {
           ${valid.map((d) => html`<option value=${d.id}>${d.label}</option>`)}</select></div>
       <p class="note small">Gains in the metadata are proposals for the target system; they're not applied inside the WAV.</p>
       <p class="note small warn-text">${SAFETY_NOTE}</p>
-      ${meta ? html`<${MetaList} meta=${meta} />` : html`<p class="dim small">${shared.length && !subFeed ? 'Choose the feed of the shared driver to see the gains statement.' : 'Select a variant.'}</p>`}
+      ${meta ? html`<${MetaList} meta=${full || meta} pending=${!full} />` : html`<p class="dim small">${shared.length && !subFeed ? 'Choose the feed of the shared driver to see the gains statement.' : 'Select a variant.'}</p>`}
     </section>
   </div>`;
 }

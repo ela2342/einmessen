@@ -5,6 +5,19 @@ import { createStore, initialState } from '../../../src/ui/state/store.js';
 import { createAudioService } from '../../../src/ui/services/audio.js';
 import { createEngineBridge, policyReason } from '../../../src/ui/services/engine-bridge.js';
 import { makeSession } from '../../../src/ui/services/session.js';
+import { createMeasureService } from '../../../src/ui/services/measure.js';
+import { createLadderService } from '../../../src/ui/services/ladder.js';
+
+/** E-14b: a real level ladder in the sim, wired like app.js (the level check needs its handle). */
+async function withLadder(store, svc) {
+  let lad = null;
+  const measure = createMeasureService({ store, audio: svc, db: { measurements: { put: async () => {} } }, toast: () => {}, getEngine: async () => eng, getLadder: () => lad && lad.current() });
+  lad = createLadderService({ store, audio: svc, getEngine: async () => eng, planFor: (e) => measure.planFor(e) });
+  svc.setLadderSource(() => (lad.current() && !lad.current().invalidatedBy ? lad.current().handle : null));
+  const r = await lad.run();
+  assert.ok(r.ok, r.reason);
+  return lad;
+}
 
 let eng = null;
 try { eng = await import('../../../src/engine/index.js'); } catch { /* not there */ }
@@ -30,6 +43,9 @@ test('sim: open → arm → level check through the engine governor → STOP', {
   assert.equal(store.get().audio.status, 'open', store.get().audio.error);
   assert.equal(svc.start('levelCheck', 0).ok, false, 'disarmed');
   svc.arm();
+  svc.setLadderSource(() => null);
+  assert.match(svc.blockReason({ outs: [0], kind: 'levelCheck' }), /level ladder first/, 'E-14b: no level check before the ladder');
+  await withLadder(store, svc);
   const r = svc.start('levelCheck', 0);
   assert.ok(r.ok, r.reason);
   assert.equal(store.get().audio.outputState, 'playing');
@@ -47,6 +63,7 @@ test('sim: a level change during a level check stops it (level is in the buffer)
   const d = await svc.listDevices();
   await svc.open({ outputId: d.outputs[0].id, inputId: d.inputs[0].id });
   svc.arm();
+  await withLadder(store, svc);
   assert.ok(svc.start('levelCheck', 1).ok);
   svc.setLevel(-48);
   assert.equal(store.get().audio.playing, null);
@@ -67,8 +84,10 @@ test('sim: output ending or STOP never disarms; the governor stays armed for the
   const d = await svc.listDevices();
   await svc.open({ outputId: d.outputs[0].id, inputId: d.inputs[0].id });
   svc.arm();
+  svc.setLadderSource(() => null);
   const r = svc.start('identify', 0);   // out 0: identify on out 2 is refused by the engine (1 s RMS window, reported)
   assert.ok(r.ok, r.reason);
+  assert.equal(store.get().audio.playing.levelDbfs, -50, 'AE v1.18: identify before the ladder plays at ≤ −50 dBFS');
   await new Promise((r) => setTimeout(r, 1300));
   assert.equal(store.get().audio.playing, null, 'ended by itself');
   assert.equal(store.get().audio.governor.armed, true);

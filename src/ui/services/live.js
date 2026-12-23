@@ -4,6 +4,11 @@
 
 const SLOW_TAU_S = 1;
 
+/** SPL figure labels for a weighting/time setting; the peak is always C-weighted (LCpeak, ux-spec §10.2.1/§12.2). */
+export function splLabels({ weighting = 'A', time = 'S' } = {}) {
+  return { ls: `L${weighting}${time}`, leq: `L${weighting}eq`, peak: 'LCpeak', unit: `dBFS(${weighting}) · ${time === 'F' ? 'Fast' : 'Slow'} · relative` };
+}
+
 export function createSlm() {
   let ls = null, eqSum = 0, eqN = 0, since = Date.now(), peak = -Infinity, clipAt = null, lastT = null;
   return {
@@ -29,7 +34,7 @@ export function createSlm() {
  * Subscribe to live figures. cb({ slm: {ls, leq, peak, since, clipAt}, rta: null | { fHz, db }, source: 'engine'|'stand-in' }).
  * Returns { unsubscribe, reset(), clearClip(), source }.
  */
-export function subscribeLive(adapter, cb, { now = () => Date.now() } = {}) {
+export function subscribeLive(adapter, cb, { now = () => Date.now(), weighting = 'A', time = 'S' } = {}) {
   // engine live API (architecture §13.1): createLive({mode}) → { subscribe(spec, cb), reset(layer), attach(adapter), setMicCal }
   const eng = adapter && adapter.engine;
   if (eng && typeof eng.createLive === 'function' && adapter.raw) {
@@ -37,7 +42,7 @@ export function subscribeLive(adapter, cb, { now = () => Date.now() } = {}) {
     live.attach(adapter.raw);
     let slm = null, rta = null, since = now(), peak = null, clipAt = null;
     const emit = () => cb({ slm, rta, source: 'engine' });
-    const offS = live.subscribe({ layer: 'slm', weighting: 'A', timeWeighting: 'S' }, (e) => {
+    const offS = live.subscribe({ layer: 'slm', weighting, timeWeighting: time }, (e) => {
       if (e.lcpeakDbfs !== null && e.lcpeakDbfs !== undefined && e.lcpeakDbfs >= -1) clipAt = e.at ?? now();
       peak = e.lcpeakDbfs ?? peak;
       slm = { ls: e.levelDbfs, leq: e.leqDbfs, peak, since, clipAt, splOffsetDb: e.splOffsetDb ?? null, weighting: e.weighting, timeWeighting: e.timeWeighting };
