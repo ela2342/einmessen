@@ -73,10 +73,21 @@ class FakeReaper:
 
 
 class Snapshot(unittest.TestCase):
-    def run_main(self, fake, *argv):
+    def run_main(self, fake, *argv, approved="match"):
+        """approved: 'match' = the owner constant equals the reference file's sha; None = constant unset; a str = that sha.
+        GO_FILE/LOCK_FILE are redirected into the temp dir: a test never writes the real tests/live/out/."""
         import sys, tempfile
-        d = tempfile.mkdtemp(); old = (cs.REFERENCE, cs.ReadOnlyReaper, sys.argv)
+        d = tempfile.mkdtemp()
+        old = (cs.REFERENCE, cs.ReadOnlyReaper, sys.argv, cs.GO_FILE, cs.LOCK_FILE, cs.approved_reference_sha)
         cs.REFERENCE = os.path.join(d, "ref.json"); cs.ReadOnlyReaper = lambda: fake
+        cs.GO_FILE = os.path.join(d, "out", "chain-go.json"); cs.LOCK_FILE = os.path.join(d, "out", ".lock")
+        def _approved():
+            if approved == "match":
+                with open(cs.REFERENCE, "rb") as fh:
+                    return cs._sha(fh.read())
+            return approved
+        cs.approved_reference_sha = _approved
+        self.go_file = cs.GO_FILE
         try:
             codes = []
             for a in argv:
@@ -85,7 +96,7 @@ class Snapshot(unittest.TestCase):
                 sys.argv = ["chain_snapshot.py", *a.split()]; codes.append(cs.main())
             return codes, cs.REFERENCE
         finally:
-            cs.REFERENCE, cs.ReadOnlyReaper, sys.argv = old
+            cs.REFERENCE, cs.ReadOnlyReaper, sys.argv, cs.GO_FILE, cs.LOCK_FILE, cs.approved_reference_sha = old
 
     def test_monitoring_fx_and_device_are_read(self):
         s = cs.snapshot(FakeReaper())
@@ -100,9 +111,40 @@ class Snapshot(unittest.TestCase):
             self.assertEqual(codes, [2])
 
     def test_reference_check_cycle(self):
-        fake = FakeReaper()
-        codes, ref = self.run_main(fake, "--reference", "--check", "--check")
+        # matches the reference + the owner constant matches → GO and an attestation per check (fresh nonce each time)
+        import json
+        seen = []
+        def grab(_): seen.append(helpers.read_json(self.go_file))
+        codes, _ = self.run_main(FakeReaper(), "--reference", "--check", grab, "--check", grab)
         self.assertEqual(codes, [0, 0, 0])
+        for att in seen:
+            self.assertEqual((att["source"], att["verdict"], att["mode"]), ("chain-check", "GO", "full"))
+            self.assertEqual(len(att["nonce"]), 32); self.assertEqual(len(att["snapshotSha"]), 64)
+        self.assertNotEqual(seen[0]["nonce"], seen[1]["nonce"], "single use: a new nonce per check")
+
+    def test_check_matches_but_constant_unset_or_wrong_writes_no_attestation(self):
+        for approved in (None, "0" * 64):
+            codes, _ = self.run_main(FakeReaper(), "--reference", "--check", approved=approved)
+            self.assertEqual(codes, [0, 1], f"approved={approved}: the chain matches, but there is no attestation")
+            self.assertFalse(os.path.exists(self.go_file), f"approved={approved}: no GO file")
+
+    def test_light_check_writes_light_attestation_and_reads_no_chunk_or_params(self):
+        import json
+        fake = FakeReaper()
+        codes, _ = self.run_main(fake, "--reference", lambda f: f.calls.clear(), "--check --light")
+        self.assertEqual(codes, [0, 0])
+        self.assertEqual(helpers.read_json(self.go_file)["mode"], "light")
+        names = {n for n, _ in fake.calls}
+        for heavy in ("GetTrackStateChunk", "TrackFX_GetNumParams", "TrackFX_GetParamName", "TrackFX_GetParamNormalized",
+                      "TrackFX_GetFormattedParamValue", "TrackFX_GetFXName"):
+            self.assertNotIn(heavy, names, f"light check must not call {heavy} (AD §46 CW-1/CW-6)")
+
+    def test_nogo_removes_an_existing_attestation(self):
+        def louder(fk): fk.vol = 0.6
+        def exists(_): self.assertTrue(os.path.exists(self.go_file))
+        codes, _ = self.run_main(FakeReaper(), "--reference", "--check", exists, louder, "--check")
+        self.assertEqual(codes, [0, 0, 1])
+        self.assertFalse(os.path.exists(self.go_file), "a NO-GO deletes the previous attestation")
 
     def test_reference_metadata_and_louder_is_nogo(self):
         import json
