@@ -681,7 +681,7 @@ Critical and high defects block DoD.
 ## BUG-039: Design fails in the plain main flow: "no channel for driver 'L' (output 0)" (2026-12-23)
 
 **Severity:** high
-**Status:** fixed (verification pending: QE re-run of main_flow)
+**Status:** verified
 **Found in:** legacy topology bridge (worker-ui); `design.py` `_channels_for` (worker-design)
 **Affects:** US-002, US-003, US-004: the main flow (measure, design, export) for every session the user has not edited in Setup section 2
 **Found by:** quality-engineer, `tests/e2e/main_flow.py` (reproduced in 2 of 2 runs; it passed before TG-1)
@@ -695,7 +695,9 @@ Critical and high defects block DoD.
 
 **Close condition:** `main_flow` "design: variants computed" passes.
 
-**Fix:** worker-ui, the B' rework (legacy bridge uses drv-{out+1} only); `main_flow` 22/22 per worker-ui; architect review PASS. Verification pending the QE's `main_flow` re-run.
+**Fix:** worker-ui, the B' rework (legacy bridge uses drv-{out+1} only); `main_flow` 22/22 per worker-ui; architect review PASS. Commit 3bf9302.
+
+**Verified:** quality-engineer: `tests/e2e/main_flow.py` passes 22/22, including "design: variants computed".
 
 ## BUG-040: A refused level-ladder step leaves a capture running; closing the adapter then gives an unhandled rejection (2026-12-23)
 

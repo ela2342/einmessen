@@ -5,7 +5,7 @@
 **State.** HEAD `29f1153`, 83 local commits, none pushed. Green: unit 365/365, sim 99/99, F-114 room-noise rule done (worker-engine); at HEAD `c132661` also py 163, static ok, QE e2e 22/22, STOP-overlap 17/17, F-100 9/9 (not re-run since). Everything ran in simulated mode: no sound was played overnight (D-044).
 
 **Done overnight.** Acoustic watchdog and level ladder (AD WD-1/WD-2), stimulus v2 with tweeter protection, US-008 convolution preview engine (AD-approved), level-ladder UI, run monitor and live dock lane, routing/speaker editor, verify design side and safety (US-012), D-034 topology in design and contracts, sample rates 44.1/48/96 kHz, the US-004 offline report (54/54 checks, EA/EA0 bit-identical to the rew-api WAVs), a byte-identical session round trip, the UMIK-1 cal file versioned (D-030).
-**Main flow.** BUG-039 (high, Design failed for a session without a routing edit): fixed by worker-ui (B' rework, architect review PASS), verification pending the QE's `main_flow` re-run.
+**Main flow.** BUG-039 (high, Design failed for a session without a routing edit) is fixed (commit 3bf9302) and verified by the QE: `main_flow` 22/22.
 **Safety.** All safety findings that stood in the way of live HF drivers are closed: RT-1..RT-6, TG-1..TG-3, VS-1 (BUG-036); BUG-001..033, 036, 037 verified (BUG-034 fixed, QE verification pending; BUG-035 open, low; BUG-038 open, medium). Live Verify is refused on the WebAudio adapter (D-046).
 **Acceptance criteria** verified by tests or QE runs: 34 of 68 for US-001..US-005 (QE audit of 00:35 plus the US-004 report; refresh pending).
 
@@ -74,7 +74,6 @@ Acceptance criteria (verified / total, QE audit `tests/reports/ac-audit-2026-12-
 |---------|---------|-------|-------|
 | GitHub repo ela2342/einmessen does not exist; all gh/keychain tokens are invalid. Owner must create the repo or run `gh auth login`. 83 local commits (HEAD 29f1153) are waiting for a push. | Push of any commit | Owner (Gabriela) | 2026-12-22 |
 | First live sound: all safety findings are closed (RT-1..RT-6, TG-1..TG-3 verified by the AD in challenges section 33, VS-1/BUG-036). What remains is the QE's live preflight (section 17) and T4-W, which wait for the owner (D-044 and the microphone "Allow" click) | US-001/US-002/US-012 live tests | Owner, QE | 2026-12-23 |
-| BUG-039 (HIGH, fixed, verification pending): Design failed in the plain main flow; closes when the QE's `main_flow` "design: variants computed" passes | US-002/US-003/US-004 main flow, DoD (high blocks DoD) | QE | 2026-12-23 |
 | Live comparison AC of US-004 needs owner (REW measurement + mic placement) | US-004 live AC | Owner | 2026-12-22 |
 | D-024: no arbitrary page code during live sessions (procedural, closes the SP-1 residual risk) | All live tests | All agents | 2026-12-22 |
 

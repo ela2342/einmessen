@@ -739,6 +739,7 @@ result (otherwise Chrome may evict a venue measurement under storage pressure, A
 | `measurements` | `id` | `sessionId`, `positionId` | `Measurement` (typed arrays stored natively; structured clone) |
 | `designs` | `id` | `sessionId` | `{ schemaVersion, id, sessionId, label, template: 'dj'\|'dj-lowlatency'\|'live'\|'custom', latencyBudgetMs (live default 20), overrides, allowUncalibrated, params, inputsFingerprint, result: DesignResult, note }` — **`overrides`** = the user's edits as a sparse diff against the template's preset (the editing source of truth; undo history works on it); **`allowUncalibrated`** = the variant-level user confirmation, resolved into `params.allowUncalibrated`; **`params`** = the resolved DesignParams snapshot that produced `result` (template preset ⊕ overrides ⊕ session: measurementIds, topology, weighting, micCalId). Before a run the UI resolves params from template + overrides; staleness compares fingerprints of the resolved params (§13.4). |
 | `micCals` | `id` | — | `MicCal = { id, name, serial, sensFactorDb, f: Float64Array, db: Float64Array, filename, text /* file content */, sha256 }` (E-40/E-42; orientation lives in the session setup) |
+| `traces` | `id` | `sessionId` | reference traces (RTA / live-TF snapshots), §14 |
 | `profiles` | `id` | — | reusable roll-off models `{ id, name, f, db, sourceDesignId }` |
 | `settings` | `key` | — | last devices, level, UI prefs |
 
@@ -1329,6 +1330,15 @@ channels + watchdogs.
     engine and UI share one definition.
   - Persistence: `session.setup.programmeInput = { deviceLabel, channels } | null`, offered on reopen and opened only on a
     user action; shape check in `validateSession`.
+  - **Diff noise reference (BUG-044; AE method + architect, supersedes the first ruling):** one 10 s "Record room noise"
+    capture serves both the 1/3-oct SNR baseline and the 1/6-oct Diff ambient. It is kept as an averaged **per-bin power
+    spectrum, raw (uncalibrated)**, with input device/channel, fs, timestamp and the audio-session token. Bands and cal are
+    formed at use (the live worker applies the *current* cal per bin, exact; a cal change does **not** make it stale).
+    Stale (AE) after > 30 min, on a device/channel/fs change, or in a new AudioContext session. Because a new audio session
+    makes it stale anyway, the per-bin ambient is held **in memory only** (live worker, per audio session) — not persisted
+    (it would be ~32k floats in a record written on every setup edit, principle 8). `session.roomNoise` keeps only the
+    small display summary (1/3-oct dB, `at`, `micCalSha`) as history; the UI asks to re-record when the in-memory ambient is
+    missing or stale. Display/analysis only; never a safety input.
 
 ### 13.3 Split and routes
 - Dashboard (single-channel analysis: SPL, RTA, mic and programme, no output) = its own story; US-007 = dual-channel live TF.
@@ -1463,8 +1473,18 @@ channels + watchdogs.
 - **Delay finder:** one-shot `live.findDelay({ driverId })` → result shown and applied as `delayMs` in the TF layer. Kept
   **per open audio session in memory only** (latency is constant only within one AudioContext session, engine-spec §2.1);
   after reopen the UI asks to find it again.
-- **Snapshots:** a live TF can be stored as a **reference trace** in the session (`session.traces[]`, like RTA snapshots),
-  never as a take — takes come only from the exact multi-noise measurement. A trace never enters a design or a verify result.
+- **Snapshots:** a live TF (or an RTA) can be stored as a **reference trace**, never as a take — takes come only from the
+  exact multi-noise measurement. A trace never enters a design, a verify result or a measurement.
+  **Persistence (ratified 2026-12-23, worker-ui proposal + one change):** traces live in their **own IDB store `traces`**
+  (key `id`, index `sessionId`), not inside the session record — the session record is written on every setup edit and
+  must stay small (principle 8). Record:
+  `{ schemaVersion, id, sessionId, kind: 'rta' | 'livetf', name /* ≤ 64 chars */, at, source: { layer, bands?, weighting?,
+  averaging?, driverId?, out?, positionId? }, fHz, db, phaseDeg?, coherence?, resolutionLimited? /* all Float32Array */,
+  calibrated, micCalSha, hidden }`. Arrays are on a log display grid of at most 1/48 oct (live-TF traces are reduced to it
+  before saving), so a trace stays a few kB. Limits: ≤ 8 `rta` and ≤ 8 `livetf` traces per session. Display: `calibrated:
+  true` → series source `'live'`, never `applyCal`; a `micCalSha` different from the current cal → "different cal" mark,
+  never re-calibrated. Session export/import includes them; `ID_REFERENCES` gain `trace.id` / `trace.sessionId`
+  (`driverId`, `positionId` are session-scoped, not remapped). Contract: `validateTrace` in `src/contracts/session.js`.
 - **Stories:** US-007 = the live TF pipeline (both modes, delay finder, traces); US-010 = the dock that hosts it; US-012 =
   the exact verification measurement (`kind: 'verify'`, §13.5). Live TF through the playback system is a qualitative
   "continuous check" inside US-007, not a verify measurement.
