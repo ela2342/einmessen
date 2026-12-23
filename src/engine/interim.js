@@ -18,20 +18,41 @@ const db10 = (x) => 10 * Math.log10(Math.max(x, 1e-300));
 export const INTERIM_GRID_PPO = 48;
 export const INTERIM_SMOOTH_OCT = 1 / 6;
 
+const THIRDS = (() => { const c = []; for (let i = -17; i <= 13; i++) c.push(1000 * Math.pow(2, i / 3)); return c; })();   // 20 Hz … 20 kHz
+
+/** 1/3-oct mean square (dBFS, E-01) of an rfft spectrum of an L-sample frame. */
+function thirdsDbfs(re, im, L, fs) {
+  const df = fs / L;
+  return Float32Array.from(THIRDS, (fc) => {
+    let s = 0;
+    for (let k = Math.ceil(fc * Math.pow(2, -1 / 6) / df); k <= Math.floor(fc * Math.pow(2, 1 / 6) / df); k++) s += re[k] ** 2 + im[k] ** 2;
+    return db10(2 * s / (L * L));                                      // one-sided power → mean square (E-01 convention)
+  });
+}
+
 /** 1/3-octave stimulus spectrum per channel in dBFS (power of the written period per band), for the 'prepare' event. */
 export function stimulusSpectrum(plan) {
-  const L = plan.periodSamples, fs = plan.sampleRate, df = fs / L, out = {};
-  const centres = []; for (let i = -17; i <= 13; i++) centres.push(1000 * Math.pow(2, i / 3));   // 20 Hz … 20 kHz
+  const L = plan.periodSamples, fs = plan.sampleRate, out = {};
   for (const ch of plan.channels) {
     const st = channelStimulus({ seed: ch.seed, L, fs, bandHz: plan.stimulusBandHz, hpHz: ch.stimulusHpHz ?? null, levelDbfsRms: plan.levelDbfsRms + (ch.trimDb ?? 0), version: plan.stimulusVersion });
-    const dbfs = Float32Array.from(centres, (fc) => {
-      let s = 0;
-      for (let k = Math.ceil(fc * Math.pow(2, -1 / 6) / df); k <= Math.floor(fc * Math.pow(2, 1 / 6) / df); k++) s += st.Xre[k] ** 2 + st.Xim[k] ** 2;
-      return db10(2 * s / (L * L));                                    // one-sided power → mean square (E-01 convention)
-    });
-    out[String(ch.out)] = { fHz: Float32Array.from(centres), dbfs };
+    out[String(ch.out)] = { fHz: Float32Array.from(THIRDS), dbfs: thirdsDbfs(st.Xre, st.Xim, L, fs) };
   }
   return out;
+}
+
+/**
+ * 1/3-oct output spectrum (dBFS per band) of an engine program for the dock's "output (digital)" line (R4): multinoise
+ * plans and pink programs (level check, identify, ladder steps). Same shape as prepare.stimulusSpectrum: { [out]: { fHz, dbfs } }.
+ */
+export function programSpectrum(program) {
+  const pv = program?.provenance;
+  if (pv?.kind === 'plan') return stimulusSpectrum(pv.plan);
+  if (pv?.kind === 'pink') {
+    const L = program.periodSamples, fs = program.sampleRate, b = program.buffers.get(pv.out);
+    const n = Math.min(L, b.length), X = rfft(b, L, 0);                // one period (or the zero-padded excerpt), level as written
+    return { [String(pv.out)]: { fHz: Float32Array.from(THIRDS), dbfs: thirdsDbfs(X.re, X.im, L, fs).map((v) => v - 10 * Math.log10(n / L)) } };
+  }
+  return {};
 }
 
 export class InterimAnalyser {
@@ -155,7 +176,11 @@ export class InterimAnalyser {
     }
     this.prevMag = mags; this.prevEps = eps;
     const ev = { type: 'block', block: b, blocks: plan.blocks, status, driftPpm: eps * 1e6, perDriver };
-    if (!this.gridSent) { ev.grid = { fHz: Float32Array.from(this.grid) }; this.gridSent = true; }
+    if (!this.gridSent) {
+      ev.grid = { fHz: Float32Array.from(this.grid) }; this.gridSent = true;
+      // R4: the pre-roll ambient (mic, uncalibrated) as the dock's reference line, 1/3 oct dBFS — first block event only
+      if (this.ambient) ev.ambientSpectrum = { fHz: Float32Array.from(THIRDS), dbfs: thirdsDbfs(this.ambient.re, this.ambient.im, tl.L, fs), calibrated: false };
+    }
     return ev;
   }
 }

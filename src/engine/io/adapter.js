@@ -20,10 +20,13 @@ import { STRICT_POLICY, isPolicy, outputLabelAllowed } from './safety-policy.js'
 import { buildProgram, channelStimulus, periodicPinkUnit } from '../stimulus.js';
 import { signalShapeIssues, crestDb, CREST_MIN_DB, CREST_MAX_DB } from './signal-shape.js';
 import { buildPlan } from '../plan.js';
+import { verifyRender } from './preview-brand.js';
+import { previewShapeIssue } from './preview-shape.js';
 
 export { SafetyError };
 
 export const MAX_DURATION_S = 120;
+
 export const PEAK_LIMIT_DBFS = -12;
 export const CREST_LIMIT_DB = 14.1;          // E-03.6 crest ≤ 14 dB + float32/rotation margin (AE, SP-4)
 export const FADE_S = 0.05;                  // E-10, fixed (AE ruling SP-3)
@@ -153,6 +156,48 @@ export class SafetyGovernor {
   }
 
   /**
+   * US-008 preview render (architecture §12.1 step 3, design-spec F-102): the render must be branded and unmodified (byte
+   * checksum recomputed now), the program's buffers bit-identical to it, standard fades/length, allowed channels, and per
+   * output RMS (1 s) ≤ cap + 0.5 dB, RMS (300 ms) ≤ cap + 3 dB, peak ≤ cap + 18 dB and < −6 dBFS. The pink-shape check E-12a
+   * does not apply (the output has the filter's shape; the SOURCE is proven by the render provenance).
+   */
+  #checkPreview(program, ctx, fail) {
+    const P = this.#policy, r = program.provenance.render;
+    let info;
+    try { info = verifyRender(r); } catch (e) { fail('unbranded-render', e.message); }
+    const fs = r.sampleRate, n = r.lengthSamples, F = Math.round(FADE_S * fs);
+    if (!(program.buffers instanceof Map) || Reflect.apply(Object.getOwnPropertyDescriptor(Map.prototype, 'size').get, program.buffers, []) !== r.buffers.size)
+      fail('provenance', 'buffer set does not match the render');
+    for (const [out, b] of r.buffers) if (!sameBits(Map.prototype.get.call(program.buffers, out), b)) fail('provenance', `buffer ${out + 1} is not the rendered preview`);
+    const fd = program.fade ?? {};
+    if (program.playFrames !== n || fd.fadeFrames !== F || fd.fadeInEndFrame !== F || fd.fadeOutStartFrame !== n - F || fd.endFrame !== n) fail('fade', 'preview fade/length is not the fixed engine schedule');
+    if (!(n <= MAX_DURATION_S * fs)) fail('duration', `preview longer than ${MAX_DURATION_S} s`);
+    const winMax = (b, W) => { let worst = -Infinity; const hop = Math.max(1, Math.floor(W / 4));
+      for (let o = F; o + W <= n - F || o === F; o += hop) { const e = Math.min(n - F, o + W); let s = 0; for (let i = o; i < e; i++) s += b[i] * b[i]; worst = Math.max(worst, 10 * Math.log10(Math.max(s / (e - o), 1e-300))); if (e >= n - F) break; }
+      return worst; };
+    const levels = {};
+    for (const [out, b] of r.buffers) {
+      if (!P.channels.includes(out)) fail('channel-not-allowed', `output channel ${out + 1} not allowed by the ${P.kind} policy`);
+      if (ctx.maxOutChannels !== undefined && out >= ctx.maxOutChannels) fail('channel-missing', `device has no output ${out + 1}`);
+      let pk = 0; for (let i = 0; i < n; i++) { const a = Math.abs(b[i]); if (a > pk) pk = a; }
+      const peakDb = 20 * Math.log10(Math.max(pk, 1e-300));
+      const r1 = winMax(b, fs), r03 = winMax(b, Math.round(0.3 * fs));
+      if (r1 > P.capDbfsRms + 0.5) fail('level-above-cap', `preview output ${out + 1}: RMS (1 s) ${r1.toFixed(2)} dBFS > cap + 0.5 dB`, { requested: r1, cap: P.capDbfsRms });
+      if (r03 > P.capDbfsRms + 3) fail('level-above-cap', `preview output ${out + 1}: RMS (300 ms) ${r03.toFixed(2)} dBFS > cap + 3 dB`, { requested: r03, cap: P.capDbfsRms });
+      if (peakDb > P.capDbfsRms + 18 || peakDb >= -6) fail('peak', `preview output ${out + 1}: peak ${peakDb.toFixed(2)} dBFS > min(cap + 18, −6)`);
+      const src = info.sourceBands?.[out];                              // F-106 (AE): recorded inside the branded render
+      if (!src) fail('preview-signal-shape', `preview output ${out + 1}: no source spectrum recorded`);
+      const why = previewShapeIssue(b, fs, F, n - F, src);
+      if (why) fail('preview-signal-shape', `preview output ${out + 1}: ${why}`);
+      levels[out] = r.rms[out];
+    }
+    this.#emit({ type: 'checked', signalType: 'preview', outs: [...r.buffers.keys()] });
+    const copies = new Map([...r.buffers].map(([k, v]) => [k, Float32Array.from(v)]));
+    return Object.freeze({ ...program, buffers: new ReadonlyBuffers(copies), fade: Object.freeze({ ...program.fade }),
+                           levelDbfsRms: Object.freeze(levels), checked: true });
+  }
+
+  /**
    * @param {object} program  see header
    * @param {{ outputLabel: string, deviceKey: string, maxOutChannels?: number }} ctx  the OPEN device, as verified by the adapter
    * @returns {object} the frozen, governor-regenerated program — the ONLY object an adapter may schedule (SP-9)
@@ -167,6 +212,7 @@ export class SafetyGovernor {
       fail('channel-count', `device reports ${ctx?.maxOutChannels} output channels, the ${P.kind} policy requires ${P.requiredMaxChannelCount}`);
     if (!P.signalTypes.includes(program?.signalType)) fail('signal-not-allowed', `signal type ${program?.signalType} not allowed`);
     if (program.loop !== false) fail('loop', 'looping playback is not allowed in v1');
+    if (program.provenance?.kind === 'preview-render') return this.#checkPreview(program, ctx, fail);
 
     // SP-2 provenance: regenerate and compare bit-exactly
     let ref;

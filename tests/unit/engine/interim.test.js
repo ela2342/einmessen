@@ -45,6 +45,8 @@ test('D-040 events: prepare (1/3-oct stimulus spectrum), one block event per blo
   assert.ok(blocks[0].grid.fHz.length > 400 && !blocks[1].grid, 'grid sent once');
   for (const b of blocks) for (const k of ['0', '1', '2']) assert.ok(b.perDriver[k].magDb.length === blocks[0].grid.fHz.length);
   assert.equal(blocks[0].perDriver['0'].snrSource, 'ambient');
+  assert.equal(blocks[0].ambientSpectrum.fHz.length, 31); assert.equal(blocks[0].ambientSpectrum.calibrated, false);
+  assert.ok(!blocks[1].ambientSpectrum, 'ambient sent once');
   assert.equal(blocks[2].perDriver['0'].snrSource, 'blocks');
   assert.ok(blocks[1].perDriver['0'].deltaDb < 0.2 && ['stable', 'converging'].includes(blocks[2].status), `Δ ${blocks[1].perDriver['0'].deltaDb}, ${blocks[2].status}`);
   assert.ok(Math.abs(blocks[2].driftPpm - 8) < 0.2, `provisional drift ${blocks[2].driftPpm}`);

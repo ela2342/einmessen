@@ -116,9 +116,9 @@ const CREATED = '2026-12-22T12:00:00.000Z';
 write('topology-owner.json', {
   inputs: [{ id: 'in-L', name: 'L', refDriver: 'drv-tops-l' }, { id: 'in-R', name: 'R', refDriver: 'drv-tops-r' }],
   drivers: [
-    { id: 'drv-tops-l', name: 'Tops L', out: 0, band: { low: 'xo-200', high: null }, trimDb: 0, group: 'tops' },
-    { id: 'drv-tops-r', name: 'Tops R', out: 1, band: { low: 'xo-200', high: null }, trimDb: 0, group: 'tops' },
-    { id: 'drv-sub', name: 'Sub', out: 2, band: { low: 'hp-22', high: 'xo-200' }, trimDb: 0, group: 'sub' }],
+    { id: 'drv-tops-l', name: 'Tops L', out: 0, way: 'full', protectionHpHz: null, band: { low: 'xo-200', high: null }, trimDb: 0, group: 'tops' },
+    { id: 'drv-tops-r', name: 'Tops R', out: 1, way: 'full', protectionHpHz: null, band: { low: 'xo-200', high: null }, trimDb: 0, group: 'tops' },
+    { id: 'drv-sub', name: 'Sub', out: 2, way: 'sub', protectionHpHz: null, band: { low: 'hp-22', high: 'xo-200' }, trimDb: 0, group: 'sub' }],
   edges: [
     { id: 'xo-200', kind: 'crossover', fcHz: 200, type: 'lr', order: 4, phase: 'zero' },
     { id: 'hp-22', kind: 'protect-hp', fcHz: 22, type: 'lr', order: 8, phase: 'zero' }],

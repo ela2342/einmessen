@@ -92,13 +92,15 @@ export function validateMicCal(m) {
 
 /**
  * @typedef {{ id: string, name: string, refDriver: string }} TopologyInput     programme channel; refDriver = its alignment reference
- * @typedef {{ id: string, name: string, out: number, band: { low: string|null, high: string|null }, trimDb: number,
- *             group: string }} TopologyDriver                               out = physical output (0-based), unique
+ * @typedef {{ id: string, name: string, out: number, way?: 'full'|'low'|'mid'|'high'|'sub', protectionHpHz?: number|null,
+ *             band: { low: string|null, high: string|null }, trimDb: number, chainGainDb?: number, group: string }} TopologyDriver
+ *             out = physical output (0-based), unique; protectionHpHz = the user's physical protection limit (E-03b)
+ * @typedef {{ id: string, name: string, kind: 'full'|'2way'|'3way'|'sub', drivers: string[] }} TopologySpeaker   UI grouping only
  * @typedef {{ id: string, kind: 'crossover'|'protect-hp'|'protect-lp', fcHz: number, type: 'lr', order: number,
  *             phase: 'zero'|'minimum' }} TopologyEdge   a 'crossover' edge is ONE object shared by both neighbours
  * @typedef {{ input: string, driver: string, gainDb: number }} TopologyRoute  a driver with several routes is shared (sum)
- * @typedef {{ inputs: TopologyInput[], drivers: TopologyDriver[], edges: TopologyEdge[], routes: TopologyRoute[],
- *             timingRefDriver: string }} Topology
+ * @typedef {{ inputs: TopologyInput[], speakers?: TopologySpeaker[], drivers: TopologyDriver[], edges: TopologyEdge[],
+ *             routes: TopologyRoute[], timingRefDriver: string }} Topology
  * @typedef {{ code: string, severity: 'error'|'warning'|'info', entity: 'input'|'driver'|'route'|'edge'|'topology',
  *             id: string|null, field?: string, message: string }} TopologyIssue
  * ids are stable session-scoped strings (never remapped on import); names are unique per entity kind.
@@ -122,7 +124,13 @@ export const TOPOLOGY_ISSUE_CODES = Object.freeze({
   'band-gap': 'warning',               // > 1/3 octave; info below (AE)
   'band-overlap': 'warning',           // > 1/3 octave; info below (AE)
   'shared-driver': 'info',
+  'driver-in-several-speakers': 'error',  // a physical driver belongs to at most one speaker box
+  'speaker-kind-mismatch': 'warning',      // speaker kind vs number/ways of its drivers
+  'unprotected-hf-driver': 'error',        // a 'mid'/'high' driver without a lower edge (AE, E-03b)
 });
+
+export const DRIVER_WAYS = Object.freeze(['full', 'low', 'mid', 'high', 'sub']);
+export const SPEAKER_KINDS = Object.freeze(['full', '2way', '3way', 'sub']);
 
 const EDGE_KINDS = ['crossover', 'protect-hp', 'protect-lp'];
 
@@ -181,6 +189,12 @@ export function validateTopology(t, opts = {}) {
     }
     if (!(typeof d.trimDb === 'number' && d.trimDb <= 0 && d.trimDb >= -20)) add('field-invalid', 'driver', d.id, 'trimDb must be 0…−20', 'trimDb');
     if (!isGroupName(d.group)) add('field-invalid', 'driver', d.id, 'group must be a non-empty, trimmed string of ≤ 64 characters (D-039)', 'group');
+    if (d.way !== undefined && !DRIVER_WAYS.includes(d.way)) add('field-invalid', 'driver', d.id, `way must be ${DRIVER_WAYS.join('|')}`, 'way');
+    if (d.protectionHpHz !== undefined && d.protectionHpHz !== null && !(typeof d.protectionHpHz === 'number' && d.protectionHpHz >= 20 && d.protectionHpHz <= 10000))
+      add('field-invalid', 'driver', d.id, 'protectionHpHz must be 20…10000 Hz or null', 'protectionHpHz');
+    if (d.chainGainDb !== undefined && d.chainGainDb !== null && !(typeof d.chainGainDb === 'number' && Number.isFinite(d.chainGainDb))) add('field-invalid', 'driver', d.id, 'chainGainDb must be a number', 'chainGainDb');
+    if ((d.way === 'mid' || d.way === 'high') && (d.band?.low ?? null) === null)
+      add('unprotected-hf-driver', 'driver', d.id, `a '${d.way}' driver needs a lower edge (crossover or protection HP); refused as an output (E-03b)`, 'band.low');
     const b = d.band;
     if (!b || typeof b !== 'object') { add('field-invalid', 'driver', d.id, 'band must be { low, high }', 'band'); continue; }
     for (const side of ['low', 'high']) {
@@ -227,6 +241,31 @@ export function validateTopology(t, opts = {}) {
     if (!ins.length) add('driver-unrouted', 'driver', d.id, `driver ${d.name ?? d.id} is fed by no input`);
     if (ins.length > 1) add('shared-driver', 'driver', d.id,
       `driver ${d.name ?? d.id} is shared by ${ins.join(', ')}: the playback system must feed it Σ(input·10^(gainDb/20)) (+20·log10(${ins.length}) dB if it averages instead of sums)`);
+  }
+
+  // speakers (UI grouping; ignored by the design)
+  if (t.speakers !== undefined) {
+    if (!Array.isArray(t.speakers)) add('field-invalid', 'topology', null, 'speakers must be an array', 'speakers');
+    else {
+      const ids = new Set(), owner = new Map();
+      for (const sp of t.speakers) {
+        if (!sp || !str(sp.id)) { add('field-invalid', 'topology', null, 'speaker id must be a non-empty string', 'speakers'); continue; }
+        if (ids.has(sp.id)) add('duplicate-id', 'topology', sp.id, `duplicate speaker id ${sp.id}`, 'speakers'); ids.add(sp.id);
+        if (!str(sp.name)) add('field-invalid', 'topology', sp.id, 'speaker name must be a non-empty string', 'speakers');
+        if (!SPEAKER_KINDS.includes(sp.kind)) add('field-invalid', 'topology', sp.id, `speaker kind must be ${SPEAKER_KINDS.join('|')}`, 'speakers');
+        const ds = Array.isArray(sp.drivers) ? sp.drivers : (add('field-invalid', 'topology', sp.id, 'speaker drivers must be an array', 'speakers'), []);
+        for (const id of ds) {
+          if (!driverById.has(id)) add('unknown-ref', 'topology', sp.id, `speaker ${sp.id} references unknown driver ${id}`, 'speakers');
+          else if (owner.has(id) && owner.get(id) !== sp.id) add('driver-in-several-speakers', 'driver', id, `driver ${id} is in speakers ${owner.get(id)} and ${sp.id}`);
+          else owner.set(id, sp.id);
+        }
+        const ways = ds.map((id) => driverById.get(id)?.way).filter(Boolean);
+        const want = { full: 1, '2way': 2, '3way': 3 }[sp.kind];
+        if (want !== undefined && ds.length !== want) add('speaker-kind-mismatch', 'topology', sp.id, `speaker kind ${sp.kind} but ${ds.length} driver(s)`);
+        else if (sp.kind === 'sub' && ways.some((w) => w !== 'sub')) add('speaker-kind-mismatch', 'topology', sp.id, 'a sub speaker with non-sub drivers');
+        else if (sp.kind === 'full' && ways.some((w) => w !== 'full')) add('speaker-kind-mismatch', 'topology', sp.id, "a full-range speaker whose driver isn't 'full'");
+      }
+    }
   }
 
   // timing reference

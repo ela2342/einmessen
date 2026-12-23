@@ -143,3 +143,20 @@ test('A21 for the live RTA: cal applied per bin before banding; constant +3 dB c
   assert.equal(cal.calibrated, true); assert.equal(cal.micCalSha, 'a'.repeat(64));
   for (let i = 0; i < raw.dbfs.length; i++) assert.ok(Math.abs(cal.dbfs[i] - raw.dbfs[i] + 3) <= 0.001, `${raw.fHz[i]} Hz: ${cal.dbfs[i] - raw.dbfs[i]}`);
 });
+
+test('R4: programSpectrum for pink programs (pink: flat per 1/3 oct at level − 14.9 dB), ambientSpectrum in the first block, SLM peakRecentDbfs', async () => {
+  const { programSpectrum } = await import('../../../src/engine/interim.js');
+  const { pinkProgram, programFromPlan } = await import('../../../src/engine/io/adapter.js');
+  const { buildPlan } = await import('../../../src/engine/plan.js');
+  const s = programSpectrum(pinkProgram({ out: 1, levelDbfsRms: -50, durationS: 3 }))['1'];
+  const mid = s.dbfs[s.fHz.findIndex((f) => Math.abs(f - 1000) < 1)];
+  assert.ok(Math.abs(mid - (-50 - 14.9)) < 0.5, `1 kHz band ${mid}`);
+  let tot = 0; for (const v of s.dbfs) tot += Math.pow(10, v / 10);
+  assert.ok(Math.abs(10 * Math.log10(tot) + 50) < 0.3, 'Σ bands ≈ level');
+  assert.deepEqual(Object.keys(programSpectrum(programFromPlan(buildPlan({ channels: [{ out: 0 }, { out: 2, kind: 'sub', role: 'Sub' }] })))), ['0', '2']);
+  const fs = 48000, m = new SoundLevelMeter({ fs, weighting: 'A' });
+  m.push(Float64Array.from({ length: fs }, (_, i) => (i === fs - 2400 ? 0.5 : 0.001)));
+  assert.ok(Math.abs(m.read().peakRecentDbfs - 20 * Math.log10(0.5)) < 1e-6, 'recent peak within 100 ms');
+  m.push(new Float64Array(fs * 0.2).fill(0.001));
+  assert.ok(m.read().peakRecentDbfs < -50, 'old peak dropped after ~100 ms');
+});

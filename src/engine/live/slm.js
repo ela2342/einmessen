@@ -18,6 +18,7 @@ export class SoundLevelMeter {
     this.alpha = 1 - Math.exp(-1 / (TIME_CONSTANTS_S[timeWeighting] * fs));
     this.sec = new Float64Array(3600);                                  // ring of 1 s mean squares (60 min)
     this.ms = 0;
+    this.seg = new Float64Array(10); this.segHead = 0; this.segN = 0; this.segLen = Math.round(0.01 * fs); this.segPeak = 0;   // 10 × 10 ms
     this.reset();
   }
   /** Reset Leq, Leq_T and LCpeak (the running filters and the F/S level keep running, like a real SLM). */
@@ -38,6 +39,8 @@ export class SoundLevelMeter {
         this.secCount = Math.min(this.secCount + 1, this.sec.length); this.secAcc = 0; this.secN = 0;
       }
       const p = Math.abs(yc[i]); if (p > this.peak) this.peak = p;
+      const ax = Math.abs(x[i]); if (ax > this.segPeak) this.segPeak = ax;   // unweighted sample peak, rolling ~100 ms (R4)
+      if (++this.segN >= this.segLen) { this.seg[this.segHead] = this.segPeak; this.segHead = (this.segHead + 1) % 10; this.segPeak = 0; this.segN = 0; }
     }
     this.ms = ms;
   }
@@ -54,6 +57,7 @@ export class SoundLevelMeter {
     for (const m of LEQ_T_MIN) leqT[m] = this.leqT(m);
     return { weighting: this.weighting, timeWeighting: this.timeWeighting, levelDbfs: db10(this.ms),
              leqDbfs: db10(this.n ? this.sum / this.n : 0), leqT, lcpeakDbfs: this.peak > 0 ? 20 * Math.log10(this.peak) : -Infinity,
+             peakRecentDbfs: (() => { let m = this.segPeak; for (const v of this.seg) if (v > m) m = v; return m > 0 ? 20 * Math.log10(m) : -Infinity; })(),
              peakKind: 'sample', splOffsetDb: null, calibrated: false };
   }
 }

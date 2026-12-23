@@ -84,3 +84,23 @@ test('D-039: group is free text (non-empty, trimmed, ≤ 64) in session channels
   const iss = validateTopology(u).find((i) => i.code === 'input-unrouted');
   assert.equal(iss.severity, 'warning');
 });
+
+test('topology additions: speakers, way, protectionHpHz, driver-in-several-speakers, speaker-kind-mismatch, unprotected-hf-driver', () => {
+  const t = owner();
+  t.speakers = [{ id: 'sp-l', name: 'Top L', kind: 'full', drivers: ['drv-tops-l'] }, { id: 'sp-r', name: 'Top R', kind: 'full', drivers: ['drv-tops-r'] },
+                { id: 'sp-sub', name: 'Sub', kind: 'sub', drivers: ['drv-sub'] }];
+  assert.deepEqual(codes(t, { maxOutChannels: 16 }), ['shared-driver:info:drv-sub']);
+  const two = owner(); two.speakers = [{ id: 'a', name: 'A', kind: 'full', drivers: ['drv-tops-l'] }, { id: 'b', name: 'B', kind: '2way', drivers: ['drv-tops-l', 'drv-sub'] }];
+  assert.ok(has(two, 'driver-in-several-speakers'));
+  const mm = owner(); mm.speakers = [{ id: 'a', name: 'A', kind: '3way', drivers: ['drv-tops-l'] }];
+  assert.equal(validateTopology(mm).find((i) => i.code === 'speaker-kind-mismatch').severity, 'warning');
+  const sm = owner(); sm.speakers = [{ id: 'a', name: 'A', kind: 'sub', drivers: ['drv-tops-l'] }];
+  assert.ok(has(sm, 'speaker-kind-mismatch'));
+  const un = owner(); un.speakers = [{ id: 'a', name: 'A', kind: 'full', drivers: ['nope'] }];
+  assert.ok(has(un, 'unknown-ref'));
+  const hf = owner(); hf.drivers[0].way = 'high'; hf.drivers[0].band.low = null;
+  assert.equal(validateTopology(hf).find((i) => i.code === 'unprotected-hf-driver').severity, 'error');
+  const bw = owner(); bw.drivers[0].way = 'tweeter'; assert.ok(has(bw, 'field-invalid'));
+  const bp = owner(); bp.drivers[0].protectionHpHz = 5; assert.ok(has(bp, 'field-invalid'));
+  const okp = owner(); okp.drivers[0].protectionHpHz = 120; assert.equal(topologyErrors(validateTopology(okp)).length, 0);
+});

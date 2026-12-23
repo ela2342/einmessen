@@ -201,6 +201,28 @@ export function resolveLadderExpectation(handle, checked, adapter) {
     checkRun(d, adapter);
     return planExpectation(d, pv.plan);
   }
+  // US-008 preview (AE F-105): a run handle covering EVERY playing output with the same kind/trim/HP is required.
+  // Expectation per AE Q2: 10·log10(ambient + Σ_out P_c·10^((rendered RMS_out − L_ref,c)/10)), from the actual rendered RMS
+  // (incl. a shared driver's L+R sum). Through a low-pass the acoustic conversion differs from the ladder pink, so (c) can
+  // read up to ~5 dB low; the +10 dB margin covers it. The 30 min age is checked at play start (not during the preview).
+  if (pv.kind === 'preview-render') {
+    if (!handle) throw new SafetyError('preview-needs-ladder', 'a preview needs the level ladder of this audio session for every output (F-105)');
+    const d = data.get(handle);
+    if (d.kind !== 'run') throw new SafetyError('ladder-untrusted', 'a step handle cannot start a preview');
+    checkRun(d, adapter);
+    const rp = pv.render.provenance;
+    let amb = 0, sum = 0;
+    for (const [outS, po] of Object.entries(rp.perOut)) {
+      const out = Number(outS), c = d.channels[out];
+      if (!d.outs.has(out) || !c || c.refLevelDbfs === null) throw new SafetyError('preview-needs-ladder', `output ${out + 1} was not part of the ladder`);
+      if ((c.trimDb ?? 0) !== (po.trimDb ?? 0)) throw new SafetyError('ladder-stale', `trim of output ${out + 1} differs from the ladder`);
+      if ((c.stimulusHpHz ?? null) !== (po.stimulusHpHz ?? null)) throw new SafetyError('ladder-stale', `stimulus HP of output ${out + 1} differs from the ladder`);
+      if (c.kind !== po.kind) throw new SafetyError('ladder-stale', `kind of output ${out + 1} differs from the ladder`);
+      amb = Math.max(amb, c.ambientMs);
+      sum += channelPower(c, pv.render.rms[out]);
+    }
+    return db10(amb + sum);
+  }
   // pink (ladder step, identify, level check)
   const out = pv.out, level = pv.levelDbfsRms, hp = pv.stimulusHpHz ?? null;
   if (!handle) {
