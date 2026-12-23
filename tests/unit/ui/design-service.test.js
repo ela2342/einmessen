@@ -71,11 +71,11 @@ test('issueText maps design codes to plain text; unknown codes keep only the raw
   assert.equal(u.code, 'some-future-code'); assert.equal(u.text, 'Design message (some-future-code). Details in the tooltip.');
 });
 
-test('alignableDrivers: topology → non-reference drivers by id; legacy → the sub by role', async () => {
+test('alignableDrivers: topology → non-reference drivers by id; legacy → the sub by its projection id (B\')', async () => {
   const { alignableDrivers } = await import('../../../src/ui/services/design.js');
   const topo = { inputs: [{ id: 'iL', refDriver: 'dL' }, { id: 'iR', refDriver: 'dR' }], drivers: [{ id: 'dL', name: 'L', out: 0 }, { id: 'dR', name: 'R', out: 1 }, { id: 'dS', name: 'Sub', out: 2 }] };
   assert.deepEqual(alignableDrivers({ setup: { topology: topo } }).map((d) => d.key), ['dS']);
-  assert.deepEqual(alignableDrivers({ setup: { channels: [{ role: 'L', kind: 'main', out: 0 }, { role: 'Sub', kind: 'sub', out: 2 }] } }).map((d) => d.key), ['Sub']);
+  assert.deepEqual(alignableDrivers({ setup: { channels: [{ role: 'L', kind: 'main', out: 0 }, { role: 'Sub', kind: 'sub', out: 2 }] } }).map((d) => d.key), ['drv-3']);
 });
 
 test('M3/M4: ap-validation-failed → plain template with rounded numbers; card subtitle says LF phase correction off', async () => {

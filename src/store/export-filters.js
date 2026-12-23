@@ -66,7 +66,7 @@ export function driversOf(design, session) {
     const ch = chans.find((c) => c.out === f.out) || chans.find((c) => c.role === f.role) || {};
     const kind = roleKind.get(f.role) || ch.kind || (f.role === 'Sub' ? 'sub' : 'main');
     return { f, driverId: f.driver ?? String(f.out), driverName: ch.name || f.role, group: groupName(ch.group, kind), kind,
-      out: f.out, chainGainDb: ch.chainGainDb ?? null, trimDb: ch.trimDb ?? 0, role: f.role };
+      out: f.out, chainGainDb: ch.chainGainDb ?? null, trimDb: ch.trimDb ?? 0, role: f.driver && ch.role ? ch.role : f.role };
   });
 }
 
@@ -125,8 +125,19 @@ function latencyPerDriver(r, drivers) {
 
 /** Inputs feeding each driver: from the design's routing (single source) or, legacy 2.1, mains → Sub shares all mains. */
 function feedsOf(design, drivers) {
+  // architecture §11.2: the design's topology (every design since B') is the single source: per driver its routes,
+  // named by the input's name (never its id)
+  const t = design.result?.params?.topology || design.params?.topology;
+  if (t && Array.isArray(t.routes)) {
+    const nameOf = (id) => (t.inputs || []).find((i) => i.id === id)?.name || id;
+    return new Map(drivers.map((d) => [d.driverId, { inputs: t.routes.filter((r) => r.driver === d.driverId).map((r) => ({ input: nameOf(r.input), gainDb: r.gainDb || 0 })) }]));
+  }
   const summing = design.result?.routing?.summing;
-  if (Array.isArray(summing)) return new Map(summing.map((s) => [String(s.driverId ?? s.driver), s]));
+  if (Array.isArray(summing)) {
+    const norm = (i) => (typeof i === 'string' ? { input: i, gainDb: 0 } : i);
+    const shared = new Map(summing.map((s) => [String(s.driverId ?? s.driver), { ...s, inputs: (s.inputs || []).map(norm) }]));
+    return new Map(drivers.map((d) => [d.driverId, shared.get(d.driverId) || { inputs: [{ input: d.role, gainDb: 0 }] }]));
+  }
   const mains = drivers.filter((d) => d.kind === 'main').map((d) => d.role);
   return new Map(drivers.map((d) => [d.driverId, { inputs: d.kind === 'sub' ? mains.map((m) => ({ input: m, gainDb: 0 })) : [{ input: d.role, gainDb: 0 }] }]));
 }
@@ -147,7 +158,7 @@ export function gainsStatement(design, session, { subFeed = null, files = null }
   const out = [];
   for (const d of drivers) {
     const ins = feeds.get(d.driverId)?.inputs || [];
-    const terms = ins.map((i) => (i.gainDb ? `${i.input} × 10^(${i.gainDb}/20)` : i.input)).join(' + ') || d.role;
+    const terms = ins.map((i) => (i.gainDb ? `${i.input} × 10^(${i.gainDb}/20)` : i.input)).join(' + ') || d.driverName;
     const n = ins.length;
     const e = { kind: 'routing', driverId: d.driverId, group: d.group, gainDb: n > 1 ? SUB_FEED[subFeed].factor(n) : 0,
       text: `Feed ${d.driverName} with ${n > 1 ? `the sum ${terms}` : terms}.${n > 1 ? ` If your playback system averages its ${n} inputs instead of summing, add +${(20 * Math.log10(n)).toFixed(2)} dB.` : ''}` };

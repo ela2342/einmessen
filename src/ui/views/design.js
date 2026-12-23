@@ -8,7 +8,7 @@ import { Button, KV, Empty, Msg, PLOT_CAPTIONS } from '../components/ui.js';
 import { PlotStack, RangePresets } from '../plot/stack.js';
 import { FREQ_PRESETS, fitWindow } from '../plot/data.js';
 import { num, ms as fmtMs, freq, freqRange, int, tidyNumbers } from '../format.js';
-import { TEMPLATES, TEMPLATE_LABELS, LIVE_BUDGET_MS, modifiedPaths, preRingSummary, deepMerge, issueText, alignableDrivers, variantSubtitle, averagingSummary, fitRange } from '../services/design.js';
+import { TEMPLATES, TEMPLATE_LABELS, LIVE_BUDGET_MS, modifiedPaths, preRingSummary, deepMerge, issueText, resultNaming, legacyAlignmentKeys, alignableDrivers, variantSubtitle, averagingSummary, fitRange } from '../services/design.js';
 
 const setDesignUi = (patch) => store.set((s) => ({ ...s, design: { ...s.design, ...patch } }));
 const get = (o, path) => path.split('.').reduce((x, k) => (x == null ? undefined : x[k]), o);
@@ -32,13 +32,7 @@ function maxGain(result) {
 
 /** Context for the §6.2 issue templates: driver id → name, rate, trim, max gain. */
 function issueCtx(session, r) {
-  const t = session?.setup?.topology, chans = session?.setup?.channels || [];
-  const nameOf = (d) => {
-    const td = t && (t.drivers || []).find((x) => x.id === d);
-    if (td) return td.name;
-    const c = chans.find((x) => String(x.out) === String(d) || x.role === d || String(x.driverId) === String(d));
-    return c ? c.name || c.role : null;
-  };
+  const nameOf = resultNaming(r, session).name;
   const mg = r ? maxGain(r) : null;
   return { nameOf, fs: r?.filters?.[0]?.sampleRate || session?.setup?.sampleRate || 48000, trimDb: r?.checks?.cutOnlyTrimDb, maxGain: mg ? { db: mg.db, f: mg.f } : null };
 }
@@ -60,7 +54,8 @@ function VariantCard({ v, selected, compare }) {
   const status = useStore((s) => s.design.variants[v.id]);
   const stale = services.design.isStale(v.id);
   const r = v.result;
-  const ictx = issueCtx(useStore((s) => s.session), r);
+  const session = useStore((s) => s.session);
+  const ictx = issueCtx(session, r), nm = resultNaming(r, session).name;
   const pr = preRingSummary(r);
   const mc = maxCut(r), mg = maxGain(r), fit = fitRange(r);
   const pass = r?.checks?.cutOnlyPass;
@@ -80,14 +75,14 @@ function VariantCard({ v, selected, compare }) {
     ${stale ? html`<div class="status stale">↻ Out of date — recomputing</div>` : null}
     ${r ? html`<div class="vc-grid">
       <span class="k" data-tip="metric.latency">Latency</span>
-      <span class="v num" data-tip="metric.latency" data-tip-value=${lat ? Object.entries(lat).map(([k, x]) => `${k} ${num(x, 2)} ms`).join(' · ') : undefined}>${latMax !== null ? fmtMs(latMax) : '—'}${overBudget ? html` <span class="warn-glyph">!</span>` : ''}</span>
+      <span class="v num" data-tip="metric.latency" data-tip-value=${lat ? Object.entries(lat).map(([k, x]) => `${nm(k)} ${num(x, 2)} ms`).join(' · ') : undefined}>${latMax !== null ? fmtMs(latMax) : '—'}${overBudget ? html` <span class="warn-glyph">!</span>` : ''}</span>
       <span class="k" data-tip="metric.pre-ringing">Pre-ring</span>
-      <span class="v num" data-tip="metric.pre-ringing" data-tip-value=${pr ? `${pr.role}: −30 ms ${num(pr.preEnergy30msDb, 1)} dB, −5 ms ${num(pr.preEnergy5msDb, 1)} dB, peak ${num(pr.prePeakDb, 1)} dB, onset ${num(pr.onsetMs, 1)} ms` : 'not computed yet'}>
+      <span class="v num" data-tip="metric.pre-ringing" data-tip-value=${pr ? `${nm(pr.role)}: −30 ms ${num(pr.preEnergy30msDb, 1)} dB, −5 ms ${num(pr.preEnergy5msDb, 1)} dB, peak ${num(pr.prePeakDb, 1)} dB, onset ${num(pr.onsetMs, 1)} ms` : 'not computed yet'}>
         ${pr ? (Number.isFinite(pr.preEnergy30msDb) ? `${num(pr.preEnergy30msDb, 0)} dB · ${Math.abs(pr.onsetMs) < 2 ? 'none' : fmtMs(Math.abs(pr.onsetMs))}` : `none · ${Math.abs(pr.onsetMs) < 2 ? 'none (< 2 ms)' : fmtMs(Math.abs(pr.onsetMs))}`) : '—'}</span>
       <span class="k" data-tip="metric.max-cut">Max cut</span>
-      <span class="v num" data-tip="metric.max-cut" data-tip-value=${mc ? `${num(mc.db, 2)} dB at ${freq(mc.f)} (${mc.role})` : undefined}>${mc ? html`${num(mc.db, 1)} dB <span class="dim">@ ${freq(mc.f)}</span>` : '—'}</span>
+      <span class="v num" data-tip="metric.max-cut" data-tip-value=${mc ? `${num(mc.db, 2)} dB at ${freq(mc.f)} (${nm(mc.role)})` : undefined}>${mc ? html`${num(mc.db, 1)} dB <span class="dim">@ ${freq(mc.f)}</span>` : '—'}</span>
       <span class="k" data-tip="metric.max-gain">Max gain</span>
-      <span class=${`v num ${pass ? 'ok' : 'err'}`} data-tip="metric.max-gain" data-tip-value=${mg ? `${num(mg.db, 3)} dB (${mg.role}${mg.f ? ` @ ${freq(mg.f)}` : ''}), checked on the float32 taps too` : undefined}>
+      <span class=${`v num ${pass ? 'ok' : 'err'}`} data-tip="metric.max-gain" data-tip-value=${mg ? `${num(mg.db, 3)} dB (${nm(mg.role)}${mg.f ? ` @ ${freq(mg.f)}` : ''}), checked on the float32 taps too` : undefined}>
         ${mg ? html`${num(mg.db, 2)} ${pass ? '✓ cut only' : '✕ export blocked'}` : '—'}</span>
       <span class="k" data-tip="metric.fit">Fit</span>
       <span class="v num" data-tip="metric.fit">${fit ? html`±${num((fit.mx - fit.mn) / 2, 1)} dB <span class="dim">(${freqRange(fit.lo, fit.hi)})</span>` : '—'}</span>
@@ -130,26 +125,28 @@ export function validFromFor(r, role) {
 }
 
 /** Main panel "Target & correction (per channel)" (UX D2): target, measured before (40 %), corrected, compare dashed. */
-function targetPanels(r, rB) {
+function targetPanels(r, rB, session) {
   if (!r?.grid?.f) return [];
   const f = r.grid.f, c = r.curves || {};
+  const A = resultNaming(r, session), B = resultNaming(rB, session);   // keys = driver ids: label + colour from the topology
   const s = [];
   if (c.target) s.push({ id: 'target', role: 'target', channelRole: 'target', source: 'design', x: f, y: c.target });
-  for (const [role, y] of Object.entries(c.measured || {})) s.push({ id: `m-${role}`, role: 'before', channelRole: role, source: 'design', x: f, y, label: `${role} before`, validFromHz: validFromFor(r, role) });
-  for (const [role, y] of Object.entries(c.correction || {})) s.push({ id: `c-${role}`, role: 'average', channelRole: role, source: 'design', x: f, y: Float32Array.from(y, (v, i) => v + (c.measured?.[role]?.[i] ?? 0)), label: `${role} corrected`, validFromHz: validFromFor(r, role) });
-  if (rB?.curves?.correction && rB.grid?.f) for (const [role, y] of Object.entries(rB.curves.correction)) s.push({ id: `cB-${role}`, role: 'compare', channelRole: role, compare: true, source: 'design', x: rB.grid.f, y: Float32Array.from(y, (v, i) => v + (rB.curves.measured?.[role]?.[i] ?? 0)), label: `B ${role} corrected` });
+  for (const [k, y] of Object.entries(c.measured || {})) s.push({ id: `m-${k}`, role: 'before', channelRole: A.colourKey(k), source: 'design', x: f, y, label: `${A.name(k)} before`, validFromHz: validFromFor(r, k) });
+  for (const [k, y] of Object.entries(c.correction || {})) s.push({ id: `c-${k}`, role: 'average', channelRole: A.colourKey(k), source: 'design', x: f, y: Float32Array.from(y, (v, i) => v + (c.measured?.[k]?.[i] ?? 0)), label: `${A.name(k)} corrected`, validFromHz: validFromFor(r, k) });
+  if (rB?.curves?.correction && rB.grid?.f) for (const [k, y] of Object.entries(rB.curves.correction)) s.push({ id: `cB-${k}`, role: 'compare', channelRole: B.colourKey(k), compare: true, source: 'design', x: rB.grid.f, y: Float32Array.from(y, (v, i) => v + (rB.curves.measured?.[k]?.[i] ?? 0)), label: `B ${B.name(k)} corrected` });
   return [{ id: 'target', kind: 'mag', height: 1, series: s, overlays: designOverlays(r) }];
 }
 
 /** Prediction panel "Prediction (summed per input)": per-position thin, predicted average bold, target dashed. */
-function predictionPanels(r, rB, showBefore, windowDb = null) {
+function predictionPanels(r, rB, showBefore, windowDb = null, session = null) {
   if (!r?.grid?.f) return [];
   const f = r.grid.f, c = r.curves || {};
+  const A = resultNaming(r, session);   // prediction keys = input ids (pre-topology: 'L+Sub'); before = driver ids
   const s = [];
   if (c.target) s.push({ id: 'p-target', role: 'target', channelRole: 'target', source: 'design', x: f, y: c.target });
-  if (c.predicted) for (const [pos, pairs] of Object.entries(c.predicted)) for (const [pair, y] of Object.entries(pairs)) s.push({ id: `pp-${pos}-${pair}`, role: 'position', channelRole: pair.split('+')[0], positionId: `${pos} ${pair}`, source: 'design', x: f, y, validFromHz: validFromFor(r, pair.split('+')[0]) });
+  if (c.predicted) for (const [pos, pairs] of Object.entries(c.predicted)) for (const [pair, y] of Object.entries(pairs)) s.push({ id: `pp-${pos}-${pair}`, role: 'position', channelRole: A.colourKey(pair), positionId: `${pos} ${A.name(pair)}`, source: 'design', x: f, y, validFromHz: validFromFor(r, A.colourKey(pair)) });
   if (c.predictedAverage) s.push({ id: 'pavg', role: 'prediction', channelRole: 'sum', source: 'design', x: f, y: c.predictedAverage, label: 'Predicted avg' });
-  if (showBefore) for (const [role, y] of Object.entries(c.measured || {})) s.push({ id: `pm-${role}`, role: 'before', channelRole: role, source: 'design', x: f, y, label: `${role} before`, validFromHz: validFromFor(r, role) });
+  if (showBefore) for (const [k, y] of Object.entries(c.measured || {})) s.push({ id: `pm-${k}`, role: 'before', channelRole: A.colourKey(k), source: 'design', x: f, y, label: `${A.name(k)} before`, validFromHz: validFromFor(r, k) });
   if (rB?.curves?.predictedAverage && rB.grid?.f) s.push({ id: 'pavgB', role: 'compare', channelRole: 'sum', source: 'design', x: rB.grid.f, y: rB.curves.predictedAverage, label: 'B predicted avg' });
   // UX: fit around data + target (≥ 20 dB, 5 dB steps), from all series of the panel → stable while toggling traces
   let yRange = fitWindow(s.map((x) => x.y), { xs: f, xRange: [20, 20000] }) || undefined;
@@ -160,17 +157,20 @@ function predictionPanels(r, rB, showBefore, windowDb = null) {
 /** UX D3 (P0): correction ranges as translucent bands (held regions hatched), static crossover and sub HP markers. */
 function designOverlays(r) {
   const p = r.params || {}, o = [];
-  const roles = (p.channels || []).map((c) => c.role);
+  const hasSub = (p.channels || []).some((c) => c.kind === 'sub');
+  // driver id of a params channel: the params' topology driver at that output (B': legacy drv-{out+1}), else the role
+  const idOf = (c) => ((p.topology?.drivers || []).find((d) => d.out === c.out) || {}).id || c.driverId || c.role;
   // UX S1: per channel an 8 px strip at the bottom (correction range solid, held parts hatched); full height only on focus
   (p.channels || []).forEach((c, row) => {
-    const lohi = (p.correction?.bandsHz && p.correction.bandsHz[String(c.driverId ?? c.out)]) || (c.kind === 'sub' ? p.correction?.bandsHz?.sub : p.correction?.bandsHz?.main);
+    const k = idOf(c);
+    const lohi = (p.correction?.bandsHz && (p.correction.bandsHz[k] || p.correction.bandsHz[String(c.out)])) || (c.kind === 'sub' ? p.correction?.bandsHz?.sub : p.correction?.bandsHz?.main);
     if (!lohi) return;
-    o.push({ type: 'xstrip', x0: lohi[0], x1: lohi[1], channelRole: c.role, row });
-    o.push({ type: 'xstrip', x0: 10, x1: lohi[0], channelRole: c.role, row, hatch: true });
-    o.push({ type: 'xstrip', x0: lohi[1], x1: 24000, channelRole: c.role, row, hatch: true });
+    o.push({ type: 'xstrip', x0: lohi[0], x1: lohi[1], channelRole: k, row });
+    o.push({ type: 'xstrip', x0: 10, x1: lohi[0], channelRole: k, row, hatch: true });
+    o.push({ type: 'xstrip', x0: lohi[1], x1: 24000, channelRole: k, row, hatch: true });
   });
   if (p.crossover?.fcHz) o.push({ type: 'vline', x: p.crossover.fcHz, dash: [4, 3], label: `L-R${p.crossover.order ?? 4} ${p.crossover.fcHz} Hz` });
-  if (p.subHighpass?.fcHz && roles.includes('Sub')) o.push({ type: 'vline', x: p.subHighpass.fcHz, dash: [2, 3], label: `HP L-R${p.subHighpass.order ?? 8} ${p.subHighpass.fcHz} Hz` });
+  if (p.subHighpass?.fcHz && hasSub) o.push({ type: 'vline', x: p.subHighpass.fcHz, dash: [2, 3], label: `HP L-R${p.subHighpass.order ?? 8} ${p.subHighpass.fcHz} Hz` });
   return o;
 }
 
@@ -199,9 +199,9 @@ function DesignMain() {
   }, [playing, n, presetsLoaded, (session.designIds || []).join(','), Object.keys(measurements).join(',')]);
   const r = designs[sel]?.result, rB = cmp ? designs[cmp]?.result : null;
   const [showBefore, setShowBefore] = useState(false);
-  const tPanels = useMemo(() => targetPanels(r, rB), [r, rB]);
+  const tPanels = useMemo(() => targetPanels(r, rB, session), [r, rB, session]);
   const [predWin, setPredWin] = useState(null);   // null = auto-fit
-  const pPanels = useMemo(() => predictionPanels(r, rB, showBefore, predWin), [r, rB, showBefore, predWin]);
+  const pPanels = useMemo(() => predictionPanels(r, rB, showBefore, predWin, session), [r, rB, showBefore, predWin, session]);
   if (n < 3) {
     return html`<${Empty} icon="◇" line=${`Design needs at least 3 positions (you have ${n}). 5–7 recommended.`}
       action=${html`<${Button} kind="primary" tip="nav.measure" onClick=${() => { location.hash = '#/measure'; }}>Go to Measure</${Button}>`} />`;
@@ -330,15 +330,17 @@ function ManualAlignment({ v, params, open, disc }) {
   const session = useStore((s) => s.session);
   const drivers = alignableDrivers(session);
   if (!drivers.length) return null;
-  const manual = params.alignment?.manual || {};
+  // legacy sessions: values stored under the old role key ('Sub') show under the driver id (B', as in the params)
+  const manual = session.setup.topology ? (params.alignment?.manual || {}) : legacyAlignmentKeys(params.alignment?.manual || {}, session.setup.channels);
   const fs = session.setup.sampleRate || 48000;
   const scanned = v.result?.alignment?.drivers || {};
   const legacy = v.result?.alignment;
   const seed = (d) => {
-    const x = scanned[d.key] || (legacy && d.key === 'Sub' ? { delaySamples: legacy.subDelaySamples, polarity: legacy.polarity } : null);
+    const x = scanned[d.key] || (legacy && (d.legacyKey || d.key === 'Sub') ? { delaySamples: legacy.subDelaySamples, polarity: legacy.polarity } : null);
     return { delaySamples: Math.round(x?.delaySamples ?? 0), polarity: x?.polarity === -1 ? -1 : 1 };
   };
-  const set = (d, m) => services.design.setParam(v.id, `alignment.manual.${d.key}`, m);
+  const dropOld = (d) => { if (d.legacyKey && params.alignment?.manual?.[d.legacyKey]) services.design.resetParam(v.id, `alignment.manual.${d.legacyKey}`); };
+  const set = (d, m) => { dropOld(d); services.design.setParam(v.id, `alignment.manual.${d.key}`, m); };
   const n = Object.keys(manual).length;
   return html`<div class="param-group">
     <button type="button" class="param-head" aria-expanded=${open} aria-label="Manual alignment parameters" data-tip="ctl.manual-alignment"
@@ -346,8 +348,8 @@ function ManualAlignment({ v, params, open, disc }) {
     ${open ? drivers.map((d) => {
       const m = manual[d.key];
       // the last SCAN result (not the manual value the result now echoes): remembered on the variant when the user takes over
-      const pairManual = (v.result?.alignment?.pairs || []).some((pp) => String(pp.driver ?? pp.b) === String(d.key) && pp.manual) || (d.key === 'Sub' && legacy && legacy.lossDb === null);
-      const live = pairManual ? null : (scanned[d.key] || (legacy && d.key === 'Sub' ? { delaySamples: legacy.subDelaySamples, polarity: legacy.polarity } : null));
+      const pairManual = (v.result?.alignment?.pairs || []).some((pp) => String(pp.driver ?? pp.b) === String(d.key) && pp.manual) || ((d.legacyKey || d.key === 'Sub') && legacy && legacy.lossDb === null);
+      const live = pairManual ? null : (scanned[d.key] || (legacy && (d.legacyKey || d.key === 'Sub') ? { delaySamples: legacy.subDelaySamples, polarity: legacy.polarity } : null));
       const sc = live || (v.scanRef && v.scanRef[d.key]) || null;
       const scanText = sc ? `scan: ${num(Math.round(sc.delaySamples), 0, { sign: true })} smp · ${sc.polarity === -1 ? 'inverted' : 'normal'}` : 'scan: —';
       // UX: arrows ±1 sample, Shift ±10
@@ -360,7 +362,7 @@ function ManualAlignment({ v, params, open, disc }) {
       return html`<div class="param-row manual-row" key=${d.key} data-tip="ctl.manual-alignment" data-testid=${`manual-align-${d.key}`}>
         <span class="k"><label><input type="checkbox" checked=${!!m} aria-label=${`Set ${d.name} manually`} data-tip="ctl.manual-alignment"
           onChange=${(e) => {
-            if (!e.target.checked) { services.design.resetParam(v.id, `alignment.manual.${d.key}`); return; }
+            if (!e.target.checked) { dropOld(d); services.design.resetParam(v.id, `alignment.manual.${d.key}`); return; }
             if (live) services.design.update(v.id, { scanRef: { ...(v.scanRef || {}), [d.key]: { delaySamples: live.delaySamples, polarity: live.polarity } } });
             set(d, seed(d));
           }} /> ${d.name}</label></span>
@@ -380,6 +382,7 @@ function ManualAlignment({ v, params, open, disc }) {
 function DesignInspector() {
   const sel = useStore((s) => s.design.selectedId);
   const designs = useStore((s) => s.designs || {});
+  const sessionI = useStore((s) => s.session);
   const presets = useStore((s) => s.design.presets);
   const disc = useStore((s) => s.ui.disclosures);
   const v = designs[sel];
@@ -403,14 +406,14 @@ function DesignInspector() {
       <label class="field numeric" data-tip="ctl.latency-budget"><input type="number" step="1" value=${v.latencyBudgetMs ?? ''} placeholder="—" aria-label="Latency budget"
         onChange=${(e) => { const x = parseFloat(e.target.value); services.design.update(v.id, { latencyBudgetMs: Number.isFinite(x) ? x : null }); }} /><span class="unit">ms</span></label></div>
     ${r ? html`<div class="section-title">Metrics</div>
-      ${Object.entries(typeof r.latencyMs === 'object' ? r.latencyMs : {}).map(([k, x]) => html`<${KV} k=${`Latency ${k}`} v=${fmtMs(x)} tip="metric.latency" />`)}
+      ${Object.entries(typeof r.latencyMs === 'object' ? r.latencyMs : {}).map(([k, x]) => html`<${KV} k=${`Latency ${resultNaming(r, sessionI).name(k)}`} v=${fmtMs(x)} tip="metric.latency" />`)}
       <${KV} k="Sub delay" v=${r.alignment ? `${fmtMs(r.alignment.subDelayMs, { sign: true })} · ${r.alignment.polarity === -1 ? 'inverted' : 'normal'}` : '—'} tip="term.sub-align" />
       <${KV} k="Summation loss" v=${r.alignment ? `${num(r.alignment.lossDb, 1)} dB (worst ${num(r.alignment.worstDb, 1)})` : '—'} tip="metric.summation-loss" />
       <${KV} k="Target level" v=${r.level ? `${num(r.level.targetLevelDb, 1)} dB` : '—'} tip="term.target-level" />
       <${KV} k="Make-up proposal" v=${r.makeupDb !== null && r.makeupDb !== undefined ? `${num(r.makeupDb, 1, { sign: true })} dB` : '—'} tip="metric.makeup" />
       <${KV} k="Cut-only trim" v=${`${num(r.checks?.cutOnlyTrimDb ?? 0, 2)} dB`} tip="metric.cut-only-trim" />
-      ${Object.entries(r.checks?.maxGainDb || {}).map(([k, x]) => html`<${KV} k=${`Max gain ${k}`} v=${`${num(x, 2)} dB`} tip="metric.max-gain" />`)}
-      ${Object.entries(r.checks?.firErrorDb || {}).map(([k, x]) => html`<${KV} k=${`FIR error ${k}`} v=${`${num(x, 2)} dB / ${num(r.checks.firErrorDeg?.[k], 1)}°`} tip="term.windowing" />`)}
+      ${Object.entries(r.checks?.maxGainDb || {}).map(([k, x]) => html`<${KV} k=${`Max gain ${resultNaming(r, sessionI).name(k)}`} v=${`${num(x, 2)} dB`} tip="metric.max-gain" />`)}
+      ${Object.entries(r.checks?.firErrorDb || {}).map(([k, x]) => html`<${KV} k=${`FIR error ${resultNaming(r, sessionI).name(k)}`} v=${`${num(x, 2)} dB / ${num(r.checks.firErrorDeg?.[k], 1)}°`} tip="term.windowing" />`)}
       <${KV} k="Runtime" v=${r.runtimeMs ? `${int(r.runtimeMs)} ms` : '—'} tip="term.dsp" />` : null}`;
 }
 

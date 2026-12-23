@@ -9,7 +9,7 @@ import { installTooltips } from './tooltip.js';
 import { openDb } from '../store/index.js';
 import { createSessionService } from './services/session.js';
 import { setHpRule, reprojectSetup } from './services/routing.js';
-import { setDriverStyles } from './plot/styles.js';
+import { setDriverStyles, driverStyleMap } from './plot/styles.js';
 import { createAudioService, resolveAdapter } from './services/audio.js';
 import { TopBar } from './components/topbar.js';
 import { StatusBar } from './components/statusbar.js';
@@ -189,7 +189,7 @@ async function boot() {
     const ch = st.session && st.session.setup.channels;
     if (ch === lastChannels) return;
     lastChannels = ch;
-    setDriverStyles(Object.fromEntries((ch || []).filter((c) => Number.isInteger(c.palette) || c.way).map((c) => [c.role, { palette: c.palette, way: c.way }])));
+    setDriverStyles(driverStyleMap(ch || []));   // by driver id and by role (architecture §11.2)
   });
   services.session = createSessionService({ store, db, toast, download, onOpened: () => { reproject(); services.audio.onSessionOpened(); } });
 

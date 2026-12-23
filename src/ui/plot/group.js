@@ -10,7 +10,7 @@
 //        | { type: 'vline', x, stroke?, label? } | { type: 'yband', x, lo, hi, fill? }   (yband: per-x band, e.g. ±dB)
 
 import uPlot from 'uplot';
-import { readTheme, styleFor, traceLabel, groupKey, withAlpha, swatchCss } from './styles.js';
+import { readTheme, styleFor, traceLabel, groupKey, withAlpha, swatchCss, channelColour, channelName } from './styles.js';
 import { reduceMinMax, align, snrOpacity, coherenceOpacity, breakWraps, logTicks, linTicks, nearestIndex, fitMagnitude, zoomRange, AXES, spreadLabels, stackHeights, thinStep } from './data.js';
 import { freq as fmtFreq, freqTick, num, ms as fmtMs } from '../format.js';
 
@@ -447,7 +447,7 @@ export class PlotGroup {
         const isPos = s.role === 'position' || s.role === 'mlp';
         const key = isPos ? `${s.channelRole}:positions` : groupKey(s);
         let r = rows.get(key);
-        if (!r) { r = { key, label: isPos ? s.channelRole : traceLabel(s), s, cols: {}, positions: [] }; rows.set(key, r); }
+        if (!r) { r = { key, label: isPos ? channelName(s.channelRole) : traceLabel(s), s, cols: {}, positions: [] }; rows.set(key, r); }
         if (isPos) r.positions.push({ id: s.positionId, v, kind: p.cfg.kind });
         else r.cols[p.cfg.kind] = r.cols[p.cfg.kind] ?? v;
         if (s.snr && pi === 0 && !isPos) r.snr = s.snr[i];
@@ -515,7 +515,7 @@ export class PlotGroup {
     const groups = new Map();
     for (const p of this.panels.values()) for (const s of p.cfg.series) {
       const k = groupKey(s);
-      if (!groups.has(k)) groups.set(k, { k, s, label: s.role === 'position' || s.role === 'mlp' ? `${s.channelRole} positions` : traceLabel(s) });
+      if (!groups.has(k)) groups.set(k, { k, s, label: s.role === 'position' || s.role === 'mlp' ? `${channelName(s.channelRole)} positions` : traceLabel(s) });
     }
     this.legendEl.replaceChildren();
     for (const g of groups.values()) {
@@ -596,7 +596,7 @@ export class PlotGroup {
       if (o.type === 'xband') {
         const a = Math.max(bb.left, X(o.x0)), b = Math.min(bb.left + bb.width, X(o.x1));   // clamp to the plot area
         if (!(b > a)) continue;
-        const fill = o.channelRole ? withAlpha(t.channels[o.channelRole] || t.other, o.alpha ?? 0.08) : o.fill;
+        const fill = o.channelRole ? withAlpha(channelColour(t, o.channelRole), o.alpha ?? 0.08) : o.fill;
         if (fill) { ctx.fillStyle = fill; ctx.fillRect(a, bb.top, b - a, bb.height); }
         if (o.hatch) {
           ctx.strokeStyle = o.hatch; ctx.lineWidth = dpr;
@@ -616,7 +616,7 @@ export class PlotGroup {
         // UX S1: an 8 px strip per channel along the bottom; the full-height band only for the focused channel
         const a = Math.max(bb.left, X(o.x0)), b = Math.min(bb.left + bb.width, X(o.x1));
         if (!(b > a)) continue;
-        const colr = t.channels[o.channelRole] || t.other, h = 8 * dpr, y = bb.top + bb.height - (o.row + 1) * (h + 2 * dpr);
+        const colr = channelColour(t, o.channelRole), h = 8 * dpr, y = bb.top + bb.height - (o.row + 1) * (h + 2 * dpr);
         if (this.focusRole && this.focusRole === o.channelRole && !o.hatch) { ctx.fillStyle = withAlpha(colr, 0.08); ctx.fillRect(a, bb.top, b - a, bb.height); }
         ctx.save(); ctx.beginPath(); ctx.rect(a, y, b - a, h); ctx.clip();
         if (o.hatch) {
@@ -633,7 +633,7 @@ export class PlotGroup {
           else { ctx.textBaseline = 'bottom'; ctx.fillText(o.label, bb.left + 6 * dpr, Y(o.y) - 2 * dpr); }
         }
       } else if (o.type === 'vline') {
-        const vc = o.channelRole ? (t.channels[o.channelRole] || t.other) : (o.stroke || t.textDim);
+        const vc = o.channelRole ? (channelColour(t, o.channelRole)) : (o.stroke || t.textDim);
         ctx.strokeStyle = vc; ctx.lineWidth = (o.width || 1) * dpr; ctx.setLineDash((o.dash || []).map((d) => d * dpr));
         ctx.beginPath(); ctx.moveTo(X(o.x), bb.top); ctx.lineTo(X(o.x), bb.top + bb.height); ctx.stroke(); ctx.setLineDash([]);
         if (o.label) {   // UX S2: below the HTML legend of the first panel, never under a chip
@@ -642,7 +642,7 @@ export class PlotGroup {
           ctx.fillStyle = vc; ctx.font = font; ctx.textBaseline = 'top'; ctx.fillText(o.label, X(o.x) + 4 * dpr, bb.top + (4 + lg) * dpr);
         }
       } else if (o.type === 'yband') {
-        ctx.fillStyle = o.channelRole ? withAlpha(t.channels[o.channelRole] || t.other, o.alpha ?? 0.14) : (o.fill || t.bandFill);
+        ctx.fillStyle = o.channelRole ? withAlpha(channelColour(t, o.channelRole), o.alpha ?? 0.14) : (o.fill || t.bandFill);
         // one closed path per finite run (NaN breaks the band)
         let i = 0; const n = o.x.length;
         while (i < n) {

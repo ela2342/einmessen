@@ -7,11 +7,38 @@ export const PALETTE_VARS = ['--ch-l', '--ch-r', '--ch-sub', '--ch-c', '--ch-sub
 /** Way patterns (§9.B): low/full/sub solid, mid dashed 6-3, high dotted 2-3 — for traces without a role dash. */
 export const WAY_DASH = { mid: [6, 3], high: [2, 3] };
 
-// Driver styles by channel role (topology drivers: role = driver name). Set from the session (app.js); empty = legacy.
+// Driver styles, keyed by driver id AND by channel role (architecture §11.2: design results and measurements key by driver
+// id; label and colour come from the topology driver). Set from the session (app.js) via driverStyleMap.
 let driverStyles = {};
-/** map: { [role]: { palette?: 0…7, way? } } — from setup.channels (projection of the topology). */
+/** map: { [driverId | role]: { role?, name?, palette?: 0…7, way? } } — from setup.channels (projection of the topology). */
 export function setDriverStyles(map) { driverStyles = map && typeof map === 'object' ? map : {}; }
-export const driverStyle = (role) => driverStyles[role] || null;
+export const driverStyle = (key) => driverStyles[key] || null;
+
+/**
+ * Registry entries from the setup's channel projection: each channel under its driver id (legacy: `drv-{out+1}`) and
+ * under its role, with the display role (L/R/Sub/C keep their colours), name, palette and way.
+ */
+export function driverStyleMap(channels = []) {
+  const m = {};
+  for (const c of channels || []) {
+    const e = { role: c.role, name: c.name || c.role, ...(Number.isInteger(c.palette) ? { palette: c.palette } : {}), ...(c.way ? { way: c.way } : {}) };
+    m[c.driverId || `drv-${c.out + 1}`] = e;
+    if (!(c.role in m)) m[c.role] = e;
+  }
+  return m;
+}
+
+/** Colour of a channel key (role or driver id): the fixed L/R/Sub/C colours, else the speaker palette, else 'other'. */
+export function channelColour(theme, key, palette = null) {
+  if (theme.channels[key]) return theme.channels[key];
+  const ds = driverStyle(key);
+  if (ds && ds.role && theme.channels[ds.role]) return theme.channels[ds.role];
+  const p = Number.isInteger(palette) ? palette : ds && Number.isInteger(ds.palette) ? ds.palette : null;
+  return p !== null && theme.palette && theme.palette[p % 8] ? theme.palette[p % 8] : theme.other;
+}
+
+/** Display name of a channel key: the driver's name for a driver id, else the key itself (a role). */
+export const channelName = (key) => (driverStyle(key) || {}).name || key;
 
 /** Semantic roles (architecture §5.3) → stroke width, dash, alpha. `colour`: 'channel' | 'target' | 'noise'. */
 export const TRACE_STYLES = {
@@ -71,10 +98,7 @@ export function traceColour(theme, s) {
   if (st.colour === 'target') return theme.target;
   if (st.colour === 'noise') return theme.noise;
   if (st.colour === 'programme') return theme.programme || '#b39ddb';
-  if (theme.channels[s.channelRole]) return theme.channels[s.channelRole];
-  const ds = driverStyle(s.channelRole);
-  const p = Number.isInteger(s.palette) ? s.palette : ds && Number.isInteger(ds.palette) ? ds.palette : null;
-  return p !== null && theme.palette && theme.palette[p % 8] ? theme.palette[p % 8] : theme.other;
+  return channelColour(theme, s.channelRole, s.palette);
 }
 
 /** Resolved uPlot-independent style for one series. */
@@ -94,8 +118,9 @@ export function traceLabel(s) {
   if (s.label) return s.label;
   const st = TRACE_STYLES[s.role] || TRACE_STYLES.average;
   if (st.colour !== 'channel') return st.label;
-  if (s.role === 'position' || s.role === 'mlp') return `${s.channelRole} ${s.positionId || ''}${s.role === 'mlp' ? ' ★' : ''}`.trim();
-  return `${s.channelRole} ${st.label}`.trim();
+  const n = channelName(s.channelRole);
+  if (s.role === 'position' || s.role === 'mlp') return `${n} ${s.positionId || ''}${s.role === 'mlp' ? ' ★' : ''}`.trim();
+  return `${n} ${st.label}`.trim();
 }
 
 /** Legend group key: one chip per channel + role (positions of one channel share a chip). */

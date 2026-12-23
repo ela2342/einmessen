@@ -2,7 +2,7 @@
 // stale detection, persistence. No design run and no Pyodide load while output plays (they queue, ux-spec §5.3).
 
 import { designIssue, issueCode } from '../issue-texts.js';
-import { legacyIdRemap, legacyInputMap } from '../state/topology.js';
+import { legacyDriverId, legacyInputMap, topologyFromChannels, LEGACY_EDGES } from '../state/topology.js';
 
 export const TEMPLATES = ['dj', 'dj-lowlatency', 'live'];
 export const DEFAULT_VARIANTS = ['dj', 'live'];
@@ -55,14 +55,21 @@ export function resolveParams(variant, preset, session, measurements) {
   p.measurementIds = ms.map((m) => m.id).sort();
   p.channels = session.setup.channels.map((c) => ({ out: c.out, role: c.role, kind: c.kind }));
   p.micCalId = session.setup.micCalId ?? null;
-  // with a topology (architecture §11.2): the variant's crossover/sub-HP phase goes into every crossover / protect-hp
-  // edge; the topology keeps fc/order (the design warns 'phase-mismatch' if they disagree)
-  if (session.setup.topology) {
-    const t = clone(session.setup.topology);
-    t.edges = (t.edges || []).map((e) => (e.kind === 'crossover' ? { ...e, phase: p.crossover?.phase ?? e.phase }
-      : e.kind === 'protect-hp' ? { ...e, phase: p.subHighpass?.phase ?? e.phase } : e));
-    p.topology = t;
-  }
+  // architecture §11.2 (B'): the design ALWAYS gets the topology from the UI. A legacy session sends the one projection
+  // (topologyFromChannels: driver ids drv-{out+1}, as arm and the measurements use), with the variant's crossover /
+  // sub-HP fc and order, so legacy variants design as before. The variant's phases go into every crossover /
+  // protect-hp edge; a stored topology keeps its fc/order (the design warns 'phase-mismatch' if they disagree).
+  const legacy = !session.setup.topology;
+  const t = legacy
+    ? topologyFromChannels(session.setup.channels, session.setup.timingRefOut ?? null, {
+      xoHz: p.crossover?.fcHz ?? LEGACY_EDGES.xoHz, xoOrder: p.crossover?.order ?? LEGACY_EDGES.xoOrder,
+      hpHz: p.subHighpass?.fcHz ?? LEGACY_EDGES.hpHz, hpOrder: p.subHighpass?.order ?? LEGACY_EDGES.hpOrder })
+    : clone(session.setup.topology);
+  t.edges = (t.edges || []).map((e) => (e.kind === 'crossover' ? { ...e, phase: p.crossover?.phase ?? e.phase }
+    : e.kind === 'protect-hp' ? { ...e, phase: p.subHighpass?.phase ?? e.phase } : e));
+  p.topology = t;
+  // F-89 manual alignment keys stored by legacy role ('Sub') → the projection's driver id
+  if (legacy && p.alignment?.manual) p.alignment.manual = legacyAlignmentKeys(p.alignment.manual, session.setup.channels);
   // consent to design uncalibrated only means anything without a cal: with a cal it's false (QE pass 4 item 4)
   p.allowUncalibrated = !!variant.allowUncalibrated && !p.micCalId;
   p.name = variant.label;
@@ -75,16 +82,42 @@ export function resolveParams(variant, preset, session, measurements) {
   return p;
 }
 
+/** Legacy manual-alignment keys (a channel role) → legacyDriverId of that channel; driver-id keys stay as they are. */
+export function legacyAlignmentKeys(manual, channels = []) {
+  const out = {};
+  for (const [k, v] of Object.entries(manual || {})) {
+    const c = channels.find((x) => x.role === k);
+    out[c && !/^drv-\d+$/.test(k) ? legacyDriverId(c) : k] = v;
+  }
+  return out;
+}
+
 /**
- * Compatibility (team-lead HIGH, one legacy projection): a legacy session (no setup.topology) whose measurements were
- * recorded with the old `drv-{out+1}` ids gets them rewritten, by output, to legacyDriverId, the ids the design's legacy
- * bridge uses. Only for the design call (the stored record stays as it is); topology sessions pass through unchanged.
+ * Names and colour keys for DesignResult keys (architecture §11.2: results are keyed by driver id, predictions by input
+ * id; pre-topology results by role / 'L+Sub'). The label and colour come from the topology driver (its projected channel:
+ * L/R/Sub keep their names and colours under drv-N ids). Topology: the result's own params, else the session's.
  */
-export function withLegacyDriverIds(rec, session) {
-  if (!rec || session?.setup?.topology || !Array.isArray(rec.channels)) return rec;
-  const map = legacyIdRemap(session?.setup?.channels || []);
-  if (!rec.channels.some((c) => c && map[c.driverId])) return rec;
-  return { ...rec, channels: rec.channels.map((c) => (c && map[c.driverId] ? { ...c, driverId: map[c.driverId] } : c)) };
+export function resultNaming(result, session) {
+  const t = result?.params?.topology || session?.setup?.topology || null;
+  const chans = session?.setup?.channels || [];
+  const drv = (k) => (t ? (t.drivers || []).find((d) => d.id === k) : null);
+  const inp = (k) => (t ? (t.inputs || []).find((i) => i.id === k) : null);
+  const chOf = (d) => chans.find((c) => (c.driverId || legacyDriverId(c)) === d.id) || chans.find((c) => c.out === d.out);
+  const name = (k) => {
+    const d = drv(k);
+    if (d) { const c = chOf(d); return (c && (c.name || c.role)) || d.name || String(k); }
+    const i = inp(k);
+    if (i) return i.name || String(k);
+    const c = chans.find((x) => x.role === k || (x.driverId || legacyDriverId(x)) === k);
+    return c ? c.name || c.role : String(k);
+  };
+  const colourKey = (k) => {
+    if (drv(k)) return k;
+    const i = inp(k);
+    if (i) return i.refDriver || k;
+    return String(k).includes('+') ? String(k).split('+')[0] : k;
+  };
+  return { name, colourKey };
 }
 
 /** compareVerify options: a design without a topology in its params gets the explicit inputMap (architect, BUG-038). */
@@ -138,7 +171,7 @@ export function createDesignService({ store, db, toast, loadClient, newId = () =
     const key = `${st.session.id}:${params.measurementIds.join(',')}:${params.micCalId}`;
     if (loadedKey !== key) {
       const recs = [];
-      for (const mid of params.measurementIds) { const m = db ? await db.measurements.get(mid) : null; if (m && m.kind !== 'verify') recs.push(withLegacyDriverIds({ ...m, recording: null }, st.session)); }
+      for (const mid of params.measurementIds) { const m = db ? await db.measurements.get(mid) : null; if (m && m.kind !== 'verify') recs.push({ ...m, recording: null }); }
       const cal = params.micCalId && db ? await db.micCals.get(params.micCalId) : null;
       await c.loadMeasurements(st.session.id, recs, cal ? { id: cal.id, f: cal.f, db: cal.db, sha256: cal.sha256, orientation: st.session.setup.micOrientation } : null);
       loadedKey = key;
@@ -314,7 +347,7 @@ export function variantSubtitle(template, result) {
 
 /**
  * Drivers whose delay/polarity can be set manually (design-spec F-89): with a topology every driver that isn't an
- * input's alignment reference (key = driver id); legacy sessions: the sub (key = role).
+ * input's alignment reference; legacy sessions: the sub. Key = driver id (legacy: legacyDriverId, as in the params).
  */
 export function alignableDrivers(session) {
   const t = session?.setup?.topology;
@@ -322,7 +355,7 @@ export function alignableDrivers(session) {
     const refs = new Set((t.inputs || []).map((i) => i.refDriver));
     return t.drivers.filter((d) => !refs.has(d.id)).map((d) => ({ key: d.id, name: d.name, out: d.out }));
   }
-  return (session?.setup?.channels || []).filter((c) => c.kind === 'sub').map((c) => ({ key: c.role, name: c.name || c.role, out: c.out }));
+  return (session?.setup?.channels || []).filter((c) => c.kind === 'sub').map((c) => ({ key: legacyDriverId(c), legacyKey: c.role, name: c.name || c.role, out: c.out }));
 }
 
 /** US-003: positions in the average, the head cluster (MLP + ◎) and whether "Bass from head cluster" is usable (≥ 3 incl. MLP). */

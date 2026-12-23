@@ -8,6 +8,8 @@ import { Button, KV, Empty, Msg, PLOT_CAPTIONS } from '../components/ui.js';
 import { PlotStack, RangePresets } from '../plot/stack.js';
 import { FREQ_PRESETS, TIME_PRESETS, nearestIndex } from '../plot/data.js';
 import { chClass } from '../state/selectors.js';
+import { legacyDriverId } from '../state/topology.js';
+import { channelName } from '../plot/styles.js';
 import { num, ms as fmtMs, freq } from '../format.js';
 import { engine } from '../services/engine.js';
 import { spatialAverage, spreadAt, computeAnalyze, headWeightedAverage, SMOOTHING_LABELS } from '../analyze/compute.js';
@@ -83,6 +85,14 @@ export function headWeightingFromDesign(state) {
   return null;
 }
 
+/** Display name of an Analyze channel key (driver id → the topology driver's name; else the take's own role). */
+export function analyzeName(data, k) {
+  const n = channelName(k);
+  return n !== k ? n : (data?.byRole?.[k]?.role ?? k);
+}
+/** Key of a take channel in data.byRole (driverId, pre-RT-1: role). */
+const keyOf = (c) => c.driverId || c.role;
+
 function buildPanels(data, st, mlpId, head = null, posInfo = {}) {
   if (!data) return [];
   const { fHz } = data;
@@ -103,7 +113,7 @@ function buildPanels(data, st, mlpId, head = null, posInfo = {}) {
     if (st.traces.average && pos.length) {
       const avg = pos.length === r.positions.length ? r.avg : spatialAverage(pos.map((p) => p.curves));
       const vf = pos.reduce((m, p) => (Number.isFinite(p.validFromHz) ? Math.max(m ?? 0, p.validFromHz) : m), null);
-      const base = { role: 'average', channelRole: role, source: 'measurement', x: fHz, label: `${role} avg`, validFromHz: vf ?? undefined };
+      const base = { role: 'average', channelRole: role, source: 'measurement', x: fHz, label: `${analyzeName(data, role)} avg`, validFromHz: vf ?? undefined };
       series.mag.push({ ...base, id: `${role}-avg-mag`, y: avg.magDb, snr: avg.snrDb || undefined });
       if (st.traces.spread && pos.length >= 2) {   // position-to-position variation (AE): mean ± σ of the position dB values
         const lo = new Float64Array(fHz.length), hi = new Float64Array(fHz.length);
@@ -114,11 +124,11 @@ function buildPanels(data, st, mlpId, head = null, posInfo = {}) {
       // US-003: "Weighted average (head)" when Design uses the head cluster for the bass
       if (head && st.traces.weighted) {
         const hw = headWeightedAverage(fHz, pos.map((p) => ({ curves: p.curves, isCluster: !!(posInfo[p.positionId]?.isMlp || posInfo[p.positionId]?.bassCluster), weight: posInfo[p.positionId]?.weight ?? 1 })), head.belowHz);
-        if (hw) series.mag.push({ role: 'weighted', channelRole: role, source: 'measurement', x: fHz, id: `${role}-hw-mag`, y: hw.magDb, label: `${role} weighted (head)`, validFromHz: vf ?? undefined });
+        if (hw) series.mag.push({ role: 'weighted', channelRole: role, source: 'measurement', x: fHz, id: `${role}-hw-mag`, y: hw.magDb, label: `${analyzeName(data, role)} weighted (head)`, validFromHz: vf ?? undefined });
       }
       if (pos.length === 1) {   // phase/GD are not averaged (term.spatial-average): shown for a single position only
-        series.phase.push({ ...base, id: `${role}-ph`, label: `${role} ${pos[0].positionId}`, y: pos[0].curves.phaseDeg, snr: pos[0].curves.snrDb || undefined });
-        series.gd.push({ ...base, id: `${role}-gd`, label: `${role} ${pos[0].positionId}`, y: pos[0].curves.gdMs, snr: pos[0].curves.snrDb || undefined });
+        series.phase.push({ ...base, id: `${role}-ph`, label: `${analyzeName(data, role)} ${pos[0].positionId}`, y: pos[0].curves.phaseDeg, snr: pos[0].curves.snrDb || undefined });
+        series.gd.push({ ...base, id: `${role}-gd`, label: `${analyzeName(data, role)} ${pos[0].positionId}`, y: pos[0].curves.gdMs, snr: pos[0].curves.snrDb || undefined });
       }
     }
   }
@@ -133,7 +143,7 @@ function buildTimePanels(data, st, mlpId) {
     const r = data.byRole[role];
     const pos = r.positions.filter((p) => !st.positionsOff.includes(p.positionId));
     const show = st.traces.individual ? pos : pos.filter((p) => p.positionId === mlpId).slice(0, 1).concat(pos.length && !pos.some((p) => p.positionId === mlpId) ? [pos[0]] : []);
-    for (const p of show) series.push({ id: `${role}-${p.id}-t`, role: 'average', channelRole: role, positionId: p.positionId, label: `${role} ${p.positionId}`,
+    for (const p of show) series.push({ id: `${role}-${p.id}-t`, role: 'average', channelRole: role, positionId: p.positionId, label: `${analyzeName(data, role)} ${p.positionId}`,
       source: 'measurement', x: p.time.tMs, y: st.irMode === 'etc' ? p.time.etcDb : p.time.ir });
   }
   // UX I3 (§4.6): arrival marker per channel (re the timing reference channel) + the design's analysis window with fades
@@ -143,10 +153,10 @@ function buildTimePanels(data, st, mlpId) {
   for (const role of Object.keys(data.byRole).filter((r) => !st.hiddenRoles.includes(r))) {
     const p = data.byRole[role].positions.find((x) => x.positionId === mlpId) || data.byRole[role].positions[0];
     const rec = p && data.records[p.id];
-    const ch = rec?.channels.find((c) => c.role === role), ref = rec?.channels.find((c) => c.out === refOut) || rec?.channels[0];
+    const ch = rec?.channels.find((c) => keyOf(c) === role), ref = rec?.channels.find((c) => c.out === refOut) || rec?.channels[0];
     if (!ch || ch.tPeakS === null || ch.tPeakS === undefined) continue;
     const t = (ch.tPeakS - rec.timeRefS) * 1000;
-    overlays.push({ type: 'vline', x: t, channelRole: role, dash: [3, 3], label: ch === ref ? `${role} (ref)` : `${role} ${fmtMs((ch.tPeakS - ref.tPeakS) * 1000, { sign: true })} re ${ref.role}` });
+    overlays.push({ type: 'vline', x: t, channelRole: role, dash: [3, 3], label: ch === ref ? `${analyzeName(data, role)} (ref)` : `${analyzeName(data, role)} ${fmtMs((ch.tPeakS - ref.tPeakS) * 1000, { sign: true })} re ${analyzeName(data, keyOf(ref))}` });
   }
   const w = ANALYSIS_WINDOW;
   overlays.push({ type: 'xband', x0: w.startS * 1000, x1: (w.startS + w.fadeInS) * 1000, fill: 'rgba(242,242,247,0.06)', label: 'window' });
@@ -155,6 +165,10 @@ function buildTimePanels(data, st, mlpId) {
   overlays.push({ type: 'xband', x0: w.endS * 1000, x1: 1e4, fill: 'rgba(0,0,0,0.25)' });
   return [{ id: st.irMode, kind: st.irMode, height: 1, series, overlays }];
 }
+
+/** A setup channel's keys in data.byRole: its driver id (legacy drv-{out+1}) and its role (pre-RT-1 takes). */
+const railKeys = (c) => [c.driverId || legacyDriverId(c), c.role];
+const setupChannel = (session, r) => (session?.setup?.channels || []).find((c) => c.out === r.out) || null;
 
 function AnalyzeRail() {
   const st = useAnalyze();
@@ -166,9 +180,9 @@ function AnalyzeRail() {
   const setPosOff = (ids) => setAnalyze({ positionsOff: ids });
   return html`<div class="section-title">Channels</div>
     <div class="rail-list">${roles.map((c) => html`<label class="rail-check" key=${c.out} data-tip="ctl.channel-visible">
-      <input type="checkbox" checked=${!st.hiddenRoles.includes(c.role)} onChange=${(e) => setAnalyze({ hiddenRoles: e.target.checked ? st.hiddenRoles.filter((r) => r !== c.role) : [...st.hiddenRoles, c.role] })} />
-      <span class=${`swatch ${chClass(c.role)}`}></span><span>${c.name}</span>
-      <button type="button" class="btn quiet small solo" data-tip="ctl.solo" aria-label=${`Solo ${c.name}`} onClick=${(e) => { e.preventDefault(); setAnalyze({ hiddenRoles: roles.filter((x) => x.role !== c.role).map((x) => x.role) }); }}>S</button></label>`)}</div>
+      <input type="checkbox" checked=${!railKeys(c).some((k) => st.hiddenRoles.includes(k))} onChange=${(e) => setAnalyze({ hiddenRoles: e.target.checked ? st.hiddenRoles.filter((r) => !railKeys(c).includes(r)) : [...st.hiddenRoles, ...railKeys(c)] })} />
+      <span class=${`swatch ${chClass(c.role, c)}`}></span><span>${c.name}</span>
+      <button type="button" class="btn quiet small solo" data-tip="ctl.solo" aria-label=${`Solo ${c.name}`} onClick=${(e) => { e.preventDefault(); setAnalyze({ hiddenRoles: roles.filter((x) => x.out !== c.out).flatMap(railKeys) }); }}>S</button></label>`)}</div>
     <div class="section-title">Positions</div>
     <div class="quick-row">
       ${[['All', []], ['None', positions.map((p) => p.id)], ['MLP', positions.filter((p) => !p.isMlp).map((p) => p.id)],
@@ -258,13 +272,13 @@ function AnalyzeInspector() {
     ${roles.map(([role, r]) => {
       const p = r.positions.find((x) => x.positionId === mlp?.id) || r.positions[0];
       const rec = data.records[p.id];
-      const ch = rec.channels.find((c) => c.role === role);
+      const ch = rec.channels.find((c) => keyOf(c) === role);
       const ref = rec.channels.find((c) => c.out === refOut) || rec.channels[0];
       const rel = ch && ref && ch.tPeakS !== null && ref.tPeakS !== null ? (ch.tPeakS - ref.tPeakS) * 1000 : null;
       const sp = i >= 0 ? spreadAt(r.positions.filter((x) => !st.positionsOff.includes(x.positionId)).map((x) => x.curves), i) : null;
       return html`<div class="ch-summary" key=${role}>
-        <div class="kv"><span class=${`chip ch ${chClass(role)}`}>${role}</span><span class="v small dim">${ch?.quality?.grade ?? ''}</span></div>
-        <${KV} k="Relative delay" v=${ch === ref ? 'reference' : rel !== null ? `${fmtMs(rel, { sign: true })} re ${ref.role}` : '—'} tip="term.relative-delay" value=${rel !== null ? `${num(rel, 4)} ms` : undefined} />
+        <div class="kv"><span class=${`chip ch ${chClass(r.role, setupChannel(session, r))}`}>${analyzeName(data, role)}</span><span class="v small dim">${ch?.quality?.grade ?? ''}</span></div>
+        <${KV} k="Relative delay" v=${ch === ref ? 'reference' : rel !== null ? `${fmtMs(rel, { sign: true })} re ${analyzeName(data, keyOf(ref))}` : '—'} tip="term.relative-delay" value=${rel !== null ? `${num(rel, 4)} ms` : undefined} />
         <${KV} k="Polarity" v=${ch?.polarity === -1 ? 'inverted' : ch?.polarity === 1 ? 'normal' : '—'} tip="ctl.polarity" />
         <${KV} k="Q10" v=${ch?.quality?.q10Db !== undefined && ch?.quality?.q10Db !== null ? `${num(ch.quality.q10Db, 1)} dB` : '—'} tip="term.q10" />
         ${sp ? html`<${KV} k=${`Spread @ ${freq(cur.x)}`} v=${`${num(sp.min, 1)} … ${num(sp.max, 1)} dB · σ ${num(sp.sigma, 1)}`} tip="term.position-spread" />` : null}

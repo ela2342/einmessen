@@ -13,7 +13,8 @@ import { subscribeLive, limitedBands, splLabels } from '../services/live.js';
 import { engine } from '../services/engine.js';
 import { ladderNow } from '../services/ladder.js';
 import { channelCurves } from '../analyze/compute.js';
-import { exportState, fitRange } from '../services/design.js';
+import { exportState, fitRange, resultNaming } from '../services/design.js';
+import { channelName } from '../plot/styles.js';
 import { chClass } from '../state/selectors.js';
 
 const SLOTS = ['ls', 'leq', 'peak'];
@@ -28,7 +29,8 @@ function contextFor(st) {
     if (!r?.grid?.f) return null;
     const out = [];
     if (r.curves?.target) out.push({ id: 'd-target', role: 'target', channelRole: 'target', source: 'design', x: r.grid.f, y: r.curves.target });
-    for (const [role, y] of Object.entries(r.curves?.measured || {})) out.push({ id: `d-m-${role}`, role: 'before', channelRole: role, source: 'design', x: r.grid.f, y, label: `${role} measured avg` });
+    const N = resultNaming(r, st.session);   // keys = driver ids: label + colour from the topology (architecture §11.2)
+    for (const [k, y] of Object.entries(r.curves?.measured || {})) out.push({ id: `d-m-${k}`, role: 'before', channelRole: N.colourKey(k), source: 'design', x: r.grid.f, y, label: `${N.name(k)} measured avg` });
     if (r.curves?.predictedAverage) out.push({ id: 'd-pred', role: 'prediction', channelRole: 'sum', source: 'design', x: r.grid.f, y: r.curves.predictedAverage, label: `${st.designs[id].label} predicted` });
     return { label: `Design ${st.designs[id].label}`, series: out, designId: id };
   }
@@ -185,7 +187,7 @@ export function Dock() {
       if (!on || !m || !e || !m.channels) return;
       const fHz = e.display.logGrid(20, 20000, 48);
       const series = m.channels.map((ch) => {
-        try { const c = channelCurves(e.display, m, ch, { fHz, smoothing: '1/6', micCal: micCalT }); return { id: `take-${ch.out}`, role: 'average', channelRole: ch.role, source: 'measurement', x: fHz, y: c.magDb, label: `${ch.role} ${m.positionId}` }; } catch { return null; }
+        try { const c = channelCurves(e.display, m, ch, { fHz, smoothing: '1/6', micCal: micCalT }); const k = ch.driverId || ch.role; return { id: `take-${ch.out}`, role: 'average', channelRole: k, source: 'measurement', x: fHz, y: c.magDb, label: `${ch.driverId ? channelName(k) : ch.role} ${m.positionId}` }; } catch { return null; }
       }).filter(Boolean);
       if (series.length) setTakeCtx({ label: `last take ${m.positionId}`, series });
     }).catch(() => {});
@@ -286,11 +288,22 @@ export function Dock() {
     const pd = progOpen ? live?.programme?.diff : null;
     const diffWhy = !progOpen ? 'Open a programme input in Setup first (analysis only: einmessen plays nothing).' : !pd ? 'Waiting for the programme analysis…' : null;
     const diffReady = pd && pd.status === 'running';
+    const diffMode = diffOn && !diffWhy;
+    const tau = pd ? Math.round(pd.tauS) : 15;
+    const warns = (pd && pd.warnings) || [];
+    const noRef = warns.includes('ambient-missing'), oldRef = !noRef && (warns.includes('ambient-stale') || warns.includes('ambient-mismatch'));
+    // UX: the room noise is recorded with the music OFF, so the dashboard only links to Setup §5 and starts nothing
+    const toNoise = () => { setUi({ disclosures: { ...store.get().ui.disclosures, 'setup.noise': true }, setupFocus: 'noise' }); location.hash = '#/setup'; };
+    const diffAbout = `${pd?.label ? `${pd.label}: ` : ''}power ratio of the long-averaged mic and programme spectra (≥ 1/6 oct, ${tau} s average), level-aligned at 200 Hz–2 kHz. No phase, no coherence, biased by room noise and reverb. Analysis only, not a measurement: for a real measurement use Measure.`;
     const diffPlot = !diffReady
-      ? html`<div class="lane-empty dim small" data-testid="dash-diff-wait">Collecting ${pd ? `(${Math.round(pd.tauS)} s average needed)` : ''}… The difference needs at least ${pd ? Math.round(pd.tauS) : 15} s of music on both the mic and the programme input.</div>`
-      : html`<div class="diff-wrap"><div class="dim small diff-label" data-testid="dash-diff-label">${pd.label || '≈ magnitude from programme (power ratio) — no phase, no coherence, biased by room noise and reverb'} · analysis only, not a measurement${(pd.warnings || []).includes('ambient-missing') ? ' · no room-noise reference: bands near the noise floor are not hidden' : ''}</div>
+      ? html`<div class="lane-empty dim small" data-testid="dash-diff-wait">Collecting (${tau} s average needed)… The difference needs at least ${tau} s of music on both the mic and the programme input.</div>`
+      : html`<div class="diff-wrap"><div class="small diff-label" data-testid="dash-diff-label"><span class="dim">≈ magnitude from programme · not a measurement</span>
+            <span class="info-i" data-tip="term.rta-diff" data-tip-value=${diffAbout} tabindex="0" aria-label="About the mic − programme curve">ⓘ</span>
+            ${noRef || oldRef ? html`<span class="status warn" data-tip="term.room-noise" tabindex="0" data-testid="dash-diff-noref">! ${noRef ? 'no room-noise reference: noisy bands aren’t hidden' : 'room-noise reference out of date: noisy bands may show'}</span>
+              <button type="button" class="btn quiet small" data-tip="term.room-noise" data-tip-value="Opens Setup → Room noise. Turn the music off first; nothing starts by itself." data-testid="dash-diff-to-noise" onClick=${toNoise}>Record it in Setup (music off)</button>` : null}</div>
           <${PlotStack} panels=${[{ id: 'diff', kind: 'mag', height: 1, yRange: diffYRange(pd.diffDb), unit: 'dB', series: [{ id: 'diff', role: 'rta-diff', channelRole: 'programme', source: 'live', x: pd.fHz, y: pd.diffDb, label: 'mic − programme' }] }]}
-            xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${false} syncKey="dash" heading="Mic − programme" testid="dash-diff-plot" /></div>`;     const livePlot = open && livePanels.length ? html`<${PlotStack} panels=${livePanels.map((p) => ({ ...p, height: 1 }))} xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${false} syncKey="dash" heading="RTA" testid="dash-rta" />`
+            xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${false} syncKey="dash" heading="Mic − programme" testid="dash-diff-plot" /></div>`;
+    const livePlot = open && livePanels.length ? html`<${PlotStack} panels=${livePanels.map((p) => ({ ...p, height: 1 }))} xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${false} syncKey="dash" heading="RTA" testid="dash-rta" />`
       : html`<div class="lane-empty dim small">${open ? 'Waiting for the live spectrum…' : 'Audio not open — open it in Setup to see SPL and the live spectrum. The dashboard plays nothing.'}</div>`;
     // §10.2.5: driver selector, trace toggles, deviation readout
     const roles = ctx ? [...new Set(ctx.series.filter((x) => x.role === 'before').map((x) => x.channelRole))] : [];
@@ -309,14 +322,16 @@ export function Dock() {
       </div>
       <div class="dash-body">
         <div class="dash-plots">
-          <div class="dash-panel"><div class="tile-title"><span data-tip="term.rta" tabindex="0">FFT RTA</span> <span class="dim small">1/3 oct · Slow · dBFS</span>
-            <button type="button" class="chip toggle" aria-pressed=${diffOn && !diffWhy} data-tip="term.rta-diff" data-testid="dash-diff"
+          <div class="dash-panel"><div class="tile-title diff-head">${diffMode
+              ? html`<span data-tip="term.rta-diff" tabindex="0" data-testid="dash-diff-title">Mic − programme</span> <span class="dim small">≥ 1/6 oct · ${tau} s avg · dB</span>`
+              : html`<span data-tip="term.rta" tabindex="0">FFT RTA</span> <span class="dim small">1/3 oct · Slow · dBFS</span>`}
+            <button type="button" class="chip toggle diff-chip" aria-pressed=${diffMode} data-tip="term.rta-diff" data-testid="dash-diff"
               aria-disabled=${diffWhy ? 'true' : undefined} data-tip-reason=${diffWhy || undefined}
               onClick=${() => { if (!diffWhy) setDiffOn(!diffOn); }}>Diff</button></div>
-            <div class="dash-plot">${diffOn && !diffWhy ? diffPlot : livePlot}</div></div>
+            <div class="dash-plot">${diffMode ? diffPlot : livePlot}</div></div>
           <div class="dash-panel"><div class="tile-title resp-head"><span data-tip="term.context-lane" tabindex="0">Response</span><span class="dim small resp-of">· ${ctx ? ctx.label : '—'}</span>
             ${ctx ? html`<select class="select slim" aria-label="Response driver" data-tip="term.context-lane" value=${respDriver} onChange=${(e) => setRespDriver(e.target.value)}>
-              <option value="all">Driver: all</option>${roles.map((r) => html`<option value=${r}>Driver: ${r}</option>`)}</select>
+              <option value="all">Driver: all</option>${roles.map((r) => html`<option value=${r}>Driver: ${channelName(r)}</option>`)}</select>
               <div class="segmented mini" role="group" aria-label="Response traces">${[['measured', 'Measured avg'], ['predicted', 'Predicted'], ['target', 'Target']].map(([k, l]) => html`<button type="button" aria-pressed=${!!respShow[k]}
                 data-tip="term.context-lane" onClick=${() => setRespShow({ ...respShow, [k]: !respShow[k] })}>${l}</button>`)}</div>
               ${dr ? html`<span class="num small resp-dev" data-tip="metric.fit" tabindex="0" data-testid="dash-deviation">Predicted vs target ±${num((dr.mx - dr.mn) / 2, 1)} dB (${freqRange(dr.lo, dr.hi)})</span>` : null}` : null}</div>

@@ -104,11 +104,11 @@ export function ladderValidity(cur, raw, plan, { maxAgeMs = 30 * 60 * 1000, now 
 
 /**
  * Plan channels from the setup. RT-1: each names its driver; the governor checks it against its topology. A legacy
- * session uses legacyDriverId, the same id the arm topology (topologyFromChannels) and the design's legacy bridge use.
+ * session uses legacyDriverId, the same id as the arm topology and the design params (topologyFromChannels).
  */
 export function planChannels(setup) {
   const chans = setup.channels || [];
-  return chans.map((c) => ({ out: c.out, role: c.role, kind: c.kind, trimDb: c.trimDb || 0, driverId: c.driverId || legacyDriverId(c, chans),
+  return chans.map((c) => ({ out: c.out, role: c.role, kind: c.kind, trimDb: c.trimDb || 0, driverId: c.driverId || legacyDriverId(c),
     ...(c.stimulusHpHz != null ? { stimulusHpHz: c.stimulusHpHz } : {}) }));
 }
 
