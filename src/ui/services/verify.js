@@ -18,10 +18,18 @@ export function compact(c) {
   return { source: c.source, inputs, notes: (c.notes || []).map((n) => ({ code: n.code, text: n.text })) };
 }
 
+/** An empty comparison: the design's 'input-unmatched' note (worker-design) if present, else a plain fallback. */
+export function emptyComparisonText(comparison, m) {
+  const n = (comparison.notes || []).find((x) => x.code === 'input-unmatched');
+  if (n) return `${n.text} Re-design the variant after the routing change, then verify again.`;
+  return `The comparison found no input of this take (${(m.channels || []).map((c) => c.inputId).join(', ')}) in the variant's prediction.`;
+}
+
 export const VERIFY_TEXT = {
   'verify-supervised-only': 'Live Verify runs only with you present — not available yet. Try it in the simulation (?audio=sim).',
   'verify-implausible': 'The response doesn’t match the loaded filters ({variant}). Are the filters really loaded and not bypassed? Tick “Filters loaded” again to retry.',
   'verify-reference-missing': 'No prediction for this position yet: design the variant first.',
+  'verify-options-invalid': 'Internal error: the plausibility settings are invalid. Nothing was played; please report this.',
   'feed-map-mismatch': 'The feed map doesn’t match what the safety system holds: check the feed map, then run the safety check again.',
   'feed-map-invalid': 'The feed map isn’t valid: each input needs its own allowed output.',
 };
@@ -39,6 +47,21 @@ export function keyByInput(predict, inputs) {
     if (k) out[i.id] = predict.inputs[k];
   }
   return { ...predict, inputs: out };
+}
+
+/**
+ * A legacy design answers with its own keys ('L+Sub'); store the comparison per session input id ('in-L') like the take,
+ * using the same matcher as keyByInput, so the take card names the input ("L") whatever the design's key scheme.
+ */
+export function rekeyComparison(comparison, inputs) {
+  if (!comparison || !comparison.inputs) return comparison;
+  const keys = Object.keys(comparison.inputs), out = {}, used = new Set();
+  for (const i of inputs) {
+    const k = keys.find((x) => x === i.id) || keys.find((x) => x === i.name) || keys.find((x) => x.split('+')[0] === i.name);
+    if (k && !used.has(k)) { out[i.id] = comparison.inputs[k]; used.add(k); }
+  }
+  for (const k of keys) if (!used.has(k)) out[k] = comparison.inputs[k];   // never drop a result
+  return { ...comparison, inputs: out };
 }
 
 export function createVerifyService({ store, audio, getEngine, design, db, toast = () => {}, newId = () => globalThis.crypto.randomUUID() }) {
@@ -146,7 +169,8 @@ export function createVerifyService({ store, audio, getEngine, design, db, toast
     setV((v) => ({ ...v, phase: 'comparing' }));
     for (const m of takes) {
       let comparison = null, cmpError = null;
-      try { comparison = await design.compareVerify(designId, m, { positionId }); } catch (e) { cmpError = e.message; }
+      try { comparison = rekeyComparison(await design.compareVerify(designId, m, { positionId }), inputs); } catch (e) { cmpError = e.message; }
+      if (comparison && !Object.keys(comparison.inputs || {}).length) cmpError = emptyComparisonText(comparison, m);
       if (db) await db.measurements.put(m);
       // compact, persisted with the session (plain numbers only; the full curves stay in the stored measurement)
       const rec = { id: m.id, positionId, designId, designFingerprint: m.verify?.designFingerprint ?? null, at: new Date().toISOString(),

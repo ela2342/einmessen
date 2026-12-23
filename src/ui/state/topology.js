@@ -375,6 +375,31 @@ export function channelsFromTopology(t, hpFor = () => null) {
  */
 export const LEGACY_EDGES = Object.freeze({ xoHz: 200, xoOrder: 4, hpHz: 22, hpOrder: 8 });   // the legacy design presets' values
 
+/**
+ * THE legacy driver id (team-lead HIGH / BUG-038: one legacy → topology projection for arm, measure, design and verify).
+ * = the channel's role when it is non-empty and unique in the map ('L' / 'R' / 'Sub': exactly what the design's own
+ * legacy bridge, design.py from_legacy, uses as driver id), else `drv-{out+1}`. Deterministic from the channel map;
+ * persisted in measurements (channels[].driverId) and, on the first routing edit, in setup.topology.
+ */
+export function legacyDriverId(c, channels = [c]) {
+  const r = c && typeof c.role === 'string' ? c.role.trim() : '';
+  const unique = r && channels.filter((x) => x && x.role === c.role).length === 1;
+  return unique ? c.role : `drv-${c.out + 1}`;
+}
+
+/** Old legacy-era ids (`drv-{out+1}`, written before the single projection) → today's legacyDriverId, by output. */
+export function legacyIdRemap(channels = []) {
+  const m = {};
+  for (const c of channels) { const id = legacyDriverId(c, channels); if (id !== `drv-${c.out + 1}`) m[`drv-${c.out + 1}`] = id; }
+  return m;
+}
+
+/** Verify inputMap for a design without a topology in its params: session input id → design input id (= the role). */
+export function legacyInputMap(channels = []) {
+  const t = topologyFromChannels(channels);
+  return Object.fromEntries(t.inputs.map((i) => [i.id, i.name]));
+}
+
 export function topologyFromChannels(channels = [], timingRefOut = null, legacy = LEGACY_EDGES) {
   const L = { ...LEGACY_EDGES, ...(legacy || {}) };
   const t = emptyTopology();
@@ -388,14 +413,14 @@ export function topologyFromChannels(channels = [], timingRefOut = null, legacy 
   if (xo) t.edges.push(xo);
   for (const c of mains) {
     const n = ['L', 'R', 'C'].includes(c.role) ? c.role : c.name || `In ${c.out + 1}`;
-    const id = `drv-${c.out + 1}`;
+    const id = legacyDriverId(c, channels);
     t.drivers.push({ id, name: c.name || n, out: c.out, way: 'full', protectionHpHz: null, band: { low: xo ? xo.id : null, high: null },
       trimDb: c.trimDb ?? 0, group: c.group || 'Mains', ...(c.chainGainDb != null ? { chainGainDb: c.chainGainDb } : {}) });
     t.speakers.push({ id: `spk-${c.out + 1}`, name: c.name || n, kind: 'full', drivers: [id] });
     t.routes.push({ input: `in-${n}`, driver: id, gainDb: 0 });
   }
   subs.forEach((c, k) => {
-    const id = `drv-${c.out + 1}`;
+    const id = legacyDriverId(c, channels);
     const hp = { id: `hp-${k + 1}`, kind: 'protect-hp', fcHz: L.hpHz, type: 'lr', order: L.hpOrder, phase: DEFAULTS.hpPhase };
     t.edges.push(hp);
     t.drivers.push({ id, name: c.name || 'Sub', out: c.out, way: 'sub', protectionHpHz: null, band: { low: hp.id, high: xo.id },

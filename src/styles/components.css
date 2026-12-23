@@ -532,3 +532,4 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 .out-wrap { display: inline-flex; align-items: center; gap: 3px; }
 .floor-chip { border: 1px solid var(--border); background: var(--bg-input); color: var(--warn); border-radius: var(--radius-s); padding: 0 4px; height: 18px; font-family: var(--font-num); font-size: var(--fs-small); cursor: pointer; }
 .floor-lower { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.diff-wrap { display: flex; flex-direction: column; height: 100%; } .diff-wrap .plot-host { flex: 1; } .diff-label { padding: 2px 4px; }

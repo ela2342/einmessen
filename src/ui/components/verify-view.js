@@ -20,7 +20,7 @@ function VerifyTake({ t, designs, session }) {
   return html`<div class="verify-take card" data-testid=${`verify-take-${t.id}`}>
     <div class="row small"><b>${d ? d.label || d.id : t.designId}</b><span class="dim">${t.at.slice(11, 16)}</span>
       ${older ? html`<span class="status stale" data-tip="term.verify" tabindex="0">↻ verified against an older design</span>` : null}</div>
-    ${c ? Object.entries(c.inputs || {}).map(([id, r]) => html`<div class="row small" key=${id} data-tip="term.verify" tabindex="0"
+    ${c && Object.keys(c.inputs || {}).length ? Object.entries(c.inputs || {}).map(([id, r]) => html`<div class="row small" key=${id} data-tip="term.verify" tabindex="0"
         data-tip-value=${`1/3 oct, level-aligned at 500 Hz–2 kHz (offset ${num(r.levelOffsetDb, 1)} dB), ${r.bandHz ? `${Math.round(r.bandHz[0])} Hz–${Math.round(r.bandHz[1] / 100) / 10} kHz` : ''}`}>
         <span class="num">${inName(id)}</span>
         <span class=${`status ${r.pass ? 'ok' : 'warn'}`}>Verified vs ${c.source === 'average' ? 'target' : 'predicted'} ±${num(r.maxAbsDeviationDb, 1)} dB ${r.pass ? '✓' : `(guide ±${num(r.toleranceDb, 1)})`}</span>

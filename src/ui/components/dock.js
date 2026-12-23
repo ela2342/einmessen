@@ -7,7 +7,7 @@ import { Button, KV } from './ui.js';
 import { MicMeter } from './meter.js';
 import { PositionList } from '../views/measure.js';
 import { PlotStack } from '../plot/stack.js';
-import { FREQ_PRESETS, liveWindow } from '../plot/data.js';
+import { FREQ_PRESETS, liveWindow, diffYRange } from '../plot/data.js';
 import { num, hhmm, int, ms as fmtMs, freqRange } from '../format.js';
 import { subscribeLive, limitedBands, splLabels } from '../services/live.js';
 import { engine } from '../services/engine.js';
@@ -21,7 +21,8 @@ const SLOTS = ['ls', 'leq', 'peak'];
 /** Context series per view (ux-spec §12.4); design curves are `source: 'design'` (already calibrated). */
 function contextFor(st) {
   const route = st.route;
-  if (route === 'dashboard') {   // §10.2.5 response panel: measured avg (thin), predicted (bold), target (dashed)
+  if (route === 'dashboard') {
+    // §10.2.5 response panel: measured avg (thin), predicted (bold), target (dashed)
     const id = st.design.selectedId || (st.session?.designIds || []).find((x) => st.designs?.[x]?.result);
     const r = id ? st.designs?.[id]?.result : null;
     if (!r?.grid?.f) return null;
@@ -192,6 +193,7 @@ export function Dock() {
   }, [takeId, micCalT && micCalT.id]);
   const progOpen = useStore((s) => !!(s.audio.programme && s.audio.programme.channels && !s.audio.programme.lost && !s.audio.programme.error));
   const [respDriver, setRespDriver] = useState('all');
+  const [diffOn, setDiffOn] = useState(false);
   const [respShow, setRespShow] = useState({ measured: true, predicted: true, target: true });
   const ctx0 = useMemo(() => contextFor(store.get()), [ctxKey]);
   // §13.2: while a live TF runs, its response is the context on every view (selected automatically; a context change)
@@ -280,7 +282,15 @@ export function Dock() {
   if (!hasSession) return null;
   const setSize = (v) => { setUi({ dockSize: v }); services.db && services.db.setSetting('dockSize', v); };
   if (route === 'dashboard') {
-    const livePlot = open && livePanels.length ? html`<${PlotStack} panels=${livePanels.map((p) => ({ ...p, height: 1 }))} xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${false} syncKey="dash" heading="RTA" testid="dash-rta" />`
+    // §10.2 Diff (P1, D-039): mic − programme, analysis only; needs an open programme input and ≥ τ of data
+    const pd = progOpen ? live?.programme?.diff : null;
+    const diffWhy = !progOpen ? 'Open a programme input in Setup first (analysis only: einmessen plays nothing).' : !pd ? 'Waiting for the programme analysis…' : null;
+    const diffReady = pd && pd.status === 'running';
+    const diffPlot = !diffReady
+      ? html`<div class="lane-empty dim small" data-testid="dash-diff-wait">Collecting ${pd ? `(${Math.round(pd.tauS)} s average needed)` : ''}… The difference needs at least ${pd ? Math.round(pd.tauS) : 15} s of music on both the mic and the programme input.</div>`
+      : html`<div class="diff-wrap"><div class="dim small diff-label" data-testid="dash-diff-label">${pd.label || '≈ magnitude from programme (power ratio) — no phase, no coherence, biased by room noise and reverb'} · analysis only, not a measurement${(pd.warnings || []).includes('ambient-missing') ? ' · no room-noise reference: bands near the noise floor are not hidden' : ''}</div>
+          <${PlotStack} panels=${[{ id: 'diff', kind: 'mag', height: 1, yRange: diffYRange(pd.diffDb), unit: 'dB', series: [{ id: 'diff', role: 'rta-diff', channelRole: 'programme', source: 'live', x: pd.fHz, y: pd.diffDb, label: 'mic − programme' }] }]}
+            xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${false} syncKey="dash" heading="Mic − programme" testid="dash-diff-plot" /></div>`;     const livePlot = open && livePanels.length ? html`<${PlotStack} panels=${livePanels.map((p) => ({ ...p, height: 1 }))} xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${false} syncKey="dash" heading="RTA" testid="dash-rta" />`
       : html`<div class="lane-empty dim small">${open ? 'Waiting for the live spectrum…' : 'Audio not open — open it in Setup to see SPL and the live spectrum. The dashboard plays nothing.'}</div>`;
     // §10.2.5: driver selector, trace toggles, deviation readout
     const roles = ctx ? [...new Set(ctx.series.filter((x) => x.role === 'before').map((x) => x.channelRole))] : [];
@@ -299,7 +309,11 @@ export function Dock() {
       </div>
       <div class="dash-body">
         <div class="dash-plots">
-          <div class="dash-panel"><div class="tile-title"><span data-tip="term.rta" tabindex="0">FFT RTA</span> <span class="dim small">1/3 oct · Slow · dBFS</span></div><div class="dash-plot">${livePlot}</div></div>
+          <div class="dash-panel"><div class="tile-title"><span data-tip="term.rta" tabindex="0">FFT RTA</span> <span class="dim small">1/3 oct · Slow · dBFS</span>
+            <button type="button" class="chip toggle" aria-pressed=${diffOn && !diffWhy} data-tip="term.rta-diff" data-testid="dash-diff"
+              aria-disabled=${diffWhy ? 'true' : undefined} data-tip-reason=${diffWhy || undefined}
+              onClick=${() => { if (!diffWhy) setDiffOn(!diffOn); }}>Diff</button></div>
+            <div class="dash-plot">${diffOn && !diffWhy ? diffPlot : livePlot}</div></div>
           <div class="dash-panel"><div class="tile-title resp-head"><span data-tip="term.context-lane" tabindex="0">Response</span><span class="dim small resp-of">· ${ctx ? ctx.label : '—'}</span>
             ${ctx ? html`<select class="select slim" aria-label="Response driver" data-tip="term.context-lane" value=${respDriver} onChange=${(e) => setRespDriver(e.target.value)}>
               <option value="all">Driver: all</option>${roles.map((r) => html`<option value=${r}>Driver: ${r}</option>`)}</select>

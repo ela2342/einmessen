@@ -2,6 +2,7 @@
 // stale detection, persistence. No design run and no Pyodide load while output plays (they queue, ux-spec §5.3).
 
 import { designIssue, issueCode } from '../issue-texts.js';
+import { legacyIdRemap, legacyInputMap } from '../state/topology.js';
 
 export const TEMPLATES = ['dj', 'dj-lowlatency', 'live'];
 export const DEFAULT_VARIANTS = ['dj', 'live'];
@@ -74,6 +75,24 @@ export function resolveParams(variant, preset, session, measurements) {
   return p;
 }
 
+/**
+ * Compatibility (team-lead HIGH, one legacy projection): a legacy session (no setup.topology) whose measurements were
+ * recorded with the old `drv-{out+1}` ids gets them rewritten, by output, to legacyDriverId, the ids the design's legacy
+ * bridge uses. Only for the design call (the stored record stays as it is); topology sessions pass through unchanged.
+ */
+export function withLegacyDriverIds(rec, session) {
+  if (!rec || session?.setup?.topology || !Array.isArray(rec.channels)) return rec;
+  const map = legacyIdRemap(session?.setup?.channels || []);
+  if (!rec.channels.some((c) => c && map[c.driverId])) return rec;
+  return { ...rec, channels: rec.channels.map((c) => (c && map[c.driverId] ? { ...c, driverId: map[c.driverId] } : c)) };
+}
+
+/** compareVerify options: a design without a topology in its params gets the explicit inputMap (architect, BUG-038). */
+export function verifyCompareOpts(params, session, opts) {
+  if (params && params.topology) return opts;
+  return { ...opts, inputMap: legacyInputMap(session?.setup?.channels || []) };
+}
+
 export function fingerprint(params, measurements) {
   const ev = params.measurementIds.map((id) => `${id}:${measurements[id]?.engineVersion ?? ''}`).join(',');
   return fnv(JSON.stringify({ params, ev }));
@@ -119,7 +138,7 @@ export function createDesignService({ store, db, toast, loadClient, newId = () =
     const key = `${st.session.id}:${params.measurementIds.join(',')}:${params.micCalId}`;
     if (loadedKey !== key) {
       const recs = [];
-      for (const mid of params.measurementIds) { const m = db ? await db.measurements.get(mid) : null; if (m && m.kind !== 'verify') recs.push({ ...m, recording: null }); }
+      for (const mid of params.measurementIds) { const m = db ? await db.measurements.get(mid) : null; if (m && m.kind !== 'verify') recs.push(withLegacyDriverIds({ ...m, recording: null }, st.session)); }
       const cal = params.micCalId && db ? await db.micCals.get(params.micCalId) : null;
       await c.loadMeasurements(st.session.id, recs, cal ? { id: cal.id, f: cal.f, db: cal.db, sha256: cal.sha256, orientation: st.session.setup.micOrientation } : null);
       loadedKey = key;
@@ -140,7 +159,8 @@ export function createDesignService({ store, db, toast, loadClient, newId = () =
     const rec = get().designs[designId];
     if (!rec || !rec.result || !rec.params) throw new Error('This variant has no design result yet.');
     const c = await ensureLoaded(rec.params);
-    return c.compareVerify({ ...rec.result, params: rec.result.params || rec.params }, measurement, { positionId, micAtPosition, sessionKey: get().session.id });
+    const params = rec.result.params || rec.params;
+    return c.compareVerify({ ...rec.result, params }, measurement, verifyCompareOpts(params, get().session, { positionId, micAtPosition, sessionKey: get().session.id }));
   }
 
   async function getPresets() {

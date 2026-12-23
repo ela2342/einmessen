@@ -46,7 +46,7 @@ export function subscribeLive(adapter, cb, { now = () => Date.now(), weighting =
     let slm = null, rta = null, since = now(), peak = null, clipAt = null;
     let prog = { rta: null, slm: null };   // §13.2 programme layers (emit only while a programme input is open)
     let meter = null;   // BUG-021: the mic meter's RMS from the same live pipeline as the dock (Z, Fast)
-    const emit = () => cb({ slm, rta, meter, programme: prog.rta || prog.slm ? prog : null, source: 'engine' });
+    const emit = () => cb({ slm, rta, meter, programme: prog.rta || prog.slm || prog.diff ? prog : null, source: 'engine' });
     const offS = live.subscribe({ layer: 'slm', weighting, timeWeighting: time }, (e) => {
       if (e.lcpeakDbfs !== null && e.lcpeakDbfs !== undefined && e.lcpeakDbfs >= -1) clipAt = e.at ?? now();
       peak = e.lcpeakDbfs ?? peak;
@@ -57,9 +57,11 @@ export function subscribeLive(adapter, cb, { now = () => Date.now(), weighting =
     const offR = live.subscribe({ layer: 'rta', bands: 3, weighting: 'Z', averaging: 'S', peakHold: true }, (e) => { rta = e; emit(); });
     const offPR = safeSub(live, { layer: 'programme-rta', channel: 'sum', bands: 3, weighting: 'Z', averaging: 'S' }, (e) => { prog = { ...prog, rta: e }; emit(); });
     const offPS = safeSub(live, { layer: 'programme-slm', timeWeighting: 'F' }, (e) => { prog = { ...prog, slm: e }; emit(); });
+    // §13.2 / D-039: mic − programme (power ratio of long-averaged spectra, τ 15 s) — analysis only, never a measurement
+    const offPD = safeSub(live, { layer: 'programme-diff', tauS: 15 }, (e) => { prog = { ...prog, diff: e }; emit(); });
     const offM = live.subscribe({ layer: 'slm', weighting: 'Z', timeWeighting: 'F' }, (e) => { meter = { rmsDbfs: e.levelDbfs, peakDbfs: Number.isFinite(e.peakRecentDbfs) ? e.peakRecentDbfs : null, at: Date.now() }; emit(); });   // receipt time (e.at is engine time in s)
     return {
-      unsubscribe: () => { offS(); offR(); offM(); offPR(); offPS(); },
+      unsubscribe: () => { offS(); offR(); offM(); offPR(); offPS(); offPD(); },
       reset: () => { live.reset('slm'); live.reset('rta'); since = now(); peak = null; return null; },   // the dock reset also clears the RTA peak hold
       clearClip: () => { clipAt = null; if (slm) slm = { ...slm, clipAt }; emit(); },
       setMicCal: (c) => live.setMicCal && live.setMicCal(c),

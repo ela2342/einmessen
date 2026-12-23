@@ -239,3 +239,10 @@ export function breakWraps(y, jump = 180) {
   }
   return out;
 }
+
+/** §10.2 Diff: the trace is normalised to 0 dB (median 200 Hz–2 kHz) → symmetric y range, ±10…±30 dB in 5 dB steps. */
+export function diffYRange(diffDb) {
+  let m = 0; for (const v of diffDb || []) if (Number.isFinite(v)) m = Math.max(m, Math.abs(v));
+  const h = Math.min(30, Math.max(10, Math.ceil((m + 1) / 5) * 5));
+  return [-h, h];
+}

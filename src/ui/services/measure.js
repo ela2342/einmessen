@@ -3,6 +3,7 @@
 // the same position, nothing auto-starts. Measurements are persisted only after the output has ended (architecture §1.8).
 
 import { setIn } from '../state/store.js';
+import { legacyDriverId } from '../state/topology.js';
 
 export const AUTO_KEEP_S = 3;
 
@@ -101,6 +102,16 @@ export function ladderValidity(cur, raw, plan, { maxAgeMs = 30 * 60 * 1000, now 
   return { state: 'ok' };
 }
 
+/**
+ * Plan channels from the setup. RT-1: each names its driver; the governor checks it against its topology. A legacy
+ * session uses legacyDriverId, the same id the arm topology (topologyFromChannels) and the design's legacy bridge use.
+ */
+export function planChannels(setup) {
+  const chans = setup.channels || [];
+  return chans.map((c) => ({ out: c.out, role: c.role, kind: c.kind, trimDb: c.trimDb || 0, driverId: c.driverId || legacyDriverId(c, chans),
+    ...(c.stimulusHpHz != null ? { stimulusHpHz: c.stimulusHpHz } : {}) }));
+}
+
 export function createMeasureService({ store, audio, db, toast, getEngine, getLadder = null, newId = () => globalThis.crypto.randomUUID() }) {
   let run = null;               // { ctl, positionId, handle }
   let autoKeepTimer = 0;
@@ -131,9 +142,7 @@ export function createMeasureService({ store, audio, db, toast, getEngine, getLa
       sampleRate: a.openInfo.sampleRate,
       blocks: s.setup.blocks,
       levelDbfsRms: s.setup.levelDbfsRms,
-      // RT-1: plan channels name their driver (the governor checks it against its topology; legacy: the equivalent ids)
-      channels: s.setup.channels.map((c) => ({ out: c.out, role: c.role, kind: c.kind, trimDb: c.trimDb || 0, driverId: c.driverId || `drv-${c.out + 1}`,
-        ...(c.stimulusHpHz != null ? { stimulusHpHz: c.stimulusHpHz } : {}) })),
+      channels: planChannels(s.setup),
       timingRef: { out: s.setup.timingRefOut ?? s.setup.channels.find((c) => c.kind === 'main')?.out },
     }, { policy: audio.adapter.governor.policy });
   }

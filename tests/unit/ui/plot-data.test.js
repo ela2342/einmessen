@@ -134,3 +134,10 @@ test('§9.B trace styles: topology drivers get their speaker palette colour and 
   assert.equal(S.styleFor(theme, { role: 'average', channelRole: 'unknown' }).colour, '#o');
   S.setDriverStyles({});
 });
+
+test('diffYRange: symmetric around 0, NaN ignored, ±10…±30 in 5 dB steps', () => {
+  assert.deepEqual(d.diffYRange(Float32Array.from([NaN, 2, -3])), [-10, 10]);
+  assert.deepEqual(d.diffYRange([-14.2, 6, NaN]), [-20, 20]);
+  assert.deepEqual(d.diffYRange([80]), [-30, 30]);
+  assert.deepEqual(d.diffYRange(null), [-10, 10]);
+});

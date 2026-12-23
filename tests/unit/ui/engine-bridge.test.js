@@ -122,3 +122,26 @@ test('§13.2 programme input: opens on the mic device on other channels, refuses
   assert.equal(store.get().audio.programme, null);
   await bridge.close();
 });
+
+test('D-039 Diff: the live pipeline delivers mic − programme events while a programme input is open (analysis only)', { skip, timeout: 120000 }, async () => {
+  if (!eng.createLive) return;
+  const { subscribeLive } = await import('../../../src/ui/services/live.js');
+  const store = createStore({ ...initialState(), session: makeSession('t') });
+  const svc = createAudioService({ store, toast: () => {} });
+  const bridge = await createEngineBridge(eng, 'sim', { speed: 50, liveStream: 'audio' });
+  svc.init(bridge, 'engine');
+  const d = await svc.listDevices();
+  await svc.open({ outputId: d.outputs[0].id, inputId: d.inputs[0].id, inputChannel: 0 });
+  let last = null;
+  const live = subscribeLive(svc.adapter, (e) => { if (e.programme && e.programme.diff) last = e.programme.diff; });
+  const ok = await svc.openProgramme({ inputId: d.inputs[0].id, channels: [1] });
+  assert.ok(ok.ok, ok.reason);
+  const t0 = Date.now();
+  while (!last && Date.now() - t0 < 20000) await new Promise((r) => setTimeout(r, 50));
+  assert.ok(last, 'a programme-diff event arrives');
+  assert.equal(last.layer, 'programme-diff');
+  assert.ok(last.fHz && last.diffDb && last.fHz.length === last.diffDb.length);
+  assert.ok(['waiting', 'collecting', 'running'].includes(last.status));
+  assert.equal(store.get().audio.playing, null, 'nothing plays');
+  live.unsubscribe(); svc.closeProgramme(); await bridge.close();
+});

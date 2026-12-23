@@ -7,7 +7,7 @@ import { createStore, initialState } from '../../../src/ui/state/store.js';
 import { createAudioService } from '../../../src/ui/services/audio.js';
 import { createEngineBridge } from '../../../src/ui/services/engine-bridge.js';
 import { makeSession } from '../../../src/ui/services/session.js';
-import { createVerifyService, VERIFY_TEXT } from '../../../src/ui/services/verify.js';
+import { createVerifyService, VERIFY_TEXT, emptyComparisonText, rekeyComparison } from '../../../src/ui/services/verify.js';
 
 let eng = null;
 try { eng = await import('../../../src/engine/index.js'); } catch { /* not there */ }
@@ -75,4 +75,20 @@ test('legacy predictions keyed L+Sub / R+Sub map onto the topology inputs', asyn
   const p = { inputs: { 'L+Sub': { a: 1 }, 'R+Sub': { a: 2 } } };
   assert.deepEqual(Object.keys(keyByInput(p, [{ id: 'in-L', name: 'L' }, { id: 'in-R', name: 'R' }]).inputs), ['in-L', 'in-R']);
   assert.deepEqual(keyByInput({ inputs: { 'in-C': 1 } }, [{ id: 'in-C', name: 'C' }]).inputs, { 'in-C': 1 });
+});
+
+test('verify texts: options-invalid has a text; an empty comparison shows the design\'s input-unmatched note', () => {
+  assert.match(VERIFY_TEXT['verify-options-invalid'], /plausibility settings are invalid/);
+  const m = { channels: [{ inputId: 'in-L' }] };
+  const note = { code: 'input-unmatched', text: 'Verify channel input(s) in-L match no input of this design (L, R); not compared.' };
+  assert.match(emptyComparisonText({ inputs: {}, notes: [note] }, m), /^Verify channel input\(s\) in-L .*Re-design the variant/);
+  assert.match(emptyComparisonText({ inputs: {}, notes: [] }, m), /no input of this take \(in-L\)/);
+});
+
+test('rekeyComparison: legacy design keys → session input ids; unmatched results are kept', () => {
+  const c = { source: 'design', inputs: { 'L+Sub': { pass: true }, 'R+Sub': { pass: false }, X: { pass: true } } };
+  const r = rekeyComparison(c, [{ id: 'in-L', name: 'L' }, { id: 'in-R', name: 'R' }]);
+  assert.deepEqual(Object.keys(r.inputs), ['in-L', 'in-R', 'X']);
+  assert.equal(r.inputs['in-R'].pass, false);
+  assert.deepEqual(rekeyComparison({ inputs: { 'in-L': 1 } }, [{ id: 'in-L', name: 'L' }]).inputs, { 'in-L': 1 });
 });
