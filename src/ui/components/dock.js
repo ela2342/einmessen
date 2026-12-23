@@ -5,12 +5,13 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { useStore, services, setUi, store } from '../context.js';
 import { Button, KV, DASH_CAPTIONS } from './ui.js';
 import { MicMeter } from './meter.js';
-import { PositionList } from '../views/measure.js';
+import { PositionList, RemeasureButton } from '../views/measure.js';
 import { PlotStack } from '../plot/stack.js';
 import { FREQ_PRESETS, liveWindow, diffYRange } from '../plot/data.js';
 import { num, hhmm, int, ms as fmtMs, freqRange } from '../format.js';
 import { subscribeLive, limitedBands, splLabels } from '../services/live.js';
 import { genTip } from '../tips-gen.js';
+import { splReading, splWarningLines, dinLimitLines } from '../state/spl.js';
 import { engine } from '../services/engine.js';
 import { bandNow } from '../services/ladder.js';
 import { channelCurves } from '../analyze/compute.js';
@@ -57,26 +58,53 @@ const SPL_DEFAULT = { weighting: 'A', time: 'S' };
 /** BUG-021: the mic meters (Setup, Measure, run monitor) read the same live pipeline as the dock. */
 const liveMeterListeners = new Set();
 export function onLiveMeter(fn) { liveMeterListeners.add(fn); return () => liveMeterListeners.delete(fn); }
+const liveSlmListeners = new Set();
+/** E-80 verification dialog: the live slm object (incl. spl, leq10sDbfs) as it arrives. */
+export function onLiveSlm(fn) { liveSlmListeners.add(fn); return () => liveSlmListeners.delete(fn); }
 
 /** §3.8: the unit line `dBFS(A) · Slow · relative`, every token with its own tooltip (unit generated, time weighting, relative). */
-function UnitParts({ spl }) {
+function UnitParts({ spl, reading }) {
   const w = spl.weighting || 'A', slow = (spl.time || 'S') !== 'F';
-  return html`<span data-tip=${genTip('unit', `dBFS(${w})`)}>dBFS(${w})</span> · <span data-tip="term.time-weighting">${slow ? 'Slow' : 'Fast'}</span> · <span data-tip="term.db-rel">relative</span>`;
+  const time = html`<span data-tip="term.time-weighting">${slow ? 'Slow' : 'Fast'}</span>`;
+  // E-80: with a cal file the unit is ≈ dB(A) (estimated) or dB(A) (verified); without one it stays relative dBFS
+  if (reading && reading.spl) return html`<span data-tip=${genTip('unit', reading.unit)}>${reading.unit}</span> · ${time}`;
+  return html`<span data-tip=${genTip('unit', `dBFS(${w})`)}>dBFS(${w})</span> · ${time} · <span data-tip="term.db-rel">relative</span>`;
+}
+
+let splTextsCache = null;
+/** The engine's SPL warning texts (E-80), loaded once. */
+function useSplTexts() {
+  const [t, setT] = useState(splTextsCache);
+  useEffect(() => { if (!splTextsCache) engine().then((m) => { splTextsCache = (m && m.SPL_WARNING_TEXTS) || {}; setT(splTextsCache); }); }, []);
+  return t || {};
 }
 
 function SplBlock({ live, size }) {
   const a = useStore((s) => s.audio);
-  const [slot, setSlot] = useState('ls');
+  const [slot0, setSlot] = useState('ls');
   const [undo, setUndo] = useState(null);
   const open = a.status === 'open';
   const slm = live?.slm;
   const spl = useStore((s) => s.ui.spl || SPL_DEFAULT);
   const [menu, setMenu] = useState(false);
-  const L = splLabels(spl);
+  // DIN 15905-5 preset (§10.2.1): A-weighting, LAeq,30 min (rolling) big, LCpeak max and LAS secondary, two limit lines
+  const din = spl.preset === 'din';
+  const slots = din ? ['leq30', 'peak', 'ls'] : SLOTS;
+  const slot = din ? (slots.includes(slot0) ? slot0 : 'leq30') : (SLOTS.includes(slot0) ? slot0 : 'ls');
+  const L = { ...splLabels(spl), leq30: `L${spl.weighting || 'A'}eq,30 min` };
   const unit = L.unit;
   const setSpl = (x) => { const v = { ...spl, ...x }; setUi({ spl: v }); services.db && services.db.setSetting('spl', v); };
-  const big = slm ? slm[slot] : null;
-  const others = SLOTS.filter((x) => x !== slot);
+  const verified = useStore((s) => (s.micCal && s.session && s.micCal.id === s.session.setup.micCalId ? s.micCal.splVerified || null : null));
+  const splTexts = useSplTexts();
+  const read = (sl) => splReading(slm, sl, { weighting: spl.weighting || 'A', verified });
+  const R = read(slot);
+  const big = R.value;
+  const others = slots.filter((x) => x !== slot);
+  const setPreset = (on) => {   // leaving the preset restores the previous settings (stored per browser)
+    if (on && !din) setSpl({ preset: 'din', prev: { weighting: spl.weighting || 'A', time: spl.time || 'S' }, weighting: 'A' });
+    else if (!on && din) setSpl({ preset: null, prev: null, ...(spl.prev || SPL_DEFAULT) });
+    setSlot(on ? 'leq30' : 'ls');
+  };
   const clip = slm?.clipAt;
   const chs = useStore((s) => s.session?.setup?.channels || []);
   // ux-spec §5.6 dock: "● Ladder Sub · −41 dBFS · step 4"; BUG-047: level and step only from the checked 'playing' event
@@ -86,22 +114,35 @@ function SplBlock({ live, size }) {
     : bn.stepText ? `● ${bn.label.replace(/^Level ladder/, 'Ladder')} · ${num(bn.levelDbfs, 0)} dBFS · ${bn.stepText}`
       : `● ${bn.label}`;
   return html`<div class="dock-spl" data-testid="dock-spl">
-    <div class="spl-label"><span data-tip=${genTip('slm', L[slot])} tabindex="0" data-testid="spl-figure">${L[slot]}</span>${slot !== 'ls' && slm ? html`<span class="dim"> since ${hhmm(slm.since)}</span>` : ''}
+    <div class="spl-label"><span data-tip=${genTip('slm', L[slot])} tabindex="0" data-testid="spl-figure">${L[slot]}</span>${slot !== 'ls' && slot !== 'leq30' && slm ? html`<span class="dim"> since ${hhmm(slm.since)}</span>` : ''}
       ${slot !== 'ls' && open ? html`<button type="button" class="btn quiet small" aria-label="Reset Leq and peak" data-tip="ctl.spl-reset"
         onClick=${() => { const u = services.live?.reset(); setUndo(() => u); setTimeout(() => setUndo(null), 10000); }}>↺</button>` : null}
       ${undo ? html`<button type="button" class="btn quiet small" data-tip="ctl.spl-reset" onClick=${() => { undo && undo(); setUndo(null); }}>undo</button>` : null}
       ${run ? html`<span class="run-badge">${run}</span>` : null}</div>
-    <button type="button" class="spl-big num" data-tip="ctl.spl-slot" data-tip-value=${big !== null && big !== undefined ? `${num(big, 2)} ${unit}` : 'no value yet'}
-      onClick=${() => setSlot(SLOTS[(SLOTS.indexOf(slot) + 1) % SLOTS.length])} data-testid="spl-big">${open && big !== null && big !== undefined ? num(big, 1) : '—'}</button>
-    <button type="button" class="spl-unit" data-tip="ctl.spl-unit" aria-expanded=${menu} onClick=${() => setMenu(!menu)} data-testid="spl-unit"><${UnitParts} spl=${spl} /></button>
+    <button type="button" class="spl-big num" data-tip="ctl.spl-slot" data-tip-value=${big !== null && big !== undefined ? `${num(big, 2)} ${R.unit}${R.spl && Number.isFinite(R.dbfs) ? ` (${num(R.dbfs, 1)} ${R.dbfsUnit})` : ''}` : 'no value yet'}
+      onClick=${() => setSlot(slots[(slots.indexOf(slot) + 1) % slots.length])} data-testid="spl-big">${open && big !== null && big !== undefined ? num(big, 1) : '—'}</button>
+    <button type="button" class="spl-unit" data-tip="ctl.spl-unit" aria-expanded=${menu} onClick=${() => setMenu(!menu)} data-testid="spl-unit"><${UnitParts} spl=${spl} reading=${R} /></button>
+    ${R.spl ? html`<div class="spl-cal small" data-testid="spl-cal" data-state=${R.badge.state}>
+      <span class=${R.badge.state === 'verified' ? 'ok' : 'dim'} data-tip=${R.badge.tip} tabindex="0" data-testid="spl-badge">${R.badge.text}</span>
+      ${open && Number.isFinite(R.dbfs) ? html`<span class="dim num" data-tip="term.dbfs-rms" tabindex="0" data-testid="spl-dbfs"> · ${num(R.dbfs, 1)} ${R.dbfsUnit}</span>` : null}
+      ${R.badge.state === 'provisional' && size !== 'strip' ? html` <${Button} kind="quiet small" tip="ctl.spl-verify" testid="spl-verify-open" onClick=${() => setUi({ dialog: { kind: 'spl-verify', method: 'rew' } })}>Verify against REW…</${Button}>
+        <${Button} kind="quiet small" tip="ctl.spl-verify" testid="spl-calibrate-open" onClick=${() => setUi({ dialog: { kind: 'spl-verify', method: 'calibrator' } })}>Calibrate…</${Button}>` : null}
+    </div>` : null}
+    ${slm && slm.splWarnings && slm.splWarnings.length ? html`<div class="spl-warn small warn" data-testid="spl-warnings">${splWarningLines(slm.splWarnings, splTexts).map((t) => html`<div key=${t} data-tip="term.spl-estimate" tabindex="0">! ${t}</div>`)}</div>` : null}
     ${menu ? html`<div class="spl-menu small" role="group" aria-label="SPL weighting and time">
       <div class="segmented" role="group" aria-label="Frequency weighting">${['A', 'C', 'Z'].map((w) => html`<button type="button" aria-pressed=${spl.weighting === w} data-tip="term.weighting" onClick=${() => setSpl({ weighting: w })}>${w}</button>`)}</div>
       <div class="segmented" role="group" aria-label="Time weighting">${[['F', 'Fast'], ['S', 'Slow']].map(([t, l]) => html`<button type="button" aria-pressed=${spl.time === t} data-tip="term.time-weighting" onClick=${() => setSpl({ time: t })}>${l}</button>`)}</div>
+      <div class="segmented" role="group" aria-label="Preset"><span class="dim">Preset:</span>${[[false, 'none'], [true, 'DIN 15905-5']].map(([on, l]) => html`<button type="button" aria-pressed=${din === on} data-tip="ctl.din-15905" data-testid=${on ? 'spl-preset-din' : 'spl-preset-none'} onClick=${() => setPreset(on)}>${l}</button>`)}</div>
     </div>` : null}
-    ${size !== 'strip' ? html`<div class="spl-secondary small">${others.map((o) => html`<span><span data-tip=${genTip('slm', L[o])} tabindex="0">${L[o]}</span> <span class="num">${slm && slm[o] !== null ? num(slm[o], 1) : '—'}</span></span>`)}</div>
+    ${din && size !== 'strip' ? html`<div class="spl-din small" data-testid="spl-din">
+      <div class="dim" data-tip="ctl.din-15905" tabindex="0">DIN 15905-5 · at the mic position, indicative — not a compliance measurement</div>
+      ${dinLimitLines(slm).map((l) => html`<div key=${l.id} class=${l.state === 'error' ? 'err' : l.state === 'warn' ? 'warn' : 'dim'} data-state=${l.state} data-testid=${`spl-din-${l.id}`}
+        data-tip=${l.state === 'needs-spl' ? 'term.spl-estimate' : 'ctl.din-15905'} tabindex="0">${l.text}${l.partial ? ' (less than 30 min so far)' : ''}</div>`)}
+    </div>` : null}
+    ${size !== 'strip' ? html`<div class="spl-secondary small">${others.map((o) => html`<span><span data-tip=${genTip('slm', L[o])} tabindex="0">${L[o]}</span>${din && o === 'peak' ? ' max' : ''} <span class="num">${(() => { const r = read(o); return r.value !== null && r.value !== undefined ? num(r.value, 1) : '—'; })()}</span></span>`)}</div>
       <div class="spl-clip small"><button type="button" class=${`clip-led${clip ? ' on' : ''}`} aria-label=${clip ? 'Clip: click to clear' : 'No clip'}
         data-tip="term.clip-led" data-tip-value=${clip ? `last clip ${hhmm(clip)}` : 'no clip since reset'} onClick=${() => services.live?.clearClip()}>●</button> clip
-        <span class="dim">· <span data-tip="term.peak" tabindex="0">peak</span> <span class="num">${slm && slm.peak !== null ? num(slm.peak, 1) : '—'}</span></span></div>` : null}
+        <span class="dim">· <span data-tip="term.peak" tabindex="0">peak</span> <span class="num">${(() => { const r = read('peak'); return r.value !== null && r.value !== undefined ? `${num(r.value, 1)}${r.spl ? ` ${r.unit}` : ''}` : '—'; })()}</span></span></div>` : null}
   </div>`;
 }
 
@@ -208,12 +249,20 @@ function useDockHeightVar() {
 export function Dock() {
   const dockRef = useDockHeightVar();
   const size = useStore((s) => s.ui.dockSize || (typeof window !== 'undefined' && (s.ui.vh ?? window.innerHeight) >= 820 && (s.ui.vw ?? window.innerWidth) >= 900 ? 'normal' : 'strip'));   // §15.3
+  // §15.3: the user's explicit `normal` wins, but as an overlay when it wouldn't leave 360 px for the main area
+  // (top bar 44 + guide 32 + status bar 24 + dock 200/160 at < 1024 wide)
+  const overlay = useStore((s) => {
+    if (s.ui.dockSize !== 'normal' || typeof window === 'undefined') return false;
+    const vh = s.ui.vh ?? window.innerHeight, vw = s.ui.vw ?? window.innerWidth;
+    return vh - 100 - (vw < 1024 ? 160 : 200) < 360;
+  });
   const open = useStore((s) => s.audio.status === 'open');
   const adapterKind = useStore((s) => s.audio.adapterKind);
   const hasSession = useStore((s) => !!s.session);
   const route = useStore((s) => s.route);
   const ctxKey = useStore((s) => `${s.route}|${s.design.selectedId}|${s.design.compareId}|${Object.keys(s.designs || {}).length}|${(s.session?.designIds || []).join(',')}|${Object.values(s.designs || {}).map((d) => d.result?.createdAt).join(',')}`);
   const [live, setLive] = useState(null);
+  const [liveGen, setLiveGen] = useState(0);   // a new live pipeline per subscription (weighting/time change, reopen)
   const splSetting = useStore((s) => s.ui.spl || SPL_DEFAULT);
   const hidden = useRef(false);
   useEffect(() => {
@@ -222,12 +271,14 @@ export function Dock() {
     let amb;   // BUG-044: the live worker's ambient status ('ok' | 'stale' | 'missing') for Setup §5, only on change
     const sub = subscribeLive(services.audio.adapter, (x) => {
       if (x.meter) for (const fn of liveMeterListeners) fn(x.meter);
+      if (x.slm) for (const fn of liveSlmListeners) fn(x.slm, x.rta || null);
       const st = x.rta && x.rta.ambient ? x.rta.ambient.status : undefined;
       if (st !== undefined && st !== amb) { amb = st; store.set((s) => ({ ...s, audio: { ...s.audio, liveAmbient: st } })); }
       const t = performance.now(); if (hidden.current || t - last < 66) return; last = t; setLive(x);
     },   // ≤ 15 fps
       { weighting: splSetting.weighting, time: splSetting.time });
     services.live = sub;
+    setLiveGen((n) => n + 1);   // the new pipeline needs the mic cal again (SPL offset + calibrated RTA)
     const vis = () => { hidden.current = document.visibilityState === 'hidden'; };
     document.addEventListener('visibilitychange', vis);
     return () => { sub.unsubscribe(); services.live = null; store.set((s) => ({ ...s, audio: { ...s.audio, liveAmbient: null } })); document.removeEventListener('visibilitychange', vis); };
@@ -273,7 +324,7 @@ export function Dock() {
   }, [ltRun, ltEv, ltOut]);
   const ctx = (route === 'dashboard' ? ctx0 : ltCtx || ctx0) || takeCtx;
   const micCal = useStore((s) => (s.micCal && s.session && s.micCal.id === s.session.setup.micCalId ? s.micCal : null));
-  useEffect(() => { const l = services.live; if (l && l.setMicCal) { try { l.setMicCal(micCal || null); } catch { /* cal is display-only */ } } }, [micCal, live && live.source]);
+  useEffect(() => { const l = services.live; if (l && l.setMicCal) { try { l.setMicCal(micCal || null); } catch { /* cal is display-only */ } } }, [micCal, live && live.source, liveGen]);
   const runStimulus = useStore((s) => (s.measure.phase === 'playing' || s.measure.phase === 'countdown' ? s.measure.monitor?.stimulus : null));
   // UX R4: the playing output's "output (digital)" line also for pink programs (level check, identify, ladder steps)
   const pinkKey = useStore((s) => {
@@ -408,11 +459,11 @@ export function Dock() {
             <${DashCaption} id="response" />
             <div class="dash-plot">${respPlot}</div></div>
         </div>
-        <aside class="dash-positions" aria-label="Positions"><${PositionList} caption=${html`<${DashCaption} id="positions" />`} /></aside>
+        <aside class="dash-positions" aria-label="Positions"><${PositionList} caption=${html`<${DashCaption} id="positions" />`} /><${RemeasureButton} /></aside>
       </div>
     </section>`;
   }
-  return html`<section ref=${dockRef} class=${`dock ${size}`} aria-label="Monitor dock" data-testid="dock" data-size=${size}>
+  return html`<section ref=${dockRef} class=${`dock ${size}${overlay ? ' overlay' : ''}`} aria-label="Monitor dock" data-testid="dock" data-size=${size} data-overlay=${overlay ? 'true' : undefined}>
     <${SplBlock} live=${live} size=${size} />
     <div class="dock-pane">
       <div class="dock-head small">

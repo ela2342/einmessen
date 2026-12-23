@@ -42,7 +42,9 @@ export function createRoomNoiseService({ store, audio, getEngine, getLive = () =
     if (r && !r.ok && (r.code === 'aborted' || my.signal.aborted)) { setRn({ phase: 'cancelled', error: null }); return { ok: false, cancelled: true }; }
     if (!r || !r.ok) { setRn({ phase: 'failed', error: `Recording failed: ${r?.message || r?.code || 'unknown'}` }); return { ok: false, reason: r?.message }; }
     const rn = { dbfsRms: r.dbfsRms, spectrum: Float32Array.from(r.spectrum), fHz: Float32Array.from(r.fHz), bands: r.bands || 3, at: r.at || new Date().toISOString(),
-      calibrated: !!r.calibrated && !!r.micCalSha, micCalSha: r.calibrated ? r.micCalSha || null : null, ...(r.live ? { live: true } : {}) };
+      calibrated: !!r.calibrated && !!r.micCalSha, micCalSha: r.calibrated ? r.micCalSha || null : null, ...(r.live ? { live: true } : {}),
+      // E-80 (display only): A-weighted broadband in dBFS, and ≈ dB(A) SPL when a cal file gives an offset
+      ...(Number.isFinite(r.dbaFs) ? { dbaFs: r.dbaFs } : {}), ...(r.spl && Number.isFinite(r.spl.dbA) ? { spl: { dbA: r.spl.dbA, status: r.spl.status || 'provisional' } } : {}) };
     store.set((s) => (s.session ? { ...s, session: { ...s.session, roomNoise: rn } } : s));
     setRn({ phase: 'done', error: null });
     return { ok: true, roomNoise: rn };

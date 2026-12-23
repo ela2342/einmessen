@@ -50,7 +50,10 @@ export function subscribeLive(adapter, cb, { now = () => Date.now(), weighting =
     const offS = live.subscribe({ layer: 'slm', weighting, timeWeighting: time }, (e) => {
       if (e.lcpeakDbfs !== null && e.lcpeakDbfs !== undefined && e.lcpeakDbfs >= -1) clipAt = e.at ?? now();
       peak = e.lcpeakDbfs ?? peak;
-      slm = { ls: e.levelDbfs, leq: e.leqDbfs, peak, since, clipAt, splOffsetDb: e.splOffsetDb ?? null, weighting: e.weighting, timeWeighting: e.timeWeighting };
+      slm = { ls: e.levelDbfs, leq: e.leqDbfs, peak, since, clipAt, splOffsetDb: e.splOffsetDb ?? null, weighting: e.weighting, timeWeighting: e.timeWeighting,
+        // E-80 (display only): dB SPL from the cal file; status 'provisional' | 'verified' | null (dBFS only)
+        splStatus: e.splStatus ?? null, spl: e.spl ?? null, splWarnings: Array.isArray(e.splWarnings) ? e.splWarnings : [],
+        leq10sDbfs: e.leq10sDbfs ?? null, leq10sPartial: e.leq10sPartial ?? null, leqT: e.leqT ?? null };   // rolling Leq_T (DIN 15905-5 preset)
       emit();
     });
     // the live RTA arrives already calibrated when a cal is set (calibrated + micCalSha): plot as source 'live', never applyCal

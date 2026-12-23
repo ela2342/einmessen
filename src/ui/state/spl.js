@@ -1,0 +1,74 @@
+// E-80 / D-052 display of sound level (ux-spec §10.2.1, §12.2): what the SPL block shows for the engine's 'slm' event.
+// The calibration state is part of the number, never only colour: '≈ dB(A)' (from the cal file, not yet verified),
+// 'dB(A)' (verified), or dBFS only ('relative — no SPL calibration'). DISPLAY ONLY: every safety value stays dBFS.
+// Pure (no DOM, no store): Node-testable.
+
+const SLOT_SPL = { ls: 'levelDb', leq: 'leqDb', peak: 'lcpeakDb' };
+/** dBFS / dB SPL of a slot; 'leq30' = the rolling LAeq,30 min (engine leqT[30]). */
+const slotDbfs = (slm, slot) => (slot === 'leq30' ? slm?.leqT?.[30]?.dbfs : slm?.[slot]);
+const slotSpl = (slm, slot) => (slot === 'leq30' ? slm?.spl?.leqT?.[30]?.db : slm?.spl?.[SLOT_SPL[slot]]);
+
+/**
+ * @param {object|null} slm  the live slm object (services/live.js): { ls, leq, peak, splStatus, spl, splWarnings }
+ * @param {'ls'|'leq'|'peak'} slot
+ * @param {{ weighting?: 'A'|'C'|'Z', verified?: object|null }} o  verified = micCal.splVerified (method, sigma/kDb, createdAt)
+ * @returns {{ value: number|null, unit: string, approx: boolean, spl: boolean, dbfs: number|null, dbfsUnit: string,
+ *             badge: { text: string, tip: string, state: 'provisional'|'verified'|'none' } }}
+ */
+export function splReading(slm, slot, { weighting = 'A', verified = null } = {}) {
+  const w = slot === 'peak' ? 'C' : weighting;   // the peak is always C-weighted (LCpeak)
+  const dbfs = Number.isFinite(slotDbfs(slm, slot)) ? slotDbfs(slm, slot) : null;
+  const status = slm ? slm.splStatus ?? null : null;
+  const v = slotSpl(slm, slot) ?? null;
+  const dbfsUnit = `dBFS(${w})`;
+  if (!status || !Number.isFinite(v)) {
+    return { value: dbfs, unit: dbfsUnit, approx: false, spl: false, dbfs, dbfsUnit, badge: splBadge(null) };
+  }
+  const approx = status !== 'verified';
+  return { value: v, unit: `${approx ? '≈ ' : ''}dB(${w})`, approx, spl: true, dbfs, dbfsUnit, badge: splBadge(status, verified) };
+}
+
+/** The calibration badge (ux-spec §10.2.1). `verified` = micCal.splVerified when the engine reports 'verified'. */
+export function splBadge(status, verified = null) {
+  if (status === 'verified') {
+    const date = verified && verified.createdAt ? ` · ${String(verified.createdAt).slice(0, 10)}` : '';
+    const how = verified && verified.method === 'calibrator' ? `calibrator, ${verified.note || '94 dB @ 1 kHz'}` : 'verified against REW, ±1 dB';
+    return { text: `dB SPL (${how})${date}`, tip: 'term.db-spl', state: 'verified' };
+  }
+  if (status === 'provisional') return { text: '≈ dB SPL (from the cal file, not yet verified)', tip: 'term.spl-estimate', state: 'provisional' };
+  return { text: 'relative — no SPL calibration', tip: 'term.db-rel', state: 'none' };
+}
+
+/** Display lines for the engine's SPL warnings (SPL_WARNING_TEXTS from the engine; unknown codes as they are). */
+export function splWarningLines(codes = [], texts = {}) {
+  return (codes || []).map((c) => {
+    const t = texts[c];
+    return t ? `${t.charAt(0).toUpperCase()}${t.slice(1)}.` : String(c);
+  });
+}
+
+/** DIN 15905-5 preset (ux-spec §10.2.1, D-039): the two limit lines. */
+export const DIN_LIMITS = Object.freeze([
+  Object.freeze({ id: 'laeq30', slot: 'leq30', label: 'LAeq,30', limit: 99, unit: 'dB(A)', weighting: 'A' }),
+  Object.freeze({ id: 'lcpeak', slot: 'peak', label: 'LCpeak', limit: 135, unit: 'dB(C)', weighting: 'C' }),
+]);
+export const DIN_WARN_DB = 3;
+
+/**
+ * The DIN limit lines for the live slm. Limits compare in dB SPL only once SPL is verified; before that each line reads
+ * "limits need verified SPL" with no margin. Within 3 dB → warn, above → error, always with text, never colour only.
+ * → [{ id, label, limit, unit, state: 'ok'|'warn'|'error'|'needs-spl'|'none', text, partial }]
+ */
+export function dinLimitLines(slm) {
+  return DIN_LIMITS.map((l) => {
+    const base = { id: l.id, label: l.label, limit: l.limit, unit: l.unit, partial: l.slot === 'leq30' ? !!slm?.spl?.leqT?.[30]?.partial || !!slm?.leqT?.[30]?.partial : false };
+    const lim = `≤ ${l.limit} ${l.unit} ${l.label}`;
+    if (!slm || slm.splStatus !== 'verified') return { ...base, state: 'needs-spl', text: `${lim} · limits need verified SPL` };
+    const v = slotSpl(slm, l.slot);
+    if (!Number.isFinite(v)) return { ...base, state: 'none', text: `${lim} · —` };
+    const d = v - l.limit;
+    const r = (x) => `${x >= 0 ? '+' : '−'}${Math.abs(x).toFixed(1)}`;
+    if (d > 0) return { ...base, state: 'error', margin: d, text: `${lim} · ${l.label} ${r(d)} dB above limit` };
+    return { ...base, state: d > -DIN_WARN_DB ? 'warn' : 'ok', margin: d, text: `${lim} · ${l.label} ${r(d)} dB to limit` };
+  });
+}
