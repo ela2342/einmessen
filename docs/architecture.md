@@ -1367,6 +1367,14 @@ channels + watchdogs.
   exported taps + meta), createdAt, files: [{ name, sha256 }] }` — metadata only, no blobs. The UI can then say "files you
   exported are older than the current design". Session export includes these records; ID_REFERENCES gain
   `export.id/sessionId/designId`.
+- **Takes in the store (worker-ui plan, ratified 2026-12-23):** `Measurement.take` = int ≥ 1 per position, never reused
+  (next = max + 1), **only for `kind: 'design'`** (verify measurements stay unnumbered); `session.measurementIds` lists all
+  takes; Keep never deletes the old take and sets the new one active. **Migration is read-time only** (no rewrite on load):
+  records without `take` read as 1, a missing `activeTakeId` reads as null → `activeTakes()` picks the newest; the next user
+  write persists both. A dangling `activeTakeId` (deleted take) falls back to the newest **with a visible info note** on
+  the position. Design inputs = active take per included position (invalid/unverified excluded unless overridden);
+  Analyze/dashboard/Measure rail show the active take. Until take deletion/raw-drop exists (US-011 step 5) storage grows per
+  re-measure; the quota indicator (§13.4 Storage) shows it.
 - **Contract details (worker-engine questions, ratified 2026-12-23):**
   - **Setup hash** (sync FNV-1a, not a security hash): canonical JSON over `{ sampleRate, micCalId, topology-or-
     topologyFromChannels }` restricted to what changes results — drivers `{ id, out, band, way, protectionHpHz, trimDb,
