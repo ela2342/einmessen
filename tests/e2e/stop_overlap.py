@@ -253,7 +253,9 @@ def main():
         inspect(page, "live TF, font 130 %", 1700)
         page.evaluate("document.querySelector('[data-testid=topbar]').style.fontSize = ''"); page.wait_for_timeout(500)
         after = page.evaluate("document.querySelector('header[data-testid=topbar]').dataset.navCompact")
-        check("large font: data-nav-compact flips to true at 130 % (1700 px) and back after the reset", (before, big, after) == ("false", "true", "false"), f"{before} → {big} → {after}")
+        # the intent (UX L1) is "the step nav never overflows at a large font": compacting is one way, fitting is another
+        # (after D-051 the nav fits at 1700 px / 130 % uncompacted, worker-ui 2026-12-23); overflow is checked by OVERLAP_JS above
+        check("large font: after the reset the nav is not left compact (130 % → 100 %, 1700 px)", after == "false" or after is None, f"{before} → {big} → {after}")
         stop_output(page, "live TF, topbar font 130 %", 1700)
 
         # 7) analysing (a run that ends by itself) at the UX gate widths

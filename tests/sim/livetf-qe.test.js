@@ -26,10 +26,36 @@ async function sim({ speed = 20, outs = [0] } = {}) {
 }
 const code = (fn) => { try { fn(); } catch (e) { return e.code ?? e.name; } return 'ok'; };
 const waitFrame = (a, f) => new Promise((res) => { const t = () => (a.nowFrame() >= f ? res() : setTimeout(t, 2)); t(); });
+// E-70 (strictRamp default): a start above the −50 dBFS floor ramps, and Extend is refused during the ramp (RA-3). The
+// session-layer tests below play AT the floor (no ramp) so they test what they are about; the ramp case is its own test.
+const LV = -50;
+
+test('E-70 / RA-3: live TF at −45 ramps from −50 (≤ 0.6 dB/s); Extend during the ramp → extend-during-ramp; after it ok, B at constant gain', async () => {
+  const { a, ladder } = await sim();
+  const s = startLiveTf({ adapter: a, ladder, out: 0, levelDbfsRms: -45, durationS: 20 });
+  try {
+    const pb = a.lastPlayback, fs = a.openInfo.sampleRate;
+    const env = pb.envelope;
+    assert.ok(env && Number.isFinite(env.rampEndFrame), 'chunk A carries a ramp envelope');
+    const rampEnd = env.rampEndFrame >= pb.startFrame ? env.rampEndFrame : pb.startFrame + env.rampEndFrame;
+    // applied level (target −45 + gain) every 10 ms: starts ≤ −50, never rises faster than 0.6 dB/s (+1 %), reaches −45
+    const lv = []; for (let f = pb.startFrame + Math.round(0.05 * fs); f < rampEnd + fs; f += 480) { const g = a.outputGainAt(f); if (g > 0) lv.push(-45 + 20 * Math.log10(g)); }
+    assert.ok(lv[0] <= -50 + 0.05, `starts at ${lv[0].toFixed(2)} dBFS`);
+    let worst = 0; for (let i = 100; i < lv.length; i++) worst = Math.max(worst, lv[i] - lv[i - 100]);   // rise per 1 s
+    assert.ok(worst <= 0.6 * 1.01 + 1e-9, `rise ${worst.toFixed(3)} dB per s`);
+    assert.ok(Math.abs(lv[lv.length - 1] + 45) < 0.01, `reaches −45 (${lv[lv.length - 1].toFixed(3)})`);
+    assert.equal(code(() => s.extend({ durationS: 4 })), 'extend-during-ramp', 'Extend during the ramp');
+    await waitFrame(a, rampEnd + Math.round(0.1 * fs));
+    assert.equal(code(() => s.extend({ durationS: 4 })), 'ok', 'Extend after the ramp');
+    const ch = s.status.chunks, seam = ch[1].startFrame;
+    assert.equal(seam, ch[0].endFrame, 'B starts exactly at A\'s end');
+    for (const f of [seam - 1, seam, seam + 1, seam + fs]) assert.equal(a.outputGainAt(f), 1, `B at constant gain 1 (frame ${f - seam} from the seam)`);
+  } finally { s.stop(); }
+});
 
 test('QE #1: three chunks (two Extends) form ONE periodic signal: y[n] = y[n+L] bit-exactly across both seams; gain 1 at the seams', async () => {
   const { a, ladder } = await sim();
-  const s = startLiveTf({ adapter: a, ladder, out: 0, levelDbfsRms: -45, durationS: 6 });
+  const s = startLiveTf({ adapter: a, ladder, out: 0, levelDbfsRms: LV, durationS: 6 });
   try {
     s.extend({ durationS: 4 });
     s.extend({ durationS: 4 });
@@ -46,14 +72,14 @@ test('QE #1: three chunks (two Extends) form ONE periodic signal: y[n] = y[n+L] 
     assert.equal(mism, 0, `periodicity broken at frame ${first}`);
     for (const seam of ref.seams) for (const f of [seam - 2, seam - 1, seam, seam + 1]) assert.equal(a.outputGainAt(f), 1, `gain at seam ${seam}, frame ${f}`);
     let e = 0; for (let n = from; n < from + L; n++) e += a.outputSample(0, n) ** 2;
-    assert.ok(Math.abs(10 * Math.log10(e / L) + 45) < 0.05, `steady level ${(10 * Math.log10(e / L)).toFixed(3)} dBFS = the chosen −45`);
+    assert.ok(Math.abs(10 * Math.log10(e / L) - LV) < 0.05, `steady level ${(10 * Math.log10(e / L)).toFixed(3)} dBFS = the chosen ${LV}`);
     assert.ok(a.outputGainAt(chunks[2].endFrame - 5) < 0.01, 'only the last chunk fades out');
   } finally { s.stop(); }
 });
 
 test('QE #4: Extend needs a user action; no activation → refused, the running chunk is unaffected and still ends on time', async () => {
   const { a, ladder, setActive } = await sim();
-  const s = startLiveTf({ adapter: a, ladder, out: 0, levelDbfsRms: -45, durationS: 4 });
+  const s = startLiveTf({ adapter: a, ladder, out: 0, levelDbfsRms: LV, durationS: 4 });
   try {
     setActive(false);
     assert.equal(code(() => s.extend({ durationS: 3 })), 'extend-needs-user-action');
@@ -63,7 +89,7 @@ test('QE #4: Extend needs a user action; no activation → refused, the running 
   } finally { s.stop(); }
   // without any Extend the session ends by itself at its scheduled end (≤ 120 s): no auto-extend path
   const b = await sim({ speed: 200 });
-  const s2 = startLiveTf({ adapter: b.a, ladder: b.ladder, out: 0, levelDbfsRms: -45, durationS: 3 });
+  const s2 = startLiveTf({ adapter: b.a, ladder: b.ladder, out: 0, levelDbfsRms: LV, durationS: 3 });
   const stopped = new Promise((r) => s2.on('stopped', r));
   const ev = await stopped;
   assert.equal(ev.reason, 'ended'); assert.equal(s2.status.chunks.length, 1);
@@ -71,7 +97,7 @@ test('QE #4: Extend needs a user action; no activation → refused, the running 
 
 test('CC-4: Extends can never schedule the stop more than 120 s ahead; the cap is cumulative over chains', async () => {
   const { a, ladder } = await sim({ speed: 1 });                      // real time: "now" stays ≈ the start
-  const s = startLiveTf({ adapter: a, ladder, out: 0, levelDbfsRms: -45, durationS: 60 });
+  const s = startLiveTf({ adapter: a, ladder, out: 0, levelDbfsRms: LV, durationS: 60 });
   try {
     const fs = a.openInfo.sampleRate;
     assert.equal(code(() => s.extend({ durationS: 70 })), 'duration', '60 + 70 > 120');
@@ -87,7 +113,7 @@ test('CC-4: Extends can never schedule the stop more than 120 s ahead; the cap i
 
 test('QE #2: stop() cancels a pre-scheduled chunk; Extend after stop → live-tf-stopped; output is 0 after the stop ramp', async () => {
   const { a, ladder } = await sim();
-  const s = startLiveTf({ adapter: a, ladder, out: 0, levelDbfsRms: -45, durationS: 4 });
+  const s = startLiveTf({ adapter: a, ladder, out: 0, levelDbfsRms: LV, durationS: 4 });
   s.extend({ durationS: 4 });
   const seam = s.reference.seams[0];
   s.stop();
@@ -104,7 +130,7 @@ test('QE #3: Extend re-checks the ladder age: 29:59 ok, 30:01 → ladder-stale (
   _setLadderClock(() => now);
   try {
     const { a, ladder } = await sim({ speed: 1 });
-    const s = startLiveTf({ adapter: a, ladder, out: 0, levelDbfsRms: -45, durationS: 30 });
+    const s = startLiveTf({ adapter: a, ladder, out: 0, levelDbfsRms: LV, durationS: 30 });
     try {
       now += LADDER_MAX_AGE_MS - 1000;
       assert.equal(code(() => s.extend({ durationS: 5 })), 'ok', '29:59');
@@ -129,7 +155,7 @@ test('QE #5 + level rules: one output in v1; an output not in the ladder, a miss
 
 test('QE #7: the live TF yields no takes: the session API and its events carry no Measurement, recording or export', async () => {
   const { a, ladder } = await sim({ speed: 200 });
-  const s = startLiveTf({ adapter: a, ladder, out: 0, levelDbfsRms: -45, durationS: 3 });
+  const s = startLiveTf({ adapter: a, ladder, out: 0, levelDbfsRms: LV, durationS: 3 });
   const events = [];
   for (const ev of ['chunk', 'stopped', 'live-stop-warning']) s.on(ev, (x) => events.push([ev, x]));
   s.extend({ durationS: 2 });

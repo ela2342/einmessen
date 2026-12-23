@@ -177,7 +177,7 @@ test('E-54b: STOP less than 50 ms before the seam → the next chunk never start
   const plan = buildPlan({ channels: [{ out: 0, role: 'o0', kind: 'main' }] });
   const lad = await runLevelLadder({ adapter: a, client: createEngineClient({ mode: 'inline' }), channels: plan.channels });
   assert.equal(lad.ok, true);
-  const s = startLiveTf({ adapter: a, ladder: lad.handle, out: 0, levelDbfsRms: -45, durationS: 3 });
+  const s = startLiveTf({ adapter: a, ladder: lad.handle, out: 0, levelDbfsRms: -50, durationS: 3 });   // E-70: at the floor (no ramp), so Extend is allowed at once (RA-3)
   s.extend({ durationS: 3 });
   const seam = s.reference.seams[0], fs2 = a.openInfo.sampleRate, target = seam - Math.round(0.03 * fs2);
   await new Promise((r) => { const t = () => (a.nowFrame() >= target ? r() : setTimeout(t, 1)); t(); });

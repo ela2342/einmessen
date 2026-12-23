@@ -131,9 +131,23 @@ test('SP-8 narrow band / sine-like stimulus refused', () => {
   rejects(() => plan3({ validBandHz: [990, 1000] }), 'band', 'validBandHz narrowed');
 });
 
-const sameAs = (got, ref, what) => {   // bit-identical Float32 buffers per out
-  for (const [k, v] of ref.buffers) assert.deepEqual(Buffer.from(got.buffers.get(k).buffer, got.buffers.get(k).byteOffset, got.buffers.get(k).byteLength),
-    Buffer.from(v.buffer, v.byteOffset, v.byteLength), `${what}: out ${k} differs from the regenerated program`);
+// bit-identical Float32 buffers per out. E-70 (strictRamp): the checked program carries the governor's preamble in front, so
+// the regenerated content sits at [preambleFrames, …); the preamble itself must never hold a sample louder than the content.
+// Compared with Buffer.equals (never assert.deepEqual on multi-MB arrays: its diff got the process SIGKILLed, worker-engine).
+const sameAs = (got, ref, what) => {
+  const pf = got.preambleFrames ?? 0;
+  assert.ok(Number.isInteger(pf) && pf >= 0, `${what}: preambleFrames ${pf}`);
+  for (const [k, v] of ref.buffers) {
+    const g = got.buffers.get(k);
+    assert.ok(g instanceof Float32Array, `${what}: out ${k} present`);
+    assert.equal(g.length, pf + v.length, `${what}: out ${k} length = preamble ${pf} + content ${v.length}`);
+    const same = Buffer.from(g.buffer, g.byteOffset + pf * 4, v.length * 4).equals(Buffer.from(v.buffer, v.byteOffset, v.byteLength));
+    assert.ok(same, `${what}: out ${k} content differs from the regenerated program`);
+    let pk = 0, pp = 0;
+    for (let i = 0; i < v.length; i++) pk = Math.max(pk, Math.abs(v[i]));
+    for (let i = 0; i < pf; i++) pp = Math.max(pp, Math.abs(g[i]));
+    assert.ok(pp <= pk, `${what}: out ${k} preamble peak ${pp} > content peak ${pk}`);
+  }
 };
 
 test('SP-9 lying Map subclass: get() lie → provenance; iteration lie → passes, but only the regenerated program is returned', () => {

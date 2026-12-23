@@ -115,8 +115,9 @@ test('the live WebAudio adapter refuses verify before any output, unconditionall
   const call = wa.indexOf('assertLiveVerifyAllowed(program');
   assert.ok(call > 0, 'play() calls assertLiveVerifyAllowed on the checked program');
   const after = wa.slice(call);
-  for (const sched of ['.start(', 'resolveLadderExpectation(']) {
-    const j = after.indexOf(sched);
+  // E-70: the adapters resolve the watchdog via resolveLadderWatch() (resolveLadderExpectation stays exported, same number)
+  for (const sched of [/\.start\(/, /resolveLadder(Expectation|Watch)\(/]) {
+    const j = after.search(sched);
     assert.ok(j > 0, `${sched} comes after the verify gate in play()`);
   }
   assert.doesNotMatch(gate.replace(/\/\/.*$/gm, ''), /webdriver/, 'no automation heuristic in the gate');
