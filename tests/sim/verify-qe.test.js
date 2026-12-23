@@ -96,9 +96,28 @@ test('feed map: a verify handle is bound to the map it was laddered with; a chan
   assert.ok(c !== 'ok', `old handle with a plan for the new map: ${c}`);
 });
 
-test('the live WebAudio adapter refuses verify before any output (static: the refusal is unconditional, not a webdriver check)', () => {
-  const src = readFileSync(new URL('../../src/engine/io/webaudio.js', import.meta.url), 'utf8');
-  assert.match(src, /verify-supervised-only/, 'the code is raised in the WebAudio adapter');
-  const i = src.indexOf('verify-supervised-only'), ctxSrc = src.slice(Math.max(0, i - 600), i);
-  assert.doesNotMatch(ctxSrc, /navigator\.webdriver/, 'the refusal must not depend on navigator.webdriver (team-lead 2026-12-23: unconditional)');
+test('the live WebAudio adapter refuses verify before any output, unconditionally (D-046 / BUG-036)', async () => {
+  const { verifyGate, programKind, assertLiveVerifyAllowed } = await import('../../src/engine/io/verify-gate.js');
+  const { STRICT_POLICY } = await import('../../src/engine/index.js');
+  // the gate: verify plans and verify ladder steps are refused under ANY policy; nothing else is affected
+  for (const policy of [STRICT_POLICY, { kind: 'owner-unlock' }, null, undefined]) {
+    assert.equal(verifyGate(policy, 'verify-plan'), 'verify-supervised-only');
+    assert.equal(verifyGate(policy, 'verify-step'), 'verify-supervised-only');
+    for (const k of ['design-plan', 'pink', 'live-tf', 'preview']) assert.equal(verifyGate(policy, k), null, k);
+  }
+  // classification from the governor-checked provenance (a verify step stays a verify step even with a falsy input id)
+  assert.equal(programKind({ kind: 'plan', plan: { kind: 'verify' } }), 'verify-plan');
+  for (const id of ['in-L', '', null, 0]) assert.equal(programKind({ kind: 'pink', verifyInputId: id }), 'verify-step', `verifyInputId ${JSON.stringify(id)}`);
+  assert.throws(() => assertLiveVerifyAllowed({ provenance: { kind: 'pink', verifyInputId: 'in-L' } }, STRICT_POLICY), (e) => e.code === 'verify-supervised-only');
+  // the WebAudio adapter calls it in play() before anything is scheduled, and nothing depends on navigator.webdriver
+  const wa = readFileSync(new URL('../../src/engine/io/webaudio.js', import.meta.url), 'utf8');
+  const gate = readFileSync(new URL('../../src/engine/io/verify-gate.js', import.meta.url), 'utf8');
+  const call = wa.indexOf('assertLiveVerifyAllowed(program');
+  assert.ok(call > 0, 'play() calls assertLiveVerifyAllowed on the checked program');
+  const after = wa.slice(call);
+  for (const sched of ['.start(', 'resolveLadderExpectation(']) {
+    const j = after.indexOf(sched);
+    assert.ok(j > 0, `${sched} comes after the verify gate in play()`);
+  }
+  assert.doesNotMatch(gate.replace(/\/\/.*$/gm, ''), /webdriver/, 'no automation heuristic in the gate');
 });

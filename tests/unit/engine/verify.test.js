@@ -91,10 +91,17 @@ test('D-046 amended: the governor/sim allow verify under strict (the live refusa
   assert.throws(() => g2.check(programFromPlan(vplan([{ out: 1, kind: 'main', inputId: 'in-M' }])), CTX), (e) => e.code === 'feed-map-mismatch' && /F-114/.test(e.message));
   const { SAFETY_ERROR_CODES: C } = await import('../../../src/contracts/safety.js');
   assert.equal(C['verify-tweeter-supervised-only'], undefined);
-  // the WebAudio adapter refuses live verify under strict/webdriver before any output (static: not instantiable in Node)
+  // D-046: the live gate is unconditional (pure function), and the WebAudio adapter calls it before the ladder/scheduling
+  const { assertLiveVerifyAllowed } = await import('../../../src/engine/io/verify-gate.js');
+  assert.throws(() => assertLiveVerifyAllowed(programFromPlan(vplan([{ out: 0, kind: 'main', inputId: 'in-M' }]))), (e) => e.code === 'verify-supervised-only');
+  assert.throws(() => assertLiveVerifyAllowed(pinkProgram({ out: 0, levelDbfsRms: -50, durationS: 2, verifyInputId: 'in-M' })), (e) => e.code === 'verify-supervised-only');
+  assertLiveVerifyAllowed(pinkProgram({ out: 0, levelDbfsRms: -50, durationS: 2 }));
+  assertLiveVerifyAllowed(programFromPlan(buildPlan({ channels: [{ out: 0, kind: 'main' }] })));
   const src = readFileSync(new URL('../../../src/engine/io/webaudio.js', import.meta.url), 'utf8');
-  assert.match(src, /governor\.policy\.kind === 'strict' \|\| globalThis\.navigator\?\.webdriver === true\)\)\s*throw new SafetyError\('verify-supervised-only'/);
-  assert.ok(src.indexOf("'verify-supervised-only'") < src.indexOf('resolveLadderExpectation(ladder, program, adapter)'), 'refused before the ladder and before scheduling');
+  const play = src.slice(src.indexOf('    play(program, { startFrame, ladder } = {}) {'), src.indexOf('    extend(handle'));
+  const gate = play.indexOf('assertLiveVerifyAllowed(program, governor.policy);'), check = play.indexOf('governor.check('), lad = play.indexOf('resolveLadderExpectation('), sched = play.indexOf('scheduleChunk(');
+  assert.ok(check >= 0 && gate > check && gate < lad && gate < sched, 'gate on the governor-checked program, before the ladder and scheduling');
+  assert.doesNotMatch(src, /webdriver/);
 });
 
 test('owner profile (not strict): F-114 — an input feeding only mid/high runs with its required HP; mixed inputs are free after the probe', () => {
@@ -152,4 +159,78 @@ test('F-114 probe (owner profile): an input with a tweeter gets the probe HP (it
   assert.equal(played[0].stimulusHpHz, 900, 'probe at the confirmed tweeter limit');
   assert.ok(played.slice(1).every((p) => p.stimulusHpHz === null), 'full band only after plausibility passed');
   await a.close();
+});
+
+test('ladderSummary.at is wall-clock time (worker-ui); the 30 min expiry uses the monotonic clock', async () => {
+  const { ladderSummary } = await import('../../../src/engine/ladder.js');
+  const a = createSimAdapter({ room: 'ideal', speed: 400 }); await a.open(); a.governor.arm(a.deviceKey(), { topology: stereo() });
+  const t0 = Date.now(), h = await withLadder(a, [{ out: 0, kind: 'main' }]);
+  const at = Date.parse(ladderSummary(h).at);
+  assert.ok(at >= t0 - 1000 && at <= Date.now() + 1000, `summary at ${ladderSummary(h).at}`);
+  await a.close();
+});
+
+test('BUG-036: verifyGate is behavioural for every policy × program kind; the WebAudio play() path (plans AND ladder steps) calls it before scheduling', async () => {
+  const { verifyGate, programKind, assertLiveVerifyAllowed } = await import('../../../src/engine/io/verify-gate.js');
+  const { STRICT_POLICY } = await import('../../../src/engine/io/safety-policy.js');
+  const policies = [STRICT_POLICY, createSafetyPolicy({ capDbfsRms: -30, channels: [0, 1, 2, 3] }), null];
+  const kinds = { 'design-plan': null, 'verify-plan': 'verify-supervised-only', pink: null, 'verify-step': 'verify-supervised-only', 'live-tf': null, preview: null, unknown: null };
+  for (const p of policies) for (const [k, want] of Object.entries(kinds)) assert.equal(verifyGate(p, k), want, `${p?.kind ?? 'none'} × ${k}`);
+  // programKind on real programs (the ladder step is what runLevelLadder plays for verify channels)
+  const { liveTfProgram } = await import('../../../src/engine/io/adapter.js');
+  assert.equal(programKind(programFromPlan(vplan(vchans)).provenance), 'verify-plan');
+  assert.equal(programKind(programFromPlan(buildPlan({ channels: [{ out: 0, kind: 'main' }] })).provenance), 'design-plan');
+  assert.equal(programKind(pinkProgram({ out: 0, levelDbfsRms: -50, durationS: 2, verifyInputId: 'in-L' }).provenance), 'verify-step');
+  assert.equal(programKind(pinkProgram({ out: 0, levelDbfsRms: -50, durationS: 2 }).provenance), 'pink');
+  assert.equal(programKind(liveTfProgram({ out: 0, levelDbfsRms: -40, durationS: 5 }).provenance), 'live-tf');
+  for (const p of policies) assert.throws(() => assertLiveVerifyAllowed(pinkProgram({ out: 0, levelDbfsRms: -50, durationS: 2, verifyInputId: 'in-L' }), p), (e) => e.code === 'verify-supervised-only');
+  // static: play() is the only scheduling entry for plans and ladder steps (runLevelLadder → adapter.play); extend() only continues live-TF chunks
+  const src = readFileSync(new URL('../../../src/engine/io/webaudio.js', import.meta.url), 'utf8');
+  const play = src.slice(src.indexOf('    play(program, { startFrame, ladder } = {}) {'), src.indexOf('    extend(handle'));
+  assert.ok(play.indexOf('assertLiveVerifyAllowed(program, governor.policy);') > play.indexOf('governor.check(') && play.indexOf('assertLiveVerifyAllowed(') < play.indexOf('scheduleChunk('));
+  const ext = src.slice(src.indexOf('    extend(handle'), src.indexOf('    /** Live-analysis port'));
+  assert.match(ext, /liveTfProgram\(/, 'extend builds only live-TF continuations');
+  assert.equal((src.match(/scheduleChunk\(/g) ?? []).length, 3, 'scheduleChunk: definition + play + extend only');
+  const lad = readFileSync(new URL('../../../src/engine/ladder.js', import.meta.url), 'utf8');
+  assert.match(lad, /adapter\.play\(prog, \{ startFrame: start, ladder: stepHandle \}\)/, 'ladder steps go through adapter.play');
+});
+
+test('F-114 v1.27 room noise: a noisy room → verify-inconclusive after the −50 step (never a pass); with explicit consent the check repeats at −45/−40, then stops', async () => {
+  const { ROOMS } = await import('../../../src/engine/io/sim-room.js');
+  const room = { ...ROOMS.ideal, noise: { rmsDbfs: -48, color: 'white', seed: 5 } };   // white noise swamps the pink's upper bands
+  const a = createSimAdapter({ room, speed: 400 }); await a.open(); a.governor.setFeedMap({ 'in-L': 0 }); a.governor.arm(a.deviceKey(), { topology: stereo() });
+  const client = createEngineClient({ mode: 'inline' }), channels = buildPlan({ kind: 'verify', channels: [{ out: 0, kind: 'main', inputId: 'in-L' }] }).channels;
+  const played = []; const orig = a.play; a.play = (p, o) => { played.push(p.provenance.levelDbfsRms); return orig(p, o); };
+  const ref = verifyReference(predict(['in-L']));
+  const r1 = await runLevelLadder({ adapter: a, client, channels, plausibility: { reference: ref } });
+  assert.equal(r1.code, 'verify-inconclusive', JSON.stringify(r1));
+  assert.deepEqual(played, [-50]);
+  played.length = 0;
+  const r2 = await runLevelLadder({ adapter: a, client, channels, plausibility: { reference: ref, retryInconclusive: true } });
+  assert.ok(['verify-inconclusive', 'verify-implausible'].includes(r2.code) || r2.ok, JSON.stringify(r2.code));
+  assert.ok(played.every((l) => l <= -40) || r2.ok, `never above −40 before plausibility passed: ${played}`);
+  if (r2.code === 'verify-inconclusive') assert.deepEqual(played, [-50, -45, -40]);
+  await a.close();
+});
+
+test('checkPlausibility: inconclusive bands break adjacency and never count as a pass', async () => {
+  const { PLAUSIBILITY } = await import('../../../src/engine/verify.js');
+  assert.equal(PLAUSIBILITY.ambientS, 2); assert.equal(PLAUSIBILITY.noiseMarginDb, 10); assert.equal(PLAUSIBILITY.minEvaluable, 8);
+  // synthetic: the mic = stimulus exactly (flat 0 dB reference) except a +10 dB deviation on bands 2–4 kHz;
+  // ambient just below the mic in the middle of those three → the run of 3 is broken → not implausible
+  const fs = 48000, prog = pinkProgram({ out: 0, levelDbfsRms: -40, durationS: 4 });
+  const x = prog.buffers.get(0).subarray(0, fs * 3);
+  const ref = verifyReference(predict(['in-L'])).perInput['in-L'];
+  const base = checkPlausibility({ x, fs, program: prog, ref });
+  assert.equal(base.status, 'ok', 'self-consistent: mic = stimulus, flat prediction');
+  const bump = { ...ref, db: Float32Array.from(ref.db, (v, i) => (ref.fHz[i] >= 1900 && ref.fHz[i] <= 4100 ? -10 : v)) };
+  assert.equal(checkPlausibility({ x, fs, program: prog, ref: bump }).status, 'implausible');
+  const est = (await import('../../../src/engine/roomnoise.js')).NoiseEstimator;
+  const e = new est({ fs, bands: 3 }); e.push(x); const mic = e.result().spectrum;
+  const amb = Float32Array.from(mic, (v, i) => (Math.abs(ref.fHz[i] - 3150) < 200 ? v - 5 : v - 40));   // the middle band within 10 dB of the noise
+  const r = checkPlausibility({ x, fs, program: prog, ref: bump, ambient: amb });
+  assert.equal(r.status, 'ok', `adjacency broken by the inconclusive band: ${JSON.stringify(r.rows)}`);
+  assert.ok(r.inconclusive.some((f) => Math.abs(f - 3150) < 200));
+  const all = checkPlausibility({ x, fs, program: prog, ref, ambient: Float32Array.from(mic, (v) => v - 3) });
+  assert.equal(all.status, 'inconclusive', 'nothing evaluable → never a pass');
 });

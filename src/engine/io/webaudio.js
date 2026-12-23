@@ -20,6 +20,7 @@ import { resolveLadderExpectation } from '../ladder.js';
 import { SafetyError } from './safety-error.js';
 import { outputLabelAllowed, isDeployablePolicy, micInputAllowed, programmeInputAllowed } from './safety-policy.js';
 import { assertAdapterAllowed } from './audio-mode.js';
+import { assertLiveVerifyAllowed } from './verify-gate.js';
 import { GATE_HEARTBEAT_MS, GATE_PROCESSOR_NAME, CAPTURE_PROCESSOR_NAME, GATE_FADE_MS } from './gate-constants.js';
 
 const FS = 48000;
@@ -217,12 +218,7 @@ export function createWebAudioAdapter(opts = {}) {
       if (!s) throw new SafetyError('not-open', 'adapter not open');
       if (governor.policy !== s.policy || !isDeployablePolicy(governor.policy)) throw new SafetyError('policy-changed', 'safety policy changed since open(); refusing');
       program = governor.check(program, { outputLabel: s.info.outputLabel, deviceKey: s.deviceKey, maxOutChannels: s.info.maxOutChannels, sampleRate: FS });   // SP-9: only the governor's program
-      // D-046 (amended) / F-114 v1.26 / D-039.4: NO live verify under the strict (automation) profile, nor under webdriver —
-      // before any output. Verify runs only with the owner's profile, supervised; the sim adapter allows it for tests.
-      const pvv = program.provenance;
-      if (((pvv.kind === 'plan' && pvv.plan.kind === 'verify') || (pvv.kind === 'pink' && pvv.verifyInputId !== undefined))
-          && (governor.policy.kind === 'strict' || globalThis.navigator?.webdriver === true))
-        throw new SafetyError('verify-supervised-only', 'live verify runs are refused under the strict/automation profile: owner-supervised only (D-046)');
+      assertLiveVerifyAllowed(program, governor.policy);               // D-046 / BUG-036: no live verify, any policy
       const expected = resolveLadderExpectation(ladder, program, adapter);   // WD-1: computed here from the regenerated plan
       if (playing) throw new SafetyError('busy', 'already playing');
       const { ctx, master, gate } = s;

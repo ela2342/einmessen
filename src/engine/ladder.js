@@ -14,7 +14,8 @@
 
 import { pinkProgram, SafetyError } from './io/adapter.js';
 import { rfft } from './dsp/fft.js';
-import { isVerifyReference, plausibilityRules, checkPlausibility } from './verify.js';
+import { isVerifyReference, plausibilityRules, checkPlausibility, PLAUSIBILITY } from './verify.js';
+import { NoiseEstimator } from './roomnoise.js';
 
 export const LADDER_STEPS_DBFS = Object.freeze([-50, -45, -40, -35]);
 export const LADDER_STEP_S = 2, LADDER_GAP_S = 0.5, LADDER_AMBIENT_S = 1;
@@ -49,7 +50,7 @@ export function ladderSummary(handle) {
   const channels = {};
   for (const [out, c] of Object.entries(d.channels)) channels[out] = { kind: c.kind, trimDb: c.trimDb, stimulusHpHz: c.stimulusHpHz,
     refLevelDbfs: c.refLevelDbfs, ambientDbfs: db10(c.ambientMs), steps: c.steps.map((s) => ({ ...s })) };
-  return { at: new Date(d.createdAtMs).toISOString(), sampleRate: d.sampleRate, deviceKey: d.deviceKey, channels };
+  return { at: new Date(d.createdAtWallMs).toISOString(), sampleRate: d.sampleRate, deviceKey: d.deviceKey, channels };
 }
 
 function stats(x, fs, band) {
@@ -108,12 +109,9 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
                   steps: [], refLevelDbfs: null, pBroadband: null };
       result.channels[ch.out] = r;
       let prev = null;
-      const route = verify ? adapter.governor.verifyRouting(ch.inputId) : null;
-      const probeHp = route && route.feedsHigh && !route.onlyHf ? route.probeHpHz : null;
-      for (const level of steps) {
-        if (signal?.aborted) return fail('aborted', 'ladder stopped', ch, level);
-        const first = level === steps[0];
-        const hp = verify && first && probeHp !== null ? probeHp : (ch.stimulusHpHz ?? null);   // F-114 tweeter-safe probe
+      // one ladder step: play pink at `level` with HP `hp`, capture, run the safety checks; → { x, st } or a failure object
+      const playStep = async (level, hp, record) => {
+        if (signal?.aborted) return { failed: fail('aborted', 'ladder stopped', ch, level) };
         const prog = pinkProgram({ out: ch.out, levelDbfsRms: level, durationS: LADDER_STEP_S, stimulusHpHz: hp, sampleRate: fs,
                                    ...(verify ? { verifyInputId: ch.inputId } : {}) });
         const stepHandle = issue('step', { kind: 'step', ladderId, token, out: ch.out, levelDbfs: level, hpHz: hp,
@@ -123,21 +121,48 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
         const capP = captureWindow(adapter, client, start, Math.round(LADDER_STEP_S * fs));
         const pb = adapter.play(prog, { startFrame: start, ladder: stepHandle });
         const [x, how] = await Promise.all([capP.catch((e) => e), pb.done]);
-        if (tripped) return fail('watchdog-tripped', tripped.message, ch, level);
-        if (how !== 'ended' || !(x instanceof Float32Array)) return fail('aborted', 'ladder step did not complete', ch, level);
-        if (verify && first) {                                         // QE #4: implausible → no further step, ever
-          const pc = checkPlausibility({ x: x.subarray(Math.round(0.5 * fs)), fs, program: prog, ref: plausibility.reference.perInput[ch.inputId], micCal, probeHpHz: hp !== (ch.stimulusHpHz ?? null) ? hp : null, rules });
-          r.plausibility = { ok: pc.ok, offsetDb: pc.offsetDb, rows: pc.rows, probeHpHz: probeHp };
-          if (!pc.ok) { const f = fail('verify-implausible', `input ${ch.inputId}: ${pc.rows.length} band(s) > ${rules.maxDevDb} dB off the prediction (${pc.rows.map((q) => `${Math.round(q.fHz)} Hz ${q.devDb.toFixed(1)} dB`).join(', ')})`, ch, level); f.rows = pc.rows; return f; }
-        }
+        if (tripped) return { failed: fail('watchdog-tripped', tripped.message, ch, level) };
+        if (how !== 'ended' || !(x instanceof Float32Array)) return { failed: fail('aborted', 'ladder step did not complete', ch, level) };
         const st = stats(x.subarray(Math.round(0.5 * fs)), fs, band);
-        const step = { levelDbfs: level, rmsDbfs: st.rmsDbfs, peakDbfs: st.peakDbfs, inBandDbfs: db10(Math.max(st.inBand - amb.inBand, 1e-300)) };
-        r.steps.push(step); onStep({ out: ch.out, ...step });
-        if (st.peakDbfs >= -10) return fail('ladder-peak', `mic peak ${st.peakDbfs.toFixed(1)} dBFS ≥ −10 at ${level} dBFS`, ch, level);
-        if (st.rmsDbfs > -25) return fail('ladder-loud', `mic RMS ${st.rmsDbfs.toFixed(1)} dBFS > −25 at ${level} dBFS`, ch, level);
-        const sig = st.inBand - amb.inBand;
-        // the F-114 probe step has a different (HP) spectrum: the +5 dB linearity test starts with the first full-band pair
-        if (r.steps.length >= 2 && sig >= 10 * amb.inBand && !(probeHp !== null && r.steps.length === 2)) {
+        if (record) { const step = { levelDbfs: level, rmsDbfs: st.rmsDbfs, peakDbfs: st.peakDbfs, inBandDbfs: db10(Math.max(st.inBand - amb.inBand, 1e-300)) }; r.steps.push(step); onStep({ out: ch.out, ...step }); }
+        else onStep({ out: ch.out, levelDbfs: level, rmsDbfs: st.rmsDbfs, peakDbfs: st.peakDbfs, probe: true });
+        if (st.peakDbfs >= -10) return { failed: fail('ladder-peak', `mic peak ${st.peakDbfs.toFixed(1)} dBFS ≥ −10 at ${level} dBFS`, ch, level) };
+        if (st.rmsDbfs > -25) return { failed: fail('ladder-loud', `mic RMS ${st.rmsDbfs.toFixed(1)} dBFS > −25 at ${level} dBFS`, ch, level) };
+        prev = st.rmsDbfs;
+        return { x, st, prog };
+      };
+      let startIdx = 0;
+      if (verify) {
+        // F-114 v1.25/v1.27: plausibility BEFORE anything louder. Tweeter inputs: the probe (HP at the confirmed limit), then
+        // the full-band ladder restarts at −50. 'inconclusive' (too few bands above the room noise) never passes; only with
+        // the user's explicit consent (supervised) the check is repeated at −45 and −40, still with the probe.
+        const route = adapter.governor.verifyRouting(ch.inputId);
+        const probeHp = route && route.feedsHigh && !route.onlyHf ? route.probeHpHz : null;
+        const hp = probeHp ?? (ch.stimulusHpHz ?? null);
+        const ambX = await captureWindow(adapter, client, adapter.nowFrame() + Math.round(0.05 * fs), Math.round(PLAUSIBILITY.ambientS * fs));
+        const ambEst = new NoiseEstimator({ fs, bands: 3, micCal }); ambEst.push(ambX);
+        const ambient = ambEst.result().spectrum;
+        const levels = plausibility.retryInconclusive === true ? steps.filter((l) => l <= PLAUSIBILITY.maxRetryLevelDbfs) : [steps[0]];
+        let passedAt = null;
+        for (const level of levels) {
+          const res = await playStep(level, hp, probeHp === null);
+          if (res.failed) return res.failed;
+          const pc = checkPlausibility({ x: res.x.subarray(Math.round(0.5 * fs)), fs, program: res.prog, ref: plausibility.reference.perInput[ch.inputId], micCal,
+                                         probeHpHz: probeHp, ambient, rules });
+          r.plausibility = { status: pc.status, offsetDb: pc.offsetDb, rows: pc.rows, inconclusive: pc.inconclusive, evaluated: pc.evaluated, probeHpHz: probeHp, levelDbfs: level };
+          if (pc.status === 'implausible') { const f = fail('verify-implausible', `input ${ch.inputId}: ${pc.rows.length} band(s) > ${rules.maxDevDb} dB off the prediction (${pc.rows.map((q) => `${Math.round(q.fHz)} Hz ${q.devDb.toFixed(1)} dB`).join(', ')})`, ch, level); f.rows = pc.rows; return f; }
+          if (pc.status === 'ok') { passedAt = level; break; }
+          await sleepVirtual(adapter, Math.round(LADDER_GAP_S * fs));
+        }
+        if (passedAt === null) { const f = fail('verify-inconclusive', `input ${ch.inputId}: too quiet against the room noise to check the filters (${r.plausibility.evaluated} band(s) evaluable): raise nothing, check the routing`, ch, levels[levels.length - 1]); f.plausibility = r.plausibility; return f; }
+        if (probeHp !== null) { prev = null; r.steps = []; startIdx = 0; await sleepVirtual(adapter, Math.round(LADDER_GAP_S * fs)); }   // full band restarts at −50
+        else { startIdx = steps.indexOf(passedAt) + 1; r.refLevelDbfs = passedAt; await sleepVirtual(adapter, Math.round(LADDER_GAP_S * fs)); }
+      }
+      for (const level of steps.slice(startIdx)) {
+        const res = await playStep(level, ch.stimulusHpHz ?? null, true);
+        if (res.failed) return res.failed;
+        const st = res.st, sig = st.inBand - amb.inBand;
+        if (r.steps.length >= 2 && sig >= 10 * amb.inBand) {
           const prevSig = Math.pow(10, r.steps[r.steps.length - 2].inBandDbfs / 10);
           if (prevSig >= 10 * amb.inBand) {
             const d = db10(sig) - db10(prevSig);
@@ -146,13 +171,12 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
         }
         if (level === steps[steps.length - 1] && sig < 10 * amb.inBand) return fail('ladder-no-signal', 'no signal at the top step: check routing (A0)', ch, level);
         r.refLevelDbfs = level; r.pBroadband = Math.max(st.ms - amb.ms, 0);
-        prev = st.rmsDbfs;
         await sleepVirtual(adapter, Math.round(LADDER_GAP_S * fs));
       }
     }
     if (adapter.sessionToken !== token) return fail('ladder-stale', 'the audio session changed during the ladder', null, null);
     const handle = issue('run', { kind: 'run', token, deviceKey: adapter.deviceKey(), sampleRate: fs, policy, verify,
-                                 outs: new Set(channels.map((c) => c.out)), channels: result.channels, createdAtMs: now() });
+                                 outs: new Set(channels.map((c) => c.out)), channels: result.channels, createdAtMs: now(), createdAtWallMs: Date.now() });   // expiry: monotonic; display: wall clock
     for (const h of issued) data.get(h).dead = true;                  // step handles end with the ladder
     return { ok: true, handle, summary: ladderSummary(handle) };
   } finally { off(); }

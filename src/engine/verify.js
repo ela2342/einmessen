@@ -8,7 +8,9 @@ import { NoiseEstimator } from './roomnoise.js';
 import { programSpectrum } from './interim.js';
 import { SafetyError } from './io/safety-error.js';
 
-export const PLAUSIBILITY = Object.freeze({ bandHz: Object.freeze([50, 10000]), maxDevDb: 6, adjacentBands: 3, alignBandHz: Object.freeze([500, 2000]), probeLowFactor: 1.5 });
+export const PLAUSIBILITY = Object.freeze({ bandHz: Object.freeze([50, 10000]), maxDevDb: 6, adjacentBands: 3, alignBandHz: Object.freeze([500, 2000]), probeLowFactor: 1.5,
+  // F-114 v1.27 (AE): room noise
+  ambientS: 2, noiseMarginDb: 10, minEvaluable: 8, minAlignEvaluable: 3, probeMinFraction: 0.6, maxRetryLevelDbfs: -40 });
 
 const brand = new WeakSet();
 export const isVerifyReference = (r) => brand.has(r);
@@ -41,6 +43,7 @@ export function plausibilityRules(opts = {}) {
     throw new SafetyError('verify-reference-missing', `plausibility thresholds may only be stricter than ${P.maxDevDb} dB / ${P.adjacentBands} bands`);
   if (opts.bandHz && !(opts.bandHz[0] <= P.bandHz[0] && opts.bandHz[1] >= P.bandHz[1])) throw new SafetyError('verify-reference-missing', 'the plausibility band may only be wider');
   if (opts.alignBandHz && !(opts.alignBandHz[0] === P.alignBandHz[0] && opts.alignBandHz[1] === P.alignBandHz[1])) throw new SafetyError('verify-reference-missing', 'the alignment band is fixed (500 Hz–2 kHz)');
+  if (opts.retryInconclusive !== undefined && typeof opts.retryInconclusive !== 'boolean') throw new SafetyError('verify-reference-missing', 'retryInconclusive must be a boolean (explicit user consent)');
   return { maxDevDb, adjacentBands, bandHz: opts.bandHz ?? P.bandHz, alignBandHz: P.alignBandHz };
 }
 
@@ -49,22 +52,30 @@ export function plausibilityRules(opts = {}) {
  * aligned by the median over 500 Hz–2 kHz; ≥ adjacentBands adjacent bands with |dev| > maxDevDb → implausible.
  * probeHpHz: evaluate only from 1.5·HP (F-114 probe). → { ok, offsetDb, rows: [{ fHz, devDb }], evaluated }
  */
-export function checkPlausibility({ x, fs, program, ref, micCal = null, probeHpHz = null, rules = plausibilityRules() }) {
+export function checkPlausibility({ x, fs, program, ref, micCal = null, probeHpHz = null, ambient = null, rules = plausibilityRules() }) {
+  const P = PLAUSIBILITY;
   const est = new NoiseEstimator({ fs, bands: 3, micCal }); est.push(x);
   const mic = est.result().spectrum, stim = programSpectrum(program)[String(program.provenance.out)].dbfs;
-  const lo = Math.max(rules.bandHz[0], probeHpHz ? PLAUSIBILITY.probeLowFactor * probeHpHz : 0), hi = rules.bandHz[1];
-  const idx = THIRDS.map((fc, i) => i).filter((i) => THIRDS[i] >= lo && THIRDS[i] <= hi && Number.isFinite(mic[i]) && Number.isFinite(stim[i]));
+  const lo = Math.max(rules.bandHz[0], probeHpHz ? P.probeLowFactor * probeHpHz : 0), hi = rules.bandHz[1];
+  const band = THIRDS.map((_, i) => i).filter((i) => THIRDS[i] >= lo && THIRDS[i] <= hi);
+  // F-114 v1.27: a band within 10 dB of the room noise is 'inconclusive': counts neither way, breaks adjacency
+  const inconc = new Set(band.filter((i) => !Number.isFinite(mic[i]) || !Number.isFinite(stim[i]) || (ambient && !(mic[i] - ambient[i] >= P.noiseMarginDb))));
+  const idx = band.filter((i) => !inconc.has(i));
   const diff = new Map(idx.map((i) => [i, mic[i] - stim[i] - ref.db[i]]));
-  let al = idx.filter((i) => THIRDS[i] >= rules.alignBandHz[0] && THIRDS[i] <= rules.alignBandHz[1]).map((i) => diff.get(i));
-  if (!al.length) al = idx.map((i) => diff.get(i));
+  const alignIdx = idx.filter((i) => THIRDS[i] >= rules.alignBandHz[0] && THIRDS[i] <= rules.alignBandHz[1]);
+  let al = (alignIdx.length ? alignIdx : idx).map((i) => diff.get(i));
   al.sort((a, b) => a - b);
-  const offsetDb = al.length ? (al.length % 2 ? al[(al.length - 1) / 2] : 0.5 * (al[al.length / 2 - 1] + al[al.length / 2])) : 0;
+  const offsetDb = al.length ? (al.length % 2 ? al[(al.length - 1) / 2] : 0.5 * (al[al.length / 2 - 1] + al[al.length / 2])) : null;
+  const enough = probeHpHz ? idx.length >= Math.ceil(P.probeMinFraction * band.length) && idx.length > 0
+                           : idx.length >= P.minEvaluable && alignIdx.length >= P.minAlignEvaluable;
   const rows = [];
-  let run = 0, worst = 0, prev = -2;
-  for (const i of idx) {
+  let run = 0, worst = 0;
+  for (const i of band) {
+    if (inconc.has(i) || offsetDb === null) { run = 0; continue; }
     const dev = diff.get(i) - offsetDb;
-    if (Math.abs(dev) > rules.maxDevDb) { rows.push({ fHz: THIRDS[i], devDb: dev }); run = i === prev + 1 ? run + 1 : 1; prev = i; worst = Math.max(worst, run); }
-    else { run = 0; prev = i; }
+    if (Math.abs(dev) > rules.maxDevDb) { rows.push({ fHz: THIRDS[i], devDb: dev }); run++; worst = Math.max(worst, run); } else run = 0;
   }
-  return { ok: worst < rules.adjacentBands, offsetDb, rows, evaluated: idx.length };
+  // implausible wins (evidence of a problem); without enough evaluable bands never a pass
+  const status = worst >= rules.adjacentBands ? 'implausible' : enough ? 'ok' : 'inconclusive';
+  return { status, ok: status === 'ok', offsetDb, rows, evaluated: idx.length, inconclusive: [...inconc].map((i) => THIRDS[i]) };
 }
