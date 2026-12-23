@@ -5,6 +5,7 @@ import { designIssue, issueCode } from '../issue-texts.js';
 import { legacyDriverId, legacyInputMap, topologyFromChannels, LEGACY_EDGES } from '../state/topology.js';
 import { legacyAlignmentKeys } from '../../contracts/session.js';
 import { fnv, inputsFingerprint, setupHash } from '../../contracts/dependencies.js';
+import { activeMeasurements } from '../state/takes.js';
 
 export { fnv };   // one implementation (contracts, US-011)
 
@@ -49,7 +50,8 @@ export function modifiedPaths(preset, params, prefix = '') {
 export function resolveParams(variant, preset, session, measurements) {
   const p = deepMerge(clone(preset), variant.overrides || {});
   const included = new Set(session.positions.filter((x) => !x.excluded).map((x) => x.id));
-  const ms = Object.values(measurements).filter((m) => m.status === 'ok' && m.kind !== 'verify' && included.has(m.positionId));
+  // US-011: only the ACTIVE take of each included position is a design input (older takes stay in the session)
+  const ms = Object.values(activeMeasurements(session, measurements)).filter((m) => m.status === 'ok' && m.kind !== 'verify' && included.has(m.positionId));
   p.measurementIds = ms.map((m) => m.id).sort();
   p.channels = session.setup.channels.map((c) => ({ out: c.out, role: c.role, kind: c.kind }));
   p.micCalId = session.setup.micCalId ?? null;
@@ -399,7 +401,7 @@ export function alignableDrivers(session) {
 
 /** US-003: positions in the average, the head cluster (MLP + ◎) and whether "Bass from head cluster" is usable (≥ 3 incl. MLP). */
 export function averagingSummary(session, measurements = {}) {
-  const measured = new Set(Object.values(measurements).filter((m) => m.status === 'ok').map((m) => m.positionId));
+  const measured = new Set(Object.values(activeMeasurements(session, measurements)).filter((m) => m.status === 'ok').map((m) => m.positionId));
   const used = [...(session?.positions || [])].sort((a, b) => a.order - b.order).filter((p) => !p.excluded && measured.has(p.id));
   const cluster = used.filter((p) => p.isMlp || p.bassCluster);
   const hasMlp = cluster.some((p) => p.isMlp);

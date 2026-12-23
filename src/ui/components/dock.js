@@ -18,6 +18,7 @@ import { channelName } from '../plot/styles.js';
 import { SnapshotButton, SnapshotChips, snapshotSeries } from './snapshots.js';
 import { chClass, diffRefChip, statusLines, designChangeWhat } from '../state/selectors.js';
 import { useLadderStatus } from './ladder.js';
+import { activeTakeMap } from '../state/takes.js';
 
 const SLOTS = ['ls', 'leq', 'peak'];
 
@@ -227,9 +228,7 @@ export function Dock() {
   const takeId = useStore((s) => {
     if (s.route !== 'measure' || s.measure.phase !== 'idle') return null;
     const pid = s.measure.activePositionId;
-    const ms = Object.values(s.measurements || {}).filter((m) => m.positionId === pid);
-    ms.sort((x, y) => String(y.createdAt).localeCompare(String(x.createdAt)));
-    return ms[0]?.id ?? null;
+    return (s.session ? activeTakeMap(s.session, s.measurements || {})[pid] : null) ?? null;   // US-011: the active take
   });
   const [takeCtx, setTakeCtx] = useState(null);
   const micCalT = useStore((s) => (s.micCal && s.session && s.micCal.id === s.session.setup.micCalId ? s.micCal : null));

@@ -12,6 +12,7 @@ import { chClass } from '../state/selectors.js';
 import { engine } from '../services/engine.js';
 import { interimLabel, q10Trend, firstResultEtaS } from '../services/measure.js';
 import { channelCurves } from '../analyze/compute.js';
+import { activeTakeMap } from '../state/takes.js';
 
 const WARN_CHIPS = { 'hf-preliminary': ['HF preliminary', 'term.hf-preliminary'], unsettled: ['unsettled', 'term.unsettled'], 'drift-provisional': ['drift provisional', 'term.drift-provisional'] };
 const SNR_SOURCE = { ambient: 'SNR (est. from room noise)', blocks: 'SNR' };
@@ -39,9 +40,8 @@ export function RunMonitor() {
   // §11 / U2: in review, the take this run would replace (same position) as a dashed "previous take" reference
   const prevId = useStore((s) => {
     if (!final) return null;
-    const olds = Object.values(s.measurements || {}).filter((x) => x.positionId === final.positionId && x.id !== final.id);
-    olds.sort((x, y) => String(y.createdAt).localeCompare(String(x.createdAt)));
-    return olds[0]?.id ?? null;
+    const id = s.session ? activeTakeMap(s.session, s.measurements || {})[final.positionId] : null;   // US-011: the current active take
+    return id && id !== final.id ? id : null;
   });
   const [prev, setPrev] = useState(null);
   useEffect(() => {

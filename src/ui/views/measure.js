@@ -13,6 +13,8 @@ import { readyToMeasure, setupStatus, chClass, channelProblems } from '../state/
 import { num, ms as fmtMs, ppm, clock, hhmm, freq, freqRange, samples as fmtSamples } from '../format.js';
 import { gradeInfo, lagSpread, likelyCause, makePositions, nextPosition, runVerdict } from '../services/measure.js';
 import { MEASUREMENT_CODES } from '../../contracts/measurement.js';
+import { measurementCodeText, measurementCodeShort } from '../measurement-texts.js';
+import { activeMeasurements, positionTakeInfo } from '../state/takes.js';
 import { RunMonitor } from '../components/run-monitor.js';
 
 const updateSession = (fn) => services.session.update(fn);
@@ -55,7 +57,7 @@ export function PositionList({ caption = null } = {}) {
     return () => document.removeEventListener('pointerdown', close);
   }, [menu]);
   const byPos = {};
-  for (const m of Object.values(measurements)) byPos[m.positionId] = m;
+  for (const m of Object.values(activeMeasurements(session, measurements))) byPos[m.positionId] = m;   // US-011: the active take
   const chans = session.setup.channels;
   const positions = [...session.positions].sort((a, b) => a.order - b.order);
   const add = () => updateSession((s) => {
@@ -66,15 +68,19 @@ export function PositionList({ caption = null } = {}) {
     <div class="pos-list" ref=${ref} role="listbox" aria-label="Positions">
       ${positions.map((p) => {
         const m = byPos[p.id];
+        const ti = positionTakeInfo(session, measurements, p.id);   // US-011: take n of count; fallback when activeTakeId points nowhere
         return html`<div class=${`pos-row${p.id === active ? ' active' : ''}${p.excluded ? ' excluded' : ''}`} key=${p.id} role="option" aria-selected=${p.id === active}
-          tabindex="0" data-tip="ctl.position" data-tip-value=${`${p.id} · ${p.label}${p.note ? ` — ${p.note}` : ''}${m ? ` · measured ${hhmm(m.createdAt)}` : ' · not measured'}`}
+          tabindex="0" data-tip="ctl.position" data-tip-value=${`${p.id} · ${p.label}${p.note ? ` — ${p.note}` : ''}${m ? ` · measured ${hhmm(m.createdAt)}` : ' · not measured'}${ti.count > 1 ? ` · take ${ti.takeNo} of ${ti.count} active` : ''}`}
           onClick=${() => store.set((s) => (s.measure.phase === 'idle' ? { ...s, measure: { ...s.measure, activePositionId: p.id } } : s))}
           onContextMenu=${(e) => { e.preventDefault(); setMenu(p.id); }}>
           <span class="star" aria-label=${p.isMlp ? 'MLP' : undefined}>${p.isMlp ? '★' : ''}</span>
           <span class="pid num">${p.id}</span>
           <span class="plabel">${p.label}${p.bassCluster && !p.label.startsWith('◎') ? html` <span class="cluster" data-tip="term.cluster" data-term="term.cluster" tabindex="0" aria-label="cluster">◎</span>` : null}</span>
           <${GradeDots} m=${m} channels=${chans} />
-          <span class="ptime num">${m ? hhmm(m.createdAt) : ''}</span>
+          <span class="ptime num">${m ? hhmm(m.createdAt) : ''}${ti.count > 1 ? html` <span class="take-no dim" data-tip="term.take" tabindex="0" data-testid=${`take-no-${p.id}`}
+            data-tip-value=${`Take ${ti.takeNo} is active; ${ti.count - 1} older take${ti.count > 2 ? 's are' : ' is'} kept in this session.`}>t${ti.takeNo}</span>` : null}</span>
+          ${ti.fallback ? html`<span class="take-fallback warn-text small" data-tip="term.take" tabindex="0" data-testid=${`take-fallback-${p.id}`}
+            data-tip-value="The chosen take of this position is gone, so the newest take is used. Designs that used the old take are out of date.">ⓘ newest take used</span>` : null}
           <button type="button" class="btn quiet icon small" aria-label=${`Options for ${p.id}`} data-tip="ctl.pos-menu" onClick=${(e) => { e.stopPropagation(); setMenu(menu === p.id ? null : p.id); }}>⋯</button>
           ${menu === p.id ? html`<${PositionMenu} p=${p} onClose=${() => setMenu(null)} />` : null}
         </div>`;
@@ -146,7 +152,7 @@ function Progress({ pr, what = null }) {
   </div>`;
 }
 
-function codeText(code) { return MEASUREMENT_CODES[code] || code; }
+function codeText(code, m = null) { return measurementCodeText(code, m, MEASUREMENT_CODES[code]); }
 
 function ResultCard({ pr }) {
   const m = pr.measurement;
@@ -166,7 +172,7 @@ function ResultCard({ pr }) {
   return html`<section class=${`card result-card${invalid ? ' invalid' : ''}`} data-testid="result-card" onPointerDown=${(e) => pr.autoKeepAt && deferUntilPressEnds(() => services.measure.cancelAutoKeep(), e)}>
     <header class="result-head"><h3>Result ${m.positionId}</h3>
       ${invalid ? html`<span class="status error">✕ invalid</span>` : null}</header>
-    ${invalid ? (m.analysis?.errors || []).map((e) => html`<${Msg} kind="error" text=${codeText(e)} fix="Measurement invalid — Redo." />`) : null}
+    ${invalid ? (m.analysis?.errors || []).map((e) => html`<${Msg} kind="error" text=${codeText(e, m)} fix="Measurement invalid — Redo." />`) : null}
     <table class="table result-table">
       <thead><tr><th></th><th data-tip="term.q10" tabindex="0">Grade</th><th data-tip="term.q10" tabindex="0" class="r">Q10</th>
         <th data-tip="term.lag-spread" tabindex="0" class="r">Lag spread</th><th data-tip="term.arrival" tabindex="0" class="r">Arrival</th>
@@ -182,7 +188,7 @@ function ResultCard({ pr }) {
           <td class="r num" data-tip="term.q10" data-tip-value=${c.quality ? `Q10 ${num(c.quality.q10Db, 2)} dB in ${band ? `${freq(band[0])}–${freq(band[1])}` : '—'} · Q50 ${num(c.quality.q50Db, 1)} dB` : undefined}>
             ${c.quality ? html`${num(c.quality.q10Db, 0)} dB <span class="dim small">${band ? freqRange(band[0], band[1]) : ''}</span>` : '—'}</td>
           <td class="r num" data-tip="term.lag-spread" data-tip-value=${ls !== null ? fmtSamples(ls) : undefined}>${ls !== null ? fmtSamples(ls) : '—'}</td>
-          <td class="r num" data-tip="term.arrival" data-tip-value=${arr !== null ? `${num(arr, 4)} ms after playback start` : undefined}>${arr !== null ? fmtMs(arr, { sign: true }) : '—'}</td>
+          <td class="r num" data-tip="term.arrival" data-tip-value=${c.quality?.arrival === 'no-signal' ? 'No test signal from this speaker reached the mic: check its routing and amplifier.' : arr !== null ? `${num(arr, 4)} ms after playback start` : undefined}>${c.quality?.arrival === 'no-signal' ? html`<span class="err-glyph" data-testid=${`arrival-no-signal-${c.out}`}>no signal</span>` : arr !== null ? fmtMs(arr, { sign: true }) : '—'}</td>
           <td class="r num" data-tip="term.relative-delay">${c === ref ? html`<span class="dim">ref</span>` : rel !== null ? fmtMs(rel, { sign: true }) : '—'}</td></tr>`;
       })}</tbody>
     </table>
@@ -190,7 +196,7 @@ function ResultCard({ pr }) {
       <span data-tip="term.drift" tabindex="0">Drift <span class="num">${m.analysis?.driftPpm !== undefined ? ppm(m.analysis.driftPpm) : '—'}</span></span>
       <span data-tip="term.residual-drift" tabindex="0">residual <span class="num">${m.analysis?.residualDriftPpm !== undefined ? ppm(m.analysis.residualDriftPpm) : '—'}</span></span>
       <span data-tip="term.clipping" tabindex="0">clipping ${m.capture?.clipped ? html`<span class="err-glyph">yes</span>` : 'none'}</span>
-      ${(m.analysis?.warnings || []).map((w) => html`<span class="status warn" data-tip="ctl.measure-warning" tabindex="0" data-tip-value=${codeText(w)}>! ${w}</span>`)}
+      ${(m.analysis?.warnings || []).map((w) => html`<span class="status warn" data-tip="ctl.measure-warning" tabindex="0" data-tip-value=${codeText(w, m)} data-code=${w}>! ${measurementCodeShort(w)}</span>`)}
     </div>
     ${learning ? html`<p class="verdict">${runVerdict(m, (c) => (session.setup.channels.find((x) => x.out === c.out) || {}).name || c.role)}</p>` : null}
     ${cause ? html`<p class="cause">${cause}</p>` : null}

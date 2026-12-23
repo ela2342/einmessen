@@ -87,7 +87,7 @@ function DeletePositionDialog({ id }) {
   return html`<${Dialog} heading=${`Delete ${id}`} onClose=${close} footer=${html`
       <${Button} kind="quiet" tip="ctl.close-dialog" onClick=${close}>Cancel</${Button}>
       <${Button} kind="danger" tip="ctl.pos-delete" onClick=${del}>Delete</${Button}>`}>
-    <p>Delete position <b>${id}</b> and its measurement? This can't be undone.</p>
+    <p>Delete position <b>${id}</b>${(() => { const n = Object.values(store.get().measurements).filter((m) => m.positionId === id).length; return n === 0 ? '' : n === 1 ? ' and its measurement' : ` and all ${n} takes`; })()}? This can't be undone.</p>
   </${Dialog}>`;
 }
 

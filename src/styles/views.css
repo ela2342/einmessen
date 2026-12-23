@@ -63,7 +63,7 @@
 /* ---------------------------------------------------------------- measure */
 .measure { display: flex; flex-direction: column; gap: var(--sp-3); max-width: 1080px; }
 .pos-list { display: flex; flex-direction: column; padding: 0 var(--sp-2); }
-.pos-row { position: relative; display: grid; grid-template-columns: 14px 26px minmax(0, 1fr) auto 36px 24px; align-items: center; gap: 6px;
+.pos-row { position: relative; display: grid; grid-template-columns: 14px 26px minmax(0, 1fr) auto minmax(36px, max-content) 24px; align-items: center; gap: 6px;
   padding: 4px 6px; border-radius: var(--radius); cursor: pointer; }
 .pos-row:hover { background: var(--bg-hover); }
 .pos-row.active { background: var(--bg-selected); }
@@ -238,3 +238,7 @@ kbd.micro { font-family: var(--font-num); font-size: 9.5px; color: var(--text-mi
 .live-tf .live-head, .live-tf .live-controls { flex: none; }
 .live-tf .live-controls { gap: var(--sp-2); align-items: center; }
 .measure-loading { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-3); }
+
+/* US-011: take number next to the time; the fallback note is its own line under the row (architect: visible, not a tooltip) */
+.pos-row .take-no { font-size: var(--fs-small); margin-left: 2px; }
+.pos-row .take-fallback { grid-column: 2 / -1; line-height: 1.2; padding-bottom: 2px; }

@@ -1,0 +1,25 @@
+// The UI's measurement-code texts: every engine code has one, and no spec reference reaches the user (ux-spec §14 P1-3).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { MEASUREMENT_CODES } from '../../../src/contracts/measurement.js';
+import { measurementCodeText, measurementCodeShort, stripSpecRef, MEASUREMENT_TEXT_CODES } from '../../../src/ui/measurement-texts.js';
+
+test('every measurement code has a UI text without spec references', () => {
+  for (const code of Object.keys(MEASUREMENT_CODES)) {
+    assert.ok(MEASUREMENT_TEXT_CODES.includes(code), `no UI text for ${code}`);
+    const t = measurementCodeText(code, null);
+    assert.doesNotMatch(t, /\b[EFD]-\d+|\bv1\.\d+/, `${code}: ${t}`);
+    assert.ok(t.length > 10 && t.length <= 200, code);
+  }
+});
+
+test('E-19: low-mic-snr carries the measured SNR; unknown codes fall back without the spec prefix', () => {
+  assert.match(measurementCodeText('low-mic-snr', { analysis: { micSnrDb: 7.4 } }), /only 7 dB above the room noise/);
+  assert.match(measurementCodeText('low-mic-snr', { analysis: {} }), /less than 10 dB/);
+  assert.equal(measurementCodeText('no-signal'), 'No test signal found at the microphone: check the output routing, the mic and the input selection.');
+  assert.equal(measurementCodeText('new-code', null, 'E-99 v1.40: Something new'), 'Something new');
+  assert.equal(stripSpecRef('E-16 (v1.9): mic rate'), 'mic rate');
+  assert.equal(stripSpecRef('E-26/E-26b: clock slip'), 'clock slip');
+  assert.equal(measurementCodeShort('low-mic-snr'), 'low mic SNR');
+  assert.equal(measurementCodeShort('whatever-else'), 'whatever else');
+});

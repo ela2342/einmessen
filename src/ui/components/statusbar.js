@@ -1,10 +1,25 @@
 // Status bar (ux-spec §1.1): system facts, each with a tooltip; click jumps to where it is configured.
 import { html } from '../html.js';
-import { useState } from 'preact/hooks';
+import { useState, useEffect } from 'preact/hooks';
 import { useStore } from '../context.js';
 import { int, ppm, hhmm } from '../format.js';
+import { storageUsage } from '../state/selectors.js';
 
 const go = (hash) => () => { location.hash = hash; };
+
+/** navigator.storage.estimate(), refreshed after every save and once a minute (null where unsupported). */
+function useStorageEstimate(savedAt) {
+  const [est, setEst] = useState(null);
+  const [tick, setTick] = useState(0);
+  useEffect(() => { const t = setInterval(() => setTick((n) => n + 1), 60000); return () => clearInterval(t); }, []);
+  useEffect(() => {
+    let on = true;
+    const st = typeof navigator !== 'undefined' ? navigator.storage : null;
+    if (st && typeof st.estimate === 'function') st.estimate().then((e) => { if (on) setEst(e); }).catch(() => {});
+    return () => { on = false; };
+  }, [savedAt, tick]);
+  return est;
+}
 
 export function StatusBar() {
   const a = useStore((s) => s.audio);
@@ -13,12 +28,14 @@ export function StatusBar() {
   const storage = useStore((s) => s.ui.storage);
   const dsp = useStore((s) => s.design.workerStatus);
   const drift = useStore((s) => s.ui.lastDriftPpm);
+  const [more, setMore] = useState(false);   // hooks before the early return (same order on every render)
+  const est = useStorageEstimate(savedAt);
   if (!session) return html`<footer class="statusbar"><span class="item" data-tip="term.local-only" tabindex="0">Runs entirely in your browser. Nothing is uploaded.</span></footer>`;
   const open = a.status === 'open', info = a.openInfo;
   const rateOk = info && [44100, 48000, 96000].includes(info.sampleRate);
   const nCh = session.setup.channels.length;
   const sep = html`<span class="sep" aria-hidden="true">·</span>`;
-  const [more, setMore] = useState(false);
+  const su = storageUsage(est);
   return html`<footer class="statusbar" data-testid="statusbar">
     <button class="item" data-tip="status.engine" onClick=${go('#/setup')}>${a.adapterKind === 'off' ? html`<span class="dim">○ Audio off</span>` : a.adapterKind === 'sim' ? html`<span class="warn">◆ Simulated room (no sound)</span>` : a.adapterKind === 'mock' ? html`<span class="warn">◆ UI mock (no sound)</span>` : a.adapterKind === 'engine-error' ? html`<span class="error" data-testid="engine-error">✕ Engine failed to load</span>` : 'WebAudio'}</button>${sep}
     <button class="item" data-tip="status.sample-rate" data-tip-value=${info ? `${info.sampleRate} Hz` : 'Audio not open'} onClick=${go('#/setup')}>
@@ -30,6 +47,7 @@ export function StatusBar() {
     <button class="item" data-tip="status.dsp" onClick=${go('#/design')}>DSP ${dsp === 'ready' ? html`<span class="ok">ready</span>` : dsp === 'error' ? html`<span class="error">✕ error</span>` : dsp === 'idle' ? 'not loaded' : `${dsp}…`}</button>${sep}</span>
     <span class="item" data-tip="status.saved" tabindex="0">${savedAt ? `Saved ${hhmm(savedAt)}` : 'Not saved yet'}</span>
     ${storage && storage.supported && !storage.persisted ? html`<span class="lp">${sep}<span class="item warn" data-tip="status.storage" tabindex="0">! storage not persistent</span></span>` : null}
+    ${su ? html`<span class="lp">${sep}<span class=${`item${su.warn ? ' warn' : ''}`} data-tip="status.storage" data-tip-value=${su.tip} tabindex="0" data-testid="storage-usage">${su.warn ? '! ' : ''}${su.text}</span></span>` : null}
     <button class="item more" aria-expanded=${more} aria-label="More status" data-tip="ctl.status-more" onClick=${() => setMore(!more)}>…</button>
     ${more ? html`<div class="status-more popover" role="dialog" aria-label="Status">
       <div>In: ${session.setup.inputLabel || '—'}</div><div>Drift: ${drift !== undefined && drift !== null ? ppm(drift) : '—'}</div>

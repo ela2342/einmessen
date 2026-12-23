@@ -248,3 +248,17 @@ export function statusLines({ band = null, playingKind = null, policy = 'strict'
   }
   return [...L.filter((x) => PROBLEM.has(x.sev)), ...L.filter((x) => !PROBLEM.has(x.sev))];
 }
+
+const MB = 1024 * 1024;
+const fmtBytes = (b) => (b >= 1024 * MB ? `${num(b / (1024 * MB), 1)} GB` : b >= 10 * MB ? `${num(b / MB, 0)} MB` : `${num(b / MB, 1)} MB`);
+
+/**
+ * US-011 (architect): storage usage in the status bar (navigator.storage.estimate()). Old takes keep their raw recording
+ * until the raw-drop policy (step 5), so usage grows per re-measure. → { text, tip, warn } | null
+ */
+export function storageUsage(est) {
+  if (!est || !Number.isFinite(est.usage) || !Number.isFinite(est.quota) || est.quota <= 0) return null;
+  const share = est.usage / est.quota;
+  return { text: `Storage ${fmtBytes(est.usage)}`, warn: share >= 0.8,
+    tip: `${fmtBytes(est.usage)} of ${fmtBytes(est.quota)} used in this browser (${num(share * 100, share < 0.1 ? 1 : 0)} %). Older takes keep their raw recordings.${share >= 0.8 ? ' Export the session file, then delete old sessions.' : ''}` };
+}

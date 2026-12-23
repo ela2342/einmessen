@@ -172,25 +172,31 @@ function validateImport(d) {
 
 // ---------------------------------------------------------------------------------------------------------------- ids
 
-function getPath(obj, parts, visit) {
+function getPath(obj, parts, visit, visitKey = null) {
   if (obj === null || obj === undefined) return;
   const [head, ...rest] = parts;
+  // 'x{}' (last part only) = the KEYS of the map at x are ids (D-047 params.measurementOverrides{measurementId: …})
+  if (!rest.length && head.endsWith('{}')) {
+    const m = obj[head.slice(0, -2)];
+    if (visitKey && m && typeof m === 'object' && !Array.isArray(m)) visitKey(m);
+    return;
+  }
   const many = head.endsWith('[]'), key = many ? head.slice(0, -2) : head;
   if (!rest.length) {
     if (many) { const arr = obj[key]; if (Array.isArray(arr)) arr.forEach((v, i) => visit(arr, i, v)); }
     else if (key in obj) visit(obj, key, obj[key]);
     return;
   }
-  if (many) { const arr = obj[key]; if (Array.isArray(arr)) arr.forEach((el) => getPath(el, rest, visit)); }
-  else getPath(obj[key], rest, visit);
+  if (many) { const arr = obj[key]; if (Array.isArray(arr)) arr.forEach((el) => getPath(el, rest, visit, visitKey)); }
+  else getPath(obj[key], rest, visit, visitKey);
 }
 
-function forEachRef(data, visit) {
+function forEachRef(data, visit, visitKey = null) {
   // exports records (§13.4): until src/contracts lists them, remap their own fields here
   const refs = { ...ID_REFERENCES, ...(ID_REFERENCES.exports ? {} : { exports: ['id', 'sessionId', 'designId'] }) };
   for (const [kind, paths] of Object.entries(refs)) {
     const list = kind === 'session' ? [data.session] : data[kind] || [];
-    for (const rec of list) for (const p of paths) getPath(rec, p.split('.'), visit);
+    for (const rec of list) for (const p of paths) getPath(rec, p.split('.'), visit, visitKey);
   }
 }
 
@@ -201,6 +207,7 @@ export function remapIds(data, existingIds, newId) {
   const idMap = new Map();
   for (const id of own) if (typeof id === 'string' && has(id) && !idMap.has(id)) idMap.set(id, newId());
   if (!idMap.size) return idMap;
-  forEachRef(data, (holder, key, v) => { if (typeof v === 'string' && idMap.has(v)) holder[key] = idMap.get(v); });
+  forEachRef(data, (holder, key, v) => { if (typeof v === 'string' && idMap.has(v)) holder[key] = idMap.get(v); },
+    (map) => { for (const k of Object.keys(map)) if (idMap.has(k)) { map[idMap.get(k)] = map[k]; delete map[k]; } });   // map-key references
   return idMap;
 }

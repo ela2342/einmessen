@@ -4,6 +4,7 @@
 
 import { setIn } from '../state/store.js';
 import { legacyDriverId } from '../state/topology.js';
+import { nextTakeNumber } from '../state/takes.js';
 
 export const AUTO_KEEP_S = 3;
 
@@ -68,6 +69,7 @@ export function lastRunSummary(m, nameOf = (c) => c.role) {
 export function summarize(m) {
   return {
     id: m.id, positionId: m.positionId, createdAt: m.createdAt, status: m.status, sampleRate: m.sampleRate, source: m.source,
+    take: Number.isInteger(m.take) && m.take >= 1 ? m.take : 1,   // US-011: read-time default (stored records without take = take 1)
     engineVersion: m.analysis?.engineVersion ?? null, driftPpm: m.analysis?.driftPpm ?? null,
     channels: (m.channels || []).map((c) => ({ out: c.out, role: c.role, kind: c.kind, grade: c.quality?.grade ?? null, q10Db: c.quality?.q10Db ?? null,
       usefulBandHz: c.quality?.usefulBandHz ?? null, tPeakS: c.tPeakS ?? null })),
@@ -290,22 +292,20 @@ export function createMeasureService({ store, audio, db, toast, getEngine, getLa
     clearTimeout(autoKeepTimer);
     const pr = get().measure.pendingResult;
     if (!pr) return;
-    const m = pr.measurement;
+    // US-011: a re-measure never replaces: the new run becomes take n+1 and the position's active take; older takes stay
+    const take = nextTakeNumber(get().measurements, pr.measurement.positionId);
+    const m = { ...pr.measurement, take };
     if (db) await db.measurements.put(m);
-    const replaced = Object.values(get().measurements).filter((x) => x.positionId === m.positionId && x.id !== m.id).map((x) => x.id);
     store.set((st) => {
       const sess = st.session;
-      const old = Object.values(st.measurements).filter((x) => x.positionId === m.positionId).map((x) => x.id);
-      const measurementIds = [...sess.measurementIds.filter((id) => !old.includes(id)), m.id];
-      const measurements = { ...st.measurements }; for (const id of old) delete measurements[id];
-      measurements[m.id] = summarize(m);
+      const measurementIds = [...sess.measurementIds.filter((id) => id !== m.id), m.id];
+      const measurements = { ...st.measurements, [m.id]: summarize(m) };
+      const positions = sess.positions.map((p) => (p.id === m.positionId ? { ...p, activeTakeId: m.id } : p));
       const nameOf = (c) => (sess.setup.channels.find((x) => x.out === c.out) || {}).name || c.role;
       return { ...st, measurements, measure: { ...st.measure, phase: 'idle', pendingResult: null, monitor: null, lastRun: lastRunSummary(m, nameOf), activePositionId: nextPosition(sess, measurements, m.positionId) },
-        session: { ...sess, measurementIds, updatedAt: new Date().toISOString() } };
+        session: { ...sess, positions, measurementIds, updatedAt: new Date().toISOString() } };
     });
-    // one measurement per position in v1: a re-measured position replaces the old run in storage too
-    if (db) for (const id of replaced) await db.measurements.delete(id);
-    toast(`Kept ${m.positionId}`);
+    toast(take > 1 ? `Kept ${m.positionId} (take ${take}, now active)` : `Kept ${m.positionId}`);
   }
 
   function redo() {

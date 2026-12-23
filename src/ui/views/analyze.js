@@ -13,6 +13,7 @@ import { channelName } from '../plot/styles.js';
 import { num, ms as fmtMs, freq } from '../format.js';
 import { engine } from '../services/engine.js';
 import { spatialAverage, spreadAt, computeAnalyze, headWeightedAverage, SMOOTHING_LABELS } from '../analyze/compute.js';
+import { activeMeasurements } from '../state/takes.js';   // US-011: Analyze shows the active take per position
 
 export const ANALYZE_DEFAULTS = { panels: ['mag', 'snr'], tab: 'freq', rangePreset: 'full', xRange: FREQ_PRESETS.full, timePreset: 'room',
   smoothing: 'var', fadeByCoherence: true, traces: { average: true, individual: false, spread: true, weighted: true }, hiddenRoles: [], positionsOff: [], irMode: 'ir' };
@@ -287,7 +288,7 @@ function AnalyzeInspector() {
 }
 
 function selectIds(s) {
-  return Object.values(s.measurements).filter((m) => m.status !== 'aborted' && s.session.positions.some((p) => p.id === m.positionId && !p.excluded))
+  return Object.values(activeMeasurements(s.session, s.measurements)).filter((m) => m.status !== 'aborted' && s.session.positions.some((p) => p.id === m.positionId && !p.excluded))
     .sort((a, b) => a.positionId.localeCompare(b.positionId)).map((m) => m.id).join(',');
 }
 
