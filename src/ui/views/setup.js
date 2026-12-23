@@ -1,5 +1,6 @@
 // Step 1 — Setup (ux-spec §1.4): devices, speakers & routing, mic & calibration, safety & level, room noise.
 import { html } from '../html.js';
+import { genTip } from '../tips-gen.js';
 import { useState, useEffect, useMemo, useRef } from 'preact/hooks';
 import { useStore, services, setUi, store } from '../context.js';
 import { Button, KV, Msg, Status, Term } from '../components/ui.js';
@@ -7,7 +8,7 @@ import { LadderBlock } from '../components/ladder.js';
 import { deferUntilPressEnds } from '../press.js';
 import { LevelControl } from '../components/output.js';
 import { StartButton } from '../components/safety.js';
-import { setupStatus, deviceProblems, channelProblems, readyToMeasure, chClass, agoText } from '../state/selectors.js';
+import { setupStatus, deviceProblems, channelProblems, readyToMeasure, chClass, agoText, allowedRatesText } from '../state/selectors.js';
 import { num, ms as fmtMs, int, hhmm, dbfs } from '../format.js';
 import { effective } from '../services/level.js';
 import { DURATION } from '../services/audio.js';
@@ -58,9 +59,10 @@ const OPEN_ERROR_TEXT = {
   // UX §6.2: no device-type concepts (D-039); the reason comes from what the engine reports
   'input-not-allowed': { text: (msg) => `This input can\u2019t be used as the measurement mic (${/output device/.test(msg || '') ? 'same device as the output' : 'not allowed by the safety profile'}).`, fix: 'Choose your measurement mic as input, then Open audio.' },
   'input-not-verified': { text: 'The browser opened a different input than the one you chose.', fix: 'Choose the mic again (check the system\u2019s audio settings), then Open audio.' },
-  // interim until BUG-055 (ux-spec §6.2): the rate from the engine's message only, never guessed
-  'sample-rate': { text: (msg) => { const m = /(\d{4,6})\s*Hz/.exec(msg || ''); return m ? `The device runs at ${Number(m[1]).toLocaleString('en').replace(/,/g, '\u2009')} Hz. This version opens the device at 48 kHz (44.1 and 96 kHz follow).` : 'The device doesn\u2019t run at 48 kHz. This version opens the device at 48 kHz (44.1 and 96 kHz follow).'; },
-    fix: 'Set the device to 48 kHz in your system\u2019s audio settings (on macOS: Audio MIDI Setup → your device → Format), then Re-open audio.' },
+  // ux-spec v1.51 §6.2: the rate from the engine's message, the allowed list from the safety profile; never the raw string
+  'sample-rate': { text: (msg) => { const m = /(\d{4,6})\s*Hz/.exec(msg || ''); const pr = services.audio?.adapter?.governor?.policy?.sampleRates; const allowed = Array.isArray(pr) ? allowedRatesText(pr) : '48 kHz';
+    return m ? `The device runs at ${Number(m[1]).toLocaleString('en').replace(/,/g, '\u2009')} Hz; the safety profile currently allows ${allowed}.` : `The device's rate isn't allowed by the safety profile (it allows ${allowed}).`; },
+    fix: 'Set the device to an allowed rate in your system\u2019s audio settings (on macOS: Audio MIDI Setup → your device → Format), then Re-open audio.' },
 };
 
 /** §13.2 refusals of openProgrammeInput: cause + fix (pending UX wording). */
@@ -212,7 +214,7 @@ function MicSection({ status }) {
   const has = !!session.setup.micCalId && cal && cal.id === session.setup.micCalId;
   const panels = useMemo(() => (has ? [{ id: 'cal', kind: 'scan', height: 1, yRange: [-5, 5], unit: 'dB',
     series: [{ id: 'cal', role: 'target', channelRole: 'cal', source: 'measurement', label: 'Cal', x: cal.f, y: cal.db }] }] : []), [has && cal.id]);
-  const summary = has ? `${cal.name}${cal.serial ? ` · ${cal.serial}` : ''} · ${session.setup.micOrientation}°` : 'No calibration';
+  const summary = has ? `${cal.name}${cal.serial && cal.serial !== cal.name ? ` · ${cal.serial}` : ''} · ${session.setup.micOrientation}°` : 'No calibration';
   const noEngine = engineOk === false ? 'Calibration files are parsed by the measurement engine, which is not available yet.' : false;
   return html`<${Section} n="3" id="mic" heading="Microphone & calibration" tip="term.cal-file" status=${status} summary=${summary}>
     <div class=${`dropzone${drag ? ' drag' : ''}`} onDragOver=${(e) => { e.preventDefault(); setDrag(true); }} onDragLeave=${() => setDrag(false)}
@@ -253,6 +255,7 @@ function SafetySection({ status }) {
           onClick=${() => setUi({ dialog: { kind: 'safety' } })} testid="run-safety-check">Run safety check…</${Button}>`}
       ${a.status === 'open' ? html`<${Button} kind="quiet small" tip="ctl.close-audio" onClick=${() => services.audio.closeAudio()} testid="close-audio-safety">Close audio</${Button}>` : null}
       <span class="dim small" data-tip="term.hard-cap" tabindex="0">Hard cap <span class="num">${num(a.governor.capDbfs, 0)}</span> dBFS RMS per channel · ${a.governor.policy === 'strict' ? 'strict' : 'owner unlock'} (not editable in the app)</span>
+      ${a.unlockFileIgnored ? html`<div class="warn small" role="status" data-tip="term.hard-cap" tabindex="0" data-testid="unlock-ignored">! A safety-unlock file (local/safety-unlock.json) is present, but einmessen ignores it: no file can loosen the safety limits. Delete it to remove this note.</div>` : null}
     </div>
     ${!a.governor.armed && a.armError ? html`<${Msg} kind="error" text=${a.armError} fix="Then run the safety check again." />` : null}
     <div class="two-col">
@@ -287,7 +290,10 @@ function NoiseSection({ status }) {
   const [, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => tick((n) => n + 1), rec?.phase === 'recording' ? 250 : 30_000); return () => clearInterval(t); }, [rec?.phase]);   // countdown; the age ticks per 30 s
   const rn = session.roomNoise;
-  const summary = rn ? `Room noise ${dbfs(rn.dbfsRms, { rms: true })} · ${hhmm(rn.at)}` : 'Not recorded';
+  const summary = !rn ? 'Not recorded'
+    : rn.spl && Number.isFinite(rn.dbaFs) ? `Room noise ${num(rn.spl.dbA, 0)} ${rn.spl.status === 'verified' ? '' : '≈ '}dB(A) · ${hhmm(rn.at)}`
+    : Number.isFinite(rn.dbaFs) ? `Room noise ${num(rn.dbaFs, 1)} dBFS(A) · ${hhmm(rn.at)}`
+    : `Room noise ${dbfs(rn.dbfsRms, { rms: true })} · ${hhmm(rn.at)}`;   // same priority as the expanded line
   return html`<${Section} n="5" id="noise" heading="Room noise" tip="term.room-noise" status=${status} summary=${summary}>
     <div class="row">
       ${rec?.phase === 'recording'
@@ -296,7 +302,10 @@ function NoiseSection({ status }) {
           <span class="dim small">Stay quiet · Esc cancels</span>`
         : html`<${Button} tip="ctl.room-noise" disabled=${services.roomNoise ? services.roomNoise.blockReason() || false : 'The measurement engine is not available.'}
             onClick=${() => services.roomNoise.record()} testid="record-noise">${rn ? 'Record room noise again (10 s, silent)' : 'Record room noise (10 s, silent)'}</${Button}>`}
-      ${rn ? html`<span>Room noise <span class="num">${num(rn.dbfsRms, 1)}</span><span class="unit"> dBFS RMS</span> <span class="dim small" data-testid="noise-age">· ${hhmm(rn.at)} (${agoText(rn.at)})</span></span>` : rec?.phase === 'recording' ? null : html`<span class="dim small">No output; records the mic only.</span>`}
+      ${rn ? html`<span>Room noise ${rn.spl && Number.isFinite(rn.dbaFs) ? html`<span class="num" data-testid="noise-spl">${num(rn.spl.dbA, 0)}</span><span class="unit" data-tip=${genTip('unit', `${rn.spl.status === 'verified' ? '' : '≈ '}dB(A)`)}> ${rn.spl.status === 'verified' ? '' : '≈ '}dB(A)</span>
+        <span class="dim small" data-tip=${rn.spl.status === 'verified' ? 'term.db-spl' : 'term.spl-estimate'} tabindex="0">${rn.spl.status === 'verified' ? '(verified)' : '(from the cal file, not yet verified)'}</span> · <span class="num">${num(rn.dbaFs, 1)}</span><span class="unit" data-tip=${genTip('unit', 'dBFS(A)')}> dBFS(A)</span> `
+        : Number.isFinite(rn.dbaFs) ? html`<span class="num" data-testid="noise-dba">${num(rn.dbaFs, 1)}</span><span class="unit" data-tip=${genTip('unit', 'dBFS(A)')}> dBFS(A)</span> <span class="dim small" data-tip="term.db-rel" tabindex="0">(relative, no SPL calibration)</span> `
+        : html`<span class="num">${num(rn.dbfsRms, 1)}</span><span class="unit"> dBFS RMS</span> `}<span class="dim small" data-testid="noise-age">· ${hhmm(rn.at)} (${agoText(rn.at)})</span></span>` : rec?.phase === 'recording' ? null : html`<span class="dim small">No output; records the mic only.</span>`}
     </div>
     ${rn && rec?.phase !== 'recording' && (liveAmb === 'missing' || liveAmb === 'stale') ? html`<div class="small warn-text" data-testid="noise-rerecord" data-tip="term.room-noise" tabindex="0">
       ! ${liveAmb === 'stale' ? 'Older than 30 min: record it again (music off), the room may have changed.' : 'Recorded in an earlier audio session: record it again (music off) so the dashboard Diff can hide noisy bands.'}</div>` : null}
