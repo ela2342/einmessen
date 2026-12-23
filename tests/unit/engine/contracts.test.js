@@ -58,7 +58,7 @@ test('session: exactly one MLP, trim range; ID_REFERENCES covers the architectur
   const s = load('session.json');
   bad(validateSession({ ...s, positions: s.positions.map((p) => ({ ...p, isMlp: true })) }), /isMlp/);
   bad(validateSession({ ...s, setup: { ...s.setup, channels: [{ ...s.setup.channels[0], trimDb: 3 }] } }), /trimDb/);
-  assert.deepEqual(Object.keys(ID_REFERENCES), ['session', 'measurements', 'designs', 'micCals', 'profiles', 'traces']);   // §14: traces
+  assert.deepEqual(Object.keys(ID_REFERENCES), ['session', 'measurements', 'designs', 'micCals', 'profiles', 'traces', 'exports']);   // §14 traces, §13.4 exports
   assert.ok(ID_REFERENCES.designs.includes('result.micCal.id'));
   assert.ok(ID_REFERENCES.session.includes('setup.micCalId'));
 });

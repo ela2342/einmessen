@@ -8,13 +8,14 @@ import { Checker, isIsoDate } from './validate.js';
  * `[]` = every element of an array. Position ids are session-scoped and intentionally absent (never remapped).
  */
 export const ID_REFERENCES = Object.freeze({
-  session: Object.freeze(['id', 'measurementIds[]', 'designIds[]', 'activeDesignId', 'setup.micCalId']),
+  session: Object.freeze(['id', 'measurementIds[]', 'designIds[]', 'activeDesignId', 'setup.micCalId', 'positions[].activeTakeId']),
   measurements: Object.freeze(['id', 'sessionId', 'micCalId']),
   designs: Object.freeze(['id', 'sessionId', 'params.measurementIds[]', 'params.micCalId',
     'result.params.measurementIds[]', 'result.params.micCalId', 'result.micCal.id']),
   micCals: Object.freeze(['id']),
   profiles: Object.freeze(['id', 'sourceDesignId']),
   traces: Object.freeze(['id', 'sessionId']),                        // §14: driverId / positionId are session-scoped (not remapped)
+  exports: Object.freeze(['id', 'sessionId', 'designId']),            // US-011 / §13.4 (positions[].activeTakeId is in session)
 });
 
 /** @typedef {Object} Session see architecture §6. */
@@ -101,6 +102,7 @@ export function validateSession(s) {
       c.str(p.label, `${q}.label`); c.num(p.order, `${q}.order`, { int: true });
       c.num(p.weight, `${q}.weight`, { min: 0 });
       for (const k of ['bassCluster', 'isMlp', 'excluded']) c.bool(p[k], `${q}.${k}`);
+      if (p.activeTakeId !== undefined) c.str(p.activeTakeId, `${q}.activeTakeId`, { nullable: true });   // US-011 (default = newest)
       if (p.isMlp) mlp++;
     });
     if (s.positions.length && mlp !== 1) c.fail('positions', `exactly one isMlp position required, found ${mlp}`);
@@ -479,5 +481,33 @@ export function validateTrace(t) {
   if (t.micCalSha !== null && (typeof t.micCalSha !== 'string' || !/^[0-9a-f]{64}$/.test(t.micCalSha))) c.fail('micCalSha', 'lowercase hex SHA-256 or null');
   if (t.calibrated === true && t.micCalSha === null) c.fail('micCalSha', 'a calibrated trace names its cal');
   c.bool(t.hidden, 'hidden');
+  return c.result();
+}
+
+// ------------------------------------------------------------------------------------------------------------------
+// US-011 / architecture §13.4: export records (IDB store `exports`, metadata only, no blobs)
+
+export const SHA256_RE = /^[0-9a-f]{64}$/;
+/** { schemaVersion?, id, sessionId, designId, designFingerprint (SHA-256 hex), createdAt (ISO), files: [{ name, sha256 }] (≥ 1, unique names) } */
+export function validateExportRecord(r) {
+  const c = new Checker();
+  if (!c.obj(r, 'export')) return c.result();
+  if (r.schemaVersion !== undefined) c.num(r.schemaVersion, 'schemaVersion', { min: 1, max: 1 });
+  for (const k of ['id', 'sessionId', 'designId']) if (c.str(r[k], k) && !r[k]) c.fail(k, 'must not be empty');
+  if (typeof r.designFingerprint !== 'string' || !SHA256_RE.test(r.designFingerprint)) c.fail('designFingerprint', 'lowercase hex SHA-256');
+  if (!isIsoDate(r.createdAt)) c.fail('createdAt', 'expected an ISO 8601 date string');
+  if (c.arr(r.files, 'files')) {
+    if (!r.files.length) c.fail('files', 'at least one file');
+    const names = new Set();
+    r.files.forEach((f, i) => {
+      const q = `files[${i}]`;
+      if (!c.obj(f, q)) return;
+      if (c.str(f.name, `${q}.name`) && (!f.name || names.has(f.name))) c.fail(`${q}.name`, 'non-empty and unique');
+      names.add(f.name);
+      if (typeof f.sha256 !== 'string' || !SHA256_RE.test(f.sha256)) c.fail(`${q}.sha256`, 'lowercase hex SHA-256');
+      for (const k of Object.keys(f)) if (k !== 'name' && k !== 'sha256') c.fail(`${q}.${k}`, 'metadata only: no other fields (no blobs)');
+    });
+  }
+  for (const k of Object.keys(r)) if (!['schemaVersion', 'id', 'sessionId', 'designId', 'designFingerprint', 'createdAt', 'files'].includes(k)) c.fail(k, 'unknown field (metadata only)');
   return c.result();
 }

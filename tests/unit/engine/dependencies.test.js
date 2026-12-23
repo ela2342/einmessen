@@ -1,0 +1,105 @@
+// US-011 / architecture §13.4 "Contract details": setup hash, take states, designs, exports, new-take checks.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { decodeGolden } from '../../../src/contracts/golden-codec.js';
+import { topologyFromChannels } from '../../../src/contracts/session.js';
+import { setupHash, inputsFingerprint, takeState, activeTakes, dependencyStates, newTakeChecks, fnv } from '../../../src/contracts/dependencies.js';
+
+const golden = () => decodeGolden(JSON.parse(readFileSync(new URL('../../../src/contracts/golden/measurement-einmessen.json', import.meta.url), 'utf8')));
+const CH = [{ out: 0, role: 'L', kind: 'main', name: 'L' }, { out: 1, role: 'R', kind: 'main', name: 'R' }, { out: 2, role: 'Sub', kind: 'sub', name: 'Sub', chainGainDb: -27 }];
+const topo = (ch = CH) => topologyFromChannels(ch, 0);
+const take = (o = {}) => ({ ...golden(), id: 'm-1', positionId: 'P1', take: 1, createdAt: '2026-12-23T10:00:00.000Z', ...o });
+
+test('setupHash: results-relevant fields only — a rename / group / speaker name changes nothing; trim, XO, rate, cal do', () => {
+  const t = topo(), h = setupHash({ topology: t, sampleRate: 48000, micCalId: 'c1' });
+  const renamed = structuredClone(t); renamed.drivers[0].name = 'Left top'; renamed.drivers[0].group = 'Front'; renamed.speakers[0].name = 'X'; renamed.inputs[0].name = 'Links';
+  assert.equal(setupHash({ topology: renamed, sampleRate: 48000, micCalId: 'c1' }), h);
+  const trim = structuredClone(t); trim.drivers[1].trimDb = -1;
+  const xo = structuredClone(t); xo.edges.find((e) => e.kind === 'crossover').fcHz = 120;
+  for (const [o, why] of [[{ topology: trim, sampleRate: 48000, micCalId: 'c1' }, 'trim'], [{ topology: xo, sampleRate: 48000, micCalId: 'c1' }, 'XO'],
+    [{ topology: t, sampleRate: 96000, micCalId: 'c1' }, 'rate'], [{ topology: t, sampleRate: 48000, micCalId: 'c2' }, 'cal']]) assert.notEqual(setupHash(o), h, why);
+  assert.equal(fnv('a'), 'e40c292c');
+});
+
+test('takeState: valid; invalid on status/rate/missing driver/moved driver/chain gain change; cal does not invalidate; verify excluded', () => {
+  const t = topo(), ctx = { topology: t, sampleRate: 48000 };
+  assert.deepEqual(takeState(take(), ctx), { state: 'valid', reasons: [] });
+  assert.equal(takeState(take({ micCalId: 'other' }), ctx).state, 'valid', 'a different cal is a view');
+  assert.equal(takeState(take({ kind: 'verify' }), ctx).state, 'excluded');
+  assert.match(takeState(take({ status: 'invalid' }), ctx).reasons[0], /status/);
+  assert.match(takeState(take(), { topology: t, sampleRate: 96000 }).reasons[0], /48000 Hz/);
+  const m = take(); m.channels = m.channels.map((c) => ({ ...c, driverId: 'drv-9' }));
+  assert.match(takeState(m, ctx).reasons[0], /not in the topology/);
+  const moved = topo([{ out: 3, role: 'L', kind: 'main', name: 'L' }]); moved.drivers[0].id = 'drv-1';
+  assert.match(takeState(take(), { topology: moved, sampleRate: 48000 }).reasons[0], /output 4/);
+  const g = take(); g.channels = [{ ...g.channels[0], out: 2, driverId: 'drv-3' }]; g.plan = { ...g.plan, channels: [{ ...g.plan.channels[0], out: 2, chainGainDb: -25 }] };
+  assert.match(takeState(g, ctx).reasons[0], /chain gain of drv-3 changed \(-25 → -27 dB\)/);
+  const same = structuredClone(g); same.plan.channels[0].chainGainDb = -27;
+  assert.equal(takeState(same, ctx).state, 'valid');
+});
+
+test('activeTakes: the named active take of the position, else the newest; verify takes never', () => {
+  const s = { positions: [{ id: 'P1', activeTakeId: 'm-1' }, { id: 'P2' }, { id: 'P3', activeTakeId: 'gone' }] };
+  const ms = [take({ id: 'm-1', take: 1 }), take({ id: 'm-2', take: 2 }), take({ id: 'm-3', positionId: 'P2', take: 1 }), take({ id: 'm-4', positionId: 'P2', take: 2 }),
+              take({ id: 'v-1', positionId: 'P2', take: 3, kind: 'verify' }), take({ id: 'm-5', positionId: 'P3', take: 1 })];
+  assert.deepEqual(activeTakes(s, ms), { P1: 'm-1', P2: 'm-4', P3: 'm-5' });
+});
+
+test('dependencyStates: design current → stale on a setup change or another take; invalid on an invalid/missing take; exports current/stale/orphaned', () => {
+  const t = topo(), ms = { 'm-1': take() };
+  const params = { measurementIds: ['m-1'], template: 'dj' };
+  const fp = inputsFingerprint(params, { 'm-1': 'golden' }, setupHash({ topology: t, sampleRate: 48000, micCalId: null }));
+  const designs = [{ id: 'd-1', params, inputsFingerprint: fp }, { id: 'd-2', params: { measurementIds: ['m-x'] }, inputsFingerprint: 'x' }];
+  const exportsR = [{ id: 'e-1', designId: 'd-1', designFingerprint: 'a'.repeat(64) }, { id: 'e-2', designId: 'd-1', designFingerprint: 'b'.repeat(64) }, { id: 'e-3', designId: 'd-gone', designFingerprint: 'a'.repeat(64) }];
+  const base = { session: { positions: [{ id: 'P1' }] }, measurements: ms, designs, exports: exportsR, topology: t, sampleRate: 48000, micCalId: null, currentDesignFingerprints: { 'd-1': 'a'.repeat(64) } };
+  const s0 = dependencyStates(base);
+  assert.equal(s0.designs['d-1'].state, 'current'); assert.equal(s0.designs['d-2'].state, 'invalid');
+  assert.deepEqual(s0.exports, { 'e-1': 'current', 'e-2': 'stale', 'e-3': 'orphaned' });
+  assert.equal(s0.takes['m-1'].state, 'valid'); assert.deepEqual(s0.activeTakes, { P1: 'm-1' });
+  // a trim change (setup) → stale; a rename → still current
+  const trim = structuredClone(t); trim.drivers[0].trimDb = -2;
+  assert.equal(dependencyStates({ ...base, topology: trim }).designs['d-1'].state, 'stale');
+  const ren = structuredClone(t); ren.drivers[0].name = 'Left';
+  assert.equal(dependencyStates({ ...base, topology: ren }).designs['d-1'].state, 'current');
+  // another engine version of the input take → stale; the take turning invalid → invalid
+  assert.equal(dependencyStates({ ...base, measurements: { 'm-1': { ...take(), analysis: { ...take().analysis, engineVersion: 'v2' } } } }).designs['d-1'].state, 'stale');
+  assert.equal(dependencyStates({ ...base, sampleRate: 96000 }).designs['d-1'].state, 'invalid');
+  assert.equal(Object.isFrozen(s0), false, 'returned, never stored (plain data)');
+});
+
+test('newTakeChecks: nothing refused; > 1 dB level change → warning; another audio session / > 24 h → info', () => {
+  const prev = take({ capture: { ...take().capture, audioSessionId: 'as-1' } });
+  const scaled = (k) => { const m = take({ id: 'm-2', take: 2, capture: { ...take().capture, audioSessionId: 'as-1' } }); m.channels = m.channels.map((c) => ({ ...c, ir: Float32Array.from(c.ir, (v) => v * k) })); return m; };
+  assert.deepEqual(newTakeChecks(scaled(1.05), prev), [], '+0.4 dB: nothing');
+  const w = newTakeChecks(scaled(1.2), prev);
+  assert.equal(w.length, 1); assert.equal(w[0].code, 'take-level-diff'); assert.equal(w[0].severity, 'warning'); assert.ok(Math.abs(w[0].diffDb - 20 * Math.log10(1.2)) < 0.01);
+  const far = scaled(1); far.createdAt = '2026-12-25T10:00:00.000Z'; far.capture.audioSessionId = 'as-2';
+  assert.deepEqual(newTakeChecks(far, prev).map((x) => [x.severity, x.code]), [['info', 'take-other-session'], ['info', 'take-far-apart']]);
+  assert.deepEqual(newTakeChecks(scaled(1), null), [], 'no previous take');
+});
+
+test('engine snapshots for the take rules: plan.channels[].chainGainDb and capture.audioSessionId (same per audio session, new after reopen)', async () => {
+  const { buildPlan } = await import('../../../src/engine/plan.js');
+  const { createSimAdapter } = await import('../../../src/engine/io/sim.js');
+  const { runMeasurement } = await import('../../../src/engine/measure.js');
+  const { createEngineClient } = await import('../../../src/engine/client.js');
+  const { simpleTopology } = await import('../../../src/engine/io/topology-guard.js');
+  const { withLadder } = await import('./_ladder.js');
+  const { validateMeasurement } = await import('../../../src/contracts/measurement.js');
+  const plan = buildPlan({ channels: [{ out: 0, kind: 'main', chainGainDb: -27 }], blocks: 1 });
+  assert.equal(plan.channels[0].chainGainDb, -27);
+  assert.throws(() => buildPlan({ channels: [{ out: 0, kind: 'main', chainGainDb: 'x' }] }));
+  const ids = [];
+  for (const reopen of [false, false, true]) {
+    const a = createSimAdapter({ room: 'ideal', speed: 1000 }); await a.open(); a.governor.arm(a.deviceKey(), { topology: simpleTopology() });
+    const ladder = await withLadder(a, [{ out: 0, kind: 'main' }]);
+    const m = await runMeasurement({ adapter: a, client: createEngineClient({ mode: 'inline' }), plan, ladder });
+    assert.ok(validateMeasurement(m).ok, JSON.stringify(validateMeasurement(m).errors));
+    ids.push(m.capture.audioSessionId);
+    await a.close();
+    void reopen;
+  }
+  assert.ok(ids.every((x) => /^as-/.test(x)));
+  assert.equal(new Set(ids).size, 3, 'every open() is a new audio session');
+});

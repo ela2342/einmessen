@@ -20,11 +20,11 @@ async function measure(interim, room = 'default', blocks = 3) {
   return { m, events };
 }
 
-function bits(m) {   // byte image of every typed array + JSON of the rest (createdAt excluded)
+function bits(m) {   // byte image of every typed array + JSON of the rest (createdAt and the per-session capture.audioSessionId excluded)
   const parts = [];
   const walk = (v, path) => {
     if (ArrayBuffer.isView(v)) parts.push(path + ':' + Buffer.from(v.buffer, v.byteOffset, v.byteLength).toString('base64'));
-    else if (v && typeof v === 'object') for (const k of Object.keys(v).sort()) { if (k !== 'createdAt') walk(v[k], `${path}.${k}`); }
+    else if (v && typeof v === 'object') for (const k of Object.keys(v).sort()) { if (k !== 'createdAt' && k !== 'audioSessionId') walk(v[k], `${path}.${k}`); }
     else parts.push(`${path}=${JSON.stringify(v)}`);
   };
   walk(m, '');

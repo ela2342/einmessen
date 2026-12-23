@@ -64,7 +64,9 @@ import { Checker, isIsoDate } from './validate.js';
  * @property {Object|null} capture
  * @property {string|null} micCalId               cal that belongs to this run — NOT applied
  * @property {number|null} timeRefS               float64; null unless status 'ok'
- * @property {Float32Array|null} recording        raw capture, index 0 = r = −preroll
+ * @property {Float32Array|null} recording        raw capture, index 0 = r = −preroll (null when dropped, US-011)
+ * @property {number} [take]                        1, 2, … per position (set by the store, US-011)
+ * @property {boolean} [pinned]                     keep the raw recording of a superseded take (US-011)
  * @property {ChannelResult[]} channels
  */
 
@@ -134,6 +136,7 @@ function validatePlan(c, p, path) {
       c.num(ch.row, `${q}.row`, { int: true, min: 1 });
       if (ch.trimDb !== undefined) c.num(ch.trimDb, `${q}.trimDb`, { min: -20, max: 0 });
       if (ch.stimulusHpHz !== undefined && ch.stimulusHpHz !== null) c.num(ch.stimulusHpHz, `${q}.stimulusHpHz`, { min: 20, max: 10000 });   // E-03b
+      if (ch.chainGainDb !== undefined) c.num(ch.chainGainDb, `${q}.chainGainDb`, { nullable: true });   // US-011 snapshot
     });
     if (Array.isArray(p.hadamardRows) && p.hadamardRows.length !== p.channels.length) c.fail(`${path}.hadamardRows`, 'one row per channel');
   }
@@ -167,6 +170,10 @@ export function validateMeasurement(m, opts = {}) {
   if (m.plan && (m.plan.kind === 'verify') !== (m.kind === 'verify')) c.fail('kind', 'must match plan.kind');
   if (m.kind === 'verify') { if (c.obj(m.verify, 'verify')) { c.str(m.verify.designId, 'verify.designId'); c.str(m.verify.designFingerprint, 'verify.designFingerprint'); } }
   else if (m.verify !== undefined && m.verify !== null) c.fail('verify', "only for kind 'verify'");
+  // US-011 / §13.4: take number per position (1, 2, … set by the store); optional, absent on unsaved runs
+  if (m.take !== undefined && m.take !== null) c.num(m.take, 'take', { int: true, min: 1 });
+  if (m.capture && m.capture.audioSessionId !== undefined) c.str(m.capture.audioSessionId, 'capture.audioSessionId', { nullable: true });
+  if (m.pinned !== undefined) c.bool(m.pinned, 'pinned');               // keep the raw recording of a superseded take
   c.forbid(m, FORBIDDEN_TOP_KEYS, 'measurement');
   c.f32(m.recording, 'recording', { nullable: true });
   const imported = m.source === 'rew-import';

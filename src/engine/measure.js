@@ -23,6 +23,14 @@ const abortedMeasurement = (plan, code, message, meta) => ({
  * { type: 'done', measurement }. Keys of stimulusSpectrum/perDriver: output index as string (until drivers land).
  * @returns {Promise<Measurement>}  status 'ok' | 'invalid' | 'aborted' (aborted runs are never analysed, E-14)
  */
+const sessionIds = new WeakMap();
+/** A stable random id per adapter session token (US-011: takes from different audio sessions → info). */
+function audioSessionIdOf(token) {
+  if (!token || typeof token !== 'object') return null;
+  if (!sessionIds.has(token)) sessionIds.set(token, `as-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`);
+  return sessionIds.get(token);
+}
+
 export async function runMeasurement({ adapter, client, plan, signal, onProgress = () => {}, meta = {}, testHooks, interim = true, ladder }) {
   const fs = plan.sampleRate, tl = timeline(plan);
   const info = adapter.openInfo;
@@ -31,7 +39,8 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
     throw Object.assign(new Error(`plan at ${plan.sampleRate} Hz, device at ${info.sampleRate} Hz (D-035: measure at the device rate)`), { code: 'sample-rate' });
   const capMeta = { inputLabel: info.inputLabel, outputLabel: info.outputLabel, inputSettings: info.inputSettings,
                     baseLatencyS: info.baseLatencyS, outputLatencyS: info.outputLatencyS,
-                    browser: typeof navigator !== 'undefined' ? navigator.userAgent : `node ${globalThis.process?.version ?? ''}` };
+                    browser: typeof navigator !== 'undefined' ? navigator.userAgent : `node ${globalThis.process?.version ?? ''}`,
+                    audioSessionId: audioSessionIdOf(adapter.sessionToken) };   // US-011 take info: same audio session?
   const fullMeta = { ...meta, capture: capMeta, capDbfsRms: adapter.governor.capDbfsRms, policyKind: adapter.governor.policy.kind,
                      source: meta.source ?? (adapter.kind === 'sim' ? 'sim' : 'einmessen') };
   // E-14b / WD-1: refuse before any capture/playback starts (the full check runs in adapter.play on the regenerated plan)

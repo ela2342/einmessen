@@ -62,8 +62,10 @@ export function buildPlan(partial, opts = {}) {
     // §13.5: verify runs feed the playback system's INPUTS → inputId required; design runs may carry the topology driverId
     if (partial.kind === 'verify' && !(typeof c.inputId === 'string' && c.inputId)) throw new PlanError('verify-input', `channel ${i}: a verify plan needs channels[].inputId (no fallback via role)`);
     if (c.driverId !== undefined && !(typeof c.driverId === 'string' && c.driverId)) throw new PlanError('channels', `channel ${i}: driverId must be a non-empty string`);
+    if (c.chainGainDb !== undefined && c.chainGainDb !== null && !(typeof c.chainGainDb === 'number' && Number.isFinite(c.chainGainDb))) throw new PlanError('channels', `channel ${i}: chainGainDb must be a finite number or null`);
     return { out: c.out, role: c.role ?? `ch${c.out + 1}`, kind, seed: c.seed ?? defaultSeed(c.out), row: 0, trimDb,
              ...(hp !== null ? { stimulusHpHz: hp } : {}),
+             ...(c.chainGainDb !== undefined ? { chainGainDb: c.chainGainDb } : {}),   // US-011: snapshot (metadata, no effect on the stimulus)
              ...(partial.kind === 'verify' ? { inputId: c.inputId } : (c.driverId ? { driverId: c.driverId } : {})) };
   });
   // stimulusVersion: 2 iff any channel has a protection HP (E-03b); otherwise 1 (bit-identical, owner setup, A8)
