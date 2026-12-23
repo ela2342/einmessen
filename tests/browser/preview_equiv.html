@@ -30,7 +30,7 @@ function design(fs) {
 const res = { ok: true, rows: [], offlineAvailable: typeof OfflineAudioContext === 'function' };
 try {
   for (const fs of [44100, 48000, 96000]) {
-    const d = design(fs), source = { kind: 'pink', levelDbfsRms: -35, durationS: 2 };
+    const d = design(fs), source = { kind: 'pink', levelDbfsRms: -38.5, durationS: 2 };
     let job = null;
     await render({ design: d, topology: topo, source, sampleRate: fs, renderer: async (j) => { job = j; return new Map(j.drivers.map((x) => [x.out, new Float32Array(j.length)])); } });
     const r = await render({ design: d, topology: topo, source, sampleRate: fs });     // default renderer = OfflineAudioContext here

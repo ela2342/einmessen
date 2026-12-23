@@ -22,7 +22,7 @@ function design() {
   return { filters: [f(0, 'L', 'drv-tops-l', scaleTo(hp, -0.2)), f(1, 'R', 'drv-tops-r', scaleTo(hp, -0.2)), f(2, 'Sub', 'drv-sub', scaleTo(lp, -0.2))],
            checks: { cutOnlyPass: true } };
 }
-const src = (o = {}) => ({ kind: 'pink', levelDbfsRms: -35, durationS: 2, ...o });
+const src = (o = {}) => ({ kind: 'pink', durationS: 2, ...o });
 
 test('source rule: n_max 2 (shared sub) → −38 dBFS, distinct seeds per input; exact render = reference; frozen branded render', async () => {
   assert.deepEqual(sourceLevelRule(topo()), { nMax: 2, maxLevelDbfs: -35 - 10 * Math.log10(2) });
@@ -132,4 +132,38 @@ test('F-106 (AE cases): 1/3-oct band-pass refused, +1 dB everywhere refused, sup
     const y = ref(s, x.taps), g = x.out === 2 ? Math.pow(10, 1 / 20) : 1, o = new Float32Array(job.length); for (let i = 0; i < job.length; i++) o[i] = (y[i] ?? 0) * g; m.set(x.out, o); } return m; };
   await assert.rejects(tryPlay(design(), plus1), (e) => e.code === 'preview-signal-shape' && /above the source/.test(e.message));
   await a.close();
+});
+
+test('F-105a: source excerpt scaled to the declared level; whole-program RMS ≤ cap + 0.1 dB (render manipulated to cap + 0.2 dB → refused)', async () => {
+  const t = topo(), d = design();
+  const { a, ladder } = await simWithLadder();
+  // an "unfiltered" injected renderer (Σ routed inputs, no taps) scaled so the whole program sits at cap + 0.2 dB
+  const at = (db) => async (job) => { const m = new Map(); for (const x of job.drivers) { const s = new Float64Array(job.length);
+    for (const rt of x.routes) { const v = job.inputs.get(rt.input); for (let i = 0; i < v.length; i++) s[i] += v[i]; }
+    const F = 2400, n = job.inputs.values().next().value.length; let e = 0; for (let i = F; i < n - F; i++) e += s[i] * s[i];
+    const g = Math.pow(10, db / 20) / Math.sqrt(e / (job.length - 2 * F)); m.set(x.out, Float32Array.from(s, (v) => v * g)); } return m; };
+  const hot = await render({ design: d, topology: t, source: src({ durationS: 5 }), sampleRate: fs, renderer: at(-35 + 0.2) });
+  assert.throws(() => play(hot, { adapter: a, ladder, design: d, topology: t }), (e) => e.code === 'level-above-cap' && /F-105a/.test(e.message));
+  // a normal render: each input's source excerpt has RMS exactly the declared level between the source fades
+  let seen = null;
+  const spy = async (job) => { seen = job; const { previewReference: ref } = await import('../../../src/engine/io/preview.js');
+    return new Map(job.drivers.map((x) => [x.out, Float32Array.from({ length: job.length }, () => 0)])); };
+  await render({ design: d, topology: t, source: src({ durationS: 3 }), sampleRate: fs, renderer: spy });
+  for (const [id, x] of seen.inputs) {
+    let e = 0; for (let i = 2400; i < x.length - 2400; i++) e += x[i] * x[i];
+    const db = 10 * Math.log10(e / (x.length - 4800));
+    assert.ok(Math.abs(db - (-35 - 10 * Math.log10(2))) < 1e-3, `${id}: source excerpt ${db} dBFS between the fades`);
+  }
+  await a.close();
+});
+
+test('F-105b: an explicit source level above the rule level is refused (reject, never clamp); omitted → rule level −38.01', async () => {
+  const rule = -35 - 10 * Math.log10(2);
+  await assert.rejects(render({ design: design(), topology: topo(), source: src({ levelDbfsRms: -20 }), sampleRate: fs }),
+    (e) => e.code === 'level-above-cap' && /-38\.01/.test(e.message));
+  await assert.rejects(render({ design: design(), topology: topo(), source: src({ levelDbfsRms: -35 }), sampleRate: fs }), (e) => e.code === 'level-above-cap');
+  const r = await render({ design: design(), topology: topo(), source: src(), sampleRate: fs });
+  assert.ok(Math.abs(r.provenance.sourceLevelDbfs - rule) < 1e-12);
+  const r2 = await render({ design: design(), topology: topo(), source: src({ levelDbfsRms: -45 }), sampleRate: fs });
+  assert.equal(r2.provenance.sourceLevelDbfs, -45);
 });

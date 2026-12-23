@@ -12,9 +12,9 @@ import { rfft, nextPow2 } from '../dsp/fft.js';
 export const F106_TOL_DB = 0.5, F106_WIDTH_DB = 20, F106_MIN_ADJACENT = 3, F106_MIN_CREST_DB = 10;
 export const THIRD_OCT_CENTRES = Object.freeze((() => { const c = []; for (let i = -17; i <= 13; i++) c.push(1000 * Math.pow(2, i / 3)); return c; })());
 
-/** Energy per 1/3-oct band (Float64Array, 31 bands 20 Hz–20 kHz) of a signal x at fs. */
-export function thirdOctaveEnergies(x, fs) {
-  const N = nextPow2(x.length), X = rfft(x, N), df = fs / N, e = new Float64Array(THIRD_OCT_CENTRES.length);
+/** Energy per 1/3-oct band (Float64Array, 31 bands 20 Hz–20 kHz) of a signal x at fs; nfft = minimum FFT length (zero-padded). */
+export function thirdOctaveEnergies(x, fs, nfft = 0) {
+  const N = Math.max(nextPow2(x.length), nfft), X = rfft(x, N), df = fs / N, e = new Float64Array(THIRD_OCT_CENTRES.length);
   THIRD_OCT_CENTRES.forEach((fc, b) => {
     const k0 = Math.ceil(fc * Math.pow(2, -1 / 6) / df), k1 = Math.min(N / 2 - 1, Math.floor(fc * Math.pow(2, 1 / 6) / df - 1e-9));
     let s = 0; for (let k = k0; k <= k1; k++) s += X.re[k] ** 2 + X.im[k] ** 2;

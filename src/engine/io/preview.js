@@ -25,6 +25,7 @@ import { fftConvolve } from './sim-room.js';
 import { requiredStimulusHpHz } from '../plan.js';
 import { PERIOD_SAMPLES_BY_RATE } from '../../contracts/constants.js';
 import { thirdOctaveEnergies } from './preview-shape.js';
+import { nextPow2 } from '../dsp/fft.js';
 
 export const PREVIEW_MIN_S = 1, PREVIEW_MAX_S = 30;                    // AE Q3
 export const PREVIEW_SOURCE_FADE_S = 0.05;
@@ -111,7 +112,11 @@ export async function render({ design, topology, source, sampleRate, capDbfsRms 
   if (issues.length) throw new SafetyError('topology-invalid', `topology: ${issues.map((i) => i.code).join(', ')}`);
   if (topology.routes.some((r) => !(r.gainDb <= 0))) throw new SafetyError('route-gain', 'a route gain is > 0 dB (D-037)');
   const { nMax, maxLevelDbfs } = sourceLevelRule(topology, capDbfsRms);
-  const level = Math.min(source.levelDbfsRms ?? maxLevelDbfs, maxLevelDbfs);
+  // F-105b / D-016 §2 (team-lead, AE): reject, never clamp. Omitted level → the rule level; an explicit level above it → refused.
+  if (source.levelDbfsRms !== undefined && !(source.levelDbfsRms <= maxLevelDbfs))
+    throw new SafetyError('level-above-cap', `preview source level ${source.levelDbfsRms} dBFS > allowed ${maxLevelDbfs.toFixed(2)} dBFS (min(cap, −35 − 10·log10 n_max), n_max ${nMax}; F-105b)`,
+      { requested: source.levelDbfsRms, cap: maxLevelDbfs });
+  const level = source.levelDbfsRms ?? maxLevelDbfs;
   // drivers with routes need a filter
   const routed = topology.drivers.filter((d) => topology.routes.some((r) => r.driver === d.id));
   const drivers = routed.map((d) => {
@@ -126,10 +131,13 @@ export async function render({ design, topology, source, sampleRate, capDbfsRms 
   topology.inputs.forEach((inp, i) => {
     const seed = PREVIEW_SEED_BASE + 17 * i;                           // distinct seed per input (uncorrelated sum)
     const st = channelStimulus({ seed, L, fs, bandHz: [16, 21000], levelDbfsRms: level });
+    // F-105a (AE, AD PV-12): scale the excerpt so its RMS between the source fades = the declared level exactly (as E-03.7a)
+    let ss = 0; for (let k = F; k < n - F; k++) { const v = st.period[k % L]; ss += v * v; }
+    const g = Math.pow(10, level / 20) / Math.sqrt(ss / (n - 2 * F));
     const x = new Float32Array(n);
     for (let k = 0; k < n; k++) {
       const w = k < F ? 0.5 - 0.5 * Math.cos(Math.PI * k / F) : k >= n - F ? 0.5 - 0.5 * Math.cos(Math.PI * (n - 1 - k) / F) : 1;
-      x[k] = st.period[k % L] * w;                                     // raised-cosine source fades before the convolution
+      x[k] = st.period[k % L] * g * w;                                 // raised-cosine source fades before the convolution
     }
     inputs.set(inp.id, x); seeds[inp.id] = st.seed;
   });
@@ -152,7 +160,7 @@ export async function render({ design, topology, source, sampleRate, capDbfsRms 
   for (const d of drivers) {
     const mix = new Float64Array(n);
     for (const rt of d.routes) { const x = inputs.get(rt.input), g = Math.pow(10, rt.gainDb / 20); for (let i = 0; i < n; i++) mix[i] += g * x[i]; }
-    sourceBands[d.out] = thirdOctaveEnergies(mix, fs);
+    sourceBands[d.out] = thirdOctaveEnergies(mix, fs, nextPow2(length)); // F-106 v1.20: same N as the output, N ≥ n + taps − 1 (linear)
   }
   const r = Object.freeze({ buffers: new Map(buffers), rms: Object.freeze(rms), peak: Object.freeze(peak), sampleRate: fs, lengthSamples: length, provenance });
   return brandRender(r, { deployable, sourceBands });

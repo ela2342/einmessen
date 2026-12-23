@@ -156,7 +156,7 @@ export class SafetyGovernor {
   }
 
   /**
-   * US-008 preview render (architecture §12.1 step 3, design-spec F-102): the render must be branded and unmodified (byte
+   * US-008 preview render (architecture §12.1 step 3, design-spec F-102/F-105a/F-106): the render must be branded and unmodified (byte
    * checksum recomputed now), the program's buffers bit-identical to it, standard fades/length, allowed channels, and per
    * output RMS (1 s) ≤ cap + 0.5 dB, RMS (300 ms) ≤ cap + 3 dB, peak ≤ cap + 18 dB and < −6 dBFS. The pink-shape check E-12a
    * does not apply (the output has the filter's shape; the SOURCE is proven by the render provenance).
@@ -185,6 +185,10 @@ export class SafetyGovernor {
       if (r1 > P.capDbfsRms + 0.5) fail('level-above-cap', `preview output ${out + 1}: RMS (1 s) ${r1.toFixed(2)} dBFS > cap + 0.5 dB`, { requested: r1, cap: P.capDbfsRms });
       if (r03 > P.capDbfsRms + 3) fail('level-above-cap', `preview output ${out + 1}: RMS (300 ms) ${r03.toFixed(2)} dBFS > cap + 3 dB`, { requested: r03, cap: P.capDbfsRms });
       if (peakDb > P.capDbfsRms + 18 || peakDb >= -6) fail('peak', `preview output ${out + 1}: peak ${peakDb.toFixed(2)} dBFS > min(cap + 18, −6)`);
+      // F-105a (AE, AD PV-12): RMS over the whole program between the master fades ≤ cap + 0.1 dB (D-007 literally)
+      { let s = 0; for (let i = F; i < n - F; i++) s += b[i] * b[i];
+        const whole = 10 * Math.log10(Math.max(s / (n - 2 * F), 1e-300));
+        if (whole > P.capDbfsRms + 0.1) fail('level-above-cap', `preview output ${out + 1}: whole-program RMS ${whole.toFixed(2)} dBFS > cap + 0.1 dB (F-105a)`, { requested: whole, cap: P.capDbfsRms }); }
       const src = info.sourceBands?.[out];                              // F-106 (AE): recorded inside the branded render
       if (!src) fail('preview-signal-shape', `preview output ${out + 1}: no source spectrum recorded`);
       const why = previewShapeIssue(b, fs, F, n - F, src);

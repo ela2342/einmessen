@@ -14,7 +14,7 @@ import { convolve, rspectrum, besselI0, db10, db20 } from '../lib/signal.js';
 
 const fs = 48000;
 const topo = () => decodeGolden(JSON.parse(readFileSync(new URL('../../src/contracts/golden/topology-owner.json', import.meta.url), 'utf8')));
-const src = (o = {}) => ({ kind: 'pink', levelDbfsRms: -35, durationS: 2, ...o });
+const src = (o = {}) => ({ kind: 'pink', levelDbfsRms: -38.5, durationS: 2, ...o });   // below the owner rule (−38.01)
 
 // ---- QE filters: Kaiser-windowed sinc (β 8), linear phase, scaled so the dense-FFT maximum is exactly `peakDb` (cut only)
 function kaiser(n, beta = 8) { const w = new Float64Array(n), m = (n - 1) / 2; for (let i = 0; i < n; i++) w[i] = besselI0(beta * Math.sqrt(1 - ((i - m) / m) ** 2)) / besselI0(beta); return w; }
@@ -65,7 +65,7 @@ test('F-100 Node renderer = independent convolution of the routed inputs (Σ g·
 });
 
 // ---------------------------------------------------------------------------------------------------------------- level rule
-test('source level rule: n_max 1 → −35, 2 → −38.01, 3 → −39.77 dBFS; a lower cap lowers it; the render never exceeds it', async () => {
+test('source level rule: n_max 1 → −35, 2 → −38.01, 3 → −39.77 dBFS; a lower cap lowers it; above the rule → refused (AE: never clamp)', async () => {
   const t = topo();
   assert.equal(sourceLevelRule(t).nMax, 2);
   const one = topo(); one.routes = one.routes.filter((r) => !(r.driver === 'drv-sub' && r.input === 'in-R'));
@@ -73,8 +73,13 @@ test('source level rule: n_max 1 → −35, 2 → −38.01, 3 → −39.77 dBFS;
   const three = topo(); three.inputs.push({ id: 'in-C', name: 'C', refDriver: 'drv-sub' }); three.routes.push({ input: 'in-C', driver: 'drv-sub', gainDb: 0 });
   assert.ok(Math.abs(sourceLevelRule(three).maxLevelDbfs + 35 + 10 * Math.log10(3)) < 1e-12);
   assert.ok(Math.abs(sourceLevelRule(t, -40).maxLevelDbfs - (-40 - 10 * Math.log10(2))) < 1e-12);
-  const r = await render({ design: design(), topology: t, source: src({ levelDbfsRms: -20 }), sampleRate: fs });
-  assert.ok(r.provenance.sourceLevelDbfs <= -38.0, `requested −20, source played at ${r.provenance.sourceLevelDbfs}`);
+  // AE ruling 2026-12-23 (F-105, E-11): a request above the rule level is REFUSED, never clamped
+  const rule = sourceLevelRule(t).maxLevelDbfs;
+  for (const lv of [-20, -35, rule + 0.01])
+    await assert.rejects(render({ design: design(), topology: t, source: src({ levelDbfsRms: lv }), sampleRate: fs }),
+      (e) => e.code === 'level-above-cap' && /-?3[89]|maximum|max/i.test(e.message), `source ${lv} dBFS (rule ${rule.toFixed(2)})`);
+  const r = await render({ design: design(), topology: t, source: src({ levelDbfsRms: rule }), sampleRate: fs });
+  assert.ok(Math.abs(r.provenance.sourceLevelDbfs - rule) < 1e-9, `at the rule level it plays at exactly ${rule}`);
   for (const [out, v] of Object.entries(r.rms)) assert.ok(v <= -35 + 1e-9, `output ${out} ${v.toFixed(2)} dBFS ≤ cap`);
 });
 
