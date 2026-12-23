@@ -751,3 +751,24 @@ Residuals:
   PV-1) relative to the ladder's P_c at L_ref, not from the source level. Otherwise rule (c) is less sensitive by the filter's cut (several dB at the sub).
 - **PV-11 resolved (already in design-spec F-105 v1.16/1.17, checked):** expectation from the rendered RMS per output re P_c at L_ref. The AE caveat that the filtered spectrum can make the expectation up to ~5 dB
   too low acoustically errs in the **safe** direction (rule (c) more sensitive, at worst a false trip) and is covered by the +10 dB margin. Closed.
+
+## 23. US-008 preview, engine side (review 2026-12-23, working tree: `io/preview.js`, `preview-brand.js`, `preview-shape.js`, `adapter.js #checkPreview`, `ladder.js`)
+
+Checked: renders only from `renderPreview` (brand WeakSet + private meta with the checksum and the **recorded source band energies**, not reachable from outside); `#checkPreview` dispatches on
+`provenance.kind`, checks the brand + checksum, bit identity of the program buffers against the render, standard fade/length, channels, F-102 windows/peak, **F-106** (per 1/3 octave ≤ source +0.5 dB, ≥ 3
+adjacent bands, crest ≥ 10 dB) and returns private copies; renders from an injected renderer aren't deployable (webaudio refuses them); taps re-validated (`contracts/taps.js` maxGainDb ≥ 8×, PV-9);
+`normalize === false` asserted (PV-4); route gains ≤ 0 dB; **PV-10 resolved** (`validateTopology` `duplicate-route`, error); source rule −35 − 10·log10(n_max).
+Tiers (AD run on the working tree): **unit 250/250, sim 52/52** (the 12 consumer failures from §22 are fixed).
+
+Worker questions:
+- **(a) FNV-1a:** acceptable. Threat model = accidents (an unintended write into the buffer is caught with probability 1 − 2⁻³²); a deliberately crafted collision is outside it, and F-102/F-106 check the real bytes anyway.
+- **(b) one-shot installer:** obsolete, replaced by the constant `preview-shape.js` (F-106). Good: an installer that "the first one wins" would have let an early, wrong install block the real rule.
+- **(c) fingerprints:** a staleness/correctness check, not a safety check (taps are re-validated anyway). Ok.
+- **(d)** ✓ as above.
+
+- **PV-12 (low) The long-term level isn't bounded hard at the cap.** The longest window is 1 s at cap + 0.5 dB; F-106 allows +0.5 dB per band above the source. In normal operation the output ≤ the source ≤ cap
+  (gain ≤ 1), so a hard check costs nothing: **RMS over the whole program (between the fades) ≤ cap + 0.01 dB** per output, the short windows keep their statistical tolerances. That makes "≤ −35 dBFS RMS
+  per channel" (D-007) true literally. AE to confirm.
+- **PV-12 resolved by the AE (design-spec F-105 v1.19, 2026-12-23):** whole-program RMS between the fades ≤ **cap + 0.1 dB** per output, plus source scaling per E-03.7a (excerpt RMS between the fades = the
+  declared level exactly). Rationale: excerpt RMS ±0.1 dB depending on the seed; cross terms of uncorrelated inputs over a finite length (±0.03 dB at 2 inputs) → "≤ cap" for a shared driver is only statistical.
+  **AD: agreed.** 0.1 dB is negligible against D-007 (the strict device/chain path delivers ≈ −62 dBFS at the interface, §13). To be checked in the code (worker-engine).

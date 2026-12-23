@@ -332,7 +332,7 @@ Critical and high defects block DoD.
 ## BUG-020: Live band overlaps the step nav and the STOP label while a measurement is playing (2026-12-23)
 
 **Severity:** critical
-**Status:** open
+**Status:** verified
 **Found in:** app shell top bar (worker-ui; live band, step nav, STOP)
 **Affects:** US-002 (safety UI; STOP must always be free and legible, D-007/D-033)
 **Found by:** UX specialist screenshot review (via team-lead)
@@ -343,6 +343,10 @@ Critical and high defects block DoD.
 **Close condition:** an E2E check by the QE at 768, 1024 and 1280 px widths that STOP is free and fully legible while playing.
 
 **Root cause:** not yet analysed (layout of the top bar).
+
+**Fix:** worker-ui (details in the QE test and the commit history).
+
+**Verified:** quality-engineer, `tests/e2e/stop_overlap.py` (run by `node tests/run.js e2e`; headless Chromium, sim mode at real-time speed, real clicks). States ladder, level check, countdown (3 s start delay) and measurement run at 768, 970, 1024 and 1280 px: all 16 pass plus the ladder-completion precondition, 17/17. Checks: no visible painted element in the top bar intersects the STOP rect; `elementFromPoint` at STOP's centre and two corners hits STOP; STOP label reads "STOP" and is not truncated (scrollWidth/scrollHeight within client size); the output state is not clipped. Negative controls both caught (an overlapping span; STOP squeezed to 12 px). Failures write screenshots to `tests/reports/e2e/bug020-<state>-<width>.png`. The close condition asked for 768/1024/1280; 970 (the original failing width) is covered too.
 
 ## BUG-021: Mic meters do not follow the live signal; mic meter shown twice in the run monitor; wrong hatch for "preliminary > 10 kHz" (2026-12-23)
 
