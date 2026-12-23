@@ -34,6 +34,7 @@ import { Checker, isIsoDate } from './validate.js';
  * @property {number|null} row
  * @property {Float32Array} ir                      RAW, length L for einmessen; ir[i] at t0S + i/fs
  * @property {number} t0S                           float64
+ * @property {number} [validFromHz]                 lower valid edge: stimulusHpHz/1.5 (E-03b) or plan.validBandHz[0]
  * @property {Float32Array|null} sigma2Raw          σ² per bin 0…L/2 (one-block noise power of H̄), raw
  * @property {number} blocks                        B (0 for imports)
  * @property {'blocks'|'spare-row'|'ambient'|null} noiseSource
@@ -82,6 +83,7 @@ export const MEASUREMENT_ERRORS = Object.freeze({
   'raw-input-not-confirmed': 'E-16: EC/NS/AGC not off or sample rate ≠ 48 kHz',
   'aborted': 'E-14: stopped (STOP/Esc, hidden tab, device loss, gate trip, …); never analysed',
   'gate-tripped': 'output gate muted during the run (heartbeat lost)',
+  'watchdog-tripped': 'E-14b: acoustic watchdog muted the output (mic peak ≥ −6 dBFS, RMS > −25 dBFS or > expected + 10 dB, mic lost/silent)',
   'internal': 'unexpected engine error',
 });
 
@@ -202,6 +204,7 @@ export function validateMeasurement(m, opts = {}) {
       c.oneOf(ch.kind, CHANNEL_KINDS, `${q}.kind`);
       c.f32(ch.ir, `${q}.ir`, L ? { length: L } : {});
       c.num(ch.t0S, `${q}.t0S`);
+      if (ch.validFromHz !== undefined) c.num(ch.validFromHz, `${q}.validFromHz`, { min: 0 });   // optional for older measurements
       c.num(ch.blocks, `${q}.blocks`, { int: true, min: 0, max: 10 });
       const nb = ch.ir instanceof Float32Array ? ch.ir.length / 2 + 1 : undefined;
       if (imported) {

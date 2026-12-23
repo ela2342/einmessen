@@ -53,7 +53,11 @@
      "polarity": 1,
      "polarityCorrelation": 0.93,
      "polarityOk": true,
-     "informational": true
+     "informational": true,
+     "referenceHz": [
+      1000,
+      4000
+     ]
     }
    ]
   }

@@ -107,18 +107,28 @@ def _check_fixed_options(params):
         raise ValueError("level.common = false is not supported (one level for all channels, METHOD §5)")
 
 
+def _channels_for(m, plan, drivers):
+    """ChannelResult per driver: matched by driverId, else by output (architecture §11.2)."""
+    by_drv = {c["driverId"]: c for c in m["channels"] if c.get("driverId")}
+    by_out = {c["out"]: c for c in m["channels"]}
+    out = {}
+    for d in drivers:
+        o = plan.by_id[d]["out"]
+        ch = by_drv.get(d) or (None if by_drv else by_out.get(o))
+        if ch is None:
+            raise ValueError(f"measurement {m['id']}: no channel for driver {d!r} (output {o})")
+        out[d] = ch
+    return out
+
+
 def _driver_spectra(m, plan, drivers, grid, params, cal_inv, calibrated, cache=None):
     """X_d (complex, t = 0 at timeRefS, IR window, cal after the window) and arrival time per driver for one
     measurement. Drivers are matched by ChannelResult.driverId, else by output (architecture §11.2)."""
     X, t_peak = {}, {}
     win_key = tuple(sorted(params["irWindow"].items()))
-    by_drv = {c["driverId"]: c for c in m["channels"] if c.get("driverId")}
-    by_out = {c["out"]: c for c in m["channels"]}
+    chans = _channels_for(m, plan, drivers)
     for d in drivers:
-        out = plan.by_id[d]["out"]
-        ch = by_drv.get(d) or (None if by_drv else by_out.get(out))
-        if ch is None:
-            raise ValueError(f"measurement {m['id']}: no channel for driver {d!r} (output {out})")
+        ch = chans[d]
         t0 = float(ch["t0S"]) - float(m.get("timeRefS") or 0.0)          # float64; t = 0 at the timing reference
         t_peak[d] = _peak_time(ch, t0, grid.sr)
         key = (m["id"], ch["out"], grid.n, grid.sr, t0, win_key, calibrated)
@@ -168,6 +178,20 @@ def analyse(measurements, params, mic_cal=None, cache=None):
 
     S = target.shape(grid.fl, params["target"])
     lvp, cp = params["level"], params["correction"]
+    # E-03b / architecture §11.2: a driver's data are valid only from ChannelResult.validFromHz (computed by the engine:
+    # stimulusHpHz/1.5, else the plan's valid lower edge); older measurements: plan.validBandHz[0]; REW imports: none.
+    valid_from = {d: None for d in drivers}
+    for m in ms:
+        chans = _channels_for(m, plan, drivers)
+        for d in drivers:
+            ch = chans[d]
+            fv = ch.get("validFromHz")
+            if fv is None:
+                vb = (m.get("plan") or {}).get("validBandHz")
+                fv = vb[0] if vb else None
+            if fv is not None:
+                valid_from[d] = float(fv) if valid_from[d] is None else max(valid_from[d], float(fv))
+    band_warnings = []
     bands, band_info = {}, {}
     for d in drivers:
         lb = topology.driver_band_defaults(plan, d, "level", params)
@@ -175,11 +199,25 @@ def analyse(measurements, params, mic_cal=None, cache=None):
         if lb is None or cb is None:                                         # F-81 derived from edges + f6
             P = avg.mean([abs(X[(p, d)]) ** 2 for p in positions])
             der = band_rules.derive(plan.edge(d, "low"), plan.edge(d, "high"),
-                                    db_pow(smooth(P, grid.f, grid.fl, 1 / 3)), grid.fl)
+                                    db_pow(smooth(P, grid.f, grid.fl, 1 / 3)), grid.fl, valid_from[d])
             lb, cb = lb or der["level"], cb or der["correction"]
             band_info[d] = {"source": "derived", "f6Hz": list(der["f6"]), "inBandDb": der["inBandDb"]}
         else:
             band_info[d] = {"source": "explicit"}
+        if valid_from[d] is not None:
+            for name in ("correction", "level"):
+                b = lb if name == "level" else cb
+                if b[0] < valid_from[d]:
+                    nb = (valid_from[d], b[1])
+                    if nb[0] >= nb[1]:
+                        raise ValueError(f"band-empty-stimulus-hp: driver {d} {name} band {b[0]:.0f}–{b[1]:.0f} Hz lies "
+                                         f"below its valid band (from {valid_from[d]:.0f} Hz, E-03b)")
+                    band_warnings.append(f"band-clipped-stimulus-hp: driver {d} {name} band starts at "
+                                         f"{nb[0]:.0f} Hz instead of {b[0]:.0f} Hz (stimulus protection HP, E-03b)")
+                    if name == "level":
+                        lb = nb
+                    else:
+                        cb = nb
         bands[d] = {"level": lb, "correction": cb}
         band_info[d].update(correctionHz=[float(cb[0]), float(cb[1])], levelHz=[float(lb[0]), float(lb[1])])
     levels, dips, dip_mask, use_mask = {}, {}, {}, {}
@@ -202,7 +240,7 @@ def analyse(measurements, params, mic_cal=None, cache=None):
     return dict(grid=grid, measurements=ms, positions=positions, plan=plan, drivers=drivers, X=X, M=M, S=S,
                 comps=comps, comp_of=comp_of, T=first["T"], L0=first["L0"], levels=levels, dips=dips,
                 dipMask=dip_mask, levelMask=use_mask, C=C, R_self=R_self[first["id"]], R_by_comp=R_self,
-                bands=bands, bandInfo=band_info, tPeak=t_peak, averager=avg, widths=widths, cal=cal)
+                bands=bands, bandInfo=band_info, validFrom=valid_from, bandWarnings=band_warnings, tPeak=t_peak, averager=avg, widths=widths, cal=cal)
 
 
 def rolloff_model(measurements, params, mic_cal=None, shelf_db=5.0, cache=None):
@@ -224,6 +262,26 @@ def _gain_db(hw, sel):
     return float(20 * np.log10(abs(hw[sel][i]))), i
 
 
+def _alignment_low_snr(a, drivers, band, grid):
+    """F-89: percentage of the alignment band where the median-over-positions SNR_β(1/12 oct) of any of the pair's
+    drivers is < 20 dB; None if ≤ 25 % or no noise estimate (sigma2Raw) exists."""
+    sel = (grid.fl >= band[0]) & (grid.fl <= band[1])
+    if not np.any(sel):
+        return None
+    worst = None
+    for d in drivers:
+        vals = []
+        for m in a["measurements"]:
+            ch = _channels_for(m, a["plan"], [d])[d]
+            v = spectra.snr_beta_db(ch, grid.fl[sel], grid.sr, 1 / 12)
+            if v is not None:
+                vals.append(v)
+        if vals:
+            frac = float(np.mean(np.median(np.array(vals), axis=0) < 20.0)) * 100
+            worst = frac if worst is None else max(worst, frac)
+    return worst if worst is not None and worst > 25.0 else None
+
+
 AP_SLOPES = (24, 32, 40, 48, 56, 64, 72)        # design-spec F-86: candidate continuation slopes, dB/oct
 AP_MAX_ERR = 0.10                              # design-spec v1.10 F-86a: relative error of the band-mean GD
 AP_NEAR_EQUAL = 0.01                           # slopes within 1 percentage point of the best are near-equal
@@ -240,6 +298,9 @@ def _validate_self_model(params, a, comp, grid, range_hz=None):
     if not low:
         return None, {"validated": False, "reason": "no low driver"}
     d = low[0]
+    if a["validFrom"].get(d) is not None:
+        return None, {"validated": False, "reason": "stimulus-hp", "driver": d,
+                      "rangeHz": None, "errorPct": float("nan")}
     info = a["bandInfo"].get(d, {})
     if "f6Hz" in info:
         f6 = info["f6Hz"][0]
@@ -302,7 +363,7 @@ def design(measurements, params, mic_cal=None, internal=False, cache=None, diagn
     grid, plan, drivers = a["grid"], a["plan"], a["drivers"]
     f, n = grid.f, grid.n
     legacy = not params.get("topology")
-    warnings = list(plan.warnings)
+    warnings = list(plan.warnings) + list(a["bandWarnings"])
 
     for d, c in a["C"].items():
         if np.max(c) > 0:
@@ -385,6 +446,31 @@ def design(measurements, params, mic_cal=None, internal=False, cache=None, diagn
             pairs = [(gx(p, i, nb), gx(p, i, d)) for p in a["positions"] for i, nb, _ in links]
             hn = [delayed(nb) for p in a["positions"] for i, nb, _ in links]
             al_d = dict(al, bandHz=[0.45 * fc, 2 * fc])
+            vf = max([v for v in [a["validFrom"].get(d)] + [a["validFrom"].get(nb) for _, nb, _ in links] if v] or [0.0])
+            manual = (al.get("manual") or {}).get(d)
+            if manual is not None:                                          # F-89: user-set delay/polarity for this pair
+                delay[d], pol[d] = int(manual["delaySamples"]), int(manual["polarity"])
+                scanned.add(d)
+                warnings.append(f"alignment-manual: {d} delay {delay[d]} samples, polarity {pol[d]:+d} set by the user "
+                                f"(not scanned)")
+                pairs_out.append({"driver": d, "alignedTo": links[0][1], "edge": links[0][2]["id"],
+                                  "inputs": list(dict.fromkeys(i for i, _, _ in links)), "delaySamples": delay[d],
+                                  "delayMs": delay[d] / grid.sr * 1e3, "polarity": pol[d], "manual": True})
+                if plan.kind(d) == "sub" and legacy_alignment is None:
+                    legacy_alignment = {"subDelaySamples": delay[d], "subDelayMs": delay[d] / grid.sr * 1e3,
+                                        "polarity": pol[d], "lossDb": None, "worstDb": None, "lossNoAlignDb": None,
+                                        "scan": None, "manual": True}
+                continue
+            if vf > al_d["bandHz"][0]:
+                width = np.log2(al_d["bandHz"][1] / vf) if vf < al_d["bandHz"][1] else 0.0
+                if width < 0.5:
+                    raise ValueError(f"alignment-band-empty: {d} at {fc} Hz: only {width:.2f} oct of the alignment band "
+                                     f"lie above the valid band (from {vf:.0f} Hz, E-03b); lower the stimulus protection "
+                                     f"HP or set alignment.manual[{d!r}] (F-89)")
+                if width < 1.0:
+                    warnings.append(f"alignment-band-narrow: {d} at {fc} Hz: alignment over {vf:.0f}–"
+                                    f"{al_d['bandHz'][1]:.0f} Hz only ({width:.2f} oct; stimulus protection HP)")
+                al_d["bandHz"] = [vf, al_d["bandHz"][1]]
             if fc >= 500:
                 # F-83a: HF pairs scan ±4/fc around the measured arrival difference (no jump to a remote lobe)
                 dt = float(np.median([a["tPeak"][(p, d)] - a["tPeak"][(p, nb)] for p in a["positions"]
@@ -394,6 +480,10 @@ def design(measurements, params, mic_cal=None, internal=False, cache=None, diagn
                 if lo_k > hi_k:
                     lo_k = hi_k = min(max(c0, k_lo), k_hi)
                 al_d["delayRangeMs"] = [lo_k / grid.sr * 1e3, hi_k / grid.sr * 1e3]
+            low_snr = _alignment_low_snr(a, [d] + [nb for _, nb, _ in links], al_d["bandHz"], grid)
+            if low_snr is not None:
+                warnings.append(f"alignment-low-snr: {d} at {fc} Hz: SNR_β(1/12 oct) < 20 dB over {low_snr:.0f} % of "
+                                f"the alignment band (F-89)")
             res = align.scan(pairs, hn, H[d], grid, al_d)
             delay[d], pol[d] = res["subDelaySamples"], res["polarity"]
             scanned.add(d)
@@ -401,7 +491,8 @@ def design(measurements, params, mic_cal=None, internal=False, cache=None, diagn
             for i in dict.fromkeys(i for i, _, _ in links):
                 sub_pairs = [(gx(p, i, nb), gx(p, i, d)) for p in a["positions"] for ii, nb, _ in links if ii == i]
                 sub_h = [delayed(nb) for p in a["positions"] for ii, nb, _ in links if ii == i]
-                rot = pol[d] * np.exp(-2j * np.pi * grid.fl[(grid.fl >= 0.45 * fc) & (grid.fl <= 2 * fc)] * delay[d] / grid.sr)
+                bl, bh = al_d["bandHz"]
+                rot = pol[d] * np.exp(-2j * np.pi * grid.fl[(grid.fl >= bl) & (grid.fl <= bh)] * delay[d] / grid.sr)
                 per_input[i] = align.pair_loss_at(sub_pairs, sub_h, H[d], grid, al_d, rot)
             pairs_out.append({"driver": d, "alignedTo": [nb for _, nb, _ in links][0], "edge": links[0][2]["id"],
                               "inputs": list(per_input), "delaySamples": delay[d], "delayMs": delay[d] / grid.sr * 1e3,
@@ -579,6 +670,7 @@ def design(measurements, params, mic_cal=None, internal=False, cache=None, diagn
             for d in drivers if len(plan.feeds[d]) > 1]}
     if ap_validation:
         result["phaseCorrection"] = ap_validation
+    result["validFromHz"] = {d: (None if v is None else float(v)) for d, v in a["validFrom"].items()}   # E-03b
     if internal:
         result["_internal"] = {"grid": grid, "gainBandHz": gb, "H": H, "Hw": Hw, "X": a["X"], "AP": AP, "Rmin": Rmin,
                                "R": R, "T": a["T"], "M": a["M"], "C": a["C"], "taps": taps, "plan": plan}

@@ -74,7 +74,7 @@ const CREATED = '2026-12-22T12:00:00.000Z';
     alignment: { subDelaySamples: 39, subDelayMs: 39 / 48, polarity: -1, lossDb: -1, worstDb: -3, lossNoAlignDb: -6,
                  scan: { delayMs: Float32Array.of(-1, 0, 1), lossDb: Float32Array.of(-2, -1, -2), lossDbInverted: Float32Array.of(-3, -3, -3) } },
     level: { targetLevelDb: -12.415, perChannelDb: { L: -12.4, R: -12.4, Sub: -12.4 }, dipsHz: { L: [], R: [], Sub: [[40, 45]] } },
-    makeupDb: 3.5, splOffsetDb: null,
+    makeupDb: 3.5, splOffsetDb: null, validFromHz: { L: 20, R: 20, Sub: 20 },
     checks: { maxGainDb: { L: -0.01, R: -0.02, Sub: -0.01 }, maxGainAtHz: { L: 1000, R: 1000, Sub: 50 },
               maxGainDbFloat32: { L: -0.01, R: -0.02, Sub: -0.01 }, maxGainDb10to20k: { L: -0.01, R: -0.02, Sub: -0.01 },
               cutOnlyTrimDb: 0, cutOnlyPass: true,
@@ -150,7 +150,7 @@ write('topology-owner.json', {
     inputs: { 'in-L': { bandHz: [40, 16000], levelOffsetDb: -0.3, verifiedDb3: curve(-1.1), predictedDb3: curve(-1), deviationDb3: curve(-0.1),
       used: Float32Array.of(0, 1, 1, 1, 1, 1, 1, 1), excluded: [{ loHz: 18, hiHz: 30, reason: 'position-null' }, { loHz: 60, hiHz: 70, reason: 'design-dip:drv-sub' }],
       maxAbsDeviationDb: 0.4, toleranceDb: 1.5, pass: true,
-      timing: [{ edge: 'xo-200', fcHz: 200, deltaGdMs: 0.2, toleranceMs: 1, withinTolerance: true, polarity: 1, polarityCorrelation: 0.93, polarityOk: true, informational: true }] } },
+      timing: [{ edge: 'xo-200', fcHz: 200, deltaGdMs: 0.2, toleranceMs: 1, withinTolerance: true, polarity: 1, polarityCorrelation: 0.93, polarityOk: true, informational: true, referenceHz: [1000, 4000] }] } },
     micCal: { id: 'golden-cal1', sha256: 'f'.repeat(64), orientation: 0 },
     notes: [{ code: 'timing-informational', text: 'Timing is informational.' }] });
 }

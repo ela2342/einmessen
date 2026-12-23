@@ -168,6 +168,7 @@ export function createDesignClient(opts = {}) {
       const key = sessionKey ?? current;
       await useSession(key, o);
       const slim = { params: design.params, filters: design.filters, level: design.level, bands: design.bands ?? null,
+        validFromHz: design.validFromHz ?? null,
         curves: { predictedAverage: design.curves?.predictedAverage ?? null }, grid: { f: design.grid?.f ?? null } };
       return call({ op: 'compareVerify', sessionKey: key, design: slim, verifyMeasurement, positionId, measurementId,
         micAtPosition }, o);

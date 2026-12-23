@@ -223,25 +223,6 @@ def _bands_from_mask(mask, fl, reason):
     return out
 
 
-def _snr_beta_db(ch, fl, sr, width_oct=1 / 3):
-    """E-37 SNR_β = n_β·ΣŜ/ΣN̄ per FL band of width_oct, on the IR's own rfft grid; None without sigma2Raw."""
-    s2 = ch.get("sigma2Raw")
-    if s2 is None or not ch.get("blocks"):
-        return None
-    ir = np.asarray(ch["ir"], dtype=float)
-    H2 = np.abs(np.fft.rfft(ir)) ** 2
-    Nb = np.asarray(s2, dtype=float) / float(ch["blocks"])
-    if len(Nb) != len(H2):
-        raise ValueError(f"sigma2Raw has {len(Nb)} bins, the IR spectrum {len(H2)}")
-    S = np.maximum(H2 - Nb, 0)
-    f = np.fft.rfftfreq(len(ir), 1 / sr)
-    cS, cN = np.concatenate([[0], np.cumsum(S)]), np.concatenate([[0], np.cumsum(Nb)])
-    i0 = np.searchsorted(f, fl * 2 ** (-width_oct / 2))
-    i1 = np.maximum(np.searchsorted(f, fl * 2 ** (width_oct / 2)), i0 + 1)
-    n = i1 - i0
-    return 10 * np.log10(np.maximum(n * (cS[i1] - cS[i0]), 1e-30) / np.maximum(cN[i1] - cN[i0], 1e-30))
-
-
 def _verify_channel(vm, inp, plan):
     """The verify measurement's channel for input `inp` via ChannelResult.inputId (required for kind 'verify',
     architecture §13.5; no fallback)."""
@@ -318,7 +299,16 @@ def compare_verify(measurements, design, mic_cal, verify_measurement, position_i
             for k in np.flatnonzero(null):
                 grow |= np.abs(lf - lf[k]) <= 1 / 12
             excl += _bands_from_mask(grow, fl, "position-null")
-        snr = _snr_beta_db(ch, fl, grid.sr)
+        # (d) E-03b: below a driver's valid band (stimulus protection HP) its design data aren't the driver; exclude
+        # where that driver's filter still passes signal (|Hw| > −20 dB)
+        vfrom = design.get("validFromHz") or {}
+        if pz is not None:
+            for d in feeding:
+                vf = vfrom.get(d)
+                if vf and d in pz["Hw"]:
+                    hw = db_pow(smooth(abs(pz["Hw"][d]) ** 2, grid.f, fl, 1 / 3))
+                    excl += _bands_from_mask((fl < vf) & (hw > -20), fl, f"stimulus-hp:{d}")
+        snr = spectra.snr_beta_db(ch, fl, grid.sr)
         if snr is None:
             any_snr = True
         else:

@@ -23,15 +23,17 @@ def _prelim(lo, hi):
     return a, b
 
 
-def f6_points(M3, fl, lo_hz, hi_hz):
-    """(level, f6_lo, f6_hi) of a 1/3-oct smoothed curve M3 on fl; f6 = the band edge of the grid if never crossed."""
+def f6_points(M3, fl, lo_hz, hi_hz, valid_from_hz=None):
+    """(level, f6_lo, f6_hi) of a 1/3-oct smoothed curve M3 on fl; f6 = the band edge of the grid if never crossed.
+    valid_from_hz (stimulus protection HP, E-03b): the downward search stops there (below it M3 isn't the driver)."""
     sel = (fl >= lo_hz) & (fl <= hi_hz)
     if not np.any(sel):
         raise ValueError(f"band {lo_hz:.1f}–{hi_hz:.1f} Hz has no grid points")
     level = float(np.median(M3[sel]))
     i0, i1 = int(np.flatnonzero(sel)[0]), int(np.flatnonzero(sel)[-1])
-    f6_lo = float(fl[0])
-    for i in range(i0, -1, -1):
+    stop = 0 if valid_from_hz is None else int(np.searchsorted(fl, valid_from_hz))
+    f6_lo = float(fl[stop]) if stop < len(fl) else float(fl[-1])
+    for i in range(i0, stop - 1, -1):
         if M3[i] < level - 6:
             f6_lo = float(fl[i]); break
     f6_hi = float(fl[-1])
@@ -41,10 +43,12 @@ def f6_points(M3, fl, lo_hz, hi_hz):
     return level, f6_lo, f6_hi
 
 
-def derive(lo, hi, M3, fl):
+def derive(lo, hi, M3, fl, valid_from_hz=None):
     """{'correction': (lo, hi), 'level': (lo, hi), 'f6': (lo, hi), 'inBandDb': level} for one driver."""
     a, b = _prelim(lo, hi)
-    level, f6_lo, f6_hi = f6_points(M3, fl, a, b)
+    if valid_from_hz is not None:
+        a = max(a, valid_from_hz)
+    level, f6_lo, f6_hi = f6_points(M3, fl, a, b, valid_from_hz)
     if lo is None:
         c_lo, l_lo = max(20.0, 1.0 * f6_lo), 1.08 * f6_lo
     elif lo["kind"] == "crossover":

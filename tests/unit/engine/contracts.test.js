@@ -104,7 +104,18 @@ test('§13.5 verify: plan inputId required; ChannelResult inputId/driverId; Veri
   bad(validateVerifyComparison({ ...v, inputs: { 'in-L': { ...inL, used: Float32Array.of(0, 2, 1, 1, 1, 1, 1, 1) } } }), /0 or 1/);
   bad(validateVerifyComparison({ ...v, inputs: { 'in-L': { ...inL, excluded: [{ loHz: 1, hiHz: 2, reason: 'guess' }] } } }), /reason/);
   bad(validateVerifyComparison({ ...v, inputs: { 'in-L': { ...inL, timing: [{ ...inL.timing[0], polarity: 0 }] } } }), /polarity/);
+  ok(validateVerifyComparison({ ...v, inputs: { 'in-L': { ...inL, timing: [{ ...inL.timing[0], polarity: null }] } } }));
+  bad(validateVerifyComparison({ ...v, inputs: { 'in-L': { ...inL, timing: [{ ...inL.timing[0], referenceHz: [4000, 1000] }] } } }), /referenceHz/);
   const pos = load('predict-result-position.json');
   ok(validatePredictResult(pos));
   bad(validatePredictResult({ ...pos, timing: { 'in-L': { tPeakS: 'x', edges: [] } } }), /tPeakS/);
+});
+
+test('F-89 alignment.manual in DesignParams; DESIGN_CODES', async () => {
+  const { DESIGN_CODES } = await import('../../../src/contracts/design.js');
+  const p = load('design-params-dj.json');
+  ok(validateDesignParams({ ...p, alignment: { ...p.alignment, manual: { 'drv-sub': { delaySamples: 39, polarity: -1 } } } }));
+  bad(validateDesignParams({ ...p, alignment: { ...p.alignment, manual: { 'drv-sub': { delaySamples: 3.5, polarity: -1 } } } }), /delaySamples/);
+  bad(validateDesignParams({ ...p, alignment: { ...p.alignment, manual: { 'drv-sub': { delaySamples: 3, polarity: 0 } } } }), /polarity/);
+  assert.ok('alignment-manual' in DESIGN_CODES && 'alignment-band-empty' in DESIGN_CODES);
 });

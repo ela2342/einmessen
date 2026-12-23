@@ -259,6 +259,11 @@
  },
  "makeupDb": 3.5,
  "splOffsetDb": null,
+ "validFromHz": {
+  "L": 20,
+  "R": 20,
+  "Sub": 20
+ },
  "checks": {
   "maxGainDb": {
    "L": -0.01,

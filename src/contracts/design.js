@@ -6,6 +6,13 @@ import { SAMPLE_RATES, SCHEMA_VERSIONS, CHANNEL_KINDS } from './constants.js';
 import { Checker } from './validate.js';
 
 export const DESIGN_PRESETS = Object.freeze(['dj', 'dj-lowlatency', 'live', 'custom']);
+
+/** Design warning/error codes with a contract meaning (architecture §11.2, design-spec F-89); texts live in the UI. */
+export const DESIGN_CODES = Object.freeze({
+  'alignment-manual': 'warning: a driver uses the user-set delay/polarity instead of the scan (F-89)',
+  'alignment-low-snr': 'warning: SNR_β (1/12 oct) < 20 dB over > 25 % of the alignment band',
+  'alignment-band-empty': 'error: < ½ octave of the alignment band above the valid band and no manual entry',
+});
 const PHASES = ['zero', 'minimum'];
 
 /** @typedef {Object} DesignParams  see architecture §4.2 (all fields explicit). */
@@ -49,7 +56,16 @@ export function validateDesignParams(p) {
     if (mo !== null) { if (c.obj(mo, 'phaseCorrection.modelOverride')) { c.typed(mo.f, 'phaseCorrection.modelOverride.f'); c.typed(mo.db, 'phaseCorrection.modelOverride.db'); } }
     if (p.phaseCorrection.modelSource === 'override' && !mo) c.fail('phaseCorrection.modelOverride', "required when modelSource is 'override'");
   }
-  if (c.obj(p.alignment, 'alignment')) { c.range(p.alignment.bandHz, 'alignment.bandHz'); c.range(p.alignment.delayRangeMs, 'alignment.delayRangeMs'); c.oneOf(p.alignment.polarity, ['scan', 'normal', 'inverted'], 'alignment.polarity'); }
+  if (c.obj(p.alignment, 'alignment')) {
+    c.range(p.alignment.bandHz, 'alignment.bandHz'); c.range(p.alignment.delayRangeMs, 'alignment.delayRangeMs'); c.oneOf(p.alignment.polarity, ['scan', 'normal', 'inverted'], 'alignment.polarity');
+    // F-89 manual alignment: { [driverId | legacy role]: { delaySamples: int, polarity: 1 | −1 } }, default {}
+    if (p.alignment.manual !== undefined && c.obj(p.alignment.manual, 'alignment.manual'))
+      for (const [k, v] of Object.entries(p.alignment.manual)) {
+        if (!c.obj(v, `alignment.manual.${k}`)) continue;
+        c.num(v.delaySamples, `alignment.manual.${k}.delaySamples`, { int: true });
+        if (v.polarity !== 1 && v.polarity !== -1) c.fail(`alignment.manual.${k}.polarity`, 'must be 1 or −1');
+      }
+  }
   if (c.obj(p.fir, 'fir')) for (const k of ['preS', 'postS', 'fadeInS', 'fadeOutS']) c.num(p.fir[k], `fir.${k}`, { min: 0 });
   if (c.obj(p.checks, 'checks')) { c.range(p.checks.errorBandHz, 'checks.errorBandHz'); c.arr(p.checks.gainBandHz, 'checks.gainBandHz'); }
   if (c.obj(p.makeup, 'makeup')) c.range(p.makeup.bandHz, 'makeup.bandHz');
@@ -96,6 +112,8 @@ export function validateDesignResult(r) {
       c.fail('checks.cutOnlyPass', 'true although a maxGainDbFloat32 > 0 (D-002)');
   }
   c.num(r.makeupDb, 'makeupDb', { nullable: true });
+  // E-03b (architecture §11.2): lower valid edge per driver / legacy role, Hz or null
+  if (c.obj(r.validFromHz, 'validFromHz')) for (const [k, v] of Object.entries(r.validFromHz)) c.num(v, `validFromHz.${k}`, { min: 0, nullable: true });
   if (r.curves !== null && c.obj(r.curves, 'curves') && nGrid !== undefined) {
     const walk = (v, path) => {
       if (v === null) return;
@@ -197,8 +215,9 @@ export function validateVerifyComparison(r) {
         if (!c.obj(t, p)) return;
         c.str(t.edge, `${p}.edge`); c.num(t.fcHz, `${p}.fcHz`, { min: 0 }); c.num(t.deltaGdMs, `${p}.deltaGdMs`); c.num(t.toleranceMs, `${p}.toleranceMs`, { min: 0 });
         for (const b of ['withinTolerance', 'polarityOk', 'informational']) c.bool(t[b], `${p}.${b}`);
-        if (t.polarity !== 1 && t.polarity !== -1) c.fail(`${p}.polarity`, '1 or −1');
+        if (t.polarity !== 1 && t.polarity !== -1 && t.polarity !== null) c.fail(`${p}.polarity`, '1, −1 or null (polarity-inconclusive, F-112b)');
         c.num(t.polarityCorrelation, `${p}.polarityCorrelation`, { min: -1, max: 1 });
+        c.range(t.referenceHz, `${p}.referenceHz`);                     // high-side reference band (design-spec F-112a)
       });
     }
   }

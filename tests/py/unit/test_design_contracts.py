@@ -79,7 +79,7 @@ class Contracts(unittest.TestCase):
         g = load("design-result.json")
         c.require(c.NEW_NPZ, c.OLD_NPZ, c.CAL)
         r = {k: v for k, v in c.einmessen_result("EA").items() if not k.startswith("_")}
-        self.assertEqual(sorted(set(r) - set(g)), ["diagnostics"])
+        self.assertEqual(sorted(set(r) - set(g)), ["diagnostics"])          # + our D-PAR hook
         self.assertEqual(sorted(set(g) - set(r)), [])
         for k in ("checks", "alignment", "level", "micCal"):
             self.assertEqual(sorted(g[k]), sorted(r[k]), k)
@@ -123,6 +123,31 @@ class PredictContracts(unittest.TestCase):
         self.assertEqual([n["code"] for n in g["notes"]], [n["code"] for n in m["notes"]])
         self.assertTrue(set(g["inputs"]) <= set(m["inputs"]))
         self.assertEqual(m["micCal"]["id"], c.CAL_ID)
+
+
+class VerifyContracts(unittest.TestCase):
+    """A19 for US-012: our VerifyComparison has the golden's shape (verify-comparison.json)."""
+
+    def test_shape(self):
+        import test_design_verify as tv
+        c.require(c.NEW_NPZ, c.OLD_NPZ, c.CAL)
+        g = load("verify-comparison.json")
+        r, ms = c.einmessen_result("EA"), list(c.measurements("new"))
+        m = ed.compare_verify(ms, r, c.cal(), tv.synth_verify(ms, r, "P3"))
+        self.assertEqual(sorted(g), sorted(m))
+        gi, mi = next(iter(g["inputs"].values())), next(iter(m["inputs"].values()))
+        self.assertEqual(sorted(gi), sorted(mi))
+        for k in ("verifiedDb3", "predictedDb3", "deviationDb3", "used"):
+            self.assertEqual(mi[k].dtype, np.float32, k)
+        self.assertEqual(sorted(gi["excluded"][0]), sorted(mi["excluded"][0]))
+        self.assertEqual(sorted(mi["timing"][0]), sorted(gi["timing"][0]))
+        self.assertEqual(sorted(g["notes"][0]) if g["notes"] else ["code", "text"], ["code", "text"])
+
+    def test_predict_timing_shape(self):
+        g = load("predict-result-position.json")
+        inp = next(iter(g["timing"].values()))
+        self.assertEqual(sorted(inp), ["edges", "tPeakS"])
+        self.assertEqual(sorted(inp["edges"][0]), ["edge", "fcHz", "gdXoMinusRefMs"])
 
 
 if __name__ == "__main__":

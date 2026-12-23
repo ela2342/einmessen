@@ -70,3 +70,22 @@ def spectrum(ir, t0, grid, window_params, cal_inv=None):
     if cal_inv is not None:
         X = X * cal_inv
     return X
+
+
+def snr_beta_db(ch, fl, sr, width_oct=1 / 3):
+    """E-37 SNR_β = n_β·ΣŜ/ΣN̄ per FL band of width_oct, on the IR's own rfft grid; None without sigma2Raw."""
+    s2 = ch.get("sigma2Raw")
+    if s2 is None or not ch.get("blocks"):
+        return None
+    ir = np.asarray(ch["ir"], dtype=float)
+    H2 = np.abs(np.fft.rfft(ir)) ** 2
+    Nb = np.asarray(s2, dtype=float) / float(ch["blocks"])
+    if len(Nb) != len(H2):
+        raise ValueError(f"sigma2Raw has {len(Nb)} bins, the IR spectrum {len(H2)}")
+    S = np.maximum(H2 - Nb, 0)
+    f = np.fft.rfftfreq(len(ir), 1 / sr)
+    cS, cN = np.concatenate([[0], np.cumsum(S)]), np.concatenate([[0], np.cumsum(Nb)])
+    i0 = np.searchsorted(f, fl * 2 ** (-width_oct / 2))
+    i1 = np.maximum(np.searchsorted(f, fl * 2 ** (width_oct / 2)), i0 + 1)
+    n = i1 - i0
+    return 10 * np.log10(np.maximum(n * (cS[i1] - cS[i0]), 1e-30) / np.maximum(cN[i1] - cN[i0], 1e-30))
