@@ -136,7 +136,12 @@ def main():
               str(attr(page, "ladder-status", "data-state")))
         page.evaluate("location.hash = '#/measure'")
         st = tid(page, "measure-start"); st.wait_for(state="visible")
-        check("ladder: Measure start disabled while the ladder is stale", st.get_attribute("aria-disabled") == "true" or st.is_disabled(), st.get_attribute("data-tip-reason") or "")
+        try:   # the planned duration loads asynchronously ("engine not ready" first); the stale ladder must be the reason then
+            page.wait_for_function("() => /ladder/i.test(document.querySelector('[data-testid=measure-start]')?.dataset.tipReason || '')", timeout=5000)
+        except Exception:
+            pass
+        check("ladder: Measure start disabled while the ladder is stale", (st.get_attribute("aria-disabled") == "true" or st.is_disabled()) and "ladder" in (st.get_attribute("data-tip-reason") or "").lower(),
+              st.get_attribute("data-tip-reason") or "")
         page.evaluate("location.hash = '#/setup'")
         trim = tid(page, "trim-1"); trim.fill("0"); trim.press("Tab"); page.wait_for_timeout(300)
         if attr(page, "ladder-status", "data-state") != "ok":
@@ -186,11 +191,23 @@ def main():
 
         # Esc during a run stops output (U-ESC)
         if kept == 3:
+            page.wait_for_function(f"() => ({enabled})('measure-start')", timeout=10000)
+            page.wait_for_timeout(1100)                                # StartButton's 1 s guard after the previous start
+            # the sim at speed 50 can hold the main thread for most of a run (see monitor_checks A15): record 'playing' with an
+            # observer, then send Esc as soon as the page answers
+            page.evaluate("""() => { window.__play = null; const os = document.querySelector('[data-testid=output-status]');
+              new MutationObserver(() => { if (os.dataset.outputState === 'playing' && window.__play === null) window.__play = performance.now(); }).observe(os, { attributes: true }); }""")
             tid(page, "measure-start").click()
-            page.wait_for_function("() => document.querySelector('[data-testid=output-status]')?.dataset.outputState === 'playing'", timeout=10000)
-            t0 = time.monotonic(); page.keyboard.press("Escape")
-            page.wait_for_function("() => document.querySelector('[data-testid=output-status]')?.dataset.outputState !== 'playing'", timeout=3000)
-            check("Esc stops output during a run", True, f"{(time.monotonic() - t0) * 1e3:.0f} ms incl. driver round trip")
+            page.wait_for_function("() => window.__play !== null", timeout=15000, polling=20)
+            if page.evaluate("document.querySelector('[data-testid=output-status]')?.dataset.outputState") == "playing":
+                t0 = time.monotonic(); page.keyboard.press("Escape")
+                page.wait_for_function("() => document.querySelector('[data-testid=output-status]')?.dataset.outputState !== 'playing'", timeout=3000)
+                check("Esc stops output during a run", True, f"{(time.monotonic() - t0) * 1e3:.0f} ms incl. driver round trip")
+            else:
+                check("Esc stops output during a run", False, "the run was over before the page answered (main thread blocked: see monitor_checks A15)")
+            page.wait_for_function("() => ['review','idle'].includes(document.querySelector('[data-testid=run-panel]')?.dataset.phase)", timeout=30000)
+            if tid(page, "discard").count() and tid(page, "discard").first.is_visible():
+                tid(page, "discard").first.click()
 
         # Design: allow uncalibrated, wait for variants
         page.evaluate("location.hash = '#/design'")

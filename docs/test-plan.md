@@ -28,6 +28,7 @@ implementation), `spike/README.md` + `spike/sim_t4.js` (lesson L-P01: simulate a
 
 Determinism: every random source in T1–T4 is seeded (`tests/lib/rng.js`, mulberry32; Python `np.random.default_rng(seed)`).
 A test that fails once and passes on rerun is a defect (flaky), not a pass.
+Hangs are failures (2026-12-23): node tiers run with `--test-timeout=120000` (per test; the longest, the E-51 10-min soak, takes ≈ 25 s), a 15 min watchdog per tier, and on expiry every file is re-run alone with a 5 min limit and reported as `TIMEOUT <file>` (hanging test or an open handle that keeps the file's process alive).
 
 ### 1.1 Pyodide feasibility (decision of this plan)
 

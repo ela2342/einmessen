@@ -10,12 +10,12 @@ SIMULATED mode only (?audio=sim, real-time sim speed so the states last long eno
   - STOP's own text is not truncated (scrollWidth ≤ clientWidth, scrollHeight ≤ clientHeight) and reads "STOP";
   - the output state label (.state in the top bar) is not truncated.
 """
-import os, sys
+import os, re, sys
 from playwright.sync_api import sync_playwright
 
 BASE = os.environ.get("E2E_BASE", "http://127.0.0.1:8766")
 URL = f"{BASE}/index.html?audio=sim&simspeed=1"
-WIDTHS = [768, 970, 1024, 1280]
+WIDTHS = [768, 970, 1024, 1280, 1440, 1600, 1700, 1920]   # BUG-020 widths + UX L1 widths
 results = []
 
 ENABLED = "(t) => { const e = document.querySelector('[data-testid=' + t + ']'); return e && !e.disabled && e.getAttribute('aria-disabled') !== 'true'; }"
@@ -62,6 +62,11 @@ OVERLAP_JS = r"""() => {
     const r = visibleRect(st), full = st.getBoundingClientRect();
     if (!r || r.right - r.left < full.width - 1) probs.push(`output state clipped: "${st.innerText}"`);
   }
+  // UX L1: the output band never overlaps the left part (logo, step nav); the step nav never overflows
+  const band = bar.querySelector('[data-testid=output-band]'), left = bar.querySelector('.topbar-left'), nav = bar.querySelector('.stepnav');
+  if (band && left) { const B = visibleRect(band), Lr = visibleRect(left); if (B && Lr && hit(B, Lr)) probs.push(`output band overlaps .topbar-left by ${Math.round(Math.min(B.right, Lr.right) - Math.max(B.left, Lr.left))} px`); }
+  if (band && nav) { const B = visibleRect(band); for (const st of nav.querySelectorAll('*')) { const r = visibleRect(st); if (B && r && hit(B, r)) { probs.push(`output band overlaps the step nav (${(st.innerText || st.className).trim().slice(0, 20)})`); break; } } }
+  if (nav && nav.scrollWidth > nav.clientWidth + 1) probs.push(`.stepnav overflows (${nav.scrollWidth} > ${nav.clientWidth})`);
   return probs;
 }"""
 
@@ -137,6 +142,37 @@ def main():
             inspect(page, "level check", w)
             stop_output(page)
 
+        # 2b) identify (Setup §2 speakers table, 1 s pink on output 1)
+        for w in WIDTHS:
+            page.set_viewport_size({"width": w, "height": 800}); assert_sim(page)
+            idb = page.get_by_test_id("identify-0")
+            if not idb.count() or not idb.is_visible():
+                page.get_by_test_id("setup-channels").locator(".setup-toggle").click() if page.get_by_test_id("setup-channels").count() else None
+            try:
+                idb.scroll_into_view_if_needed(timeout=3000)
+                page.wait_for_function(f"() => ({ENABLED})('identify-0')", timeout=10000)
+                idb.click()
+                page.wait_for_function("() => document.querySelector('[data-testid=output-status]')?.dataset.outputState === 'playing'", timeout=5000, polling=20)
+                inspect(page, "identify", w)
+                page.wait_for_function("() => document.querySelector('[data-testid=output-status]')?.dataset.outputState !== 'playing'", timeout=5000)
+                page.wait_for_timeout(1200)
+                for b in page.get_by_role("button", name=re.compile("^(Yes|No|Heard|Not heard)", re.I)).all()[:1]:
+                    b.click()                                     # answer the "did you hear it" prompt, if any
+            except Exception as e:
+                check(f"identify reachable @ {w}px", False, f"{type(e).__name__}: {str(e)[:120]}")
+
+        # 2c) room noise (silent): the recording state must not break the bar either
+        for w in WIDTHS[::3]:
+            page.set_viewport_size({"width": w, "height": 800}); assert_sim(page)
+            sec = page.get_by_test_id("setup-noise")
+            if not page.get_by_test_id("record-noise").is_visible():
+                sec.locator(".setup-toggle").click()
+            page.wait_for_function(f"() => ({ENABLED})('record-noise')", timeout=10000)
+            page.get_by_test_id("record-noise").click()
+            page.get_by_test_id("noise-recording").wait_for(state="visible", timeout=3000)
+            inspect(page, "room noise", w)
+            page.keyboard.press("Escape"); page.wait_for_timeout(1200)
+
         # 3) countdown and 4) measurement run (Measure, P1)
         page.evaluate("location.hash = '#/measure'")
         opt = page.get_by_role("listbox", name="Positions").get_by_role("option").first
@@ -162,6 +198,31 @@ def main():
             for t in ("discard",):                                # a stopped run may leave a result card; clear it
                 if page.get_by_test_id(t).count() and page.get_by_test_id(t).first.is_visible():
                     page.get_by_test_id(t).first.click(); page.wait_for_timeout(300)
+        # 5) Live TF (Measure → Live)
+        page.get_by_test_id("mode-live").click()
+        page.get_by_test_id("live-tf").wait_for(state="visible", timeout=10000)
+        for w in WIDTHS:
+            page.set_viewport_size({"width": w, "height": 800}); assert_sim(page)
+            page.wait_for_function(f"() => ({ENABLED})('live-start')", timeout=15000)
+            page.get_by_test_id("live-start").click()
+            page.wait_for_function("() => document.querySelector('[data-testid=live-tf]')?.dataset.phase === 'running'", timeout=10000)
+            page.wait_for_timeout(1200)
+            inspect(page, "live TF", w)
+            stop_output(page)
+
+        # 6) large font (UX L1): 130 % on the top bar at 1700 px flips the nav to compact while playing, and back after the reset
+        page.set_viewport_size({"width": 1700, "height": 800})
+        page.wait_for_function(f"() => ({ENABLED})('live-start')", timeout=15000)
+        page.get_by_test_id("live-start").click()
+        page.wait_for_function("() => document.querySelector('[data-testid=live-tf]')?.dataset.phase === 'running'", timeout=10000)
+        before = page.evaluate("document.querySelector('header[data-testid=topbar]').dataset.navCompact")
+        page.evaluate("document.querySelector('[data-testid=topbar]').style.fontSize = '130%'"); page.wait_for_timeout(500)
+        big = page.evaluate("document.querySelector('header[data-testid=topbar]').dataset.navCompact")
+        inspect(page, "live TF, font 130 %", 1700)
+        page.evaluate("document.querySelector('[data-testid=topbar]').style.fontSize = ''"); page.wait_for_timeout(500)
+        after = page.evaluate("document.querySelector('header[data-testid=topbar]').dataset.navCompact")
+        check("large font: data-nav-compact flips to true at 130 % (1700 px) and back after the reset", (before, big, after) == ("false", "true", "false"), f"{before} → {big} → {after}")
+        stop_output(page)
         browser.close()
     failed = [r for r in results if not r[1]]
     print(f"\nBUG-020 STOP overlap: {len(results) - len(failed)}/{len(results)} checks passed")

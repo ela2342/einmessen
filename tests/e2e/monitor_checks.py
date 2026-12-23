@@ -174,6 +174,7 @@ def main():
         m_idle = sample_meter(page, 1.0)
         page.wait_for_timeout(1200)
         assert_sim(page)
+        page.evaluate("window.__lt = []; new PerformanceObserver((l) => { for (const e of l.getEntries()) window.__lt.push(Math.round(e.duration)); }).observe({ type: 'longtask' });")
         page.get_by_test_id("measure-start").click()
         page.wait_for_function("() => document.querySelector('[data-testid=output-status]')?.dataset.outputState === 'playing'", timeout=15000)
         timeline, meters, meter_counts, texts = [], [], set(), []
@@ -196,6 +197,8 @@ def main():
             page.wait_for_function("() => ['review','idle'].includes(document.querySelector('[data-testid=run-panel]')?.dataset.phase)", timeout=120000)
         except Exception:
             pass
+        lt = page.evaluate("window.__lt")
+        check("A15: the main thread is never blocked > 100 ms during a run (STOP/Esc stay responsive)", all(d <= 100 for d in lt), f"long tasks (ms): {lt}")
         final_cells = page.evaluate("[...document.querySelectorAll('.conv-cell')].map((e) => e.innerText.trim())")
         filled_while_playing = sorted(set(f for _, f in timeline))
         total = len(final_cells)

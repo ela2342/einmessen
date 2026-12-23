@@ -127,10 +127,26 @@ const tiers = {
   },
 };
 
+// Hangs become failures with a file name (team-lead 2026-12-23):
+//   per test  --test-timeout (a test that never settles fails with its name; the longest QE test, the 10-min soak, takes ~25 s);
+//   per tier  a watchdog on the whole node --test run; on expiry every file is re-run alone with its own limit and the
+//             culprit (e.g. an open handle that keeps the file's process alive after its tests passed) is named as TIMEOUT.
+const TEST_TIMEOUT_MS = 120_000, TIER_TIMEOUT_MS = 15 * 60_000, FILE_TIMEOUT_MS = 5 * 60_000;
 function nodeTests(dir) {
   const files = walk(join(ROOT, 'tests', dir), (n) => n.endsWith('.test.js'));
   if (!files.length) { console.log(`EMPTY: no tests in tests/${dir}`); return EMPTY; }
-  return run(process.execPath, ['--test', '--test-reporter=spec', ...files.map(rel)]);
+  const args = (fs) => ['--test', '--test-reporter=spec', `--test-timeout=${TEST_TIMEOUT_MS}`, ...fs.map(rel)];
+  const r = spawnSync(process.execPath, args(files), { cwd: ROOT, stdio: ['ignore', 'inherit', 'inherit'], timeout: TIER_TIMEOUT_MS, killSignal: 'SIGKILL' });
+  if (r.error && r.error.code !== 'ETIMEDOUT') { console.error(`cannot run node: ${r.error.message}`); return 127; }
+  if (!(r.error && r.error.code === 'ETIMEDOUT')) return r.status ?? 1;
+  console.error(`\nTIMEOUT: tier ${dir} did not finish within ${TIER_TIMEOUT_MS / 60000} min; re-running each file alone (limit ${FILE_TIMEOUT_MS / 60000} min) to find it`);
+  let bad = 0;
+  for (const f of files) {
+    const q = spawnSync(process.execPath, args([f]), { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'], timeout: FILE_TIMEOUT_MS, killSignal: 'SIGKILL', encoding: 'utf8' });
+    if (q.error && q.error.code === 'ETIMEDOUT') { console.error(`TIMEOUT ${rel(f)} (no exit within ${FILE_TIMEOUT_MS / 60000} min: hanging test or open handle)`); bad++; }
+    else if (q.status !== 0) { console.error(`FAIL ${rel(f)}`); bad++; }
+  }
+  void bad; return 1;   // the tier timed out: always a failure, even if every file passes alone (flaky interaction)
 }
 
 let sel = process.argv.slice(2);
