@@ -60,7 +60,7 @@ const CREATED = '2026-12-22T12:00:00.000Z';
 // --- DesignResult: small synthetic (8-point grid, 64-tap filters)
 {
   const presets = JSON.parse(readFileSync(here('../../design/presets.json'), 'utf8'));
-  const params = { ...presets.dj, measurementIds: ['golden-m1', 'golden-m2'], micCalId: 'golden-cal1' };
+  const params = { ...presets.dj, measurementIds: ['golden-m1', 'golden-m2'], micCalId: 'golden-cal1', measurementOverrides: { 'golden-m2': { useUnverified: true } } };
   const n = 8, f = Float32Array.from({ length: n }, (_, i) => 20 * 2 ** i);
   const curve = (v) => new Float32Array(n).fill(v);
   const taps = (k) => { const t = new Float32Array(64); t[k] = 0.5; return t; };
@@ -84,7 +84,8 @@ const CREATED = '2026-12-22T12:00:00.000Z';
               target: curve(0), correction: { L: curve(-1) }, rolloffModel: curve(0),
               filterMagDb: { L: curve(-1) }, filterPhaseDeg: { L: curve(0) }, filterGroupDelayMs: { L: curve(0.2) },
               predicted: null, predictedAverage: null, predictedMinusTarget: null, systemGroupDelayMedianMs: curve(1) },
-    warnings: [],
+    warnings: ['design-uses-unverified-take'],
+    unverifiedTakes: { used: [{ measurementId: 'golden-m2', positionId: 'P2', reasons: ['single-block'] }], excluded: [] },   // D-047
   });
 }
 

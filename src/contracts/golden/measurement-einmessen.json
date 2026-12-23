@@ -84,6 +84,9 @@
   "dShiftSamples": -9120,
   "ambientDbfs": -80.91561600027057,
   "peakDbfs": -22.673327014924773,
+  "micSnrDb": 45.00833495457812,
+  "verification": "verified",
+  "verificationReasons": [],
   "driftPpm": 0.000009468648517334082,
   "residualDriftPpm": -4.936241761833311e-8,
   "driftIterations": 0,
@@ -138,7 +141,9 @@
     "q50Db": 78.53554313944072,
     "coverage": 1,
     "irPeakToNoiseDb": 105.89122522479629,
-    "grade": "good"
+    "grade": "good",
+    "arrival": "found",
+    "arrivalPeakToRmsDb": 36.93846606824444
    }
   }
  ]

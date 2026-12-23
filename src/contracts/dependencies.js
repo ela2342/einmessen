@@ -30,10 +30,24 @@ export function setupHash({ topology, sampleRate, micCalId = null }) {
   return fnv(JSON.stringify(canon));
 }
 
-/** THE inputsFingerprint (architect (3)): resolved DesignParams + the input takes' engine versions + the setup hash. */
+/**
+ * params.topology without the fields that never affect a design result (architect §13.4): drivers[].name, drivers[].group,
+ * inputs[].name and the whole speakers list. A rename or regroup must not make a design stale.
+ */
+export function canonicalDesignTopology(t) {
+  if (!t || typeof t !== 'object') return t ?? null;
+  const { speakers, ...rest } = t;
+  void speakers;
+  return { ...rest,
+    drivers: (t.drivers ?? []).map(({ name, group, ...d }) => { void name; void group; return d; }),
+    inputs: (t.inputs ?? []).map(({ name, ...i }) => { void name; return i; }) };
+}
+
+/** THE inputsFingerprint (architect (3)): resolved DesignParams (topology canonicalised) + the takes' engine versions + the setup hash. */
 export function inputsFingerprint(resolvedParams, engineVersions = {}, setupHashValue = '') {
   const ev = (resolvedParams?.measurementIds ?? []).map((id) => `${id}:${engineVersions[id] ?? ''}`).join(',');
-  return fnv(JSON.stringify({ params: resolvedParams, ev, setup: setupHashValue }));
+  const params = resolvedParams && resolvedParams.topology !== undefined ? { ...resolvedParams, topology: canonicalDesignTopology(resolvedParams.topology) } : resolvedParams;
+  return fnv(JSON.stringify({ params, ev, setup: setupHashValue }));
 }
 
 const engineVersionOf = (m) => m?.analysis?.engineVersion ?? m?.engineVersion ?? '';

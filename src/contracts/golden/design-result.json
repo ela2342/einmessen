@@ -161,6 +161,11 @@
     2000
    ],
    "roundDb": 0.5
+  },
+  "measurementOverrides": {
+   "golden-m2": {
+    "useUnverified": true
+   }
   }
  },
  "createdAt": "2026-12-22T12:00:00.000Z",
@@ -356,5 +361,19 @@
    "$f32": "AACAPwAAgD8AAIA/AACAPwAAgD8AAIA/AACAPwAAgD8="
   }
  },
- "warnings": []
+ "warnings": [
+  "design-uses-unverified-take"
+ ],
+ "unverifiedTakes": {
+  "used": [
+   {
+    "measurementId": "golden-m2",
+    "positionId": "P2",
+    "reasons": [
+     "single-block"
+    ]
+   }
+  ],
+  "excluded": []
+ }
 }

@@ -5,13 +5,16 @@ import { Checker, isIsoDate } from './validate.js';
 
 /**
  * Every field holding a global id, per record kind (keys = session-export collections). Paths are dot-separated,
- * `[]` = every element of an array. Position ids are session-scoped and intentionally absent (never remapped).
+ * `[]` = every element of an array, a trailing `{}` = the KEYS of that object are ids (rename the keys; see remapKeyRefs). Position ids are session-scoped and intentionally absent (never remapped).
  */
 export const ID_REFERENCES = Object.freeze({
   session: Object.freeze(['id', 'measurementIds[]', 'designIds[]', 'activeDesignId', 'setup.micCalId', 'positions[].activeTakeId']),
   measurements: Object.freeze(['id', 'sessionId', 'micCalId']),
   designs: Object.freeze(['id', 'sessionId', 'params.measurementIds[]', 'params.micCalId',
-    'result.params.measurementIds[]', 'result.params.micCalId', 'result.micCal.id']),
+    'result.params.measurementIds[]', 'result.params.micCalId', 'result.micCal.id',
+    // D-047: map KEYS are measurement ids ('{}' = rename the keys of that object), and the unverifiedTakes lists
+    'params.measurementOverrides{}', 'result.params.measurementOverrides{}',
+    'result.unverifiedTakes.used[].measurementId', 'result.unverifiedTakes.excluded[].measurementId']),
   micCals: Object.freeze(['id']),
   profiles: Object.freeze(['id', 'sourceDesignId']),
   traces: Object.freeze(['id', 'sessionId']),                        // §14: driverId / positionId are session-scoped (not remapped)
@@ -510,4 +513,24 @@ export function validateExportRecord(r) {
   }
   for (const k of Object.keys(r)) if (!['schemaVersion', 'id', 'sessionId', 'designId', 'designFingerprint', 'createdAt', 'files'].includes(k)) c.fail(k, 'unknown field (metadata only)');
   return c.result();
+}
+
+/**
+ * Import helper for ID_REFERENCES paths ending in `{}` (D-047): rename the KEYS of the object at `path` (dot path,
+ * `[]` allowed) in `rec` through idMap (Map old → new). Pure apart from mutating rec in place; returns rec.
+ */
+export function remapKeyRefs(rec, path, idMap) {
+  const parts = path.replace(/\{\}$/, '').split('.');
+  const walk = (obj, i) => {
+    if (obj === null || obj === undefined) return;
+    if (i === parts.length) {
+      if (typeof obj !== 'object' || Array.isArray(obj)) return;
+      for (const k of Object.keys(obj)) if (idMap.has(k)) { const v = obj[k]; delete obj[k]; obj[idMap.get(k)] = v; }
+      return;
+    }
+    const p = parts[i], many = p.endsWith('[]'), key = many ? p.slice(0, -2) : p;
+    if (many) { if (Array.isArray(obj[key])) obj[key].forEach((el) => walk(el, i + 1)); } else walk(obj[key], i + 1);
+  };
+  walk(rec, 0);
+  return rec;
 }

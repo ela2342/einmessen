@@ -200,8 +200,8 @@ export function slipTest(lagsPerChannel, tCentres) {
   }
   for (let s = 0; s < S; s++) lam[s] /= wsum;
   const sigma = 1 / Math.sqrt(wsum);
-  let best = { size: 0, segment: -1 };
-  const consider = (size, k) => { if (Math.abs(size) > Math.abs(best.size)) best = { size, segment: k }; };
+  const cands = [];
+  const consider = (size, k, type = 'step') => { cands.push({ size, segment: k, type }); };
   for (let k = 1; k < S; k++) {
     const u = Float64Array.from({ length: S }, (_, s) => (s >= k ? 1 : 0));
     const full = lsq([one, t, u], lam);
@@ -210,18 +210,25 @@ export function slipTest(lagsPerChannel, tCentres) {
       const keep = [...Array(S).keys()].filter((s) => s !== k);
       const sel = (a) => Float64Array.from(keep, (s) => a[s]);
       const ex = lsq([sel(one), sel(t), sel(u)], sel(lam));
-      if (ex && keep.some((s) => s >= k) && keep.some((s) => s < k)) consider(ex[2], k);
+      if (ex && keep.some((s) => s >= k) && keep.some((s) => s < k)) consider(ex[2], k, 'step-excluded');
     }
   }
   for (const e of [0, S - 1]) {                                       // edge test
     const keep = [...Array(S).keys()].filter((s) => s !== e);
     const sel = (a) => Float64Array.from(keep, (s) => a[s]);
     const f = lsq([sel(one), sel(t)], sel(lam));
-    if (f) consider(lam[e] - (f[0] + f[1] * t[e]), e);
+    if (f) consider(lam[e] - (f[0] + f[1] * t[e]), e, 'edge');
   }
+  // the largest step; among candidates within 0.05 samples of it, the tightest location (plain step < edge < k excluded)
+  const top = cands.reduce((m, c) => Math.max(m, Math.abs(c.size)), 0), rank = { step: 0, edge: 1, 'step-excluded': 2 };
+  const best = cands.filter((c) => Math.abs(c.size) >= top - 0.05).sort((a, b) => rank[a.type] - rank[b.type] || Math.abs(b.size) - Math.abs(a.size))[0] ?? { size: 0, segment: -1, type: 'step' };
   // E-26 step 5 (v1.30, AE): σ_common > 0.1 samples → no verdict at all (warning 'slip-detection-unreliable' only)
   const unreliable = sigma > 0.1;
-  return { slip: !unreliable && Math.abs(best.size) > 0.5, segment: best.segment, sizeSamples: best.size, sigma, unreliable };
+  // bracketing windows (AE): a step at k lies between windows k−1 and k; an edge outlier between the edge and its neighbour
+  // 'step-excluded': segment k itself is excluded (a slip inside or around window k) → between windows k−1 and k+1
+  const bracket = best.type === 'edge' ? (best.segment === 0 ? [0, 1] : [S - 2, S - 1])
+    : best.type === 'step-excluded' ? [best.segment - 1, Math.min(S - 1, best.segment + 1)] : [best.segment - 1, best.segment];
+  return { slip: !unreliable && Math.abs(best.size) > 0.5, segment: best.segment, type: best.type, bracket, sizeSamples: best.size, sigma, unreliable };
 }
 
 /**
@@ -239,7 +246,10 @@ export function pairSlip(Ys, M, X, kLo, kHi, L) {
   let lo = 0, hi = 0;
   deltas.forEach((d, i) => { if (d < deltas[lo]) lo = i; if (d > deltas[hi]) hi = i; });
   const range = deltas[hi] - deltas[lo];
-  return { slip: range > 0.5, segment: Math.max(lo, hi) + M, rangeSamples: range, deltas };
+  // a slip between segments j and j+1 shifts exactly the pairs s ≤ j < s + M → j = the last pair that deviates from the median
+  const med = median(deltas), off = deltas.map((d, i) => (Math.abs(d - med) > range / 2 ? i : -1)).filter((i) => i >= 0);
+  const j = off.length ? Math.max(...off) : Math.max(lo, hi);
+  return { slip: range > 0.5, segment: Math.max(lo, hi) + M, bracket: [j, Math.min(S - 1, j + 1)], rangeSamples: range, deltas };
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -487,8 +497,12 @@ export function analyse(recording, plan, opts = {}) {
     for (const d of est.perChannel) d.eps += eps0;
   }
   if (!est.valid.length) throw new AnalysisError('no-valid-drift-channel', NO_DRIFT_MESSAGE);
-  const slipError = (sl) => new AnalysisError('clock-discontinuity',
-    `clock discontinuity / dropout near t = ${(tCentres[Math.max(0, sl.segment)] / fs).toFixed(2)} s (segment ${sl.segment}, ${sl.sizeSamples.toFixed(2)} samples)`);
+  // the slip LOCATION as a time range in RECORDING time (sample index / fs, index 0 = recording start): from the start of
+  // the earlier bracketing window to the end of the later one (AE / QE: a field, plus the text)
+  const intervalOf = (br) => [starts[Math.max(0, br[0])] / fs, (starts[Math.min(S - 1, br[1])] + L) / fs];
+  const slipErr = (sl, what) => { const iv = intervalOf(sl.bracket);
+    return Object.assign(new AnalysisError('clock-discontinuity', `${what} between t = ${iv[0].toFixed(2)} s and ${iv[1].toFixed(2)} s`), { slipIntervalS: iv }); };
+  const slipError = (sl) => slipErr(sl, `clock discontinuity / dropout (${sl.sizeSamples.toFixed(2)} samples)`);
   if (est.slip?.slip) throw slipError(est.slip);
   if (est.slip?.unreliable) { warnings.push('slip-detection-unreliable'); unverified.add('slip-detection-unreliable:E-26'); }
   if (B === 1) unverified.add('single-block');                         // E-26c: slip freedom not provable with one block
@@ -496,6 +510,7 @@ export function analyse(recording, plan, opts = {}) {
   if (B === 1 && est.inconsistent) throw new AnalysisError('drift-not-determinable', 'drift not determinable with B = 1, use B ≥ 2');
   if (est.inconsistent) warnings.push('drift-inconsistent');
   let eps = est.eps, epsRes = 0, y = recording, iterations = 0;
+  let slipStat = est.slip ? { k: est.slip.segment, type: est.slip.type, sizeSamples: est.slip.sizeSamples, sigma: est.slip.sigma, pairRange: null } : null;   // diagnostics (AE bias check)
 
   // ---- pass 2: resample + residual check (E-27, E-28)
   check(); progress({ phase: 'analysing', pass: 2 });
@@ -511,8 +526,8 @@ export function analyse(recording, plan, opts = {}) {
         if (sl?.unreliable) { if (!warnings.includes('slip-detection-unreliable')) warnings.push('slip-detection-unreliable'); unverified.add('slip-detection-unreliable:E-26'); }
         const ps = pairSlip(Ys, M, { re: stim[0].Xre, im: stim[0].Xim }, kLo, kHi, L);
         if (ps.unreliable) { if (!warnings.includes('slip-detection-unreliable')) warnings.push('slip-detection-unreliable'); unverified.add('slip-detection-unreliable:E-26b'); }
-        if (ps.slip) throw new AnalysisError('clock-discontinuity',
-          `lag step between identical segments: clock slip or mic moved (near t = ${(tCentres[ps.segment] / fs).toFixed(2)} s, ${ps.rangeSamples.toFixed(2)} samples, E-26b)`);
+        if (ps.slip) throw slipErr(ps, `lag step between identical segments: clock slip or mic moved (${ps.rangeSamples.toFixed(2)} samples, E-26b)`);
+        slipStat = { k: sl?.segment ?? null, type: sl?.type ?? null, sizeSamples: sl?.sizeSamples ?? null, sigma: sl?.sigma ?? null, pairRange: ps.rangeSamples ?? null };
       }
       const r = estimateDrift(Ys, plan, stim, M, kLo, kHi, L, tCentres, validity, true);
       epsRes = r.valid.length ? r.eps : 0;
@@ -619,7 +634,7 @@ export function analyse(recording, plan, opts = {}) {
   return {
     engineVersion: ENGINE_VERSION, warnings, errors,
     dEnvSamples: p0.dEnvSamples, dShiftSamples: dShift, ambientDbfs: p0.ambientDbfs, peakDbfs, micSnrDb: p0.micSnrDb,
-    verification: unverified.size ? 'unverified' : 'verified', verificationReasons: [...unverified],
+    verification: unverified.size ? 'unverified' : 'verified', verificationReasons: [...unverified], slipStat,
     driftPpm: eps * 1e6, residualDriftPpm: epsRes * 1e6, driftIterations: iterations,
     driftPerChannel: plan.channels.map((ch, c) => ({ out: ch.out, ppm: est.perChannel[c].eps * 1e6, rhoSamples: est.perChannel[c].rho,
                                                      valid: est.valid.includes(c) })),

@@ -92,3 +92,16 @@ test('E-26c: a clean B ≥ 2 run is verified; B = 1 is unverified (single-block)
   assert.equal(validateMeasurement({ ...m, analysis: { ...m.analysis, verification: 'unverified', verificationReasons: [] } }).ok, false);
   assert.equal(validateMeasurement({ ...m, analysis: { ...m.analysis, verification: 'verified', verificationReasons: ['made-up'] } }).ok, false);
 });
+
+test('slip location (AE/QE): a 1-sample slip at 0.6·recFrames → clock-discontinuity with error.slipIntervalS (recording time) containing it, and the same range in the text', () => {
+  const plan = buildPlan({ channels: chans }), prog = buildProgram(plan), tl = timeline(plan);
+  const tSlip = 0.6 * tl.recFrames / 48000;                             // recording time (index 0 = recording start)
+  const room = { driftPpm: 8, channels: ROOM.channels, insertions: [{ atS: tSlip - tl.preroll / 48000, samples: -1 }] };
+  const rec = new SimRoom({ ...room, clip: false }).render(prog.buffers, -tl.preroll, tl.recFrames, (i) => fadeGainAt(prog.fade, i));
+  let err = null; try { analyse(rec, plan); } catch (e) { err = e; }
+  assert.ok(err && err.code === 'clock-discontinuity', `expected a slip verdict, got ${err?.code}`);
+  const [a, b] = err.slipIntervalS;
+  assert.ok(a <= tSlip && tSlip <= b, `slip at ${tSlip.toFixed(2)} s, interval [${a.toFixed(2)}, ${b.toFixed(2)}]`);
+  assert.ok(b - a <= (2 * tl.segSamples + tl.L) / 48000 + 0.01, 'at most from the window before to the window after');
+  assert.match(err.message, new RegExp(`between t = ${a.toFixed(2)} s and ${b.toFixed(2)} s`));
+});

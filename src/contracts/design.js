@@ -12,6 +12,11 @@ export const DESIGN_CODES = Object.freeze({
   'alignment-manual': 'warning: a driver uses the user-set delay/polarity instead of the scan (F-89)',
   'alignment-low-snr': 'warning: SNR_β (1/12 oct) < 20 dB over > 25 % of the alignment band',
   'alignment-band-empty': 'error: < ½ octave of the alignment band above the valid band and no manual entry',
+  // D-047 (AE spec v1.29, worker-design): unverified takes
+  'design-uses-unverified-take': 'warning: a design input take is unverified (slip freedom not provable) and used by explicit override',
+  'unverified-takes-excluded': 'warning: unverified takes were excluded from the design',
+  'override-unknown-measurement': 'warning: measurementOverrides names a measurement that is not a design input',
+  'no-usable-take': 'error: no usable (verified or explicitly allowed) take for a required position/driver',
 });
 const PHASES = ['zero', 'minimum'];
 
@@ -25,6 +30,13 @@ export function validateDesignParams(p) {
   c.oneOf(p.preset, DESIGN_PRESETS, 'preset');
   c.str(p.name, 'name');
   if (c.arr(p.measurementIds, 'measurementIds')) p.measurementIds.forEach((id, i) => c.str(id, `measurementIds[${i}]`));
+  // D-047: per-take override { [measurementId (global)]: { useUnverified: boolean } }, optional
+  if (p.measurementOverrides !== undefined && p.measurementOverrides !== null && c.obj(p.measurementOverrides, 'measurementOverrides'))
+    for (const [id, v] of Object.entries(p.measurementOverrides)) {
+      if (!id) c.fail('measurementOverrides', 'empty measurement id');
+      if (c.obj(v, `measurementOverrides.${id}`)) { c.bool(v.useUnverified, `measurementOverrides.${id}.useUnverified`);
+        for (const k of Object.keys(v)) if (k !== 'useUnverified') c.fail(`measurementOverrides.${id}.${k}`, 'unknown field'); }
+    }
   if (c.arr(p.channels, 'channels')) {
     p.channels.forEach((ch, i) => {
       if (!c.obj(ch, `channels[${i}]`)) return;
@@ -123,6 +135,14 @@ export function validateDesignResult(r) {
     walk(r.curves, 'curves');
   }
   if (c.arr(r.warnings, 'warnings')) r.warnings.forEach((w, i) => c.str(w, `warnings[${i}]`));
+  // D-047: { used: [{ measurementId, positionId, reasons: string[] }], excluded: [same] } (always written by the design; optional for older results)
+  if (r.unverifiedTakes !== undefined && c.obj(r.unverifiedTakes, 'unverifiedTakes'))
+    for (const k of ['used', 'excluded']) if (c.arr(r.unverifiedTakes[k], `unverifiedTakes.${k}`)) r.unverifiedTakes[k].forEach((t, i) => {
+      const q = `unverifiedTakes.${k}[${i}]`;
+      if (!c.obj(t, q)) return;
+      c.str(t.measurementId, `${q}.measurementId`); c.str(t.positionId, `${q}.positionId`, { nullable: true });
+      if (c.arr(t.reasons, `${q}.reasons`)) t.reasons.forEach((x, j) => c.str(x, `${q}.reasons[${j}]`));
+    });
   if ('_internal' in r) c.fail('_internal', 'CPython-internal output must never reach JS');
   // optional, TRANSIENT (store strips it before persistence/export): the only place Uint8Array is allowed
   if (r.diagnostics !== undefined && r.diagnostics !== null && c.obj(r.diagnostics, 'diagnostics')) {
