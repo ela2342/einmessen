@@ -78,4 +78,6 @@ export const SAFETY_ERROR_CODES = Object.freeze({
   'driver-mismatch': 'plan channel names no driver of the governor\'s topology, or a driver on another output (RT-1)',
   'preview-hp-mask': 'a preview output carries more low-frequency energy than the protection high-pass allows (RT-1, F-106)',
   'live-tf-stopped': 'the live-TF session has stopped; start a new one (explicit user action)',
+  'ramp-too-fast': 'a level increase faster than 0.6 dB/s, or a start above the floor (−50 dBFS) / the confirmed level (E-70, D-050)',
+  'extend-during-ramp': 'Extend only once the ramp has reached the level: B continues at A\'s constant gain (E-70a RA-3)',
 });

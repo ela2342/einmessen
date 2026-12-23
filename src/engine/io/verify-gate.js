@@ -4,11 +4,12 @@
 // measurement plans AND level-ladder steps — before the ladder check and before anything is scheduled. The sim doesn't.
 import { SafetyError } from './safety-error.js';
 
-/** Program kind from a provenance: 'design-plan' | 'verify-plan' | 'pink' | 'verify-step' | 'live-tf' | 'preview' | 'unknown'. */
+/** Program kind from a provenance: 'design-plan' | 'verify-plan' | 'pink' | 'verify-step' | 'live-tf' | 'pink-set' | 'preview' | 'unknown'. */
 export function programKind(pv) {
   if (pv?.kind === 'plan') return pv.plan?.kind === 'verify' ? 'verify-plan' : 'design-plan';
   if (pv?.kind === 'pink') return pv.verifyInputId !== undefined ? 'verify-step' : 'pink';
   if (pv?.kind === 'live-tf') return 'live-tf';
+  if (pv?.kind === 'pink-set') return 'pink-set';                       // E-70a joint ladder step (design ladders only)
   if (pv?.kind === 'preview-render') return 'preview';
   return 'unknown';
 }

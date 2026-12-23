@@ -51,13 +51,16 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
   const program = programFromPlan(plan);
   if (signal?.aborted) return abortedMeasurement(plan, 'aborted', 'aborted before start', fullMeta);
 
-  // E-18 timeline: t0 = now + 0.3 s + pre-roll (frame-exact); capture from t0 − pre-roll to t0 + play + post-roll
+  // E-18 timeline: t0 = now + 0.3 s + pre-roll (frame-exact); capture from t0 − pre-roll to t0 + play + post-roll.
+  // E-70 (strictRamp): the governor may put a preamble (P frames of the plan's own periodic sequence, ramped from −50 dBFS)
+  // before segment 0: the program starts at t0, segment 0 at t0 + P. The recording keeps the pre-roll in SILENCE before
+  // the preamble and cuts the preamble out (CaptureAssembler excise), so the analysis windows shift by P and the
+  // recording convention (index P_pre = segment 0) is unchanged.
   const f0 = adapter.nowFrame() + Math.round(0.3 * fs) + tl.preroll;
   const capStart = f0 - tl.preroll, capFrames = tl.recFrames;
   const { port1, port2 } = new MessageChannel();
   const abortCtl = new AbortController();
-  const captureP = client.capture(capStart, capFrames, port1, { signal: abortCtl.signal, interimPlan: interim ? plan : null,
-    onProgress: (p) => { if (p?.type === 'interimUpdate' && !abortReason) { const { type, ...ev } = p; onProgress({ ...ev, type: 'block' }); } } });
+  let captureP = null, preamble = 0;
   let playback = null, abortReason = null;
   const abort = (code, message) => {
     if (abortReason) return;
@@ -71,13 +74,17 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
   signal?.addEventListener('abort', onAbort, { once: true });
   let progressTimer = null;
   try {
-    const cap = adapter.capture(capStart, capFrames, port2);
-    playback = adapter.play(program, { startFrame: f0, ladder });   // governor + WD-1 expectation; may throw
-    const total = capFrames / fs;
-    onProgress({ phase: 'playing', elapsedS: 0, totalS: total });
+    playback = adapter.play(program, { startFrame: f0, ladder });   // governor + WD-1 expectation; may throw (nothing captured yet)
+    preamble = playback.preambleFrames ?? 0;
+    captureP = client.capture(capStart, capFrames, port1, { signal: abortCtl.signal, interimPlan: interim ? plan : null,
+      excise: preamble > 0 ? { fromFrame: f0, frames: preamble } : null,
+      onProgress: (p) => { if (p?.type === 'interimUpdate' && !abortReason) { const { type, ...ev } = p; onProgress({ ...ev, type: 'block' }); } } });
+    const cap = adapter.capture(capStart, capFrames + preamble, port2);   // created before t0 − pre-roll (≥ 0.3 s ahead)
+    const total = (capFrames + preamble) / fs;
+    onProgress({ phase: 'playing', elapsedS: 0, totalS: total, preambleS: preamble / fs });
     progressTimer = setInterval(() => {
       const el = Math.max(0, (adapter.nowFrame() - capStart) / fs);
-      onProgress({ phase: 'playing', elapsedS: Math.min(el, total), totalS: total });
+      onProgress({ phase: 'playing', elapsedS: Math.min(el, total), totalS: total, preambleS: preamble / fs });
     }, 100);
     let recording;
     try {
@@ -87,7 +94,7 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
       abort(e?.code === 'capture-gap' ? 'capture-gap' : abortReason?.code ?? 'aborted', e?.message ?? String(e));
     }
     if (abortReason) {
-      await Promise.allSettled([captureP, cap.done, playback?.done]);
+      await Promise.allSettled([captureP, cap.done, playback?.done].filter(Boolean));
       return abortedMeasurement(plan, abortReason.code, abortReason.message, fullMeta);
     }
     clearInterval(progressTimer); progressTimer = null;
@@ -105,7 +112,7 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
     return m;
   } catch (e) {
     abort(e?.code ?? 'internal', e?.message ?? String(e));
-    await Promise.allSettled([captureP, playback?.done]);
+    await Promise.allSettled([captureP, playback?.done].filter(Boolean));
     throw e;                                                         // SafetyError etc.: refused, no sound
   } finally {
     if (progressTimer) clearInterval(progressTimer);

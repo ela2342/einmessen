@@ -37,6 +37,62 @@ export const RMS_HOP = 16384;
 const TOL_DB = 0.01;
 const db10 = (x) => 10 * Math.log10(Math.max(x, 1e-300));
 
+// ---- E-70 / E-70a / E-70b (D-050, v1.34…v1.38): gradual level increase ------------------------------------------------
+export const RAMP_FLOOR_DBFS = -50;          // a start may jump (50 ms fade) only up to here (strictRamp), per output
+export const RAMP_RATE_DB_PER_S = 0.6;       // ≤ 6 dB per 10 s, exponential (constant dB/s)
+export const RAMP_CHECK_STEP_S = 0.01;       // RA-4: the governor samples the envelope every 10 ms
+export const RAMP_RATE_TOL = 0.01;           // RA-4: + 1 %
+export const MAX_PRE_HOLD_S = 5;             // ladder holds before the ramp (pink / pink-set provenance.preHoldS)
+export const MAX_PREAMBLE_S = 60;            // preamble on top of the program's own ≤ 120 s (live TF: total ≤ 120 s, CC-4)
+/** Frames an exponential ramp of riseDb needs at ≤ 0.6 dB/s (ceil: the realised rate is ≤ the limit). */
+export function rampFrames(riseDb, fs) { return riseDb > 1e-9 ? Math.ceil(riseDb / RAMP_RATE_DB_PER_S * fs) : 0; }
+/** Display/planning: preamble length (s) of a program whose loudest output plays at levelDbfs under strictRamp. */
+export function strictPreambleS(levelDbfs, fs = 48000, preHoldS = 0) {
+  const rise = levelDbfs - RAMP_FLOOR_DBFS;
+  if (!(rise > 1e-9)) return 0;
+  return (Math.round(FADE_S * fs) + Math.round(preHoldS * fs) + rampFrames(rise, fs)) / fs;
+}
+/**
+ * Gain envelope in dB (≤ 0, relative to the program's declared level) at frame i: knots [[frame, dB], …] ascending,
+ * dB-linear (= exponential gain) between knots, the first knot's value before it, 0 dB after the last. null → 0 dB.
+ */
+export function envelopeDbAt(env, i) {
+  const k = env?.knots;
+  if (!k || !k.length) return 0;
+  if (i <= k[0][0]) return k[0][1];
+  for (let j = 1; j < k.length; j++) {
+    if (i <= k[j][0]) { const [f0, d0] = k[j - 1], [f1, d1] = k[j]; return f1 === f0 ? d1 : d0 + (d1 - d0) * (i - f0) / (f1 - f0); }
+  }
+  return k[k.length - 1][1];
+}
+/**
+ * QE #1 / RA-4 / RA-5: the envelope rules, on any envelope (the governor runs it on its own). → null | reason.
+ * startMaxDb: the highest dB (relative) the 50 ms fade may reach (floor or the confirmed level); every rise after the fade
+ * ≤ 0.6 dB/s + 1 %, analytically per knot segment AND sampled every 10 ms; never above 0 dB; finite, ascending frames.
+ */
+export function envelopeIssue(env, { fs, fadeFrames, startMaxDb, endFrame }) {
+  if (!env) return startMaxDb >= -1e-9 ? null : 'no envelope, but the program starts above the allowed start level';
+  const k = env.knots;
+  if (!Array.isArray(k) || !k.length) return 'envelope without knots';
+  for (let j = 0; j < k.length; j++) {
+    const [f, d] = k[j] ?? [];
+    if (!Number.isInteger(f) || f < 0 || !Number.isFinite(d) || d > 1e-9) return `knot ${j} invalid (frame ${f}, ${d} dB)`;
+    if (j && f < k[j - 1][0]) return 'knots not ascending';
+  }
+  if (k[k.length - 1][1] < -1e-9 && k[k.length - 1][0] < endFrame) { /* ends below 0 dB: allowed (a preview may end mid-ramp) */ }
+  const limit = RAMP_RATE_DB_PER_S * (1 + RAMP_RATE_TOL) / fs;            // dB per frame
+  if (envelopeDbAt(env, fadeFrames) > startMaxDb + 1e-9) return `the fade-in reaches ${envelopeDbAt(env, fadeFrames).toFixed(2)} dB > the allowed start ${startMaxDb.toFixed(2)} dB`;
+  for (let j = 1; j < k.length; j++) {
+    const [f0, d0] = k[j - 1], [f1, d1] = k[j];
+    if (d1 > d0 + 1e-12 && (f1 === f0 || (d1 - d0) / (f1 - f0) > limit)) return `knot ${j - 1}→${j}: rise ${(d1 - d0).toFixed(3)} dB in ${((f1 - f0) / fs).toFixed(3)} s > ${RAMP_RATE_DB_PER_S} dB/s`;
+  }
+  const step = Math.round(RAMP_CHECK_STEP_S * fs);
+  for (let i = fadeFrames; i < endFrame; i += step) {
+    if (envelopeDbAt(env, Math.min(endFrame, i + step)) - envelopeDbAt(env, i) > limit * step + 1e-9) return `rise > ${RAMP_RATE_DB_PER_S} dB/s at ${(i / fs).toFixed(2)} s`;
+  }
+  return null;
+}
+
 /** Multinoise program for a plan: exactly buildProgram()'s buffers (QE request a), with provenance. */
 export function programFromPlan(plan) {
   const p = buildProgram(plan);
@@ -51,8 +107,9 @@ export function programFromPlan(plan) {
  * Plain periodic pink noise on ONE output (level check / identify, D-007). durationS ≤ 30. The period is the stimulus
  * generator's (E-03). Fades 50 ms on the master gain.
  */
-export function pinkProgram({ out, levelDbfsRms, durationS, seed = 4242 + 17 * out, sampleRate = 48000, periodSamples = 65536, stimulusHpHz = null, verifyInputId }) {
+export function pinkProgram({ out, levelDbfsRms, durationS, seed = 4242 + 17 * out, sampleRate = 48000, periodSamples = 65536, stimulusHpHz = null, verifyInputId, preHoldS = 0 }) {
   if (!(durationS > 0 && durationS <= 30)) throw new SafetyError('duration', 'pink program: durationS must be in (0, 30]');
+  if (!(typeof preHoldS === 'number' && preHoldS >= 0 && preHoldS <= MAX_PRE_HOLD_S)) throw new SafetyError('program', `pink program: preHoldS must be 0…${MAX_PRE_HOLD_S} s`);
   if (!Number.isInteger(out) || out < 0) throw new SafetyError('program', 'pink program: out must be an integer ≥ 0');
   if (sampleRate !== 48000 || periodSamples !== 65536) throw new SafetyError('program', 'pink program: 48 kHz, L = 65536 only');
   if (stimulusHpHz !== null && !(typeof stimulusHpHz === 'number' && stimulusHpHz >= 20 && stimulusHpHz <= 10000))
@@ -77,7 +134,38 @@ export function pinkProgram({ out, levelDbfsRms, durationS, seed = 4242 + 17 * o
   return { signalType: 'pink', buffers: new Map([[out, buf]]), levelDbfsRms: { [out]: levelDbfsRms }, periodSamples,
            fade: { fadeFrames, fadeInEndFrame: fadeFrames, fadeOutStartFrame: n - fadeFrames, endFrame: n },
            playFrames: n, loop: false, maxDurationS: Math.ceil(durationS) + 1, sampleRate,
-           provenance: { kind: 'pink', out, levelDbfsRms, durationS, seed, stimulusHpHz, ...(verifyInputId !== undefined ? { verifyInputId } : {}) } };
+           provenance: { kind: 'pink', out, levelDbfsRms, durationS, seed, stimulusHpHz, ...(verifyInputId !== undefined ? { verifyInputId } : {}),
+                         ...(preHoldS > 0 ? { preHoldS } : {}) } };
+}
+
+/**
+ * E-70a joint ladder step: periodic E-03 pink on SEVERAL outputs at once (each its own seed/HP, the same level), 2…30 s,
+ * fades on the master gain. Only with a ladder step handle (resolveLadderExpectation). preHoldS: hold at the start level
+ * before the ramp (the governor builds the envelope).
+ */
+export function pinkSetProgram({ channels, levelDbfsRms, durationS, sampleRate = 48000, preHoldS = 0 }) {
+  if (!Array.isArray(channels) || channels.length < 1 || channels.length > 7) throw new SafetyError('program', 'pink set: 1…7 channels');
+  if (!(durationS >= 2 && durationS <= 30)) throw new SafetyError('duration', 'pink set: durationS must be 2…30 s');
+  if (sampleRate !== 48000) throw new SafetyError('program', 'pink set: 48 kHz only');
+  if (!(typeof levelDbfsRms === 'number' && Number.isFinite(levelDbfsRms))) throw new SafetyError('level-missing', 'pink set: levelDbfsRms required');
+  if (!(typeof preHoldS === 'number' && preHoldS >= 0 && preHoldS <= MAX_PRE_HOLD_S)) throw new SafetyError('program', `pink set: preHoldS must be 0…${MAX_PRE_HOLD_S} s`);
+  const L = 65536, n = Math.round(durationS * sampleRate), F = Math.round(FADE_S * sampleRate);
+  const seen = new Set(), chs = [], buffers = new Map(), levels = {};
+  for (const c of channels) {
+    const out = c?.out, seed = c?.seed ?? 4242 + 17 * out, hp = c?.stimulusHpHz ?? null;
+    if (!Number.isInteger(out) || out < 0 || seen.has(out)) throw new SafetyError('program', 'pink set: distinct integer outputs ≥ 0');
+    if (hp !== null && !(typeof hp === 'number' && hp >= 20 && hp <= 10000)) throw new SafetyError('program', 'pink set: stimulusHpHz must be 20…10000 Hz or null');
+    if (!Number.isInteger(seed)) throw new SafetyError('program', 'pink set: integer seeds');
+    seen.add(out);
+    const st = channelStimulus({ seed, L, fs: sampleRate, bandHz: [16, 21000], levelDbfsRms, version: hp !== null ? 2 : 1, hpHz: hp });
+    const buf = new Float32Array(n); for (let i = 0; i < n; i++) buf[i] = st.period[i % L];
+    buffers.set(out, buf); levels[out] = levelDbfsRms;
+    chs.push({ out, seed, stimulusHpHz: hp });
+  }
+  return { signalType: 'pink', buffers, levelDbfsRms: levels, periodSamples: L,
+           fade: { fadeFrames: F, fadeInEndFrame: F, fadeOutStartFrame: n - F, endFrame: n },
+           playFrames: n, loop: false, maxDurationS: Math.ceil(durationS) + 1, sampleRate,
+           provenance: { kind: 'pink-set', channels: chs, levelDbfsRms, durationS, ...(preHoldS > 0 ? { preHoldS } : {}) } };
 }
 
 export const LIVE_TF_MIN_S = 2;              // a chunk holds at least one full steady period between its fades
@@ -174,6 +262,7 @@ export function maxWindowRmsDbfs(buf, from, to) {
 export class SafetyGovernor {
   #policy; #armedKey = null; #listeners = new Set(); #log = []; #issued = new WeakSet();
   #topo = null; #topoHash = null; #minHp = null; #busy = new Set(); #feedMap = null;   // RT-1: private frozen topology + per-output minimum HP
+  #strictRamp = true;                                                  // AD ST-2: ON for every arming; off only via arm(…, { strictRamp: false })
   constructor({ policy = STRICT_POLICY } = {}) {
     if (!isPolicy(policy)) throw new SafetyError('invalid-policy', 'SafetyGovernor: policy must come from safety-policy.js');
     this.#policy = policy;
@@ -181,6 +270,10 @@ export class SafetyGovernor {
   }
   get policy() { return this.#policy; }
   get armed() { return this.#armedKey !== null; }
+  /** AD ST-3 (read only): true unless THIS arming was made with { strictRamp: false } ("I'm at the rig and can reach STOP"). */
+  get strictRamp() { return this.#strictRamp; }
+  /** 'strict' | 'atRig' — the ramp mode of the current arming (also in every 'checked' log entry and 'playing' event). */
+  get rampMode() { return this.#strictRamp ? 'strict' : 'atRig'; }
   get capDbfsRms() { return this.#policy.capDbfsRms; }
   get log() { return this.#log.slice(); }
   on(cb) { this.#listeners.add(cb); return () => this.#listeners.delete(cb); }
@@ -215,8 +308,9 @@ export class SafetyGovernor {
    * the minimum stimulus HP per output from it. Arming with a DIFFERENT topology disarms first (adapters stop everything,
    * new session token → ladders and continuation handles stale). Without a topology: legacy rules.
    */
-  arm(deviceKey, { topology } = {}) {
+  arm(deviceKey, { topology, strictRamp } = {}) {
     if (typeof deviceKey !== 'string' || !deviceKey) throw new SafetyError('arm', 'arm(deviceKey) needs the device key');
+    if (strictRamp !== undefined && typeof strictRamp !== 'boolean') throw new SafetyError('arm', 'arm: strictRamp must be a boolean (default true)');
     // AD TG-1 (§28): no legacy bypass — arming always needs the topology (the UI always has one; legacy channel setups
     // go through topologyFromChannels). A re-arm may omit it only when the governor already holds one.
     if (topology === undefined || topology === null) {
@@ -226,7 +320,9 @@ export class SafetyGovernor {
       if (this.armed && next.hash !== this.#topoHash) this.disarm('topology-changed');
       this.#applyTopology(next);
     }
-    this.#armedKey = deviceKey; this.#emit({ type: 'armed', deviceKey });
+    // AD ST-2: the opt-out lives only for THIS arming; every arm without it (re-arm, new device, after any disarm) is strict
+    this.#strictRamp = strictRamp !== false;
+    this.#armedKey = deviceKey; this.#emit({ type: 'armed', deviceKey, strictRamp: this.#strictRamp });
   }
   #prepareTopology(t) { const f = freezeTopology(t); return { ...f, map: minHpMap(f.topology) }; }
   #applyTopology(next) { this.#topo = next?.topology ?? null; this.#topoHash = next?.hash ?? null; this.#minHp = next?.map ?? null; }
@@ -317,11 +413,12 @@ export class SafetyGovernor {
         }
         one(ch.out, ch.stimulusHpHz ?? null, 'measurement');
       }
-    } else one(pv.out, pv.stimulusHpHz ?? null, pv.kind === 'live-tf' ? 'live TF' : 'pink');
+    } else if (pv.kind === 'pink-set') for (const c of pv.channels) one(c.out, c.stimulusHpHz ?? null, 'pink set');
+    else one(pv.out, pv.stimulusHpHz ?? null, pv.kind === 'live-tf' ? 'live TF' : 'pink');
   }
 
   /** Called by the UI after the before-any-sound checklist; deviceKey = hash(outputId, inputId, sinkId). */
-  disarm(reason = 'disarm') { if (this.#armedKey !== null) { this.#armedKey = null; this.#emit({ type: 'disarmed', reason }); } }
+  disarm(reason = 'disarm') { this.#strictRamp = true; if (this.#armedKey !== null) { this.#armedKey = null; this.#emit({ type: 'disarmed', reason }); } }
 
   /** Regenerate the program from its provenance under this governor's policy (SP-2). */
   #regenerate(program, continuation = false) {
@@ -339,10 +436,17 @@ export class SafetyGovernor {
       return programFromPlan(plan);
     }
     if (pv.kind === 'pink') {
-      const { out, levelDbfsRms, durationS, seed, stimulusHpHz = null, verifyInputId } = pv;
+      const { out, levelDbfsRms, durationS, seed, stimulusHpHz = null, verifyInputId, preHoldS = 0 } = pv;
       if (typeof levelDbfsRms !== 'number' || levelDbfsRms > this.#policy.capDbfsRms + 1e-9)
         throw new SafetyError('level-above-cap', `pink level ${levelDbfsRms} dBFS RMS > cap ${this.#policy.capDbfsRms}`, { requested: levelDbfsRms, cap: this.#policy.capDbfsRms });
-      return pinkProgram({ out, levelDbfsRms, durationS, seed, stimulusHpHz, verifyInputId });
+      return pinkProgram({ out, levelDbfsRms, durationS, seed, stimulusHpHz, verifyInputId, preHoldS });
+    }
+    if (pv.kind === 'pink-set') {
+      const { channels, levelDbfsRms, durationS, preHoldS = 0 } = pv;
+      if (typeof levelDbfsRms !== 'number' || levelDbfsRms > this.#policy.capDbfsRms + 1e-9)
+        throw new SafetyError('level-above-cap', `pink-set level ${levelDbfsRms} dBFS RMS > cap ${this.#policy.capDbfsRms}`, { requested: levelDbfsRms, cap: this.#policy.capDbfsRms });
+      if (!Array.isArray(channels)) throw new SafetyError('provenance', 'pink set: channels');
+      return pinkSetProgram({ channels: channels.map((c) => ({ out: c?.out, seed: c?.seed, stimulusHpHz: c?.stimulusHpHz ?? null })), levelDbfsRms, durationS, preHoldS });
     }
     throw new SafetyError('provenance', `unknown provenance ${pv.kind}`);
   }
@@ -396,13 +500,20 @@ export class SafetyGovernor {
       }
       levels[out] = r.rms[out];
     }
-    this.#emit({ type: 'checked', signalType: 'preview', outs: [...r.buffers.keys()] });
+    const envelope = this.#previewRamp(levels, n, fs, ctx, fail);   // E-70: rendered RMS per output = the declared levels
+    this.#emit({ type: 'checked', signalType: 'preview', outs: [...r.buffers.keys()], rampMode: this.rampMode, startDb: envelope ? envelope.startDb : 0, preambleFrames: 0 });
     const copies = new Map([...r.buffers].map(([k, v]) => [k, Float32Array.from(v)]));
-    return Object.freeze({ ...program, buffers: new ReadonlyBuffers(copies), fade: Object.freeze({ ...program.fade }),
-                           levelDbfsRms: Object.freeze(levels), checked: true });
+    const checked = Object.freeze({ ...program, buffers: new ReadonlyBuffers(copies), fade: Object.freeze({ ...program.fade }),
+                           levelDbfsRms: Object.freeze(levels), preambleFrames: 0, envelope, rampMode: this.rampMode, checked: true });
+    this.#issued.add(checked);
+    return checked;
   }
 
   /**
+   * AD RA-8 invariant: check() results are for the adapter that asked; anything derived from ctx (the ramp/preamble from
+   * ctx.confirmed) lives only in that object. A check() result handed to play() is re-checked like any caller program:
+   * regenerated from its provenance WITHOUT the caller's ctx, so its preamble/envelope no longer match → refused
+   * ('fade'/'provenance', SP-2) — a forged ctx.confirmed can never reach the output.
    * @param {object} program  see header
    * @param {{ outputLabel: string, deviceKey: string, maxOutChannels?: number }} ctx  the OPEN device, as verified by the adapter
    * @returns {object} the frozen, governor-regenerated program — the ONLY object an adapter may schedule (SP-9)
@@ -432,7 +543,8 @@ export class SafetyGovernor {
       if (b?.kind !== 'live-tf') fail('continuation-mismatch', 'only a live-TF chunk can be a continuation (E-54)');
       for (const k of ['out', 'levelDbfsRms', 'seed', 'sampleRate']) if (b[k] !== a[k]) fail('continuation-mismatch', `continuation: ${k} differs from the playing chunk`);
       if ((b.stimulusHpHz ?? null) !== (a.stimulusHpHz ?? null)) fail('continuation-mismatch', 'continuation: stimulusHpHz differs from the playing chunk');
-      if (b.phaseOffset !== (a.phaseOffset + prev.playFrames) % prev.periodSamples) fail('continuation-mismatch', 'continuation: sequence phase is not (A.phase + A.frames) mod L');
+      // E-70: A's preamble sits BEFORE A's phaseOffset point → A's content frames = playFrames − preambleFrames
+      if (b.phaseOffset !== (a.phaseOffset + prev.playFrames - (prev.preambleFrames ?? 0)) % prev.periodSamples) fail('continuation-mismatch', 'continuation: sequence phase is not (A.phase + A.frames) mod L');
     }
 
     // SP-2 provenance: regenerate and compare bit-exactly
@@ -496,20 +608,110 @@ export class SafetyGovernor {
         if (!(cr >= CREST_MIN_DB && cr <= CREST_MAX_DB)) fail('signal-shape', `buffer ${out + 1}: excerpt crest ${cr.toFixed(2)} dB`);
       }
     }
-    this.#emit({ type: 'checked', signalType: ref.signalType, outs: [...ref.buffers.keys()] });
+    // E-70 (D-050): the governor applies the pre-run ramp itself — a preamble of the program's own periodic sequence
+    // (continuations: none; they continue A's constant gain, RA-3)
+    const fin = cont ? { ...ref, preambleFrames: 0, envelope: null } : this.#withRamp(ref, ctx, fail);
+    this.#emit({ type: 'checked', signalType: fin.signalType, outs: [...fin.buffers.keys()], rampMode: this.rampMode,
+                 startDb: fin.envelope ? fin.envelope.startDb : 0, preambleFrames: fin.preambleFrames });
     // SP-9: the adapter schedules ONLY this object (regenerated by the governor), never the caller's program
-    const checked = Object.freeze({ ...ref, buffers: new ReadonlyBuffers(ref.buffers), fade: Object.freeze({ ...ref.fade }),
-                           levelDbfsRms: Object.freeze({ ...ref.levelDbfsRms }), provenance: Object.freeze({ ...ref.provenance }), checked: true });
+    const checked = Object.freeze({ ...fin, buffers: new ReadonlyBuffers(fin.buffers), fade: Object.freeze({ ...fin.fade }),
+                           levelDbfsRms: Object.freeze({ ...fin.levelDbfsRms }), provenance: Object.freeze({ ...fin.provenance }), rampMode: this.rampMode, checked: true });
     this.#issued.add(checked);
     return checked;
   }
+
+  /**
+   * E-70 / E-70a: the allowed start (dB relative to the program's declared levels, ≤ 0) for these per-output levels.
+   * strictRamp (E-70a v1.40, AD RA-7): the DIGITAL POWER SUM of all outputs starting together starts at ≤ the floor
+   * (−50 dBFS), i.e. −50 − 10·log10 n per channel at equal levels (common envelope, every output by the same dB).
+   * atRig (this arming only): up to the confirmed level of the channel set from the engine-held ladder handle the adapter
+   * resolved (ctx.confirmed; RA-1/RA-2): a confirmed set ⊇ outputs at ≥ the levels → full level; else the sum may start at
+   * the weakest confirmed single level (S_conf,single, i.e. −10·log10 n per channel at equal levels).
+   */
+  #allowedStartDb(levels, ctx) {
+    const outs = Object.keys(levels).map(Number);
+    const Sprog = db10(outs.reduce((a, o) => a + Math.pow(10, levels[o] / 10), 0));
+    const strict = Math.min(0, RAMP_FLOOR_DBFS - Sprog);
+    if (this.#strictRamp) return strict;
+    const c = ctx?.confirmed;
+    if (!c || typeof c !== 'object') return strict;
+    const set = (c.sets ?? []).find((st) => outs.every((o) => typeof st.levels?.[o] === 'number' && st.levels[o] >= levels[o] - 1e-9));
+    if (set) return 0;
+    const singles = outs.map((o) => c.singles?.[o]);
+    if (!singles.every((v) => typeof v === 'number' && Number.isFinite(v))) return strict;
+    return Math.max(strict, Math.min(0, Math.min(...singles) - Sprog));
+  }
+
+  /**
+   * Display/planning only (worker-ui: durations from the engine): the start (dB rel. to the levels, ≤ 0) the governor
+   * would give these per-output levels now, with the adapter-resolved confirmation. Enforcement stays in check().
+   */
+  rampStartDb(levels, { confirmed = null } = {}) { return this.#allowedStartDb(levels, { confirmed }); }
+
+  /** Adds the preamble (periodic kinds) + the gain envelope, and re-checks the result (RA-4/RA-5, QE #1). */
+  #withRamp(ref, ctx, fail) {
+    const fs = ref.sampleRate, F = Math.round(FADE_S * fs), pv = ref.provenance, L = ref.periodSamples;
+    const startDb = this.#allowedStartDb(ref.levelDbfsRms, ctx);
+    if (startDb >= -1e-9) return { ...ref, preambleFrames: 0, envelope: null };
+    const H = Math.round((pv.preHoldS ?? 0) * fs), R = rampFrames(-startDb, fs), P = F + H + R;
+    if (P > MAX_PREAMBLE_S * fs) fail('duration', `the ramp preamble would be ${(P / fs).toFixed(1)} s > ${MAX_PREAMBLE_S} s`);
+    const n = ref.playFrames, N = n + P;
+    if (pv.kind === 'live-tf' && N > MAX_DURATION_S * fs) fail('duration', `live-TF chunk of ${(n / fs).toFixed(1)} s + ${(P / fs).toFixed(1)} s ramp preamble: the scheduled stop would be > ${MAX_DURATION_S} s ahead (CC-4); choose a shorter chunk`);
+    const buffers = new Map();
+    for (const [out, b] of ref.buffers) {
+      const x = new Float32Array(N);
+      if (pv.kind === 'pink' && n - 2 * F < L) {
+        // a scaled excerpt (E-03.7a) is shorter than a period: with a preamble the whole program is the standard periodic
+        // stream at the declared level, the last n frames = period[0 … n)
+        const hp = pv.stimulusHpHz ?? null;
+        const per = channelStimulus({ seed: pv.seed, L, fs, bandHz: [16, 21000], levelDbfsRms: pv.levelDbfsRms, version: hp !== null ? 2 : 1, hpHz: hp }).period;
+        for (let j = 0; j < N; j++) x[j] = per[(((j - P) % L) + L) % L];
+      } else {
+        x.set(b, P);                                                     // program unchanged after the preamble
+        for (let j = 0; j < P; j++) x[j] = b[(((j - P) % L) + L) % L];   // its own periodic sequence before (segment 0, sign incl.)
+      }
+      buffers.set(out, x);
+    }
+    const Lmax = Math.max(...Object.values(ref.levelDbfsRms)), Ssum = db10(Object.values(ref.levelDbfsRms).reduce((a, l) => a + Math.pow(10, l / 10), 0));
+    const knots = [[F, startDb]]; if (H > 0) knots.push([F + H, startDb]); knots.push([F + H + R, 0]);
+    const envelope = Object.freeze({ knots: Object.freeze(knots.map((k) => Object.freeze(k))), startDb, preambleFrames: P, holdFrames: H,
+      rampStartFrame: F + H, rampEndFrame: F + H + R, rateDbPerS: -startDb / (R / fs), fromDbfs: Lmax + startDb, toDbfs: Lmax, fromSumDbfs: Ssum + startDb, toSumDbfs: Ssum, rampS: R / fs, preambleS: P / fs });
+    const fade = { fadeFrames: F, fadeInEndFrame: F, fadeOutStartFrame: N - F, endFrame: N };
+    const why = envelopeIssue(envelope, { fs, fadeFrames: F, startMaxDb: startDb, endFrame: N });
+    if (why) fail('ramp-too-fast', `ramp envelope: ${why}`);
+    for (const [out, x] of buffers) {                                    // the preamble is the same signal: same limits, re-checked
+      const declared = ref.levelDbfsRms[out];
+      let peak = 0; for (let i = 0; i < N; i++) { const a = Math.abs(x[i]); if (a > peak) peak = a; }
+      if (20 * Math.log10(Math.max(peak, 1e-300)) > Math.min(PEAK_LIMIT_DBFS, declared + CREST_LIMIT_DB)) fail('peak', `buffer ${out + 1} with preamble: peak too high`);
+      const worst = maxWindowRmsDbfs(x, F, N - F);
+      if (worst > declared + TOL_DB || worst > this.#policy.capDbfsRms + TOL_DB) fail('level-above-cap', `buffer ${out + 1} with preamble: RMS ${worst.toFixed(3)} dBFS > declared ${declared}`, { requested: worst, cap: this.#policy.capDbfsRms });
+    }
+    return { ...ref, buffers, playFrames: N, fade, maxDurationS: Math.ceil(N / fs) + 1, preambleFrames: P, envelope };
+  }
+
+  /** Preview (not periodic): the envelope ramps over the START of the rendered buffer (no preamble, RA-5). */
+  #previewRamp(levels, n, fs, ctx, fail) {
+    const F = Math.round(FADE_S * fs), startDb = this.#allowedStartDb(levels, ctx);
+    if (startDb >= -1e-9) return null;
+    const R = rampFrames(-startDb, fs), Lmax = Math.max(...Object.values(levels)), Ssum = db10(Object.values(levels).reduce((a, l) => a + Math.pow(10, l / 10), 0));
+    const envelope = Object.freeze({ knots: Object.freeze([Object.freeze([F, startDb]), Object.freeze([F + R, 0])]), startDb, preambleFrames: 0, holdFrames: 0,
+      rampStartFrame: F, rampEndFrame: F + R, rateDbPerS: -startDb / (R / fs), fromDbfs: Lmax + startDb, toDbfs: Lmax, fromSumDbfs: Ssum + startDb, toSumDbfs: Ssum, rampS: R / fs, preambleS: 0 });
+    const why = envelopeIssue(envelope, { fs, fadeFrames: F, startMaxDb: startDb, endFrame: n });
+    if (why) fail('ramp-too-fast', `ramp envelope: ${why}`);
+    return envelope;
+  }
 }
 
-/** Master-gain value for a program at frame f relative to its start (fade in/out, E-10). */
+/** Gain-envelope factor (E-70, linear) of a checked program at frame f relative to its start; 1 without an envelope. */
+export function envelopeGainAt(program, f) {
+  return program.envelope ? Math.pow(10, envelopeDbAt(program.envelope, f) / 20) : 1;
+}
+/** Output gain for a program at frame f relative to its start: fade in/out (E-10) × the ramp envelope (E-70). */
 export function programGainAt(program, f) {
   const fd = program.fade;
   if (f < 0 || f >= fd.endFrame) return 0;
-  if (f < fd.fadeInEndFrame) return f / fd.fadeFrames;
-  if (f >= fd.fadeOutStartFrame) return (fd.endFrame - 1 - f) / fd.fadeFrames;
-  return 1;
+  const e = envelopeGainAt(program, f);
+  if (f < fd.fadeInEndFrame) return f / fd.fadeFrames * e;
+  if (f >= fd.fadeOutStartFrame) return (fd.endFrame - 1 - f) / fd.fadeFrames * e;
+  return e;
 }

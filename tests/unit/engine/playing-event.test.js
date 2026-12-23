@@ -19,19 +19,25 @@ async function sim(extra = {}, topology = simpleTopology()) {
   return { a, evs };
 }
 
-test('ladder steps: one event per step with the checked level, ladderStep { out, levelDbfs, index }, then playing:false', async () => {
+test('ladder (E-70): one ramp program per channel, then the joint step; ladderStep, rampMode and the ramp summary', async () => {
   const { a, evs } = await sim();
   await withLadder(a, [{ out: 0, kind: 'main' }, { out: 2, kind: 'sub' }]);
   const on = evs.filter((e) => e.playing);
-  assert.equal(on.length, 8);
+  assert.equal(on.length, 3);
   on.forEach((e, i) => {
-    assert.equal(e.kind, 'pink'); assert.ok(Object.isFrozen(e));
-    assert.deepEqual(e.outs, [e.ladderStep.out]);
-    assert.equal(e.levelDbfsRms[e.ladderStep.out], e.ladderStep.levelDbfs);
-    assert.equal(e.ladderStep.index, (i % 4) + 1);
+    assert.ok(Object.isFrozen(e));
+    assert.equal(e.rampMode, 'strict');
+    assert.equal(e.ladderStep.index, i + 1);
+    assert.equal(e.ladderStep.levelDbfs, -35);
+    assert.ok(Math.abs(e.ramp.fromSumDbfs + 50) < 1e-9 && e.ramp.toDbfs === -35, JSON.stringify(e.ramp));   // RA-7: the sum starts at −50
+    assert.ok(e.ramp.rateDbPerS <= 0.6 + 1e-9 && e.ramp.rateDbPerS > 0.599);
+    assert.equal(e.ramp.holdS, 2);
   });
-  assert.deepEqual(on.map((e) => e.ladderStep.levelDbfs), [-50, -45, -40, -35, -50, -45, -40, -35]);
-  assert.equal(evs.filter((e) => !e.playing).length, 8, 'every step ends with playing:false');
+  assert.deepEqual(on.map((e) => e.kind), ['pink', 'pink', 'pink-set']);
+  assert.deepEqual(on.map((e) => e.outs), [[0], [2], [0, 2]]);
+  assert.deepEqual(on.map((e) => e.ladderStep.out), [0, 2, null]);
+  assert.deepEqual(on[2].levelDbfsRms, { 0: -35, 2: -35 });
+  assert.equal(evs.filter((e) => !e.playing).length, 3, 'every program ends with playing:false');
   assert.ok(evs.filter((e) => !e.playing).every((e) => e.reason === 'ended'));
   await a.close();
 });
@@ -74,9 +80,10 @@ test('live-TF Extend: chunk 0 and chunk 1 each emit; one playing:false at the en
   const { a, evs } = await sim({ speed: 50, userActivation: () => true });
   const ladder = await withLadder(a, [{ out: 0, kind: 'main' }]);
   evs.length = 0;
-  const A = a.play(liveTfProgram({ out: 0, levelDbfsRms: -40, durationS: 4 }), { ladder });
+  // at the floor (−50 dBFS) no ramp: Extend is allowed at once (E-70a RA-3 refuses it only while A still ramps)
+  const A = a.play(liveTfProgram({ out: 0, levelDbfsRms: -50, durationS: 4 }), { ladder });
   const B = a.extend(A.continuation, { durationS: 3 });
-  assert.deepEqual(evs.map((e) => [e.playing, e.kind, e.chunk, e.levelDbfsRms[0]]), [[true, 'live-tf', 0, -40], [true, 'live-tf', 1, -40]]);
+  assert.deepEqual(evs.map((e) => [e.playing, e.kind, e.chunk, e.levelDbfsRms[0], e.ramp]), [[true, 'live-tf', 0, -50, null], [true, 'live-tf', 1, -50, null]]);
   assert.equal(evs[1].startFrame, B.startFrame);
   A.stop(); await B.done;
   assert.deepEqual(evs.slice(2), [{ playing: false, reason: 'stopped' }]);

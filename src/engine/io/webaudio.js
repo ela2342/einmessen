@@ -16,7 +16,8 @@
 // - Hidden tab, pagehide, context state ≠ running (not initiated by us), mic track ended, device change → stopAll().
 
 import { SafetyGovernor, liveTfProgram, MAX_DURATION_S, LIVE_TF_MIN_S } from './adapter.js';
-import { resolveLadderExpectation } from '../ladder.js';
+import { resolveLadderWatch, ladderConfirmation } from '../ladder.js';
+import { watchSpec } from './watchdog.js';
 import { SafetyError } from './safety-error.js';
 import { outputLabelAllowed, isDeployablePolicy, micInputAllowed, programmeInputAllowed } from './safety-policy.js';
 import { assertAdapterAllowed } from './audio-mode.js';
@@ -46,11 +47,12 @@ async function acquireLock(name) {
 export function createWebAudioAdapter(opts = {}) {
   assertAdapterAllowed('webaudio');                                    // ?audio=live only (AD §17), before anything else
   const governor = opts.governor ?? new SafetyGovernor();
-  const listeners = { state: new Set(), error: new Set(), devicechange: new Set(), playing: new Set() };
+  const listeners = { state: new Set(), error: new Set(), devicechange: new Set(), playing: new Set(), permissionchange: new Set() };
   const emit = (ev, x) => { for (const cb of listeners[ev]) { try { cb(x); } catch (e) { console.error(e); } } };
   let s = null;                 // open state
   let playing = null;
   let suspendingByUs = false;
+  let closedDeviceWatch = false, permissionWatch = false;
 
   function teardownGlobal() {
     if (!s) return;
@@ -70,6 +72,26 @@ export function createWebAudioAdapter(opts = {}) {
     /** WD-1: identity of this audio session (new per open(); renewed on device loss, context interruption, gate trips). */
     get sessionToken() { return s?.token ?? null; },
     nowFrame() { return s ? Math.round(s.ctx.currentTime * FS) : 0; },
+
+    /**
+     * BUG-051: microphone permission without opening audio (no AudioContext, no output). The UI never calls getUserMedia
+     * itself. → 'granted' | 'prompt' | 'denied' | 'unknown' (no Permissions API).
+     */
+    async permissionState() {
+      try { const st = await navigator.permissions?.query?.({ name: 'microphone' }); return st?.state ?? 'unknown'; } catch { return 'unknown'; }
+    },
+    /** A short getUserMedia({ audio: true }); every track is stopped at once. → 'granted' | 'denied'. */
+    async requestPermission() {
+      assertAdapterAllowed('webaudio');
+      try {
+        const st = await navigator.mediaDevices.getUserMedia({ audio: true });
+        st.getTracks().forEach((t) => t.stop());
+        return 'granted';
+      } catch (e) {
+        if (e?.name === 'NotAllowedError' || e?.name === 'SecurityError') return 'denied';
+        throw new SafetyError('input-not-verified', `microphone request failed: ${e?.name ?? ''} ${e?.message ?? e}`);
+      }
+    },
 
     async listDevices() {
       const devs = await navigator.mediaDevices.enumerateDevices();
@@ -218,9 +240,12 @@ export function createWebAudioAdapter(opts = {}) {
     play(program, { startFrame, ladder } = {}) {
       if (!s) throw new SafetyError('not-open', 'adapter not open');
       if (governor.policy !== s.policy || !isDeployablePolicy(governor.policy)) throw new SafetyError('policy-changed', 'safety policy changed since open(); refusing');
-      program = governor.check(program, { outputLabel: s.info.outputLabel, deviceKey: s.deviceKey, maxOutChannels: s.info.maxOutChannels, sampleRate: FS });   // SP-9: only the governor's program
+      // SP-9: only the governor's program; E-70a RA-2: confirmed levels only from the engine-held handle (used only atRig)
+      program = governor.check(program, { outputLabel: s.info.outputLabel, deviceKey: s.deviceKey, maxOutChannels: s.info.maxOutChannels, sampleRate: FS,
+                                          confirmed: ladderConfirmation(ladder, adapter) });
       assertLiveVerifyAllowed(program, governor.policy);               // D-046 / BUG-036: no live verify, any policy
-      const expected = resolveLadderExpectation(ladder, program, adapter);   // WD-1: computed here from the regenerated plan
+      const watch = resolveLadderWatch(ladder, program, adapter);      // WD-1: computed here from the regenerated plan
+      const expected = watch.expected;
       if (playing) throw new SafetyError('busy', 'already playing');
       const { ctx, master, gate } = s;
       const t0 = (startFrame ?? Math.round((ctx.currentTime + 0.3) * FS)) / FS;
@@ -230,7 +255,9 @@ export function createWebAudioAdapter(opts = {}) {
       let resolveDone;
       playing = { chunks: [], stopped: false, ladder, expected, done: new Promise((r) => { resolveDone = r; }), resolveDone };
       gate.port.postMessage({ type: 'arm' });                    // explicit play by an armed operator re-opens the gate
-      gate.port.postMessage({ type: 'expect', dbfs: expected });  // watchdog rule (c) for this playback (after arm: arm resets)
+      const spec = watchSpec(program, watch, t0, FS);                   // E-70: rule (c) follows the gain envelope
+      if (spec.mode === 'const') gate.port.postMessage({ type: 'expect', dbfs: spec.dbfs });   // watchdog rule (c) for this playback (after arm: arm resets)
+      else gate.port.postMessage({ type: 'expect-env', spec });
       const pub = scheduleChunk(program, t0, null, ladder);
       emit('state', 'playing');
       return pub;
@@ -252,6 +279,8 @@ export function createWebAudioAdapter(opts = {}) {
       if (navigator.userActivation?.isActive !== true) throw new SafetyError('extend-needs-user-action', 'Extend needs a user action (CC-3)');
       if (governor.policy !== s.policy || !isDeployablePolicy(governor.policy)) throw new SafetyError('policy-changed', 'safety policy changed since open(); refusing');
       const { ctx } = s, nowF = Math.round(ctx.currentTime * FS), endA = A.startFrame + A.frames;
+      // E-70a RA-3: only at a constant target — never while A's ramp is still rising
+      if (A.program.envelope && nowF < A.startFrame + A.program.envelope.rampEndFrame) throw new SafetyError('extend-during-ramp', 'Extend only once the ramp has reached the level (E-70a RA-3)');
       if (nowF > A.startFrame + A.program.fade.fadeOutStartFrame - FS) throw new SafetyError('extend-too-late', 'Extend ≥ 1 s before the fade-out (CC-2)');
       const maxFrames = MAX_DURATION_S * FS - (endA - nowF);                // CC-4
       if (durationS !== undefined && !(Math.round(durationS * FS) <= maxFrames)) throw new SafetyError('duration', 'the continuation would schedule the stop > 120 s ahead (CC-4)');
@@ -259,11 +288,11 @@ export function createWebAudioAdapter(opts = {}) {
       if (!(d >= LIVE_TF_MIN_S)) throw new SafetyError('duration', `Extend: at most ${(maxFrames / FS).toFixed(1)} s possible now (CC-4)`);
       const pv = A.program.provenance;
       const programB = liveTfProgram({ out: pv.out, levelDbfsRms: pv.levelDbfsRms, durationS: d, seed: pv.seed, sampleRate: pv.sampleRate, stimulusHpHz: pv.stimulusHpHz,
-                                       phaseOffset: (pv.phaseOffset + A.frames) % A.program.periodSamples }, { continuation: true });
+                                       phaseOffset: (pv.phaseOffset + A.frames - (A.program.preambleFrames ?? 0)) % A.program.periodSamples }, { continuation: true });
       const checked = governor.check(programB, { outputLabel: s.info.outputLabel, deviceKey: s.deviceKey, maxOutChannels: s.info.maxOutChannels, sampleRate: FS,
                                                  continuation: { prev: A.program } });
       if (checked.playFrames > maxFrames) throw new SafetyError('duration', 'the continuation would schedule the stop > 120 s ahead (CC-4)');
-      const expected = resolveLadderExpectation(playing.ladder, checked, adapter);   // QE #3: age + token on every Extend
+      const expected = resolveLadderWatch(playing.ladder, checked, adapter).expected;   // QE #3: age + token on every Extend
       if (expected !== playing.expected) throw new SafetyError('ladder-stale', 'the continuation changes the watchdog expectation (WD-4)');
       st.used = true;
       const pub = scheduleChunk(checked, endA / FS, A);                 // (1) B complete, incl. its own fade-out and stop
@@ -381,7 +410,19 @@ export function createWebAudioAdapter(opts = {}) {
       s.gate.port.postMessage({ type: 'stop', reason: 'stopAll' });
       rampDown();
     },
-    on(ev, cb) { listeners[ev].add(cb); return () => listeners[ev].delete(cb); },
+    on(ev, cb) {
+      // BUG-051: device and permission changes are reported also while audio is CLOSED; installed lazily on the first
+      // subscription, so creating the adapter still touches no browser API (AD §17)
+      if (ev === 'devicechange' && !closedDeviceWatch) {
+        closedDeviceWatch = true;
+        try { navigator.mediaDevices?.addEventListener?.('devicechange', () => { if (!s) emit('devicechange', null); }); } catch { /* no mediaDevices */ }
+      }
+      if (ev === 'permissionchange' && !permissionWatch) {
+        permissionWatch = true;
+        Promise.resolve().then(() => navigator.permissions?.query?.({ name: 'microphone' })).then((st) => { if (st) st.onchange = () => emit('permissionchange', st.state); }).catch(() => {});
+      }
+      listeners[ev].add(cb); return () => listeners[ev].delete(cb);
+    },
   };
 
   /** One chunk: src_i → g_i → master, its own fades and stop pre-scheduled (CC-1). prev = the chunk it continues. */
@@ -393,7 +434,21 @@ export function createWebAudioAdapter(opts = {}) {
     const disc = { channelCount: nOut, channelCountMode: 'explicit', channelInterpretation: 'discrete' };
     const src = new AudioBufferSourceNode(ctx, { buffer: buf, ...disc });
     const g = new GainNode(ctx, { gain: 0, ...disc });
-    src.connect(g); g.connect(master);
+    // E-70 (RA-4): the governor's gain envelope on its own stage e_i (src → e → g → master), exactly its knots:
+    // setValueAtTime at the first knot, exponentialRampToValueAtTime between knots (constant dB/s), 1.0 after the last
+    let e = null;
+    if (program.envelope) {
+      e = new GainNode(ctx, { gain: 0, ...disc });
+      const k = program.envelope.knots, lin = (db) => Math.pow(10, db / 20);
+      e.gain.setValueAtTime(lin(k[0][1]), t0);
+      e.gain.setValueAtTime(lin(k[0][1]), t0 + k[0][0] / FS);
+      for (let j = 1; j < k.length; j++) {
+        if (k[j][1] === k[j - 1][1]) e.gain.setValueAtTime(lin(k[j][1]), t0 + k[j][0] / FS);
+        else e.gain.exponentialRampToValueAtTime(lin(k[j][1]), t0 + k[j][0] / FS);
+      }
+      src.connect(e); e.connect(g);
+    } else src.connect(g);
+    g.connect(master);
     const fd = program.fade, end = t0 + n / FS;
     if (fd.fadeInEndFrame > 0) { g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(1, t0 + fd.fadeInEndFrame / FS); }
     else g.gain.setValueAtTime(1, t0);                                  // continuation: constant 1.0 from its first sample
@@ -405,7 +460,7 @@ export function createWebAudioAdapter(opts = {}) {
     let resolveChunk;
     const done = new Promise((r) => { resolveChunk = r; });
     src.onended = () => {
-      chunk.ended = true; src.disconnect(); g.disconnect();
+      chunk.ended = true; src.disconnect(); e?.disconnect(); g.disconnect();
       resolveChunk(session.stopped ? 'stopped' : chunk.continued ? 'continued' : 'ended');
       if (session.chunks.every((c) => c.ended)) { if (playing === session) playing = null; emit('playing', notPlayingEvent(session.stopped ? 'stopped' : 'ended')); emit('state', 'idle'); session.resolveDone(session.stopped ? 'stopped' : 'ended'); }
     };
@@ -414,7 +469,9 @@ export function createWebAudioAdapter(opts = {}) {
     let handle = null;
     if (program.provenance.kind === 'live-tf') { handle = Object.freeze({ kind: 'einmessen-continuation', endFrame: chunk.startFrame + n }); continuations.set(handle, { chunk, used: false }); }
     const pub = Object.freeze({ startFrame: chunk.startFrame, durationFrames: n, stop: () => { if (playing === session) playing.stop(); }, done,
-                                continuation: handle, fadeOutStartFrame: chunk.startFrame + fd.fadeOutStartFrame });
+                                continuation: handle, fadeOutStartFrame: chunk.startFrame + fd.fadeOutStartFrame,
+                                preambleFrames: program.preambleFrames ?? 0, programStartFrame: chunk.startFrame + (program.preambleFrames ?? 0),
+                                envelope: program.envelope ?? null, rampMode: program.rampMode });
     session.stop = () => { session.stopped = true; rampDown(); };
     return prev ? { public: pub, chunk } : pub;
   }

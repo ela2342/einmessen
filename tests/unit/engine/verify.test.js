@@ -99,7 +99,7 @@ test('D-046 amended: the governor/sim allow verify under strict (the live refusa
   assertLiveVerifyAllowed(programFromPlan(buildPlan({ channels: [{ out: 0, kind: 'main' }] })));
   const src = readFileSync(new URL('../../../src/engine/io/webaudio.js', import.meta.url), 'utf8');
   const play = src.slice(src.indexOf('    play(program, { startFrame, ladder } = {}) {'), src.indexOf('    extend(handle'));
-  const gate = play.indexOf('assertLiveVerifyAllowed(program, governor.policy);'), check = play.indexOf('governor.check('), lad = play.indexOf('resolveLadderExpectation('), sched = play.indexOf('scheduleChunk(');
+  const gate = play.indexOf('assertLiveVerifyAllowed(program, governor.policy);'), check = play.indexOf('governor.check('), lad = play.indexOf('resolveLadderWatch('), sched = play.indexOf('scheduleChunk(');
   assert.ok(check >= 0 && gate > check && gate < lad && gate < sched, 'gate on the governor-checked program, before the ladder and scheduling');
   assert.doesNotMatch(src, /webdriver/);
 });
@@ -192,7 +192,9 @@ test('BUG-036: verifyGate is behavioural for every policy × program kind; the W
   assert.match(ext, /liveTfProgram\(/, 'extend builds only live-TF continuations');
   assert.equal((src.match(/scheduleChunk\(/g) ?? []).length, 3, 'scheduleChunk: definition + play + extend only');
   const lad = readFileSync(new URL('../../../src/engine/ladder.js', import.meta.url), 'utf8');
-  assert.match(lad, /adapter\.play\(prog, \{ startFrame: start, ladder: stepHandle \}\)/, 'ladder steps go through adapter.play');
+  assert.match(lad, /adapter\.play\(prog, \{ ladder: stepHandle \}\)/, 'ladder ramp steps go through adapter.play');
+  assert.match(lad, /adapter\.play\(prog, \{ startFrame: [^}]*, ladder: stepHandle \}\)/, 'ladder plausibility steps go through adapter.play');
+  assert.equal((lad.match(/adapter\.play\(/g) ?? []).length, 2, 'no other play path in the ladder');
 });
 
 test('F-114 v1.27 room noise: a noisy room → verify-inconclusive after the −50 step (never a pass); with explicit consent the check repeats at −45/−40, then stops', async () => {

@@ -45,12 +45,12 @@ export function createEngineCore() {
     },
 
     /**
-     * args: { startFrame, nFrames, port } — assembles worklet chunks from `port` ({ frame, data }) until complete.
+     * args: { startFrame, nFrames, port, interimPlan?, excise? } — assembles worklet chunks from `port` ({ frame, data }) until complete.
      * Rejects with code 'capture-gap' on any gap/overlap (E-17). Resolves { samples, frameGaps, peakDbfs }.
      */
-    capture(id, { startFrame, nFrames, port, interimPlan }, progress) {
+    capture(id, { startFrame, nFrames, port, interimPlan, excise = null }, progress) {
       return new Promise((resolve, reject) => {
-        const asm = new CaptureAssembler(startFrame, nFrames);
+        const asm = new CaptureAssembler(startFrame, nFrames, { excise });   // E-70: the measurement preamble is cut out
         // D-040: interim pass on the frames captured so far (read-only; chunks queue on the port meanwhile)
         const interim = interimPlan ? new InterimAnalyser(interimPlan) : null;
         const finish = (fn, v) => { port.onmessage = null; try { port.close?.(); } catch { /* ignore */ } captures.delete(id); fn(v); };

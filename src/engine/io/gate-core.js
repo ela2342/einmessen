@@ -21,6 +21,8 @@ export class GateCore {
   arm(nowS) { this.armed = true; this.tripped = false; this.lastHeartbeatS = nowS; this.wd.arm(nowS); this.events.push({ type: 'armed' }); }
   /** Expected mic RMS for watchdog rule (c), finite dBFS or null. Set per playback, before 'arm'… or right after. */
   expect(dbfs) { this.wd.expect(dbfs); }
+  /** E-70: expectation following the gain envelope (watchdog.js watchSpec). */
+  expectEnvelope(spec) { this.wd.expectEnvelope(spec); }
   /** One mic render quantum (from the capture worklet over the dedicated port, or injected in tests/sim). */
   micQuantum(sumSq, peak, n, nowS) {
     if (!this.armed || this.tripped) return;

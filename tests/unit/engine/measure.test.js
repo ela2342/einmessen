@@ -109,11 +109,16 @@ test('runMeasurement on the sim adapter → valid Measurement (M1 path, inline e
   const { adapter, client } = await setup('default');
   const plan = buildPlan({ channels: chans });
   const phases = new Set();
-  const m = await runMeasurement({ ladder: await withLadder(adapter, plan.channels), adapter, client, plan, meta: { sessionId: 's', positionId: 'MLP' }, onProgress: (p) => phases.add(p.phase) });
+  let preambleS = null;
+  const m = await runMeasurement({ ladder: await withLadder(adapter, plan.channels), adapter, client, plan, meta: { sessionId: 's', positionId: 'MLP' },
+    onProgress: (p) => { phases.add(p.phase); if (p.preambleS !== undefined) preambleS = p.preambleS; } });
+  assert.ok(preambleS > 25 && preambleS < 34, `strictRamp preamble, sum −50 → −35 + 10·log10 n dBFS (RA-7): ${preambleS} s`);
   assert.equal(m.status, 'ok', JSON.stringify(m.analysis.errors));
   const v = validateMeasurement(m); assert.ok(v.ok, v.errors.join('\n'));
   assert.ok(Math.abs(m.analysis.driftPpm - 8) < 0.01, `drift ${m.analysis.driftPpm}`);
-  assert.ok(Math.abs(m.channels[0].tPeakS - 0.010) < 2e-5, `L t_peak ${m.channels[0].tPeakS}`);
+  // the sim's mic clock starts at the capture start: the cut-out preamble shifts every arrival by ε·P (common to all
+  // channels, physically a clock-phase offset like latency)
+  assert.ok(Math.abs(m.channels[0].tPeakS - 0.010 - 8e-6 * preambleS) < 2e-5, `L t_peak ${m.channels[0].tPeakS}`);
   assert.equal(m.timeRefS, m.channels[0].tPeakS);
   for (const c of m.channels) assert.ok(c.quality.grade === 'good', `${c.role} ${c.quality.grade} q10 ${c.quality.q10Db}`);
   for (const s of m.analysis.stimulus.perChannel) assert.ok(Math.abs(s.levelDbfsRms + 35) <= 0.01 && s.levelDbfsRms <= -35 + 0.01);
@@ -134,7 +139,8 @@ test('abort mid-run → status aborted, not analysed; capture gap → aborted ca
     await adapter.close();
   }
   {
-    const { adapter, client } = await setup('ideal', { dropChunkAtS: 10 });
+    // a chunk drop 38 s after the program start: inside the measurement (preamble 33 s + play), after every ladder program (≤ 37.1 s)
+    const { adapter, client } = await setup('ideal', { dropChunkAtS: 38 });
     const m = await runMeasurement({ ladder: await withLadder(adapter, chans), adapter, client, plan: buildPlan({ channels: chans }) });
     assert.equal(m.status, 'aborted'); assert.deepEqual(m.analysis.errors, ['capture-gap']);
     await adapter.close();

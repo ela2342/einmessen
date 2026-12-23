@@ -122,7 +122,9 @@ test('BUG-015: deltaDb finite at blocks 2/3 even when the event arrays are trans
 
 test('BUG-016: the sim streams capture chunks in virtual real time → block events arrive DURING the run', async () => {
   // virtual audio clock, not wall-clock ratios (a loaded machine slows both the run and the analysis; team-lead 2026-12-23)
-  const adapter = createSimAdapter({ room: 'default', speed: 20 });
+  // E-70: the capture also renders the ≈ 33 s ramp preamble (its reverb runs into segment 0), so under load the sim's
+  // lazy mic rendering lags the virtual clock more at speed 20; speed 10 halves that lag (virtual s per real s)
+  const adapter = createSimAdapter({ room: 'default', speed: 10 });
   await adapter.open(); adapter.governor.arm(adapter.deviceKey(), { topology: simpleTopology() });
   const ladder = await withLadder(adapter, chans);
   const at = {};
@@ -132,6 +134,6 @@ test('BUG-016: the sim streams capture chunks in virtual real time → block eve
   await adapter.close();
   assert.equal(m.status, 'ok');
   assert.ok(at[1] < at[2] && at[2] < at[3], `block events in order: ${JSON.stringify(at)}`);
-  // block 1 is complete ~12.4 s into a ~35.9 s output: its event must arrive while the output is still playing
+  // block 1 is complete ~12.4 s after segment 0, i.e. ≈ 45 s into a ≈ 66 s output (33 s preamble): its event must arrive while the output is still playing
   assert.ok(at[1] < outputEnd, `block 1 event at frame ${at[1]}, output ends at ${outputEnd}`);
 });

@@ -32,9 +32,30 @@ test('source rule: n_max 2 (shared sub) → −38 dBFS, distinct seeds per input
   assert.ok(Math.abs(r.provenance.sourceLevelDbfs + 38.01) < 0.01);
   assert.notEqual(r.provenance.seeds['in-L'], r.provenance.seeds['in-R']);
   assert.deepEqual([...r.buffers.keys()].sort(), [0, 1, 2]);
-  assert.equal(r.lengthSamples, 2 * fs + 2401);
+  // E-70 (AE option a) + RA-7: lead-in = the ramp from a −50 dBFS sum to the bound of the output sum (source −38 + 10·log10 2
+  // per output, + 10·log10 3 outputs = −30.2 dBFS): 50 ms + 19.77 dB / 0.6 dB/s, then the requested 2 s
+  assert.equal(r.leadInFrames, 2400 + Math.ceil((-35 + 10 * Math.log10(3) + 50) / 0.6 * fs)); assert.equal(r.provenance.leadInS, r.leadInFrames / fs);
+  assert.equal(r.lengthSamples, r.leadInFrames + 2 * fs + 2401);
+  const r0 = await render({ design: design(), topology: topo(), source: src({ leadIn: false }), sampleRate: fs });
+  assert.equal(r0.leadInFrames, 0); assert.equal(r0.lengthSamples, 2 * fs + 2401);
   for (const [out, rms] of Object.entries(r.rms)) assert.ok(rms < -35, `output ${out} rendered ${rms} dBFS ≤ source`);
   assert.equal(previewReference(Float64Array.of(1, 2), Float64Array.of(1, 1)).length, 3);
+});
+
+test('E-70 preview lead-in: the governor ramp ends inside the lead-in, the requested duration plays at the full level', async () => {
+  const { createSimAdapter } = await import('../../../src/engine/io/sim.js');
+  const { play } = await import('../../../src/engine/io/preview.js');
+  const { withLadder } = await import('./_ladder.js');
+  const a = createSimAdapter({ room: 'ideal', speed: 400 }); await a.open(); a.governor.arm(a.deviceKey(), { topology: topo() });
+  try {
+    const ladder = await withLadder(a, [{ out: 0, kind: 'main' }, { out: 1, kind: 'main' }, { out: 2, kind: 'sub' }]);
+    const r = await render({ design: design(), topology: topo(), source: src(), sampleRate: fs });
+    const pb = play(r, { adapter: a, ladder, design: design(), topology: topo() });
+    assert.ok(pb.envelope && pb.envelope.rampEndFrame <= r.leadInFrames, `ramp ends at ${pb.envelope?.rampEndFrame} ≤ lead-in ${r.leadInFrames}`);
+    assert.ok(pb.envelope.fromDbfs <= -50 + 1e-9);
+    assert.equal(a.outputGainAt(pb.startFrame + r.leadInFrames + 100), 1, 'full level for the requested duration');
+    pb.stop(); await pb.done;
+  } finally { await a.close(); }
 });
 
 test('refusals: source kind, file/device, duration, taps (NaN, > 0 dB, flag false), route gain, topology errors, rate', async () => {

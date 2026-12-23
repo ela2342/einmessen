@@ -81,7 +81,7 @@ test('live-TF path incl. a continuation: same rule (QE #6, identical code)', () 
   const g = armed();
   assert.throws(() => g.check(liveTfProgram({ out: 1, levelDbfsRms: -40, durationS: 5 }), CTX), (e) => e.code === 'stimulus-hp-required');
   const A = g.check(liveTfProgram({ out: 1, levelDbfsRms: -40, durationS: 5, stimulusHpHz: 1000 }), CTX);
-  const B = liveTfProgram({ out: 1, levelDbfsRms: -40, durationS: 3, stimulusHpHz: 1000, phaseOffset: A.playFrames % 65536 }, { continuation: true });
+  const B = liveTfProgram({ out: 1, levelDbfsRms: -40, durationS: 3, stimulusHpHz: 1000, phaseOffset: (A.playFrames - A.preambleFrames) % 65536 }, { continuation: true });
   assert.ok(g.check(B, { ...CTX, continuation: { prev: A } }).checked);
 });
 

@@ -139,8 +139,8 @@ test('WD-1: before the ladder pink ≤ −50 dBFS and ≤ 2 s only (AE v1.18); t
   await a.close();
 });
 
-test('sim: +20 dB mid-run (5 s) → watchdog trips during playback, gate at 0 within 50 ms + 1 quantum, run aborted with the reason, latched', async () => {
-  const room = { noise: { rmsDbfs: -80, color: 'pink', seed: 2 }, channels: { 0: { delayMs: 10, gain: 1 }, 1: { delayMs: 11, gain: 1 } }, loudStep: { atS: 5, db: 20 } };
+test('sim: +20 dB mid-run (40 s: after the ≈ 30 s RA-7 ramp preamble) → watchdog trips during playback, gate at 0 within 50 ms + 1 quantum, run aborted with the reason, latched', async () => {
+  const room = { noise: { rmsDbfs: -80, color: 'pink', seed: 2 }, channels: { 0: { delayMs: 10, gain: 1 }, 1: { delayMs: 11, gain: 1 } }, loudStep: { atS: 40, db: 20 } };   // after every ladder program (joint step 34.1 s)
   const adapter = createSimAdapter({ room, speed: 50 }); await adapter.open(); adapter.governor.arm(adapter.deviceKey(), { topology: simpleTopology() });
   const client = createEngineClient({ mode: 'inline' }), plan = buildPlan({ channels: [{ out: 0, role: 'L' }, { out: 1, role: 'R' }] });
   const ladder = await withLadder(adapter, plan.channels);
@@ -149,7 +149,7 @@ test('sim: +20 dB mid-run (5 s) → watchdog trips during playback, gate at 0 wi
   assert.match(m.analysis.errorMessages[0], /mic-(peak|rms-abs|rms-expected)/);
   assert.ok(validateMeasurement(m).ok);
   const tap = adapter.lastPlayback, rel = (tap.tripFrame - tap.startFrame) / fs;
-  assert.ok(rel > 5 && rel < 5.4, `tripped ${rel.toFixed(3)} s after the start (step at 5 s)`);
+  assert.ok(rel > 40 && rel < 40.4, `tripped ${rel.toFixed(3)} s after the start (step at 40 s)`);
   assert.equal(adapter.outputGainAt(tap.tripFrame + Math.round(0.05 * fs) + 128), 0, 'gate at 0 within 50 ms + 1 quantum');
   assert.equal(adapter.governor.armed, false, 'disarmed: the checklist must be completed again');
   assert.throws(() => adapter.play(pinkProgram({ out: 0, levelDbfsRms: -50, durationS: 1 })), (e) => e.code === 'not-armed');
@@ -166,10 +166,12 @@ test('ladder on the sim: A0 steps per channel; a run with its handle passes; an 
   assert.ok(lad.ok, JSON.stringify(lad.code ? { code: lad.code, message: lad.message } : {}));
   for (const out of [0, 1, 2]) {
     const r = lad.summary.channels[out];
-    assert.deepEqual(r.steps.map((s) => s.levelDbfs), [-50, -45, -40, -35]);
-    const d = r.steps[3].rmsDbfs - r.steps[2].rmsDbfs;
-    assert.ok(d > 4 && d < 6, `broadband step ${d}`);
+    assert.deepEqual(r.steps.map((s) => s.levelDbfs), [-50, -35]);    // E-70: the two holds of the ramp program
+    const d = r.steps[1].rmsDbfs - r.steps[0].rmsDbfs;
+    assert.ok(d > 13 && d < 16, `broadband rise over the ramp ${d}`);
+    assert.equal(r.confirmedDbfs, -35);
   }
+  assert.deepEqual(lad.summary.sets, [{ outs: [0, 1, 2], levels: { 0: -35, 1: -35, 2: -35 } }], 'the joint step confirms the set (E-70a)');
   const m = await runMeasurement({ adapter, client, plan, ladder: lad.handle, interim: false });
   assert.equal(m.status, 'ok', JSON.stringify(m.analysis.errors));
   const ac = new AbortController(); setTimeout(() => ac.abort(), 1);

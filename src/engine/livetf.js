@@ -6,7 +6,7 @@
 // needed). Independent of the gate's dead-man heartbeat (D-014). The live TF never produces takes: nothing here builds
 // a Measurement, stores or exports anything.
 
-import { liveTfProgram } from './io/adapter.js';
+import { liveTfProgram, strictPreambleS, MAX_DURATION_S, LIVE_TF_MIN_S } from './io/adapter.js';
 import { SafetyError } from './io/safety-error.js';
 import { audioMode } from './io/audio-mode.js';
 
@@ -30,12 +30,12 @@ export function liveIdleFromSearch(search, mode) {
 const BOOT_IDLE_S = liveIdleFromSearch(globalThis.location?.search ?? '', audioMode());
 
 /**
- * startLiveTf({ adapter, ladder, out, levelDbfsRms, stimulusHpHz, durationS = 120, seed, inactivityMs, warningMs }) — the last two
+ * startLiveTf({ adapter, ladder, out, levelDbfsRms, stimulusHpHz, durationS, seed, inactivityMs, warningMs }) — the last two
  * only for the sim adapter (≤ 10 min; default ?liveIdleS= under audio=sim, else 10 min / 30 s)
  * → session { reference, status, extend({ durationS }), keepAlive(), stop(), on(event, cb), subscribeTf(live, opts, cb) }.
  * Events: 'live-stop-warning' { inMs }, 'chunk' { startFrame, endFrame }, 'stopped' { reason: 'user'|'inactivity'|'ended'|'error' }.
  */
-export function startLiveTf({ adapter, ladder, out, levelDbfsRms, stimulusHpHz = null, durationS = 120, seed, inactivityMs, warningMs }) {
+export function startLiveTf({ adapter, ladder, out, levelDbfsRms, stimulusHpHz = null, durationS, seed, inactivityMs, warningMs }) {
   // a shorter limit is a SIM-only test lever (?liveIdleS= or the explicit option); a real (webaudio) adapter always
   // gets the AE limit, whatever is passed
   if (adapter?.kind !== 'sim') { inactivityMs = LIVE_TF_INACTIVITY_MS; warningMs = LIVE_TF_WARNING_MS; }
@@ -47,9 +47,15 @@ export function startLiveTf({ adapter, ladder, out, levelDbfsRms, stimulusHpHz =
   if (!(inactivityMs > 0 && inactivityMs <= LIVE_TF_INACTIVITY_MS)) throw new SafetyError('program', 'live TF: inactivity limit must be (0, 10 min]');
   const fs = adapter.openInfo?.sampleRate;
   if (!fs) throw new SafetyError('not-open', 'adapter not open');
+  // E-70 / CC-4: chunk A's ramp preamble (from −50 dBFS under strictRamp) counts to the 120 s schedule ahead → A is at
+  // most 120 s − the strict preamble (whole seconds; shorter is always safe, Extend continues it); the TF frames count
+  // only after the ramp (reference.startFrame)
+  const maxA = Math.max(LIVE_TF_MIN_S, Math.floor(MAX_DURATION_S - strictPreambleS(levelDbfsRms, fs) - 0.5));
+  if (durationS === undefined || (typeof durationS === 'number' && durationS <= MAX_DURATION_S)) durationS = Math.min(durationS ?? maxA, maxA);   // > 120 s: refused below
   const program = liveTfProgram({ out, levelDbfsRms, durationS, seed, sampleRate: fs, stimulusHpHz });
   const first = adapter.play(program, { ladder });                     // governor + ladder (WD-1) + watchdog inside
   const pv = program.provenance, info = adapter.openInfo;
+  const contentStart = first.programStartFrame ?? first.startFrame;    // after the preamble: phase = phaseOffset here
   const listeners = new Map();
   const emit = (ev, x) => { for (const cb of listeners.get(ev) ?? []) { try { cb(x); } catch { /* listeners never block safety */ } } };
   let current = first, stopped = false, reason = null, warnTimer = null, stopTimer = null;
@@ -82,7 +88,7 @@ export function startLiveTf({ adapter, ladder, out, levelDbfsRms, stimulusHpHz =
     /** Plain reference for live.subscribe({ layer: 'tf', reference: 'stimulus', stimulus }) — X is recomputed from it. */
     get reference() {
       return { seed: pv.seed, levelDbfsRms: pv.levelDbfsRms, stimulusHpHz: pv.stimulusHpHz, L: program.periodSamples, phaseOffset: pv.phaseOffset,
-               startFrame: first.startFrame, latencyFrames: Math.round(((info.baseLatencyS ?? 0) + (info.outputLatencyS ?? 0)) * fs),
+               startFrame: contentStart, outputStartFrame: first.startFrame, rampEndFrame: first.envelope ? first.startFrame + first.envelope.rampEndFrame : first.startFrame, latencyFrames: Math.round(((info.baseLatencyS ?? 0) + (info.outputLatencyS ?? 0)) * fs),
                endFrame: endFrame(), seams: seams(), out: pv.out };
     },
     get status() { return { running: !stopped, reason, endFrame: endFrame(), chunks: chunks.map((c) => ({ ...c })) }; },

@@ -34,3 +34,16 @@ test('Node: mode "node" → createAdapter("webaudio") refused before anything el
     assert.equal(contexts, 0, 'sim mode never constructs an AudioContext');
   } finally { delete globalThis.AudioContext; }
 });
+
+test('BUG-051: permission API — sim always granted; the WebAudio adapter asks via the adapter only (static)', async () => {
+  const { createSimAdapter } = await import('../../../src/engine/io/sim.js');
+  const a = createSimAdapter();
+  assert.equal(await a.permissionState(), 'granted'); assert.equal(await a.requestPermission(), 'granted');
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../../../src/engine/io/webaudio.js', import.meta.url), 'utf8');
+  const req = src.slice(src.indexOf('async requestPermission()'), src.indexOf('async listDevices()'));
+  assert.match(req, /assertAdapterAllowed\('webaudio'\)/); assert.match(req, /getTracks\(\)\.forEach\(\(t\) => t\.stop\(\)\)/);
+  assert.doesNotMatch(req, /AudioContext/);
+  assert.match(src, /addEventListener\?\.\('devicechange', \(\) => \{ if \(!s\) emit\('devicechange', null\); \}\)/);
+  assert.match(src, /if \(ev === 'devicechange' && !closedDeviceWatch\)/, 'installed lazily on the first subscription');
+});

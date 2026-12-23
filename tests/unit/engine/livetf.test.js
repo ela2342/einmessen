@@ -177,7 +177,8 @@ test('governor continuation (QE #1): only the exact continuation of a governor-c
   const ctx = { outputLabel: 'BlackHole 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: fs };
   const base = { out: 0, levelDbfsRms: -40, durationS: 10, seed: 77, stimulusHpHz: 300 };
   const A = g.check(liveTfProgram(base), ctx);
-  const ph = (A.playFrames) % L;
+  const ph = (A.playFrames - A.preambleFrames) % L;                    // E-70: A's ramp preamble precedes its phaseOffset point
+  assert.ok(A.preambleFrames > 0, 'A at −40 dBFS ramps from −50 (strictRamp)');
   const B = (o = {}) => liveTfProgram({ ...base, durationS: 5, phaseOffset: ph, ...o }, { continuation: true });
   const cont = { ...ctx, continuation: { prev: A } };
   assert.equal(g.check(B(), cont).fade.fadeInEndFrame, 0);
@@ -212,14 +213,14 @@ test('live TF needs a ladder run handle; a step handle or none → refused', asy
   await a.close();
 });
 
-test('Extend (CC-1…CC-4, E-54): bit-exact seamless output across the seam, no fade at the seam; B ends with its own fade-out', async () => {
+test('Extend (CC-1…CC-4, E-54) at the floor (no ramp): bit-exact seamless output across the seam, no fade at the seam; B ends with its own fade-out', async () => {
   const { a, ladder } = await simLive();
-  const A = a.play(liveTfProgram({ out: 0, levelDbfsRms: -40, durationS: 4, phaseOffset: 0 }), { ladder });
+  const A = a.play(liveTfProgram({ out: 0, levelDbfsRms: -50, durationS: 4, phaseOffset: 0 }), { ladder });
   assert.ok(A.continuation && Object.isFrozen(A.continuation));
   const B = a.extend(A.continuation, { durationS: 3 });
   const seam = A.startFrame + A.durationFrames;
   assert.equal(B.startFrame, seam);
-  const st = channelStimulus({ seed: 4242, L, fs, bandHz: [16, 21000], levelDbfsRms: -40 });
+  const st = channelStimulus({ seed: 4242, L, fs, bandHz: [16, 21000], levelDbfsRms: -50 });
   for (let f = seam - 5000; f < seam + 5000; f++) assert.equal(a.outputSample(0, f), st.period[(f - A.startFrame) % L], `frame ${f}`);
   assert.equal(a.outputGainAt(seam - 1), 1); assert.equal(a.outputGainAt(seam), 1);
   assert.ok(a.outputGainAt(B.startFrame + B.durationFrames - 10) < 0.01, 'B fades out');
@@ -230,7 +231,7 @@ test('Extend (CC-1…CC-4, E-54): bit-exact seamless output across the seam, no 
 
 test('Extend refusals: forged/copied/reused/stale handle, no user action, < 1 s before fade-out, CC-4 duration, after stopAll/trip', async () => {
   const { a, ladder, setActive } = await simLive();
-  const A = a.play(liveTfProgram({ out: 0, levelDbfsRms: -40, durationS: 10 }), { ladder });
+  const A = a.play(liveTfProgram({ out: 0, levelDbfsRms: -50, durationS: 10 }), { ladder });
   assert.throws(() => a.extend({ ...A.continuation }), (e) => e.code === 'continuation-untrusted');
   assert.throws(() => a.extend(JSON.parse(JSON.stringify(A.continuation))), (e) => e.code === 'continuation-untrusted');
   assert.throws(() => a.extend(Object.freeze({ kind: 'einmessen-continuation', endFrame: A.startFrame + A.durationFrames })), (e) => e.code === 'continuation-untrusted');
@@ -246,7 +247,7 @@ test('Extend refusals: forged/copied/reused/stale handle, no user action, < 1 s 
   assert.throws(() => a.extend(B.continuation), (e) => e.code === 'continuation-stale');
   assert.equal(await B.done, 'stopped');
   // too late: < 1 s before the fade-out
-  const C = a.play(liveTfProgram({ out: 0, levelDbfsRms: -40, durationS: 3 }), { ladder, startFrame: a.nowFrame() + 4800 });
+  const C = a.play(liveTfProgram({ out: 0, levelDbfsRms: -50, durationS: 3 }), { ladder, startFrame: a.nowFrame() + 4800 });
   await waitFrame(a, C.fadeOutStartFrame - fs + 2400);
   // under load the poll may overshoot past C's end; then the handle is stale instead (both refuse)
   assert.throws(() => a.extend(C.continuation), (e) => (a.nowFrame() < C.startFrame + C.durationFrames ? e.code === 'extend-too-late' : ['extend-too-late', 'continuation-stale'].includes(e.code)));
@@ -257,7 +258,7 @@ test('Extend refusals: forged/copied/reused/stale handle, no user action, < 1 s 
 test('QE #2: STOP right after Extend and shortly before the seam → nothing sounds after the seam (B cancelled too)', async () => {
   for (const when of ['after-extend', 'before-seam']) {
     const { a, ladder } = await simLive();
-    const A = a.play(liveTfProgram({ out: 0, levelDbfsRms: -40, durationS: 3 }), { ladder });
+    const A = a.play(liveTfProgram({ out: 0, levelDbfsRms: -50, durationS: 3 }), { ladder });
     const B = a.extend(A.continuation, { durationS: 5 });
     const seam = B.startFrame;
     if (when === 'before-seam') await waitFrame(a, seam - 24000);    // 0.5 s virtual before the seam = 25 ms real margin at speed 20
@@ -275,15 +276,15 @@ test('QE #3 / WD-4: Extend re-checks the ladder (30 min age, token); the watchdo
   let t = 0; _setLadderClock(() => t);
   try {
     // the ladder was created on the real clock; with t = 0 its age is "negative" → valid; jump to 30:01 after A started
-    const A = a.play(liveTfProgram({ out: 0, levelDbfsRms: -40, durationS: 5 }), { ladder });
+    const A = a.play(liveTfProgram({ out: 0, levelDbfsRms: -50, durationS: 5 }), { ladder });
     t = 1e15;                                                           // far beyond 30 min
     assert.throws(() => a.extend(A.continuation, { durationS: 3 }), (e) => e.code === 'ladder-stale');
     A.stop(); await A.done;
   } finally { _setLadderClock(null); }
   // WD-4: a loud step inside B trips the SAME watchdog (armed once at A's start) → whole chain stops
-  const { a: a2, ladder: l2 } = await simLive({ room: { ...(await import('../../../src/engine/io/sim-room.js')).ROOMS.ideal, loudStep: { atS: 4, db: 30 } } });
+  const { a: a2, ladder: l2 } = await simLive({ room: { ...(await import('../../../src/engine/io/sim-room.js')).ROOMS.ideal, loudStep: { atS: 31, db: 30 } } });   // after every 29.1 s ladder program
   const errs = []; a2.on('error', (e) => errs.push(e));
-  const A2 = a2.play(liveTfProgram({ out: 0, levelDbfsRms: -40, durationS: 3 }), { ladder: l2 });
+  const A2 = a2.play(liveTfProgram({ out: 0, levelDbfsRms: -50, durationS: 30 }), { ladder: l2 });
   const B2 = a2.extend(A2.continuation, { durationS: 5 });
   assert.equal(await B2.done, 'stopped');
   assert.ok(errs.some((e) => e.code === 'watchdog-tripped'), JSON.stringify(errs));
@@ -322,7 +323,7 @@ test('session + live worker on the sim (audio-clock stream): TF of the ideal roo
 test('inactivity auto-stop (AE): warning 30 s before, stop with reason inactivity; keepAlive pushes the deadline; no restart after stop', async () => {
   const { a, ladder } = await simLive();
   // generous margins (worker-ui: flaky under load): first warning due at 1000 ms, keepAlive at ~100 ms moves it to ~1100 ms
-  const s = startLiveTf({ adapter: a, ladder, out: 0, levelDbfsRms: -40, durationS: 120, inactivityMs: 1500, warningMs: 500 });
+  const s = startLiveTf({ adapter: a, ladder, out: 0, levelDbfsRms: -40, inactivityMs: 1500, warningMs: 500 });   // default A: 120 s − the ramp preamble
   const ev = [], t0 = Date.now();
   s.on('live-stop-warning', (e) => ev.push(['warn', e.inMs])); s.on('stopped', (e) => ev.push(['stopped', e.reason]));
   await new Promise((r) => setTimeout(r, 100)); const tKeep = Date.now(); s.keepAlive();
@@ -363,4 +364,35 @@ test('?liveIdleS= test lever: only under audio=sim; a non-sim adapter always get
   assert.deepEqual(ev, [], 'ignored outside the sim');
   s.stop(); await a.close();
   assert.equal(LIVE_TF_INACTIVITY_MS, 600000);
+});
+
+test('E-70a RA-3: Extend is refused while A ramps; after the ramp B continues at A\'s constant gain, seamless, phase across the preamble', async () => {
+  const { a, ladder } = await simLive({ speed: 20 });
+  const A = a.play(liveTfProgram({ out: 0, levelDbfsRms: -40, durationS: 30, phaseOffset: 123 }), { ladder });   // long: an overshooting poll under load stays ≥ 1 s before the fade-out
+  assert.ok(A.preambleFrames > 0 && A.envelope.rampEndFrame === A.preambleFrames, 'live TF ramps over the whole preamble');
+  assert.ok(Math.abs(A.envelope.fromDbfs + 50) < 1e-9 && A.envelope.rateDbPerS <= 0.6);
+  assert.throws(() => a.extend(A.continuation, { durationS: 3 }), (e) => e.code === 'extend-during-ramp');
+  await waitFrame(a, A.startFrame + A.envelope.rampEndFrame + 2400);
+  const B = a.extend(A.continuation, { durationS: 3 });
+  const seam = A.startFrame + A.durationFrames;
+  assert.equal(B.startFrame, seam);
+  assert.equal(B.preambleFrames, 0); assert.equal(B.envelope, null);
+  const st = channelStimulus({ seed: 4242, L, fs, bandHz: [16, 21000], levelDbfsRms: -40 });
+  const c0 = A.programStartFrame;                                       // phase = phaseOffset at the content start
+  for (let f = seam - 3000; f < seam + 3000; f++) assert.equal(a.outputSample(0, f), st.period[(123 + f - c0) % L], `frame ${f}`);
+  assert.equal(a.outputGainAt(seam - 1), 1); assert.equal(a.outputGainAt(seam), 1);
+  // the preamble is the same periodic sequence, continuous into the content
+  for (let f = c0 - 2000; f < c0 + 2000; f += 7) assert.ok(Math.abs(a.outputSample(0, f) - st.period[(((123 + f - c0) % L) + L) % L] * a.outputGainAt(f)) < 1e-7);
+  A.stop(); await B.done;
+  await a.close();
+});
+
+test('E-70: startLiveTf references the content start (TF frames only after the ramp); default A fits CC-4 with the preamble', async () => {
+  const { a, ladder } = await simLive({ speed: 100 });
+  const s = startLiveTf({ adapter: a, ladder, out: 0, levelDbfsRms: -40 });
+  const r = s.reference, ch = s.status.chunks[0];
+  assert.equal(r.outputStartFrame, ch.startFrame);
+  assert.ok(r.startFrame > r.outputStartFrame && r.rampEndFrame === r.startFrame, JSON.stringify(r));
+  assert.ok(ch.endFrame - ch.startFrame <= 120 * fs, `scheduled ${(ch.endFrame - ch.startFrame) / fs} s ≤ 120 s`);
+  s.stop(); await a.close();
 });

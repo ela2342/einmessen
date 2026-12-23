@@ -23,7 +23,8 @@ export { buildProgram, timeline, STIMULUS_VERSIONS } from './stimulus.js';
 export { createEngineClient } from './client.js';
 export { parseMicCal, decodeCalBytes, sha256Hex, CalError } from './cal.js';
 export { SafetyError } from './io/safety-error.js';
-export { SafetyGovernor, programFromPlan, pinkProgram, liveTfProgram, MAX_DURATION_S } from './io/adapter.js';
+export { SafetyGovernor, programFromPlan, pinkProgram, liveTfProgram, MAX_DURATION_S,
+         RAMP_FLOOR_DBFS, RAMP_RATE_DB_PER_S, strictPreambleS, envelopeDbAt } from './io/adapter.js';
 export { startLiveTf, LIVE_TF_INACTIVITY_MS, LIVE_TF_WARNING_MS, liveIdleFromSearch } from './livetf.js';
 export { TF_AVERAGING, TF_DEFAULT_AVERAGING, TF_COHERENCE_LABEL, TF_ETC_WINDOWS, liveSmoothingOct } from './live/tf.js';
 // createSafetyPolicy / parseSafetyUnlock are deliberately NOT exported (AD SP-1): tests import io/safety-policy.js.
@@ -40,7 +41,8 @@ export const preview = Object.freeze({
   render: ({ design, topology, source, sampleRate, capDbfsRms }) => previewRender({ design, topology, source, sampleRate, capDbfsRms }),
   play: previewPlay, toWav: previewToWav, sourceLevelRule: previewSourceLevelRule,
 });
-export { runLevelLadder, ladderSummary, isLadderHandle, ladderCheck, LADDER_STEPS_DBFS, LADDER_MAX_AGE_MS, PRE_LADDER_MAX_DBFS } from './ladder.js';
+export { runLevelLadder, ladderSummary, isLadderHandle, ladderCheck, LADDER_STEPS_DBFS, LADDER_MAX_AGE_MS, PRE_LADDER_MAX_DBFS,
+         ladderDurationS, plannedPreamble, LADDER_TOP_DBFS, LADDER_PRE_HOLD_S, LADDER_HOLD_S, LADDER_STEP_S, LADDER_GAP_S, LADDER_AMBIENT_S } from './ladder.js';
 export { WATCHDOG_PEAK_DBFS, WATCHDOG_RMS_ABS_DBFS, WATCHDOG_EXPECTED_MARGIN_DB, WATCHDOG_WINDOW_S, WATCHDOG_LOST_S } from './io/watchdog.js';
 export { createLive } from './live/client.js';
 export { audioMode, audioModeFromSearch } from './io/audio-mode.js';

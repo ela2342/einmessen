@@ -2,12 +2,12 @@
 // time, output through a SimRoom. Pure JS (no DOM/WebAudio); works in Node and the browser. Capture chunks go to a
 // MessagePort exactly like the capture worklet's, so the engine worker path is identical.
 
-import { SafetyGovernor, programGainAt, liveTfProgram, MAX_DURATION_S, LIVE_TF_MIN_S } from './adapter.js';
+import { SafetyGovernor, programGainAt, envelopeGainAt, liveTfProgram, MAX_DURATION_S, LIVE_TF_MIN_S } from './adapter.js';
 import { interpAt, kernelForRate } from '../dsp/resample.js';
 import { fftConvolve, MicStream, LazyConv } from './sim-room.js';
-import { resolveLadderExpectation } from '../ladder.js';
+import { resolveLadderWatch, ladderConfirmation } from '../ladder.js';
 import { micInputAllowed, programmeInputAllowed } from './safety-policy.js';
-import { Watchdog } from './watchdog.js';
+import { Watchdog, watchSpec } from './watchdog.js';
 import { SafetyError } from './safety-error.js';
 import { SimRoom, ROOMS } from './sim-room.js';
 import { CAPTURE_CHUNK_FRAMES, GATE_FADE_MS } from './gate-constants.js';
@@ -52,7 +52,7 @@ export function createSimAdapter(opts = {}) {
     ? () => { const c0 = globalThis.process.cpuUsage(); try { fn(); } finally { const d = globalThis.process.cpuUsage(c0); opts.taskProbe((d.user + d.system) / 1000); } }
     : fn;
   const speed = opts.speed ?? 50;
-  const listeners = { state: new Set(), error: new Set(), devicechange: new Set(), playing: new Set() };
+  const listeners = { state: new Set(), error: new Set(), devicechange: new Set(), playing: new Set(), permissionchange: new Set() };
   const emit = (ev, x) => { for (const cb of listeners[ev]) cb(x); };
   const devices = { inputs: [{ id: 'sim-in', label: opts.inputLabel ?? 'Sim mic (UMIK-1 model)' },
                              { id: 'sim-loop', label: opts.outputLabel ?? 'BlackHole 16ch' },          // the output device as an input (loopback)
@@ -70,10 +70,12 @@ export function createSimAdapter(opts = {}) {
    * (128-frame quanta; indicative — no room convolution). cfg.loudStep = { atS, db } raises the mic by db from atS after the playback start (tests).
    * A trip stops the playback (50 ms ramp), disarms the governor and emits 'error' { code: 'watchdog-tripped', reason }.
    */
-  function startWatchdog(chain, expected) {
+  function startWatchdog(chain, spec) {
     // WD-4: ONE watchdog per chain — a continuation neither re-arms it nor resets its window; it keeps the expectation
+    // E-70: the expectation follows the first chunk's gain envelope (spec from watchSpec, on the virtual audio clock)
     const wd = new Watchdog(fs), Q = 128;
-    wd.arm(chain.startFrame / fs); wd.expect(expected);
+    wd.arm(chain.startFrame / fs);
+    if (spec.mode === 'const') wd.expect(spec.dbfs); else wd.expectEnvelope(spec);
     // cheap mic estimate per quantum (no room convolution, so it never stalls the event loop like a full render would):
     // Σ_pb Σ_out buffer · channel gain · gain(pb) + room-noise power; loudStep multiplies it from atS on
     let q = 0;
@@ -90,7 +92,7 @@ export function createSimAdapter(opts = {}) {
           for (const pb of chain.pbs) {
             const i = f - pb.startFrame;
             if (i < 0 || i >= pb.durationFrames) continue;
-            const g = pbGainAt(pb, i);
+            const g = pathGainAt(pb, i);
             for (const [out, b] of pb.program.buffers) v += b[i] * (cfg.channels?.[out]?.gain ?? (cfg.channels?.[out] ? 1 : 0)) * g;
           }
           v *= step && f >= step.at ? step.g : 1;
@@ -118,11 +120,21 @@ export function createSimAdapter(opts = {}) {
   function pbGainAt(pb, i) {
     const fd = pb.program.fade;
     if (i < 0 || i >= fd.endFrame || pb.cancelled) return 0;
-    let g = pb.noFadeOut && i >= fd.fadeOutStartFrame ? 1 : programGainAt(pb.program, i);
+    let g = pb.noFadeOut && i >= fd.fadeOutStartFrame ? envelopeGainAt(pb.program, i) : programGainAt(pb.program, i);
     const f = pb.startFrame + i;
     if (pb.stopFrame != null && f >= pb.stopFrame) g *= Math.max(0, 1 - (f - pb.stopFrame) / Math.round(GATE_FADE_MS / 1000 * fs));
     return g;
   }
+  /**
+   * Test hook (E-70 slope check): cfg.expander = { aboveDbfs, dbPerDb } — above aboveDbfs of output level the acoustic path
+   * gains dbPerDb dB per dB of drive (a non-linear / wrong path). Applied to the captured mic and the watchdog estimate.
+   */
+  const pathGainAt = (pb, i) => {
+    const g = pbGainAt(pb, i), ex = cfg.expander;
+    if (!ex || g <= 0) return g;
+    const lv = Math.max(...Object.values(pb.program.levelDbfsRms)) + 20 * Math.log10(g);
+    return lv > ex.aboveDbfs ? g * Math.pow(10, (lv - ex.aboveDbfs) * (ex.dbPerDb - 1) / 20) : g;
+  };
   /** STOP of a whole chain (CC-1: master ramp): every chunk, also a scheduled continuation that hasn't started yet. */
   function stopChain(chain, atFrame = null) {
     if (chain.stopped) return;
@@ -164,8 +176,11 @@ export function createSimAdapter(opts = {}) {
       continuations.set(pb.handle, { pb, used: false });
     }
     emit('playing', playingEvent(checked, { startFrame: start, endFrame, chunk: chain.pbs.length - 1, ladder }));
+    // E-70: preambleFrames before the program's own content; programStartFrame = where the requested program begins
     return Object.freeze({ startFrame: pb.startFrame, durationFrames: pb.durationFrames, stop: pb.stop, done: pb.done,
-                           continuation: pb.handle, fadeOutStartFrame: start + program.fade.fadeOutStartFrame });
+                           continuation: pb.handle, fadeOutStartFrame: start + program.fade.fadeOutStartFrame,
+                           preambleFrames: checked.preambleFrames ?? 0, programStartFrame: start + (checked.preambleFrames ?? 0),
+                           envelope: checked.envelope ?? null, rampMode: checked.rampMode });
   }
 
   /**
@@ -292,6 +307,9 @@ export function createSimAdapter(opts = {}) {
     get isPlaying() { return !!playback && !playback.chain.finished; },
     nowFrame,
     async listDevices() { return structuredClone(devices); },
+    /** BUG-051 (sim): permission is always granted; no listeners needed. */
+    async permissionState() { return 'granted'; },
+    async requestPermission() { return 'granted'; },
     async open({ outputId = 'sim-out', inputId = 'sim-in', micChannel = 0 } = {}) {
       if (!(Number.isInteger(micChannel) && micChannel >= 0 && micChannel < (opts.inputChannels ?? 2))) throw new SafetyError('input-channels-unavailable', `mic channel ${micChannel + 1} not available`);
       const out = devices.outputs.find((d) => d.id === outputId), inp = devices.inputs.find((d) => d.id === inputId);
@@ -318,14 +336,18 @@ export function createSimAdapter(opts = {}) {
 
     play(program, { startFrame, ladder } = {}) {
       if (!open) throw new SafetyError('not-open', 'adapter not open');
-      const checked = governor.check(program, { outputLabel: open.out.label, deviceKey: open.deviceKey, maxOutChannels: open.info.maxOutChannels, sampleRate: fs });
-      const expected = resolveLadderExpectation(ladder, checked, adapter);   // WD-1: computed here, never by the caller
+      // E-70a RA-2: the confirmed levels come only from the engine-held handle (the governor uses them only when armed atRig)
+      const checked = governor.check(program, { outputLabel: open.out.label, deviceKey: open.deviceKey, maxOutChannels: open.info.maxOutChannels, sampleRate: fs,
+                                                confirmed: ladderConfirmation(ladder, adapter) });
+      const watch = resolveLadderWatch(ladder, checked, adapter);       // WD-1: computed here, never by the caller
+      const expected = watch.expected;
       if (playback && !playback.finished) throw new SafetyError('busy', 'already playing');
       const start = startFrame ?? nowFrame() + Math.round(0.3 * fs);
       const chain = { startFrame: start, endFrame: start, pbs: [], ladder, expected, stopped: false, finished: false };
       const pub = schedule(checked, start, chain, null, ladder);
-      playInfo = { startFrame: start, get stopFrame() { return chain.pbs[0].stopFrame; }, tripFrame: null, tripReason: null };
-      startWatchdog(chain, expected);
+      playInfo = { startFrame: start, get stopFrame() { return chain.pbs[0].stopFrame; }, tripFrame: null, tripReason: null,
+                   preambleFrames: checked.preambleFrames ?? 0, envelope: checked.envelope ?? null, rampMode: checked.rampMode };
+      startWatchdog(chain, watchSpec(checked, watch, start / fs, fs));
       emit('state', 'playing');
       return pub;
     },
@@ -344,6 +366,8 @@ export function createSimAdapter(opts = {}) {
       if (A !== playback || A.finished || chain.stopped || A.stopFrame !== null) throw new SafetyError('continuation-stale', 'its chunk is not the playing one, or STOP/stopAll/trip since issue (CC-2)');
       if (!userActive()) throw new SafetyError('extend-needs-user-action', 'Extend needs a user action (CC-3)');
       const now = nowFrame(), endA = A.startFrame + A.durationFrames;
+      // E-70a RA-3: only at a constant target — never while A's ramp is still rising
+      if (A.checked.envelope && now < A.startFrame + A.checked.envelope.rampEndFrame) throw new SafetyError('extend-during-ramp', 'Extend only once the ramp has reached the level (E-70a RA-3)');
       if (now > A.startFrame + A.program.fade.fadeOutStartFrame - fs) throw new SafetyError('extend-too-late', 'Extend ≥ 1 s before the fade-out (CC-2)');
       const maxFrames = MAX_DURATION_S * fs - (endA - now);                 // CC-4: the scheduled stop ≤ 120 s ahead
       if (durationS !== undefined && !(Math.round(durationS * fs) <= maxFrames)) throw new SafetyError('duration', `continuation of ${durationS} s would schedule the stop > ${MAX_DURATION_S} s ahead (CC-4)`);
@@ -352,12 +376,12 @@ export function createSimAdapter(opts = {}) {
         if (!(d >= LIVE_TF_MIN_S)) throw new SafetyError('duration', `Extend: at most ${(maxFrames / fs).toFixed(1)} s possible now (CC-4)`);
         const pv = A.checked.provenance;
         program = liveTfProgram({ out: pv.out, levelDbfsRms: pv.levelDbfsRms, durationS: d, seed: pv.seed, sampleRate: pv.sampleRate, stimulusHpHz: pv.stimulusHpHz,
-                                  phaseOffset: (pv.phaseOffset + A.durationFrames) % A.checked.periodSamples }, { continuation: true });
+                                  phaseOffset: (pv.phaseOffset + A.durationFrames - (A.checked.preambleFrames ?? 0)) % A.checked.periodSamples }, { continuation: true });
       }
       const checked = governor.check(program, { outputLabel: open.out.label, deviceKey: open.deviceKey, maxOutChannels: open.info.maxOutChannels, sampleRate: fs,
                                                 continuation: { prev: A.checked } });
       if (checked.playFrames > maxFrames) throw new SafetyError('duration', `continuation of ${(checked.playFrames / fs).toFixed(1)} s would schedule the stop > ${MAX_DURATION_S} s ahead (CC-4)`);
-      const expected = resolveLadderExpectation(chain.ladder, checked, adapter);   // QE #3: age + token again on every Extend
+      const expected = resolveLadderWatch(chain.ladder, checked, adapter).expected;   // QE #3: age + token again on every Extend
       if (expected !== chain.expected) throw new SafetyError('ladder-stale', 'the continuation changes the watchdog expectation (WD-4)');
       st.used = true;
       return schedule(checked, endA, chain, A);
@@ -389,7 +413,7 @@ export function createSimAdapter(opts = {}) {
           if (stopped && nowFrame() >= stopped.stopFrame) { port.postMessage({ type: 'gap', frame: nowFrame(), reason: 'stopped' }); resolve(); return; }
           if (!stream) {
             pbsAtRender = mine();
-            const parts = pbsAtRender.length ? pbsAtRender.map((pb, i) => ({ buffers: pb.program.buffers, r0: startFrame - pb.startFrame, gainAt: (k) => pbGainAt(pb, k) }))
+            const parts = pbsAtRender.length ? pbsAtRender.map((pb, i) => ({ buffers: pb.program.buffers, r0: startFrame - pb.startFrame, gainAt: (k) => pathGainAt(pb, k) }))
                                               : [{ buffers: new Map(), r0: 0, gainAt: () => 0 }];
             stream = new MicStream(room, parts, nFrames);
           }

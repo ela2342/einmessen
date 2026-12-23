@@ -7,7 +7,12 @@
 //      'file'/'device' → 'source-not-available', US-009); 1…30 s;
 //    - source = E-03 periodic pink per INPUT with distinct seeds at ≤ min(level, −35 − 10·log10(n_max), cap − 10·log10(n_max)),
 //      n_max = the largest number of inputs feeding one driver; 50 ms raised-cosine source fades BEFORE the convolution;
-//    - render length = duration + the longest filter; OfflineAudioContext in the browser (Σ routed inputs → mono GainNode
+//    - E-70 (AE 2026-12-23, option a): the source gets a RAMP LEAD-IN of the same pink before the requested duration —
+//      as long as the strictRamp ramp from −50 dBFS to the highest possible output power sum (source level + 10·log10 n_max
+//      per output, + 10·log10 n_outputs; RA-7),
+//      so the requested duration plays at the target level; source.leadIn: false omits it (atRig with a confirmed set:
+//      the UI's choice; the governor still ramps whatever it plays, E-70). provenance.leadInS, render.leadInFrames;
+//    - render length = lead-in + duration + the longest filter; OfflineAudioContext in the browser (Σ routed inputs → mono GainNode
 //      → ConvolverNode, disableNormalization asserted → merger(out)), the exact float64 convolution in Node/sim;
 //    - the result is frozen and BRANDED (preview-brand.js: WeakSet + byte checksum recomputed at every check).
 //  play(render, { adapter, ladder, design, topology }) — the render must belong to this design and topology (fingerprints),
@@ -26,6 +31,7 @@ import { requiredStimulusHpHz } from '../plan.js';
 import { PERIOD_SAMPLES_BY_RATE } from '../../contracts/constants.js';
 import { thirdOctaveEnergies } from './preview-shape.js';
 import { nextPow2 } from '../dsp/fft.js';
+import { strictPreambleS } from './adapter.js';
 
 export const PREVIEW_MIN_S = 1, PREVIEW_MAX_S = 30;                    // AE Q3
 export const PREVIEW_SOURCE_FADE_S = 0.05;
@@ -70,7 +76,7 @@ export function previewInputs(topology, { level, n, fs }) {
 
 /** RT-1: the routed source mix Σ g·x_i of output `out` regenerated from a render's provenance and a topology. */
 export function previewMix(topology, provenance, out) {
-  const fs = provenance.sampleRate, n = Math.round(provenance.durationS * fs);
+  const fs = provenance.sampleRate, n = Math.round(((provenance.leadInS ?? 0) + provenance.durationS) * fs);
   const { inputs } = previewInputs(topology, { level: provenance.sourceLevelDbfs, n, fs });
   const mix = new Float64Array(n);
   for (const d of topology.drivers.filter((x) => x.out === out))
@@ -158,7 +164,11 @@ export async function render({ design, topology, source, sampleRate, capDbfsRms 
     return { id: d.id, out: d.out, taps: f.taps, routes: topology.routes.filter((r) => r.driver === d.id).map((r) => ({ input: r.input, gainDb: r.gainDb })),
              kind: d.way === 'sub' ? 'sub' : 'main', trimDb: d.trimDb ?? 0, stimulusHpHz: requiredStimulusHpHz(d, topology) };
   });
-  const n = Math.round(durationS * fs), length = n + Math.max(...drivers.map((d) => d.taps.length));
+  if (source.leadIn !== undefined && typeof source.leadIn !== 'boolean') throw new SafetyError('preview-duration', 'source.leadIn must be a boolean');
+  // the bound for the governor's ramp (RA-7: from the power SUM of the outputs): every output ≤ level + 10·log10 n_max
+  const leadInFrames = source.leadIn === false ? 0 : Math.round(strictPreambleS(level + 10 * Math.log10(nMax) + 10 * Math.log10(new Set(drivers.map((d) => d.out)).size), fs) * fs);
+  const leadInS = leadInFrames / fs;
+  const n = leadInFrames + Math.round(durationS * fs), length = n + Math.max(...drivers.map((d) => d.taps.length));
   const { inputs, seeds } = previewInputs(topology, { level, n, fs });
   const job = { fs, length, inputs, drivers: drivers.map((d) => ({ out: d.out, taps: d.taps, routes: d.routes })) };
   const deployable = renderer === null;
@@ -173,7 +183,7 @@ export async function render({ design, topology, source, sampleRate, capDbfsRms 
   const perOut = {};
   for (const d of drivers) perOut[d.out] = { driverId: d.id, kind: d.kind, trimDb: d.trimDb, stimulusHpHz: d.stimulusHpHz };
   const provenance = Object.freeze({ kind: 'preview-render', designFingerprint: designFingerprint(design), topologyFingerprint: topologyFingerprint(topology),
-    sourceLevelDbfs: level, nMax, seeds: Object.freeze(seeds), durationS, sampleRate: fs, perOut: Object.freeze(perOut) });
+    sourceLevelDbfs: level, nMax, seeds: Object.freeze(seeds), durationS, leadInS, sampleRate: fs, perOut: Object.freeze(perOut) });
   // F-106 (1): source band energies of the actual routed input mix Σ g·x_i per output (the reference "gain ≤ 1" is tested against)
   const sourceBands = {};
   for (const d of drivers) {
@@ -181,7 +191,7 @@ export async function render({ design, topology, source, sampleRate, capDbfsRms 
     for (const rt of d.routes) { const x = inputs.get(rt.input), g = Math.pow(10, rt.gainDb / 20); for (let i = 0; i < n; i++) mix[i] += g * x[i]; }
     sourceBands[d.out] = thirdOctaveEnergies(mix, fs, nextPow2(length)); // F-106 v1.20: same N as the output, N ≥ n + taps − 1 (linear)
   }
-  const r = Object.freeze({ buffers: new Map(buffers), rms: Object.freeze(rms), peak: Object.freeze(peak), sampleRate: fs, lengthSamples: length, provenance });
+  const r = Object.freeze({ buffers: new Map(buffers), rms: Object.freeze(rms), peak: Object.freeze(peak), sampleRate: fs, lengthSamples: length, leadInFrames, provenance });
   return brandRender(r, { deployable, sourceBands });
 }
 
