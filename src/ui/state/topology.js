@@ -594,3 +594,64 @@ export function mismatchFix(t, issue) {
     },
   };
 }
+
+// ------------------------------------------------------------------------------------------- output names (§9.F)
+
+export const OUTPUT_NAME_MAX = 64;   // = validateSession's limit (contracts/session.js)
+
+/** "out 3 · Amp 2 A" (selects) or "out 3"; `names` = setup.outputNames { [out]: string }. */
+export function outLabel(out, names) {
+  const n = names && typeof names[out] === 'string' ? names[out].trim() : '';
+  return n ? `out ${out + 1} · ${n}` : `out ${out + 1}`;
+}
+
+/** New outputNames with `out` renamed (trimmed, ≤ 64 characters); an empty name removes the entry. Never mutates. */
+export function withOutputName(names, out, name) {
+  const next = { ...(names || {}) };
+  const v = String(name ?? '').replace(/\s+/g, ' ').trim().slice(0, OUTPUT_NAME_MAX);
+  if (v) next[String(out)] = v; else delete next[String(out)];
+  return next;
+}
+
+/**
+ * Outputs listed in the names editor (§9.F "many channels"): all of them up to 16; above that the used ones plus the
+ * next 8 unused, the rest behind "More…" (`all` = true lists everything).
+ */
+export function namesEditorOutputs(maxOut, usedOuts, all = false) {
+  const outs = Array.from({ length: maxOut }, (_, o) => o);
+  if (all || maxOut <= 16) return { outs, more: 0 };
+  const used = new Set(usedOuts);
+  const unused = outs.filter((o) => !used.has(o));
+  const shown = new Set([...used, ...unused.slice(0, 8)]);
+  return { outs: outs.filter((o) => shown.has(o)), more: maxOut - shown.size };
+}
+
+// ------------------------------------------------------------------------------------ identify walkthrough (§9.E)
+
+/** An identify result counts only for the same output, way, name and device (§9.E: invalidated when they change). */
+export function identifyValid(setup, d) {
+  const r = setup && setup.identify && setup.identify[d.id];
+  if (!r || r.out !== d.out || r.way !== d.way || r.name !== d.name || (r.device || null) !== (setup.outputLabel || null)) return null;
+  return r;
+}
+
+/** Drivers in walkthrough order: speaker by speaker (card order), then any driver not in a speaker, by output. */
+export function checkOrder(t) {
+  const seen = new Set(), out = [];
+  for (const sp of t.speakers || []) for (const id of sp.drivers) { const d = t.drivers.find((x) => x.id === id); if (d && !seen.has(d.id)) { seen.add(d.id); out.push(d); } }
+  for (const d of [...t.drivers].sort((a, b) => a.out - b.out)) if (!seen.has(d.id)) out.push(d);
+  return out;
+}
+
+/**
+ * "Check all outputs" progress: a driver is checked once its valid answer is `expected` or `several` (`nothing` keeps it
+ * "not yet", §9.E; `other` ends in a swap, which invalidates it). `current` = the first unchecked, unskipped driver.
+ */
+export function checkProgress(t, setup, skipped = []) {
+  const order = checkOrder(t);
+  const isChecked = (d) => { const r = identifyValid(setup, d); return !!r && (r.result === 'expected' || r.result === 'several'); };
+  const checked = order.filter(isChecked).length;
+  const current = order.find((d) => !isChecked(d) && !skipped.includes(d.id)) || null;
+  const skippedLeft = order.filter((d) => !isChecked(d) && skipped.includes(d.id));
+  return { order, checked, total: order.length, current, skippedLeft };
+}

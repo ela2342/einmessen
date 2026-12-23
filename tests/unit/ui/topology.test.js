@@ -244,3 +244,35 @@ test('UX G3: xo-mismatch names both drivers and frequencies; the one-click fix l
   assert.equal(fixed.drivers.find((d) => d.name === 'Main L Low').band.low, sub.band.high);
   assert.equal(fixed.edges.find((e) => e.id === sub.band.high).fcHz, 120);
 });
+
+test('§9.F output names: label, rename (trim, ≤ 64, empty removes), editor list for many outputs', () => {
+  assert.equal(T.outLabel(2, { 2: 'Amp 2 A' }), 'out 3 · Amp 2 A');
+  assert.equal(T.outLabel(0, {}), 'out 1');
+  const a = T.withOutputName({}, 2, '  Amp   2 A ');
+  assert.deepEqual(a, { 2: 'Amp 2 A' });
+  assert.deepEqual(T.withOutputName(a, 2, '   '), {}, 'empty removes');
+  assert.equal(T.withOutputName({}, 0, 'x'.repeat(80))['0'].length, T.OUTPUT_NAME_MAX);
+  assert.deepEqual(T.namesEditorOutputs(8, [0, 1]).outs, [0, 1, 2, 3, 4, 5, 6, 7]);
+  const many = T.namesEditorOutputs(32, [0, 1, 20]);
+  assert.deepEqual(many.outs, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 20]);
+  assert.equal(many.more, 21);
+  assert.equal(T.namesEditorOutputs(32, [0], true).outs.length, 32);
+});
+
+test('§9.E check-all: speaker order, checked = expected/several (nothing stays "not yet"), skip, invalidation', () => {
+  const t = T.topologyFromChannels([{ out: 0, role: 'L', kind: 'main', name: 'L' }, { out: 1, role: 'R', kind: 'main', name: 'R' }, { out: 2, role: 'Sub', kind: 'sub', name: 'Sub' }], 0);
+  assert.deepEqual(T.checkOrder(t).map((d) => d.name), ['L', 'R', 'Sub']);
+  const rec = (d, result, extra = {}) => ({ [d.id]: { result, at: 'x', out: d.out, way: d.way, name: d.name, device: null, ...extra } });
+  const [L, R, S] = T.checkOrder(t);
+  let p = T.checkProgress(t, { identify: {} });
+  assert.equal(p.current.name, 'L'); assert.equal(p.checked, 0); assert.equal(p.total, 3);
+  p = T.checkProgress(t, { identify: { ...rec(L, 'expected'), ...rec(R, 'nothing') } });
+  assert.equal(p.checked, 1); assert.equal(p.current.name, 'R', '"nothing" keeps the row not yet');
+  p = T.checkProgress(t, { identify: { ...rec(L, 'expected') } }, [R.id]);
+  assert.equal(p.current.name, 'Sub'); assert.deepEqual(p.skippedLeft.map((d) => d.name), ['R']);
+  p = T.checkProgress(t, { identify: { ...rec(L, 'expected'), ...rec(S, 'several') } }, [R.id]);
+  assert.equal(p.current, null); assert.deepEqual(p.skippedLeft.map((d) => d.name), ['R']);
+  // invalidated when the output or the device changes
+  assert.equal(T.identifyValid({ identify: rec(L, 'expected', { out: 5 }) }, L), null);
+  assert.equal(T.identifyValid({ identify: rec(L, 'expected'), outputLabel: 'Other device' }, L), null);
+});

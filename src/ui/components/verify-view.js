@@ -8,6 +8,7 @@ import { StartButton } from './safety.js';
 import { verifyInputs, verifiableDesigns, verifyPrecondition } from '../state/verify.js';
 import { VERIFY_TEXT } from '../services/verify.js';
 import { num } from '../format.js';
+import { outLabel } from '../state/topology.js';
 
 const PHASE_TEXT = { predicting: 'Computing the prediction…', ladder: 'Verify ladder (checks the filters are loaded)', playing: 'Measuring through your playback system', comparing: 'Comparing with the prediction…' };
 
@@ -83,7 +84,7 @@ export function VerifyMain({ ModeSwitch }) {
           <select class="select slim" aria-label=${`Output that feeds input ${i.name}`} data-testid=${`verify-feed-${i.name}`} value=${Number.isInteger(feed[i.id]) ? String(feed[i.id]) : ''}
             onChange=${(e) => { const v = e.target.value; updateSetup((u) => ({ verifyFeed: { ...(u.verifyFeed || {}), [i.id]: v === '' ? null : Number(v) } })); }}>
             <option value="">choose…</option>
-            ${Array.from({ length: maxOut }, (_, o) => html`<option value=${String(o)}>out ${o + 1}${allowed && !allowed.includes(o) ? ' · blocked' : ''}</option>`)}
+            ${Array.from({ length: maxOut }, (_, o) => html`<option value=${String(o)}>${outLabel(o, session.setup.outputNames)}${allowed && !allowed.includes(o) ? ' · blocked' : ''}</option>`)}
           </select></label>`)}
         <label class="check-row" data-tip="ctl.verify-together"><input type="checkbox" checked=${together} data-testid="verify-together"
           onChange=${(e) => setMeasure(() => ({ verifyTogether: e.target.checked }))} /><span>${inputs.map((i) => i.name).join('+')} together</span></label>
