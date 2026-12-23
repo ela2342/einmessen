@@ -471,3 +471,10 @@ recorded decisions and sensible defaults (each documented as a decision).
 
 **Context:** while specifying D-047, design-spec F-122 assumed a minimum-positions error that doesn't exist (the design accepts a single position). The orchestrator ruled out a new hard minimum; the AE proposed a visible warning instead (METHOD §4/§12: the spatial power average is the main protection against cutting position-specific peaks; cut-only alone doesn't prevent that).
 **Decision:** < 3 positions per driver → warning `few-positions` ("With fewer than 3 positions the correction follows position-specific interference (comb filtering, a single room mode) that doesn't hold for the listening area."); 3–4 positions → info "5–7 positions recommended". One position remains allowed (e.g. a deliberate near-field or single-seat design). If excluding unverified takes (D-047) leaves no usable position → error `no-usable-take` with the hint.
+
+## D-049: D-044 ends; owner approves the first live test run (2026-12-23 morning)
+
+**Context:** the owner's next message ends D-044. Owner, 2026-12-23: "Let's do a test run if you are ready."
+**Decision:** the QE runs the four-part live preflight + D-018 read-only chain check, then (with the owner present for the mic "Allow" click, D-043) the level ladder and T4-W, within D-007/D-033 (pink/multi-noise only, ≤ −35 dBFS RMS, channels 1–3). Checkpoints: after the preflight, at the mic prompt, and before the first sound (the owner confirms what plays). worker-ui freezes src edits during the run (the page serves the working tree).
+
+**Amendment (same morning):** the QE found that the T4-W tap harness was never built (test-plan §1 requires it before T5). Owner decision: option C, then B. First a no-speaker pass (the owner mutes REAPER's BlackHole input track or switches the amp off): gate, fades, STOP, levels into BlackHole and capture timing on the real WebAudio adapter, and the watchdog is expected to abort on the silent mic. Then, after the owner unmutes, the level ladder (−50 → max −35 dBFS pink, outputs 1–3) with the owner present. Building the real T4-W tap harness (option A) stays a backlog item.

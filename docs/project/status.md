@@ -58,6 +58,7 @@ Acceptance criteria (verified / total; QE audit and verification sweep of 2026-1
 - US-013 Measurement runs with more than 7 drivers per position, multi-run merge (draft, not yet selected; engine + UI)
 - US-009 Product level mechanism (deferred, D-033; scope includes programme preview, D-036)
 - US-007 Live transfer function, Smaart-like, continuous dual-channel TF + coherence (selected, owner request; priority after US-010; depends on US-001, US-010)
+- Backlog (QE request, D-049 amendment): T4-W tap harness (option A of the live-run plan). worker-engine: a test-only, non-deployable tap mode for the WebAudio adapter (the graph goes to a MediaStreamAudioDestination/analyser instead of `ctx.destination`; refused under the deployable policy). QE: `tests/browser/runner.html?suite=webaudio`, measuring the rendered output per channel: RMS <= -35 dBFS, peak <= -12 dBFS, 50 ms fades, silence <= 50 ms + 128 frames after STOP, channels >= 4 exactly 0, plus contiguous capture frame stamps and r = 0 at f0. Reason: test-plan section 1 requires T4-W before T5; the owner accepted "C then B" for today instead.
 
 ## In Progress
 - US-007 live transfer function (worker-engine); US-010 dashboard and overlays (worker-ui); US-012 compareVerify for legacy designs (BUG-038).
@@ -155,6 +156,7 @@ Collection point (D-044): each entry with a recommendation; nothing blocks on th
 - D-046 (amended): under the strict profile every live Verify is refused ('verify-supervised-only'); simulated Verify is allowed (AD section 29 VS-1, AE F-114)
 - D-047: Takes with inconclusive slip detection are "unverified", excluded from designs by default; per-take "use anyway" recorded in the DesignResult; a visible design issue on the variant card and in the export metadata; no auto-keep (AD section 36; quality risk, not a safety risk)
 - D-048: Position count per driver: fewer than 3 gives the warning 'few-positions'; 3-4 gives the info "5-7 recommended"; a single position stays allowed; if the D-047 exclusion leaves none, the error 'no-usable-take' (US-003 criterion, worker-design with the D-047 work)
+- D-049: D-044 ends with the owner's next message; the owner approved a first live test run (QE: four-part preflight and D-018 chain check, then with the owner present for the mic "Allow" click: level ladder and T4-W, within D-007/D-033). Amendment: the T4-W tap harness was never built, so the owner chose option C then B (a no-speaker pass first); the tap harness is a backlog item
 
 ## History (moved from earlier status updates, 2026-12-22 to 2026-12-23)
 
