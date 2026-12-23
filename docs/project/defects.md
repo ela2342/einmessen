@@ -719,13 +719,15 @@ Critical and high defects block DoD.
 ## BUG-041: Legacy input ids for non-L/R/C mains are derived from the name (2026-12-23)
 
 **Severity:** medium
-**Status:** open
+**Status:** fixed (verification pending)
 **Found in:** legacy bridge / contracts move (worker-engine)
 **Affects:** US-001 / US-003 (legacy sessions)
 **Found by:** architect (follow-up to the BUG-039 review), via team-lead
 **Owner:** worker-engine (in the contracts move)
 
 **Description:** Legacy input ids for mains other than L, R and C are derived from the driver name, so they are not stable ids.
+
+**Fix:** `topologyFromChannels` in the contracts now derives `in-{out+1}`, commit 1e59c5a; the UI re-exports it from the contracts. Verification pending (QE).
 
 ## BUG-042: A manual-alignment key that matches no channel is silently ignored (2026-12-23)
 
@@ -752,7 +754,7 @@ Critical and high defects block DoD.
 ## BUG-044: Dashboard Diff never gets a room-noise reference; its warning cannot be cleared (2026-12-23)
 
 **Severity:** medium
-**Status:** open
+**Status:** triaged (design decided; fix in progress)
 **Found in:** dashboard Diff (worker-ui); design consult with the architect and AE in progress
 **Affects:** US-010 (Diff)
 **Found by:** architect (follow-up to the BUG-039 review), via team-lead
@@ -760,3 +762,4 @@ Critical and high defects block DoD.
 
 **Description:** The dashboard Diff needs a room-noise reference at 1/6 octave, but the Setup ambient recording is 1/3 octave, so the Diff warning can never be cleared.
 
+**Design decision (architecture section 13.2):** in-memory per-bin ambient in the live worker, AE staleness rules, and a small 1/3-octave summary stored in the session. Engine side: worker-engine; then the UI side: worker-ui.
