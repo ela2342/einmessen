@@ -692,3 +692,62 @@ as the first statement in `createAdapter`, `createWebAudioAdapter` (factory **an
   trap was touched; Node variant expects `audio-mode`. No `?adapter=sim` left (outside this file). New Q-AUDIOMODE row. **GS-2 resolved as well:** the AD run of the sim tier is **39/39**.
 - **QE observation (UI consistency, low):** on a page without `?audio`, "Open audio" in the monitor dock is enabled (in Setup it's disabled); no adapter exists in the engine (`createAdapter` throws `audio-mode`),
   so it's not safety-relevant, but misleading → worker-ui (reported by the QE). To be checked in the UI review.
+
+## 21. E-14b acoustic watchdog + A0 level ladder (review 2026-12-23, working tree, uncommitted)
+
+Checked: `io/watchdog.js` (pure state machine), `gate-core.js` (watchdog part of the gate, trip → `watchdog:<rule>`, latched, `wd.disarm`), `gate-worklet.js` (`expect`, a dedicated
+`watchdog-port`), `capture-worklet.js` (Σx²/peak per quantum audio thread → audio thread), `webaudio.js` (trip → `governor.disarm`, checklist again), `sim.js`, `ladder.js`, `measure.js`.
+Good: rules (a)–(d) on the audio thread, latch until `arm` via `play()` after a re-armed governor, "exact zeros" as `mic-silent`, an invalid expectation → trip instead of an exception.
+
+### High
+
+- **WD-1 The expectation is a caller number, and the engine doesn't guarantee its origin (the orchestrator is right).** `resolveExpectation()` accepts **any finite number** for multinoise
+  (`expectedMicDbfs: 0` → rule (c) can never fire, since that would need > +10 dBFS); for pink, `null`/omitted → rule (c) off. `play(…, { expectedMicDbfs })` is a public option. The architect's ruling
+  "only the in-memory ladder result of the current audio session" is therefore not enforced. Demand (pattern CC-2/PV-8):
+  1. `runLevelLadder` creates the result **only internally**, freezes it and registers it in a module-private `WeakSet`, bound to an **adapter session token** (new per `open()`, invalid after `close()`/
+     reopen/device change/`stopAll` due to a trip), `deviceKey`, `sampleRate`, policy identity, per channel `kind/trimDb/stimulusHpHz`, plus a **maximum age** (AE value, e.g. 30 min).
+  2. `play()`/`runMeasurement()` take **`ladder` (handle)** instead of a number; the adapter computes the expectation itself with `expectedMicDbfs(ladder, checkedProgram.plan)` from the
+     **governor-regenerated** plan. A stored/imported/copied result has no brand → `SafetyError('ladder-untrusted')`.
+  3. The expectation during the ladder (`prev + 5`) doesn't go through the public `play` option but through an internal, ladder-only path (a step token from the same WeakSet).
+  4. Tests: a number instead of a handle → refused; a handle from another session/after reopen → `ladder-stale`; a copied/JSON round-tripped handle → `ladder-untrusted`.
+
+### Medium
+
+- **WD-2 The watchdog assumes "input = acoustic mic", nothing checks it.** `open({ inputId })` without `inputId` takes the **default input** (silent input fallback; `deviceId: undefined`);
+  with BlackHole as the input, the "mic" sees the electrical loopback: the ladder passes (exactly +5 dB per step), rule (c) is perfectly predictable, so there's **no acoustic** protection, and the
+  measurement is worthless. Demand: (a) `inputId` required, no default input; (b) strict policy: input label ≠ the output label and not `/^BlackHole/` (owner setup: UMIK-1; as policy data, D-032);
+  (c) ladder plausibility: ambient isn't digital zero (`ambientMs > 0`) and ambient > a minimum floor (AE value), otherwise `ladder-no-acoustic-input`.
+- **WD-3 Thresholds (AE domain, checked for plausibility):** (a) peak ≥ −6 dBFS and (b) 300 ms RMS > −25 dBFS as absolute ceilings, (c) expected + 10 dB: consistent with the A0 abort table (−10 peak /
+  −25 RMS). Note: noise events (door, voice) cause false trips with a latch → checklist again. That's fail-safe and acceptable for unattended runs; the live report should list trips with their reason.
+  (d) 200 ms: depends on Chrome processing the capture worklet **without outputs** (E-15 question). If not, `mic-lost` trips on every play (fail-safe); T4-W must show that.
+- **WD-4** In `webaudio.play()`, `arm` and `expect` are two messages; `arm` resets the expectation to `null`. Same port, so order is guaranteed; but with the per-chunk/continuation path (CC) a continuation
+  `arm` would reset the window and expectation mid-stream. Demand: continuations don't send `arm`; the expectation is carried along (from the ladder handle, WD-1).
+- **AE on §21 (E-14b v1.15/v1.16, 2026-12-23):** ladder max age **30 min** + invalidation on device/routing/trim change/reload; ambient floor **≥ −110 dBFS RMS** over 1 s of pre-roll (UMIK self-noise
+  ≈ −90…−95, room −79; loopback zeros/< −140); thresholds (a)–(d) confirmed. **AD:** agreed. Two notes for the code review: (1) the AE now defines `mic-silent` as "< −120 dBFS over 200 ms",
+  but the code checks **exact** zeros (`sumSq === 0 && peak === 0`), so align them (< −120 is stricter and also catches denormal/dither noise of a dead input); (2) the ambient floor alone doesn't replace
+  the input label rule (WD-2 b): if another app plays into BlackHole (TIDAL is running on the machine), a loopback input has non-zero ambient and passes the floor.
+- **WD-1/WD-2 adopted in the architecture (§3.1/§11.3, binding, checked 2026-12-23).** Note: the architecture text for WD-2 says "ambient digital zero → refuse"; the AE value is **< −110 dBFS** (stricter,
+  above). The code must implement the AE value, and the architecture text should be aligned. Code review pending (worker-engine).
+
+## 22. Re-review WD-1/WD-2 (BUG-017/018) + SP-11 (2026-12-23, working tree)
+
+**WD-1 resolved (engine).** `ladder.js`: handles frozen, module-private `WeakSet` + `WeakMap` data; run handle bound to `adapter.sessionToken` (a new frozen object per `open()`,
+renewed on trip and on governor `disarmed`, `null` after close), deviceKey, rate, policy identity, set of outputs + kind/trim/HP, 30 min; `resolveLadderExpectation()` runs in `play()` **after**
+`governor.check` on the regenerated program; the public `expectedMicDbfs` option is gone; step handles are single-use and bound to out/level/HP/2 s. Without a handle: pink only ≤ −50 dBFS / ≤ 2 s, multinoise refused.
+AD attack `/tmp/ad-sp/wd.mjs` against `resolveLadderExpectation`: number `0` → `ladder-untrusted`, hand-built object → `ladder-untrusted`, JSON copy → `ladder-untrusted`, `null` for multinoise → `ladder-required` ✓.
+**WD-2 resolved.** `inputId` required (`input-required`), checked against `enumerateDevices` + `micInputAllowed` (deny `^BlackHole`, forbid the output device) before any AudioContext, opened track verified;
+ambient floor −110 dBFS (`ladder-no-acoustic-input`) **and** the label rule; `mic-silent` = < −120 dBFS for 200 ms (aligned with the AE) ✓. **SP-11 resolved** (sim plays private copies).
+
+**Tiers (AD run on the working tree): unit 225/236 (11 fail), sim 48/49 (1 fail). All 12 failures are consumers that don't use the ladder handle yet** and are correctly refused
+(`ladder-required` / "before the ladder: ≤ −50 dBFS…"): `tests/unit/ui/measure-service` (5), `engine-bridge` (3), `analyze-compute` (3), `tests/sim/safety-attacks.test.js:150` (1). Fail-safe, but the
+suite is red → worker-ui (bridge/measure service: run the ladder first and pass the handle) and the QE (safety-attacks:150) have to migrate. **Not an engine defect.**
+
+Residuals:
+- **(a) `_setLadderClock` (low):** acceptable under D-024, but cheap to close: the hook throws in the browser (`typeof window !== 'undefined'`), as with the test factory (SP-1). Also use a **monotonic**
+  clock (`performance.now()` instead of `Date.now()`), otherwise a system clock change stretches or shortens the 30 min.
+- **(b) track deviceId (low):** `st.deviceId !== undefined && st.deviceId !== inputId` accepts `undefined`. Chrome reports it; under strict, `undefined` should count as "not verified" → refuse. The QE verifies in T4-W.
+- **AE correction for US-008 (2026-12-23):** the preview needs a valid ladder handle per playing output (`preview-needs-ladder`); before the ladder only ≤ 2 s at ≤ −50 dBFS (E-14b, design-spec F-105 v1.17).
+  AD: consistent with WD-1/PV-8. **Low note PV-11:** for a render, the expectation should be computed from the **measured RMS of the rendered output bytes per output** (known before playback,
+  PV-1) relative to the ladder's P_c at L_ref, not from the source level. Otherwise rule (c) is less sensitive by the filter's cut (several dB at the sub).
+- **PV-11 resolved (already in design-spec F-105 v1.16/1.17, checked):** expectation from the rendered RMS per output re P_c at L_ref. The AE caveat that the filtered spectrum can make the expectation up to ~5 dB
+  too low acoustically errs in the **safe** direction (rule (c) more sensitive, at worst a false trip) and is covered by the +10 dB margin. Closed.

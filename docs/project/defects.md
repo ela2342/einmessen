@@ -7,7 +7,7 @@ Critical and high defects block DoD.
 ## BUG-001: SP-1: safety policy can be widened without local/ (2026-12-22)
 
 **Severity:** high
-**Status:** open
+**Status:** verified
 **Found in:** `src/engine/io/*` (engine safety path)
 **Affects:** US-001 (blocks any live sound; D-007, D-011, D-014)
 **Found by:** Advocatus Diaboli, review of the engine safety path (`docs/challenges.md` section 12, SP-1)
@@ -17,10 +17,14 @@ Critical and high defects block DoD.
 
 **Root cause:** see challenges.md section 12 SP-1.
 
+**Fix:** worker-engine, commit d0f2d1b.
+
+**Verified:** AD re-review "SP-1..SP-6 fixed and checked" (challenges.md section 15). QE Q-POLICY tests `tests/sim/safety-attacks.test.js` + `tests/sim/safety-live-page.test.js` (green; SP-1 setter/test-only/forged policy, SP-2 provenance/sine/single-sample, SP-3 fades/playFrames/periodSamples, D-026 labels/channel count).
+
 ## BUG-002: SP-2: 'only pink noise' is only a label (2026-12-22)
 
 **Severity:** high
-**Status:** open
+**Status:** verified
 **Found in:** `src/engine/io/*` (engine safety path)
 **Affects:** US-001 (blocks any live sound; D-007, D-011, D-014)
 **Found by:** Advocatus Diaboli, review of the engine safety path (`docs/challenges.md` section 12, SP-2)
@@ -32,10 +36,14 @@ Critical and high defects block DoD.
 
 **AE ruling (challenges.md section 12):** provenance by regeneration from the plan (bit-identical / SHA-256) is accepted; the RMS is measured by the governor over the plan's periods (maximum over complete periods L; a buffer shorter than L is measured whole, without fades). AD condition applies for the re-review.
 
+**Fix:** worker-engine, commit d0f2d1b.
+
+**Verified:** AD re-review "SP-1..SP-6 fixed and checked" (challenges.md section 15). QE Q-POLICY tests `tests/sim/safety-attacks.test.js` + `tests/sim/safety-live-page.test.js` (green; SP-1 setter/test-only/forged policy, SP-2 provenance/sine/single-sample, SP-3 fades/playFrames/periodSamples, D-026 labels/channel count).
+
 ## BUG-003: SP-3: fade and window parameters are caller-supplied and unchecked (2026-12-22)
 
 **Severity:** high
-**Status:** open
+**Status:** verified
 **Found in:** `src/engine/io/*` (engine safety path)
 **Affects:** US-001 (blocks any live sound; D-007, D-011, D-014)
 **Found by:** Advocatus Diaboli, review of the engine safety path (`docs/challenges.md` section 12, SP-3)
@@ -47,10 +55,14 @@ Critical and high defects block DoD.
 
 **AE ruling (challenges.md section 12):** fixed 50 ms fade accepted.
 
+**Fix:** worker-engine, commit d0f2d1b.
+
+**Verified:** AD re-review "SP-1..SP-6 fixed and checked" (challenges.md section 15). QE Q-POLICY tests `tests/sim/safety-attacks.test.js` + `tests/sim/safety-live-page.test.js` (green; SP-1 setter/test-only/forged policy, SP-2 provenance/sine/single-sample, SP-3 fades/playFrames/periodSamples, D-026 labels/channel count).
+
 ## BUG-004: SP-4: peak limit not relative to the declared level (crest rule) (2026-12-22)
 
 **Severity:** medium
-**Status:** open
+**Status:** verified
 **Found in:** `src/engine/io/*` (engine safety path)
 **Affects:** US-001 (blocks any live sound; D-007, D-011, D-014)
 **Found by:** Advocatus Diaboli, review of the engine safety path (`docs/challenges.md` section 12, SP-4)
@@ -62,10 +74,14 @@ Critical and high defects block DoD.
 
 **AE ruling (challenges.md section 12):** peak <= min(level + 14.1 dB, -12 dBFS) accepted.
 
+**Fix:** worker-engine, commit d0f2d1b.
+
+**Verified:** AD re-review "SP-1..SP-6 fixed and checked" (challenges.md section 15). QE Q-POLICY tests `tests/sim/safety-attacks.test.js` + `tests/sim/safety-live-page.test.js` (green; SP-1 setter/test-only/forged policy, SP-2 provenance/sine/single-sample, SP-3 fades/playFrames/periodSamples, D-026 labels/channel count).
+
 ## BUG-005: SP-5: output device match too broad (exact name '^BlackHole 16ch$') (2026-12-22)
 
 **Severity:** medium
-**Status:** open
+**Status:** verified
 **Found in:** `src/engine/io/*` (engine safety path)
 **Affects:** US-001 (blocks any live sound; D-007, D-011, D-014)
 **Found by:** Advocatus Diaboli, review of the engine safety path (`docs/challenges.md` section 12, SP-5)
@@ -75,10 +91,14 @@ Critical and high defects block DoD.
 
 **Root cause:** see challenges.md section 12 SP-5.
 
+**Fix:** worker-engine, commit d0f2d1b.
+
+**Verified:** AD re-review "SP-1..SP-6 fixed and checked" (challenges.md section 15). QE Q-POLICY tests `tests/sim/safety-attacks.test.js` + `tests/sim/safety-live-page.test.js` (green; SP-1 setter/test-only/forged policy, SP-2 provenance/sine/single-sample, SP-3 fades/playFrames/periodSamples, D-026 labels/channel count).
+
 ## BUG-006: SP-6: raw-input check accepts undefined for EC/NS/AGC (2026-12-22)
 
 **Severity:** low
-**Status:** open
+**Status:** verified (Node); browser part in T4-W
 **Found in:** `src/engine/io/*` (`rawInputOk`)
 **Affects:** US-001 (E-16)
 **Found by:** Advocatus Diaboli, review of the engine safety path (`docs/challenges.md` section 12, SP-6)
@@ -88,10 +108,14 @@ Critical and high defects block DoD.
 
 **Root cause:** loose comparison.
 
+**Fix:** worker-engine, commit d0f2d1b.
+
+**Verified:** AD re-review "SP-1..SP-6 fixed and checked" (challenges.md section 15). QE Q-POLICY tests `tests/sim/safety-attacks.test.js` + `tests/sim/safety-live-page.test.js` (green; SP-1 setter/test-only/forged policy, SP-2 provenance/sine/single-sample, SP-3 fades/playFrames/periodSamples, D-026 labels/channel count). Verified in Node; the browser part is covered by T4-W (live path, blocked by D-044).
+
 ## BUG-007: pinkProgram 1 s (Identify) refused by the governor (2026-12-22)
 
 **Severity:** medium
-**Status:** open
+**Status:** verified
 **Found in:** `src/engine/io/*` (governor RMS check) / `pinkProgram`
 **Affects:** US-001, US-002 (the Identify function)
 **Found by:** team-lead (repro `/tmp/einm-gen/t.mjs`)
@@ -100,6 +124,10 @@ Critical and high defects block DoD.
 **Description:** `pinkProgram` with a 1 s duration (Identify) is refused by the governor with "level-above-cap ... RMS -44.942 > declared -45", because the RMS of the 1 s excerpt differs from the RMS of the period. The refusal is fail-safe (nothing plays), but it blocks Identify.
 
 **Root cause:** the declared level refers to the period RMS, while the governor measures the excerpt RMS. Not yet fixed; fix has to keep the governor strict (see BUG-002 AE ruling on the RMS window).
+
+**Fix:** worker-engine, commit 7f588cf.
+
+**Verified:** AD section 18: "BUG-007 fix plausible"; worker-engine unit test (Identify out 1-3, -35...-50 dBFS, 0.5-1.3 s, within 0.001 dB) green; QE E2E: Identify is used in the sim flow without a refusal (passes 4/5).
 
 ## BUG-008: Sim adapter intermittently reports capture-gap at default speed (2026-12-22)
 
@@ -255,4 +283,45 @@ Critical and high defects block DoD.
 **Description:** The sim adapter posts capture chunks only at the end of the run, so the D-040 run monitor shows nothing progressive in sim/E2E. Expected: chunks posted progressively during the run, as the real adapter does.
 
 **Root cause:** not yet analysed.
+
+## BUG-017: Watchdog expectation (expectedMicDbfs) comes unchecked from the caller (AD WD-1) (2026-12-23)
+
+**Severity:** high
+**Status:** open
+**Found in:** `src/engine/io/` (`resolveExpectation()`, `play()` option `expectedMicDbfs`), E-14b acoustic watchdog
+**Affects:** US-001 (safety); blocks live sound in addition to D-044/T4-W
+**Found by:** Advocatus Diaboli, review of E-14b (`docs/challenges.md` section 21, WD-1)
+**Owner:** worker-engine
+
+**Description:** `resolveExpectation()` accepts any finite number for multinoise (`expectedMicDbfs: 0` means rule (c) can never fire); for pink, `null`/omitted switches rule (c) off. `play(..., { expectedMicDbfs })` is a public option, so the architect's ruling "only the in-memory ladder result of the current audio session" is not enforced.
+
+**Root cause:** the expectation is a caller number whose origin the engine does not guarantee. AD demand (pattern CC-2/PV-8): (1) `runLevelLadder` creates the result only internally, frozen and registered in a module-private WeakSet, bound to an adapter session token (new per `open()`, invalid after close/reopen/device change/trip), deviceKey, sampleRate, policy identity, per-channel kind/trimDb/stimulusHpHz, plus a maximum age (AE value, e.g. 30 min); (2) `play()`/`runMeasurement()` take a `ladder` handle instead of a number and compute the expectation from the governor-regenerated plan, a copied/imported result gives `SafetyError('ladder-untrusted')`; (3) the ladder's own expectation (prev + 5) goes through an internal ladder-only path; (4) tests: a number instead of a handle is refused, a handle from another session gives `ladder-stale`, a JSON round-tripped handle gives `ladder-untrusted`.
+
+## BUG-018: open() without inputId silently falls back to the default input; loopback input gives no acoustic protection (AD WD-2) (2026-12-23)
+
+**Severity:** medium
+**Status:** open
+**Found in:** `src/engine/io/` (`open({ inputId })`, level ladder)
+**Affects:** US-001 (safety); blocks live sound in addition to D-044/T4-W
+**Found by:** Advocatus Diaboli, review of E-14b (`docs/challenges.md` section 21, WD-2)
+**Owner:** worker-engine
+
+**Description:** `open()` without `inputId` takes the default input (silent input fallback, `deviceId: undefined`). With a loopback device (BlackHole) as the input, the "mic" sees the electrical loopback: the ladder passes (exactly +5 dB per step), rule (c) is perfectly predictable, so there is no acoustic protection and the measurement is worthless.
+
+**Root cause:** the watchdog assumes "input = acoustic mic" and nothing checks it. AD demand: (a) `inputId` required, no default input; (b) strict policy: input label differs from the output label and does not match `/^BlackHole/` (owner setup: UMIK-1, as policy data, D-032); (c) ladder plausibility: ambient is not digital zero (`ambientMs > 0`) and above a minimum floor (AE value), otherwise `ladder-no-acoustic-input`.
+
+## BUG-019: "Run safety check..." does not respond to a real mouse click (layout shift between mousedown and mouseup) (2026-12-23)
+
+**Severity:** high
+**Status:** open
+**Found in:** `src/ui/views/setup.js` (run-safety-check) or whatever re-lays out the Setup page on mousedown/focus
+**Affects:** US-002 (Setup view, main flow); the safety checklist is the gate to all output
+**Found by:** quality-engineer, the new replayable E2E (`tests/e2e/main_flow.py`, `node tests/run.js e2e`, headless Chromium from nixpkgs, sim mode, 2026-12-23 ~00:5x)
+**Owner:** worker-ui (to be confirmed)
+
+**Description:** A mouse user cannot start the flow, at least at a 1280x720 viewport. Event trace: `pointerdown`/`mousedown` on run-safety-check, then `pointerup`/`mouseup` on `trim-0`, and `click` on a containing DIV. The layout moves between press and release, so the click never reaches the button. A DOM `element.click()` opens the dialog. The earlier manual MCP E2E passes used DOM clicks for buttons, which is why they did not catch this.
+
+**Repro:** new session, Open audio, click "Run safety check..." with a real mouse click (Playwright `locator.click()`). Expected: the "Before any sound" dialog opens. Actual: no dialog.
+
+**Root cause:** (QE hypothesis) a layout shift between mousedown and mouseup. Not yet checked: other buttons on the same page with the same pattern.
 

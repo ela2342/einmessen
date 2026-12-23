@@ -15,22 +15,22 @@ US-001 to US-005 were selected by the owner (D-010).
 **Decisions:** D-040, D-001, D-006, D-007, D-011, D-014, D-015, D-016, D-032, D-033, D-035
 
 **Acceptance criteria:**
-- [ ] Stimulus generation for 1-4 channels: periodic pink noise, L=65536, own seed/random phases per channel, Hadamard sign pattern with row 0 unused (M=4 segments, rows {1,2,3}, for 1-3 channels; M=8, rows {1,2,4,7}, for 4 channels; D-017), each segment = 2 periods (cyclic prefix); stimulus band 16 Hz-21 kHz, valid analysis band 20 Hz-20 kHz (D-015)
-- [ ] Setup-agnostic (D-032): output/input device chosen explicitly by the user (never a silent fallback), any channel map; the owner setup (BlackHole 16ch, channels 1-3) is only the test/automation profile
-- [ ] Device sample rate 44.1/48/96 kHz (D-035): stimulus length, timings and windows defined in seconds and valid per rate; tests per rate
-- [ ] Capture via AudioWorklet with frame-accurate alignment to the playback start
-- [ ] Two-pass drift correction (lag fit, then Kaiser sinc resampling, 32 taps, D-015)
-- [ ] Exact separation per channel into a complex transfer function and impulse response with absolute timing (Hadamard sum over the segments, divided by X_c); analysis windows shifted by the detected arrival, so latency may exceed one period (D-015)
-- [ ] SNR and coherence per frequency, derived from the block-to-block variation
-- [ ] P0 (D-040): the engine delivers interim results during a run: the per-output stimulus spectrum, the mic input for the live RTA, and progressively (per block, as soon as the Hadamard separation is possible) the separated per-driver transfer functions; interim results never disturb the recording or the final result (details with the UX specialist)
-- [ ] Safety: hard-coded strict limit (D-007/D-033: pink/multi-noise only, <= -35 dBFS RMS per channel, no UI/URL/console path raises it), fades on start/stop, emergency stop
-- [ ] Pure DSP functions are separate from WebAudio I/O and testable in Node
-- [ ] Audio-adapter interface with a WebAudio implementation and a simulated-room implementation (development and E2E without hardware)
-- [ ] Simulation tests with known truth (delays, drift, filtering, noise) pass
-- [ ] Live test at -35 dBFS RMS reproduces the spike: relative delays stable within +/-0.05 ms between runs
-- [ ] Live test: E-37b broadband IR peak/noise reproduces the spike's L/R figure (the former >= 50 dB criterion; threshold per engine-spec A5)
-- [ ] Live test: Q10 per-frequency quality >= 25 dB in the valid band (provisional; live thresholds per engine-spec A5, to be confirmed after the first engine run)
-- [ ] A21: calibration exactly once in every view: a constant +3 dB calibration file moves the design-result curves, the Analyze plot and the Design-view plot each by exactly -3.000 +/- 0.001 dB (not -6); JS cal.js vs. Python golden <= 0.001 dB; cross-view comparison is like-for-like only (Analyze vs Design measured curve for the same positions, smoothing and the same window: <= 0.01 dB); full-period (Analyze) vs IR-windowed (Design) curves are informational (<= 0.1 dB) and labelled unambiguously in the views. Measurement data stays uncalibrated; design curves are calibrated and never get the display calibration (D-016, D-019; BUG-014 ruling, confirmed by the architect)
+- [ ] Stimulus generation for 1-4 channels: periodic pink noise, L=65536, own seed/random phases per channel, Hadamard sign pattern with row 0 unused (M=4 segments, rows {1,2,3}, for 1-3 channels; M=8, rows {1,2,4,7}, for 4 channels; D-017), each segment = 2 periods (cyclic prefix); stimulus band 16 Hz-21 kHz, valid analysis band 20 Hz-20 kHz (D-015) (built, verification open: 1-3 ch verified (tests/sim/stimulus-provenance, engine-acceptance S1-S3, S5a, S16); 4-ch M=8 only worker-tested)
+- [ ] Setup-agnostic (D-032): output/input device chosen explicitly by the user (never a silent fallback), any channel map; the owner setup (BlackHole 16ch, channels 1-3) is only the test/automation profile (built, verification open: label/channel-count refusals verified (safety-attacks D-026); no-fallback on a real device needs T4-W)
+- [ ] Device sample rate 44.1/48/96 kHz (D-035): stimulus length, timings and windows defined in seconds and valid per rate; tests per rate (built, verification open: engine worker tests only; sim kernel verified at 44.1/96 (lib-harness S17))
+- [ ] Capture via AudioWorklet with frame-accurate alignment to the playback start (built, verification open: needs T4-W (blocked by D-044))
+- [x] Two-pass drift correction (lag fit, then Kaiser sinc resampling, 32 taps, D-015) (verified: tests/sim/engine-acceptance S3, Q-SENS)
+- [x] Exact separation per channel into a complex transfer function and impulse response with absolute timing (Hadamard sum over the segments, divided by X_c); analysis windows shifted by the detected arrival, so latency may exceed one period (D-015) (verified: engine-acceptance S1-S3 (absolute delay); latency > one period (S9) worker-tested)
+- [ ] SNR and coherence per frequency, derived from the block-to-block variation (built, verification open: SNR verified (S5a, S6); coherence not yet verified)
+- [ ] P0 (D-040): the engine delivers interim results during a run: the per-output stimulus spectrum, the mic input for the live RTA, and progressively (per block, as soon as the Hadamard separation is possible) the separated per-driver transfer functions; interim results never disturb the recording or the final result (details with the UX specialist) (built, verification open: worker interim.test.js; QE has not checked the block events; UI D-040 tests currently red)
+- [ ] Safety: hard-coded strict limit (D-007/D-033: pink/multi-noise only, <= -35 dBFS RMS per channel, no UI/URL/console path raises it), fades on start/stop, emergency stop (built, verification open: verified in Node/sim (safety-attacks 15 tests, safety-live-page, stimulus-provenance, Esc stop 12-53 ms in E2E); real WebAudio gate/fades open (T4-W))
+- [x] Pure DSP functions are separate from WebAudio I/O and testable in Node (verified: all engine tests import src/engine in Node)
+- [ ] Audio-adapter interface with a WebAudio implementation and a simulated-room implementation (development and E2E without hardware) (built, verification open: sim adapter verified (E2E passes 1-5); WebAudio needs T4-W)
+- [x] Simulation tests with known truth (delays, drift, filtering, noise) pass (verified: tests/sim/engine-acceptance.test.js, 19 tests)
+- [ ] Live test at -35 dBFS RMS reproduces the spike: relative delays stable within +/-0.05 ms between runs (built, verification open: not run (D-044: no devices; T4-W first, then D-018 snapshot + level ladder))
+- [ ] Live test: E-37b broadband IR peak/noise reproduces the spike's L/R figure (the former >= 50 dB criterion; threshold per engine-spec A5) (built, verification open: not run (D-044))
+- [ ] Live test: Q10 per-frequency quality >= 25 dB in the valid band (provisional; live thresholds per engine-spec A5, to be confirmed after the first engine run) (built, verification open: not run (D-044))
+- [x] A21: calibration exactly once in every view: a constant +3 dB calibration file moves the design-result curves, the Analyze plot and the Design-view plot each by exactly -3.000 +/- 0.001 dB (not -6); JS cal.js vs. Python golden <= 0.001 dB; cross-view comparison is like-for-like only (Analyze vs Design measured curve for the same positions, smoothing and the same window: <= 0.01 dB); full-period (Analyze) vs IR-windowed (Design) curves are informational (<= 0.1 dB) and labelled unambiguously in the views. Measurement data stays uncalibrated; design curves are calibrated and never get the display calibration (D-016, D-019; BUG-014 ruling, confirmed by the architect) (verified: E2E pass 4 (-3.00000 dB per view), tests/py/validation/test_bug014_like_for_like.py (0.00001 dB), test_rew_regression cal-once; note: worker-ui A21 unit tests are red since E-14b landed)
 
 **DoD:**
 - [ ] Code written
@@ -52,25 +52,25 @@ Owner requirements (verbatim): "the UI looks slick, is usable and easy to unders
 **Decisions:** D-042, D-041, D-040, D-001, D-004, D-007, D-010, D-038
 
 **Acceptance criteria:**
-- [ ] Setup view: devices, channel map/names, level, safety status
-- [ ] P0 (D-034, ux-spec section 9): Speakers & routing editor in Setup (speaker builder with templates + routing matrix of input channels to drivers, per-driver crossovers, shared drivers, validation display); after the monitor dock
-- [ ] P0 (D-041): persistent spectrum pane in the app shell, visible in every view: base layer is the live input RTA, with context layers per view; collapsible, but never fully hidden while audio is open
-- [ ] P0 (D-042): a large, easily readable SPL meter is always visible in the shell (every view, next to the spectrum pane); unit and weighting visible, peak/clip visible; never fully hidden while audio is open
-- [ ] Measure view: positions, live input meter, progress, per-position quality
-- [ ] P0 (D-040, U5): during a measurement run the Measure view shows live (1) the test-signal spectrum per output, (2) the mic RTA, (3) the separated per-driver transfer functions as soon as they can be separated (progressively per block); details from the UX specialist
-- [ ] Analyze view: per channel/position magnitude with selectable smoothing, phase, group delay, impulse response/ETC, SNR/coherence; overlays; spatial average
-- [ ] Design view: target, variants, predicted response (pre-ringing and latency shown per variant, D-004)
-- [ ] Export view
-- [ ] Tooltips (D-038): every technical term in every view (labels, values, units, axis labels, legends, warnings, errors, tiles, export metadata view) has a tooltip from the central glossary; a missing one is a defect
-- [ ] Two levels: pro tooltip (short, <= 90 chars, plus why); learn text for newcomers reachable via the `? Explain` footer, the `?` key or a click on a dotted term, which opens the help panel at the entry; learn texts exist for every key in the groups Safety and level, Measurement method, Analysis, Design, Routing, Live analysis
-- [ ] Help panel: non-modal right drawer that never covers the top bar/STOP; tabs Glossary (searchable incl. synonyms, related links, "where you see it"), Guides (scenarios S1-S6; links navigate only, never start output), Shortcuts
-- [ ] Learning mode (per-browser setting Pro | Learning, default Pro, one-time question on the landing page) only adds text (inline learn text, plot captions, verdict lines, guide why-line); it never changes defaults, safety behaviour or data; Pro mode shows none of it
-- [ ] Tooltip tests: glossary = ux-spec section 3.3/3.4 verbatim (generated tips.js); learn coverage for the required groups; E2E per view: no glossary term visible without a tooltip marker
-- [ ] No setup-specific wording in the product UI (D-039 section 3): no BlackHole/REAPER/USBStreamer, no fixed "Tops/Sub"; owner values only as "example" in tooltips; export file names come from the Setup groups
-- [ ] Esc = stop everywhere
-- [ ] Hover readouts on all plots
-- [ ] Look and feel: slick, easy to understand, good flows, information density suitable for engineers (reviewed by UX Specialist)
-- [ ] Playwright E2E for the main flows in simulated mode
+- [x] Setup view: devices, channel map/names, level, safety status (verified: E2E passes 1-5)
+- [ ] P0 (D-034, ux-spec section 9): Speakers & routing editor in Setup (speaker builder with templates + routing matrix of input channels to drivers, per-driver crossovers, shared drivers, validation display); after the monitor dock (routing editor not built)
+- [ ] P0 (D-041): persistent spectrum pane in the app shell, visible in every view: base layer is the live input RTA, with context layers per view; collapsible, but never fully hidden while audio is open (built, verification open: dock Spectrum seen in several views (live RTA is a stand-in in sim); 'never fully hidden' not tested)
+- [ ] P0 (D-042): a large, easily readable SPL meter is always visible in the shell (every view, next to the spectrum pane); unit and weighting visible, peak/clip visible; never fully hidden while audio is open (built, verification open: dock shows LAS/LAeq/LApeak with weighting and clip (E2E pass 3/5); 'always visible' not tested; SLM math worker-tested (live.test.js))
+- [x] Measure view: positions, live input meter, progress, per-position quality (verified: E2E passes 1-5)
+- [ ] P0 (D-040, U5): during a measurement run the Measure view shows live (1) the test-signal spectrum per output, (2) the mic RTA, (3) the separated per-driver transfer functions as soon as they can be separated (progressively per block); details from the UX specialist (built, verification open: only the progress bar observed; spectra/TF during the run not checked; related UI tests red)
+- [ ] Analyze view: per channel/position magnitude with selectable smoothing, phase, group delay, impulse response/ETC, SNR/coherence; overlays; spatial average (built, verification open: magnitude, smoothing, SNR and hover verified (pass 2/4); phase/GD/IR-ETC values not checked)
+- [x] Design view: target, variants, predicted response (pre-ringing and latency shown per variant, D-004) (verified: E2E passes 1/2/4)
+- [x] Export view (verified: E2E passes 1/4 (file list, sub feed, meta preview, download contents))
+- [ ] Tooltips (D-038): every technical term in every view (labels, values, units, axis labels, legends, warnings, errors, tiles, export metadata view) has a tooltip from the central glossary; a missing one is a defect (built, verification open: controls verified (0 misses on 5 views, pass 4); 'every term has a marker' not provable by sweep)
+- [ ] Two levels: pro tooltip (short, <= 90 chars, plus why); learn text for newcomers reachable via the `? Explain` footer, the `?` key or a click on a dotted term, which opens the help panel at the entry; learn texts exist for every key in the groups Safety and level, Measurement method, Analysis, Design, Routing, Live analysis (built, verification open: worker help.test.js; not E2E-checked)
+- [ ] Help panel: non-modal right drawer that never covers the top bar/STOP; tabs Glossary (searchable incl. synonyms, related links, "where you see it"), Guides (scenarios S1-S6; links navigate only, never start output), Shortcuts (built, verification open: worker help.test.js; not E2E-checked)
+- [ ] Learning mode (per-browser setting Pro | Learning, default Pro, one-time question on the landing page) only adds text (inline learn text, plot captions, verdict lines, guide why-line); it never changes defaults, safety behaviour or data; Pro mode shows none of it (built, verification open: chip and landing question seen; behaviour not tested)
+- [x] Tooltip tests: glossary = ux-spec section 3.3/3.4 verbatim (generated tips.js); learn coverage for the required groups; E2E per view: no glossary term visible without a tooltip marker (verified: tests/unit/ui tips.test.js + tooltip-coverage.test.js, E2E sweep pass 4)
+- [ ] No setup-specific wording in the product UI (D-039 section 3): no BlackHole/REAPER/USBStreamer, no fixed "Tops/Sub"; owner values only as "example" in tooltips; export file names come from the Setup groups (built, verification open: not swept; export names from groups verified (pass 4))
+- [x] Esc = stop everywhere (verified: E2E in sim: run 12 ms, level check 50-53 ms, idle Esc on all 5 views (passes 1/3/5))
+- [ ] Hover readouts on all plots (built, verification open: Analyze and Design verified; other plots (dock spectrum, IR/ETC, prediction) not checked)
+- [ ] Look and feel: slick, easy to understand, good flows, information density suitable for engineers (reviewed by UX Specialist) (built, verification open: needs the UX specialist's review, not a QE item)
+- [ ] Playwright E2E for the main flows in simulated mode (built, verification open: main flow passes when run manually (passes 1-5); no checked-in replayable E2E script (tests/e2e/ missing))
 
 **DoD:**
 - [ ] Code written
@@ -92,26 +92,26 @@ Reference: `~/hacks/rew-api/scripts/design_fir.py`, method in `~/hacks/rew-api/d
 **Decisions:** D-001, D-002, D-003, D-004, D-005, D-016, D-032, D-034, D-035, D-021, D-022, D-023
 
 **Acceptance criteria:**
-- [ ] Mic calibration applied
-- [ ] Power average over positions
-- [ ] Variable smoothing
-- [ ] Explicit target (Harman shelf, tilt)
-- [ ] Robust level (percentile, dips excluded)
-- [ ] Cut-only correction (D-002)
-- [ ] Minimum-phase filters
-- [ ] Linear-phase L-R4 crossover
-- [ ] Sub high-pass
-- [ ] Delay/polarity alignment scan
-- [ ] Optional low-end phase correction
-- [ ] Windowing
-- [ ] Checks: cut-only holds after windowing (no bin above 0 dB), truncation error reported
-- [ ] Topology (D-034): arbitrary routing matrix from input channels (programme, e.g. L/R/C) to drivers; each driver has its own lower and upper crossover point (HP/LP, multi-way allowed); shared drivers (e.g. one sub fed from several input channels, summed); measurement and design per driver, alignment per input channel across its drivers; the owner setup (2 tops + 1 sub, 200 Hz / 22 Hz) is one example configuration (details: architecture section 11)
-- [ ] Sample rate (D-035): filters are designed at the device/target rate (44.1/48/96 kHz), never produced by resampling taps; crossover/HP/target are parameters (D-032)
-- [ ] Head-position weighting (METHOD.md section 12): measurements/positions can be weighted, e.g. a tight cluster around the actual head position for the bass below ~150 Hz and the broad spatial average above; weights are visible in the UI and saved in the export metadata
-- [ ] A21: calibration exactly once in every view: a constant +3 dB calibration file moves the design-result curves, the Analyze plot and the Design-view plot each by exactly -3.000 +/- 0.001 dB (not -6); JS cal.js vs. Python golden <= 0.001 dB; cross-view comparison is like-for-like only (Analyze vs Design measured curve for the same positions, smoothing and the same window: <= 0.01 dB); full-period (Analyze) vs IR-windowed (Design) curves are informational (<= 0.1 dB) and labelled unambiguously in the views. Measurement data stays uncalibrated; design curves are calibrated and never get the display calibration (D-016, D-019; BUG-014 ruling, confirmed by the architect)
-- [ ] Preset `live`: everything minimum phase, <= 10 ms per filter, HP+LP sum +/-0.01 dB, causality <= -80 dB, summation vs. dj-lowlatency >= -0.5 dB (worst >= -1 dB); presets `dj` (= EA) and `dj-lowlatency` (= EA0) reproduce bit-exact (D-021, D-022, D-023)
-- [ ] Long filters supported (no 16,384-tap cap; 57,600 taps works, D-005)
-- [ ] On the same input data (EA = new seat, `~/hacks/rew-api/design/irs.npz`, 7 positions, with the roll-off model from `~/hacks/rew-api/design/old_position_1/irs.npz`, 8 positions; cached) the pipeline reproduces the rew-api variant EA within stated tolerances (tolerances documented)
+- [x] Mic calibration applied (verified: bit-exact rew-api EA/EA0 reproduction: tests/py/validation/test_rew_regression.py + test_design_d3_qe.py)
+- [x] Power average over positions (verified: bit-exact rew-api EA/EA0 reproduction: tests/py/validation/test_rew_regression.py + test_design_d3_qe.py)
+- [x] Variable smoothing (verified: bit-exact rew-api EA/EA0 reproduction: tests/py/validation/test_rew_regression.py + test_design_d3_qe.py)
+- [x] Explicit target (Harman shelf, tilt) (verified: bit-exact rew-api EA/EA0 reproduction: tests/py/validation/test_rew_regression.py + test_design_d3_qe.py)
+- [x] Robust level (percentile, dips excluded) (verified: bit-exact rew-api EA/EA0 reproduction: tests/py/validation/test_rew_regression.py + test_design_d3_qe.py)
+- [x] Cut-only correction (D-002) (verified: bit-exact rew-api EA/EA0 reproduction: tests/py/validation/test_rew_regression.py + test_design_d3_qe.py)
+- [x] Minimum-phase filters (verified: bit-exact rew-api EA/EA0 reproduction: tests/py/validation/test_rew_regression.py + test_design_d3_qe.py)
+- [x] Linear-phase L-R4 crossover (verified: bit-exact rew-api EA/EA0 reproduction: tests/py/validation/test_rew_regression.py + test_design_d3_qe.py)
+- [x] Sub high-pass (verified: bit-exact rew-api EA/EA0 reproduction: tests/py/validation/test_rew_regression.py + test_design_d3_qe.py)
+- [x] Delay/polarity alignment scan (verified: bit-exact rew-api EA/EA0 reproduction: tests/py/validation/test_rew_regression.py + test_design_d3_qe.py)
+- [x] Optional low-end phase correction (verified: bit-exact rew-api EA/EA0 reproduction: tests/py/validation/test_rew_regression.py + test_design_d3_qe.py)
+- [x] Windowing (verified: bit-exact rew-api EA/EA0 reproduction: tests/py/validation/test_rew_regression.py + test_design_d3_qe.py)
+- [x] Checks: cut-only holds after windowing (no bin above 0 dB), truncation error reported (verified: test_cut_only_full_band_float32 (0-24 kHz), CutOnlyTrim; checks.truncationDb in result/meta (pass 4))
+- [ ] Topology (D-034): arbitrary routing matrix from input channels (programme, e.g. L/R/C) to drivers; each driver has its own lower and upper crossover point (HP/LP, multi-way allowed); shared drivers (e.g. one sub fed from several input channels, summed); measurement and design per driver, alignment per input channel across its drivers; the owner setup (2 tops + 1 sub, 200 Hz / 22 Hz) is one example configuration (details: architecture section 11) (built, verification open: worker test_design_topology.py; QE has not reviewed)
+- [ ] Sample rate (D-035): filters are designed at the device/target rate (44.1/48/96 kHz), never produced by resampling taps; crossover/HP/target are parameters (D-032) (built, verification open: worker test_design_rates.py)
+- [ ] Head-position weighting (METHOD.md section 12): measurements/positions can be weighted, e.g. a tight cluster around the actual head position for the bass below ~150 Hz and the broad spatial average above; weights are visible in the UI and saved in the export metadata (built, verification open: maths verified (test_design_d3_qe BassBlend) and saved in export meta.json (meta.weighting, passes 1/4); not verified as visible in the UI)
+- [x] A21: calibration exactly once in every view: a constant +3 dB calibration file moves the design-result curves, the Analyze plot and the Design-view plot each by exactly -3.000 +/- 0.001 dB (not -6); JS cal.js vs. Python golden <= 0.001 dB; cross-view comparison is like-for-like only (Analyze vs Design measured curve for the same positions, smoothing and the same window: <= 0.01 dB); full-period (Analyze) vs IR-windowed (Design) curves are informational (<= 0.1 dB) and labelled unambiguously in the views. Measurement data stays uncalibrated; design curves are calibrated and never get the display calibration (D-016, D-019; BUG-014 ruling, confirmed by the architect) (verified: as US-001 A21)
+- [x] Preset `live`: everything minimum phase, <= 10 ms per filter, HP+LP sum +/-0.01 dB, causality <= -80 dB, summation vs. dj-lowlatency >= -0.5 dB (worst >= -1 dB); presets `dj` (= EA) and `dj-lowlatency` (= EA0) reproduce bit-exact (D-021, D-022, D-023) (verified: test_rew_regression (dj=EA, dj-lowlatency=EA0 bit-exact), test_design_d3_qe::LivePreset (5 tests))
+- [x] Long filters supported (no 16,384-tap cap; 57,600 taps works, D-005) (verified: 57,600 taps exported and re-read by scipy (test_store_independent), 2^17 taps P-LONG, pass 4)
+- [x] On the same input data (EA = new seat, `~/hacks/rew-api/design/irs.npz`, 7 positions, with the roll-off model from `~/hacks/rew-api/design/old_position_1/irs.npz`, 8 positions; cached) the pipeline reproduces the rew-api variant EA within stated tolerances (tolerances documented) (verified: test_rew_regression.py green 2026-12-23 00:34, taps bit-identical to FIR_EA_*/FIR_EA0_* WAVs)
 
 **DoD:**
 - [ ] Code written
@@ -131,9 +131,9 @@ Reference: `~/hacks/rew-api/scripts/design_fir.py`, method in `~/hacks/rew-api/d
 **Decisions:** D-001, D-006, D-007
 
 **Acceptance criteria:**
-- [ ] Fixtures from the REW data (`irs.npz` converted into a browser-loadable format)
-- [ ] Offline comparison: design in einmessen vs rew-api, with a report
-- [ ] Live comparison: einmessen measurement vs REW measurement (relative delays, magnitude shape), with a report (D-007 limits apply). Needs the owner (REW measurement + mic placement; not possible autonomously under D-007). The offline comparison above stays autonomous.
+- [x] Fixtures from the REW data (`irs.npz` converted into a browser-loadable format) (verified: tests/fixtures/make_fixtures.py, py test_harness, browser fetch in runner.html)
+- [ ] Offline comparison: design in einmessen vs rew-api, with a report (built, verification open: comparison verified (test_rew_regression, D-PAR Pyodide vs native <= 5.9e-16); no standalone report document written)
+- [ ] Live comparison: einmessen measurement vs REW measurement (relative delays, magnitude shape), with a report (D-007 limits apply). Needs the owner (REW measurement + mic placement; not possible autonomously under D-007). The offline comparison above stays autonomous. (needs the owner (D-007))
 
 **DoD:**
 - [ ] Code written
@@ -153,16 +153,16 @@ Reference: `~/hacks/rew-api/scripts/design_fir.py`, method in `~/hacks/rew-api/d
 **Decisions:** D-001, D-003, D-005, D-032, D-034, D-035
 
 **Acceptance criteria:**
-- [ ] Sessions in IndexedDB (measurements, settings, mic calibration)
-- [ ] JSON export/import of sessions (round trip lossless)
-- [ ] WAV export: one file per Setup group or one mono file per driver, named `FIR_<variant>_<group|driver>.wav`, 32-bit float, at the session rate (44.1/48/96 kHz, D-035); the 2.1 template = Tops + Sub (the owner setup is one example) (architecture section 6, D-034)
-- [ ] Generic gains statement per driver; for shared drivers +20*log10(n) dB if the inputs are averaged instead of summed
-- [ ] `meta.json` carries the routing matrix, the designFingerprint and the SHA-256 of each file
-- [ ] The export re-validates the taps itself (PV-9: finite, length within the limit, max gain <= 0.0 dB by exact DFT)
-- [ ] Zip with metadata: latency/pre-delay, gains, variant, design parameters
-- [ ] Mic calibration file loading (REW/miniDSP format)
-- [ ] Arbitrary filter lengths exportable (D-005)
-- [ ] Export states explicitly which gains it carries and which the playback system provides (AD S-5), stated generically, D-032; e.g. in the owner setup sub +6 dB because REAPER averages L+R at the mono output; shared drivers: how the inputs are summed
+- [ ] Sessions in IndexedDB (measurements, settings, mic calibration) (built, verification open: reload restores positions and variants (passes 2/4); bit-identical comparison and mic-cal persistence not checked; db tests use a fake IDB)
+- [ ] JSON export/import of sessions (round trip lossless) (built, verification open: codec level verified (tests/sim/store-artifacts P-JSON); UI import/export round trip not E2E-tested)
+- [ ] WAV export: one file per Setup group or one mono file per driver, named `FIR_<variant>_<group|driver>.wav`, 32-bit float, at the session rate (44.1/48/96 kHz, D-035); the 2.1 template = Tops + Sub (the owner setup is one example) (architecture section 6, D-034) (built, verification open: verified at 48 kHz (pass 4, test_store_independent); 44.1/96 kHz export open)
+- [ ] Generic gains statement per driver; for shared drivers +20*log10(n) dB if the inputs are averaged instead of summed (built, verification open: verified for n = 2 (+6.02 dB, pass 4); n > 2 worker-tested only)
+- [x] `meta.json` carries the routing matrix, the designFingerprint and the SHA-256 of each file (verified: downloaded meta.json for both DJ and Live has designFingerprint (SHA-256 per variant), sha256 per file and the topology, E2E pass 6; the metadata preview only fills these at download time, a low UI hint)
+- [ ] The export re-validates the taps itself (PV-9: finite, length within the limit, max gain <= 0.0 dB by exact DFT) (built, verification open: cut-only refusal verified (store-artifacts); non-finite/max-gain paths worker-tested only)
+- [x] Zip with metadata: latency/pre-delay, gains, variant, design parameters (verified: Python zipfile testzip (test_store_independent), pass 4 download)
+- [ ] Mic calibration file loading (REW/miniDSP format) (built, verification open: REW format verified (cal_plus3.txt, passes 2/4); miniDSP format worker-tested only)
+- [x] Arbitrary filter lengths exportable (D-005) (verified: 57,600 / 33,696 / 2^17 taps)
+- [x] Export states explicitly which gains it carries and which the playback system provides (AD S-5), stated generically, D-032; e.g. in the owner setup sub +6 dB because REAPER averages L+R at the mono output; shared drivers: how the inputs are summed (verified: meta gains carriedByFiles / playbackMustProvide (passes 1/4))
 
 **DoD:**
 - [ ] Code written
@@ -209,6 +209,8 @@ Acceptance criteria to be defined with the UX concept (ux-spec); the dashboard (
 
 **Boundaries (architecture section 14):** US-007 is the live transfer-function pipeline (shared `src/engine/live/`); US-010 is the dock that hosts it; US-012 is the exact verification measurement (kind 'verify'). Live TF through the playback system is a qualitative check inside US-007 and never a verify measurement. The method spec comes from the AE.
 
+**Build state (QE audit, tests/reports/ac-audit-2026-12-23.md):** not built (only glossary texts; src/engine/live is the SLM/RTA for D-041/D-042, not a live TF).
+
 **Acceptance criteria:** (ux-spec section 13, architecture section 14, engine-spec section 12)
 - [ ] v1 = noise reference only (periodic pink noise, einmessen plays it) and a single driver at a time, or one input through the user's playback system; the UI shows "Reference: test noise" with "programme - later" greyed and the reason in the tooltip
 - [ ] Continuously updating transfer function per frame (one period, about 1.4 s) with magnitude, phase (bulk delay removed), coherence and IR/ETC; exponential averaging over frames (1/2/4/8/16/infinity, default 4), variable smoothing by default
@@ -244,6 +246,8 @@ Owner request ("Could we do the convolution in the browser too? ... certainly us
 - Safety under D-007/D-033: agents only with a pink-noise input or an offline render.
 - Latency is displayed (input to output, per variant).
 - Long filters (D-005, e.g. 57,600 taps) must be supported.
+
+**Build state (QE audit, tests/reports/ac-audit-2026-12-23.md):** not built.
 
 **Acceptance criteria:**
 - [ ] Source: the preview uses only generated pink/multinoise; file and device sources are refused in v1 (programme material goes to US-009)
@@ -304,6 +308,8 @@ Boundaries (architecture sections 13.3 and 14): US-010 is single-channel analysi
 
 Concept: ux-spec section 10; data flow: architecture section 13. Constraints known so far: the dashboard must respect the safety rules (D-007/D-033); any live sound only via the app's normal play path.
 
+**Build state (QE audit, tests/reports/ac-audit-2026-12-23.md):** not built (no #/dashboard view); the shared live analysis (SLM/RTA) exists, worker-tested (live.test.js).
+
 **Acceptance criteria:** (from ux-spec section 10 and architecture section 13; P0 = first build, P1 = next)
 - [ ] Dashboard view `#/dashboard` (key 0) as a sixth view, left of Setup; default when a session with a complete setup opens; it produces no sound (only STOP, plus one labelled P1 re-measure button that follows the safety rules)
 - [ ] SPL tile (D-039 section 2): relative dBFS(A/C/Z) first, caption "relative, no SPL calibration", never shown as dB SPL until verified; weighting A/C/Z, time F/S, Leq period selector, Reset with 10 s undo, LAeq / LAS / LCpeak max; weighting runs on the audio thread
@@ -339,6 +345,8 @@ Concept: ux-spec section 10; data flow: architecture section 13. Constraints kno
 **Blocks:** none
 **Decisions:** D-034, D-035, D-039
 
+**Build state (QE audit, tests/reports/ac-audit-2026-12-23.md):** only the IndexedDB `exports` store is built (db v2, verification open); takes, active take, dependency states not built.
+
 **Acceptance criteria:**
 - [ ] `Measurement.take` (1, 2, ... per position, set by the store) and `positions[].activeTakeId` (default = newest); designs use the active takes
 - [ ] Changing the active take makes dependent designs stale automatically (`inputsFingerprint` over the measurement ids)
@@ -368,6 +376,8 @@ Boundary (architecture section 14): US-012 is the exact verification measurement
 **Depends on:** US-001 (measurement), US-003 (design, predict op), US-011 (takes)
 **Blocks:** none
 **Decisions:** D-007, D-033, D-039
+
+**Build state (QE audit, tests/reports/ac-audit-2026-12-23.md):** design side built (refuses kind 'verify', predict; worker tests test_design_verify.py, verification open); UI not built.
 
 **Acceptance criteria:**
 - [ ] `Measurement.kind: 'design' | 'verify'` (default `'design'`); verify adds `verify: { designId, designFingerprint }`

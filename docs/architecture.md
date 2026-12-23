@@ -185,7 +185,15 @@ No deep imports across modules (`src/ui/**` may not import `src/engine/analysis.
   async listDevices(): { inputs: Device[], outputs: Device[] }       // Device = { id, label }
   async open({ outputId, inputId, sampleRate: 48000, inputChannel: 0 }): OpenInfo
       // refuses (throws) unless the context really plays to outputId: verifies ctx.sinkId === outputId and the device
-      // label; NEVER falls back to the default output (AD A-2). Takes the single-instance audio lock
+      // label; NEVER falls back to the default output (AD A-2).
+      // Input (AD WD-2): `inputId` is REQUIRED — no silent default-input fallback; the opened track's deviceId/label is
+      // verified. Input device rule is policy data; strict: input ≠ output device and input label NOT /^BlackHole/
+      // (a loopback input would let the ladder and the acoustic watchdog see the electrical signal, i.e. no acoustic
+      // protection). Plausibility in the ladder: ambient ≥ −110 dBFS RMS over 1 s of pre-roll (E-14b v1.15),
+      // otherwise refuse "no acoustic input".
+      // This rule applies ONLY to the measurement-mic input (capture, ladder, acoustic watchdog). Programme inputs —
+      // dashboard/programme RTA (§13.2), US-007 programme reference, US-009 — may be BlackHole, even the output device
+      // with disjoint channels (D-036/D-039); they never feed the ladder or the watchdog. Takes the single-instance audio lock
       // (navigator.locks 'einmessen-audio', ifAvailable) — a second tab can view but not open audio (AD A-12).
       // OpenInfo = { sampleRate, maxOutChannels, inputSettings: { echoCancellation, noiseSuppression,
       //   autoGainControl, sampleRate, channelCount }, baseLatencyS, outputLatencyS, rawInputOk: boolean }
@@ -537,7 +545,8 @@ DesignParams = {
                      modelSource: 'self' | 'override', modelOverride: { f: Float32Array, db: Float32Array } | null },
   alignment: { bandHz: [90, 400], smoothingOct: 1/24, delayRangeMs: [-10, 20], polarity: 'scan' | 'normal' | 'inverted',
                positionWeights: 'equal',         // scan stays unweighted over all positions, even with bass weighting
-               negativeDelay: 'advance-sub' | 'delay-mains' },
+               negativeDelay: 'advance-sub' | 'delay-mains',
+               manual: { [driverId | legacy role]: { delaySamples: int, polarity: 1 | -1 } } },   // default {} (F-89)
       // how a negative sub delay k is realised: dj/dj-lowlatency 'advance-sub' (inside the sub filter, within its
       // pre-delay), live 'delay-mains' (+|k| on the mains, F-34). filters[].extraDelaySamples = alignment delay contained
       // in that filter; latencyMs[role] = (preDelaySamples + max(0, extraDelaySamples)) / fs. Validation: fadeInS ≤ preS
@@ -1032,6 +1041,11 @@ TopologyIssue = { code, severity: 'error' | 'warning' | 'info', entity: 'input' 
   - Result keys = **driver ids** (with a topology; legacy path keeps L/R/Sub): `filters[].driver`, `latencyMs`, `checks.*`,
     `preRinging`, `curves.{measured, correction, filter*}`; `curves.predicted[positionId][inputId]` = Σ over the input's
     drivers (route gain × X × Hw); `predictedAverage` over positions × inputs.
+  - **Manual alignment (design-spec F-89):** `params.alignment.manual[driverId]` = user-set delay/polarity relative to the
+    driver's alignment reference, used *instead of* the scan (warning `alignment-manual`); the result's pair carries
+    `manual: true` and no loss/scan fields; legacy `subDelaySamples/polarity` are filled for a manual sub (`lossDb`/`scan`
+    null). Error `alignment-band-empty` (< ½ oct of the alignment band above the valid band and no manual entry); warning
+    `alignment-low-snr` (SNR_β(1/12 oct) < 20 dB over > 25 % of the alignment band; needs `sigma2Raw`).
   - `alignment`: legacy fields kept for exactly one shared low driver (else null), plus `drivers { [driverId]: { delaySamples,
     delayMs, polarity, alignedTo, edge } }`, `pairs [{ edge, a, b, inputs, lossDb, worstDb, lossNoAlignDb, lossPerInputDb,
     scan }]`, `offsetSamples { [componentId] }`.
@@ -1087,6 +1101,17 @@ TopologyIssue = { code, severity: 'error' | 'warning' | 'info', entity: 'input' 
   trips (fade to 0, stays muted, `stopAll`) at (a) mic peak ≥ −6 dBFS, (b) mic RMS (300 ms) > −25 dBFS absolute, (c) mic RMS >
   expected from the ladder + 10 dB (during the ladder: previous step + 5 dB, + 10 dB tolerance; no run before a ladder in the
   session), (d) no mic quantum for > 200 ms (sensor lost). Active in every playback, including US-008 previews.
+  **Ladder results and the watchdog (ruling 2026-12-23):** the watchdog's criterion (c) uses **only the ladder result measured
+  in the current audio session** (held in engine memory since the last `open()`). The persisted copy
+  `session.setup.levelLadder` (UI-owned, plain numbers, travels with session export/import) is **informational only** — history
+  and the UI's stale indicator — and is never fed back into `expectedMicDbfs` for the watchdog, so an old, imported or edited
+  record can't make the watchdog less sensitive. `validateSession` checks its shape (worker-engine, low priority).
+  **Enforced by a branded ladder handle (AD WD-1, binding):** `runLevelLadder` returns a frozen handle registered in a
+  module-private `WeakSet`, bound to the adapter's **session token** (new per `open()`), `deviceKey`, sample rate, policy,
+  and per channel `trimDb`, `stimulusHpHz`, way/kind, with a max age. `play()` and `runMeasurement` take the **handle**, not
+  a number; the adapter checks it against its own state and computes the expected mic level itself from the
+  governor-regenerated plan. No caller-supplied `expectedMicDbfs` reaches the watchdog (a free number — e.g. 0 — could switch
+  rule (c) off). Missing, foreign, stale or mismatched handle → refuse output.
 - **Later (separate story, parked):** product mode for humans — gradual ramp-up, max-RMS calculation, SPL watchdog, auto
   level, human confirmation (ux-spec §8.1/§8.2/§8.6, challenges.md §14 hold the worked-out proposals). Nothing is built for it now.
 

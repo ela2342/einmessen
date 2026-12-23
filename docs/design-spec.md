@@ -1,6 +1,6 @@
 # Filter design: method specification (US-003)
 
-Owner: audio-engineer. Status: v1.15, 2026-12-23 (v1.15: F-89 stimulus HP in the design; v1.14: F-112 cross-spectrum timing, F-113 verify window; v1.13: §14 US-012; v1.12: F-86a boundary rule; v1.11: F-81 factors 1.0/1.08; v1.10: F-86a metric = band-mean GD; v1.9: F-83a, F-86a; v1.8: F-45 threshold 0.3 dB; v1.7: FL cap 0.96·fs/2, F-92 metric, rate results; v1.6: F-93 tap length limit; v1.5: §11 routing matrix D-034, §12 rates D-035, §13 US-008 preview; v1.4: live values confirmed, F-44.4 binding, latency/null definitions; v1.3: F-60 resolution, F-45 truncation warning, reference values; v1.1: AD challenge §11, DS-1…DS-4; v1.2: orchestrator ruling on DS-1: live ≤ 10 ms, EA0 = `dj-lowlatency`). Normative for worker-design (D1–D3) and the QE. Reference method:
+Owner: audio-engineer. Status: v1.17, 2026-12-23 (v1.17: preview only after the ladder; v1.16: F-105 preview source/fades; v1.15: F-89 stimulus HP in the design; v1.14: F-112 cross-spectrum timing, F-113 verify window; v1.13: §14 US-012; v1.12: F-86a boundary rule; v1.11: F-81 factors 1.0/1.08; v1.10: F-86a metric = band-mean GD; v1.9: F-83a, F-86a; v1.8: F-45 threshold 0.3 dB; v1.7: FL cap 0.96·fs/2, F-92 metric, rate results; v1.6: F-93 tap length limit; v1.5: §11 routing matrix D-034, §12 rates D-035, §13 US-008 preview; v1.4: live values confirmed, F-44.4 binding, latency/null definitions; v1.3: F-60 resolution, F-45 truncation warning, reference values; v1.1: AD challenge §11, DS-1…DS-4; v1.2: orchestrator ruling on DS-1: live ≤ 10 ms, EA0 = `dj-lowlatency`). Normative for worker-design (D1–D3) and the QE. Reference method:
 `../rew-api/design/METHOD.md` + `../rew-api/scripts/design_fir.py` (the "original"). Field names: `docs/architecture.md` v1.0.2 §4.
 Decisions: D-002 (cut only), D-003 (variants), D-004 (pre-ringing), D-005 (long filters), D-016 (cal model), D-019 (curves calibrated,
 equal trim). Requirements are numbered `F-xx`; MUST/SHOULD/MAY as in `engine-spec.md`.
@@ -269,6 +269,10 @@ routes is **shared** (fed with the sum). The owner setup (L, R → Tops-L, Tops-
 - **F-103 Device input (getUserMedia) as a source:** not in v1. Reasons: programme ≠ pink (D-007), feedback risk, the multichannel limits of getUserMedia on
   macOS (often 2 channels unless the device is aggregated and channelCount is set), and the need for raw input. File sources: offline render only (no output)
   under the strict profile.
+- **F-105 (v1.16) Preview source and fades:** source.kind only `pink` (uncorrelated periodic pink per input, distinct seeds, no Hadamard; 'multinoise' refused).
+  Fades: the source is faded in and out (50 ms raised cosine) before the convolution; render length = duration + longest filter; the governor's fixed master fades
+  at the buffer edges. Duration 1–30 s. Watchdog (c): expected from the rendered RMS per output (+10 dB also covers the spectral-shape difference to the ladder,
+  up to ≈ 5 dB for a low-passed sub). **A preview needs a valid ladder handle for every playing output** (v1.17; continuous output like the level check, E-14b; without one → 'preview-needs-ladder').
 - **F-104 Latency and alignment:** relative timing comes only from the taps (pre-delay + extraDelaySamples, as exported); F-100 proves the ConvolverNode adds
   0 samples. Shown latency per driver = filter latency (F-85) + ctx.baseLatency + ctx.outputLatency (what you hear). Under CPU load Chrome may compute later
   partitions late → glitches in real time only; this doesn't affect correctness, but the UI shows a note with long filters at 96 kHz.
