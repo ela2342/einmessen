@@ -16,6 +16,7 @@ from playwright.sync_api import sync_playwright
 BASE = os.environ.get("E2E_BASE", "http://127.0.0.1:8766")
 URL = f"{BASE}/index.html?audio=sim&simspeed=1"
 WIDTHS = [768, 970, 1024, 1280, 1440, 1600, 1700, 1920]   # BUG-020 widths + UX L1 widths
+UX_WIDTHS = [768, 1024, 1280, 1440]                       # UX release gate (ux-spec §5.1)
 results = []
 
 ENABLED = "(t) => { const e = document.querySelector('[data-testid=' + t + ']'); return e && !e.disabled && e.getAttribute('aria-disabled') !== 'true'; }"
@@ -93,9 +94,33 @@ def inspect(page, label, w):
         page.screenshot(path=f"tests/reports/e2e/bug020-{label.replace(' ', '-')}-{w}.png", clip={"x": 0, "y": 0, "width": w, "height": 120})
 
 
-def stop_output(page):
+ESC_RESULTS = []
+
+
+def stop_output(page, label="", w=0):
+    """UX gate (3): Esc stops output from a FOCUSED TEXT FIELD. Uses a visible product text field if the view has one, else a
+    test-only input appended to <body> (the global Esc handler must not care where focus is)."""
+    where = page.evaluate("""() => {
+      const f = [...document.querySelectorAll('input[type=text], input:not([type]), input[type=number], textarea')]
+        .find((e) => e.offsetParent !== null && !e.disabled && !e.readOnly && e.getBoundingClientRect().top >= 0 && e.getBoundingClientRect().bottom <= innerHeight);
+      if (f) { f.focus(); return 'field ' + (f.dataset.testid || f.getAttribute('aria-label') || f.name || f.tagName); }
+      let t = document.getElementById('qe-esc-field');
+      if (!t) { t = document.createElement('input'); t.type = 'text'; t.id = 'qe-esc-field'; t.style.cssText = 'position:fixed;left:0;bottom:0;width:80px'; document.body.appendChild(t); }
+      t.focus(); return 'test input';
+    }""")
+    focused = page.evaluate("document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)")
     page.keyboard.press("Escape")
-    page.wait_for_function("() => document.querySelector('[data-testid=output-status]')?.dataset.outputState !== 'playing'", timeout=5000)
+    try:
+        page.wait_for_function("() => document.querySelector('[data-testid=output-status]')?.dataset.outputState !== 'playing'", timeout=3000)
+        ok = True
+    except Exception:
+        ok = False
+    ESC_RESULTS.append((label, w, ok and focused, where))
+    if not ok:
+        check(f"Esc from a focused text field stops output: {label} @ {w}px", False, f"focus in {where} (text focus: {focused})")
+        page.get_by_test_id("stop").click()
+        page.wait_for_function("() => document.querySelector('[data-testid=output-status]')?.dataset.outputState !== 'playing'", timeout=5000)
+    page.evaluate("document.activeElement && document.activeElement.blur()")
     page.wait_for_timeout(1200)                                   # StartButton's 1 s guard before the next start
 
 
@@ -125,7 +150,7 @@ def main():
             page.wait_for_timeout(600)
             inspect(page, "ladder", w)
             if i < len(WIDTHS) - 1:
-                stop_output(page)
+                stop_output(page, "ladder", w)
         page.wait_for_function("() => document.querySelector('[data-testid=ladder]')?.dataset.phase === 'done'", timeout=180000)
         check("ladder completed (needed for measuring)", page.evaluate("document.querySelector('[data-testid=ladder-status]')?.dataset.state") == "ok")
         page.wait_for_timeout(1200)
@@ -140,7 +165,7 @@ def main():
             page.wait_for_function("() => document.querySelector('[data-testid=output-status]')?.dataset.outputState === 'playing'", timeout=10000)
             page.wait_for_timeout(400)
             inspect(page, "level check", w)
-            stop_output(page)
+            stop_output(page, "level check", w)
 
         # 2b) identify (Setup §2 speakers table, 1 s pink on output 1)
         for w in WIDTHS:
@@ -194,7 +219,7 @@ def main():
             page.wait_for_function("() => document.querySelector('[data-testid=output-status]')?.dataset.outputState === 'playing'", timeout=15000)
             page.wait_for_timeout(1500)                           # elapsed/total clock is showing
             inspect(page, "measurement run", w)
-            stop_output(page)
+            stop_output(page, "measurement run", w)
             for t in ("discard",):                                # a stopped run may leave a result card; clear it
                 if page.get_by_test_id(t).count() and page.get_by_test_id(t).first.is_visible():
                     page.get_by_test_id(t).first.click(); page.wait_for_timeout(300)
@@ -208,7 +233,11 @@ def main():
             page.wait_for_function("() => document.querySelector('[data-testid=live-tf]')?.dataset.phase === 'running'", timeout=10000)
             page.wait_for_timeout(1200)
             inspect(page, "live TF", w)
-            stop_output(page)
+            page.wait_for_timeout(1500)
+            page.get_by_test_id("live-extend").click()               # live TF incl. extend (UX gate)
+            page.wait_for_timeout(400)
+            inspect(page, "live TF after +120 s", w)
+            stop_output(page, "live TF", w)
 
         # 6) large font (UX L1): 130 % on the top bar at 1700 px flips the nav to compact while playing, and back after the reset
         page.set_viewport_size({"width": 1700, "height": 800})
@@ -222,7 +251,54 @@ def main():
         page.evaluate("document.querySelector('[data-testid=topbar]').style.fontSize = ''"); page.wait_for_timeout(500)
         after = page.evaluate("document.querySelector('header[data-testid=topbar]').dataset.navCompact")
         check("large font: data-nav-compact flips to true at 130 % (1700 px) and back after the reset", (before, big, after) == ("false", "true", "false"), f"{before} → {big} → {after}")
-        stop_output(page)
+        stop_output(page, "live TF, topbar font 130 %", 1700)
+
+        # 7) analysing (a run that ends by itself) at the UX gate widths
+        page.get_by_test_id("mode-measure").click()
+        page.get_by_label("Start delay").select_option("0")
+        for w in UX_WIDTHS:
+            page.set_viewport_size({"width": w, "height": 800}); assert_sim(page)
+            page.wait_for_function(f"() => ({ENABLED})('measure-start')", timeout=15000)
+            page.get_by_test_id("measure-start").click()
+            try:
+                page.wait_for_function("() => document.querySelector('[data-testid=run-panel]')?.dataset.phase === 'analysing'", timeout=90000, polling=50)
+                inspect(page, "analysing", w)
+            except Exception:
+                check(f"analysing state reached @ {w}px", False, str(page.evaluate("document.querySelector('[data-testid=run-panel]')?.dataset.phase")))
+            page.wait_for_function("() => ['review','idle'].includes(document.querySelector('[data-testid=run-panel]')?.dataset.phase)", timeout=30000)
+            if page.get_by_test_id("discard").count() and page.get_by_test_id("discard").first.is_visible():
+                page.get_by_test_id("discard").first.click(); page.wait_for_timeout(1200)
+
+        # 8) 125 % browser font size (root font size), every quick playing state at the UX gate widths
+        page.evaluate("document.documentElement.style.fontSize = '125%'"); page.wait_for_timeout(300)
+        for w in UX_WIDTHS:
+            page.set_viewport_size({"width": w, "height": 800}); assert_sim(page)
+            page.get_by_test_id("mode-live").click()
+            page.wait_for_function(f"() => ({ENABLED})('live-start')", timeout=15000)
+            page.get_by_test_id("live-start").click()
+            page.wait_for_function("() => document.querySelector('[data-testid=live-tf]')?.dataset.phase === 'running'", timeout=10000)
+            page.wait_for_timeout(800); inspect(page, "live TF, font 125 %", w)
+            stop_output(page, "live TF, font 125 %", w)
+            page.get_by_test_id("mode-measure").click()
+            page.wait_for_function(f"() => ({ENABLED})('measure-start')", timeout=15000)
+            page.get_by_test_id("measure-start").click()
+            page.wait_for_function("() => document.querySelector('[data-testid=output-status]')?.dataset.outputState === 'playing'", timeout=15000)
+            page.wait_for_timeout(800); inspect(page, "measurement run, font 125 %", w)
+            stop_output(page, "measurement run, font 125 %", w)
+            if page.get_by_test_id("discard").count() and page.get_by_test_id("discard").first.is_visible():
+                page.get_by_test_id("discard").first.click(); page.wait_for_timeout(300)
+        page.evaluate("location.hash = '#/setup'")
+        for w in UX_WIDTHS:
+            page.set_viewport_size({"width": w, "height": 800}); assert_sim(page)
+            lc = page.get_by_test_id("level-check-0"); lc.scroll_into_view_if_needed()
+            page.wait_for_function(f"() => ({ENABLED})('level-check-0')", timeout=15000); lc.click()
+            page.wait_for_function("() => document.querySelector('[data-testid=output-status]')?.dataset.outputState === 'playing'", timeout=10000)
+            page.wait_for_timeout(400); inspect(page, "level check, font 125 %", w)
+            stop_output(page, "level check, font 125 %", w)
+        page.evaluate("document.documentElement.style.fontSize = ''")
+        bad = [r for r in ESC_RESULTS if not r[2]]
+        check(f"Esc from a focused text field stops output in every state ({len(ESC_RESULTS)} stops)", not bad,
+              "; ".join(f"{l} @ {w}: {where}" for l, w, _, where in bad[:4]) or "fields used: " + ", ".join(sorted({x[3] for x in ESC_RESULTS})))
         browser.close()
     failed = [r for r in results if not r[1]]
     print(f"\nBUG-020 STOP overlap: {len(results) - len(failed)}/{len(results)} checks passed")
