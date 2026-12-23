@@ -1349,3 +1349,42 @@ On the worker's five points:
 `noisy-room`, (5) is a todo: "EC-2 slope under modulated noise: ladder-nonlinear", **a fail-safe stop**, not a wrong pass); a targeted re-run then showed 2 **other** fails (`capture-lead.test.js` "D1 reproduced", a new v1.51 noisy-room
 test). **No green evidence on a stable state.** Verdict: the E-70c safety design in the code is OK; **sign-off only after a stable, green run** (worker-engine + QE report "tree stable"). Open from the AD view: (5) is a **functional** gap
 (a normal chain fails with modulated room noise), not a safety gap.
+- **Re-run on the "stable" tree (2026-12-23, after the worker-engine delta v1.51 + 3 bug fixes):** unit **545/547 (2 todo, 0 fail)**; sim first 150/155 with 3 fails, of which `verify-qe` ("live adapter refuses verify") was
+  an import race (`live.js` ↔ `roomnoise.js` mid-edit; green on the targeted re-run). **What remains are 2 QE tests that lag behind stricter engine behaviour:** `safety-attacks.test.js:94` (the unlock parser: the engine has refused **every** unlock file since **D-058**;
+  the test still expects the old "> −30 refused"), `rt1-qe.test.js:64` (un-confirming the tweeter: the engine now refuses the `setTopology` with `protection-unconfirmed` and **keeps** the old, protected topology instead of disarming; the UI disarms
+  on the refusal, §31). Both are **tightenings**, the QE adapts the tests. `e70c-qe` incl. (6) main/tweeter on the sub output → `unexpected-speaker` ✓ and v1.51 (d) sub on a main output ✓ green.
+  - v1.51 mains identity `D ≤ +15` (instead of 0): weakens only "sub on a main output" detection (in the band +10…+15), which is safety-neutral (a sub is robust, and the test (d) still catches the normal case); the EC-1 danger case "main/tweeter on the sub
+    output" (sub rule `≥ +10`) unchanged ✓. Delay-compensated slope/onset comparison and Hann windows: improvements ✓. Point (4) reference accessor: not needed (SP-2 bit identity), closed.
+  - **D-058 checked in the code:** `parseSafetyUnlock` throws "no longer supported (D-058)", `loadSafetyPolicy` only does a `HEAD` and always returns `STRICT_POLICY` (with a visible "ignored" warning) → **SAFE-1 and CC20-5 resolved.**
+  **E-70c: signed off from the AD side**, conditional on the QE adapting the two tests (no engine change needed).
+
+## 49. Step (a)+(b) before tonight's live run (orchestrator priority, 2026-12-23 ~22:25)
+
+**Quick answer (as the code stood at the time of my first reading, ≈ 22:20):** (a)/(b) only **add** refusals/trips: at cap −35, `chain-attestation-required` never applies (only for programs **above** −35); the gate peak trip `expectPeak`
+is `min(checked peak + 1 dB, −3 dBFS)` and only works as **trip → fade → latch**, never as gain; STOP (`rampDown` on the master), the watchdog and the ramp paths aren't touched; a stale/too-low `peakLimit` only causes an extra stop.
+**→ Nothing in (a)/(b) can make a −35 run louder or break STOP/watchdog/ramp.** Tiers in that state: unit 568/570 (2 todo, 0 fail), sim 155/164 (9 todo, 0 fail).
+
+**But: the working tree changed while I was reviewing (≈ 22:28).** On a second reading, `src/engine/io/adapter.js` has **no** attestation code any more (`grep attest` = 0, before: `chain-attestation-required` at line 517),
+`gate-core.js` has **no** `expectPeak`/`OUTPUT_CEILING` any more, and `tests/unit/engine/attestation.test.js` **doesn't exist** (the diff stat of the io files is only 193+/82−). Presumably being reworked or partially discarded by worker-engine; the AD changed
+**nothing** (L-046). Consequence: **tonight's live run would run on the code as it then is in the tree**, and that's not the reviewed state. Before the live run worker-engine has to confirm which state counts, and I'll do the quick check on that.
+Sign-off (c) only on a stable state.
+- **Update (orchestrator): step (b) parked (`/tmp/we-step-b/`), tonight E-70c + (a).** Quick answer for **(a)** (D-058 unlock removal + `protection-unconfirmed`), checked in the current tree: strict unchanged
+  (cap −35, channels 0–2, label `^BlackHole 16ch( \(Virtual\))?$`), `parseSafetyUnlock` throws "no longer supported", test policies only up to the test ceiling and **not deployable**; `protection-unconfirmed` only refuses (arm/setTopology) and keeps
+  the protected state. **→ (a) can't make a −35 run louder and doesn't touch STOP/watchdog/ramp.** Consequence to note: an **unconfirmed** `protectionHpHz` on any driver blocks arming, so for tonight the owner tops in the armed topology
+  must carry the protection limit **confirmed** (D-058 (3): 100 Hz), otherwise there's no sound (fail-safe). (b) is reviewed once it's re-applied.
+
+### QE plan: guard for the operator chain attestation (`ctl.chain-checked`)
+
+The plan (agent code only a chained read; `attestChain(` only with the `qe-allow-operator-attest:` pragma, never in e2e/live/browser/lib; `src/ui` exactly one call in the control's handler; live report/preflight 9f: every agent start
+> −35 has `chainAttestation.source === 'chain-check'`) **is good.** Additions:
+- **OA-1** As ST-1: the control is **not** part of the routine "before any sound" checklist, never pre-ticked, **never persisted** (static: no `useState(true)` and no store/session read for its initial value; it's reset after
+  every start, since the engine consumes the attestation anyway).
+- **OA-2** No keyboard shortcut and no "tick all" helper reaches it (static: the control's testid/key doesn't appear in a shortcut table or bulk action).
+- **OA-3** The live report also counts `operator` attestations of the whole session (expected value 0 in agent runs) and lists the **engine-side** consumption (`consumed: true` from the governor log), so a "ticked, not consumed"
+  state is visible too.
+- **OA-4** AT-S3 applies in addition: writing `tests/live/out/chain-go.json` only in the one harness module, directly after a parsed full GO.
+- **Quick check of the frozen state for tonight's −35 live round (2026-12-23, ≈ 22:45):** `grep` over adapter/gate-core/gate-worklet/webaudio/sim/playing-event/measure/ladder/index/contracts-safety: **0** hits for
+  `attestChain|attestation`, `expectPeak|expect-peak|expectedPeak`, `output-peak`, `chainAttestation|chain-go` → **no half-applied remnants of (b)**; (b) is in `/tmp/we-step-b*` (patch + revert scripts + `attestation.test.js.moved`).
+  Strict cap −35 ✓. AD run: `static` PASS, `index.js` importable, safety suites (`safety-attacks`, `d050-ramp-qe`, `safety-live-page`, `verify-qe`, `ramp`, `watchdog`) **73/73**. The known e70c-qe (3) load flake (`watchdog-tripped` instead of
+  `sudden-onset`, same stop point) is a classification difference, not a safety one; to be resolved as a flake (test plan §1) later. **AD: GO for the −35 live round** under the standing preconditions (live preflight §17 + SAFE-3 confirmed
+  tops HP, D-028 chain check/GO before the session, strictRamp for agents, D-024 read-only page code); note: chain attestation (b) **isn't** active tonight, so at −35 the chain check runs procedurally (preflight) only.

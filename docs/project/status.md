@@ -53,7 +53,7 @@ US-001, US-002, US-003, US-005 in IMPLEMENT; US-004 offline done (live compariso
 | US-004 | IMPLEMENT | 2/3 ACs verified; DoD 0/4 (deploy N/A) | in-progress |
 | US-005 | IMPLEMENT | 4/10 ACs verified; DoD 0/4 (deploy N/A) | in-progress |
 
-Acceptance criteria (verified / total; QE audit and verification sweep of 2026-12-23): US-001 7/17, US-002 14/20, US-003 17/22, US-004 2/3, US-005 4/10; US-010 2/16, US-012 9/11. Not yet audited: US-007 11, US-008 12, US-011 10, US-013 placeholder.
+Acceptance criteria (verified / total; QE audit and verification sweep of 2026-12-23): US-001 7/17, US-002 14/20, US-003 17/22, US-004 2/3, US-005 4/10; US-010 2/16, US-012 9/11. Not yet audited: US-007 11, US-008 12, US-011 11, US-013 placeholder.
 
 ## Backlog
 - US-006 mugge adapter (deferred, D-029)
@@ -89,9 +89,10 @@ Acceptance criteria (verified / total; QE audit and verification sweep of 2026-1
 - Live run, muted pass (option C, no speakers): all PASS: output 1 only, the no-signal abort after -35, STOP at -45 latched. The tap-level checks remain open (option A backlog, T4-W tap harness). Next: D-050 gradual level ramp (AE spec, then worker-engine) before the live ladder over the speakers; BUG-053 (disarm / close audio) before the live run resumes.
 - BUG-054 part 1 (STOP top-left) verified by the QE's `stop_matrix` (589/664); the step-nav overflow stays open as BUG-050. BUG-053 verified live.
 - Backlog (worker-ui, low-medium): a read-only Inspector/status field "Ramp mode: strict | at rig" showing `governor.strictRamp`/`rampMode`, so the live preflight item 9a can read it directly (today it can only be proven indirectly).
-- Open (to be confirmed): BUG-055 (medium, worker-engine): the WebAudio adapter requests 48 kHz and refuses other rates, while D-035 requires the device rate 44.1/48/96 kHz; affects the US-001 sample-rate criterion on the live side (the sim side is verified); worker-engine is checking with the architect.
+- BUG-055 partially fixed: the adapter now opens the device at its own rate and checks it against the policy; only the strict profile limits it to 48 kHz for now. Open: the 96 kHz one-period RMS window (worker-engine step (d), parked) and the live check at 44.1 and 96 kHz. UX texts switched (ux-spec v1.51).
 - AE items from the live run: F1 (E-70b no-signal check in a noisy room: with a piano in the room the abort at -40 did not fire because in-band noise kept the signal >= ambient + 3 dB; only the top-hold check caught it); F2 (acoustics: Main L at -35 dBFS is only about +8 dB above the room; the slope check needs ambient + 10 dB and the top-hold no-signal check will likely still fail after BUG-056; AE to judge: criteria, a mic position/gain hint in the UI, or a clear "too quiet to verify" outcome); F3 (open question: the watchdog tripped at -43 dBFS in attempts 1 and 2, a +20 dB jump between -45 and -43, not reproduced after the owner raised the gain; handling noise or a chain effect; cause unknown).
 - D-053 one-off REW GET: refused (REW not reachable), no data, not retried.
+- Backlog (P1, worker-ui; US-011 criterion): Analyze "Compare takes" (ux-spec roadmap U6) with the verdict "Redesign recommended" / "Still fits" per design-spec v1.32 F-115; UX texts, AE OK on the verdict rules, QE verification.
 - Live prerequisite D-024: no arbitrary page code (console, `browser_evaluate`, `browser_run_code`) during live sessions; read-only queries only; live sound only via the app's UI or the QE harness reviewed by the AD.
 - Low-priority QE task: move the UMIK-1 calibration file (7161942) out of `tests/fixtures/private/` to a versioned location, update `.gitignore` and the references (D-030).
 

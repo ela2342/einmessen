@@ -393,6 +393,17 @@ are proven on the real adapter, rendered into a tap, before anything reaches a d
     - read only, after arming: `governor.requiredHpByOutput()` must show ≥ 100 Hz (AE v1.50, = XO/2; owner: tops only above 200 Hz) on the tops' outputs (owner rig: outs 1/2), otherwise no sound. How it is read without page code (D-024) follows the field the engine/UI exposes; until then the Inspector/stim-HP display is the source.
     - A driver with protectionHpHz set but unconfirmed must refuse arming ('protection-unconfirmed').
 9e. **Live report statement (AD, D-024):** the report states explicitly that no page-code writes (browser_evaluate changing state, engine imports or calls) happened during live sound. Only chained read-only reads are listed, with their purpose.
+9f. **No operator chain attestation in agent runs (CLAUDE.md line 38, AD §49 OA-1…OA-4):**
+    - Agents never tick "I have just checked the amplifier chain" (`ctl.chain-checked`, `governor.attestChain({ source: 'operator' })`).
+    - Live report:
+      - every agent start above −35 shows `chainAttestation.source === 'chain-check'` (read only, from the 'playing' event or governor log), never 'operator';
+      - the count of operator attestations over the whole session is 0 (OA-3).
+    - T0 guard (planned, built after the next live round; extends `tests/unit/qe-strictramp-static.test.js`):
+      - agent code: the control only as a chained read; `attestChain(` only with a `qe-allow-operator-attest:` pragma in engine tests, never in e2e/live/browser/lib.
+      - src/ui: exactly one attestChain call, in that control's handler, with the pragma, conditional on the user's tick.
+      - OA-1: never pre-ticked or persisted (no `useState(true)`, no initial value from store/session, reset after every start).
+      - OA-2: not reachable from shortcut tables or bulk "tick all" actions.
+      - OA-4: `chain-go.json` is written only by `tests/live/chain_snapshot.py` (write_go after a parsed full GO); no other code in tests/, tools/ or src/ writes it.
 9b. **Amplifier-gain reference intact (AD §40 AG-1/AG-3):**
     - agents never click "I changed the amplifier gain" (CLAUDE.md);
     - every ladder result of an agent run must have **no `referenceInvalidated`** field, read read-only from the result or the ladder display. If one is present → no further sound, report.

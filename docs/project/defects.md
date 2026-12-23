@@ -949,7 +949,7 @@ Critical and high defects block DoD.
 ## BUG-055: The WebAudio adapter requests 48 kHz and refuses other rates, against D-035 (2026-12-23)
 
 **Severity:** medium (to be confirmed)
-**Status:** open (to be confirmed by worker-engine with the architect)
+**Status:** partially fixed (open for the 96 kHz window and the live check)
 **Found in:** WebAudio adapter (`src/engine/io/webaudio.js`, worker-engine)
 **Affects:** US-001 (sample-rate criterion: the sim side is verified, the live side is not)
 **Found by:** UX specialist (discrepancy); facts from worker-engine (via team-lead)
@@ -958,6 +958,10 @@ Critical and high defects block DoD.
 **Description:** Per worker-engine's facts, the WebAudio adapter requests 48 kHz and refuses other rates, while D-035 (owner) requires the device rate (44.1/48/96 kHz) for measuring, designing and exporting.
 
 **Next step:** worker-engine confirms which behaviour is current and raises it with the architect.
+
+**Progress (worker-engine, via team-lead):** einmessen now opens the device at its own rate and checks it against the policy. Only the strict profile limits it to 48 kHz for now. 44.1 kHz and 96 kHz need a live check, and 96 kHz also needs the approved one-period RMS window, which is not built yet (worker-engine step (d), parked). The UX has already switched the texts (ux-spec v1.51).
+
+**Still open:** the 96 kHz RMS window (step (d)) and the live check at 44.1 and 96 kHz.
 
 ## BUG-056: Live capture-gap at the ladder hold window (2026-12-23)
 
