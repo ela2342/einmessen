@@ -155,37 +155,37 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
   return { run, stop, plannedInfo, current, invalidate };
 }
 
-/**
- * The step that is playing NOW, from the ladder state (current = the last completed step of an output).
- * → { out, step (0-based), levelDbfs } or null.
- */
-export function ladderNow(l, outs) {
-  if (!l || !l.current || !(l.steps || []).length) return null;
-  let { out, step } = l.current;
-  if (step >= l.steps.length) {   // this output is done: the next one starts at its first step
-    const i = outs.indexOf(out);
-    if (i < 0 || i + 1 >= outs.length) return null;
-    out = outs[i + 1]; step = 0;
-  }
-  return { out, step, levelDbfs: l.steps[step] };
-}
+const KIND_LABEL = { plan: 'Measurement', pink: 'Pink noise', 'live-tf': 'Live TF', 'preview-render': 'Preview' };
 
 /**
- * UX P0-2: what the output band shows while something plays = what plays NOW. For the level ladder: the current output and
- * step (`Level ladder L · −50 dBFS (step 1/4 → −35)`), not the target level; other programs keep their fixed level.
- * → { label, levelDbfs, outs, names, roles, stepText } (stepText null outside the ladder).
+ * BUG-047 (AD §35 LD-1/2/4): what the safety display shows = ONLY the adapter's governor-checked 'playing' event
+ * (`checked`, src/engine/io/playing-event.js), never UI intent and never inferred from progress callbacks. `playing` (the UI
+ * registration) only supplies the label and the duration. Level = max over the outputs; the list goes in the tooltip.
+ * Between ladder steps (or before the first chunk) nothing is checked → levelDbfs null ("—").
+ * → { label, levelDbfs, perOut: [{ out, name, levelDbfs }], outs, names, roles, stepText, hpHz, checked } | null
  */
-export function bandNow(playing, ladder) {
-  if (!playing) return null;
-  const base = { label: playing.label, levelDbfs: playing.levelDbfs, outs: playing.outs, names: playing.names, roles: playing.channels, stepText: null };
-  if (playing.kind !== 'ladder') return base;
-  const n = ladderNow(ladder, playing.outs) || (ladder && ladder.steps && ladder.steps.length ? { out: playing.outs[0], step: 0, levelDbfs: ladder.steps[0] } : null);
-  if (!n) return base;
-  const i = playing.outs.indexOf(n.out);
-  const name = i >= 0 ? playing.names[i] : String(n.out + 1);
-  const steps = ladder.steps;
-  return { ...base, label: `Level ladder ${name}`, levelDbfs: n.levelDbfs, outs: [n.out], names: [name], roles: [i >= 0 ? playing.channels[i] : name],
-    stepText: `step ${n.step + 1}/${steps.length} → ${String(steps[steps.length - 1]).replace('-', '−')}` };
+export function bandNow(playing, checked, channels = []) {
+  const live = !!(checked && checked.playing);
+  if (!playing && !live) return null;
+  const ch = (o) => channels.find((c) => c.out === o);
+  const nameOf = (o) => (ch(o) && ch(o).name) || `out ${o + 1}`;
+  const roleOf = (o) => (ch(o) && ch(o).role) || String(o + 1);
+  const label0 = playing ? playing.label : (KIND_LABEL[checked.kind] || 'Output');
+  if (!live) return { label: label0, levelDbfs: null, perOut: [], outs: [], names: [], roles: [], stepText: null, hpHz: null, checked: false };
+  const outs = [...checked.outs];
+  const perOut = outs.map((o) => ({ out: o, name: nameOf(o), levelDbfs: checked.levelDbfsRms[o] }));
+  const lv = perOut.map((x) => x.levelDbfs).filter(Number.isFinite);
+  const st = checked.ladderStep || null;
+  return {
+    label: st ? `${st.verify ? 'Verify ladder' : 'Level ladder'} ${nameOf(st.out)}` : label0,
+    levelDbfs: lv.length ? Math.max(...lv) : null, perOut, outs, names: outs.map(nameOf), roles: outs.map(roleOf),
+    stepText: st ? (st.probe ? 'tweeter probe' : `step ${st.index}`) : null, hpHz: st && Number.isFinite(st.hpHz) ? st.hpHz : null, checked: true,
+  };
+}
+
+/** Tooltip line: every output's checked level ("Main L −50.0 · Sub −50.0 dBFS RMS"). */
+export function bandOutsText(b, fmt = (x) => String(x)) {
+  return b && b.perOut.length ? `${b.perOut.map((x) => `${x.name} ${fmt(x.levelDbfs)}`).join(' · ')} dBFS RMS` : 'nothing playing right now';
 }
 
 /** The band label without the channel name the chip next to it already shows ("Level ladder Main L" + [Main L] → "Level ladder"). */

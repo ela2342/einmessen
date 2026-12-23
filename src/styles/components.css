@@ -585,3 +585,8 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 /* UX §14 P1-6: last kept run, under the start button */
 .last-run { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px; padding: 4px var(--sp-2); border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-panel); }
 .last-run .verdict { flex-basis: 100%; color: var(--text-dim); }
+
+/* ux-spec §10.2.6b: dismissible dashboard Learning captions */
+.dash-caption { display: flex; align-items: flex-start; gap: 4px; margin: 2px 0 4px; }
+.dash-caption > span { flex: 1; }
+.dash-caption .caption-x { padding: 0 4px; line-height: 1; }

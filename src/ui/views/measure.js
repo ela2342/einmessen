@@ -42,7 +42,7 @@ function PositionMenu({ p, onClose }) {
   </div>`;
 }
 
-export function PositionList() {
+export function PositionList({ caption = null } = {}) {
   const session = useStore((s) => s.session);
   const measurements = useStore((s) => s.measurements);
   const active = useStore((s) => s.measure.activePositionId);
@@ -62,7 +62,7 @@ export function PositionList() {
     const n = Math.max(0, ...s.positions.map((p) => Number(String(p.id).replace(/^P/, '')) || 0)) + 1;
     return { ...s, positions: [...s.positions, { id: `P${n}`, label: 'custom', order: s.positions.length, weight: 1, bassCluster: false, isMlp: s.positions.length === 0, excluded: false, patternSlot: null, note: '' }] };
   });
-  return html`<div class="section-title">Positions</div>
+  return html`<div class="section-title">Positions</div>${caption}
     <div class="pos-list" ref=${ref} role="listbox" aria-label="Positions">
       ${positions.map((p) => {
         const m = byPos[p.id];

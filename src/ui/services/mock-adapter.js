@@ -10,7 +10,7 @@ export class MockSafetyError extends Error {
 const STRICT = Object.freeze({ kind: 'strict', capDbfsRms: -35, channels: [0, 1, 2], signalTypes: ['pink', 'multinoise'], outputLabelPatterns: ['^BlackHole'] });
 
 export function createMockAdapter() {
-  const listeners = { state: new Set(), error: new Set(), devicechange: new Set() };
+  const listeners = { state: new Set(), error: new Set(), devicechange: new Set(), playing: new Set() };
   let open = null, armedKey = null, current = null;
   const emit = (ev, x) => listeners[ev].forEach((cb) => cb(x));
   const governor = {
@@ -56,11 +56,15 @@ export function createMockAdapter() {
       if (err) throw err;
       let resolve;
       const done = new Promise((r) => { resolve = r; });
-      const t = setTimeout(() => { current = null; resolve('ended'); }, program.maxDurationS * 1000);
+      // BUG-047: the same 'playing' event shape as the engine adapters (checked levels = the levels this check accepted)
+      const lv = { ...program.levelsDbfs };
+      emit('playing', Object.freeze({ playing: true, kind: 'pink', outs: [...program.channels].sort((x, y) => x - y), levelDbfsRms: Object.freeze(lv), startFrame: 0, endFrame: Math.round(program.maxDurationS * 48000), chunk: 0 }));
+      const t = setTimeout(() => { current = null; emit('playing', Object.freeze({ playing: false, reason: 'ended' })); resolve('ended'); }, program.maxDurationS * 1000);
       const pb = {
         startFrame: 0, durationFrames: Math.round(program.maxDurationS * 48000), done,
-        setLevels(levels) { const e = governor.check({ ...program, levelsDbfs: levels }); if (e) throw e; program.levelsDbfs = levels; },
-        stop() { clearTimeout(t); if (current === pb) current = null; resolve('stopped'); },
+        setLevels(levels) { const e = governor.check({ ...program, levelsDbfs: levels }); if (e) throw e; program.levelsDbfs = levels;
+          emit('playing', Object.freeze({ playing: true, kind: 'pink', outs: [...program.channels].sort((x, y) => x - y), levelDbfsRms: Object.freeze({ ...levels }), startFrame: 0, endFrame: 0, chunk: 0 })); },
+        stop() { clearTimeout(t); if (current === pb) { current = null; emit('playing', Object.freeze({ playing: false, reason: 'stopped' })); } resolve('stopped'); },
       };
       current = pb;
       return pb;

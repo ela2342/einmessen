@@ -95,7 +95,10 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     syncGovernor();
     // engine events: context lost/closed/suspended → stop; errors (gate trip, device lost, tab hidden) → stop + banner;
     // any disarm by the engine (e.g. heartbeat trip) → the checklist must be completed again (UI follows the governor)
+    // BUG-047 (AD §35): the safety display shows only the governor-checked program of the adapter ('playing' event)
+    a.on && a.on('playing', (ev) => setAudio((x) => ({ ...x, checked: ev && ev.playing ? ev : null })));
     a.on && a.on('state', (st) => {
+      if (st === 'closed') setAudio((x) => (x.checked ? { ...x, checked: null } : x));
       if (st === 'closed' || st === 'suspended' || st === 'interrupted') { stopAll('device'); disarm('audio ' + st); }
       // the output itself has ended (a measurement still captures its silent post-roll): the backstop is satisfied
       else if (st === 'idle' && current) clearTimeout(current.backstop);

@@ -46,7 +46,7 @@ export function initialState() {
     traces: {},                        // §14 reference traces (snapshots) of the open session, keyed by id
     micCal: null,
     audio: {
-      adapterKind: 'webaudio', status: 'closed', devices: { inputs: [], outputs: [] }, openInfo: null, permission: 'unknown',
+      adapterKind: 'webaudio', status: 'closed', checked: null, devices: { inputs: [], outputs: [] }, openInfo: null, permission: 'unknown',
       governor: { capDbfs: -35, policy: 'strict', armed: false, gateOk: true },
       playing: null, countdown: null, stoppedAt: 0, meter: null, error: null,
     },

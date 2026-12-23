@@ -6,7 +6,7 @@ import { num, clock } from '../format.js';
 import { chClass } from '../state/selectors.js';
 import { effective, LEVEL_MIN } from '../services/level.js';
 import { Button } from './ui.js';
-import { bandNow, bandLabel } from '../services/ladder.js';
+import { bandNow, bandLabel, bandOutsText } from '../services/ladder.js';
 
 const SLIDER_MAX = -20;
 
@@ -24,7 +24,10 @@ function useNow(active, ms = 250) {
 /** Machine-readable output status for tests + aria-live announcements (QE hook, UX #3). */
 export function OutputStatus() {
   const a = useStore((s) => s.audio);
-  const text = a.outputState === 'playing' && a.playing ? `Output started: ${a.playing.label}, ${num(a.playing.levelDbfs, 1)} dBFS RMS, ${Math.round(a.playing.durationS)} s`
+  const chans = useStore((s) => s.session?.setup?.channels || []);
+  // BUG-047 LD-2: announce only the governor-checked level (max over outputs), never the UI's intended one
+  const b = bandNow(a.playing, a.checked, chans);
+  const text = b && (a.outputState === 'playing' || b.checked) ? `Output started: ${b.label}${b.checked ? `, ${num(b.levelDbfs, 1)} dBFS RMS` : ''}${a.playing ? `, ${Math.round(a.playing.durationS)} s` : ''}`
     : a.outputState === 'stopped' ? 'Stopped' : a.outputState === 'refused' ? `Output refused: ${a.refusalText || a.refusal}` : '';
   return html`<div class="sr-only" role="status" aria-live="polite" data-testid="output-status" data-output-state=${a.outputState || 'idle'}
     data-refusal=${a.outputState === 'refused' ? a.refusal : undefined}>${text}</div>`;
@@ -33,7 +36,7 @@ export function OutputStatus() {
 export function OutputPanel() {
   const a = useStore((s) => s.audio);
   const session = useStore((s) => s.session);
-  const ladder = useStore((s) => s.ladder);
+  const chans = useStore((s) => s.session?.setup?.channels || []);
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
   const now = useNow(!!a.playing || !!a.countdown);
@@ -48,16 +51,21 @@ export function OutputPanel() {
   const capLine = html`<span class="cap" data-tip="term.hard-cap" tabindex="0" data-tip-value=${`Cap ${num(g.capDbfs, 1)} dBFS RMS per channel · policy ${g.policy === 'strict' ? 'strict' : 'owner unlock'} (from the engine)`}>
     Cap <span class="num">${num(g.capDbfs, 0)}</span> · ${g.policy === 'strict' ? 'strict' : 'owner unlock'}</span>`;
 
-  if (a.playing) {
-    const p = a.playing, el = Math.min(p.durationS, (now - p.startedAt) / 1000);
-    const b = bandNow(p, ladder);   // UX P0-2: what plays NOW (the ladder's current step, not its target)
-    return html`<div class="output-panel live" data-testid="output-band" data-state="playing" data-tip="term.dbfs-rms" tabindex="0"
-      data-tip-value=${`${b.label}: ${num(b.levelDbfs, 2)} dBFS RMS${b.stepText ? ` (${b.stepText})` : ''}, ${clock(el)} of ${clock(p.durationS)}`}>
+  // BUG-047 (AD §35): the band shows ONLY the governor-checked program (adapter 'playing' event); the cap separately.
+  // It also appears when the engine reports output the UI didn't register (never hide sound).
+  const b = bandNow(a.playing, a.checked, chans);
+  if (b) {
+    const p = a.playing, el = p ? Math.min(p.durationS, (now - p.startedAt) / 1000) : null;
+    const outsTip = bandOutsText(b, (x) => num(x, 1));
+    return html`<div class="output-panel live" data-testid="output-band" data-state="playing" data-checked=${b.checked ? 'true' : 'false'} data-tip="term.dbfs-rms" tabindex="0"
+      data-tip-value=${`${b.label}${b.stepText ? ` (${b.stepText}${b.hpHz ? `, high-passed at ${num(b.hpHz, 0)} Hz` : ''})` : ''}: ${outsTip}${p ? `, ${clock(el)} of ${clock(p.durationS)}` : ''}`}>
       <span class="state"><span aria-hidden="true">●</span> PLAYING</span><span class="state-label">· ${bandLabel(b)}</span>
       <span class="chips">${b.roles.map((r, i) => html`<span class=${`chip ch ${chClass(r)}`}>${b.names[i]}</span>`)}</span>
-      <span class="lvl" data-testid="output-band-level"><span class="num">${num(b.levelDbfs, 1)}</span><span class="unit"> dBFS RMS</span>${b.stepText ? html` <span class="dim small">(${b.stepText})</span>` : null}</span>
-      <span class="bar" aria-hidden="true"><span style=${`width:${(100 * el / p.durationS).toFixed(1)}%`}></span></span>
-      <span class="num clock">${clock(el)} / ${clock(p.durationS)}</span>
+      <span class="lvl" data-testid="output-band-level">${b.checked ? html`<span class="num">${num(b.levelDbfs, 1)}</span><span class="unit"> dBFS RMS</span>${b.perOut.length > 1 ? html` <span class="dim small">max</span>` : null}${b.stepText ? html` <span class="dim small">(${b.stepText})</span>` : null}`
+        : html`<span class="num">—</span><span class="dim small"> between steps</span>`}</span>
+      <span class="dim small cap-sep" data-tip="term.hard-cap" tabindex="0">cap <span class="num">${num(g.capDbfs, 0)}</span></span>
+      ${p ? html`<span class="bar" aria-hidden="true"><span style=${`width:${(100 * el / p.durationS).toFixed(1)}%`}></span></span>
+      <span class="num clock">${clock(el)} / ${clock(p.durationS)}</span>` : null}
     </div>`;
   }
   if (a.countdown) {

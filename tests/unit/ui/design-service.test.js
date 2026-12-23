@@ -5,6 +5,7 @@ import { deepMerge, modifiedPaths, resolveParams, fingerprint, preRingSummary, f
 import { makeSession } from '../../../src/ui/services/session.js';
 import { makePositions } from '../../../src/ui/services/measure.js';
 import { LRSUB } from './fixtures.js';
+import { topologyFromChannels } from '../../../src/contracts/session.js';
 
 const presets = JSON.parse(readFileSync(new URL('../../../src/design/presets.json', import.meta.url)));
 
@@ -147,4 +148,23 @@ test('§13.3 predictionKeyFor: topology results by the input routing to the driv
   assert.equal(predictionKeyFor(r, 'P2', 'drv-1', 'L'), null);
   const legacy = { params: {}, curves: { predicted: { P1: { 'L+Sub': 1, 'R+Sub': 1 } } } };
   assert.equal(predictionKeyFor(legacy, 'P1', 'drv-2', 'R'), 'R+Sub');
+});
+
+test('US-011: fingerprint is the contracts inputsFingerprint incl. the setup hash; renames never make a design stale', async () => {
+  const { inputsFingerprint, setupHash } = await import('../../../src/contracts/dependencies.js');
+  const { sessionSetupHash } = await import('../../../src/ui/services/design.js');
+  const s = { ...makeSession('t', undefined, { channels: LRSUB }), positions: makePositions() };
+  s.setup.sampleRate = 48000; s.setup.micCalId = 'C1';
+  const ms = { a: { id: 'a', positionId: 'P1', engineVersion: 'e1' } };
+  const p = { measurementIds: ['a'], crossover: { fcHz: 100 } };
+  const fp = fingerprint(p, ms, s);
+  const topo = topologyFromChannels(s.setup.channels, s.setup.timingRefOut);
+  assert.equal(fp, inputsFingerprint(p, { a: 'e1' }, setupHash({ topology: topo, sampleRate: 48000, micCalId: 'C1' })), 'one implementation');
+  const renamed = structuredClone(s); renamed.setup.channels[0].name = 'Left top'; renamed.setup.outputNames = { 0: 'amp A' };
+  assert.equal(fingerprint(p, ms, renamed), fp, 'a rename invalidates nothing');
+  const trimmed = structuredClone(s); trimmed.setup.channels[0].trimDb = -3;
+  assert.notEqual(fingerprint(p, ms, trimmed), fp, 'a trim change does');
+  const rate = structuredClone(s); rate.setup.sampleRate = 96000;
+  assert.notEqual(sessionSetupHash(rate), sessionSetupHash(s));
+  assert.notEqual(fingerprint(p, { a: { ...ms.a, engineVersion: 'e2' } }, s), fp, 'a new engine version does');
 });

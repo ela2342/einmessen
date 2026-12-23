@@ -40,6 +40,7 @@ export function VerifyMain({ ModeSwitch }) {
   const designs = useStore((s) => s.designs);
   const meas = useStore((s) => s.measure);
   const gov = useStore((s) => s.audio.governor);
+  const checked = useStore((s) => s.audio.checked);   // BUG-047 LD-4: the level shown is the governor-checked one
   useStore((s) => `${!!s.audio.playing}|${s.audio.governor.armed}|${s.audio.status}`);
   const list = verifiableDesigns(session, designs);
   const designId = meas.verifyDesignId && designs[meas.verifyDesignId] ? meas.verifyDesignId : null;
@@ -95,7 +96,7 @@ export function VerifyMain({ ModeSwitch }) {
           label=${`Verify ${position ? position.label || position.id : ''} · ${together ? inputs.map((i) => i.name).join('+') : inputs.map((i) => i.name).join(', then ')}`}
           reason=${startReason} value=${`Pink noise into your playback system's inputs, one ${together ? 'run with all inputs' : 'input at a time'}; starts at −50 dBFS with a check that the filters are loaded`}
           run=${() => services.verify.start({ designId, positionId: position.id, inputs, together })} />
-        ${vs.phase && vs.phase !== 'idle' ? html`<span class="small" role="status" data-testid="verify-phase">${PHASE_TEXT[vs.phase] || vs.phase}${vs.step && vs.step.inputs ? ` · ${vs.step.inputs}` : ''}${vs.step && Number.isFinite(vs.step.levelDbfs) ? ` · ${num(vs.step.levelDbfs, 1)} dBFS` : ''}</span>` : null}
+        ${vs.phase && vs.phase !== 'idle' ? html`<span class="small" role="status" data-testid="verify-phase">${PHASE_TEXT[vs.phase] || vs.phase}${vs.step && vs.step.inputs ? ` · ${vs.step.inputs}` : ''}${(() => { const ck = checked; const lv = ck && ck.playing ? Math.max(...ck.outs.map((o) => ck.levelDbfsRms[o])) : null; return Number.isFinite(lv) ? ` · ${num(lv, 1)} dBFS` : ''; })()}</span>` : null}
       </div>
       ${vs.error && vs.error.text ? html`<${Msg} kind=${vs.error.code === 'verify-supervised-only' ? 'info' : 'error'} text=${vs.error.text} />` : null}
     </div>

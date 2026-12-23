@@ -4,6 +4,9 @@
 import { designIssue, issueCode } from '../issue-texts.js';
 import { legacyDriverId, legacyInputMap, topologyFromChannels, LEGACY_EDGES } from '../state/topology.js';
 import { legacyAlignmentKeys } from '../../contracts/session.js';
+import { fnv, inputsFingerprint, setupHash } from '../../contracts/dependencies.js';
+
+export { fnv };   // one implementation (contracts, US-011)
 
 export const TEMPLATES = ['dj', 'dj-lowlatency', 'live'];
 export const DEFAULT_VARIANTS = ['dj', 'live'];
@@ -38,12 +41,6 @@ export function modifiedPaths(preset, params, prefix = '') {
   return out;
 }
 
-/** Small deterministic hash (FNV-1a, hex) for inputsFingerprint. */
-export function fnv(str) {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
-  return h.toString(16).padStart(8, '0');
-}
 
 /**
  * Resolve the DesignParams of a variant from its preset + overrides and the session (architecture §4.2, §5.2):
@@ -145,9 +142,18 @@ export function verifyCompareOpts(params, session, opts) {
   return { ...opts, inputMap: legacyInputMap(session?.setup?.channels || []) };
 }
 
-export function fingerprint(params, measurements) {
-  const ev = params.measurementIds.map((id) => `${id}:${measurements[id]?.engineVersion ?? ''}`).join(',');
-  return fnv(JSON.stringify({ params, ev }));
+/** Setup hash of the session (architect §13.4): the topology (legacy sessions: their B' projection), rate and mic cal. */
+export function sessionSetupHash(session) {
+  const u = session?.setup;
+  if (!u) return '';
+  const topology = u.topology || (u.channels && u.channels.length ? topologyFromChannels(u.channels, u.timingRefOut) : null);
+  return setupHash({ topology, sampleRate: u.sampleRate ?? null, micCalId: u.micCalId ?? null });
+}
+
+/** US-011: THE inputsFingerprint from src/contracts/dependencies.js (resolved params + takes' engine versions + setup hash). */
+export function fingerprint(params, measurements, session = null) {
+  const ev = Object.fromEntries((params.measurementIds || []).map((id) => [id, measurements[id]?.engineVersion ?? '']));
+  return inputsFingerprint(params, ev, session ? sessionSetupHash(session) : '');
 }
 
 /** Short pre-ringing figure for a card: worst channel's preEnergy30msDb · onsetMs (onset < 2 ms → none). */
@@ -257,7 +263,7 @@ export function createDesignService({ store, db, toast, loadClient, newId = () =
     const st = get(), v = st.designs[id];
     if (!v || !v.result) return false;
     const p = currentParams(id);
-    return !!p && fingerprint(p, st.measurements) !== v.inputsFingerprint;
+    return !!p && fingerprint(p, st.measurements, st.session) !== v.inputsFingerprint;
   }
 
   async function runVariant(id) {
@@ -273,7 +279,7 @@ export function createDesignService({ store, db, toast, loadClient, newId = () =
       const result = await c.run(params);
       const { diagnostics, ...clean } = result || {};   // transient, never stored (architecture §4.3)
       void diagnostics;
-      const fp = fingerprint(params, get().measurements);
+      const fp = fingerprint(params, get().measurements, get().session);
       const rec = { ...get().designs[id], params, inputsFingerprint: fp, result: { ...clean, createdAt: clean.createdAt || new Date().toISOString() } };
       store.set((s2) => ({ ...s2, designs: { ...s2.designs, [id]: rec } }));
       if (db) await db.designs.put(rec);

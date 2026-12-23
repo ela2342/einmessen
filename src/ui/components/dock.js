@@ -3,7 +3,7 @@
 import { html } from '../html.js';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { useStore, services, setUi, store } from '../context.js';
-import { Button, KV, PLOT_CAPTIONS } from './ui.js';
+import { Button, KV, DASH_CAPTIONS } from './ui.js';
 import { MicMeter } from './meter.js';
 import { PositionList } from '../views/measure.js';
 import { PlotStack } from '../plot/stack.js';
@@ -11,7 +11,7 @@ import { FREQ_PRESETS, liveWindow, diffYRange } from '../plot/data.js';
 import { num, hhmm, int, ms as fmtMs, freqRange } from '../format.js';
 import { subscribeLive, limitedBands, splLabels } from '../services/live.js';
 import { engine } from '../services/engine.js';
-import { ladderNow, bandNow } from '../services/ladder.js';
+import { bandNow } from '../services/ladder.js';
 import { channelCurves } from '../analyze/compute.js';
 import { exportState, fitRange, resultNaming } from '../services/design.js';
 import { channelName } from '../plot/styles.js';
@@ -69,14 +69,12 @@ function SplBlock({ live, size }) {
   const big = slm ? slm[slot] : null;
   const others = SLOTS.filter((x) => x !== slot);
   const clip = slm?.clipAt;
-  const lad = useStore((s) => (s.audio.playing?.kind === 'ladder' ? s.ladder : null));
   const chs = useStore((s) => s.session?.setup?.channels || []);
-  const now = lad ? ladderNow(lad, chs.map((c) => c.out)) : null;
-  const ladName = now ? (chs.find((x) => x.out === now.out) || {}).name : null;
-  // ux-spec §5.6 dock: "● Ladder Sub · −41 dBFS · step 4/6"
-  const run = !a.playing ? null : a.playing.kind === 'measure' ? `● RUN ${a.playing.label.replace(/^Measure /, '')}`
-    : a.playing.kind === 'ladder' && now ? `● Ladder ${ladName || ''} · ${num(now.levelDbfs, 0)} dBFS · step ${now.step + 1}/${lad.steps.length}`
-      : `● ${a.playing.label}`;
+  // ux-spec §5.6 dock: "● Ladder Sub · −41 dBFS · step 4"; BUG-047: level and step only from the checked 'playing' event
+  const bn = bandNow(a.playing, a.checked, chs);
+  const run = !bn ? null : a.playing && a.playing.kind === 'measure' ? `● RUN ${a.playing.label.replace(/^Measure /, '')}`
+    : bn.stepText ? `● ${bn.label.replace(/^Level ladder/, 'Ladder')} · ${num(bn.levelDbfs, 0)} dBFS · ${bn.stepText}`
+      : `● ${bn.label}`;
   return html`<div class="dock-spl" data-testid="dock-spl">
     <div class="spl-label"><span data-tip="term.spl" data-term="term.spl" tabindex="0">${L[slot]}${slot !== 'ls' && slm ? ` since ${hhmm(slm.since)}` : ''}</span>
       ${slot !== 'ls' && open ? html`<button type="button" class="btn quiet small" aria-label="Reset Leq and peak" data-tip="ctl.spl-reset"
@@ -124,6 +122,20 @@ function ProgrammeMeter({ live }) {
 }
 
 /** §10.2.3 status tile: output, policy/cap, rate, cal, active variant + latency, design staleness (each line navigates). */
+/**
+ * ux-spec §10.2.6b: one Learning caption per dashboard tile/panel, dismissible per panel and remembered per browser
+ * (setting 'dashCaptionsHidden'). Pro mode shows none. Diff shares the RTA panel's dismissal.
+ */
+function DashCaption({ id }) {
+  const learning = useStore((s) => !!s.ui.learning);
+  const hidden = useStore((s) => s.ui.dashCaptionsHidden || {});
+  const key = id === 'diff' ? 'rta' : id;
+  if (!learning || hidden[key] || !DASH_CAPTIONS[id]) return null;
+  const hide = () => { const v = { ...hidden, [key]: true }; setUi({ dashCaptionsHidden: v }); services.db && services.db.setSetting('dashCaptionsHidden', v); };
+  return html`<div class="learn-caption dash-caption" data-testid=${`dash-caption-${id}`}><span>${DASH_CAPTIONS[id]}</span>
+    <button type="button" class="btn quiet mini caption-x" aria-label="Hide this hint" data-tip="term.learning-mode" data-tip-value="Hides this hint on this panel (remembered in this browser)." onClick=${hide}>✕</button></div>`;
+}
+
 function DashStatus() {
   const a = useStore((s) => s.audio);
   const session = useStore((s) => s.session);
@@ -142,7 +154,7 @@ function DashStatus() {
   }, [d && d.id, d && d.result && d.result.createdAt, tick]);
   const ex = exportState(d, records);
   return html`<div class="dash-status small">
-    <button type="button" class="dash-line" data-tip="term.dbfs-rms" onClick=${go('setup')}>${a.playing ? html`<span class="live">● PLAYING · ${(() => { const b = bandNow(a.playing, store.get().ladder); return `${b.label} · ${num(b.levelDbfs, 1)} dBFS${b.stepText ? ` (${b.stepText})` : ''}`; })()}</span>` : '○ Output off'} <span class="dim">· ${a.governor.policy === 'strict' ? 'strict' : 'owner unlock'} · cap ${num(a.governor.capDbfs, 0)}</span></button>
+    <button type="button" class="dash-line" data-tip="term.dbfs-rms" onClick=${go('setup')}>${(() => { const b = bandNow(a.playing, a.checked, session.setup.channels || []); return b ? html`<span class="live" data-testid="dash-playing">● PLAYING · ${b.label} · ${b.checked ? `${num(b.levelDbfs, 1)} dBFS${b.perOut.length > 1 ? ' max' : ''}${b.stepText ? ` (${b.stepText})` : ''}` : '— between steps'}</span>` : '○ Output off'; })()} <span class="dim">· ${a.governor.policy === 'strict' ? 'strict' : 'owner unlock'} · cap ${num(a.governor.capDbfs, 0)}</span></button>
     <button type="button" class="dash-line" data-tip="term.sample-rate" onClick=${go('setup')}>${a.openInfo ? `${int(a.openInfo.sampleRate)} Hz` : 'audio closed'} · Cal ${session.setup.micCalId ? '✓' : '—'}</button>
     <button type="button" class="dash-line" data-tip="term.variant" onClick=${go('design')}>${d ? `Variant ${d.label}${lat !== null ? ` · latency ${fmtMs(lat)}` : ''}` : 'No variant yet'}</button>
     <button type="button" class="dash-line" data-tip="term.variant" onClick=${go('design')}>${!d?.result ? 'Design —' : stale ? html`<span class="warn">Design ↻ stale</span>` : html`<span class="ok">Design ✓ current</span>`}</button>
@@ -176,7 +188,6 @@ export function Dock() {
   const adapterKind = useStore((s) => s.audio.adapterKind);
   const hasSession = useStore((s) => !!s.session);
   const route = useStore((s) => s.route);
-  const learning = useStore((s) => !!s.ui.learning);
   const ctxKey = useStore((s) => `${s.route}|${s.design.selectedId}|${s.design.compareId}|${Object.keys(s.designs || {}).length}|${(s.session?.designIds || []).join(',')}|${Object.values(s.designs || {}).map((d) => d.result?.createdAt).join(',')}`);
   const [live, setLive] = useState(null);
   const splSetting = useStore((s) => s.ui.spl || SPL_DEFAULT);
@@ -244,12 +255,11 @@ export function Dock() {
   const runStimulus = useStore((s) => (s.measure.phase === 'playing' || s.measure.phase === 'countdown' ? s.measure.monitor?.stimulus : null));
   // UX R4: the playing output's "output (digital)" line also for pink programs (level check, identify, ladder steps)
   const pinkKey = useStore((s) => {
-    const pl = s.audio.playing;
+    const pl = s.audio.playing, ck = s.audio.checked;
     if (!pl || !['levelCheck', 'identify', 'ladder', 'liveTf'].includes(pl.kind)) return null;   // liveTf: periodic pink, same spectrum
-    const cur = pl.kind === 'ladder' ? ladderNow(s.ladder, (s.session?.setup?.channels || []).map((c) => c.out)) : null;
-    if (pl.kind === 'ladder' && !cur) return null;
-    const out = cur ? cur.out : pl.outs[0];
-    const lvl = cur ? cur.levelDbfs : pl.levelDbfs;
+    if (!ck || !ck.playing || !ck.outs.length) return null;   // BUG-047: the line follows the checked program only
+    const out = ck.ladderStep ? ck.ladderStep.out : ck.outs[0];
+    const lvl = ck.levelDbfsRms[out];
     const ch = (s.session?.setup?.channels || []).find((c) => c.out === out);
     return Number.isFinite(lvl) ? `${out}|${lvl}|${ch?.stimulusHpHz ?? ''}` : null;
   });
@@ -348,10 +358,10 @@ export function Dock() {
       : html`<div class="lane-empty dim small">No design yet — the response (measured, predicted, target) appears here after Design.</div>`;
     return html`<section class="dock max dashboard" aria-label="Dashboard" data-testid="dashboard">
       <div class="dash-tiles">
-        <div class="dash-tile spl-tile"><${SplBlock} live=${live} size="max" />${learning ? html`<div class="learn-caption" data-testid="dash-caption-spl">${PLOT_CAPTIONS.spl}</div>` : null}</div>
+        <div class="dash-tile spl-tile"><${SplBlock} live=${live} size="max" /><${DashCaption} id="spl" /></div>
         <div class="dash-tile"><div class="tile-title" data-tip="ctl.mic-meter" tabindex="0">Meters</div><${MicMeter} guide=${false} />
-          <${ProgrammeMeter} live=${live} />${learning ? html`<div class="learn-caption" data-testid="dash-caption-meters">${PLOT_CAPTIONS.meters}</div>` : null}</div>
-        <div class="dash-tile"><div class="tile-title" data-tip="term.monitor-dock" tabindex="0">Status</div><${DashStatus} /></div>
+          <${ProgrammeMeter} live=${live} /><${DashCaption} id="meters" /></div>
+        <div class="dash-tile"><div class="tile-title" data-tip="term.monitor-dock" tabindex="0">Status</div><${DashCaption} id="status" /><${DashStatus} /></div>
       </div>
       <div class="dash-body">
         <div class="dash-plots">
@@ -365,7 +375,7 @@ export function Dock() {
               ev=${() => (diffMode ? pd : live?.rta)}
               why=${diffMode ? (diffReady ? null : 'Wait until the Diff is running.') : (open && live?.rta ? null : 'Open audio first: there is no live spectrum to freeze.')} /></div>
             <${SnapshotChips} mode=${diffMode ? 'diff' : 'rta'} />
-            ${learning ? html`<div class="learn-caption" data-testid="dash-caption-rta">${diffMode ? PLOT_CAPTIONS.diff : PLOT_CAPTIONS.rta}</div>` : null}
+            <${DashCaption} id=${diffMode ? 'diff' : 'rta'} />
             <div class="dash-plot">${diffMode ? diffPlot : livePlot}</div></div>
           <div class="dash-panel"><div class="tile-title resp-head"><span data-tip="term.context-lane" tabindex="0">Response</span><span class="dim small resp-of">· ${ctx ? ctx.label : '—'}</span>
             ${ctx ? html`<select class="select slim" aria-label="Response driver" data-tip="term.context-lane" value=${respDriver} onChange=${(e) => setRespDriver(e.target.value)}>
@@ -373,10 +383,10 @@ export function Dock() {
               <div class="segmented mini" role="group" aria-label="Response traces">${[['measured', 'Measured avg'], ['predicted', 'Predicted'], ['target', 'Target']].map(([k, l]) => html`<button type="button" aria-pressed=${!!respShow[k]}
                 data-tip="term.context-lane" onClick=${() => setRespShow({ ...respShow, [k]: !respShow[k] })}>${l}</button>`)}</div>
               ${dr ? html`<span class="num small resp-dev" data-tip="metric.fit" tabindex="0" data-testid="dash-deviation">Predicted vs target ±${num((dr.mx - dr.mn) / 2, 1)} dB (${freqRange(dr.lo, dr.hi)})</span>` : null}` : null}</div>
-            ${learning ? html`<div class="learn-caption" data-testid="dash-caption-response">${ctx && respShow.target ? PLOT_CAPTIONS.mag : PLOT_CAPTIONS.magNoTarget}</div>` : null}
+            <${DashCaption} id="response" />
             <div class="dash-plot">${respPlot}</div></div>
         </div>
-        <aside class="dash-positions" aria-label="Positions"><${PositionList} /></aside>
+        <aside class="dash-positions" aria-label="Positions"><${PositionList} caption=${html`<${DashCaption} id="positions" />`} /></aside>
       </div>
     </section>`;
   }

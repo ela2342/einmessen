@@ -189,24 +189,47 @@ test('shortWhat: engine ladderCheck reasons → short chip text', async () => {
   assert.equal(shortWhat('output 3 was not part of the ladder'), 'output 3 not in the ladder');
 });
 
-test('§5.6 dock: ladderNow gives the step playing now (next output after the last step)', async () => {
-  const { ladderNow } = await import('../../../src/ui/services/ladder.js');
-  const steps = [-50, -45, -40, -35];
-  assert.deepEqual(ladderNow({ steps, current: { out: 0, step: 0 } }, [0, 1, 2]), { out: 0, step: 0, levelDbfs: -50 });
-  assert.deepEqual(ladderNow({ steps, current: { out: 0, step: 2 } }, [0, 1, 2]), { out: 0, step: 2, levelDbfs: -40 });
-  assert.deepEqual(ladderNow({ steps, current: { out: 0, step: 4 } }, [0, 1, 2]), { out: 1, step: 0, levelDbfs: -50 });
-  assert.equal(ladderNow({ steps, current: { out: 2, step: 4 } }, [0, 1, 2]), null);
+test('BUG-047 (AD §35 LD-1/2/4): the band shows only the governor-checked program, never UI intent or inferred steps', async () => {
+  const { bandNow, bandOutsText } = await import('../../../src/ui/services/ladder.js');
+  const chans = [{ out: 0, name: 'Main L', role: 'L' }, { out: 1, name: 'Main R', role: 'R' }, { out: 2, name: 'Sub', role: 'Sub' }];
+  // the UI registered the ladder with its TARGET level −35; the engine plays −50 on out 0
+  const playing = { kind: 'ladder', label: 'Level ladder', outs: [0, 1, 2], names: ['Main L', 'Main R', 'Sub'], channels: ['L', 'R', 'Sub'], levelDbfs: -35, durationS: 37 };
+  const step = Object.freeze({ playing: true, kind: 'pink', outs: [0], levelDbfsRms: { 0: -50 }, ladderStep: { out: 0, levelDbfs: -50, index: 1, hpHz: null, verify: false, probe: false } });
+  const b = bandNow(playing, step, chans);
+  assert.equal(b.levelDbfs, -50, 'never the registered −35');
+  assert.equal(b.label, 'Level ladder Main L');
+  assert.equal(b.stepText, 'step 1');
+  assert.deepEqual(b.outs, [0]); assert.deepEqual(b.names, ['Main L']); assert.equal(b.checked, true);
+  // between steps (playing:false → checked null): no level at all, not the target
+  const gap = bandNow(playing, null, chans);
+  assert.equal(gap.levelDbfs, null); assert.equal(gap.checked, false); assert.equal(gap.label, 'Level ladder');
+  // LD-4: a verify-ladder step and the tweeter probe
+  assert.equal(bandNow(playing, { ...step, ladderStep: { ...step.ladderStep, verify: true } }, chans).label, 'Verify ladder Main L');
+  const probe = bandNow(playing, { ...step, outs: [1], levelDbfsRms: { 1: -50 }, ladderStep: { out: 1, levelDbfs: -50, index: 1, hpHz: 900, verify: true, probe: true } }, chans);
+  assert.equal(probe.stepText, 'tweeter probe'); assert.equal(probe.hpHz, 900);
+  // multi-output program: the band shows the max, the tooltip lists every output
+  const plan = { playing: true, kind: 'plan', planKind: 'design', outs: [0, 1, 2], levelDbfsRms: { 0: -45, 1: -46, 2: -48 } };
+  const m = bandNow({ kind: 'measure', label: 'Measure P1', outs: [0, 1, 2], levelDbfs: -30, durationS: 36 }, plan, chans);
+  assert.equal(m.levelDbfs, -45); assert.equal(m.label, 'Measure P1');
+  assert.equal(bandOutsText(m, (x) => x.toFixed(1)), 'Main L -45.0 · Main R -46.0 · Sub -48.0 dBFS RMS');
+  // engine output the UI never registered: still shown (never hide sound)
+  const orphan = bandNow(null, { playing: true, kind: 'pink', outs: [5], levelDbfsRms: { 5: -50 } }, chans);
+  assert.equal(orphan.label, 'Pink noise'); assert.equal(orphan.levelDbfs, -50); assert.deepEqual(orphan.names, ['out 6']);
+  assert.equal(bandNow(null, null, chans), null);
+  assert.equal(bandNow(null, { playing: false, reason: 'ended' }, chans), null);
 });
 
-test('UX P0-2: the output band shows what plays now (ladder: current output + step, not the target level)', async () => {
-  const { bandNow } = await import('../../../src/ui/services/ladder.js');
-  const playing = { kind: 'ladder', label: 'Level ladder', outs: [0, 1, 2], names: ['L', 'R', 'Sub'], channels: ['L', 'R', 'Sub'], levelDbfs: -35 };
-  const steps = [-50, -45, -40, -35];
-  assert.deepEqual(bandNow(playing, { steps, current: { out: 0, step: 0 } }), { label: 'Level ladder L', levelDbfs: -50, outs: [0], names: ['L'], roles: ['L'], stepText: 'step 1/4 → −35' });
-  assert.equal(bandNow(playing, { steps, current: { out: 0, step: 4 } }).label, 'Level ladder R', 'after the last step of L the next output plays');
-  assert.equal(bandNow(playing, { steps, current: { out: 1, step: 2 } }).levelDbfs, -40);
-  const lc = { kind: 'level-check', label: 'Level check L', outs: [0], names: ['L'], channels: ['L'], levelDbfs: -45 };
-  assert.deepEqual(bandNow(lc, null), { label: 'Level check L', levelDbfs: -45, outs: [0], names: ['L'], roles: ['L'], stepText: null });
+test('BUG-047: the audio service mirrors the adapter playing event into audio.checked (mock adapter)', async () => {
+  const { createMockAdapter } = await import('../../../src/ui/services/mock-adapter.js');
+  const store = createStore(initialState());
+  const a = createMockAdapter();
+  const audio = createAudioService({ store, toast: () => {}, adapter: a, adapterSource: 'mock' });
+  audio.init(a, 'mock');
+  await a.open({ outputId: 'mock-bh16', inputId: 'mock-umik' }); a.governor.arm('k');
+  const pb = a.play({ signalType: 'pink', channels: [1], levelsDbfs: { 1: -52 }, maxDurationS: 1 });
+  assert.deepEqual(store.get().audio.checked.levelDbfsRms, { 1: -52 });
+  pb.stop();
+  assert.equal(store.get().audio.checked, null);
 });
 
 test('UX §14 P1-6: lastRunSummary / runVerdict', async () => {
