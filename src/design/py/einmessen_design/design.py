@@ -30,6 +30,30 @@ def _f32(a):
     return np.asarray(a, dtype=np.float32)
 
 
+def is_unverified(m):
+    """engine-spec E-26c: analysis.verification == 'unverified' (no field, e.g. REW imports → verified, A8)."""
+    return ((m.get("analysis") or {}).get("verification")) == "unverified"
+
+
+def filter_unverified(ms, params):
+    """F-120: unverified takes are excluded unless params.measurementOverrides[id].useUnverified.
+    Returns (kept, usedUnverified, excludedUnverified)."""
+    ov = params.get("measurementOverrides") or {}
+    kept, used, excl = [], [], []
+    for m in ms:
+        if is_unverified(m):
+            rec = {"measurementId": m["id"], "positionId": m["positionId"],
+                   "reasons": list((m.get("analysis") or {}).get("verificationReasons") or [])}
+            if (ov.get(m["id"]) or {}).get("useUnverified"):
+                used.append(rec)
+                kept.append(m)
+            else:
+                excl.append(rec)
+            continue
+        kept.append(m)
+    return kept, used, excl
+
+
 def _select(measurements, params):
     ids = params.get("measurementIds") or []
     if ids:
@@ -42,6 +66,11 @@ def _select(measurements, params):
         ms = list(measurements)
     if not ms:
         raise ValueError("no measurements")
+    ms, used_unv, excl_unv = filter_unverified(ms, params)
+    if not ms:
+        raise ValueError(f"no-usable-take: no usable measurement left; {len(excl_unv)} unverified take(s) "
+                         f"were excluded ({', '.join(e['positionId'] for e in excl_unv)}). Re-measure, or include them "
+                         "explicitly (measurementOverrides[id].useUnverified, F-120)")
     srs = {m["sampleRate"] for m in ms}
     if len(srs) != 1:
         raise ValueError(f"mixed sample rates: {sorted(srs)}")
@@ -53,7 +82,7 @@ def _select(measurements, params):
             raise ValueError(f"measurement {m['id']}: kind 'verify' can never be a design input (US-012)")
         if (m.get("cal") or {}).get("applied"):
             raise ValueError(f"measurement {m['id']}: already calibrated; measurements must be raw (D-016)")
-    return ms, srs.pop()
+    return ms, srs.pop(), used_unv, excl_unv
 
 
 def _peak_time(ch, t0, sr):
@@ -150,7 +179,7 @@ def analyse(measurements, params, mic_cal=None, cache=None):
     window on the FFT grid (bit-identical to design_fir.fr()). Whether it is used is decided by params.micCalId.
     cache: optional dict kept by the caller for one fixed (measurements, mic_cal) pair; windowed spectra are reused
     across runs whose FFT size, sample rate, IR window and calibration agree."""
-    ms, sr = _select(measurements, params)
+    ms, sr, used_unv, excl_unv = _select(measurements, params)
     plan = topology.resolve(params)
     _check_fixed_options(params)
     cal = _resolve_cal(params, mic_cal)
@@ -237,7 +266,7 @@ def analyse(measurements, params, mic_cal=None, cache=None):
         low = [d for d in c["drivers"] if plan.kind(d) == "sub"]
         R_self[c["id"]] = rolloff.rolloff_model(M[low[0]], c["T"], grid, params["phaseCorrection"]) if low else None
     first = comps[0]
-    return dict(grid=grid, measurements=ms, positions=positions, plan=plan, drivers=drivers, X=X, M=M, S=S,
+    return dict(usedUnverified=used_unv, excludedUnverified=excl_unv, grid=grid, measurements=ms, positions=positions, plan=plan, drivers=drivers, X=X, M=M, S=S,
                 comps=comps, comp_of=comp_of, T=first["T"], L0=first["L0"], levels=levels, dips=dips,
                 dipMask=dip_mask, levelMask=use_mask, C=C, R_self=R_self[first["id"]], R_by_comp=R_self,
                 bands=bands, bandInfo=band_info, validFrom=valid_from, bandWarnings=band_warnings, tPeak=t_peak, averager=avg, widths=widths, cal=cal)
@@ -389,6 +418,19 @@ def design(measurements, params, mic_cal=None, internal=False, cache=None, diagn
     f, n = grid.f, grid.n
     legacy = not params.get("topology")
     warnings = list(plan.warnings) + list(a["bandWarnings"])
+    if a["usedUnverified"]:                                             # F-121
+        u = a["usedUnverified"]
+        warnings.append(f"design-uses-unverified-take: This design uses {len(u)} take(s) whose clock-slip check was "
+                        f"inconclusive ({', '.join(x['positionId'] for x in u)}). A hidden sample slip would distort the "
+                        "separation, mainly above 1 kHz. Re-measure these positions for a verified result.")
+    if a["excludedUnverified"]:
+        e = a["excludedUnverified"]
+        warnings.append(f"unverified-takes-excluded: {len(e)} unverified take(s) were excluded "
+                        f"({', '.join(x['positionId'] for x in e)}); the design uses the remaining positions (F-120)")
+    known = {m["id"] for m in measurements}
+    for mid in (params.get("measurementOverrides") or {}):
+        if mid not in known:
+            warnings.append(f"override-unknown-measurement: measurementOverrides refers to {mid}, which is not loaded")
 
     for d, c in a["C"].items():
         if np.max(c) > 0:
@@ -661,6 +703,7 @@ def design(measurements, params, mic_cal=None, internal=False, cache=None, diagn
         "schemaVersion": 1, "designVersion": DESIGN_VERSION, "params": params,
         "createdAt": None, "runtimeMs": None,
         "positions": list(a["positions"]),
+        "unverifiedTakes": {"used": a["usedUnverified"], "excluded": a["excludedUnverified"]},   # F-120 (D-047)
         "micCal": None if cal is None else {"id": cal.get("id", params.get("micCalId")), "sha256": cal.get("sha256"),
                                             "orientation": cal.get("orientation")},
         "grid": {"f": _f32(grid.fl)},

@@ -16,7 +16,7 @@ tolerance ±0.25 ms (informational if the mic is not at P). Polarity: sign(Re Σ
 import numpy as np
 
 from . import spectra, topology
-from .design import DESIGN_VERSION, _driver_spectra, _peak_time, _resolve_cal
+from .design import DESIGN_VERSION, _driver_spectra, _peak_time, _resolve_cal, filter_unverified
 from .grid import make_grid
 from .predict import group_delay_ms
 from .smoothing import db_pow, smooth
@@ -27,6 +27,8 @@ NOTES = {
     "no-snr": "The verify measurement carries no noise estimate (sigma2Raw): no SNR exclusion applied.",
     # 'input-unmatched' is built with the ids at hand (see compare_verify)
     "timing-informational": "The mic is not at the design position: timing is informational only.",
+    "take-unverified": "The design measurement at this position is unverified (inconclusive clock-slip check) and is not "
+                       "used: compared with the predicted average instead. Re-measure, or include it explicitly.",
     "polarity-inconclusive": "Polarity could not be judged at a crossover (|ρ| < 0.3); see the magnitude check.",
 }
 DEV_TOL_DB, TIMING_TOL_MS, SNR_MIN_DB, NULL_DB = 1.5, 0.25, 20.0, 10.0
@@ -56,7 +58,7 @@ def _note(code):
     return {"code": code, "text": NOTES[code]}
 
 
-def _take(measurements, position_id, measurement_id):
+def _take(measurements, position_id, measurement_id, params=None):
     if measurement_id is not None:
         ms = [m for m in measurements if m["id"] == measurement_id]
         if not ms:
@@ -70,6 +72,8 @@ def _take(measurements, position_id, measurement_id):
     m = ms[0]
     if m.get("kind", "design") == "verify":
         raise ValueError(f"predict: measurement {m['id']} is a verify measurement, not a design input")
+    if params is not None and not filter_unverified([m], params)[0]:
+        return "unverified"                                             # F-120: not a predict take without override
     return m
 
 
@@ -130,9 +134,9 @@ def _xo_edges(plan, inp):
 
 def _prediction(measurements, params, filters, mic_cal, position_id, measurement_id, cache):
     """Complex Z_i per input at the take (+ context), or None if there is no take."""
-    m = _take(measurements, position_id, measurement_id)
-    if m is None:
-        return None
+    m = _take(measurements, position_id, measurement_id, params)
+    if m is None or m == "unverified":
+        return m
     plan = topology.resolve(params)
     cal = _resolve_cal(params, mic_cal)
     grid = make_grid(params, m["sampleRate"])
@@ -176,6 +180,9 @@ def predict_at(measurements, params, filters, mic_cal, position_id, measurement_
                predicted_average=None, grid_f=None, design_mic_cal=None):
     """PredictResult (architecture §13.5). filters: DesignResult.filters (float32 taps, preDelaySamples)."""
     pz = _prediction(measurements, params, filters, mic_cal, position_id, measurement_id, cache)
+    extra_notes = []
+    if pz == "unverified":
+        pz, extra_notes = None, [_note("take-unverified")]
     if pz is None:
         if predicted_average is None or grid_f is None:
             raise ValueError(f"predict: no design measurement at position {position_id!r} and no predictedAverage")
@@ -190,7 +197,8 @@ def predict_at(measurements, params, filters, mic_cal, position_id, measurement_
         return {"schemaVersion": 1, "source": "average", "positionId": position_id, "measurementId": None,
                 "designVersion": DESIGN_VERSION, "grid": {"f": _f32(fl)},
                 "inputs": {k: dict(curve) for k in keys},
-                "drivers": None, "timing": None, "micCal": design_mic_cal, "notes": [_note("average-no-take")]}
+                "drivers": None, "timing": None, "micCal": design_mic_cal,
+                "notes": extra_notes + [_note("average-no-take")]}
     grid, plan = pz["grid"], pz["plan"]
     inputs, timing = {}, {}
     for i, z in pz["Z"].items():
@@ -254,6 +262,9 @@ def compare_verify(measurements, design, mic_cal, verify_measurement, position_i
     pos = position_id or vm["positionId"]
     pz = _prediction(measurements, params, filters, mic_cal, pos, measurement_id, cache)
     notes = []
+    if pz == "unverified":
+        pz = None
+        notes.append(_note("take-unverified"))
     plan = topology.resolve(params)
     cal = _resolve_cal(params, mic_cal)
     grid = pz["grid"] if pz else make_grid(params, vm["sampleRate"])
