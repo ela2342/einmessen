@@ -31,6 +31,35 @@ const T = {
     action: { label: 'Choose roll-off profile', kind: 'rolloff' },
     short: 'LF phase correction off',   // UX §14 P1-8: the variant card's form; the toolbar row shows the full text
   },
+  // D-048 / D-047 (ux-spec §6.2 v1.33): position count and unverified takes; all navigate to Measure
+  'few-positions': {
+    sev: 'warning', parse: (s) => ({ n: pick(/few-positions:\s*(\d+)/, s) }),
+    text: (p) => `Fewer than 3 measurement positions${p.n ? ` (${p.n})` : ''}. The correction may follow interference that only exists at those points. Measure 5–7 positions within about 50 cm of the head.`,
+    short: 'few positions', action: { label: 'Go to Measure', kind: 'measure' },
+  },
+  'positions-recommended': {
+    sev: 'info', parse: (s) => ({ n: pick(/positions-recommended:\s*(\d+)/, s) }),
+    text: (p) => `5–7 positions recommended${p.n ? ` (this design has ${p.n})` : ''}.`,
+    short: '5–7 positions recommended', action: { label: 'Go to Measure', kind: 'measure' },
+  },
+  'design-uses-unverified-take': {
+    sev: 'warning', parse: (s) => ({ n: pick(/uses (\d+) take/, s), pos: pick(/inconclusive \(([^)]*)\)/, s) }),
+    text: (p) => `This design uses ${p.n || 'an'} unverified take${p.n && p.n !== '1' ? 's' : ''}${p.pos ? ` (${p.pos})` : ''}: their clock-slip check was inconclusive. Measure those positions again if you can.`,
+    short: 'uses unverified takes', action: { label: 'Go to Measure', kind: 'measure' },
+  },
+  'unverified-takes-excluded': {
+    sev: 'warning', parse: (s) => ({ n: pick(/excluded:\s*(\d+)/, s), pos: pick(/were excluded \(([^)]*)\)/, s) }),
+    text: (p) => `${p.n || 'Some'} unverified take${p.n === '1' ? ' was' : 's were'} left out${p.pos ? ` (${p.pos})` : ''}. Measure those positions again, or use a take anyway (Measure → take menu).`,
+    short: 'unverified takes left out', action: { label: 'Go to Measure', kind: 'measure' },
+  },
+  'no-usable-take': {
+    sev: 'error', parse: (s) => ({ n: pick(/(\d+) unverified take/, s), pos: pick(/were excluded \(([^)]*)\)/, s) }),
+    text: (p) => `No usable take: the remaining take${p.n === '1' ? ' is' : 's are'} unverified${p.pos ? ` (${p.pos})` : ''}. Measure again, or use a take anyway.`,
+    short: 'no usable take', action: { label: 'Go to Measure', kind: 'measure' },
+  },
+  'override-unknown-measurement': {
+    sev: 'info', text: () => 'A "use anyway" choice names a take that is no longer a design input; it is ignored.',
+  },
   'rolloff-self-with-cluster': {
     sev: 'warning',
     text: () => 'The roll-off model comes from the bass-weighted head-cluster average. A profile from a broad, clean measurement is usually more reliable.',

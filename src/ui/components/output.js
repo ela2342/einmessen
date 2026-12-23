@@ -60,8 +60,8 @@ export function OutputPanel() {
     return html`<div class="output-panel live" data-testid="output-band" data-state="playing" data-checked=${b.checked ? 'true' : 'false'} data-tip="term.dbfs-rms" tabindex="0"
       data-tip-value=${`${b.label}${b.stepText ? ` (${b.stepText}${b.hpHz ? `, high-passed at ${num(b.hpHz, 0)} Hz` : ''})` : ''}: ${outsTip}${p ? `, ${clock(el)} of ${clock(p.durationS)}` : ''}`}>
       <span class="state"><span aria-hidden="true">●</span> PLAYING</span><span class="state-label">· ${bandLabel(b)}</span>
-      <span class="chips">${b.roles.map((r, i) => html`<span class=${`chip ch ${chClass(r)}`}>${b.names[i]}</span>`)}</span>
-      <span class="lvl" data-testid="output-band-level">${b.checked ? html`<span class="num">${num(b.levelDbfs, 1)}</span><span class="unit"> dBFS RMS</span>${b.perOut.length > 1 ? html` <span class="dim small">max</span>` : null}${b.stepText ? html` <span class="dim small">(${b.stepText})</span>` : null}`
+      <span class=${`chips${b.roles.length > 1 ? ' multi' : ''}`}>${b.roles.map((r, i) => html`<span class=${`chip ch ${chClass(r)}`}>${b.names[i]}</span>`)}</span>
+      <span class="lvl" data-testid="output-band-level">${b.checked ? html`<span class="num">${num(b.levelDbfs, 1)}</span><span class="unit"> dBFS RMS</span>${b.perOut.length > 1 ? html` <span class="dim small lvl-max">max</span>` : null}${b.stepText ? html` <span class="dim small">(${b.stepText})</span>` : null}`
         : html`<span class="num">—</span><span class="dim small"> between steps</span>`}</span>
       <span class="dim small cap-sep" data-tip="term.hard-cap" tabindex="0">cap <span class="num">${num(g.capDbfs, 0)}</span></span>
       ${p ? html`<span class="bar" aria-hidden="true"><span style=${`width:${(100 * el / p.durationS).toFixed(1)}%`}></span></span>

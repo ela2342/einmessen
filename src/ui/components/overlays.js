@@ -81,7 +81,14 @@ function DeletePositionDialog({ id }) {
     const st = store.get();
     const ids = Object.values(st.measurements).filter((m) => m.positionId === id).map((m) => m.id);
     store.set((x) => { const measurements = { ...x.measurements }; for (const i of ids) delete measurements[i]; return { ...x, measurements }; });
-    services.session.update((s) => ({ ...s, positions: s.positions.filter((q) => q.id !== id), measurementIds: s.measurementIds.filter((i) => !ids.includes(i)) }));
+    services.session.update((s) => {
+      const n = { ...s, positions: s.positions.filter((q) => q.id !== id), measurementIds: s.measurementIds.filter((i) => !ids.includes(i)) };
+      if (s.takeOverrides) {   // D-047: deleting a take removes its use-anyway entry (architect)
+        const t = Object.fromEntries(Object.entries(s.takeOverrides).filter(([k]) => !ids.includes(k)));
+        if (Object.keys(t).length) n.takeOverrides = t; else delete n.takeOverrides;
+      }
+      return n;
+    });
     if (services.db) for (const i of ids) await services.db.measurements.delete(i);
   };
   return html`<${Dialog} heading=${`Delete ${id}`} onClose=${close} footer=${html`

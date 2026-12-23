@@ -6,7 +6,7 @@
 
 import { writeZip, readZip } from './zip.js';
 import { stripDiagnostics } from './strip.js';
-import { ID_REFERENCES, validateSession, validateMicCal, validateTrace } from '../contracts/session.js';
+import { ID_REFERENCES, validateSession, validateMicCal, validateTrace, remapKeyRefs } from '../contracts/session.js';
 import { validateMeasurement } from '../contracts/measurement.js';
 
 export const SESSION_FORMAT = 'einmessen-session';
@@ -172,31 +172,26 @@ function validateImport(d) {
 
 // ---------------------------------------------------------------------------------------------------------------- ids
 
-function getPath(obj, parts, visit, visitKey = null) {
+function getPath(obj, parts, visit) {
   if (obj === null || obj === undefined) return;
   const [head, ...rest] = parts;
-  // 'x{}' (last part only) = the KEYS of the map at x are ids (D-047 params.measurementOverrides{measurementId: …})
-  if (!rest.length && head.endsWith('{}')) {
-    const m = obj[head.slice(0, -2)];
-    if (visitKey && m && typeof m === 'object' && !Array.isArray(m)) visitKey(m);
-    return;
-  }
   const many = head.endsWith('[]'), key = many ? head.slice(0, -2) : head;
   if (!rest.length) {
     if (many) { const arr = obj[key]; if (Array.isArray(arr)) arr.forEach((v, i) => visit(arr, i, v)); }
     else if (key in obj) visit(obj, key, obj[key]);
     return;
   }
-  if (many) { const arr = obj[key]; if (Array.isArray(arr)) arr.forEach((el) => getPath(el, rest, visit, visitKey)); }
-  else getPath(obj[key], rest, visit, visitKey);
+  if (many) { const arr = obj[key]; if (Array.isArray(arr)) arr.forEach((el) => getPath(el, rest, visit)); }
+  else getPath(obj[key], rest, visit);
 }
 
-function forEachRef(data, visit, visitKey = null) {
+/** Value references only; map-KEY references ('…{}', D-047) go through contracts remapKeyRefs in remapIds. */
+function forEachRef(data, visit) {
   // exports records (§13.4): until src/contracts lists them, remap their own fields here
   const refs = { ...ID_REFERENCES, ...(ID_REFERENCES.exports ? {} : { exports: ['id', 'sessionId', 'designId'] }) };
   for (const [kind, paths] of Object.entries(refs)) {
     const list = kind === 'session' ? [data.session] : data[kind] || [];
-    for (const rec of list) for (const p of paths) getPath(rec, p.split('.'), visit, visitKey);
+    for (const rec of list) for (const p of paths) if (!p.endsWith('{}')) getPath(rec, p.split('.'), visit);
   }
 }
 
@@ -207,7 +202,11 @@ export function remapIds(data, existingIds, newId) {
   const idMap = new Map();
   for (const id of own) if (typeof id === 'string' && has(id) && !idMap.has(id)) idMap.set(id, newId());
   if (!idMap.size) return idMap;
-  forEachRef(data, (holder, key, v) => { if (typeof v === 'string' && idMap.has(v)) holder[key] = idMap.get(v); },
-    (map) => { for (const k of Object.keys(map)) if (idMap.has(k)) { map[idMap.get(k)] = map[k]; delete map[k]; } });   // map-key references
+  forEachRef(data, (holder, key, v) => { if (typeof v === 'string' && idMap.has(v)) holder[key] = idMap.get(v); });
+  // D-047: map-KEY references (params.measurementOverrides{measurementId: …}) via the one contracts implementation
+  for (const [kind, paths] of Object.entries(ID_REFERENCES)) {
+    const list = kind === 'session' ? [data.session] : data[kind] || [];
+    for (const p of paths) if (p.endsWith('{}')) for (const rec of list) remapKeyRefs(rec, p, idMap);
+  }
   return idMap;
 }

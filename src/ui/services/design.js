@@ -5,7 +5,7 @@ import { designIssue, issueCode } from '../issue-texts.js';
 import { legacyDriverId, legacyInputMap, topologyFromChannels, LEGACY_EDGES } from '../state/topology.js';
 import { legacyAlignmentKeys } from '../../contracts/session.js';
 import { fnv, inputsFingerprint, setupHash } from '../../contracts/dependencies.js';
-import { activeMeasurements } from '../state/takes.js';
+import { activeMeasurements, takeValidity } from '../state/takes.js';
 
 export { fnv };   // one implementation (contracts, US-011)
 
@@ -47,12 +47,31 @@ export function modifiedPaths(preset, params, prefix = '') {
  * Resolve the DesignParams of a variant from its preset + overrides and the session (architecture §4.2, §5.2):
  * measurements of included positions, channels from the map, mic cal, bass-cluster tags → weighting.bass.positions.
  */
+/**
+ * D-047: has the user chosen to use this (unverified) take in designs anyway? The ONE place that knows where that choice is
+ * stored: session.takeOverrides {[measurementId]: {useUnverified: true}} (architect, §11.2: session-level user data;
+ * measurement records stay immutable engine results).
+ */
+export function takeUseAnyway(session, id) { return !!(session && session.takeOverrides && session.takeOverrides[id] && session.takeOverrides[id].useUnverified === true); }
+
+/** Session with the use-anyway choice for take `id` set (on) or removed (off). Pure. */
+export function withTakeUseAnyway(session, id, on) {
+  const t = { ...(session.takeOverrides || {}) };
+  if (on) t[id] = { useUnverified: true }; else delete t[id];
+  const { takeOverrides, ...rest } = session; void takeOverrides;
+  return Object.keys(t).length ? { ...rest, takeOverrides: t } : rest;
+}
+
 export function resolveParams(variant, preset, session, measurements) {
   const p = deepMerge(clone(preset), variant.overrides || {});
   const included = new Set(session.positions.filter((x) => !x.excluded).map((x) => x.id));
   // US-011: only the ACTIVE take of each included position is a design input (older takes stay in the session)
-  const ms = Object.values(activeMeasurements(session, measurements)).filter((m) => m.status === 'ok' && m.kind !== 'verify' && included.has(m.positionId));
+  const ms = Object.values(activeMeasurements(session, measurements)).filter((m) => m.status === 'ok' && m.kind !== 'verify' && included.has(m.positionId)
+    && takeValidity(session, m)?.state !== 'invalid');   // US-011 step 2: an invalid take (rate/driver/chain gain changed) is no input
   p.measurementIds = ms.map((m) => m.id).sort();
+  // D-047: "Use this take anyway" → params.measurementOverrides[id].useUnverified (storage of the choice: takeUseAnyway)
+  const ov = Object.fromEntries(ms.filter((m) => takeUseAnyway(session, m.id)).map((m) => [m.id, { useUnverified: true }]));
+  if (Object.keys(ov).length) p.measurementOverrides = { ...(p.measurementOverrides || {}), ...ov };
   p.channels = session.setup.channels.map((c) => ({ out: c.out, role: c.role, kind: c.kind }));
   p.micCalId = session.setup.micCalId ?? null;
   // architecture §11.2 (B'): the design ALWAYS gets the topology from the UI. A legacy session sends the one projection
@@ -152,21 +171,10 @@ export function sessionSetupHash(session) {
   return setupHash({ topology, sampleRate: u.sampleRate ?? null, micCalId: u.micCalId ?? null });
 }
 
-/**
- * Display names in params.topology (drivers / inputs / speakers) don't change results, so they never take part in the
- * fingerprint: renames must not make designs stale (architect §13.4). Everything else stays as resolved.
- */
-export function fingerprintParams(params) {
-  const t = params && params.topology;
-  if (!t) return params;
-  const unname = (xs) => (Array.isArray(xs) ? xs.map(({ name, ...rest }) => (void name, rest)) : xs);
-  return { ...params, topology: { ...t, drivers: unname(t.drivers), inputs: unname(t.inputs), speakers: unname(t.speakers) } };
-}
-
 /** US-011: THE inputsFingerprint from src/contracts/dependencies.js (resolved params + takes' engine versions + setup hash). */
 export function fingerprint(params, measurements, session = null) {
   const ev = Object.fromEntries((params.measurementIds || []).map((id) => [id, measurements[id]?.engineVersion ?? '']));
-  return inputsFingerprint(fingerprintParams(params), ev, session ? sessionSetupHash(session) : '');
+  return inputsFingerprint(params, ev, session ? sessionSetupHash(session) : '');   // contracts canonicalises the topology (names, groups, speakers)
 }
 
 /** Short pre-ringing figure for a card: worst channel's preEnergy30msDb · onsetMs (onset < 2 ms → none). */
@@ -370,7 +378,10 @@ export function createDesignService({ store, db, toast, loadClient, newId = () =
     for (const id of get().session.designIds || []) { update(id, { allowUncalibrated: true }); runVariant(id); }
   }
 
-  return { allowUncalibratedAll, ensureClient, getPresets, ensureDefaults, addVariant, runVariant, setParam, resetParam, undo, removeVariant, update, isStale, currentParams, predict, compareVerify };
+  /** D-047: does the active choice include this unverified take in designs? */
+  function usesUnverified(id) { return takeUseAnyway(get().session, id); }
+
+  return { usesUnverified, allowUncalibratedAll, ensureClient, getPresets, ensureDefaults, addVariant, runVariant, setParam, resetParam, undo, removeVariant, update, isStale, currentParams, predict, compareVerify };
 }
 
 // ---------------------------------------------------------------------------------------------------- issue texts

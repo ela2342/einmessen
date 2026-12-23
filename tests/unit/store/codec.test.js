@@ -177,6 +177,7 @@ test('traces (§14 snapshots) are exported and imported; id/sessionId remapped o
 test('US-011 / D-047: positions[].activeTakeId and measurementOverrides KEYS are remapped on import', async () => {
   const data = fixture();
   data.session.positions[0].activeTakeId = 'M1';
+  data.session.takeOverrides = { M1: { useUnverified: true } };
   data.designs[0].params.measurementOverrides = { M1: { useUnverified: true }, M2: { useUnverified: false } };
   data.designs[0].result.params.measurementOverrides = { M1: { useUnverified: true } };
   const { blob } = await exportSession(data);
@@ -184,6 +185,7 @@ test('US-011 / D-047: positions[].activeTakeId and measurementOverrides KEYS are
   const back = importSession(await blob.arrayBuffer(), { existingIds: new Set(['M1']), newId: () => `new${++n}`, validate: false });
   const m = Object.fromEntries(back.idMap);
   assert.equal(back.session.positions[0].activeTakeId, m.M1);
+  assert.deepEqual(back.session.takeOverrides, { [m.M1]: { useUnverified: true } }, 'session.takeOverrides keys follow the ids');
   assert.deepEqual(back.designs[0].params.measurementOverrides, { [m.M1]: { useUnverified: true }, M2: { useUnverified: false } });
   assert.deepEqual(back.designs[0].result.params.measurementOverrides, { [m.M1]: { useUnverified: true } });
 });

@@ -10,39 +10,39 @@ const T = {
   'clock-discontinuity': 'A clock slip or dropout was detected, or the mic moved during the run. Measure again.',
   'capture-gap': 'The recording had a gap, so the run was aborted. Measure again.',
   'no-signal': 'No test signal found at the microphone: check the output routing, the mic and the input selection.',
-  'latency-exceeds-postroll': 'The system delay is longer than the recording allows. Check for extra latency in the chain (DAW buffers, plug-ins).',
+  'latency-exceeds-postroll': 'The system delay is longer than the recording allows. Check for extra latency in the playback chain (large buffers, plug-ins).',
   'arrival-spread': 'The speakers’ sound arrives more than 0.5 s apart. Check the routing and any delays in the chain.',
   'arrival-before-window': 'The sound arrived earlier than the analysis allows. Measure again.',
   'no-valid-drift-channel': 'Too much noise to determine the clock drift between output and mic. Raise the level or reduce the noise.',
   'drift-not-determinable': 'The clock drift can’t be determined from one block. Measure with at least 2 blocks.',
   'recording-too-short': 'The recording is shorter than planned. Measure again.',
-  'raw-input-not-confirmed': 'The browser didn’t confirm a raw mic input: echo cancellation, noise suppression or auto gain may be on, or the rate isn’t 48 kHz.',
+  'raw-input-not-confirmed': 'The browser didn’t confirm a raw mic input: echo cancellation, noise suppression or auto gain may be on, or the sample rate doesn’t match the session.',
   aborted: 'Stopped before the end; nothing was analysed.',
   'gate-tripped': 'The output safety gate muted the run. Measure again.',
   'watchdog-tripped': 'The acoustic watchdog muted the output: the mic heard much more than expected, or nothing at all.',
-  internal: 'Unexpected engine error.',
+  internal: 'Unexpected engine error. Measure again; if it repeats, keep the session file.',
   // warnings (analysed; results usable with care)
   'mic-resampled': 'The browser resampled the mic input; the drift correction takes care of it.',
-  'drift-inconsistent': 'The clock drift differs between speakers by more than 0.5 ppm.',
-  'drift-residual-high': 'Some clock drift remains after the correction.',
-  'slip-detection-unreliable': 'Too noisy to prove that no sample was lost.',
+  'drift-inconsistent': 'The clock drift differs between speakers by more than 0.5 ppm. Usually harmless; if it repeats, check that the devices run at their nominal rate.',
+  'drift-residual-high': 'Some clock drift remains after the correction. Measure again; if it repeats, check the device rates.',
+  'slip-detection-unreliable': 'Too noisy to prove that no sample was lost. This take is marked unverified and left out of designs. Measure again when it’s quieter.',
   'arrival-ambiguous': 'Two similar peaks near the arrival: the arrival time may be off by a few ms.',
-  'arrival-outside-window': 'The arrival is outside the expected window.',
-  'decay-longer-than-window': 'The room’s decay is longer than the analysis window.',
+  'arrival-outside-window': 'The arrival is outside the expected window. Check the routing and any extra delay, then measure again.',
+  'decay-longer-than-window': 'The room’s decay is longer than the analysis window. The results are usable; the bass may look a little less steady.',
   'channel-low-level': 'A speaker is barely above the room noise: check its routing and level.',
-  'noise-from-ambient': 'With one block, the noise estimate comes from the room noise before the run.',
-  'noise-from-spare-row': 'With one block, the noise estimate comes from a spare pattern row.',
+  'noise-from-ambient': 'With one block, the noise estimate comes from the room noise before the run (normal for 1 block).',
+  'noise-from-spare-row': 'With one block, the noise estimate comes from a spare pattern row (normal for 1 block).',
   'low-mic-snr': (m) => {
     const x = m && m.analysis && Number.isFinite(m.analysis.micSnrDb) ? m.analysis.micSnrDb : null;
     return `The test signal is ${x !== null ? `only ${num(x, 0)} dB` : 'less than 10 dB'} above the room noise, so the results are noisier. Raise the level or lower the room noise.`;
   },
-  'block-lag-step': 'The timing jumped between blocks (possibly a slip in the last segment).',
+  'block-lag-step': 'The timing jumped between blocks (possibly a slip in the last segment). Measure again.',
 };
 
 /** Short labels for the warning chips on the result card. */
 const SHORT = {
   'low-mic-snr': 'low mic SNR', 'channel-low-level': 'speaker level low', 'mic-resampled': 'mic resampled', 'drift-inconsistent': 'drift differs',
-  'drift-residual-high': 'drift residual', 'slip-detection-unreliable': 'slip check unsure', 'arrival-ambiguous': 'arrival ambiguous',
+  'drift-residual-high': 'drift residual', 'slip-detection-unreliable': 'unverified', 'arrival-ambiguous': 'arrival ambiguous',
   'arrival-outside-window': 'arrival outside window', 'decay-longer-than-window': 'long decay', 'noise-from-ambient': 'noise from pre-roll',
   'noise-from-spare-row': 'noise from spare row', 'block-lag-step': 'timing jump',
 };

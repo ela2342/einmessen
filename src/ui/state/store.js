@@ -11,7 +11,9 @@ export function createStore(initial) {
       const next = typeof update === 'function' ? update(state) : { ...state, ...update };
       if (next === state) return;
       state = next;
-      for (const fn of [...subs]) fn(state);
+      // one failing subscriber must never stop the others or the caller's state change (it would leave e.g. a deleted
+      // session listed: close() never reached refreshList)
+      for (const fn of [...subs]) { try { fn(state); } catch (e) { if (typeof console !== 'undefined') console.error('store subscriber failed', e); } }
     },
     subscribe(fn) { subs.add(fn); return () => subs.delete(fn); },
   };

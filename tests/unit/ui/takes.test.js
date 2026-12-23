@@ -69,3 +69,56 @@ test('storage usage text (status bar)', () => {
   assert.match(u.text, /^Storage 12 MB$/); assert.equal(u.warn, false);
   assert.equal(storageUsage({ usage: 9, quota: 10 }).warn, true);
 });
+
+test('D-047: unverified helpers; the use-anyway choice becomes params.measurementOverrides', async () => {
+  const { isUnverified, verificationReasonText, summarize } = await import('../../../src/ui/services/measure.js');
+  assert.equal(isUnverified({ analysis: { verification: 'unverified' } }), true);
+  assert.equal(isUnverified({ verification: 'verified' }), false);
+  assert.equal(isUnverified({ analysis: {} }), false, 'old records without the field count as verified');
+  assert.equal(verificationReasonText(['single-block', 'slip-detection-unreliable:E-26']), 'only one block measured; too noisy to check for a lost sample');
+  const sm = summarize({ id: 'x', positionId: 'P1', status: 'ok', channels: [], analysis: { verification: 'unverified', verificationReasons: ['single-block'] }, plan: { channels: [{ out: 0, chainGainDb: -27 }] } });
+  assert.equal(sm.verification, 'unverified'); assert.deepEqual(sm.plan.channels, [{ out: 0, chainGainDb: -27 }]);
+  const presets = JSON.parse(readFileSync(new URL('../../../src/design/presets.json', import.meta.url), 'utf8'));
+  const { withTakeUseAnyway, takeUseAnyway } = await import('../../../src/ui/services/design.js');
+  const s = withTakeUseAnyway(sess(makePositions()), 'c', true);
+  assert.deepEqual(s.takeOverrides, { c: { useUnverified: true } }, 'session-level user data (architect, option a)');
+  assert.equal(takeUseAnyway(s, 'c'), true);
+  const m2 = { ...ms, c: { ...ms.c, verification: 'unverified' } };
+  const p = resolveParams({ template: 'dj', label: 'DJ', overrides: {} }, presets.dj, s, m2);
+  assert.deepEqual(p.measurementOverrides, { c: { useUnverified: true } });
+  const off = withTakeUseAnyway(s, 'c', false);
+  assert.equal(off.takeOverrides, undefined, 'the empty map is dropped');
+  assert.equal(resolveParams({ template: 'dj', label: 'DJ', overrides: {} }, presets.dj, off, m2).measurementOverrides, undefined);
+});
+
+test('step 2: a take measured at another rate, or on a driver that moved, is invalid and no design input', async () => {
+  const { takeValidity, takeInvalidText } = await import('../../../src/ui/state/takes.js');
+  const s = sess(makePositions()); s.setup.sampleRate = 48000;
+  const good = { id: 'g', positionId: 'P1', status: 'ok', sampleRate: 48000, channels: [{ out: 0 }, { out: 1 }, { out: 2 }] };
+  assert.equal(takeValidity(s, good).state, 'valid');
+  const rate = { ...good, id: 'r', sampleRate: 96000 };
+  assert.equal(takeValidity(s, rate).state, 'invalid');
+  assert.match(takeInvalidText(takeValidity(s, rate), s), /96000 Hz/);
+  const presets = JSON.parse(readFileSync(new URL('../../../src/design/presets.json', import.meta.url), 'utf8'));
+  const p = resolveParams({ template: 'dj', label: 'DJ', overrides: {} }, presets.dj, s, { g: good, r: { ...rate, positionId: 'P2' } });
+  assert.deepEqual(p.measurementIds, ['g']);
+});
+
+test('D-047: the Last run card marks an unverified take', async () => {
+  const { lastRunSummary } = await import('../../../src/ui/services/measure.js');
+  assert.equal(lastRunSummary({ id: 'x', positionId: 'P1', status: 'ok', channels: [], analysis: { verification: 'unverified' } }).unverified, true);
+  assert.equal(lastRunSummary({ id: 'x', positionId: 'P1', status: 'ok', channels: [], analysis: {} }).unverified, false);
+});
+
+test('store.set: a throwing subscriber neither aborts the change nor starves the others (deleted session stayed listed)', () => {
+  const st = createStore({ session: { setup: {} }, n: 0 });
+  const seen = [];
+  const orig = console.error; console.error = () => {};
+  try {
+    st.subscribe((s) => s.session.setup);   // a stale selector: throws once session is null
+    st.subscribe((s) => seen.push(s.n));
+    st.set({ session: null, n: 1 });
+  } finally { console.error = orig; }
+  assert.equal(st.get().session, null);
+  assert.deepEqual(seen, [1]);
+});

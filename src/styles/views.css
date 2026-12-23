@@ -242,3 +242,6 @@ kbd.micro { font-family: var(--font-num); font-size: 9.5px; color: var(--text-mi
 /* US-011: take number next to the time; the fallback note is its own line under the row (architect: visible, not a tooltip) */
 .pos-row .take-no { font-size: var(--fs-small); margin-left: 2px; }
 .pos-row .take-fallback { grid-column: 2 / -1; line-height: 1.2; padding-bottom: 2px; }
+.pos-row .take-invalid { color: var(--error); white-space: normal; }
+/* D-047: inline confirm line in the position menu */
+.menu-confirm { padding: 6px 10px; display: flex; flex-direction: column; gap: 6px; max-width: 260px; white-space: normal; }

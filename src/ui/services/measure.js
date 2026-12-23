@@ -35,6 +35,16 @@ export function makePositions(pattern = 'cluster-wide') {
 
 const GRADE = { good: { glyph: '●', cls: 'ok', text: 'good' }, ok: { glyph: '◐', cls: 'warn', text: 'usable' },
   weak: { glyph: '○', cls: 'error', text: 'poor' }, unusable: { glyph: '✕', cls: 'error', text: 'no signal' } };
+/** D-047: the engine could not prove the take slip-free (analysis.verification 'unverified'). */
+export const isUnverified = (m) => !!m && (m.verification === 'unverified' || m.analysis?.verification === 'unverified');
+
+/** Plain-language verification reasons (AE): 'single-block' → "only one block measured", slip checks → "too noisy …". */
+export function verificationReasonText(reasons = []) {
+  const T = { 'single-block': 'only one block measured', 'slip-detection-unreliable:E-26': 'too noisy to check for a lost sample',
+    'slip-detection-unreliable:E-26b': 'too noisy to check the timing between segments' };
+  return [...new Set((reasons || []).map((r) => T[r] || (String(r).startsWith('slip-detection-unreliable') ? 'too noisy to check for a lost sample' : String(r))))].join('; ');
+}
+
 export const gradeInfo = (g) => GRADE[g] || { glyph: '—', cls: 'none', text: 'not measured' };
 
 const GRADE_ORDER = ['unusable', 'weak', 'ok', 'good'];
@@ -57,7 +67,7 @@ export function runVerdict(m, nameOf = (c) => c.role) {
 export function lastRunSummary(m, nameOf = (c) => c.role) {
   const worst = worstChannel(m);
   return {
-    measurementId: m.id, positionId: m.positionId, status: m.status,
+    measurementId: m.id, positionId: m.positionId, status: m.status, unverified: isUnverified(m),
     grade: m.status === 'invalid' ? null : (worst?.quality?.grade ?? null),
     q10: (m.channels || []).map((c) => ({ name: nameOf(c), q10Db: Number.isFinite(c.quality?.q10Db) ? c.quality.q10Db : null })),
     driftPpm: Number.isFinite(m.analysis?.driftPpm) ? m.analysis.driftPpm : null,
@@ -70,9 +80,12 @@ export function summarize(m) {
   return {
     id: m.id, positionId: m.positionId, createdAt: m.createdAt, status: m.status, sampleRate: m.sampleRate, source: m.source,
     take: Number.isInteger(m.take) && m.take >= 1 ? m.take : 1,   // US-011: read-time default (stored records without take = take 1)
+    // D-047 + the fields contracts takeState needs (rate, driver/out per channel, the recorded chain gains)
+    verification: m.analysis?.verification ?? null, verificationReasons: m.analysis?.verificationReasons ?? [],
+    plan: m.plan ? { channels: (m.plan.channels || []).map((c) => ({ out: c.out, chainGainDb: c.chainGainDb })) } : null,
     engineVersion: m.analysis?.engineVersion ?? null, driftPpm: m.analysis?.driftPpm ?? null,
     channels: (m.channels || []).map((c) => ({ out: c.out, role: c.role, kind: c.kind, grade: c.quality?.grade ?? null, q10Db: c.quality?.q10Db ?? null,
-      usefulBandHz: c.quality?.usefulBandHz ?? null, tPeakS: c.tPeakS ?? null })),
+      usefulBandHz: c.quality?.usefulBandHz ?? null, tPeakS: c.tPeakS ?? null, ...(c.driverId !== undefined ? { driverId: c.driverId } : {}) })),
   };
 }
 
@@ -276,7 +289,8 @@ export function createMeasureService({ store, audio, db, toast, getEngine, getLa
       return;
     }
     m.id = newId();
-    const allGood = m.status === 'ok' && m.channels.every((c) => c.quality?.grade === 'good');
+    // D-047: an unverified take (slip check inconclusive) is never auto-kept; the result card proposes Redo
+    const allGood = m.status === 'ok' && !isUnverified(m) && m.channels.every((c) => c.quality?.grade === 'good');
     const autoKeepAt = allGood ? Date.now() + AUTO_KEEP_S * 1000 : null;
     setMeasure((x) => ({ ...x, phase: 'review', progress: null, pendingResult: { measurement: m, autoKeepAt } }));
     store.set((st) => setIn(st, ['ui', 'lastDriftPpm'], m.analysis?.driftPpm ?? null));

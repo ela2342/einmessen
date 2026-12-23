@@ -11,15 +11,21 @@ import { VerifyMain } from '../components/verify-view.js';
 import { MicMeter } from '../components/meter.js';
 import { readyToMeasure, setupStatus, chClass, channelProblems } from '../state/selectors.js';
 import { num, ms as fmtMs, ppm, clock, hhmm, freq, freqRange, samples as fmtSamples } from '../format.js';
-import { gradeInfo, lagSpread, likelyCause, makePositions, nextPosition, runVerdict } from '../services/measure.js';
+import { gradeInfo, lagSpread, likelyCause, makePositions, nextPosition, runVerdict, isUnverified, verificationReasonText } from '../services/measure.js';
 import { MEASUREMENT_CODES } from '../../contracts/measurement.js';
 import { measurementCodeText, measurementCodeShort } from '../measurement-texts.js';
-import { activeMeasurements, positionTakeInfo } from '../state/takes.js';
+import { takeUseAnyway, withTakeUseAnyway } from '../services/design.js';
+import { activeMeasurements, positionTakeInfo, takeValidity, takeInvalidText } from '../state/takes.js';
 import { RunMonitor } from '../components/run-monitor.js';
 
 const updateSession = (fn) => services.session.update(fn);
 
-function GradeDots({ m, channels }) {
+function GradeDots({ m, channels, usedAnyway = false }) {
+  if (m && isUnverified(m)) {   // D-047: ◐ unverified (amber) instead of the grades: excluded from designs by default
+    const why = m.verificationReasons?.length ? `: ${verificationReasonText(m.verificationReasons)}` : '';
+    return html`<span class="grade-dots"><span class="gd warn unverified" data-tip="term.unverified-take" tabindex="0" data-testid=${`unverified-${m.positionId}`}
+      data-tip-value=${usedAnyway ? `Unverified${why}. Used in designs anyway (your choice); the design shows a warning.` : `Unverified${why}. Left out of designs unless you use it anyway.`}>◐${usedAnyway ? html`<span class="small"> used anyway</span>` : null}</span></span>`;
+  }
   return html`<span class="grade-dots">${channels.map((c) => {
     const ch = m ? m.channels.find((x) => x.out === c.out) : null;
     const g = gradeInfo(ch ? ch.grade : null);
@@ -28,8 +34,11 @@ function GradeDots({ m, channels }) {
   })}</span>`;
 }
 
-function PositionMenu({ p, onClose }) {
+function PositionMenu({ p, take = null, onClose }) {
   const act = (fn) => () => { onClose(); fn(); };
+  const session = useStore((s) => s.session);
+  const [confirmUse, setConfirmUse] = useState(false);
+  const unv = take && isUnverified(take), used = unv && takeUseAnyway(session, take.id);
   const setPos = (patch) => updateSession((s) => ({ ...s, positions: s.positions.map((q) => (q.id === p.id ? { ...q, ...patch } : q)) }));
   return html`<div class="menu pos-menu" role="menu">
     <button class="menu-item" role="menuitem" data-tip="ctl.pos-rename" onClick=${act(() => setUi({ dialog: { kind: 'rename-position', id: p.id } }))}>Rename…</button>
@@ -38,6 +47,15 @@ function PositionMenu({ p, onClose }) {
     <button class="menu-item" role="menuitem" data-tip="term.cluster" aria-disabled=${p.isMlp ? 'true' : undefined}
       onClick=${act(() => { if (!p.isMlp) setPos({ bassCluster: !p.bassCluster }); })}>${p.bassCluster ? 'Remove from cluster' : 'Add to cluster ◎'}</button>
     <button class="menu-item" role="menuitem" data-tip="ctl.pos-exclude" onClick=${act(() => setPos({ excluded: !p.excluded }))}>${p.excluded ? 'Include in average' : 'Exclude from average'}</button>
+    ${unv && !used && !confirmUse ? html`<button class="menu-item" role="menuitem" data-tip="term.unverified-take" data-testid=${`use-anyway-${p.id}`}
+      onClick=${(e) => { e.stopPropagation(); setConfirmUse(true); }}>Use this take anyway…</button>` : null}
+    ${unv && !used && confirmUse ? html`<div class="menu-confirm small" role="group" aria-label="Confirm" data-testid=${`use-anyway-confirm-${p.id}`}>
+      <div>The design will include a take whose timing couldn't be verified.</div>
+      <div class="row"><button type="button" class="btn small" data-tip="term.unverified-take" data-testid=${`use-anyway-yes-${p.id}`}
+        onClick=${act(() => updateSession((s) => withTakeUseAnyway(s, take.id, true)))}>Use anyway</button>
+        <button type="button" class="btn quiet small" data-tip="ctl.close-dialog" onClick=${(e) => { e.stopPropagation(); setConfirmUse(false); }}>Cancel</button></div></div>` : null}
+    ${used ? html`<button class="menu-item" role="menuitem" data-tip="term.unverified-take" data-testid=${`use-anyway-off-${p.id}`}
+      onClick=${act(() => updateSession((s) => withTakeUseAnyway(s, take.id, false)))}>Leave this take out of designs</button>` : null}
     <div class="menu-sep"></div>
     <button class="menu-item danger" role="menuitem" data-tip="ctl.pos-delete" aria-disabled=${p.isMlp ? 'true' : undefined}
       onClick=${act(() => { if (!p.isMlp) setUi({ dialog: { kind: 'delete-position', id: p.id } }); })}>Delete…</button>
@@ -76,13 +94,15 @@ export function PositionList({ caption = null } = {}) {
           <span class="star" aria-label=${p.isMlp ? 'MLP' : undefined}>${p.isMlp ? '★' : ''}</span>
           <span class="pid num">${p.id}</span>
           <span class="plabel">${p.label}${p.bassCluster && !p.label.startsWith('◎') ? html` <span class="cluster" data-tip="term.cluster" data-term="term.cluster" tabindex="0" aria-label="cluster">◎</span>` : null}</span>
-          <${GradeDots} m=${m} channels=${chans} />
+          <${GradeDots} m=${m} channels=${chans} usedAnyway=${!!(m && takeUseAnyway(session, m.id))} />
           <span class="ptime num">${m ? hhmm(m.createdAt) : ''}${ti.count > 1 ? html` <span class="take-no dim" data-tip="term.take" tabindex="0" data-testid=${`take-no-${p.id}`}
             data-tip-value=${`Take ${ti.takeNo} is active; ${ti.count - 1} older take${ti.count > 2 ? 's are' : ' is'} kept in this session.`}>t${ti.takeNo}</span>` : null}</span>
+          ${(() => { const v = m ? takeValidity(session, m) : null; const why = takeInvalidText(v, session); return why ? html`<span class="take-fallback take-invalid small" data-tip="term.take" tabindex="0" data-testid=${`take-invalid-${p.id}`}
+            data-tip-value=${`Left out of designs and averages: ${why}. Measure this position again, or restore the setup.`}>✕ invalid: ${why}</span>` : null; })()}
           ${ti.fallback ? html`<span class="take-fallback warn-text small" data-tip="term.take" tabindex="0" data-testid=${`take-fallback-${p.id}`}
             data-tip-value="The chosen take of this position is gone, so the newest take is used. Designs that used the old take are out of date.">ⓘ newest take used</span>` : null}
           <button type="button" class="btn quiet icon small" aria-label=${`Options for ${p.id}`} data-tip="ctl.pos-menu" onClick=${(e) => { e.stopPropagation(); setMenu(menu === p.id ? null : p.id); }}>⋯</button>
-          ${menu === p.id ? html`<${PositionMenu} p=${p} onClose=${() => setMenu(null)} />` : null}
+          ${menu === p.id ? html`<${PositionMenu} p=${p} take=${m || null} onClose=${() => setMenu(null)} />` : null}
         </div>`;
       })}
     </div>
@@ -159,8 +179,9 @@ function ResultCard({ pr }) {
   const learning = useStore((s) => !!s.ui.learning);
   const session = useStore((s) => s.session);
   const [left, setLeft] = useState(null);
-  const keepRef = useRef(null);
-  useEffect(() => { if (keepRef.current) keepRef.current.focus(); }, [m]);   // Keep has default focus (it starts nothing)
+  const keepRef = useRef(null), redoRef = useRef(null);
+  const unv = isUnverified(m);   // D-047: Redo is proposed (focused), Keep comes second and is excluded from designs
+  useEffect(() => { const el = unv ? redoRef.current : keepRef.current; if (el) el.focus(); }, [m]);   // default focus: Keep (starts nothing); for an unverified take Redo (it starts only on a deliberate press)
   useEffect(() => {
     if (!pr.autoKeepAt) { setLeft(null); return undefined; }
     const t = setInterval(() => setLeft(Math.max(0, Math.ceil((pr.autoKeepAt - Date.now()) / 1000))), 200);
@@ -200,11 +221,15 @@ function ResultCard({ pr }) {
     </div>
     ${learning ? html`<p class="verdict">${runVerdict(m, (c) => (session.setup.channels.find((x) => x.out === c.out) || {}).name || c.role)}</p>` : null}
     ${cause ? html`<p class="cause">${cause}</p>` : null}
+    ${unv && !invalid ? html`<div class="msg warn" role="status" data-testid="result-unverified"><span class="glyph" aria-hidden="true">◐</span><span>
+      <span data-tip="term.unverified-take" data-term="term.unverified-take" tabindex="0">unverified</span>: the clock-slip check was inconclusive (too much noise). Redo recommended.${m.analysis?.verificationReasons?.length ? html` <span class="dim small">(${verificationReasonText(m.analysis.verificationReasons)})</span>` : null}</span></div>` : null}
     <div class="result-actions">
-      <button type="button" ref=${keepRef} class=${`btn ${invalid ? '' : 'primary'}`} data-tip="ctl.keep" aria-disabled=${invalid ? 'true' : undefined}
+      ${unv && !invalid ? html`<button type="button" ref=${redoRef} class="btn primary" data-tip="ctl.redo" data-testid="redo" onClick=${() => services.measure.redo()}>Redo</button>` : null}
+      <button type="button" ref=${keepRef} class=${`btn ${invalid || unv ? '' : 'primary'}`} data-tip="ctl.keep" aria-disabled=${invalid ? 'true' : undefined}
+        data-tip-value=${unv && !invalid ? 'Keeps the take; designs leave it out unless you choose "Use this take anyway" in the position menu.' : undefined}
         data-tip-reason=${invalid ? 'An invalid run can\'t be kept. Redo it.' : undefined} data-testid="keep" onClick=${() => { if (!invalid) services.measure.keep().then(() => document.getElementById('guide-heading')?.focus()); }}>
-        Keep${left !== null ? html` <span class="num">(${left})</span>` : null}</button>
-      <${Button} tip="ctl.redo" onClick=${() => services.measure.redo()} testid="redo">Redo</${Button}>
+        ${unv && !invalid ? 'Keep (excluded from designs)' : 'Keep'}${left !== null ? html` <span class="num">(${left})</span>` : null}</button>
+      ${unv && !invalid ? null : html`<${Button} tip="ctl.redo" onClick=${() => services.measure.redo()} testid="redo">Redo</${Button}>`}
       <${Button} kind="quiet" tip="ctl.discard" onClick=${() => services.measure.discard()} testid="discard">Discard</${Button}>
     </div>
   </section>`;
@@ -216,7 +241,8 @@ function LastRun({ r }) {
   const g = gradeInfo(r.grade);
   return html`<div class="last-run small" data-testid="last-run">
     <span class="dim">Last run</span> <b>${r.positionId}</b>:
-    <span class=${`grade ${g.cls}`} data-tip="term.q10" tabindex="0">${g.glyph} ${r.status === 'invalid' ? 'invalid' : g.text}</span>
+    ${r.unverified && r.status !== 'invalid' ? html`<span class="grade warn" data-tip="term.unverified-take" tabindex="0">◐ unverified</span>`
+      : html`<span class=${`grade ${g.cls}`} data-tip="term.q10" tabindex="0">${g.glyph} ${r.status === 'invalid' ? 'invalid' : g.text}</span>`}
     · <span data-tip="term.q10" tabindex="0" data-tip-value=${r.q10.map((q) => `${q.name} ${q.q10Db !== null ? num(q.q10Db, 1) : '—'} dB`).join(' · ')}>Q10 <span class="num">${r.q10.map((q) => (q.q10Db !== null ? num(q.q10Db, 0) : '—')).join(' / ')}</span></span>
     ${r.driftPpm !== null ? html` · <span data-tip="term.drift" tabindex="0">drift <span class="num">${num(r.driftPpm, 1)}</span> ppm</span>` : null}
     ${learning ? html`<div class="verdict">${r.verdict}</div>` : null}

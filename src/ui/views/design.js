@@ -7,6 +7,8 @@ import { useStore, services, store, setUi } from '../context.js';
 import { Button, KV, Empty, Msg, PLOT_CAPTIONS } from '../components/ui.js';
 import { PlotStack, RangePresets } from '../plot/stack.js';
 import { FREQ_PRESETS, fitWindow } from '../plot/data.js';
+import { activeMeasurements } from '../state/takes.js';
+import { isUnverified } from '../services/measure.js';
 import { num, ms as fmtMs, freq, freqRange, int, tidyNumbers } from '../format.js';
 import { TEMPLATES, TEMPLATE_LABELS, LIVE_BUDGET_MS, modifiedPaths, preRingSummary, deepMerge, issueText, resultNaming, legacyAlignmentKeys, unmatchedAlignment, alignableDrivers, variantSubtitle, averagingSummary, fitRange } from '../services/design.js';
 
@@ -36,7 +38,7 @@ function issueCtx(session, r) {
   const mg = r ? maxGain(r) : null;
   return { nameOf, fs: r?.filters?.[0]?.sampleRate || session?.setup?.sampleRate || 48000, trimDb: r?.checks?.cutOnlyTrimDb, maxGain: mg ? { db: mg.db, f: mg.f } : null };
 }
-const SEV_GLYPH = { error: '✕', warning: '!', info: 'i' };
+const SEV_GLYPH = { error: '✕', warning: '!', info: 'ⓘ' };
 const SEV_CLASS = { error: 'vc-err', warning: 'vc-warn', info: 'vc-info' };
 
 /** §6.2 actions only navigate or open an inspector group. */
@@ -47,6 +49,7 @@ export function runIssueAction(a) {
   else if (a.kind === 'rolloff') open('design.LF phase correction');
   else if (a.kind === 'filter-settings') open('design.Filter');
   else if (a.kind === 'setup-driver' || a.kind === 'setup-speakers') { setUi({ disclosures: { ...disc, 'setup.channels': true }, setupFocus: 'channels' }); location.hash = '#/setup'; }
+  else if (a.kind === 'measure') location.hash = '#/measure';
   else if (a.kind === 'load-cal') { setUi({ disclosures: { ...disc, 'setup.mic': true }, setupFocus: 'mic' }); location.hash = '#/setup'; }
 }
 
@@ -186,13 +189,16 @@ function DesignMain() {
   const playing = useStore((s) => !!s.audio.playing);
   const learning = useStore((s) => !!s.ui.learning);
   const [range, setRange] = useState({ k: 'full', r: FREQ_PRESETS.full });
-  const done = new Set(Object.values(measurements).filter((m) => m.status === 'ok').map((m) => m.positionId));
-  const n = session.positions.filter((p) => !p.excluded && done.has(p.id)).length;
+  // D-048: Design computes from 1 usable position on (few-positions / positions-recommended come from the design).
+  // Usable = the active take of an included position, ok, and not unverified (D-047, unless used anyway).
+  const act = Object.values(activeMeasurements(session, measurements)).filter((m) => m.status === 'ok' && session.positions.some((p) => p.id === m.positionId && !p.excluded));
+  const usable = act.filter((m) => !isUnverified(m) || services.design.usesUnverified(m.id));
+  const n = usable.length, allUnverified = !n && act.length > 0;
   const presetsLoaded = useStore((s) => !!s.design.presets);
-  useEffect(() => { if (n >= 3 && !playing) services.design.getPresets().then(() => services.design.ensureDefaults()).then(() => { const ids = store.get().session.designIds; if (!store.get().design.selectedId && ids.length) setDesignUi({ selectedId: ids[0] }); })
+  useEffect(() => { if (n >= 1 && !playing) services.design.getPresets().then(() => services.design.ensureDefaults()).then(() => { const ids = store.get().session.designIds; if (!store.get().design.selectedId && ids.length) setDesignUi({ selectedId: ids[0] }); })
     .catch((e) => store.set((s) => ({ ...s, ui: { ...s.ui, banner: { kind: 'error', text: `DSP engine failed to load: ${e.message}. Reload. If you're offline and Pyodide isn't bundled locally, connect once and reload.` } } }))); }, [n, playing]);
   useEffect(() => {   // compute variants that have no result yet (never while output plays)
-    if (playing || n < 3) return;
+    if (playing || n < 1) return;
     for (const id of session.designIds || []) {
       const v = designs[id], st = store.get().design.variants[id]?.status;
       if (v && (!v.result || services.design.isStale(id)) && st !== 'running' && st !== 'queued' && st !== 'error') services.design.runVariant(id);
@@ -203,8 +209,8 @@ function DesignMain() {
   const tPanels = useMemo(() => targetPanels(r, rB, session), [r, rB, session]);
   const [predWin, setPredWin] = useState(null);   // null = auto-fit
   const pPanels = useMemo(() => predictionPanels(r, rB, showBefore, predWin, session), [r, rB, showBefore, predWin, session]);
-  if (n < 3) {
-    return html`<${Empty} icon="◇" line=${`Design needs at least 3 positions (you have ${n}). 5–7 recommended.`}
+  if (n < 1) {   // ux-spec §6.1 (D-047/D-048): only when no usable take is left
+    return html`<${Empty} icon="◇" line=${allUnverified ? 'All takes are unverified. Measure again, or use a take anyway (Measure → take menu).' : 'No usable measurement yet. Measure at least one position (5–7 recommended).'}
       action=${html`<${Button} kind="primary" tip="nav.measure" onClick=${() => { location.hash = '#/measure'; }}>Go to Measure</${Button}>`} />`;
   }
   if (worker && worker.startsWith('loading')) {
