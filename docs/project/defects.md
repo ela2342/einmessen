@@ -681,7 +681,7 @@ Critical and high defects block DoD.
 ## BUG-039: Design fails in the plain main flow: "no channel for driver 'L' (output 0)" (2026-12-23)
 
 **Severity:** high
-**Status:** open
+**Status:** fixed (verification pending: QE re-run of main_flow)
 **Found in:** legacy topology bridge (worker-ui); `design.py` `_channels_for` (worker-design)
 **Affects:** US-002, US-003, US-004: the main flow (measure, design, export) for every session the user has not edited in Setup section 2
 **Found by:** quality-engineer, `tests/e2e/main_flow.py` (reproduced in 2 of 2 runs; it passed before TG-1)
@@ -694,6 +694,8 @@ Critical and high defects block DoD.
 **Fix direction (QE):** the bridge ids must be identical in both places, or the bridged topology must be persisted at the first arm.
 
 **Close condition:** `main_flow` "design: variants computed" passes.
+
+**Fix:** worker-ui, the B' rework (legacy bridge uses drv-{out+1} only); `main_flow` 22/22 per worker-ui; architect review PASS. Verification pending the QE's `main_flow` re-run.
 
 ## BUG-040: A refused level-ladder step leaves a capture running; closing the adapter then gives an unhandled rejection (2026-12-23)
 
@@ -711,3 +713,48 @@ Critical and high defects block DoD.
 **Fix:** worker-engine (`src/engine/ladder.js`).
 
 **Verified:** quality-engineer: `tests/sim/verify-qe.test.js` "a ladder refused at a step leaves no capture behind ..." passes; sim 104/104.
+
+## BUG-041: Legacy input ids for non-L/R/C mains are derived from the name (2026-12-23)
+
+**Severity:** medium
+**Status:** open
+**Found in:** legacy bridge / contracts move (worker-engine)
+**Affects:** US-001 / US-003 (legacy sessions)
+**Found by:** architect (follow-up to the BUG-039 review), via team-lead
+**Owner:** worker-engine (in the contracts move)
+
+**Description:** Legacy input ids for mains other than L, R and C are derived from the driver name, so they are not stable ids.
+
+## BUG-042: A manual-alignment key that matches no channel is silently ignored (2026-12-23)
+
+**Severity:** low
+**Status:** open
+**Found in:** design input handling (worker-ui)
+**Affects:** US-002 / US-003
+**Found by:** architect (follow-up to the BUG-039 review), via team-lead
+**Owner:** worker-ui
+
+**Description:** A manual-alignment key that matches no channel is silently ignored, with no message to the user.
+
+## BUG-043: The export states a guessed legacy sub feed as fact (2026-12-23)
+
+**Severity:** low
+**Status:** open
+**Found in:** export (worker-ui)
+**Affects:** US-005
+**Found by:** architect (follow-up to the BUG-039 review), via team-lead
+**Owner:** worker-ui
+
+**Description:** The export states a guessed legacy sub feed as fact, although the feed was not chosen by the user.
+
+## BUG-044: Dashboard Diff never gets a room-noise reference; its warning cannot be cleared (2026-12-23)
+
+**Severity:** medium
+**Status:** open
+**Found in:** dashboard Diff (worker-ui); design consult with the architect and AE in progress
+**Affects:** US-010 (Diff)
+**Found by:** architect (follow-up to the BUG-039 review), via team-lead
+**Owner:** worker-ui
+
+**Description:** The dashboard Diff needs a room-noise reference at 1/6 octave, but the Setup ambient recording is 1/3 octave, so the Diff warning can never be cleared.
+
