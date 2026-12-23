@@ -139,6 +139,12 @@ const T = {
     text: (p) => `Crossover ${p.edge || ''}: Setup says ${hz(p.fc)} / order ${p.n || '—'}, this variant says ${p.fc2 ? hz(p.fc2) : '—'} / order ${p.n2 || '—'}. The Setup value is used.`,
     action: { label: 'Open Setup → Speakers', kind: 'setup-speakers' },
   },
+  'music-unprotected': {   // ux-spec v1.45 §6.2, design-spec F-81b; the engine message carries the driver NAME
+    sev: 'warning',
+    parse: (s) => ({ name: pick(/^(?:music-unprotected:\s*)?(.+?): the filter passes/, s), f: pick(/protection limit \(([\d.]+) Hz\)/, s) }),
+    text: (p) => `${p.name || 'A driver'}: the filter passes frequencies below its protection limit (${p.f ? hz(p.f) : '—'}). Give it a lower edge (crossover or protective high-pass) at least this high in Speakers & routing, or make sure your playback system provides one.`,
+    action: { label: 'Open Setup → Speakers', kind: 'setup-speakers' },
+  },
   'level-outlier': {
     sev: 'warning',
     parse: (s) => ({ d: pick(/driver (\S+) level/, s), lv: pick(/level (-?[\d.]+) dB/, s), med: pick(/median (-?[\d.]+) dB/, s) }),

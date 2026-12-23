@@ -6,7 +6,7 @@ import { useStore, services, setUi } from '../context.js';
 import { Dialog } from './overlays.js';
 import { Button } from './ui.js';
 import { num } from '../format.js';
-import { fmtHpHz } from '../state/topology.js';
+import { fmtHpHz, unconfirmedProtection } from '../state/topology.js';
 import { startLevelLine } from '../state/selectors.js';
 import { PRE_LADDER_MAX_DBFS } from '../services/audio.js';
 import { useLadderStatus } from './ladder.js';
@@ -29,6 +29,8 @@ export function SafetyDialog() {
   const verify = useStore((s) => (s.measure.mode === 'verify' && s.measure.verifyDesignId ? (s.designs[s.measure.verifyDesignId] || null) : null));
   if (!session) return null;
   const chans = session.setup.channels;
+  const topoDrivers = session.setup.topology?.drivers || [];
+  const unconfirmed = unconfirmedProtection(session.setup.topology);   // D-058 SAFE-3: these never play until confirmed
   // ux-spec §10.3.5: in Verify mode the chain changes (the playback system runs the filters) → one more required line
   const items = verify ? [...ITEMS, { id: 'filters', text: `Filters loaded: ${verify.label || verify.id} in your playback system.`, required: true }] : ITEMS;
   const ok = items.every((i) => !i.required || ticks[i.id]);
@@ -49,8 +51,15 @@ export function SafetyDialog() {
       ${session.setup.topology || chans.some((c) => c.stimulusHpHz != null) ? html`<ul class="hp-list" data-testid="safety-hp-list" aria-label="Stimulus per output">
         ${chans.map((c) => html`<li key=${c.out}><span class="num">${c.out + 1}</span> ${c.name}: <span data-tip="term.stimulus-protection" tabindex="0">${c.stimulusHpHz != null
           ? html`test noise high-passed at <span class="num">${fmtHpHz(c.stimulusHpHz)}</span>`
-          : 'full-band test noise'}</span></li>`)}
+          : 'full-band test noise'}</span>${(() => {
+            const d = topoDrivers.find((x) => x.out === c.out);
+            if (!d || d.protectionHpHz == null) return null;
+            return d.protectionConfirmed === true
+              ? html` <span class="dim" data-tip="ctl.protection-hp" tabindex="0">· protection HP <span class="num">${fmtHpHz(d.protectionHpHz)}</span> ✓ confirmed</span>`
+              : html` <span class="warn" data-tip="ctl.protection-hp" tabindex="0" data-testid=${`safety-protection-unconfirmed-${c.out}`}>· ! protection HP <span class="num">${fmtHpHz(d.protectionHpHz)}</span> not confirmed</span>`;
+          })()}</li>`)}
       </ul>` : null}
+      ${unconfirmed.length ? html`<div class="warn small" data-testid="safety-protection-unconfirmed">! ${unconfirmed.map((d) => d.name).join(', ')}: protection high-pass entered but not confirmed. ${unconfirmed.length > 1 ? 'They' : 'It'} won't play until you confirm it in Setup → Speakers & routing.</div>` : null}
       <div><span class="dim" data-tip="term.hard-cap" data-term="term.hard-cap" tabindex="0">Limit:</span> <span class="num">${num(gov.capDbfs, 0)}</span> dBFS RMS per channel.${' '}
         <span class="dim" data-tip="term.level-ladder" tabindex="0">Start level:</span> <span class="num" data-testid="safety-start-level">${num(start.value, start.note ? 0 : 1)}</span> dBFS RMS${start.note ? ` ${start.note}` : ''}.</div>
     </div>

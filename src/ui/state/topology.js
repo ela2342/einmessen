@@ -326,14 +326,26 @@ export function bandsPerInput(t) {
 }
 
 /**
- * A `high` (tweeter) way needs its stimulus limit confirmed by the user (§9.D, E-03b): `protectionHpHz` stays null until
- * then; the UI pre-fills XO/2. Returns the suggested value, or null when no confirmation is needed.
+ * Stimulus limits the user must confirm (§9.D, E-03b; D-058 SAFE-3): a `high` (tweeter) way always (`protectionHpHz` stays
+ * null until then; the UI pre-fills XO/2), and ANY driver whose `protectionHpHz` is entered but not confirmed (the engine
+ * refuses it with 'protection-unconfirmed'). Returns the value to confirm, or null when no confirmation is needed.
  */
 export function stimulusConfirmNeeded(t, d) {
-  if (d.way !== 'high' || (d.protectionHpHz != null && d.protectionConfirmed === true)) return null;
-  if (d.protectionHpHz != null) return d.protectionHpHz;   // set but not confirmed (e.g. imported): confirm that value
+  if (d.protectionHpHz != null && d.protectionConfirmed === true) return null;
+  if (d.protectionHpHz != null) return d.protectionHpHz;   // set but not confirmed (typed, imported): confirm that value
+  if (d.way !== 'high') return null;
   const lo = t.edges.find((e) => e.id === d.band.low);
   return lo ? Math.round(lo.fcHz / 2) : null;
+}
+
+/** D-058 SAFE-3: drivers with an entered but unconfirmed protection high-pass (they never play until confirmed). */
+export function unconfirmedProtection(t) {
+  return (t?.drivers || []).filter((d) => d.protectionHpHz != null && d.protectionConfirmed !== true);
+}
+
+/** Set (confirmed) or clear a driver's protection high-pass; a value is only ever stored together with its confirmation. */
+export function setProtectionHp(t, driverId, hz) {
+  return setDriver(t, driverId, hz == null ? { protectionHpHz: null, protectionConfirmed: false } : { protectionHpHz: hz, protectionConfirmed: true });
 }
 
 // ------------------------------------------------------------------------------------------- legacy channel map bridge
@@ -468,6 +480,7 @@ export function outputGuard(t, out, channel, hpRule = null) {
   const hf = d.way === 'mid' || d.way === 'high';
   if (hf && !lo) return `Set a lower edge or protection filter for ${d.name} before it can play.`;
   if (d.way === 'high' && !(d.protectionHpHz != null && d.protectionConfirmed === true)) return "Confirm the tweeter's protection filter first.";
+  if (d.protectionHpHz != null && d.protectionConfirmed !== true) return `Confirm ${d.name}'s protection high-pass (${fmtHpHz(d.protectionHpHz)}) first.`;
   const have = channel && channel.stimulusHpHz != null ? channel.stimulusHpHz : null;
   if (!hpRule) {
     const mayNeed = hf || (lo && lo.kind === 'crossover' && lo.fcHz >= 500) || d.protectionHpHz != null || (t.outProtection && t.outProtection[String(d.out)] != null);

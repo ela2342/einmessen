@@ -55,6 +55,7 @@ export function effectiveTopology(session) {
 
 const ARM_TEXT = {
   'tweeter-unconfirmed': 'A tweeter has no confirmed protection limit: confirm it in Speakers & routing first.',
+  'protection-unconfirmed': "A driver's protection high-pass is entered but not confirmed: confirm it in Speakers & routing first.",
   'unprotected-hf-driver': 'A mid or high way has no lower edge or protection filter: set one in Speakers & routing first.',
   'topology-invalid': 'Speakers & routing has errors: fix them first.',
   'topology-required': 'Set up Speakers & routing first.',

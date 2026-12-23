@@ -8,9 +8,11 @@ import { SafetyDialog } from './safety.js';
 export const SHORTCUTS = [
   ['Esc', 'STOP all output; cancel countdown; close tooltip/menu/dialog'],
   ['Space', 'STOP (only while output is active)'],
+  ['0', 'Go to the Dashboard (the monitor dock, maximised)'],
   ['1–5', 'Go to step Setup…Export'],
   ['?', 'Shortcuts and glossary'],
   ['[ / ]', 'Collapse left rail / inspector'],
+  ['\\', 'Monitor dock: strip ↔ normal size'],
   ['Ctrl/Cmd+S', 'Save session file'],
   ['Ctrl/Cmd+E', 'Go to Export'],
 ];

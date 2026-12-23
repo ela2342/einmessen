@@ -17,7 +17,7 @@ test('GLOSSARY equals ux-spec §3.3 + §3.4 verbatim (keys, groups, texts, learn
   assert.ok(entries.length > 90, 'spec table parsed');
   assert.deepEqual(Object.keys(GLOSSARY).sort(), entries.map(([k]) => k).sort());
   for (const [k, e] of entries) assert.deepEqual(GLOSSARY[k], e, k);
-  assert.deepEqual(GROUPS, [...groups, 'App']);
+  assert.deepEqual(GROUPS, [...new Set([...groups, 'App'])]);
 });
 
 test('learn level (ux-spec §3.7): learn rows refer to existing keys, related keys exist, learn ≤ 900 characters (D-054, §3.4/§3.7 v1.37)', () => {
@@ -119,7 +119,7 @@ test('firstSentences: sentences starting with "+6 dB" or the lower-case product 
 });
 
 // D-054 batch 2: groups whose ctl.* / status.* / nav.* entries moved into the glossary (§3.3), one per UX sync
-const MIGRATED_GROUPS = ['Analysis', 'Safety and level', 'Devices and calibration', 'Measurement method'];   // Live analysis: only its dock UI entries moved so far (v1.39)
+const MIGRATED_GROUPS = ['Analysis', 'Safety and level', 'Devices and calibration', 'Measurement method', 'App'];   // Live analysis: only its dock UI entries moved so far (v1.39)
 
 test('migrated glossary groups (D-054 batch 2): short starts with the title, a why line, learn 200–900 characters', () => {
   for (const [k, t] of Object.entries(GLOSSARY)) {

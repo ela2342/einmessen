@@ -315,3 +315,21 @@ test('§9.F many channels: select lists used + current + next 8 (More…); bar f
   assert.deepEqual(T.filterOutputs(32, [0, 1], names, 'all', 'amp 2'), [11, 12]);
   assert.deepEqual(T.filterOutputs(32, [], names, 'all', '3'), [2, 29, 30, 31].filter((o) => String(o + 1).startsWith('3')));
 });
+
+test('D-058 SAFE-3: a protection high-pass on ANY driver kind plays only once confirmed', () => {
+  let t = T.fromTemplate('2way', STRICT);
+  const lo = t.drivers.find((d) => d.way === 'low');
+  assert.equal(T.stimulusConfirmNeeded(t, lo), null, 'no value entered: nothing to confirm (optional for low/full/sub)');
+  t = T.setDriver(t, lo.id, { protectionHpHz: 100 });   // entered (typed or imported), not confirmed
+  assert.equal(T.stimulusConfirmNeeded(t, t.drivers.find((d) => d.id === lo.id)), 100);
+  assert.deepEqual(T.unconfirmedProtection(t).map((d) => d.id), [lo.id]);
+  assert.match(T.outputGuard(t, lo.out, { out: lo.out }, requiredStimulusHpHz), /Confirm .*protection high-pass \(100 Hz\) first/);
+  t = T.setProtectionHp(t, lo.id, 100);
+  const d = t.drivers.find((x) => x.id === lo.id);
+  assert.equal(d.protectionConfirmed, true); assert.equal(T.stimulusConfirmNeeded(t, d), null);
+  assert.deepEqual(T.unconfirmedProtection(t), []);
+  assert.equal(T.outputGuard(t, lo.out, T.channelsFromTopology(t, requiredStimulusHpHz).channels.find((c) => c.out === lo.out), requiredStimulusHpHz), null);
+  t = T.setProtectionHp(t, lo.id, null);
+  const r = t.drivers.find((x) => x.id === lo.id);
+  assert.equal(r.protectionHpHz, null); assert.equal(r.protectionConfirmed, false);
+});

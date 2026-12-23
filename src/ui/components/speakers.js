@@ -451,10 +451,10 @@ function WayRow({ d, sp, topo, issues, commit, setup, asking, setAsking, edgeOpe
     <div class="way-edges">
       <${EdgeChip} d=${d} side="low" topo=${topo} issues=${issues} edgeOpen=${edgeOpen} setEdgeOpen=${setEdgeOpen} />
       <${EdgeChip} d=${d} side="high" topo=${topo} issues=${issues} edgeOpen=${edgeOpen} setEdgeOpen=${setEdgeOpen} />
-      ${(d.way === 'mid' || d.way === 'high' || hp) ? html`<span class="stim-chip" data-tip="term.stimulus-protection" tabindex="0"
+      ${(d.way === 'mid' || d.way === 'high' || hp || d.protectionHpHz != null) ? html`<span class="stim-chip" data-tip="term.stimulus-protection" tabindex="0"
         data-tip-value=${hp ? `Test noise to ${d.name} is high-passed at ${T.fmtHpHz(hp)} (LR4). The level isn't renormalised: it plays quieter than the set level.` : undefined}>
-        stim HP ${hp ? T.fmtHpHz(hp) : confirmHp ? T.fmtHpHz(confirmHp) : '—'}${d.way === 'high' ? (d.protectionHpHz != null && d.protectionConfirmed === true ? ' ✓ confirmed' : '') : ''}${hp ? (played && played[d.out] ? ` · plays ${num(played[d.out].playedDbfsRms, 1)} dBFS RMS at level ${num(played[d.out].requestedDbfsRms, 1)}` : ' · plays quieter (stimulus HP)') : ''}</span>` : null}
-      ${confirmHp ? html`<${StimConfirm} d=${d} suggested=${confirmHp} topo=${topo} commit=${commit} />` : null}
+        stim HP ${hp ? T.fmtHpHz(hp) : confirmHp ? T.fmtHpHz(confirmHp) : '—'}${d.protectionHpHz != null && d.protectionConfirmed === true ? ' ✓ confirmed' : ''}${hp ? (played && played[d.out] ? ` · plays ${num(played[d.out].playedDbfsRms, 1)} dBFS RMS at level ${num(played[d.out].requestedDbfsRms, 1)}` : ' · plays quieter (stimulus HP)') : ''}</span>` : null}
+      <${ProtectionHp} d=${d} topo=${topo} commit=${commit} confirmHp=${confirmHp} />
     </div>
     ${edgeOpen && (edgeOpen === d.band.low || edgeOpen === d.band.high || edgeOpen.startsWith(`${d.id}:`)) && (edgeOpen.startsWith(`${d.id}:`) || isFirstUser(topo, edgeOpen, d.id))
       ? html`<${EdgeEditor} key=${edgeOpen} edgeKey=${edgeOpen} d=${d} topo=${topo} commit=${commit} close=${() => setEdgeOpen(null)} />` : null}
@@ -530,14 +530,39 @@ function EdgeEditor({ edgeKey, d, topo, commit, close }) {
   </div>`;
 }
 
-function StimConfirm({ d, suggested, topo, commit }) {
-  const [v, setV] = useState(suggested);
+/**
+ * D-058 SAFE-3: a protection high-pass for EVERY driver kind, entered and confirmed in one deliberate step (same field and
+ * texts as the tweeter confirm). An entered but unconfirmed value (import, old session) shows the confirm at once; the
+ * engine refuses such a driver ('protection-unconfirmed'). Tweeters keep their mandatory confirm; mid/high can't drop it.
+ */
+function ProtectionHp({ d, topo, commit, confirmHp }) {
+  const [editing, setEditing] = useState(false);
+  const confirmed = d.protectionHpHz != null && d.protectionConfirmed === true;
+  const lo = topo.edges.find((e) => e.id === d.band.low);
+  const suggest = confirmHp ?? d.protectionHpHz ?? (lo ? Math.round(lo.fcHz / 2) : null);
+  if (confirmHp != null || editing) {
+    return html`<${StimConfirm} d=${d} suggested=${suggest} topo=${topo} commit=${(t) => { setEditing(false); commit(t); }}
+      onCancel=${confirmHp == null ? () => setEditing(false) : null} />`;
+  }
+  const mandatory = d.way === 'mid' || d.way === 'high';
+  if (!confirmed) {
+    return html`<${Button} kind="quiet small" tip="ctl.protection-hp" testid=${`protection-add-${d.name}`} onClick=${() => setEditing(true)}>+ protection HP</${Button}>`;
+  }
+  return html`<span class="protection-actions">
+    <${Button} kind="quiet small" tip="ctl.protection-hp" value=${`Confirmed at ${T.fmtHpHz(d.protectionHpHz)}. Change it (confirm again).`} testid=${`protection-edit-${d.name}`} onClick=${() => setEditing(true)}>change</${Button}>
+    ${mandatory ? null : html`<${Button} kind="quiet small" tip="ctl.protection-hp" value="Removes this driver's protection high-pass: test noise reaches it full-band again." testid=${`protection-remove-${d.name}`}
+      onClick=${() => commit(T.setProtectionHp(topo, d.id, null))}>remove</${Button}>`}</span>`;
+}
+
+function StimConfirm({ d, suggested, topo, commit, onCancel = null }) {
+  const [v, setV] = useState(suggested ?? '');
   return html`<span class="stim-confirm" data-issue="warning">
     <span class="small">confirm: manufacturer's minimum crossover?</span>
     <label class="field numeric slim wide" data-tip="term.stimulus-protection"><input type="number" min="20" max="10000" step="10" value=${v} aria-label=${`${d.name} stimulus limit`}
       onInput=${(e) => setV(parseFloat(e.target.value))} /><span class="unit">Hz</span></label>
     <${Button} kind="small" tip="ctl.stim-confirm" testid=${`stim-confirm-${d.name}`} disabled=${!(v >= 20 && v <= 10000) ? 'Enter 20–10 000 Hz.' : false}
-      onClick=${() => commit(T.setDriver(topo, d.id, { protectionHpHz: v, protectionConfirmed: true }))}>Confirm</${Button}>
+      onClick=${() => commit(T.setProtectionHp(topo, d.id, v))}>Confirm</${Button}>
+    ${onCancel ? html`<${Button} kind="quiet small" tip="ctl.protection-hp" value="Closes the field; nothing changes." onClick=${onCancel}>cancel</${Button}>` : null}
   </span>`;
 }
 

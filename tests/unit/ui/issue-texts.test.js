@@ -49,3 +49,10 @@ test('D-047/D-048 issue templates parse the design strings (no raw codes, positi
   assert.equal(n.sev, 'error'); assert.equal(n.text, 'No usable take: the remaining takes are unverified (P1, P2, P3). Measure again, or use a take anyway.');
   assert.equal(designIssue('override-unknown-measurement: x').sev, 'info');
 });
+
+test('music-unprotected (v1.45 §6.2, F-81b): driver name and limit from the engine message, Setup action', () => {
+  const r = T("music-unprotected: Main L: the filter passes frequencies below its protection limit (100 Hz). Give it a lower edge (crossover or protective high-pass) at least this high in Speakers & routing, or make sure your playback system provides one.");
+  assert.match(r.text, /^Main L: the filter passes frequencies below its protection limit \(100\s?Hz\)\. Give it a lower edge/u);
+  assert.equal(r.sev, 'warning');
+  assert.equal(r.action.kind, 'setup-speakers');
+});

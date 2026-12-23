@@ -59,7 +59,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const head = 'export const GLOSSARY = {\n', end = '};\n/* glossary:end */';
   const a = s.indexOf(head) + head.length, b = s.indexOf(end);
   s = s.slice(0, a) + entries.map(([k, e]) => `  ${JSON.stringify(k)}: ${JSON.stringify(e)},\n`).join('') + s.slice(b);
-  s = s.replace(/export const GROUPS = \[[^\]]*\];/, `export const GROUPS = ${JSON.stringify([...groups, 'App'])};`);
+  s = s.replace(/export const GROUPS = \[[^\]]*\];/, `export const GROUPS = ${JSON.stringify([...new Set([...groups, 'App'])])   /* App: UI_TIPS group; the spec has its own App heading since v1.43 */};`);
   writeFileSync(p, s);
   console.log(`glossary: ${entries.length} entries (${entries.filter(([, e]) => e.learn).length} with learn), ${groups.length} groups → src/ui/tips.js`);
 }
