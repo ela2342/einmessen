@@ -6,10 +6,10 @@
 // Python: set EINMESSEN_PYTHON to a python3 with numpy/scipy to skip `nix develop` (faster).
 // Exit code 0 only if every selected tier passed.
 import { spawnSync } from 'node:child_process';
-import { readdirSync, statSync, existsSync } from 'node:fs';
+import { readdirSync, statSync, existsSync, readFileSync, unlinkSync, mkdirSync, appendFileSync } from 'node:fs';
 import { join, relative, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SKIP_DIRS = new Set(['node_modules', '.git', '__pycache__', '.claude']);
@@ -89,7 +89,15 @@ const tiers = {
     let worst = 0;
     for (const f of files) {
       console.log(`--- ${rel(f)}`);
-      if (run('nix', ['shell', '--impure', '--expr', expr, '--command', 'python3', '-I', '-B', rel(f)], { env }) !== 0) worst = 1;
+      const q = spawnSync('nix', ['shell', '--impure', '--expr', expr, '--command', 'python3', '-I', '-B', rel(f)],
+        { cwd: ROOT, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 });
+      process.stdout.write(q.stdout || ''); process.stderr.write(q.stderr || '');
+      const fails = (q.stdout || '').split('\n').filter((l) => l.startsWith('FAIL  ')).map((l) => `${rel(f)}  ${l.slice(6, 220)}`);
+      for (const n of fails) FAILURES.push({ tier: 'e2e', name: n });
+      if (q.status !== 0) {
+        worst = 1;
+        if (!fails.length) { const last = (q.stderr || q.stdout || '').trim().split('\n').filter(Boolean).pop() || `exit ${q.status}`; FAILURES.push({ tier: 'e2e', name: `${rel(f)}  crashed: ${last.slice(0, 200)}` }); }
+      }
     }
     return worst;
   },
@@ -117,13 +125,22 @@ const tiers = {
       'r = unittest.TextTestRunner(verbosity=2).run(suite)',
       "print(f'python: {r.testsRun} run, {len(r.failures)} failures, {len(r.errors)} errors, {len(r.skipped)} skipped')",
       'for t, why in r.skipped: print(f"SKIP {t.id()}: {why}")',
+      'for t, tb in r.failures + r.errors: print(f"PYFAIL {t.id()} :: {tb.strip().splitlines()[-1][:160]}")',
       'import gc; gc.collect()',
       'for u in unraisable: print("UNRAISABLE", u)',
       'sys.exit(0 if r.wasSuccessful() and not unraisable else 1)',
     ].join('\n');
     console.log(`python test dirs: ${dirs.join(', ')}`);
     const [cmd, ...pre] = python();
-    return run(cmd, [...pre, '-I', '-B', '-W', 'error::ResourceWarning', '-c', boot, ...files.map(rel)]);
+    const q = spawnSync(cmd, [...pre, '-I', '-B', '-W', 'error::ResourceWarning', '-c', boot, ...files.map(rel)],
+      { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 });
+    if (q.error) { console.error(`cannot run ${cmd}: ${q.error.message}`); return 127; }
+    process.stdout.write(q.stdout || ''); process.stderr.write(q.stderr || '');
+    for (const l of `${q.stdout}\n${q.stderr}`.split('\n')) {
+      if (l.startsWith('PYFAIL ')) FAILURES.push({ tier: 'py', name: l.slice(7) });
+      if (l.startsWith('UNRAISABLE ')) FAILURES.push({ tier: 'py', name: l });
+    }
+    return q.status ?? 1;
   },
 };
 
@@ -135,18 +152,47 @@ const TEST_TIMEOUT_MS = 120_000, TIER_TIMEOUT_MS = 15 * 60_000, FILE_TIMEOUT_MS 
 function nodeTests(dir) {
   const files = walk(join(ROOT, 'tests', dir), (n) => n.endsWith('.test.js'));
   if (!files.length) { console.log(`EMPTY: no tests in tests/${dir}`); return EMPTY; }
-  const args = (fs) => ['--test', '--test-reporter=spec', `--test-timeout=${TEST_TIMEOUT_MS}`, ...fs.map(rel)];
+  const tap = join(tmpdir(), `einmessen-${dir}-${process.pid}.tap`);
+  const args = (fs, withTap = true) => ['--test', '--test-reporter=spec', '--test-reporter-destination=stdout',
+    ...(withTap ? ['--test-reporter=tap', `--test-reporter-destination=${tap}`] : []), `--test-timeout=${TEST_TIMEOUT_MS}`, ...fs.map(rel)];
   const r = spawnSync(process.execPath, args(files), { cwd: ROOT, stdio: ['ignore', 'inherit', 'inherit'], timeout: TIER_TIMEOUT_MS, killSignal: 'SIGKILL' });
   if (r.error && r.error.code !== 'ETIMEDOUT') { console.error(`cannot run node: ${r.error.message}`); return 127; }
-  if (!(r.error && r.error.code === 'ETIMEDOUT')) return r.status ?? 1;
+  if (!(r.error && r.error.code === 'ETIMEDOUT')) { collectTapFailures(dir, tap); return r.status ?? 1; }
   console.error(`\nTIMEOUT: tier ${dir} did not finish within ${TIER_TIMEOUT_MS / 60000} min; re-running each file alone (limit ${FILE_TIMEOUT_MS / 60000} min) to find it`);
   let bad = 0;
   for (const f of files) {
-    const q = spawnSync(process.execPath, args([f]), { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'], timeout: FILE_TIMEOUT_MS, killSignal: 'SIGKILL', encoding: 'utf8' });
-    if (q.error && q.error.code === 'ETIMEDOUT') { console.error(`TIMEOUT ${rel(f)} (no exit within ${FILE_TIMEOUT_MS / 60000} min: hanging test or open handle)`); bad++; }
-    else if (q.status !== 0) { console.error(`FAIL ${rel(f)}`); bad++; }
+    const q = spawnSync(process.execPath, args([f], false), { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'], timeout: FILE_TIMEOUT_MS, killSignal: 'SIGKILL', encoding: 'utf8' });
+    if (q.error && q.error.code === 'ETIMEDOUT') { const m = `TIMEOUT ${rel(f)} (no exit within ${FILE_TIMEOUT_MS / 60000} min: hanging test or open handle)`; console.error(m); FAILURES.push({ tier: dir, name: m }); bad++; }
+    else if (q.status !== 0) { console.error(`FAIL ${rel(f)}`); FAILURES.push({ tier: dir, name: `FAIL ${rel(f)} (alone)` }); bad++; }
   }
   void bad; return 1;   // the tier timed out: always a failure, even if every file passes alone (flaky interaction)
+}
+
+
+// Failing test names for the summary and tests/reports/flakes.log (team-lead 2026-12-23: make intermittent failures traceable).
+const FAILURES = [];
+function collectTapFailures(tier, file) {
+  let txt = '';
+  try { txt = readFileSync(file, 'utf8'); unlinkSync(file); } catch { return; }
+  const lines = txt.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^\s*not ok \d+ - (.*)$/.exec(lines[i]);
+    if (!m) continue;
+    let loc = '', why = '';
+    for (let j = i + 1; j < Math.min(lines.length, i + 40) && !/^\s*(not )?ok \d+ /.test(lines[j]); j++) {
+      const l = /location: '([^']+)'/.exec(lines[j]); if (l && !loc) loc = l[1].replace(ROOT + '/', '').replace(/:\d+$/, '');
+      const e = /^\s*error: '?(.*?)'?$/.exec(lines[j]); if (e && !why && e[1] !== '|-') why = e[1].slice(0, 160);
+      if (!why && /^\s*error: \|-$/.test(lines[j]) && lines[j + 1]) why = lines[j + 1].trim().slice(0, 160);
+    }
+    if (/^tests\/.*\.test\.js$/.test(m[1]) && !loc) continue;      // the per-file summary line duplicates its subtests
+    FAILURES.push({ tier, name: `${loc || '?'}  ${m[1]}${why ? `  — ${why}` : ''}` });
+  }
+}
+function logFlakes() {
+  if (!FAILURES.length) return;
+  const dir = join(ROOT, 'tests', 'reports');
+  try { mkdirSync(dir, { recursive: true }); appendFileSync(join(dir, 'flakes.log'),
+    FAILURES.map((f) => `${new Date().toISOString()}\t${f.tier}\t${f.name}`).join('\n') + '\n'); } catch (e) { console.error(`flakes.log: ${e.message}`); }
 }
 
 let sel = process.argv.slice(2);
@@ -162,5 +208,11 @@ for (const t of sel) {
 }
 console.log('\n=== summary ===');
 for (const r of results) console.log(`${r.status === 0 ? 'PASS ' : r.status === EMPTY ? 'EMPTY' : 'FAIL '} ${r.t.padEnd(7)} ${r.s} s`);
+if (FAILURES.length) {
+  console.log('\nfailing tests:');
+  for (const f of FAILURES) console.log(`  [${f.tier}] ${f.name}`);
+  logFlakes();
+  console.log('(appended to tests/reports/flakes.log)');
+}
 console.log(`node ${process.version}`);
 process.exit(results.every((r) => r.status === 0) ? 0 : 1);
