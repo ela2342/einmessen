@@ -144,12 +144,14 @@ def main():
             opt.wait_for(state="visible", timeout=5000); opt.click()
         except Exception:
             pass
+        page.get_by_label("Start delay").select_option("3")      # a 3 s countdown before each run
         for w in WIDTHS:
             page.set_viewport_size({"width": w, "height": 800}); assert_sim(page)
             page.wait_for_function(f"() => ({ENABLED})('measure-start')", timeout=15000)
             page.get_by_test_id("measure-start").click()
             try:
                 page.wait_for_function("() => document.querySelector('[data-testid=run-panel]')?.dataset.phase === 'countdown'", timeout=5000)
+                page.wait_for_timeout(300)
                 inspect(page, "countdown", w)
             except Exception:
                 check(f"countdown state reached @ {w}px", False, f"phase={page.evaluate('document.querySelector(\"[data-testid=run-panel]\")?.dataset.phase')}")

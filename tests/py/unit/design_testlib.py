@@ -2,7 +2,7 @@
 
 Inputs (all read-only, skipped cleanly when missing):
   ~/hacks/rew-api/design/irs.npz, design/old_position_1/irs.npz, design/FIR_EA*/FIR_EA0* WAVs  (REW_API overrides)
-  UMIK-1 cal: $EINMESSEN_MIC_CAL, else tests/fixtures/private/7161942.txt (QE fixture), else ~/Downloads/7161942.txt
+  UMIK-1 cal: $EINMESSEN_MIC_CAL, else tests/fixtures/mic/7161942.txt (versioned, D-030), else ~/Downloads/7161942.txt
   ~/hacks/rew-api/scripts/design_fir.py  — loaded in-process as the numerical oracle (no REW/HTTP calls are made)
 """
 import functools, importlib.util, os, struct, sys, unittest, warnings
@@ -20,7 +20,7 @@ NEW_NPZ = os.path.join(REWAPI, "design", "irs.npz")
 OLD_NPZ = os.path.join(REWAPI, "design", "old_position_1", "irs.npz")
 WAV = {v: (os.path.join(REWAPI, "design", f"FIR_{v}_Tops.wav"), os.path.join(REWAPI, "design", f"FIR_{v}_Sub.wav"))
        for v in ("EA", "EA0")}
-_CAL_CANDIDATES = [os.path.join(REPO, "tests", "fixtures", "private", "7161942.txt"),   # QE-owned fixture copy
+_CAL_CANDIDATES = [os.path.join(REPO, "tests", "fixtures", "mic", "7161942.txt"),       # versioned (D-030), QE-owned
                    os.path.expanduser("~/Downloads/7161942.txt")]
 CAL = os.environ.get("EINMESSEN_MIC_CAL") or next((p for p in _CAL_CANDIDATES if os.path.exists(p)), _CAL_CANDIDATES[0])
 ORACLE = os.path.join(REWAPI, "scripts", "design_fir.py")

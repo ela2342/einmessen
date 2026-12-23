@@ -7,14 +7,14 @@ Writes tests/fixtures/rew/ (not committed):
   new/, old/   one float32 LE file per IR (<POS>_<CH>.f32) + manifest.json
   ref/         the FIR_EA*/FIR_EA0* WAVs as used in REAPER
   golden_EA.npz/.json, golden_EA0.npz/.json   regenerated from rew-api design_fir.design()/to_fir()
-and tests/fixtures/private/7161942.txt: the UMIK-1 calibration design_fir.py uses (AD S-4; git-ignored at the repo root).
+and tests/fixtures/mic/7161942.txt: the UMIK-1 calibration design_fir.py uses (versioned, D-030).
 """
 import argparse, json, os, shutil, sys, time
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "rew")
-PRIVATE = os.path.join(HERE, "private")          # git-ignored at the repo root (AD S-4)
+PRIVATE = os.path.join(HERE, "mic")              # versioned since D-030 (owner: the mic cal may go into the repo)
 CAL_DST = os.path.join(PRIVATE, "7161942.txt")   # original name (UMIK-1 serial), shared with tests/py/unit
 REWAPI = os.path.expanduser(os.environ.get("REW_API", "~/hacks/rew-api"))
 SETS = {"new": os.path.join(REWAPI, "design", "irs.npz"),

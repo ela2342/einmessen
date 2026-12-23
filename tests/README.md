@@ -24,7 +24,7 @@ nix shell nixpkgs#nodejs --command node tests/run.js py         # unittest, test
 nix develop ~/hacks/rew-api --command python3 -I -B tests/fixtures/make_fixtures.py < /dev/null
 ```
 
-Writes `tests/fixtures/rew/` (≈ 54 MB, not committed, see `.gitignore`) and `tests/fixtures/private/7161942.txt` (the UMIK-1 cal, git-ignored, AD S-4): REW IRs of the new seat (`new/`, 7 positions) and the
+Writes `tests/fixtures/rew/` (≈ 54 MB, not committed, see `.gitignore`) and `tests/fixtures/mic/7161942.txt` (the UMIK-1 cal, versioned per D-030): REW IRs of the new seat (`new/`, 7 positions) and the
 old seat (`old/`, 8 positions, roll-off model source) as float32 LE + `manifest.json`, the reference WAVs in use (`ref/`), and the rew-api golden output for EA and EA0 (`golden_*.npz/.json`, regenerated from
 `design_fir.design()`/`to_fir()`; the JSON records how far the in-use WAVs deviate: currently ≤ 4e-8 relative, i.e. float32
 rounding, so the WAVs are current). The script reads the rew-api cache files only; it never talks to REW or REAPER.

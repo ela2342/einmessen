@@ -1,0 +1,55 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>QE F-100 preview renderer equivalence (OfflineAudioContext, no device)</title>
+<!-- D-044-compatible (team-lead 2026-12-23): OfflineAudioContext only; no AudioContext, no getUserMedia, no sinkId, no enumerateDevices. -->
+<pre id="out">running…</pre>
+<script type="module">
+import { render, previewReference } from '/src/engine/io/preview.js';
+import { decodeGolden } from '/src/contracts/golden-codec.js';
+import { besselI0, rspectrum, db10 } from '/tests/lib/signal.js';
+
+// guard: this page must never reach a real audio device
+for (const k of ['AudioContext', 'webkitAudioContext']) Object.defineProperty(window, k, { get() { throw new Error(`QE guard: ${k} is forbidden on this page (D-044)`); } });
+if (navigator.mediaDevices) for (const k of ['getUserMedia', 'enumerateDevices', 'selectAudioOutput'])
+  navigator.mediaDevices[k] = () => { throw new Error(`QE guard: mediaDevices.${k} is forbidden (D-044)`); };
+
+// count OfflineAudioContext renders, so the test proves the browser graph (not the Node fallback) was measured
+let offlineRenders = 0;
+const OAC = window.OfflineAudioContext;
+window.OfflineAudioContext = class extends OAC { constructor(...a) { super(...a); offlineRenders++; } };
+const topo = decodeGolden(await (await fetch('/src/contracts/golden/topology-owner.json')).json());
+function kaiser(n, beta = 8) { const w = new Float64Array(n), m = (n - 1) / 2 || 1; for (let i = 0; i < n; i++) w[i] = n === 1 ? 1 : besselI0(beta * Math.sqrt(Math.max(0, 1 - ((i - m) / m) ** 2))) / besselI0(beta); return w; }
+function lp(n, fc, fs) { const h = new Float64Array(n), m = (n - 1) / 2, w = kaiser(n); for (let i = 0; i < n; i++) { const x = i - m; h[i] = (x === 0 ? 2 * fc / fs : Math.sin(2 * Math.PI * fc / fs * x) / (Math.PI * x)) * w[i]; } return h; }
+function scaled(h, peakDb = -0.3) { const S = rspectrum(h, 1 << 18); let mx = 0; for (let k = 0; k < S.re.length; k++) mx = Math.max(mx, S.re[k] ** 2 + S.im[k] ** 2); const g = Math.pow(10, (peakDb - db10(mx)) / 20); return Float32Array.from(h, (v) => v * g); }
+// very different tap lengths per output: 1 (a pure gain), 257 (short LP), 65537 (long sub LP)
+function design(fs) {
+  const T = { 0: scaled(Float64Array.of(1)), 1: scaled(lp(257, 0.4 * fs, fs)), 2: scaled(lp(65537, 200, fs)) };
+  const f = (out, role, driver) => ({ out, role, driver, taps: T[out], sampleRate: fs, preDelaySamples: (T[out].length - 1) / 2, lengthSamples: T[out].length });
+  return { filters: [f(0, 'L', 'drv-tops-l'), f(1, 'R', 'drv-tops-r'), f(2, 'Sub', 'drv-sub')], checks: { cutOnlyPass: true } };
+}
+const res = { ok: true, rows: [], offlineAvailable: typeof OfflineAudioContext === 'function' };
+try {
+  for (const fs of [44100, 48000, 96000]) {
+    const d = design(fs), source = { kind: 'pink', levelDbfsRms: -35, durationS: 2 };
+    let job = null;
+    await render({ design: d, topology: topo, source, sampleRate: fs, renderer: async (j) => { job = j; return new Map(j.drivers.map((x) => [x.out, new Float32Array(j.length)])); } });
+    const r = await render({ design: d, topology: topo, source, sampleRate: fs });     // default renderer = OfflineAudioContext here
+    for (const drv of job.drivers) {
+      const n = job.inputs.values().next().value.length, mix = new Float64Array(n);
+      for (const rt of drv.routes) { const x = job.inputs.get(rt.input), g = Math.pow(10, rt.gainDb / 20); for (let i = 0; i < n; i++) mix[i] += g * x[i]; }
+      const ref = previewReference(mix, Float64Array.from(drv.taps)), got = r.buffers.get(drv.out);
+      let e = 0, s = 0, pe = 0, pk = 0;
+      for (let i = 0; i < got.length; i++) { const v = ref[i] ?? 0, dl = got[i] - v; e += dl * dl; s += v * v; pe = Math.max(pe, Math.abs(dl)); pk = Math.max(pk, Math.abs(v)); }
+      let best = 0, bestLag = 0;                                       // lag by cross-correlation over ±64 samples
+      for (let L = -64; L <= 64; L++) { let c = 0; for (let i = Math.max(0, -L); i < Math.min(got.length, got.length - L); i += 7) c += got[i + L] * (ref[i] ?? 0); if (c > best) { best = c; bestLag = L; } }
+      const row = { fs, out: drv.out, taps: drv.taps.length, rmsErrDb: db10(e / s), peakErrDb: 20 * Math.log10(pe / pk), lag: bestLag, length: got.length, expectedLength: n + Math.max(...job.drivers.map((x) => x.taps.length)) };
+      row.pass = row.rmsErrDb <= -90 && row.peakErrDb <= -80 && row.lag === 0 && row.length === row.expectedLength;
+      res.ok = res.ok && row.pass; res.rows.push(row);
+    }
+  }
+} catch (e) { res.ok = false; res.error = String(e && e.stack || e); }
+res.offlineRenders = offlineRenders;
+if (offlineRenders !== 3) { res.ok = false; res.error = (res.error || '') + ` expected 3 OfflineAudioContext renders, got ${offlineRenders}`; }
+window.__result = res;
+document.getElementById('out').textContent = JSON.stringify(res, null, 1);
+</script>

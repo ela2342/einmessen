@@ -22,7 +22,7 @@ def oracle():
     helpers.require_private("7161942.txt")
     if not os.path.exists(path):
         raise unittest.SkipTest(f"oracle missing: {path}")
-    os.environ["MIC_CAL"] = os.path.join(helpers.PRIVATE, "7161942.txt")
+    os.environ["MIC_CAL"] = helpers.require_private("7161942.txt")
     sys.path.append(os.path.dirname(path))
     spec = importlib.util.spec_from_file_location("qe_oracle_design_fir", path)
     mod = importlib.util.module_from_spec(spec)

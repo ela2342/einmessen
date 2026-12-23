@@ -9,7 +9,8 @@ TESTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = os.path.dirname(TESTS)
 FIXTURES = os.path.join(TESTS, "fixtures")
 REW = os.path.join(FIXTURES, "rew")
-PRIVATE = os.path.join(FIXTURES, "private")
+MIC = os.path.join(FIXTURES, "mic")              # UMIK-1 cal, versioned (D-030)
+PRIVATE = os.path.join(FIXTURES, "private")      # git-ignored; legacy location of the cal (before D-030)
 DESIGN_PY = os.path.join(REPO, "src", "design", "py")   # package einmessen_design (architecture.md §2)
 for p in (DESIGN_PY, REPO):
     if p not in sys.path:
@@ -34,7 +35,10 @@ def require_rew(*parts):
 
 
 def require_private(name):
-    p = os.path.join(PRIVATE, name)
+    """A mic-cal fixture: tests/fixtures/mic/ (versioned, D-030), else the old git-ignored tests/fixtures/private/."""
+    p = os.path.join(MIC, name)
+    if not os.path.exists(p):
+        p = os.path.join(PRIVATE, name)
     if not os.path.exists(p):
         raise unittest.SkipTest(f"private fixture missing: {os.path.relpath(p, REPO)} (run tests/fixtures/make_fixtures.py)")
     return p

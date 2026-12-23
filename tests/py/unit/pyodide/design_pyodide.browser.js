@@ -60,7 +60,7 @@ function toMeasurements(set, sessionId) {
   }));
 }
 
-const need = ['rew/new/manifest.json', 'rew/old/manifest.json', 'rew/ref/FIR_EA_Tops.wav', 'private/7161942.txt'];
+const need = ['rew/new/manifest.json', 'rew/old/manifest.json', 'rew/ref/FIR_EA_Tops.wav', 'mic/7161942.txt'];
 const skipData = async () => {
   for (const f of need) if (!(await fixtureExists(f))) return `fixture missing: tests/fixtures/${f}`;
   return false;
@@ -83,7 +83,7 @@ test('design: Pyodide loads lazily, package imports', async () => {
 
 let roll = null, cal = null;
 test('design: roll-off model from the old seat (Pyodide)', async () => {
-  cal = parseCal(new TextDecoder('latin1').decode(await bytes('private/7161942.txt')));
+  cal = parseCal(new TextDecoder('latin1').decode(await bytes('mic/7161942.txt')));
   const presets = await client.getPresets();
   await client.loadMeasurements('old', toMeasurements(await loadRewSet('old'), 'old'), cal);
   roll = await client.rolloffModel('old', { ...presets.dj, micCalId: CAL_ID }, 5);
