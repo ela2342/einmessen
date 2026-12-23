@@ -61,6 +61,8 @@ export function createWebAudioAdapter(opts = {}) {
   const adapter = {
     kind: 'webaudio', governor,
     get openInfo() { return s?.info ?? null; },
+    /** true while any chunk is scheduled or sounding (Setup's room-noise capture refuses then). */
+    get isPlaying() { return !!playing; },
     get graph() { return s?.graphInfo ?? null; },
     deviceKey() { return s?.deviceKey ?? null; },
     /** WD-1: identity of this audio session (new per open(); renewed on device loss, context interruption, gate trips). */

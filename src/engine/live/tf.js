@@ -90,6 +90,13 @@ export class LiveTf {
     this.n = 0; this.S2 = 0; this.lags = []; this.slipCandidate = 0; this.warm = false;
   }
 
+  /** User "Reset averaging" (AE E-51 v1.24): H̄, P, S2, N_eff restart; the drift model, its lags and the warm-up state stay. */
+  resetAveraging() {
+    const { lags, warm, model } = this;
+    this.resetAverage();
+    this.lags = lags; this.warm = warm; this.model = model;
+  }
+
   /** Update the reference after Extend/STOP (CC-1): endFrame = end of the last chunk or the stop frame; seams = chunk joins. */
   update({ endFrame, seams, delayMs, smoothing, etc } = {}) {
     if (endFrame !== undefined) this.endFrame = endFrame ?? Infinity;

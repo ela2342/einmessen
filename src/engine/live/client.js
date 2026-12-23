@@ -71,6 +71,8 @@ export function createLive({ mode = 'worker' } = {}) {
       const off = () => { cbs.delete(id); opts.delete(id); if (worker) worker.postMessage({ op: 'unsubscribe', id }); else { core?.unsubscribe(id); prog?.unsubscribe(id); } };
       // update(o): change a running subscription without resetting it (tf: endFrame/seams, frozen delayMs, smoothing; diff: ambient)
       off.update = (u) => { if (!opts.has(id)) return; opts.set(id, { ...opts.get(id), ...u }); if (worker) worker.postMessage({ op: 'update', id, opts: { ...u } }); else core?.update(id, u); };
+      // tf: user "Reset averaging" (AE E-51 v1.24) — H̄/P/N_eff restart, the drift model stays
+      off.resetAveraging = () => { if (!opts.has(id)) return; if (worker) worker.postMessage({ op: 'resetAveraging', id }); else core?.resetAveraging(id); };
       return off;
     },
     reset(layer) { if (worker) worker.postMessage({ op: 'reset', layer }); else { core?.reset(layer); if (!layer || PROGRAMME_LAYERS.includes(layer)) prog?.reset(); } },

@@ -155,11 +155,12 @@ export class ProgrammeDiff {
     let amb = null;
     if (!this.ambient) warnings.add('ambient-missing');
     else if (this.nowMs() - Date.parse(this.ambient.at) > AMBIENT_MAX_AGE_MS) warnings.add('ambient-stale');
+    else if ((this.ambient.bands ?? 6) !== 6 || this.ambient.spectrum?.length !== G) warnings.add('ambient-mismatch');   // not on the 1/6 grid
     else amb = this.ambient;
     const raw = new Float64Array(G).fill(NaN);
     for (let i = 0; i < G; i++) {
       if (!(P[i] > pmax * Math.pow(10, -DIFF_PROG_RANGE_DB / 10))) hidden[i] |= 1;
-      if (amb) { const a = amb.dbfs[i]; if (!(db10(m[i]) >= a + DIFF_AMBIENT_MARGIN_DB)) hidden[i] |= 2; }
+      if (amb) { const a = amb.spectrum[i]; if (!(db10(m[i]) >= a + DIFF_AMBIENT_MARGIN_DB)) hidden[i] |= 2; }
       if (!hidden[i]) raw[i] = db10(m[i] / P[i]);
     }
     const norm = []; for (let i = 0; i < G; i++) if (this.fc[i] >= DIFF_NORM_BAND_HZ[0] && this.fc[i] <= DIFF_NORM_BAND_HZ[1] && Number.isFinite(raw[i])) norm.push(raw[i]);

@@ -60,22 +60,26 @@ export const LIVE_LAYER_NAMES = Object.freeze(['slm', 'rta', 'programme-rta', 'p
  * @property {'programme-diff'} layer
  * @property {Float32Array} fHz  1/6-oct centres
  * @property {Float32Array} diffDb  normalised (median 200 Hz–2 kHz → 0 dB); NaN = hidden band
- * @property {number} offsetDb  the removed normalisation offset
+ * @property {number|null} offsetDb  the removed normalisation offset
  * @property {Uint8Array} hidden  bit 1 = too little programme (< max − 50 dB), bit 2 = mic < ambient + 10 dB
  * @property {number} tauS
  * @property {boolean} settled  ≥ tau seconds of both streams averaged
- * @property {string[]} warnings  'ambient-stale' | 'ambient-missing' | 'capture-gap'
+ * @property {string[]} warnings  'ambient-stale' | 'ambient-missing' | 'ambient-mismatch' | 'capture-gap'
  * @property {boolean} calibrated
  * @property {string} label  'approximate (power ratio)'
  */
 
 /**
- * @typedef {object} AmbientCapture  live.captureAmbient() result (store in the session; stale after 30 min)
- * @property {string} at  ISO time
- * @property {number} seconds
- * @property {Float32Array} fHz  1/6-oct centres
- * @property {Float32Array} dbfs
+ * @typedef {object} RoomNoise  shared room-noise result (engine/roomnoise.js NoiseEstimator): Setup recordRoomNoise
+ *   (10 s, bands 3 = programSpectrum's 31 centres → session.roomNoise) and live.captureAmbient (10 s, bands 6, programme-diff)
+ * @property {number} dbfsRms
+ * @property {Float32Array} spectrum  band levels, dBFS (RTA estimator, Z, 'inf' average)
+ * @property {Float32Array} fHz
+ * @property {3|6} bands
  * @property {boolean} calibrated
+ * @property {string|null} micCalSha
+ * @property {string} at  ISO time (stale after 30 min for the diff)
+ * @property {number} durationS
  */
 
 /** TF event: see src/engine/live/tf.js read() (US-007). */

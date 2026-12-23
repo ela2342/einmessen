@@ -61,12 +61,12 @@ function calPowerFactors(micCal, n, fs) {
 
 export class Rta {
   /** opts: { fs, bands: 1|3|6|12|24, weighting 'A'|'C'|'Z', averaging 'none'|'F'|'S'|'inf'|τ seconds, peakHold } */
-  constructor({ fs, bands = 3, weighting = 'Z', averaging = 'F', peakHold = false }) {
+  constructor({ fs, bands = 3, weighting = 'Z', averaging = 'F', peakHold = false, rangeHz = [20, 20000] }) {
     if (!BAND_FRACTIONS.includes(bands)) throw new Error(`bands must be one of ${BAND_FRACTIONS}`);
     this.fs = fs; this.bands = bands; this.weighting = weighting; this.averaging = averaging; this.peakHold = peakHold;
     const { nLF, nHF } = rtaSizes(fs);
     this.nLF = nLF; this.nHF = nHF; this.hop = Math.round(fs / 15);
-    this.fc = bandCentres(bands);
+    this.fc = bandCentres(bands, rangeHz[0], rangeHz[1]);
     const half = Math.pow(2, 1 / (2 * bands));
     this.edges = this.fc.map((f) => {
       const n = f < RTA_SPLIT_HZ ? nLF : nHF, df = fs / n, need = 2 * ENBW_HANN * df;

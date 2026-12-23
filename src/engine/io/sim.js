@@ -251,6 +251,8 @@ export function createSimAdapter(opts = {}) {
       return v;
     },
     get openInfo() { return open?.info ?? null; },
+    /** true while any chunk is scheduled or sounding (Setup's room-noise capture refuses then). */
+    get isPlaying() { return !!playback && !playback.chain.finished; },
     nowFrame,
     async listDevices() { return structuredClone(devices); },
     async open({ outputId = 'sim-out', inputId = 'sim-in', micChannel = 0 } = {}) {

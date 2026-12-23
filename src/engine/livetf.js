@@ -88,7 +88,7 @@ export function startLiveTf({ adapter, ladder, out, levelDbfsRms, stimulusHpHz =
       const off = live.subscribe({ ...opts, layer: 'tf', reference: 'stimulus', stimulus: session.reference }, cb);
       tfSubs.add(off);
       const un = () => { tfSubs.delete(off); off(); };
-      un.update = off.update;
+      un.update = off.update; un.resetAveraging = off.resetAveraging;
       return un;
     },
   };

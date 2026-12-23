@@ -328,3 +328,15 @@ test('inactivity auto-stop (AE): warning 30 s before, stop with reason inactivit
   assert.throws(() => startLiveTf({ adapter: a, ladder, out: 0 }), (e) => e.code === 'level-missing');
   await a.close();
 });
+
+test('resetAveraging (AE E-51 v1.24): H̄/P/N_eff restart, the drift model and its lags stay; via LiveCore too', () => {
+  const { y, startFrame, ref } = micStream({ h: delayIR(600.25, 0.5, 1024), seconds: 10, eps: 20e-6 });
+  const core = new LiveCore({ fs, emit: () => {} });
+  core.subscribe(1, { layer: 'tf', reference: 'stimulus', stimulus: ref, averaging: 'inf' });
+  for (let o = 0; o < y.length; o += 4096) core.push(startFrame + o, y.subarray(o, Math.min(y.length, o + 4096)));
+  const tf = core.subs.get(1).inst, model = { ...tf.model }, nl = tf.lags.length;
+  assert.ok(tf.n > 20 && nl > 10);
+  core.resetAveraging(1);
+  assert.equal(tf.n, 0); assert.equal(tf.nEff, 0); assert.deepEqual(tf.model, model); assert.equal(tf.lags.length, nl); assert.equal(tf.warm, true);
+  assert.equal(tf.read().status, 'waiting');
+});

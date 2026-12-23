@@ -6,6 +6,7 @@ import { SoundLevelMeter } from './slm.js';
 import { Rta, rtaSizes } from './rta.js';
 import { LiveTf, TF_HOP_S } from './tf.js';
 import { ProgrammeDiff } from './programme.js';
+import { NoiseEstimator } from '../roomnoise.js';
 
 export const LIVE_MAX_RATE_HZ = 20;
 export const LIVE_LAYERS = Object.freeze(['slm', 'rta', 'programme-rta', 'programme-slm', 'programme-diff', 'tf']);
@@ -46,15 +47,15 @@ export class LiveCore {
     this.programme = programme;
     if (programme) for (const s of this.subs.values()) if (s.layer === 'programme-diff') programme.diffs.add(s.inst);
   }
-  /** Room noise for the diff rule (b) (AE): 1/6-oct 'inf' average over `seconds` of mic stream → AmbientCapture. */
-  captureAmbient(seconds = 10) {
+  /** Room noise for the diff rule (b) (AE E-61): the shared NoiseEstimator (roomnoise.js) on the live mic stream. */
+  captureAmbient(seconds = 10, { bands = 6 } = {}) {
     return new Promise((resolve) => {
-      const r = new Rta({ fs: this.fs, bands: 6, weighting: 'Z', averaging: 'inf' });
-      if (this.micCal) r.setMicCal(this.micCal);
       this.ambientJobs = this.ambientJobs ?? new Set();
-      this.ambientJobs.add({ r, seconds, t0: null, resolve });
+      this.ambientJobs.add({ est: new NoiseEstimator({ fs: this.fs, bands, micCal: this.micCal ?? null }), n: Math.round(seconds * this.fs), resolve });
     });
   }
+  /** tf: user "Reset averaging" (drift model kept). */
+  resetAveraging(id) { const s = this.subs.get(id); if (s?.layer === 'tf') s.inst.resetAveraging(); }
   /** Change a running subscription without resetting it (tf: endFrame/seams after Extend/STOP, frozen delayMs, smoothing, etc). */
   update(id, o) {
     const s = this.subs.get(id);
@@ -72,7 +73,7 @@ export class LiveCore {
     else throw Object.assign(new Error(`unknown layer ${layer}`), { code: 'layer-unknown' });
   }
   unsubscribe(id) { const s = this.subs.get(id); if (s?.layer === 'programme-diff') this.programme?.diffs.delete(s.inst); this.subs.delete(id); }
-  reset(layer) { for (const s of this.subs.values()) if (!layer || s.layer === layer) (s.layer === 'tf' ? s.inst.resetAverage() : s.inst.reset()); }
+  reset(layer) { for (const s of this.subs.values()) if (!layer || s.layer === layer) (s.layer === 'tf' ? s.inst.resetAveraging() : s.inst.reset()); }
   /**
    * Mic cal: the RTA applies it per bin before banding (calibrated: true, micCalSha). The SLM ignores the cal curve in v1
    * (AE). splOffsetDb stays null until the Sens Factor → SPL rule is released (engine-spec OI-1, owner D-039).
@@ -98,15 +99,9 @@ export class LiveCore {
     this.sinceHop += data.length;
     let rtaDue = false;
     if (this.sinceHop >= this.hop) { this.sinceHop %= this.hop; rtaDue = true; }
-    if (rtaDue && this.filled >= R.length - 8192) {
-      for (const job of this.ambientJobs ?? []) {
-        job.r.frame(R, this.head); job.t0 ??= tS;
-        if (tS - job.t0 >= job.seconds) {
-          this.ambientJobs.delete(job);
-          const e = job.r.read();
-          job.resolve({ at: new Date().toISOString(), seconds: job.seconds, fHz: e.fHz, dbfs: e.dbfs, calibrated: e.calibrated, micCalSha: e.micCalSha });
-        }
-      }
+    for (const job of this.ambientJobs ?? []) {
+      job.est.push(data);
+      if (job.est.n >= job.n) { this.ambientJobs.delete(job); job.resolve(job.est.result()); }
     }
     for (const [id, s] of this.subs) {
       if (s.layer === 'programme-diff') {

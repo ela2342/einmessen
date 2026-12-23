@@ -32,6 +32,7 @@ export { GATE_HEARTBEAT_MS, GATE_TRIP_MS, GATE_FADE_MS } from './io/gate-constan
 export { ROOMS as SIM_ROOMS } from './io/sim-room.js';
 export { runMeasurement } from './measure.js';
 export { programSpectrum, stimulusSpectrum } from './interim.js';
+export { recordRoomNoise, ROOM_NOISE_DEFAULT_S } from './roomnoise.js';
 import { render as previewRender, play as previewPlay, toWav as previewToWav, sourceLevelRule as previewSourceLevelRule } from './io/preview.js';
 /** US-008 convolution preview (architecture §12): render → play | toWav. The injectable renderer is NOT exposed here. */
 export const preview = Object.freeze({

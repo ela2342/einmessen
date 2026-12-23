@@ -1,6 +1,6 @@
 // Live-analysis worker (module worker, architecture §13.1/§13.2). Browser only; created by live/client.js.
 // Messages: { op: 'start', fs, port } | { op: 'stop' } | { op: 'startProgramme', fs, channels, ownOutput, port } |
-// { op: 'stopProgramme' } | { op: 'subscribe', id, opts } | { op: 'update', id, opts } | { op: 'unsubscribe', id } |
+// { op: 'stopProgramme' } | { op: 'subscribe', id, opts } | { op: 'update', id, opts } | { op: 'resetAveraging', id } | { op: 'unsubscribe', id } |
 // { op: 'reset', layer } | { op: 'setMicCal', micCal } | { op: 'captureAmbient', reply, seconds }.
 // Posts { id, event } (typed arrays transferred), { reply, result } or { error }.
 import { LiveCore, PROGRAMME_LAYERS } from './live.js';
@@ -33,6 +33,7 @@ self.onmessage = ({ data: m }) => {
     } else if (m.op === 'stopProgramme') { pport?.close?.(); pport = null; prog = null; core?.link(null); }
     else if (m.op === 'subscribe') { subs.set(m.id, m.opts); if (isProg(m.opts)) prog?.subscribe(m.id, m.opts); else core?.subscribe(m.id, m.opts); }
     else if (m.op === 'update') { if (subs.has(m.id)) subs.set(m.id, { ...subs.get(m.id), ...m.opts }); core?.update(m.id, m.opts); }
+    else if (m.op === 'resetAveraging') core?.resetAveraging(m.id);
     else if (m.op === 'unsubscribe') { subs.delete(m.id); core?.unsubscribe(m.id); prog?.unsubscribe(m.id); }
     else if (m.op === 'reset') { core?.reset(m.layer); if (!m.layer || PROGRAMME_LAYERS.includes(m.layer)) prog?.reset(); }
     else if (m.op === 'setMicCal') { micCal = m.micCal; core?.setMicCal(m.micCal); }

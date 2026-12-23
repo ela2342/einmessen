@@ -69,7 +69,7 @@ test('programme-diff (P1): mic = programme × known shape → normalised diff = 
   let last = null;
   mic.emit = (id, e) => { if (id === 9) last = e; };
   // programme: white L/R band-limited below 8 kHz (one-pole-free: just white) ; mic: (L + R) through a −6 dB gain
-  mic.subscribe(9, { layer: 'programme-diff', tauS: 10, ambient: { at: new Date(Date.now() - 31 * 60 * 1000).toISOString(), dbfs: new Float32Array(61).fill(-200) } });
+  mic.subscribe(9, { layer: 'programme-diff', tauS: 10, ambient: { at: new Date(Date.now() - 31 * 60 * 1000).toISOString(), bands: 6, spectrum: new Float32Array(59).fill(-200) } });
   const secs = 14, n = fs * secs, L = white(n, 0.05, 11), R = white(n, 0.05, 12);
   const m = Float32Array.from(L, (v, i) => 0.5 * (v + R[i]));          // power: 0.25·(P_L + P_R) → −6.02 dB vs the power sum
   for (let o = 0; o + 4096 <= n; o += 4096) { prog.push(o, [L.subarray(o, o + 4096), R.subarray(o, o + 4096)]); mic.push(o, m.subarray(o, o + 4096)); }
@@ -125,7 +125,8 @@ test('captureAmbient: 1/6-oct room noise with timestamp; feeds programme-diff ru
   const y = white(fs * 4, 0.01, 7);
   for (let o = 0; o < y.length; o += 4096) core.push(o, y.subarray(o, Math.min(y.length, o + 4096)));
   const amb = await p;
-  assert.ok(Date.parse(amb.at) > 0 && amb.seconds === 2 && amb.fHz.length === amb.dbfs.length && amb.fHz.length > 50);
+  assert.ok(Date.parse(amb.at) > 0 && Math.abs(amb.durationS - 2) < 0.1 && amb.bands === 6 && amb.fHz.length === amb.spectrum.length && amb.fHz.length === 59);
+  assert.ok(Math.abs(amb.dbfsRms + 40) < 0.2, `rms ${amb.dbfsRms}`);
   assert.equal(amb.calibrated, false);
 });
 
@@ -137,7 +138,7 @@ test('session contract: setup.programmeInput { deviceLabel, channels } | null', 
 });
 
 test('rule (b): a fresh ambient hides bands where the mic is < ambient + 10 dB (bit 2)', () => {
-  const d = new ProgrammeDiff({ fs, tauS: 10, ambient: { at: new Date().toISOString(), dbfs: new Float32Array(61).fill(-30) } });
+  const d = new ProgrammeDiff({ fs, tauS: 10, ambient: { at: new Date().toISOString(), bands: 6, spectrum: new Float32Array(59).fill(-30) } });
   const ring = Float64Array.from(white(65536 + 8192, 0.01, 8));           // mic ≈ −40 dBFS total → every band < −30 + 10
   d.progFrame([ring], 0, 0); d.micFrame(ring, 0, 0);
   const r = d.read();

@@ -120,15 +120,17 @@ test('BUG-015: deltaDb finite at blocks 2/3 even when the event arrays are trans
 });
 
 test('BUG-016: the sim streams capture chunks in virtual real time → block events arrive DURING the run', async () => {
+  // virtual audio clock, not wall-clock ratios (a loaded machine slows both the run and the analysis; team-lead 2026-12-23)
   const adapter = createSimAdapter({ room: 'default', speed: 20 });
   await adapter.open(); adapter.governor.arm(adapter.deviceKey());
   const ladder = await withLadder(adapter, chans);
-  const t0 = Date.now(), at = {};
+  const at = {};
   const m = await runMeasurement({ ladder, adapter, client: createEngineClient({ mode: 'inline' }), plan: buildPlan({ channels: chans }),
-    onProgress: (p) => { if (p.type === 'block') at[p.block] = Date.now() - t0; } });
-  const total = Date.now() - t0;
+    onProgress: (p) => { if (p.type === 'block') at[p.block] = adapter.nowFrame(); } });
+  const outputEnd = adapter.lastPlayback.startFrame + adapter.outputTap.playFrames;
   await adapter.close();
   assert.equal(m.status, 'ok');
-  // run ≈ 35.9 s virtual / 20 ≈ 1.8 s real; block 1 ends after ~12.4 s virtual ≈ 0.6 s
-  assert.ok(at[1] < total * 0.6 && at[2] < at[3], `block events at ${JSON.stringify(at)} of ${total} ms`);
+  assert.ok(at[1] < at[2] && at[2] < at[3], `block events in order: ${JSON.stringify(at)}`);
+  // block 1 is complete ~12.4 s into a ~35.9 s output: its event must arrive while the output is still playing
+  assert.ok(at[1] < outputEnd, `block 1 event at frame ${at[1]}, output ends at ${outputEnd}`);
 });

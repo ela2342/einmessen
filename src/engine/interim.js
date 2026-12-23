@@ -18,7 +18,7 @@ const db10 = (x) => 10 * Math.log10(Math.max(x, 1e-300));
 export const INTERIM_GRID_PPO = 48;
 export const INTERIM_SMOOTH_OCT = 1 / 6;
 
-const THIRDS = (() => { const c = []; for (let i = -17; i <= 13; i++) c.push(1000 * Math.pow(2, i / 3)); return c; })();   // 20 Hz … 20 kHz
+export const THIRDS = (() => { const c = []; for (let i = -17; i <= 13; i++) c.push(1000 * Math.pow(2, i / 3)); return c; })();   // 20 Hz … 20 kHz
 
 /** 1/3-oct mean square (dBFS, E-01) of an rfft spectrum of an L-sample frame. */
 function thirdsDbfs(re, im, L, fs) {
