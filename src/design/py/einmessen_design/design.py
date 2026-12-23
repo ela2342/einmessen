@@ -427,6 +427,13 @@ def design(measurements, params, mic_cal=None, internal=False, cache=None, diagn
         e = a["excludedUnverified"]
         warnings.append(f"unverified-takes-excluded: {len(e)} unverified take(s) were excluded "
                         f"({', '.join(x['positionId'] for x in e)}); the design uses the remaining positions (F-120)")
+    n_pos = len(a["positions"])                                         # F-123 (D-048): warning/info only
+    if n_pos < 3:
+        warnings.append(f"few-positions: {n_pos} position(s). With fewer than 3 positions the correction follows "
+                        "position-specific interference (comb filtering, a single room mode) that doesn't hold for the "
+                        "listening area.")
+    elif n_pos <= 4:
+        warnings.append(f"positions-recommended: {n_pos} positions; 5–7 positions recommended.")
     known = {m["id"] for m in measurements}
     for mid in (params.get("measurementOverrides") or {}):
         if mid not in known:

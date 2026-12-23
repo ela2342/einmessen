@@ -68,6 +68,20 @@ class Unverified(unittest.TestCase):
         r = ed.design(ms, c.params_for("EA0"), c.cal())
         self.assertEqual(r["positions"], ["MLP"])
 
+    def test_few_positions_warning(self):
+        """F-123 (D-048): < 3 → 'few-positions' warning, 3–4 → 'positions-recommended', ≥ 5 → nothing; never an error."""
+        all_ms = list(c.measurements("new"))
+        for n, code in ((1, "few-positions"), (2, "few-positions"), (3, "positions-recommended"),
+                        (4, "positions-recommended"), (7, None)):
+            r = ed.design(all_ms[:n], c.params_for("EA0"), c.cal())
+            codes = {w.split(":")[0] for w in r["warnings"]}
+            self.assertEqual(bool(codes & {"few-positions", "positions-recommended"}), code is not None, n)
+            if code:
+                self.assertIn(code, codes, n)
+        ms = mark(all_ms, {"P2", "P3", "P4", "P5", "P6"})                   # exclusions count: 2 left
+        r = ed.design(ms, c.params_for("EA0"), c.cal())
+        self.assertTrue(any(w.startswith("few-positions: 2 position(s)") for w in r["warnings"]))
+
     def test_unknown_override_warns(self):
         p = c.params_for("EA0"); p["measurementOverrides"] = {"nope": {"useUnverified": True}}
         r = ed.design(list(c.measurements("new")), p, c.cal())
