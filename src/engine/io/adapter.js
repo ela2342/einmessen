@@ -78,6 +78,38 @@ export function pinkProgram({ out, levelDbfsRms, durationS, seed = 4242 + 17 * o
            provenance: { kind: 'pink', out, levelDbfsRms, durationS, seed, stimulusHpHz } };
 }
 
+export const LIVE_TF_MIN_S = 2;              // a chunk holds at least one full steady period between its fades
+export const LIVE_TF_RATES = Object.freeze([44100, 48000]);   // v1: L = 65536 (= the governor's RMS window)
+
+/**
+ * US-007 live-TF stimulus chunk (architecture §14, engine-spec E-50/E-54): periodic E-03 pink (v2 with stimulusHpHz) on ONE
+ * output, buffer[i] = period[(phaseOffset + i) mod L], 2…120 s. A first chunk fades in and out (50 ms); a continuation
+ * (E-54, CC-1…CC-4) has NO fade-in — but only the governor decides that, from the adapter's continuation context, never
+ * from the program: `continuation` here only selects which schedule to generate.
+ */
+export function liveTfProgram({ out, levelDbfsRms, durationS, seed = 4242 + 17 * out, sampleRate = 48000, stimulusHpHz = null, phaseOffset = 0 }, { continuation = false } = {}) {
+  if (!Number.isInteger(out) || out < 0) throw new SafetyError('live-tf-outputs', 'live TF: exactly one output (integer ≥ 0)');
+  if (!LIVE_TF_RATES.includes(sampleRate)) throw new SafetyError('program', `live TF: sample rate ${sampleRate} not supported in v1 (44.1/48 kHz)`);
+  if (!(typeof durationS === 'number' && durationS >= LIVE_TF_MIN_S && durationS <= MAX_DURATION_S))
+    throw new SafetyError('duration', `live TF chunk: durationS must be ${LIVE_TF_MIN_S}…${MAX_DURATION_S} s`);
+  if (stimulusHpHz !== null && !(typeof stimulusHpHz === 'number' && stimulusHpHz >= 20 && stimulusHpHz <= 10000))
+    throw new SafetyError('program', 'live TF: stimulusHpHz must be 20…10000 Hz or null');
+  if (!(typeof levelDbfsRms === 'number' && Number.isFinite(levelDbfsRms))) throw new SafetyError('level-missing', 'live TF: levelDbfsRms required');
+  const L = 65536;
+  if (!(Number.isInteger(phaseOffset) && phaseOffset >= 0 && phaseOffset < L)) throw new SafetyError('program', 'live TF: phaseOffset must be an integer in [0, L)');
+  const n = Math.round(durationS * sampleRate);
+  if (n > MAX_DURATION_S * sampleRate) throw new SafetyError('duration', `live TF chunk longer than ${MAX_DURATION_S} s`);
+  const version = stimulusHpHz !== null ? 2 : 1;
+  const st = channelStimulus({ seed, L, fs: sampleRate, bandHz: [16, 21000], levelDbfsRms, version, hpHz: stimulusHpHz });
+  const buf = new Float32Array(n);
+  for (let i = 0; i < n; i++) buf[i] = st.period[(phaseOffset + i) % L];
+  const F = Math.round(FADE_S * sampleRate);
+  return { signalType: 'pink', buffers: new Map([[out, buf]]), levelDbfsRms: { [out]: levelDbfsRms }, periodSamples: L,
+           fade: { fadeFrames: F, fadeInEndFrame: continuation ? 0 : F, fadeOutStartFrame: n - F, endFrame: n },
+           playFrames: n, loop: false, maxDurationS: Math.min(MAX_DURATION_S, Math.ceil(durationS)), sampleRate,
+           provenance: { kind: 'live-tf', out, levelDbfsRms, durationS, seed, stimulusHpHz, phaseOffset, sampleRate } };
+}
+
 /** Map-like read-only view of the governor's own buffers (SP-9): no set/delete; iteration = the regenerated buffers. */
 class ReadonlyBuffers {
   #m;
@@ -118,7 +150,7 @@ export function maxWindowRmsDbfs(buf, from, to) {
  * program. Policy and arm state are private (SP-1): no setter exists, the instance is frozen.
  */
 export class SafetyGovernor {
-  #policy; #armedKey = null; #listeners = new Set(); #log = [];
+  #policy; #armedKey = null; #listeners = new Set(); #log = []; #issued = new WeakSet();
   constructor({ policy = STRICT_POLICY } = {}) {
     if (!isPolicy(policy)) throw new SafetyError('invalid-policy', 'SafetyGovernor: policy must come from safety-policy.js');
     this.#policy = policy;
@@ -139,9 +171,16 @@ export class SafetyGovernor {
   disarm(reason = 'disarm') { if (this.#armedKey !== null) { this.#armedKey = null; this.#emit({ type: 'disarmed', reason }); } }
 
   /** Regenerate the program from its provenance under this governor's policy (SP-2). */
-  #regenerate(program) {
+  #regenerate(program, continuation = false) {
     const pv = program?.provenance;
     if (!pv || typeof pv !== 'object') throw new SafetyError('provenance', 'program has no provenance: only engine-generated programs can play');
+    if (pv.kind === 'live-tf') {
+      const { out, levelDbfsRms, durationS, seed, stimulusHpHz = null, phaseOffset, sampleRate } = pv;
+      if (typeof levelDbfsRms !== 'number' || levelDbfsRms > this.#policy.capDbfsRms + 1e-9)
+        throw new SafetyError('level-above-cap', `live-TF level ${levelDbfsRms} dBFS RMS > cap ${this.#policy.capDbfsRms}`, { requested: levelDbfsRms, cap: this.#policy.capDbfsRms });
+      return liveTfProgram({ out, levelDbfsRms, durationS, seed, stimulusHpHz, phaseOffset, sampleRate }, { continuation });
+    }
+    if (continuation) throw new SafetyError('continuation-mismatch', 'only a live-TF chunk can be a continuation (E-54)');
     if (pv.kind === 'plan') {
       const plan = buildPlan(pv.plan, { policy: this.#policy });         // re-validated: cap, channels, fade, rows
       return programFromPlan(plan);
@@ -216,12 +255,26 @@ export class SafetyGovernor {
       fail('channel-count', `device reports ${ctx?.maxOutChannels} output channels, the ${P.kind} policy requires ${P.requiredMaxChannelCount}`);
     if (!P.signalTypes.includes(program?.signalType)) fail('signal-not-allowed', `signal type ${program?.signalType} not allowed`);
     if (program.loop !== false) fail('loop', 'looping playback is not allowed in v1');
-    if (program.provenance?.kind === 'preview-render') return this.#checkPreview(program, ctx, fail);
+    if (program.provenance?.kind === 'preview-render') {
+      if (ctx?.continuation) fail('continuation-mismatch', 'only a live-TF chunk can be a continuation (E-54)');
+      return this.#checkPreview(program, ctx, fail);
+    }
+    // E-54 / CC-2: a continuation context comes from the ADAPTER (never from the program). B must be exactly the
+    // continuation of the governor-checked chunk A: same out, level, HP, seed and rate, phase (A.phase + A.frames) mod L.
+    const cont = ctx?.continuation ?? null;
+    if (cont) {
+      const prev = cont.prev, a = prev?.provenance, b = program?.provenance;
+      if (!prev || !this.#issued.has(prev) || a?.kind !== 'live-tf') fail('continuation-mismatch', 'continuation of a chunk this governor did not check, or not a live-TF chunk');
+      if (b?.kind !== 'live-tf') fail('continuation-mismatch', 'only a live-TF chunk can be a continuation (E-54)');
+      for (const k of ['out', 'levelDbfsRms', 'seed', 'sampleRate']) if (b[k] !== a[k]) fail('continuation-mismatch', `continuation: ${k} differs from the playing chunk`);
+      if ((b.stimulusHpHz ?? null) !== (a.stimulusHpHz ?? null)) fail('continuation-mismatch', 'continuation: stimulusHpHz differs from the playing chunk');
+      if (b.phaseOffset !== (a.phaseOffset + prev.playFrames) % prev.periodSamples) fail('continuation-mismatch', 'continuation: sequence phase is not (A.phase + A.frames) mod L');
+    }
 
     // SP-2 provenance: regenerate and compare bit-exactly
     let ref;
-    try { ref = this.#regenerate(program); }
-    catch (e) { fail(e.code === 'level-above-cap' || e.code === 'channel-not-allowed' || e.code === 'fade' ? e.code : 'provenance', `provenance: ${e.message}`, e.details); }
+    try { ref = this.#regenerate(program, !!cont); }
+    catch (e) { fail(['level-above-cap', 'channel-not-allowed', 'fade', 'continuation-mismatch', 'live-tf-outputs', 'duration'].includes(e.code) ? e.code : 'provenance', `provenance: ${e.message}`, e.details); }
     if (ref.signalType !== program.signalType) fail('provenance', 'signal type does not match the provenance');
     // caller buffers: read through Map.prototype (a subclass can't lie via get/entries); play() uses only the returned program
     if (!(program.buffers instanceof Map)) fail('provenance', 'buffers must be a Map');
@@ -236,8 +289,9 @@ export class SafetyGovernor {
 
     // SP-3 fixed fade, consistent length (on the regenerated program)
     const fs = ref.sampleRate, F = Math.round(FADE_S * fs), n = ref.playFrames;
-    if (ref.fade.fadeFrames !== F || ref.fade.fadeInEndFrame !== F || ref.fade.fadeOutStartFrame !== n - F || ref.fade.endFrame !== n)
-      fail('fade', `fade must be exactly ${F} frames in and out`);
+    if (ref.fade.fadeFrames !== F || ref.fade.fadeInEndFrame !== (cont ? 0 : F) || ref.fade.fadeOutStartFrame !== n - F || ref.fade.endFrame !== n)
+      fail('fade', `fade must be exactly ${F} frames in and out${cont ? ' (continuation: no fade-in)' : ''}`);
+    if (ref.provenance.kind === 'live-tf' && ctx?.sampleRate !== undefined && ctx.sampleRate !== fs) fail('sample-rate', `live-TF chunk at ${fs} Hz, device at ${ctx.sampleRate} Hz`);
     if (!(ref.maxDurationS > 0 && ref.maxDurationS <= MAX_DURATION_S) || n > ref.maxDurationS * fs) fail('duration', `program longer than ${MAX_DURATION_S} s / maxDurationS`);
 
     for (const [out, buf] of ref.buffers) {
@@ -253,7 +307,7 @@ export class SafetyGovernor {
       const peakDb = 20 * Math.log10(Math.max(peak, 1e-300)), peakLim = Math.min(PEAK_LIMIT_DBFS, declared + CREST_LIMIT_DB);
       if (peakDb > peakLim) fail('peak', `buffer ${out + 1}: peak ${peakDb.toFixed(2)} dBFS > ${peakLim.toFixed(2)}`);
       // SP-3 RMS: max over sliding windows between the fades
-      const worst = maxWindowRmsDbfs(buf, F, n - F);
+      const worst = maxWindowRmsDbfs(buf, ref.fade.fadeInEndFrame, n - F);
       if (worst > declared + TOL_DB || worst > P.capDbfsRms + TOL_DB)
         fail('level-above-cap', `buffer ${out + 1}: RMS ${worst.toFixed(3)} dBFS > declared ${declared} / cap ${P.capDbfsRms}`, { requested: worst, cap: P.capDbfsRms });
       // SP-8 / E-12a: signal shape on a steady period with the governor's own FFT (own copy, never the generator's X)
@@ -276,8 +330,10 @@ export class SafetyGovernor {
     }
     this.#emit({ type: 'checked', signalType: ref.signalType, outs: [...ref.buffers.keys()] });
     // SP-9: the adapter schedules ONLY this object (regenerated by the governor), never the caller's program
-    return Object.freeze({ ...ref, buffers: new ReadonlyBuffers(ref.buffers), fade: Object.freeze({ ...ref.fade }),
-                           levelDbfsRms: Object.freeze({ ...ref.levelDbfsRms }), checked: true });
+    const checked = Object.freeze({ ...ref, buffers: new ReadonlyBuffers(ref.buffers), fade: Object.freeze({ ...ref.fade }),
+                           levelDbfsRms: Object.freeze({ ...ref.levelDbfsRms }), provenance: Object.freeze({ ...ref.provenance }), checked: true });
+    this.#issued.add(checked);
+    return checked;
   }
 }
 

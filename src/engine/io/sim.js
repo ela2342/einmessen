@@ -2,7 +2,9 @@
 // time, output through a SimRoom. Pure JS (no DOM/WebAudio); works in Node and the browser. Capture chunks go to a
 // MessagePort exactly like the capture worklet's, so the engine worker path is identical.
 
-import { SafetyGovernor, programGainAt } from './adapter.js';
+import { SafetyGovernor, programGainAt, liveTfProgram, MAX_DURATION_S, LIVE_TF_MIN_S } from './adapter.js';
+import { interpAt, kernelForRate } from '../dsp/resample.js';
+import { fftConvolve } from './sim-room.js';
 import { resolveLadderExpectation } from '../ladder.js';
 import { micInputAllowed } from './safety-policy.js';
 import { Watchdog } from './watchdog.js';
@@ -13,7 +15,11 @@ import { assertAdapterAllowed } from './audio-mode.js';
 
 /**
  * opts: { room: name | SimRoom config, governor, speed (virtual s per real s, default 50), outputLabel ('BlackHole 16ch'),
- *         inputLabel, dropChunkAtS (capture-gap injection, S11b), maxOutChannels (16), sampleRate (48000) }
+ *         inputLabel, dropChunkAtS (capture-gap injection, S11b), maxOutChannels (16), sampleRate (48000),
+ *         liveStream: 'real' (default: indicative mic at real-time rate on its own clock) | 'audio' (US-007: every frame,
+ *           stamped on the adapter's audio clock, through the room IRs with global mic drift/insertions),
+ *         liveDropAtS (live-stream gap injection, relative to livePort() creation),
+ *         userActivation: () => boolean (CC-3 stand-in for navigator.userActivation.isActive; default: that, else false) }
  */
 export function createSimAdapter(opts = {}) {
   assertAdapterAllowed('sim');                                         // ?audio=sim (or Node); refused on a live page
@@ -33,48 +39,171 @@ export function createSimAdapter(opts = {}) {
   let token = null;                                                    // WD-1 session token: new per open(), renewed on trip
   const history = [];                                                   // recent playbacks (a capture renders the ones it belongs to)
   const liveTimers = new Set();
+  const continuations = new WeakMap();                                 // CC-2: handle → { pb, used } (adapter-private)
 
   /**
    * E-14b in the sim: the same Watchdog as the gate, fed in virtual time with an estimate of the mic for this playback
    * (128-frame quanta; indicative — no room convolution). cfg.loudStep = { atS, db } raises the mic by db from atS after the playback start (tests).
    * A trip stops the playback (50 ms ramp), disarms the governor and emits 'error' { code: 'watchdog-tripped', reason }.
    */
-  function startWatchdog(pb, expected) {
-    const wd = new Watchdog(fs), Q = 128, n = pb.durationFrames;
-    wd.arm(pb.startFrame / fs); wd.expect(expected);
+  function startWatchdog(chain, expected) {
+    // WD-4: ONE watchdog per chain — a continuation neither re-arms it nor resets its window; it keeps the expectation
+    const wd = new Watchdog(fs), Q = 128;
+    wd.arm(chain.startFrame / fs); wd.expect(expected);
     // cheap mic estimate per quantum (no room convolution, so it never stalls the event loop like a full render would):
-    // Σ_out buffer · channel gain · fade + room-noise power; loudStep multiplies it from atS on
+    // Σ_pb Σ_out buffer · channel gain · gain(pb) + room-noise power; loudStep multiplies it from atS on
     let q = 0;
-    const bufs = [...pb.program.buffers].map(([out, b]) => [b, cfg.channels?.[out]?.gain ?? (cfg.channels?.[out] ? 1 : 0)]);
     const noiseMs = cfg.noise ? Math.pow(10, cfg.noise.rmsDbfs / 10) : 0;
-    const step = cfg.loudStep ? { at: Math.round(cfg.loudStep.atS * fs), g: Math.pow(10, cfg.loudStep.db / 20) } : null;
+    const step = cfg.loudStep ? { at: chain.startFrame + Math.round(cfg.loudStep.atS * fs), g: Math.pow(10, cfg.loudStep.db / 20) } : null;
     const tick = () => {
-      if (pb.finished || !open) return;
-      const upTo = Math.min(n, nowFrame() - pb.startFrame);
+      if (chain.stopped || chain.finished || !open) return;
+      const upTo = Math.min(chain.endFrame, nowFrame()) - chain.startFrame;
       while ((q + 1) * Q <= upTo) {
         let ss = 0, pk = 0;
-        for (let i = q * Q; i < (q + 1) * Q; i++) {
-          let v = 0; for (const [b, gc] of bufs) v += b[i] * gc;
-          v *= programGainAt(pb.program, i) * (step && i >= step.at ? step.g : 1);
+        for (let k = q * Q; k < (q + 1) * Q; k++) {
+          const f = chain.startFrame + k;
+          let v = 0;
+          for (const pb of chain.pbs) {
+            const i = f - pb.startFrame;
+            if (i < 0 || i >= pb.durationFrames) continue;
+            const g = pbGainAt(pb, i);
+            for (const [out, b] of pb.program.buffers) v += b[i] * (cfg.channels?.[out]?.gain ?? (cfg.channels?.[out] ? 1 : 0)) * g;
+          }
+          v *= step && f >= step.at ? step.g : 1;
           ss += v * v; const a = Math.abs(v); if (a > pk) pk = a;
         }
         ss += noiseMs * Q;
         q++;
-        const r = wd.quantum(ss, pk, Q, (pb.startFrame + q * Q) / fs);
+        const r = wd.quantum(ss, pk, Q, (chain.startFrame + q * Q) / fs);
         if (r) {
-          const f = pb.startFrame + q * Q;
+          const f = chain.startFrame + q * Q;
           playInfo.tripFrame = f; playInfo.tripReason = r;
-          pb.stop(); pb.stopFrame = f;                                   // the trip frame on the virtual audio clock
+          stopChain(chain, f);                                           // the trip frame on the virtual audio clock
           governor.disarm(`watchdog-${r}`);
           token = Object.freeze({ session: 'sim', after: r });            // a trip invalidates every ladder handle
           emit('error', { code: 'watchdog-tripped', reason: r, message: `acoustic watchdog tripped: ${r} (E-14b)` });
           return;
         }
       }
-      if (q * Q < n) setTimeout(tick, Math.max(1, Math.min(50, 1024 / fs / speed * 1000)));
+      if (q * Q < chain.endFrame - chain.startFrame) setTimeout(tick, Math.max(1, Math.min(50, 1024 / fs / speed * 1000)));
     };
     setTimeout(tick, 0);
   }
+
+  /** Output gain of chunk pb at frame i relative to its start: own fades (CC-1; fade-out cancelled by a continuation) × STOP ramp. */
+  function pbGainAt(pb, i) {
+    const fd = pb.program.fade;
+    if (i < 0 || i >= fd.endFrame || pb.cancelled) return 0;
+    let g = pb.noFadeOut && i >= fd.fadeOutStartFrame ? 1 : programGainAt(pb.program, i);
+    const f = pb.startFrame + i;
+    if (pb.stopFrame != null && f >= pb.stopFrame) g *= Math.max(0, 1 - (f - pb.stopFrame) / Math.round(GATE_FADE_MS / 1000 * fs));
+    return g;
+  }
+  /** STOP of a whole chain (CC-1: master ramp): every chunk, also a scheduled continuation that hasn't started yet. */
+  function stopChain(chain, atFrame = null) {
+    if (chain.stopped) return;
+    chain.stopped = true;
+    const f = atFrame ?? nowFrame();
+    for (const pb of chain.pbs) if (!pb.finished && pb.stopFrame === null) {
+      if (pb.startFrame >= f) pb.cancelled = true;                      // QE #2: a scheduled continuation never starts
+      pb.stopFrame = Math.max(pb.startFrame, f); pb.finish('stopped');
+    }
+  }
+  const userActive = opts.userActivation ?? (() => globalThis.navigator?.userActivation?.isActive === true);
+
+  /** Schedule one chunk (governor-checked program) at `start` in `chain`; returns the public Playback. */
+  function schedule(checked, start, chain, prev = null) {
+    // SP-9/SP-11: schedule only private copies of the governor's regenerated buffers
+    const program = { ...checked, buffers: new Map([...checked.buffers].map(([k, v]) => [k, Float32Array.from(v)])) };
+    let resolveDone;
+    const pb = {
+      seq: ++playSeq, startFrame: start, durationFrames: program.playFrames, program, checked, chain, stopFrame: null, finished: false,
+      noFadeOut: false, continuedBy: null, handle: null,
+      done: new Promise((r) => { resolveDone = r; }),
+      stop() { stopChain(chain); },
+    };
+    pb.finish = (how) => {
+      if (pb.finished) return;
+      pb.finished = true; clearTimeout(pb.timer);
+      if (chain.pbs.every((x) => x.finished)) { chain.finished = true; emit('state', 'idle'); }
+      resolveDone(how === 'ended' && pb.continuedBy ? 'continued' : how);
+    };
+    const endFrame = start + program.playFrames;
+    pb.timer = setTimeout(() => pb.finish('ended'), Math.max(0, (endFrame - nowFrame()) / fs / speed * 1000));
+    chain.pbs.push(pb); chain.endFrame = endFrame;
+    if (prev) { prev.noFadeOut = true; prev.continuedBy = pb; }
+    playback = pb;
+    history.push(pb); if (history.length > 8) history.shift();
+    outputTap = checked;                                               // QE Q-PROV: exactly the regenerated program
+    if (checked.provenance.kind === 'live-tf') {                         // CC-2: adapter-issued, frozen, single use
+      pb.handle = Object.freeze({ kind: 'einmessen-continuation', endFrame });
+      continuations.set(pb.handle, { pb, used: false });
+    }
+    return Object.freeze({ startFrame: pb.startFrame, durationFrames: pb.durationFrames, stop: pb.stop, done: pb.done,
+                           continuation: pb.handle, fadeOutStartFrame: start + program.fade.fadeOutStartFrame });
+  }
+
+  /**
+   * US-007 live stream on the AUDIO clock (opts.liveStream 'audio'): every frame from creation on, chunks of
+   * CAPTURE_CHUNK_FRAMES stamped like the capture worklet's (adapter frames), posted as the virtual clock passes them.
+   * Mic = Σ chunks (buffer × gain) through the room IRs, read at the drifted mic time t = F0 + (r − F0)/(1 + ε) with
+   * cfg.insertions (atS relative to F0) + white room noise at cfg.noise.rmsDbfs. One acoustic render per chunk, cached
+   * and redone when its gain schedule changes (continuation, STOP).
+   */
+  function audioClockLivePort() {
+    const { port1, port2 } = new MessageChannel();
+    const F0 = nowFrame(), CH = CAPTURE_CHUNK_FRAMES, eps = (cfg.driftPpm ?? 0) * 1e-6, kernel = kernelForRate(fs);
+    const ins = [...(cfg.insertions ?? [])].sort((a, b) => a.atS - b.atS).map((x) => ({ at: F0 + Math.round(x.atS * fs), samples: x.samples }));
+    const dropAt = opts.liveDropAtS != null ? F0 + Math.round(opts.liveDropAtS * fs) : null;
+    const nz = cfg.noise ? Math.pow(10, cfg.noise.rmsDbfs / 20) * Math.sqrt(12) : 0;
+    let seed = 987654321, next = F0, closed = false;
+    const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff - 0.5; };
+    const cache = new Map();
+    const acoustic = (pb) => {
+      const sig = `${pb.noFadeOut}|${pb.stopFrame}`;
+      let c = cache.get(pb);
+      if (c && c.sig === sig) return c.a;
+      let a = null;
+      for (const [out, b] of pb.program.buffers) {
+        const h = room.irs.get(out);
+        if (!h) continue;
+        const x = new Float64Array(b.length);
+        for (let i = 0; i < b.length; i++) x[i] = b[i] * pbGainAt(pb, i);
+        const y = fftConvolve(x, h);
+        if (!a) a = y; else for (let i = 0; i < Math.min(a.length, y.length); i++) a[i] += y[i];
+      }
+      cache.set(pb, { sig, a: a ?? new Float64Array(0) });
+      return cache.get(pb).a;
+    };
+    const tick = () => {
+      if (closed || !open) return;
+      const pbs = history.filter((p) => p.startFrame + p.durationFrames + 48000 > next && p.startFrame < nowFrame());
+      for (const k of cache.keys()) if (!history.includes(k)) cache.delete(k);
+      while (next + CH <= nowFrame()) {
+        const d = new Float32Array(CH);
+        for (let j = 0; j < CH; j++) {
+          const r = next + j;
+          let shift = 0; for (const x of ins) if (r >= x.at) shift += x.samples;
+          const t = F0 + (r - shift - F0) / (1 + eps);
+          let v = nz * rnd();
+          for (const pb of pbs) {
+            const a = acoustic(pb), u = t - pb.startFrame;
+            if (u < -64 || u > a.length + 64) continue;
+            v += eps === 0 && Number.isInteger(u) ? (u >= 0 && u < a.length ? a[u] : 0) : interpAt(a, u, kernel);
+          }
+          d[j] = v;
+        }
+        const skip = dropAt !== null && next <= dropAt && dropAt < next + CH;
+        if (!skip) port2.postMessage({ type: 'chunk', frame: next, data: d }, [d.buffer]);
+        next += CH;
+      }
+      setTimeout(tick, Math.max(1, Math.min(50, CH / fs / speed * 1000)));
+    };
+    setTimeout(tick, 0);
+    liveTimers.add(() => { closed = true; port2.close(); });
+    return port1;
+  }
+
   const meters = new Set();
 
   const nowFrame = () => (open ? Math.floor((Date.now() - t0Real) / 1000 * speed * fs) : 0);
@@ -89,12 +218,19 @@ export function createSimAdapter(opts = {}) {
     get lastPlayback() { return playInfo; },
     /** Output gain at absolute frame f of the last playback (program fades × the 50 ms stop/trip ramp). Test hook. */
     outputGainAt(f) {
-      const pb = history[history.length - 1];
-      if (!pb) return 0;
-      const i = f - pb.startFrame;
-      let g = programGainAt(pb.program, i);
-      if (pb.stopFrame != null && f >= pb.stopFrame) g *= Math.max(0, 1 - (f - pb.stopFrame) / Math.round(GATE_FADE_MS / 1000 * fs));
-      return g;
+      const last = history[history.length - 1];
+      if (!last) return 0;
+      const pbs = last.chain.pbs.filter((p) => f >= p.startFrame && f < p.startFrame + p.durationFrames);
+      if (!pbs.length) return last.chain.pbs.length > 1 ? 0 : pbGainAt(last, f - last.startFrame);
+      return Math.max(...pbs.map((p) => pbGainAt(p, f - p.startFrame)));
+    },
+    /** Test hook (E-54 seam): the output sample of `out` at absolute frame f over the last chain (Σ chunks × gains). */
+    outputSample(out, f) {
+      const last = history[history.length - 1];
+      if (!last) return 0;
+      let v = 0;
+      for (const p of last.chain.pbs) { const i = f - p.startFrame, b = p.program.buffers.get(out); if (b && i >= 0 && i < b.length) v += b[i] * pbGainAt(p, i); }
+      return v;
     },
     get openInfo() { return open?.info ?? null; },
     nowFrame,
@@ -123,29 +259,49 @@ export function createSimAdapter(opts = {}) {
 
     play(program, { startFrame, ladder } = {}) {
       if (!open) throw new SafetyError('not-open', 'adapter not open');
-      const checked = governor.check(program, { outputLabel: open.out.label, deviceKey: open.deviceKey, maxOutChannels: open.info.maxOutChannels });
+      const checked = governor.check(program, { outputLabel: open.out.label, deviceKey: open.deviceKey, maxOutChannels: open.info.maxOutChannels, sampleRate: fs });
       const expected = resolveLadderExpectation(ladder, checked, adapter);   // WD-1: computed here, never by the caller
-      // SP-9/SP-11: schedule only private copies of the governor's regenerated buffers
-      program = { ...checked, buffers: new Map([...checked.buffers].map(([k, v]) => [k, Float32Array.from(v)])) };
       if (playback && !playback.finished) throw new SafetyError('busy', 'already playing');
-      outputTap = checked;
       const start = startFrame ?? nowFrame() + Math.round(0.3 * fs);
-      let resolveDone;
-      const pb = {
-        seq: ++playSeq, startFrame: start, durationFrames: program.playFrames, program, stopFrame: null, finished: false,
-        done: new Promise((r) => { resolveDone = r; }),
-        stop() { if (!pb.finished && pb.stopFrame === null) { pb.stopFrame = Math.max(start, nowFrame()); finish('stopped'); } },
-      };
-      const finish = (how) => { if (!pb.finished) { pb.finished = true; clearTimeout(pb.timer); emit('state', 'idle'); resolveDone(how); } };
-      const endFrame = start + program.playFrames;
-      pb.timer = setTimeout(() => finish('ended'), Math.max(0, (endFrame - nowFrame()) / fs / speed * 1000));
-      playback = pb;
-      history.push(pb); if (history.length > 8) history.shift();
-      outputTap = checked;                                             // QE Q-PROV: exactly the regenerated program
-      playInfo = { startFrame: start, get stopFrame() { return pb.stopFrame; }, tripFrame: null, tripReason: null };
-      startWatchdog(pb, expected);
+      const chain = { startFrame: start, endFrame: start, pbs: [], ladder, expected, stopped: false, finished: false };
+      const pub = schedule(checked, start, chain);
+      playInfo = { startFrame: start, get stopFrame() { return chain.pbs[0].stopFrame; }, tripFrame: null, tripReason: null };
+      startWatchdog(chain, expected);
       emit('state', 'playing');
-      return { startFrame: pb.startFrame, durationFrames: pb.durationFrames, stop: pb.stop, done: pb.done };
+      return pub;
+    },
+
+    /**
+     * E-54 / CC-1…CC-4: continue the playing live-TF chunk A seamlessly with chunk B at A's end frame (no fade-in), on one
+     * user action. opts: { durationS } (default: the longest allowed by CC-4, whole seconds) | { program } (tests: the
+     * governor must accept it as the exact continuation). Returns B's Playback (with B's own continuation handle).
+     */
+    extend(handle, { durationS, program } = {}) {
+      if (!open) throw new SafetyError('not-open', 'adapter not open');
+      const st = handle !== null && typeof handle === 'object' ? continuations.get(handle) : undefined;
+      if (!st) throw new SafetyError('continuation-untrusted', 'not an adapter-issued continuation handle (CC-2)');
+      if (st.used) throw new SafetyError('continuation-used', 'continuation handle already used (CC-2)');
+      const A = st.pb, chain = A.chain;
+      if (A !== playback || A.finished || chain.stopped || A.stopFrame !== null) throw new SafetyError('continuation-stale', 'its chunk is not the playing one, or STOP/stopAll/trip since issue (CC-2)');
+      if (!userActive()) throw new SafetyError('extend-needs-user-action', 'Extend needs a user action (CC-3)');
+      const now = nowFrame(), endA = A.startFrame + A.durationFrames;
+      if (now > A.startFrame + A.program.fade.fadeOutStartFrame - fs) throw new SafetyError('extend-too-late', 'Extend ≥ 1 s before the fade-out (CC-2)');
+      const maxFrames = MAX_DURATION_S * fs - (endA - now);                 // CC-4: the scheduled stop ≤ 120 s ahead
+      if (durationS !== undefined && !(Math.round(durationS * fs) <= maxFrames)) throw new SafetyError('duration', `continuation of ${durationS} s would schedule the stop > ${MAX_DURATION_S} s ahead (CC-4)`);
+      if (!program) {
+        const d = durationS ?? Math.floor((maxFrames - Math.round(0.5 * fs)) / fs);
+        if (!(d >= LIVE_TF_MIN_S)) throw new SafetyError('duration', `Extend: at most ${(maxFrames / fs).toFixed(1)} s possible now (CC-4)`);
+        const pv = A.checked.provenance;
+        program = liveTfProgram({ out: pv.out, levelDbfsRms: pv.levelDbfsRms, durationS: d, seed: pv.seed, sampleRate: pv.sampleRate, stimulusHpHz: pv.stimulusHpHz,
+                                  phaseOffset: (pv.phaseOffset + A.durationFrames) % A.checked.periodSamples }, { continuation: true });
+      }
+      const checked = governor.check(program, { outputLabel: open.out.label, deviceKey: open.deviceKey, maxOutChannels: open.info.maxOutChannels, sampleRate: fs,
+                                                continuation: { prev: A.checked } });
+      if (checked.playFrames > maxFrames) throw new SafetyError('duration', `continuation of ${(checked.playFrames / fs).toFixed(1)} s would schedule the stop > ${MAX_DURATION_S} s ahead (CC-4)`);
+      const expected = resolveLadderExpectation(chain.ladder, checked, adapter);   // QE #3: age + token again on every Extend
+      if (expected !== chain.expected) throw new SafetyError('ladder-stale', 'the continuation changes the watchdog expectation (WD-4)');
+      st.used = true;
+      return schedule(checked, endA, chain, A);
     },
 
     /**
@@ -172,7 +328,7 @@ export function createSimAdapter(opts = {}) {
           let m = null;
           for (const pb of (pbs.length ? pbs : [null])) {
             const bufs = pb ? pb.program.buffers : new Map(), r0 = pb ? startFrame - pb.startFrame : 0;
-            const gain = (i) => (pb ? programGainAt(pb.program, i) : 0);
+            const gain = (i) => (pb ? pbGainAt(pb, i) : 0);
             const part = (m ? quietRoom() : room).render(bufs, r0, nFrames, gain);
             if (!m) m = part; else for (let i = 0; i < nFrames; i++) m[i] += part[i];
           }
@@ -180,6 +336,7 @@ export function createSimAdapter(opts = {}) {
         };
         const dropAt = opts.dropChunkAtS != null ? Math.round(opts.dropChunkAtS * fs) : null;
         const tick = () => {
+          if (!open) { port.postMessage({ type: 'gap', frame: 0, reason: 'closed' }); resolve(); return; }   // adapter closed mid-capture
           const pbs = mine();
           const stopped = pbs.find((p) => p.stopFrame != null && p.stopFrame < end);
           if (stopped && nowFrame() >= stopped.stopFrame) { port.postMessage({ type: 'gap', frame: nowFrame(), reason: 'stopped' }); resolve(); return; }
@@ -205,6 +362,7 @@ export function createSimAdapter(opts = {}) {
      */
     livePort() {
       if (!open) throw new SafetyError('not-open', 'adapter not open');
+      if (opts.liveStream === 'audio') return audioClockLivePort();
       const { port1, port2 } = new MessageChannel();
       let frame = 0, closed = false;
       const nz = cfg.noise ? Math.pow(10, cfg.noise.rmsDbfs / 20) : 0;
@@ -218,7 +376,7 @@ export function createSimAdapter(opts = {}) {
           let v = nz * rnd() * 3.46;                                    // uniform → RMS ≈ nz
           if (pb) for (const [out, b] of pb.program.buffers) {
             const j = r0 + i;
-            if (j >= 0 && j < b.length) v += b[j] * (cfg.channels?.[out]?.gain ?? 1) * programGainAt(pb.program, j);
+            if (j >= 0 && j < b.length) v += b[j] * (cfg.channels?.[out]?.gain ?? 1) * pbGainAt(pb, j);
           }
           d[i] = v;
         }
@@ -235,7 +393,7 @@ export function createSimAdapter(opts = {}) {
       const t = setInterval(() => cb({ rmsDbfs: cfg.noise ? cfg.noise.rmsDbfs : -120, peakDbfs: cfg.noise ? cfg.noise.rmsDbfs + 10 : -120 }), 100);
       return () => { clearInterval(t); meters.delete(cb); };
     },
-    stopAll() { if (playback && !playback.finished) playback.stop(); },
+    stopAll() { if (playback && !playback.chain.finished) stopChain(playback.chain); },
     on(ev, cb) { listeners[ev].add(cb); return () => listeners[ev].delete(cb); },
   };
   return adapter;

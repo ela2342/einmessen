@@ -223,6 +223,13 @@ export function resolveLadderExpectation(handle, checked, adapter) {
     }
     return db10(amb + sum);
   }
+  // US-007 live TF (AE Q5, QE #3): continuous output → a RUN handle of this session, checked again on every Extend
+  // (30 min age, token), same expectation rule as a level check on that output (WD-4: the continuation carries it)
+  if (pv.kind === 'live-tf') {
+    if (!handle) throw new SafetyError('ladder-required', 'the live TF needs the level ladder of this audio session (E-14b c)');
+    const d = data.get(handle);
+    if (d.kind !== 'run') throw new SafetyError('ladder-untrusted', 'a step handle cannot start the live TF');
+  }
   // pink (ladder step, identify, level check)
   const out = pv.out, level = pv.levelDbfsRms, hp = pv.stimulusHpHz ?? null;
   if (!handle) {

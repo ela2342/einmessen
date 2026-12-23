@@ -4,9 +4,12 @@
 
 import { SoundLevelMeter } from './slm.js';
 import { Rta, rtaSizes } from './rta.js';
+import { LiveTf, TF_HOP_S } from './tf.js';
 
 export const LIVE_MAX_RATE_HZ = 20;
-export const LIVE_LAYERS = Object.freeze(['slm', 'rta', 'programme-rta']);
+export const LIVE_LAYERS = Object.freeze(['slm', 'rta', 'programme-rta', 'tf']);
+export const TF_MAX_RATE_HZ = 10;
+const wallNow = () => globalThis.performance?.now?.() ?? Date.now();
 
 export class LiveCore {
   /** emit(subId, event) is called with transferable-friendly plain objects. */
@@ -18,7 +21,19 @@ export class LiveCore {
     this.splOffsetDb = null;
   }
 
-  subscribe(id, { layer, bands = 3, weighting, timeWeighting = 'F', averaging = 'F', peakHold = false }) {
+  subscribe(id, o) {
+    if (o?.layer === 'tf') {
+      // US-007 (architecture §14): reference 'stimulus' only in v1; 'programme-input' (E-55…E-57) is specified, not built
+      if (o.reference !== 'stimulus') throw Object.assign(new Error("tf: only reference 'stimulus' in v1 (programme-input comes later, D-036)"), { code: 'layer-unavailable' });
+      const inst = new LiveTf({ fs: this.fs, stimulus: o.stimulus, averaging: o.averaging, smoothing: o.smoothing, etc: o.etc, delayMs: o.delayMs ?? null });
+      this.subs.set(id, { layer: 'tf', inst, lastEmit: -Infinity, lastWall: -Infinity });
+      return;
+    }
+    return this.subscribeMeter(id, o);
+  }
+  /** Change a running subscription without resetting it (tf: endFrame/seams after Extend/STOP, frozen delayMs, smoothing, etc). */
+  update(id, o) { const s = this.subs.get(id); if (s?.layer === 'tf') s.inst.update(o); }
+  subscribeMeter(id, { layer, bands = 3, weighting, timeWeighting = 'F', averaging = 'F', peakHold = false }) {
     if (layer === 'slm') this.subs.set(id, { layer, inst: new SoundLevelMeter({ fs: this.fs, weighting: weighting ?? 'A', timeWeighting }), lastEmit: -Infinity });
     else if (layer === 'rta') {
       const inst = new Rta({ fs: this.fs, bands, weighting: weighting ?? 'Z', averaging, peakHold });
@@ -29,7 +44,7 @@ export class LiveCore {
     else throw Object.assign(new Error(`unknown layer ${layer}`), { code: 'layer-unknown' });
   }
   unsubscribe(id) { this.subs.delete(id); }
-  reset(layer) { for (const s of this.subs.values()) if (!layer || s.layer === layer) s.inst.reset(); }
+  reset(layer) { for (const s of this.subs.values()) if (!layer || s.layer === layer) (s.layer === 'tf' ? s.inst.resetAverage() : s.inst.reset()); }
   /**
    * Mic cal: the RTA applies it per bin before banding (calibrated: true, micCalSha). The SLM ignores the cal curve in v1
    * (AE). splOffsetDb stays null until the Sens Factor → SPL rule is released (engine-spec OI-1, owner D-039).
@@ -45,6 +60,7 @@ export class LiveCore {
       if (frame > this.nextFrame) this.dropped += frame - this.nextFrame;
       else return;                                                      // overlap/old chunk: ignore
     }
+    for (const s of this.subs.values()) if (s.layer === 'tf') s.inst.push(frame, data);   // own ring, own gap handling
     this.nextFrame = frame + data.length;
     const R = this.ring, N = R.length;
     for (let i = 0; i < data.length; i++) { R[this.head] = data[i]; this.head = (this.head + 1) % N; }
@@ -55,6 +71,12 @@ export class LiveCore {
     let rtaDue = false;
     if (this.sinceHop >= this.hop) { this.sinceHop %= this.hop; rtaDue = true; }
     for (const [id, s] of this.subs) {
+      if (s.layer === 'tf') {
+        // ≤ 10 Hz in audio time, and never faster than 10 Hz on the wall clock (the sim streams faster than real time)
+        const w = wallNow();
+        if (tS - s.lastEmit >= TF_HOP_S - 1e-9 && w - s.lastWall >= 1000 / TF_MAX_RATE_HZ) { s.lastEmit = tS; s.lastWall = w; this.emit(id, { ...s.inst.read(), at: tS, dropped: this.dropped }); }
+        continue;
+      }
       if (s.layer === 'rta') {
         if (!rtaDue || this.filled < s.inst.nLF) continue;
         s.inst.frame(R, this.head);

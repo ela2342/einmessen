@@ -52,4 +52,12 @@ export const SAFETY_ERROR_CODES = Object.freeze({
   'not-open': 'adapter not open',
   'busy': 'already playing',
   'late': 'start time too close to now (fade could not be scheduled)',
+  'continuation-untrusted': 'not an adapter-issued continuation handle (copied, serialised or forged; CC-2)',
+  'continuation-used': 'continuation handle already used (single use, CC-2)',
+  'continuation-stale': 'continuation handle no longer valid: its chunk is not the playing one, or STOP/stopAll/trip since issue (CC-2)',
+  'continuation-mismatch': 'the continuation program is not the exact continuation of the playing chunk (out, level, HP, seed, phase; E-54)',
+  'extend-needs-user-action': 'Extend needs a user action (transient user activation; no auto-extend, CC-3)',
+  'extend-too-late': 'Extend must be requested at least 1 s before the playing chunk fades out (CC-2)',
+  'live-tf-outputs': 'a live-TF program plays exactly one allowed output (US-007 v1)',
+  'live-tf-stopped': 'the live-TF session has stopped; start a new one (explicit user action)',
 });

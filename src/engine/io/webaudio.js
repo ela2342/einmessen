@@ -4,15 +4,18 @@
 // Safety properties (D-007, D-011, D-014, AD A-1/A-2/A-12/A-13/A-14):
 // - open() refuses unless ctx.sinkId === outputId AND the device label passes the policy; NEVER falls back to the
 //   default output. Single-instance lock 'einmessen-audio' (a second tab can't open audio).
-// - Graph: source → master gain → gate worklet → destination. The gate is the ONLY input of destination. The capture
+// - Graph (CC-1): src_i → g_i → master → gate worklet → destination. Each chunk pre-schedules its OWN fades and stop on
+//   g_i; master stays at 1 and is used only for STOP/ramp-down. The gate is the ONLY input of destination. The capture
 //   worklet has numberOfOutputs 0 (no path to the destination at all).
+// - US-007 Extend (E-54, CC-2…CC-4): adapter-issued single-use continuation handles; one user action (transient user
+//   activation) per Extend; the scheduled stop is never > 120 s ahead; the watchdog is not re-armed (WD-4).
 // - Gate = dead-man switch on the audio thread: heartbeat every 50 ms; none for 200 ms → 50 ms fade, latched. A
 //   heartbeat trip disarms the governor (the checklist must be completed again). stopAll() sends STOP (fade, latched);
 //   the next explicit play() re-opens the gate only while the governor is still armed.
 // - Every play() goes through governor.check() on the finished buffers; source.stop() is scheduled when it starts.
 // - Hidden tab, pagehide, context state ≠ running (not initiated by us), mic track ended, device change → stopAll().
 
-import { SafetyGovernor } from './adapter.js';
+import { SafetyGovernor, liveTfProgram, MAX_DURATION_S, LIVE_TF_MIN_S } from './adapter.js';
 import { resolveLadderExpectation } from '../ladder.js';
 import { SafetyError } from './safety-error.js';
 import { outputLabelAllowed, isDeployablePolicy, micInputAllowed } from './safety-policy.js';
@@ -21,6 +24,7 @@ import { GATE_HEARTBEAT_MS, GATE_PROCESSOR_NAME, CAPTURE_PROCESSOR_NAME, GATE_FA
 
 const FS = 48000;
 const T_STOP = GATE_FADE_MS / 1000;
+const continuations = new WeakMap();                                   // CC-2: handle → { chunk, used } (module-private)
 
 async function acquireLock(name) {
   if (!navigator.locks?.request) throw new SafetyError('audio-lock', 'Web Locks API unavailable: cannot guarantee a single audio instance');
@@ -203,33 +207,64 @@ export function createWebAudioAdapter(opts = {}) {
     play(program, { startFrame, ladder } = {}) {
       if (!s) throw new SafetyError('not-open', 'adapter not open');
       if (governor.policy !== s.policy || !isDeployablePolicy(governor.policy)) throw new SafetyError('policy-changed', 'safety policy changed since open(); refusing');
-      program = governor.check(program, { outputLabel: s.info.outputLabel, deviceKey: s.deviceKey, maxOutChannels: s.info.maxOutChannels });   // SP-9: only the governor's program
+      program = governor.check(program, { outputLabel: s.info.outputLabel, deviceKey: s.deviceKey, maxOutChannels: s.info.maxOutChannels, sampleRate: FS });   // SP-9: only the governor's program
       const expected = resolveLadderExpectation(ladder, program, adapter);   // WD-1: computed here from the regenerated plan
       if (playing) throw new SafetyError('busy', 'already playing');
-      const { ctx, master, gate, nOut } = s;
-      const n = program.playFrames;
-      const buf = new AudioBuffer({ length: n, numberOfChannels: nOut, sampleRate: FS });   // zero-initialised: unselected channels stay exactly 0
-      for (const [out, data] of program.buffers) buf.copyToChannel(data, out);
+      const { ctx, master, gate } = s;
       const t0 = (startFrame ?? Math.round((ctx.currentTime + 0.3) * FS)) / FS;
       if (t0 < ctx.currentTime + 0.05) throw new SafetyError('late', 'start time is too close; refusing to start without the fade');
-      const src = new AudioBufferSourceNode(ctx, { buffer: buf, channelCount: nOut, channelCountMode: 'explicit', channelInterpretation: 'discrete' });
-      src.connect(master);
-      const g = master.gain, fd = program.fade, end = t0 + n / FS;
-      g.cancelScheduledValues(0);
-      g.setValueAtTime(0, t0);
-      g.linearRampToValueAtTime(1, t0 + fd.fadeInEndFrame / FS);
-      g.setValueAtTime(1, t0 + fd.fadeOutStartFrame / FS);
-      g.linearRampToValueAtTime(0, end);
+      master.gain.cancelScheduledValues(0);
+      master.gain.setValueAtTime(1, ctx.currentTime);                    // CC-1: master only for STOP; fades live on g_i
+      let resolveDone;
+      playing = { chunks: [], stopped: false, ladder, expected, done: new Promise((r) => { resolveDone = r; }), resolveDone };
       gate.port.postMessage({ type: 'arm' });                    // explicit play by an armed operator re-opens the gate
       gate.port.postMessage({ type: 'expect', dbfs: expected });  // watchdog rule (c) for this playback (after arm: arm resets)
-      src.start(t0);
-      src.stop(end + 0.01);                                      // scheduled at start (E-10): ends even if JS hangs
-      let resolveDone, stopped = false;
-      const done = new Promise((r) => { resolveDone = r; });
-      src.onended = () => { playing = null; src.disconnect(); emit('state', 'idle'); resolveDone(stopped ? 'stopped' : 'ended'); };
-      playing = { src, stop: () => { stopped = true; rampDown(); } };
+      const pub = scheduleChunk(program, t0, null);
       emit('state', 'playing');
-      return { startFrame: Math.round(t0 * FS), durationFrames: n, stop: () => playing?.stop(), done };
+      return pub;
+    },
+
+    /**
+     * E-54 / CC-1…CC-4: continue the playing live-TF chunk A with chunk B at A's exact end frame (no fade-in). Needs a
+     * transient user activation (CC-3). opts: { durationS } (default: the longest CC-4 allows, whole seconds).
+     * Order (CC-1): build B completely (own fade-out + stop), then cancel g_A's fade-out; an exception there → B.stop(now).
+     */
+    extend(handle, { durationS } = {}) {
+      if (!s) throw new SafetyError('not-open', 'adapter not open');
+      const st = handle !== null && typeof handle === 'object' ? continuations.get(handle) : undefined;
+      if (!st) throw new SafetyError('continuation-untrusted', 'not an adapter-issued continuation handle (CC-2)');
+      if (st.used) throw new SafetyError('continuation-used', 'continuation handle already used (CC-2)');
+      const A = st.chunk;
+      if (!playing || playing.stopped || A.session !== playing || playing.chunks[playing.chunks.length - 1] !== A || A.ended)
+        throw new SafetyError('continuation-stale', 'its chunk is not the playing one, or STOP/stopAll/trip since issue (CC-2)');
+      if (navigator.userActivation?.isActive !== true) throw new SafetyError('extend-needs-user-action', 'Extend needs a user action (CC-3)');
+      if (governor.policy !== s.policy || !isDeployablePolicy(governor.policy)) throw new SafetyError('policy-changed', 'safety policy changed since open(); refusing');
+      const { ctx } = s, nowF = Math.round(ctx.currentTime * FS), endA = A.startFrame + A.frames;
+      if (nowF > A.startFrame + A.program.fade.fadeOutStartFrame - FS) throw new SafetyError('extend-too-late', 'Extend ≥ 1 s before the fade-out (CC-2)');
+      const maxFrames = MAX_DURATION_S * FS - (endA - nowF);                // CC-4
+      if (durationS !== undefined && !(Math.round(durationS * FS) <= maxFrames)) throw new SafetyError('duration', 'the continuation would schedule the stop > 120 s ahead (CC-4)');
+      const d = durationS ?? Math.floor((maxFrames - Math.round(0.5 * FS)) / FS);
+      if (!(d >= LIVE_TF_MIN_S)) throw new SafetyError('duration', `Extend: at most ${(maxFrames / FS).toFixed(1)} s possible now (CC-4)`);
+      const pv = A.program.provenance;
+      const programB = liveTfProgram({ out: pv.out, levelDbfsRms: pv.levelDbfsRms, durationS: d, seed: pv.seed, sampleRate: pv.sampleRate, stimulusHpHz: pv.stimulusHpHz,
+                                       phaseOffset: (pv.phaseOffset + A.frames) % A.program.periodSamples }, { continuation: true });
+      const checked = governor.check(programB, { outputLabel: s.info.outputLabel, deviceKey: s.deviceKey, maxOutChannels: s.info.maxOutChannels, sampleRate: FS,
+                                                 continuation: { prev: A.program } });
+      if (checked.playFrames > maxFrames) throw new SafetyError('duration', 'the continuation would schedule the stop > 120 s ahead (CC-4)');
+      const expected = resolveLadderExpectation(playing.ladder, checked, adapter);   // QE #3: age + token on every Extend
+      if (expected !== playing.expected) throw new SafetyError('ladder-stale', 'the continuation changes the watchdog expectation (WD-4)');
+      st.used = true;
+      const pub = scheduleChunk(checked, endA / FS, A);                 // (1) B complete, incl. its own fade-out and stop
+      try {                                                              // (2) cancel A's fade-out (g_A stays at 1 to its end)
+        const tFo = (A.startFrame + A.program.fade.fadeOutStartFrame) / FS;
+        A.g.gain.cancelScheduledValues(tFo);
+        A.g.gain.setValueAtTime(1, tFo);
+        A.continued = true;
+      } catch (e) {
+        try { pub.chunk.src.stop(ctx.currentTime); } catch { /* not started */ }   // A fades out as scheduled
+        throw e;
+      }
+      return pub.public;
     },
 
     /** Live-analysis port (architecture §13.1): continuous mic chunks from the capture worklet until close(). */
@@ -271,13 +306,53 @@ export function createWebAudioAdapter(opts = {}) {
     on(ev, cb) { listeners[ev].add(cb); return () => listeners[ev].delete(cb); },
   };
 
+  /** One chunk: src_i → g_i → master, its own fades and stop pre-scheduled (CC-1). prev = the chunk it continues. */
+  function scheduleChunk(program, t0, prev) {
+    const { ctx, master, nOut } = s, session = playing;
+    const n = program.playFrames;
+    const buf = new AudioBuffer({ length: n, numberOfChannels: nOut, sampleRate: FS });   // zero-initialised: unselected channels stay exactly 0
+    for (const [out, data] of program.buffers) buf.copyToChannel(data, out);
+    const disc = { channelCount: nOut, channelCountMode: 'explicit', channelInterpretation: 'discrete' };
+    const src = new AudioBufferSourceNode(ctx, { buffer: buf, ...disc });
+    const g = new GainNode(ctx, { gain: 0, ...disc });
+    src.connect(g); g.connect(master);
+    const fd = program.fade, end = t0 + n / FS;
+    if (fd.fadeInEndFrame > 0) { g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(1, t0 + fd.fadeInEndFrame / FS); }
+    else g.gain.setValueAtTime(1, t0);                                  // continuation: constant 1.0 from its first sample
+    g.gain.setValueAtTime(1, t0 + fd.fadeOutStartFrame / FS);
+    g.gain.linearRampToValueAtTime(0, end);
+    src.start(t0);
+    src.stop(end + 0.01);                                      // scheduled at start (E-10): ends even if JS hangs
+    const chunk = { src, g, program, startFrame: Math.round(t0 * FS), frames: n, session, ended: false, continued: false };
+    let resolveChunk;
+    const done = new Promise((r) => { resolveChunk = r; });
+    src.onended = () => {
+      chunk.ended = true; src.disconnect(); g.disconnect();
+      resolveChunk(session.stopped ? 'stopped' : chunk.continued ? 'continued' : 'ended');
+      if (session.chunks.every((c) => c.ended)) { if (playing === session) playing = null; emit('state', 'idle'); session.resolveDone(session.stopped ? 'stopped' : 'ended'); }
+    };
+    session.chunks.push(chunk);
+    let handle = null;
+    if (program.provenance.kind === 'live-tf') { handle = Object.freeze({ kind: 'einmessen-continuation', endFrame: chunk.startFrame + n }); continuations.set(handle, { chunk, used: false }); }
+    const pub = Object.freeze({ startFrame: chunk.startFrame, durationFrames: n, stop: () => { if (playing === session) playing.stop(); }, done,
+                                continuation: handle, fadeOutStartFrame: chunk.startFrame + fd.fadeOutStartFrame });
+    session.stop = () => { session.stopped = true; rampDown(); };
+    return prev ? { public: pub, chunk } : pub;
+  }
+
   function rampDown() {
     if (!s) return;
     const now = s.ctx.currentTime, g = s.master.gain;
     g.cancelScheduledValues(now);
     g.setValueAtTime(g.value, now);
     g.linearRampToValueAtTime(0, now + T_STOP);
-    if (playing) { try { playing.src.stop(now + T_STOP + 0.01); } catch { /* already stopped */ } }
+    if (playing) {
+      playing.stopped = true;                                            // invalidates every continuation handle (CC-2)
+      for (const c of playing.chunks) {
+        // QE #2: a continuation that hasn't started yet never starts (stop ≤ its start time); running chunks end after the ramp
+        try { c.src.stop(c.startFrame / FS > now ? now : now + T_STOP + 0.01); } catch { /* already stopped */ }
+      }
+    }
   }
 
   return adapter;

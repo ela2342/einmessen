@@ -33,14 +33,21 @@ export function createLive({ mode = 'worker' } = {}) {
 
   return {
     mode,
-    /** subscribe({ layer: 'rta'|'slm'|'programme-rta', bands, weighting, timeWeighting, averaging, peakHold }, cb) → unsubscribe */
+    /**
+     * subscribe({ layer: 'rta'|'slm'|'programme-rta', bands, weighting, timeWeighting, averaging, peakHold }, cb) → unsubscribe
+     * subscribe({ layer: 'tf', reference: 'stimulus', stimulus (from liveTf session.reference), averaging, smoothing, etc, delayMs }, cb)
+     * The returned unsubscribe function has .update(opts).
+     */
     subscribe(o, cb) {
       if (!LIVE_LAYERS.includes(o?.layer)) throw Object.assign(new Error(`unknown layer ${o?.layer}`), { code: 'layer-unknown' });
       if (o.layer === 'programme-rta') throw Object.assign(new Error('programme input not available yet (§13.2)'), { code: 'layer-unavailable' });
       const id = nextId++;
       cbs.set(id, cb); opts.set(id, { ...o });
       if (worker) worker.postMessage({ op: 'subscribe', id, opts: { ...o } }); else core?.subscribe(id, o);
-      return () => { cbs.delete(id); opts.delete(id); if (worker) worker.postMessage({ op: 'unsubscribe', id }); else core?.unsubscribe(id); };
+      const off = () => { cbs.delete(id); opts.delete(id); if (worker) worker.postMessage({ op: 'unsubscribe', id }); else core?.unsubscribe(id); };
+      // update(o): change a running subscription without resetting it (tf: endFrame/seams, frozen delayMs, smoothing)
+      off.update = (u) => { if (!opts.has(id)) return; opts.set(id, { ...opts.get(id), ...u }); if (worker) worker.postMessage({ op: 'update', id, opts: { ...u } }); else core?.update(id, u); };
+      return off;
     },
     reset(layer) { if (worker) worker.postMessage({ op: 'reset', layer }); else core?.reset(layer); },
     /** Mic cal for SPL (splOffsetDb stays null until OI-1). RTA data stays raw (calibrated: false). */
