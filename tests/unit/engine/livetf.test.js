@@ -300,7 +300,10 @@ test('session + live worker on the sim (audio-clock stream): TF of the ideal roo
   assert.deepEqual(s.reference.seams, [s.reference.startFrame + 6 * fs]);
   await waitFrame(a, s.reference.startFrame + 9 * fs);
   s.stop();
-  await new Promise((r) => setTimeout(r, 50));
+  // the sim's live stream renders lazily within a time budget and may lag the virtual clock on a loaded machine
+  // (worker-ui: flaky 2/4): wait for the analysis to catch up instead of a fixed sleep
+  const t0 = Date.now();
+  while (!evs.some((e) => e.status === 'running' && e.frames >= 20) && Date.now() - t0 < 20000) await new Promise((r) => setTimeout(r, 50));
   const last = evs.filter((e) => e.status === 'running').pop();
   assert.ok(last, `got ${evs.length} events, statuses ${[...new Set(evs.map((e) => e.status))]}`);
   assert.ok(Math.abs(last.delayMs - 10) < 0.01, `delay ${last.delayMs}`);

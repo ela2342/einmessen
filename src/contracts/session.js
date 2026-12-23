@@ -129,8 +129,8 @@ export function validateMicCal(m) {
 // Topology (D-034, architecture §11.2): routing matrix inputs → drivers, shared crossover edges, protection filters.
 
 /**
- * @typedef {{ id: string, name: string, refDriver: string }} TopologyInput     programme channel; refDriver = its alignment reference
- * @typedef {{ id: string, name: string, out: number, way?: 'full'|'low'|'mid'|'high'|'sub', protectionHpHz?: number|null,
+ * @typedef {{ id: string, name: string, refDriver: string|null }} TopologyInput     programme channel; refDriver = its alignment reference (null/omitted only for an unrouted input)
+ * @typedef {{ id: string, name: string, out: number, way?: 'full'|'low'|'mid'|'high'|'sub', protectionHpHz?: number|null, protectionConfirmed?: boolean,
  *             band: { low: string|null, high: string|null }, trimDb: number, chainGainDb?: number, group: string }} TopologyDriver
  *             out = physical output (0-based), unique; protectionHpHz = the user's physical protection limit (E-03b)
  * @typedef {{ id: string, name: string, kind: 'full'|'2way'|'3way'|'sub', drivers: string[] }} TopologySpeaker   UI grouping only
@@ -228,6 +228,7 @@ export function validateTopology(t, opts = {}) {
     if (!(typeof d.trimDb === 'number' && d.trimDb <= 0 && d.trimDb >= -20)) add('field-invalid', 'driver', d.id, 'trimDb must be 0…−20', 'trimDb');
     if (!isGroupName(d.group)) add('field-invalid', 'driver', d.id, 'group must be a non-empty, trimmed string of ≤ 64 characters (D-039)', 'group');
     if (d.way !== undefined && !DRIVER_WAYS.includes(d.way)) add('field-invalid', 'driver', d.id, `way must be ${DRIVER_WAYS.join('|')}`, 'way');
+    if (d.protectionConfirmed !== undefined && typeof d.protectionConfirmed !== 'boolean') add('field-invalid', 'driver', d.id, 'protectionConfirmed must be a boolean', 'protectionConfirmed');
     if (d.protectionHpHz !== undefined && d.protectionHpHz !== null && !(typeof d.protectionHpHz === 'number' && d.protectionHpHz >= 20 && d.protectionHpHz <= 10000))
       add('field-invalid', 'driver', d.id, 'protectionHpHz must be 20…10000 Hz or null', 'protectionHpHz');
     if (d.chainGainDb !== undefined && d.chainGainDb !== null && !(typeof d.chainGainDb === 'number' && Number.isFinite(d.chainGainDb))) add('field-invalid', 'driver', d.id, 'chainGainDb must be a number', 'chainGainDb');
@@ -269,7 +270,9 @@ export function validateTopology(t, opts = {}) {
     if (!inp || !str(inp.id)) continue;
     const ds = routedInputs.get(inp.id) ?? [];
     if (!ds.length) add('input-unrouted', 'input', inp.id, `input ${inp.name ?? inp.id} feeds no driver`);
-    if (!str(inp.refDriver)) add('field-invalid', 'input', inp.id, 'refDriver must be a driver id', 'refDriver');
+    // architect: an unrouted input is only a warning — it may have refDriver null/omitted; a SET refDriver must be valid
+    if (!ds.length && (inp.refDriver === null || inp.refDriver === undefined)) { /* input-unrouted (warning) only */ }
+    else if (!str(inp.refDriver)) add('field-invalid', 'input', inp.id, 'refDriver must be a driver id', 'refDriver');
     else if (!driverById.has(inp.refDriver)) add('unknown-ref', 'input', inp.id, `refDriver ${inp.refDriver} is not a driver`, 'refDriver');
     else if (!ds.includes(inp.refDriver)) add('ref-driver-not-routed', 'input', inp.id, `reference driver ${inp.refDriver} is not fed by input ${inp.id}`, 'refDriver');
   }

@@ -104,3 +104,18 @@ test('topology additions: speakers, way, protectionHpHz, driver-in-several-speak
   const bp = owner(); bp.drivers[0].protectionHpHz = 5; assert.ok(has(bp, 'field-invalid'));
   const okp = owner(); okp.drivers[0].protectionHpHz = 120; assert.equal(topologyErrors(validateTopology(okp)).length, 0);
 });
+
+test('architect rule: an unrouted input with refDriver null/omitted → only the warning input-unrouted; a SET but invalid refDriver → error', () => {
+  for (const ref of [null, undefined]) {
+    const t = owner(); const inp = { id: 'in-C', name: 'C' }; if (ref === null) inp.refDriver = null; t.inputs.push(inp);
+    const issues = validateTopology(t, { maxOutChannels: 16 }).filter((i) => i.id === 'in-C');
+    assert.deepEqual(issues.map((i) => `${i.code}:${i.severity}`), ['input-unrouted:warning'], `refDriver ${ref}`);
+    assert.deepEqual(topologyErrors(validateTopology(t, { maxOutChannels: 16 })), [], 'does not block Measure');
+  }
+  const bad = owner(); bad.inputs.push({ id: 'in-C', name: 'C', refDriver: '' });
+  assert.ok(validateTopology(bad).some((i) => i.id === 'in-C' && i.code === 'field-invalid' && i.severity === 'error'));
+  const bad2 = owner(); bad2.inputs.push({ id: 'in-C', name: 'C', refDriver: 'nope' });
+  assert.ok(validateTopology(bad2).some((i) => i.id === 'in-C' && i.code === 'unknown-ref'));
+  const routed = owner(); routed.inputs[0].refDriver = null;     // a ROUTED input still needs its reference driver
+  assert.ok(validateTopology(routed).some((i) => i.code === 'field-invalid' && i.field === 'refDriver'));
+});
