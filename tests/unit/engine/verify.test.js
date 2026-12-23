@@ -49,7 +49,7 @@ const CTX = { outputLabel: 'BlackHole 16ch', deviceKey: 'k', maxOutChannels: 16,
 const vplan = (chs, policy) => buildPlan({ kind: 'verify', channels: chs }, policy ? { policy } : {});
 const vchans = [{ out: 0, kind: 'main', inputId: 'in-L' }, { out: 1, kind: 'main', inputId: 'in-R' }];
 
-test('codes (QE #5)', () => { for (const c of ['feed-map-invalid', 'feed-map-mismatch', 'verify-implausible', 'verify-reference-missing', 'verify-supervised-only']) assert.ok(SAFETY_ERROR_CODES[c], c); });
+test('codes (QE #5)', () => { for (const c of ['feed-map-invalid', 'feed-map-mismatch', 'verify-implausible', 'verify-reference-missing', 'verify-supervised-only', 'verify-options-invalid', 'verify-inconclusive']) assert.ok(SAFETY_ERROR_CODES[c], c); });
 
 test('setFeedMap: validated (ids, policy outs, no output twice), deep-copied + frozen; verify plan bound to it', () => {
   const g = new SafetyGovernor(); g.arm('k', { topology: stereo() });
@@ -121,7 +121,7 @@ test('verifyReference (QE #1): only from a contract-valid PredictResult; plain o
   assert.equal((await runLevelLadder({ adapter: a, client, channels, plausibility: { reference: plain } })).code, 'verify-reference-missing');
   assert.equal((await runLevelLadder({ adapter: a, client, channels })).code, 'verify-reference-missing');
   const ref = verifyReference(predict(['in-L', 'in-R']));
-  assert.equal((await runLevelLadder({ adapter: a, client, channels, plausibility: { reference: ref, maxDevDb: 60 } })).code, 'verify-reference-missing');
+  assert.equal((await runLevelLadder({ adapter: a, client, channels, plausibility: { reference: ref, maxDevDb: 60 } })).code, 'verify-options-invalid');
   await a.close();
 });
 
@@ -233,4 +233,26 @@ test('checkPlausibility: inconclusive bands break adjacency and never count as a
   assert.ok(r.inconclusive.some((f) => Math.abs(f - 3150) < 200));
   const all = checkPlausibility({ x, fs, program: prog, ref, ambient: Float32Array.from(mic, (v) => v - 3) });
   assert.equal(all.status, 'inconclusive', 'nothing evaluable → never a pass');
+});
+
+test('BUG-037: worker-ui\'s browser parameters (verify plan tPreS 0.6, blocks 3, level −45, in-L → out 0, liveStream audio, default room, real-time-ish speed) run integer capture windows', async () => {
+  const a = createSimAdapter({ room: 'default', speed: 20, liveStream: 'audio' }); await a.open();
+  a.governor.setFeedMap({ 'in-L': 0, 'in-R': 1 }); a.governor.arm(a.deviceKey(), { topology: stereo() });
+  const caps = []; const orig = a.capture; a.capture = (s, n, p) => { caps.push([s, n]); return orig(s, n, p); };
+  const channels = buildPlan({ kind: 'verify', tPreS: 0.6, channels: [{ out: 0, inputId: 'in-L', kind: 'main', role: 'L', trimDb: 0 }], levelDbfsRms: -45, sampleRate: 48000, blocks: 3, timingRef: { out: 0 } }).channels;
+  const golden = decodeGolden(JSON.parse(readFileSync(new URL('../../../src/contracts/golden/predict-result-position.json', import.meta.url), 'utf8')));
+  const r = await runLevelLadder({ adapter: a, client: createEngineClient({ mode: 'inline' }), channels, plausibility: { reference: verifyReference(golden) } });
+  assert.ok(r.ok || ['verify-implausible', 'verify-inconclusive'].includes(r.code), JSON.stringify(r));
+  assert.ok(caps.length >= 3 && caps.every(([s, n]) => Number.isInteger(s) && Number.isInteger(n) && n > 0), JSON.stringify(caps));
+  assert.ok(caps.some(([, n]) => n === 2 * 48000), 'the 2 s verify ambient window');
+  await a.close();
+});
+
+test('plausibility options are strictly typed (QE): strings, NaN, Infinity, malformed bands → refused; stricter numbers ok', async () => {
+  const { plausibilityRules } = await import('../../../src/engine/verify.js');
+  for (const o of [{ maxDevDb: '6' }, { maxDevDb: NaN }, { maxDevDb: Infinity }, { adjacentBands: '3' }, { adjacentBands: 2.5 }, { bandHz: ['50', 10000] }, { bandHz: [50] },
+                   { bandHz: [NaN, 10000] }, { alignBandHz: '500-2000' }, { retryInconclusive: 'yes' }, { maxDevDb: null }])
+    assert.throws(() => plausibilityRules(o), (e) => e.code === 'verify-options-invalid', JSON.stringify(o));
+  assert.equal(plausibilityRules({ maxDevDb: 4, adjacentBands: 2 }).maxDevDb, 4);
+  assert.deepEqual(plausibilityRules({}).bandHz, [50, 10000]);
 });

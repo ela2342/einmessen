@@ -38,12 +38,18 @@ export function verifyReference(predict) {
 /** Options may only be stricter than the frozen constants (QE #1). Returns the effective thresholds or throws. */
 export function plausibilityRules(opts = {}) {
   const P = PLAUSIBILITY;
+  // strictly typed (QE): a present option must be a finite number (bands: two finite numbers); no JS coercion
+  const bad = (why) => { throw new SafetyError('verify-options-invalid', `plausibility option ${why}`); };
+  const num = (k) => { if (k in opts && opts[k] !== undefined && !(typeof opts[k] === 'number' && Number.isFinite(opts[k]))) bad(`${k} must be a finite number`); };
+  num('maxDevDb'); num('adjacentBands');
+  for (const k of ['bandHz', 'alignBandHz'])
+    if (k in opts && opts[k] !== undefined && !(Array.isArray(opts[k]) && opts[k].length === 2 && opts[k].every((v) => typeof v === 'number' && Number.isFinite(v)))) bad(`${k} must be [finite number, finite number]`);
   const maxDevDb = opts.maxDevDb ?? P.maxDevDb, adjacentBands = opts.adjacentBands ?? P.adjacentBands;
   if (!(maxDevDb > 0 && maxDevDb <= P.maxDevDb) || !(Number.isInteger(adjacentBands) && adjacentBands >= 1 && adjacentBands <= P.adjacentBands))
-    throw new SafetyError('verify-reference-missing', `plausibility thresholds may only be stricter than ${P.maxDevDb} dB / ${P.adjacentBands} bands`);
-  if (opts.bandHz && !(opts.bandHz[0] <= P.bandHz[0] && opts.bandHz[1] >= P.bandHz[1])) throw new SafetyError('verify-reference-missing', 'the plausibility band may only be wider');
-  if (opts.alignBandHz && !(opts.alignBandHz[0] === P.alignBandHz[0] && opts.alignBandHz[1] === P.alignBandHz[1])) throw new SafetyError('verify-reference-missing', 'the alignment band is fixed (500 Hz–2 kHz)');
-  if (opts.retryInconclusive !== undefined && typeof opts.retryInconclusive !== 'boolean') throw new SafetyError('verify-reference-missing', 'retryInconclusive must be a boolean (explicit user consent)');
+    throw new SafetyError('verify-options-invalid', `plausibility thresholds may only be stricter than ${P.maxDevDb} dB / ${P.adjacentBands} bands`);
+  if (opts.bandHz && !(opts.bandHz[0] <= P.bandHz[0] && opts.bandHz[1] >= P.bandHz[1])) throw new SafetyError('verify-options-invalid', 'the plausibility band may only be wider');
+  if (opts.alignBandHz && !(opts.alignBandHz[0] === P.alignBandHz[0] && opts.alignBandHz[1] === P.alignBandHz[1])) throw new SafetyError('verify-options-invalid', 'the alignment band is fixed (500 Hz–2 kHz)');
+  if (opts.retryInconclusive !== undefined && typeof opts.retryInconclusive !== 'boolean') throw new SafetyError('verify-options-invalid', 'retryInconclusive must be a boolean (explicit user consent)');
   return { maxDevDb, adjacentBands, bandHz: opts.bandHz ?? P.bandHz, alignBandHz: P.alignBandHz };
 }
 

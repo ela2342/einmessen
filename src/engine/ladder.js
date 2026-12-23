@@ -63,7 +63,10 @@ function stats(x, fs, band) {
   return { ms, rmsDbfs: db10(ms), peakDbfs: 20 * Math.log10(Math.max(pk, 1e-15)), inBand: all > 0 ? ms * pb / all : 0 };
 }
 
-async function captureWindow(adapter, client, startFrame, nFrames) {
+async function captureWindow(adapter, client, startFrame, nFrames, what = 'capture') {
+  // BUG-037: say WHICH window is not integer (the CaptureAssembler only says "integer frames"); never round here
+  if (!Number.isInteger(startFrame) || !Number.isInteger(nFrames) || nFrames <= 0)
+    throw Object.assign(new Error(`ladder ${what}: non-integer capture window (start ${startFrame}, frames ${nFrames}, rate ${adapter.openInfo?.sampleRate}); engine modules out of sync (stale cache)?`), { code: 'internal' });
   const { port1, port2 } = new MessageChannel();
   const p = client.capture(startFrame, nFrames, port1);
   adapter.capture(startFrame, nFrames, port2);
@@ -102,7 +105,7 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
     for (const ch of channels) {
       const band = BANDS[ch.kind] ?? BANDS.main;
       const a0 = adapter.nowFrame() + Math.round(0.05 * fs);
-      const amb = stats(await captureWindow(adapter, client, a0, Math.round(LADDER_AMBIENT_S * fs)), fs, band);
+      const amb = stats(await captureWindow(adapter, client, a0, Math.round(LADDER_AMBIENT_S * fs), 'ambient'), fs, band);
       if (amb.rmsDbfs < LADDER_AMBIENT_FLOOR_DBFS)                     // WD-2: digital loopback or dead input
         return fail('ladder-no-acoustic-input', `input isn't acoustic (ambient ${amb.rmsDbfs.toFixed(1)} dBFS < ${LADDER_AMBIENT_FLOOR_DBFS}): digital loopback or dead input?`, ch, null);
       const r = { kind: ch.kind, trimDb: ch.trimDb ?? 0, stimulusHpHz: ch.stimulusHpHz ?? null, ambientMs: amb.ms, ambientInBand: amb.inBand,
@@ -118,8 +121,10 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
                                            expected: prev === null ? null : prev + 5, used: false, dead: false });
         issued.push(stepHandle);
         const start = adapter.nowFrame() + Math.round(0.3 * fs);
-        const capP = captureWindow(adapter, client, start, Math.round(LADDER_STEP_S * fs));
-        const pb = adapter.play(prog, { startFrame: start, ladder: stepHandle });
+        const capP = captureWindow(adapter, client, start, Math.round(LADDER_STEP_S * fs), `step ${level} dBFS`);
+        let pb;
+        try { pb = adapter.play(prog, { startFrame: start, ladder: stepHandle }); }
+        catch (e) { capP.catch(() => {}); throw e; }                   // a refused step: its capture must not become an unhandled rejection
         const [x, how] = await Promise.all([capP.catch((e) => e), pb.done]);
         if (tripped) return { failed: fail('watchdog-tripped', tripped.message, ch, level) };
         if (how !== 'ended' || !(x instanceof Float32Array)) return { failed: fail('aborted', 'ladder step did not complete', ch, level) };
@@ -139,7 +144,7 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
         const route = adapter.governor.verifyRouting(ch.inputId);
         const probeHp = route && route.feedsHigh && !route.onlyHf ? route.probeHpHz : null;
         const hp = probeHp ?? (ch.stimulusHpHz ?? null);
-        const ambX = await captureWindow(adapter, client, adapter.nowFrame() + Math.round(0.05 * fs), Math.round(PLAUSIBILITY.ambientS * fs));
+        const ambX = await captureWindow(adapter, client, adapter.nowFrame() + Math.round(0.05 * fs), Math.round(PLAUSIBILITY.ambientS * fs), 'verify ambient');
         const ambEst = new NoiseEstimator({ fs, bands: 3, micCal }); ambEst.push(ambX);
         const ambient = ambEst.result().spectrum;
         const levels = plausibility.retryInconclusive === true ? steps.filter((l) => l <= PLAUSIBILITY.maxRetryLevelDbfs) : [steps[0]];

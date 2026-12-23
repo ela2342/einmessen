@@ -132,18 +132,38 @@ function sameBits(a, b) {
   return true;
 }
 
-/** Max RMS (dBFS) over windows of min(RMS_WINDOW, length) between the fades, hop RMS_HOP, last window end-aligned. */
-export function maxWindowRmsDbfs(buf, from, to) {
-  const n = to - from, W = Math.min(RMS_WINDOW, n);
-  if (W <= 0) return -Infinity;
-  const starts = [];
+/** SP-3 window set (ONE definition, AD PS-3): W = min(RMS_WINDOW, to − from), starts at hop RMS_HOP, last window end-aligned. */
+export function windowStarts(from, to) {
+  const n = to - from, W = Math.min(RMS_WINDOW, n), starts = [];
+  if (W <= 0) return { W, starts };
   for (let o = from; o + W <= to; o += RMS_HOP) starts.push(o);
   if (starts[starts.length - 1] !== to - W) starts.push(to - W);
+  return { W, starts };
+}
+
+/**
+ * Max RMS (dBFS) over windowStarts(from, to). Perf (b) (AD §34, QE): one pass of block sums of x² with block = RMS_HOP,
+ * so a regular window is exactly 4 block sums; the end-aligned window and n < W add direct edge sums (no subtraction of
+ * large prefixes → no cancellation). FAIL CLOSED (PS-1/QE #1): any non-finite sample in [from, to) → +Infinity.
+ */
+export function maxWindowRmsDbfs(buf, from, to) {
+  const { W, starts } = windowStarts(from, to);
+  if (W <= 0) return -Infinity;
+  const H = RMS_HOP, nb = Math.floor((to - from) / H), blk = new Float64Array(nb);
+  for (let k = 0; k < nb; k++) { let sum = 0; const o = from + k * H; for (let i = o; i < o + H; i++) { const v = buf[i]; sum += v * v; } blk[k] = sum; }
+  let tail = 0; for (let i = from + nb * H; i < to; i++) { const v = buf[i]; tail += v * v; }
+  let total = tail; for (let k = 0; k < nb; k++) total += blk[k];
+  if (!Number.isFinite(total)) return Infinity;                        // NaN/±Inf anywhere in [from, to) → refuse
+  const direct = (a, b) => { let sum = 0; for (let i = a; i < b; i++) { const v = buf[i]; sum += v * v; } return sum; };
+  const rangeSum = (a, b) => {                                         // Σ x² over [a, b) from whole blocks + direct edges
+    const kA = Math.ceil((a - from) / H), kB = Math.floor((b - from) / H);
+    if (kA >= kB) return direct(a, b);
+    let sum = direct(a, from + kA * H) + direct(from + kB * H, b);
+    for (let k = kA; k < kB; k++) sum += blk[k];
+    return sum;
+  };
   let worst = -Infinity;
-  for (const o of starts) {
-    let s = 0; for (let i = o; i < o + W; i++) s += buf[i] * buf[i];
-    worst = Math.max(worst, db10(s / W));
-  }
+  for (const o of starts) worst = Math.max(worst, db10(rangeSum(o, o + W) / W));
   return worst;
 }
 
