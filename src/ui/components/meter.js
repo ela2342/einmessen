@@ -5,7 +5,7 @@ import { useStore, services } from '../context.js';
 import { num } from '../format.js';
 import { onLiveMeter } from './dock.js';
 
-export function MicMeter() {
+export function MicMeter({ guide = true } = {}) {
   const open = useStore((s) => s.audio.status === 'open');
   const roomNoise = useStore((s) => s.session?.roomNoise);
   const kind = useStore((s) => s.audio.adapterKind);
@@ -40,9 +40,9 @@ export function MicMeter() {
       <div class="mark clip" style=${`left:${pos(-1)}`}><span>clip</span></div>
     </div>
     <div class="meter-num"><span class="num big">${num(rms, 1)}</span><span class="unit"> dBFS RMS</span> <span class="dim">/</span> <span class="num">${Number.isFinite(peak) ? num(peak, 1) : '—'}</span><span class="unit"> peak</span></div>
-    <div class="small meter-guide">Mic <span class="num">${num(rms, 0)}</span> dBFS${noise !== null ? html` · room <span class="num">${num(noise, 0)}</span> → <span class="num">${num(above, 0, { sign: true })}</span> dB above room ${above >= 25 ? html`<span class="ok-glyph">✓</span>` : html`<span class="warn-glyph">!</span>`}` : html` · <span class="dim">record room noise for the SNR guide</span>`}${' '}
+    ${!guide ? (noise !== null ? html`<div class="small dim meter-guide">room <span class="num">${num(noise, 0)}</span> dBFS · <span class="num">${num(above, 0, { sign: true })}</span> dB above room</div>` : null) : html`<div class="small meter-guide">Mic <span class="num">${num(rms, 0)}</span> dBFS${noise !== null ? html` · room <span class="num">${num(noise, 0)}</span> → <span class="num">${num(above, 0, { sign: true })}</span> dB above room ${above >= 25 ? html`<span class="ok-glyph">✓</span>` : html`<span class="warn-glyph">!</span>`}` : html` · <span class="dim">record room noise for the SNR guide</span>`}${' '}
       · peak <span class="num">${Number.isFinite(peak) ? num(peak, 0) : '—'}</span> ${!Number.isFinite(peak) ? '' : peak <= -12 ? html`<span class="ok-glyph">✓</span>` : html`<span class="warn-glyph">!</span>`}
-      <span class="dim"> (rough guide: ≥ +25 dB above room, peak ≤ −12 dBFS)</span></div>
+      <span class="dim"> (rough guide: ≥ +25 dB above room, peak ≤ −12 dBFS)</span></div>`}
   </div>`;
 }
 

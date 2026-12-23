@@ -411,7 +411,8 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 .dash-tiles { display: grid; grid-template-columns: minmax(240px, 1fr) minmax(260px, 1.3fr) minmax(240px, 1fr); gap: var(--sp-2); }
 .dash-tile, .dash-panel { background: var(--bg-panel); border: 1px solid var(--border); border-radius: var(--radius); padding: var(--sp-2) var(--sp-3); min-width: 0; }
 .dash-tile .dock-spl { border-right: 0; padding: 0; }
-.dash-tile.spl-tile .spl-big { font-size: 44px; }
+.dash-tile.spl-tile .spl-big { font-size: var(--fs-spl); }   /* UX DB1: maximised = at least the dock size */
+@media (min-width: 1440px) { .dash-tile.spl-tile .spl-big { font-size: 96px; } }
 .tile-title { font-size: var(--fs-small); color: var(--text-dim); text-transform: uppercase; letter-spacing: .06em; margin-bottom: 4px; }
 .dash-body { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: var(--sp-2); flex: 1; min-height: 520px; }
 .dash-plots { display: grid; grid-template-rows: minmax(260px, 1fr) minmax(280px, 1.1fr); gap: var(--sp-2); min-height: 0; }
@@ -426,3 +427,11 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 @media (max-width: 1439px) { .dash-body { grid-template-columns: minmax(0, 1fr) 240px; } }
 @media (max-width: 1279px) { .dash-body { grid-template-columns: minmax(0, 1fr); } .dash-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 1023px) { .dash-tiles { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+
+.resp-head { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; text-transform: none; letter-spacing: 0; }
+.resp-head > span:first-child { text-transform: uppercase; letter-spacing: .06em; }
+.resp-dev { margin-left: auto; color: var(--text); }
+.dash-positions .pos-row .plabel { white-space: normal; overflow: visible; text-overflow: clip; min-width: 0; }   /* UX DB4: no truncated labels */
+.dash-positions .pos-row { height: auto; min-height: 28px; }
+.msg.info .glyph { color: var(--primary); }
+.programme-input { margin-top: var(--sp-3); }

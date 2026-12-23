@@ -66,6 +66,8 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
       else if (st === 'idle' && current) clearTimeout(current.backstop);
     });
     a.on && a.on('error', (e) => {
+      // §13.2: the programme input is analysis only — losing it never stops anything, it only shows its state
+      if (e && e.code === 'programme-input-lost') { setAudio((x) => ({ ...x, programme: x.programme ? { ...x.programme, lost: true } : { lost: true } })); return; }
       if (e && e.code === 'watchdog-tripped') {
         // E-14b (ux-spec §5.6): stop, banner, the ladder becomes stale; the engine has disarmed the governor
         const pl = get().audio.playing;
@@ -274,6 +276,30 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     }
   }
 
+  /**
+   * §13.2 programme input (analysis only: an analysis worklet with 0 outputs; nothing of it plays). Opened only on a user
+   * action. Refusals keep their engine code for the Setup texts. Persisted as session.setup.programmeInput {deviceLabel, channels}.
+   */
+  async function openProgramme({ inputId, channels }) {
+    const raw = adapter && adapter.raw;
+    if (!raw || !raw.openProgrammeInput || get().audio.status !== 'open') return { ok: false, code: 'not-open', reason: 'Open audio first.' };
+    setAudio((x) => ({ ...x, programme: { opening: true } }));
+    try {
+      const info = await raw.openProgrammeInput({ inputId, channels });
+      setAudio((x) => ({ ...x, programme: { ...info, inputId } }));
+      applySetup({ programmeInput: { deviceLabel: info.label, channels: [...info.channels] } });
+      return { ok: true, info };
+    } catch (e) {
+      setAudio((x) => ({ ...x, programme: { error: e.message, code: e.code || null } }));
+      return { ok: false, code: e.code || null, reason: e.message };
+    }
+  }
+  function closeProgramme() {
+    const raw = adapter && adapter.raw;
+    if (raw && raw.closeProgrammeInput) raw.closeProgrammeInput();
+    setAudio((x) => ({ ...x, programme: null }));
+  }
+
   /** Before-any-sound checklist confirmed: arm the governor (never starts output). */
   function arm() {
     const sel = get().audio.selected;
@@ -299,6 +325,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
 
   return {
     onWatchdog: (fn) => { watchdogListeners.add(fn); return () => watchdogListeners.delete(fn); },
+    openProgramme, closeProgramme,
     setLadderSource: (fn) => { ladderSource = fn; },
     /** Is output on `out` covered by a valid ladder? (no source configured = no ladder rule, e.g. the UI mock) */
     hasLadder: (out) => !ladderSource || !!ladderSource('identify', out),

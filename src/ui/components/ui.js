@@ -17,7 +17,7 @@ export function KV({ k, v, tip, value, cls = '' }) {
   return html`<div class=${`kv ${cls}`}><span class="k" data-tip=${tip} tabindex=${tip ? 0 : undefined}>${k}</span><span class="v" data-tip=${tip} data-tip-value=${value}>${v}</span></div>`;
 }
 
-const GLYPH = { ok: '✓', warn: '!', error: '✕', none: '—', stale: '↻' };
+const GLYPH = { ok: '✓', warn: '!', error: '✕', none: '—', stale: '↻', info: 'ⓘ' };
 export function Status({ kind = 'none', text, tip }) {
   return html`<span class=${`status ${kind}`} data-tip=${tip} tabindex=${tip ? 0 : undefined}><span aria-hidden="true">${GLYPH[kind]}</span> ${text}</span>`;
 }

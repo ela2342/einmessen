@@ -34,6 +34,9 @@ export function createSlm() {
  * Subscribe to live figures. cb({ slm: {ls, leq, peak, since, clipAt}, rta: null | { fHz, db }, source: 'engine'|'stand-in' }).
  * Returns { unsubscribe, reset(), clearClip(), source }.
  */
+/** Subscribe if the engine knows the layer (older engines: no programme layers). */
+function safeSub(live, spec, cb) { try { return live.subscribe(spec, cb); } catch { return () => {}; } }
+
 export function subscribeLive(adapter, cb, { now = () => Date.now(), weighting = 'A', time = 'S' } = {}) {
   // engine live API (architecture §13.1): createLive({mode}) → { subscribe(spec, cb), reset(layer), attach(adapter), setMicCal }
   const eng = adapter && adapter.engine;
@@ -41,8 +44,9 @@ export function subscribeLive(adapter, cb, { now = () => Date.now(), weighting =
     const live = eng.createLive({ mode: typeof Worker === 'function' ? 'worker' : 'inline' });
     live.attach(adapter.raw);
     let slm = null, rta = null, since = now(), peak = null, clipAt = null;
+    let prog = { rta: null, slm: null };   // §13.2 programme layers (emit only while a programme input is open)
     let meter = null;   // BUG-021: the mic meter's RMS from the same live pipeline as the dock (Z, Fast)
-    const emit = () => cb({ slm, rta, meter, source: 'engine' });
+    const emit = () => cb({ slm, rta, meter, programme: prog.rta || prog.slm ? prog : null, source: 'engine' });
     const offS = live.subscribe({ layer: 'slm', weighting, timeWeighting: time }, (e) => {
       if (e.lcpeakDbfs !== null && e.lcpeakDbfs !== undefined && e.lcpeakDbfs >= -1) clipAt = e.at ?? now();
       peak = e.lcpeakDbfs ?? peak;
@@ -51,9 +55,11 @@ export function subscribeLive(adapter, cb, { now = () => Date.now(), weighting =
     });
     // the live RTA arrives already calibrated when a cal is set (calibrated + micCalSha): plot as source 'live', never applyCal
     const offR = live.subscribe({ layer: 'rta', bands: 3, weighting: 'Z', averaging: 'S', peakHold: true }, (e) => { rta = e; emit(); });
+    const offPR = safeSub(live, { layer: 'programme-rta', channel: 'sum', bands: 3, weighting: 'Z', averaging: 'S' }, (e) => { prog = { ...prog, rta: e }; emit(); });
+    const offPS = safeSub(live, { layer: 'programme-slm', timeWeighting: 'F' }, (e) => { prog = { ...prog, slm: e }; emit(); });
     const offM = live.subscribe({ layer: 'slm', weighting: 'Z', timeWeighting: 'F' }, (e) => { meter = { rmsDbfs: e.levelDbfs, peakDbfs: Number.isFinite(e.peakRecentDbfs) ? e.peakRecentDbfs : null, at: Date.now() }; emit(); });   // receipt time (e.at is engine time in s)
     return {
-      unsubscribe: () => { offS(); offR(); offM(); },
+      unsubscribe: () => { offS(); offR(); offM(); offPR(); offPS(); },
       reset: () => { live.reset('slm'); live.reset('rta'); since = now(); peak = null; return null; },   // the dock reset also clears the RTA peak hold
       clearClip: () => { clipAt = null; if (slm) slm = { ...slm, clipAt }; emit(); },
       setMicCal: (c) => live.setMicCal && live.setMicCal(c),

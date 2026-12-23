@@ -8,7 +8,7 @@ import { Button, KV, Empty, Msg, PLOT_CAPTIONS } from '../components/ui.js';
 import { PlotStack, RangePresets } from '../plot/stack.js';
 import { FREQ_PRESETS, fitWindow } from '../plot/data.js';
 import { num, ms as fmtMs, freq, freqRange, int, tidyNumbers } from '../format.js';
-import { TEMPLATES, TEMPLATE_LABELS, LIVE_BUDGET_MS, modifiedPaths, preRingSummary, deepMerge, issueText, alignableDrivers, variantSubtitle, averagingSummary } from '../services/design.js';
+import { TEMPLATES, TEMPLATE_LABELS, LIVE_BUDGET_MS, modifiedPaths, preRingSummary, deepMerge, issueText, alignableDrivers, variantSubtitle, averagingSummary, fitRange } from '../services/design.js';
 
 const setDesignUi = (patch) => store.set((s) => ({ ...s, design: { ...s.design, ...patch } }));
 const get = (o, path) => path.split('.').reduce((x, k) => (x == null ? undefined : x[k]), o);
@@ -22,14 +22,6 @@ function maxCut(result) {
   return best;
 }
 /** Fit: range of predictedMinusTarget within the main correction range (null until the design delivers it). */
-function fitRange(result) {
-  const f = result?.grid?.f, d = result?.curves?.predictedMinusTarget;
-  if (!f || !d) return null;
-  const [lo, hi] = result.params?.correction?.bandsHz?.main || [150, 12000];
-  let mn = Infinity, mx = -Infinity;
-  for (let i = 0; i < f.length; i++) if (f[i] >= lo && f[i] <= hi && Number.isFinite(d[i])) { mn = Math.min(mn, d[i]); mx = Math.max(mx, d[i]); }
-  return Number.isFinite(mn) ? { lo, hi, mn, mx } : null;
-}
 function maxGain(result) {
   const g = result?.checks?.maxGainDb;
   if (!g) return null;

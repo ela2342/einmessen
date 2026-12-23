@@ -87,3 +87,15 @@ test('BUG-021: the live meter carries the ~100 ms sample peak (peakRecentDbfs) f
   subs.meter({ levelDbfs: -40, peakRecentDbfs: -28 });
   assert.equal(got.at(-1).meter.peakDbfs, -28);
 });
+
+test('§13.2: subscribeLive forwards programme-rta (sum) and programme-slm as `programme`', () => {
+  const subs = {};
+  const live = { attach() {}, subscribe: (spec, cb) => { const k = spec.layer === 'slm' && spec.weighting === 'Z' ? 'meter' : spec.layer; subs[k] = cb; subs[`${k}:spec`] = spec; return () => {}; }, reset() {} };
+  const got = [];
+  subscribeLive({ raw: {}, engine: { createLive: () => live } }, (x) => got.push(x));
+  assert.equal(subs['programme-rta:spec'].channel, 'sum');
+  subs['programme-rta']({ layer: 'programme-rta', fHz: [100], dbfs: [-40], source: 'programme' });
+  assert.equal(got.at(-1).programme.rta.dbfs[0], -40);
+  subs['programme-slm']({ layer: 'programme-slm', perChannel: [{ channel: 2, levelDbfs: -20 }] });
+  assert.equal(got.at(-1).programme.slm.perChannel[0].levelDbfs, -20);
+});

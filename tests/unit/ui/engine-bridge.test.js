@@ -96,3 +96,29 @@ test('sim: output ending or STOP never disarms; the governor stays armed for the
   assert.equal(store.get().audio.governor.armed, false, 'UI follows an engine disarm');
   await bridge.close();
 });
+
+test('§13.2 programme input: opens on the mic device on other channels, refuses the mic channel, loss stops nothing', { skip }, async () => {
+  if (!eng.createLive) return;
+  const store = createStore({ ...initialState(), session: makeSession('t') });
+  const svc = createAudioService({ store, toast: () => {} });
+  const bridge = await createEngineBridge(eng, 'sim', { speed: 50 });
+  svc.init(bridge, 'engine');
+  const d = await svc.listDevices();
+  await svc.open({ outputId: d.outputs[0].id, inputId: d.inputs[0].id, inputChannel: 0 });
+  const bad = await svc.openProgramme({ inputId: d.inputs[0].id, channels: [0] });
+  assert.equal(bad.ok, false); assert.equal(bad.code, 'programme-overlaps-mic');
+  assert.equal(store.get().audio.programme.code, 'programme-overlaps-mic');
+  const ok = await svc.openProgramme({ inputId: d.inputs[0].id, channels: [1] });
+  assert.ok(ok.ok, ok.reason);
+  assert.deepEqual(store.get().session.setup.programmeInput, { deviceLabel: ok.info.label, channels: [1] }, 'persisted for the next open');
+  svc.arm();
+  bridge.raw.simulateProgrammeLoss && bridge.raw.simulateProgrammeLoss();
+  if (bridge.raw.simulateProgrammeLoss) {
+    assert.equal(store.get().audio.programme.lost, true);
+    assert.equal(store.get().audio.governor.armed, true, 'nothing stopped or disarmed');
+    assert.equal(store.get().ui.banner, null, 'no stop banner');
+  }
+  svc.closeProgramme();
+  assert.equal(store.get().audio.programme, null);
+  await bridge.close();
+});

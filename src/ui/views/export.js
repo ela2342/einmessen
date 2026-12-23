@@ -116,6 +116,7 @@ function ExportMain() {
         const { blob, name, files, record } = await buildFilterZip(d, { ...ctx, layout, subFeed, appVersion: APP_VERSION });
         download(blob, name);
         if (services.db) await services.db.exports.put(record);   // export record (architecture §13.4)
+        store.set((s) => ({ ...s, ui: { ...s.ui, exportTick: (s.ui.exportTick || 0) + 1 } }));   // dashboard export line refreshes
         toast(`Saved ${name} (${files.length} files, ${bytes(blob.size)})`);
       }
     } catch (e) { setErr(e.message); }

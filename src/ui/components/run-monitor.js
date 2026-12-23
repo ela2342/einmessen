@@ -92,8 +92,8 @@ export function RunMonitor() {
           <span class="dim">1/6 oct · magnitude</span>
           ${worst ? html`<span class=${`status ${worst.cls}`} data-tip=${final ? 'term.interim-result' : 'term.convergence'} tabindex="0">${worst.text}</span>` : null}
           ${stopped ? html`<span class="status error">Stopped — not saved</span>` : phase === 'analysing' ? html`<span class="dim">Analysing… (drift correction, final separation)</span>` : null}
-          <span class="rm-tabs">${['Phase', 'Group delay', 'IR'].map((t) => html`<button type="button" class="chip-toggle mini" aria-disabled="true" data-tip="term.interim-result"
-            data-tip-reason=${final ? 'See them in Analyze after Keep.' : 'Available when the run is analysed.'}>${t}</button>`)}</span></div>
+          <span class="rm-tabs">${[['Phase', 'Phase'], ['Group delay', 'GD'], ['Impulse response', 'IR']].map(([t, sh]) => html`<button type="button" class="chip-toggle mini" aria-disabled="true" data-tip="term.interim-result"
+            aria-label=${t} data-tip-value=${t} data-tip-reason=${final ? 'See them in Analyze after Keep.' : 'Available when the run is analysed.'}><span class="t-long">${t === 'Impulse response' ? 'IR' : t}</span><span class="t-short" aria-hidden="true">${sh}</span></button>`)}</span></div>
         ${learning ? html`<div class="learn-caption">Each speaker's response, pulled apart from the mix. It gets steadier with every block.</div>` : null}
         <div class=${`plot-area rm-plot${final ? ' rm-final' : ''}`} key=${final ? 'final' : 'interim'}>${panels.length ? html`<${PlotStack} panels=${panels} xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${!!final || (last && last.block >= 2)}
             heading="Separated per driver" readoutNote=${final ? 'final' : last ? `block ${last.block}/${B}` : ''} testid="run-monitor-plot" />`
@@ -101,7 +101,7 @@ export function RunMonitor() {
         <${Convergence} mo=${mo} chans=${chans} B=${B} learning=${learning} />
       </div>
       <aside class="rm-side">
-        <${MicMeter} />
+        <${MicMeter} guide=${false} />
         <div class="sub-title" style="margin-top: var(--sp-3)">Drivers</div>
         ${chans.map((c) => { const d = last?.perDriver?.[String(c.out)]; return html`<div class="rm-driver" key=${c.out}><span class=${`chip ch ${chClass(c.role)}`}>${c.name}</span>
           <span class="num" data-tip="term.q10" tabindex="0">Q10 ${d && Number.isFinite(d.q10Db) ? num(d.q10Db, 0) : '—'}</span>

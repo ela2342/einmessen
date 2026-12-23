@@ -291,3 +291,25 @@ export function averagingSummary(session, measurements = {}) {
   const hasMlp = cluster.some((p) => p.isMlp);
   return { used, cluster, hasMlp, clusterUsable: cluster.length >= 3 && hasMlp };
 }
+
+/** Predicted − target spread over the correction band (variant card "Fit", dashboard deviation readout). */
+export function fitRange(result) {
+  const f = result?.grid?.f, d = result?.curves?.predictedMinusTarget;
+  if (!f || !d) return null;
+  const [lo, hi] = result.params?.correction?.bandsHz?.main || [150, 12000];
+  let mn = Infinity, mx = -Infinity;
+  for (let i = 0; i < f.length; i++) if (f[i] >= lo && f[i] <= hi && Number.isFinite(d[i])) { mn = Math.min(mn, d[i]); mx = Math.max(mx, d[i]); }
+  return Number.isFinite(mn) ? { lo, hi, mn, mx } : null;
+}
+
+/**
+ * Export staleness for the dashboard status tile (§10.2.3): 'never' | 'current' (latest export at/after the design result)
+ * | 'older' (files exported before the current result). `records` = export records of this design (§13.4).
+ */
+export function exportState(design, records = []) {
+  const mine = records.filter((r) => r.designId === design?.id);
+  if (!mine.length) return { state: 'never' };
+  mine.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+  const last = mine[0], made = design?.result?.createdAt;
+  return { state: made && String(last.createdAt) < String(made) ? 'older' : 'current', at: last.createdAt };
+}

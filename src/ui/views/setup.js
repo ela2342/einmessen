@@ -62,6 +62,56 @@ const OPEN_ERROR_TEXT = {
   'input-not-verified': { text: 'The browser opened a different input than the one you chose.', fix: 'Choose the mic again (check the system\u2019s audio settings), then Open audio.' },
 };
 
+/** §13.2 refusals of openProgrammeInput: cause + fix (pending UX wording). */
+const PROGRAMME_ERROR_TEXT = {
+  'programme-overlaps-mic': { text: 'These channels include the mic\u2019s channel on the same device.', fix: 'Choose other channels for the programme (the mic keeps its own).' },
+  'input-channels-unavailable': { text: (m) => `The browser can\u2019t deliver that many channels from this device${/delivers (\d+)/.test(m || '') ? ` (only ${/delivers (\d+)/.exec(m)[1]})` : ''}.`, fix: 'Choose lower channel numbers, or another device.' },
+  'programme-channels': { text: 'Choose one or two programme channels.', fix: 'Select channels, then Open programme input.' },
+  'input-not-verified': { text: 'The programme device wasn\u2019t found.', fix: 'List the devices again and choose it.' },
+  'input-required': { text: 'No programme device chosen.', fix: 'Choose the device that carries your mix.' },
+};
+
+/**
+ * §10.2.4 / §13.2: optional programme input = an input device + 1–2 channels (the mic device too, on other channels).
+ * Analysis only: nothing of it plays. Opened only on a user action; the last choice is offered again on reopen.
+ */
+function ProgrammeInput() {
+  const a = useStore((s) => s.audio);
+  const saved = useStore((s) => s.session?.setup?.programmeInput || null);
+  const ins = a.devices.inputs;
+  const sel = a.selected || {};
+  const savedDev = saved ? ins.find((d) => d.label === saved.deviceLabel) : null;
+  const [dev, setDev] = useState(null), [chs, setChs] = useState(null);
+  const d = dev ?? savedDev?.id ?? '';
+  const c = chs ?? (saved ? saved.channels : []);
+  const p = a.programme;
+  const isOpen = p && !p.error && !p.opening && !p.lost && p.channels;
+  const sameAsMic = d && d === sel.inputId;
+  const sameAsOut = d && ins.find((x) => x.id === d)?.label === a.devices.outputs.find((x) => x.id === sel.outputId)?.label;
+  const toggle = (i) => { const n = c.includes(i) ? c.filter((x) => x !== i) : [...c, i].sort((x, y) => x - y); setChs(n.slice(-2)); };
+  const err = p && p.error ? PROGRAMME_ERROR_TEXT[p.code] : null;
+  const why = !d ? 'Choose the programme device first.' : !c.length ? 'Choose one or two channels.' : sameAsMic && c.includes(sel.inputChannel ?? 0) ? 'These channels include the mic\u2019s channel.' : false;
+  return html`<div class="programme-input" data-testid="programme-input">
+    <div class="sub-title" data-tip="term.programme-input" tabindex="0">Programme input <span class="dim">(optional, analysis only)</span></div>
+    ${isOpen ? html`<div class="row"><span class="status ok" data-tip="term.programme-input" tabindex="0" data-testid="programme-state">✓ ${p.label} · ch ${p.channels.map((x, i) => `${x + 1}${p.ownOutput && p.ownOutput[i] ? ' (own output)' : ''}`).join(', ')}</span>
+        <${Button} kind="small" tip="term.programme-input" onClick=${() => services.audio.closeProgramme()} testid="programme-close">Close</${Button}></div>`
+      : html`<div class="form-grid">
+        <label class="lbl" data-tip="term.programme-input">Device</label>
+        <select class="select" value=${d} onChange=${(e) => setDev(e.target.value)} data-tip="term.programme-input" aria-label="Programme device" data-testid="programme-device">
+          <option value="" disabled>Choose the device that carries your mix…</option>
+          ${ins.map((x) => html`<option value=${x.id}>${x.label}${x.id === sel.inputId ? ' (also the mic)' : ''}</option>`)}</select>
+        <label class="lbl" data-tip="term.programme-input">Channels</label>
+        <div class="segmented" role="group" aria-label="Programme channels">${[0, 1, 2, 3].map((i) => html`<button type="button" aria-pressed=${c.includes(i)}
+          data-tip="term.programme-input" disabled=${sameAsMic && i === (sel.inputChannel ?? 0)} onClick=${() => toggle(i)}>${i + 1}${sameAsMic && i === (sel.inputChannel ?? 0) ? ' · mic' : ''}</button>`)}</div>
+      </div>
+      ${sameAsOut ? html`<${Msg} kind="info" text="This device is also your output." fix="Pick programme channels that carry your mix, not einmessen\u2019s test signal." />` : null}
+      <div class="row"><${Button} kind="" tip="term.programme-input" disabled=${p && p.opening ? 'Opening…' : why} onClick=${() => services.audio.openProgramme({ inputId: d, channels: c })} testid="programme-open">Open programme input</${Button}>
+        <span class="dim small">Listens only; nothing of it plays.</span></div>`}
+    ${p && p.lost ? html`<${Msg} kind="warn" text="Programme input lost." fix="Nothing stopped. Reconnect the device, then open the programme input again." />` : null}
+    ${err ? html`<${Msg} kind="error" text=${typeof err.text === 'function' ? err.text(p.error) : err.text} fix=${err.fix} />` : p && p.error ? html`<${Msg} kind="error" text=${p.error} fix="Check the device and channels, then try again." />` : null}
+  </div>`;
+}
+
 function DevicesSection({ status }) {
   const a = useStore((s) => s.audio);
   const problems = useStore(deviceProblems);
@@ -101,6 +151,7 @@ function DevicesSection({ status }) {
         <span class="sep">·</span><span data-tip="term.base-latency" tabindex="0" data-tip-value=${`${num(info.baseLatencyS * 1000, 3)} ms`}>base latency <span class="num">${fmtMs(info.baseLatencyS * 1000)}</span></span>
       </span>` : null}
     </div>
+    ${a.status === 'open' ? html`<${ProgrammeInput} />` : null}
     ${a.status === 'error' ? html`<${Msg} kind="error" text=${(() => { const t = OPEN_ERROR_TEXT[a.errorCode]?.text; return typeof t === 'function' ? t(a.error) : t || a.error; })()} fix=${OPEN_ERROR_TEXT[a.errorCode]?.fix || 'Check the device selection, then Open audio again.'} />` : null}
     ${problems.map((p) => html`<${Msg} kind="error" text=${p.text} fix=${p.fix} />`)}
   </${Section}>`;
@@ -264,13 +315,22 @@ function SafetySection({ status }) {
 
 function NoiseSection({ status }) {
   const session = useStore((s) => s.session);
+  const rec = useStore((s) => s.roomNoiseRec);
+  useStore((s) => `${s.audio.status}|${!!s.audio.playing}|${!!s.audio.countdown}`);
+  const [, tick] = useState(0);
+  useEffect(() => { if (rec?.phase !== 'recording') return undefined; const t = setInterval(() => tick((n) => n + 1), 250); return () => clearInterval(t); }, [rec?.phase]);
   const rn = session.roomNoise;
   const summary = rn ? `Room noise ${dbfs(rn.dbfsRms, { rms: true })} · ${hhmm(rn.at)}` : 'Not recorded';
   return html`<${Section} n="5" id="noise" heading="Room noise" tip="term.room-noise" status=${status} summary=${summary}>
     <div class="row">
-      <${Button} tip="ctl.room-noise" disabled="Needs the measurement engine's capture (not delivered yet)." testid="record-noise">Record room noise (5 s, silent)</${Button}>
+      ${rec?.phase === 'recording'
+        ? html`<span class="status none" role="status" data-testid="noise-recording"><span class="spinner" aria-hidden="true"></span> Recording room noise… <span class="num">${Math.max(0, Math.ceil((rec.startedAt + rec.durationS * 1000 - Date.now()) / 1000))}</span> s · stay quiet</span>
+          <${Button} kind="small" tip="ctl.room-noise" onClick=${() => services.roomNoise.stop()} testid="record-noise-stop">Stop</${Button}>`
+        : html`<${Button} tip="ctl.room-noise" disabled=${services.roomNoise ? services.roomNoise.blockReason() || false : 'The measurement engine is not available.'}
+            onClick=${() => services.roomNoise.record(5)} testid="record-noise">${rn ? 'Record room noise again (5 s, silent)' : 'Record room noise (5 s, silent)'}</${Button}>`}
       ${rn ? html`<span>Room noise <span class="num">${num(rn.dbfsRms, 1)}</span><span class="unit"> dBFS RMS</span> <span class="dim small">· ${hhmm(rn.at)}</span></span>` : html`<span class="dim small">No output; records the mic only.</span>`}
     </div>
+    ${rec?.phase === 'failed' && rec.error ? html`<${Msg} kind="warn" text=${rec.error} fix="Make sure audio is open and nothing plays, then record again." />` : null}
     ${rn ? null : html`<${Msg} kind="warn" text="No room-noise reference yet." fix="SNR displays fall back to the measurement's own noise estimate. Record it once the room is quiet." />`}
   </${Section}>`;
 }

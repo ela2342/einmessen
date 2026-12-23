@@ -24,6 +24,7 @@ import { ExportView } from './views/export.js';
 import { createDesignService } from './services/design.js';
 import { createMeasureService } from './services/measure.js';
 import { createLadderService } from './services/ladder.js';
+import { createRoomNoiseService } from './services/roomnoise.js';
 import { engine } from './services/engine.js';
 import { Button } from './components/ui.js';
 
@@ -96,7 +97,7 @@ function Workspace({ route }) {
     </main>
     ${parts.inspector ? html`<aside class="inspector" aria-label="Inspector">
       <button type="button" class="btn quiet icon small collapse-btn" aria-label=${inspCollapsed ? 'Show inspector' : 'Hide inspector'}
-        data-tip="ctl.collapse-inspector" onClick=${() => setUi({ inspectorCollapsed: !inspCollapsed })}>${inspCollapsed ? '‹' : '›'}</button>
+        data-tip="ctl.collapse-inspector" onClick=${() => setUi({ inspectorCollapsed: !inspCollapsed, ...(route === 'measure' ? { measureInspectorTouched: true } : {}) })}>${inspCollapsed ? '‹' : '›'}</button>
       ${inspCollapsed ? null : parts.inspector}
     </aside>` : null}
   </div>`;
@@ -155,6 +156,7 @@ async function boot() {
   services.design = createDesignService({ store, db, toast, loadClient: () => import('../design/client.js') });
   services.measure = createMeasureService({ store, audio: services.audio, db, toast, getEngine: engine, getLadder: () => services.ladder && services.ladder.current() });
   services.ladder = createLadderService({ store, audio: services.audio, getEngine: engine, planFor: (eng) => services.measure.planFor(eng) });
+  services.roomNoise = createRoomNoiseService({ store, audio: services.audio, getEngine: engine });
   services.audio.onWatchdog(() => services.ladder.invalidate('watchdog'));
   // level checks use the run handle when it's still valid for this channel (the engine re-checks it)
   services.audio.setLadderSource((kind, out) => {
@@ -167,7 +169,10 @@ async function boot() {
 
   const onHash = () => {
     const route = parseRoute(location.hash);
-    store.set((s) => ({ ...s, route, ui: { ...s.ui, railOpen: false, inspectorOpen: false } }));
+    // UX RM3: below 1440 px the Measure inspector starts collapsed so the run monitor gets the width (a default on entry,
+    // never a resize during a run; the user's own toggle on this route wins)
+    const narrowMeasure = route === 'measure' && window.innerWidth < 1440 && !store.get().ui.measureInspectorTouched;
+    store.set((s) => ({ ...s, route, ui: { ...s.ui, railOpen: false, inspectorOpen: false, ...(narrowMeasure ? { inspectorCollapsed: true } : {}) } }));
   };
   window.addEventListener('hashchange', onHash);
   onHash();

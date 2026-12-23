@@ -1,7 +1,7 @@
 # einmessen — UX specification
 
 Owner: UX Specialist (advisory). Implemented by worker-ui (`src/ui/`, `index.html`, `src/styles/`).
-Status: v1.23, 2026-12-22 (AD challenge X-1…X-12 incorporated, docs/challenges.md §3; AE answers incorporated, engine-spec §5; presets dj/dj-lowlatency/live per design-spec v1.1). Questions go to the UX Specialist; changes to this file go through the UX Specialist.
+Status: v1.25, 2026-12-22 (AD challenge X-1…X-12 incorporated, docs/challenges.md §3; AE answers incorporated, engine-spec §5; presets dj/dj-lowlatency/live per design-spec v1.1). Questions go to the UX Specialist; changes to this file go through the UX Specialist.
 
 Owner requirement (verbatim): *"Make sure the UI looks slick, is usable and easy to understand, tooltips everywhere, good
 flows, good information density suitable for engineers."*
@@ -107,7 +107,7 @@ Centered card, max width 560px:
 **Primary path ("venue under time pressure")** — target: first usable filter set in ≤ 15 minutes for 3 channels and 7 positions (a UX goal, not a test criterion).
 
 1. Setup: pick devices → speakers (pick a layout template, e.g. 2.1, then adjust) → load cal file → safety checklist → room noise
-   (5 s silent) → level check per channel → "Ready to measure".
+   (10 s silent) → level check per channel → "Ready to measure".
 2. Measure: guided positions, one explicit Start per position, auto-keep good runs, auto-advance guidance.
 3. Analyze: skip it if you like; it opens with spatial average + quality matrix, so a glance is enough.
 4. Design: defaults computed automatically as soon as ≥ 3 positions exist **and no output is active** (queued otherwise,
@@ -161,7 +161,8 @@ Below the table: `3 channels enabled → 1 run per position (all channels at onc
 - Level check: per channel `▶ Level check` (continuous pink noise, auto-stops after 30 s), live mic meter with target zone.
 
 **5. Room noise**
-- `Record room noise (5 s, silent)` — no output; records the mic only. Result: `Room noise −79.0 dBFS RMS (A: …)`, and a small
+- `Record room noise (10 s, silent)` — no output; records the mic only, with a countdown on the button (`Recording… 7 s`)
+  and Esc to cancel. Result: `Room noise −79.0 dBFS RMS (A: …)`, and a small
   spectrum (1/3 oct) used later as the noise reference in SNR displays. Re-run any time; timestamped.
 
 Footer: primary button `Ready to measure →` (enabled when sections 1–4 are ✓; 3 and 5 can be skipped with a warning).
@@ -574,7 +575,7 @@ Short line, then *Why* line. Use these texts verbatim; improve wording only thro
 | `term.watchdog-trip` | Watchdog trip | Output stopped because the mic got much louder than expected. | Protects speakers and ears from a changed amp gain or routing. |
 | `term.ladder-stale` | Ladder out of date | Device, routing, trim or stimulus filter changed, or the ladder is older than 30 min. | The old check no longer holds; repeat it before measuring. |
 | `ctl.identify` | Identify | Plays 1 s pink noise on this channel only; at −50 dBFS until the level ladder has run. | Confirms routing: exactly one speaker must sound. |
-| `term.room-noise` | Room noise | Mic level with all outputs silent, 5 s average. | Sets the SNR baseline. Measure again if the room gets louder. |
+| `term.room-noise` | Room noise | Mic level with all outputs silent, 10 s average. | Sets the SNR baseline (10 s for steady low-bass bands). Measure again if the room gets louder. |
 | `term.clipping` | Clipping | Input sample at or above −1 dBFS. The run is graded poor. | Clipped samples corrupt the transfer function at all frequencies. |
 | `ctl.start-delay` | Start delay | Wait before playback starts, with a visible countdown. Esc cancels. | Step away from the mic so you aren't part of the measurement. |
 
@@ -628,7 +629,7 @@ Short line, then *Why* line. Use these texts verbatim; improve wording only thro
 | `term.live-tf` | Live TF | Continuously updating transfer function of one driver with pink noise, per 1.4 s frame. | Quick feedback while you change something. Never used for the design. |
 | `term.live-coherence` | Coherence (1.4 s frames) | Live-TF coherence per frame, 0–1. Blank below 0.5, faded to 0.9. | Not comparable with the measurement's 11 s-block coherence. |
 | `ctl.live-source` | Live source | One driver (pink on its output) or one input through your playback system. | Through the system with filters loaded, it's a continuous verify. |
-| `ctl.tf-averaging` | Averaging | Exponential average over frames: 1, 2, 4, 8, 16 or ∞. Default 4 (≈ 5.5 s). | More frames are steadier but react slower. |
+| `ctl.tf-averaging` | Averaging | Exponential average over frames: 1, 2, 4, 8, 16 or ∞. Default 4 (≈ 5.5 s). | More frames are steadier but slower; disturbances settle within ~30 s + 3 × the averaging time. With ∞ nothing is forgotten: reset after moving anything. |
 | `ctl.freeze-delay` | Freeze delay | Fixes the tracked delay used to make the phase readable. | Tracking follows the IR peak; freeze it to compare phase over time. |
 | `ctl.live-extend` | +120 s | Continues the live TF for another 120 s without a gap. Each program stops by itself. | No endless output: every extension is an explicit click. |
 | `term.reference-trace` | Reference trace | A saved live TF or RTA snapshot for comparison. Never a take. | Compare now with earlier, without touching the design data. |
@@ -2476,7 +2477,10 @@ display."* Agreed with the audio engineer (metrology) and the architect (archite
 - **Coherence display:** blank where coherence < 0.5, fade from 0.5 to 0.9, full ≥ 0.9. The label always names the frame length:
   `coherence (1.4 s frames)`. In the measurement it's `coherence (11 s blocks)`. Same room, different values, so they're never
   shown on one axis.
-- **Averaging:** exponential over frames, `1 · 2 · 4 · 8 · 16 · ∞`, default 4 (≈ 5.5 s). `Reset average` restarts it.
+- **Averaging:** exponential over frames, `1 · 2 · 4 · 8 · 16 · ∞`, default 4 (≈ 5.5 s). A `Reset averaging` button (always
+  visible next to the selector) restarts it. With `∞` a note shows under the selector: `∞: changes and steps are not forgotten
+  — reset after moving anything.` With finite averaging, small disturbances settle within about 30 s + 3 × the averaging time
+  (≈ 45 s at the default); the averaging tooltip says so (AE E-51).
 - **Smoothing:** variable by default (1/24 below 300 Hz → 1/12 → 1/6 above 2 kHz); 1/48 … 1/3 selectable. Optional view mode
   `Frequency-dependent window` (P2, shows the direct sound), off by default.
 - **Delay:** tracked continuously from the IR peak, smoothed over 4 frames, used only to remove the bulk delay from the phase.

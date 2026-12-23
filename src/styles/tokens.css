@@ -53,6 +53,8 @@
   --ch-other:  #c8c8d0;   /* neutral */
   --trace-target: #f2f2f7; /* target curve, dashed */
   --trace-noise:  #6b7585; /* room noise, dashed */
+  --trace-mic:       #f2f2f7;   /* mic RTA, solid (§10.5) */
+  --trace-programme: #b39ddb;   /* programme RTA, dashed 6-3 (§10.5) */
 
   /* Plot */
   --grid-major: rgba(200, 205, 214, 0.16);

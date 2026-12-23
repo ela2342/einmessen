@@ -103,3 +103,11 @@ test('ap-validation-failed with reason stimulus-hp and no numbers: no "nan", no 
   assert.match(t, /valid band doesn.t reach low enough \(stimulus limit\)\. Use a roll-off profile/);
   assert.doesNotMatch(t, /nan|None|\(\)/);
 });
+
+test('§10.2.3: export state never / current / older than the design', async () => {
+  const { exportState } = await import('../../../src/ui/services/design.js');
+  const d = { id: 'D1', result: { createdAt: '2026-12-23T10:00:00Z' } };
+  assert.equal(exportState(d, []).state, 'never');
+  assert.equal(exportState(d, [{ designId: 'D1', createdAt: '2026-12-23T10:05:00Z' }]).state, 'current');
+  assert.equal(exportState(d, [{ designId: 'D1', createdAt: '2026-12-23T09:00:00Z' }, { designId: 'D2', createdAt: '2026-12-23T11:00:00Z' }]).state, 'older');
+});

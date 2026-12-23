@@ -22,6 +22,7 @@ export const TRACE_STYLES = {
   'ambient-ref': { width: 1, dash: [2, 3], alpha: 1, colour: 'noise', label: 'ambient', order: 7 },
   'previous-take': { width: 1, dash: [3, 3], alpha: 0.6, colour: 'channel', label: 'previous take', order: 5 },
   live: { width: 1.5, dash: null, alpha: 1, colour: 'target', label: 'mic', order: 0 },
+  programme: { width: 1.5, dash: [6, 3], alpha: 1, colour: 'programme', label: 'programme', order: 1 },   // §10.5 --trace-programme
   'peak-hold': { width: 1.5, dash: [2, 3], alpha: 0.6, colour: 'target', label: 'peak hold', order: 6 },   // UX M6: dotted 2-3 at 60 %
 };
 
@@ -31,7 +32,7 @@ export function readTheme(el = document.documentElement) {
   const channels = {};
   for (const [role, name] of Object.entries(CHANNEL_VARS)) channels[role] = v(name);
   return {
-    channels, other: v('--ch-other'), target: v('--trace-target'), noise: v('--trace-noise'),
+    channels, other: v('--ch-other'), target: v('--trace-target'), noise: v('--trace-noise'), programme: v('--trace-programme') || '#b39ddb',
     gridMajor: v('--grid-major'), gridMinor: v('--grid-minor'), axisText: v('--axis-text') || v('--text-micro'),
     cursor: v('--cursor'), bandFill: v('--band-fill'), bgPlot: v('--bg-plot'), warnBg: v('--warn-bg'), warn: v('--warn'),
     errorBg: v('--error-bg'), textDim: v('--text-dim'), text: v('--text'),
@@ -58,6 +59,7 @@ export function traceColour(theme, s) {
   const st = TRACE_STYLES[s.role] || TRACE_STYLES.average;
   if (st.colour === 'target') return theme.target;
   if (st.colour === 'noise') return theme.noise;
+  if (st.colour === 'programme') return theme.programme || '#b39ddb';
   return theme.channels[s.channelRole] || theme.other;
 }
 

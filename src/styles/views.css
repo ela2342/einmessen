@@ -214,3 +214,12 @@ kbd.micro { font-family: var(--font-num); font-size: 9.5px; color: var(--text-mi
 .rm-final { animation: rm-final-in 300ms ease-out; }
 @keyframes rm-final-in { from { opacity: .35; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .rm-final { animation: none; } }
+
+/* UX RM1/RM2: below 1440 one compact line per driver, header title on one line, short tab names (full in the tooltip) */
+.rm-tabs .t-short { display: none; }
+.run-monitor .plot-title b { white-space: nowrap; }
+@media (max-width: 1439px) {
+  .rm-tabs .t-long { display: none; } .rm-tabs .t-short { display: inline; }
+  .conv-row { grid-template-columns: 32px repeat(var(--conv-blocks, 3), minmax(0, 1fr)) max-content; gap: 4px; }
+  .conv-cell { font-size: var(--fs-micro); }
+}

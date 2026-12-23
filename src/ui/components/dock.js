@@ -8,11 +8,12 @@ import { MicMeter } from './meter.js';
 import { PositionList } from '../views/measure.js';
 import { PlotStack } from '../plot/stack.js';
 import { FREQ_PRESETS } from '../plot/data.js';
-import { num, hhmm, int, ms as fmtMs } from '../format.js';
+import { num, hhmm, int, ms as fmtMs, freqRange } from '../format.js';
 import { subscribeLive, limitedBands, splLabels } from '../services/live.js';
 import { engine } from '../services/engine.js';
 import { ladderNow } from '../services/ladder.js';
 import { channelCurves } from '../analyze/compute.js';
+import { exportState, fitRange } from '../services/design.js';
 import { chClass } from '../state/selectors.js';
 
 const SLOTS = ['ls', 'leq', 'peak'];
@@ -92,6 +93,18 @@ function SplBlock({ live, size }) {
   </div>`;
 }
 
+/** §10.2.2 programme input level in the meters tile (state, never truncated; nothing of it plays). */
+function ProgrammeMeter({ live }) {
+  const p = useStore((s) => s.audio.programme);
+  const slm = live?.programme?.slm;
+  if (!p || p.error) return html`<div class="dim small" data-tip="term.programme-input" tabindex="0" data-testid="dash-programme">Programme input: not configured${p && p.error ? ' (refused)' : ''}</div>`;
+  if (p.lost) return html`<div class="warn small" data-tip="term.programme-input" tabindex="0" data-testid="dash-programme">Programme input lost — reopen it in Setup. Nothing stopped.</div>`;
+  if (p.opening) return html`<div class="dim small" data-testid="dash-programme">Programme input: opening…</div>`;
+  const pc = slm?.perChannel || [];
+  return html`<div class="small" data-tip="term.programme-input" tabindex="0" data-testid="dash-programme">Programme <span class="dim">${p.label}</span>
+    ${p.channels.map((c, i) => { const x = pc.find((q) => q.channel === c) || pc[i]; return html` · ch ${c + 1}${p.ownOutput && p.ownOutput[i] ? html` <span class="dim">(own output)</span>` : ''} <span class="num">${x && Number.isFinite(x.levelDbfs) ? num(x.levelDbfs, 1) : '—'}</span>`; })}<span class="unit"> ${slm?.unitLabel || 'dBFS (electrical)'}</span></div>`;
+}
+
 /** §10.2.3 status tile: output, policy/cap, rate, cal, active variant + latency, design staleness (each line navigates). */
 function DashStatus() {
   const a = useStore((s) => s.audio);
@@ -102,11 +115,21 @@ function DashStatus() {
   const go = (r) => () => { location.hash = `#/${r}`; };
   const lat = d?.result ? (d.result.latencyMaxMs ?? (typeof d.result.latencyMs === 'number' ? d.result.latencyMs : null)) : null;
   const stale = d && services.design && services.design.isStale ? services.design.isStale(d.id) : false;
+  const tick = useStore((s) => s.ui.exportTick || 0);
+  const [records, setRecords] = useState([]);
+  useEffect(() => {
+    let on = true;
+    if (d && services.db && services.db.exports) services.db.exports.listBy('designId', d.id).then((r) => { if (on) setRecords(r || []); }).catch(() => {});
+    return () => { on = false; };
+  }, [d && d.id, d && d.result && d.result.createdAt, tick]);
+  const ex = exportState(d, records);
   return html`<div class="dash-status small">
     <button type="button" class="dash-line" data-tip="term.dbfs-rms" onClick=${go('setup')}>${a.playing ? html`<span class="live">● PLAYING · ${a.playing.label}</span>` : '○ Output off'} <span class="dim">· ${a.governor.policy === 'strict' ? 'strict' : 'owner unlock'} · cap ${num(a.governor.capDbfs, 0)}</span></button>
-    <button type="button" class="dash-line" data-tip="term.sample-rate" onClick=${go('setup')}>${a.openInfo ? `${int(a.openInfo.sampleRate)} Hz` : 'audio closed'} · Cal ${cal && session.setup.micCalId === cal.id ? '✓' : '—'}</button>
+    <button type="button" class="dash-line" data-tip="term.sample-rate" onClick=${go('setup')}>${a.openInfo ? `${int(a.openInfo.sampleRate)} Hz` : 'audio closed'} · Cal ${session.setup.micCalId ? '✓' : '—'}</button>
     <button type="button" class="dash-line" data-tip="term.variant" onClick=${go('design')}>${d ? `Variant ${d.label}${lat !== null ? ` · latency ${fmtMs(lat)}` : ''}` : 'No variant yet'}</button>
     <button type="button" class="dash-line" data-tip="term.variant" onClick=${go('design')}>${!d?.result ? 'Design —' : stale ? html`<span class="warn">Design ↻ stale</span>` : html`<span class="ok">Design ✓ current</span>`}</button>
+    <button type="button" class="dash-line" data-tip="term.export-record" onClick=${go('export')} data-testid="dash-export-state">${!d?.result ? 'Export —'
+      : ex.state === 'never' ? 'Export — never exported' : ex.state === 'older' ? html`<span class="warn">Export ↻ files older than design</span>` : html`<span class="ok">Export ✓ matches design</span>`}</button>
   </div>`;
 }
 
@@ -153,6 +176,9 @@ export function Dock() {
     }).catch(() => {});
     return () => { on = false; };
   }, [takeId, micCalT && micCalT.id]);
+  const progOpen = useStore((s) => !!(s.audio.programme && s.audio.programme.channels && !s.audio.programme.lost && !s.audio.programme.error));
+  const [respDriver, setRespDriver] = useState('all');
+  const [respShow, setRespShow] = useState({ measured: true, predicted: true, target: true });
   const ctx0 = useMemo(() => contextFor(store.get()), [ctxKey]);
   const ctx = ctx0 || takeCtx;
   const micCal = useStore((s) => (s.micCal && s.session && s.micCal.id === s.session.setup.micCalId ? s.micCal : null));
@@ -178,7 +204,15 @@ export function Dock() {
   }, [pinkKey, eng]);
   const stimulus = runStimulus || pinkStimulus;
   // UX R4: the pre-roll ambient of the current run as a dashed grey reference (first block event)
-  const ambient = useStore((s) => (s.measure.phase === 'playing' || s.measure.phase === 'analysing' ? s.measure.monitor?.ambient : null));
+  const runAmbient = useStore((s) => (s.measure.phase === 'playing' || s.measure.phase === 'analysing' ? s.measure.monitor?.ambient : null));
+  // §11.2 / §12.4: before the pre-roll arrives (countdown, early run) and in Setup, the Setup room-noise recording stands in
+  const setupNoise = useStore((s) => {
+    const rn = s.session?.roomNoise;
+    if (!rn || !rn.fHz || !rn.spectrum) return null;
+    const ph = s.measure.phase;
+    return s.route === 'setup' || ph === 'countdown' || ph === 'playing' ? rn : null;
+  });
+  const ambient = runAmbient || (setupNoise ? { fHz: setupNoise.fHz, dbfs: setupNoise.spectrum, calibrated: false, setup: true } : null);
   const channels = useStore((s) => s.session?.setup?.channels || []);
   // live lane: mic RTA as delivered (calibrated in the worker after setMicCal, architecture §13.1) + output lines
   const livePanels = useMemo(() => {
@@ -192,10 +226,12 @@ export function Dock() {
         s.push({ id: 'mic-peak', role: 'peak-hold', channelRole: 'mic', source: 'live', x: rta.fHz, y: pk, label: 'peak hold' });
       }
     }
+    const pr = progOpen ? live?.programme?.rta : null;   // only while a programme input is open (the last event stays cached)
+    if (pr && pr.fHz) s.push({ id: 'programme', role: 'programme', channelRole: 'programme', source: 'live', x: pr.fHz, y: pr.dbfs, label: 'programme' });
     if (ambient && ambient.fHz) {
       // same scale as the mic trace: calibrate the uncalibrated ambient exactly when the live RTA is calibrated
       const y = rta && rta.calibrated && micCal && eng && eng.display ? eng.display.applyCal({ db: ambient.dbfs }, ambient.fHz, micCal).db : ambient.dbfs;
-      s.push({ id: 'ambient', role: 'ambient-ref', channelRole: 'noise', source: 'live', x: ambient.fHz, y, label: 'ambient (pre-roll)' });
+      s.push({ id: 'ambient', role: 'ambient-ref', channelRole: 'noise', source: 'live', x: ambient.fHz, y, label: ambient.setup ? 'room noise (Setup)' : 'ambient (pre-roll)' });
     }
     const overlays = limitedBands(rta);
     if (stimulus) {
@@ -209,26 +245,37 @@ export function Dock() {
       }
     }
     return s.length ? [{ id: 'live', kind: 'mag', height: 1, window: 60, unit: 'dBFS', series: s, overlays }] : [];
-  }, [live && live.rta, stimulus, ambient, micCal, eng]);
+  }, [live && live.rta, live && live.programme, progOpen, stimulus, ambient, micCal, eng]);
   const panels = useMemo(() => (ctx ? [{ id: 'ctx', kind: 'mag', height: 1, window: 30, series: ctx.series }] : []), [ctx]);
   if (!hasSession) return null;
   const setSize = (v) => { setUi({ dockSize: v }); services.db && services.db.setSetting('dockSize', v); };
   if (route === 'dashboard') {
     const livePlot = open && livePanels.length ? html`<${PlotStack} panels=${livePanels.map((p) => ({ ...p, height: 1 }))} xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${false} syncKey="dash" heading="RTA" testid="dash-rta" />`
       : html`<div class="lane-empty dim small">${open ? 'Waiting for the live spectrum…' : 'Audio not open — open it in Setup to see SPL and the live spectrum. The dashboard plays nothing.'}</div>`;
-    const respPlot = ctx ? html`<${PlotStack} panels=${panels} xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${false} syncKey="dash" heading="Response" testid="dash-response" />`
+    // §10.2.5: driver selector, trace toggles, deviation readout
+    const roles = ctx ? [...new Set(ctx.series.filter((x) => x.role === 'before').map((x) => x.channelRole))] : [];
+    const keep = (x) => (x.role === 'target' ? respShow.target : x.role === 'prediction' ? respShow.predicted : respShow.measured && (respDriver === 'all' || x.channelRole === respDriver));
+    const respPanels = ctx ? [{ id: 'resp', kind: 'mag', height: 1, window: 30, series: ctx.series.filter(keep) }] : [];
+    const dr = ctx && ctx.designId ? fitRange(store.get().designs?.[ctx.designId]?.result) : null;
+    const respPlot = ctx && respPanels[0].series.length ? html`<${PlotStack} panels=${respPanels} xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${false} syncKey="dash" heading="Response" testid="dash-response" />`
       : html`<div class="lane-empty dim small">No design yet — the response (measured, predicted, target) appears here after Design.</div>`;
     return html`<section class="dock max dashboard" aria-label="Dashboard" data-testid="dashboard">
       <div class="dash-tiles">
         <div class="dash-tile spl-tile"><${SplBlock} live=${live} size="max" /></div>
-        <div class="dash-tile"><div class="tile-title" data-tip="ctl.mic-meter" tabindex="0">Meters</div><${MicMeter} />
-          <div class="dim small" data-tip="term.programme-input" tabindex="0">Programme input: not configured</div></div>
+        <div class="dash-tile"><div class="tile-title" data-tip="ctl.mic-meter" tabindex="0">Meters</div><${MicMeter} guide=${false} />
+          <${ProgrammeMeter} live=${live} /></div>
         <div class="dash-tile"><div class="tile-title" data-tip="term.monitor-dock" tabindex="0">Status</div><${DashStatus} /></div>
       </div>
       <div class="dash-body">
         <div class="dash-plots">
           <div class="dash-panel"><div class="tile-title"><span data-tip="term.rta" tabindex="0">FFT RTA</span> <span class="dim small">1/3 oct · Slow · dBFS</span></div><div class="dash-plot">${livePlot}</div></div>
-          <div class="dash-panel"><div class="tile-title"><span data-tip="term.context-lane" tabindex="0">Response</span> <span class="dim small">${ctx ? ctx.label : ''}</span></div><div class="dash-plot">${respPlot}</div></div>
+          <div class="dash-panel"><div class="tile-title resp-head"><span data-tip="term.context-lane" tabindex="0">Response</span><span class="dim small resp-of">· ${ctx ? ctx.label : '—'}</span>
+            ${ctx ? html`<select class="select slim" aria-label="Response driver" data-tip="term.context-lane" value=${respDriver} onChange=${(e) => setRespDriver(e.target.value)}>
+              <option value="all">Driver: all</option>${roles.map((r) => html`<option value=${r}>Driver: ${r}</option>`)}</select>
+              <div class="segmented mini" role="group" aria-label="Response traces">${[['measured', 'Measured avg'], ['predicted', 'Predicted'], ['target', 'Target']].map(([k, l]) => html`<button type="button" aria-pressed=${!!respShow[k]}
+                data-tip="term.context-lane" onClick=${() => setRespShow({ ...respShow, [k]: !respShow[k] })}>${l}</button>`)}</div>
+              ${dr ? html`<span class="num small resp-dev" data-tip="metric.fit" tabindex="0" data-testid="dash-deviation">Predicted vs target ±${num((dr.mx - dr.mn) / 2, 1)} dB (${freqRange(dr.lo, dr.hi)})</span>` : null}` : null}</div>
+            <div class="dash-plot">${respPlot}</div></div>
         </div>
         <aside class="dash-positions" aria-label="Positions"><${PositionList} /></aside>
       </div>
@@ -252,7 +299,7 @@ export function Dock() {
             disabled=${adapterKind === 'off' ? 'Audio is off. Reload the page with ?audio=sim (simulated room) or ?audio=live (real devices) to enable it.' : false}
             onClick=${() => { location.hash = '#/setup'; }}>Open audio</${Button}></div>`}</div>
         ${ctx ? html`<div class="context-lane"><${PlotStack} panels=${panels} xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${false} heading="Context lane" /></div>` : null}
-      </div>` : html`<div class="live-lane strip dim small">${open ? 'Live spectrum pending (live analyser).' : 'Audio not open — SPL and spectrum appear here.'}</div>`}
+      </div>` : html`<div class="live-lane strip dim small">${open ? html`Strip size: the spectrum is hidden. <kbd>\\</kbd> or ▔ shows it.` : 'Audio not open — SPL and spectrum appear here.'}</div>`}
     </div>
   </section>`;
 }
