@@ -96,7 +96,7 @@ src/engine/                    E  measurement engine
   io/webaudio.js                   WebAudio adapter (AudioContext with sinkId, discrete channels, getUserMedia raw)
   io/capture-worklet.js            AudioWorkletProcessor: frame-stamped chunks → MessagePort; **writes no output**
   io/gate-worklet.js               output gate on the audio thread: dead-man switch + STOP fade (AD A-1)
-  io/safety-policy.js              strict D-007 policy + owner-unlock loading (AD A-3)
+  io/safety-policy.js              strict D-007 policy (frozen; no unlock path since D-058)
   io/sim.js                        simulated-room adapter (virtual clock, known truth)
   io/sim-room.js                   room models: delays, gains, filters, drift, noise, sample insertions/losses (pure)
 src/design/                    D  filter design
@@ -154,8 +154,9 @@ tests/fixtures/                Q  small committed synthetic fixtures + make_fixt
                                   irs.npz, .f32 + manifest.json, regenerated, not committed); tests/fixtures/private/
                                   git-ignored (UMIK cal file, status.md S-4)
 package.json                   Q  `{ "type": "module", "private": true }` only — no dependencies, no scripts beyond `test`
-local/                         —  git-ignored, owner-only: `local/safety-unlock.json` (§3.1). **No agent or test creates
-                                  or edits anything here.**
+local/                         —  git-ignored, owner-only. **No agent or test creates or edits anything here.**
+                                  (`local/safety-unlock.json` is ignored by the engine since D-058; the preflight requires
+                                  it to be absent.)
 flake.nix                      Q  dev shell: nodejs (v24), python3 + numpy + scipy (Playwright via MCP, no npm)
 ```
 E = worker-engine, D = worker-design, U = worker-ui, Q = quality-engineer. **The sets are disjoint.** A worker that needs a
@@ -230,17 +231,30 @@ heartbeat from the main thread at least every 200 ms (sent every 50 ms). A misse
 independent of the main thread). The gate worklet above implements D-011 (4); `open()` (§3.1 interface) implements D-011 (3).
 
 **SafetyPolicy** (`io/safety-policy.js`, D-011/D-014, AD A-3) — **strict by default**, so D-007 holds without anyone clicking anything:
-`capDbfsRms −35`, `signalTypes {pink, multinoise}`, `channels {0,1,2}`, output label must match
+`capDbfsRms −20` (**D-056**, was −35; the acoustic margin stays in REAPER), `signalTypes {pink, multinoise}`,
+`channels {0,1,2}`, output label must match
 `/^BlackHole 16ch( \(Virtual\))?$/` exactly **and** the device must report `maxChannelCount === 16` (**D-026**,
 supersedes D-025; AD SP-5: `/^BlackHole/` also matched
 "BlackHole 2ch" and aggregate/multi-output devices; the real Chrome label is "BlackHole 16ch (Virtual)").
-A differently named BlackHole needs the owner unlock (`outputLabels`).
-The only way to widen it is an **owner-only unlock file** `local/safety-unlock.json` (git-ignored), read at startup, e.g.
-`{ "capDbfsRms": -30, "channels": [0,1,2,3], "outputLabels": ["…"], "signalTypes": ["pink","multinoise"] }`; an unlock file
-with any value above the absolute ceiling `−30 dBFS RMS` (CLAUDE.md/D-007 default cap), or that doesn't parse, is **rejected as a
-whole** — the strict policy stays active and the header shows why (never clamped, never partially applied).
-Not via URL parameters, not via any dialog or Settings field, not via the console API, never by test code; agents never
-create or edit `local/` (D-011, D-014). The UI's level control can only go *below* the active cap. The UI shows which policy is active (strict / owner unlock) in the header.
+A differently named BlackHole is refused (no unlock path, D-058).
+**No unlock path at all (D-058, AD §47 SAFE-1; supersedes D-011(2)/D-014's unlock file and D-056 amendment 2):** no
+file, setting, URL or console call can change **any** part of the strict policy — labels, channels, channel counts, levels,
+signal types. (Even widening labels/channels could admit the USBStreamer directly: −20 dBFS there ≈ 270 W into 7 W tops.)
+If `local/safety-unlock.json` exists, the engine **ignores** it and shows a visible warning; the live preflight still
+requires its absence. A future product mechanism is US-009 and needs its own owner decision.
+**Per-driver power limit (SAFE-2):** topology drivers may carry `peMaxW` + `sensitivity` with `peMaxConfirmed === true`
+(same rule as `protectionHpHz` / `protectionConfirmed`); the governor computes the per-driver maximum level from them and
+the **attested** chain gain (from the chain-check file, §3.1 attestation: `chainGainDbByOut`) and applies **min(cap, that)**
+— never higher; unconfirmed or missing values don't count (then only the cap). Doesn't bind today (tops ≈ −12 dBFS > cap
+−20) but can never become a louder path.
+**Tops HP in the armed topology (SAFE-3, before the next live run):** the armed topology carries `protectionHpHz: 100,
+protectionConfirmed: true` on the owner's tops (outs 0/1) — **100 Hz = XO/2** (AE, engine-spec v1.50: the tops are only
+meant to play above 200 Hz; 80 Hz is merely mugge's excursion floor) — in the QE fixture `qeTopology()` and the owner's
+session; the RT-3b floor keeps it. Live preflight item: read-only `governor.requiredHpByOutput()` must give **≥ 100 Hz** on
+outs 0 and 1, otherwise no sound. The chain-gain-changed reference is engine-held/approved; a missing reference means "not evaluable",
+never "passed".
+Agents never create or edit `local/` (D-011, D-014). The UI's level control can only go *below* the active cap. The header
+shows the strict policy and, if present, the "unlock file ignored" warning.
 
 **Governor topology binding (RT-1, final API):** `governor.arm(deviceKey, { topology? })` seeds a validated,
 structured-cloned, deep-frozen copy (re-arming with a different topology disarms first) · `governor.setTopology(t | null)`
@@ -251,6 +265,47 @@ only while silent (`'busy'`), refuses validation errors / `'unprotected-hf-drive
 `requiredStimulusHpHz` exactly (`'stimulus-hp-required'`); previews: rendered for the governor's topology
 (`'preview-binding'`) plus HP mask (`'preview-hp-mask'`) · `adapter.play({ provenance })` — the governor itself generates
 the program from provenance. Verify plans use the feed map instead (§13.5).
+
+**Chain attestation above the old cap (D-056 amendment CC20-1; AD §44 AT-1…AT-3, binding):** the strict policy carries
+`attestationAboveDbfsRms: −35`. Any program start (ladder step, run, live-TF chunk **including every Extend**, preview) whose
+target level on any channel is above −35 dBFS RMS needs a fresh attestation, else `SafetyError('chain-attestation-
+required')`; programs ≤ −35 are unaffected. Two sources:
+- **`chain-check` — pulled, not pushed (AT-1):** the QE live harness (outside the browser) runs the D-018/D-020 read-only
+  REAPER snapshot and writes `{ source: 'chain-check', mode: 'full' | 'light', verdict, snapshotSha, takenAt, referenceSha, nonce,
+  chainGainDbByOut? /* SAFE-2 per-driver limit */ }` to one served file — path is strict-policy
+  data `chainAttestationUrl` (this machine: `tests/live/out/chain-go.json`, **git-ignored**, written only by the harness;
+  **never under `local/`**, which is owner-only). The read path exists only when the policy sets `chainAttestationUrl`
+  (the strict/automation profile on this machine); any other profile has it `null` → no fetch, no product dependency. A
+  missing or unreadable file simply means no `chain-check` attestation (the start is refused unless an `operator` one
+  exists); it never breaks anything else. At each start above −35 the
+  engine itself fetches it (`no-store`) and accepts only: `verdict === 'GO'`; age ≤ 60 s by the **engine's own clock**;
+  `referenceSha` = the strict policy's `chainReferenceSha` (hash of the owner-approved reference, D-028 — changing it is a
+  code change); the **`nonce`** not consumed before (the engine remembers consumed nonces → single use; not the `snapshotSha`, which is
+  identical for two snapshots of an unchanged chain).
+  - `chainReferenceSha` is a constant in `src/engine/io/safety-policy.js` (sha256 of the owner-approved
+    `tests/live/reference/chain_reference.json` bytes, D-028). **No test derives it from the file** (that would make it follow
+    any edit); changing it requires an owner decision recorded in `decisions.md` plus AD review, and the QE preflight flags
+    any diff that touches it. (No value in the repo is technically agent-proof; the premise is agent mistakes, not
+    manipulation.)
+  - **Start vs. while playing (AD §46 CW-2/CW-3):** only a **`mode: 'full'`** GO (≤ 60 s, unconsumed nonce) may *start* a
+    program above −35. While such a program plays, the engine **re-reads the file every ≤ 5 s** (tiny `no-store` fetch, no
+    consumption) and accepts `full` or `light` as a follow-up; if the file is missing, NO-GO, or its `takenAt` is older than
+    30 s, it stops the program with the normal 50 ms ramp-down and `'chain-attestation-lost'` — so a fader raise mid-ladder
+    stops output within ≤ 25 s, not only at the next start. `light` is never accepted for a start. (Operator attestations
+    have no follow-up; they cover only the start they were made for.)
+  - **Granularity:** per *program start*, not per click — a ladder (~132 s, several channel programs) or a multi-step run
+    needs a fresh attestation before every program above −35. The harness therefore runs a read-only re-attest loop during
+    a live session (a new snapshot + nonce at least every 20 s), which the AD reviews with the harness. No page code is written
+  during live sound (D-024), a stale file is caught by time, a GO can't be reused.
+- **`operator` — supervised human use:** `governor.attestChain({ source: 'operator', verdict: 'GO' })` from a deliberate
+  per-start UI action ("I have just checked the amplifier chain"); time-stamped by the engine, valid ≤ 60 s, **consumed by
+  the next start above −35 even if that start is refused** (AT-2), reset by STOP/disarm/device or topology change.
+- **Audit (AT-2):** the `playing` event and the log carry `chainAttestation { source, at, snapshotSha? }`; agent run
+  reports require `source: 'chain-check'` for every start above −35.
+- The engine can't verify REAPER itself (D-032); the file makes the check real for agents, the operator action makes it
+  impossible to forget for humans — premise "agent mistakes, not manipulation" (challenges.md §14).
+- The ladder climbs only as high as needed (CC20-3); the absolute mic limits stay the binding acoustic limit (CC20-2); the
+  peak rule keeps its crest-relative part (CC20-6, AE numbers).
 
 **SafetyGovernor** (in `adapter.js`, used by every adapter, also unit-tested in Node):
 - **Armed only after the safety acknowledgement** (`governor.arm(deviceKey)`, called by the UI when the before-any-sound
@@ -484,7 +539,7 @@ Abort = `{ op: 'cancel', id }`; the worker checks between passes.
     analyser (`live.js`, engine worker ops `liveStart/liveStop`, `liveUpdate` events) reuses it on a rolling block.
   - A live update has the `ChannelResult` shape (without `ir` persistence), so the Analyze plots can render it unchanged.
   - UI: superseded by §14 (Live is a mode of the dock/Measure view, no own route).
-- **Log sweep** (D-006: optional/later). `signalType: 'sweep'` reserved; the strict policy rejects it (only an owner unlock could allow it).
+- **Log sweep** (D-006: optional/later). `signalType: 'sweep'` reserved; the strict policy rejects it (a future owner decision would be needed).
 - **mugge adapter** (US-006): later / out of scope (D-029).
 
 ---
@@ -671,7 +726,7 @@ per-channel grades, channel colours) are **selectors, never stored**.
 { route,
   session: Session,                                 // persisted, §6 (incl. safety ack, roomNoise, positions flags)
   measurements: { [id]: MeasurementSummary },       // big arrays in IDB + LRU cache
-  audio: { adapterKind, status, devices, openInfo, governor: { capDbfs, policy: 'strict'|'owner-unlock', armed, gateOk },
+  audio: { adapterKind, status, devices, openInfo, governor: { capDbfs, policy: 'strict', unlockFileIgnored: boolean, armed, gateOk },
            playing: { kind: 'measure'|'levelCheck'|'identify'|'liveTf', channels, levelDbfs, startedAt, durationS } | null,
            meter },                                  // `playing` drives the header band and disables start buttons
   measure: { phase: 'idle'|'countdown'|'playing'|'analysing'|'review', activePositionId, startDelayS,
@@ -825,7 +880,7 @@ length (D-005); > 4 GB refused. The reader accepts fmt 16/18/40 (extensible), fl
 | A3 | Sim without cyclic prefix/drift correction must fail S3 (guards against regressions that silently disable them, L-P01) | L-P01 | tests/sim |
 | A4 | SNR/coherence: S5/S6/S7 — SNR_avg at 1/3 oct = truth ± 2 dB where SNR_true ≥ 0 dB (mains + sub, white/pink/red noise); actual error ⟨\|H̄−H\|²⟩ = ⟨N̄⟩ ± 2 dB; silent channel 0 ± 1.5 dB; sub quality independent of HF noise | L-P02, E-35…E-37a | tests/sim |
 | A5 | Capture frame-aligned to playback start; clock slip → `clock-discontinuity`, invalid (S11a); capture gap → abort (S11b); clip → invalid (S11c) | E-17, E-18, E-26, AD A-4 | tests/sim |
-| A6 | Governor: rejects > cap (actual buffer RMS), fades ≤ 50 ms, auto-stops, STOP/Esc from every view. Default policy strict (pink/multinoise, ≤ −35 dBFS RMS, ch 1–3, BlackHole only) without any unlock; open() refuses when sinkId can't be verified; gate mutes within 250 ms when the main thread stops sending heartbeats (simulated long task); capture path has no route to destination; second tab can't open audio; hidden tab stops output | D-007, CLAUDE.md, AD A-1/2/3/12/13/14 | tests/unit/engine + tests/e2e |
+| A6 | Governor: rejects > cap (actual buffer RMS), fades ≤ 50 ms, auto-stops, STOP/Esc from every view. Default policy strict (pink/multinoise, ≤ −20 dBFS RMS (D-056), ch 1–3, BlackHole only; programs > −35 need a fresh chain attestation, CC20-1) without any unlock; open() refuses when sinkId can't be verified; gate mutes within 250 ms when the main thread stops sending heartbeats (simulated long task); capture path has no route to destination; second tab can't open audio; hidden tab stops output | D-007, CLAUDE.md, AD A-1/2/3/12/13/14 | tests/unit/engine + tests/e2e |
 | A7 | Live acceptance **A1–A9 of engine-spec §9** (D-007 limits; mic not moved between runs, AD A-17): repeatability R−L ≤ 0.01 ms / Sub−L ≤ 0.02 ms, L/R Q10 ≥ 25 dB, sub ≥ 15 dB, E-37b ≥ 50 dB (provisional thresholds, AE reviews after the first run) | US-001, engine-spec §9 | tests/e2e (hardware, opt-in) |
 | A8 | (Expected `cutOnlyTrimDb = 0` for EA/EA0; a non-zero trim is reported as a defect, not absorbed.) Design on rew-api `design/irs.npz` (7 pos) with roll-off model from `old_position_1/irs.npz` (`shelfDb` 5), cal `7161942.txt`: preset dj reproduces `FIR_EA_*.wav`, preset dj-lowlatency `FIR_EA0_*.wav`. Tolerances (AE): delay and polarity identical; L0 ± 0.01 dB; filter ≤ 0.01 dB / ≤ 0.1° (28 Hz–20 kHz where \|H\| > −40 dB); max\|Δtap\| ≤ 1e-6·max\|tap\|; length and pre-delay identical; maxGainDb ≤ 0 (10 Hz–20 kHz). SPL offset not reproduced | US-003, METHOD | tests/py/validation (CPython) and once in Pyodide (tests/browser) |
 | A9 | Cut-only by construction (trim, `cutOnlyTrimDb`) and checked: max gain ≤ 0.0 dB exactly over the **full band 0–24 kHz** (D-002 "at any frequency", CLAUDE.md) after windowing, exact DFT, on float64 and on the exported float32 taps; export blocked otherwise. If EA/EA0 fail only outside 10 Hz–20 kHz, that's a defect for the AE, not a tolerance change | D-002 | tests/py/unit + tests/e2e |
@@ -856,7 +911,7 @@ workers touch disjoint file sets (§2), so the three lanes run in parallel.
 | E1 | DSP core: fft, prng, stats, resampler (Kaiser sinc, E-27), display helpers (log grid, smoothing, `snr()` E-35…E-37, ETC, GD) | E0 | US-001 |
 | E2 | Stimulus + plan per engine-spec §1 (stimulusVersion 1 = E-03…E-09: 16 Hz–21 kHz, crest rule, rotation, row 0 unused, M by C, prefix/suffix fades), `buildPlan` (timingRef rules, reject above cap), golden hash test A18 | E1 | US-001 |
 | E3 | Analysis per engine-spec §2–§5: pass 0 (D_env/D_shift), pass 1 drift (E-22…E-26 incl. clock-slip), pass 2 resample + residual check, separation (E-29…E-31), IR + t0 (E-32/E-33, raw), t_peak/t_onset/polarity (E-34), σ²/ambient (E-35, E-39), quality (E-37a/b), window checks (E-21) | E2 | US-001 |
-| E4 | IO: adapter interface, SafetyPolicy (strict default + owner unlock), SafetyGovernor, gate worklet (dead-man) (∥ with E1–E3); sim-room + sim adapter (incl. sample insertions/losses); WebAudio adapter (sinkId verification, no fallback, audio lock, hidden-tab stop) + capture worklet without output | E0 | US-001 |
+| E4 | IO: adapter interface, SafetyPolicy (strict, frozen; no unlock path, D-058), SafetyGovernor, gate worklet (dead-man) (∥ with E1–E3); sim-room + sim adapter (incl. sample insertions/losses); WebAudio adapter (sinkId verification, no fallback, audio lock, hidden-tab stop) + capture worklet without output | E0 | US-001 |
 | E5 | Orchestration: engine worker + client (worker/inline), `runMeasurement`, abort, progress | E3, E4 | US-001 |
 | E6 | Mic cal: parser (E-40) + display-side `applyCal` (E-41) + golden cal fixture for A21 ∥ | E0 | US-005 |
 
@@ -935,8 +990,8 @@ fixes the model and the boundaries.
 
 | Item | Where | Owner-setup assumption | Classification |
 |---|---|---|---|
-| Strict safety policy: BlackHole label + `maxChannelCount === 16`, channels 0–2, −35 dBFS RMS, pink only | D-007, D-011, D-014, D-026; §3.1 SafetyPolicy | the owner's routing | → **automation profile data** |
-| Unlock only via `local/safety-unlock.json`, ceiling −30, never via UI | D-011, D-014; §3.1 | owner is the only human user | → stays (D-033); human product mode later |
+| Strict safety policy: BlackHole label + `maxChannelCount === 16`, channels 0–2, −20 dBFS RMS (D-056; was −35), pink only | D-007, D-011, D-014, D-026; §3.1 SafetyPolicy | the owner's routing | → **automation profile data** |
+| Unlock via `local/safety-unlock.json` | D-011, D-014; §3.1 | owner is the only human user | → **removed entirely (D-058)**; the engine ignores the file |
 | REAPER read-only chain snapshot + level ladder, whitelist | D-018, D-020, D-028, D-031 | REAPER behind an aggregate device | → **QE live harness only** (already outside the product code) |
 | Topology: 2 mains (L, R) + 1 sub, roles `L`/`R`/`Sub`, design rejects > 1 sub | §4.2 `channels`, design-spec §4 | 2.1 system | → routing matrix (D-034, §11.2) |
 | Channel count: governor channels 0–2; plan ≤ 4; Hadamard rows defined for ≤ 4 | §3.1, §3.2, D-017 | 3 outputs | → profile data + engine limit 7 (M = 8); > 7 via several runs |
@@ -966,6 +1021,31 @@ refuse. `sampleRate` is already in every format; what changes is that it is now 
   check (AE): the same sim room designed at 44.1/96 vs 48 kHz → ≤ 0.1 dB, delay ± 1 sample of the coarser rate, polarity
   identical; plus cut-only 0…fs/2 per rate.
 - Measurements and designs of one session share one rate; mixing rates is refused.
+- **Live at the device rate (BUG-055; worker-engine plan, ratified with rulings):**
+  - `adapter.open({ …, sampleRate: 'device' | number })`, default `'device'`: the AudioContext opens without a rate (Chrome
+    uses the output device's rate) and is accepted only if it is in the policy's `sampleRates`, else `SafetyError
+    ('sample-rate')`; a number requests that rate and needs an exact match. **The UI only shows the rate** — no user choice
+    in v1 (a chosen rate ≠ device rate means browser resampling, against D-035's "measure at the device rate"); the numeric
+    form is for tests/sim. `getUserMedia` no longer requests 48 kHz (mic resampling → `mic-resampled` warning, E-16).
+    `FS` becomes per audio session.
+  - Program builders accept all `SAMPLE_RATES` with L per rate (65 536 / 65 536 / 131 072). **SP-3 RMS window = one period
+    of the program** (W = min(L, length between the fades), hop W/4): 65 536 at 44.1/48 kHz (unchanged), 131 072 at 96 kHz
+    — the same ≈ 1.37 s at every rate, so the rule "no 1.37 s stretch above the declared level / cap" is identical in
+    seconds. (Correction of the earlier "65 536 samples at every rate": half a period of the periodic pink reads ≈ 0.2 dB
+    above the whole-period level and refused every valid 96 kHz program; loosening TOL instead would weaken the check at
+    every rate.) Peak, crest, shape and fade checks unchanged; TOL stays 0.01 dB. **AD concurred** (challenges.md §42) with
+    conditions: W-1 L only from the governor-regenerated program (`ref.periodSamples`, validated per rate by `buildPlan`),
+    never from a caller's `periodSamples` (tested); W-2 the shared window-start function (PS-3) parameterised by W, oracle
+    test at 44.1/48/96 kHz incl. the end-aligned window and n < W; W-3 previews keep their seconds-based windows. 96 kHz
+    tests: −50 / −35 programs pass exactly, +0.02 dB over the cap → refused.
+  - **Governor (binding, safety):** `check()` refuses **every** program whose `sampleRate` ≠ the open context's rate (all
+    kinds: plan, pink, pink-set, live TF, preview) — a 48 kHz program on a 44.1 kHz context would play 8 % low and put the
+    E-03b HP 8 % below its protection limit. This check lands **before** the rate becomes selectable.
+  - **Policy field `sampleRates`:** strict = **[48000]** for now (the verified rig rate and the A8 reference) until a QE live
+    check at 44.1 and 96 kHz passes; then widened by decision. (No unlock path, D-058.) (With D-033 strict as the
+    only profile, live stays at 48 kHz in practice until then; the UI says so.)
+  - `SAFETY_ERROR_CODES['sample-rate']` text: "audio context not at an allowed rate (policy …)" — reworded, same code.
+  - Live TF at 96 kHz (L = 131 072 vs the 65 536 RMS window): AE decision; until then refused at 96 kHz with a clear message.
 
 **Topology (D-034): routing matrix inputs → drivers** (replaces "n mains + ≤ 1 sub").
 ```js
@@ -1050,7 +1130,7 @@ TopologyIssue = { code, severity: 'error' | 'warning' | 'info', entity: 'input' 
   `validFromHz`.
   One rule for identify, level check, ladder and measurement. Why XO/2 and not 0.7·fc (AE): at the start of the correction
   band (0.75·XO) the stimulus is −1.6 dB instead of −4.9 dB; LR4 gives −24.6 dB at XO/4 (one octave below the HP) and
-  −48 dB at XO/8 — enough, because protection comes mainly from the low level (−35 dBFS) plus band-limiting, and excursion
+  −48 dB at XO/8 — enough, because protection comes mainly from the low level (≤ −20 dBFS, D-056, chain-checked above −35) plus band-limiting, and excursion
   falls steeply with frequency; a user who needs more sets a higher `protectionHpHz`. Validity below the HP:
   f ≥ f_HP/1.5; below that the SNR is just lower (shown, not hidden). `unprotected-hf-driver` stays an **error** for mid and
   high (AE confirmed: a mid without a lower edge is a misconfiguration or really `full`).
@@ -1135,15 +1215,16 @@ TopologyIssue = { code, severity: 'error' | 'warning' | 'info', entity: 'input' 
 
 ### 11.3 Safety: one profile now (D-033)
 
-- The strict profile (D-007 in full + D-026 device, ch 1–3, pink/multinoise, ≤ −35 dBFS RMS/ch) is the **only** profile.
-  `PRODUCT_PROFILE_AVAILABLE = false` stays; no UI/URL/console path raises the limit; the owner unlock file (D-014, ceiling −30)
+- The strict profile (D-007 + D-026 device, ch 1–3, pink/multinoise, **≤ −20 dBFS RMS/ch since D-056**) is the **only**
+  profile.
+  `PRODUCT_PROFILE_AVAILABLE = false` stays; no UI/URL/console path raises the limit; the owner unlock path is removed entirely (D-058; the file is ignored)
   stays as it is. (`navigator.webdriver` is **not** a signal on this machine — it is false even in our playwright-mcp Chrome,
   which runs with `--disable-features=AutomationControlled`; AD ruling, challenges.md §17. It is part of no guarantee.)
 - **Agent rule (approved):** einmessen is driven only with the `playwright-mcp` tool, never by CDP attach to a Chrome or a
   copy of the owner profile.
 - **Live preflight (replaces the webdriver check; AD §17):** before any live sound, the QE harness checks (read-only):
   all debuggable Chrome processes and their profiles, nothing listening on port 9222, in-page `policy.kind === 'strict'`,
-  and no `local/` unlock file present. Any failure → no live sound. So under an owner unlock agents play no live sound at
+  and no `local/` unlock file present. Any failure → no live sound. So if an unlock file is present (ignored by the engine since D-058) agents play no live sound at
   all; owner presence is not required for live tests that pass the preflight.
 - **Live audio needs an explicit URL flag (fail-safe, not a security boundary):** the WebAudio adapter opens only with
   `?audio=live`; without it the app uses `sim` (with `?audio=sim`) or **no audio adapter at all**. This prevents accidental
@@ -1222,7 +1303,8 @@ No streaming convolution graph in v1. Instead:
 ### 12.2 Sources (D-036)
 - **v1 (US-008): generated pink / multinoise only** → render → check → play, and the same render as an **offline WAV
   download**. The D-007 condition is on the **source** (AE): E-03 generator, a distinct seed per input, per-input level
-  ≤ −35 − 10·log10(n_max) dBFS RMS where n_max = the largest number of inputs feeding one driver (owner topology: −38),
+  ≤ cap − 10·log10(n_max) dBFS RMS where n_max = the largest number of inputs feeding one driver (owner topology at the
+  D-056 cap −20: −23; AE re-derives the dependent numbers),
   re-validated cut-only taps as a precondition. The governor's reference "source at that output" is the **actual routed mix
   Σ g·xᵢ of this render** (recorded inside the branded render, F-106), not the analytic power sum — exact for the
   gain-≤-1 statement (D-037) and immune to the cross-term fluctuation of the distinct-seed sum in narrow LF bands. (A level rule at the output alone would let a band-limited sub carry ~5 dB
@@ -1231,7 +1313,7 @@ No streaming convolution graph in v1. Instead:
   unity" → every path from a pink source to an output must have gain ≤ 0 dB at every frequency: re-validated taps (PV-9),
   route gains ≤ 0 dB, **no other gain stage** in the preview graph (asserted in the render). Summation of several inputs at a
   shared driver is covered by the source rule above (distinct seeds → incoherent sum).
-- **Programme material (audio files, device input): not in v1 — US-009**, not even via the unlock file (D-033 unchanged).
+- **Programme material (audio files, device input): not in v1 — US-009** (no unlock path exists, D-058).
 - **Prepared for US-009, not enabled:** the source abstraction (`source.kind: 'pink' | 'file' | 'device'`) exists in the
   interface, but `'file'` and `'device'` are refused by `preview.render`/`play` in v1. Rules already fixed for US-009:
   - files: render-then-play only; the governor checks the maximum over the whole rendered file (float WAVs can exceed 1.0;
@@ -1496,7 +1578,7 @@ channels + watchdogs.
 - **Output under D-033 (stimulus mode):** no `loop` (v1 rule stays). A live-TF program is finite, `maxDurationS ≤ 120 s`;
   **Extend** (explicit user action) schedules the next program **seamlessly** at the exact end frame (periodic noise →
   phase-continuous), each program separately checked by the governor (provenance, E-12, cap) — the strict profile is
-  untouched (pink, ≤ −35 dBFS RMS/ch, ch 1–3).
+  untouched (pink, ≤ −20 dBFS RMS/ch since D-056, ch 1–3; > −35 needs a fresh chain attestation, CC20-1).
   **Continuation chunks (governor exception, E-54; AD challenge challenges.md §19 CC-1…CC-4 adopted):** a fade at the seam
   would break the steady state, so the new chunk has no fade-in — under these rules only:
   - **Per-chunk gain (CC-1):** graph `src_i → g_i → master → gate → destination`. Each chunk pre-schedules on its *own*

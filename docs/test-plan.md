@@ -378,6 +378,21 @@ are proven on the real adapter, rendered into a tap, before anything reaches a d
     - In the safety-check dialog the agent ticks only the gain and people boxes, **never** "I'm at the rig and can reach STOP" (CLAUDE.md).
     - T0 guard: `tests/unit/qe-strictramp-static.test.js` (no `strictRamp: false` / `atRig: true` / at-rig box click in agent-run code).
     - Any deviation → no sound.
+9c. **Chain attestation before every program above −35 dBFS RMS (D-056, AD §43 CC20-1 / §44 AT-1, architecture §3.1):**
+    - Immediately before each such start (every ladder channel or rise above −35, every run, every live-TF chunk and **every Extend**, every preview), run the read-only `tests/live/chain_snapshot.py --check`.
+    - Only on an exact GO does it write `tests/live/out/chain-go.json` = { source 'chain-check', verdict, snapshotSha (unique per snapshot), takenAt, referenceSha }. The engine pulls it at the start, and it is valid ≤ 60 s and single use.
+    - NO-GO or a read error deletes the file → no start.
+    - The harness never calls anything in the page for this (D-024), and never writes under local/.
+    - The live report lists `source: 'chain-check'` and the snapshotSha for each start above −35.
+    - **Modes (AD §46 CW-1…CW-3):**
+      - `--check` = **full**, only while silent; only a full GO ≤ 60 s may START a program above −35.
+      - During playback: `--watch ≤ 20 --light`, without the chunk read or FX param scan (avoids REAPER CPU spikes). Light GOs are only follow-ups; the engine re-reads every ≤ 5 s and stops on NO-GO or > 30 s.
+    - **Why (AE, rig-facts-from-mugge.md):** −20 dBFS pink at the REAPER Tops reference ≈ 0.56 W into the tops (≈ 11 dB below their 7 W). With REAPER bypassed it would be ≈ 270 W, which destroys them. The attested chain state is the primary protection, together with D-026 (BlackHole only).
+    - Note: "quieter than the reference" is NOT a GO for the attestation, because a changed chunk hash can hide automation. The owner retakes the reference for a new rig state (D-028, owner decision).
+9b. **Amplifier-gain reference intact (AD §40 AG-1/AG-3):**
+    - agents never click "I changed the amplifier gain" (CLAUDE.md);
+    - every ladder result of an agent run must have **no `referenceInvalidated`** field, read read-only from the result or the ladder display. If one is present → no further sound, report.
+    - T0 guard: `tests/unit/qe-strictramp-static.test.js` (AG-1). In agent code, the button and the `gainChangedOuts` engine option appear only as a chained read-only read, or, for engine tests, with the `qe-allow-gainchange:` pragma (never in e2e/live/browser/lib). In src/ui there is exactly one onClick, with the pragma.
 10. Log the start time, level, channels, duration and stop reason of every run, plus **rampMode** per run (from the 'playing' event: 'strict' expected) and the envelope summary (from, to, rate, ramp duration).
 11. After the run: playback stopped (adapter state), `AudioContext` closed or suspended, no residual output.
 

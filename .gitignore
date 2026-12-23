@@ -14,3 +14,5 @@ tests/fixtures/rew/
 tests/reports/
 # REAPER reference snapshot (owner state; tests/live/chain_snapshot.py)
 tests/live/reference/
+# D-056 chain attestation (tests/live/chain_snapshot.py --check writes it on GO; engine pulls it)
+tests/live/out/

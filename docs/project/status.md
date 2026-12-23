@@ -1,25 +1,29 @@
 # Project Status
 
-## Morning summary for the owner (2026-12-23)
+## Summary for the owner (2026-12-23, after the first live run)
 
-**State.** HEAD `29f1153`, 83 local commits, none pushed. Green: unit 365/365, sim 99/99, F-114 room-noise rule done (worker-engine); at HEAD `c132661` also py 163, static ok, QE e2e 22/22, STOP-overlap 17/17, F-100 9/9 (not re-run since). Everything ran in simulated mode: no sound was played overnight (D-044).
+**State.** HEAD `5b275c6` (and later), 145 local commits, none pushed. The owner is present today; D-044 ended with D-049. Decisions today: D-049..D-055.
 
-**Done overnight.** Acoustic watchdog and level ladder (AD WD-1/WD-2), stimulus v2 with tweeter protection, US-008 convolution preview engine (AD-approved), level-ladder UI, run monitor and live dock lane, routing/speaker editor, verify design side and safety (US-012), D-034 topology in design and contracts, sample rates 44.1/48/96 kHz, the US-004 offline report (54/54 checks, EA/EA0 bit-identical to the rew-api WAVs), a byte-identical session round trip, the UMIK-1 cal file versioned (D-030).
-**Main flow.** BUG-039 (high, Design failed for a session without a routing edit) is fixed (commit 3bf9302) and verified by the QE: `main_flow` 22/22.
-**Safety.** All safety findings that stood in the way of live HF drivers are closed: RT-1..RT-6, TG-1..TG-3, VS-1 (BUG-036); BUG-001..033, 036, 037 verified (BUG-034 fixed, QE verification pending; BUG-035 open, low; BUG-038 open, medium; BUG-046 and BUG-047 verified; BUG-049 verified (Esc cancels the room-noise recording); BUG-050 open, medium (step nav overflows during a run); BUG-048 fixed on the engine side, the worker-ui dock switch pending; BUG-048 open, low, display only). Live Verify is refused on the WebAudio adapter (D-046).
-**UX-review defects.** From the UX review: BUG-046 (a new session started pre-filled with your routing, against D-032) is fixed and verified (QE: routing_checks 33/33, new sessions start with no routing). BUG-047 (during the level ladder the output band showed -35 dBFS while -50 was playing) is verified (AD, and QE `level_display.py` 6/6; engine 'playing' event, the UI shows only that). It was a display error only: nothing louder than the ladder level was ever played.
-**Acceptance criteria** verified by tests or QE runs: 44 of 68 for US-001..US-005 (QE audit and verification sweep of 2026-12-23; sim only, live items open), plus US-010 2/16 and US-012 9/11.
+**Live run (D-049).**
+- Preflight and the D-018 chain checks: GO (with the D-055 exception: REAPER Tops are +0.65 dB above the reference, accepted for this session only).
+- Muted pass (no speakers, option C): PASSED (gradual ramp, STOP mid-ramp, the no-signal abort).
+- Live level ladder over the speakers: did not complete. Attempts 1 and 2 were watchdog trips on Main L (attempt 1: the mic was moved; attempt 2: a sudden +20 dB at -43 dBFS, unexplained, did not recur). Attempt 3 reached the -35 dBFS hold on Main L, then a live capture-gap engine error (16.7 ms late) aborted it. Main R and Sub never played.
+- Main L is only +8 dB above the room noise at -35 dBFS (a low margin for a measurement).
+- The QE is filing the defects from the run (the capture gap on the live path is the main one); I'll enter them as they arrive.
 
-**In progress.** US-007 live transfer function (worker-engine); dashboard and overlays (worker-ui); BUG-038 open (compareVerify for legacy designs). Engine: E-19 (matched-filter arrival, low-mic-snr warning instead of a refusal) is done; the known limit (refused at +5 dB white/pink mic noise or worse, never a wrong drift) is documented, the new refusal text is pending. US-011 (takes) has started: the design fingerprint now comes from the contracts, so existing designs read stale once.
+**Defects open and relevant.** BUG-056 (high, worker-engine: live capture-gap at the ladder hold window; 800 frames = 16.7 ms late; blocks the live ladder), BUG-057 (medium, a capture-gap shows no cause), BUG-058 and BUG-059 (low, UI texts). BUG-053 (Close audio) and BUG-052 (explicit output choice) verified live. BUG-054 part 1 (STOP top-left, visible and uncovered at every size, zoom and state) is verified by the QE's `stop_matrix` (589/664, no open STOP findings); the step-nav overflow stays open (BUG-050). BUG-053 and BUG-054 no longer block a resumed live run: the blocker is BUG-056. Also open: BUG-051 (mic-permission step; could not be exercised live, fixed with verification pending), BUG-055 (48 kHz only on the live adapter, against D-035), BUG-050, BUG-038 and low items. For BUG-051..053 and BUG-054 part 1 fixes are in the commit log; QE verification has not been reported to me, so they stay open in `defects.md`.
+
+**What is verified.** Unit, sim and e2e suites were green at the last QE reports (see `tests/reports/`); the safety path (RT-1..RT-6, TG-1..TG-3, VS-1, the gradual ramp D-050) held in the muted pass. Acceptance criteria verified for US-001..US-005: 44 of 68 (QE audit and sweep, sim only); US-010 2/16, US-012 9/11.
+
+**Next.** Fix BUG-056 (the live capture gap), then repeat the live ladder (Main L, Main R, Sub) with the owner present. D-052 dB SPL readings, D-054 tooltips and the T4-W tap harness follow.
 
 **Blocked on you.**
-1. GitHub: the repo ela2342/einmessen does not exist and all tokens are invalid. Create it or run `gh auth login`; then the 83 commits can be pushed.
-2. First live sound: only the QE's live preflight (AD four-part check, challenges section 17) and T4-W remain; they wait for your go-ahead (D-044) and the microphone permission for the UMIK-1 (one "Allow" click in the Playwright browser). Until then the live ACs of US-001 and the SPL formula check stay open.
-3. Questions, none blocking, each with a recommendation (section "Open Questions for the Owner"): D-015 review, UX-1..UX-5, D-046 (how presence is established for live Verify), US-013 priority.
-4. Needs you physically later: live REW comparison (US-004), SPL check against REW with your UMIK, a verify run through the real playback chain.
+1. GitHub: the repo ela2342/einmessen does not exist and all tokens are invalid. Create it or run `gh auth login`; then the 145 commits can be pushed.
+2. The live ladder and Verify need you at the rig (STOP within reach) and the microphone "Allow" click.
+3. Questions, none blocking, each with a recommendation (section "Open Questions for the Owner"): D-015 review, UX-1..UX-5, D-046 (presence for live Verify), US-013 priority, the REW SPL cross-check (D-052).
 
 ## Overall Status
-US-001, US-002, US-003, US-005 in IMPLEMENT; US-004 selected (offline report done, live comparison needs the owner); US-007, US-010, US-011, US-012 selected (partly built); US-008 ready (engine built). Health: green, with an external blocker on the GitHub remote and first live sound waiting for the owner. Last updated 2026-12-23 (HEAD 29f1153).
+US-001, US-002, US-003, US-005 in IMPLEMENT; US-004 offline done (live comparison needs the owner); US-007, US-010, US-011, US-012 selected (partly built); US-008 ready (engine built). First live run done 2026-12-23: preflight, chain checks and the muted pass passed; the live ladder over the speakers did not complete (see the summary). Health: green in simulation; live path has open defects. Last updated 2026-12-23 evening (HEAD 5b275c6).
 
 ## Component Status
 | Component | Status | Version/Commit | Notes |
@@ -47,7 +51,7 @@ US-001, US-002, US-003, US-005 in IMPLEMENT; US-004 selected (offline report don
 | US-004 | IMPLEMENT | 2/3 ACs verified; DoD 0/4 (deploy N/A) | in-progress |
 | US-005 | IMPLEMENT | 4/10 ACs verified; DoD 0/4 (deploy N/A) | in-progress |
 
-Acceptance criteria (verified / total; QE audit and verification sweep of 2026-12-23): US-001 7/17, US-002 14/19, US-003 17/22, US-004 2/3, US-005 4/10; US-010 2/16, US-012 9/11. Not yet audited: US-007 11, US-008 12, US-011 10, US-013 placeholder.
+Acceptance criteria (verified / total; QE audit and verification sweep of 2026-12-23): US-001 7/17, US-002 14/20, US-003 17/22, US-004 2/3, US-005 4/10; US-010 2/16, US-012 9/11. Not yet audited: US-007 11, US-008 12, US-011 10, US-013 placeholder.
 
 ## Backlog
 - US-006 mugge adapter (deferred, D-029)
@@ -81,16 +85,19 @@ Acceptance criteria (verified / total; QE audit and verification sweep of 2026-1
 - Open (found in the live run): BUG-051 (medium, no microphone-permission step; the device lists stay empty in a fresh profile; the permission button is dead: the store never leaves 'unknown' and `requestPermission` does not exist; a list read before permission sticks) and BUG-052 (medium, safety-adjacent: the output select pre-selects the first output without the user choosing; needs an explicit choice like the mic, WD-2).
 - Open (live run): BUG-053 (medium, safety-relevant, needed before the live run resumes: Setup has no control to disarm output or close audio; the only way out is leaving or reloading the page).
 - Live run, muted pass (option C, no speakers): all PASS: output 1 only, the no-signal abort after -35, STOP at -45 latched. The tap-level checks remain open (option A backlog, T4-W tap harness). Next: D-050 gradual level ramp (AE spec, then worker-engine) before the live ladder over the speakers; BUG-053 (disarm / close audio) before the live run resumes.
-- Open (live run, high): BUG-054 (the UI is not responsive; STOP hidden in some configurations; D-051; blocks resuming the live run).
+- BUG-054 part 1 (STOP top-left) verified by the QE's `stop_matrix` (589/664); the step-nav overflow stays open as BUG-050. BUG-053 verified live.
+- Backlog (worker-ui, low-medium): a read-only Inspector/status field "Ramp mode: strict | at rig" showing `governor.strictRamp`/`rampMode`, so the live preflight item 9a can read it directly (today it can only be proven indirectly).
+- Open (to be confirmed): BUG-055 (medium, worker-engine): the WebAudio adapter requests 48 kHz and refuses other rates, while D-035 requires the device rate 44.1/48/96 kHz; affects the US-001 sample-rate criterion on the live side (the sim side is verified); worker-engine is checking with the architect.
+- AE items from the live run: F1 (E-70b no-signal check in a noisy room: with a piano in the room the abort at -40 did not fire because in-band noise kept the signal >= ambient + 3 dB; only the top-hold check caught it); F2 (acoustics: Main L at -35 dBFS is only about +8 dB above the room; the slope check needs ambient + 10 dB and the top-hold no-signal check will likely still fail after BUG-056; AE to judge: criteria, a mic position/gain hint in the UI, or a clear "too quiet to verify" outcome); F3 (open question: the watchdog tripped at -43 dBFS in attempts 1 and 2, a +20 dB jump between -45 and -43, not reproduced after the owner raised the gain; handling noise or a chain effect; cause unknown).
+- D-053 one-off REW GET: refused (REW not reachable), no data, not retried.
 - Live prerequisite D-024: no arbitrary page code (console, `browser_evaluate`, `browser_run_code`) during live sessions; read-only queries only; live sound only via the app's UI or the QE harness reviewed by the AD.
 - Low-priority QE task: move the UMIK-1 calibration file (7161942) out of `tests/fixtures/private/` to a versioned location, update `.gitignore` and the references (D-030).
 
 ## Blockers
 | Blocker | Affects | Owner | Since |
 |---------|---------|-------|-------|
-| GitHub repo ela2342/einmessen does not exist; all gh/keychain tokens are invalid. Owner must create the repo or run `gh auth login`. 83 local commits (HEAD 29f1153) are waiting for a push. | Push of any commit | Owner (Gabriela) | 2026-12-22 |
-| First live sound: all safety findings are closed (RT-1..RT-6, TG-1..TG-3 verified by the AD in challenges section 33, VS-1/BUG-036). What remains is the QE's live preflight (section 17) and T4-W, which wait for the owner (D-044 and the microphone "Allow" click) | US-001/US-002/US-012 live tests | Owner, QE | 2026-12-23 |
-| BUG-054 (HIGH, safety UI): the UI is not responsive and STOP is hidden in some configurations (found by the owner in the live run); fix D-051: STOP top left, always visible at every size/zoom/font, responsive layout; close condition: the QE's extended `stop_overlap` size matrix passes. Blocks resuming the live run | US-002 DoD, all live tests | worker-ui | 2026-12-23 |
+| GitHub repo ela2342/einmessen does not exist; all gh/keychain tokens are invalid. Owner must create the repo or run `gh auth login`. 145 local commits (HEAD 5b275c6) are waiting for a push. | Push of any commit | Owner (Gabriela) | 2026-12-22 |
+| BUG-056 (HIGH, worker-engine): live capture-gap at the ladder hold window (800 frames late); aborts the live ladder | resuming the live ladder over the speakers | worker-engine | 2026-12-23 |
 | Live comparison AC of US-004 needs owner (REW measurement + mic placement) | US-004 live AC | Owner | 2026-12-22 |
 | D-024: no arbitrary page code during live sessions (procedural, closes the SP-1 residual risk) | All live tests | All agents | 2026-12-22 |
 
@@ -167,6 +174,9 @@ Collection point (D-044): each entry with a recommendation; nothing blocks on th
 - D-051: STOP is always visible, top left, at every window size, zoom and font size; responsive layout per the UX specialist's rules (BUG-054; found by the owner in the live run)
 - D-050 amendments: (1) a level reached through a ramp in this session ("confirmed level", handle at most 30 min old, same devices, routing and policy) may be started later with the normal 50 ms fade; anything above ramps at <= 0.6 dB/s (engine-spec E-70). (2) The ladder confirms the channel set (power sum; ends with a joint ramp of all planned channels, E-70a); agent runs use strictRamp (ramp from -50 before every measurement); a dialog box "I'm at the rig and can reach STOP" disables it per arming only; agents never tick it (CLAUDE.md rule); the QE harness asserts strictRamp is on in agent runs.
 - D-052: Readings in dB SPL (primary unit, estimated from the cal file, marked "not yet verified" until the REW/calibrator cross-check); dBFS stays visible and all safety limits stay dBFS; sequence after BUG-054 and D-050 (US-010 criterion)
+- D-054: Every abbreviation and unit in the UI gets a tooltip that spells it out, explains it in plain language and explains compound parts (tightens D-038); sequence: UX audit, worker-ui wiring after the live run, QE coverage test (US-002 criterion)
+- D-053: One read-only REW query (`GET /audio/input-cal`, once, after the AD's review) for the Sens Factor sign (E-80); any further REW calls need a new decision
+- D-055: The owner accepts the REAPER Tops +0.65 dB above the D-018 reference for this live session only (Sub at the reference); everything else keeps the D-018 rule
 
 ## History (moved from earlier status updates, 2026-12-22 to 2026-12-23)
 
@@ -237,3 +247,20 @@ The owner is asleep: no audio tests until her next message, and no blocking ques
 - UX specialist: routing-editor concept
 - QE: sim E2E plus S-tests
 - AD: re-review SP-8..SP-10; live preflight is now the AD's four-part check (challenges section 17: all debuggable Chromes use an ms-playwright mcp-chrome profile, nothing on 127.0.0.1:9222, in-page origin/adapter/strict policy, no `local/safety-unlock.json`), not `navigator.webdriver`
+
+### Earlier summary, written before the live run (superseded)
+**State.** HEAD `29f1153`, 83 local commits, none pushed. Green: unit 365/365, sim 99/99, F-114 room-noise rule done (worker-engine); at HEAD `c132661` also py 163, static ok, QE e2e 22/22, STOP-overlap 17/17, F-100 9/9 (not re-run since). Everything ran in simulated mode: no sound was played overnight (D-044).
+
+**Done overnight.** Acoustic watchdog and level ladder (AD WD-1/WD-2), stimulus v2 with tweeter protection, US-008 convolution preview engine (AD-approved), level-ladder UI, run monitor and live dock lane, routing/speaker editor, verify design side and safety (US-012), D-034 topology in design and contracts, sample rates 44.1/48/96 kHz, the US-004 offline report (54/54 checks, EA/EA0 bit-identical to the rew-api WAVs), a byte-identical session round trip, the UMIK-1 cal file versioned (D-030).
+**Main flow.** BUG-039 (high, Design failed for a session without a routing edit) is fixed (commit 3bf9302) and verified by the QE: `main_flow` 22/22.
+**Safety.** All safety findings that stood in the way of live HF drivers are closed: RT-1..RT-6, TG-1..TG-3, VS-1 (BUG-036); BUG-001..033, 036, 037 verified (BUG-034 fixed, QE verification pending; BUG-035 open, low; BUG-038 open, medium; BUG-046 and BUG-047 verified; BUG-049 verified (Esc cancels the room-noise recording); BUG-050 open, medium (step nav overflows during a run); BUG-048 fixed on the engine side, the worker-ui dock switch pending; BUG-048 open, low, display only). Live Verify is refused on the WebAudio adapter (D-046).
+**UX-review defects.** From the UX review: BUG-046 (a new session started pre-filled with your routing, against D-032) is fixed and verified (QE: routing_checks 33/33, new sessions start with no routing). BUG-047 (during the level ladder the output band showed -35 dBFS while -50 was playing) is verified (AD, and QE `level_display.py` 6/6; engine 'playing' event, the UI shows only that). It was a display error only: nothing louder than the ladder level was ever played.
+**Acceptance criteria** verified by tests or QE runs: 44 of 68 for US-001..US-005 (QE audit and verification sweep of 2026-12-23; sim only, live items open), plus US-010 2/16 and US-012 9/11.
+
+**In progress.** US-007 live transfer function (worker-engine); dashboard and overlays (worker-ui); BUG-038 open (compareVerify for legacy designs). Engine: E-19 (matched-filter arrival, low-mic-snr warning instead of a refusal) is done; the known limit (refused at +5 dB white/pink mic noise or worse, never a wrong drift) is documented, the new refusal text is pending. US-011 (takes) has started: the design fingerprint now comes from the contracts, so existing designs read stale once.
+
+**Blocked on you.**
+1. GitHub: the repo ela2342/einmessen does not exist and all tokens are invalid. Create it or run `gh auth login`; then the 83 commits can be pushed.
+2. First live sound: only the QE's live preflight (AD four-part check, challenges section 17) and T4-W remain; they wait for your go-ahead (D-044) and the microphone permission for the UMIK-1 (one "Allow" click in the Playwright browser). Until then the live ACs of US-001 and the SPL formula check stay open.
+3. Questions, none blocking, each with a recommendation (section "Open Questions for the Owner"): D-015 review, UX-1..UX-5, D-046 (how presence is established for live Verify), US-013 priority.
+4. Needs you physically later: live REW comparison (US-004), SPL check against REW with your UMIK, a verify run through the real playback chain.

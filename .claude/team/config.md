@@ -52,5 +52,5 @@ worker-design `tests/py/unit/`, worker-ui `tests/unit/store/` + `tests/unit/ui/`
 - Static: `node --check` for all JS; Python syntax check (`python3 -m py_compile`) for the Pyodide modules
 - Unit/simulation: `node tests/*.test.js` (no network, deterministic seeds); DSP against simulated rooms with known truth
 - E2E: Playwright against `http://localhost:8765/` (static server, 127.0.0.1)
-- **Audio safety in autonomous tests (D-007): only pink noise, at most −35 dBFS RMS per channel, channels 1–3.**
+- **Audio safety in autonomous tests (D-007): only pink noise, at most −35 dBFS RMS per channel, channels 1–3.** D-056 raises the cap to −20 dBFS RMS once its re-derivation, AD review and implementation have landed.
   No sweeps, sines or other signals. The REAPER/REW state is never changed.

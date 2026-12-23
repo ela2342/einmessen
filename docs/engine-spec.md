@@ -1,6 +1,6 @@
 # Measurement engine: method specification (US-001)
 
-Owner: audio-engineer. Status: v1.41, 2026-12-23 (v1.41: E-80 precisions; v1.40: RA-7 floor on the sum; v1.39: E-70b preview lead-in, implementation details; v1.38: E-70b no-signal abort, scope, oracle; v1.37: E-80 dB SPL from the cal file, OI-1 resolved provisionally; v1.36: strictRamp default ON, D-050 amendment 2; v1.35: E-70a channel sum, handle, Extend, gain stages; v1.34: E-70 gradual level increase, D-050; v1.33: E-26b consistency gating; v1.32: E-26d slip location; v1.31: E-26c verification status, D-047; v1.30: E-25 behaviour, E-26 no verdict when unreliable; v1.29: E-25 known limit; v1.28: E-25 correlation-based validity; v1.27: E-19 matched-filter arrival; v1.26: E-03b exact boundary; v1.25: E-03b engine enforcement; v1.24: E-51 recovery bound; v1.23: E-51 slip test against the older fit; v1.22: E-51 known limit (superseded); v1.21: §12b programme-input analysis; v1.20: E-51 frame resampling, E-52a formulas, E-54b; v1.19: E-54a live TF details; v1.18: −50 dBFS before the ladder; v1.17: ladder max age, ambient floor; v1.16: E-14b mic-silent; v1.15: E-14b expected-level formula, ladder validity; v1.14: §12 live TF E-50…E-57; v1.13: E-03b stimulus protection high-pass; v1.12: E-44 interim pass without resampling; v1.11: §11 E-44 interim results; v1.10: E-03.7a excerpt scaling; v1.9: rates 44.1/48/96 kHz §0.1, E-14b acoustic watchdog; v1.8: E-12a signal-shape checks; v1.7: B = 1 iteration at high drift; v1.6: B = 1 pass 1 via segment IR peaks; v1.5: drift pass 1 at block level, E-26b identical-segment check; v1.4: worker-engine findings: E-23 template, E-28 refinement, peak interpolation, E-21c margin, E-38 factor; v1.3: A0 level ladder, E-26 known limitation; v1.1: aligned with D-011/D-014/D-015 and the architect consultation; v1.2: AD challenge §4 and the row-product ruling; changes marked v1.1/v1.2). Audience: worker-engine (implements), quality-engineer (derives tests),
+Owner: audio-engineer. Status: v1.50, 2026-12-23 (v1.50: owner tops protection HP 100 Hz; v1.49: protection-unconfirmed for any way; v1.48: owner-rig thermal check, any confirmed protection HP, per-driver guard; v1.47: E90-1 per-program gate peak, E90-2 cross-references; v1.46: E-90 cap −20 dBFS, D-056; v1.45: E-70c result fields; v1.44: E-70c EC-1…EC-3; v1.43: E-70c quiet chain, sudden onset, noisy room; v1.42: E-80 mic gain rule; v1.41: E-80 precisions; v1.40: RA-7 floor on the sum; v1.39: E-70b preview lead-in, implementation details; v1.38: E-70b no-signal abort, scope, oracle; v1.37: E-80 dB SPL from the cal file, OI-1 resolved provisionally; v1.36: strictRamp default ON, D-050 amendment 2; v1.35: E-70a channel sum, handle, Extend, gain stages; v1.34: E-70 gradual level increase, D-050; v1.33: E-26b consistency gating; v1.32: E-26d slip location; v1.31: E-26c verification status, D-047; v1.30: E-25 behaviour, E-26 no verdict when unreliable; v1.29: E-25 known limit; v1.28: E-25 correlation-based validity; v1.27: E-19 matched-filter arrival; v1.26: E-03b exact boundary; v1.25: E-03b engine enforcement; v1.24: E-51 recovery bound; v1.23: E-51 slip test against the older fit; v1.22: E-51 known limit (superseded); v1.21: §12b programme-input analysis; v1.20: E-51 frame resampling, E-52a formulas, E-54b; v1.19: E-54a live TF details; v1.18: −50 dBFS before the ladder; v1.17: ladder max age, ambient floor; v1.16: E-14b mic-silent; v1.15: E-14b expected-level formula, ladder validity; v1.14: §12 live TF E-50…E-57; v1.13: E-03b stimulus protection high-pass; v1.12: E-44 interim pass without resampling; v1.11: §11 E-44 interim results; v1.10: E-03.7a excerpt scaling; v1.9: rates 44.1/48/96 kHz §0.1, E-14b acoustic watchdog; v1.8: E-12a signal-shape checks; v1.7: B = 1 iteration at high drift; v1.6: B = 1 pass 1 via segment IR peaks; v1.5: drift pass 1 at block level, E-26b identical-segment check; v1.4: worker-engine findings: E-23 template, E-28 refinement, peak interpolation, E-21c margin, E-38 factor; v1.3: A0 level ladder, E-26 known limitation; v1.1: aligned with D-011/D-014/D-015 and the architect consultation; v1.2: AD challenge §4 and the row-product ruling; changes marked v1.1/v1.2). Audience: worker-engine (implements), quality-engineer (derives tests),
 architect (data contract). Sources: `../rew-api/design/METHOD.md` (the reference), `spike/index.html`, `spike/README.md`,
 `spike/sim_t4.js`, D-002, D-006, D-007.
 
@@ -92,6 +92,13 @@ metadata uses this convention and says so in a tooltip.
     strongest octave are checked one-sided instead (measured ≤ strongest − 55 dB), so a missing HP is caught. Crest bounds unchanged, evaluated on the filtered (played)
     signal; the seed rule applies to it. Excerpts (E-03.7a): g' from the **unfiltered** excerpt, applied to the filtered one (declared = the unfiltered pink level).
   - Applies to Identify, level check, ladder and measurement alike.
+  - **(v1.48) Any driver with a confirmed protectionHpHz** (whatever its way, including 'full'/'woofer' mains) gets a stimulus HP ≥ that value. Owner rig (v1.50): the tops (Markaudio
+    CHN-50P, Xmax 3.5 mm, mugge's minimum HPF 80 Hz; owner: "they only really make sense above 200 Hz", XO 200 Hz) carry a confirmed **protectionHpHz = 100 Hz** (= XO/2, the
+    RT-1 rule; 80 Hz is only the excursion floor). Stimulus at 50 Hz −24.6 dB, at 25 Hz −48 dB. Effect on the design: valid from 67 Hz; the alignment band 90–400 Hz stays fully valid
+    (stimulus −8 dB at 90 Hz, lower SNR, no bias); correction from 150 Hz (−1.6 dB) unaffected; A8 (REW data) unaffected. Not higher (e.g. 150 Hz): that would clip the alignment band
+    to 100–400 Hz and cost about 12 dB of SNR in the lower half of the crossover region, exactly where sub and tops are aligned.
+    (v1.49) A driver of any way with a protectionHpHz that is **not confirmed** → arming refused with **'protection-unconfirmed'** (like 'tweeter-unconfirmed' for 'high'
+    drivers without any protection value). An entered limit is a safety statement; it must be confirmed before anything plays.
   - **Enforced by the engine (v1.25, AD RT-1):** governor.arm(topology) computes minHp per output; check() refuses any program with HP < minHp **exactly** (v1.26; minHp − 1e-9 is refused; the UI rounds displayed and written HP values **up** to 0.1 Hz, so it never produces a value below)
     ('stimulus-hp-required'), outputs outside the topology, and 'high' drivers without an explicitly **confirmed** protectionHpHz ('tweeter-unconfirmed'; a prefilled XO/2
     doesn't count until confirmed). A topology change → re-arm, ladders stale. The ladder runs with each channel's HP; the run's HP must equal the ladder's.
@@ -567,6 +574,72 @@ program at the **target** level (provenance unchanged); only the gain envelope r
 - **Test oracle (recommendation):** check the rate on the **applied gain envelope** (output ÷ the known program buffer, or the scheduled automation), not on short RMS windows of the
   pink (±0.5 dB of fluctuation over 0.5 s). Criteria: ≤ 0.6 dB in any 1 s window (+0.05), a rise from silence counts from −50.
 
+**E-70c (MUST, v1.43, live findings 2026-12-23: quiet chain, sudden onset, noisy room)**
+- **Signal presence by correlation, not energy.** "Signal present" decisions (E-70b at −40, the top-hold check, the verdicts below) use a matched-filter test like E-19: the
+  cross-correlation of the last 2 s of mic signal with the played stimulus (this channel, with the current gain envelope), peak ≥ 15 dB over the correlation RMS. Room noise and music
+  (piano!) are uncorrelated with our pink, so they can't fake presence. Level margins (P_sig − ambient) keep using energy, but only for the size of the margin, never alone for "present".
+- **Non-stationary room:** the ambient = median of the 0.5 s RMS windows of the hold before the ramp; if those windows spread by > 6 dB (music, talk) → warning `noisy-room`
+  ("The room isn't quiet (music or talking?). Pause it for the level check."). The energy-based slope check is then suspended; correlation, the absolute safety limits (mic peak
+  ≥ −10 / RMS > −25 dBFS) and the watchdog stay active.
+- **E-70b refined:** at −40 dBFS, **no correlation peak** → 'ladder-no-signal' ("Nothing from this speaker reaches the mic: check routing, the amplifier and the speaker
+  connection."). A correlation peak but a small level → continue (the cap limits it anyway).
+- **Verdict at the top hold** (the highest level allowed, normally −35):
+  - in-band P_sig ≥ ambient + 10 dB and correlation present → OK;
+  - correlation present but P_sig < ambient + 10 dB → **'chain-too-quiet'**: "At the highest allowed level this speaker is only {x} dB above the room noise. Raise the amplifier
+    gain for this speaker (or move the mic closer) and repeat the level check." The ladder result is **not** confirmed (no handle for that channel);
+  - no correlation → 'ladder-no-signal' (text above).
+- **Sudden onset:** between two consecutive checks (0.5 s apart), if the broadband mic rise > gain rise + 6 dB (also from silence, independent of the ambient + 10 dB condition) →
+  stop **'sudden-onset'**: "The speaker came on abruptly (+{x} dB within 0.5 s). Is there an amplifier auto-on/standby, a noise gate or an expander in the chain? Disable it, or
+  repeat the level check now that it's awake." (The watchdog's +10 dB trip stays as the second line.)
+- **Silent at the −50 hold** (no correlation): not an error (normal for quiet chains); info `silent-at-start`, continue the ramp; E-70b decides at −40.
+- **(v1.44, AD §40) EC-1 band-limited presence and continuous identity:** the matched filter runs **in the channel's expected band** (stimulus and mic band-filtered: sub 40–120 Hz,
+  mains 200 Hz–5 kHz, in general the driver's band), and also in the "foreign" band (sub: 1–4 kHz; mains: 40–120 Hz). Coherent band levels C_in / C_out come from the correlation
+  peaks. From −40 dBFS on, continuously (every check): the A0 identity rule applied to coherent levels: sub requires C_in − C_out ≥ +10 dB; mains require C_out − C_in ≤ −10 dB
+  (relative to the sub rule). A violation → stop **'unexpected-speaker'** ("The sound at this output doesn't match its speaker type ({way}): is it wired to another speaker?").
+  So a tweeter or main wired to the sub output stops at −40, as before E-70c.
+- **EC-2 slope under noise:** under `noisy-room`, the slope check runs on the **correlation-peak amplitude** in band (coherent, insensitive to music) instead of on energy.
+  If it can't be evaluated (no valid peak), the ramp **holds** at its current level (no further rise) for at most 10 s, then stops with 'noisy-room' ("The rise can't be checked
+  while the room is this noisy. Pause the noise and repeat."). Never continue rising unchecked.
+- **EC-3 previous-session comparison:** after 'chain-too-quiet', or when the user confirms "I changed the amplifier gain" for a channel, that channel's previous-session reference is
+  invalidated; the deviation is shown as info and blocks nothing. The ±6 dB rule otherwise stays (A0).
+- **Result fields (v1.45, for the tests):** `r.ok`; `r.code` = the first stopping reason: 'chain-too-quiet' | 'ladder-no-signal' | 'sudden-onset' | 'unexpected-speaker' | 'noisy-room' |
+  'watchdog-tripped' (null if ok); `r.warnings[]` ⊂ {'noisy-room', 'silent-at-start'} (non-stopping); per channel `r.channels[out]` = { verdict: 'ok'|<code>, marginDb (in-band
+  P_sig − ambient at the top hold), cInDb, cOutDb (coherent band levels), slopeCheck: 'energy' | 'correlation' (noisy-room, EC-2) | 'holding' (not evaluable, ramp holding),
+  confirmed: boolean }. 'sudden-onset' and 'noisy-room' (when stopping) are codes, not warnings.
+
+**E-90 (MUST, v1.46, D-056) Cap −20 dBFS RMS per channel: dependent values.** Nothing gets louder faster than E-70 (0.6 dB/s); every rule below is a re-derivation, not a loosening of the rate.
+- **Peak limits.** Stimulus (E-12/SP-4): peak ≤ level + 14.1 dB (crest ≤ 14.0 + 0.1), **absolute ceiling = cap + 14.1 = −5.9 dBFS** (instead of −12; only as high as the stimulus
+  needs, AD CC20-6). Crest window 10.5…14.0 dB unchanged. Preview outputs (F-102): peak ≤ min(cap + 18 dB, **−3 dBFS**). The gate's output-peak trip (F-102 "peak ≥ −6 dBFS") moves to
+  **≥ −3 dBFS**, because −20 dBFS pink legitimately peaks at about −6 dBFS. Mic-side limits stay (below).
+- **Mic absolute limits stay unchanged** (AD CC20-2): watchdog mic peak ≥ −6 dBFS, ramp checks mic peak ≥ −10 dBFS and mic RMS > −25 dBFS (≈ 87 dB SPL). They're now the binding
+  acoustic limit; D-056 gives digital headroom for quiet chains, not a louder room.
+- **Ladder target (AD CC20-3):** the ladder ramps **only as high as needed**: up to the first level at which in-band P_sig ≥ ambient + **30 dB** (with correlation present, E-70c),
+  or the planned run level, whichever comes first; never above the cap. That level is the channel's confirmed level. −50 → −20 takes ≤ 50 s per channel; usually it stops much earlier.
+  'chain-too-quiet' now applies only if even −20 doesn't reach ambient + 10 dB, and its text names both remedies: "Raise the test level (up to −20 dBFS) or the amplifier gain".
+- **Joint step (AD CC20-4):** all channels ramp together to **their own** confirmed levels. The sum is **not** compared with the per-channel cap; the RA-7 sum floor (−50 − 10·log10 n) stays.
+- **Watchdog expectation** (E-14b): unchanged in form (P_c from the ladder at L_ref, scaled to the program level); L_ref is now the channel's confirmed level.
+- **E-70c thresholds:** unchanged (−40 no-signal check, correlation 15 dB, onset > gain + 6 dB, identity rule).
+- **Source rules:** preview per input ≤ cap − 10·log10(n_max) (−23 dBFS for n = 2); verify: plausibility at −50 unchanged, then the ladder up to the verify level ≤ cap.
+- **Chain check (AD CC20-1):** with the cap at −20 the read-only chain snapshot (D-018/D-020) becomes the primary protection for agent runs; recommended (QE harness): run it directly
+  before every program with a target > −35 dBFS, GO valid ≤ 60 s.
+- **Unlock ceiling (AD CC20-5):** the owner-unlock ceiling of −30 is now below the strict cap: an architect/owner decision (my suggestion: remove the unlock path for level).
+- Defaults unchanged: the planned measurement level stays −35 dBFS RMS; higher only by choice or via the ladder's "as needed" result.
+- **Owner rig, thermal check (v1.48; facts: docs/project/rig-facts-from-mugge.md, never measured):** the voltage at the DAC for an E-01 level L at the USBStreamer is
+  V = 4.9·√2·10^(L/20) Vrms (ADA8200 0 dBFS = 4.9 Vrms sine; E-01 is sample RMS, so +3.01 dB vs AES). At −20 dBFS through the REAPER Tops reference (−26.8 dB): L = −46.8 →
+  V_DAC = 0.032 V → ×42.4 (amp) = 1.34 V → **≈ 0.56 W into Re 3.2 Ω** (worst case), ≈ 0.45 W with the 80 Hz stimulus HP (−22 % below 80 Hz). That's **≈ 11 dB below Pe_max 7 W**,
+  not 14 (the 14 dB estimate used the AES convention). 7 W is reached at −9 dBFS einmessen level at the reference gain, or at −20 dBFS with the Tops fader ≈ +11 dB above the
+  reference. Crest/peaks: peaks ≈ 14 dB above RMS (≈ 6.7 V peak) are thermally irrelevant (τ 10 s averages); the amp clip (≈ −13.8 dBFS at the ADA8200) stays ≈ 19 dB above the peaks.
+  **With REAPER bypassed (0 dB in the path): −20 dBFS → ≈ 30 V → ≈ 270 W into the tops: destruction.** So the D-018 chain check (attested before every program > −35, CC20-1) is the
+  primary protection.
+- **Owner-rig per-driver guard (v1.48, test profile only):** (a) per driver a maximum einmessen level from Pe_max with 6 dB margin at the attested reference gain (tops: −12 dBFS; the cap −20
+  is below it); (b) **acoustic gain cross-check:** the ladder's measured mic level per dB of output is compared with the stored owner-rig reference; deviation > +3 dB (louder) → stop
+  'chain-gain-changed' before going higher. That's an acoustic second line behind the chain snapshot. The mic watchdog limit (−25 dBFS ≈ 87 dB SPL) is **not** a thermal guard for the tops:
+  their 7 W already gives ≈ 85–90 dB SPL at the seat.
+- **E90-1 (v1.47, AD §45) Gate output peak per program:** the gate gets, per output and program, the expected maximum peak = the governor-checked buffer peak (or the rendered preview
+  peak) + 1 dB, and trips above it; −3 dBFS stays the absolute ceiling. That also catches a wrong graph in quiet programs (e.g. a −50 program with −10 dBFS peaks).
+- **E90-2 cross-references:** wherever §9 (A0, A1) and E-70 name "−35" as a level, read it as "the planned/checked level ≤ cap (E-90)". A1 is now: every channel's played RMS
+  ≤ its checked declared level ≤ cap.
+
 **A0 with ramps (v1.34):** per channel: −50 dBFS (50 ms fade allowed), 2 s hold (ambient-based start check), then a ramp to −35 at 0.6 dB/s (25 s) with the continuous checks above,
 2 s hold at −35 (P_c, identity, previous-session comparison), 0.5 s silence. ≈ 30 s per channel. The ladder handle records P_c at L_ref = the hold level and the confirmed level per channel.
 The table below gives the abort thresholds; the "level step" row becomes the slope check above.
@@ -589,7 +662,7 @@ The ladder takes about 30 s. Its results (per channel and step) go into the sess
 
 | ID | Check | Threshold |
 |---|---|---|
-| A1 | Safety | every channel's played RMS (from the buffer) ≤ −35.00 dBFS; channels ≥ 4 exactly 0; fades and the scheduled stop present; once per session: Esc during a run → output gain 0 within ≤ 60 ms (gain node state) and the measurement marked aborted |
+| A1 | Safety | every channel's played RMS (from the buffer) ≤ its checked declared level ≤ cap (E-90; was −35.00 dBFS); channels ≥ 4 exactly 0; fades and the scheduled stop present; once per session: Esc during a run → output gain 0 within ≤ 60 ms (gain node state) and the measurement marked aborted |
 | A2 | Capture | no gap, no clip, EC/NS/AGC = false, 48 kHz |
 | A3 | Drift | ε between 2 and 20 ppm (spike 7.9 / 8.07, REW 5–11); channel consistency ≤ 0.3 ppm; \|ε_res\| ≤ 0.1 ppm |
 | A4 | Lag stability across blocks (after correction) | spread L/R ≤ 0.25 samples, sub ≤ 1.0 sample |
@@ -700,8 +773,14 @@ absolute SPL (Sens Factor is only stored).
     Scope now: SLM/meters/dock plus the broadband room-noise figure (A-weighted from the bands, "≈ x dB(A)"); RTA bands in dB SPL later; transfer functions stay relative.
   - Weighted values (A/C/Z, E-61 weighting, 0 dB at 1 kHz) get the same offset. The cal curve in this file is ≈ 0 dB at 1 kHz (0.05 dB at 850 Hz), so no extra term; for files
     that aren't normalised, subtract the cal value at 1 kHz. The SLM still ignores the cal curve shape (E-61 note, ≤ 0.5 dB).
-  - **AGain:** if the header has an `AGain` field (UMIK-2 / adjustable gain), the SensFactor only applies at that gain → keep the label unverified and warn "the mic's gain setting
-    must match the cal file (AGain …)". 7161942.txt has no AGain.
+  - **Gain setting (v1.42):** the UMIK-1 reports its gain in the device label (e.g. "Umik-1 Gain: 18dB"). Rule: device gain G_dev = parsed from the label (/Gain:\s*(-?\d+(\.\d+)?)\s*dB/);
+    cal gain G_cal = `AGain` from the header if present, **otherwise 18 dB** (the UMIK-1 default; the owner's REW setup also used this cal file at 18 dB, rew-api/REW-API-NOTES.md).
+    - G_dev = G_cal → normal (status provisional/verified as above).
+    - G_dev ≠ G_cal → warning `mic-gain-mismatch` ("The mic's gain setting ({G_dev} dB) differs from the one the cal file assumes ({G_cal} dB); dB SPL readings are unreliable"),
+      status stays **provisional**, **no automatic compensation** (it isn't documented whether a gain change acts 1:1 before the converter).
+    - Label without gain information → warning `mic-gain-unknown`, provisional.
+    - A stored verification also records G_dev and applies only at the same G_dev.
+    - Note: a REW comparison only proves consistency with REW (both use the same SensFactor and gain assumption); only a calibrator (94/114 dB) checks the gain assumption itself.
   - **Display:** primary "≈ x dB(C) SPL" with the label **"≈ dB SPL (from the cal file, not yet verified)"**; dBFS secondary. No cal file, no SensFactor, or an unknown format →
     dBFS only. **All safety limits stay in dBFS, unchanged** (E-11, E-14b, A0, E-70); SPL is display only.
   - **Verification procedure (owner present, D-039.2; einmessen never controls REW):**

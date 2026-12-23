@@ -17,7 +17,7 @@ US-001 to US-005 were selected by the owner (D-010).
 **Acceptance criteria:**
 - [ ] Stimulus generation for 1-4 channels: periodic pink noise, L=65536, own seed/random phases per channel, Hadamard sign pattern with row 0 unused (M=4 segments, rows {1,2,3}, for 1-3 channels; M=8, rows {1,2,4,7}, for 4 channels; D-017), each segment = 2 periods (cyclic prefix); stimulus band 16 Hz-21 kHz, valid analysis band 20 Hz-20 kHz (D-015) (built, verification open: 1-3 ch verified (tests/sim/stimulus-provenance, engine-acceptance S1-S3, S5a, S16); 4-ch M=8 only worker-tested)
 - [ ] Setup-agnostic (D-032): output/input device chosen explicitly by the user (never a silent fallback), any channel map; the owner setup (BlackHole 16ch, channels 1-3) is only the test/automation profile (built, verification open: label/channel-count refusals verified (safety-attacks D-026); no-fallback on a real device needs T4-W)
-- [ ] Device sample rate 44.1/48/96 kHz (D-035): stimulus length, timings and windows defined in seconds and valid per rate; tests per rate (built, verification open: engine worker tests only; sim kernel verified at 44.1/96 (lib-harness S17))
+- [ ] Device sample rate 44.1/48/96 kHz (D-035): stimulus length, timings and windows defined in seconds and valid per rate; tests per rate (built, verification open: engine worker tests only; sim kernel verified at 44.1/96 (lib-harness S17)) (note: BUG-055: the WebAudio adapter currently requests 48 kHz only; to be confirmed)
 - [ ] Capture via AudioWorklet with frame-accurate alignment to the playback start (built, verification open: needs T4-W (blocked by D-044))
 - [x] Two-pass drift correction (lag fit, then Kaiser sinc resampling, 32 taps, D-015) (verified: tests/sim/engine-acceptance S3, Q-SENS)
 - [x] Exact separation per channel into a complex transfer function and impulse response with absolute timing (Hadamard sum over the segments, divided by X_c); analysis windows shifted by the detected arrival, so latency may exceed one period (D-015) (verified: engine-acceptance S1-S3 (absolute delay); latency > one period (S9) worker-tested)
@@ -50,7 +50,7 @@ Owner requirements (verbatim): "the UI looks slick, is usable and easy to unders
 **Status:** in-progress
 **Depends on:** US-001 (engine, simulated adapter), US-003 (Design view), US-005 (Export view)
 **Blocks:** none
-**Decisions:** D-042, D-041, D-040, D-001, D-004, D-007, D-010, D-038
+**Decisions:** D-054, D-042, D-041, D-040, D-001, D-004, D-007, D-010, D-038
 
 **Acceptance criteria:**
 - [x] Setup view: devices, channel map/names, level, safety status (verified: E2E passes 1-5)
@@ -63,6 +63,7 @@ Owner requirements (verbatim): "the UI looks slick, is usable and easy to unders
 - [x] Design view: target, variants, predicted response (pre-ringing and latency shown per variant, D-004) (verified: E2E passes 1/2/4)
 - [x] Export view (verified: E2E passes 1/4 (file list, sub feed, meta preview, download contents))
 - [ ] Tooltips (D-038): every technical term in every view (labels, values, units, axis labels, legends, warnings, errors, tiles, export metadata view) has a tooltip from the central glossary; a missing one is a defect (built, verification open: controls verified (0 misses on 5 views, pass 4); 'every term has a marker' not provable by sweep)
+- [ ] D-054 (tightens D-038): every abbreviation, unit and compound label in the UI (e.g. LAS, LAeq, LCpeak, dBFS(A), Q10, ppm, RMS, XO, LR4, HP, ETC, GD, SNR) has a tooltip that spells it out word by word, says in plain language what it measures and how to read the number, and explains every part of a compound; the UX specialist audits the UI, worker-ui wires the tooltips after the live run, and a QE coverage test checks it
 - [x] Two levels: pro tooltip (short, <= 90 chars, plus why); learn text for newcomers reachable via the `? Explain` footer, the `?` key or a click on a dotted term, which opens the help panel at the entry; learn texts exist for every key in the groups Safety and level, Measurement method, Analysis, Design, Routing, Live analysis (verified: QE sweep 2026-12-23, E2E: `?` opens the help panel, `?` with a tooltip open explains that term, a click on a dotted term opens the panel at its entry)
 - [x] Help panel: non-modal right drawer that never covers the top bar/STOP; tabs Glossary (searchable incl. synonyms, related links, "where you see it"), Guides (scenarios S1-S6; links navigate only, never start output), Shortcuts (verified: QE sweep 2026-12-23, E2E: non-modal right drawer (no aria-modal, page stays usable), never covers the top bar or STOP, tabs Glossary/Guides/Shortcuts, search finds RTA/coherence/latency, all 16 Guides links only navigate)
 - [x] Learning mode (per-browser setting Pro | Learning, default Pro, one-time question on the landing page) only adds text (inline learn text, plot captions, verdict lines, guide why-line); it never changes defaults, safety behaviour or data; Pro mode shows none of it (verified: QE sweep 2026-12-23, E2E: Pro shows 0 learn captions, Learning shows them, and the defaults/safety/data snapshot is unchanged)

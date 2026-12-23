@@ -883,7 +883,7 @@ Critical and high defects block DoD.
 ## BUG-051: No microphone-permission step, so the device lists stay empty (2026-12-23)
 
 **Severity:** medium (proposed by the QE; it blocks first-time live use)
-**Status:** open
+**Status:** fixed (verification pending)
 **Found in:** Setup device listing (`?audio=live`); owner to be decided (worker-ui, with worker-engine for the permission call)
 **Affects:** US-001, US-002 (first-time live use, Setup devices)
 **Found by:** quality-engineer, live run 2026-12-23
@@ -897,10 +897,12 @@ Critical and high defects block DoD.
 
 **Root cause (QE addendum):** in `src/ui/views/setup.js:126` the "Allow microphone access" button renders only when `audio.permission === 'prompt'`, but the store initialises it to 'unknown' (`src/ui/state/store.js:51`) and nothing updates it; and `services.audio.requestPermission` does not exist, so the button would be dead anyway. Also, a device list read before permission was granted (entries with empty ids) hides the "List audio devices" button (`!outs.length` is false): the list stays stuck until a full page reload, and there is no re-list or `devicechange` refresh.
 
+**Fix:** in the commit log (worker-ui). Could not be exercised live (the microphone permission was already granted); stays fixed, verification pending.
+
 ## BUG-052: The output device select pre-selects the first output without the user choosing (2026-12-23)
 
 **Severity:** medium (proposed by the QE; safety-adjacent)
-**Status:** open
+**Status:** verified (live)
 **Found in:** `src/ui/views/setup.js` (`o = ... ?? outs[0]?.id`)
 **Affects:** US-002 (Setup), US-001 (safety: output device choice, D-026/D-032)
 **Found by:** quality-engineer, live run 2026-12-23
@@ -910,10 +912,12 @@ Critical and high defects block DoD.
 
 **Expected:** an explicit output choice, as WD-2 already requires for the mic (a placeholder, and Open audio disabled until a choice is made).
 
+**Verified:** quality-engineer, live run 2026-12-23 evening (owner present). The output select requires an explicit choice; the earlier pre-select is fixed.
+
 ## BUG-053: Setup has no control to disarm output or close audio (2026-12-23)
 
 **Severity:** medium (team-lead: a safety-relevant control is missing, needed before the live run resumes)
-**Status:** open
+**Status:** verified (live)
 **Found in:** Setup view (worker-ui)
 **Affects:** US-002 (safety UX: leaving a live session cleanly)
 **Found by:** quality-engineer, live run 2026-12-23
@@ -923,10 +927,12 @@ Critical and high defects block DoD.
 
 **Expected:** a "Close audio" action (stop, disarm, close the AudioContext and the mic track) and/or a "Disarm" control next to "Checked hh:mm".
 
+**Verified:** quality-engineer, live run 2026-12-23 evening (owner present). The "Close audio" control works: it closed the context and the mic; the inspector shows a dash, "Mic meter: open audio first", and Safety check is disabled.
+
 ## BUG-054: The UI is not responsive and STOP is hidden in some configurations (2026-12-23)
 
 **Severity:** high
-**Status:** open
+**Status:** fixed (part 1 verified: STOP; stepnav overflow follow-up open as BUG-050)
 **Found in:** app shell layout (worker-ui; layout rules from the UX specialist)
 **Affects:** US-002 (safety UI: STOP must always be visible, D-051); blocks resuming the live run
 **Found by:** the owner, during the first live run (via team-lead)
@@ -937,4 +943,65 @@ Critical and high defects block DoD.
 **Fix (D-051):** STOP top left, always visible at every size, zoom and font size, plus a responsive layout per the UX specialist's rules.
 
 **Close condition:** the QE's extended `stop_overlap` size matrix passes.
+
+**Part 1 verified (QE, live run evidence):** STOP top-left, visible and uncovered in every size, zoom and state: the QE's `stop_matrix` passes 589 of 664 checks with no open STOP findings. The remaining responsive-layout item is the step-nav overflow (BUG-050), which stays open. BUG-054 no longer blocks a resumed live run.
+
+## BUG-055: The WebAudio adapter requests 48 kHz and refuses other rates, against D-035 (2026-12-23)
+
+**Severity:** medium (to be confirmed)
+**Status:** open (to be confirmed by worker-engine with the architect)
+**Found in:** WebAudio adapter (`src/engine/io/webaudio.js`, worker-engine)
+**Affects:** US-001 (sample-rate criterion: the sim side is verified, the live side is not)
+**Found by:** UX specialist (discrepancy); facts from worker-engine (via team-lead)
+**Owner:** worker-engine
+
+**Description:** Per worker-engine's facts, the WebAudio adapter requests 48 kHz and refuses other rates, while D-035 (owner) requires the device rate (44.1/48/96 kHz) for measuring, designing and exporting.
+
+**Next step:** worker-engine confirms which behaviour is current and raises it with the architect.
+
+## BUG-056: Live capture-gap at the ladder hold window (2026-12-23)
+
+**Severity:** high
+**Status:** open
+**Found in:** real WebAudio adapter / level ladder hold window (worker-engine)
+**Affects:** US-001 (blocks the live ladder over the speakers)
+**Found by:** quality-engineer, live run 2026-12-23 evening (owner present, D-049/D-055)
+**Owner:** worker-engine
+
+**Description:** Attempt 3: Main L ramped to the -35 dBFS hold, then the ladder failed with `capture-gap: capture started late: first chunk at 244173952 > start 244173152`, i.e. the window's requested start was 800 frames (16.7 ms at 48 kHz) before the first delivered capture chunk. Real WebAudio adapter, BlackHole 16ch / UMIK-1, base latency 21.3 ms, output latency 43 ms. Not seen in the sim.
+
+**Expected:** hold windows scheduled at or after the capture's real start, or a defined tolerance, so a late first chunk never aborts a valid ladder.
+
+## BUG-057: A capture-gap ladder failure shows only "Level ladder failed on a driver. Repeat it." (2026-12-23)
+
+**Severity:** medium
+**Status:** open
+**Found in:** Setup / level ladder messages (worker-ui)
+**Affects:** US-002 (message quality)
+**Found by:** quality-engineer, live run 2026-12-23 evening (owner present, D-049/D-055)
+**Owner:** worker-ui
+
+**Description:** The cause is visible only in the tooltip (`data-tip-value`). It needs a cause and action text (ux-spec section 5.6 style), plus generic handling for unmapped codes.
+
+## BUG-058: Watchdog abort text lacks the level; a stale top banner stays after a later, different failure (2026-12-23)
+
+**Severity:** low
+**Status:** open
+**Found in:** level ladder / alerts (worker-ui)
+**Affects:** US-002 (safety messages)
+**Found by:** quality-engineer, live run 2026-12-23 evening (owner present, D-049/D-055)
+**Owner:** worker-ui
+
+**Description:** The abort text says "Stopped by the acoustic watchdog on Main L at - dBFS": the level is missing. The top banner "Stopped by the acoustic watchdog..." from an earlier attempt also stays visible after a later, different failure (stale alert).
+
+## BUG-059: The ladder tooltip still says "Pink rising in 2 s steps from -50 dBFS...", contradicting E-70 (2026-12-23)
+
+**Severity:** low
+**Status:** open
+**Found in:** ladder tooltip text (worker-ui, tips)
+**Affects:** US-002 (tooltips, D-038/D-054)
+**Found by:** quality-engineer, live run 2026-12-23 evening (owner present, D-049/D-055)
+**Owner:** worker-ui
+
+**Description:** The tooltip says the level rises in 2 s steps, while E-70 (a continuous 0.6 dB/s ramp), which is in the same tooltip a line below, says otherwise.
 

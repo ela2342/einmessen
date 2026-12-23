@@ -1132,3 +1132,192 @@ regardless of `e_i`, ✓ ST-2 (`#strictRamp` true per arming, disarm → true, o
 - **PG-3 resolved (QE, checked 2026-12-23):** only a chained read in the same expression is allowed; any element binding, interaction or `.checked` assignment on the line → red; 4 binding variants as red self-tests;
   `tests/e2e/stop_matrix.py:256` uses `page.evaluate("document.querySelector('[data-testid=safety-at-rig]')?.checked ?? null")` (the bound value is the boolean, not the element) ✓. AD run of
   `tests/unit/qe-strictramp-static.test.js`: 3/4, the one red is **PG-2**, only because the pragma at `src/ui/services/audio.js:434` is still missing (worker-ui, pending). Once it's there: ST-3/PG-1…PG-3 closed.
+
+## 40. E-70c v1.43 (correlation instead of energy, chain-too-quiet, sudden-onset, noisy-room), spec review 2026-12-23
+
+Good: correlation with **our own** stimulus can't be faked by room noise/music (an electrical loopback would be perfectly correlated, but it's excluded by WD-2); `sudden-onset` also from silence is a **tightening**;
+`chain-too-quiet` doesn't confirm (no handle); `silent-at-start` without an abort is fine, since E-70b decides at −40.
+
+Does a relaxation let a wrong chain go further than before?
+
+### High
+
+- **EC-1 A miswired speaker gets further: "present" by broadband correlation instead of in-band energy.** Before (E-70b): at −40, in-band P_sig < ambient + 3 dB (sub: 40–120 Hz, mains: 200 Hz–5 kHz) → stop. Now:
+  only "no correlation" stops at −40. Case: a **tweeter (or a main) physically on the sub output** (miswired, not visible to RT-1, which only knows the declared topology): the sub output has no stimulus HP →
+  full-band pink; the tweeter reproduces the HF part → **broadband correlation present** → the ramp continues to −35, and only the top hold (identity/band ratio, chain-too-quiet) stops it. So the wrong driver
+  gets 5 dB more and 8 s longer of full-band pink than before. Demand: (a) the matched filter for "present" runs **in the channel's expected band** (stimulus and mic band-filtered: sub 40–120 Hz, mains 200 Hz–5 kHz),
+  so a driver that doesn't produce the expected band counts as "not present"; (b) the **identity check** (band ratio sub vs mains, A0 table) runs **already at −40** (and continuously from then on),
+  not only at the −35 hold → stop 'unexpected-speaker' before the remaining 5 dB.
+
+### Medium
+
+- **EC-2 `noisy-room` switches off the "louder than expected" protection.** The energy slope check is the guard against a chain that rises **faster** than the gain (auto-gain, expander, a gate opening; rise > ΔG + 2 dB).
+  Suspending it in a noisy room leaves only `sudden-onset` (> +6 dB in 0.5 s, broadband, which music itself can easily trigger or mask) and the absolute limits. Demand: in `noisy-room` mode the slope check doesn't
+  run on energy but on the **amplitude of the correlation peak** (a coherent estimate of our own signal, insensitive to uncorrelated music/talk), with the same window [ΔG − 2, ΔG + 2]; only if it isn't evaluable (correlation peak
+  < 15 dB) → the ramp holds at the current level (no further rise) instead of continuing without a slope check.
+- **EC-3 `chain-too-quiet` advice vs the previous-session comparison.** The text advises the user to raise the amplifier gain; the next ladder then deviates from the previous session snapshot by > 6 dB → A0 abort
+  ("compared with the previous session's snapshot … > ±6 dB"). Demand: after `chain-too-quiet` the comparison reference for that channel is marked invalid (in the ladder result), so that a **deliberate** gain change
+  doesn't permanently block; the deviation is shown as information ("+18 dB vs the previous session: amplifier raised?") and the ladder starts at −50 as usual.
+
+**Implementation review** follows once worker-engine reports E-70c.
+- **AE on §40 → E-70c v1.44 (2026-12-23):** EC-1 (the matched filter in the expected **and** the foreign band → coherent band levels; identity rule from −40 on, continuously → `unexpected-speaker`; a main/tweeter on the sub output stops at −40
+  again), EC-2 (noisy-room: slope check on the correlation-peak amplitude in band; if it can't be evaluated, the ramp **holds** ≤ 10 s, then stops; never an unchecked rise), EC-3 (after `chain-too-quiet` or "I changed the amplifier gain" the
+  channel's previous-session reference is invalidated, the deviation only info) **adopted. AD: agreed; resolved on the spec side**, code review pending (worker-engine).
+- **New button "I changed the amplifier gain" (E-70c v1.44, EC-3), orchestrator question (2026-12-23):**
+  - **Does the first ramp then run without an expectation?** No relevant gap: the ladder starts at −50 as usual and is covered by its **own** guards: absolute mic limits (peak ≥ −10 / RMS > −25 dBFS, ≈ 87 dB SPL),
+    `sudden-onset`, the slope check against its own gain, and the watchdog (c) tracking the ramp itself. The previous-session reference isn't a hard limit but an **"something changed since last time" detector**.
+    For a human who changed the amplifier on purpose, dropping it is therefore OK.
+  - **For agents it's exactly the other way round:** in an unsupervised run it's the **only acoustic detector of a changed amplifier gain** (REAPER changes are caught by D-028/the snapshot, amplifier knobs only by this
+    reference). An agent clicking the button would switch off precisely the detector for "someone changed the rig since the reference". Demands:
+    - **AG-1 Agent-forbidden** like the at-rig box: CLAUDE.md rule + an extension of the QE static check (`tests/unit/qe-strictramp-static.test.js`: the button's testid and the engine option only as a chained read-only read in agent code; in
+      `src/ui` exactly one place, the button's `onClick`, with a pragma).
+    - **AG-2 Binding:** the invalidation is an **engine** option of the next ladder run of **exactly one channel** (`runLevelLadder({ …, gainChangedOuts: [out] })`), valid only within the **current arming** and **consumed** by that one
+      ladder run (any disarm → void); not persisted as a flag. The new ladder result then becomes the new reference, as usual.
+    - **AG-3 Logging:** the ladder result records `referenceInvalidated: { out, by: 'user', at }`; the live report shows it; the QE preflight requires that it's **absent** in agent runs.
+
+## 41. BUG-056 fix (capture lead, capture before play), review 2026-12-23
+
+Checked: `measure.js` registers `client.capture` + `adapter.capture` **before** `play()` with `plannedPreamble` (the governor's own rule); `play()` refused (SafetyError) → `catch` → `abort()` (`stopAll`,
+`abortCtl.abort()` cancels the engine-side capture) → `throw`: **nothing is analysed, nothing is labelled as a measurement** ✓. Preamble planned ≠ played → `internal` abort ✓. A ladder handle that expires between planning and play
+→ either a preamble mismatch or `ladder-stale` from `play()` → abort ✓. `adapter.capture` < 150 ms ahead → `capture-late` **before** `play()`, the worklet registration doesn't happen (gap to the port + close) ✓; the assembler
+names a late first chunk `capture-late`, later holes stay `capture-gap` ✓. CAPTURE_LEAD_S 0.3 s for ladder/ambient/room noise ✓.
+
+- **CL-1 (low-medium) The abort path leaves the worklet stream registered.** After a refused/aborted `play()` the worklet's `meas` stream keeps running until its `endFrame` (up to ≈ 36 s + preamble) and posts chunks into a port whose engine-side
+  consumer has been cancelled. Harmless (closed MessagePort pairs drop messages; the next registration closes the old stream: no mislabelling), but "no capture behind" doesn't hold literally. Demand: abort/`finally` sends the worklet
+  `{ type: 'end' }` (an adapter method `endCapture()`), plus a test: after a refused `play()` the worklet has no active `meas` stream any more.
+- **CL-2 (medium) Flaky test.** `tests/unit/engine/capture-lead.test.js:39` ("D1 fixed: … 150 ms late registration … all capture") **failed** in my full unit run ("ladder at 150 ms: aborted ladder step did not complete",
+  duration 26.9 s under load), and **passed** run on its own (4/4). The test, and the real case, depend on wall-clock headroom between registration and start. Per test plan §1 a flake is a defect: either the test simulates the
+  delay in **virtual** time, or the margin (0.3 s lead vs 150 ms minimum) is justified against main-thread load (A15) and the test asserts it deterministically.
+- Tiers (AD run): unit 505/508 (2 fail: CL-2 above and `learn level (ux-spec §3.7)`, UI content, not the engine), sim PASS.
+
+## 42. SP-3 at 96 kHz: RMS window = one period (worker-engine/BUG-055, 2026-12-23)
+
+Proposal: W = min(L, length between the fades), hop W/4, with L the period of the **program**: 65536 at 44.1/48 kHz (unchanged), 131072 at 96 kHz (= 1.37 s, the same duration). **OK** from the AD side; it matches the AE
+rule from §15 (maximum over complete periods) and keeps the property in seconds identical. Conditions:
+- **W-1** L comes **only** from the governor-regenerated program (`ref.periodSamples`, validated by `buildPlan` per rate), never from `program.periodSamples` of the caller (SP-3 core); test: a manipulated caller `periodSamples`
+  doesn't change W (and fails the provenance comparison anyway).
+- **W-2** TOL stays 0.01 dB (agreed: no rate-dependent loosening). The shared window-start function (PS-3) gets W as a parameter; the oracle test covers all three rates, including the end-aligned window and n < W.
+- **W-3** Previews keep their own seconds-based windows (1 s / 300 ms, F-102), not affected. A 96 kHz test: −50 pink and the −35 ladder program pass **exactly** (≤ declared + 0.01), one window +0.02 dB above the cap → refused.
+
+## 43. D-056 cap −35 → −20 dBFS RMS (pre-review of the attack view before the AE spec/the code, 2026-12-23)
+
+The margin is now entirely in REAPER (D-018/D-028: Tops −26.8 / Sub −26.2 dB → at −20 dBFS ≈ −47 dBFS at the interface). That makes the chain check the **primary** protection rather than a second line. Demands to the AE spec
+and the implementation:
+
+### High
+
+- **CC20-1 Chain check right before every rise above the old cap, not once per session.** Faders/ReaVerb/routing can change between the session preflight and a later run (the owner comes back, a REAPER project is
+  reloaded, automation). Demand: the QE harness runs `chain_snapshot.py --check` (read-only, seconds) **immediately before every program whose target is > −35 dBFS** (ladder, run, live TF, preview), with a maximum age of
+  e.g. 60 s for a GO; NO-GO/missing/too old → the program isn't started (the harness, as with the preflight). The acoustic watchdog (expected + 10 dB) is a second line for raises **after** the ladder, but only from +10 dB;
+  a fader raise of +9 dB would get through, and only the fresh check catches it.
+- **CC20-2 The mic absolute limits stay unchanged.** Mic peak ≥ −10 / RMS > −25 dBFS (≈ 87 dB SPL at the UMIK) are now the **binding acoustic** limit (digitally we're allowed 15 dB more). They must **not** be raised along with the cap
+  ("we need headroom"); otherwise D-056 shifts the acoustic limit too, which the owner didn't decide ("I'd rather have the margin in Reaper"). If the measurement doesn't reach the required SNR under these limits, that's a
+  room/microphone problem, not a reason to loosen them.
+
+### Medium
+
+- **CC20-3 Ramp only as high as needed.** −50 → −20 at 0.6 dB/s = 50 s per channel, and every ladder would go all the way to −20 even when −35 is enough. Demand: the ladder target = the **lowest** level at which in-band P_sig ≥ ambient + the target margin
+  (AE value, e.g. 30 dB) holds, at most the cap; above that it doesn't rise any further (minimal exposure, fewer minutes at high level). The measurement level follows from it, not from the cap.
+- **CC20-4 Joint step / channel sum:** 3 channels at −20 = −15.2 dBFS digital sum (on **separate** outputs), +4.8 dB acoustically. Per output that's allowed; acoustically CC20-2 binds. The RA-7 floor rule (sum ≤ −50 at the start) stays; the joint
+  ramp ends at the **per-channel** target, so the sum is never measured against the per-channel cap (state it explicitly in the spec).
+- **CC20-5 Contradiction with the unlock ceiling:** `ABSOLUTE_CEILING_DBFS_RMS = −30` (unlock file) is now **below** the strict cap (−20). Either the unlock is dropped or its ceiling = −20; it must not happen that an
+  "owner unlock" is **stricter** than strict and a `capDbfsRms: −25` unlock file is refused as "above the ceiling". Decision needed (architect/owner), along with CLAUDE.md/test-plan/D-007 texts.
+- **CC20-6 Peak rule:** today `min(level + 14.1, −12)` would block −20 pink (peak ≈ −5.9). The re-derived rule has to keep the **crest-relative** part (level + 14.1) and set a new absolute ceiling that the stimulus physically needs (≈ −5.5 dBFS) and
+  nothing beyond it; no general "−0 dBFS".
+
+The review of the AE spec and the worker-engine change follows once they're there.
+
+## 44. Chain attestation `governor.attestChain` (architecture §3.1, CC20-1), attack view 2026-12-23
+
+The architect's premise ("impossible to forget, not impossible to fake") is right and consistent with §14. What matters is that the **accidents** that are actually likely are prevented:
+
+### High
+
+- **AT-1 "Push" from the harness collides with D-024, and `at` comes from the caller.** The QE harness (Python, outside the page) can only call `attestChain` via `browser_evaluate`, i.e. **writing page code during a live session**, which D-024
+  forbids (read-only only). In addition, freshness is judged against the **caller-supplied `at`**: the most likely accident ("reused the last GO result, `at: Date.now()`") would be accepted. Demand: **pull instead of push**
+  for `source: 'chain-check'`: the harness writes the GO result (`{ verdict, snapshotSha, takenAt, referenceSha }`) into **one** file served by the static server (e.g. `tests/live/out/chain-go.json`, not `local/`); the engine reads it
+  itself (via `fetchRef`, `no-store`) at the program start and checks: `verdict === 'GO'`, **file age/`takenAt` ≤ 60 s against the engine's own clock**, `referenceSha` = the hash of the owner-approved reference (D-028),
+  single use (the engine remembers the consumed `snapshotSha`). That way no page code writes anything, a stale GO is caught by time, and `snapshotSha` can't be reused.
+
+### Medium
+
+- **AT-2 `source: 'operator'`** (agent-forbidden like at-rig/gain-changed): fine for supervised use. Binding: valid ≤ 60 s, **consumed by the very next start above −35** (also by a refused one), reset by
+  STOP/disarm/device/topology; never persisted. The `'playing'` event and the governor log carry `chainAttestation: { source, at }` per program; the QE preflight + the live report require **`source: 'chain-check'` for every
+  program above −35 in agent runs** (an `operator` attestation in an agent run → the report is red).
+- **AT-3 Extend/live TF above −35:** every Extend is a new start (a new chunk of up to 120 s); the attestation should be required there too (agents: the harness pulls a fresh GO before each Extend), otherwise a 10-minute live TF runs
+  on a single 60 s check. The level doesn't change with an Extend (RA-3), so it's a short check without a ramp.
+
+### Static check (QE, extends `tests/unit/qe-strictramp-static.test.js`)
+
+- **AT-S1** The testid of the operator confirmation: in agent code (`tests/**`, `tools/`) only a chained read (as PG-3); in `src/ui` exactly **one** place that calls `attestChain({ source: 'operator' … })`, in the `onClick` of that control,
+  with a pragma; a second occurrence → red.
+- **AT-S2** `source: 'operator'` / `'operator'` as an `attestChain` argument never in `tests/e2e|live|browser|lib`.
+- **AT-S3** With AT-1 (pull): no `attestChain(` at all in agent code; writing `chain-go.json` only in the one harness module (`tests/live/…`) and only in the code path directly after a parsed GO from `chain_snapshot.py`;
+  no hex literals (40/64 characters) as `snapshotSha` in `tests/**` outside fixtures.
+- **AT-1…AT-3 adopted (architecture §3.1, checked 2026-12-23):** `chain-check` by pull from `tests/live/out/chain-go.json` (path = strict policy data, not `local/`), only with GO, age ≤ 60 s **on the engine's own clock**,
+  `referenceSha` = the policy constant `chainReferenceSha` (only changeable through a code change), an unconsumed `snapshotSha`; `operator` engine-timestamped and consumed by the next start > −35 (also a refused one); audit field in the
+  `playing` events/logs, agent reports require `chain-check`; every Extend > −35 with a fresh attestation. **Resolved on the spec side**; code review + QE static check AT-S1…S3 pending.
+
+## 45. E-90 (engine-spec v1.46, D-056 re-derivation by the AE), review 2026-12-23
+
+CC20-1…CC20-6 checked: CC20-1 as a harness recommendation (now **binding** in the engine via attestChain, §44) ✓, CC20-2 mic limits unchanged and binding ✓, CC20-3 ladder "only as high as needed" (in-band ≥ ambient + 30 dB with
+correlation, or the planned level, max. the cap) ✓, CC20-4 the joint step to each channel's own confirmed level, the sum isn't compared with the cap, the RA-7 floor stays ✓, CC20-5 → owner/architect (AD also votes: remove the level unlock path, one ceiling = the strict cap) ✓,
+CC20-6 peak ≤ level + 14.1, absolute ceiling cap + 14.1 = −5.9 dBFS ✓. Default measurement level stays −35 ✓.
+
+- **E90-1 (medium) Gate output-peak trip −6 → −3 dBFS: OK, but a fixed ceiling is a weak guard against a "wrong graph" at quiet programs.** The gate trip is the last line against a broken graph (everything upstream is governor-checked).
+  At −3 it only trips just above the loudest legitimate stimulus (−5.9); a −50 program on a broken graph that produces −10 dBFS peaks wouldn't trip. Demand: the gate gets, like `expect`, **per program** the expected
+  maximum peak per output (`checked peak + 1 dB`, from the governor-checked program) and trips above it; −3 dBFS stays as the absolute ceiling. Same for preview outputs (rendered peak + 1 dB, max. −3).
+- **E90-2 (low/medium) Stale −35 figures in the spec and dependent checks.** The A0 block "A0 with ramps … ramp to −35 … hold at −35" and the A0 table ("at −35 dBFS, in-band P_sig", "channel identity at −35") as well as **A1**
+  ("every channel's played RMS ≤ −35.00 dBFS") still name −35 as a fixed value. After E-90 that's "the confirmed level / the planned level ≤ cap". The QE's live checks (A1) and CLAUDE.md/test-plan texts that test against −35 have to
+  follow, otherwise a correct −25 run is reported as "A1 failed" or, worse, someone "loosens" A1 by hand. Demand: an E-90 cross-reference in every table row with −35; the QE updates A1 to "≤ the governor-checked declared
+  level ≤ cap".
+- **E90-1/E90-2 adopted (engine-spec v1.47, AE, 2026-12-23):** the gate trips per output/program above the **checked** buffer peak (preview: rendered peak) + 1 dB, −3 dBFS stays the absolute ceiling; A1 = "played RMS ≤ checked declared
+  level ≤ cap", −35 cross-references in §9/E-70. **Resolved on the spec side**; code (worker-engine) + QE tests pending.
+
+## 46. `chain_snapshot.py` writes the chain attestation (AT-1 pull, QE, review 2026-12-23)
+
+Checked: `--check` deletes `tests/live/out/chain-go.json` first; only an **exact** GO writes it atomically (tmp + `os.replace`) with `snapshotSha` (incl. `takenAt`, so single-use), `referenceSha` (hash of the reference bytes);
+NO-GO/read errors → no file; whitelist unchanged; selftest (AD run): "GO file path ok"; `tests/live/out/` is git-ignored ✓. **"Quieter = GO" deliberately not**: agreed (a chunk hash can hide automation; the owner retakes the reference).
+
+**Ladder spanning several programs from one click, decision (AD):** option **(b) watch mode**, with three conditions:
+- **CW-1 Light mode while sound is playing.** `GetTrackStateChunk` makes every plugin serialise its state (§10 (a)); **while audio is playing** that's a CPU spike in REAPER → possible dropouts/clicks in the chain under
+  measurement (which in turn falsifies the clock-slip check). Demand: the watch mode runs, **while** einmessen plays, only the cheap getters (faders, mute/phase, FX enabled/offline, sends/receives/hw outs, monitoring FX, play state, device),
+  **without** the chunk and FX param scan, compared against the corresponding **subset** of the reference (`--check --light`, its own GO with `mode: 'light'`). The full check (with the chunk) only while silent: directly before the click and between programs.
+- **CW-2 Spacing ≤ 20 s and the engine also checks freshness *during* a program above −35.** "Just before the start" isn't enough for a 50 s ramp to −20: the engine re-reads `chain-go.json` every ≤ 5 s while a program above −35 is playing,
+  and stops (normal 50 ms ramp-down, `chain-attestation-lost`) if it's missing, NO-GO or older than 30 s. Then a fader raise in the middle of the ladder stops the playback within ≤ 25 s, not only at the next start.
+- **CW-3** `mode: 'light'` is accepted by the engine **only** as a **follow-up** attestation during a running program; the start of a program above −35 needs a **full** GO (≤ 60 s).
+
+Option (a) (one attestation covers the whole ~132 s ladder) is rejected: it loosens CC20-1 to more than 2 minutes without a check.
+
+## 47. engine-spec v1.48 (owner-rig thermal check, 80 Hz tops HP, per-driver guard, chain-gain-changed), review 2026-12-23
+
+New fact (AE, from `docs/project/rig-facts-from-mugge.md`): **with REAPER bypassed, −20 dBFS ≈ 270 W into the CHN-50P tops (Pe_max 7 W)**; at −30 dBFS still ≈ 27 W, ≈ 4× Pe_max. That makes the output device rule and the
+chain check **destruction protections**, not comfort.
+
+**(1) Is there a path under strict directly onto the USBStreamer / a non-BlackHole device?** Checked in the code (`safety-policy.js`, `webaudio.js`):
+- strict: `outputLabelPatterns ['^BlackHole 16ch( \(Virtual\))?$']` exact + `requiredMaxChannelCount 16` (the aggregate "CoreAudio Hauptgerät" has a different label/count → refused); `open()` refuses non-matching labels **before** any
+  AudioContext, verifies `ctx.sinkId === outputId`, no default fallback (A-2); every `play()` checks label/count again (governor) ✓. **Under strict: no such path.**
+- **SAFE-1 (high) The owner unlock file can unlock any device.** `parseSafetyUnlock` accepts `outputLabels` (any strings) and `capDbfsRms ≤ −30`: `{"outputLabels": ["USBStreamer…"]}` in `local/safety-unlock.json` would be a
+  **deployable** policy straight onto the interface, at −30 dBFS ≈ 27 W into the tops (D-011's original assumption "the unlock is harmless because ≤ −30" no longer holds with the rig facts). `local/` doesn't exist today, but it's a
+  loaded gun for the owner herself. Demand (supports CC20-5): remove the unlock path entirely, or at least drop `outputLabels`/`requiredMaxChannelCount`/`channels` from it (device and channels only via a code change to the strict policy data,
+  reviewed). An architect/owner decision; my vote: remove the unlock.
+- Reminder: D-024 (no page code during live sound) is the only protection against hand-written page code that creates its own `AudioContext` on the USBStreamer. With 270 W at stake it should be in the live preflight as an explicit
+  checklist item (already 9c, §17), and the live report notes "no `browser_evaluate` writes during the session".
+
+**(2) Should Pe_max/sensitivity be engine-held like protectionHpHz?**
+- **SAFE-2 (medium) Yes, with the same rule:** topology fields `driver.peMaxW` + `peMaxConfirmed === true` (as `protectionHpHz`/`protectionConfirmed`); the **governor** computes the per-driver maximum level from them and the **attested** chain
+  gain (CC20-1/§44), **min(cap, that)**, never higher; UI/session values without confirmation don't count (then only the cap). Under strict today the guard doesn't bind (tops ≈ −12 dBFS > cap −20), so not blocking, but it
+  must not become the "louder" path later when the cap changes.
+- **SAFE-3 (high, before the next live run) 80 Hz tops HP actually in the armed topology.** The rule is only effective if the **armed** topology carries `protectionHpHz: 80, protectionConfirmed: true` on the tops (outs 0/1);
+  otherwise the ladder plays full-band pink into a driver with Xmax 3.5 mm. Demand: live preflight item, read-only `governor.requiredHpByOutput()` → outs 0 and 1 ≥ 80 Hz (otherwise no sound); the QE fixture `qeTopology()` and the
+  owner's session topology both carry the value (the RT-3b floor keeps it from then on).
+- **chain-gain-changed** (> +3 dB vs the stored rig reference): good as a second line. The reference must come from an engine-held/approved state (like the D-028 reference), not an editable UI value; if it's missing → the check
+  doesn't count as "passed" but as "not evaluable" (the ladder then only rises as far as the attestation allows).
+- **Re-review `chain_snapshot.py` as a whole (nonce, ref-sha gate, `--watch`, 2026-12-23):** `clear_go()` at the start of every `run_check()` ✓; GO only with an exact diff = 0, play state 0, `sha256(reference) ==` `chainReferenceSha` from
+  `safety-policy.js` (not set today → "NO ATTESTATION", exit 1: fail-safe ✓); `write_go` atomic with `nonce = secrets.token_hex(16)` ✓; `--watch` 1…20 s, Ctrl-C → `clear_go` ✓; whitelist unchanged, selftest (AD run) ✓.
+  - **CW-1 not implemented (high, as long as the watch mode runs during sound):** `--watch` calls the **full** `run_check()` (incl. `GetTrackStateChunk` per track + the FX param scan) every ≤ 20 s, i.e. also **while einmessen is playing**
+    (§46 CW-1: plugin state serialisation = a CPU spike in REAPER → dropouts in the chain under measurement). Demand: `--watch` uses the **light** check (cheap getters only, against the corresponding subset of the reference,
+    GO file with `mode: 'light'`); the full check only for `--check` while silent. Until then: `--watch` only while **nothing** is playing (which makes it useless for the ladder) → **so CW-1 before the first live run with a cap > −35.**
+  - **CW-4 (low) Spacing start-to-start:** `time.sleep(a.watch)` comes **after** the check, so the effective spacing = check duration + interval (with a full snapshot over many FX parameters that can exceed 20 s, which with CW-2's 30 s stale limit
+    gives spurious stops; fail-safe but annoying). Measure the spacing start-to-start.
+  - **CW-5 (low):** clear the attestation on SIGTERM/SIGHUP as well (not just Ctrl-C), and a single-instance lock (`fcntl.flock`) against two watch processes that share the same `.tmp` path (torn JSON → the engine refuses it, fail-safe).
