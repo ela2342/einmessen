@@ -211,7 +211,10 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
       if (ctl === myCtl) ctl = null;
     }
     // E-70c: per-channel verdicts, non-stopping warnings and reset comparisons, for the result display (plain data)
-    const result = { warnings: [...(res.warnings || [])], channels: res.channels ? { ...res.channels } : {}, referenceInvalidated: [...(res.referenceInvalidated || [])] };
+    // v1.52: the confirmed level per channel (the level the ladder stopped at) comes from the plain summary
+    const confirmedOf = (o) => { const c = res.summary && res.summary.channels ? res.summary.channels[o] : null; return c && Number.isFinite(c.confirmedDbfs) ? c.confirmedDbfs : null; };
+    const channels = Object.fromEntries(Object.entries(res.channels || {}).map(([o, v]) => [o, { ...v, confirmedDbfs: confirmedOf(o) }]));
+    const result = { warnings: [...(res.warnings || [])], channels, referenceInvalidated: [...(res.referenceInvalidated || [])] };
     if (res.ok) {
       const raw = audio.adapter.raw;
       cur = { handle: res.handle, token: raw.sessionToken, policy: raw.governor && raw.governor.policy, summary: res.summary, atMs: Date.now() };
@@ -306,7 +309,7 @@ export const LADDER_VERDICT_SHORT = {
 /** "✓ confirmed · 18 dB above room noise" / "✕ too quiet" from r.channels[out] ({ verdict, marginDb, confirmed }); else null. */
 export function ladderVerdictText(v) {
   if (!v || !v.verdict) return null;
-  if (v.verdict === 'ok' && v.confirmed) return { ok: true, text: `✓ confirmed${Number.isFinite(v.marginDb) ? ` · ${r0(v.marginDb)} dB above room noise` : ''}` };
+  if (v.verdict === 'ok' && v.confirmed) return { ok: true, text: `✓ confirmed${Number.isFinite(v.confirmedDbfs) ? ` at ${r0(v.confirmedDbfs)} dBFS` : ''}${Number.isFinite(v.marginDb) ? ` · ${r0(v.marginDb)} dB above room noise` : ''}` };
   return { ok: false, text: `✕ ${LADDER_VERDICT_SHORT[v.verdict] || v.verdict}` };
 }
 
@@ -314,4 +317,12 @@ export function ladderVerdictText(v) {
 export function referenceResetText(e, nameOf = (o) => `output ${o + 1}`) {
   const why = e.by === 'chain-too-quiet' ? 'because the chain was too quiet' : 'because you changed the amplifier gain';
   return `ⓘ ${nameOf(e.out)}: the comparison with the previous session was reset (${why}). A level different from last time is now shown as information only.`;
+}
+
+/**
+ * ux-spec v1.52 §5.6: refusal at a measurement start (E-90 'level-above-confirmed'), not a ladder stop. No "repeat the
+ * ladder higher": the ladder only goes as high as needed.
+ */
+export function levelAboveConfirmedText({ levelDbfs, driver, confirmedDbfs, marginDb }) {
+  return `✕ Not started: ${r0(levelDbfs)} dBFS is above what the level ladder confirmed for ${driver} (${r0(confirmedDbfs)} dBFS), which already gives ${r0(marginDb)} dB above the room noise. Lower the level to ${r0(confirmedDbfs)} dBFS. If a region of the result is still noisy (often the deep bass), use more blocks instead of more level.`;
 }

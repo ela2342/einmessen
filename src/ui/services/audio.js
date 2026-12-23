@@ -86,7 +86,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
   }
 
   function syncGovernor() {
-    setAudio((a) => ({ ...a, governor: { ...a.governor, capDbfs: capDbfs(), policy: policy().kind, channels: [...(policy().channels || [])], allowed: allowedNow(a), armed: adapter.governor.armed },
+    setAudio((a) => ({ ...a, governor: { ...a.governor, capDbfs: capDbfs(), policy: policy().kind, channels: [...(policy().channels || [])], sampleRates: Array.isArray(policy().sampleRates) ? [...policy().sampleRates] : null, allowed: allowedNow(a), armed: adapter.governor.armed },
       outputState: a.playing ? a.outputState : (a.outputState === 'stopped' || a.outputState === 'refused' ? a.outputState : idleState()) }));
   }
 

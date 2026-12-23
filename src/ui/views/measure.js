@@ -2,6 +2,7 @@
 import { html } from '../html.js';
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { useStore, services, setUi, store } from '../context.js';
+import { levelAboveConfirmedText } from '../services/ladder.js';
 import { Button, KV, Msg, Empty } from '../components/ui.js';
 import { StartButton, SafetyLink } from '../components/safety.js';
 import { LadderStatusRow, useLadderStatus } from '../components/ladder.js';
@@ -174,6 +175,16 @@ function Progress({ pr, what = null }) {
   </div>`;
 }
 
+/** ux-spec v1.52: E-90 refusal at the start; numbers from the engine's details, else the stored ladder summary. */
+function levelAboveText(err) {
+  const d = err.details || {};
+  const s = store.get().session;
+  const out = Number.isFinite(d.out) ? d.out : null;
+  const ch = out !== null ? (s?.setup?.channels || []).find((c) => c.out === out) : null;
+  const lad = out !== null ? s?.setup?.levelLadder?.channels?.[out] : null;
+  return levelAboveConfirmedText({ levelDbfs: d.levelDbfs, driver: ch ? ch.name : 'this driver', confirmedDbfs: Number.isFinite(d.confirmedDbfs) ? d.confirmedDbfs : lad?.confirmedDbfs, marginDb: d.marginDb });
+}
+
 function codeText(code, m = null) { return measurementCodeText(code, m, MEASUREMENT_CODES[code]); }
 
 function ResultCard({ pr }) {
@@ -291,7 +302,7 @@ function RunPanel() {
     ${meas.phase === 'countdown' ? html`<p class="countdown-note">Starts in <span class="num">${Math.max(0, Math.ceil((meas.countdownEndsAt - Date.now()) / 1000))}</span> s · <span class="dim">Esc cancels</span></p>` : null}
     ${meas.phase === 'playing' && meas.progress ? html`<${Progress} pr=${meas.progress} what=${runWhat} />` : null}
     ${meas.phase === 'analysing' ? html`<p class="analysing"><span class="spinner" aria-hidden="true"></span> Analysing… <span class="dim small">Esc cancels</span></p>` : null}
-    ${err ? html`<${Msg} kind="error" text=${err.code === 'refused' ? err.message : `Measurement ${p.id} failed: ${codeText(err.code, err)}`} fix=${err.code === 'refused' ? null : err.message} />` : null}
+    ${err ? html`<${Msg} kind="error" text=${err.code === 'level-above-confirmed' ? levelAboveText(err) : err.code === 'refused' ? err.message : `Measurement ${p.id} failed: ${codeText(err.code, err)}`} fix=${err.code === 'refused' || err.code === 'level-above-confirmed' ? null : err.message} />` : null}
   </section>`;
 }
 

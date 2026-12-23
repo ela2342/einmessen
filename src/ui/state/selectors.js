@@ -1,7 +1,12 @@
 import { SAMPLE_RATES } from '../../contracts/constants.js';
 
 /** Interim until BUG-055 (D-035 in the live adapter): the live rate this version opens. */
-export const LIVE_RATE_V1 = 48000;
+/** "48 kHz", "44.1 and 48 kHz", … for a profile's sampleRates (ux-spec v1.51). */
+export function allowedRatesText(rates) {
+  const k = (rates || []).map((r) => `${(r / 1000).toLocaleString('en', { maximumFractionDigits: 1 })}`);
+  if (!k.length) return 'no rate';
+  return `${k.length > 1 ? `${k.slice(0, -1).join(', ')} and ${k[k.length - 1]}` : k[0]} kHz`;
+}
 import { validateTopology } from '../../contracts/session.js';
 import { topologyIssueText, topologyFromChannels, checkProgress } from './topology.js';
 import { num, int, ms as fmtMs } from '../format.js';
@@ -23,11 +28,15 @@ export function deviceProblems(state) {
   const out = [];
   const kHz = (r) => (r / 1000).toLocaleString('en', { maximumFractionDigits: 1 });
   const thin = (r) => String(r).replace(/\B(?=(\d{3})+(?!\d))/g, '\u2009');
-  // Interim (orchestrator ruling until BUG-055, ux-spec §1.4/§6.2; architect: strict = [48000] for now): this version opens the
-  // device at 48 kHz only. Back to SAMPLE_RATES (D-035) once BUG-055 is verified.
-  if (info.sampleRate !== LIVE_RATE_V1 && !(a.adapterKind !== 'webaudio' && SAMPLE_RATES.includes(info.sampleRate))) {
-    out.push({ text: `The device runs at ${thin(info.sampleRate)} Hz. This version opens the device at 48 kHz; 44.1 and 96 kHz follow.`,
-      fix: 'Set the device to 48 kHz in your system\u2019s audio settings (on macOS: Audio MIDI Setup → your device → Format), then Re-open audio.' });
+  // ux-spec v1.51 §6.2 (BUG-055 landed): the device opens at its own rate; supported = D-035's list, allowed = the
+  // safety profile's sampleRates (strict: 48 kHz). Sim/mock have no profile list (null → every supported rate).
+  const allowedRates = a.governor && Array.isArray(a.governor.sampleRates) ? a.governor.sampleRates : null;
+  if (!SAMPLE_RATES.includes(info.sampleRate)) {
+    out.push({ text: `Sample rate is ${thin(info.sampleRate)} Hz. Supported: ${SAMPLE_RATES.map(kHz).join(', ')} kHz.`,
+      fix: 'Change the interface rate (on macOS: Audio MIDI Setup), then Re-open audio.' });
+  } else if (allowedRates && !allowedRates.includes(info.sampleRate)) {
+    out.push({ text: `The device runs at ${thin(info.sampleRate)} Hz; the safety profile currently allows ${allowedRatesText(allowedRates)}.`,
+      fix: 'Set the device to an allowed rate in your system\u2019s audio settings (on macOS: Audio MIDI Setup → your device → Format), then Re-open audio.' });
   } else {
     const measuredAt = Object.values(state.measurements || {}).map((m) => m && m.sampleRate).find(Boolean);
     if (measuredAt && measuredAt !== info.sampleRate) {

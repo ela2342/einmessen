@@ -284,7 +284,7 @@ export function createMeasureService({ store, audio, db, toast, getEngine, getLa
       if (handle.active()) handle.end();
       if (!run || run.ctl !== ctl) return;   // already discarded by STOP
       run = null;
-      setMeasure((x) => ({ ...x, phase: 'idle', progress: null, errors: { ...x.errors, [positionId]: { code: e.code || 'error', message: e.message } } }));
+      setMeasure((x) => ({ ...x, phase: 'idle', progress: null, errors: { ...x.errors, [positionId]: { code: e.code || 'error', message: e.message, ...(e.details ? { details: e.details } : {}) } } }));
       return;
     }
     if (handle.active()) handle.end();

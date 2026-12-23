@@ -283,6 +283,8 @@ test('E-70c ladder texts (ux-spec v1.47 §5.6): stop codes carry their numbers; 
   assert.match(L.ladderAbortText({ code: 'ladder-no-signal', channel: 1, levelDbfs: -40 }, nameOf).text, /no sound from Main R reached the mic at −40 dBFS/);
   assert.equal(L.ladderAbortText({ code: 'noisy-room', channel: 1 }, nameOf).channel, 1);
   assert.deepEqual(L.ladderVerdictText({ verdict: 'ok', marginDb: 18.44, confirmed: true }), { ok: true, text: '✓ confirmed · 18 dB above room noise' });
+  assert.equal(L.ladderVerdictText({ verdict: 'ok', marginDb: 18.44, confirmed: true, confirmedDbfs: -28 }).text, '✓ confirmed at −28 dBFS · 18 dB above room noise');
+  assert.equal(L.levelAboveConfirmedText({ levelDbfs: -25, driver: 'Sub', confirmedDbfs: -28, marginDb: 31.6 }), '✕ Not started: −25 dBFS is above what the level ladder confirmed for Sub (−28 dBFS), which already gives 32 dB above the room noise. Lower the level to −28 dBFS. If a region of the result is still noisy (often the deep bass), use more blocks instead of more level.');
   assert.deepEqual(L.ladderVerdictText({ verdict: 'chain-too-quiet', marginDb: 6.1, confirmed: false }), { ok: false, text: '✕ too quiet' });
   assert.equal(L.ladderVerdictText({ verdict: 'ladder-nonlinear' }).text, '✕ not in step');
   assert.equal(L.ladderVerdictText(undefined), null);
