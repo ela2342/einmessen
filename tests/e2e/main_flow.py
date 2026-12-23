@@ -289,7 +289,7 @@ def main():
         # BUG-042: a manual-alignment key that matches no driver is shown with a warning and a Remove (never silently ignored).
         # The stale key is planted through the design service (as an older session would carry it); the rest are real clicks.
         page.evaluate("location.hash = '#/design'"); page.wait_for_timeout(800)
-        vid = page.evaluate("async () => { const { store, services } = await import('/src/ui/context.js'); const sel = store.get().design?.selectedId; const d = (sel && store.get().designs[sel]) || Object.values(store.get().designs || {})[0];   // the inspector shows the selected variant"
+        vid = page.evaluate("async () => { const { store, services } = await import('/src/ui/context.js'); const sel = store.get().design?.selectedId; const d = (sel && store.get().designs[sel]) || Object.values(store.get().designs || {})[0];"
                             " services.design.setParam(d.id, 'alignment.manual.ghost', { delaySamples: 24, polarity: 1 }); return d.id; }")
         page.wait_for_timeout(400)
         head = page.get_by_role("button", name="Manual alignment parameters")

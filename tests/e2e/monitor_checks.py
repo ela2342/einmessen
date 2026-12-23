@@ -88,7 +88,14 @@ DIFF_SPEC = {
     "label": "≈ magnitude from programme · not a measurement",
     "info": "Approximate magnitude from programme (power ratio): no phase, no coherence, biased by room noise and reverb.",
     "warn_none": "! no room-noise reference: noisy bands aren't hidden",
-    "warn_interim": "! noisy bands aren't hidden yet (Diff needs its own noise reference, coming)",
+    "warn_interim": "! noisy bands aren't hidden yet (Diff needs its own noise reference, coming)",   # pre-BUG-044, superseded
+    # BUG-044 (worker-ui, 2026-12-23): the chip follows the live ambient; ux-spec §10.2.4 to be updated (asked the UX specialist)
+    "warn_session": "! room noise not recorded in this audio session: noisy bands aren't hidden",
+    "link_session": "Re-record it in Setup (music off)",
+    "warn_stale_re": r"^! noise reference out of date( \(.+ ago\))?: noisy bands may show$",
+    "link_stale": "Record it again in Setup (music off)",
+    "setup_missing": "! Recorded in an earlier audio session: record it again (music off) so the dashboard Diff can hide noisy bands.",
+    "setup_stale": "! Older than 30 min: record it again (music off), the room may have changed.",
     "link": "Record it in Setup (music off)",
 }
 norm = lambda t: " ".join((t or "").replace("’", "'").split())
@@ -160,12 +167,14 @@ def diff_checks(page):
         if not page.get_by_test_id("record-noise").is_visible():
             sec.locator(".setup-toggle").click()
         page.wait_for_function("() => { const e = document.querySelector('[data-testid=record-noise]'); return e && e.getAttribute('aria-disabled') !== 'true'; }", timeout=10000)
+        page.evaluate("async () => { window.__qeStore = (await import('/src/ui/context.js')).store; window.__qeOut = new Set(); const os = document.querySelector('[data-testid=output-status]');"
+                      " new MutationObserver(() => window.__qeOut.add(os.dataset.outputState)).observe(os, { attributes: true }); }")
         page.get_by_test_id("record-noise").click()
-        page.evaluate("async () => { window.__qeStore = (await import('/src/ui/context.js')).store; }")
         try:   # a SYNC predicate: an async one returns a (truthy) Promise and never waits
             page.wait_for_function("() => !!window.__qeStore.get().session.roomNoise", timeout=40000, polling=500)
         except Exception:
             raise RuntimeError("room noise was not recorded: " + str(page.evaluate("() => window.__qeStore.get().roomNoiseRec")))
+        rec_states = set(page.evaluate("() => [...window.__qeOut]"))
         trace = [("after record", page.evaluate("async () => { const { store } = await import('/src/ui/context.js'); return !!store.get().session.roomNoise; }"))]
         page.wait_for_timeout(1000); trace.append(("+1 s", page.evaluate("async () => { const { store } = await import('/src/ui/context.js'); return !!store.get().session.roomNoise; }")))
         if not page.get_by_test_id("programme-input").count() or not page.get_by_test_id("programme-input").is_visible():
@@ -186,7 +195,17 @@ def diff_checks(page):
         dbg = page.evaluate("async () => { const { store } = await import('/src/ui/context.js'); const s = store.get().session; return { roomNoise: !!s.roomNoise, sid: s.id }; }")
         chipw = page.get_by_test_id("dash-diff-noref")
         wtxt = norm(chipw.inner_text()) if chipw.count() else ""
-        check("Diff: with a Setup room-noise reference, the interim chip, without a link", wtxt == norm(DIFF_SPEC["warn_interim"]) and page.get_by_test_id("dash-diff-to-noise").count() == 0, f"{wtxt!r} (session roomNoise {dbg}; trace {trace})")
+        check("BUG-044: room noise recorded in this audio session → the Diff reference is current: no warning chip", chipw.count() == 0, f"{wtxt!r} (session roomNoise {dbg})")
+        check("BUG-044: recording the room noise played nothing", "playing" not in rec_states, str(sorted(x for x in rec_states if x)))
+        page.evaluate("location.hash = '#/setup'"); page.wait_for_timeout(300)
+        check("BUG-044: Setup shows no re-record prompt while the reference is current", page.get_by_test_id("noise-rerecord").count() == 0)
+        stored = page.evaluate("""async () => { const { store, services } = await import('/src/ui/context.js'); const id = store.get().session.id;
+          const s = (await services.db.sessions.list()).find((x) => x.id === id); const rn = s && s.roomNoise;
+          const arrays = []; const walk = (o, p) => { if (!o || typeof o !== 'object') return; if ((ArrayBuffer.isView(o) || Array.isArray(o)) && o.length > 64) { arrays.push(p + ':' + o.length); return; }
+            for (const [k, v] of Object.entries(o)) walk(v, p + '.' + k); }; walk(rn, 'roomNoise');
+          return { keys: rn ? Object.keys(rn) : null, arrays, bytes: JSON.stringify(rn || null).length }; }""")
+        check("BUG-044: the session in IndexedDB keeps only the room-noise summary (≤ 1/3-oct bands, nothing per FFT bin)", stored["keys"] and not stored["arrays"] and stored["bytes"] < 4000, str(stored))
+        page.evaluate("location.hash = '#/dashboard'"); page.get_by_test_id("dash-diff").wait_for(state="visible", timeout=10000)
     chip = page.get_by_test_id("dash-diff")
     chip.click(); page.wait_for_timeout(400)
     check("Diff: toggling it off restores the RTA", page.get_by_test_id("dash-diff-plot").count() == 0 and "fft rta" in panel_title(page).lower(), repr(panel_title(page)))   # exact title: checked above
@@ -198,36 +217,84 @@ def diff_checks(page):
           and page.get_by_test_id("dash-diff-plot").count() == 0 and "fft rta" in panel_title(page).lower())
 
 
-def diff_stale_check(browser):
-    """§10.2.4 stale chip: '! noise reference out of date: noisy bands may show' + the Setup link. The live worker's ambient
-    is aged by the sim-only ?ambientAgeS=1900 (worker-engine, BUG-044). Until worker-ui's BUG-044 UI side captures the Diff
-    ambient itself, the capture is triggered through the live pipeline (test setup); the chip is then judged in the UI."""
-    page = browser.new_context(viewport={"width": 1280, "height": 900}).new_page()
-    page.goto(f"{BASE}/index.html?audio=sim&simspeed=1&ambientAgeS=1900")
-    page.get_by_test_id("create-session").click(); page.wait_for_url("**#/setup"); assert_sim(page)
+def _setup_audio_programme(page):
     page.wait_for_function(f"() => ({ENABLED})('open-audio')", timeout=15000); page.get_by_test_id("open-audio").click()
     page.wait_for_timeout(500)
     if not page.get_by_test_id("programme-input").count() or not page.get_by_test_id("programme-input").is_visible():
         page.get_by_test_id("setup-devices").locator(".setup-toggle").click()
     line = page.evaluate("async () => { const { store } = await import('/src/ui/context.js'); const a = store.get().audio; return a.devices.inputs.find((x) => x.id !== a.selected.inputId && x.label !== a.devices.outputs.find((o) => o.id === a.selected.outputId)?.label)?.id; }")
     page.get_by_test_id("programme-device").select_option(line)
-    page.get_by_role("group", name="Programme channels").get_by_role("button", name="1", exact=True).click()
+    b = page.get_by_role("group", name="Programme channels").get_by_role("button", name="1", exact=True)
+    if b.get_attribute("aria-pressed") != "true":
+        b.click()
     page.get_by_test_id("programme-open").click(); page.get_by_test_id("programme-state").wait_for(state="visible", timeout=5000)
-    ui_capture = page.evaluate("() => !!document.querySelector('[data-testid*=diff-ambient], [data-testid*=capture-ambient]')")
-    page.evaluate("async () => { const { services } = await import('/src/ui/context.js'); window.__amb = await services.live.engineLive.captureAmbient(2); }")
+
+
+def _record_noise_ui(page):
+    page.evaluate("location.hash = '#/setup'")
+    sec = page.get_by_test_id("setup-noise")
+    if not page.get_by_test_id("record-noise").is_visible():
+        sec.locator(".setup-toggle").click()
+    page.wait_for_function(f"() => ({ENABLED})('record-noise')", timeout=15000)
+    page.evaluate("async () => { window.__qeStore = (await import('/src/ui/context.js')).store; }")
+    page.get_by_test_id("record-noise").click()
+    page.wait_for_function("() => !!window.__qeStore.get().session.roomNoise && window.__qeStore.get().roomNoiseRec?.phase !== 'recording'", timeout=40000, polling=500)
+
+
+def _diff_chip(page):
     page.evaluate("location.hash = '#/dashboard'")
     chip = page.get_by_test_id("dash-diff"); chip.wait_for(state="visible", timeout=10000)
     page.wait_for_function("() => document.querySelector('[data-testid=dash-diff]')?.getAttribute('aria-disabled') !== 'true'", timeout=15000)
-    chip.click()
+    if chip.get_attribute("aria-pressed") != "true":
+        chip.click()
     page.get_by_test_id("dash-diff-plot").wait_for(state="visible", timeout=90000)
     page.wait_for_timeout(1500)
-    w = page.get_by_test_id("dash-diff-noref")
-    wtxt = norm(w.inner_text()) if w.count() else ""
-    link = page.get_by_test_id("dash-diff-to-noise")
-    check("Diff: a stale noise reference shows '! noise reference out of date: noisy bands may show' + the Setup link",
-          wtxt == norm("! noise reference out of date: noisy bands may show") and link.count() == 1 and norm(link.inner_text()) == DIFF_SPEC["link"],
-          f"{wtxt!r} (ambient capture via {'UI' if ui_capture else 'the live pipeline, test setup'})")
-    page.context.close()
+    w, link = page.get_by_test_id("dash-diff-noref"), page.get_by_test_id("dash-diff-to-noise")
+    return (norm(w.inner_text()) if w.count() else ""), (norm(link.inner_text()) if link.count() else None)
+
+
+def _setup_prompt(page):
+    page.evaluate("location.hash = '#/setup'")
+    sec = page.get_by_test_id("setup-noise")
+    if not page.get_by_test_id("record-noise").is_visible():
+        sec.locator(".setup-toggle").click()
+    page.wait_for_timeout(300)
+    p = page.get_by_test_id("noise-rerecord")
+    return norm(p.inner_text()) if p.count() else ""
+
+
+def diff_stale_check(browser):
+    """BUG-044 states through the UI only: 'stale' (sim-only ?ambientAgeS=1900, worker-engine) and 'missing' (room noise
+    recorded in an earlier audio session: same session reopened after a reload). Setup prompt + Diff chip for each."""
+    ctx = browser.new_context(viewport={"width": 1280, "height": 900})
+    page = ctx.new_page()
+    page.goto(f"{BASE}/index.html?audio=sim&simspeed=1&ambientAgeS=1900")
+    page.get_by_test_id("create-session").click(); page.wait_for_url("**#/setup"); assert_sim(page)
+    _setup_audio_programme(page)
+    _record_noise_ui(page)
+    sp = _setup_prompt(page)
+    check("BUG-044 (stale): Setup asks to record again", sp == norm(DIFF_SPEC["setup_stale"]), repr(sp))
+    wtxt, link = _diff_chip(page)
+    check("BUG-044 (stale): Diff chip 'noise reference out of date … noisy bands may show' + a Setup link", re.match(DIFF_SPEC["warn_stale_re"], wtxt) is not None and link == DIFF_SPEC["link_stale"], f"{wtxt!r} / {link!r}")
+    # 'missing': reopen the same session without the age hook → the live worker has no ambient for this audio session
+    page.goto(f"{BASE}/index.html?audio=sim&simspeed=1")
+    page.get_by_test_id("continue-session").click(); page.wait_for_url("**#/**"); assert_sim(page)
+    page.evaluate("location.hash = '#/setup'")
+    _setup_audio_programme(page)
+    page.wait_for_timeout(3000)                                       # give the live worker time to report its (missing) ambient
+    sp = _setup_prompt(page)
+    wtxt, link = _diff_chip(page)
+    sp2 = _setup_prompt(page)
+    check("BUG-044 (missing): Setup says the room noise is from an earlier audio session (without visiting the dashboard first)", sp == norm(DIFF_SPEC["setup_missing"]),
+          f"before the dashboard: {sp!r}; after it: {sp2!r}")
+    check("BUG-044 (missing): Diff chip 'room noise not recorded in this audio session' + 'Re-record it in Setup (music off)'",
+          wtxt == norm(DIFF_SPEC["warn_session"]) and link == DIFF_SPEC["link_session"], f"{wtxt!r} / {link!r}")
+    # recording it again in this session clears both
+    _record_noise_ui(page)
+    sp = _setup_prompt(page)
+    wtxt, link = _diff_chip(page)
+    check("BUG-044: re-recording in this audio session clears the Setup prompt and the Diff chip", sp == "" and wtxt == "" and link is None, f"{sp!r} / {wtxt!r}")
+    ctx.close()
 
 
 def main():
