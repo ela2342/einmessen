@@ -79,6 +79,55 @@ def probe_hatch(page):
     return (ro, r, full, len(rects)) if ro is not None else None
 
 
+DIFF_LABEL_SPEC = "≈ magnitude from programme (power ratio) — no phase, no coherence, biased by room noise and reverb"   # ux-spec §10.2
+
+
+def diff_checks(page):
+    """§10.2 Diff (P1): disabled with a reason until a programme input is open → waiting text → plot with a dB axis and the
+    spec label → toggling off (or closing the programme input) restores the RTA. Texts from ux-spec §10.2, not the build."""
+    page.evaluate("location.hash = '#/dashboard'")
+    chip = page.get_by_test_id("dash-diff"); chip.wait_for(state="visible", timeout=10000)
+    reason = chip.get_attribute("data-tip-reason") or ""
+    check("Diff: disabled with a reason until a programme input is open", chip.get_attribute("aria-disabled") == "true" and "programme input" in reason.lower(), reason)
+    # open the programme input in Setup (sim line input, channel 1)
+    page.evaluate("location.hash = '#/setup'")
+    if not page.get_by_test_id("programme-input").count() or not page.get_by_test_id("programme-input").is_visible():
+        page.get_by_test_id("setup-devices").locator(".setup-toggle").click()
+    pi = page.get_by_test_id("programme-input"); pi.wait_for(state="visible", timeout=5000)
+    line = page.evaluate("async () => { const { store } = await import('/src/ui/context.js'); const a = store.get().audio; return a.devices.inputs.find((x) => x.id !== a.selected.inputId && x.label !== a.devices.outputs.find((o) => o.id === a.selected.outputId)?.label)?.id; }")
+    page.get_by_test_id("programme-device").select_option(line)
+    page.get_by_role("group", name="Programme channels").get_by_role("button", name="1", exact=True).click()
+    page.get_by_test_id("programme-open").click()
+    page.get_by_test_id("programme-state").wait_for(state="visible", timeout=5000)
+    page.evaluate("location.hash = '#/dashboard'")
+    chip = page.get_by_test_id("dash-diff"); chip.wait_for(state="visible", timeout=10000)
+    page.wait_for_function("() => document.querySelector('[data-testid=dash-diff]')?.getAttribute('aria-disabled') !== 'true'", timeout=15000)
+    chip.click()
+    wait = page.get_by_test_id("dash-diff-wait")
+    saw_wait = False
+    try:
+        wait.wait_for(state="visible", timeout=3000); saw_wait = True
+    except Exception:
+        pass
+    wt = wait.inner_text() if saw_wait else ""
+    check("Diff: first a waiting text that names the long average (≥ 10 s, ux-spec §10.2)", saw_wait and re.search(r"\b(1\d|[2-9]\d)\s*s\b", wt) is not None, wt[:140])
+    page.get_by_test_id("dash-diff-plot").wait_for(state="visible", timeout=90000)
+    head = page.locator(".diff-head").text_content()                    # textContent: CSS uppercases the title
+    unit_db = page.evaluate("[...document.querySelectorAll('[data-testid=dash-diff-plot] canvas')].length > 0") and re.search(r"\bdB(?!FS)", head) is not None
+    check("Diff: then the plot, on a dB axis (not dBFS)", unit_db, head.replace("\n", " "))
+    label = page.locator("[data-testid=dash-diff-label]").text_content() if page.get_by_test_id("dash-diff-label").count() else ""
+    check("Diff: the trace label is the ux-spec text", DIFF_LABEL_SPEC in label.replace("\n", " "), f"shown: {label.replace(chr(10), ' ')[:160]!r}")
+    chip.click(); page.wait_for_timeout(400)
+    check("Diff: toggling it off restores the RTA", page.get_by_test_id("dash-diff-plot").count() == 0 and "RTA" in page.locator(".diff-head").inner_text(), page.locator(".diff-head").inner_text()[:60])
+    # closing the programme input: Diff disabled again, RTA shown
+    chip.click()
+    page.evaluate("location.hash = '#/setup'")
+    page.get_by_test_id("programme-close").click()
+    page.evaluate("location.hash = '#/dashboard'"); page.get_by_test_id("dash-diff").wait_for(state="visible", timeout=10000); page.wait_for_timeout(400)
+    check("Diff: closing the programme input disables Diff and restores the RTA", page.get_by_test_id("dash-diff").get_attribute("aria-disabled") == "true"
+          and page.get_by_test_id("dash-diff-plot").count() == 0 and "RTA" in page.locator(".diff-head").inner_text())
+
+
 def main():
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True, args=["--mute-audio", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"])
@@ -229,6 +278,10 @@ def main():
                   ro is not None and 9500 <= ro <= 10600 and r["w"] > 0 and full_height,
                   f"edge at canvas x={r['x']:.1f} → readout {ro} Hz; rect {r['w']:.0f}×{r['h']:.0f} px (axis-aligned, {n} draws, same height each draw: {full_height})")
         page.screenshot(path="tests/reports/e2e/monitor-after-run.png", full_page=False) if os.path.isdir("tests/reports/e2e") else None
+        try:
+            diff_checks(page)
+        except Exception as e:
+            check("Diff checks: completed", False, f"{type(e).__name__}: {str(e).splitlines()[0][:200]}")
         browser.close()
     failed = [r for r in results if not r[1]]
     print(f"\nBUG-015/016/021/022 monitor checks: {len(results) - len(failed)}/{len(results)} checks passed")
