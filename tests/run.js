@@ -170,14 +170,15 @@ function nodeTests(dir) {
 
 
 // Failing test names for the summary and tests/reports/flakes.log (team-lead 2026-12-23: make intermittent failures traceable).
-const FAILURES = [];
+const FAILURES = [], TODOS = [];
 function collectTapFailures(tier, file) {
   let txt = '';
   try { txt = readFileSync(file, 'utf8'); unlinkSync(file); } catch { return; }
   const lines = txt.split('\n');
   for (let i = 0; i < lines.length; i++) {
+    if (/^\s*(not )?ok \d+ - .*# TODO\b/.test(lines[i])) { TODOS.push({ tier, name: lines[i].replace(/^\s*(not )?ok \d+ - /, '') }); continue; }   // todo ≠ failure
     const m = /^\s*not ok \d+ - (.*)$/.exec(lines[i]);
-    if (!m) continue;
+    if (!m || /# SKIP\b/.test(m[1])) continue;
     let loc = '', why = '';
     for (let j = i + 1; j < Math.min(lines.length, i + 40) && !/^\s*(not )?ok \d+ /.test(lines[j]); j++) {
       const l = /location: '([^']+)'/.exec(lines[j]); if (l && !loc) loc = l[1].replace(ROOT + '/', '').replace(/:\d+$/, '');
@@ -196,7 +197,7 @@ function logFlakes() {
 }
 
 let sel = process.argv.slice(2);
-if (!sel.length || sel.includes('all')) sel = TIERS;
+if (!sel.length || sel.includes('all')) sel = [...TIERS, ...sel.filter((t) => EXTRA_TIERS.includes(t))];   // `all e2e` = all + e2e
 const unknown = sel.filter((t) => !TIERS.includes(t) && !EXTRA_TIERS.includes(t));
 if (unknown.length) { console.error(`unknown tier(s): ${unknown.join(', ')}; use ${[...TIERS, ...EXTRA_TIERS].join('|')}|all`); process.exit(2); }
 
@@ -208,6 +209,10 @@ for (const t of sel) {
 }
 console.log('\n=== summary ===');
 for (const r of results) console.log(`${r.status === 0 ? 'PASS ' : r.status === EMPTY ? 'EMPTY' : 'FAIL '} ${r.t.padEnd(7)} ${r.s} s`);
+if (TODOS.length) {
+  console.log(`\ntodo: ${TODOS.length}`);
+  for (const t of TODOS) console.log(`  [${t.tier}] ${t.name}`);
+}
 if (FAILURES.length) {
   console.log('\nfailing tests:');
   for (const f of FAILURES) console.log(`  [${f.tier}] ${f.name}`);
