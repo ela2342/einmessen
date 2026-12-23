@@ -3,7 +3,11 @@
 // attach(adapter) follows the adapter: mic stream on 'open' (adapter.livePort()), programme stream on 'programme-open'
 // (adapter.programmePort(), §13.2 analysis only), both stop on close. Nothing here touches Worker at module load.
 
-import { LiveCore, LIVE_LAYERS, PROGRAMME_LAYERS } from './live.js';
+import { LiveCore, LIVE_LAYERS, PROGRAMME_LAYERS, ambientAgeFromSearch } from './live.js';
+import { audioMode } from '../io/audio-mode.js';
+
+// QE sim-only test lever, read once from the page URL (ignored unless audio=sim)
+const AMBIENT_AGE_MS = ambientAgeFromSearch(globalThis.location?.search ?? '', audioMode());
 import { ProgrammeCore } from './programme.js';
 
 export function createLive({ mode = 'worker' } = {}) {
@@ -23,8 +27,8 @@ export function createLive({ mode = 'worker' } = {}) {
   const isProg = (o) => PROGRAMME_LAYERS.includes(o.layer);
   function start(port, rate) {
     fs = rate;
-    if (worker) { worker.postMessage({ op: 'start', fs: rate, port }, [port]); if (micCal) worker.postMessage({ op: 'setMicCal', micCal }); return; }
-    core = new LiveCore({ fs: rate, emit: deliver });
+    if (worker) { worker.postMessage({ op: 'start', fs: rate, port, ambientAgeOffsetMs: AMBIENT_AGE_MS }, [port]); if (micCal) worker.postMessage({ op: 'setMicCal', micCal }); return; }
+    core = new LiveCore({ fs: rate, emit: deliver, ambientAgeOffsetMs: AMBIENT_AGE_MS });
     for (const [id, o] of opts) if (!isProg(o)) core.subscribe(id, o);
     core.setMicCal(micCal);
     core.link(prog);

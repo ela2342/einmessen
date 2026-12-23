@@ -18,8 +18,9 @@ const wallNow = () => globalThis.performance?.now?.() ?? Date.now();
 
 export class LiveCore {
   /** emit(subId, event) is called with transferable-friendly plain objects. */
-  constructor({ fs, emit }) {
-    this.fs = fs; this.emit = emit;
+  /** ambientAgeOffsetMs: QE test lever (sim only, see ambientAgeFromSearch): the held ambient is dated this far back. */
+  constructor({ fs, emit, ambientAgeOffsetMs = 0 }) {
+    this.fs = fs; this.emit = emit; this.ambientAgeOffsetMs = Math.max(0, ambientAgeOffsetMs || 0);
     const { nLF } = rtaSizes(fs);
     this.ring = new Float64Array(nLF + 8192); this.head = 0; this.filled = 0;
     this.subs = new Map(); this.nextFrame = null; this.dropped = 0; this.sinceHop = 0; this.hop = Math.round(fs / 15);
@@ -132,7 +133,7 @@ export class LiveCore {
       }
       if (job.n >= job.need && job.frames > 0) {
         this.ambientJobs.delete(job);
-        this.ambient = { PL: job.PL.map((v) => v / job.frames), PH: job.PH.map((v) => v / job.frames), atMs: Date.now(), seconds: job.seconds,
+        this.ambient = { PL: job.PL.map((v) => v / job.frames), PH: job.PH.map((v) => v / job.frames), atMs: Date.now() - this.ambientAgeOffsetMs, seconds: job.seconds,
                          dbfsRms: 10 * Math.log10(Math.max(job.ss / job.n, 1e-300)), fs: this.fs };
         this.ambientCache = new Map();
         job.resolve(this.#ambientSummary());
@@ -169,4 +170,17 @@ export class LiveCore {
     }
     this.dropped = 0;
   }
+}
+
+/**
+ * QE test lever (BUG-044 E2E): `?ambientAgeS=<0…86400>` dates the captured ambient that many seconds back, ONLY when the
+ * page runs with audio=sim (ignored in live/off/node), like ?liveIdleS. Pure: → milliseconds or 0.
+ */
+export function ambientAgeFromSearch(search, mode) {
+  if (mode !== 'sim' || typeof search !== 'string') return 0;
+  let v;
+  try { v = new URLSearchParams(search.split('#')[0].replace(/^\?/, '')).getAll('ambientAgeS'); } catch { return 0; }
+  if (v.length !== 1 || !/^\d+$/.test(v[0])) return 0;
+  const sec = Number(v[0]);
+  return sec <= 86400 ? sec * 1000 : 0;
 }

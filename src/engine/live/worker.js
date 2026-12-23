@@ -15,7 +15,7 @@ self.onmessage = ({ data: m }) => {
   try {
     if (m.op === 'start') {
       port?.close?.();
-      core = new LiveCore({ fs: m.fs, emit });
+      core = new LiveCore({ fs: m.fs, emit, ambientAgeOffsetMs: m.ambientAgeOffsetMs ?? 0 });
       for (const [id, o] of subs) if (!isProg(o)) core.subscribe(id, o);
       core.setMicCal(micCal); core.link(prog);
       port = m.port;

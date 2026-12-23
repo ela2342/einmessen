@@ -180,3 +180,15 @@ test('architect §13.2 (static): the programme worklet has 0 outputs, is never c
   assert.doesNotMatch(body, /watchdog-port/);
   assert.doesNotMatch(body, /\b(master|gate|destination)\b/);
 });
+
+test('?ambientAgeS= (QE, BUG-044 E2E): only under audio=sim; a dated ambient reads stale', async () => {
+  const { ambientAgeFromSearch } = await import('../../../src/engine/live/live.js');
+  assert.equal(ambientAgeFromSearch('?audio=sim&ambientAgeS=1900', 'sim'), 1900000);
+  for (const [q, m] of [['?audio=live&ambientAgeS=1900', 'live'], ['?ambientAgeS=1900', 'off'], ['?ambientAgeS=1900', 'node'], ['?audio=sim&ambientAgeS=-5', 'sim'],
+    ['?audio=sim&ambientAgeS=1e4', 'sim'], ['?audio=sim&ambientAgeS=99999', 'sim'], ['?audio=sim&ambientAgeS=1&ambientAgeS=2', 'sim']]) assert.equal(ambientAgeFromSearch(q, m), 0, `${q} ${m}`);
+  const core = new LiveCore({ fs, emit: () => {}, ambientAgeOffsetMs: 1900000 });
+  const p = core.captureAmbient(2), y = white(fs * 4, 0.01, 7);
+  for (let o = 0; o < y.length; o += 4096) core.push(o, y.subarray(o, Math.min(y.length, o + 4096)));
+  await p;
+  assert.equal(core.ambientStatus(), 'stale');
+});
