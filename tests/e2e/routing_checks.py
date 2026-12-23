@@ -10,6 +10,8 @@ high-pass in the governor-checked provenance AND in the bytes (energy below HP/2
 """
 import json, math, os, re, sys, time
 from playwright.sync_api import sync_playwright
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from owner_rig import create_session
 
 BASE = os.environ.get("E2E_BASE", "http://127.0.0.1:8766")
 URL = f"{BASE}/index.html?audio=sim&simspeed=20"
@@ -91,7 +93,7 @@ def band_energy(x, fs, f1, f2, n=4096):
 
 def setup_page(page):
     page.goto(URL)
-    page.get_by_test_id("create-session").click()
+    create_session(page)
     page.wait_for_url("**#/setup")
     assert_sim(page)
     # BUG-046: a NEW session starts without any routing (no owner default) — judged before anything else

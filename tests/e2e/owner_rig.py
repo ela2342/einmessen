@@ -73,3 +73,17 @@ def load_owner_rig(page):
     if not is_owner_rig(t):
         raise RuntimeError("owner rig not reached: " + json.dumps({"drivers": [(d["name"], d["way"], d["out"]) for d in t["drivers"]], "edges": [(e["kind"], e["fcHz"]) for e in t["edges"]]}))
     return t
+
+
+def create_session(page, name=None):
+    """Create a new session with a DISTINCT name (team-lead 2026-12-23: worker-ui's sim session collided with a QE one by
+    the default "Venue <date>" name). Default: "QE e2e <script> <HH:MM:SS>"."""
+    import datetime, os, sys
+    if name is None:
+        script = os.path.splitext(os.path.basename(sys.argv[0] or "e2e"))[0]
+        name = f"QE e2e {script} {datetime.datetime.now():%H:%M:%S}"
+    field = page.get_by_test_id("new-session-name")
+    field.wait_for(state="visible", timeout=15000)
+    field.fill(name)
+    page.get_by_test_id("create-session").click()
+    return name

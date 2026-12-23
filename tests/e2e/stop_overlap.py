@@ -13,7 +13,7 @@ SIMULATED mode only (?audio=sim, real-time sim speed so the states last long eno
 import os, re, sys
 from playwright.sync_api import sync_playwright
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from owner_rig import load_owner_rig
+from owner_rig import load_owner_rig, create_session
 
 BASE = os.environ.get("E2E_BASE", "http://127.0.0.1:8766")
 URL = f"{BASE}/index.html?audio=sim&simspeed=1"
@@ -131,7 +131,7 @@ def main():
         browser = p.chromium.launch(headless=True, args=["--mute-audio", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"])
         page = browser.new_context(viewport={"width": 1280, "height": 800}).new_page()
         page.goto(URL)
-        page.get_by_test_id("create-session").click()
+        create_session(page)
         page.wait_for_url("**#/setup")
         load_owner_rig(page)                                       # BUG-046: new sessions start without routing
         assert_sim(page)

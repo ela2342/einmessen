@@ -12,7 +12,7 @@ shown level equals the playing program's level (±0.05 dB) and is never above it
 import os, re, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from playwright.sync_api import sync_playwright
-from owner_rig import load_owner_rig
+from owner_rig import load_owner_rig, create_session
 
 BASE = os.environ.get("E2E_BASE", "http://127.0.0.1:8766")
 URL = f"{BASE}/index.html?audio=sim&simspeed=1"
@@ -36,7 +36,7 @@ def main():
         browser = p.chromium.launch(headless=True, args=["--mute-audio", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"])
         page = browser.new_context(viewport={"width": 1440, "height": 900}).new_page()
         page.goto(URL)
-        page.get_by_test_id("create-session").click(); page.wait_for_url("**#/setup")
+        create_session(page); page.wait_for_url("**#/setup")
         if not page.get_by_text("Simulated room (no sound)").first.is_visible():
             raise SystemExit("ABORT: not in simulated mode")
         load_owner_rig(page)

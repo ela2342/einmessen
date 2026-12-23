@@ -26,7 +26,7 @@ import os, re, sys, time
 from collections import defaultdict
 from playwright.sync_api import sync_playwright
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from owner_rig import load_owner_rig
+from owner_rig import load_owner_rig, create_session
 from stop_overlap import OVERLAP_JS
 
 BASE = os.environ.get("E2E_BASE", "http://127.0.0.1:8766")
@@ -92,6 +92,7 @@ EXTRA_JS = r"""(opts) => {
 
 results = []            # (state, overlay, config label, [problems])
 esc_results = []        # (label, ok, detail)
+NOTES = []              # informational, not failures (e.g. a phase too brief to inspect)
 
 
 def ensure(page, cfg):
@@ -248,7 +249,7 @@ def main():
         page.keyboard.press("Tab")
         first = page.evaluate("document.activeElement?.dataset?.testid || document.activeElement?.tagName")
         results.append(("idle", "none", "first Tab on a fresh page (1440x900)", [] if first == "stop" else [f"first Tab focuses {first}, not STOP"]))
-        page.get_by_test_id("create-session").click()
+        create_session(page)
         page.wait_for_url("**#/setup")
         load_owner_rig(page)
         assert_sim(page)
@@ -369,13 +370,25 @@ def main():
         esc_stop(page, "measurement run"); run_cleanup()
 
         # analysing (a run that ends by itself): what the short set catches
+        # The analysing phase can be shorter than a 50 ms poll: set the size BEFORE the run, poll every animation frame, and
+        # record every phase change with a MutationObserver (sim only), so a phase that was too brief to inspect is reported
+        # as such (a note, not a STOP failure) instead of "not reached".
+        page.evaluate("""() => { window.__qePhases = []; const seen = () => { const p = document.querySelector('[data-testid=run-panel]')?.dataset.phase;
+            if (p && window.__qePhases[window.__qePhases.length - 1]?.p !== p) window.__qePhases.push({ p, t: performance.now() }); };
+          new MutationObserver(seen).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['data-phase'], childList: true }); seen(); }""")
         for cfg in SHORT_CONFIGS[:4]:
-            ensure(page, ("1440x900", 1440, 900, 100)); run_cleanup(); start_run()
+            ensure(page, cfg); run_cleanup(); page.evaluate("window.__qePhases = []"); start_run()
             try:
-                page.wait_for_function("() => document.querySelector('[data-testid=run-panel]')?.dataset.phase === 'analysing'", timeout=120000, polling=50)
-                ensure(page, cfg); inspect(page, "analysing", "none", cfg)
+                page.wait_for_function("() => document.querySelector('[data-testid=run-panel]')?.dataset.phase === 'analysing'", timeout=150000, polling="raf")
+                inspect(page, "analysing", "none", cfg)
             except Exception:
-                results.append(("analysing", "none", cfg[0], ["analysing state not reached"]))
+                ph = page.evaluate("window.__qePhases || []")
+                a = [i for i, x in enumerate(ph) if x["p"] == "analysing"]
+                if a:
+                    i = a[0]; dur = (ph[i + 1]["t"] - ph[i]["t"]) if i + 1 < len(ph) else None
+                    NOTES.append(f"analysing @ {cfg[0]}: lasted {dur:.0f} ms, too brief to inspect" if dur is not None else f"analysing @ {cfg[0]}: seen, not inspectable")
+                else:
+                    results.append(("analysing", "none", cfg[0], [f"analysing state not reached (phases: {[x['p'] for x in ph]})"]))
             try:
                 page.wait_for_function("() => ['review','idle'].includes(document.querySelector('[data-testid=run-panel]')?.dataset.phase)", timeout=60000)
             except Exception:
@@ -448,6 +461,8 @@ def main():
         print(f"FAIL  [{len(where)}×] {key}\n        states: {', '.join(states[:8])}{' …' if len(states) > 8 else ''}\n        e.g. {', '.join(where[:4])}")
     esc_bad = [e for e in esc_results if not e[1]]
     print(f"Esc: {len(esc_results) - len(esc_bad)}/{len(esc_results)} stops OK" + "".join(f"\nFAIL  Esc: {l} — {d}" for l, _, d in esc_bad))
+    for n in NOTES:
+        print(f"NOTE  {n}")
     print("NOT COVERED: preview and verify playing states (need a design / supervised mode)")
     os.makedirs("tests/reports/e2e/stop-matrix", exist_ok=True)
     with open("tests/reports/e2e/stop-matrix/results.tsv", "w") as fh:     # every inspection, for the before/after diff

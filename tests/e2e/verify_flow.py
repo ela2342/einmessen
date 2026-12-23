@@ -13,7 +13,7 @@ D-044). Headless Chromium, --mute-audio, real clicks. No device.
 import os, re, sys, time
 from playwright.sync_api import sync_playwright
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from owner_rig import load_owner_rig
+from owner_rig import load_owner_rig, create_session
 
 BASE = os.environ.get("E2E_BASE", "http://127.0.0.1:8766")
 URL = f"{BASE}/index.html?audio=sim&simspeed=50"
@@ -39,7 +39,7 @@ def prepare(page, legacy=False):
     """Session (owner rig via the UI, or legacy = an older session with only a channel map, planted as stored data), safety,
     ladder, 3 kept positions, design (uncalibrated) — the main flow, briefly."""
     page.goto(URL)
-    page.get_by_test_id("create-session").click(); page.wait_for_url("**#/setup"); assert_sim(page)
+    create_session(page); page.wait_for_url("**#/setup"); assert_sim(page)
     if legacy:
         import json as _json
         page.evaluate(f"""async () => {{ const {{ services }} = {CTX}; await services.session.update((s) => ({{ ...s, setup: {{ ...s.setup, topology: null, channels: {_json.dumps(LEGACY_CHANNELS)} }} }})); }}""")

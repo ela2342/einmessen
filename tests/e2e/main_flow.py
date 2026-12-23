@@ -11,7 +11,7 @@ Each check prints PASS/FAIL; exit code 1 on any failure.
 import json, os, sys, time, zipfile, io
 from playwright.sync_api import sync_playwright
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from owner_rig import load_owner_rig
+from owner_rig import load_owner_rig, create_session
 
 BASE = os.environ.get("E2E_BASE", "http://127.0.0.1:8766")
 URL = f"{BASE}/index.html?audio=sim&simspeed=50"
@@ -50,7 +50,7 @@ def main():
         page.on("request", lambda r: external.append(r.url) if not r.url.startswith(BASE) and not r.url.startswith(("data:", "blob:")) else None)
 
         page.goto(URL)
-        tid(page, "create-session").click()
+        create_session(page)
         page.wait_for_url("**#/setup")
         load_owner_rig(page)                                       # BUG-046: new sessions start without routing
         assert_sim(page)

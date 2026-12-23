@@ -10,6 +10,8 @@ nothing under local/ is touched, AD A-19 concerns only the unlock file). Headles
 """
 import os, sys
 from playwright.sync_api import sync_playwright
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from owner_rig import create_session
 
 BASE = os.environ.get("E2E_BASE", "http://127.0.0.1:8766")
 results = []
@@ -26,7 +28,7 @@ def page_with(browser, query, broken):
     if broken:
         page.route("**/src/engine/index.js", lambda r: r.fulfill(status=500, body="injected failure", content_type="text/plain"))
     page.goto(f"{BASE}/index.html{query}")
-    page.get_by_test_id("create-session").click()
+    create_session(page)
     page.wait_for_url("**#/setup")
     page.wait_for_timeout(1500)
     return ctx, page
