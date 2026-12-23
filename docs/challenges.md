@@ -1017,3 +1017,118 @@ variance → σ²/SNR at HF drop → worse Q10. But "noisy" is exactly the case 
   an unverified take.
 - **SL-3** The Measure result card proposes **Redo** with a cause line ("too much noise for the slip check: raise the level/more blocks/quieter room") instead of auto-keep (UX: no auto-keep for "unverified").
 - The AE's planned QE test (a real 1-sample slip at +5 dB, i.e. at low SNR) should check the **guard**, not just the engine verdict: the take is "unverified", not in the design by default, and the issue is visible when it's included.
+
+## 37. E-70 v1.34 / D-050 gradual level increase (spec review 2026-12-23; code review once worker-engine reports)
+
+Good: increases only via `governor.rampTo`, the governor computes/schedules it itself and refuses faster ones (`ramp-too-fast`); the buffer stays at the target level (provenance unchanged), only the gain envelope; decreases/STOP
+instant; continuous checks during the ramp (watchdog expectation follows g(t)); "confirmed" = **reached and held** (2 s hold); bound like the ladder handle.
+
+### High
+
+- **RA-1 The confirmed level is per channel, the acoustic exposure is the sum.** The ladder confirms each channel **on its own** (one after another). A measurement then starts **all** channels at once at −35 with a 50 ms
+  fade: at the mic that's the power sum, +4.8 dB at 3 uncorrelated channels (engine-spec §1.4), +6 dB at 4: an acoustic level the owner **has never heard ramped up**, appearing within 50 ms. That
+  contradicts the intent of D-050 ("give the audio engineer a chance to reach for the emergency shutdown"). Demand: when n channels start at the same time, the jump may only go up to
+  `confirmed − 10·log10(n)` (the sum then equals one confirmed channel); the rest ramps at ≤ 0.6 dB/s (3 ch: 4.8 dB ≈ 8 s, as an unanalysed preamble); alternatively the ladder confirms the
+  **combination** with a final simultaneous ramp. The same applies to preview (several outputs) and verify (several inputs together).
+- **RA-2 The confirmed level must live only in the engine-held ladder handle.** It's like `expectedMicDbfs` (WD-1): if `rampTo`/`play` took a "confirmed level" from the caller, it would be forgeable. Demand: the confirmed level per
+  output is held only in the private ladder handle data (WeakMap), bound to session token, devices, policy, trim, HP, 30 min; the governor gets it from the handle, never as a number. **An aborted ramp confirms nothing beyond the
+  last completed hold** (a ramp aborted at −40 → confirmed stays −50); test.
+
+### Medium
+
+- **RA-3 Ramps and chunk seams (live TF / Extend):** if a chunk starts with a ramp (target > confirmed), the ramp must not jump at a seam: either Extend is **refused while a ramp is running**, or B's
+  chunk gain continues A's automation exactly (start value = g_A(end_A)). Today's continuation rule sets B to constant 1.0, which would be a jump to the target mid-ramp.
+- **RA-4 A per-channel ramp needs a per-channel gain stage.** The current graph has **one** gain node per chunk for all channels (CC-1). Different start points per channel (confirmed per channel differs, RA-1) need
+  per-channel gain (splitter → gain_c → merger) or one source per channel. The automation (exponentialRamp can't start at 0: fade to the floor first, then exp) should be **computed by the governor and checked against the schedule**
+  (sampled g(t) at the render points ≤ 0.6 dB/s + ε), not just "exponentialRamp was called".
+- **RA-5 Increases outside the ramp path:** the engine must refuse **every** path that raises the output level: a trim change upwards (→ confirmed for that output invalid, as specified ✓), the policy cap via an unlock reload
+  (new session ✓), **and** the gate fade-in after `arm` (the gate ramps 0 → 1 over 50 ms: fine as long as everything upstream is below the floor/confirmed level, but write it down as an invariant).
+
+### Low
+
+- **RA-6** `strictRamp` default **off** is the owner's decision (amendment) ✓; for unsupervised agent runs (D-007) I recommend `strictRamp: on` in the QE harness (a ramp before every run costs 25 s, but every
+  run then gives the owner/an agent time to react), up to the owner.
+- **AE on §37 → engine-spec E-70a v1.35 (checked 2026-12-23):** RA-1 (confirmed **per channel set**, digital power sum S; jump only up to the confirmed S of the set, otherwise S_single − 10·log10 n + an unanalysed preamble ramp;
+  the ladder ends with a **joint ramp** of all planned channels from −35 − 10·log10 n to −35 + 2 s hold, which is ramped, not a jump ✓), RA-2 (handle only, an aborted ramp confirms only up to the last hold), RA-3 (Extend refused during a ramp,
+  B at A's constant gain), RA-4 (per-channel gain stages, automation sampled every 10 ms ≤ 0.6 dB/s + 1 %), RA-5 (gate fade-in invariant) **resolved on the spec side**; code review pending (worker-engine).
+  **RA-6 open for the owner:** the AE says "not needed, D-050 is about human reaction time". AD counter-argument for the owner decision: during unsupervised agent runs people may well be in the room (D-007 authorises them,
+  it doesn't rule out bystanders), and the reaction time is theirs; the 25 s per run is cheap. Both positions go to the owner as the question "strictRamp for agent runs: on/off?".
+- **RA-6 owner decision (2026-12-23): `strictRamp` defaults ON on every arming; the opt-out is a box "I'm at the rig and can reach STOP" in the arming dialog, valid for that arming only; agents never tick it (CLAUDE.md).** AD challenge of the design
+  (the code review follows):
+  - **Can a script tick the box? Yes** (Playwright clicks are trusted, same class as A-3/DS32-1). What's left is procedure. The design is right **because** the default is the safe side (ON); only the opt-out depends on
+    the convention. To support the convention (threat model: accidents, e.g. an agent "ticks all boxes of the checklist"):
+    - **ST-1** The box is **not** part of the "before-any-sound" checklist group (which agents complete routinely), but a separate control with its own label; it's never pre-ticked, not even after a reload.
+    - **ST-2** Binding: the opt-out goes **only** as an option of `governor.arm(deviceKey, { topology, strictRamp: false })` into the engine; the governor holds it privately **for this arming**, any disarm/new session
+      token/device change resets it to ON; nothing persisted (no setting, no IDB/session field, no URL parameter) can turn it off. The governor applies strictRamp itself (the ramp before every run is engine behaviour,
+      not UI behaviour).
+    - **ST-3** Checkability: the governor logs `strictRamp` per arming; the `'playing'` event carries `rampMode`; the live report lists it per run; QE preflight + T0 static check: no harness/test code sets
+      `strictRamp: false` or clicks the box's testid in a live harness (pattern A-19).
+
+## 38. Review `tests/live/rew_input_cal.py` (QE, one read-only REW GET, 2026-12-23)
+
+Checked: stdlib `http.client` only, no `rew.py`; `REQUEST` is a constant, `build()` lets through only `("GET", "/audio/input-cal")` (exact pair, upper-case, no `?`/`#`), otherwise `PermissionError` before any connection;
+`127.0.0.1:4735` fixed, 3 s timeout, no body, no redirects (http.client doesn't follow any), one request, response ≤ 1 MB, exit 2 on any anomaly. `--selftest` (AD run): "selftest OK". REW API
+(`~/hacks/rew-api/doc.json`): `/audio/input-cal` has `get` ("Get the input calibration configuration", no parameters) and `put`; the tool can't build the `put`.
+**Approved from the AD side**, as a **narrowly scoped exception** to test-plan §5.1 (like D-020 for REAPER), on these conditions:
+- **RE-1** The exception covers **exactly** this tool and this one GET; it is recorded as a decision (orchestrator, owner via the open questions), with the rationale (AE E-80 σ) and the scope. Any further REW endpoint → a new review.
+- **RE-2** One-off: the output goes into the report (it can contain the cal file path/serial, which is fine locally); no loop/polling, not part of the live preflight.
+- **RE-3** As with chain_snapshot: a test/harness must not import or extend this tool (T0 grep check: no other place in `tests/` builds requests to port 4735).
+
+## 39. Code review E-70/E-70a/E-70b + ST-2/ST-3 (worker-engine, working tree, 2026-12-23)
+
+Checked: governor `#withRamp`/`#previewRamp`/`#allowedStartDb`/`envelopeIssue` (`io/adapter.js`), `webaudio.scheduleChunk` (its own envelope gain stage `e_i`, knots: `setValueAtTime` + `exponentialRampToValueAtTime`),
+`ladder.js` (`ladderConfirmation`, `confirmedDbfs` only after ramp + hold), watchdog `expectEnvelope` (expectation follows g(t)), `extend()` (`extend-during-ramp`).
+AD probe `/tmp/ad-sp/ramp.mjs`:
+
+| Attack | Result |
+|---|---|
+| atRig, no confirmed level, 3 ch at −35 | startDb −15, preamble 25.1 s ✓ (ramp from −50) |
+| **`governor.check` with a forged `ctx.confirmed`** | startDb 0, no ramp in the **returned** object; **but** `play()` always recomputes `ctx.confirmed` itself from the ladder handle (`ladderConfirmation`: brand + token + device + policy + 30 min), and a passed-through checked program fails the SP-2 comparison → **not playable** ✓ |
+| re-arm without a parameter after `atRig` | `rampMode` back to `strict` ✓ (ST-2) |
+
+✓ RA-2 (confirmed only from the handle; an aborted ramp sets nothing; the run handle only on success), ✓ RA-3 (Extend during a ramp → `extend-during-ramp`), ✓ RA-4 (a common envelope per chunk, all channels by the same dB: equivalent to
+per-channel stages; the governor checks the knots + every 10 ms ≤ 0.6 dB/s + 1 %), ✓ RA-5 (envelope starts at the floor/confirmed level, `g` fade 50 ms on top), ✓ STOP during a ramp: `rampDown` on the master → 0 within 50 ms
+regardless of `e_i`, ✓ ST-2 (`#strictRamp` true per arming, disarm → true, only `arm(…, { strictRamp: false })`), ✓ ST-3 (`rampMode` in `checked` log + `playing` event).
+
+### Findings
+
+- **RA-7 (medium) The strict floor is per output, not per sum.** `#allowedStartDb` strict: `RAMP_FLOOR_DBFS − Lmax`, so with 3 channels each starts at −50, digital sum −45.2 dBFS within 50 ms, while the ladder only
+  ever started **one** channel at −50. Same argument as RA-1: the floor should apply to the sum (`floor − 10·log10 n` per channel at equal levels, generally Σ ≤ floor). Costs ≈ 8 s more ramp for 3 channels.
+- **RA-8 (low) Pattern "public `check()` trusts ctx fields"** (now `confirmed`, earlier `continuation`): safe only because `play()`/`extend()` recompute the ctx and play only their own check result. Write that down as an
+  invariant in the code (a comment + test: "a check() result passed into play() is re-checked and doesn't keep its ctx-derived properties").
+- **Tests red (AD run on the working tree): unit 485/486, sim 128 pass / 2 fail.**
+  - `tests/unit/engine/preview.test.js:28` (an engine test): buffer length 1 300 801 instead of 98 401, so the preview render now includes 25 s of ramp, and the expectation isn't adapted, **or** the render length is unintended.
+    worker-engine has to clarify that; **an engine test red = no OK**.
+  - `tests/sim/d050-ramp-qe.test.js`: "one output at a time" fails at 109–110 s with 0,1,2 together → that's the **joint ramp step** of RA-1 (intended), the QE test predates RA-1 → adapt it. "**STOP mid-ramp**" fails with
+    "STOP happened = false": the test doesn't reach the STOP, so **my attack path "abort mid-ramp" has no evidence in the sim yet**. Must be green before the live run.
+
+**Verdict: no OK for the live run yet.** Conditions: (1) preview.test.js green with a justified length; (2) QE D-050 suite adapted and "STOP mid-ramp" proven (silence ≤ 50 ms, no handle, nothing afterwards);
+(3) RA-7 decided (AE) and implemented, or explicitly accepted by the owner; RA-8 as a comment + test.
+- **RA-7 adopted by the AE (engine-spec E-70a v1.40, 2026-12-23):** the floor applies to the digital power sum, Σ ≤ −50 dBFS → per channel −50 − 10·log10 n (3 ch −54.8, 4 ch −56.0); ≈ 8 s more ramp for 3 ch.
+  AD: agreed; resolved on the spec side, code + test pending (worker-engine/QE). The §39 conditions (1) preview.test.js and (2) STOP mid-ramp remain open.
+- **Re-review §39 (2026-12-23): all conditions met.**
+  (1) `preview.test.js:28` green; the 25 s is the intended ramp lead-in (`render.leadInFrames`, `provenance.leadInS`; the governor ramp ends inside the lead-in, the requested content plays at gain 1); test present ✓.
+  (2) QE D-050 suite: "one output at a time while laddering each channel; then ONE joint ramp … which also obeys the rate" ✓ and "**STOP mid-ramp → silence within 50 ms, nothing plays afterwards, the ladder yields no handle**" ✓
+  (AD run, sim 137/137).
+  (3) RA-7 implemented: AD probe `/tmp/ad-sp/ramp.mjs`, 3 ch at −35 under strict → startDb **−19.8** (= −35 → −54.8 per channel, sum −50), preamble 33.0 s ✓; `fromSumDbfs/toSumDbfs` in the envelope/event.
+  RA-8: comment above `check()` + test (a forged-ctx result and a ramped result are refused by `play()`) ✓.
+  Tiers (AD run): **unit 492/492** (one earlier run had 2 failures in `interim.test.js`, a `SyntaxError` for `plannedPreamble`: a race with ongoing edits, green on the re-run; the ST-3 static check on
+  `tests/unit/ui/ramp.test.js` is green as well), **sim 137/137**. **OK for the live run from the AD side** (the other preconditions remain: live preflight §17, T4-W, D-028 reference check).
+- **QE STOP-mid-ramp proof (QE report + AD run, 2026-12-23):** trigger in virtual time 8 s after the ramp start (2 s hold + 6 s ramp), level at STOP −46.4 ± 0.3 dBFS, output exactly 0 from STOP + 50 ms for 3 s, no handle,
+  no `play()` after the STOP frame; joint step with the RA-7 sum floor and the rate on the summed power ✓ (green in the AD run, sim 137/137). **Condition (2) of §39 met.**
+- **`qe-allow-atrig` pragma (worker-ui `tests/unit/ui/ramp.test.js:42`, QE static check `tests/unit/qe-strictramp-static.test.js`):** **acceptable**, it doesn't weaken ST-3 in substance: the pragma needs a
+  reason on the same line, is **never** allowed in `tests/e2e`, `tests/live`, `tests/browser` (the paths that drive a real adapter/UI), and unit/sim can't produce real sound (audio mode `node`/`sim`, §20). Two
+  conditions, so the rule can't be undermined indirectly:
+  - **PG-1** Add `tests/lib/` to `NEVER_ALLOWED_DIRS`: shared helpers are imported by e2e/live harnesses; a pragma line there would be an indirect atRig path into the live harness.
+  - **PG-2** The static check also scans `src/ui/`: there may be **exactly one** place that passes `strictRamp: false` to `arm()` (the handler of the separate "I'm at the rig" control, ST-1), with a pragma; any second place → red.
+    Otherwise ST-3 only protects test code, not the product path.
+- **PG-1/PG-2 implemented (QE, 2026-12-23):** `tests/lib` in `NEVER_ALLOWED_DIRS`; `src/ui` scanned without comments, with exactly **one** `strictRamp:false` (`services/audio.js`, on the `governor.arm(` line, conditional on `atRig === true`, with a pragma),
+  exactly one `arm({ atRig })` (`components/safety.js`), `setAtRig` only from the box's `onChange` with `useState(false)` ✓. Still red until worker-ui adds the pragma at `audio.js:434` (intended).
+- **ST-3 relaxation "read-only `.checked` read of the at-rig box in agent code" (for the stop matrix: assert the box stays unticked):** **acceptable**, the assertion is actually a gain. Weakness of the line-based rule
+  (`readOnlyBoxRead`): **binding** the element to a variable makes later lines unrecognisable, e.g. `const box = q('[data-testid=safety-at-rig]'); const t = box.checked;` (allowed), then `box.click()` on the next line
+  **without** the test id → not found. That's a realistic accident (a test is extended later). Condition **PG-3:** the allowed form is only the **chained** read in the same expression (`q(…testid…).checked`,
+  `getByTestId('…').isChecked()`), with no variable binding of the element (no `=`/`const`/`let` before the query on that line); otherwise red. The runtime half remains the real guard: the live preflight asserts
+  `governor.strictRamp === true` for the agent's arming, and the live report lists `rampMode` per run (ST-3).
+- **PG-3 resolved (QE, checked 2026-12-23):** only a chained read in the same expression is allowed; any element binding, interaction or `.checked` assignment on the line → red; 4 binding variants as red self-tests;
+  `tests/e2e/stop_matrix.py:256` uses `page.evaluate("document.querySelector('[data-testid=safety-at-rig]')?.checked ?? null")` (the bound value is the boolean, not the element) ✓. AD run of
+  `tests/unit/qe-strictramp-static.test.js`: 3/4, the one red is **PG-2**, only because the pragma at `src/ui/services/audio.js:434` is still missing (worker-ui, pending). Once it's there: ST-3/PG-1…PG-3 closed.

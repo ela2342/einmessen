@@ -880,3 +880,61 @@ Critical and high defects block DoD.
 
 **Close condition:** `stop_overlap` 79/79.
 
+## BUG-051: No microphone-permission step, so the device lists stay empty (2026-12-23)
+
+**Severity:** medium (proposed by the QE; it blocks first-time live use)
+**Status:** open
+**Found in:** Setup device listing (`?audio=live`); owner to be decided (worker-ui, with worker-engine for the permission call)
+**Affects:** US-001, US-002 (first-time live use, Setup devices)
+**Found by:** quality-engineer, live run 2026-12-23
+**Owner:** worker-ui (to be confirmed)
+
+**Description:** With a fresh browser profile, open `index.html?audio=live`, create a session and click "List audio devices". `navigator.permissions` reports microphone 'prompt', and `enumerateDevices` returns entries with no `deviceId` and no label. Neither the output nor the input device can be picked, and the app gives no explanation or button that requests the permission.
+
+**Expected:** an explicit "Allow microphone access" step (a single `getUserMedia` call, input only, track stopped right away), after which the device list is re-read. The denied state needs a clear message too.
+
+**Workaround used:** the QE triggered `getUserMedia` via evaluate, with the approval of team-lead and the owner.
+
+**Root cause (QE addendum):** in `src/ui/views/setup.js:126` the "Allow microphone access" button renders only when `audio.permission === 'prompt'`, but the store initialises it to 'unknown' (`src/ui/state/store.js:51`) and nothing updates it; and `services.audio.requestPermission` does not exist, so the button would be dead anyway. Also, a device list read before permission was granted (entries with empty ids) hides the "List audio devices" button (`!outs.length` is false): the list stays stuck until a full page reload, and there is no re-list or `devicechange` refresh.
+
+## BUG-052: The output device select pre-selects the first output without the user choosing (2026-12-23)
+
+**Severity:** medium (proposed by the QE; safety-adjacent)
+**Status:** open
+**Found in:** `src/ui/views/setup.js` (`o = ... ?? outs[0]?.id`)
+**Affects:** US-002 (Setup), US-001 (safety: output device choice, D-026/D-032)
+**Found by:** quality-engineer, live run 2026-12-23
+**Owner:** worker-ui (proposed), with the UX specialist and the AD consulted
+
+**Description:** The output device select pre-selects `outs[0]` without the user choosing. In the live run that was "Standard - MacBook speakers". In another device order it could be a direct interface such as the USBStreamer, which bypasses REAPER's attenuation.
+
+**Expected:** an explicit output choice, as WD-2 already requires for the mic (a placeholder, and Open audio disabled until a choice is made).
+
+## BUG-053: Setup has no control to disarm output or close audio (2026-12-23)
+
+**Severity:** medium (team-lead: a safety-relevant control is missing, needed before the live run resumes)
+**Status:** open
+**Found in:** Setup view (worker-ui)
+**Affects:** US-002 (safety UX: leaving a live session cleanly)
+**Found by:** quality-engineer, live run 2026-12-23
+**Owner:** worker-ui (proposed), with the UX specialist consulted
+
+**Description:** Once audio is open and armed, the only clean way out is leaving or reloading the page.
+
+**Expected:** a "Close audio" action (stop, disarm, close the AudioContext and the mic track) and/or a "Disarm" control next to "Checked hh:mm".
+
+## BUG-054: The UI is not responsive and STOP is hidden in some configurations (2026-12-23)
+
+**Severity:** high
+**Status:** open
+**Found in:** app shell layout (worker-ui; layout rules from the UX specialist)
+**Affects:** US-002 (safety UI: STOP must always be visible, D-051); blocks resuming the live run
+**Found by:** the owner, during the first live run (via team-lead)
+**Owner:** worker-ui
+
+**Description:** The UI is built for one window size and is not responsive. In some configurations STOP is hidden.
+
+**Fix (D-051):** STOP top left, always visible at every size, zoom and font size, plus a responsive layout per the UX specialist's rules.
+
+**Close condition:** the QE's extended `stop_overlap` size matrix passes.
+

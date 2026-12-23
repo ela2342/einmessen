@@ -12,7 +12,7 @@ US-001 to US-005 were selected by the owner (D-010).
 **Status:** in-progress
 **Depends on:** none
 **Blocks:** US-002 (UI consumes the engine), US-004 (live comparison), US-005 (persists measurements)
-**Decisions:** D-040, D-001, D-006, D-007, D-011, D-014, D-015, D-016, D-032, D-033, D-035
+**Decisions:** D-050, D-040, D-001, D-006, D-007, D-011, D-014, D-015, D-016, D-032, D-033, D-035
 
 **Acceptance criteria:**
 - [ ] Stimulus generation for 1-4 channels: periodic pink noise, L=65536, own seed/random phases per channel, Hadamard sign pattern with row 0 unused (M=4 segments, rows {1,2,3}, for 1-3 channels; M=8, rows {1,2,4,7}, for 4 channels; D-017), each segment = 2 periods (cyclic prefix); stimulus band 16 Hz-21 kHz, valid analysis band 20 Hz-20 kHz (D-015) (built, verification open: 1-3 ch verified (tests/sim/stimulus-provenance, engine-acceptance S1-S3, S5a, S16); 4-ch M=8 only worker-tested)
@@ -24,6 +24,7 @@ US-001 to US-005 were selected by the owner (D-010).
 - [x] SNR and coherence per frequency, derived from the block-to-block variation (verified: QE sweep 2026-12-23: tests/sim/coherence-qe.test.js, coherence gamma^2 vs truth-based S/(S+sigma^2) on 2 channels, white noise 6 dB below the mic, 63 Hz-12.5 kHz: deviation <= 0.005 (tolerance 0.05), noise-free gamma^2 > 0.999; SNR earlier (S5a, S6). Note: with noise only 3 dB below the mic RMS analyse() refuses with 'no signal at the microphone')
 - [x] P0 (D-040): the engine delivers interim results during a run: the per-output stimulus spectrum, the mic input for the live RTA, and progressively (per block, as soon as the Hadamard separation is possible) the separated per-driver transfer functions; interim results never disturb the recording or the final result (details with the UX specialist) (verified: QE sweep 2026-12-23: monitor_checks, block events arrive during the run (0-3-6-9 cells), delta finite at blocks >= 2; sweep_us002, the stimulus spectrum per output, the mic RTA and the TF plot are drawn during the run)
 - [ ] Safety: hard-coded strict limit (D-007/D-033: pink/multi-noise only, <= -35 dBFS RMS per channel, no UI/URL/console path raises it), fades on start/stop, emergency stop (built, verification open: verified in Node/sim (safety-attacks 15 tests, safety-live-page, stimulus-provenance, Esc stop 12-53 ms in E2E); real WebAudio gate/fades open (T4-W))
+- [ ] D-050: every level increase einmessen plays (the level ladder, the verify ladder and any later level change) rises gradually, at most 6 dB per 10 s (0.6 dB/s), preferably as a smooth ramp; enforced in the engine (the governor), not only in the UI; the -50 to -35 dBFS ladder therefore takes at least 25 s of rising level; the AE specifies the exact form (ramp vs small steps, mic plausibility checks and abort criteria while rising); the live ladder over the speakers waits for it
 - [x] Pure DSP functions are separate from WebAudio I/O and testable in Node (verified: all engine tests import src/engine in Node)
 - [ ] Audio-adapter interface with a WebAudio implementation and a simulated-room implementation (development and E2E without hardware) (built, verification open: sim adapter verified (E2E passes 1-5); WebAudio needs T4-W)
 - [x] Simulation tests with known truth (delays, drift, filtering, noise) pass (verified: tests/sim/engine-acceptance.test.js, 19 tests)
@@ -305,7 +306,7 @@ Owner quote: "Maybe have a UX specialist think about how an audio engineer would
 **Status:** selected (owner request, D-039 section 1; priority alongside US-002; ACs still depend on the UX build list)
 **Depends on:** US-001 (capture path, input meter), US-002 (shell and views), US-003 (target curve)
 **Blocks:** US-007 (shared live pipeline)
-**Decisions:** D-041, D-007, D-033, D-038, D-039
+**Decisions:** D-052, D-041, D-007, D-033, D-038, D-039
 
 Boundaries (architecture sections 13.3 and 14): US-010 is single-channel analysis (SPL, RTA of mic and programme, no output) and the dock that hosts the live TF of US-007; US-007 is the dual-channel live transfer function pipeline. Both share the pipeline `src/engine/live/`. Affected lanes: E (live worker, second capture port), U (dashboard view), contracts.
 
@@ -316,7 +317,7 @@ Concept: ux-spec section 10; data flow: architecture section 13. Constraints kno
 **Acceptance criteria:** (from ux-spec section 10 (v1.31) and architecture section 13; P0 = first build, P1 = next; the open ones are all specified to build in ux-spec 10.2, including the dashboard learning captions in 10.2.6b)
 - [ ] Dashboard view `#/dashboard` (key 0) as a sixth view, left of Setup; default when a session with a complete setup opens; it produces no sound (only STOP, plus one labelled P1 re-measure button that follows the safety rules)
 - [ ] SPL tile (D-039 section 2): relative dBFS(A/C/Z) first, caption "relative, no SPL calibration", never shown as dB SPL until verified; weighting A/C/Z, time F/S, Leq period selector, Reset with 10 s undo, LAeq / LAS / LCpeak max; weighting runs on the audio thread (built, verification open: SPL tile details (weighting/time/Leq/Reset undo) not yet checked)
-- [ ] Indicative dB SPL (+/-2 dB, caption "indicative SPL, not a class 1/2 meter") only after the AE has verified the dBFS-to-SPL formula against REW with the owner's UMIK (owner needed, later); calibrator step (94 dB @ 1 kHz) later
+- [ ] D-052: readings (SLM, meters, dock) are shown in dB SPL (with weighting, e.g. dB(A)) as the primary unit, estimated from the cal file and clearly marked "approx. dB SPL (from the cal file, not yet verified)" until the REW cross-check (+/-0.5 dB, same UMIK, same signal; the owner starts REW's SPL meter by hand, agents only read) or a 94 dB calibrator step confirms it, after which the mark goes; dBFS stays visible as the secondary unit and all safety limits stay in dBFS (sequence: after BUG-054 and D-050)
 - [ ] DIN 15905-5 preset (P1): LAeq 30 min rolling (reference <= 99 dB(A)) + LCpeak (<= 135 dB(C)), with the note "At the mic position, indicative, not a compliance measurement"; while SPL is only relative, the limit lines read "limits need SPL calibration" and show no margin; optional user limit warning (built, verification open: DIN 15905-5 preset not yet checked)
 - [ ] Meters tile (mic, programme input, last-run output levels with clip indicator) and status tile (output state, profile and cap, rate, cal state, active variant + latency, design/export staleness, each line links to where it is resolved) (built, verification open: meters/status tile links not yet checked)
 - [ ] RTA of the measurement mic ("FFT RTA", Hann-windowed fractional-octave band power, 1/3 default, 1/6 / 1/12 / 1/24, Fast/Slow/Infinite averaging, bars or line); resolution-limited bands are merged and greyed, never faked detail; peak hold; Y axis dBFS (dB SPL once verified)

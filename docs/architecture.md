@@ -1249,6 +1249,11 @@ engine.preview.render({ design: DesignResult, topology, source: { kind: 'pink' |
   → Promise<{ buffers: Map<out, Float32Array>, rms: {out: dB}, peak: {out: dB}, provenance? }>
 engine.preview.play(rendered, { adapter, governor })   // branded pink-sourced renders only; governor E-12 check, then play()
 engine.preview.toWav(rendered) → Blob                  // offline download of the rendered pink preview; no output
+// E-70 (AE option a): every render starts with a ramp lead-in — the same uncorrelated pink, as long as the strictRamp
+// from −50 dBFS to the source level + 10·log10(n_max) (≈ 25 s at −35). render.leadInFrames, provenance.leadInS;
+// lengthSamples = leadInFrames + durationS·fs + longest filter; previewMix and the RT-1 mask regenerate the lead-in too.
+// source.leadIn: false omits it (AE's at-rig + confirmed-set case; the governor still ramps anything that plays).
+// toWav exports the whole render incl. the lead-in (safer for playback elsewhere).
 ```
 Tests (Q): renderer equivalence per rate [AE tolerance]; governor refuses a render with a shared-driver sum above the cap;
 `'file'`/`'device'` sources refused in v1; no route from preview to the capture path; `disableNormalization` asserted;
@@ -1290,9 +1295,17 @@ channels + watchdogs.
   resolutionLimited: Uint8Array /* per band, AE multi-resolution rule */, weighting, bands, calibrated, micCalSha, at }`,
   `slm → { weighting, timeWeighting, levelDbfs, leqDbfs, leqT, lcpeakDbfs, peakKind: 'sample', peakRecentDbfs /* unweighted,
   last ~100 ms */, splOffsetDb, at }`.
-  **`splOffsetDb` stays `null` — SPL only after AE release** (owner decision D-039 §2: the AE checks the Sens Factor → SPL
-  formula against REW together with the owner; engine-spec OI-1). The dashboard shows dBFS only until then; switching it on
-  is a one-line change in `live/live.js` after that release.
+  **dB SPL (D-052, engine-spec E-80; supersedes "SPL only after AE release"):** SPL is shown as the primary unit, marked
+  "≈ dB SPL (from the cal file, not yet verified)" until verified; dBFS stays visible and is what **every safety limit**
+  uses (no safety value ever uses SPL). Formats (worker-engine proposal, ratified): `MicCal.againDb: number | null`
+  (header); `MicCal.splVerified: SplVerification | null` — a field on the cal record so it can't drift from its cal:
+  `{ schemaVersion: 1, id, calSerial, calSha256, inputDeviceLabel, inputChannel, method: 'rew' | 'calibrator',
+  sigma?: 1 | -1, kDb?, createdAt, note? }` (contracts validator). It is bound to `calSha256` + serial **and to the input
+  device/channel** (an analog mic's SPL depends on the preamp chain; a USB mic like the UMIK carries its own) — any
+  mismatch → ignored with a warning, status `provisional`. Engine: `splCalibration(micCal, splVerified?) → { offsetDb,
+  status, sigma, warnings }` (exported), `live.setMicCal(micCal, { splVerified })`. `slm` events add `splStatus:
+  'provisional' | 'verified' | null`, `spl: null | { levelDb, leqDb, leqT: { [min]: { db, partial } }, lcpeakDb, leq10sDb }`,
+  `leq10sDbfs`; all dBFS fields unchanged. Without a cal file / unknown mic: dBFS only.
   `Uint8Array` is fine in transient events; a persisted snapshot (reference trace, §14) stores `resolutionLimited` as a
   `Float32Array` (0/1) so the persisted-contract rule (principle 4: Float32/Float64 only) holds. **Calibration of live data (agreed with the AE):** the live worker is the *display consumer* for live data and
   applies the cal **per FFT bin before banding** (exact for any spectrum — applying it at band centres afterwards is only

@@ -1,6 +1,6 @@
 # Measurement engine: method specification (US-001)
 
-Owner: audio-engineer. Status: v1.33, 2026-12-23 (v1.33: E-26b consistency gating; v1.32: E-26d slip location; v1.31: E-26c verification status, D-047; v1.30: E-25 behaviour, E-26 no verdict when unreliable; v1.29: E-25 known limit; v1.28: E-25 correlation-based validity; v1.27: E-19 matched-filter arrival; v1.26: E-03b exact boundary; v1.25: E-03b engine enforcement; v1.24: E-51 recovery bound; v1.23: E-51 slip test against the older fit; v1.22: E-51 known limit (superseded); v1.21: §12b programme-input analysis; v1.20: E-51 frame resampling, E-52a formulas, E-54b; v1.19: E-54a live TF details; v1.18: −50 dBFS before the ladder; v1.17: ladder max age, ambient floor; v1.16: E-14b mic-silent; v1.15: E-14b expected-level formula, ladder validity; v1.14: §12 live TF E-50…E-57; v1.13: E-03b stimulus protection high-pass; v1.12: E-44 interim pass without resampling; v1.11: §11 E-44 interim results; v1.10: E-03.7a excerpt scaling; v1.9: rates 44.1/48/96 kHz §0.1, E-14b acoustic watchdog; v1.8: E-12a signal-shape checks; v1.7: B = 1 iteration at high drift; v1.6: B = 1 pass 1 via segment IR peaks; v1.5: drift pass 1 at block level, E-26b identical-segment check; v1.4: worker-engine findings: E-23 template, E-28 refinement, peak interpolation, E-21c margin, E-38 factor; v1.3: A0 level ladder, E-26 known limitation; v1.1: aligned with D-011/D-014/D-015 and the architect consultation; v1.2: AD challenge §4 and the row-product ruling; changes marked v1.1/v1.2). Audience: worker-engine (implements), quality-engineer (derives tests),
+Owner: audio-engineer. Status: v1.41, 2026-12-23 (v1.41: E-80 precisions; v1.40: RA-7 floor on the sum; v1.39: E-70b preview lead-in, implementation details; v1.38: E-70b no-signal abort, scope, oracle; v1.37: E-80 dB SPL from the cal file, OI-1 resolved provisionally; v1.36: strictRamp default ON, D-050 amendment 2; v1.35: E-70a channel sum, handle, Extend, gain stages; v1.34: E-70 gradual level increase, D-050; v1.33: E-26b consistency gating; v1.32: E-26d slip location; v1.31: E-26c verification status, D-047; v1.30: E-25 behaviour, E-26 no verdict when unreliable; v1.29: E-25 known limit; v1.28: E-25 correlation-based validity; v1.27: E-19 matched-filter arrival; v1.26: E-03b exact boundary; v1.25: E-03b engine enforcement; v1.24: E-51 recovery bound; v1.23: E-51 slip test against the older fit; v1.22: E-51 known limit (superseded); v1.21: §12b programme-input analysis; v1.20: E-51 frame resampling, E-52a formulas, E-54b; v1.19: E-54a live TF details; v1.18: −50 dBFS before the ladder; v1.17: ladder max age, ambient floor; v1.16: E-14b mic-silent; v1.15: E-14b expected-level formula, ladder validity; v1.14: §12 live TF E-50…E-57; v1.13: E-03b stimulus protection high-pass; v1.12: E-44 interim pass without resampling; v1.11: §11 E-44 interim results; v1.10: E-03.7a excerpt scaling; v1.9: rates 44.1/48/96 kHz §0.1, E-14b acoustic watchdog; v1.8: E-12a signal-shape checks; v1.7: B = 1 iteration at high drift; v1.6: B = 1 pass 1 via segment IR peaks; v1.5: drift pass 1 at block level, E-26b identical-segment check; v1.4: worker-engine findings: E-23 template, E-28 refinement, peak interpolation, E-21c margin, E-38 factor; v1.3: A0 level ladder, E-26 known limitation; v1.1: aligned with D-011/D-014/D-015 and the architect consultation; v1.2: AD challenge §4 and the row-product ruling; changes marked v1.1/v1.2). Audience: worker-engine (implements), quality-engineer (derives tests),
 architect (data contract). Sources: `../rew-api/design/METHOD.md` (the reference), `spike/index.html`, `spike/README.md`,
 `spike/sim_t4.js`, D-002, D-006, D-007.
 
@@ -517,6 +517,60 @@ Tolerances are **initial values**. Loosening them needs AE consent; tightening i
 Setup like spike run 2: Mac + Chrome → BlackHole → REAPER (raw chain as set up by the owner) → L/R/Sub; UMIK-1 with its cal file, not moved between runs.
 Defaults otherwise (M = 4, B = 3, about 36 s per run).
 
+**E-70 (MUST, v1.34, D-050) Gradual level increase.** Every increase of an output level rises at **≤ 0.6 dB/s** (6 dB per 10 s), as a **continuous exponential gain ramp**
+(constant dB/s: AudioParam exponentialRampToValueAtTime on that channel's gain stage, from the start level to the target). The pink buffer itself stays the governor-checked
+program at the **target** level (provenance unchanged); only the gain envelope rises. Decreases and STOP stay instant (50 ms).
+- **The governor enforces it:** gain increases exist only via governor.rampTo(out, targetDb); the governor computes and schedules the automation itself and refuses every
+  increase faster than 0.6 dB/s ('ramp-too-fast'), including setValue jumps and fades above the floor (below).
+- **Floor and confirmed level:** a channel's start may jump (50 ms fade) only up to **−50 dBFS** (the first ladder step, E-14b), or up to its **confirmed level**, the highest level
+  that was reached in this session by a ramp and held (valid like the ladder handle: 30 min, invalid on any device/routing/trim change). Everything above → a ramp from the
+  current/confirmed level. Consequence: after the ladder (ramped to −35), a measurement at −35 may start with the normal 50 ms fade; without a confirmed level it first ramps
+  from −50 (a preamble of the periodic sequence before segment 0, not analysed). **Confirmed by the owner (D-050 amendment):** a level confirmed by a ramp in this session
+  (ladder handle ≤ 30 min old, same devices/routing/policy) may start with the normal 50 ms fade; anything above it ramps at ≤ 0.6 dB/s. **`strictRamp` (D-050 amendment 2): default ON for every arming.** It
+  is turned off only for that one arming by the explicit safety-dialog box "I'm at the rig and can reach STOP" (agents never tick it, per CLAUDE.md). With strictRamp, every
+  measurement/preview/verify/live program ramps from −50 dBFS (the floor) to its level at ≤ 0.6 dB/s, as a preamble made of the program's own periodic sequence (segment 0 with
+  its sign, ramp envelope, all channels together; not analysed; the pre-roll recording lies before it, in silence), followed by the program as usual. The confirmed level from
+  the ladder then only serves as the watchdog expectation, not as a start permission. −50 → −35 = 25 s of preamble per run. Before a ladder: watchdog expected(t) = mic RMS of the −50 hold + gain rise + 10 dB (lenient if the signal is below the noise
+  at the hold, never a false trip; the slope check covers it); during the hold only E-14b (a)/(b)/(d).
+- **Evaluation during a ramp, continuous:** the acoustic watchdog (E-14b) runs per render quantum, as before; its expectation follows the scheduled gain:
+  expected(t) = ladder P_c + (g(t) − L_ref) (before a ladder: the ramp's own tracking, below). Every 0.5 s on the last 1 s: abort at the **first** implausible reading:
+  mic peak ≥ −10 dBFS; mic RMS > −25 dBFS; once in-band P_sig ≥ ambient + 10 dB: mic rise over the last 3 dB of gain ∉ [+1, +5] dB (non-linear or wrong path); anything abnormal
+  → stop instantly (50 ms), never continue.
+- **Holds:** 2 s at the target (P_c measurement for the ladder handle, identity check); the verify ladder: the 2 s plausibility hold at −50 **before** the ramp starts (F-114).
+**E-70a (MUST, v1.35, AD §37 RA-1…RA-5)**
+- **RA-1 Sum of channels:** the confirmed level applies to the **channel set** that was ramped together. Digital power sum S = 10·log10 Σ_c 10^(L_c/10) of the simultaneously playing
+  channels. A start may jump (50 ms) only up to the S that was confirmed for this set (or a superset at ≥ the same per-channel levels); otherwise jump to S_conf,single − 10·log10(n)
+  and ramp the rest at ≤ 0.6 dB/s (3 ch: 4.8 dB ≈ 8 s) as an unanalysed preamble of the periodic sequence (the strictRamp form). The ladder therefore ends with a **joint step**:
+  all channels of the planned set ramp together from their per-channel −35 − 10·log10(n) up to −35 each, then a 2 s hold, which confirms the set. The same for preview/verify with
+  several outputs/inputs.
+- **RA-7 (v1.40) Floor on the sum:** the instant-start floor applies to the **digital power sum** of the simultaneously starting outputs: Σ ≤ −50 dBFS, i.e. per channel
+  −50 − 10·log10(n) (3 ch: −54.8, 4 ch: −56.0). The ramp then starts there (3 ch: ≈ 8 s longer). The same rationale as RA-1: −50 is the quiet, chain-unknown start of a single
+  ladder channel, and several channels must not start louder in sum.
+- **RA-2:** confirmed levels exist only in the engine-held ladder handle (no caller-supplied number). An aborted ramp confirms nothing beyond the last completed hold.
+- **RA-3:** Extend is refused during a ramp; it's only allowed at a constant target, and B continues at A's constant gain (no new automation, no jump).
+- **RA-4:** per-channel gain stages (a ramp per channel); the governor checks the scheduled automation sampled every 10 ms against ≤ 0.6 dB/s (+1 %).
+- **RA-5 Invariant:** the gate's 50 ms fade-in counts only up to the floor (−50 dBFS) or the confirmed S; every gain stage starts at 0 or at the floor, never directly at a target above it.
+- RA-6: decided by the owner: strictRamp is ON by default (D-050 amendment 2, see E-70); without the dialog box, every program ramps from −50.
+
+**E-70b (v1.38, QE questions)**
+- **No-signal abort during a ramp:** once the ramp has risen 10 dB above the floor (i.e. at −40 dBFS for a ladder from −50) and the channel's in-band P_sig is still < ambient + 3 dB
+  → stop with 'ladder-no-signal' (don't ramp further into a dead or wrong path).
+  Binding overshoot: the ramp stops at **≤ −40 + 0.7 dB** (0.5 s check interval on a 1 s window evaluated at its centre: up to 0.3 + 0.3 dB, plus the 50 ms stop at 0.6 dB/s ≈ 0.03 dB;
+  sim measured +0.50…0.54 dB). No tightening needed: this is a no-signal path, not a level limit.
+- **Scope:** the rate applies **per output channel** (gain stage); a channel starting at the floor alongside others is allowed (its effect on the sum is negligible); joint starts above the
+  floor follow E-70a (channel set).
+- **User level changes while playing:** stop the program (worker-ui option (a)); a new start ramps by the E-70 rules. Extend only at the same level (RA-3).
+- **Preview (v1.39):** under strictRamp the render gets a ramp lead-in (−50 → target at 0.6 dB/s), and the requested duration counts from the target; under atRig with a confirmed
+  set level, no lead-in. Verify with several inputs: for now no joint step (the E-70a fallback under atRig); added with supervised live verify.
+- **Slope check implementation:** in-band P_sig of the current 1 s window vs the window with 3 dB less gain (±0.31 dB), abort outside [ΔG − 2, ΔG + 2], once both are ≥ ambient + 10 dB;
+  the joint step uses broadband. A tPeak shift of ε·(preamble length) is common to all channels and harmless.
+- **Test oracle (recommendation):** check the rate on the **applied gain envelope** (output ÷ the known program buffer, or the scheduled automation), not on short RMS windows of the
+  pink (±0.5 dB of fluctuation over 0.5 s). Criteria: ≤ 0.6 dB in any 1 s window (+0.05), a rise from silence counts from −50.
+
+**A0 with ramps (v1.34):** per channel: −50 dBFS (50 ms fade allowed), 2 s hold (ambient-based start check), then a ramp to −35 at 0.6 dB/s (25 s) with the continuous checks above,
+2 s hold at −35 (P_c, identity, previous-session comparison), 0.5 s silence. ≈ 30 s per channel. The ladder handle records P_c at L_ref = the hold level and the confirmed level per channel.
+The table below gives the abort thresholds; the "level step" row becomes the slope check above.
+
 **A0 Level ladder before the first run of a session (D-018, together with the read-only REAPER snapshot).** Pink noise only. Per channel
 1, 2, 3 in turn: 2 s each at −50, −45, −40, −35 dBFS RMS (fades as E-10), 0.5 s silence between steps. Measure per step (last 1.5 s) the mic
 broadband RMS and peak, plus the in-band power in the channel's band (mains 200 Hz–5 kHz, sub 40–120 Hz). Subtract ambient power (from the
@@ -635,8 +689,28 @@ absolute SPL (Sens Factor is only stored).
   omitted and marked); normalisation: median over 200 Hz–2 kHz → 0 dB, offset shown. Independent clocks, delay and drift are irrelevant for power spectra.
 
 ## 13. Open AE items
-- **OI-1 (SPL from the Sens Factor, v1.9):** before any absolute SPL is shown (ux-spec §10 dashboard), pin down and verify the dBFS → dB SPL formula
-  for UMIK/miniDSP cal files. It depends on the sign convention of the Sens Factor, the nominal sensitivity, the AGain setting, and our level convention
-  (E-01: sample RMS; AES17 reads +3.01 dB). Verification: the same UMIK and the same pink signal in REW (which reads the Sens Factor) and in einmessen;
-  the offset must agree within ±0.5 dB. Until then: dBFS only. P2: calibrator step (94 dB @ 1 kHz) takes precedence.
+- **OI-1 → E-80 (v1.37, D-052): dB SPL from the cal file.**
+  - **Formula (provisional, to be verified):** L_SPL = L_E01 + 3.01 + 94 − S_nom − σ·SensFactor, where L_E01 = level in our convention (sample RMS, E-01; +3.01 = conversion to
+    AES17/sine reference, in which calibrator and nominal sensitivity are specified), S_nom = −18 dBFS (miniDSP nominal sensitivity: 94 dB SPL at 1 kHz → −18 dBFS), and
+    SensFactor from the header. **Sign σ = +1 provisionally** (reading: a negative SensFactor = a less sensitive unit → higher SPL for the same dBFS). For 7161942.txt
+    (SensFactor −1.378): L_SPL = L_E01 + 116.39 dB. The other sign would give L_E01 + 113.63 (2.76 dB less); the verification below decides.
+  - **v1.41 precisions (worker-engine):** cal(1 kHz) is **always** subtracted (exact for normalised and non-normalised files): L_SPL = L_E01 + 3.01 − cal(1 kHz) + K with
+    K = 94 − S_nom − σ·SensFactor (provisional) or K from verification. Calibrator: K = L_cal − (L_E01,tone + 3.01 − cal(f_cal)), L_cal = the calibrator's nominal level (94 or 114 dB SPL),
+    f_cal its frequency. splVerified applies only if calSerial + calSha256 match the loaded cal (else ignored + `spl-verification-other-cal`).
+    Scope now: SLM/meters/dock plus the broadband room-noise figure (A-weighted from the bands, "≈ x dB(A)"); RTA bands in dB SPL later; transfer functions stay relative.
+  - Weighted values (A/C/Z, E-61 weighting, 0 dB at 1 kHz) get the same offset. The cal curve in this file is ≈ 0 dB at 1 kHz (0.05 dB at 850 Hz), so no extra term; for files
+    that aren't normalised, subtract the cal value at 1 kHz. The SLM still ignores the cal curve shape (E-61 note, ≤ 0.5 dB).
+  - **AGain:** if the header has an `AGain` field (UMIK-2 / adjustable gain), the SensFactor only applies at that gain → keep the label unverified and warn "the mic's gain setting
+    must match the cal file (AGain …)". 7161942.txt has no AGain.
+  - **Display:** primary "≈ x dB(C) SPL" with the label **"≈ dB SPL (from the cal file, not yet verified)"**; dBFS secondary. No cal file, no SensFactor, or an unknown format →
+    dBFS only. **All safety limits stay in dBFS, unchanged** (E-11, E-14b, A0, E-70); SPL is display only.
+  - **Verification procedure (owner present, D-039.2; einmessen never controls REW):**
+    1. The owner starts REW by hand, input = the UMIK-1, loads the same cal file (REW reads the SensFactor), opens the SPL meter: C weighting, Slow, Leq.
+    2. einmessen plays pink on one channel by the normal rules (ladder, ramp, ≤ −35 dBFS) for ≥ 20 s; both apps read the same UMIK at the same time (CoreAudio shares the input).
+    3. The owner reads REW's 10 s LCeq; einmessen shows its ≈ LCeq over the same 10 s. Δ = einmessen − REW.
+    4. |Δ| ≤ 0.5 dB → verified. Δ ≈ +2.8 dB → the sign is wrong (σ = −1), flip and repeat. Another Δ → the convention offset is wrong (e.g. 3.01): report it to the AE, don't fudge it.
+    5. Repeat once at −40 dBFS (linearity, Δ the same within 0.3 dB).
+    6. Store per cal file (SERNO + SHA-256): `splVerified {method: 'rew', deltaDb, sigma, date}` → label "dB SPL (verified against REW, ±1 dB)".
+    - Alternatively, a calibrator: 94 dB at 1 kHz on the UMIK; einmessen reads L_E01 (Z, 10 s) → K = 94 − (L_E01 + 3.01), stored as `splVerified {method: 'calibrator', K}`;
+      afterwards L_SPL = L_E01 + 3.01 + K, which takes precedence over the formula (K replaces 94 − S_nom − σ·SensFactor).
 - **OI-2 (cal order, architecture §10 item 4):** after vs before the IR window. It stays "after" (A8 bit-exact) until the AE has reviewed the AD measurement.

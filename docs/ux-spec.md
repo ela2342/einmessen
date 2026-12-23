@@ -1,7 +1,7 @@
 # einmessen — UX specification
 
 Owner: UX Specialist (advisory). Implemented by worker-ui (`src/ui/`, `index.html`, `src/styles/`).
-Status: v1.33, 2026-12-22 (AD challenge X-1…X-12 incorporated, docs/challenges.md §3; AE answers incorporated, engine-spec §5; presets dj/dj-lowlatency/live per design-spec v1.1). Questions go to the UX Specialist; changes to this file go through the UX Specialist.
+Status: v1.35, 2026-12-22 (AD challenge X-1…X-12 incorporated, docs/challenges.md §3; AE answers incorporated, engine-spec §5; presets dj/dj-lowlatency/live per design-spec v1.1). Questions go to the UX Specialist; changes to this file go through the UX Specialist.
 
 Owner requirement (verbatim): *"Make sure the UI looks slick, is usable and easy to understand, tooltips everywhere, good
 flows, good information density suitable for engineers."*
@@ -67,7 +67,7 @@ P0 = needed for a US-002 acceptance criterion or for safety. P1 = if time allows
 
 ```
 ┌ Top bar (44px) ─────────────────────────────────────────────────────────────────────────────────────────┐
-│ ◉ einmessen  Venue ▾ │ 0 Dashboard │ 1 Setup ✓ │ 2 Measure 5/7 │ 3 Analyze │ 4 Design ↻ │ 5 Export │ [Output] [■ STOP] │
+│ [■ STOP] ◉ einmessen  Venue ▾ │ 0 Dashboard │ 1 Setup ✓ │ 2 Measure 5/7 │ 3 Analyze │ 4 Design ↻ │ 5 Export │ [Output] ? │
 ├──────────────┬──────────────────────────────────────────────────────────────────┬──────────────────────┤
 │ Left rail    │ Main area (the view: guidance, tables, plots)                     │ Inspector            │
 │ 248px        │ flexible                                                          │ 320px                │
@@ -89,7 +89,7 @@ P0 = needed for a US-002 acceptance criterion or for safety. P1 = if time allows
   Steps are never locked. Going to a step whose inputs are missing shows its empty state (§6.1) with a button to the step
   that provides them.
 - **Venue ▾**: session menu (rename, new session, open recent, duplicate, export/import session file, delete with confirm).
-- **Output panel** (top bar, right): always shows the global output state (§5). **STOP** sits to its right, always enabled.
+- **Output panel** (top bar, right): always shows the global output state (§5). **STOP** sits at the top-left corner since D-051 (§15.1), always enabled.
 - **Status bar**: system facts, each with a tooltip. Click on an item jumps to where it is configured.
 - **Left rail / inspector** content depends on the step. Both collapse (`[` and `]` keys, chevron buttons); state remembered.
 
@@ -130,6 +130,14 @@ output channel count, input track settings), each with tooltip.
 **1. Audio devices**
 - Button `Allow microphone access` (only if permission not granted; explains: "Needed to list devices by name and to record.").
 - `Output device` select, `Input device` select (mic), `Input channel` (1/2; default 1, tooltip: "Some USB mics report 2 channels; the signal is usually on channel 1.").
+- Before the mic grant, unnamed devices read `Unnamed device (allow microphone access to see names)`; after the grant (and on
+  device plug-in) the lists refresh by themselves. While the browser prompt is open: `Allow microphone access` disabled with
+  "Waiting for your answer in the browser prompt…".
+- Output select placeholder `Choose the output device…` (like the mic); `Open audio` disabled with "Choose an output device
+  first." until both are chosen.
+- `Close audio` (quiet button, next to Open audio and again in §4): stops any output (a running measurement is discarded as with
+  STOP), disables output and releases the devices. `Disable output` (small, next to `✓ Checked hh:mm` in §4) turns output off
+  until the safety check is run again. Neither asks for confirmation (both go in the safe direction).
 - `Open audio` creates the AudioContext. Result row: `48000 Hz ✓ · 16 output channels · base latency 21.3 ms`.
 - Blocking checks (shown as red rows with a fix hint, never as alerts): sample rate not 44 100 / 48 000 / 96 000 Hz, or
   different from the rate this session's measurements were made at (D-035: one rate per session); output channels < mapped channels;
@@ -591,7 +599,7 @@ Short line, then *Why* line. Use these texts verbatim; improve wording only thro
 | `term.role` | Role | Function of the speaker: L, R, C, Sub, Fill, Delay. | Sets defaults: assessment band, correction range, crossover side. |
 | `term.input-processing` | Input processing | Echo cancellation, noise suppression and auto gain must be off. | Any of them changes the signal and invalidates the measurement. |
 | `term.cal-file` | Calibration file | The mic's own frequency response, from the manufacturer (per serial number). | Applied by the app. Without it, the filters would also "correct" the mic. |
-| `term.sensitivity` | Sensitivity | Mic level offset in the cal file, used for the SPL estimate. | Only affects absolute SPL, not the correction. |
+| `term.sensitivity` | Sens Factor (sensitivity) | Mic level offset in the cal file, used for the dB SPL estimate. | Only affects absolute SPL, not the correction. Its sign convention differs between files, so it's verified once. |
 | `term.orientation` | Mic orientation | 0°: pointing at the speakers. 90°: pointing up. Must match the cal file. | The cal file belongs to one orientation; the wrong one shifts the highs. |
 | `term.uncalibrated` | Uncalibrated | No cal file loaded. Results include the mic's response. | Acceptable for bass work; highs may be off by a few dB. |
 
@@ -761,7 +769,9 @@ Short line, then *Why* line. Use these texts verbatim; improve wording only thro
 
 | Key | Term | Short | Why |
 |---|---|---|---|
-| `term.spl` | SPL meter | Weighted level at the mic. Relative dBFS until SPL calibration is verified. | Then dB re 20 µPa, indicative only, not a class 1/2 meter. Never shown as dB SPL without calibration. |
+| `term.spl` | SPL meter | Weighted level at the mic: ≈ dB SPL from the cal file, dB SPL once verified, else dBFS. | Indicative, not a class 1/2 meter. Safety limits always stay in dBFS. |
+| `term.db-spl` | dB SPL | Sound pressure level in dB re 20 µPa, with weighting: dB(A), dB(C), dB(Z). | The real loudness at the mic; needs the mic's calibration. |
+| `term.spl-estimate` | ≈ dB SPL (unverified) | SPL estimated from the cal file's sensitivity, not yet checked against a reference. | Usually within a few dB; verify once against REW or a calibrator to remove the ≈. |
 | `term.weighting` | Weighting | A: hearing at moderate levels. C: flatter, keeps the bass. Z: none. | Noise limits mostly use A (LAeq) and C for peaks (LCpeak). |
 | `term.time-weighting` | Time weighting | Fast 125 ms or Slow 1 s exponential averaging of the level. | Slow is calmer to read; Fast follows transients. |
 | `term.leq` | Leq | Energy-average level over the chosen period (or since reset). | The figure most venue limits are written in. |
@@ -940,7 +950,7 @@ doesn't explain. Coverage: required for every key in the groups *Safety and leve
 | `term.driver-group` | Drivers in the same group end up in one multichannel filter file, e.g. both tops in one stereo file. | — |
 | `term.level-group` | Everything connected by routes shares one target level, so sub and mains meet at the same level at the crossover. | `term.target-level` |
 | `ctl.template` | Fills in a common setup (stereo, stereo + sub, …) so you don't build the matrix by hand. Adjust it afterwards. | — |
-| `term.spl` | How loud it is at the mic. Until the calibration is verified it shows relative dBFS: good for comparing, not an absolute SPL reading. | `term.weighting`, `term.leq` |
+| `term.spl` | How loud it is at the mic. With a cal file it shows an estimate in dB SPL (marked ≈) until you verify it once; without one it shows relative dBFS. Safety limits are always in dBFS. | `term.db-spl`, `term.spl-estimate` |
 | `term.weighting` | A-weighting reflects how ears hear at moderate levels (less bass); C keeps most of the bass; Z is unweighted. Venue limits usually use A. | `term.spl` |
 | `term.time-weighting` | How quickly the meter reacts: Fast follows drum hits, Slow is calmer and easier to read. | `term.spl` |
 | `term.leq` | The average level over time, counting loud moments by their energy. Noise limits are almost always written as Leq over a period. | `term.spl` |
@@ -982,7 +992,7 @@ doesn't explain. Coverage: required for every key in the groups *Safety and leve
 | `term.channel-map` | The list of which output feeds which speaker. Get it right first: everything else is calculated per output. | `ctl.identify` |
 | `term.role` | What a speaker does (left, right, sub, …). It sets sensible defaults for its colour and frequency ranges. | `term.channel-map` |
 | `term.input-processing` | Browsers like to "clean up" microphone audio for calls (echo cancelling, noise removal, auto level). For measuring, all of that must be off, and the app checks it. | — |
-| `term.sensitivity` | How the mic's digital level relates to real sound pressure. Only needed for absolute dB SPL readings; the correction doesn't depend on it. | `term.spl` |
+| `term.sensitivity` | The number in the cal file that links the mic's digital level to real sound pressure. Files differ in how they write it, so einmessen marks the result ≈ until you've checked it once. | `term.spl-estimate` |
 | `term.uncalibrated` | No calibration file is loaded. Bass results are still fine; the treble may be a few dB off because the mic's own response isn't removed. | `term.cal-file` |
 | `term.wav-float` | The filter files are saved as high-precision audio files that most convolution plugins and processors can load. | `term.convolution` |
 | `term.metadata` | A small file next to the filters that says how to use them: delays, latency, gains, which channel is which. | `term.gains-statement` |
@@ -1032,6 +1042,8 @@ doesn't explain. Coverage: required for every key in the groups *Safety and leve
 | `term.unverified-take` | The app couldn't confirm that the recording kept perfect timing, usually because the room was too noisy. It leaves such takes out of the design; measure that position again when it's quieter. | `term.take`, `term.clock-discontinuity` |
 | `warn.few-positions` | A correction from one or two points follows interference that only exists there (comb filtering between speakers, a single room mode). At other seats the correction can then make things worse. Measure 5–7 positions within about 50 cm of the head. | `term.spatial-average` |
 | `warn.positions-recommended` | More positions make the spatial average more representative for the listening area, especially in the bass. | `term.spatial-average` |
+| `term.db-spl` | The usual loudness number: 0 dB is the threshold of hearing, a loud club is around 100 dB(A). The letter says how it's weighted. | `term.weighting` |
+| `term.spl-estimate` | The level is calculated from the mic's calibration file. Cal files write their sensitivity differently and the chain can add offsets, so it can be off by a few dB. Check it once: run REW's SPL meter next to einmessen, or use a 94 dB calibrator. | `term.sensitivity`, `term.db-spl` |
 
 ### 3.5 Help panel
 
@@ -1167,7 +1179,7 @@ doesn't explain. Coverage: required for every key in the groups *Safety and leve
 
 ### 5.1 STOP
 
-- Always in the top bar, right-most, 96×32px (44×44 minimum on touch), fill `--stop`, white `■ STOP` bold, never disabled,
+- **Since D-051: top-left corner, fixed (§15.1).** Superseded placement: ~~top bar, right-most, 96×32px~~. Fill `--stop`, white `■ STOP` bold, never disabled,
   never hidden, never covered by a dialog (dialogs leave the top bar uncovered; the backdrop starts below it).
 - Esc stops from anywhere, including inside text fields and dialogs. Space also stops **while output is active** (captured
   globally and preventDefault-ed so it never activates a focused button).
@@ -1223,7 +1235,7 @@ Top bar output panel, idle:
 ```
 Active (live band; the whole top bar gets the `--live` bottom border):
 ```
-● PLAYING  L R Sub  −40.0 dBFS RMS  ▕████████░░░░▏ 00:21 / 00:33   [■ STOP]
+● PLAYING  L R Sub  −40.0 dBFS RMS  ▕████████░░░░▏ 00:21 / 00:33      (STOP is at the top-left corner, §15.1)
 ```
 - Channel letters are channel-coloured chips; the progress bar shows elapsed / total; countdown in `--fs-mid` mono.
 - `Level ▾` opens the level popover (also embedded in Setup section 4):
@@ -2035,13 +2047,26 @@ and cursor (§4.3); their readouts show both.
   - **While SPL is only relative (P0 state), the limits can't be compared** (dBFS isn't dB SPL): the preset still sets the
     figures, but the limit lines read `limits need SPL calibration` and show no margin.
   - Leaving the preset (`Preset: none`) restores the previous settings. The preset is stored per browser.
-- **Calibration state is part of the number, never only colour:**
-  - **P0: relative only.** Unit `dBFS(A)` / `dBFS(C)` / `dBFS(Z)` with the caption `relative — no SPL calibration`. Never shown as
-    dB SPL, even with a cal file. (The dBFS→SPL formula from the Sens Factor isn't verified yet: sign convention, nominal
-    sensitivity, gain setting, RMS convention.)
-  - **P1: indicative SPL** from the cal file's sensitivity, enabled only after the AE has verified the formula against REW
-    (engine-spec open item). Unit `dB(A)` etc. with the caption `indicative SPL ±2 dB — not a class 1/2 meter`.
-  - **P2: calibrator** `Calibrate with 94 dB @ 1 kHz…`; takes precedence over the Sens Factor and shows `calibrated 12:05`.
+- **Calibration state is part of the number, never only colour (D-052, AE E-80):**
+  - **With a cal file (Sens Factor):** primary unit `≈ dB SPL` with weighting, e.g. `≈ 78.4 dB(C)`, and the badge `≈ dB SPL (from
+    the cal file, not yet verified)` (tooltip `term.spl-estimate`). dBFS stays visible small as the secondary unit (`−41.6
+    dBFS(C)`).
+  - **After verification:** the `≈` goes and the badge reads `dB SPL (verified against REW, ±1 dB)` or `dB SPL (calibrator, 94
+    dB @ 1 kHz)`, with the date.
+  - **No cal file / unknown mic:** dBFS only, `relative — no SPL calibration` (as before).
+  - **Safety always stays in dBFS:** the level control, cap, ladder, watchdog, limits and all warnings use dBFS only; no dB SPL
+    value ever appears next to a safety number, so nobody reads "85 dB SPL" as a limit. The DIN 15905-5 limit lines compare
+    in dB SPL, but only once verified; before that they read `limits need verified SPL` with no margin.
+- **SPL verification** (dialog, from the SPL badge `Verify against REW…` or `Calibrate…`; owner present, never by agents):
+  1. `Start REW's SPL meter by hand: same mic, same cal file, C-weighting, Slow.` [Next]
+  2. `einmessen plays pink noise by the normal rules (ramp, cap) for at least 20 s.` A labelled start `▶ Play pink · L · −35 dBFS
+     · 30 s` (§5.3); the dialog shows einmessen's own `LCeq,10 s` live.
+  3. `Type in REW's LCeq over the same 10 s:` [ ___ dB ] → einmessen shows both and the difference Δ.
+  4. Result: |Δ| ≤ 0.5 dB → `✓ verified (Δ {x} dB)`; Δ ≈ +2.8 dB → `Sign of the cal file's sensitivity corrected — please repeat
+     the check.`; otherwise `Deviation {x} dB — please report it (the formula may not fit this mic).` (keeps `≈`).
+  5. A second level (−40 dBFS) to confirm, same steps; both must pass.
+  - Alternative path `Calibrate with 94 dB @ 1 kHz…`: put the calibrator on the mic, read 10 s, done.
+  - Cancel at any step leaves the `≈` state unchanged; STOP/Esc work as always.
 - Weighting runs on the audio thread (time-domain IIR, as needed for F/S and LCpeak). At 44.1 kHz the A/C curves are
   approximations above 10 kHz; the tooltip says "indicative".
 - (P1) Sparkline of the big figure over the last 10 min (40 px high, full tile width, same unit; hover shows time + value).
@@ -2447,8 +2472,9 @@ part of the 'always on' ux."*
 - **SPL block** (left, `--dock-spl-w` 264 px):
   - Label line: the figure's name and state (`LAS`, `LAeq since 23:10`, …), with `↺` to reset Leq/peak (10 s undo).
   - **Big number** in `--fs-spl` (72 px, mono, tabular): readable from about 3 m, e.g. from the mic position across the room.
-  - **Unit line, always visible**: `dBFS(A) · Slow · relative` (P0, D-039) or `dB(A) · Slow · indicative SPL` (once SPL is
-    enabled). The unit is never omitted or abbreviated to a bare number.
+  - **Unit line, always visible** (D-052): `≈ dB(A) · Slow · from cal file` (unverified estimate), `dB(A) · Slow · verified`, or
+    `dBFS(A) · Slow · relative` without a cal file. A small secondary line shows the dBFS value when the primary is dB SPL. The
+    unit is never omitted or abbreviated to a bare number.
   - Secondary figures: `LAeq` and `LCpeak` (the two not in the big slot).
   - **Clip / peak state**: `● clip` LED (latched red until clicked, with the time of the last clip in the tooltip); `peak` value.
   - Click on the big number cycles the big slot (LAS → LAeq → LCpeak). Weighting `A|C|Z` and `F|S` via a small menu on the unit
@@ -2706,3 +2732,92 @@ auto-keep) → Analyze → Design → Dashboard → Help panel → Export → Me
 The safety flow (labelled starts, checklist, ladder grid, STOP always free), the routing editor's cards and Identify → swap,
 the run monitor's progressive results, the dock as a constant instrument, dense but readable Design cards and metrics, and the
 help panel's two-level texts. Numbers use true minus signs and en dashes throughout.
+
+---
+
+## 15. STOP top left and responsive layout (D-051) — P0 (BUG-054)
+
+Owner (verbatim): *"the UI isn't responsive to resizes. It is built for exactly one size currently, and doesn't resize. Which
+hides the stop button in some configurations, this definitely needs to go to the top left."*
+
+### 15.1 STOP: top-left, fixed, unbeatable
+
+- **Position:** the first element of the top bar, at the left edge, `position: fixed` at `top: 0; left: 0`, inside the
+  44 px top bar (`--topbar-h`). Order in the top bar: **[■ STOP]** · logo · venue ▾ · step nav · *(flexible space)* · output band
+  · Learning chip · `?`.
+- **Size:** 120×36 px at ≥ 1280 wide; 104×36 px below 1280; at `pointer: coarse` at least 120×44. Label `■ STOP` (bold,
+  `--fs-mid`, rem-based so it scales with the font size). The width never shrinks below the label; the label never truncates or
+  wraps. Corner radius `--radius`; 4 px gap to the next element.
+- **Always visible:**
+  - It's never scrolled (fixed), clipped (no overflow ancestor clips it) or wrapped away (the top bar never wraps STOP onto
+    another line).
+  - It's never covered: z-order **STOP > everything**, i.e. dialogs, drawers, popovers, menus, toasts, tooltips and the help
+    drawer. Overlays leave the top bar uncovered (backdrops start below `--topbar-h`, as before), and tooltip placement treats
+    the STOP rect as a forbidden area (flip or shift).
+  - The same in every state: idle, playing, dialogs open, landing page (no session) and error banners.
+- **Keyboard:** STOP is the **first tab stop** of the page, `aria-label="STOP all output"`, `aria-keyshortcuts="Escape"`. Esc
+  and Space-while-playing stay global (§5.1). Focus styling: the normal focus ring plus `--stop-hover` fill.
+- **What yields at small widths** (in this order, from the first to collapse; STOP and the output *state* never yield):
+  1. venue name → truncates with ellipsis (full name in the tooltip), then becomes an icon menu `▾`;
+  2. step-nav labels → numbers + badges only (measured overflow, as built for C1/L1);
+  3. Learning chip → icon only;
+  4. output band details: level and cap → hidden (the band keeps `● PLAYING`, the kind and the timer); at < 900 the timer moves
+     into the band's tooltip and the band shows `● PLAYING · {kind}`;
+  5. logo text → glyph only.
+  The output band always stays fully visible (no truncation of its state word).
+- Learning caption on the first visit (once): `STOP is always top left. Esc does the same.`
+
+### 15.2 Breakpoints (width, CSS px)
+
+| Range | Name | Layout |
+|---|---|---|
+| ≥ 1920 | XL | as L, plus: rails 280 px, inspector 360 px, dock normal 240 px, SPL digits 96 px; plots use the extra width; Design and Analyze may show 3 stacked panels by default |
+| 1440–1919 | L | the reference layout (rails 248 / inspector 320, dock 200 px) |
+| 1280–1439 | M | rail 220 px, inspector 288 px |
+| 1024–1279 | S | inspector becomes a right drawer (`]`), the rail stays 220 px; the run monitor uses the full main width; the dashboard's positions column moves below the response panel |
+| 900–1023 | XS | rail and inspector are both drawers (`[` `]`, buttons in the main header); step nav numbers only; dock normal 160 px, SPL block 180 px / 48 px digits; dashboard tiles 2 per row, RTA and response stacked |
+| 800–899 | min | single main column; drawers as overlays below the top bar; **dock strip by default** (48 px, tap/click opens normal as an overlay above the strip); status bar collapses to `◆ sim · 48 kHz · …` with an overflow popover |
+| < 800 | below min | rendered as `min`, plus a non-blocking notice under the top bar: `einmessen is made for at least 800 × 600; some panels are hidden or narrow.` (dismissible). STOP and the output band stay as in §15.1. Phone layouts remain P2 |
+
+### 15.3 Height rules
+
+- **≥ 820** tall: dock normal (default); guide strip 2 lines in Learning mode.
+- **700–819**: dock strip by default; guide strip 1 line (why-line in its tooltip); Analyze defaults to 2 panels.
+- **600–699**: dock strip; the guide strip collapses into a `Next ▸` button in the top-bar area (hidden when there's no room,
+  reachable via `?` → Guides); Design shows its two panels as tabs (`Target & correction | Prediction`); Live view stacks
+  magnitude + coherence, and phase is a tab.
+- **< 600**: as 600–699 plus the minimum notice (§15.2). The dock stays as a strip: never fully hidden while audio is open.
+- The user's explicit dock size choice wins over these defaults (§12.2), except that `normal` is shown as an overlay when it
+  wouldn't leave at least 360 px for the main area.
+
+### 15.4 Panels, plots, tables
+
+- **Fluid widths everywhere:** no fixed pixel widths for the main column; rails and inspector have fixed widths only at
+  M/L/XL. Cards use grids (`auto-fill, minmax(240px, 1fr)`): routing cards, variant cards and dashboard tiles wrap.
+- **Plots:** fill their container and redraw on resize (ResizeObserver). Minimum plot height 140 px per panel; when a stack
+  doesn't fit, the lowest-priority panel becomes a tab instead of shrinking below the minimum. Priority: magnitude > SNR >
+  phase > group delay. Axis labels and ticks thin out with width (≥ 6 labelled frequency ticks at ≥ 600 px plot width,
+  20/100/1k/10k at narrower).
+- **Tables** (ladder grid, matrix view, metadata list): scroll horizontally **inside** their own container if needed, never
+  the page. Sticky first column for row names.
+- **No page-level horizontal scroll** at any width ≥ 800. Vertical scroll happens inside the main area only; the top bar,
+  dock and status bar never scroll away.
+- **Text:** names truncate with an ellipsis + tooltip; **numbers, units, state words and button labels never truncate** (the
+  layout yields first, per the order in §15.1).
+
+### 15.5 Zoom and font scaling
+
+- Supported: browser zoom 50–200 % and root font size up to 125 % (the OS/browser setting). All type and control sizes are in
+  `rem`; breakpoints are in CSS px, so zoom moves the layout through the breakpoints naturally (e.g. 1440 px at 150 % ≈ 960
+  CSS px → XS).
+- At 200 % zoom on a 1440 px window (= 720 CSS px, below min) the minimum notice appears, and STOP and the output band still
+  follow §15.1.
+- Canvases use `devicePixelRatio` and re-render on zoom changes (resize + `matchMedia('(resolution: …)')`).
+
+### 15.6 Test matrix (QE, release gate per D-051)
+
+The stop_overlap E2E (§5.1 assertions) extended to: widths 800, 900, 1024, 1280, 1440, 1920 × heights 600, 768, 900, 1080; zoom
+50 %, 100 %, 150 %, 200 % at 1440×900; root font 125 % at 1024 and 1440. All playing states plus idle, an open dialog, an
+open help drawer, an open menu and a visible tooltip near the top-left. Plus: STOP's rect starts within 0.5 rem of (0, 0) (8 px at
+100 % font; the margin scales with the font size, which is intended); no page-level horizontal scroll at any width ≥ 800; and
+STOP is the first tab stop.

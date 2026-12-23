@@ -47,7 +47,7 @@ US-001, US-002, US-003, US-005 in IMPLEMENT; US-004 selected (offline report don
 | US-004 | IMPLEMENT | 2/3 ACs verified; DoD 0/4 (deploy N/A) | in-progress |
 | US-005 | IMPLEMENT | 4/10 ACs verified; DoD 0/4 (deploy N/A) | in-progress |
 
-Acceptance criteria (verified / total; QE audit and verification sweep of 2026-12-23): US-001 7/16, US-002 14/19, US-003 17/22, US-004 2/3, US-005 4/10; US-010 2/16, US-012 9/11. Not yet audited: US-007 11, US-008 12, US-011 10, US-013 placeholder.
+Acceptance criteria (verified / total; QE audit and verification sweep of 2026-12-23): US-001 7/17, US-002 14/19, US-003 17/22, US-004 2/3, US-005 4/10; US-010 2/16, US-012 9/11. Not yet audited: US-007 11, US-008 12, US-011 10, US-013 placeholder.
 
 ## Backlog
 - US-006 mugge adapter (deferred, D-029)
@@ -78,6 +78,10 @@ Acceptance criteria (verified / total; QE audit and verification sweep of 2026-1
 - Open: BUG-050 (medium, worker-ui: the step nav overflows during a measurement run, UX release gate L1; stop_overlap 6 of 79 checks fail; STOP stays free and legible).
 - Open: BUG-048 (low, backlog, display only: the dock output trace takes the HP from the channel projection; add stimulusHpHz per out to the 'playing' event; worker-engine then worker-ui).
 - Engine/UI notes: BUG-048 fixed on the engine side (`stimulusHpHz` per out in the 'playing' event), worker-ui dock trace switch pending. UX section 14 P1-8 fixed (the Design overlap; root cause a plot-host min-height). The engine's slip location is now an interval field; E-26b v1.33 consistency gating is specified and assigned. US-011 step 1 is approved by the architect and in progress (worker-ui).
+- Open (found in the live run): BUG-051 (medium, no microphone-permission step; the device lists stay empty in a fresh profile; the permission button is dead: the store never leaves 'unknown' and `requestPermission` does not exist; a list read before permission sticks) and BUG-052 (medium, safety-adjacent: the output select pre-selects the first output without the user choosing; needs an explicit choice like the mic, WD-2).
+- Open (live run): BUG-053 (medium, safety-relevant, needed before the live run resumes: Setup has no control to disarm output or close audio; the only way out is leaving or reloading the page).
+- Live run, muted pass (option C, no speakers): all PASS: output 1 only, the no-signal abort after -35, STOP at -45 latched. The tap-level checks remain open (option A backlog, T4-W tap harness). Next: D-050 gradual level ramp (AE spec, then worker-engine) before the live ladder over the speakers; BUG-053 (disarm / close audio) before the live run resumes.
+- Open (live run, high): BUG-054 (the UI is not responsive; STOP hidden in some configurations; D-051; blocks resuming the live run).
 - Live prerequisite D-024: no arbitrary page code (console, `browser_evaluate`, `browser_run_code`) during live sessions; read-only queries only; live sound only via the app's UI or the QE harness reviewed by the AD.
 - Low-priority QE task: move the UMIK-1 calibration file (7161942) out of `tests/fixtures/private/` to a versioned location, update `.gitignore` and the references (D-030).
 
@@ -86,6 +90,7 @@ Acceptance criteria (verified / total; QE audit and verification sweep of 2026-1
 |---------|---------|-------|-------|
 | GitHub repo ela2342/einmessen does not exist; all gh/keychain tokens are invalid. Owner must create the repo or run `gh auth login`. 83 local commits (HEAD 29f1153) are waiting for a push. | Push of any commit | Owner (Gabriela) | 2026-12-22 |
 | First live sound: all safety findings are closed (RT-1..RT-6, TG-1..TG-3 verified by the AD in challenges section 33, VS-1/BUG-036). What remains is the QE's live preflight (section 17) and T4-W, which wait for the owner (D-044 and the microphone "Allow" click) | US-001/US-002/US-012 live tests | Owner, QE | 2026-12-23 |
+| BUG-054 (HIGH, safety UI): the UI is not responsive and STOP is hidden in some configurations (found by the owner in the live run); fix D-051: STOP top left, always visible at every size/zoom/font, responsive layout; close condition: the QE's extended `stop_overlap` size matrix passes. Blocks resuming the live run | US-002 DoD, all live tests | worker-ui | 2026-12-23 |
 | Live comparison AC of US-004 needs owner (REW measurement + mic placement) | US-004 live AC | Owner | 2026-12-22 |
 | D-024: no arbitrary page code during live sessions (procedural, closes the SP-1 residual risk) | All live tests | All agents | 2026-12-22 |
 
@@ -100,6 +105,7 @@ Collection point (D-044): each entry with a recommendation; nothing blocks on th
 - UX-5 (non-blocking): live TF with the programme as the reference (measuring with music during a show, Smaart style) already in v1, or later? It needs drift tracking between two input clocks. Recommendation: later (P2); v1 with the noise reference.
 - D-046 (non-blocking): live Verify needs a supervised mode (owner present). How should presence be established? (cf. D-033 "later we build a mechanism".) Recommendation: decide together when you run the first live Verify.
 - Backlog priority (non-blocking): should US-013 (more than 7 drivers per position, as several runs with a merge check) come soon? The routing editor limits one position to 7 drivers for now; a 3-way stereo system with 2 subs has 8. Recommendation: later, unless your own system needs more than 7 drivers.
+- D-052 (owner item, needs the owner present): REW SPL cross-check of the dB SPL readings: the owner starts REW's SPL meter by hand with the same UMIK and the same signal; agents only read; agreement within +/-0.5 dB removes the "not yet verified" mark (a 94 dB calibrator step also works). Recommendation: do it in the same supervised session as the first live Verify.
 - Later, needs the owner physically: (a) verify the SPL formula against REW with the same UMIK (engine-spec section 12; until then the SPL meter shows only relative dBFS); (b) a verify run through the real playback chain (US-012). Recommendation: do both in one supervised session, since both need the owner's UMIK and rig.
 
 ## External Dependencies
@@ -157,6 +163,10 @@ Collection point (D-044): each entry with a recommendation; nothing blocks on th
 - D-047: Takes with inconclusive slip detection are "unverified", excluded from designs by default; per-take "use anyway" recorded in the DesignResult; a visible design issue on the variant card and in the export metadata; no auto-keep (AD section 36; quality risk, not a safety risk)
 - D-048: Position count per driver: fewer than 3 gives the warning 'few-positions'; 3-4 gives the info "5-7 recommended"; a single position stays allowed; if the D-047 exclusion leaves none, the error 'no-usable-take' (US-003 criterion, worker-design with the D-047 work)
 - D-049: D-044 ends with the owner's next message; the owner approved a first live test run (QE: four-part preflight and D-018 chain check, then with the owner present for the mic "Allow" click: level ladder and T4-W, within D-007/D-033). Amendment: the T4-W tap harness was never built, so the owner chose option C then B (a no-speaker pass first); the tap harness is a backlog item
+- D-050: Every level increase einmessen plays rises gradually, at most 6 dB per 10 s (ramp), enforced in the engine; applies to the level ladder, the verify ladder and any later level change; the live ladder over the speakers waits for it (owner request during the first live run)
+- D-051: STOP is always visible, top left, at every window size, zoom and font size; responsive layout per the UX specialist's rules (BUG-054; found by the owner in the live run)
+- D-050 amendments: (1) a level reached through a ramp in this session ("confirmed level", handle at most 30 min old, same devices, routing and policy) may be started later with the normal 50 ms fade; anything above ramps at <= 0.6 dB/s (engine-spec E-70). (2) The ladder confirms the channel set (power sum; ends with a joint ramp of all planned channels, E-70a); agent runs use strictRamp (ramp from -50 before every measurement); a dialog box "I'm at the rig and can reach STOP" disables it per arming only; agents never tick it (CLAUDE.md rule); the QE harness asserts strictRamp is on in agent runs.
+- D-052: Readings in dB SPL (primary unit, estimated from the cal file, marked "not yet verified" until the REW/calibrator cross-check); dBFS stays visible and all safety limits stay dBFS; sequence after BUG-054 and D-050 (US-010 criterion)
 
 ## History (moved from earlier status updates, 2026-12-22 to 2026-12-23)
 
