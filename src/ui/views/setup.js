@@ -164,11 +164,11 @@ function ChannelMapSection({ status }) {
   const t = session.setup.topology;
   const summary = t && t.speakers && t.speakers.length
     ? t.speakers.map((sp) => `${sp.name}: ${sp.drivers.map((id) => { const d = t.drivers.find((x) => x.id === id); return d ? `out ${d.out + 1}` : ''; }).join('/')}`).join(' · ')
-    : session.setup.channels.map((c) => `${c.out + 1}→${c.name}`).join(' · ');
+    : session.setup.channels.length ? session.setup.channels.map((c) => `${c.out + 1}→${c.name}`).join(' · ') : 'Choose a template, or let Guide me build it.';
   return html`<${Section} n="2" id="channels" heading="Speakers & routing" tip="term.speaker" status=${status} summary=${summary}>
     <datalist id="group-suggestions"><option value="Mains"></option><option value="Sub"></option></datalist>
     <${SpeakersRouting} />
-    ${problems.filter((p) => p.code !== 'xo-mismatch').map((p) => html`<${Msg} kind="error" text=${p.text} fix=${p.fix} />`)}
+    ${status === 'none' ? null : problems.filter((p) => p.code !== 'xo-mismatch').map((p) => html`<${Msg} kind="error" text=${p.text} fix=${p.fix} />`)}
   </${Section}>`;
 }
 

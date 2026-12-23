@@ -4,8 +4,9 @@ import { initialState } from '../../../src/ui/state/store.js';
 import { stepBadges, setupStatus, readyToMeasure, deviceProblems, channelProblems } from '../../../src/ui/state/selectors.js';
 import { makeSession } from '../../../src/ui/services/session.js';
 import { makePositions } from '../../../src/ui/services/measure.js';
+import { LRSUB } from './fixtures.js';
 
-const base = () => ({ ...initialState(), session: { ...makeSession('t'), positions: makePositions() } });
+const base = () => ({ ...initialState(), session: { ...makeSession('t', undefined, { channels: LRSUB }), positions: makePositions() } });
 const open = (st, info = {}) => ({ ...st, audio: { ...st.audio, status: 'open', governor: { ...st.audio.governor, armed: true },
   openInfo: { sampleRate: 48000, maxOutChannels: 16, inputSettings: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }, ...info } } });
 
@@ -27,7 +28,7 @@ test('device problems: unsupported rate, rate change vs measurements, input proc
 });
 
 test('channel problems', () => {
-  const s = makeSession('t');
+  const s = makeSession('t', undefined, { channels: LRSUB });
   assert.equal(channelProblems(s).length, 0);
   s.setup.channels.push({ ...s.setup.channels[0], out: 5 });
   assert.match(channelProblems(s)[0].text, /Role L is used twice/);
@@ -70,4 +71,41 @@ test('BUG-044: Diff noise-reference chip by live ambient status; age text', asyn
   assert.equal(diffRefChip({ warnings: [] }), null);
   assert.equal(agoText('2026-12-23T12:39:40Z', now), 'just now');
   assert.equal(agoText('2026-12-23T09:40:00Z', now), '3 h ago');
+});
+
+test('UX P0-1: a new session has no routing: Speakers & routing "not started", not ready to measure', async () => {
+  const { makeSession } = await import('../../../src/ui/services/session.js');
+  const { setupStatus, readyToMeasure, routingNotStarted } = await import('../../../src/ui/state/selectors.js');
+  const s = makeSession('new');
+  assert.deepEqual(s.setup.channels, []); assert.equal(s.setup.topology, undefined); assert.equal(s.setup.timingRefOut, null);
+  const st = { ...initialState(), session: s };
+  assert.equal(routingNotStarted(s), true);
+  assert.equal(setupStatus(st).channels, 'none');
+  assert.equal(readyToMeasure(st), false);
+  const withRig = makeSession('rig', undefined, { channels: LRSUB });
+  assert.equal(setupStatus({ ...initialState(), session: withRig }).channels, 'ok');
+  assert.equal(withRig.setup.timingRefOut, 0);
+});
+
+test('UX P1-1/P1-2/P1-3: guide names running actions; Identify before the ladder; no spec references', async () => {
+  const { nextGuide } = await import('../../../src/ui/state/selectors.js');
+  const { topologyFromChannels } = await import('../../../src/ui/state/topology.js');
+  const armed0 = open(base());
+  assert.match(nextGuide(armed0).text, /^Next: identify each output/);
+  const t = topologyFromChannels(armed0.session.setup.channels, 0);
+  const d = t.drivers[0];
+  const ided = { ...armed0, session: { ...armed0.session, setup: { ...armed0.session.setup, identify: { [d.id]: { result: 'expected', at: 'x', out: d.out, way: d.way, name: d.name, device: null } } } } };
+  assert.equal(nextGuide(ided).text, 'Next: run the level ladder.');
+  assert.equal(nextGuide({ ...ided, ladder: { phase: 'running' } }).text, 'Ladder running — keep quiet.');
+  assert.equal(nextGuide({ ...ided, ladder: { phase: 'done' }, measure: { ...ided.measure, phase: 'playing', activePositionId: 'P1' } }).text, 'Measuring P1 — keep quiet · Esc stops.');
+  assert.equal(nextGuide({ ...ided, ladder: { phase: 'running' } }).action, null, 'no navigation while running');
+  const fresh = open({ ...initialState(), session: { ...makeSession('n'), positions: makePositions() } });
+  assert.match(nextGuide(fresh).text, /choose a template, or let Guide me build it/);
+  for (const g of [nextGuide(armed0), nextGuide(ided), nextGuide(fresh)]) assert.doesNotMatch(`${g.text} ${g.why}`, /\((E|D|AD|US|BUG)-\d|§/);
+});
+
+test('UX §14 P1-4: safety dialog start level is the pre-ladder limit until the ladder has run', async () => {
+  const { startLevelLine } = await import('../../../src/ui/state/selectors.js');
+  assert.deepEqual(startLevelLine(-45, false, -50), { value: -50, note: 'until the level ladder has run' });
+  assert.deepEqual(startLevelLine(-45, true, -50), { value: -45, note: null });
 });

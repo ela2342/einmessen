@@ -7,6 +7,7 @@ import { createEngineBridge, policyReason } from '../../../src/ui/services/engin
 import { makeSession } from '../../../src/ui/services/session.js';
 import { createMeasureService } from '../../../src/ui/services/measure.js';
 import { createLadderService } from '../../../src/ui/services/ladder.js';
+import { LRSUB } from './fixtures.js';
 
 /** E-14b: a real level ladder in the sim, wired like app.js (the level check needs its handle). */
 async function withLadder(store, svc) {
@@ -32,7 +33,7 @@ test('policy reasons mirror the strict policy', { skip }, () => {
 });
 
 test('sim: open → arm → level check through the engine governor → STOP', { skip }, async () => {
-  const store = createStore({ ...initialState(), session: makeSession('t') });
+  const store = createStore({ ...initialState(), session: makeSession('t', undefined, { channels: LRSUB }) });
   const svc = createAudioService({ store, toast: () => {} });
   const bridge = await createEngineBridge(eng, 'sim', { speed: 50 });
   svc.init(bridge, 'engine');
@@ -56,7 +57,7 @@ test('sim: open → arm → level check through the engine governor → STOP', {
 
 test('sim: a level change during a level check stops it (level is in the buffer)', { skip }, async () => {
   const msgs = [];
-  const store = createStore({ ...initialState(), session: makeSession('t') });
+  const store = createStore({ ...initialState(), session: makeSession('t', undefined, { channels: LRSUB }) });
   const svc = createAudioService({ store, toast: (m) => msgs.push(m) });
   const bridge = await createEngineBridge(eng, 'sim', { speed: 50 });
   svc.init(bridge, 'engine');
@@ -77,7 +78,7 @@ test('sim: a level change during a level check stops it (level is in the buffer)
 });
 
 test('sim: output ending or STOP never disarms; the governor stays armed for the next deliberate start', { skip }, async () => {
-  const store = createStore({ ...initialState(), session: makeSession('t') });
+  const store = createStore({ ...initialState(), session: makeSession('t', undefined, { channels: LRSUB }) });
   const svc = createAudioService({ store, toast: () => {} });
   const bridge = await createEngineBridge(eng, 'sim', { speed: 50 });
   svc.init(bridge, 'engine');
@@ -99,7 +100,7 @@ test('sim: output ending or STOP never disarms; the governor stays armed for the
 
 test('§13.2 programme input: opens on the mic device on other channels, refuses the mic channel, loss stops nothing', { skip }, async () => {
   if (!eng.createLive) return;
-  const store = createStore({ ...initialState(), session: makeSession('t') });
+  const store = createStore({ ...initialState(), session: makeSession('t', undefined, { channels: LRSUB }) });
   const svc = createAudioService({ store, toast: () => {} });
   const bridge = await createEngineBridge(eng, 'sim', { speed: 50 });
   svc.init(bridge, 'engine');
@@ -126,7 +127,7 @@ test('§13.2 programme input: opens on the mic device on other channels, refuses
 test('D-039 Diff: the live pipeline delivers mic − programme events while a programme input is open (analysis only)', { skip, timeout: 120000 }, async () => {
   if (!eng.createLive) return;
   const { subscribeLive } = await import('../../../src/ui/services/live.js');
-  const store = createStore({ ...initialState(), session: makeSession('t') });
+  const store = createStore({ ...initialState(), session: makeSession('t', undefined, { channels: LRSUB }) });
   const svc = createAudioService({ store, toast: () => {} });
   const bridge = await createEngineBridge(eng, 'sim', { speed: 50, liveStream: 'audio' });
   svc.init(bridge, 'engine');

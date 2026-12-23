@@ -3,7 +3,7 @@
 import { html } from '../html.js';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { useStore, services, setUi, store } from '../context.js';
-import { Button, KV } from './ui.js';
+import { Button, KV, PLOT_CAPTIONS } from './ui.js';
 import { MicMeter } from './meter.js';
 import { PositionList } from '../views/measure.js';
 import { PlotStack } from '../plot/stack.js';
@@ -11,7 +11,7 @@ import { FREQ_PRESETS, liveWindow, diffYRange } from '../plot/data.js';
 import { num, hhmm, int, ms as fmtMs, freqRange } from '../format.js';
 import { subscribeLive, limitedBands, splLabels } from '../services/live.js';
 import { engine } from '../services/engine.js';
-import { ladderNow } from '../services/ladder.js';
+import { ladderNow, bandNow } from '../services/ladder.js';
 import { channelCurves } from '../analyze/compute.js';
 import { exportState, fitRange, resultNaming } from '../services/design.js';
 import { channelName } from '../plot/styles.js';
@@ -142,7 +142,7 @@ function DashStatus() {
   }, [d && d.id, d && d.result && d.result.createdAt, tick]);
   const ex = exportState(d, records);
   return html`<div class="dash-status small">
-    <button type="button" class="dash-line" data-tip="term.dbfs-rms" onClick=${go('setup')}>${a.playing ? html`<span class="live">● PLAYING · ${a.playing.label}</span>` : '○ Output off'} <span class="dim">· ${a.governor.policy === 'strict' ? 'strict' : 'owner unlock'} · cap ${num(a.governor.capDbfs, 0)}</span></button>
+    <button type="button" class="dash-line" data-tip="term.dbfs-rms" onClick=${go('setup')}>${a.playing ? html`<span class="live">● PLAYING · ${(() => { const b = bandNow(a.playing, store.get().ladder); return `${b.label} · ${num(b.levelDbfs, 1)} dBFS${b.stepText ? ` (${b.stepText})` : ''}`; })()}</span>` : '○ Output off'} <span class="dim">· ${a.governor.policy === 'strict' ? 'strict' : 'owner unlock'} · cap ${num(a.governor.capDbfs, 0)}</span></button>
     <button type="button" class="dash-line" data-tip="term.sample-rate" onClick=${go('setup')}>${a.openInfo ? `${int(a.openInfo.sampleRate)} Hz` : 'audio closed'} · Cal ${session.setup.micCalId ? '✓' : '—'}</button>
     <button type="button" class="dash-line" data-tip="term.variant" onClick=${go('design')}>${d ? `Variant ${d.label}${lat !== null ? ` · latency ${fmtMs(lat)}` : ''}` : 'No variant yet'}</button>
     <button type="button" class="dash-line" data-tip="term.variant" onClick=${go('design')}>${!d?.result ? 'Design —' : stale ? html`<span class="warn">Design ↻ stale</span>` : html`<span class="ok">Design ✓ current</span>`}</button>
@@ -151,12 +151,32 @@ function DashStatus() {
   </div>`;
 }
 
+/**
+ * UX §14 P1-9: publish the bottom dock's real height as --dock-cur-h, so overlays on the right (the help panel) end above
+ * it. 0 when there is no bottom dock (landing, dashboard).
+ */
+function useDockHeightVar() {
+  const ro = useRef(null);
+  const cb = useRef(null);
+  const set = (px) => { if (typeof document !== 'undefined') document.documentElement.style.setProperty('--dock-cur-h', `${px}px`); };
+  useEffect(() => () => { if (ro.current) ro.current.disconnect(); set(0); }, []);
+  if (!cb.current) cb.current = (el) => {   // stable identity: the dock re-renders at ~15 fps
+    if (ro.current) { ro.current.disconnect(); ro.current = null; }
+    if (!el) { set(0); return; }
+    set(el.offsetHeight);
+    if (typeof ResizeObserver !== 'undefined') { ro.current = new ResizeObserver(() => set(el.offsetHeight)); ro.current.observe(el); }
+  };
+  return cb.current;
+}
+
 export function Dock() {
+  const dockRef = useDockHeightVar();
   const size = useStore((s) => s.ui.dockSize || (typeof window !== 'undefined' && window.innerHeight >= 820 ? 'normal' : 'strip'));
   const open = useStore((s) => s.audio.status === 'open');
   const adapterKind = useStore((s) => s.audio.adapterKind);
   const hasSession = useStore((s) => !!s.session);
   const route = useStore((s) => s.route);
+  const learning = useStore((s) => !!s.ui.learning);
   const ctxKey = useStore((s) => `${s.route}|${s.design.selectedId}|${s.design.compareId}|${Object.keys(s.designs || {}).length}|${(s.session?.designIds || []).join(',')}|${Object.values(s.designs || {}).map((d) => d.result?.createdAt).join(',')}`);
   const [live, setLive] = useState(null);
   const splSetting = useStore((s) => s.ui.spl || SPL_DEFAULT);
@@ -328,9 +348,9 @@ export function Dock() {
       : html`<div class="lane-empty dim small">No design yet — the response (measured, predicted, target) appears here after Design.</div>`;
     return html`<section class="dock max dashboard" aria-label="Dashboard" data-testid="dashboard">
       <div class="dash-tiles">
-        <div class="dash-tile spl-tile"><${SplBlock} live=${live} size="max" /></div>
+        <div class="dash-tile spl-tile"><${SplBlock} live=${live} size="max" />${learning ? html`<div class="learn-caption" data-testid="dash-caption-spl">${PLOT_CAPTIONS.spl}</div>` : null}</div>
         <div class="dash-tile"><div class="tile-title" data-tip="ctl.mic-meter" tabindex="0">Meters</div><${MicMeter} guide=${false} />
-          <${ProgrammeMeter} live=${live} /></div>
+          <${ProgrammeMeter} live=${live} />${learning ? html`<div class="learn-caption" data-testid="dash-caption-meters">${PLOT_CAPTIONS.meters}</div>` : null}</div>
         <div class="dash-tile"><div class="tile-title" data-tip="term.monitor-dock" tabindex="0">Status</div><${DashStatus} /></div>
       </div>
       <div class="dash-body">
@@ -345,6 +365,7 @@ export function Dock() {
               ev=${() => (diffMode ? pd : live?.rta)}
               why=${diffMode ? (diffReady ? null : 'Wait until the Diff is running.') : (open && live?.rta ? null : 'Open audio first: there is no live spectrum to freeze.')} /></div>
             <${SnapshotChips} mode=${diffMode ? 'diff' : 'rta'} />
+            ${learning ? html`<div class="learn-caption" data-testid="dash-caption-rta">${diffMode ? PLOT_CAPTIONS.diff : PLOT_CAPTIONS.rta}</div>` : null}
             <div class="dash-plot">${diffMode ? diffPlot : livePlot}</div></div>
           <div class="dash-panel"><div class="tile-title resp-head"><span data-tip="term.context-lane" tabindex="0">Response</span><span class="dim small resp-of">· ${ctx ? ctx.label : '—'}</span>
             ${ctx ? html`<select class="select slim" aria-label="Response driver" data-tip="term.context-lane" value=${respDriver} onChange=${(e) => setRespDriver(e.target.value)}>
@@ -352,13 +373,14 @@ export function Dock() {
               <div class="segmented mini" role="group" aria-label="Response traces">${[['measured', 'Measured avg'], ['predicted', 'Predicted'], ['target', 'Target']].map(([k, l]) => html`<button type="button" aria-pressed=${!!respShow[k]}
                 data-tip="term.context-lane" onClick=${() => setRespShow({ ...respShow, [k]: !respShow[k] })}>${l}</button>`)}</div>
               ${dr ? html`<span class="num small resp-dev" data-tip="metric.fit" tabindex="0" data-testid="dash-deviation">Predicted vs target ±${num((dr.mx - dr.mn) / 2, 1)} dB (${freqRange(dr.lo, dr.hi)})</span>` : null}` : null}</div>
+            ${learning ? html`<div class="learn-caption" data-testid="dash-caption-response">${ctx && respShow.target ? PLOT_CAPTIONS.mag : PLOT_CAPTIONS.magNoTarget}</div>` : null}
             <div class="dash-plot">${respPlot}</div></div>
         </div>
         <aside class="dash-positions" aria-label="Positions"><${PositionList} /></aside>
       </div>
     </section>`;
   }
-  return html`<section class=${`dock ${size}`} aria-label="Monitor dock" data-testid="dock" data-size=${size}>
+  return html`<section ref=${dockRef} class=${`dock ${size}`} aria-label="Monitor dock" data-testid="dock" data-size=${size}>
     <${SplBlock} live=${live} size=${size} />
     <div class="dock-pane">
       <div class="dock-head small">

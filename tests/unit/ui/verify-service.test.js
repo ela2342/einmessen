@@ -8,6 +8,7 @@ import { createAudioService } from '../../../src/ui/services/audio.js';
 import { createEngineBridge } from '../../../src/ui/services/engine-bridge.js';
 import { makeSession } from '../../../src/ui/services/session.js';
 import { createVerifyService, VERIFY_TEXT, emptyComparisonText, rekeyComparison } from '../../../src/ui/services/verify.js';
+import { LRSUB } from './fixtures.js';
 
 let eng = null;
 try { eng = await import('../../../src/engine/index.js'); } catch { /* not there */ }
@@ -24,7 +25,7 @@ async function predictResult(bump = null) {
 }
 
 async function setup(bump) {
-  const store = createStore({ ...initialState(), session: makeSession('t') });
+  const store = createStore({ ...initialState(), session: makeSession('t', undefined, { channels: LRSUB }) });
   const s0 = store.get().session;
   store.set((s) => ({ ...s, designs: { d1: { id: 'd1', label: 'DJ', inputsFingerprint: 'fp1', result: { x: 1 }, params: {} } },
     session: { ...s.session, designIds: ['d1'], setup: { ...s.session.setup, verifyFeed: { 'in-L': 0, 'in-R': 1 } } }, measure: { ...s.measure, mode: 'verify' } }));

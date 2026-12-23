@@ -29,6 +29,7 @@ const T = {
       return `LF phase correction is off for this variant: the sub's roll-off model couldn't be confirmed${why ? ` (${why})` : ''}. Use a roll-off profile from another measurement, or leave it off.`;
     },
     action: { label: 'Choose roll-off profile', kind: 'rolloff' },
+    short: 'LF phase correction off',   // UX §14 P1-8: the variant card's form; the toolbar row shows the full text
   },
   'rolloff-self-with-cluster': {
     sev: 'warning',
@@ -168,7 +169,7 @@ export function issueCode(raw) {
 
 /**
  * Plain-language issue for a raw design string. ctx: { nameOf(driverId) → name, fs, trimDb, maxGain }.
- * → { code, sev, text, raw, action: { label, kind, driver? } | null }
+ * → { code, sev, text, short, raw, action: { label, kind, driver? } | null }  (short: compact form for cards, else null)
  */
 export function designIssue(raw, ctx = {}) {
   const s0 = String(raw ?? '').replace(/^\s*[A-Za-z]*Error:\s*/, '');
@@ -176,10 +177,10 @@ export function designIssue(raw, ctx = {}) {
   const c = { nameOf: (d) => (d === null || d === undefined ? 'a driver' : (ctx.nameOf ? ctx.nameOf(d) : null) || String(d).replace(/^'|'$/g, '')), ...ctx };
   if (ctx.nameOf) c.nameOf = (d) => (d === null || d === undefined ? 'a driver' : ctx.nameOf(String(d).replace(/^'|'$/g, '')) || String(d));
   const t = code ? T[code] : null;
-  if (!t) return { code, sev: 'warning', text: `Design message (${code || 'unknown'}). Details in the tooltip.`, raw: String(raw ?? ''), action: null };
+  if (!t) return { code, sev: 'warning', text: `Design message (${code || 'unknown'}). Details in the tooltip.`, short: null, raw: String(raw ?? ''), action: null };
   const p = t.parse ? t.parse(s0) : {};
   const action = t.action ? { kind: t.action.kind, label: typeof t.action.label === 'function' ? t.action.label(p, c) : t.action.label, driver: p.d ?? null } : null;
-  return { code, sev: t.sev, text: t.text(p, c, s0), raw: String(raw ?? ''), action };
+  return { code, sev: t.sev, text: t.text(p, c, s0), short: t.short || null, raw: String(raw ?? ''), action };
 }
 
 export const ISSUE_CODES = Object.keys(T);

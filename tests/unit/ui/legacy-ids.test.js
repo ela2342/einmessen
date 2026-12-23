@@ -11,6 +11,7 @@ import { resolveParams, verifyCompareOpts, resultNaming, legacyAlignmentKeys, al
 import { legacyDriverId, legacyInputMap } from '../../../src/ui/state/topology.js';
 import { driverStyleMap, setDriverStyles, channelColour, channelName, traceLabel } from '../../../src/ui/plot/styles.js';
 import { gainsStatement } from '../../../src/store/export-filters.js';
+import { LRSUB } from './fixtures.js';
 
 const presets = JSON.parse(readFileSync(new URL('../../../src/design/presets.json', import.meta.url)));
 let eng = null;
@@ -18,7 +19,7 @@ try { eng = await import('../../../src/engine/index.js'); } catch { /* not there
 const skip = !(eng && eng.runMeasurement) && 'engine not available';
 
 const legacySession = () => {
-  const s = { ...makeSession('legacy'), positions: makePositions() };
+  const s = { ...makeSession('legacy', undefined, { channels: LRSUB }), positions: makePositions() };
   delete s.setup.topology;
   s.setup.channels = [{ out: 0, role: 'L', kind: 'main', name: 'L' }, { out: 1, role: 'R', kind: 'main', name: 'R' }, { out: 2, role: 'Sub', kind: 'sub', name: 'Sub' }];
   s.setup.timingRefOut = 0;

@@ -1,6 +1,6 @@
 import { SAMPLE_RATES } from '../../contracts/constants.js';
 import { validateTopology } from '../../contracts/session.js';
-import { topologyIssueText } from './topology.js';
+import { topologyIssueText, topologyFromChannels, checkProgress } from './topology.js';
 // Derived state (architecture §5.2: never stored). Pure functions of the app state, unit-tested in Node.
 
 export const CHANNEL_COLOUR_VAR = { L: '--ch-l', R: '--ch-r', Sub: '--ch-sub', C: '--ch-c', 'Sub 2': '--ch-sub2', 'Fill L': '--ch-fill-l', 'Fill R': '--ch-fill-r' };
@@ -56,12 +56,15 @@ export function channelProblems(session) {
   return out;
 }
 
+/** UX P0-1: Speakers & routing not started (no stored topology, no legacy channel map). */
+export const routingNotStarted = (s) => !!s && !s.setup?.topology && !(s.setup?.channels || []).length;
+
 /** Section status for the Setup checklist: 'ok' | 'warn' | 'error' | 'none'. */
 export function setupStatus(state) {
   const s = state.session, a = state.audio;
   return {
     devices: a.status !== 'open' ? (a.status === 'error' ? 'error' : 'none') : deviceProblems(state).length ? 'error' : 'ok',
-    channels: channelProblems(s).length ? 'error' : 'ok',
+    channels: routingNotStarted(s) ? 'none' : channelProblems(s).length ? 'error' : 'ok',   // UX P0-1: a new session has no routing yet
     mic: s?.setup?.micCalId ? 'ok' : 'warn',
     safety: a.governor.armed ? 'ok' : 'none',
     noise: s?.roomNoise ? 'ok' : 'warn',
@@ -114,14 +117,29 @@ export function nextGuide(state) {
   if (!s) return null;
   const a = state.audio, st = setupStatus(state);
   const go = (route, label) => ({ route, label });
-  if (a.status !== 'open') return { text: 'Next: choose the audio devices and open audio.', why: 'The app needs to know which outputs drive which speakers.', action: go('setup', 'Go to Setup') };
+  // UX P1-1: while something runs, the strip names that action (no stale "next" step)
+  const mp = state.measure?.phase;
+  if (state.ladder?.phase === 'running') return { text: 'Ladder running — keep quiet.', why: 'Each speaker is raised step by step while the mic checks it follows. Esc stops.', action: null };
+  if (mp === 'countdown' || mp === 'playing' || mp === 'analysing') {
+    const pid = state.measure.activePositionId;
+    return { text: mp === 'analysing' ? `Analysing ${pid || 'the run'}…` : `Measuring ${pid || ''} — keep quiet · Esc stops.`.replace('  ', ' '), why: 'Noise and movement in the room end up in the result.', action: null };
+  }
+  if (a.status !== 'open') return { text: 'Next: choose the audio devices and open audio.', why: 'The app plays and listens only through the devices and channels you choose here.', action: go('setup', 'Go to Setup') };
+  if (st.channels === 'none') return { text: 'Next: set up speakers & routing: choose a template, or let Guide me build it.', why: 'The app only plays on outputs you assigned to a speaker.', action: go('setup', 'Go to Setup') };
   if (st.channels !== 'ok') return { text: 'Next: fix speakers & routing.', why: 'Each way of each speaker needs its own output and band.', action: go('setup', 'Go to Setup') };
   if (!a.governor.armed) return { text: 'Next: run the safety check, then the level ladder.', why: 'Nothing plays before you confirm the amplifier chain is safe.', action: go('setup', 'Go to Setup') };
   const done = new Set(Object.values(state.measurements || {}).map((m) => m.positionId));
   // the ladder handle lives in memory per audio session (WD-1): state.ladder.phase 'done' = valid in this session
   const ladOk = state.ladder?.phase === 'done' && !state.ladder?.invalidated;
-  if (!ladOk && state.ladder?.phase !== 'running') return { text: s.setup?.levelLadder ? 'Next: repeat the level ladder.' : 'Next: run the level ladder.',
-    why: 'Before measuring, each speaker is raised step by step while the mic checks it follows (E-14b).', action: go('setup', 'Go to Setup') };
+  // UX P1-2: Setup order is Identify (quiet, one burst per output) → ladder; suggested only until any output was identified
+  if (!ladOk) {
+    const t = s.setup?.topology || topologyFromChannels(s.setup?.channels || [], s.setup?.timingRefOut ?? null);
+    const idp = t.drivers.length ? checkProgress(t, s.setup) : null;
+    if (idp && idp.checked === 0 && !s.setup?.levelLadder) return { text: 'Next: identify each output (a quiet 1 s burst each), then run the level ladder.',
+      why: 'Confirms every speaker is where you think it is before anything gets louder.', action: go('setup', 'Go to Setup') };
+    return { text: s.setup?.levelLadder ? 'Next: repeat the level ladder.' : 'Next: run the level ladder.',
+      why: 'Before measuring, each speaker is raised step by step while the mic checks it follows.', action: go('setup', 'Go to Setup') };
+  }
   const todo = [...(s.positions || [])].sort((x, y) => x.order - y.order).filter((p) => !p.excluded && !done.has(p.id));
   if (!s.positions?.length || todo.length) {
     const p = todo[0];
@@ -155,4 +173,14 @@ export function diffRefChip({ status, warnings = [], roomNoise = null, nowMs = D
   return roomNoise
     ? { text: 'room noise not recorded in this audio session: noisy bands aren’t hidden', link: 'Record it again in Setup (music off)' }
     : { text: 'no room-noise reference: noisy bands aren’t hidden', link: 'Record it in Setup (music off)' };
+}
+
+/**
+ * Safety dialog start-level line (ux-spec §14 P1-4): before a valid level ladder every output is limited to the
+ * pre-ladder level (Identify bursts only), so the configured level would be misleading.
+ * @returns {{ value: number, note: string|null }}
+ */
+export function startLevelLine(levelDbfs, ladderOk, preLadderDbfs = -50) {
+  if (ladderOk) return { value: levelDbfs, note: null };
+  return { value: preLadderDbfs, note: 'until the level ladder has run' };
 }

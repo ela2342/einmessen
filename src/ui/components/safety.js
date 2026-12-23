@@ -7,6 +7,9 @@ import { Dialog } from './overlays.js';
 import { Button } from './ui.js';
 import { num } from '../format.js';
 import { fmtHpHz } from '../state/topology.js';
+import { startLevelLine } from '../state/selectors.js';
+import { PRE_LADDER_MAX_DBFS } from '../services/audio.js';
+import { useLadderStatus } from './ladder.js';
 
 const ITEMS = [
   { id: 'gain', text: 'The amplifier chain is at a safe gain (any DAW, mixer or amp attenuation in place).', required: true },
@@ -18,6 +21,7 @@ export function SafetyDialog() {
   const session = useStore((s) => s.session);
   const gov = useStore((s) => s.audio.governor);
   const armError = useStore((s) => s.audio.armError);
+  const ladderSt = useLadderStatus();
   const [ticks, setTicks] = useState({});          // always unticked on open (never pre-ticked)
   const close = () => setUi({ dialog: null });
   const verify = useStore((s) => (s.measure.mode === 'verify' && s.measure.verifyDesignId ? (s.designs[s.measure.verifyDesignId] || null) : null));
@@ -26,6 +30,7 @@ export function SafetyDialog() {
   // ux-spec §10.3.5: in Verify mode the chain changes (the playback system runs the filters) → one more required line
   const items = verify ? [...ITEMS, { id: 'filters', text: `Filters loaded: ${verify.label || verify.id} in your playback system.`, required: true }] : ITEMS;
   const ok = items.every((i) => !i.required || ticks[i.id]);
+  const start = startLevelLine(session.setup.levelDbfsRms, ladderSt && ladderSt.state === 'ok', PRE_LADDER_MAX_DBFS);
   const noChainGain = chans.every((c) => c.chainGainDb === null || c.chainGainDb === undefined);
   const confirm = () => { if (!ok) return; if (services.audio.arm() !== false) close(); };   // RT-1: the governor may refuse (shown below)
   return html`<${Dialog} heading="Before any sound" onClose=${close} testid="safety-dialog" footer=${html`
@@ -34,7 +39,7 @@ export function SafetyDialog() {
     <div class="checklist">
       ${items.map((i) => html`<label class="check-row" key=${i.id} data-tip="ctl.safety-item" data-tip-value=${i.required ? "Required before output can be enabled." : "Recommended."}>
         <input type="checkbox" checked=${!!ticks[i.id]} data-testid=${`safety-${i.id}`}
-          onChange=${(e) => setTicks({ ...ticks, [i.id]: e.target.checked })} onKeyDown=${(e) => { if (e.key === 'Enter') e.preventDefault(); }} />
+          onChange=${(e) => { const v = e.target.checked; setTicks((t) => ({ ...t, [i.id]: v })); }} onKeyDown=${(e) => { if (e.key === 'Enter') e.preventDefault(); }} />
         <span>${i.text}</span></label>`)}
     </div>
     <div class="kv-block">
@@ -45,7 +50,7 @@ export function SafetyDialog() {
           : 'full-band test noise'}</span></li>`)}
       </ul>` : null}
       <div><span class="dim" data-tip="term.hard-cap" data-term="term.hard-cap" tabindex="0">Limit:</span> <span class="num">${num(gov.capDbfs, 0)}</span> dBFS RMS per channel.${' '}
-        <span class="dim">Start level:</span> <span class="num">${num(session.setup.levelDbfsRms, 1)}</span> dBFS RMS.</div>
+        <span class="dim" data-tip="term.level-ladder" tabindex="0">Start level:</span> <span class="num" data-testid="safety-start-level">${num(start.value, start.note ? 0 : 1)}</span> dBFS RMS${start.note ? ` ${start.note}` : ''}.</div>
     </div>
     ${noChainGain ? html`<div class="msg warn" style="margin-top: var(--sp-3)"><span class="glyph">!</span><span>Output goes straight to this device: any <span class="term" tabindex="0" data-tip="term.chain-gain" data-term="term.chain-gain">attenuation</span> must come after it.</span></div>` : null}
     ${armError ? html`<div class="msg error" role="alert" data-testid="arm-error"><span class="glyph" aria-hidden="true">✕</span><span>${armError}</span></div>` : null}

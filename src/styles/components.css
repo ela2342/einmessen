@@ -323,7 +323,8 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 @media (max-width: 1023px) { .statusbar .lp { display: none; } .statusbar .more { display: inline-flex; } }
 
 /* ---------------------------------------------------------------- help panel (ux-spec §3.5) */
-.help-panel { position: fixed; right: 0; top: var(--topbar-h); bottom: var(--statusbar-h); width: 420px; max-width: 100vw; z-index: 45;
+.help-panel { position: fixed; right: 0; top: var(--topbar-h); bottom: calc(var(--statusbar-h) + var(--dock-cur-h, 0px));   /* P1-9: ends above the dock */
+  width: 420px; max-width: 100vw; z-index: 45;
   background: var(--bg-elevated); border-left: 1px solid var(--border-strong); box-shadow: -10px 0 30px rgba(0,0,0,.5); display: flex; flex-direction: column; }
 @media (max-width: 1023px) { .help-panel { width: 100vw; } }
 .help-head { display: flex; justify-content: space-between; align-items: center; padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--border); }
@@ -402,7 +403,9 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 .ladder-caption { margin-bottom: 2px; }
 .start-row.hidden { display: none; }
 .run-header { display: flex; align-items: center; gap: 6px; color: var(--text); padding: var(--sp-2) 0; }
-.run-header .live-dot { color: var(--live); }
+.run-header .live-dot, .run-what .live-dot { color: var(--live); }
+.run-header { justify-content: space-between; }
+.progress-head .run-what { color: var(--text); }
 .start-wrap { display: inline-flex; align-items: center; gap: var(--sp-2); }
 .start-ignored { color: var(--warn); }
 
@@ -577,3 +580,8 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 .snap-chip .snap-del { color: var(--text-dim); } .snap-chip .snap-del:hover { color: var(--error); }
 .snap-chip .snap-name { width: 10em; height: 20px; }
 .live-compare { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-3); align-items: center; padding: 2px 0; }
+.routing-empty { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; padding: var(--sp-3); border: 1px dashed var(--border-strong); border-radius: var(--radius); }
+
+/* UX §14 P1-6: last kept run, under the start button */
+.last-run { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px; padding: 4px var(--sp-2); border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-panel); }
+.last-run .verdict { flex-basis: 100%; color: var(--text-dim); }

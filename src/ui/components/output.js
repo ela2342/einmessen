@@ -6,6 +6,7 @@ import { num, clock } from '../format.js';
 import { chClass } from '../state/selectors.js';
 import { effective, LEVEL_MIN } from '../services/level.js';
 import { Button } from './ui.js';
+import { bandNow, bandLabel } from '../services/ladder.js';
 
 const SLIDER_MAX = -20;
 
@@ -32,6 +33,7 @@ export function OutputStatus() {
 export function OutputPanel() {
   const a = useStore((s) => s.audio);
   const session = useStore((s) => s.session);
+  const ladder = useStore((s) => s.ladder);
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
   const now = useNow(!!a.playing || !!a.countdown);
@@ -48,11 +50,12 @@ export function OutputPanel() {
 
   if (a.playing) {
     const p = a.playing, el = Math.min(p.durationS, (now - p.startedAt) / 1000);
+    const b = bandNow(p, ladder);   // UX P0-2: what plays NOW (the ladder's current step, not its target)
     return html`<div class="output-panel live" data-testid="output-band" data-state="playing" data-tip="term.dbfs-rms" tabindex="0"
-      data-tip-value=${`${p.label}: ${num(p.levelDbfs, 2)} dBFS RMS, ${clock(el)} of ${clock(p.durationS)}`}>
-      <span class="state"><span aria-hidden="true">●</span> PLAYING</span><span class="state-label">· ${p.label}</span>
-      <span class="chips">${p.channels.map((r, i) => html`<span class=${`chip ch ${chClass(r)}`}>${p.names[i]}</span>`)}</span>
-      <span class="lvl"><span class="num">${num(p.levelDbfs, 1)}</span><span class="unit"> dBFS RMS</span></span>
+      data-tip-value=${`${b.label}: ${num(b.levelDbfs, 2)} dBFS RMS${b.stepText ? ` (${b.stepText})` : ''}, ${clock(el)} of ${clock(p.durationS)}`}>
+      <span class="state"><span aria-hidden="true">●</span> PLAYING</span><span class="state-label">· ${bandLabel(b)}</span>
+      <span class="chips">${b.roles.map((r, i) => html`<span class=${`chip ch ${chClass(r)}`}>${b.names[i]}</span>`)}</span>
+      <span class="lvl" data-testid="output-band-level"><span class="num">${num(b.levelDbfs, 1)}</span><span class="unit"> dBFS RMS</span>${b.stepText ? html` <span class="dim small">(${b.stepText})</span>` : null}</span>
       <span class="bar" aria-hidden="true"><span style=${`width:${(100 * el / p.durationS).toFixed(1)}%`}></span></span>
       <span class="num clock">${clock(el)} / ${clock(p.durationS)}</span>
     </div>`;

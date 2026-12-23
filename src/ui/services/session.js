@@ -17,18 +17,19 @@ export function defaultSessionName(date = new Date()) {
 }
 
 /** A fresh Session record (architecture §6). Channels 1/2/3 proposed as L/R/Sub (ux-spec §1.3). */
-export function makeSession(name, now = new Date()) {
+/**
+ * A new session. UX P0-1 (ux-spec §14, D-032/D-044): it starts with NO routing (Speakers & routing "not started": the user
+ * picks a template or lets Guide me build it); nothing of any particular rig is pre-filled. `opts.channels` is for tests
+ * and imports of a known legacy channel map only.
+ */
+export function makeSession(name, now = new Date(), { channels = [] } = {}) {
   const iso = now.toISOString();
   return {
     schemaVersion: 1, id: newId(), name: name || defaultSessionName(now), createdAt: iso, updatedAt: iso, appVersion: APP_VERSION,
     setup: {
       adapterKind: 'webaudio', outputLabel: null, inputLabel: null, sampleRate: 48000,
-      channels: [
-        { out: 0, role: 'L', kind: 'main', name: 'L', group: 'Mains', chainGainDb: null, trimDb: 0 },
-        { out: 1, role: 'R', kind: 'main', name: 'R', group: 'Mains', chainGainDb: null, trimDb: 0 },
-        { out: 2, role: 'Sub', kind: 'sub', name: 'Sub', group: 'Sub', chainGainDb: null, trimDb: 0 },
-      ],
-      levelDbfsRms: -45, timingRefOut: 0, micCalId: null, micOrientation: 0, blocks: 3,
+      channels: channels.map((c) => ({ ...c })),
+      levelDbfsRms: -45, timingRefOut: channels.find((c) => c.kind === 'main')?.out ?? null, micCalId: null, micOrientation: 0, blocks: 3,
     },
     safety: null,
     roomNoise: null,
@@ -112,7 +113,7 @@ export function createSessionService({ store, db, toast, download, onOpened = ()
     const measurements = Object.fromEntries(loaded.measurements.filter((m) => loaded.session.measurementIds.includes(m.id)).map((m) => [m.id, summarize(m)]));
     const designs = Object.fromEntries(loaded.designs.filter((d) => (loaded.session.designIds || []).includes(d.id)).map((d) => [d.id, d]));
     const traces = Object.fromEntries((loaded.traces || []).map((t) => [t.id, t]));
-    store.set((st) => ({ ...st, session: loaded.session, measurements, designs, traces, design: { ...st.design, selectedId: loaded.session.activeDesignId || loaded.session.designIds?.[0] || null, compareId: null, variants: {} }, measure: { ...st.measure, phase: 'idle', pendingResult: null, activePositionId: null }, ui: { ...st.ui, savedAt: loaded.session.updatedAt } }));
+    store.set((st) => ({ ...st, session: loaded.session, measurements, designs, traces, design: { ...st.design, selectedId: loaded.session.activeDesignId || loaded.session.designIds?.[0] || null, compareId: null, variants: {} }, measure: { ...st.measure, phase: 'idle', pendingResult: null, lastRun: null, activePositionId: null }, ui: { ...st.ui, savedAt: loaded.session.updatedAt } }));
     onOpened();
     await db.setSetting('lastSessionId', id);
     if (!location.hash || location.hash === '#/' || location.hash === '#') location.hash = '#/setup';

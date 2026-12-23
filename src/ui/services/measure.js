@@ -36,6 +36,34 @@ const GRADE = { good: { glyph: '●', cls: 'ok', text: 'good' }, ok: { glyph: '�
   weak: { glyph: '○', cls: 'error', text: 'poor' }, unusable: { glyph: '✕', cls: 'error', text: 'no signal' } };
 export const gradeInfo = (g) => GRADE[g] || { glyph: '—', cls: 'none', text: 'not measured' };
 
+const GRADE_ORDER = ['unusable', 'weak', 'ok', 'good'];
+const worstChannel = (m) => (m.channels || []).reduce((w, c) => (w === null || GRADE_ORDER.indexOf(c.quality?.grade) < GRADE_ORDER.indexOf(w.quality?.grade) ? c : w), null);
+
+/** Learning-mode verdict line for a run (ux-spec §3.6). `nameOf(ch)` gives the channel's display name. */
+export function runVerdict(m, nameOf = (c) => c.role) {
+  if (m.status === 'invalid') return 'Poor: measure this position again; the run is invalid.';
+  const worst = worstChannel(m);
+  const g = worst?.quality?.grade;
+  if (g === 'good') return 'Good: clean enough for the design.';
+  if (g === 'ok') return `Usable: fine, but ${nameOf(worst)} is a bit noisy in its band.`;
+  return 'Poor: measure this position again; raise the level by 6 dB.';
+}
+
+/**
+ * UX §14 P1-6: the compact "Last run" card that stays after Keep / auto-keep (display only, kept in memory).
+ * `Last run P1: good · Q10 61 / 60 / 57 · drift 8.0 ppm`
+ */
+export function lastRunSummary(m, nameOf = (c) => c.role) {
+  const worst = worstChannel(m);
+  return {
+    measurementId: m.id, positionId: m.positionId, status: m.status,
+    grade: m.status === 'invalid' ? null : (worst?.quality?.grade ?? null),
+    q10: (m.channels || []).map((c) => ({ name: nameOf(c), q10Db: Number.isFinite(c.quality?.q10Db) ? c.quality.q10Db : null })),
+    driftPpm: Number.isFinite(m.analysis?.driftPpm) ? m.analysis.driftPpm : null,
+    verdict: runVerdict(m, nameOf),
+  };
+}
+
 /** Small summary kept in app state (architecture §5.2: big arrays stay in IDB). */
 export function summarize(m) {
   return {
@@ -193,7 +221,7 @@ export function createMeasureService({ store, audio, db, toast, getEngine, getLa
     if (lad.state !== 'ok') return { ok: false, reason: lad.reason, code: lad.code };
     clearTimeout(autoKeepTimer);
     const delay = get().measure.startDelayS || 0;
-    setMeasure((m) => ({ ...m, activePositionId: positionId, monitor: emptyMonitor(), errors: { ...m.errors, [positionId]: null } }));
+    setMeasure((m) => ({ ...m, activePositionId: positionId, monitor: emptyMonitor(), lastRun: null, errors: { ...m.errors, [positionId]: null } }));
     const ctl = new AbortController();
     run = { ctl, positionId };
     const go = () => { if (run && run.ctl === ctl) execute(eng, plan, positionId, ctl, lad.handle); };
@@ -271,7 +299,8 @@ export function createMeasureService({ store, audio, db, toast, getEngine, getLa
       const measurementIds = [...sess.measurementIds.filter((id) => !old.includes(id)), m.id];
       const measurements = { ...st.measurements }; for (const id of old) delete measurements[id];
       measurements[m.id] = summarize(m);
-      return { ...st, measurements, measure: { ...st.measure, phase: 'idle', pendingResult: null, monitor: null, activePositionId: nextPosition(sess, measurements, m.positionId) },
+      const nameOf = (c) => (sess.setup.channels.find((x) => x.out === c.out) || {}).name || c.role;
+      return { ...st, measurements, measure: { ...st.measure, phase: 'idle', pendingResult: null, monitor: null, lastRun: lastRunSummary(m, nameOf), activePositionId: nextPosition(sess, measurements, m.positionId) },
         session: { ...sess, measurementIds, updatedAt: new Date().toISOString() } };
     });
     // one measurement per position in v1: a re-measured position replaces the old run in storage too

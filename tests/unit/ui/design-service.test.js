@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { deepMerge, modifiedPaths, resolveParams, fingerprint, preRingSummary, fnv } from '../../../src/ui/services/design.js';
 import { makeSession } from '../../../src/ui/services/session.js';
 import { makePositions } from '../../../src/ui/services/measure.js';
+import { LRSUB } from './fixtures.js';
 
 const presets = JSON.parse(readFileSync(new URL('../../../src/design/presets.json', import.meta.url)));
 
@@ -19,7 +20,7 @@ test('modified paths ignore session-derived fields', () => {
 });
 
 test('resolveParams: uncalibrated consent is dropped once a cal is set (QE pass 4)', () => {
-  const s = { ...makeSession('t'), positions: makePositions() };
+  const s = { ...makeSession('t', undefined, { channels: LRSUB }), positions: makePositions() };
   const ms = { a: { id: 'a', positionId: 'P1', status: 'ok' } };
   const v = { template: 'dj', label: 'DJ', overrides: {}, allowUncalibrated: true };
   assert.equal(resolveParams(v, presets.dj, s, ms).allowUncalibrated, true);
@@ -28,7 +29,7 @@ test('resolveParams: uncalibrated consent is dropped once a cal is set (QE pass 
 });
 
 test('resolveParams: included ok measurements, channels, cal, cluster tags → bass positions', () => {
-  const s = { ...makeSession('t'), positions: makePositions() };
+  const s = { ...makeSession('t', undefined, { channels: LRSUB }), positions: makePositions() };
   s.positions[6].excluded = true;
   s.setup.micCalId = 'C1';
   const ms = { a: { id: 'a', positionId: 'P1', status: 'ok' }, b: { id: 'b', positionId: 'P6', status: 'ok' }, c: { id: 'c', positionId: 'P7', status: 'ok' }, d: { id: 'd', positionId: 'P2', status: 'invalid' } };
@@ -52,7 +53,7 @@ test('pre-ringing summary picks the worst channel; fnv is stable', () => {
 });
 
 test('resolveParams writes the variant phases into topology edges, keeping fc/order (architecture §11.2)', () => {
-  const s = { ...makeSession('t'), positions: makePositions() };
+  const s = { ...makeSession('t', undefined, { channels: LRSUB }), positions: makePositions() };
   s.setup.topology = { edges: [{ id: 'xo', kind: 'crossover', fcHz: 200, order: 4, phase: 'zero' }, { id: 'hp-22', kind: 'protect-hp', fcHz: 22, order: 8, phase: 'zero' }, { id: 'lp', kind: 'protect-lp', fcHz: 20000 }] };
   const p = resolveParams({ template: 'dj-lowlatency', label: 'x', overrides: {} }, presets['dj-lowlatency'], s, {});
   const e = Object.fromEntries(p.topology.edges.map((x) => [x.id, x]));
@@ -88,7 +89,7 @@ test('M3/M4: ap-validation-failed → plain template with rounded numbers; card 
 
 test('US-003: averaging summary shows the used positions, the head cluster and whether it is usable', async () => {
   const { averagingSummary } = await import('../../../src/ui/services/design.js');
-  const s = { ...makeSession('t'), positions: makePositions() };
+  const s = { ...makeSession('t', undefined, { channels: LRSUB }), positions: makePositions() };
   const ms = Object.fromEntries(['P1', 'P2', 'P3', 'P6'].map((id) => [id, { id, positionId: id, status: 'ok' }]));
   const a = averagingSummary(s, ms);
   assert.deepEqual(a.used.map((p) => p.id), ['P1', 'P2', 'P3', 'P6']);

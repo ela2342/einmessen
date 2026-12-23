@@ -1,7 +1,7 @@
 # einmessen — UX specification
 
 Owner: UX Specialist (advisory). Implemented by worker-ui (`src/ui/`, `index.html`, `src/styles/`).
-Status: v1.29, 2026-12-22 (AD challenge X-1…X-12 incorporated, docs/challenges.md §3; AE answers incorporated, engine-spec §5; presets dj/dj-lowlatency/live per design-spec v1.1). Questions go to the UX Specialist; changes to this file go through the UX Specialist.
+Status: v1.32, 2026-12-22 (AD challenge X-1…X-12 incorporated, docs/challenges.md §3; AE answers incorporated, engine-spec §5; presets dj/dj-lowlatency/live per design-spec v1.1). Questions go to the UX Specialist; changes to this file go through the UX Specialist.
 
 Owner requirement (verbatim): *"Make sure the UI looks slick, is usable and easy to understand, tooltips everywhere, good
 flows, good information density suitable for engineers."*
@@ -564,7 +564,7 @@ Short line, then *Why* line. Use these texts verbatim; improve wording only thro
 | `term.dbfs-rms` | dBFS RMS | RMS level relative to digital full scale, per channel, before the interface. | Pink noise at −30 dBFS RMS has peaks around −18 dBFS. |
 | `term.hard-cap` | Hard cap | Highest output level the app will ever send, per channel. The level control can't pass it. | The amp chain is far more powerful than needed. The cap protects speakers and ears from a typo. |
 | `term.profile-limit` | Profile limit | Outputs the active safety profile allows. The app enforces it on every start. | Drivers on blocked outputs can be configured but not played or measured. |
-| `ctl.level` | Output level | Pink-noise level per channel for level checks and measurements. Changes ramp over 50 ms. | Start low; raise until the mic is ~30 dB above room noise. |
+| `ctl.level` | Output level | Pink-noise level per channel for level checks and measurements. Changes ramp over 50 ms. | Start low; raise until the mic is at least 25 dB above room noise, peaks below −12 dBFS. |
 | `ctl.trim` | Channel trim | Per-channel offset below the global level (0 to −20 dB). Never above it. | Lets you lower one loud channel without breaking the cap. |
 | `term.fade` | Fade | Every start and stop ramps the gain over 50 ms. | Avoids clicks that would stress drivers. |
 | `ctl.stop` | STOP | Stops all output now (50 ms fade). Always available. [Esc; Space while playing] | Space stops even while you type in a field during output; that's intended. |
@@ -680,7 +680,7 @@ Short line, then *Why* line. Use these texts verbatim; improve wording only thro
 | `term.assessment-band` | Assessment band | Range used to set the target level. Derived from crossover/HP unless overridden. | Example: sub 32–180 Hz, mains 250 Hz–10 kHz. Only where the speaker works and the measurement is reliable. |
 | `term.correction-range` | Correction range | Where the correction acts; derived from crossover/HP unless overridden. Held outside. | Example: sub 30–250 Hz, mains 150 Hz–12 kHz. Above ~12 kHz the measurement depends on mic angle; below its working range a speaker produces nothing to correct. |
 | `term.held` | Held | Outside the range the correction stays at its edge value instead of returning to 0 dB. | Returning to 0 dB would create an artificial peak. |
-| `term.cut-only` | Cut only | The correction never goes above 0 dB at any frequency, checked after windowing. | Boosts cost headroom and sub excursion, can't fill nulls and add ringing. Owner decision (D-002). |
+| `term.cut-only` | Cut only | The correction never goes above 0 dB at any frequency, checked after windowing. | Boosts cost headroom and sub excursion, can't fill nulls and add ringing. |
 | `metric.max-cut` | Max cut | Deepest attenuation of the correction, with its frequency. | Deep cuts are usually room modes. Check that they aren't at a position-specific peak. |
 | `metric.max-gain` | Max gain | Highest gain of the final filter, 10 Hz–20 kHz. Must be ≤ 0 dB. | Proves cut-only survived windowing. Export is blocked above 0 dB. |
 | `metric.cut-only-trim` | Cut-only trim | Equal level cut applied to all filters so none goes above 0 dB after windowing. | Keeps the balance between drivers; 0.00 dB means none was needed. |
@@ -692,9 +692,9 @@ Short line, then *Why* line. Use these texts verbatim; improve wording only thro
 | `term.sub-hp` | Sub high-pass | High-pass on the sub, just below where it stops producing output (example: L-R8 at 22 Hz). | Below that the measurement is only room noise; that energy costs headroom. |
 | `term.sub-align` | Sub delay & polarity | Delay (−10…+20 ms, whole samples) and polarity chosen by a scan over all positions. | One position alone would put a notch where another position's optimum is. |
 | `metric.summation-loss` | Summation loss | Level lost vs perfect in-phase summation of mains and sub, 90–400 Hz, mean over positions. | 0 dB = perfect. The scan minimises it. |
-| `term.lf-phase` | LF phase correction | All-pass that removes the sub roll-off's group delay; identical in all channels. | Kick and bass sound tighter. Costs pre-ringing and latency (D-004). |
+| `term.lf-phase` | LF phase correction | All-pass that removes the sub roll-off's group delay; identical in all channels. | Kick and bass sound tighter. Costs pre-ringing and latency. |
 | `term.rolloff-model` | Roll-off model | Minimum-phase model of the sub's low-end roll-off, continued at 40 dB/oct below 27 Hz. | The phase correction inverts it. Taken from a clean seat if a room mode distorts this one. |
-| `metric.pre-ringing` | Pre-ringing | Filter energy before the main impulse (broadband, re the design's t = 0). | Card: energy earlier than −30 ms re total, and the onset (envelope first ≥ −40 dB). The price of linear phase and LF phase correction (D-004). Shown so you can choose. |
+| `metric.pre-ringing` | Pre-ringing | Filter energy before the main impulse (broadband, re the design's t = 0). | Card: energy earlier than −30 ms re total, and the onset (envelope first ≥ −40 dB). The price of linear phase and LF phase correction. Shown so you can choose. |
 | `metric.pre-energy-5` | Pre-energy (−5 ms) | Energy arriving more than 5 ms early, dB re total. | Mostly the linear-phase crossover. |
 | `metric.pre-energy-30` | Pre-energy (−30 ms) | Energy arriving more than 30 ms early, dB re total. | Mostly the LF phase correction. |
 | `metric.pre-peak` | Pre-peak | Highest envelope level earlier than −5 ms, dB re the maximum. | A single loud pre-echo is more audible than spread energy. |
@@ -702,13 +702,13 @@ Short line, then *Why* line. Use these texts verbatim; improve wording only thro
 | `term.pre-delay` | Pre-delay | Time before the filter's main peak. Room for pre-ringing. | Equals the latency. Cut too short, the filter deviates. |
 | `metric.latency` | Latency | Delay this filter adds, in ms: pre-delay plus any alignment delay it carries. | Shown per filter. Live use needs ≤ 10 ms per filter; DJ playback can take 500 ms. |
 | `warn.fir-truncation` | Filter truncated | The finished FIR deviates more than 0.3 dB or 2° from the ideal filter. | Usually the pre-delay is too short for the phase correction: increase latency or disable phase correction. |
-| `term.taps` | Taps | Filter length in samples at the session rate. 57 600 taps = 1.2 s at 48 kHz. | Long is fine; CPU isn't the limit, latency is (D-005). |
+| `term.taps` | Taps | Filter length in samples at the session rate. 57 600 taps = 1.2 s at 48 kHz. | Long is fine; CPU isn't the limit, latency is. |
 | `term.windowing` | Windowing | Cuts the filter to length with raised-cosine fades. | Can slightly change the response; that's why max gain is checked after it. |
 | `term.prediction` | Prediction | Each position's measurement × filter, summed per output combination. | What the filter will do, before you play it. |
 | `metric.fit` | Fit | Spread of the predicted average around the target (1/6 oct, correction range). | Room nulls excluded. ±1.5 dB is a good result. |
 | `metric.gd-low` | Low-end group delay | Group delay in the sub's lowest working octave after correction (min…max). | Band derived from the sub HP. Shows the effect of LF phase correction (e.g. 33–55 ms → −3…+8 ms). |
 | `metric.makeup` | Make-up gain | Proposed gain to restore loudness: 500 Hz–2 kHz level change, pink-weighted. | Rounded to 0.5 dB. Metadata for the target system; not applied in the WAV. |
-| `term.variant` | Variant | One complete filter set for one application: DJ, DJ low latency or Live. | Different uses need different trade-offs (D-003). |
+| `term.variant` | Variant | One complete filter set for one application: DJ, DJ low latency or Live. | Different uses need different trade-offs. |
 | `term.stale` | Out of date | Inputs (positions, parameters) changed since this was computed. | — |
 
 **Export and session**
@@ -2006,12 +2006,24 @@ and cursor (§4.3); their readouts show both.
 
 #### 10.2.1 SPL tile
 
-- **Big number** (`--fs-hero`, 44 px on this tile): `LAeq since reset`. Next to it, smaller: `LAS` and `LCpeak max`. Each
-  figure is clickable to swap it into the big slot.
+- **Big number** at ≥ 72 px (96 px at ≥ 1440 wide; it's the dock's SPL block maximised, §12.5): default `LAeq since reset`
+  on the dashboard. Below it, smaller: `LAS` and `LCpeak max`. Clicking a figure swaps it into the big slot; the big-slot
+  choice for the dashboard is stored per browser, separately from the dock's (dock default LAS).
+- Tile layout, top to bottom: label line (`LAeq · since 07:31 ↺`), big number, unit line (`dBFS(A) · Slow · relative`, a
+  button that opens the weighting/time menu), secondary figures, clip LED + peak, preset/limit line (when active), sparkline
+  (P1).
 - Controls: weighting `A | C | Z`, time `F | S` (Fast 125 ms / Slow 1 s), Leq period select `since reset | 1 | 5 | 15 | 30 |
-  60 min` (sliding), `Reset` (resets Leq and peak max; one-click undo for 10 s in the tile). Preset `DIN 15905-5` (P1):
-  LAeq,30 min rolling (reference ≤ 99 dB(A)) + LCpeak (≤ 135 dB(C)), with the note `At the mic position, indicative — not a
-  compliance measurement.`
+  60 min` (sliding), `Reset` (resets Leq and peak max; one-click undo for 10 s in the tile).
+- **Preset `DIN 15905-5`** (P1, owner D-039), in the weighting/time menu as `Preset: none | DIN 15905-5`:
+  - Choosing it sets A-weighting, the big slot to `LAeq,30 min` (rolling), the secondary figures to `LCpeak max` and `LAS`, and
+    turns on two limit lines: `≤ 99 dB(A) LAeq,30 min` and `≤ 135 dB(C) LCpeak`.
+  - The tile shows a preset line `DIN 15905-5 · at the mic position, indicative — not a compliance measurement` (tooltip
+    `ctl.din-15905`).
+  - Each limit shows its margin: `LAeq,30 −6.4 dB to limit`, and turns `--warn` within 3 dB and `--error` above it, with text
+    (`above limit`), never colour only.
+  - **While SPL is only relative (P0 state), the limits can't be compared** (dBFS isn't dB SPL): the preset still sets the
+    figures, but the limit lines read `limits need SPL calibration` and show no margin.
+  - Leaving the preset (`Preset: none`) restores the previous settings. The preset is stored per browser.
 - **Calibration state is part of the number, never only colour:**
   - **P0: relative only.** Unit `dBFS(A)` / `dBFS(C)` / `dBFS(Z)` with the caption `relative — no SPL calibration`. Never shown as
     dB SPL, even with a cal file. (The dBFS→SPL formula from the Sens Factor isn't verified yet: sign convention, nominal
@@ -2021,21 +2033,39 @@ and cursor (§4.3); their readouts show both.
   - **P2: calibrator** `Calibrate with 94 dB @ 1 kHz…`; takes precedence over the Sens Factor and shows `calibrated 12:05`.
 - Weighting runs on the audio thread (time-domain IIR, as needed for F/S and LCpeak). At 44.1 kHz the A/C curves are
   approximations above 10 kHz; the tooltip says "indicative".
-- (P1) Sparkline of the big figure over the last 10 min, and an optional user limit (`Warn above 99 dB(A) LAeq 30 min`) that
-  turns the tile border `--warn` with the text `above limit`. It's only a display, the app has nothing to do with the PA's level.
-- On every other view the same meter is the monitor dock's SPL block (§12.2). No separate status-bar readout.
+- (P1) Sparkline of the big figure over the last 10 min (40 px high, full tile width, same unit; hover shows time + value).
+- (P1) Optional user limit (`Warn above {x} {unit} {figure}`, set in the menu) that turns the tile border `--warn` with the text
+  `above limit`. It's only a display: the app has nothing to do with the PA's level. Like the DIN limits, it needs SPL
+  calibration when given in dB SPL.
+- On every other view the same meter is the monitor dock's SPL block (§12.2). **No separate status-bar "mini SPL" readout**:
+  the dock replaced it (§12.6). The US-010 criterion "status-bar mini SPL readout on every view" is satisfied by the dock's
+  SPL block, which is visible in every session view.
 
 #### 10.2.2 Meters tile
 
-- Mic input: RMS bar + peak tick + numbers, clip indicator (latched until clicked).
-- Programme input (if configured): the same.
-- Output: during playback the live level per driver; otherwise `last run` levels, greyed.
+- Mic input: RMS bar + peak tick + numbers (`−38.3 dBFS RMS / −27.1 peak`), a room-noise marker on the bar once recorded
+  (`room −79`), clip indicator (latched until clicked). No Setup hints here.
+- Programme input (if configured): its own bar, labelled `programme (electrical)`, with the device + channel tag. Not
+  configured: `Programme input: not configured` as a link to Setup §1.
+- Output: during playback one small bar per playing driver with its name and level; otherwise the `last run` levels
+  (`last run P3: L −45 · R −45 · Sub −45`), greyed.
+- Links: the mic line → Setup §1 (device) / §3 (cal); the programme line → Setup §1 (programme input). Links navigate only.
 
 #### 10.2.3 Status tile
 
-Output state (mirrors the top-bar band), profile and cap, sample rate, cal state, active variant + its latency per group,
-**staleness summary**: `Design ✓ current / ↻ stale / ✕ invalid` and `Export ✓ matches design / ↻ older than design`. Each
-line is clickable to the view where it's resolved.
+One line per fact, each a link that only navigates (never starts anything):
+
+| Line | Text examples | Link target |
+|---|---|---|
+| Output | `○ Output off · strict · cap −35` / `● PLAYING · Measure P3` | Setup §4 (when off) / the view of the running program |
+| Rate + cal | `48 000 Hz · Cal ✓` / `Cal ! none` | Setup §1 / Setup §3 |
+| Ladder | `Ladder ✓ (valid 22 min)` / `↻ ladder out of date` / `— ladder needed` | Setup §4 |
+| Variant | `Variant DJ · latency 500 ms` (per group if they differ) | Design, that variant selected |
+| Design | `Design ✓ current` / `↻ out of date ({what changed})` / `✕ invalid ({reason})` | Design |
+| Export | `Export — never exported` / `✓ matches design` / `↻ files older than design` | Export |
+| Room noise | `Room noise ✓ 12 min ago` / `! not recorded` / `↻ older than 30 min` | Setup §5 |
+
+Problems (`!`, `↻`, `✕`) come first in the tile; when everything is fine the tile shows the lines in the order above.
 
 #### 10.2.4 RTA panel
 
@@ -2072,10 +2102,21 @@ line is clickable to the view where it's resolved.
 - **Unit case in tile titles:** the title style uppercases only the tile's name (`FFT RTA`, `MIC − PROGRAMME`, `METERS`).
   Parameters and units keep their case: `FFT RTA · 1/3 oct · Slow · dBFS`. Never `DBFS`, `HZ`, `S`.
 - `Peak` hold per band (thin, 50 % opacity), cleared by `Reset`.
-- `Snapshot` (P1): freezes the current traces as a named capture (`Snap 12:44`), up to 8, listed as legend chips (toggle,
-  rename, delete). They're stored in the session.
-- **Target overlay on the RTA** only in `Diff` mode or with `Reference: pink noise` selected, as **shape only, level-matched**
-  (median of measured − target over 500 Hz–2 kHz), at most 1/3-oct resolution, labelled `target shape, level-matched`.
+- `📌 Snapshot` (P1): freezes the currently shown RTA traces (mic, programme, or the Diff trace in Diff mode) as one capture.
+  - Default name `Snap 12:44` (time), editable by double-click on its chip; up to 8 per session (the 9th asks to replace the
+    oldest).
+  - Each appears as a legend chip with a dashed 3-3 trace at 60 % in a neutral grey ramp (not a driver colour). Chip actions:
+    click toggles visibility, double-click renames, `×` deletes (undo 10 s).
+  - A snapshot keeps its mode (RTA or Diff) and is only shown in that mode, with the resolution it was taken at.
+  - Stored in the session (`session.traces`), listed in the help/Guides as "reference traces"; exported with the session file.
+- **Target overlay on the RTA** (P1) only in `Diff` mode or with `Reference: pink noise` selected, as **shape only,
+  level-matched** (median of measured − target over 500 Hz–2 kHz), at most 1/3-oct resolution, labelled `target shape,
+  level-matched`.
+  - Control: a `Target` chip in the panel title row, next to `Diff`; disabled outside those two modes with the reason
+    "The programme's own spectrum would dominate; use Diff or pink noise".
+  - The target comes from the active variant (`Variant DJ` in the chip's tooltip); without a design: disabled with "No design
+    yet".
+  - Style: white dashed 6-4 at 70 %; re-matched whenever the trace's 500 Hz–2 kHz median moves by more than 1 dB.
   Otherwise the toggle is disabled with the reason "The programme's own spectrum would dominate; use Diff or pink noise".
 - Y axis: `dBFS` (P0), `dB SPL` once SPL is enabled (P1); 60 dB window, auto-follow (slow) or fixed.
 - Programme input = an **input device + channels chosen in Setup** (one or two channels), like any other device. einmessen
@@ -2094,10 +2135,25 @@ line is clickable to the view where it's resolved.
 
 #### 10.2.6 Positions column
 
-- The same grid as Measure (★ MLP, ◎ cluster, per-driver grade glyphs, take count), plus `Last run` details.
-- Click → selects the position in Analyze/Measure. (P1) a `▶ Re-measure P4 · L R Sub · −40 dBFS · 33 s` button under the
+- The same rows as Measure (★ MLP, ◎ cluster labels, per-driver grade glyphs, take count `2 takes`, time), the same `⋯` menu
+  (rename, set as MLP, cluster tag, exclude, takes, delete). Row height 30 px; labels never truncate (they wrap).
+- Below the rows: the **Last run** card: `P3 · 12:41 · good · Q10 L 41 · R 39 · Sub 33 · drift 8.0 ppm`, with the Learning
+  verdict line in Learning mode.
+- Click on a row → selects that position and highlights it in the dashboard's response panel (its curve 1.5 px, others dimmed);
+  double-click → opens Measure with that position selected. Neither starts anything. (P1) a `▶ Re-measure P4 · L R Sub · −40 dBFS · 33 s` button under the
   grid. It is **never** a single click on the grid itself: the labelled button follows §5.3, and the run state machine (§5.5)
   shows on the dashboard as a compact progress bar in the Last-run card.
+
+#### 10.2.6b Learning captions on the dashboard (§3.6)
+
+One line under each tile/panel title, Learning mode only, dismissible per panel (remembered):
+- SPL: `How loud it is at the mic right now. "relative" means it's not calibrated to real sound pressure yet.`
+- Meters: `The mic's level (and the programme input's, if set). Keep peaks below −12 dBFS.`
+- Status: `What's ready and what needs attention. Click a line to go where you can fix it.`
+- RTA: `What the mic hears right now; pink noise reads flat.` (Diff mode: `Music at the mic compared with the mix: a rough idea of
+  what the room adds. Not a measurement.`)
+- Response: `The measured average, what the filters will do, and the target. Close to the dashed line is good.`
+- Positions: `Where you've measured. Green dots: clean measurements. Click a row to highlight it.`
 
 #### 10.2.7 Live analysis rules
 
@@ -2563,3 +2619,71 @@ display."* Agreed with the audio engineer (metrology) and the architect (archite
 
 In the central glossary (§3.3 group *Measurement method*, learn texts in §3.4): `term.live-tf`, `term.live-coherence`,
 `ctl.live-source`, `ctl.tf-averaging`, `ctl.freeze-delay`, `ctl.live-extend`, `term.reference-trace`, `term.continuous-verify`.
+
+---
+
+## 14. Holistic look-and-feel review (US-002 criterion), 2026-12-23
+
+Walked in sim (`?audio=sim`, :8766, 1440×900) as a newcomer (new session, Learning mode on) and as a pro (an existing
+7-position session): landing → Setup (devices, routing editor, safety check, level ladder) → Measure (run monitor,
+auto-keep) → Analyze → Design → Dashboard → Help panel → Export → Measure/Live entry. Screenshots: `~/hacks/.playwright-mcp/rv-01…rv-15*.png`.
+
+### 14.1 Owner asks: met?
+
+| Owner ask | Verdict | Evidence / gap |
+|---|---|---|
+| Always-visible spectrum + big SPL (D-041/D-042) | **Met** | The dock sits in every session view, readable 72 px SPL with unit line, live lane always on, context lane per view (Design, Export, Measure last take); the dashboard is the dock maximised (rv-14). Gaps: none on the landing page; the help drawer covers its right part (P1/P2). |
+| Live spectra during measurement (D-040) | **Met** | Run monitor: separated per driver from block 1, labels, convergence strip, live mic meter; dock shows mic + ambient (pre-roll) + output (digital) (rv-08). Gap: needs scrolling at 900 px (P1). |
+| Tooltips for every term, two levels (D-038) | **Largely met** | 200-term glossary with learn texts, `? Explain`, help panel with Glossary/Guides/Shortcuts (rv-15), Learning mode inline texts and captions. Gaps: no Learning captions on the dashboard, one wrong caption in Analyze, a spec reference leaking into a guide line (P1). |
+| Flexible workflow beyond the wizard | **Largely met** | Free navigation (keys 0–5), guide strip, takes, stale/out-of-date badges, Live mode, dashboard. Gaps: the guide strip lags behind running states; a new session silently starts with the owner's routing (P0). |
+| Not hard-coding the owner's setup (D-032, D-044) | **Not met (P0-1)** | A brand-new session shows Speakers & routing as `✓ ok 1→L · 2→R · 3→Sub` with 200 Hz / 22 Hz (rv-02/rv-03). |
+
+### 14.2 Findings
+
+**P0 (must fix)**
+- **P0-1 New session starts with the owner's routing.** Speakers & routing is pre-filled (L/R/Sub on outputs 1–3, XO 200 Hz,
+  sub HP 22 Hz) and marked `✓ ok`. A newcomer never looks at it. New sessions start `— not started` with the prompt
+  `Choose a template, or let Guide me build it.` (Template, Guide me). The legacy note "From the channel map of this session…"
+  is shown only for sessions migrated from an old channel map.
+- **P0-2 Output band misreports the level during the ladder.** While the ladder plays its −50 dBFS step, the band says
+  `−35.0 dBFS RMS` (the target) (rv-05). The band must state what plays now: `● PLAYING · Level ladder L · −50 dBFS (step 1/4 →
+  −35)`. Same rule for any program whose level changes.
+
+**P1 (should fix)**
+- P1-1 Guide strip lags running states: during the ladder it says "measure the head position", during a run "press Measure P1".
+  While something runs, the strip shows that action (`Ladder running — keep quiet` / `Measuring P1 — keep quiet · Esc stops`).
+- P1-2 The guide skips Identify; Setup order is Identify (quiet) → ladder (§5.6).
+- P1-3 A Learning why-line ends in "(E-14b)". No spec references in the UI.
+- P1-4 Before-any-sound dialog says `Start level: −45.0 dBFS RMS` while pre-ladder outputs are limited to −50: show `−50 until the
+  level ladder has run`.
+- P1-5 Run monitor at 1440×900 needs scrolling: the convergence strip is below the fold (rv-08). During runs, hide the
+  `Level ladder ok` chip and merge the `Measuring P1 …` line into the progress header.
+- P1-6 After an auto-kept run nothing of the result remains on screen (rv-09). Keep a compact `Last run P1: good · Q10 61 / 60 / 57
+  · drift 8.0 ppm` card under the start button, with the Learning verdict line.
+- P1-7 Learning captions missing on the dashboard tiles/panels (§3.6, §12.4). Analyze's magnitude caption mentions "the dashed
+  line is the target", but Analyze shows no target: use `Peaks: frequencies the room boosts. Dips: cancellations.`
+- P1-8 Design: the Prediction panel's title row (incl. `measured before` and the Fit/20/30/50 buttons) is overlapped by the
+  Target panel's range strips (rv-13). The variant card repeats the full warning that the toolbar row already shows. The card
+  gets the short form `! LF phase correction off`.
+- P1-9 The help drawer covers the right part of the dock (rv-15). It ends above the dock.
+- P1-10 New session: Measure briefly shows `All positions measured · Pattern: head cluster + wide (0)` before the positions load
+  (rv-07). Show a neutral loading state instead.
+- P1-11 (UX, fixed in this version) `ctl.level` why said "~30 dB above room noise" while the learn text and meter guide say
+  25 dB. Now consistent.
+
+**P2 (later)**
+- Landing has no dock (§12.3: strip-sized empty state), and its footer text repeats in the status bar.
+- Session list: "0 positions" for a session with 7 defined positions and 1 measured; two sessions get the same default name
+  (`Venue 2026-12-23`); add `(2)`.
+- The `?` button's accessible name is "Glossary and shortcuts"; it's "Help".
+- Output selects list all 16 outputs including 13 blocked; filter per §9.F (used + next 8, `More…`).
+- Modal backdrops dim the dock.
+- Measure without a safety check replaces the whole view (incl. the Measure | Verify | Live switch) with the empty state; keep
+  the switch and guidance visible.
+- The mic-meter caption "record room noise for the SNR guide" outside Setup.
+- Design rail shows "Shift+click a second card to compare" when there are no cards.
+
+### 14.3 What works well
+The safety flow (labelled starts, checklist, ladder grid, STOP always free), the routing editor's cards and Identify → swap,
+the run monitor's progressive results, the dock as a constant instrument, dense but readable Design cards and metrics, and the
+help panel's two-level texts. Numbers use true minus signs and en dashes throughout.

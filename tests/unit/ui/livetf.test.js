@@ -11,6 +11,7 @@ import { createMeasureService } from '../../../src/ui/services/measure.js';
 import { createLadderService } from '../../../src/ui/services/ladder.js';
 import { createLiveTfService } from '../../../src/ui/services/livetf.js';
 import { subscribeLive } from '../../../src/ui/services/live.js';
+import { LRSUB } from './fixtures.js';
 
 let eng = null;
 try { eng = await import('../../../src/engine/index.js'); } catch { /* not there */ }
@@ -18,7 +19,7 @@ const skip = !(eng && eng.startLiveTf && eng.createLive) && 'engine live TF not 
 const wait = (pred, ms = 30000) => new Promise((res, rej) => { const t0 = Date.now(); const k = () => (pred() ? res() : Date.now() - t0 > ms ? rej(new Error('timeout')) : setTimeout(k, 20)); k(); });
 
 test('live TF: needs the ladder; runs on one driver through the audio band; frames arrive; +120 s only via the button; STOP ends it', { skip, timeout: 120000 }, async () => {
-  const store = createStore({ ...initialState(), session: makeSession('t') });
+  const store = createStore({ ...initialState(), session: makeSession('t', undefined, { channels: LRSUB }) });
   const audio = createAudioService({ store, toast: () => {} });
   let active = true;
   const bridge = await createEngineBridge(eng, 'sim', { speed: 10, liveStream: 'audio', userActivation: () => active });
@@ -79,7 +80,7 @@ test('AD §24 EX-1/EX-2 (static): extend() and keepAlive() are reachable only fr
 });
 
 test('live TF: the 30 s warning shows, a deliberate action clears it, and without interaction it stops (inactivity)', { skip, timeout: 120000 }, async () => {
-  const store = createStore({ ...initialState(), session: makeSession('t') });
+  const store = createStore({ ...initialState(), session: makeSession('t', undefined, { channels: LRSUB }) });
   const audio = createAudioService({ store, toast: () => {} });
   const bridge = await createEngineBridge(eng, 'sim', { speed: 10, liveStream: 'audio', userActivation: () => true });
   audio.init(bridge, 'engine');

@@ -6,13 +6,14 @@ import { createAudioService } from '../../../src/ui/services/audio.js';
 import { createEngineBridge } from '../../../src/ui/services/engine-bridge.js';
 import { makeSession } from '../../../src/ui/services/session.js';
 import { createRoomNoiseService } from '../../../src/ui/services/roomnoise.js';
+import { LRSUB } from './fixtures.js';
 
 let eng = null;
 try { eng = await import('../../../src/engine/index.js'); } catch { /* not there */ }
 const skip = !(eng && eng.recordRoomNoise && eng.createAdapter) && 'engine recordRoomNoise not available';
 
 test('room noise: refused before audio is open; recorded in sim without any output; stored in the session', { skip, timeout: 60000 }, async () => {
-  const store = createStore({ ...initialState(), session: makeSession('t') });
+  const store = createStore({ ...initialState(), session: makeSession('t', undefined, { channels: LRSUB }) });
   const audio = createAudioService({ store, toast: () => {} });
   const rn = createRoomNoiseService({ store, audio, getEngine: async () => eng });
   const bridge = await createEngineBridge(eng, 'sim', { speed: 400 });
@@ -34,7 +35,7 @@ test('room noise: refused before audio is open; recorded in sim without any outp
 });
 
 test('BUG-044: with a live pipeline, ONE live.captureAmbient feeds both (the Diff ambient stays in the worker); only the 1/3-oct summary is stored', { skip, timeout: 60000 }, async () => {
-  const store = createStore({ ...initialState(), session: makeSession('t') });
+  const store = createStore({ ...initialState(), session: makeSession('t', undefined, { channels: LRSUB }) });
   const audio = createAudioService({ store, toast: () => {} });
   const bridge = await createEngineBridge(eng, 'sim', { speed: 400 });
   audio.init(bridge, 'engine');

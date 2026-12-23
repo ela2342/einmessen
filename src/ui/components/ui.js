@@ -47,4 +47,10 @@ export const PLOT_CAPTIONS = {
   ir: 'First peak = direct sound, then reflections and decay.', etc: 'First peak = direct sound, then reflections and decay.',
   rta: 'What the mic hears right now; pink noise reads flat.',
   prediction: 'What the filters will do; compare with the dashed target.',
+  // UX §14 P1-7: Analyze shows no target, so its magnitude caption leaves the target sentence out
+  magNoTarget: 'Peaks: frequencies the room boosts. Dips: cancellations.',
+  // dashboard (UX §14 P1-7; worker-ui texts, sent to UX for review)
+  diff: 'Roughly how room and speakers colour the music: above 0 dB the mic hears more than the programme.',
+  spl: 'The big number is the sound level at the mic.',
+  meters: 'Input levels: the bar is RMS, the tick is the peak. Keep peaks out of the red.',
 };

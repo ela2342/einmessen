@@ -90,7 +90,7 @@ function VariantCard({ v, selected, compare }) {
     </div>
     ${overBudget ? html`<div class="vc-warn">! ${num(latMax, 1)} ms > ${v.latencyBudgetMs} ms live budget</div>` : null}
     ${pass === false ? html`<div class="vc-err">✕ Internal error: the cut-only check failed. Export is blocked. This is a bug, not a setting.</div>` : null}
-    ${[...unmatchedAlignment(services.design.currentParams(v.id)), ...(r.warnings || [])].map((w) => { const it = issueText(w, ictx); return html`<div class=${SEV_CLASS[it.sev] || 'vc-warn'} data-tip="ctl.design-warning" tabindex="0" data-tip-value=${`${it.code}: ${w}`} data-code=${it.code}>${SEV_GLYPH[it.sev] || '!'} ${it.text}</div>`; })}` : status?.status !== 'running' ? html`<div class="dim small">Not computed yet.</div>` : null}
+    ${[...unmatchedAlignment(services.design.currentParams(v.id)), ...(r.warnings || [])].map((w) => { const it = issueText(w, ictx); return html`<div class=${SEV_CLASS[it.sev] || 'vc-warn'} data-tip="ctl.design-warning" tabindex="0" data-tip-value=${it.short ? `${it.text} (${it.code}: ${w})` : `${it.code}: ${w}`} data-code=${it.code}>${SEV_GLYPH[it.sev] || '!'} ${it.short || it.text}</div>`; })}` : status?.status !== 'running' ? html`<div class="dim small">Not computed yet.</div>` : null}
   </button>`;
 }
 

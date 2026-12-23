@@ -184,14 +184,15 @@ kbd.micro { font-family: var(--font-num); font-size: 9.5px; color: var(--text-mi
 .rm-body { display: grid; grid-template-columns: minmax(0, 1fr) 220px; gap: var(--sp-3); }
 @media (max-width: 1279px) { .rm-body { grid-template-columns: 1fr; } }
 .rm-main { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
-.rm-plot { height: 300px; min-height: 240px; }
+.rm-plot { height: 290px; min-height: 240px; }   /* UX §14 P1-5: monitor + convergence fit 1440×900 */
+.run-monitor.learning .rm-plot { height: 230px; min-height: 200px; }   /* two captions + the guide's why line */
 .rm-empty { height: 100%; display: flex; align-items: center; justify-content: center; gap: var(--sp-2); border: 1px dashed var(--border); border-radius: var(--radius-l); }
 .rm-tabs { margin-left: auto; display: inline-flex; gap: 4px; }
 .rm-driver { display: grid; grid-template-columns: 52px 1fr; gap: 2px var(--sp-2); align-items: center; padding: 3px 0; }
 .rm-driver .dim { grid-column: 2; }
 .convergence { display: flex; flex-direction: column; gap: 2px; }
 /* one aligned table: driver chip | b1 | b2 | b3 | label; columns shrink instead of wrapping into the next row */
-.conv-row { display: grid; grid-template-columns: 44px repeat(var(--conv-blocks, 3), minmax(0, 1fr)) max-content; align-items: center; gap: var(--sp-2); min-height: 24px; }
+.conv-row { display: grid; grid-template-columns: 64px repeat(var(--conv-blocks, 3), minmax(0, 1fr)) max-content; align-items: center; gap: var(--sp-2); min-height: 24px; }
 .conv-cell { font-size: var(--fs-small); color: var(--text-dim); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* UX S3: expandable metadata values */
 .meta-toggle { background: transparent; border: 0; padding: 0; color: var(--text-dim); cursor: pointer; font: inherit; text-align: left; }
@@ -233,3 +234,4 @@ kbd.micro { font-family: var(--font-num); font-size: 9.5px; color: var(--text-mi
 .live-tf .live-plot { flex: 1; min-height: 240px; position: relative; }
 .live-tf .live-head, .live-tf .live-controls { flex: none; }
 .live-tf .live-controls { gap: var(--sp-2); align-items: center; }
+.measure-loading { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-3); }

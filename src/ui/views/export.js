@@ -154,7 +154,7 @@ function ExportMain() {
       <div class="exp-actions">
         <${Button} kind="primary" tip="ctl.export-filters" disabled=${why || (busy ? 'Exporting…' : false)} onClick=${go} testid="download-filters">Download selected (.zip)</${Button}>
         <${Button} tip="ctl.export-session" disabled=${playing ? 'Stop the output first: exports never run while sound is playing.' : false} onClick=${() => services.session.exportFile()} testid="download-session">Download session file (.einmessen.zip)</${Button}>
-        <${Button} tip="ctl.send-mugge" disabled="Needs the mugge adapter (F-037). Not available yet.">Send to mugge</${Button}>
+        <${Button} tip="ctl.send-mugge" disabled="Needs the mugge adapter, which is not available yet.">Send to mugge</${Button}>
       </div>
     </section>
     <section class="card export-right">

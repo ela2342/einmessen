@@ -169,3 +169,27 @@ export function ladderNow(l, outs) {
   }
   return { out, step, levelDbfs: l.steps[step] };
 }
+
+/**
+ * UX P0-2: what the output band shows while something plays = what plays NOW. For the level ladder: the current output and
+ * step (`Level ladder L · −50 dBFS (step 1/4 → −35)`), not the target level; other programs keep their fixed level.
+ * → { label, levelDbfs, outs, names, roles, stepText } (stepText null outside the ladder).
+ */
+export function bandNow(playing, ladder) {
+  if (!playing) return null;
+  const base = { label: playing.label, levelDbfs: playing.levelDbfs, outs: playing.outs, names: playing.names, roles: playing.channels, stepText: null };
+  if (playing.kind !== 'ladder') return base;
+  const n = ladderNow(ladder, playing.outs) || (ladder && ladder.steps && ladder.steps.length ? { out: playing.outs[0], step: 0, levelDbfs: ladder.steps[0] } : null);
+  if (!n) return base;
+  const i = playing.outs.indexOf(n.out);
+  const name = i >= 0 ? playing.names[i] : String(n.out + 1);
+  const steps = ladder.steps;
+  return { ...base, label: `Level ladder ${name}`, levelDbfs: n.levelDbfs, outs: [n.out], names: [name], roles: [i >= 0 ? playing.channels[i] : name],
+    stepText: `step ${n.step + 1}/${steps.length} → ${String(steps[steps.length - 1]).replace('-', '−')}` };
+}
+
+/** The band label without the channel name the chip next to it already shows ("Level ladder Main L" + [Main L] → "Level ladder"). */
+export function bandLabel(b) {
+  const n = b.names && b.names.length === 1 ? String(b.names[0]) : null;
+  return n && b.label.endsWith(` ${n}`) ? b.label.slice(0, -n.length - 1) : b.label;
+}

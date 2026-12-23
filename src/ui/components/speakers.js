@@ -110,6 +110,7 @@ export function SpeakersRouting() {
     commit(T.fromTemplate(id, opts), `template ${T.TEMPLATES.find((x) => x.id === id).label}`);
   };
   const summary = T.issueSummary(issues);
+  const notStarted = !stored && !topo.drivers.length;   // UX P0-1: a new session; no validation noise until something is set up
   // AD §27 RT-3b: the template confirmation names the outputs whose protection floor carries over
   const tplFloors = confirmTpl ? T.floorsAffected(stored, setup.channels, T.fromTemplate(confirmTpl, opts)) : [];
   const onBlocked = allowed ? topo.drivers.filter((d) => !allowed.includes(d.out)) : [];   // UX B1
@@ -137,9 +138,9 @@ export function SpeakersRouting() {
       <span class="spacer"></span>
       ${allowed ? html`<span class="chip profile-limit" tabindex="0" data-tip="term.profile-limit"
         data-tip-value=${`${policyKind} profile: outputs ${allowed.map((o) => o + 1).join(', ')}`}>Profile limit: outputs ${rangeText(allowed)} (${policyKind})</span>` : null}
-      <span class=${`status ${summary.ok ? (onBlocked.length || issues.some((i) => i.severity === 'warning') ? 'warn' : 'ok') : 'error'}`} tabindex="0" data-tip="status.routing"
+      ${notStarted ? html`<span class="status none" data-testid="routing-summary" data-tip="status.routing" tabindex="0">— not started</span>` : html`<span class=${`status ${summary.ok ? (onBlocked.length || issues.some((i) => i.severity === 'warning') ? 'warn' : 'ok') : 'error'}`} tabindex="0" data-tip="status.routing"
         data-testid="routing-summary" data-tip-value=${issues.filter((i) => i.severity !== 'info').map((i) => T.topologyIssueText(i, topo).text).join(' · ') || undefined}
-        onClick=${() => jumpToFirstIssue()}>${summary.ok && onBlocked.length ? `! ${summary.text.replace(/^✓ /, '')}` : summary.text} · ${topo.drivers.length} driver${topo.drivers.length === 1 ? '' : 's'}${onBlocked.length ? ` (${onBlocked.length} on blocked output${onBlocked.length === 1 ? '' : 's'})` : ''} · ${runs} run${runs === 1 ? '' : 's'}</span>
+        onClick=${() => jumpToFirstIssue()}>${summary.ok && onBlocked.length ? `! ${summary.text.replace(/^✓ /, '')}` : summary.text} · ${topo.drivers.length} driver${topo.drivers.length === 1 ? '' : 's'}${onBlocked.length ? ` (${onBlocked.length} on blocked output${onBlocked.length === 1 ? '' : 's'})` : ''} · ${runs} run${runs === 1 ? '' : 's'}</span>`}
     </div>
     ${confirmTpl ? html`<div class="msg warn routing-confirm" role="alertdialog" aria-label="Replace routing">
       <span class="glyph" aria-hidden="true">!</span>
@@ -148,6 +149,10 @@ export function SpeakersRouting() {
       <span class="action"><${Button} kind="small" tip="ctl.template" testid="routing-template-cancel" autofocus onClick=${() => setConfirmTpl(null)}>Cancel</${Button}>
         <${Button} kind="small danger" tip="ctl.template" testid="routing-template-replace" onClick=${() => applyTemplate(confirmTpl)}>Replace</${Button}></span>
     </div>` : null}
+    ${notStarted && !guiding ? html`<div class="routing-empty" data-testid="routing-empty">
+      <span>Choose a template, or let Guide me build it.</span>
+      <${Button} kind="small primary" tip="ctl.guide-me" testid="gm-open-empty" onClick=${() => { setGuiding(true); setGuideDone(null); }}>Guide me…</${Button}>
+      <span class="dim small">Nothing plays until you set it up and confirm the safety check.</span></div>` : null}
     ${!stored && topo.drivers.length ? html`<div class="dim small" data-testid="routing-from-legacy">From the channel map of this session${legacyNote(topo)}. Saved as speakers & routing on your first change.</div>` : null}
     ${guiding ? html`<${GuideMe} topo=${topo} opts=${opts} setup=${setup} allowed=${allowed} maxOut=${maxOut} blockedWhy=${blockedWhy} onClose=${() => setGuiding(false)}
       onApply=${(t, check) => { commit(t, 'guided setup'); setGuiding(false); setGuideDone(T.guideSummary(t)); setAsking(null); setSkipped([]); setChecking(!!check); }} />` : null}
@@ -160,7 +165,7 @@ export function SpeakersRouting() {
     <${BandsPerInput} topo=${topo} />
     <${OutputsBar} topo=${topo} maxOut=${maxOut} allowed=${allowed} blockedWhy=${blockedWhy} />
     <div class="row small"><span class="dim" data-tip="term.timing-ref-driver" tabindex="0">${topo.drivers.length} driver${topo.drivers.length === 1 ? '' : 's'} → ${runs} run${runs === 1 ? '' : 's'} per position${runs > 1 ? ' — several runs per position not yet supported' : ''}${topo.timingRefDriver ? ` · every run includes ${(topo.drivers.find((d) => d.id === topo.timingRefDriver) || {}).name}` : ''}</span></div>
-    ${issues.filter((i) => i.entity === 'topology' && i.severity !== 'info').map((i) => html`<${Msg} kind=${i.severity === 'error' ? 'error' : 'warn'} text=${T.topologyIssueText(i, topo).text} />`)}
+    ${(notStarted ? [] : issues).filter((i) => i.entity === 'topology' && i.severity !== 'info').map((i) => html`<${Msg} kind=${i.severity === 'error' ? 'error' : 'warn'} text=${T.topologyIssueText(i, topo).text} />`)}
     ${issues.filter((i) => i.code === 'xo-mismatch').map((i) => {   // UX G3: one-click fixes, undoable
       const f = T.mismatchFix(topo, i);
       if (!f || !f.fLower || !f.fUpper) return null;

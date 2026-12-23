@@ -27,3 +27,11 @@ test('templates carry names, rounded numbers and the action', () => {
   assert.match(T('predict: measurement M3 is a verify measurement, not a design input').text, /this is a verify measurement/);
   for (const raw of ['ap-validation-failed (stimulus-hp): component c0: self roll-off model not confirmed (GD error nan % > 10 %, None Hz); x']) assert.doesNotMatch(T(raw).text, /nan|None|NaN/);
 });
+
+test('UX §14 P1-8: short card form for the LF phase warning only', () => {
+  const a = designIssue('ap-validation-failed (stimulus-hp): component c0: self roll-off model not confirmed; phase correction off.');
+  assert.equal(a.short, 'LF phase correction off');
+  assert.match(a.text, /^LF phase correction is off/);
+  assert.equal(designIssue('rolloff-self-with-cluster: x').short, null);
+  assert.equal(designIssue('totally-unknown: x').short, null);
+});

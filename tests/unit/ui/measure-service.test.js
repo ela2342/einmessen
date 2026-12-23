@@ -8,6 +8,7 @@ import { createEngineBridge } from '../../../src/ui/services/engine-bridge.js';
 import { createMeasureService, makePositions, nextPosition, summarize, ladderValidity } from '../../../src/ui/services/measure.js';
 import { createLadderService, ladderAbortText, ladderDurationS, watchdogText } from '../../../src/ui/services/ladder.js';
 import { makeSession } from '../../../src/ui/services/session.js';
+import { LRSUB } from './fixtures.js';
 
 let eng = null;
 try { eng = await import('../../../src/engine/index.js'); } catch { /* not there */ }
@@ -15,7 +16,7 @@ const skip = !(eng && eng.runMeasurement && eng.createAdapter) && 'engine runMea
 
 async function setup({ withLadder = true } = {}) {
   const toasts = [];
-  const session = { ...makeSession('t'), positions: makePositions() };
+  const session = { ...makeSession('t', undefined, { channels: LRSUB }), positions: makePositions() };
   session.setup.blocks = 2;
   const store = createStore({ ...initialState(), session });
   const audio = createAudioService({ store, toast: (t) => toasts.push(t) });
@@ -68,6 +69,8 @@ test('sim run: playing → analysing → review → keep; band shows the run; ne
   assert.deepEqual(store.get().session.measurementIds, [m.id]);
   assert.equal(store.get().measurements[m.id].positionId, 'P1');
   assert.equal(store.get().measure.activePositionId, 'P2', 'advances to the next position');
+  assert.equal(store.get().measure.lastRun.positionId, 'P1', 'UX P1-6: the last run stays visible after Keep');
+  assert.equal(store.get().measure.lastRun.measurementId, m.id);
   assert.equal(store.get().audio.governor.armed, true);
   await bridge.close();
 });
@@ -193,4 +196,40 @@ test('§5.6 dock: ladderNow gives the step playing now (next output after the la
   assert.deepEqual(ladderNow({ steps, current: { out: 0, step: 2 } }, [0, 1, 2]), { out: 0, step: 2, levelDbfs: -40 });
   assert.deepEqual(ladderNow({ steps, current: { out: 0, step: 4 } }, [0, 1, 2]), { out: 1, step: 0, levelDbfs: -50 });
   assert.equal(ladderNow({ steps, current: { out: 2, step: 4 } }, [0, 1, 2]), null);
+});
+
+test('UX P0-2: the output band shows what plays now (ladder: current output + step, not the target level)', async () => {
+  const { bandNow } = await import('../../../src/ui/services/ladder.js');
+  const playing = { kind: 'ladder', label: 'Level ladder', outs: [0, 1, 2], names: ['L', 'R', 'Sub'], channels: ['L', 'R', 'Sub'], levelDbfs: -35 };
+  const steps = [-50, -45, -40, -35];
+  assert.deepEqual(bandNow(playing, { steps, current: { out: 0, step: 0 } }), { label: 'Level ladder L', levelDbfs: -50, outs: [0], names: ['L'], roles: ['L'], stepText: 'step 1/4 → −35' });
+  assert.equal(bandNow(playing, { steps, current: { out: 0, step: 4 } }).label, 'Level ladder R', 'after the last step of L the next output plays');
+  assert.equal(bandNow(playing, { steps, current: { out: 1, step: 2 } }).levelDbfs, -40);
+  const lc = { kind: 'level-check', label: 'Level check L', outs: [0], names: ['L'], channels: ['L'], levelDbfs: -45 };
+  assert.deepEqual(bandNow(lc, null), { label: 'Level check L', levelDbfs: -45, outs: [0], names: ['L'], roles: ['L'], stepText: null });
+});
+
+test('UX §14 P1-6: lastRunSummary / runVerdict', async () => {
+  const { lastRunSummary, runVerdict } = await import('../../../src/ui/services/measure.js');
+  const m = { id: 'm1', positionId: 'P1', status: 'ok', analysis: { driftPpm: 8.04 },
+    channels: [{ out: 0, role: 'L', quality: { grade: 'good', q10Db: 61.2 } }, { out: 1, role: 'R', quality: { grade: 'ok', q10Db: 60 } }, { out: 2, role: 'Sub', quality: { grade: 'good', q10Db: NaN } }] };
+  const names = { 0: 'Main L', 1: 'Main R', 2: 'Sub' };
+  const r = lastRunSummary(m, (c) => names[c.out]);
+  assert.equal(r.positionId, 'P1');
+  assert.equal(r.grade, 'ok');
+  assert.deepEqual(r.q10.map((q) => q.q10Db), [61.2, 60, null]);
+  assert.equal(r.driftPpm, 8.04);
+  assert.equal(r.verdict, 'Usable: fine, but Main R is a bit noisy in its band.');
+  assert.equal(lastRunSummary({ ...m, status: 'invalid' }).grade, null);
+  assert.match(runVerdict({ ...m, status: 'invalid' }), /invalid/);
+  assert.equal(runVerdict({ ...m, channels: [m.channels[0]] }), 'Good: clean enough for the design.');
+  assert.equal(lastRunSummary({ ...m, analysis: {} }).driftPpm, null);
+});
+
+test('band label drops the name its single chip already shows', async () => {
+  const { bandLabel } = await import('../../../src/ui/services/ladder.js');
+  assert.equal(bandLabel({ label: 'Level ladder Main L', names: ['Main L'] }), 'Level ladder');
+  assert.equal(bandLabel({ label: 'Identify Sub', names: ['Sub'] }), 'Identify');
+  assert.equal(bandLabel({ label: 'Measure P1', names: ['Main L', 'Main R', 'Sub'] }), 'Measure P1');
+  assert.equal(bandLabel({ label: 'Level check Main L', names: ['Main R'] }), 'Level check Main L');
 });

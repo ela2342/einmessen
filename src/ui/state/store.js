@@ -51,7 +51,7 @@ export function initialState() {
       playing: null, countdown: null, stoppedAt: 0, meter: null, error: null,
     },
     ladder: { phase: 'idle' },
-    measure: { phase: 'idle', activePositionId: null, startDelayS: 0, countdownEndsAt: 0, progress: null, pendingResult: null, errors: {} },
+    measure: { phase: 'idle', activePositionId: null, startDelayS: 0, countdownEndsAt: 0, progress: null, pendingResult: null, lastRun: null, errors: {} },
     analyze: {},
     design: { workerStatus: 'idle', presets: null, variants: {}, selectedId: null, compareId: null, history: {} },
     ui: { guideDismissed: false, disclosures: {}, railCollapsed: false, inspectorCollapsed: false, theme: 'default',

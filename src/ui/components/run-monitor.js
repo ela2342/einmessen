@@ -85,7 +85,7 @@ export function RunMonitor() {
   const worst = final ? { text: 'final', cls: 'ok' } : labels.sort((a, b) => worstOrder.indexOf(a.key) - worstOrder.indexOf(b.key))[0];
   const eta = firstResultEtaS(pr, chans.length);
   const stopped = mo.stopped;
-  return html`<section class=${`card run-monitor${stopped ? ' stopped' : ''}`} data-testid="run-monitor" aria-live="polite">
+  return html`<section class=${`card run-monitor${stopped ? ' stopped' : ''}${learning ? ' learning' : ''}`} data-testid="run-monitor" aria-live="polite">
     <div class="rm-body">
       <div class="rm-main">
         <div class="plot-title small"><b data-tip="term.interim-result" data-term="term.interim-result" tabindex="0">Separated per driver</b>

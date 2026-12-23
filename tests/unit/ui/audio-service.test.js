@@ -5,9 +5,10 @@ import { createStore, initialState } from '../../../src/ui/state/store.js';
 import { createAudioService } from '../../../src/ui/services/audio.js';
 import { createMockAdapter } from '../../../src/ui/services/mock-adapter.js';
 import { makeSession } from '../../../src/ui/services/session.js';
+import { LRSUB } from './fixtures.js';
 
 async function setup({ arm = true, now } = {}) {
-  const store = createStore({ ...initialState(), session: makeSession('t') });
+  const store = createStore({ ...initialState(), session: makeSession('t', undefined, { channels: LRSUB }) });
   const svc = createAudioService({ store, toast: () => {}, now });
   svc.init(createMockAdapter(), 'mock');
   await svc.listDevices();

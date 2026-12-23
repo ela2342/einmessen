@@ -11,7 +11,7 @@ import { VerifyMain } from '../components/verify-view.js';
 import { MicMeter } from '../components/meter.js';
 import { readyToMeasure, setupStatus, chClass, channelProblems } from '../state/selectors.js';
 import { num, ms as fmtMs, ppm, clock, hhmm, freq, freqRange, samples as fmtSamples } from '../format.js';
-import { gradeInfo, lagSpread, likelyCause, makePositions, nextPosition } from '../services/measure.js';
+import { gradeInfo, lagSpread, likelyCause, makePositions, nextPosition, runVerdict } from '../services/measure.js';
 import { MEASUREMENT_CODES } from '../../contracts/measurement.js';
 import { RunMonitor } from '../components/run-monitor.js';
 
@@ -110,7 +110,8 @@ function Guidance() {
   const done = new Set(Object.values(measurements).map((m) => m.positionId));
   const p = session.positions.find((x) => x.id === active);
   const mlp = session.positions.find((x) => x.isMlp);
-  const all = session.positions.filter((x) => !x.excluded).every((x) => done.has(x.id));
+  const live = session.positions.filter((x) => !x.excluded);
+  const all = live.length > 0 && live.every((x) => done.has(x.id));   // P1-10: never "all measured" for an empty list
   return html`<section class="card guidance">
     <div class="guidance-text">
       <h2 class="guide-heading" tabindex="-1" id="guide-heading">${all ? 'All positions measured' : p ? html`Next: ${p.id} — ${p.note || p.label}` : 'Choose a position'}</h2>
@@ -130,31 +131,19 @@ function GuidanceLine() {
   return html`<div class="guidance-line small"><b>${p ? p.id : ''}</b> — ${p ? p.note || p.label : ''} · mic ${session.setup.micOrientation}°, ear height</div>`;
 }
 
-function Progress({ pr }) {
+function Progress({ pr, what = null }) {
   const total = pr.blocks * pr.M;
   const played = Math.max(0, pr.elapsedS - pr.prerollS);
   const seg = Math.min(total, Math.floor(played / pr.segS));
   const left = Math.max(0, pr.totalS - pr.elapsedS);
   const blk = Math.min(pr.blocks, Math.floor(seg / pr.M) + 1), sIn = (seg % pr.M) + 1;
   return html`<div class="progress" data-testid="measure-progress">
-    <div class="progress-head"><span><span class="term" tabindex="0" data-tip="term.block" data-term="term.block">Block</span> <span class="num">${blk}/${pr.blocks}</span> ·
-      <span class="term" tabindex="0" data-tip="term.segment" data-term="term.segment">segment</span> <span class="num">${Math.min(sIn, pr.M)}/${pr.M}</span></span>
-      <span class="num">${clock(left)} left</span></div>
+    <div class="progress-head" data-testid=${what ? 'run-header' : undefined}><span class="progress-what">${what ? html`${what} · ` : null}<span class="term" tabindex="0" data-tip="term.block" data-term="term.block">Block</span> <span class="num">${blk}/${pr.blocks}</span>${' · '}<span class="term" tabindex="0" data-tip="term.segment" data-term="term.segment">segment</span> <span class="num">${Math.min(sIn, pr.M)}/${pr.M}</span></span>
+      <span><span class="num">${clock(left)} left</span>${what ? html` · <span class="dim">Esc stops</span>` : null}</span></div>
     <div class="segments" role="progressbar" aria-valuemin="0" aria-valuemax=${total} aria-valuenow=${seg} aria-label="Captured segments">
       ${Array.from({ length: total }, (_, i) => html`<span class=${`seg${i < seg ? ' done' : i === seg ? ' current' : ''}${i % pr.M === 0 ? ' block-start' : ''}`}></span>`)}
     </div>
   </div>`;
-}
-
-/** Learning-mode verdict line (ux-spec §3.6). */
-function verdict(m) {
-  if (m.status === 'invalid') return 'Poor: measure this position again; the run is invalid.';
-  const order = ['unusable', 'weak', 'ok', 'good'];
-  const worst = m.channels.reduce((w, c) => (order.indexOf(c.quality?.grade) < order.indexOf(w.quality?.grade) ? c : w), m.channels[0]);
-  const g = worst?.quality?.grade;
-  if (g === 'good') return 'Good: clean enough for the design.';
-  if (g === 'ok') return `Usable: fine, but ${worst.role} is a bit noisy in its band.`;
-  return 'Poor: measure this position again; raise the level by 6 dB.';
 }
 
 function codeText(code) { return MEASUREMENT_CODES[code] || code; }
@@ -203,7 +192,7 @@ function ResultCard({ pr }) {
       <span data-tip="term.clipping" tabindex="0">clipping ${m.capture?.clipped ? html`<span class="err-glyph">yes</span>` : 'none'}</span>
       ${(m.analysis?.warnings || []).map((w) => html`<span class="status warn" data-tip="ctl.measure-warning" tabindex="0" data-tip-value=${codeText(w)}>! ${w}</span>`)}
     </div>
-    ${learning ? html`<p class="verdict">${verdict(m)}</p>` : null}
+    ${learning ? html`<p class="verdict">${runVerdict(m, (c) => (session.setup.channels.find((x) => x.out === c.out) || {}).name || c.role)}</p>` : null}
     ${cause ? html`<p class="cause">${cause}</p>` : null}
     <div class="result-actions">
       <button type="button" ref=${keepRef} class=${`btn ${invalid ? '' : 'primary'}`} data-tip="ctl.keep" aria-disabled=${invalid ? 'true' : undefined}
@@ -213,6 +202,19 @@ function ResultCard({ pr }) {
       <${Button} kind="quiet" tip="ctl.discard" onClick=${() => services.measure.discard()} testid="discard">Discard</${Button}>
     </div>
   </section>`;
+}
+
+/** UX §14 P1-6: what the last kept run gave, so an auto-kept result doesn't vanish (in memory; cleared by the next run). */
+function LastRun({ r }) {
+  const learning = useStore((s) => !!s.ui.learning);
+  const g = gradeInfo(r.grade);
+  return html`<div class="last-run small" data-testid="last-run">
+    <span class="dim">Last run</span> <b>${r.positionId}</b>:
+    <span class=${`grade ${g.cls}`} data-tip="term.q10" tabindex="0">${g.glyph} ${r.status === 'invalid' ? 'invalid' : g.text}</span>
+    · <span data-tip="term.q10" tabindex="0" data-tip-value=${r.q10.map((q) => `${q.name} ${q.q10Db !== null ? num(q.q10Db, 1) : '—'} dB`).join(' · ')}>Q10 <span class="num">${r.q10.map((q) => (q.q10Db !== null ? num(q.q10Db, 0) : '—')).join(' / ')}</span></span>
+    ${r.driftPpm !== null ? html` · <span data-tip="term.drift" tabindex="0">drift <span class="num">${num(r.driftPpm, 1)}</span> ppm</span>` : null}
+    ${learning ? html`<div class="verdict">${r.verdict}</div>` : null}
+  </div>`;
 }
 
 /** The run monitor (with its own mic meter) is shown while running, in review and after a stop. */
@@ -234,12 +236,13 @@ function RunPanel() {
     || (lad && lad.state !== 'ok' ? lad.reason : null) || (durS === null ? 'The measurement engine is not ready.' : null);
   const label = html`Measure ${p ? p.id : '—'} · ${chans.map((c) => c.name).join(' ')} · <span class="num">${num(session.setup.levelDbfsRms, 0)}</span> dBFS · <span class="num">${durS !== null ? Math.round(durS) : '—'}</span> s`;
   const err = p ? meas.errors[p.id] : null;
+  const running = meas.phase === 'countdown' || meas.phase === 'playing' || meas.phase === 'analysing';
+  // UX §14 P1-5: one header line while running (what plays + progress); the ladder chip is hidden then
+  const runWhat = html`<span class="run-what"><span class="live-dot" aria-hidden="true">●</span> ${meas.phase === 'analysing' ? 'Analysing' : meas.phase === 'countdown' ? 'Starting' : 'Measuring'} ${p ? p.id : ''}${' · '}${chans.map((c) => c.name).join(' ')} · <span class="num">${num(session.setup.levelDbfsRms, 0)}</span> dBFS</span>`;
   return html`<section class="card run-panel" data-testid="run-panel" data-phase=${meas.phase}>
     ${monitorShown(meas) ? null : html`<${MicMeter} />`}
-    <${LadderStatusRow} />
-    ${meas.phase === 'countdown' || meas.phase === 'playing' || meas.phase === 'analysing' ? html`<div class="run-header small" data-testid="run-header">
-      <span class="live-dot" aria-hidden="true">●</span> ${meas.phase === 'analysing' ? 'Analysing' : meas.phase === 'countdown' ? 'Starting' : 'Measuring'} ${p ? p.id : ''}
-      · ${chans.map((c) => c.name).join(' ')} · <span class="num">${num(session.setup.levelDbfsRms, 0)}</span> dBFS · <span class="dim">Esc stops</span></div>` : null}
+    ${running ? null : html`<${LadderStatusRow} />`}
+    ${running && !(meas.phase === 'playing' && meas.progress) ? html`<div class="run-header small" data-testid="run-header">${runWhat}<span class="dim">Esc stops</span></div>` : null}
     <div class=${`row start-row${meas.phase === 'countdown' || meas.phase === 'playing' || meas.phase === 'analysing' ? ' hidden' : ''}`}>
       <${StartButton} label=${label} reason=${why} tip="ctl.measure-start" testid="measure-start"
         value=${durS !== null ? `Multi-noise on ${chans.map((c) => `ch ${c.out + 1}`).join(', ')}, ${num(session.setup.levelDbfsRms, 1)} dBFS RMS per channel, ${num(durS, 1)} s` : undefined}
@@ -250,8 +253,9 @@ function RunPanel() {
         ${[0, 3, 5, 10].map((v) => html`<option value=${v}>${v} s</option>`)}</select>
       <${SafetyLink} />
     </div>
+    ${meas.phase === 'idle' && meas.lastRun ? html`<${LastRun} r=${meas.lastRun} />` : null}
     ${meas.phase === 'countdown' ? html`<p class="countdown-note">Starts in <span class="num">${Math.max(0, Math.ceil((meas.countdownEndsAt - Date.now()) / 1000))}</span> s · <span class="dim">Esc cancels</span></p>` : null}
-    ${meas.phase === 'playing' && meas.progress ? html`<${Progress} pr=${meas.progress} />` : null}
+    ${meas.phase === 'playing' && meas.progress ? html`<${Progress} pr=${meas.progress} what=${runWhat} />` : null}
     ${meas.phase === 'analysing' ? html`<p class="analysing"><span class="spinner" aria-hidden="true"></span> Analysing… <span class="dim small">Esc cancels</span></p>` : null}
     ${err ? html`<${Msg} kind="error" text=${err.code === 'refused' ? err.message : `Measurement ${p.id} failed: ${codeText(err.code)}`} fix=${err.code === 'refused' ? null : err.message} />` : null}
   </section>`;
@@ -296,10 +300,13 @@ function MeasureMainExact() {
     // BUG-032: name the routing (and its first problem) instead of the old "channel map"
     const routingProblem = st.channels !== 'ok' ? (channelProblems(session)[0] || null) : null;
     const missing = [st.devices !== 'ok' && 'audio devices', st.safety !== 'ok' && 'safety check'].filter(Boolean).join(', ');
-    const line = routingProblem ? `Fix speakers & routing first: ${routingProblem.text}${missing ? ` Also: ${missing}.` : ''}` : `Finish setup first: ${missing}.`;
+    const line = st.channels === 'none' ? `Set up speakers & routing first: choose a template, or let Guide me build it.${missing ? ` Also: ${missing}.` : ''}`   // UX P0-1
+      : routingProblem ? `Fix speakers & routing first: ${routingProblem.text}${missing ? ` Also: ${missing}.` : ''}` : `Finish setup first: ${missing}.`;
     return html`<${Empty} icon="◎" line=${line} action=${html`<${Button} kind="primary" tip="nav.setup" onClick=${() => { location.hash = '#/setup'; }}>Go to Setup</${Button}>`} />`;
   }
   void measurements;
+  // UX §14 P1-10: a new session gets its positions in the effect above; until then a neutral state, not "All positions measured"
+  if (!session.positions.length) return html`<div class="measure"><${ModeSwitch} /><div class="dim small measure-loading" data-testid="measure-loading" role="status"><span class="spinner" aria-hidden="true"></span> Preparing positions…</div></div>`;
   const running = meas.phase === 'countdown' || meas.phase === 'playing' || meas.phase === 'analysing';
   const showMonitor = monitorShown(meas);
   return html`<div class="measure"><${ModeSwitch} />

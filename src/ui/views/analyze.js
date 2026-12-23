@@ -240,7 +240,7 @@ function AnalyzeMain({ ids }) {
       ${st.tab === 'freq' ? html`<span class="dim small" data-tip="metric.measured-full-period" tabindex="0" data-testid="analyze-basis">measured (steady state, full period)</span>` : null}
       ${st.tab === 'freq' ? html`<span class="dim small" data-tip="term.smoothing" tabindex="0">${SMOOTHING_LABELS[st.smoothing]} smoothing</span>` : null}
     </div>
-    ${learning ? html`<div class="learn-caption">${(st.tab === 'freq' ? st.panels : [st.irMode]).map((k) => PLOT_CAPTIONS[k] ? html`<div><b>${PANEL_LABEL[k] || k.toUpperCase()}:</b> ${PLOT_CAPTIONS[k]}</div>` : null)}</div>` : null}
+    ${learning ? html`<div class="learn-caption">${(st.tab === 'freq' ? st.panels : [st.irMode]).map((k) => PLOT_CAPTIONS[k] ? html`<div><b>${PANEL_LABEL[k] || k.toUpperCase()}:</b> ${k === 'mag' ? PLOT_CAPTIONS.magNoTarget : PLOT_CAPTIONS[k]}</div>` : null)}</div>` : null}
     ${res.status === 'paused' ? html`<${Msg} kind="warn" text="Plots are paused while output plays." fix="They update when the output has ended (nothing heavy runs during output)." />` : null}
     ${res.status === 'error' ? html`<${Msg} kind="error" text=${res.error} />` : null}
     <div class="plot-area">
