@@ -1,7 +1,7 @@
 # einmessen — UX specification
 
 Owner: UX Specialist (advisory). Implemented by worker-ui (`src/ui/`, `index.html`, `src/styles/`).
-Status: v1.32, 2026-12-22 (AD challenge X-1…X-12 incorporated, docs/challenges.md §3; AE answers incorporated, engine-spec §5; presets dj/dj-lowlatency/live per design-spec v1.1). Questions go to the UX Specialist; changes to this file go through the UX Specialist.
+Status: v1.33, 2026-12-22 (AD challenge X-1…X-12 incorporated, docs/challenges.md §3; AE answers incorporated, engine-spec §5; presets dj/dj-lowlatency/live per design-spec v1.1). Questions go to the UX Specialist; changes to this file go through the UX Specialist.
 
 Owner requirement (verbatim): *"Make sure the UI looks slick, is usable and easy to understand, tooltips everywhere, good
 flows, good information density suitable for engineers."*
@@ -784,6 +784,9 @@ Short line, then *Why* line. Use these texts verbatim; improve wording only thro
 | Key | Term | Short | Why |
 |---|---|---|---|
 | `term.take` | Take | One measurement of a position. The newest good take is used; older ones are kept. | Re-measure a noisy position without losing the old data. |
+| `term.unverified-take` | Unverified take | Take whose clock-slip check was inconclusive. Left out of designs unless used anyway. | High noise can hide a dropped sample, which would shift timing at high frequencies. |
+| `warn.few-positions` | Few positions | Fewer than 3 measurement positions for a driver. | The correction may follow interference that only exists at those points. |
+| `warn.positions-recommended` | 5–7 positions recommended | 3–4 positions work; 5–7 represent the listening area better. | Especially in the bass. |
 | `term.verify` | Verify measurement | Plays into your playback system's inputs with the exported filters loaded. | Checks the prediction against reality. Never used for the design. |
 | `term.pin-take` | Pin take | Keeps this take's raw recording when a newer take replaces it. | Raw data is only needed to re-analyse with a newer engine; unpinned superseded takes keep their results only. |
 | `term.reference` | Reference (pinned) | A frozen result of this variant to compare changes against. | See at once whether a tweak made things better. |
@@ -1026,6 +1029,9 @@ doesn't explain. Coverage: required for every key in the groups *Safety and leve
 | `term.valid-band` | A tweeter is never played bass, so its measurement says nothing below its stimulus limit. The app dims that part of the curve and doesn't correct there. | `term.stimulus-protection` |
 | `term.profile-limit` | The safety profile decides which outputs einmessen may use at all. You can still set up speakers on other outputs, but they stay silent until the profile allows them. | `term.hard-cap` |
 | `ctl.out-floor` | If a tweeter was ever set up on this output, einmessen keeps playing it only high-passed, even after you change the speakers, in case the tweeter is still plugged in. Lower it only when you're sure nothing delicate is connected there. | `term.stimulus-protection` |
+| `term.unverified-take` | The app couldn't confirm that the recording kept perfect timing, usually because the room was too noisy. It leaves such takes out of the design; measure that position again when it's quieter. | `term.take`, `term.clock-discontinuity` |
+| `warn.few-positions` | A correction from one or two points follows interference that only exists there (comb filtering between speakers, a single room mode). At other seats the correction can then make things worse. Measure 5–7 positions within about 50 cm of the head. | `term.spatial-average` |
+| `warn.positions-recommended` | More positions make the spatial average more representative for the listening area, especially in the bass. | `term.spatial-average` |
 
 ### 3.5 Help panel
 
@@ -1329,7 +1335,8 @@ also guards every later playback.
 | Measure, setup incomplete | "Finish setup first: {missing items}." | `Go to Setup` |
 | Measure, no positions | "Place the mic at the head position (P1, MLP) and start the first measurement." | focuses the start button **without** activating it |
 | Analyze, no measurements | "No measurements yet." | `Go to Measure` |
-| Design, < 3 positions | "Design needs at least 3 positions (you have {n}). 5–7 recommended." With 3–4: computes, with `! few positions` on the variant cards | `Go to Measure` |
+| Design, no usable take | "No usable measurement yet. Measure at least one position (5–7 recommended)." Also when excluding unverified takes leaves none (`no-usable-take`, D-047): "All takes are unverified. Measure again, or use a take anyway (Measure → take menu)." | `Go to Measure` |
+| Design, 1–4 positions | Computes (D-048: never an error). Variant cards show `! few positions` (< 3 per driver, warning) or `ⓘ 5–7 positions recommended` (3–4, info) | — |
 | Design, DSP loading | "Loading the DSP engine (Python in the browser)… {s} s" with a progress line | — |
 | Export, no valid variant | "No variant passes the cut-only check yet." | `Go to Design` |
 
@@ -1383,6 +1390,10 @@ in the tooltip.`
 | `calibration` | error | The calibration file can't be read ({detail}). Check the file format. | `Load another file` |
 | `topology` | error | The routing has an error: {kind text from §9.4}. Fix it in Setup. | `Open Setup → Speakers` |
 | `predict` | error | Can't compare: {reason}. Reasons: `this is a verify measurement, not a design input` · `no design measurement at this position` · `the sample rates differ` · `the filters match no driver`. | — |
+| `few-positions` | warning | Fewer than 3 measurement positions for {driver}. The correction may follow interference that only exists at those points. Measure 5–7 positions within about 50 cm of the head. | `Go to Measure` |
+| `positions-recommended` | info | 5–7 positions recommended ({driver} has {n}). | `Go to Measure` |
+| `design-uses-unverified-take` | warning | This design uses {n} unverified take(s) ({positions}): their clock-slip check was inconclusive. Measure those positions again if you can. | `Go to Measure` |
+| `no-usable-take` | error | No usable take for {driver}: the remaining takes are unverified. Measure again, or use a take anyway. | `Go to Measure` |
 
 - `ap-validation-failed` with reason `stimulus-hp` (no numbers): "…couldn't be confirmed: the sub's valid band doesn't reach low
   enough (stimulus limit). Use a roll-off profile from another measurement, or leave it off."
@@ -2178,6 +2189,13 @@ One line under each tile/panel title, Learning mode only, dismissible per panel 
 #### 10.3.2 Takes per position
 
 - Re-measuring a position creates a **new take**; the newest good take is active, and older takes are kept as `superseded`.
+- **Unverified takes (D-047):** a take whose clock-slip check was inconclusive (high noise) gets the grade `◐ unverified`
+  (amber, not green) instead of good. It's **excluded from designs by default**.
+  - The result card says `◐ unverified: the clock-slip check was inconclusive (too much noise). Redo recommended.` with
+    `Redo` as the focused button and `Keep (excluded from designs)` as the second. There's no auto-keep for it.
+  - Position row: grade glyph `◐` + `unverified` in the tooltip; the `⋯` menu has `Use this take anyway` (with a confirm line
+    `The design will include a take whose timing couldn't be verified.`). Then the row shows `◐ used anyway` and the design
+    records it (`design-uses-unverified-take` on the variant card and in the export metadata).
 - Position row: `P4 · 2 takes`. The `⋯` menu has: `Compare takes` (overlay in Analyze), `Use this take` (restore), `Delete take`
   (undo for 10 s).
 - Checks on a new take (AE):
