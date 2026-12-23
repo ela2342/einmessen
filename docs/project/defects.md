@@ -719,7 +719,7 @@ Critical and high defects block DoD.
 ## BUG-041: Legacy input ids for non-L/R/C mains are derived from the name (2026-12-23)
 
 **Severity:** medium
-**Status:** fixed (verification pending)
+**Status:** verified
 **Found in:** legacy bridge / contracts move (worker-engine)
 **Affects:** US-001 / US-003 (legacy sessions)
 **Found by:** architect (follow-up to the BUG-039 review), via team-lead
@@ -729,10 +729,14 @@ Critical and high defects block DoD.
 
 **Fix:** `topologyFromChannels` in the contracts now derives `in-{out+1}`, commit 1e59c5a; the UI re-exports it from the contracts. Verification pending (QE).
 
+**Verified:** quality-engineer (suite: static, unit, sim and py pass; main_flow 26/26, verify_flow 16/16). Node `tests/sim/bug041-043-qe.test.js`: non-L/R/C mains ('Fill', 'Delay') get in-1/in-2, renaming them keeps the ids, driver ids are drv-{out+1}, L/R stay in-L/in-R. E2E `verify_flow`: renaming input L to "Front" keeps the id in-L and the existing verify take still shows its comparison.
+
+**Additional verification (QE):** the non-L/R/C main case (covered at engine level; the UI path for out 4 is unreachable under the strict profile, out 4 is blocked): a legacy custom 4th main "Fill" on out 4 gets in-4; after two renames ("Front fill", "Stage lip") the id is unchanged and the stored verify take still matches (`tests/sim/bug041-043-qe.test.js`; UI rename path in `verify_flow`).
+
 ## BUG-042: A manual-alignment key that matches no channel is silently ignored (2026-12-23)
 
 **Severity:** low
-**Status:** open
+**Status:** verified
 **Found in:** design input handling (worker-ui)
 **Affects:** US-002 / US-003
 **Found by:** architect (follow-up to the BUG-039 review), via team-lead
@@ -740,16 +744,24 @@ Critical and high defects block DoD.
 
 **Description:** A manual-alignment key that matches no channel is silently ignored, with no message to the user.
 
+**Fix:** worker-ui.
+
+**Verified:** quality-engineer (suite: static, unit, sim and py pass; main_flow 26/26, verify_flow 16/16). Node: `unmatchedAlignment` reports unknown and legacy-role keys with the code alignment-manual-unmatched. E2E `main_flow`: a planted key "ghost" shows a warning that it matches no driver in Speakers & routing, with a Remove action that deletes it.
+
 ## BUG-043: The export states a guessed legacy sub feed as fact (2026-12-23)
 
 **Severity:** low
-**Status:** open
+**Status:** verified
 **Found in:** export (worker-ui)
 **Affects:** US-005
 **Found by:** architect (follow-up to the BUG-039 review), via team-lead
 **Owner:** worker-ui
 
 **Description:** The export states a guessed legacy sub feed as fact, although the feed was not chosen by the user.
+
+**Fix:** worker-ui.
+
+**Verified:** quality-engineer (suite: static, unit, sim and py pass; main_flow 26/26, verify_flow 16/16). Node: a pre-topology design gives meta.routingSource 'assumed-legacy' plus the README warning "ASSUMED from the channel map"; a topology design gives 'topology' with no note and the README names the drivers (never drv-N); a design with its own summing gives 'design-summing'. E2E `main_flow`: a real export has routingSource 'topology' and no drv-N in the README.
 
 ## BUG-044: Dashboard Diff never gets a room-noise reference; its warning cannot be cleared (2026-12-23)
 
@@ -763,3 +775,16 @@ Critical and high defects block DoD.
 **Description:** The dashboard Diff needs a room-noise reference at 1/6 octave, but the Setup ambient recording is 1/3 octave, so the Diff warning can never be cleared.
 
 **Design decision (architecture section 13.2):** in-memory per-bin ambient in the live worker, AE staleness rules, and a small 1/3-octave summary stored in the session. Engine side: worker-engine; then the UI side: worker-ui.
+
+## BUG-045: Verify take card shows the input id without prefix as the name in legacy sessions (2026-12-23)
+
+**Severity:** low
+**Status:** open
+**Found in:** `VerifyTake.inName` (worker-ui)
+**Affects:** US-012 (verify take card display)
+**Found by:** quality-engineer
+**Owner:** worker-ui
+
+**Description:** In a legacy session (no stored topology) the verify take card shows the input id without its prefix as the name ("4" for in-4) instead of the channel name. `VerifyTake.inName` reads only `session.setup.topology?.inputs`; `verifyInputs(setup)` would give the right name.
+
+**Note (team-lead):** the example is a custom main on out 4, shown as "4" instead of its name ("Fill"). The fix is to use `verifyInputs(setup)` as the name source. BUG-041 is fully covered at engine level; the UI path for out 4 is unreachable under the strict profile (out 4 is blocked).
