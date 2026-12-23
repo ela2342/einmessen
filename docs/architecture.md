@@ -441,6 +441,8 @@ SafetyGovernor, SafetyError                      // createSafetyPolicy / parseSa
                              q10Db?: number, deltaDb?: number /* median |Δ| vs previous running average, valid band */,
                              warnings: Array<'hf-preliminary' | 'unsettled' | 'drift-provisional'> } } }
 { type: 'done', measurement }                       // the final, fully analysed result (the only thing that is saved)
+// first 'block' event additionally: ambientSpectrum { fHz, dbfs, calibrated: false }  (UI applies applyCal, like raw data)
+// engine helper: programSpectrum(program) → { [out]: { fHz, dbfs } } (1/3 oct) for the dock (R4)
 ```
 - Keys are driver ids (D-034); before the topology lands in contracts, output indices as strings.
 - **Where:** the engine worker already receives the capture chunks (§1.2). After each block's last analysed window has been
@@ -1171,7 +1173,9 @@ No streaming convolution graph in v1. Instead:
 - **v1 (US-008): generated pink / multinoise only** → render → check → play, and the same render as an **offline WAV
   download**. The D-007 condition is on the **source** (AE): E-03 generator, a distinct seed per input, per-input level
   ≤ −35 − 10·log10(n_max) dBFS RMS where n_max = the largest number of inputs feeding one driver (owner topology: −38),
-  re-validated cut-only taps as a precondition. (A level rule at the output alone would let a band-limited sub carry ~5 dB
+  re-validated cut-only taps as a precondition. The governor's reference "source at that output" is the **actual routed mix
+  Σ g·xᵢ of this render** (recorded inside the branded render, F-106), not the analytic power sum — exact for the
+  gain-≤-1 statement (D-037) and immune to the cross-term fluctuation of the distinct-seed sum in narrow LF bands. (A level rule at the output alone would let a band-limited sub carry ~5 dB
   more per band than during measurement.) Filtered pink is then within D-007 (AE + AD, PV-6).
   **Owner confirmed (D-037, closes Q-b):** "filtered pink noise counts as noise, as long as the filter gain is no more than
   unity" → every path from a pink source to an output must have gain ≤ 0 dB at every frequency: re-validated taps (PV-9),
@@ -1234,7 +1238,8 @@ channels + watchdogs.
   `slm { weighting, timeWeighting: 'F'|'S'|'none' }`, `programme-rta` like `rta`; later `tf` (§14).
   Events (≤ 20 Hz, latest value): `rta → { fHz, dbfs /* NaN = empty band */, peakDbfs /* peak hold */,
   resolutionLimited: Uint8Array /* per band, AE multi-resolution rule */, weighting, bands, calibrated, micCalSha, at }`,
-  `slm → { weighting, timeWeighting, levelDbfs, leqDbfs, leqT, lcpeakDbfs, peakKind: 'sample', splOffsetDb, at }`.
+  `slm → { weighting, timeWeighting, levelDbfs, leqDbfs, leqT, lcpeakDbfs, peakKind: 'sample', peakRecentDbfs /* unweighted,
+  last ~100 ms */, splOffsetDb, at }`.
   **`splOffsetDb` stays `null` — SPL only after AE release** (owner decision D-039 §2: the AE checks the Sens Factor → SPL
   formula against REW together with the owner; engine-spec OI-1). The dashboard shows dBFS only until then; switching it on
   is a one-line change in `live/live.js` after that release.

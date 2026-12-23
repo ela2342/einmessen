@@ -32,7 +32,7 @@ US-001, US-002, US-003, US-005 in IMPLEMENT; US-004 still selected (DECOMPOSE; d
 | REW validation | pending | - | US-004 |
 | Persistence + export | in progress | local commits (D-027) | US-005, U3 (store/export) delivered, QE verification pending |
 | mugge adapter | deferred | - | US-006, deferred per D-029 (mugge out of scope) |
-| Live transfer function | selected | - | US-007, owner request; live TF pipeline (10 ACs per ux-spec section 13; v1 noise reference, programme reference P2); priority after US-010; UX specialist folds it into the target concept |
+| Live transfer function | selected | - | US-007, owner request; live TF pipeline (11 ACs per ux-spec section 13; v1 noise reference, programme reference P2); priority after US-010; UX specialist folds it into the target concept |
 | Browser convolution (live preview) | ready, queued after US-001..005 | - | US-008, ready; v1 = offline render + generated-noise live preview (D-036); 12 ACs (architecture section 12 + AD PV-8/PV-9 + D-037 unity-gain rule) (architect, awaiting selection) |
 | Engineer dashboard + flexible workflow | selected (D-039) | - | US-010, selected (D-039), alongside US-002; 15 ACs from ux-spec section 10 and architecture section 13; split with US-007 decided |
 | Takes + dependency model | backlog | - | US-011, selected (architecture 13.4) |

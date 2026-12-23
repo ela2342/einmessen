@@ -1,6 +1,6 @@
 # Measurement engine: method specification (US-001)
 
-Owner: audio-engineer. Status: v1.18, 2026-12-23 (v1.18: −50 dBFS before the ladder; v1.17: ladder max age, ambient floor; v1.16: E-14b mic-silent; v1.15: E-14b expected-level formula, ladder validity; v1.14: §12 live TF E-50…E-57; v1.13: E-03b stimulus protection high-pass; v1.12: E-44 interim pass without resampling; v1.11: §11 E-44 interim results; v1.10: E-03.7a excerpt scaling; v1.9: rates 44.1/48/96 kHz §0.1, E-14b acoustic watchdog; v1.8: E-12a signal-shape checks; v1.7: B = 1 iteration at high drift; v1.6: B = 1 pass 1 via segment IR peaks; v1.5: drift pass 1 at block level, E-26b identical-segment check; v1.4: worker-engine findings: E-23 template, E-28 refinement, peak interpolation, E-21c margin, E-38 factor; v1.3: A0 level ladder, E-26 known limitation; v1.1: aligned with D-011/D-014/D-015 and the architect consultation; v1.2: AD challenge §4 and the row-product ruling; changes marked v1.1/v1.2). Audience: worker-engine (implements), quality-engineer (derives tests),
+Owner: audio-engineer. Status: v1.19, 2026-12-23 (v1.19: E-54a live TF details; v1.18: −50 dBFS before the ladder; v1.17: ladder max age, ambient floor; v1.16: E-14b mic-silent; v1.15: E-14b expected-level formula, ladder validity; v1.14: §12 live TF E-50…E-57; v1.13: E-03b stimulus protection high-pass; v1.12: E-44 interim pass without resampling; v1.11: §11 E-44 interim results; v1.10: E-03.7a excerpt scaling; v1.9: rates 44.1/48/96 kHz §0.1, E-14b acoustic watchdog; v1.8: E-12a signal-shape checks; v1.7: B = 1 iteration at high drift; v1.6: B = 1 pass 1 via segment IR peaks; v1.5: drift pass 1 at block level, E-26b identical-segment check; v1.4: worker-engine findings: E-23 template, E-28 refinement, peak interpolation, E-21c margin, E-38 factor; v1.3: A0 level ladder, E-26 known limitation; v1.1: aligned with D-011/D-014/D-015 and the architect consultation; v1.2: AD challenge §4 and the row-product ruling; changes marked v1.1/v1.2). Audience: worker-engine (implements), quality-engineer (derives tests),
 architect (data contract). Sources: `../rew-api/design/METHOD.md` (the reference), `spike/index.html`, `spike/README.md`,
 `spike/sim_t4.js`, D-002, D-006, D-007.
 
@@ -564,6 +564,11 @@ absolute SPL (Sens Factor is only stored).
 - **E-54 Programme continuation (Extend).** The next program continues **sample-exactly**: same plan and level, startFrame_new = endFrame_old, sequence phase
   (endFrame_old − startFrame_old) mod L, **no** fade at the seam; it goes through the governor like any program. If the seam isn't gap-free (frame index check), discard every
   window overlapping it and continue the averaging after it. Stop = normal fade-out.
+
+- **E-54a (v1.19) Details:** first valid frame at t_start ≥ startFrame + fade + (baseLatency + outputLatency) + L + 0.2 s, then t_start ≥ startFrame + fade + D + L with D from
+  the IR peak (retroactive discard if D turns out larger). delayMs from H̄ (follows τ). Display smoothing: 1/24 oct < 300 Hz → 1/12 → 1/6 above 2 kHz (user 1/3…1/48).
+  ETC window [t_peak − 50 ms, +300 ms]; with filters loaded [−0.6 s, +0.5 s]. Seam not gap-free → info `seam-gap`. **Inactivity auto-stop:** 10 min without UI interaction
+  → stop after a 30 s visible warning.
 
 **Mode (b) 'programme-input'** (later: D-036 forbids programme material for now; specified so the path is ready):
 - **E-55 Estimator.** Dual-FFT: Hann, N = 65536 (48k; scaled per rate), 50% overlap; H1 = ⟨G_yx⟩/⟨G_xx⟩ (robust to noise at the mic); MSC γ² = |⟨G_yx⟩|²/(⟨G_xx⟩⟨G_yy⟩), exponential

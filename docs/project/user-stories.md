@@ -214,13 +214,14 @@ Acceptance criteria to be defined with the UX concept (ux-spec); the dashboard (
 **Acceptance criteria:** (ux-spec section 13, architecture section 14, engine-spec section 12)
 - [ ] v1 = noise reference only (periodic pink noise, einmessen plays it) and a single driver at a time, or one input through the user's playback system; the UI shows "Reference: test noise" with "programme - later" greyed and the reason in the tooltip
 - [ ] Continuously updating transfer function per frame (one period, about 1.4 s) with magnitude, phase (bulk delay removed), coherence and IR/ETC; exponential averaging over frames (1/2/4/8/16/infinity, default 4), variable smoothing by default
-- [ ] Delay from IR-peak tracking (smoothed over 4 frames) with a Freeze button; no separate delay finder
+- [ ] Delay from the averaged response, smoothed with the averaging time tau (default 4 periods), with a Freeze button; no separate delay finder (engine-spec E-54a v1.19)
 - [ ] Coherence display: blank below 0.5, fade from 0.5 to 0.9, full at >= 0.9; the label always names the frame length ("coherence (1.4 s frames)"), never on one axis with the measurement's block coherence
 - [ ] Programs run at most 120 s and stop by themselves; an explicit seamless "+120 s" continues at the end of the current program; no auto-continuation; each program is checked by the governor; level locked while it plays; hidden-tab stop and all watchdogs apply. (An AD challenge on the fade-less continuation is still open.)
 - [ ] Never produces takes or design inputs; a live result can only be kept as a snapshot reference trace; a live TF through the playback system is a qualitative check, never a verify measurement
 - [ ] Reachable via Measure mode `Measure | Verify | Live`; dock context lane `Live TF {driver}` in every view, selected automatically when it starts (a context change, navigation never stops output); the dashboard response panel can show it at full size
 - [ ] Compare overlays: target, previous take of a position, prediction at a position, reference traces
 - [ ] Tooltips on every term (D-038), including coherence and frame length
+- [ ] Live mode stops by itself after 10 minutes without user interaction, after a visible 30 s warning (engine-spec E-54a v1.19)
 - [ ] Programme reference (music as the reference, drift tracking between two input clocks) = P2, later; not part of v1
 
 **DoD:**

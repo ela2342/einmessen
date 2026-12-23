@@ -14,7 +14,7 @@ Protocol: `~/mobile/gabriela-bogk/team-protocol/orchestration.md` (global). This
 - **Commit regularly and autonomously (D-027, supersedes D-008):** the Change Manager (`change-manager`) commits after every verified
   work package, local only until the GitHub remote exists. No rebase/amend/force. Never commit `local/`, `vendor/pyodide/`,
   `tests/fixtures/private/`, `tests/fixtures/rew/`, `tests/reports/`.
-- Later: conventional commits `type(scope): description`; scopes: engine, design, ui, audio, docs, team, test.
+- Later: conventional commits `type(scope): description`; scopes: engine, design, ui, audio, docs, team, test, contracts, store, e2e.
   Co-author line per the system attribution reminder.
 - Remote: `git@github.com:ela2342/einmessen.git` (the repo still has to be created on GitHub, see status.md).
 

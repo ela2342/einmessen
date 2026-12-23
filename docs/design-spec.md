@@ -1,6 +1,6 @@
 # Filter design: method specification (US-003)
 
-Owner: audio-engineer. Status: v1.19, 2026-12-23 (v1.19: F-105a whole-program RMS; v1.18: F-106 preview signal shape; v1.17: preview only after the ladder; v1.16: F-105 preview source/fades; v1.15: F-89 stimulus HP in the design; v1.14: F-112 cross-spectrum timing, F-113 verify window; v1.13: §14 US-012; v1.12: F-86a boundary rule; v1.11: F-81 factors 1.0/1.08; v1.10: F-86a metric = band-mean GD; v1.9: F-83a, F-86a; v1.8: F-45 threshold 0.3 dB; v1.7: FL cap 0.96·fs/2, F-92 metric, rate results; v1.6: F-93 tap length limit; v1.5: §11 routing matrix D-034, §12 rates D-035, §13 US-008 preview; v1.4: live values confirmed, F-44.4 binding, latency/null definitions; v1.3: F-60 resolution, F-45 truncation warning, reference values; v1.1: AD challenge §11, DS-1…DS-4; v1.2: orchestrator ruling on DS-1: live ≤ 10 ms, EA0 = `dj-lowlatency`). Normative for worker-design (D1–D3) and the QE. Reference method:
+Owner: audio-engineer. Status: v1.21, 2026-12-23 (v1.21: F-105b preview level reject; v1.20: F-106 (1) against the actual mix; v1.19: F-105a whole-program RMS; v1.18: F-106 preview signal shape; v1.17: preview only after the ladder; v1.16: F-105 preview source/fades; v1.15: F-89 stimulus HP in the design; v1.14: F-112 cross-spectrum timing, F-113 verify window; v1.13: §14 US-012; v1.12: F-86a boundary rule; v1.11: F-81 factors 1.0/1.08; v1.10: F-86a metric = band-mean GD; v1.9: F-83a, F-86a; v1.8: F-45 threshold 0.3 dB; v1.7: FL cap 0.96·fs/2, F-92 metric, rate results; v1.6: F-93 tap length limit; v1.5: §11 routing matrix D-034, §12 rates D-035, §13 US-008 preview; v1.4: live values confirmed, F-44.4 binding, latency/null definitions; v1.3: F-60 resolution, F-45 truncation warning, reference values; v1.1: AD challenge §11, DS-1…DS-4; v1.2: orchestrator ruling on DS-1: live ≤ 10 ms, EA0 = `dj-lowlatency`). Normative for worker-design (D1–D3) and the QE. Reference method:
 `../rew-api/design/METHOD.md` + `../rew-api/scripts/design_fir.py` (the "original"). Field names: `docs/architecture.md` v1.0.2 §4.
 Decisions: D-002 (cut only), D-003 (variants), D-004 (pre-ringing), D-005 (long filters), D-016 (cal model), D-019 (curves calibrated,
 equal trim). Requirements are numbered `F-xx`; MUST/SHOULD/MAY as in `engine-spec.md`.
@@ -273,12 +273,15 @@ routes is **shared** (fed with the sum). The owner setup (L, R → Tops-L, Tops-
   Fades: the source is faded in and out (50 ms raised cosine) before the convolution; render length = duration + longest filter; the governor's fixed master fades
   at the buffer edges. Duration 1–30 s. Watchdog (c): expected from the rendered RMS per output (+10 dB also covers the spectral-shape difference to the ladder,
   up to ≈ 5 dB for a low-passed sub). **A preview needs a valid ladder handle for every playing output** (v1.17; continuous output like the level check, E-14b; without one → 'preview-needs-ladder').
+- **F-105b (v1.21) Preview level:** a requested source level above min(cap, −35 − 10·log10 n_max) is **rejected** (SafetyError `level-above-cap`, the allowed maximum in the
+  message), never clamped (E-11). The UI offers the allowed maximum as the upper limit of the control.
 - **F-105a (v1.19, AD PV-12) Whole-program RMS:** each input's source excerpt is scaled as engine E-03.7a (RMS between the fades = its declared level exactly);
   the governor additionally checks, per output, RMS over the whole program between the fades ≤ cap + **0.1 dB** (not 0.01: with shared drivers the sum of uncorrelated
   inputs has a finite-length cross term, ±0.03 dB for 2 inputs through flat taps). It never fires in normal operation.
 - **F-106 (v1.18) Signal shape of the rendered preview, per output** (governor render check, refusal `preview-signal-shape`):
-  (1) spectral domination: 1/3-oct band power ≤ the expected source band power at that output (power sum of the feeding inputs' pink at their levels × route gain²)
-  + 0.5 dB, every band 20 Hz–20 kHz (D-037 made measurable); (2) ≥ 3 adjacent 1/3-oct bands within 20 dB of the strongest (≥ 1 octave: a super-tweeter
+  (1) spectral domination: 1/3-oct band **energy** of the output ≤ that of the **actual routed input mix** Σ g·x_i of this render (recorded inside the branded render) + 0.5 dB,
+  every band 20 Hz–20 kHz; one FFT over the whole signal (≥ input length + filter length − 1, so per bin exactly |H| ≤ 1). (v1.20, worker-engine: the analytic power sum of the
+  pink levels would false-alarm in narrow LF bands through the cross terms of uncorrelated inputs); (2) ≥ 3 adjacent 1/3-oct bands within 20 dB of the strongest (≥ 1 octave: a super-tweeter
   10–20 kHz passes, a 1/3-oct band-pass doesn't); (3) crest ≥ 10 dB, no upper bound for filtered outputs (peak ≤ cap + 18 dB and < −6 dBFS cover that).
 - **F-104 Latency and alignment:** relative timing comes only from the taps (pre-delay + extraDelaySamples, as exported); F-100 proves the ConvolverNode adds
   0 samples. Shown latency per driver = filter latency (F-85) + ctx.baseLatency + ctx.outputLatency (what you hear). Under CPU load Chrome may compute later
