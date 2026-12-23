@@ -236,6 +236,30 @@ class ArchitectRules(unittest.TestCase):
             np.testing.assert_array_equal(a["taps"], b["taps"])
 
 
+class MusicProtection(unittest.TestCase):
+    """F-81b: a driver whose exported filter passes below its protectionHpHz → 'music-unprotected'."""
+
+    def run_with(self, php, low_edge="xo-200"):
+        c.require(c.NEW_NPZ, c.OLD_NPZ, c.CAL)
+        p = owner_params("EA")
+        t = p["topology"]
+        tops = next(d for d in t["drivers"] if d["id"] == "drv-tops-l")
+        tops["protectionHpHz"] = php
+        tops["band"]["low"] = low_edge
+        return ed.design(list(c.measurements("new")), p, c.cal())
+
+    def has(self, r):
+        return any(w.startswith("music-unprotected") for w in r["warnings"])
+
+    def test_owner_rig_no_warning(self):
+        self.assertFalse(self.has(self.run_with(100)))                      # XO 200 Hz ≥ 100 Hz
+
+    def test_edge_below_limit_warns(self):
+        r = self.run_with(300)                                              # XO 200 Hz < 300 Hz
+        self.assertTrue(self.has(r))
+        self.assertTrue(any("Tops L" in w and "(300 Hz)" in w for w in r["warnings"] if w.startswith("music-")))
+
+
 class DerivedBands(unittest.TestCase):
     """F-81 (design-spec v1.11) without overrides on the owner topology: within ±0.5 Hz of the owner values."""
 

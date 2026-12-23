@@ -427,6 +427,14 @@ def design(measurements, params, mic_cal=None, internal=False, cache=None, diagn
         e = a["excludedUnverified"]
         warnings.append(f"unverified-takes-excluded: {len(e)} unverified take(s) were excluded "
                         f"({', '.join(x['positionId'] for x in e)}); the design uses the remaining positions (F-120)")
+    for d in drivers:                                                   # F-81b: test-signal protection ≠ music protection
+        php = plan.by_id[d].get("protectionHpHz")
+        lo = plan.edge(d, "low")
+        if php and (lo is None or lo["fcHz"] < php):
+            name = plan.by_id[d].get("name", d)
+            warnings.append(f"music-unprotected: {name}: the filter passes frequencies below its protection limit "
+                            f"({php:g} Hz). Give it a lower edge (crossover or protective high-pass) at least this high "
+                            "in Speakers & routing, or make sure your playback system provides one.")
     n_pos = len(a["positions"])                                         # F-123 (D-048): warning/info only
     if n_pos < 3:
         warnings.append(f"few-positions: {n_pos} position(s). With fewer than 3 positions the correction follows "
