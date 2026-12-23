@@ -12,6 +12,8 @@ D-044). Headless Chromium, --mute-audio, real clicks. No device.
 """
 import os, re, sys, time
 from playwright.sync_api import sync_playwright
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from owner_rig import load_owner_rig
 
 BASE = os.environ.get("E2E_BASE", "http://127.0.0.1:8766")
 URL = f"{BASE}/index.html?audio=sim&simspeed=50"
@@ -30,10 +32,20 @@ def assert_sim(page):
         raise SystemExit("ABORT: page is not in simulated mode — refusing to continue")
 
 
-def prepare(page):
-    """Legacy session, safety, ladder, 3 kept positions, design (uncalibrated) — the main flow, briefly."""
+LEGACY_CHANNELS = [{"out": 0, "role": "L", "kind": "main", "name": "L"}, {"out": 1, "role": "R", "kind": "main", "name": "R"}, {"out": 2, "role": "Sub", "kind": "sub", "name": "Sub"}]
+
+
+def prepare(page, legacy=False):
+    """Session (owner rig via the UI, or legacy = an older session with only a channel map, planted as stored data), safety,
+    ladder, 3 kept positions, design (uncalibrated) — the main flow, briefly."""
     page.goto(URL)
     page.get_by_test_id("create-session").click(); page.wait_for_url("**#/setup"); assert_sim(page)
+    if legacy:
+        import json as _json
+        page.evaluate(f"""async () => {{ const {{ services }} = {CTX}; await services.session.update((s) => ({{ ...s, setup: {{ ...s.setup, topology: null, channels: {_json.dumps(LEGACY_CHANNELS)} }} }})); }}""")
+        page.wait_for_timeout(400)
+    else:
+        load_owner_rig(page)                                       # BUG-046: new sessions start without routing
     page.wait_for_function(f"() => ({ENABLED})('open-audio')", timeout=15000); page.get_by_test_id("open-audio").click()
     page.wait_for_function(f"() => ({ENABLED})('run-safety-check')", timeout=15000); page.get_by_test_id("run-safety-check").click()
     page.get_by_test_id("safety-dialog").wait_for(state="visible", timeout=5000)
@@ -173,6 +185,21 @@ def main():
         check("BUG-041: after renaming an input its id is unchanged and the verify takes still match (comparison shown under the new name)",
               any(n == "Front" for _, n in ids_after) and page.locator("[data-testid^=verify-take-] .status").count() == n_rows0 and any("Front" in r and "Verified vs" in r for r in rows),
               f"{old_name} → Front; inputs {ids_after}; cards {[r.replace(chr(10), ' ')[:70] for r in rows][:2]}")
+        # US-012: a design change after the verify marks the take "↻ verified against an older design" (the parameter is
+        # changed through the design service, as an inspector edit would; the Design view recomputes the stale variant)
+        page.evaluate("location.hash = '#/design'"); page.wait_for_timeout(800)
+        page.evaluate(f"""async () => {{ const {{ store, services }} = {CTX}; const id = store.get().design?.selectedId || Object.keys(store.get().designs)[0];
+          const t = Object.values(store.get().session.verifyResults || {{}})[0]; const vid = t ? t.designId : id;
+          const cur = services.design.currentParams(vid).level?.makeupDb ?? 0; services.design.setParam(vid, 'level.makeupDb', cur - 0.5); }}""")
+        try:
+            page.wait_for_function("() => /Taps/.test(document.body.innerText) && !/computing|Loading the DSP/i.test(document.body.innerText)", timeout=120000)
+        except Exception:
+            pass
+        page.wait_for_timeout(1500)
+        page.evaluate("location.hash = '#/measure'"); open_verify(page)
+        older = page.get_by_text("↻ verified against an older design")
+        check("US-012: after a design change the take is marked '↻ verified against an older design' and keeps its variant tag",
+              older.count() >= 1 and all(re.search(r"\bDJ\b", x) for x in page.locator("[data-testid^=verify-take-]").all_inner_texts()), f"{older.count()} marked")
         dpage = page.evaluate("location.hash = '#/design'"); page.wait_for_timeout(800)
         page.evaluate("location.hash = '#/measure'"); open_verify(page)
         # stop-early paths: the same session reopened in another simulated room. 'unfiltered' (worker-engine): a chain whose

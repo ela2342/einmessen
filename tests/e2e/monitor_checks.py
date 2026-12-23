@@ -15,6 +15,8 @@ fake media, real mouse clicks; every sound-starting step asserts the "Simulated 
 """
 import json, os, re, sys, time
 from playwright.sync_api import sync_playwright
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from owner_rig import load_owner_rig
 
 BASE = os.environ.get("E2E_BASE", "http://127.0.0.1:8766")
 URL = f"{BASE}/index.html?audio=sim&simspeed=1"
@@ -271,6 +273,7 @@ def diff_stale_check(browser):
     page = ctx.new_page()
     page.goto(f"{BASE}/index.html?audio=sim&simspeed=1&ambientAgeS=1900")
     page.get_by_test_id("create-session").click(); page.wait_for_url("**#/setup"); assert_sim(page)
+    load_owner_rig(page)                                       # BUG-046: new sessions start without routing
     _setup_audio_programme(page)
     _record_noise_ui(page)
     sp = _setup_prompt(page)
@@ -309,6 +312,7 @@ def main():
         page.goto(URL)
         page.get_by_test_id("create-session").click()
         page.wait_for_url("**#/setup")
+        load_owner_rig(page)                                       # BUG-046: new sessions start without routing
         assert_sim(page)
         page.wait_for_function(f"() => ({ENABLED})('open-audio')", timeout=15000)
         page.get_by_test_id("open-audio").click()

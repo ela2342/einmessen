@@ -57,7 +57,11 @@ def measure_reason(page):
 
 
 def open_routing(page):
+    if not page.evaluate("location.hash").startswith("#/setup"):
+        page.evaluate("location.hash = '#/setup'"); page.wait_for_timeout(200)
     if not page.get_by_test_id("routing").count() or not page.get_by_test_id("routing").is_visible():
+        if not page.get_by_test_id("setup-channels").count():
+            raise RuntimeError(f"no Setup §2 at {page.evaluate('location.hash')}: " + page.locator("main").inner_text()[:200].replace("\n", " | "))
         page.get_by_test_id("setup-channels").locator(".setup-toggle").click()
     page.get_by_test_id("routing").wait_for(state="visible", timeout=5000)
 
@@ -90,6 +94,17 @@ def setup_page(page):
     page.get_by_test_id("create-session").click()
     page.wait_for_url("**#/setup")
     assert_sim(page)
+    # BUG-046: a NEW session starts without any routing (no owner default) — judged before anything else
+    t0 = topo(page)
+    check("BUG-046: a new session starts without routing (no L/R/Sub default)", t0["stored"] is None and not t0["channels"],
+          f"stored={t0['stored'] is not None}, channels={t0['channels']}")
+    page.evaluate("location.hash = '#/measure'"); page.wait_for_timeout(500)
+    blocked = page.locator("main").inner_text()
+    check("BUG-046: without routing, Measure says to set up speakers & routing first", "speakers & routing" in blocked.lower(), blocked[:120].replace("\n", " | "))
+    page.evaluate("location.hash = '#/setup'"); page.wait_for_timeout(300)
+    # an OLDER session (pre-topology: only a channel map) is planted as stored data, as an imported old session would be
+    page.evaluate(f"""async () => {{ const {{ services }} = {CTX}; await services.session.update((s) => ({{ ...s, setup: {{ ...s.setup, topology: null, channels: {json.dumps(LEGACY_CHANNELS)} }} }})); }}""")
+    page.wait_for_timeout(400)
     page.wait_for_function(f"() => ({ENABLED})('open-audio')", timeout=15000)
     page.get_by_test_id("open-audio").click()
     page.wait_for_function(f"() => ({ENABLED})('run-safety-check')", timeout=15000)
@@ -127,12 +142,15 @@ def ensure_armed(page):
 ensure_armed.last_error = None
 
 
+LEGACY_CHANNELS = [{"out": 0, "role": "L", "kind": "main", "name": "L"}, {"out": 1, "role": "R", "kind": "main", "name": "R"}, {"out": 2, "role": "Sub", "kind": "sub", "name": "Sub"}]
+
+
 def step_legacy(page):
     t = topo(page)
     shown = effective(page)
     legacy_visible = page.get_by_test_id("routing-from-legacy").count() > 0 and page.get_by_test_id("routing-from-legacy").is_visible()
     by_out = {c["out"]: c.get("name") or c.get("role") for c in t["channels"]}
-    check("legacy: a new session shows the channel map as an equivalent topology, not yet saved",
+    check("legacy: an older session shows its channel map as an equivalent topology, not yet saved",
           t["stored"] is None and legacy_visible and sorted(shown.values()) == sorted(by_out.keys()),
           f"stored={t['stored'] is not None}, legacy note={legacy_visible}, drivers→outs {shown}, channels {by_out}")
     # the first edit saves it: rename an input (deliberate, harmless)

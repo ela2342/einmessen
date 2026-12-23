@@ -95,3 +95,16 @@ test('BUG-041 (team-lead): a non-L/R/C main (custom 4th input on out 4) keeps in
     assert.equal(legacyInputMap(legacy(name).channels)['in-4'], name);
   }
 });
+
+test('BUG-038: a design WITHOUT a topology in its params gets the explicit legacy inputMap for compareVerify; a topology design keeps its opts', async () => {
+  const { verifyCompareOpts } = await import('../../src/ui/services/design.js');
+  const session = { setup: { channels: [{ out: 0, role: 'L', name: 'L', kind: 'main' }, { out: 1, role: 'R', name: 'R', kind: 'main' }, { out: 2, role: 'Sub', name: 'Sub', kind: 'sub' }] } };
+  const legacy = verifyCompareOpts({ name: 'old' }, session, { positionId: 'P1' });
+  assert.equal(legacy.positionId, 'P1');
+  assert.deepEqual(legacy.inputMap, { 'in-L': 'L', 'in-R': 'R' }, `explicit map, no name fallback: ${JSON.stringify(legacy.inputMap)}`);
+  const withTopo = verifyCompareOpts({ topology: { inputs: [] } }, session, { positionId: 'P1' });
+  assert.equal(withTopo.inputMap, undefined, 'a topology design maps by id itself');
+  // a renamed legacy main keeps its id in the map (BUG-041 interplay)
+  const renamed = verifyCompareOpts({}, { setup: { channels: session.setup.channels.map((c) => (c.out === 0 ? { ...c, name: 'Front' } : c)) } }, {});
+  assert.equal(Object.keys(renamed.inputMap).includes('in-L'), true, JSON.stringify(renamed.inputMap));
+});

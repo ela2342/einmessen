@@ -10,6 +10,8 @@ Each check prints PASS/FAIL; exit code 1 on any failure.
 """
 import json, os, sys, time, zipfile, io
 from playwright.sync_api import sync_playwright
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from owner_rig import load_owner_rig
 
 BASE = os.environ.get("E2E_BASE", "http://127.0.0.1:8766")
 URL = f"{BASE}/index.html?audio=sim&simspeed=50"
@@ -50,6 +52,7 @@ def main():
         page.goto(URL)
         tid(page, "create-session").click()
         page.wait_for_url("**#/setup")
+        load_owner_rig(page)                                       # BUG-046: new sessions start without routing
         assert_sim(page)
         check("load: no request outside the origin (A14)", not external, ", ".join(external[:3]))
 

@@ -10,6 +10,8 @@ services.liveTf.userAction / extendFromButton and the sim adapter's programme-lo
 """
 import os, re, sys, time
 from playwright.sync_api import sync_playwright
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from owner_rig import load_owner_rig
 
 BASE = os.environ.get("E2E_BASE", "http://127.0.0.1:8766")
 URL = f"{BASE}/index.html?audio=sim&simspeed=1"          # real time: live-TF countdowns and the 10 s room noise run on the wall clock
@@ -51,6 +53,7 @@ def setup(page, url=URL):
     page.goto(url)
     page.get_by_test_id("create-session").click()
     page.wait_for_url("**#/setup")
+    load_owner_rig(page)                                       # BUG-046: new sessions start without routing
     assert_sim(page)
     page.wait_for_function(f"() => ({ENABLED})('open-audio')", timeout=15000)
     page.get_by_test_id("open-audio").click()
