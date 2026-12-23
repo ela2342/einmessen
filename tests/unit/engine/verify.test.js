@@ -256,3 +256,17 @@ test('plausibility options are strictly typed (QE): strings, NaN, Infinity, malf
   assert.equal(plausibilityRules({ maxDevDb: 4, adjacentBands: 2 }).maxDevDb, 4);
   assert.deepEqual(plausibilityRules({}).bandHz, [50, 10000]);
 });
+
+test('sim room "unfiltered" (QE E2E): ≥ 4 adjacent thirds +≥ 6 dB around 3–6 kHz on outs 0/1 → a verify ladder against a flat prediction is implausible', async () => {
+  const { ROOMS, SimRoom } = await import('../../../src/engine/io/sim-room.js');
+  const room = new SimRoom(ROOMS.unfiltered, 48000), h = room.irs.get(0);
+  const mag = (f) => { let re = 0, im = 0; for (let n = 0; n < h.length; n++) { const w = -2 * Math.PI * f * n / 48000; re += h[n] * Math.cos(w); im += h[n] * Math.sin(w); } return 10 * Math.log10(re * re + im * im); };
+  const thirds = [2500, 3150, 4000, 5000, 6300].map(mag);
+  assert.ok(thirds.filter((v) => v > 6.5).length >= 4, `bump ${thirds.map((v) => v.toFixed(1))}`);
+  assert.ok(Math.abs(mag(500)) < 0.5 && Math.abs(mag(15000)) < 1.5, 'flat elsewhere');
+  const a = createSimAdapter({ room: 'unfiltered', speed: 400 }); await a.open(); a.governor.setFeedMap({ 'in-L': 0, 'in-R': 1 }); a.governor.arm(a.deviceKey(), { topology: stereo() });
+  const r = await runLevelLadder({ adapter: a, client: createEngineClient({ mode: 'inline' }), channels: buildPlan({ kind: 'verify', channels: vchans }).channels,
+                                  plausibility: { reference: verifyReference(predict(['in-L', 'in-R'])) } });
+  assert.equal(r.code, 'verify-implausible', JSON.stringify(r.code));
+  await a.close();
+});

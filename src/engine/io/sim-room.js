@@ -168,6 +168,12 @@ export const ROOMS = {
   slip: { driftPpm: 8, insertions: [{ atS: 17, samples: -1 }], channels: { 0: { delayMs: 10 }, 1: { delayMs: 12.5 }, 2: { delayMs: 13.37 } } },
   clip: { channels: { 0: { delayMs: 10, gain: 200 }, 1: { delayMs: 12.5 }, 2: { delayMs: 13.37 } } },
   silent: { channels: {} },
+  // QE (verify E2E): a chain WITHOUT its filters — like ideal, plus a deterministic +10 dB presence bump over ≥ 4 adjacent
+  // thirds (≈ 3–6 kHz) on outs 0/1, so a verify run against a prediction from ideal/default is 'verify-implausible'
+  unfiltered: { noise: { rmsDbfs: -100, color: 'white', seed: 1 }, channels: {
+    0: { delayMs: 10, filters: [{ type: 'peak', fHz: 3300, q: 1.6, gainDb: 8 }, { type: 'peak', fHz: 5400, q: 1.6, gainDb: 8 }] },
+    1: { delayMs: 12.5, gain: 0.8, filters: [{ type: 'peak', fHz: 3300, q: 1.6, gainDb: 8 }, { type: 'peak', fHz: 5400, q: 1.6, gainDb: 8 }] },
+    2: { delayMs: 13.37, gain: 1.5 } } },
 };
 
 // ---- incremental rendering (team-lead 2026-12-23: the sim must not block the main thread; < 50 ms per task) ----
