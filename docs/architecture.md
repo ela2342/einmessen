@@ -1357,6 +1357,25 @@ channels + watchdogs.
   exported taps + meta), createdAt, files: [{ name, sha256 }] }` — metadata only, no blobs. The UI can then say "files you
   exported are older than the current design". Session export includes these records; ID_REFERENCES gain
   `export.id/sessionId/designId`.
+- **Contract details (worker-engine questions, ratified 2026-12-23):**
+  - **Setup hash** (sync FNV-1a, not a security hash): canonical JSON over `{ sampleRate, micCalId, topology-or-
+    topologyFromChannels }` restricted to what changes results — drivers `{ id, out, band, way, protectionHpHz, trimDb,
+    chainGainDb }`, edges `{ id, kind, fcHz, order, phase }`, routes, inputs `{ id, refDriver }`, `timingRefDriver`.
+    **Excluded:** names, groups, speakers, output names, notes, identify results — a rename never invalidates anything.
+  - **Take `invalid`** if: `status ≠ 'ok'`; `sampleRate` ≠ setup rate; any design channel's `driverId` (legacy: `legacyDriverId(out)`)
+    is not a topology driver or its `out` ≠ that driver's `out`; its recorded `plan.channels[].chainGainDb` ≠ the driver's
+    current `chainGainDb`. Verify takes are excluded (not design inputs). A different mic cal does **not** invalidate
+    (cal is a view).
+  - **Design fingerprint moves into `src/contracts/`** (one pure implementation, UI and contracts import it):
+    `inputsFingerprint(resolvedParams, takes' engineVersions, setupHash)`. `designStates({ designs, … })` → `stale` on
+    mismatch, `invalid` if any `params.measurementIds` take is invalid or missing.
+  - **Export state:** `current` | `stale` (`record.designFingerprint` ≠ the current design fingerprint — SHA-256, async,
+    the caller passes the precomputed value per design) | `orphaned` (design deleted).
+  - **New take vs previous take** (previous = the position's **active** take): nothing is refused at save time (the new
+    take simply becomes active; mismatching old takes turn `invalid` by the rule above). Warning `take-level-diff` when the
+    median over 1/3-oct bands 500 Hz–2 kHz of the timing-ref driver's |FFT(ir)| differs by > 1 dB (AE); info when
+    `capture.audioSessionId` differs or `createdAt` is > 24 h apart. New optional fields: `Measurement.capture.
+    audioSessionId` (the adapter's session-token id) and `plan.channels[].chainGainDb` (snapshot at measuring time).
 - **Storage:** ~6 MB per take with raw recordings → the Measure view offers "drop raw recordings of inactive takes";
   quota/persistence status shown (`navigator.storage.estimate()`, `persist()` §6).
 

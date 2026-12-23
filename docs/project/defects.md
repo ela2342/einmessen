@@ -794,3 +794,33 @@ Critical and high defects block DoD.
 **Note (team-lead):** the example is a custom main on out 4, shown as "4" instead of its name ("Fill"). The fix is to use `verifyInputs(setup)` as the name source. BUG-041 is fully covered at engine level; the UI path for out 4 is unreachable under the strict profile (out 4 is blocked).
 
 **Fix:** worker-ui: `verifyInputName` from `verifyInputs(setup)`, with a unit test; not yet committed. Verification pending (QE, at engine/unit level, since the UI path for a custom main is blocked by the strict profile).
+
+## BUG-046: A new session starts pre-filled with the owner's routing, marked "ok" (violates D-032) (2026-12-23)
+
+**Severity:** high
+**Status:** fixed (verification pending: QE e2e update)
+**Found in:** Setup defaults / new session (worker-ui)
+**Affects:** US-002 (setup-agnostic UI, D-032)
+**Found by:** UX holistic review (`docs/ux-spec.md` section 14, v1.30), via team-lead
+**Owner:** worker-ui
+
+**Description:** A new session starts pre-filled with the owner's routing (L/R/Sub on outputs 1-3, 200 Hz / 22 Hz) and shows it as ok. This hard-codes the owner setup into the product defaults, which violates D-032 (einmessen is setup-agnostic; the owner rig is only the test profile).
+
+**Fix direction:** no default routing; the owner rig only as an explicit test fixture.
+
+**Fix:** worker-ui: new sessions start with no routing ("- not started"). Verification pending the QE's e2e update.
+
+## BUG-047: During the level ladder the output band shows -35 dBFS while -50 dBFS is playing (2026-12-23)
+
+**Severity:** high
+**Status:** open
+**Found in:** output band / safety display (worker-ui)
+**Affects:** US-002 (safety display), US-001 (level ladder)
+**Found by:** UX holistic review (`docs/ux-spec.md` section 14, v1.30), via team-lead
+**Owner:** worker-ui
+
+**Description:** During the level ladder the output band shows -35 dBFS while -50 dBFS is playing. A safety display must show the level currently playing.
+
+**Fix direction:** the display shows the level currently playing.
+
+**Fix attempt rejected by the AD (`docs/challenges.md` section 35):** the first fix derives the band from UI intent (LD-1); OutputStatus / aria-live still announces -35 (LD-2); the verify ladder shows the wrong state (LD-4). **New fix direction:** an engine 'playing' event (worker-engine first) with worker-ui showing only that. Status stays open.

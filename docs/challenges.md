@@ -973,3 +973,21 @@ verify differ only in the REAPER state). The residual risk of such an output fee
   Additionally assert the set of window starts of both versions in the test (not just the max value), otherwise a missing window goes unnoticed as long as it isn't the loudest.
 - **PS-4** `#checkPreview` has its own `winMax` (1 s / 300 ms, hop W/4): if it's optimised too, then with the same conditions; otherwise leave it as it is (no partial reuse with a different window semantics).
 - The planned tests (n < W, n = W ± 1, boundaries, all-zero, loud only in the end window, cap + 0.009/0.011 dB, 120 s @ 96 k) are good; add: `NaN`/`Infinity` in the buffer → refused (PS-1).
+
+## 35. BUG-047 level display (worker-ui `bandNow`, review 2026-12-23)
+
+Checked: `services/ladder.js bandNow()`, `components/output.js` (band + `OutputStatus`), `components/dock.js` (status line), the `beginExternal` callers (ladder, verify, measure, livetf).
+
+- **Point 1, source: not met (LD-1, high).** `bandNow` shows `playing.levelDbfs` (**UI intent**, passed to `beginExternal`) or, for the ladder, `ladderNow(store.ladder)`, a step index **inferred** from the
+  `onStep` count over the engine step list. None of it comes from the governor-checked program. That it's right in the sim depends on the event order (onStep before the next step), not on a source. Demand: the
+  adapter reports on every successful `play()`/`extend()` the **checked** program (`checked.levelDbfsRms` per out, outs, provenance kind, for ladder steps the step level) as an event (`'playing'`), and the band/status line/
+  `OutputStatus` show **only** that; `beginExternal.levelDbfs` remains as a fallback label at most, never as a displayed level. (Engine part: worker-engine, a small event in `play()`/`extend()`/sim.)
+- **Point 2, mismatched state: two cases found.**
+  - **LD-2 (high):** `OutputStatus` (the aria-live announcement **and** the QE test hook `data-testid="output-status"`) still uses `a.playing.levelDbfs` → during the ladder it announces
+    "Output started: Level ladder, **−35.0** dBFS RMS" while −50 plays: the BUG-047 symptom, just not visible. It must use the same source as the band.
+  - **LD-4 (high):** the **verify ladder** (`services/verify.js:132`) registers itself as `kind: 'ladder'`, but its progress lives in `store.verify.step`, not in `store.ladder`. `bandNow` therefore shows the **design
+    ladder's** state (stale `current`, or `steps[0]`) or the target `plan.levelDbfsRms` during a verify ladder. Fixed by LD-1 (engine event as the source); otherwise its own kind `verify-ladder` with its own progress source.
+  - Countdown/STOP/Extend/chunk switch: no separate state; with LD-1 the band follows the actual scheduled chunk (Extend keeps the level, so it's identical) ✓ once LD-1 is in.
+- **Point 3, cap separate:** ✓ (`capLine`, `Cap … · strict` separately in the band, popover and status line, from `governor.capDbfs`).
+- **Point 4, multi-output:** measurements with per-channel trims show the **base level** (= the loudest channel, trim ≤ 0) → conservative, but not "what plays" per output; preview playback isn't wired into the UI yet.
+  With LD-1: show the **maximum** of the checked per-out levels, with the per-out list in the tooltip.

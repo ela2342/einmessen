@@ -1,6 +1,6 @@
 # Measurement engine: method specification (US-001)
 
-Owner: audio-engineer. Status: v1.25, 2026-12-23 (v1.25: E-03b engine enforcement; v1.24: E-51 recovery bound; v1.23: E-51 slip test against the older fit; v1.22: E-51 known limit (superseded); v1.21: §12b programme-input analysis; v1.20: E-51 frame resampling, E-52a formulas, E-54b; v1.19: E-54a live TF details; v1.18: −50 dBFS before the ladder; v1.17: ladder max age, ambient floor; v1.16: E-14b mic-silent; v1.15: E-14b expected-level formula, ladder validity; v1.14: §12 live TF E-50…E-57; v1.13: E-03b stimulus protection high-pass; v1.12: E-44 interim pass without resampling; v1.11: §11 E-44 interim results; v1.10: E-03.7a excerpt scaling; v1.9: rates 44.1/48/96 kHz §0.1, E-14b acoustic watchdog; v1.8: E-12a signal-shape checks; v1.7: B = 1 iteration at high drift; v1.6: B = 1 pass 1 via segment IR peaks; v1.5: drift pass 1 at block level, E-26b identical-segment check; v1.4: worker-engine findings: E-23 template, E-28 refinement, peak interpolation, E-21c margin, E-38 factor; v1.3: A0 level ladder, E-26 known limitation; v1.1: aligned with D-011/D-014/D-015 and the architect consultation; v1.2: AD challenge §4 and the row-product ruling; changes marked v1.1/v1.2). Audience: worker-engine (implements), quality-engineer (derives tests),
+Owner: audio-engineer. Status: v1.27, 2026-12-23 (v1.27: E-19 matched-filter arrival; v1.26: E-03b exact boundary; v1.25: E-03b engine enforcement; v1.24: E-51 recovery bound; v1.23: E-51 slip test against the older fit; v1.22: E-51 known limit (superseded); v1.21: §12b programme-input analysis; v1.20: E-51 frame resampling, E-52a formulas, E-54b; v1.19: E-54a live TF details; v1.18: −50 dBFS before the ladder; v1.17: ladder max age, ambient floor; v1.16: E-14b mic-silent; v1.15: E-14b expected-level formula, ladder validity; v1.14: §12 live TF E-50…E-57; v1.13: E-03b stimulus protection high-pass; v1.12: E-44 interim pass without resampling; v1.11: §11 E-44 interim results; v1.10: E-03.7a excerpt scaling; v1.9: rates 44.1/48/96 kHz §0.1, E-14b acoustic watchdog; v1.8: E-12a signal-shape checks; v1.7: B = 1 iteration at high drift; v1.6: B = 1 pass 1 via segment IR peaks; v1.5: drift pass 1 at block level, E-26b identical-segment check; v1.4: worker-engine findings: E-23 template, E-28 refinement, peak interpolation, E-21c margin, E-38 factor; v1.3: A0 level ladder, E-26 known limitation; v1.1: aligned with D-011/D-014/D-015 and the architect consultation; v1.2: AD challenge §4 and the row-product ruling; changes marked v1.1/v1.2). Audience: worker-engine (implements), quality-engineer (derives tests),
 architect (data contract). Sources: `../rew-api/design/METHOD.md` (the reference), `spike/index.html`, `spike/README.md`,
 `spike/sim_t4.js`, D-002, D-006, D-007.
 
@@ -205,8 +205,15 @@ gain:      0        | ramp 0→1 in the first T_fade of seg 0's prefix  …  1  
   separate runs, the engine needs a shared reference channel in every run (e.g. L) and reports times relative to it (E-29).
 
 ### 2.2 Pass 0: coarse arrival (handles latency > period)
-- **E-19 (MUST)** From the pre-roll: ambient RMS A (dBFS) in 10 ms frames (median). Arrival D_env = the first 10 ms frame r ≥ 0 whose RMS > A + 10 dB.
-  None within T_play + T_postroll → error "no signal at the microphone".
+- **E-19 (MUST, v1.27: matched filter instead of energy onset)** The v1 energy onset (10 ms RMS > ambient + 10 dB) needed ≈ +5 dB broadband SNR and refused usable
+  runs in loud rooms (QE: refused at −3 dB broadband noise, although the bass was measurable). Now:
+  - per channel c: **linear** cross-correlation of the recording r ∈ [0, T_play + T_postroll) with that channel's own stimulus from t = 0 (segment 0, including the
+    fade-in, first 2 s); the lag range is 0 … max latency. Before the arrival the recording is only room noise, so the maximum is unique at D_c (no period ambiguity);
+  - processing gain ≈ 10·log10(2 s·fs) ≈ 50 dB, so arrivals are found far below 0 dB broadband SNR;
+  - peak valid if peak/RMS(correlation over all lags) ≥ 15 dB; D_env = min over valid channels;
+  - **no valid channel** → error **"No test signal found at the microphone: check the output routing, the mic and the input selection."**
+  - low broadband mic SNR (signal power vs ambient over the first block < 10 dB) → **not** an error but warning `low-mic-snr`: "The mic signal is only x dB above the room
+    noise: expect lower quality. Raise the level or reduce the noise." The analysis continues, and E-37a (Q10) shows what's usable per frequency.
 - Circular analysis on its own gives the delay only modulo L. D_env resolves that ambiguity: the analysis windows are shifted by
   **D_shift = round(D_env − T_pre·fs)** (§2.3). After that, IR index i means absolute time (D_shift + i)/fs, with no wrap-around ambiguity.
   The latency may be any size, as long as the post-roll covers it (E-21).
