@@ -53,7 +53,7 @@ Owner requirements (verbatim): "the UI looks slick, is usable and easy to unders
 
 **Acceptance criteria:**
 - [x] Setup view: devices, channel map/names, level, safety status (verified: E2E passes 1-5)
-- [ ] P0 (D-034, ux-spec section 9): Speakers & routing editor in Setup (speaker builder with templates + routing matrix of input channels to drivers, per-driver crossovers, shared drivers, validation display); after the monitor dock (routing editor not built)
+- [ ] P0 (D-034, ux-spec section 9): Speakers & routing editor in Setup (speaker builder with templates + routing matrix of input channels to drivers, per-driver crossovers, shared drivers, validation display); after the monitor dock (built, verification open: speaker builder with templates and routing matrix built; ux-spec 9 P1 items done: output names, Identify walkthrough, Guide me, outputs filter/search; `tests/e2e/routing_checks.py` passes 31/31 per the QE; the per-criterion QE sweep is pending; saved device profiles wait for UX-3)
 - [ ] P0 (D-041): persistent spectrum pane in the app shell, visible in every view: base layer is the live input RTA, with context layers per view; collapsible, but never fully hidden while audio is open (built, verification open: dock Spectrum seen in several views (live RTA is a stand-in in sim); 'never fully hidden' not tested)
 - [ ] P0 (D-042): a large, easily readable SPL meter is always visible in the shell (every view, next to the spectrum pane); unit and weighting visible, peak/clip visible; never fully hidden while audio is open (built, verification open: dock shows LAS/LAeq/LApeak with weighting and clip (E2E pass 3/5); 'always visible' not tested; SLM math worker-tested (live.test.js))
 - [x] Measure view: positions, live input meter, progress, per-position quality (verified: E2E passes 1-5)
@@ -70,7 +70,7 @@ Owner requirements (verbatim): "the UI looks slick, is usable and easy to unders
 - [x] Esc = stop everywhere (verified: E2E in sim: run 12 ms, level check 50-53 ms, idle Esc on all 5 views (passes 1/3/5))
 - [ ] Hover readouts on all plots (built, verification open: Analyze and Design verified; other plots (dock spectrum, IR/ETC, prediction) not checked)
 - [ ] Look and feel: slick, easy to understand, good flows, information density suitable for engineers (reviewed by UX Specialist) (built, verification open: needs the UX specialist's review, not a QE item)
-- [ ] Playwright E2E for the main flows in simulated mode (built, verification open: main flow passes when run manually (passes 1-5); no checked-in replayable E2E script (tests/e2e/ missing))
+- [x] Playwright E2E for the main flows in simulated mode (verified: checked-in replayable E2E in `tests/e2e/` run by `node tests/run.js e2e`, headless Chromium, sim, real clicks; QE-reported results: main_flow 26/26, verify_flow 16/16, monitor_checks 34/34, routing_checks 31/31, live_checks 27/27, stop_overlap 17/17; also engine_error.py and preview_equiv.py)
 
 **DoD:**
 - [ ] Code written
@@ -209,7 +209,7 @@ Acceptance criteria to be defined with the UX concept (ux-spec); the dashboard (
 
 **Boundaries (architecture section 14):** US-007 is the live transfer-function pipeline (shared `src/engine/live/`); US-010 is the dock that hosts it; US-012 is the exact verification measurement (kind 'verify'). Live TF through the playback system is a qualitative check inside US-007 and never a verify measurement. The method spec comes from the AE.
 
-**Build state (QE audit, tests/reports/ac-audit-2026-12-23.md):** not built (only glossary texts; src/engine/live is the SLM/RTA for D-041/D-042, not a live TF).
+**Build state (2026-12-23, from status.md, defects.md and the commit log; the QE per-criterion sweep is pending):** in progress (worker-engine). Built so far: the shared live analysis (SLM/RTA), Live-mode Compare in the UI (ux-spec 13.3), stop reasons (BUG-024 verified, `live_checks` 27/27). The engine side of the live transfer function is still in progress.
 
 **Acceptance criteria:** (ux-spec section 13, architecture section 14, engine-spec section 12)
 - [ ] v1 = noise reference only (periodic pink noise, einmessen plays it) and a single driver at a time, or one input through the user's playback system; the UI shows "Reference: test noise" with "programme - later" greyed and the reason in the tooltip
@@ -248,7 +248,7 @@ Owner request ("Could we do the convolution in the browser too? ... certainly us
 - Latency is displayed (input to output, per variant).
 - Long filters (D-005, e.g. 57,600 taps) must be supported.
 
-**Build state (QE audit, tests/reports/ac-audit-2026-12-23.md):** not built.
+**Build state (2026-12-23, from status.md, defects.md and the commit log; the QE per-criterion sweep is pending):** the engine side is built and AD-approved (render-then-play preview, governor checks, unity-gain rule); `tests/e2e/preview_equiv.py` exists. UI and the per-criterion verification are to be confirmed by the QE sweep.
 
 **Acceptance criteria:**
 - [ ] Source: the preview uses only generated pink/multinoise; file and device sources are refused in v1 (programme material goes to US-009)
@@ -309,7 +309,7 @@ Boundaries (architecture sections 13.3 and 14): US-010 is single-channel analysi
 
 Concept: ux-spec section 10; data flow: architecture section 13. Constraints known so far: the dashboard must respect the safety rules (D-007/D-033); any live sound only via the app's normal play path.
 
-**Build state (QE audit, tests/reports/ac-audit-2026-12-23.md):** not built (no #/dashboard view); the shared live analysis (SLM/RTA) exists, worker-tested (live.test.js).
+**Build state (2026-12-23, from status.md, defects.md and the commit log; the QE per-criterion sweep is pending):** partly built: the dashboard with SPL, RTA, the mic-minus-programme Diff with a live room-noise reference (BUG-044 verified, `monitor_checks` 34/34), dashboard snapshots in a traces store (DB v3, `validateTrace` in the contracts) and the live dock lane. Remaining criteria to be confirmed by the QE sweep.
 
 **Acceptance criteria:** (from ux-spec section 10 and architecture section 13; P0 = first build, P1 = next)
 - [ ] Dashboard view `#/dashboard` (key 0) as a sixth view, left of Setup; default when a session with a complete setup opens; it produces no sound (only STOP, plus one labelled P1 re-measure button that follows the safety rules)
@@ -346,7 +346,7 @@ Concept: ux-spec section 10; data flow: architecture section 13. Constraints kno
 **Blocks:** none
 **Decisions:** D-034, D-035, D-039
 
-**Build state (QE audit, tests/reports/ac-audit-2026-12-23.md):** only the IndexedDB `exports` store is built (db v2, verification open); takes, active take, dependency states not built.
+**Build state (2026-12-23, from status.md, defects.md and the commit log; the QE per-criterion sweep is pending):** the IndexedDB `exports` store is built; verify takes exist as stored measurements outside the design; takes per position with an active take and the dependency states are to be confirmed by the QE sweep.
 
 **Acceptance criteria:**
 - [ ] `Measurement.take` (1, 2, ... per position, set by the store) and `positions[].activeTakeId` (default = newest); designs use the active takes
@@ -378,7 +378,7 @@ Boundary (architecture section 14): US-012 is the exact verification measurement
 **Blocks:** none
 **Decisions:** D-007, D-033, D-039, D-046
 
-**Build state (QE audit, tests/reports/ac-audit-2026-12-23.md):** design side built (refuses kind 'verify', predict; worker tests test_design_verify.py, verification open); UI not built.
+**Build state (2026-12-23, from status.md, defects.md and the commit log; the QE per-criterion sweep is pending):** built end to end in the simulator: design side (refuses kind 'verify', predict, `compareVerify`), Verify run path in the UI (predict, setFeedMap, verify ladder, runMeasurement kind 'verify', compareVerify; verify takes excluded from the design), `tests/e2e/verify_flow.py` 16/16 per the QE; live Verify is refused (D-046). Open: BUG-038 (compareVerify for legacy designs; a projection fix is in the log, QE verification not yet reported) and BUG-045 (take card name, fix pending verification).
 
 **Acceptance criteria:**
 - [ ] `Measurement.kind: 'design' | 'verify'` (default `'design'`); verify adds `verify: { designId, designFingerprint }`

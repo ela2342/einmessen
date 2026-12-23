@@ -766,7 +766,7 @@ Critical and high defects block DoD.
 ## BUG-044: Dashboard Diff never gets a room-noise reference; its warning cannot be cleared (2026-12-23)
 
 **Severity:** medium
-**Status:** triaged (design decided; fix in progress)
+**Status:** verified
 **Found in:** dashboard Diff (worker-ui); design consult with the architect and AE in progress
 **Affects:** US-010 (Diff)
 **Found by:** architect (follow-up to the BUG-039 review), via team-lead
@@ -776,10 +776,14 @@ Critical and high defects block DoD.
 
 **Design decision (architecture section 13.2):** in-memory per-bin ambient in the live worker, AE staleness rules, and a small 1/3-octave summary stored in the session. Engine side: worker-engine; then the UI side: worker-ui.
 
+**Fix:** engine side by worker-engine, UI side by worker-ui, per architecture section 13.2 (in-memory per-bin ambient in the live worker, AE staleness rules, summary in the session); the reference is recorded through the Setup section 5 "Record room noise" button.
+
+**Verified:** quality-engineer, `tests/e2e/monitor_checks.py` 34/34 (sim, real clicks). Current reference (recorded in this audio session): no Diff warning chip and no Setup re-record prompt. Recording is silent: no 'playing' state at any point. IndexedDB: `session.roomNoise` keeps only the summary (dbfsRms, 31 third-octave bands, metadata, about 1.4 kB), no array longer than 64 entries, nothing per FFT bin. Stale (sim-only `?ambientAgeS=1900`): Setup and the Diff chip say the reference is out of date and link to re-recording. Missing (same session reopened after a reload): Setup and the Diff chip say it was not recorded in this audio session and link to re-recording. Re-recording in this session clears both.
+
 ## BUG-045: Verify take card shows the input id without prefix as the name in legacy sessions (2026-12-23)
 
 **Severity:** low
-**Status:** open
+**Status:** fixed (verification pending)
 **Found in:** `VerifyTake.inName` (worker-ui)
 **Affects:** US-012 (verify take card display)
 **Found by:** quality-engineer
@@ -788,3 +792,5 @@ Critical and high defects block DoD.
 **Description:** In a legacy session (no stored topology) the verify take card shows the input id without its prefix as the name ("4" for in-4) instead of the channel name. `VerifyTake.inName` reads only `session.setup.topology?.inputs`; `verifyInputs(setup)` would give the right name.
 
 **Note (team-lead):** the example is a custom main on out 4, shown as "4" instead of its name ("Fill"). The fix is to use `verifyInputs(setup)` as the name source. BUG-041 is fully covered at engine level; the UI path for out 4 is unreachable under the strict profile (out 4 is blocked).
+
+**Fix:** worker-ui: `verifyInputName` from `verifyInputs(setup)`, with a unit test; not yet committed. Verification pending (QE, at engine/unit level, since the UI path for a custom main is blocked by the strict profile).
