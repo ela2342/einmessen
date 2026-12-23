@@ -1,20 +1,23 @@
-// SafetyPolicy (D-011, D-014, D-026, D-032, architecture §3.1, AD A-3/SP-1). STRICT BY DEFAULT: the D-007 limits hold
-// without anyone clicking anything. Device rule, channel set and cap are policy DATA (D-032: the product is
-// setup-agnostic; the strict profile is this machine's test/automation profile). The only way to widen it is the
-// owner-only file `local/safety-unlock.json` (git-ignored), read once at startup in the browser; an invalid file is
-// rejected as a whole (never clamped). Policies are created only here (branded, frozen). Two brands (SP-1):
-//   - DEPLOYABLE: STRICT_POLICY and policies loaded from local/ by loadSafetyPolicy() — the only ones the WebAudio
-//     adapter accepts;
-//   - TEST-ONLY: createSafetyPolicy(limits) (QE factory; works with buildPlan, the governor and the sim adapter).
-// index.js does not export createSafetyPolicy/parseSafetyUnlock. Agents/tests never touch local/ (D-014).
+// SafetyPolicy (D-011, D-014, D-026, D-032, D-058, architecture §3.1, AD A-3/SP-1/§47). STRICT ALWAYS: the strict profile
+// is the ONLY deployable policy. D-058 SAFE-1: the owner unlock path is removed entirely — local/safety-unlock.json is
+// never read, parsed or applied (labels, channels, counts, levels, signal types); loadSafetyPolicy() only reports that
+// such a file exists (unlockFileIgnored: true) so the UI can warn. Policies are created only here (branded, frozen):
+//   - DEPLOYABLE: STRICT_POLICY only — the only one the WebAudio adapter accepts;
+//   - TEST-ONLY: createSafetyPolicy(limits) (QE factory; works with buildPlan, the governor and the sim adapter, never
+//     with real audio).
+// index.js does not export createSafetyPolicy. Agents/tests never touch local/ (D-014).
 
-export const ABSOLUTE_CEILING_DBFS_RMS = -30;
+/** Test-only policies (createSafetyPolicy) may not exceed this cap; they never drive real audio (not deployable). */
+const TEST_POLICY_CEILING_DBFS_RMS = -20;
 export const KNOWN_SIGNAL_TYPES = Object.freeze(['pink', 'multinoise']);
+export const KNOWN_SAMPLE_RATES = Object.freeze([44100, 48000, 96000]);   // D-035 (= contracts SAMPLE_RATES)
+/** BUG-055: may a LIVE device run at this rate under the policy? */
+export const sampleRateAllowed = (policy, rate) => policy.sampleRates.includes(rate);
 const UNLOCK_URL_FROM_HERE = '../../../local/safety-unlock.json';     // src/engine/io/ → repo root/local/
 /**
- * BUG-009: the one optional request the app makes. A missing file answers 404, and browsers always log a failed fetch in the
- * console; no client-side code can suppress that. Console-cleanliness checks whitelist exactly this path (and only a
- * 404 for it). Exported so tests/QE checks use the same string.
+ * BUG-009: the one optional request the app makes (D-058: only to WARN that the file is ignored). A missing file answers
+ * 404, and browsers always log a failed fetch in the console; no client-side code can suppress that. Console-cleanliness
+ * checks whitelist exactly this path (and only a 404 for it). Exported so tests/QE checks use the same string.
  */
 export const SAFETY_UNLOCK_PATH = '/local/safety-unlock.json';
 // AD SP-10: reference to fetch taken at module load, so later page code can't substitute it for the unlock read
@@ -30,6 +33,7 @@ function make(fields, isDeployable) {
     ...fields,
     channels: Object.freeze([...fields.channels]),
     signalTypes: Object.freeze([...fields.signalTypes]),
+    sampleRates: Object.freeze([...fields.sampleRates]),
     outputLabelPatterns: Object.freeze([...fields.outputLabelPatterns]),
     micInputRule: Object.freeze({ ...fields.micInputRule, denyLabelPatterns: Object.freeze([...(fields.micInputRule?.denyLabelPatterns ?? [])]) }),
     programmeInputRule: Object.freeze({ ...fields.programmeInputRule, denyLabelPatterns: Object.freeze([...(fields.programmeInputRule?.denyLabelPatterns ?? [])]) }),
@@ -50,6 +54,10 @@ export const STRICT_POLICY = make({
   signalTypes: ['pink', 'multinoise'],
   outputLabelPatterns: ['^BlackHole 16ch( \\(Virtual\\))?$'],
   requiredMaxChannelCount: 16,
+  // BUG-055 (architect §11.2): the rates a LIVE device may run at. Strict = 48 kHz, the verified rig rate and the A8
+  // reference; widened by a decision after a QE live check at 44.1/96 kHz. Enforced where real audio opens (WebAudio
+  // open()); the sim measures the D-035 rates under any policy. Every program must match the open rate (governor, any rate).
+  sampleRates: [48000],
   // WD-2 (architecture §3.1): the MEASUREMENT MIC must be an acoustic input — not the output device, not a loopback
   micInputRule: { denyLabelPatterns: ['^BlackHole'], forbidOutputDevice: true, requireVerifiedDeviceId: true },
   // programme inputs (§13.2, US-007, US-009) may be loopbacks, even the output device with disjoint channels (D-036/D-039)
@@ -62,26 +70,23 @@ export const isPolicy = (p) => brand.has(p);
 export const isDeployablePolicy = (p) => deployable.has(p);
 
 /**
- * Parse the TEXT of an owner unlock file (pure; tests pass strings, never files under local/, AD A-19).
- * Every present field must be valid, otherwise the WHOLE unlock is rejected (architecture v1.0 §3.1: never clamped,
- * never partially applied): capDbfsRms finite and ≤ −30 (absolute ceiling); channels non-empty integers 0…31;
- * signalTypes ⊆ {pink, multinoise}; outputLabels non-empty strings (exact match); requiredMaxChannelCount integer
- * 1…64 or null. Unknown keys → rejected.
- * Returns limits { capDbfsRms?, channels?, signalTypes?, outputLabels?, requiredMaxChannelCount? } or throws
- * SafetyError('unlock-invalid').
+ * TEST-ONLY limits for createSafetyPolicy (pure, never from a file): every present field must be valid, else the whole
+ * set is refused (SafetyError 'test-policy-invalid'): capDbfsRms finite and ≤ the test ceiling; channels non-empty
+ * integers 0…31; signalTypes ⊆ {pink, multinoise}; outputLabels non-empty strings; requiredMaxChannelCount integer 1…64
+ * or null; sampleRates ⊆ {44100, 48000, 96000}. Unknown keys → refused.
  */
-export function parseSafetyUnlock(text) {
-  const fail = (why) => { throw new SafetyError('unlock-invalid', `local/safety-unlock.json rejected: ${why}`); };
+function parseTestLimits(text) {
+  const fail = (why) => { throw new SafetyError('test-policy-invalid', `test policy rejected: ${why}`); };
   let obj;
   try { obj = JSON.parse(text); } catch (e) { fail(`not valid JSON (${e.message})`); }
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) fail('not an object');
-  const known = ['capDbfsRms', 'channels', 'signalTypes', 'outputLabels', 'requiredMaxChannelCount'];
+  const known = ['capDbfsRms', 'channels', 'signalTypes', 'outputLabels', 'requiredMaxChannelCount', 'sampleRates'];
   for (const k of Object.keys(obj)) if (!known.includes(k)) fail(`unknown key ${k}`);
   const out = {};
   if ('capDbfsRms' in obj) {
     const v = obj.capDbfsRms;
     if (typeof v !== 'number' || !Number.isFinite(v)) fail('capDbfsRms is not a number');
-    if (v > ABSOLUTE_CEILING_DBFS_RMS) fail(`capDbfsRms ${v} is above the absolute ceiling ${ABSOLUTE_CEILING_DBFS_RMS} dBFS RMS`);
+    if (v > TEST_POLICY_CEILING_DBFS_RMS) fail(`capDbfsRms ${v} is above the test ceiling ${TEST_POLICY_CEILING_DBFS_RMS} dBFS RMS`);
     out.capDbfsRms = v;
   }
   if ('channels' in obj) {
@@ -99,6 +104,11 @@ export function parseSafetyUnlock(text) {
     if (!Array.isArray(v) || !v.length || !v.every((x) => typeof x === 'string' && x.length > 0)) fail('outputLabels must be non-empty strings');
     out.outputLabels = [...v];
   }
+  if ('sampleRates' in obj) {
+    const v = obj.sampleRates;
+    if (!Array.isArray(v) || !v.length || !v.every((r) => KNOWN_SAMPLE_RATES.includes(r))) fail(`sampleRates must be a non-empty subset of ${KNOWN_SAMPLE_RATES.join('/')}`);
+    out.sampleRates = [...new Set(v)].sort((a, b) => a - b);
+  }
   if ('requiredMaxChannelCount' in obj) {
     const v = obj.requiredMaxChannelCount;
     if (v !== null && !(Number.isInteger(v) && v >= 1 && v <= 64)) fail('requiredMaxChannelCount must be an integer 1…64 or null');
@@ -107,48 +117,56 @@ export function parseSafetyUnlock(text) {
   return out;
 }
 
-function fromLimits(limits, isDeployable) {
-  const l = parseSafetyUnlock(JSON.stringify(limits));
+/**
+ * D-058 SAFE-1: the owner unlock is REMOVED. Kept only so old imports load; any text (valid or not, any fields) is
+ * refused as a whole with 'unlock-invalid' and nothing is ever applied.
+ */
+export function parseSafetyUnlock(text) {
+  void text;
+  throw new SafetyError('unlock-invalid', 'local/safety-unlock.json is no longer supported (D-058): the strict profile is the only policy; the file is ignored');
+}
+
+function fromLimits(limits) {
+  const l = parseTestLimits(JSON.stringify(limits));
   return make({
     kind: 'owner-unlock',
     capDbfsRms: l.capDbfsRms ?? STRICT_POLICY.capDbfsRms,
     channels: l.channels ?? STRICT_POLICY.channels,
     signalTypes: l.signalTypes ?? STRICT_POLICY.signalTypes,
+    sampleRates: l.sampleRates ?? STRICT_POLICY.sampleRates,
     outputLabelPatterns: l.outputLabels ? l.outputLabels.map((x) => '^' + x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$') : STRICT_POLICY.outputLabelPatterns,
     // own labels → no channel-count requirement unless the owner states one; strict labels keep the strict rule
     requiredMaxChannelCount: 'requiredMaxChannelCount' in l ? l.requiredMaxChannelCount
       : (l.outputLabels ? null : STRICT_POLICY.requiredMaxChannelCount),
     micInputRule: STRICT_POLICY.micInputRule,                           // not widenable by the unlock file
     programmeInputRule: STRICT_POLICY.programmeInputRule,
-    source: isDeployable ? 'local/safety-unlock.json' : 'test factory (not deployable)',
-  }, isDeployable);
+    source: 'test factory (not deployable)',
+  }, false);
 }
 
 /**
- * TEST-ONLY policy from limits (QE factory). No argument → the strict policy. Same validation as the unlock file.
+ * TEST-ONLY policy from limits (QE factory). No argument → the strict policy. Never deployable (D-058).
  * Result is NOT deployable: the WebAudio adapter refuses it ('policy-not-deployable').
  */
 export function createSafetyPolicy(limits) {
   if (limits === undefined || limits === null) return STRICT_POLICY;
-  return fromLimits(limits, false);
+  return fromLimits(limits);
 }
 
 /**
- * Load the active policy. Browser main thread only: fetches local/safety-unlock.json once (same origin). Anything
- * other than a 200 with valid JSON → strict. In Node (tests) always strict.
- * Returns { policy, reasons }.
+ * The active policy: ALWAYS strict (D-058 SAFE-1). Browser main thread only: checks once whether local/safety-unlock.json
+ * exists (same origin, no-store) — its content is never read — and reports unlockFileIgnored so the UI can warn that the
+ * file has no effect. In Node (tests) never fetches. Returns { policy: STRICT_POLICY, reasons, unlockFileIgnored }.
  */
 export async function loadSafetyPolicy() {
-  if (typeof window === 'undefined' || !fetchRef) return { policy: STRICT_POLICY, reasons: ['not a browser: strict'] };
+  if (typeof window === 'undefined' || !fetchRef) return { policy: STRICT_POLICY, reasons: ['not a browser: strict'], unlockFileIgnored: false };
   try {
     const url = new URL(UNLOCK_URL_FROM_HERE, import.meta.url);
-    const r = await fetchRef(url, { cache: 'no-store', credentials: 'same-origin' });
-    if (!r.ok) return { policy: STRICT_POLICY, reasons: [`no owner unlock (${r.status})`] };
-    const text = await r.text();
-    try { return { policy: fromLimits(parseSafetyUnlock(text), true), reasons: [] }; }
-    catch (e) { return { policy: STRICT_POLICY, reasons: [e.message] }; }   // rejected as a whole, strict stays
+    const r = await fetchRef(url, { method: 'HEAD', cache: 'no-store', credentials: 'same-origin' });
+    if (r.ok) return { policy: STRICT_POLICY, reasons: ['local/safety-unlock.json exists but is ignored (D-058): the strict profile is the only one'], unlockFileIgnored: true };
+    return { policy: STRICT_POLICY, reasons: [], unlockFileIgnored: false };
   } catch (e) {
-    return { policy: STRICT_POLICY, reasons: [`no owner unlock (${e?.message ?? e})`] };
+    return { policy: STRICT_POLICY, reasons: [], unlockFileIgnored: false };
   }
 }
 

@@ -3,7 +3,7 @@
 // MessagePort → engine (worker), never through a buffer on the main thread.
 
 import { programFromPlan, SafetyError } from './io/adapter.js';
-import { isLadderHandle } from './ladder.js';
+import { isLadderHandle, plannedPreamble } from './ladder.js';
 import { timeline } from './stimulus.js';
 import { stimulusSpectrum } from './interim.js';
 
@@ -60,7 +60,7 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
   const capStart = f0 - tl.preroll, capFrames = tl.recFrames;
   const { port1, port2 } = new MessageChannel();
   const abortCtl = new AbortController();
-  let captureP = null, preamble = 0;
+  let captureP = null, preamble = 0, cap = null;
   let playback = null, abortReason = null;
   const abort = (code, message) => {
     if (abortReason) return;
@@ -68,18 +68,22 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
     try { adapter.stopAll(); } catch { /* stopAll is idempotent; never mask the abort */ }
     playback?.stop();
     abortCtl.abort();
+    try { cap?.end?.(); } catch { /* already ended */ }              // CL-1 (AD §41): no worklet stream left running
   };
   const offErr = adapter.on('error', (e) => abort(e?.code ?? 'aborted', e?.message ?? 'adapter error'));
   const onAbort = () => abort('aborted', 'stopped by the user');
   signal?.addEventListener('abort', onAbort, { once: true });
   let progressTimer = null;
   try {
-    playback = adapter.play(program, { startFrame: f0, ladder });   // governor + WD-1 expectation; may throw (nothing captured yet)
-    preamble = playback.preambleFrames ?? 0;
+    // D1: the captures are registered BEFORE play() (whose governor check of a long program can take a while on the main
+    // thread), with the preamble length planned by the governor's own rule; play() must then give exactly that
+    preamble = Math.round(plannedPreamble({ adapter, ladder, plan }).preambleS * fs);
     captureP = client.capture(capStart, capFrames, port1, { signal: abortCtl.signal, interimPlan: interim ? plan : null,
       excise: preamble > 0 ? { fromFrame: f0, frames: preamble } : null,
       onProgress: (p) => { if (p?.type === 'interimUpdate' && !abortReason) { const { type, ...ev } = p; onProgress({ ...ev, type: 'block' }); } } });
-    const cap = adapter.capture(capStart, capFrames + preamble, port2);   // created before t0 − pre-roll (≥ 0.3 s ahead)
+    cap = adapter.capture(capStart, capFrames + preamble, port2);   // ≥ 0.3 s ahead (CAPTURE_LEAD_S)
+    playback = adapter.play(program, { startFrame: f0, ladder });   // governor + WD-1 expectation; may throw → abort below
+    if ((playback.preambleFrames ?? 0) !== preamble) throw Object.assign(new Error(`internal: planned preamble ${preamble} ≠ played ${playback.preambleFrames}`), { code: 'internal' });
     const total = (capFrames + preamble) / fs;
     onProgress({ phase: 'playing', elapsedS: 0, totalS: total, preambleS: preamble / fs });
     progressTimer = setInterval(() => {
@@ -91,7 +95,7 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
       const [res] = await Promise.all([captureP, cap.done, playback.done]);
       recording = res.samples;
     } catch (e) {
-      abort(e?.code === 'capture-gap' ? 'capture-gap' : abortReason?.code ?? 'aborted', e?.message ?? String(e));
+      abort(e?.code === 'capture-gap' || e?.code === 'capture-late' ? e.code : abortReason?.code ?? 'aborted', e?.message ?? String(e));
     }
     if (abortReason) {
       await Promise.allSettled([captureP, cap.done, playback?.done].filter(Boolean));

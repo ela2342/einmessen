@@ -3,6 +3,8 @@
 // its own state; never slows the capture worklet (gaps/falling behind → `dropped` frames reported). Pure; Node-testable.
 
 import { SoundLevelMeter } from './slm.js';
+import { splCalibration } from '../cal.js';
+import { aWeightedFromBands, splForDbaFs } from '../roomnoise.js';
 import { Rta, rtaSizes, frameSpectrum } from './rta.js';
 import { THIRDS } from '../interim.js';
 import { AMBIENT_MAX_AGE_MS } from './programme.js';
@@ -83,8 +85,11 @@ export class LiveCore {
     const r = new Rta({ fs: this.fs, bands: 3, weighting: 'Z', averaging: 'inf', rangeHz: [THIRDS[0] * 0.999, THIRDS[THIRDS.length - 1] * 1.001] });
     if (this.micCal) r.setMicCal(this.micCal);
     const db = this.ambientBands(r);
+    // E-80 (worker-ui): the same broadband ≈ dB(A) figure as recordRoomNoise, in dB(A) SPL with a cal
+    const dbaFs = aWeightedFromBands(db, r.fc);
     return { fHz: Float32Array.from(r.fc), db, at: new Date(this.ambient.atMs).toISOString(), micCalSha: this.micCal?.sha256 ?? null, calibrated: !!this.micCal,
-             spectrum: db, dbfsRms: this.ambient.dbfsRms, bands: 3, durationS: this.ambient.seconds };
+             spectrum: db, dbfsRms: this.ambient.dbfsRms, bands: 3, durationS: this.ambient.seconds,
+             dbaFs, spl: splForDbaFs(dbaFs, !!this.micCal, this.spl ?? splCalibration(this.micCal)) };
   }
   /** tf: user "Reset averaging" (drift model kept). */
   resetAveraging(id) { const s = this.subs.get(id); if (s?.layer === 'tf') s.inst.resetAveraging(); }
@@ -107,11 +112,12 @@ export class LiveCore {
   unsubscribe(id) { const s = this.subs.get(id); if (s?.layer === 'programme-diff') this.programme?.diffs.delete(s.inst); this.subs.delete(id); }
   reset(layer) { for (const s of this.subs.values()) if (!layer || s.layer === layer) (s.layer === 'tf' ? s.inst.resetAveraging() : s.inst.reset()); }
   /**
-   * Mic cal: the RTA applies it per bin before banding (calibrated: true, micCalSha). The SLM ignores the cal curve in v1
-   * (AE). splOffsetDb stays null until the Sens Factor → SPL rule is released (engine-spec OI-1, owner D-039).
+   * Mic cal: the RTA applies it per bin before banding (calibrated: true, micCalSha). The SLM ignores the cal curve shape
+   * in v1 (AE) and gets the E-80 SPL offset (cal.js splCalibration; input = { label, channel } binds a verification).
    */
-  setMicCal(micCal) {
-    this.micCal = micCal ?? null; this.splOffsetDb = null; this.ambientCache = new Map();   // ambient bands re-formed with the new cal
+  setMicCal(micCal, input = null) {
+    this.micCal = micCal ?? null; this.ambientCache = new Map();         // ambient bands re-formed with the new cal
+    this.spl = splCalibration(this.micCal, { input }); this.splOffsetDb = this.spl.offsetDb;
     for (const s of this.subs.values()) if (s.layer === 'rta' || s.layer === 'programme-diff') s.inst.setMicCal(this.micCal);
   }
 
@@ -166,8 +172,7 @@ export class LiveCore {
       }
       if (tS - s.lastEmit >= 1 / LIVE_MAX_RATE_HZ) {
         s.lastEmit = tS;
-        const ev = s.inst.read();
-        if (s.layer === 'slm') ev.splOffsetDb = this.splOffsetDb;
+        const ev = s.layer === 'slm' ? s.inst.read({ splOffsetDb: this.spl?.offsetDb ?? null, splStatus: this.spl?.status ?? null, splWarnings: this.spl?.warnings ?? [] }) : s.inst.read();
         if (s.layer === 'rta') {                                          // BUG-044: SNR baseline on this RTA's bands
           const st = this.ambientStatus();
           let db = null;

@@ -25,7 +25,13 @@ export const ID_REFERENCES = Object.freeze({
 
 /** Export/level group name (D-039): free text, non-empty, trimmed, ≤ 64 characters. */
 export const isGroupName = (g) => typeof g === 'string' && g.length > 0 && g.length <= 64 && g.trim() === g;
-/** @typedef {{ id, name, serial, sensFactorDb, f: Float64Array, db: Float64Array, filename, text, sha256 }} MicCal */
+/** @typedef {{ id, name, serial, sensFactorDb, againDb?, f: Float64Array, db: Float64Array, filename, text, sha256, splVerified? }} MicCal */
+/**
+ * E-80 (architecture §13.1): SPL verification, a field on its MicCal (cannot drift from its cal). Bound to the cal
+ * (calSha256 + calSerial) AND the input (device label + channel: the preamp chain). Written by the store, never by the engine.
+ * @typedef {{ schemaVersion: 1, id, calSerial: string|null, calSha256: string, inputDeviceLabel: string, inputChannel: number, micGainDb: number|null,
+ *             method: 'rew'|'calibrator', sigma?: 1|-1, kDb?: number, createdAt: string, note?: string }} SplVerification
+ */
 
 /** setup.identify results (architecture §11.2). */
 export const IDENTIFY_RESULTS = Object.freeze(['expected', 'other', 'nothing', 'several']);
@@ -122,12 +128,30 @@ export function validateSession(s) {
   return c.result();
 }
 
+export function validateSplVerification(v) {
+  const c = new Checker();
+  if (!c.obj(v, 'splVerification')) return c.result();
+  if (v.schemaVersion !== 1) c.fail('schemaVersion', 'must be 1');
+  c.str(v.id, 'id'); c.str(v.calSerial, 'calSerial', { nullable: true }); c.str(v.createdAt, 'createdAt');
+  if (typeof v.calSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(v.calSha256)) c.fail('calSha256', 'lowercase hex SHA-256');
+  c.str(v.inputDeviceLabel, 'inputDeviceLabel');
+  if (!Number.isInteger(v.inputChannel) || v.inputChannel < 0) c.fail('inputChannel', 'integer ≥ 0');
+  c.num(v.micGainDb, 'micGainDb', { nullable: true });                 // E-80 v1.42: G_dev at the verification
+  if (v.method === 'rew') { if (v.sigma !== 1 && v.sigma !== -1) c.fail('sigma', '1 or −1 for method rew'); }
+  else if (v.method === 'calibrator') { if (!(typeof v.kDb === 'number' && Number.isFinite(v.kDb))) c.fail('kDb', 'finite number for method calibrator'); }
+  else c.fail('method', "'rew' | 'calibrator'");
+  if (v.note !== undefined) c.str(v.note, 'note');
+  return c.result();
+}
+
 export function validateMicCal(m) {
   const c = new Checker();
   if (!c.obj(m, 'micCal')) return c.result();
   c.str(m.id, 'id'); c.str(m.name, 'name');
   c.str(m.serial, 'serial', { nullable: true });
   c.num(m.sensFactorDb, 'sensFactorDb', { nullable: true });
+  if (m.againDb !== undefined) c.num(m.againDb, 'againDb', { nullable: true });
+  if (m.splVerified !== undefined && m.splVerified !== null) for (const e of validateSplVerification(m.splVerified).errors) c.errors.push(`splVerified.${e}`);
   if (c.f64(m.f, 'f') && c.f64(m.db, 'db')) {
     if (m.f.length !== m.db.length) c.fail('db', 'length must equal f');
     if (m.f.length < 10) c.fail('f', '≥ 10 points (E-40)');

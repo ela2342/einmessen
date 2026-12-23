@@ -73,7 +73,15 @@ test('setTopology risk rules: moving the tweeter to another output, lowering its
     const g = arm(topo());
     let r, err = null;
     try { r = g.setTopology(next); } catch (e) { err = e.code ?? e.name; }
-    if (expect === 'refused-or-disarm') { assert.ok(err === 'tweeter-unconfirmed' || (r && r.disarmed) || !g.armed, `${name}: ${err ?? JSON.stringify(r)}`); continue; }
+    if (expect === 'refused-or-disarm') {
+      // D-058 / AE v1.49 (AD §48): un-confirming is REFUSED by setTopology ('protection-unconfirmed'); the governor keeps the
+      // protected topology (the UI disarms on the refusal), so nothing may become less protected
+      const before = arm(topo()).requiredHpByOutput();
+      assert.equal(err, 'protection-unconfirmed', `${name}: ${err ?? JSON.stringify(r)}`);
+      assert.deepEqual(g.requiredHpByOutput(), before, `${name}: the protected minimum is kept`);
+      assert.equal(code(() => g.check(pink(1, before[1] - 1), CTX)), 'stimulus-hp-required', `${name}: below the kept minimum still refused`);
+      continue;
+    }
     assert.equal(err, null, `${name}: threw ${err}`);
     assert.equal(r.disarmed, expect, `${name}: ${JSON.stringify(r)}`);
     assert.equal(g.armed, !expect, `${name}: armed state`);

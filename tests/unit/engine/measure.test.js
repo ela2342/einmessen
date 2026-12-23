@@ -13,7 +13,7 @@ import { STRICT_POLICY, createSafetyPolicy, isDeployablePolicy } from '../../../
 import { validateMeasurement } from '../../../src/contracts/measurement.js';
 
 const chans = [{ out: 0, role: 'L' }, { out: 1, role: 'R' }, { out: 2, role: 'Sub', kind: 'sub' }];
-const ctx = { outputLabel: 'BlackHole 16ch (Virtual)', deviceKey: 'k', maxOutChannels: 16 };
+const ctx = { outputLabel: 'BlackHole 16ch (Virtual)', deviceKey: 'k', maxOutChannels: 16, sampleRate: 48000 };
 const armed = (policy) => { const g = new SafetyGovernor(policy ? { policy } : {}); g.arm('k', { topology: simpleTopology() }); return g; };
 
 test('U2 governor: not armed, wrong device, label, channel count, signal type, loop, level, manipulated buffers', () => {

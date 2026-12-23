@@ -37,8 +37,15 @@ test('codes exist in SAFETY_ERROR_CODES (QE #6)', () => {
 
 test('arm refusals: unconfirmed tweeter, HF driver without a lower edge, topology errors, a Proxy (QE #5)', () => {
   const g = new SafetyGovernor();
-  assert.throws(() => g.arm('k', { topology: topo3({ tweeter: { protectionConfirmed: false } }) }), (e) => e.code === 'tweeter-unconfirmed');
-  assert.throws(() => g.arm('k', { topology: topo3({ tweeter: { protectionConfirmed: undefined } }) }), (e) => e.code === 'tweeter-unconfirmed');
+  // E-03b v1.49 (AE): a protectionHpHz that isn't confirmed → 'protection-unconfirmed' for ANY way; 'tweeter-unconfirmed'
+  // stays for a 'high' driver without any value
+  assert.throws(() => g.arm('k', { topology: topo3({ tweeter: { protectionConfirmed: false } }) }), (e) => e.code === 'protection-unconfirmed');
+  assert.throws(() => g.arm('k', { topology: topo3({ tweeter: { protectionConfirmed: undefined } }) }), (e) => e.code === 'protection-unconfirmed');
+  const fullUnconf = topo3(); fullUnconf.drivers[0].protectionHpHz = 100; fullUnconf.drivers[0].protectionConfirmed = false;
+  assert.throws(() => g.arm('k', { topology: fullUnconf }), (e) => e.code === 'protection-unconfirmed', 'a full-range driver with an unconfirmed limit too');
+  const fullConf = topo3(); fullConf.drivers[0].protectionHpHz = 100; fullConf.drivers[0].protectionConfirmed = true;
+  const gc = new SafetyGovernor(); gc.arm('k', { topology: fullConf });
+  assert.equal(gc.requiredHpByOutput()[0], 100, 'v1.48: a confirmed limit raises the stimulus HP whatever the way (owner tops 100 Hz)');
   assert.throws(() => g.arm('k', { topology: topo3({ tweeter: { protectionHpHz: null } }) }), (e) => e.code === 'tweeter-unconfirmed');
   assert.throws(() => g.arm('k', { topology: topo3({ tweeter: { band: { low: null, high: null } } }) }), (e) => e.code === 'unprotected-hf-driver');
   const dup = topo3(); dup.drivers[2].out = 1;                           // QE #1: two drivers on one out = duplicate-output (error)

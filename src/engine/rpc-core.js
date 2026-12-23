@@ -46,7 +46,7 @@ export function createEngineCore() {
 
     /**
      * args: { startFrame, nFrames, port, interimPlan?, excise? } — assembles worklet chunks from `port` ({ frame, data }) until complete.
-     * Rejects with code 'capture-gap' on any gap/overlap (E-17). Resolves { samples, frameGaps, peakDbfs }.
+     * Rejects with code 'capture-gap' on any gap/overlap (E-17), 'capture-late' if its start had passed (D1). Resolves { samples, frameGaps, peakDbfs }.
      */
     capture(id, { startFrame, nFrames, port, interimPlan, excise = null }, progress) {
       return new Promise((resolve, reject) => {
@@ -65,7 +65,9 @@ export function createEngineCore() {
                 for (const ev of evs) progress({ ...ev, type: 'interimUpdate' });
               }
             }
-            else if (data?.type === 'gap') throw Object.assign(new Error(`capture gap at frame ${data.frame} (${data.reason ?? 'missing input'})`), { code: 'capture-gap' });
+            else if (data?.type === 'gap') throw (data.reason === 'registered-late'
+              ? Object.assign(new Error(`capture started late: the recording start had passed (${data.lateFrames ?? '?'} frames) when the audio thread got it; the start was too close to now`), { code: 'capture-late' })
+              : Object.assign(new Error(`capture gap at frame ${data.frame} (${data.reason ?? 'missing input'})`), { code: 'capture-gap' }));
             if (asm.done) {
               const r = asm.result();
               finish(resolve, { ...r, peakDbfs: 20 * Math.log10(Math.max(asm.peak, 1e-12)) });

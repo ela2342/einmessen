@@ -258,8 +258,13 @@ test('D-050: STOP mid-ramp → silence within 50 ms, nothing plays afterwards, t
   assert.ok(w.riseDb <= RATE_DB + ENV_TOL_DB, `rate held up to STOP: +${w.riseDb.toFixed(2)} dB`);
   const top = maxDb(rec.envelope(0));
   assert.ok(top > FLOOR_DBFS + 1 && top < TOP_DBFS - 5, `STOP hit mid-ramp (max ${top.toFixed(2)} dBFS)`);
-  // the trigger is defined in virtual time: 8 s after the ramp program's start frame = 2 s hold + 6 s of ramp (≈ −46.4)
-  assert.ok(Math.abs(top - (FLOOR_DBFS + 0.6 * 6)) < 0.3, `level at STOP ${top.toFixed(2)} ≈ −46.4 dBFS`);
+  // load-independent (worker-engine 2026-12-23: the setInterval poll overshoots under a busy main thread): the level the
+  // envelope oracle recorded at the sim's OWN stop frame must be the maximum played (nothing louder after STOP), and STOP
+  // must have landed inside the ramp (after the −50 hold, before −35)
+  const env0 = rec.envelopeAbs(0), atStop = env0.filter((p) => p.f <= stopFrame).pop();
+  assert.ok(atStop, 'envelope sample at the stop frame');
+  assert.ok(Math.abs(top - atStop.db) <= 0.1, `max ${top.toFixed(2)} = level at STOP ${atStop.db.toFixed(2)} (nothing louder afterwards)`);
+  assert.ok(atStop.db > FLOOR_DBFS + 0.5, `STOP after the −50 hold (${atStop.db.toFixed(2)})`);
   assert.equal(rec.plays.length, 1, 'no program was started after STOP (one ramp program, nothing else)');
   assert.ok(rec.plays.every((p) => p.start < stopFrame), 'no play() scheduled after the STOP frame');
   assert.equal(a.isPlaying, false, 'the adapter is idle');

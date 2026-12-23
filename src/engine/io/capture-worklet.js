@@ -11,7 +11,7 @@ import { CAPTURE_PROCESSOR_NAME, CAPTURE_CHUNK_FRAMES } from './gate-constants.j
 class Stream {
   constructor(port, startFrame = -Infinity, endFrame = Infinity) {
     this.port = port; this.startFrame = startFrame; this.endFrame = endFrame;
-    this.buf = new Float32Array(CAPTURE_CHUNK_FRAMES); this.fill = 0; this.bufFrame = 0;
+    this.buf = new Float32Array(CAPTURE_CHUNK_FRAMES); this.fill = 0; this.bufFrame = 0; this.started = false;
   }
   flush() {
     if (!this.fill) return;
@@ -23,6 +23,11 @@ class Stream {
   feed(x, f) {
     const n = x.length;
     if (f + n <= this.startFrame) return true;
+    if (!this.started && Number.isFinite(this.startFrame) && f > this.startFrame) {
+      // registered after its start had passed (D1): say so precisely instead of a generic gap
+      this.port.postMessage({ type: 'gap', frame: f, reason: 'registered-late', lateFrames: f - this.startFrame }); this.port.close(); return false;
+    }
+    this.started = true;
     if (this.fill > 0 && f !== this.bufFrame + this.fill) this.flush();   // skipped quanta → consumers see the gap
     if (this.fill === 0) this.bufFrame = f;
     for (let i = 0; i < n; i++) this.buf[this.fill++] = x[i];
@@ -61,9 +66,11 @@ class CaptureProcessor extends AudioWorkletProcessor {
       if (data?.type === 'port' && data.role === 'programme') { this.prog?.port.close(); this.prog = new MultiStream(data.port, data.channels); return; }
       if (data?.type === 'end' && data.role === 'programme') { this.prog?.flush(); this.prog?.port.close(); this.prog = null; return; }
       if (data?.type === 'port' && data.role === 'live') { this.live?.port.close(); this.live = new Stream(data.port); }
-      else if (data?.type === 'port') { this.meas?.port.close(); this.meas = new Stream(data.port, data.startFrame, data.endFrame); }
+      else if (data?.type === 'port') { this.meas?.port.close(); this.meas = new Stream(data.port, data.startFrame, data.endFrame); this.meas.id = data.id ?? null; }
       else if (data?.type === 'end' && data.role === 'live') { this.live?.flush(); this.live?.port.close(); this.live = null; }
-      else if (data?.type === 'end') { this.meas?.flush(); this.meas?.port.close(); this.meas = null; }
+      else if (data?.type === 'end') {                                   // CL-1: by id (an 'end' for an older capture never ends a newer one)
+        if (this.meas && (data.id === undefined || data.id === this.meas.id)) { this.meas.port.close(); this.meas = null; }
+      }
     };
   }
   process(inputs) {

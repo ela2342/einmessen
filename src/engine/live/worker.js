@@ -7,7 +7,7 @@ import { LiveCore, PROGRAMME_LAYERS } from './live.js';
 import { ProgrammeCore } from './programme.js';
 import { transferablesOf } from '../rpc-core.js';
 
-let core = null, port = null, prog = null, pport = null, micCal = null;
+let core = null, port = null, prog = null, pport = null, micCal = null, input = null;
 const subs = new Map();
 const isProg = (o) => PROGRAMME_LAYERS.includes(o.layer);
 const emit = (id, ev) => self.postMessage({ id, event: ev }, [...transferablesOf(ev)]);
@@ -17,7 +17,7 @@ self.onmessage = ({ data: m }) => {
       port?.close?.();
       core = new LiveCore({ fs: m.fs, emit, ambientAgeOffsetMs: m.ambientAgeOffsetMs ?? 0 });
       for (const [id, o] of subs) if (!isProg(o)) core.subscribe(id, o);
-      core.setMicCal(micCal); core.link(prog);
+      core.setMicCal(micCal, input); core.link(prog);
       port = m.port;
       port.onmessage = ({ data }) => { if (data?.type === 'chunk') core.push(data.frame, data.data); };
       port.start?.();
@@ -36,7 +36,7 @@ self.onmessage = ({ data: m }) => {
     else if (m.op === 'resetAveraging') core?.resetAveraging(m.id);
     else if (m.op === 'unsubscribe') { subs.delete(m.id); core?.unsubscribe(m.id); prog?.unsubscribe(m.id); }
     else if (m.op === 'reset') { core?.reset(m.layer); if (!m.layer || PROGRAMME_LAYERS.includes(m.layer)) prog?.reset(); }
-    else if (m.op === 'setMicCal') { micCal = m.micCal; core?.setMicCal(m.micCal); }
+    else if (m.op === 'setMicCal') { micCal = m.micCal; input = m.input ?? null; core?.setMicCal(m.micCal, input); }
     else if (m.op === 'captureAmbient') {
       if (!core) { self.postMessage({ reply: m.reply, result: null, error: { code: 'not-open', message: 'no mic stream' } }); return; }
       core.captureAmbient(m.seconds).then((result) => self.postMessage({ reply: m.reply, result }, [...transferablesOf(result)]));

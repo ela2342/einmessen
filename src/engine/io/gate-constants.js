@@ -5,3 +5,10 @@ export const GATE_FADE_MS = 50;        // fade to zero on trip / STOP / disarm (
 export const GATE_PROCESSOR_NAME = 'einmessen-gate';
 export const CAPTURE_PROCESSOR_NAME = 'einmessen-capture';
 export const CAPTURE_CHUNK_FRAMES = 4096;   // 32 render quanta per message (E-17 allows collecting quanta)
+// Capture start lead (live D1, 2026-12-23): the audio thread renders AHEAD of ctx.currentTime as the main thread sees it
+// (by up to one device callback buffer with latencyHint 'playback', ~40–170 ms) and the registration message needs a
+// render quantum or more to arrive. A capture whose start the worklet has already passed can't be served ('capture-late').
+// Every "start as soon as possible" capture starts CAPTURE_LEAD_S ahead (= the playback lead); the WebAudio adapter refuses
+// a start closer than CAPTURE_MIN_LEAD_S up front instead of failing later.
+export const CAPTURE_LEAD_S = 0.3;
+export const CAPTURE_MIN_LEAD_S = 0.15;

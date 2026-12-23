@@ -1,6 +1,6 @@
 // Capture assembly (engine-spec E-17, architecture §1.2): frame-stamped chunks from the capture worklet → one
 // contiguous Float32Array for [startFrame, startFrame + nFrames). Any gap or overlap between consecutive chunks →
-// error 'capture-gap' (abort, never fill with zeros). Pure; runs in the engine worker (and Node tests).
+// error 'capture-gap' (abort, never fill with zeros); a first chunk after the start → 'capture-late'. Pure; runs in the engine worker (and Node tests).
 
 export class CaptureError extends Error {
   constructor(code, message) { super(message ?? code); this.name = 'CaptureError'; this.code = code; }
@@ -39,7 +39,8 @@ export class CaptureAssembler {
     const cut = this.cut, end = this.startFrame + this.nFrames + (cut ? cut.n : 0);   // adapter frames covered
     if (this.nextFrame <= this.startFrame) return;                     // entirely before the capture window
     if (frame > this.startFrame && this.filled === 0 && !this.seen) {
-      this.error = new CaptureError('capture-gap', `capture started late: first chunk at ${frame} > start ${this.startFrame}`);
+      // D1: the capture's start had passed when the audio thread got it (start too close to now) — not a dropout
+      this.error = new CaptureError('capture-late', `capture started late: first chunk at ${frame} > start ${this.startFrame} (${frame - this.startFrame} frames): the start was too close to now`);
       throw this.error;
     }
     this.seen = true;

@@ -17,13 +17,20 @@ test('strict policy is the default and frozen', async () => {
   assert.equal((await loadSafetyPolicy()).policy, STRICT_POLICY, 'Node: always strict');
 });
 
-test('unlock text: valid → owner policy; above −30, unparseable, unknown key, bad field → rejected as a whole', () => {
-  const p = createSafetyPolicy(parseSafetyUnlock('{"capDbfsRms": -30, "channels": [0,1,2,3], "outputLabels": ["USBStreamer"]}'));
-  assert.equal(p.kind, 'owner-unlock'); assert.equal(p.capDbfsRms, -30); assert.ok(isPolicy(p));
-  assert.ok(outputLabelAllowed(p, 'USBStreamer') && !outputLabelAllowed(p, 'USBStreamer 2'));
-  for (const t of ['{"capDbfsRms": -29.9}', '{"capDbfsRms": 0, "channels": [0]}', 'not json', '[]', '{"cap": -35}',
-                   '{"channels": []}', '{"signalTypes": ["sine"]}', '{"capDbfsRms": "loud"}', '{"outputLabels": [""]}'])
+test('D-058 SAFE-1: the unlock path is removed — any unlock text (levels, labels, channels, valid or not) is refused whole; the strict profile is the only deployable policy', async () => {
+  for (const t of ['{"capDbfsRms": -30}', '{"capDbfsRms": -40}', '{"channels": [0,1,2,3]}', '{"outputLabels": ["USBStreamer"]}', 'not json', '{}'])
     assert.throws(() => parseSafetyUnlock(t), (e) => e.code === 'unlock-invalid', t);
+  const lp = await loadSafetyPolicy();
+  assert.equal(lp.policy, STRICT_POLICY); assert.equal(lp.unlockFileIgnored, false);
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../../../src/engine/io/safety-policy.js', import.meta.url), 'utf8');
+  const load = src.slice(src.indexOf('export async function loadSafetyPolicy'), src.indexOf('/** Does the output device label'));
+  assert.match(load, /method: 'HEAD'/, 'only checks existence');
+  assert.doesNotMatch(load, /\.text\(\)|\.json\(\)|JSON\.parse|fromLimits|parseSafetyUnlock/, 'never reads or applies the file');
+  // the QE's test factory stays (never deployable)
+  const p = createSafetyPolicy({ capDbfsRms: -30, channels: [0, 1, 2, 3], outputLabels: ['USBStreamer'] });
+  assert.equal(p.capDbfsRms, -30); assert.ok(isPolicy(p)); assert.ok(outputLabelAllowed(p, 'USBStreamer') && !outputLabelAllowed(p, 'USBStreamer 2'));
+  assert.throws(() => createSafetyPolicy({ capDbfsRms: -19 }), (e) => e.code === 'test-policy-invalid');
   assert.equal(createSafetyPolicy(), STRICT_POLICY);
   assert.throws(() => buildPlan({ channels: chans }, { policy: { ...STRICT_POLICY, capDbfsRms: 0 } }), (e) => e.code === 'invalid-policy');
 });

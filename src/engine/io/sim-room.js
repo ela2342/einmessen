@@ -57,7 +57,7 @@ export function applyBiquad(x, { b, a }) {
  */
 export function channelIR(desc, fs = 48000, seed = 1) {
   if (desc.ir) return Float64Array.from(desc.ir);
-  const n = Math.round((desc.lengthS ?? 0.5) * fs);
+  const n = Math.round((desc.lengthS ?? Math.max(0.5, (desc.delayMs ?? 0) / 1000 + 0.25)) * fs);   // a long chain delay (E-70c v1.51) fits
   let h = delayIR(desc.delayMs * fs / 1000, (desc.gain ?? 1) * (desc.polarity ?? 1), n);
   for (const f of desc.filters ?? []) h = applyBiquad(h, biquad(f.type, f.fHz, f.q ?? Math.SQRT1_2, fs, f.gainDb ?? 0));
   if (desc.tail) {
@@ -88,6 +88,17 @@ export function fftConvolve(x, h) {
   return out;
 }
 
+/**
+ * E-70c (QE): non-stationary room noise. noise.kind 'modulated' { modHz, depthDb } multiplies the noise by
+ * 10^(depthDb/20 · sin(2π·modHz·t)), normalised so the long-term RMS stays rmsDbfs (music/speech-like level swings).
+ */
+export function noiseModulation(cfg, fs) {
+  if (cfg?.kind !== 'modulated') return null;
+  const d = (cfg.depthDb ?? 15) / 20, w = 2 * Math.PI * (cfg.modHz ?? 3) / fs;
+  let s = 0; const K = 4096; for (let i = 0; i < K; i++) s += Math.pow(10, 2 * d * Math.sin(2 * Math.PI * i / K));
+  const norm = 1 / Math.sqrt(s / K);
+  return (j) => norm * Math.pow(10, d * Math.sin(w * j));
+}
 /** Seeded noise of length n with RMS `rms`; color 'white' | 'pink' (spectral 1/f shaping) | 'red' (1/f²). */
 export function coloredNoise(n, rms, color = 'white', seed = 7) {
   const g = gaussian(seed), N = nextPow2(n), re = new Float64Array(N), im = new Float64Array(N);
@@ -144,7 +155,8 @@ export class SimRoom {
     }
     if (this.cfg.noise) {
       const nz = coloredNoise(n, Math.pow(10, this.cfg.noise.rmsDbfs / 20), this.cfg.noise.color ?? 'white', this.cfg.noise.seed ?? 11);
-      for (let j = 0; j < n; j++) mic[j] += nz[j];
+      const mod = noiseModulation(this.cfg.noise, fs);
+      for (let j = 0; j < n; j++) mic[j] += mod ? nz[j] * mod(rStart + j) : nz[j];
     }
     const out = new Float32Array(n);
     for (let j = 0; j < n; j++) out[j] = this.cfg.clip === false ? mic[j] : Math.max(-1, Math.min(1, mic[j]));
@@ -153,8 +165,11 @@ export class SimRoom {
 }
 
 /** Named rooms for `?audio=sim&room=<name>` and tests. Gains keep the mic well below clipping at −35 dBFS. */
+// E-70c EC-1 (identity on coherent band levels): output 2 is the SUB in every built-in room, so it plays like one (2nd-order
+// low-passes at 120 Hz → 1–4 kHz ≥ 10 dB below 40–120 Hz). A full-range channel planned as 'sub' is 'unexpected-speaker'.
+const SUB = Object.freeze([{ type: 'lp', fHz: 120 }, { type: 'lp', fHz: 120 }]);
 export const ROOMS = {
-  ideal: { noise: { rmsDbfs: -100, color: 'white', seed: 1 }, channels: { 0: { delayMs: 10 }, 1: { delayMs: 12.5, gain: 0.8 }, 2: { delayMs: 13.37, gain: 1.5 } } },   // −100 dBFS: passes the WD-2 ambient floor
+  ideal: { noise: { rmsDbfs: -100, color: 'white', seed: 1 }, channels: { 0: { delayMs: 10 }, 1: { delayMs: 12.5, gain: 0.8 }, 2: { delayMs: 13.37, gain: 1.5, filters: SUB } } },   // −100 dBFS: passes the WD-2 ambient floor
   default: {
     driftPpm: 8,
     noise: { rmsDbfs: -80, color: 'pink', seed: 3 },
@@ -164,16 +179,16 @@ export const ROOMS = {
       2: { delayMs: 11.5, gain: 2, filters: [{ type: 'lp', fHz: 120 }, { type: 'lp', fHz: 120 }, { type: 'hp', fHz: 25 }], tail: { rt60S: 0.6, levelDb: -12 } },
     },
   },
-  noisy: { driftPpm: 8, noise: { rmsDbfs: -50, color: 'pink', seed: 4 }, channels: { 0: { delayMs: 10 }, 1: { delayMs: 12.5 }, 2: { delayMs: 13.37 } } },
-  slip: { driftPpm: 8, insertions: [{ atS: 17, samples: -1 }], channels: { 0: { delayMs: 10 }, 1: { delayMs: 12.5 }, 2: { delayMs: 13.37 } } },
-  clip: { channels: { 0: { delayMs: 10, gain: 200 }, 1: { delayMs: 12.5 }, 2: { delayMs: 13.37 } } },
+  noisy: { driftPpm: 8, noise: { rmsDbfs: -50, color: 'pink', seed: 4 }, channels: { 0: { delayMs: 10 }, 1: { delayMs: 12.5 }, 2: { delayMs: 13.37, filters: SUB } } },
+  slip: { driftPpm: 8, insertions: [{ atS: 17, samples: -1 }], channels: { 0: { delayMs: 10 }, 1: { delayMs: 12.5 }, 2: { delayMs: 13.37, filters: SUB } } },
+  clip: { channels: { 0: { delayMs: 10, gain: 200 }, 1: { delayMs: 12.5 }, 2: { delayMs: 13.37, filters: SUB } } },
   silent: { channels: {} },
   // QE (verify E2E): a chain WITHOUT its filters — like ideal, plus a deterministic +10 dB presence bump over ≥ 4 adjacent
   // thirds (≈ 3–6 kHz) on outs 0/1, so a verify run against a prediction from ideal/default is 'verify-implausible'
   unfiltered: { noise: { rmsDbfs: -100, color: 'white', seed: 1 }, channels: {
     0: { delayMs: 10, filters: [{ type: 'peak', fHz: 3300, q: 1.6, gainDb: 8 }, { type: 'peak', fHz: 5400, q: 1.6, gainDb: 8 }] },
     1: { delayMs: 12.5, gain: 0.8, filters: [{ type: 'peak', fHz: 3300, q: 1.6, gainDb: 8 }, { type: 'peak', fHz: 5400, q: 1.6, gainDb: 8 }] },
-    2: { delayMs: 13.37, gain: 1.5 } } },
+    2: { delayMs: 13.37, gain: 1.5, filters: SUB } } },
 };
 
 // ---- incremental rendering (team-lead 2026-12-23: the sim must not block the main thread; < 50 ms per task) ----
@@ -246,7 +261,8 @@ export class MicStream {
     const cfg = this.room.cfg.noise; if (!cfg) return 0;
     const B = 65536, b = Math.floor(j / B);
     if (b !== this.nzBlock) { this.nz = coloredNoise(B, Math.pow(10, cfg.rmsDbfs / 20), cfg.color ?? 'white', (cfg.seed ?? 11) + 7919 * b); this.nzBlock = b; }
-    return this.nz[j - b * B];
+    this.mod ??= noiseModulation(cfg, this.room.fs) ?? false;
+    return this.mod ? this.nz[j - b * B] * this.mod(j) : this.nz[j - b * B];
   }
   produce(upTo, deadline) {
     const end = Math.min(this.n, upTo), out = [];

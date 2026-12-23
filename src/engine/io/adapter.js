@@ -24,6 +24,7 @@ import { verifyRender } from './preview-brand.js';
 import { previewShapeIssue, hpMaskIssue } from './preview-shape.js';
 import { freezeTopology, minHpMap, riskIncrease, hpSatisfies, verifyRouting } from './topology-guard.js';
 import { previewMix, topologyFingerprint } from './preview.js';
+import { SAMPLE_RATES, PERIOD_SAMPLES_BY_RATE } from '../../contracts/constants.js';
 
 export { SafetyError };
 
@@ -107,11 +108,12 @@ export function programFromPlan(plan) {
  * Plain periodic pink noise on ONE output (level check / identify, D-007). durationS ≤ 30. The period is the stimulus
  * generator's (E-03). Fades 50 ms on the master gain.
  */
-export function pinkProgram({ out, levelDbfsRms, durationS, seed = 4242 + 17 * out, sampleRate = 48000, periodSamples = 65536, stimulusHpHz = null, verifyInputId, preHoldS = 0 }) {
+export function pinkProgram({ out, levelDbfsRms, durationS, seed = 4242 + 17 * out, sampleRate = 48000, periodSamples = PERIOD_SAMPLES_BY_RATE[sampleRate], stimulusHpHz = null, verifyInputId, preHoldS = 0 }) {
   if (!(durationS > 0 && durationS <= 30)) throw new SafetyError('duration', 'pink program: durationS must be in (0, 30]');
   if (!(typeof preHoldS === 'number' && preHoldS >= 0 && preHoldS <= MAX_PRE_HOLD_S)) throw new SafetyError('program', `pink program: preHoldS must be 0…${MAX_PRE_HOLD_S} s`);
   if (!Number.isInteger(out) || out < 0) throw new SafetyError('program', 'pink program: out must be an integer ≥ 0');
-  if (sampleRate !== 48000 || periodSamples !== 65536) throw new SafetyError('program', 'pink program: 48 kHz, L = 65536 only');
+  // BUG-055 (D-035): any session rate, the period per rate (65536 at 44.1/48 kHz, 131072 at 96 kHz)
+  if (!SAMPLE_RATES.includes(sampleRate) || periodSamples !== PERIOD_SAMPLES_BY_RATE[sampleRate]) throw new SafetyError('program', `pink program: rate ${sampleRate} / L ${periodSamples} not one of ${SAMPLE_RATES.join('/')} with its period`);
   if (stimulusHpHz !== null && !(typeof stimulusHpHz === 'number' && stimulusHpHz >= 20 && stimulusHpHz <= 10000))
     throw new SafetyError('program', 'pink program: stimulusHpHz must be 20…10000 Hz or null');
   const version = stimulusHpHz !== null ? 2 : 1;                       // E-03b: same rule as the measurement stimulus
@@ -134,7 +136,7 @@ export function pinkProgram({ out, levelDbfsRms, durationS, seed = 4242 + 17 * o
   return { signalType: 'pink', buffers: new Map([[out, buf]]), levelDbfsRms: { [out]: levelDbfsRms }, periodSamples,
            fade: { fadeFrames, fadeInEndFrame: fadeFrames, fadeOutStartFrame: n - fadeFrames, endFrame: n },
            playFrames: n, loop: false, maxDurationS: Math.ceil(durationS) + 1, sampleRate,
-           provenance: { kind: 'pink', out, levelDbfsRms, durationS, seed, stimulusHpHz, ...(verifyInputId !== undefined ? { verifyInputId } : {}),
+           provenance: { kind: 'pink', out, levelDbfsRms, durationS, seed, stimulusHpHz, sampleRate, ...(verifyInputId !== undefined ? { verifyInputId } : {}),
                          ...(preHoldS > 0 ? { preHoldS } : {}) } };
 }
 
@@ -146,10 +148,11 @@ export function pinkProgram({ out, levelDbfsRms, durationS, seed = 4242 + 17 * o
 export function pinkSetProgram({ channels, levelDbfsRms, durationS, sampleRate = 48000, preHoldS = 0 }) {
   if (!Array.isArray(channels) || channels.length < 1 || channels.length > 7) throw new SafetyError('program', 'pink set: 1…7 channels');
   if (!(durationS >= 2 && durationS <= 30)) throw new SafetyError('duration', 'pink set: durationS must be 2…30 s');
-  if (sampleRate !== 48000) throw new SafetyError('program', 'pink set: 48 kHz only');
+  if (!SAMPLE_RATES.includes(sampleRate)) throw new SafetyError('program', `pink set: rate ${sampleRate} not one of ${SAMPLE_RATES.join('/')}`);
   if (!(typeof levelDbfsRms === 'number' && Number.isFinite(levelDbfsRms))) throw new SafetyError('level-missing', 'pink set: levelDbfsRms required');
   if (!(typeof preHoldS === 'number' && preHoldS >= 0 && preHoldS <= MAX_PRE_HOLD_S)) throw new SafetyError('program', `pink set: preHoldS must be 0…${MAX_PRE_HOLD_S} s`);
-  const L = 65536, n = Math.round(durationS * sampleRate), F = Math.round(FADE_S * sampleRate);
+  const L = PERIOD_SAMPLES_BY_RATE[sampleRate], n = Math.round(durationS * sampleRate), F = Math.round(FADE_S * sampleRate);
+  if (n - 2 * F < L) throw new SafetyError('duration', 'pink set: at least one period between the fades');
   const seen = new Set(), chs = [], buffers = new Map(), levels = {};
   for (const c of channels) {
     const out = c?.out, seed = c?.seed ?? 4242 + 17 * out, hp = c?.stimulusHpHz ?? null;
@@ -165,11 +168,11 @@ export function pinkSetProgram({ channels, levelDbfsRms, durationS, sampleRate =
   return { signalType: 'pink', buffers, levelDbfsRms: levels, periodSamples: L,
            fade: { fadeFrames: F, fadeInEndFrame: F, fadeOutStartFrame: n - F, endFrame: n },
            playFrames: n, loop: false, maxDurationS: Math.ceil(durationS) + 1, sampleRate,
-           provenance: { kind: 'pink-set', channels: chs, levelDbfsRms, durationS, ...(preHoldS > 0 ? { preHoldS } : {}) } };
+           provenance: { kind: 'pink-set', channels: chs, levelDbfsRms, durationS, sampleRate, ...(preHoldS > 0 ? { preHoldS } : {}) } };
 }
 
 export const LIVE_TF_MIN_S = 2;              // a chunk holds at least one full steady period between its fades
-export const LIVE_TF_RATES = Object.freeze([44100, 48000]);   // v1: L = 65536 (= the governor's RMS window)
+export const LIVE_TF_RATES = Object.freeze([44100, 48000, 96000]);   // AE (BUG-055): L per rate, 131072 at 96 kHz (E-50…E-57 in s/periods)
 
 /**
  * US-007 live-TF stimulus chunk (architecture §14, engine-spec E-50/E-54): periodic E-03 pink (v2 with stimulusHpHz) on ONE
@@ -179,13 +182,13 @@ export const LIVE_TF_RATES = Object.freeze([44100, 48000]);   // v1: L = 65536 (
  */
 export function liveTfProgram({ out, levelDbfsRms, durationS, seed = 4242 + 17 * out, sampleRate = 48000, stimulusHpHz = null, phaseOffset = 0 }, { continuation = false } = {}) {
   if (!Number.isInteger(out) || out < 0) throw new SafetyError('live-tf-outputs', 'live TF: exactly one output (integer ≥ 0)');
-  if (!LIVE_TF_RATES.includes(sampleRate)) throw new SafetyError('program', `live TF: sample rate ${sampleRate} not supported in v1 (44.1/48 kHz)`);
+  if (!LIVE_TF_RATES.includes(sampleRate)) throw new SafetyError('program', `live TF: sample rate ${sampleRate} not supported (44.1/48/96 kHz)`);
   if (!(typeof durationS === 'number' && durationS >= LIVE_TF_MIN_S && durationS <= MAX_DURATION_S))
     throw new SafetyError('duration', `live TF chunk: durationS must be ${LIVE_TF_MIN_S}…${MAX_DURATION_S} s`);
   if (stimulusHpHz !== null && !(typeof stimulusHpHz === 'number' && stimulusHpHz >= 20 && stimulusHpHz <= 10000))
     throw new SafetyError('program', 'live TF: stimulusHpHz must be 20…10000 Hz or null');
   if (!(typeof levelDbfsRms === 'number' && Number.isFinite(levelDbfsRms))) throw new SafetyError('level-missing', 'live TF: levelDbfsRms required');
-  const L = 65536;
+  const L = PERIOD_SAMPLES_BY_RATE[sampleRate];
   if (!(Number.isInteger(phaseOffset) && phaseOffset >= 0 && phaseOffset < L)) throw new SafetyError('program', 'live TF: phaseOffset must be an integer in [0, L)');
   const n = Math.round(durationS * sampleRate);
   if (n > MAX_DURATION_S * sampleRate) throw new SafetyError('duration', `live TF chunk longer than ${MAX_DURATION_S} s`);
@@ -283,6 +286,7 @@ export class SafetyGovernor {
   describePolicy() {
     const P = this.#policy;
     return Object.freeze({ kind: P.kind, capDbfsRms: P.capDbfsRms, channels: Object.freeze([...P.channels]), signalTypes: Object.freeze([...P.signalTypes]),
+                           sampleRates: Object.freeze([...P.sampleRates]),
                            outputLabelRule: Object.freeze({ patterns: Object.freeze([...P.outputLabelPatterns]), requiredMaxChannelCount: P.requiredMaxChannelCount ?? null }) });
   }
   /**
@@ -439,14 +443,14 @@ export class SafetyGovernor {
       const { out, levelDbfsRms, durationS, seed, stimulusHpHz = null, verifyInputId, preHoldS = 0 } = pv;
       if (typeof levelDbfsRms !== 'number' || levelDbfsRms > this.#policy.capDbfsRms + 1e-9)
         throw new SafetyError('level-above-cap', `pink level ${levelDbfsRms} dBFS RMS > cap ${this.#policy.capDbfsRms}`, { requested: levelDbfsRms, cap: this.#policy.capDbfsRms });
-      return pinkProgram({ out, levelDbfsRms, durationS, seed, stimulusHpHz, verifyInputId, preHoldS });
+      return pinkProgram({ out, levelDbfsRms, durationS, seed, stimulusHpHz, verifyInputId, preHoldS, sampleRate: pv.sampleRate ?? 48000 });
     }
     if (pv.kind === 'pink-set') {
       const { channels, levelDbfsRms, durationS, preHoldS = 0 } = pv;
       if (typeof levelDbfsRms !== 'number' || levelDbfsRms > this.#policy.capDbfsRms + 1e-9)
         throw new SafetyError('level-above-cap', `pink-set level ${levelDbfsRms} dBFS RMS > cap ${this.#policy.capDbfsRms}`, { requested: levelDbfsRms, cap: this.#policy.capDbfsRms });
       if (!Array.isArray(channels)) throw new SafetyError('provenance', 'pink set: channels');
-      return pinkSetProgram({ channels: channels.map((c) => ({ out: c?.out, seed: c?.seed, stimulusHpHz: c?.stimulusHpHz ?? null })), levelDbfsRms, durationS, preHoldS });
+      return pinkSetProgram({ channels: channels.map((c) => ({ out: c?.out, seed: c?.seed, stimulusHpHz: c?.stimulusHpHz ?? null })), levelDbfsRms, durationS, preHoldS, sampleRate: pv.sampleRate ?? 48000 });
     }
     throw new SafetyError('provenance', `unknown provenance ${pv.kind}`);
   }
@@ -462,6 +466,7 @@ export class SafetyGovernor {
     let info;
     try { info = verifyRender(r); } catch (e) { fail('unbranded-render', e.message); }
     const fs = r.sampleRate, n = r.lengthSamples, F = Math.round(FADE_S * fs);
+    if (ctx?.sampleRate === undefined || ctx.sampleRate !== fs) fail('sample-rate', `preview rendered at ${fs} Hz, device at ${ctx?.sampleRate ?? 'an unknown rate'} (BUG-055)`);
     if (this.#topo && r.provenance?.topologyFingerprint !== topologyFingerprint(this.#topo)) fail('preview-binding', 'the render was made for another topology than the governor\'s (RT-1)');
     if (!(program.buffers instanceof Map) || Reflect.apply(Object.getOwnPropertyDescriptor(Map.prototype, 'size').get, program.buffers, []) !== r.buffers.size)
       fail('provenance', 'buffer set does not match the render');
@@ -571,7 +576,9 @@ export class SafetyGovernor {
     const fs = ref.sampleRate, F = Math.round(FADE_S * fs), n = ref.playFrames;
     if (ref.fade.fadeFrames !== F || ref.fade.fadeInEndFrame !== (cont ? 0 : F) || ref.fade.fadeOutStartFrame !== n - F || ref.fade.endFrame !== n)
       fail('fade', `fade must be exactly ${F} frames in and out${cont ? ' (continuation: no fade-in)' : ''}`);
-    if (ref.provenance.kind === 'live-tf' && ctx?.sampleRate !== undefined && ctx.sampleRate !== fs) fail('sample-rate', `live-TF chunk at ${fs} Hz, device at ${ctx.sampleRate} Hz`);
+    // BUG-055 (architect, binding): EVERY program must be at the open device's rate — a 48 kHz program on a 44.1 kHz context
+    // plays 8 % lower in frequency (the E-03b stimulus HP would sit below the protection limit)
+    if (ctx?.sampleRate === undefined || ctx.sampleRate !== fs) fail('sample-rate', `program at ${fs} Hz, device at ${ctx?.sampleRate ?? 'an unknown rate'} (programs must match the open rate)`);
     if (!(ref.maxDurationS > 0 && ref.maxDurationS <= MAX_DURATION_S) || n > ref.maxDurationS * fs) fail('duration', `program longer than ${MAX_DURATION_S} s / maxDurationS`);
 
     for (const [out, buf] of ref.buffers) {

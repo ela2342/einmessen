@@ -9,6 +9,8 @@ export const DESIGN_PRESETS = Object.freeze(['dj', 'dj-lowlatency', 'live', 'cus
 
 /** Design warning/error codes with a contract meaning (architecture §11.2, design-spec F-89); texts live in the UI. */
 export const DESIGN_CODES = Object.freeze({
+  // F-81b (worker-design, D-058): the exported filter passes below a driver's protection limit
+  'music-unprotected': 'warning: a driver with protectionHpHz has an exported filter that passes below it (band.low missing or fc < protectionHpHz)',
   'alignment-manual': 'warning: a driver uses the user-set delay/polarity instead of the scan (F-89)',
   'alignment-low-snr': 'warning: SNR_β (1/12 oct) < 20 dB over > 25 % of the alignment band',
   'alignment-band-empty': 'error: < ½ octave of the alignment band above the valid band and no manual entry',

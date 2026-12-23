@@ -19,6 +19,8 @@
 
 import { pinkProgram, pinkSetProgram, SafetyError, envelopeDbAt, RAMP_FLOOR_DBFS, strictPreambleS, rampFrames } from './io/adapter.js';
 import { CaptureAssembler } from './io/capture-assembler.js';
+import { CAPTURE_LEAD_S } from './io/gate-constants.js';
+import { bandPresence, identityDb, PRESENCE_WINDOW_S, IDENTITY_LOW_HZ, IDENTITY_HIGH_HZ } from './presence.js';
 import { rfft } from './dsp/fft.js';
 import { isVerifyReference, plausibilityRules, checkPlausibility, PLAUSIBILITY } from './verify.js';
 import { NoiseEstimator } from './roomnoise.js';
@@ -28,10 +30,16 @@ export const LADDER_STEP_S = 2, LADDER_GAP_S = 0.5, LADDER_AMBIENT_S = 1;
 export const LADDER_TOP_DBFS = -35, LADDER_PRE_HOLD_S = 2, LADDER_HOLD_S = 2;   // E-70 A0 with ramps
 export const LADDER_CHECK_S = 0.5, LADDER_WINDOW_S = 1;              // streaming checks: every 0.5 s on the last 1 s
 export const LADDER_NO_SIGNAL_RISE_DB = 10, LADDER_NO_SIGNAL_MARGIN_DB = 3;   // E-70b
+// E-70c (v1.43…v1.51): sudden onset > gain rise + 6 dB; identity D = C(40–120) − C(1–4 kHz): sub ≥ +10 dB, mains ≤ +15 dB
+// (AE v1.51: room gain lifts a flat main's bass by up to ~9 dB); the top-hold margin ≥ ambient + 10 dB; a noisy room = the
+// p90 − p10 spread of 0.1 s windows of the 2 s ambient > 6 dB; the ambient = the median of its 0.5 s windows
+export const ONSET_MARGIN_DB = 6, IDENTITY_SUB_MIN_DB = 10, IDENTITY_MAIN_MAX_DB = 15, TOP_MARGIN_DB = 10, NOISY_SPREAD_DB = 6;   // AE v1.51: mains D ≤ +15 (room gain)
+export const LADDER_AMBIENT_E70C_S = 2, AMBIENT_WINDOW_S = 0.5, AMBIENT_SPREAD_WINDOW_S = 0.1;   // spread on 0.1 s windows: speech/music swing faster than 0.5 s
+export const LADDER_CODES = Object.freeze(['chain-too-quiet', 'ladder-no-signal', 'sudden-onset', 'unexpected-speaker', 'noisy-room', 'watchdog-tripped']);
 /** Display (worker-ui): expected ladder duration (s) for n channels under the cap (strictRamp; + the joint step if n > 1). */
 export function ladderDurationS(n, cap = LADDER_TOP_DBFS, fs = 48000) {
   const top = Math.min(LADDER_TOP_DBFS, cap);
-  const step = (sumDbfs) => LADDER_AMBIENT_S + 0.05 + strictPreambleS(sumDbfs, fs, LADDER_PRE_HOLD_S) + LADDER_HOLD_S + 0.3 + LADDER_GAP_S;
+  const step = (sumDbfs) => LADDER_AMBIENT_E70C_S + CAPTURE_LEAD_S + strictPreambleS(sumDbfs, fs, LADDER_PRE_HOLD_S) + LADDER_HOLD_S + 0.3 + LADDER_GAP_S;
   return n * step(top) + (n > 1 ? step(top + 10 * Math.log10(n)) : 0);   // RA-7: the joint step ramps from a −50 dBFS SUM
 }
 export const LADDER_MAX_AGE_MS = 30 * 60 * 1000;                       // AE v1.17
@@ -71,13 +79,18 @@ export function ladderSummary(handle) {
   for (const [out, c] of Object.entries(d.channels)) channels[out] = { kind: c.kind, trimDb: c.trimDb, stimulusHpHz: c.stimulusHpHz,
     refLevelDbfs: c.refLevelDbfs, confirmedDbfs: c.confirmedDbfs ?? null, ambientDbfs: db10(c.ambientMs), steps: c.steps.map((s) => ({ ...s })) };
   return { at: new Date(d.createdAtWallMs).toISOString(), sampleRate: d.sampleRate, deviceKey: d.deviceKey, channels,
-           sets: (d.sets ?? []).map((st) => ({ outs: [...st.outs], levels: { ...st.levels } })) };
+           sets: (d.sets ?? []).map((st) => ({ outs: [...st.outs], levels: { ...st.levels } })), referenceInvalidated: structuredClone(d.referenceInvalidated ?? []) };
 }
 
 function stats(x, fs, band) {
   let ss = 0, pk = 0;
   for (let i = 0; i < x.length; i++) { ss += x[i] * x[i]; const a = Math.abs(x[i]); if (a > pk) pk = a; }
-  const N = 65536, X = rfft(x, N, Math.max(0, x.length - N)), df = fs / N;
+  // Hann-windowed (E-70c, QE v1.51 d): a rectangular window leaks a strong low band (a sub path) into the 200 Hz bins and
+  // made the in-band power of a sub on a main output fluctuate by ±2 dB (false 'ladder-nonlinear'); the window's scale
+  // cancels in the in-band fraction pb/all
+  const off = Math.max(0, x.length - 65536), m = x.length - off, w = new Float64Array(m);
+  for (let i = 0; i < m; i++) w[i] = x[off + i] * (0.5 - 0.5 * Math.cos(2 * Math.PI * (i + 0.5) / m));
+  const N = 65536, X = rfft(w, N), df = fs / N;
   let pb = 0, all = 0;
   for (let k = 1; k < N / 2; k++) { const p = X.re[k] ** 2 + X.im[k] ** 2; all += p; if (k * df >= band[0] && k * df <= band[1]) pb += p; }
   const ms = ss / x.length;
@@ -90,8 +103,8 @@ async function captureWindow(adapter, client, startFrame, nFrames, what = 'captu
     throw Object.assign(new Error(`ladder ${what}: non-integer capture window (start ${startFrame}, frames ${nFrames}, rate ${adapter.openInfo?.sampleRate}); engine modules out of sync (stale cache)?`), { code: 'internal' });
   const { port1, port2 } = new MessageChannel();
   const p = client.capture(startFrame, nFrames, port1);
-  adapter.capture(startFrame, nFrames, port2);
-  return (await p).samples;
+  const cap = adapter.capture(startFrame, nFrames, port2);
+  try { return (await p).samples; } catch (e) { cap?.end?.(); throw e; }   // CL-1: never leave the stream running
 }
 
 const sleepVirtual = (adapter, frames) => new Promise((r) => { const end = adapter.nowFrame() + frames; const t = () => (adapter.nowFrame() >= end ? r() : setTimeout(t, 5)); t(); });
@@ -112,12 +125,15 @@ function streamCapture(adapter, startFrame, nFrames, onData) {
   port1.onmessage = ({ data }) => {
     try {
       if (data?.type === 'chunk') { asm.push(data.frame, data.data); onData(asm.samples, asm.filled); }
-      else if (data?.type === 'gap') throw Object.assign(new Error(`capture gap (${data.reason ?? 'missing input'})`), { code: 'capture-gap' });
+      else if (data?.type === 'gap') throw (data.reason === 'registered-late'
+        ? Object.assign(new Error(`capture started late: the recording start had passed (${data.lateFrames ?? '?'} frames) when the audio thread got it`), { code: 'capture-late' })
+        : Object.assign(new Error(`capture gap (${data.reason ?? 'missing input'})`), { code: 'capture-gap' }));
       if (asm.done) end(settle.resolve, asm.samples);
     } catch (e) { end(settle.reject, e); }
   };
   port1.start?.();
-  adapter.capture(startFrame, nFrames, port2);
+  const cap = adapter.capture(startFrame, nFrames, port2);
+  done.catch(() => cap?.end?.());                                      // CL-1: a cancelled/failed stream ends at the worklet too
   return { done, cancel: () => end(settle.reject, Object.assign(new Error('capture cancelled'), { code: 'aborted' })) };
 }
 
@@ -129,7 +145,7 @@ function streamCapture(adapter, startFrame, nFrames, onData) {
  * An aborted/tripped/refused ladder yields no handle, and every step handle it issued is dead (RA-2: an aborted ramp
  * confirms nothing).
  */
-export async function runLevelLadder({ adapter, client, channels, onStep = () => {}, onRamp = () => {}, signal, plausibility, micCal = null }) {
+export async function runLevelLadder({ adapter, client, channels, onStep = () => {}, onRamp = () => {}, signal, plausibility, micCal = null, gainChangedOuts }) {
   const info = adapter.openInfo, fs = info.sampleRate, policy = adapter.governor.policy, token = adapter.sessionToken;
   if (!token) throw new SafetyError('not-open', 'adapter not open');
   // §13.5 verify ladder (channels carry inputId): plausibility against an engine-issued prediction at −50 dBFS, as its own
@@ -147,18 +163,47 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
   const result = { channels: {}, sets: [] };
   let tripped = null;
   const off = adapter.on('error', (e) => { tripped = e; });
+  // team-lead: the warnings name their output(s): warningOuts { code: [out, …] } (null = the joint step's set)
+  const warnings = [], warningOuts = {}, e70 = {}, referenceInvalidated = [];
+  const warn = (code, out) => { if (!warnings.includes(code)) warnings.push(code); const l = (warningOuts[code] ??= []); if (!l.includes(out)) l.push(out); };
   const fail = (code, message, ch, levelDbfs) => {
     for (const h of issued) data.get(h).dead = true;
-    return { ok: false, code, message, channel: ch?.out ?? null, levelDbfs: levelDbfs ?? null };
+    if (ch && e70[ch.out]) { e70[ch.out].verdict = e70[ch.out].verdict ?? code; e70[ch.out].confirmed = false; }
+    return { ok: false, code, message, channel: ch?.out ?? null, levelDbfs: levelDbfs ?? null, warnings: [...warnings], warningOuts: structuredClone(warningOuts), channels: structuredClone(e70),
+             referenceInvalidated: structuredClone(referenceInvalidated) };
   };
+  // AD §40 AG-2: "I changed the amplifier gain" for exactly these outputs — an option of THIS run only (never persisted),
+  // only while armed; AG-3: recorded as referenceInvalidated { out, by, at } in the result and the summary
+  if (gainChangedOuts !== undefined) {
+    if (!Array.isArray(gainChangedOuts) || !gainChangedOuts.every((o) => channels.some((c) => c.out === o)))
+      return { ok: false, code: 'ladder-options-invalid', message: 'gainChangedOuts must list outputs of this ladder', channel: null, levelDbfs: null };
+    if (!adapter.governor.armed) return { ok: false, code: 'not-armed', message: 'gainChangedOuts only within the current arming', channel: null, levelDbfs: null };
+    for (const o of new Set(gainChangedOuts)) referenceInvalidated.push({ out: o, by: 'gain-changed', at: new Date().toISOString() });
+  }
   let stepIndex = 0;
-  const ambientOf = async (band) => stats(await captureWindow(adapter, client, adapter.nowFrame() + Math.round(0.05 * fs), Math.round(LADDER_AMBIENT_S * fs), 'ambient'), fs, band);
+  // E-70c: the ambient = the median of the 0.5 s windows of 2 s of silence; their spread > 6 dB → 'noisy-room'
+  const ambientOf = async (band, out = null) => {
+    const x = await captureWindow(adapter, client, adapter.nowFrame() + Math.round(CAPTURE_LEAD_S * fs), Math.round(LADDER_AMBIENT_E70C_S * fs), 'ambient');
+    const w = Math.round(AMBIENT_WINDOW_S * fs), wins = [];
+    for (let o = 0; o + w <= x.length; o += w) wins.push(stats(x.subarray(o, o + w), fs, band));
+    const med = (v) => { const a = [...v].sort((p, q) => p - q); return a[Math.floor(a.length / 2)]; };
+    // the spread on a 20 Hz high-passed copy (2 × 1st order): sub-audio drift/rumble isn't "music or talking"
+    const ws = Math.round(AMBIENT_SPREAD_WINDOW_S * fs), dbs = [], hpA = Math.exp(-2 * Math.PI * 20 / fs), h = new Float64Array(x.length);
+    for (let pass = 0, src = x; pass < 2; pass++, src = h) { let px = 0, py = 0; for (let i = 0; i < src.length; i++) { const v = src[i]; py = hpA * (py + v - px); px = v; h[i] = py; } }
+    for (let o = 0; o + ws <= h.length; o += ws) { let e = 0; for (let i = o; i < o + ws; i++) e += h[i] * h[i]; dbs.push(db10(e / ws)); }
+    const sorted = [...dbs].sort((p, q) => p - q), pct = (q) => sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))];
+    const spreadDb = pct(0.9) - pct(0.1);                                  // AE: p90 − p10 (stationary LF rumble scatters max − min)
+    const ms = med(wins.map((q) => q.ms)), inBand = med(wins.map((q) => q.inBand));
+    const noisy = spreadDb > NOISY_SPREAD_DB;
+    if (noisy) warn('noisy-room', out);
+    return { ms, inBand, rmsDbfs: db10(ms), peakDbfs: Math.max(...wins.map((q) => q.peakDbfs)), spreadDb, noisy };
+  };
 
   /**
    * One ramp program (E-70): out(s) at `top`, hold at the governor's start level, ramp, hold at top. Streams the mic and
-   * stops at the first implausible reading. → { holdStart, holdTop } (stats) or { failed }.
+   * stops at the first implausible reading (E-70b/E-70c). → { holdStart, holdTop, verdict, … } or { failed }.
    */
-  const rampStep = async ({ chs, band, amb, verifyCh = null, onHoldStart = null }) => {
+  const rampStep = async ({ chs, band, amb, verifyCh = null, onHoldStart = null, chanRes = null }) => {
     if (signal?.aborted) return { failed: fail('aborted', 'ladder stopped', chs[0], null) };
     const joint = chs.length > 1;
     const prog = joint
@@ -170,38 +215,119 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
                                        index: stepIndex, verify, probe: false, ramp: true, joint, preHoldS: LADDER_PRE_HOLD_S, expected: null, used: false, dead: false, confirm: result });
     issued.push(stepHandle);
     const pb = adapter.play(prog, { ladder: stepHandle });
-    const env = pb.envelope ?? null, P = pb.preambleFrames ?? 0, N = pb.durationFrames, F = Math.round(0.05 * fs);
+    const env = pb.envelope ?? null, P = pb.preambleFrames ?? 0, N = pb.durationFrames, F = Math.round(0.05 * fs), L = prog.periodSamples;
     const levelAt = (k) => top + envelopeDbAt(env, k);                  // the loudest output's level at program frame k
+    // E-70c v1.51: the mic hears the output `delay` frames later (chain latency up to 1.5 s): mic windows are compared
+    // with the gain that was PLAYED delay earlier; the delay comes from the correlation (first at the end of the hold)
+    let delay = 0;
+    const heardAt = (k) => levelAt(k - delay);
     const holdA = env ? [F + Math.round(0.5 * fs), env.rampStartFrame] : null;             // hold at the start level
     const holdB = [P + Math.round(0.5 * fs), N - F];                                       // hold at the top
-    const W = Math.round(LADDER_WINDOW_S * fs), C = Math.round(LADDER_CHECK_S * fs);
+    const W = Math.round(LADDER_WINDOW_S * fs), C = Math.round(LADDER_CHECK_S * fs), CW = Math.round(PRESENCE_WINDOW_S * fs);
+    // E-70c: the PLAYED stimulus (sum of the outputs' periodic buffers × the governor's envelope; the fade only lowers)
+    const bufs = [...prog.buffers.values()];
+    const sumBuf = new Float32Array(L);                                 // one period of the summed outputs
+    for (const b of bufs) for (let i = 0; i < L; i++) sumBuf[i] += b[i];
+    const refAt = { fill(k0, out) {                                     // gain re-evaluated every 64 frames (≤ 0.001 dB at 0.6 dB/s)
+      for (let j0 = 0; j0 < out.length; j0 += 64) {
+        const kc = k0 + j0, g = kc < 0 || kc >= N ? 0 : Math.pow(10, envelopeDbAt(env, kc) / 20);
+        for (let j = j0; j < Math.min(out.length, j0 + 64); j++) {
+          const k = k0 + j;
+          out[j] = k < 0 || k >= N ? 0 : sumBuf[(((k - P) % L) + L) % L] * g * (k < F ? k / F : 1);
+        }
+      }
+    } };
+    const kind = joint ? 'set' : (chs[0].kind ?? 'main');
+    const bandsFor = joint ? { in: [40, 5000] } : kind === 'sub' ? { in: BANDS.sub, low: IDENTITY_LOW_HZ, high: IDENTITY_HIGH_HZ } : { in: BANDS.main, low: IDENTITY_LOW_HZ, high: IDENTITY_HIGH_HZ };
+    const presenceAt = (x, b) => bandPresence(x.subarray(Math.max(0, b - CW), b), Math.max(0, b - CW), refAt, fs, bandsFor);
+    const noisy = !!amb.noisy;
+    const cr = chanRes ?? {};
+    cr.slopeCheck = noisy ? 'correlation' : 'energy';
     let nextCheck = W, why = null, noSignalChecked = !env || levelAt(env.rampEndFrame) < RAMP_FLOOR_DBFS + LADDER_NO_SIGNAL_RISE_DB;
-    const hist = [];
-    let holdStart = null;
+    const hist = [], chunks = [];                                        // chunks: 0.5 s broadband power, for sudden-onset
+    let holdStart = null, lastFilled = 0, lastX = null, lastPres = null, hadPeak = false;
+    const stopWith = (code, message, lv) => { why = { code, message, lv }; };
+    // ≤ one window per task (team-lead: no main-thread task > 50 ms): a backlog continues in the next task
+    let pending = false;
     const check = (x, filled) => {
+      lastX = x; lastFilled = filled;
+      if (pending) return;
+      checkOne(x, filled);
+      if (!why && filled >= nextCheck) { pending = true; setTimeout(() => { pending = false; check(lastX, lastFilled); }, 0); }
+    };
+    const checkOne = (x, filled) => {
       // worker-ui: the start hold's result as soon as its window is captured (not only after the whole program)
-      if (holdA && !holdStart && filled >= holdA[1]) { holdStart = stats(x.subarray(holdA[0], holdA[1]), fs, band); try { onHoldStart?.(top + env.startDb, holdStart); } catch { /* a display callback never stops the ladder */ } }
-      while (!why && filled >= nextCheck) {
+      if (holdA && !holdStart && filled >= holdA[1]) {
+        holdStart = stats(x.subarray(holdA[0], holdA[1]), fs, band);
+        const ph = presenceAt(x, holdA[1]);
+        if (ph.in.present) delay = ph.in.lagFrames;
+        else if (!joint) warn('silent-at-start', chs[0].out);              // E-70c: info only
+        try { onHoldStart?.(top + env.startDb, holdStart); } catch { /* a display callback never stops the ladder */ }
+      }
+      for (let once = 0; once < 1 && !why && filled >= nextCheck; once++) {
         const a = nextCheck - W, b = nextCheck; nextCheck += C;
         if (signal?.aborted) { why = { code: 'aborted', message: 'ladder stopped' }; break; }
-        const st = stats(x.subarray(a, b), fs, band), lv = levelAt((a + b) / 2), sig = Math.max(st.inBand - amb.inBand, 0);
+        const st = stats(x.subarray(a, b), fs, band), lv = heardAt((a + b) / 2), sig = Math.max(st.inBand - amb.inBand, 0);
         const phase = env && b <= env.rampStartFrame ? 'hold' : env && (a + b) / 2 < env.rampEndFrame ? 'ramp' : 'top';
         onRamp({ out: joint ? null : chs[0].out, outs: chs.map((c) => c.out), levelDbfs: lv, rmsDbfs: st.rmsDbfs, peakDbfs: st.peakDbfs, phase });
-        if (st.peakDbfs >= -10) { why = { code: 'ladder-peak', message: `mic peak ${st.peakDbfs.toFixed(1)} dBFS ≥ −10 at ${lv.toFixed(1)} dBFS`, lv }; break; }
-        if (st.rmsDbfs > -25) { why = { code: 'ladder-loud', message: `mic RMS ${st.rmsDbfs.toFixed(1)} dBFS > −25 at ${lv.toFixed(1)} dBFS`, lv }; break; }
-        if (!noSignalChecked && lv >= RAMP_FLOOR_DBFS + LADDER_NO_SIGNAL_RISE_DB) {
-          noSignalChecked = true;                                        // E-70b: once, at floor + 10 dB
-          if (sig < amb.inBand * Math.pow(10, LADDER_NO_SIGNAL_MARGIN_DB / 10)) { why = { code: 'ladder-no-signal', message: `no signal at ${lv.toFixed(1)} dBFS (in-band < ambient + ${LADDER_NO_SIGNAL_MARGIN_DB} dB): check routing (E-70b)`, lv }; break; }
+        if (st.peakDbfs >= -10) { stopWith('ladder-peak', `mic peak ${st.peakDbfs.toFixed(1)} dBFS ≥ −10 at ${lv.toFixed(1)} dBFS`, lv); break; }
+        if (st.rmsDbfs > -25) { stopWith('ladder-loud', `mic RMS ${st.rmsDbfs.toFixed(1)} dBFS > −25 at ${lv.toFixed(1)} dBFS`, lv); break; }
+        // E-70c sudden onset: the latest 0.5 s vs the 0.5 s one second earlier, broadband (noisy room: the coherent in-band level)
+        const seg = stats(x.subarray(b - C, b), fs, band), lvSeg = heardAt(b - C / 2);
+        chunks.push({ ms: seg.ms, lv: lvSeg, a: b - C });
+        const pres = (lv >= RAMP_FLOOR_DBFS + LADDER_NO_SIGNAL_RISE_DB - 1e-9 || noisy) ? presenceAt(x, b) : null;
+        if (pres) { lastPres = pres; if (pres.in.present) { hadPeak = true; delay = pres.in.lagFrames; } }
+        if (chunks.length >= 3 && !noisy && chunks[chunks.length - 3].a >= delay + F) {
+          const old = chunks[chunks.length - 3], rise = db10(seg.ms) - db10(old.ms), gRise = lvSeg - old.lv;
+          if (rise > gRise + ONSET_MARGIN_DB) { stopWith('sudden-onset', `the speaker came on abruptly (+${rise.toFixed(1)} dB within 1 s at ${lv.toFixed(1)} dBFS)`, lv); break; }
         }
-        if (sig >= 10 * amb.inBand) {                                    // slope over the last 3 dB of gain
-          let ref = null;
-          for (const h of hist) if (h.sig >= 10 * amb.inBand && Math.abs(h.lv - (lv - 3)) <= 0.31 && (!ref || Math.abs(h.lv - (lv - 3)) < Math.abs(ref.lv - (lv - 3)))) ref = h;
-          if (ref) {
-            const d = db10(sig) - db10(ref.sig), dG = lv - ref.lv;
-            if (d > dG + 2 || d < dG - 2) { why = { code: 'ladder-nonlinear', message: `+${dG.toFixed(1)} dB of gain gave ${d.toFixed(1)} dB at the mic (expected ${(dG - 2).toFixed(1)}…${(dG + 2).toFixed(1)})`, lv }; break; }
+        if (noisy && pres?.in.present) {
+          const prevC = hist.findLast?.((h) => h.cIn !== undefined) ?? [...hist].reverse().find((h) => h.cIn !== undefined);
+          if (prevC && pres.in.levelDbfs - prevC.cIn > (lv - prevC.lv) + ONSET_MARGIN_DB) { stopWith('sudden-onset', `the speaker came on abruptly (+${(pres.in.levelDbfs - prevC.cIn).toFixed(1)} dB at ${lv.toFixed(1)} dBFS)`, lv); break; }
+        }
+        // E-70b/E-70c at floor + 10 dB: presence by correlation in the expected band
+        if (!noSignalChecked && lv >= RAMP_FLOOR_DBFS + LADDER_NO_SIGNAL_RISE_DB - 1e-9) {
+          noSignalChecked = true;
+          if (!pres?.in.present) { stopWith('ladder-no-signal', `nothing from this speaker reaches the mic at ${lv.toFixed(1)} dBFS (no correlation with the test signal, E-70b/c)`, lv); break; }
+        }
+        // EC-1 identity on coherent levels, every check from −40 on (D = C(40–120 Hz) − C(1–4 kHz))
+        if (!joint && pres && pres.in.present) {
+          const D = identityDb(pres);
+          cr.cInDb = pres.in.levelDbfs; cr.cOutDb = kind === 'sub' ? (pres.high.present ? pres.high.levelDbfs : null) : (pres.low.present ? pres.low.levelDbfs : null);
+          if (D !== null && (kind === 'sub' ? D < IDENTITY_SUB_MIN_DB : D > IDENTITY_MAIN_MAX_DB)) {
+            stopWith('unexpected-speaker', `the sound at this output doesn't match its speaker type (${kind}): C(40–120 Hz) − C(1–4 kHz) = ${D.toFixed(1)} dB`, lv); break;
           }
         }
-        hist.push({ lv, sig });
+        // slope over the last 3 dB of gain: energy (quiet room) or the coherent in-band level (EC-2, noisy room)
+        if (!noisy && sig >= 10 * amb.inBand) {
+          let ref = null;
+          for (const h of hist) if (h.a >= delay + F && h.sig >= 10 * amb.inBand && Math.abs(h.lv - (lv - 3)) <= 0.31 && (!ref || Math.abs(h.lv - (lv - 3)) < Math.abs(ref.lv - (lv - 3)))) ref = h;
+          if (ref && a >= delay + F) {
+            const d = db10(sig) - db10(ref.sig), dG = lv - ref.lv;
+            if (d > dG + 2 || d < dG - 2) {
+              // classify: a narrow in-band skirt (e.g. a sub on a main output) makes the energy slope noisy — if the coherent
+              // identity is violated, that's the cause
+              const pi = pres ?? (joint ? null : presenceAt(x, b)), Di = pi?.in.present ? identityDb(pi) : null;
+              if (Di !== null && (kind === 'sub' ? Di < IDENTITY_SUB_MIN_DB : Di > IDENTITY_MAIN_MAX_DB)) { stopWith('unexpected-speaker', `the sound at this output doesn't match its speaker type (${kind}): C(40–120 Hz) − C(1–4 kHz) = ${Di.toFixed(1)} dB`, lv); break; }
+              stopWith('ladder-nonlinear', `+${dG.toFixed(1)} dB of gain gave ${d.toFixed(1)} dB at the mic (expected ${(dG - 2).toFixed(1)}…${(dG + 2).toFixed(1)})`, lv); break;
+            }
+          }
+        }
+        if (noisy && pres) {
+          if (pres.in.present) {
+            let ref = null;
+            for (const h of hist) if (h.cIn !== undefined && Math.abs(h.lv - (lv - 3)) <= 0.31 && (!ref || Math.abs(h.lv - (lv - 3)) < Math.abs(ref.lv - (lv - 3)))) ref = h;
+            if (ref) {
+              const d = pres.in.levelDbfs - ref.cIn, dG = lv - ref.lv;
+              if (d > dG + 2 || d < dG - 2) { stopWith('ladder-nonlinear', `+${dG.toFixed(1)} dB of gain gave ${d.toFixed(1)} dB of coherent level (noisy room, expected ${(dG - 2).toFixed(1)}…${(dG + 2).toFixed(1)})`, lv); break; }
+            }
+          } else if (hadPeak) {
+            // EC-2: the rise can no longer be checked → never continue rising unchecked (stop; the AE's 10 s hold is not built yet)
+            cr.slopeCheck = 'holding';
+            stopWith('noisy-room', `the rise can't be checked while the room is this noisy (${lv.toFixed(1)} dBFS): pause the noise and repeat`, lv); break;
+          }
+        }
+        hist.push({ a, lv, sig, ...(pres?.in.present ? { cIn: pres.in.levelDbfs } : {}) });
       }
       if (why) { try { pb.stop(); } catch { /* stopped */ } cap.cancel(); }
     };
@@ -210,19 +336,37 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
     catch (e) { pb.stop(); throw e; }
     const [x, how] = await Promise.all([cap.done.catch((e) => e), pb.done]);
     const lvNow = why?.lv ?? null;
-    if (tripped) return { failed: fail('watchdog-tripped', tripped.message, chs[0], lvNow) };
-    if (why) return { failed: fail(why.code, why.message, joint ? null : chs[0], lvNow) };
+    if (tripped) {
+      // E-70c: the watchdog (second line) stopped it; classify a sudden onset from the mic captured up to the trip
+      const onset = !joint && lastX ? onsetBefore(lastX, lastFilled, heardAt) : null;
+      if (onset) { cr.verdict = 'sudden-onset'; return { failed: fail('sudden-onset', `the speaker came on abruptly (+${onset.riseDb.toFixed(1)} dB within 1 s at ${onset.lv.toFixed(1)} dBFS; the watchdog stopped it)`, chs[0], onset.lv) }; }
+      return { failed: fail('watchdog-tripped', tripped.message, chs[0], lvNow) };
+    }
+    if (why) { cr.verdict = why.code; return { failed: fail(why.code, why.message, joint ? null : chs[0], lvNow) }; }
     if (signal?.aborted) return { failed: fail('aborted', 'ladder stopped', chs[0], null) };
     if (how !== 'ended' || !(x instanceof Float32Array)) return { failed: fail('aborted', 'ladder step did not complete', chs[0], null) };
     if (holdA && !holdStart) holdStart = stats(x.subarray(holdA[0], holdA[1]), fs, band);
     const holdTop = stats(x.subarray(holdB[0], holdB[1]), fs, band);
-    return { holdStart, holdTop, startLevel: env ? top + env.startDb : top };
+    const presTop = presenceAt(x, holdB[1]);
+    return { holdStart, holdTop, presTop, startLevel: env ? top + env.startDb : top };
+  };
+
+  /** E-70c: a broadband rise > gain rise + 6 dB within 1 s in the last 1.5 s before `filled` (watchdog-trip classification). */
+  const onsetBefore = (x, filled, levelAt) => {
+    const C = Math.round(LADDER_CHECK_S * fs);
+    for (let b = filled; b - 3 * C >= 0 && b > filled - 3 * C; b -= Math.round(C / 4)) {
+      const now = stats(x.subarray(b - C, b), fs, [20, 20000]), old = stats(x.subarray(b - 3 * C, b - 2 * C), fs, [20, 20000]);
+      const rise = db10(now.ms) - db10(old.ms), gRise = levelAt(b - C / 2) - levelAt(b - 2.5 * C);
+      if (rise > gRise + ONSET_MARGIN_DB) return { riseDb: rise, lv: levelAt(b - C / 2) };
+    }
+    return null;
   };
 
   try {
+   try {
     for (const ch of channels) {
       const band = BANDS[ch.kind] ?? BANDS.main;
-      const amb = await ambientOf(band);
+      const amb = await ambientOf(band, ch.out);
       if (amb.rmsDbfs < LADDER_AMBIENT_FLOOR_DBFS)                     // WD-2: digital loopback or dead input
         return fail('ladder-no-acoustic-input', `input isn't acoustic (ambient ${amb.rmsDbfs.toFixed(1)} dBFS < ${LADDER_AMBIENT_FLOOR_DBFS}): digital loopback or dead input?`, ch, null);
       const r = { kind: ch.kind, trimDb: ch.trimDb ?? 0, stimulusHpHz: ch.stimulusHpHz ?? null, ambientMs: amb.ms, ambientInBand: amb.inBand,
@@ -257,7 +401,7 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
         const route = adapter.governor.verifyRouting(ch.inputId);
         const probeHp = route && route.feedsHigh && !route.onlyHf ? route.probeHpHz : null;
         const hp = probeHp ?? (ch.stimulusHpHz ?? null);
-        const ambX = await captureWindow(adapter, client, adapter.nowFrame() + Math.round(0.05 * fs), Math.round(PLAUSIBILITY.ambientS * fs), 'verify ambient');
+        const ambX = await captureWindow(adapter, client, adapter.nowFrame() + Math.round(CAPTURE_LEAD_S * fs), Math.round(PLAUSIBILITY.ambientS * fs), 'verify ambient');
         const ambEst = new NoiseEstimator({ fs, bands: 3, micCal }); ambEst.push(ambX);
         const ambient = ambEst.result().spectrum;
         const levels = plausibility.retryInconclusive === true ? steps.filter((l) => l <= PLAUSIBILITY.maxRetryLevelDbfs) : [steps[0]];
@@ -276,10 +420,20 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
         await sleepVirtual(adapter, Math.round(LADDER_GAP_S * fs));
       }
       const rec = (level, st) => { const step = { levelDbfs: level, rmsDbfs: st.rmsDbfs, peakDbfs: st.peakDbfs, inBandDbfs: db10(Math.max(st.inBand - amb.inBand, 1e-300)) }; r.steps.push(step); onStep({ out: ch.out, ...step }); };
-      const res = await rampStep({ chs: [ch], band, amb, verifyCh: verify ? ch : null, onHoldStart: rec });   // the start hold: reported when it ends
+      e70[ch.out] = { verdict: null, marginDb: null, cInDb: null, cOutDb: null, slopeCheck: amb.noisy ? 'correlation' : 'energy', confirmed: false };
+      const res = await rampStep({ chs: [ch], band, amb, verifyCh: verify ? ch : null, onHoldStart: rec, chanRes: e70[ch.out] });   // the start hold: reported when it ends
       if (res.failed) return res.failed;
       rec(top, res.holdTop);
-      if (res.holdTop.inBand - amb.inBand < 10 * amb.inBand) return fail('ladder-no-signal', 'no signal at the top level: check routing (A0)', ch, top);
+      // E-70c verdict at the top hold: correlation decides "present", the energy margin its size
+      const cr = e70[ch.out], marginDb = db10(Math.max(res.holdTop.inBand - amb.inBand, 1e-300) / amb.inBand);
+      cr.marginDb = marginDb;
+      if (res.presTop.in.present) { cr.cInDb = res.presTop.in.levelDbfs; if (res.presTop.low && res.presTop.high) cr.cOutDb = ch.kind === 'sub' ? (res.presTop.high.present ? res.presTop.high.levelDbfs : null) : (res.presTop.low.present ? res.presTop.low.levelDbfs : null); }
+      if (!res.presTop.in.present) return fail('ladder-no-signal', `nothing from this speaker reaches the mic at ${top} dBFS (no correlation with the test signal): check routing, the amplifier and the speaker connection`, ch, top);
+      if (marginDb < TOP_MARGIN_DB) {
+        referenceInvalidated.push({ out: ch.out, by: 'chain-too-quiet', at: new Date().toISOString() });   // EC-3
+        return fail('chain-too-quiet', `at the highest allowed level this speaker is only ${marginDb.toFixed(1)} dB above the room noise: raise the amplifier gain for this speaker (or move the mic closer) and repeat the level check`, ch, top);
+      }
+      cr.verdict = 'ok'; cr.confirmed = true;
       r.refLevelDbfs = top; r.pBroadband = Math.max(res.holdTop.ms - amb.ms, 0);
       r.confirmedDbfs = top;                                             // RA-2: confirmed by a completed ramp + hold
       await sleepVirtual(adapter, Math.round(LADDER_GAP_S * fs));
@@ -291,15 +445,21 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
       const res = await rampStep({ chs: channels, band, amb });
       if (res.failed) return res.failed;
       const pSet = Math.max(res.holdTop.ms - amb.ms, 0);
-      if (pSet < 10 * amb.ms && res.holdTop.inBand - amb.inBand < 10 * amb.inBand) return fail('ladder-no-signal', 'no signal from the channel set at the top level: check routing (E-70a)', null, top);
+      if (!res.presTop.in.present) return fail('ladder-no-signal', 'no signal from the channel set at the top level (no correlation): check routing (E-70a/c)', null, top);
       result.sets.push({ outs: channels.map((c) => c.out), levels: Object.fromEntries(channels.map((c) => [c.out, top])), pBroadband: pSet, rmsDbfs: res.holdTop.rmsDbfs });
       await sleepVirtual(adapter, Math.round(LADDER_GAP_S * fs));
     } else if (channels.length === 1) result.sets.push({ outs: [channels[0].out], levels: { [channels[0].out]: top }, pBroadband: result.channels[channels[0].out].pBroadband });
     if (adapter.sessionToken !== token) return fail('ladder-stale', 'the audio session changed during the ladder', null, null);
     const handle = issue('run', { kind: 'run', token, deviceKey: adapter.deviceKey(), sampleRate: fs, policy, verify,
-                                 outs: new Set(channels.map((c) => c.out)), channels: result.channels, sets: result.sets, createdAtMs: now(), createdAtWallMs: Date.now() });   // expiry: monotonic; display: wall clock
+                                 outs: new Set(channels.map((c) => c.out)), channels: result.channels, sets: result.sets, createdAtMs: now(), createdAtWallMs: Date.now(),
+                                 referenceInvalidated: structuredClone(referenceInvalidated) });   // expiry: monotonic; display: wall clock
     for (const h of issued) data.get(h).dead = true;                  // step handles end with the ladder
-    return { ok: true, handle, summary: ladderSummary(handle) };
+    return { ok: true, code: null, handle, summary: ladderSummary(handle), warnings: [...warnings], warningOuts: structuredClone(warningOuts), channels: structuredClone(e70), referenceInvalidated: structuredClone(referenceInvalidated) };
+   } catch (e) {
+    // QE: a capture that fails anywhere (ambient, hold, plausibility) is RETURNED like every ladder failure, never thrown
+    if (e?.code === 'capture-late' || e?.code === 'capture-gap') return fail(e.code, e.message, null, null);
+    throw e;
+   }
   } finally { off(); }
 }
 

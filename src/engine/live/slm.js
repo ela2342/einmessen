@@ -1,6 +1,7 @@
 // Sound level meter (architecture §13.1, AE ruling): weighted per-sample signal, exponential time weighting F (125 ms)
 // / S (1 s), Leq since reset, rolling Leq_T (T = 1/5/15/30/60 min) from a ring of 1 s Leq values, LCpeak (C-weighted
-// SAMPLE peak since reset). Levels in dBFS (E-01: sample RMS). SPL is not derived here (OI-1 open). The SLM ignores
+// SAMPLE peak since reset). Levels in dBFS (E-01: sample RMS); E-80: read({ splOffsetDb }) adds the SPL values (display
+// only; the offset comes from cal.js splCalibration, ONE rule). The SLM ignores
 // the mic cal frequency curve in v1 (≤ 0.5 dB on A/C-weighted programme, AE). Pure; Node-testable.
 
 import { WeightingFilter } from './weighting.js';
@@ -45,19 +46,26 @@ export class SoundLevelMeter {
     this.ms = ms;
   }
   /** Rolling Leq over the last T minutes (partial: fewer seconds available so far). */
-  leqT(minutes) {
-    const want = minutes * 60, have = Math.min(want, this.secCount);
+  leqT(minutes) { return this.leqS(minutes * 60); }
+  /** Rolling Leq over the last S whole seconds (E-80: the 10 s LCeq readout for the SPL verification). */
+  leqS(seconds) {
+    const want = seconds, have = Math.min(want, this.secCount);
     if (!have) return { dbfs: -Infinity, partial: true };
     let s = 0;
     for (let i = 1; i <= have; i++) s += this.sec[(this.secHead - i + this.sec.length) % this.sec.length];
     return { dbfs: db10(s / have), partial: have < want };
   }
-  read() {
+  read({ splOffsetDb = null, splStatus = null, splWarnings = [] } = {}) {
     const leqT = {};
     for (const m of LEQ_T_MIN) leqT[m] = this.leqT(m);
-    return { weighting: this.weighting, timeWeighting: this.timeWeighting, levelDbfs: db10(this.ms),
+    const leq10s = this.leqS(10), level = db10(this.ms), leq = db10(this.n ? this.sum / this.n : 0), lcpeak = this.peak > 0 ? 20 * Math.log10(this.peak) : -Infinity;
+    const o = Number.isFinite(splOffsetDb) ? splOffsetDb : null;
+    const spl = o === null ? null : { levelDb: level + o, leqDb: leq + o, leq10sDb: leq10s.dbfs + o, leq10sPartial: leq10s.partial, lcpeakDb: lcpeak + o,
+                                      leqT: Object.fromEntries(Object.entries(leqT).map(([k, v]) => [k, { db: v.dbfs + o, partial: v.partial }])) };
+    return { leq10sDbfs: leq10s.dbfs, leq10sPartial: leq10s.partial, splStatus: o === null ? null : splStatus, splWarnings: [...splWarnings], spl,
+             weighting: this.weighting, timeWeighting: this.timeWeighting, levelDbfs: db10(this.ms),
              leqDbfs: db10(this.n ? this.sum / this.n : 0), leqT, lcpeakDbfs: this.peak > 0 ? 20 * Math.log10(this.peak) : -Infinity,
              peakRecentDbfs: (() => { let m = this.segPeak; for (const v of this.seg) if (v > m) m = v; return m > 0 ? 20 * Math.log10(m) : -Infinity; })(),
-             peakKind: 'sample', splOffsetDb: null, calibrated: false };
+             peakKind: 'sample', splOffsetDb: o, calibrated: false };
   }
 }

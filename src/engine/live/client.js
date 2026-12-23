@@ -10,10 +10,13 @@ import { audioMode } from '../io/audio-mode.js';
 const AMBIENT_AGE_MS = ambientAgeFromSearch(globalThis.location?.search ?? '', audioMode());
 import { ProgrammeCore } from './programme.js';
 
+const inputOf = (adapter) => ({ label: adapter.openInfo?.inputLabel ?? null, channel: adapter.openInfo?.micChannel ?? 0 });
+
 export function createLive({ mode = 'worker' } = {}) {
   let nextId = 1;
   const cbs = new Map(), opts = new Map(), oneShots = new Map();
   let worker = null, core = null, prog = null, micCal = null, offState = null, fs = null, progInfo = null;
+  let input = null;                                                    // E-80: { label, channel } of the attached mic (SPL verification binding)
 
   const deliver = (id, ev) => cbs.get(id)?.(ev);
   if (mode === 'worker') {
@@ -27,10 +30,10 @@ export function createLive({ mode = 'worker' } = {}) {
   const isProg = (o) => PROGRAMME_LAYERS.includes(o.layer);
   function start(port, rate) {
     fs = rate;
-    if (worker) { worker.postMessage({ op: 'start', fs: rate, port, ambientAgeOffsetMs: AMBIENT_AGE_MS }, [port]); if (micCal) worker.postMessage({ op: 'setMicCal', micCal }); return; }
+    if (worker) { worker.postMessage({ op: 'start', fs: rate, port, ambientAgeOffsetMs: AMBIENT_AGE_MS }, [port]); if (micCal) worker.postMessage({ op: 'setMicCal', micCal, input }); return; }
     core = new LiveCore({ fs: rate, emit: deliver, ambientAgeOffsetMs: AMBIENT_AGE_MS });
     for (const [id, o] of opts) if (!isProg(o)) core.subscribe(id, o);
-    core.setMicCal(micCal);
+    core.setMicCal(micCal, input);
     core.link(prog);
     port.onmessage = ({ data }) => { if (data?.type === 'chunk') core.push(data.frame, data.data); };
     port.start?.();
@@ -80,8 +83,11 @@ export function createLive({ mode = 'worker' } = {}) {
       return off;
     },
     reset(layer) { if (worker) worker.postMessage({ op: 'reset', layer }); else { core?.reset(layer); if (!layer || PROGRAMME_LAYERS.includes(layer)) prog?.reset(); } },
-    /** Mic cal for SPL (splOffsetDb stays null until OI-1). RTA data stays raw (calibrated: false). */
-    setMicCal(m) { micCal = m ?? null; if (worker) worker.postMessage({ op: 'setMicCal', micCal }); else core?.setMicCal(micCal); },
+    /**
+     * Mic cal: the RTA applies its curve per bin; the SLM gets the E-80 SPL offset (cal.js splCalibration: provisional from
+     * the Sens Factor, or micCal.splVerified when it matches this cal AND the attached input). Display only.
+     */
+    setMicCal(m) { micCal = m ?? null; if (worker) worker.postMessage({ op: 'setMicCal', micCal, input }); else core?.setMicCal(micCal, input); },
     /** Room noise for programme-diff rule (b): AmbientCapture after `seconds` of mic stream (store it in the session). */
     /** opts.signal (AbortSignal): Esc/STOP → resolves promptly with { cancelled: true }; the held ambient stays as it was. */
     captureAmbient(seconds = 10, { signal } = {}) {
@@ -103,13 +109,13 @@ export function createLive({ mode = 'worker' } = {}) {
     attach(adapter) {
       offState?.();
       const onState = (st) => {
-        if (st === 'open') start(adapter.livePort(), adapter.openInfo.sampleRate);
+        if (st === 'open') { input = inputOf(adapter); start(adapter.livePort(), adapter.openInfo.sampleRate); }
         else if (st === 'closed') { stopProgramme(); stop(); }
         else if (st === 'programme-open') startProgramme(adapter.programmePort(), adapter.programmeInfo);
         else if (st === 'programme-closed') stopProgramme();
       };
       offState = adapter.on('state', onState);
-      if (adapter.openInfo) start(adapter.livePort(), adapter.openInfo.sampleRate);
+      if (adapter.openInfo) { input = inputOf(adapter); start(adapter.livePort(), adapter.openInfo.sampleRate); }
       if (adapter.programmeInfo) startProgramme(adapter.programmePort(), adapter.programmeInfo);
       return () => { offState?.(); offState = null; stopProgramme(); stop(); };
     },

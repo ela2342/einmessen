@@ -68,7 +68,7 @@ test('the governor refuses a non-finite sample through the RMS rule alone (indep
 
 test('accept/refuse at the cap boundary is unchanged: + 0.009 dB passes, + 0.011 dB is refused (scaled pink)', () => {
   const g = new SafetyGovernor(); g.arm('k', { topology: simpleTopology() });
-  const ctx = { outputLabel: 'BlackHole 16ch', deviceKey: 'k', maxOutChannels: 16 };
+  const ctx = { outputLabel: 'BlackHole 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: 48000 };
   const base = pinkProgram({ out: 0, levelDbfsRms: -35, durationS: 3 });
   const b = base.buffers.get(0), F = 2400;
   const w = maxWindowRmsDbfs(b, F, b.length - F);

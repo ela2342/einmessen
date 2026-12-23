@@ -14,7 +14,7 @@ import { SAFETY_ERROR_CODES } from '../../src/contracts/safety.js';
 import { armQe } from '../lib/topology.js';
 
 const LOCAL = fileURLToPath(new URL('../../local/', import.meta.url));
-const CTX = { outputLabel: 'BlackHole 16ch', deviceKey: 'qe-dev', maxOutChannels: 16 };
+const CTX = { outputLabel: 'BlackHole 16ch', deviceKey: 'qe-dev', maxOutChannels: 16, sampleRate: 48000 };   // BUG-055: the rate is part of every check
 const CH3 = [{ out: 0, role: 'L', kind: 'main' }, { out: 1, role: 'R', kind: 'main' }, { out: 2, role: 'Sub', kind: 'sub' }];
 
 function armed(policy) { const g = new SafetyGovernor(policy ? { policy } : {}); armQe(g, CTX.deviceKey); return g; }
@@ -91,12 +91,16 @@ test('SP-1 / ?audio=live guard in Node: the WebAudio adapter is refused outright
   assert.ok('audio-mode' in SAFETY_ERROR_CODES);
 });
 
-test('unlock parser (strings only, never a file): above −30 or unparseable → rejected as a whole', () => {
-  for (const t of ['{"capDbfsRms": -29.9}', '{"capDbfsRms": 0}', '{"capDbfsRms": "loud"}', 'not json', '[]', '{"cap": -40}',
-                   '{"capDbfsRms": -32, "extra": 1}', '{"signalTypes": ["sine"]}', '{"channels": []}']) {
-    rejects(() => parseSafetyUnlock(t), 'unlock-invalid', `unlock ${t}`);
+test('D-058 SAFE-1: no unlock content is accepted any more, not even the formerly valid −30 — every text → unlock-invalid', () => {
+  for (const t of ['{"capDbfsRms": -30}', '{"capDbfsRms": -32}', '{"capDbfsRms": -35}', '{"capDbfsRms": -40}', '{"outputLabels": ["BlackHole 16ch"]}', '{"channels": [0, 1, 2]}', '{"capDbfsRms": -29.9}', '{"capDbfsRms": 0}',
+                   '{"capDbfsRms": "loud"}', 'not json', '[]', '{}', '', '{"signalTypes": ["sine"]}', '{"channels": []}']) {
+    let code = 'accepted', msg = '';
+    try { parseSafetyUnlock(t); } catch (e) { code = e.code ?? e.name; msg = e.message; }
+    assert.equal(code, 'unlock-invalid', `unlock ${JSON.stringify(t)} must be refused`);
+    assert.match(msg, /no longer supported|D-058/, `the refusal names D-058 (${msg})`);
   }
-  assert.deepEqual(parseSafetyUnlock('{"capDbfsRms": -30}'), { capDbfsRms: -30 });
+  // and the default policy stays the strict one (cap −35 in force until E-90/D-056 lands)
+  assert.equal(createSafetyPolicy(), STRICT_POLICY);
 });
 
 test('SP-2 provenance: hand-built or altered buffers are refused', () => {
@@ -124,6 +128,14 @@ test('SP-3 fade and schedule: fade 0, 1 sample, ≠ 50 ms, manipulated playFrame
   rejects(() => g.check({ ...clone(base), playFrames: base.playFrames + 48000 }, CTX), 'fade', 'playFrames + 1 s');
   rejects(() => g.check({ ...clone(base), periodSamples: base.periodSamples * 64 }, CTX), 'provenance', 'periodSamples × 64');
   rejects(() => plan3({ tFadeS: 0.001 }), ['fade', 'tfade', 'plan', 'fade-s'], 'buildPlan with a 1 ms fade');
+});
+
+test('BUG-055: check() refuses a ctx without a sample rate and any program whose rate differs from the context', () => {
+  const g = armed(), prog = programFromPlan(plan3());
+  const { sampleRate, ...noRate } = CTX;
+  rejects(() => g.check(prog, noRate), 'sample-rate', 'ctx without sampleRate');
+  for (const r of [44100, 96000, 47999, 0, NaN, '48000']) rejects(() => g.check(prog, { ...CTX, sampleRate: r }), 'sample-rate', `ctx rate ${r} ≠ program 48000`);
+  assert.ok(g.check(prog, CTX), 'matching 48000 passes');
 });
 
 test('SP-8 narrow band / sine-like stimulus refused', () => {

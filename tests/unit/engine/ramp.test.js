@@ -239,7 +239,9 @@ test('E-70 ladder: per channel one 0.6 dB/s ramp −50 → −35 with 2 s holds,
   assert.ok(Math.abs(plays[3].ramp.fromDbfs - (-50 - 10 * Math.log10(3))) < 1e-9, 'RA-7: the joint step starts at −54.8 per channel');
   assert.ok(ramps.length > 4 * 50, `streaming checks: ${ramps.length}`);
   assert.ok(ramps.some((x) => x.phase === 'hold') && ramps.some((x) => x.phase === 'ramp') && ramps.some((x) => x.phase === 'top'));
-  assert.ok(Math.abs(ladderDurationS(3) - (4 * 30.5 + 8)) < 2, `display duration ${ladderDurationS(3)}`);
+  // display duration = the programs actually scheduled + per step 2 s ambient + 0.3 s capture lead + 0.3 s play lead + 0.5 s gap
+  const progS = plays.reduce((t, e) => t + (e.endFrame - e.startFrame) / 48000, 0);
+  assert.ok(Math.abs(ladderDurationS(3) - (progS + plays.length * (2 + 0.3 + 0.3 + 0.5))) < 0.2, `display ${ladderDurationS(3)} vs ${progS} + steps`);
   assert.deepEqual(r.summary.sets.map((s) => s.outs), [[0, 1, 2]]);
 });
 

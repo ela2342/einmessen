@@ -116,7 +116,8 @@ export function buildPlan(partial, opts = {}) {
 /**
  * Required stimulus protection HP for a topology driver (engine-spec E-03b, architecture §11.2): mandatory if
  * way ∈ {mid, high} or the driver's lower crossover ≥ 500 Hz → max(protectionHpHz, lowerXo/2); a 'high' (or 'mid')
- * driver without a lower edge → PlanError('unprotected-hf-driver'); otherwise the user's protectionHpHz or null.
+ * driver without a lower edge → PlanError('unprotected-hf-driver'); otherwise the user's protectionHpHz or null — for EVERY
+ * way (E-03b v1.48: a confirmed protectionHpHz always counts; an unconfirmed one refuses the arming, topology-guard v1.49).
  */
 export function requiredStimulusHpHz(driver, topology) {
   const edges = new Map((topology?.edges ?? []).map((e) => [e.id, e]));

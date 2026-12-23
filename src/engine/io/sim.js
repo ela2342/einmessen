@@ -29,7 +29,7 @@ function pinkGen(seed, color = 'pink') {
 
 /**
  * opts: { room: name | SimRoom config, governor, speed (virtual s per real s, default 50), outputLabel ('BlackHole 16ch'),
- *         inputLabel, dropChunkAtS (capture-gap injection, S11b), maxOutChannels (16), sampleRate (48000),
+ *         inputLabel, dropChunkAtS (capture-gap injection, S11b), captureLatencyS (D1: late worklet registration), maxOutChannels (16), sampleRate (48000),
  *         liveStream: 'real' (default: indicative mic at real-time rate on its own clock) | 'audio' (US-007: every frame,
  *           stamped on the adapter's audio clock, through the room IRs with global mic drift/insertions),
  *         liveDropAtS (live-stream gap injection, relative to livePort() creation),
@@ -64,6 +64,7 @@ export function createSimAdapter(opts = {}) {
   const liveTimers = new Set();
   let prog = null;                                                     // §13.2 programme input (analysis only)
   const continuations = new WeakMap();                                 // CC-2: handle → { pb, used } (adapter-private)
+  const activeCaptures = new Set();                                   // CL-1 (test hook)
 
   /**
    * E-14b in the sim: the same Watchdog as the gate, fed in virtual time with an estimate of the mic for this playback
@@ -276,7 +277,16 @@ export function createSimAdapter(opts = {}) {
 
   const meters = new Set();
 
-  const nowFrame = () => (open ? Math.floor((Date.now() - t0Real) / 1000 * speed * fs) : 0);
+  // AD §41 CL-2: the virtual clock is STABLE within one task, like AudioContext.currentTime seen from the main thread
+  // (it only moves between tasks). So "now + lead" computed and registered in the same task keeps exactly its lead,
+  // whatever the load (the sim's speed× virtual time no longer turns main-thread work into lost lead).
+  let clockCache = null;
+  const nextTask = globalThis.setImmediate ?? ((f) => setTimeout(f, 0));
+  const nowFrame = () => {
+    if (!open) return 0;
+    if (clockCache === null) { clockCache = Math.floor((Date.now() - t0Real) / 1000 * speed * fs); nextTask(() => { clockCache = null; }); }
+    return clockCache;
+  };
 
   const adapter = {
     kind: 'sim', governor,
@@ -398,7 +408,19 @@ export function createSimAdapter(opts = {}) {
       // never to an earlier, already finished (e.g. Esc-stopped level check) playback.
       const seqAtCreate = playSeq, activeAtCreate = new Set(history.filter((p) => !p.finished).map((p) => p.seq));
       const mine = () => history.filter((p) => (p.seq > seqAtCreate || activeAtCreate.has(p.seq)) && p.startFrame < end && p.startFrame + p.durationFrames > startFrame);
-      const done = new Promise((resolve) => {
+      // D1 test hook: opts.captureLatencyS models the live worklet getting the registration that much later (audio thread
+      // ahead of the main thread + message delay); a start it has already passed → 'registered-late', like capture-worklet.js
+      const servable = nowFrame() + Math.round((opts.captureLatencyS ?? 0) * fs);
+      if (opts.captureLatencyS && startFrame < servable) {
+        setTimeout(() => port.postMessage({ type: 'gap', frame: servable, reason: 'registered-late', lateFrames: servable - startFrame }), 0);
+        return { done: Promise.resolve(), end() {} };
+      }
+      let ended = false, resolveOuter = null;
+      const rec = {};
+      activeCaptures.add(rec);
+      const done = new Promise((resolve0) => {
+        const resolve = () => { activeCaptures.delete(rec); resolve0(); };
+        resolveOuter = resolve;
         // BUG-016: stream in VIRTUAL real time. The mic signal is rendered once, on the first tick after creation (by then
         // the measurement's playback is scheduled), and posted chunk by chunk as the virtual clock passes each chunk end,
         // so interim events (D-040) arrive during the run. A stop of one of its playbacks → gap (abort), as before.
@@ -407,6 +429,7 @@ export function createSimAdapter(opts = {}) {
         let stream = null, next = 0, pbsAtRender = null, buf = new Float32Array(nFrames), have = 0;
         const dropAt = opts.dropChunkAtS != null ? Math.round(opts.dropChunkAtS * fs) : null;
         const tick = () => {
+          if (ended) { resolve(); return; }                                // CL-1: ended by its owner (abort)
           if (!open) { port.postMessage({ type: 'gap', frame: 0, reason: 'closed' }); resolve(); return; }   // adapter closed mid-capture
           const pbs = mine();
           const stopped = pbs.find((p) => p.stopFrame != null && p.stopFrame < end);
@@ -432,8 +455,13 @@ export function createSimAdapter(opts = {}) {
         };
         setTimeout(timed(tick), 0);
       });
-      return { done };
+      // CL-1: end() stops this capture now (abort paths), nothing more is posted
+      return { done, end() { if (!ended) { ended = true; try { port.close?.(); } catch { /* closed */ } resolveOuter?.(); } } };
     },
+    /** CL-1: end a capture early (same as capture(...).end()). */
+    endCapture(cap) { cap?.end?.(); },
+    /** Test hook (CL-1): number of captures still running. */
+    get activeCaptureCount() { return activeCaptures.size; },
 
     /**
      * Live-analysis port: real-time-rate simulated mic (room noise + the playing buffers scaled by each channel's gain,

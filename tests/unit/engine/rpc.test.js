@@ -11,7 +11,7 @@ import { buildProgram, fadeGainAt, timeline } from '../../../src/engine/stimulus
 import { SimRoom } from '../../../src/engine/io/sim-room.js';
 import { validateMeasurement } from '../../../src/contracts/measurement.js';
 
-test('E-17 capture assembler: chunks before start discarded, contiguous fill, gap/overlap/late start → capture-gap', () => {
+test('E-17 capture assembler: chunks before start discarded, contiguous fill, gap/overlap → capture-gap, late start → capture-late', () => {
   const a = new CaptureAssembler(1000, 300);
   const chunk = (f, n) => Float32Array.from({ length: n }, (_, i) => f + i);
   a.push(872, chunk(872, 128));  // ends at 1000
@@ -26,7 +26,7 @@ test('E-17 capture assembler: chunks before start discarded, contiguous fill, ga
   c.push(900, chunk(900, 128));
   assert.throws(() => c.push(1000, chunk(1000, 128)), (e) => e.code === 'capture-gap' && /overlap/.test(e.message));
   const d = new CaptureAssembler(1000, 300);
-  assert.throws(() => d.push(1010, chunk(1010, 128)), (e) => e.code === 'capture-gap');
+  assert.throws(() => d.push(1010, chunk(1010, 128)), (e) => e.code === 'capture-late');   // D1: a late start is its own code
 });
 
 test('inline engine client: analyse → Measurement (status ok, absolute timing, refs)', async () => {

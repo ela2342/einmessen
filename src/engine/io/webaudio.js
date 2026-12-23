@@ -19,15 +19,15 @@ import { SafetyGovernor, liveTfProgram, MAX_DURATION_S, LIVE_TF_MIN_S } from './
 import { resolveLadderWatch, ladderConfirmation } from '../ladder.js';
 import { watchSpec } from './watchdog.js';
 import { SafetyError } from './safety-error.js';
-import { outputLabelAllowed, isDeployablePolicy, micInputAllowed, programmeInputAllowed } from './safety-policy.js';
+import { outputLabelAllowed, isDeployablePolicy, micInputAllowed, programmeInputAllowed, sampleRateAllowed, KNOWN_SAMPLE_RATES } from './safety-policy.js';
 import { assertAdapterAllowed } from './audio-mode.js';
 import { assertLiveVerifyAllowed } from './verify-gate.js';
 import { playingEvent, notPlayingEvent } from './playing-event.js';
-import { GATE_HEARTBEAT_MS, GATE_PROCESSOR_NAME, CAPTURE_PROCESSOR_NAME, GATE_FADE_MS } from './gate-constants.js';
+import { GATE_HEARTBEAT_MS, GATE_PROCESSOR_NAME, CAPTURE_PROCESSOR_NAME, GATE_FADE_MS, CAPTURE_MIN_LEAD_S } from './gate-constants.js';
 
-const FS = 48000;
 const T_STOP = GATE_FADE_MS / 1000;
 const continuations = new WeakMap();                                   // CC-2: handle → { chunk, used } (module-private)
+let captureSeq = 0;                                                    // CL-1: measurement-stream ids (worklet 'end' by id)
 
 async function acquireLock(name) {
   if (!navigator.locks?.request) throw new SafetyError('audio-lock', 'Web Locks API unavailable: cannot guarantee a single audio instance');
@@ -47,6 +47,9 @@ async function acquireLock(name) {
 export function createWebAudioAdapter(opts = {}) {
   assertAdapterAllowed('webaudio');                                    // ?audio=live only (AD §17), before anything else
   const governor = opts.governor ?? new SafetyGovernor();
+  // BUG-055 (D-035, architect §11.2): the session rate = the AudioContext's, set in open() (the device's own rate by
+  // default), allowed by the policy's sampleRates; every program must match it (governor)
+  let FS = 0;
   const listeners = { state: new Set(), error: new Set(), devicechange: new Set(), playing: new Set(), permissionchange: new Set() };
   const emit = (ev, x) => { for (const cb of listeners[ev]) { try { cb(x); } catch (e) { console.error(e); } } };
   let s = null;                 // open state
@@ -99,7 +102,12 @@ export function createWebAudioAdapter(opts = {}) {
                outputs: devs.filter((d) => d.kind === 'audiooutput').map((d) => ({ id: d.deviceId, label: d.label })) };
     },
 
-    async open({ outputId, inputId, micChannel = 0 } = {}) {
+    /**
+     * open({ outputId, inputId, micChannel, sampleRate: 'device' (default: the output device's own rate) | number (tests:
+     * request exactly that rate) }). The rate must be one of the policy's sampleRates (strict: 48 kHz), else 'sample-rate'.
+     */
+    async open({ outputId, inputId, micChannel = 0, sampleRate = 'device' } = {}) {
+      if (sampleRate !== 'device' && !KNOWN_SAMPLE_RATES.includes(sampleRate)) throw new SafetyError('sample-rate', `sampleRate must be 'device' or one of ${KNOWN_SAMPLE_RATES.join('/')}`);
       if (!(Number.isInteger(micChannel) && micChannel >= 0)) throw new SafetyError('input-channels-unavailable', 'micChannel must be an integer ≥ 0');
       assertAdapterAllowed('webaudio');                                // re-checked before any AudioContext/getUserMedia/enumerateDevices
       if (s) throw new Error('adapter already open');
@@ -119,10 +127,13 @@ export function createWebAudioAdapter(opts = {}) {
         if (why) throw new SafetyError('input-not-allowed', why);
         if (!out) throw new SafetyError('sink-not-verified', 'output device not found (no fallback)');
         if (!outputLabelAllowed(governor.policy, out.label)) throw new SafetyError('output-not-allowed', `output "${out.label}" not allowed by the ${governor.policy.kind} policy`);
-        try { ctx = new AudioContext({ sampleRate: FS, latencyHint: 'playback', sinkId: outputId }); }
+        try { ctx = new AudioContext({ ...(sampleRate === 'device' ? {} : { sampleRate }), latencyHint: 'playback', sinkId: outputId }); }
         catch (e) { throw new SafetyError('sink-not-verified', `AudioContext with sinkId failed (${e.message}); refusing (no fallback)`); }
         if (ctx.sinkId !== outputId) throw new SafetyError('sink-not-verified', `context plays to "${ctx.sinkId || 'default'}", not the selected output; refusing`);
-        if (ctx.sampleRate !== FS) throw new SafetyError('sample-rate', `AudioContext runs at ${ctx.sampleRate} Hz, need 48000 (E-02)`);
+        if (sampleRate !== 'device' && ctx.sampleRate !== sampleRate) throw new SafetyError('sample-rate', `AudioContext runs at ${ctx.sampleRate} Hz, requested ${sampleRate}`);
+        if (!KNOWN_SAMPLE_RATES.includes(ctx.sampleRate) || !sampleRateAllowed(policy, ctx.sampleRate))
+          throw new SafetyError('sample-rate', `the device runs at ${ctx.sampleRate} Hz; the ${policy.kind} policy allows ${policy.sampleRates.map((r) => `${r / 1000} kHz`).join(', ')} (set the device's rate in the OS audio settings)`);
+        FS = ctx.sampleRate;
         const maxOut = ctx.destination.maxChannelCount;
         if (policy.requiredMaxChannelCount != null && maxOut !== policy.requiredMaxChannelCount)
           throw new SafetyError('channel-count', `output reports ${maxOut} channels, the ${policy.kind} policy requires ${policy.requiredMaxChannelCount} (D-026)`);
@@ -133,7 +144,7 @@ export function createWebAudioAdapter(opts = {}) {
         // mic: raw (E-16)
         stream = await navigator.mediaDevices.getUserMedia({ audio: {
           deviceId: inputId ? { exact: inputId } : undefined, echoCancellation: false, noiseSuppression: false,
-          autoGainControl: false, channelCount: { ideal: micChannel + 1 }, sampleRate: FS } });
+          autoGainControl: false, channelCount: { ideal: micChannel + 1 } } });   // no rate constraint: the browser resamples to the context (E-16 'mic-resampled')
         const track = stream.getAudioTracks()[0], st = track.getSettings();
         if ((st.channelCount ?? 1) <= micChannel) throw new SafetyError('input-channels-unavailable', `the mic device delivers ${st.channelCount ?? 1} channel(s); mic channel ${micChannel + 1} is not available`);
         // WD-2 (AD §22): under the policy's micInputRule an unreported deviceId counts as unverified
@@ -142,7 +153,7 @@ export function createWebAudioAdapter(opts = {}) {
         // SP-6: the three processing flags must be REPORTED as false (absent/unknown → refuse). E-16 v1.9: no mic rate
         // constraint (a differing rate → warning 'mic-resampled' on the measurement).
         const rawInputOk = st.echoCancellation === false && st.noiseSuppression === false && st.autoGainControl === false;
-        if (!rawInputOk) throw new SafetyError('raw-input-not-confirmed', `input processing not off or rate ≠ 48 kHz: ${JSON.stringify(st)}`);
+        if (!rawInputOk) throw new SafetyError('raw-input-not-confirmed', `input processing (echo cancellation, noise suppression, auto gain) not reported off: ${JSON.stringify(st)}`);
         await ctx.audioWorklet.addModule(new URL('./gate-worklet.js', import.meta.url));
         await ctx.audioWorklet.addModule(new URL('./capture-worklet.js', import.meta.url));
         const disc = { channelCount: nOut, channelCountMode: 'explicit', channelInterpretation: 'discrete' };
@@ -327,7 +338,7 @@ export function createWebAudioAdapter(opts = {}) {
       if (shared && playing) throw new SafetyError('busy', 'the mic stream is re-opened with more channels: not while playing');
       const need = Math.max(...channels, shared ? s.micChannel : 0) + 1;
       const stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: { exact: inputId }, echoCancellation: false, noiseSuppression: false,
-        autoGainControl: false, channelCount: { ideal: Math.max(2, need) }, sampleRate: FS } });
+        autoGainControl: false, channelCount: { ideal: Math.max(2, need) } } });
       try {
         const track = stream.getAudioTracks()[0], st = track.getSettings();
         if (st.deviceId !== undefined && st.deviceId !== inputId) throw new SafetyError('input-not-verified', 'the opened programme input is not the selected device');
@@ -384,13 +395,25 @@ export function createWebAudioAdapter(opts = {}) {
 
     capture(startFrame, nFrames, port) {
       if (!s) throw new SafetyError('not-open', 'adapter not open');
-      s.capture.port.postMessage({ type: 'port', port, startFrame, endFrame: startFrame + nFrames }, [port]);
-      const ctx = s.ctx;
+      // D1: the worklet runs ahead of ctx.currentTime as seen here; a start inside that lead can't be served → refuse now
+      const lead = startFrame - Math.round(s.ctx.currentTime * FS);
+      if (lead < Math.round(CAPTURE_MIN_LEAD_S * FS)) {
+        try { port.postMessage({ type: 'gap', frame: startFrame, reason: 'registered-late', lateFrames: -lead }); port.close?.(); } catch { /* consumer gone */ }
+        throw Object.assign(new Error(`capture start only ${(lead / FS * 1000).toFixed(0)} ms ahead (< ${CAPTURE_MIN_LEAD_S * 1000} ms): the audio thread may already be past it`), { code: 'capture-late' });
+      }
+      const id = ++captureSeq;
+      s.capture.port.postMessage({ type: 'port', id, port, startFrame, endFrame: startFrame + nFrames }, [port]);
+      const ctx = s.ctx, sess = s;
+      let t = null, resolveDone;
       const done = new Promise((resolve) => {
-        const t = setInterval(() => { if (!s || ctx.currentTime * FS >= startFrame + nFrames + 4096) { clearInterval(t); resolve(); } }, 100);
+        resolveDone = resolve;
+        t = setInterval(() => { if (!s || ctx.currentTime * FS >= startFrame + nFrames + 4096) { clearInterval(t); resolve(); } }, 100);
       });
-      return { done };
+      // CL-1 (AD §41): end() closes exactly this worklet stream now (abort paths); a later capture is never touched
+      return { done, end() { clearInterval(t); if (s === sess) s.capture.port.postMessage({ type: 'end', id }); resolveDone(); } };
     },
+    /** CL-1: end a capture early (same as capture(...).end()). */
+    endCapture(cap) { cap?.end?.(); },
 
     meter(cb) {
       if (!s) throw new SafetyError('not-open', 'adapter not open');

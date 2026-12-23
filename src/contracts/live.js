@@ -41,7 +41,13 @@ export const LIVE_LAYER_NAMES = Object.freeze(['slm', 'rta', 'programme-rta', 'p
  * @property {Object<string, {dbfs: number, partial: boolean}>} leqT
  * @property {number} lcpeakDbfs
  * @property {number} peakRecentDbfs
- * @property {number|null} splOffsetDb
+ * @property {number|null} splOffsetDb  E-80: dB to add to the (un-calibrated) dBFS values; null = dBFS only
+ * @property {'provisional'|'verified'|null} splStatus
+ * @property {string[]} splWarnings  'mic-gain-mismatch' | 'mic-gain-unknown' | 'spl-verification-other-cal' | 'spl-verification-other-input'
+ * @property {number} leq10sDbfs  Leq over the last 10 s (the LCeq readout with weighting C)
+ * @property {boolean} leq10sPartial
+ * @property {null|{levelDb: number, leqDb: number, leq10sDb: number, leq10sPartial: boolean, lcpeakDb: number,
+ *                  leqT: Object<string, {db: number, partial: boolean}>}} spl  display only; every safety value stays dBFS
  */
 
 /**
