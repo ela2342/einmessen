@@ -133,10 +133,10 @@ test('guide scenarios (§10.3.1): S2 quick re-check and S3 verify change only th
   const mlp = base().session.positions.find((p) => p.isMlp).id;
   assert.match(nextGuide(st()).text, /^Next: place the mic at P1/, 'S1 (default): the full setup flow');
   const g2 = nextGuide(st({ guideScenario: 'S2' }));
-  assert.equal(g2.text, `Next: re-measure the head position (${mlp}) to compare with the stored take.`); assert.equal(g2.action.route, 'measure');
+  assert.equal(g2.text, `Next: re-measure the main listening position (${mlp}) and compare it with its stored take.`); assert.equal(g2.action.route, 'measure');
   const g3 = nextGuide(st({ guideScenario: 'S2' }, { lastRun: { positionId: mlp } }));
-  assert.match(g3.text, new RegExp(`compare the new take of ${mlp}`)); assert.equal(g3.action.route, 'analyze');
-  assert.match(nextGuide(st({ guideScenario: 'S3' })).text, /run Verify \(Measure → Verify\)/);
+  assert.match(g3.text, new RegExp(`check the new take of ${mlp} in Analyze`)); assert.doesNotMatch(g3.text, /Analyze → Compare takes/); assert.match(g3.text, /until then, redesign if the new take's card warned/); assert.equal(g3.action.route, 'analyze');
+  assert.match(nextGuide(st({ guideScenario: 'S3' })).text, /into your playback system, then run Verify \(Measure → Verify\)/);
   // before the shared steps are done, every scenario shows the same next step
   const notOpen = { ...base(), ui: { ...base().ui, guideScenario: 'S3' } };
   assert.equal(nextGuide(notOpen).text, nextGuide(base()).text);

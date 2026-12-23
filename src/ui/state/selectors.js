@@ -160,13 +160,13 @@ export function nextGuide(state) {
   const scenario = state.ui?.guideScenario || 'S1';
   if (scenario === 'S2') {   // quick re-check: measure the MLP again, compare with the stored take, redesign only if needed
     const mlp = (s.positions || []).find((p) => p.isMlp) || (s.positions || [])[0];
-    if (mlp && state.measure?.lastRun?.positionId === mlp.id) return { text: `Next: compare the new take of ${mlp.id} with the previous one in Analyze; redesign only if it changed.`,
-      why: 'Same room, same PA: if the head position still matches, the filters still fit.', action: go('analyze', 'Go to Analyze') };
-    if (mlp) return { text: `Next: re-measure the head position (${mlp.id}) to compare with the stored take.`,
-      why: 'One position is enough to see whether anything in the room or the PA changed.', action: go('measure', 'Go to Measure') };
+    if (mlp && state.measure?.lastRun?.positionId === mlp.id) return { text: `Next: check the new take of ${mlp.id} in Analyze. A side-by-side comparison with the previous take comes with “Compare takes”; until then, redesign if the new take's card warned about a change.`,
+      why: "The new take's card already warns when the level changed by more than 1 dB; shape and timing changes need Compare takes.", action: go('analyze', 'Go to Analyze') };
+    if (mlp) return { text: `Next: re-measure the main listening position (${mlp.id}) and compare it with its stored take.`,
+      why: 'One position is enough to see whether anything in the room or the PA has changed since last time.', action: go('measure', 'Go to Measure') };
   }
-  if (scenario === 'S3') return { text: 'Next: load the exported filters into your processor, then run Verify (Measure → Verify).',
-    why: 'Verify measures through the loaded filters and compares the result with the prediction.', action: go('measure', 'Go to Measure') };
+  if (scenario === 'S3') return { text: 'Next: load the exported filters into your playback system, then run Verify (Measure → Verify).',
+    why: 'Verify plays through your system with the filters loaded and compares what the mic hears with the prediction.', action: go('measure', 'Go to Measure') };
   const todo = [...(s.positions || [])].sort((x, y) => x.order - y.order).filter((p) => !p.excluded && !done.has(p.id));
   if (!s.positions?.length || todo.length) {
     const p = todo[0];
