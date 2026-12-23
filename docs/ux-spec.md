@@ -1,7 +1,7 @@
 # einmessen — UX specification
 
 Owner: UX Specialist (advisory). Implemented by worker-ui (`src/ui/`, `index.html`, `src/styles/`).
-Status: v1.48, 2026-12-23 (§5.6 ladder result placement; §5.6 E-70c ladder texts, ctl.gain-changed; ctl.help shortcuts; §6.2 music-unprotected; batch 2: Safety and level, Devices and calibration, monitor dock UI, Measurement method, App, ctl.protection-hp with AE OK; AD challenge X-1…X-12 incorporated, docs/challenges.md §3; AE answers incorporated, engine-spec §5; presets dj/dj-lowlatency/live per design-spec v1.1). Questions go to the UX Specialist; changes to this file go through the UX Specialist.
+Status: v1.58, 2026-12-23 (Compare takes U6 texts, ctl.compare-takes; S2 interim until Compare takes, strip tooltip; S2 redesign thresholds per AE; §10.3.1 scenario guide texts, dashboard default rule; ignored unlock note, plural ladder warnings; §10.3.2 takes never refused, Re-analyse deferred; §5.6 level-above-confirmed, confirmed chip; sample-rate texts per BUG-055 state; §10.2.1 linearity line per AE; ctl.spl-verify, §10.2.1 step 5; §5.6 ladder result placement; §5.6 E-70c ladder texts, ctl.gain-changed; ctl.help shortcuts; §6.2 music-unprotected; batch 2: Safety and level, Devices and calibration, monitor dock UI, Measurement method, App, ctl.protection-hp with AE OK; AD challenge X-1…X-12 incorporated, docs/challenges.md §3; AE answers incorporated, engine-spec §5; presets dj/dj-lowlatency/live per design-spec v1.1). Questions go to the UX Specialist; changes to this file go through the UX Specialist.
 
 Owner requirement (verbatim): *"Make sure the UI looks slick, is usable and easy to understand, tooltips everywhere, good
 flows, good information density suitable for engineers."*
@@ -139,8 +139,9 @@ output channel count, input track settings), each with tooltip.
   STOP), disables output and releases the devices. `Disable output` (small, next to `✓ Checked hh:mm` in §4) turns output off
   until the safety check is run again. Neither asks for confirmation (both go in the safe direction).
 - `Open audio` creates the AudioContext. Result row: `48000 Hz ✓ · 16 output channels · base latency 21.3 ms`.
-- Blocking checks (shown as red rows with a fix hint, never as alerts): **interim until BUG-055:** sample rate not 48 000 Hz
-  (`This version opens the device at 48 kHz; 44.1 and 96 kHz follow.`); **after BUG-055 (D-035):** not 44 100 / 48 000 / 96 000 Hz, or
+- Blocking checks (shown as red rows with a fix hint, never as alerts): sample rate not allowed by the safety profile
+  (einmessen opens the device at its own rate, D-035; the strict profile currently allows 48 kHz only, 44.1/96 kHz after a live
+  check; 96 kHz additionally waits for the RMS-window change), or not 44 100 / 48 000 / 96 000 Hz at all, or
   different from the rate this session's measurements were made at (D-035: one rate per session); output channels < mapped channels;
   mic track reports echoCancellation/noiseSuppression/autoGainControl ≠ false.
 
@@ -744,6 +745,7 @@ Short line, then *Why* line. Use these texts verbatim; improve wording only thro
 | `ctl.time-preset` | Time range | Time range: zoom of the impulse view: Arrival −5…+20 ms, Room −20…+500 ms, Full. | Full = the whole measured period. t = 0 is the shared timing reference. Arrival shows the direct sound, Room reflections and decay. |
 | `ctl.individual` | Individual positions | Individual positions (I): one thin curve per measured position, the MLP drawn stronger. | Shows the raw variety behind the average. Use with the spread band to see which positions stand out. |
 | `ctl.position-quick` | Position set | Position set: quick selections: All, None, MLP only, Cluster only, or Wide only. | Compare the head area (Cluster) with the wider area (Wide) to see how much the bass differs between them. |
+| `ctl.compare-takes` | Compare takes | Compare takes: two takes of one position drawn over each other, with their difference. | Shows whether anything changed since the last measurement, and says whether a redesign is needed. |
 | `ctl.position-visible` | Show position | Show position: includes or excludes this position in Analyze's curves and plotted average. | Only for viewing; to leave a position out of the design, use “Exclude from average” in the position's menu. |
 | `ctl.solo` | Solo | Solo (S): shows only this speaker and hides all others. | Click again (or another S) to return. Only the view changes. |
 | `ctl.channel-visible` | Show channel | Show channel: shows or hides this speaker's curves in every Analyze panel. | Only the view changes; the measurement and the design aren't affected. |
@@ -902,6 +904,7 @@ Short line, then *Why* line. Use these texts verbatim; improve wording only thro
 | `term.clip-led` | Clip LED | Clip LED: turns red when the mic input clipped, and stays red until you click it. | A clipped measurement is graded poor or invalid. Lower the output level or the mic gain, then measure again. |
 | `term.snapshot` | Snapshot | Snapshot (📌): freezes the current spectrum as a named curve to compare with later. | Up to 8 per session, drawn dashed in grey. Use it for before/after: take one, change something, compare. |
 | `ctl.spl-unit` | Unit | Unit: the SPL meter's weighting, time and reference, e.g. “dBFS(A) · Slow · relative”. | Click to change the weighting (A/C/Z) or time (Slow/Fast). “≈” means estimated, “relative” means dBFS, not sound pressure. |
+| `ctl.spl-verify` | Verify SPL | Verify SPL: compare with REW or an acoustic calibrator, so ≈ dB SPL becomes dB SPL. | Only your own reference reading marks it verified. Cancel leaves the ≈ value as it is. Safety limits stay in dBFS either way. |
 | `ctl.spl-slot` | Big figure | Big figure: click to choose the SPL figure shown large: LAS, LAeq or LCpeak. | LAS for the level right now, LAeq for the average that limits use, LCpeak for the loudest hits. |
 | `ctl.spl-reset` | Reset Leq and peak | Reset Leq and peak: starts the average (Leq) and the highest peak (LCpeak) over from now. | Do it at the start of a soundcheck or a set to measure just that part. Undo for 10 s. |
 
@@ -1285,6 +1288,8 @@ doesn't explain. Coverage: required for every key in the groups *Safety and leve
 | `status.engine` | einmessen reaches sound through an adapter. WebAudio uses the browser's audio system with your real interface and mic: that's the one that makes sound. The simulated room calculates what a mic would record in a model room, so every view works without hardware and without any sound. The adapter is chosen by the page address (real audio needs an explicit “?audio=live”), never by a button, so you can't switch to real sound by accident. | `term.local-only`, `ctl.open-audio` |
 | `ctl.protection-hp` | Deep bass can damage small speakers even at moderate levels: the cone moves further than it's built for (Xmax, maximum excursion, in the data sheet). With a protection high-pass, einmessen filters every test signal it sends to this driver (Identify, level ladder, measurements, live analysis of the driver): a steep roll-off, −6 dB at this frequency and about −25 dB an octave lower, also for drivers marked full-range. With a lower crossover, the higher of this value and half the crossover frequency applies. It counts only once confirmed; values from an imported or older session must be confirmed again. Tweeters always need one; mids get half their lower crossover if none is set. This protects the test signals only. For music, give the driver a lower edge in Speakers & routing at least this high, so the exported filter contains it; otherwise your playback system must provide it. | `term.stimulus-protection`, `term.protect-edge`, `term.valid-band`, `term.hz` |
 | `ctl.gain-changed` | einmessen remembers how loud each speaker was at the mic in the previous session. If the next level ladder finds it more than 6 dB louder or quieter, it stops, because an amplifier knob or a fader may have been moved by accident. If you changed the gain on purpose, for example after “too quiet”, click this: the next ladder of this speaker skips that comparison, and its result becomes the new reference. All other checks (the slow ramp, the mic limits, the watchdog) stay on. It applies to the next ladder of this one speaker only, and disabling output cancels it. Automated test runs never use it: for them this comparison is the acoustic check behind the chain snapshot. | `term.level-ladder`, `term.chain-gain`, `term.db` |
+| `ctl.spl-verify` | The sound pressure level starts as an estimate from the mic's cal file, hence the ≈. Verifying checks it against a reference you trust. With REW: start REW's SPL meter with the same mic and cal file (C-weighting, Leq over 10 s), let einmessen play pink noise, and type in REW's reading; the two must agree within 0.5 dB at two levels at least 5 dB apart, and the difference must be the same at both levels (within 0.3 dB). With an acoustic calibrator (a small device that puts exactly 94 or 114 dB at 1 kHz onto the mic): einmessen reads 10 s and takes its scale from that, nothing plays. The result is saved with its source and date, for this cal file, input and mic gain; it applies only while those stay the same. Level limits, the cap and the watchdog never use dB SPL; they stay in dBFS. | `term.db-spl`, `term.spl-estimate`, `term.slm-figure`, `term.cal-file` |
+| `ctl.compare-takes` | A take is one measurement of a position. Compare takes draws the new take (solid) over an earlier one (dashed), after shifting the earlier one so both have the same median level between 500 Hz and 2 kHz. A gain change in the chain then shows up as one number, the level shift, instead of moving the whole curve. The lower panel shows the difference per frequency band against the limits: 3 dB below 300 Hz (over at least two neighbouring bands, since a single narrow dip at a room mode moves with a few cm of mic offset) and 1.5 dB from 300 Hz to 10 kHz. It also compares when the sub arrives relative to the mains (limit 0.25 ms). The verdict line sums it up. | `term.take`, `term.db`, `term.hz`, `term.ms`, `term.oct-fraction` |
 
 ### 3.5 Help panel
 
@@ -1464,7 +1469,7 @@ Shown as the value line of the tooltip, after the pro text. `{…}` = the actual
 
 | Value (where shown) | Source line |
 |---|---|
-| Sample rate (Setup §1, inspector, status bar) | Reported by the browser (`AudioContext.sampleRate`) after opening the device; exact. einmessen opens the device at 48 kHz and refuses otherwise (44.1/96 kHz are planned, D-035). If the mic runs at another rate, the browser converts it, and the measurement says "mic resampled". |
+| Sample rate (Setup §1, inspector, status bar) | Reported by the browser (`AudioContext.sampleRate`) after opening the device; exact. einmessen opens the device at its own rate (D-035) and refuses it unless the safety profile allows it (strict: 48 kHz only; 44.1/96 kHz after a live check). If the mic runs at another rate, the browser converts it, and the measurement says "mic resampled". |
 | Base latency | Reported by the browser (`AudioContext.baseLatency`, {frames} frames at {rate}): its own processing delay before the output device's buffer. Not measured by einmessen and not including the device's own latency. Measurements don't use it: einmessen measures the real end-to-end delay acoustically, per speaker, in every measurement (the arrival time). Only the live TF uses base + output latency as a starting guess, then corrects it from the measured delay. |
 | Output latency | Reported by the browser/OS (`AudioContext.outputLatency`). Often coarse, or 0 for virtual devices. Not used by measurements; the live TF uses it only as part of its starting guess for the delay. |
 | Output channels `(3/16)` | 16 = what the device reports it offers (`destination.maxChannelCount`), exact; the strict safety profile requires exactly 16. 3 = the channels einmessen opens: up to the highest channel the safety profile allows (strict: 1–3), not derived from your routing. |
@@ -1766,11 +1771,15 @@ also guards every later playback.
   | `unexpected-speaker` | `✕ Stopped: the sound from this output doesn't fit a {way} (too much bass or treble for that kind of speaker). Is it wired to another speaker? Check the cabling and routing (Identify helps), then repeat.` |
   | `noisy-room` | `✕ Stopped: the room is too noisy to check that {driver} rises steadily, so einmessen didn't go louder. Pause the music or talking, then repeat.` |
   | `chain-gain-changed` | `✕ Stopped: {driver} is {x} dB louder at the mic than the stored reference for this rig, before going higher. An amplifier knob or a fader may have been turned up. Check them against your reference setting, then repeat.` |
+  | `level-above-confirmed` | `✕ Not started: {level} dBFS is above what the level ladder confirmed for {driver} ({confirmed} dBFS), which already gives {margin} dB above the room noise. Lower the level to {confirmed} dBFS. If a region of the result is still noisy (often the deep bass), use more blocks instead of more level.` (refusal at a measurement start, not a ladder stop) |
 
   `{level}` = the channel's top hold level, `{cap}` = the live cap (never a fixed number). If the event doesn't carry `{level}`,
   write `at its highest allowed level`.
 
-  **Warnings and info during the ladder** (shown in the result list below the ladder grid; the ladder goes on). If the warning names no driver (run-level warning), `{driver}` reads `A speaker`:
+  **Ignored unlock file** (D-058, Setup → Safety & level, engine report): `! A safety-unlock file (local/safety-unlock.json) is
+  present, but einmessen ignores it: no file can loosen the safety limits. Delete it to remove this note.`
+
+  **Warnings and info during the ladder** (shown in the result list below the ladder grid; the ladder goes on). `{driver}` = the speakers in the engine's `warningOuts`, joined `Main L and Sub` / `Main L, Main R and Sub` with the verb in plural (`aren't audible yet`); with none, `A speaker`:
 
   | Code | Text |
   |---|---|
@@ -1778,10 +1787,10 @@ also guards every later playback.
   | `silent-at-start` (info) | `ⓘ {driver} isn't audible yet at the start level (−50 dBFS). That's normal for quiet setups; the ramp goes on and checks again at −40.` |
 
   **Per-driver result chip** (one line per driver in the result list below the grid, with the gain button; the grid column is too narrow for them; its tooltip shows the full text above, the code in the value line):
-  `✓ confirmed · {marginDb} dB above room noise` · `✕ too quiet` · `✕ no sound` · `✕ came on abruptly` · `✕ wrong speaker?` ·
+  `✓ confirmed at {level} dBFS · {marginDb} dB above room noise` · `✕ too quiet` · `✕ no sound` · `✕ came on abruptly` · `✕ wrong speaker?` ·
   `✕ room too noisy` · `✕ louder than reference` · `✕ not in step` (ladder-nonlinear) · `✕ peak too high` (ladder-peak) ·
-  `✕ louder than expected` (ladder-loud) · `✕ stopped by watchdog` (watchdog-tripped). `{marginDb}` is measured (in-band level
-  at the top hold minus the room noise), rounded to 1 dB.
+  `✕ louder than expected` (ladder-loud) · `✕ stopped by watchdog` (watchdog-tripped). `{level}` = the level the ladder stopped at (the confirmed level), `{marginDb}` is measured (in-band level
+  at that level minus the room noise), rounded to 1 dB.
 
   **Previous-session reference reset** (`referenceInvalidated`, info, blocks nothing):
   `ⓘ {driver}: the comparison with the previous session was reset ({because you changed the amplifier gain | because the chain was too quiet}). A level different from last time is now shown as information only.`
@@ -1840,9 +1849,10 @@ also guards every later playback.
 Inline, at the place they concern (section, row, card), never as `alert()`. Format: glyph + one-line cause + one-line fix + action
 button. Global, blocking ones additionally as a banner under the top bar. Examples (microcopy):
 
-- Interim until BUG-055: `✕ The device runs at {rate} Hz. This version opens the device at 48 kHz (44.1 and 96 kHz follow). Set the
-  device to 48 kHz in your system's audio settings (on macOS: Audio MIDI Setup → your device → Format), then Re-open audio.`
-- After BUG-055 (D-035): `✕ Sample rate is 88 200 Hz. Supported: 44.1, 48, 96 kHz. Change the interface rate (on macOS: Audio MIDI Setup), then Re-open audio.`
+- Rate not allowed by the profile (engine code `sample-rate`): `✕ The device runs at {rate} Hz; the safety profile currently allows
+  {allowed} ({allowed} = the profile's list, strict: 48 kHz). Set the device to an allowed rate in your system's audio settings
+  (on macOS: Audio MIDI Setup → your device → Format), then Re-open audio.`
+- Rate not supported at all: `✕ Sample rate is 88 200 Hz. Supported: 44.1, 48, 96 kHz. Change the interface rate (on macOS: Audio MIDI Setup), then Re-open audio.`
 - `✕ This session was measured at 48 kHz; the device now runs at 96 kHz. Set the device back to 48 kHz, or start a new session.`
 - `✕ Output has 2 channels; the map uses 3. Choose a device with ≥ 3 outputs or disable a channel.`
 - `✕ Echo cancellation is on for this input. The browser ignored the request; try another browser (Chrome) or device.`
@@ -2478,7 +2488,8 @@ the dashboard adds the large versions plus RTA and response.
 ### 10.2 Dashboard view
 
 Route `#/dashboard`, nav entry `0 Dashboard` left of `1 Setup`, key `0`. It's the default view when a session
-with a complete setup opens (otherwise Setup). It produces no sound. The only output-related control is STOP, plus (P1) one
+with a complete setup opens (otherwise Setup); complete = routing without problems and at least one kept measurement (audio
+isn't open yet at that moment). It produces no sound. The only output-related control is STOP, plus (P1) one
 labelled re-measure button (§10.2.6) that follows all §5.3 rules.
 
 **The dashboard is the monitor dock maximised (D-041, §12.5):** on this view the dock grows upward and fills the main area. Its
@@ -2544,13 +2555,16 @@ and cursor (§4.3); their readouts show both.
     value ever appears next to a safety number, so nobody reads "85 dB SPL" as a limit. The DIN 15905-5 limit lines compare
     in dB SPL, but only once verified; before that they read `limits need verified SPL` with no margin.
 - **SPL verification** (dialog, from the SPL badge `Verify against REW…` or `Calibrate…`; owner present, never by agents):
-  1. `Start REW's SPL meter by hand: same mic, same cal file, C-weighting, Slow.` [Next]
+  1. `Start REW's SPL meter by hand: same mic, same cal file, C-weighting, Leq over 10 s.` [Next]
   2. `einmessen plays pink noise by the normal rules (ramp, cap) for at least 20 s.` A labelled start `▶ Play pink · L · −35 dBFS
      · 30 s` (§5.3); the dialog shows einmessen's own `LCeq,10 s` live.
   3. `Type in REW's LCeq over the same 10 s:` [ ___ dB ] → einmessen shows both and the difference Δ.
   4. Result: |Δ| ≤ 0.5 dB → `✓ verified (Δ {x} dB)`; Δ ≈ +2.8 dB → `Sign of the cal file's sensitivity corrected — please repeat
      the check.`; otherwise `Deviation {x} dB — please report it (the formula may not fit this mic).` (keeps `≈`).
-  5. A second level (−40 dBFS) to confirm, same steps; both must pass.
+  5. A second level to confirm: the user lowers the level by at least 5 dB (no new playback path), same steps; both must pass
+     (|Δ| ≤ 0.5 dB each) and the two Δ must agree within 0.3 dB (linearity), otherwise `The two checks differ by {d} dB (more than 0.3 dB). Most likely the two 10 s readings didn't cover
+     the same moment, or a noise disturbed one round. Start REW's average together with einmessen's, keep the room quiet, and
+     repeat. If it stays, report it.` (keeps `≈`). The result applies to this cal file, input and mic gain only.
   - Alternative path `Calibrate with 94 dB @ 1 kHz…`: put the calibrator on the mic, read 10 s, done.
   - Cancel at any step leaves the `≈` state unchanged; STOP/Esc work as always.
 - Weighting runs on the audio thread (time-domain IIR, as needed for F/S and LCpeak). At 44.1 kHz the A/C curves are
@@ -2696,6 +2710,26 @@ One line under each tile/panel title, Learning mode only, dismissible per panel 
   dismissed. `Guide ▸` in the nav re-opens it.
 - New: **"Do this next" per scenario** in the Guide strip menu: `Full setup (S1)`, `Quick re-check (S2)`, `Verify filters (S3)`.
   Choosing one changes only the guidance texts, never the data.
+  After the shared steps (audio, routing, safety, ladder), the strip reads ({pos} = the position marked as main listening position):
+  - S2 before the re-measure: `Next: re-measure the main listening position ({pos}) and compare it with its stored take.` Why:
+    `One position is enough to see whether anything in the room or the PA has changed since last time.` → `Go to Measure`.
+  - S2 after it, **until Compare takes (U6) exists:** `Next: check the new take's card for {pos}: a level warning there means a
+    gain changed; check the chain.` Why: `Comparing the curve with the previous take needs “Compare takes”, which isn't available
+    yet. To be sure, re-measure all positions and redesign.` → `Go to Measure`. (A level shift alone never calls for a redesign.)
+  - S2 after it, **once U6 exists:** strip text (one line): `Next: compare the new take of {pos} with the previous one; redesign
+    if it differs beyond the limits.` → `Compare takes`. The strip's tooltip **always** (also in Pro) carries the full text:
+    `Next: compare the new take of {pos} with the previous one (Analyze → Compare takes). Redesign if the Compare view
+    shows more than 3 dB below 300 Hz (over at least two neighbouring bands), more than 1.5 dB above 300 Hz, or a sub timing
+    change of more than 0.25 ms. A level shift alone means a gain changed: check the chain instead.` Why: `Same room, same PA: if
+    the main listening position still matches, the filters very likely still fit (other seats aren't re-checked).` → `Go to Analyze`.
+  - Thresholds (AE; Compare view, new vs previous take of {pos}, level-aligned on the median 500 Hz–2 kHz so a pure level shift
+    isn't a shape change): bass inside the correction range below 300 Hz > 3 dB in ≥ 2 adjacent 1/6-oct bands (single narrow
+    differences at a room mode are normal with a few cm of mic offset); 300 Hz–10 kHz > 1.5 dB in any 1/3-oct band; relative
+    arrival sub vs main changed > 0.25 ms. A level shift (take-level-diff > 1 dB, shape unchanged) → no redesign, check the chain
+    gain. The Compare view should show these per band and a one-line verdict (`Redesign recommended: …` / `Still fits`), so the
+    user doesn't have to read the numbers off the plot.
+  - S3: `Next: load the exported filters into your playback system, then run Verify (Measure → Verify).` Why: `Verify plays
+    through your system with the filters loaded and compares what the mic hears with the prediction.` → `Go to Measure`.
 
 #### 10.3.2 Takes per position
 
@@ -2709,9 +2743,36 @@ One line under each tile/panel title, Learning mode only, dismissible per panel 
     records it (`design-uses-unverified-take` on the variant card and in the export metadata).
 - Position row: `P4 · 2 takes`. The `⋯` menu has: `Compare takes` (overlay in Analyze), `Use this take` (restore), `Delete take`
   (undo for 10 s).
+- **Compare takes (U6, F-115)** (tooltip `ctl.compare-takes`). Entry: the position's `⋯` menu, a `Compare takes…` button in the
+  Analyze toolbar when the selected position has ≥ 2 takes, and the S2 guide strip. With one take the entries are disabled:
+  `Only one take of {pos} so far. Measure it again to compare.`
+  - Header: `Compare takes · {pos} · new: take {n}, {HH:MM} · previous: take {m}, {HH:MM} ▾` (the select picks any earlier take;
+    default = the take that was active before the new one). Driver chips as in Analyze.
+  - Legend: `new · take {n} · {HH:MM}` (solid) and `previous · take {m} · {HH:MM}` (dashed, same colour).
+  - Alignment note under the plot: `Previous take shifted {±x} dB so both have the same median level 500 Hz–2 kHz.`
+  - Lower panel `Difference (new − previous, after the shift)`, with the limits shaded (±3 dB below 300 Hz, ±1.5 dB 300 Hz–10 kHz,
+    inside each driver's correction range); bands beyond a limit are marked `--warn`, with the value in their hover.
+  - Timing line: `Sub vs mains arrival: {a} ms → {b} ms (change {d} ms, limit 0.25 ms)`.
+  - Verdict (one line, glyph + text, never colour only):
+    - `✓ Still fits: no difference beyond the limits at {pos}. The filters very likely still fit (other seats aren't re-checked).`
+    - `↻ Redesign recommended: {reasons}. Something in the room or setup changed. Re-measure the other positions too, then let the design recompute.` {reasons}, joined
+      with `; `: `{driver} {x} dB at {f1}–{f2} Hz (bass limit 3 dB over two neighbouring bands)`, `{driver} {x} dB at {f} Hz
+      (limit 1.5 dB above 300 Hz)`, `sub timing changed by {d} ms (limit 0.25 ms)`.
+    - `! Level shift only ({±x} dB): a gain in the chain changed. Check faders and amplifiers; this alone is no reason to redesign.`
+      (shape and timing within the limits, |shift| > 1 dB).
+    - `? Can't judge: {why}.` with `the two takes don't measure the same speakers ({what})` or `take {m} is invalid ({why})`;
+      action `Compare with another take, or measure again.`
+    - An **unverified** take is compared as usual, with the note `One take is unverified: differences above 1 kHz may come from a
+      hidden clock slip rather than a real change.`, shown next to any reason above 300 Hz.
+  - The same limits apply to every position, not only the main listening position.
 - Checks on a new take (AE):
-  - different rate, cal file, routing or chain gains than the session → refused: `✕ Setup changed since the other takes
-    ({what}). Re-measure all positions or restore the setup.`
+  - **Nothing is refused at save time** (US-011 AC, architecture §13.4): the new take becomes active. Older takes whose rate,
+    drivers/outputs or chain gain no longer match the current setup turn `invalid` through the dependency states and show
+    `✕ invalid: {why}` in their row (e.g. `measured at 44.1 kHz, the device now runs at 48 kHz`, `chain gain of Sub was −25 dB,
+    now −20 dB`, `measured before Sub moved to output 4`), with the fix `Re-measure this position`. If the new take makes takes
+    of other positions invalid, its result card adds `ⓘ {n} takes of other positions no longer match this setup ({what}) and
+    are left out of designs. Re-measure them, or restore the setup.` A different cal file **never** invalidates a take (the cal
+    is applied when viewing).
   - level vs the previous take of the same position (timing-ref driver, 1/3 oct, 500 Hz–2 kHz) differs by > 1 dB →
     `! P4 is {x} dB {louder/quieter} than its previous take. Chain gain or mic changed?`
   - from a different audio session (new device/AudioContext, or > 24 h apart) → `ⓘ Takes from different sessions.`
@@ -2719,7 +2780,8 @@ One line under each tile/panel title, Learning mode only, dismissible per panel 
   functions, SNR, timing) stay, so they can still be compared and restored. `Pin take` (in the `⋯` menu, shown as 📌 in the
   row) keeps a take's raw recording. Settings shows the used storage quota.
 - A restored take without its raw recording works for the design as before. Only re-analysis with a newer engine needs the
-  raw data: `Re-analyse` is then disabled with the reason "Raw recording was dropped; pin takes to keep it".
+  raw data. **Deferred until a re-analysis feature exists** (there is no `Re-analyse` button yet): then it's disabled with the
+  reason "Raw recording was dropped; pin takes to keep it".
 
 #### 10.3.3 Current / stale / invalid
 

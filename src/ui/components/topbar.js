@@ -1,7 +1,8 @@
 // Top bar (ux-spec §1.1): brand, session menu, step nav with badges, output panel, glossary, STOP.
 import { html } from '../html.js';
 import { useState, useEffect, useRef } from 'preact/hooks';
-import { useStore, services, setUi, setLearning } from '../context.js';
+import { useStore, services, setUi, setLearning, store } from '../context.js';
+import { guideActionPending, runGuideAction } from '../views/compare.js';
 import { stepBadges, nextGuide } from '../state/selectors.js';
 import { ROUTES } from '../state/store.js';
 import { OutputPanel, StopButton, OutputStatus } from './output.js';
@@ -70,14 +71,14 @@ const guideKey = (s) => { const g = s.session && !s.ui.guideDismissed ? nextGuid
 function GuideNext() {
   const short = useStore((s) => (s.ui.vh ?? (typeof window !== 'undefined' ? window.innerHeight : 900)) < GUIDE_BUTTON_MAX_VH);
   const g = useStore(guideKey);
-  const route = useStore((s) => s.route);
+  useStore((s) => `${s.route}|${s.analyze?.compare?.positionId ?? ''}`);
   if (!short || !g) return null;
   const guide = JSON.parse(g);
-  const text = guide.text.replace(/^Next: /, '');
-  const go = guide.action && guide.action.route !== route;
+  const text = (guide.full || guide.text).replace(/^Next: /, '');
+  const go = guideActionPending(guide.action, store.get());
   return html`<button type="button" class="btn quiet small guide-next" data-testid="guide-next" data-tip="ctl.guide"
     data-tip-value=${`Next: ${text}${guide.why ? ` ${guide.why}` : ''}${go ? ` Click: ${guide.action.label}.` : ' Click: all guides.'}`}
-    onClick=${() => { if (go) location.hash = `#/${guide.action.route}`; else setUi({ help: { tab: 'guides', key: null } }); }}>Next ▸</button>`;
+    onClick=${() => { if (go) runGuideAction(guide.action); else setUi({ help: { tab: 'guides', key: null } }); }}>Next ▸</button>`;
 }
 
 export function TopBar() {

@@ -1,5 +1,6 @@
 // Step 2 — Measure (ux-spec §1.5, §5.5): position list, guidance, meter, explicit start, segmented progress, result card.
 import { html } from '../html.js';
+import { canCompare, openCompare, oneTakeText } from './compare.js';   // U6
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { useStore, services, setUi, store } from '../context.js';
 import { levelAboveConfirmedText } from '../services/ladder.js';
@@ -38,6 +39,7 @@ function GradeDots({ m, channels, usedAnyway = false }) {
 function PositionMenu({ p, take = null, onClose }) {
   const act = (fn) => () => { onClose(); fn(); };
   const session = useStore((s) => s.session);
+  const measurements = useStore((s) => s.measurements);
   const [confirmUse, setConfirmUse] = useState(false);
   const unv = take && isUnverified(take), used = unv && takeUseAnyway(session, take.id);
   const setPos = (patch) => updateSession((s) => ({ ...s, positions: s.positions.map((q) => (q.id === p.id ? { ...q, ...patch } : q)) }));
@@ -57,6 +59,9 @@ function PositionMenu({ p, take = null, onClose }) {
         <button type="button" class="btn quiet small" data-tip="ctl.close-dialog" onClick=${(e) => { e.stopPropagation(); setConfirmUse(false); }}>Cancel</button></div></div>` : null}
     ${used ? html`<button class="menu-item" role="menuitem" data-tip="term.unverified-take" data-testid=${`use-anyway-off-${p.id}`}
       onClick=${act(() => updateSession((s) => withTakeUseAnyway(s, take.id, false)))}>Leave this take out of designs</button>` : null}
+    ${take ? html`<button class="menu-item" role="menuitem" data-tip="ctl.compare-takes" data-testid=${`compare-takes-${p.id}`}
+      aria-disabled=${canCompare(measurements, p.id) ? undefined : 'true'} data-tip-reason=${canCompare(measurements, p.id) ? undefined : oneTakeText(p.id)}
+      onClick=${act(() => { if (canCompare(measurements, p.id)) openCompare(p.id); })}>Compare takes</button>` : null}
     ${take ? html`<button class="menu-item" role="menuitem" data-tip="term.pin-take" data-testid=${`pin-take-${p.id}`}
       onClick=${act(() => services.measure.pinTake(take.id, !take.pinned))}>${take.pinned ? 'Unpin take' : 'Pin take 📌'}</button>` : null}
     <div class="menu-sep"></div>

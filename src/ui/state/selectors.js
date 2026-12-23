@@ -10,6 +10,7 @@ export function allowedRatesText(rates) {
 import { validateTopology } from '../../contracts/session.js';
 import { topologyIssueText, topologyFromChannels, checkProgress } from './topology.js';
 import { num, int, ms as fmtMs } from '../format.js';
+import { comparableTakes } from '../analyze/compare.js';
 // Derived state (architecture §5.2: never stored). Pure functions of the app state, unit-tested in Node.
 
 export const CHANNEL_COLOUR_VAR = { L: '--ch-l', R: '--ch-r', Sub: '--ch-sub', C: '--ch-c', 'Sub 2': '--ch-sub2', 'Fill L': '--ch-fill-l', 'Fill R': '--ch-fill-r' };
@@ -160,8 +161,11 @@ export function nextGuide(state) {
   const scenario = state.ui?.guideScenario || 'S1';
   if (scenario === 'S2') {   // quick re-check: measure the MLP again, compare with the stored take, redesign only if needed
     const mlp = (s.positions || []).find((p) => p.isMlp) || (s.positions || [])[0];
-    if (mlp && state.measure?.lastRun?.positionId === mlp.id) return { text: `Next: check the new take of ${mlp.id} in Analyze. A side-by-side comparison with the previous take comes with “Compare takes”; until then, redesign if the new take's card warned about a change.`,
-      why: "The new take's card already warns when the level changed by more than 1 dB; shape and timing changes need Compare takes.", action: go('analyze', 'Go to Analyze') };
+    if (mlp && state.measure?.lastRun?.positionId === mlp.id && comparableTakes(state.measurements, mlp.id).length >= 2) return {
+      text: `Next: compare the new take of ${mlp.id} with the previous one; redesign if it differs beyond the limits.`,
+      full: `Next: compare the new take of ${mlp.id} with the previous one (Analyze → Compare takes). Redesign if the Compare view shows more than 3 dB below 300 Hz (over at least two neighbouring bands), more than 1.5 dB above 300 Hz, or a sub timing change of more than 0.25 ms. A level shift alone means a gain changed: check the chain instead.`,
+      why: "Same room, same PA: if the main listening position still matches, the filters very likely still fit (other seats aren't re-checked).",
+      action: { route: 'analyze', label: 'Compare takes', compare: mlp.id } };
     if (mlp) return { text: `Next: re-measure the main listening position (${mlp.id}) and compare it with its stored take.`,
       why: 'One position is enough to see whether anything in the room or the PA has changed since last time.', action: go('measure', 'Go to Measure') };
   }

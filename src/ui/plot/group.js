@@ -4,7 +4,7 @@
 //
 // Series (semantic API): { id, role, channelRole, source: 'measurement'|'design', label?, positionId?, compare?,
 //                          x: ArrayLike<number>, y: ArrayLike<number>, snr?: ArrayLike<number> (dB, same x) }
-// Panel: { id, kind: 'mag'|'phase'|'gd'|'snr'|'correction'|'ir'|'etc'|'scan', height (fraction), series: Series[],
+// Panel: { id, kind: 'mag'|'phase'|'gd'|'snr'|'correction'|'delta'|'ir'|'etc'|'scan', height (fraction), series: Series[],
 //          yRange?, unit?, overlays?: Overlay[] }
 // Overlay: { type: 'xband', x0, x1, fill?, hatch?, label? } | { type: 'xstrip', x0, x1, channelRole, row, hatch? } | { type: 'hline', y, stroke?, dash? }
 //        | { type: 'vline', x, stroke?, label? } | { type: 'yband', x, lo, hi, fill? }   (yband: per-x band, e.g. ±dB)
@@ -46,6 +46,7 @@ const yDefaults = (kind) => {
     case 'gd': return { range: [-20, 120], unit: 'ms', auto: 'gd' };
     case 'snr': return { range: [0, 60], step: 10, unit: 'dB' };
     case 'correction': return { range: [-24, 3], step: 3, unit: 'dB' };
+    case 'delta': return { range: [-9, 9], step: 3, unit: 'dB' };   // Compare takes: new − previous (U6)
     case 'ir': return { range: [-1, 1], step: 0.25, unit: '' };
     case 'etc': return { range: [-80, 0], step: 10, unit: 'dB' };
     case 'coh': return { range: [0, 1], step: 0.25, unit: '' };   // US-007 live coherence (1-period frames)

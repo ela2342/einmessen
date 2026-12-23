@@ -109,7 +109,7 @@ export function createSessionService({ store, db, toast, download, onOpened = ()
 
   async function create(name) {
     const s = makeSession(name.trim() || defaultSessionName());
-    store.set((st) => ({ ...st, session: s, measurements: {}, designs: {}, traces: {}, route: 'setup', ladder: { phase: 'idle' } }));   // the ladder grid belongs to the session it ran in
+    store.set((st) => ({ ...st, session: s, measurements: {}, designs: {}, traces: {}, route: 'setup', ladder: { phase: 'idle' }, analyze: { ...st.analyze, compare: null } }));   // the ladder grid belongs to the session it ran in
     onOpened();
     await saveNow();
     await refreshList();
@@ -122,7 +122,7 @@ export function createSessionService({ store, db, toast, download, onOpened = ()
     const measurements = Object.fromEntries(loaded.measurements.filter((m) => loaded.session.measurementIds.includes(m.id)).map((m) => [m.id, summarize(m)]));
     const designs = Object.fromEntries(loaded.designs.filter((d) => (loaded.session.designIds || []).includes(d.id)).map((d) => [d.id, d]));
     const traces = Object.fromEntries((loaded.traces || []).map((t) => [t.id, t]));
-    store.set((st) => ({ ...st, session: loaded.session, measurements, designs, traces, ladder: st.ladder && st.ladder.phase === 'running' ? st.ladder : { phase: 'idle' }, design: { ...st.design, selectedId: loaded.session.activeDesignId || loaded.session.designIds?.[0] || null, compareId: null, variants: {} }, measure: { ...st.measure, phase: 'idle', pendingResult: null, lastRun: null, activePositionId: null }, ui: { ...st.ui, savedAt: loaded.session.updatedAt } }));
+    store.set((st) => ({ ...st, session: loaded.session, measurements, designs, traces, analyze: { ...st.analyze, compare: null }, ladder: st.ladder && st.ladder.phase === 'running' ? st.ladder : { phase: 'idle' }, design: { ...st.design, selectedId: loaded.session.activeDesignId || loaded.session.designIds?.[0] || null, compareId: null, variants: {} }, measure: { ...st.measure, phase: 'idle', pendingResult: null, lastRun: null, activePositionId: null }, ui: { ...st.ui, savedAt: loaded.session.updatedAt } }));
     onOpened();
     await db.setSetting('lastSessionId', id);
     // ux-spec §10.2: the dashboard is the default view when a session with a complete setup opens (routing without

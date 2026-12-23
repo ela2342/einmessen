@@ -14,7 +14,8 @@ import { channelName } from '../plot/styles.js';
 import { num, ms as fmtMs, freq } from '../format.js';
 import { engine } from '../services/engine.js';
 import { spatialAverage, spreadAt, computeAnalyze, headWeightedAverage, SMOOTHING_LABELS } from '../analyze/compute.js';
-import { activeMeasurements, takeValidity } from '../state/takes.js';   // US-011: Analyze shows the active take per position
+import { activeMeasurements, takeValidity } from '../state/takes.js';
+import { CompareMain, CompareInspector, comparePosition, openCompare, oneTakeText } from './compare.js';   // U6   // US-011: Analyze shows the active take per position
 
 export const ANALYZE_DEFAULTS = { panels: ['mag', 'snr'], tab: 'freq', rangePreset: 'full', xRange: FREQ_PRESETS.full, timePreset: 'room',
   smoothing: 'var', fadeByCoherence: true, traces: { average: true, individual: false, spread: true, weighted: true }, hiddenRoles: [], positionsOff: [], irMode: 'ir' };
@@ -208,6 +209,14 @@ function AnalyzeRail() {
       onClick=${() => setAnalyze({ smoothing: k })}>${SMOOTH_SHORT[k]}</button>`)}</div></div>`;
 }
 
+/** §10.3.2: `Compare takes…` in the toolbar (the MLP, else the first position with two takes). */
+function CompareButton() {
+  const cp = useStore((s) => JSON.stringify(comparePosition(s)));
+  const c = JSON.parse(cp);
+  if (!c.id) return null;
+  return html`<${Button} kind="small" tip="ctl.compare-takes" testid="analyze-compare" disabled=${c.ok ? false : oneTakeText(c.id)} onClick=${() => openCompare(c.id)}>Compare takes…</${Button}>`;
+}
+
 function AnalyzeMain({ ids }) {
   const st = useAnalyze();
   const learning = useStore((s) => !!s.ui.learning);
@@ -237,6 +246,7 @@ function AnalyzeMain({ ids }) {
           ${[['ir', 'IR', 'term.ir'], ['etc', 'ETC', 'term.etc']].map(([k, l, t]) => html`<button type="button" aria-pressed=${st.irMode === k} data-tip=${t} onClick=${() => setAnalyze({ irMode: k })}>${l}</button>`)}</div>
         <div class="segmented" role="group" aria-label="Time range">
           ${[['arrival', 'Arrival'], ['room', 'Room'], ['full', 'Full']].map(([k, l]) => html`<button type="button" aria-pressed=${st.timePreset === k} data-tip="ctl.time-preset" onClick=${() => setAnalyze({ timePreset: k })}>${l}</button>`)}</div>`}
+      <${CompareButton} />
       <span class="spacer"></span>
       ${anyUncal ? html`<span class="status warn" data-tip="term.uncalibrated" tabindex="0">! uncalibrated</span>` : null}
       ${st.tab === 'freq' ? html`<span class="dim small" data-tip="metric.measured-full-period" tabindex="0" data-testid="analyze-basis">measured (steady state, full period)</span>` : null}
@@ -297,12 +307,19 @@ function selectIds(s) {
 function AnalyzeMainRoot() {
   const ids = useStore(selectIds);
   const any = useStore((s) => Object.keys(s.measurements).length > 0);
+  const comparing = useStore((s) => !!s.analyze?.compare);
+  if (any && comparing) return html`<${CompareMain} />`;
   if (!any) return html`<${Empty} icon="∿" line="No measurements yet." action=${html`<${Button} kind="primary" tip="nav.measure" onClick=${() => { location.hash = '#/measure'; }}>Go to Measure</${Button}>`} />`;
   return html`<${AnalyzeMain} ids=${ids ? ids.split(',') : []} />`;
 }
 
+function AnalyzeInspectorRoot() {
+  const comparing = useStore((s) => !!s.analyze?.compare);
+  return comparing ? html`<${CompareInspector} />` : html`<${AnalyzeInspector} />`;
+}
+
 export function AnalyzeView() {
-  return { rail: html`<${AnalyzeRail} />`, main: html`<${AnalyzeMainRoot} />`, inspector: html`<${AnalyzeInspector} />` };
+  return { rail: html`<${AnalyzeRail} />`, main: html`<${AnalyzeMainRoot} />`, inspector: html`<${AnalyzeInspectorRoot} />` };
 }
 
 /** Analyze single-key shortcuts (ux-spec §6.3). Never start output. Returns true if handled. */

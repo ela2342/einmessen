@@ -134,8 +134,14 @@ test('guide scenarios (§10.3.1): S2 quick re-check and S3 verify change only th
   assert.match(nextGuide(st()).text, /^Next: place the mic at P1/, 'S1 (default): the full setup flow');
   const g2 = nextGuide(st({ guideScenario: 'S2' }));
   assert.equal(g2.text, `Next: re-measure the main listening position (${mlp}) and compare it with its stored take.`); assert.equal(g2.action.route, 'measure');
-  const g3 = nextGuide(st({ guideScenario: 'S2' }, { lastRun: { positionId: mlp } }));
-  assert.match(g3.text, new RegExp(`check the new take of ${mlp} in Analyze`)); assert.doesNotMatch(g3.text, /Analyze → Compare takes/); assert.match(g3.text, /until then, redesign if the new take's card warned/); assert.equal(g3.action.route, 'analyze');
+  // after the re-measure, with only one take: nothing to compare yet, so the strip stays on the re-measure step
+  assert.equal(nextGuide(st({ guideScenario: 'S2' }, { lastRun: { positionId: mlp } })).action.route, 'measure');
+  // with two takes of the MLP (U6): the short strip line, the full text for the tooltip, the Compare takes action
+  const two = (o) => ({ ...o, measurements: { ...o.measurements, t1: { id: 't1', positionId: mlp, take: 1, status: 'ok' }, t2: { id: 't2', positionId: mlp, take: 2, status: 'ok' } } });
+  const g3 = nextGuide(two(st({ guideScenario: 'S2' }, { lastRun: { positionId: mlp } })));
+  assert.equal(g3.text, `Next: compare the new take of ${mlp} with the previous one; redesign if it differs beyond the limits.`);
+  assert.match(g3.full, /\(Analyze → Compare takes\)\. Redesign if the Compare view shows more than 3 dB below 300 Hz/); assert.match(g3.why, /very likely still fit/);
+  assert.deepEqual(g3.action, { route: 'analyze', label: 'Compare takes', compare: mlp });
   assert.match(nextGuide(st({ guideScenario: 'S3' })).text, /into your playback system, then run Verify \(Measure → Verify\)/);
   // before the shared steps are done, every scenario shows the same next step
   const notOpen = { ...base(), ui: { ...base().ui, guideScenario: 'S3' } };

@@ -245,3 +245,12 @@ kbd.micro { font-family: var(--font-num); font-size: 9.5px; color: var(--text-mi
 .pos-row .take-invalid { color: var(--error); white-space: normal; }
 /* D-047: inline confirm line in the position menu */
 .menu-confirm { padding: 6px 10px; display: flex; flex-direction: column; gap: 6px; max-width: 260px; white-space: normal; }
+
+/* Compare takes (U6, ux-spec §10.3.2): verdict line with glyph + text (never colour only), notes under the plot */
+.compare .compare-title { white-space: nowrap; }
+.compare .compare-verdict { padding: var(--sp-1) var(--sp-2); border-radius: 4px; background: var(--bg-2, transparent); }
+.compare .compare-verdict .glyph { font-weight: 700; }
+.compare .compare-verdict.fits { background: var(--ok-bg); } .compare .compare-verdict.fits .glyph { color: var(--ok); }
+.compare .compare-verdict.redesign, .compare .compare-verdict.level-only { background: var(--warn-bg); }
+.compare .compare-verdict.redesign .glyph, .compare .compare-verdict.level-only .glyph { color: var(--warn); }
+.compare .compare-notes { display: flex; flex-direction: column; gap: 2px; padding: 0 var(--sp-2); }

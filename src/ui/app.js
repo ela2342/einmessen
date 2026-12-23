@@ -30,6 +30,7 @@ import { Placeholder } from './views/placeholder.js';
 import { SetupView } from './views/setup.js';
 import { MeasureView } from './views/measure.js';
 import { AnalyzeView, analyzeKey } from './views/analyze.js';
+import { guideActionPending, runGuideAction } from './views/compare.js';
 import { DesignView } from './views/design.js';
 import { ExportView } from './views/export.js';
 import { createDesignService } from './services/design.js';
@@ -121,13 +122,15 @@ function Guide() {
   const g = useStore(nextGuideKey);
   const dismissed = useStore((s) => s.ui.guideDismissed);
   const learning = useStore((s) => !!s.ui.learning);
-  const route = useStore((s) => s.route);
+  const pendingKey = useStore((s) => `${s.route}|${s.analyze?.compare?.positionId ?? ''}`);
   const short = useStore((s) => (s.ui.vh ?? window.innerHeight) < GUIDE_BUTTON_MAX_VH);   // §15.3: a `Next ▸` button in the top bar instead
   if (!g || dismissed || short) return null;
   const guide = JSON.parse(g);
+  const pending = guideActionPending(guide.action, store.get());   // re-rendered via pendingKey
+  const tipValue = guide.full ? `${guide.full}${guide.why ? ` ${guide.why}` : ''}` : learning && guide.why ? guide.why : undefined;   // §10.3.1: a long step's full text, always
   return html`<div class=${`guide${learning ? ' two' : ''}`} data-testid="guide"><span class="label" data-tip="ctl.guide" tabindex="0">Next</span>
-    <span class="text" data-tip=${learning && guide.why ? 'ctl.guide' : undefined} data-tip-value=${learning && guide.why ? guide.why : undefined}>${guide.text.replace(/^Next: /, '')}${learning ? html`<span class="why dim small">${guide.why}</span>` : null}</span>
-    ${guide.action && guide.action.route !== route ? html`<${Button} kind="small" tip="ctl.guide" onClick=${() => { location.hash = `#/${guide.action.route}`; }}>${guide.action.label}</${Button}>` : null}
+    <span class="text" data-testid="guide-text" data-tip=${tipValue ? 'ctl.guide' : undefined} data-tip-value=${tipValue} tabindex=${guide.full ? '0' : undefined}>${guide.text.replace(/^Next: /, '')}${learning ? html`<span class="why dim small">${guide.why}</span>` : null}</span>
+    ${pending ? html`<${Button} kind="small" tip="ctl.guide" testid="guide-action" onClick=${() => runGuideAction(guide.action)}>${guide.action.label}</${Button}>` : null}
     <${ScenarioMenu} />
     <${Button} kind="quiet small" tip="ctl.guide-dismiss" aria-label="Hide guide" onClick=${() => setUi({ guideDismissed: true })}>✕</${Button}></div>`;
 }
