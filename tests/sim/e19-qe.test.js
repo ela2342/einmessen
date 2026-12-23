@@ -79,10 +79,10 @@ test('E-26c / D-047: a REAL 1-sample slip at +5 dB → invalid (clock-discontinu
   for (const seed of [36, 37, 38]) {
     const o = outcome(5, seed, 'white', [{ at: Math.round(0.6 * clean.mic.length), samples: 1 }]);
     res.push(o.line);
-    if (o.r) {
-      assert.equal(o.r.verification, 'unverified', `${o.line}: must not be verified (a hidden slip)`);
-      assert.ok((o.r.verificationReasons || []).some((x) => /^slip-detection-unreliable/.test(x)), `${o.line}: reasons ${o.r.verificationReasons}`);
-    } else assert.equal(o.code, 'clock-discontinuity', o.line);
+    // AE v1.33: at +5 dB this slip comes out 'unverified' (slip-detection-unreliable:E-26b) — not refused, never 'verified'
+    assert.ok(o.r, `${o.line}: expected an unverified result, not a refusal`);
+    assert.equal(o.r.verification, 'unverified', `${o.line}: must not be verified (a hidden slip)`);
+    assert.ok((o.r.verificationReasons || []).includes('slip-detection-unreliable:E-26b'), `${o.line}: reasons ${o.r.verificationReasons}`);
   }
   console.log('E-26c SLIP REPORT\n' + res.join('\n'));
 });

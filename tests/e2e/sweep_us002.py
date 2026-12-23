@@ -230,6 +230,15 @@ def main():
                 raise
             except Exception as e:
                 check(f"{step.__name__}: completed", False, f"{type(e).__name__}: {str(e).splitlines()[0][:200]}")
+        # worker-ui (seen once): designs read "↻ out of date" right after a plain reload. A reload must keep them current.
+        for i in range(2):
+            page.reload(); page.wait_for_timeout(1500)
+            if page.get_by_test_id("continue-session").count() and page.get_by_test_id("continue-session").is_visible():
+                page.get_by_test_id("continue-session").click()
+            page.evaluate("location.hash = '#/design'"); page.wait_for_timeout(2500)
+            stale = page.evaluate(f"async () => {{ const {{ store, services }} = {CTX}; return (store.get().session.designIds || []).filter((id) => services.design.isStale(id)); }}")
+            txt = page.locator("main").inner_text()
+            check(f"design: still current after a plain reload #{i + 1} (no '↻ out of date', no recompute)", not stale and "out of date" not in txt, f"stale {stale}")
         check("no uncaught page errors", not errors, "; ".join(errors[:2]))
         browser.close()
     failed = [r for r in results if not r[1]]
