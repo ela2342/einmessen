@@ -161,7 +161,13 @@ def diff_checks(page):
             sec.locator(".setup-toggle").click()
         page.wait_for_function("() => { const e = document.querySelector('[data-testid=record-noise]'); return e && e.getAttribute('aria-disabled') !== 'true'; }", timeout=10000)
         page.get_by_test_id("record-noise").click()
-        page.wait_for_function("async () => { const { store } = await import('/src/ui/context.js'); return !!store.get().session.roomNoise; }", timeout=30000, polling=500)
+        page.evaluate("async () => { window.__qeStore = (await import('/src/ui/context.js')).store; }")
+        try:   # a SYNC predicate: an async one returns a (truthy) Promise and never waits
+            page.wait_for_function("() => !!window.__qeStore.get().session.roomNoise", timeout=40000, polling=500)
+        except Exception:
+            raise RuntimeError("room noise was not recorded: " + str(page.evaluate("() => window.__qeStore.get().roomNoiseRec")))
+        trace = [("after record", page.evaluate("async () => { const { store } = await import('/src/ui/context.js'); return !!store.get().session.roomNoise; }"))]
+        page.wait_for_timeout(1000); trace.append(("+1 s", page.evaluate("async () => { const { store } = await import('/src/ui/context.js'); return !!store.get().session.roomNoise; }")))
         if not page.get_by_test_id("programme-input").count() or not page.get_by_test_id("programme-input").is_visible():
             page.get_by_test_id("setup-devices").locator(".setup-toggle").click()
         page.get_by_test_id("programme-device").select_option(line)
@@ -169,15 +175,18 @@ def diff_checks(page):
         if grp.get_attribute("aria-pressed") != "true":
             grp.click()
         page.get_by_test_id("programme-open").click(); page.get_by_test_id("programme-state").wait_for(state="visible", timeout=5000)
+        trace.append(("programme reopened", page.evaluate("async () => { const { store } = await import('/src/ui/context.js'); return !!store.get().session.roomNoise; }")))
         page.evaluate("location.hash = '#/dashboard'")
         chip = page.get_by_test_id("dash-diff"); chip.wait_for(state="visible", timeout=10000)
         page.wait_for_function("() => document.querySelector('[data-testid=dash-diff]')?.getAttribute('aria-disabled') !== 'true'", timeout=15000)
         if chip.get_attribute("aria-pressed") != "true":
             chip.click()
         page.get_by_test_id("dash-diff-plot").wait_for(state="visible", timeout=90000)
+        page.wait_for_timeout(1500)
+        dbg = page.evaluate("async () => { const { store } = await import('/src/ui/context.js'); const s = store.get().session; return { roomNoise: !!s.roomNoise, sid: s.id }; }")
         chipw = page.get_by_test_id("dash-diff-noref")
         wtxt = norm(chipw.inner_text()) if chipw.count() else ""
-        check("Diff: with a Setup room-noise reference, the interim chip, without a link", wtxt == norm(DIFF_SPEC["warn_interim"]) and page.get_by_test_id("dash-diff-to-noise").count() == 0, repr(wtxt))
+        check("Diff: with a Setup room-noise reference, the interim chip, without a link", wtxt == norm(DIFF_SPEC["warn_interim"]) and page.get_by_test_id("dash-diff-to-noise").count() == 0, f"{wtxt!r} (session roomNoise {dbg}; trace {trace})")
     chip = page.get_by_test_id("dash-diff")
     chip.click(); page.wait_for_timeout(400)
     check("Diff: toggling it off restores the RTA", page.get_by_test_id("dash-diff-plot").count() == 0 and "fft rta" in panel_title(page).lower(), repr(panel_title(page)))   # exact title: checked above
