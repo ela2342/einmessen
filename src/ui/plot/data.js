@@ -31,6 +31,18 @@ export function logTicks(fmin, fmax) {
   return ticks;
 }
 
+/**
+ * §15.4: which frequency ticks carry a label at a given plot width. ≥ 600 px: 1/2/5 per decade (≥ 6 labels on the full
+ * range); narrower: decades plus 20 Hz only (20/100/1k/10k on the full range). A zoomed range that would keep fewer than
+ * two labels falls back to the 1/2/5 set.
+ */
+export function freqLabelTicks(fmin, fmax, widthPx) {
+  const all = logTicks(fmin, fmax).filter((x) => x.label);
+  if (!(widthPx < 600)) return all.map((x) => x.f);
+  const narrow = all.filter((x) => x.major || Math.abs(x.f - 20) < 1e-6);
+  return (narrow.length >= 2 ? narrow : all).map((x) => x.f);
+}
+
 /** Linear ticks with a "nice" step giving ~6–10 labelled lines (ux-spec §4.6). */
 export function niceStep(span, target = 8) {
   const raw = span / target, p = 10 ** Math.floor(Math.log10(raw));

@@ -11,7 +11,7 @@
 
 import uPlot from 'uplot';
 import { readTheme, styleFor, traceLabel, groupKey, withAlpha, swatchCss, channelColour, channelName } from './styles.js';
-import { reduceMinMax, align, snrOpacity, coherenceOpacity, breakWraps, logTicks, linTicks, nearestIndex, fitMagnitude, zoomRange, AXES, spreadLabels, stackHeights, thinStep, fitStack, panelMinPx } from './data.js';
+import { reduceMinMax, align, snrOpacity, coherenceOpacity, breakWraps, logTicks, linTicks, nearestIndex, fitMagnitude, zoomRange, AXES, spreadLabels, stackHeights, thinStep, fitStack, panelMinPx, freqLabelTicks } from './data.js';
 import { freq as fmtFreq, freqTick, num, ms as fmtMs } from '../format.js';
 
 /** uPlot's pxRatioFont matches /(\d+)px/ — a fractional size like 10.5px becomes "10.10px" at dpr 2 (≈5 css px).
@@ -244,7 +244,7 @@ export class PlotGroup {
         { scale: 'x', side: 2, size: 0, gap: 0, filter: all, ticks: { show: false }, values: blank, grid: { stroke: t.gridMinor, width: 1 }, splits: (u) => inRange(u, (x) => !x.major) },
         { scale: 'x', side: 2, size: 0, gap: 0, filter: all, ticks: { show: false }, values: blank, grid: { stroke: t.gridMajor, width: 1 }, splits: (u) => inRange(u, (x) => x.major) },
         { scale: 'x', side: 2, size: labels ? 20 : 4, gap: 2, font, stroke: t.axisText, grid: { show: false }, filter: all,
-          ticks: { show: true, stroke: t.gridMajor, width: 1, size: 3 }, splits: (u) => inRange(u, (x) => x.label),
+          ticks: { show: true, stroke: t.gridMajor, width: 1, size: 3 }, splits: (u) => freqLabelTicks(u.scales.x.min, u.scales.x.max, (u.bbox?.width || 0) / (globalThis.devicePixelRatio || 1) || 600),   // §15.4 thinning
           values: labels ? (u, s) => s.map(freqTick) : blank },
       ];
     }

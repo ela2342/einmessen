@@ -187,3 +187,12 @@ test('fitStack (§15.3): the live TF coherence strip stays with magnitude; phase
   assert.deepEqual(f.shown, ['ltf-mag', 'ltf-coh'], 'the magnitude tab shows magnitude + coherence');
   assert.deepEqual(d.fitStack(330, live, { tabBarPx: 24, active: 'ltf-ph' }).shown, ['ltf-ph']);
 });
+
+test('freqLabelTicks (§15.4): ≥ 6 labels at ≥ 600 px, 20/100/1k/10k narrower, never fewer than 2', () => {
+  const wide = d.freqLabelTicks(20, 20000, 800);
+  assert.ok(wide.length >= 6, String(wide));
+  assert.deepEqual(d.freqLabelTicks(20, 20000, 400), [20, 100, 1000, 10000]);
+  const zoom = d.freqLabelTicks(30, 90, 300);   // no decade inside: keep the 1/2/5 labels
+  assert.deepEqual(zoom, [50]);
+  assert.deepEqual(d.freqLabelTicks(80, 500, 300), [100, 200, 500]);
+});
