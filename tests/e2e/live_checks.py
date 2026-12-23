@@ -96,6 +96,21 @@ def room_noise(page):
     check("room noise: §5 shows ✓", "ok" in st, st)
     guide = page.evaluate("[...document.querySelectorAll('.meter-guide')].map((e) => e.innerText).join(' | ')")
     check("room noise: the mic meter shows 'dB above room'", "dB above room" in guide, guide[:120])
+    # BUG-049: cancelling a re-recording keeps the previous room noise and says so
+    prev = page.evaluate("async () => { const { store } = await import('/src/ui/context.js'); return JSON.stringify(store.get().session.roomNoise); }")
+    page.wait_for_function(f"() => ({ENABLED})('record-noise')", timeout=10000); page.wait_for_timeout(1200)
+    page.get_by_test_id("record-noise").click()
+    page.get_by_test_id("noise-recording").wait_for(state="visible", timeout=3000)
+    page.wait_for_timeout(1200)
+    t0 = time.monotonic(); page.keyboard.press("Escape")
+    page.get_by_test_id("noise-cancelled").wait_for(state="visible", timeout=3000)
+    dt = (time.monotonic() - t0) * 1000
+    txt = page.get_by_test_id("noise-cancelled").inner_text()
+    role = page.get_by_test_id("noise-cancelled").get_attribute("role")
+    now = page.evaluate("async () => { const { store } = await import('/src/ui/context.js'); return JSON.stringify(store.get().session.roomNoise); }")
+    check("BUG-049: Esc cancels a re-recording at once, keeps the previous room noise, and says so",
+          now == prev and "Cancelled — nothing saved. The previous room noise is kept." in txt and role == "status" and not page.get_by_test_id("noise-recording").is_visible() and dt < 1500,
+          f"{dt:.0f} ms incl. driver; {txt!r}; role {role}; previous kept: {now == prev}")
 
 
 def ladder(page):
