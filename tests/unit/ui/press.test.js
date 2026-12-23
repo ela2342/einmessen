@@ -33,3 +33,12 @@ test('no press-time handler in the views changes layout directly (BUG-019 guard)
     }
   }
 });
+
+test('BUG-022: the start guard accepts the very first click (even at page time < 1 s) and drops a second within 1 s', async () => {
+  const { guardAccepts } = await import('../../../src/ui/press.js');
+  assert.equal(guardAccepts(-Infinity, 120), true, 'first click 120 ms after load');
+  assert.equal(guardAccepts(120, 700), false, 'double click');
+  assert.equal(guardAccepts(120, 1120), true);
+  const src = readFileSync(new URL('../../../src/ui/components/safety.js', import.meta.url), 'utf8');
+  assert.match(src, /useRef\(-Infinity\)/); assert.match(src, /start-ignored/);
+});

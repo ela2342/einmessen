@@ -20,3 +20,6 @@ export function deferUntilPressEnds(fn, e, doc = typeof document !== 'undefined'
   doc.addEventListener('pointercancel', done, true);
 }
 
+
+/** BUG-022: start buttons ignore a second activation within 1 s of the last ACCEPTED one (last starts at −∞). */
+export function guardAccepts(lastT, nowT, windowMs = 1000) { return !(nowT - lastT < windowMs); }

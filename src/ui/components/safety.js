@@ -1,6 +1,7 @@
 // Before-any-sound checklist (ux-spec §5.2) and start buttons (§5.3). Tier A, reviewed by UX/AE/QE.
 import { html } from '../html.js';
 import { useState, useRef } from 'preact/hooks';
+import { guardAccepts } from '../press.js';
 import { useStore, services, setUi } from '../context.js';
 import { Dialog } from './overlays.js';
 import { Button } from './ui.js';
@@ -54,13 +55,17 @@ export function SafetyLink() {
  * activation guard; never auto-focused. `run()` returns { ok, reason }.
  */
 export function StartButton({ label, reason, run, tip, testid, value, kind = 'primary' }) {
-  const last = useRef(0);
+  const last = useRef(-Infinity);   // BUG-022: from −∞, not page time 0 (the first click right after load counts)
+  const [ignored, setIgnored] = useState(false);
   const click = () => {
     const t = performance.now();
-    if (t - last.current < 1000) return;
+    if (!guardAccepts(last.current, t)) {   // visible feedback instead of silently dropping the click
+      setIgnored(true); setTimeout(() => setIgnored(false), 1200);
+      return;
+    }
     last.current = t;
     run();
   };
-  return html`<${Button} kind=${kind} tip=${tip} value=${value} disabled=${reason || false} onClick=${click} testid=${testid}
-    data-start="true"><span aria-hidden="true">▶</span> ${label}</${Button}>`;
+  return html`<span class="start-wrap"><${Button} kind=${kind} tip=${tip} value=${value} disabled=${reason || false} onClick=${click} testid=${testid}
+    data-start="true"><span aria-hidden="true">▶</span> ${label}</${Button}>${ignored ? html`<span class="start-ignored small" role="status" data-testid=${testid ? `${testid}-ignored` : undefined}>Already started — wait a moment</span>` : null}</span>`;
 }

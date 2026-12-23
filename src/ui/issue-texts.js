@@ -25,6 +25,7 @@ const T = {
       const why = p.err ? `group-delay error ${Math.round(Number(p.err))} %${p.f1 && p.f2 ? ` at ${freqRange(rnd(p.f1), rnd(p.f2))}` : ''}, limit ${p.lim || 10} %`
         : p.reason === 'stimulus-hp' ? 'the valid band doesn’t reach low enough because of the stimulus limit'
           : p.reason === 'slope-at-range-limit' ? 'the slope is at its range limit' : '';
+      if (p.reason === 'stimulus-hp' && !p.err) return 'LF phase correction is off for this variant: the sub\'s roll-off model couldn\'t be confirmed: the sub\'s valid band doesn\u2019t reach low enough (stimulus limit). Use a roll-off profile from another measurement, or leave it off.';
       return `LF phase correction is off for this variant: the sub's roll-off model couldn't be confirmed${why ? ` (${why})` : ''}. Use a roll-off profile from another measurement, or leave it off.`;
     },
     action: { label: 'Choose roll-off profile', kind: 'rolloff' },

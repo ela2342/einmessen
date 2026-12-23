@@ -57,7 +57,8 @@ function Section({ n, id, heading, tip, status, summary, children, stayOpen = fa
 /** WD-2 refusals of adapter.open (architecture §3.1): cause + fix. Pending UX wording. */
 const OPEN_ERROR_TEXT = {
   'input-required': { text: 'No measurement mic chosen.', fix: 'Choose the measurement mic as input, then Open audio.' },
-  'input-not-allowed': { text: 'This input can\u2019t be the measurement mic: it is a virtual device or the output device itself.', fix: 'Choose the USB measurement mic as input, then Open audio.' },
+  // UX §6.2: no device-type concepts (D-039); the reason comes from what the engine reports
+  'input-not-allowed': { text: (msg) => `This input can\u2019t be used as the measurement mic (${/output device/.test(msg || '') ? 'same device as the output' : 'not allowed by the safety profile'}).`, fix: 'Choose your measurement mic as input, then Open audio.' },
   'input-not-verified': { text: 'The browser opened a different input than the one you chose.', fix: 'Choose the mic again (check the system\u2019s audio settings), then Open audio.' },
 };
 
@@ -100,7 +101,7 @@ function DevicesSection({ status }) {
         <span class="sep">·</span><span data-tip="term.base-latency" tabindex="0" data-tip-value=${`${num(info.baseLatencyS * 1000, 3)} ms`}>base latency <span class="num">${fmtMs(info.baseLatencyS * 1000)}</span></span>
       </span>` : null}
     </div>
-    ${a.status === 'error' ? html`<${Msg} kind="error" text=${OPEN_ERROR_TEXT[a.errorCode]?.text || a.error} fix=${OPEN_ERROR_TEXT[a.errorCode]?.fix || 'Check the device selection, then Open audio again.'} />` : null}
+    ${a.status === 'error' ? html`<${Msg} kind="error" text=${(() => { const t = OPEN_ERROR_TEXT[a.errorCode]?.text; return typeof t === 'function' ? t(a.error) : t || a.error; })()} fix=${OPEN_ERROR_TEXT[a.errorCode]?.fix || 'Check the device selection, then Open audio again.'} />` : null}
     ${problems.map((p) => html`<${Msg} kind="error" text=${p.text} fix=${p.fix} />`)}
   </${Section}>`;
 }

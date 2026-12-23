@@ -100,6 +100,6 @@ test('US-003: averaging summary shows the used positions, the head cluster and w
 test('ap-validation-failed with reason stimulus-hp and no numbers: no "nan", no empty parenthesis', async () => {
   const { issueText } = await import('../../../src/ui/services/design.js');
   const t = issueText('ap-validation-failed (stimulus-hp): component c0: self roll-off model not confirmed (GD error nan % > 10 %, None Hz); phase correction off (F-86a).').text;
-  assert.match(t, /because of the stimulus limit\)\. Use a roll-off profile/);
+  assert.match(t, /valid band doesn.t reach low enough \(stimulus limit\)\. Use a roll-off profile/);
   assert.doesNotMatch(t, /nan|None|\(\)/);
 });

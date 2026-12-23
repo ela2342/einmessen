@@ -401,3 +401,5 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 .start-row.hidden { display: none; }
 .run-header { display: flex; align-items: center; gap: 6px; color: var(--text); padding: var(--sp-2) 0; }
 .run-header .live-dot { color: var(--live); }
+.start-wrap { display: inline-flex; align-items: center; gap: var(--sp-2); }
+.start-ignored { color: var(--warn); }
