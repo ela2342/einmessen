@@ -214,7 +214,7 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
     // v1.52: the confirmed level per channel (the level the ladder stopped at) comes from the plain summary
     const confirmedOf = (o) => { const c = res.summary && res.summary.channels ? res.summary.channels[o] : null; return c && Number.isFinite(c.confirmedDbfs) ? c.confirmedDbfs : null; };
     const channels = Object.fromEntries(Object.entries(res.channels || {}).map(([o, v]) => [o, { ...v, confirmedDbfs: confirmedOf(o) }]));
-    const result = { warnings: [...(res.warnings || [])], channels, referenceInvalidated: [...(res.referenceInvalidated || [])] };
+    const result = { warnings: [...(res.warnings || [])], warningOuts: res.warningOuts ? { ...res.warningOuts } : {}, channels, referenceInvalidated: [...(res.referenceInvalidated || [])] };
     if (res.ok) {
       const raw = audio.adapter.raw;
       cur = { handle: res.handle, token: raw.sessionToken, policy: raw.governor && raw.governor.policy, summary: res.summary, atMs: Date.now() };

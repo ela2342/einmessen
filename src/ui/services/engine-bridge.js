@@ -13,13 +13,14 @@ export function policyReason(policy, { outs = [], levelsDbfs = {}, signalType = 
 
 /** opts (sim only): { room, speed } — the UI runs the sim in real time (speed 1) unless told otherwise (E2E: ?simspeed=). */
 export async function createEngineBridge(eng, kind, opts = {}) {
-  const { policy, reasons } = await eng.loadSafetyPolicy();
+  const { policy, reasons, unlockFileIgnored = false } = await eng.loadSafetyPolicy();
   const gov = new eng.SafetyGovernor({ policy });
   const a = eng.createAdapter(kind, kind === 'sim' ? { governor: gov, speed: opts.speed ?? 1, ...(opts.room ? { room: opts.room } : {}), ...(opts.userActivation ? { userActivation: opts.userActivation } : {}), ...(opts.liveStream ? { liveStream: opts.liveStream } : {}) } : { governor: gov });   // userActivation: test hook (sim only)
   let info = null;
   return {
     kind: a.kind,
     policyReasons: reasons,
+    unlockFileIgnored: !!unlockFileIgnored,   // D-058: local/safety-unlock.json exists but is ignored (strict only)
     governor: {
       policy,
       get armed() { return gov.armed; },

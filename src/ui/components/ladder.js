@@ -60,6 +60,12 @@ export function LadderBlock() {
   const phaseText = rp ? (rp.phase === 'ramp' ? `ramping ${num(rp.levelDbfs, 0)} dBFS` : `${rp.phase === 'top' ? 'top' : 'hold'} ${num(rp.levelDbfs, 0)} dBFS`) : 'starting';
   const left = running && lad.startedAt ? Math.max(0, lad.totalS - (Date.now() - lad.startedAt) / 1000) : 0;
   const ended = lad.phase === 'done' || lad.phase === 'failed';
+  // engine warningOuts names the speaker(s) of a run-level warning; else "A speaker" (or the only driver)
+  const warnDriver = (w) => {
+    const outs = lad.result && lad.result.warningOuts && Array.isArray(lad.result.warningOuts[w]) ? lad.result.warningOuts[w] : [];
+    const names = outs.map((o) => (chans.find((c) => c.out === o) || {}).name).filter(Boolean);
+    return names.length ? names.join(', ') : chans.length === 1 ? chans[0].name : 'A speaker';
+  };
   const armed = store.get().audio.governor.armed === true;
   return html`<div class="ladder" data-testid="ladder" data-phase=${lad.phase}>
     <div class="row">
@@ -121,7 +127,7 @@ export function LadderBlock() {
           <${AmpGainNote} out=${c.out} name=${c.name} lad=${lad} armed=${armed} /></li>`;
       })}</ul>` : null}
     ${ended && lad.result && lad.result.warnings.length ? html`<div class="ladder-notes small" data-testid="ladder-warnings">${lad.result.warnings.map((w) => html`<div key=${w} class=${w === 'silent-at-start' ? 'dim' : 'warn'}
-      data-tip="term.level-ladder" tabindex="0" data-code=${w}>${ladderWarningText(w, chans.length === 1 ? chans[0].name : 'A speaker')}</div>`)}</div>` : null}
+      data-tip="term.level-ladder" tabindex="0" data-code=${w}>${ladderWarningText(w, warnDriver(w))}</div>`)}</div>` : null}
     ${ended && lad.result && lad.result.referenceInvalidated.length ? html`<div class="ladder-notes small dim" data-testid="ladder-reference-reset">${lad.result.referenceInvalidated.map((e) => html`<div key=${`${e.out}-${e.by}`}
       data-tip="term.level-ladder" tabindex="0">${referenceResetText(e, (o) => (chans.find((c) => c.out === o) || {}).name || `output ${o + 1}`)}</div>`)}</div>` : null}
     ${lad.phase === 'failed' && lad.error ? html`<div class="msg error" role="alert" data-tip="term.level-ladder" tabindex="0" data-tip-value=${`${lad.error.code}${lad.error.raw ? `: ${lad.error.raw}` : ''}`} data-testid="ladder-error">

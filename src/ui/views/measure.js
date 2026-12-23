@@ -208,6 +208,10 @@ function ResultCard({ pr }) {
   const ref = m.channels.find((c) => c.out === m.plan?.timingRef?.out) || m.channels[0];
   const cause = likelyCause(m);
   const invalid = m.status === 'invalid';
+  // ux-spec v1.53 §10.3.2: tell now (not later in Design) when other positions' takes no longer match this setup
+  const measurements = useStore((s) => s.measurements);
+  const others = Object.values(activeMeasurements(session, measurements)).filter((x) => x.positionId !== m.positionId)
+    .map((x) => ({ x, why: takeInvalidText(takeValidity(session, x), session) })).filter((o) => o.why);
   return html`<section class=${`card result-card${invalid ? ' invalid' : ''}`} data-testid="result-card" onPointerDown=${(e) => pr.autoKeepAt && deferUntilPressEnds(() => services.measure.cancelAutoKeep(), e)}>
     <header class="result-head"><h3>Result ${m.positionId}</h3>
       ${invalid ? html`<span class="status error">✕ invalid</span>` : null}</header>
@@ -237,6 +241,7 @@ function ResultCard({ pr }) {
       <span data-tip="term.clipping" tabindex="0">clipping ${m.capture?.clipped ? html`<span class="err-glyph">yes</span>` : 'none'}</span>
       ${(m.analysis?.warnings || []).map((w) => html`<span class="status warn" data-tip="ctl.measure-warning" tabindex="0" data-tip-value=${codeText(w, m)} data-code=${w}>! ${measurementCodeShort(w)}</span>`)}
     </div>
+    ${others.length ? html`<p class="small dim" data-tip="term.take" tabindex="0" data-testid="result-others-invalid">ⓘ ${others.length} take${others.length > 1 ? 's' : ''} of other positions no longer match this setup (${[...new Set(others.map((o) => o.why))][0]}) and are left out of designs. Re-measure them, or restore the setup.</p>` : null}
     ${learning ? html`<p class="verdict">${runVerdict(m, (c) => (session.setup.channels.find((x) => x.out === c.out) || {}).name || c.role)}</p>` : null}
     ${cause ? html`<p class="cause">${cause}</p>` : null}
     ${unv && !invalid ? html`<div class="msg warn" role="status" data-testid="result-unverified"><span class="glyph" aria-hidden="true">◐</span><span>
