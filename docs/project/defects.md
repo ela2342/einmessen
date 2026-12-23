@@ -313,7 +313,7 @@ Critical and high defects block DoD.
 ## BUG-019: "Run safety check..." does not respond to a real mouse click (layout shift between mousedown and mouseup) (2026-12-23)
 
 **Severity:** high
-**Status:** open
+**Status:** verified
 **Found in:** `src/ui/views/setup.js` (run-safety-check) or whatever re-lays out the Setup page on mousedown/focus
 **Affects:** US-002 (Setup view, main flow); the safety checklist is the gate to all output
 **Found by:** quality-engineer, the new replayable E2E (`tests/e2e/main_flow.py`, `node tests/run.js e2e`, headless Chromium from nixpkgs, sim mode, 2026-12-23 ~00:5x)
@@ -324,4 +324,51 @@ Critical and high defects block DoD.
 **Repro:** new session, Open audio, click "Run safety check..." with a real mouse click (Playwright `locator.click()`). Expected: the "Before any sound" dialog opens. Actual: no dialog.
 
 **Root cause:** (QE hypothesis) a layout shift between mousedown and mouseup. Not yet checked: other buttons on the same page with the same pattern.
+
+**Fix:** worker-ui, press guard in `src/ui/press.js`.
+
+**Verified:** quality-engineer, `tests/e2e/main_flow.py` (headless Chromium, 1280x720, sim, real mouse clicks): "safety: dialog opens on a real click" and "ladder: starts on a real click" passed in each of the last 6 runs (`node tests/run.js e2e`).
+
+## BUG-020: Live band overlaps the step nav and the STOP label while a measurement is playing (2026-12-23)
+
+**Severity:** critical
+**Status:** open
+**Found in:** app shell top bar (worker-ui; live band, step nav, STOP)
+**Affects:** US-002 (safety UI; STOP must always be free and legible, D-007/D-033)
+**Found by:** UX specialist screenshot review (via team-lead)
+**Owner:** worker-ui
+
+**Description:** While a measurement is playing, the live band in the top bar overlaps the step nav and the STOP label at about 970 px width (the label reads "00:31 / 0STOP"). STOP must be free and fully legible in every playing state.
+
+**Close condition:** an E2E check by the QE at 768, 1024 and 1280 px widths that STOP is free and fully legible while playing.
+
+**Root cause:** not yet analysed (layout of the top bar).
+
+## BUG-021: Mic meters do not follow the live signal; mic meter shown twice in the run monitor; wrong hatch for "preliminary > 10 kHz" (2026-12-23)
+
+**Severity:** medium
+**Status:** open
+**Found in:** Setup and Measure views, run monitor (worker-ui)
+**Affects:** US-002 (Setup, Measure, D-040 live display)
+**Found by:** UX specialist screenshot review (via team-lead)
+**Owner:** worker-ui
+
+**Description:** Three symptoms: (1) the mic meters in Setup and Measure do not follow the live signal; (2) the mic meter appears twice in the run monitor; (3) the "preliminary > 10 kHz" hatch is drawn wrongly.
+
+**Root cause:** not yet analysed.
+
+## BUG-022: StartButton silently drops a click within 1 s of the last start, counted from page time 0 (2026-12-23)
+
+**Severity:** low
+**Status:** open
+**Found in:** `src/ui/components/safety.js` lines 57-60 (`useRef(0)` with `if (t - last.current < 1000) return;`)
+**Affects:** US-002 (Start buttons: ladder, measure, ...)
+**Found by:** quality-engineer, replayable E2E (`tests/e2e/main_flow.py`), 2026-12-23 ~01:20
+**Owner:** worker-ui
+
+**Description:** Effect A: in the first second after a page load (`performance.now() < 1000`), a click on any Start button does nothing: no message, the phase stays idle, `run()` is never called (the pointer and click events reach ladder-start, a wrapped `services.ladder.run` is never called, and it works when the click comes at >= 1000 ms). Effect B: "Repeat level ladder" clicked < 1 s after Esc-aborting a ladder is silently ignored the same way. Not safety-relevant (it fails toward no sound), but the click looks lost to the user. The E2E now waits past the guard.
+
+**Root cause:** the debounce reference starts at 0 and counts from page time 0, and a dropped click gives no feedback.
+
+**Suggested fix (QE, for worker-ui):** initialise the ref to -Infinity; give feedback when a click is dropped (e.g. a tooltip reason), or debounce only while a start is still pending.
 
