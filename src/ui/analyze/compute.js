@@ -109,6 +109,32 @@ export function spatialAverage(list) {
   return { magDb, snrDb };
 }
 
+/**
+ * "Weighted average (head)" (ux-spec §1.6/§1.7, US-003): below `belowHz` the average uses only MLP + cluster positions,
+ * above it all positions; 1-octave raised-cosine crossfade in log f centred on belowHz (106–212 Hz at 150), power domain.
+ * Per-position weights multiply both sets (Advanced). `entries` = [{ curves, isCluster, weight }].
+ * Returns { magDb } or null if the cluster set is empty.
+ */
+export function headWeightedAverage(fHz, entries, belowHz = 150) {
+  const cl = entries.filter((e) => e.isCluster);
+  if (!cl.length || !entries.length) return null;
+  const n = fHz.length, out = new Float64Array(n);
+  const lo = belowHz / Math.SQRT2;
+  const avg = (set, i) => {
+    let s = 0, w = 0;
+    for (const e of set) { const v = e.curves.magDb[i], we = e.weight ?? 1; if (Number.isFinite(v) && we > 0) { s += we * 10 ** (v / 10); w += we; } }
+    return w > 0 ? s / w : NaN;
+  };
+  for (let i = 0; i < n; i++) {
+    const x = Math.min(1, Math.max(0, Math.log2(fHz[i] / lo)));          // 0 below the band, 1 above, 1 octave wide
+    const wb = 0.5 - 0.5 * Math.cos(Math.PI * x);                         // broad-set weight
+    const pc = avg(cl, i), pb = avg(entries, i);
+    const p = (1 - wb) * pc + wb * pb;
+    out[i] = Number.isFinite(p) && p > 0 ? 10 * Math.log10(p) : NaN;
+  }
+  return { magDb: out };
+}
+
 /** Min/max/σ across positions at one grid index (term.position-spread). */
 export function spreadAt(list, i) {
   const v = list.map((c) => c.magDb[i]).filter(Number.isFinite);

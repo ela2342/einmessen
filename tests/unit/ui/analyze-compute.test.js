@@ -102,3 +102,16 @@ test('UX A1: Var smoothing applies the variable width everywhere (at 300 Hz it e
   }
   assert.ok(varWidthOct(300) > 1 / 12 && varWidthOct(300) < 1 / 6);
 });
+
+test('US-003: head-weighted average = cluster below the blend, all above, raised-cosine crossfade over one octave', async () => {
+  const { headWeightedAverage } = await import('../../../src/ui/analyze/compute.js');
+  const f = Float64Array.from([50, 100, 150, 212, 400, 1000]);
+  const mk = (db) => ({ magDb: Float64Array.from(f, () => db) });
+  const e = [{ curves: mk(0), isCluster: true }, { curves: mk(0), isCluster: true }, { curves: mk(-10), isCluster: false }];
+  const r = headWeightedAverage(f, e, 150).magDb;
+  assert.ok(Math.abs(r[0]) < 1e-9 && Math.abs(r[1]) < 1e-9, 'below 106 Hz: cluster only (0 dB)');
+  const all = 10 * Math.log10((1 + 1 + 0.1) / 3);
+  assert.ok(Math.abs(r[4] - all) < 1e-9 && Math.abs(r[5] - all) < 1e-9, 'above 212 Hz: all positions');
+  assert.ok(r[2] < 0 && r[2] > all, 'crossfade at the blend frequency');
+  assert.equal(headWeightedAverage(f, [{ curves: mk(0), isCluster: false }], 150), null, 'no cluster → none');
+});
