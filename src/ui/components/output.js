@@ -23,7 +23,7 @@ function useNow(active, ms = 250) {
 /** Machine-readable output status for tests + aria-live announcements (QE hook, UX #3). */
 export function OutputStatus() {
   const a = useStore((s) => s.audio);
-  const text = a.outputState === 'playing' && a.playing ? `Output started: ${a.playing.label}, ${num(a.playing.levelDbfs, 1)} dBFS RMS, ${a.playing.durationS} s`
+  const text = a.outputState === 'playing' && a.playing ? `Output started: ${a.playing.label}, ${num(a.playing.levelDbfs, 1)} dBFS RMS, ${Math.round(a.playing.durationS)} s`
     : a.outputState === 'stopped' ? 'Stopped' : a.outputState === 'refused' ? `Output refused: ${a.refusalText || a.refusal}` : '';
   return html`<div class="sr-only" role="status" aria-live="polite" data-testid="output-status" data-output-state=${a.outputState || 'idle'}
     data-refusal=${a.outputState === 'refused' ? a.refusal : undefined}>${text}</div>`;
@@ -50,9 +50,9 @@ export function OutputPanel() {
     const p = a.playing, el = Math.min(p.durationS, (now - p.startedAt) / 1000);
     return html`<div class="output-panel live" data-testid="output-band" data-state="playing" data-tip="term.dbfs-rms" tabindex="0"
       data-tip-value=${`${p.label}: ${num(p.levelDbfs, 2)} dBFS RMS, ${clock(el)} of ${clock(p.durationS)}`}>
-      <span class="state"><span aria-hidden="true">●</span> PLAYING · ${p.label}</span>
+      <span class="state"><span aria-hidden="true">●</span> PLAYING</span><span class="state-label">· ${p.label}</span>
       <span class="chips">${p.channels.map((r, i) => html`<span class=${`chip ch ${chClass(r)}`}>${p.names[i]}</span>`)}</span>
-      <span class="num">${num(p.levelDbfs, 1)}</span><span class="unit">dBFS RMS</span>
+      <span class="lvl"><span class="num">${num(p.levelDbfs, 1)}</span><span class="unit"> dBFS RMS</span></span>
       <span class="bar" aria-hidden="true"><span style=${`width:${(100 * el / p.durationS).toFixed(1)}%`}></span></span>
       <span class="num clock">${clock(el)} / ${clock(p.durationS)}</span>
     </div>`;
@@ -65,7 +65,7 @@ export function OutputPanel() {
   const level = session ? session.setup.levelDbfsRms : null;
   return html`<div class="output-panel" data-testid="output-band" data-state=${a.outputState === 'stopped' ? 'stopped' : 'idle'} ref=${ref}>
     ${a.outputState === 'stopped' ? html`<span class="state stopped"><span aria-hidden="true">■</span> Stopped</span>`
-      : html`<span class="state" data-tip="term.dbfs-rms"><span aria-hidden="true">○</span> Output off</span>`}
+      : html`<span class="state" data-tip="term.dbfs-rms"><span aria-hidden="true">○</span> <span class="state-long">Output off</span><span class="state-short">Off</span></span>`}
     ${session ? html`<button type="button" class="btn quiet small lvl-btn" aria-haspopup="dialog" aria-expanded=${open} data-tip="ctl.level"
         data-tip-value=${`${num(level, 2)} dBFS RMS per channel (before trims)`} data-testid="level-open" onClick=${() => setOpen(!open)}>
         Level <span class="num">${num(level, 1)}</span><span class="unit"> dBFS</span> ▾</button>` : null}
@@ -81,6 +81,7 @@ export function LevelControl({ compact = false }) {
   const session = useStore((s) => s.session);
   const a = useStore((s) => s.audio);
   const flash = useStore((s) => s.ui.levelFlash);
+  useStore((s) => `${s.ladder?.phase}|${s.ladder?.tick}|${s.ladder?.invalidated}`);   // pre-ladder −50 display follows the ladder
   const restore = useStore((s) => s.ui.levelRestore);
   const [draft, setDraft] = useState(null);
   const [flashOn, setFlashOn] = useState(false);
@@ -146,8 +147,11 @@ export function LevelControl({ compact = false }) {
         <label class="field numeric" data-tip="ctl.trim" data-tip-reason=${locked || undefined}>
           <input type="number" step="0.5" min="-20" max="0" value=${c.trimDb} aria-label=${`Trim ${c.name}`} readOnly=${!!locked}
             data-testid=${`trim-${c.out}`} onChange=${(e) => services.audio.setTrim(c.out, parseFloat(e.target.value) || 0)} /><span class="unit">dB</span></label>
-        <span class="num eff" data-tip="ctl.effective-level" tabindex="0" data-tip-value=${`${num(effective(level, c.trimDb), 2)} dBFS RMS = level ${num(level, 1)} + trim ${num(c.trimDb, 1)}`}>${num(effective(level, c.trimDb), 1)}</span>
+        ${services.audio.hasLadder(c.out) ? html`<span class="num eff" data-tip="ctl.effective-level" tabindex="0" data-tip-value=${`${num(effective(level, c.trimDb), 2)} dBFS RMS = level ${num(level, 1)} + trim ${num(c.trimDb, 1)}`}>${num(effective(level, c.trimDb), 1)}</span>`
+          : html`<span class="num eff pre-ladder" data-tip="term.level-ladder" tabindex="0" data-testid=${`eff-pre-ladder-${c.out}`}
+            data-tip-value=${`Until the level ladder has run, every output on this channel is limited to −50 dBFS RMS (then ${num(effective(level, c.trimDb), 1)}).`}>${num(Math.min(-50, effective(level, c.trimDb)), 1)}*</span>`}
       </div>`)}
+      ${session.setup.channels.some((c) => !services.audio.hasLadder(c.out)) ? html`<div class="pre-ladder-note dim small" data-testid="pre-ladder-note">* −50 until the level ladder has run</div>` : null}
     </div>
   </div>`;
 }

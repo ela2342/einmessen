@@ -270,14 +270,41 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 @media (max-width: 1279px) {
   .output-panel .cap { display: none; }
   .session-btn { max-width: 140px; }
-  /* while output plays, the live band needs the room: step names collapse to numbers (still named for AT) */
+}
+
+/* ---------------------------------------------------------------- BUG-020: STOP and the output state are reserved
+   Layout priority: STOP + help (never shrink) > output state word + time > nav/session/learning (shrink to nothing) >
+   label, chips, level, bar (dropped in that order as the bar gets narrower; container queries on the bar's own width). */
+.topbar { container: topbar / inline-size; }
+.topbar-left { display: flex; align-items: center; gap: var(--sp-2); flex: 1 1 0; min-width: 0; overflow: hidden; height: 100%; }
+.topbar-fixed { display: flex; align-items: center; flex: none; }
+.topbar .output-panel { flex: 0 1 auto; min-width: 0; overflow: hidden; }
+.output-panel .state, .output-panel .clock { flex: none; white-space: nowrap; }
+.output-panel .state-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; color: var(--live); }
+.output-panel .state-short { display: none; }
+@container topbar (max-width: 1279px) {
   .topbar.live .stepnav .step .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .topbar.live .step { padding: 0 9px; }
   .topbar.live .session-btn { max-width: 96px; }
-  .topbar.live .output-panel .bar { display: none; }
+  .output-panel.live .bar { display: none; }
 }
-.topbar.live .output-panel { flex: 0 1 auto; overflow: hidden; }
-.topbar.live .output-panel .state { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+@container topbar (max-width: 1100px) {
+  .output-panel.live .lvl, .output-panel .cap { display: none; }   /* the level goes first (UX R7) */
+  .topbar.live .learning-chip { display: none; }
+}
+@container topbar (max-width: 960px) {
+  .output-panel.live .chips { display: none; }
+  .topbar .session-btn { display: none; }
+  .stepnav .step .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .step { padding: 0 8px; }
+}
+@container topbar (max-width: 820px) {
+  .output-panel.live .state-label { display: none; }
+  .output-panel .state-long { display: none; } .output-panel .state-short { display: inline; }
+  .output-panel .lvl-btn { display: none; }
+  .brand .brand-name { display: none; }
+  .learning-chip { display: none; }
+}
 @media (max-width: 1023px) {
   .stepnav .step .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }   /* still named for AT */
   .step { padding: 0 9px; }
@@ -365,3 +392,12 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 .lg-row[data-status="failed"] .lg-cell.done:last-of-type { background: color-mix(in srgb, var(--error) 25%, transparent); }
 .lg-end { padding-left: var(--sp-1); white-space: nowrap; }
 .ladder-row { gap: var(--sp-2); align-items: center; }
+/* strip dock: the big figure never gets pushed out by the run badge (the top bar shows the run anyway) */
+.dock.strip .spl-label .run-badge { display: none; }
+.dock.strip .spl-big { flex: none; }
+.pre-ladder-note { margin-top: 2px; text-align: right; }
+.ladder-title { margin-top: var(--sp-4); }
+.ladder-caption { margin-bottom: 2px; }
+.start-row.hidden { display: none; }
+.run-header { display: flex; align-items: center; gap: 6px; color: var(--text); padding: var(--sp-2) 0; }
+.run-header .live-dot { color: var(--live); }

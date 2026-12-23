@@ -54,6 +54,13 @@ function Section({ n, id, heading, tip, status, summary, children, stayOpen = fa
 
 // ---------------------------------------------------------------------------------------------------- 1 devices
 
+/** WD-2 refusals of adapter.open (architecture §3.1): cause + fix. Pending UX wording. */
+const OPEN_ERROR_TEXT = {
+  'input-required': { text: 'No measurement mic chosen.', fix: 'Choose the measurement mic as input, then Open audio.' },
+  'input-not-allowed': { text: 'This input can\u2019t be the measurement mic: it is a virtual device or the output device itself.', fix: 'Choose the USB measurement mic as input, then Open audio.' },
+  'input-not-verified': { text: 'The browser opened a different input than the one you chose.', fix: 'Choose the mic again (check the system\u2019s audio settings), then Open audio.' },
+};
+
 function DevicesSection({ status }) {
   const a = useStore((s) => s.audio);
   const problems = useStore(deviceProblems);
@@ -61,7 +68,8 @@ function DevicesSection({ status }) {
   // sim/mock list devices on their own; real WebAudio only on an explicit click (no device access without the user)
   useEffect(() => { if (a.adapterKind !== 'webaudio') services.audio.listDevices().catch(() => {}); }, [a.adapterKind]);
   const outs = a.devices.outputs, ins = a.devices.inputs;
-  const o = outId ?? a.selected?.outputId ?? outs[0]?.id ?? '', i = inId ?? a.selected?.inputId ?? ins[0]?.id ?? '';
+  // WD-2: the measurement mic is an explicit choice on real devices (no default input); the sim keeps its fixed ids
+  const o = outId ?? a.selected?.outputId ?? outs[0]?.id ?? '', i = inId ?? a.selected?.inputId ?? (a.adapterKind === 'webaudio' ? '' : ins[0]?.id ?? '');
   const info = a.openInfo;
   const busy = a.playing ? 'Stop the current output first.' : a.status === 'opening' ? 'Opening…' : false;
   const summary = info ? `${a.devices.outputs.find((d) => d.id === a.selected?.outputId)?.label ?? ''} · ${int(info.sampleRate)} Hz` : '';
@@ -77,12 +85,13 @@ function DevicesSection({ status }) {
         ${outs.map((d) => html`<option value=${d.id}>${d.label}</option>`)}</select>
       <label class="lbl" data-tip="ctl.input-device">Input device</label>
       <select class="select" value=${i} onChange=${(e) => setIn(e.target.value)} data-tip="ctl.input-device" data-testid="input-device" aria-label="Input device">
+        ${a.adapterKind === 'webaudio' ? html`<option value="" disabled>Choose the measurement mic…</option>` : null}
         ${ins.map((d) => html`<option value=${d.id}>${d.label}</option>`)}</select>
       <label class="lbl" data-tip="ctl.input-channel">Input channel</label>
       <div class="segmented" role="group" aria-label="Input channel">${[0, 1].map((c) => html`<button type="button" aria-pressed=${inCh === c} data-tip="ctl.input-channel" onClick=${() => setInCh(c)}>${c + 1}</button>`)}</div>
     </div>
     <div class="row">
-      <${Button} kind=${a.status === 'open' ? '' : 'primary'} tip="ctl.open-audio" disabled=${busy || (!o || !i ? 'Choose an output and an input device first.' : false)}
+      <${Button} kind=${a.status === 'open' ? '' : 'primary'} tip="ctl.open-audio" disabled=${busy || (!o ? 'Choose an output device first.' : !i ? 'Choose the measurement mic as input first.' : false)}
         onClick=${() => services.audio.open({ outputId: o, inputId: i, inputChannel: inCh })} testid="open-audio">${a.status === 'open' ? 'Re-open audio' : 'Open audio'}</${Button}>
       ${info ? html`<span class="result-row">
         <span class="num" data-tip="term.sample-rate" tabindex="0" data-tip-value=${`${info.sampleRate} Hz (AudioContext)`}>${int(info.sampleRate)} Hz</span>
@@ -91,7 +100,7 @@ function DevicesSection({ status }) {
         <span class="sep">·</span><span data-tip="term.base-latency" tabindex="0" data-tip-value=${`${num(info.baseLatencyS * 1000, 3)} ms`}>base latency <span class="num">${fmtMs(info.baseLatencyS * 1000)}</span></span>
       </span>` : null}
     </div>
-    ${a.status === 'error' ? html`<${Msg} kind="error" text=${a.error} fix="Check the device selection, then Open audio again." />` : null}
+    ${a.status === 'error' ? html`<${Msg} kind="error" text=${OPEN_ERROR_TEXT[a.errorCode]?.text || a.error} fix=${OPEN_ERROR_TEXT[a.errorCode]?.fix || 'Check the device selection, then Open audio again.'} />` : null}
     ${problems.map((p) => html`<${Msg} kind="error" text=${p.text} fix=${p.fix} />`)}
   </${Section}>`;
 }
@@ -101,7 +110,7 @@ function DevicesSection({ status }) {
 function ChannelMapSection({ status }) {
   const session = useStore((s) => s.session);
   const info = useStore((s) => s.audio.openInfo);
-  useStore((s) => `${!!s.audio.playing}|${s.audio.governor.armed}|${s.audio.status}|${!!s.audio.countdown}`);   // re-render for start-button reasons
+  useStore((s) => `${!!s.audio.playing}|${s.audio.governor.armed}|${s.audio.status}|${!!s.audio.countdown}|${s.ladder?.phase}|${s.ladder?.tick}|${s.ladder?.invalidated}`);   // re-render for start-button reasons
   const [showAll, setShowAll] = useState(false);
   const problems = channelProblems(session);
   const chans = session.setup.channels;
@@ -144,8 +153,8 @@ function ChannelMapSection({ status }) {
             onChange=${(e) => setCh(out, { group: e.target.value.trim() || groupOf(c.role) })} />` : null}</td>
           <td class="r">${on ? html`<label class="field numeric" data-tip="term.chain-gain"><input type="number" step="0.5" value=${c.chainGainDb ?? ''} placeholder="—"
             aria-label=${`Chain gain of channel ${out + 1}`} onChange=${(e) => { const v = parseFloat(e.target.value); setCh(out, { chainGainDb: Number.isFinite(v) ? v : null }); }} /><span class="unit">dB</span></label>` : null}</td>
-          <td>${on ? html`<${StartButton} kind="small" label="1 s" tip="ctl.identify" reason=${why} testid=${`identify-${out}`}
-            value=${`Pink noise, ${num(effective(level, c.trimDb), 1)} dBFS RMS, channel ${out + 1} only, 1 s`}
+          <td>${on ? html`<${StartButton} kind="small" label=${services.audio.hasLadder(out) ? '1 s' : '1 s · quiet test tone, −50 dBFS (before level calibration)'} tip="ctl.identify" reason=${why} testid=${`identify-${out}`}
+            value=${`Pink noise, ${num(services.audio.hasLadder(out) ? effective(level, c.trimDb) : Math.min(effective(level, c.trimDb), -50), 1)} dBFS RMS, channel ${out + 1} only, 1 s`}
             run=${() => services.audio.start('identify', out)} />` : null}</td>
         </tr>`;
       })}</tbody>
@@ -216,6 +225,7 @@ function MicSection({ status }) {
 
 function SafetySection({ status }) {
   const session = useStore((s) => s.session);
+  useStore((s) => `${s.ladder?.phase}|${s.ladder?.tick}|${s.ladder?.invalidated}`);
   const a = useStore((s) => s.audio);
   const level = session.setup.levelDbfsRms;
   const ack = session.safety;
@@ -229,7 +239,7 @@ function SafetySection({ status }) {
     </div>
     <div class="two-col">
       <div><div class="sub-title">Output level</div><${LevelControl} />
-        <div class="sub-title" data-tip="term.level-ladder" tabindex="0">Level ladder</div><${LadderBlock} /></div>
+        <div class="sub-title ladder-title" data-tip="term.level-ladder" tabindex="0">Level ladder</div><${LadderBlock} /></div>
       <div><div class="sub-title">Level check <span class="dim">(optional)</span></div>
         <div class="level-checks">${session.setup.channels.map((c) => {
           const eff = effective(level, c.trimDb);

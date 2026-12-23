@@ -59,7 +59,7 @@ export function RunMonitor() {
     return out;
   }, [eng, last, final, micCal, mo && mo.grid]);
   const panels = useMemo(() => (series.length ? [{ id: 'sep', kind: 'mag', height: 1, series,
-    overlays: final ? [] : [{ type: 'xband', x0: 10000, x1: 24000, hatch: 'rgba(226,192,57,0.18)', label: 'preliminary above 10 kHz' }] }] : []), [series, final]);
+    overlays: final ? [] : [{ type: 'xband', x0: 10000, x1: 24000, hatch: 'rgba(226,192,57,0.18)', label: 'preliminary' }] }] : []), [series, final]);
 
   if (!mo) return null;
   const labels = last ? Object.values(last.perDriver || {}).map((d) => interimLabel({ block: last.block, deltaDb: d.deltaDb }, B)) : [];

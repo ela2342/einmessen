@@ -30,13 +30,15 @@ test('subscribeLive falls back to the adapter meter (stand-in) and unsubscribes'
 
 test('subscribeLive uses the engine createLive API (architecture §13.1) when present', () => {
   const subs = {};
-  const live = { attach: (a) => { live.attached = a; }, subscribe: (spec, cb) => { subs[spec.layer] = cb; return () => { delete subs[spec.layer]; }; }, reset: (l) => { (live.resets ||= []).push(l); } };
+  const live = { attach: (a) => { live.attached = a; }, subscribe: (spec, cb) => { const k = spec.layer === 'slm' && spec.weighting === 'Z' ? 'meter' : spec.layer; subs[k] = cb; return () => { delete subs[k]; }; }, reset: (l) => { (live.resets ||= []).push(l); } };
   const adapter = { raw: { id: 'raw' }, engine: { createLive: () => live } };
   const got = [];
   const sub = subscribeLive(adapter, (x) => got.push(x));
   assert.equal(sub.source, 'engine'); assert.equal(live.attached.id, 'raw');
   subs.slm({ levelDbfs: -40, leqDbfs: -42, lcpeakDbfs: -0.5, splOffsetDb: null, weighting: 'A', timeWeighting: 'S', at: 5 });
   assert.equal(got.at(-1).slm.ls, -40); assert.equal(got.at(-1).slm.leq, -42); assert.equal(got.at(-1).slm.clipAt, 5);
+  subs.meter({ levelDbfs: -37, at: Date.now() });
+  assert.equal(got.at(-1).meter.rmsDbfs, -37, 'BUG-021: Z/Fast meter from the same live pipeline');
   subs.rta({ fHz: [100], dbfs: [-50], calibrated: true, micCalSha: 'x' });
   assert.equal(got.at(-1).rta.calibrated, true);
   sub.reset(); assert.deepEqual(live.resets, ['slm', 'rta']);

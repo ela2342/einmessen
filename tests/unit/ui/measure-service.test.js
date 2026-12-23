@@ -176,3 +176,11 @@ test('ladder texts: abort reasons per ux-spec §5.6, stale "what", watchdog bann
   assert.match(watchdogText('mic-rms-expected', 'Sub'), /much louder than expected on Sub\. Nothing saved/);
   assert.equal(Math.round(ladderDurationS(3, 4)), 37);
 });
+
+test('shortWhat: engine ladderCheck reasons → short chip text', async () => {
+  const { shortWhat } = await import('../../../src/ui/services/measure.js');
+  assert.equal(shortWhat('trim of output 2 changed since the ladder'), 'trim of output 2 changed');
+  assert.equal(shortWhat('ladder ran in another audio session (reopen, device change or watchdog trip): run it again'), 'audio was reopened');
+  assert.equal(shortWhat('ladder older than 30 min: run it again'), 'older than 30 min');
+  assert.equal(shortWhat('output 3 was not part of the ladder'), 'output 3 not in the ladder');
+});

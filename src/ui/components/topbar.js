@@ -70,15 +70,19 @@ export function TopBar() {
   }, [live]);
   const busy = useStore((s) => s.measure.phase === 'analysing' || s.design.workerStatus === 'running');
   return html`<header class=${`topbar${live ? ' live' : ''}`} data-testid="topbar">
-    <a class="brand" href="#/" data-tip="term.local-only"><span class="dot" aria-hidden="true"></span>einmessen</a>
-    <${SessionMenu} />
-    <${StepNav} />
-    <div class="spacer"></div>
-    <${LearningChip} />
+    <div class="topbar-left">   <!-- BUG-020: everything here gives way first (shrinks to nothing before STOP or the output state) -->
+      <a class="brand" href="#/" data-tip="term.local-only"><span class="dot" aria-hidden="true"></span><span class="brand-name">einmessen</span></a>
+      <${SessionMenu} />
+      <${StepNav} />
+      <div class="spacer"></div>
+      <${LearningChip} />
+    </div>
     <${OutputPanel} />
-    <button type="button" class="btn quiet icon help" aria-label="Glossary and shortcuts" data-tip="ctl.help"
-      onClick=${() => setUi({ help: { tab: 'glossary', key: null } })} data-testid="help">?</button>
-    <${StopButton} />
+    <div class="topbar-fixed">   <!-- reserved: never shrinks, never covered -->
+      <button type="button" class="btn quiet icon help" aria-label="Glossary and shortcuts" data-tip="ctl.help"
+        onClick=${() => setUi({ help: { tab: 'glossary', key: null } })} data-testid="help">?</button>
+      <${StopButton} />
+    </div>
     <${OutputStatus} />
     ${busy ? html`<div class="busy-line" aria-hidden="true"></div>` : null}
   </header>`;

@@ -1,0 +1,177 @@
+// Design issue templates (ux-spec §6.2 v1.22): every einmessen_design code → plain-language text with its numbers
+// (2–3 significant digits), severity and an optional action that only navigates or opens an inspector group.
+// The raw string always stays available for the tooltip's value line. Pure: no DOM, no store (Node-testable).
+
+import { freq, freqRange, num } from './format.js';
+
+/** 2–3 significant digits: ≥ 10 → integer, ≥ 1 → one decimal, else two. */
+const sig = (x) => {
+  const v = Number(x);
+  if (!Number.isFinite(v)) return '—';
+  const a = Math.abs(v);
+  return num(v, a >= 10 ? 0 : a >= 1 ? 1 : 2);
+};
+const rnd = (x) => Number(Number(x).toPrecision(2));
+const hz = (x) => (Number.isFinite(Number(x)) ? freq(Number(Number(x).toPrecision(3))) : '—');
+const pick = (re, s, i = 1) => { const m = re.exec(s); return m ? m[i] : null; };
+
+/** code → { sev, text(p, ctx), action? } ; p = parsed params, ctx = { nameOf(driverId), fs } */
+const T = {
+  'ap-validation-failed': {
+    sev: 'warning',
+    parse: (s) => ({ reason: pick(/^ap-validation-failed \(([^)]*)\)/, s), err: pick(/GD error ([\d.]+) %/, s), lim: pick(/% > (\d+) %/, s),
+      f1: pick(/\[\s*([\d.]+)\s*,/, s), f2: pick(/,\s*([\d.]+)\s*\]\s*Hz/, s) }),
+    text: (p) => {
+      const why = p.err ? `group-delay error ${Math.round(Number(p.err))} %${p.f1 && p.f2 ? ` at ${freqRange(rnd(p.f1), rnd(p.f2))}` : ''}, limit ${p.lim || 10} %`
+        : p.reason === 'stimulus-hp' ? 'the valid band doesn’t reach low enough because of the stimulus limit'
+          : p.reason === 'slope-at-range-limit' ? 'the slope is at its range limit' : '';
+      return `LF phase correction is off for this variant: the sub's roll-off model couldn't be confirmed${why ? ` (${why})` : ''}. Use a roll-off profile from another measurement, or leave it off.`;
+    },
+    action: { label: 'Choose roll-off profile', kind: 'rolloff' },
+  },
+  'rolloff-self-with-cluster': {
+    sev: 'warning',
+    text: () => 'The roll-off model comes from the bass-weighted head-cluster average. A profile from a broad, clean measurement is usually more reliable.',
+    action: { label: 'Choose roll-off profile', kind: 'rolloff' },
+  },
+  'alignment-at-range-limit': {
+    sev: 'warning',
+    parse: (s) => ({ d: pick(/^alignment-at-range-limit: (\S+) delay/, s), n: pick(/delay (-?\d+) samples/, s) }),
+    text: (p, c) => `${c.nameOf(p.d)}'s best delay (${p.n !== null && c.fs ? `${sig((Number(p.n) / c.fs) * 1000, 3)} ms` : '—'}) is at the edge of the scan range, so the real optimum may lie outside. Check the routing and speaker placement (in Live: the latency budget limits it).`,
+  },
+  'alignment-band-narrow': {
+    sev: 'warning',
+    parse: (s) => ({ d: pick(/^alignment-band-narrow: (\S+) at/, s), fc: pick(/ at ([\d.]+) Hz:/, s), lo: pick(/over ([\d.]+)–/, s), hi: pick(/–([\d.]+) Hz only/, s) }),
+    text: (p, c) => `Alignment of ${c.nameOf(p.d)} at ${hz(p.fc)} used only ${p.lo && p.hi ? freqRange(Number(p.lo), Number(p.hi)) : '—'} of valid band, so the delay is less certain. Check it with a verify measurement.`,
+  },
+  'alignment-low-snr': {
+    sev: 'warning',
+    parse: (s) => ({ d: pick(/^alignment-low-snr: (\S+) at/, s), fc: pick(/ at ([\d.]+) Hz:/, s), pct: pick(/over ([\d.]+) %/, s) }),
+    text: (p, c) => `The alignment band of ${c.nameOf(p.d)} at ${hz(p.fc)} is noisy (SNR below 20 dB over ${p.pct ? Math.round(Number(p.pct)) : '—'} % of it), so the delay may be off. Measure with more blocks or a higher level.`,
+  },
+  'alignment-manual': {
+    sev: 'info',
+    parse: (s) => ({ d: pick(/^alignment-manual: (\S+) delay/, s), n: pick(/delay (-?\d+) samples/, s), pol: pick(/polarity ([+-]1)/, s) }),
+    text: (p, c) => `Delay (${p.n !== null && c.fs ? `${sig((Number(p.n) / c.fs) * 1000, 3)} ms` : '—'}) and polarity (${p.pol === '-1' ? 'inverted' : 'normal'}) of ${c.nameOf(p.d)} are set manually (no scan).`,
+  },
+  'alignment-band-empty': {
+    sev: 'error',
+    parse: (s) => ({ d: pick(/alignment-band-empty: (\S+) at/, s), fc: pick(/ at ([\d.]+) Hz:/, s) }),
+    text: (p, c) => `Automatic alignment of ${c.nameOf(p.d)} at ${hz(p.fc)} isn't possible: too little valid band near the crossover. Set delay and polarity manually.`,
+    action: { label: 'Set alignment manually', kind: 'manual-alignment' },
+  },
+  'band-clipped-stimulus-hp': {
+    sev: 'warning',
+    parse: (s) => ({ d: pick(/driver (\S+) /, s), f: pick(/starts at ([\d.]+) Hz/, s) }),
+    text: (p, c) => `Correction for ${c.nameOf(p.d)} starts at ${hz(p.f)}: below that the measurement had no usable signal (stimulus limit).`,
+  },
+  'band-empty-stimulus-hp': {
+    sev: 'error',
+    parse: (s) => ({ d: pick(/driver (\S+) /, s), lo: pick(/band ([\d.]+)–/, s), hi: pick(/–([\d.]+) Hz lies/, s) }),
+    text: (p, c) => `No correction for ${c.nameOf(p.d)}: its band ${p.lo && p.hi ? freqRange(Number(p.lo), Number(p.hi)) : '—'} lies below the valid measured range (stimulus limit). Check the stimulus limit and the crossover.`,
+    action: { label: (p, c) => `Open ${c.nameOf(p.d)} in Setup`, kind: 'setup-driver' },
+  },
+  'cut-only-trim': {
+    sev: 'info',
+    parse: (s) => ({ trim: pick(/channels ([+-][\d.]+) dB/, s), worst: pick(/was ([+-][\d.]+) dB/, s) }),
+    text: (p) => `All filters were turned down by ${p.trim ? sig(Math.abs(Number(p.trim))) : '—'} dB so none goes above 0 dB (max gain before was ${p.worst ? num(Number(p.worst), 2, { sign: true }) : '—'} dB).`,
+  },
+  'cut-only-trim-large': {
+    sev: 'warning',
+    text: (p, c) => `The cut-only trim is unusually large (${c.trimDb !== undefined ? sig(Math.abs(c.trimDb)) : '—'} dB). Usually the latency (pre-delay) is too short for the phase correction: increase it, or turn the phase correction off.`,
+    action: { label: 'Open Filter settings', kind: 'filter-settings' },
+  },
+  'cut-only-trim-excessive': {
+    sev: 'error',
+    text: () => 'Internal error: the filters needed more than 3 dB of trim to stay cut-only. Export is blocked. This is a bug, not a setting; please keep the session file.',
+  },
+  'cut-only-violated': {
+    sev: 'error',
+    text: (p, c) => `Internal error: the cut-only check failed (${c.maxGain ? `${num(c.maxGain.db, 2, { sign: true })} dB at ${hz(c.maxGain.f)}` : '—'}). Export is blocked. This is a bug, not a setting; please keep the session file.`,
+  },
+  'fir-truncation-large': {
+    sev: 'warning',
+    parse: (s) => { const m = /FIR vs ideal \S+ ([\d.]+) dB\/([\d.]+)°/.exec(s); return { err: m && m[1], deg: m && m[2] }; },
+    text: (p) => `Filter is truncated (${p.err ? sig(p.err) : '—'} dB / ${p.deg ? sig(p.deg) : '—'}° from the ideal). Increase the latency (pre-delay) or turn the phase correction off.`,
+    action: { label: 'Open Filter settings', kind: 'filter-settings' },
+  },
+  'legacy-xo-ignored': {
+    sev: 'warning',
+    parse: (s) => ({ edge: pick(/edge (\S+) uses/, s), fc: pick(/uses ([\d.]+) Hz/, s), n: pick(/order (\d+) from/, s), fc2: pick(/variant's (?:[^,]*?)([\d.]+) Hz/, s), n2: pick(/variant's .*?order (\d+)/, s) }),
+    text: (p) => `Crossover ${p.edge || ''}: Setup says ${hz(p.fc)} / order ${p.n || '—'}, this variant says ${p.fc2 ? hz(p.fc2) : '—'} / order ${p.n2 || '—'}. The Setup value is used.`,
+    action: { label: 'Open Setup → Speakers', kind: 'setup-speakers' },
+  },
+  'level-outlier': {
+    sev: 'warning',
+    parse: (s) => ({ d: pick(/driver (\S+) level/, s), lv: pick(/level (-?[\d.]+) dB/, s), med: pick(/median (-?[\d.]+) dB/, s) }),
+    text: (p, c) => `${c.nameOf(p.d)} is ${p.lv && p.med ? sig(Math.abs(Number(p.lv) - Number(p.med))) : '—'} dB away from the other drivers' level. Check its trim, amplifier gain and routing; the design keeps one common target level.`,
+  },
+  'phase-mismatch': {
+    sev: 'warning',
+    parse: (s) => ({ edge: pick(/edge (\S+) is/, s), phase: pick(/is (\w+)-phase/, s), phase2: pick(/variant says (\w+)/, s) }),
+    text: (p) => `Crossover ${p.edge || ''} is ${p.phase || '—'} phase in Setup, but this variant says ${p.phase2 || '—'}. The Setup setting is used. (Usually only with old or hand-edited settings.)`,
+    action: { label: 'Open Setup → Speakers', kind: 'setup-speakers' },
+  },
+  'cal-not-increasing': {
+    sev: 'error',
+    text: () => 'The calibration file can\'t be used: its frequencies aren\'t in increasing order. Check that it\'s the right file (REW/miniDSP text).',
+    action: { label: 'Load another file', kind: 'load-cal' },
+  },
+  'cal-too-few-points': {
+    sev: 'error',
+    parse: (s) => ({ n: pick(/: (\d+) data rows/, s), min: pick(/need ≥ (\d+)/, s) }),
+    text: (p) => `The calibration file has only ${p.n || '—'} rows (${p.min || '—'} needed). Check that the file is complete.`,
+    action: { label: 'Load another file', kind: 'load-cal' },
+  },
+  calibration: {
+    sev: 'error',
+    parse: (s) => ({ detail: pick(/^calibration: (.*)$/, s) }),
+    text: (p) => `The calibration file can't be read (${p.detail || 'unknown format'}). Check the file format.`,
+    action: { label: 'Load another file', kind: 'load-cal' },
+  },
+  topology: {
+    sev: 'error',
+    parse: (s) => ({ kind: pick(/\(([a-z-]+)\)\s*$/, s), detail: pick(/^topology: (.*)$/, s) }),
+    text: (p) => `The routing has an error: ${TOPOLOGY_KIND_TEXT[p.kind] || p.detail || 'see the tooltip'}. Fix it in Setup.`,
+    action: { label: 'Open Setup → Speakers', kind: 'setup-speakers' },
+  },
+  predict: {
+    sev: 'error',
+    text: (p, c, s) => `Can't compare: ${/verify measurement/.test(s) ? 'this is a verify measurement, not a design input'
+      : /no design measurement/.test(s) ? 'no design measurement at this position'
+        : /Hz, the take at/.test(s) ? 'the sample rates differ'
+          : /match no driver/.test(s) ? 'the filters match no driver' : 'see the tooltip'}.`,
+  },
+};
+
+/** Topology issue kinds (ux-spec §9.4 short forms). */
+const TOPOLOGY_KIND_TEXT = {
+  'unknown-ref': 'a route or band points to something that doesn’t exist',
+  'input-unrouted': 'an input feeds no driver',
+  'duplicate-route': 'the same route is listed twice',
+  'ref-driver-not-routed': 'an input’s reference driver isn’t routed from it',
+};
+
+/** Code at the start of a raw design string ("code: …", "code (x): …", optional "ValueError: " prefix). */
+export function issueCode(raw) {
+  const m = /^\s*(?:[A-Za-z]*Error:\s*)?([a-z0-9]+(?:-[a-z0-9]+)*)\b/.exec(String(raw ?? ''));
+  return m ? m[1] : null;
+}
+
+/**
+ * Plain-language issue for a raw design string. ctx: { nameOf(driverId) → name, fs, trimDb, maxGain }.
+ * → { code, sev, text, raw, action: { label, kind, driver? } | null }
+ */
+export function designIssue(raw, ctx = {}) {
+  const s0 = String(raw ?? '').replace(/^\s*[A-Za-z]*Error:\s*/, '');
+  const code = issueCode(s0);
+  const c = { nameOf: (d) => (d === null || d === undefined ? 'a driver' : (ctx.nameOf ? ctx.nameOf(d) : null) || String(d).replace(/^'|'$/g, '')), ...ctx };
+  if (ctx.nameOf) c.nameOf = (d) => (d === null || d === undefined ? 'a driver' : ctx.nameOf(String(d).replace(/^'|'$/g, '')) || String(d));
+  const t = code ? T[code] : null;
+  if (!t) return { code, sev: 'warning', text: `Design message (${code || 'unknown'}). Details in the tooltip.`, raw: String(raw ?? ''), action: null };
+  const p = t.parse ? t.parse(s0) : {};
+  const action = t.action ? { kind: t.action.kind, label: typeof t.action.label === 'function' ? t.action.label(p, c) : t.action.label, driver: p.d ?? null } : null;
+  return { code, sev: t.sev, text: t.text(p, c, s0), raw: String(raw ?? ''), action };
+}
+
+export const ISSUE_CODES = Object.keys(T);

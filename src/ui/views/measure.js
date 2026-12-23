@@ -235,7 +235,10 @@ function RunPanel() {
   return html`<section class="card run-panel" data-testid="run-panel" data-phase=${meas.phase}>
     ${monitorShown(meas) ? null : html`<${MicMeter} />`}
     <${LadderStatusRow} />
-    <div class="row start-row">
+    ${meas.phase === 'countdown' || meas.phase === 'playing' || meas.phase === 'analysing' ? html`<div class="run-header small" data-testid="run-header">
+      <span class="live-dot" aria-hidden="true">●</span> ${meas.phase === 'analysing' ? 'Analysing' : meas.phase === 'countdown' ? 'Starting' : 'Measuring'} ${p ? p.id : ''}
+      · ${chans.map((c) => c.name).join(' ')} · <span class="num">${num(session.setup.levelDbfsRms, 0)}</span> dBFS · <span class="dim">Esc stops</span></div>` : null}
+    <div class=${`row start-row${meas.phase === 'countdown' || meas.phase === 'playing' || meas.phase === 'analysing' ? ' hidden' : ''}`}>
       <${StartButton} label=${label} reason=${why} tip="ctl.measure-start" testid="measure-start"
         value=${durS !== null ? `Multi-noise on ${chans.map((c) => `ch ${c.out + 1}`).join(', ')}, ${num(session.setup.levelDbfsRms, 1)} dBFS RMS per channel, ${num(durS, 1)} s` : undefined}
         run=${async () => { const r = await services.measure.start(p.id); if (!r.ok) store.set((s) => ({ ...s, measure: { ...s.measure, errors: { ...s.measure.errors, [p.id]: { code: 'refused', message: r.reason } } } })); }} />

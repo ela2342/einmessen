@@ -23,7 +23,11 @@ export function useLadderStatus() {
 
 function LadderChip({ st }) {
   if (!st) return null;
-  if (st.state === 'ok') return html`<span class="status ok" data-tip="term.level-ladder" tabindex="0" data-testid="ladder-status" data-state="ok">✓ Level ladder ok ${hhmm(st.at)} — valid for this setup</span>`;
+  if (st.state === 'ok') {
+    const left = st.at ? Math.max(0, Math.ceil((30 * 60 * 1000 - (Date.now() - Date.parse(st.at))) / 60000)) : null;   // §5.6 v1.21: 30-min expiry
+    return html`<span class="status ok" data-tip="term.level-ladder" tabindex="0" data-testid="ladder-status" data-state="ok"
+      data-tip-value=${left !== null ? `valid for another ${left} min` : undefined}>✓ Level ladder ok ${hhmm(st.at)} — valid for this setup</span>`;
+  }
   if (st.state === 'stale') return html`<span class="status warn" data-tip="term.ladder-stale" tabindex="0" data-testid="ladder-status" data-state="stale">↻ ${st.reason}</span>`;
   const last = store.get().session?.setup?.levelLadder?.at;   // plain summary of the last ladder (reference only, WD-1)
   return html`<span class="status none" data-tip="term.level-ladder" tabindex="0" data-testid="ladder-status" data-state="none"
@@ -58,7 +62,7 @@ export function LadderBlock() {
       ${running ? null : html`<${LadderChip} st=${st} />`}
     </div>
     ${running ? html`<div class="ladder-head small num" role="status" data-testid="ladder-progress">Ladder · ${curName || '—'} · step ${cur ? cur.step : 0}/${steps.length} · ${clock(left)} left</div>` : null}
-    ${lad.rows && lad.phase !== 'idle' ? html`<div class="ladder-grid" role="table" aria-label="Level ladder steps">
+    ${lad.rows && lad.phase !== 'idle' ? html`<div class="ladder-caption dim small">mic level (dBFS) per step</div><div class="ladder-grid" role="table" aria-label="Level ladder steps: mic level (dBFS) per output step">
       <div class="lg-row lg-head" role="row"><span role="columnheader"></span>${(lad.steps || steps).map((l) => html`<span class="lg-cell num dim" role="columnheader">${num(l, 0)}</span>`)}<span role="columnheader"></span></div>
       ${chans.map((c) => {
         const r = lad.rows[c.out] || { steps: [], status: 'pending' };

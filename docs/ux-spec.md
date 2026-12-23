@@ -1379,6 +1379,20 @@ in the tooltip.`
 | `topology` | error | The routing has an error: {kind text from §9.4}. Fix it in Setup. | `Open Setup → Speakers` |
 | `predict` | error | Can't compare: {reason}. Reasons: `this is a verify measurement, not a design input` · `no design measurement at this position` · `the sample rates differ` · `the filters match no driver`. | — |
 
+- `ap-validation-failed` with reason `stimulus-hp` (no numbers): "…couldn't be confirmed: the sub's valid band doesn't reach low
+  enough (stimulus limit). Use a roll-off profile from another measurement, or leave it off."
+- Placement: a variant card is itself a button, so it shows glyph + text only. The action buttons of the **selected** variant's
+  issues appear as a row under the Design toolbar (glyph + text + action).
+
+Audio-open refusals (WD-2; input select placeholder `Choose the measurement mic…`; Open audio disabled with "Choose the
+measurement mic as input first."):
+
+| Code | Cause | Fix |
+|---|---|---|
+| `input-required` | No measurement mic chosen. | Choose the measurement mic as input, then Open audio. |
+| `input-not-allowed` | This input can't be used as the measurement mic ({reason: same device as the output / not allowed by the safety profile}). | Choose your measurement mic as input, then Open audio. |
+| `input-not-verified` | The browser opened a different input than the one you chose. | Choose the mic again (check the system's audio settings), then Open audio. |
+
 `legacy-xo-ignored` and `phase-mismatch` confirmed by worker-design (topology.py resolve()): one warning per affected edge;
 `protect-lp` edges never trigger them.
 

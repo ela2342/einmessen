@@ -202,3 +202,10 @@ kbd.micro { font-family: var(--font-num); font-size: 9.5px; color: var(--text-mi
 .avg-info .msg-inline { margin: 2px 0 4px; color: var(--text-dim); }
 .avg-info .msg-inline.warn { color: var(--warn); }
 .param-head.sub { font-size: var(--fs-small); color: var(--text-dim); padding-left: var(--sp-3); }
+/* §6.2 design issues: info severity + action row for the selected variant */
+.vc-info { color: var(--text-dim); font-size: var(--fs-small); margin-top: 2px; }
+.issue-actions { display: flex; flex-direction: column; gap: 4px; margin: var(--sp-2) 0; }
+.issue-action { display: flex; align-items: center; gap: var(--sp-2); color: var(--text-dim); }
+.issue-action .warn { color: var(--warn); } .issue-action .err { color: var(--error); }
+.manual-row { flex-wrap: wrap; }
+.manual-row .scan-ref { flex-basis: 100%; padding-left: var(--sp-4); }

@@ -6,6 +6,7 @@
 // The gains statement is generated here, generically (no product-specific default); routing statements come from
 // design.result.routing.summing when the design provides them (single source), else from the Setup channel map.
 
+import { validateTaps as sharedValidateTaps, validateFilterSet } from '../contracts/taps.js';
 import { encodeWavFloat32 } from './wav.js';
 import { writeZip } from './zip.js';
 import { safeName } from './codec.js';
@@ -98,42 +99,13 @@ export function planFiles(design, { layout = 'group', session } = {}) {
 
 // ---------------------------------------------------------------------------------------------------- validation
 
-function fftMag2(x, N) {
-  const re = new Float64Array(N), im = new Float64Array(N);
-  re.set(x.subarray(0, Math.min(x.length, N)));
-  for (let i = 1, j = 0; i < N; i++) { let b = N >> 1; for (; j & b; b >>= 1) j ^= b; j ^= b; if (i < j) { [re[i], re[j]] = [re[j], re[i]]; } }
-  for (let len = 2; len <= N; len <<= 1) {
-    const ang = -2 * Math.PI / len, wr = Math.cos(ang), wi = Math.sin(ang);
-    for (let i = 0; i < N; i += len) {
-      let cr = 1, ci = 0;
-      for (let k = 0; k < len / 2; k++) {
-        const a = i + k, b = a + len / 2;
-        const tr = re[b] * cr - im[b] * ci, ti = re[b] * ci + im[b] * cr;
-        re[b] = re[a] - tr; im[b] = im[a] - ti; re[a] += tr; im[a] += ti;
-        const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t;
-      }
-    }
-  }
-  const out = new Float64Array(N / 2 + 1);
-  for (let k = 0; k <= N / 2; k++) out[k] = re[k] * re[k] + im[k] * im[k];
-  return out;
-}
-
 /**
- * Tap re-validation on the exact float32 taps that go into the WAV (PV-9): finite, ≤ 2.0 s, max gain ≤ 0.0 dB over
- * the full band (zero-padded DFT, 4× oversampled). TODO: switch to the shared PV-9 check in src/contracts once published.
+ * Tap re-validation on the exact float32 taps that go into the WAV: the shared PV-9 check (src/contracts/taps.js:
+ * finite, ≤ 2.0 s, max gain ≤ 0.0 dB by ≥ 8× zero-padded DFT). Kept as a thin wrapper for the store's callers.
  */
 export function validateTaps(taps, sampleRate) {
-  if (!(taps instanceof Float32Array) || !taps.length) return { ok: false, reason: 'no taps' };
-  for (let i = 0; i < taps.length; i++) if (!Number.isFinite(taps[i])) return { ok: false, reason: `non-finite tap at ${i}` };
-  if (taps.length / sampleRate > MAX_FILTER_S + 1e-9) return { ok: false, reason: `filter is ${(taps.length / sampleRate).toFixed(3)} s long (max ${MAX_FILTER_S} s)` };
-  let N = 1; while (N < 4 * taps.length) N <<= 1;
-  const m2 = fftMag2(taps, N);
-  let mx = 0, at = 0;
-  for (let k = 0; k < m2.length; k++) if (m2[k] > mx) { mx = m2[k]; at = k; }
-  const maxGainDb = 10 * Math.log10(mx || 1e-300);
-  if (maxGainDb > 0) return { ok: false, reason: `max gain +${maxGainDb.toFixed(3)} dB at ${(at * sampleRate / N).toFixed(1)} Hz`, maxGainDb };
-  return { ok: true, maxGainDb };
+  const v = sharedValidateTaps(taps, sampleRate);
+  return { ...v, reason: v.ok ? null : v.problems.join('; ') };
 }
 
 async function sha256Hex(bytes) {
@@ -282,9 +254,10 @@ export async function buildFilterZip(designIn, { session, measurements = [], mic
     if (!(f.taps instanceof Float32Array)) throw new ExportError('bad-filter', `${f.role}: taps must be a Float32Array`);
     if (!SAMPLE_RATES.includes(f.sampleRate) || f.sampleRate !== rate) throw new ExportError('bad-filter', `${f.role}: sample rate ${f.sampleRate}; all filters must share one of ${SAMPLE_RATES.join('/')} Hz (D-035)`);
     if (f.lengthSamples !== f.taps.length) throw new ExportError('bad-filter', `${f.role}: lengthSamples ${f.lengthSamples} ≠ ${f.taps.length} taps`);
-    const v = validateTaps(f.taps, f.sampleRate);
-    if (!v.ok) throw new ExportError('cut-only', `Export is blocked: ${f.role} fails the tap check (${v.reason}).`);
   }
+  // PV-9 (shared): every filter re-checked on its taps; cutOnlyPass is only a hint
+  const set = validateFilterSet(r);
+  if (!set.ok) throw new ExportError('cut-only', `Export is blocked: ${set.problems.join('; ')}.`);
   const { variant, files } = planFiles(design, { layout, session });
   const wavs = [];
   for (const fl of files) {

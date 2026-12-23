@@ -584,7 +584,14 @@ export class PlotGroup {
           for (let x = a - bb.height; x < b; x += 8 * dpr) { ctx.beginPath(); ctx.moveTo(x, bb.top + bb.height); ctx.lineTo(x + bb.height, bb.top); ctx.stroke(); }
           ctx.restore();
         }
-        if (o.label) { ctx.fillStyle = o.labelColour || t.textDim; ctx.font = font; ctx.textBaseline = 'top'; ctx.fillText(o.label, a + 4 * dpr, bb.top + 4 * dpr); }
+        if (o.label) {   // BUG-021: inside the band, never clipped: right-aligned when the band ends at the plot edge
+          ctx.fillStyle = o.labelColour || t.textDim; ctx.font = font; ctx.textBaseline = 'top';
+          const tw = ctx.measureText(o.label).width, atEdge = b >= bb.left + bb.width - dpr;
+          const first = this.panels.values().next().value === p, lg = first && this.legendEl ? this.legendEl.offsetHeight + 6 : 0;
+          const x = atEdge || a + 4 * dpr + tw > b ? Math.max(bb.left + 2 * dpr, b - 4 * dpr - tw) : a + 4 * dpr;
+          ctx.fillText(o.label, x, bb.top + (4 + lg) * dpr);
+          ctx.textAlign = 'left';
+        }
       } else if (o.type === 'xstrip') {
         // UX S1: an 8 px strip per channel along the bottom; the full-height band only for the focused channel
         const a = Math.max(bb.left, X(o.x0)), b = Math.min(bb.left + bb.width, X(o.x1));

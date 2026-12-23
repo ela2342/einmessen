@@ -31,6 +31,10 @@ function contextFor(st) {
 
 const SPL_DEFAULT = { weighting: 'A', time: 'S' };
 
+/** BUG-021: the mic meters (Setup, Measure, run monitor) read the same live pipeline as the dock. */
+const liveMeterListeners = new Set();
+export function onLiveMeter(fn) { liveMeterListeners.add(fn); return () => liveMeterListeners.delete(fn); }
+
 function SplBlock({ live, size }) {
   const a = useStore((s) => s.audio);
   const [slot, setSlot] = useState('ls');
@@ -78,7 +82,7 @@ export function Dock() {
   useEffect(() => {
     if (!open || !services.audio.adapter) { setLive(null); return undefined; }
     let last = 0;
-    const sub = subscribeLive(services.audio.adapter, (x) => { const t = performance.now(); if (hidden.current || t - last < 66) return; last = t; setLive(x); },   // ≤ 15 fps
+    const sub = subscribeLive(services.audio.adapter, (x) => { if (x.meter) for (const fn of liveMeterListeners) fn(x.meter); const t = performance.now(); if (hidden.current || t - last < 66) return; last = t; setLive(x); },   // ≤ 15 fps
       { weighting: splSetting.weighting, time: splSetting.time });
     services.live = sub;
     const vis = () => { hidden.current = document.visibilityState === 'hidden'; };

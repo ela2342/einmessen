@@ -38,11 +38,37 @@ function maxGain(result) {
   return best;
 }
 
+/** Context for the §6.2 issue templates: driver id → name, rate, trim, max gain. */
+function issueCtx(session, r) {
+  const t = session?.setup?.topology, chans = session?.setup?.channels || [];
+  const nameOf = (d) => {
+    const td = t && (t.drivers || []).find((x) => x.id === d);
+    if (td) return td.name;
+    const c = chans.find((x) => String(x.out) === String(d) || x.role === d || String(x.driverId) === String(d));
+    return c ? c.name || c.role : null;
+  };
+  const mg = r ? maxGain(r) : null;
+  return { nameOf, fs: r?.filters?.[0]?.sampleRate || session?.setup?.sampleRate || 48000, trimDb: r?.checks?.cutOnlyTrimDb, maxGain: mg ? { db: mg.db, f: mg.f } : null };
+}
+const SEV_GLYPH = { error: '✕', warning: '!', info: 'i' };
+const SEV_CLASS = { error: 'vc-err', warning: 'vc-warn', info: 'vc-info' };
+
+/** §6.2 actions only navigate or open an inspector group. */
+export function runIssueAction(a) {
+  const disc = store.get().ui.disclosures;
+  const open = (k) => setUi({ disclosures: { ...disc, [k]: true }, inspectorCollapsed: false, inspectorOpen: true });
+  if (a.kind === 'manual-alignment') open('design.Manual alignment');
+  else if (a.kind === 'rolloff') open('design.LF phase correction');
+  else if (a.kind === 'filter-settings') open('design.Filter');
+  else if (a.kind === 'setup-driver' || a.kind === 'setup-speakers') { setUi({ disclosures: { ...disc, 'setup.channels': true }, setupFocus: 'channels' }); location.hash = '#/setup'; }
+  else if (a.kind === 'load-cal') { setUi({ disclosures: { ...disc, 'setup.mic': true }, setupFocus: 'mic' }); location.hash = '#/setup'; }
+}
+
 function VariantCard({ v, selected, compare }) {
   const status = useStore((s) => s.design.variants[v.id]);
   const stale = services.design.isStale(v.id);
   const r = v.result;
-  const t = TEMPLATE_LABELS[v.template] || TEMPLATE_LABELS.custom;
+  const ictx = issueCtx(useStore((s) => s.session), r);
   const pr = preRingSummary(r);
   const mc = maxCut(r), mg = maxGain(r), fit = fitRange(r);
   const pass = r?.checks?.cutOnlyPass;
@@ -57,7 +83,7 @@ function VariantCard({ v, selected, compare }) {
       ${compare ? html`<span class="status none">B</span>` : null}</div>
     ${status?.status === 'running' ? html`<div class="vc-busy"><span class="spinner"></span> computing…</div>` : null}
     ${status?.status === 'queued' ? html`<div class="vc-busy dim">queued until output ends</div>` : null}
-    ${status?.status === 'error' ? html`<div class="vc-err" data-tip="ctl.design-warning" tabindex="0" data-tip-value=${status.error}>✕ ${issueText(status.error).text || tidyNumbers(status.error)}</div>` : null}
+    ${status?.status === 'error' ? html`<div class="vc-err" data-tip="ctl.design-warning" tabindex="0" data-tip-value=${`${issueText(status.error).code || 'error'}: ${status.error}`}>✕ ${issueText(status.error, ictx).text}</div>` : null}
     ${status?.status === 'needs-confirm' ? html`<div class="vc-warn">! needs calibration or your confirmation</div>` : null}
     ${stale ? html`<div class="status stale">↻ Out of date — recomputing</div>` : null}
     ${r ? html`<div class="vc-grid">
@@ -77,7 +103,7 @@ function VariantCard({ v, selected, compare }) {
     </div>
     ${overBudget ? html`<div class="vc-warn">! ${num(latMax, 1)} ms > ${v.latencyBudgetMs} ms live budget</div>` : null}
     ${pass === false ? html`<div class="vc-err">✕ Internal error: the cut-only check failed. Export is blocked. This is a bug, not a setting.</div>` : null}
-    ${(r.warnings || []).map((w) => html`<div class="vc-warn" data-tip="ctl.design-warning" tabindex="0" data-tip-value=${w}>! ${issueText(w).text || tidyNumbers(w)}</div>`)}` : status?.status !== 'running' ? html`<div class="dim small">Not computed yet.</div>` : null}
+    ${(r.warnings || []).map((w) => { const it = issueText(w, ictx); return html`<div class=${SEV_CLASS[it.sev] || 'vc-warn'} data-tip="ctl.design-warning" tabindex="0" data-tip-value=${`${it.code}: ${w}`} data-code=${it.code}>${SEV_GLYPH[it.sev] || '!'} ${it.text}</div>`; })}` : status?.status !== 'running' ? html`<div class="dim small">Not computed yet.</div>` : null}
   </button>`;
 }
 
@@ -203,11 +229,17 @@ function DesignMain() {
     ${uncal && !v.allowUncalibrated ? html`<${Msg} kind="warn" text="No mic calibration: the design refuses uncalibrated measurements unless you confirm it."
       action=${html`<${Button} kind="small" tip="ctl.allow-uncalibrated" onClick=${() => services.design.allowUncalibratedAll()} testid="allow-uncalibrated">Design without calibration</${Button}>`} />` : null}
     ${status === 'error' ? (() => {
-      const err = store.get().design.variants[sel].error, it = issueText(err);
-      if (it.code === 'alignment-band-empty') return html`<${Msg} kind="error" text=${it.text} fix=${tidyNumbers(err)}
-        action=${html`<${Button} kind="small" tip="ctl.manual-alignment" testid="open-manual-alignment"
-          onClick=${() => setUi({ disclosures: { ...store.get().ui.disclosures, 'design.Manual alignment': true }, inspectorCollapsed: false, inspectorOpen: true })}>Set alignment manually</${Button}>`} />`;
-      return html`<${Msg} kind="error" text=${it.text || tidyNumbers(err)} fix=${it.text ? tidyNumbers(err) : 'Check the parameters; if the DSP engine failed to load, reload the page.'} />`;
+      const err = store.get().design.variants[sel].error, it = issueText(err, issueCtx(session, null));
+      return html`<${Msg} kind="error" text=${it.code && it.text && !/^Design message/.test(it.text) ? it.text : `${it.text} ${tidyNumbers(err)}`}
+        fix=${it.action ? null : 'Check the parameters; if the DSP engine failed to load, reload the page.'}
+        action=${it.action ? html`<${Button} kind="small" tip=${it.action.kind === 'manual-alignment' ? 'ctl.manual-alignment' : 'ctl.design-warning'} testid=${it.action.kind === 'manual-alignment' ? 'open-manual-alignment' : `issue-action-${it.action.kind}`}
+          onClick=${() => runIssueAction(it.action)}>${it.action.label}</${Button}>` : null} />`;
+    })() : null}
+    ${r ? (() => {   // §6.2 actions for the selected variant's warnings (the card itself is a button, so they live here)
+      const acts = []; const seen = new Set();
+      for (const w of r.warnings || []) { const it = issueText(w, issueCtx(session, r)); if (it.action && !seen.has(it.action.kind + it.action.label)) { seen.add(it.action.kind + it.action.label); acts.push(it); } }
+      return acts.length ? html`<div class="issue-actions small" data-testid="issue-actions">${acts.map((it) => html`<span class="issue-action"><span class=${it.sev === 'error' ? 'err' : 'warn'}>${SEV_GLYPH[it.sev]}</span> ${it.text}
+        <${Button} kind="quiet small" tip="ctl.design-warning" value=${`${it.code}: ${it.raw}`} testid=${`issue-action-${it.action.kind}`} onClick=${() => runIssueAction(it.action)}>${it.action.label}</${Button}></span>`)}</div>` : null;
     })() : null}
     ${learning ? html`<div class="learn-caption"><div><b>Target:</b> ${PLOT_CAPTIONS.mag}</div><div><b>Prediction:</b> ${PLOT_CAPTIONS.prediction}</div></div>` : null}
     ${r ? html`<div class="design-plots">
@@ -317,15 +349,33 @@ function ManualAlignment({ v, params, open, disc }) {
       data-tip-value=${`${open ? 'Hide' : 'Show'} manual delay and polarity`} onClick=${() => setUi({ disclosures: { ...disc, 'design.Manual alignment': !open } })}>${open ? '▾' : '▸'} Manual alignment${n ? html` <span class="dim">· ${n} set</span>` : null}</button>
     ${open ? drivers.map((d) => {
       const m = manual[d.key];
-      return html`<div class="param-row" key=${d.key} data-tip="ctl.manual-alignment" data-testid=${`manual-align-${d.key}`}>
+      // the last SCAN result (not the manual value the result now echoes): remembered on the variant when the user takes over
+      const pairManual = (v.result?.alignment?.pairs || []).some((pp) => String(pp.driver ?? pp.b) === String(d.key) && pp.manual) || (d.key === 'Sub' && legacy && legacy.lossDb === null);
+      const live = pairManual ? null : (scanned[d.key] || (legacy && d.key === 'Sub' ? { delaySamples: legacy.subDelaySamples, polarity: legacy.polarity } : null));
+      const sc = live || (v.scanRef && v.scanRef[d.key]) || null;
+      const scanText = sc ? `scan: ${num(Math.round(sc.delaySamples), 0, { sign: true })} smp · ${sc.polarity === -1 ? 'inverted' : 'normal'}` : 'scan: —';
+      // UX: arrows ±1 sample, Shift ±10
+      const onKey = (e) => {
+        if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+        e.preventDefault();
+        const step = (e.shiftKey ? 10 : 1) * (e.key === 'ArrowUp' ? 1 : -1);
+        set(d, { ...m, delaySamples: m.delaySamples + step });
+      };
+      return html`<div class="param-row manual-row" key=${d.key} data-tip="ctl.manual-alignment" data-testid=${`manual-align-${d.key}`}>
         <span class="k"><label><input type="checkbox" checked=${!!m} aria-label=${`Set ${d.name} manually`} data-tip="ctl.manual-alignment"
-          onChange=${(e) => (e.target.checked ? set(d, seed(d)) : services.design.resetParam(v.id, `alignment.manual.${d.key}`))} /> ${d.name}</label></span>
+          onChange=${(e) => {
+            if (!e.target.checked) { services.design.resetParam(v.id, `alignment.manual.${d.key}`); return; }
+            if (live) services.design.update(v.id, { scanRef: { ...(v.scanRef || {}), [d.key]: { delaySamples: live.delaySamples, polarity: live.polarity } } });
+            set(d, seed(d));
+          }} /> ${d.name}</label></span>
         ${m ? html`<label class="field numeric"><input type="number" step="1" value=${m.delaySamples} aria-label=${`${d.name} delay in samples`} data-tip="ctl.manual-alignment"
+            data-tip-value="↑/↓ ±1 sample, Shift ±10" onKeyDown=${onKey}
             onChange=${(e) => { const x = parseInt(e.target.value, 10); if (Number.isFinite(x)) set(d, { ...m, delaySamples: x }); }} /><span class="unit">smp</span></label>
           <span class="dim small num">${fmtMs((m.delaySamples / fs) * 1000, { sign: true })}</span>
-          <select class="select slim" value=${String(m.polarity)} aria-label=${`${d.name} polarity`} data-tip="term.sub-align" onChange=${(e) => set(d, { ...m, polarity: Number(e.target.value) })}>
-            <option value="1">normal</option><option value="-1">inverted</option></select>`
+          <div class="segmented mini" role="group" aria-label=${`${d.name} polarity`}>${[[1, 'normal'], [-1, 'inverted']].map(([pv, l]) => html`<button type="button"
+            aria-pressed=${m.polarity === pv} data-tip="term.sub-align" onClick=${() => set(d, { ...m, polarity: pv })}>${l}</button>`)}</div>`
         : html`<span class="dim small">scan</span>`}
+        <span class="dim small num scan-ref" data-tip="term.sub-align" tabindex="0" data-testid=${`manual-scan-${d.key}`}>${scanText}</span>
       </div>`;
     }) : null}
   </div>`;

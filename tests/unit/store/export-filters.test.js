@@ -85,7 +85,7 @@ test('routing statements come from design.result.routing.summing when present (s
 test('blocked unless cut-only AND the tap re-validation pass', async () => {
   await assert.rejects(buildFilterZip(design({ pass: false }), { session, subFeed: 'sum' }), (e) => e instanceof ExportError && e.code === 'cut-only');
   const boost = design(); boost.result.filters[0].taps[28800] = 1.5;   // +3.5 dB: the checks say pass, the taps don't
-  await assert.rejects(buildFilterZip(boost, { session, subFeed: 'sum' }), (e) => e.code === 'cut-only' && /max gain \+/.test(e.message));
+  await assert.rejects(buildFilterZip(boost, { session, subFeed: 'sum' }), (e) => e.code === 'cut-only' && /max gain .* > 0\.0 dB/.test(e.message));
   const nan = design(); nan.result.filters[1].taps[5] = NaN;
   await assert.rejects(buildFilterZip(nan, { session, subFeed: 'sum' }), (e) => /non-finite/.test(e.message));
   assert.equal(validateTaps(new Float32Array(48000 * 2 + 1), 48000).ok, false, '> 2.0 s refused');

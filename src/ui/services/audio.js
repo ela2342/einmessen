@@ -128,7 +128,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     const err = adapter.governor.check({ signalType: kind === 'measure' ? 'multinoise' : 'pink', channels: outs, levelsDbfs: levels, maxDurationS: 1 });
     if (err && err.code !== 'not-armed' && err.code !== 'not-open') return `Not allowed by the safety policy: ${err.message}`;
     if (a.playing || a.countdown) return 'Stop the current output first.';
-    if (kind === 'levelCheck' && ladderSource && !ladderSource(kind, outs[0])) return 'Run the level ladder first: the level check plays longer than 2 s above −50 dBFS.';
+    if (kind === 'levelCheck' && ladderSource && !ladderSource(kind, outs[0])) return 'Run the level ladder first.';
     if (kind === 'measure' && get().measure.phase === 'review') return 'Keep or discard the last result first.';
     if (kind === 'measure' && get().measure.phase === 'analysing') return 'The last run is still being analysed.';
     return null;
@@ -258,7 +258,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
 
   async function open({ outputId, inputId, inputChannel = 0 }) {
     stopAll('device'); disarm('device change');
-    setAudio((a) => ({ ...a, status: 'opening', error: null }));
+    setAudio((a) => ({ ...a, status: 'opening', error: null, errorCode: null }));
     try {
       const info = await adapter.open({ outputId, inputId, inputChannel });
       const d = get().audio.devices;
@@ -269,7 +269,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
       syncGovernor();
       return info;
     } catch (e) {
-      setAudio((a) => ({ ...a, status: 'error', error: e.message }));
+      setAudio((a) => ({ ...a, status: 'error', error: e.message, errorCode: e.code || null }));
       return null;
     }
   }
@@ -300,6 +300,8 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
   return {
     onWatchdog: (fn) => { watchdogListeners.add(fn); return () => watchdogListeners.delete(fn); },
     setLadderSource: (fn) => { ladderSource = fn; },
+    /** Is output on `out` covered by a valid ladder? (no source configured = no ladder rule, e.g. the UI mock) */
+    hasLadder: (out) => !ladderSource || !!ladderSource('identify', out),
     init, stopAll, start, blockReason, beginExternal, countdown, onStop: (fn) => { stopListeners.add(fn); return () => stopListeners.delete(fn); }, setLevel, setTrim, onSessionOpened, restoreLevel, listDevices, open, arm, disarm,
     get adapter() { return adapter; }, get source() { return adapterSource; }, LEVEL_DEFAULT,
   };

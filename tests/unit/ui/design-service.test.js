@@ -64,11 +64,11 @@ test('resolveParams writes the variant phases into topology edges, keeping fc/or
 
 test('issueText maps design codes to plain text; unknown codes keep only the raw line', async () => {
   const { issueText } = await import('../../../src/ui/services/design.js');
-  const a = issueText('alignment-band-empty: 2 at 200 Hz: only 0.31 oct of the alignment band');
+  const a = issueText('alignment-band-empty: 2 at 200 Hz: only 0.31 oct of the alignment band', { nameOf: () => 'Sub' });
   assert.equal(a.code, 'alignment-band-empty'); assert.match(a.text, /manually/);
   assert.equal(issueText('ValueError: band-empty-stimulus-hp: driver 0 L band 20–60 Hz').code, 'band-empty-stimulus-hp');
   const u = issueText('some-future-code: x');
-  assert.equal(u.code, 'some-future-code'); assert.equal(u.text, null);
+  assert.equal(u.code, 'some-future-code'); assert.equal(u.text, 'Design message (some-future-code). Details in the tooltip.');
 });
 
 test('alignableDrivers: topology → non-reference drivers by id; legacy → the sub by role', async () => {
@@ -81,7 +81,7 @@ test('alignableDrivers: topology → non-reference drivers by id; legacy → the
 test('M3/M4: ap-validation-failed → plain template with rounded numbers; card subtitle says LF phase correction off', async () => {
   const { issueText, variantSubtitle } = await import('../../../src/ui/services/design.js');
   const raw = 'ap-validation-failed (error-too-large): component c0: self roll-off model not confirmed (GD error 30.7 % > 10 %, [18.20813719614425, 24.76306658675618] Hz); phase correction off (F-86a). Use an override/profile.';
-  assert.equal(issueText(raw).text, "LF phase correction is off: the sub's roll-off model couldn't be confirmed (group-delay error 31 % at 18–25 Hz, limit 10 %). Use a roll-off profile from another measurement, or leave it off.");
+  assert.match(issueText(raw).text.replace(/\u2009/g, ' '), /^LF phase correction is off for this variant: the sub's roll-off model couldn't be confirmed \(group-delay error 31 % at 18–25 Hz, limit 10 %\)\. Use a roll-off profile/);
   assert.deepEqual(variantSubtitle('dj', { warnings: [raw] }), { text: 'linear phase · LF phase correction off', warn: true });
   assert.deepEqual(variantSubtitle('dj', { warnings: [] }), { text: 'linear phase + LF phase correction', warn: false });
 });
@@ -100,6 +100,6 @@ test('US-003: averaging summary shows the used positions, the head cluster and w
 test('ap-validation-failed with reason stimulus-hp and no numbers: no "nan", no empty parenthesis', async () => {
   const { issueText } = await import('../../../src/ui/services/design.js');
   const t = issueText('ap-validation-failed (stimulus-hp): component c0: self roll-off model not confirmed (GD error nan % > 10 %, None Hz); phase correction off (F-86a).').text;
-  assert.match(t, /because of the protection high-pass\)\. Use a roll-off profile/);
+  assert.match(t, /because of the stimulus limit\)\. Use a roll-off profile/);
   assert.doesNotMatch(t, /nan|None|\(\)/);
 });

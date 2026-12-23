@@ -74,6 +74,14 @@ export const LADDER_REQUIRED = 'Run the level ladder first (Setup → Safety & l
  * The engine stays the guard (adapter.play re-checks the handle). cur = { handle, token, summary, atMs } from the ladder
  * service. Returns { state: 'ok' | 'none' | 'stale', what }.
  */
+/** Engine `what` → the short "what changed" for the chip ("trim of output 2 changed since the ladder" → "trim of output 2 changed"). */
+export function shortWhat(w) {
+  const s = String(w || 'setup changed');
+  if (/another audio session|reopen/.test(s)) return 'audio was reopened';
+  if (/older than 30 min/.test(s)) return 'older than 30 min';
+  return s.replace(/ since the ladder$/, '').replace(/: run it again$/, '').replace(/^output (\d+) was not part of the ladder$/, 'output $1 not in the ladder');
+}
+
 export function ladderValidity(cur, raw, plan, { maxAgeMs = 30 * 60 * 1000, now = Date.now() } = {}) {
   if (!cur || !cur.handle) return { state: 'none' };
   if (cur.invalidatedBy === 'watchdog') return { state: 'stale', what: 'acoustic watchdog tripped' };
@@ -142,7 +150,12 @@ export function createMeasureService({ store, audio, db, toast, getEngine, getLa
   function ladderState(eng, plan) {
     const cur = getLadder ? getLadder() : null;
     const raw = audio.adapter && audio.adapter.raw;
-    const v = ladderValidity(cur, raw, plan, { maxAgeMs: eng.LADDER_MAX_AGE_MS ?? 30 * 60 * 1000 });
+    // the engine's own check (same code path as play()) when available; the UI mirror only as a fallback
+    let v;
+    if (cur && cur.handle && typeof eng.ladderCheck === 'function' && raw && !cur.invalidatedBy) {
+      const c = eng.ladderCheck(cur.handle, plan, raw);
+      v = c.ok ? { state: 'ok' } : c.code === 'ladder-required' ? { state: 'none' } : { state: 'stale', what: shortWhat(c.what) };
+    } else v = ladderValidity(cur, raw, plan, { maxAgeMs: eng.LADDER_MAX_AGE_MS ?? 30 * 60 * 1000 });
     if (v.state === 'ok') return { state: 'ok', handle: cur.handle, at: cur.summary?.at };
     if (v.state === 'none') return { state: 'none', code: 'ladder-required', reason: LADDER_REQUIRED };
     return { state: 'stale', code: 'ladder-stale', what: v.what, reason: `Level ladder out of date (${v.what}). Repeat it before measuring.` };

@@ -1,6 +1,8 @@
 // Design variants (ux-spec §1.7, architecture §4): lazy design client (Pyodide), presets, params resolution, runs,
 // stale detection, persistence. No design run and no Pyodide load while output plays (they queue, ux-spec §5.3).
 
+import { designIssue, issueCode } from '../issue-texts.js';
+
 export const TEMPLATES = ['dj', 'dj-lowlatency', 'live'];
 export const DEFAULT_VARIANTS = ['dj', 'live'];
 export const LIVE_BUDGET_MS = 10;
@@ -257,48 +259,13 @@ export function createDesignService({ store, db, toast, loadClient, newId = () =
 
 // ---------------------------------------------------------------------------------------------------- issue texts
 
-/**
- * Design warnings/errors arrive as "code: detail" strings (design.py). Known codes get a plain-language line;
- * the raw string stays available for the tooltip value. Texts pending ux-specialist review.
- */
-export const ISSUE_TEXTS = {
-  'band-clipped-stimulus-hp': 'Correction starts higher for this driver: below its valid band the measurement has no usable signal (tweeter protection high-pass).',
-  'band-empty-stimulus-hp': 'Nothing left to correct for this driver: its whole band lies below the valid band (tweeter protection high-pass).',
-  'alignment-band-narrow': 'Alignment had only ½–1 octave of valid band near the crossover; the delay is less certain.',
-  'alignment-band-empty': 'Automatic alignment isn’t possible: too little valid band near the crossover. Set delay and polarity manually.',
-  'alignment-manual': 'Delay and polarity are set manually (no scan).',
-  'alignment-low-snr': 'The alignment band is noisy (SNR below 20 dB over more than a quarter of it); the delay may be unreliable.',
-};
-
-const sig = (x) => String(Number(Number(x).toPrecision(2))).replace('-', '−');
-
-/** Templates that need numbers from the raw line (ux-spec §6.2: rounded to 2–3 significant digits). */
-const ISSUE_TEMPLATES = {
-  'ap-validation-failed': (s) => {
-    const err = /GD error ([\d.]+) % > (\d+) %/.exec(s);
-    const rng = /\[\s*([\d.]+)\s*,\s*([\d.]+)\s*\]\s*Hz/.exec(s);
-    const at = rng ? ` at ${sig(rng[1])}–${sig(rng[2])} Hz` : '';
-    const reason = (/^\s*ap-validation-failed \(([^)]*)\)/.exec(s) || [])[1] || '';
-    const why = err ? `group-delay error ${Math.round(Number(err[1]))} %${at}, limit ${err[2]} %`
-      : reason === 'slope-at-range-limit' ? `the slope is at its range limit${at}`
-        : reason === 'stimulus-hp' ? 'the valid band doesn\u2019t reach low enough because of the protection high-pass'
-          : at ? at.trim() : '';
-    return `LF phase correction is off: the sub's roll-off model couldn't be confirmed${why ? ` (${why})` : ''}. Use a roll-off profile from another measurement, or leave it off.`;
-  },
-};
-
-export function issueText(raw) {
-  const s = String(raw ?? '');
-  const m = /^\s*(?:[A-Za-z]*Error:\s*)?([a-z0-9]+(?:-[a-z0-9]+)+)\b/.exec(s);
-  const code = m ? m[1] : null;
-  const text = code && ISSUE_TEMPLATES[code] ? ISSUE_TEMPLATES[code](s) : code && ISSUE_TEXTS[code] ? ISSUE_TEXTS[code] : null;
-  return { code, text, raw: s };
-}
+/** Thin wrapper over the §6.2 templates (src/ui/issue-texts.js): { code, text, sev, action, raw }. */
+export function issueText(raw, ctx) { return designIssue(raw, ctx); }
 
 /** Variant card subtitle from what was actually designed (ux-spec §6.2): LF phase correction off when the design dropped it. */
 export function variantSubtitle(template, result) {
   const base = TEMPLATE_LABELS[template]?.sub ?? '';
-  const off = (result?.warnings || []).some((w) => issueText(w).code === 'ap-validation-failed');
+  const off = (result?.warnings || []).some((w) => issueCode(w) === 'ap-validation-failed');
   if (off && /LF phase correction/.test(base)) return { text: base.replace(/\s*\+\s*LF phase correction/, ' · LF phase correction off'), warn: true };
   return { text: base, warn: false };
 }

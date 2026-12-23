@@ -41,7 +41,8 @@ export function subscribeLive(adapter, cb, { now = () => Date.now(), weighting =
     const live = eng.createLive({ mode: typeof Worker === 'function' ? 'worker' : 'inline' });
     live.attach(adapter.raw);
     let slm = null, rta = null, since = now(), peak = null, clipAt = null;
-    const emit = () => cb({ slm, rta, source: 'engine' });
+    let meter = null;   // BUG-021: the mic meter's RMS from the same live pipeline as the dock (Z, Fast)
+    const emit = () => cb({ slm, rta, meter, source: 'engine' });
     const offS = live.subscribe({ layer: 'slm', weighting, timeWeighting: time }, (e) => {
       if (e.lcpeakDbfs !== null && e.lcpeakDbfs !== undefined && e.lcpeakDbfs >= -1) clipAt = e.at ?? now();
       peak = e.lcpeakDbfs ?? peak;
@@ -50,8 +51,9 @@ export function subscribeLive(adapter, cb, { now = () => Date.now(), weighting =
     });
     // the live RTA arrives already calibrated when a cal is set (calibrated + micCalSha): plot as source 'live', never applyCal
     const offR = live.subscribe({ layer: 'rta', bands: 3, weighting: 'Z', averaging: 'S', peakHold: true }, (e) => { rta = e; emit(); });
+    const offM = live.subscribe({ layer: 'slm', weighting: 'Z', timeWeighting: 'F' }, (e) => { meter = { rmsDbfs: e.levelDbfs, at: e.at ?? now() }; emit(); });
     return {
-      unsubscribe: () => { offS(); offR(); },
+      unsubscribe: () => { offS(); offR(); offM(); },
       reset: () => { live.reset('slm'); live.reset('rta'); since = now(); peak = null; return null; },   // the dock reset also clears the RTA peak hold
       clearClip: () => { clipAt = null; if (slm) slm = { ...slm, clipAt }; emit(); },
       setMicCal: (c) => live.setMicCal && live.setMicCal(c),
