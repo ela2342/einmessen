@@ -79,8 +79,9 @@ class Contracts(unittest.TestCase):
         g = load("design-result.json")
         c.require(c.NEW_NPZ, c.OLD_NPZ, c.CAL)
         r = {k: v for k, v in c.einmessen_result("EA").items() if not k.startswith("_")}
-        # + our D-PAR hook; unverifiedTakes (D-047, F-120) until the golden is regenerated
-        self.assertEqual(sorted(set(r) - set(g) - {"unverifiedTakes"}), ["diagnostics"])
+        self.assertEqual(sorted(set(r) - set(g)), ["diagnostics"])          # + our D-PAR hook
+        self.assertEqual(sorted(g["unverifiedTakes"]), sorted(r["unverifiedTakes"]))
+        self.assertEqual(sorted(g["unverifiedTakes"]["used"][0]), ["measurementId", "positionId", "reasons"])
         self.assertEqual(sorted(set(g) - set(r)), [])
         for k in ("checks", "alignment", "level", "micCal"):
             self.assertEqual(sorted(g[k]), sorted(r[k]), k)

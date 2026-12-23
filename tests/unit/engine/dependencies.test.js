@@ -103,3 +103,15 @@ test('engine snapshots for the take rules: plan.channels[].chainGainDb and captu
   assert.ok(ids.every((x) => /^as-/.test(x)));
   assert.equal(new Set(ids).size, 3, 'every open() is a new audio session');
 });
+
+test('inputsFingerprint canonicalises params.topology (architect §13.4): rename/regroup/speakers → same; trim → different', () => {
+  const t = topologyFromChannels(CH, 0), params = { measurementIds: ['m-1'], template: 'dj', topology: t };
+  const fp = inputsFingerprint(params, { 'm-1': 'v' }, 'h');
+  const ren = structuredClone(t); ren.drivers[0].name = 'Left top'; ren.drivers[1].group = 'Front'; ren.inputs[0].name = 'Links'; ren.speakers = [{ id: 'x', name: 'Box', kind: 'full', drivers: ['drv-1'] }];
+  assert.equal(inputsFingerprint({ ...params, topology: ren }, { 'm-1': 'v' }, 'h'), fp);
+  const trim = structuredClone(t); trim.drivers[0].trimDb = -1;
+  assert.notEqual(inputsFingerprint({ ...params, topology: trim }, { 'm-1': 'v' }, 'h'), fp);
+  const xo = structuredClone(t); xo.edges[0].fcHz = 150;
+  assert.notEqual(inputsFingerprint({ ...params, topology: xo }, { 'm-1': 'v' }, 'h'), fp);
+  assert.equal(params.topology.drivers[0].name, 'L', 'the caller params are not mutated');
+});

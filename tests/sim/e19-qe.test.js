@@ -14,7 +14,7 @@ function record(plan, irs, room = {}) {
   const stimuli = plan.channels.map((c, i) => { const x = new Float64Array(tl.recFrames); if (irs[i]) x.set(prog.buffers.get(c.out), tl.preroll); return x; });
   return renderRoom({ stimuli, irs: irs.map((h) => h ?? Float64Array.of(0)), length: tl.recFrames, ...room });
 }
-const analyseCode = (mic, plan) => { try { return { r: analyse(mic, plan) }; } catch (e) { return { code: e.code ?? e.name, message: e.message }; } };
+const analyseCode = (mic, plan) => { try { return { r: analyse(mic, plan) }; } catch (e) { return { code: e.code ?? e.name, message: e.message, slipIntervalS: e.slipIntervalS ?? null }; } };
 const plan = buildPlan({ channels: CH }), irs = [fracDelayIR(480, 1), fracDelayIR(600, 0.8), fracDelayIR(641.76, 1.5)];
 const clean = record(plan, irs);
 let p = 0; for (const v of clean.clean) p += v * v;
@@ -43,18 +43,18 @@ const E26 = 'E-26 v1.30 (σ_common > 0.1 → slip-detection-unreliable, no verdi
 const DRIFT_TEXT = 'Too much noise to determine the clock drift between output and mic. Raise the level or reduce the noise.';
 function outcome(db, seed, color = 'white', slips) {
   const mic = record(plan, irs, { ppm: PPM, noise: { rms: micRms * 10 ** (db / 20), seed, color }, ...(slips ? { slips } : {}) }).mic;
-  const { r, code, message } = analyseCode(mic, plan);
-  return { r, code, message, line: `${color} +${db} dB seed ${seed}${slips ? ' + slip' : ''}: ${r ? `analysed, ε ${r.driftPpm.toFixed(3)} ppm, warnings ${[...(r.warnings || [])].join(',')}${r.analysis?.verification ? `, verification ${r.analysis.verification}` : ''}` : `refused ${code}: ${message}`}` };
+  const res = analyseCode(mic, plan), { r, code, message } = res;
+  return { r, code, message, slipIntervalS: res.slipIntervalS, line: `${color} ${db > 0 ? "+" : ""}${db} dB seed ${seed}${slips ? ' + slip' : ''}: ${r ? `analysed, ε ${r.driftPpm.toFixed(3)} ppm, warnings ${[...(r.warnings || [])].join(',')}${r.verification ? `, verification ${r.verification}${r.verificationReasons?.length ? ` (${r.verificationReasons.join('; ')})` : ''}` : ''}` : `refused ${code}: ${message}`}` };
 }
 
-test('E-25/E-26 v1.30 (AE): +5/+10 dB white and pink → analysed with ε ±0.5 ppm or refused no-valid-drift-channel; never clock-discontinuity on a slip-free stream, never a wrong ε', { todo: E26 }, () => {
+test('E-25/E-26 v1.30 (AE): +5/+10 dB white and pink → analysed with ε ±0.5 ppm or refused no-valid-drift-channel; never clock-discontinuity on a slip-free stream, never a wrong ε', () => {
   for (const color of ['white', 'pink']) for (const db of [5, 10]) for (const seed of [36, 41, 42, 43]) {
     const o = outcome(db, seed, color);
     REPORT.push(o.line);
     if (o.r) {
       assert.ok(Math.abs(o.r.driftPpm - epsPpm) <= 0.5, `${o.line}: wrong ε (truth ${epsPpm})`);
-      const v = o.r.analysis?.verification ?? o.r.verification;      // D-047: if unverified, then only for this reason
-      if (v === 'unverified') assert.match(String(o.r.analysis?.verificationReason ?? o.r.verificationReason ?? ''), /^slip-detection-unreliable/, o.line);
+      // D-047: if unverified, then only for this reason; the engine result carries verification + verificationReasons[]
+      if (o.r.verification === 'unverified') assert.ok((o.r.verificationReasons || []).length && o.r.verificationReasons.every((x) => /^slip-detection-unreliable/.test(x)), `${o.line}: reasons ${o.r.verificationReasons}`);
     }
     else {
       assert.notEqual(o.code, 'clock-discontinuity', `${o.line}: a false slip on a slip-free stream`);
@@ -65,21 +65,23 @@ test('E-25/E-26 v1.30 (AE): +5/+10 dB white and pink → analysed with ε ±0.5 
   console.log('E-25/E-26 REPORT\n' + REPORT.join('\n'));
 });
 
-test('E-26 v1.30: white +10 dB seed 41 (noisy lags) → no slip verdict, warning slip-detection-unreliable', { todo: E26 }, () => {
+test('E-26 v1.30/v1.31: white +10 dB seed 41 (noisy lags) → analysed, no slip verdict, warning slip-detection-unreliable, verification unverified', () => {
   const o = outcome(10, 41);
   assert.ok(o.r, o.line);
   assert.match([...(o.r.warnings || [])].join(','), /slip-detection-unreliable/, o.line);
+  assert.equal(o.r.verification, 'unverified', `${o.line}: unverified (D-047)`);
+  assert.ok(Math.abs(o.r.driftPpm - epsPpm) <= 0.5, `${o.line}: ε`);
 });
 
 const D047 = 'D-047 (E-26c): analysis.verification not implemented yet (worker-engine)';
-test('E-26c / D-047: a REAL 1-sample slip at +5 dB → invalid (clock-discontinuity) OR verification "unverified" with reason slip-detection-unreliable:… — never "verified" with a hidden slip', { todo: D047 }, () => {
+test('E-26c / D-047: a REAL 1-sample slip at +5 dB → invalid (clock-discontinuity) OR verification "unverified" with reason slip-detection-unreliable:… — never "verified" with a hidden slip', () => {
   const res = [];
   for (const seed of [36, 37, 38]) {
     const o = outcome(5, seed, 'white', [{ at: Math.round(0.6 * clean.mic.length), samples: 1 }]);
     res.push(o.line);
     if (o.r) {
-      assert.equal(o.r.analysis?.verification ?? o.r.verification, 'unverified', `${o.line}: must not be verified`);
-      assert.match(String(o.r.analysis?.verificationReason ?? o.r.verificationReason ?? ''), /^slip-detection-unreliable:/, o.line);
+      assert.equal(o.r.verification, 'unverified', `${o.line}: must not be verified (a hidden slip)`);
+      assert.ok((o.r.verificationReasons || []).some((x) => /^slip-detection-unreliable/.test(x)), `${o.line}: reasons ${o.r.verificationReasons}`);
     } else assert.equal(o.code, 'clock-discontinuity', o.line);
   }
   console.log('E-26c SLIP REPORT\n' + res.join('\n'));
@@ -109,12 +111,39 @@ test('E-25 information point (AE, no pass/fail): pink mic noise at +5 dB', { tod
 });
 
 
-test('E-26 location (AE): a reported slip interval contains the injected slip time (21.5 s)', { todo: 'worker-engine: slip location as an interval (field name pending)' }, () => {
-  const at = Math.round(0.6 * clean.mic.length), tSlip = at / 48000;
-  for (const [db, seed] of [[-30, 3], [5, 36], [5, 37], [5, 38]]) {
+test('E-26 location (AE): err.slipIntervalS (recording time) contains the injected slip time, and the text says "between t = a s and b s"', () => {
+  const rows = [];
+  for (const frac of [0.3, 0.6]) for (const [db, seed] of [[-30, 3], [5, 36], [5, 37], [5, 38]]) {
+    const at = Math.round(frac * clean.mic.length), tSlip = at / 48000;
     const o = outcome(db, seed, 'white', [{ at, samples: 1 }]);
-    const iv = o.r ? null : (/between t = ([\d.]+) s and ([\d.]+) s/.exec(o.message) || []).slice(1).map(Number);
-    if (o.r) { assert.equal(o.r.analysis?.verification ?? o.r.verification, 'unverified', o.line); continue; }
-    assert.ok(iv && iv.length === 2 && iv[0] <= tSlip && tSlip <= iv[1], `${o.line}: interval ${iv} must contain ${tSlip.toFixed(2)} s`);
+    if (o.r) { rows.push(`${o.line}`); assert.equal(o.r.verification, 'unverified', `${o.line}: never verified with a hidden slip`); continue; }
+    assert.equal(o.code, 'clock-discontinuity', o.line);
+    const iv = o.slipIntervalS;
+    rows.push(`${db} dB seed ${seed}, slip ${tSlip.toFixed(2)} s → [${iv && iv.map((x) => x.toFixed(2))}] (${iv ? (iv[1] - iv[0]).toFixed(1) : '?'} s wide)`);
+    const m = /between t = ([\d.]+) s and ([\d.]+) s/.exec(o.message);
+    const ok = Array.isArray(iv) && iv.length === 2 && iv[0] <= tSlip && tSlip <= iv[1] && iv[1] - iv[0] <= 7 && m && Math.abs(+m[1] - iv[0]) < 0.006 && Math.abs(+m[2] - iv[1]) < 0.006;
+    rows[rows.length - 1] += ok ? '  ok' : `  MISS (${/E-26b/.test(o.message) ? 'E-26b' : 'E-26'})`;
   }
+  console.log('E-26 LOCATION\n' + rows.join('\n'));
+  const miss = rows.filter((x) => /MISS/.test(x));
+  assert.deepEqual(miss, [], 'every reported interval contains the injected slip');
+});
+
+const N_SLIPFREE = process.env.EINMESSEN_SOAK ? 50 : 10;   // 50 (≈ 100 s) on demand; 10 in the regular sim tier
+test('E-26b v1.33 (AE): slip-free white streams at +5 dB (10; 50 with EINMESSEN_SOAK=1) → 0 × clock-discontinuity; analysed ε within ±0.5 ppm; unverified only for slip-detection-unreliable', () => {
+  const tally = { verified: 0, unverified: 0, refusedDrift: 0 }, bad = [];
+  for (let seed = 1000; seed < 1000 + N_SLIPFREE; seed++) {
+    const o = outcome(5, seed);
+    if (!o.r) {
+      if (o.code === 'no-valid-drift-channel') { tally.refusedDrift++; continue; }
+      bad.push(o.line); continue;
+    }
+    if (Math.abs(o.r.driftPpm - epsPpm) > 0.5) bad.push(`${o.line}: wrong ε`);
+    if (o.r.verification === 'unverified') {
+      tally.unverified++;
+      if (!(o.r.verificationReasons || []).every((x) => /^slip-detection-unreliable/.test(x))) bad.push(`${o.line}: reasons`);
+    } else tally.verified++;
+  }
+  console.log(`E-26b ${N_SLIPFREE} slip-free +5 dB: ${JSON.stringify(tally)}`);
+  assert.deepEqual(bad, [], `false verdicts / wrong ε: ${bad.slice(0, 3).join(' | ')}`);
 });

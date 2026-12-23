@@ -36,3 +36,25 @@ test('validateExportRecord: metadata only, SHA-256 fingerprints, unique file nam
     [{ blob: new Uint8Array(4) }, 'unknown top field'], [{ schemaVersion: 2 }, 'schema']])
     assert.equal(validateExportRecord({ ...r, ...bad }).ok, false, why);
 });
+
+test('D-047 contracts: DesignParams.measurementOverrides, DesignResult.unverifiedTakes, codes, ID_REFERENCES map keys + remapKeyRefs', async () => {
+  const { validateDesignParams, validateDesignResult, DESIGN_CODES } = await import('../../../src/contracts/design.js');
+  const { remapKeyRefs } = await import('../../../src/contracts/session.js');
+  const r = load('design-result.json');
+  assert.ok(validateDesignResult(r).ok, JSON.stringify(validateDesignResult(r).errors));
+  assert.deepEqual(r.unverifiedTakes.used.map((x) => x.measurementId), ['golden-m2']);
+  for (const c of ['design-uses-unverified-take', 'unverified-takes-excluded', 'override-unknown-measurement', 'no-usable-take']) assert.ok(DESIGN_CODES[c], c);
+  const p = load('design-params-dj.json');
+  assert.ok(validateDesignParams({ ...p, measurementOverrides: { 'golden-m1': { useUnverified: false } } }).ok);
+  for (const bad of [{ 'golden-m1': { useUnverified: 'yes' } }, { 'golden-m1': { useUnverified: true, extra: 1 } }, { 'golden-m1': true }])
+    assert.equal(validateDesignParams({ ...p, measurementOverrides: bad }).ok, false, JSON.stringify(bad));
+  assert.equal(validateDesignResult({ ...r, unverifiedTakes: { used: [{ positionId: 'P2', reasons: [] }], excluded: [] } }).ok, false, 'measurementId required');
+  const { unverifiedTakes, ...old } = r; void unverifiedTakes;
+  assert.ok(validateDesignResult(old).ok, 'older results without unverifiedTakes stay valid');
+  assert.ok(ID_REFERENCES.designs.includes('params.measurementOverrides{}') && ID_REFERENCES.designs.includes('result.params.measurementOverrides{}'));
+  assert.ok(ID_REFERENCES.designs.includes('result.unverifiedTakes.used[].measurementId'));
+  const rec = { params: { measurementOverrides: { a: { useUnverified: true }, b: { useUnverified: false } } }, result: { params: { measurementOverrides: { a: { useUnverified: true } } } } };
+  const map = new Map([['a', 'a2']]);
+  remapKeyRefs(rec, 'params.measurementOverrides{}', map); remapKeyRefs(rec, 'result.params.measurementOverrides{}', map);
+  assert.deepEqual(rec, { params: { measurementOverrides: { a2: { useUnverified: true }, b: { useUnverified: false } } }, result: { params: { measurementOverrides: { a2: { useUnverified: true } } } } });
+});

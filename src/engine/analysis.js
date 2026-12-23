@@ -246,10 +246,18 @@ export function pairSlip(Ys, M, X, kLo, kHi, L) {
   let lo = 0, hi = 0;
   deltas.forEach((d, i) => { if (d < deltas[lo]) lo = i; if (d > deltas[hi]) hi = i; });
   const range = deltas[hi] - deltas[lo];
-  // a slip between segments j and j+1 shifts exactly the pairs s ≤ j < s + M → j = the last pair that deviates from the median
-  const med = median(deltas), off = deltas.map((d, i) => (Math.abs(d - med) > range / 2 ? i : -1)).filter((i) => i >= 0);
-  const j = off.length ? Math.max(...off) : Math.max(lo, hi);
-  return { slip: range > 0.5, segment: Math.max(lo, hi) + M, bracket: [j, Math.min(S - 1, j + 1)], rangeSamples: range, deltas };
+  // E-26b v1.33 (AE): a verdict only for a CONSISTENT step pattern — (i) ≥ 2 pairs with |Δ| > 0.5 samples (Δ against the
+  // median pair lag), agreeing within 0.3 samples; (ii) the affected pairs contiguous; (iii) overlap with E-26's range
+  // (checked by the caller when E-26 is reliable). Anything else with range > 0.5 → unreliable (no verdict).
+  const med = median(deltas), dev = deltas.map((d) => d - med);
+  const aff = dev.map((v, i) => (Math.abs(v) > 0.5 ? i : -1)).filter((i) => i >= 0);
+  const vals = aff.map((i) => dev[i]);
+  const agree = vals.length >= 2 && Math.max(...vals) - Math.min(...vals) <= 0.3;
+  const contiguous = aff.length >= 2 && aff.every((v, k) => k === 0 || v === aff[k - 1] + 1);
+  if (!(agree && contiguous)) return { slip: false, unreliable: range > 0.5, deltas, rangeSamples: range, reason: 'inconsistent' };
+  // interval: the intersection of the affected pairs' spans [window s, window s+M] → windows max(s) … min(s)+M
+  const j0 = Math.max(...aff), j1 = Math.min(S - 1, Math.min(...aff) + M);
+  return { slip: true, segment: j1, bracket: [j0, j1], rangeSamples: range, stepSamples: vals.reduce((x, y) => x + y, 0) / vals.length, deltas };
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -526,7 +534,13 @@ export function analyse(recording, plan, opts = {}) {
         if (sl?.unreliable) { if (!warnings.includes('slip-detection-unreliable')) warnings.push('slip-detection-unreliable'); unverified.add('slip-detection-unreliable:E-26'); }
         const ps = pairSlip(Ys, M, { re: stim[0].Xre, im: stim[0].Xim }, kLo, kHi, L);
         if (ps.unreliable) { if (!warnings.includes('slip-detection-unreliable')) warnings.push('slip-detection-unreliable'); unverified.add('slip-detection-unreliable:E-26b'); }
-        if (ps.slip) throw slipErr(ps, `lag step between identical segments: clock slip or mic moved (${ps.rangeSamples.toFixed(2)} samples, E-26b)`);
+        // E-26b v1.33 (iii): with a reliable E-26, the pair verdict must overlap E-26's best-step range, else no verdict
+        if (ps.slip && sl && !sl.unreliable && sl.bracket) {
+          const e = intervalOf(sl.bracket), q = intervalOf(ps.bracket);
+          if (!(q[0] <= e[1] && e[0] <= q[1])) { ps.slip = false; ps.unreliable = true; }
+        }
+        if (ps.unreliable && !ps.slip) { if (!warnings.includes('slip-detection-unreliable')) warnings.push('slip-detection-unreliable'); unverified.add('slip-detection-unreliable:E-26b'); }
+        if (ps.slip) throw slipErr(ps, `lag step between identical segments: clock slip or mic moved (${ps.stepSamples.toFixed(2)} samples, E-26b)`);
         slipStat = { k: sl?.segment ?? null, type: sl?.type ?? null, sizeSamples: sl?.sizeSamples ?? null, sigma: sl?.sigma ?? null, pairRange: ps.rangeSamples ?? null };
       }
       const r = estimateDrift(Ys, plan, stim, M, kLo, kHi, L, tCentres, validity, true);

@@ -109,3 +109,17 @@ test('the WebAudio adapter emits the same event from its chunk scheduler (static
   assert.match(src, /emit\('playing', notPlayingEvent\(session\.stopped \? 'stopped' : 'ended'\)\)/);
   assert.match(src, /scheduleChunk\(program, t0, null, ladder\)/);
 });
+
+test('BUG-048: the event carries stimulusHpHz per output from the checked program (plan, pink, live-TF)', async () => {
+  const { programFromPlan } = await import('../../../src/engine/io/adapter.js');
+  const { a, evs } = await sim();
+  const ladder = await withLadder(a, [{ out: 0, kind: 'main', stimulusHpHz: 300 }, { out: 2, kind: 'sub' }]);
+  const steps = evs.filter((e) => e.playing);
+  assert.ok(steps.filter((e) => e.outs[0] === 0).every((e) => e.stimulusHpHz[0] === 300));
+  assert.ok(steps.filter((e) => e.outs[0] === 2).every((e) => e.stimulusHpHz[2] === null));
+  evs.length = 0;
+  const plan = buildPlan({ channels: [{ out: 0, kind: 'main', stimulusHpHz: 300 }, { out: 2, kind: 'sub' }], blocks: 1 });
+  const pb = a.play(programFromPlan(plan), { ladder }); pb.stop(); await pb.done;
+  assert.deepEqual({ ...evs[0].stimulusHpHz }, { 0: 300, 2: null });
+  await a.close();
+});
