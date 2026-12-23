@@ -1007,7 +1007,16 @@ TopologyIssue = { code, severity: 'error' | 'warning' | 'info', entity: 'input' 
   `{ out, role, kind: way === 'sub' ? 'sub' : 'main', name, group, trimDb, chainGainDb, stimulusHpHz:
   requiredStimulusHpHz(d, t), driverId }`), so measure/ladder/identify/live keep working unchanged. `role` = `L`/`R`/`Sub`
   when the topology is legacy-equivalent, otherwise the (unique) driver name. Legacy sessions without a topology: the editor
-  shows `topologyFromChannels(channels)` and writes it on the first edit. `requiredStimulusHpHz` is exported from
+  shows `topologyFromChannels(channels)` and writes it on the first edit.
+  **One legacy projection (ratified 2026-12-23, worker-ui B'):** `topologyFromChannels(channels, timingRefOut, { xoHz, xoOrder,
+  hpHz, hpOrder })` is the **only** legacy → topology mapping for app sessions; ids are a deterministic function of the channel
+  map (drivers `drv-{out+1}`, inputs `in-{role}`, speakers `spk-{out+1}`, edges `xo-1` / `hp-k`). It is used by `arm`, the
+  measure plan's `driverId`, and `resolveParams` (which always sends `params.topology`, with the variant's crossover/HP
+  values and phases), so measurements, governor and design agree by construction. Python `from_legacy` (role ids) remains
+  only for `params.topology = null` (CPython A8 path) and is never reached from the app. Legacy manual-alignment keys
+  (roles) are mapped to these driver ids. Designs saved before this fix (no `params.topology`) are compared via an explicit
+  `inputMap` built from the same projection. Follow-up: `topologyFromChannels` moves into `src/contracts/session.js`
+  (worker-engine) as the canonical shared function, so engine and UI import one implementation. `requiredStimulusHpHz` is exported from
   `src/engine/index.js` (the UI never re-implements E-03b); `validateTopology` is imported from `src/contracts/` directly.
   Additive optional fields (`topology`, `identify`, `outputNames`, `programmeInput`, `levelLadder`) need **no**
   schemaVersion bump — bumps are for breaking changes only; `validateSession` gets shape checks for them.
@@ -1366,7 +1375,8 @@ channels + watchdogs.
   refuses verify measurements as inputs (assert in spectra/select). Contract: `validatePredictResult` in
   `src/contracts/design.js` + a golden fixture (worker-engine), checked by JS and Python (A19).
 - **`compareVerify`** (AE: the comparison is computed in Python only): `designClient.compareVerify(design: DesignResult,
-  verifyMeasurement /* kind 'verify' */, { positionId?, measurementId?, micAtPosition = true, sessionKey? })
+  verifyMeasurement /* kind 'verify' */, { positionId?, measurementId?, micAtPosition = true, sessionKey?,
+  inputMap? /* { [session inputId]: design input id } */ })
   → VerifyComparison`. The verify measurement is passed directly and **never enters the design session cache**.
   ```js
   VerifyComparison = { schemaVersion: 1, positionId, verifyMeasurementId, designMeasurementId | null,
@@ -1377,8 +1387,12 @@ channels + watchdogs.
       maxAbsDeviationDb, toleranceDb, pass,
       timing: [{ edge, fcHz, deltaGdMs, toleranceMs, withinTolerance, polarity, polarityCorrelation, polarityOk,
                  informational }] } },
-    micCal, notes: [{ code, text }] }        // codes: 'average-no-take', 'no-snr', 'timing-informational'
+    micCal, notes: [{ code, text }] }        // codes: 'average-no-take', 'no-snr', 'timing-informational',
+                                             // 'input-unmatched' (per verify channel matching no design input)
   ```
+  Input matching: ids must match, or go through the explicit `inputMap`. **No implicit fallback** (e.g. trailing role
+  `'in-L'` → `'L'`) — for legacy designs the UI builds the `inputMap` from `topologyFromChannels` (it knows the mapping);
+  an unmatched channel yields `input-unmatched`, so the result is never silently empty.
   `PredictResult.timing` per input: `{ tPeakS, edges: [{ edge, fcHz, gdXoMinusRefMs }] }`, informational (AE to confirm
   the band; the shape is fixed). Contract: `validateVerifyComparison` next to `validatePredictResult` (worker-engine, golden).
 - **Verify safety (AE, US-012):** verify plays full-band pink into the playback system's *inputs* and relies on the external

@@ -428,7 +428,7 @@ Critical and high defects block DoD.
 ## BUG-024: Live TF shows only "Stopped." after a level change instead of the reason (2026-12-23)
 
 **Severity:** low
-**Status:** open
+**Status:** verified
 **Found in:** Live view (Measure mode Live), worker-ui
 **Affects:** US-007 (live TF), US-002 (message quality)
 **Found by:** team-lead report
@@ -437,6 +437,10 @@ Critical and high defects block DoD.
 **Description:** After a level change the Live view shows only "Stopped." and not the reason (the level is locked while a program plays, and changing it stops the live TF). The user cannot tell why it stopped.
 
 **Root cause:** not yet analysed.
+
+**Fix:** worker-ui (2026-12-23).
+
+**Verified:** quality-engineer. After a level change Live shows "Stopped: level changed to -46.0 dBFS. Start again to continue." (stopReason 'level-change'); `live_checks` 27/27.
 
 ## BUG-025: RT-1: the engine does not enforce the stimulus high-pass; only the UI does (2026-12-23)
 
@@ -547,7 +551,7 @@ Critical and high defects block DoD.
 ## BUG-031: Setup ladder chip stays "ok" after a routing edit that makes the ladder stale (2026-12-23)
 
 **Severity:** medium
-**Status:** fixed (QE verification pending)
+**Status:** verified
 **Found in:** Setup view ladder chip (worker-ui)
 **Affects:** US-002 / D-018 (safety status display in Setup sections 2 and 4)
 **Found by:** quality-engineer, routing-editor E2E (`tests/e2e/routing_checks.py`, sim, real clicks); reproduces deterministically
@@ -561,10 +565,14 @@ Critical and high defects block DoD.
 
 **Fix:** worker-ui (2026-12-23). Verification pending: the QE's `routing_checks` swap test must pass.
 
+**Fix:** worker-ui (2026-12-23).
+
+**Verified:** quality-engineer. Right after the Sub <-> Main L swap the Setup chip shows "Level ladder out of date (kind of output 1 changed)", matching Measure; `routing_checks` 31/31.
+
 ## BUG-032: Measure says "Finish setup first: channel map." when the routing has an error (2026-12-23)
 
 **Severity:** low
-**Status:** fixed (QE verification pending)
+**Status:** verified
 **Found in:** Measure view message (worker-ui)
 **Affects:** US-002 (message wording)
 **Found by:** quality-engineer, routing-editor E2E (`tests/e2e/routing_checks.py`)
@@ -573,6 +581,10 @@ Critical and high defects block DoD.
 **Description:** With a routing error (for example band low >= high), Measure shows "Finish setup first: channel map." The section is now called "Speakers & routing", and the routing summary says "1 error ... measurement blocked". The wording should name the routing, as the start button's reason "Fix the routing first: ..." already does.
 
 **Fix:** worker-ui (2026-12-23). Verification pending (QE).
+
+**Fix:** worker-ui (2026-12-23).
+
+**Verified:** quality-engineer. With a routing error, Measure says "Fix speakers & routing first: Low edge must be below the high edge. Also: safety check."; no "channel map" any more.
 
 ## BUG-033: arm() without a topology switches the stimulus-HP protection off (AD TG-1) (2026-12-23)
 
@@ -635,3 +647,67 @@ Critical and high defects block DoD.
 **Fix (in progress):** worker-engine is changing it to an unconditional refusal on the WebAudio adapter (D-046: under the strict profile every live Verify is refused, 'verify-supervised-only'; simulated Verify stays allowed).
 
 **Verified:** Advocatus Diaboli (`docs/challenges.md` section 32): VS-1 is implemented in the code (unconditional refusal of live Verify on the WebAudio adapter, D-046).
+
+## BUG-037: Sim Verify run in the browser fails with "CaptureAssembler: integer frames" (2026-12-23)
+
+**Severity:** medium
+**Status:** verified (environment)
+**Found in:** engine capture path (`CaptureAssembler`), sim Verify run
+**Affects:** US-012 (blocks the browser E2E of Verify); US-001
+**Found by:** team-lead report
+**Owner:** worker-engine
+
+**Description:** The sim Verify run in the browser fails with "CaptureAssembler: integer frames". The same run passes in Node, so only the browser path is affected. This blocks the browser E2E of Verify.
+
+**Root cause:** a stale module cache: the :8765 server was a plain `http.server` without Cache-Control (the same problem the QE found in pass 3).
+
+**Fix:** environment: the orchestrator restarted :8765 with `tests/serve.py` (no-store) and added a CLAUDE.md rule; plus worker-engine's diagnostic guard and test.
+
+**Verified:** worker-ui's browser run: the sim Verify runs end to end in the browser (L and R, 2 verify takes outside the design, about 100 s).
+
+## BUG-038: compareVerify returns empty inputs for legacy designs (2026-12-23)
+
+**Severity:** medium
+**Status:** open
+**Found in:** `compareVerify` (worker-design)
+**Affects:** US-012 (verified vs predicted comparison for legacy designs)
+**Found by:** team-lead report
+**Owner:** worker-design
+
+**Description:** `compareVerify` returns empty inputs for legacy designs, because verify takes use topology input ids ('in-L') while legacy predictions are keyed 'L+Sub'. worker-ui shows an interim message in the take card.
+
+**Root cause:** the two id schemes (topology input ids vs legacy prediction keys) are not mapped to each other.
+
+## BUG-039: Design fails in the plain main flow: "no channel for driver 'L' (output 0)" (2026-12-23)
+
+**Severity:** high
+**Status:** open
+**Found in:** legacy topology bridge (worker-ui); `design.py` `_channels_for` (worker-design)
+**Affects:** US-002, US-003, US-004: the main flow (measure, design, export) for every session the user has not edited in Setup section 2
+**Found by:** quality-engineer, `tests/e2e/main_flow.py` (reproduced in 2 of 2 runs; it passed before TG-1)
+**Owner:** worker-ui (owns the legacy bridge); worker-design may add a consistency check with a clear message
+
+**Description:** After measuring 3 positions, Design fails with "ValueError: measurement ...: no channel for driver 'L' (output 0)".
+
+**Root cause (QE diagnosis, sim):** in a legacy/new session `session.setup.topology` is null. At measure time the governor arms with a bridged topology whose driver ids are 'drv-1/2/3', and the engine binds plan channels without a driverId to "the driver on their out", so every stored measurement channel carries driverId 'drv-1'/'drv-2'/'drv-3'. At design time a different bridge gives driver ids like 'L'. `design.py` `_channels_for` matches by driverId whenever any channel carries one and never falls back to the output, so no driver is found.
+
+**Fix direction (QE):** the bridge ids must be identical in both places, or the bridged topology must be persisted at the first arm.
+
+**Close condition:** `main_flow` "design: variants computed" passes.
+
+## BUG-040: A refused level-ladder step leaves a capture running; closing the adapter then gives an unhandled rejection (2026-12-23)
+
+**Severity:** low
+**Status:** verified
+**Found in:** `src/engine/ladder.js` (`runLevelLadder`)
+**Affects:** US-001 (no sound, no safety impact; a console error "Uncaught (in promise)" in the browser)
+**Found by:** quality-engineer
+**Owner:** worker-engine
+
+**Description:** When a step is refused by the governor (e.g. 'stimulus-hp-required'), the capture that `runLevelLadder` already started is neither stopped nor awaited. A subsequent `adapter.close()` rejects it unhandled ("capture gap at frame 0 (closed)").
+
+**Close condition:** `tests/sim/verify-qe.test.js` "a ladder refused at a step leaves no capture behind ..." passes.
+
+**Fix:** worker-engine (`src/engine/ladder.js`).
+
+**Verified:** quality-engineer: `tests/sim/verify-qe.test.js` "a ladder refused at a step leaves no capture behind ..." passes; sim 104/104.

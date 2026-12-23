@@ -5,10 +5,11 @@
 **State.** HEAD `29f1153`, 83 local commits, none pushed. Green: unit 365/365, sim 99/99, F-114 room-noise rule done (worker-engine); at HEAD `c132661` also py 163, static ok, QE e2e 22/22, STOP-overlap 17/17, F-100 9/9 (not re-run since). Everything ran in simulated mode: no sound was played overnight (D-044).
 
 **Done overnight.** Acoustic watchdog and level ladder (AD WD-1/WD-2), stimulus v2 with tweeter protection, US-008 convolution preview engine (AD-approved), level-ladder UI, run monitor and live dock lane, routing/speaker editor, verify design side and safety (US-012), D-034 topology in design and contracts, sample rates 44.1/48/96 kHz, the US-004 offline report (54/54 checks, EA/EA0 bit-identical to the rew-api WAVs), a byte-identical session round trip, the UMIK-1 cal file versioned (D-030).
-**Safety.** All safety findings that stood in the way of live HF drivers are closed: RT-1..RT-6, TG-1..TG-3, VS-1 (BUG-036); BUG-001..030, 033, 036 verified (BUG-034 and 031/032 fixed, QE verification pending; BUG-024 and BUG-035 open, low). Live Verify is refused on the WebAudio adapter (D-046).
+**Main flow.** BUG-039 (high): Design fails for a session without a routing edit (legacy bridge ids differ between measure and design time); the QE found it in `main_flow`, fix pending.
+**Safety.** All safety findings that stood in the way of live HF drivers are closed: RT-1..RT-6, TG-1..TG-3, VS-1 (BUG-036); BUG-001..033, 036, 037 verified (BUG-034 fixed, QE verification pending; BUG-035 open, low; BUG-038 open, medium). Live Verify is refused on the WebAudio adapter (D-046).
 **Acceptance criteria** verified by tests or QE runs: 34 of 68 for US-001..US-005 (QE audit of 00:35 plus the US-004 report; refresh pending).
 
-**In progress.** US-007 live transfer function (worker-engine); dashboard and overlays (worker-ui); verify UI; takes (US-011) not started.
+**In progress.** US-007 live transfer function (worker-engine); dashboard and overlays (worker-ui); BUG-038 open (compareVerify for legacy designs); takes (US-011) not started.
 
 **Blocked on you.**
 1. GitHub: the repo ela2342/einmessen does not exist and all tokens are invalid. Create it or run `gh auth login`; then the 83 commits can be pushed.
@@ -33,7 +34,7 @@ US-001, US-002, US-003, US-005 in IMPLEMENT; US-004 selected (offline report don
 | Browser convolution (live preview) | ready, engine built | - | US-008, v1 = offline render + generated-noise live preview (D-036); 12 ACs; AD-approved engine |
 | Engineer dashboard + flexible workflow | selected, in progress | - | US-010 (15 ACs per ux-spec section 10 and architecture section 13); worker-ui |
 | Takes + dependency model | selected, not started | - | US-011 (only the IndexedDB `exports` store exists) |
-| Verification measurements | selected, partly built | - | US-012: design side and safety built (F-114, D-046); UI in progress; live only with the owner |
+| Verification measurements | selected, partly built | - | US-012: design side, safety and the Verify run path built (F-114, D-046); live Verify disabled; sim Verify runs end to end in the browser; BUG-038 open (legacy designs) |
 | Product level mechanism | deferred | - | US-009, deferred per D-033 |
 
 ## DoD Tracking
@@ -58,9 +59,11 @@ Acceptance criteria (verified / total, QE audit `tests/reports/ac-audit-2026-12-
 - US-007 Live transfer function, Smaart-like, continuous dual-channel TF + coherence (selected, owner request; priority after US-010; depends on US-001, US-010)
 
 ## In Progress
-- US-007 live transfer function (worker-engine); US-010 dashboard and overlays (worker-ui); US-012 verify UI.
-- Pending QE verification: BUG-031 and BUG-032 (fixed by worker-ui), BUG-034 (both sim-stream timing tests hardened); AE F-114 v1.27 room-noise rule ('verify-inconclusive') is done by worker-engine.
-- Open: BUG-024 (low, Live shows only "Stopped." after a level change), BUG-035 (low, protection floor per device, backlog); VS-2 (sub-HP probe in Verify, AE design item).
+- US-007 live transfer function (worker-engine); US-010 dashboard and overlays (worker-ui); US-012 compareVerify for legacy designs (BUG-038).
+- BUG-024, BUG-031 and BUG-032 verified (QE: live_checks 27/27, routing_checks 31/31). Pending QE verification: BUG-034 (both sim-stream timing tests hardened); AE F-114 v1.27 room-noise rule ('verify-inconclusive') is done by worker-engine.
+- US-012 Verify run path built by worker-ui (predict, setFeedMap, verify ladder, runMeasurement kind 'verify', compareVerify; verify takes excluded from the design; live Verify disabled with the D-046 text). BUG-037 ("CaptureAssembler: integer frames") was a stale module cache on :8765, fixed in the environment (`tests/serve.py`, no-store) and verified by worker-ui's browser run: the sim Verify runs end to end in the browser (L and R, 2 verify takes outside the design). Open: BUG-038 (medium, worker-design): compareVerify returns empty inputs for legacy designs (topology input ids vs legacy keys 'L+Sub'); interim message in the take card. UX floor notes F1-F6 done; glossary synced (200 terms).
+- BUG-040 (refused ladder step leaked a capture) verified; sim 104/104.
+- Open: BUG-035 (low, protection floor per device, backlog); VS-2 (sub-HP probe in Verify, AE design item).
 - Open items from the AC audit: head-position weighting visible in the UI (US-003 #16), WebAudio tier and live tests (T4-W), 44.1/96 kHz export, miniDSP cal format.
 - Live prerequisite D-024: no arbitrary page code (console, `browser_evaluate`, `browser_run_code`) during live sessions; read-only queries only; live sound only via the app's UI or the QE harness reviewed by the AD.
 - Low-priority QE task: move the UMIK-1 calibration file (7161942) out of `tests/fixtures/private/` to a versioned location, update `.gitignore` and the references (D-030).
@@ -70,6 +73,7 @@ Acceptance criteria (verified / total, QE audit `tests/reports/ac-audit-2026-12-
 |---------|---------|-------|-------|
 | GitHub repo ela2342/einmessen does not exist; all gh/keychain tokens are invalid. Owner must create the repo or run `gh auth login`. 83 local commits (HEAD 29f1153) are waiting for a push. | Push of any commit | Owner (Gabriela) | 2026-12-22 |
 | First live sound: all safety findings are closed (RT-1..RT-6, TG-1..TG-3 verified by the AD in challenges section 33, VS-1/BUG-036). What remains is the QE's live preflight (section 17) and T4-W, which wait for the owner (D-044 and the microphone "Allow" click) | US-001/US-002/US-012 live tests | Owner, QE | 2026-12-23 |
+| BUG-039 (HIGH): Design fails in the plain main flow ("no channel for driver 'L' (output 0)"); legacy bridge driver ids differ between measure and design time; main_flow "design: variants computed" fails | US-002/US-003/US-004 main flow, DoD (high blocks DoD) | worker-ui (+ worker-design) | 2026-12-23 |
 | Live comparison AC of US-004 needs owner (REW measurement + mic placement) | US-004 live AC | Owner | 2026-12-22 |
 | D-024: no arbitrary page code during live sessions (procedural, closes the SP-1 residual risk) | All live tests | All agents | 2026-12-22 |
 
@@ -145,7 +149,7 @@ Collection point (D-044): each entry with a recommendation; nothing blocks on th
 **State.** HEAD `c132661`, 60 local commits, none pushed; green: static ok, unit 257, sim 61, py 163; QE e2e 22/22, STOP-overlap 17/17, F-100 9/9. Everything ran in simulated mode: no sound was played overnight (D-044).
 
 **Done overnight.** Acoustic watchdog and level ladder (AD WD-1/WD-2), stimulus v2 with tweeter protection, US-008 convolution preview engine (AD-approved), level-ladder UI, run monitor and live dock lane, verification design side (US-012), D-034 topology in the design and contracts, sample rates 44.1/48/96 kHz, the US-004 offline report (54/54 checks, EA/EA0 bit-identical to the rew-api WAVs), a byte-identical session round trip, the UMIK-1 cal file versioned (D-030).
-Acceptance criteria verified (QE audit of 00:35 plus the US-004 report; refresh pending): 34 of 68 for US-001..US-005. Defects: BUG-001..023 verified (incl. the whole safety path and the STOP overlap). BUG-009, 015, 016, 017, 018, 021 and 022 are verified too (018 in Node, browser part in T4-W); the tweeter-protection findings BUG-025..030, 033 and 034 are verified too (closing fully once committed green). Open: BUG-034 (fixed, verification pending: both flaky timing tests hardened), BUG-024 (UI, low), BUG-035 (low, backlog); BUG-031 and 032 fixed, QE verification pending. Live sound with HF drivers still needs only the AD review of TG-3 (verify via `setFeedMap`); VS-1 is implemented and verified.
+Acceptance criteria verified (QE audit of 00:35 plus the US-004 report; refresh pending): 34 of 68 for US-001..US-005. Defects: BUG-001..023 verified (incl. the whole safety path and the STOP overlap). BUG-009, 015, 016, 017, 018, 021 and 022 are verified too (018 in Node, browser part in T4-W); the tweeter-protection findings BUG-025..030, 033 and 034 are verified too (closing fully once committed green). Open: BUG-034 (fixed, verification pending: both flaky timing tests hardened), BUG-035 (low, backlog); BUG-031 and 032 fixed, QE verification pending. Live sound with HF drivers still needs only the AD review of TG-3 (verify via `setFeedMap`); VS-1 is implemented and verified.
 
 **In progress.** US-007 live transfer function (worker-engine); dashboard and overlays (worker-ui). Not started: routing/speaker editor, takes (US-011), verify UI.
 
