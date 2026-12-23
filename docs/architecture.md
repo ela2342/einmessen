@@ -1016,7 +1016,10 @@ TopologyIssue = { code, severity: 'error' | 'warning' | 'info', entity: 'input' 
   renormalised (the level only drops; D-037). Plan: `plan.channels[].stimulusHpHz: number | null`. Format: **stimulusVersion
   2** = the generator with this shaping (new golden hashes, A-6/A18); `buildPlan` uses version 1 when every
   `stimulusHpHz` is null — the owner setup stays on v1, so A8 and the spike are unaffected. The governor's E-12a check
-  compares the buffer against the expected *shaped* profile.
+  compares the buffer against the expected *shaped* profile. Engine helper for the UI: `describeStimulus(plan)` → per channel
+  `{ out, driverId, requestedDbfsRms, playedDbfsRms, peakDbfs, stimulusHpHz }`, computed from the deterministic generator's
+  actual Float32 period (exact, not an estimate); the UI shows e.g. "stimulus HP 800 Hz · plays −47.1 dBFS RMS at level −40".
+  After a run the same value is recorded in `analysis.stimulus.perChannel[].levelDbfsRms`.
   **Valid band, one rule computed in the engine:** `ChannelResult.validFromHz` = `stimulusHpHz / 1.5` (E-03b), else the
   plan's valid band lower edge (20 Hz). The design reads `ChannelResult.validFromHz` (older measurements without the field:
   `plan.validBandHz[0]`), never re-derives it from `stimulusHpHz`. Design output: `DesignResult.validFromHz { [driverId |

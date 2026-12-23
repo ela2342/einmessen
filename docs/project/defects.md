@@ -407,7 +407,7 @@ Critical and high defects block DoD.
 ## BUG-023: Sim adapter blocks the main thread for about 0.8 s at the start of every run, plus about 0.4 s during it (2026-12-23)
 
 **Severity:** medium
-**Status:** open
+**Status:** verified
 **Found in:** `src/engine/io/sim.js` (live stream on the audio clock: `render`, `mixFor`, sim-room `render`, `fftConvolve` of the whole program; and `acoustic`, `coloredNoise`)
 **Affects:** US-001, US-002 in the sim/E2E tier (A15: Esc/STOP responsiveness)
 **Found by:** quality-engineer (Long Tasks observer and CDP CPU profile, headless Chromium, `?audio=sim`)
@@ -421,6 +421,10 @@ Critical and high defects block DoD.
 
 **Close condition:** `monitor_checks` A15 passes (no long task > 100 ms during a run at simspeed 1), and `main_flow` "Esc stops output during a run" passes at simspeed 50.
 
+**Fix:** worker-engine, changes to `src/engine/io/sim.js` and the sim-room (2026-12-23 04:15-04:16).
+
+**Verified:** quality-engineer. Before: long tasks [63, 809, 410] ms at simspeed 1 and [69, 961, 765] ms at simspeed 50. After: exactly one long task per run, 61 ms at simspeed 1 and 58 ms at simspeed 50, none above 100 ms. `monitor_checks` "A15: main thread never blocked > 100 ms during a run" passes (14/14); `main_flow` "Esc stops output during a run" passes at simspeed 50 (22/22); full e2e tier passes. The real WebAudio path (governor + programFromPlan, about 100 ms) is still to be measured in T4-W.
+
 ## BUG-024: Live TF shows only "Stopped." after a level change instead of the reason (2026-12-23)
 
 **Severity:** low
@@ -433,4 +437,59 @@ Critical and high defects block DoD.
 **Description:** After a level change the Live view shows only "Stopped." and not the reason (the level is locked while a program plays, and changing it stops the live TF). The user cannot tell why it stopped.
 
 **Root cause:** not yet analysed.
+
+## BUG-025: RT-1: the engine does not enforce the stimulus high-pass; only the UI does (2026-12-23)
+
+**Severity:** high
+**Status:** open
+**Found in:** `src/engine/io/` governor, `plan.js` (`requiredStimulusHpHz`), `buildPlan`, `pinkProgram`, `liveTfProgram`
+**Affects:** US-001 / US-002 (safety: tweeter protection; trim) ; blocks live sound with mid/HF drivers in the topology (the owner setup with 2.1 passive tops has no HF ways)
+**Found by:** Advocatus Diaboli, review (`docs/challenges.md` section 26, RT-1)
+**Owner:** worker-engine
+
+**Description:** `requiredStimulusHpHz(driver, topology)` is only a helper used by the UI projection and the preview. The governor, `buildPlan`, `pinkProgram` and `liveTfProgram` accept `stimulusHpHz: null` (or any value 20-10000 Hz) for every output, and the governor does not know which output is a tweeter. Any caller, a stale `setup.channels` projection or an imported session can send full-band pink (16 Hz-21 kHz, -35 dBFS RMS) into a tweeter.
+
+**AD demand:** a protection map in the governor, computed by the engine from the topology: `governor.arm(deviceKey, { topology })` computes per output `minHpHz = requiredStimulusHpHz(d, t)` (refuses `unprotected-hf-driver`; a `high` driver without a confirmed `protectionHpHz` gives `tweeter-unconfirmed`) and stores the map privately; `check()` refuses any program whose `provenance.stimulusHpHz < minHpHz(out)` (`stimulus-hp-required`) and outputs not in the map (`output-not-in-topology`); a topology change makes the UI re-arm (stale ladder handles). The UI rule stays as convenience; the engine is the authority.
+
+
+## BUG-026: RT-2: outputGuard only checks 'HP present', not 'HP sufficient' (2026-12-23)
+
+**Severity:** high
+**Status:** open
+**Found in:** `outputGuard` (UI, worker-ui)
+**Affects:** US-001 / US-002 (safety: tweeter protection; trim) ; blocks live sound with mid/HF drivers in the topology (the owner setup with 2.1 passive tops has no HF ways)
+**Found by:** Advocatus Diaboli, review (`docs/challenges.md` section 26, RT-2)
+**Owner:** worker-ui
+
+**Description:** `mandatory && !(channel.stimulusHpHz != null)` passes a channel with `stimulusHpHz: 20` (imported session, stale projection, hand edit) for a tweeter with a 2.5 kHz crossover (requires >= 1250 Hz).
+
+**AD demand:** `channel.stimulusHpHz >= requiredStimulusHpHz(d, t)` (with the engine rule; block while the rule is not loaded), and `setup.channels` is always recomputed from the topology when loading or importing a session (never trust the stored projection). With RT-1 this becomes a second line.
+
+
+## BUG-027: RT-3: a changed way (high to full) removes the tweeter protection without confirmation (2026-12-23)
+
+**Severity:** medium
+**Status:** open
+**Found in:** UI topology edit (worker-ui)
+**Affects:** US-001 / US-002 (safety: tweeter protection; trim)
+**Found by:** Advocatus Diaboli, review (`docs/challenges.md` section 26, RT-3)
+**Owner:** worker-ui
+
+**Description:** Changing a driver's way from `high` to `full` (and removing the lower edge) makes `requiredStimulusHpHz` return only the user value (possibly `null`), so the output becomes full band. The software cannot check the physics, but it can check the edit.
+
+**AD demand:** a driver that was `mid/high` once (or had a confirmed `protectionHpHz`) keeps its HP as `protectionHpHz` on a way change, and the change requires an explicit confirmation ("This removes the tweeter protection for <name> ..."); the before-any-sound checklist shows the HP per output.
+
+
+## BUG-028: RT-4: a trim change is written only to setup.channels; a routing edit resets it (2026-12-23)
+
+**Severity:** medium
+**Status:** open
+**Found in:** `services/audio.js:256` (worker-ui)
+**Affects:** US-001 / US-002 (safety: tweeter protection; trim)
+**Found by:** Advocatus Diaboli, review (`docs/challenges.md` section 26, RT-4)
+**Owner:** worker-ui
+
+**Description:** A trim change writes only `setup.channels`, not the topology. The next `writeTopology` projects the old `driver.trimDb` again, so the user's trim is silently reset (e.g. sub -10 dB back to 0 dB). Within the cap and with the ladder then stale, but against "the owner chooses the level".
+
+**AD demand:** a trim change writes `topology.drivers[].trimDb` (single source of truth), and the projection follows.
 
