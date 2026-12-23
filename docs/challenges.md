@@ -991,3 +991,13 @@ Checked: `services/ladder.js bandNow()`, `components/output.js` (band + `OutputS
 - **Point 3, cap separate:** ✓ (`capLine`, `Cap … · strict` separately in the band, popover and status line, from `governor.capDbfs`).
 - **Point 4, multi-output:** measurements with per-channel trims show the **base level** (= the loudest channel, trim ≤ 0) → conservative, but not "what plays" per output; preview playback isn't wired into the UI yet.
   With LD-1: show the **maximum** of the checked per-out levels, with the per-out list in the tooltip.
+- **Re-review BUG-047 (2026-12-23):** **LD-1/LD-2/LD-4 resolved.** Engine: `io/playing-event.js playingEvent(checked, …)` builds the event from the **governor-checked** program
+  (`checked.levelDbfsRms`, outs, provenance kind, `planKind`, `verifyInputId`, `ladderStep` from the ladder handle), emitted in `scheduleChunk` (webaudio, so for `play()` **and** `extend()`) and in the sim;
+  `notPlayingEvent` at the end. UI: `bandNow(playing, checked, channels)` reads **only** `audio.checked` (max over outs, per-out list in the tooltip, "— between steps"), the `ladderNow`/onStep inference
+  is deleted, `OutputStatus` (aria-live/QE hook) uses the same `bandNow` result, the verify ladder/tweeter probe are labelled from `ladderStep.verify/probe`; `grep` finds no remaining display read of
+  `playing.levelDbfs` ✓. Cap separate ✓. Accepted residuals: (a) the event comes at **scheduling** (t0 = now + 0.3 s), so the band switches ≤ 0.3 s early; with the 0.5 s gaps in the ladder the next level is never shown
+  while a *louder* one is still playing (with Extend the level is identical); (b) after STOP the band stays until the adapter confirms the end (≈ 50 ms ramp): the safe direction.
+  Tiers (AD run): unit 436/436, sim 116 pass / 0 fail. **BUG-047 resolved.**
+- **Second look at BUG-047 (orchestrator request, 2026-12-23):** additionally checked: `verify-view.js` reads `s.audio.checked` ✓; dock output trace (`dock.js` ~262) takes its level from `checked.levelDbfsRms[out]` ✓; the UI mock
+  (`mock-adapter.js`, plays nothing) emits the same event shape ✓; no remaining `ladderNow` ✓. Low **LD-5:** the output trace in the dock takes the stimulus HP for the synthesised display spectrum from the channel projection
+  (`ch.stimulusHpHz`), not from the checked program; display only (spectrum shape), harmless; for consistency the event could include `stimulusHpHz` per out. **Stays resolved.**

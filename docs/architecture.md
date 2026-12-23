@@ -1008,7 +1008,9 @@ TopologyIssue = { code, severity: 'error' | 'warning' | 'info', entity: 'input' 
   `{ out, role, kind: way === 'sub' ? 'sub' : 'main', name, group, trimDb, chainGainDb, stimulusHpHz:
   requiredStimulusHpHz(d, t), driverId }`), so measure/ladder/identify/live keep working unchanged. `role` = `L`/`R`/`Sub`
   when the topology is legacy-equivalent, otherwise the (unique) driver name. Legacy sessions without a topology: the editor
-  shows `topologyFromChannels(channels)` and writes it on the first edit.
+  shows `topologyFromChannels(channels)` and writes it on the first edit. **New sessions start empty** (`channels: []`, no topology; UX P0-1,
+  D-032 — the owner rig is only a test fixture via explicit options); an empty setup reads as "not started" and blocks
+  Measure. Stored/imported sessions are never migrated or rewritten on load.
   **One legacy projection (ratified 2026-12-23, worker-ui B'):** `topologyFromChannels(channels, timingRefOut, { xoHz, xoOrder,
   hpHz, hpOrder })` is the **only** legacy → topology mapping for app sessions; ids are a deterministic function of the channel
   map (drivers `drv-{out+1}`, inputs `in-{role}`, speakers `spk-{out+1}`, edges `xo-1` / `hp-k`). It is used by `arm`, the
