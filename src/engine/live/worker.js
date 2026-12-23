@@ -1,7 +1,7 @@
 // Live-analysis worker (module worker, architecture §13.1/§13.2). Browser only; created by live/client.js.
 // Messages: { op: 'start', fs, port } | { op: 'stop' } | { op: 'startProgramme', fs, channels, ownOutput, port } |
 // { op: 'stopProgramme' } | { op: 'subscribe', id, opts } | { op: 'update', id, opts } | { op: 'resetAveraging', id } | { op: 'unsubscribe', id } |
-// { op: 'reset', layer } | { op: 'setMicCal', micCal } | { op: 'captureAmbient', reply, seconds }.
+// { op: 'reset', layer } | { op: 'setMicCal', micCal } | { op: 'captureAmbient', reply, seconds } | { op: 'cancelAmbient' }.
 // Posts { id, event } (typed arrays transferred), { reply, result } or { error }.
 import { LiveCore, PROGRAMME_LAYERS } from './live.js';
 import { ProgrammeCore } from './programme.js';
@@ -40,6 +40,8 @@ self.onmessage = ({ data: m }) => {
     else if (m.op === 'captureAmbient') {
       if (!core) { self.postMessage({ reply: m.reply, result: null, error: { code: 'not-open', message: 'no mic stream' } }); return; }
       core.captureAmbient(m.seconds).then((result) => self.postMessage({ reply: m.reply, result }, [...transferablesOf(result)]));
+    } else if (m.op === 'cancelAmbient') {
+      core?.cancelAmbient();                                           // the pending captureAmbient reply carries { cancelled: true }
     }
   } catch (e) { self.postMessage({ id: m.id ?? null, error: { code: e.code ?? 'internal', message: e.message } }); }
 };

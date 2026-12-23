@@ -56,12 +56,21 @@ export class LiveCore {
    * 'stale', AE). Bands and the CURRENT cal are applied at use (SNR baseline on any RTA's bands; programme-diff 1/6 oct).
    * Resolves the small 1/3-oct summary { fHz, db, at, micCalSha, calibrated } (+ compatibility fields).
    */
-  captureAmbient(seconds = 10) {
+  captureAmbient(seconds = 10, { signal } = {}) {
     return new Promise((resolve) => {
+      if (signal?.aborted) { resolve(Object.freeze({ cancelled: true })); return; }
       this.ambientJobs = this.ambientJobs ?? new Set();
       const { nLF, nHF } = rtaSizes(this.fs);
-      this.ambientJobs.add({ PL: new Float64Array(nLF / 2 + 1), PH: new Float64Array(nHF / 2 + 1), frames: 0, n: 0, ss: 0, need: Math.round(seconds * this.fs), seconds, resolve });
+      const job = { PL: new Float64Array(nLF / 2 + 1), PH: new Float64Array(nHF / 2 + 1), frames: 0, n: 0, ss: 0, need: Math.round(seconds * this.fs), seconds, resolve };
+      this.ambientJobs.add(job);
+      // Esc/STOP (QE): cancel at once; the previously held ambient stays untouched
+      signal?.addEventListener?.('abort', () => this.cancelAmbient(job), { once: true });
+      job.cancel = () => this.cancelAmbient(job);
     });
+  }
+  /** Cancel a running capture (one job, or all): resolves it with { cancelled: true }; the held ambient is unchanged. */
+  cancelAmbient(job = null) {
+    for (const j of [...(this.ambientJobs ?? [])]) if (!job || j === job) { this.ambientJobs.delete(j); j.resolve(Object.freeze({ cancelled: true })); }
   }
   /** 'missing' | 'stale' | 'ok' for the held ambient. */
   ambientStatus(nowMs = Date.now()) { return !this.ambient ? 'missing' : nowMs - this.ambient.atMs > AMBIENT_MAX_AGE_MS ? 'stale' : 'ok'; }

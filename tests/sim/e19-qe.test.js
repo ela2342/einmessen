@@ -39,15 +39,50 @@ test('E-19 v1.27 / E-25 v1.28: noise at −3, 0 dB re the mic → analysed with 
   }
 });
 
-test('E-25 v1.29 (AE ruling): white noise +5 and +10 dB → refused no-valid-drift-channel (known limit ≈ 0 dB), never a wrong ε', { todo: TODO }, () => {
-  for (const [db, seed] of [[5, 36], [10, 41], [10, 42], [10, 43]]) {
-    const mic = record(plan, irs, { ppm: PPM, noise: { rms: micRms * 10 ** (db / 20), seed } }).mic;
-    const { r, code, message } = analyseCode(mic, plan);
-    REPORT.push(`+${db} dB seed ${seed}: ${r ? `analysed, ε ${r.driftPpm.toFixed(3)} ppm` : `refused ${code}: ${message}`}`);
-    assert.ok(!r, `+${db} dB seed ${seed}: analysed with ε ${r && r.driftPpm} (expected a refusal)`);
-    assert.equal(code, 'no-valid-drift-channel', `+${db} dB seed ${seed}: ${code} ${message}`);
+const E26 = 'E-26 v1.30 (σ_common > 0.1 → slip-detection-unreliable, no verdict) not implemented yet (worker-engine)';
+const DRIFT_TEXT = 'Too much noise to determine the clock drift between output and mic. Raise the level or reduce the noise.';
+function outcome(db, seed, color = 'white', slips) {
+  const mic = record(plan, irs, { ppm: PPM, noise: { rms: micRms * 10 ** (db / 20), seed, color }, ...(slips ? { slips } : {}) }).mic;
+  const { r, code, message } = analyseCode(mic, plan);
+  return { r, code, message, line: `${color} +${db} dB seed ${seed}${slips ? ' + slip' : ''}: ${r ? `analysed, ε ${r.driftPpm.toFixed(3)} ppm, warnings ${[...(r.warnings || [])].join(',')}${r.analysis?.verification ? `, verification ${r.analysis.verification}` : ''}` : `refused ${code}: ${message}`}` };
+}
+
+test('E-25/E-26 v1.30 (AE): +5/+10 dB white and pink → analysed with ε ±0.5 ppm or refused no-valid-drift-channel; never clock-discontinuity on a slip-free stream, never a wrong ε', { todo: E26 }, () => {
+  for (const color of ['white', 'pink']) for (const db of [5, 10]) for (const seed of [36, 41, 42, 43]) {
+    const o = outcome(db, seed, color);
+    REPORT.push(o.line);
+    if (o.r) {
+      assert.ok(Math.abs(o.r.driftPpm - epsPpm) <= 0.5, `${o.line}: wrong ε (truth ${epsPpm})`);
+      const v = o.r.analysis?.verification ?? o.r.verification;      // D-047: if unverified, then only for this reason
+      if (v === 'unverified') assert.match(String(o.r.analysis?.verificationReason ?? o.r.verificationReason ?? ''), /^slip-detection-unreliable/, o.line);
+    }
+    else {
+      assert.notEqual(o.code, 'clock-discontinuity', `${o.line}: a false slip on a slip-free stream`);
+      assert.equal(o.code, 'no-valid-drift-channel', o.line);
+      assert.equal(o.message, DRIFT_TEXT, `${o.line}: user text`);
+    }
   }
-  console.log('E19/E25 REPORT\n' + REPORT.join('\n'));
+  console.log('E-25/E-26 REPORT\n' + REPORT.join('\n'));
+});
+
+test('E-26 v1.30: white +10 dB seed 41 (noisy lags) → no slip verdict, warning slip-detection-unreliable', { todo: E26 }, () => {
+  const o = outcome(10, 41);
+  assert.ok(o.r, o.line);
+  assert.match([...(o.r.warnings || [])].join(','), /slip-detection-unreliable/, o.line);
+});
+
+const D047 = 'D-047 (E-26c): analysis.verification not implemented yet (worker-engine)';
+test('E-26c / D-047: a REAL 1-sample slip at +5 dB → invalid (clock-discontinuity) OR verification "unverified" with reason slip-detection-unreliable:… — never "verified" with a hidden slip', { todo: D047 }, () => {
+  const res = [];
+  for (const seed of [36, 37, 38]) {
+    const o = outcome(5, seed, 'white', [{ at: Math.round(0.6 * clean.mic.length), samples: 1 }]);
+    res.push(o.line);
+    if (o.r) {
+      assert.equal(o.r.analysis?.verification ?? o.r.verification, 'unverified', `${o.line}: must not be verified`);
+      assert.match(String(o.r.analysis?.verificationReason ?? o.r.verificationReason ?? ''), /^slip-detection-unreliable:/, o.line);
+    } else assert.equal(o.code, 'clock-discontinuity', o.line);
+  }
+  console.log('E-26c SLIP REPORT\n' + res.join('\n'));
 });
 
 test('E-19 v1.27: mic noise only (no stimulus reaches the mic) → refused with the new message', { todo: TODO }, () => {
@@ -73,8 +108,13 @@ test('E-25 information point (AE, no pass/fail): pink mic noise at +5 dB', { tod
   if (r) assert.ok(Math.abs(r.driftPpm - epsPpm) <= 0.5, `if analysed, ε must be right: ${r.driftPpm}`);   // the only hard rule: never a wrong ε
 });
 
-test('E-25 v1.29 user text: "Too much noise to determine the clock drift …"', { todo: 'worker-engine: E-25 v1.29 text pending (AE 2026-12-23)' }, () => {
-  const mic = record(plan, irs, { ppm: PPM, noise: { rms: micRms * 10 ** (10 / 20), seed: 41 } }).mic;
-  const { message } = analyseCode(mic, plan);
-  assert.equal(message, 'Too much noise to determine the clock drift between output and mic. Raise the level or reduce the noise.');
+
+test('E-26 location (AE): a reported slip interval contains the injected slip time (21.5 s)', { todo: 'worker-engine: slip location as an interval (field name pending)' }, () => {
+  const at = Math.round(0.6 * clean.mic.length), tSlip = at / 48000;
+  for (const [db, seed] of [[-30, 3], [5, 36], [5, 37], [5, 38]]) {
+    const o = outcome(db, seed, 'white', [{ at, samples: 1 }]);
+    const iv = o.r ? null : (/between t = ([\d.]+) s and ([\d.]+) s/.exec(o.message) || []).slice(1).map(Number);
+    if (o.r) { assert.equal(o.r.analysis?.verification ?? o.r.verification, 'unverified', o.line); continue; }
+    assert.ok(iv && iv.length === 2 && iv[0] <= tSlip && tSlip <= iv[1], `${o.line}: interval ${iv} must contain ${tSlip.toFixed(2)} s`);
+  }
 });

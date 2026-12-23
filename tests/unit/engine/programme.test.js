@@ -192,3 +192,29 @@ test('?ambientAgeS= (QE, BUG-044 E2E): only under audio=sim; a dated ambient rea
   await p;
   assert.equal(core.ambientStatus(), 'stale');
 });
+
+test('captureAmbient is abortable (Esc/STOP): resolves { cancelled: true } within 100 ms; the previous ambient is untouched', async () => {
+  const core = new LiveCore({ fs, emit: () => {} });
+  const y = white(fs * 8, 0.01, 7);
+  let o = 0; const push = (n) => { for (const end = o + n; o < end; o += 4096) core.push(o, y.subarray(o, Math.min(y.length, o + 4096))); };
+  const p1 = core.captureAmbient(2); push(fs * 3); const first = await p1;
+  const held = core.ambient;
+  const ac = new AbortController(), p2 = core.captureAmbient(10, { signal: ac.signal });
+  push(fs * 1);
+  const t0 = Date.now(); ac.abort();
+  assert.deepEqual({ ...(await p2) }, { cancelled: true });
+  assert.ok(Date.now() - t0 < 100);
+  assert.equal(core.ambient, held, 'the previous ambient stays'); assert.equal(core.ambientJobs.size, 0);
+  push(fs * 3);
+  assert.equal(core.ambient, held, 'a cancelled job never lands later');
+  assert.ok(first.db.length === 31);
+  // pre-aborted signal → immediate
+  const ac2 = new AbortController(); ac2.abort();
+  assert.deepEqual({ ...(await core.captureAmbient(10, { signal: ac2.signal })) }, { cancelled: true });
+  // the inline client passes the signal through
+  const { createLive } = await import('../../../src/engine/live/client.js');
+  const live = createLive({ mode: 'inline' });
+  const ac3 = new AbortController(); ac3.abort();
+  assert.deepEqual({ ...(await live.captureAmbient(10, { signal: ac3.signal })) }, { cancelled: true });
+  live.close();
+});

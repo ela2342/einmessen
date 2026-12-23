@@ -79,7 +79,7 @@ export const MEASUREMENT_ERRORS = Object.freeze({
   'latency-exceeds-postroll': 'E-21c: last analysed window ends after the recording (− 50 ms margin)',
   'arrival-spread': 'E-21: channel arrivals differ by more than 0.5 s',
   'arrival-before-window': 'E-20: analysis window would start before the recording',
-  'no-valid-drift-channel': 'E-25: no channel usable for the drift estimate',
+  'no-valid-drift-channel': 'E-25 v1.28: Too much noise to determine the clock drift between output and mic. Raise the level or reduce the noise.',
   'drift-not-determinable': 'E-23: B = 1 and the channels disagree by > 0.5 ppm; measure with B ≥ 2',
   'recording-too-short': 'recording shorter than the plan',
   'raw-input-not-confirmed': 'E-16: EC/NS/AGC not off or sample rate ≠ 48 kHz',
@@ -103,6 +103,9 @@ export const MEASUREMENT_WARNINGS = Object.freeze({
   'low-mic-snr': 'E-19 v1.27: test signal less than 10 dB above the room noise over the first block (analysed; results noisier)',
   'block-lag-step': 'E-31: per-block lags jump after correction (possible slip in the last segment)',
 });
+
+/** E-26c reasons for analysis.verification 'unverified'. */
+export const VERIFICATION_REASONS = Object.freeze(['slip-detection-unreliable:E-26', 'slip-detection-unreliable:E-26b', 'single-block']);
 
 export const MEASUREMENT_CODES = Object.freeze({ ...MEASUREMENT_ERRORS, ...MEASUREMENT_WARNINGS });
 
@@ -171,6 +174,14 @@ export function validateMeasurement(m, opts = {}) {
   if (m.plan && (m.plan.kind === 'verify') !== (m.kind === 'verify')) c.fail('kind', 'must match plan.kind');
   if (m.kind === 'verify') { if (c.obj(m.verify, 'verify')) { c.str(m.verify.designId, 'verify.designId'); c.str(m.verify.designFingerprint, 'verify.designFingerprint'); } }
   else if (m.verify !== undefined && m.verify !== null) c.fail('verify', "only for kind 'verify'");
+  // E-26c (v1.31, D-047): 'verified' | 'unverified' + reasons (slip freedom not provable); invalid runs stay status 'invalid'
+  if (m.analysis && m.analysis.verification !== undefined) {
+    c.oneOf(m.analysis.verification, ['verified', 'unverified'], 'analysis.verification');
+    if (c.arr(m.analysis.verificationReasons, 'analysis.verificationReasons')) {
+      m.analysis.verificationReasons.forEach((x, i) => c.oneOf(x, VERIFICATION_REASONS, `analysis.verificationReasons[${i}]`));
+      if ((m.analysis.verification === 'unverified') !== (m.analysis.verificationReasons.length > 0)) c.fail('analysis.verificationReasons', "non-empty iff 'unverified'");
+    }
+  }
   // US-011 / §13.4: take number per position (1, 2, … set by the store); optional, absent on unsaved runs
   if (m.take !== undefined && m.take !== null) c.num(m.take, 'take', { int: true, min: 1 });
   if (m.capture && m.capture.audioSessionId !== undefined) c.str(m.capture.audioSessionId, 'capture.audioSessionId', { nullable: true });

@@ -53,6 +53,7 @@ export function toMeasurement({ result, error, plan, recording, meta = {} }) {
       stimulus: { perChannel: r.stimulus,
                   capDbfsRms: meta.capDbfsRms ?? null, policy: meta.policyKind ?? null },
       dEnvSamples: r.dEnvSamples, dShiftSamples: r.dShiftSamples, ambientDbfs: r.ambientDbfs, peakDbfs: r.peakDbfs, micSnrDb: r.micSnrDb ?? null,
+      verification: r.verification, verificationReasons: [...(r.verificationReasons ?? [])],
       driftPpm: r.driftPpm, residualDriftPpm: r.residualDriftPpm, driftIterations: r.driftIterations,
       driftPerChannel: r.driftPerChannel,
       spareRows: r.spareRows,

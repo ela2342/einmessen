@@ -27,6 +27,7 @@ export class AnalysisError extends Error {
 export const ARRIVAL_EXCERPT_S = 2;          // E-19 v1.27: the stimulus from t = 0 (segment 0 with its fade-in)
 export const ARRIVAL_MIN_PEAK_DB = 15;       // a valid arrival: correlation peak ≥ 15 dB over the correlation RMS
 export const LOW_MIC_SNR_DB = 10;            // signal vs ambient over the first block below this → warning 'low-mic-snr'
+export const NO_DRIFT_MESSAGE = 'Too much noise to determine the clock drift between output and mic. Raise the level or reduce the noise.';
 export const NO_SIGNAL_MESSAGE = 'No test signal found at the microphone: check the output routing, the mic and the input selection.';
 
 const excerptCache = new WeakMap();
@@ -109,6 +110,9 @@ function segmentSpectra(y, starts, L) {
   return starts.map((st) => rfft(y, L, st));
 }
 
+export const DRIFT_PEAK_MIN_DB = 15, DRIFT_VALID_FRACTION = 0.8;   // E-25 v1.28 (AE)
+let lastXcorrPeakDb = -Infinity;                                       // set by every xcorrLag call (peak / correlation RMS)
+const peakFraction = (dbs) => (dbs.length ? dbs.filter((d) => d >= DRIFT_PEAK_MIN_DB).length / dbs.length : 0);
 // Circular cross-correlation lag between H_a = Za/X and H_b = Zb/X (E-23), parabolic refinement. Band kLo…kHi.
 function xcorrLag(aRe, aIm, bRe, bIm, X, kLo, kHi, L, signA = 1, signB = 1) {
   const h = L / 2, re = new Float64Array(h + 1), im = new Float64Array(h + 1);
@@ -120,8 +124,9 @@ function xcorrLag(aRe, aIm, bRe, bIm, X, kLo, kHi, L, signA = 1, signB = 1) {
     im[k] = s * (aIm[k] * bRe[k] - aRe[k] * bIm[k]) / m;
   }
   const r = irfft(re, im, L);
-  let pk = 0, pv = -1;
-  for (let i = 0; i < L; i++) { const v = Math.abs(r[i]); if (v > pv) { pv = v; pk = i; } }
+  let pk = 0, pv = -1, ss = 0;
+  for (let i = 0; i < L; i++) { const v = Math.abs(r[i]); ss += v * v; if (v > pv) { pv = v; pk = i; } }
+  lastXcorrPeakDb = ss > 0 ? db20(pv / Math.sqrt(ss / L)) : -Infinity;   // E-25 v1.28: peak over the correlation RMS
   let lag = refinePeak(re, im, kLo, kHi, L, pk).t;
   if (lag > L / 2) lag -= L;
   return lag;
@@ -142,13 +147,14 @@ function channelDrift(Ys, ch, X, M, kLo, kHi, L, tCentres) {
     for (let k = kLo; k <= kHi; k++) { tRe[k] += sg * Y.re[k]; tIm[k] += sg * Y.im[k]; }
   }
   const lags = new Float64Array(S);
-  for (let s = 0; s < S; s++) lags[s] = xcorrLag(Ys[s].re, Ys[s].im, tRe, tIm, X, kLo, kHi, L, segmentSign(ch.row, s, M), 1);
+  const peakDbs = [];
+  for (let s = 0; s < S; s++) { lags[s] = xcorrLag(Ys[s].re, Ys[s].im, tRe, tIm, X, kLo, kHi, L, segmentSign(ch.row, s, M), 1); peakDbs.push(lastXcorrPeakDb); }
   for (let s = 1; s < S; s++) {                                        // E-24 unwrap
     while (lags[s] - lags[s - 1] > L / 2) lags[s] -= L;
     while (lags[s] - lags[s - 1] < -L / 2) lags[s] += L;
   }
   const fit = lineFit(tCentres, lags);
-  return { lags, eps: fit.b, a: fit.a, rho: fit.rms, residuals: fit.residuals };
+  return { lags, eps: fit.b, a: fit.a, rho: fit.rms, residuals: fit.residuals, peakFraction: peakFraction(peakDbs) };
 }
 
 function lsq(cols, y) {
@@ -213,7 +219,9 @@ export function slipTest(lagsPerChannel, tCentres) {
     const f = lsq([sel(one), sel(t)], sel(lam));
     if (f) consider(lam[e] - (f[0] + f[1] * t[e]), e);
   }
-  return { slip: Math.abs(best.size) > 0.5, segment: best.segment, sizeSamples: best.size, sigma, unreliable: sigma > 0.1 };
+  // E-26 step 5 (v1.30, AE): σ_common > 0.1 samples → no verdict at all (warning 'slip-detection-unreliable' only)
+  const unreliable = sigma > 0.1;
+  return { slip: !unreliable && Math.abs(best.size) > 0.5, segment: best.segment, sizeSamples: best.size, sigma, unreliable };
 }
 
 /**
@@ -223,9 +231,11 @@ export function slipTest(lagsPerChannel, tCentres) {
  * these lags. Flag if max − min > 0.5 samples. Needs B ≥ 2. Returns { slip, segment, rangeSamples, deltas }.
  */
 export function pairSlip(Ys, M, X, kLo, kHi, L) {
-  const S = Ys.length, deltas = [];
-  for (let s = 0; s + M < S; s++) deltas.push(xcorrLag(Ys[s + M].re, Ys[s + M].im, Ys[s].re, Ys[s].im, X, kLo, kHi, L));
+  const S = Ys.length, deltas = [], peaks = [];
+  for (let s = 0; s + M < S; s++) { deltas.push(xcorrLag(Ys[s + M].re, Ys[s + M].im, Ys[s].re, Ys[s].im, X, kLo, kHi, L)); peaks.push(lastXcorrPeakDb); }
   if (!deltas.length) return { slip: false, deltas };
+  // E-26b (v1.30, AE): a verdict only if EVERY pair's correlation peak is ≥ 15 dB over its RMS; else skipped (unreliable)
+  if (peaks.some((p) => !(p >= DRIFT_PEAK_MIN_DB))) return { slip: false, unreliable: true, deltas, minPeakDb: Math.min(...peaks) };
   let lo = 0, hi = 0;
   deltas.forEach((d, i) => { if (d < deltas[lo]) lo = i; if (d > deltas[hi]) hi = i; });
   const range = deltas[hi] - deltas[lo];
@@ -418,7 +428,7 @@ export function gradeFor(q10Db, caps) {
  */
 export function analyse(recording, plan, opts = {}) {
   const tl = timeline(plan), fs = plan.sampleRate, L = tl.L, M = tl.M, B = plan.blocks, S = tl.S;
-  const P = tl.preroll, warnings = [], errors = [];
+  const P = tl.preroll, warnings = [], errors = [], unverified = new Set();   // E-26c (D-047): reasons for 'unverified'
   const kernel = kernelForRate(fs);                                       // engine-spec v1.9 §0.1
   const progress = opts.onProgress ?? (() => {});
   const check = () => { if (opts.signal?.aborted) throw new AnalysisError('aborted', 'analysis cancelled'); };
@@ -462,10 +472,10 @@ export function analyse(recording, plan, opts = {}) {
   // At high drift the in-window lag change (ε·L, 6.5 samples at 100 ppm) flattens the peak, so iterate: estimate →
   // resample → re-estimate (≤ 3 ×, level-valid channels, ρ ignored until the last step); not converged → error.
   else {
-    const levelValid = plan.channels.map((_, c) => c).filter((c) => validity[c].valid);
     let eps0 = 0, Yi = Ys, converged = false;
     for (let it = 0; it < 4; it++) {
       const r = estimateDrift(Yi, plan, stim, M, kLo, kHi, L, tCentres, validity, false, 'peaks');
+      const levelValid = plan.channels.map((_, c) => c).filter((c) => r.perChannel[c].corrValid);   // E-25 v1.28: correlation-valid
       const d = levelValid.length ? median(levelValid.map((c) => r.perChannel[c].eps)) : 0;
       if (it > 0 && Math.abs(d) <= 0.01e-6) { converged = true; est = r; break; }
       if (it === 3) break;
@@ -476,11 +486,12 @@ export function analyse(recording, plan, opts = {}) {
     est.eps = eps0 + (est.valid.length ? est.eps : 0);
     for (const d of est.perChannel) d.eps += eps0;
   }
-  if (!est.valid.length) throw new AnalysisError('no-valid-drift-channel', 'no channel usable for the drift estimate');
+  if (!est.valid.length) throw new AnalysisError('no-valid-drift-channel', NO_DRIFT_MESSAGE);
   const slipError = (sl) => new AnalysisError('clock-discontinuity',
     `clock discontinuity / dropout near t = ${(tCentres[Math.max(0, sl.segment)] / fs).toFixed(2)} s (segment ${sl.segment}, ${sl.sizeSamples.toFixed(2)} samples)`);
   if (est.slip?.slip) throw slipError(est.slip);
-  if (est.slip?.unreliable) warnings.push('slip-detection-unreliable');
+  if (est.slip?.unreliable) { warnings.push('slip-detection-unreliable'); unverified.add('slip-detection-unreliable:E-26'); }
+  if (B === 1) unverified.add('single-block');                         // E-26c: slip freedom not provable with one block
   // E-23 v1.6: with B = 1 a disagreement > 0.5 ppm between channels means ε is not determinable — never report a wrong ε
   if (B === 1 && est.inconsistent) throw new AnalysisError('drift-not-determinable', 'drift not determinable with B = 1, use B ≥ 2');
   if (est.inconsistent) warnings.push('drift-inconsistent');
@@ -497,8 +508,9 @@ export function analyse(recording, plan, opts = {}) {
         // E-26 (v1.2) on the drift-corrected segment lags, without crosstalk removal (a slip corrupts Z̄_d)
         const sl = estimateDrift(Ys, plan, stim, M, kLo, kHi, L, tCentres, validity, false).slip;
         if (sl?.slip) throw slipError(sl);
-        if (sl?.unreliable && !warnings.includes('slip-detection-unreliable')) warnings.push('slip-detection-unreliable');
+        if (sl?.unreliable) { if (!warnings.includes('slip-detection-unreliable')) warnings.push('slip-detection-unreliable'); unverified.add('slip-detection-unreliable:E-26'); }
         const ps = pairSlip(Ys, M, { re: stim[0].Xre, im: stim[0].Xim }, kLo, kHi, L);
+        if (ps.unreliable) { if (!warnings.includes('slip-detection-unreliable')) warnings.push('slip-detection-unreliable'); unverified.add('slip-detection-unreliable:E-26b'); }
         if (ps.slip) throw new AnalysisError('clock-discontinuity',
           `lag step between identical segments: clock slip or mic moved (near t = ${(tCentres[ps.segment] / fs).toFixed(2)} s, ${ps.rangeSamples.toFixed(2)} samples, E-26b)`);
       }
@@ -565,7 +577,7 @@ export function analyse(recording, plan, opts = {}) {
       peakIdx: tm.peakIdx, onsetIdx: tm.onsetIdx, ambiguous: tm.ambiguous, peakAbs: tm.peakAbs,
       polarity: tm.polarity, polarityConfidence: tm.polarityConfidence,
       lagPerBlockSamples: lagPerBlock, lagSpreadSamples: spread,
-      driftPpm: dr.eps * 1e6, rhoSamples: dr.rho, driftValid: validity[c].valid,
+      driftPpm: dr.eps * 1e6, rhoSamples: dr.rho, driftValid: est.valid.includes(c),
       quality: { usefulBandHz, q10Db: q.q10Db, q50Db: q.q50Db, coverage: q.coverage, irPeakToNoiseDb,
                  grade: gradeFor(q.q10Db, caps) },
     };
@@ -607,9 +619,10 @@ export function analyse(recording, plan, opts = {}) {
   return {
     engineVersion: ENGINE_VERSION, warnings, errors,
     dEnvSamples: p0.dEnvSamples, dShiftSamples: dShift, ambientDbfs: p0.ambientDbfs, peakDbfs, micSnrDb: p0.micSnrDb,
+    verification: unverified.size ? 'unverified' : 'verified', verificationReasons: [...unverified],
     driftPpm: eps * 1e6, residualDriftPpm: epsRes * 1e6, driftIterations: iterations,
     driftPerChannel: plan.channels.map((ch, c) => ({ out: ch.out, ppm: est.perChannel[c].eps * 1e6, rhoSamples: est.perChannel[c].rho,
-                                                     valid: validity[c].valid })),
+                                                     valid: est.valid.includes(c) })),
     stimulus: stim.map((s, c) => ({ out: plan.channels[c].out, seed: s.seed, seedRequested: s.seedRequested, rotation: s.rotation,
                                     levelDbfsRms: periodRmsDbfs(s.period), levelRequestedDbfsRms: s.levelDbfsRms, crestDb: s.crestDb })),
     spareRows, kLo, kHi, L, fs, channels,
@@ -697,19 +710,20 @@ function blockDrift(Ys, ch, X, M, B, kLo, kHi, L, tCentres) {
     Z.push({ re, im });
   }
   const bRef = Math.floor(B / 2), lags = new Float64Array(B), t = new Float64Array(B);
+  const peakDbs = [];
   for (let b = 0; b < B; b++) {
-    lags[b] = b === bRef ? 0 : xcorrLag(Z[b].re, Z[b].im, Z[bRef].re, Z[bRef].im, X, kLo, kHi, L);
+    if (b === bRef) lags[b] = 0; else { lags[b] = xcorrLag(Z[b].re, Z[b].im, Z[bRef].re, Z[bRef].im, X, kLo, kHi, L); peakDbs.push(lastXcorrPeakDb); }
     let m = 0; for (let j = 0; j < M; j++) m += tCentres[b * M + j] / M;
     t[b] = m;
   }
   for (let b = 1; b < B; b++) { while (lags[b] - lags[b - 1] > L / 2) lags[b] -= L; while (lags[b] - lags[b - 1] < -L / 2) lags[b] += L; }
   const fit = lineFit(t, lags);
-  return { lags, eps: fit.b, a: fit.a, rho: fit.rms, residuals: fit.residuals, blockLevel: true };
+  return { lags, eps: fit.b, a: fit.a, rho: fit.rms, residuals: fit.residuals, blockLevel: true, peakFraction: peakFraction(peakDbs) };
 }
 
 /** Segment lags from the band-limited IR peak of σ_cs·Y_s/X_c (B = 1 pass 1). */
 function peakDrift(Ys, ch, X, M, kLo, kHi, L, tCentres) {
-  const S = Ys.length, h = L / 2, lags = new Float64Array(S);
+  const S = Ys.length, h = L / 2, lags = new Float64Array(S), peakDbs = [];
   for (let s = 0; s < S; s++) {
     const sg = segmentSign(ch.row, s, M), Y = Ys[s], re = new Float64Array(h + 1), im = new Float64Array(h + 1);
     for (let k = kLo; k <= kHi; k++) {
@@ -717,12 +731,13 @@ function peakDrift(Ys, ch, X, M, kLo, kHi, L, tCentres) {
       re[k] = sg * (Y.re[k] * xr + Y.im[k] * xi) / m; im[k] = sg * (Y.im[k] * xr - Y.re[k] * xi) / m;
     }
     const r = irfft(re, im, L);
-    let pk = 0, pv = -1; for (let i = 0; i < L; i++) { const v = Math.abs(r[i]); if (v > pv) { pv = v; pk = i; } }
+    let pk = 0, pv = -1, ss = 0; for (let i = 0; i < L; i++) { const v = Math.abs(r[i]); ss += v * v; if (v > pv) { pv = v; pk = i; } }
+    peakDbs.push(ss > 0 ? db20(pv / Math.sqrt(ss / L)) : -Infinity);
     lags[s] = refinePeak(re, im, kLo, kHi, L, pk).t;
   }
   for (let s = 1; s < S; s++) { while (lags[s] - lags[s - 1] > L / 2) lags[s] -= L; while (lags[s] - lags[s - 1] < -L / 2) lags[s] += L; }
   const fit = lineFit(tCentres, lags);
-  return { lags, eps: fit.b, a: fit.a, rho: fit.rms, residuals: fit.residuals };
+  return { lags, eps: fit.b, a: fit.a, rho: fit.rms, residuals: fit.residuals, peakFraction: peakFraction(peakDbs) };
 }
 
 function estimateDrift(Ys, plan, stim, M, kLo, kHi, L, tCentres, validity, cancel = false, mode = 'segments') {
@@ -735,7 +750,8 @@ function estimateDrift(Ys, plan, stim, M, kLo, kHi, L, tCentres, validity, cance
     return channelDrift(perCh ? perCh[c] : Ys, ch, X, M, kLo, kHi, L, tCentres);
   });
   const valid = [];
-  perChannel.forEach((d, c) => { if (validity[c].valid && d.rho <= 0.5) valid.push(c); });
+  // E-25 v1.28 (AE): correlation-based — ≥ 80 % of the lag estimates with a peak ≥ 15 dB over the correlation RMS, and ρ ≤ 0.5
+  perChannel.forEach((d, c) => { d.corrValid = (d.peakFraction ?? 0) >= DRIFT_VALID_FRACTION; if (d.corrValid && d.rho <= 0.5) valid.push(c); });
   let eps = NaN;
   if (valid.length === 2) {
     const w = valid.map((c) => 1 / Math.max(perChannel[c].rho, 1e-9) ** 2);
@@ -745,7 +761,7 @@ function estimateDrift(Ys, plan, stim, M, kLo, kHi, L, tCentres, validity, cance
   // E-26 on segment lags (channels valid by level; a slip can push ρ above 0.5, so ρ is not used here)
   let slip = null;
   if ((mode === 'segments' || mode === 'peaks') && !cancel) {
-    const cand = plan.channels.map((_, c) => c).filter((c) => validity[c].valid);
+    const cand = plan.channels.map((_, c) => c).filter((c) => perChannel[c].corrValid);
     slip = slipTest(cand.map((c) => perChannel[c].lags), tCentres);
   }
   return { perChannel, valid, eps, inconsistent, slip };

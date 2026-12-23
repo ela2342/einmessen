@@ -83,10 +83,21 @@ export function createLive({ mode = 'worker' } = {}) {
     /** Mic cal for SPL (splOffsetDb stays null until OI-1). RTA data stays raw (calibrated: false). */
     setMicCal(m) { micCal = m ?? null; if (worker) worker.postMessage({ op: 'setMicCal', micCal }); else core?.setMicCal(micCal); },
     /** Room noise for programme-diff rule (b): AmbientCapture after `seconds` of mic stream (store it in the session). */
-    captureAmbient(seconds = 10) {
-      if (worker) { const id = nextId++; return new Promise((r) => { oneShots.set(id, (d) => r(d.result)); worker.postMessage({ op: 'captureAmbient', reply: id, seconds }); }); }
+    /** opts.signal (AbortSignal): Esc/STOP → resolves promptly with { cancelled: true }; the held ambient stays as it was. */
+    captureAmbient(seconds = 10, { signal } = {}) {
+      if (signal?.aborted) return Promise.resolve(Object.freeze({ cancelled: true }));
+      if (worker) {
+        const id = nextId++;
+        return new Promise((r) => {
+          let done = false;
+          const finish = (v) => { if (!done) { done = true; oneShots.delete(id); r(v); } };
+          oneShots.set(id, (d) => finish(d.result));
+          signal?.addEventListener?.('abort', () => { worker.postMessage({ op: 'cancelAmbient' }); finish(Object.freeze({ cancelled: true })); }, { once: true });
+          worker.postMessage({ op: 'captureAmbient', reply: id, seconds });
+        });
+      }
       if (!core) return Promise.reject(Object.assign(new Error('no mic stream'), { code: 'not-open' }));
-      return core.captureAmbient(seconds);
+      return core.captureAmbient(seconds, { signal });
     },
     /** Follow an adapter: mic on open, programme on programme-open; stop on close. Returns detach(). */
     attach(adapter) {

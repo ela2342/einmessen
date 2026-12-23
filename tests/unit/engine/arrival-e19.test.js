@@ -58,3 +58,37 @@ test('one channel unrouted → that channel quality.arrival no-signal, the other
   for (const o of [0, 2]) { assert.equal(byOut[o].quality.arrival, 'found'); assert.ok(byOut[o].quality.q10Db > 20, `${o}: ${byOut[o].quality.q10Db}`); }
   assert.ok(r.warnings.includes('channel-low-level'));
 });
+
+test('E-25 v1.28/v1.30: noise +5 and +10 dB above the mic signal (8 ppm drift) → analysed with a correct ε or refused with the drift text — never clock-discontinuity; E-26c unverified when the slip test is unreliable', () => {
+  const room = { driftPpm: 8, channels: ROOM.channels };
+  const truth = (1 / (1 - 8e-6) - 1) * 1e6;
+  for (const [db, seed] of [[5, 1], [10, 2], [10, 3]]) {
+    const plan = buildPlan({ channels: chans, blocks: 2 }), prog = buildProgram(plan), tl = timeline(plan);
+    const rec = new SimRoom({ ...room, clip: false }).render(prog.buffers, -tl.preroll, tl.recFrames, (i) => fadeGainAt(prog.fade, i));
+    let s = 0; for (let i = tl.preroll; i < tl.preroll + tl.playFrames; i++) s += rec[i] * rec[i];
+    const nz = coloredNoise(rec.length, Math.sqrt(s / tl.playFrames) * Math.pow(10, db / 20), 'white', 100 + seed);
+    for (let i = 0; i < rec.length; i++) rec[i] += nz[i];
+    let r = null, err = null;
+    try { r = analyse(rec, plan); } catch (e) { err = e; }
+    if (err) { assert.equal(err.code, 'no-valid-drift-channel', `+${db} dB seed ${seed}: ${err.code} ${err.message}`); assert.match(err.message, /^Too much noise to determine the clock drift/); continue; }
+    assert.ok(Math.abs(r.driftPpm - 8) < 0.5 || Math.abs(r.driftPpm - truth) < 0.5, `+${db} dB seed ${seed}: ε ${r.driftPpm}`);
+    assert.ok(r.warnings.includes('low-mic-snr'));
+    assert.equal(r.verification, r.verificationReasons.length ? 'unverified' : 'verified');
+    if (r.warnings.includes('slip-detection-unreliable')) assert.equal(r.verification, 'unverified');
+  }
+});
+
+test('E-26c: a clean B ≥ 2 run is verified; B = 1 is unverified (single-block); the contract checks the field', async () => {
+  const { validateMeasurement } = await import('../../../src/contracts/measurement.js');
+  const clean = record(ROOM);
+  const r2 = analyse(clean.rec, clean.plan);
+  assert.equal(r2.verification, 'verified'); assert.deepEqual(r2.verificationReasons, []);
+  const one = record(ROOM, { blocks: 1 });
+  const r1 = analyse(one.rec, one.plan);
+  assert.equal(r1.verification, 'unverified'); assert.ok(r1.verificationReasons.includes('single-block'));
+  const { readFileSync } = await import('node:fs'); const { decodeGolden } = await import('../../../src/contracts/golden-codec.js');
+  const m = decodeGolden(JSON.parse(readFileSync(new URL('../../../src/contracts/golden/measurement-einmessen.json', import.meta.url), 'utf8')));
+  assert.ok(validateMeasurement({ ...m, analysis: { ...m.analysis, verification: 'unverified', verificationReasons: ['single-block'] } }).ok);
+  assert.equal(validateMeasurement({ ...m, analysis: { ...m.analysis, verification: 'unverified', verificationReasons: [] } }).ok, false);
+  assert.equal(validateMeasurement({ ...m, analysis: { ...m.analysis, verification: 'verified', verificationReasons: ['made-up'] } }).ok, false);
+});
