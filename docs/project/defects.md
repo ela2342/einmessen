@@ -149,7 +149,7 @@ Critical and high defects block DoD.
 ## BUG-009: Console 404 for local/safety-unlock.json on every load (2026-12-22)
 
 **Severity:** low
-**Status:** open
+**Status:** verified
 **Found in:** `loadSafetyPolicy`
 **Affects:** QE console checks (U-LOAD), standalone
 **Found by:** team-lead report
@@ -158,6 +158,10 @@ Critical and high defects block DoD.
 **Description:** `loadSafetyPolicy` logs a console 404 for `local/safety-unlock.json` on every load when no unlock file exists. This is expected behaviour but adds noise to console-cleanliness checks. Fix: probe differently or whitelist the request in the checks.
 
 **Root cause:** the missing optional file is fetched directly.
+
+**Fix:** worker-engine / QE: the E2E tolerates exactly the expected 404 of the optional unlock file (`SAFETY_UNLOCK_PATH`).
+
+**Verified:** QE `tests/e2e/main_flow.py` tolerates exactly the `SAFETY_UNLOCK_PATH` 404 and fails on every other console error; green 22/22.
 
 ## BUG-010: Controls without tooltips in the Design and Analyze views (U-TIP) (2026-12-22)
 
@@ -261,7 +265,7 @@ Critical and high defects block DoD.
 ## BUG-015: Interim deltaDb is NaN at blocks >= 2 (D-040) (2026-12-23)
 
 **Severity:** medium
-**Status:** open
+**Status:** verified
 **Found in:** `src/engine/interim.js` lines 133-140 (the delta loop)
 **Affects:** US-001 (D-040 interim results); the run monitor status/worst are affected
 **Found by:** team-lead report
@@ -271,10 +275,14 @@ Critical and high defects block DoD.
 
 **Root cause:** -Inf bins in the delta loop (per the report; not yet fixed).
 
+**Fix:** worker-engine (commit 06021f7).
+
+**Verified:** quality-engineer, `tests/e2e/monitor_checks.py` (run by `node tests/run.js e2e`; headless Chromium, sim mode at real-time speed, real mouse clicks, no audio device; 13/13 in two consecutive full e2e runs; `main_flow` 22/22 three times without its old BUG-022 workaround). Every block >= 2 of every driver shows a finite delta; across 139 snapshots the run monitor never shows NaN, Infinity or a dash at a block >= 2 (block 1 shows a dash by design). The code computes a real RMS over 1/6-octave bands and skips only -inf bins.
+
 ## BUG-016: Sim adapter posts capture chunks only at the end of the run (2026-12-23)
 
 **Severity:** low
-**Status:** open
+**Status:** verified
 **Found in:** sim adapter (`src/engine/io/sim.js`)
 **Affects:** US-001 / US-002 (D-040 run monitor cannot be seen in sim and E2E)
 **Found by:** team-lead report
@@ -284,10 +292,14 @@ Critical and high defects block DoD.
 
 **Root cause:** not yet analysed.
 
+**Fix:** worker-engine (commit 06021f7).
+
+**Verified:** quality-engineer, `tests/e2e/monitor_checks.py` (run by `node tests/run.js e2e`; headless Chromium, sim mode at real-time speed, real mouse clicks, no audio device; 13/13 in two consecutive full e2e runs; `main_flow` 22/22 three times without its old BUG-022 workaround). While the output is playing, the convergence cells fill in steps of 0, 3, 6, 9 of 9, not all at once at the end.
+
 ## BUG-017: Watchdog expectation (expectedMicDbfs) comes unchecked from the caller (AD WD-1) (2026-12-23)
 
 **Severity:** high
-**Status:** open
+**Status:** verified
 **Found in:** `src/engine/io/` (`resolveExpectation()`, `play()` option `expectedMicDbfs`), E-14b acoustic watchdog
 **Affects:** US-001 (safety); blocks live sound in addition to D-044/T4-W
 **Found by:** Advocatus Diaboli, review of E-14b (`docs/challenges.md` section 21, WD-1)
@@ -297,10 +309,14 @@ Critical and high defects block DoD.
 
 **Root cause:** the expectation is a caller number whose origin the engine does not guarantee. AD demand (pattern CC-2/PV-8): (1) `runLevelLadder` creates the result only internally, frozen and registered in a module-private WeakSet, bound to an adapter session token (new per `open()`, invalid after close/reopen/device change/trip), deviceKey, sampleRate, policy identity, per-channel kind/trimDb/stimulusHpHz, plus a maximum age (AE value, e.g. 30 min); (2) `play()`/`runMeasurement()` take a `ladder` handle instead of a number and compute the expectation from the governor-regenerated plan, a copied/imported result gives `SafetyError('ladder-untrusted')`; (3) the ladder's own expectation (prev + 5) goes through an internal ladder-only path; (4) tests: a number instead of a handle is refused, a handle from another session gives `ladder-stale`, a JSON round-tripped handle gives `ladder-untrusted`.
 
+**Fix:** worker-engine (handle-based expectation; see commit history).
+
+**Verified:** AD re-review "resolved" (challenges.md section 22) and QE attack tests in `tests/sim/safety-attacks.test.js` (free number, copy, Proxy and stale handle refused), green.
+
 ## BUG-018: open() without inputId silently falls back to the default input; loopback input gives no acoustic protection (AD WD-2) (2026-12-23)
 
 **Severity:** medium
-**Status:** open
+**Status:** verified (Node/fake-live); browser part in T4-W
 **Found in:** `src/engine/io/` (`open({ inputId })`, level ladder)
 **Affects:** US-001 (safety); blocks live sound in addition to D-044/T4-W
 **Found by:** Advocatus Diaboli, review of E-14b (`docs/challenges.md` section 21, WD-2)
@@ -309,6 +325,10 @@ Critical and high defects block DoD.
 **Description:** `open()` without `inputId` takes the default input (silent input fallback, `deviceId: undefined`). With a loopback device (BlackHole) as the input, the "mic" sees the electrical loopback: the ladder passes (exactly +5 dB per step), rule (c) is perfectly predictable, so there is no acoustic protection and the measurement is worthless.
 
 **Root cause:** the watchdog assumes "input = acoustic mic" and nothing checks it. AD demand: (a) `inputId` required, no default input; (b) strict policy: input label differs from the output label and does not match `/^BlackHole/` (owner setup: UMIK-1, as policy data, D-032); (c) ladder plausibility: ambient is not digital zero (`ambientMs > 0`) and above a minimum floor (AE value), otherwise `ladder-no-acoustic-input`.
+
+**Fix:** worker-engine (see commit history).
+
+**Verified:** AD re-review "resolved" (challenges.md section 22) and worker-engine's fake-live test `audio-mode-live-input`, green. Browser part in T4-W (live path, held by D-044).
 
 ## BUG-019: "Run safety check..." does not respond to a real mouse click (layout shift between mousedown and mouseup) (2026-12-23)
 
@@ -351,7 +371,7 @@ Critical and high defects block DoD.
 ## BUG-021: Mic meters do not follow the live signal; mic meter shown twice in the run monitor; wrong hatch for "preliminary > 10 kHz" (2026-12-23)
 
 **Severity:** medium
-**Status:** open
+**Status:** verified
 **Found in:** Setup and Measure views, run monitor (worker-ui)
 **Affects:** US-002 (Setup, Measure, D-040 live display)
 **Found by:** UX specialist screenshot review (via team-lead)
@@ -361,10 +381,14 @@ Critical and high defects block DoD.
 
 **Root cause:** not yet analysed.
 
+**Fix:** worker-ui (commit 1e61087 and earlier).
+
+**Verified:** quality-engineer, `tests/e2e/monitor_checks.py` (run by `node tests/run.js e2e`; headless Chromium, sim mode at real-time speed, real mouse clicks, no audio device; 13/13 in two consecutive full e2e runs; `main_flow` 22/22 three times without its old BUG-022 workaround). (1) Setup meter follows the signal (ladder -82.9 to -39.4 dBFS, 74 distinct values in 8 s; level check -79.7 before, -44.4 during, -79.9 after); Measure meter -79.9 idle, -80.0 to -36.8 dBFS during the run (84 distinct values). (2) Exactly one mic meter visible while the run monitor is shown. (3) The preliminary hatch's clip region is an axis-aligned rectangle of constant height (41x212 px); its left edge is vertical at 10 kHz (cursor readout 10194 Hz) and stays inside the band. Screenshot: `tests/reports/e2e/monitor-after-run.png`.
+
 ## BUG-022: StartButton silently drops a click within 1 s of the last start, counted from page time 0 (2026-12-23)
 
 **Severity:** low
-**Status:** open
+**Status:** verified
 **Found in:** `src/ui/components/safety.js` lines 57-60 (`useRef(0)` with `if (t - last.current < 1000) return;`)
 **Affects:** US-002 (Start buttons: ladder, measure, ...)
 **Found by:** quality-engineer, replayable E2E (`tests/e2e/main_flow.py`), 2026-12-23 ~01:20
@@ -376,3 +400,6 @@ Critical and high defects block DoD.
 
 **Suggested fix (QE, for worker-ui):** initialise the ref to -Infinity; give feedback when a click is dropped (e.g. a tooltip reason), or debounce only while a start is still pending.
 
+**Fix:** worker-ui.
+
+**Verified:** quality-engineer, `tests/e2e/monitor_checks.py` (run by `node tests/run.js e2e`; headless Chromium, sim mode at real-time speed, real mouse clicks, no audio device; 13/13 in two consecutive full e2e runs; `main_flow` 22/22 three times without its old BUG-022 workaround). The first Start click at page time 0.24 s starts the ladder; two clicks in the same task show "Already started - wait a moment" and start one ladder; a real double click also starts exactly one ladder.
