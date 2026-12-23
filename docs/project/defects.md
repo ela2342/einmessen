@@ -834,7 +834,7 @@ Critical and high defects block DoD.
 ## BUG-048: Dock output trace takes the high-pass for its display spectrum from the channel projection (AD LD-5) (2026-12-23)
 
 **Severity:** low (backlog; display only)
-**Status:** open
+**Status:** fixed (engine side; UI switch pending)
 **Found in:** dock output trace, synthesised display spectrum (worker-engine, then worker-ui)
 **Affects:** US-002 (dock display)
 **Found by:** Advocatus Diaboli (`docs/challenges.md` section 35, LD-5), via team-lead
@@ -844,10 +844,12 @@ Critical and high defects block DoD.
 
 **Fix direction:** add `stimulusHpHz` per output to the engine's 'playing' event; the UI uses that.
 
+**Fix:** worker-engine: `stimulusHpHz` per output in the 'playing' event. The worker-ui switch of the dock trace to that field is pending.
+
 ## BUG-049: Esc does not cancel the room-noise recording (2026-12-23)
 
 **Severity:** medium
-**Status:** open
+**Status:** verified
 **Found in:** Setup section 5 "Record room noise" (worker-ui, possibly worker-engine: `captureAmbient` in the live worker)
 **Affects:** US-002 (Esc = stop everywhere), US-010 (Diff room-noise reference, BUG-044)
 **Found by:** quality-engineer
@@ -858,4 +860,23 @@ Critical and high defects block DoD.
 **Root cause:** it started with BUG-044, since the capture now runs through the live worker's `captureAmbient`.
 
 **Close condition:** `live_checks` "room noise: Esc cancels the recording and nothing is saved" passes, and `stop_overlap` no longer times out at the room-noise step.
+
+**Fix:** the UI side landed (worker-ui). Verification pending: `live_checks` "room noise: Esc cancels the recording and nothing is saved" and `stop_overlap` (QE).
+
+**Verified:** quality-engineer: `live_checks` 28/28. Esc during a first recording: nothing saved. Esc during a re-recording: "Cancelled - nothing saved. The previous room noise is kept." (data-testid noise-cancelled, role=status) appears 5 ms after Esc (including the driver round trip), the "Recording..." counter is gone, and `session.roomNoise` is identical to before. `stop_overlap` gets through its room-noise step at all widths again.
+
+## BUG-050: The step nav overflows during a measurement run (UX release gate L1) (2026-12-23)
+
+**Severity:** medium
+**Status:** open
+**Found in:** app shell top bar: `.stepnav`, run header (worker-ui)
+**Affects:** US-002 (UX release gate L1; STOP stays free and legible)
+**Found by:** quality-engineer, `tests/e2e/stop_overlap.py`
+**Owner:** worker-ui
+
+**Description:** During the "measurement run" state `.stepnav` overflows: 194 > 109 at 1024 px, 194 > 177 at 1280 px and 194 > 174 at 1440 px, the same at 125 % font. 6 of 79 checks fail. Every other state passes (ladder, level check, identify, room noise, countdown, analysing, live TF), and STOP stays free and legible everywhere.
+
+**Root cause (QE hypothesis):** probably from UX P1-4: the run header now sits on the progress header while playing, and the band/run header takes width from the nav without `data-nav-compact` switching.
+
+**Close condition:** `stop_overlap` 79/79.
 
