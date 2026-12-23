@@ -276,3 +276,41 @@ test('§9.E check-all: speaker order, checked = expected/several (nothing stays 
   assert.equal(T.identifyValid({ identify: rec(L, 'expected', { out: 5 }) }, L), null);
   assert.equal(T.identifyValid({ identify: rec(L, 'expected'), outputLabel: 'Other device' }, L), null);
 });
+
+test('§9.C guided setup: programme, mains kind and count, subs, auto outputs (allowed first), overrides, valid', () => {
+  let t = T.guidedTopology({});
+  assert.deepEqual(t.inputs.map((i) => i.name), ['L', 'R']);
+  assert.deepEqual(t.drivers.map((d) => [d.name, d.out]), [['Main L', 0], ['Main R', 1]]);
+  t = T.guidedTopology({ mainKind: '2way', subs: 'shared' });
+  assert.deepEqual(t.drivers.map((d) => [d.name, d.out]), [['Main L Low', 0], ['Main L High', 1], ['Main R Low', 2], ['Main R High', 3], ['Sub', 4]]);
+  assert.equal(T.guideSummary(t), '2 inputs, 3 speakers, 5 drivers');
+  assert.deepEqual(T.inputsOf(t, t.drivers.find((d) => d.name === 'Sub').id).length, 2, 'shared sub = sum of all inputs');
+  t = T.guidedTopology({ programme: 'lcr', subs: 'perSide' });
+  assert.deepEqual(t.speakers.map((s) => s.name), ['Main L', 'Main C', 'Main R', 'Sub L', 'Sub C', 'Sub R']);
+  assert.equal(T.inputsOf(t, t.drivers.find((d) => d.name === 'Sub R').id).length, 1);
+  t = T.guidedTopology({ programme: 'mono', mainsPerInput: 2, subs: 'custom', customSubs: 2 });
+  assert.deepEqual(t.speakers.map((s) => s.name), ['Main Mono 1', 'Main Mono 2', 'Sub 1', 'Sub 2']);
+  // outputs the profile allows come first; an override swaps
+  t = T.guidedTopology({ subs: 'shared' }, { allowed: [2, 3, 5], maxOut: 8 });
+  assert.deepEqual(t.drivers.map((d) => d.out), [2, 3, 5]);
+  t = T.guidedTopology({ subs: 'shared', outs: { Sub: 0 } });
+  assert.deepEqual(t.drivers.map((d) => [d.name, d.out]), [['Main L', 2], ['Main R', 1], ['Sub', 0]]);
+  for (const a of [{}, { mainKind: '3way', subs: 'shared' }, { programme: 'custom', customInputs: 3, subs: 'perSide' }]) {
+    const issues = validateTopology(T.guidedTopology(a), { maxOutChannels: 16 }).filter((i) => i.severity === 'error' && i.code !== 'stimulus-limit-unconfirmed');
+    assert.deepEqual(issues.map((i) => i.code), [], JSON.stringify(a));
+  }
+});
+
+test('§9.F many channels: select lists used + current + next 8 (More…); bar filter used/unused/search', () => {
+  assert.equal(T.outputsForSelect(8, [0], 0).outs.length, 8);
+  const s = T.outputsForSelect(64, [0, 1, 40], 1);
+  assert.deepEqual(s.outs, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 40]);
+  assert.equal(s.more, 53);
+  assert.equal(T.outputsForSelect(64, [0], 0, true).outs.length, 64);
+  assert.ok(T.outputsForSelect(64, [0], 50).outs.includes(50), 'the current output is always listed');
+  const names = { 11: 'Amp 2 A', 12: 'Amp 2 B' };
+  assert.deepEqual(T.filterOutputs(32, [0, 1], names, 'used'), [0, 1]);
+  assert.equal(T.filterOutputs(32, [0, 1], names, 'unused').length, 30);
+  assert.deepEqual(T.filterOutputs(32, [0, 1], names, 'all', 'amp 2'), [11, 12]);
+  assert.deepEqual(T.filterOutputs(32, [], names, 'all', '3'), [2, 29, 30, 31].filter((o) => String(o + 1).startsWith('3')));
+});

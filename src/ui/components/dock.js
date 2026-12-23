@@ -291,16 +291,21 @@ export function Dock() {
     const diffMode = diffOn && !diffWhy;
     const tau = pd ? Math.round(pd.tauS) : 15;
     const warns = (pd && pd.warnings) || [];
+    // ux-spec §10.2.4 noise-reference chip: no Setup room noise → link; Setup room noise but no Diff reference yet → interim, no link
+    const setupNoise = !!store.get().session?.roomNoise;
     const noRef = warns.includes('ambient-missing'), oldRef = !noRef && (warns.includes('ambient-stale') || warns.includes('ambient-mismatch'));
+    const refChip = noRef ? (setupNoise ? { text: 'noisy bands aren’t hidden yet (Diff needs its own noise reference, coming)', link: false }
+      : { text: 'no room-noise reference: noisy bands aren’t hidden', link: true })
+      : oldRef ? { text: 'noise reference out of date: noisy bands may show', link: true } : null;
     // UX: the room noise is recorded with the music OFF, so the dashboard only links to Setup §5 and starts nothing
     const toNoise = () => { setUi({ disclosures: { ...store.get().ui.disclosures, 'setup.noise': true }, setupFocus: 'noise' }); location.hash = '#/setup'; };
-    const diffAbout = `${pd?.label ? `${pd.label}: ` : ''}power ratio of the long-averaged mic and programme spectra (≥ 1/6 oct, ${tau} s average), level-aligned at 200 Hz–2 kHz. No phase, no coherence, biased by room noise and reverb. Analysis only, not a measurement: for a real measurement use Measure.`;
+    const diffAbout = 'Approximate magnitude from programme (power ratio): no phase, no coherence, biased by room noise and reverb.';   // ux-spec v1.28 §10.2.4, verbatim
     const diffPlot = !diffReady
       ? html`<div class="lane-empty dim small" data-testid="dash-diff-wait">Collecting (${tau} s average needed)… The difference needs at least ${tau} s of music on both the mic and the programme input.</div>`
       : html`<div class="diff-wrap"><div class="small diff-label" data-testid="dash-diff-label"><span class="dim">≈ magnitude from programme · not a measurement</span>
             <span class="info-i" data-tip="term.rta-diff" data-tip-value=${diffAbout} tabindex="0" aria-label="About the mic − programme curve">ⓘ</span>
-            ${noRef || oldRef ? html`<span class="status warn" data-tip="term.room-noise" tabindex="0" data-testid="dash-diff-noref">! ${noRef ? 'no room-noise reference: noisy bands aren’t hidden' : 'room-noise reference out of date: noisy bands may show'}</span>
-              <button type="button" class="btn quiet small" data-tip="term.room-noise" data-tip-value="Opens Setup → Room noise. Turn the music off first; nothing starts by itself." data-testid="dash-diff-to-noise" onClick=${toNoise}>Record it in Setup (music off)</button>` : null}</div>
+            ${refChip ? html`<span class="status warn" data-tip="term.room-noise" tabindex="0" data-testid="dash-diff-noref">! ${refChip.text}</span>` : null}
+            ${refChip && refChip.link ? html`<button type="button" class="btn quiet small" data-tip="term.room-noise" data-tip-value="Opens Setup → Room noise. Turn the music off first; nothing starts by itself." data-testid="dash-diff-to-noise" onClick=${toNoise}>Record it in Setup (music off)</button>` : null}</div>
           <${PlotStack} panels=${[{ id: 'diff', kind: 'mag', height: 1, yRange: diffYRange(pd.diffDb), unit: 'dB', series: [{ id: 'diff', role: 'rta-diff', channelRole: 'programme', source: 'live', x: pd.fHz, y: pd.diffDb, label: 'mic − programme' }] }]}
             xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${false} syncKey="dash" heading="Mic − programme" testid="dash-diff-plot" /></div>`;
     const livePlot = open && livePanels.length ? html`<${PlotStack} panels=${livePanels.map((p) => ({ ...p, height: 1 }))} xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${false} syncKey="dash" heading="RTA" testid="dash-rta" />`
@@ -323,8 +328,8 @@ export function Dock() {
       <div class="dash-body">
         <div class="dash-plots">
           <div class="dash-panel"><div class="tile-title diff-head">${diffMode
-              ? html`<span data-tip="term.rta-diff" tabindex="0" data-testid="dash-diff-title">Mic − programme</span> <span class="dim small">≥ 1/6 oct · ${tau} s avg · dB</span>`
-              : html`<span data-tip="term.rta" tabindex="0">FFT RTA</span> <span class="dim small">1/3 oct · Slow · dBFS</span>`}
+              ? html`<span data-tip="term.rta-diff" tabindex="0" data-testid="dash-diff-title">Mic − programme</span> <span class="dim small">· ≥ 1/6 oct · ${tau} s avg · dB</span>`
+              : html`<span data-tip="term.rta" tabindex="0">FFT RTA</span> <span class="dim small">· 1/3 oct · Slow · dBFS</span>`}
             <button type="button" class="chip toggle diff-chip" aria-pressed=${diffMode} data-tip="term.rta-diff" data-testid="dash-diff"
               aria-disabled=${diffWhy ? 'true' : undefined} data-tip-reason=${diffWhy || undefined}
               onClick=${() => { if (!diffWhy) setDiffOn(!diffOn); }}>Diff</button></div>

@@ -87,6 +87,8 @@ export function SpeakersRouting() {
   const [asking, setAsking] = useState(null);      // { driverId, at } after an Identify burst
   const [checking, setChecking] = useState(false);  // §9.E "Check all outputs…" walkthrough open
   const [skipped, setSkipped] = useState([]);
+  const [guiding, setGuiding] = useState(false);   // §9.C "Guide me…" panel open
+  const [guideDone, setGuideDone] = useState(null);
   const [edgeOpen, setEdgeOpen] = useState(null);  // edge id or `${driverId}:low|high` for an open side
   const undoTimer = useRef(0);
   useEffect(() => () => clearTimeout(undoTimer.current), []);
@@ -128,6 +130,7 @@ export function SpeakersRouting() {
           <option value="">choose…</option>
           ${T.TEMPLATES.map((x) => html`<option value=${x.id}>${x.label}</option>`)}
         </select></label>
+      <${Button} kind="small" tip="ctl.guide-me" testid="gm-open" aria-expanded=${guiding} onClick=${() => { setGuiding(!guiding); setGuideDone(null); }}>Guide me…</${Button}>
       ${topo.drivers.length ? html`<${Button} kind="small" tip="ctl.check-outputs" testid="check-all-open" aria-expanded=${checking}
         onClick=${() => { setChecking(!checking); setSkipped([]); setAsking(null); }}>▶ Check all outputs…</${Button}>` : null}
       ${undo ? html`<${Button} kind="quiet small" tip="ctl.routing-undo" value=${`Undo ${undo.label}`} testid="routing-undo" onClick=${doUndo}>↶ Undo ${undo.label}</${Button}>` : null}
@@ -146,6 +149,10 @@ export function SpeakersRouting() {
         <${Button} kind="small danger" tip="ctl.template" testid="routing-template-replace" onClick=${() => applyTemplate(confirmTpl)}>Replace</${Button}></span>
     </div>` : null}
     ${!stored && topo.drivers.length ? html`<div class="dim small" data-testid="routing-from-legacy">From the channel map of this session${legacyNote(topo)}. Saved as speakers & routing on your first change.</div>` : null}
+    ${guiding ? html`<${GuideMe} topo=${topo} opts=${opts} setup=${setup} allowed=${allowed} maxOut=${maxOut} blockedWhy=${blockedWhy} onClose=${() => setGuiding(false)}
+      onApply=${(t, check) => { commit(t, 'guided setup'); setGuiding(false); setGuideDone(T.guideSummary(t)); setAsking(null); setSkipped([]); setChecking(!!check); }} />` : null}
+    ${guideDone ? html`<${Msg} kind="ok" text=${`Done — ${guideDone}. Crossovers are defaults: adjust or measure them.`}
+      action=${html`<${Button} kind="quiet small" tip="ctl.guide-me" testid="gm-done-close" onClick=${() => setGuideDone(null)}>✕</${Button}>`} />` : null}
     ${checking ? html`<${CheckAll} topo=${topo} setup=${setup} commit=${commit} asking=${asking} setAsking=${setAsking} skipped=${skipped} setSkipped=${setSkipped}
       onClose=${() => { setChecking(false); setAsking(null); }} />` : null}
     <${InputsBar} ...${ctx} />
@@ -265,6 +272,78 @@ function InputsBar({ topo, issues, commit }) {
   </div>`;
 }
 
+// ----------------------------------------------------------------------------------------------- guided setup (§9.C)
+
+const GUIDE_STEPS = ['Programme', 'Main speakers', 'Subs', 'Outputs', 'Check'];
+
+/** One segmented choice row of the guide. */
+function Choice({ label, value, options, onPick, testid }) {
+  return html`<div class="gm-choice"><span class="dim small">${label}</span>
+    <div class="segmented" role="group" aria-label=${label} data-tip="ctl.guide-me">${options.map(([k, l]) => html`<button type="button" aria-pressed=${value === k}
+      data-tip="ctl.guide-me" data-testid=${`${testid}-${k}`} onClick=${() => onPick(k)}>${l}</button>`)}</div></div>`;
+}
+
+const Count = ({ label, value, min, max, onSet, testid }) => html`<label class="gm-count" data-tip="ctl.guide-me"><span class="dim small">${label}</span>
+  <input type="number" class="text-input slim num" min=${min} max=${max} step="1" value=${value} aria-label=${label} data-testid=${testid}
+    onChange=${(e) => { const v = parseInt(e.target.value, 10); if (Number.isFinite(v)) onSet(Math.min(max, Math.max(min, v))); }} /></label>`;
+
+/**
+ * §9.C "Guide me…": a 5-step panel inside Setup §2 (no modal; dock and STOP stay visible). Back / Skip / Next on every step,
+ * a live preview of the resulting speakers and band strip. Applying writes a normal Topology (undoable like a template).
+ */
+function GuideMe({ topo, opts, setup, allowed, maxOut, blockedWhy, onApply, onClose }) {
+  const [step, setStep] = useState(0);
+  const [a, setA] = useState({ ...T.GUIDE_DEFAULTS, outs: {} });
+  const set = (patch) => setA((x) => ({ ...x, ...patch, ...(('outs' in patch) ? {} : { outs: {} }) }));   // a structural change re-assigns the outputs
+  const t = useMemo(() => T.guidedTopology(a, opts), [a, opts.maxOut, (opts.allowed || []).join(',')]);
+  const onBlocked = allowed ? t.drivers.filter((d) => !allowed.includes(d.out)) : [];
+  const last = step === GUIDE_STEPS.length - 1;
+  const next = () => setStep(Math.min(GUIDE_STEPS.length - 1, step + 1));
+  const body = [
+    () => html`<${Choice} label="Programme" value=${a.programme} testid="gm-programme" onPick=${(k) => set({ programme: k })}
+        options=${[['stereo', 'Stereo (L, R)'], ['mono', 'Mono'], ['lcr', 'L C R'], ['custom', 'Custom']]} />
+      ${a.programme === 'custom' ? html`<${Count} label="Inputs" value=${a.customInputs} min=${1} max=${8} testid="gm-inputs" onSet=${(v) => set({ customInputs: v })} />` : null}`,
+    () => html`<${Choice} label="Kind" value=${a.mainKind} testid="gm-kind" onPick=${(k) => set({ mainKind: k })}
+        options=${[['full', 'full-range'], ['2way', '2-way active'], ['3way', '3-way active']]} />
+      <${Count} label="Per input" value=${a.mainsPerInput} min=${1} max=${4} testid="gm-per" onSet=${(v) => set({ mainsPerInput: v })} />
+      <div class="dim small learn-line">Active = each way has its own amplifier output. If your boxes have one input each, choose full-range.</div>`,
+    () => html`<${Choice} label="Subs" value=${a.subs} testid="gm-subs" onPick=${(k) => set({ subs: k })}
+        options=${[['none', 'none'], ['shared', '1 shared (all inputs summed)'], ['perSide', '1 per side'], ['custom', 'custom']]} />
+      ${a.subs === 'custom' ? html`<${Count} label="Subs (all inputs summed)" value=${a.customSubs} min=${1} max=${4} testid="gm-subs-n" onSet=${(v) => set({ customSubs: v })} />` : null}`,
+    () => html`<div class="gm-outs">${t.drivers.map((d) => html`<label class="gm-out" key=${d.id}><span>${d.name}</span>
+        <select class="select slim" aria-label=${`${d.name} output`} data-tip="ctl.driver-out" data-testid=${`gm-out-${d.name}`} value=${String(d.out)}
+          onChange=${(e) => set({ outs: { ...a.outs, [d.name]: Number(e.target.value) } })}>
+          ${Array.from({ length: maxOut }, (_, o) => html`<option value=${String(o)}>${T.outLabel(o, setup.outputNames)}${allowed && !allowed.includes(o) ? ' · blocked' : ''}</option>`)}
+        </select></label>`)}</div>
+      ${allowed ? html`<div class="dim small">${onBlocked.length
+        ? html`<span class="warn-text">${onBlocked.map((d) => d.name).join(', ')} ${onBlocked.length === 1 ? 'is' : 'are'} on outputs the safety profile blocks: nothing will play there.</span>`
+        : `Outputs the safety profile blocks were skipped (allowed: ${allowed.map((o) => o + 1).join(', ')}).`}</div>` : null}`,
+    () => html`<div class="small">${T.guideSummary(t)}. Crossovers and the sub high-pass are defaults — adjust or measure them afterwards.</div>
+      ${topo.drivers.length ? html`<div class="warn-text small">Applying replaces the current routing (${topo.drivers.length} driver${topo.drivers.length === 1 ? '' : 's'}); ↶ Undo brings it back. Measurements of drivers that disappear stay in the session but are excluded.</div>` : null}
+      <div class="row"><${Button} kind="small primary" tip="ctl.check-outputs" testid="gm-apply-check" onClick=${() => onApply(t, true)}>▶ Apply and check all outputs…</${Button}>
+        <${Button} kind="small" tip="ctl.guide-me" testid="gm-apply" onClick=${() => onApply(t, false)}>Apply, check later</${Button}></div>`,
+  ][step];
+  return html`<div class="gm" role="region" aria-label="Guided setup" data-testid="gm">
+    <div class="gm-main">
+      <div class="gm-steps small" role="list">${GUIDE_STEPS.map((s, i) => html`<span role="listitem" class=${`gm-step${i === step ? ' on' : i < step ? ' done' : ''}`}>${i + 1} ${s}</span>`)}</div>
+      <div class="gm-body" data-testid=${`gm-step-${step + 1}`}>${body()}</div>
+      <div class="row guide-nav">
+        <${Button} kind="quiet small" tip="ctl.guide-me" testid="gm-back" disabled=${step === 0 ? 'This is the first step.' : false} onClick=${() => setStep(step - 1)}>Back</${Button}>
+        ${!last ? html`<${Button} kind="quiet small" tip="ctl.guide-me" value="Keep the defaults of this step" testid="gm-skip" onClick=${next}>Skip</${Button}>
+          <${Button} kind="small" tip="ctl.guide-me" testid="gm-next" onClick=${next}>Next</${Button}>` : null}
+        <span class="spacer"></span>
+        <${Button} kind="quiet small" tip="ctl.guide-me" testid="gm-close" onClick=${onClose}>Close</${Button}>
+      </div>
+    </div>
+    <div class="gm-preview" aria-label="Preview">
+      <div class="dim small">Preview · ${T.guideSummary(t)}</div>
+      <ul class="gm-list small">${t.speakers.map((sp) => html`<li key=${sp.id}><span class=${`swatch pal-${T.speakerPalette(t)[sp.id]}`} aria-hidden="true"></span><b>${sp.name}</b>
+        ${sp.drivers.map((id) => { const d = t.drivers.find((x) => x.id === id); return html` <span class="dim">${sp.drivers.length > 1 ? T.WAY_LABEL[d.way] : ''} ${T.outLabel(d.out, setup.outputNames)}</span>`; })}</li>`)}</ul>
+      <${BandsPerInput} topo=${t} />
+    </div>
+  </div>`;
+}
+
 // ---------------------------------------------------------------------------------------------------- speaker cards
 
 function SpeakerCards(ctx) {
@@ -324,14 +403,17 @@ function OutSelect({ d, topo, allowed, maxOut, commit, issue, blockedWhy }) {
   const users = new Map(topo.drivers.map((x) => [x.out, x]));
   const outNames = useStore((s) => s.session.setup.outputNames) || {};
   const why = blockedWhy ? blockedWhy(d.out) : null;
+  const [all, setAll] = useState(false);   // §9.F many channels: used + next 8 unused, then "More…"
+  const list = T.outputsForSelect(maxOut, [...users.keys()], d.out, all);
   return html`<select class="select slim out" value=${String(d.out)} aria-label=${`${d.name} output`} data-tip="ctl.driver-out" data-issue=${issue || (why ? 'warning' : undefined)}
     data-tip-value=${why ? `Output ${d.out + 1} is blocked: ${why}.` : undefined}
-    data-testid=${`out-${d.name}`} onChange=${(e) => commit(T.assignOutput(topo, d.id, Number(e.target.value)), `output change ${d.name}`)}>
-    ${Array.from({ length: Math.max(maxOut, d.out + 1) }, (_, o) => {
+    data-testid=${`out-${d.name}`} onChange=${(e) => { if (e.target.value === 'more') { e.target.value = String(d.out); setAll(true); return; } commit(T.assignOutput(topo, d.id, Number(e.target.value)), `output change ${d.name}`); }}>
+    ${list.outs.map((o) => {
       const u = users.get(o);
       const blocked = allowed && !allowed.includes(o);
       return html`<option value=${String(o)}>${T.outLabel(o, outNames)}${u && u.id !== d.id ? ` ⇄ ${u.name}` : ''}${blocked ? ' · blocked' : ''}</option>`;
     })}
+    ${list.more ? html`<option value="more">More… (${list.more} outputs)</option>` : null}
   </select>`;
 }
 
@@ -579,6 +661,9 @@ function OutputsBar({ topo, maxOut, allowed, blockedWhy }) {
   const [showUnused, setShowUnused] = useState(false);
   const [naming, setNaming] = useState(false);
   const outNames = useStore((s) => s.session.setup.outputNames) || {};
+  const many = maxOut > 16;   // §9.F: Used / Unused / All + search; default "used only" once more than 16 outputs exist
+  const [mode, setMode] = useState(many ? 'used' : 'all');
+  const [query, setQuery] = useState('');
   const [lowering, setLowering] = useState(null);
   const floors = topo.outProtection || {};
   // UX F2: what the current routing itself needs on that output (without the floor), else full range
@@ -587,11 +672,16 @@ function OutputsBar({ topo, maxOut, allowed, blockedWhy }) {
     const ch = d ? T.channelsFromTopology({ ...topo, outProtection: undefined }, (dd, tt) => { const r = hpRule(); return r ? r(dd, tt) : null; }).channels.find((c) => c.out === o) : null;
     return ch && ch.stimulusHpHz != null ? T.fmtHpHz(ch.stimulusHpHz) : 'full range';
   };
-  const used = [...topo.drivers].sort((a, b) => a.out - b.out);
-  const usedSet = new Set(used.map((d) => d.out));
-  const unused = Array.from({ length: maxOut }, (_, o) => o).filter((o) => !usedSet.has(o));
+  const shownOuts = many ? new Set(T.filterOutputs(maxOut, topo.drivers.map((d) => d.out), outNames, mode, query)) : null;
+  const used = [...topo.drivers].sort((a, b) => a.out - b.out).filter((d) => !shownOuts || shownOuts.has(d.out));
+  const usedSet = new Set(topo.drivers.map((d) => d.out));
+  const unused = Array.from({ length: maxOut }, (_, o) => o).filter((o) => !usedSet.has(o) && (!shownOuts || shownOuts.has(o)));
   return html`<div class="outputs-bar small" role="group" aria-label="Outputs">
     <span class="dim" data-tip="term.discrete-channel" tabindex="0">Outputs</span>
+    ${many ? html`<div class="segmented mini" role="group" aria-label="Show outputs" data-tip="ctl.show-all-channels">${[['used', 'Used'], ['unused', 'Unused'], ['all', 'All']].map(([k, l]) => html`<button type="button"
+        aria-pressed=${mode === k} data-tip="ctl.show-all-channels" data-testid=${`outs-filter-${k}`} onClick=${() => setMode(k)}>${l}</button>`)}</div>
+      <input type="search" class="text-input slim outs-search" placeholder="number or name" aria-label="Find an output" data-tip="ctl.show-all-channels"
+        data-testid="outs-search" value=${query} onInput=${(e) => setQuery(e.target.value)} />` : null}
     ${used.map((d) => {
       const blocked = allowed && !allowed.includes(d.out);
       const fl = floors[String(d.out)];
@@ -604,10 +694,13 @@ function OutputsBar({ topo, maxOut, allowed, blockedWhy }) {
       <span class="warn-text">Lower the protection floor of output ${lowering + 1} (${T.fmtHpHz(floors[String(lowering)])})? Only if no tweeter or mid driver is connected there any more.</span>
       <${Button} kind="small" tip="ctl.out-floor" testid=${`floor-keep-${lowering}`} autofocus onClick=${() => setLowering(null)}>Keep floor</${Button}>
       <${Button} kind="small danger" tip="ctl.out-floor" testid=${`floor-lower-${lowering}`} onClick=${() => { writeTopology(topo, { lowerOuts: [lowering] }); setLowering(null); }}>Lower to ${lowerTarget(lowering)}</${Button}></span>` : null}
-    ${unused.length ? (showUnused
+    ${many && mode !== 'used' && unused.length ? html`<span class="dim small" data-testid="outs-unused-list">${unused.slice(0, 48).map((o) => (outNames[String(o)] ? `${o + 1} · ${outNames[String(o)]}` : `${o + 1}`)).join(', ')}${unused.length > 48 ? ` … +${unused.length - 48}` : ''} unused</span>`
+      : many ? null
+      : unused.length ? (showUnused
       ? html`<span class="dim">${unused.map((o) => o + 1).join(', ')} unused</span>`
       : html`<span class="dim">${unused.length === 1 ? `${unused[0] + 1}` : `${unused[0] + 1}–${unused.at(-1) + 1}`} unused</span>`) : null}
-    ${unused.length > 1 ? html`<${Button} kind="quiet small" tip="ctl.show-all-channels" onClick=${() => setShowUnused(!showUnused)}>${showUnused ? 'Less' : 'List'}</${Button}>` : null}
+    ${!many && unused.length > 1 ? html`<${Button} kind="quiet small" tip="ctl.show-all-channels" onClick=${() => setShowUnused(!showUnused)}>${showUnused ? 'Less' : 'List'}</${Button}>` : null}
+    ${many && shownOuts && !shownOuts.size ? html`<span class="dim small">No output matches.</span>` : null}
     <${Button} kind="quiet small" tip="term.output-name" testid="output-names-open" aria-expanded=${naming} onClick=${() => setNaming(!naming)}>Names…</${Button}>
     ${naming ? html`<${OutputNames} topo=${topo} maxOut=${maxOut} onClose=${() => setNaming(false)} />` : null}
   </div>`;

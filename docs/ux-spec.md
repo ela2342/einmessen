@@ -1,7 +1,7 @@
 # einmessen — UX specification
 
 Owner: UX Specialist (advisory). Implemented by worker-ui (`src/ui/`, `index.html`, `src/styles/`).
-Status: v1.27, 2026-12-22 (AD challenge X-1…X-12 incorporated, docs/challenges.md §3; AE answers incorporated, engine-spec §5; presets dj/dj-lowlatency/live per design-spec v1.1). Questions go to the UX Specialist; changes to this file go through the UX Specialist.
+Status: v1.28, 2026-12-22 (AD challenge X-1…X-12 incorporated, docs/challenges.md §3; AE answers incorporated, engine-spec §5; presets dj/dj-lowlatency/live per design-spec v1.1). Questions go to the UX Specialist; changes to this file go through the UX Specialist.
 
 Owner requirement (verbatim): *"Make sure the UI looks slick, is usable and easy to understand, tooltips everywhere, good
 flows, good information density suitable for engineers."*
@@ -1698,6 +1698,7 @@ marked `default — adjust or measure` until changed.
 | `2-way active + sub` | as above + sub; ⇄ 100 Hz; sub ⛨ HP 25 Hz | as 2.1 |
 | `3-way active + sub` | low/mid/high + sub; ⇄ 250 Hz, ⇄ 2.5 kHz, sub ⇄ 100 Hz; mid stimulus HP automatic 125 Hz (XO/2); high: stimulus limit **to confirm** (prefilled 1.25 kHz); sub ⛨ HP 25 Hz | as 2.1 |
 | `L C R + sub` | 3 × full-range + sub; ⇄ 100 Hz; sub ⛨ HP 25 Hz | L, C, R → their mains; L + C + R → sub |
+| `L C R + 1 sub per side` (Guide me) | 3 × full-range + Sub L, Sub R; ⇄ 100 Hz; subs ⛨ HP 25 Hz | L → Sub L and R → Sub R at 0 dB; C → both side subs at **−6 dB** each (coherent in the sub range: 2 × −6 dB = one sub at 0 dB, AE); no Sub C |
 | `Custom` | empty | — |
 
 - All template values are labelled `example — check against your speaker`. Once a measurement exists, the measurement-based
@@ -2047,9 +2048,24 @@ line is clickable to the view where it's resolved.
 - Traces: **mic** (`--trace-mic`, solid) and **programme input** (`--trace-programme`, dashed). Both are optional, and both use
   the same level reference.
 - `Diff` (P1): mic − programme, magnitude only, as a ratio of **long-averaged** power spectra. It's enabled only with
-  averaging `Slow` or `Infinite` and ≥ 10 s of data, and smoothed to at least 1/6 oct. Bands where the programme is less than
-  10 dB above the mic noise floor are hidden. Label on the trace: `≈ magnitude from programme (power ratio) — no phase, no
-  coherence, biased by room noise and reverb`.
+  averaging `Slow` or `Infinite` and enough data (engine: 15 s), and smoothed to at least 1/6 oct. Bands where the programme
+  is less than 10 dB above the mic noise floor are hidden (needs a Diff noise reference). Diff is a **mode** of the RTA panel
+  with its own dB axis (symmetric, ±10…±30 dB); it's never overlaid on the dBFS traces.
+  - Toggle chip `Diff`, right-aligned in the title row (tooltip `term.rta-diff`); disabled with its reason
+    (`Open a programme input in Setup first…` / `Waiting for the programme analysis…`).
+  - Panel title in Diff mode: `MIC − PROGRAMME · ≥ 1/6 oct · {n} s avg · dB`.
+  - Collecting state: `Collecting (15 s average needed)… The difference needs at least 15 s of music on both the mic and the
+    programme input.`
+  - Label line above the plot: `≈ magnitude from programme · not a measurement ⓘ`. The ⓘ tooltip carries the full text:
+    `Approximate magnitude from programme (power ratio): no phase, no coherence, biased by room noise and reverb.`
+  - Noise-reference warning chip, by state:
+    - no Setup room noise: `! no room-noise reference: noisy bands aren't hidden` + link `Record it in Setup (music off)`
+      (navigates to Setup §5, starts nothing);
+    - Setup room noise exists but no Diff noise reference yet (interim): `! noisy bands aren't hidden yet (Diff needs its own
+      noise reference, coming)`, no link;
+    - Diff noise reference current: no chip; stale: `! noise reference out of date: noisy bands may show` + the same link.
+- **Unit case in tile titles:** the title style uppercases only the tile's name (`FFT RTA`, `MIC − PROGRAMME`, `METERS`).
+  Parameters and units keep their case: `FFT RTA · 1/3 oct · Slow · dBFS`. Never `DBFS`, `HZ`, `S`.
 - `Peak` hold per band (thin, 50 % opacity), cleared by `Reset`.
 - `Snapshot` (P1): freezes the current traces as a named capture (`Snap 12:44`), up to 8, listed as legend chips (toggle,
   rename, delete). They're stored in the session.

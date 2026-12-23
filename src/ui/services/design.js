@@ -3,6 +3,7 @@
 
 import { designIssue, issueCode } from '../issue-texts.js';
 import { legacyDriverId, legacyInputMap, topologyFromChannels, LEGACY_EDGES } from '../state/topology.js';
+import { legacyAlignmentKeys } from '../../contracts/session.js';
 
 export const TEMPLATES = ['dj', 'dj-lowlatency', 'live'];
 export const DEFAULT_VARIANTS = ['dj', 'live'];
@@ -82,15 +83,7 @@ export function resolveParams(variant, preset, session, measurements) {
   return p;
 }
 
-/** Legacy manual-alignment keys (a channel role) → legacyDriverId of that channel; driver-id keys stay as they are. */
-export function legacyAlignmentKeys(manual, channels = []) {
-  const out = {};
-  for (const [k, v] of Object.entries(manual || {})) {
-    const c = channels.find((x) => x.role === k);
-    out[c && !/^drv-\d+$/.test(k) ? legacyDriverId(c) : k] = v;
-  }
-  return out;
-}
+export { legacyAlignmentKeys } from '../../contracts/session.js';
 
 /**
  * Names and colour keys for DesignResult keys (architecture §11.2: results are keyed by driver id, predictions by input

@@ -368,58 +368,9 @@ export function channelsFromTopology(t, hpFor = () => null) {
   return { channels, timingRefOut: ref ? ref.out : (channels.find((c) => c.kind === 'main')?.out ?? null) };
 }
 
-/**
- * Legacy channel map → equivalent topology (L / R / C mains full-range, Sub shared by all inputs). The crossover and the sub
- * protection HP are those the legacy design used (`legacy` = { xoHz, xoOrder, hpHz, hpOrder }, default: the design
- * presets' 200 Hz LR4 / 22 Hz LR8), so the first edit doesn't silently change the design. Written only on the first edit.
- */
-export const LEGACY_EDGES = Object.freeze({ xoHz: 200, xoOrder: 4, hpHz: 22, hpOrder: 8 });   // the legacy design presets' values
-
-/**
- * THE legacy driver id (architecture §11.2, B'): `drv-{out+1}`, from the output only — never from a (mutable) name, so a
- * rename never orphans measurements or designs, while rewiring (a new out) rightly does. topologyFromChannels is the
- * only legacy → topology projection; arm, the measure plan, the design params and verify all use it.
- */
-export function legacyDriverId(c) { return `drv-${c.out + 1}`; }
-
-/** Verify inputMap for a design without a topology in its params: session input id → design input id (= the role). */
-export function legacyInputMap(channels = []) {
-  const t = topologyFromChannels(channels);
-  return Object.fromEntries(t.inputs.map((i) => [i.id, i.name]));
-}
-
-export function topologyFromChannels(channels = [], timingRefOut = null, legacy = LEGACY_EDGES) {
-  const L = { ...LEGACY_EDGES, ...(legacy || {}) };
-  const t = emptyTopology();
-  const mains = channels.filter((c) => c.kind !== 'sub');
-  const subs = channels.filter((c) => c.kind === 'sub');
-  for (const c of mains) {
-    const n = ['L', 'R', 'C'].includes(c.role) ? c.role : c.name || `In ${c.out + 1}`;
-    if (!t.inputs.some((i) => i.name === n)) t.inputs.push({ id: `in-${n}`, name: n, refDriver: null });
-  }
-  const xo = subs.length ? { id: 'xo-1', kind: 'crossover', fcHz: L.xoHz, type: 'lr', order: L.xoOrder, phase: DEFAULTS.xoPhase } : null;
-  if (xo) t.edges.push(xo);
-  for (const c of mains) {
-    const n = ['L', 'R', 'C'].includes(c.role) ? c.role : c.name || `In ${c.out + 1}`;
-    const id = legacyDriverId(c);
-    t.drivers.push({ id, name: c.name || n, out: c.out, way: 'full', protectionHpHz: null, band: { low: xo ? xo.id : null, high: null },
-      trimDb: c.trimDb ?? 0, group: c.group || 'Mains', ...(c.chainGainDb != null ? { chainGainDb: c.chainGainDb } : {}) });
-    t.speakers.push({ id: `spk-${c.out + 1}`, name: c.name || n, kind: 'full', drivers: [id] });
-    t.routes.push({ input: `in-${n}`, driver: id, gainDb: 0 });
-  }
-  subs.forEach((c, k) => {
-    const id = legacyDriverId(c);
-    const hp = { id: `hp-${k + 1}`, kind: 'protect-hp', fcHz: L.hpHz, type: 'lr', order: L.hpOrder, phase: DEFAULTS.hpPhase };
-    t.edges.push(hp);
-    t.drivers.push({ id, name: c.name || 'Sub', out: c.out, way: 'sub', protectionHpHz: null, band: { low: hp.id, high: xo.id },
-      trimDb: c.trimDb ?? 0, group: c.group || 'Sub', ...(c.chainGainDb != null ? { chainGainDb: c.chainGainDb } : {}) });
-    t.speakers.push({ id: `spk-${c.out + 1}`, name: c.name || 'Sub', kind: 'sub', drivers: [id] });
-    for (const i of t.inputs) t.routes.push({ input: i.id, driver: id, gainDb: 0 });
-  });
-  const ref = t.drivers.find((d) => d.out === timingRefOut);
-  t.timingRefDriver = ref ? ref.id : '';
-  return fixRefs(t);
-}
+// The ONE legacy channel map → topology projection lives in src/contracts/session.js (architecture §11.2; shared with the
+// engine). Re-exported here unchanged so UI callers keep their imports.
+export { topologyFromChannels, legacyDriverId, legacyInputMap, LEGACY_EDGES } from '../../contracts/session.js';
 
 // ------------------------------------------------------------------------------------------------- validation texts
 
@@ -654,4 +605,74 @@ export function checkProgress(t, setup, skipped = []) {
   const current = order.find((d) => !isChecked(d) && !skipped.includes(d.id)) || null;
   const skippedLeft = order.filter((d) => !isChecked(d) && skipped.includes(d.id));
   return { order, checked, total: order.length, current, skippedLeft };
+}
+
+// ------------------------------------------------------------------------------------------ guided setup (§9.C)
+
+export const GUIDE_DEFAULTS = Object.freeze({ programme: 'stereo', customInputs: 2, mainKind: 'full', mainsPerInput: 1, subs: 'none', customSubs: 1 });
+
+/** Programme channel names of a guided answer: Stereo L R · Mono M · L C R · Custom In 1…n (1–8). */
+export function guideInputs(a) {
+  if (a.programme === 'mono') return ['Mono'];
+  if (a.programme === 'lcr') return ['L', 'C', 'R'];
+  if (a.programme === 'custom') return Array.from({ length: Math.min(8, Math.max(1, a.customInputs | 0)) }, (_, i) => `In ${i + 1}`);
+  return ['L', 'R'];
+}
+
+/**
+ * §9.C: a normal Topology from the "What do you have?" answers (all §9.D defaults, editable afterwards). Outputs are
+ * auto-assigned in order (Main L Low → 1, Main L High → 2, …), outputs the safety profile allows first (opts.allowed);
+ * `a.outs` { [driver name]: out } overrides single assignments (swap semantics, as in the editor).
+ * Subs: none · shared (one, all inputs summed) · perSide (one per input) · custom n (all shared).
+ */
+export function guidedTopology(answers, opts = {}) {
+  const a = { ...GUIDE_DEFAULTS, ...(answers || {}) };
+  let t = emptyTopology();
+  t.inputs = guideInputs(a).map((n) => ({ id: `in-${n.replace(/\s+/g, '-')}`, name: n, refDriver: null }));
+  const per = Math.min(4, Math.max(1, a.mainsPerInput | 0));
+  for (const inp of t.inputs) for (let k = 0; k < per; k++) t = addSpeaker(t, a.mainKind, { ...opts, inputIds: [inp.id], name: `Main ${inp.name}${per > 1 ? ` ${k + 1}` : ''}` });
+  if (a.subs === 'shared') t = addSpeaker(t, 'sub', { ...opts, name: 'Sub' });
+  else if (a.subs === 'perSide') for (const inp of t.inputs) t = addSpeaker(t, 'sub', { ...opts, inputIds: [inp.id], name: t.inputs.length > 1 ? `Sub ${inp.name}` : 'Sub' });
+  else if (a.subs === 'custom') { const n = Math.min(4, Math.max(1, a.customSubs | 0)); for (let k = 0; k < n; k++) t = addSpeaker(t, 'sub', { ...opts, name: n > 1 ? `Sub ${k + 1}` : 'Sub' }); }
+  for (const [name, out] of Object.entries(a.outs || {})) {
+    const d = t.drivers.find((x) => x.name === name);
+    if (d && Number.isInteger(out) && out >= 0) t = assignOutput(t, d.id, out);
+  }
+  return fixRefs(t);
+}
+
+/** "2 inputs, 3 speakers, 5 drivers" (§9.C end line). */
+export function guideSummary(t) {
+  const n = (k, one, many) => `${k} ${k === 1 ? one : many}`;
+  return `${n(t.inputs.length, 'input', 'inputs')}, ${n(t.speakers.length, 'speaker', 'speakers')}, ${n(t.drivers.length, 'driver', 'drivers')}`;
+}
+
+/**
+ * §9.F many channels: the outputs an output select lists. Up to 16 outputs: all. Above: the used ones, the current one and
+ * the next 8 unused, the rest behind "More…" (`all` = true lists everything). Returns { outs, more }.
+ */
+export function outputsForSelect(maxOut, usedOuts, current, all = false) {
+  const n = Math.max(maxOut, current + 1);
+  const every = Array.from({ length: n }, (_, o) => o);
+  if (all || n <= 16) return { outs: every, more: 0 };
+  const used = new Set([...usedOuts, current]);
+  const unused = every.filter((o) => !used.has(o)).slice(0, 8);
+  const shown = new Set([...used, ...unused]);
+  return { outs: every.filter((o) => shown.has(o)), more: n - shown.size };
+}
+
+/**
+ * §9.F outputs bar filter: mode 'used' | 'unused' | 'all' plus a search over the number ("12") and the user's name
+ * ("amp 2"). Returns the matching output indices (0-based).
+ */
+export function filterOutputs(maxOut, usedOuts, names, mode = 'all', query = '') {
+  const used = new Set(usedOuts);
+  const q = String(query || '').trim().toLowerCase();
+  return Array.from({ length: maxOut }, (_, o) => o).filter((o) => {
+    if (mode === 'used' && !used.has(o)) return false;
+    if (mode === 'unused' && used.has(o)) return false;
+    if (!q) return true;
+    const name = (names && names[String(o)]) || '';
+    return String(o + 1) === q || String(o + 1).startsWith(q) || name.toLowerCase().includes(q);
+  });
 }
