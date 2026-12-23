@@ -6,12 +6,25 @@ import { SafetyGovernor, programGainAt, liveTfProgram, MAX_DURATION_S, LIVE_TF_M
 import { interpAt, kernelForRate } from '../dsp/resample.js';
 import { fftConvolve } from './sim-room.js';
 import { resolveLadderExpectation } from '../ladder.js';
-import { micInputAllowed } from './safety-policy.js';
+import { micInputAllowed, programmeInputAllowed } from './safety-policy.js';
 import { Watchdog } from './watchdog.js';
 import { SafetyError } from './safety-error.js';
 import { SimRoom, ROOMS } from './sim-room.js';
 import { CAPTURE_CHUNK_FRAMES, GATE_FADE_MS } from './gate-constants.js';
 import { assertAdapterAllowed } from './audio-mode.js';
+
+/** Continuous unit-RMS noise generator: white, or pink (Kellet's refined filter, normalised by a 1 s calibration run). */
+function pinkGen(seed, color = 'pink') {
+  let st = seed >>> 0 || 1;
+  const rnd = () => { st ^= st << 13; st >>>= 0; st ^= st >> 17; st ^= st << 5; st >>>= 0; return st / 4294967296 * 2 - 1; };
+  if (color === 'white') return () => rnd() * Math.sqrt(3);
+  let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+  const raw = () => { const w = rnd(); b0 = 0.99886 * b0 + w * 0.0555179; b1 = 0.99332 * b1 + w * 0.0750759; b2 = 0.96900 * b2 + w * 0.1538520;
+    b3 = 0.86650 * b3 + w * 0.3104856; b4 = 0.55000 * b4 + w * 0.5329522; b5 = -0.7616 * b5 - w * 0.0168980; const v = b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362; b6 = w * 0.115926; return v; };
+  let ss = 0; for (let i = 0; i < 48000; i++) { const v = raw(); ss += v * v; }
+  const g = 1 / Math.sqrt(ss / 48000);
+  return () => raw() * g;
+}
 
 /**
  * opts: { room: name | SimRoom config, governor, speed (virtual s per real s, default 50), outputLabel ('BlackHole 16ch'),
@@ -19,7 +32,9 @@ import { assertAdapterAllowed } from './audio-mode.js';
  *         liveStream: 'real' (default: indicative mic at real-time rate on its own clock) | 'audio' (US-007: every frame,
  *           stamped on the adapter's audio clock, through the room IRs with global mic drift/insertions),
  *         liveDropAtS (live-stream gap injection, relative to livePort() creation),
- *         userActivation: () => boolean (CC-3 stand-in for navigator.userActivation.isActive; default: that, else false) }
+ *         userActivation: () => boolean (CC-3 stand-in for navigator.userActivation.isActive; default: that, else false),
+ *         programme: { levelDbfs, color, seed } (§13.2 generated programme on any input's non-mic channels),
+ *         inputChannels (2: channels every sim input delivers, like Chrome on macOS) }
  */
 export function createSimAdapter(opts = {}) {
   assertAdapterAllowed('sim');                                         // ?audio=sim (or Node); refused on a live page
@@ -33,12 +48,15 @@ export function createSimAdapter(opts = {}) {
   const speed = opts.speed ?? 50;
   const listeners = { state: new Set(), error: new Set(), devicechange: new Set() };
   const emit = (ev, x) => { for (const cb of listeners[ev]) cb(x); };
-  const devices = { inputs: [{ id: 'sim-in', label: opts.inputLabel ?? 'Sim mic (UMIK-1 model)' }],
+  const devices = { inputs: [{ id: 'sim-in', label: opts.inputLabel ?? 'Sim mic (UMIK-1 model)' },
+                             { id: 'sim-loop', label: opts.outputLabel ?? 'BlackHole 16ch' },          // the output device as an input (loopback)
+                             { id: 'sim-line', label: 'Sim line input' }],
                     outputs: [{ id: 'sim-out', label: opts.outputLabel ?? 'BlackHole 16ch' }] };   // passes the strict label rule (D-026)
   let open = null, t0Real = 0, playback = null, outputTap = null, playInfo = null, playSeq = 0;
   let token = null;                                                    // WD-1 session token: new per open(), renewed on trip
   const history = [];                                                   // recent playbacks (a capture renders the ones it belongs to)
   const liveTimers = new Set();
+  let prog = null;                                                     // §13.2 programme input (analysis only)
   const continuations = new WeakMap();                                 // CC-2: handle → { pb, used } (adapter-private)
 
   /**
@@ -235,7 +253,8 @@ export function createSimAdapter(opts = {}) {
     get openInfo() { return open?.info ?? null; },
     nowFrame,
     async listDevices() { return structuredClone(devices); },
-    async open({ outputId = 'sim-out', inputId = 'sim-in' } = {}) {
+    async open({ outputId = 'sim-out', inputId = 'sim-in', micChannel = 0 } = {}) {
+      if (!(Number.isInteger(micChannel) && micChannel >= 0 && micChannel < (opts.inputChannels ?? 2))) throw new SafetyError('input-channels-unavailable', `mic channel ${micChannel + 1} not available`);
       const out = devices.outputs.find((d) => d.id === outputId), inp = devices.inputs.find((d) => d.id === inputId);
       if (!out) throw new SafetyError('sink-not-verified', `output ${outputId} not found (no fallback)`);
       if (!inp) throw new SafetyError('input-not-verified', `input ${inputId} not found`);
@@ -243,7 +262,7 @@ export function createSimAdapter(opts = {}) {
       if (why) throw new SafetyError('input-not-allowed', why);
       t0Real = Date.now();
       token = Object.freeze({ session: 'sim' });
-      open = { out, inp, deviceKey: `sim|${outputId}|${inputId}`, info: {
+      open = { out, inp, micChannel, deviceKey: `sim|${outputId}|${inputId}`, info: {
         sampleRate: fs, maxOutChannels: opts.maxOutChannels ?? 16, outputLabel: out.label, inputLabel: inp.label,
         inputSettings: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, sampleRate: opts.micSampleRate ?? fs, channelCount: 1 },
         baseLatencyS: 0, outputLatencyS: 0, rawInputOk: true, deviceKey: `sim|${outputId}|${inputId}` } };
@@ -251,6 +270,7 @@ export function createSimAdapter(opts = {}) {
       return open.info;
     },
     async close() {
+      adapter.closeProgrammeInput();
       adapter.stopAll(); governor.disarm('adapter-close'); token = null;
       for (const stop of liveTimers) stop(); liveTimers.clear();
       open = null; emit('state', 'closed');
@@ -387,6 +407,50 @@ export function createSimAdapter(opts = {}) {
       liveTimers.add(() => { closed = true; clearInterval(timer); port2.close(); });
       return port1;
     },
+
+    /**
+     * §13.2 programme input (analysis only) in the sim: a generated stereo programme (opts.programme = { levelDbfs (−20),
+     * color 'pink'|'white', seed }) per selected channel, chunks at real-time rate on the adapter clock. Never feeds the
+     * ladder or the watchdog; nothing of it reaches the output.
+     */
+    async openProgrammeInput({ inputId, channels = [0] } = {}) {
+      if (!open) throw new SafetyError('not-open', 'adapter not open');
+      if (prog) throw new Error('programme input already open');
+      const inp = devices.inputs.find((d) => d.id === inputId);
+      if (!inp) throw new SafetyError('input-not-verified', 'programme input not found (no fallback)');
+      const r = programmeInputAllowed(governor.policy, { id: inputId, label: inp.label }, channels, { id: open.inp.id, label: open.inp.label, channel: open.micChannel }, { id: open.out.id, label: open.out.label });
+      if (r.why) throw new SafetyError(r.code, r.why);
+      const shared = inputId === open.inp.id, need = Math.max(...channels, shared ? open.micChannel : 0) + 1, have = opts.inputChannels ?? 2;
+      if (need > have) throw new SafetyError('input-channels-unavailable', `the device delivers ${have} channel(s), the selection needs ${need}`);
+      prog = { channels: [...channels], ports: new Set(), info: { label: inp.label, deviceId: inputId, channels: [...channels], ownOutput: r.ownOutput, sharedWithMic: shared,
+               sampleRate: fs, settings: { channelCount: have }, graph: { outputs: 0 } } };
+      emit('state', 'programme-open');
+      return structuredClone(prog.info);
+    },
+    get programmeInfo() { return prog ? structuredClone(prog.info) : null; },
+    programmePort() {
+      if (!prog) throw new SafetyError('programme-not-open', 'no programme input open');
+      const { port1, port2 } = new MessageChannel();
+      const pc = opts.programme ?? {}, amp = Math.pow(10, (pc.levelDbfs ?? -20) / 20), chans = prog.channels;
+      const gens = chans.map((c) => pinkGen((pc.seed ?? 31) + 7 * c, pc.color ?? 'pink'));
+      let frame = nowFrame(), closed = false;
+      const timer = setInterval(() => {
+        if (closed || !open || !prog) { clearInterval(timer); return; }
+        const n = CAPTURE_CHUNK_FRAMES, data = gens.map((g) => { const d = new Float32Array(n); for (let i = 0; i < n; i++) d[i] = amp * g(); return d; });
+        port2.postMessage({ type: 'chunk', frame, data: data[0], channels: data }, data.map((d) => d.buffer));
+        frame += n;
+      }, Math.round(CAPTURE_CHUNK_FRAMES / fs * 1000));
+      const stop = () => { closed = true; clearInterval(timer); port2.close(); };
+      prog.ports.add(stop); liveTimers.add(stop);
+      return port1;
+    },
+    closeProgrammeInput() {
+      if (!prog) return;
+      for (const stop of prog.ports) stop();
+      prog = null; emit('state', 'programme-closed');
+    },
+    /** Test hook: the programme device disappears → 'programme-input-lost', NO stopAll (nothing of it plays). */
+    simulateProgrammeLoss() { adapter.closeProgrammeInput(); emit('error', { code: 'programme-input-lost', message: 'programme input device lost' }); },
 
     meter(cb) {
       meters.add(cb);

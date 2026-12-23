@@ -59,5 +59,9 @@ export const SAFETY_ERROR_CODES = Object.freeze({
   'extend-needs-user-action': 'Extend needs a user action (transient user activation; no auto-extend, CC-3)',
   'extend-too-late': 'Extend must be requested at least 1 s before the playing chunk fades out (CC-2)',
   'live-tf-outputs': 'a live-TF program plays exactly one allowed output (US-007 v1)',
+  'programme-overlaps-mic': 'programme channels overlap the measurement mic channel on the same device (§13.2)',
+  'input-channels-unavailable': 'the input device delivers fewer channels than the mic/programme selection needs',
+  'programme-channels': 'programme input channels: 1–2 distinct indices the device provides',
+  'programme-not-open': 'no programme input open',
   'live-tf-stopped': 'the live-TF session has stopped; start a new one (explicit user action)',
 });

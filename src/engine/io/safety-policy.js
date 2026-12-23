@@ -159,6 +159,28 @@ export function outputLabelAllowed(policy, label) {
 }
 
 /**
+ * §13.2: may this input be the PROGRAMME input (analysis only, nothing plays)? Returns { why: null | reason, ownOutput }.
+ * Loopbacks and the output device are allowed (D-036/D-039); the mic's own device too, with channels disjoint from the
+ * mic channel (mic = { id, label, channel }; overlap → 'programme-overlaps-mic').
+ * ownOutput[i] = true when channel i of a same-device input carries einmessen's own output (policy channels) — a label
+ * for the UI, not a refusal (disjointness becomes a refusal only when US-009 plays programme).
+ */
+export function programmeInputAllowed(policy, input, channels, mic, output) {
+  const r = policy.programmeInputRule;
+  const ownOutput = (channels ?? []).map(() => false);
+  if (!input?.id) return { why: 'no programme input selected', code: 'input-required', ownOutput };
+  if (!Array.isArray(channels) || channels.length < 1 || channels.length > 2 || !channels.every((c) => Number.isInteger(c) && c >= 0) || new Set(channels).size !== channels.length)
+    return { why: 'programme channels: 1–2 distinct input channel indices', code: 'programme-channels', ownOutput };
+  // architect §13.2: the mic's device is allowed (Smaart setup: mic on 1, console feed on 3/4) with DISJOINT channels
+  if (mic?.id && input.id === mic.id && channels.includes(mic.channel ?? 0))
+    return { why: `programme channel ${(mic.channel ?? 0) + 1} is the measurement mic's channel`, code: 'programme-overlaps-mic', ownOutput };
+  if (r.denyLabelPatterns.some((p) => new RegExp(p).test(input.label ?? ''))) return { why: `"${input.label}" is not allowed as a programme input by the ${policy.kind} policy`, code: 'input-not-allowed', ownOutput };
+  const same = !!output && (input.id === output.id || (!!input.label && input.label === output.label));
+  if (same && r.forbidOutputDevice) return { why: 'the programme input must not be the output device', code: 'input-not-allowed', ownOutput };
+  return { why: null, code: null, ownOutput: channels.map((c) => same && policy.channels.includes(c)) };
+}
+
+/**
  * WD-2: may this input be the MEASUREMENT MIC under the policy? Returns null if allowed, else the reason.
  * input/output: { id, label }. Programme inputs use programmeInputRule (not checked here).
  */

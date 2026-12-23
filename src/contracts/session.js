@@ -47,6 +47,13 @@ export function validateSession(s) {
     c.str(u.micCalId, 'setup.micCalId', { nullable: true });
     if (u.micOrientation !== 0 && u.micOrientation !== 90) c.fail('setup.micOrientation', 'must be 0 or 90');
     c.num(u.blocks, 'setup.blocks', { int: true, min: 1, max: 10 });
+    // architecture §13.2: the programme input (analysis only) remembered for reopen; opened only on a user action
+    if (u.programmeInput !== undefined && u.programmeInput !== null && c.obj(u.programmeInput, 'setup.programmeInput')) {
+      c.str(u.programmeInput.deviceLabel, 'setup.programmeInput.deviceLabel');
+      const ch = u.programmeInput.channels;
+      if (!Array.isArray(ch) || ch.length < 1 || ch.length > 2 || !ch.every((x) => Number.isInteger(x) && x >= 0) || new Set(ch).size !== ch.length)
+        c.fail('setup.programmeInput.channels', '1–2 distinct input channel indices ≥ 0');
+    }
     if (u.topology !== undefined && u.topology !== null)
       for (const i of validateTopology(u.topology)) if (i.severity === 'error') c.fail(`setup.topology`, `${i.code}: ${i.message}`);
   }

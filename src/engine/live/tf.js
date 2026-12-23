@@ -165,12 +165,18 @@ export class LiveTf {
     // shifts are recorded at the window CENTRE: a window read without the stretch correction measures the centre shift
     const tc = t + L / 2, before = this.model.a + this.model.b * tc, r = this.residualLag(Hr, Hi, 0);
     if (!(this.lastRho >= TF_LAG_MIN_RHO)) { this.accumulate(Hr, Hi, 0); return; }   // too noisy for a lag: model as is
-    if (this.lags.length >= 10 && Math.abs(r) > TF_SLIP_SAMPLES) {
+    // slip test against the fit of the lags OLDER than one window (L): overlapping windows turn a step into a ramp over
+    // ~L samples, which the running fit would otherwise absorb before it ever exceeds 0.5 samples
+    const old = this.lags.filter((q) => q[0] <= tc - L);
+    let ref = this.model;
+    if (old.length >= 10) { const f = lineFit(old.map((q) => q[0] - old[0][0]), old.map((q) => q[1])); ref = { a: f.a - f.b * old[0][0], b: f.b }; }
+    const dev = before + r - (ref.a + ref.b * tc);
+    if (this.lags.length >= 10 && Math.abs(dev) > TF_SLIP_SAMPLES + 1e-9) {
       if (++this.slipCandidate >= 2) {                                  // two consecutive frames off the fit → slip
         this.warnings.add('clock-slip');
-        this.model = { a: this.model.a + r, b: this.model.b };            // keep ε, take the step into the offset
+        this.model = { a: before + r - ref.b * tc, b: ref.b };           // keep ε, take the step into the offset
         this.lags = []; this.slipCandidate = 0;
-        this.resetAverage(); this.nextT = t + this.hop;                 // restart the averaging after the slip
+        this.resetAverage(); this.nextT = t + L;                        // restart after the windows straddling the step
         return;
       }
       this.accumulateIfSteady(Hr, Hi, 0);                                // a single outlier: model as is, not recorded

@@ -18,7 +18,7 @@
 import { SafetyGovernor, liveTfProgram, MAX_DURATION_S, LIVE_TF_MIN_S } from './adapter.js';
 import { resolveLadderExpectation } from '../ladder.js';
 import { SafetyError } from './safety-error.js';
-import { outputLabelAllowed, isDeployablePolicy, micInputAllowed } from './safety-policy.js';
+import { outputLabelAllowed, isDeployablePolicy, micInputAllowed, programmeInputAllowed } from './safety-policy.js';
 import { assertAdapterAllowed } from './audio-mode.js';
 import { GATE_HEARTBEAT_MS, GATE_PROCESSOR_NAME, CAPTURE_PROCESSOR_NAME, GATE_FADE_MS } from './gate-constants.js';
 
@@ -73,7 +73,8 @@ export function createWebAudioAdapter(opts = {}) {
                outputs: devs.filter((d) => d.kind === 'audiooutput').map((d) => ({ id: d.deviceId, label: d.label })) };
     },
 
-    async open({ outputId, inputId } = {}) {
+    async open({ outputId, inputId, micChannel = 0 } = {}) {
+      if (!(Number.isInteger(micChannel) && micChannel >= 0)) throw new SafetyError('input-channels-unavailable', 'micChannel must be an integer ≥ 0');
       assertAdapterAllowed('webaudio');                                // re-checked before any AudioContext/getUserMedia/enumerateDevices
       if (s) throw new Error('adapter already open');
       const policy = governor.policy;                                 // remembered: play() refuses if it changes (SP-1)
@@ -106,8 +107,9 @@ export function createWebAudioAdapter(opts = {}) {
         // mic: raw (E-16)
         stream = await navigator.mediaDevices.getUserMedia({ audio: {
           deviceId: inputId ? { exact: inputId } : undefined, echoCancellation: false, noiseSuppression: false,
-          autoGainControl: false, channelCount: { ideal: 1 }, sampleRate: FS } });
+          autoGainControl: false, channelCount: { ideal: micChannel + 1 }, sampleRate: FS } });
         const track = stream.getAudioTracks()[0], st = track.getSettings();
+        if ((st.channelCount ?? 1) <= micChannel) throw new SafetyError('input-channels-unavailable', `the mic device delivers ${st.channelCount ?? 1} channel(s); mic channel ${micChannel + 1} is not available`);
         // WD-2 (AD §22): under the policy's micInputRule an unreported deviceId counts as unverified
         if ((st.deviceId === undefined && policy.micInputRule.requireVerifiedDeviceId) || (st.deviceId !== undefined && st.deviceId !== inputId))
           throw new SafetyError('input-not-verified', `the opened mic (${st.deviceId ?? 'unreported'}) is not verifiably the selected input`);
@@ -124,24 +126,27 @@ export function createWebAudioAdapter(opts = {}) {
         gate.connect(ctx.destination);                                // the ONLY input of destination
         const micSrc = new MediaStreamAudioSourceNode(ctx, { mediaStream: stream });
         const capture = new AudioWorkletNode(ctx, CAPTURE_PROCESSOR_NAME, { numberOfInputs: 1, numberOfOutputs: 0,
-          channelCount: Math.max(1, st.channelCount ?? 1), channelCountMode: 'explicit', channelInterpretation: 'discrete' });
-        micSrc.connect(capture);                                      // no output → no route to destination (E-15)
+          channelCount: 1, channelCountMode: 'explicit', channelInterpretation: 'discrete' });
+        // §13.2 (architect): the mic channel is split out, so the same device can also carry programme channels
+        const micSplit = new ChannelSplitterNode(ctx, { numberOfOutputs: Math.max(1, st.channelCount ?? 1) });
+        micSrc.connect(micSplit);
+        micSplit.connect(capture, micChannel, 0);                     // no output → no route to destination (E-15)
         { // E-14b: dedicated capture → gate channel for the acoustic watchdog (audio thread to audio thread)
           const { port1, port2 } = new MessageChannel();
           capture.port.postMessage({ type: 'watchdog-port', port: port1 }, [port1]);
           gate.port.postMessage({ type: 'watchdog-port', port: port2 }, [port2]);
         }
         const analyser = new AnalyserNode(ctx, { fftSize: 4096, channelCount: 1, channelCountMode: 'explicit' });
-        micSrc.connect(analyser);                                     // analyser is a sink, not connected onwards
+        micSplit.connect(analyser, micChannel, 0);                    // analyser is a sink, not connected onwards
         const outLabel = out.label;
         const inLabel = (await adapter.listDevices()).inputs.find((d) => d.id === st.deviceId)?.label ?? track.label;
         const deviceKey = `${outputId}|${st.deviceId ?? inputId ?? ''}|${ctx.sinkId}`;
         const token = Object.freeze({ session: deviceKey, opened: Date.now() });
-        s = { ctx, stream, track, master, gate, capture, analyser, release, nOut, deviceKey, policy, token,
+        s = { ctx, stream, track, master, gate, capture, analyser, release, nOut, deviceKey, policy, token, micSrc, micSplit, micChannel, inputId,
               graphInfo: { destinationInputs: ['gate'], captureOutputs: capture.numberOfOutputs, gateOutputs: gate.numberOfOutputs },
               info: { sampleRate: ctx.sampleRate, maxOutChannels: maxOut, usedOutChannels: nOut, inputSettings: st,
                       baseLatencyS: ctx.baseLatency ?? 0, outputLatencyS: ctx.outputLatency ?? 0, rawInputOk,
-                      outputLabel: outLabel, inputLabel: inLabel, deviceKey } };
+                      outputLabel: outLabel, inputLabel: inLabel, deviceKey, micChannel } };
         // heartbeat (main thread → audio thread)
         s.heartbeat = setInterval(() => s?.gate.port.postMessage({ type: 'heartbeat' }), GATE_HEARTBEAT_MS);
         gate.port.onmessage = ({ data }) => {
@@ -171,7 +176,8 @@ export function createWebAudioAdapter(opts = {}) {
         s.onVisibility = () => { if (document.visibilityState === 'hidden') { adapter.stopAll(); emit('error', { code: 'aborted', message: 'tab hidden' }); } };
         s.onPageHide = () => adapter.stopAll();
         s.onDeviceChange = async () => {
-          const { outputs: o2 } = await adapter.listDevices();
+          const { outputs: o2, inputs: i2 } = await adapter.listDevices();
+          if (s?.prog && !i2.some((d) => d.id === s.prog.info.deviceId)) { adapter.closeProgrammeInput(); emit('error', { code: 'programme-input-lost', message: 'programme input device lost' }); }
           if (!o2.some((d) => d.id === outputId)) { governor.disarm('device-lost'); adapter.stopAll(); emit('error', { code: 'aborted', message: 'output device lost' }); }
           emit('devicechange', null);
         };
@@ -192,6 +198,7 @@ export function createWebAudioAdapter(opts = {}) {
 
     async close() {
       if (!s) return;
+      adapter.closeProgrammeInput();
       adapter.stopAll();
       governor.disarm('adapter-close');
       teardownGlobal();
@@ -265,6 +272,72 @@ export function createWebAudioAdapter(opts = {}) {
         throw e;
       }
       return pub.public;
+    },
+
+    /**
+     * §13.2 programme input (ANALYSIS ONLY): a second raw getUserMedia stream in the same context → its own capture-
+     * worklet instance (0 outputs; never connected to master/gate/destination) → programmePort(). Never feeds the
+     * ladder or the acoustic watchdog. Loss → 'error' { code: 'programme-input-lost' }, no stopAll (nothing plays).
+     */
+    async openProgrammeInput({ inputId, channels = [0] } = {}) {
+      if (!s) throw new SafetyError('not-open', 'adapter not open');
+      if (s.prog) throw new Error('programme input already open');
+      const { inputs, outputs } = await adapter.listDevices();
+      const inp = inputs.find((d) => d.id === inputId);
+      if (!inp) throw new SafetyError('input-not-verified', 'programme input not found (no fallback)');
+      const out = outputs.find((d) => d.id === s.ctx.sinkId) ?? { id: s.ctx.sinkId, label: s.info.outputLabel };
+      const r = programmeInputAllowed(governor.policy, { id: inputId, label: inp.label }, channels,
+        { id: s.inputId, label: s.info.inputLabel, channel: s.micChannel }, out);
+      if (r.why) throw new SafetyError(r.code, r.why);
+      const shared = inputId === s.inputId;                              // architect: same device = ONE stream, split
+      if (shared && playing) throw new SafetyError('busy', 'the mic stream is re-opened with more channels: not while playing');
+      const need = Math.max(...channels, shared ? s.micChannel : 0) + 1;
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: { exact: inputId }, echoCancellation: false, noiseSuppression: false,
+        autoGainControl: false, channelCount: { ideal: Math.max(2, need) }, sampleRate: FS } });
+      try {
+        const track = stream.getAudioTracks()[0], st = track.getSettings();
+        if (st.deviceId !== undefined && st.deviceId !== inputId) throw new SafetyError('input-not-verified', 'the opened programme input is not the selected device');
+        if ((st.channelCount ?? 1) < need) throw new SafetyError('input-channels-unavailable', `the device delivers ${st.channelCount ?? 1} channel(s), the selection needs ${need}`);
+        if (shared && !(st.echoCancellation === false && st.noiseSuppression === false && st.autoGainControl === false))
+          throw new SafetyError('raw-input-not-confirmed', 'the re-opened mic stream does not report raw input (E-16)');
+        const src = new MediaStreamAudioSourceNode(s.ctx, { mediaStream: stream });
+        const split = new ChannelSplitterNode(s.ctx, { numberOfOutputs: st.channelCount ?? need });
+        const merge = new ChannelMergerNode(s.ctx, { numberOfInputs: channels.length });
+        const node = new AudioWorkletNode(s.ctx, CAPTURE_PROCESSOR_NAME, { numberOfInputs: 1, numberOfOutputs: 0,
+          channelCount: channels.length, channelCountMode: 'explicit', channelInterpretation: 'discrete' });
+        src.connect(split);
+        channels.forEach((c, j) => split.connect(merge, c, j));
+        merge.connect(node);                                             // 0 outputs: no route to the destination at all
+        if (shared) {                                                    // move the mic onto the new stream (same channel)
+          split.connect(s.capture, s.micChannel, 0); split.connect(s.analyser, s.micChannel, 0);
+          s.micSplit.disconnect(); s.micSrc.disconnect();
+          s.track.onended = null; s.stream.getTracks().forEach((t) => t.stop());
+          s.stream = stream; s.track = track; s.micSrc = src; s.micSplit = split;
+          track.onended = () => { adapter.stopAll(); emit('error', { code: 'capture-gap', message: 'microphone track ended' }); };
+        } else track.onended = () => { adapter.closeProgrammeInput(); emit('error', { code: 'programme-input-lost', message: 'programme input ended' }); };
+        s.prog = { stream, track, src, split, merge, node, shared, channels: channels.map((_, j) => j),
+                   info: { label: inp.label, deviceId: st.deviceId ?? inputId, channels: [...channels], ownOutput: r.ownOutput, sharedWithMic: shared,
+                           sampleRate: s.ctx.sampleRate, settings: st, graph: { outputs: node.numberOfOutputs } } };
+        emit('state', 'programme-open');
+        return structuredClone(s.prog.info);
+      } catch (e) { if (s?.stream !== stream) stream.getTracks().forEach((t) => t.stop()); throw e; }
+    },
+    get programmeInfo() { return s?.prog ? structuredClone(s.prog.info) : null; },
+    /** Continuous programme chunks { frame, data, channels: [Float32Array…] } until closeProgrammeInput(). */
+    programmePort() {
+      if (!s?.prog) throw new SafetyError('programme-not-open', 'no programme input open');
+      const { port1, port2 } = new MessageChannel();
+      s.prog.node.port.postMessage({ type: 'port', role: 'programme', port: port2, channels: s.prog.channels }, [port2]);
+      return port1;
+    },
+    closeProgrammeInput() {
+      if (!s?.prog) return;
+      const p = s.prog; s.prog = null;
+      p.node.port.postMessage({ type: 'end', role: 'programme' });
+      try { p.merge.disconnect(); } catch { /* gone */ }
+      if (!p.shared) { try { p.src.disconnect(); } catch { /* gone */ } p.track.onended = null; p.stream.getTracks().forEach((t) => t.stop()); }
+      // shared: the stream stays — it carries the mic; only the programme branch is cut
+      emit('state', 'programme-closed');
     },
 
     /** Live-analysis port (architecture §13.1): continuous mic chunks from the capture worklet until close(). */

@@ -4,6 +4,8 @@
 //  - live port ({ type: 'port', role: 'live', port }): continuous chunks until { type: 'end', role: 'live' } — the live
 //    worker drops/counts what it can't process; postMessage never blocks the audio thread.
 // Chunks are { type: 'chunk', frame, data: Float32Array } of up to CAPTURE_CHUNK_FRAMES frames.
+// A SEPARATE instance serves the programme input (§13.2: { type: 'port', role: 'programme', port, channels }): multi-
+// channel chunks, never a measurement or watchdog consumer.
 import { CAPTURE_PROCESSOR_NAME, CAPTURE_CHUNK_FRAMES } from './gate-constants.js';
 
 class Stream {
@@ -31,12 +33,33 @@ class Stream {
   }
 }
 
+/** Programme stream (§13.2): continuous chunks of the selected input channels, { frame, data: ch[0], channels: [...] }. */
+class MultiStream {
+  constructor(port, channels) { this.port = port; this.ch = channels; this.bufs = channels.map(() => new Float32Array(CAPTURE_CHUNK_FRAMES)); this.fill = 0; this.bufFrame = 0; }
+  flush() {
+    if (!this.fill) return;
+    const chans = this.bufs.map((b) => b.slice(0, this.fill));
+    this.port.postMessage({ type: 'chunk', frame: this.bufFrame, data: chans[0], channels: chans }, chans.map((c) => c.buffer));
+    this.fill = 0;
+  }
+  feed(inp, f) {
+    const n = inp[0].length;
+    if (this.fill > 0 && f !== this.bufFrame + this.fill) this.flush();
+    if (this.fill === 0) this.bufFrame = f;
+    this.ch.forEach((c, j) => { const x = inp[c] ?? inp[0]; this.bufs[j].set(x, this.fill); });
+    this.fill += n;
+    if (this.fill >= CAPTURE_CHUNK_FRAMES - 127) this.flush();
+  }
+}
+
 class CaptureProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
-    this.meas = null; this.live = null; this.wd = null;
+    this.meas = null; this.live = null; this.wd = null; this.prog = null;
     this.port.onmessage = ({ data }) => {
       if (data?.type === 'watchdog-port') { this.wd = data.port; return; }
+      if (data?.type === 'port' && data.role === 'programme') { this.prog?.port.close(); this.prog = new MultiStream(data.port, data.channels); return; }
+      if (data?.type === 'end' && data.role === 'programme') { this.prog?.flush(); this.prog?.port.close(); this.prog = null; return; }
       if (data?.type === 'port' && data.role === 'live') { this.live?.port.close(); this.live = new Stream(data.port); }
       else if (data?.type === 'port') { this.meas?.port.close(); this.meas = new Stream(data.port, data.startFrame, data.endFrame); }
       else if (data?.type === 'end' && data.role === 'live') { this.live?.flush(); this.live?.port.close(); this.live = null; }
@@ -45,6 +68,7 @@ class CaptureProcessor extends AudioWorkletProcessor {
   }
   process(inputs) {
     const x = inputs[0]?.[0], f = currentFrame;
+    if (this.prog) { if (x) this.prog.feed(inputs[0], f); return true; }   // programme instance: no watchdog, no measurement
     if (!x) {                       // input disconnected (track ended): never fill with zeros (E-17) → report a gap
       if (this.meas) { this.meas.port.postMessage({ type: 'gap', frame: f, reason: 'no input' }); this.meas.port.close(); this.meas = null; }
       return true;

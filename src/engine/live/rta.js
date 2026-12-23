@@ -60,7 +60,7 @@ function calPowerFactors(micCal, n, fs) {
 }
 
 export class Rta {
-  /** opts: { fs, bands: 1|3|6|12|24, weighting 'A'|'C'|'Z', averaging 'none'|'F'|'S'|'inf', peakHold } */
+  /** opts: { fs, bands: 1|3|6|12|24, weighting 'A'|'C'|'Z', averaging 'none'|'F'|'S'|'inf'|τ seconds, peakHold } */
   constructor({ fs, bands = 3, weighting = 'Z', averaging = 'F', peakHold = false }) {
     if (!BAND_FRACTIONS.includes(bands)) throw new Error(`bands must be one of ${BAND_FRACTIONS}`);
     this.fs = fs; this.bands = bands; this.weighting = weighting; this.averaging = averaging; this.peakHold = peakHold;
@@ -78,7 +78,7 @@ export class Rta {
       return { f1, f2, n, limited, wDb: analogWeightingDb(weighting, f) };
     });
     this.resolutionLimited = Uint8Array.from(this.edges, (e) => (e.limited ? 1 : 0));
-    this.tau = { F: 0.125, S: 1 }[averaging];
+    this.tau = typeof averaging === 'number' ? averaging : { F: 0.125, S: 1 }[averaging];   // number = exponential τ in s (programme-diff)
     this.reset();
   }
   reset() { this.avg = null; this.count = 0; this.hold = null; }

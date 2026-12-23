@@ -1,27 +1,33 @@
-// Live pipeline client (architecture §13.1): createLive({ mode }) → { subscribe, reset, setMicCal, attach, detach, close }.
-// Worker mode (browser) runs the analysis in src/engine/live/worker.js; inline mode (Node/tests) in-process.
-// attach(adapter) follows the adapter's open/close: on 'open' it asks the adapter for a live capture port
-// (adapter.livePort()) and starts the analysis; on 'closed' it stops. Nothing here touches Worker at module load.
+// Live pipeline client (architecture §13.1/§13.2): createLive({ mode }) → { subscribe, reset, setMicCal, captureAmbient,
+// attach, close }. Worker mode (browser) runs the analysis in src/engine/live/worker.js; inline mode (Node/tests) in-process.
+// attach(adapter) follows the adapter: mic stream on 'open' (adapter.livePort()), programme stream on 'programme-open'
+// (adapter.programmePort(), §13.2 analysis only), both stop on close. Nothing here touches Worker at module load.
 
-import { LiveCore, LIVE_LAYERS } from './live.js';
+import { LiveCore, LIVE_LAYERS, PROGRAMME_LAYERS } from './live.js';
+import { ProgrammeCore } from './programme.js';
 
 export function createLive({ mode = 'worker' } = {}) {
   let nextId = 1;
-  const cbs = new Map(), opts = new Map();
-  let worker = null, core = null, micCal = null, offState = null, fs = null;
+  const cbs = new Map(), opts = new Map(), oneShots = new Map();
+  let worker = null, core = null, prog = null, micCal = null, offState = null, fs = null, progInfo = null;
 
   const deliver = (id, ev) => cbs.get(id)?.(ev);
   if (mode === 'worker') {
     worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module', name: 'einmessen-live' });
-    worker.onmessage = ({ data }) => { if (data.event) deliver(data.id, data.event); };
+    worker.onmessage = ({ data }) => {
+      if (data.reply !== undefined) { const r = oneShots.get(data.reply); oneShots.delete(data.reply); r?.(data); return; }
+      if (data.event) deliver(data.id, data.event);
+    };
   } else if (mode !== 'inline') throw new Error(`createLive: unknown mode ${mode}`);
 
+  const isProg = (o) => PROGRAMME_LAYERS.includes(o.layer);
   function start(port, rate) {
     fs = rate;
     if (worker) { worker.postMessage({ op: 'start', fs: rate, port }, [port]); if (micCal) worker.postMessage({ op: 'setMicCal', micCal }); return; }
     core = new LiveCore({ fs: rate, emit: deliver });
-    for (const [id, o] of opts) core.subscribe(id, o);
+    for (const [id, o] of opts) if (!isProg(o)) core.subscribe(id, o);
     core.setMicCal(micCal);
+    core.link(prog);
     port.onmessage = ({ data }) => { if (data?.type === 'chunk') core.push(data.frame, data.data); };
     port.start?.();
     core.port = port;
@@ -30,40 +36,68 @@ export function createLive({ mode = 'worker' } = {}) {
     if (worker) worker.postMessage({ op: 'stop' });
     else if (core) { core.port?.close?.(); core = null; }
   }
+  function startProgramme(port, info) {
+    progInfo = info;
+    if (worker) { worker.postMessage({ op: 'startProgramme', fs: info.sampleRate, channels: info.channels.length, ownOutput: info.ownOutput, port }, [port]); return; }
+    prog = new ProgrammeCore({ fs: info.sampleRate, channels: info.channels.length, ownOutput: info.ownOutput, emit: deliver });
+    for (const [id, o] of opts) if (isProg(o)) prog.subscribe(id, o);
+    core?.link(prog);
+    port.onmessage = ({ data }) => { if (data?.type === 'chunk') prog.push(data.frame, data.channels ?? [data.data]); };
+    port.start?.();
+    prog.port = port;
+  }
+  function stopProgramme() {
+    progInfo = null;
+    if (worker) worker.postMessage({ op: 'stopProgramme' });
+    else if (prog) { prog.port?.close?.(); prog = null; core?.link(null); }
+  }
 
   return {
     mode,
     /**
-     * subscribe({ layer: 'rta'|'slm'|'programme-rta', bands, weighting, timeWeighting, averaging, peakHold }, cb) → unsubscribe
-     * subscribe({ layer: 'tf', reference: 'stimulus', stimulus (from liveTf session.reference), averaging, smoothing, etc, delayMs }, cb)
+     * subscribe({ layer: 'rta'|'slm', … } | { layer: 'programme-rta', channel: 0|1|'sum', bands, weighting, averaging, peakHold }
+     *          | { layer: 'programme-slm', timeWeighting } | { layer: 'programme-diff', tauS, ambient }
+     *          | { layer: 'tf', reference: 'stimulus', stimulus, averaging, smoothing, etc, delayMs }, cb) → unsubscribe
+     * Programme layers emit only while a programme input is open (they resume when it is reopened).
      * The returned unsubscribe function has .update(opts).
      */
     subscribe(o, cb) {
       if (!LIVE_LAYERS.includes(o?.layer)) throw Object.assign(new Error(`unknown layer ${o?.layer}`), { code: 'layer-unknown' });
-      if (o.layer === 'programme-rta') throw Object.assign(new Error('programme input not available yet (§13.2)'), { code: 'layer-unavailable' });
       const id = nextId++;
       cbs.set(id, cb); opts.set(id, { ...o });
-      if (worker) worker.postMessage({ op: 'subscribe', id, opts: { ...o } }); else core?.subscribe(id, o);
-      const off = () => { cbs.delete(id); opts.delete(id); if (worker) worker.postMessage({ op: 'unsubscribe', id }); else core?.unsubscribe(id); };
-      // update(o): change a running subscription without resetting it (tf: endFrame/seams, frozen delayMs, smoothing)
+      if (worker) worker.postMessage({ op: 'subscribe', id, opts: { ...o } });
+      else if (isProg(o)) prog?.subscribe(id, o);
+      else core?.subscribe(id, o);
+      const off = () => { cbs.delete(id); opts.delete(id); if (worker) worker.postMessage({ op: 'unsubscribe', id }); else { core?.unsubscribe(id); prog?.unsubscribe(id); } };
+      // update(o): change a running subscription without resetting it (tf: endFrame/seams, frozen delayMs, smoothing; diff: ambient)
       off.update = (u) => { if (!opts.has(id)) return; opts.set(id, { ...opts.get(id), ...u }); if (worker) worker.postMessage({ op: 'update', id, opts: { ...u } }); else core?.update(id, u); };
       return off;
     },
-    reset(layer) { if (worker) worker.postMessage({ op: 'reset', layer }); else core?.reset(layer); },
+    reset(layer) { if (worker) worker.postMessage({ op: 'reset', layer }); else { core?.reset(layer); if (!layer || PROGRAMME_LAYERS.includes(layer)) prog?.reset(); } },
     /** Mic cal for SPL (splOffsetDb stays null until OI-1). RTA data stays raw (calibrated: false). */
     setMicCal(m) { micCal = m ?? null; if (worker) worker.postMessage({ op: 'setMicCal', micCal }); else core?.setMicCal(micCal); },
-    /** Follow an adapter: start on open (adapter.livePort()), stop on close. Returns detach(). */
+    /** Room noise for programme-diff rule (b): AmbientCapture after `seconds` of mic stream (store it in the session). */
+    captureAmbient(seconds = 10) {
+      if (worker) { const id = nextId++; return new Promise((r) => { oneShots.set(id, (d) => r(d.result)); worker.postMessage({ op: 'captureAmbient', reply: id, seconds }); }); }
+      if (!core) return Promise.reject(Object.assign(new Error('no mic stream'), { code: 'not-open' }));
+      return core.captureAmbient(seconds);
+    },
+    /** Follow an adapter: mic on open, programme on programme-open; stop on close. Returns detach(). */
     attach(adapter) {
       offState?.();
       const onState = (st) => {
         if (st === 'open') start(adapter.livePort(), adapter.openInfo.sampleRate);
-        else if (st === 'closed') stop();
+        else if (st === 'closed') { stopProgramme(); stop(); }
+        else if (st === 'programme-open') startProgramme(adapter.programmePort(), adapter.programmeInfo);
+        else if (st === 'programme-closed') stopProgramme();
       };
       offState = adapter.on('state', onState);
       if (adapter.openInfo) start(adapter.livePort(), adapter.openInfo.sampleRate);
-      return () => { offState?.(); offState = null; stop(); };
+      if (adapter.programmeInfo) startProgramme(adapter.programmePort(), adapter.programmeInfo);
+      return () => { offState?.(); offState = null; stopProgramme(); stop(); };
     },
-    close() { offState?.(); stop(); worker?.terminate(); cbs.clear(); },
+    close() { offState?.(); stopProgramme(); stop(); worker?.terminate(); cbs.clear(); },
     get sampleRate() { return fs; },
+    get programme() { return progInfo ? structuredClone(progInfo) : null; },
   };
 }
