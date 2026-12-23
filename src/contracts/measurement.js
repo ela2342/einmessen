@@ -45,7 +45,7 @@ import { Checker, isIsoDate } from './validate.js';
  * @property {number|null} polarityConfidence
  * @property {Float32Array|null} lagPerBlockSamples
  * @property {{usefulBandHz:[number,number], q10Db:number, q50Db:number, coverage:number, irPeakToNoiseDb:number,
- *             grade:'good'|'ok'|'weak'|'unusable'}|null} quality
+ *             grade:'good'|'ok'|'weak'|'unusable', arrival?:'found'|'no-signal', arrivalPeakToRmsDb?:number}|null} quality
  */
 
 /**
@@ -75,7 +75,7 @@ export const MEASUREMENT_ERRORS = Object.freeze({
   'input-clipping': 'E-18: input sample ≥ 0.99 FS',
   'clock-discontinuity': 'E-26/E-26b: clock slip / dropout, or lag step between identical segments (mic moved); no repair',
   'capture-gap': 'E-17: gap or overlap in the capture stream (run aborted)',
-  'no-signal': 'E-19: no signal at the microphone',
+  'no-signal': 'E-19 v1.27: No test signal found at the microphone: check the output routing, the mic and the input selection.',
   'latency-exceeds-postroll': 'E-21c: last analysed window ends after the recording (− 50 ms margin)',
   'arrival-spread': 'E-21: channel arrivals differ by more than 0.5 s',
   'arrival-before-window': 'E-20: analysis window would start before the recording',
@@ -100,6 +100,7 @@ export const MEASUREMENT_WARNINGS = Object.freeze({
   'channel-low-level': 'E-25: channel below ambient + 20 dB (not used for the drift)',
   'noise-from-ambient': 'E-39: B = 1 without spare row, noise from the pre-roll',
   'noise-from-spare-row': 'E-38: B = 1, noise from a spare Hadamard row',
+  'low-mic-snr': 'E-19 v1.27: test signal less than 10 dB above the room noise over the first block (analysed; results noisier)',
   'block-lag-step': 'E-31: per-block lags jump after correction (possible slip in the last segment)',
 });
 
@@ -234,6 +235,7 @@ export function validateMeasurement(m, opts = {}) {
         for (const k of ['q10Db', 'q50Db', 'irPeakToNoiseDb']) c.num(ch.quality[k], `${q}.quality.${k}`);
         c.num(ch.quality.coverage, `${q}.quality.coverage`, { min: 0, max: 1 });
         c.oneOf(ch.quality.grade, QUALITY_GRADES, `${q}.quality.grade`);
+        if (ch.quality.arrival !== undefined) c.oneOf(ch.quality.arrival, ['found', 'no-signal'], `${q}.quality.arrival`);
       }
     });
     if (m.status === 'ok' && m.plan?.timingRef && !m.channels.some((ch) => ch.out === m.plan.timingRef.out))

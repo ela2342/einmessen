@@ -4,11 +4,11 @@
 //
 // Recording convention: recording[0] is r = −preroll, i.e. playback start (r = 0) is at index P = round(tPrerollS·fs).
 
-import { rfft, irfft, fft } from './dsp/fft.js';
+import { rfft, irfft, fft, nextPow2 } from './dsp/fft.js';
 import { resampleDrift, kernelForRate } from './dsp/resample.js';
 import { median, percentile, lineFit, parabolicPeak, madSigma } from './dsp/stats.js';
 import { refinePeak } from './dsp/peak.js';
-import { channelStimulus, segmentSign, stimulusBins, timeline } from './stimulus.js';
+import { channelStimulus, segmentSign, stimulusBins, timeline, buildProgram, fadeGainAt } from './stimulus.js';
 
 export const ENGINE_VERSION = 'einmessen-engine/0.1.0';
 
@@ -24,8 +24,31 @@ export class AnalysisError extends Error {
 // ---------------------------------------------------------------------------------------------------------------
 // Pass 0 (E-19)
 
-/** Ambient level (median 10 ms-frame RMS of the pre-roll, dBFS) and arrival D_env (r of the first loud frame). */
-export function pass0(rec, P, fs, searchEnd) {
+export const ARRIVAL_EXCERPT_S = 2;          // E-19 v1.27: the stimulus from t = 0 (segment 0 with its fade-in)
+export const ARRIVAL_MIN_PEAK_DB = 15;       // a valid arrival: correlation peak ≥ 15 dB over the correlation RMS
+export const LOW_MIC_SNR_DB = 10;            // signal vs ambient over the first block below this → warning 'low-mic-snr'
+export const NO_SIGNAL_MESSAGE = 'No test signal found at the microphone: check the output routing, the mic and the input selection.';
+
+const excerptCache = new WeakMap();
+/** Per channel the first ARRIVAL_EXCERPT_S of what was played (buffer × the master-gain fade), float64. */
+function stimulusExcerpts(plan) {
+  let ex = excerptCache.get(plan);
+  if (ex) return ex;
+  const prog = buildProgram(plan), n = Math.min(prog.playFrames, Math.round(ARRIVAL_EXCERPT_S * plan.sampleRate));
+  ex = plan.channels.map((ch) => { const b = prog.buffers.get(ch.out), x = new Float64Array(n); for (let i = 0; i < n; i++) x[i] = b[i] * fadeGainAt(prog.fade, i); return x; });
+  excerptCache.set(plan, ex);
+  return ex;
+}
+
+/**
+ * Pass 0 (E-19 v1.27, AE): ambient = median 10 ms-frame power of the pre-roll; arrival per channel by a LINEAR matched
+ * filter — cross-correlation of the recording (r ≥ 0) with that channel's own stimulus from t = 0, lags 0…searchEnd
+ * (one FFT correlation per channel). A channel's arrival is valid if its peak is ≥ 15 dB over the correlation RMS;
+ * D_env = the earliest valid arrival (null: no valid channel → 'no-signal'). micSnrDb: signal vs ambient over the first
+ * block after D_env. Partial recordings (interim): null until a full excerpt + some lag range is available.
+ * Without a plan (legacy callers): the previous energy onset.
+ */
+export function pass0(rec, P, fs, searchEnd, plan = null) {
   const F = Math.round(0.01 * fs);
   const fr = [];
   for (let i = 0; i + F <= P; i += F) {
@@ -34,13 +57,42 @@ export function pass0(rec, P, fs, searchEnd) {
   }
   const ambPow = fr.length ? median(fr) : 0;
   const ambientDbfs = db10(ambPow);
-  const thr = Math.max(ambPow, 1e-30) * 10;                           // A + 10 dB
-  const end = Math.min(rec.length, P + searchEnd);
-  for (let i = P; i + F <= end; i += F) {
-    let s = 0; for (let j = i; j < i + F; j++) s += rec[j] * rec[j];
-    if (s / F > thr) return { ambientDbfs, ambientPow: ambPow, dEnvSamples: i - P };
+  if (!plan) {                                                          // legacy energy onset (A + 10 dB)
+    const thr = Math.max(ambPow, 1e-30) * 10, end = Math.min(rec.length, P + searchEnd);
+    for (let i = P; i + F <= end; i += F) { let s = 0; for (let j = i; j < i + F; j++) s += rec[j] * rec[j]; if (s / F > thr) return { ambientDbfs, ambientPow: ambPow, dEnvSamples: i - P }; }
+    return { ambientDbfs, ambientPow: ambPow, dEnvSamples: null };
   }
-  return { ambientDbfs, ambientPow: ambPow, dEnvSamples: null };
+  const xs = stimulusExcerpts(plan), nx = xs[0].length;
+  // E-21c limit + 3 s: an arrival somewhat beyond the limit is still FOUND, so E-21c reports 'latency-exceeds-postroll'
+  const latencyLimit = Math.round((plan.tPostrollS + plan.tSuffixS + plan.tPreS + 3) * fs);
+  const maxLag = Math.min(searchEnd, latencyLimit, rec.length - P - nx);
+  if (maxLag < Math.round(0.05 * fs)) return { ambientDbfs, ambientPow: ambPow, dEnvSamples: null, perChannel: [], incomplete: true };
+  const N = nextPow2(nx + maxLag + 1);
+  const Sre = new Float64Array(N), Sim = new Float64Array(N);
+  for (let i = 0; i < nx + maxLag && P + i < rec.length; i++) Sre[i] = rec[P + i];
+  fft(Sre, Sim);
+  const perChannel = plan.channels.map((ch, c) => {
+    const Xre = new Float64Array(N), Xim = new Float64Array(N); Xre.set(xs[c]); fft(Xre, Xim);
+    const re = new Float64Array(N), im = new Float64Array(N);
+    for (let k = 0; k < N; k++) { re[k] = Sre[k] * Xre[k] + Sim[k] * Xim[k]; im[k] = Sim[k] * Xre[k] - Sre[k] * Xim[k]; }   // S · conj(X)
+    fft(re, im, true);
+    let pk = 0, lag = 0, ss = 0;
+    for (let l = 0; l <= maxLag; l++) { const v = Math.abs(re[l]); ss += v * v; if (v > pk) { pk = v; lag = l; } }
+    // the stimulus is periodic (L < excerpt): the same peak recurs at D + L, D + 2L… → the EARLIEST peak within 3 dB of the max
+    const near = pk * Math.pow(10, -3 / 20);
+    for (let l = 0; l < lag; l++) if (Math.abs(re[l]) >= near) { let m = l; while (m + 1 <= maxLag && Math.abs(re[m + 1]) > Math.abs(re[m])) m++; lag = m; break; }
+    const rms = Math.sqrt(ss / (maxLag + 1)), peakToRmsDb = rms > 0 ? db20(pk / rms) : -Infinity;
+    return { out: ch.out, valid: peakToRmsDb >= ARRIVAL_MIN_PEAK_DB, lagSamples: lag, peakToRmsDb };
+  });
+  const valid = perChannel.filter((x) => x.valid);
+  const dEnvSamples = valid.length ? Math.min(...valid.map((x) => x.lagSamples)) : null;
+  let micSnrDb = null;
+  if (dEnvSamples !== null) {
+    const tl = timeline(plan), n = Math.min(tl.M * tl.segSamples, rec.length - P - dEnvSamples);
+    let s = 0; for (let i = 0; i < n; i++) { const v = rec[P + dEnvSamples + i]; s += v * v; }
+    micSnrDb = n > 0 ? db10(Math.max(s / n - ambPow, 1e-30) / Math.max(ambPow, 1e-30)) : null;
+  }
+  return { ambientDbfs, ambientPow: ambPow, dEnvSamples, perChannel, micSnrDb };
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -385,8 +437,9 @@ export function analyse(recording, plan, opts = {}) {
 
   // ---- pass 0
   progress({ phase: 'analysing', pass: 0 });
-  const p0 = pass0(recording, P, fs, tl.playFrames + tl.postroll);
-  if (p0.dEnvSamples == null) throw new AnalysisError('no-signal', 'no signal at the microphone');
+  const p0 = pass0(recording, P, fs, tl.playFrames + tl.postroll, plan);
+  if (p0.dEnvSamples == null) throw new AnalysisError('no-signal', NO_SIGNAL_MESSAGE);
+  if (p0.micSnrDb !== null && p0.micSnrDb < LOW_MIC_SNR_DB) warnings.push('low-mic-snr');
   const dShift = Math.round(p0.dEnvSamples - plan.tPreS * fs);
   const starts = windowStarts(plan, tl, P, dShift, opts);
   if (starts[S - 1] + L > recording.length - Math.round(0.05 * fs))     // E-21c v1.4: 50 ms margin
@@ -518,6 +571,8 @@ export function analyse(recording, plan, opts = {}) {
     };
   });
 
+  // E-19 v1.27: the matched-filter arrival per channel ('no-signal' = no valid peak: unrouted / silent channel)
+  channels.forEach((ch, c) => { const a = p0.perChannel[c]; ch.quality.arrival = a?.valid ? 'found' : 'no-signal'; ch.quality.arrivalPeakToRmsDb = a ? a.peakToRmsDb : null; });
   for (const ch of channels) {
     const w = { ambient: 'noise-from-ambient', 'spare-row': 'noise-from-spare-row' }[ch.noiseSource];
     if (w && !warnings.includes(w)) warnings.push(w);
@@ -528,7 +583,7 @@ export function analyse(recording, plan, opts = {}) {
   // E-25, or graded 'unusable' = no signal) is analysed and reported normally, but its "arrival" is noise and must not
   // trigger arrival warnings or the spread error.
   const tPreSamples = plan.tPreS * fs;
-  const withSignal = channels.filter((ch) => ch.driftValid && ch.quality.grade !== 'unusable');
+  const withSignal = channels.filter((ch) => ch.driftValid && ch.quality.grade !== 'unusable' && ch.quality.arrival !== 'no-signal');
   for (const ch of withSignal) {
     if (ch.onsetIdx == null || ch.onsetIdx < tPreSamples / 2 || ch.onsetIdx > tPreSamples + 0.5 * fs) {
       if (!warnings.includes('arrival-outside-window')) warnings.push('arrival-outside-window');
@@ -551,7 +606,7 @@ export function analyse(recording, plan, opts = {}) {
   progress({ phase: 'analysing', pass: 'done' });
   return {
     engineVersion: ENGINE_VERSION, warnings, errors,
-    dEnvSamples: p0.dEnvSamples, dShiftSamples: dShift, ambientDbfs: p0.ambientDbfs, peakDbfs,
+    dEnvSamples: p0.dEnvSamples, dShiftSamples: dShift, ambientDbfs: p0.ambientDbfs, peakDbfs, micSnrDb: p0.micSnrDb,
     driftPpm: eps * 1e6, residualDriftPpm: epsRes * 1e6, driftIterations: iterations,
     driftPerChannel: plan.channels.map((ch, c) => ({ out: ch.out, ppm: est.perChannel[c].eps * 1e6, rhoSamples: est.perChannel[c].rho,
                                                      valid: validity[c].valid })),

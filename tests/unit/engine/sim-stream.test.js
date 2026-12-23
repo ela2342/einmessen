@@ -16,6 +16,20 @@ async function blockStepMs() {
   const cal = new LazyConv((o, m) => Float64Array.from({ length: m }, () => 1e-3), 1 << 20, new Float64Array(24000).fill(1e-4));
   const t = performance.now(); for (let i = 0; i < 4; i++) cal.step(); return (performance.now() - t) / 4;
 }
+/** CPU time (process.cpuUsage) of one LazyConv block step, measured in the same run as the task it calibrates. */
+async function blockStepCpuMs() {
+  const { LazyConv } = await import('../../../src/engine/io/sim-room.js');
+  const cal = new LazyConv((o, m) => Float64Array.from({ length: m }, () => 1e-3), 1 << 20, new Float64Array(24000).fill(1e-4));
+  const c0 = process.cpuUsage(); for (let i = 0; i < 4; i++) cal.step(); const d = process.cpuUsage(c0);
+  return (d.user + d.system) / 1000 / 4;
+}
+/**
+ * Bound for one sim task's CPU time (team-lead/worker-ui: 59.5 ms at load 16): a task runs until its 8 ms budget is spent
+ * plus at most one block step per output channel (deadline checked between steps), so ≤ 8 ms + 3 steps; allow 5 steps
+ * plus 10 ms, with the step calibrated in the SAME run (before and after, the max). A whole-program render (the old
+ * code, ~1000 ms ≈ 150 steps) still fails by a wide margin.
+ */
+const taskBoundMs = (stepMs) => 8 + 5 * stepMs + 10;
 
 const chans = [{ out: 0, kind: 'main' }, { out: 1, kind: 'main' }, { out: 2, kind: 'sub' }];
 
@@ -41,8 +55,9 @@ test('MicStream = SimRoom.render (no noise; drift 8 ppm, reverb tails) within fl
   assert.ok(worst < bound, `longest produce() ${worst.toFixed(1)} ms > bound ${bound.toFixed(1)} ms (block step ${step.toFixed(1)} ms)`);
 });
 
-test('sim adapter: a full measurement capture never blocks the main thread — every sim task < 50 ms of CPU (was ~1 s per run)', async () => {
+test('sim adapter: a full measurement capture never blocks the main thread — every sim task within a CPU bound calibrated in the same run (was ~1 s per run)', async () => {
   let worstCpu = 0;
+  const step0 = await blockStepCpuMs();
   const a = createSimAdapter({ room: 'default', speed: 50, taskProbe: (ms) => { worstCpu = Math.max(worstCpu, ms); } }); await a.open(); a.governor.arm(a.deviceKey(), { topology: simpleTopology() });
   const plan = buildPlan({ channels: chans }), ladder = await withLadder(a, chans), tl = timeline(plan);
   worstCpu = 0;
@@ -52,13 +67,16 @@ test('sim adapter: a full measurement capture never blocks the main thread — e
   await a.capture(start, tl.recFrames, port2).done;
   port1.close(); await a.close();
   // CPU time, not wall-clock: independent of parallel test files (AD TG-4); the 8 ms budget + one block step per channel
+  const step = Math.max(step0, await blockStepCpuMs()), bound = taskBoundMs(step);
   assert.ok(worstCpu > 0, 'the probe saw the sim tasks');
-  assert.ok(worstCpu < 50, `longest sim task ${worstCpu.toFixed(1)} ms CPU`);
+  assert.ok(worstCpu < bound, `longest sim task ${worstCpu.toFixed(1)} ms CPU > ${bound.toFixed(1)} ms (block step ${step.toFixed(1)} ms CPU)`);
+  assert.ok(1000 > 3 * bound, `the bound (${bound.toFixed(0)} ms) must stay far below the old blocking render (~1000 ms)`);
 });
 
 test('audio-clock live stream (US-007) renders lazily too: a 120 s live-TF chunk never blocks for long', async () => {
   let active = true;
   let worstCpu = 0;
+  const step0 = await blockStepCpuMs();
   const a = createSimAdapter({ room: 'default', speed: 20, liveStream: 'audio', userActivation: () => active, taskProbe: (ms) => { worstCpu = Math.max(worstCpu, ms); } }); await a.open(); a.governor.arm(a.deviceKey(), { topology: simpleTopology() });
   const ladder = await withLadder(a, [{ out: 0, kind: 'main' }]);
   const { liveTfProgram } = await import('../../../src/engine/io/adapter.js');
@@ -68,5 +86,6 @@ test('audio-clock live stream (US-007) renders lazily too: a 120 s live-TF chunk
   await new Promise((r) => setTimeout(r, 800));
   pb.stop(); await pb.done; await a.close();
   assert.ok(chunks > 20, `chunks ${chunks}`);
-  assert.ok(worstCpu > 0 && worstCpu < 50, `longest sim task ${worstCpu.toFixed(1)} ms CPU (a whole-program render was ~1–3 s)`);
+  const step = Math.max(step0, await blockStepCpuMs()), bound = taskBoundMs(step);
+  assert.ok(worstCpu > 0 && worstCpu < bound, `longest sim task ${worstCpu.toFixed(1)} ms CPU > ${bound.toFixed(1)} ms (block step ${step.toFixed(1)} ms; a whole-program render was ~1–3 s)`);
 });

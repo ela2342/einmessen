@@ -75,7 +75,7 @@ export class InterimAnalyser {
     const { plan, tl } = this, P = tl.preroll, L = tl.L, M = tl.M, B = plan.blocks, fs = plan.sampleRate;
     if (this.dShift === null) {
       if (frames < P + Math.round(0.05 * fs)) return [];
-      const p0 = pass0(rec.subarray(0, frames), P, fs, frames - P);
+      const p0 = pass0(rec.subarray(0, frames), P, fs, frames - P, plan);
       if (p0.dEnvSamples == null) return [];
       this.dShift = Math.round(p0.dEnvSamples - plan.tPreS * fs);
       this.starts = windowStarts(plan, tl, P, this.dShift, {});
