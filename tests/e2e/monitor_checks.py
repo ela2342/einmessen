@@ -89,10 +89,11 @@ DIFF_SPEC = {
     "info": "Approximate magnitude from programme (power ratio): no phase, no coherence, biased by room noise and reverb.",
     "warn_none": "! no room-noise reference: noisy bands aren't hidden",
     "warn_interim": "! noisy bands aren't hidden yet (Diff needs its own noise reference, coming)",   # pre-BUG-044, superseded
-    # BUG-044 (worker-ui, 2026-12-23): the chip follows the live ambient; ux-spec §10.2.4 to be updated (asked the UX specialist)
+    # BUG-044: ux-spec v1.29 §10.2.4 (UX specialist 2026-12-23)
     "warn_session": "! room noise not recorded in this audio session: noisy bands aren't hidden",
-    "link_session": "Re-record it in Setup (music off)",
-    "warn_stale_re": r"^! noise reference out of date( \(.+ ago\))?: noisy bands may show$",
+    "link_session": "Record it again in Setup (music off)",
+    "warn_stale_re": r"^! noise reference out of date \(.+ ago\): noisy bands may show$",
+    "age_re": r"\b\d\d:\d\d \(\d+ min ago\)",
     "link_stale": "Record it again in Setup (music off)",
     "setup_missing": "! Recorded in an earlier audio session: record it again (music off) so the dashboard Diff can hide noisy bands.",
     "setup_stale": "! Older than 30 min: record it again (music off), the room may have changed.",
@@ -274,6 +275,9 @@ def diff_stale_check(browser):
     _record_noise_ui(page)
     sp = _setup_prompt(page)
     check("BUG-044 (stale): Setup asks to record again", sp == norm(DIFF_SPEC["setup_stale"]), repr(sp))
+    age = page.get_by_test_id("noise-age")
+    at = norm(age.inner_text()) if age.count() else ""
+    check("BUG-044: Setup §5 shows the age next to the time 'HH:MM ({n} min ago)'", re.search(DIFF_SPEC["age_re"], at) is not None, repr(at))
     wtxt, link = _diff_chip(page)
     check("BUG-044 (stale): Diff chip 'noise reference out of date … noisy bands may show' + a Setup link", re.match(DIFF_SPEC["warn_stale_re"], wtxt) is not None and link == DIFF_SPEC["link_stale"], f"{wtxt!r} / {link!r}")
     # 'missing': reopen the same session without the age hook → the live worker has no ambient for this audio session
@@ -287,7 +291,7 @@ def diff_stale_check(browser):
     sp2 = _setup_prompt(page)
     check("BUG-044 (missing): Setup says the room noise is from an earlier audio session (without visiting the dashboard first)", sp == norm(DIFF_SPEC["setup_missing"]),
           f"before the dashboard: {sp!r}; after it: {sp2!r}")
-    check("BUG-044 (missing): Diff chip 'room noise not recorded in this audio session' + 'Re-record it in Setup (music off)'",
+    check("BUG-044 (missing): Diff chip 'room noise not recorded in this audio session' + 'Record it again in Setup (music off)' (ux-spec v1.29)",
           wtxt == norm(DIFF_SPEC["warn_session"]) and link == DIFF_SPEC["link_session"], f"{wtxt!r} / {link!r}")
     # recording it again in this session clears both
     _record_noise_ui(page)
