@@ -14,6 +14,8 @@ function StepNav() {
   const hasSession = useStore((s) => !!s.session);
   if (!hasSession) return null;
   return html`<nav class="stepnav" aria-label="Steps">
+    <a class="step dash" href="#/dashboard" aria-current=${route === 'dashboard' ? 'page' : undefined} data-tip="nav.dashboard" data-testid="nav-dashboard">
+      <span class="n">0</span><span class="label">Dashboard</span></a>
     ${ROUTES.map((r, i) => {
       const b = badges[r];
       return html`<a class="step" href=${`#/${r}`} aria-current=${route === r ? 'page' : undefined} data-tip=${`nav.${r}`}

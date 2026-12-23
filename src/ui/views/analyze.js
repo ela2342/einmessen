@@ -10,10 +10,10 @@ import { FREQ_PRESETS, TIME_PRESETS, nearestIndex } from '../plot/data.js';
 import { chClass } from '../state/selectors.js';
 import { num, ms as fmtMs, freq } from '../format.js';
 import { engine } from '../services/engine.js';
-import { spatialAverage, spreadAt, computeAnalyze, SMOOTHING_LABELS } from '../analyze/compute.js';
+import { spatialAverage, spreadAt, computeAnalyze, headWeightedAverage, SMOOTHING_LABELS } from '../analyze/compute.js';
 
 export const ANALYZE_DEFAULTS = { panels: ['mag', 'snr'], tab: 'freq', rangePreset: 'full', xRange: FREQ_PRESETS.full, timePreset: 'room',
-  smoothing: 'var', fadeByCoherence: true, traces: { average: true, individual: false, spread: true }, hiddenRoles: [], positionsOff: [], irMode: 'ir' };
+  smoothing: 'var', fadeByCoherence: true, traces: { average: true, individual: false, spread: true, weighted: true }, hiddenRoles: [], positionsOff: [], irMode: 'ir' };
 
 const SMOOTH_KEYS = ['none', '1/48', '1/24', '1/12', '1/6', '1/3', 'var'];
 const SMOOTH_SHORT = { none: '—', '1/48': '48', '1/24': '24', '1/12': '12', '1/6': '6', '1/3': '3', var: 'Var' };
@@ -71,7 +71,19 @@ function useCurves(ids, smoothing) {
 /** Invisible component that owns the computation (hooks need a stable component; views are plain functions). */
 function AnalyzeData({ ids, smoothing }) { useCurves(ids, smoothing); return null; }
 
-function buildPanels(data, st, mlpId) {
+/** "Bass from head cluster" as set in Design (the selected variant, else any variant): { belowHz } or null. */
+export function headWeightingFromDesign(state) {
+  const ds = state.designs || {};
+  const order = [state.design?.selectedId, ...Object.keys(ds)].filter(Boolean);
+  for (const id of order) {
+    const d = ds[id];
+    const b = d?.result?.params?.weighting?.bass || d?.overrides?.weighting?.bass;
+    if (b && b.enabled) return { belowHz: b.belowHz ?? 150 };
+  }
+  return null;
+}
+
+function buildPanels(data, st, mlpId, head = null, posInfo = {}) {
   if (!data) return [];
   const { fHz } = data;
   const roles = Object.keys(data.byRole).filter((r) => !st.hiddenRoles.includes(r));
@@ -99,6 +111,11 @@ function buildPanels(data, st, mlpId) {
         overlays.push({ type: 'yband', x: fHz, lo, hi, channelRole: role, alpha: 0.14 });
       }
       if (avg.snrDb) series.snr.push({ ...base, id: `${role}-avg-snr`, y: avg.snrDb });
+      // US-003: "Weighted average (head)" when Design uses the head cluster for the bass
+      if (head && st.traces.weighted) {
+        const hw = headWeightedAverage(fHz, pos.map((p) => ({ curves: p.curves, isCluster: !!(posInfo[p.positionId]?.isMlp || posInfo[p.positionId]?.bassCluster), weight: posInfo[p.positionId]?.weight ?? 1 })), head.belowHz);
+        if (hw) series.mag.push({ role: 'weighted', channelRole: role, source: 'measurement', x: fHz, id: `${role}-hw-mag`, y: hw.magDb, label: `${role} weighted (head)`, validFromHz: vf ?? undefined });
+      }
       if (pos.length === 1) {   // phase/GD are not averaged (term.spatial-average): shown for a single position only
         series.phase.push({ ...base, id: `${role}-ph`, label: `${role} ${pos[0].positionId}`, y: pos[0].curves.phaseDeg, snr: pos[0].curves.snrDb || undefined });
         series.gd.push({ ...base, id: `${role}-gd`, label: `${role} ${pos[0].positionId}`, y: pos[0].curves.gdMs, snr: pos[0].curves.snrDb || undefined });
@@ -164,6 +181,7 @@ function AnalyzeRail() {
     <div class="section-title">Traces</div>
     <div class="rail-list">
       <label class="rail-check" data-tip="term.spatial-average" data-tip-value="Its SNR is the measurement noise of the average; position-to-position variation is shown by the spread band, not here."><input type="checkbox" checked=${st.traces.average} onChange=${(e) => setAnalyze({ traces: { ...st.traces, average: e.target.checked } })} /> Spatial average <kbd class="micro">A</kbd></label>
+      ${headWeightingFromDesign(store.get()) ? html`<label class="rail-check" data-tip="term.weighted-average"><input type="checkbox" checked=${st.traces.weighted !== false} onChange=${(e) => setAnalyze({ traces: { ...st.traces, weighted: e.target.checked } })} /> Weighted average (head)</label>` : null}
       <label class="rail-check" data-tip="ctl.spread-band"><input type="checkbox" checked=${st.traces.spread} onChange=${(e) => setAnalyze({ traces: { ...st.traces, spread: e.target.checked } })} /> Spread band (±σ)</label>
       <label class="rail-check" data-tip="ctl.individual"><input type="checkbox" checked=${st.traces.individual} onChange=${(e) => setAnalyze({ traces: { ...st.traces, individual: e.target.checked } })} /> Individual positions <kbd class="micro">I</kbd></label>
       <label class="rail-check" data-tip="ctl.fade-coherence"><input type="checkbox" checked=${st.fadeByCoherence} onChange=${(e) => setAnalyze({ fadeByCoherence: e.target.checked })} /> Fade by coherence <kbd class="micro">C</kbd></label>
@@ -180,7 +198,10 @@ function AnalyzeMain({ ids }) {
   const res = useView((v) => v.res);
   const session = useStore((s) => s.session);
   const mlp = session.positions.find((p) => p.isMlp);
-  const panels = useMemo(() => (st.tab === 'freq' ? buildPanels(res.data, st, mlp?.id) : []), [res.data, st.panels, st.traces, st.hiddenRoles, st.positionsOff, st.tab, mlp?.id]);
+  const head = useStore(headWeightingFromDesign);
+  const posKey = session.positions.map((p) => `${p.id}:${p.isMlp ? 1 : 0}${p.bassCluster ? 1 : 0}:${p.weight ?? 1}`).join(',');
+  const posInfo = useMemo(() => Object.fromEntries(session.positions.map((p) => [p.id, p])), [posKey]);
+  const panels = useMemo(() => (st.tab === 'freq' ? buildPanels(res.data, st, mlp?.id, head, posInfo) : []), [res.data, st.panels, st.traces, st.hiddenRoles, st.positionsOff, st.tab, mlp?.id, head && head.belowHz, posInfo]);
   const tpanels = useMemo(() => (st.tab === 'time' ? buildTimePanels(res.data, st, mlp?.id) : []), [res.data, st.tab, st.irMode, st.traces, st.hiddenRoles, st.positionsOff, mlp?.id]);
   const anyUncal = res.data && Object.values(res.data.records).some((r) => r.uncalibrated);
   const hasSnr = res.data && Object.values(res.data.byRole).some((r) => r.positions.some((p) => p.curves.snrDb));

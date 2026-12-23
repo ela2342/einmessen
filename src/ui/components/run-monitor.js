@@ -3,7 +3,7 @@
 // Interim results are display only and never stored. Mic cal is applied as a view (display.applyCal, D-016).
 import { html } from '../html.js';
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import { useStore, store } from '../context.js';
+import { useStore, store, services } from '../context.js';
 import { PlotStack } from '../plot/stack.js';
 import { FREQ_PRESETS } from '../plot/data.js';
 import { MicMeter } from './meter.js';
@@ -36,6 +36,19 @@ export function RunMonitor() {
   const last = mo?.blocks?.at(-1) || null;
   const B = last?.blocks ?? pr?.blocks ?? session.setup.blocks;
   const final = phase === 'review' && pending ? pending.measurement : null;
+  // §11 / U2: in review, the take this run would replace (same position) as a dashed "previous take" reference
+  const prevId = useStore((s) => {
+    if (!final) return null;
+    const olds = Object.values(s.measurements || {}).filter((x) => x.positionId === final.positionId && x.id !== final.id);
+    olds.sort((x, y) => String(y.createdAt).localeCompare(String(x.createdAt)));
+    return olds[0]?.id ?? null;
+  });
+  const [prev, setPrev] = useState(null);
+  useEffect(() => {
+    let on = true; setPrev(null);
+    if (prevId && services.db) services.db.measurements.get(prevId).then((m) => { if (on) setPrev(m || null); }).catch(() => {});
+    return () => { on = false; };
+  }, [prevId]);
 
   const series = useMemo(() => {
     if (!eng) return [];
@@ -45,6 +58,12 @@ export function RunMonitor() {
       for (const ch of final.channels) {
         const c = channelCurves(eng.display, final, ch, { fHz, smoothing: '1/6', micCal });
         out.push({ id: `final-${ch.out}`, role: 'final', channelRole: ch.role, source: 'measurement', x: fHz, y: c.magDb, snr: c.snrDb || undefined, label: `${ch.role} final` });
+      }
+      if (prev && prev.channels) for (const ch of prev.channels) {
+        try {
+          const c = channelCurves(eng.display, prev, ch, { fHz, smoothing: '1/6', micCal });
+          out.push({ id: `prev-${ch.out}`, role: 'previous-take', channelRole: ch.role, source: 'measurement', x: fHz, y: c.magDb, label: `${ch.role} previous take` });
+        } catch { /* an old record without the fields this needs: no overlay */ }
       }
       return out;
     }
@@ -57,7 +76,7 @@ export function RunMonitor() {
       out.push({ id: `int-${out_}`, role: 'interim', alpha: lab.alpha, channelRole: role, source: 'measurement', x: mo.grid, y: mag, snr: last.block >= 2 ? d.snrDb : undefined, label: `${ch ? ch.name : role}` });
     }
     return out;
-  }, [eng, last, final, micCal, mo && mo.grid]);
+  }, [eng, last, final, micCal, mo && mo.grid, prev]);
   const panels = useMemo(() => (series.length ? [{ id: 'sep', kind: 'mag', height: 1, series,
     overlays: final ? [] : [{ type: 'xband', x0: 10000, x1: 24000, hatch: 'rgba(226,192,57,0.18)', label: 'preliminary' }] }] : []), [series, final]);
 
@@ -76,7 +95,7 @@ export function RunMonitor() {
           <span class="rm-tabs">${['Phase', 'Group delay', 'IR'].map((t) => html`<button type="button" class="chip-toggle mini" aria-disabled="true" data-tip="term.interim-result"
             data-tip-reason=${final ? 'See them in Analyze after Keep.' : 'Available when the run is analysed.'}>${t}</button>`)}</span></div>
         ${learning ? html`<div class="learn-caption">Each speaker's response, pulled apart from the mix. It gets steadier with every block.</div>` : null}
-        <div class="plot-area rm-plot">${panels.length ? html`<${PlotStack} panels=${panels} xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${!!final || (last && last.block >= 2)}
+        <div class=${`plot-area rm-plot${final ? ' rm-final' : ''}`} key=${final ? 'final' : 'interim'}>${panels.length ? html`<${PlotStack} panels=${panels} xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${!!final || (last && last.block >= 2)}
             heading="Separated per driver" readoutNote=${final ? 'final' : last ? `block ${last.block}/${B}` : ''} testid="run-monitor-plot" />`
           : html`<div class="rm-empty dim"><span class="spinner"></span> ${eta !== null && phase === 'playing' ? html`Separating after block 1 — <span class="num">${clock(eta)}</span>` : phase === 'countdown' ? 'Starts soon…' : 'Waiting for the first block…'}</div>`}</div>
         <${Convergence} mo=${mo} chans=${chans} B=${B} learning=${learning} />

@@ -209,6 +209,8 @@ export const GLOSSARY = {
 /* glossary:end */
 
 export const UI_TIPS = {
+  'nav.dashboard': { group: 'App', title: 'Dashboard', short: 'The monitor dock, maximised: SPL, meters, status, live spectrum, response. Plays nothing.', why: 'Shows the large SPL figure, the mic spectrum, the design response and the positions at once.', keys: '0' },
+  'ctl.y-window': { group: 'Design', title: 'Y range', short: 'Fit the axis to the curves, or show a fixed 20, 30 or 50 dB window.' },
   'ctl.manual-alignment': { group: 'Design', title: 'Manual alignment', short: 'Set a driver’s delay and polarity yourself; the design then skips the scan for it.', why: 'Needed when the valid band near the crossover is too narrow to scan (tweeter protection high-pass).' },
   // App shell (ux-spec §1.1, §1.2). Texts by worker-ui, pending UX review.
   'nav.setup': { group: 'App', title: 'Setup', short: 'Devices, channel map, calibration, safety check, level and room noise.', keys: '1' },

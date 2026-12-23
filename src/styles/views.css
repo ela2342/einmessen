@@ -210,3 +210,7 @@ kbd.micro { font-family: var(--font-num); font-size: 9.5px; color: var(--text-mi
 .issue-action .warn { color: var(--warn); } .issue-action .err { color: var(--error); }
 .manual-row { flex-wrap: wrap; }
 .manual-row .scan-ref { flex-basis: 100%; padding-left: var(--sp-4); }
+/* §11.3: the final result replaces the interim one in one visible step (300 ms crossfade; none with reduced motion) */
+.rm-final { animation: rm-final-in 300ms ease-out; }
+@keyframes rm-final-in { from { opacity: .35; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .rm-final { animation: none; } }

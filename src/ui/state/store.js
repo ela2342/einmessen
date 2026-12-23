@@ -33,7 +33,7 @@ export const ROUTES = ['setup', 'measure', 'analyze', 'design', 'export'];
 export function parseRoute(hash) {
   const m = /^#\/?([a-z]*)/.exec(hash || '');
   const r = m ? m[1] : '';
-  return ROUTES.includes(r) ? r : '';
+  return ROUTES.includes(r) || r === 'dashboard' ? r : '';   // dashboard (ux-spec §10.2): '0', not a numbered step
 }
 
 export function initialState() {

@@ -40,7 +40,7 @@ function PositionMenu({ p, onClose }) {
   </div>`;
 }
 
-function PositionList() {
+export function PositionList() {
   const session = useStore((s) => s.session);
   const measurements = useStore((s) => s.measurements);
   const active = useStore((s) => s.measure.activePositionId);

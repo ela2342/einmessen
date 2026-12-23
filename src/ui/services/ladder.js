@@ -154,3 +154,18 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
 
   return { run, stop, plannedInfo, current, invalidate };
 }
+
+/**
+ * The step that is playing NOW, from the ladder state (current = the last completed step of an output).
+ * → { out, step (0-based), levelDbfs } or null.
+ */
+export function ladderNow(l, outs) {
+  if (!l || !l.current || !(l.steps || []).length) return null;
+  let { out, step } = l.current;
+  if (step >= l.steps.length) {   // this output is done: the next one starts at its first step
+    const i = outs.indexOf(out);
+    if (i < 0 || i + 1 >= outs.length) return null;
+    out = outs[i + 1]; step = 0;
+  }
+  return { out, step, levelDbfs: l.steps[step] };
+}

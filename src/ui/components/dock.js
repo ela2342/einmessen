@@ -3,12 +3,16 @@
 import { html } from '../html.js';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { useStore, services, setUi, store } from '../context.js';
-import { Button } from './ui.js';
+import { Button, KV } from './ui.js';
+import { MicMeter } from './meter.js';
+import { PositionList } from '../views/measure.js';
 import { PlotStack } from '../plot/stack.js';
 import { FREQ_PRESETS } from '../plot/data.js';
-import { num, hhmm } from '../format.js';
+import { num, hhmm, int, ms as fmtMs } from '../format.js';
 import { subscribeLive, limitedBands, splLabels } from '../services/live.js';
 import { engine } from '../services/engine.js';
+import { ladderNow } from '../services/ladder.js';
+import { channelCurves } from '../analyze/compute.js';
 import { chClass } from '../state/selectors.js';
 
 const SLOTS = ['ls', 'leq', 'peak'];
@@ -16,6 +20,16 @@ const SLOTS = ['ls', 'leq', 'peak'];
 /** Context series per view (ux-spec §12.4); design curves are `source: 'design'` (already calibrated). */
 function contextFor(st) {
   const route = st.route;
+  if (route === 'dashboard') {   // §10.2.5 response panel: measured avg (thin), predicted (bold), target (dashed)
+    const id = st.design.selectedId || (st.session?.designIds || []).find((x) => st.designs?.[x]?.result);
+    const r = id ? st.designs?.[id]?.result : null;
+    if (!r?.grid?.f) return null;
+    const out = [];
+    if (r.curves?.target) out.push({ id: 'd-target', role: 'target', channelRole: 'target', source: 'design', x: r.grid.f, y: r.curves.target });
+    for (const [role, y] of Object.entries(r.curves?.measured || {})) out.push({ id: `d-m-${role}`, role: 'before', channelRole: role, source: 'design', x: r.grid.f, y, label: `${role} measured avg` });
+    if (r.curves?.predictedAverage) out.push({ id: 'd-pred', role: 'prediction', channelRole: 'sum', source: 'design', x: r.grid.f, y: r.curves.predictedAverage, label: `${st.designs[id].label} predicted` });
+    return { label: `Design ${st.designs[id].label}`, series: out, designId: id };
+  }
   if (route === 'design' || route === 'export') {
     const ids = route === 'design' ? [st.design.selectedId, st.design.compareId].filter(Boolean) : (st.session?.designIds || []);
     const out = [];
@@ -50,7 +64,14 @@ function SplBlock({ live, size }) {
   const big = slm ? slm[slot] : null;
   const others = SLOTS.filter((x) => x !== slot);
   const clip = slm?.clipAt;
-  const run = a.playing ? (a.playing.kind === 'measure' ? `● RUN ${a.playing.label.replace(/^Measure /, '')}` : `● ${a.playing.label}`) : null;
+  const lad = useStore((s) => (s.audio.playing?.kind === 'ladder' ? s.ladder : null));
+  const chs = useStore((s) => s.session?.setup?.channels || []);
+  const now = lad ? ladderNow(lad, chs.map((c) => c.out)) : null;
+  const ladName = now ? (chs.find((x) => x.out === now.out) || {}).name : null;
+  // ux-spec §5.6 dock: "● Ladder Sub · −41 dBFS · step 4/6"
+  const run = !a.playing ? null : a.playing.kind === 'measure' ? `● RUN ${a.playing.label.replace(/^Measure /, '')}`
+    : a.playing.kind === 'ladder' && now ? `● Ladder ${ladName || ''} · ${num(now.levelDbfs, 0)} dBFS · step ${now.step + 1}/${lad.steps.length}`
+      : `● ${a.playing.label}`;
   return html`<div class="dock-spl" data-testid="dock-spl">
     <div class="spl-label"><span data-tip="term.spl" data-term="term.spl" tabindex="0">${L[slot]}${slot !== 'ls' && slm ? ` since ${hhmm(slm.since)}` : ''}</span>
       ${slot !== 'ls' && open ? html`<button type="button" class="btn quiet small" aria-label="Reset Leq and peak" data-tip="ctl.spl-reset"
@@ -71,11 +92,30 @@ function SplBlock({ live, size }) {
   </div>`;
 }
 
+/** §10.2.3 status tile: output, policy/cap, rate, cal, active variant + latency, design staleness (each line navigates). */
+function DashStatus() {
+  const a = useStore((s) => s.audio);
+  const session = useStore((s) => s.session);
+  const sel = useStore((s) => s.design.selectedId || (s.session?.designIds || [])[0]);
+  const d = useStore((s) => (sel ? s.designs?.[sel] : null));
+  const cal = useStore((s) => s.micCal);
+  const go = (r) => () => { location.hash = `#/${r}`; };
+  const lat = d?.result ? (d.result.latencyMaxMs ?? (typeof d.result.latencyMs === 'number' ? d.result.latencyMs : null)) : null;
+  const stale = d && services.design && services.design.isStale ? services.design.isStale(d.id) : false;
+  return html`<div class="dash-status small">
+    <button type="button" class="dash-line" data-tip="term.dbfs-rms" onClick=${go('setup')}>${a.playing ? html`<span class="live">● PLAYING · ${a.playing.label}</span>` : '○ Output off'} <span class="dim">· ${a.governor.policy === 'strict' ? 'strict' : 'owner unlock'} · cap ${num(a.governor.capDbfs, 0)}</span></button>
+    <button type="button" class="dash-line" data-tip="term.sample-rate" onClick=${go('setup')}>${a.openInfo ? `${int(a.openInfo.sampleRate)} Hz` : 'audio closed'} · Cal ${cal && session.setup.micCalId === cal.id ? '✓' : '—'}</button>
+    <button type="button" class="dash-line" data-tip="term.variant" onClick=${go('design')}>${d ? `Variant ${d.label}${lat !== null ? ` · latency ${fmtMs(lat)}` : ''}` : 'No variant yet'}</button>
+    <button type="button" class="dash-line" data-tip="term.variant" onClick=${go('design')}>${!d?.result ? 'Design —' : stale ? html`<span class="warn">Design ↻ stale</span>` : html`<span class="ok">Design ✓ current</span>`}</button>
+  </div>`;
+}
+
 export function Dock() {
   const size = useStore((s) => s.ui.dockSize || (typeof window !== 'undefined' && window.innerHeight >= 820 ? 'normal' : 'strip'));
   const open = useStore((s) => s.audio.status === 'open');
   const adapterKind = useStore((s) => s.audio.adapterKind);
   const hasSession = useStore((s) => !!s.session);
+  const route = useStore((s) => s.route);
   const ctxKey = useStore((s) => `${s.route}|${s.design.selectedId}|${s.design.compareId}|${Object.keys(s.designs || {}).length}|${(s.session?.designIds || []).join(',')}|${Object.values(s.designs || {}).map((d) => d.result?.createdAt).join(',')}`);
   const [live, setLive] = useState(null);
   const splSetting = useStore((s) => s.ui.spl || SPL_DEFAULT);
@@ -90,7 +130,31 @@ export function Dock() {
     document.addEventListener('visibilitychange', vis);
     return () => { sub.unsubscribe(); services.live = null; document.removeEventListener('visibilitychange', vis); };
   }, [open, adapterKind, splSetting.weighting, splSetting.time]);
-  const ctx = useMemo(() => contextFor(store.get()), [ctxKey]);
+  // §12.4 Measure, idle: the last take of the selected position, per driver (1/6 oct), as the context lane
+  const takeId = useStore((s) => {
+    if (s.route !== 'measure' || s.measure.phase !== 'idle') return null;
+    const pid = s.measure.activePositionId;
+    const ms = Object.values(s.measurements || {}).filter((m) => m.positionId === pid);
+    ms.sort((x, y) => String(y.createdAt).localeCompare(String(x.createdAt)));
+    return ms[0]?.id ?? null;
+  });
+  const [takeCtx, setTakeCtx] = useState(null);
+  const micCalT = useStore((s) => (s.micCal && s.session && s.micCal.id === s.session.setup.micCalId ? s.micCal : null));
+  useEffect(() => {
+    let on = true; setTakeCtx(null);
+    if (!takeId || !services.db) return undefined;
+    Promise.all([services.db.measurements.get(takeId), engine()]).then(([m, e]) => {
+      if (!on || !m || !e || !m.channels) return;
+      const fHz = e.display.logGrid(20, 20000, 48);
+      const series = m.channels.map((ch) => {
+        try { const c = channelCurves(e.display, m, ch, { fHz, smoothing: '1/6', micCal: micCalT }); return { id: `take-${ch.out}`, role: 'average', channelRole: ch.role, source: 'measurement', x: fHz, y: c.magDb, label: `${ch.role} ${m.positionId}` }; } catch { return null; }
+      }).filter(Boolean);
+      if (series.length) setTakeCtx({ label: `last take ${m.positionId}`, series });
+    }).catch(() => {});
+    return () => { on = false; };
+  }, [takeId, micCalT && micCalT.id]);
+  const ctx0 = useMemo(() => contextFor(store.get()), [ctxKey]);
+  const ctx = ctx0 || takeCtx;
   const micCal = useStore((s) => (s.micCal && s.session && s.micCal.id === s.session.setup.micCalId ? s.micCal : null));
   useEffect(() => { const l = services.live; if (l && l.setMicCal) { try { l.setMicCal(micCal || null); } catch { /* cal is display-only */ } } }, [micCal, live && live.source]);
   const runStimulus = useStore((s) => (s.measure.phase === 'playing' || s.measure.phase === 'countdown' ? s.measure.monitor?.stimulus : null));
@@ -98,9 +162,10 @@ export function Dock() {
   const pinkKey = useStore((s) => {
     const pl = s.audio.playing;
     if (!pl || !['levelCheck', 'identify', 'ladder'].includes(pl.kind)) return null;
-    const cur = pl.kind === 'ladder' ? s.ladder?.current : null;
+    const cur = pl.kind === 'ladder' ? ladderNow(s.ladder, (s.session?.setup?.channels || []).map((c) => c.out)) : null;
+    if (pl.kind === 'ladder' && !cur) return null;
     const out = cur ? cur.out : pl.outs[0];
-    const lvl = cur ? cur.levelDbfs ?? (s.ladder?.steps || [])[cur.step] : pl.levelDbfs;
+    const lvl = cur ? cur.levelDbfs : pl.levelDbfs;
     const ch = (s.session?.setup?.channels || []).find((c) => c.out === out);
     return Number.isFinite(lvl) ? `${out}|${lvl}|${ch?.stimulusHpHz ?? ''}` : null;
   });
@@ -148,6 +213,27 @@ export function Dock() {
   const panels = useMemo(() => (ctx ? [{ id: 'ctx', kind: 'mag', height: 1, window: 30, series: ctx.series }] : []), [ctx]);
   if (!hasSession) return null;
   const setSize = (v) => { setUi({ dockSize: v }); services.db && services.db.setSetting('dockSize', v); };
+  if (route === 'dashboard') {
+    const livePlot = open && livePanels.length ? html`<${PlotStack} panels=${livePanels.map((p) => ({ ...p, height: 1 }))} xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${false} syncKey="dash" heading="RTA" testid="dash-rta" />`
+      : html`<div class="lane-empty dim small">${open ? 'Waiting for the live spectrum…' : 'Audio not open — open it in Setup to see SPL and the live spectrum. The dashboard plays nothing.'}</div>`;
+    const respPlot = ctx ? html`<${PlotStack} panels=${panels} xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${false} syncKey="dash" heading="Response" testid="dash-response" />`
+      : html`<div class="lane-empty dim small">No design yet — the response (measured, predicted, target) appears here after Design.</div>`;
+    return html`<section class="dock max dashboard" aria-label="Dashboard" data-testid="dashboard">
+      <div class="dash-tiles">
+        <div class="dash-tile spl-tile"><${SplBlock} live=${live} size="max" /></div>
+        <div class="dash-tile"><div class="tile-title" data-tip="ctl.mic-meter" tabindex="0">Meters</div><${MicMeter} />
+          <div class="dim small" data-tip="term.programme-input" tabindex="0">Programme input: not configured</div></div>
+        <div class="dash-tile"><div class="tile-title" data-tip="term.monitor-dock" tabindex="0">Status</div><${DashStatus} /></div>
+      </div>
+      <div class="dash-body">
+        <div class="dash-plots">
+          <div class="dash-panel"><div class="tile-title"><span data-tip="term.rta" tabindex="0">FFT RTA</span> <span class="dim small">1/3 oct · Slow · dBFS</span></div><div class="dash-plot">${livePlot}</div></div>
+          <div class="dash-panel"><div class="tile-title"><span data-tip="term.context-lane" tabindex="0">Response</span> <span class="dim small">${ctx ? ctx.label : ''}</span></div><div class="dash-plot">${respPlot}</div></div>
+        </div>
+        <aside class="dash-positions" aria-label="Positions"><${PositionList} /></aside>
+      </div>
+    </section>`;
+  }
   return html`<section class=${`dock ${size}`} aria-label="Monitor dock" data-testid="dock" data-size=${size}>
     <${SplBlock} live=${live} size=${size} />
     <div class="dock-pane">

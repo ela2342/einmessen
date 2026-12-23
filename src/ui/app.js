@@ -63,6 +63,7 @@ export function onGlobalKey(e) {
   if (e.key === '?') { e.preventDefault(); const k = tips && tips.currentKey(); setUi({ help: k ? { tab: 'glossary', key: k } : st.ui.help ? null : { tab: 'glossary', key: null } }); return; }
   if (st.ui.overlay) return;
   if (/^[1-5]$/.test(e.key) && st.session && !e.shiftKey) { location.hash = `#/${ROUTES[Number(e.key) - 1]}`; return; }
+  if (e.key === '0' && st.session && !e.shiftKey) { location.hash = '#/dashboard'; return; }   // §10.2: the dock maximised
   const w = window.innerWidth;
   if (dockKey(e)) { e.preventDefault(); return; }
   if (st.route === 'analyze' && !e.ctrlKey && !e.metaKey && analyzeKey(e)) { e.preventDefault(); return; }
@@ -119,10 +120,11 @@ function App() {
   const hasSession = useStore((s) => !!s.session);
   const showGuide = useStore((s) => !!s.session && !s.ui.guideDismissed);
   const booted = useStore((s) => !!s.ui.booted);
-  return html`<div class=${`app${showGuide ? '' : ' no-guide'}`}>
+  const dash = hasSession && route === 'dashboard';   // D-041: the dashboard IS the monitor dock, maximised (no second copy)
+  return html`<div class=${`app${showGuide ? '' : ' no-guide'}${dash ? ' route-dashboard' : ''}`}>
     <${TopBar} />
     <div><${Guide} /><${Banner} /></div>
-    ${hasSession && route ? html`<${Workspace} route=${route} />` : booted ? html`<${Landing} />` : html`<div class="boot" aria-busy="true"></div>`}
+    ${dash ? null : hasSession && route ? html`<${Workspace} route=${route} />` : booted ? html`<${Landing} />` : html`<div class="boot" aria-busy="true"></div>`}
     <${Dock} />
     <${StatusBar} />
     <${HelpPanel} />

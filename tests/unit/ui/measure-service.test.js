@@ -185,3 +185,12 @@ test('shortWhat: engine ladderCheck reasons → short chip text', async () => {
   assert.equal(shortWhat('ladder older than 30 min: run it again'), 'older than 30 min');
   assert.equal(shortWhat('output 3 was not part of the ladder'), 'output 3 not in the ladder');
 });
+
+test('§5.6 dock: ladderNow gives the step playing now (next output after the last step)', async () => {
+  const { ladderNow } = await import('../../../src/ui/services/ladder.js');
+  const steps = [-50, -45, -40, -35];
+  assert.deepEqual(ladderNow({ steps, current: { out: 0, step: 0 } }, [0, 1, 2]), { out: 0, step: 0, levelDbfs: -50 });
+  assert.deepEqual(ladderNow({ steps, current: { out: 0, step: 2 } }, [0, 1, 2]), { out: 0, step: 2, levelDbfs: -40 });
+  assert.deepEqual(ladderNow({ steps, current: { out: 0, step: 4 } }, [0, 1, 2]), { out: 1, step: 0, levelDbfs: -50 });
+  assert.equal(ladderNow({ steps, current: { out: 2, step: 4 } }, [0, 1, 2]), null);
+});

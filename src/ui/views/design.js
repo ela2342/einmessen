@@ -150,7 +150,7 @@ function targetPanels(r, rB) {
 }
 
 /** Prediction panel "Prediction (summed per input)": per-position thin, predicted average bold, target dashed. */
-function predictionPanels(r, rB, showBefore) {
+function predictionPanels(r, rB, showBefore, windowDb = null) {
   if (!r?.grid?.f) return [];
   const f = r.grid.f, c = r.curves || {};
   const s = [];
@@ -160,7 +160,8 @@ function predictionPanels(r, rB, showBefore) {
   if (showBefore) for (const [role, y] of Object.entries(c.measured || {})) s.push({ id: `pm-${role}`, role: 'before', channelRole: role, source: 'design', x: f, y, label: `${role} before`, validFromHz: validFromFor(r, role) });
   if (rB?.curves?.predictedAverage && rB.grid?.f) s.push({ id: 'pavgB', role: 'compare', channelRole: 'sum', source: 'design', x: rB.grid.f, y: rB.curves.predictedAverage, label: 'B predicted avg' });
   // UX: fit around data + target (≥ 20 dB, 5 dB steps), from all series of the panel → stable while toggling traces
-  const yRange = fitWindow(s.map((x) => x.y), { xs: f, xRange: [20, 20000] }) || undefined;
+  let yRange = fitWindow(s.map((x) => x.y), { xs: f, xRange: [20, 20000] }) || undefined;
+  if (yRange && windowDb) yRange = [yRange[1] - windowDb, yRange[1]];   // UX P1: fixed 20/30/50 dB window from the fitted top
   return s.length > 1 ? [{ id: 'pred', kind: 'mag', height: 1, series: s, yRange }] : [];
 }
 
@@ -207,7 +208,8 @@ function DesignMain() {
   const r = designs[sel]?.result, rB = cmp ? designs[cmp]?.result : null;
   const [showBefore, setShowBefore] = useState(false);
   const tPanels = useMemo(() => targetPanels(r, rB), [r, rB]);
-  const pPanels = useMemo(() => predictionPanels(r, rB, showBefore), [r, rB, showBefore]);
+  const [predWin, setPredWin] = useState(null);   // null = auto-fit
+  const pPanels = useMemo(() => predictionPanels(r, rB, showBefore, predWin), [r, rB, showBefore, predWin]);
   if (n < 3) {
     return html`<${Empty} icon="◇" line=${`Design needs at least 3 positions (you have ${n}). 5–7 recommended.`}
       action=${html`<${Button} kind="primary" tip="nav.measure" onClick=${() => { location.hash = '#/measure'; }}>Go to Measure</${Button}>`} />`;
@@ -247,7 +249,9 @@ function DesignMain() {
       <div class="plot-area"><${PlotStack} panels=${tPanels} xRange=${range.r} resetRange=${FREQ_PRESETS[range.k] || FREQ_PRESETS.full} syncKey="design"
         onXRange=${(rr) => setRange({ k: null, r: rr })} fade=${false} computing=${status === 'running'} stale=${services.design.isStale(sel)} heading="Target and correction" testid="design-plot" /></div>
       ${pPanels.length ? html`<div class="plot-title small"><b data-tip="term.prediction" tabindex="0">Prediction</b> <span class="dim">(summed per input, e.g. L+Sub)</span>
-        <label class="small" data-tip="ctl.show-before"><input type="checkbox" checked=${showBefore} onChange=${(e) => setShowBefore(e.target.checked)} /> measured before</label></div>
+        <label class="small" data-tip="ctl.show-before"><input type="checkbox" checked=${showBefore} onChange=${(e) => setShowBefore(e.target.checked)} /> measured before</label>
+        <div class="segmented mini" role="group" aria-label="Prediction y range">${[[null, 'Fit'], [20, '20'], [30, '30'], [50, '50 dB']].map(([v, l]) => html`<button type="button"
+          aria-pressed=${predWin === v} data-tip="ctl.y-window" data-tip-value=${v ? `Fixed ${v} dB window` : 'Fit to data and target (≥ 20 dB, 5 dB steps)'} onClick=${() => setPredWin(v)}>${l}</button>`)}</div></div>
       <div class="plot-area"><${PlotStack} panels=${pPanels} xRange=${range.r} resetRange=${FREQ_PRESETS[range.k] || FREQ_PRESETS.full} syncKey="design"
         onXRange=${(rr) => setRange({ k: null, r: rr })} fade=${false} computing=${status === 'running'} heading="Prediction" testid="design-prediction" /></div>` : null}
     </div>` : html`<${Empty} icon="◌" line=${status === 'running' ? 'Computing…' : 'Not computed yet.'} />`}
