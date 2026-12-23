@@ -64,7 +64,7 @@ export function LadderBlock() {
   const warnDriver = (w) => {
     const outs = lad.result && lad.result.warningOuts && Array.isArray(lad.result.warningOuts[w]) ? lad.result.warningOuts[w] : [];
     const names = outs.map((o) => (chans.find((c) => c.out === o) || {}).name).filter(Boolean);
-    return names.length ? names.join(', ') : chans.length === 1 ? chans[0].name : 'A speaker';
+    return names.length ? names : chans.length === 1 ? [chans[0].name] : [];
   };
   const armed = store.get().audio.governor.armed === true;
   return html`<div class="ladder" data-testid="ladder" data-phase=${lad.phase}>

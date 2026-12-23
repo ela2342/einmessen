@@ -156,6 +156,17 @@ export function nextGuide(state) {
     return { text: s.setup?.levelLadder ? 'Next: repeat the level ladder.' : 'Next: run the level ladder.',
       why: 'Before measuring, each speaker rises slowly from −50 dBFS while the mic checks it follows.', action: go('setup', 'Go to Setup') };
   }
+  // ux-spec §10.3.1: "Do this next" per scenario changes only these texts (never the data); S1 = the full setup below
+  const scenario = state.ui?.guideScenario || 'S1';
+  if (scenario === 'S2') {   // quick re-check: measure the MLP again, compare with the stored take, redesign only if needed
+    const mlp = (s.positions || []).find((p) => p.isMlp) || (s.positions || [])[0];
+    if (mlp && state.measure?.lastRun?.positionId === mlp.id) return { text: `Next: compare the new take of ${mlp.id} with the previous one in Analyze; redesign only if it changed.`,
+      why: 'Same room, same PA: if the head position still matches, the filters still fit.', action: go('analyze', 'Go to Analyze') };
+    if (mlp) return { text: `Next: re-measure the head position (${mlp.id}) to compare with the stored take.`,
+      why: 'One position is enough to see whether anything in the room or the PA changed.', action: go('measure', 'Go to Measure') };
+  }
+  if (scenario === 'S3') return { text: 'Next: load the exported filters into your processor, then run Verify (Measure → Verify).',
+    why: 'Verify measures through the loaded filters and compares the result with the prediction.', action: go('measure', 'Go to Measure') };
   const todo = [...(s.positions || [])].sort((x, y) => x.order - y.order).filter((p) => !p.excluded && !done.has(p.id));
   if (!s.positions?.length || todo.length) {
     const p = todo[0];

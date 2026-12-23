@@ -293,9 +293,16 @@ export function bandLabel(b) {
 }
 
 /** E-70c non-stopping ladder warnings (r.warnings), ux-spec v1.47 §5.6; `driver` fills silent-at-start. */
-export function ladderWarningText(code, driver = 'A speaker') {
+/** "Main L", "Main L and Sub", "Main L, Main R and Sub" (ux-spec v1.54). */
+export function joinNames(names = []) {
+  const n = (names || []).filter(Boolean);
+  return n.length <= 1 ? (n[0] || '') : `${n.slice(0, -1).join(', ')} and ${n[n.length - 1]}`;
+}
+export function ladderWarningText(code, drivers = []) {
+  const list = Array.isArray(drivers) ? drivers.filter(Boolean) : [drivers].filter(Boolean);
+  const who = list.length ? joinNames(list) : 'A speaker', plural = list.length > 1;
   if (code === 'noisy-room') return "! The room isn't quiet (music or talking?). einmessen now checks the rise more strictly and may stop. Pause the noise for a clean result.";
-  if (code === 'silent-at-start') return `ⓘ ${driver} isn't audible yet at the start level (−50 dBFS). That's normal for quiet setups; the ramp goes on and checks again at −40.`;
+  if (code === 'silent-at-start') return `ⓘ ${who} ${plural ? "aren't" : "isn't"} audible yet at the start level (−50 dBFS). That's normal for quiet setups; the ramp goes on and checks again at −40.`;
   return String(code);
 }
 

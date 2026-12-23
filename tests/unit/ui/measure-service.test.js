@@ -290,6 +290,8 @@ test('E-70c ladder texts (ux-spec v1.47 §5.6): stop codes carry their numbers; 
   assert.equal(L.ladderVerdictText({ verdict: 'ladder-nonlinear' }).text, '✕ not in step');
   assert.equal(L.ladderVerdictText(undefined), null);
   assert.match(L.ladderWarningText('silent-at-start', 'Sub'), /^ⓘ Sub isn't audible yet at the start level \(−50 dBFS\)/);
+  assert.match(L.ladderWarningText('silent-at-start', ['Main L', 'Main R', 'Sub']), /^ⓘ Main L, Main R and Sub aren't audible yet/);
+  assert.match(L.ladderWarningText('silent-at-start', []), /^ⓘ A speaker isn't audible yet/);
   assert.match(L.ladderWarningText('noisy-room'), /^! The room isn't quiet/);
   assert.match(L.referenceResetText({ out: 2, by: 'chain-too-quiet' }, nameOf), /^ⓘ Sub: the comparison with the previous session was reset \(because the chain was too quiet\)/);
 });

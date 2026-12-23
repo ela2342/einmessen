@@ -278,7 +278,11 @@ function monitorShown(meas) {
   return !!meas.monitor && (running || meas.phase === 'review' || !!meas.monitor.stopped);
 }
 
-function RunPanel() {
+/**
+ * The one set of start rules for a measurement (§5.3/§5.5): Measure's start button and the dashboard's re-measure button
+ * both use it, so neither can bypass the safety check, the ladder or the confirmed level (the engine checks again).
+ */
+function useMeasureStart() {
   const session = useStore((s) => s.session);
   const meas = useStore((s) => s.measure);
   useStore((s) => `${s.audio.status}|${s.audio.governor.armed}|${!!s.audio.playing}|${!!s.audio.countdown}|${s.session.setup.levelDbfsRms}`);
@@ -289,6 +293,32 @@ function RunPanel() {
   const lad = useLadderStatus();
   const why = !p ? 'Choose a position first.' : services.audio.blockReason({ outs: chans.map((c) => c.out), kind: 'measure' })
     || (lad && lad.state !== 'ok' ? lad.reason : null) || (durS === null ? 'The measurement engine is not ready.' : null);
+  const run = async () => { const r = await services.measure.start(p.id); if (!r.ok) store.set((s) => ({ ...s, measure: { ...s.measure, errors: { ...s.measure.errors, [p.id]: { code: 'refused', message: r.reason } } } })); };
+  return { session, meas, durS, p, chans, why, run };
+}
+
+/** ux-spec §10.2.6 (P1): the dashboard's labelled re-measure button; same rules as Measure, compact progress, result in Measure. */
+export function RemeasureButton() {
+  const { session, meas, durS, p, chans, why, run } = useMeasureStart();
+  if (!session.positions.length) return null;
+  const running = meas.phase === 'countdown' || meas.phase === 'playing' || meas.phase === 'analysing';
+  const err = p ? meas.errors[p.id] : null;
+  const label = html`Re-measure ${p ? p.id : '—'} · ${chans.map((c) => c.name).join(' ')} · <span class="num">${num(session.setup.levelDbfsRms, 0)}</span> dBFS · <span class="num">${durS !== null ? Math.round(durS) : '—'}</span> s`;
+  const frac = meas.progress && meas.progress.totalS > 0 && Number.isFinite(meas.progress.elapsedS) ? Math.min(1, meas.progress.elapsedS / meas.progress.totalS) : null;
+  return html`<div class="dash-remeasure panel-pad" data-testid="dash-remeasure" data-phase=${meas.phase}>
+    ${running ? html`<div class="small" role="status"><span class="live-dot" aria-hidden="true">●</span> ${meas.phase === 'analysing' ? 'Analysing' : meas.phase === 'countdown' ? 'Starting' : 'Measuring'} ${p ? p.id : ''}
+        ${frac !== null ? html`<span class="num"> · ${Math.round(frac * 100)} %</span>` : null} <span class="dim">· Esc stops</span></div>
+      ${frac !== null ? html`<div class="dash-progress" aria-hidden="true"><span style=${`width:${Math.round(frac * 100)}%`}></span></div>` : null}`
+    : meas.phase === 'review' ? html`<div class="small">Result ${meas.pendingResult?.measurement?.positionId || ''} ready.
+        <${Button} kind="primary small" tip="nav.measure" testid="dash-open-result" onClick=${() => { location.hash = '#/measure'; }}>Open the result in Measure</${Button}></div>`
+    : html`<${StartButton} kind="" label=${label} reason=${why} tip="ctl.measure-start" testid="dash-remeasure-start"
+        value=${durS !== null ? `Multi-noise on ${chans.map((c) => `ch ${c.out + 1}`).join(', ')}, ${num(session.setup.levelDbfsRms, 1)} dBFS RMS per channel, ${num(durS, 1)} s` : undefined} run=${run} />`}
+    ${err && !running ? html`<${Msg} kind="error" text=${err.code === 'level-above-confirmed' ? levelAboveText(err) : err.code === 'refused' ? err.message : `Measurement ${p.id} failed: ${codeText(err.code, err)}`} />` : null}
+  </div>`;
+}
+
+function RunPanel() {
+  const { session, meas, durS, p, chans, why, run } = useMeasureStart();
   const label = html`Measure ${p ? p.id : '—'} · ${chans.map((c) => c.name).join(' ')} · <span class="num">${num(session.setup.levelDbfsRms, 0)}</span> dBFS · <span class="num">${durS !== null ? Math.round(durS) : '—'}</span> s`;
   const err = p ? meas.errors[p.id] : null;
   const running = meas.phase === 'countdown' || meas.phase === 'playing' || meas.phase === 'analysing';
@@ -301,7 +331,7 @@ function RunPanel() {
     <div class=${`row start-row${meas.phase === 'countdown' || meas.phase === 'playing' || meas.phase === 'analysing' ? ' hidden' : ''}`}>
       <${StartButton} label=${label} reason=${why} tip="ctl.measure-start" testid="measure-start"
         value=${durS !== null ? `Multi-noise on ${chans.map((c) => `ch ${c.out + 1}`).join(', ')}, ${num(session.setup.levelDbfsRms, 1)} dBFS RMS per channel, ${num(durS, 1)} s` : undefined}
-        run=${async () => { const r = await services.measure.start(p.id); if (!r.ok) store.set((s) => ({ ...s, measure: { ...s.measure, errors: { ...s.measure.errors, [p.id]: { code: 'refused', message: r.reason } } } })); }} />
+        run=${run} />
       <label class="lbl small" data-tip="ctl.start-delay">Start delay</label>
       <select class="select slim" value=${meas.startDelayS} data-tip="ctl.start-delay" aria-label="Start delay" disabled=${meas.phase !== 'idle'}
         onChange=${(e) => store.set((s) => ({ ...s, measure: { ...s.measure, startDelayS: Number(e.target.value) } }))}>

@@ -126,3 +126,27 @@ test('ux-spec v1.51 (BUG-055 landed): the device opens at its own rate; a rate t
   assert.equal(allowedRatesText([44100, 48000, 96000]), '44.1, 48 and 96 kHz');
   assert.equal(allowedRatesText([48000]), '48 kHz');
 });
+
+test('guide scenarios (§10.3.1): S2 quick re-check and S3 verify change only the texts after the shared setup steps', async () => {
+  const { nextGuide } = await import('../../../src/ui/state/selectors.js');
+  const st = (ui = {}, measure = {}) => { const o = open(base()); return { ...o, ladder: { phase: 'done' }, ui: { ...o.ui, ...ui }, measure: { ...o.measure, ...measure } }; };
+  const mlp = base().session.positions.find((p) => p.isMlp).id;
+  assert.match(nextGuide(st()).text, /^Next: place the mic at P1/, 'S1 (default): the full setup flow');
+  const g2 = nextGuide(st({ guideScenario: 'S2' }));
+  assert.equal(g2.text, `Next: re-measure the head position (${mlp}) to compare with the stored take.`); assert.equal(g2.action.route, 'measure');
+  const g3 = nextGuide(st({ guideScenario: 'S2' }, { lastRun: { positionId: mlp } }));
+  assert.match(g3.text, new RegExp(`compare the new take of ${mlp}`)); assert.equal(g3.action.route, 'analyze');
+  assert.match(nextGuide(st({ guideScenario: 'S3' })).text, /run Verify \(Measure → Verify\)/);
+  // before the shared steps are done, every scenario shows the same next step
+  const notOpen = { ...base(), ui: { ...base().ui, guideScenario: 'S3' } };
+  assert.equal(nextGuide(notOpen).text, nextGuide(base()).text);
+});
+
+test('§10.2: the dashboard opens by default only for a complete setup (routing without problems + a kept measurement)', async () => {
+  const { setupComplete } = await import('../../../src/ui/services/session.js');
+  const s = base().session;
+  assert.equal(setupComplete(s, {}), false, 'no measurement yet');
+  assert.equal(setupComplete(s, { m1: { id: 'm1', positionId: 'P1' } }), true);
+  assert.equal(setupComplete({ ...s, setup: { ...s.setup, channels: [] } }, { m1: {} }), false, 'no routing');
+  assert.equal(setupComplete(null, {}), false);
+});

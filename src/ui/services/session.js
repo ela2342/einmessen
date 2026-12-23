@@ -5,6 +5,7 @@ import { exportSession, importSession } from '../../store/index.js';
 import { setIn } from '../state/store.js';
 import { hhmm } from '../format.js';
 import { summarize } from './measure.js';
+import { channelProblems } from '../state/selectors.js';
 
 export const APP_VERSION = '0.1.0';
 const SAVE_DEBOUNCE_MS = 400;
@@ -43,6 +44,14 @@ export function sessionSummary(s) {
   const n = (k, one, many) => `${k} ${k === 1 ? one : many}`;
   return [n(s.positions?.length || 0, 'position', 'positions'), n(s.setup?.channels?.length || 0, 'channel', 'channels'),
     n(s.designIds?.length || 0, 'variant', 'variants')].join(' · ');
+}
+
+/** §10.2: routing set up without problems and at least one kept measurement. */
+export function setupComplete(session, measurements = {}) {
+  if (!session || !(session.setup?.channels || []).length) return false;
+  let problems = [];
+  try { problems = channelProblems(session); } catch { return false; }
+  return problems.length === 0 && Object.keys(measurements || {}).length > 0;
 }
 
 export function createSessionService({ store, db, toast, download, onOpened = () => {} }) {
@@ -116,7 +125,9 @@ export function createSessionService({ store, db, toast, download, onOpened = ()
     store.set((st) => ({ ...st, session: loaded.session, measurements, designs, traces, ladder: st.ladder && st.ladder.phase === 'running' ? st.ladder : { phase: 'idle' }, design: { ...st.design, selectedId: loaded.session.activeDesignId || loaded.session.designIds?.[0] || null, compareId: null, variants: {} }, measure: { ...st.measure, phase: 'idle', pendingResult: null, lastRun: null, activePositionId: null }, ui: { ...st.ui, savedAt: loaded.session.updatedAt } }));
     onOpened();
     await db.setSetting('lastSessionId', id);
-    if (!location.hash || location.hash === '#/' || location.hash === '#') location.hash = '#/setup';
+    // ux-spec §10.2: the dashboard is the default view when a session with a complete setup opens (routing without
+    // problems and at least one kept measurement), otherwise Setup; an explicit route in the URL always wins
+    if (!location.hash || location.hash === '#/' || location.hash === '#') location.hash = setupComplete(loaded.session, measurements) ? '#/dashboard' : '#/setup';
   }
 
   function close() {

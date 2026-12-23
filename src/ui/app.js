@@ -128,7 +128,17 @@ function Guide() {
   return html`<div class=${`guide${learning ? ' two' : ''}`} data-testid="guide"><span class="label" data-tip="ctl.guide" tabindex="0">Next</span>
     <span class="text" data-tip=${learning && guide.why ? 'ctl.guide' : undefined} data-tip-value=${learning && guide.why ? guide.why : undefined}>${guide.text.replace(/^Next: /, '')}${learning ? html`<span class="why dim small">${guide.why}</span>` : null}</span>
     ${guide.action && guide.action.route !== route ? html`<${Button} kind="small" tip="ctl.guide" onClick=${() => { location.hash = `#/${guide.action.route}`; }}>${guide.action.label}</${Button}>` : null}
+    <${ScenarioMenu} />
     <${Button} kind="quiet small" tip="ctl.guide-dismiss" aria-label="Hide guide" onClick=${() => setUi({ guideDismissed: true })}>✕</${Button}></div>`;
+}
+
+/** ux-spec §10.3.1: "Do this next" per scenario: changes only the guidance texts, never the data. */
+const SCENARIOS = [['S1', 'Full setup (S1)'], ['S2', 'Quick re-check (S2)'], ['S3', 'Verify filters (S3)']];
+function ScenarioMenu() {
+  const sc = useStore((s) => s.ui.guideScenario || 'S1');
+  return html`<label class="guide-scenario small" data-tip="ctl.guide"><span class="dim">Do this next:</span>
+    <select class="select slim" value=${sc} aria-label="Do this next" data-tip="ctl.guide" data-testid="guide-scenario" onChange=${(e) => setUi({ guideScenario: e.target.value })}>
+      ${SCENARIOS.map(([k, l]) => html`<option value=${k}>${l}</option>`)}</select></label>`;
 }
 
 // D-051 §15.3: size-dependent defaults (dock strip/normal) follow window resizes; one store update per frame at most
