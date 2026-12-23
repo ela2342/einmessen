@@ -97,7 +97,7 @@ norm = lambda t: " ".join((t or "").replace("’", "'").split())
 def panel_title(page):
     """Rendered title of the dashboard RTA/Diff panel without the chip (innerText: shows the CSS text-transform)."""
     return norm(page.evaluate("""() => { const h = document.querySelector('.diff-head'); if (!h) return null;
-      return [...h.childNodes].filter((n) => !(n.dataset && n.dataset.testid === 'dash-diff')).map((n) => n.innerText ?? n.textContent).join(' '); }"""))
+      return [...h.childNodes].filter((n) => !(n.tagName === 'BUTTON' || (n.querySelector && n.querySelector('button')) || (n.dataset && n.dataset.testid === 'dash-diff'))).map((n) => n.innerText ?? n.textContent).join(' '); }"""))
 
 
 def diff_checks(page):
@@ -196,6 +196,38 @@ def diff_checks(page):
     page.evaluate("location.hash = '#/dashboard'"); page.get_by_test_id("dash-diff").wait_for(state="visible", timeout=10000); page.wait_for_timeout(400)
     check("Diff: closing the programme input disables Diff and restores the RTA", page.get_by_test_id("dash-diff").get_attribute("aria-disabled") == "true"
           and page.get_by_test_id("dash-diff-plot").count() == 0 and "fft rta" in panel_title(page).lower())
+
+
+def diff_stale_check(browser):
+    """§10.2.4 stale chip: '! noise reference out of date: noisy bands may show' + the Setup link. The live worker's ambient
+    is aged by the sim-only ?ambientAgeS=1900 (worker-engine, BUG-044). Until worker-ui's BUG-044 UI side captures the Diff
+    ambient itself, the capture is triggered through the live pipeline (test setup); the chip is then judged in the UI."""
+    page = browser.new_context(viewport={"width": 1280, "height": 900}).new_page()
+    page.goto(f"{BASE}/index.html?audio=sim&simspeed=1&ambientAgeS=1900")
+    page.get_by_test_id("create-session").click(); page.wait_for_url("**#/setup"); assert_sim(page)
+    page.wait_for_function(f"() => ({ENABLED})('open-audio')", timeout=15000); page.get_by_test_id("open-audio").click()
+    page.wait_for_timeout(500)
+    if not page.get_by_test_id("programme-input").count() or not page.get_by_test_id("programme-input").is_visible():
+        page.get_by_test_id("setup-devices").locator(".setup-toggle").click()
+    line = page.evaluate("async () => { const { store } = await import('/src/ui/context.js'); const a = store.get().audio; return a.devices.inputs.find((x) => x.id !== a.selected.inputId && x.label !== a.devices.outputs.find((o) => o.id === a.selected.outputId)?.label)?.id; }")
+    page.get_by_test_id("programme-device").select_option(line)
+    page.get_by_role("group", name="Programme channels").get_by_role("button", name="1", exact=True).click()
+    page.get_by_test_id("programme-open").click(); page.get_by_test_id("programme-state").wait_for(state="visible", timeout=5000)
+    ui_capture = page.evaluate("() => !!document.querySelector('[data-testid*=diff-ambient], [data-testid*=capture-ambient]')")
+    page.evaluate("async () => { const { services } = await import('/src/ui/context.js'); window.__amb = await services.live.engineLive.captureAmbient(2); }")
+    page.evaluate("location.hash = '#/dashboard'")
+    chip = page.get_by_test_id("dash-diff"); chip.wait_for(state="visible", timeout=10000)
+    page.wait_for_function("() => document.querySelector('[data-testid=dash-diff]')?.getAttribute('aria-disabled') !== 'true'", timeout=15000)
+    chip.click()
+    page.get_by_test_id("dash-diff-plot").wait_for(state="visible", timeout=90000)
+    page.wait_for_timeout(1500)
+    w = page.get_by_test_id("dash-diff-noref")
+    wtxt = norm(w.inner_text()) if w.count() else ""
+    link = page.get_by_test_id("dash-diff-to-noise")
+    check("Diff: a stale noise reference shows '! noise reference out of date: noisy bands may show' + the Setup link",
+          wtxt == norm("! noise reference out of date: noisy bands may show") and link.count() == 1 and norm(link.inner_text()) == DIFF_SPEC["link"],
+          f"{wtxt!r} (ambient capture via {'UI' if ui_capture else 'the live pipeline, test setup'})")
+    page.context.close()
 
 
 def main():
@@ -352,6 +384,10 @@ def main():
             diff_checks(page)
         except Exception as e:
             check("Diff checks: completed", False, f"{type(e).__name__}: {str(e).splitlines()[0][:200]}")
+        try:
+            diff_stale_check(browser)
+        except Exception as e:
+            check("Diff stale check: completed", False, f"{type(e).__name__}: {str(e).splitlines()[0][:200]}")
         browser.close()
     failed = [r for r in results if not r[1]]
     print(f"\nBUG-015/016/021/022 monitor checks: {len(results) - len(failed)}/{len(results)} checks passed")

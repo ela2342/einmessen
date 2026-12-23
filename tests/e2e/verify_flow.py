@@ -159,6 +159,20 @@ def main():
               ids["verify"] and not overlap and all(ids["kinds"].get(v) == "verify" for v in ids["verify"]) and not (set(ids["designInputs"]) & set(ids["verify"]))
               and len(ids["take"]) == len(takes0), f"{len(ids['take'])} design takes, {len(ids['verify'])} verify takes, kinds {[ids['kinds'].get(v) for v in ids['verify']]}")
         # the position list counts only design takes
+        # BUG-041: renaming an input keeps its id, so existing verify takes still match it
+        n_rows0 = page.locator("[data-testid^=verify-take-] .status").count()
+        page.evaluate("location.hash = '#/setup'")
+        if not page.get_by_test_id("routing").count() or not page.get_by_test_id("routing").is_visible():
+            page.get_by_test_id("setup-channels").locator(".setup-toggle").click()
+        f = page.locator("[data-testid^=input-name-]").first
+        old_name = f.input_value()
+        f.click(); f.fill("Front"); f.press("Enter"); page.wait_for_timeout(400)
+        ids_after = page.evaluate(f"async () => ({CTX}.store.get().session.setup.topology?.inputs || []).map((i) => [i.id, i.name])")
+        page.evaluate("location.hash = '#/measure'"); open_verify(page)
+        rows = page.locator("[data-testid^=verify-take-]").all_inner_texts()
+        check("BUG-041: after renaming an input its id is unchanged and the verify takes still match (comparison shown under the new name)",
+              any(n == "Front" for _, n in ids_after) and page.locator("[data-testid^=verify-take-] .status").count() == n_rows0 and any("Front" in r and "Verified vs" in r for r in rows),
+              f"{old_name} → Front; inputs {ids_after}; cards {[r.replace(chr(10), ' ')[:70] for r in rows][:2]}")
         dpage = page.evaluate("location.hash = '#/design'"); page.wait_for_timeout(800)
         page.evaluate("location.hash = '#/measure'"); open_verify(page)
         # stop-early paths: the same session reopened in another simulated room. 'unfiltered' (worker-engine): a chain whose

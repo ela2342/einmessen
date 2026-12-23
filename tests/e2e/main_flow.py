@@ -249,6 +249,11 @@ def main():
             check("export: zip has two WAVs + meta.json + README", sum(n.endswith(".wav") for n in names) == 2 and "meta.json" in names and "README.txt" in names, ", ".join(names))
             check("export: meta has designFingerprint and sha256 per file", bool(meta.get("designFingerprint")) and all(f.get("sha256") for f in meta["files"]))
             check("export: cutOnlyPass", meta.get("checks", {}).get("cutOnlyPass") is True)
+            readme = z.read("README.txt").decode("utf-8")
+            check("BUG-043: export meta states where the routing comes from (routingSource 'topology'), no assumed-legacy note",
+                  meta.get("routingSource") == "topology" and "assumed-legacy" not in readme, str(meta.get("routingSource")))
+            import re as _re
+            check("BUG-043: the README names drivers, never drv-N ids", not _re.search(r"\bdrv-\d+\b", readme), str((_re.findall(r"\bdrv-\d+\b", readme) or ["none"])[:3]))
 
         unexpected = [t for t, url in console_errors if not ("404" in t and url.endswith(UNLOCK))]
         # Session round trip via the UI: export the session file, import it again, compare the payload
@@ -280,6 +285,27 @@ def main():
         open("tests/reports/e2e/session-1.einmessen.zip", "wb").write(orig); open("tests/reports/e2e/session-2.einmessen.zip", "wb").write(again)
         same, detail = compare_sessions(orig, again)
         check("session: export → import → export keeps every measurement/design array bit-identical", same, detail)
+
+        # BUG-042: a manual-alignment key that matches no driver is shown with a warning and a Remove (never silently ignored).
+        # The stale key is planted through the design service (as an older session would carry it); the rest are real clicks.
+        page.evaluate("location.hash = '#/design'"); page.wait_for_timeout(800)
+        vid = page.evaluate("async () => { const { store, services } = await import('/src/ui/context.js'); const sel = store.get().design?.selectedId; const d = (sel && store.get().designs[sel]) || Object.values(store.get().designs || {})[0];   // the inspector shows the selected variant"
+                            " services.design.setParam(d.id, 'alignment.manual.ghost', { delaySamples: 24, polarity: 1 }); return d.id; }")
+        page.wait_for_timeout(400)
+        head = page.get_by_role("button", name="Manual alignment parameters")
+        if head.count() and head.get_attribute("aria-expanded") != "true":
+            head.first.click()
+        row = tid(page, "manual-unmatched-ghost")
+        try:
+            row.wait_for(state="visible", timeout=5000)
+            txt = row.inner_text()
+            check("BUG-042: an unmatched manual-alignment key shows a warning", "matches no driver" in txt and "ghost" in txt, txt[:120])
+            row.get_by_role("button", name="Remove").click(); page.wait_for_timeout(400)
+            left = page.evaluate(f"async () => {{ const {{ services }} = await import('/src/ui/context.js'); return Object.keys(services.design.currentParams('{vid}').alignment?.manual || {{}}); }}")
+            check("BUG-042: Remove deletes the key and leaves no empty container (no '1 modified', not stale)", "ghost" not in left and tid(page, "manual-unmatched-ghost").count() == 0
+                  and page.evaluate(f"async () => {{ const {{ services }} = await import('/src/ui/context.js'); const p = services.design.currentParams('{vid}'); return !(p.alignment && p.alignment.manual && Object.keys(p.alignment.manual).length === 0); }}"), str(left))
+        except Exception as e:
+            check("BUG-042: an unmatched manual-alignment key shows a warning", False, f"{type(e).__name__}: {page.locator('main').inner_text()[:160]!r}")
 
         check("console: no errors except the 404 of " + UNLOCK, not unexpected, "; ".join(unexpected[:3]))
         browser.close()
