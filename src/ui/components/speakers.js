@@ -6,7 +6,7 @@ import { useState, useEffect, useMemo, useRef } from 'preact/hooks';
 import { useStore, services } from '../context.js';
 import { Button, Msg } from './ui.js';
 import { StartButton } from './safety.js';
-import { setupPatchFor } from '../services/routing.js';
+import { setupPatchFor, hpRule } from '../services/routing.js';
 import { engine } from '../services/engine.js';
 import { effective } from '../services/level.js';
 import { num } from '../format.js';
@@ -524,6 +524,12 @@ function OutputsBar({ topo, maxOut, allowed, blockedWhy }) {
   const [showUnused, setShowUnused] = useState(false);
   const [lowering, setLowering] = useState(null);
   const floors = topo.outProtection || {};
+  // UX F2: what the current routing itself needs on that output (without the floor), else full range
+  const lowerTarget = (o) => {
+    const d = topo.drivers.find((x) => x.out === o);
+    const ch = d ? T.channelsFromTopology({ ...topo, outProtection: undefined }, (dd, tt) => { const r = hpRule(); return r ? r(dd, tt) : null; }).channels.find((c) => c.out === o) : null;
+    return ch && ch.stimulusHpHz != null ? T.fmtHpHz(ch.stimulusHpHz) : 'full range';
+  };
   const used = [...topo.drivers].sort((a, b) => a.out - b.out);
   const usedSet = new Set(used.map((d) => d.out));
   const unused = Array.from({ length: maxOut }, (_, o) => o).filter((o) => !usedSet.has(o));
@@ -535,12 +541,12 @@ function OutputsBar({ topo, maxOut, allowed, blockedWhy }) {
       return html`<span class="out-wrap" key=${d.id}><span class=${`out-item${blocked ? ' blocked' : ''}`} tabindex="0" data-tip="ctl.driver-out"
         data-tip-value=${blocked ? `Blocked: ${blockedWhy(d.out)}. Nothing plays there.` : undefined}><b>${d.out + 1}</b> ${d.name}${blocked ? ' ⊘' : ''}</span>
         ${typeof fl === 'number' ? html`<button type="button" class="floor-chip" data-tip="ctl.out-floor" data-tip-value=${`Test noise on output ${d.out + 1} stays high-passed at ${T.fmtHpHz(fl)} or above, whatever is routed there now.`}
-          data-testid=${`floor-${d.out}`} onClick=${() => setLowering(lowering === d.out ? null : d.out)}>⛨ ${T.fmtHpHz(fl)}</button>` : null}</span>`;
+          data-testid=${`floor-${d.out}`} onClick=${() => setLowering(lowering === d.out ? null : d.out)}>floor ${T.fmtHpHz(fl)}</button>` : null}</span>`;
     })}
     ${lowering !== null && typeof floors[String(lowering)] === 'number' ? html`<span class="floor-lower" role="alertdialog" aria-label=${`Lower the protection floor of output ${lowering + 1}`}>
-      <span class="warn-text">Lower the protection floor of output ${lowering + 1} (${T.fmtHpHz(floors[String(lowering)])})? Only if no tweeter or mid driver is connected there any more: test noise may then reach down to what ${(topo.drivers.find((x) => x.out === lowering) || {}).name || 'this output'} needs.</span>
-      <${Button} kind="small danger" tip="ctl.out-floor" testid=${`floor-lower-${lowering}`} onClick=${() => { writeTopology(topo, { lowerOuts: [lowering] }); setLowering(null); }}>Lower</${Button}>
-      <${Button} kind="quiet small" tip="ctl.dismiss" onClick=${() => setLowering(null)}>Cancel</${Button}></span>` : null}
+      <span class="warn-text">Lower the protection floor of output ${lowering + 1} (${T.fmtHpHz(floors[String(lowering)])})? Only if no tweeter or mid driver is connected there any more.</span>
+      <${Button} kind="small" tip="ctl.out-floor" testid=${`floor-keep-${lowering}`} autofocus onClick=${() => setLowering(null)}>Keep floor</${Button}>
+      <${Button} kind="small danger" tip="ctl.out-floor" testid=${`floor-lower-${lowering}`} onClick=${() => { writeTopology(topo, { lowerOuts: [lowering] }); setLowering(null); }}>Lower to ${lowerTarget(lowering)}</${Button}></span>` : null}
     ${unused.length ? (showUnused
       ? html`<span class="dim">${unused.map((o) => o + 1).join(', ')} unused</span>`
       : html`<span class="dim">${unused.length === 1 ? `${unused[0] + 1}` : `${unused[0] + 1}–${unused.at(-1) + 1}`} unused</span>`) : null}

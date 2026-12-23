@@ -6,6 +6,30 @@ import { useStore, store, services } from '../context.js';
 import { Button, Msg, Empty } from './ui.js';
 import { StartButton } from './safety.js';
 import { verifyInputs, verifiableDesigns, verifyPrecondition } from '../state/verify.js';
+import { VERIFY_TEXT } from '../services/verify.js';
+import { num } from '../format.js';
+
+const PHASE_TEXT = { predicting: 'Computing the prediction…', ladder: 'Verify ladder (checks the filters are loaded)', playing: 'Measuring through your playback system', comparing: 'Comparing with the prediction…' };
+
+/** One verify take: per input the deviation vs predicted (1/3 oct, level-aligned), pass, timing; ↻ after a design change. */
+function VerifyTake({ t, designs, session }) {
+  const d = designs[t.designId];
+  const older = d && t.designFingerprint && d.inputsFingerprint && d.inputsFingerprint !== t.designFingerprint;
+  const c = t.comparison;
+  const inName = (id) => (session.setup.topology?.inputs || []).find((i) => i.id === id)?.name || id.replace(/^in-/, '');
+  return html`<div class="verify-take card" data-testid=${`verify-take-${t.id}`}>
+    <div class="row small"><b>${d ? d.label || d.id : t.designId}</b><span class="dim">${t.at.slice(11, 16)}</span>
+      ${older ? html`<span class="status stale" data-tip="term.verify" tabindex="0">↻ verified against an older design</span>` : null}</div>
+    ${c ? Object.entries(c.inputs || {}).map(([id, r]) => html`<div class="row small" key=${id} data-tip="term.verify" tabindex="0"
+        data-tip-value=${`1/3 oct, level-aligned at 500 Hz–2 kHz (offset ${num(r.levelOffsetDb, 1)} dB), ${r.bandHz ? `${Math.round(r.bandHz[0])} Hz–${Math.round(r.bandHz[1] / 100) / 10} kHz` : ''}`}>
+        <span class="num">${inName(id)}</span>
+        <span class=${`status ${r.pass ? 'ok' : 'warn'}`}>Verified vs ${c.source === 'average' ? 'target' : 'predicted'} ±${num(r.maxAbsDeviationDb, 1)} dB ${r.pass ? '✓' : `(guide ±${num(r.toleranceDb, 1)})`}</span>
+        ${(r.timing || []).map((tm) => html`<span class=${`dim${tm.informational ? ' info' : ''}`}>timing ${num(tm.deltaGdMs, 2)} ms (±${num(tm.toleranceMs, 2)}) · polarity ${tm.polarityOk ? '✓' : '✕'}${tm.informational ? ' · info — mic not at a measured position' : ''}</span>`)}
+      </div>`)
+      : html`<div class="small warn-text">${t.cmpError ? `Comparison failed: ${t.cmpError}` : 'Comparison pending.'}</div>`}
+    ${c && c.source === 'average' ? html`<div class="dim small">No design take at this position: verified vs target only.</div>` : null}
+  </div>`;
+}
 
 const setMeasure = (fn) => store.set((s) => ({ ...s, measure: { ...s.measure, ...fn(s.measure) } }));
 function updateSetup(fn) { services.session.update((s) => ({ ...s, setup: { ...s.setup, ...fn(s.setup) } })); }
@@ -24,9 +48,15 @@ export function VerifyMain({ ModeSwitch }) {
   const together = !!meas.verifyTogether;
   const allowed = gov && gov.allowed ? Object.keys(gov.allowed).map(Number).filter((o) => gov.allowed[o].allowed) : (gov && gov.channels && gov.channels.length ? gov.channels : null);
   const maxOut = useStore((s) => (s.audio.openInfo ? s.audio.openInfo.maxOutChannels : 8));
-  const pre = verifyPrecondition({ designId, filtersLoaded, feed, inputs, together, allowed });
   const position = session.positions.find((p) => p.id === meas.activePositionId) || session.positions[0] || null;
-  const takes = Object.values(useStore((s) => s.measurements)).filter((m) => m && m.kind === 'verify' && (!position || m.positionId === position.id));
+  const pre = verifyPrecondition({ designId, filtersLoaded, feed, inputs, together, allowed });
+  const vs = useStore((s) => s.verify) || { phase: 'idle' };
+  const adapterKind = useStore((s) => s.audio.adapterKind);
+  // D-046: the engine refuses every live Verify ('verify-supervised-only'); say so calmly up front
+  const outs = inputs.map((i) => feed[i.id]).filter(Number.isInteger);
+  const audioWhy = adapterKind === 'webaudio' ? VERIFY_TEXT['verify-supervised-only'] : (outs.length ? services.audio.blockReason({ outs, kind: 'verify' }) : null);
+  const startReason = pre || audioWhy || (vs.phase && vs.phase !== 'idle' ? 'Verify is running.' : null) || (!position ? 'Choose a position on the left.' : null);
+  const takes = Object.values(useStore((s) => s.session.verifyResults) || {}).filter((t) => t && (!position || t.positionId === position.id)).sort((a, b) => (a.at < b.at ? 1 : -1));
   if (!list.length) {
     return html`<div class="measure verify-mode"><${ModeSwitch} />
       <${Empty} icon="◇" line="Verify needs a designed variant: design one, export its filters and load them into your playback system."
@@ -61,12 +91,15 @@ export function VerifyMain({ ModeSwitch }) {
       ${together ? html`<${Msg} kind="info" text="At one point L+R shows HF comb filtering that isn't a filter error." />` : null}
       <div class="row">
         <${StartButton} tip="ctl.verify-start" testid="verify-start"
-          label=${`Verify ${position ? position.label || position.id : ''} · ${together ? inputs.map((i) => i.name).join('+') : inputs.map((i) => i.name).join(', then ')}`} reason=${pre || 'Verify runs are being finished (US-012): the run path waits for the audio engineer’s safety rule.'}
-          value=${`Pink noise into your playback system's inputs, one ${together ? 'run with all inputs' : 'input at a time'}`} run=${() => {}} />
+          label=${`Verify ${position ? position.label || position.id : ''} · ${together ? inputs.map((i) => i.name).join('+') : inputs.map((i) => i.name).join(', then ')}`}
+          reason=${startReason} value=${`Pink noise into your playback system's inputs, one ${together ? 'run with all inputs' : 'input at a time'}; starts at −50 dBFS with a check that the filters are loaded`}
+          run=${() => services.verify.start({ designId, positionId: position.id, inputs, together })} />
+        ${vs.phase && vs.phase !== 'idle' ? html`<span class="small" role="status" data-testid="verify-phase">${PHASE_TEXT[vs.phase] || vs.phase}${vs.step && vs.step.inputs ? ` · ${vs.step.inputs}` : ''}${vs.step && Number.isFinite(vs.step.levelDbfs) ? ` · ${num(vs.step.levelDbfs, 1)} dBFS` : ''}</span>` : null}
       </div>
+      ${vs.error && vs.error.text ? html`<${Msg} kind=${vs.error.code === 'verify-supervised-only' ? 'info' : 'error'} text=${vs.error.text} />` : null}
     </div>
     <div class="verify-results">
-      ${takes.length ? takes.map((m) => html`<div class="kv" key=${m.id}>${m.id}</div>`)
+      ${takes.length ? takes.map((t) => html`<${VerifyTake} key=${t.id} t=${t} designs=${designs} session=${session} />`)
         : html`<div class="dim small">No verify takes at ${position ? position.label || position.id : 'this position'} yet. Verify takes are tagged with their variant and never used in the design.</div>`}
     </div>
   </div>`;

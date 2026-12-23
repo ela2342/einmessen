@@ -6,7 +6,17 @@
 //       reconfirmed) — then the verify measurement with that ladder's handle;
 //   (4) after the sound: compareVerify per take (Python), stored with the take. Verify takes never enter the design.
 // No design/Pyodide work while anything plays. Live verify is refused by the engine ('verify-supervised-only', D-046).
-import { setIn } from '../state/store.js';
+/** The plain-number part of a VerifyComparison (what the take card shows). */
+export function compact(c) {
+  const inputs = {};
+  for (const [id, r] of Object.entries(c.inputs || {})) {
+    inputs[id] = { bandHz: r.bandHz ? [...r.bandHz] : null, levelOffsetDb: r.levelOffsetDb ?? null, maxAbsDeviationDb: r.maxAbsDeviationDb ?? null,
+      toleranceDb: r.toleranceDb ?? null, pass: !!r.pass,
+      timing: (r.timing || []).map((t) => ({ edge: t.edge, fcHz: t.fcHz, deltaGdMs: t.deltaGdMs, toleranceMs: t.toleranceMs, polarityOk: !!t.polarityOk, informational: !!t.informational })),
+      excluded: (r.excluded || []).map((x) => ({ loHz: x.loHz, hiHz: x.hiHz, reason: x.reason })) };
+  }
+  return { source: c.source, inputs, notes: (c.notes || []).map((n) => ({ code: n.code, text: n.text })) };
+}
 
 export const VERIFY_TEXT = {
   'verify-supervised-only': 'Live Verify runs only with you present — not available yet. Try it in the simulation (?audio=sim).',
@@ -15,6 +25,21 @@ export const VERIFY_TEXT = {
   'feed-map-mismatch': 'The feed map doesn’t match what the safety system holds: check the feed map, then run the safety check again.',
   'feed-map-invalid': 'The feed map isn’t valid: each input needs its own allowed output.',
 };
+
+/**
+ * A legacy design (no topology in its params) keys its prediction by role combination ('L+Sub'); the verify plan and the
+ * engine's reference work per topology input id ('in-L'). Map each input to the key that is its name or starts with
+ * '{name}+'. Inputs without a match are left out (the engine then refuses that input: 'verify-reference-missing').
+ */
+export function keyByInput(predict, inputs) {
+  const keys = Object.keys(predict.inputs || {});
+  const out = {};
+  for (const i of inputs) {
+    const k = keys.find((x) => x === i.id) || keys.find((x) => x === i.name) || keys.find((x) => x.split('+')[0] === i.name);
+    if (k) out[i.id] = predict.inputs[k];
+  }
+  return { ...predict, inputs: out };
+}
 
 export function createVerifyService({ store, audio, getEngine, design, db, toast = () => {}, newId = () => globalThis.crypto.randomUUID() }) {
   const get = () => store.get();
@@ -61,8 +86,11 @@ export function createVerifyService({ store, audio, getEngine, design, db, toast
     // (1) prediction while silent (no Pyodide work may run while the ladder plays)
     setV(() => ({ phase: 'predicting', designId, positionId, error: null, step: null }));
     let ref;
-    try { ref = eng.verifyReference(await design.predict(designId, positionId)); }
-    catch (e) { setV((v) => ({ ...v, phase: 'idle', error: { code: e.code || 'verify-reference-missing', text: VERIFY_TEXT['verify-reference-missing'] } })); return { ok: false }; }
+    try { ref = eng.verifyReference(keyByInput(await design.predict(designId, positionId), inputs)); }
+    catch (e) {
+      setV((v) => ({ ...v, phase: 'idle', error: { code: e.code || 'verify-reference-missing', text: `${VERIFY_TEXT['verify-reference-missing']} (${e.message})` } }));
+      return { ok: false };
+    }
     // (2) feed map in the governor
     const fm = syncFeedMap();
     if (!fm.ok && fm.reason) { setV((v) => ({ ...v, phase: 'idle' })); return { ok: false, reason: fm.reason }; }
@@ -120,11 +148,12 @@ export function createVerifyService({ store, audio, getEngine, design, db, toast
       let comparison = null, cmpError = null;
       try { comparison = await design.compareVerify(designId, m, { positionId }); } catch (e) { cmpError = e.message; }
       if (db) await db.measurements.put(m);
+      // compact, persisted with the session (plain numbers only; the full curves stay in the stored measurement)
       const rec = { id: m.id, positionId, designId, designFingerprint: m.verify?.designFingerprint ?? null, at: new Date().toISOString(),
-        inputs: m.channels.map((c) => c.inputId), comparison, cmpError };
+        inputs: m.channels.map((c) => c.inputId), cmpError, comparison: comparison ? compact(comparison) : null };
       store.set((st) => {
         const s = st.session;
-        return setIn({ ...st, session: { ...s, verifyIds: [...(s.verifyIds || []), m.id], updatedAt: new Date().toISOString() } }, ['verifyTakes', m.id], rec);
+        return { ...st, session: { ...s, verifyIds: [...(s.verifyIds || []), m.id], verifyResults: { ...(s.verifyResults || {}), [m.id]: rec }, updatedAt: new Date().toISOString() } };
       });
     }
     setV((v) => ({ ...v, phase: 'idle', error: null }));

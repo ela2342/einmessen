@@ -170,12 +170,22 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
       if (blocked.length) return `${listNames(blocked)} ${blocked.length === 1 ? 'is on an output' : 'are on outputs'} the safety profile blocks.`;
     }
     const levels = outs.length ? channelLevels(outs) : {};
-    const err = adapter.governor.check({ signalType: kind === 'measure' ? 'multinoise' : 'pink', channels: outs, levelsDbfs: levels, maxDurationS: 1 });
+    const err = adapter.governor.check({ signalType: kind === 'measure' || kind === 'verify' ? 'multinoise' : 'pink', channels: outs, levelsDbfs: levels, maxDurationS: 1 });
     if (err && err.code !== 'not-armed' && err.code !== 'not-open') return `Not allowed by the safety policy: ${err.message}`;
     // ux-spec §9.D / E-03b: drivers that need the stimulus protection HP (and unconfirmed tweeters) never play without it
     const setup = get().session && get().session.setup, topo = setup && setup.topology;
     if (topo) {
-      for (const o of outs) { const g = outputGuard(topo, o, setup.channels.find((c) => c.out === o), hpRule()); if (g) return g; }
+      if (kind === 'verify') {
+        // F-114: verify feeds full-band test noise into the playback system's inputs; a feed output that is a driver output
+        // needing a stimulus HP would bypass that protection → blocked (the governor refuses it too)
+        for (const o of outs) {
+          const d = topo.drivers.find((x) => x.out === o);
+          let need = null;
+          if (d) { try { need = hpRule() ? hpRule()(d, topo) : (d.way === 'mid' || d.way === 'high' ? 1 : null); } catch { need = 1; } }
+          const floor = topo.outProtection ? topo.outProtection[String(o)] : undefined;
+          if ((d && need != null) || typeof floor === 'number') return `Output ${o + 1} is ${d ? `the ${d.name} output` : 'a protected output'} in Speakers & routing; Verify feeds full-band test noise, so it can't be a feed output.`;
+        }
+      } else for (const o of outs) { const g = outputGuard(topo, o, setup.channels.find((c) => c.out === o), hpRule()); if (g) return g; }
       if (kind === 'measure') {
         const n = validateTopology(topo, { maxOutChannels: a.openInfo ? a.openInfo.maxOutChannels : 32 }).filter((i) => i.severity === 'error').length;
         if (n) return `Fix the routing first: ${n} error${n === 1 ? '' : 's'} in Speakers & routing.`;

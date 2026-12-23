@@ -6,7 +6,7 @@ import { Button, KV, Msg, Status, Term } from '../components/ui.js';
 import { LadderBlock } from '../components/ladder.js';
 import { deferUntilPressEnds } from '../press.js';
 import { LevelControl } from '../components/output.js';
-import { StartButton, SafetyLink } from '../components/safety.js';
+import { StartButton } from '../components/safety.js';
 import { setupStatus, deviceProblems, channelProblems, readyToMeasure, chClass } from '../state/selectors.js';
 import { num, ms as fmtMs, int, hhmm, dbfs } from '../format.js';
 import { effective } from '../services/level.js';
@@ -168,7 +168,6 @@ function ChannelMapSection({ status }) {
   return html`<${Section} n="2" id="channels" heading="Speakers & routing" tip="term.speaker" status=${status} summary=${summary}>
     <datalist id="group-suggestions"><option value="Mains"></option><option value="Sub"></option></datalist>
     <${SpeakersRouting} />
-    <div class="row small"><span class="spacer"></span><${SafetyLink} /></div>
     ${problems.filter((p) => p.code !== 'xo-mismatch').map((p) => html`<${Msg} kind="error" text=${p.text} fix=${p.fix} />`)}
   </${Section}>`;
 }

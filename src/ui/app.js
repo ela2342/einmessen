@@ -28,6 +28,7 @@ import { createMeasureService } from './services/measure.js';
 import { createLadderService } from './services/ladder.js';
 import { createRoomNoiseService } from './services/roomnoise.js';
 import { createLiveTfService } from './services/livetf.js';
+import { createVerifyService } from './services/verify.js';
 import { engine } from './services/engine.js';
 import { Button } from './components/ui.js';
 
@@ -162,6 +163,7 @@ async function boot() {
   services.measure = createMeasureService({ store, audio: services.audio, db, toast, getEngine: engine, getLadder: () => services.ladder && services.ladder.current() });
   services.ladder = createLadderService({ store, audio: services.audio, getEngine: engine, planFor: (eng) => services.measure.planFor(eng) });
   services.roomNoise = createRoomNoiseService({ store, audio: services.audio, getEngine: engine });
+  services.verify = createVerifyService({ store, audio: services.audio, getEngine: engine, design: services.design, db, toast });
   services.liveTf = createLiveTfService({ store, audio: services.audio, getEngine: engine, getLadder: () => services.ladder && services.ladder.current(),
     getLive: () => services.live && services.live.engineLive });
   services.audio.onWatchdog(() => services.ladder.invalidate('watchdog'));
