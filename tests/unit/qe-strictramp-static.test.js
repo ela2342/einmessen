@@ -107,7 +107,7 @@ test('ST-3 (static) self-test: the rules catch the forbidden forms and respect t
 // from the safety dialog, whose atRig state is set only by the at-rig checkbox's onChange.
 const UI = join(ROOT, 'src', 'ui');
 const uiFiles = walk(UI).filter((p) => p.endsWith('.js'));
-const strip = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '').split('\n').map((l) => l.replace(/(^|[^:'"`])\/\/(?!.*qe-allow-atrig).*$/, '$1'));
+const strip = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '').split('\n').map((l) => l.replace(/(^|[^:'"`])\/\/(?!.*qe-allow-(atrig|gainchange)).*$/, '$1'));
 
 test('PG-2 (static): src/ui passes strictRamp:false in exactly one place (services/audio.js arm, conditional on atRig, with the pragma)', () => {
   const hits = [];

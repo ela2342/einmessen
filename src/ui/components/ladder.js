@@ -7,6 +7,7 @@ import { Button } from './ui.js';
 import { StartButton } from './safety.js';
 import { num, hhmm, clock } from '../format.js';
 import { chClass } from '../state/selectors.js';
+import { ladderVerdictText, referenceResetText, ladderWarningText } from '../services/ladder.js';
 
 /** Ladder validity for the current setup (async engine check), re-evaluated when anything it depends on changes. */
 export function useLadderStatus() {
@@ -48,16 +49,18 @@ export function LadderBlock() {
   const running = lad.phase === 'running';
   const why = running ? 'The level ladder is running.' : services.audio.blockReason({ outs, kind: 'ladder' }) || (plan ? null : 'The measurement engine is not ready.');
   const steps = plan ? plan.steps : (lad.steps || []);
-  const range = steps.length ? `${num(steps[0], 0)} → ${num(steps[steps.length - 1], 0)}` : '—';
+  const range = steps.length ? `${num(steps[0], 0)} → up to ${num(steps[steps.length - 1], 0)}` : '—';   // ux-spec v1.47: only as high as needed
   const repeat = lad.phase === 'failed' || (st && st.state !== 'none');
   // E-70: per driver a hold at −50, a slow ramp (0.6 dB/s), a hold at the top; then all drivers together
-  const label = html`${repeat ? 'Repeat level ladder' : 'Level ladder'} · ${chans.map((c) => c.name).join(' ')} · <span class="num">${range}</span> dBFS · ramp 0.6 dB/s · <span class="num">${plan ? Math.round(plan.totalS) : '—'}</span> s`;
+  const label = html`${repeat ? 'Repeat level ladder' : 'Level ladder'} · ${chans.map((c) => c.name).join(' ')} · <span class="num">${range}</span> dBFS · rising 0.6 dB/s · up to <span class="num">${plan ? Math.round(plan.totalS) : '—'}</span> s`;
   const cur = lad.current;
   const rp = lad.ramp || null;
   const curOut = rp && rp.out !== null && rp.out !== undefined ? rp.out : cur ? cur.out : null;
   const curName = rp && (rp.out === null || rp.out === undefined) ? 'all together' : curOut !== null ? (chans.find((c) => c.out === curOut) || {}).name : null;
   const phaseText = rp ? (rp.phase === 'ramp' ? `ramping ${num(rp.levelDbfs, 0)} dBFS` : `${rp.phase === 'top' ? 'top' : 'hold'} ${num(rp.levelDbfs, 0)} dBFS`) : 'starting';
   const left = running && lad.startedAt ? Math.max(0, lad.totalS - (Date.now() - lad.startedAt) / 1000) : 0;
+  const ended = lad.phase === 'done' || lad.phase === 'failed';
+  const armed = store.get().audio.governor.armed === true;
   return html`<div class="ladder" data-testid="ladder" data-phase=${lad.phase}>
     <div class="row">
       <${StartButton} kind=${st && st.state === 'ok' ? '' : 'primary'} tip="term.level-ladder" reason=${why} testid="ladder-start" label=${label}
@@ -65,7 +68,7 @@ export function LadderBlock() {
         run=${() => services.ladder.run()} />
       ${running ? null : html`<${LadderChip} st=${st} />`}
     </div>
-    ${running ? html`<div class="ladder-head small num" role="status" data-testid="ladder-progress">Ladder · ${curName || '—'} · ${phaseText} · ${clock(left)} left</div>` : null}
+    ${running ? html`<div class="ladder-head small num" role="status" data-testid="ladder-progress">Ladder · ${curName || '—'} · ${phaseText} → ${num(steps[steps.length - 1], 0)} · up to ${clock(left)} left</div>` : null}
     ${lad.rows && lad.phase !== 'idle' ? (() => {
       const hs = lad.steps || steps;   // E-70: the two holds; the ramp runs between them
       const holdCell = (r, i, isCur) => {
@@ -96,7 +99,11 @@ export function LadderBlock() {
         return html`<div class="lg-row" role="row" key=${c.out} data-testid=${`ladder-row-${c.out}`} data-status=${r.status}>
           <span role="rowheader"><span class=${`chip ch ${chClass(c.role, c)}`}>${c.name}</span></span>
           ${hs.map((l, i) => html`${i > 0 ? rampCell(r, isCur) : null}${holdCell(r, i, isCur)}`)}
-          <span role="cell" class="lg-end small">${r.status === 'ok' ? html`<span class="ok">✓ ok</span>` : r.status === 'failed' ? html`<span class="err">✕ ${lad.error?.code || 'stopped'}</span>` : ''}</span>
+          <span role="cell" class="lg-end small">${(() => {
+            const v = ladderVerdictText(lad.result?.channels?.[c.out]);   // E-70c: the full chip is in the result list below
+            return v ? html`<span class=${v.ok ? 'ok' : 'err'}>${v.ok ? '✓' : '✕'}</span>`
+              : r.status === 'ok' ? html`<span class="ok">✓ ok</span>` : r.status === 'failed' ? html`<span class="err">✕ ${lad.error?.code || 'stopped'}</span>` : '';
+          })()}</span>
         </div>`;
       })}
       ${lad.joint ? html`<div class="lg-row lg-joint" role="row" data-testid="ladder-row-joint" data-status=${lad.joint.status}>
@@ -105,10 +112,39 @@ export function LadderBlock() {
         <span role="cell" class="lg-end small">${lad.joint.status === 'ok' ? html`<span class="ok">✓ ok</span>` : lad.joint.status === 'failed' ? html`<span class="err">✕ ${lad.error?.code || 'stopped'}</span>` : ''}</span>
       </div>` : null}
     </div>`; })() : null}
+    ${ended && lad.result && Object.keys(lad.result.channels || {}).length ? html`<ul class="ladder-results small" data-testid="ladder-results" aria-label="Level ladder result per driver">
+      ${chans.filter((c) => lad.result.channels[c.out]).map((c) => {
+        const vr = lad.result.channels[c.out], v = ladderVerdictText(vr);
+        const full = !v ? undefined : v.ok ? `In-band level at the top hold minus the room noise: ${num(vr.marginDb, 1)} dB (measured).` : lad.error && lad.error.channel === c.out ? `${lad.error.text} (${vr.verdict})` : vr.verdict;
+        return html`<li key=${c.out}><span class=${`chip ch ${chClass(c.role, c)}`}>${c.name}</span>
+          ${v ? html`<span class=${v.ok ? 'ok' : 'err'} data-tip="term.level-ladder" tabindex="0" data-tip-value=${full} data-testid=${`ladder-verdict-${c.out}`}>${v.text}</span>` : null}
+          <${AmpGainNote} out=${c.out} name=${c.name} lad=${lad} armed=${armed} /></li>`;
+      })}</ul>` : null}
+    ${ended && lad.result && lad.result.warnings.length ? html`<div class="ladder-notes small" data-testid="ladder-warnings">${lad.result.warnings.map((w) => html`<div key=${w} class=${w === 'silent-at-start' ? 'dim' : 'warn'}
+      data-tip="term.level-ladder" tabindex="0" data-code=${w}>${ladderWarningText(w, chans.length === 1 ? chans[0].name : 'A speaker')}</div>`)}</div>` : null}
+    ${ended && lad.result && lad.result.referenceInvalidated.length ? html`<div class="ladder-notes small dim" data-testid="ladder-reference-reset">${lad.result.referenceInvalidated.map((e) => html`<div key=${`${e.out}-${e.by}`}
+      data-tip="term.level-ladder" tabindex="0">${referenceResetText(e, (o) => (chans.find((c) => c.out === o) || {}).name || `output ${o + 1}`)}</div>`)}</div>` : null}
     ${lad.phase === 'failed' && lad.error ? html`<div class="msg error" role="alert" data-tip="term.level-ladder" tabindex="0" data-tip-value=${`${lad.error.code}${lad.error.raw ? `: ${lad.error.raw}` : ''}`} data-testid="ladder-error">
       <span>${lad.error.text}</span></div>` : null}
     ${learning ? html`<div class="learn-caption">The app raises the level slowly, one speaker at a time, and checks that the mic follows. If anything is louder or stranger than expected, it stops.</div>` : null}
   </div>`;
+}
+
+/**
+ * E-70c AG-2 (AD §40): "I changed the amplifier gain" for one channel. A separate deliberate control, never pre-set; it only
+ * queues the option for that channel's NEXT ladder run in the current arming (memory only, nothing persisted). Agents never
+ * click it (CLAUDE.md, AD AG-1). This is the one place in src/ui that names the engine option.
+ */
+function AmpGainNote({ out, name, lad, armed }) {
+  const queued = Object.values(lad.next || {}).some((v) => v.includes(out));
+  if (queued) {
+    return html`<span class="ok" data-testid=${`amp-gain-noted-${out}`}>✓ Noted for the next level ladder on ${name}: it won't be compared with the previous session. Only for that one run.</span>
+      <${Button} kind="quiet small" tip="ctl.gain-changed" value="Takes the note back; nothing else changes." onClick=${() => services.ladder.unqueueNext(out)}>undo</${Button}>`;
+  }
+  return html`<${Button} kind="quiet small" tip="ctl.gain-changed" testid=${`amp-gain-changed-${out}`}
+    disabled=${armed ? false : 'Enable output (safety check) first: the note only applies within the current arming.'}
+    onClick=${() => services.ladder.queueNext({ gainChangedOuts: [out] })   // qe-allow-gainchange: AG-2, the single deliberate per-channel action; next run only, never stored
+    }>I changed the amplifier gain</${Button}>`;
 }
 
 /** Measure: compact status row above the start button; the link only navigates. */

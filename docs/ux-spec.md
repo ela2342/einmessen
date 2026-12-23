@@ -1,7 +1,7 @@
 # einmessen — UX specification
 
 Owner: UX Specialist (advisory). Implemented by worker-ui (`src/ui/`, `index.html`, `src/styles/`).
-Status: v1.46, 2026-12-23 (ctl.help shortcuts; §6.2 music-unprotected; batch 2: Safety and level, Devices and calibration, monitor dock UI, Measurement method, App, ctl.protection-hp with AE OK; AD challenge X-1…X-12 incorporated, docs/challenges.md §3; AE answers incorporated, engine-spec §5; presets dj/dj-lowlatency/live per design-spec v1.1). Questions go to the UX Specialist; changes to this file go through the UX Specialist.
+Status: v1.48, 2026-12-23 (§5.6 ladder result placement; §5.6 E-70c ladder texts, ctl.gain-changed; ctl.help shortcuts; §6.2 music-unprotected; batch 2: Safety and level, Devices and calibration, monitor dock UI, Measurement method, App, ctl.protection-hp with AE OK; AD challenge X-1…X-12 incorporated, docs/challenges.md §3; AE answers incorporated, engine-spec §5; presets dj/dj-lowlatency/live per design-spec v1.1). Questions go to the UX Specialist; changes to this file go through the UX Specialist.
 
 Owner requirement (verbatim): *"Make sure the UI looks slick, is usable and easy to understand, tooltips everywhere, good
 flows, good information density suitable for engineers."*
@@ -591,6 +591,7 @@ Short line, then *Why* line. Use these texts verbatim; improve wording only thro
 | `ctl.close-audio` | Close audio | Close audio: stops any sound, turns output off and releases the audio devices. | Use it before switching devices or when you're done. Open audio again later; a running measurement is discarded. |
 | `ctl.at-rig` | I'm at the rig and can reach STOP | I'm at the rig and can reach STOP: tick only if you're next to the speakers. | Then a level already confirmed by a ramp may start directly; otherwise every start ramps up slowly. Never remembered. |
 | `ctl.chain-checked` | I have just checked the amplifier chain | I have just checked the amplifier chain: confirms your amps and DAW are at a safe setting. | Needed before each start above −35 dBFS; valid 60 s, for one start. Only click it after really checking. |
+| `ctl.gain-changed` | I changed the amplifier gain | I changed the amplifier gain: this speaker's gain change was on purpose, not an accident. | Then the next level ladder for this speaker isn't compared with the previous session. Only for that one run; never stored. |
 | `ctl.effective-level` | Effective level | Effective level: what is actually sent on this channel: output level plus trim. | Marked * when it's limited to −50 dBFS because the level ladder hasn't run yet. |
 | `ctl.restore-level` | Restore level | Restore level: sets the level back to what it was before the reload. | After a reload einmessen starts at −45 dBFS or lower for safety. Restoring sets the value only; it never plays anything. |
 | `ctl.level-step` | Level step | Level step: changes the output level by the shown amount (−6, −1, +1, +3 dB). | Never beyond the cap. While a level check plays, any change stops it; during a measurement the level is locked. |
@@ -1283,6 +1284,7 @@ doesn't explain. Coverage: required for every key in the groups *Safety and leve
 | `ctl.status-more` | The status bar at the bottom shows the most important items. In a narrow window the rest move into this popover instead of being cut off. Each item works the same there: hover for its explanation, click to go where it's set. The sound level, the output state and STOP stay visible in the top bar in every view. | `status.output`, `status.cal` |
 | `status.engine` | einmessen reaches sound through an adapter. WebAudio uses the browser's audio system with your real interface and mic: that's the one that makes sound. The simulated room calculates what a mic would record in a model room, so every view works without hardware and without any sound. The adapter is chosen by the page address (real audio needs an explicit “?audio=live”), never by a button, so you can't switch to real sound by accident. | `term.local-only`, `ctl.open-audio` |
 | `ctl.protection-hp` | Deep bass can damage small speakers even at moderate levels: the cone moves further than it's built for (Xmax, maximum excursion, in the data sheet). With a protection high-pass, einmessen filters every test signal it sends to this driver (Identify, level ladder, measurements, live analysis of the driver): a steep roll-off, −6 dB at this frequency and about −25 dB an octave lower, also for drivers marked full-range. With a lower crossover, the higher of this value and half the crossover frequency applies. It counts only once confirmed; values from an imported or older session must be confirmed again. Tweeters always need one; mids get half their lower crossover if none is set. This protects the test signals only. For music, give the driver a lower edge in Speakers & routing at least this high, so the exported filter contains it; otherwise your playback system must provide it. | `term.stimulus-protection`, `term.protect-edge`, `term.valid-band`, `term.hz` |
+| `ctl.gain-changed` | einmessen remembers how loud each speaker was at the mic in the previous session. If the next level ladder finds it more than 6 dB louder or quieter, it stops, because an amplifier knob or a fader may have been moved by accident. If you changed the gain on purpose, for example after “too quiet”, click this: the next ladder of this speaker skips that comparison, and its result becomes the new reference. All other checks (the slow ramp, the mic limits, the watchdog) stay on. It applies to the next ladder of this one speaker only, and disabling output cancels it. Automated test runs never use it: for them this comparison is the acoustic check behind the chain snapshot. | `term.level-ladder`, `term.chain-gain`, `term.db` |
 
 ### 3.5 Help panel
 
@@ -1744,12 +1746,12 @@ also guards every later playback.
   disabled with "Run the level ladder first". Setup order: Identify (quiet) → level ladder → optional level check → measure.
   If the engine still refuses an output with `ladder-required` (a UI bug, since the UI shouldn't offer it), show inline
   `✕ Not played: this channel needs the level ladder first (above −50 dBFS).` and log the code. Measure shows a compact ladder status row above the start button.
-- **Start button** (§5.3 label rule): `▶ Level ladder · L R Sub · −50 → −35 dBFS · rising 0.6 dB/s · {total} s`. It needs the
+- **Start button** (§5.3 label rule): `▶ Level ladder · L R Sub · −50 → up to {top} dBFS · rising 0.6 dB/s · up to {total} s` ({top} = the planned level, ≤ the live cap; the ladder stops rising as soon as a driver is about 30 dB above the room noise). It needs the
   before-any-sound checklist. No shortcut, no auto-start, and STOP/Esc/hidden tab work as always.
-- **Progress:** one row per driver. While a driver ramps, its row shows the output level rising (`−50 → −35`, now `−43.2`)
+- **Progress:** one row per driver. While a driver ramps, its row shows the output level rising (`−50 → {top}`, now `−43.2`)
   and the mic level following it (`mic −58.7 dBFS · +7.1 dB since start ✓ following`); reference columns keep the readings
-  at −50, −45, −40 and −35 for the record. Each row ends with `✓ ok` or `✕ {reason}`. Header: `Ladder · Sub · −43 dBFS → −35 ·
-  00:18 left`. Drivers run one after another.
+  at −50, −40 and the level it stopped at, for the record. Each row ends with `✓ ok` or `✕ {reason}`. Header: `Ladder · Sub · −43 dBFS → {top} ·
+  up to 00:18 left`. Drivers run one after another.
 - **Result:** `✓ Level ladder ok 23:41 — valid for this setup` (green chip in §4 and in Measure's status row).
 - **Abort texts** (one line cause + one line action; numbers from the event; the code goes in the tooltip's value line):
 
@@ -1758,7 +1760,35 @@ also guards every later playback.
   | `ladder-peak` | `✕ Stopped: the mic peaked at {x} dBFS on {driver} at {level} dBFS. Lower the amp gain or move the mic away, then repeat.` |
   | `ladder-loud` | `✕ Stopped: {driver} was louder at the mic than expected at {level} dBFS ({x} dB over). Check the amplifier gain before going on.` |
   | `ladder-nonlinear` | `✕ Stopped: {driver} didn't get louder in step with the level ({in} dB more in, {out} dB at the mic). Something in the chain may limit or switch. Check it, then repeat.` |
-  | `ladder-no-signal` | `✕ Stopped: no sound from {driver} at the mic. Check routing, amplifier and mute, then repeat.` |
+  | `ladder-no-signal` | `✕ Stopped: no sound from {driver} reached the mic at −40 dBFS. Check the routing, the amplifier (on, not muted) and the speaker cable, then repeat.` |
+  | `chain-too-quiet` | `✕ Not confirmed: {driver} reached only {x} dB above the room noise at its top level ({level} dBFS); it needs at least 10 dB (30 dB is ideal). Raise the measurement level (up to {cap} dBFS) or the amplifier gain, or move the mic closer, then repeat.` |
+  | `sudden-onset` | `✕ Stopped: {driver} came on abruptly (+{x} dB at the mic within 0.5 s, far more than the level rose). An amplifier waking from standby, a noise gate or an expander does that. Switch it off, or repeat now that the amplifier is awake.` |
+  | `unexpected-speaker` | `✕ Stopped: the sound from this output doesn't fit a {way} (too much bass or treble for that kind of speaker). Is it wired to another speaker? Check the cabling and routing (Identify helps), then repeat.` |
+  | `noisy-room` | `✕ Stopped: the room is too noisy to check that {driver} rises steadily, so einmessen didn't go louder. Pause the music or talking, then repeat.` |
+  | `chain-gain-changed` | `✕ Stopped: {driver} is {x} dB louder at the mic than the stored reference for this rig, before going higher. An amplifier knob or a fader may have been turned up. Check them against your reference setting, then repeat.` |
+
+  `{level}` = the channel's top hold level, `{cap}` = the live cap (never a fixed number). If the event doesn't carry `{level}`,
+  write `at its highest allowed level`.
+
+  **Warnings and info during the ladder** (shown in the result list below the ladder grid; the ladder goes on). If the warning names no driver (run-level warning), `{driver}` reads `A speaker`:
+
+  | Code | Text |
+  |---|---|
+  | `noisy-room` (warning) | `! The room isn't quiet (music or talking?). einmessen now checks the rise more strictly and may stop. Pause the noise for a clean result.` |
+  | `silent-at-start` (info) | `ⓘ {driver} isn't audible yet at the start level (−50 dBFS). That's normal for quiet setups; the ramp goes on and checks again at −40.` |
+
+  **Per-driver result chip** (one line per driver in the result list below the grid, with the gain button; the grid column is too narrow for them; its tooltip shows the full text above, the code in the value line):
+  `✓ confirmed · {marginDb} dB above room noise` · `✕ too quiet` · `✕ no sound` · `✕ came on abruptly` · `✕ wrong speaker?` ·
+  `✕ room too noisy` · `✕ louder than reference` · `✕ not in step` (ladder-nonlinear) · `✕ peak too high` (ladder-peak) ·
+  `✕ louder than expected` (ladder-loud) · `✕ stopped by watchdog` (watchdog-tripped). `{marginDb}` is measured (in-band level
+  at the top hold minus the room noise), rounded to 1 dB.
+
+  **Previous-session reference reset** (`referenceInvalidated`, info, blocks nothing):
+  `ⓘ {driver}: the comparison with the previous session was reset ({because you changed the amplifier gain | because the chain was too quiet}). A level different from last time is now shown as information only.`
+
+  **"I changed the amplifier gain"** (`ctl.gain-changed`, per driver in the ladder result; agents never click it): after the
+  click, the row shows `✓ Noted for the next level ladder on {driver}: it won't be compared with the previous session. Only for that one run.`
+  It's consumed by that one ladder run, cleared by any disarm, and never stored.
 
   After an abort, nothing else plays; the button reads `▶ Repeat level ladder · …` (not focused).
 - **Stale** (`ladder-stale`: device, routing, trim or stimulus HP changed, or **older than 30 min**): the chip turns

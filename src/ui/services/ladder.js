@@ -16,13 +16,14 @@ export function ladderDurationS(nChannels, nSteps, k = {}) {
   return nChannels * ((k.ambientS ?? AMBIENT_S) + nSteps * step);
 }
 
+const r0 = (x) => (Number.isFinite(x) ? String(Math.round(x)).replace('-', '−') : '—');
 const r1 = (x) => (Number.isFinite(x) ? (Math.round(x * 10) / 10).toFixed(1).replace('-', '−') : '—');
 
 /**
  * Abort text per ux-spec §5.6 (cause + action). `fail` = the engine's { code, message, channel, levelDbfs, partial };
  * `nameOf(out)` → driver name. Returns { text, code, raw }.
  */
-export function ladderAbortText(fail, nameOf = (o) => `output ${o + 1}`, { lastLevelDbfs = null, lastOut = null } = {}) {
+export function ladderAbortText(fail, nameOf = (o) => `output ${o + 1}`, { lastLevelDbfs = null, lastOut = null, wayOf = () => null, capDbfs = null } = {}) {
   const out = fail.channel ?? lastOut;
   const driver = out === null || out === undefined ? 'the speakers' : nameOf(out);
   const steps = fail.partial?.channels?.[out]?.steps || [];
@@ -42,8 +43,29 @@ export function ladderAbortText(fail, nameOf = (o) => `output ${o + 1}`, { lastL
       const dOut = a && b ? b.inBandDbfs - a.inBandDbfs : NaN, dIn = a && b ? b.levelDbfs - a.levelDbfs : 5;
       text = `✕ Stopped: ${driver} didn't get louder in step with the level (${r1(dIn)} dB more in, ${r1(dOut)} dB at the mic). Something in the chain may limit or switch. Check it, then repeat.`; break;
     }
+    // E-70c, ux-spec v1.47 §5.6 abort texts ({level} = the top hold level, {cap} = the live cap)
+    case 'chain-too-quiet': {
+      const m = fail.channels?.[out]?.marginDb;
+      const at = Number.isFinite(fail.levelDbfs) ? `at its top level (${r1(fail.levelDbfs)} dBFS)` : 'at its highest allowed level';
+      text = `✕ Not confirmed: ${driver} reached only ${Number.isFinite(m) ? r0(m) : '—'} dB above the room noise ${at}; it needs at least 10 dB (30 dB is ideal). Raise the measurement level (up to ${Number.isFinite(capDbfs) ? r0(capDbfs) : 'the cap,'} dBFS) or the amplifier gain, or move the mic closer, then repeat.`.replace('the cap, dBFS', 'the cap'); break;
+    }
+    case 'sudden-onset': {
+      const x = /\+([\d.]+) dB/.exec(String(fail.message || ''));
+      text = `✕ Stopped: ${driver} came on abruptly (+${x ? r1(Number(x[1])) : '—'} dB at the mic within 0.5 s, far more than the level rose). An amplifier waking from standby, a noise gate or an expander does that. Switch it off, or repeat now that the amplifier is awake.`; break;
+    }
+    case 'unexpected-speaker': {
+      const way = wayOf(out);
+      text = `✕ Stopped: the sound from this output doesn't fit a ${way || 'speaker of its type'} (too much bass or treble for that kind of speaker). Is it wired to another speaker? Check the cabling and routing (Identify helps), then repeat.`; break;
+    }
+    case 'noisy-room':
+      text = `✕ Stopped: the room is too noisy to check that ${driver} rises steadily, so einmessen didn't go louder. Pause the music or talking, then repeat.`; break;
+    case 'chain-gain-changed': {
+      const x = /([\d.]+) dB/.exec(String(fail.message || ''));
+      text = x ? `✕ Stopped: ${driver} is ${r1(Number(x[1]))} dB louder at the mic than the stored reference for this rig, before going higher. An amplifier knob or a fader may have been turned up. Check them against your reference setting, then repeat.`
+        : `✕ Stopped: ${driver} is louder at the mic than the stored reference for this rig, before going higher. An amplifier knob or a fader may have been turned up. Check them against your reference setting, then repeat.`; break;
+    }
     case 'ladder-no-signal':
-      text = `✕ Stopped: no sound from ${driver} at the mic. Check routing, amplifier and mute, then repeat.`; break;
+      text = `✕ Stopped: no sound from ${driver} reached the mic at −40 dBFS. Check the routing, the amplifier (on, not muted) and the speaker cable, then repeat.`; break;
     case 'watchdog-tripped':
       text = `✕ Stopped by the acoustic watchdog on ${driver}${atLevel}. Check the chain, then repeat the level ladder.`; break;
     case 'capture-late':   // BUG-056: einmessen's own timing, not the computer or the chain (UX final text)
@@ -61,7 +83,7 @@ export function ladderAbortText(fail, nameOf = (o) => `output ${o + 1}`, { lastL
     default:
       text = `✕ Level ladder stopped on ${driver}${atLevel} (${fail.code || 'error'}). Repeat it; if it happens again, keep the session file.`;
   }
-  return { text, code: fail.code, raw: fail.message || '' };
+  return { text, code: fail.code, raw: fail.message || '', channel: out ?? null };
 }
 
 /** Watchdog trip reasons (adapter 'error' { code: 'watchdog-tripped', reason }) → banner text (ux-spec §5.6). */
@@ -88,11 +110,30 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
   const current = () => cur;
   const invalidate = (by) => { if (cur && !cur.invalidatedBy) { cur = { ...cur, invalidatedBy: by }; setL((l) => ({ ...l, invalidated: by, tick: (l.tick || 0) + 1 })); } };
   // a closed/reopened audio session renews the engine token: the handle is gone with it
-  let lastStatus = store.get().audio?.status;
+  // E-70c AG-2: deliberate per-channel options for the NEXT ladder run only (set by one onClick in components/ladder.js).
+  // Memory only, never persisted; consumed by the next run; dropped when the audio session ends or another session opens.
+  let nextOpts = {};
+  const publishNext = () => setL((l) => ({ ...l, next: Object.fromEntries(Object.entries(nextOpts).map(([k, v]) => [k, [...v]])) }));
+  const clearNext = () => { if (Object.keys(nextOpts).length) { nextOpts = {}; publishNext(); } };
+  let lastStatus = store.get().audio?.status, lastSession = store.get().session?.id, lastArmed = store.get().audio?.governor?.armed === true;
   store.subscribe((s) => {
+    const armedNow = s.audio?.governor?.armed === true;   // ux-spec v1.47: the note is cleared by any disarm
+    if (armedNow !== lastArmed) { lastArmed = armedNow; if (!armedNow) clearNext(); }
     const st = s.audio?.status;
-    if (st !== lastStatus) { lastStatus = st; if (st !== 'open' && cur) invalidate('audio closed'); }
+    if (st !== lastStatus) { lastStatus = st; if (st !== 'open') { if (cur) invalidate('audio closed'); clearNext(); } }
+    const sid = s.session?.id;
+    if (sid !== lastSession) { lastSession = sid; clearNext(); }
   });
+  /** Adds output lists for the next run, e.g. { someOption: [out] } (merged per key; generic, the caller names the option). */
+  function queueNext(opts) {
+    for (const [k, v] of Object.entries(opts || {})) if (Array.isArray(v)) nextOpts[k] = [...new Set([...(nextOpts[k] || []), ...v])];
+    publishNext();
+  }
+  /** Takes one output back out of every queued list. */
+  function unqueueNext(out) {
+    for (const k of Object.keys(nextOpts)) { nextOpts[k] = nextOpts[k].filter((o) => o !== out); if (!nextOpts[k].length) delete nextOpts[k]; }
+    publishNext();
+  }
   const get = () => store.get();
   const setL = (fn) => store.set((s) => ({ ...s, ladder: fn(s.ladder || { phase: 'idle' }) }));
 
@@ -126,13 +167,16 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
     const myCtl = new AbortController();
     ctl = myCtl;
     cur = null;   // a new ladder replaces the old handle, whatever its outcome
+    // AG-2: the queued per-channel options apply to this run only (outputs of this ladder only), then they are gone
+    const extra = Object.fromEntries(Object.entries(nextOpts).map(([k, v]) => [k, v.filter((o) => outs.includes(o))]).filter(([, v]) => v.length));
+    nextOpts = {};
     const handle = audio.beginExternal({ kind: 'ladder', label: 'Level ladder', outs, levelDbfs: x.steps[x.steps.length - 1], durationS: x.totalS,
       outputEndsS: x.totalS + 1 }, () => myCtl.abort());
-    setL(() => ({ phase: 'running', invalidated: null, rows: Object.fromEntries(outs.map((o) => [o, { steps: [], status: 'pending' }])), current: { out: outs[0], step: 0 },
+    setL(() => ({ phase: 'running', invalidated: null, next: {}, result: null, rows: Object.fromEntries(outs.map((o) => [o, { steps: [], status: 'pending' }])), current: { out: outs[0], step: 0 },
       steps: x.steps, error: null, startedAt: Date.now(), totalS: x.totalS, ramp: null, joint: outs.length > 1 ? { status: 'pending' } : null }));
     let res;
     try {
-      res = await eng.runLevelLadder({ adapter: audio.adapter.raw, client, channels: x.plan.channels, signal: myCtl.signal,
+      res = await eng.runLevelLadder({ adapter: audio.adapter.raw, client, channels: x.plan.channels, signal: myCtl.signal, ...extra,
         // E-70: the ramp between the two holds (every 0.5 s); out null = the joint step with all channels
         onRamp: (rp) => {
           if (ctl !== myCtl) return;
@@ -166,25 +210,28 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
       if (handle.active()) handle.end();
       if (ctl === myCtl) ctl = null;
     }
+    // E-70c: per-channel verdicts, non-stopping warnings and reset comparisons, for the result display (plain data)
+    const result = { warnings: [...(res.warnings || [])], channels: res.channels ? { ...res.channels } : {}, referenceInvalidated: [...(res.referenceInvalidated || [])] };
     if (res.ok) {
       const raw = audio.adapter.raw;
       cur = { handle: res.handle, token: raw.sessionToken, policy: raw.governor && raw.governor.policy, summary: res.summary, atMs: Date.now() };
       // the summary is the reference for the next session (AE); never accepted back as a handle
       store.set((st) => (st.session ? { ...st, session: { ...st.session, setup: { ...st.session.setup, levelLadder: { ...res.summary, at: new Date(cur.atMs).toISOString() } } } } : st));
-      setL((l) => ({ ...l, phase: 'done', rows: Object.fromEntries(Object.entries(l.rows).map(([o, r]) => [o, { ...r, status: 'ok' }])), current: null, ramp: null,
+      setL((l) => ({ ...l, phase: 'done', result, rows: Object.fromEntries(Object.entries(l.rows).map(([o, r]) => [o, { ...r, status: 'ok' }])), current: null, ramp: null,
         joint: l.joint ? { ...l.joint, status: 'ok' } : (outs.length > 1 ? { status: 'ok' } : null) }));
       return { ok: true };
     }
     const lr = get().ladder && get().ladder.ramp;
-    const err = ladderAbortText(res, nameOf, { lastLevelDbfs: lr ? lr.levelDbfs : null, lastOut: lr && lr.out !== null && lr.out !== undefined ? lr.out : null });
-    setL((l) => ({ ...l, phase: 'failed', current: null, ramp: null, joint: l.joint && l.joint.status === 'running' && res.channel === null ? { ...l.joint, status: 'failed' } : l.joint, error: err,
+    const wayOf = (o) => { const c = s.setup.channels.find((q) => q.out === o); return c ? (c.way || c.kind || c.role || null) : null; };
+    const err = ladderAbortText(res, nameOf, { lastLevelDbfs: lr ? lr.levelDbfs : null, lastOut: lr && lr.out !== null && lr.out !== undefined ? lr.out : null, wayOf, capDbfs: audio.adapter.governor?.policy?.capDbfsRms });
+    setL((l) => ({ ...l, phase: 'failed', result, current: null, ramp: null, joint: l.joint && l.joint.status === 'running' && res.channel === null ? { ...l.joint, status: 'failed' } : l.joint, error: err,
       rows: Object.fromEntries(Object.entries(l.rows).map(([o, r]) => [o, Number(o) === res.channel ? { ...r, status: 'failed' } : r])) }));
     return { ok: false, reason: err.text, code: res.code };
   }
 
   function stop() { if (ctl) ctl.abort(); }
 
-  return { run, stop, plannedInfo, current, invalidate };
+  return { run, stop, plannedInfo, current, invalidate, queueNext, unqueueNext };
 }
 
 const KIND_LABEL = { plan: 'Measurement', pink: 'Pink noise', 'live-tf': 'Live TF', 'preview-render': 'Preview' };
@@ -240,4 +287,31 @@ export function bandOutsText(b, fmt = (x) => String(x)) {
 export function bandLabel(b) {
   const n = b.names && b.names.length === 1 ? String(b.names[0]) : null;
   return n && b.label.endsWith(` ${n}`) ? b.label.slice(0, -n.length - 1) : b.label;
+}
+
+/** E-70c non-stopping ladder warnings (r.warnings), ux-spec v1.47 §5.6; `driver` fills silent-at-start. */
+export function ladderWarningText(code, driver = 'A speaker') {
+  if (code === 'noisy-room') return "! The room isn't quiet (music or talking?). einmessen now checks the rise more strictly and may stop. Pause the noise for a clean result.";
+  if (code === 'silent-at-start') return `ⓘ ${driver} isn't audible yet at the start level (−50 dBFS). That's normal for quiet setups; the ramp goes on and checks again at −40.`;
+  return String(code);
+}
+
+/** Per-driver result chip per verdict (ux-spec v1.47 §5.6). */
+export const LADDER_VERDICT_SHORT = {
+  'chain-too-quiet': 'too quiet', 'ladder-no-signal': 'no sound', 'sudden-onset': 'came on abruptly', 'unexpected-speaker': 'wrong speaker?',
+  'noisy-room': 'room too noisy', 'chain-gain-changed': 'louder than reference', 'ladder-nonlinear': 'not in step', 'ladder-peak': 'peak too high',
+  'ladder-loud': 'louder than expected', 'watchdog-tripped': 'stopped by watchdog',
+};
+
+/** "✓ confirmed · 18 dB above room noise" / "✕ too quiet" from r.channels[out] ({ verdict, marginDb, confirmed }); else null. */
+export function ladderVerdictText(v) {
+  if (!v || !v.verdict) return null;
+  if (v.verdict === 'ok' && v.confirmed) return { ok: true, text: `✓ confirmed${Number.isFinite(v.marginDb) ? ` · ${r0(v.marginDb)} dB above room noise` : ''}` };
+  return { ok: false, text: `✕ ${LADDER_VERDICT_SHORT[v.verdict] || v.verdict}` };
+}
+
+/** referenceInvalidated entry → info line (EC-3, ux-spec v1.47 §5.6; blocks nothing). */
+export function referenceResetText(e, nameOf = (o) => `output ${o + 1}`) {
+  const why = e.by === 'chain-too-quiet' ? 'because the chain was too quiet' : 'because you changed the amplifier gain';
+  return `ⓘ ${nameOf(e.out)}: the comparison with the previous session was reset (${why}). A level different from last time is now shown as information only.`;
 }

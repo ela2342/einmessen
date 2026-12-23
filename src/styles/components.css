@@ -645,3 +645,9 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 /* §15.1 step 1: the venue name truncates (full name in the tooltip), then the button is ▾ only */
 .topbar.venue-short .session-btn { max-width: 96px; }
 .topbar.venue-icon .session-btn .session-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+/* E-70c: per-driver ladder result (verdict chip + "I changed the amplifier gain") below the grid, wraps in narrow columns */
+.ladder-results { list-style: none; margin: var(--sp-1) 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.ladder-results li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px var(--sp-2); }
+.ladder-notes { display: flex; flex-direction: column; gap: 2px; margin-top: var(--sp-1); }
+/* §15.3: a chosen `normal` dock that would leave < 360 px for main overlays it: its grid row keeps the strip height */
+.dock.normal.overlay { position: relative; z-index: 40; margin-top: calc(var(--dock-strip-h) - var(--dock-h)); box-shadow: 0 -8px 24px rgba(0, 0, 0, .45); }

@@ -165,7 +165,7 @@ test('ladder texts: abort reasons per ux-spec §5.6, stale "what", watchdog bann
   assert.match(ladderAbortText({ code: 'ladder-peak', channel: 2, levelDbfs: -45, partial }, nameOf).text, /mic peaked at −8\.0 dBFS on Sub at −45\.0 dBFS/);
   assert.match(ladderAbortText({ code: 'ladder-loud', channel: 2, levelDbfs: -45, partial }, nameOf).text, /Sub was louder .* \(5\.0 dB over\)/);
   assert.match(ladderAbortText({ code: 'ladder-nonlinear', channel: 2, levelDbfs: -45, partial }, nameOf).text, /5\.0 dB more in, 12\.0 dB at the mic/);
-  assert.match(ladderAbortText({ code: 'ladder-no-signal', channel: 0, levelDbfs: -35 }, nameOf).text, /no sound from L at the mic/);
+  assert.match(ladderAbortText({ code: 'ladder-no-signal', channel: 0, levelDbfs: -35 }, nameOf).text, /no sound from L reached the mic at −40 dBFS/);
   const sum = { deviceKey: 'k', sampleRate: 48000, channels: { 0: { kind: 'main', trimDb: 0, stimulusHpHz: null }, 2: { kind: 'sub', trimDb: 0, stimulusHpHz: null } } };
   const raw = { sessionToken: 't1', deviceKey: () => 'k' };
   const plan = { sampleRate: 48000, channels: [{ out: 0, kind: 'main', trimDb: 0 }, { out: 2, kind: 'sub', trimDb: 0 }] };
@@ -269,4 +269,24 @@ test('live-run texts: capture-gap has its own cause/action; the watchdog shows t
   assert.doesNotMatch(ladderAbortText({ code: 'watchdog-tripped', channel: 0 }, nameOf).text, / at — dBFS/, 'no level known: no "at —"');
   assert.match(watchdogText('mic-peak', 'Main L', -40), /on Main L at −40\.0 dBFS/);
   assert.match(ladderAbortText({ code: 'weird-new', channel: 0, levelDbfs: -45 }, nameOf).text, /stopped on Main L at −45\.0 dBFS \(weird-new\)/);
+});
+
+test('E-70c ladder texts (ux-spec v1.47 §5.6): stop codes carry their numbers; chips; warnings; reference reset (EC-3)', async () => {
+  const L = await import('../../../src/ui/services/ladder.js');
+  const nameOf = (o) => ({ 0: 'Main L', 1: 'Main R', 2: 'Sub' }[o]);
+  const q = L.ladderAbortText({ code: 'chain-too-quiet', channel: 2, levelDbfs: -35, channels: { 2: { verdict: 'chain-too-quiet', marginDb: 6.4, confirmed: false } } }, nameOf, { capDbfs: -35 }).text;
+  assert.equal(q, '✕ Not confirmed: Sub reached only 6 dB above the room noise at its top level (−35.0 dBFS); it needs at least 10 dB (30 dB is ideal). Raise the measurement level (up to −35 dBFS) or the amplifier gain, or move the mic closer, then repeat.');
+  assert.match(L.ladderAbortText({ code: 'chain-too-quiet', channel: 2, channels: {} }, nameOf).text, /at its highest allowed level; .* \(up to the cap\)/);
+  assert.match(L.ladderAbortText({ code: 'sudden-onset', channel: 0, levelDbfs: -42, message: 'the speaker came on abruptly (+12.3 dB within 1 s at -42.0 dBFS)' }, nameOf).text, /^✕ Stopped: Main L came on abruptly \(\+12\.3 dB at the mic within 0\.5 s/);
+  assert.match(L.ladderAbortText({ code: 'unexpected-speaker', channel: 2, levelDbfs: -40 }, nameOf, { wayOf: () => 'sub' }).text, /doesn't fit a sub \(too much bass or treble/);
+  assert.match(L.ladderAbortText({ code: 'noisy-room', channel: 1, levelDbfs: -44 }, nameOf).text, /too noisy to check that Main R rises steadily/);
+  assert.match(L.ladderAbortText({ code: 'ladder-no-signal', channel: 1, levelDbfs: -40 }, nameOf).text, /no sound from Main R reached the mic at −40 dBFS/);
+  assert.equal(L.ladderAbortText({ code: 'noisy-room', channel: 1 }, nameOf).channel, 1);
+  assert.deepEqual(L.ladderVerdictText({ verdict: 'ok', marginDb: 18.44, confirmed: true }), { ok: true, text: '✓ confirmed · 18 dB above room noise' });
+  assert.deepEqual(L.ladderVerdictText({ verdict: 'chain-too-quiet', marginDb: 6.1, confirmed: false }), { ok: false, text: '✕ too quiet' });
+  assert.equal(L.ladderVerdictText({ verdict: 'ladder-nonlinear' }).text, '✕ not in step');
+  assert.equal(L.ladderVerdictText(undefined), null);
+  assert.match(L.ladderWarningText('silent-at-start', 'Sub'), /^ⓘ Sub isn't audible yet at the start level \(−50 dBFS\)/);
+  assert.match(L.ladderWarningText('noisy-room'), /^! The room isn't quiet/);
+  assert.match(L.referenceResetText({ out: 2, by: 'chain-too-quiet' }, nameOf), /^ⓘ Sub: the comparison with the previous session was reset \(because the chain was too quiet\)/);
 });
