@@ -103,3 +103,29 @@ class Zip(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Rates(unittest.TestCase):
+    """US-005 AC 3/6 at 44.1 and 96 kHz (D-035): WAV header rate, meta.sampleRate, taps bit-identical, cut-only up to fs/2."""
+
+    def test_rates(self):
+        for fs in (44100, 96000):
+            with zipfile.ZipFile(need(f"rate_{fs}.zip")) as z:
+                self.assertIsNone(z.testzip())
+                meta = json.loads(z.read("meta.json"))
+                self.assertEqual(meta["sampleRate"], fs)
+                self.assertTrue(all(f["sampleRate"] == fs for f in meta["files"]))
+                wavs = sorted(n for n in z.namelist() if n.endswith(".wav"))
+                self.assertEqual(wavs, [f"FIR_R{fs}_Sub.wav", f"FIR_R{fs}_Tops.wav"])
+                h = header(z.read(f"FIR_R{fs}_Tops.wav"))
+                self.assertEqual((h["sr"], h["nch"], h["tag"], h["bits"]), (fs, 2, 3, 32))
+                self.assertEqual(h["byterate"], fs * 2 * 4)
+                sr, a = read_wav(io.BytesIO(z.read(f"FIR_R{fs}_Tops.wav")))
+                self.assertEqual(sr, fs)
+                np.testing.assert_array_equal(a[:, 0], f32(f"rate_{fs}_L.f32")); np.testing.assert_array_equal(a[:, 1], f32(f"rate_{fs}_R.f32"))
+                sr, s = read_wav(io.BytesIO(z.read(f"FIR_R{fs}_Sub.wav")))
+                np.testing.assert_array_equal(s[:, 0], f32(f"rate_{fs}_Sub.f32"))
+                for col in (a[:, 0], a[:, 1], s[:, 0]):
+                    n = 1 << int(np.ceil(np.log2(8 * len(col))))
+                    g = 20 * np.log10(np.max(np.abs(np.fft.rfft(col.astype(float), n))))   # 0 … fs/2
+                    self.assertLessEqual(g, 0.0, f"{fs} Hz: max gain {g:.4f} dB")

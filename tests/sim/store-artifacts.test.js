@@ -94,3 +94,30 @@ test('P-JSON: exportSession → importSession keeps typed arrays bit-identical (
   assert.deepEqual(Buffer.from(ir.buffer, ir.byteOffset, ir.byteLength), Buffer.from(f32.buffer));
   assert.equal((back.data ?? back).measurements[0].channels[0].t0S, -1.0000341582691123);
 });
+
+// ---- US-005 at 44.1 / 96 kHz (D-035): export at the session rate; PV-9 re-validation over 0 … fs/2
+function rateDesign(fs, { boostHz = null, mixRates = false } = {}) {
+  const n = Math.round(0.2 * fs), pre = Math.round(0.005 * fs);
+  const mk = (seed) => { const u = mulberry32(seed), a = new Float32Array(n); a[pre] = 0.5; for (let i = pre + 1; i < n; i++) a[i] = 0.02 * (u() - 0.5) * Math.exp(-(i - pre) / (0.01 * fs)); return a; };
+  const taps = [mk(1), mk(2), mk(3)];
+  if (boostHz) for (let i = 0; i < n; i++) taps[0][i] += 0.9 * Math.sin(2 * Math.PI * boostHz * i / fs) * Math.exp(-((i - n / 2) ** 2) / (2 * (0.02 * fs) ** 2));
+  const flt = (role, out, t, rate) => ({ role, out, taps: t, sampleRate: rate, preDelaySamples: pre, lengthSamples: t.length });
+  return { label: `R${fs}`, params: { name: `R${fs}`, channels: [{ out: 0, role: 'L', kind: 'main', group: 'tops' }, { out: 1, role: 'R', kind: 'main', group: 'tops' }, { out: 2, role: 'Sub', kind: 'sub', group: 'sub' }] },
+    result: { filters: [flt('L', 0, taps[0], fs), flt('R', 1, taps[1], fs), flt('Sub', 2, taps[2], mixRates ? 48000 : fs)], checks: { cutOnlyPass: true, cutOnlyTrimDb: 0 },
+      latencyMs: { L: pre / fs * 1e3, R: pre / fs * 1e3, Sub: pre / fs * 1e3 }, latencyMaxMs: pre / fs * 1e3, makeupDb: 0, alignment: { subDelaySamples: 0, polarity: 1 } } };
+}
+
+for (const fs of [44100, 96000]) {
+  test(`US-005 at ${fs} Hz: filter zip written at the session rate; taps written as float32 raw data`, async () => {
+    const design = rateDesign(fs);
+    const session = { name: `qe-rate-${fs}`, setup: { channels: design.params.channels } };
+    const res = await buildFilterZip(design, { session, subFeed: 'average', date: new Date('2026-12-23T00:00:00Z') });
+    writeFileSync(OUT + `rate_${fs}.zip`, await bytes(res.blob));
+    for (const f of design.result.filters) f32file(`rate_${fs}_${f.role}.f32`, f.taps);
+  });
+  test(`US-005 at ${fs} Hz: PV-9 refuses a boost above 20 kHz (checked up to fs/2) and mixed rates`, async () => {
+    const session = { name: 'x', setup: { channels: rateDesign(fs).params.channels } };
+    await assert.rejects(buildFilterZip(rateDesign(fs, { boostHz: 21000 }), { session, subFeed: 'average' }), (e) => e.name === 'ExportError' && /max gain/.test(e.message) && /2[01][0-9]{3}\.[0-9] Hz/.test(e.message), 'boost at 21 kHz');
+    await assert.rejects(buildFilterZip(rateDesign(fs, { mixRates: true }), { session, subFeed: 'average' }), (e) => e.name === 'ExportError' && /sample rate/.test(e.message), 'mixed rates');
+  });
+}

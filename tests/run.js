@@ -15,6 +15,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SKIP_DIRS = new Set(['node_modules', '.git', '__pycache__', '.claude']);
 const SKIP_PATHS = new Set(['tests/fixtures/rew', 'tests/reports']);   // generated data
 const TIERS = ['static', 'unit', 'sim', 'py'];
+const EXTRA_TIERS = ['e2e'];   // not part of `all`: needs the nix Playwright browsers and the :8766 test server
 const EMPTY = 3;   // a tier without tests is never green (orchestrator, 2026-12-22)
 
 function walk(dir, pred, out = []) {
@@ -74,6 +75,24 @@ const tiers = {
     } else console.log('python syntax: no files');
     return bad === 0 && pyStatus === 0 ? 0 : 1;
   },
+  e2e() {
+    // Replayable E2E in simulated mode (tests/e2e/*.py): Python Playwright + Chromium from nixpkgs, no npm, offline once cached.
+    const files = walk(join(ROOT, 'tests/e2e'), (n) => n.endsWith('.py'));
+    if (!files.length) { console.log('EMPTY: no tests in tests/e2e'); return EMPTY; }
+    const up = spawnSync('curl', ['-s', '-o', '/dev/null', '-w', '%{http_code}', 'http://127.0.0.1:8766/index.html'], { encoding: 'utf8' });
+    if (up.stdout !== '200') { console.error('e2e: start the test server first: python3 -I tests/serve.py  (http://127.0.0.1:8766, no-store)'); return 1; }
+    const b = spawnSync('nix', ['build', '--no-link', '--print-out-paths', 'nixpkgs#playwright-driver.browsers'],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
+    if (b.status !== 0) return 1;
+    const env = { ...process.env, PLAYWRIGHT_BROWSERS_PATH: b.stdout.trim() };
+    const expr = 'let p = (builtins.getFlake "nixpkgs").legacyPackages.${builtins.currentSystem}; in p.python3.withPackages (ps: [ps.playwright])';
+    let worst = 0;
+    for (const f of files) {
+      console.log(`--- ${rel(f)}`);
+      if (run('nix', ['shell', '--impure', '--expr', expr, '--command', 'python3', '-I', '-B', rel(f)], { env }) !== 0) worst = 1;
+    }
+    return worst;
+  },
   unit: () => nodeTests('unit'),
   sim: () => nodeTests('sim'),
   py() {
@@ -116,8 +135,8 @@ function nodeTests(dir) {
 
 let sel = process.argv.slice(2);
 if (!sel.length || sel.includes('all')) sel = TIERS;
-const unknown = sel.filter((t) => !TIERS.includes(t));
-if (unknown.length) { console.error(`unknown tier(s): ${unknown.join(', ')}; use ${TIERS.join('|')}|all`); process.exit(2); }
+const unknown = sel.filter((t) => !TIERS.includes(t) && !EXTRA_TIERS.includes(t));
+if (unknown.length) { console.error(`unknown tier(s): ${unknown.join(', ')}; use ${[...TIERS, ...EXTRA_TIERS].join('|')}|all`); process.exit(2); }
 
 const results = [];
 for (const t of sel) {

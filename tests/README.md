@@ -65,3 +65,17 @@ Tests that need missing fixtures are **skipped with a reason**. A REVIEW gate ru
 
 `tests/sim/engine-acceptance.test.js`: engine-spec S1, S2, S3, S5a, S6 (todo until the arrival-spread defect is fixed), S11, S16,
 Q-SLIP, Q-SENS against `src/engine/analysis.js`, with truth from `tests/lib/sim-room.js`. Takes about 20 s.
+
+## Replayable E2E (tier `e2e`, not part of `all`)
+
+```bash
+python3 -I tests/serve.py &                                     # http://127.0.0.1:8766, no-store
+nix shell nixpkgs#nodejs --command node tests/run.js e2e
+```
+
+Python Playwright (`python3Packages.playwright`) and Chromium (`playwright-driver.browsers`) come from nixpkgs: no npm, and
+offline at run time once the nix store has them (first `nix build` fetches about 600 MB). Every `tests/e2e/*.py` runs in a fresh
+headless profile with `--mute-audio` and fake media devices, loads the app only with `?audio=sim`, and asserts the
+"Simulated room (no sound)" indicator before each step. Clicks are real mouse clicks (unlike the manual MCP passes, which used
+DOM `.click()` for buttons). `tests/e2e/main_flow.py`: load (no foreign requests) → session → open audio → safety checklist →
+measure 3 positions → Esc during a run → design → export download (zip, meta, cut-only) → console errors.
