@@ -177,6 +177,11 @@ def live(page):
         pass
     lt = page.evaluate("async () => { const { store } = await import('/src/ui/context.js'); const l = store.get().liveTf || {}; return [l.phase, l.stopReason]; }")
     check("live: a level change stops it", lt[0] == "idle" and state(page) != "playing", f"liveTf {lt}, output {state(page)}")
+    page.evaluate("location.hash = '#/measure'")
+    page.get_by_test_id("live-tf").wait_for(state="visible", timeout=5000)
+    stx = page.get_by_test_id("live-stopped").inner_text() if page.get_by_test_id("live-stopped").count() else ""
+    check("BUG-024: after a level change Live says why it stopped", "level" in stx.lower(), repr(stx))
+    page.evaluate("location.hash = '#/setup'")
     page.keyboard.press("Escape")
     page.evaluate("location.hash = '#/measure'")
     # no takes / exports from Live

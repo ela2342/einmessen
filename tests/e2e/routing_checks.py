@@ -177,7 +177,8 @@ def step_edges_and_validation(page):
     issue = page.get_by_test_id(f"way-{sub['name']}").get_attribute("data-issue")
     reason = measure_reason(page)
     check("validation: band low ≥ high is an error on the driver, shown in the summary, and blocks Measure",
-          issue == "error" and "error" in s1.lower() and "blocked" in s1.lower() and ("routing" in reason.lower() or reason.startswith("NO START BUTTON")), f"summary {s1!r}; driver issue {issue}; Measure: {reason!r}")
+          issue == "error" and "error" in s1.lower() and "blocked" in s1.lower() and "routing" in reason.lower(), f"summary {s1!r}; driver issue {issue}; Measure: {reason!r}")
+    check("BUG-032: Measure names the routing (not 'channel map') when the routing has an error", "channel map" not in reason.lower() and "routing" in reason.lower(), reason)
     open_routing(page)
     page.get_by_test_id(f"edge-{sub['name']}-low").click()
     fc = page.get_by_test_id("edge-fc"); fc.wait_for(state="visible", timeout=3000); fc.fill(str(int(old))); fc.press("Tab"); page.wait_for_timeout(300)
