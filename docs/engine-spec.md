@@ -1,6 +1,6 @@
 # Measurement engine: method specification (US-001)
 
-Owner: audio-engineer. Status: v1.19, 2026-12-23 (v1.19: E-54a live TF details; v1.18: −50 dBFS before the ladder; v1.17: ladder max age, ambient floor; v1.16: E-14b mic-silent; v1.15: E-14b expected-level formula, ladder validity; v1.14: §12 live TF E-50…E-57; v1.13: E-03b stimulus protection high-pass; v1.12: E-44 interim pass without resampling; v1.11: §11 E-44 interim results; v1.10: E-03.7a excerpt scaling; v1.9: rates 44.1/48/96 kHz §0.1, E-14b acoustic watchdog; v1.8: E-12a signal-shape checks; v1.7: B = 1 iteration at high drift; v1.6: B = 1 pass 1 via segment IR peaks; v1.5: drift pass 1 at block level, E-26b identical-segment check; v1.4: worker-engine findings: E-23 template, E-28 refinement, peak interpolation, E-21c margin, E-38 factor; v1.3: A0 level ladder, E-26 known limitation; v1.1: aligned with D-011/D-014/D-015 and the architect consultation; v1.2: AD challenge §4 and the row-product ruling; changes marked v1.1/v1.2). Audience: worker-engine (implements), quality-engineer (derives tests),
+Owner: audio-engineer. Status: v1.21, 2026-12-23 (v1.21: §12b programme-input analysis; v1.20: E-51 frame resampling, E-52a formulas, E-54b; v1.19: E-54a live TF details; v1.18: −50 dBFS before the ladder; v1.17: ladder max age, ambient floor; v1.16: E-14b mic-silent; v1.15: E-14b expected-level formula, ladder validity; v1.14: §12 live TF E-50…E-57; v1.13: E-03b stimulus protection high-pass; v1.12: E-44 interim pass without resampling; v1.11: §11 E-44 interim results; v1.10: E-03.7a excerpt scaling; v1.9: rates 44.1/48/96 kHz §0.1, E-14b acoustic watchdog; v1.8: E-12a signal-shape checks; v1.7: B = 1 iteration at high drift; v1.6: B = 1 pass 1 via segment IR peaks; v1.5: drift pass 1 at block level, E-26b identical-segment check; v1.4: worker-engine findings: E-23 template, E-28 refinement, peak interpolation, E-21c margin, E-38 factor; v1.3: A0 level ladder, E-26 known limitation; v1.1: aligned with D-011/D-014/D-015 and the architect consultation; v1.2: AD challenge §4 and the row-product ruling; changes marked v1.1/v1.2). Audience: worker-engine (implements), quality-engineer (derives tests),
 architect (data contract). Sources: `../rew-api/design/METHOD.md` (the reference), `spike/index.html`, `spike/README.md`,
 `spike/sim_t4.js`, D-002, D-006, D-007.
 
@@ -552,8 +552,19 @@ absolute SPL (Sens Factor is only stored).
 - **E-50 Estimator.** In steady state, **any** window of exactly L samples is one full period (circularly shifted), so the deconvolution is exact at **any offset**.
   Frames: length L, rectangular, hop 0.1 s (≤ 10 Hz updates; overlapping, so consecutive frames are correlated). For a window starting at stimulus sample o:
   H_n = Y_n / (X·e^(j2πk·o/L)) (absolute timing as E-29). First valid frame: after the fade-in + D + T_pre (as E-20).
-- **E-51 Drift.** Per frame: lag of h_n against the running average (E-23 cross-correlation, E-34a refinement), ε = linear fit over the last 30 s, correction per frame by
-  a phase ramp (as E-44). Lag steps > 0.5 samples off the fit → reset the averaging + warning `clock-slip` (E-26 spirit).
+- **E-51 Drift (v1.20, worker-engine).** A phase ramp alone isn't enough: within one frame the drift stretches the window by ε·L (3.3 samples at 50 ppm, HF bins shift
+  ≈ 1.35 bins at 20 kHz), which smears the HF and biases the lag. Therefore:
+  - drift model m(τ) = τ + a + b·τ (mic frame for stimulus sample τ); every frame is read at the model positions with the E-27 Kaiser interpolator;
+  - the lag of each frame is measured against H̄, using bins ≤ 2 kHz only, and recorded at the window **centre**; a, b refit by a line over 30 s;
+    the phase ramp only aligns the current frame to the refit;
+  - lag reliability: ρ = |ΣC| / √(Σ|H|²w · Σ|H̄|²w), w = |X|², over the lag band. If ρ < 0.5, average the frame with the current model, but take no lag and run no slip test;
+  - warm-up: after 10 lags the averaging restarts with model-resampled frames only (≈ 1 s lost);
+  - slip: |residual| > 0.5 samples on 2 consecutive frames, once ≥ 10 lags exist → reset the averaging, keep ε, take the step into a, warning `clock-slip`.
+  Sim: 8/50 ppm tracked to ±1 ppm; |H| ±0.1 dB up to 15 kHz; γ² > 0.99; one lost sample → clock-slip + recovery; pure delay ±0.01 ms.
+- **E-52a (v1.20) Exact averaging formulas** (for independent oracles): hop = 4800 at 48k (0.1 s); τ = averaging × L/fs; α = 1 − e^(−hop/τ), α_n = max(α, 1/n) (∞: 1/n);
+  S2 ← (1 − α_n)²·S2 + α_n²; N_eff = (1/S2)·hop/L (overlapping frames count only as a fraction); γ² = max(0, (N_eff·γ²_raw − 1)/(N_eff − 1)), with γ²_raw = Σ|H̄|²/ΣP per
+  display band (after smoothing; the per-bin bias is additive, so N_eff is not multiplied by the bin count). N_eff < 2 → null ('collecting'). Noise only: γ² < 2/√N_eff.
+- **E-54b (v1.20)** STOP less than 50 ms before a seam: B is cancelled and A ends at the seam partway down its ramp (a step at ≤ −40 dBFS noise level): accepted.
 - **E-52 Averaging and coherence.** Exponential weights per frame with time constant τ (default 5.5 s; options = 1, 2, 4, 8, 16 periods, ∞):
   H̄ = ⟨H_n⟩ (complex), P = ⟨|H_n|²⟩, γ²_raw = |H̄|²/P. For identical X, this is **exactly** the classic MSC (|G_xy|²/(G_xx·G_yy)) and equal to SNR_frame/(1+SNR_frame).
   **Bias correction:** N_eff = the number of independent periods in the window = (Σw)²/Σw² computed with weights per period-spaced sample (overlapping frames don't count
@@ -577,6 +588,13 @@ absolute SPL (Sens Factor is only stored).
   largest sidelobe outside ±2 ms **and** 3 consecutive estimates (2 s apart) agree within 0.1 ms; then x is compensated by the found delay (fractional, phase).
 - **E-57 Drift (two input clocks).** Re-run findDelay every 2 s; ε from a linear fit of the delays (last 30 s), compensation per frame by a phase ramp. Jump > 0.5 samples off the fit →
   reset averaging, warning `clock-slip`. Both inputs on the same device: ε ≈ 0; the same procedure still applies (as a check).
+
+## 12b. Programme-input analysis (architecture §13.2, v1.21; input only, nothing plays)
+- **E-60** Programme RTA: the same multi-resolution RTA as the mic, no mic cal, "dBFS (electrical)", Z by default; 2 channels: L, R, 'sum' = power sum P_L + P_R ("L+R (power)").
+- **E-61** Programme level: unweighted RMS dBFS (F/S/Leq), sample peak, true peak (4× oversampling, BS.1770 style, dBTP). No A/C on the programme; LUFS later.
+- **E-62** Mic − programme difference ("approximate (power ratio)"): exponential τ ≥ 10 s (default 15 s), the same for both; diffDb per 1/6 oct = 10·log10(P_mic/P_prog);
+  hide bands with P_prog < strongest − 50 dB, or P_mic < mic ambient + 10 dB (ambient from an explicit 10 s "capture room noise"; > 30 min or none → `ambient-stale`, rule
+  omitted and marked); normalisation: median over 200 Hz–2 kHz → 0 dB, offset shown. Independent clocks, delay and drift are irrelevant for power spectra.
 
 ## 13. Open AE items
 - **OI-1 (SPL from the Sens Factor, v1.9):** before any absolute SPL is shown (ux-spec §10 dashboard), pin down and verify the dBFS → dB SPL formula

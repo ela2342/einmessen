@@ -1273,6 +1273,29 @@ channels + watchdogs.
   input while einmessen outputs to BlackHole is fine for analysis (read-only), but the UI labels which channels are
   einmessen's own output (D-036 disjoint-channel rule applies when US-009 ever *plays* programme).
 - Channel count: getUserMedia on macOS may deliver ≤ 2 channels; the dashboard handles 1–2 programme channels.
+- **API (worker-engine proposal, ratified 2026-12-23):** `adapter.openProgrammeInput({ inputId, channels: [0] | [0, 1] })` →
+  `{ label, channels, sampleRate, settings, ownOutput: { [ch]: boolean } }` — an independent second `getUserMedia` (raw,
+  `deviceId: exact`) → its own `MediaStreamSource` → its **own** programme-capture worklet instance (0 outputs, never
+  connected to gate/destination; tested like PV-7) → `adapter.programmePort()`, chunks `{ frame, data: [ch0, ch1?] }` on
+  the context clock (same AudioContext as the mic). `closeProgrammeInput()`. Device change / track end → event
+  `error { code: 'programme-input-lost' }`, **no `stopAll`** (nothing plays). Sim adapter: same API with a pink programme
+  generator.
+  - Policy `programmeInputRule` (separate from `micInputRule`, WD-2): loopback and the output device are allowed
+    (D-036/D-039); channels that einmessen itself writes are **flagged** `ownOutput: true` (the UI labels them), not refused
+    — disjointness only becomes a refusal rule when US-009 *plays* programme. **Mic and programme on the same device are allowed
+    with disjoint channels** (the common Smaart-style setup: mic on input 1, console feed on 3/4); overlapping channels →
+    refused (`programme-overlaps-mic`). On the same device einmessen opens **one** `getUserMedia` stream with the channels
+    both need and splits it (`ChannelSplitter`) — the mic channel to the capture worklet, the programme channels to the
+    programme worklet; if the browser delivers fewer channels than needed → refused (`input-channels-unavailable`; Chrome on
+    macOS may cap at 2). The mic rule (WD-2: explicit, not the output device, not BlackHole, ambient ≥ −110 dBFS) is
+    unchanged. The programme input never feeds the ladder or the acoustic watchdog.
+  - Live: `createLive().attachProgramme(adapter)` follows open/close; layers `programme-rta { channel: 0 | 1 | 'sum' (power
+    sum), bands, weighting }` and `programme-slm` with the rta/slm event shapes plus `source: 'programme'`. P1 (AE method):
+    `programme-diff` (mic − programme, approximate).
+  - Event shapes (live and programme) as **typedefs only** in `src/contracts/live.js` (no validator — transient data), so
+    engine and UI share one definition.
+  - Persistence: `session.setup.programmeInput = { deviceLabel, channels } | null`, offered on reopen and opened only on a
+    user action; shape check in `validateSession`.
 
 ### 13.3 Split and routes
 - Dashboard (single-channel analysis: SPL, RTA, mic and programme, no output) = its own story; US-007 = dual-channel live TF.

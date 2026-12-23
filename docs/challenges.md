@@ -772,3 +772,20 @@ Worker questions:
 - **PV-12 resolved by the AE (design-spec F-105 v1.19, 2026-12-23):** whole-program RMS between the fades ≤ **cap + 0.1 dB** per output, plus source scaling per E-03.7a (excerpt RMS between the fades = the
   declared level exactly). Rationale: excerpt RMS ±0.1 dB depending on the seed; cross terms of uncorrelated inputs over a finite length (±0.03 dB at 2 inputs) → "≤ cap" for a shared driver is only statistical.
   **AD: agreed.** 0.1 dB is negligible against D-007 (the strict device/chain path delivers ≈ −62 dBFS at the interface, §13). To be checked in the code (worker-engine).
+
+## 24. US-007 continuation/Extend path (review 2026-12-23, working tree, staged)
+
+Attacked against `io/webaudio.js` (`extend`, `scheduleChunk`, `rampDown`, `play`), `io/adapter.js` (governor continuation context), `livetf.js`:
+- **Forging/reuse:** handle only from `scheduleChunk` (frozen, module-private `WeakMap`); `continuation-untrusted` / `continuation-used` ✓. The governor accepts `ctx.continuation` only if `prev` is a
+  program **it checked itself** (`#issued`) and live-tf, with an exact phase/out/level/seed/rate/HP match. **Attack path "call `governor.check(B, {continuation})` publicly, then `play()` it":** `play()` re-checks without a
+  continuation context → the regenerated schedule has a fade-in → `fade` mismatch → refused. A fade-less program can only be played via `extend()` ✓.
+- **After STOP/trip/close:** `rampDown()` sets `playing.stopped` (invalidates every handle) and stops pre-scheduled chunks that haven't started at `now` (they never start); trip → `stopAll` → the same; close → `not-open` ✓.
+- **Timing:** `extend-too-late` on the audio clock (`currentTime`) 1 s before A's fade-out ✓. **120 s:** `maxFrames = 120 s − (end_A − now)`, cumulative over chains (QE test CC-4) ✓.
+- **Hung main thread:** B is built completely (its own fade-out + stop) **before** A's fade-out is cancelled; try/catch → `B.stop(now)`; the gate dead-man applies unchanged; continuations send no `arm` (WD-4) ✓.
+- **Ladder:** re-checked on every Extend (age/token), and the expectation must stay identical ✓. Engine inactivity stop 10 min (E-54a).
+- Tiers (AD run): **unit 275/275, sim 68/68**, including the QE tests for bit-exactness across 2 seams, refusals, STOP before the seam, 29:59/30:01, user activation.
+
+**Approved; no high/medium findings.** Low notes:
+- **EX-1** `navigator.userActivation.isActive` is the **transient** activation (~5 s after **any** click). The engine can't tell which button was clicked; the UI must call `extend()` **only** from the click handler of the
+  Extend button (never from a timer that piggybacks on an earlier click). To be checked in the UI review.
+- **EX-2** The 10 min agent cap (CC-3) is a harness convention; the engine inactivity stop only applies if the UI calls `keepAlive()` only on deliberate actions (not on mousemove/scroll). To be checked in the UI review.
