@@ -150,7 +150,16 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     setAudio((a) => ({ ...a, refusal: null, countdown: null, outputState: 'playing',
       playing: { kind, outs, channels: chs.map((c, i) => (c ? c.role : String(outs[i] + 1))), names: chs.map((c, i) => (c ? c.name : String(outs[i] + 1))),
         levelDbfs, startedAt: Date.now(), durationS, label } }));
-    return { end: () => onEnded(entry), active: () => current === entry };
+    return {
+      end: () => onEnded(entry), active: () => current === entry,
+      /** Live TF Extend: the output now ends `outputEndsS` from now; the backstop and the band follow (never longer). */
+      extendTo: (outputEndsS2, durationS2) => {
+        if (current !== entry) return;
+        clearTimeout(entry.backstop);
+        entry.backstop = setTimeout(() => { if (current === entry) stopAll('backstop'); }, (outputEndsS2 + BACKSTOP_EXTRA_S) * 1000);
+        setAudio((x) => (x.playing ? { ...x, playing: { ...x.playing, durationS: durationS2 } } : x));
+      },
+    };
   }
 
   /** Visible, cancellable countdown before a run (Esc/STOP cancel it through stopAll). */
@@ -207,6 +216,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     if (!r.changed) return r;
     if (a.playing && a.playing.kind === 'levelCheck' && r.level > s.setup.levelDbfsRms) lastRaiseAt = now();
     applySetup({ levelDbfsRms: r.level });
+    if (current && current.kind === 'liveTf') { stopAll('level-change'); return r; }   // §13.3: the level is part of the program; changing it stops the live TF
     if (current && current.kind === 'levelCheck') {
       const levels = channelLevels(get().audio.playing.outs);
       try { current.playback.setLevels(levels); } catch (e) {
@@ -225,6 +235,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     const t = Math.max(-20, Math.min(0, Math.round(trimDb * 10) / 10));
     const s = get().session;
     applySetup({ channels: s.setup.channels.map((c) => (c.out === out ? { ...c, trimDb: t } : c)) });
+    if (current && current.kind === 'liveTf') { stopAll('level-change'); return; }
     if (current && current.kind === 'levelCheck') {
       try { current.playback.setLevels(channelLevels(get().audio.playing.outs)); }
       catch (e) { const o = get().audio.playing.outs[0]; stopAll('level-change'); if (e.code === 'live-level-change') noteStopped(o); }

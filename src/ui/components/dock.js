@@ -7,7 +7,7 @@ import { Button, KV } from './ui.js';
 import { MicMeter } from './meter.js';
 import { PositionList } from '../views/measure.js';
 import { PlotStack } from '../plot/stack.js';
-import { FREQ_PRESETS } from '../plot/data.js';
+import { FREQ_PRESETS, liveWindow } from '../plot/data.js';
 import { num, hhmm, int, ms as fmtMs, freqRange } from '../format.js';
 import { subscribeLive, limitedBands, splLabels } from '../services/live.js';
 import { engine } from '../services/engine.js';
@@ -101,8 +101,22 @@ function ProgrammeMeter({ live }) {
   if (p.lost) return html`<div class="warn small" data-tip="term.programme-input" tabindex="0" data-testid="dash-programme">Programme input lost — reopen it in Setup. Nothing stopped.</div>`;
   if (p.opening) return html`<div class="dim small" data-testid="dash-programme">Programme input: opening…</div>`;
   const pc = slm?.perChannel || [];
-  return html`<div class="small" data-tip="term.programme-input" tabindex="0" data-testid="dash-programme">Programme <span class="dim">${p.label}</span>
-    ${p.channels.map((c, i) => { const x = pc.find((q) => q.channel === c) || pc[i]; return html` · ch ${c + 1}${p.ownOutput && p.ownOutput[i] ? html` <span class="dim">(own output)</span>` : ''} <span class="num">${x && Number.isFinite(x.levelDbfs) ? num(x.levelDbfs, 1) : '—'}</span>`; })}<span class="unit"> ${slm?.unitLabel || 'dBFS (electrical)'}</span></div>`;
+  const lo = -90, hi = 0, pos = (v) => `${(100 * (Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo)).toFixed(2)}%`;
+  // UX P2: its own bar meter per channel like the mic (RMS bar + peak tick), labelled "programme (electrical)"
+  return html`<div class="prog-meters" data-testid="dash-programme">
+    <div class="small dim" data-tip="term.programme-input" tabindex="0">programme (electrical) · ${p.label}</div>
+    ${p.channels.map((c, i) => {
+      const x = pc.find((q) => q.channel === c) || pc[i];
+      const rms = x && Number.isFinite(x.levelDbfs) ? x.levelDbfs : -120, pk = x && Number.isFinite(x.peakRecentDbfs) ? x.peakRecentDbfs : null;
+      return html`<div class="prog-meter-row">
+        <span class="small num">ch ${c + 1}${p.ownOutput && p.ownOutput[i] ? html` <span class="dim">· also an einmessen output</span>` : ''}</span>
+        <div class="meter prog" data-tip="term.programme-input" tabindex="0" data-tip-value=${`RMS ${num(rms, 1)} dBFS${pk !== null ? ` · peak ${num(pk, 1)} dBFS` : ''} (electrical)`}>
+          <div class="rms" style=${`width:${pos(rms)}`}></div>${pk !== null ? html`<div class="peak" style=${`left:${pos(pk)}`}></div>` : null}
+          <div class="mark clip" style=${`left:${pos(-1)}`}><span>clip</span></div></div>
+        <span class="num small">${x && Number.isFinite(x.levelDbfs) ? num(x.levelDbfs, 1) : '—'}${pk !== null ? html` <span class="dim">/ ${num(pk, 1)} pk</span>` : ''}</span>
+      </div>`;
+    })}
+  </div>`;
 }
 
 /** §10.2.3 status tile: output, policy/cap, rate, cal, active variant + latency, design staleness (each line navigates). */
@@ -180,14 +194,26 @@ export function Dock() {
   const [respDriver, setRespDriver] = useState('all');
   const [respShow, setRespShow] = useState({ measured: true, predicted: true, target: true });
   const ctx0 = useMemo(() => contextFor(store.get()), [ctxKey]);
-  const ctx = ctx0 || takeCtx;
+  // §13.2: while a live TF runs, its response is the context on every view (selected automatically; a context change)
+  const ltRun = useStore((s) => s.liveTf?.phase === 'running');
+  const ltOut = useStore((s) => s.liveTf?.out);
+  const [ltEv, setLtEv] = useState(null);
+  useEffect(() => (services.liveTf ? services.liveTf.onTf(setLtEv) : undefined), []);
+  const ltCtx = useMemo(() => {
+    if (!ltRun || !ltEv || !ltEv.magDb) return null;
+    const ch = (store.get().session?.setup?.channels || []).find((c) => c.out === ltOut);
+    const role = ch ? ch.role : String((ltOut ?? 0) + 1);
+    return { label: `Live TF ${ch ? ch.name : role}`, live: true,
+      series: [{ id: 'ltf-ctx', role: 'average', channelRole: role, source: 'live', x: ltEv.fHz, y: ltEv.magDb, coherence: ltEv.coherence || undefined, label: `Live TF ${ch ? ch.name : role}` }] };
+  }, [ltRun, ltEv, ltOut]);
+  const ctx = (route === 'dashboard' ? ctx0 : ltCtx || ctx0) || takeCtx;
   const micCal = useStore((s) => (s.micCal && s.session && s.micCal.id === s.session.setup.micCalId ? s.micCal : null));
   useEffect(() => { const l = services.live; if (l && l.setMicCal) { try { l.setMicCal(micCal || null); } catch { /* cal is display-only */ } } }, [micCal, live && live.source]);
   const runStimulus = useStore((s) => (s.measure.phase === 'playing' || s.measure.phase === 'countdown' ? s.measure.monitor?.stimulus : null));
   // UX R4: the playing output's "output (digital)" line also for pink programs (level check, identify, ladder steps)
   const pinkKey = useStore((s) => {
     const pl = s.audio.playing;
-    if (!pl || !['levelCheck', 'identify', 'ladder'].includes(pl.kind)) return null;
+    if (!pl || !['levelCheck', 'identify', 'ladder', 'liveTf'].includes(pl.kind)) return null;   // liveTf: periodic pink, same spectrum
     const cur = pl.kind === 'ladder' ? ladderNow(s.ladder, (s.session?.setup?.channels || []).map((c) => c.out)) : null;
     if (pl.kind === 'ladder' && !cur) return null;
     const out = cur ? cur.out : pl.outs[0];
@@ -244,7 +270,11 @@ export function Dock() {
         seen.set(k, e); s.push(e);
       }
     }
-    return s.length ? [{ id: 'live', kind: 'mag', height: 1, window: 60, unit: 'dBFS', series: s, overlays }] : [];
+    // UX P1: the mic (base layer) always in view — 60 → 80 dB → follow the mic, the programme marked as clipped above
+    const mx = (y) => { let m = -Infinity; if (y) for (const v of y) if (Number.isFinite(v) && v > m) m = v; return Number.isFinite(m) ? m : NaN; };
+    const win = liveWindow(rta && rta.dbfs ? mx(rta.dbfs) : NaN, pr && pr.dbfs ? mx(pr.dbfs) : NaN);
+    if (win && win.clipped) overlays.push({ type: 'hline', y: win.range[1] - 1, stroke: '#b39ddb', dash: [6, 3], label: 'programme above ↑', align: 'right' });
+    return s.length ? [{ id: 'live', kind: 'mag', height: 1, window: 60, unit: 'dBFS', series: s, overlays, ...(win ? { yRange: win.range } : {}) }] : [];
   }, [live && live.rta, live && live.programme, progOpen, stimulus, ambient, micCal, eng]);
   const panels = useMemo(() => (ctx ? [{ id: 'ctx', kind: 'mag', height: 1, window: 30, series: ctx.series }] : []), [ctx]);
   if (!hasSession) return null;
@@ -255,9 +285,10 @@ export function Dock() {
     // §10.2.5: driver selector, trace toggles, deviation readout
     const roles = ctx ? [...new Set(ctx.series.filter((x) => x.role === 'before').map((x) => x.channelRole))] : [];
     const keep = (x) => (x.role === 'target' ? respShow.target : x.role === 'prediction' ? respShow.predicted : respShow.measured && (respDriver === 'all' || x.channelRole === respDriver));
-    const respPanels = ctx ? [{ id: 'resp', kind: 'mag', height: 1, window: 30, series: ctx.series.filter(keep) }] : [];
+    const respPanels = ctx ? [{ id: 'resp', kind: 'mag', height: 1, window: 30, series: [...ctx.series.filter(keep), ...(ltCtx ? ltCtx.series : [])] }]
+      : ltCtx ? [{ id: 'resp', kind: 'mag', height: 1, window: 30, series: ltCtx.series }] : [];   // §13.2: the dashboard response panel shows the live TF too
     const dr = ctx && ctx.designId ? fitRange(store.get().designs?.[ctx.designId]?.result) : null;
-    const respPlot = ctx && respPanels[0].series.length ? html`<${PlotStack} panels=${respPanels} xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${false} syncKey="dash" heading="Response" testid="dash-response" />`
+    const respPlot = respPanels.length && respPanels[0].series.length ? html`<${PlotStack} panels=${respPanels} xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${!!ltCtx} syncKey="dash" heading="Response" testid="dash-response" />`
       : html`<div class="lane-empty dim small">No design yet — the response (measured, predicted, target) appears here after Design.</div>`;
     return html`<section class="dock max dashboard" aria-label="Dashboard" data-testid="dashboard">
       <div class="dash-tiles">
@@ -298,7 +329,7 @@ export function Dock() {
           : html`<div class="lane-empty small">Audio not open — the live spectrum and SPL appear here. <${Button} kind="small" tip="ctl.open-audio" testid="dock-open-audio"
             disabled=${adapterKind === 'off' ? 'Audio is off. Reload the page with ?audio=sim (simulated room) or ?audio=live (real devices) to enable it.' : false}
             onClick=${() => { location.hash = '#/setup'; }}>Open audio</${Button}></div>`}</div>
-        ${ctx ? html`<div class="context-lane"><${PlotStack} panels=${panels} xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${false} heading="Context lane" /></div>` : null}
+        ${ctx ? html`<div class="context-lane"><${PlotStack} panels=${panels} xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${!!(ctx && ctx.live)} heading="Context lane" /></div>` : null}
       </div>` : html`<div class="live-lane strip dim small">${open ? html`Strip size: the spectrum is hidden. <kbd>\\</kbd> or ▔ shows it.` : 'Audio not open — SPL and spectrum appear here.'}</div>`}
     </div>
   </section>`;

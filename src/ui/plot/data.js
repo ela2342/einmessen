@@ -37,6 +37,35 @@ export function niceStep(span, target = 8) {
   for (const m of [1, 2, 5, 10]) if (m * p >= raw) return m * p;
   return 10 * p;
 }
+/**
+ * Panel heights for a vertical plot stack that must fit `total` css px exactly (UX L2): 1 px separators between panels,
+ * panels whose proportional share falls below `floor` get the floor, the others share the rest by weight.
+ */
+export function stackHeights(total, weights, floor = 60) {
+  const n = weights.length;
+  if (!n) return [];
+  let budget = Math.max(floor * n, total - (n - 1));
+  const out = new Array(n).fill(null);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    const free = weights.map((w, i) => i).filter((i) => out[i] === null);
+    const sum = free.reduce((s, i) => s + weights[i], 0) || 1;
+    for (const i of free) if (budget * weights[i] / sum < floor) { out[i] = floor; budget -= floor; changed = true; }
+  }
+  const free = weights.map((w, i) => i).filter((i) => out[i] === null);
+  const sum = free.reduce((s, i) => s + weights[i], 0) || 1;
+  for (const i of free) out[i] = Math.max(floor, Math.floor(budget * weights[i] / sum));
+  return out;
+}
+
+/** Double a tick step until at most `maxN` ticks fit in [lo, hi] (short panels must not stack labels on each other). */
+export function thinStep(lo, hi, step, maxN) {
+  let st = step;
+  while ((hi - lo) / st + 1 > maxN && st < (hi - lo)) st *= 2;
+  return st;
+}
+
 export function linTicks(min, max, target = 8, step = null) {
   const st = step || niceStep(max - min, target), out = [];
   for (let v = Math.ceil(min / st) * st; v <= max + st * 1e-9; v += st) out.push(Math.abs(v) < st * 1e-9 ? 0 : v);
@@ -173,4 +202,40 @@ export function fitWindow(arrays, { minWindow = 20, snap = 5, xs = null, xRange 
   let a = Math.floor((lo - 2) / snap) * snap, b = Math.ceil((hi + 2) / snap) * snap;
   if (b - a < minWindow) { const extra = minWindow - (b - a); a -= Math.floor(extra / 2 / snap) * snap; b = a + minWindow; }
   return [a, b];
+}
+
+/** §13.3 live coherence display: blank below 0.5, fade 0.5 → 0.9, full from 0.9 (γ², 1-period frames). */
+export function coherenceOpacity(c) {
+  if (c === null || c === undefined || !Number.isFinite(c) || c < 0.5) return 0;
+  if (c >= 0.9) return 1;
+  return 0.2 + 0.8 * (c - 0.5) / 0.4;
+}
+
+/**
+ * UX P1 (§10.2.4): the live RTA y-window. The mic (base layer) is always in view: 60 dB window over all layers when they fit,
+ * 80 dB if mic and programme differ more, else follow the mic and mark the programme as clipped above.
+ * micMax/progMax = highest band level (dBFS) of each layer (NaN/undefined = absent). Returns { range: [lo, hi], clipped }.
+ */
+export function liveWindow(micMax, progMax, { snap = 10, head = 5 } = {}) {
+  const has = (v) => Number.isFinite(v);
+  const top = (v) => Math.ceil((v + head) / snap) * snap;
+  if (!has(micMax)) return has(progMax) ? { range: [top(progMax) - 60, top(progMax)], clipped: false } : null;
+  if (!has(progMax) || progMax <= micMax) return { range: [top(micMax) - 60, top(micMax)], clipped: false };
+  const hi = top(progMax);
+  if (micMax >= hi - 60 + 10) return { range: [hi - 60, hi], clipped: false };   // the mic sits ≥ 10 dB inside the 60 dB window
+  if (micMax >= hi - 80 + 10) return { range: [hi - 80, hi], clipped: false };   // widen to 80 dB
+  const mhi = top(micMax) + 10;                                                   // follow the mic; programme drawn clipped
+  return { range: [mhi - 80, mhi], clipped: true };
+}
+
+/** §4.2: phase curves never draw the ±180° wrap jumps — a gap (NaN) replaces the sample right after a jump > 180°. */
+export function breakWraps(y, jump = 180) {
+  const out = Float32Array.from(y);
+  let prev = NaN;
+  for (let i = 0; i < y.length; i++) {
+    const v = y[i];
+    if (Number.isFinite(v) && Number.isFinite(prev) && Math.abs(v - prev) > jump) out[i] = NaN;
+    prev = v;
+  }
+  return out;
 }

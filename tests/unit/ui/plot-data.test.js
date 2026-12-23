@@ -79,3 +79,44 @@ test('prediction window: fit around data with ≥ 20 dB, snapped to 5 dB', async
   assert.deepEqual(fitWindow([Float32Array.from([-1, 0])]), [-10, 10]);   // narrow data: centred 20 dB
   assert.equal(fitWindow([Float32Array.from([NaN])]), null);
 });
+
+test('§13.3 coherence display: blank < 0.5, fade 0.5–0.9, full ≥ 0.9', async () => {
+  const { coherenceOpacity } = await import('../../../src/ui/plot/data.js');
+  assert.equal(coherenceOpacity(0.3), 0); assert.equal(coherenceOpacity(NaN), 0);
+  assert.equal(coherenceOpacity(0.5), 0.2); assert.ok(Math.abs(coherenceOpacity(0.7) - 0.6) < 1e-9);
+  assert.equal(coherenceOpacity(0.95), 1);
+});
+
+test('UX P1: the live RTA window keeps the mic in view (60 → 80 dB → follow the mic, programme clipped)', async () => {
+  const { liveWindow } = await import('../../../src/ui/plot/data.js');
+  assert.deepEqual(liveWindow(-50, null), { range: [-100, -40], clipped: false });
+  assert.deepEqual(liveWindow(-50, -45), { range: [-100, -40], clipped: false }, 'both fit in 60 dB');
+  assert.deepEqual(liveWindow(-80, -25), { range: [-100, -20], clipped: false }, 'widened to 80 dB');
+  const r = liveWindow(-110, -25);
+  assert.equal(r.clipped, true); assert.ok(r.range[0] < -110 && r.range[1] < -25, 'follows the mic, programme above');
+});
+
+test('§4.2: phase wraps become gaps (no vertical lines)', async () => {
+  const { breakWraps } = await import('../../../src/ui/plot/data.js');
+  const y = breakWraps([170, 178, -178, -170, -100]);
+  assert.ok(Number.isNaN(y[2]) && y[1] === 178 && y[3] === -170);
+});
+
+test('stackHeights: the live TF stack (5/1/2) fits its host exactly, the coherence strip keeps its 60 px floor (UX L2)', () => {
+  for (const total of [416, 476, 520, 300]) {
+    const hs = d.stackHeights(total, [5, 1, 2]);
+    assert.equal(hs.length, 3);
+    assert.ok(hs.every((h) => h >= 60));
+    assert.ok(hs.reduce((a, b) => a + b, 0) + 2 <= total, `sum + separators must fit ${total}: ${hs}`);
+    assert.ok(hs[0] > hs[2] && hs[2] >= hs[1]);
+  }
+  assert.deepEqual(d.stackHeights(400, []), []);
+  assert.equal(d.stackHeights(500, [1])[0], 500);
+});
+
+test('thinStep: a 60 px coherence strip gets 0 / 0.5 / 1, a tall panel keeps the 0.25 step', () => {
+  assert.equal(d.thinStep(0, 1, 0.25, 3), 0.5);
+  assert.equal(d.thinStep(0, 1, 0.25, 12), 0.25);
+  assert.equal(d.thinStep(-180, 180, 90, 4), 180);
+  assert.equal(d.thinStep(-180, 180, 90, 6), 90);
+});

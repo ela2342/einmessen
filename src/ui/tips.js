@@ -209,6 +209,7 @@ export const GLOSSARY = {
 /* glossary:end */
 
 export const UI_TIPS = {
+  'ctl.measure-mode': { group: 'Measurement method', title: 'Measure mode', short: 'Measure: exact, for the design. Live: quick feedback while you change something.', why: 'Verify: check the finished filters (comes later). Live TF never makes takes.' },
   'nav.dashboard': { group: 'App', title: 'Dashboard', short: 'Dock maximised: SPL, meters, status, live spectrum, response and positions. Plays nothing.', why: 'Shows the large SPL figure, the mic spectrum, the design response and the positions at once.', keys: '0' },
   'ctl.y-window': { group: 'Design', title: 'Y range', short: 'Fit the axis to the curves, or show a fixed 20, 30 or 50 dB window.' },
   'ctl.manual-alignment': { group: 'Design', title: 'Manual alignment', short: 'Set a driver’s delay and polarity yourself; the design then skips the scan for it.', why: 'Needed when the valid band near the crossover is too narrow to scan (tweeter protection high-pass).' },

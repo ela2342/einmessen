@@ -25,6 +25,7 @@ import { createDesignService } from './services/design.js';
 import { createMeasureService } from './services/measure.js';
 import { createLadderService } from './services/ladder.js';
 import { createRoomNoiseService } from './services/roomnoise.js';
+import { createLiveTfService } from './services/livetf.js';
 import { engine } from './services/engine.js';
 import { Button } from './components/ui.js';
 
@@ -148,7 +149,7 @@ async function boot() {
   // AD ruling (architecture §3.1): ?audio=live → WebAudio, ?audio=sim → simulated room, nothing → audio off
   const audioParam = q.get('audio');
   const { adapter, source } = await resolveAdapter(audioParam === 'live' ? 'webaudio' : audioParam === 'sim' ? 'sim' : null,
-    { speed: Number.isFinite(simSpeed) && simSpeed > 0 ? simSpeed : 1, room: q.get('room') || undefined });
+    { speed: Number.isFinite(simSpeed) && simSpeed > 0 ? simSpeed : 1, room: q.get('room') || undefined, liveStream: 'audio' });   // sim: live stream on the audio clock (the dock and the live TF hear playback, US-007)
   services.audio.init(adapter, source);
   let db = null;
   try { db = await openDb(); } catch (e) { setUi({ dbError: `${e.message} Work in this tab is not saved.` }); }
@@ -157,6 +158,8 @@ async function boot() {
   services.measure = createMeasureService({ store, audio: services.audio, db, toast, getEngine: engine, getLadder: () => services.ladder && services.ladder.current() });
   services.ladder = createLadderService({ store, audio: services.audio, getEngine: engine, planFor: (eng) => services.measure.planFor(eng) });
   services.roomNoise = createRoomNoiseService({ store, audio: services.audio, getEngine: engine });
+  services.liveTf = createLiveTfService({ store, audio: services.audio, getEngine: engine, getLadder: () => services.ladder && services.ladder.current(),
+    getLive: () => services.live && services.live.engineLive });
   services.audio.onWatchdog(() => services.ladder.invalidate('watchdog'));
   // level checks use the run handle when it's still valid for this channel (the engine re-checks it)
   services.audio.setLadderSource((kind, out) => {

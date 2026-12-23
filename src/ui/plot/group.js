@@ -11,7 +11,7 @@
 
 import uPlot from 'uplot';
 import { readTheme, styleFor, traceLabel, groupKey, withAlpha, swatchCss } from './styles.js';
-import { reduceMinMax, align, snrOpacity, logTicks, linTicks, nearestIndex, fitMagnitude, zoomRange, AXES, spreadLabels } from './data.js';
+import { reduceMinMax, align, snrOpacity, coherenceOpacity, breakWraps, logTicks, linTicks, nearestIndex, fitMagnitude, zoomRange, AXES, spreadLabels, stackHeights, thinStep } from './data.js';
 import { freq as fmtFreq, freqTick, num, ms as fmtMs } from '../format.js';
 
 /** uPlot's pxRatioFont matches /(\d+)px/ — a fractional size like 10.5px becomes "10.10px" at dpr 2 (≈5 css px).
@@ -48,6 +48,7 @@ const yDefaults = (kind) => {
     case 'correction': return { range: [-24, 3], step: 3, unit: 'dB' };
     case 'ir': return { range: [-1, 1], step: 0.25, unit: '' };
     case 'etc': return { range: [-80, 0], step: 10, unit: 'dB' };
+    case 'coh': return { range: [0, 1], step: 0.25, unit: '' };   // US-007 live coherence (1-period frames)
     case 'scan': return { unit: 'dB', auto: 'fit' };
     default: return { unit: 'dB', auto: 'mag', step: 10, minor: 5 };
   }
@@ -140,6 +141,11 @@ export class PlotGroup {
       if (!p.u || p.builtLast !== p.isLast) this._rebuild(p); else this._syncSeries(p);
     }
     this._renderLegend();
+    // The host may still be settling (the view mounts its header/controls in the same render): re-measure once after layout.
+    if (!this._relayoutPending && typeof requestAnimationFrame === 'function') {
+      this._relayoutPending = true;
+      requestAnimationFrame(() => { this._relayoutPending = false; if (this.panels.size) this._resize(); });
+    }
   }
 
   destroy() {
@@ -156,13 +162,17 @@ export class PlotGroup {
     const w = Math.max(100, this.panelsEl.clientWidth || this.root.clientWidth || 600);
     const total = Math.max(120, this.panelsEl.clientHeight || this.root.clientHeight || 400);
     const list = [...this.panels.values()];
-    const sum = list.reduce((s, p) => s + (p.cfg.height || 1), 0) || 1;
-    for (const p of list) { p.w = w; p.h = Math.max(60, Math.floor(total * (p.cfg.height || 1) / sum)); }
+    // UX L2: the stack must fit its host exactly (no clipped x axis); see stackHeights.
+    const hs = stackHeights(total, list.map((p) => p.cfg.height || 1));
+    list.forEach((p, i) => { p.w = w; p.h = hs[i]; });
   }
 
   _resize() {
     this._layout();
-    for (const p of this.panels.values()) if (p.u) { p.u.setSize({ width: p.w, height: p.h }); this._setData(p); }
+    for (const p of this.panels.values()) {
+      if (!p.u || (p.u.width === p.w && p.u.height === p.h)) continue;   // unchanged: no redraw
+      p.u.setSize({ width: p.w, height: p.h }); this._setData(p);
+    }
   }
 
   // ------------------------------------------------------------------------------------------------- uPlot
@@ -192,7 +202,14 @@ export class PlotGroup {
   _yAxes(p) {
     const t = this.theme, font = uFont(t.fsMicro, t.fontNum), d = yDefaults(p.cfg.kind);
     const label = p.cfg.unit ?? d.unit;
-    const major = (u) => (d.step ? linTicks(u.scales.y.min, u.scales.y.max, 6, d.step) : linTicks(u.scales.y.min, u.scales.y.max, 5));
+    // Height-aware: never more labels than ~1 per 18 css px (L2: the 60 px coherence strip got 1.00/0.75/0.50 on top of each other).
+    const major = (u) => {
+      const lo = u.scales.y.min, hi = u.scales.y.max;
+      const hCss = (u.bbox && u.bbox.height ? u.bbox.height / (globalThis.devicePixelRatio || 1) : 200);
+      const maxN = Math.max(2, Math.floor(hCss / 18) + 1);
+      if (!d.step) return linTicks(lo, hi, Math.min(5, maxN));
+      return linTicks(lo, hi, 6, thinStep(lo, hi, d.step, maxN));
+    };
     const axes = [];
     if (d.minor) {
       axes.push({ scale: 'y', side: 3, size: 0, gap: 0, ticks: { show: false }, values: (u, s) => s.map(() => ''), grid: { stroke: t.gridMinor, width: 1 },
@@ -200,7 +217,7 @@ export class PlotGroup {
     }
     axes.push({ scale: 'y', side: 3, size: 46, gap: 4, font, stroke: t.axisText, label, labelSize: 14, labelFont: font, labelGap: 0,
       grid: { stroke: d.minor ? t.gridMajor : t.gridMinor, width: 1 }, ticks: { show: false }, splits: major,
-      values: (u, s) => s.map((v) => (p.cfg.kind === 'ir' ? num(v, 2) : num(v, 0))) });
+      values: (u, s) => s.map((v) => (p.cfg.kind === 'ir' || p.cfg.kind === 'coh' ? num(v, 2) : num(v, 0))) });
     return axes;
   }
 
@@ -301,6 +318,7 @@ export class PlotGroup {
     const reduced = p.cfg.series.map((s) => {
       let y = s.y;
       if (p.cfg.kind === 'gd' && s.snr) y = Array.from(s.y, (v, i) => (s.snr[i] < 15 ? NaN : v));   // ux-spec §4.2: hide < 15 dB
+      if (p.cfg.kind === 'phase') y = breakWraps(y);   // §4.2 / UX L3: no vertical lines at the ±180° wraps
       return reduceMinMax(s.x, y, { xmin: pad[0], xmax: pad[1], columns: cols, log });
     });
     const data = reduced.length ? align(reduced) : [[]];
@@ -309,10 +327,12 @@ export class PlotGroup {
     // and greyed below the series' valid band (validFromHz, E-03b stimulus high-pass; architecture §11.2)
     p.opacity = p.cfg.series.map((s, si) => {
       const vf = log && Number.isFinite(s.validFromHz) ? s.validFromHz : null;
-      if (!s.snr && vf === null) return null;
+      if (!s.snr && !s.coherence && vf === null) return null;
       const xs = data[0], col = data[si + 1];
       return xs.map((x, i) => (col[i] === null ? null
-        : Math.min(s.snr ? snrOpacity(s.snr[nearestIndex(s.x, x, log)]) : 1, vf !== null && x < vf ? INVALID_BAND_ALPHA : 1)));
+        : Math.min(s.snr ? snrOpacity(s.snr[nearestIndex(s.x, x, log)]) : 1,
+          s.coherence ? coherenceOpacity(s.coherence[nearestIndex(s.x, x, log)]) : 1,
+          vf !== null && x < vf ? INVALID_BAND_ALPHA : 1)));
     });
     return data;
   }
@@ -607,7 +627,11 @@ export class PlotGroup {
       } else if (o.type === 'hline') {
         ctx.strokeStyle = o.stroke || t.textDim; ctx.lineWidth = (o.width || 1) * dpr; ctx.setLineDash((o.dash || []).map((d) => d * dpr));
         ctx.beginPath(); ctx.moveTo(bb.left, Y(o.y)); ctx.lineTo(bb.left + bb.width, Y(o.y)); ctx.stroke(); ctx.setLineDash([]);
-        if (o.label) { ctx.fillStyle = o.stroke || t.textDim; ctx.font = font; ctx.textBaseline = 'bottom'; ctx.fillText(o.label, bb.left + 6 * dpr, Y(o.y) - 2 * dpr); }
+        if (o.label) {
+          ctx.fillStyle = o.stroke || t.textDim; ctx.font = font;
+          if (o.align === 'right') { ctx.textAlign = 'right'; ctx.textBaseline = 'top'; ctx.fillText(o.label, bb.left + bb.width - 6 * dpr, Y(o.y) + 3 * dpr); ctx.textAlign = 'left'; }
+          else { ctx.textBaseline = 'bottom'; ctx.fillText(o.label, bb.left + 6 * dpr, Y(o.y) - 2 * dpr); }
+        }
       } else if (o.type === 'vline') {
         const vc = o.channelRole ? (t.channels[o.channelRole] || t.other) : (o.stroke || t.textDim);
         ctx.strokeStyle = vc; ctx.lineWidth = (o.width || 1) * dpr; ctx.setLineDash((o.dash || []).map((d) => d * dpr));

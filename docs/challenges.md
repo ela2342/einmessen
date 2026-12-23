@@ -789,3 +789,14 @@ Attacked against `io/webaudio.js` (`extend`, `scheduleChunk`, `rampDown`, `play`
 - **EX-1** `navigator.userActivation.isActive` is the **transient** activation (~5 s after **any** click). The engine can't tell which button was clicked; the UI must call `extend()` **only** from the click handler of the
   Extend button (never from a timer that piggybacks on an earlier click). To be checked in the UI review.
 - **EX-2** The 10 min agent cap (CC-3) is a harness convention; the engine inactivity stop only applies if the UI calls `keepAlive()` only on deliberate actions (not on mousemove/scroll). To be checked in the UI review.
+
+## 25. UI review: Live mode (EX-1/EX-2) and programme input (2026-12-23)
+
+- **EX-1 resolved:** `extend()` only in `services/livetf.js extendFromButton(evt)` (requires a `click` event with `isTrusted !== false`), called only from the `onClick` of the "+120 s" button
+  (`livetf-view.js:87`); no other caller in `src/ui` (grep). Keyboard Enter/Space on the focused button yields a trusted `click`, which is the same deliberate action ✓.
+- **EX-2 resolved:** `keepAlive()` only via `userAction()` in click/change handlers of the live controls (tab, phase, averaging, smoothing, freeze, "Keep running") and after Extend; the 1 s `setInterval` in the view only re-renders,
+  without `userAction` ✓. Static scan test in `tests/unit/ui/livetf.test.js`.
+- **Programme input resolved:** opened only from the Setup button (`views/setup.js:108`), never automatically (the persisted `setup.programmeInput` is just a label/channel memory); its own capture worklet with
+  **0 outputs**, never connected to master/gate/destination; loss → `programme-input-lost` only as a status (`services/audio.js:70`), no stop. **Special case checked:** with `shared` (programme from the mic device) the mic
+  moves onto the new stream, so its `onended` → **`stopAll` + `capture-gap`** (correct: the mic is lost); a re-open while playing → `busy`; raw flags are verified again ✓.
+**No findings.**

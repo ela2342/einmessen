@@ -2477,6 +2477,8 @@ display."* Agreed with the audio engineer (metrology) and the architect (archite
 - **Coherence display:** blank where coherence < 0.5, fade from 0.5 to 0.9, full ≥ 0.9. The label always names the frame length:
   `coherence (1.4 s frames)`. In the measurement it's `coherence (11 s blocks)`. Same room, different values, so they're never
   shown on one axis.
+- **Inactivity:** after almost 10 minutes without interaction a banner says `No interaction for almost 10 minutes: the live TF
+  stops in 30 s.` [Keep running]; then it stops (`Stopped after 10 minutes without interaction.`).
 - **Averaging:** exponential over frames, `1 · 2 · 4 · 8 · 16 · ∞`, default 4 (≈ 5.5 s). A `Reset averaging` button (always
   visible next to the selector) restarts it. With `∞` a note shows under the selector: `∞: changes and steps are not forgotten
   — reset after moving anything.` With finite averaging, small disturbances settle within about 30 s + 3 × the averaging time

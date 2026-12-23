@@ -65,9 +65,9 @@ const OPEN_ERROR_TEXT = {
 /** §13.2 refusals of openProgrammeInput: cause + fix (pending UX wording). */
 const PROGRAMME_ERROR_TEXT = {
   'programme-overlaps-mic': { text: 'These channels include the mic\u2019s channel on the same device.', fix: 'Choose other channels for the programme (the mic keeps its own).' },
-  'input-channels-unavailable': { text: (m) => `The browser can\u2019t deliver that many channels from this device${/delivers (\d+)/.test(m || '') ? ` (only ${/delivers (\d+)/.exec(m)[1]})` : ''}.`, fix: 'Choose lower channel numbers, or another device.' },
+  'input-channels-unavailable': { text: (m) => `The browser delivers only ${/delivers (\d+)/.test(m || '') ? /delivers (\d+)/.exec(m)[1] : 'a few'} channels from this device.`, fix: 'Choose lower channel numbers, or another device.' },
   'programme-channels': { text: 'Choose one or two programme channels.', fix: 'Select channels, then Open programme input.' },
-  'input-not-verified': { text: 'The programme device wasn\u2019t found.', fix: 'List the devices again and choose it.' },
+  'input-not-verified': { text: 'The browser opened a different device than the one you chose, or it\u2019s gone.', fix: 'Choose it again (list the devices again if needed), then Open programme input.' },
   'input-required': { text: 'No programme device chosen.', fix: 'Choose the device that carries your mix.' },
 };
 
@@ -93,7 +93,7 @@ function ProgrammeInput() {
   const why = !d ? 'Choose the programme device first.' : !c.length ? 'Choose one or two channels.' : sameAsMic && c.includes(sel.inputChannel ?? 0) ? 'These channels include the mic\u2019s channel.' : false;
   return html`<div class="programme-input" data-testid="programme-input">
     <div class="sub-title" data-tip="term.programme-input" tabindex="0">Programme input <span class="dim">(optional, analysis only)</span></div>
-    ${isOpen ? html`<div class="row"><span class="status ok" data-tip="term.programme-input" tabindex="0" data-testid="programme-state">✓ ${p.label} · ch ${p.channels.map((x, i) => `${x + 1}${p.ownOutput && p.ownOutput[i] ? ' (own output)' : ''}`).join(', ')}</span>
+    ${isOpen ? html`<div class="row"><span class="status ok" data-tip="term.programme-input" tabindex="0" data-testid="programme-state">✓ ${p.label} · ch ${p.channels.map((x, i) => `${x + 1}${p.ownOutput && p.ownOutput[i] ? ' · also an einmessen output' : ''}`).join(', ')}</span>
         <${Button} kind="small" tip="term.programme-input" onClick=${() => services.audio.closeProgramme()} testid="programme-close">Close</${Button}></div>`
       : html`<div class="form-grid">
         <label class="lbl" data-tip="term.programme-input">Device</label>
@@ -106,7 +106,7 @@ function ProgrammeInput() {
       </div>
       ${sameAsOut ? html`<${Msg} kind="info" text="This device is also your output." fix="Pick programme channels that carry your mix, not einmessen\u2019s test signal." />` : null}
       <div class="row"><${Button} kind="" tip="term.programme-input" disabled=${p && p.opening ? 'Opening…' : why} onClick=${() => services.audio.openProgramme({ inputId: d, channels: c })} testid="programme-open">Open programme input</${Button}>
-        <span class="dim small">Listens only; nothing of it plays.</span></div>`}
+        <span class="dim small">Analysis only: einmessen never plays this input.</span></div>`}
     ${p && p.lost ? html`<${Msg} kind="warn" text="Programme input lost." fix="Nothing stopped. Reconnect the device, then open the programme input again." />` : null}
     ${err ? html`<${Msg} kind="error" text=${typeof err.text === 'function' ? err.text(p.error) : err.text} fix=${err.fix} />` : p && p.error ? html`<${Msg} kind="error" text=${p.error} fix="Check the device and channels, then try again." />` : null}
   </div>`;
@@ -324,11 +324,12 @@ function NoiseSection({ status }) {
   return html`<${Section} n="5" id="noise" heading="Room noise" tip="term.room-noise" status=${status} summary=${summary}>
     <div class="row">
       ${rec?.phase === 'recording'
-        ? html`<span class="status none" role="status" data-testid="noise-recording"><span class="spinner" aria-hidden="true"></span> Recording room noise… <span class="num">${Math.max(0, Math.ceil((rec.startedAt + rec.durationS * 1000 - Date.now()) / 1000))}</span> s · stay quiet</span>
-          <${Button} kind="small" tip="ctl.room-noise" onClick=${() => services.roomNoise.stop()} testid="record-noise-stop">Stop</${Button}>`
+        ? html`<${Button} kind="" tip="ctl.room-noise" testid="record-noise-stop" value="Esc or a click cancels; nothing is saved."
+            onClick=${() => { if (Date.now() - rec.startedAt > 1000) services.roomNoise.stop(); }}><span class="spinner" aria-hidden="true"></span> Recording… <span class="num" data-testid="noise-recording">${Math.max(0, Math.ceil((rec.startedAt + rec.durationS * 1000 - Date.now()) / 1000))}</span> s</${Button}>
+          <span class="dim small">Stay quiet · Esc cancels</span>`
         : html`<${Button} tip="ctl.room-noise" disabled=${services.roomNoise ? services.roomNoise.blockReason() || false : 'The measurement engine is not available.'}
-            onClick=${() => services.roomNoise.record(5)} testid="record-noise">${rn ? 'Record room noise again (5 s, silent)' : 'Record room noise (5 s, silent)'}</${Button}>`}
-      ${rn ? html`<span>Room noise <span class="num">${num(rn.dbfsRms, 1)}</span><span class="unit"> dBFS RMS</span> <span class="dim small">· ${hhmm(rn.at)}</span></span>` : html`<span class="dim small">No output; records the mic only.</span>`}
+            onClick=${() => services.roomNoise.record()} testid="record-noise">${rn ? 'Record room noise again (10 s, silent)' : 'Record room noise (10 s, silent)'}</${Button}>`}
+      ${rn ? html`<span>Room noise <span class="num">${num(rn.dbfsRms, 1)}</span><span class="unit"> dBFS RMS</span> <span class="dim small">· ${hhmm(rn.at)}</span></span>` : rec?.phase === 'recording' ? null : html`<span class="dim small">No output; records the mic only.</span>`}
     </div>
     ${rec?.phase === 'failed' && rec.error ? html`<${Msg} kind="warn" text=${rec.error} fix="Make sure audio is open and nothing plays, then record again." />` : null}
     ${rn ? null : html`<${Msg} kind="warn" text="No room-noise reference yet." fix="SNR displays fall back to the measurement's own noise estimate. Record it once the room is quiet." />`}

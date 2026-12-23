@@ -15,7 +15,7 @@ export function policyReason(policy, { outs = [], levelsDbfs = {}, signalType = 
 export async function createEngineBridge(eng, kind, opts = {}) {
   const { policy, reasons } = await eng.loadSafetyPolicy();
   const gov = new eng.SafetyGovernor({ policy });
-  const a = eng.createAdapter(kind, kind === 'sim' ? { governor: gov, speed: opts.speed ?? 1, ...(opts.room ? { room: opts.room } : {}) } : { governor: gov });
+  const a = eng.createAdapter(kind, kind === 'sim' ? { governor: gov, speed: opts.speed ?? 1, ...(opts.room ? { room: opts.room } : {}), ...(opts.userActivation ? { userActivation: opts.userActivation } : {}), ...(opts.liveStream ? { liveStream: opts.liveStream } : {}) } : { governor: gov });   // userActivation: test hook (sim only)
   let info = null;
   return {
     kind: a.kind,

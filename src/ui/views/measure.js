@@ -6,6 +6,7 @@ import { Button, KV, Msg, Empty } from '../components/ui.js';
 import { StartButton, SafetyLink } from '../components/safety.js';
 import { LadderStatusRow, useLadderStatus } from '../components/ladder.js';
 import { deferUntilPressEnds } from '../press.js';
+import { LiveTfMain, LiveTfInspector } from '../components/livetf-view.js';
 import { MicMeter } from '../components/meter.js';
 import { readyToMeasure, setupStatus, chClass } from '../state/selectors.js';
 import { num, ms as fmtMs, ppm, clock, hhmm, freq, freqRange, samples as fmtSamples } from '../format.js';
@@ -255,7 +256,26 @@ function RunPanel() {
   </section>`;
 }
 
+/** §13.2: Measure | Verify | Live. Switching is disabled while something plays (a run or a live TF is in progress). */
+function ModeSwitch() {
+  const mode = useStore((s) => s.measure.mode || 'measure');
+  const busy = useStore((s) => !!s.audio.playing || !!s.audio.countdown || (s.measure.phase !== 'idle'));
+  const set = (m) => store.set((s) => ({ ...s, measure: { ...s.measure, mode: m } }));
+  return html`<div class="segmented mode-switch" role="group" aria-label="Measure mode" data-testid="measure-mode">
+    ${[['measure', 'Measure'], ['verify', 'Verify'], ['live', 'Live']].map(([k, l]) => html`<button type="button" aria-pressed=${mode === k} data-tip="ctl.measure-mode"
+      aria-disabled=${(busy && mode !== k) || k === 'verify' ? 'true' : undefined}
+      data-tip-reason=${k === 'verify' ? 'Verify mode isn\u2019t available yet.' : busy && mode !== k ? 'Stop the current output or finish the run first.' : undefined}
+      onClick=${() => { if (k === 'verify' || (busy && mode !== k)) return; set(k); }} data-testid=${`mode-${k}`}>${l}</button>`)}
+  </div>`;
+}
+
 function MeasureMain() {
+  const mode = useStore((s) => s.measure.mode || 'measure');
+  if (mode === 'live') return html`<div class="measure live-mode"><${ModeSwitch} /><${LiveTfMain} /></div>`;
+  return html`<${MeasureMainExact} />`;
+}
+
+function MeasureMainExact() {
   const ready = useStore(readyToMeasure);
   const st = useStore(setupStatus);
   const session = useStore((s) => s.session);
@@ -277,7 +297,7 @@ function MeasureMain() {
   void measurements;
   const running = meas.phase === 'countdown' || meas.phase === 'playing' || meas.phase === 'analysing';
   const showMonitor = monitorShown(meas);
-  return html`<div class="measure">
+  return html`<div class="measure"><${ModeSwitch} />
     ${running ? html`<${GuidanceLine} />` : html`<${Guidance} />`}
     <${RunPanel} />
     ${showMonitor ? html`<${RunMonitor} />` : null}
@@ -286,6 +306,12 @@ function MeasureMain() {
 }
 
 function MeasureInspector() {
+  const mode = useStore((s) => s.measure.mode || 'measure');
+  if (mode === 'live') return html`<${LiveTfInspector} />`;
+  return html`<${MeasureInspectorExact} />`;
+}
+
+function MeasureInspectorExact() {
   const session = useStore((s) => s.session);
   const meas = useStore((s) => s.measure);
   const last = meas.pendingResult?.measurement;

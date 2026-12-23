@@ -63,6 +63,7 @@ export function subscribeLive(adapter, cb, { now = () => Date.now(), weighting =
       reset: () => { live.reset('slm'); live.reset('rta'); since = now(); peak = null; return null; },   // the dock reset also clears the RTA peak hold
       clearClip: () => { clipAt = null; if (slm) slm = { ...slm, clipAt }; emit(); },
       setMicCal: (c) => live.setMicCal && live.setMicCal(c),
+      engineLive: live,   // the live TF subscribes its 'tf' layer on the same live pipeline (US-007)
       source: 'engine',
     };
   }

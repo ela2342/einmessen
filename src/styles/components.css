@@ -282,9 +282,11 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 .output-panel .state, .output-panel .clock { flex: none; white-space: nowrap; }
 .output-panel .state-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; color: var(--live); }
 .output-panel .state-short { display: none; }
-@container topbar (max-width: 1279px) {
+@container topbar (max-width: 1599px) {   /* while live, the band is wide: step names collapse to numbers (never cut mid-word) */
   .topbar.live .stepnav .step .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .topbar.live .step { padding: 0 9px; }
+}
+@container topbar (max-width: 1279px) {
   .topbar.live .session-btn { max-width: 96px; }
   .output-panel.live .bar { display: none; }
 }
@@ -435,3 +437,9 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 .dash-positions .pos-row { height: auto; min-height: 28px; }
 .msg.info .glyph { color: var(--primary); }
 .programme-input { margin-top: var(--sp-3); }
+.prog-meters { margin-top: var(--sp-2); display: flex; flex-direction: column; gap: 4px; }
+.prog-meter-row { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; gap: var(--sp-2); align-items: center; }
+.meter.prog .rms { background: var(--trace-programme); }
+/* BUG-020 / UX L1: measured collapse (any band kind, any width): step names become numbers, still named for AT */
+.topbar.nav-compact .stepnav .step .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.topbar.nav-compact .step { padding: 0 9px; }

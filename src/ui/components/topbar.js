@@ -71,8 +71,44 @@ export function TopBar() {
     if (fav) fav.href = live ? FAVICON_LIVE : FAVICON_IDLE;
   }, [live]);
   const busy = useStore((s) => s.measure.phase === 'analysing' || s.design.workerStatus === 'running');
-  return html`<header class=${`topbar${live ? ' live' : ''}`} data-testid="topbar">
-    <div class="topbar-left">   <!-- BUG-020: everything here gives way first (shrinks to nothing before STOP or the output state) -->
+  // BUG-020 / UX L1 (generic): collapse the step names whenever the left group doesn't fit next to the output band at its
+  // ACTUAL width (any band kind, any viewport). Measured on the expanded layout: expand again as soon as the full names fit.
+  const left = useRef(null);
+  const [compact, setCompact] = useState(false);
+  useEffect(() => {
+    const el = left.current;
+    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    // The nav can clip inside a left group that still "fits" (it shrinks): measure the overflow of the group AND the nav.
+    const excess = () => {
+      const nav = el.querySelector('.stepnav');
+      return Math.max(el.scrollWidth - el.clientWidth, nav ? nav.scrollWidth - nav.clientWidth : 0);
+    };
+    // Decide from the EXPANDED layout every time (no remembered width: the cause can shrink, e.g. a band text or font change).
+    // While compact, expand tentatively and synchronously, measure, restore: a forced layout, no paint in between.
+    const check = () => {
+      if (!el.isConnected) return;
+      const header = el.parentElement;
+      const wasCompact = header.classList.contains('nav-compact');
+      if (wasCompact) header.classList.remove('nav-compact');
+      const over = excess();
+      if (wasCompact) header.classList.add('nav-compact');
+      setCompact(over > 1);
+    };
+    const ro = new ResizeObserver(check);
+    const observeAll = () => {
+      ro.observe(el);
+      const band = el.parentElement && el.parentElement.querySelector('[data-testid=output-band]');
+      if (band) ro.observe(band);
+      for (const step of el.querySelectorAll('.stepnav, .stepnav .step')) ro.observe(step);   // label/font growth inside the nav
+    };
+    observeAll();
+    const mo = new MutationObserver(() => { observeAll(); check(); });   // band content changes (state, label) change its width
+    mo.observe(el.parentElement, { subtree: true, childList: true, characterData: true });
+    check();
+    return () => { ro.disconnect(); mo.disconnect(); };
+  }, []);
+  return html`<header class=${`topbar${live ? ' live' : ''}${compact ? ' nav-compact' : ''}`} data-testid="topbar" data-nav-compact=${compact ? 'true' : 'false'}>
+    <div class="topbar-left" ref=${left}>   <!-- BUG-020: everything here gives way first (shrinks to nothing before STOP or the output state) -->
       <a class="brand" href="#/" data-tip="term.local-only"><span class="dot" aria-hidden="true"></span><span class="brand-name">einmessen</span></a>
       <${SessionMenu} />
       <${StepNav} />
