@@ -1,0 +1,488 @@
+/**
+ * Speakers & routing (ux-spec §9, architecture §11.2): pure helpers on the Topology model for the Setup editor.
+ * No DOM, no store. Every edit returns a NEW topology (callers write it with updateSetup).
+ *
+ * Model reminders: drivers[].out is 0-based; a 'crossover' edge is ONE object shared by both neighbours; speakers are UI
+ * grouping only; routes are the input → driver matrix (a driver with several routes is shared = fed by their sum).
+ */
+
+export const WAYS_BY_KIND = Object.freeze({ full: ['full'], '2way': ['low', 'high'], '3way': ['low', 'mid', 'high'], sub: ['sub'] });
+export const KIND_LABEL = Object.freeze({ full: 'full-range', '2way': '2-way', '3way': '3-way', sub: 'sub' });
+export const WAY_LABEL = Object.freeze({ full: 'Full', low: 'Low', mid: 'Mid', high: 'High', sub: 'Sub' });
+
+/** §9.D defaults (UX, AE to confirm). All are examples: the UI marks them `default` until edited. */
+export const DEFAULTS = Object.freeze({
+  subXoHz: 100, subHpHz: 25,
+  twoWayXoHz: 1600, threeWayLowXoHz: 250, threeWayHighXoHz: 2500,
+  order: 4, xoPhase: 'zero', hpPhase: 'minimum',
+});
+
+/** Templates (§9.3 / §9.D). `inputs` = programme channels; `mains` = speaker kind per main; `sub` = shared sub. */
+export const TEMPLATES = Object.freeze([
+  { id: '2.0', label: '2.0 stereo', inputs: ['L', 'R'], mains: 'full', sub: false },
+  { id: '2.1', label: '2.1 — L/R mains + shared sub', inputs: ['L', 'R'], mains: 'full', sub: true },
+  { id: '2way', label: '2-way active stereo', inputs: ['L', 'R'], mains: '2way', sub: false },
+  { id: '2way-sub', label: '2-way active + sub', inputs: ['L', 'R'], mains: '2way', sub: true },
+  { id: '3way-sub', label: '3-way active + sub', inputs: ['L', 'R'], mains: '3way', sub: true },
+  { id: 'lcr-sub', label: 'L C R + sub', inputs: ['L', 'C', 'R'], mains: 'full', sub: true },
+  { id: 'custom', label: 'Custom (empty)', inputs: [], mains: null, sub: false },
+]);
+
+const clone = (t) => JSON.parse(JSON.stringify(t));
+
+export function emptyTopology() {
+  return { inputs: [], speakers: [], drivers: [], edges: [], routes: [], timingRefDriver: '' };
+}
+
+/** A fresh id with `prefix` that isn't used by any entity of `t`. */
+export function freshId(t, prefix) {
+  const used = new Set([...(t.inputs || []), ...(t.drivers || []), ...(t.edges || []), ...(t.speakers || [])].map((x) => x.id));
+  for (let i = 1; ; i++) { const id = `${prefix}-${i}`; if (!used.has(id)) return id; }
+}
+
+const uniqueName = (taken, base) => {
+  if (!taken.has(base)) return base;
+  for (let i = 2; ; i++) if (!taken.has(`${base} ${i}`)) return `${base} ${i}`;
+};
+
+/**
+ * The next free output (0-based): outputs the safety profile allows first, then any other output below maxOut.
+ * Returns null when every output is used.
+ */
+export function nextFreeOutput(t, { allowed = null, maxOut = 8 } = {}) {
+  const used = new Set(t.drivers.map((d) => d.out));
+  const pref = (allowed || []).filter((o) => o < maxOut && !used.has(o)).sort((a, b) => a - b);
+  if (pref.length) return pref[0];
+  for (let o = 0; o < maxOut; o++) if (!used.has(o)) return o;
+  return null;
+}
+
+const edge = (t, kind, fcHz, phase) => {
+  const e = { id: freshId(t, kind === 'crossover' ? 'xo' : kind === 'protect-hp' ? 'hp' : 'lp'), kind, fcHz, type: 'lr', order: DEFAULTS.order, phase };
+  t.edges.push(e);
+  return e.id;
+};
+
+/** The shared sub crossover of a topology (the edge used as `high` by a sub driver), or null. */
+export function subCrossover(t) {
+  for (const d of t.drivers) if (d.way === 'sub' && d.band.high) {
+    const e = t.edges.find((x) => x.id === d.band.high && x.kind === 'crossover');
+    if (e) return e.id;
+  }
+  return null;
+}
+
+/**
+ * Add a speaker of `kind` that plays `inputIds` (default: the first input without a main speaker; a sub plays all inputs).
+ * Ways, crossovers between ways, the sub crossover / protection HP and the next free outputs come from §9.D.
+ * opts: { name, inputIds, allowed, maxOut }.
+ */
+export function addSpeaker(t0, kind, opts = {}) {
+  const t = clone(t0);
+  if (!WAYS_BY_KIND[kind]) throw new Error(`unknown speaker kind ${kind}`);
+  t.speakers = t.speakers || [];
+  const mainsOf = (inputId) => t.speakers.filter((sp) => sp.kind !== 'sub' && sp.drivers.some((id) => t.routes.some((r) => r.driver === id && r.input === inputId)));
+  let inputIds = opts.inputIds;
+  if (!inputIds) {
+    if (kind === 'sub') inputIds = t.inputs.map((i) => i.id);
+    else { const free = t.inputs.find((i) => !mainsOf(i.id).length); inputIds = free ? [free.id] : t.inputs.slice(0, 1).map((i) => i.id); }
+  }
+  const inNames = inputIds.map((id) => t.inputs.find((i) => i.id === id)?.name).filter(Boolean);
+  const takenSp = new Set(t.speakers.map((s) => s.name));
+  const name = opts.name || uniqueName(takenSp, kind === 'sub' ? 'Sub' : `Main ${inNames.join('+') || ''}`.trim());
+  const sp = { id: freshId(t, 'spk'), name, kind, drivers: [] };
+  t.speakers.push(sp);
+
+  const ways = WAYS_BY_KIND[kind];
+  // crossovers between the ways of this box (one shared edge each)
+  const inner = kind === '2way' ? [edge(t, 'crossover', DEFAULTS.twoWayXoHz, DEFAULTS.xoPhase)]
+    : kind === '3way' ? [edge(t, 'crossover', DEFAULTS.threeWayLowXoHz, DEFAULTS.xoPhase), edge(t, 'crossover', DEFAULTS.threeWayHighXoHz, DEFAULTS.xoPhase)] : [];
+  const hasSub = t.drivers.some((d) => d.way === 'sub');
+  let subXo = subCrossover(t);
+  const takenDrv = new Set(t.drivers.map((d) => d.name));
+  ways.forEach((way, i) => {
+    const out = nextFreeOutput(t, opts);
+    const d = {
+      id: freshId(t, 'drv'), name: uniqueName(takenDrv, ways.length > 1 ? `${name} ${WAY_LABEL[way]}` : name), out: out ?? t.drivers.length,
+      way, protectionHpHz: null, band: { low: i > 0 ? inner[i - 1] : null, high: i < ways.length - 1 ? inner[i] : null },
+      trimDb: 0, group: kind === 'sub' ? 'Sub' : 'Mains',
+    };
+    takenDrv.add(d.name);
+    if (way === 'sub') {
+      if (!subXo) subXo = edge(t, 'crossover', DEFAULTS.subXoHz, DEFAULTS.xoPhase);
+      d.band = { low: edge(t, 'protect-hp', DEFAULTS.subHpHz, DEFAULTS.hpPhase), high: subXo };
+    }
+    t.drivers.push(d);
+    sp.drivers.push(d.id);
+    for (const input of inputIds) t.routes.push({ input, driver: d.id, gainDb: 0 });
+  });
+  // a new sub: the lowest way of every main speaker gets the sub crossover as its low edge (if still open)
+  if (kind === 'sub' && !hasSub) linkMainsToSub(t, subXo);
+  // a new main next to an existing sub: its lowest way joins the sub crossover
+  if (kind !== 'sub' && hasSub && subXo) { const low = t.drivers.find((d) => d.id === sp.drivers[0]); if (low.band.low === null) low.band.low = subXo; }
+  fixRefs(t);
+  return t;
+}
+
+function linkMainsToSub(t, xo) {
+  for (const sp of t.speakers) {
+    if (sp.kind === 'sub') continue;
+    const low = t.drivers.find((d) => d.id === sp.drivers[0]);
+    if (low && low.band.low === null) low.band.low = xo;
+  }
+}
+
+/** Keep refs valid after an edit: input refDriver (a main it feeds, else any), timingRefDriver (a main, else any). */
+export function fixRefs(t) {
+  const fed = (inputId) => t.routes.filter((r) => r.input === inputId).map((r) => r.driver);
+  const isMain = (id) => { const d = t.drivers.find((x) => x.id === id); return d && d.way !== 'sub'; };
+  for (const i of t.inputs) {
+    const ds = fed(i.id);
+    if (!ds.includes(i.refDriver)) i.refDriver = ds.find(isMain) || ds[0] || '';
+  }
+  if (!t.drivers.some((d) => d.id === t.timingRefDriver)) t.timingRefDriver = (t.drivers.find((d) => d.way !== 'sub') || t.drivers[0] || {}).id || '';
+  // drop edges no driver uses any more
+  const usedEdges = new Set(t.drivers.flatMap((d) => [d.band.low, d.band.high]).filter(Boolean));
+  t.edges = t.edges.filter((e) => usedEdges.has(e.id));
+  return t;
+}
+
+/** Build a template topology (§9.D). opts: { allowed, maxOut }. */
+export function fromTemplate(id, opts = {}) {
+  const tpl = TEMPLATES.find((x) => x.id === id);
+  if (!tpl) throw new Error(`unknown template ${id}`);
+  let t = emptyTopology();
+  t.inputs = tpl.inputs.map((n) => ({ id: `in-${n}`, name: n, refDriver: '' }));
+  if (tpl.mains) for (const inp of t.inputs) t = addSpeaker(t, tpl.mains, { ...opts, inputIds: [inp.id], name: `Main ${inp.name}` });
+  if (tpl.sub) t = addSpeaker(t, 'sub', { ...opts, name: 'Sub' });
+  return fixRefs(t);
+}
+
+/** Remove a speaker and its drivers (their routes go too). */
+export function removeSpeaker(t0, spId) {
+  const t = clone(t0);
+  const sp = t.speakers.find((s) => s.id === spId);
+  if (!sp) return t;
+  const ids = new Set(sp.drivers);
+  t.speakers = t.speakers.filter((s) => s.id !== spId);
+  t.drivers = t.drivers.filter((d) => !ids.has(d.id));
+  t.routes = t.routes.filter((r) => !ids.has(r.driver));
+  return fixRefs(t);
+}
+
+/** Set which inputs a speaker plays (all its drivers get exactly these routes; existing gains are kept). */
+export function setSpeakerInputs(t0, spId, inputIds) {
+  const t = clone(t0);
+  const sp = t.speakers.find((s) => s.id === spId);
+  if (!sp) return t;
+  for (const dId of sp.drivers) {
+    const keep = new Map(t.routes.filter((r) => r.driver === dId).map((r) => [r.input, r.gainDb]));
+    t.routes = t.routes.filter((r) => r.driver !== dId);
+    for (const i of inputIds) t.routes.push({ input: i, driver: dId, gainDb: keep.get(i) ?? 0 });
+  }
+  return fixRefs(t);
+}
+
+export function renameSpeaker(t0, spId, name) {
+  const t = clone(t0);
+  const sp = t.speakers.find((s) => s.id === spId);
+  const clean = String(name || '').trim();
+  if (!sp || !clean || t.speakers.some((s) => s.id !== spId && s.name === clean)) return t0;
+  const old = sp.name;
+  sp.name = clean;
+  // drivers that still carry the default `{speaker} {way}` name follow the rename
+  for (const id of sp.drivers) {
+    const d = t.drivers.find((x) => x.id === id);
+    if (!d) continue;
+    const suffix = sp.drivers.length > 1 ? ` ${WAY_LABEL[d.way]}` : '';
+    if (d.name === `${old}${suffix}`) d.name = `${clean}${suffix}`;
+  }
+  return t;
+}
+
+/** Patch one driver. */
+export function setDriver(t0, driverId, patch) {
+  const t = clone(t0);
+  const d = t.drivers.find((x) => x.id === driverId);
+  if (d) Object.assign(d, patch);
+  return t;
+}
+
+/**
+ * Assign output `out` to a driver. If another driver uses it, the two swap (one click, undoable: the caller keeps
+ * the previous topology). Returns the new topology.
+ */
+export function assignOutput(t0, driverId, out) {
+  const t = clone(t0);
+  const d = t.drivers.find((x) => x.id === driverId);
+  if (!d) return t;
+  const other = t.drivers.find((x) => x.out === out && x.id !== driverId);
+  if (other) other.out = d.out;
+  d.out = out;
+  return t;
+}
+
+/** Swap two outputs (identification found them the wrong way round). */
+export function swapOutputs(t0, outA, outB) {
+  const t = clone(t0);
+  for (const d of t.drivers) { if (d.out === outA) d.out = outB; else if (d.out === outB) d.out = outA; }
+  return t;
+}
+
+export function setEdge(t0, edgeId, patch) {
+  const t = clone(t0);
+  const e = t.edges.find((x) => x.id === edgeId);
+  if (e) Object.assign(e, patch);
+  return t;
+}
+
+/** Set (or clear with null) a driver's own protection edge on `side` ('low' → protect-hp, 'high' → protect-lp). */
+export function setProtection(t0, driverId, side, fcHz) {
+  const t = clone(t0);
+  const d = t.drivers.find((x) => x.id === driverId);
+  if (!d) return t;
+  const cur = t.edges.find((e) => e.id === d.band[side]);
+  if (cur && cur.kind === 'crossover') return t0;   // a crossover is edited as a crossover, not replaced here
+  if (fcHz === null) d.band[side] = null;
+  else if (cur) cur.fcHz = fcHz;
+  else d.band[side] = edge(t, side === 'low' ? 'protect-hp' : 'protect-lp', fcHz, DEFAULTS.hpPhase);
+  return fixRefs(t);
+}
+
+/** Crossover display names `XO1`, `XO2`, … in edge order; protection edges get `HP`/`LP`. */
+export function edgeNames(t) {
+  const out = {};
+  const xos = t.edges.filter((e) => e.kind === 'crossover').sort((a, b) => a.fcHz - b.fcHz || t.edges.indexOf(a) - t.edges.indexOf(b));
+  xos.forEach((e, i) => { out[e.id] = `XO${i + 1}`; });   // numbered low → high, so XO1 is always the lowest crossover
+  for (const e of t.edges) if (e.kind !== 'crossover') out[e.id] = e.kind === 'protect-hp' ? 'HP' : 'LP';
+  return out;
+}
+
+/**
+ * Identification results that still hold after a topology change (§9.E): an entry survives only if its driver still
+ * exists with the same output, way and name. Returns the pruned `setup.identify` map.
+ */
+export function pruneIdentify(identify, before, after) {
+  if (!identify) return identify;
+  const old = new Map((before?.drivers || []).map((d) => [d.id, d]));
+  const out = {};
+  for (const [id, r] of Object.entries(identify)) {
+    const a = after.drivers.find((d) => d.id === id), b = old.get(id);
+    if (a && b && a.out === b.out && a.way === b.way && a.name === b.name) out[id] = r;
+  }
+  return out;
+}
+
+/** Drivers (names) that use an edge, with the side: for the "Shared by …" popover line. */
+export function edgeUsers(t, edgeId) {
+  const out = [];
+  for (const d of t.drivers) {
+    if (d.band.low === edgeId) out.push({ driver: d, side: 'low' });
+    if (d.band.high === edgeId) out.push({ driver: d, side: 'high' });
+  }
+  return out;
+}
+
+export const speakerOf = (t, driverId) => (t.speakers || []).find((s) => s.drivers.includes(driverId)) || null;
+export const inputsOf = (t, driverId) => t.routes.filter((r) => r.driver === driverId).map((r) => r.input);
+
+/** Palette slot per speaker (speaker order; ux-spec §9.B), repeating after 8. */
+export function speakerPalette(t) {
+  const out = {};
+  (t.speakers || []).forEach((s, i) => { out[s.id] = i % 8; });
+  return out;
+}
+
+/** Way pattern (§9.B): low solid, mid dashed, high dotted; full/sub solid. */
+export const wayPattern = (way) => (way === 'mid' ? 'dashed' : way === 'high' ? 'dotted' : 'solid');
+
+/** Band of a driver in Hz: { lo, hi, loOrder, hiOrder } (lo 0 / hi Infinity = open). */
+export function driverBand(t, d) {
+  const e = (id) => t.edges.find((x) => x.id === id);
+  const lo = e(d.band.low), hi = e(d.band.high);
+  return { lo: lo ? lo.fcHz : 0, hi: hi ? hi.fcHz : Infinity, loOrder: lo ? lo.order : 0, hiOrder: hi ? hi.order : 0,
+    loKind: lo ? lo.kind : null, hiKind: hi ? hi.kind : null };
+}
+
+/** Bands per input (§9.1 band strip): [{ input, bars: [{ driver, lo, hi, … }] }] sorted by lower edge. */
+export function bandsPerInput(t) {
+  return t.inputs.map((input) => {
+    const bars = t.routes.filter((r) => r.input === input.id)
+      .map((r) => t.drivers.find((d) => d.id === r.driver)).filter(Boolean)
+      .map((d) => ({ driver: d, ...driverBand(t, d) })).sort((a, b) => a.lo - b.lo);
+    return { input, bars };
+  });
+}
+
+/**
+ * A `high` (tweeter) way needs its stimulus limit confirmed by the user (§9.D, E-03b): `protectionHpHz` stays null until
+ * then; the UI pre-fills XO/2. Returns the suggested value, or null when no confirmation is needed.
+ */
+export function stimulusConfirmNeeded(t, d) {
+  if (d.way !== 'high' || d.protectionHpHz != null) return null;
+  const lo = t.edges.find((e) => e.id === d.band.low);
+  return lo ? Math.round(lo.fcHz / 2) : null;
+}
+
+// ------------------------------------------------------------------------------------------- legacy channel map bridge
+
+const LEGACY_ROLE = (d, t) => {
+  // owner-equivalent topologies keep the legacy roles L / R / Sub (plan role, colours, legacy design path)
+  const ins = inputsOf(t, d.id).map((id) => t.inputs.find((i) => i.id === id)?.name);
+  if (d.way === 'sub') return 'Sub';
+  if (ins.length === 1 && ['L', 'R', 'C'].includes(ins[0]) && (d.way === 'full')) return ins[0];
+  return d.name;
+};
+
+/**
+ * Projection Topology → legacy `setup.channels` (+ timingRefOut) so measure / ladder / identify / live keep working.
+ * `hpFor(driver, topology)` = the engine's requiredStimulusHpHz (throws for an unprotected HF driver → null here; the
+ * topology validation reports `unprotected-hf-driver` and blocks output).
+ */
+export function channelsFromTopology(t, hpFor = () => null) {
+  const pal = speakerPalette(t);
+  const channels = [...t.drivers].sort((a, b) => a.out - b.out).map((d) => {
+    const sp = speakerOf(t, d.id);
+    let hp = null;
+    try { hp = hpFor(d, t) ?? null; } catch { hp = null; }
+    return { out: d.out, role: LEGACY_ROLE(d, t), kind: d.way === 'sub' ? 'sub' : 'main', name: d.name, group: d.group || 'Mains',
+      chainGainDb: d.chainGainDb ?? null, trimDb: d.trimDb ?? 0, driverId: d.id, way: d.way, ...(sp ? { palette: pal[sp.id] } : {}),
+      ...(hp != null ? { stimulusHpHz: hp } : {}) };
+  });
+  const ref = t.drivers.find((d) => d.id === t.timingRefDriver);
+  return { channels, timingRefOut: ref ? ref.out : (channels.find((c) => c.kind === 'main')?.out ?? null) };
+}
+
+/**
+ * Legacy channel map → equivalent topology (L / R / C mains full-range, Sub shared by all inputs). The crossover and the sub
+ * protection HP are those the legacy design used (`legacy` = { xoHz, xoOrder, hpHz, hpOrder }, default: the design
+ * presets' 200 Hz LR4 / 22 Hz LR8), so the first edit doesn't silently change the design. Written only on the first edit.
+ */
+export const LEGACY_EDGES = Object.freeze({ xoHz: 200, xoOrder: 4, hpHz: 22, hpOrder: 8 });   // the legacy design presets' values
+
+export function topologyFromChannels(channels = [], timingRefOut = null, legacy = LEGACY_EDGES) {
+  const L = { ...LEGACY_EDGES, ...(legacy || {}) };
+  const t = emptyTopology();
+  const mains = channels.filter((c) => c.kind !== 'sub');
+  const subs = channels.filter((c) => c.kind === 'sub');
+  for (const c of mains) {
+    const n = ['L', 'R', 'C'].includes(c.role) ? c.role : c.name || `In ${c.out + 1}`;
+    if (!t.inputs.some((i) => i.name === n)) t.inputs.push({ id: `in-${n}`, name: n, refDriver: '' });
+  }
+  const xo = subs.length ? { id: 'xo-1', kind: 'crossover', fcHz: L.xoHz, type: 'lr', order: L.xoOrder, phase: DEFAULTS.xoPhase } : null;
+  if (xo) t.edges.push(xo);
+  for (const c of mains) {
+    const n = ['L', 'R', 'C'].includes(c.role) ? c.role : c.name || `In ${c.out + 1}`;
+    const id = `drv-${c.out + 1}`;
+    t.drivers.push({ id, name: c.name || n, out: c.out, way: 'full', protectionHpHz: null, band: { low: xo ? xo.id : null, high: null },
+      trimDb: c.trimDb ?? 0, group: c.group || 'Mains', ...(c.chainGainDb != null ? { chainGainDb: c.chainGainDb } : {}) });
+    t.speakers.push({ id: `spk-${c.out + 1}`, name: c.name || n, kind: 'full', drivers: [id] });
+    t.routes.push({ input: `in-${n}`, driver: id, gainDb: 0 });
+  }
+  subs.forEach((c, k) => {
+    const id = `drv-${c.out + 1}`;
+    const hp = { id: `hp-${k + 1}`, kind: 'protect-hp', fcHz: L.hpHz, type: 'lr', order: L.hpOrder, phase: DEFAULTS.hpPhase };
+    t.edges.push(hp);
+    t.drivers.push({ id, name: c.name || 'Sub', out: c.out, way: 'sub', protectionHpHz: null, band: { low: hp.id, high: xo.id },
+      trimDb: c.trimDb ?? 0, group: c.group || 'Sub', ...(c.chainGainDb != null ? { chainGainDb: c.chainGainDb } : {}) });
+    t.speakers.push({ id: `spk-${c.out + 1}`, name: c.name || 'Sub', kind: 'sub', drivers: [id] });
+    for (const i of t.inputs) t.routes.push({ input: i.id, driver: id, gainDb: 0 });
+  });
+  const ref = t.drivers.find((d) => d.out === timingRefOut);
+  t.timingRefDriver = ref ? ref.id : '';
+  return fixRefs(t);
+}
+
+// ------------------------------------------------------------------------------------------------- validation texts
+
+const fmtHz = (f) => (f >= 1000 ? `${String(+(f / 1000).toFixed(2))} kHz` : `${Math.round(f)} Hz`);   // 1250 → 1.25 kHz, never rounded up
+
+/**
+ * Plain-language text per validateTopology issue (ux-spec §9.4). Returns { text, where } where `where` names the UI spot
+ * ('name', 'out', 'ref', 'input', 'row', 'timing', 'edge', 'strip', 'sigma', 'way', 'card', 'summary', 'field').
+ */
+export function topologyIssueText(issue, t) {
+  const drv = (id) => t.drivers.find((d) => d.id === id);
+  const inp = (id) => t.inputs.find((i) => i.id === id);
+  const spk = (id) => (t.speakers || []).find((s) => s.id === id);
+  const nameOf = (id) => drv(id)?.name || inp(id)?.name || spk(id)?.name || id;
+  const d = drv(issue.id);
+  switch (issue.code) {
+    case 'duplicate-name': return { where: 'name', text: `Name already used by another ${issue.entity === 'input' ? 'input' : 'driver'}.` };
+    case 'duplicate-output': {
+      const other = t.drivers.find((x) => d && x.out === d.out && x.id !== d.id);
+      return { where: 'out', text: `Output ${d ? d.out + 1 : '?'} is already used by ${other ? other.name : 'another driver'}.` };
+    }
+    case 'output-out-of-range': {
+      const m = /device's (\d+) outputs/.exec(issue.message || '');
+      return { where: 'out', text: `Output ${d ? d.out + 1 : '?'} doesn't exist on this device${m ? ` (${m[1]} outputs)` : ''}.` };
+    }
+    case 'unknown-ref': case 'ref-driver-not-routed': return { where: 'ref', text: 'Reference driver must be one this input feeds.' };
+    case 'input-unrouted': return { where: 'input', text: `${nameOf(issue.id)} feeds no driver. Fine if it's an unused programme channel.` };
+    case 'driver-unrouted': return { where: 'row', text: `${nameOf(issue.id)} gets no input; no filter is exported for it.` };
+    case 'timing-ref-missing': return { where: 'timing', text: 'Pick one driver as the timing reference for measurement runs.' };
+    case 'band-invalid': return { where: 'edge', text: 'Low edge must be below the high edge.' };
+    case 'xo-mismatch': return { where: 'edge', text: 'These drivers should share one crossover here. Link them to the same ⇄ edge.' };
+    case 'band-gap': case 'band-overlap': {
+      const input = inp(issue.id), msg = issue.message || '';
+      const pair = t.drivers.filter((x) => msg.includes(x.id)).sort((p, q) => msg.indexOf(p.id) - msg.indexOf(q.id));
+      const [a, b] = pair.map((x) => ({ d: x, ...driverBand(t, x) }));
+      const inName = input ? input.name : issue.id;
+      if (!a || !b) return { where: 'strip', text: `${issue.code === 'band-gap' ? 'Gap' : 'Overlap'} between two drivers for input ${inName}.` };
+      if (issue.code === 'band-gap') return { where: 'strip', text: `Gap ${fmtHz(a.hi)}–${fmtHz(b.lo)} between ${a.d.name} and ${b.d.name} for input ${inName}.` };
+      const range = a.hi === Infinity ? `above ${fmtHz(b.lo)}` : `${fmtHz(b.lo)}–${fmtHz(a.hi)}`;
+      return { where: 'strip', text: `${a.d.name} and ${b.d.name} overlap ${range} for input ${inName}.` };
+    }
+    case 'shared-driver': {
+      const ins = inputsOf(t, issue.id).map((id) => inp(id)?.name || id);
+      return { where: 'sigma', text: `Fed by the sum of ${ins.join(' + ')}. Your playback system must sum them (see export notes).` };
+    }
+    case 'unprotected-hf-driver': return { where: 'way', text: `${d ? d.name : 'This driver'} is a ${d ? d.way : 'mid/high'} way without a lower edge or protection filter. Set one before it can play.` };
+    case 'driver-in-several-speakers': return { where: 'card', text: `${nameOf(issue.id)} belongs to more than one speaker. Remove it from one of them.` };
+    case 'speaker-kind-mismatch': {
+      const sp = spk(issue.id);
+      return { where: 'card', text: `${sp ? sp.name : 'This speaker'} is set as ${sp ? KIND_LABEL[sp.kind] : 'another kind'} but has ${sp ? sp.drivers.length : '?'} way${sp && sp.drivers.length === 1 ? '' : 's'}. Change the kind or the ways.` };
+    }
+    case 'duplicate-route': return { where: 'row', text: 'This input feeds the driver twice. Remove one route (two routes add up to +6 dB).' };
+    case 'duplicate-id': return { where: 'summary', text: 'Internal error: duplicate id. Please keep the session file.' };
+    case 'field-invalid':
+      if (issue.entity === 'input' && issue.field === 'refDriver')
+        return { where: 'ref', text: `${nameOf(issue.id)} feeds no driver, so it has no reference driver. Let a speaker play it, or remove the input.` };
+      return { where: 'field', text: `${issue.field || 'Field'}: ${(issue.message || 'invalid value').replace(/\.$/, '')}.` };
+    default: return { where: 'field', text: `${issue.message || issue.code}.` };
+  }
+}
+
+/** Header summary (§9.4): `✓ valid` or `2 errors · 1 warning — measurement blocked`. */
+export function issueSummary(issues) {
+  const e = issues.filter((i) => i.severity === 'error').length, w = issues.filter((i) => i.severity === 'warning').length;
+  if (!e && !w) return { ok: true, text: '✓ valid' };
+  const parts = [];
+  if (e) parts.push(`${e} error${e === 1 ? '' : 's'}`);
+  if (w) parts.push(`${w} warning${w === 1 ? '' : 's'}`);
+  return { ok: !e, text: `${parts.join(' · ')}${e ? ' — measurement blocked' : ''}` };
+}
+
+/** Runs per position (§9.4): ≤ 7 drivers per run (M = 8), every run includes the timing reference. */
+export function runsPerPosition(nDrivers) {
+  if (nDrivers <= 7) return 1;
+  return 1 + Math.ceil((nDrivers - 7) / 6);
+}
+
+/**
+ * Safety guard for output to one physical output (§9.D, E-03b), on top of the governor: with a topology, a driver that
+ * needs the stimulus protection high-pass may only play when its projected channel carries one, and a tweeter only after
+ * the user confirmed its limit. Returns a disabled reason or null. `channel` = the projected setup.channels entry.
+ */
+export function outputGuard(t, out, channel) {
+  if (!t || !Array.isArray(t.drivers)) return null;
+  const d = t.drivers.find((x) => x.out === out);
+  if (!d) return null;
+  const lo = t.edges.find((e) => e.id === d.band.low) || null;
+  const hf = d.way === 'mid' || d.way === 'high';
+  if (hf && !lo) return `Set a lower edge or protection filter for ${d.name} before it can play.`;
+  if (d.way === 'high' && d.protectionHpHz == null) return "Confirm the tweeter's protection filter first.";
+  const mandatory = hf || (lo && lo.kind === 'crossover' && lo.fcHz >= 500);
+  if (mandatory && !(channel && channel.stimulusHpHz != null)) return `${d.name} needs the stimulus protection high-pass, which isn't available yet.`;
+  return null;
+}

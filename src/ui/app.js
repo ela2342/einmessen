@@ -166,6 +166,11 @@ async function boot() {
     const cur = services.ladder.current();
     const raw = services.audio.adapter && services.audio.adapter.raw;
     if (!cur || cur.invalidatedBy || (raw && raw.sessionToken !== cur.token) || !cur.summary?.channels?.[out]) return null;
+    // the handle only counts for this output while what the ladder played there still holds (routing edits can change
+    // the trim, the stimulus protection HP or the driver kind on an output; the engine re-checks at play())
+    const was = cur.summary.channels[out];
+    const ch = (store.get().session?.setup?.channels || []).find((c) => c.out === out);
+    if (!ch || (ch.trimDb || 0) !== (was.trimDb || 0) || (ch.stimulusHpHz ?? null) !== (was.stimulusHpHz ?? null) || (was.kind && ch.kind !== was.kind)) return null;
     return cur.handle;
   });
   services.session = createSessionService({ store, db, toast, download, onOpened: () => services.audio.onSessionOpened() });

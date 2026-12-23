@@ -1,0 +1,579 @@
+// Setup section 2 — Speakers & routing (ux-spec §9, architecture §11.2). Two editors of the SAME Topology:
+// Speakers (cards, default) and Matrix (dense driver table + routing matrix). Edits write session.setup.topology plus the
+// derived legacy projection (setup.channels, timingRefOut) so measure / ladder / identify / live keep working.
+import { html } from '../html.js';
+import { useState, useEffect, useMemo, useRef } from 'preact/hooks';
+import { useStore, services } from '../context.js';
+import { Button, Msg } from './ui.js';
+import { StartButton } from './safety.js';
+import { engine } from '../services/engine.js';
+import { effective } from '../services/level.js';
+import { num } from '../format.js';
+import { validateTopology } from '../../contracts/session.js';
+import * as T from '../state/topology.js';
+
+const VIEW_KEY = 'einmessen.routingView';
+const IDENTIFY_ASK_MS = 60_000;
+
+// exact enough for safety values: 1250 Hz → 1.25 kHz (never rounded up to 1.3)
+const fmtHz = (f) => (f >= 1000 ? `${num(f / 1000, f % 100 ? 2 : f % 1000 ? 1 : 0)} kHz` : `${Math.round(f)} Hz`);
+const PHASE_SHORT = { zero: 'zero', minimum: 'min' };
+
+function updateSetup(fn) {
+  services.session.update((s) => ({ ...s, setup: { ...s.setup, ...fn(s.setup) } }));
+}
+
+/** The engine's E-03b rule once loaded; until then HF drivers project without a HP and outputGuard blocks them. */
+let hpRule = null;
+engine().then((e) => { if (e && typeof e.requiredStimulusHpHz === 'function') hpRule = e.requiredStimulusHpHz; }).catch(() => {});
+const hpFor = (d, t) => {
+  if (hpRule) return hpRule(d, t);
+  const lo = t.edges.find((e) => e.id === d.band.low);
+  if (d.way === 'mid' || d.way === 'high' || (lo && lo.kind === 'crossover' && lo.fcHz >= 500)) return null;
+  return d.protectionHpHz ?? null;
+};
+
+/** Write a topology (and its projection) into the session. */
+export function writeTopology(t) {
+  const proj = T.channelsFromTopology(t, hpFor);
+  updateSetup((u) => ({ topology: t, channels: proj.channels, timingRefOut: proj.timingRefOut,
+    identify: T.pruneIdentify(u.identify, u.topology || T.topologyFromChannels(u.channels, u.timingRefOut), t) }));
+}
+
+/** Identification results stay valid only for the same output and device (§9.E). */
+function identifyState(setup, d) {
+  const r = setup.identify && setup.identify[d.id];
+  if (!r || r.out !== d.out || r.way !== d.way || r.name !== d.name || (r.device || null) !== (setup.outputLabel || null)) return null;
+  return r;
+}
+
+export function SpeakersRouting() {
+  const session = useStore((s) => s.session);
+  const info = useStore((s) => s.audio.openInfo);
+  const gov = useStore((s) => s.audio.governor);
+  useStore((s) => `${!!s.audio.playing}|${s.audio.governor.armed}|${s.audio.status}|${!!s.audio.countdown}|${s.ladder?.phase}|${s.ladder?.tick}`);   // start-button reasons
+  const setup = session.setup;
+  const stored = setup.topology || null;
+  const presets = useStore((s) => s.design.presets);
+  const legacy = useMemo(() => legacyEdges(presets), [presets]);
+  const topo = useMemo(() => stored || T.topologyFromChannels(setup.channels, setup.timingRefOut, legacy), [stored, setup.channels, setup.timingRefOut, legacy]);
+  const maxOut = info ? info.maxOutChannels : Math.max(8, ...topo.drivers.map((d) => d.out + 1));
+  // governor.allowedOutputs() of the open device when available (display only), else the policy's channels
+  const allowed = gov && gov.allowed ? Object.keys(gov.allowed).map(Number).filter((o) => gov.allowed[o].allowed)
+    : gov && Array.isArray(gov.channels) && gov.channels.length ? gov.channels : null;
+  const blockedWhy = (o) => (gov && gov.allowed && gov.allowed[o] && !gov.allowed[o].allowed ? gov.allowed[o].reason : allowed && !allowed.includes(o) ? `output ${o + 1} is not allowed by the ${(gov && gov.policy) || 'strict'} profile` : null);
+  const policyKind = (gov && gov.policy) || 'strict';
+  const issues = useMemo(() => validateTopology(topo, { maxOutChannels: maxOut }), [topo, maxOut]);
+  const [view, setView] = useState(() => { try { return localStorage.getItem(VIEW_KEY) || 'speakers'; } catch { return 'speakers'; } });
+  const [undo, setUndo] = useState(null);          // { topology, label, at }
+  const [confirmTpl, setConfirmTpl] = useState(null);
+  const [asking, setAsking] = useState(null);      // { driverId, at } after an Identify burst
+  const [edgeOpen, setEdgeOpen] = useState(null);  // edge id or `${driverId}:low|high` for an open side
+  const undoTimer = useRef(0);
+  useEffect(() => () => clearTimeout(undoTimer.current), []);
+
+  const opts = { allowed, maxOut };
+  const commit = (next, label) => {
+    if (label) {
+      setUndo({ topology: topo, label });
+      clearTimeout(undoTimer.current);
+      undoTimer.current = setTimeout(() => setUndo(null), 15_000);
+    }
+    writeTopology(next);
+  };
+  const doUndo = () => { if (undo) { writeTopology(undo.topology); setUndo(null); } };
+  const pickView = (v) => { setView(v); try { localStorage.setItem(VIEW_KEY, v); } catch { /* private mode */ } };
+  const applyTemplate = (id) => {
+    if (topo.drivers.length && !confirmTpl) { setConfirmTpl(id); return; }
+    setConfirmTpl(null);
+    commit(T.fromTemplate(id, opts), `template ${T.TEMPLATES.find((x) => x.id === id).label}`);
+  };
+  const summary = T.issueSummary(issues);
+  const runs = T.runsPerPosition(topo.drivers.length);
+  const ctx = { topo, issues, setup, opts, commit, asking, setAsking, edgeOpen, setEdgeOpen, maxOut, allowed };
+
+  return html`<div class="routing" data-testid="routing">
+    <div class="routing-head">
+      <div class="segmented" role="group" aria-label="Routing view" data-tip="ctl.view-speakers-matrix">
+        ${[['speakers', 'Speakers'], ['matrix', 'Matrix']].map(([k, l]) => html`<button type="button" aria-pressed=${view === k} data-tip="ctl.view-speakers-matrix"
+          data-testid=${`routing-view-${k}`} onClick=${() => pickView(k)}>${l}</button>`)}
+      </div>
+      <label class="tpl" data-tip="ctl.template"><span class="dim small">Template</span>
+        <select class="select slim" aria-label="Template" data-testid="routing-template" value=""
+          onChange=${(e) => { const v = e.target.value; e.target.value = ''; if (v) applyTemplate(v); }}>
+          <option value="">choose…</option>
+          ${T.TEMPLATES.map((x) => html`<option value=${x.id}>${x.label}</option>`)}
+        </select></label>
+      ${undo ? html`<${Button} kind="quiet small" tip="ctl.routing-undo" value=${`Undo ${undo.label}`} testid="routing-undo" onClick=${doUndo}>↶ Undo ${undo.label}</${Button}>` : null}
+      <span class="spacer"></span>
+      ${allowed ? html`<span class="chip profile-limit" tabindex="0" data-tip="term.profile-limit"
+        data-tip-value=${`${policyKind} profile: outputs ${allowed.map((o) => o + 1).join(', ')}`}>Profile limit: outputs ${rangeText(allowed)} (${policyKind})</span>` : null}
+      <span class=${`status ${summary.ok ? (issues.some((i) => i.severity === 'warning') ? 'warn' : 'ok') : 'error'}`} tabindex="0" data-tip="term.routing-status"
+        data-testid="routing-summary" data-tip-value=${issues.filter((i) => i.severity !== 'info').map((i) => T.topologyIssueText(i, topo).text).join(' · ') || undefined}
+        onClick=${() => jumpToFirstIssue()}>${summary.text} · ${topo.drivers.length} driver${topo.drivers.length === 1 ? '' : 's'} · ${runs} run${runs === 1 ? '' : 's'}</span>
+    </div>
+    ${confirmTpl ? html`<div class="msg warn routing-confirm" role="alertdialog" aria-label="Replace routing">
+      <span class="glyph" aria-hidden="true">!</span>
+      <span>Replace the current routing (${topo.drivers.length} driver${topo.drivers.length === 1 ? '' : 's'}, ${topo.inputs.length} input${topo.inputs.length === 1 ? '' : 's'})? Measurements of drivers that disappear stay in the session but are excluded.</span>
+      <span class="action"><${Button} kind="small" tip="ctl.template" testid="routing-template-cancel" autofocus onClick=${() => setConfirmTpl(null)}>Cancel</${Button}>
+        <${Button} kind="small danger" tip="ctl.template" testid="routing-template-replace" onClick=${() => applyTemplate(confirmTpl)}>Replace</${Button}></span>
+    </div>` : null}
+    ${!stored && topo.drivers.length ? html`<div class="dim small" data-testid="routing-from-legacy">From the channel map of this session${legacyNote(topo)}. Saved as speakers & routing on your first change.</div>` : null}
+    <${InputsBar} ...${ctx} />
+    ${view === 'matrix' ? html`<${MatrixView} ...${ctx} />` : html`<${SpeakerCards} ...${ctx} />`}
+    <${BandsPerInput} topo=${topo} />
+    <${OutputsBar} topo=${topo} maxOut=${maxOut} allowed=${allowed} blockedWhy=${blockedWhy} />
+    <div class="row small"><span class="dim" data-tip="term.timing-ref-driver" tabindex="0">${topo.drivers.length} driver${topo.drivers.length === 1 ? '' : 's'} → ${runs} run${runs === 1 ? '' : 's'} per position${runs > 1 ? ' — several runs per position not yet supported' : ''}${topo.timingRefDriver ? ` · every run includes ${(topo.drivers.find((d) => d.id === topo.timingRefDriver) || {}).name}` : ''}</span></div>
+    ${issues.filter((i) => i.entity === 'topology' && i.severity !== 'info').map((i) => html`<${Msg} kind=${i.severity === 'error' ? 'error' : 'warn'} text=${T.topologyIssueText(i, topo).text} />`)}
+  </div>`;
+}
+
+/** The legacy design's crossover and sub HP (design presets), so the bridged topology keeps the design unchanged. */
+function legacyEdges(presets) {
+  const p = presets && (presets.dj || Object.values(presets)[0]);
+  if (!p || !p.crossover) return T.LEGACY_EDGES;
+  return { xoHz: p.crossover.fcHz, xoOrder: p.crossover.order, hpHz: p.subHighpass ? p.subHighpass.fcHz : T.LEGACY_EDGES.hpHz, hpOrder: p.subHighpass ? p.subHighpass.order : T.LEGACY_EDGES.hpOrder };
+}
+
+function legacyNote(t) {
+  const xo = t.edges.find((e) => e.kind === 'crossover'), hp = t.edges.find((e) => e.kind === 'protect-hp');
+  if (!xo) return '';
+  return `; crossover ${fmtHz(xo.fcHz)} LR${xo.order}${hp ? ` and sub high-pass ${fmtHz(hp.fcHz)} LR${hp.order}` : ''} from the design defaults`;
+}
+
+function jumpToFirstIssue() {
+  const el = document.querySelector('.routing [data-issue="error"], .routing [data-issue="warning"]');
+  if (el) { el.scrollIntoView({ block: 'nearest' }); const f = el.matches('input,select,button') ? el : el.querySelector('input,select,button'); if (f) f.focus(); }
+}
+
+function rangeText(outs) {
+  const s = [...outs].sort((a, b) => a - b).map((o) => o + 1);
+  if (!s.length) return '—';
+  const contiguous = s.every((v, i) => i === 0 || v === s[i - 1] + 1);
+  return contiguous && s.length > 2 ? `${s[0]}–${s.at(-1)}` : s.join(', ');
+}
+
+const issuesFor = (issues, entity, id) => issues.filter((i) => i.id === id && (entity ? i.entity === entity : true));
+const worst = (list) => (list.some((i) => i.severity === 'error') ? 'error' : list.some((i) => i.severity === 'warning') ? 'warning' : list.length ? 'info' : null);
+
+function IssueMark({ list, topo }) {
+  const w = worst(list);
+  if (!w || w === 'info') return null;
+  return html`<span class=${`issue-mark ${w}`} tabindex="0" role="img" aria-label=${w} data-tip="term.routing-status"
+    data-tip-value=${list.map((i) => T.topologyIssueText(i, topo).text).join(' · ')}>${w === 'error' ? '✕' : '!'}</span>`;
+}
+
+// ------------------------------------------------------------------------------------------------------- inputs bar
+
+function InputsBar({ topo, issues, commit }) {
+  const rename = (id, name) => {
+    const clean = name.trim();
+    if (!clean || topo.inputs.some((i) => i.id !== id && i.name === clean)) return;
+    const t = JSON.parse(JSON.stringify(topo));
+    t.inputs.find((i) => i.id === id).name = clean;
+    commit(t);
+  };
+  const add = () => {
+    const t = JSON.parse(JSON.stringify(topo));
+    const base = ['L', 'R', 'C'].find((n) => !t.inputs.some((i) => i.name === n)) || `In ${t.inputs.length + 1}`;
+    t.inputs.push({ id: T.freshId(t, 'in'), name: base, refDriver: '' });
+    commit(T.fixRefs(t));
+  };
+  const remove = (id) => {
+    const t = JSON.parse(JSON.stringify(topo));
+    t.inputs = t.inputs.filter((i) => i.id !== id);
+    t.routes = t.routes.filter((r) => r.input !== id);
+    commit(T.fixRefs(t), `remove input ${topo.inputs.find((i) => i.id === id).name}`);
+  };
+  return html`<div class="routing-inputs" role="group" aria-label="Inputs">
+    <span class="dim small" data-tip="term.input" tabindex="0">Inputs</span>
+    ${topo.inputs.map((i) => {
+      const list = issuesFor(issues, 'input', i.id);
+      return html`<span class="input-chip" data-issue=${worst(list) || undefined} key=${i.id}>
+        <input class="text-input slim" size="4" value=${i.name} aria-label=${`Input ${i.name} name`} data-tip="ctl.input-name"
+          data-testid=${`input-name-${i.name}`} onChange=${(e) => rename(i.id, e.target.value)} />
+        <${IssueMark} list=${list} topo=${topo} />
+        <button type="button" class="icon-btn" aria-label=${`Remove input ${i.name}`} data-tip="ctl.input-remove" onClick=${() => remove(i.id)}>×</button>
+      </span>`;
+    })}
+    <${Button} kind="quiet small" tip="ctl.input-add" testid="input-add" onClick=${add}>+ input</${Button}>
+  </div>`;
+}
+
+// ---------------------------------------------------------------------------------------------------- speaker cards
+
+function SpeakerCards(ctx) {
+  const { topo, commit, opts } = ctx;
+  const pal = T.speakerPalette(topo);
+  return html`<div class="speaker-cards">
+    ${(topo.speakers || []).map((sp) => html`<${SpeakerCard} key=${sp.id} sp=${sp} palette=${pal[sp.id]} ...${ctx} />`)}
+    <div class="speaker-card add-card" data-testid="speaker-add">
+      <div class="card-title dim">+ Speaker</div>
+      ${Object.keys(T.WAYS_BY_KIND).map((k) => html`<${Button} kind="quiet small" tip="ctl.speaker-add" value=${`${T.KIND_LABEL[k]}: ${T.WAYS_BY_KIND[k].map((w) => T.WAY_LABEL[w]).join(' + ')}`}
+        testid=${`speaker-add-${k}`} onClick=${() => commit(T.addSpeaker(topo, k, opts))}>${T.KIND_LABEL[k]}</${Button}>`)}
+    </div>
+  </div>`;
+}
+
+function SpeakerCard({ sp, palette, topo, issues, commit, setup, asking, setAsking, edgeOpen, setEdgeOpen, allowed, maxOut }) {
+  const drivers = sp.drivers.map((id) => topo.drivers.find((d) => d.id === id)).filter(Boolean);
+  const plays = new Set(drivers.length ? T.inputsOf(topo, drivers[0].id) : []);
+  const cardIssues = issuesFor(issues, null, sp.id);
+  const shared = plays.size > 1;
+  const togglePlay = (inputId) => {
+    const next = new Set(plays);
+    if (next.has(inputId)) next.delete(inputId); else next.add(inputId);
+    commit(T.setSpeakerInputs(topo, sp.id, topo.inputs.filter((i) => next.has(i.id)).map((i) => i.id)));
+  };
+  const first = drivers[0];
+  return html`<div class=${`speaker-card pal-${palette}`} data-testid=${`speaker-${sp.name}`} data-issue=${worst(cardIssues) || undefined}>
+    <div class="speaker-head">
+      <span class="swatch" aria-hidden="true"></span>
+      <input class="text-input slim name" value=${sp.name} aria-label="Speaker name" data-tip="ctl.speaker-name"
+        onChange=${(e) => commit(T.renameSpeaker(topo, sp.id, e.target.value))} />
+      <span class="dim small" data-tip="term.speaker" tabindex="0">${T.KIND_LABEL[sp.kind]}${shared ? html` · <span data-tip="term.shared-driver" tabindex="0">shared Σ</span>` : ''}</span>
+      <${IssueMark} list=${cardIssues} topo=${topo} />
+    </div>
+    <div class="speaker-plays" role="group" aria-label=${`${sp.name} plays`}>
+      <span class="dim small">plays</span>
+      ${topo.inputs.map((i) => html`<button type="button" class="chip toggle" aria-pressed=${plays.has(i.id)} data-tip="ctl.speaker-plays"
+        data-testid=${`plays-${sp.name}-${i.name}`} onClick=${() => togglePlay(i.id)}>${i.name}</button>`)}
+      ${shared ? html`<span class="dim small" data-tip="term.shared-driver" tabindex="0">Σ ${[...plays].map((id) => topo.inputs.find((i) => i.id === id)?.name).join(' + ')}</span>` : null}
+    </div>
+    ${drivers.map((d) => html`<${WayRow} key=${d.id} d=${d} sp=${sp} topo=${topo} issues=${issues} commit=${commit} setup=${setup}
+      asking=${asking} setAsking=${setAsking} edgeOpen=${edgeOpen} setEdgeOpen=${setEdgeOpen} allowed=${allowed} maxOut=${maxOut} />`)}
+    <${MiniStrip} topo=${topo} drivers=${drivers} />
+    <div class="speaker-foot">
+      <label data-tip="term.driver-group"><span class="dim small">group</span>
+        <input class="text-input slim" size="6" list="group-suggestions" value=${first ? first.group : ''} maxlength="64" aria-label=${`${sp.name} group`}
+          onChange=${(e) => { const g = e.target.value.trim(); if (!g) return; let t = topo; for (const d of drivers) t = T.setDriver(t, d.id, { group: g }); commit(t); }} /></label>
+      <label class="field numeric slim" data-tip="ctl.trim"><input type="number" step="0.5" min="-20" max="0" value=${first ? first.trimDb : 0} aria-label=${`${sp.name} trim`}
+        onChange=${(e) => { const v = parseFloat(e.target.value); if (!(v <= 0 && v >= -20)) return; let t = topo; for (const d of drivers) t = T.setDriver(t, d.id, { trimDb: v }); commit(t); }} /><span class="unit">dB trim</span></label>
+      <span class="spacer"></span>
+      <${Button} kind="quiet small" tip="ctl.speaker-delete" testid=${`speaker-delete-${sp.name}`} onClick=${() => commit(T.removeSpeaker(topo, sp.id), `delete ${sp.name}`)}>Delete</${Button}>
+    </div>
+  </div>`;
+}
+
+function OutSelect({ d, topo, allowed, maxOut, commit, issue }) {
+  const users = new Map(topo.drivers.map((x) => [x.out, x]));
+  const outNames = useStore((s) => s.session.setup.outputNames) || {};
+  return html`<select class="select slim out" value=${String(d.out)} aria-label=${`${d.name} output`} data-tip="ctl.driver-out" data-issue=${issue || undefined}
+    data-testid=${`out-${d.name}`} onChange=${(e) => commit(T.assignOutput(topo, d.id, Number(e.target.value)), `output change ${d.name}`)}>
+    ${Array.from({ length: Math.max(maxOut, d.out + 1) }, (_, o) => {
+      const u = users.get(o);
+      const blocked = allowed && !allowed.includes(o);
+      return html`<option value=${String(o)}>out ${o + 1}${outNames[o] ? ` · ${outNames[o]}` : ''}${u && u.id !== d.id ? ` ⇄ ${u.name}` : ''}${blocked ? ' · blocked' : ''}</option>`;
+    })}
+  </select>`;
+}
+
+function WayRow({ d, sp, topo, issues, commit, setup, asking, setAsking, edgeOpen, setEdgeOpen, allowed, maxOut }) {
+  const list = issuesFor(issues, 'driver', d.id);
+  const outIssue = worst(list.filter((i) => i.field === 'out'));
+  const level = setup.levelDbfsRms;
+  const ch = (setup.channels || []).find((c) => c.out === d.out);
+  const why = services.audio.blockReason({ outs: [d.out], kind: 'identify' });
+  const hasLadder = services.audio.hasLadder(d.out);
+  const lvl = hasLadder ? effective(level, d.trimDb) : Math.min(effective(level, d.trimDb), -50);
+  const idState = identifyState(setup, d);
+  const confirmHp = T.stimulusConfirmNeeded(topo, d);
+  const hp = ch && ch.stimulusHpHz != null ? ch.stimulusHpHz : null;
+  const isAsking = asking && asking.driverId === d.id && Date.now() - asking.at < IDENTIFY_ASK_MS;
+  const identify = () => { const r = services.audio.start('identify', d.out); if (r && r.ok !== false) setAsking({ driverId: d.id, at: Date.now() }); };
+  return html`<div class=${`way-row way-${d.way}`} data-testid=${`way-${d.name}`} data-issue=${worst(list.filter((i) => i.code !== 'shared-driver')) || undefined}>
+    <div class="way-main">
+      <span class=${`way-swatch pattern-${T.wayPattern(d.way)}`} aria-hidden="true"></span>
+      <span class="way-name" data-tip="term.way" tabindex="0">${sp.drivers.length > 1 ? T.WAY_LABEL[d.way] : d.name}</span>
+      <${OutSelect} d=${d} topo=${topo} allowed=${allowed} maxOut=${maxOut} commit=${commit} issue=${outIssue} />
+      <${StartButton} kind="small" label=${hasLadder ? '1 s' : '1 s · −50'} tip="ctl.identify" reason=${why} testid=${`identify-${d.out}`}
+        value=${`Pink noise, ${num(lvl, 1)} dBFS RMS, output ${d.out + 1} only, 1 s${hp ? `, high-passed at ${fmtHz(hp)}` : ''}`} run=${identify} />
+      <span class=${`id-state ${idState ? (idState.result === 'expected' ? 'ok' : 'warn') : 'none'}`} data-tip="ctl.identify-heard" tabindex="0"
+        data-testid=${`id-state-${d.out}`}>${!idState ? '— not yet' : idState.result === 'expected' ? '✓ heard' : idState.result === 'nothing' ? '! nothing' : idState.result === 'several' ? '! several' : '✕ mismatch'}</span>
+      <${IssueMark} list=${list.filter((i) => i.code !== 'shared-driver')} topo=${topo} />
+    </div>
+    <div class="way-edges">
+      <${EdgeChip} d=${d} side="low" topo=${topo} issues=${issues} edgeOpen=${edgeOpen} setEdgeOpen=${setEdgeOpen} />
+      <${EdgeChip} d=${d} side="high" topo=${topo} issues=${issues} edgeOpen=${edgeOpen} setEdgeOpen=${setEdgeOpen} />
+      ${(d.way === 'mid' || d.way === 'high' || hp) ? html`<span class="stim-chip" data-tip="term.stimulus-protection" tabindex="0"
+        data-tip-value=${hp ? `Test noise to ${d.name} is high-passed at ${fmtHz(hp)} (LR4). The level isn't renormalised: it plays quieter than the set level.` : undefined}>
+        stim HP ${hp ? fmtHz(hp) : confirmHp ? fmtHz(confirmHp) : '—'}${d.way === 'high' ? (d.protectionHpHz != null ? ' ✓ confirmed' : '') : ''}</span>` : null}
+      ${confirmHp ? html`<${StimConfirm} d=${d} suggested=${confirmHp} topo=${topo} commit=${commit} />` : null}
+    </div>
+    ${edgeOpen && (edgeOpen === d.band.low || edgeOpen === d.band.high || edgeOpen.startsWith(`${d.id}:`)) && (edgeOpen.startsWith(`${d.id}:`) || isFirstUser(topo, edgeOpen, d.id))
+      ? html`<${EdgeEditor} key=${edgeOpen} edgeKey=${edgeOpen} d=${d} topo=${topo} commit=${commit} close=${() => setEdgeOpen(null)} />` : null}
+    ${isAsking ? html`<${HeardQuestion} d=${d} topo=${topo} setup=${setup} commit=${commit} done=${() => setAsking(null)} />` : null}
+  </div>`;
+}
+
+/** Only the first driver (in card order) using an edge shows its editor, so a shared edge opens once. */
+function isFirstUser(topo, edgeId, driverId) {
+  const order = (topo.speakers || []).flatMap((s) => s.drivers);
+  const users = T.edgeUsers(topo, edgeId).map((u) => u.driver.id).sort((a, b) => order.indexOf(a) - order.indexOf(b));
+  return users[0] === driverId;
+}
+
+function EdgeChip({ d, side, topo, issues, edgeOpen, setEdgeOpen }) {
+  const id = d.band[side];
+  const e = id ? topo.edges.find((x) => x.id === id) : null;
+  const names = T.edgeNames(topo);
+  const list = e ? issuesFor(issues, 'edge', e.id) : [];
+  const key = e ? e.id : `${d.id}:${side}`;
+  const open = edgeOpen === key;
+  const label = !e ? (side === 'low' ? 'low open' : 'high open')
+    : e.kind === 'crossover' ? `⇄ ${names[e.id]} ${fmtHz(e.fcHz)} LR${e.order} ${PHASE_SHORT[e.phase]}`
+      : `⛨ ${e.kind === 'protect-hp' ? 'HP' : 'LP'} ${fmtHz(e.fcHz)} LR${e.order} ${PHASE_SHORT[e.phase]}`;
+  const users = e ? T.edgeUsers(topo, e.id) : [];
+  return html`<button type="button" class=${`edge-chip ${e ? e.kind : 'open'}${open ? ' open' : ''}`} aria-expanded=${open}
+    data-tip=${side === 'low' ? 'term.xo-low' : 'term.xo-high'} data-edge=${e ? e.id : undefined} data-issue=${worst(list) || undefined}
+    data-tip-value=${e && e.kind === 'crossover' && users.length > 1 ? `Shared by ${users.map((u) => `${u.driver.name} (${u.side})`).join(', ')}.` : undefined}
+    data-testid=${`edge-${d.name}-${side}`}
+    onMouseEnter=${() => e && highlightEdge(e.id, true)} onMouseLeave=${() => e && highlightEdge(e.id, false)}
+    onClick=${() => setEdgeOpen(open ? null : key)}>${label}</button>`;
+}
+
+function highlightEdge(id, on) {
+  for (const el of document.querySelectorAll(`.routing [data-edge="${id}"]`)) el.classList.toggle('hl', on);
+}
+
+function EdgeEditor({ edgeKey, d, topo, commit, close }) {
+  const e = topo.edges.find((x) => x.id === edgeKey) || null;
+  const side = e ? (d.band.low === e.id ? 'low' : 'high') : edgeKey.split(':')[1];
+  const users = e ? T.edgeUsers(topo, e.id) : [];
+  const set = (patch) => e && commit(T.setEdge(topo, e.id, patch));
+  if (!e) {
+    return html`<div class="edge-editor" role="group" aria-label=${`${d.name} ${side} edge`}>
+      <span class="dim small">${side === 'low' ? 'Lower' : 'Upper'} edge open (no filter).</span>
+      <${Button} kind="small" tip="ctl.edge-protect" testid=${`edge-add-${d.name}-${side}`}
+        onClick=${() => { commit(T.setProtection(topo, d.id, side, side === 'low' ? (d.way === 'sub' ? 25 : 80) : 20000)); close(); }}>+ ${side === 'low' ? 'high-pass' : 'low-pass'}</${Button}>
+      <${Button} kind="quiet small" tip="ctl.dismiss" onClick=${close}>Close</${Button}>
+    </div>`;
+  }
+  return html`<div class="edge-editor" role="group" aria-label=${`${e.kind === 'crossover' ? 'Crossover' : 'Protection filter'} ${fmtHz(e.fcHz)}`}>
+    <label class="field numeric slim" data-tip="ctl.edge-edit"><input type="number" min="10" max="20000" step="1" value=${e.fcHz} aria-label="Frequency"
+      data-testid="edge-fc" onChange=${(ev) => { const v = parseFloat(ev.target.value); if (v >= 10 && v <= 20000) set({ fcHz: v }); }} /><span class="unit">Hz</span></label>
+    <label data-tip="ctl.edge-edit"><span class="dim small">order</span>
+      <select class="select slim" value=${String(e.order)} aria-label="Order" onChange=${(ev) => set({ order: Number(ev.target.value) })}>
+        ${[2, 4, 8].map((o) => html`<option value=${String(o)}>LR${o}</option>`)}</select></label>
+    <label data-tip="ctl.xo-phase"><span class="dim small">phase</span>
+      <select class="select slim" value=${e.phase} aria-label="Phase" onChange=${(ev) => set({ phase: ev.target.value })}>
+        <option value="zero">zero</option><option value="minimum">minimum</option></select></label>
+    ${e.kind === 'crossover'
+      ? html`<span class="dim small" data-tip="term.crossover-edge" tabindex="0">Shared by ${users.map((u) => `${u.driver.name} (${u.side})`).join(', ')}.</span>`
+      : html`<${Button} kind="quiet small" tip="ctl.edge-protect" testid="edge-remove" onClick=${() => { commit(T.setProtection(topo, d.id, side, null), `remove ${e.kind === 'protect-hp' ? 'high' : 'low'}-pass of ${d.name}`); close(); }}>Remove filter</${Button}>`}
+    <${Button} kind="quiet small" tip="ctl.dismiss" onClick=${close}>Close</${Button}>
+  </div>`;
+}
+
+function StimConfirm({ d, suggested, topo, commit }) {
+  const [v, setV] = useState(suggested);
+  return html`<span class="stim-confirm" data-issue="warning">
+    <span class="small">confirm: manufacturer's minimum crossover?</span>
+    <label class="field numeric slim wide" data-tip="term.stimulus-protection"><input type="number" min="20" max="10000" step="10" value=${v} aria-label=${`${d.name} stimulus limit`}
+      onInput=${(e) => setV(parseFloat(e.target.value))} /><span class="unit">Hz</span></label>
+    <${Button} kind="small" tip="ctl.stim-confirm" testid=${`stim-confirm-${d.name}`} disabled=${!(v >= 20 && v <= 10000) ? 'Enter 20–10 000 Hz.' : false}
+      onClick=${() => commit(T.setDriver(topo, d.id, { protectionHpHz: v }))}>Confirm</${Button}>
+  </span>`;
+}
+
+function HeardQuestion({ d, topo, setup, commit, done }) {
+  const [other, setOther] = useState('');
+  const [hint, setHint] = useState(null);
+  const save = (result) => services.session.update((s) => ({ ...s, setup: { ...s.setup,
+    identify: { ...(s.setup.identify || {}), [d.id]: { result, at: new Date().toISOString(), out: d.out, way: d.way, name: d.name, device: s.setup.outputLabel || null } } } }));
+  const o = other ? topo.drivers.find((x) => x.id === other) : null;
+  return html`<div class="heard" role="group" aria-label=${`What did you hear after output ${d.out + 1}?`} data-testid=${`heard-${d.out}`}>
+    <span class="small" data-tip="ctl.identify-heard" tabindex="0">What did you hear?</span>
+    <${Button} kind="small" tip="ctl.heard-answer" testid=${`heard-yes-${d.out}`} onClick=${() => { save('expected'); done(); }}>${d.name} ✓</${Button}>
+    <select class="select slim" aria-label="Another speaker" data-tip="ctl.heard-answer" value=${other} onChange=${(e) => { setOther(e.target.value); setHint(null); }}>
+      <option value="">another speaker ▾</option>
+      ${topo.drivers.filter((x) => x.id !== d.id).map((x) => html`<option value=${x.id}>${x.name} (out ${x.out + 1})</option>`)}
+    </select>
+    <${Button} kind="quiet small" tip="ctl.heard-answer" onClick=${() => { save('nothing'); setHint('nothing'); }}>nothing</${Button}>
+    <${Button} kind="quiet small" tip="ctl.heard-answer" onClick=${() => { save('several'); setHint('several'); }}>several</${Button}>
+    ${o ? html`<span class="small">You heard ${o.name}: output ${d.out + 1} reaches it.</span>
+      <${Button} kind="small" tip="ctl.swap-outputs" testid=${`swap-${d.out}-${o.out}`} onClick=${() => { save('other'); commit(T.swapOutputs(topo, d.out, o.out), `swap outputs ${d.out + 1} ↔ ${o.out + 1}`); done(); }}>Swap outputs ${d.out + 1} ↔ ${o.out + 1}</${Button}>` : null}
+    ${hint === 'nothing' ? html`<span class="small dim">Nothing played: is the amp on? Check the routing in the playback chain and any mute. The row stays “not yet”.</span>` : null}
+    ${hint === 'several' ? html`<span class="small dim">This output feeds more than one box, or a crossover outside einmessen is in the chain.</span>` : null}
+  </div>`;
+}
+
+// --------------------------------------------------------------------------------------------------- band strips
+
+const F_LO = 20, F_HI = 20000;
+const xOf = (f, w) => (Math.log10(Math.min(F_HI, Math.max(F_LO, f)) / F_LO) / Math.log10(F_HI / F_LO)) * w;
+
+function MiniStrip({ topo, drivers }) {
+  const W = 220, H = 14;
+  return html`<svg class="mini-strip" viewBox=${`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label="Bands of this speaker" data-tip="term.band" tabindex="0">
+    ${drivers.map((d, i) => {
+      const b = T.driverBand(topo, d);
+      const x0 = xOf(b.lo || F_LO, W), x1 = xOf(b.hi === Infinity ? F_HI : b.hi, W);
+      const y = d.way === 'high' ? 1 : d.way === 'mid' ? 4 : 7;
+      return html`<rect key=${d.id} class=${`bar way-${d.way}`} x=${x0} y=${y} width=${Math.max(1, x1 - x0)} height=${H - 8} rx="1" />`;
+    })}
+  </svg>`;
+}
+
+/** §9.1 / §9.B band strip: one lane per input on log f, gaps and overlaps hatched with a label. */
+function BandsPerInput({ topo }) {
+  const lanes = T.bandsPerInput(topo);
+  const pal = T.speakerPalette(topo);
+  const W = 1000, LANE = 18;
+  if (!lanes.length) return null;
+  const ticks = [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000];
+  return html`<div class="bands-per-input" data-testid="bands-per-input">
+    <div class="dim small" data-tip="term.band" tabindex="0">Bands per input</div>
+    <svg viewBox=${`0 0 ${W + 40} ${lanes.length * (LANE + 4) + 14}`} preserveAspectRatio="none" class="band-strip" role="img"
+      aria-label=${lanes.map((l) => `${l.input.name}: ${l.bars.map((b) => `${b.driver.name} ${b.lo ? fmtHz(b.lo) : 'open'}–${b.hi === Infinity ? 'open' : fmtHz(b.hi)}`).join(', ')}`).join('; ')}>
+      <defs><pattern id="hatch-warn" width="6" height="6" patternTransform="rotate(45)" patternUnits="userSpaceOnUse"><rect width="3" height="6" class="hatch" /></pattern></defs>
+      ${ticks.map((f) => html`<g key=${f}><line class="tick" x1=${40 + xOf(f, W)} x2=${40 + xOf(f, W)} y1="0" y2=${lanes.length * (LANE + 4)} />
+        <text class="tick-label" x=${40 + xOf(f, W)} y=${lanes.length * (LANE + 4) + 11} text-anchor="middle">${f >= 1000 ? `${f / 1000}k` : f}</text></g>`)}
+      ${lanes.map((l, li) => {
+        const y = li * (LANE + 4);
+        const marks = [];
+        for (let i = 0; i + 1 < l.bars.length; i++) {
+          const a = l.bars[i], b = l.bars[i + 1];
+          if (a.driver.band.high && a.driver.band.high === b.driver.band.low) continue;
+          if (a.hi === Infinity) { marks.push({ kind: 'overlap', f1: b.lo, f2: F_HI }); continue; }
+          if (b.lo > a.hi) marks.push({ kind: 'gap', f1: a.hi, f2: b.lo });
+          else if (b.lo < a.hi) marks.push({ kind: 'overlap', f1: b.lo, f2: a.hi });
+        }
+        return html`<g key=${l.input.id}>
+          <text class="lane-label" x="0" y=${y + LANE - 5}>${l.input.name}</text>
+          ${l.bars.map((b) => {
+            const sp = T.speakerOf(topo, b.driver.id);
+            const x0 = 40 + xOf(b.lo || F_LO, W), x1 = 40 + xOf(b.hi === Infinity ? F_HI : b.hi, W);
+            const slopeL = b.loOrder ? Math.max(3, 30 / b.loOrder) : 0, slopeR = b.hiOrder ? Math.max(3, 30 / b.hiOrder) : 0;
+            const pts = `${x0 - slopeL},${y + LANE} ${x0},${y + 2} ${x1},${y + 2} ${x1 + slopeR},${y + LANE}`;
+            return html`<g key=${b.driver.id} class=${`band pal-${sp ? pal[sp.id] : 7} way-${b.driver.way}`} data-edge=${b.driver.band.high || undefined}>
+              <polygon points=${pts} class=${`band-bar pattern-${T.wayPattern(b.driver.way)}`} />
+              <text class="band-label" x=${x0 + 4} y=${y + LANE - 5}>${b.driver.name}</text></g>`;
+          })}
+          ${marks.map((m) => html`<g class=${`band-mark ${m.kind}`}>
+            <rect x=${40 + xOf(m.f1, W)} y=${y} width=${Math.max(2, xOf(m.f2, W) - xOf(m.f1, W))} height=${LANE + 2} fill="url(#hatch-warn)" />
+            <text class="mark-label" x=${40 + (xOf(m.f1, W) + xOf(m.f2, W)) / 2} y=${y + 9} text-anchor="middle">${m.kind} ${fmtHz(m.f1)}–${m.f2 >= F_HI ? '' : fmtHz(m.f2)}</text></g>`)}
+        </g>`;
+      })}
+    </svg>
+  </div>`;
+}
+
+function OutputsBar({ topo, maxOut, allowed, blockedWhy }) {
+  const [showUnused, setShowUnused] = useState(false);
+  const used = [...topo.drivers].sort((a, b) => a.out - b.out);
+  const usedSet = new Set(used.map((d) => d.out));
+  const unused = Array.from({ length: maxOut }, (_, o) => o).filter((o) => !usedSet.has(o));
+  return html`<div class="outputs-bar small" role="group" aria-label="Outputs">
+    <span class="dim" data-tip="term.discrete-channel" tabindex="0">Outputs</span>
+    ${used.map((d) => html`<span class=${`out-item${allowed && !allowed.includes(d.out) ? ' blocked' : ''}`} key=${d.id} tabindex="0" data-tip="ctl.driver-out"
+      data-tip-value=${allowed && !allowed.includes(d.out) ? `Blocked: ${blockedWhy(d.out)}. Nothing plays there.` : undefined}><b>${d.out + 1}</b> ${d.name}</span>`)}
+    ${unused.length ? (showUnused
+      ? html`<span class="dim">${unused.map((o) => o + 1).join(', ')} unused</span>`
+      : html`<span class="dim">${unused.length === 1 ? `${unused[0] + 1}` : `${unused[0] + 1}–${unused.at(-1) + 1}`} unused</span>`) : null}
+    ${unused.length > 1 ? html`<${Button} kind="quiet small" tip="ctl.show-all-channels" onClick=${() => setShowUnused(!showUnused)}>${showUnused ? 'Less' : 'List'}</${Button}>` : null}
+  </div>`;
+}
+
+// ------------------------------------------------------------------------------------------------------ matrix (pro)
+
+function MatrixView({ topo, issues, commit, setup, allowed, maxOut, asking, setAsking, edgeOpen, setEdgeOpen }) {
+  const pal = T.speakerPalette(topo);
+  const names = T.edgeNames(topo);
+  const grid = useRef(null);
+  const routeOf = (inputId, driverId) => topo.routes.find((r) => r.input === inputId && r.driver === driverId) || null;
+  const toggleRoute = (inputId, driverId) => {
+    const t = JSON.parse(JSON.stringify(topo));
+    const has = t.routes.some((r) => r.input === inputId && r.driver === driverId);
+    t.routes = has ? t.routes.filter((r) => !(r.input === inputId && r.driver === driverId)) : [...t.routes, { input: inputId, driver: driverId, gainDb: 0 }];
+    commit(T.fixRefs(t));
+  };
+  const setGain = (inputId, driverId, v) => {
+    const t = JSON.parse(JSON.stringify(topo));
+    const r = t.routes.find((x) => x.input === inputId && x.driver === driverId);
+    if (r && Number.isFinite(v)) { r.gainDb = v; commit(t); }
+  };
+  // §9.5: one grid; arrows move between cells
+  const onKey = (e) => {
+    const cell = e.target.closest('[data-cell]');
+    if (!cell || !grid.current) return;
+    const [r, c] = cell.dataset.cell.split(',').map(Number);
+    const go = (rr, cc) => { const n = grid.current.querySelector(`[data-cell="${rr},${cc}"]`); if (n) { e.preventDefault(); (n.matches('input,select,button') ? n : n.querySelector('input,select,button') || n).focus(); } };
+    if (e.target.tagName === 'INPUT' && e.target.type !== 'radio' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) return;   // caret moves in text
+    if (e.target.tagName === 'SELECT' && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) return;
+    if (e.key === 'ArrowUp') go(r - 1, c); else if (e.key === 'ArrowDown') go(r + 1, c);
+    else if (e.key === 'ArrowLeft') go(r, c - 1); else if (e.key === 'ArrowRight') go(r, c + 1);
+  };
+  const order = (topo.speakers || []).flatMap((s) => s.drivers);
+  const drivers = [...topo.drivers].sort((a, b) => (order.indexOf(a.id) - order.indexOf(b.id)) || (a.out - b.out));
+  const edgeCell = (d, side) => {
+    const e = d.band[side] ? topo.edges.find((x) => x.id === d.band[side]) : null;
+    return e ? (e.kind === 'crossover' ? `⇄ ${names[e.id]} ${fmtHz(e.fcHz)}` : `⛨ ${e.kind === 'protect-hp' ? 'HP' : 'LP'} ${fmtHz(e.fcHz)} LR${e.order} ${PHASE_SHORT[e.phase]}`) : 'open';
+  };
+  return html`<div class="matrix-wrap">
+    <table class="table routing-matrix" ref=${grid} onKeyDown=${onKey} role="grid" aria-label="Drivers and routing">
+      <thead><tr>
+        <th data-tip="term.driver" tabindex="0">Driver</th><th data-tip="ctl.driver-out" tabindex="0">Out</th>
+        <th data-tip="term.xo-low" tabindex="0">Low (HP)</th><th data-tip="term.xo-high" tabindex="0">High (LP)</th>
+        <th data-tip="ctl.trim" tabindex="0" class="r">Trim</th><th data-tip="term.driver-group" tabindex="0">Group</th>
+        <th data-tip="term.timing-ref-driver" tabindex="0">⏱</th><th data-tip="ctl.identify" tabindex="0">Identify</th>
+        ${topo.inputs.map((i) => html`<th class="input-col" data-tip="term.input" tabindex="0">${i.name}</th>`)}
+      </tr></thead>
+      <tbody>${drivers.map((d, ri) => {
+        const sp = T.speakerOf(topo, d.id);
+        const list = issuesFor(issues, 'driver', d.id);
+        const shared = T.inputsOf(topo, d.id).length > 1;
+        const why = services.audio.blockReason({ outs: [d.out], kind: 'identify' });
+        const hasLadder = services.audio.hasLadder(d.out);
+        const lvl = hasLadder ? effective(setup.levelDbfsRms, d.trimDb) : Math.min(effective(setup.levelDbfsRms, d.trimDb), -50);
+        return html`<tr key=${d.id} class=${`pal-${sp ? pal[sp.id] : 7}`} data-issue=${worst(list.filter((i) => i.code !== 'shared-driver')) || undefined}>
+          <td data-cell=${`${ri},0`}><span class=${`way-swatch pattern-${T.wayPattern(d.way)}`} aria-hidden="true"></span>
+            <input class="text-input slim" size="10" value=${d.name} aria-label="Driver name" data-tip="term.driver"
+              onChange=${(e) => { const n = e.target.value.trim(); if (n && !topo.drivers.some((x) => x.id !== d.id && x.name === n)) commit(T.setDriver(topo, d.id, { name: n })); }} />
+            ${shared ? html`<span class="chip sigma" data-tip="term.shared-driver" tabindex="0">Σ</span>` : null}
+            <${IssueMark} list=${list.filter((i) => i.code !== 'shared-driver')} topo=${topo} /></td>
+          <td data-cell=${`${ri},1`}><${OutSelect} d=${d} topo=${topo} allowed=${allowed} maxOut=${maxOut} commit=${commit} issue=${worst(list.filter((i) => i.field === 'out'))} /></td>
+          <td data-cell=${`${ri},2`}><button type="button" class="edge-chip" data-tip="term.xo-low" data-edge=${d.band.low || undefined}
+            onClick=${() => setEdgeOpen(edgeOpen === (d.band.low || `${d.id}:low`) ? null : (d.band.low || `${d.id}:low`))}>${edgeCell(d, 'low')}</button></td>
+          <td data-cell=${`${ri},3`}><button type="button" class="edge-chip" data-tip="term.xo-high" data-edge=${d.band.high || undefined}
+            onClick=${() => setEdgeOpen(edgeOpen === (d.band.high || `${d.id}:high`) ? null : (d.band.high || `${d.id}:high`))}>${edgeCell(d, 'high')}</button></td>
+          <td class="r" data-cell=${`${ri},4`}><input class="text-input slim num" type="number" step="0.5" min="-20" max="0" value=${d.trimDb} aria-label=${`${d.name} trim`} data-tip="ctl.trim"
+            onChange=${(e) => { const v = parseFloat(e.target.value); if (v <= 0 && v >= -20) commit(T.setDriver(topo, d.id, { trimDb: v })); }} /></td>
+          <td data-cell=${`${ri},5`}><input class="text-input slim" size="6" list="group-suggestions" value=${d.group} maxlength="64" aria-label=${`${d.name} group`} data-tip="term.driver-group"
+            onChange=${(e) => { const g = e.target.value.trim(); if (g) commit(T.setDriver(topo, d.id, { group: g })); }} /></td>
+          <td data-cell=${`${ri},6`}><input type="radio" name="timing-ref" checked=${topo.timingRefDriver === d.id} aria-label=${`${d.name} is the timing reference`} data-tip="term.timing-ref-driver"
+            onChange=${() => { const t = JSON.parse(JSON.stringify(topo)); t.timingRefDriver = d.id; commit(t); }} /></td>
+          <td data-cell=${`${ri},7`}><${StartButton} kind="small" label="1 s" tip="ctl.identify" reason=${why} testid=${`m-identify-${d.out}`}
+            value=${`Pink noise, ${num(lvl, 1)} dBFS RMS, output ${d.out + 1} only, 1 s`}
+            run=${() => { const r = services.audio.start('identify', d.out); if (r && r.ok !== false) setAsking({ driverId: d.id, at: Date.now() }); }} /></td>
+          ${topo.inputs.map((inp, ci) => {
+            const r = routeOf(inp.id, d.id);
+            return html`<td class="route-cell" data-cell=${`${ri},${8 + ci}`} key=${inp.id}>${r
+              ? html`<input class="text-input slim num route" type="number" step="0.5" value=${r.gainDb} aria-label=${`Route ${inp.name} → ${d.name}, gain dB`} data-tip="ctl.route-cell"
+                  onKeyDown=${(e) => { if ((e.key === 'Delete' || e.key === 'Backspace') && e.target.value === '') { e.preventDefault(); toggleRoute(inp.id, d.id); } }}
+                  onChange=${(e) => { if (e.target.value === '') toggleRoute(inp.id, d.id); else setGain(inp.id, d.id, parseFloat(e.target.value)); }} />`
+              : html`<button type="button" class="route-empty" aria-label=${`Add route ${inp.name} → ${d.name}`} data-tip="ctl.route-cell"
+                  onClick=${() => toggleRoute(inp.id, d.id)}>·</button>`}</td>`;
+          })}
+        </tr>`;
+      })}</tbody>
+    </table>
+    ${edgeOpen ? (() => {
+      const d = drivers.find((x) => x.band.low === edgeOpen || x.band.high === edgeOpen || edgeOpen.startsWith(`${x.id}:`));
+      return d ? html`<${EdgeEditor} key=${edgeOpen} edgeKey=${edgeOpen} d=${d} topo=${topo} commit=${commit} close=${() => setEdgeOpen(null)} />` : null;
+    })() : null}
+    ${asking ? (() => { const d = topo.drivers.find((x) => x.id === asking.driverId); return d ? html`<${HeardQuestion} d=${d} topo=${topo} setup=${setup} commit=${commit} done=${() => setAsking(null)} />` : null; })() : null}
+    <div class="routing-refs small" role="group" aria-label="Input references">
+      ${topo.inputs.map((i) => {
+        const ds = topo.routes.filter((r) => r.input === i.id).map((r) => topo.drivers.find((d) => d.id === r.driver)).filter(Boolean);
+        const list = issuesFor(issues, 'input', i.id).filter((x) => x.field === 'refDriver' || x.code === 'ref-driver-not-routed');
+        return html`<label key=${i.id} data-tip="term.ref-driver" data-issue=${worst(list) || undefined}><span class="dim">${i.name} ref</span>
+          <select class="select slim" value=${i.refDriver} aria-label=${`${i.name} reference driver`}
+            onChange=${(e) => { const t = JSON.parse(JSON.stringify(topo)); t.inputs.find((x) => x.id === i.id).refDriver = e.target.value; commit(t); }}>
+            ${ds.length ? ds.map((d) => html`<option value=${d.id}>${d.name}</option>`) : html`<option value="">—</option>`}
+          </select></label>`;
+      })}
+      <span class="dim edges-list" data-tip="term.crossover-edge" tabindex="0">${topo.edges.map((e) => `${e.kind === 'crossover' ? names[e.id] : (e.kind === 'protect-hp' ? 'HP' : 'LP')} ${fmtHz(e.fcHz)} LR${e.order} ${PHASE_SHORT[e.phase]} · used by ${T.edgeUsers(topo, e.id).length}`).join(' · ')}</span>
+    </div>
+  </div>`;
+}

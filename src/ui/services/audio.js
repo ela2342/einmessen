@@ -9,6 +9,8 @@ import { nextLevel, levelOnLoad, effective, LEVEL_DEFAULT } from './level.js';
 import { createMockAdapter } from './mock-adapter.js';
 import { createEngineBridge } from './engine-bridge.js';
 import { watchdogText } from './ladder.js';
+import { outputGuard } from '../state/topology.js';
+import { validateTopology } from '../../contracts/session.js';
 
 export const DURATION = { levelCheck: 30, identify: 1 };
 export const PRE_LADDER_MAX_DBFS = -50;   // engine ladder.js (AE v1.18)
@@ -49,8 +51,16 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
   const capDbfs = () => policy().capDbfsRms;
   const idleState = () => (adapter && adapter.governor.armed ? 'armed' : 'idle');
 
+  /** Display only (architecture §11.2): governor.allowedOutputs() for the open device → plain { [out]: { allowed, reason? } }. */
+  function allowedNow(a) {
+    const g = adapter && adapter.governor;
+    if (!g || typeof g.allowedOutputs !== 'function' || a.status !== 'open' || !a.openInfo) return null;
+    const info = (adapter.raw && adapter.raw.openInfo) || { ...a.openInfo, outputLabel: a.openInfo.outputLabel ?? get().session?.setup?.outputLabel ?? null };
+    try { return JSON.parse(JSON.stringify(g.allowedOutputs(info))); } catch { return null; }
+  }
+
   function syncGovernor() {
-    setAudio((a) => ({ ...a, governor: { ...a.governor, capDbfs: capDbfs(), policy: policy().kind, armed: adapter.governor.armed },
+    setAudio((a) => ({ ...a, governor: { ...a.governor, capDbfs: capDbfs(), policy: policy().kind, channels: [...(policy().channels || [])], allowed: allowedNow(a), armed: adapter.governor.armed },
       outputState: a.playing ? a.outputState : (a.outputState === 'stopped' || a.outputState === 'refused' ? a.outputState : idleState()) }));
   }
 
@@ -92,7 +102,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
   function stopAll(reason = 'button') {
     if (adapter) adapter.stopAll();                        // first, before anything else
     const had = !!current || !!get().audio.countdown;
-    if (current) { clearTimeout(current.backstop); const pb = current.playback; current = null; try { pb.stop(); } catch { /* idempotent */ } }
+    if (current) { clearTimeout(current.backstop); const pb = current.playback; current = null; try { pb.stop(reason); } catch { /* idempotent */ } }
     const cd = get().audio.countdown;
     if (cd && cd.timer) clearTimeout(cd.timer);
     for (const fn of stopListeners) { try { fn(reason, had); } catch { /* never block a stop */ } }   // also when silent (analysing)
@@ -129,6 +139,15 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     const levels = outs.length ? channelLevels(outs) : {};
     const err = adapter.governor.check({ signalType: kind === 'measure' ? 'multinoise' : 'pink', channels: outs, levelsDbfs: levels, maxDurationS: 1 });
     if (err && err.code !== 'not-armed' && err.code !== 'not-open') return `Not allowed by the safety policy: ${err.message}`;
+    // ux-spec §9.D / E-03b: drivers that need the stimulus protection HP (and unconfirmed tweeters) never play without it
+    const setup = get().session && get().session.setup, topo = setup && setup.topology;
+    if (topo) {
+      for (const o of outs) { const g = outputGuard(topo, o, setup.channels.find((c) => c.out === o)); if (g) return g; }
+      if (kind === 'measure') {
+        const n = validateTopology(topo, { maxOutChannels: a.openInfo ? a.openInfo.maxOutChannels : 32 }).filter((i) => i.severity === 'error').length;
+        if (n) return `Fix the routing first: ${n} error${n === 1 ? '' : 's'} in Speakers & routing.`;
+      }
+    }
     if (a.playing || a.countdown) return 'Stop the current output first.';
     if (kind === 'levelCheck' && ladderSource && !ladderSource(kind, outs[0])) return 'Run the level ladder first.';
     if (kind === 'measure' && get().measure.phase === 'review') return 'Keep or discard the last result first.';

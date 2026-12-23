@@ -1,7 +1,7 @@
 # einmessen — UX specification
 
 Owner: UX Specialist (advisory). Implemented by worker-ui (`src/ui/`, `index.html`, `src/styles/`).
-Status: v1.25, 2026-12-22 (AD challenge X-1…X-12 incorporated, docs/challenges.md §3; AE answers incorporated, engine-spec §5; presets dj/dj-lowlatency/live per design-spec v1.1). Questions go to the UX Specialist; changes to this file go through the UX Specialist.
+Status: v1.26, 2026-12-22 (AD challenge X-1…X-12 incorporated, docs/challenges.md §3; AE answers incorporated, engine-spec §5; presets dj/dj-lowlatency/live per design-spec v1.1). Questions go to the UX Specialist; changes to this file go through the UX Specialist.
 
 Owner requirement (verbatim): *"Make sure the UI looks slick, is usable and easy to understand, tooltips everywhere, good
 flows, good information density suitable for engineers."*
@@ -563,6 +563,7 @@ Short line, then *Why* line. Use these texts verbatim; improve wording only thro
 |---|---|---|---|
 | `term.dbfs-rms` | dBFS RMS | RMS level relative to digital full scale, per channel, before the interface. | Pink noise at −30 dBFS RMS has peaks around −18 dBFS. |
 | `term.hard-cap` | Hard cap | Highest output level the app will ever send, per channel. The level control can't pass it. | The amp chain is far more powerful than needed. The cap protects speakers and ears from a typo. |
+| `term.profile-limit` | Profile limit | Outputs the active safety profile allows. The app enforces it on every start. | Drivers on blocked outputs can be configured but not played or measured. |
 | `ctl.level` | Output level | Pink-noise level per channel for level checks and measurements. Changes ramp over 50 ms. | Start low; raise until the mic is ~30 dB above room noise. |
 | `ctl.trim` | Channel trim | Per-channel offset below the global level (0 to −20 dB). Never above it. | Lets you lower one loud channel without breaking the cap. |
 | `term.fade` | Fade | Every start and stop ramps the gain over 50 ms. | Avoids clicks that would stress drivers. |
@@ -1022,6 +1023,7 @@ doesn't explain. Coverage: required for every key in the groups *Safety and leve
 | `term.watchdog-trip` | The app listens all the time while it plays. If the mic suddenly hears much more than expected (for example, someone turned up an amp), it stops immediately. | `ctl.stop` |
 | `term.ladder-stale` | You changed something that affects loudness (device, trim, a filter). Run the ladder again so the app knows the new levels. | `term.level-ladder` |
 | `term.valid-band` | A tweeter is never played bass, so its measurement says nothing below its stimulus limit. The app dims that part of the curve and doesn't correct there. | `term.stimulus-protection` |
+| `term.profile-limit` | The safety profile decides which outputs einmessen may use at all. You can still set up speakers on other outputs, but they stay silent until the profile allows them. | `term.hard-cap` |
 
 ### 3.5 Help panel
 

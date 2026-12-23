@@ -1,10 +1,16 @@
 import { SAMPLE_RATES } from '../../contracts/constants.js';
+import { validateTopology } from '../../contracts/session.js';
+import { topologyIssueText } from './topology.js';
 // Derived state (architecture §5.2: never stored). Pure functions of the app state, unit-tested in Node.
 
 export const CHANNEL_COLOUR_VAR = { L: '--ch-l', R: '--ch-r', Sub: '--ch-sub', C: '--ch-c', 'Sub 2': '--ch-sub2', 'Fill L': '--ch-fill-l', 'Fill R': '--ch-fill-r' };
 
 /** CSS class for a channel role (colour by role, ux-spec §2.3). */
-export function chClass(role) { return ['L', 'R', 'Sub', 'C'].includes(role) ? `ch-${role}` : 'ch-other'; }
+/** Colour class of a channel: legacy roles keep their colours; topology drivers get their speaker's palette slot (§9.B). */
+export function chClass(role, ch) {
+  if (['L', 'R', 'Sub', 'C'].includes(role)) return `ch-${role}`;
+  return ch && Number.isInteger(ch.palette) ? `pal-${ch.palette % 8}` : 'ch-other';
+}
 
 /** Blocking device problems (ux-spec §1.4 §6.2): [{ text, fix }]. */
 export function deviceProblems(state) {
@@ -34,6 +40,13 @@ export function deviceProblems(state) {
 export function channelProblems(session) {
   const ch = session?.setup?.channels || [];
   const out = [];
+  const topo = session?.setup?.topology;
+  if (topo) {   // Speakers & routing (ux-spec §9.4): validation errors block; warnings are shown in the editor only
+    if (!topo.drivers || !topo.drivers.length) out.push({ text: 'No speaker set up.', fix: 'Add a speaker or choose a template.' });
+    for (const i of validateTopology(topo)) if (i.severity === 'error') out.push({ text: topologyIssueText(i, topo).text, fix: 'Fix it in Speakers & routing.' });
+    if (topo.drivers && topo.drivers.length > 7) out.push({ text: `${topo.drivers.length} drivers need several runs per position — not yet supported (one run measures up to 7).`, fix: 'Remove drivers until 7 remain.' });
+    return out;
+  }
   if (!ch.length) out.push({ text: 'No channel enabled.', fix: 'Enable at least one main channel.' });
   if (ch.length > 4) out.push({ text: `${ch.length} channels enabled; v1 measures up to 4.`, fix: 'Disable channels until 4 or fewer remain.' });
   const roles = ch.map((c) => c.role);
@@ -102,7 +115,7 @@ export function nextGuide(state) {
   const a = state.audio, st = setupStatus(state);
   const go = (route, label) => ({ route, label });
   if (a.status !== 'open') return { text: 'Next: choose the audio devices and open audio.', why: 'The app needs to know which outputs drive which speakers.', action: go('setup', 'Go to Setup') };
-  if (st.channels !== 'ok') return { text: 'Next: fix the channel map.', why: 'Each speaker needs its own output channel and role.', action: go('setup', 'Go to Setup') };
+  if (st.channels !== 'ok') return { text: 'Next: fix speakers & routing.', why: 'Each way of each speaker needs its own output and band.', action: go('setup', 'Go to Setup') };
   if (!a.governor.armed) return { text: 'Next: run the safety check, then the level ladder.', why: 'Nothing plays before you confirm the amplifier chain is safe.', action: go('setup', 'Go to Setup') };
   const done = new Set(Object.values(state.measurements || {}).map((m) => m.positionId));
   // the ladder handle lives in memory per audio session (WD-1): state.ladder.phase 'done' = valid in this session

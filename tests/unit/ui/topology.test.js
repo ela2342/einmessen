@@ -1,0 +1,177 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as T from '../../../src/ui/state/topology.js';
+import { validateTopology } from '../../../src/contracts/session.js';
+import { requiredStimulusHpHz } from '../../../src/engine/plan.js';
+
+const errors = (t, o) => validateTopology(t, o).filter((i) => i.severity === 'error');
+const STRICT = { allowed: [0, 1, 2], maxOut: 16 };
+
+test('every template (§9.D) builds a topology without validation errors', () => {
+  for (const tpl of T.TEMPLATES) {
+    if (tpl.id === 'custom') continue;
+    const t = T.fromTemplate(tpl.id, STRICT);
+    assert.deepEqual(errors(t, { maxOutChannels: 16 }), [], tpl.id);
+    assert.ok(t.timingRefDriver, tpl.id);
+    assert.equal(new Set(t.drivers.map((d) => d.out)).size, t.drivers.length, `${tpl.id}: unique outputs`);
+  }
+});
+
+test('2.1 template: mains full-range on outputs 1–2, shared sub on 3 fed by L + R at 0 dB, one shared 100 Hz crossover', () => {
+  const t = T.fromTemplate('2.1', STRICT);
+  const [l, r, sub] = ['Main L', 'Main R', 'Sub'].map((n) => t.drivers.find((d) => d.name === n));
+  assert.deepEqual([l.out, r.out, sub.out], [0, 1, 2]);
+  assert.equal(l.band.low, sub.band.high);
+  assert.equal(r.band.low, sub.band.high);
+  const xo = t.edges.find((e) => e.id === sub.band.high);
+  assert.deepEqual([xo.kind, xo.fcHz, xo.order, xo.phase], ['crossover', 100, 4, 'zero']);
+  const hp = t.edges.find((e) => e.id === sub.band.low);
+  assert.deepEqual([hp.kind, hp.fcHz, hp.phase], ['protect-hp', 25, 'minimum']);
+  assert.deepEqual(T.inputsOf(t, sub.id).sort(), ['in-L', 'in-R']);
+  assert.ok(t.routes.every((x) => x.gainDb === 0));
+  assert.equal(t.timingRefDriver, l.id);
+  assert.equal(t.inputs.find((i) => i.name === 'L').refDriver, l.id);
+});
+
+test('2-way active stereo: one crossover per box (1.6 kHz), tweeters need their stimulus limit confirmed (XO/2 prefilled)', () => {
+  const t = T.fromTemplate('2way', { allowed: [0, 1, 2], maxOut: 8 });
+  assert.equal(t.drivers.length, 4);
+  assert.deepEqual(t.drivers.map((d) => d.out), [0, 1, 2, 3]);   // strict allows 1–3; the 4th takes the next free output
+  const highs = t.drivers.filter((d) => d.way === 'high');
+  assert.equal(highs.length, 2);
+  assert.notEqual(highs[0].band.low, highs[1].band.low);
+  for (const h of highs) {
+    assert.equal(T.stimulusConfirmNeeded(t, h), 800);
+    assert.equal(requiredStimulusHpHz(h, t), 800);   // the engine's E-03b rule agrees
+  }
+});
+
+test('3-way + sub: ways share their box crossovers, the low ways join the sub crossover', () => {
+  const t = T.fromTemplate('3way-sub', { allowed: [0, 1, 2], maxOut: 16 });
+  const sp = t.speakers.find((s) => s.name === 'Main L');
+  const [lo, mid, hi] = sp.drivers.map((id) => t.drivers.find((d) => d.id === id));
+  assert.deepEqual([lo.way, mid.way, hi.way], ['low', 'mid', 'high']);
+  assert.equal(lo.band.high, mid.band.low);
+  assert.equal(mid.band.high, hi.band.low);
+  const sub = t.drivers.find((d) => d.way === 'sub');
+  assert.equal(lo.band.low, sub.band.high);
+  assert.equal(T.driverBand(t, mid).lo, 250);
+  assert.equal(T.driverBand(t, hi).lo, 2500);
+  assert.equal(requiredStimulusHpHz(mid, t), 125);
+});
+
+test('swap and assign outputs keep outputs unique', () => {
+  let t = T.fromTemplate('2.1', STRICT);
+  const l = t.drivers.find((d) => d.name === 'Main L'), sub = t.drivers.find((d) => d.name === 'Sub');
+  t = T.swapOutputs(t, 0, 2);
+  assert.equal(t.drivers.find((d) => d.id === l.id).out, 2);
+  assert.equal(t.drivers.find((d) => d.id === sub.id).out, 0);
+  t = T.assignOutput(t, l.id, 1);
+  assert.equal(new Set(t.drivers.map((d) => d.out)).size, 3);
+});
+
+test('remove a speaker: its drivers, routes and unused edges go; refs stay valid', () => {
+  let t = T.fromTemplate('2.1', STRICT);
+  const sub = t.speakers.find((s) => s.kind === 'sub');
+  t = T.removeSpeaker(t, sub.id);
+  assert.equal(t.drivers.length, 2);
+  assert.ok(!t.edges.some((e) => e.kind === 'protect-hp'));
+  // the mains still reference the (now unshared) crossover → the validation reports it, the editor shows it
+  assert.deepEqual(errors(t).filter((i) => i.code !== 'xo-mismatch'), []);
+});
+
+test('projection to setup.channels: owner-equivalent roles L/R/Sub, driverId, stimulus HP from the engine rule', () => {
+  const t = T.fromTemplate('2.1', STRICT);
+  const { channels, timingRefOut } = T.channelsFromTopology(t, requiredStimulusHpHz);
+  assert.deepEqual(channels.map((c) => [c.out, c.role, c.kind]), [[0, 'L', 'main'], [1, 'R', 'main'], [2, 'Sub', 'sub']]);
+  assert.ok(channels.every((c) => c.driverId && c.stimulusHpHz === undefined));
+  assert.equal(timingRefOut, 0);
+  const t2 = T.fromTemplate('2way', { allowed: [0, 1, 2], maxOut: 8 });
+  const p2 = T.channelsFromTopology(t2, requiredStimulusHpHz).channels;
+  assert.deepEqual(p2.map((c) => c.stimulusHpHz ?? null), [null, 800, null, 800]);
+  assert.ok(p2.every((c) => c.role === c.name));   // non-legacy drivers keep their names as role
+});
+
+test('legacy channel map → equivalent topology (2.1), validates clean', () => {
+  const ch = [{ out: 0, role: 'L', kind: 'main', name: 'L', group: 'Mains', trimDb: 0, chainGainDb: null },
+    { out: 1, role: 'R', kind: 'main', name: 'R', group: 'Mains', trimDb: -1, chainGainDb: null },
+    { out: 2, role: 'Sub', kind: 'sub', name: 'Sub', group: 'Sub', trimDb: 0, chainGainDb: -27 }];
+  const t = T.topologyFromChannels(ch, 0);
+  assert.deepEqual(errors(t), []);
+  // the legacy design's crossover and sub HP (presets: 200 Hz LR4, 22 Hz LR8), so the first edit doesn't change the design
+  assert.deepEqual(t.edges.map((e) => [e.kind, e.fcHz, e.order]).sort(), [['crossover', 200, 4], ['protect-hp', 22, 8]]);
+  assert.equal(T.topologyFromChannels(ch, 0, { xoHz: 120 }).edges.find((e) => e.kind === 'crossover').fcHz, 120);
+  assert.equal(t.drivers.find((d) => d.out === 1).trimDb, -1);
+  assert.equal(t.drivers.find((d) => d.out === 2).chainGainDb, -27);
+  const back = T.channelsFromTopology(t).channels;
+  assert.deepEqual(back.map((c) => [c.out, c.role, c.kind, c.trimDb]), ch.map((c) => [c.out, c.role, c.kind, c.trimDb]));
+});
+
+test('issue texts (§9.4) are plain language and name the entities', () => {
+  let t = T.fromTemplate('2.1', STRICT);
+  t = T.setDriver(t, t.drivers[1].id, { out: 0 });
+  const dup = validateTopology(t).find((i) => i.code === 'duplicate-output');
+  assert.match(T.topologyIssueText(dup, t).text, /^Output 1 is already used by Main L\.$/);
+  const t2 = T.setEdge(T.fromTemplate('2.0', STRICT), 'x', {});
+  t2.drivers[0].band.high = null;
+  t2.edges.push({ id: 'lp-9', kind: 'protect-lp', fcHz: 80, type: 'lr', order: 4, phase: 'zero' });
+  t2.edges.push({ id: 'hp-9', kind: 'protect-hp', fcHz: 120, type: 'lr', order: 4, phase: 'zero' });
+  const sub = T.addSpeaker(T.fromTemplate('2.0', STRICT), 'sub', STRICT);
+  const subD = sub.drivers.find((d) => d.way === 'sub');
+  const gapT = T.setEdge(sub, subD.band.high, { fcHz: 100 });
+  // mains joined the sub crossover → no gap; make one: move the mains' low edge to a separate protection HP at 200 Hz
+  const m = gapT.drivers.find((d) => d.name === 'Main L');
+  m.band.low = 'hp-x'; gapT.edges.push({ id: 'hp-x', kind: 'protect-hp', fcHz: 200, type: 'lr', order: 4, phase: 'zero' });
+  const gap = validateTopology(gapT).find((i) => i.code === 'band-gap' && i.id === 'in-L');
+  assert.equal(T.topologyIssueText(gap, gapT).text, 'Gap 100 Hz–200 Hz between Sub and Main L for input L.');
+  assert.deepEqual(T.issueSummary([]), { ok: true, text: '✓ valid' });
+  assert.equal(T.issueSummary([{ severity: 'error' }, { severity: 'error' }, { severity: 'warning' }]).text, '2 errors · 1 warning — measurement blocked');
+});
+
+test('runs per position: ≤ 7 drivers one run; more need extra runs (each includes the timing reference)', () => {
+  assert.equal(T.runsPerPosition(3), 1);
+  assert.equal(T.runsPerPosition(7), 1);
+  assert.equal(T.runsPerPosition(8), 2);
+  assert.equal(T.runsPerPosition(13), 2);
+  assert.equal(T.runsPerPosition(14), 3);
+});
+
+test('crossovers are numbered low → high (XO1 = the sub crossover in 2-way + sub)', () => {
+  const t = T.fromTemplate('2way-sub', { allowed: [0, 1, 2], maxOut: 16 });
+  const names = T.edgeNames(t);
+  const sub = t.drivers.find((d) => d.way === 'sub');
+  assert.equal(names[sub.band.high], 'XO1');
+  assert.deepEqual(Object.values(names).sort(), ['HP', 'XO1', 'XO2', 'XO3']);
+});
+
+test('identify results survive only for drivers whose output, way and name are unchanged (§9.E)', () => {
+  const a = T.fromTemplate('2.1', STRICT);
+  const ids = Object.fromEntries(a.drivers.map((d) => [d.id, { result: 'expected', at: 'x', out: d.out }]));
+  const swapped = T.swapOutputs(a, 0, 1);
+  const kept = T.pruneIdentify(ids, a, swapped);
+  assert.deepEqual(Object.keys(kept), [a.drivers.find((d) => d.way === 'sub').id]);
+  const fresh = T.fromTemplate('2way', STRICT);   // same ids, different drivers
+  assert.deepEqual(T.pruneIdentify(ids, a, fresh), {});
+});
+
+test('an input that feeds no driver gets a plain-language reference error', () => {
+  let t = T.fromTemplate('2.0', STRICT);
+  t = T.removeSpeaker(t, t.speakers.find((s) => s.name === 'Main R').id);
+  const i = validateTopology(t).find((x) => x.field === 'refDriver');
+  assert.equal(T.topologyIssueText(i, t).text, 'R feeds no driver, so it has no reference driver. Let a speaker play it, or remove the input.');
+});
+
+test('outputGuard: tweeters stay silent until confirmed and until their channel carries the protection HP', () => {
+  let t = T.fromTemplate('2way', STRICT);
+  const hi = t.drivers.find((d) => d.way === 'high');
+  const proj = () => T.channelsFromTopology(t, requiredStimulusHpHz).channels.find((c) => c.out === hi.out);
+  assert.equal(T.outputGuard(t, hi.out, proj()), "Confirm the tweeter's protection filter first.");
+  t = T.setDriver(t, hi.id, { protectionHpHz: 1000 });
+  assert.equal(T.outputGuard(t, hi.out, proj()), null);
+  assert.equal(proj().stimulusHpHz, 1000);
+  assert.match(T.outputGuard(t, hi.out, { out: hi.out }), /needs the stimulus protection high-pass/);   // no HP on the channel → silent
+  const lo = t.drivers.find((d) => d.way === 'low');
+  assert.equal(T.outputGuard(t, lo.out, { out: lo.out }), null);
+  t = T.setDriver(t, hi.id, { band: { low: null, high: null } });
+  assert.match(T.outputGuard(t, hi.out, proj()), /Set a lower edge/);
+});

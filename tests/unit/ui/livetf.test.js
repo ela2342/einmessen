@@ -52,6 +52,9 @@ test('live TF: needs the ladder; runs on one driver through the audio band; fram
   audio.setLevel(store.get().session.setup.levelDbfsRms - 1);
   await wait(() => store.get().liveTf.phase === 'idle');
   assert.equal(store.get().audio.playing, null);
+  // QE: the stop names its cause and the new level (like the level check)
+  assert.equal(store.get().liveTf.stopReason, 'level-change');
+  assert.equal(store.get().liveTf.stopLevelDbfs, store.get().session.setup.levelDbfsRms);
   live.unsubscribe();
   await bridge.close();
 });

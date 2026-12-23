@@ -86,7 +86,9 @@ export function LiveTfMain() {
         run=${async () => { const r = await services.liveTf.start(out); if (!r.ok) store.set((s) => ({ ...s, liveTf: { ...(s.liveTf || {}), error: r.reason } })); }} />`}
       ${running ? html`<${Button} kind="" tip="ctl.live-extend" testid="live-extend" onClick=${(e) => { const r = services.liveTf.extendFromButton(e); if (!r.ok) store.set((s) => ({ ...s, liveTf: { ...(s.liveTf || {}), error: r.reason } })); }}>+120 s</${Button}>
         <span class="num small" data-testid="live-status">frame ${Math.max(0, Math.floor((Date.now() - lt.startedAt) / 1000 / (lt.periodS || 1.365)))} · ${clock(left)} left</span>` : null}
-      ${!running && lt.stopReason ? html`<span class="dim small" data-testid="live-stopped">${STOP_TEXT[lt.stopReason] || 'Stopped.'}</span>` : null}
+      ${!running && lt.stopReason ? html`<span class="dim small" data-testid="live-stopped">${lt.stopReason === 'level-change'
+        ? html`Stopped: level changed to <span class="num">${Number.isFinite(lt.stopLevelDbfs) ? num(lt.stopLevelDbfs, 1) : '—'}</span> dBFS. Start again to continue.`
+        : STOP_TEXT[lt.stopReason] || 'Stopped.'}</span>` : null}
     </div>
     ${lt.error ? html`<${Msg} kind="error" text=${lt.error} fix="Check the ladder and that nothing else plays, then start again." />` : null}
   </section>`;

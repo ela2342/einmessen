@@ -1,4 +1,4 @@
-// Step 1 — Setup (ux-spec §1.4): devices, channel map, mic & calibration, safety & level, room noise.
+// Step 1 — Setup (ux-spec §1.4): devices, speakers & routing, mic & calibration, safety & level, room noise.
 import { html } from '../html.js';
 import { useState, useEffect, useMemo, useRef } from 'preact/hooks';
 import { useStore, services, setUi, store } from '../context.js';
@@ -14,11 +14,9 @@ import { DURATION } from '../services/audio.js';
 import { engine } from '../services/engine.js';
 import { PlotStack } from '../plot/stack.js';
 import { MicMeter } from '../components/meter.js';
+import { SpeakersRouting } from '../components/speakers.js';
 
 const STATUS_TEXT = { ok: 'ok', warn: 'check', error: 'needed', none: 'not started' };
-const ROLES = ['L', 'R', 'Sub'];
-const kindOf = (role) => (role === 'Sub' ? 'sub' : 'main');
-const groupOf = (role) => (role === 'Sub' ? 'Sub' : 'Mains');   // suggestion only; free text (D-039)
 
 function updateSetup(patch) {
   services.session.update((s) => ({ ...s, setup: { ...s.setup, ...(typeof patch === 'function' ? patch(s.setup) : patch) } }));
@@ -157,65 +155,19 @@ function DevicesSection({ status }) {
   </${Section}>`;
 }
 
-// ---------------------------------------------------------------------------------------------------- 2 channel map
+// ------------------------------------------------------------------------------------------ 2 speakers & routing
 
 function ChannelMapSection({ status }) {
   const session = useStore((s) => s.session);
-  const info = useStore((s) => s.audio.openInfo);
-  useStore((s) => `${!!s.audio.playing}|${s.audio.governor.armed}|${s.audio.status}|${!!s.audio.countdown}|${s.ladder?.phase}|${s.ladder?.tick}|${s.ladder?.invalidated}`);   // re-render for start-button reasons
-  const [showAll, setShowAll] = useState(false);
   const problems = channelProblems(session);
-  const chans = session.setup.channels;
-  const total = info ? info.maxOutChannels : 8;
-  const rows = Array.from({ length: showAll ? total : Math.min(8, total) }, (_, out) => out);
-  const byOut = new Map(chans.map((c) => [c.out, c]));
-  const level = session.setup.levelDbfsRms;
-  const setCh = (out, patch) => updateSetup((u) => ({ channels: u.channels.map((c) => (c.out === out ? { ...c, ...patch } : c)) }));
-  const toggle = (out, on) => updateSetup((u) => {
-    if (!on) return { channels: u.channels.filter((c) => c.out !== out), timingRefOut: u.timingRefOut === out ? (u.channels.find((c) => c.out !== out && c.kind === 'main')?.out ?? null) : u.timingRefOut };
-    const used = new Set(u.channels.map((c) => c.role));
-    const role = ROLES.find((r) => !used.has(r)) || 'L';
-    const ch = { out, role, kind: kindOf(role), name: role, group: groupOf(role), chainGainDb: null, trimDb: 0 };
-    return { channels: [...u.channels, ch].sort((p, q) => p.out - q.out) };
-  });
-  const summary = chans.map((c) => `${c.out + 1}→${c.name}`).join(' · ');
-  return html`<${Section} n="2" id="channels" heading="Channel map" tip="term.channel-map" status=${status} summary=${summary}>
+  const t = session.setup.topology;
+  const summary = t && t.speakers && t.speakers.length
+    ? t.speakers.map((sp) => `${sp.name}: ${sp.drivers.map((id) => { const d = t.drivers.find((x) => x.id === id); return d ? `out ${d.out + 1}` : ''; }).join('/')}`).join(' · ')
+    : session.setup.channels.map((c) => `${c.out + 1}→${c.name}`).join(' · ');
+  return html`<${Section} n="2" id="channels" heading="Speakers & routing" tip="term.speaker" status=${status} summary=${summary}>
     <datalist id="group-suggestions"><option value="Mains"></option><option value="Sub"></option></datalist>
-    <table class="table channel-map">
-      <thead><tr>
-        <th data-tip="ctl.channel-on" tabindex="0">On</th><th data-tip="term.discrete-channel" tabindex="0">Ch</th>
-        <th data-tip="ctl.channel-name" tabindex="0">Name</th><th data-tip="term.role" tabindex="0">Role</th>
-        <th data-tip="ctl.channel-group" tabindex="0">Group</th><th data-tip="term.chain-gain" tabindex="0" class="r">Chain gain</th>
-        <th data-tip="ctl.identify" tabindex="0">Identify</th></tr></thead>
-      <tbody>${rows.map((out) => {
-        const c = byOut.get(out), on = !!c;
-        const full = !on && chans.length >= 4;
-        const why = services.audio.blockReason({ outs: [out], kind: 'identify' });
-        return html`<tr class=${on ? '' : 'off'} key=${out}>
-          <td><input type="checkbox" checked=${on} aria-label=${`Channel ${out + 1} on`} data-testid=${`ch-on-${out}`}
-            aria-disabled=${full ? 'true' : undefined} data-tip=${full ? 'ctl.channel-max' : 'ctl.channel-on'}
-            onClick=${(e) => { if (full) { e.preventDefault(); return; } }} onChange=${(e) => toggle(out, e.target.checked)} /></td>
-          <td class="num">${out + 1}</td>
-          <td>${on ? html`<input class="text-input slim" value=${c.name} aria-label=${`Name of channel ${out + 1}`} data-tip="ctl.channel-name"
-            onChange=${(e) => setCh(out, { name: e.target.value.trim() || c.role })} />` : html`<span class="dim">—</span>`}</td>
-          <td>${on ? html`<span class="role-cell"><span class=${`swatch ${chClass(c.role)}`}></span><select class="select slim" value=${c.role} data-tip="term.role" aria-label=${`Role of channel ${out + 1}`}
-            onChange=${(e) => { const r = e.target.value; setCh(out, { role: r, kind: kindOf(r), group: groupOf(r), name: c.name === c.role ? r : c.name }); }}>
-            ${ROLES.map((r) => html`<option value=${r}>${r}</option>`)}</select></span>` : null}</td>
-          <td>${on ? html`<input class="text-input slim" list="group-suggestions" value=${c.group} maxlength="64" data-tip="ctl.channel-group" aria-label=${`Group of channel ${out + 1}`}
-            onChange=${(e) => setCh(out, { group: e.target.value.trim() || groupOf(c.role) })} />` : null}</td>
-          <td class="r">${on ? html`<label class="field numeric" data-tip="term.chain-gain"><input type="number" step="0.5" value=${c.chainGainDb ?? ''} placeholder="—"
-            aria-label=${`Chain gain of channel ${out + 1}`} onChange=${(e) => { const v = parseFloat(e.target.value); setCh(out, { chainGainDb: Number.isFinite(v) ? v : null }); }} /><span class="unit">dB</span></label>` : null}</td>
-          <td>${on ? html`<${StartButton} kind="small" label=${services.audio.hasLadder(out) ? '1 s' : '1 s · quiet test tone, −50 dBFS (before level calibration)'} tip="ctl.identify" reason=${why} testid=${`identify-${out}`}
-            value=${`Pink noise, ${num(services.audio.hasLadder(out) ? effective(level, c.trimDb) : Math.min(effective(level, c.trimDb), -50), 1)} dBFS RMS, channel ${out + 1} only, 1 s`}
-            run=${() => services.audio.start('identify', out)} />` : null}</td>
-        </tr>`;
-      })}</tbody>
-    </table>
-    <div class="row small">
-      <span class="dim">${chans.length} channel${chans.length === 1 ? '' : 's'} enabled → 1 run per position (all channels at once)</span>
-      ${total > 8 ? html`<${Button} kind="quiet small" tip="ctl.show-all-channels" onClick=${() => setShowAll(!showAll)}>${showAll ? 'Show 1–8' : `Show all ${total}`}</${Button}>` : null}
-      <span class="spacer"></span><${SafetyLink} />
-    </div>
+    <${SpeakersRouting} />
+    <div class="row small"><span class="spacer"></span><${SafetyLink} /></div>
     ${problems.map((p) => html`<${Msg} kind="error" text=${p.text} fix=${p.fix} />`)}
   </${Section}>`;
 }
@@ -298,9 +250,9 @@ function SafetySection({ status }) {
           const why0 = services.audio.blockReason({ outs: [c.out], kind: 'levelCheck' });
           const why = why0 === 'Complete the safety check first.' ? 'Complete the safety check first (button above).' : why0;
           const note = a.levelCheckNote && a.levelCheckNote.out === c.out ? a.levelCheckNote : null;
-          return html`<div class="lc-row" key=${c.out}><span class=${`chip ch ${chClass(c.role)}`}>${c.name}</span>
+          return html`<div class="lc-row" key=${c.out}><span class=${`chip ch ${chClass(c.role, c)}`}>${c.name}</span>
             <${StartButton} kind="" tip="ctl.level-check" reason=${why} testid=${`level-check-${c.out}`}
-              label=${html`Level check ${c.name} · <span class="num">${num(eff, 1)}</span> dBFS · <span class="num">${DURATION.levelCheck}</span> s`}
+              label=${html`Level check ${c.name.length <= 8 ? c.name : `out ${c.out + 1}`} · <span class="num">${num(eff, 1)}</span> dBFS · <span class="num">${DURATION.levelCheck}</span> s`}
               value=${`Continuous pink noise on channel ${c.out + 1} only, ${num(eff, 1)} dBFS RMS, stops after ${DURATION.levelCheck} s`}
               run=${() => services.audio.start('levelCheck', c.out)} />
             ${note ? html`<span class="lc-note small" role="status" data-testid=${`level-check-note-${c.out}`}>Stopped: level changed to <span class="num">${num(note.levelDbfs, 1)}</span> dBFS. Start again to hear it.</span>` : null}</div>`;
@@ -358,7 +310,7 @@ function SetupMain() {
 
 function SetupRail() {
   const st = useStore(setupStatus);
-  const items = [['devices', 'Audio devices'], ['channels', 'Channel map'], ['mic', 'Microphone & calibration'], ['safety', 'Safety & level'], ['noise', 'Room noise']];
+  const items = [['devices', 'Audio devices'], ['channels', 'Speakers & routing'], ['mic', 'Microphone & calibration'], ['safety', 'Safety & level'], ['noise', 'Room noise']];
   const glyph = { ok: '✓', warn: '!', error: '✕', none: '—' };
   return html`<div class="section-title">Setup</div>
     <nav class="rail-list">${items.map(([id, t], i) => html`<a class="rail-item" href=${`#/setup`} data-tip="ctl.setup-jump"

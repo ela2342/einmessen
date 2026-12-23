@@ -103,7 +103,7 @@ export function RunMonitor() {
       <aside class="rm-side">
         <${MicMeter} guide=${false} />
         <div class="sub-title" style="margin-top: var(--sp-3)">Drivers</div>
-        ${chans.map((c) => { const d = last?.perDriver?.[String(c.out)]; return html`<div class="rm-driver" key=${c.out}><span class=${`chip ch ${chClass(c.role)}`}>${c.name}</span>
+        ${chans.map((c) => { const d = last?.perDriver?.[String(c.out)]; return html`<div class="rm-driver" key=${c.out}><span class=${`chip ch ${chClass(c.role, c)}`}>${c.name}</span>
           <span class="num" data-tip="term.q10" tabindex="0">Q10 ${d && Number.isFinite(d.q10Db) ? num(d.q10Db, 0) : '—'}</span>
           <span class="dim small" data-tip="term.snr-source" tabindex="0">${d ? (last.block >= 3 ? 'SNR' : d.snrSource === 'ambient' ? 'SNR est. (room noise)' : `SNR prelim. (${last.block} blocks)`) : ''}</span></div>`; })}
         ${mo.driftPpm !== null && mo.driftPpm !== undefined ? html`<div class="small dim" data-tip="term.drift-provisional" tabindex="0">drift ${num(mo.driftPpm, 2)} ppm (provisional)</div>` : null}
@@ -122,7 +122,7 @@ function Convergence({ mo, chans, B, learning }) {
       const evs = cells.map((b) => mo.blocks.find((x) => x.block === b)?.perDriver?.[key] ?? null);
       const lastIdx = evs.reduce((a, e, i) => (e ? i : a), -1);
       const lab = lastIdx >= 0 ? interimLabel({ block: lastIdx + 1, deltaDb: evs[lastIdx].deltaDb }, B) : null;
-      return html`<div class="conv-row" key=${key} style=${`--conv-blocks:${B}`}><span class=${`chip ch ${chClass(c.role)}`}>${c.name}</span>
+      return html`<div class="conv-row" key=${key} style=${`--conv-blocks:${B}`}><span class=${`chip ch ${chClass(c.role, c)}`}>${c.name}</span>
         ${cells.map((b, i) => { const e = evs[i]; const tr = e && i > 0 && evs[i - 1] ? q10Trend(evs[i - 1].q10Db, e.q10Db, b) : null;
           return html`<span class="conv-cell num" data-tip="metric.block-delta" tabindex="0" data-tip-value=${tr ? tr.hint : undefined}>b${b} ${e ? html`${Number.isFinite(e.deltaDb) ? `Δ ${num(e.deltaDb, 1)} dB` : 'Δ —'} · Q10 ${Number.isFinite(e.q10Db) ? num(e.q10Db, 0) : '—'} ${tr ? tr.arrow : ''}` : '…'}</span>`; })}
         ${lab ? html`<span class=${`status ${lab.cls}`} data-tip=${lab.key === 'unsettled' ? 'term.unsettled' : 'term.convergence'} tabindex="0"

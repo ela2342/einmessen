@@ -48,7 +48,7 @@ export function createLiveTfService({ store, audio, getEngine, getLadder, getLiv
     } catch (e) { return { ok: false, reason: e.message, code: e.code }; }
     const my = sess;
     handle = audio.beginExternal({ kind: 'liveTf', label: `Live TF ${ch ? ch.name : out + 1}`, outs: [out], levelDbfs: level,
-      durationS: LIVE_TF_DEFAULT_S, outputEndsS: LIVE_TF_DEFAULT_S + 0.5 }, () => my.stop());
+      durationS: LIVE_TF_DEFAULT_S, outputEndsS: LIVE_TF_DEFAULT_S + 0.5 }, (why) => { if (why === 'level-change') my.stopCause = why; my.stop(); });
     // UX L4: the counter counts frames = stimulus periods (L / fs ≈ 1.4 s), not engine updates (hop < period)
     const periodS = (my.reference?.L || 65536) / (audio.adapter.raw.openInfo?.sampleRate || 48000);
     setL((l) => ({ ...l, phase: 'running', out, startedAt: Date.now(), endsAt: Date.now() + LIVE_TF_DEFAULT_S * 1000, periodS, warning: null, stopReason: null, frozenDelayMs: null }));
@@ -66,7 +66,11 @@ export function createLiveTfService({ store, audio, getEngine, getLadder, getLiv
     if (tfOff) { tfOff(); tfOff = null; }
     if (handle && handle.active()) handle.end();
     handle = null; sess = null;
-    setL((l) => ({ ...l, phase: 'idle', stopReason: reason, warning: null }));
+    // QE: a level/trim change stops the live TF (§13.3); say so, with the new level, like the level check does
+    const why = my.stopCause === 'level-change' ? 'level-change' : reason;
+    const s = get().session, ch = s && s.setup.channels.find((c) => c.out === get().liveTf.out);
+    const newLevel = why === 'level-change' && s ? s.setup.levelDbfsRms + (ch ? ch.trimDb || 0 : 0) : null;
+    setL((l) => ({ ...l, phase: 'idle', stopReason: why, stopLevelDbfs: newLevel, warning: null }));
   }
 
   /**

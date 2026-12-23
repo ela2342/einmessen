@@ -143,7 +143,7 @@ export function LevelControl({ compact = false }) {
     <div class="trims">
       <div class="trims-head"><span class="dim small" data-tip="ctl.trim" tabindex="0">Trim</span><span class="dim small">Effective</span></div>
       ${session.setup.channels.map((c) => html`<div class="trim-row" key=${c.out}>
-        <span class=${`chip ch ${chClass(c.role)}`}>${c.name}</span>
+        <span class=${`chip ch ${chClass(c.role, c)}`}>${c.name}</span>
         <label class="field numeric" data-tip="ctl.trim" data-tip-reason=${locked || undefined}>
           <input type="number" step="0.5" min="-20" max="0" value=${c.trimDb} aria-label=${`Trim ${c.name}`} readOnly=${!!locked}
             data-testid=${`trim-${c.out}`} onChange=${(e) => services.audio.setTrim(c.out, parseFloat(e.target.value) || 0)} /><span class="unit">dB</span></label>

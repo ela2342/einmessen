@@ -68,7 +68,7 @@ export function LadderBlock() {
         const r = lad.rows[c.out] || { steps: [], status: 'pending' };
         const isCur = running && cur && cur.out === c.out;
         return html`<div class="lg-row" role="row" key=${c.out} data-testid=${`ladder-row-${c.out}`} data-status=${r.status}>
-          <span role="rowheader"><span class=${`chip ch ${chClass(c.role)}`}>${c.name}</span></span>
+          <span role="rowheader"><span class=${`chip ch ${chClass(c.role, c)}`}>${c.name}</span></span>
           ${(lad.steps || steps).map((l, i) => {
             const x = r.steps[i];
             const now = isCur && i === r.steps.length;
