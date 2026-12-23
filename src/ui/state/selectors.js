@@ -1,6 +1,7 @@
 import { SAMPLE_RATES } from '../../contracts/constants.js';
 import { validateTopology } from '../../contracts/session.js';
 import { topologyIssueText, topologyFromChannels, checkProgress } from './topology.js';
+import { num, int, ms as fmtMs } from '../format.js';
 // Derived state (architecture §5.2: never stored). Pure functions of the app state, unit-tested in Node.
 
 export const CHANNEL_COLOUR_VAR = { L: '--ch-l', R: '--ch-r', Sub: '--ch-sub', C: '--ch-c', 'Sub 2': '--ch-sub2', 'Fill L': '--ch-fill-l', 'Fill R': '--ch-fill-r' };
@@ -183,4 +184,67 @@ export function diffRefChip({ status, warnings = [], roomNoise = null, nowMs = D
 export function startLevelLine(levelDbfs, ladderOk, preLadderDbfs = -50) {
   if (ladderOk) return { value: levelDbfs, note: null };
   return { value: preLadderDbfs, note: 'until the level ladder has run' };
+}
+
+/** Readable names of DesignParams keys for "↻ out of date (what changed)" (ux-spec §10.2.3). */
+const PARAM_WHAT = { measurementIds: 'takes', channels: 'speakers & routing', topology: 'speakers & routing', micCalId: 'mic calibration',
+  allowUncalibrated: 'calibration choice', crossover: 'crossover', subHighpass: 'sub high-pass', target: 'target', level: 'level',
+  weighting: 'position weighting', smoothing: 'smoothing', correction: 'correction range', alignment: 'alignment',
+  phaseCorrection: 'LF phase correction', fir: 'filter settings', irWindow: 'IR window', fft: 'analysis settings', grid: 'analysis settings',
+  checks: 'checks', makeup: 'makeup gain', name: 'name', preset: 'template' };
+
+/** What differs between the params a design was computed with and the current ones (→ short text; null if none). */
+export function designChangeWhat(stored, current) {
+  if (!stored || !current) return null;
+  const keys = [...new Set([...Object.keys(stored), ...Object.keys(current)])]
+    .filter((k) => JSON.stringify(stored[k] ?? null) !== JSON.stringify(current[k] ?? null));
+  const names = [...new Set(keys.map((k) => PARAM_WHAT[k] || k))];
+  return names.length ? names.slice(0, 2).join(', ') + (names.length > 2 ? ` +${names.length - 2}` : '') : 'setup changed';
+}
+
+const LADDER_VALID_MS = 30 * 60 * 1000;
+const NOISE_STALE_MS = 30 * 60 * 1000;
+const PROBLEM = new Set(['warn', 'stale', 'error']);
+
+/**
+ * Dashboard Status tile (ux-spec §10.2.3): one line per fact, each only navigates. Problems (!, ↻, ✕) first, else in the
+ * spec order. `band` = bandNow(...) (BUG-047: the checked level only).
+ * → [{ key, sev: 'ok'|'none'|'live'|'warn'|'stale'|'error', text, go: { route, section? } }]
+ */
+export function statusLines({ band = null, playingKind = null, policy = 'strict', capDbfs = -35, sampleRate = null, cal = false, ladder = null,
+  variant = null, design = null, exportState = null, roomNoise = null, liveAmbient = null, nowMs = Date.now() }) {
+  const L = [];
+  const pol = policy === 'strict' ? 'strict' : 'owner unlock';
+  const runView = playingKind === 'measure' || playingKind === 'liveTf' || playingKind === 'verify' ? { route: 'measure' } : { route: 'setup', section: 'safety' };
+  L.push(band
+    ? { key: 'output', sev: 'live', text: `● PLAYING · ${band.label}${band.checked ? ` · ${num(band.levelDbfs, 1)} dBFS${band.perOut.length > 1 ? ' max' : ''}${band.stepText ? ` (${band.stepText})` : ''}` : ''}`, go: runView }
+    : { key: 'output', sev: 'none', text: `○ Output off · ${pol} · cap ${num(capDbfs, 0)}`, go: { route: 'setup', section: 'safety' } });
+  L.push({ key: 'rate', sev: cal ? 'ok' : 'warn', text: `${sampleRate ? `${int(sampleRate)} Hz` : 'audio closed'} · ${cal ? 'Cal ✓' : 'Cal ! none'}`,
+    go: { route: 'setup', section: cal ? 'devices' : 'mic' } });
+  if (ladder && ladder.state === 'ok') {
+    const left = ladder.at ? Math.max(0, Math.ceil((LADDER_VALID_MS - (nowMs - Date.parse(ladder.at))) / 60000)) : null;
+    L.push({ key: 'ladder', sev: 'ok', text: `Ladder ✓${left !== null ? ` (valid ${left} min)` : ''}`, go: { route: 'setup', section: 'safety' } });
+  } else if (ladder && ladder.state === 'stale') L.push({ key: 'ladder', sev: 'stale', text: '↻ ladder out of date', go: { route: 'setup', section: 'safety' } });
+  else L.push({ key: 'ladder', sev: 'none', text: '— ladder needed', go: { route: 'setup', section: 'safety' } });
+  L.push(variant
+    ? { key: 'variant', sev: 'ok', text: `Variant ${variant.label}${Number.isFinite(variant.latencyMs) ? ` · latency ${fmtMs(variant.latencyMs)}` : ''}`, go: { route: 'design', designId: variant.id } }
+    : { key: 'variant', sev: 'none', text: 'No variant yet', go: { route: 'design' } });
+  const d = design || { state: 'none' };
+  L.push(d.state === 'current' ? { key: 'design', sev: 'ok', text: 'Design ✓ current', go: { route: 'design' } }
+    : d.state === 'stale' ? { key: 'design', sev: 'stale', text: `Design ↻ out of date${d.what ? ` (${d.what})` : ''}`, go: { route: 'design' } }
+      : d.state === 'invalid' ? { key: 'design', sev: 'error', text: `Design ✕ invalid${d.reason ? ` (${d.reason})` : ''}`, go: { route: 'design' } }
+        : { key: 'design', sev: 'none', text: 'Design —', go: { route: 'design' } });
+  const ex = exportState && exportState.state;
+  L.push(!ex ? { key: 'export', sev: 'none', text: 'Export —', go: { route: 'export' } }
+    : ex === 'never' ? { key: 'export', sev: 'none', text: 'Export — never exported', go: { route: 'export' } }
+      : ex === 'older' ? { key: 'export', sev: 'stale', text: 'Export ↻ files older than design', go: { route: 'export' } }
+        : { key: 'export', sev: 'ok', text: 'Export ✓ matches design', go: { route: 'export' } });
+  const noiseGo = { route: 'setup', section: 'noise' };
+  if (!roomNoise || !roomNoise.at) L.push({ key: 'noise', sev: 'warn', text: 'Room noise ! not recorded', go: noiseGo });
+  else {
+    const age = nowMs - Date.parse(roomNoise.at);
+    if (age > NOISE_STALE_MS || liveAmbient === 'stale') L.push({ key: 'noise', sev: 'stale', text: 'Room noise ↻ older than 30 min', go: noiseGo });
+    else L.push({ key: 'noise', sev: 'ok', text: `Room noise ✓ ${agoText(roomNoise.at, nowMs)}`, go: noiseGo });
+  }
+  return [...L.filter((x) => PROBLEM.has(x.sev)), ...L.filter((x) => !PROBLEM.has(x.sev))];
 }

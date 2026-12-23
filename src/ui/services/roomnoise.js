@@ -32,13 +32,15 @@ export function createRoomNoiseService({ store, audio, getEngine, getLive = () =
     const cap = live && live.engineLive && typeof live.engineLive.captureAmbient === 'function' ? live.engineLive : null;
     try {
       if (cap) {
-        // the live capture can't be cancelled mid-way; a STOP only discards its result (nothing plays either way)
-        const res = await cap.captureAmbient(durationS);
-        r = my.signal.aborted ? { ok: false, code: 'aborted' } : { ok: true, ...res, spectrum: res.db || res.spectrum, live: true };
+        // STOP/Esc aborts the live capture at once (engine: resolves { cancelled: true }, the held ambient is untouched)
+        const res = await cap.captureAmbient(durationS, { signal: my.signal });
+        r = !res || res.cancelled || my.signal.aborted ? { ok: false, code: 'aborted' } : { ok: true, ...res, spectrum: res.db || res.spectrum, live: true };
       } else r = await eng.recordRoomNoise({ adapter: audio.adapter.raw, client, durationS, bands: 3, signal: my.signal });
     } catch (e) { r = { ok: false, code: e && e.code, message: e && e.message ? e.message : String(e) }; }
     finally { offStop(); if (ctl === my) ctl = null; }
-    if (!r || !r.ok) { setRn({ phase: 'failed', error: r?.code === 'aborted' ? 'Stopped — nothing saved.' : `Recording failed: ${r?.message || r?.code || 'unknown'}` }); return { ok: false, reason: r?.message }; }
+    // a cancel is neutral (the previous room noise stays as it was); only a real error is 'failed'
+    if (r && !r.ok && (r.code === 'aborted' || my.signal.aborted)) { setRn({ phase: 'cancelled', error: null }); return { ok: false, cancelled: true }; }
+    if (!r || !r.ok) { setRn({ phase: 'failed', error: `Recording failed: ${r?.message || r?.code || 'unknown'}` }); return { ok: false, reason: r?.message }; }
     const rn = { dbfsRms: r.dbfsRms, spectrum: Float32Array.from(r.spectrum), fHz: Float32Array.from(r.fHz), bands: r.bands || 3, at: r.at || new Date().toISOString(),
       calibrated: !!r.calibrated && !!r.micCalSha, micCalSha: r.calibrated ? r.micCalSha || null : null, ...(r.live ? { live: true } : {}) };
     store.set((s) => (s.session ? { ...s, session: { ...s.session, roomNoise: rn } } : s));

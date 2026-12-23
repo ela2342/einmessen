@@ -287,6 +287,7 @@ function NoiseSection({ status }) {
     </div>
     ${rn && rec?.phase !== 'recording' && (liveAmb === 'missing' || liveAmb === 'stale') ? html`<div class="small warn-text" data-testid="noise-rerecord" data-tip="term.room-noise" tabindex="0">
       ! ${liveAmb === 'stale' ? 'Older than 30 min: record it again (music off), the room may have changed.' : 'Recorded in an earlier audio session: record it again (music off) so the dashboard Diff can hide noisy bands.'}</div>` : null}
+    ${rec?.phase === 'cancelled' ? html`<div class="dim small" role="status" data-testid="noise-cancelled">Cancelled — nothing saved.${rn ? ' The previous room noise is kept.' : ''}</div>` : null}
     ${rec?.phase === 'failed' && rec.error ? html`<${Msg} kind="warn" text=${rec.error} fix="Make sure audio is open and nothing plays, then record again." />` : null}
     ${rn ? null : html`<${Msg} kind="warn" text="No room-noise reference yet." fix="SNR displays fall back to the measurement's own noise estimate. Record it once the room is quiet." />`}
   </${Section}>`;

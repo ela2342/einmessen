@@ -168,3 +168,39 @@ test('US-011: fingerprint is the contracts inputsFingerprint incl. the setup has
   assert.notEqual(sessionSetupHash(rate), sessionSetupHash(s));
   assert.notEqual(fingerprint(p, { a: { ...ms.a, engineVersion: 'e2' } }, s), fp, 'a new engine version does');
 });
+
+test('US-011: renaming a driver never makes a design stale (names are stripped from params.topology for the fingerprint)', () => {
+  const presets = JSON.parse(readFileSync(new URL('../../../src/design/presets.json', import.meta.url), 'utf8'));
+  const s = { ...makeSession('t', undefined, { channels: structuredClone(LRSUB) }), positions: makePositions() };
+  const v = { template: 'dj', label: 'DJ', overrides: {} };
+  const p1 = resolveParams(v, presets.dj, s, {});
+  const s2 = structuredClone(s); s2.setup.channels[0].name = 'Left top';
+  const p2 = resolveParams(v, presets.dj, s2, {});
+  assert.equal(fingerprint(p1, {}, s), fingerprint(p2, {}, s2));
+  const s3 = structuredClone(s); s3.setup.channels[0].trimDb = -2;
+  assert.notEqual(fingerprint(resolveParams(v, presets.dj, s3, {}), {}, s3), fingerprint(p1, {}, s), 'a trim change still does');
+});
+
+test('§10.2.3 Status tile: statusLines texts, links, problems first; designChangeWhat', async () => {
+  const { statusLines, designChangeWhat } = await import('../../../src/ui/state/selectors.js');
+  const now = Date.parse('2026-12-23T10:00:00Z');
+  const ok = statusLines({ sampleRate: 48000, cal: true, ladder: { state: 'ok', at: '2026-12-23T09:52:00Z' }, variant: { id: 'v1', label: 'DJ', latencyMs: 500 },
+    design: { state: 'current' }, exportState: { state: 'current' }, roomNoise: { at: '2026-12-23T09:48:00Z' }, nowMs: now });
+  assert.deepEqual(ok.map((l) => l.key), ['output', 'rate', 'ladder', 'variant', 'design', 'export', 'noise'], 'spec order when all is fine');
+  assert.equal(ok[0].text, '○ Output off · strict · cap −35');
+  assert.match(ok[1].text, /^48\s000 Hz · Cal ✓$/u);
+  assert.equal(ok[2].text, 'Ladder ✓ (valid 22 min)');
+  assert.match(ok[3].text, /^Variant DJ · latency 500/);
+  assert.equal(ok[6].text, 'Room noise ✓ 12 min ago');
+  assert.deepEqual(ok[3].go, { route: 'design', designId: 'v1' });
+  const bad = statusLines({ cal: false, ladder: { state: 'stale' }, design: { state: 'stale', what: 'crossover' }, exportState: { state: 'older' }, roomNoise: null, nowMs: now });
+  assert.deepEqual(bad.slice(0, 5).map((l) => l.text), ['audio closed · Cal ! none', '↻ ladder out of date', 'Design ↻ out of date (crossover)', 'Export ↻ files older than design', 'Room noise ! not recorded']);
+  assert.deepEqual(bad[0].go, { route: 'setup', section: 'mic' });
+  const old = statusLines({ roomNoise: { at: '2026-12-23T09:00:00Z' }, nowMs: now }).find((l) => l.key === 'noise');
+  assert.equal(old.text, 'Room noise ↻ older than 30 min');
+  const playing = statusLines({ band: { label: 'Level ladder Main L', checked: true, levelDbfs: -50, perOut: [{}], stepText: 'step 1' }, playingKind: 'ladder', nowMs: now }).find((l) => l.key === 'output');
+  assert.equal(playing.text, '● PLAYING · Level ladder Main L · −50.0 dBFS (step 1)');
+  assert.deepEqual(playing.go, { route: 'setup', section: 'safety' });
+  assert.equal(designChangeWhat({ crossover: { fcHz: 100 }, target: 1 }, { crossover: { fcHz: 120 }, target: 1 }), 'crossover');
+  assert.equal(designChangeWhat({ a: 1 }, { a: 1 }), 'setup changed');
+});

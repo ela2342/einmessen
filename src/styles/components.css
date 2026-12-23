@@ -430,6 +430,7 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 .dash-line { background: transparent; border: 0; padding: 2px 0; color: var(--text); text-align: left; cursor: pointer; font: inherit; }
 .dash-line:hover { color: var(--primary-strong); }
 .dash-line .live { color: var(--live); font-weight: 700; }
+.dash-line .ok { color: var(--ok); } .dash-line .warn { color: var(--warn); } .dash-line .err { color: var(--error); }
 .step.dash .n { color: var(--text-micro); }
 @media (max-width: 1439px) { .dash-body { grid-template-columns: minmax(0, 1fr) 240px; } }
 @media (max-width: 1279px) { .dash-body { grid-template-columns: minmax(0, 1fr); } .dash-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }

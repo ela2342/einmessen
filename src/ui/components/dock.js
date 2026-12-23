@@ -16,7 +16,8 @@ import { channelCurves } from '../analyze/compute.js';
 import { exportState, fitRange, resultNaming } from '../services/design.js';
 import { channelName } from '../plot/styles.js';
 import { SnapshotButton, SnapshotChips, snapshotSeries } from './snapshots.js';
-import { chClass, diffRefChip } from '../state/selectors.js';
+import { chClass, diffRefChip, statusLines, designChangeWhat } from '../state/selectors.js';
+import { useLadderStatus } from './ladder.js';
 
 const SLOTS = ['ls', 'leq', 'peak'];
 
@@ -136,15 +137,22 @@ function DashCaption({ id }) {
     <button type="button" class="btn quiet mini caption-x" aria-label="Hide this hint" data-tip="term.learning-mode" data-tip-value="Hides this hint on this panel (remembered in this browser)." onClick=${hide}>✕</button></div>`;
 }
 
+const STATUS_TIP = { output: 'term.dbfs-rms', rate: 'term.sample-rate', ladder: 'term.level-ladder', variant: 'term.variant', design: 'term.variant', export: 'term.export-record', noise: 'term.room-noise' };
+const SEV_CLASS = { ok: 'ok', live: 'live', warn: 'warn', stale: 'warn', error: 'err', none: '' };
+const SECTION_NAME = { devices: 'Audio devices', mic: 'Microphone & calibration', safety: 'Safety & level', noise: 'Room noise' };
+const ROUTE_NAME = { setup: 'Setup', measure: 'Measure', design: 'Design', export: 'Export' };
+
+/** ux-spec §10.2.3 Status tile: one line per fact (statusLines), problems first; every line only navigates. */
 function DashStatus() {
   const a = useStore((s) => s.audio);
   const session = useStore((s) => s.session);
   const sel = useStore((s) => s.design.selectedId || (s.session?.designIds || [])[0]);
   const d = useStore((s) => (sel ? s.designs?.[sel] : null));
-  const cal = useStore((s) => s.micCal);
-  const go = (r) => () => { location.hash = `#/${r}`; };
+  const lad = useLadderStatus();
+  const [, setTick] = useState(0);
+  useEffect(() => { const t = setInterval(() => setTick((n) => n + 1), 30000); return () => clearInterval(t); }, []);   // ages and ladder minutes
   const lat = d?.result ? (d.result.latencyMaxMs ?? (typeof d.result.latencyMs === 'number' ? d.result.latencyMs : null)) : null;
-  const stale = d && services.design && services.design.isStale ? services.design.isStale(d.id) : false;
+  const stale = d && d.result && services.design && services.design.isStale ? services.design.isStale(d.id) : false;
   const tick = useStore((s) => s.ui.exportTick || 0);
   const [records, setRecords] = useState([]);
   useEffect(() => {
@@ -152,15 +160,22 @@ function DashStatus() {
     if (d && services.db && services.db.exports) services.db.exports.listBy('designId', d.id).then((r) => { if (on) setRecords(r || []); }).catch(() => {});
     return () => { on = false; };
   }, [d && d.id, d && d.result && d.result.createdAt, tick]);
-  const ex = exportState(d, records);
-  return html`<div class="dash-status small">
-    <button type="button" class="dash-line" data-tip="term.dbfs-rms" onClick=${go('setup')}>${(() => { const b = bandNow(a.playing, a.checked, session.setup.channels || []); return b ? html`<span class="live" data-testid="dash-playing">● PLAYING · ${b.label} · ${b.checked ? `${num(b.levelDbfs, 1)} dBFS${b.perOut.length > 1 ? ' max' : ''}${b.stepText ? ` (${b.stepText})` : ''}` : '— between steps'}</span>` : '○ Output off'; })()} <span class="dim">· ${a.governor.policy === 'strict' ? 'strict' : 'owner unlock'} · cap ${num(a.governor.capDbfs, 0)}</span></button>
-    <button type="button" class="dash-line" data-tip="term.sample-rate" onClick=${go('setup')}>${a.openInfo ? `${int(a.openInfo.sampleRate)} Hz` : 'audio closed'} · Cal ${session.setup.micCalId ? '✓' : '—'}</button>
-    <button type="button" class="dash-line" data-tip="term.variant" onClick=${go('design')}>${d ? `Variant ${d.label}${lat !== null ? ` · latency ${fmtMs(lat)}` : ''}` : 'No variant yet'}</button>
-    <button type="button" class="dash-line" data-tip="term.variant" onClick=${go('design')}>${!d?.result ? 'Design —' : stale ? html`<span class="warn">Design ↻ stale</span>` : html`<span class="ok">Design ✓ current</span>`}</button>
-    <button type="button" class="dash-line" data-tip="term.export-record" onClick=${go('export')} data-testid="dash-export-state">${!d?.result ? 'Export —'
-      : ex.state === 'never' ? 'Export — never exported' : ex.state === 'older' ? html`<span class="warn">Export ↻ files older than design</span>` : html`<span class="ok">Export ✓ matches design</span>`}</button>
-  </div>`;
+  const lines = statusLines({
+    band: bandNow(a.playing, a.checked, session.setup.channels || []), playingKind: a.playing ? a.playing.kind : null,
+    policy: a.governor.policy, capDbfs: a.governor.capDbfs, sampleRate: a.status === 'open' && a.openInfo ? a.openInfo.sampleRate : null,
+    cal: !!session.setup.micCalId, ladder: lad, variant: d ? { id: d.id, label: d.label, latencyMs: lat } : null,
+    design: !d?.result ? null : stale ? { state: 'stale', what: designChangeWhat(d.params, services.design.currentParams(d.id)) } : { state: 'current' },
+    exportState: d?.result ? exportState(d, records) : null, roomNoise: session.roomNoise || null,
+    liveAmbient: a.status === 'open' ? a.liveAmbient : null,
+  });
+  const go = (g) => () => {   // navigate only, never starts anything
+    if (g.section) setUi({ disclosures: { ...store.get().ui.disclosures, [`setup.${g.section}`]: true }, setupFocus: g.section });
+    if (g.designId) store.set((st) => ({ ...st, design: { ...st.design, selectedId: g.designId, compareId: null } }));
+    location.hash = `#/${g.route}`;
+  };
+  return html`<div class="dash-status small" data-testid="dash-status">${lines.map((l) => html`<button type="button" key=${l.key} class="dash-line" data-tip=${STATUS_TIP[l.key]}
+      data-tip-value=${`Opens ${l.go.route === 'setup' ? `Setup → ${SECTION_NAME[l.go.section] || l.go.section}` : ROUTE_NAME[l.go.route] || l.go.route}. Starts nothing.`} data-testid=${l.key === 'output' && l.sev === 'live' ? 'dash-playing' : l.key === 'export' ? 'dash-export-state' : `dash-status-${l.key}`}
+      data-sev=${l.sev} onClick=${go(l.go)}><span class=${SEV_CLASS[l.sev] || ''}>${l.text}</span></button>`)}</div>`;
 }
 
 /**

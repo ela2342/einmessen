@@ -2060,12 +2060,13 @@ One line per fact, each a link that only navigates (never starts anything):
 | Output | `○ Output off · strict · cap −35` / `● PLAYING · Measure P3` | Setup §4 (when off) / the view of the running program |
 | Rate + cal | `48 000 Hz · Cal ✓` / `Cal ! none` | Setup §1 / Setup §3 |
 | Ladder | `Ladder ✓ (valid 22 min)` / `↻ ladder out of date` / `— ladder needed` | Setup §4 |
-| Variant | `Variant DJ · latency 500 ms` (per group if they differ) | Design, that variant selected |
+| Variant | `Variant DJ · latency 500 ms`; groups differ: `Variant Live · latency Mains 12.0 ms · Subs 15.0 ms` (≤ 2 groups inline; 3+: `max 15.0 ms`, all groups in the tooltip) | Design, that variant selected |
 | Design | `Design ✓ current` / `↻ out of date ({what changed})` / `✕ invalid ({reason})` | Design |
 | Export | `Export — never exported` / `✓ matches design` / `↻ files older than design` | Export |
 | Room noise | `Room noise ✓ 12 min ago` / `! not recorded` / `↻ older than 30 min` | Setup §5 |
 
-Problems (`!`, `↻`, `✕`) come first in the tile; when everything is fine the tile shows the lines in the order above.
+Problems (`!`, `↻`, `✕`) come first in the tile; when everything is fine the tile shows the lines in the order above. Every line
+starts with its label before the glyph (`Design ↻ out of date (crossover)`), so a sorted line still says what it's about.
 
 #### 10.2.4 RTA panel
 

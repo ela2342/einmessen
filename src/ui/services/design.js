@@ -150,10 +150,21 @@ export function sessionSetupHash(session) {
   return setupHash({ topology, sampleRate: u.sampleRate ?? null, micCalId: u.micCalId ?? null });
 }
 
+/**
+ * Display names in params.topology (drivers / inputs / speakers) don't change results, so they never take part in the
+ * fingerprint: renames must not make designs stale (architect §13.4). Everything else stays as resolved.
+ */
+export function fingerprintParams(params) {
+  const t = params && params.topology;
+  if (!t) return params;
+  const unname = (xs) => (Array.isArray(xs) ? xs.map(({ name, ...rest }) => (void name, rest)) : xs);
+  return { ...params, topology: { ...t, drivers: unname(t.drivers), inputs: unname(t.inputs), speakers: unname(t.speakers) } };
+}
+
 /** US-011: THE inputsFingerprint from src/contracts/dependencies.js (resolved params + takes' engine versions + setup hash). */
 export function fingerprint(params, measurements, session = null) {
   const ev = Object.fromEntries((params.measurementIds || []).map((id) => [id, measurements[id]?.engineVersion ?? '']));
-  return inputsFingerprint(params, ev, session ? sessionSetupHash(session) : '');
+  return inputsFingerprint(fingerprintParams(params), ev, session ? sessionSetupHash(session) : '');
 }
 
 /** Short pre-ringing figure for a card: worst channel's preEnergy30msDb · onsetMs (onset < 2 ms → none). */
