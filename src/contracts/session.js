@@ -8,7 +8,7 @@ import { Checker, isIsoDate } from './validate.js';
  * `[]` = every element of an array, a trailing `{}` = the KEYS of that object are ids (rename the keys; see remapKeyRefs). Position ids are session-scoped and intentionally absent (never remapped).
  */
 export const ID_REFERENCES = Object.freeze({
-  session: Object.freeze(['id', 'measurementIds[]', 'designIds[]', 'activeDesignId', 'setup.micCalId', 'positions[].activeTakeId']),
+  session: Object.freeze(['id', 'measurementIds[]', 'designIds[]', 'activeDesignId', 'setup.micCalId', 'positions[].activeTakeId', 'takeOverrides{}']),
   measurements: Object.freeze(['id', 'sessionId', 'micCalId']),
   designs: Object.freeze(['id', 'sessionId', 'params.measurementIds[]', 'params.micCalId',
     'result.params.measurementIds[]', 'result.params.micCalId', 'result.micCal.id',
@@ -111,6 +111,13 @@ export function validateSession(s) {
     if (s.positions.length && mlp !== 1) c.fail('positions', `exactly one isMlp position required, found ${mlp}`);
   }
   for (const k of ['measurementIds', 'designIds']) if (c.arr(s[k], k)) s[k].forEach((id, i) => c.str(id, `${k}[${i}]`));
+  // D-047: per-take override { [measurementId (global)]: { useUnverified: boolean } }, optional and additive
+  if (s.takeOverrides !== undefined && s.takeOverrides !== null && c.obj(s.takeOverrides, 'takeOverrides'))
+    for (const [id, v] of Object.entries(s.takeOverrides)) {
+      if (!id) c.fail('takeOverrides', 'empty measurement id');
+      if (c.obj(v, `takeOverrides.${id}`)) { c.bool(v.useUnverified, `takeOverrides.${id}.useUnverified`);
+        for (const k of Object.keys(v)) if (k !== 'useUnverified') c.fail(`takeOverrides.${id}.${k}`, 'unknown field'); }
+    }
   c.str(s.activeDesignId, 'activeDesignId', { nullable: true });
   return c.result();
 }

@@ -1082,6 +1082,12 @@ TopologyIssue = { code, severity: 'error' | 'warning' | 'info', entity: 'input' 
     "unverifiedTakes", not "verification", to avoid confusion with `kind: 'verify'` measurements). Warning
     `design-uses-unverified-take`; no position left → error `no-usable-take` (design-spec v1.29 F-122) with the "{k} unverified takes were
     excluded" hint. No minimum-positions rule.
+    **Where the user's "use this take anyway" lives (ruling, option a):** a per-take decision that holds for every variant →
+    `session.takeOverrides: { [measurementId]: { useUnverified: true } }` (session data; keys remapped on import via
+    `ID_REFERENCES` map-key path, like `measurementOverrides`). `resolveParams` copies the entries for the variant's
+    measurements into `params.measurementOverrides`, so the fingerprint changes when the user toggles it. **Measurement
+    records stay immutable engine results** — user decisions never go into them (that's why not option c). Deleting a take
+    removes its entry.
   - Per-driver bands: `correction.bandsHz` / `level.bandsHz` accept `{ [driverId]: [lo, hi] }` overrides besides the legacy
     `{ main, sub }`; drivers without an override get the derived bands (F-81).
   - Result keys = **driver ids** (with a topology; legacy path keeps L/R/Sub): `filters[].driver`, `latencyMs`, `checks.*`,

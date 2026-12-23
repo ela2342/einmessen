@@ -58,3 +58,16 @@ test('D-047 contracts: DesignParams.measurementOverrides, DesignResult.unverifie
   remapKeyRefs(rec, 'params.measurementOverrides{}', map); remapKeyRefs(rec, 'result.params.measurementOverrides{}', map);
   assert.deepEqual(rec, { params: { measurementOverrides: { a2: { useUnverified: true }, b: { useUnverified: false } } }, result: { params: { measurementOverrides: { a2: { useUnverified: true } } } } });
 });
+
+test('D-047: session.takeOverrides { [measurementId]: { useUnverified } } — shape check and map-key ID reference', async () => {
+  const { remapKeyRefs } = await import('../../../src/contracts/session.js');
+  const s = load('session.json');
+  assert.ok(validateSession({ ...s, takeOverrides: { 'm-1': { useUnverified: true } } }).ok);
+  assert.ok(validateSession({ ...s, takeOverrides: null }).ok);
+  for (const bad of [{ 'm-1': { useUnverified: 1 } }, { 'm-1': { useUnverified: true, x: 1 } }, { 'm-1': 'yes' }, []])
+    assert.equal(validateSession({ ...s, takeOverrides: bad }).ok, false, JSON.stringify(bad));
+  assert.ok(ID_REFERENCES.session.includes('takeOverrides{}'));
+  const rec = { takeOverrides: { a: { useUnverified: true } } };
+  remapKeyRefs(rec, 'takeOverrides{}', new Map([['a', 'a2']]));
+  assert.deepEqual(rec, { takeOverrides: { a2: { useUnverified: true } } });
+});
