@@ -74,9 +74,12 @@ def main():
 
         # Level ladder (D-018 A0, E-14b): measuring is refused without it
         page.evaluate("location.hash = '#/measure'")
-        opt = page.get_by_role("option").first
-        if opt.count():
+        opt = page.get_by_role("listbox", name="Positions").get_by_role("option").first
+        try:
+            opt.wait_for(state="visible", timeout=5000)
             opt.click()                                            # select P1, so the only missing precondition is the ladder
+        except Exception:
+            pass                                                   # no position list (yet): the ladder reason is checked anyway
         start = tid(page, "measure-start"); start.wait_for(state="visible")
         disabled = start.get_attribute("aria-disabled") == "true" or start.is_disabled()
         check("ladder: Measure start disabled with a reason before the ladder", disabled and "ladder" in (start.get_attribute("data-tip-reason") or "").lower(),
@@ -84,8 +87,25 @@ def main():
         page.evaluate("location.hash = '#/setup'")
         ls = tid(page, "ladder-start"); ls.wait_for(state="visible")
         # abort: Esc during the ladder → plain-language error, no handle
+        page.wait_for_function(f"() => ({enabled})('ladder-start')", timeout=15000)   # the ladder plan is computed asynchronously
+        # StartButton drops clicks within 1 s of its last start, counted from t=0 (useRef(0)), so also in the first second of page life;
+        # the sim flow gets here in ~0.25 s. A human never does; wait instead of reporting it on every run (filed separately, low).
+        page.wait_for_function("() => performance.now() > 1100", timeout=5000)
+        box = ls.bounding_box()
+        hit = page.evaluate("([x, y]) => { const e = document.elementFromPoint(x, y); return e ? (e.closest('[data-testid]')?.dataset.testid || e.tagName) : null; }",
+                            [box["x"] + box["width"] / 2, box["y"] + box["height"] / 2])
         ls.click()
-        page.wait_for_function("() => document.querySelector('[data-testid=ladder]')?.dataset.phase === 'running'", timeout=10000)
+        try:
+            page.wait_for_function("() => document.querySelector('[data-testid=ladder]')?.dataset.phase === 'running'", timeout=3000)
+            check("ladder: starts on a real click", True)
+        except Exception:
+            check("ladder: starts on a real click", False, f"element at the button centre before the click: {hit}; retrying with a DOM click")
+            page.evaluate("document.querySelector('[data-testid=ladder-start]').click()")
+        try:
+            page.wait_for_function("() => document.querySelector('[data-testid=ladder]')?.dataset.phase === 'running'", timeout=10000)
+        except Exception:
+            raise SystemExit(f"ABORT: ladder did not start: phase={attr(page, 'ladder', 'data-phase')} reason={ls.get_attribute('data-tip-reason')} "
+                             f"console={console_errors[-5:]} main={page.locator('main').inner_text()[:400]!r}")
         page.keyboard.press("Escape")
         page.wait_for_function("() => ['failed','idle'].includes(document.querySelector('[data-testid=ladder]')?.dataset.phase)", timeout=10000)
         err = tid(page, "ladder-error")
@@ -94,7 +114,8 @@ def main():
         check("ladder: no valid ladder after the abort", attr(page, "ladder-status", "data-state") != "ok")
         # full ladder (give the aborted ladder a moment to settle; DOM click as a fallback if the real click is swallowed)
         assert_sim(page)
-        page.wait_for_timeout(1000)
+        page.wait_for_function(f"() => ({enabled})('ladder-start')", timeout=15000)
+        page.wait_for_timeout(1100)                                # StartButton's 1 s double-click guard (counted from the aborted start)
         tid(page, "ladder-start").click()
         page.wait_for_timeout(500)
         if attr(page, "ladder", "data-phase") == "failed":
@@ -121,11 +142,20 @@ def main():
         page.evaluate("location.hash = '#/setup'")
         trim = tid(page, "trim-1"); trim.fill("0"); trim.press("Tab"); page.wait_for_timeout(300)
         if attr(page, "ladder-status", "data-state") != "ok":
+            assert_sim(page)
+            page.wait_for_function(f"() => ({enabled})('ladder-start')", timeout=15000)
             tid(page, "ladder-start").click()
+            page.wait_for_timeout(500)
+            if attr(page, "ladder-status", "data-state") != "ok" and attr(page, "ladder", "data-phase") != "running":
+                check("ladder: re-run after a trim reset responds to a real click", False,
+                      f"phase={attr(page, 'ladder', 'data-phase')} status={attr(page, 'ladder-status', 'data-state')}; retrying with a DOM click")
+                page.evaluate("document.querySelector('[data-testid=ladder-start]').click()")
             try:   # the sim ladder can finish within a frame: wait for 'done' (a failure is reported with its message)
                 page.wait_for_function("() => document.querySelector('[data-testid=ladder]')?.dataset.phase === 'done'", timeout=60000)
             except Exception:
                 pass
+        check("ladder: ok again after the trim is reset and the ladder repeated", attr(page, "ladder-status", "data-state") == "ok",
+              str(attr(page, "ladder-status", "data-state")))
 
         # Measure P1–P3
         page.evaluate("location.hash = '#/measure'")
@@ -133,8 +163,12 @@ def main():
         for _ in range(3):
             start = tid(page, "measure-start")
             start.wait_for(state="visible")
+            try:   # the planned duration is computed asynchronously after the view mounts ("engine not ready" until then)
+                page.wait_for_function(f"() => ({enabled})('measure-start')", timeout=10000)
+            except Exception:
+                pass
             if start.get_attribute("aria-disabled") == "true" or start.is_disabled():
-                check("measure: start enabled", False, start.get_attribute("data-reason") or "start disabled (ladder?)")
+                check("measure: start enabled", False, start.get_attribute("data-tip-reason") or "start disabled")
                 break
             assert_sim(page)
             start.click()
@@ -181,9 +215,19 @@ def main():
         dl.wait_for(state="visible")
         check("export: download disabled until a feed is chosen", dl.get_attribute("aria-disabled") == "true" or dl.is_disabled())
         tid(page, "sub-feed-average").check()
-        with page.expect_download(timeout=30000) as info:
-            dl.click()
-        data = open(info.value.path(), "rb").read()
+        n_sel = page.evaluate("document.querySelectorAll('.variant-checks input[type=checkbox]:checked').length")
+        downloads = []
+        def on_dl(d): downloads.append(d)
+        page.on("download", on_dl)
+        dl.click()                                                 # one zip per selected variant
+        page.wait_for_function("() => document.querySelector('[data-testid=download-filters]')?.getAttribute('aria-disabled') !== 'true'", timeout=60000)
+        t_end = time.monotonic() + 10
+        while len(downloads) < n_sel and time.monotonic() < t_end:
+            page.wait_for_timeout(200)
+        page.remove_listener("download", on_dl)
+        check("export: one zip per selected variant", len(downloads) == n_sel and n_sel >= 1,
+              f"{n_sel} selected: " + ", ".join(d.suggested_filename for d in downloads))
+        data = open(downloads[0].path(), "rb").read()
         with zipfile.ZipFile(io.BytesIO(data)) as z:
             names = z.namelist()
             meta = json.loads(z.read("meta.json"))
@@ -194,20 +238,31 @@ def main():
         unexpected = [t for t, url in console_errors if not ("404" in t and url.endswith(UNLOCK))]
         # Session round trip via the UI: export the session file, import it again, compare the payload
         sess = tid(page, "download-session")
-        with page.expect_download(timeout=30000) as info:
+        with page.expect_download(timeout=30000, predicate=lambda d: d.suggested_filename.endswith(".einmessen.zip")) as info:
             sess.click()
         orig = open(info.value.path(), "rb").read()
         page.goto(URL)
         with page.expect_file_chooser() as fc:
             tid(page, "import-session").click()
         fc.value.set_files(info.value.path())
-        page.wait_for_url("**#/**", timeout=20000)
+        try:   # import opens the imported session (hash route) or shows an error banner
+            page.wait_for_function("() => location.hash.length > 2 || document.querySelector('[role=alert]')", timeout=20000)
+        except Exception:
+            pass
+        if len(page.evaluate("location.hash")) <= 2:
+            alert = page.locator("[role=alert]")
+            check("session: import opens the imported session", False,
+                  (alert.first.inner_text()[:200] if alert.count() else page.locator("body").inner_text()[:200]).replace("\n", " | "))
+            browser.close()
+            return finish()
         page.wait_for_timeout(1500)
         page.evaluate("location.hash = '#/export'")
         sess2 = tid(page, "download-session"); sess2.wait_for(state="visible", timeout=20000)
-        with page.expect_download(timeout=30000) as info2:
+        with page.expect_download(timeout=30000, predicate=lambda d: d.suggested_filename.endswith(".einmessen.zip")) as info2:
             sess2.click()
         again = open(info2.value.path(), "rb").read()
+        os.makedirs("tests/reports/e2e", exist_ok=True)
+        open("tests/reports/e2e/session-1.einmessen.zip", "wb").write(orig); open("tests/reports/e2e/session-2.einmessen.zip", "wb").write(again)
         same, detail = compare_sessions(orig, again)
         check("session: export → import → export keeps every measurement/design array bit-identical", same, detail)
 
@@ -216,38 +271,87 @@ def main():
     return finish()
 
 
-def _arrays(obj, path="", out=None):
-    """Collect every encoded typed array ({"$f32"|"$f64"|…: base64}) and scalar leaf, keyed by a path without ids/timestamps."""
+def _load_session(raw):
+    """session.json with every {"$array": "arrays/n.f32", "length": n} replaced by the referenced bytes (hex digest + length)."""
+    import hashlib
+    with zipfile.ZipFile(io.BytesIO(raw)) as z:
+        doc = json.loads(z.read("session.json"))
+        blobs = {n: z.read(n) for n in z.namelist() if n.startswith("arrays/")}
+
+    def res(v):
+        if isinstance(v, dict):
+            if "$array" in v:
+                b = blobs[v["$array"]]
+                return {"$bytes": hashlib.sha256(b).hexdigest(), "type": v["$array"].rsplit(".", 1)[-1], "length": v["length"], "nbytes": len(b)}
+            return {k: res(x) for k, x in v.items()}
+        if isinstance(v, list):
+            return [res(x) for x in v]
+        return v
+    return res(doc), len(blobs)
+
+
+TIMESTAMPS = ("createdAt", "updatedAt", "exportedAt", "savedAt", "importedAt", "at")
+
+
+def _leaves(obj, path="", out=None):
     out = {} if out is None else out
     if isinstance(obj, dict):
-        tagged = [k for k in obj if k.startswith("$")]
-        if tagged and len(obj) == 1:
-            out[path] = obj[tagged[0]]
+        if "$bytes" in obj:
+            out[path] = obj
             return out
         for k, v in obj.items():
-            if k in ("id", "sessionId", "measurementIds", "createdAt", "updatedAt", "designId", "exportedAt", "savedAt", "importedAt", "name"):
-                continue
-            _arrays(v, f"{path}/{k}", out)
+            if k not in TIMESTAMPS:
+                _leaves(v, f"{path}/{k}", out)
     elif isinstance(obj, list):
         for i, v in enumerate(obj):
-            _arrays(v, f"{path}[{i}]", out)
+            _leaves(v, f"{path}[{i}]", out)
     else:
         out[path] = obj
     return out
 
 
 def compare_sessions(a, b):
-    def load(raw):
-        if raw[:2] == b"PK":
-            with zipfile.ZipFile(io.BytesIO(raw)) as z:
-                j = [n for n in z.namelist() if n.endswith(".json")]
-                return json.loads(z.read(j[0]))
-        return json.loads(raw)
-    A, B = _arrays(load(a)), _arrays(load(b))
-    arr = [k for k, v in A.items() if isinstance(v, str) and len(v) > 64]
-    diff = [k for k in A if A.get(k) != B.get(k)]
-    missing = [k for k in A if k not in B]
-    return (not diff and not missing and len(arr) > 0), f"{len(arr)} arrays, {len(A)} leaves; differing: {diff[:3]}; missing: {missing[:3]}"
+    """Bit-for-bit round trip: every typed array identical (sha256 of the raw bytes), every other value identical, except that the
+    importer re-ids records already in the database (existingIds) — ids are mapped 1:1 (measurements by order, designs by template)
+    and the mapping must be a bijection that is applied consistently to every reference."""
+    A, na = _load_session(a)
+    B, nb = _load_session(b)
+    idmap = {A["session"]["id"]: B["session"]["id"]}
+    if len(A["measurements"]) != len(B["measurements"]) or len(A["designs"]) != len(B["designs"]):
+        return False, f"record counts differ: {len(A['measurements'])}/{len(B['measurements'])} measurements, {len(A['designs'])}/{len(B['designs'])} designs"
+    def mkey(m):   # content key: position + the digests of all its arrays (the importer may store records in another order)
+        return json.dumps([m.get("positionId"), sorted(v["$bytes"] for v in _leaves(m).values() if isinstance(v, dict))])
+    bk = {mkey(m): m for m in B["measurements"]}
+    if len(bk) != len(B["measurements"]) or any(mkey(m) not in bk for m in A["measurements"]):
+        return False, "measurement contents differ (no 1:1 match by position + array digests)"
+    B["measurements"] = [bk[mkey(m)] for m in A["measurements"]]   # compare record by record in A's order
+    for x in A["measurements"]:
+        idmap[x["id"]] = bk[mkey(x)]["id"]
+    bt = {d.get("template"): d["id"] for d in B["designs"]}
+    B["designs"] = sorted(B["designs"], key=lambda d: [x.get("template") for x in A["designs"]].index(d.get("template")) if d.get("template") in [x.get("template") for x in A["designs"]] else 99)
+    for d in A["designs"]:
+        idmap[d["id"]] = bt.get(d.get("template"), "<missing " + str(d.get("template")) + ">")
+    for kind in ("micCals", "profiles"):
+        for x, y in zip(A.get(kind) or [], B.get(kind) or []):
+            idmap[x["id"]] = y["id"]
+    if len(set(idmap.values())) != len(idmap):
+        return False, "id mapping is not a bijection"
+    remapped = json.loads(json.dumps(A))   # deep copy
+
+    def sub(v):
+        if isinstance(v, dict):
+            return {k: sub(x) for k, x in v.items()}
+        if isinstance(v, list):
+            return [sub(x) for x in v]
+        return idmap.get(v, v) if isinstance(v, str) else v
+    LA, LB = _leaves(sub(remapped)), _leaves(B)
+    arrays = [k for k, v in LA.items() if isinstance(v, dict)]
+    diff = [k for k in LA if k in LB and LA[k] != LB[k]]
+    missing = [k for k in LA if k not in LB]
+    extra = [k for k in LB if k not in LA]
+    ok = not diff and not missing and not extra and arrays and na == nb == len(arrays)
+    return ok, (f"{len(arrays)} arrays ({sum(v['nbytes'] for v in LA.values() if isinstance(v, dict)) / 1e6:.1f} MB) and {len(LA) - len(arrays)} other values; "
+                f"{len(idmap)} ids remapped; differing: {diff[:3]}; missing: {missing[:3]}; extra: {extra[:3]}")
 
 
 def finish():
