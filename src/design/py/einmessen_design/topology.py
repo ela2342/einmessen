@@ -157,6 +157,15 @@ class Plan:
         return chain
 
 
+def _fmt_xo(src, e):
+    out = []
+    if src.get("fcHz") is not None and src["fcHz"] != e["fcHz"]:
+        out.append(f"{src['fcHz']} Hz")
+    if src.get("order") is not None and src["order"] != e["order"]:
+        out.append(f"order {src['order']}")
+    return out
+
+
 def resolve(params):
     """Plan for params. With a topology, it is taken as given (architecture §11.2, amendment 1 revised): the UI's
     resolver has already written the variant's phases into the edges. Guards: 'phase-mismatch' if the variant's
@@ -175,9 +184,9 @@ def resolve(params):
         if "phase" in src and src["phase"] != e["phase"]:
             warnings.append(f"phase-mismatch: edge {e['id']} is {e['phase']}-phase, the variant says {src['phase']}; "
                             "the edge is used")
-        if (src.get("fcHz"), src.get("order")) != (e["fcHz"], e["order"]):
+        if _fmt_xo(src, e):                                     # only values the variant actually states (never "None Hz")
             warnings.append(f"legacy-xo-ignored: edge {e['id']} uses {e['fcHz']} Hz / order {e['order']} from the "
-                            f"topology, not {src.get('fcHz')} Hz / {src.get('order')} from the variant")
+                            f"topology; the variant's {', '.join(_fmt_xo(src, e))} is ignored")
     plan = Plan(topo)
     plan.warnings = warnings
     return plan

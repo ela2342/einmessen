@@ -296,11 +296,9 @@ def _validate_self_model(params, a, comp, grid, range_hz=None):
     plan = a["plan"]
     low = [d for d in comp["drivers"] if plan.kind(d) == "sub"]
     if not low:
-        return None, {"validated": False, "reason": "no low driver"}
+        return None, {"validated": False, "reason": "no-low-driver", "driver": None, "rangeHz": None,
+                      "errorPct": None}
     d = low[0]
-    if a["validFrom"].get(d) is not None:
-        return None, {"validated": False, "reason": "stimulus-hp", "driver": d,
-                      "rangeHz": None, "errorPct": float("nan")}
     info = a["bandInfo"].get(d, {})
     if "f6Hz" in info:
         f6 = info["f6Hz"][0]
@@ -309,6 +307,12 @@ def _validate_self_model(params, a, comp, grid, range_hz=None):
         lo, hi = band_rules._prelim(plan.edge(d, "low"), plan.edge(d, "high"))
         f6 = band_rules.f6_points(db_pow(smooth(P, grid.f, grid.fl, 1 / 3)), grid.fl, lo, hi)[1]
     rng = tuple(range_hz) if range_hz else (f6, 1.36 * f6)
+    vf = a["validFrom"].get(d)
+    if vf is not None and vf > rng[0]:
+        # the driver's data aren't valid down to the model's support (stimulus protection HP, E-03b); the engine's
+        # default 20 Hz lower edge never triggers this
+        return None, {"validated": False, "reason": "stimulus-hp", "driver": d, "rangeHz": None, "errorPct": None,
+                      "validFromHz": float(vf)}
     sel = (grid.fl >= rng[0]) & (grid.fl <= rng[1])
     gds = []
     for p in a["positions"]:
@@ -336,6 +340,27 @@ def _validate_self_model(params, a, comp, grid, range_hz=None):
         return None, out
     T = next(c for c in a["comps"] if c["id"] == comp["id"])["T"]
     return rolloff.rolloff_model(a["M"][d], T, grid, dict(pc, slopeDbPerOct=used)), out
+
+
+def _ap_failed_text(comp_id, v):
+    """User text for ap-validation-failed per reason; only values that exist (never nan/None)."""
+    r = v.get("reason")
+    rng = v.get("rangeHz")
+    over = f" over {rng[0]:.0f}–{rng[1]:.0f} Hz" if rng else ""
+    if r == "slope-at-range-limit":
+        why = (f"the best-fitting slope ({v['bestSlopeDbPerOct']} dB/oct) is at the edge of the candidates "
+               f"({AP_SLOPES[0]}–{AP_SLOPES[-1]} dB/oct){over}")
+    elif r == "error-too-large":
+        why = f"its group delay misses the measured one by {v['errorPct']:.1f} % (limit {AP_MAX_ERR * 100:.0f} %){over}"
+    elif r == "stimulus-hp":
+        why = (f"the lowest driver {v['driver']} was measured with a stimulus protection high-pass (data valid only from "
+               f"{v['validFromHz']:.0f} Hz), so its roll-off can't be measured")
+    elif r == "no-low-driver":
+        why = "the component has no low driver to derive a roll-off model from"
+    else:
+        why = "it could not be confirmed"
+    return (f"ap-validation-failed ({r}): component {comp_id}: the self roll-off model isn't used because {why}; "
+            "phase correction is off (F-86a). Use a roll-off override or a saved profile.")
 
 
 def _model_for(params, a, comp, grid, warnings):
@@ -380,13 +405,7 @@ def design(measurements, params, mic_cal=None, internal=False, cache=None, diagn
         if pc["enabled"] and pc["modelSource"] == "self":
             R_val, ap_validation[comp["id"]] = _validate_self_model(params, a, comp, grid)
             if R_val is None:
-                v = ap_validation[comp["id"]]
-                why = (f"best slope {v.get('bestSlopeDbPerOct')} dB/oct at the edge of the candidates"
-                       if v.get("reason") == "slope-at-range-limit" else
-                       f"GD error {v.get('errorPct', float('nan')):.1f} % > {AP_MAX_ERR * 100:.0f} %")
-                warnings.append(f"ap-validation-failed ({v.get('reason')}): component {comp['id']}: self roll-off model "
-                                f"not confirmed ({why}, {v.get('rangeHz')} Hz); phase correction off (F-86a). "
-                                "Use an override/profile.")
+                warnings.append(_ap_failed_text(comp["id"], ap_validation[comp["id"]]))
                 continue
             R_comp[comp["id"]] = R_val
         if pc["enabled"]:
