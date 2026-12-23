@@ -64,6 +64,7 @@ test('BUG-044: Diff noise-reference chip by live ambient status; age text', asyn
   assert.equal(diffRefChip({ status: 'ok', roomNoise: rn, nowMs: now }), null);
   assert.deepEqual(diffRefChip({ status: 'stale', roomNoise: rn, nowMs: now }), { text: 'noise reference out of date (35 min ago): noisy bands may show', link: 'Record it again in Setup (music off)' });
   assert.match(diffRefChip({ status: 'missing', roomNoise: rn, nowMs: now }).text, /not recorded in this audio session/);
+  assert.equal(diffRefChip({ status: 'missing', roomNoise: rn, nowMs: now }).link, 'Record it again in Setup (music off)', 'ux-spec v1.29: one link text for both chips');
   assert.deepEqual(diffRefChip({ status: 'missing', roomNoise: null }), { text: 'no room-noise reference: noisy bands aren’t hidden', link: 'Record it in Setup (music off)' });
   assert.match(diffRefChip({ warnings: ['ambient-missing'] }).text, /no room-noise reference/, 'older engines: from the warnings');
   assert.equal(diffRefChip({ warnings: [] }), null);

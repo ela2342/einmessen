@@ -8,7 +8,7 @@ import { useStore, services, store } from '../context.js';
 import { Button, Msg } from './ui.js';
 import { StartButton } from './safety.js';
 import { PlotStack } from '../plot/stack.js';
-import { FREQ_PRESETS, levelMatchOffset } from '../plot/data.js';
+import { FREQ_PRESETS, levelMatchOffset, interpLog } from '../plot/data.js';
 import { num, clock, ms as fmtMs } from '../format.js';
 import { chClass } from '../state/selectors.js';
 import { SnapshotButton, SnapshotChips, snapshotSeries } from './snapshots.js';
@@ -29,7 +29,8 @@ export function compareSeries(ev, role, { target = null, take = null, prediction
     if (!c || !c.x || !c.y) return;
     const off = levelMatchOffset(ev.fHz, ev.magDb, c.x, c.y);
     if (off === null) return;
-    out.push({ id, role: r, channelRole: r === 'target' ? 'target' : role, source: 'design', x: c.x, y: Float32Array.from(c.y, (v) => v + off), label: `${label} (level-matched)` });
+    // on the live curve's own grid: one shared x array (a union grid would break the coherence fade and dot the overlays)
+    out.push({ id, role: r, channelRole: r === 'target' ? 'target' : role, source: 'design', x: ev.fHz, y: Float32Array.from(ev.fHz, (f) => interpLog(c.x, c.y, f) + off), label: `${label} (level-matched)` });
   };
   add(target, 'cmp-target', 'target', 'target');
   add(take, 'cmp-take', 'previous-take', take && take.label ? take.label : 'previous take');
@@ -106,7 +107,8 @@ export function LiveTfMain() {
   const panels = useMemo(() => {
     if (tab !== 'tf') return [];
     const p = liveTfPanels(ev, role, { phase: showPhase });
-    if (p.length) p[0] = { ...p[0], series: [...p[0].series, ...compareSeries(ev, role, { target, take: takeCurve, prediction }), ...(cmp.traces ? snapshotSeries(traces, 'livetf') : [])] };
+    const snaps = cmp.traces && ev && ev.fHz ? snapshotSeries(traces, 'livetf').map((x) => ({ ...x, x: ev.fHz, y: Float32Array.from(ev.fHz, (f) => interpLog(x.x, x.y, f)) })) : [];
+    if (p.length) p[0] = { ...p[0], series: [...p[0].series, ...compareSeries(ev, role, { target, take: takeCurve, prediction }), ...snaps] };
     return p;
   }, [ev, role, showPhase, tab, target, takeCurve, prediction, cmp.traces, traces]);
   const etcPanels = useMemo(() => {
@@ -155,15 +157,15 @@ export function LiveTfMain() {
         : STOP_TEXT[lt.stopReason] || 'Stopped.'}</span>` : null}
     </div>
     ${cmpOpen ? html`<div class="row small live-compare" role="group" aria-label="Compare" data-testid="live-compare-row">
-      <label data-tip="term.reference-trace"><input type="checkbox" checked=${cmp.target} disabled=${!dr} onChange=${(e) => setCmp({ ...cmp, target: e.target.checked })} /> target</label>
-      <label data-tip="term.reference-trace">previous take of <select class="select slim" aria-label="Previous take of position" value=${cmp.takePos} onChange=${(e) => setCmp({ ...cmp, takePos: e.target.value })}>
+      <label data-tip="term.reference-trace"><input type="checkbox" checked=${cmp.target} disabled=${!dr} onChange=${(e) => setCmp((c0) => ({ ...c0, target: e.target.checked }))} /> target</label>
+      <label data-tip="term.reference-trace">previous take of <select class="select slim" aria-label="Previous take of position" value=${cmp.takePos} onChange=${(e) => setCmp((c0) => ({ ...c0, takePos: e.target.value }))}>
         <option value="">—</option>${positions.map((p) => html`<option value=${p.id}>${p.id}${p.label ? ` ${p.label}` : ''}</option>`)}</select></label>
-      <label data-tip="term.reference-trace">prediction at <select class="select slim" aria-label="Prediction at position" value=${cmp.predPos} disabled=${!dr} onChange=${(e) => setCmp({ ...cmp, predPos: e.target.value })}>
+      <label data-tip="term.reference-trace">prediction at <select class="select slim" aria-label="Prediction at position" value=${cmp.predPos} disabled=${!dr} onChange=${(e) => setCmp((c0) => ({ ...c0, predPos: e.target.value }))}>
         <option value="">—</option>${positions.map((p) => html`<option value=${p.id}>${p.id}</option>`)}</select></label>
-      <label data-tip="term.reference-trace"><input type="checkbox" checked=${cmp.traces} onChange=${(e) => setCmp({ ...cmp, traces: e.target.checked })} /> reference traces</label>
+      <label data-tip="term.reference-trace"><input type="checkbox" checked=${cmp.traces} onChange=${(e) => setCmp((c0) => ({ ...c0, traces: e.target.checked }))} /> reference traces</label>
       <span class="dim">target, take and prediction are level-matched at 500 Hz–2 kHz${cmp.predPos && !prediction ? ' · no prediction for this driver at that position' : ''}</span>
     </div>` : null}
-    <${SnapshotChips} mode="livetf" />
+    <${SnapshotChips} mode="livetf" liveCalibrated=${!!(ev && ev.calibrated)} />
     ${lt.error ? html`<${Msg} kind="error" text=${lt.error} fix="Check the ladder and that nothing else plays, then start again." />` : null}
   </section>`;
 }

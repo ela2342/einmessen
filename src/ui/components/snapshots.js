@@ -57,9 +57,11 @@ export function SnapshotButton({ mode, ev, source, why, onClick = null, label = 
 }
 
 /** The legend-chip row of a mode's snapshots, with a 10 s undo after a delete. */
-export function SnapshotChips({ mode }) {
+export function SnapshotChips({ mode, liveCalibrated = true }) {
   const traces = useStore((s) => s.traces);
-  const sha = useStore((s) => (s.micCal && s.session && s.micCal.id === s.session.setup.micCalId ? s.micCal.sha256 : null));
+  // the cal state of the LIVE curve this mode compares with: the RTA is calibrated with the current cal, the live TF never
+  const curSha = useStore((s) => (s.micCal && s.session && s.micCal.id === s.session.setup.micCalId ? s.micCal.sha256 : null));
+  const sha = liveCalibrated ? curSha : null;
   const [undo, setUndo] = useState(null);
   const timer = useRef(0);
   useEffect(() => () => clearTimeout(timer.current), []);

@@ -153,6 +153,6 @@ export function diffRefChip({ status, warnings = [], roomNoise = null, nowMs = D
   if (st === 'ok') return null;
   if (st === 'stale') return { text: `noise reference out of date${roomNoise ? ` (${agoText(roomNoise.at, nowMs)})` : ''}: noisy bands may show`, link: 'Record it again in Setup (music off)' };
   return roomNoise
-    ? { text: 'room noise not recorded in this audio session: noisy bands aren’t hidden', link: 'Re-record it in Setup (music off)' }
+    ? { text: 'room noise not recorded in this audio session: noisy bands aren’t hidden', link: 'Record it again in Setup (music off)' }
     : { text: 'no room-noise reference: noisy bands aren’t hidden', link: 'Record it in Setup (music off)' };
 }
