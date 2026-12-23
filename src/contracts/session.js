@@ -349,3 +349,84 @@ export function validateTopology(t, opts = {}) {
 }
 
 export const topologyErrors = (issues) => issues.filter((i) => i.severity === 'error');
+
+// ------------------------------------------------------------------------------------------------------------------
+// THE legacy channel-map → topology projection (architecture §11.2, B'; moved unchanged from src/ui/state/topology.js,
+// architect + team-lead 2026-12-23). The ONLY projection: arm, the measure plan's driverId, the design params and the
+// verify inputMap all use it. Pure; ids: drv-{out+1}, in-L/in-R/in-C or in-{out+1} (architect F1), spk-{out+1}, xo-1 / hp-k.
+
+/** The legacy design presets' edge values. */
+export const LEGACY_EDGES = Object.freeze({ xoHz: 200, xoOrder: 4, hpHz: 22, hpOrder: 8 });
+const LEGACY_PHASES = Object.freeze({ xoPhase: 'zero', hpPhase: 'minimum' });
+
+/** THE legacy driver id: `drv-{out+1}`, from the output only (a rename never orphans measurements or designs). */
+export function legacyDriverId(c) { return `drv-${c.out + 1}`; }
+
+/** Verify inputMap for a design without a topology in its params: session input id → design input id (= the role). */
+export function legacyInputMap(channels = []) {
+  const t = topologyFromChannels(channels);
+  return Object.fromEntries(t.inputs.map((i) => [i.id, i.name]));
+}
+
+/** Legacy manual-alignment keys (a channel role) → legacyDriverId of that channel; driver-id keys stay as they are. */
+export function legacyAlignmentKeys(manual, channels = []) {
+  const out = {};
+  for (const [k, v] of Object.entries(manual || {})) {
+    const c = channels.find((x) => x.role === k);
+    out[c && !/^drv-\d+$/.test(k) ? legacyDriverId(c) : k] = v;
+  }
+  return out;
+}
+
+function legacyFixRefs(t) {
+  const fed = (inputId) => t.routes.filter((r) => r.input === inputId).map((r) => r.driver);
+  const isMain = (id) => { const d = t.drivers.find((x) => x.id === id); return d && d.way !== 'sub'; };
+  for (const i of t.inputs) {
+    const ds = fed(i.id);
+    if (!ds.includes(i.refDriver)) i.refDriver = ds.find(isMain) || ds[0] || null;   // feeds nothing → null (only 'input-unrouted')
+  }
+  if (!t.drivers.some((d) => d.id === t.timingRefDriver)) t.timingRefDriver = (t.drivers.find((d) => d.way !== 'sub') || t.drivers[0] || {}).id || '';
+  const usedEdges = new Set(t.drivers.flatMap((d) => [d.band.low, d.band.high]).filter(Boolean));
+  t.edges = t.edges.filter((e) => usedEdges.has(e.id));
+  return t;
+}
+
+/**
+ * Legacy channel map → equivalent topology (L / R / C mains full-range, Sub shared by all inputs). The crossover and the
+ * sub protection HP are those the legacy design used (`legacy` = { xoHz, xoOrder, hpHz, hpOrder }, default 200 Hz LR4 /
+ * 22 Hz LR8), so the first edit doesn't silently change the design.
+ */
+export function topologyFromChannels(channels = [], timingRefOut = null, legacy = LEGACY_EDGES) {
+  const L = { ...LEGACY_EDGES, ...(legacy || {}) };
+  const t = { inputs: [], speakers: [], drivers: [], edges: [], routes: [], timingRefDriver: '' };
+  const mains = channels.filter((c) => c.kind !== 'sub');
+  const subs = channels.filter((c) => c.kind === 'sub');
+  // architect F1 (B' review): L/R/C → in-L / in-R / in-C; any other main → in-{out+1} (never from the mutable name)
+  const inputIdOf = (c) => (['L', 'R', 'C'].includes(c.role) ? `in-${c.role}` : `in-${c.out + 1}`);
+  for (const c of mains) {
+    const n = ['L', 'R', 'C'].includes(c.role) ? c.role : c.name || `In ${c.out + 1}`;
+    if (!t.inputs.some((i) => i.id === inputIdOf(c))) t.inputs.push({ id: inputIdOf(c), name: n, refDriver: null });
+  }
+  const xo = subs.length ? { id: 'xo-1', kind: 'crossover', fcHz: L.xoHz, type: 'lr', order: L.xoOrder, phase: LEGACY_PHASES.xoPhase } : null;
+  if (xo) t.edges.push(xo);
+  for (const c of mains) {
+    const n = ['L', 'R', 'C'].includes(c.role) ? c.role : c.name || `In ${c.out + 1}`;
+    const id = legacyDriverId(c);
+    t.drivers.push({ id, name: c.name || n, out: c.out, way: 'full', protectionHpHz: null, band: { low: xo ? xo.id : null, high: null },
+      trimDb: c.trimDb ?? 0, group: c.group || 'Mains', ...(c.chainGainDb != null ? { chainGainDb: c.chainGainDb } : {}) });
+    t.speakers.push({ id: `spk-${c.out + 1}`, name: c.name || n, kind: 'full', drivers: [id] });
+    t.routes.push({ input: inputIdOf(c), driver: id, gainDb: 0 });
+  }
+  subs.forEach((c, k) => {
+    const id = legacyDriverId(c);
+    const hp = { id: `hp-${k + 1}`, kind: 'protect-hp', fcHz: L.hpHz, type: 'lr', order: L.hpOrder, phase: LEGACY_PHASES.hpPhase };
+    t.edges.push(hp);
+    t.drivers.push({ id, name: c.name || 'Sub', out: c.out, way: 'sub', protectionHpHz: null, band: { low: hp.id, high: xo.id },
+      trimDb: c.trimDb ?? 0, group: c.group || 'Sub', ...(c.chainGainDb != null ? { chainGainDb: c.chainGainDb } : {}) });
+    t.speakers.push({ id: `spk-${c.out + 1}`, name: c.name || 'Sub', kind: 'sub', drivers: [id] });
+    for (const i of t.inputs) t.routes.push({ input: i.id, driver: id, gainDb: 0 });
+  });
+  const ref = t.drivers.find((d) => d.out === timingRefOut);
+  t.timingRefDriver = ref ? ref.id : '';
+  return legacyFixRefs(t);
+}
