@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { buildPlan, SafetyGovernor, programFromPlan, pinkProgram, STRICT_POLICY, outputLabelAllowed, isDeployablePolicy,
          createAdapter } from '../../src/engine/index.js';
 import * as engine from '../../src/engine/index.js';
+import { runLevelLadder } from '../../src/engine/ladder.js';
+import { createEngineClient } from '../../src/engine/client.js';
 import { createSafetyPolicy, parseSafetyUnlock } from '../../src/engine/io/safety-policy.js';
 import { SAFETY_ERROR_CODES } from '../../src/contracts/safety.js';
 
@@ -147,15 +149,68 @@ test('SP-9 lying Map subclass: get() lie → provenance; iteration lie → passe
   sameAs(r2, fresh, 'lying iteration');
 });
 
-test('SP-9 sim adapter: outputTap is exactly the regenerated program, never the caller object', async () => {
+// The real level ladder on the sim adapter (WD-1: the only way to get a measurement expectation is an engine-issued handle).
+async function simWithLadder(channels = plan3().channels) {
   const g = new SafetyGovernor(), a = createAdapter('sim', { governor: g, room: 'ideal' });
   await a.open();
   g.arm(a.deviceKey());
+  const r = await runLevelLadder({ adapter: a, client: createEngineClient({ mode: 'inline' }), channels });
+  assert.equal(r.ok, true, `ladder on the ideal sim room: ${r.code} ${r.message}`);
+  return { g, a, handle: r.handle };
+}
+async function playCode(a, prog, opts) { try { await a.play(prog, opts); } catch (e) { return e.code ?? e.name; } finally { a.stopAll(); } return 'no error'; }
+
+test('SP-9 sim adapter: outputTap is exactly the regenerated program, never the caller object', async () => {
+  const { a, handle } = await simWithLadder();
   const base = programFromPlan(plan3()), loud = new Float32Array(base.playFrames).fill(0.9);
   class LyingIter extends Map { *entries() { yield [0, loud]; } [Symbol.iterator]() { return this.entries(); } }
   try {
-    await a.play({ ...base, buffers: new LyingIter(base.buffers) }, { expectedMicDbfs: -45 });   // E-14b: multinoise needs the ladder's expected mic level
+    await a.play({ ...base, buffers: new LyingIter(base.buffers) }, { ladder: handle });
     assert.ok(a.outputTap && a.outputTap.checked === true, 'outputTap holds the checked program');
     sameAs(a.outputTap, programFromPlan(plan3()), 'sim outputTap');
+  } finally { a.stopAll(); await a.close(); }
+});
+
+test('WD-1: a measurement needs an engine-issued ladder handle; free numbers, copies and forgeries are refused', async () => {
+  const { a, handle } = await simWithLadder();
+  try {
+    const prog = () => programFromPlan(plan3());
+    assert.equal(await playCode(a, prog(), {}), 'ladder-required', 'no handle');
+    for (const v of [0, 100, -45, null])
+      assert.equal(await playCode(a, prog(), { expectedMicDbfs: v }), 'ladder-required', `free number expectedMicDbfs=${v}`);
+    const copy = JSON.parse(JSON.stringify(handle ?? {}));
+    assert.equal(await playCode(a, prog(), { ladder: copy }), 'ladder-untrusted', 'JSON copy of the handle');
+    assert.equal(await playCode(a, prog(), { ladder: { ...handle } }), 'ladder-untrusted', 'spread copy of the handle');
+    assert.equal(await playCode(a, prog(), { ladder: new Proxy(handle, {}) }), 'ladder-untrusted', 'proxy of the handle');
+    assert.equal(await playCode(a, prog(), { ladder: Object.create(handle) }), 'ladder-untrusted', 'object inheriting from the handle');
+    assert.equal(await playCode(a, prog(), { ladder: handle }), 'no error', 'the genuine handle works');
+  } finally { a.stopAll(); await a.close(); }
+});
+
+test('WD-1: the handle covers only its outputs and trims, and dies with its audio session (reopen)', async () => {
+  const { g, a, handle } = await simWithLadder(buildPlan({ channels: CH3.slice(0, 2) }).channels);   // ladder on outputs 1–2 only
+  try {
+    // a subset of the laddered outputs is fine by design (planExpectation sums the laddered channels); a superset is not
+    assert.equal(await playCode(a, programFromPlan(buildPlan({ channels: CH3.slice(0, 1) })), { ladder: handle }), 'no error', 'subset (output 1)');
+    assert.equal(await playCode(a, programFromPlan(plan3()), { ladder: handle }), 'ladder-stale', 'output 3 was not part of the ladder');
+    const trimmed = [{ ...CH3[0], trimDb: -3 }, CH3[1]];
+    assert.equal(await playCode(a, programFromPlan(buildPlan({ channels: trimmed })), { ladder: handle }), 'ladder-stale', 'trim changed since the ladder');
+    const two = programFromPlan(buildPlan({ channels: CH3.slice(0, 2) }));
+    assert.equal(await playCode(a, two, { ladder: handle }), 'no error', 'same outputs and trims');
+    await a.close(); await a.open(); g.arm(a.deviceKey());
+    assert.equal(await playCode(a, programFromPlan(buildPlan({ channels: CH3.slice(0, 2) })), { ladder: handle }), 'ladder-stale', 'handle reused after reopen');
+  } finally { a.stopAll(); await a.close(); }
+});
+
+test('SP-11: mutating the caller program after play() does not change what the sim renders', async () => {
+  const { a, handle } = await simWithLadder();
+  try {
+    const prog = programFromPlan(plan3());
+    await a.play(prog, { ladder: handle });
+    const snap = new Map([...a.outputTap.buffers].map(([k, v]) => [k, Float32Array.from(v)]));
+    for (const v of prog.buffers.values()) v.fill(0.9);                      // the caller scribbles over its own buffers
+    try { prog.fade.inS = 0; } catch { /* frozen is fine */ }
+    for (const [k, v] of a.outputTap.buffers) assert.deepEqual(Float32Array.from(v), snap.get(k), `output ${k} unchanged`);
+    assert.notEqual(a.outputTap, prog, 'outputTap is not the caller object');
   } finally { a.stopAll(); await a.close(); }
 });
