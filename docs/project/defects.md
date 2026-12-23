@@ -403,3 +403,34 @@ Critical and high defects block DoD.
 **Fix:** worker-ui.
 
 **Verified:** quality-engineer, `tests/e2e/monitor_checks.py` (run by `node tests/run.js e2e`; headless Chromium, sim mode at real-time speed, real mouse clicks, no audio device; 13/13 in two consecutive full e2e runs; `main_flow` 22/22 three times without its old BUG-022 workaround). The first Start click at page time 0.24 s starts the ladder; two clicks in the same task show "Already started - wait a moment" and start one ladder; a real double click also starts exactly one ladder.
+
+## BUG-023: Sim adapter blocks the main thread for about 0.8 s at the start of every run, plus about 0.4 s during it (2026-12-23)
+
+**Severity:** medium
+**Status:** open
+**Found in:** `src/engine/io/sim.js` (live stream on the audio clock: `render`, `mixFor`, sim-room `render`, `fftConvolve` of the whole program; and `acoustic`, `coloredNoise`)
+**Affects:** US-001, US-002 in the sim/E2E tier (A15: Esc/STOP responsiveness)
+**Found by:** quality-engineer (Long Tasks observer and CDP CPU profile, headless Chromium, `?audio=sim`)
+**Owner:** worker-engine
+
+**Description:** Long tasks during one run: at simspeed 1 [63, 809, 410] ms; at simspeed 50 [69, 961, 765] ms. The output is already "playing" during the 809 ms task. Inclusive profile: sim render/mixFor/fftConvolve 797 ms, sim acoustic/coloredNoise 410 ms, governor check 51 ms, programFromPlan 46 ms. Consequences: in the sim, Esc and STOP are handled only after the task, up to about 0.8 s later; at simspeed 50 the page does not answer until the run is over. `main_flow` "Esc stops output during a run" now fails ("the run was over before the page answered"; main_flow 21/22), and the new A15 check in `tests/e2e/monitor_checks.py` ("main thread never blocked > 100 ms during a run") fails too.
+
+**Real WebAudio path:** the expensive part is sim-specific, so it is not shown to be affected. The governor check plus programFromPlan (about 100 ms) also run on the main thread there, which is borderline for A15; to be measured in T4-W.
+
+**Root cause:** the sim renders the whole room convolution on the main thread. Suggested fix (QE, for worker-engine): render the sim room in chunks (e.g. <= 20 ms per task, overlap-add per hop) or in a worker.
+
+**Close condition:** `monitor_checks` A15 passes (no long task > 100 ms during a run at simspeed 1), and `main_flow` "Esc stops output during a run" passes at simspeed 50.
+
+## BUG-024: Live TF shows only "Stopped." after a level change instead of the reason (2026-12-23)
+
+**Severity:** low
+**Status:** open
+**Found in:** Live view (Measure mode Live), worker-ui
+**Affects:** US-007 (live TF), US-002 (message quality)
+**Found by:** team-lead report
+**Owner:** worker-ui
+
+**Description:** After a level change the Live view shows only "Stopped." and not the reason (the level is locked while a program plays, and changing it stops the live TF). The user cannot tell why it stopped.
+
+**Root cause:** not yet analysed.
+

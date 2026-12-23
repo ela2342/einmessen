@@ -800,3 +800,35 @@ Attacked against `io/webaudio.js` (`extend`, `scheduleChunk`, `rampDown`, `play`
   **0 outputs**, never connected to master/gate/destination; loss → `programme-input-lost` only as a status (`services/audio.js:70`), no stop. **Special case checked:** with `shared` (programme from the mic device) the mic
   moves onto the new stream, so its `onended` → **`stopAll` + `capture-gap`** (correct: the mic is lost); a re-open while playing → `busy`; raw flags are verified again ✓.
 **No findings.**
+
+## 26. Routing editor safety path (`components/speakers.js`, `state/topology.js`, `services/audio.js outputGuard`, engine `requiredStimulusHpHz`, review 2026-12-23)
+
+Question from the orchestrator: can a topology edit bring a tweeter to a full-band stimulus? **Yes, on three paths.** The engine is currently **not** the authority for the protection HP.
+
+### High
+
+- **RT-1 The engine doesn't enforce the stimulus HP; only the UI does.** `requiredStimulusHpHz(driver, topology)` (plan.js) is only a helper called by the UI projection and the preview. Governor/`buildPlan`/
+  `pinkProgram`/`liveTfProgram` accept `stimulusHpHz: null` (or any value 20…10000 Hz) **for every output**; the governor doesn't know which output is a tweeter. Any caller, a stale `setup.channels`
+  projection or an imported session → full-band pink (16 Hz–21 kHz, −35 dBFS RMS) into a tweeter. Demand: **protection map in the governor, computed by the engine from the topology:**
+  `governor.arm(deviceKey, { topology })` → the engine computes per output `minHpHz = requiredStimulusHpHz(d, t)` (refuses `unprotected-hf-driver`, a `high` driver without a confirmed `protectionHpHz`
+  → `tweeter-unconfirmed`) and stores the map privately; `check()` refuses any program whose `provenance.stimulusHpHz < minHpHz(out)` (`stimulus-hp-required`) and outputs not in the map
+  (`output-not-in-topology`); a topology change → the UI re-arms (disarm renews the session token → ladder handles stale ✓). The UI rule remains as a convenience/explanation, the engine is the authority.
+- **RT-2 `outputGuard` only checks "HP present", not "HP sufficient".** `mandatory && !(channel.stimulusHpHz != null)`: a channel with `stimulusHpHz: 20` (imported session, stale projection, hand edit) passes
+  for a tweeter with XO 2.5 kHz (requires ≥ 1250 Hz). Demand: `channel.stimulusHpHz >= requiredStimulusHpHz(d, t)` (with the engine rule; while it isn't loaded → block, as already done), and the projection
+  `setup.channels` is **always** recomputed from the topology when loading/importing a session (never trust the stored projection). With RT-1 this becomes a second line.
+
+### Medium
+
+- **RT-3 A changed `way` removes the protection.** `high` → `full` (plus removing the lower edge) makes `requiredStimulusHpHz` return only the user value (possibly `null`) → full band. Physics can't
+  be checked by the software, but the edit can be: a driver that was `mid/high` **once** (or had a confirmed `protectionHpHz`) keeps its HP as `protectionHpHz` on a way change, and the change requires an explicit
+  confirmation ("This removes the tweeter protection for <name> …"); the before-any-sound checklist shows the HP per output.
+- **RT-4 A trim change writes only `setup.channels`, not the topology** (`services/audio.js:256`). The next `writeTopology` projects `driver.trimDb` (old) again → the user's trim is **silently reset**
+  (e.g. sub −10 dB → 0 dB). Within the cap and with the ladder then stale, but against "the owner chooses the level". Demand: a trim change writes `topology.drivers[].trimDb` (single source of truth),
+  the projection follows.
+
+### Low
+
+- **RT-5 Rounding:** `stimulusConfirmNeeded` pre-fills `Math.round(fc/2)`; can round down by up to 0.5 Hz, but the engine rule takes `max(user, lowXo/2)`, so it's harmless. No safety value (cap, level, trim) is
+  rounded up anywhere (`grep` on round/ceil/toFixed in topology/speakers: display only) ✓.
+- (2) Ladder binding: the engine binds out/kind/trim/HP in the handle and refuses mismatches (`ladder-stale`) → the engine is the authority here ✓; the UI's `ladderSource` only decides about display/enabling.
+- (4) Identify before the ladder: the engine refuses > −50 dBFS / > 2 s without a handle (`ladder-required`) ✓, the UI constant `PRE_LADDER_MAX_DBFS = -50` is only a mirror.

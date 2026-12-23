@@ -221,7 +221,7 @@ Acceptance criteria to be defined with the UX concept (ux-spec); the dashboard (
 - [ ] Reachable via Measure mode `Measure | Verify | Live`; dock context lane `Live TF {driver}` in every view, selected automatically when it starts (a context change, navigation never stops output); the dashboard response panel can show it at full size
 - [ ] Compare overlays: target, previous take of a position, prediction at a position, reference traces
 - [ ] Tooltips on every term (D-038), including coherence and frame length
-- [ ] Live mode stops by itself after 10 minutes without user interaction, after a visible 30 s warning (engine-spec E-54a v1.19)
+- [ ] Live mode stops by itself after 10 minutes without user interaction, after a visible 30 s warning (engine-spec E-54a v1.19); in v1 it is defense in depth, unreachable thanks to the 120 s cap, and testable via a sim-only hook
 - [ ] Programme reference (music as the reference, drift tracking between two input clocks) = P2, later; not part of v1
 
 **DoD:**
@@ -397,3 +397,26 @@ Boundary (architecture section 14): US-012 is the exact verification measurement
 - [ ] Statically validated (lint, types, syntax)
 - [ ] Tested (unit, integration, E2E per project)
 - [ ] Deployed and verified: not applicable (deploy-verify disabled)
+
+## US-013: Measurement runs with more than 7 drivers per position (multi-run merge)
+
+**As** a sound engineer with a large system (e.g. 3-way stereo + 2 subs = 8 drivers),
+**I want** to measure more than 7 drivers per position as several runs that are merged,
+**so that** the universal topology (D-034) is not limited by the 7-driver maximum of one Hadamard run.
+
+**Status:** draft (backlog; not yet selected; recommendation for the owner)
+**Depends on:** US-001 (engine), US-002 (Measure view, routing editor)
+**Blocks:** none
+**Decisions:** D-034
+
+The routing editor limits a position to 7 drivers for now ("several runs per position - not yet supported"). The architect already envisaged the merge: runs are merged only if the reference main driver repeats to A7 precision. Engine and UI work.
+
+**Acceptance criteria:**
+- [ ] To be defined (several runs per position with a merge check: merge only if the reference main repeats to A7 precision; Measure view and routing editor support it)
+
+**DoD:**
+- [ ] Code written
+- [ ] Statically validated (lint, types, syntax)
+- [ ] Tested (unit, integration, E2E per project)
+- [ ] Deployed and verified: not applicable (deploy-verify disabled)
+

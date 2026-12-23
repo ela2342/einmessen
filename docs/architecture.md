@@ -992,6 +992,17 @@ TopologyIssue = { code, severity: 'error' | 'warning' | 'info', entity: 'input' 
 // a crossover edge used inconsistently, e.g. only as `low` by drivers of an input that has no driver using it as `high`),
 // 'band-gap' / 'band-overlap' (warning above ⅓ octave, info below; AE), 'shared-driver' (info, carries the summing note)
 ```
+- **Source of truth (ratified 2026-12-23):** once `session.setup.topology` exists it is the truth; `setup.channels` and
+  `timingRefOut` are a **derived projection**, recomputed in the same update as every topology edit (per driver:
+  `{ out, role, kind: way === 'sub' ? 'sub' : 'main', name, group, trimDb, chainGainDb, stimulusHpHz:
+  requiredStimulusHpHz(d, t), driverId }`), so measure/ladder/identify/live keep working unchanged. `role` = `L`/`R`/`Sub`
+  when the topology is legacy-equivalent, otherwise the (unique) driver name. Legacy sessions without a topology: the editor
+  shows `topologyFromChannels(channels)` and writes it on the first edit. `requiredStimulusHpHz` is exported from
+  `src/engine/index.js` (the UI never re-implements E-03b); `validateTopology` is imported from `src/contracts/` directly.
+  Additive optional fields (`topology`, `identify`, `outputNames`, `programmeInput`, `levelLadder`) need **no**
+  schemaVersion bump — bumps are for breaking changes only; `validateSession` gets shape checks for them.
+  Engine limit: ≤ 7 drivers per run now; > 7 (several runs per position, merge) is shown as "not yet supported" until the
+  engine's merge exists.
 - **Outside the topology (session/settings, UI-owned, design ignores them):**
   - `session.setup.outputNames: { [out]: string }` — user names for outputs ("Amp 1 A"); a snapshot so a session export is
     self-contained;
