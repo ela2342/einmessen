@@ -4,7 +4,7 @@
 
 import { SafetyGovernor, programGainAt, liveTfProgram, MAX_DURATION_S, LIVE_TF_MIN_S } from './adapter.js';
 import { interpAt, kernelForRate } from '../dsp/resample.js';
-import { fftConvolve } from './sim-room.js';
+import { fftConvolve, MicStream, LazyConv } from './sim-room.js';
 import { resolveLadderExpectation } from '../ladder.js';
 import { micInputAllowed, programmeInputAllowed } from './safety-policy.js';
 import { Watchdog } from './watchdog.js';
@@ -176,28 +176,57 @@ export function createSimAdapter(opts = {}) {
     const nz = cfg.noise ? Math.pow(10, cfg.noise.rmsDbfs / 20) * Math.sqrt(12) : 0;
     let seed = 987654321, next = F0, closed = false;
     const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff - 0.5; };
-    const cache = new Map();
-    const acoustic = (pb) => {
-      const sig = `${pb.noFadeOut}|${pb.stopFrame}`;
+    // team-lead 2026-12-23: lazy per-chunk convolution (LazyConv) within a time budget, never a whole-program render;
+    // a gain change after rendering (STOP ramp, cancelled continuation, cancelled fade-out) is PATCHED linearly
+    const cache = new Map(), HW = 40;
+    const stateOf = (pb) => ({ noFadeOut: pb.noFadeOut, stopFrame: pb.stopFrame, cancelled: !!pb.cancelled });
+    const entry = (pb) => {
       let c = cache.get(pb);
-      if (c && c.sig === sig) return c.a;
-      let a = null;
-      for (const [out, b] of pb.program.buffers) {
-        const h = room.irs.get(out);
-        if (!h) continue;
-        const x = new Float64Array(b.length);
-        for (let i = 0; i < b.length; i++) x[i] = b[i] * pbGainAt(pb, i);
-        const y = fftConvolve(x, h);
-        if (!a) a = y; else for (let i = 0; i < Math.min(a.length, y.length); i++) a[i] += y[i];
+      if (!c) {
+        const convs = [];
+        for (const [out, b] of pb.program.buffers) {
+          const h = room.irs.get(out);
+          if (!h) continue;
+          convs.push({ b, conv: new LazyConv((o, m) => { const x = new Float64Array(m); for (let i = 0; i < m; i++) { const k = o + i; x[i] = k < b.length ? b[k] * pbGainAt(pb, k) : 0; } return x; }, b.length, h) });
+        }
+        const len = convs.length ? Math.max(...convs.map((x) => x.conv.out.length)) : 0;
+        c = { convs, acc: new Float64Array(len), accDone: 0, state: stateOf(pb) };
+        cache.set(pb, c);
       }
-      cache.set(pb, { sig, a: a ?? new Float64Array(0) });
-      return cache.get(pb).a;
+      const st = stateOf(pb);
+      if (st.noFadeOut !== c.state.noFadeOut || st.stopFrame !== c.state.stopFrame || st.cancelled !== c.state.cancelled) {
+        const old = { ...pb, ...c.state };                               // pbGainAt with the state the blocks were made with
+        for (const { b, conv } of c.convs) {
+          if (!conv.done) continue;
+          const dx = new Float64Array(conv.done);
+          let first = -1;
+          for (let i = 0; i < conv.done; i++) { const d = b[i] * (pbGainAt(pb, i) - pbGainAt(old, i)); dx[i] = d; if (d !== 0 && first < 0) first = i; }
+          if (first < 0) continue;
+          const y = fftConvolve(dx.subarray(first), conv.h);
+          for (let k = 0; k < y.length; k++) { const i = first + k; if (i < conv.out.length) conv.out[i] += y[k]; if (i < c.accDone) c.acc[i] += y[k]; }
+        }
+        c.state = st;
+      }
+      return c;
+    };
+    const ready = (c, idx, deadline) => {
+      if (!c.convs.length || idx < c.accDone) return true;
+      const want = Math.min(c.acc.length - 1, idx);
+      for (const { conv } of c.convs) if (!conv.ensure(want, deadline)) return false;
+      const fin = Math.min(c.acc.length, ...c.convs.map(({ conv }) => conv.final));
+      for (let i = c.accDone; i < fin; i++) { let v = 0; for (const { conv } of c.convs) if (i < conv.out.length) v += conv.out[i]; c.acc[i] = v; }
+      c.accDone = Math.max(c.accDone, fin);
+      return true;
     };
     const tick = () => {
       if (closed || !open) return;
       const pbs = history.filter((p) => p.startFrame + p.durationFrames + 48000 > next && p.startFrame < nowFrame());
       for (const k of cache.keys()) if (!history.includes(k)) cache.delete(k);
-      while (next + CH <= nowFrame()) {
+      const deadline = (globalThis.performance?.now?.() ?? Date.now()) + 8;
+      chunks: while (next + CH <= nowFrame()) {
+        // make every needed acoustic sample final first (budgeted); resume next tick if the budget runs out
+        const tEnd = F0 + (next + CH - F0) / (1 + eps) + 2;
+        for (const pb of pbs) { const c = entry(pb); if (!ready(c, Math.ceil(tEnd - pb.startFrame) + HW, deadline)) break chunks; }
         const d = new Float32Array(CH);
         for (let j = 0; j < CH; j++) {
           const r = next + j;
@@ -205,7 +234,7 @@ export function createSimAdapter(opts = {}) {
           const t = F0 + (r - shift - F0) / (1 + eps);
           let v = nz * rnd();
           for (const pb of pbs) {
-            const a = acoustic(pb), u = t - pb.startFrame;
+            const a = cache.get(pb).acc, u = t - pb.startFrame;
             if (u < -64 || u > a.length + 64) continue;
             v += eps === 0 && Number.isInteger(u) ? (u >= 0 && u < a.length ? a[u] : 0) : interpAt(a, u, kernel);
           }
@@ -214,6 +243,7 @@ export function createSimAdapter(opts = {}) {
         const skip = dropAt !== null && next <= dropAt && dropAt < next + CH;
         if (!skip) port2.postMessage({ type: 'chunk', frame: next, data: d }, [d.buffer]);
         next += CH;
+        if ((globalThis.performance?.now?.() ?? Date.now()) > deadline) break;
       }
       setTimeout(tick, Math.max(1, Math.min(50, CH / fs / speed * 1000)));
     };
@@ -341,31 +371,27 @@ export function createSimAdapter(opts = {}) {
         // BUG-016: stream in VIRTUAL real time. The mic signal is rendered once, on the first tick after creation (by then
         // the measurement's playback is scheduled), and posted chunk by chunk as the virtual clock passes each chunk end,
         // so interim events (D-040) arrive during the run. A stop of one of its playbacks → gap (abort), as before.
-        let mic = null, next = 0, pbsAtRender = null;
-        const render = () => {
-          pbsAtRender = mine();
-          return mixFor(pbsAtRender);
-        };
-        const mixFor = (pbs) => {
-          let m = null;
-          for (const pb of (pbs.length ? pbs : [null])) {
-            const bufs = pb ? pb.program.buffers : new Map(), r0 = pb ? startFrame - pb.startFrame : 0;
-            const gain = (i) => (pb ? pbGainAt(pb, i) : 0);
-            const part = (m ? quietRoom() : room).render(bufs, r0, nFrames, gain);
-            if (!m) m = part; else for (let i = 0; i < nFrames; i++) m[i] += part[i];
-          }
-          return m;
-        };
+        // team-lead 2026-12-23: the mic is produced INCREMENTALLY (MicStream: lazy overlap-add, ≤ ~15 ms per task) so the
+        // main thread stays responsive (Esc/STOP); the playbacks it belongs to are fixed on the first tick, as before.
+        let stream = null, next = 0, pbsAtRender = null, buf = new Float32Array(nFrames), have = 0;
         const dropAt = opts.dropChunkAtS != null ? Math.round(opts.dropChunkAtS * fs) : null;
         const tick = () => {
           if (!open) { port.postMessage({ type: 'gap', frame: 0, reason: 'closed' }); resolve(); return; }   // adapter closed mid-capture
           const pbs = mine();
           const stopped = pbs.find((p) => p.stopFrame != null && p.stopFrame < end);
           if (stopped && nowFrame() >= stopped.stopFrame) { port.postMessage({ type: 'gap', frame: nowFrame(), reason: 'stopped' }); resolve(); return; }
-          if (!mic) mic = render();
+          if (!stream) {
+            pbsAtRender = mine();
+            const parts = pbsAtRender.length ? pbsAtRender.map((pb, i) => ({ buffers: pb.program.buffers, r0: startFrame - pb.startFrame, gainAt: (k) => pbGainAt(pb, k) }))
+                                              : [{ buffers: new Map(), r0: 0, gainAt: () => 0 }];
+            stream = new MicStream(room, parts, nFrames);
+          }
+          const deadline = (globalThis.performance?.now?.() ?? Date.now()) + 8;
+          const target = Math.min(nFrames, nowFrame() - startFrame);
+          if (have < target) { const d = stream.produce(target, deadline); buf.set(d, have); have += d.length; }
           const pb0 = pbsAtRender[0] ?? null;
-          while (next < nFrames && startFrame + Math.min(nFrames, next + CAPTURE_CHUNK_FRAMES) <= nowFrame()) {
-            const d = mic.slice(next, Math.min(nFrames, next + CAPTURE_CHUNK_FRAMES));
+          while (next < nFrames && Math.min(nFrames, next + CAPTURE_CHUNK_FRAMES) <= have) {
+            const d = buf.slice(next, Math.min(nFrames, next + CAPTURE_CHUNK_FRAMES));
             const skip = dropAt !== null && pb0 && startFrame + next - pb0.startFrame <= dropAt && dropAt < startFrame + next - pb0.startFrame + d.length;
             if (!skip) port.postMessage({ type: 'chunk', frame: startFrame + next, data: d }, [d.buffer]);
             next += CAPTURE_CHUNK_FRAMES;

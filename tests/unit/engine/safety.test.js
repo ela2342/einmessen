@@ -51,3 +51,17 @@ test('BUG-009: the only optional request is the unlock probe; its path is export
   assert.equal(SAFETY_UNLOCK_PATH, '/local/safety-unlock.json');
   assert.equal(new URL('../../../local/safety-unlock.json', 'http://127.0.0.1:8765/src/engine/io/safety-policy.js').pathname, SAFETY_UNLOCK_PATH);
 });
+
+test('governor.describePolicy / allowedOutputs (architecture §11.2): display-only views of the strict policy', async () => {
+  const { SafetyGovernor } = await import('../../../src/engine/io/adapter.js');
+  const g = new SafetyGovernor();
+  const d = g.describePolicy();
+  assert.ok(Object.isFrozen(d) && Object.isFrozen(d.channels));
+  assert.equal(d.kind, 'strict'); assert.equal(d.capDbfsRms, -35); assert.deepEqual([...d.channels], [0, 1, 2]);
+  assert.throws(() => { d.channels.push(5); });
+  const a = g.allowedOutputs({ outputLabel: 'BlackHole 16ch', maxOutChannels: 16 });
+  assert.deepEqual(a[0], { allowed: true }); assert.equal(a[3].allowed, false); assert.match(a[3].reason, /outside/);
+  assert.equal(Object.keys(a).length, 16);
+  assert.equal(g.allowedOutputs({ outputLabel: 'Speakers', maxOutChannels: 2 })[0].allowed, false);
+  assert.match(g.allowedOutputs({ outputLabel: 'BlackHole 16ch', maxOutChannels: 2 })[0].reason, /requires 16/);
+});

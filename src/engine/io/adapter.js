@@ -163,6 +163,29 @@ export class SafetyGovernor {
   on(cb) { this.#listeners.add(cb); return () => this.#listeners.delete(cb); }
   #emit(e) { this.#log.push({ ...e, at: Date.now() }); for (const cb of this.#listeners) { try { cb(e); } catch { /* listeners never block safety */ } } }
 
+  /** Architecture §11.2 (display only): frozen read-only copy of the active policy's limits. Enforcement stays in check(). */
+  describePolicy() {
+    const P = this.#policy;
+    return Object.freeze({ kind: P.kind, capDbfsRms: P.capDbfsRms, channels: Object.freeze([...P.channels]), signalTypes: Object.freeze([...P.signalTypes]),
+                           outputLabelRule: Object.freeze({ patterns: Object.freeze([...P.outputLabelPatterns]), requiredMaxChannelCount: P.requiredMaxChannelCount ?? null }) });
+  }
+  /**
+   * Architecture §11.2 (display only): per output of the open device → { allowed, reason? }, so the editor can show
+   * disallowed outputs disabled with the reason. openInfo = adapter.openInfo ({ outputLabel, maxOutChannels }).
+   */
+  allowedOutputs(openInfo) {
+    const P = this.#policy, n = openInfo?.maxOutChannels ?? 0, res = {};
+    const labelOk = outputLabelAllowed(P, openInfo?.outputLabel);
+    const countOk = P.requiredMaxChannelCount == null || openInfo?.maxOutChannels === P.requiredMaxChannelCount;
+    for (let out = 0; out < n; out++) {
+      if (!labelOk) res[out] = { allowed: false, reason: `output device "${openInfo?.outputLabel}" not allowed by the ${P.kind} policy` };
+      else if (!countOk) res[out] = { allowed: false, reason: `device reports ${n} output channels, the ${P.kind} policy requires ${P.requiredMaxChannelCount}` };
+      else if (!P.channels.includes(out)) res[out] = { allowed: false, reason: `output ${out + 1} is outside the ${P.kind} policy's channels (${P.channels.map((c) => c + 1).join(', ')})` };
+      else res[out] = { allowed: true };
+    }
+    return Object.freeze(res);
+  }
+
   /** Called by the UI after the before-any-sound checklist; deviceKey = hash(outputId, inputId, sinkId). */
   arm(deviceKey) {
     if (typeof deviceKey !== 'string' || !deviceKey) throw new SafetyError('arm', 'arm(deviceKey) needs the device key');

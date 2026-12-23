@@ -18,13 +18,13 @@ export function createAdapter(kind, opts = {}) {
   throw new Error(`createAdapter: unknown kind ${kind}`);
 }
 
-export { buildPlan, PLAN_DEFAULTS, PlanError } from './plan.js';
+export { buildPlan, PLAN_DEFAULTS, PlanError, requiredStimulusHpHz } from './plan.js';
 export { buildProgram, timeline, STIMULUS_VERSIONS } from './stimulus.js';
 export { createEngineClient } from './client.js';
 export { parseMicCal, decodeCalBytes, sha256Hex, CalError } from './cal.js';
 export { SafetyError } from './io/safety-error.js';
 export { SafetyGovernor, programFromPlan, pinkProgram, liveTfProgram, MAX_DURATION_S } from './io/adapter.js';
-export { startLiveTf, LIVE_TF_INACTIVITY_MS, LIVE_TF_WARNING_MS } from './livetf.js';
+export { startLiveTf, LIVE_TF_INACTIVITY_MS, LIVE_TF_WARNING_MS, liveIdleFromSearch } from './livetf.js';
 export { TF_AVERAGING, TF_DEFAULT_AVERAGING, TF_COHERENCE_LABEL, TF_ETC_WINDOWS, liveSmoothingOct } from './live/tf.js';
 // createSafetyPolicy / parseSafetyUnlock are deliberately NOT exported (AD SP-1): tests import io/safety-policy.js.
 export { STRICT_POLICY, loadSafetyPolicy, outputLabelAllowed, isDeployablePolicy, ABSOLUTE_CEILING_DBFS_RMS } from './io/safety-policy.js';

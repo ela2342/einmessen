@@ -169,3 +169,101 @@ export const ROOMS = {
   clip: { channels: { 0: { delayMs: 10, gain: 200 }, 1: { delayMs: 12.5 }, 2: { delayMs: 13.37 } } },
   silent: { channels: {} },
 };
+
+// ---- incremental rendering (team-lead 2026-12-23: the sim must not block the main thread; < 50 ms per task) ----
+const nowMs = () => globalThis.performance?.now?.() ?? Date.now();
+
+/**
+ * Lazy overlap-add convolution y = x ∗ h: blocks are computed on demand (ensure), so the work spreads over many short
+ * tasks. Same block scheme as fftConvolve. out[i] is final once done > i (y[i] depends on x[≤ i] only).
+ * xAt(o, m) → Float64Array of x[o … o + m).
+ */
+export class LazyConv {
+  constructor(xAt, len, h) {
+    this.xAt = xAt; this.len = len; this.h = h; this.hl = h.length;
+    this.N = Math.max(nextPow2(2 * h.length), 1 << 16); this.blk = this.N - this.hl + 1;
+    this.Hr = new Float64Array(this.N); this.Hi = new Float64Array(this.N); this.Hr.set(h); fft(this.Hr, this.Hi);
+    this.out = new Float64Array(len + this.hl - 1); this.done = 0;
+  }
+  /** Highest index + 1 that is final. */
+  get final() { return this.done >= this.len ? this.out.length : this.done; }
+  step() {
+    const o = this.done, m = Math.min(this.blk, this.len - o), x = this.xAt(o, m), N = this.N;
+    let any = false; for (let i = 0; i < m; i++) if (x[i] !== 0) { any = true; break; }
+    if (any) {
+      const re = new Float64Array(N), im = new Float64Array(N); re.set(x);
+      fft(re, im);
+      for (let k = 0; k < N; k++) { const r = re[k] * this.Hr[k] - im[k] * this.Hi[k]; im[k] = re[k] * this.Hi[k] + im[k] * this.Hr[k]; re[k] = r; }
+      fft(re, im, true);
+      const lim = Math.min(N, this.out.length - o);
+      for (let i = 0; i < lim; i++) this.out[o + i] += re[i];
+    }
+    this.done += m;
+  }
+  /** Make out[i] final; false if the deadline (performance.now ms) passed first. */
+  ensure(i, deadline) {
+    while (this.done < this.len && this.done <= i) { if (deadline !== undefined && nowMs() > deadline) return false; this.step(); }
+    return true;
+  }
+}
+
+/**
+ * Incremental version of SimRoom.render for the sim capture: the same mic signal (drift, insertions, clip), produced
+ * chunk by chunk within a time budget. parts: [{ buffers, r0, gainAt }] (one per playback; the first carries the room
+ * noise, generated per 65536-sample block). produce(upTo, deadline) appends samples up to index upTo (exclusive).
+ */
+export class MicStream {
+  constructor(room, parts, n, kernel) {
+    this.room = room; this.n = n; this.pos = 0; this.kernel = kernel ?? kernelForRate(room.fs);
+    this.hw = (this.kernel.halfWidth ?? 16) + 1;
+    this.parts = parts.map((p, pi) => {
+      const total = Math.max(0, ...[...p.buffers.values()].map((b) => b.length));
+      const convs = [];
+      for (const [out, buf] of p.buffers) {
+        const h = room.irs.get(out);
+        if (!h || !total) continue;
+        convs.push(new LazyConv((o, m) => { const x = new Float64Array(m); for (let i = 0; i < m; i++) { const k = o + i; x[i] = k < buf.length ? buf[k] * p.gainAt(k) : 0; } return x; }, total, h));
+      }
+      const len = convs.length ? Math.max(...convs.map((c) => c.out.length)) : 1;
+      return { r0: p.r0, convs, acc: new Float64Array(len), accDone: 0, noise: pi === 0 };
+    });
+    this.nz = null; this.nzBlock = -1;
+  }
+  #accReady(part, idx, deadline) {
+    for (const c of part.convs) if (!c.ensure(idx, deadline)) return false;
+    const fin = Math.min(part.acc.length, ...part.convs.map((c) => c.final));
+    for (let i = part.accDone; i < fin; i++) { let s = 0; for (const c of part.convs) if (i < c.out.length) s += c.out[i]; part.acc[i] = s; }
+    part.accDone = Math.max(part.accDone, fin);
+    return true;
+  }
+  #noiseAt(j) {
+    const cfg = this.room.cfg.noise; if (!cfg) return 0;
+    const B = 65536, b = Math.floor(j / B);
+    if (b !== this.nzBlock) { this.nz = coloredNoise(B, Math.pow(10, cfg.rmsDbfs / 20), cfg.color ?? 'white', (cfg.seed ?? 11) + 7919 * b); this.nzBlock = b; }
+    return this.nz[j - b * B];
+  }
+  produce(upTo, deadline) {
+    const end = Math.min(this.n, upTo), out = [];
+    const eps = (this.room.cfg.driftPpm ?? 0) * 1e-6, fs = this.room.fs;
+    const ins = [...(this.room.cfg.insertions ?? [])].sort((a, b) => a.atS - b.atS);
+    while (this.pos < end) {
+      const j = this.pos;
+      let v = 0, ok = true;
+      for (const p of this.parts) {
+        const r = p.r0 + j;
+        let shift = 0; for (const s of ins) if (r >= s.atS * fs) shift += s.samples;
+        const t = (r - shift) / (1 + eps);
+        if (!p.convs.length) continue;
+        const need = Math.min(p.acc.length - 1, Math.ceil(t) + this.hw);
+        if (need >= 0 && need >= p.accDone && !this.#accReady(p, need, deadline)) { ok = false; break; }
+        v += eps === 0 && Number.isInteger(t) ? (t >= 0 && t < p.acc.length ? p.acc[t] : 0) : interpAt(p.acc, t, this.kernel);
+      }
+      if (!ok) break;
+      v += this.parts.length && this.parts[0].noise ? this.#noiseAt(j) : 0;
+      out.push(this.room.cfg.clip === false ? v : Math.max(-1, Math.min(1, v)));
+      this.pos++;
+      if ((this.pos & 1023) === 0 && deadline !== undefined && nowMs() > deadline) break;
+    }
+    return Float32Array.from(out);
+  }
+}

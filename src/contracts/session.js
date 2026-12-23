@@ -22,6 +22,9 @@ export const ID_REFERENCES = Object.freeze({
 export const isGroupName = (g) => typeof g === 'string' && g.length > 0 && g.length <= 64 && g.trim() === g;
 /** @typedef {{ id, name, serial, sensFactorDb, f: Float64Array, db: Float64Array, filename, text, sha256 }} MicCal */
 
+/** setup.identify results (architecture §11.2). */
+export const IDENTIFY_RESULTS = Object.freeze(['expected', 'other', 'nothing', 'several']);
+
 export function validateSession(s) {
   const c = new Checker();
   if (!c.obj(s, 'session')) return c.result();
@@ -53,6 +56,34 @@ export function validateSession(s) {
       const ch = u.programmeInput.channels;
       if (!Array.isArray(ch) || ch.length < 1 || ch.length > 2 || !ch.every((x) => Number.isInteger(x) && x >= 0) || new Set(ch).size !== ch.length)
         c.fail('setup.programmeInput.channels', '1–2 distinct input channel indices ≥ 0');
+    }
+    // architecture §11.2 additive optional fields (no schemaVersion bump): shape checks only
+    if (u.outputNames !== undefined && u.outputNames !== null && c.obj(u.outputNames, 'setup.outputNames'))
+      for (const [k, v] of Object.entries(u.outputNames)) {
+        if (!/^(0|[1-9]\d*)$/.test(k)) c.fail(`setup.outputNames.${k}`, 'key must be an output index ≥ 0');
+        if (typeof v !== 'string' || v.length > 64) c.fail(`setup.outputNames.${k}`, 'name must be a string of ≤ 64 characters');
+      }
+    if (u.identify !== undefined && u.identify !== null && c.obj(u.identify, 'setup.identify'))
+      for (const [id, r] of Object.entries(u.identify)) {
+        if (!c.obj(r, `setup.identify.${id}`)) continue;
+        c.oneOf(r.result, IDENTIFY_RESULTS, `setup.identify.${id}.result`);
+        if (!isIsoDate(r.at)) c.fail(`setup.identify.${id}.at`, 'expected an ISO 8601 date string');
+      }
+    // informational only (never fed to the watchdog, architecture ruling 2026-12-23): ladderSummary() shape, extra keys allowed
+    if (u.levelLadder !== undefined && u.levelLadder !== null && c.obj(u.levelLadder, 'setup.levelLadder')) {
+      const l = u.levelLadder;
+      if (!isIsoDate(l.at)) c.fail('setup.levelLadder.at', 'expected an ISO 8601 date string');
+      if (l.sampleRate !== undefined) c.oneOf(l.sampleRate, SAMPLE_RATES, 'setup.levelLadder.sampleRate');
+      if (c.obj(l.channels, 'setup.levelLadder.channels'))
+        for (const [out, ch] of Object.entries(l.channels)) {
+          const q = `setup.levelLadder.channels.${out}`;
+          if (!/^(0|[1-9]\d*)$/.test(out)) c.fail(q, 'key must be an output index ≥ 0');
+          if (!c.obj(ch, q)) continue;
+          if (ch.refLevelDbfs !== undefined) c.num(ch.refLevelDbfs, `${q}.refLevelDbfs`, { nullable: true });
+          if (ch.trimDb !== undefined) c.num(ch.trimDb, `${q}.trimDb`);
+          if (ch.stimulusHpHz !== undefined) c.num(ch.stimulusHpHz, `${q}.stimulusHpHz`, { nullable: true });
+          if (ch.steps !== undefined) c.arr(ch.steps, `${q}.steps`);
+        }
     }
     if (u.topology !== undefined && u.topology !== null)
       for (const i of validateTopology(u.topology)) if (i.severity === 'error') c.fail(`setup.topology`, `${i.code}: ${i.message}`);

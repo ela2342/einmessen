@@ -11,7 +11,7 @@ import { mulberry32 } from '../../../src/engine/dsp/prng.js';
 import { createSimAdapter } from '../../../src/engine/io/sim.js';
 import { SafetyGovernor, liveTfProgram, programFromPlan } from '../../../src/engine/io/adapter.js';
 import { buildPlan } from '../../../src/engine/plan.js';
-import { startLiveTf } from '../../../src/engine/livetf.js';
+import { startLiveTf, liveIdleFromSearch, LIVE_TF_INACTIVITY_MS } from '../../../src/engine/livetf.js';
 import { createLive } from '../../../src/engine/live/client.js';
 import { _setLadderClock } from '../../../src/engine/ladder.js';
 import { withLadder } from './_ladder.js';
@@ -339,4 +339,19 @@ test('resetAveraging (AE E-51 v1.24): H̄/P/N_eff restart, the drift model and i
   core.resetAveraging(1);
   assert.equal(tf.n, 0); assert.equal(tf.nEff, 0); assert.deepEqual(tf.model, model); assert.equal(tf.lags.length, nl); assert.equal(tf.warm, true);
   assert.equal(tf.read().status, 'waiting');
+});
+
+test('?liveIdleS= test lever: only under audio=sim; a non-sim adapter always gets the 10 min limit', async () => {
+  assert.equal(liveIdleFromSearch('?audio=sim&liveIdleS=20', 'sim'), 20);
+  for (const [q, m] of [['?audio=live&liveIdleS=20', 'live'], ['?liveIdleS=20', 'off'], ['?liveIdleS=20', 'node'], ['?audio=sim&liveIdleS=2', 'sim'],
+    ['?audio=sim&liveIdleS=601', 'sim'], ['?audio=sim&liveIdleS=1e1', 'sim'], ['?audio=sim&liveIdleS=20&liveIdleS=30', 'sim']]) assert.equal(liveIdleFromSearch(q, m), null, `${q} ${m}`);
+  const { a, ladder } = await simLive();
+  // a "real" adapter (kind ≠ sim): any passed inactivity is ignored → the session does NOT stop after 300 ms
+  const fake = Object.create(a, { kind: { value: 'webaudio' } });
+  const s = startLiveTf({ adapter: fake, ladder, out: 0, levelDbfsRms: -40, durationS: 10, inactivityMs: 300, warningMs: 100 });
+  const ev = []; s.on('live-stop-warning', () => ev.push('warn')); s.on('stopped', (e) => ev.push(e.reason));
+  await new Promise((r) => setTimeout(r, 500));
+  assert.deepEqual(ev, [], 'ignored outside the sim');
+  s.stop(); await a.close();
+  assert.equal(LIVE_TF_INACTIVITY_MS, 600000);
 });

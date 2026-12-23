@@ -8,17 +8,41 @@
 
 import { liveTfProgram } from './io/adapter.js';
 import { SafetyError } from './io/safety-error.js';
+import { audioMode } from './io/audio-mode.js';
 
 export const LIVE_TF_INACTIVITY_MS = 10 * 60 * 1000;
 export const LIVE_TF_WARNING_MS = 30 * 1000;
 
+export const LIVE_IDLE_TEST_MIN_S = 5;
+
 /**
- * startLiveTf({ adapter, ladder, out, levelDbfsRms, stimulusHpHz, durationS = 120, seed, inactivityMs (≤ 10 min), warningMs })
+ * QE test lever (team-lead 2026-12-23): `?liveIdleS=<5…600>` lowers the inactivity limit ONLY when the page runs with
+ * audio=sim; in live (or off/node) mode it is ignored. Pure (testable): returns seconds or null.
+ */
+export function liveIdleFromSearch(search, mode) {
+  if (mode !== 'sim' || typeof search !== 'string') return null;
+  let v;
+  try { v = new URLSearchParams(search.split('#')[0].replace(/^\?/, '')).getAll('liveIdleS'); } catch { return null; }
+  if (v.length !== 1 || !/^\d+$/.test(v[0])) return null;
+  const s = Number(v[0]);
+  return s >= LIVE_IDLE_TEST_MIN_S && s <= LIVE_TF_INACTIVITY_MS / 1000 ? s : null;
+}
+const BOOT_IDLE_S = liveIdleFromSearch(globalThis.location?.search ?? '', audioMode());
+
+/**
+ * startLiveTf({ adapter, ladder, out, levelDbfsRms, stimulusHpHz, durationS = 120, seed, inactivityMs, warningMs }) — the last two
+ * only for the sim adapter (≤ 10 min; default ?liveIdleS= under audio=sim, else 10 min / 30 s)
  * → session { reference, status, extend({ durationS }), keepAlive(), stop(), on(event, cb), subscribeTf(live, opts, cb) }.
  * Events: 'live-stop-warning' { inMs }, 'chunk' { startFrame, endFrame }, 'stopped' { reason: 'user'|'inactivity'|'ended'|'error' }.
  */
-export function startLiveTf({ adapter, ladder, out, levelDbfsRms, stimulusHpHz = null, durationS = 120, seed,
-                              inactivityMs = LIVE_TF_INACTIVITY_MS, warningMs = LIVE_TF_WARNING_MS }) {
+export function startLiveTf({ adapter, ladder, out, levelDbfsRms, stimulusHpHz = null, durationS = 120, seed, inactivityMs, warningMs }) {
+  // a shorter limit is a SIM-only test lever (?liveIdleS= or the explicit option); a real (webaudio) adapter always
+  // gets the AE limit, whatever is passed
+  if (adapter?.kind !== 'sim') { inactivityMs = LIVE_TF_INACTIVITY_MS; warningMs = LIVE_TF_WARNING_MS; }
+  else {
+    inactivityMs ??= BOOT_IDLE_S !== null ? BOOT_IDLE_S * 1000 : LIVE_TF_INACTIVITY_MS;
+    warningMs ??= Math.min(LIVE_TF_WARNING_MS, inactivityMs / 2);
+  }
   if (typeof levelDbfsRms !== 'number') throw new SafetyError('level-missing', 'live TF: the level is chosen by the user (no default)');
   if (!(inactivityMs > 0 && inactivityMs <= LIVE_TF_INACTIVITY_MS)) throw new SafetyError('program', 'live TF: inactivity limit must be (0, 10 min]');
   const fs = adapter.openInfo?.sampleRate;

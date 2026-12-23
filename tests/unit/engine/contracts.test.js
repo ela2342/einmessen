@@ -119,3 +119,25 @@ test('F-89 alignment.manual in DesignParams; DESIGN_CODES', async () => {
   bad(validateDesignParams({ ...p, alignment: { ...p.alignment, manual: { 'drv-sub': { delaySamples: 3, polarity: 0 } } } }), /polarity/);
   assert.ok('alignment-manual' in DESIGN_CODES && 'alignment-band-empty' in DESIGN_CODES);
 });
+
+test('validateSession: additive optional setup fields (architecture §11.2) — outputNames, identify, levelLadder, programmeInput; no schema bump', async () => {
+  const { validateSession } = await import('../../../src/contracts/session.js');
+  const { decodeGolden } = await import('../../../src/contracts/golden-codec.js');
+  const { readFileSync } = await import('node:fs');
+  const s = decodeGolden(JSON.parse(readFileSync(new URL('../../../src/contracts/golden/session.json', import.meta.url), 'utf8')));
+  const ok = (extra) => validateSession({ ...s, setup: { ...s.setup, ...extra } });
+  const at = '2026-12-23T10:00:00.000Z';
+  const good = { outputNames: { 0: 'Amp 1 A', 2: 'Sub amp' }, identify: { 'drv-sub': { result: 'expected', at } }, programmeInput: { deviceLabel: 'BlackHole 16ch', channels: [2, 3] },
+                 levelLadder: { at, sampleRate: 48000, deviceKey: 'k', invalidatedBy: null, channels: { 0: { kind: 'main', trimDb: 0, stimulusHpHz: null, refLevelDbfs: -62.1, ambientDbfs: -95, steps: [] } } } };
+  assert.ok(ok(good).ok, JSON.stringify(ok(good).errors));
+  assert.ok(ok({ outputNames: null, identify: null, levelLadder: null, programmeInput: null }).ok);
+  for (const [bad, why] of [[{ outputNames: { x: 'a' } }, 'key'], [{ outputNames: { 0: 'x'.repeat(65) } }, 'length'], [{ identify: { d: { result: 'maybe', at } } }, 'result'],
+    [{ identify: { d: { result: 'other', at: 'yesterday' } } }, 'at'], [{ levelLadder: { at, channels: { 0: { refLevelDbfs: 'loud' } } } }, 'ref'], [{ levelLadder: { channels: {} } }, 'no at'],
+    [{ levelLadder: { at, sampleRate: 22050, channels: {} } }, 'rate']])
+    assert.ok(!ok(bad).ok, why);
+});
+
+test('index.js exports requiredStimulusHpHz (the UI never mirrors E-03b)', async () => {
+  const e = await import('../../../src/engine/index.js');
+  assert.equal(typeof e.requiredStimulusHpHz, 'function');
+});
