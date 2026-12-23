@@ -100,6 +100,33 @@ def setup_page(page):
     open_routing(page)
 
 
+def ensure_armed(page):
+    """A risk-increasing routing edit disarms (AD TG/RT-1, worker-ui banner): redo the safety check, as a user must."""
+    armed = page.evaluate(f"async () => {CTX}.store.get().audio.governor.armed")
+    if armed:
+        return False
+    page.evaluate("location.hash = '#/setup'")
+    b = page.get_by_test_id("run-safety-check"); b.scroll_into_view_if_needed()
+    page.wait_for_function(f"() => ({ENABLED})('run-safety-check')", timeout=10000)
+    b.click()
+    page.get_by_test_id("safety-dialog").wait_for(state="visible", timeout=5000)
+    page.get_by_test_id("safety-gain").check(); page.get_by_test_id("safety-people").check()
+    page.get_by_test_id("safety-confirm").click(); page.wait_for_timeout(300)
+    err = page.get_by_test_id("arm-error")
+    if err.count() and err.is_visible():                                 # arming refused (e.g. unconfirmed tweeter): report and close
+        ensure_armed.last_error = err.inner_text()
+        page.keyboard.press("Escape"); page.wait_for_timeout(200)
+        if page.get_by_test_id("safety-dialog").is_visible():
+            page.get_by_role("button", name="Cancel").first.click()
+    else:
+        ensure_armed.last_error = None
+    open_routing(page)
+    return True
+
+
+ensure_armed.last_error = None
+
+
 def step_legacy(page):
     t = topo(page)
     shown = effective(page)
@@ -135,7 +162,11 @@ def step_templates(page):
     undo = page.get_by_test_id("routing-undo")
     check("template: Undo offered", undo.count() == 1 and undo.is_visible(), undo.inner_text() if undo.count() else "")
     undo.click(); page.wait_for_timeout(300)
-    check("template: Undo restores the previous routing", topo(page)["stored"] == before)
+    after = topo(page)["stored"]
+    diff = [k for k in set(before or {}) | set(after or {}) if (before or {}).get(k) != (after or {}).get(k)]
+    # RT-3b: per-output protection floors are never lowered silently, so an Undo may keep the template's floors
+    floors_ok = all(v >= ((before or {}).get("outProtection") or {}).get(o, 0) for o, v in ((after or {}).get("outProtection") or {}).items())
+    check("template: Undo restores the previous routing (protection floors may only stay, RT-3b)", set(diff) <= {"outProtection"} and floors_ok, f"differing keys: {diff}; " + "; ".join(f"{k}: {json.dumps((before or {}).get(k))[:160]} → {json.dumps((after or {}).get(k))[:160]}" for k in diff[:2]))
 
 
 def step_views(page):
@@ -182,6 +213,7 @@ def step_edges_and_validation(page):
     open_routing(page)
     page.get_by_test_id(f"edge-{sub['name']}-low").click()
     fc = page.get_by_test_id("edge-fc"); fc.wait_for(state="visible", timeout=3000); fc.fill(str(int(old))); fc.press("Tab"); page.wait_for_timeout(300)
+    ensure_armed(page)
     r2 = measure_reason(page)
     check("validation: fixing it clears the error (Measure no longer blocked by the routing)", "routing" not in r2.lower() and not r2.startswith("NO START BUTTON"), f"{summary(page)}; Measure: {r2!r}")
     open_routing(page)
@@ -237,19 +269,29 @@ def step_tweeter(page):
     t = topo(page)["stored"]
     tw = next(d for d in t["drivers"] if d["way"] == "high" and d["out"] <= 2)
     xo = next(x for x in t["edges"] if x["id"] == tw["band"]["low"])
+    ensure_armed(page)
+    if ensure_armed.last_error is not None or not page.evaluate(f"async () => {CTX}.store.get().audio.governor.armed"):
+        check("tweeter: arming with an unconfirmed tweeter is refused with a visible reason (arm-error)",
+              ensure_armed.last_error and "confirm" in ensure_armed.last_error.lower(), ensure_armed.last_error)
     idb = page.get_by_test_id(f"identify-{tw['out']}")
     dis = idb.count() == 0 or idb.get_attribute("aria-disabled") == "true" or idb.is_disabled()
     reason = idb.get_attribute("data-tip-reason") if idb.count() else "(no button)"
     conf = page.get_by_test_id(f"stim-confirm-{tw['name']}")
-    check("tweeter: before Confirm there is no playable ▶ (identify disabled with a reason), and a Confirm is offered",
-          dis and conf.count() == 1, f"identify {'absent' if idb.count() == 0 else 'disabled' if dis else 'ENABLED'}: {reason!r}")
+    unarmed = not page.evaluate(f"async () => {CTX}.store.get().audio.governor.armed")
+    check("tweeter: before Confirm nothing can play (arming refused, identify disabled), and a Confirm is offered",
+          dis and conf.count() == 1 and unarmed, f"governor armed: {not unarmed}; identify {'absent' if idb.count() == 0 else 'disabled' if dis else 'ENABLED'}: {reason!r}")
     # try a level check / ladder on the tweeter output: also refused before Confirm
     lc = page.get_by_test_id(f"level-check-{tw['out']}")
     lc_dis = (not lc.count()) or lc.get_attribute("aria-disabled") == "true"
-    check("tweeter: level check refused before Confirm", lc_dis, (lc.get_attribute("data-tip-reason") if lc.count() else "(not shown)") or "")
+    lc_reason = (lc.get_attribute("data-tip-reason") if lc.count() else "(not shown)") or ""
+    check("tweeter: level check refused before Confirm", lc_dis, lc_reason)
     sug = page.get_by_label(f"{tw['name']} stimulus limit").input_value()
     check("tweeter: the suggested limit is XO/2", abs(float(sug) - xo["fcHz"] / 2) <= 0.5, f"{sug} Hz for XO {xo['fcHz']} Hz")
     conf.click(); page.wait_for_timeout(300)
+    for other in page.locator("[data-testid^=stim-confirm-]").all():   # the other tweeter(s) of the template: confirm too
+        other.click(); page.wait_for_timeout(200)
+    ensure_armed(page)
+    check("tweeter: with every tweeter confirmed, arming works again", page.evaluate(f"async () => {CTX}.store.get().audio.governor.armed"), ensure_armed.last_error or "")
     t2 = {d["id"]: d for d in topo(page)["stored"]["drivers"]}
     check("tweeter: Confirm stores the limit", t2[tw["id"]].get("protectionHpHz") == float(sug), t2[tw["id"]].get("protectionHpHz"))
     page.wait_for_function(f"() => ({ENABLED})('identify-{tw['out']}')", timeout=5000)
@@ -273,6 +315,7 @@ def step_identify_swap(page):
     a = next(d for d in t["drivers"] if d["way"] in ("low", "full") and d["out"] <= 2)
     b = next(d for d in t["drivers"] if d["id"] != a["id"] and d["way"] in ("low", "full", "sub") and d["out"] <= 2)
     page.wait_for_timeout(1200)
+    ensure_armed(page)
     page.wait_for_function(f"() => ({ENABLED})('identify-{a['out']}')", timeout=5000)
     assert_sim(page)
     page.get_by_test_id(f"identify-{a['out']}").click()
@@ -293,6 +336,7 @@ def step_ladder_stale(page):
         page.get_by_test_id("routing-template-replace").click()
     page.wait_for_timeout(300)
     t = topo(page)["stored"]
+    ensure_armed(page)
     page.wait_for_function(f"() => ({ENABLED})('ladder-start')", timeout=15000)
     page.get_by_test_id("ladder-start").click()
     try:
@@ -344,7 +388,11 @@ def main():
             except SystemExit:
                 raise
             except Exception as e:
-                check(f"{step.__name__}: completed", False, f"{type(e).__name__}: {str(e)[:220]}")
+                import traceback
+                where = [f"{fr.lineno}:{fr.line}" for fr in traceback.extract_tb(e.__traceback__) if fr.filename.endswith("routing_checks.py")][-1:]
+                msg = str(e).split("Call log:")[0].strip()[:160]
+                waiting = [l.strip() for l in str(e).splitlines() if "waiting for" in l][:1]
+                check(f"{step.__name__}: completed", False, f"{type(e).__name__}: {msg} at {where} {waiting}")
         check("no uncaught page errors", not errors, "; ".join(errors[:2]))
         browser.close()
     failed = [r for r in results if not r[1]]
