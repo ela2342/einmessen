@@ -8,6 +8,7 @@ import { PlotStack } from '../plot/stack.js';
 import { FREQ_PRESETS } from '../plot/data.js';
 import { num, hhmm } from '../format.js';
 import { subscribeLive, limitedBands, splLabels } from '../services/live.js';
+import { engine } from '../services/engine.js';
 import { chClass } from '../state/selectors.js';
 
 const SLOTS = ['ls', 'leq', 'peak'];
@@ -92,7 +93,27 @@ export function Dock() {
   const ctx = useMemo(() => contextFor(store.get()), [ctxKey]);
   const micCal = useStore((s) => (s.micCal && s.session && s.micCal.id === s.session.setup.micCalId ? s.micCal : null));
   useEffect(() => { const l = services.live; if (l && l.setMicCal) { try { l.setMicCal(micCal || null); } catch { /* cal is display-only */ } } }, [micCal, live && live.source]);
-  const stimulus = useStore((s) => (s.measure.phase === 'playing' || s.measure.phase === 'countdown' ? s.measure.monitor?.stimulus : null));
+  const runStimulus = useStore((s) => (s.measure.phase === 'playing' || s.measure.phase === 'countdown' ? s.measure.monitor?.stimulus : null));
+  // UX R4: the playing output's "output (digital)" line also for pink programs (level check, identify, ladder steps)
+  const pinkKey = useStore((s) => {
+    const pl = s.audio.playing;
+    if (!pl || !['levelCheck', 'identify', 'ladder'].includes(pl.kind)) return null;
+    const cur = pl.kind === 'ladder' ? s.ladder?.current : null;
+    const out = cur ? cur.out : pl.outs[0];
+    const lvl = cur ? cur.levelDbfs ?? (s.ladder?.steps || [])[cur.step] : pl.levelDbfs;
+    const ch = (s.session?.setup?.channels || []).find((c) => c.out === out);
+    return Number.isFinite(lvl) ? `${out}|${lvl}|${ch?.stimulusHpHz ?? ''}` : null;
+  });
+  const [eng, setEng] = useState(null);
+  useEffect(() => { engine().then(setEng).catch(() => {}); }, []);
+  const pinkStimulus = useMemo(() => {
+    if (!pinkKey || !eng || !eng.programSpectrum || !eng.pinkProgram) return null;
+    const [out, lvl, hp] = pinkKey.split('|');
+    try { return eng.programSpectrum(eng.pinkProgram({ out: Number(out), levelDbfsRms: Number(lvl), durationS: 2, stimulusHpHz: hp ? Number(hp) : null })); } catch { return null; }
+  }, [pinkKey, eng]);
+  const stimulus = runStimulus || pinkStimulus;
+  // UX R4: the pre-roll ambient of the current run as a dashed grey reference (first block event)
+  const ambient = useStore((s) => (s.measure.phase === 'playing' || s.measure.phase === 'analysing' ? s.measure.monitor?.ambient : null));
   const channels = useStore((s) => s.session?.setup?.channels || []);
   // live lane: mic RTA as delivered (calibrated in the worker after setMicCal, architecture §13.1) + output lines
   const livePanels = useMemo(() => {
@@ -106,6 +127,11 @@ export function Dock() {
         s.push({ id: 'mic-peak', role: 'peak-hold', channelRole: 'mic', source: 'live', x: rta.fHz, y: pk, label: 'peak hold' });
       }
     }
+    if (ambient && ambient.fHz) {
+      // same scale as the mic trace: calibrate the uncalibrated ambient exactly when the live RTA is calibrated
+      const y = rta && rta.calibrated && micCal && eng && eng.display ? eng.display.applyCal({ db: ambient.dbfs }, ambient.fHz, micCal).db : ambient.dbfs;
+      s.push({ id: 'ambient', role: 'ambient-ref', channelRole: 'noise', source: 'live', x: ambient.fHz, y, label: 'ambient (pre-roll)' });
+    }
     const overlays = limitedBands(rta);
     if (stimulus) {
       const seen = new Map();
@@ -118,7 +144,7 @@ export function Dock() {
       }
     }
     return s.length ? [{ id: 'live', kind: 'mag', height: 1, window: 60, unit: 'dBFS', series: s, overlays }] : [];
-  }, [live && live.rta, stimulus]);
+  }, [live && live.rta, stimulus, ambient, micCal, eng]);
   const panels = useMemo(() => (ctx ? [{ id: 'ctx', kind: 'mag', height: 1, window: 30, series: ctx.series }] : []), [ctx]);
   if (!hasSession) return null;
   const setSize = (v) => { setUi({ dockSize: v }); services.db && services.db.setSetting('dockSize', v); };

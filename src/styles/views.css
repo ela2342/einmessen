@@ -190,8 +190,9 @@ kbd.micro { font-family: var(--font-num); font-size: 9.5px; color: var(--text-mi
 .rm-driver { display: grid; grid-template-columns: 52px 1fr; gap: 2px var(--sp-2); align-items: center; padding: 3px 0; }
 .rm-driver .dim { grid-column: 2; }
 .convergence { display: flex; flex-direction: column; gap: 2px; }
-.conv-row { display: flex; align-items: center; gap: var(--sp-2); min-height: 24px; flex-wrap: wrap; }
-.conv-cell { font-size: var(--fs-small); color: var(--text-dim); min-width: 150px; }
+/* one aligned table: driver chip | b1 | b2 | b3 | label; columns shrink instead of wrapping into the next row */
+.conv-row { display: grid; grid-template-columns: 44px repeat(var(--conv-blocks, 3), minmax(0, 1fr)) max-content; align-items: center; gap: var(--sp-2); min-height: 24px; }
+.conv-cell { font-size: var(--fs-small); color: var(--text-dim); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* UX S3: expandable metadata values */
 .meta-toggle { background: transparent; border: 0; padding: 0; color: var(--text-dim); cursor: pointer; font: inherit; text-align: left; }
 .meta-toggle:hover { color: var(--text); }

@@ -22,8 +22,10 @@ export function MicMeter() {
   if (!open) return html`<div class="meter off" data-tip="ctl.mic-meter" tabindex="0"><span class="dim small">Mic meter: open audio first.</span></div>`;
   const liveFresh = lv && Date.now() - lv.at < 1000;
   const rms = liveFresh ? lv.rmsDbfs : m ? m.rmsDbfs : -120;
-  const peakReal = kind === 'webaudio' || kind === 'mock';
-  const peak = peakReal && m ? m.peakDbfs : NaN;
+  // peak: the live pipeline's unweighted ~100 ms sample peak (every adapter); the adapter meter only as a fallback
+  const livePeak = liveFresh && Number.isFinite(lv.peakDbfs) ? lv.peakDbfs : null;
+  const peakReal = livePeak !== null || kind === 'webaudio' || kind === 'mock';
+  const peak = livePeak !== null ? livePeak : peakReal && m ? m.peakDbfs : NaN;
   const nowT = Date.now();
   if (Number.isFinite(peak) && (peak > peakHold.current.v || nowT - peakHold.current.at > 1500)) peakHold.current = { v: peak, at: nowT };
   const lo = -90, hi = 0, pos = (v) => `${(100 * (Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo)).toFixed(2)}%`;

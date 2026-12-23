@@ -103,7 +103,7 @@ function Convergence({ mo, chans, B, learning }) {
       const evs = cells.map((b) => mo.blocks.find((x) => x.block === b)?.perDriver?.[key] ?? null);
       const lastIdx = evs.reduce((a, e, i) => (e ? i : a), -1);
       const lab = lastIdx >= 0 ? interimLabel({ block: lastIdx + 1, deltaDb: evs[lastIdx].deltaDb }, B) : null;
-      return html`<div class="conv-row" key=${key}><span class=${`chip ch ${chClass(c.role)}`}>${c.name}</span>
+      return html`<div class="conv-row" key=${key} style=${`--conv-blocks:${B}`}><span class=${`chip ch ${chClass(c.role)}`}>${c.name}</span>
         ${cells.map((b, i) => { const e = evs[i]; const tr = e && i > 0 && evs[i - 1] ? q10Trend(evs[i - 1].q10Db, e.q10Db, b) : null;
           return html`<span class="conv-cell num" data-tip="metric.block-delta" tabindex="0" data-tip-value=${tr ? tr.hint : undefined}>b${b} ${e ? html`${Number.isFinite(e.deltaDb) ? `Δ ${num(e.deltaDb, 1)} dB` : 'Δ —'} · Q10 ${Number.isFinite(e.q10Db) ? num(e.q10Db, 0) : '—'} ${tr ? tr.arrow : ''}` : '…'}</span>`; })}
         ${lab ? html`<span class=${`status ${lab.cls}`} data-tip=${lab.key === 'unsettled' ? 'term.unsettled' : 'term.convergence'} tabindex="0"

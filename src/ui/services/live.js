@@ -51,7 +51,7 @@ export function subscribeLive(adapter, cb, { now = () => Date.now(), weighting =
     });
     // the live RTA arrives already calibrated when a cal is set (calibrated + micCalSha): plot as source 'live', never applyCal
     const offR = live.subscribe({ layer: 'rta', bands: 3, weighting: 'Z', averaging: 'S', peakHold: true }, (e) => { rta = e; emit(); });
-    const offM = live.subscribe({ layer: 'slm', weighting: 'Z', timeWeighting: 'F' }, (e) => { meter = { rmsDbfs: e.levelDbfs, at: Date.now() }; emit(); });   // receipt time (e.at is engine time in s)
+    const offM = live.subscribe({ layer: 'slm', weighting: 'Z', timeWeighting: 'F' }, (e) => { meter = { rmsDbfs: e.levelDbfs, peakDbfs: Number.isFinite(e.peakRecentDbfs) ? e.peakRecentDbfs : null, at: Date.now() }; emit(); });   // receipt time (e.at is engine time in s)
     return {
       unsubscribe: () => { offS(); offR(); offM(); },
       reset: () => { live.reset('slm'); live.reset('rta'); since = now(); peak = null; return null; },   // the dock reset also clears the RTA peak hold

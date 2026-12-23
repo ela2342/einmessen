@@ -68,3 +68,22 @@ test('subscribeLive passes the weighting/time setting to the engine SLM', () => 
   subscribeLive(adapter, () => {}, { weighting: 'C', time: 'F' });
   assert.deepEqual([specs[0].weighting, specs[0].timeWeighting], ['C', 'F']);
 });
+
+test('UX R4: programSpectrum of a pink program gives the dock its output line (≈ L − 14.9 dB per band)', async () => {
+  let eng = null; try { eng = await import('../../../src/engine/index.js'); } catch { return; }
+  if (!eng.programSpectrum) return;
+  const sp = eng.programSpectrum(eng.pinkProgram({ out: 1, levelDbfsRms: -45, durationS: 2 }));
+  const b = sp[1] || sp['1'];
+  assert.ok(b && b.fHz.length === 31);
+  const mid = b.dbfs[Math.floor(b.dbfs.length / 2)];
+  assert.ok(Math.abs(mid - (-45 - 14.9)) < 2, `mid band ${mid}`);
+});
+
+test('BUG-021: the live meter carries the ~100 ms sample peak (peakRecentDbfs) for every adapter', () => {
+  const subs = {};
+  const live = { attach() {}, subscribe: (spec, cb) => { const k = spec.layer === 'slm' && spec.weighting === 'Z' ? 'meter' : spec.layer; subs[k] = cb; return () => {}; }, reset() {} };
+  const got = [];
+  subscribeLive({ raw: {}, engine: { createLive: () => live } }, (x) => got.push(x));
+  subs.meter({ levelDbfs: -40, peakRecentDbfs: -28 });
+  assert.equal(got.at(-1).meter.peakDbfs, -28);
+});

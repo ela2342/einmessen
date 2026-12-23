@@ -129,6 +129,7 @@ test('sim run delivers prepare + block events into measure.monitor (D-040)', { s
   assert.ok(mo.stimulus && Object.keys(mo.stimulus).length === 3, 'stimulus per output');
   assert.ok(mo.blocks.length >= 1, 'block events');
   assert.ok(mo.grid && mo.grid.length > 10, 'grid from block 1');
+  assert.ok(mo.ambient && mo.ambient.fHz && mo.ambient.dbfs && mo.ambient.calibrated === false, 'UX R4: pre-roll ambient from block 1');
   const b = mo.blocks.at(-1);
   assert.ok(b.perDriver['0'] && b.perDriver['0'].magDb.length === mo.grid.length);
   await bridge.close();

@@ -210,7 +210,7 @@ export function createMeasureService({ store, audio, db, toast, getEngine, getLa
           // D-040 interim contract (architecture §3.4): display only, never stored
           if (p.type === 'prepare') { setMonitor((mo) => ({ ...mo, stimulus: p.stimulusSpectrum })); return; }
           if (p.type === 'block') {
-            setMonitor((mo) => ({ ...mo, grid: p.grid?.fHz ? p.grid.fHz : mo.grid, driftPpm: p.driftPpm ?? mo.driftPpm,
+            setMonitor((mo) => ({ ...mo, grid: p.grid?.fHz ? p.grid.fHz : mo.grid, driftPpm: p.driftPpm ?? mo.driftPpm, ambient: p.ambientSpectrum || mo.ambient || null,
               blocks: [...mo.blocks, { block: p.block, blocks: p.blocks, status: p.status, perDriver: p.perDriver, at: Date.now() }] }));
             return;
           }
