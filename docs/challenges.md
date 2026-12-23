@@ -1321,3 +1321,31 @@ chain check **destruction protections**, not comfort.
   - **CW-4 (low) Spacing start-to-start:** `time.sleep(a.watch)` comes **after** the check, so the effective spacing = check duration + interval (with a full snapshot over many FX parameters that can exceed 20 s, which with CW-2's 30 s stale limit
     gives spurious stops; fail-safe but annoying). Measure the spacing start-to-start.
   - **CW-5 (low):** clear the attestation on SIGTERM/SIGHUP as well (not just Ctrl-C), and a single-instance lock (`fcntl.flock`) against two watch processes that share the same `.tmp` path (torn JSON → the engine refuses it, fail-safe).
+- **CW-1/4/5 resolved (QE, 2026-12-23):** `--watch` is always light (no chunk/param scan), full only via `--check`; start-to-start spacing with a warning; SIGTERM/SIGHUP/Ctrl-C → `clear_go` (`_Stop` from `BaseException`, not swallowed by
+  "can't read"); `fcntl.flock` single instance, unique tmp names ✓.
+  **Timing (measured: light ≈ 12.5 s, full ≈ 16.9 s):** the age of an attestation seen by the engine is up to **spacing + check duration** (`takenAt` at the start of the snapshot) ≈ 20 + 12.5 = **32.5 s > 30 s**, so spurious
+  stops (fail-safe, but the ladder becomes unreliable). **AD decision: don't loosen the stale limit, shrink the light set** (CW-6): light only reads what can change **level or path** (per track `D_VOL`, `B_MUTE`, `B_PHASE`,
+  `I_FXEN`, per FX only `TrackFX_GetEnabled`/`GetOffline` (no names/params), sends/receives/hw outs `D_VOL`/`B_MUTE`, master `D_VOL`, monitoring-FX count + enabled, play state, `GetAudioDeviceInfo`), roughly 100 instead of ~400 round trips
+  → expected ≈ 3 s; spacing 15 s → max. age ≈ 18 s, well below 30 s. FX parameter changes (e.g. a ReaEQ boost) remain the job of the full check while silent (before every click/between programs), plus the acoustic watchdog (+10 dB)
+  and `chain-gain-changed` (+3 dB) during a program.
+- **CW-6 resolved (QE, checked 2026-12-23):** light set exactly the agreed list, `light_view()` projects the reference onto the same fields (selftest: field set + no mutation), measured **≈ 4.3 s** per light check (before 12.5 s); spacing ≤ 15 s →
+  max. age ≈ 19 s < 30 s ✓. On the real REAPER: PlayState 1 (the owner was playing) → correct NO-GO, no file ✓; the QE then deliberately ran no further checks. **Chain tool, §46 completely closed.**
+
+## 48. E-70c implementation (EC-1…EC-3, AG-2/AG-3) + CL-1/CL-2, review 2026-12-23 (working tree, in flux)
+
+On the worker's five points:
+1. **EC-2 without a 10 s hold:** immediate **stop** (`noisy-room`, slopeCheck `holding`) when the correlation peak is lost under noisy-room, instead of holding: **stricter than specified, accepted.** Before the first peak the ramp rises without a slope check to at most −40
+   (then `ladder-no-signal`); acceptable, because a "too loud" chain shows a correlation peak early and then the correlation slope applies.
+2. **Mains identity rule `D ≤ 0 dB` (sub `≥ +10`):** catches the EC-1 cases (main/tweeter on the sub output: D ≈ −1 dB ≪ +10 → refused; sub on a mains output: D ≥ +10 > 0 → refused). A main with a strong bass boost could be refused
+   falsely (fail-safe). The AE's ruling is pending; from the AD side OK.
+3. Watchdog trip → reported as `sudden-onset`: classification only, trip/disarm unchanged ✓.
+4. **Presence reference from the caller buffers × the adapter's copy of the envelope:** analysis only, never output ✓. Note: the caller buffers are bit-identical to the regenerated ones (SP-2) but **without** the preamble; a mismatch would only lead to a
+   false "no signal" (fail-safe). Cleaner: build the reference from the governor-checked program the adapter is playing (low).
+5. **AG-2:** `gainChangedOuts` only while armed and only for outputs of this ladder, recorded only as `referenceInvalidated` (AG-3) ✓; several outputs at once are fine (each one an explicit choice). AG-1 static check
+   (`qe-strictramp-static.test.js`: `gainChangedOuts`/amp-gain control with the `qe-allow-gainchange` pragma, exactly one onClick in `src/ui`) present, **still a todo** in the AD run (the UI control isn't there yet).
+- CL-1 (end by capture id) and CL-2 (sim task-stable clock): code present.
+
+**Test state (AD runs, the tree changed between two runs):** full run: unit 531/534 (3 todo), sim 146/150 with 2 fails in `e70c-qe.test.js` (4)/(5); a few minutes later the file itself was changed ((4) accepts
+`noisy-room`, (5) is a todo: "EC-2 slope under modulated noise: ladder-nonlinear", **a fail-safe stop**, not a wrong pass); a targeted re-run then showed 2 **other** fails (`capture-lead.test.js` "D1 reproduced", a new v1.51 noisy-room
+test). **No green evidence on a stable state.** Verdict: the E-70c safety design in the code is OK; **sign-off only after a stable, green run** (worker-engine + QE report "tree stable"). Open from the AD view: (5) is a **functional** gap
+(a normal chain fails with modulated room noise), not a safety gap.

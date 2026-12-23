@@ -11,11 +11,13 @@
 - Main L is only +8 dB above the room noise at -35 dBFS (a low margin for a measurement).
 - The QE is filing the defects from the run (the capture gap on the live path is the main one); I'll enter them as they arrive.
 
+**Safety limits now (D-056, D-057, D-058; engine-spec v1.50).** Strict cap: -35 dBFS RMS until the D-056/E-90 implementation lands and the AD review passes, then -20 dBFS RMS (peak <= level + 14.1, absolute -5.9; above -35 only with a fresh D-018 chain attestation). No file, setting or URL can raise any limit (D-058). Owner-rig tops: `protectionHpHz` 100 Hz, confirmed (UI control: BUG-060). Thermal: -20 dBFS via the REAPER Tops reference is about 0.56 W, about 11 dB below Pe_max 7 W (source: `docs/project/rig-facts-from-mugge.md`, AE ruling, and D-056/D-058).
+
 **Defects open and relevant.** BUG-056 (high, worker-engine: live capture-gap at the ladder hold window; 800 frames = 16.7 ms late; blocks the live ladder), BUG-057 (medium, a capture-gap shows no cause), BUG-058 and BUG-059 (low, UI texts). BUG-053 (Close audio) and BUG-052 (explicit output choice) verified live. BUG-054 part 1 (STOP top-left, visible and uncovered at every size, zoom and state) is verified by the QE's `stop_matrix` (589/664, no open STOP findings); the step-nav overflow stays open (BUG-050). BUG-053 and BUG-054 no longer block a resumed live run: the blocker is BUG-056. Also open: BUG-051 (mic-permission step; could not be exercised live, fixed with verification pending), BUG-055 (48 kHz only on the live adapter, against D-035), BUG-050, BUG-038 and low items. For BUG-051..053 and BUG-054 part 1 fixes are in the commit log; QE verification has not been reported to me, so they stay open in `defects.md`.
 
 **What is verified.** Unit, sim and e2e suites were green at the last QE reports (see `tests/reports/`); the safety path (RT-1..RT-6, TG-1..TG-3, VS-1, the gradual ramp D-050) held in the muted pass. Acceptance criteria verified for US-001..US-005: 44 of 68 (QE audit and sweep, sim only); US-010 2/16, US-012 9/11.
 
-**Next.** Fix BUG-056 (the live capture gap), then repeat the live ladder (Main L, Main R, Sub) with the owner present. D-052 dB SPL readings, D-054 tooltips and the T4-W tap harness follow.
+**Next.** Fix BUG-056 (the live capture gap) and BUG-060 (confirming the protection high-pass on every driver way, D-058 SAFE-3), then repeat the live ladder (Main L, Main R, Sub) with the owner present. D-052 dB SPL readings, D-054 tooltips and the T4-W tap harness follow.
 
 **Blocked on you.**
 1. GitHub: the repo ela2342/einmessen does not exist and all tokens are invalid. Create it or run `gh auth login`; then the 145 commits can be pushed.
@@ -98,6 +100,7 @@ Acceptance criteria (verified / total; QE audit and verification sweep of 2026-1
 |---------|---------|-------|-------|
 | GitHub repo ela2342/einmessen does not exist; all gh/keychain tokens are invalid. Owner must create the repo or run `gh auth login`. 145 local commits (HEAD 5b275c6) are waiting for a push. | Push of any commit | Owner (Gabriela) | 2026-12-22 |
 | BUG-056 (HIGH, worker-engine): live capture-gap at the ladder hold window (800 frames late); aborts the live ladder | resuming the live ladder over the speakers | worker-engine | 2026-12-23 |
+| BUG-060 (HIGH, worker-ui): no UI control to set and confirm `protectionHpHz` on a full-range or mid driver (the confirm control exists only for way 'high'); prerequisite for the next live run (D-058 SAFE-3); the owner rig cannot be set up through the UI | next live run, `owner_rig.py` e2e fixture | worker-ui | 2026-12-23 |
 | Live comparison AC of US-004 needs owner (REW measurement + mic placement) | US-004 live AC | Owner | 2026-12-22 |
 | D-024: no arbitrary page code during live sessions (procedural, closes the SP-1 residual risk) | All live tests | All agents | 2026-12-22 |
 
@@ -121,7 +124,7 @@ Collection point (D-044): each entry with a recommendation; nothing blocks on th
 | GitHub repo ela2342/einmessen | waiting | Owner | See blockers |
 | REW data `~/hacks/rew-api/design/irs.npz` | available | - | US-003, US-004 |
 | rew-api `scripts/design_fir.py`, `design/METHOD.md` | available | - | US-003 reference |
-| BlackHole / REAPER setup for live tests | available (owner-configured) | Owner | D-007 limits: pink noise only, max -35 dBFS RMS, channels 1-3 |
+| BlackHole / REAPER setup for live tests | available (owner-configured) | Owner | D-007 limits: pink noise only, channels 1-3; level cap: strict cap -35 dBFS RMS until the D-056/E-90 implementation lands and the AD review passes, then -20 dBFS RMS (peak <= level + 14.1, absolute -5.9; above -35 only with a fresh D-018 chain attestation) |
 | REW measurement + mic placement by the owner | waiting | Owner | Blocks only the live-comparison AC of US-004 (not possible autonomously under D-007); offline comparison unaffected |
 | mugge US-121, US-160, US-171, F-037 | not needed now | Owner | US-006 only (deferred per D-029) |
 
@@ -177,6 +180,9 @@ Collection point (D-044): each entry with a recommendation; nothing blocks on th
 - D-054: Every abbreviation and unit in the UI gets a tooltip that spells it out, explains it in plain language and explains compound parts (tightens D-038); sequence: UX audit, worker-ui wiring after the live run, QE coverage test (US-002 criterion)
 - D-053: One read-only REW query (`GET /audio/input-cal`, once, after the AD's review) for the Sens Factor sign (E-80); any further REW calls need a new decision
 - D-055: The owner accepts the REAPER Tops +0.65 dB above the D-018 reference for this live session only (Sub at the reference); everything else keeps the D-018 rule
+- D-056: The strict cap rises from -35 to -20 dBFS RMS per channel (digital); the margin stays in REAPER. Unchanged: pink/multi-noise only, channels 1-3, the gradual ramp (D-050), strictRamp for agents, the acoustic watchdog, the absolute mic limits (peak -10 / RMS -25 dBFS at the mic, now the binding acoustic limit). Amendments (AD sections 43/45): the read-only REAPER chain check runs right before every program above -35 dBFS (a GO is valid about 60 s); the ladder climbs only as high as the AE's margin above the room needs; the level part of the owner-unlock file is removed
+- D-057: The new approved REAPER reference is the current REAPER state (owner: "Yes, current state"); an exact match to the approved reference is the only GO above -35 dBFS; the old reference file is kept for history; the engine's reference fingerprint is updated in the same change (AD review)
+- D-058: The owner-unlock path is removed entirely: no file, setting or URL can change the strict policy; the preflight still requires `local/safety-unlock.json` to be absent; per-driver Pe_max/sensitivity and the tops HP are engine-held topology data with a confirmed flag (SAFE-2); SAFE-3 before the next live run (confirming the protection high-pass on every driver way, BUG-060)
 
 ## History (moved from earlier status updates, 2026-12-22 to 2026-12-23)
 

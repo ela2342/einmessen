@@ -1005,3 +1005,16 @@ Critical and high defects block DoD.
 
 **Description:** The tooltip says the level rises in 2 s steps, while E-70 (a continuous 0.6 dB/s ramp), which is in the same tooltip a line below, says otherwise.
 
+## BUG-060: No UI control to set and confirm protectionHpHz on a full-range or mid driver (2026-12-23)
+
+**Severity:** high (prerequisite for the next live run, D-058 SAFE-3)
+**Status:** open
+**Found in:** `src/ui/components/speakers.js` (the StimConfirm control, "confirm: manufacturer's minimum crossover?")
+**Affects:** US-002 (routing editor), US-001 (safety: tweeter protection); blocks setting up the owner rig through the UI and the e2e fixture `tests/e2e/owner_rig.py`
+**Found by:** quality-engineer (via team-lead)
+**Owner:** worker-ui
+
+**Description:** The StimConfirm control appears only for way 'high'. The AE's v1.49/v1.50 rule needs it for every way: the owner-rig tops need `protectionHpHz` 100 Hz, confirmed, and a set-but-unconfirmed value must refuse arming ('protection-unconfirmed'). Without the control the owner rig cannot be set up through the UI, and `tests/e2e/owner_rig.py` cannot follow.
+
+**Expected:** the same confirm flow for full, mid and low drivers, plus a visible "confirmed" state.
+

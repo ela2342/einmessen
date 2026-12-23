@@ -293,6 +293,10 @@ required')`; programs ≤ −35 are unaffected. Two sources:
     30 s, it stops the program with the normal 50 ms ramp-down and `'chain-attestation-lost'` — so a fader raise mid-ladder
     stops output within ≤ 25 s, not only at the next start. `light` is never accepted for a start. (Operator attestations
     have no follow-up; they cover only the start they were made for.)
+  - **Timing budget (QE measurement, 2026-12-23):** full check ≈ 17 s (only while silent; `takenAt` = snapshot *start*, so a
+    full GO is ≈ 17 s old when written → ≈ 43 s of the 60 s start window remain); light check ≈ 4.3 s (AD CW-6 minimal set),
+    run with `--watch 15` → follow-up age ≤ ≈ 19 s against the 30 s staleness limit. Any harness change that pushes the
+    light age past ~25 s needs a re-check of these margins.
   - **Granularity:** per *program start*, not per click — a ladder (~132 s, several channel programs) or a multi-step run
     needs a fresh attestation before every program above −35. The harness therefore runs a read-only re-attest loop during
     a live session (a new snapshot + nonce at least every 20 s), which the AD reviews with the harness. No page code is written

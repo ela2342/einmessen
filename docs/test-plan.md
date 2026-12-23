@@ -389,6 +389,10 @@ are proven on the real adapter, rendered into a tap, before anything reaches a d
       - During playback: `--watch ≤ 20 --light`, without the chunk read or FX param scan (avoids REAPER CPU spikes). Light GOs are only follow-ups; the engine re-reads every ≤ 5 s and stops on NO-GO or > 30 s.
     - **Why (AE, rig-facts-from-mugge.md):** −20 dBFS pink at the REAPER Tops reference ≈ 0.56 W into the tops (≈ 11 dB below their 7 W). With REAPER bypassed it would be ≈ 270 W, which destroys them. The attested chain state is the primary protection, together with D-026 (BlackHole only).
     - Note: "quieter than the reference" is NOT a GO for the attestation, because a changed chunk hash can hide automation. The owner retakes the reference for a new rig state (D-028, owner decision).
+9d. **Tops protection (D-058 / SAFE-3, AE v1.48/v1.49):**
+    - read only, after arming: `governor.requiredHpByOutput()` must show ≥ 100 Hz (AE v1.50, = XO/2; owner: tops only above 200 Hz) on the tops' outputs (owner rig: outs 1/2), otherwise no sound. How it is read without page code (D-024) follows the field the engine/UI exposes; until then the Inspector/stim-HP display is the source.
+    - A driver with protectionHpHz set but unconfirmed must refuse arming ('protection-unconfirmed').
+9e. **Live report statement (AD, D-024):** the report states explicitly that no page-code writes (browser_evaluate changing state, engine imports or calls) happened during live sound. Only chained read-only reads are listed, with their purpose.
 9b. **Amplifier-gain reference intact (AD §40 AG-1/AG-3):**
     - agents never click "I changed the amplifier gain" (CLAUDE.md);
     - every ladder result of an agent run must have **no `referenceInvalidated`** field, read read-only from the result or the ladder display. If one is present → no further sound, report.
