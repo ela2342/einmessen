@@ -11,6 +11,7 @@ export const SCHEMA_VERSIONS = Object.freeze({
   designResult: 1,
   session: 1,
   micCal: 1,
+  trace: 1,
 });
 
 export const STIMULUS_VERSION = 1;

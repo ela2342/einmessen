@@ -14,6 +14,7 @@ export const ID_REFERENCES = Object.freeze({
     'result.params.measurementIds[]', 'result.params.micCalId', 'result.micCal.id']),
   micCals: Object.freeze(['id']),
   profiles: Object.freeze(['id', 'sourceDesignId']),
+  traces: Object.freeze(['id', 'sessionId']),                        // §14: driverId / positionId are session-scoped (not remapped)
 });
 
 /** @typedef {Object} Session see architecture §6. */
@@ -429,4 +430,54 @@ export function topologyFromChannels(channels = [], timingRefOut = null, legacy 
   const ref = t.drivers.find((d) => d.out === timingRefOut);
   t.timingRefDriver = ref ? ref.id : '';
   return legacyFixRefs(t);
+}
+
+// ------------------------------------------------------------------------------------------------------------------
+// Reference traces (architecture §14 "Persistence"): RTA / live-TF snapshots in their own IDB store `traces`. Display only:
+// never a take, never in a design or verify result.
+
+export const TRACE_KINDS = Object.freeze(['rta', 'livetf']);
+/** Points of the finest allowed display grid: 1/48 oct, 20 Hz…20 kHz (logGrid(20, 20000, 48)). */
+export const TRACE_MAX_POINTS = Math.floor(Math.log2(20000 / 20) * 48 + 1e-9) + 1;
+export const TRACES_PER_KIND_MAX = 8;
+
+/**
+ * { schemaVersion, id, sessionId, kind: 'rta'|'livetf', name ≤ 64, at (ISO), source: { layer, bands?, weighting?, averaging?,
+ *   driverId?, out?, positionId? }, fHz, db, phaseDeg?, coherence?, resolutionLimited? (Float32Array, equal length,
+ *   ≤ TRACE_MAX_POINTS; fHz finite, > 0, ascending; the others may hold NaN/−∞ = blank), calibrated, micCalSha, hidden }
+ */
+export function validateTrace(t) {
+  const c = new Checker();
+  if (!c.obj(t, 'trace')) return c.result();
+  c.num(t.schemaVersion, 'schemaVersion', { min: SCHEMA_VERSIONS.trace, max: SCHEMA_VERSIONS.trace });
+  c.str(t.id, 'id'); if (t.id === '') c.fail('id', 'must not be empty');
+  c.str(t.sessionId, 'sessionId'); if (t.sessionId === '') c.fail('sessionId', 'must not be empty');
+  c.oneOf(t.kind, TRACE_KINDS, 'kind');
+  if (c.str(t.name, 'name') && (t.name.length > 64 || t.name.trim() !== t.name || !t.name)) c.fail('name', 'non-empty, trimmed, ≤ 64 characters');
+  if (!isIsoDate(t.at)) c.fail('at', 'expected an ISO 8601 date string');
+  if (c.obj(t.source, 'source')) {
+    const s = t.source;
+    c.str(s.layer, 'source.layer');
+    if (s.bands !== undefined) c.num(s.bands, 'source.bands', { int: true, min: 1, max: 48 });
+    if (s.weighting !== undefined) c.oneOf(s.weighting, ['A', 'C', 'Z'], 'source.weighting');
+    if (s.averaging !== undefined && !(typeof s.averaging === 'string' || (typeof s.averaging === 'number' && Number.isFinite(s.averaging))))
+      c.fail('source.averaging', 'a string or a finite number');
+    if (s.driverId !== undefined) c.str(s.driverId, 'source.driverId', { nullable: true });
+    if (s.out !== undefined) c.num(s.out, 'source.out', { int: true, min: 0, nullable: true });
+    if (s.positionId !== undefined) c.str(s.positionId, 'source.positionId', { nullable: true });
+  }
+  let n;
+  if (c.f32(t.fHz, 'fHz')) {
+    n = t.fHz.length;
+    if (n < 1 || n > TRACE_MAX_POINTS) c.fail('fHz', `1…${TRACE_MAX_POINTS} points (≤ the 1/48-oct grid)`);
+    for (let i = 0; i < n; i++) if (!(Number.isFinite(t.fHz[i]) && t.fHz[i] > 0 && (i === 0 || t.fHz[i] > t.fHz[i - 1]))) { c.fail('fHz', 'finite, > 0 and strictly ascending'); break; }
+  }
+  c.f32(t.db, 'db', n !== undefined ? { length: n } : {});
+  for (const k of ['phaseDeg', 'coherence', 'resolutionLimited']) if (t[k] !== undefined && t[k] !== null) c.f32(t[k], k, n !== undefined ? { length: n } : {});
+  if (t.kind === 'rta' && (t.phaseDeg != null || t.coherence != null)) c.fail('kind', 'an rta trace has no phase/coherence');
+  c.bool(t.calibrated, 'calibrated');
+  if (t.micCalSha !== null && (typeof t.micCalSha !== 'string' || !/^[0-9a-f]{64}$/.test(t.micCalSha))) c.fail('micCalSha', 'lowercase hex SHA-256 or null');
+  if (t.calibrated === true && t.micCalSha === null) c.fail('micCalSha', 'a calibrated trace names its cal');
+  c.bool(t.hidden, 'hidden');
+  return c.result();
 }
