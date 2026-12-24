@@ -262,8 +262,21 @@ def snapshot(r, light=False):
 META = ("takenAt", "takenBy", "approvedByOwner", "authorisedVia", "approvalNote")
 
 
+class _Missing:
+    """A key absent on one side (AD §60 WS-2): never equal to anything, also not to None — a field the current code reads but
+    the reference lacks (schema drift) is always a difference → NO-GO."""
+    def __eq__(self, other): return False
+    def __ne__(self, other): return True
+    def __repr__(self): return "<missing>"
+    __hash__ = None
+
+
+MISSING = _Missing()
+
+
 def diff(ref, cur, path=""):
-    """List of differences (path, reference, current); metadata and EXEMPT paths excluded."""
+    """List of differences (path, reference, current); metadata and EXEMPT paths excluded. A key present on only one side is a
+    difference (shown as <missing>), whatever its value."""
     out = []
     if path and any(fnmatch.fnmatchcase(path, p) for p in EXEMPT):
         return out
@@ -271,7 +284,7 @@ def diff(ref, cur, path=""):
         for k in sorted(set(ref) | set(cur)):
             if not path and k in META:
                 continue
-            out += diff(ref.get(k), cur.get(k), f"{path}.{k}" if path else k)
+            out += diff(ref.get(k, MISSING), cur.get(k, MISSING), f"{path}.{k}" if path else k)
     elif isinstance(ref, list) and isinstance(cur, list) and len(ref) == len(cur):
         for i, (a, b) in enumerate(zip(ref, cur)):
             out += diff(a, b, f"{path}[{i}]")

@@ -1608,3 +1608,46 @@ The QE's points:
 - **RD-2 (medium, blocks the first watch session above −35):** the light set lacks **I_RECARM / I_RECMON**, which the full set reads (l.143). Input monitoring is a signal path. If a second track with the BlackHole input is armed and monitored mid-session, the einmessen signal reaches the outputs twice, about +6 dB coherent, and the light check stays GO. I_RECINPUT alone doesn't catch this, because that input may already be set and unchanged. The selftest fixture even sets `I_RECMON: 1`, and `light_view` drops it. Fix: add both to LIGHT_TRACK (2 getters per track).
 - **RD-3 (low):** **I_PANMODE** (pan law) changes the level by up to a few dB on panned or stereo tracks. It is cheap, so add it too. I_SOLO and B_PHASE on sends can only lower the level or cancel, so they stay out.
 - Light-check time: the QE measures it at the next live session against the ≤ 20 s spacing (was ≈ 4.3 s). Accepted.
+
+## §59 RD-2/RD-3 and §57 NO-GO file re-review (QE, py tier PASS, re-run by the AD via tests/run.js)
+- **RD-2/RD-3 closed:** LIGHT_TRACK now has I_RECARM, I_RECMON and I_PANMODE. Receives are reduced to D_VOL/B_MUTE, with the routing fields read once on the sending side. That is sound, because every receive is some track's send and all tracks are enumerated.
+- **§57 closed for the harness side:**
+  - `write_nogo` uses tmp + `os.replace`. On any exception it runs `clear_go()` and removes the tmp file (NG-1).
+  - The file shape is exactly `{source, verdict, reasons, takenAt}` (NG-2).
+  - The NOGO_CODES are a closed list, and the selftest matches them against the engine's `CHAIN_NOGO_CODES` (NG-3).
+  - Each check runs `clear_go()` and then writes (NG-4). Watch stop writes `watch-stopped`.
+- **RD-4 (medium, blocks the first watch session above −35):** the light check reads the **master** only as D_VOL plus monitor FX. `chain_gain` itself models a path through master FX → master fader → master HW outs (chain_gain.py l.11). Three changes are missed:
+  - a master FX enabled mid-session (`TrackFX_GetEnabled` on the master's normal chain);
+  - master I_FXEN;
+  - a master HW out added or re-routed, for example onto USBStreamer 1 next to the direct track HW outs (doubled signal, or the Sub routed onto the tops).
+  This is the same class as RD-1/RD-2. Fix: read the master in the light check with `light_track(r, m)`, which gives its FX enable/offline, I_FXEN, routing and hwout. Track-only keys like I_RECINPUT that the master lacks are either skipped or read as-is. One "track's worth" of extra round trips. Then re-check the timing against the 30 s budget: 12 + light + 5; light was 9.3 s.
+- Timing margin note: 26.3 s of 30 s. If it is exceeded, the program stops (the CW-2 stale rule), so this costs availability, not safety. Accepted.
+- **Margin (team-lead question):** a late file costs availability only, because the 30 s stale rule makes the engine stop. The real margin is about 2.7 s: takenAt is stamped at the start of the check and truncated to whole seconds. After RD-4, re-measure the light time over a whole session (max/p95). If the max + 18 s exceeds 27 s, set WATCH_MAX_S to 10. A shorter interval needs no AD sign-off.
+- **RD-4 closed (QE, py 204; the AD re-ran py + static, both PASS):**
+  - the light check reads the master with `light_track(r, m, master=True)`: LIGHT_TRACK fields, FX enabled/offline, monitor FX instead of input FX, and the routing including the master HW outs with the route fields;
+  - `light_view` projects the reference's master the same way. The full snapshot reads the same keys for the master, so the reference has them;
+  - there is a test for each of the three cases.
+  - Re-timed light check: 9.8 s → 12 + 9.8 + 5 + 1 (takenAt truncation) = 27.8 s < 30. That is tight. It costs availability only, so WATCH_MAX_S 12 holds. Measure max/p95 over the first live session, and go to 10 if the max exceeds about 11 s.
+  **The light check has no open AD findings left.**
+
+## §60 What still blocks the first watch session above −35 (team-lead question, 2026-12-24)
+RD-4 is verified (above). WATCH_MAX_S 10 is fine: 10 + 9.8 + 5 + 1 = 25.8 s.
+Blockers. All of them fail safe (no GO, no sound), but each one stops the session:
+- **WS-1 (QE, high):** `REFERENCE = tests/live/reference/chain_reference.json` (chain_snapshot.py l.29) **does not exist**. Only `chain_reference.2026-12-22.json` does, and its sha256 `c1bb9cca…` matches `chainReferenceSha`. Every check ends in `no-reference`. A rename keeps the bytes, so the sha still holds, but the owner should see that the file the GO binds to is the one she approved.
+- **WS-2 (QE plus owner, high):**
+  - **The cause:** the approved 2026-12-22 reference predates the current snapshot code. In every entry (master and tracks) it lacks `I_FOLDERDEPTH`, and the tracks have no `recFx`.
+  - **Light check:** `light_view` does `t[k]` for k in LIGHT_TRACK, so it hits a KeyError on I_FOLDERDEPTH, which ends in chain-unreadable at best.
+  - **Full check:** the current snapshot gains keys the reference lacks, so it is NO-GO, unless diff ignores added keys. If it does ignore them, that is itself a finding: new fields would never be compared.
+  - **Why the tests missed it:** the py tests use synthetic fixtures and never the real reference. **Required:** a py test that loads the real reference file and runs `light_view` plus the full diff against a snapshot of the same state shaped like the current code.
+  - **Re-taking the reference:**
+    - it gives a new sha, so it needs the owner's approval (D-028) and an AD review;
+    - `chainReferenceSha` must be updated together with `chainReferenceGainDbByOut`, as a pair.
+- **WS-3 (owner + AE/QE + AD, high):** `chainReferenceGainDbByOut: null`. Once the tops' power data is confirmed, SG-6 refuses every program at every level. So the constant must be computed with chain_gain (GN-1…3) from the new reference, with the approvedFxBoundsDb entries used listed, and with the owner's "amp knob unchanged". The current reference has **no approvedFxBoundsDb** (None), so any FX with gain on the path → CantCompute → no constant.
+- **WS-4 (worker-ui, high):** SAFE-3 / BUG-060 is still listed as open in defects.md: there is no protectionHpHz confirm control for full-range ways. The preflight needs ≥ 100 Hz confirmed on outputs 1/2.
+- **WS-5 (QE, medium):** I found the static checks OA-1/OA-2/OA-4 (qe-strictramp-static.test.js l.170 ff.), but no **AT-S1…S3** checks in tests/unit. Please confirm where they are, or add them.
+- The usual live preconditions still apply: preflight §17, the owner present and warned, watch running before arm, strictRamp.
+- **§60 update (team-lead):**
+  - WS-1/WS-2 are expected: the old reference was renamed when the D-057 snapshot was refused because REAPER was playing, and a new reference is taken at the owner's next session. The real-file test and the missing-key rule have been sent to the QE.
+  - WS-3 is a D-057 session item: the constant, plus the owner's FX-bound decision for the Main Mix ReaEQ.
+  - **WS-4 is stale:** BUG-060 was implemented in 3e2100a (a protection HP for every way); the PM is correcting defects.md.
+  - WS-5 is with the QE.

@@ -217,6 +217,76 @@ class Snapshot(unittest.TestCase):
             self.assertEqual(codes, [0, 0, 1], f"{name}: light GO before, NO-GO after")
             self.assertNoGo("chain-differs-from-reference", name)
 
+    # ---- AD §60 WS-2: schema drift between the reference file and the current code
+    def test_missing_key_in_the_reference_is_a_difference(self):
+        self.assertEqual(cs.diff({"a": 1}, {"a": 1, "b": 0}), [("b", cs.MISSING, 0)])
+        self.assertEqual(len(cs.diff({"a": 1}, {"a": 1, "b": None})), 1, "absent vs None is a difference too")
+        self.assertEqual(len(cs.diff({"a": 1, "b": None}, {"a": 1})), 1, "and the other way round")
+        self.assertEqual(cs.diff({"t": [{"x": 1}]}, {"t": [{"x": 1, "I_FOLDERDEPTH": 0.0}]}), [("t[0].I_FOLDERDEPTH", cs.MISSING, 0.0)])
+
+    def test_an_old_shaped_reference_never_goes(self):
+        # a reference taken by an older version of this script (no I_FOLDERDEPTH / recFx / channels …, like the 2026-12-22 one):
+        # full check → NO-GO chain-differs-from-reference; light check → NO-GO (light_view can't project it: chain-unreadable)
+        import json
+        def age(_):
+            with open(cs.REFERENCE, encoding="utf-8") as fh:
+                ref = json.load(fh)
+            for t in ref["tracks"]:
+                t.pop("I_FOLDERDEPTH", None); t.pop("recFx", None)
+            ref.pop("channels", None)
+            with open(cs.REFERENCE, "w", encoding="utf-8") as fh:
+                json.dump(ref, fh)
+        codes, _ = self.run_main(FakeReaper(), "--reference", age, "--check")
+        self.assertEqual(codes, [0, 1]); self.assertNoGo("chain-differs-from-reference")
+        codes, _ = self.run_main(FakeReaper(), "--reference", age, "--check --light")
+        self.assertNotEqual(codes[-1], 0, "light never GO on an old-shaped reference")
+        f = helpers.read_json(self.go_file)
+        self.assertEqual(f["verdict"], "NO-GO"); self.assertIn(f["reasons"][0], ("chain-unreadable", "chain-differs-from-reference"))
+
+    def test_real_reference_matches_the_current_shape(self):
+        # WS-2: the REAL reference (taken at D-057) has every field the current code reads, and both diffs of the same state are
+        # empty (full, and light via light_view). Skips until tests/live/reference/chain_reference.json exists.
+        import json
+        if not os.path.exists(cs.REFERENCE):
+            self.skipTest("no chain_reference.json yet (D-057 pending)")
+        with open(cs.REFERENCE, encoding="utf-8") as fh:
+            ref = json.load(fh)
+        shape = cs.snapshot(FakeReaper())                       # the current code's snapshot shape
+        def keys_missing(r, c, path=""):
+            out = []
+            if isinstance(c, dict) and isinstance(r, dict):
+                for k in c:
+                    if not path and k in cs.META: continue
+                    if k not in r: out.append(f"{path}.{k}" if path else k)
+                    else: out += keys_missing(r[k], c[k], f"{path}.{k}" if path else k)
+            elif isinstance(c, list) and isinstance(r, list) and c and r:
+                for i, x in enumerate(r): out += keys_missing(x, c[0], f"{path}[{i}]")
+            return out
+        self.assertEqual(keys_missing(ref, shape), [], "the reference lacks fields the current code reads (retake it)")
+        self.assertEqual(cs.diff(ref, json.loads(json.dumps(ref))), [])
+        self.assertEqual(cs.diff(cs.light_view(ref), cs.light_view(json.loads(json.dumps(ref)))), [])
+
+    def test_ws1_reference_sha_and_gain_are_one_pair(self):
+        # WS-1: the file the GO binds to is the one whose sha is chainReferenceSha, and chainReferenceGainDbByOut is that file's
+        # gain (set together). Skips until chain_reference.json exists; then red until the engine constants are set from it.
+        import json, re
+        if not os.path.exists(cs.REFERENCE):
+            self.skipTest("no chain_reference.json yet (D-057 pending)")
+        with open(cs.REFERENCE, "rb") as fh:
+            b = fh.read()
+        self.assertEqual(cs.approved_reference_sha(), cs._sha(b), "chainReferenceSha ≠ sha256(chain_reference.json)")
+        with open(cs.POLICY_JS, encoding="utf-8") as fh:
+            js = fh.read()
+        block = js[js.index("export const STRICT_POLICY = make({"):]
+        m = re.search(r"chainReferenceGainDbByOut:\s*(null|\{[^}]*\})", block)
+        self.assertTrue(m and m.group(1) != "null", "chainReferenceGainDbByOut must be set together with chainReferenceSha")
+        const = {int(k): float(v) for k, v in re.findall(r"(\d+)\s*:\s*(-?\d+(?:\.\d+)?)", m.group(1))}
+        gains, why = cs.reference_gain(json.loads(b))
+        self.assertIsNotNone(gains, why)
+        self.assertEqual(set(const), set(gains), "the same outputs")
+        for k in gains:
+            self.assertAlmostEqual(const[k], gains[k], places=2, msg=f"out {k}: constant {const[k]} vs reference {gains[k]}")
+
     def test_every_nogo_path_writes_its_code(self):
         # AD §57 NG-5 (i): each NO-GO exit writes {source, verdict 'NO-GO', reasons, takenAt} with the right code, nothing else (NG-2)
         class Playing(FakeReaper):
