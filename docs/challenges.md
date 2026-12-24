@@ -1440,3 +1440,51 @@ Preliminary AD position (the code review follows once the package is there):
 - **The test mustn't be loosened to fit the sim:** a sim speed or "measured against the deciding window's level" is fine **only** if the test checks the held level against the decision level strictly (ES-1 c) and the transient bound against the latency formula. A general "+1.5 dB" is refused.
 - **Chain-gain test bounds +2.7/+3.3 instead of +2.9/+3.1:** acceptable only **asymmetrically**: stopping **early** (+2.7) is harmless, stopping **late** must stay tight (≤ +3.1 dB) or be justified by the estimator variance with the latency formula analogous to ES-1; please write down the AE value.
 - **The E-70d gap isn't tested** (masked by the 2 s ambient capture): the test measures the gap directly from the `'playing'` events (`endFrame` of program k → `startFrame` of program k+1) with an ambient capture that's deliberately shortened or moved, so the gap rule is checked by itself.
+
+## 52. Step (c) review (D-056 cap −20, ES-1/HOLD-1, SAFE-2, chain-gain, E-70d), 2026-12-24
+
+Checked: `safety-policy.js` strict `capDbfsRms: −20` ✓; `webaudio.js holdAt` (only during the running program, not on live-TF chunks, once only, **lowers only** via `holdFor`, `cancelAndHoldAtTime` (fallback `cancelScheduledValues`, which during an exp ramp falls back to the ramp start
+value = quieter) + `setValueAtTime`, end fade-out stays scheduled on `g_i`; the gate gets `hold` with `expectAtS`); `ladder.js` (decision at the window centre − D, `early.hold = pb.holdAt(lv, { chainDelayS })`); `adapter.js #driverLimits` (SAFE-2).
+The orchestrator's points:
+1. **ES-1/HOLD-1:** decision at the window centre − D, held = decision ± 0.00, transient 0.80–0.82 dB < bound 1.17 dB at 0.6 s latency ✓; the QE test `d050-ramp-qe` checks **both** parts strictly (held ≤ decision + 0.05 = confirmed; transient ≤ 0.6·(D + L/2 + 0.5) + 0.1) ✓, no blanket loosening.
+2. **Watchdog expectation drops only after D + 300 ms + 50 ms:** **acceptable.** Physically correct (the mic still hears the louder past; without the delay it trips falsely). For ≈ 1 s the watchdog is less sensitive by the overshoot (≈ 1 dB) relative to the new level, against a margin of +10 dB:
+   negligible. The **gate peak** follows the hold immediately (wrong-graph cover), and the absolute mic limits apply unchanged. ✓
+3. **`'held'` as its own event:** fine on the engine side. Low **HD-1:** `src/ui` doesn't evaluate `'held'` (grep: no hit in `services/audio.js`/`ladder.js`), so after a hold the band shows the **pre-hold** level (≈ 1 dB too high): conservative, but against BUG-047
+   ("show what's playing"). The UI should take over `levelDbfs` from `'held'`.
+4. **QE reformulations:** WD-1 "a lower trim plays, a higher one is refused" (quieter = safe) ✓; RA-7 test on the power sum (= spec E-70a) ✓; early stop at sim speed 5 **with** the strict two-part bound ✓. Accepted.
+5. **Chain-gain asymmetric** (stop at > +3.1, pass at +2.7) ✓ (matches §51). Noisy-room: coherent basis, energy fallback without a coherent reference "can only read louder" (noise adds energy → false stop) ✓. Low note: with **non-stationary** noise the ambient median
+   (subtracted) can be higher than the noise during the measurement → under-read; a second line behind the attestation, acceptable.
+6. **E-70d test only a lower bound in the sim:** acceptable as long as the hardware T4-W/live check measures the actual gap (live report: gap per program from the `'playing'` events).
+7. **SAFE-2:** `L_max = 10·log10(Pe_max/4 · Z_min) − chain gain`, chain gain **only from the consumed chain-check GO**, unconfirmed values don't count (warning), only ever lowers ✓; tops −15.1 dBFS > cap −20 → doesn't bind under strict ✓. Cap −20 attack tests in
+   `safety-attacks`/`e90-qe` ✓.
+8. **WebAudio hold only checked statically:** **a condition** (see below), because the hold changes running AudioParam automation.
+
+**Tests (AD run):** sim **172/172**, unit 599/602 (2 todo, **1 fail**): `tests/unit/engine/hold.test.js:126` "HOLD-1: a ladder ≤ −35 under a test policy works with the hold too" (`null undefined`: under load no hold took place) fails in the full run, isolated 3/3 green → **a flake (HD-2, medium)**; functionally the
+ladder then rises up to the planned level (≤ cap) instead of stopping early, not a safety gap, but per BUG-063 rules it has to be fixed before closing.
+
+**Verdict: step (c) is OK in design and code.** **Sign-off for a live run above −35 only with:** (1) HD-2 fixed (≥ 20 consecutive passes, ≥ 5 under parallel load); (2) **T4-W browser check of the WebAudio hold** (real adapter → tap: hold lowers within ≤ 1 quantum, the end fade-out stays in place, no
+rise afterwards, the gate peak follows); (3) `chainReferenceSha` set for the D-057 reference (owner); (4) chain-tool watch mode during the session; (5) SAFE-3 (tops HP 100 Hz confirmed in the armed topology); (6) HD-1 desirable (not blocking).
+
+## 53. MAX_PREAMBLE_S 60 s → derived limit (orchestrator + worker-engine, 2026-12-24); close of HD-2/BUG-066
+
+**What do the 60 s protect?** Code (`adapter.js:50`): `MAX_PREAMBLE_S = 60` "on top of the program's own ≤ 120 s". So the limit effectively bounds the **scheduled stop to ≤ 120 + 60 = 180 s ahead** for ladder/measurement programs (live TF: total ≤ 120 s, CC-4, unchanged).
+- **CW-2** (attestation follow-up): runs for the entire program regardless of length → not affected.
+- **STOP latency:** `rampDown` on the master is instant regardless of program length → not affected.
+- **Hang safety:** primarily the gate dead-man (≤ 200 ms + 50 ms fade); the pre-scheduled stop is the third line. That line becomes 16 s later with a derived limit (≈ 76 s), not a real loss.
+- **Minimal exposure:** the preamble is unanalysed sound; but it's **exactly** the ramp the rate (0.6 dB/s) and the floor (RA-7) dictate. A higher limit doesn't change level or rate, only allows the ramp that's needed anyway.
+
+**AD verdict: a derived limit is OK; splitting the joint step brings no safety gain** (same exposure, plus additional seams/RA-3 complexity), so not preferred. Conditions:
+- **PR-1** derived **from the policy constants only**: `cap`, `RAMP_FLOOR_DBFS`, `n = policy.channels.length` (strict: **3**, **not** 16), the rate, the maximum pre-hold, the fade; computed once per policy (frozen), never from caller data. At −20 / 3 ch that's ≈ 60.1 s + margin.
+- **PR-2** keep a **hard total bound** explicitly: program + preamble ≤ `MAX_TOTAL_S` (e.g. 180 s), refused otherwise (`duration`); documented as an invariant in the code comment ("the scheduled stop is ≤ 180 s ahead; primary hang protection = the gate dead-man").
+- **PR-3** test: −20 joint ramp with 3 channels passes; an artificial plan with more channels than the policy allows → refused before the preamble calculation; total > 180 s → `duration`.
+
+**HD-2/BUG-066 close:** worker-engine 21/21 (15 isolated, 6 under load) + 3 loaded tiers without a timeout; **AD in addition 5/5 in parallel** (`hold.test.js` "HOLD-1: a ladder ≤ −35 …"). The one earlier 15-min timeout attributed to orphan processes before the group-kill fix: accepted, **provided** the group-kill fix is in the runner and the cause is recorded in `defects.md`. → **HD-2/BUG-066 closed** from the AD side.
+- **§52 condition (2) met (T4-W WebAudio hold, QE, checked 2026-12-24):** `tests/browser/hold_offline.html` runs the **production functions** from `src/engine/io/webaudio-chunk.js` (`scheduleChunkAutomation`/`applyHold`/`holdMessage`,
+  the same module that `webaudio.js:25` imports) plus the real gate worklet in an `OfflineAudioContext`; guards forbid `AudioContext`/`getUserMedia`/`enumerateDevices`/`selectAudioOutput`/`setSinkId`, headless `--mute-audio`. Result 22/22,
+  with and without the envelope stage: a drop within one quantum and a constant hold (±0.0000 dB), no rise; the fade-out at the original frame to 0 at the end, `src.stop` untouched; the gate peak limit drops with the hold; the watchdog expectation by
+  the hold step after hold + D + 350 ms, no trip ✓. Runner `tests/e2e/hold_offline.py` in the e2e tier.
+  **Status of the §52 conditions:** (1) HD-2 ✓ closed (§53), (2) ✓, open: (3) `chainReferenceSha` for D-057 (owner), (4) chain watch mode during the session (procedural), (5) SAFE-3 tops HP confirmed in the armed topology (preflight), HD-1 desirable;
+  PR-1…PR-3 (derived preamble limit) before a ladder at −20 with 3 channels.
+- **PR-1…PR-3 as built (worker-engine, checked 2026-12-24):** `maxPreambleS(policy) = (cap − RAMP_FLOOR + 10·log10 n_policy)/0.6 + MAX_PRE_HOLD_S + FADE_S`, `n = policy.channels.length` (strict 3), computed once per policy object
+  (WeakMap cache), never from caller data → strict (−20 + 50 + 4.77)/0.6 + 5 + 0.05 = **63.0 s** ✓ (PR-1); `MAX_TOTAL_S = 180` with the pure `totalDurationIssue`, applied in `#withRamp` before the buffers are built, plus an invariant comment ✓ (PR-2);
+  tests per the orchestrator (3-ch −20 joint ramp 60.0 s passes, a 4th channel → `channel-not-allowed` first, > 180 s directly, n from a 7-ch test policy) ✓ (PR-3). The live-TF rule (total ≤ 120 s, CC-4) is kept in addition ✓. **Resolved.**

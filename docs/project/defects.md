@@ -1086,3 +1086,46 @@ Critical and high defects block DoD.
 
 **Fix:** the UI marks it "tripped after the end".
 
+## BUG-065: The UI does not consume the engine's 'held' event; the output band shows about 1 dB too high after a hold (AD HD-1) (2026-12-24)
+
+**Severity:** low
+**Status:** fixed (pending the commit; verification pending)
+**Found in:** output band / dock (worker-ui)
+**Affects:** US-002 (safety display), US-001 (level hold, step (c))
+**Found by:** Advocatus Diaboli (`docs/challenges.md` section 52, HD-1), via team-lead
+**Owner:** worker-ui
+
+**Description:** The UI does not consume the engine's 'held' event, so the output band shows about 1 dB too high after a hold.
+
+**Fix:** worker-ui (done during the HD-1 work), pending the commit. Verification pending.
+
+## BUG-066: Load-flaky hold test: `hold.test.js:126` HOLD-1 (AD HD-2) (2026-12-24)
+
+**Severity:** medium
+**Status:** verified
+**Found in:** `tests/unit/engine/hold.test.js:126` (HOLD-1 test)
+**Affects:** US-001 (step (c); blocks the first live run above -35 dBFS)
+**Found by:** Advocatus Diaboli (`docs/challenges.md` section 52, HD-2), via team-lead
+**Owner:** worker-engine
+
+**Description:** The HOLD-1 test is load-flaky: under load there is no hold (3 of 3 pass when run alone).
+
+**Close condition (as BUG-063):** at least 20 consecutive passes, including at least 5 under parallel load (another full tier running), plus the AD's OK.
+
+**Root cause (AD, challenges section 53):** under load the sim's speed-times clock outran the ladder checks by more than 25 virtual seconds, so the early-stop decision came after the program end ('hold-not-now').
+
+**Fix:** worker-engine, sim-only: clock pacing of at most 1 capture chunk plus 0.1 s ahead, with a release on stream end or close and a 2 s real-time escape.
+
+**Verified:** Advocatus Diaboli (section 53): 21 of 21 consecutive passes (15 alone, 6 under load), 3 more loaded tiers without a timeout, and the AD's own 5 of 5 in parallel. Watch: one earlier 15-minute tier timeout is attributed to orphaned test processes from before the QE's `run.js` process-group kill, which is now in place.
+
+## BUG-067: Possible flake: the live TF sim test timed out once under load (2026-12-24)
+
+**Severity:** low
+**Status:** watch (promote to a defect if it recurs)
+**Found in:** the live TF sim test (name to be added by the QE)
+**Affects:** US-007 (live TF), test reliability
+**Found by:** worker-ui, once, during the HD-1/BUG-065 work (via team-lead)
+**Owner:** QE
+
+**Description:** The live TF sim test timed out once under load and passed on re-run.
+
