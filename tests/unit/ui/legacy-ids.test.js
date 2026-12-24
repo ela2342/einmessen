@@ -28,6 +28,7 @@ const legacySession = () => {
 const variant = (overrides = {}) => ({ template: 'dj', label: 'DJ', overrides, allowUncalibrated: true });
 const byOut = (a) => Object.fromEntries(a.map(([o, id]) => [o, id]));
 
+const atConfirmed = (lad, lvl) => Math.min(lvl, ...Object.values(lad.summary?.channels || {}).map((c) => c && c.confirmedDbfs).filter(Number.isFinite));   // E-90: never above what the ladder confirmed
 test('legacyDriverId depends on the output only (a rename never changes it)', () => {
   assert.equal(legacyDriverId({ out: 0, role: 'L' }), 'drv-1');
   assert.equal(legacyDriverId({ out: 0, role: 'Left' }), 'drv-1');
@@ -98,7 +99,8 @@ test('real sim run: armed with the legacy topology, the recorded driverIds are t
   const client = eng.createEngineClient({ mode: 'inline' });
   const lad = await eng.runLevelLadder({ adapter: a, client, channels: plan.channels });
   assert.ok(lad.ok, lad.message);
-  const m = await eng.runMeasurement({ adapter: a, client, plan, ladder: lad.handle });
+  const runPlan = eng.buildPlan({ blocks: 2, levelDbfsRms: atConfirmed(lad, -40), channels: planChannels(s.setup), timingRef: { out: 0 } });
+  const m = await eng.runMeasurement({ adapter: a, client, plan: runPlan, ladder: lad.handle });
   await a.close();
   const want = byOut(resolveParams(variant(), presets.dj, s, {}).topology.drivers.map((x) => [x.out, x.id]));
   for (const ch of m.channels) assert.equal(ch.driverId, want[ch.out], `out ${ch.out}`);

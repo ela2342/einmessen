@@ -140,7 +140,7 @@ test('sim run delivers prepare + block events into measure.monitor (D-040)', { s
 });
 
 
-test('E-14b: no measurement without a level ladder; the ladder result unlocks it; a trim change makes it stale', { skip, timeout: 90000 }, async () => {
+test('E-14b / E-90: no measurement without a level ladder; the ladder result unlocks it; a quieter trim keeps it valid, a louder level is refused', { skip, timeout: 90000 }, async () => {
   const { store, measure, ladder, audio } = await setup({ withLadder: false });
   let r = await measure.start('P1');
   assert.equal(r.ok, false); assert.equal(r.code, 'ladder-required'); assert.match(r.reason, /level ladder first/);
@@ -151,12 +151,15 @@ test('E-14b: no measurement without a level ladder; the ladder result unlocks it
   const lad = store.get().session.setup.levelLadder;
   assert.ok(lad && lad.deviceKey && Object.keys(lad.channels).length === 3);
   assert.equal((await measure.ladderStatus()).state, 'ok');
-  // trim change → stale (engine decides), start refused with the §5.6 text
-  store.set((s) => ({ ...s, session: { ...s.session, setup: { ...s.session.setup, channels: s.session.setup.channels.map((c, i) => (i === 1 ? { ...c, trimDb: -3 } : c)) } } }));
-  const st = await measure.ladderStatus();
-  assert.equal(st.state, 'stale'); assert.equal(st.what, 'trim of output 2 changed');
+  // AE (E-90 v1.56) / worker-engine option (a): a QUIETER trim keeps the ladder valid
+  store.set((s) => ({ ...s, session: { ...s.session, setup: { ...s.session.setup, channels: s.session.setup.channels.map((c, i) => (i === 1 ? { ...c, trimDb: Math.max(-20, (c.trimDb || 0) - 3) } : c)) } } }));
+  assert.equal((await measure.ladderStatus()).state, 'ok', 'a quieter trim keeps the ladder');
+  // … a level above what the ladder confirmed is refused by the engine (never silently clamped by it)
+  store.set((s) => ({ ...s, session: { ...s.session, setup: { ...s.session.setup, levelDbfsRms: s.session.setup.levelDbfsRms + 5 } } }));
   r = await measure.start('P1');
-  assert.equal(r.ok, false); assert.equal(r.code, 'ladder-stale'); assert.match(r.reason, /out of date \(trim of output 2 changed\)/);
+  if (r.ok) await new Promise((res) => { const t = setInterval(() => { if (store.get().measure.phase === 'idle') { clearInterval(t); res(); } }, 50); });
+  const err = store.get().measure.errors?.P1;
+  assert.ok(!r.ok || (err && err.code === 'level-above-confirmed'), `refused: ${JSON.stringify(r)} ${JSON.stringify(err)}`);
   audio.stopAll('test');
 });
 

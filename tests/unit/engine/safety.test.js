@@ -7,7 +7,7 @@ import { buildPlan } from '../../../src/engine/plan.js';
 const chans = [{ out: 0, role: 'L' }, { out: 1, role: 'R' }, { out: 2, role: 'Sub', kind: 'sub' }];
 
 test('strict policy is the default and frozen', async () => {
-  assert.equal(STRICT_POLICY.capDbfsRms, -35);
+  assert.equal(STRICT_POLICY.capDbfsRms, -20);                         // D-056 / E-90
   assert.deepEqual([...STRICT_POLICY.channels], [0, 1, 2]);
   assert.deepEqual([...STRICT_POLICY.signalTypes], ['pink', 'multinoise']);
   assert.ok(outputLabelAllowed(STRICT_POLICY, 'BlackHole 16ch'));
@@ -36,8 +36,9 @@ test('D-058 SAFE-1: the unlock path is removed — any unlock text (levels, labe
 });
 
 test('U2 buildPlan: above the cap → SafetyError level-above-cap {requested, cap}, never clamped; trim counts; channels', () => {
-  assert.throws(() => buildPlan({ channels: chans, levelDbfsRms: -20 }), (e) => e.code === 'level-above-cap' && e.details.requested === -20 && e.details.cap === -35);
-  assert.throws(() => buildPlan({ channels: chans, levelDbfsRms: -34.99 }), (e) => e.code === 'level-above-cap');
+  assert.throws(() => buildPlan({ channels: chans, levelDbfsRms: -10 }), (e) => e.code === 'level-above-cap' && e.details.requested === -10 && e.details.cap === -20);
+  assert.throws(() => buildPlan({ channels: chans, levelDbfsRms: -19.99 }), (e) => e.code === 'level-above-cap');
+  assert.equal(buildPlan({ channels: chans }).levelDbfsRms, -35, 'the default plan level stays −35 (E-90)');
   assert.equal(buildPlan({ channels: chans, levelDbfsRms: -40 }).levelDbfsRms, -40);
   assert.throws(() => buildPlan({ channels: [{ out: 0 }, { out: 3 }] }), (e) => e.code === 'channel-not-allowed');
   const owner = createSafetyPolicy({ capDbfsRms: -30 });
@@ -64,7 +65,7 @@ test('governor.describePolicy / allowedOutputs (architecture §11.2): display-on
   const g = new SafetyGovernor();
   const d = g.describePolicy();
   assert.ok(Object.isFrozen(d) && Object.isFrozen(d.channels));
-  assert.equal(d.kind, 'strict'); assert.equal(d.capDbfsRms, -35); assert.deepEqual([...d.channels], [0, 1, 2]);
+  assert.equal(d.kind, 'strict'); assert.equal(d.capDbfsRms, -20); assert.deepEqual([...d.channels], [0, 1, 2]);
   assert.throws(() => { d.channels.push(5); });
   const a = g.allowedOutputs({ outputLabel: 'BlackHole 16ch', maxOutChannels: 16 });
   assert.deepEqual(a[0], { allowed: true }); assert.equal(a[3].allowed, false); assert.match(a[3].reason, /outside/);

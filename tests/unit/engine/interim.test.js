@@ -1,7 +1,7 @@
 // D-040 / E-44 interim results: events per block, labels, convergence; interim on/off → bit-identical final Measurement.
 import test from 'node:test';
 import { simpleTopology } from '../../../src/engine/io/topology-guard.js';
-import { withLadder } from './_ladder.js';
+import { withLadder, confirmedPlan } from './_ladder.js';
 import assert from 'node:assert/strict';
 import { buildPlan } from '../../../src/engine/plan.js';
 import { createSimAdapter } from '../../../src/engine/io/sim.js';
@@ -14,7 +14,8 @@ async function measure(interim, room = 'default', blocks = 3) {
   const adapter = createSimAdapter({ room, speed: 400 });
   await adapter.open(); adapter.governor.arm(adapter.deviceKey(), { topology: simpleTopology() });
   const events = [];
-  const m = await runMeasurement({ ladder: await withLadder(adapter, chans), adapter, client: createEngineClient({ mode: 'inline' }), plan: buildPlan({ channels: chans, blocks }),
+  const ladder = await withLadder(adapter, chans);   // E-90: the measurement plays at the confirmed levels
+  const m = await runMeasurement({ ladder, adapter, client: createEngineClient({ mode: 'inline' }), plan: confirmedPlan(ladder, { channels: chans, blocks }),
     interim, onProgress: (p) => { if (p.type) events.push(p); } });
   await adapter.close();
   return { m, events };
@@ -128,7 +129,7 @@ test('BUG-016: the sim streams capture chunks in virtual real time → block eve
   await adapter.open(); adapter.governor.arm(adapter.deviceKey(), { topology: simpleTopology() });
   const ladder = await withLadder(adapter, chans);
   const at = {};
-  const m = await runMeasurement({ ladder, adapter, client: createEngineClient({ mode: 'inline' }), plan: buildPlan({ channels: chans }),
+  const m = await runMeasurement({ ladder, adapter, client: createEngineClient({ mode: 'inline' }), plan: confirmedPlan(ladder, { channels: chans }),
     onProgress: (p) => { if (p.type === 'block') at[p.block] = adapter.nowFrame(); } });
   const outputEnd = adapter.lastPlayback.startFrame + adapter.outputTap.playFrames;
   await adapter.close();

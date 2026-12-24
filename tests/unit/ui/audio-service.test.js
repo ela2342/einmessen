@@ -213,3 +213,36 @@ test('D-056 (b), OA-5/OA-6: the sequence pause waits for a fresh check + Continu
   // STOP ends it
   p = svc.chainPause({ driver: 'Sub', out: '3', levelDbfs: -45 }); svc.stopAll('esc'); assert.equal(await p, false);
 });
+
+test('AE Q1 / ux-spec v1.64 §5.6: raises stop at the ladder-confirmed level; the ladder levels apply lower only; a block blocks starts', async () => {
+  const { setup: _ } = { setup: null };
+  const store = createStore({ ...initialState(), session: makeSession('t', undefined, { channels: LRSUB }) });
+  const svc = createAudioService({ store, toast: () => {} });
+  svc.init(createMockAdapter(), 'mock');
+  await svc.listDevices(); await svc.open({ outputId: 'mock-bh16', inputId: 'mock-umik' }); svc.arm();
+  const lvl = () => store.get().session.setup.levelDbfsRms, trim = (o) => store.get().session.setup.channels.find((c) => c.out === o).trimDb || 0;
+  let ceiling = { confirmed: { 0: -44.63, 1: -44.9, 2: -41.23 }, block: null };
+  svc.setCeilingSource(() => ceiling);
+  // apply (from a proposal): every channel ends at or below its confirmed level, never louder than before
+  const { confirmedLevelProposal } = await import('../../../src/ui/services/ladder.js');
+  svc.setLevel(-36);
+  const before = [0, 1, 2].map((o) => lvl() + trim(o));
+  const p = confirmedLevelProposal({ levelDbfs: lvl(), channels: store.get().session.setup.channels.map((c) => ({ out: c.out, name: c.name, trimDb: c.trimDb || 0 })), confirmed: ceiling.confirmed });
+  assert.ok(svc.applyLadderLevels(p));
+  for (const o of [0, 1, 2]) { const e = lvl() + trim(o); assert.ok(e <= ceiling.confirmed[o] + 1e-9 && e <= before[o] + 1e-9, `out ${o}: ${e}`); }
+  // a raise stops at the first channel's confirmed level, with the §5.6 reason
+  const r = svc.setLevel(lvl() + 3);
+  assert.equal(r.reason, 'confirmed'); assert.match(store.get().ui.levelFlash.text, /is confirmed up to −4\d\.\d dBFS by the level ladder\. Higher isn't needed/);
+  for (const o of [0, 1, 2]) assert.ok(lvl() + trim(o) <= ceiling.confirmed[o] + 1e-9);
+  // a trim raise stops too
+  svc.setTrim(0, 0);
+  assert.ok(lvl() + trim(0) <= ceiling.confirmed[0] + 1e-9);
+  // lowering is always fine
+  const l0 = lvl(); svc.setLevel(l0 - 6); assert.equal(lvl(), l0 - 6);
+  // the > 20 dB block blocks starts (not the ladder or identify)
+  ceiling = { ...ceiling, block: '✕ The speakers differ by more than 20 dB at the mic' };
+  assert.match(svc.blockReason({ outs: [0], kind: 'levelCheck' }), /more than 20 dB/);
+  assert.equal(svc.blockReason({ outs: [0, 1, 2], kind: 'ladder' }), null);
+  // no valid ladder: no ceiling
+  ceiling = null; svc.setLevel(-36); assert.equal(lvl(), -36);
+});

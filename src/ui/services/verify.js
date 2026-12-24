@@ -7,6 +7,7 @@
 //   (4) after the sound: compareVerify per take (Python), stored with the take. Verify takes never enter the design.
 // No design/Pyodide work while anything plays. Live verify is refused by the engine ('verify-supervised-only', D-046).
 import { safetyCodeText } from './audio.js';   // D-056 (b) texts (ux-spec §5.6)
+import { levelAboveConfirmedText } from './ladder.js';
 /** The plain-number part of a VerifyComparison (what the take card shows). */
 export function compact(c) {
   const inputs = {};
@@ -65,7 +66,7 @@ export function rekeyComparison(comparison, inputs) {
   return { ...comparison, inputs: out };
 }
 
-export function createVerifyService({ store, audio, getEngine, design, db, toast = () => {}, newId = () => globalThis.crypto.randomUUID() }) {
+export function createVerifyService({ store, audio, getEngine, design, db, toast = () => {}, newId = () => globalThis.crypto.randomUUID(), ladderHooks = null }) {   // ladderHooks: the ladder service's chainHooks (D-056 pause)
   const get = () => store.get();
   const setV = (fn) => store.set((s) => ({ ...s, verify: fn(s.verify || { phase: 'idle' }) }));
   let client = null, ctl = null, lastFeedHash = null;
@@ -84,11 +85,11 @@ export function createVerifyService({ store, audio, getEngine, design, db, toast
   }
   store.subscribe((st) => { if (st.session && st.audio.status === 'open' && st.measure.mode === 'verify') syncFeedMap(); });
 
-  function planFor(eng, inputs) {
+  function planFor(eng, inputs, maxLevelDbfs = Infinity) {
     const s = get().session, a = get().audio, g = audio.adapter.governor;
     const feed = s.setup.verifyFeed || {};
     return eng.buildPlan({
-      kind: 'verify', sampleRate: a.openInfo.sampleRate, blocks: s.setup.blocks, levelDbfsRms: s.setup.levelDbfsRms, tPreS: 0.6,
+      kind: 'verify', sampleRate: a.openInfo.sampleRate, blocks: s.setup.blocks, levelDbfsRms: Math.min(s.setup.levelDbfsRms, maxLevelDbfs), tPreS: 0.6,
       channels: inputs.map((i) => {
         const r = g.verifyRouting ? g.verifyRouting(i.id) : null;   // F-114: inputs feeding only mid/high drivers keep their HP
         return { out: feed[i.id], role: i.name, kind: 'main', inputId: i.id, trimDb: 0, ...(r && r.onlyHf && r.minHpHz ? { stimulusHpHz: r.minHpHz } : {}) };
@@ -129,22 +130,45 @@ export function createVerifyService({ store, audio, getEngine, design, db, toast
       const names = group.map((i) => i.name).join('+');
       // (3a) verify ladder with the plausibility reference
       const myCtl = new AbortController(); ctl = myCtl;
+      let pausedBefore = null;
       setV((v) => ({ ...v, phase: 'ladder', step: { inputs: names } }));
+      // E-90: the verify ladder ramps to the planned level too: the engine's own duration (+ the −50 plausibility step)
+      const capV = audio.adapter.governor.policy.capDbfsRms;
+      const topV = Math.min(capV, plan.levelDbfsRms);
+      const ladS = Math.max(30, (typeof eng.ladderDurationS === 'function' ? eng.ladderDurationS(plan.channels.length, topV) : 30) + 5);
       const lh = audio.beginExternal({ kind: 'ladder', label: `Verify ladder ${names}`, outs: plan.channels.map((c) => c.out), levelDbfs: plan.levelDbfsRms,
-        durationS: 30, outputEndsS: 31 }, () => myCtl.abort());
+        durationS: ladS, outputEndsS: ladS + 1 }, () => myCtl.abort());
+      const t0 = Date.now();
+      let endsAt = t0 + (ladS + 1) * 1000, waitAt = null, remS = 0;
+      const onWait = (w) => {   // D-056: a silent chain wait shifts the backstop (≤ 180 s)
+        const t = Date.now();
+        if (w && !waitAt) { waitAt = t; remS = Math.max(0, endsAt - t) / 1000; lh.extendTo(remS + 181, (t - t0) / 1000 + remS + 180); }
+        else if (!w && waitAt) { endsAt = t + remS * 1000; lh.extendTo(remS, (t - t0) / 1000 + remS); waitAt = null; }
+      };
       let lad;
       try {
         lad = await eng.runLevelLadder({ adapter: audio.adapter.raw, client, channels: plan.channels, signal: myCtl.signal, plausibility: { reference: ref },
+          levelDbfsRms: plan.levelDbfsRms, ...(ladderHooks ? ladderHooks(() => names, onWait, (n) => { pausedBefore = n; }) : {}),
           onStep: (st) => setV((v) => ({ ...v, step: { inputs: names, levelDbfs: st.levelDbfs, micDbfs: st.rmsDbfs } })) });
       } catch (e) { lad = { ok: false, code: e.code || 'error', message: e.message }; }
       finally { if (lh.active()) lh.end(); }
-      if (ctl !== myCtl || myCtl.signal.aborted) { setV((v) => ({ ...v, phase: 'idle', error: { code: 'stopped', text: 'Stopped.' } })); return { ok: false }; }
+      if (ctl !== myCtl || myCtl.signal.aborted) { setV((v) => ({ ...v, phase: 'idle', error: pausedBefore ? { code: 'chain-pause-ended', text: `Run ended before ${pausedBefore}: no chain check. Nothing was saved.` } : { code: 'stopped', text: 'Stopped.' } })); return { ok: false }; }
+      if (!lad.ok && lad.code === 'aborted' && pausedBefore) {   // ux-spec v1.62 §5.6: ended at a chain-check pause
+        setV((v) => ({ ...v, phase: 'idle', error: { code: 'chain-pause-ended', text: `Run ended before ${pausedBefore}: no chain check. Nothing was saved.` } }));
+        return { ok: false, code: 'chain-pause-ended' };
+      }
       if (!lad.ok) {
         const text = (VERIFY_TEXT[lad.code] || lad.message || 'The verify ladder stopped.').replace('{variant}', label);
         // F-114: an implausible response requires the "filters loaded" reconfirmation before any retry
         store.set((st) => ({ ...st, measure: { ...st.measure, verifyFiltersLoaded: lad.code === 'verify-implausible' ? null : st.measure.verifyFiltersLoaded } }));
         setV((v) => ({ ...v, phase: 'idle', error: { code: lad.code, text, rows: lad.rows || null } }));
         return { ok: false, code: lad.code };
+      }
+      // E-90 / AE Q1: the verify measurement never goes above what its own ladder confirmed (lower only)
+      const confs = Object.values(lad.summary?.channels || {}).map((c) => c && c.confirmedDbfs).filter(Number.isFinite);
+      if (confs.length && Math.min(...confs) < plan.levelDbfsRms) {
+        try { plan = planFor(eng, group, Math.floor(Math.min(...confs) * 10 + 1e-9) / 10); }
+        catch (e) { setV((v) => ({ ...v, phase: 'idle', error: { code: e.code || 'error', text: VERIFY_TEXT[e.code] || e.message } })); return { ok: false }; }
       }
       // (3b) D-056 (b), architecture §3.1 A / OA-5/OA-6: before a measurement above −35, pause in the silence for a fresh
       // operator chain check (with a chain-check file the engine pulls it instead)
@@ -167,7 +191,9 @@ export function createVerifyService({ store, audio, getEngine, design, db, toast
             verify: { designId, designFingerprint: variant?.inputsFingerprint || variant?.result?.designFingerprint || designId } } });
       } catch (e) {
         if (mh.active()) mh.end();
-        setV((v) => ({ ...v, phase: 'idle', error: { code: e.code || 'error', text: VERIFY_TEXT[e.code] || safetyCodeText(e.code, e) || e.message } }));
+        const d = e.details || {};
+        const lac = e.code === 'level-above-confirmed' && Number.isFinite(d.confirmedDbfs) ? levelAboveConfirmedText({ levelDbfs: d.levelDbfs, driver: names, confirmedDbfs: d.confirmedDbfs, marginDb: d.marginDb }) : null;
+        setV((v) => ({ ...v, phase: 'idle', error: { code: e.code || 'error', text: VERIFY_TEXT[e.code] || lac || safetyCodeText(e.code, e) || e.message } }));
         return { ok: false, code: e.code };
       }
       if (mh.active()) mh.end();

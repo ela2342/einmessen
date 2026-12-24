@@ -8,7 +8,9 @@ import { programFromPlan, pinkProgram } from '../../../src/engine/io/adapter.js'
 import { buildPlan } from '../../../src/engine/plan.js';
 import { timeline, fadeGainAt } from '../../../src/engine/stimulus.js';
 import { createSimAdapter } from '../../../src/engine/io/sim.js';
-import { withLadder } from './_ladder.js';
+import { withLadder, quietRoom } from './_ladder.js';
+
+const DEFAULT_QUIET = quietRoom(ROOMS.default);   // E-90: the ladder confirms the planned −35 (no early stop): the same workload as before
 
 /** Time of one LazyConv block step on this machine, right now (scales with CPU contention from parallel test files). */
 async function blockStepMs() {
@@ -62,7 +64,7 @@ test('MicStream = SimRoom.render (no noise; drift 8 ppm, reverb tails) within fl
 test('sim adapter: a full measurement capture never blocks the main thread — every sim task within a CPU bound calibrated in the same run (was ~1 s per run)', async () => {
   let worstCpu = 0;
   const step0 = await blockStepCpuMs();
-  const a = createSimAdapter({ room: 'default', speed: 50, taskProbe: (ms) => { worstCpu = Math.max(worstCpu, ms); } }); await a.open(); a.governor.arm(a.deviceKey(), { topology: simpleTopology() });
+  const a = createSimAdapter({ room: DEFAULT_QUIET, speed: 50, taskProbe: (ms) => { worstCpu = Math.max(worstCpu, ms); } }); await a.open(); a.governor.arm(a.deviceKey(), { topology: simpleTopology() });
   const plan = buildPlan({ channels: chans }), ladder = await withLadder(a, chans), tl = timeline(plan);
   worstCpu = 0;
   const start = a.nowFrame() + 24000;
@@ -81,7 +83,7 @@ test('audio-clock live stream (US-007) renders lazily too: a 120 s live-TF chunk
   let active = true;
   let worstCpu = 0;
   const step0 = await blockStepCpuMs();
-  const a = createSimAdapter({ room: 'default', speed: 20, liveStream: 'audio', userActivation: () => active, taskProbe: (ms) => { worstCpu = Math.max(worstCpu, ms); } }); await a.open(); a.governor.arm(a.deviceKey(), { topology: simpleTopology() });
+  const a = createSimAdapter({ room: DEFAULT_QUIET, speed: 20, liveStream: 'audio', userActivation: () => active, taskProbe: (ms) => { worstCpu = Math.max(worstCpu, ms); } }); await a.open(); a.governor.arm(a.deviceKey(), { topology: simpleTopology() });
   const ladder = await withLadder(a, [{ out: 0, kind: 'main' }]);
   const { liveTfProgram } = await import('../../../src/engine/io/adapter.js');
   const port = a.livePort(); let chunks = 0; port.onmessage = () => chunks++;

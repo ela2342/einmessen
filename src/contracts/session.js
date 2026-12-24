@@ -266,6 +266,9 @@ export function validateTopology(t, opts = {}) {
     if (!isGroupName(d.group)) add('field-invalid', 'driver', d.id, 'group must be a non-empty, trimmed string of ≤ 64 characters (D-039)', 'group');
     if (d.way !== undefined && !DRIVER_WAYS.includes(d.way)) add('field-invalid', 'driver', d.id, `way must be ${DRIVER_WAYS.join('|')}`, 'way');
     if (d.protectionConfirmed !== undefined && typeof d.protectionConfirmed !== 'boolean') add('field-invalid', 'driver', d.id, 'protectionConfirmed must be a boolean', 'protectionConfirmed');
+    // SAFE-2 (architecture §3.1, AE E-90 v1.53): optional power data; only peMaxConfirmed === true makes them count
+    for (const k of ['peMaxW', 'zMinOhm', 'sensitivity']) if (d[k] !== undefined && d[k] !== null && !(typeof d[k] === 'number' && Number.isFinite(d[k]) && (k === 'sensitivity' || d[k] > 0))) add('field-invalid', 'driver', d.id, `${k} must be a positive number or null`, k);
+    if (d.peMaxConfirmed !== undefined && typeof d.peMaxConfirmed !== 'boolean') add('field-invalid', 'driver', d.id, 'peMaxConfirmed must be a boolean', 'peMaxConfirmed');
     if (d.protectionHpHz !== undefined && d.protectionHpHz !== null && !(typeof d.protectionHpHz === 'number' && d.protectionHpHz >= 20 && d.protectionHpHz <= 10000))
       add('field-invalid', 'driver', d.id, 'protectionHpHz must be 20…10000 Hz or null', 'protectionHpHz');
     if (d.chainGainDb !== undefined && d.chainGainDb !== null && !(typeof d.chainGainDb === 'number' && Number.isFinite(d.chainGainDb))) add('field-invalid', 'driver', d.id, 'chainGainDb must be a number', 'chainGainDb');

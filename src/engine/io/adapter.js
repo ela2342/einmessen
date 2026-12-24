@@ -30,7 +30,10 @@ export { SafetyError };
 
 export const MAX_DURATION_S = 120;
 
-export const PEAK_LIMIT_DBFS = -12;
+// E-90 (D-056, AD CC20-6): the stimulus peak ceiling = the strict cap + 14.1 dB = −5.9 dBFS (was −12 at the −35 cap);
+// per program peak ≤ min(cap + 14.1, level + 14.1) — only as high as the stimulus needs
+export const PEAK_CREST_DB = 14.1;
+export const PEAK_LIMIT_DBFS = STRICT_POLICY.capDbfsRms + PEAK_CREST_DB;
 export const CREST_LIMIT_DB = 14.1;          // E-03.6 crest ≤ 14 dB + float32/rotation margin (AE, SP-4)
 export const FADE_S = 0.05;                  // E-10, fixed (AE ruling SP-3)
 export const RMS_WINDOW = 65536;             // SP-3: sliding RMS window (≤), hop below
@@ -156,14 +159,16 @@ export function pinkSetProgram({ channels, levelDbfsRms, durationS, sampleRate =
   const seen = new Set(), chs = [], buffers = new Map(), levels = {};
   for (const c of channels) {
     const out = c?.out, seed = c?.seed ?? 4242 + 17 * out, hp = c?.stimulusHpHz ?? null;
+    const lc = c?.levelDbfsRms ?? levelDbfsRms;                          // E-90 CC20-4: each channel at its own (confirmed) level
+    if (!(typeof lc === 'number' && Number.isFinite(lc)) || lc > levelDbfsRms + 1e-9) throw new SafetyError('program', 'pink set: a channel level must be a number ≤ the set level');
     if (!Number.isInteger(out) || out < 0 || seen.has(out)) throw new SafetyError('program', 'pink set: distinct integer outputs ≥ 0');
     if (hp !== null && !(typeof hp === 'number' && hp >= 20 && hp <= 10000)) throw new SafetyError('program', 'pink set: stimulusHpHz must be 20…10000 Hz or null');
     if (!Number.isInteger(seed)) throw new SafetyError('program', 'pink set: integer seeds');
     seen.add(out);
-    const st = channelStimulus({ seed, L, fs: sampleRate, bandHz: [16, 21000], levelDbfsRms, version: hp !== null ? 2 : 1, hpHz: hp });
+    const st = channelStimulus({ seed, L, fs: sampleRate, bandHz: [16, 21000], levelDbfsRms: lc, version: hp !== null ? 2 : 1, hpHz: hp });
     const buf = new Float32Array(n); for (let i = 0; i < n; i++) buf[i] = st.period[i % L];
-    buffers.set(out, buf); levels[out] = levelDbfsRms;
-    chs.push({ out, seed, stimulusHpHz: hp });
+    buffers.set(out, buf); levels[out] = lc;
+    chs.push({ out, seed, stimulusHpHz: hp, ...(lc !== levelDbfsRms ? { levelDbfsRms: lc } : {}) });
   }
   return { signalType: 'pink', buffers, levelDbfsRms: levels, periodSamples: L,
            fade: { fadeFrames: F, fadeInEndFrame: F, fadeOutStartFrame: n - F, endFrame: n },
@@ -511,12 +516,36 @@ export class SafetyGovernor {
     if (f && !this.#goFileIssue(f, { start: true })) {
       this.#att.consumed.add(f.nonce); this.#att.file = null;
       this.#startFollowUp();
-      return Object.freeze({ source: 'chain-check', at: Date.parse(f.takenAt), snapshotSha: f.snapshotSha ?? null, mode: f.mode });
+      return Object.freeze({ source: 'chain-check', at: Date.parse(f.takenAt), snapshotSha: f.snapshotSha ?? null, mode: f.mode,
+                             ...(f.chainGainDbByOut && typeof f.chainGainDbByOut === 'object' ? { chainGainDbByOut: Object.freeze({ ...f.chainGainDbByOut }) } : {}) });
     }
     if (op && this.#clock() - op.at <= 60000) return Object.freeze({ source: 'operator', at: op.at });
     const why = f ? this.#goFileIssue(f, { start: true }) : op ? 'the operator attestation is older than 60 s' : 'no chain attestation';
     fail('chain-attestation-required', `a program above ${this.#policy.attestationAboveDbfsRms} dBFS (${maxLevel.toFixed(1)}) needs a fresh chain attestation: ${why}`);
   }
+  /**
+   * SAFE-2 (architecture §3.1, AE E-90 v1.53): per output the lowest L_max = 10·log10(peMaxW/4 · zMinOhm) − chainGainDb
+   * over its CONFIRMED drivers (6 dB margin = Pe_max/4), with the chain gain from the consumed chain-check GO file.
+   * A level above it → 'level-above-driver-limit'. Unconfirmed values never count (only the cap; warning
+   * 'driver-limit-unconfirmed'); without an attested chain gain the driver limit can't be evaluated (only the cap). It can
+   * only lower the limit, never raise anything above the cap. → warnings[].
+   */
+  #driverLimits(levels, att, fail) {
+    const warnings = [];
+    for (const d of this.#topo?.drivers ?? []) {
+      const lv = levels[d.out];
+      if (lv === undefined) continue;
+      const has = Number.isFinite(d.peMaxW) && Number.isFinite(d.zMinOhm);
+      if (!has) continue;
+      if (d.peMaxConfirmed !== true) { if (!warnings.includes('driver-limit-unconfirmed')) warnings.push('driver-limit-unconfirmed'); continue; }
+      const g = att?.chainGainDbByOut?.[d.out];
+      if (!Number.isFinite(g)) continue;
+      const lMax = 10 * Math.log10((d.peMaxW / 4) * d.zMinOhm) - g;
+      if (lv > lMax + 1e-9) fail('level-above-driver-limit', `output ${d.out + 1} (${d.name ?? d.id}): ${lv.toFixed(1)} dBFS is above the driver's power limit ${lMax.toFixed(1)} dBFS (Pe_max ${d.peMaxW} W / 4 into ${d.zMinOhm} Ω, chain gain ${g.toFixed(2)} dB)`, { out: d.out, levelDbfs: lv, limitDbfs: lMax });
+    }
+    return Object.freeze(warnings);
+  }
+
   /** CW-2: while a chain-check-attested program plays, re-read the file every ≤ 5 s; a lost GO stops the output. */
   #startFollowUp() {
     if (this.#att.followTimer) clearInterval(this.#att.followTimer);
@@ -564,7 +593,7 @@ export class SafetyGovernor {
       if (typeof levelDbfsRms !== 'number' || levelDbfsRms > this.#policy.capDbfsRms + 1e-9)
         throw new SafetyError('level-above-cap', `pink-set level ${levelDbfsRms} dBFS RMS > cap ${this.#policy.capDbfsRms}`, { requested: levelDbfsRms, cap: this.#policy.capDbfsRms });
       if (!Array.isArray(channels)) throw new SafetyError('provenance', 'pink set: channels');
-      return pinkSetProgram({ channels: channels.map((c) => ({ out: c?.out, seed: c?.seed, stimulusHpHz: c?.stimulusHpHz ?? null })), levelDbfsRms, durationS, preHoldS, sampleRate: pv.sampleRate ?? 48000 });
+      return pinkSetProgram({ channels: channels.map((c) => ({ out: c?.out, seed: c?.seed, stimulusHpHz: c?.stimulusHpHz ?? null, ...(c?.levelDbfsRms !== undefined ? { levelDbfsRms: c.levelDbfsRms } : {}) })), levelDbfsRms, durationS, preHoldS, sampleRate: pv.sampleRate ?? 48000 });
     }
     throw new SafetyError('provenance', `unknown provenance ${pv.kind}`);
   }
@@ -600,7 +629,7 @@ export class SafetyGovernor {
       const r1 = winMax(b, fs), r03 = winMax(b, Math.round(0.3 * fs));
       if (r1 > P.capDbfsRms + 0.5) fail('level-above-cap', `preview output ${out + 1}: RMS (1 s) ${r1.toFixed(2)} dBFS > cap + 0.5 dB`, { requested: r1, cap: P.capDbfsRms });
       if (r03 > P.capDbfsRms + 3) fail('level-above-cap', `preview output ${out + 1}: RMS (300 ms) ${r03.toFixed(2)} dBFS > cap + 3 dB`, { requested: r03, cap: P.capDbfsRms });
-      if (peakDb > P.capDbfsRms + 18 || peakDb >= -6) fail('peak', `preview output ${out + 1}: peak ${peakDb.toFixed(2)} dBFS > min(cap + 18, −6)`);
+      if (peakDb > P.capDbfsRms + 18 || peakDb >= -3) fail('peak', `preview output ${out + 1}: peak ${peakDb.toFixed(2)} dBFS > min(cap + 18, −3)`);   // E-90
       // F-105a (AE, AD PV-12): RMS over the whole program between the master fades ≤ cap + 0.1 dB (D-007 literally)
       { let s = 0; for (let i = F; i < n - F; i++) s += b[i] * b[i];
         const whole = 10 * Math.log10(Math.max(s / (n - 2 * F), 1e-300));
@@ -622,10 +651,11 @@ export class SafetyGovernor {
     const envelope = this.#previewRamp(levels, n, fs, ctx, fail);   // E-70: rendered RMS per output = the declared levels
     const pMax = Math.max(...Object.values(levels));
     const chainAttestation = pMax > P.attestationAboveDbfsRms + 1e-9 ? this.#takeAttestation(fail, pMax, this.#opForPreview) : null;   // D-056
+    const warnings = this.#driverLimits(levels, chainAttestation, fail);   // SAFE-2
     this.#emit({ type: 'checked', signalType: 'preview', outs: [...r.buffers.keys()], rampMode: this.rampMode, startDb: envelope ? envelope.startDb : 0, preambleFrames: 0 });
     const copies = new Map([...r.buffers].map(([k, v]) => [k, Float32Array.from(v)]));
     const checked = Object.freeze({ ...program, buffers: new ReadonlyBuffers(copies), fade: Object.freeze({ ...program.fade }),
-                           levelDbfsRms: Object.freeze(levels), preambleFrames: 0, envelope, rampMode: this.rampMode, chainAttestation,
+                           levelDbfsRms: Object.freeze(levels), preambleFrames: 0, envelope, rampMode: this.rampMode, chainAttestation, warnings,
                            expectedPeak: programPeak({ buffers: copies }), checked: true });
     this.#issued.add(checked);
     return checked;
@@ -712,7 +742,7 @@ export class SafetyGovernor {
       // SP-4 peak ≤ min(−12 dBFS, declared + 14.1 dB)
       let peak = 0;
       for (let i = 0; i < n; i++) { const a = Math.abs(buf[i]); if (!(a <= 1e9)) fail('program', 'non-finite sample'); if (a > peak) peak = a; }
-      const peakDb = 20 * Math.log10(Math.max(peak, 1e-300)), peakLim = Math.min(PEAK_LIMIT_DBFS, declared + CREST_LIMIT_DB);
+      const peakDb = 20 * Math.log10(Math.max(peak, 1e-300)), peakLim = Math.min(P.capDbfsRms + PEAK_CREST_DB, PEAK_LIMIT_DBFS, declared + CREST_LIMIT_DB);
       if (peakDb > peakLim) fail('peak', `buffer ${out + 1}: peak ${peakDb.toFixed(2)} dBFS > ${peakLim.toFixed(2)}`);
       // SP-3 RMS: max over sliding windows between the fades
       const worst = maxWindowRmsDbfs(buf, ref.fade.fadeInEndFrame, n - F);
@@ -743,6 +773,7 @@ export class SafetyGovernor {
     const maxLevel = Math.max(...Object.values(fin.levelDbfsRms));
     const chainAttestation = maxLevel > this.#policy.attestationAboveDbfsRms + 1e-9 ? this.#takeAttestation(fail, maxLevel, op) : null;
     fin.chainAttestation = chainAttestation;
+    fin.warnings = this.#driverLimits(fin.levelDbfsRms, chainAttestation, fail);   // SAFE-2: min(cap, the driver's own limit)
     fin.expectedPeak = programPeak(fin);                                 // E90-1: the gate's per-program output-peak limit
     this.#emit({ type: 'checked', signalType: fin.signalType, outs: [...fin.buffers.keys()], rampMode: this.rampMode,
                  startDb: fin.envelope ? fin.envelope.startDb : 0, preambleFrames: fin.preambleFrames, chainAttestation });
@@ -815,7 +846,7 @@ export class SafetyGovernor {
     for (const [out, x] of buffers) {                                    // the preamble is the same signal: same limits, re-checked
       const declared = ref.levelDbfsRms[out];
       let peak = 0; for (let i = 0; i < N; i++) { const a = Math.abs(x[i]); if (a > peak) peak = a; }
-      if (20 * Math.log10(Math.max(peak, 1e-300)) > Math.min(PEAK_LIMIT_DBFS, declared + CREST_LIMIT_DB)) fail('peak', `buffer ${out + 1} with preamble: peak too high`);
+      if (20 * Math.log10(Math.max(peak, 1e-300)) > Math.min(this.#policy.capDbfsRms + PEAK_CREST_DB, PEAK_LIMIT_DBFS, declared + CREST_LIMIT_DB)) fail('peak', `buffer ${out + 1} with preamble: peak too high`);
       const worst = maxWindowRmsDbfs(x, F, N - F);
       if (worst > declared + TOL_DB || worst > this.#policy.capDbfsRms + TOL_DB) fail('level-above-cap', `buffer ${out + 1} with preamble: RMS ${worst.toFixed(3)} dBFS > declared ${declared}`, { requested: worst, cap: this.#policy.capDbfsRms });
     }
@@ -836,6 +867,23 @@ export class SafetyGovernor {
 }
 
 /** Gain-envelope factor (E-70, linear) of a checked program at frame f relative to its start; 1 without an envelope. */
+/**
+ * HOLD-1 (AE E-90 v1.58, architect §3.1, AD ES-1): "lower to and hold" on a playing program — only a DECREASE: the
+ * level `levelDbfs` (of the program's loudest output) must be ≤ what plays at program frame f (envelope, no fade
+ * phase). → { holdDb } relative to the program's level (≤ 0 dB; the output becomes min(envelope, holdDb) from f on).
+ * Refused: 'hold-above-current' (it would raise), 'hold-not-now' (inside the fade-in or the fade-out).
+ */
+export const HOLD_EXPECT_LAG_DEFAULT_S = 1.5;  // HOLD-1: chain delay assumed for the watchdog when the caller knows none (= the max lag search)
+/** HOLD-1: the watchdog expectation drops only once the mic can have heard the hold: + chain delay + its 300 ms RMS window + 50 ms. */
+export function holdExpectDelayS(chainDelayS) { return (Number.isFinite(chainDelayS) && chainDelayS >= 0 ? chainDelayS : HOLD_EXPECT_LAG_DEFAULT_S) + 0.3 + 0.05; }
+export function holdFor(program, f, levelDbfs) {
+  const fd = program.fade, top = Math.max(...Object.values(program.levelDbfsRms));
+  if (!Number.isFinite(levelDbfs)) throw new SafetyError('hold-invalid', 'hold level must be a number (dBFS)');
+  if (!(f >= fd.fadeInEndFrame && f < fd.fadeOutStartFrame)) throw new SafetyError('hold-not-now', 'a hold only between the fade-in and the fade-out');
+  const curDb = program.envelope ? envelopeDbAt(program.envelope, f) : 0, holdDb = levelDbfs - top;
+  if (holdDb > curDb + 1e-9) throw new SafetyError('hold-above-current', `hold at ${levelDbfs.toFixed(2)} dBFS is above the level playing now (${(top + curDb).toFixed(2)} dBFS): a hold only lowers`);
+  return { holdDb, curDb };
+}
 export function envelopeGainAt(program, f) {
   return program.envelope ? Math.pow(10, envelopeDbAt(program.envelope, f) / 20) : 1;
 }

@@ -9,7 +9,7 @@ import { createSimAdapter } from '../../../src/engine/io/sim.js';
 import { render, play as previewPlay } from '../../../src/engine/io/preview.js';
 import { maxGainDb } from '../../../src/contracts/taps.js';
 import { SAFETY_ERROR_CODES } from '../../../src/contracts/safety.js';
-import { withLadder } from './_ladder.js';
+import { withLadder, RAMP_ROOM } from './_ladder.js';   // E-90: RAMP_ROOM confirms −35 (the loud rooms stop at −50)
 
 const fs = 48000;
 /** 2-way + sub, mono: woofer 0 (200…2000 Hz), tweeter 1 (≥ 2 kHz, confirmed protection 900 Hz → min = XO/2 = 1000 Hz), sub 2. */
@@ -114,7 +114,7 @@ test('ladder path: a ladder whose tweeter HP is below the minimum is refused at 
 });
 
 test('setTopology: refused while playing; stays armed on a safer change; disarms on a riskier one (→ ladder stale); arm with another topology while playing stops it', async () => {
-  const a = createSimAdapter({ room: 'ideal', speed: 100 }); await a.open(); a.governor.arm(a.deviceKey(), { topology: topo3() });
+  const a = createSimAdapter({ room: RAMP_ROOM, speed: 100 }); await a.open(); a.governor.arm(a.deviceKey(), { topology: topo3() });
   const ladder = await withLadder(a, chans(1000));
   const pb = a.play(pinkProgram({ out: 0, levelDbfsRms: -40, durationS: 2 }), { ladder });
   assert.throws(() => a.governor.setTopology(topo3({ tweeter: { protectionHpHz: 1500 } })), (e) => e.code === 'busy');
@@ -143,7 +143,7 @@ test('preview path (AE −50 dB floor): full-band pink or an LR4 one octave too 
   const f = (out, driver, taps) => ({ out, role: driver, driver, taps: scaleTo(taps, -0.2), sampleRate: fs, preDelaySamples: 1200, lengthSamples: taps.length });
   const design = (tw) => ({ filters: [f(0, 'drv-w', lp(2401, 2000)), f(1, 'drv-t', tw), f(2, 'drv-sub', lp(2401, 200))], checks: { cutOnlyPass: true } });
   const t = topo3();
-  const a = createSimAdapter({ room: 'ideal', speed: 400 }); await a.open(); a.governor.arm(a.deviceKey(), { topology: t });
+  const a = createSimAdapter({ room: RAMP_ROOM, speed: 400 }); await a.open(); a.governor.arm(a.deviceKey(), { topology: t });
   const ladder = await withLadder(a, chans(1000));
   const bad = await render({ design: design(dirac), topology: t, source: { kind: 'pink', durationS: 2 }, sampleRate: fs });
   assert.throws(() => previewPlay(bad, { adapter: a, ladder, design: design(dirac), topology: t }), (e) => e.code === 'preview-hp-mask');

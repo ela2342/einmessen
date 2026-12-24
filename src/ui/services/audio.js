@@ -8,7 +8,7 @@ import { setIn } from '../state/store.js';
 import { nextLevel, levelOnLoad, effective, LEVEL_DEFAULT } from './level.js';
 import { createMockAdapter } from './mock-adapter.js';
 import { createEngineBridge } from './engine-bridge.js';
-import { watchdogText } from './ladder.js';
+import { watchdogText, confirmedCeilingText } from './ladder.js';
 import { outputGuard, topologyFromChannels } from '../state/topology.js';
 import { hpRule, setupPatchFor } from './routing.js';
 import { validateTopology } from '../../contracts/session.js';
@@ -85,6 +85,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
   const watchdogListeners = new Set();   // E-14b trips (the ladder service invalidates its handle)
   let stopGen = 0;                       // D-056 (b): bumped by every stopAll; an awaited start re-checks it
   let ladderSource = null;               // (kind, out) → engine ladder handle or null
+  let ceilingSource = null;              // AE Q1 / E-90: () → { confirmed: {out: dBFS}, block: text|null } while the ladder is valid
 
   const get = () => store.get();
   const setAudio = (fn) => store.set((s) => ({ ...s, audio: fn(s.audio) }));
@@ -220,6 +221,20 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
   }
 
   /** Channels of the session by output index, with effective levels. */
+  const floor1 = (v) => Math.floor(v * 10 + 1e-9) / 10;   // never louder
+  const nameOfOut = (o) => { const c = get().session.setup.channels.find((x) => x.out === o); return c ? c.name : `output ${o + 1}`; };
+  /** The highest global level at which no channel exceeds its ladder-confirmed level (null: no ceiling). */
+  function ceilingLevel(trimOf = (o) => (get().session.setup.channels.find((c) => c.out === o) || {}).trimDb || 0) {
+    const c = ceilingSource && ceilingSource();
+    if (!c || !c.confirmed) return null;
+    let best = null;
+    for (const [o, conf] of Object.entries(c.confirmed)) {
+      if (!Number.isFinite(conf)) continue;
+      const lim = floor1(conf - Math.max(-20, Math.min(0, trimOf(Number(o)))));
+      if (!best || lim < best.level) best = { level: lim, out: Number(o), confirmed: conf };
+    }
+    return best;
+  }
   function channelLevels(outs) {
     const s = get().session, lvl = s.setup.levelDbfsRms;
     const levels = {};
@@ -232,6 +247,8 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     const a = get().audio;
     if (!adapter || a.status !== 'open') return 'Open audio in Setup first.';
     if (!adapter.governor.armed) return 'Complete the safety check first.';
+    const cb = kind !== 'ladder' && kind !== 'identify' && ceilingSource && ceilingSource();
+    if (cb && cb.block) return cb.block;   // AE Q1: speakers more than 20 dB apart at the mic (§5.6 v1.65)
     // UX B1: name the drivers that sit on outputs the profile blocks (Measure plays them all)
     const tp = get().session && get().session.setup.topology;
     const allowedMap = a.governor && a.governor.allowed;
@@ -353,6 +370,18 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     return { ok: true };
   }
 
+  /**
+   * AE Q1 / ux-spec v1.64 §5.6: apply the ladder's per-channel confirmed levels (confirmedLevelProposal): the common level
+   * and the trims. Never raises any channel's effective level (every channel ends ≤ its previous and ≤ its confirmed
+   * level), so the ramp-rate rule isn't touched. Only while silent.
+   */
+  function applyLadderLevels(p) {
+    if (!p || !Number.isFinite(p.levelDbfs) || current || get().audio.playing || !get().session) return false;
+    applySetup({ levelDbfsRms: p.levelDbfs });
+    for (const [o, t] of Object.entries(p.trims)) setTrim(Number(o), t);
+    return true;
+  }
+
   /** UX (§5.4 interim): an inline note in the level-check row; stays until the next start. Never restarts. */
   function noteStopped(out) {
     setAudio((x) => ({ ...x, levelCheckNote: { out, levelDbfs: channelLevels([out])[out] } }));
@@ -364,7 +393,13 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     if (!s) return null;
     const a = get().audio;
     const r = nextLevel({ current: s.setup.levelDbfsRms, requested, capDbfs: capDbfs(), playing: a.playing ? a.playing.kind : null, lastRaiseAt, now: now() });
-    if (r.reason) store.set((st) => setIn(st, ['ui', 'levelFlash'], { at: Date.now(), reason: r.reason }));
+    // AE Q1 / ux-spec v1.64 §5.6 (3): a raise stops at the ladder-confirmed level of the first channel that reaches it
+    const ceil = r.level > s.setup.levelDbfsRms ? ceilingLevel() : null;
+    if (ceil && r.level > ceil.level + 1e-9) {
+      r.level = Math.max(s.setup.levelDbfsRms, ceil.level); r.changed = r.level !== s.setup.levelDbfsRms;
+      r.reason = 'confirmed'; r.reasonText = confirmedCeilingText(nameOfOut(ceil.out), ceil.confirmed);
+    }
+    if (r.reason) store.set((st) => setIn(st, ['ui', 'levelFlash'], { at: Date.now(), reason: r.reason, ...(r.reasonText ? { text: r.reasonText } : {}) }));
     if (!r.changed) return r;
     if (a.playing && a.playing.kind === 'levelCheck' && r.level > s.setup.levelDbfsRms) lastRaiseAt = now();
     applySetup({ levelDbfsRms: r.level });
@@ -384,8 +419,16 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
   }
 
   function setTrim(out, trimDb) {
-    const t = Math.max(-20, Math.min(0, Math.floor(trimDb * 10 + 1e-9) / 10));   // AD RT-6: round toward quieter, never louder
+    let t = Math.max(-20, Math.min(0, Math.floor(trimDb * 10 + 1e-9) / 10));   // AD RT-6: round toward quieter, never louder
     const s = get().session;
+    // AE Q1 / §5.6 (3): a trim raise stops at that channel's ladder-confirmed level
+    const c0 = ceilingSource && ceilingSource();
+    const conf = c0 && c0.confirmed ? c0.confirmed[out] : undefined;
+    const was = (s.setup.channels.find((c) => c.out === out) || {}).trimDb || 0;
+    if (Number.isFinite(conf) && t > was && s.setup.levelDbfsRms + t > conf + 1e-9) {
+      t = Math.max(was, Math.max(-20, Math.min(0, floor1(conf - s.setup.levelDbfsRms))));
+      store.set((st) => setIn(st, ['ui', 'levelFlash'], { at: Date.now(), reason: 'confirmed', text: confirmedCeilingText(nameOfOut(out), conf) }));
+    }
     // AD §26 RT-4: with a topology the trim lives in topology.drivers[].trimDb (single source); the channels follow
     const topo = s.setup.topology;
     if (topo && topo.drivers.some((d) => d.out === out)) {
@@ -574,6 +617,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     onWatchdog: (fn) => { watchdogListeners.add(fn); return () => watchdogListeners.delete(fn); },
     openProgramme, closeProgramme,
     setLadderSource: (fn) => { ladderSource = fn; },
+    setCeilingSource: (fn) => { ceilingSource = fn; }, applyLadderLevels, ceilingLevel,
     /** Is output on `out` covered by a valid ladder? (no source configured = no ladder rule, e.g. the UI mock) */
     hasLadder: (out) => !ladderSource || !!ladderSource('identify', out),
     init, stopAll, start, blockReason, prepareAttestation, needsAttestation, useChainCheck, chainCheckValid, needsChainPause, chainPause, continueChainPause, cancelChainPause, maxLevel: (outs) => { if (!get().session || !outs || !outs.length) return null; const l = channelLevels(outs); return Math.max(...outs.map((o) => l[o])); }, get stopGeneration() { return stopGen; }, beginExternal, countdown, onStop: (fn) => { stopListeners.add(fn); return () => stopListeners.delete(fn); }, setLevel, setTrim, onSessionOpened, restoreLevel, listDevices, refreshPermission, requestPermission, closeAudio, open, arm, disarm,

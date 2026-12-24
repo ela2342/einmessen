@@ -1,0 +1,41 @@
+// D-056 (b) / architecture §3.1 A, OA-5/OA-6: the ladder's per-program chain wait, UI side (ladder service chainHooks).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createStore, initialState } from '../../../src/ui/state/store.js';
+import { createLadderService } from '../../../src/ui/services/ladder.js';
+
+function fakeAudio() {
+  const calls = { pause: [], cancel: 0 };
+  let resolve = null;
+  return { calls, release: (v) => resolve(v),
+    adapter: { governor: { policy: { capDbfsRms: -20 } } }, onStop: () => () => {}, setCeilingSource: () => {},
+    chainPause: (x) => { calls.pause.push(x); return new Promise((r) => { resolve = r; }); },
+    cancelChainPause: () => { calls.cancel++; if (resolve) resolve(false); } };
+}
+
+test('chainHooks: beforeProgram opens the pause naming driver, outputs and level; true only after Continue', async () => {
+  const audio = fakeAudio();
+  const lad = createLadderService({ store: createStore(initialState()), audio, getEngine: async () => null, planFor: () => null });
+  let paused = 'unset';
+  const h = lad.chainHooks((o) => ['L', 'R', 'Sub'][o], () => {}, (n) => { paused = n; });
+  const p = h.beforeProgram({ outs: [0, 2], levelDbfs: -28.5, index: 3, joint: true });
+  assert.deepEqual(audio.calls.pause[0], { driver: 'L + Sub', out: '1, 3', levelDbfs: -28.5 });
+  assert.equal(paused, 'L + Sub');
+  audio.release(true);
+  assert.equal(await p, true); assert.equal(paused, null, 'continued: no "ended before" text later');
+  const q = h.beforeProgram({ outs: [1], levelDbfs: -30, index: 4, joint: false });
+  audio.release(false);
+  assert.equal(await q, false); assert.equal(paused, 'R');
+});
+
+test('chainHooks: a chain-check GO file that arrives first closes the operator panel; waiting state for display', async () => {
+  const audio = fakeAudio();
+  const lad = createLadderService({ store: createStore(initialState()), audio, getEngine: async () => null, planFor: () => null });
+  const waits = [];
+  const h = lad.chainHooks((o) => `out${o}`, (w) => waits.push(w));
+  h.onWaiting({ state: 'waiting-chain', outs: [0], levelDbfs: -30, index: 1, joint: false });
+  const p = h.beforeProgram({ outs: [0], levelDbfs: -30, index: 1, joint: false });
+  h.onWaiting({ state: 'resumed', by: 'file', outs: [0], levelDbfs: -30 });
+  assert.equal(audio.calls.cancel, 1); assert.equal(await p, false);
+  assert.deepEqual(waits, [{ outs: [0], levelDbfs: -30, driver: 'out0' }, null]);
+});

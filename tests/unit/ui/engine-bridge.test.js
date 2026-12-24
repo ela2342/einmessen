@@ -28,7 +28,7 @@ test('policy reasons mirror the strict policy', { skip }, () => {
   const P = eng.STRICT_POLICY;
   assert.equal(policyReason(P, { outs: [0], levelsDbfs: { 0: -45 } }), null);
   assert.match(policyReason(P, { outs: [3], levelsDbfs: { 3: -45 } }), /channel 4 is not allowed/);
-  assert.match(policyReason(P, { outs: [0], levelsDbfs: { 0: -30 } }), /above the cap -35/);
+  assert.match(policyReason(P, { outs: [0], levelsDbfs: { 0: P.capDbfsRms + 5 } }), new RegExp(`above the cap ${P.capDbfsRms}`));
   assert.match(policyReason(P, { outs: [0], levelsDbfs: {}, outputLabel: 'USBStreamer', outputLabelAllowed: eng.outputLabelAllowed }), /not allowed/);
 });
 
@@ -37,7 +37,7 @@ test('sim: open → arm → level check through the engine governor → STOP', {
   const svc = createAudioService({ store, toast: () => {} });
   const bridge = await createEngineBridge(eng, 'sim', { speed: 50 });
   svc.init(bridge, 'engine');
-  assert.equal(store.get().audio.governor.capDbfs, -35);
+  assert.equal(store.get().audio.governor.capDbfs, eng.STRICT_POLICY.capDbfsRms);
   assert.equal(store.get().audio.governor.policy, 'strict');
   const d = await svc.listDevices();
   await svc.open({ outputId: d.outputs[0].id, inputId: d.inputs[0].id });
@@ -66,9 +66,10 @@ test('sim: a level change during a level check stops it (level is in the buffer)
   svc.arm();
   await withLadder(store, svc);
   assert.ok(svc.start('levelCheck', 1).ok);
-  svc.setLevel(-48);
+  const l0 = store.get().session.setup.levelDbfsRms, t1 = store.get().session.setup.channels.find((c) => c.out === 1).trimDb || 0;
+  svc.setLevel(l0 - 3);   // a change DOWN (a raise may stop at the ladder-confirmed level, AE Q1)
   assert.equal(store.get().audio.playing, null);
-  assert.deepEqual(store.get().audio.levelCheckNote, { out: 1, levelDbfs: -48 }, 'inline note, no toast');
+  assert.deepEqual(store.get().audio.levelCheckNote, { out: 1, levelDbfs: Math.round((l0 - 3 + t1) * 10) / 10 }, 'inline note, no toast');
   assert.equal(msgs.length, 0);
   const again = svc.start('levelCheck', 1);
   assert.ok(again.ok, `one deliberate click restarts: ${again.reason}`);

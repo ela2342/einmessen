@@ -1,7 +1,7 @@
 // E4/E5: governor (U2, E-12), sim adapter, runMeasurement end to end in Node (inline engine), abort and capture gap.
 import test from 'node:test';
 import { simpleTopology } from '../../../src/engine/io/topology-guard.js';
-import { withLadder } from './_ladder.js';
+import { withLadder, confirmedPlan, RAMP_ROOM } from './_ladder.js';
 import assert from 'node:assert/strict';
 import { buildPlan } from '../../../src/engine/plan.js';
 import { SafetyGovernor, programFromPlan, pinkProgram, maxWindowRmsDbfs } from '../../../src/engine/io/adapter.js';
@@ -72,10 +72,10 @@ test('SP-2 provenance: a non-pink buffer labelled pink, a re-seeded buffer, a mi
   assert.throws(() => g.check({ ...pk, buffers: other.buffers }, ctx), (e) => e.code === 'provenance');
   const { provenance, ...bare } = pk;
   assert.throws(() => g.check(bare, ctx), (e) => e.code === 'provenance');
-  assert.throws(() => g.check({ ...pk, provenance: { ...provenance, levelDbfsRms: -20 } }, ctx), (e) => e.code === 'level-above-cap');
+  assert.throws(() => g.check({ ...pk, provenance: { ...provenance, levelDbfsRms: -19 } }, ctx), (e) => e.code === 'level-above-cap');   // E-90: the cap is −20
   assert.throws(() => g.check({ ...pk, provenance: { ...provenance, out: 5 } }, ctx), (e) => e.code === 'provenance' || e.code === 'channel-not-allowed');
   const plan = buildPlan({ channels: chans }), prog = programFromPlan(plan);
-  assert.throws(() => g.check({ ...prog, provenance: { kind: 'plan', plan: { ...plan, levelDbfsRms: -20 } } }, ctx), (e) => e.code === 'level-above-cap');
+  assert.throws(() => g.check({ ...prog, provenance: { kind: 'plan', plan: { ...plan, levelDbfsRms: -19 } } }, ctx), (e) => e.code === 'level-above-cap');
   assert.throws(() => g.check({ ...prog, provenance: { kind: 'magic' } }, ctx), (e) => e.code === 'provenance');
 });
 
@@ -107,12 +107,13 @@ async function setup(room = 'default', extra = {}) {
 
 test('runMeasurement on the sim adapter → valid Measurement (M1 path, inline engine)', async () => {
   const { adapter, client } = await setup('default');
-  const plan = buildPlan({ channels: chans });
+  const ladder = await withLadder(adapter, chans);
+  const plan = confirmedPlan(ladder, { channels: chans });              // E-90: the run at the ladder's confirmed levels
   const phases = new Set();
   let preambleS = null;
-  const m = await runMeasurement({ ladder: await withLadder(adapter, plan.channels), adapter, client, plan, meta: { sessionId: 's', positionId: 'MLP' },
+  const m = await runMeasurement({ ladder, adapter, client, plan, meta: { sessionId: 's', positionId: 'MLP' },
     onProgress: (p) => { phases.add(p.phase); if (p.preambleS !== undefined) preambleS = p.preambleS; } });
-  assert.ok(preambleS > 25 && preambleS < 34, `strictRamp preamble, sum −50 → −35 + 10·log10 n dBFS (RA-7): ${preambleS} s`);
+  assert.ok(preambleS >= 0 && preambleS < 34, `strictRamp preamble ${preambleS} s (none at the −50 floor)`);
   assert.equal(m.status, 'ok', JSON.stringify(m.analysis.errors));
   const v = validateMeasurement(m); assert.ok(v.ok, v.errors.join('\n'));
   assert.ok(Math.abs(m.analysis.driftPpm - 8) < 0.01, `drift ${m.analysis.driftPpm}`);
@@ -121,7 +122,7 @@ test('runMeasurement on the sim adapter → valid Measurement (M1 path, inline e
   assert.ok(Math.abs(m.channels[0].tPeakS - 0.010 - 8e-6 * preambleS) < 2e-5, `L t_peak ${m.channels[0].tPeakS}`);
   assert.equal(m.timeRefS, m.channels[0].tPeakS);
   for (const c of m.channels) assert.ok(c.quality.grade === 'good', `${c.role} ${c.quality.grade} q10 ${c.quality.q10Db}`);
-  for (const s of m.analysis.stimulus.perChannel) assert.ok(Math.abs(s.levelDbfsRms + 35) <= 0.01 && s.levelDbfsRms <= -35 + 0.01);
+  for (const s of m.analysis.stimulus.perChannel) { const c = plan.channels.find((x) => x.out === s.out); assert.ok(Math.abs(s.levelDbfsRms - (plan.levelDbfsRms + c.trimDb)) <= 0.01); }
   assert.equal(m.source, 'sim');
   assert.ok(['prepare', 'playing', 'analysing', 'done'].every((p) => phases.has(p)), [...phases].join());
   await adapter.close();
@@ -131,17 +132,19 @@ test('abort mid-run → status aborted, not analysed; capture gap → aborted ca
   {
     const { adapter, client } = await setup('ideal');
     const ac = new AbortController();
-    const plan = buildPlan({ channels: chans });
     setTimeout(() => ac.abort(), 30);
-    const m = await runMeasurement({ ladder: await withLadder(adapter, plan.channels), adapter, client, plan, signal: ac.signal });
+    const ladder = await withLadder(adapter, chans);
+    const m = await runMeasurement({ ladder, adapter, client, plan: confirmedPlan(ladder, { channels: chans }), signal: ac.signal });
     assert.equal(m.status, 'aborted'); assert.deepEqual(m.channels, []);
     assert.ok(validateMeasurement(m).ok, validateMeasurement(m).errors.join('\n'));
     await adapter.close();
   }
   {
-    // a chunk drop 38 s after the program start: inside the measurement (preamble 33 s + play), after every ladder program (≤ 37.1 s)
-    const { adapter, client } = await setup('ideal', { dropChunkAtS: 38 });
-    const m = await runMeasurement({ ladder: await withLadder(adapter, chans), adapter, client, plan: buildPlan({ channels: chans }) });
+    // a chunk drop 14 s after the program start: inside the measurement (≈ 8 s RA-7 preamble + 33 s), after every ladder
+    // program (E-90: the channel ramps stop early, ≈ 2 s; the joint step at −50 each ramps its −45.2 dBFS sum: 12 s)
+    const { adapter, client } = await setup('ideal', { dropChunkAtS: 14 });
+    const ladder = await withLadder(adapter, chans);
+    const m = await runMeasurement({ ladder, adapter, client, plan: confirmedPlan(ladder, { channels: chans }) });
     assert.equal(m.status, 'aborted'); assert.deepEqual(m.analysis.errors, ['capture-gap']);
     await adapter.close();
   }
@@ -217,11 +220,12 @@ test('SP-10: the policy loader holds its own fetch reference (module load)', asy
 
 test('BUG-013/BUG-008: level check stopped with Esc → the next measurements are OK (no stale "stopped" capture gap)', async () => {
   const adapter = createSimAdapter({ room: 'default', speed: 400 }); await adapter.open(); adapter.governor.arm(adapter.deviceKey(), { topology: simpleTopology() });
-  const client = createEngineClient({ mode: 'inline' }), plan = buildPlan({ channels: chans });
-  assert.equal((await runMeasurement({ ladder: await withLadder(adapter, plan.channels), adapter, client, plan, interim: false })).status, 'ok');
+  const client = createEngineClient({ mode: 'inline' });
+  const ladder0 = await withLadder(adapter, chans), plan = confirmedPlan(ladder0, { channels: chans });
+  assert.equal((await runMeasurement({ ladder: ladder0, adapter, client, plan, interim: false })).status, 'ok');
   // level check R, stopped like Esc (stopAll) shortly after start
-  const ladder = await withLadder(adapter, plan.channels);              // the level check needs the ladder (E-14b v1.18)
-  const pb = adapter.play(pinkProgram({ out: 1, levelDbfsRms: -45, durationS: 5 }), { ladder });
+  const ladder = await withLadder(adapter, chans);                       // the level check needs the ladder (E-14b v1.18)
+  const pb = adapter.play(pinkProgram({ out: 1, levelDbfsRms: Math.min(-45, plan.levelDbfsRms + plan.channels[1].trimDb), durationS: 5 }), { ladder });
   await new Promise((r) => setTimeout(r, 5));
   adapter.stopAll();
   assert.equal(await pb.done, 'stopped');

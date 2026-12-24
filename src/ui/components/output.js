@@ -100,6 +100,7 @@ export function LevelControl({ compact = false }) {
   const a = useStore((s) => s.audio);
   const flash = useStore((s) => s.ui.levelFlash);
   useStore((s) => `${s.ladder?.phase}|${s.ladder?.tick}|${s.ladder?.invalidated}`);   // pre-ladder −50 display follows the ladder
+  const ladLevels = useStore((s) => (s.ladder && !s.ladder.invalidated ? s.ladder.levels : null));   // AE Q1: the ladder set the levels
   const restore = useStore((s) => s.ui.levelRestore);
   const [draft, setDraft] = useState(null);
   const [flashOn, setFlashOn] = useState(false);
@@ -115,7 +116,7 @@ export function LevelControl({ compact = false }) {
   const set = (v) => services.audio.setLevel(v);
   const span = SLIDER_MAX - LEVEL_MIN, pct = (v) => `${(100 * (v - LEVEL_MIN) / span).toFixed(2)}%`;
   const rateTip = flash && (flash.reason === 'rate' || flash.reason === 'step') ? 'Raise limited to +3 dB per 0.5 s while playing.'
-    : flash && flash.reason === 'cap' ? `Clamped to the cap (${num(cap, 1)} dBFS RMS).` : undefined;
+    : flash && flash.reason === 'cap' ? `Clamped to the cap (${num(cap, 1)} dBFS RMS).` : flash && flash.reason === 'confirmed' ? flash.text : undefined;
   const onKey = (e) => {
     if (locked) return;
     const st = e.shiftKey ? 3 : 1;
@@ -156,6 +157,8 @@ export function LevelControl({ compact = false }) {
         onClick=${() => set(level + d)}>${d > 0 ? '+' : '−'}${Math.abs(d)}</${Button}>`)}
       <span class="dim small" data-tip="term.hard-cap" tabindex="0">Cap <span class="num">${num(cap, 0)}</span> · ${a.governor.policy === 'strict' ? 'strict' : 'owner unlock'}</span>
     </div>
+    ${ladLevels && (ladLevels.text || ladLevels.block) ? html`<div class=${`small ${ladLevels.block ? 'warn-text' : 'dim'}`} data-testid="level-from-ladder" data-tip="term.level-ladder" tabindex="0">${ladLevels.block || ladLevels.text}</div>` : null}
+    ${flash && flash.reason === 'confirmed' && Date.now() - flash.at < 8000 ? html`<div class="small warn-text" role="status" data-testid="level-confirmed-stop">${flash.text}</div>` : null}
     ${restore ? html`<div class="level-restore small"><span>Level reset to <span class="num">${num(level, 1)}</span> after reload (was <span class="num">${num(restore.from, 1)}</span>)</span>
       <${Button} kind="small quiet" tip="ctl.restore-level" disabled=${locked} onClick=${() => services.audio.restoreLevel()}>Restore ${num(restore.from, 1)}</${Button}></div>` : null}
     <div class="trims">

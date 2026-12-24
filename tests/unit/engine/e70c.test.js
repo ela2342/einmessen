@@ -116,3 +116,17 @@ test('team-lead: ladder warnings name their output (warningOuts); captureAmbient
   assert.ok(Number.isFinite(s.dbaFs) && s.dbaFs < s.dbfsRms + 0.5, `dbaFs ${s.dbaFs} vs ${s.dbfsRms}`);
   assert.equal(s.spl, null, 'no cal → no SPL');
 });
+
+test('AE (step c): the coherent level does not depend on where the delay falls on the 8-frame coarse lag grid (±0.1 dB); presence/lag unchanged', () => {
+  const L = 65536, p = channelStimulus({ seed: 4242, L, fs, bandHz: [16, 21000], levelDbfsRms: -35 }).period;
+  const refAt = (k) => (k >= 0 ? p[k % L] : 0), n = 2 * fs, a = 4 * fs;
+  const at = (D) => { const y = new Float32Array(n); for (let i = 0; i < n; i++) y[i] = 0.1 * refAt(a + i - D); return bandPresence(y, a, refAt, fs, { in: [200, 5000], high: [1000, 4000] }); };
+  const r0 = at(480);
+  for (const D of [481, 482, 484, 486, 487]) {
+    const r = at(D);
+    assert.ok(r.in.present && r.high.present);
+    assert.ok(Math.abs(r.in.levelDbfs - r0.in.levelDbfs) < 0.1, `D ${D}: in ${r.in.levelDbfs.toFixed(2)} vs ${r0.in.levelDbfs.toFixed(2)}`);
+    assert.ok(Math.abs(r.high.levelDbfs - r0.high.levelDbfs) < 0.1, `D ${D}: high ${r.high.levelDbfs.toFixed(2)} vs ${r0.high.levelDbfs.toFixed(2)}`);
+    assert.ok(Math.abs(r.in.lagFrames - D) <= 4, `lag ${r.in.lagFrames} vs ${D}`);
+  }
+});

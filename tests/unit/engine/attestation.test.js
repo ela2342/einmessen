@@ -9,6 +9,15 @@ import { createSimAdapter } from '../../../src/engine/io/sim.js';
 import { GateCore } from '../../../src/engine/io/gate-core.js';
 import { withLadder } from './_ladder.js';
 
+// E-90: a −30 program needs a ladder that CONFIRMED ≥ −30 ('level-above-confirmed'): a quiet chain (−34 dB path, −80 dBFS
+// room noise) keeps the margin at −30 below the +30 dB early stop, and the ladder's own programs above −35 take a fresh GO
+const QUIET30 = { driftPpm: 8, noise: { rmsDbfs: -80, color: 'pink', seed: 3 }, channels: { 0: { delayMs: 10, gain: 0.02, filters: [{ type: 'hp', fHz: 60 }] } } };
+async function ladder30(a, r) {
+  r.go();   // the harness GO the ladder's waiting-chain poll picks up
+  const lad = await withLadder(a, [{ out: 0, kind: 'main' }], { levelDbfsRms: -30 });
+  return lad;
+}
+
 const REF = 'a'.repeat(64), CTX = { outputLabel: 'BlackHole 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: 48000 };
 const policy = createSafetyPolicy({ capDbfsRms: -20, chainAttestationUrl: 'go.json', chainReferenceSha: REF, attestationAboveDbfsRms: -35 });
 function rig() {
@@ -85,10 +94,10 @@ test('AT-3: an Extend above −35 needs a fresh attestation too', async () => {
 test('CW-2: while a chain-check-attested program plays, a NO-GO (or a stale / missing file) stops it with chain-attestation-lost; operator programs are not followed up', async () => {
   for (const lose of [(r) => r.go({ verdict: 'NO-GO' }), (r) => r.setFile(null), (r) => r.tick(31000)]) {
     const r = rig();
-    const a = createSimAdapter({ room: 'ideal', speed: 20, governor: r.g }); opened.push(a);
+    const a = createSimAdapter({ room: QUIET30, speed: 20, governor: r.g }); opened.push(a);
     await a.open(); r.g.arm(a.deviceKey(), { topology: simpleTopology() });
+    const lad = await ladder30(a, r);
     const errs = []; a.on('error', (e) => errs.push(e.code));
-    const lad = await withLadder(a, [{ out: 0, kind: 'main' }]);
     r.go(); await r.g.pullChainAttestation();
     const pb = a.play(pinkProgram({ out: 0, levelDbfsRms: -30, durationS: 30 }), { ladder: lad });   // ≈ 2.8 s real at speed 20
     await new Promise((res) => setTimeout(res, 120));
@@ -101,9 +110,9 @@ test('CW-2: while a chain-check-attested program plays, a NO-GO (or a stale / mi
   }
   // an operator-attested program has no follow-up: a NO-GO file changes nothing
   const r = rig();
-  const a = createSimAdapter({ room: 'ideal', speed: 20, governor: r.g }); opened.push(a);
+  const a = createSimAdapter({ room: QUIET30, speed: 20, governor: r.g }); opened.push(a);
   await a.open(); r.g.arm(a.deviceKey(), { topology: simpleTopology() });
-  const lad = await withLadder(a, [{ out: 0, kind: 'main' }]);
+  const lad = await ladder30(a, r);
   const errs = []; a.on('error', (e) => errs.push(e.code));
   r.g.attestChain({ source: 'operator', verdict: 'GO' }); r.go({ verdict: 'NO-GO' });   // qe-allow-operator-attest: engine unit test of the operator GO rules (sim/governor only)
   const evs = []; a.on('playing', (e) => evs.push(e));
@@ -135,10 +144,15 @@ test('E90-1: the gate trips above the checked program peak + 1 dB (and never pas
 test('E90-1 end to end (QE hook brokenGraphGainDb): a −50 program on a broken graph (+40 dB after the check) trips output-peak at once', async () => {
   const a = createSimAdapter({ room: 'ideal', speed: 50, brokenGraphGainDb: 40 }); opened.push(a);
   await a.open(); a.governor.arm(a.deviceKey(), { topology: simpleTopology() });
-  const errs = []; a.on('error', (e) => errs.push(e.code));
-  const pb = a.play(pinkProgram({ out: 0, levelDbfsRms: -50, durationS: 2 }));
+  const errs = [], evs = []; a.on('error', (e) => { errs.push(e.code); evs.push(e); });
+  const prog = pinkProgram({ out: 0, levelDbfsRms: -50, durationS: 2 });
+  const pb = a.play(prog);
   assert.equal(await pb.done, 'stopped');
   assert.ok(errs.includes('output-peak-tripped'), `${errs}`);
+  // worker-ui: the event names the measured peak and the allowed one (dBFS): allowed = the checked buffer peak + 1 dB
+  const ev = evs.find((e) => e.code === 'output-peak-tripped'), allowed = 20 * Math.log10(programPeak({ buffers: prog.buffers }));
+  assert.ok(Math.abs(ev.allowedDbfs - allowed) < 0.05, `allowed ${ev.allowedDbfs} vs ${allowed}`);
+  assert.ok(ev.peakDbfs > ev.allowedDbfs && /allowed/.test(ev.message), JSON.stringify(ev));
   assert.equal(a.lastPlayback.tripReason, 'output-peak');
   assert.ok((a.lastPlayback.tripFrame - a.lastPlayback.startFrame) / 48000 < 0.1, 'within the first 100 ms (during the fade-in)');
   assert.equal(a.governor.armed, false);

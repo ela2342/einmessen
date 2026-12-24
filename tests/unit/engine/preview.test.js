@@ -3,7 +3,7 @@ import test from 'node:test';
 import { simpleTopology } from '../../../src/engine/io/topology-guard.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { withLadder } from './_ladder.js';
+import { withLadder, RAMP_ROOM } from './_ladder.js';
 import { render, play, toWav, previewReference, sourceLevelRule } from '../../../src/engine/io/preview.js';
 import { maxGainDb } from '../../../src/contracts/taps.js';
 import { decodeGolden } from '../../../src/contracts/golden-codec.js';
@@ -26,7 +26,7 @@ function design() {
 const src = (o = {}) => ({ kind: 'pink', durationS: 2, ...o });
 
 test('source rule: n_max 2 (shared sub) → −38 dBFS, distinct seeds per input; exact render = reference; frozen branded render', async () => {
-  assert.deepEqual(sourceLevelRule(topo()), { nMax: 2, maxLevelDbfs: -35 - 10 * Math.log10(2) });
+  assert.deepEqual(sourceLevelRule(topo()), { nMax: 2, maxLevelDbfs: -20 - 10 * Math.log10(2) });   // E-90: cap − 10·log10 n_max
   const r = await render({ design: design(), topology: topo(), source: src(), sampleRate: fs });
   assert.ok(Object.isFrozen(r) && Object.isFrozen(r.provenance));
   assert.ok(Math.abs(r.provenance.sourceLevelDbfs + 38.01) < 0.01);
@@ -45,8 +45,7 @@ test('source rule: n_max 2 (shared sub) → −38 dBFS, distinct seeds per input
 test('E-70 preview lead-in: the governor ramp ends inside the lead-in, the requested duration plays at the full level', async () => {
   const { createSimAdapter } = await import('../../../src/engine/io/sim.js');
   const { play } = await import('../../../src/engine/io/preview.js');
-  const { withLadder } = await import('./_ladder.js');
-  const a = createSimAdapter({ room: 'ideal', speed: 400 }); await a.open(); a.governor.arm(a.deviceKey(), { topology: topo() });
+  const a = createSimAdapter({ room: RAMP_ROOM, speed: 400 }); await a.open(); a.governor.arm(a.deviceKey(), { topology: topo() });   // E-90: confirms −35
   try {
     const ladder = await withLadder(a, [{ out: 0, kind: 'main' }, { out: 1, kind: 'main' }, { out: 2, kind: 'sub' }]);
     const r = await render({ design: design(), topology: topo(), source: src(), sampleRate: fs });
@@ -72,7 +71,7 @@ test('refusals: source kind, file/device, duration, taps (NaN, > 0 dB, flag fals
 });
 
 async function simWithLadder(outs = [0, 1, 2]) {
-  const a = createSimAdapter({ room: 'default', speed: 400 }); await a.open(); a.governor.arm(a.deviceKey(), { topology: topo() });
+  const a = createSimAdapter({ room: RAMP_ROOM, speed: 400 }); await a.open(); a.governor.arm(a.deviceKey(), { topology: topo() });   // E-90: confirms −35
   const kinds = { 0: 'main', 1: 'main', 2: 'sub' };
   const ladder = await withLadder(a, outs.map((o) => ({ out: o, role: `o${o}`, kind: kinds[o] })));
   return { a, ladder };
@@ -111,13 +110,13 @@ test('binding, forged/injected renders: other design/topology, a copied object, 
   const bad = await render({ design: d, topology: t, source: src(), sampleRate: fs, renderer: sine });
   assert.throws(() => play(bad, { adapter: a, ladder, design: d, topology: t }), (e) => e.code === 'level-above-cap' || e.code === 'peak');
   assert.throws(() => play(bad, { adapter: { kind: 'webaudio', openInfo: { sampleRate: fs } }, ladder, design: d, topology: t }), (e) => e.code === 'renderer-not-deployable');
-  // shared-driver sum above the cap (injected renderer doubling the sub) → refused
+  // shared-driver sum above the cap (injected renderer, +20 dB on every route: −38.01 + 20 > the −20 cap) → refused (the cap or F-106, whichever check fires first)
   const exact = (await import('../../../src/engine/io/preview.js'));
   const dbl = async (job) => { const m = new Map(); for (const x of job.drivers) { let s = new Float64Array(job.inputs.values().next().value.length);
-    for (const rt of x.routes) { const v = job.inputs.get(rt.input); for (let i = 0; i < v.length; i++) s[i] += 4 * v[i]; }
+    for (const rt of x.routes) { const v = job.inputs.get(rt.input); for (let i = 0; i < v.length; i++) s[i] += 10 * v[i]; }
     const y = exact.previewReference(s, x.taps), o = new Float32Array(job.length); for (let i = 0; i < job.length; i++) o[i] = y[i] ?? 0; m.set(x.out, o); } return m; };
   const hot = await render({ design: d, topology: t, source: src(), sampleRate: fs, renderer: dbl });
-  assert.throws(() => play(hot, { adapter: a, ladder, design: d, topology: t }), (e) => e.code === 'level-above-cap');
+  assert.throws(() => play(hot, { adapter: a, ladder, design: d, topology: t }), (e) => e.code === 'level-above-cap' || /F-106/.test(e.message));
   await a.close();
 });
 
@@ -164,7 +163,7 @@ test('F-105a: source excerpt scaled to the declared level; whole-program RMS ≤
     for (const rt of x.routes) { const v = job.inputs.get(rt.input); for (let i = 0; i < v.length; i++) s[i] += v[i]; }
     const F = 2400, n = job.inputs.values().next().value.length; let e = 0; for (let i = F; i < n - F; i++) e += s[i] * s[i];
     const g = Math.pow(10, db / 20) / Math.sqrt(e / (job.length - 2 * F)); m.set(x.out, Float32Array.from(s, (v) => v * g)); } return m; };
-  const hot = await render({ design: d, topology: t, source: src({ durationS: 5 }), sampleRate: fs, renderer: at(-35 + 0.2) });
+  const hot = await render({ design: d, topology: t, source: src({ durationS: 5 }), sampleRate: fs, renderer: at(-20 + 0.2) });   // E-90: the cap is −20
   assert.throws(() => play(hot, { adapter: a, ladder, design: d, topology: t }), (e) => e.code === 'level-above-cap' && /F-105a/.test(e.message));
   // a normal render: each input's source excerpt has RMS exactly the declared level between the source fades
   let seen = null;
@@ -179,13 +178,15 @@ test('F-105a: source excerpt scaled to the declared level; whole-program RMS ≤
   await a.close();
 });
 
-test('F-105b: an explicit source level above the rule level is refused (reject, never clamp); omitted → rule level −38.01', async () => {
-  const rule = -35 - 10 * Math.log10(2);
+test('F-105b: an explicit source level above the rule level is refused (reject, never clamp); omitted → the −35 default (−38.01)', async () => {
+  // E-90: the rule level = cap − 10·log10 n_max = −23.01; the omitted default stays −35 − 10·log10 n_max = −38.01
+  const rule = -20 - 10 * Math.log10(2), dflt = -35 - 10 * Math.log10(2);
   await assert.rejects(render({ design: design(), topology: topo(), source: src({ levelDbfsRms: -20 }), sampleRate: fs }),
-    (e) => e.code === 'level-above-cap' && /-38\.01/.test(e.message));
-  await assert.rejects(render({ design: design(), topology: topo(), source: src({ levelDbfsRms: -35 }), sampleRate: fs }), (e) => e.code === 'level-above-cap');
+    (e) => e.code === 'level-above-cap' && /-23\.01/.test(e.message));
+  await assert.rejects(render({ design: design(), topology: topo(), source: src({ levelDbfsRms: -22 }), sampleRate: fs }), (e) => e.code === 'level-above-cap');
+  assert.equal((await render({ design: design(), topology: topo(), source: src({ levelDbfsRms: rule }), sampleRate: fs })).provenance.sourceLevelDbfs, rule);
   const r = await render({ design: design(), topology: topo(), source: src(), sampleRate: fs });
-  assert.ok(Math.abs(r.provenance.sourceLevelDbfs - rule) < 1e-12);
+  assert.ok(Math.abs(r.provenance.sourceLevelDbfs - dflt) < 1e-12);
   const r2 = await render({ design: design(), topology: topo(), source: src({ levelDbfsRms: -45 }), sampleRate: fs });
   assert.equal(r2.provenance.sourceLevelDbfs, -45);
 });

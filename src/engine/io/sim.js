@@ -2,7 +2,7 @@
 // time, output through a SimRoom. Pure JS (no DOM/WebAudio); works in Node and the browser. Capture chunks go to a
 // MessagePort exactly like the capture worklet's, so the engine worker path is identical.
 
-import { SafetyGovernor, programGainAt, envelopeGainAt, liveTfProgram, MAX_DURATION_S, LIVE_TF_MIN_S } from './adapter.js';
+import { SafetyGovernor, programGainAt, envelopeGainAt, holdFor, holdExpectDelayS, liveTfProgram, MAX_DURATION_S, LIVE_TF_MIN_S } from './adapter.js';
 import { interpAt, kernelForRate } from '../dsp/resample.js';
 import { fftConvolve, MicStream, LazyConv } from './sim-room.js';
 import { resolveLadderWatch, ladderConfirmation } from '../ladder.js';
@@ -52,7 +52,7 @@ export function createSimAdapter(opts = {}) {
     ? () => { const c0 = globalThis.process.cpuUsage(); try { fn(); } finally { const d = globalThis.process.cpuUsage(c0); opts.taskProbe((d.user + d.system) / 1000); } }
     : fn;
   const speed = opts.speed ?? 50;
-  const listeners = { state: new Set(), error: new Set(), devicechange: new Set(), playing: new Set(), permissionchange: new Set() };
+  const listeners = { state: new Set(), error: new Set(), devicechange: new Set(), playing: new Set(), permissionchange: new Set(), held: new Set() };
   const emit = (ev, x) => { for (const cb of listeners[ev]) cb(x); };
   const devices = { inputs: [{ id: 'sim-in', label: opts.inputLabel ?? 'Sim mic (UMIK-1 model)' },
                              { id: 'sim-loop', label: opts.outputLabel ?? 'BlackHole 16ch' },          // the output device as an input (loopback)
@@ -75,6 +75,7 @@ export function createSimAdapter(opts = {}) {
     // WD-4: ONE watchdog per chain — a continuation neither re-arms it nor resets its window; it keeps the expectation
     // E-70: the expectation follows the first chunk's gain envelope (spec from watchSpec, on the virtual audio clock)
     const wd = new Watchdog(fs), Q = 128;
+    chain.wd = wd;                                                     // HOLD-1: the hold lowers its expectation
     wd.arm(chain.startFrame / fs);
     chain.wdFrame = chain.startFrame;
     if (spec.mode === 'const') wd.expect(spec.dbfs); else wd.expectEnvelope(spec);
@@ -84,10 +85,12 @@ export function createSimAdapter(opts = {}) {
     const noiseMs = cfg.noise ? Math.pow(10, cfg.noise.rmsDbfs / 10) : 0;
     const step = cfg.loudStep ? { at: chain.startFrame + Math.round(cfg.loudStep.atS * fs), g: Math.pow(10, cfg.loudStep.db / 20) } : null;
     const peakLimit = chain.pbs[0]?.checked?.expectedPeak ?? Math.pow(10, -3 / 20);   // E90-1: the gate's per-program output-peak limit
-    const tripOut = (f) => {
+    const tripOut = (f, v) => {
       playInfo.tripFrame = f; playInfo.tripReason = 'output-peak';
       stopChain(chain, f); governor.disarm('gate-output-peak');
-      emit('error', { code: 'output-peak-tripped', message: 'output gate muted: the output exceeded the checked program peak + 1 dB (wrong audio graph?)' });
+      const lim = chain.peakHold && f >= chain.peakHold.frame ? chain.peakHold.limit : peakLimit;
+      const peakDbfs = 20 * Math.log10(v), allowedDbfs = 20 * Math.log10(lim);
+      emit('error', { code: 'output-peak-tripped', peakDbfs, allowedDbfs, message: `output gate muted: the output reached ${peakDbfs.toFixed(1)} dBFS, allowed ${allowedDbfs.toFixed(1)} dBFS (wrong audio graph?)` });
     };
     const tick = () => {
       if (chain.stopped || chain.finished || !open) return;
@@ -102,7 +105,8 @@ export function createSimAdapter(opts = {}) {
             const i = f - pb.startFrame;
             if (i < 0 || i >= pb.durationFrames) continue;
             const go = pbGainAt(pb, i);
-            for (const b of pb.program.buffers.values()) { const o = b[i] * go; if (o > peakLimit || -o > peakLimit) { tripOut(f); return; } }
+            const lim = chain.peakHold && f >= chain.peakHold.frame ? chain.peakHold.limit : peakLimit;   // HOLD-1: the limit follows the hold
+            for (const b of pb.program.buffers.values()) { const o = b[i] * go; if (o > lim || -o > lim) { tripOut(f, Math.abs(o)); return; } }
             const g = pathGainAt(pb, i);
             for (const [out, b] of pb.program.buffers) v += b[i] * (cfg.channels?.[out]?.gain ?? (cfg.channels?.[out] ? 1 : 0)) * g;
           }
@@ -140,6 +144,7 @@ export function createSimAdapter(opts = {}) {
   function pbGainCore(pb, i) {
     const fd = pb.program.fade;
     let g = pb.noFadeOut && i >= fd.fadeOutStartFrame ? envelopeGainAt(pb.program, i) : programGainAt(pb.program, i);
+    if (pb.hold && i >= pb.hold.i) { const e = envelopeGainAt(pb.program, i); if (e > pb.hold.g) g *= pb.hold.g / e; }   // HOLD-1: min(envelope, hold)
     const f = pb.startFrame + i;
     if (pb.stopFrame != null && f >= pb.stopFrame) g *= Math.max(0, 1 - (f - pb.stopFrame) / Math.round(GATE_FADE_MS / 1000 * fs));
     return g;
@@ -176,6 +181,24 @@ export function createSimAdapter(opts = {}) {
       noFadeOut: false, continuedBy: null, handle: null,
       done: new Promise((r) => { resolveDone = r; }),
       stop() { stopChain(chain); },
+      hold: null,
+    };
+    // HOLD-1 (AE E-90 v1.58, architect §3.1): lower to `levelDbfs` and hold it — from the next quantum the output is
+    // min(envelope, hold); a decrease, so instant; the watchdog expectation and the peak limit follow at the same frame.
+    // The scheduled end (fade-out, stop) is unchanged. Only once per program, only while it plays.
+    pb.holdAt = (levelDbfs, { chainDelayS } = {}) => {
+      if (pb.finished || chain.stopped || pb.stopFrame !== null) throw new SafetyError('hold-not-now', 'the program is not playing');
+      if (pb.hold) throw new SafetyError('hold-not-now', 'already holding');
+      if (pb.program.provenance?.kind === 'live-tf') throw new SafetyError('hold-not-now', 'no hold on live-TF chunks (continuations own their fades)');
+      const f = Math.max(nowFrame(), chain.wdFrame ?? 0) + 128, i = f - pb.startFrame;   // the next quantum not yet judged/rendered
+      const { holdDb } = holdFor(pb.program, i, levelDbfs);
+      pb.hold = { i, g: Math.pow(10, holdDb / 20), db: holdDb, levelDbfs, atFrame: f };
+      chain.wd?.hold(f / fs + holdExpectDelayS(chainDelayS), holdDb);   // the mic hears the hold D (+ the RMS window) later
+      const pl = pb.checked?.expectedPeak ?? Math.pow(10, -3 / 20);
+      chain.peakHold = { frame: f, limit: pl * Math.pow(10, holdDb / 20) };
+      playInfo.hold = Object.freeze({ levelDbfs, atFrame: f });
+      emit('held', Object.freeze({ levelDbfs, atFrame: f, outs: [...pb.program.buffers.keys()] }));
+      return Object.freeze({ levelDbfs, atFrame: f });
     };
     pb.finish = (how) => {
       if (pb.finished) return;
@@ -203,7 +226,7 @@ export function createSimAdapter(opts = {}) {
     }
     emit('playing', playingEvent(checked, { startFrame: start, endFrame, chunk: chain.pbs.length - 1, ladder }));
     // E-70: preambleFrames before the program's own content; programStartFrame = where the requested program begins
-    return Object.freeze({ startFrame: pb.startFrame, durationFrames: pb.durationFrames, stop: pb.stop, done: pb.done,
+    return Object.freeze({ startFrame: pb.startFrame, durationFrames: pb.durationFrames, stop: pb.stop, done: pb.done, holdAt: pb.holdAt,
                            continuation: pb.handle, fadeOutStartFrame: start + program.fade.fadeOutStartFrame,
                            preambleFrames: checked.preambleFrames ?? 0, programStartFrame: start + (checked.preambleFrames ?? 0),
                            envelope: checked.envelope ?? null, rampMode: checked.rampMode });
@@ -380,7 +403,7 @@ export function createSimAdapter(opts = {}) {
       const start = startFrame ?? nowFrame() + Math.round(0.3 * fs);
       const chain = { startFrame: start, endFrame: start, pbs: [], ladder, expected, stopped: false, finished: false };
       const pub = schedule(checked, start, chain, null, ladder);
-      playInfo = { startFrame: start, get stopFrame() { return chain.pbs[0].stopFrame; }, tripFrame: null, tripReason: null,
+      playInfo = { startFrame: start, get stopFrame() { return chain.pbs[0].stopFrame; }, tripFrame: null, tripReason: null, hold: null,
                    preambleFrames: checked.preambleFrames ?? 0, envelope: checked.envelope ?? null, rampMode: checked.rampMode };
       startWatchdog(chain, watchSpec(checked, watch, start / fs, fs));
       emit('state', 'playing');

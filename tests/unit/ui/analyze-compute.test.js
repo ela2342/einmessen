@@ -20,7 +20,10 @@ async function measurement() {
   const client = eng.createEngineClient({ mode: 'inline' });
   const lad = await eng.runLevelLadder({ adapter: a, client, channels: plan.channels });   // E-14b / WD-1: the run needs the ladder handle
   assert.ok(lad.ok, lad.message);
-  M = await eng.runMeasurement({ adapter: a, client, plan, ladder: lad.handle });
+  // E-90: the run never goes above what the ladder confirmed
+  const lvl = Math.min(-40, ...Object.values(lad.summary?.channels || {}).map((c) => c && c.confirmedDbfs).filter(Number.isFinite));
+  const runPlan = lvl < -40 ? eng.buildPlan({ blocks: 2, levelDbfsRms: lvl, channels: chans.map((c) => ({ ...c, driverId: T.legacyDriverId(c) })) }) : plan;
+  M = await eng.runMeasurement({ adapter: a, client, plan: runPlan, ladder: lad.handle });
   await a.close();
   return M;
 }

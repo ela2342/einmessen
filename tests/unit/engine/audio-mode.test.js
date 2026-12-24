@@ -1,7 +1,7 @@
 // ?audio=live guard (architecture §3.1/§11.3, AD §17): parser, decision table, Node behaviour, sim never opens an AudioContext.
 import test from 'node:test';
 import { simpleTopology } from '../../../src/engine/io/topology-guard.js';
-import { withLadder } from './_ladder.js';
+import { withLadder, confirmedPlan } from './_ladder.js';
 import assert from 'node:assert/strict';
 import { audioModeFromSearch, adapterAllowed, audioMode } from '../../../src/engine/io/audio-mode.js';
 
@@ -24,11 +24,12 @@ test('Node: mode "node" → createAdapter("webaudio") refused before anything el
   let contexts = 0;
   globalThis.AudioContext = class { constructor() { contexts++; throw new Error('must not be constructed'); } };
   try {
-    const { createAdapter, buildPlan, createEngineClient, runMeasurement } = await import('../../../src/engine/index.js');
+    const { createAdapter, createEngineClient, runMeasurement } = await import('../../../src/engine/index.js');
     assert.throws(() => createAdapter('webaudio'), (e) => e.code === 'audio-mode');
     const a = createAdapter('sim', { room: 'ideal', speed: 1000 });
     await a.open(); a.governor.arm(a.deviceKey(), { topology: simpleTopology() });
-    const m = await runMeasurement({ ladder: await withLadder(a, [{ out: 0 }]), adapter: a, client: createEngineClient({ mode: 'inline' }), plan: buildPlan({ channels: [{ out: 0 }] }), interim: false });
+    const ladder = await withLadder(a, [{ out: 0 }]);
+    const m = await runMeasurement({ ladder, adapter: a, client: createEngineClient({ mode: 'inline' }), plan: confirmedPlan(ladder, { channels: [{ out: 0 }] }), interim: false });   // E-90: at the confirmed level
     assert.equal(m.status, 'ok');
     await a.close();
     assert.equal(contexts, 0, 'sim mode never constructs an AudioContext');

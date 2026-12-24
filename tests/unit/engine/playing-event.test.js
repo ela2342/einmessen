@@ -11,10 +11,10 @@ import { runLevelLadder } from '../../../src/engine/ladder.js';
 import { createEngineClient } from '../../../src/engine/client.js';
 import { verifyReference } from '../../../src/engine/verify.js';
 import { decodeGolden } from '../../../src/contracts/golden-codec.js';
-import { withLadder } from './_ladder.js';
+import { withLadder, RAMP_ROOM } from './_ladder.js';   // E-90: RAMP_ROOM confirms −35
 
 async function sim(extra = {}, topology = simpleTopology()) {
-  const a = createSimAdapter({ room: 'ideal', speed: 400, ...extra }); await a.open(); a.governor.arm(a.deviceKey(), { topology });
+  const a = createSimAdapter({ room: RAMP_ROOM, speed: 400, ...extra }); await a.open(); a.governor.arm(a.deviceKey(), { topology });
   const evs = []; a.on('playing', (e) => evs.push(e));
   return { a, evs };
 }
@@ -60,7 +60,7 @@ test('verify ladder (LD-4): steps carry verifyInputId and ladderStep.verify; the
     edges: [{ id: 'xo-200', kind: 'crossover', fcHz: 200, type: 'lr', order: 4, phase: 'zero' }, { id: 'xo-2k', kind: 'crossover', fcHz: 2000, type: 'lr', order: 4, phase: 'zero' },
             { id: 'hp-22', kind: 'protect-hp', fcHz: 22, type: 'lr', order: 8, phase: 'zero' }],
     routes: [{ input: 'in-M', driver: 'drv-w', gainDb: 0 }, { input: 'in-M', driver: 'drv-t', gainDb: 0 }, { input: 'in-M', driver: 'drv-s', gainDb: 0 }], timingRefDriver: 'drv-w' };
-  const a = createSimAdapter({ room: 'ideal', speed: 400, governor: new SafetyGovernor({ policy: createSafetyPolicy({ capDbfsRms: -35 }) }) }); await a.open();
+  const a = createSimAdapter({ room: RAMP_ROOM, speed: 400, governor: new SafetyGovernor({ policy: createSafetyPolicy({ capDbfsRms: -35 }) }) }); await a.open();
   a.governor.setFeedMap({ 'in-M': 0 }); a.governor.arm(a.deviceKey(), { topology: twoWay });
   const evs = []; a.on('playing', (e) => evs.push(e));
   const p = decodeGolden(JSON.parse(readFileSync(new URL('../../../src/contracts/golden/predict-result-position.json', import.meta.url), 'utf8')));

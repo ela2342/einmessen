@@ -15,6 +15,7 @@ class GateProcessor extends AudioWorkletProcessor {
       else if (data?.type === 'disarm') this.core.disarm();
       else if (data?.type === 'expect') { try { this.core.expect(data.dbfs); } catch { this.core.trip('watchdog:bad-expectation'); } }
       else if (data?.type === 'expect-peak') this.core.expectPeak(data.peak);
+      else if (data?.type === 'hold') { try { this.core.hold(data.atS, data.db, data.expectAtS); } catch { this.core.trip('watchdog:bad-expectation'); } }
       else if (data?.type === 'expect-env') { try { this.core.expectEnvelope(data.spec); } catch { this.core.trip('watchdog:bad-expectation'); } }
       else if (data?.type === 'watchdog-port') {
         // dedicated capture → gate channel (E-14b): { s: Σx², p: peak, n } per mic render quantum

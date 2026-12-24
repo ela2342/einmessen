@@ -1,7 +1,7 @@
 # einmessen — UX specification
 
 Owner: UX Specialist (advisory). Implemented by worker-ui (`src/ui/`, `index.html`, `src/styles/`).
-Status: v1.65, 2026-12-24 (>20 dB spread per AE, auto-apply on hold; ladder-confirmed levels applied; pause panel, Verify pause text; sequence pause ruled, OA-5/OA-6; §5.6 chain check above −35: placement + 4 texts; §6.1 no-positions scope; "main listening position" instead of "head position"; Compare takes U6 texts, ctl.compare-takes; S2 interim until Compare takes, strip tooltip; S2 redesign thresholds per AE; §10.3.1 scenario guide texts, dashboard default rule; ignored unlock note, plural ladder warnings; §10.3.2 takes never refused, Re-analyse deferred; §5.6 level-above-confirmed, confirmed chip; sample-rate texts per BUG-055 state; §10.2.1 linearity line per AE; ctl.spl-verify, §10.2.1 step 5; §5.6 ladder result placement; §5.6 E-70c ladder texts, ctl.gain-changed; ctl.help shortcuts; §6.2 music-unprotected; batch 2: Safety and level, Devices and calibration, monitor dock UI, Measurement method, App, ctl.protection-hp with AE OK; AD challenge X-1…X-12 incorporated, docs/challenges.md §3; AE answers incorporated, engine-spec §5; presets dj/dj-lowlatency/live per design-spec v1.1). Questions go to the UX Specialist; changes to this file go through the UX Specialist.
+Status: v1.66, 2026-12-24 (chain-check wait + timeout; >20 dB spread per AE, auto-apply on hold; ladder-confirmed levels applied; pause panel, Verify pause text; sequence pause ruled, OA-5/OA-6; §5.6 chain check above −35: placement + 4 texts; §6.1 no-positions scope; "main listening position" instead of "head position"; Compare takes U6 texts, ctl.compare-takes; S2 interim until Compare takes, strip tooltip; S2 redesign thresholds per AE; §10.3.1 scenario guide texts, dashboard default rule; ignored unlock note, plural ladder warnings; §10.3.2 takes never refused, Re-analyse deferred; §5.6 level-above-confirmed, confirmed chip; sample-rate texts per BUG-055 state; §10.2.1 linearity line per AE; ctl.spl-verify, §10.2.1 step 5; §5.6 ladder result placement; §5.6 E-70c ladder texts, ctl.gain-changed; ctl.help shortcuts; §6.2 music-unprotected; batch 2: Safety and level, Devices and calibration, monitor dock UI, Measurement method, App, ctl.protection-hp with AE OK; AD challenge X-1…X-12 incorporated, docs/challenges.md §3; AE answers incorporated, engine-spec §5; presets dj/dj-lowlatency/live per design-spec v1.1). Questions go to the UX Specialist; changes to this file go through the UX Specialist.
 
 Owner requirement (verbatim): *"Make sure the UI looks slick, is usable and easy to understand, tooltips everywhere, good
 flows, good information density suitable for engineers."*
@@ -1792,6 +1792,11 @@ also guards every later playback.
     button and `Continue` (disabled until checked). There is no "for the whole ladder" or "don't ask again" option and no
     automatic continue: `Cancel`, STOP or leaving the 60 s unused ends the sequence (`Ladder ended before {driver}: no chain
     check. Start the ladder again to continue.`; for runs: `Run ended before {driver}: no chain check. Nothing was saved.`).
+  - **Waiting for the test rig's check** (strict/automation profile only, engine polls the GO file ≤ 2 s, up to 180 s): ladder
+    status `Waiting in silence for the test rig's chain check before {driver} (output {out}, up to {level} dBFS). Nothing plays.
+    You can also check it yourself.` (the pause panel shows at the same time). Timeout `chain-wait-timeout`: `✕ Ladder ended
+    before {driver}: no fresh chain check arrived within 3 minutes. Nothing was played on {driver}. Start the ladder again to
+    continue.`
   - The pause panel sits under the guide/banner strip on whatever view is open. `Continue` is disabled with `Click “I have just
     checked the amplifier chain” first.`; `Cancel` ends the sequence. **Verify** (ladder ≤ −35, then one measurement per input
     above −35): its start button needs no check; the pause comes before each measurement, and the status line reads

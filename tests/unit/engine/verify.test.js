@@ -6,7 +6,7 @@ import { buildPlan } from '../../../src/engine/plan.js';
 import { simpleTopology } from '../../../src/engine/io/topology-guard.js';
 import { createSimAdapter } from '../../../src/engine/io/sim.js';
 import { SAFETY_ERROR_CODES } from '../../../src/contracts/safety.js';
-import { withLadder } from './_ladder.js';
+import { withLadder, RAMP_ROOM, confirmedPlan } from './_ladder.js';
 import { createSafetyPolicy } from '../../../src/engine/io/safety-policy.js';
 import { verifyReference, checkPlausibility } from '../../../src/engine/verify.js';
 import { runLevelLadder } from '../../../src/engine/ladder.js';
@@ -68,7 +68,7 @@ test('setFeedMap: validated (ids, policy outs, no output twice), deep-copied + f
 });
 
 test('setFeedMap while playing → busy; a changed feed map disarms (→ ladder handles stale); the same map again does not', async () => {
-  const a = createSimAdapter({ room: 'ideal', speed: 100 }); await a.open();
+  const a = createSimAdapter({ room: RAMP_ROOM, speed: 100 }); await a.open();   // E-90: RAMP_ROOM confirms the planned −35 (−40 below it)
   a.governor.setFeedMap({ 'in-L': 0, 'in-R': 1 }); a.governor.arm(a.deviceKey(), { topology: stereo() });
   const ladder = await withLadder(a, [{ out: 0, kind: 'main' }, { out: 1, kind: 'main' }]);
   const pb = a.play(pinkProgram({ out: 0, levelDbfsRms: -40, durationS: 2 }), { ladder });
@@ -134,9 +134,10 @@ test('verify ladder on the sim: plausible → ok + a verify run handle; a +10 dB
   assert.ok(ok.ok, JSON.stringify(ok));
   assert.ok(played.every((p) => p.verifyInputId), 'ladder steps carry the verify input');
   // a verify run needs the verify ladder; a design ladder can't start it (and vice versa)
-  const v = a.play(programFromPlan(plan), { ladder: ok.handle }); v.stop(); await v.done;
+  const vp = confirmedPlan(ok.handle, { kind: 'verify', channels: vchans });   // E-90: at the verify ladder's confirmed levels
+  const v = a.play(programFromPlan(vp), { ladder: ok.handle }); v.stop(); await v.done;
   const design = await withLadder(a, [{ out: 0, kind: 'main' }, { out: 1, kind: 'main' }]);
-  assert.throws(() => a.play(programFromPlan(plan), { ladder: design }), (e) => e.code === 'ladder-stale');
+  assert.throws(() => a.play(programFromPlan(vp), { ladder: design }), (e) => e.code === 'ladder-stale');
   // implausible: the prediction claims +10 dB at 2.5–5 kHz (4 bands) that the room doesn't have
   played.length = 0;
   const bad = await runLevelLadder({ adapter: a, client, channels: plan.channels, plausibility: { reference: verifyReference(predict(['in-L', 'in-R'], [2400, 5200, 10])) } });

@@ -22,6 +22,7 @@
 // An injected renderer (tests) makes the render NON-DEPLOYABLE: the WebAudio adapter refuses it (QE condition 2).
 
 import { SafetyError } from './safety-error.js';
+import { STRICT_POLICY } from './safety-policy.js';
 import { brandRender, verifyRender, bufferChecksum } from './preview-brand.js';
 import { validateFilterSet } from '../../contracts/taps.js';
 import { validateTopology } from '../../contracts/session.js';
@@ -85,11 +86,12 @@ export function previewMix(topology, provenance, out) {
 }
 
 /** Largest number of inputs feeding one driver, and the source level rule (F-101 / §12.2). */
-export function sourceLevelRule(topology, capDbfsRms = -35) {
+export const PREVIEW_DEFAULT_LEVEL_DBFS = -35;                       // E-90: the default stays −35 (− 10·log10 n_max); higher only by choice
+export function sourceLevelRule(topology, capDbfsRms = STRICT_POLICY.capDbfsRms) {
   const per = new Map();
   for (const r of topology.routes) per.set(r.driver, (per.get(r.driver) ?? 0) + 1);
   const nMax = Math.max(1, ...per.values());
-  return { nMax, maxLevelDbfs: Math.min(-35, capDbfsRms) - 10 * Math.log10(nMax) };
+  return { nMax, maxLevelDbfs: capDbfsRms - 10 * Math.log10(nMax) };   // E-90: per input ≤ cap − 10·log10 n_max
 }
 
 function exactRenderer({ length, inputs, drivers }) {
@@ -138,7 +140,7 @@ async function offlineRenderer({ fs, length, inputs, drivers }) {
  * Render a preview. opts.renderer (tests only) → non-deployable render. Returns a frozen branded render:
  * { buffers: Map<out, Float32Array>, rms: {out: dBFS}, peak: {out: dBFS}, sampleRate, provenance }.
  */
-export async function render({ design, topology, source, sampleRate, capDbfsRms = -35, renderer = null }) {
+export async function render({ design, topology, source, sampleRate, capDbfsRms = STRICT_POLICY.capDbfsRms, renderer = null }) {
   if (!source || source.kind === 'file' || source.kind === 'device') throw new SafetyError('source-not-available', 'file/device sources come with US-009 (D-036)');
   if (source.kind !== 'pink') throw new SafetyError('preview-source-kind', "preview source must be 'pink' (uncorrelated pink per input, AE)");
   const durationS = source.durationS;
@@ -151,11 +153,11 @@ export async function render({ design, topology, source, sampleRate, capDbfsRms 
   if (issues.length) throw new SafetyError('topology-invalid', `topology: ${issues.map((i) => i.code).join(', ')}`);
   if (topology.routes.some((r) => !(r.gainDb <= 0))) throw new SafetyError('route-gain', 'a route gain is > 0 dB (D-037)');
   const { nMax, maxLevelDbfs } = sourceLevelRule(topology, capDbfsRms);
-  // F-105b / D-016 §2 (team-lead, AE): reject, never clamp. Omitted level → the rule level; an explicit level above it → refused.
+  // F-105b / D-016 §2 (team-lead, AE): reject, never clamp. Omitted level → the −35 default (−35 − 10·log10 n_max); an explicit level above the rule level → refused.
   if (source.levelDbfsRms !== undefined && !(source.levelDbfsRms <= maxLevelDbfs))
-    throw new SafetyError('level-above-cap', `preview source level ${source.levelDbfsRms} dBFS > allowed ${maxLevelDbfs.toFixed(2)} dBFS (min(cap, −35 − 10·log10 n_max), n_max ${nMax}; F-105b)`,
+    throw new SafetyError('level-above-cap', `preview source level ${source.levelDbfsRms} dBFS > allowed ${maxLevelDbfs.toFixed(2)} dBFS (cap − 10·log10 n_max, n_max ${nMax}; F-105b, E-90)`,
       { requested: source.levelDbfsRms, cap: maxLevelDbfs });
-  const level = source.levelDbfsRms ?? maxLevelDbfs;
+  const level = source.levelDbfsRms ?? Math.min(maxLevelDbfs, PREVIEW_DEFAULT_LEVEL_DBFS - 10 * Math.log10(nMax));   // omitted → the −35 default
   // drivers with routes need a filter
   const routed = topology.drivers.filter((d) => topology.routes.some((r) => r.driver === d.id));
   const drivers = routed.map((d) => {

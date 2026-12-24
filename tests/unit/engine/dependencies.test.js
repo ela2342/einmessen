@@ -85,7 +85,7 @@ test('engine snapshots for the take rules: plan.channels[].chainGainDb and captu
   const { runMeasurement } = await import('../../../src/engine/measure.js');
   const { createEngineClient } = await import('../../../src/engine/client.js');
   const { simpleTopology } = await import('../../../src/engine/io/topology-guard.js');
-  const { withLadder } = await import('./_ladder.js');
+  const { withLadder, confirmedPlan } = await import('./_ladder.js');
   const { validateMeasurement } = await import('../../../src/contracts/measurement.js');
   const plan = buildPlan({ channels: [{ out: 0, kind: 'main', chainGainDb: -27 }], blocks: 1 });
   assert.equal(plan.channels[0].chainGainDb, -27);
@@ -94,7 +94,9 @@ test('engine snapshots for the take rules: plan.channels[].chainGainDb and captu
   for (const reopen of [false, false, true]) {
     const a = createSimAdapter({ room: 'ideal', speed: 1000 }); await a.open(); a.governor.arm(a.deviceKey(), { topology: simpleTopology() });
     const ladder = await withLadder(a, [{ out: 0, kind: 'main' }]);
-    const m = await runMeasurement({ adapter: a, client: createEngineClient({ mode: 'inline' }), plan, ladder });
+    const cp = confirmedPlan(ladder, { channels: [{ out: 0, kind: 'main', chainGainDb: -27 }], blocks: 1 });   // E-90: at the confirmed level
+    assert.equal(cp.channels[0].chainGainDb, -27);
+    const m = await runMeasurement({ adapter: a, client: createEngineClient({ mode: 'inline' }), plan: cp, ladder });
     assert.ok(validateMeasurement(m).ok, JSON.stringify(validateMeasurement(m).errors));
     ids.push(m.capture.audioSessionId);
     await a.close();

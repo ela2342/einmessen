@@ -140,9 +140,12 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
   function info(eng) {
     const plan = planFor(eng);
     const cap = audio.adapter.governor.policy.capDbfsRms;
-    const steps = ladderSteps(cap, eng.LADDER_STEPS_DBFS ? [...eng.LADDER_STEPS_DBFS] : undefined);
+    // E-90 / ux-spec v1.66 (3): the ramp goes from −50 up to the planned level (+ trim, ≤ cap) and may stop earlier
+    const top = Math.min(cap, Math.max(...plan.channels.map((c) => plan.levelDbfsRms + (c.trimDb ?? 0))));
+    const base = ladderSteps(cap, eng.LADDER_STEPS_DBFS ? [...eng.LADDER_STEPS_DBFS] : undefined);
+    const steps = [base[0], Math.max(base[0], top)];
     // E-70: the engine's own duration (ramp per channel + the joint step); the old step formula made the backstop fire early
-    const totalS = typeof eng.ladderDurationS === 'function' ? eng.ladderDurationS(plan.channels.length, cap)
+    const totalS = typeof eng.ladderDurationS === 'function' ? eng.ladderDurationS(plan.channels.length, steps[1])
       : ladderDurationS(plan.channels.length, steps.length, { stepS: eng.LADDER_STEP_S, gapS: eng.LADDER_GAP_S, ambientS: eng.LADDER_AMBIENT_S });
     return { plan, steps, totalS };
   }
@@ -172,11 +175,24 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
     nextOpts = {};
     const handle = audio.beginExternal({ kind: 'ladder', label: 'Level ladder', outs, levelDbfs: x.steps[x.steps.length - 1], durationS: x.totalS,
       outputEndsS: x.totalS + 1 }, () => myCtl.abort());
-    setL(() => ({ phase: 'running', invalidated: null, next: {}, result: null, rows: Object.fromEntries(outs.map((o) => [o, { steps: [], status: 'pending' }])), current: { out: outs[0], step: 0 },
+    const t0 = Date.now();
+    let endsAt = t0 + (x.totalS + 1) * 1000, waitAt = null, remS = 0;   // D-056 chain waits shift the backstop
+    blockText = null;   // a new ladder decides afresh (AE Q1)
+    pausedBefore = null;
+    setL(() => ({ phase: 'running', invalidated: null, next: {}, result: null, levels: null, rows: Object.fromEntries(outs.map((o) => [o, { steps: [], status: 'pending' }])), current: { out: outs[0], step: 0 },
       steps: x.steps, error: null, startedAt: Date.now(), totalS: x.totalS, ramp: null, joint: outs.length > 1 ? { status: 'pending' } : null }));
     let res;
     try {
       res = await eng.runLevelLadder({ adapter: audio.adapter.raw, client, channels: x.plan.channels, signal: myCtl.signal, ...extra,
+        levelDbfsRms: x.plan.levelDbfsRms,   // E-90: the ramp goes to the planned level (+ trim, ≤ cap) or stops earlier
+        ...chainHooks(nameOf, (w) => {
+          if (ctl !== myCtl) return;
+          // the wait is silent and not part of the program: the backstop pauses with it (≤ 180 s engine wait, then resumes)
+          const t = Date.now();
+          if (w && !waitAt) { waitAt = t; remS = Math.max(0, endsAt - t) / 1000; handle.extendTo(remS + 180 + 1, (t - t0) / 1000 + remS + 180); }
+          else if (!w && waitAt) { endsAt = t + remS * 1000; handle.extendTo(remS, (t - t0) / 1000 + remS); waitAt = null; }
+          setL((l) => ({ ...l, chainWait: w }));
+        }, (n) => { pausedBefore = n; }),
         // E-70: the ramp between the two holds (every 0.5 s); out null = the joint step with all channels
         onRamp: (rp) => {
           if (ctl !== myCtl) return;
@@ -220,21 +236,80 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
       cur = { handle: res.handle, token: raw.sessionToken, policy: raw.governor && raw.governor.policy, summary: res.summary, atMs: Date.now() };
       // the summary is the reference for the next session (AE); never accepted back as a handle
       store.set((st) => (st.session ? { ...st, session: { ...st.session, setup: { ...st.session.setup, levelLadder: { ...res.summary, at: new Date(cur.atMs).toISOString() } } } } : st));
-      setL((l) => ({ ...l, phase: 'done', result, rows: Object.fromEntries(Object.entries(l.rows).map(([o, r]) => [o, { ...r, status: 'ok' }])), current: null, ramp: null,
+      // AE Q1 / ux-spec v1.64–v1.65 §5.6: when a channel would play above what the ladder confirmed (E-90 early stop),
+      // set each channel's confirmed level automatically (lower only; a lower level the user set stays)
+      const levels = applyConfirmed(outs);
+      setL((l) => ({ ...l, phase: 'done', result, levels, rows: Object.fromEntries(Object.entries(l.rows).map(([o, r]) => [o, { ...r, status: 'ok' }])), current: null, ramp: null,
         joint: l.joint ? { ...l.joint, status: 'ok' } : (outs.length > 1 ? { status: 'ok' } : null) }));
       return { ok: true };
     }
     const lr = get().ladder && get().ladder.ramp;
     const wayOf = (o) => { const c = s.setup.channels.find((q) => q.out === o); return c ? (c.way || c.kind || c.role || null) : null; };
+    if (res.code === 'chain-wait-timeout') {   // ux-spec v1.66 §5.6 (2): never the engine's own message
+      const lw = get().ladder && get().ladder.chainWait;
+      const drv = (lw && lw.driver) || (res.channel !== null && res.channel !== undefined ? nameOf(typeof res.channel === 'object' ? res.channel.out : res.channel) : 'the next driver');
+      const text = `✕ Ladder ended before ${drv}: no fresh chain check arrived within 3 minutes. Nothing was played on ${drv}. Start the ladder again to continue.`;
+      setL((l) => ({ ...l, phase: 'failed', result, current: null, ramp: null, chainWait: null, error: { text, code: 'chain-wait-timeout' } }));
+      return { ok: false, reason: text, code: 'chain-wait-timeout' };
+    }
+    if (res.code === 'aborted' && pausedBefore) {   // ux-spec v1.62 §5.6: the operator ended the sequence at a pause
+      const text = `Ladder ended before ${pausedBefore}: no chain check. Start the ladder again to continue.`;
+      setL((l) => ({ ...l, phase: 'failed', result, current: null, ramp: null, chainWait: null, error: { text, code: 'chain-pause-ended' } }));
+      return { ok: false, reason: text, code: 'chain-pause-ended' };
+    }
     const err = ladderAbortText(res, nameOf, { lastLevelDbfs: lr ? lr.levelDbfs : null, lastOut: lr && lr.out !== null && lr.out !== undefined ? lr.out : null, wayOf, capDbfs: audio.adapter.governor?.policy?.capDbfsRms });
     setL((l) => ({ ...l, phase: 'failed', result, current: null, ramp: null, joint: l.joint && l.joint.status === 'running' && res.channel === null ? { ...l.joint, status: 'failed' } : l.joint, error: err,
       rows: Object.fromEntries(Object.entries(l.rows).map(([o, r]) => [o, Number(o) === res.channel ? { ...r, status: 'failed' } : r])) }));
     return { ok: false, reason: err.text, code: res.code };
   }
 
+  /** The ladder's confirmed level per output (valid ladder only). */
+  function confirmedNow() {
+    if (!cur || cur.invalidatedBy || !cur.summary || !cur.summary.channels) return null;
+    const conf = {}, margin = {};
+    for (const [o, c] of Object.entries(cur.summary.channels)) {
+      if (c && Number.isFinite(c.confirmedDbfs)) conf[o] = c.confirmedDbfs;
+      if (c && Number.isFinite(c.marginDb)) margin[o] = c.marginDb;
+    }
+    return Object.keys(conf).length ? { confirmed: conf, margin } : null;
+  }
+  function applyConfirmed(outs) {
+    const cn = confirmedNow(), s = get().session;
+    if (!cn || !s) return null;
+    const channels = s.setup.channels.filter((c) => outs.includes(c.out)).map((c) => ({ out: c.out, name: c.name, trimDb: c.trimDb || 0 }));
+    const above = channels.some((c) => Number.isFinite(cn.confirmed[c.out]) && s.setup.levelDbfsRms + Math.max(-20, Math.min(0, c.trimDb)) > cn.confirmed[c.out] + 1e-9);
+    if (!above) return null;                 // everything already at or below its confirmed level: nothing to set
+    const p = confirmedLevelProposal({ levelDbfs: s.setup.levelDbfsRms, channels, confirmed: cn.confirmed, margin: cn.margin });
+    if (!p) return null;
+    const { notes, block } = confirmedLevelNotes(p, { channels, confirmed: cn.confirmed, margin: cn.margin });
+    if (!block) audio.applyLadderLevels(p);
+    blockText = block;
+    return { text: block ? null : ladderLevelsText(p), notes: block ? [] : notes, block };
+  }
+  let blockText = null, pausedBefore = null;
+  /**
+   * Architecture §3.1 A, OA-5/OA-6, ux-spec v1.62 §5.6: the ladder's per-program wait in silence. beforeProgram = the
+   * operator path (the pause panel; true only after a fresh check + Continue); onWaiting = display, and a GO file that
+   * arrives first closes the panel. Shared by the verify ladder (exported via the service).
+   */
+  function chainHooks(nameOf, onWait = () => {}, onPausedBefore = () => {}) {
+    return {
+      beforeProgram: (info) => {
+        const driver = info.outs.map(nameOf).join(' + ');
+        onPausedBefore(driver);
+        return audio.chainPause({ driver, out: info.outs.map((o) => o + 1).join(', '), levelDbfs: info.levelDbfs }).then((ok) => { if (ok === true) onPausedBefore(null); return ok === true; });
+      },
+      onWaiting: (w) => {
+        onWait(w.state === 'waiting-chain' ? { outs: w.outs, levelDbfs: w.levelDbfs, driver: w.outs.map(nameOf).join(' + ') } : null);
+        if (w.state === 'resumed') { onPausedBefore(null); if (w.by === 'file' && audio.cancelChainPause) audio.cancelChainPause(); }
+      },
+    };
+  }
+  if (audio.setCeilingSource) audio.setCeilingSource(() => { const cn = confirmedNow(); return cn ? { confirmed: cn.confirmed, block: blockText } : null; });
+
   function stop() { if (ctl) ctl.abort(); }
 
-  return { run, stop, plannedInfo, current, invalidate, queueNext, unqueueNext };
+  return { run, stop, plannedInfo, current, invalidate, queueNext, unqueueNext, chainHooks };
 }
 
 const KIND_LABEL = { plan: 'Measurement', pink: 'Pink noise', 'live-tf': 'Live TF', 'preview-render': 'Preview' };
@@ -381,4 +456,16 @@ export function confirmedLevelNotes(p, { channels = [], confirmed = {}, margin =
     ? `✕ The speakers differ by more than 20 dB at the mic (${outs.map((o) => `${nm(o)} ${r1(confirmed[o])}`).join(', ')} dBFS), so ${joinNames(p.blocked)} would be less than 10 dB above the room noise. Check the levels and gains in the chain, then repeat the level ladder.`
     : null;
   return { notes, block };
+}
+
+/** ux-spec v1.64 §5.6: the line shown after the ladder set the levels (top of the result list, level control value line). */
+export function ladderLevelsText(p) {
+  if (!p) return null;
+  const list = p.lines.map((l) => `${l.name} ${r1(l.levelDbfs)}`).join(', ');
+  const kept = p.kept && p.kept.length ? ` Your lower level for ${joinNames(p.kept)} is kept.` : '';
+  return `✓ Measurement levels set from the level ladder: ${list} dBFS (each about 30 dB above the room noise). Lower is fine; higher is refused. For a cleaner result use more blocks.${kept}`;
+}
+/** ux-spec v1.64 §5.6 (3): the reason when a raise stops at a channel's confirmed level. */
+export function confirmedCeilingText(driver, confirmedDbfs) {
+  return `${driver} is confirmed up to ${r1(confirmedDbfs)} dBFS by the level ladder. Higher isn't needed (it's already about 30 dB above the room noise); for a cleaner result use more blocks.`;
 }

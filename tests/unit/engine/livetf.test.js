@@ -15,7 +15,7 @@ import { buildPlan } from '../../../src/engine/plan.js';
 import { startLiveTf, liveIdleFromSearch, LIVE_TF_INACTIVITY_MS } from '../../../src/engine/livetf.js';
 import { createLive } from '../../../src/engine/live/client.js';
 import { _setLadderClock } from '../../../src/engine/ladder.js';
-import { withLadder } from './_ladder.js';
+import { withLadder, RAMP_ROOM } from './_ladder.js';   // E-90: RAMP_ROOM confirms −35
 
 const fs = 48000, L = 65536, SEED = 4242, LEVEL = -40;
 
@@ -164,7 +164,7 @@ test('liveTfProgram: one output, 2…120 s, phase-continuous buffers; governor r
   assert.throws(() => liveTfProgram({ out: 0, levelDbfsRms: -40, durationS: 121 }), (e) => e.code === 'duration');
   assert.throws(() => liveTfProgram({ out: [0, 1], levelDbfsRms: -40, durationS: 10 }), (e) => e.code === 'live-tf-outputs');
   assert.throws(() => g.check(liveTfProgram({ out: 5, levelDbfsRms: -40, durationS: 10 }), ctx), (e) => e.code === 'channel-not-allowed');
-  assert.throws(() => g.check(liveTfProgram({ out: 0, levelDbfsRms: -34, durationS: 10 }), ctx), (e) => e.code === 'level-above-cap');
+  assert.throws(() => g.check(liveTfProgram({ out: 0, levelDbfsRms: -19, durationS: 10 }), ctx), (e) => e.code === 'level-above-cap');   // E-90: cap −20
   // a program built as a continuation, presented without the adapter's continuation context → refused (fade)
   assert.throws(() => g.check(liveTfProgram({ out: 0, levelDbfsRms: -40, durationS: 10 }, { continuation: true }), ctx), (e) => e.code === 'fade');
   // a second output smuggled into the buffers → refused
@@ -199,7 +199,7 @@ const opened = [];
 after(async () => { for (const a of opened) await a.close(); });       // a failing test must not leave sim timers running
 async function simLive(extra = {}) {
   let active = true;
-  const a = createSimAdapter({ room: 'ideal', speed: 20, liveStream: 'audio', userActivation: () => active, ...extra });
+  const a = createSimAdapter({ room: RAMP_ROOM, speed: 20, liveStream: 'audio', userActivation: () => active, ...extra });
   opened.push(a);
   await a.open(); a.governor.arm(a.deviceKey(), { topology: simpleTopology() });
   const ladder = await withLadder(a, [{ out: 0, kind: 'main' }]);
@@ -208,7 +208,7 @@ async function simLive(extra = {}) {
 const waitFrame = (a, f) => new Promise((r) => { const t = () => (a.nowFrame() >= f ? r() : setTimeout(t, 2)); t(); });
 
 test('live TF needs a ladder run handle; a step handle or none → refused', async () => {
-  const a = createSimAdapter({ room: 'ideal', speed: 200 }); await a.open(); a.governor.arm(a.deviceKey(), { topology: simpleTopology() });
+  const a = createSimAdapter({ room: RAMP_ROOM, speed: 200 }); await a.open(); a.governor.arm(a.deviceKey(), { topology: simpleTopology() });
   assert.throws(() => a.play(liveTfProgram({ out: 0, levelDbfsRms: -55, durationS: 2 })), (e) => e.code === 'ladder-required');
   await a.close();
 });
@@ -294,9 +294,9 @@ test('QE #3 / WD-4: Extend re-checks the ladder (30 min age, token); the watchdo
 });
 
 test('session + live worker on the sim (audio-clock stream): TF of the ideal room channel 1 (10 ms, gain 1), Extend forwarded, no takes', async () => {
-  const { a, ladder } = await simLive();
+  const { a, ladder } = await simLive({ room: 'ideal' });               // the ideal room's exact 10 ms / 0 dB truth; E-90: at its confirmed −50
   const live = createLive({ mode: 'inline' }); live.attach(a);
-  const s = startLiveTf({ adapter: a, ladder, out: 0, levelDbfsRms: -40, durationS: 6 });
+  const s = startLiveTf({ adapter: a, ladder, out: 0, levelDbfsRms: -50, durationS: 6 });
   const evs = [];
   s.subscribeTf(live, { averaging: 4 }, (e) => evs.push(e));
   await waitFrame(a, s.reference.startFrame + 2 * fs);

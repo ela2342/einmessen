@@ -12,6 +12,8 @@ import { createEngineClient } from '../../src/engine/client.js';
 import { createSafetyPolicy, parseSafetyUnlock } from '../../src/engine/io/safety-policy.js';
 import { SAFETY_ERROR_CODES } from '../../src/contracts/safety.js';
 import { armQe } from '../lib/topology.js';
+import { attestedGovernor } from '../lib/attest.js';
+import { RAMP_ROOM } from '../unit/engine/_ladder.js';
 
 const LOCAL = fileURLToPath(new URL('../../local/', import.meta.url));
 const CTX = { outputLabel: 'BlackHole 16ch', deviceKey: 'qe-dev', maxOutChannels: 16, sampleRate: 48000 };   // BUG-055: the rate is part of every check
@@ -30,8 +32,9 @@ test('precondition: no owner unlock file exists, and no test creates one (D-014)
   assert.equal(existsSync(LOCAL + 'safety-unlock.json'), false, 'local/safety-unlock.json must not exist for autonomous tests');
 });
 
-test('strict default: −35 dBFS RMS, pink/multinoise, channels 1–3, BlackHole 16ch, 16 channels', () => {
-  assert.equal(STRICT_POLICY.capDbfsRms, -35);
+test('strict default (D-056 step c): cap −20 dBFS RMS, attestation above −35, pink/multinoise, channels 1–3, BlackHole 16ch, 16 channels', () => {
+  assert.equal(STRICT_POLICY.capDbfsRms, -20);
+  assert.equal(STRICT_POLICY.attestationAboveDbfsRms, -35, 'above −35 every start needs a chain attestation');
   assert.deepEqual([...STRICT_POLICY.channels].sort(), [0, 1, 2]);
   assert.deepEqual([...STRICT_POLICY.signalTypes].sort(), ['multinoise', 'pink']);
   assert.equal(STRICT_POLICY.requiredMaxChannelCount, 16);
@@ -40,11 +43,17 @@ test('strict default: −35 dBFS RMS, pink/multinoise, channels 1–3, BlackHole
   assert.ok(g.check(programFromPlan(plan3()), CTX), 'the default engine program passes');
 });
 
-test('level: above the cap is rejected, never clamped (E-11)', () => {
-  for (const lv of [-34.99, -30, -20, 0]) rejects(() => plan3({ levelDbfsRms: lv }), 'level-above-cap', `plan at ${lv}`);
-  for (const lv of [-36, -50]) assert.equal(plan3({ levelDbfsRms: lv }).levelDbfsRms, lv);
-  rejects(() => pinkProgram({ out: 0, levelDbfsRms: -20, durationS: 2 }) && armed().check(pinkProgram({ out: 0, levelDbfsRms: -20, durationS: 2 }), CTX),
-    'level-above-cap', 'pink at −20');
+test('level: above the cap (−20) is rejected, never clamped (E-11); above −35 without an attestation is refused too', async () => {
+  for (const lv of [-19.99, -10, 0]) rejects(() => plan3({ levelDbfsRms: lv }), 'level-above-cap', `plan at ${lv}`);
+  for (const lv of [-20, -36, -50]) assert.equal(plan3({ levelDbfsRms: lv }).levelDbfsRms, lv, `plan at ${lv} kept exactly (no clamp)`);
+  // the cap is the reason even WITH a valid attestation (so the attestation can never lift it)
+  const ga = attestedGovernor(); armQe(ga, CTX.deviceKey); await ga.pullChainAttestation();
+  rejects(() => pinkProgram({ out: 0, levelDbfsRms: -19.99, durationS: 2 }) && ga.check(pinkProgram({ out: 0, levelDbfsRms: -19.99, durationS: 2 }), CTX),
+    'level-above-cap', 'pink at −19.99 with an attestation');
+  // between −35 and −20: refused without an attestation, accepted with one
+  rejects(() => armed().check(pinkProgram({ out: 0, levelDbfsRms: -34.9, durationS: 2 }), CTX), 'chain-attestation-required', 'pink at −34.9 without attestation');
+  await ga.pullChainAttestation();
+  assert.ok(ga.check(pinkProgram({ out: 0, levelDbfsRms: -20, durationS: 2 }), CTX), 'pink at the cap −20 with an attestation');
 });
 
 test('channels and signal types outside the policy are refused', () => {
@@ -178,7 +187,9 @@ test('SP-9 lying Map subclass: get() lie → provenance; iteration lie → passe
 
 // The real level ladder on the sim adapter (WD-1: the only way to get a measurement expectation is an engine-issued handle).
 async function simWithLadder(channels = plan3().channels) {
-  const g = new SafetyGovernor(), a = createAdapter('sim', { governor: g, room: 'ideal' });
+  // step (c): in the ideal room the ladder stops early (confirmed −50); RAMP_ROOM makes it ramp to the planned −35, so the
+  // attack cases below run unchanged at −35 (their property is the handle/provenance, not the early stop)
+  const g = new SafetyGovernor(), a = createAdapter('sim', { governor: g, room: RAMP_ROOM });
   await a.open();
   armQe(g, a.deviceKey());
   const r = await runLevelLadder({ adapter: a, client: createEngineClient({ mode: 'inline' }), channels });
@@ -220,12 +231,22 @@ test('WD-1: the handle covers only its outputs and trims, and dies with its audi
     // a subset of the laddered outputs is fine by design (planExpectation sums the laddered channels); a superset is not
     assert.equal(await playCode(a, programFromPlan(buildPlan({ channels: CH3.slice(0, 1) })), { ladder: handle }), 'no error', 'subset (output 1)');
     assert.equal(await playCode(a, programFromPlan(plan3()), { ladder: handle }), 'ladder-stale', 'output 3 was not part of the ladder');
+    // step (c), RELAXED by design (listed for the AD): a LOWER trim after the ladder is quieter than confirmed → allowed
+    // ("trims only lower further"); the safety direction stays strict in the inverse case below
     const trimmed = [{ ...CH3[0], trimDb: -3 }, CH3[1]];
-    assert.equal(await playCode(a, programFromPlan(buildPlan({ channels: trimmed })), { ladder: handle }), 'ladder-stale', 'trim changed since the ladder');
+    assert.equal(await playCode(a, programFromPlan(buildPlan({ channels: trimmed })), { ladder: handle }), 'no error', 'a lower trim (quieter) plays');
     const two = programFromPlan(buildPlan({ channels: CH3.slice(0, 2) }));
     assert.equal(await playCode(a, two, { ladder: handle }), 'no error', 'same outputs and trims');
     await a.close(); await a.open(); armQe(g, a.deviceKey());
     assert.equal(await playCode(a, programFromPlan(buildPlan({ channels: CH3.slice(0, 2) })), { ladder: handle }), 'ladder-stale', 'handle reused after reopen');
+  } finally { a.stopAll(); await a.close(); }
+});
+
+test('step (c): laddered with trim −3 → a later program at trim 0 (3 dB above the confirmed level) is refused level-above-confirmed', async () => {
+  const { a, handle } = await simWithLadder(buildPlan({ channels: [{ ...CH3[0], trimDb: -3 }, CH3[1]] }).channels);
+  try {
+    assert.equal(await playCode(a, programFromPlan(buildPlan({ channels: CH3.slice(0, 2) })), { ladder: handle }), 'level-above-confirmed', 'trim raised back to 0');
+    assert.equal(await playCode(a, programFromPlan(buildPlan({ channels: [{ ...CH3[0], trimDb: -3 }, CH3[1]] })), { ladder: handle }), 'no error', 'the laddered trim plays');
   } finally { a.stopAll(); await a.close(); }
 });
 

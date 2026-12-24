@@ -84,6 +84,9 @@ export const SAFETY_ERROR_CODES = Object.freeze({
   'chain-attestation-invalid': "only an operator GO can be pushed (attestChain); the chain-check GO is pulled from its file",
   'chain-attestation-lost': 'the chain check went NO-GO, stale (> 30 s) or missing while an attested program played: stopped (CW-2)',
   'output-peak-tripped': 'the output gate muted: an output sample exceeded the checked program peak + 1 dB or −3 dBFS (E90-1)',
+  'level-above-driver-limit': "above a driver's power limit: 10·log10(Pe_max/4 · Z_min) − the attested chain gain (SAFE-2)",
+  'chain-wait-timeout': 'no fresh chain check (GO) within 180 s while the ladder waited before a program above −35 dBFS',
+  'level-above-confirmed': 'above the level the ladder confirmed for this output: lower the level to it (E-90 v1.52; only the ladder enters unchecked level territory)',
   'ramp-too-fast': 'a level increase faster than 0.6 dB/s, or a start above the floor (−50 dBFS) / the confirmed level (E-70, D-050)',
   'extend-during-ramp': 'Extend only once the ramp has reached the level: B continues at A\'s constant gain (E-70a RA-3)',
 });

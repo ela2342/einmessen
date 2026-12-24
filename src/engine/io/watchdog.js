@@ -25,7 +25,7 @@ export class Watchdog {
     this.reset();
   }
   reset() {
-    this.armed = false; this.expectedDbfs = null; this.env = null; this.head = 0; this.count = 0; this.winS = 0; this.winN = 0;
+    this.armed = false; this.expectedDbfs = null; this.env = null; this.holdC = null; this.head = 0; this.count = 0; this.winS = 0; this.winN = 0;
     this.ring.fill(0); this.ringN.fill(0);
     this.lastQuantumS = -Infinity; this.zeroSinceS = null; this.tripped = null;
   }
@@ -35,7 +35,20 @@ export class Watchdog {
   /** Expected mic RMS (dBFS) for rule (c) — finite number or null (rule (c) off). */
   expect(dbfs) {
     if (dbfs !== null && !(typeof dbfs === 'number' && Number.isFinite(dbfs))) throw new Error('watchdog: expected level must be finite or null');
-    this.expectedDbfs = dbfs; this.env = null;
+    this.expectedDbfs = dbfs; this.env = null; this.holdC = null;
+  }
+  /**
+   * HOLD-1: from audio time atS the output is min(envelope, db) (db relative to the program's level, ≤ 0): the
+   * expectation follows the lower gain at once (the mic still hears the louder past for the chain latency: ≤ the ramp's
+   * last ~1.5 dB, far inside the +10 dB margin).
+   */
+  hold(atS, db) {
+    if (!(Number.isFinite(atS) && Number.isFinite(db) && db <= 1e-9)) throw new Error('watchdog: invalid hold');
+    if (this.env) {
+      const cur = this.envDbAt(atS), k = this.env.knotsS.filter((x) => x[0] < atS);
+      k.push([atS, cur], [atS, Math.min(cur, db)]);                     // a step down at atS (envDbAt: the later knot after it)
+      this.env.knotsS = k;
+    } else this.holdC = { atS, db };
   }
   /**
    * E-70: an expectation that follows the scheduled gain (spec from watchSpec()). mode 'env': expected(t) =
@@ -47,7 +60,7 @@ export class Watchdog {
       && (spec.mode === 'env' ? Number.isFinite(spec.ambMs) && Number.isFinite(spec.sigMs) && spec.ambMs >= 0 && spec.sigMs >= 0
         : spec.mode === 'hold' ? Number.isFinite(spec.holdFromS) && Number.isFinite(spec.holdToS) && spec.holdToS > spec.holdFromS : false);
     if (!ok) throw new Error('watchdog: invalid envelope expectation');
-    this.expectedDbfs = null;
+    this.expectedDbfs = null; this.holdC = null;
     this.env = { ...spec, knotsS: spec.knotsS.map((k) => [k[0], k[1]]), holdS: 0, holdN: 0, baseDb: null };
   }
   /** Envelope dB at audio time t (dB-linear between knots; first/last value outside). */
@@ -60,7 +73,7 @@ export class Watchdog {
   /** Current expectation (dBFS or null) at audio time t; in 'hold' mode fed with the quantum's power. */
   expectedAt(t, sumSq = 0, n = 0) {
     const e = this.env;
-    if (!e) return this.expectedDbfs;
+    if (!e) return this.expectedDbfs !== null && this.holdC && t >= this.holdC.atS ? this.expectedDbfs + this.holdC.db : this.expectedDbfs;
     if (e.mode === 'env') return 10 * Math.log10(Math.max(e.ambMs + e.sigMs * Math.pow(10, this.envDbAt(t) / 10), 1e-300));
     if (t < e.holdToS) { if (t >= e.holdFromS && n > 0) { e.holdS += sumSq; e.holdN += n; } return null; }
     if (e.baseDb === null) { if (!e.holdN) return null; e.baseDb = 10 * Math.log10(Math.max(e.holdS / e.holdN, 1e-300)); }

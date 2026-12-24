@@ -15,7 +15,7 @@ import { createEngineClient } from '../../../src/engine/client.js';
 import { buildPlan } from '../../../src/engine/plan.js';
 import { ROOMS } from '../../../src/engine/io/sim-room.js';
 import { SAFETY_ERROR_CODES } from '../../../src/contracts/safety.js';
-import { withLadder } from './_ladder.js';
+import { withLadder, RAMP_ROOM, quietRoom } from './_ladder.js';   // E-90: RAMP_ROOM ramps to −35 (no +30 dB early stop below it)
 
 const fs = 48000, F = 2400;
 const CTX = { outputLabel: 'BlackHole 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: fs };
@@ -107,7 +107,7 @@ test('QE #1 / RA-4 / RA-5: envelopeIssue refuses a fade-in above the start, a fa
 });
 
 test('E-70 sim oracle: the applied gain (outputGainAt × level) never rises > 0.6 dB in 1 s, first sound ≤ −50 dBFS; STOP still instant', async () => {
-  const a = await sim('ideal', { speed: 400 });
+  const a = await sim(RAMP_ROOM, { speed: 400 });
   const lad = await withLadder(a, [{ out: 0, kind: 'main' }]);
   const pb = a.play(pinkProgram({ out: 0, levelDbfsRms: -35, durationS: 2 }), { ladder: lad });
   const lv = (f) => { const g = a.outputGainAt(f); return g > 0 ? -35 + 20 * Math.log10(g) : -Infinity; };
@@ -124,7 +124,7 @@ test('E-70 sim oracle: the applied gain (outputGainAt × level) never rises > 0.
 });
 
 test('atRig (this arming only): after the ladder the confirmed set may start at once; a superset/higher level or no handle ramps; stale → refused', async () => {
-  const a = await sim('ideal', { speed: 400 }, { strictRamp: false });   // qe-allow-atrig: atRig confirmed-set start (sim, no audio)
+  const a = await sim(RAMP_ROOM, { speed: 400 }, { strictRamp: false });   // qe-allow-atrig: atRig confirmed-set start (sim, no audio)
   const lad = await withLadder(a, chans3);
   const plan = buildPlan({ channels: chans3 });
   assert.equal(plannedPreamble({ adapter: a, ladder: lad, plan }).preambleS, 0, 'planning helper = what play() does');
@@ -161,10 +161,11 @@ test('atRig: a set confirmed only per channel starts at S_conf,single − 10·lo
   void lad;
 });
 
+const DEFAULT_QUIET = quietRoom(ROOMS.default);   // E-90: the ladder ramps to the planned −35 (no +30 dB early stop below it)
 test('E-70 analysis: a strict run (25 s preamble cut out) equals an atRig run without preamble (same seed): |H| ±0.05 dB, drift ±0.5 ppm', async () => {
   const client = createEngineClient({ mode: 'inline' }), plan = buildPlan({ channels: chans3, blocks: 2 });
   const run = async (armOpts) => {
-    const a = await sim('default', { speed: 400 }, armOpts);
+    const a = await sim(DEFAULT_QUIET, { speed: 400 }, armOpts);
     const ladder = await withLadder(a, plan.channels);
     let pre = null;
     const m = await runMeasurement({ adapter: a, client, plan, ladder, interim: false, onProgress: (p) => { if (p.preambleS !== undefined) pre = p.preambleS; } });
@@ -220,7 +221,7 @@ test('E-70 watchdog: the expectation follows the envelope — no trip on a norma
 });
 
 test('E-70 ladder: per channel one 0.6 dB/s ramp −50 → −35 with 2 s holds, then the joint step; ≈ 30 s per channel', async () => {
-  const a = await sim('ideal', { speed: 400 });
+  const a = await sim(RAMP_ROOM, { speed: 400 });
   const plays = [];
   a.on('playing', (e) => { if (e.playing) plays.push(e); });
   const ramps = [], steps = [], log = [];
@@ -261,7 +262,7 @@ test('E-70b: a deaf path aborts at floor + 10 dB (−40 dBFS) with ladder-no-sig
 });
 
 test('E-70: a non-linear path (+2 dB per dB above −44 dBFS) → ladder-nonlinear; the output never goes > 1 dB above the first implausible reading', async () => {
-  const room = { ...ROOMS.ideal, expander: { aboveDbfs: -44, dbPerDb: 2 } };
+  const room = { ...RAMP_ROOM, expander: { aboveDbfs: -44, dbPerDb: 2 } };
   const a = await sim(room, { speed: 5 });                              // slow virtual clock: the bound is about the engine, not sim lag under load
   const reads = [];
   const r = await runLevelLadder({ adapter: a, client: createEngineClient({ mode: 'inline' }), channels: buildPlan({ channels: [{ out: 0 }] }).channels, onRamp: (x) => reads.push(x) });
@@ -299,7 +300,7 @@ test('RA-8: a check() result (even one made with a forged ctx.confirmed) is re-c
 });
 
 test('live TF: the scheduled stop stays ≤ 120 s ahead with the preamble (CC-4) — a 120 s chunk at −35 is refused, 90 s plays', async () => {
-  const a = await sim('ideal', { speed: 400 });
+  const a = await sim(RAMP_ROOM, { speed: 400 });
   const lad = await withLadder(a, [{ out: 0, kind: 'main' }]);
   assert.throws(() => a.play(liveTfProgram({ out: 0, levelDbfsRms: -35, durationS: 120 }), { ladder: lad }), (e) => e.code === 'duration' && /CC-4/.test(e.message));
   const pb = a.play(liveTfProgram({ out: 0, levelDbfsRms: -35, durationS: 90 }), { ladder: lad });

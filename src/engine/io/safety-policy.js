@@ -37,6 +37,7 @@ function make(fields, isDeployable) {
     attestationAboveDbfsRms: fields.attestationAboveDbfsRms ?? -35,
     chainAttestationUrl: fields.chainAttestationUrl ?? null,
     chainReferenceSha: fields.chainReferenceSha ?? null,
+    acousticReference: fields.acousticReference ? Object.freeze(Object.fromEntries(Object.entries(fields.acousticReference).map(([k, v]) => [k, Object.freeze({ ...v })]))) : null,
     outputLabelPatterns: Object.freeze([...fields.outputLabelPatterns]),
     micInputRule: Object.freeze({ ...fields.micInputRule, denyLabelPatterns: Object.freeze([...(fields.micInputRule?.denyLabelPatterns ?? [])]) }),
     programmeInputRule: Object.freeze({ ...fields.programmeInputRule, denyLabelPatterns: Object.freeze([...(fields.programmeInputRule?.denyLabelPatterns ?? [])]) }),
@@ -47,12 +48,12 @@ function make(fields, isDeployable) {
 }
 
 /**
- * The strict D-007 profile (D-026): pink/multinoise, ≤ −35 dBFS RMS per channel, outputs 0–2, output label exactly
+ * The strict D-007 profile (D-026, D-056): pink/multinoise, ≤ −20 dBFS RMS per channel (E-90; default plan level −35), outputs 0–2, output label exactly
  * "BlackHole 16ch" (Chrome may append " (Virtual)") and the device must report exactly 16 output channels.
  */
 export const STRICT_POLICY = make({
   kind: 'strict',
-  capDbfsRms: -35,
+  capDbfsRms: -20,                                                     // D-056 / E-90 (was −35)
   channels: [0, 1, 2],
   signalTypes: ['pink', 'multinoise'],
   outputLabelPatterns: ['^BlackHole 16ch( \\(Virtual\\))?$'],
@@ -66,6 +67,9 @@ export const STRICT_POLICY = make({
   // referenceSha must equal chainReferenceSha — a hard constant: sha256 of tests/live/reference/chain_reference.json as
   // approved by the owner, D-028; value from the QE). Only this machine's strict profile names the file.
   attestationAboveDbfsRms: -35,
+  // v1.48 (AE, test profile): the owner-rig acoustic reference { [out]: { gainDb } } (coherent in-band mic level − played
+  // level) from an owner-approved ladder in the REAPER reference state; null = 'not evaluable' (never "passed")
+  acousticReference: null,
   chainAttestationUrl: 'tests/live/out/chain-go.json',
   chainReferenceSha: 'c1bb9cca34840a262213363817fbae94f13734120f9bf4a977c31c0c921a71cb',
   // WD-2 (architecture §3.1): the MEASUREMENT MIC must be an acoustic input — not the output device, not a loopback
@@ -90,7 +94,7 @@ function parseTestLimits(text) {
   let obj;
   try { obj = JSON.parse(text); } catch (e) { fail(`not valid JSON (${e.message})`); }
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) fail('not an object');
-  const known = ['capDbfsRms', 'channels', 'signalTypes', 'outputLabels', 'requiredMaxChannelCount', 'sampleRates', 'attestationAboveDbfsRms', 'chainAttestationUrl', 'chainReferenceSha'];
+  const known = ['capDbfsRms', 'channels', 'signalTypes', 'outputLabels', 'requiredMaxChannelCount', 'sampleRates', 'attestationAboveDbfsRms', 'chainAttestationUrl', 'chainReferenceSha', 'acousticReference'];
   for (const k of Object.keys(obj)) if (!known.includes(k)) fail(`unknown key ${k}`);
   const out = {};
   if ('capDbfsRms' in obj) {
@@ -122,6 +126,13 @@ function parseTestLimits(text) {
   if ('attestationAboveDbfsRms' in obj) { if (!Number.isFinite(obj.attestationAboveDbfsRms)) fail('attestationAboveDbfsRms must be a number'); out.attestationAboveDbfsRms = obj.attestationAboveDbfsRms; }
   if ('chainAttestationUrl' in obj) { if (obj.chainAttestationUrl !== null && typeof obj.chainAttestationUrl !== 'string') fail('chainAttestationUrl must be a string or null'); out.chainAttestationUrl = obj.chainAttestationUrl; }
   if ('chainReferenceSha' in obj) { if (obj.chainReferenceSha !== null && !/^[0-9a-f]{64}$/.test(obj.chainReferenceSha)) fail('chainReferenceSha must be a sha256 hex or null'); out.chainReferenceSha = obj.chainReferenceSha; }
+  if ('acousticReference' in obj) {
+    const v = obj.acousticReference;
+    // AE (E-70c): both measures, compared like with like — gainDb (energy, quiet room), coherentGainDb (noisy room; optional)
+    if (v !== null && !(v && typeof v === 'object' && Object.values(v).every((r) => r && Number.isFinite(r.gainDb) && (r.coherentGainDb === undefined || Number.isFinite(r.coherentGainDb)))))
+      fail('acousticReference must be { [out]: { gainDb, coherentGainDb? } } or null');
+    out.acousticReference = v;
+  }
   if ('requiredMaxChannelCount' in obj) {
     const v = obj.requiredMaxChannelCount;
     if (v !== null && !(Number.isInteger(v) && v >= 1 && v <= 64)) fail('requiredMaxChannelCount must be an integer 1…64 or null');
@@ -150,6 +161,7 @@ function fromLimits(limits) {
     attestationAboveDbfsRms: l.attestationAboveDbfsRms ?? STRICT_POLICY.attestationAboveDbfsRms,
     chainAttestationUrl: 'chainAttestationUrl' in l ? l.chainAttestationUrl : null,      // test policies: no file unless given
     chainReferenceSha: 'chainReferenceSha' in l ? l.chainReferenceSha : STRICT_POLICY.chainReferenceSha,
+    acousticReference: l.acousticReference ?? null,
     outputLabelPatterns: l.outputLabels ? l.outputLabels.map((x) => '^' + x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$') : STRICT_POLICY.outputLabelPatterns,
     // own labels → no channel-count requirement unless the owner states one; strict labels keep the strict rule
     requiredMaxChannelCount: 'requiredMaxChannelCount' in l ? l.requiredMaxChannelCount

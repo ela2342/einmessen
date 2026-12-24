@@ -11,7 +11,8 @@ import { createSimAdapter } from '../../../src/engine/io/sim.js';
 import { createEngineClient } from '../../../src/engine/client.js';
 import { runMeasurement } from '../../../src/engine/measure.js';
 import { runLevelLadder, resolveLadderExpectation, isLadderHandle, ladderSummary, _setLadderClock } from '../../../src/engine/ladder.js';
-import { withLadder } from './_ladder.js';
+import { withLadder, RAMP_ROOM, quietRoom } from './_ladder.js';
+import { ROOMS } from '../../../src/engine/io/sim-room.js';   // E-90: rooms that ramp to the planned −35 (no early stop)
 import { validateMeasurement } from '../../../src/contracts/measurement.js';
 
 const fs = 48000, Q = 128, lin = (db) => Math.pow(10, db / 20);
@@ -82,7 +83,7 @@ test('gate latches a watchdog trip: output fades to 0 and stays muted until re-a
 });
 
 test('WD-1: no free numbers — multinoise without a handle, a number, null, a JSON/structured copy, a forged object or a Proxy → refused', async () => {
-  const a = createSimAdapter({ room: 'ideal', speed: 400 }); await a.open(); a.governor.arm(a.deviceKey(), { topology: simpleTopology() });
+  const a = createSimAdapter({ room: RAMP_ROOM, speed: 400 }); await a.open(); a.governor.arm(a.deviceKey(), { topology: simpleTopology() });
   const prog = programFromPlan(buildPlan({ channels: [{ out: 0 }] }));
   for (const bad of [undefined, null]) assert.throws(() => a.play(prog, { ladder: bad }), (e) => e.code === 'ladder-required');
   for (const bad of [0, 100, -30, 'x', {}, { kind: 'einmessen-ladder-run' }]) assert.throws(() => a.play(prog, { ladder: bad }), (e) => e.code === 'ladder-untrusted', String(bad));
@@ -95,8 +96,8 @@ test('WD-1: no free numbers — multinoise without a handle, a number, null, a J
   await a.close();
 });
 
-test('WD-1: stale handles — another adapter, reopen, after a trip, 31 min old, trim/HP/kind changed, outputs not covered', async () => {
-  const mk = async () => { const a = createSimAdapter({ room: 'ideal', speed: 400 }); await a.open(); a.governor.arm(a.deviceKey(), { topology: simpleTopology() }); return a; };
+test('WD-1: stale handles — another adapter, reopen, after a trip, 31 min old, HP/kind changed, outputs not covered; a quieter trim keeps it (AE v1.56), a louder level is refused', async () => {
+  const mk = async () => { const a = createSimAdapter({ room: RAMP_ROOM, speed: 400 }); await a.open(); a.governor.arm(a.deviceKey(), { topology: simpleTopology() }); return a; };
   const a = await mk(), b = await mk();
   const h = await withLadder(a, [{ out: 0 }, { out: 1 }]);
   const plan = (chs) => programFromPlan(buildPlan({ channels: chs }));
@@ -104,16 +105,19 @@ test('WD-1: stale handles — another adapter, reopen, after a trip, 31 min old,
   a.stopAll(); await new Promise((r) => setTimeout(r, 5));
   assert.throws(() => b.play(plan([{ out: 0 }, { out: 1 }]), { ladder: h }), (e) => e.code === 'ladder-stale');
   assert.throws(() => a.play(plan([{ out: 0 }, { out: 1 }, { out: 2 }]), { ladder: h }), (e) => e.code === 'ladder-stale');   // QE (a)
-  assert.throws(() => a.play(plan([{ out: 0, trimDb: -6 }, { out: 1 }]), { ladder: h }), (e) => e.code === 'ladder-stale');
+  // AE (E-90 v1.56): a quieter trim keeps the handle valid; louder than confirmed → 'level-above-confirmed' (never 'ladder-stale')
+  const quieter = a.play(plan([{ out: 0, trimDb: -6 }, { out: 1 }]), { ladder: h }); a.stopAll(); await quieter.done;
   assert.throws(() => a.play(plan([{ out: 0, stimulusHpHz: 500 }, { out: 1 }]), { ladder: h }), (e) => e.code === 'ladder-stale');
   assert.throws(() => a.play(plan([{ out: 0, kind: 'sub', role: 'Sub' }, { out: 1 }]), { ladder: h }), (e) => e.code === 'ladder-stale');
   const t = performance.now(); _setLadderClock(() => t + 31 * 60 * 1000);
   try { assert.throws(() => a.play(plan([{ out: 0 }, { out: 1 }]), { ladder: h }), (e) => e.code === 'ladder-stale'); } finally { _setLadderClock(null); }
   const { ladderCheck } = await import('../../../src/engine/ladder.js');
   assert.deepEqual(ladderCheck(h, buildPlan({ channels: [{ out: 0 }, { out: 1 }] }), a), { ok: true });
-  assert.match(ladderCheck(h, buildPlan({ channels: [{ out: 0, trimDb: -6 }, { out: 1 }] }), a).what, /trim of output 1/);
+  assert.deepEqual(ladderCheck(h, buildPlan({ channels: [{ out: 0, trimDb: -6 }, { out: 1 }] }), a), { ok: true });
   assert.equal(ladderCheck(null, buildPlan({ channels: [{ out: 0 }] }), a).code, 'ladder-required');
   assert.equal(ladderCheck({}, buildPlan({ channels: [{ out: 0 }] }), a).code, 'ladder-untrusted');
+  const h40 = await withLadder(a, [{ out: 0 }, { out: 1 }], { levelDbfsRms: -40 });   // confirmed −40: louder (−39.9) → refused
+  assert.throws(() => a.play(programFromPlan(buildPlan({ channels: [{ out: 0 }, { out: 1 }], levelDbfsRms: -39.9 })), { ladder: h40 }), (e) => e.code === 'level-above-confirmed');
   await a.close(); await a.open(); a.governor.arm(a.deviceKey(), { topology: simpleTopology() });
   assert.throws(() => a.play(plan([{ out: 0 }, { out: 1 }]), { ladder: h }), (e) => e.code === 'ladder-stale', 'reopen');
   assert.equal(ladderCheck(h, buildPlan({ channels: [{ out: 0 }, { out: 1 }] }), a).code, 'ladder-stale');
@@ -121,7 +125,7 @@ test('WD-1: stale handles — another adapter, reopen, after a trip, 31 min old,
 });
 
 test('WD-1: before the ladder pink ≤ −50 dBFS and ≤ 2 s only (AE v1.18); the level check needs a handle; step handles are single-use and exact', async () => {
-  const a = createSimAdapter({ room: 'ideal', speed: 400 }); await a.open(); a.governor.arm(a.deviceKey(), { topology: simpleTopology() });
+  const a = createSimAdapter({ room: RAMP_ROOM, speed: 400 }); await a.open(); a.governor.arm(a.deviceKey(), { topology: simpleTopology() });
   assert.ok(a.play(pinkProgram({ out: 0, levelDbfsRms: -50, durationS: 1 }))); a.stopAll(); await new Promise((r) => setTimeout(r, 5));
   assert.throws(() => a.play(pinkProgram({ out: 0, levelDbfsRms: -45, durationS: 1 })), (e) => e.code === 'ladder-required');
   assert.throws(() => a.play(pinkProgram({ out: 0, levelDbfsRms: -50, durationS: 10 })), (e) => e.code === 'ladder-required');
@@ -140,7 +144,7 @@ test('WD-1: before the ladder pink ≤ −50 dBFS and ≤ 2 s only (AE v1.18); t
 });
 
 test('sim: +20 dB mid-run (40 s: after the ≈ 30 s RA-7 ramp preamble) → watchdog trips during playback, gate at 0 within 50 ms + 1 quantum, run aborted with the reason, latched', async () => {
-  const room = { noise: { rmsDbfs: -80, color: 'pink', seed: 2 }, channels: { 0: { delayMs: 10, gain: 1 }, 1: { delayMs: 11, gain: 1 } }, loudStep: { atS: 40, db: 20 } };   // after every ladder program (joint step 34.1 s)
+  const room = { noise: { rmsDbfs: -80, color: 'pink', seed: 2 }, channels: { 0: { delayMs: 10, gain: 0.05 }, 1: { delayMs: 11, gain: 0.05 } }, loudStep: { atS: 40, db: 20 } };   // after every ladder program (joint step 34.1 s)
   const adapter = createSimAdapter({ room, speed: 50 }); await adapter.open(); adapter.governor.arm(adapter.deviceKey(), { topology: simpleTopology() });
   const client = createEngineClient({ mode: 'inline' }), plan = buildPlan({ channels: [{ out: 0, role: 'L' }, { out: 1, role: 'R' }] });
   const ladder = await withLadder(adapter, plan.channels);
@@ -164,7 +168,7 @@ test('sim: +20 dB mid-run (40 s: after the ≈ 30 s RA-7 ramp preamble) → watc
 });
 
 test('ladder on the sim: A0 steps per channel; a run with its handle passes; an aborted ladder yields no handle', async () => {
-  const adapter = createSimAdapter({ room: 'default', speed: 400 }); await adapter.open(); adapter.governor.arm(adapter.deviceKey(), { topology: simpleTopology() });
+  const adapter = createSimAdapter({ room: quietRoom(ROOMS.default), speed: 400 }); await adapter.open(); adapter.governor.arm(adapter.deviceKey(), { topology: simpleTopology() });
   const client = createEngineClient({ mode: 'inline' });
   const plan = buildPlan({ channels: [{ out: 0, role: 'L' }, { out: 1, role: 'R' }, { out: 2, role: 'Sub', kind: 'sub' }] });
   const lad = await runLevelLadder({ adapter, client, channels: plan.channels });

@@ -15,7 +15,7 @@
 // - Every play() goes through governor.check() on the finished buffers; source.stop() is scheduled when it starts.
 // - Hidden tab, pagehide, context state ≠ running (not initiated by us), mic track ended, device change → stopAll().
 
-import { SafetyGovernor, liveTfProgram, MAX_DURATION_S, LIVE_TF_MIN_S } from './adapter.js';
+import { SafetyGovernor, liveTfProgram, holdFor, holdExpectDelayS, MAX_DURATION_S, LIVE_TF_MIN_S } from './adapter.js';
 import { resolveLadderWatch, ladderConfirmation } from '../ladder.js';
 import { watchSpec } from './watchdog.js';
 import { SafetyError } from './safety-error.js';
@@ -50,7 +50,7 @@ export function createWebAudioAdapter(opts = {}) {
   // BUG-055 (D-035, architect §11.2): the session rate = the AudioContext's, set in open() (the device's own rate by
   // default), allowed by the policy's sampleRates; every program must match it (governor)
   let FS = 0;
-  const listeners = { state: new Set(), error: new Set(), devicechange: new Set(), playing: new Set(), permissionchange: new Set() };
+  const listeners = { state: new Set(), error: new Set(), devicechange: new Set(), playing: new Set(), permissionchange: new Set(), held: new Set() };
   const emit = (ev, x) => { for (const cb of listeners[ev]) { try { cb(x); } catch (e) { console.error(e); } } };
   let s = null;                 // open state
   let playing = null;
@@ -195,7 +195,8 @@ export function createWebAudioAdapter(opts = {}) {
           } else if (data.reason === 'output-peak') {
             governor.disarm('gate-output-peak');                       // E90-1: the output exceeded its checked peak (+1 dB): a wrong graph
             adapter.stopAll();
-            emit('error', { code: 'output-peak-tripped', message: 'output gate muted: the output exceeded the checked program peak + 1 dB (wrong audio graph?)' });
+            const db = (v) => (v > 0 ? 20 * Math.log10(v) : -Infinity);
+            emit('error', { code: 'output-peak-tripped', peakDbfs: db(data.peak), allowedDbfs: db(data.limit), message: `output gate muted: the output reached ${db(data.peak).toFixed(1)} dBFS, allowed ${db(data.limit).toFixed(1)} dBFS (wrong audio graph?)` });
           } else if (String(data.reason).startsWith('watchdog:')) {
             const reason = data.reason.slice(9);
             governor.disarm(`watchdog-${reason}`);                     // latched: the checklist must be completed again
@@ -497,9 +498,34 @@ export function createWebAudioAdapter(opts = {}) {
     };
     session.chunks.push(chunk);
     emit('playing', playingEvent(program, { startFrame: chunk.startFrame, endFrame: chunk.startFrame + n, chunk: session.chunks.length - 1, ladder }));
+    // HOLD-1 (AE E-90 v1.58, architect §3.1): lower to `levelDbfs` and hold it from the next quantum — a decrease, so
+    // instant. On the envelope stage e_i (its remaining automation is replaced by the constant); without one on g_i, and
+    // then the original end fade-out is re-scheduled in the same call (CC-1/CC-4: a fade-out + stop stay scheduled;
+    // src.stop is untouched). The gate's watchdog expectation and peak limit follow from the same audio time.
+    let held = null;
+    const holdAt = (levelDbfs, { chainDelayS } = {}) => {
+      if (!s || playing !== session || session.stopped || chunk.ended) throw new SafetyError('hold-not-now', 'the program is not playing');
+      if (held) throw new SafetyError('hold-not-now', 'already holding');
+      if (program.provenance.kind === 'live-tf') throw new SafetyError('hold-not-now', 'no hold on live-TF chunks (continuations own their fades)');
+      const t = s.ctx.currentTime + 128 / FS, f = Math.round(t * FS);
+      const { holdDb } = holdFor(program, f - chunk.startFrame, levelDbfs), lin = Math.pow(10, holdDb / 20);
+      if (e) {
+        if (typeof e.gain.cancelAndHoldAtTime === 'function') e.gain.cancelAndHoldAtTime(t); else e.gain.cancelScheduledValues(t);
+        e.gain.setValueAtTime(lin, t);
+      } else {
+        g.gain.cancelScheduledValues(t);
+        g.gain.setValueAtTime(lin, t);
+        g.gain.setValueAtTime(lin, t0 + fd.fadeOutStartFrame / FS);
+        g.gain.linearRampToValueAtTime(0, end);
+      }
+      s.gate.port.postMessage({ type: 'hold', atS: t, db: holdDb, expectAtS: t + holdExpectDelayS(chainDelayS) });
+      held = Object.freeze({ levelDbfs, atFrame: f });
+      emit('held', Object.freeze({ ...held, outs: [...program.buffers.keys()] }));
+      return held;
+    };
     let handle = null;
     if (program.provenance.kind === 'live-tf') { handle = Object.freeze({ kind: 'einmessen-continuation', endFrame: chunk.startFrame + n }); continuations.set(handle, { chunk, used: false }); }
-    const pub = Object.freeze({ startFrame: chunk.startFrame, durationFrames: n, stop: () => { if (playing === session) playing.stop(); }, done,
+    const pub = Object.freeze({ startFrame: chunk.startFrame, durationFrames: n, stop: () => { if (playing === session) playing.stop(); }, done, holdAt,
                                 continuation: handle, fadeOutStartFrame: chunk.startFrame + fd.fadeOutStartFrame,
                                 preambleFrames: program.preambleFrames ?? 0, programStartFrame: chunk.startFrame + (program.preambleFrames ?? 0),
                                 envelope: program.envelope ?? null, rampMode: program.rampMode });

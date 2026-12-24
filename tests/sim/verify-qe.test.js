@@ -11,6 +11,7 @@ import { runLevelLadder } from '../../src/engine/ladder.js';
 import { createEngineClient } from '../../src/engine/client.js';
 import { decodeGolden } from '../../src/contracts/golden-codec.js';
 import { qeTopology } from '../lib/topology.js';
+import { confirmedPlan } from '../unit/engine/_ladder.js';
 
 const opened = [];
 after(async () => { for (const a of opened) { try { a.stopAll(); await a.close(); } catch { /* closed */ } } });
@@ -85,15 +86,17 @@ test('feed map: a verify handle is bound to the map it was laddered with; a chan
   const s = await sim();
   const ok = await ladder(s, verifyReference(predict(['in-L', 'in-R'])));
   assert.ok(ok.ok);
-  const plan = buildPlan({ kind: 'verify', channels: VCH });
+  // step (c): play at the CONFIRMED level (the ideal room stops the ladder early), so the stale checks below test the feed
+  // map and not 'level-above-confirmed'
+  const plan = confirmedPlan(ok.handle, { kind: 'verify', channels: VCH });
   const pb = s.a.play(programFromPlan(plan), { ladder: ok.handle }); pb.stop(); await pb.done;
   s.a.governor.setFeedMap({ 'in-L': 1, 'in-R': 0 });                 // swapped feed → a different map
   s.a.governor.arm(s.a.deviceKey());
   let c = 'ok'; try { s.a.play(programFromPlan(plan), { ladder: ok.handle }); } catch (e) { c = e.code; }
   assert.ok(c === 'ladder-stale' || c === 'feed-map-mismatch', `old verify handle after a feed-map change: ${c}`);
-  const swapped = buildPlan({ kind: 'verify', channels: [{ out: 1, kind: 'main', inputId: 'in-L' }, { out: 0, kind: 'main', inputId: 'in-R' }] });
+  const swapped = buildPlan({ kind: 'verify', levelDbfsRms: plan.levelDbfsRms, channels: [{ out: 1, kind: 'main', inputId: 'in-L' }, { out: 0, kind: 'main', inputId: 'in-R' }] });
   c = 'ok'; try { s.a.play(programFromPlan(swapped), { ladder: ok.handle }); } catch (e) { c = e.code; }
-  assert.ok(c !== 'ok', `old handle with a plan for the new map: ${c}`);
+  assert.ok(c === 'ladder-stale' || c === 'feed-map-mismatch', `old handle with a plan for the new map (at the confirmed level): ${c}`);
 });
 
 test('the live WebAudio adapter refuses verify before any output, unconditionally (D-046 / BUG-036)', async () => {

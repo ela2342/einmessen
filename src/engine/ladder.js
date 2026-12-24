@@ -24,6 +24,7 @@ import { bandPresence, identityDb, PRESENCE_WINDOW_S, IDENTITY_LOW_HZ, IDENTITY_
 import { rfft } from './dsp/fft.js';
 import { isVerifyReference, plausibilityRules, checkPlausibility, PLAUSIBILITY } from './verify.js';
 import { NoiseEstimator } from './roomnoise.js';
+import { STRICT_POLICY } from './io/safety-policy.js';
 
 export const LADDER_STEPS_DBFS = Object.freeze([-50, -35]);          // E-70: the two HOLD levels (the ramp runs between them)
 export const LADDER_STEP_S = 2, LADDER_GAP_S = 0.5, LADDER_AMBIENT_S = 1;
@@ -35,10 +36,15 @@ export const LADDER_NO_SIGNAL_RISE_DB = 10, LADDER_NO_SIGNAL_MARGIN_DB = 3;   //
 // p90 − p10 spread of 0.1 s windows of the 2 s ambient > 6 dB; the ambient = the median of its 0.5 s windows
 export const ONSET_MARGIN_DB = 6, IDENTITY_SUB_MIN_DB = 10, IDENTITY_MAIN_MAX_DB = 15, TOP_MARGIN_DB = 10, NOISY_SPREAD_DB = 6;   // AE v1.51: mains D ≤ +15 (room gain)
 export const LADDER_AMBIENT_E70C_S = 2, AMBIENT_WINDOW_S = 0.5, AMBIENT_SPREAD_WINDOW_S = 0.1;   // spread on 0.1 s windows: speech/music swing faster than 0.5 s
-export const LADDER_CODES = Object.freeze(['chain-too-quiet', 'ladder-no-signal', 'sudden-onset', 'unexpected-speaker', 'noisy-room', 'watchdog-tripped']);
-/** Display (worker-ui): expected ladder duration (s) for n channels under the cap (strictRamp; + the joint step if n > 1). */
-export function ladderDurationS(n, cap = LADDER_TOP_DBFS, fs = 48000) {
-  const top = Math.min(LADDER_TOP_DBFS, cap);
+export const EARLY_STOP_MARGIN_DB = 30, CHAIN_GAIN_TOL_DB = 3;
+export const CHAIN_WAIT_MAX_MS = 180000, CHAIN_POLL_MS = 2000;       // architect §3.1: the engine-held maximum wait, the file poll        // E-90 v1.52 ("as needed"), v1.48 (acoustic gain cross-check)
+export const LADDER_CODES = Object.freeze(['chain-gain-changed', 'chain-too-quiet', 'ladder-no-signal', 'sudden-onset', 'unexpected-speaker', 'noisy-room', 'watchdog-tripped']);
+/**
+ * Display (worker-ui): expected ladder duration (s) for n channels ramping to `plannedTop` (the planned level + trim, clamped
+ * to the strict cap; strictRamp; + the joint step if n > 1). An early stop (E-90) only shortens it; chain waits aren't counted.
+ */
+export function ladderDurationS(n, plannedTop = LADDER_TOP_DBFS, fs = 48000) {
+  const top = Math.min(plannedTop, STRICT_POLICY.capDbfsRms);
   const step = (sumDbfs) => LADDER_AMBIENT_E70C_S + CAPTURE_LEAD_S + strictPreambleS(sumDbfs, fs, LADDER_PRE_HOLD_S) + LADDER_HOLD_S + 0.3 + LADDER_GAP_S;
   return n * step(top) + (n > 1 ? step(top + 10 * Math.log10(n)) : 0);   // RA-7: the joint step ramps from a −50 dBFS SUM
 }
@@ -72,12 +78,41 @@ export function ladderStepInfo(h) {
 }
 
 /** Plain summary for display/persistence (never accepted back as a handle). */
+/**
+ * AE (E-70c, step c): the acoustic reference values a SUCCESSFUL ladder in a QUIET room offers — per output { gainDb,
+ * coherentGainDb } — merged over `existing` (an old energy-only reference gains its coherentGainDb, so the noisy-room
+ * energy fallback dies out). Pure proposal: storing it needs the owner's consent (like the reference itself); the engine
+ * never writes it. Outputs measured in a noisy room or without both values are left out. → { reference, outs } or null.
+ */
+/**
+ * E-70d (AE, AD WD-FL-1): the silent gap after a ladder program = max(0.5 s, D_chain + 0.5 s), so its tail (latency + fade
+ * + decay) is gone before the next window. D_chain = the last measured correlation lag; before the first: the device's
+ * base + output latency + 0.5 s. Pure; → frames.
+ */
+export function ladderGapFrames({ chainDelayFrames = null, info = {}, fs }) {
+  const d = chainDelayFrames ?? Math.round(((info.baseLatencyS ?? 0) + (info.outputLatencyS ?? 0) + 0.5) * fs);
+  return Math.round(Math.max(LADDER_GAP_S * fs, d + LADDER_GAP_S * fs));
+}
+
+export function acousticReferenceProposal(result, existing = null) {
+  if (!result?.ok || !result.channels) return null;
+  const noisyOuts = new Set(result.warningOuts?.['noisy-room'] ?? []);
+  const reference = Object.fromEntries(Object.entries(existing ?? {}).map(([k, v]) => [k, { ...v }])), outs = [];
+  for (const [out, c] of Object.entries(result.channels)) {
+    if (noisyOuts.has(Number(out)) || !Number.isFinite(c.gainDb) || !Number.isFinite(c.coherentGainDb)) continue;
+    const old = reference[out];
+    reference[out] = old && Number.isFinite(old.gainDb) ? { ...old, coherentGainDb: old.coherentGainDb ?? c.coherentGainDb } : { gainDb: c.gainDb, coherentGainDb: c.coherentGainDb };
+    outs.push(Number(out));
+  }
+  return outs.length ? { reference, outs } : null;
+}
+
 export function ladderSummary(handle) {
   const d = brand.has(handle) ? data.get(handle) : null;
   if (!d || d.kind !== 'run') return null;
   const channels = {};
   for (const [out, c] of Object.entries(d.channels)) channels[out] = { kind: c.kind, trimDb: c.trimDb, stimulusHpHz: c.stimulusHpHz,
-    refLevelDbfs: c.refLevelDbfs, confirmedDbfs: c.confirmedDbfs ?? null, ambientDbfs: db10(c.ambientMs), steps: c.steps.map((s) => ({ ...s })) };
+    refLevelDbfs: c.refLevelDbfs, confirmedDbfs: c.confirmedDbfs ?? null, marginDb: c.marginDb ?? null, ambientDbfs: db10(c.ambientMs), steps: c.steps.map((s) => ({ ...s })) };
   return { at: new Date(d.createdAtWallMs).toISOString(), sampleRate: d.sampleRate, deviceKey: d.deviceKey, channels,
            sets: (d.sets ?? []).map((st) => ({ outs: [...st.outs], levels: { ...st.levels } })), referenceInvalidated: structuredClone(d.referenceInvalidated ?? []) };
 }
@@ -145,7 +180,8 @@ function streamCapture(adapter, startFrame, nFrames, onData) {
  * An aborted/tripped/refused ladder yields no handle, and every step handle it issued is dead (RA-2: an aborted ramp
  * confirms nothing).
  */
-export async function runLevelLadder({ adapter, client, channels, onStep = () => {}, onRamp = () => {}, signal, plausibility, micCal = null, gainChangedOuts }) {
+export async function runLevelLadder({ adapter, client, channels, onStep = () => {}, onRamp = () => {}, signal, plausibility, micCal = null, gainChangedOuts,
+                                      levelDbfsRms = LADDER_TOP_DBFS, beforeProgram = null, onWaiting = () => {}, chainWaitMs }) {
   const info = adapter.openInfo, fs = info.sampleRate, policy = adapter.governor.policy, token = adapter.sessionToken;
   if (!token) throw new SafetyError('not-open', 'adapter not open');
   // §13.5 verify ladder (channels carry inputId): plausibility against an engine-issued prediction at −50 dBFS, as its own
@@ -157,7 +193,11 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
     try { rules = plausibilityRules(plausibility); } catch (e) { return { ok: false, code: e.code, message: e.message, channel: null, levelDbfs: null }; }
     for (const c of channels) if (!plausibility.reference.perInput[c.inputId]) return { ok: false, code: 'verify-reference-missing', message: `no prediction for input ${c.inputId}`, channel: c.out, levelDbfs: null };
   }
-  const top = Math.min(LADDER_TOP_DBFS, policy.capDbfsRms);
+  // E-90 (v1.52): per channel the ramp goes to min(planned level + trim, cap) and stops EARLIER at ambient + 30 dB (correlated)
+  if (!(typeof levelDbfsRms === 'number' && Number.isFinite(levelDbfsRms))) return { ok: false, code: 'ladder-options-invalid', message: 'levelDbfsRms (the planned level) must be a number', channel: null, levelDbfs: null };
+  const topFor = (ch) => Math.min(levelDbfsRms + (ch.trimDb ?? 0), policy.capDbfsRms);
+  const top = Math.min(levelDbfsRms, policy.capDbfsRms);                // the verify / display default
+  const acousticRef = policy.acousticReference ?? null;                 // v1.48 owner-rig acoustic reference (null = not evaluable)
   const steps = [-50, -45, -40, -35].filter((l) => l <= policy.capDbfsRms + 1e-9);   // verify retry levels (F-114)
   const ladderId = {}, issued = [];
   const result = { channels: {}, sets: [] };
@@ -181,6 +221,11 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
     for (const o of new Set(gainChangedOuts)) referenceInvalidated.push({ out: o, by: 'gain-changed', at: new Date().toISOString() });
   }
   let stepIndex = 0;
+  // E-70d (AE, AD WD-FL-1): the gap between programs = max(0.5 s, D_chain + 0.5 s) — the tail (latency + fade + decay)
+  // must be gone before the next watchdog window starts with its low expectation. D_chain from the last correlation,
+  // before the first: base + output latency + 0.5 s
+  let chainDelayFrames = null;
+  const gapFrames = () => ladderGapFrames({ chainDelayFrames, info, fs });
   // E-70c: the ambient = the median of the 0.5 s windows of 2 s of silence; their spread > 6 dB → 'noisy-room'
   const ambientOf = async (band, out = null) => {
     const x = await captureWindow(adapter, client, adapter.nowFrame() + Math.round(CAPTURE_LEAD_S * fs), Math.round(LADDER_AMBIENT_E70C_S * fs), 'ambient');
@@ -203,16 +248,38 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
    * One ramp program (E-70): out(s) at `top`, hold at the governor's start level, ramp, hold at top. Streams the mic and
    * stops at the first implausible reading (E-70b/E-70c). → { holdStart, holdTop, verdict, … } or { failed }.
    */
-  const rampStep = async ({ chs, band, amb, verifyCh = null, onHoldStart = null, chanRes = null }) => {
+  const rampStep = async ({ chs, band, amb, verifyCh = null, onHoldStart = null, chanRes = null, top, levels = null }) => {
     if (signal?.aborted) return { failed: fail('aborted', 'ladder stopped', chs[0], null) };
     const joint = chs.length > 1;
+    // architect §3.1 "Waiting in silence": before each program above the attestation level the ladder waits SILENT until a
+    // fresh FULL chain-check GO appears (the engine polls the file every ≤ 2 s — agent runs need no click) or the caller's
+    // beforeProgram resolves true (the operator path, after attestChain('operator')); false → 'aborted'; 180 s →
+    // 'chain-wait-timeout'. Nothing plays while waiting; the GO is re-validated (pull/consume) only at the start itself.
+    if (top > (adapter.governor.attestationAboveDbfsRms ?? Infinity) && (beforeProgram || adapter.governor.policy.chainAttestationUrl)) {
+      const info = { outs: chs.map((c) => c.out), levelDbfs: top, index: stepIndex + 1, joint };
+      if (!(await adapter.governor.pullChainAttestation()).ok) {
+        try { onWaiting({ state: 'waiting-chain', ...info }); } catch { /* display only */ }
+        let decided = null;
+        if (beforeProgram) Promise.resolve().then(() => beforeProgram(info)).then((v) => { decided ??= v === true ? 'operator' : 'abort'; }, () => { decided ??= 'abort'; });
+        const t0 = Date.now(), wait = Math.min(CHAIN_WAIT_MAX_MS, chainWaitMs ?? CHAIN_WAIT_MAX_MS);
+        while (!decided) {
+          if (signal?.aborted) return { failed: fail('aborted', 'ladder stopped while waiting for the chain check', joint ? null : chs[0], null) };
+          if (Date.now() - t0 >= wait) return { failed: fail('chain-wait-timeout', `no fresh chain check (GO) within ${(wait / 1000).toFixed(0)} s before the program at ${top.toFixed(1)} dBFS`, joint ? null : chs[0], null) };
+          await new Promise((r) => setTimeout(r, Math.min(CHAIN_POLL_MS, wait / 20)));
+          if (!decided && (await adapter.governor.pullChainAttestation()).ok) decided = 'file';
+        }
+        if (decided === 'abort') return { failed: fail('aborted', 'the ladder was stopped before a program above the attestation level', joint ? null : chs[0], null) };
+        try { onWaiting({ state: 'resumed', by: decided, ...info }); } catch { /* display only */ }
+      }
+    }
     const prog = joint
-      ? pinkSetProgram({ channels: chs.map((c) => ({ out: c.out, stimulusHpHz: c.stimulusHpHz ?? null })), levelDbfsRms: top, durationS: LADDER_HOLD_S, sampleRate: fs, preHoldS: LADDER_PRE_HOLD_S })
+      ? pinkSetProgram({ channels: chs.map((c) => ({ out: c.out, stimulusHpHz: c.stimulusHpHz ?? null, levelDbfsRms: levels[c.out] })), levelDbfsRms: top, durationS: LADDER_HOLD_S, sampleRate: fs, preHoldS: LADDER_PRE_HOLD_S })
       : pinkProgram({ out: chs[0].out, levelDbfsRms: top, durationS: LADDER_HOLD_S, stimulusHpHz: chs[0].stimulusHpHz ?? null, sampleRate: fs, preHoldS: LADDER_PRE_HOLD_S,
                       ...(verifyCh ? { verifyInputId: verifyCh.inputId } : {}) });
     stepIndex++;
     const stepHandle = issue('step', { kind: 'step', ladderId, token, out: joint ? null : chs[0].out, outs: chs.map((c) => c.out), levelDbfs: top, hpHz: joint ? null : (chs[0].stimulusHpHz ?? null),
-                                       index: stepIndex, verify, probe: false, ramp: true, joint, preHoldS: LADDER_PRE_HOLD_S, expected: null, used: false, dead: false, confirm: result });
+                                       index: stepIndex, verify, probe: false, ramp: true, joint, preHoldS: LADDER_PRE_HOLD_S, expected: null, used: false, dead: false, confirm: result,
+                                       ...(joint ? { levels: { ...levels } } : {}) });
     issued.push(stepHandle);
     if (top > (adapter.governor.attestationAboveDbfsRms ?? Infinity)) await adapter.governor.pullChainAttestation();   // D-056
     const pb = adapter.play(prog, { ladder: stepHandle });
@@ -224,7 +291,10 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
     const heardAt = (k) => levelAt(k - delay);
     const holdA = env ? [F + Math.round(0.5 * fs), env.rampStartFrame] : null;             // hold at the start level
     const holdB = [P + Math.round(0.5 * fs), N - F];                                       // hold at the top
-    const W = Math.round(LADDER_WINDOW_S * fs), C = Math.round(LADDER_CHECK_S * fs), CW = Math.round(PRESENCE_WINDOW_S * fs);
+    // the check window = ONE PERIOD of the stimulus (1.37 s at 48 kHz): any full period contains every stimulus bin exactly,
+    // so a narrow band's (the sub's 40–120 Hz) energy doesn't scatter with the window position (a 1 s window did by ±1 dB
+    // → false 'ladder-nonlinear' in quiet chains); only the room noise varies
+    const W = L, C = Math.round(LADDER_CHECK_S * fs), CW = Math.round(PRESENCE_WINDOW_S * fs);
     // E-70c: the PLAYED stimulus (sum of the outputs' periodic buffers × the governor's envelope; the fade only lowers)
     const bufs = [...prog.buffers.values()];
     const sumBuf = new Float32Array(L);                                 // one period of the summed outputs
@@ -246,7 +316,8 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
     cr.slopeCheck = noisy ? 'correlation' : 'energy';
     let nextCheck = W, why = null, noSignalChecked = !env || levelAt(env.rampEndFrame) < RAMP_FLOOR_DBFS + LADDER_NO_SIGNAL_RISE_DB;
     const hist = [], chunks = [];                                        // chunks: 0.5 s broadband power, for sudden-onset
-    let holdStart = null, lastFilled = 0, lastX = null, lastPres = null, hadPeak = false;
+    let holdStart = null, lastFilled = 0, lastX = null, lastPres = null, hadPeak = false, early = null;
+    cr.chainGainCheck = joint ? null : (acousticRef?.[chs[0].out] ? 'ok' : 'not-evaluable');
     const stopWith = (code, message, lv) => { why = { code, message, lv }; };
     // ≤ one window per task (team-lead: no main-thread task > 50 ms): a backlog continues in the next task
     let pending = false;
@@ -257,6 +328,19 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
       if (!why && filled >= nextCheck) { pending = true; setTimeout(() => { pending = false; check(lastX, lastFilled); }, 0); }
     };
     const checkOne = (x, filled) => {
+      // HOLD-1 (AD ES-1, AE E-90 v1.58): after the early-stop decision the output holds the decision level; the confirmed
+      // stats come from one steady window at it, D + 50 ms after the hold (the mic hears it D later) — then STOP
+      if (early) {
+        if (why) return;
+        if (signal?.aborted) why = { code: 'aborted', message: 'ladder stopped' };
+        else if (early.win && filled >= early.win[1]) {
+          early.held = stats(x.subarray(early.win[0], early.win[1]), fs, band);
+          early.heldPres = presenceAt(x, early.win[1]);
+          why = { code: 'early', lv: early.lv };
+        }
+        if (why) { try { pb.stop(); } catch { /* stopped */ } cap.cancel(); }
+        return;
+      }
       // worker-ui: the start hold's result as soon as its window is captured (not only after the whole program)
       if (holdA && !holdStart && filled >= holdA[1]) {
         holdStart = stats(x.subarray(holdA[0], holdA[1]), fs, band);
@@ -276,7 +360,13 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
         // E-70c sudden onset: the latest 0.5 s vs the 0.5 s one second earlier, broadband (noisy room: the coherent in-band level)
         const seg = stats(x.subarray(b - C, b), fs, band), lvSeg = heardAt(b - C / 2);
         chunks.push({ ms: seg.ms, lv: lvSeg, a: b - C });
-        const pres = (lv >= RAMP_FLOOR_DBFS + LADDER_NO_SIGNAL_RISE_DB - 1e-9 || noisy) ? presenceAt(x, b) : null;
+        // E-90: an early-stop candidate (in-band P_sig ≥ ambient + 30 dB) also gets its presence, so the identity and chain-gain
+        // checks below judge the confirmed level even below −40 (an early stop never confirms an unchecked speaker)
+        const earlyCand = !joint && !noisy && a >= delay + F && sig >= Math.pow(10, EARLY_STOP_MARGIN_DB / 10) * amb.inBand;
+        // E-70b/c: the −40 checks trigger on the level at the window's END (a one-period window centres 0.68 s ≈ 0.4 dB
+        // back; the QE bound is −40 + 0.7 dB for everything played)
+        const lvEnd = heardAt(b), atFloor10 = lvEnd >= RAMP_FLOOR_DBFS + LADDER_NO_SIGNAL_RISE_DB - 1e-9;
+        const pres = (atFloor10 || noisy || earlyCand) ? presenceAt(x, b) : null;
         if (pres) { lastPres = pres; if (pres.in.present) { hadPeak = true; delay = pres.in.lagFrames; } }
         if (chunks.length >= 3 && !noisy && chunks[chunks.length - 3].a >= delay + F) {
           const old = chunks[chunks.length - 3], rise = db10(seg.ms) - db10(old.ms), gRise = lvSeg - old.lv;
@@ -287,17 +377,53 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
           if (prevC && pres.in.levelDbfs - prevC.cIn > (lv - prevC.lv) + ONSET_MARGIN_DB) { stopWith('sudden-onset', `the speaker came on abruptly (+${(pres.in.levelDbfs - prevC.cIn).toFixed(1)} dB at ${lv.toFixed(1)} dBFS)`, lv); break; }
         }
         // E-70b/E-70c at floor + 10 dB: presence by correlation in the expected band
-        if (!noSignalChecked && lv >= RAMP_FLOOR_DBFS + LADDER_NO_SIGNAL_RISE_DB - 1e-9) {
+        if (!noSignalChecked && atFloor10) {
           noSignalChecked = true;
-          if (!pres?.in.present) { stopWith('ladder-no-signal', `nothing from this speaker reaches the mic at ${lv.toFixed(1)} dBFS (no correlation with the test signal, E-70b/c)`, lv); break; }
+          if (!pres?.in.present) { stopWith('ladder-no-signal', `nothing from this speaker reaches the mic at ${lvEnd.toFixed(1)} dBFS (no correlation with the test signal, E-70b/c)`, lvEnd); break; }
         }
-        // EC-1 identity on coherent levels, every check from −40 on (D = C(40–120 Hz) − C(1–4 kHz))
+        // EC-1 identity on coherent levels, every check from −40 on and at an early stop (D = C(40–120 Hz) − C(1–4 kHz))
         if (!joint && pres && pres.in.present) {
           const D = identityDb(pres);
           cr.cInDb = pres.in.levelDbfs; cr.cOutDb = kind === 'sub' ? (pres.high.present ? pres.high.levelDbfs : null) : (pres.low.present ? pres.low.levelDbfs : null);
           if (D !== null && (kind === 'sub' ? D < IDENTITY_SUB_MIN_DB : D > IDENTITY_MAIN_MAX_DB)) {
-            stopWith('unexpected-speaker', `the sound at this output doesn't match its speaker type (${kind}): C(40–120 Hz) − C(1–4 kHz) = ${D.toFixed(1)} dB`, lv); break;
+            stopWith('unexpected-speaker', `the sound at this output doesn't match its speaker type (${kind}): C(40–120 Hz) − C(1–4 kHz) = ${D.toFixed(1)} dB`, lvEnd); break;
           }
+        }
+        // v1.48 acoustic gain cross-check against the stored owner-rig reference: louder than +3 dB → stop before going higher.
+        // AE (E-70c, step c): two measures, each compared with its own reference value (like with like):
+        //  · gainDb: the ambient-subtracted in-band ENERGY per dB of output (gated by the correlation's "present"), once it
+        //    is ≥ 10 dB above the ambient (below that the noise estimate scatters it) — the quiet-room check;
+        //  · coherentGainDb: the COHERENT in-band level per dB of output (full-rate envelope peak) — the noisy-room check
+        //    (music inflates the energy). A reference without coherentGainDb → in a noisy room the energy is compared anyway
+        //    (it can only read louder: a false stop, never a missed one).
+        if (!joint && pres?.in.present) {
+          const eGain = !noisy && sig >= 10 * amb.inBand ? db10(sig) - lv : noisy ? db10(Math.max(st.inBand - amb.inBand, 1e-300)) - lv : null;
+          const cGain = pres.in.levelDbfs - lv;
+          cr.coherentGainDb = cGain;
+          if (eGain !== null) cr.gainDb = eGain;
+          const ref = acousticRef?.[chs[0].out];
+          if (ref && Number.isFinite(ref.gainDb)) {
+            const useCoh = noisy && Number.isFinite(ref.coherentGainDb);
+            const d = useCoh ? cGain - ref.coherentGainDb : eGain !== null ? eGain - ref.gainDb : null;
+            if (d !== null) {
+              cr.chainGainCheck = cr.chainGainCheck === 'changed' ? 'changed' : 'ok'; cr.chainGainBasis = useCoh ? 'coherent' : 'energy';
+              if (d > CHAIN_GAIN_TOL_DB) { cr.chainGainCheck = 'changed'; stopWith('chain-gain-changed', `the chain is ${d.toFixed(1)} dB louder at the mic than the stored owner-rig reference (> +${CHAIN_GAIN_TOL_DB} dB, ${useCoh ? 'coherent level' : 'energy'}): has a gain in the chain changed?`, lv); break; }
+            }
+          }
+        }
+        // E-90: "only as high as needed" — the first check with correlation and in-band P_sig ≥ ambient + 30 dB confirms this
+        // level (the window's centre, its P_c and margin) and stops the ramp (50 ms)
+        if (earlyCand && pres.in.present && a >= delay + F) {
+          early = { lv, st, pres, win: null, hold: null };
+          try {
+            early.hold = pb.holdAt(lv, { chainDelayS: delay / fs });       // instant decrease to the decision level
+            const h = early.hold.atFrame - pb.startFrame, w0 = h + delay + F;
+            // one period L at the held level; if the program's scheduled end comes first, the part before its fade-out
+            const w1 = Math.min(w0 + L, N - F);
+            if (w1 - w0 >= Math.round(L / 2)) early.win = [w0, w1];
+          } catch { early.hold = null; }
+          if (!early.win) why = { code: 'early', lv };                    // no room for a held window: the decision window stands
+          break;
         }
         // slope over the last 3 dB of gain: energy (quiet room) or the coherent in-band level (EC-2, noisy room)
         if (!noisy && sig >= 10 * amb.inBand) {
@@ -336,6 +462,7 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
     try { cap = streamCapture(adapter, pb.startFrame, N, check); }
     catch (e) { pb.stop(); throw e; }
     const [x, how] = await Promise.all([cap.done.catch((e) => e), pb.done]);
+    if (early && !why) why = { code: 'early', lv: early.lv };          // the program ended before the held window (never expected)
     const lvNow = why?.lv ?? null;
     if (tripped) {
       // E-70c: the watchdog (second line) stopped it; classify a sudden onset from the mic captured up to the trip
@@ -343,6 +470,8 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
       if (onset) { cr.verdict = 'sudden-onset'; return { failed: fail('sudden-onset', `the speaker came on abruptly (+${onset.riseDb.toFixed(1)} dB within 1 s at ${onset.lv.toFixed(1)} dBFS; the watchdog stopped it)`, chs[0], onset.lv) }; }
       return { failed: fail('watchdog-tripped', tripped.message, chs[0], lvNow) };
     }
+    chainDelayFrames = delay > 0 ? delay : chainDelayFrames;
+    if (why?.code === 'early') return { early, presTop: early.heldPres ?? early.pres, holdStart, holdTop: early.held ?? early.st, startLevel: env ? top + env.startDb : top };
     if (why) { cr.verdict = why.code; return { failed: fail(why.code, why.message, joint ? null : chs[0], lvNow) }; }
     if (signal?.aborted) return { failed: fail('aborted', 'ladder stopped', chs[0], null) };
     if (how !== 'ended' || !(x instanceof Float32Array)) return { failed: fail('aborted', 'ladder step did not complete', chs[0], null) };
@@ -415,41 +544,45 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
           r.plausibility = { status: pc.status, offsetDb: pc.offsetDb, rows: pc.rows, inconclusive: pc.inconclusive, evaluated: pc.evaluated, probeHpHz: probeHp, levelDbfs: level };
           if (pc.status === 'implausible') { const f = fail('verify-implausible', `input ${ch.inputId}: ${pc.rows.length} band(s) > ${rules.maxDevDb} dB off the prediction (${pc.rows.map((q) => `${Math.round(q.fHz)} Hz ${q.devDb.toFixed(1)} dB`).join(', ')})`, ch, level); f.rows = pc.rows; return f; }
           if (pc.status === 'ok') { passedAt = level; break; }
-          await sleepVirtual(adapter, Math.round(LADDER_GAP_S * fs));
+          await sleepVirtual(adapter, gapFrames());
         }
         if (passedAt === null) { const f = fail('verify-inconclusive', `input ${ch.inputId}: too quiet against the room noise to check the filters (${r.plausibility.evaluated} band(s) evaluable): raise nothing, check the routing`, ch, levels[levels.length - 1]); f.plausibility = r.plausibility; return f; }
-        await sleepVirtual(adapter, Math.round(LADDER_GAP_S * fs));
+        await sleepVirtual(adapter, gapFrames());
       }
       const rec = (level, st) => { const step = { levelDbfs: level, rmsDbfs: st.rmsDbfs, peakDbfs: st.peakDbfs, inBandDbfs: db10(Math.max(st.inBand - amb.inBand, 1e-300)) }; r.steps.push(step); onStep({ out: ch.out, ...step }); };
       e70[ch.out] = { verdict: null, marginDb: null, cInDb: null, cOutDb: null, slopeCheck: amb.noisy ? 'correlation' : 'energy', confirmed: false };
-      const res = await rampStep({ chs: [ch], band, amb, verifyCh: verify ? ch : null, onHoldStart: rec, chanRes: e70[ch.out] });   // the start hold: reported when it ends
+      const topC = topFor(ch);
+      const res = await rampStep({ chs: [ch], band, amb, verifyCh: verify ? ch : null, onHoldStart: rec, chanRes: e70[ch.out], top: topC });   // the start hold: reported when it ends
       if (res.failed) return res.failed;
-      rec(top, res.holdTop);
+      const confLevel = res.early ? res.early.lv : topC;                // E-90: the confirmed level = the window centre (early) or the top
+      rec(confLevel, res.holdTop);
       // E-70c verdict at the top hold: correlation decides "present", the energy margin its size
       const cr = e70[ch.out], marginDb = db10(Math.max(res.holdTop.inBand - amb.inBand, 1e-300) / amb.inBand);
       cr.marginDb = marginDb;
       if (res.presTop.in.present) { cr.cInDb = res.presTop.in.levelDbfs; if (res.presTop.low && res.presTop.high) cr.cOutDb = ch.kind === 'sub' ? (res.presTop.high.present ? res.presTop.high.levelDbfs : null) : (res.presTop.low.present ? res.presTop.low.levelDbfs : null); }
-      if (!res.presTop.in.present) return fail('ladder-no-signal', `nothing from this speaker reaches the mic at ${top} dBFS (no correlation with the test signal): check routing, the amplifier and the speaker connection`, ch, top);
+      if (!res.presTop.in.present) return fail('ladder-no-signal', `nothing from this speaker reaches the mic at ${topC} dBFS (no correlation with the test signal): check routing, the amplifier and the speaker connection`, ch, topC);
       if (marginDb < TOP_MARGIN_DB) {
         referenceInvalidated.push({ out: ch.out, by: 'chain-too-quiet', at: new Date().toISOString() });   // EC-3
-        return fail('chain-too-quiet', `at the highest allowed level this speaker is only ${marginDb.toFixed(1)} dB above the room noise: raise the amplifier gain for this speaker (or move the mic closer) and repeat the level check`, ch, top);
+        return fail('chain-too-quiet', `at ${topC.toFixed(1)} dBFS this speaker is only ${marginDb.toFixed(1)} dB above the room noise: raise the test level (up to ${policy.capDbfsRms} dBFS) or the amplifier gain, and repeat the level check`, ch, topC);
       }
       cr.verdict = 'ok'; cr.confirmed = true;
-      r.refLevelDbfs = top; r.pBroadband = Math.max(res.holdTop.ms - amb.ms, 0);
-      r.confirmedDbfs = top;                                             // RA-2: confirmed by a completed ramp + hold
-      await sleepVirtual(adapter, Math.round(LADDER_GAP_S * fs));
+      r.refLevelDbfs = confLevel; r.pBroadband = Math.max(res.holdTop.ms - amb.ms, 0);
+      r.confirmedDbfs = confLevel; r.marginDb = marginDb;                // RA-2/E-90: confirmed by a completed ramp (+ its window)
+      cr.confirmedDbfs = confLevel; cr.early = !!res.early;
+      await sleepVirtual(adapter, gapFrames());
     }
     // E-70a RA-1: the joint step confirms the channel SET (design ladders; verify runs are sim-only and play one input at a time)
     if (channels.length > 1 && !verify) {
       const band = [20, 20000];
       const amb = await ambientOf(band);
-      const res = await rampStep({ chs: channels, band, amb });
+      const levels = Object.fromEntries(channels.map((c) => [c.out, result.channels[c.out].confirmedDbfs]));   // CC20-4: each to its own
+      const res = await rampStep({ chs: channels, band, amb, top: Math.max(...Object.values(levels)), levels });
       if (res.failed) return res.failed;
       const pSet = Math.max(res.holdTop.ms - amb.ms, 0);
       if (!res.presTop.in.present) return fail('ladder-no-signal', 'no signal from the channel set at the top level (no correlation): check routing (E-70a/c)', null, top);
-      result.sets.push({ outs: channels.map((c) => c.out), levels: Object.fromEntries(channels.map((c) => [c.out, top])), pBroadband: pSet, rmsDbfs: res.holdTop.rmsDbfs });
-      await sleepVirtual(adapter, Math.round(LADDER_GAP_S * fs));
-    } else if (channels.length === 1) result.sets.push({ outs: [channels[0].out], levels: { [channels[0].out]: top }, pBroadband: result.channels[channels[0].out].pBroadband });
+      result.sets.push({ outs: channels.map((c) => c.out), levels, pBroadband: pSet, rmsDbfs: res.holdTop.rmsDbfs });
+      await sleepVirtual(adapter, gapFrames());
+    } else if (channels.length === 1) result.sets.push({ outs: [channels[0].out], levels: { [channels[0].out]: result.channels[channels[0].out].confirmedDbfs }, pBroadband: result.channels[channels[0].out].pBroadband });
     if (adapter.sessionToken !== token) return fail('ladder-stale', 'the audio session changed during the ladder', null, null);
     const handle = issue('run', { kind: 'run', token, deviceKey: adapter.deviceKey(), sampleRate: fs, policy, verify,
                                  outs: new Set(channels.map((c) => c.out)), channels: result.channels, sets: result.sets, createdAtMs: now(), createdAtWallMs: Date.now(),
@@ -507,12 +640,23 @@ function checkRun(d, adapter) {
   if (now() - d.createdAtMs > LADDER_MAX_AGE_MS) throw new SafetyError('ladder-stale', 'ladder older than 30 min: run it again');
 }
 
+/**
+ * E-90 v1.52 (AE): nothing above what the ladder confirmed for a channel — only the ladder enters unchecked level territory.
+ * SafetyError 'level-above-confirmed' with details { out, levelDbfs, confirmedDbfs, marginDb } (worker-ui reads them).
+ */
+function assertConfirmed(c, out, level) {
+  if (typeof c.confirmedDbfs === 'number' && level > c.confirmedDbfs + 1e-9)
+    throw new SafetyError('level-above-confirmed', `${level.toFixed(1)} dBFS on output ${out + 1} is above what the level ladder confirmed (${c.confirmedDbfs.toFixed(1)} dBFS). The confirmed level already gives ${(c.marginDb ?? NaN).toFixed(1)} dB above the room noise; lower the level to it. If a region of the result is still noisy (often the deep bass), use more blocks instead of more level.`,
+      { out, levelDbfs: level, confirmedDbfs: c.confirmedDbfs, marginDb: c.marginDb ?? null });
+}
+
 function planParts(d, plan) {
   let amb = 0, sum = 0;
   for (const ch of plan.channels) {
     const c = d.channels[ch.out];
     if (!d.outs.has(ch.out) || !c) throw new SafetyError('ladder-stale', `output ${ch.out + 1} was not part of the ladder`);
-    if ((c.trimDb ?? 0) !== (ch.trimDb ?? 0)) throw new SafetyError('ladder-stale', `trim of output ${ch.out + 1} changed since the ladder`);
+    assertConfirmed(c, ch.out, plan.levelDbfsRms + (ch.trimDb ?? 0));
+    // E-90 (worker-ui/AE): a different trim is fine — the played level (plan + trim) must stay ≤ the confirmed level
     if ((c.stimulusHpHz ?? null) !== (ch.stimulusHpHz ?? null)) throw new SafetyError('ladder-stale', `stimulus HP of output ${ch.out + 1} changed since the ladder`);
     if (c.kind !== ch.kind) throw new SafetyError('ladder-stale', `kind of output ${ch.out + 1} changed since the ladder`);
     amb = Math.max(amb, c.ambientMs);
@@ -585,9 +729,9 @@ export function resolveLadderWatch(handle, checked, adapter) {
     for (const [outS, po] of Object.entries(rp.perOut)) {
       const out = Number(outS), c = d.channels[out];
       if (!d.outs.has(out) || !c || c.refLevelDbfs === null) throw new SafetyError('preview-needs-ladder', `output ${out + 1} was not part of the ladder`);
-      if ((c.trimDb ?? 0) !== (po.trimDb ?? 0)) throw new SafetyError('ladder-stale', `trim of output ${out + 1} differs from the ladder`);
       if ((c.stimulusHpHz ?? null) !== (po.stimulusHpHz ?? null)) throw new SafetyError('ladder-stale', `stimulus HP of output ${out + 1} differs from the ladder`);
       if (c.kind !== po.kind) throw new SafetyError('ladder-stale', `kind of output ${out + 1} differs from the ladder`);
+      assertConfirmed(c, out, pv.render.rms[out]);
       amb = Math.max(amb, c.ambientMs);
       sum += channelPower(c, pv.render.rms[out]);
     }
@@ -600,7 +744,8 @@ export function resolveLadderWatch(handle, checked, adapter) {
     if (d.dead || d.used) throw new SafetyError('ladder-stale', 'ladder step handle already used or expired');
     if (d.token !== adapter.sessionToken) throw new SafetyError('ladder-stale', 'ladder step from another audio session');
     const outs = pv.channels.map((c) => c.out);
-    if (outs.length !== d.outs.length || outs.some((o, i) => o !== d.outs[i]) || pv.levelDbfsRms !== d.levelDbfs || pv.durationS !== LADDER_HOLD_S || (pv.preHoldS ?? 0) !== d.preHoldS)
+    const lvOk = pv.channels.every((c) => (c.levelDbfsRms ?? pv.levelDbfsRms) === (d.levels?.[c.out] ?? d.levelDbfs));
+    if (outs.length !== d.outs.length || outs.some((o, i) => o !== d.outs[i]) || pv.levelDbfsRms !== d.levelDbfs || !lvOk || pv.durationS !== LADDER_HOLD_S || (pv.preHoldS ?? 0) !== d.preHoldS)
       throw new SafetyError('ladder-stale', 'ladder step handle does not match this joint step (outputs, level, duration or hold)');
     for (const c of pv.channels) {
       const rc = d.confirm?.channels?.[c.out];
@@ -636,5 +781,6 @@ export function resolveLadderWatch(handle, checked, adapter) {
   const c = d.channels[out];
   if (!c || c.refLevelDbfs === null) throw new SafetyError('ladder-stale', `output ${out + 1} was not part of the ladder`);
   if ((c.stimulusHpHz ?? null) !== hp) throw new SafetyError('ladder-stale', `stimulus HP of output ${out + 1} differs from the ladder`);
+  assertConfirmed(c, out, level);
   return parts({ ambMs: c.ambientMs, sigMs: channelPower(c, level) });
 }

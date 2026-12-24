@@ -43,7 +43,7 @@ export const preview = Object.freeze({
   render: ({ design, topology, source, sampleRate, capDbfsRms }) => previewRender({ design, topology, source, sampleRate, capDbfsRms }),
   play: previewPlay, toWav: previewToWav, sourceLevelRule: previewSourceLevelRule,
 });
-export { runLevelLadder, ladderSummary, isLadderHandle, ladderCheck, LADDER_STEPS_DBFS, LADDER_MAX_AGE_MS, PRE_LADDER_MAX_DBFS,
+export { runLevelLadder, acousticReferenceProposal, ladderSummary, isLadderHandle, ladderCheck, LADDER_STEPS_DBFS, LADDER_MAX_AGE_MS, PRE_LADDER_MAX_DBFS,
          ladderDurationS, plannedPreamble, LADDER_TOP_DBFS, LADDER_PRE_HOLD_S, LADDER_HOLD_S, LADDER_STEP_S, LADDER_GAP_S, LADDER_AMBIENT_S } from './ladder.js';
 export { WATCHDOG_PEAK_DBFS, WATCHDOG_RMS_ABS_DBFS, WATCHDOG_EXPECTED_MARGIN_DB, WATCHDOG_WINDOW_S, WATCHDOG_LOST_S } from './io/watchdog.js';
 export { createLive } from './live/client.js';

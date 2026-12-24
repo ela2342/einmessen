@@ -40,7 +40,7 @@ export function bandPresence(y, a, refAt, fs, bands, { maxLagS = PRESENCE_MAX_LA
     // every band ≤ fs/8): 4× cheaper per band than the full-rate inverse; the envelope is smooth, so the coarse grid keeps
     // its peak (team-lead: ≤ one ladder check per task, < 50 ms). Bands above fs/8 use the full-rate real correlation.
     const D8 = 8, Nd = N / D8, coarse = f2 < 0.95 * fs / D8;
-    let pk = 0, pkAt = 0, ss = 0, cnt = 0, lag = 0;
+    let pk = 0, pkAt = 0, ss = 0, cnt = 0, lag = 0, pkLevel = null;   // pkLevel: the refined peak, for the LEVEL only
     if (coarse) {
       const zr = new Float64Array(Nd), zi = new Float64Array(Nd), sc = 2 / D8;   // z = (Nd/N)·Σ 2·C_k·e^(+j…) (fft's 1/Nd)
       for (let k = 1; k < Math.min(K, Nd); k++) { zr[k] = re[k] * sc; zi[k] = im[k] * sc; }
@@ -52,6 +52,25 @@ export function bandPresence(y, a, refAt, fs, bands, { maxLagS = PRESENCE_MAX_LA
         if (v > Math.abs(pk)) { pk = v; pkAt = M - D8 * j; }
       }
       env.sort((p, q) => p[0] - q[0]);
+      // AE (step c): the coarse grid samples the envelope's peak up to 4 frames off (≈ 1.4 dB low for the main band,
+      // moving with the fractional delay and the clock drift): for the LEVEL, the full-rate envelope is evaluated directly
+      // at every frame within ±8 of the coarse peak (z(m) = (2/N)·Σ_band C_k·e^(+j2πkm/N), m = τ − M); presence and the
+      // delay keep the coarse values (never easier)
+      {
+        const k1 = Math.max(1, Math.ceil(f1 / df)), k2 = Math.min(K - 1, Math.floor(f2 / df));
+        let best = 0;
+        for (let tau = Math.max(0, pkAt - D8 + 1); tau <= Math.min(M, pkAt + D8 - 1); tau++) {
+          const m = tau - M, w = 2 * Math.PI * m / N, wr = Math.cos(w), wi = Math.sin(w);
+          let pr = Math.cos(w * k1), pi = Math.sin(w * k1), sr = 0, si = 0;
+          for (let k = k1; k <= k2; k++) {
+            sr += re[k] * pr - im[k] * pi; si += re[k] * pi + im[k] * pr;
+            const t = pr * wr - pi * wi; pi = pr * wi + pi * wr; pr = t;
+          }
+          const v = 2 * Math.hypot(sr, si) / N;
+          if (v > best) best = v;
+        }
+        if (best > pk) pkLevel = best;
+      }
       lag = pkAt;
       for (let i = 0; i < env.length && env[i][0] < pkAt; i++) {
         const v = env[i][1];
@@ -75,7 +94,8 @@ export function bandPresence(y, a, refAt, fs, bands, { maxLagS = PRESENCE_MAX_LA
     const peakDb = rms > 0 ? 20 * Math.log10(Math.abs(pk) / rms) : -Infinity;
     const eOv = pre[M - pkAt + n] - pre[M - pkAt];                       // broadband reference energy facing y at the peak
     const exOv = eTot > 0 ? ex * eOv / eTot : 0;                         // the band's share of it (stationary pink spectrum)
-    const levelDbfs = exOv > 0 && pk !== 0 ? 10 * Math.log10((pk * pk) / (exOv * n)) : -Infinity;   // P_coh = g²·Ex/n, g = peak/Ex
+    const pkL = pkLevel ?? pk;
+    const levelDbfs = exOv > 0 && pkL !== 0 ? 10 * Math.log10((pkL * pkL) / (exOv * n)) : -Infinity;   // P_coh = g²·Ex/n, g = peak/Ex
     out[name] = { present: peakDb >= PRESENCE_PEAK_DB, peakDb, levelDbfs, lagFrames: lag };
   }
   return out;

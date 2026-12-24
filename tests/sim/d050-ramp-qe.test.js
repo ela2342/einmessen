@@ -8,8 +8,12 @@ import assert from 'node:assert/strict';
 import { createSimAdapter } from '../../src/engine/io/sim.js';
 import { runLevelLadder } from '../../src/engine/ladder.js';
 import { createEngineClient } from '../../src/engine/client.js';
-import { buildPlan, pinkProgram } from '../../src/engine/index.js';
+import { buildPlan, pinkProgram, programFromPlan } from '../../src/engine/index.js';
+import { ladderSummary } from '../../src/engine/ladder.js';
 import { armQe } from '../lib/topology.js';
+import { attestedGovernor } from '../lib/attest.js';
+import { RAMP_ROOM, quietRoom } from '../unit/engine/_ladder.js';
+import { ROOMS } from '../../src/engine/io/sim-room.js';
 
 const TODO = false;   // E-70 landed 2026-12-23
 const FS = 48000;
@@ -23,7 +27,7 @@ const NO_SIGNAL_ABORT_DBFS = -40;               // E-70b: deaf room → 'ladder-
 const WIN_S = 0.5;                              // short-term RMS window of the level trace
 const SILENT_DBFS = -100;                       // windows below this count as silence
 const FLOOR_DBFS = -50;                         // E-70: a start from silence up to −50 dBFS is instant (50 ms fade); above it ramps
-const TOP_DBFS = -35;                           // strict cap; the ladder must still reach it
+const TOP_DBFS = -20;                           // step (c): the strict cap; the ramp properties are exercised all the way up to it
 
 // ============================================================================================ the rate oracle (pure)
 /**
@@ -149,14 +153,21 @@ function recordLevels(a, outs, { stopAt = null, onStop = () => {} } = {}) {
   };
 }
 
-async function simLadder({ room = 'default', outs = [0, 1, 2], stopAt = null, speed = 20 } = {}) {
-  const a = createSimAdapter({ room, speed });
+// step (c) rooms. RAMP20: the default room at −34 dB path gain — margin ≈ +21 dB at −20, so the ladder RAMPS all the way to the
+// planned −20 (no early stop at +30, no chain-too-quiet below +10). EARLY: −20 dB path gain — the +30 dB margin is reached
+// mid-ramp at ≈ −35, so the ladder stops "as soon as needed" below the planned −20.
+// (the sub path is 2× the mains in the default room, so its RAMP20 gain is halved again: it would otherwise reach +30 at ≈ −23)
+const RAMP20 = (() => { const r = quietRoom(ROOMS.default, 0.02); return { ...r, channels: { ...r.channels, 2: { ...r.channels[2], gain: r.channels[2].gain * 0.5 } } }; })();
+const EARLY = quietRoom(ROOMS.default, 0.1);
+async function simLadder({ room = RAMP20, outs = [0, 1, 2], stopAt = null, speed = 20, level = TOP_DBFS } = {}) {
+  // above −35 every ladder program needs a chain attestation: attestedGovernor() answers each pull like the live harness
+  const a = createSimAdapter({ room, speed, governor: attestedGovernor() });
   await a.open(); armQe(a.governor, a.deviceKey());
   const ac = new AbortController();
   const rec = recordLevels(a, outs, { stopAt, onStop: () => ac.abort() });
   const kinds = { 0: 'main', 1: 'main', 2: 'sub' };
   const plan = buildPlan({ channels: outs.map((o) => ({ out: o, role: `o${o}`, kind: kinds[o] })) });
-  const r = await runLevelLadder({ adapter: a, client: createEngineClient({ mode: 'inline' }), channels: plan.channels, signal: ac.signal });
+  const r = await runLevelLadder({ adapter: a, client: createEngineClient({ mode: 'inline' }), channels: plan.channels, signal: ac.signal, levelDbfsRms: level });
   rec.flush();
   return { a, r, rec };
 }
@@ -204,7 +215,7 @@ test('D-050 / E-70: the ramp is continuous — ≤ 0.6 dB in any 1 s of the appl
   }
 });
 
-test('D-050: the ladder still reaches the top level, and rising −50 → −35 takes ≥ 25 s per output', { todo: TODO }, async () => {
+test('D-050 (step c): the ladder reaches the planned −20, and rising −50 → −20 takes ≥ 50 s per output', { todo: TODO }, async () => {
   const { r, rec } = await simLadder();
   assert.equal(r.ok, true, `ladder: ${r.code} ${r.message}`);
   for (const o of [0, 1, 2]) {
@@ -213,7 +224,7 @@ test('D-050: the ladder still reaches the top level, and rising −50 → −35 
     assert.ok(Math.min(...ev.map((p) => p.db)) <= FLOOR_DBFS + ENV_TOL_DB, `out ${o + 1} starts at the floor`);
     const rs = (() => { const i = ev.findIndex((p) => p.db >= TOP_DBFS - ENV_TOL_DB); const j = ev.findIndex((p) => p.db > FLOOR_DBFS + ENV_TOL_DB); return i < 0 || j < 0 ? 0 : ev[i].tS - ev[j].tS; })();
     const need = (TOP_DBFS - FLOOR_DBFS - 2 * ENV_TOL_DB) / (RATE_DB / RATE_WINDOW_S) - 0.02;   // the ±0.05 dB end tolerances
-    assert.ok(rs >= need, `out ${o + 1}: ${rs.toFixed(2)} s from leaving the floor to the top (≥ ${need.toFixed(2)} s = 25 s minus the tolerances)`);
+    assert.ok(rs >= need, `out ${o + 1}: ${rs.toFixed(2)} s from leaving the floor to the top (≥ ${need.toFixed(2)} s = 50 s minus the tolerances)`);
   }
 });
 
@@ -236,12 +247,20 @@ test('D-050 / E-70a: one output at a time while laddering each channel; then ONE
   const tr = [...sum].sort((x, y) => x[0] - y[0]).map(([f, w], i) => ({ tS: i * ENV_HOP / FS, db: 10 * Math.log10(w) }));
   assert.ok(tr.length > 100, 'joint ramp recorded');
   // AD RA-7 / E-70a v1.40: the instant-start floor applies to the digital POWER SUM of the outputs starting together:
-  // Σ ≤ −50 dBFS, i.e. each channel ≤ −50 − 10·log10 n in the first 50 ms (−54.8 for n = 3); above that the sum ramps.
+  // Σ ≤ −50 dBFS in the first 60 ms. (Step c: the joint step goes to each channel's OWN confirmed level, so with unequal
+  // levels the channels start unequally under one envelope; "each ≤ −50 − 10·log10 n" only holds for equal levels and is
+  // asserted only then. Reformulated 2026-12-24 for the AD's step (c) review — the binding rule, the sum, is unchanged.)
   const n = joint[0].outs.length, perCh = FLOOR_DBFS - 10 * Math.log10(n);
+  const firstMax = {};
   for (const o of joint[0].outs) {
     const first = rec.envelopeAbs(o).filter((p) => p.f >= joint[0].start && p.f < joint[0].start + Math.round(0.06 * FS));
-    assert.ok(first.length && Math.max(...first.map((p) => p.db)) <= perCh + ENV_TOL_DB, `out ${o + 1} starts the joint ramp at ${Math.max(...first.map((p) => p.db)).toFixed(2)} dBFS (RA-7: ≤ ${perCh.toFixed(2)})`);
+    assert.ok(first.length, `out ${o + 1}: joint start recorded`);
+    firstMax[o] = Math.max(...first.map((p) => p.db));
   }
+  const startSum = 10 * Math.log10(Object.values(firstMax).reduce((x, v) => x + Math.pow(10, v / 10), 0));
+  assert.ok(startSum <= FLOOR_DBFS + ENV_TOL_DB, `power sum at the joint start ${startSum.toFixed(2)} dBFS (RA-7: ≤ −50)`);
+  const vals = Object.values(firstMax);
+  if (Math.max(...vals) - Math.min(...vals) < 0.1) for (const [o, v] of Object.entries(firstMax)) assert.ok(v <= perCh + ENV_TOL_DB, `equal levels: out ${+o + 1} ≤ ${perCh.toFixed(2)} (${v.toFixed(2)})`);
   const w = worstRise(tr, { windowS: SMOOTH_WINDOW_S, floorDb: FLOOR_DBFS });
   assert.ok(w.riseDb <= SMOOTH_DB + ENV_TOL_DB, `summed power +${w.riseDb.toFixed(2)} dB in 1 s`);
 });
@@ -295,7 +314,8 @@ test('D-050 / E-70: before the ladder, a direct play() above −50 is refused (n
 });
 
 async function afterLadder({ strict = true } = {}) {
-  const a = createSimAdapter({ room: 'default', speed: 20 });
+  // step (c): RAMP_ROOM confirms the planned −35, so the −35 level check below is at (not above) the confirmed level
+  const a = createSimAdapter({ room: RAMP_ROOM, speed: 20 });
   await a.open();
   if (strict) armQe(a.governor, a.deviceKey());
   else { const { qeTopology } = await import('../lib/topology.js'); a.governor.arm(a.deviceKey(), { topology: qeTopology(), strictRamp: false }); }   // qe-allow-atrig: sim-only E-70a case (AE answer 2), never in e2e/live
@@ -323,7 +343,7 @@ test('D-050 strictRamp (default): after the ladder, a level-check program at −
     assert.ok(ev[0].db <= FLOOR_DBFS + ENV_TOL_DB, `starts at ${ev[0].db.toFixed(2)} dBFS (floor −50)`);
     assert.ok(worstRise(ev, { windowS: SMOOTH_WINDOW_S }).riseDb <= SMOOTH_DB + ENV_TOL_DB, 'smooth');
     assert.ok(worstRise(ev).riseDb <= RATE_DB + ENV_TOL_DB, '≤ 6 dB / 10 s');
-    assert.ok(Math.abs(maxDb(ev) - TOP_DBFS) <= ENV_TOL_DB, `reaches −35 (${maxDb(ev).toFixed(2)})`);
+    assert.ok(Math.abs(maxDb(ev) - (-35)) <= ENV_TOL_DB, `reaches −35 (${maxDb(ev).toFixed(2)})`);
     assert.ok((a.lastPlayback.preambleFrames ?? 0) >= 24.9 * FS, `preamble ${(a.lastPlayback.preambleFrames / FS).toFixed(2)} s (15 dB at 0.6 dB/s)`);
     if (seen) { assert.equal(seen.rampMode, 'strict'); assert.ok(seen.ramp && seen.ramp.fromDbfs <= -50 + 1e-9 && Math.abs(seen.ramp.rateDbPerS - 0.6) < 1e-9, `playing.ramp ${JSON.stringify(seen.ramp)}`); }
     pb.stop?.();
@@ -337,9 +357,88 @@ test('D-050 / E-70a atRig (sim only): a start may jump (50 ms fade) to the confi
     const pb = a.play(pinkProgram({ out: 0, levelDbfsRms: -35, durationS: 4, sampleRate: FS }), { ladder: handle });
     const ev = envOfLast(a, -35);
     assert.equal(a.lastPlayback.preambleFrames ?? 0, 0, 'no preamble at the confirmed level');
-    assert.ok(ev.length > 100 && Math.abs(ev[10].db - TOP_DBFS) <= ENV_TOL_DB, `at −35 within 100 ms (${ev[10]?.db.toFixed(2)})`);
+    assert.ok(ev.length > 100 && Math.abs(ev[10].db - (-35)) <= ENV_TOL_DB, `at −35 within 100 ms (${ev[10]?.db.toFixed(2)})`);
     pb.stop?.(); a.stopAll();
     armQe(a.governor, a.deviceKey());
     assert.equal(a.governor.strictRamp, true, 'a plain arm resets strictRamp to ON');
   } finally { a.stopAll(); await a.close(); }
+});
+
+// ---- step (c): "only as high as needed" + level-above-confirmed (team-lead / AD: nothing above confirmed + 0.7 dB)
+// ---- HOLD-1 / ES-1 (AD; engine-spec v1.58, architecture §3.1): at an early stop the ladder drops at once to the decision
+// level, HOLDS it for one window, then stops. Two-part bound: (1) held ≤ decision + 0.05 dB and confirmed === held;
+// (2) the transient before the hold ≤ 0.6 dB/s × (D + L/2 + 0.5 s) + 0.1 dB, D = chain latency (0.5 s FIR + 0.1 s device
+// = room delayMs 600), L = one period (65536 / 48000 s). Speed 5 (the sim clock would otherwise run ahead of the checks).
+const D_S = 0.6, L_S = 65536 / FS;
+const EARLY_D = { ...EARLY, channels: Object.fromEntries(Object.entries(EARLY.channels).map(([k, c]) => [k, { ...c, delayMs: D_S * 1000 }])) };
+test('HOLD-1: early stop with 0.6 s chain latency — held ≤ decision + 0.05 (= confirmed), transient ≤ 0.6·(D + L/2 + 0.5) + 0.1, no rise after, then silence', async () => {
+  const { a, r, rec } = await simLadder({ room: EARLY_D, outs: [0], speed: 5 });
+  assert.equal(r.ok, true, `ladder: ${r.code} ${r.message}`);
+  const hold = a.lastPlayback.hold;
+  assert.ok(hold && Number.isFinite(hold.levelDbfs) && Number.isFinite(hold.atFrame), `the ladder held (${JSON.stringify(hold)})`);
+  const confirmed = r.channels?.[0]?.confirmedDbfs ?? ladderSummary(r.handle).channels[0].confirmedDbfs;
+  assert.ok(Math.abs(confirmed - hold.levelDbfs) <= 0.05, `confirmed ${confirmed} === held ${hold.levelDbfs}`);
+  assert.ok(confirmed < TOP_DBFS - 5, `stopped early, below the planned −20 (${confirmed.toFixed(2)})`);
+  const env = rec.envelopeAbs(0);
+  const before = env.filter((p) => p.f < hold.atFrame), after = env.filter((p) => p.f >= hold.atFrame + Math.round(0.002 * FS));
+  // (1) the hold: constant, at ≤ decision + 0.05 dB, never above it
+  assert.ok(after.length > 50, 'hold recorded');
+  const hMax = Math.max(...after.map((p) => p.db));
+  assert.ok(hMax <= hold.levelDbfs + 0.05, `held max ${hMax.toFixed(3)} ≤ decision ${hold.levelDbfs.toFixed(3)} + 0.05`);
+  // no rise at any point after the hold started (the stop fade only goes down)
+  for (let i = 1; i < after.length; i++) assert.ok(after[i].db <= after[i - 1].db + 0.01, `no rise after the hold (frame ${after[i].f})`);
+  // (2) the transient before the hold
+  const bound = 0.6 * (D_S + L_S / 2 + 0.5) + 0.1, tMax = Math.max(...before.map((p) => p.db));
+  assert.ok(tMax <= hold.levelDbfs + bound, `transient ${(tMax - hold.levelDbfs).toFixed(2)} dB ≤ ${bound.toFixed(2)} dB above the decision level`);
+  // the rate held everywhere, and silence after the stop
+  assert.ok(worstRise(rec.envelope(0), { windowS: SMOOTH_WINDOW_S }).riseDb <= SMOOTH_DB + ENV_TOL_DB, '≤ 0.6 dB/s');
+  const last = env[env.length - 1].f;
+  for (let f = last + Math.round(0.06 * FS); f < last + FS; f += 97) assert.equal(a.outputSample(0, f), 0, 'silent after the stop');
+  a.stopAll(); await a.close();
+});
+
+test('HOLD-1 adapter: holdAt keeps the program\'s original end (fade-out scheduled); refusals hold-above-current / hold-not-now', async () => {
+  const { a, handle } = await afterLadder();                            // RAMP_ROOM: confirmed −35
+  try {
+    const pb = a.play(pinkProgram({ out: 0, levelDbfsRms: -35, durationS: 4, sampleRate: FS }), { ladder: handle });
+    const info = a.lastPlayback, env = info.envelope;
+    const code = (fn) => { try { fn(); return 'ok'; } catch (e) { return e.code ?? e.name; } };
+    assert.equal(code(() => pb.holdAt(-40)), 'hold-not-now', 'no hold during the fade-in');
+    const rampEnd = env.rampEndFrame >= info.startFrame ? env.rampEndFrame : info.startFrame + env.rampEndFrame;
+    await new Promise((res) => { const t = () => (a.nowFrame() > rampEnd + Math.round(0.5 * FS) ? res() : setTimeout(t, 2)); t(); });
+    const plannedEnd = info.startFrame + a.outputTap.playFrames;          // the checked program's own end (incl. preamble)
+    assert.equal(code(() => pb.holdAt(-30)), 'hold-above-current', 'a hold may only lower');
+    assert.equal(code(() => pb.holdAt(-40)), 'ok');
+    assert.equal(code(() => pb.holdAt(-42)), 'hold-not-now', 'a second hold is refused');
+    const h = a.lastPlayback.hold;
+    assert.ok(h && Math.abs(h.levelDbfs + 40) < 1e-6, `hold recorded at −40 (${JSON.stringify(h)})`);
+    const how = await pb.done;
+    assert.equal(how, 'ended', 'the program ends by itself (not stopped)');
+    assert.equal(a.lastPlayback.stopFrame ?? null, null, 'no STOP frame: the original end');
+    // the level after the hold is −40 until the scheduled fade-out, then the fade (only down)
+    const lv = []; for (let f = h.atFrame + Math.round(0.06 * FS); f < info.startFrame + 40 * FS; f += 480) { const g = a.outputGainAt(f); if (g > 0) lv.push(-35 + 20 * Math.log10(g)); }
+    assert.ok(lv.length > 10 && Math.abs(lv[0] + 40) < 0.05, `held at −40 (${lv[0]?.toFixed(3)})`);
+    for (let k = 1; k < lv.length; k++) assert.ok(lv[k] <= lv[k - 1] + 0.01, 'only down after the hold (the scheduled fade-out)');
+    // architect: the program ends at its ORIGINAL frame (the hold doesn't move the scheduled fade-out)
+    let lastSound = h.atFrame; for (let f = h.atFrame; f < plannedEnd + FS; f += 16) if (a.outputGainAt(f) > 0) lastSound = f;
+    assert.ok(Math.abs(lastSound - plannedEnd) <= 128, `last audible frame ${lastSound} = the planned end ${plannedEnd} (±1 quantum)`);
+  } finally { a.stopAll(); await a.close(); }
+});
+
+test('step (c): after a ladder confirmed at −50 (default room), a −35 run is refused level-above-confirmed; the ladder never played above −50 + 0.7 dB', async () => {
+  const { a, r, rec } = await simLadder({ room: 'default', outs: [0], level: -35 });
+  assert.equal(r.ok, true, `ladder: ${r.code} ${r.message}`);
+  const confirmed = ladderSummary(r.handle).channels[0].confirmedDbfs;
+  assert.ok(Math.abs(confirmed - FLOOR_DBFS) <= 0.1, `confirmed at the −50 hold (${confirmed})`);
+  assert.ok(maxDb(rec.envelope(0)) <= confirmed + 0.7, `ladder max ${maxDb(rec.envelope(0)).toFixed(2)} ≤ confirmed + 0.7 dB`);
+  let code = 'ok', details = null;
+  try { const pb = a.play(programFromPlan(buildPlan({ channels: [{ out: 0, role: 'o0', kind: 'main' }], levelDbfsRms: -35 })), { ladder: r.handle }); pb.stop?.(); }
+  catch (e) { code = e.code ?? e.name; details = e.details ?? null; }
+  assert.equal(code, 'level-above-confirmed');
+  if (details) assert.equal(details.out, 0);
+  let atConfirmed = 'ok';
+  try { const pb = a.play(programFromPlan(buildPlan({ channels: [{ out: 0, role: 'o0', kind: 'main' }], levelDbfsRms: confirmed })), { ladder: r.handle }); pb.stop?.(); }
+  catch (e) { atConfirmed = e.code ?? e.name; }
+  assert.equal(atConfirmed, 'ok', 'a run AT the confirmed level plays');
+  a.stopAll(); await a.close();
 });

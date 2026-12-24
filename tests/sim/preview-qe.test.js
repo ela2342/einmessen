@@ -11,6 +11,7 @@ import { createEngineClient } from '../../src/engine/client.js';
 import { buildPlan, pinkProgram } from '../../src/engine/index.js';
 import { decodeGolden } from '../../src/contracts/golden-codec.js';
 import { convolve, rspectrum, besselI0, db10, db20 } from '../lib/signal.js';
+import { RAMP_ROOM } from '../unit/engine/_ladder.js';
 
 const fs = 48000;
 const topo = () => decodeGolden(JSON.parse(readFileSync(new URL('../../src/contracts/golden/topology-owner.json', import.meta.url), 'utf8')));
@@ -31,7 +32,8 @@ function design(taps = {}) {
 }
 
 async function simLadder(outs = [0, 1, 2]) {
-  const a = createSimAdapter({ room: 'default', speed: 400 });
+  // step (c): RAMP_ROOM so the ladder confirms the planned −35 (the default room stops early at −50, below the −38.5 source)
+  const a = createSimAdapter({ room: RAMP_ROOM, speed: 400 });
   await a.open(); a.governor.arm(a.deviceKey(), { topology: topo() });   // RT-1: the governor's topology = the one the preview is rendered for
   const kinds = { 0: 'main', 1: 'main', 2: 'sub' };
   const plan = buildPlan({ channels: outs.map((o) => ({ out: o, role: `o${o}`, kind: kinds[o] })) });
@@ -65,22 +67,23 @@ test('F-100 Node renderer = independent convolution of the routed inputs (Σ g·
 });
 
 // ---------------------------------------------------------------------------------------------------------------- level rule
-test('source level rule: n_max 1 → −35, 2 → −38.01, 3 → −39.77 dBFS; a lower cap lowers it; above the rule → refused (AE: never clamp)', async () => {
+test('source level rule (step c, cap −20): n_max 1 → −20, 2 → −23.01, 3 → −24.77 dBFS; a lower cap lowers it; above the rule → refused (AE: never clamp)', async () => {
   const t = topo();
   assert.equal(sourceLevelRule(t).nMax, 2);
   const one = topo(); one.routes = one.routes.filter((r) => !(r.driver === 'drv-sub' && r.input === 'in-R'));
-  assert.deepEqual(sourceLevelRule(one), { nMax: 1, maxLevelDbfs: -35 });
+  assert.deepEqual(sourceLevelRule(one), { nMax: 1, maxLevelDbfs: -20 });   // = cap − 10·log10 1
   const three = topo(); three.inputs.push({ id: 'in-C', name: 'C', refDriver: 'drv-sub' }); three.routes.push({ input: 'in-C', driver: 'drv-sub', gainDb: 0 });
-  assert.ok(Math.abs(sourceLevelRule(three).maxLevelDbfs + 35 + 10 * Math.log10(3)) < 1e-12);
+  assert.ok(Math.abs(sourceLevelRule(three).maxLevelDbfs + 20 + 10 * Math.log10(3)) < 1e-12);
   assert.ok(Math.abs(sourceLevelRule(t, -40).maxLevelDbfs - (-40 - 10 * Math.log10(2))) < 1e-12);
   // AE ruling 2026-12-23 (F-105, E-11): a request above the rule level is REFUSED, never clamped
   const rule = sourceLevelRule(t).maxLevelDbfs;
-  for (const lv of [-20, -35, rule + 0.01])
+  assert.ok(Math.abs(rule - (-20 - 10 * Math.log10(2))) < 1e-12, `n_max 2 rule ${rule}`);
+  for (const lv of [0, -10, -20, rule + 0.01])
     await assert.rejects(render({ design: design(), topology: t, source: src({ levelDbfsRms: lv }), sampleRate: fs }),
-      (e) => e.code === 'level-above-cap' && /-?3[89]|maximum|max/i.test(e.message), `source ${lv} dBFS (rule ${rule.toFixed(2)})`);
+      (e) => e.code === 'level-above-cap' && /-?2[0-9]|maximum|max/i.test(e.message), `source ${lv} dBFS (rule ${rule.toFixed(2)})`);
   const r = await render({ design: design(), topology: t, source: src({ levelDbfsRms: rule }), sampleRate: fs });
   assert.ok(Math.abs(r.provenance.sourceLevelDbfs - rule) < 1e-9, `at the rule level it plays at exactly ${rule}`);
-  for (const [out, v] of Object.entries(r.rms)) assert.ok(v <= -35 + 1e-9, `output ${out} ${v.toFixed(2)} dBFS ≤ cap`);
+  for (const [out, v] of Object.entries(r.rms)) assert.ok(v <= -20 + 1e-9, `output ${out} ${v.toFixed(2)} dBFS ≤ cap`);
 });
 
 // ---------------------------------------------------------------------------------------------------------------- AE F-105 cases

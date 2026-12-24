@@ -154,7 +154,10 @@ function nodeTests(dir) {
   if (!files.length) { console.log(`EMPTY: no tests in tests/${dir}`); return EMPTY; }
   const tap = join(tmpdir(), `einmessen-${dir}-${process.pid}.tap`);
   const args = (fs, withTap = true) => ['--test', '--test-reporter=spec', '--test-reporter-destination=stdout',
-    ...(withTap ? ['--test-reporter=tap', `--test-reporter-destination=${tap}`] : []), `--test-timeout=${TEST_TIMEOUT_MS}`, ...fs.map(rel)];
+    ...(withTap ? ['--test-reporter=tap', `--test-reporter-destination=${tap}`] : []), `--test-timeout=${TEST_TIMEOUT_MS}`,
+    // a failing test that leaves an adapter/timer open must not keep the process alive until the 15-min tier watchdog
+    // (whose SIGKILL then orphans child node processes): exit as soon as all tests have finished (worker-engine 2026-12-24)
+    '--test-force-exit', ...fs.map(rel)];
   const r = spawnSync(process.execPath, args(files), { cwd: ROOT, stdio: ['ignore', 'inherit', 'inherit'], timeout: TIER_TIMEOUT_MS, killSignal: 'SIGKILL' });
   if (r.error && r.error.code !== 'ETIMEDOUT') { console.error(`cannot run node: ${r.error.message}`); return 127; }
   if (!(r.error && r.error.code === 'ETIMEDOUT')) { collectTapFailures(dir, tap); return r.status ?? 1; }

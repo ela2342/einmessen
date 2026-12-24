@@ -15,6 +15,7 @@ import { createEngineClient } from '../../../src/engine/client.js';
 import { buildPlan } from '../../../src/engine/plan.js';
 import { CaptureAssembler } from '../../../src/engine/io/capture-assembler.js';
 import { CAPTURE_LEAD_S, CAPTURE_MIN_LEAD_S } from '../../../src/engine/io/gate-constants.js';
+import { confirmedPlan } from './_ladder.js';
 
 const fs = 48000;
 const opened = [];
@@ -44,7 +45,7 @@ test('D1 fixed: with the same 67 ms (and 250 ms) late registration the ladder, r
     assert.ok(lad.ok, `ladder at ${lat * 1000} ms: ${lad.code} ${lad.message}`);
     const rn = await recordRoomNoise({ adapter: a, client, durationS: 2 });
     assert.ok(rn.ok, `room noise: ${rn.code} ${rn.message}`);
-    const m = await runMeasurement({ adapter: a, client, plan, ladder: lad.handle, interim: false });
+    const m = await runMeasurement({ adapter: a, client, plan: confirmedPlan(lad.handle, { channels: plan.channels, blocks: 1 }), ladder: lad.handle, interim: false });   // E-90: at the confirmed levels
     assert.equal(m.status, 'ok', `measurement: ${JSON.stringify(m.analysis.errors)}`);
   }
   assert.ok(CAPTURE_LEAD_S >= 2 * CAPTURE_MIN_LEAD_S && CAPTURE_MIN_LEAD_S >= 0.1);
@@ -79,14 +80,14 @@ test('CL-1 (AD §41): an aborted measurement / ladder / room noise leaves no cap
   const lad = await runLevelLadder({ adapter: a, client, channels: plan.channels });
   assert.ok(lad.ok);
   const ac = new AbortController();
-  const p = runMeasurement({ adapter: a, client, plan, ladder: lad.handle, interim: false, signal: ac.signal });
+  const p = runMeasurement({ adapter: a, client, plan: confirmedPlan(lad.handle, { channels: plan.channels, blocks: 1 }), ladder: lad.handle, interim: false, signal: ac.signal });
   await new Promise((r) => setTimeout(r, 100)); ac.abort();
   assert.equal((await p).status, 'aborted');
   await new Promise((r) => setTimeout(r, 50));
   assert.equal(a.activeCaptureCount, 0, 'measurement capture ended');
   const ac2 = new AbortController();
   const lp = runLevelLadder({ adapter: a, client, channels: plan.channels, signal: ac2.signal });
-  await new Promise((r) => setTimeout(r, 200)); ac2.abort();
+  await new Promise((r) => setTimeout(r, 30)); ac2.abort();   // E-90: the early-stopping ladder is short at speed 50
   assert.equal((await lp).ok, false);
   await new Promise((r) => setTimeout(r, 50));
   assert.equal(a.activeCaptureCount, 0, 'ladder capture ended');

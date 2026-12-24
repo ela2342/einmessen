@@ -10,13 +10,17 @@ import { runLevelLadder, _setLadderClock, LADDER_MAX_AGE_MS } from '../../src/en
 import { createEngineClient } from '../../src/engine/client.js';
 import { buildPlan } from '../../src/engine/plan.js';
 import { armQe } from '../lib/topology.js';
+import { attestedGovernor } from '../lib/attest.js';
+import { RAMP_ROOM } from '../unit/engine/_ladder.js';
 
 const opened = [];
 after(async () => { for (const a of opened) { try { a.stopAll(); await a.close(); } catch { /* closed */ } } });
 
-async function sim({ speed = 20, outs = [0] } = {}) {
+async function sim({ speed = 20, outs = [0], governor } = {}) {
   let active = true;
-  const a = createSimAdapter({ room: 'ideal', speed, liveStream: 'audio', userActivation: () => active });
+  // step (c): RAMP_ROOM — the ladder ramps to and confirms the planned −35 (the ideal room stops early at −50), so the live-TF
+  // session tests at −50/−45 run unchanged
+  const a = createSimAdapter({ room: RAMP_ROOM, speed, liveStream: 'audio', userActivation: () => active, ...(governor ? { governor } : {}) });
   opened.push(a);
   await a.open(); armQe(a.governor, a.deviceKey());
   const plan = buildPlan({ channels: outs.map((o) => ({ out: o, role: `o${o}`, kind: 'main' })) });
@@ -149,8 +153,18 @@ test('QE #5 + level rules: one output in v1; an output not in the ladder, a miss
   assert.ok(['ladder-stale', 'preview-needs-ladder', 'ladder-required'].includes(c1), `output 2 was not in the ladder: ${c1}`);
   assert.equal(start({ out: 5 }), 'channel-not-allowed', 'output 6 is outside the policy (channels 1–3)');
   assert.equal(code(() => startLiveTf({ adapter: a, ladder, out: 0, durationS: 3 })), 'level-missing');
-  assert.equal(start({ out: 0, levelDbfsRms: -34.9 }), 'level-above-cap');
+  // step (c): above −35 a start first needs an attestation; with one, above the confirmed −35 → level-above-confirmed;
+  // above the cap −20 → level-above-cap (refused, never clamped, whatever the attestation)
+  assert.equal(start({ out: 0, levelDbfsRms: -34.9 }), 'chain-attestation-required', '−34.9 without an attestation');
   assert.equal(start({ out: 0, durationS: 121 }), 'duration');
+});
+
+test('step (c) live TF with an attestation: −34.9 above the confirmed −35 → level-above-confirmed; −19.9 → level-above-cap', async () => {
+  const { a, ladder } = await sim({ outs: [0], governor: attestedGovernor() });
+  const start = async (lv) => { await a.governor.pullChainAttestation(); return code(() => { const s = startLiveTf({ adapter: a, ladder, out: 0, levelDbfsRms: lv, durationS: 3 }); s.stop(); }); };
+  assert.equal(await start(-34.9), 'level-above-confirmed');
+  assert.equal(await start(-19.9), 'level-above-cap');
+  assert.equal(await start(-35), 'ok', 'at the confirmed level');
 });
 
 test('QE #7: the live TF yields no takes: the session API and its events carry no Measurement, recording or export', async () => {

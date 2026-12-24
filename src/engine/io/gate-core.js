@@ -19,15 +19,19 @@ export class GateCore {
     this.events = [];
     this.wd = new Watchdog(sampleRate);
     this.peakLimit = OUTPUT_CEILING;
+    this.peakHold = null;
   }
-  arm(nowS) { this.armed = true; this.tripped = false; this.lastHeartbeatS = nowS; this.wd.arm(nowS); this.events.push({ type: 'armed' }); }
+  arm(nowS) { this.armed = true; this.tripped = false; this.lastHeartbeatS = nowS; this.wd.arm(nowS); this.peakHold = null; this.events.push({ type: 'armed' }); }
   /** Expected mic RMS for watchdog rule (c), finite dBFS or null. Set per playback, before 'arm'… or right after. */
   expect(dbfs) { this.wd.expect(dbfs); }
   /**
    * E90-1 (AE v1.47): the per-program expected max output peak (linear: the governor-checked buffer peak + 1 dB, ≤ −3 dBFS).
    * A larger sample anywhere in the program → trip 'output-peak' (a wrong graph, a doubled buffer). null → only the ceiling.
    */
-  expectPeak(linear) { this.peakLimit = Number.isFinite(linear) && linear > 0 ? Math.min(linear, OUTPUT_CEILING) : OUTPUT_CEILING; }
+  expectPeak(linear) { this.peakLimit = Number.isFinite(linear) && linear > 0 ? Math.min(linear, OUTPUT_CEILING) : OUTPUT_CEILING; this.peakHold = null; }
+  /** HOLD-1: from audio time atS the output is ≤ db (≤ 0 dB) below the program: the watchdog expectation and the peak limit follow. */
+  // the output peak limit from atS (the output itself); the expectation from expectAtS (the mic hears it D + window later)
+  hold(atS, db, expectAtS = atS) { this.wd.hold(Math.max(atS, expectAtS), db); this.peakHold = { atS, limit: this.peakLimit * Math.pow(10, Math.min(0, db) / 20) }; }
   /** E-70: expectation following the gain envelope (watchdog.js watchSpec). */
   expectEnvelope(spec) { this.wd.expectEnvelope(spec); }
   /** One mic render quantum (from the capture worklet over the dedicated port, or injected in tests/sim). */
@@ -39,8 +43,8 @@ export class GateCore {
   heartbeat(nowS) { this.lastHeartbeatS = nowS; }
   stop(reason = 'stop') { this.trip(reason); }
   disarm() { if (this.armed) { this.armed = false; this.events.push({ type: 'disarmed' }); } }
-  trip(reason) {
-    if (!this.tripped) { this.tripped = true; this.events.push({ type: 'tripped', reason }); }
+  trip(reason, extra = null) {
+    if (!this.tripped) { this.tripped = true; this.events.push({ type: 'tripped', reason, ...(extra ?? {}) }); }
     this.armed = false;
     this.wd.disarm();
   }
@@ -55,8 +59,8 @@ export class GateCore {
     let ok = this.healthy(nowS);
     const n = outputs[0]?.length ?? 0;
     if (ok) {                                                            // E90-1: the program's output must stay within its peak
-      const lim = this.peakLimit;
-      for (let c = 0; c < outputs.length && ok; c++) { const x = inputs[c]; if (!x) continue; for (let i = 0; i < x.length; i++) { const v = x[i] < 0 ? -x[i] : x[i]; if (v > lim) { this.trip('output-peak'); ok = false; break; } } }
+      const lim = this.peakHold && nowS >= this.peakHold.atS ? this.peakHold.limit : this.peakLimit;
+      for (let c = 0; c < outputs.length && ok; c++) { const x = inputs[c]; if (!x) continue; for (let i = 0; i < x.length; i++) { const v = x[i] < 0 ? -x[i] : x[i]; if (v > lim) { this.trip('output-peak', { peak: v, limit: lim }); ok = false; break; } } }
     }
     for (let i = 0; i < n; i++) {
       if (ok) { if (this.gain < 1) this.gain = Math.min(1, this.gain + this.step); }
