@@ -23,6 +23,8 @@ export { buildProgram, timeline, STIMULUS_VERSIONS } from './stimulus.js';
 export { createEngineClient } from './client.js';
 export { parseMicCal, decodeCalBytes, sha256Hex, CalError, splCalibration, calibratorK, micGainFromLabel, SPL_WARNING_TEXTS } from './cal.js';
 export { SafetyError } from './io/safety-error.js';
+/** D-056: before a SYNC start above the attestation level (live TF, preview, Extend): pull the chain-check GO file. */
+export const prepareChainAttestation = (adapter) => adapter.governor.pullChainAttestation();
 export { SafetyGovernor, programFromPlan, pinkProgram, liveTfProgram, MAX_DURATION_S,
          RAMP_FLOOR_DBFS, RAMP_RATE_DB_PER_S, strictPreambleS, envelopeDbAt } from './io/adapter.js';
 export { startLiveTf, LIVE_TF_INACTIVITY_MS, LIVE_TF_WARNING_MS, liveIdleFromSearch } from './livetf.js';

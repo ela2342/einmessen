@@ -56,6 +56,9 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
   // before segment 0: the program starts at t0, segment 0 at t0 + P. The recording keeps the pre-roll in SILENCE before
   // the preamble and cuts the preamble out (CaptureAssembler excise), so the analysis windows shift by P and the
   // recording convention (index P_pre = segment 0) is unchanged.
+  // D-056: a run above the attestation level pulls the chain-check GO file first (play() consumes it) — BEFORE the start
+  // frame is computed, so the await never eats the capture lead (D1)
+  if (Math.max(...plan.channels.map((c) => plan.levelDbfsRms + (c.trimDb ?? 0))) > (adapter.governor.attestationAboveDbfsRms ?? Infinity)) await adapter.governor.pullChainAttestation();
   const f0 = adapter.nowFrame() + Math.round(0.3 * fs) + tl.preroll;
   const capStart = f0 - tl.preroll, capFrames = tl.recFrames;
   const { port1, port2 } = new MessageChannel();

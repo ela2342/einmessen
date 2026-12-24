@@ -214,6 +214,7 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
     const stepHandle = issue('step', { kind: 'step', ladderId, token, out: joint ? null : chs[0].out, outs: chs.map((c) => c.out), levelDbfs: top, hpHz: joint ? null : (chs[0].stimulusHpHz ?? null),
                                        index: stepIndex, verify, probe: false, ramp: true, joint, preHoldS: LADDER_PRE_HOLD_S, expected: null, used: false, dead: false, confirm: result });
     issued.push(stepHandle);
+    if (top > (adapter.governor.attestationAboveDbfsRms ?? Infinity)) await adapter.governor.pullChainAttestation();   // D-056
     const pb = adapter.play(prog, { ladder: stepHandle });
     const env = pb.envelope ?? null, P = pb.preambleFrames ?? 0, N = pb.durationFrames, F = Math.round(0.05 * fs), L = prog.periodSamples;
     const levelAt = (k) => top + envelopeDbAt(env, k);                  // the loudest output's level at program frame k

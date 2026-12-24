@@ -6,6 +6,7 @@
 // missed heartbeat, with reason 'watchdog:<rule>'.
 import { GATE_TRIP_MS, GATE_FADE_MS } from './gate-constants.js';
 import { Watchdog } from './watchdog.js';
+const OUTPUT_CEILING = Math.pow(10, -3 / 20);                           // E-90: −3 dBFS absolute output-peak ceiling
 
 export class GateCore {
   constructor(sampleRate) {
@@ -17,10 +18,16 @@ export class GateCore {
     this.step = 1 / Math.max(1, Math.round(GATE_FADE_MS / 1000 * sampleRate));
     this.events = [];
     this.wd = new Watchdog(sampleRate);
+    this.peakLimit = OUTPUT_CEILING;
   }
   arm(nowS) { this.armed = true; this.tripped = false; this.lastHeartbeatS = nowS; this.wd.arm(nowS); this.events.push({ type: 'armed' }); }
   /** Expected mic RMS for watchdog rule (c), finite dBFS or null. Set per playback, before 'arm'… or right after. */
   expect(dbfs) { this.wd.expect(dbfs); }
+  /**
+   * E90-1 (AE v1.47): the per-program expected max output peak (linear: the governor-checked buffer peak + 1 dB, ≤ −3 dBFS).
+   * A larger sample anywhere in the program → trip 'output-peak' (a wrong graph, a doubled buffer). null → only the ceiling.
+   */
+  expectPeak(linear) { this.peakLimit = Number.isFinite(linear) && linear > 0 ? Math.min(linear, OUTPUT_CEILING) : OUTPUT_CEILING; }
   /** E-70: expectation following the gain envelope (watchdog.js watchSpec). */
   expectEnvelope(spec) { this.wd.expectEnvelope(spec); }
   /** One mic render quantum (from the capture worklet over the dedicated port, or injected in tests/sim). */
@@ -45,8 +52,12 @@ export class GateCore {
   }
   /** Process one block: input/output = arrays of Float32Array channels (output written). */
   process(inputs, outputs, nowS) {
-    const ok = this.healthy(nowS);
+    let ok = this.healthy(nowS);
     const n = outputs[0]?.length ?? 0;
+    if (ok) {                                                            // E90-1: the program's output must stay within its peak
+      const lim = this.peakLimit;
+      for (let c = 0; c < outputs.length && ok; c++) { const x = inputs[c]; if (!x) continue; for (let i = 0; i < x.length; i++) { const v = x[i] < 0 ? -x[i] : x[i]; if (v > lim) { this.trip('output-peak'); ok = false; break; } } }
+    }
     for (let i = 0; i < n; i++) {
       if (ok) { if (this.gain < 1) this.gain = Math.min(1, this.gain + this.step); }
       else if (this.gain > 0) this.gain = Math.max(0, this.gain - this.step);

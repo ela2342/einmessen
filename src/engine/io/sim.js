@@ -82,10 +82,17 @@ export function createSimAdapter(opts = {}) {
     let q = 0;
     const noiseMs = cfg.noise ? Math.pow(10, cfg.noise.rmsDbfs / 10) : 0;
     const step = cfg.loudStep ? { at: chain.startFrame + Math.round(cfg.loudStep.atS * fs), g: Math.pow(10, cfg.loudStep.db / 20) } : null;
+    const peakLimit = chain.pbs[0]?.checked?.expectedPeak ?? Math.pow(10, -3 / 20);   // E90-1: the gate's per-program output-peak limit
+    const tripOut = (f) => {
+      playInfo.tripFrame = f; playInfo.tripReason = 'output-peak';
+      stopChain(chain, f); governor.disarm('gate-output-peak');
+      emit('error', { code: 'output-peak-tripped', message: 'output gate muted: the output exceeded the checked program peak + 1 dB (wrong audio graph?)' });
+    };
     const tick = () => {
       if (chain.stopped || chain.finished || !open) return;
       const upTo = Math.min(chain.endFrame, nowFrame()) - chain.startFrame;
-      while ((q + 1) * Q <= upTo) {
+      const deadline = (globalThis.performance?.now?.() ?? Date.now()) + 8;   // ≤ ~8 ms per task (main-thread budget); the rest next tick
+      while ((q + 1) * Q <= upTo && (globalThis.performance?.now?.() ?? Date.now()) < deadline) {
         let ss = 0, pk = 0;
         for (let k = q * Q; k < (q + 1) * Q; k++) {
           const f = chain.startFrame + k;
@@ -93,6 +100,8 @@ export function createSimAdapter(opts = {}) {
           for (const pb of chain.pbs) {
             const i = f - pb.startFrame;
             if (i < 0 || i >= pb.durationFrames) continue;
+            const go = pbGainAt(pb, i);
+            for (const b of pb.program.buffers.values()) { const o = b[i] * go; if (o > peakLimit || -o > peakLimit) { tripOut(f); return; } }
             const g = pathGainAt(pb, i);
             for (const [out, b] of pb.program.buffers) v += b[i] * (cfg.channels?.[out]?.gain ?? (cfg.channels?.[out] ? 1 : 0)) * g;
           }
@@ -118,9 +127,16 @@ export function createSimAdapter(opts = {}) {
   }
 
   /** Output gain of chunk pb at frame i relative to its start: own fades (CC-1; fade-out cancelled by a continuation) × STOP ramp. */
+  // E90-1 test hook (QE): opts.brokenGraphGainDb corrupts the OUTPUT after the governor's check (a wrong graph / a doubled
+  // buffer): every rendered output sample (outputSample, mic paths) is that much louder than the checked program
+  const broken = Number.isFinite(opts.brokenGraphGainDb) ? Math.pow(10, opts.brokenGraphGainDb / 20) : 1;
   function pbGainAt(pb, i) {
     const fd = pb.program.fade;
     if (i < 0 || i >= fd.endFrame || pb.cancelled) return 0;
+    return broken * pbGainCore(pb, i);
+  }
+  function pbGainCore(pb, i) {
+    const fd = pb.program.fade;
     let g = pb.noFadeOut && i >= fd.fadeOutStartFrame ? envelopeGainAt(pb.program, i) : programGainAt(pb.program, i);
     const f = pb.startFrame + i;
     if (pb.stopFrame != null && f >= pb.stopFrame) g *= Math.max(0, 1 - (f - pb.stopFrame) / Math.round(GATE_FADE_MS / 1000 * fs));
@@ -433,7 +449,21 @@ export function createSimAdapter(opts = {}) {
           if (!open) { port.postMessage({ type: 'gap', frame: 0, reason: 'closed' }); resolve(); return; }   // adapter closed mid-capture
           const pbs = mine();
           const stopped = pbs.find((p) => p.stopFrame != null && p.stopFrame < end);
-          if (stopped && nowFrame() >= stopped.stopFrame) { port.postMessage({ type: 'gap', frame: nowFrame(), reason: 'stopped' }); resolve(); return; }
+          if (stopped && nowFrame() >= stopped.stopFrame) {
+            // flush the mic up to the stop frame first (like the worklet, which has delivered it by then): a consumer that
+            // classifies why it stopped (E-70c sudden-onset) must see the audio before the stop, whatever the sim's load
+            const upto = Math.max(0, Math.min(nFrames, stopped.stopFrame - startFrame));
+            if (stream && have < upto) {
+              const d = stream.produce(upto, (globalThis.performance?.now?.() ?? Date.now()) + 8); buf.set(d, have); have += d.length;
+              if (have < upto) { setTimeout(timed(tick), 1); return; }
+            }
+            while (stream && next < upto) {
+              const e = Math.min(upto, next + CAPTURE_CHUNK_FRAMES), d = buf.slice(next, e);
+              port.postMessage({ type: 'chunk', frame: startFrame + next, data: d }, [d.buffer]);
+              next = e;
+            }
+            port.postMessage({ type: 'gap', frame: nowFrame(), reason: 'stopped' }); resolve(); return;
+          }
           if (!stream) {
             pbsAtRender = mine();
             const parts = pbsAtRender.length ? pbsAtRender.map((pb, i) => ({ buffers: pb.program.buffers, r0: startFrame - pb.startFrame, gainAt: (k) => pathGainAt(pb, k) }))
@@ -544,12 +574,14 @@ export function createSimAdapter(opts = {}) {
       const t = setInterval(() => cb({ rmsDbfs: cfg.noise ? cfg.noise.rmsDbfs : -120, peakDbfs: cfg.noise ? cfg.noise.rmsDbfs + 10 : -120 }), 100);
       return () => { clearInterval(t); meters.delete(cb); };
     },
-    stopAll() { if (playback && !playback.chain.finished) stopChain(playback.chain); },
+    stopAll() { governor.clearChainAttestation('stop'); if (playback && !playback.chain.finished) stopChain(playback.chain); },   // D-056: STOP resets attestations
     on(ev, cb) { listeners[ev].add(cb); return () => listeners[ev].delete(cb); },
   };
   governor.bindActivity(() => adapter.isPlaying);
   // like the WebAudio adapter: a disarm (topology change, watchdog, checklist) stops everything and renews the session
   // token, so ladder and continuation handles of the old state are stale
-  governor.on((e) => { if (e.type === 'disarmed' && open) { adapter.stopAll(); if (!String(e.reason).startsWith('watchdog-')) token = Object.freeze({ session: 'sim', after: e.reason }); } });
+  governor.on((e) => {
+    if (e.type === 'chain-attestation-lost' && open) { adapter.stopAll(); emit('error', { code: 'chain-attestation-lost', message: `chain attestation lost while playing: ${e.why} (CW-2)` }); return; }
+    if (e.type === 'disarmed' && open) { adapter.stopAll(); if (!String(e.reason).startsWith('watchdog-')) token = Object.freeze({ session: 'sim', after: e.reason }); } });
   return adapter;
 }

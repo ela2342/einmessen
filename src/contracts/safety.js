@@ -80,6 +80,10 @@ export const SAFETY_ERROR_CODES = Object.freeze({
   'driver-mismatch': 'plan channel names no driver of the governor\'s topology, or a driver on another output (RT-1)',
   'preview-hp-mask': 'a preview output carries more low-frequency energy than the protection high-pass allows (RT-1, F-106)',
   'live-tf-stopped': 'the live-TF session has stopped; start a new one (explicit user action)',
+  'chain-attestation-required': 'a program above −35 dBFS needs a fresh chain attestation (≤ 60 s, single use; the chain-check GO file or the operator GO; D-056)',
+  'chain-attestation-invalid': "only an operator GO can be pushed (attestChain); the chain-check GO is pulled from its file",
+  'chain-attestation-lost': 'the chain check went NO-GO, stale (> 30 s) or missing while an attested program played: stopped (CW-2)',
+  'output-peak-tripped': 'the output gate muted: an output sample exceeded the checked program peak + 1 dB or −3 dBFS (E90-1)',
   'ramp-too-fast': 'a level increase faster than 0.6 dB/s, or a start above the floor (−50 dBFS) / the confirmed level (E-70, D-050)',
   'extend-during-ramp': 'Extend only once the ramp has reached the level: B continues at A\'s constant gain (E-70a RA-3)',
 });

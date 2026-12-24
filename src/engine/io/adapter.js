@@ -203,6 +203,32 @@ export function liveTfProgram({ out, levelDbfsRms, durationS, seed = 4242 + 17 *
            provenance: { kind: 'live-tf', out, levelDbfsRms, durationS, seed, stimulusHpHz, phaseOffset, sampleRate } };
 }
 
+/** The highest level a program CLAIMS (before regeneration) — only to decide whether an operator GO is consumed (AT-2). */
+function claimedMaxLevel(program) {
+  const pv = program?.provenance;
+  try {
+    if (pv?.kind === 'plan') return Number(pv.plan?.levelDbfsRms);
+    if (pv?.kind === 'preview-render') return Math.max(...Object.values(pv.render?.rms ?? {}).map(Number));
+    if (pv && typeof pv.levelDbfsRms === 'number') return pv.levelDbfsRms;
+  } catch { /* fall through */ }
+  return -Infinity;
+}
+export const CHAIN_FOLLOW_UP_MS = 5000;                 // CW-2: re-read the GO file every ≤ 5 s while attested output plays
+export const OUTPUT_PEAK_CEILING_DBFS = -3;             // E-90/E90-1: the gate's absolute output-peak ceiling
+export const EXPECTED_PEAK_MARGIN_DB = 1;               // E90-1: per program, the checked buffer peak + 1 dB
+/** E90-1: the gate's per-program output-peak limit (linear): max |sample| of the checked buffers + 1 dB, ≤ −3 dBFS. */
+export function programPeak(p) {
+  let pk = 0;
+  for (const b of p.buffers.values()) for (let i = 0; i < b.length; i++) { const a = b[i] < 0 ? -b[i] : b[i]; if (a > pk) pk = a; }
+  return Math.min(pk * Math.pow(10, EXPECTED_PEAK_MARGIN_DB / 20), Math.pow(10, OUTPUT_PEAK_CEILING_DBFS / 20));
+}
+/** Browser default for the chain-check GO file: the policy URL relative to the repo root, no-store; anything wrong → null. */
+async function defaultGoFetch(url) {
+  if (typeof globalThis.fetch !== 'function' || typeof window === 'undefined') return null;
+  const r = await globalThis.fetch(new URL(`../../../${url}`, import.meta.url), { cache: 'no-store', credentials: 'same-origin' });
+  return r.ok ? r.json() : null;
+}
+
 /** Map-like read-only view of the governor's own buffers (SP-9): no set/delete; iteration = the regenerated buffers. */
 class ReadonlyBuffers {
   #m;
@@ -266,9 +292,19 @@ export class SafetyGovernor {
   #policy; #armedKey = null; #listeners = new Set(); #log = []; #issued = new WeakSet();
   #topo = null; #topoHash = null; #minHp = null; #busy = new Set(); #feedMap = null;   // RT-1: private frozen topology + per-output minimum HP
   #strictRamp = true;                                                  // AD ST-2: ON for every arming; off only via arm(…, { strictRamp: false })
-  constructor({ policy = STRICT_POLICY } = {}) {
+  // D-056 / AD §43–§46 chain attestation: operator GO (pushed) and the chain-check GO file (PULLED from the policy's URL)
+  #att = { operator: null, file: null, consumed: new Set(), followTimer: null };
+  #fetchGo; #clock; #opForPreview = null; #followMs = CHAIN_FOLLOW_UP_MS;
+  /**
+   * opts.attestationFetch(url) → Promise<object | null> (tests/sim: inject; browser default: fetch no-store of the policy
+   * URL relative to the repo root), opts.clock() → ms (default Date.now; the engine's own clock for the GO file's age).
+   */
+  constructor({ policy = STRICT_POLICY, attestationFetch, clock, followUpMs } = {}) {
     if (!isPolicy(policy)) throw new SafetyError('invalid-policy', 'SafetyGovernor: policy must come from safety-policy.js');
     this.#policy = policy;
+    this.#clock = typeof clock === 'function' ? clock : () => Date.now();
+    this.#fetchGo = typeof attestationFetch === 'function' ? attestationFetch : defaultGoFetch;
+    if (Number.isFinite(followUpMs) && followUpMs > 0) this.#followMs = Math.min(followUpMs, CHAIN_FOLLOW_UP_MS);   // tests: only shorter
     Object.freeze(this);
   }
   get policy() { return this.#policy; }
@@ -421,8 +457,85 @@ export class SafetyGovernor {
     else one(pv.out, pv.stimulusHpHz ?? null, pv.kind === 'live-tf' ? 'live TF' : 'pink');
   }
 
+  // ---- chain attestation (D-056, architecture §3.1, AD AT-1…AT-3, CW-2/CW-3) ----------------------------------------
+  /** The policy level above which a program needs a fresh chain attestation. */
+  get attestationAboveDbfsRms() { return this.#policy.attestationAboveDbfsRms; }
+  /**
+   * Operator GO (the safety dialog): valid ≤ 60 s from now (the engine's clock), consumed by the NEXT start above the
+   * attestation level, even a refused one. 'chain-check' is never pushed: it is pulled from the GO file (AT-1).
+   */
+  attestChain({ source, verdict } = {}) {
+    if (source !== 'operator') throw new SafetyError('chain-attestation-invalid', "only source 'operator' can be pushed; the chain-check GO is pulled from its file (AT-1)");
+    if (verdict !== 'GO') throw new SafetyError('chain-attestation-invalid', "verdict must be 'GO'");
+    this.#att.operator = Object.freeze({ source: 'operator', at: this.#clock() });
+    this.#emit({ type: 'chain-attestation', source: 'operator', at: this.#att.operator.at });
+    return this.#att.operator;
+  }
+  /**
+   * Pull the chain-check GO file now (no-store) if the policy names one; the result is held until the next start above
+   * the attestation level checks it. Engine flows that start such programs call this first; sync callers (live TF,
+   * preview, Extend) must await it right before. → { ok, why? }. Never throws.
+   */
+  async pullChainAttestation() {
+    const url = this.#policy.chainAttestationUrl;
+    if (!url) { this.#att.file = null; return { ok: false, why: 'no chain-check file in this profile' }; }
+    let f = null;
+    try { f = await this.#fetchGo(url); } catch { f = null; }
+    this.#att.file = f && typeof f === 'object' ? Object.freeze({ ...f, fetchedAt: this.#clock() }) : null;
+    const why = this.#att.file ? this.#goFileIssue(this.#att.file, { start: true }) : 'the GO file is missing or unreadable';
+    return { ok: !why, ...(why ? { why } : {}) };
+  }
+  /** Why a GO file can't (start) / can no longer (follow-up) attest, or null. */
+  #goFileIssue(f, { start }) {
+    if (f.source !== undefined && f.source !== 'chain-check') return 'not a chain-check file';
+    if (f.verdict !== 'GO') return `verdict ${f.verdict ?? 'missing'} (NO-GO)`;
+    const t = Date.parse(f.takenAt), age = this.#clock() - t;
+    if (!Number.isFinite(t)) return 'takenAt missing or invalid';
+    if (age > (start ? 60000 : 30000) || age < -5000) return `the chain check is ${(age / 1000).toFixed(0)} s old (≤ ${start ? 60 : 30} s)`;
+    if (!this.#policy.chainReferenceSha || f.referenceSha !== this.#policy.chainReferenceSha) return 'the chain check ran against another reference state (referenceSha)';
+    if (start && f.mode !== 'full') return `a '${f.mode ?? 'unknown'}' check can't start a program (only 'full', CW-3)`;
+    if (!start && f.mode !== 'full' && f.mode !== 'light') return `mode ${f.mode ?? 'missing'}`;
+    if (start && (typeof f.nonce !== 'string' || !f.nonce || this.#att.consumed.has(f.nonce))) return 'this GO was already used (nonce) or has none';
+    return null;
+  }
+  /** STOP / disarm / device or topology change: every pending attestation is gone (consumed nonces stay consumed). */
+  clearChainAttestation(reason = 'stop') {
+    this.#att.operator = null; this.#att.file = null;
+    if (this.#att.followTimer) { clearInterval(this.#att.followTimer); this.#att.followTimer = null; }
+    void reason;
+  }
+  /** Consume an attestation for a start above the level (in check()); → { source, at, snapshotSha? } or fail. */
+  #takeAttestation(fail, maxLevel, op) {
+    const f = this.#att.file;
+    if (f && !this.#goFileIssue(f, { start: true })) {
+      this.#att.consumed.add(f.nonce); this.#att.file = null;
+      this.#startFollowUp();
+      return Object.freeze({ source: 'chain-check', at: Date.parse(f.takenAt), snapshotSha: f.snapshotSha ?? null, mode: f.mode });
+    }
+    if (op && this.#clock() - op.at <= 60000) return Object.freeze({ source: 'operator', at: op.at });
+    const why = f ? this.#goFileIssue(f, { start: true }) : op ? 'the operator attestation is older than 60 s' : 'no chain attestation';
+    fail('chain-attestation-required', `a program above ${this.#policy.attestationAboveDbfsRms} dBFS (${maxLevel.toFixed(1)}) needs a fresh chain attestation: ${why}`);
+  }
+  /** CW-2: while a chain-check-attested program plays, re-read the file every ≤ 5 s; a lost GO stops the output. */
+  #startFollowUp() {
+    if (this.#att.followTimer) clearInterval(this.#att.followTimer);
+    const busy = () => { for (const fn of this.#busy) { try { if (fn()) return true; } catch { return true; } } return false; };
+    let first = true;
+    const t = setInterval(async () => {
+      if (!first && !busy()) { clearInterval(t); if (this.#att.followTimer === t) this.#att.followTimer = null; return; }
+      first = false;
+      let f = null;
+      try { f = await this.#fetchGo(this.#policy.chainAttestationUrl); } catch { f = null; }
+      if (this.#att.followTimer !== t) return;                          // superseded/cleared meanwhile
+      const why = f && typeof f === 'object' ? this.#goFileIssue(f, { start: false }) : 'the GO file is missing';
+      if (why) { clearInterval(t); this.#att.followTimer = null; this.#emit({ type: 'chain-attestation-lost', why }); }
+    }, this.#followMs);
+    t.unref?.();
+    this.#att.followTimer = t;
+  }
+
   /** Called by the UI after the before-any-sound checklist; deviceKey = hash(outputId, inputId, sinkId). */
-  disarm(reason = 'disarm') { this.#strictRamp = true; if (this.#armedKey !== null) { this.#armedKey = null; this.#emit({ type: 'disarmed', reason }); } }
+  disarm(reason = 'disarm') { this.clearChainAttestation('disarm'); this.#strictRamp = true; if (this.#armedKey !== null) { this.#armedKey = null; this.#emit({ type: 'disarmed', reason }); } }
 
   /** Regenerate the program from its provenance under this governor's policy (SP-2). */
   #regenerate(program, continuation = false) {
@@ -506,10 +619,13 @@ export class SafetyGovernor {
       levels[out] = r.rms[out];
     }
     const envelope = this.#previewRamp(levels, n, fs, ctx, fail);   // E-70: rendered RMS per output = the declared levels
+    const pMax = Math.max(...Object.values(levels));
+    const chainAttestation = pMax > P.attestationAboveDbfsRms + 1e-9 ? this.#takeAttestation(fail, pMax, this.#opForPreview) : null;   // D-056
     this.#emit({ type: 'checked', signalType: 'preview', outs: [...r.buffers.keys()], rampMode: this.rampMode, startDb: envelope ? envelope.startDb : 0, preambleFrames: 0 });
     const copies = new Map([...r.buffers].map(([k, v]) => [k, Float32Array.from(v)]));
     const checked = Object.freeze({ ...program, buffers: new ReadonlyBuffers(copies), fade: Object.freeze({ ...program.fade }),
-                           levelDbfsRms: Object.freeze(levels), preambleFrames: 0, envelope, rampMode: this.rampMode, checked: true });
+                           levelDbfsRms: Object.freeze(levels), preambleFrames: 0, envelope, rampMode: this.rampMode, chainAttestation,
+                           expectedPeak: programPeak({ buffers: copies }), checked: true });
     this.#issued.add(checked);
     return checked;
   }
@@ -526,6 +642,9 @@ export class SafetyGovernor {
   check(program, ctx) {
     const P = this.#policy;
     const fail = (code, msg, details) => { this.#emit({ type: 'refused', code, msg }); throw new SafetyError(code, msg, details); };
+    // D-056 AT-2: an operator GO is consumed by the next start ABOVE the attestation level, even one refused below
+    const op = this.#att.operator;
+    if (claimedMaxLevel(program) > P.attestationAboveDbfsRms + 1e-9) this.#att.operator = null;
     if (!this.armed) fail('not-armed', 'not armed: complete the before-any-sound checklist');
     if (ctx?.deviceKey !== this.#armedKey) fail('device-changed', 'armed for a different device; re-arm');
     if (!outputLabelAllowed(P, ctx?.outputLabel)) fail('output-not-allowed', `output "${ctx?.outputLabel}" not allowed by the ${P.kind} policy`);
@@ -537,6 +656,7 @@ export class SafetyGovernor {
     if (program.loop !== false) fail('loop', 'looping playback is not allowed in v1');
     if (program.provenance?.kind === 'preview-render') {
       if (ctx?.continuation) fail('continuation-mismatch', 'only a live-TF chunk can be a continuation (E-54)');
+      this.#opForPreview = op;
       return this.#checkPreview(program, ctx, fail);
     }
     // E-54 / CC-2: a continuation context comes from the ADAPTER (never from the program). B must be exactly the
@@ -618,8 +738,13 @@ export class SafetyGovernor {
     // E-70 (D-050): the governor applies the pre-run ramp itself — a preamble of the program's own periodic sequence
     // (continuations: none; they continue A's constant gain, RA-3)
     const fin = cont ? { ...ref, preambleFrames: 0, envelope: null } : this.#withRamp(ref, ctx, fail);
+    // D-056: a target above the attestation level on any channel → a fresh chain attestation (every start AND Extend, AT-3)
+    const maxLevel = Math.max(...Object.values(fin.levelDbfsRms));
+    const chainAttestation = maxLevel > this.#policy.attestationAboveDbfsRms + 1e-9 ? this.#takeAttestation(fail, maxLevel, op) : null;
+    fin.chainAttestation = chainAttestation;
+    fin.expectedPeak = programPeak(fin);                                 // E90-1: the gate's per-program output-peak limit
     this.#emit({ type: 'checked', signalType: fin.signalType, outs: [...fin.buffers.keys()], rampMode: this.rampMode,
-                 startDb: fin.envelope ? fin.envelope.startDb : 0, preambleFrames: fin.preambleFrames });
+                 startDb: fin.envelope ? fin.envelope.startDb : 0, preambleFrames: fin.preambleFrames, chainAttestation });
     // SP-9: the adapter schedules ONLY this object (regenerated by the governor), never the caller's program
     const checked = Object.freeze({ ...fin, buffers: new ReadonlyBuffers(fin.buffers), fade: Object.freeze({ ...fin.fade }),
                            levelDbfsRms: Object.freeze({ ...fin.levelDbfsRms }), provenance: Object.freeze({ ...fin.provenance }), rampMode: this.rampMode, checked: true });

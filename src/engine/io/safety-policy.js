@@ -34,6 +34,9 @@ function make(fields, isDeployable) {
     channels: Object.freeze([...fields.channels]),
     signalTypes: Object.freeze([...fields.signalTypes]),
     sampleRates: Object.freeze([...fields.sampleRates]),
+    attestationAboveDbfsRms: fields.attestationAboveDbfsRms ?? -35,
+    chainAttestationUrl: fields.chainAttestationUrl ?? null,
+    chainReferenceSha: fields.chainReferenceSha ?? null,
     outputLabelPatterns: Object.freeze([...fields.outputLabelPatterns]),
     micInputRule: Object.freeze({ ...fields.micInputRule, denyLabelPatterns: Object.freeze([...(fields.micInputRule?.denyLabelPatterns ?? [])]) }),
     programmeInputRule: Object.freeze({ ...fields.programmeInputRule, denyLabelPatterns: Object.freeze([...(fields.programmeInputRule?.denyLabelPatterns ?? [])]) }),
@@ -58,6 +61,13 @@ export const STRICT_POLICY = make({
   // reference; widened by a decision after a QE live check at 44.1/96 kHz. Enforced where real audio opens (WebAudio
   // open()); the sim measures the D-035 rates under any policy. Every program must match the open rate (governor, any rate).
   sampleRates: [48000],
+  // D-056 / AD §43–§46 (architecture §3.1): every program with a target above this level on any channel needs a fresh
+  // chain attestation (governor.attestChain operator GO, or the PULLED chain-check GO file at chainAttestationUrl, whose
+  // referenceSha must equal chainReferenceSha — a hard constant: sha256 of tests/live/reference/chain_reference.json as
+  // approved by the owner, D-028; value from the QE). Only this machine's strict profile names the file.
+  attestationAboveDbfsRms: -35,
+  chainAttestationUrl: 'tests/live/out/chain-go.json',
+  chainReferenceSha: 'c1bb9cca34840a262213363817fbae94f13734120f9bf4a977c31c0c921a71cb',
   // WD-2 (architecture §3.1): the MEASUREMENT MIC must be an acoustic input — not the output device, not a loopback
   micInputRule: { denyLabelPatterns: ['^BlackHole'], forbidOutputDevice: true, requireVerifiedDeviceId: true },
   // programme inputs (§13.2, US-007, US-009) may be loopbacks, even the output device with disjoint channels (D-036/D-039)
@@ -80,7 +90,7 @@ function parseTestLimits(text) {
   let obj;
   try { obj = JSON.parse(text); } catch (e) { fail(`not valid JSON (${e.message})`); }
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) fail('not an object');
-  const known = ['capDbfsRms', 'channels', 'signalTypes', 'outputLabels', 'requiredMaxChannelCount', 'sampleRates'];
+  const known = ['capDbfsRms', 'channels', 'signalTypes', 'outputLabels', 'requiredMaxChannelCount', 'sampleRates', 'attestationAboveDbfsRms', 'chainAttestationUrl', 'chainReferenceSha'];
   for (const k of Object.keys(obj)) if (!known.includes(k)) fail(`unknown key ${k}`);
   const out = {};
   if ('capDbfsRms' in obj) {
@@ -109,6 +119,9 @@ function parseTestLimits(text) {
     if (!Array.isArray(v) || !v.length || !v.every((r) => KNOWN_SAMPLE_RATES.includes(r))) fail(`sampleRates must be a non-empty subset of ${KNOWN_SAMPLE_RATES.join('/')}`);
     out.sampleRates = [...new Set(v)].sort((a, b) => a - b);
   }
+  if ('attestationAboveDbfsRms' in obj) { if (!Number.isFinite(obj.attestationAboveDbfsRms)) fail('attestationAboveDbfsRms must be a number'); out.attestationAboveDbfsRms = obj.attestationAboveDbfsRms; }
+  if ('chainAttestationUrl' in obj) { if (obj.chainAttestationUrl !== null && typeof obj.chainAttestationUrl !== 'string') fail('chainAttestationUrl must be a string or null'); out.chainAttestationUrl = obj.chainAttestationUrl; }
+  if ('chainReferenceSha' in obj) { if (obj.chainReferenceSha !== null && !/^[0-9a-f]{64}$/.test(obj.chainReferenceSha)) fail('chainReferenceSha must be a sha256 hex or null'); out.chainReferenceSha = obj.chainReferenceSha; }
   if ('requiredMaxChannelCount' in obj) {
     const v = obj.requiredMaxChannelCount;
     if (v !== null && !(Number.isInteger(v) && v >= 1 && v <= 64)) fail('requiredMaxChannelCount must be an integer 1…64 or null');
@@ -134,6 +147,9 @@ function fromLimits(limits) {
     channels: l.channels ?? STRICT_POLICY.channels,
     signalTypes: l.signalTypes ?? STRICT_POLICY.signalTypes,
     sampleRates: l.sampleRates ?? STRICT_POLICY.sampleRates,
+    attestationAboveDbfsRms: l.attestationAboveDbfsRms ?? STRICT_POLICY.attestationAboveDbfsRms,
+    chainAttestationUrl: 'chainAttestationUrl' in l ? l.chainAttestationUrl : null,      // test policies: no file unless given
+    chainReferenceSha: 'chainReferenceSha' in l ? l.chainReferenceSha : STRICT_POLICY.chainReferenceSha,
     outputLabelPatterns: l.outputLabels ? l.outputLabels.map((x) => '^' + x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$') : STRICT_POLICY.outputLabelPatterns,
     // own labels → no channel-count requirement unless the owner states one; strict labels keep the strict rule
     requiredMaxChannelCount: 'requiredMaxChannelCount' in l ? l.requiredMaxChannelCount

@@ -25,6 +25,8 @@ export function playingEvent(checked, { startFrame, endFrame, chunk = 0, ladder 
     playing: true, kind: pv.kind, outs, levelDbfsRms: Object.freeze(levels), stimulusHpHz: Object.freeze(hp),
     startFrame, endFrame, chunk,
     rampMode: checked.rampMode ?? 'strict',
+    chainAttestation: checked.chainAttestation ? Object.freeze({ source: checked.chainAttestation.source, at: checked.chainAttestation.at,
+                                                                 ...(checked.chainAttestation.snapshotSha ? { snapshotSha: checked.chainAttestation.snapshotSha } : {}) }) : null,   // D-056
     ramp: env ? Object.freeze({ fromDbfs: env.fromDbfs, toDbfs: env.toDbfs, fromSumDbfs: env.fromSumDbfs, toSumDbfs: env.toSumDbfs, rateDbPerS: env.rateDbPerS, rampS: env.rampS, holdS: env.holdFrames / (checked.sampleRate ?? 48000),
                                 preambleS: env.preambleS, rampEndFrame: startFrame + env.rampEndFrame }) : null,
     ...(pv.kind === 'plan' ? { planKind: pv.plan.kind === 'verify' ? 'verify' : 'design' } : {}),

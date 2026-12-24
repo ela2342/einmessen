@@ -192,6 +192,10 @@ export function createWebAudioAdapter(opts = {}) {
             governor.disarm('gate-heartbeat-missed');
             adapter.stopAll();
             emit('error', { code: 'gate-tripped', message: 'output gate muted: main thread unresponsive (heartbeat missed)' });
+          } else if (data.reason === 'output-peak') {
+            governor.disarm('gate-output-peak');                       // E90-1: the output exceeded its checked peak (+1 dB): a wrong graph
+            adapter.stopAll();
+            emit('error', { code: 'output-peak-tripped', message: 'output gate muted: the output exceeded the checked program peak + 1 dB (wrong audio graph?)' });
           } else if (String(data.reason).startsWith('watchdog:')) {
             const reason = data.reason.slice(9);
             governor.disarm(`watchdog-${reason}`);                     // latched: the checklist must be completed again
@@ -200,7 +204,9 @@ export function createWebAudioAdapter(opts = {}) {
             emit('error', { code: 'watchdog-tripped', reason, message: `acoustic watchdog tripped: ${reason} (E-14b)` });
           }
         };
-        const offGov = governor.on((e) => { if (e.type === 'disarmed') { s?.gate.port.postMessage({ type: 'disarm' }); adapter.stopAll(); if (s) s.token = Object.freeze({ session: s.deviceKey, after: e.reason }); } });
+        const offGov = governor.on((e) => {
+          if (e.type === 'chain-attestation-lost') { adapter.stopAll(); emit('error', { code: 'chain-attestation-lost', message: `chain attestation lost while playing: ${e.why} (CW-2)` }); return; }
+          if (e.type === 'disarmed') { s?.gate.port.postMessage({ type: 'disarm' }); adapter.stopAll(); if (s) s.token = Object.freeze({ session: s.deviceKey, after: e.reason }); } });
         s.offGov = offGov;
         ctx.onstatechange = () => {
           emit('state', ctx.state);
@@ -267,6 +273,7 @@ export function createWebAudioAdapter(opts = {}) {
       playing = { chunks: [], stopped: false, ladder, expected, done: new Promise((r) => { resolveDone = r; }), resolveDone };
       gate.port.postMessage({ type: 'arm' });                    // explicit play by an armed operator re-opens the gate
       const spec = watchSpec(program, watch, t0, FS);                   // E-70: rule (c) follows the gain envelope
+      gate.port.postMessage({ type: 'expect-peak', peak: program.expectedPeak });   // E90-1: this program's output-peak limit
       if (spec.mode === 'const') gate.port.postMessage({ type: 'expect', dbfs: spec.dbfs });   // watchdog rule (c) for this playback (after arm: arm resets)
       else gate.port.postMessage({ type: 'expect-env', spec });
       const pub = scheduleChunk(program, t0, null, ladder);
@@ -429,6 +436,7 @@ export function createWebAudioAdapter(opts = {}) {
 
     /** Emergency stop (E-14): synchronous, idempotent, ≤ 50 ms ramp on the master gain AND gate STOP (audio thread). */
     stopAll() {
+      governor.clearChainAttestation('stop');                           // D-056: STOP resets every pending attestation
       if (!s) return;
       s.gate.port.postMessage({ type: 'stop', reason: 'stopAll' });
       rampDown();
