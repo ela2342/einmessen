@@ -247,9 +247,10 @@ function useDockHeightVar() {
   return cb.current;
 }
 
-export function Dock() {
+export function Dock({ stage = false } = {}) {
   const dockRef = useDockHeightVar();
-  const size = useStore((s) => s.ui.dockSize || (typeof window !== 'undefined' && (s.ui.vh ?? window.innerHeight) >= 820 && (s.ui.vw ?? window.innerWidth) >= 900 ? 'normal' : 'strip'));   // §15.3
+  const size0 = useStore((s) => s.ui.dockSize || (typeof window !== 'undefined' && (s.ui.vh ?? window.innerHeight) >= 820 && (s.ui.vw ?? window.innerWidth) >= 900 ? 'normal' : 'strip'));   // §15.3
+  const size = stage ? 'normal' : size0;   // US-022: the stage is always full size
   // §15.3: the user's explicit `normal` wins, but as an overlay when it wouldn't leave 360 px for the main area
   // (top bar 44 + guide 32 + status bar 24 + dock 200/160 at < 1024 wide)
   const overlay = useStore((s) => {
@@ -481,7 +482,7 @@ export function Dock() {
       </div>
     </section>`;
   }
-  return html`<section ref=${dockRef} class=${`dock ${size}${overlay ? ' overlay' : ''}`} aria-label="Monitor dock" data-testid="dock" data-size=${size} data-overlay=${overlay ? 'true' : undefined}>
+  return html`<section ref=${dockRef} class=${`dock ${size}${stage ? ' stage' : overlay ? ' overlay' : ''}`} aria-label="Monitor dock" data-testid="dock" data-size=${size} data-overlay=${overlay ? 'true' : undefined}>
     <${SplBlock} live=${live} size=${size} />
     <div class="dock-pane">
       <div class="dock-head small">
@@ -491,7 +492,7 @@ export function Dock() {
         ${live?.source === 'stand-in' ? html`<span class="status none" data-tip="term.live-lane" data-tip-value="The live analyser (engine §13.1) isn't available yet; the SPL figures come from the input meter, unweighted.">stand-in</span>` : null}
         <span class="dim" data-tip="term.context-lane" tabindex="0">context: ${ctx ? ctx.label : 'none'}</span>
         <span class="spacer"></span>
-        <button type="button" class="btn quiet small" aria-label=${size === 'strip' ? 'Normal size' : 'Strip size'} data-tip="ctl.dock-size" onClick=${() => setSize(size === 'strip' ? 'normal' : 'strip')}>${size === 'strip' ? '▔' : '▁'}</button>
+        ${stage ? null : html`<button type="button" class="btn quiet small" aria-label=${size === 'strip' ? 'Normal size' : 'Strip size'} data-tip="ctl.dock-size" onClick=${() => setSize(size === 'strip' ? 'normal' : 'strip')}>${size === 'strip' ? '▔' : '▁'}</button>`}
       </div>
       ${size !== 'strip' ? html`<div class="dock-lanes">
         <div class="live-lane">${open && look === 'colour' ? html`<${ColourSpectrum} open=${open} liveGen=${liveGen} splOffsetDb=${splAxis ? splAxis.offsetCalibratedDb : null} unitName=${!splAxis ? 'dBFS' : splAxis.status === 'verified' ? 'dB SPL' : '≈ dB SPL'} />` : open && livePanels.length ? html`<${PlotStack} panels=${livePanels} xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${false} syncKey="dock" heading="Live lane" testid="dock-live" />`

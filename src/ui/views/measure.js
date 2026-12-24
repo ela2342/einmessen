@@ -323,7 +323,9 @@ export function RemeasureButton() {
   if (!session.positions.length) return null;
   const running = meas.phase === 'countdown' || meas.phase === 'playing' || meas.phase === 'analysing';
   const err = p ? meas.errors[p.id] : null;
-  const label = html`Re-measure ${p ? p.id : '—'} · ${chans.map((c) => c.name).join(' ')} · <span class="num">${num(session.setup.levelDbfsRms, 0)}</span> dBFS · <span class="num">${durS !== null ? Math.round(durS) : '—'}</span> s`;
+  // team-lead: "Re-measure" only for a position that already has a take; otherwise the same "Measure P{n}" as Measure's own start
+  const measured = !!p && Object.values(store.get().measurements || {}).some((m) => m.positionId === p.id);
+  const label = html`${measured ? 'Re-measure' : 'Measure'} ${p ? p.id : '—'} · ${chans.map((c) => c.name).join(' ')} · <span class="num">${num(session.setup.levelDbfsRms, 0)}</span> dBFS · <span class="num">${durS !== null ? Math.round(durS) : '—'}</span> s`;
   const frac = meas.progress && meas.progress.totalS > 0 && Number.isFinite(meas.progress.elapsedS) ? Math.min(1, meas.progress.elapsedS / meas.progress.totalS) : null;
   return html`<div class="dash-remeasure panel-pad" data-testid="dash-remeasure" data-phase=${meas.phase}>
     ${running ? html`<div class="small" role="status"><span class="live-dot" aria-hidden="true">●</span> ${meas.phase === 'analysing' ? 'Analysing' : meas.phase === 'countdown' ? 'Starting' : 'Measuring'} ${p ? p.id : ''}
