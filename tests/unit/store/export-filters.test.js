@@ -162,3 +162,16 @@ test('architect §6: the export fingerprint ignores the generator block (a new r
   assert.equal(a.meta.designFingerprint, b.meta.designFingerprint);
   assert.notDeepEqual(a.meta.generator, b.meta.generator);
 });
+
+test('D-065 black box: the feed lines name outputs/channels, never driver ids; F-87a make-up "not proposed"', () => {
+  const design = { result: { filters: [{ role: 'drv-1', driver: 'drv-1', out: 0, sampleRate: 48000 }, { role: 'drv-2', driver: 'drv-2', out: 1, sampleRate: 48000 }], routing: { summing: [] },
+    makeupDb: null, warnings: [{ code: 'makeup-implausible', message: 'x' }] } };
+  const lines = gainsStatement(design, { setup: { channels: [] } }).playbackMustProvide;
+  const feeds = lines.filter((l) => l.kind === 'routing').map((l) => l.text);
+  assert.deepEqual(feeds, ['Feed Output 1 with its own channel from your playback system.', 'Feed Output 2 with its own channel from your playback system.']);
+  assert.ok(feeds.every((t) => !/drv-/.test(t)));
+  const named = gainsStatement(design, { setup: { channels: [{ out: 0, name: 'Main L' }], outputNames: { 1: 'Main R amp' } } }).playbackMustProvide.filter((l) => l.kind === 'routing').map((l) => l.text);
+  assert.deepEqual(named, ['Feed Main L with its own channel from your playback system.', 'Feed Main R amp with its own channel from your playback system.']);
+  const mk = lines.find((l) => l.kind === 'makeup');
+  assert.equal(mk.gainDb, null); assert.equal(mk.text, 'Make-up gain: none proposed. The filters would lower the midrange by more than 12 dB; check the levels of the outputs before adding gain by hand.');
+});

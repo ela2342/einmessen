@@ -117,3 +117,10 @@ test('ux-spec v1.84 §5.6: a ladder top lowered by the power limit says so per d
     'ⓘ Top L High went only up to −27.3 dBFS: its power limit (a quarter of its rated power, from the approved reference chain).');
   assert.equal(ladderLimitedText({}, 'x'), null);
 });
+
+test('F-87a makeup-implausible: the card text with the dB from the engine message; Open Analyze', async () => {
+  const { designIssue } = await import('../../../src/ui/issue-texts.js');
+  const t = designIssue('makeup-implausible: the make-up would be +14.3 dB; the levels of the outputs differ too much', { nameOf: (d) => d });
+  assert.match(t.text, /^No make-up gain proposed: the filters would make the system about 14 dB quieter in the midrange/);
+  assert.equal(t.action.kind, 'analyze');
+});
