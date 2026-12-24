@@ -119,7 +119,7 @@ test('firstSentences: sentences starting with "+6 dB" or the lower-case product 
 });
 
 // D-054 batch 2: groups whose ctl.* / status.* / nav.* entries moved into the glossary (§3.3), one per UX sync
-const MIGRATED_GROUPS = ['Analysis', 'Safety and level', 'Devices and calibration', 'Measurement method', 'App', 'Design', 'Live analysis'];   // v1.67: Design + Live analysis (complete, incl. term.spl)
+const MIGRATED_GROUPS = GROUPS;   // v1.69: batch 2 complete, every group migrated
 
 test('migrated glossary groups (D-054 batch 2): short starts with the title, a why line, learn 200–900 characters', () => {
   for (const [k, t] of Object.entries(GLOSSARY)) {

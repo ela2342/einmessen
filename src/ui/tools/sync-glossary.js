@@ -52,6 +52,18 @@ export function buildGlossary(md) {
   return { groups, entries: entries.map(([k, e]) => [k, learn.has(k) ? { ...e, ...learn.get(k) } : e]) };
 }
 
+/** §3.9.1 → [[value label, source line]] (verbatim; the tooltip's third part, filled with the actual number at runtime). */
+export function parseSources(md) {
+  const sec = section(md, /^#### 3\.9\.1 /m, /^#### 3\.9\.2 |^### 3\.10 /m);
+  const out = [];
+  for (const line of sec.split('\n')) {
+    const m = /^\| (.+?) \| (.+) \|$/.exec(line);
+    if (!m || m[1] === 'Value (where shown)' || /^-+$/.test(m[1].replace(/\|/g, '').trim())) continue;
+    out.push([m[1], m[2]]);
+  }
+  return out;
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { entries, groups } = buildGlossary(readFileSync(join(ROOT, 'docs/ux-spec.md'), 'utf8'));
   const p = join(ROOT, 'src/ui/tips.js');
@@ -61,5 +73,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   s = s.slice(0, a) + entries.map(([k, e]) => `  ${JSON.stringify(k)}: ${JSON.stringify(e)},\n`).join('') + s.slice(b);
   s = s.replace(/export const GROUPS = \[[^\]]*\];/, `export const GROUPS = ${JSON.stringify([...new Set([...groups, 'App'])])   /* App: UI_TIPS group; the spec has its own App heading since v1.43 */};`);
   writeFileSync(p, s);
+  const src = parseSources(readFileSync(join(ROOT, 'docs/ux-spec.md'), 'utf8'));
+  writeFileSync(join(ROOT, 'src/ui/sources.js'), `// GENERATED from docs/ux-spec.md §3.9.1 by src/ui/tools/sync-glossary.js: do not edit by hand (tests/unit/ui/sources.test.js).\n`
+    + `// The tooltip's third part (§3.9): where a displayed number comes from. Keyed by the spec's "Value (where shown)" column.\n`
+    + `export const SOURCE_LINES = {\n${src.map(([k, v]) => `  ${JSON.stringify(k)}: ${JSON.stringify(v)},\n`).join('')}};\n`);
+  console.log(`sources: ${src.length} lines → src/ui/sources.js`);
   console.log(`glossary: ${entries.length} entries (${entries.filter(([, e]) => e.learn).length} with learn), ${groups.length} groups → src/ui/tips.js`);
 }
