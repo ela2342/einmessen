@@ -84,7 +84,7 @@ export function summarize(m) {
     take: Number.isInteger(m.take) && m.take >= 1 ? m.take : 1,   // US-011: read-time default (stored records without take = take 1)
     // D-047 + the fields contracts takeState needs (rate, driver/out per channel, the recorded chain gains)
     verification: m.analysis?.verification ?? null, verificationReasons: m.analysis?.verificationReasons ?? [],
-    plan: m.plan ? { channels: (m.plan.channels || []).map((c) => ({ out: c.out, chainGainDb: c.chainGainDb })) } : null,
+    plan: m.plan ? { stimulusVersion: m.plan.stimulusVersion ?? null, channels: (m.plan.channels || []).map((c) => ({ out: c.out, chainGainDb: c.chainGainDb })) } : null,
     engineVersion: m.analysis?.engineVersion ?? null, driftPpm: m.analysis?.driftPpm ?? null,
     pinned: !!m.pinned, hasRecording: !!m.recording,   // US-011: Pin take keeps the raw recording of a superseded take
     channels: (m.channels || []).map((c) => ({ out: c.out, role: c.role, kind: c.kind, grade: c.quality?.grade ?? null, q10Db: c.quality?.q10Db ?? null,

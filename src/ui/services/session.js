@@ -7,7 +7,8 @@ import { hhmm } from '../format.js';
 import { summarize } from './measure.js';
 import { channelProblems } from '../state/selectors.js';
 
-export const APP_VERSION = '0.1.0';
+import { APP_VERSION, gitInfo } from '../version.js';   // architecture §6: the one definition
+export { APP_VERSION };
 const SAVE_DEBOUNCE_MS = 400;
 
 export function newId() { return globalThis.crypto.randomUUID(); }
@@ -148,7 +149,7 @@ export function createSessionService({ store, db, toast, download, onOpened = ()
     if (!s) return;
     await saveNow();
     const all = await db.loadSession(s.id);
-    const { blob, name } = await exportSession(all, { includeRecordings });
+    const { blob, name } = await exportSession(all, { includeRecordings, appVersion: APP_VERSION, ...(await gitInfo()) });
     download(blob, name);
     toast(`Saved ${name}`);
   }

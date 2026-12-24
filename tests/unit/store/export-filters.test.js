@@ -45,6 +45,10 @@ test('group layout: one WAV per Setup group (output order), bit-identical taps, 
   assert.deepEqual(bits(mains.channels[1]), bits(d.result.filters[1].taps), 'ch2 = R');
   const m = JSON.parse(new TextDecoder().decode(z.get('meta.json')));
   assert.equal(m.template, 'dj'); assert.equal(m.sampleRate, 48000); assert.match(m.designFingerprint, /^[0-9a-f]{64}$/);
+  assert.deepEqual(m.generator, { app: 'einmessen', appVersion: '0.1.0', gitCommit: null, gitDirty: null, designVersion: d.result.designVersion ?? null, engineVersions: [], stimulusVersions: [] }, 'architecture §6, replaces appVersion');
+  assert.equal(m.appVersion, undefined);
+  assert.match(new TextDecoder().decode(z.get('README.txt')), /Made with einmessen 0\.1\.0;/);
+  assert.match(new TextDecoder().decode(z.get('README.txt')), /Measured at trim Sub −2\.0 dB \(for information; the filters don't assume it\)\./);
   assert.deepEqual(m.latencyMs, { 0: 600, 1: 600, 2: 600.917 });
   assert.equal(m.files[0].group, 'Mains'); assert.match(m.files[0].sha256, /^[0-9a-f]{64}$/);
   assert.deepEqual(m.files[0].channels.map((c) => [c.index, c.driverId, c.driverName, c.out]), [[1, '0', 'L', 0], [2, '1', 'R', 1]]);
@@ -66,7 +70,8 @@ test('generic gains: routing (shared driver: sum vs average, +6.02 dB), makeup, 
   assert.ok(Math.abs(subR.gainDb - 6.0206) < 1e-3); assert.match(subR.text, /averages its 2 inputs.*\+6\.02 dB/);
   assert.equal(gainsStatement(design(), session, { subFeed: 'sum' }).playbackMustProvide.find((x) => x.driverId === '2').gainDb, 0);
   const chainSub = g.playbackMustProvide.find((x) => x.kind === 'chain' && x.driverId === '2');
-  assert.equal(chainSub.gainDb, -25); assert.equal(chainSub.trimDb, -2);
+  assert.equal(chainSub.gainDb, -25); assert.equal(chainSub.trimDb, undefined, 'architect §13.4: the trim is no filter assumption'); assert.doesNotMatch(chainSub.text, /trim/);
+  assert.equal(g.playbackMustProvide.find((x) => x.kind === 'chain' && x.driverId === '3'), undefined, 'no chain gain → no chain entry');
   assert.throws(() => gainsStatement(design(), session), (e) => e.code === 'sub-feed-required', 'no silent default');
   const mainsOnly = design({ filters: [filt(0, 'L', 1, 100), filt(1, 'R', 2, 100)] });
   assert.equal(sharedDrivers(mainsOnly, session).length, 0);
@@ -148,4 +153,12 @@ test('BUG-043: a pre-topology design without routing is marked routingSource ass
   const r2 = await buildFilterZip(d2, { session, measurements, appVersion: '0.1.0', subFeed: 'average', date: new Date('2026-12-22T14:00:00Z'), newId: () => 'E2' });
   assert.equal(r2.meta.routingSource, 'topology');
   assert.doesNotMatch(new TextDecoder().decode(readZip(await r2.blob.arrayBuffer()).get('README.txt')), /assumed-legacy/);
+});
+
+test('architect §6: the export fingerprint ignores the generator block (a new release or commit never makes an unchanged design look stale)', async () => {
+  const opts = { session, measurements, subFeed: 'average', date: new Date('2026-12-22T14:00:00Z'), newId: () => 'E1' };
+  const a = await buildFilterZip(design(), { ...opts, appVersion: '0.1.0', gitCommit: 'aaa', gitDirty: false });
+  const b = await buildFilterZip(design(), { ...opts, appVersion: '0.2.0', gitCommit: 'bbb', gitDirty: true });
+  assert.equal(a.meta.designFingerprint, b.meta.designFingerprint);
+  assert.notDeepEqual(a.meta.generator, b.meta.generator);
 });

@@ -189,3 +189,15 @@ test('US-011 / D-047: positions[].activeTakeId and measurementOverrides KEYS are
   assert.deepEqual(back.designs[0].params.measurementOverrides, { [m.M1]: { useUnverified: true }, M2: { useUnverified: false } });
   assert.deepEqual(back.designs[0].result.params.measurementOverrides, { [m.M1]: { useUnverified: true } });
 });
+
+test('architecture §6: session.json carries the generator block (versions over all designs and measurements)', async () => {
+  const { readZip } = await import('../../../src/store/zip.js');
+  const data = fixture();
+  data.designs = (data.designs || []).map((d, i) => ({ ...d, result: { ...(d.result || {}), designVersion: `d${i}` } }));
+  const { blob } = await exportSession(data, { appVersion: '0.1.0', gitCommit: 'abc1234' });
+  const doc = JSON.parse(new TextDecoder().decode(readZip(await blob.arrayBuffer()).get('session.json')));
+  assert.equal(doc.generator.app, 'einmessen'); assert.equal(doc.generator.appVersion, '0.1.0'); assert.equal(doc.generator.gitCommit, 'abc1234');
+  assert.ok(Array.isArray(doc.generator.engineVersions) && Array.isArray(doc.generator.stimulusVersions));
+  const { blob: b2 } = await exportSession(data);
+  assert.equal(JSON.parse(new TextDecoder().decode(readZip(await b2.arrayBuffer()).get('session.json'))).generator.gitCommit, null);
+});

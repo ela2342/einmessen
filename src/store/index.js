@@ -4,3 +4,4 @@ export { exportSession, importSession, CodecError, SESSION_FORMAT, SESSION_FORMA
 export { encodeWavFloat32, decodeWav, WavError } from './wav.js';
 export { writeZip, readZip, crc32, ZipError } from './zip.js';
 export { buildFilterZip, buildMeta, buildReadme, planFiles, gainsStatement, sharedDrivers, driversOf, validateTaps, SUB_FEED, PLAYBACK_CONDITIONS, SAFETY_NOTE, LAYOUTS, ExportError, FILTER_FORMAT, FILTER_FORMAT_VERSION } from './export-filters.js';
+export { generatorBlock, generatorText } from './provenance.js';

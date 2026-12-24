@@ -6,7 +6,7 @@ import { useState, useMemo, useEffect } from 'preact/hooks';
 import { useStore, services, store, toast, download } from '../context.js';
 import { Button, Empty, Msg } from '../components/ui.js';
 import { buildFilterZip, buildMeta, planFiles, sharedDrivers, gainsStatement, SUB_FEED, SAFETY_NOTE } from '../../store/index.js';
-import { APP_VERSION } from '../services/session.js';
+import { APP_VERSION, gitInfo } from '../version.js';   // architecture §6 provenance
 import { int, bytes, ms as fmtMs, num } from '../format.js';
 
 const plain = (k, v) => (ArrayBuffer.isView(v) ? `[${v.length} values]` : v);
@@ -113,7 +113,7 @@ function ExportMain() {
     setBusy(true); setErr(null);
     try {
       for (const d of chosen) {
-        const { blob, name, files, record } = await buildFilterZip(d, { ...ctx, layout, subFeed, appVersion: APP_VERSION });
+        const { blob, name, files, record } = await buildFilterZip(d, { ...ctx, layout, subFeed, appVersion: APP_VERSION, ...(await gitInfo()) });
         download(blob, name);
         if (services.db) await services.db.exports.put(record);   // export record (architecture §13.4)
         store.set((s) => ({ ...s, ui: { ...s.ui, exportTick: (s.ui.exportTick || 0) + 1 } }));   // dashboard export line refreshes

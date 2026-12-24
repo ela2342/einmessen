@@ -12,6 +12,7 @@ import { writeZip } from './zip.js';
 import { safeName } from './codec.js';
 import { stripDiagnostics } from './strip.js';
 import { SAMPLE_RATES } from '../contracts/constants.js';
+import { generatorBlock, generatorText } from './provenance.js';
 
 const plainArrays = (k, v) => (ArrayBuffer.isView(v) ? Array.from(v) : v);
 
@@ -179,8 +180,9 @@ export function gainsStatement(design, session, { subFeed = null, files = null }
     out.push({ kind: 'makeup', gainDb: r.makeupDb, text: 'Make-up gain proposal, the same for all drivers of this system (level change 500 Hz–2 kHz, rounded to 0.5 dB). Not applied in the files (cut only, D-002).' });
   }
   for (const d of drivers) {
-    if (d.chainGainDb === null && !d.trimDb) continue;
-    out.push({ kind: 'chain', driverId: d.driverId, gainDb: d.chainGainDb, trimDb: d.trimDb, text: `${d.driverName}: the filters assume the measurement-time chain gain${d.chainGainDb !== null ? ` of ${d.chainGainDb} dB` : ''}${d.trimDb ? ` and a trim of ${d.trimDb} dB` : ''}. Keep the relation between drivers exactly.` });
+    // architect §13.4/§6: the filters assume the playback chain (chainGainDb), never the measurement-time trim (divided out of H)
+    if (d.chainGainDb === null || d.chainGainDb === undefined) continue;
+    out.push({ kind: 'chain', driverId: d.driverId, gainDb: d.chainGainDb, text: `${d.driverName}: the filters assume the measurement-time chain gain of ${d.chainGainDb} dB. Keep the relation between drivers exactly.` });
   }
   const rate = r.filters[0]?.sampleRate;
   out.push({ kind: 'rate', text: `Your playback system must run at ${rate} Hz.` });
@@ -197,7 +199,7 @@ function designCal(used, loaded) {
   return { name: same ? loaded.name ?? null : null, serial: same ? loaded.serial ?? null : null, sha256: used.sha256 ?? (same ? loaded.sha256 : null) ?? null };
 }
 
-export function buildMeta(design, { session, measurements = [], micCal = null, layout = 'group', subFeed, appVersion, createdAt = new Date(), fileInfo = null, designFingerprint = null, notes = [] } = {}) {
+export function buildMeta(design, { session, measurements = [], micCal = null, layout = 'group', subFeed, appVersion, gitCommit = null, gitDirty = null, createdAt = new Date(), fileInfo = null, designFingerprint = null, notes = [] } = {}) {
   const r = design.result;
   const { variant, files } = planFiles(design, { layout, session });
   const drivers = driversOf(design, session);
@@ -209,14 +211,16 @@ export function buildMeta(design, { session, measurements = [], micCal = null, l
       preDelaySamples: d.f.preDelaySamples, extraDelaySamples: d.f.extraDelaySamples ?? 0, latencyMs: lat[d.driverId] })) }));
   const latMax = r.latencyMaxMs ?? Math.max(...Object.values(lat));
   return {
-    format: FILTER_FORMAT, formatVersion: FILTER_FORMAT_VERSION, appVersion: appVersion ?? null,
+    format: FILTER_FORMAT, formatVersion: FILTER_FORMAT_VERSION,
+    // architecture §6: replaces the bare appVersion; versions over the measurements this design used
+    generator: generatorBlock({ appVersion, gitCommit, gitDirty, designs: [design], measurements: measurements.filter((m) => ids.has(m.id)) }),
     variant, label: design.label ?? null, template: design.template ?? r.params?.preset ?? null,
     createdAt: createdAt.toISOString(), designedAt: r.createdAt ?? null,
     session: session ? { id: session.id, name: session.name } : null,
     sampleRate: r.filters[0].sampleRate, designFingerprint,
     latencyMs: lat, latencyMaxMs: latMax,
     files: metaFiles,
-    topology: { drivers: drivers.map((d) => ({ driverId: d.driverId, name: d.driverName, group: d.group, out: d.out, kind: d.kind })),
+    topology: { drivers: drivers.map((d) => ({ driverId: d.driverId, name: d.driverName, group: d.group, out: d.out, kind: d.kind, trimDb: d.trimDb ?? 0 })),   // trimDb: information only
       source: r.routing ? 'design' : 'setup.channels' },
     routingSource: routingSourceOf(design),
     gains: gainsStatement(design, session, { subFeed, files: metaFiles }),
@@ -241,7 +245,9 @@ export function buildReadme(meta) {
   const L = [];
   L.push(`einmessen filter set: ${meta.label || meta.variant}${meta.template ? ` (template ${meta.template})` : ''}`);
   if (meta.session) L.push(`Session: ${meta.session.name}`);
-  L.push(`Exported: ${meta.createdAt}`, `Sample rate: ${meta.sampleRate} Hz`, '');
+  L.push(`Exported: ${meta.createdAt}`, `Sample rate: ${meta.sampleRate} Hz`);
+  if (meta.generator) L.push(generatorText(meta.generator));
+  L.push('');
   L.push('Files (WAV, IEEE float 32-bit, no normalisation):');
   for (const f of meta.files) L.push(`  ${f.name}  ${f.channels.map((c) => `ch${c.index} ${c.driverName}`).join(', ')}, ${f.lengthSamples} taps`);
   const dn = (k) => (meta.topology?.drivers || []).find((d) => d.driverId === k)?.name || k;   // names, never driver ids (§11.2)
@@ -254,6 +260,8 @@ export function buildReadme(meta) {
   L.push('', 'Your playback system must provide:');
   for (const g of meta.gains.playbackMustProvide) L.push(`  - ${g.text}${g.gainDb ? ` (${f2(g.gainDb, 2)} dB)` : ''}`);
   if (meta.routingSource === 'assumed-legacy') L.push('  ! routingSource: assumed-legacy. This design is older than the speakers & routing model, so the feeds above are ASSUMED from the channel map (every main also feeds the sub). Check them against your playback system, or re-design the variant.');
+  const trimmed = (meta.topology?.drivers || []).filter((d) => d.trimDb);
+  if (trimmed.length) L.push(`Measured at trim ${trimmed.map((d) => `${d.name} ${f2(d.trimDb, 1)} dB`).join(', ')} (for information; the filters don't assume it).`);
   L.push('', `SAFETY: ${meta.safetyNote}`, '', 'Conditions:');
   for (const c of meta.conditions) L.push(`  - ${c}`);
   for (const n of meta.notes || []) L.push(`Note${n.group ? ` (${n.group})` : ''}: ${n.text}`);
@@ -268,7 +276,7 @@ export function buildReadme(meta) {
  * Build the zip for one variant. Throws ExportError('cut-only') unless checks.cutOnlyPass AND the tap re-validation pass.
  * @returns {Promise<{ blob, name, files: string[], meta, record }>}  record = the §13.4 export record (to be stored by the caller)
  */
-export async function buildFilterZip(designIn, { session, measurements = [], micCal = null, layout = 'group', subFeed, appVersion, notes = [], date = new Date(), newId = () => globalThis.crypto.randomUUID() } = {}) {
+export async function buildFilterZip(designIn, { session, measurements = [], micCal = null, layout = 'group', subFeed, appVersion, gitCommit = null, gitDirty = null, notes = [], date = new Date(), newId = () => globalThis.crypto.randomUUID() } = {}) {
   const design = stripDiagnostics(designIn);
   const r = design?.result;
   if (!r) throw new ExportError('no-result', 'This variant hasn\'t been computed yet.');
@@ -289,8 +297,10 @@ export async function buildFilterZip(designIn, { session, measurements = [], mic
     wavs.push({ name: fl.name, data: blob, sha256: await sha256Hex(await blob.arrayBuffer()) });
   }
   const fileInfo = wavs.map((w) => ({ name: w.name, sha256: w.sha256 }));
-  const meta0 = buildMeta(design, { session, measurements, micCal, layout, subFeed, appVersion, createdAt: date, fileInfo, notes });
-  const designFingerprint = await sha256Hex(new TextEncoder().encode(fileInfo.map((f) => f.sha256).join(',') + JSON.stringify({ ...meta0, createdAt: null }, plainArrays)));
+  const meta0 = buildMeta(design, { session, measurements, micCal, layout, subFeed, appVersion, gitCommit, gitDirty, createdAt: date, fileInfo, notes });
+  // architect §6: the fingerprint answers "is this the current design?": the generator block (app/code/method versions)
+  // stays out of it, like createdAt, so a new release never makes exports of an unchanged design look stale
+  const designFingerprint = await sha256Hex(new TextEncoder().encode(fileInfo.map((f) => f.sha256).join(',') + JSON.stringify({ ...meta0, createdAt: null, generator: null }, plainArrays)));
   const meta = { ...meta0, designFingerprint };
   const entries = [...wavs.map((w) => ({ name: w.name, data: w.data })), { name: 'meta.json', data: JSON.stringify(meta, plainArrays, 2) + '\n' }, { name: 'README.txt', data: buildReadme(meta) }];
   const blob = await writeZip(entries, { date });

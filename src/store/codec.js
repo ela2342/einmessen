@@ -6,6 +6,7 @@
 
 import { writeZip, readZip } from './zip.js';
 import { stripDiagnostics } from './strip.js';
+import { generatorBlock } from './provenance.js';
 import { ID_REFERENCES, validateSession, validateMicCal, validateTrace, remapKeyRefs } from '../contracts/session.js';
 import { validateMeasurement } from '../contracts/measurement.js';
 
@@ -62,10 +63,10 @@ function toLittleEndianBytes(ta) {
 
 /**
  * @param {{ session, measurements?: object[], designs?: object[], micCals?: object[], profiles?: object[] }} data
- * @param {{ includeRecordings?: boolean, date?: Date }} [opts]
+ * @param {{ includeRecordings?: boolean, date?: Date, appVersion?: string|null, gitCommit?: string|null }} [opts]
  * @returns {Promise<{ blob: Blob, name: string, arrays: number }>}
  */
-export async function exportSession(data, { includeRecordings = true, date = new Date() } = {}) {
+export async function exportSession(data, { includeRecordings = true, date = new Date(), appVersion = null, gitCommit = null, gitDirty = null } = {}) {
   if (!data || !data.session || !data.session.id) throw new CodecError('no-session', 'nothing to export: no session');
   let measurements = data.measurements || [];
   if (!includeRecordings) measurements = measurements.map((m) => ({ ...m, recording: null }));
@@ -74,6 +75,7 @@ export async function exportSession(data, { includeRecordings = true, date = new
     format: SESSION_FORMAT,
     formatVersion: SESSION_FORMAT_VERSION,
     exportedAt: date.toISOString(),
+    generator: generatorBlock({ appVersion, gitCommit, gitDirty, designs: data.designs || [], measurements: data.measurements || [] }),   // architecture §6
     session: data.session,
     measurements,
     designs: (data.designs || []).map(stripDiagnostics),
