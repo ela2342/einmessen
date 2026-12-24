@@ -3,7 +3,9 @@
 // MessagePort → engine (worker), never through a buffer on the main thread.
 
 import { programFromPlan, SafetyError } from './io/adapter.js';
-import { isLadderHandle, plannedPreamble } from './ladder.js';
+import { isLadderHandle, plannedPreamble, measurementReference } from './ladder.js';
+import { startPositionWatch, chainChangedCheck } from './position-watch.js';
+import { COHERENT_TRIP_REASONS } from './io/gate-constants.js';
 import { timeline } from './stimulus.js';
 import { stimulusSpectrum } from './interim.js';
 
@@ -72,8 +74,12 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
     playback?.stop();
     abortCtl.abort();
     try { cap?.end?.(); } catch { /* already ended */ }              // CL-1 (AD §41): no worklet stream left running
+    try { watch?.cancel(); } catch { /* ended */ }
   };
-  const offErr = adapter.on('error', (e) => abort(e?.code ?? 'aborted', e?.message ?? 'adapter error'));
+  let posTrip = null, watch = null, refs = null;
+  // E-94 v1.95: a coherent (c) stop of the position check / PS-1 aborts with its own code
+  const offErr = adapter.on('error', (e) => (e?.code === 'watchdog-tripped' && COHERENT_TRIP_REASONS.includes(e?.reason)
+    ? abort(e.reason, posTrip?.message ?? e.message ?? e.reason) : abort(e?.code ?? 'aborted', e?.message ?? 'adapter error')));
   const onAbort = () => abort('aborted', 'stopped by the user');
   signal?.addEventListener('abort', onAbort, { once: true });
   let progressTimer = null;
@@ -87,6 +93,10 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
     cap = adapter.capture(capStart, capFrames + preamble, port2);   // ≥ 0.3 s ahead (CAPTURE_LEAD_S)
     playback = adapter.play(program, { startFrame: f0, ladder });   // governor + WD-1 expectation; may throw → abort below
     if ((playback.preambleFrames ?? 0) !== preamble) throw Object.assign(new Error(`internal: planned preamble ${preamble} ≠ played ${playback.preambleFrames}`), { code: 'internal' });
+    // E-94 v1.94/v1.95: the coherent position check + PS-1 (real time, through the adapter's latched (c) trip path)
+    try { refs = measurementReference(ladder, adapter); } catch { refs = null; }   // play() has validated the handle already
+    if (refs) watch = startPositionWatch({ adapter, refs, program, playback, startFrame: f0,
+      onTrip: (reason, message) => { posTrip = { reason, message }; if (!adapter.tripCoherent?.(reason, message)) abort(reason, message); } });
     const total = (capFrames + preamble) / fs;
     onProgress({ phase: 'playing', elapsedS: 0, totalS: total, preambleS: preamble / fs });
     progressTimer = setInterval(() => {
@@ -110,6 +120,26 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
     const m = await client.analyse(recording, plan, { meta: fullMeta, testHooks, signal,
       onProgress: (p) => onProgress({ phase: 'analysing', pass: p.pass }) });
     if (signal?.aborted) return abortedMeasurement(plan, 'aborted', 'stopped during analysis', fullMeta);
+    // E-94: the position check's outcome (info codes) and the post-hoc 'chain-changed-since-ladder' check
+    const pos = watch ? await watch.result : null;
+    if (m.analysis && pos?.evaluated) {
+      m.analysis.positionCheck = pos.perOut;
+      for (const i of pos.infos) if (i.code !== 'position-tightened' && !m.analysis.warnings.includes(i.code)) m.analysis.warnings.push(i.code);
+      const t = pos.infos.find((i) => i.code === 'position-tightened');
+      if (t) m.analysis.positionTightenedDb = t.lowerDb;                // PC-1: rule (c) was tightened for the rest of the run
+    }
+    if (m.status === 'ok' && refs && m.analysis) {
+      // AD §96: the ladder handle records where it ran (runLevelLadder meta.positionId); an explicit flag still wins
+      const lp = refs.ladderPositionId ?? null;
+      const atLadderPosition = meta.atLadderPosition ?? (lp !== null ? meta.positionId === lp : meta.positionId == null);
+      const cc = chainChangedCheck({ recording, program, refs, prerollFrames: tl.preroll, atLadderPosition });
+      m.analysis.chainCheck = cc.perOut;
+      if (cc.quieter.length && !m.analysis.warnings.includes('chain-quieter-than-ladder')) m.analysis.warnings.push('chain-quieter-than-ladder');
+      if (cc.louder.length) {
+        m.status = 'invalid'; m.analysis.errors.push('chain-changed-since-ladder');
+        (m.analysis.errorMessages ??= []).push(`output(s) ${cc.louder.map((o) => o + 1).join(', ')} ${cc.louder.length > 1 ? 'are' : 'is'} louder at the mic than the level check predicted (${cc.louder.map((o) => `+${cc.perOut[o].deltaDb.toFixed(1)} dB`).join(', ')}): the chain changed since the level check; run the level check again`);
+      }
+    }
     let peak = 0; for (let i = 0; i < recording.length; i++) { const a = Math.abs(recording[i]); if (a > peak) peak = a; }
     m.capture = { ...capMeta, peakDbfs: 20 * Math.log10(Math.max(peak, 1e-12)), clipped: peak >= 0.99 };
     const micRate = info.inputSettings?.sampleRate;                  // E-16 v1.9

@@ -408,6 +408,31 @@ export const topologyErrors = (issues) => issues.filter((i) => i.severity === 'e
 
 /** The legacy design presets' edge values. */
 export const LEGACY_EDGES = Object.freeze({ xoHz: 200, xoOrder: 4, hpHz: 22, hpOrder: 8 });
+
+/** D-065 / AD §92 BB-1 (architecture §3.1): the cap of an output without a speaker description (the unattested region). */
+export const BLACK_BOX_CAP_DBFS = -35;
+/**
+ * D-065 (architecture §3.1/§4.2): the BLACK-BOX topology — what arm() gets without a user speaker setup. One input and
+ * one full-range driver per SELECTED output (ids drv-{out+1}, in-{out+1}, spk-{out+1}), open band edges, routes 1:1, no
+ * edges, no protection data; every driver is marked blackBox: true (BB-1: such outputs are capped at ≤ −35 dBFS RMS until
+ * a speaker description exists). channels: [{ out, name? }] or [out]. An empty selection gives an empty topology, which
+ * the governor refuses ('no-outputs-selected').
+ */
+export function blackBoxTopology(channels = []) {
+  const list = channels.map((c) => (typeof c === 'number' ? { out: c } : c)).filter((c) => Number.isInteger(c?.out) && c.out >= 0);
+  const seen = new Set(), t = { inputs: [], speakers: [], drivers: [], edges: [], routes: [], timingRefDriver: '' };
+  for (const c of list) {
+    if (seen.has(c.out)) continue;
+    seen.add(c.out);
+    const n = c.name || `Out ${c.out + 1}`, id = `drv-${c.out + 1}`, inId = `in-${c.out + 1}`;
+    t.inputs.push({ id: inId, name: n, refDriver: id });
+    t.drivers.push({ id, name: n, out: c.out, way: 'full', protectionHpHz: null, band: { low: null, high: null }, trimDb: 0, group: 'Outputs', blackBox: true });
+    t.speakers.push({ id: `spk-${c.out + 1}`, name: n, kind: 'full', drivers: [id] });
+    t.routes.push({ input: inId, driver: id, gainDb: 0 });
+  }
+  t.timingRefDriver = t.drivers[0]?.id ?? '';
+  return t;
+}
 const LEGACY_PHASES = Object.freeze({ xoPhase: 'zero', hpPhase: 'minimum' });
 
 /** THE legacy driver id: `drv-{out+1}`, from the output only (a rename never orphans measurements or designs). */

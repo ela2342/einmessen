@@ -48,6 +48,17 @@ export class Watchdog {
    * step handle), while our speaker doesn't dominate the mic (not present, or coherent m < +10 dB). Rules (a)/(b)/(d) never.
    */
   suspendRelative(on) { this.relSuspended = !!on; }
+  /**
+   * E-94 v1.93 PC-1 (AD): a quieter measurement position lowers the SIGNAL part of the env-mode (c) expectation by db
+   * (> 0) for the rest of the program — tighten only (a smaller value never raises it again), the room-p95 floor (BR-2)
+   * stays. Other modes: no effect. → the active lowering (dB).
+   */
+  lowerSignalExpectation(db) {
+    if (!this.env || this.env.mode !== 'env' || !(Number.isFinite(db) && db > 0)) return this.env?.sigLowerDb ?? 0;
+    const d = Math.min(db, 60);
+    if (d > (this.env.sigLowerDb ?? 0)) { this.env.sigLowerDb = d; this.env.sigMs0 ??= this.env.sigMs; this.env.sigMs = this.env.sigMs0 * Math.pow(10, -d / 10); }
+    return this.env.sigLowerDb;
+  }
   /** E-93 (AE v1.86–v1.90, AD MP-2/MP-3): tighten (a) peak and (b) RMS by db (0…15) for the session — only ever up; survives arm(). */
   setTightening(db) { if (Number.isFinite(db)) this.tightenDb = Math.max(this.tightenDb, Math.min(15, Math.max(0, db))); }
   hold(atS, db) {

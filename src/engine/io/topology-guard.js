@@ -47,8 +47,9 @@ export function minHpMap(topology, identity = null) {
     let hp;
     try { hp = requiredStimulusHpHz(d, topology); }
     catch (e) { throw new SafetyError(e.code === 'unprotected-hf-driver' ? 'unprotected-hf-driver' : 'topology-invalid', e.message); }
-    const cur = map.get(d.out) ?? { minHp: null, drivers: [] };
+    const cur = map.get(d.out) ?? { minHp: null, drivers: [], blackBox: true };
     cur.drivers.push(d.id);
+    cur.blackBox = cur.blackBox && d.blackBox === true;                 // BB-1: an output is black-box iff ALL its drivers are
     if (hp !== null && (cur.minHp === null || hp > cur.minHp)) cur.minHp = hp;
     map.set(d.out, cur);
   }
@@ -68,6 +69,7 @@ export function riskIncrease(oldMap, newMap, hadTopology) {
     const o = oldMap.get(out);
     if (!o) return `new output ${out + 1}`;
     if ((n.minHp ?? 0) < (o.minHp ?? 0)) return `output ${out + 1}: protection HP lowered (${o.minHp} → ${n.minHp ?? 'none'} Hz)`;
+    if (o.blackBox && !n.blackBox) return `output ${out + 1}: a speaker description replaces the black-box output (its −35 dBFS cap is lifted)`;
   }
   return null;
 }
