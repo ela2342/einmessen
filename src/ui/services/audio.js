@@ -156,6 +156,9 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
       setAudio((x) => ({ ...x, checked: ev && ev.playing ? ev : null }));
       if (ev && ev.playing && ev.chainAttestation && ev.chainAttestation.source === 'operator') setChainCheck(null);   // used by this start
     });
+    // AD HD-1 / HOLD-1 (E-90): the ladder lowered the running program and holds it; the band shows the held level
+    try { a.on && a.on('held', (ev) => setAudio((x) => (x.checked && x.checked.playing && ev ? { ...x, checked: { ...x.checked, held: { levelDbfs: ev.levelDbfs, atFrame: ev.atFrame, outs: ev.outs ? [...ev.outs] : null } } } : x))); }
+    catch { /* adapters without this event */ }
     a.on && a.on('state', (st) => {
       if (st === 'closed') setAudio((x) => (x.checked ? { ...x, checked: null } : x));
       if (st === 'closed' || st === 'suspended' || st === 'interrupted') { stopAll('device'); disarm('audio ' + st); }

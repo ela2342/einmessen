@@ -10,7 +10,7 @@ export class MockSafetyError extends Error {
 const STRICT = Object.freeze({ kind: 'strict', capDbfsRms: -35, channels: [0, 1, 2], signalTypes: ['pink', 'multinoise'], outputLabelPatterns: ['^BlackHole'] });
 
 export function createMockAdapter() {
-  const listeners = { state: new Set(), error: new Set(), devicechange: new Set(), playing: new Set() };
+  const listeners = { state: new Set(), error: new Set(), devicechange: new Set(), playing: new Set(), held: new Set() };
   let open = null, armedKey = null, current = null;
   const emit = (ev, x) => listeners[ev].forEach((cb) => cb(x));
   const governor = {

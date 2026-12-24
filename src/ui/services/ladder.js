@@ -344,14 +344,22 @@ export function bandNow(playing, checked, channels = [], nowFrame = null, fs = 4
   const label0 = playing ? playing.label : (KIND_LABEL[checked.kind] || 'Output');
   if (!live) return { label: label0, levelDbfs: null, perOut: [], outs: [], names: [], roles: [], stepText: null, hpHz: null, checked: false, ramp: null };
   const outs = [...checked.outs];
-  const perOut = outs.map((o) => ({ out: o, name: nameOf(o), levelDbfs: checked.levelDbfsRms[o] }));
-  const lv = perOut.map((x) => x.levelDbfs).filter(Number.isFinite);
+  let perOut = outs.map((o) => ({ out: o, name: nameOf(o), levelDbfs: checked.levelDbfsRms[o] }));
+  let lv = perOut.map((x) => x.levelDbfs).filter(Number.isFinite);
   const st = checked.ladderStep || null;
-  const ramp = rampNow(checked, nowFrame, fs);   // E-70: during the preamble the band shows the level playing now
+  // AD HD-1 (HOLD-1): once the ladder holds a lowered level (from its frame on), every output plays lower by the same gain
+  const h = checked.held && Number.isFinite(checked.held.levelDbfs) && (nowFrame === null || !Number.isFinite(checked.held.atFrame) || nowFrame >= checked.held.atFrame) ? checked.held : null;
+  if (h && lv.length) {
+    const shift = Math.min(0, h.levelDbfs - Math.max(...lv));
+    perOut = perOut.map((x) => ({ ...x, levelDbfs: Number.isFinite(x.levelDbfs) ? x.levelDbfs + shift : x.levelDbfs }));
+    lv = perOut.map((x) => x.levelDbfs).filter(Number.isFinite);
+  }
+  const ramp0 = rampNow(checked, nowFrame, fs);   // E-70: during the preamble the band shows the level playing now
+  const ramp = h ? null : ramp0;                   // a hold ends the ramp display
   return {
     ramp,
     label: st ? `${st.verify ? 'Verify ladder' : 'Level ladder'} ${nameOf(st.out)}` : label0,
-    levelDbfs: ramp ? ramp.levelDbfs : lv.length ? Math.max(...lv) : null, perOut, outs, names: outs.map(nameOf), roles: outs.map(roleOf),
+    levelDbfs: ramp ? ramp.levelDbfs : lv.length ? Math.max(...lv) : null, held: !!h, perOut, outs, names: outs.map(nameOf), roles: outs.map(roleOf),
     stepText: st ? (st.probe ? 'tweeter probe' : `step ${st.index}`) : null, hpHz: st && Number.isFinite(st.hpHz) ? st.hpHz : null, checked: true,
   };
 }

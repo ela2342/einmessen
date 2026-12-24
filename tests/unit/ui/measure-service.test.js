@@ -325,3 +325,34 @@ test('US-011: a re-measure is take 2 (active); the superseded take loses its raw
   assert.equal(rows.get(t3).take, 3);
   await bridge.close();
 });
+
+test('AD HD-1 (HOLD-1): after the ladder lowers and holds, the band shows the held level (from its frame on), every output shifted alike', async () => {
+  const { bandNow } = await import('../../../src/ui/services/ladder.js');
+  const chans = [{ out: 0, name: 'Main L', role: 'L' }, { out: 2, name: 'Sub', role: 'Sub' }];
+  const playing = { kind: 'ladder', label: 'Level ladder', outs: [0, 2], levelDbfs: -30, durationS: 40 };
+  const ck = { playing: true, kind: 'pink-set', outs: [0, 2], levelDbfsRms: { 0: -30, 2: -32 }, ladderStep: { out: null, levelDbfs: -30, index: 4 } };
+  assert.equal(bandNow(playing, ck, chans).levelDbfs, -30);
+  const held = { ...ck, held: { levelDbfs: -31.2, atFrame: 48000, outs: [0, 2] } };
+  assert.equal(bandNow(playing, held, chans, 47000).levelDbfs, -30, 'before the hold frame: unchanged');
+  const b = bandNow(playing, held, chans, 48128);
+  assert.ok(Math.abs(b.levelDbfs + 31.2) < 1e-9); assert.equal(b.held, true); assert.equal(b.ramp, null);
+  assert.deepEqual(b.perOut.map((x) => Math.round(x.levelDbfs * 10) / 10), [-31.2, -33.2]);
+  assert.ok(Math.abs(bandNow(playing, held, chans, null).levelDbfs + 31.2) < 1e-9, 'no frame clock: the hold applies');
+});
+
+test('AD HD-1: the audio service stores the engine \'held\' event on the checked program; a new program clears it', async () => {
+  const { createMockAdapter } = await import('../../../src/ui/services/mock-adapter.js');
+  const { createAudioService } = await import('../../../src/ui/services/audio.js');
+  const { createStore, initialState } = await import('../../../src/ui/state/store.js');
+  const store = createStore(initialState());
+  const m = createMockAdapter();
+  const cbs = {};
+  const on0 = m.on.bind(m);
+  m.on = (ev, cb) => { cbs[ev] = cb; return on0(ev, cb); };
+  createAudioService({ store, toast: () => {} }).init(m, 'mock');
+  cbs.playing({ playing: true, outs: [0], levelDbfsRms: { 0: -30 } });
+  cbs.held({ levelDbfs: -31, atFrame: 1000, outs: [0] });
+  assert.deepEqual(store.get().audio.checked.held, { levelDbfs: -31, atFrame: 1000, outs: [0] });
+  cbs.playing({ playing: true, outs: [0], levelDbfsRms: { 0: -30 } });
+  assert.equal(store.get().audio.checked.held, undefined, 'the next program starts unheld');
+});
