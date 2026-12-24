@@ -93,10 +93,11 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
       const el = Math.max(0, (adapter.nowFrame() - capStart) / fs);
       onProgress({ phase: 'playing', elapsedS: Math.min(el, total), totalS: total, preambleS: preamble / fs });
     }, 100);
-    let recording;
+    let recording, replayedQuanta = 0;
     try {
       const [res] = await Promise.all([captureP, cap.done, playback.done]);
       recording = res.samples;
+      replayedQuanta = Math.round((res.duplicateFrames ?? 0) / 128);  // E-17a (AE v1.102): shown on the take
     } catch (e) {
       abort(e?.code === 'capture-gap' || e?.code === 'capture-late' ? e.code : abortReason?.code ?? 'aborted', e?.message ?? String(e));
     }
@@ -111,7 +112,7 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
       onProgress: (p) => onProgress({ phase: 'analysing', pass: p.pass }) });
     if (signal?.aborted) return abortedMeasurement(plan, 'aborted', 'stopped during analysis', fullMeta);
     let peak = 0; for (let i = 0; i < recording.length; i++) { const a = Math.abs(recording[i]); if (a > peak) peak = a; }
-    m.capture = { ...capMeta, peakDbfs: 20 * Math.log10(Math.max(peak, 1e-12)), clipped: peak >= 0.99 };
+    m.capture = { ...capMeta, peakDbfs: 20 * Math.log10(Math.max(peak, 1e-12)), clipped: peak >= 0.99, replayedQuantaDropped: replayedQuanta };
     const micRate = info.inputSettings?.sampleRate;                  // E-16 v1.9
     if (m.analysis && Number.isFinite(micRate) && micRate !== info.sampleRate && !m.analysis.warnings.includes('mic-resampled'))
       m.analysis.warnings.push('mic-resampled');

@@ -306,7 +306,9 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
       // scope: what to pass to attestChain({ source: 'operator', verdict: 'GO', scope }) so ONE attestation covers this
       // ladder and the measurement on the same outputs (team-lead GOAL item 0, AD §85 N1)
       const info = { outs: chs.map((c) => c.out), levelDbfs: top, index: stepIndex + 1, joint, scope: { outs: channels.map((c) => c.out) } };
-      if (!(await adapter.governor.pullChainAttestation()).ok) {
+      // hotfix 2 (live 2026-12-24): the sequence attestation (one per ladder plan + measurement, AD §85) covers this program
+      // → no silent wait (the governor still checks it at the start); otherwise a fresh GO file or the operator's click
+      if (!adapter.governor.sequenceCovers?.(info.outs) && !(await adapter.governor.pullChainAttestation()).ok) {
         try { onWaiting({ state: 'waiting-chain', ...info }); } catch { /* display only */ }
         let decided = null;
         if (beforeProgram) Promise.resolve().then(() => beforeProgram(info)).then((v) => { decided ??= v === true ? 'operator' : 'abort'; }, () => { decided ??= 'abort'; });

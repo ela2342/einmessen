@@ -615,6 +615,18 @@ export class SafetyGovernor {
     if (left <= 0) { this.#clearSequence('expired'); return null; }
     return Object.freeze({ source: q.source, at: q.at, expiresAt: q.expiresAt, outs: q.outs, remainingS: left / 1000 });
   }
+  /**
+   * Live 2026-12-24 (team-lead hotfix 2): does the active sequence attestation cover a program on `outs` (valid, same
+   * device/identity, outs ⊆ its scope)? Read-only (the start itself still goes through check()); the ladder uses it to
+   * skip its silent wait before a program the owner's ONE attestation already covers (Main L → Main R → Sub → joint).
+   */
+  sequenceCovers(outs) {
+    const q = this.#att.sequence;
+    if (!q || !Array.isArray(outs) || !outs.length) return false;
+    if (this.#clock() > q.expiresAt) { this.#clearSequence('expired'); return false; }
+    if (q.deviceKey !== this.#armedKey || q.identity !== this.#armedIdentity) return false;
+    return outs.every((o) => q.outs.includes(o));
+  }
   /** Ends a sequence attestation (any stop, failure, refusal, change): emits 'chain-attestation-cleared' { reason }. */
   #clearSequence(reason) {
     if (!this.#att.sequence) return;

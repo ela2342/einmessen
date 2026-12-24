@@ -63,3 +63,21 @@ test('the Main L sequence: ONE attestation → ladder to −20 and the measureme
     (e) => e.code === 'chain-attestation-required', 'the next ladder above −35 needs a new attestation');
   assert.equal(a.governor.sequenceAttestation, null, 'the amp-gain statement ends it');
 });
+
+test('hotfix 2 (live 2026-12-24): ONE attestation covers the whole ladder plan L → R → Sub → joint and the 3-channel measurement — no second wait', async () => {
+  const { quietRoom } = await import('./_ladder.js');
+  const { SIM_ROOMS } = await import('../../../src/engine/index.js');
+  const a = createSimAdapter({ room: quietRoom(SIM_ROOMS.default), speed: 50, governor: new SafetyGovernor({ policy: createSafetyPolicy({ capDbfsRms: -20, attestationAboveDbfsRms: -35 }) }) }); opened.push(a);
+  await a.open(); a.governor.arm(a.deviceKey(), { topology: simpleTopology([{ out: 0, kind: 'main' }, { out: 1, kind: 'main' }, { out: 2, kind: 'sub' }]) });
+  const spec = [{ out: 0, kind: 'main' }, { out: 1, kind: 'main' }, { out: 2, kind: 'sub' }];
+  const asks = [];
+  const r = await runLevelLadder({ adapter: a, client, levelDbfsRms: -30, channels: buildPlan({ channels: spec }).channels,
+    beforeProgram: (info) => { asks.push(info.outs); a.governor.attestChain({ source: 'operator', verdict: 'GO', scope: info.scope }); return true; } });   // qe-allow-operator-attest: the owner's one click, engine sim test
+  assert.ok(r.ok, `${r.code} ${r.message}`);
+  assert.equal(asks.length, 1, `asked ${asks.length}× (${JSON.stringify(asks)}): only before the first program above −35`);
+  assert.deepEqual([...a.governor.sequenceAttestation.outs].sort(), [0, 1, 2]);
+  const plan = confirmedPlan(r.handle, { channels: spec, blocks: 1, levelDbfsRms: -30 });
+  const m = await runMeasurement({ adapter: a, client, plan, ladder: r.handle, interim: false });
+  assert.equal(m.status, 'ok', JSON.stringify(m.analysis?.errors));
+  assert.equal(asks.length, 1, 'the measurement needed no second attestation');
+});
