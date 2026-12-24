@@ -1,0 +1,12 @@
+/* D-064 override indication (ux-spec §5.7 tokens). PARKED: for src/styles/components.css. */
+:root { --override: #ff2bd6; --override-hatch: repeating-linear-gradient(135deg, var(--override) 0 6px, #0c0b14 6px 12px); }
+.override-frame { position: fixed; inset: 0; border: 4px solid var(--override); pointer-events: none; z-index: 9000; }
+.override-frame.all { border-width: 8px; }
+.override-strip { position: fixed; top: 0; left: 0; right: 0; height: 8px; background: var(--override-hatch); pointer-events: none; z-index: 9001; }
+.override-banner { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); padding: var(--sp-1) var(--sp-3); background: #2a0d26; border-bottom: 2px solid var(--override); color: #fff; }
+.override-chip { display: inline-flex; align-items: center; gap: 2px; padding: 0 var(--sp-1) 0 var(--sp-2); border: 1px solid var(--override); border-radius: 999px; }
+.override-link { color: var(--override); }
+.override-dialog { border: 2px solid var(--override); max-width: 40rem; }
+.override-accept { border-color: var(--override); color: var(--override); }
+.override-risk { white-space: normal; }
+.override-all-list { max-height: 50vh; overflow: auto; }
