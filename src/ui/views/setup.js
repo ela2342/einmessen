@@ -190,10 +190,15 @@ function ChannelMapSection({ status }) {
 
 // ---------------------------------------------------------------------------------------------------- 3 mic & cal
 
+/** Live bug 2026-12-24 (placeholder wording until the UX): some browsers (e.g. a test-automation one) swallow the file dialog. */
+export const CAL_NO_DIALOG = 'No file dialog appeared? Drag the file from your file manager onto the box above, or paste its text below.';
+export const CAL_PASTE_SUMMARY = "Or paste the cal file's text";
+
 function MicSection({ status }) {
   const session = useStore((s) => s.session);
   const cal = useStore((s) => s.micCal);
   const [err, setErr] = useState(null), [drag, setDrag] = useState(false), [engineOk, setEngineOk] = useState(null);
+  const [clicked, setClicked] = useState(false), [paste, setPaste] = useState('');   // live bug 2026-12-24: a browser may swallow the file dialog
   const file = useRef(null);
   useEffect(() => { engine().then((e) => setEngineOk(!!(e && e.parseMicCal))); }, []);
   useEffect(() => {
@@ -222,10 +227,16 @@ function MicSection({ status }) {
   return html`<${Section} n="3" id="mic" heading="Microphone & calibration" tip="term.cal-file" status=${status} summary=${summary}>
     <div class=${`dropzone${drag ? ' drag' : ''}`} onDragOver=${(e) => { e.preventDefault(); setDrag(true); }} onDragLeave=${() => setDrag(false)}
       onDrop=${(e) => { e.preventDefault(); setDrag(false); const f = e.dataTransfer.files[0]; if (f) load(f); }}>
-      <${Button} tip="ctl.load-cal" disabled=${noEngine} onClick=${() => file.current.click()} testid="load-cal">Load calibration file…</${Button}>
+      <${Button} tip="ctl.load-cal" disabled=${noEngine} onClick=${() => { setClicked(true); file.current.click(); }} testid="load-cal">Load calibration file…</${Button}>
       <span class="dim small">or drop it here (REW / miniDSP .txt)</span>
-      <input type="file" accept=".txt,.cal,.frd,text/plain" hidden ref=${file} onChange=${(e) => { const f = e.target.files[0]; e.target.value = ''; if (f) load(f); }} />
+      <input type="file" accept=".txt,.cal,.frd,text/plain" hidden ref=${file} onChange=${(e) => { const f = e.target.files[0]; e.target.value = ''; if (f) { setClicked(false); load(f); } }} />
     </div>
+    ${clicked && !has ? html`<div class="dim small" role="status" data-testid="cal-no-dialog">${CAL_NO_DIALOG}</div>` : null}
+    <details class="cal-paste" data-testid="cal-paste" open=${clicked && !has ? true : undefined}><summary class="small" data-tip="ctl.load-cal" tabindex="0">${CAL_PASTE_SUMMARY}</summary>
+      <textarea class="input mono small" rows="4" aria-label="Calibration file text" data-tip="ctl.load-cal" data-testid="cal-paste-text" value=${paste} onInput=${(e) => setPaste(e.target.value)}></textarea>
+      <${Button} kind="small" tip="ctl.load-cal" testid="cal-paste-use" disabled=${noEngine || (paste.trim() ? false : 'Paste the file\'s text first.')}
+        onClick=${() => { const txt = paste; load({ name: 'pasted-cal.txt', text: async () => txt }).then(() => setPaste('')); }}>Use this text</${Button}>
+    </details>
     ${err ? html`<${Msg} kind="error" text=${err} fix="Use the manufacturer's file for this mic's serial number." />` : null}
     ${has ? html`<div class="cal-info">
       <div class="kv-inline"><span class="dim">File</span> <span class="mono">${cal.filename}</span>
