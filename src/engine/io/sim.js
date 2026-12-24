@@ -637,7 +637,7 @@ export function createSimAdapter(opts = {}) {
   // like the WebAudio adapter: a disarm (topology change, watchdog, checklist) stops everything and renews the session
   // token, so ladder and continuation handles of the old state are stale
   governor.on((e) => {
-    if (e.type === 'chain-attestation-lost' && open) { adapter.stopAll(); emit('error', { code: 'chain-attestation-lost', reasons: e.reasons ?? [], message: `chain attestation lost while playing: ${e.why} (CW-2)` }); return; }
+    if (e.type === 'chain-attestation-lost' && open) { adapter.stopAll(); emit('error', { code: 'chain-attestation-lost', reasons: e.reasons ?? [], nogo: e.nogo ?? null, message: `chain attestation lost while playing: ${e.why} (CW-2)` }); return; }
     if (e.type === 'disarmed' && open) { adapter.stopAll(); if (!String(e.reason).startsWith('watchdog-')) token = Object.freeze({ session: 'sim', after: e.reason }); } });
   return adapter;
 }

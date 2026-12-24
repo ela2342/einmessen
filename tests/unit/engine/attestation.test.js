@@ -168,3 +168,38 @@ test('architecture §3.1 (AE SG-8): a NO-GO file naming chain-routing-not-diagon
   const r2 = rig(); r2.go({ verdict: 'NO-GO', reasons: ['chain-routing-not-diagonal', 'x y'] }); await r2.g.pullChainAttestation();
   assert.throws(() => r2.g.check(loud(-30), CTX), (e) => e.details.reasons.length === 1, 'only well-formed codes are surfaced');
 });
+
+test('AD §57 NG-5 (iii)/(iv) + NG-3/NG-4: a NO-GO file refuses the start and stops a playing program at the follow-up; GO-shaped extra fields change nothing; codes mapped (unknown → generic) with takenAt/age', async () => {
+  const { noGoInfo, CHAIN_NOGO_CODES } = await import('../../../src/engine/io/adapter.js');
+  const { SAFETY_ERROR_CODES } = await import('../../../src/contracts/safety.js');
+  for (const c of [...CHAIN_NOGO_CODES, 'chain-nogo-unknown']) assert.ok(SAFETY_ERROR_CODES[c], c);
+  const nogo = (o = {}) => ({ source: 'chain-check', verdict: 'NO-GO', reasons: ['chain-differs-from-reference'], takenAt: new Date(Date.now() - 12000).toISOString(), ...o });
+  // (iii) start refused; the pull reports the mapped codes and the age
+  const r = rig(); r.setFile(nogo());
+  const p = await r.g.pullChainAttestation();
+  assert.equal(p.ok, false); assert.deepEqual([...p.nogo.codes], ['chain-differs-from-reference']); assert.ok(p.nogo.ageS >= 11 && p.nogo.ageS < 20, `age ${p.nogo.ageS}`);
+  assert.throws(() => r.g.check(loud(-30), CTX), (e) => e.code === 'chain-attestation-required' && e.details.nogo.codes.includes('chain-differs-from-reference'));
+  // (iv) GO-shaped extras (nonce, referenceSha, mode, chainGainDbByOut) on a NO-GO file: still refused
+  const r2 = rig(); r2.setFile(nogo({ nonce: 'n1', referenceSha: 'a'.repeat(64), mode: 'full', chainGainDbByOut: { 0: 1 }, snapshotSha: 's'.repeat(64) }));
+  assert.equal((await r2.g.pullChainAttestation()).ok, false);
+  assert.throws(() => r2.g.check(loud(-30), CTX), (e) => e.code === 'chain-attestation-required');
+  // (iii) follow-up: a playing attested program is stopped when the file turns into a NO-GO
+  const r3 = rig();
+  const a = createSimAdapter({ room: QUIET30, speed: 20, governor: r3.g }); opened.push(a);
+  await a.open(); r3.g.arm(a.deviceKey(), { topology: simpleTopology() });
+  const lad = await ladder30(a, r3);
+  const errs = []; a.on('error', (e) => errs.push(e));
+  r3.go(); await r3.g.pullChainAttestation();
+  const pb = a.play(pinkProgram({ out: 0, levelDbfsRms: -30, durationS: 30 }), { ladder: lad });
+  await new Promise((res) => setTimeout(res, 120));
+  r3.setFile(nogo({ reasons: ['chain-not-stopped'] }));
+  const t0 = Date.now(); while (!errs.some((e) => e.code === 'chain-attestation-lost') && Date.now() - t0 < 2000) await new Promise((res) => setTimeout(res, 20));
+  const lost = errs.find((e) => e.code === 'chain-attestation-lost');
+  assert.ok(lost, 'stopped by the follow-up'); assert.deepEqual(lost.reasons, ['chain-not-stopped']);
+  assert.equal(await pb.done, 'stopped');
+  // NG-3: unknown / empty → generic (still NO-GO); NG-4: takenAt missing → null age
+  assert.deepEqual([...noGoInfo({ verdict: 'NO-GO', reasons: ['made-up'] }).codes], ['chain-nogo-unknown']);
+  assert.deepEqual([...noGoInfo({ verdict: 'NO-GO', reasons: [] }).codes], ['chain-nogo-unknown']);
+  assert.deepEqual([...noGoInfo({ verdict: 'NO-GO', reasons: ['chain-unreadable', 'zzz'] }).codes], ['chain-unreadable', 'chain-nogo-unknown']);
+  assert.equal(noGoInfo({ verdict: 'NO-GO', reasons: ['no-reference'] }).takenAt, null);
+});

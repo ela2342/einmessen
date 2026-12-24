@@ -57,6 +57,18 @@ export const MAX_PRE_HOLD_S = 5;             // ladder holds before the ramp (pi
  * Invariant (PR-2): whatever this gives, preamble + program ≤ MAX_TOTAL_S — the scheduled stop is never > 180 s ahead.
  */
 export const MAX_TOTAL_S = 180;
+/**
+ * AD §57 NG-3/NG-4: a NO-GO file → { codes, takenAt, ageS }: every code known to SAFETY_ERROR_CODES (CHAIN_NOGO_CODES), an
+ * unknown or empty list → ['chain-nogo-unknown'] (still NO-GO); takenAt as written (ISO or null) and its age in s now.
+ */
+export const CHAIN_NOGO_CODES = Object.freeze(['chain-routing-not-diagonal', 'chain-routing-unknown', 'chain-differs-from-reference', 'chain-unreadable',
+  'chain-not-stopped', 'no-reference', 'reference-not-approved', 'watch-stopped']);
+export function noGoInfo(f, now = Date.now()) {
+  const rs = goReasons(f), codes = rs.filter((c) => CHAIN_NOGO_CODES.includes(c));
+  const t = Date.parse(f?.takenAt);
+  return Object.freeze({ codes: Object.freeze(codes.length && codes.length === rs.length ? codes : [...codes, 'chain-nogo-unknown']),
+                         takenAt: Number.isFinite(t) ? f.takenAt : null, ageS: Number.isFinite(t) ? Math.max(0, (now - t) / 1000) : null });
+}
 /** The NO-GO reason codes a chain-check file names (reason / reasons[]), e.g. 'chain-routing-not-diagonal' (§3.1 SG-8). */
 export function goReasons(f) { return [...new Set([f?.reason, ...(Array.isArray(f?.reasons) ? f.reasons : [])].filter((x) => typeof x === 'string' && /^[a-z0-9-]{1,64}$/.test(x)))]; }
 /** SAFE-2 (§3.1): a plausible electrical chain gain (dB, einmessen sample level → speaker terminals); outside or non-finite ⇒ invalid. */
@@ -531,7 +543,9 @@ export class SafetyGovernor {
     try { f = await this.#fetchGo(url); } catch { f = null; }
     this.#att.file = f && typeof f === 'object' ? Object.freeze({ ...f, fetchedAt: this.#clock() }) : null;
     const why = this.#att.file ? this.#goFileIssue(this.#att.file, { start: true }) : 'the GO file is missing or unreadable';
-    return { ok: !why, ...(why ? { why } : {}) };
+    // AD §57 NG-3/NG-4 (UI): a NO-GO file's reason codes (unknown/empty → 'chain-nogo-unknown') and its takenAt for the age
+    const nogo = this.#att.file && this.#att.file.verdict !== 'GO' ? noGoInfo(this.#att.file) : null;
+    return { ok: !why, ...(why ? { why } : {}), ...(nogo ? { nogo } : {}) };
   }
   /** Why a GO file can't (start) / can no longer (follow-up) attest, or null. */
   #goFileIssue(f, { start }) {
@@ -578,7 +592,8 @@ export class SafetyGovernor {
     }
     if (op && this.#clock() - op.at <= 60000) return Object.freeze({ source: 'operator', at: op.at });
     const why = f ? this.#goFileIssue(f, { start: true }) : op ? 'the operator attestation is older than 60 s' : 'no chain attestation';
-    fail('chain-attestation-required', `a program above ${this.#policy.attestationAboveDbfsRms} dBFS (${maxLevel.toFixed(1)}) needs a fresh chain attestation: ${why}`, { reasons: f ? goReasons(f) : [] });
+    fail('chain-attestation-required', `a program above ${this.#policy.attestationAboveDbfsRms} dBFS (${maxLevel.toFixed(1)}) needs a fresh chain attestation: ${why}`,
+         { reasons: f ? goReasons(f) : [], ...(f && f.verdict !== 'GO' ? { nogo: noGoInfo(f) } : {}) });
   }
   /**
    * SAFE-2 (architecture §3.1, AE E-90 v1.53): per output the lowest L_max = 10·log10(peMaxW/4 · zMinOhm) − chainGainDb
@@ -649,7 +664,7 @@ export class SafetyGovernor {
       try { f = await this.#fetchGo(this.#policy.chainAttestationUrl); } catch { f = null; }
       if (this.#att.followTimer !== t) return;                          // superseded/cleared meanwhile
       const why = f && typeof f === 'object' ? this.#goFileIssue(f, { start: false }) : 'the GO file is missing';
-      if (why) { clearInterval(t); this.#att.followTimer = null; this.#emit({ type: 'chain-attestation-lost', why, reasons: f && typeof f === 'object' ? goReasons(f) : [] }); }
+      if (why) { clearInterval(t); this.#att.followTimer = null; this.#emit({ type: 'chain-attestation-lost', why, reasons: f && typeof f === 'object' ? goReasons(f) : [], ...(f && typeof f === 'object' && f.verdict !== 'GO' ? { nogo: noGoInfo(f) } : {}) }); }
     }, this.#followMs);
     t.unref?.();
     this.#att.followTimer = t;
