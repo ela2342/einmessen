@@ -1012,7 +1012,7 @@ Critical and high defects block DoD.
 ## BUG-060: No UI control to set and confirm protectionHpHz on a full-range or mid driver (2026-12-23)
 
 **Severity:** high (prerequisite for the next live run, D-058 SAFE-3)
-**Status:** open
+**Status:** fixed (pending live verification at the next session)
 **Found in:** `src/ui/components/speakers.js` (the StimConfirm control, "confirm: manufacturer's minimum crossover?")
 **Affects:** US-002 (routing editor), US-001 (safety: tweeter protection); blocks setting up the owner rig through the UI and the e2e fixture `tests/e2e/owner_rig.py`
 **Found by:** quality-engineer (via team-lead)
@@ -1021,6 +1021,8 @@ Critical and high defects block DoD.
 **Description:** The StimConfirm control appears only for way 'high'. The AE's v1.49/v1.50 rule needs it for every way: the owner-rig tops need `protectionHpHz` 100 Hz, confirmed, and a set-but-unconfirmed value must refuse arming ('protection-unconfirmed'). Without the control the owner rig cannot be set up through the UI, and `tests/e2e/owner_rig.py` cannot follow.
 
 **Expected:** the same confirm flow for full, mid and low drivers, plus a visible "confirmed" state.
+
+**Fix:** worker-ui, commit 3e2100a (a protection HP control for every driver, SAFE-3); the confirmations were later bound to the output and the values (IC-2 to IC-4) in commits a97994f (engine, contracts) and b86d854 (UI). Verification pending: the live preflight at the next session (the owner-rig tops: protectionHpHz 100 Hz, confirmed, in the armed topology) and the QE's e2e check.
 
 ## BUG-061: Load flake: e70c-qe (3) "sudden-onset vs watchdog-tripped" fails under load (2026-12-24)
 
