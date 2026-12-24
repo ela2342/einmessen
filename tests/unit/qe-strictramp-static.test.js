@@ -209,6 +209,39 @@ test('OA-4 (static): chain-go.json is written only by tests/live/chain_snapshot.
   assert.match(readFileSync(join(ROOT, WRITER), 'utf8'), /def write_go\(/, 'the one writer exists');
 });
 
+// AD §36 AT-S1…S3 (challenges.md §60 WS-5: where are they?). AT-S1 = the OA-1/OA-2 test above (src/ui: one attestChain, in the
+// control's onClick, pragma) + the 'operator-attest-control' rule (agent code: only a chained read, PG-3). AT-S2 = the
+// 'operator-attest-call' rule, whose pragma is never honoured in tests/e2e|live|browser|lib (NEVER_ALLOWED_DIRS). AT-S3 = OA-4
+// (one writer) + the two checks below. (AT-S3's "no attestChain( at all in agent code" is relaxed for engine unit/sim tests
+// with the reviewed qe-allow-operator-attest pragma, AD §49 OA-3.)
+test('AT-S3 (static): the one writer writes chain-go.json only in write_go (after a parsed full GO, from _check) and write_nogo', () => {
+  const src = readFileSync(join(ROOT, 'tests', 'live', 'chain_snapshot.py'), 'utf8');
+  const code = src.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
+  assert.equal([...code.matchAll(/os\.replace\(tmp, GO_FILE\)/g)].length, 2, 'exactly two atomic writes of GO_FILE');
+  const fnOf = (idx) => { const before = code.slice(0, idx); const m = [...before.matchAll(/^def (\w+)\(/gm)].pop(); return m && m[1]; };
+  for (const m of code.matchAll(/os\.replace\(tmp, GO_FILE\)/g)) assert.ok(['write_go', 'write_nogo'].includes(fnOf(m.index)), `GO_FILE written in ${fnOf(m.index)}`);
+  const goCalls = [...code.matchAll(/(?<!def )\bwrite_go\(/g)];
+  assert.equal(goCalls.length, 1, 'write_go has one call site');
+  assert.equal(fnOf(goCalls[0].index), '_check', 'write_go is called from _check');
+  const before = code.slice(code.indexOf('def _check('), goCalls[0].index);
+  for (const gate of ['diff(', 'routing_issue(', 'approved_reference_sha()', 'approved != have']) assert.ok(before.includes(gate), `write_go comes after ${gate}`);
+  for (const m of code.matchAll(/(?<!def )\bwrite_nogo\(/g)) assert.ok(['run_check', 'watch'].includes(fnOf(m.index)), `write_nogo called from ${fnOf(m.index)}`);
+});
+
+const HEX_SHA = /\bsnapshotSha['"]?\s*[:=]\s*['"][0-9a-f]{40}(?:[0-9a-f]{24})?['"]/;
+test('AT-S3 (static): no hex sha literal (40/64 chars) as snapshotSha in tests/** outside fixtures', () => {
+  const FIXTURE_DIRS = [join('tests', 'fixtures'), join('tests', 'live', 'reference')];
+  const hits = [];
+  for (const p of walk(join(ROOT, 'tests'))) {
+    const rel = relative(ROOT, p);
+    if (p === SELF || FIXTURE_DIRS.some((d) => rel.startsWith(d))) continue;
+    readFileSync(p, 'utf8').split('\n').forEach((l, i) => { if (HEX_SHA.test(l)) hits.push(`${rel}:${i + 1}`); });
+  }
+  assert.deepEqual(hits, [], 'a copied real snapshotSha would let a test replay a real GO');
+  assert.ok(HEX_SHA.test(`snapshotSha: '${'ab'.repeat(32)}'`) && HEX_SHA.test(`"snapshotSha": "${'0'.repeat(40)}"`), 'self-test: 64 and 40 hex are red');
+  assert.ok(!HEX_SHA.test("snapshotSha: 'q'.repeat(64)") && !HEX_SHA.test(`snapshotSha: '${'a'.repeat(39)}'`), 'self-test: generated / short values are fine');
+});
+
 test('OA (static) self-test: the operator control/call are red in agent code; pragma and chained read work; the TEMP allowance is still needed', () => {
   const red = (line, dir) => { const rel = join(dir, 'x.js');
     return RULES.filter((r) => r.re.test(line)).some((r) => !((pragmaFor(r.id).test(line) && !NEVER_ALLOWED_DIRS.some((d) => rel.startsWith(d))) || (CONTROL_RULES.has(r.id) && readOnlyControlRead(line)))); };
