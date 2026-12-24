@@ -2019,3 +2019,16 @@ Low items:
   - The new Main Mix unmute/D_VOL tests give NO-GO ✓.
   - Budget: 10 + 6.8 + 5 = 21.8 s < 30 ✓.
   - **No objection to the commit.** **The first live use of K = 4 during a session waits for P6** (the GetUnderrunTime xrun test, K = 1 vs K = 4, ≥ 2 min, BSIZE 32), which isn't in the report: the messages crossed. The fallback until then is K = 1, which is too slow for the follow-up budget. So P6 gates the run.
+
+## §76 Owner decision 2026-12-24: no live REAPER reading today (operator attestation above −35, committed constants 21.54/28.28)
+Recorded as the **owner's decision**. My assessment:
+- **The constants:** the committed tops 21.54 is 0.31 dB *below* the measured 21.85, so L_max is −14.06 against the true −14.37. That is non-binding either way, because the cap −20 binds by ≈ 5.7 dB. The sub 28.28 is above the measured 27.87, which is conservative. OK.
+- **Sudden changes during sound** (a fader touched toward 0 dB = +29.5 dB, or the one-click Tops/Sub FX-bypass toggle activating ReaVerb, §74): the acoustic layer is the *fast* detector in **both** configurations ((b) −25 dBFS / (c) +10 dB within 300 ms, then a 50 ms fade). The watch (≤ 27 s) would not have been faster. Losing it doesn't worsen this case.
+- **The concrete residual this configuration does not cover (HZ-1, the owner's risk):**
+  - **Changes between programs:** a fader or FX toggle changed on an output that isn't currently playing, then started on an operator attestation without a fresh look.
+  - **A moderate (+6…+12 dB) change on a quiet chain:** (c) may not trip at low m, and +12 dB on the tops at −20 ≈ 7 W = Pe_max.
+- **Mitigation without live reading:**
+  - (a) the owner keeps her hands off REAPER (faders, FX buttons, control surface) from the moment she attests until the program ends;
+  - (b) she attests only after a visual check of the Tops/Sub faders and the FX-bypass state;
+  - (c) optionally, one sequential **full check while silent** right before each start above −35. That isn't live reading during sound: a dropout then can't hurt a measurement. ≈ 20 s.
+- **OP-1 isn't triggered** (no watch, so no NO-GO file is written). OP-2 is known.
