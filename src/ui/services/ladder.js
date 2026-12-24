@@ -516,7 +516,7 @@ export function ladderLimitedText(ch, driver) {
  */
 export function ladderTargetText({ kind, levelDbfs, marginDb, splDb = null } = {}) {
   if (!Number.isFinite(levelDbfs) || !Number.isFinite(marginDb)) return null;
-  const L = (Math.round(levelDbfs * 10) / 10).toFixed(1).replace('-', '−'), m = Math.floor(marginDb + 1e-9);
+  const L = (Math.round(levelDbfs * 10) / 10).toFixed(1).replace("-", "−"), m = Math.round(marginDb);   // same rounding as the verdict chip next to it
   if (kind === 'target-spl' && Number.isFinite(splDb)) return `✓ Reached its target loudness at ${L} dBFS (≈ ${Math.round(splDb)} dB SPL, ${m} dB above the room).`;
   if (kind === 'margin' || kind === 'target-spl') return `✓ Loud enough above the room at ${L} dBFS (${m} dB above the room noise).`;
   if (kind === 'electrical') return `✓ Stopped at the safe electrical limit (${L} dBFS): ${m} dB above the room noise.`;
@@ -542,7 +542,7 @@ export function micCheckText(mc, micName = null) {
  */
 export function ladderStopText(ch, { capDbfs = null } = {}) {
   if (!ch || !Number.isFinite(ch.confirmedDbfs) || !(ch.verdict === 'ok' && ch.confirmed)) return null;
-  const lb = ch.limitedBy, margin = Number.isFinite(lb?.marginDb) ? lb.marginDb : ch.marginDb;
+  const lb = ch.limitedBy, margin = Number.isFinite(ch.marginDb) ? ch.marginDb : lb?.marginDb;   // the verdict's margin first: the chip next to it shows the same number
   if (lb && (lb.code === 'target-spl' || lb.code === 'margin')) return ladderTargetText({ kind: lb.code, levelDbfs: ch.confirmedDbfs, marginDb: margin, splDb: Number.isFinite(lb.splDb) ? lb.splDb : null });
   if (!lb && Number.isFinite(capDbfs) && ch.confirmedDbfs >= capDbfs - 0.05) return ladderTargetText({ kind: 'electrical', levelDbfs: ch.confirmedDbfs, marginDb: margin });
   return null;

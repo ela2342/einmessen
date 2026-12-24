@@ -6,7 +6,7 @@ import { micPlausibilityText, blockRetakeProgressText, blockRetakeSummaryText, b
 
 test('ladder target (v1.101): target SPL, loud enough above the room, electrical limit', () => {
   assert.equal(ladderTargetText({ kind: 'target-spl', levelDbfs: -31.24, marginDb: 34.7, splDb: 75.2 }),
-    '✓ Reached its target loudness at −31.2 dBFS (≈ 75 dB SPL, 34 dB above the room).');
+    '✓ Reached its target loudness at −31.2 dBFS (≈ 75 dB SPL, 35 dB above the room).');
   assert.equal(ladderTargetText({ kind: 'margin', levelDbfs: -33, marginDb: 30.2 }), '✓ Loud enough above the room at −33.0 dBFS (30 dB above the room noise).');
   assert.equal(ladderTargetText({ kind: 'electrical', levelDbfs: -20, marginDb: 22 }), '✓ Stopped at the safe electrical limit (−20.0 dBFS): 22 dB above the room noise.');
   assert.equal(ladderTargetText({ kind: 'x', levelDbfs: -30, marginDb: 40 }), null);
@@ -32,7 +32,8 @@ test('GOAL (1) wiring: ladderStopText — only for a confirmed driver; target / 
   const { ladderStopText } = await import('../../../src/ui/services/ladder.js');
   const ok = { verdict: 'ok', confirmed: true };
   assert.match(ladderStopText({ ...ok, confirmedDbfs: -31.2, marginDb: 34, limitedBy: { code: 'target-spl', splDb: 75.4, targetSplDb: 75 } }), /^✓ Reached its target loudness at −31\.2 dBFS \(≈ 75 dB SPL, 34 dB above the room\)\.$/);
-  assert.match(ladderStopText({ ...ok, confirmedDbfs: -33, limitedBy: { code: 'margin', marginDb: 30.2 } }), /^✓ Loud enough above the room at −33\.0 dBFS/);
+  assert.match(ladderStopText({ ...ok, confirmedDbfs: -33, limitedBy: { code: 'margin', marginDb: 30.2 } }), /^✓ Loud enough above the room at −33\.0 dBFS \(30 dB/);
+  assert.match(ladderStopText({ ...ok, confirmedDbfs: -50, marginDb: 34.9, limitedBy: { code: 'margin', marginDb: 34.2 } }), /\(35 dB above the room noise\)/, 'same number as the verdict chip (sim check: 34 vs 35)');
   assert.match(ladderStopText({ ...ok, confirmedDbfs: -20, marginDb: 12 }, { capDbfs: -20 }), /^✓ Stopped at the safe electrical limit \(−20\.0 dBFS\): 12 dB/);
   assert.equal(ladderStopText({ ...ok, confirmedDbfs: -35, marginDb: 31 }, { capDbfs: -20 }), null, 'reached the planned level: nothing extra');
   assert.equal(ladderStopText({ verdict: 'chain-too-quiet', confirmedDbfs: -20, marginDb: 5 }, { capDbfs: -20 }), null, 'not confirmed: no ✓');
