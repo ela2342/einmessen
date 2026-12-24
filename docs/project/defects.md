@@ -1249,6 +1249,8 @@ Critical and high defects block DoD.
 
 **Note:** if today's measurement false-trips, link it to this defect.
 
+**Live evidence (2026-12-24 15:14, session a9cd7045, via the QE):** a Main L ladder at m about -0.5 dB: at -32.3 dBFS the broadband mic RMS jumped +24 dB while the coherent level stayed flat, and rule (c) tripped ('mic-rms-expected'). This is the known E-70e gap (EE-1, E-70e (1) v1.79: rule (c) active only while present and m >= +10 dB). The mislabel of the stop is BUG-078.
+
 ## BUG-076: The chain check needs an exact fader match to the reference, so a hand-set fader always gives NO-GO (2026-12-24)
 
 **Severity:** medium (product defect: fix the tool, not the setup)
@@ -1275,3 +1277,17 @@ Critical and high defects block DoD.
 
 **Root cause:** unknown (REAPER load?).
 
+## BUG-078: After a watchdog (c) trip the ladder stop is labelled 'sudden-onset' although the coherent level did not jump (2026-12-24)
+
+**Severity:** medium
+**Status:** open
+**Found in:** the ladder's stop labelling after a watchdog trip (worker-engine)
+**Affects:** US-001 (level ladder messages); related to D-060, BUG-072
+**Found by:** quality-engineer, live run 2026-12-24 15:14:31 (session a9cd7045; telemetry `tests/live/out/telemetry-a9cd7045....jsonl`)
+**Owner:** worker-engine
+
+**Description:** After a watchdog (c) trip the ladder stop is labelled 'sudden-onset' ("+19.3 dB within 1 s ... the watchdog stopped it") although the coherent level did not jump (flat at -78.8 dBFS while the broadband rose +24 dB, from -69 to -44.8 dBFS at -32.3 dBFS output; an uncorrelated room noise, below the -25 dBFS absolute limit).
+
+**Expected:** 'sudden-onset' only if the coherent level jumped; otherwise a room-transient code.
+
+**Note (QE correction):** the underlying false stop (rule (c) not suspended at a margin m < +10 dB, so a room transient trips the watchdog) is not a defect against the built scope. It is the known E-70e gap (EE-1, E-70e (1) v1.79), tracked with BUG-075, which is in progress. Link any further case there. **Also:** `ladder.delayMs` 98.3 ms is explained by worker-engine as the intended measured correlation lag (chain plus device latency): no defect. A UX note: if it is shown to the owner, it should say that it includes the device latency.

@@ -593,3 +593,21 @@ Next: the QE writes the approval note (which changes the file, so the sha is rec
 **Decision (owner, verbatim):** "I think we just drop the silly 'reading reaper live' thing."
 **For today's session:** no light watch, no P6, no agent REAPER reads. Above −35 dBFS the owner attests the chain herself ("I have just checked the amplifier chain"; agents never click it). SAFE-2 uses the committed reference gain constants (21.54/21.54/28.28 dB; the measured state is within +0.31 dB, and the −20 dBFS cap binds by ≈ 5.7 dB). Still active: the cap, the ramp, the peak gate, SAFE-2, the acoustic watchdog, the ladder (presence, identity, linearity) and the absolute mic limits.
 **Open (owner to decide after the run):** whether live REAPER reading stays in the product as an option, and in what form (BUG-076 fader tolerance, BUG-077 speed, OP-1/OP-2, the unused reference b758b8a2…).
+
+## D-062: einmessen must work in a normal, noisy room (2026-12-24)
+**Context:** the live ladder of 14:11–14:14 UTC false-stopped on Main L at −32.3 dBFS. A room transient (broadband +24 dB, the coherent level flat) tripped watchdog rule (c), which step 1 of E-70e had deliberately left unchanged.
+**Decision (owner, verbatim):** "If you're building something that only works in an absolutely quiet room, you are building the wrong thing."
+**Principle:**
+- **Room noise never stops anything.** Uncorrelated room noise (doors, voices, traffic, HVAC, bumps) never stops a ladder or a measurement and never fails a channel. It may only lower the result's grade, cost averaging time, or make einmessen re-take the affected blocks.
+- **Only correlated evidence stops.** Acoustic stops are triggered only by evidence correlated with einmessen's own stimulus, plus the fixed absolute mic limit as a last resort, set far above normal room events.
+- **Applies everywhere:** the ladder, the watchdog, measurement validity, verify and the live TF.
+**Process:** the AE audits every acoustic rule against this principle (keep, convert to coherent, or demote to grade/info). worker-engine builds, the QE proves it in sim with room bursts and swings, and the AD reviews. Today's rerun needs at least EE-1 (watchdog (c) in the ladder) and BUG-075 (watchdog (c) in the measurement).
+**Related:** D-060 (the ladder below the room noise), fix-the-tool-not-the-setup.
+
+## D-063: Levels in actual loudness (dB SPL), not dBFS (2026-12-24, direction; design pending)
+**Decision (owner, verbatim):** "I think things would be much more sane if you started using actual loudness instead of dBFS."
+**Direction:**
+- **What the user sees and sets:** the level and the ladder target become acoustic loudness at the mic in dB SPL, from the calibrated measurement mic (e.g. "measure at 75 dB SPL; room 42 dB(A)").
+- **What the ladder does:** it ramps until the target loudness at the mic is reached (or the safe maximum), not to a dBFS number.
+- **What stays in dBFS/W, underneath:** the electrical protection (cap, per-driver power limit, ramp, peak gate). Loudness at the mic depends on mic position and can't replace it, but it drives the target and the display. dBFS is shown only as secondary information.
+**Process:** the architect drafts the design with the AE and the UX (mic calibration source, weighting, the watchdog and mic limits in dB SPL, UI texts, migration). The owner reviews it. Not on the path of the 2026-12-24 rerun.

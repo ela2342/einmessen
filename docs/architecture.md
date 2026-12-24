@@ -1,6 +1,6 @@
 # einmessen — Architecture
 
-Status: **v1.1 — final; §11 = D-032/033/034/035 decided; §12 = US-008 final (render-then-play, D-036); §13 = dashboard/takes/verify; §14 = US-007 live TF** (v1.0.1: AD V-2, calibrated design curves; v1.0.2: engine-spec v1.2 — cut-only trim, post-roll
+Status: **v1.1 — final; §11 = D-032/033/034/035 decided; §12 = US-008 final (render-then-play, D-036); §13 = dashboard/takes/verify; §14 = US-007 live TF; §15 = D-063 SPL levels DRAFT** (v1.0.1: AD V-2, calibrated design curves; v1.0.2: engine-spec v1.2 — cut-only trim, post-roll
 rule, 4-ch rows; v1.0.3: design-spec v1.1 — presets dj/dj-lowlatency/live, crossover phase, per-filter latency) (architect, 2026-12-22). Reviews: ux-specialist (§5), advocatus-diaboli (A-1…A-17),
 audio-engineer (ruling on §3/§4/§7, 2026-12-22). Method details: `docs/engine-spec.md` + D-015 (AE). **Binding where this
 document and engine-spec disagree on a contract (format, timing, cal location, cap behaviour): this document; on method:
@@ -1710,6 +1710,105 @@ channels + watchdogs.
 - **Stories:** US-007 = the live TF pipeline (both modes, delay finder, traces); US-010 = the dock that hosts it; US-012 =
   the exact verification measurement (`kind: 'verify'`, §13.5). Live TF through the playback system is a qualitative
   "continuous check" inside US-007, not a verify measurement.
+
+## 15. D-063: levels in actual loudness (dB SPL) — DESIGN DRAFT
+
+Status: **DRAFT v2** (architect, 2026-12-24), for owner review. Consulted: audio-engineer (method, engine-spec v1.82/E-92),
+ux-specialist (UI). Two owner questions open (§15.7). Docs only; nothing here is built yet. Builds on D-052/E-80 (SPL display, `splVerified`), D-062 (room noise
+never stops anything; only correlated evidence stops) and the frozen SAFE-2 rule (§3.1).
+
+### 15.1 Principle — two layers, one direction of authority
+- **Upper layer, acoustic (what the user sees and sets):** the target and the readings are loudness at the mic in dB SPL.
+  It decides **when the ladder stops rising** and what the screen shows. It can never *raise* any electrical limit.
+- **Lower layer, electrical (what protects):** cap, SAFE-2 per-driver power limit, ramp rate, peak gate, provenance,
+  chain attestation — unchanged, in dBFS / W. Every program still declares and is checked in dBFS. Loudness at the mic
+  depends on the mic position, so it can't protect speakers; it only steers.
+- Consequence: "reached 75 dB SPL" and "stopped at the electrical limit" are two different outcomes, and the UI says which.
+
+### 15.2 Mic calibration source (Q1)
+| Situation | SPL available? | What the user gets |
+|---|---|---|
+| Cal file with Sens Factor (UMIK/miniDSP), not yet verified | yes, **provisional** (E-80: "≈ dB SPL from the cal file") | SPL targets and readings, marked "≈" |
+| … verified against REW or a 94 dB calibrator (`splVerified`, bound to cal + input, §13.1) | yes, **verified** | SPL without the mark |
+| Cal file without Sens Factor, or no cal file, or unknown mic | **no** | targets expressed **relative to the room**: "signal 30 dB above the room noise" (acoustic, needs no absolute cal); readings in dB relative + dBFS |
+- The relative mode is not a fallback hack: the ladder's real quality criterion is the coherent margin above the room
+  (CC20-3, D-062), and that needs no absolute calibration. An SPL target is that criterion expressed in absolute terms.
+
+### 15.3 Target: level type, weighting, stop rule (Q2) — AE (engine-spec v1.82, E-92)
+- **Target metric = coherent in-band SPL per driver, Z-weighted, for the sub too.** Band = the driver's own band from the
+  routing (E-70e presence band when unknown: sub 40–120 Hz, mains 200 Hz–5 kHz); coherent level from the full-rate envelope
+  (v1.57). Each driver is judged on its own band; **no** extrapolation to a full-band equivalent. The coherent estimate reads
+  ≈ 1–3 dB low (late-reverb share) — fine for the target, compensated in the hearing limits (+3 dB, §15.4).
+- **Default target: 75 dB SPL per driver** (owner: "a very sane value"; typical REW level), mains and sub alike.
+- **Minimum margin above the room: m ≥ +20 dB** (E-70e 'low-margin' boundary).
+- **Stop rule:** stop rising at the first level where **coherent SPL ≥ target and m ≥ +20** both hold (the higher
+  requirement wins); capped by the electrical layer and the hearing maximum, whichever comes first. The existing
+  **m ≥ +30 early stop** stays as "enough anyway" below the target only if the target is ≤ 5 dB away. Confirmation stays
+  Z-based (v1.78/v1.79), independent of SPL. `stopReason: 'target' | 'electrical-limit' | 'hearing-limit' |
+  'correlated-stop' | 'user'`.
+- **Room readings for people:** broadband dB(A) ("room 42 dB(A)") — display only.
+
+### 15.4 Watchdog, mic limits and hearing safety (Q3) — AE
+- **Mic headroom stays in dBFS at the mic ADC** (E-92 limits): it protects the measurement input, not the listener.
+- **Hearing limits in dB SPL, only tightening, on the total** (power sum of the playing drivers' coherent levels **+3 dB**
+  reverb allowance, so a joint step can't exceed them): **maximum target 85 dB SPL**; **hard coherent stop at ≥ 95 dB SPL**
+  (≈ 47 min at a 3 dB exchange rate; 100 is too permissive). With the UMIK at 18 dB gain the coherent −25 dBFS mic limit
+  already sits at ≈ 87–91 dB SPL, so the SPL stop matters for less sensitive mic/gain setups.
+- **Provisional margin 4 dB** (unresolved Sens Factor sign OI-1 = 2.76 dB + ≈ 1 dB cal tolerance): provisional limits =
+  target max **81**, hard stop **91**. After OI-1 is verified: 1 dB margin. E-80 rule stays: mic gain ≠ the cal's gain →
+  no SPL at all (relative mode).
+- **Rule (c) is implemented once, in coherent dBFS** (E-92 W-c: coherent > expected coherent + 10 dB; the cal offset
+  cancels in the difference). SPL is only its display — no second SPL code path that could diverge. All acoustic stops follow
+  D-062 (correlated evidence only).
+- A wrong SPL calibration can make einmessen stop early (safe), never play louder than the dBFS/W layer allows.
+
+### 15.5 UI (Q4) — UX (ux-spec, glossary entries follow)
+- **Rule 0:** the output band, the cap, the STOP area and every safety refusal stay in **dBFS**, with no dB SPL next to a
+  safety number. SPL is first in the *steering* layer (target, ladder readings, Measure, dock) — the two-layer principle on
+  screen.
+- **Readings:** "≈ 74.8 dB SPL at the mic" plus a source chip: "estimated from your mic's cal file · not checked yet" /
+  "checked with REW {date}" / "checked with a calibrator {date}"; the "≈" goes when checked; never colour-only.
+- **Comparisons** only where honest — for the room reading (dB(A)) and mains/full-range targets, none for subs (a 75 dB
+  in-band sub doesn't "sound like" anything on an A-weighted scale). Scale (AE to confirm): 30 quiet bedroom · 40 quiet
+  office · 60 conversation at 1 m · 70 loud TV · 75–80 vacuum cleaner at 1 m · 85 busy street / long-exposure guide.
+- **Outcomes per driver:** target "✓ Reached ≈ 75 dB SPL at the mic ({margin} dB above the room)"; electrical-limit "✓
+  Stopped at the safe electrical limit: {driver} reached ≈ {spl} dB SPL, {d} dB below the target. The measurement works
+  ({margin} dB above the room); to get closer, move the mic nearer or raise the amplifier gain" (✓ only while margin ≥ 30;
+  +10…+30 the existing low-margin texts; < +10 chain-too-quiet); hearing-limit (UX to word); correlated-stop "✕ Stopped
+  for safety: {reason}"; user "■ Stopped by you". dBFS appears in the value line, never in the sentence.
+- **Relative mode:** "Loudness: 30 dB above the room noise" + one line why (no sensitivity value) + link "Add a cal file
+  with a sensitivity value for dB SPL".
+- **dBFS secondary:** "sent: −31.4 dBFS — the digital level sent to your interface" in every SPL reading's tooltip, the
+  ladder Details and the advanced line.
+- **Where the target is set:** Setup → Safety & level, "Measurement loudness" (replaces today's output-level control),
+  per-driver override under Details; the ladder and Measure start buttons show it; the ladder only reports.
+
+### 15.6 Data model and migration (Q5)
+- `session.setup.loudnessTarget = { kind: 'spl', db, perDriver?: { [driverId]: db } } | { kind: 'aboveRoom', db }`
+  (replaces the user-facing `setup.levelDbfsRms`, which becomes a derived, read-only "last electrical level used" note).
+  Defaults: `spl` 75; `aboveRoom` **30** (today's CC20-3 target, behaviour unchanged); the user may lower `aboveRoom` to 20,
+  below that only with the 'low-margin' warning.
+- Plans keep `levelDbfsRms` per channel — that is what the engine plays and checks; the ladder fills it. The ladder result
+  records both: the electrical level reached and the coherent SPL / margin reached, plus `stopReason: 'target' |
+  'electrical-limit' | 'correlated-stop' | 'user'`.
+- **Migration (read-time, no rewrite, §6 rule):** an old session without `loudnessTarget` reads as `{ kind: 'aboveRoom',
+  db: 30 }` — never an SPL guess. Existing measurements are unaffected (their H is level-independent, E-05).
+- **Tests:** the sim room gets a known mic sensitivity (enough for arithmetic/property tests, not for E-80's real constants —
+  those still need OI-1 live). Cases: stop-at-target; stop-at-electrical-limit (target unreachable); hearing limit on the
+  total incl. joint step; (a) Sens Factor sign flipped (−2.76 dB) → provisional margin keeps the hearing limits safe; (b) mic
+  gain ≠ cal gain → no SPL, relative mode; (c) reverberant room, coherent < total by the tail share → the +3 dB allowance
+  holds; (d) property test: no SPL path raises any dBFS level. Existing dBFS tests stay for the lower layer.
+
+### 15.7 Open for the owner
+1. ~~Default target~~ → **75 dB SPL** (owner). **Still open:** whether the user may raise the target above the default up
+   to the hearing limit in the UI (only the *target*; electrical limits stay untouched). UX: OK with conditions — the
+   tooltip says it only moves the target; it stops at the hearing limit (85, provisional 81) with a reason; below the
+   default it is free; and it says that louder isn't more accurate once ~30 dB above the room (more blocks are the better
+   lever).
+2. **Still open:** whether "relative to room" mode is acceptable as the no-calibration experience, or einmessen should
+   require a cal file with a Sens Factor for measuring at all. UX + architect recommend: don't require it — relative mode
+   is complete (the margin above the room is what makes a measurement clean); requiring a cal file would lock out plain
+   measurement mics.
 
 ## 10. Open questions
 All interface questions are resolved (AE ruling 2026-12-22, UX review, AD challenge). Remaining items need no architecture

@@ -2032,3 +2032,45 @@ Recorded as the **owner's decision**. My assessment:
   - (b) she attests only after a visual check of the Tops/Sub faders and the FX-bypass state;
   - (c) optionally, one sequential **full check while silent** right before each start above −35. That isn't live reading during sound: a dropout then can't hurt a measurement. ≈ 20 s.
 - **OP-1 isn't triggered** (no watch, so no NO-GO file is written). OP-2 is known.
+- **P6 passed (QE):** BSIZE 32, REAPER stopped with the reference open. K = 1 ran 7 checks in 138 s and K = 4 ran 19 checks in 129 s, with `GetUnderrunTime` read after every check. The audio xrun time was unchanged throughout and the media xrun stayed 0 → 0. GetUnderrunTime is in READ_ONLY (selftest 30/13). **K = 4 is cleared for live use** (moot today by the owner's decision, §76). Logging GetUnderrunTime in the watch output: **OK** as a small separate change, display only. A new xrun there is reported and does not decide GO.
+
+## §77 EE-1 + BUG-075 (watchdog (c) in the ladder; measurement expectation), pre-review assessment
+**What (c) uniquely guards in the ladder at m < +10:**
+- At m < +10 our speaker doesn't dominate the broadband level, so (c) mostly sees the room: that is today's false stop at m ≈ −0.5.
+- The real fault (c) still catches there is a **large chain step (≳ +12…15 dB) while Z < Z_slope**, because the coherent onset/slope then has no verdict.
+- That window is self-limiting. A step large enough to matter thermally raises m and Z with it. In today's room, the tops at −20 (≈ 0.45 W) give m ≈ +10 (L1 replay). +12 dB ≈ 7 W ⇒ m ≈ +22 ⇒ (c) re-enabled **and** the coherent onset active within ≈ 1–2 checks plus the window.
+- The absolute limit (b) −25 dBFS ≈ 87 dB SPL is roughly one top at Pe_max at 3 m (87.5 dB/2.83 V + 10·log10 7 − 9.5 dB ≈ 87). So it is a backstop near Pe_max, not below it.
+
+**Verdict in advance:** EE-1 is acceptable *if* the re-enable is prompt. Conditions for the code review:
+- **W1:** the suspension is engine-bound. The gate accepts a "suspend (c)" only for the currently playing **ladder** program (a provenance/branded handle). For any other program it refuses or ignores it, and it is never a caller parameter.
+- **W2:** fail-safe default. (c) is active unless the suspension is explicitly set for this program, and it resets to active at every program end or new program, STOP, trip or disarm.
+- **W3:** a prompt re-enable. (c) is back at the first check with present && m ≥ +10, with no false trip at the transition (the expectation stays consistent). Test: a +20 dB step at m ≈ −0.5 → stopped (coherent onset or (c)) within ≤ 3 s.
+- **W4:** (a) peak −6, (b) −25 RMS and (d) are untouched; diff check against HEAD.
+- **W5 (BUG-075):** the measurement expectation max(P_c, room p95) + 10 takes room p95 **only from the silent pre-capture**, never from the mic during playback, because our signal must not inflate the "room". (b) still caps everything.
+- **W6:** correct stop labelling (`watchdog-tripped` with the rule, vs the ladder codes).
+- **W7 tests:**
+  - a room burst at m ≈ −0.5 → no stop;
+  - the same burst above −25 RMS → a stop;
+  - a measurement program keeps (c);
+  - a non-ladder program can't obtain the suspension.
+- **HZ-1 today (operator-only attestation):** the residual is a chain step of ≈ +12…15 dB in the ≈ 1–3 s before the re-enable or the coherent verdict, i.e. ≈ 7–14 W on the tops for ≲ 3 s. That is thermally tolerable (τ 10 s, L_max includes Pe_max/4). Excursion at 100 Hz HP: the owner/AE should judge. It is acceptable only together with the §76 mitigation (hands off REAPER while attested).
+
+## §78 E-92 'R' items (D-062 audit, engine-spec v1.82) for today's rerun: verdict **NOT FOR TODAY** (W-a, W-b, W-c, chain-gain coherent-only, interim clipping → 'poor')
+**Why:**
+- **The fast acoustic layer is the only one left today.** With operator-only attestation (no chain watch, HZ-1), the audio-thread watchdog is the only fast guard against a REAPER gain jump. It runs per render quantum in the gate (§63), independent of the main thread.
+- **The coherent replacements are not fast.** Coherent levels come from the ladder/measure analysis on the main thread: 0.5 s checks over 2 s (4 s sub) windows. They react in ≈ 1–3 s, and only while presence and Z hold.
+- **W-b moves the per-quantum broadband backstop by +15 dB and 1 s.** It goes from −25 dBFS/300 ms (≈ 87 dB SPL ≈ one top at Pe_max at 3 m, §77) to −10 dBFS/1 s (≈ 102 dB SPL ≈ 30 × Pe_max acoustically).
+- **Worked example:** a Tops fader pushed to 0 dB (+29.5 dB) at −20 ≈ 400 W into the 7 W tops ≈ 104–105 dB SPL at 3 m. Today that trips (b) in ≈ 300 ms. With W-b it trips only after 1 s at −10, unless the coherent rules are faster. Excursion damage at 100 Hz HP is immediate at that power.
+- **W-a removes the fastest impulsive trip,** the mic peak −6 (and the ramp's −10). Combined with "interim clipping → 'poor'", **nothing stops on a clipping mic.**
+- **Distortion and overdrive:** coherent measures *saturate or under-read* when the chain clips, while the broadband energy (harmonics) grows. Coherent-only (W-c, chain-gain-changed coherent-only) is blind exactly there. That is the opposite of the old energy rule, which "can only read louder: a false stop, never a missed one".
+
+**Minimal set that fixes today's false stop** (it was (c) on a room burst at m ≈ −0.5, below −25):
+- **EE-1 + BUG-075 + correct stop labelling**, under my §77 conditions W1–W7;
+- (a), (b) and (d) unchanged;
+- (c) unchanged for every non-ladder program.
+
+**Conditions before W-a/W-b/W-c can come later:**
+- **R-1:** only with a **chain-check attestation and live follow-up** (K = 4, P6 ✓), never on operator-only.
+- **R-2:** keep a fast (≤ 300 ms, audio-thread) broadband backstop at **≤ the mic level that corresponds to the weakest confirmed driver's Pe_max**. Derive it per rig from L_max plus the ladder's acoustic reference gain, or keep −25 as the default when it isn't evaluable. Never a fixed −10 for 7 W drivers.
+- **R-3:** a distortion guard once the speaker dominates (present, m ≥ +10): broadband − coherent > X dB (an AE number, a THD+N proxy) → stop. The coherent-only rules don't replace it.
+- **R-4:** a mic at clipping or the −6 peak stays a **stop** (it may *also* be a quality flag), at least until R-2 exists.
