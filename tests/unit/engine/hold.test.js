@@ -109,18 +109,26 @@ test('HOLD-1: the watchdog expectation and the gate peak limit follow the hold f
   assert.equal(holdFor(pinkProgram({ out: 0, levelDbfsRms: -35, durationS: 2 }), 48000, -41).holdDb, -6);
 });
 
-test('HOLD-1 WebAudio (static, architect): the hold replaces only the envelope stage, or re-schedules the end fade-out on g_i in the same call; src.stop untouched; the gate gets the hold', () => {
+test('HOLD-1 WebAudio (static, architect): the adapter uses webaudio-chunk.js; the hold replaces only the envelope stage, or re-schedules the end fade-out on g_i in the same call; src.stop untouched; the gate gets the hold', () => {
   const wa = readFileSync(new URL('../../../src/engine/io/webaudio.js', import.meta.url), 'utf8');
   const h = wa.slice(wa.indexOf('const holdAt = (levelDbfs, { chainDelayS } = {}) => {'), wa.indexOf('let handle = null;', wa.indexOf('const holdAt = (levelDbfs, { chainDelayS } = {}) => {')));
   assert.ok(h.length > 200, 'holdAt found');
-  const envPart = h.slice(h.indexOf('if (e) {'), h.indexOf('} else {'));
+  assert.match(h, /applyHold\(\{ e, g \}, program, chunk\.startFrame, t, levelDbfs, \{ fs: FS, fadeOutStartS, end \}\)/);
+  assert.match(h, /s\.gate\.port\.postMessage\(holdMessage\(t, holdDb, chainDelayS\)\)/);
+  assert.match(wa, /scheduleChunkAutomation\(\{ src, e, g \}, program, t0, FS\)/); assert.match(wa, /createGateNode\(ctx, nOut\)/);
+  const ch = readFileSync(new URL('../../../src/engine/io/webaudio-chunk.js', import.meta.url), 'utf8');
+  const ap = ch.slice(ch.indexOf('export function applyHold('), ch.indexOf('export function holdMessage('));
+  const envPart = ap.slice(ap.indexOf('if (e) {'), ap.indexOf('} else {'));
   assert.doesNotMatch(envPart, /\bg\.gain/, 'with an envelope stage, g_i (the fades) is not touched');
-  const gPart = h.slice(h.indexOf('} else {'));
-  const iCancel = gPart.indexOf('g.gain.cancelScheduledValues(t)'), iFade = gPart.indexOf('g.gain.setValueAtTime(lin, t0 + fd.fadeOutStartFrame / FS)'), iRamp = gPart.indexOf('g.gain.linearRampToValueAtTime(0, end)');
+  const gPart = ap.slice(ap.indexOf('} else {'));
+  const iCancel = gPart.indexOf('g.gain.cancelScheduledValues(t)'), iFade = gPart.indexOf('g.gain.setValueAtTime(lin, fadeOutStartS)'), iRamp = gPart.indexOf('g.gain.linearRampToValueAtTime(0, end)');
   assert.ok(iCancel >= 0 && iFade > iCancel && iRamp > iFade, 'without one: cancel, then the original fade-out re-scheduled');
-  assert.doesNotMatch(h, /src\.stop/, 'the scheduled src.stop stays');
-  assert.match(h, /holdFor\(program/); assert.match(h, /type: 'hold', atS: t, db: holdDb, expectAtS: t \+ holdExpectDelayS\(chainDelayS\)/);
-  assert.match(readFileSync(new URL('../../../src/engine/io/gate-worklet.js', import.meta.url), 'utf8'), /type === 'hold'\) \{ try \{ this\.core\.hold\(data\.atS, data\.db, data\.expectAtS\)/);
+  assert.doesNotMatch(ap, /src\.stop/, 'the scheduled src.stop stays');
+  assert.match(ap, /holdFor\(program/);
+  assert.doesNotMatch(ch, /mediaDevices\.|getUserMedia\(|\.setSinkId\(|new AudioContext\(/, 'offline-safe (QE): only nodes on the given context');
+  const gw = readFileSync(new URL('../../../src/engine/io/gate-worklet.js', import.meta.url), 'utf8');
+  assert.match(gw, /type === 'hold'\) \{ try \{ this\.core\.hold\(data\.atS, data\.db, data\.expectAtS\)/);
+  assert.match(gw, /type === 'probe'\)/);
 });
 
 test('HOLD-1: a ladder ≤ −35 under a test policy works with the hold too (no attestation involved)', async () => {
@@ -140,4 +148,23 @@ test('HOLD-1: a large hold step (≈ −14 dB, the sim checks lagging at high sp
   const g = new GateCore(fs); g.arm(0); g.expect(-40); g.hold(1, -14, 2.5);
   assert.equal(g.wd.expectedAt(2), -40, 'still the old expectation while the mic hears the louder past');
   assert.equal(g.wd.expectedAt(2.5), -54);
+});
+
+test('webaudio-chunk.js (QE offline check): holdMessage = the gate message the adapter posts; scheduleChunkAutomation / applyHold on recording fakes', async () => {
+  const { holdMessage, scheduleChunkAutomation, applyHold } = await import('../../../src/engine/io/webaudio-chunk.js');
+  assert.deepEqual(holdMessage(10, -6, 0.6), { type: 'hold', atS: 10, db: -6, expectAtS: 10 + 0.6 + 0.35 });
+  const param = () => { const ev = []; return { ev, setValueAtTime: (v, t) => ev.push(['set', v, t]), linearRampToValueAtTime: (v, t) => ev.push(['lin', v, t]),
+    exponentialRampToValueAtTime: (v, t) => ev.push(['exp', v, t]), cancelScheduledValues: (t) => ev.push(['cancel', t]), cancelAndHoldAtTime: (t) => ev.push(['cancelHold', t]) }; };
+  const mk = () => { const src = { ev: [], start: (t) => src.ev.push(['start', t]), stop: (t) => src.ev.push(['stop', t]) }; return { src, e: { gain: param() }, g: { gain: param() } }; };
+  // a constant program (no envelope): the hold acts on g and re-schedules its end fade-out after the cancel
+  const p = pinkProgram({ out: 0, levelDbfsRms: -40, durationS: 4 }), n = mk(); n.e = null;
+  const r = scheduleChunkAutomation(n, p, 1, fs);
+  assert.deepEqual(n.src.ev, [['start', 1], ['stop', r.end + 0.01]]);
+  const h = applyHold(n, p, fs, 2, -46, { fs, ...r });
+  assert.equal(h.holdDb, -6); assert.equal(h.atFrame, 2 * fs);
+  const ev = n.g.gain.ev, iC = ev.findIndex((x) => x[0] === 'cancel' && x[1] === 2);
+  assert.ok(iC > 0);
+  assert.deepEqual(ev.slice(iC + 1), [['set', Math.pow(10, -6 / 20), 2], ['set', Math.pow(10, -6 / 20), r.fadeOutStartS], ['lin', 0, r.end]], 'the end fade-out is scheduled again');
+  assert.deepEqual(n.src.ev, [['start', 1], ['stop', r.end + 0.01]], 'src.stop untouched');
+  assert.throws(() => applyHold(n, p, fs, 2, -39, { fs, ...r }), (e) => e.code === 'hold-above-current');
 });

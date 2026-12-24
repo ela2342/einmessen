@@ -15,15 +15,16 @@
 // - Every play() goes through governor.check() on the finished buffers; source.stop() is scheduled when it starts.
 // - Hidden tab, pagehide, context state ≠ running (not initiated by us), mic track ended, device change → stopAll().
 
-import { SafetyGovernor, liveTfProgram, holdFor, holdExpectDelayS, MAX_DURATION_S, LIVE_TF_MIN_S } from './adapter.js';
+import { SafetyGovernor, liveTfProgram, MAX_DURATION_S, LIVE_TF_MIN_S } from './adapter.js';
 import { resolveLadderWatch, ladderConfirmation } from '../ladder.js';
 import { watchSpec } from './watchdog.js';
 import { SafetyError } from './safety-error.js';
 import { outputLabelAllowed, isDeployablePolicy, micInputAllowed, programmeInputAllowed, sampleRateAllowed, KNOWN_SAMPLE_RATES } from './safety-policy.js';
 import { assertAdapterAllowed } from './audio-mode.js';
 import { assertLiveVerifyAllowed } from './verify-gate.js';
+import { GATE_WORKLET_URL, createGateNode, createChunkNodes, scheduleChunkAutomation, applyHold, holdMessage } from './webaudio-chunk.js';
 import { playingEvent, notPlayingEvent } from './playing-event.js';
-import { GATE_HEARTBEAT_MS, GATE_PROCESSOR_NAME, CAPTURE_PROCESSOR_NAME, GATE_FADE_MS, CAPTURE_MIN_LEAD_S } from './gate-constants.js';
+import { GATE_HEARTBEAT_MS, CAPTURE_PROCESSOR_NAME, GATE_FADE_MS, CAPTURE_MIN_LEAD_S } from './gate-constants.js';
 
 const T_STOP = GATE_FADE_MS / 1000;
 const continuations = new WeakMap();                                   // CC-2: handle → { chunk, used } (module-private)
@@ -154,11 +155,11 @@ export function createWebAudioAdapter(opts = {}) {
         // constraint (a differing rate → warning 'mic-resampled' on the measurement).
         const rawInputOk = st.echoCancellation === false && st.noiseSuppression === false && st.autoGainControl === false;
         if (!rawInputOk) throw new SafetyError('raw-input-not-confirmed', `input processing (echo cancellation, noise suppression, auto gain) not reported off: ${JSON.stringify(st)}`);
-        await ctx.audioWorklet.addModule(new URL('./gate-worklet.js', import.meta.url));
+        await ctx.audioWorklet.addModule(GATE_WORKLET_URL);
         await ctx.audioWorklet.addModule(new URL('./capture-worklet.js', import.meta.url));
         const disc = { channelCount: nOut, channelCountMode: 'explicit', channelInterpretation: 'discrete' };
         const master = new GainNode(ctx, { gain: 0, ...disc });
-        const gate = new AudioWorkletNode(ctx, GATE_PROCESSOR_NAME, { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [nOut], ...disc });
+        const gate = createGateNode(ctx, nOut);
         master.connect(gate);
         gate.connect(ctx.destination);                                // the ONLY input of destination
         const micSrc = new MediaStreamAudioSourceNode(ctx, { mediaStream: stream });
@@ -461,33 +462,12 @@ export function createWebAudioAdapter(opts = {}) {
   function scheduleChunk(program, t0, prev, ladder = null) {
     const { ctx, master, nOut } = s, session = playing;
     const n = program.playFrames;
-    const buf = new AudioBuffer({ length: n, numberOfChannels: nOut, sampleRate: FS });   // zero-initialised: unselected channels stay exactly 0
-    for (const [out, data] of program.buffers) buf.copyToChannel(data, out);
-    const disc = { channelCount: nOut, channelCountMode: 'explicit', channelInterpretation: 'discrete' };
-    const src = new AudioBufferSourceNode(ctx, { buffer: buf, ...disc });
-    const g = new GainNode(ctx, { gain: 0, ...disc });
-    // E-70 (RA-4): the governor's gain envelope on its own stage e_i (src → e → g → master), exactly its knots:
-    // setValueAtTime at the first knot, exponentialRampToValueAtTime between knots (constant dB/s), 1.0 after the last
-    let e = null;
-    if (program.envelope) {
-      e = new GainNode(ctx, { gain: 0, ...disc });
-      const k = program.envelope.knots, lin = (db) => Math.pow(10, db / 20);
-      e.gain.setValueAtTime(lin(k[0][1]), t0);
-      e.gain.setValueAtTime(lin(k[0][1]), t0 + k[0][0] / FS);
-      for (let j = 1; j < k.length; j++) {
-        if (k[j][1] === k[j - 1][1]) e.gain.setValueAtTime(lin(k[j][1]), t0 + k[j][0] / FS);
-        else e.gain.exponentialRampToValueAtTime(lin(k[j][1]), t0 + k[j][0] / FS);
-      }
-      src.connect(e); e.connect(g);
-    } else src.connect(g);
+    // E-70 (RA-4) envelope on its own stage e_i (src → e → g → master), the fades on g_i, src.start/stop at once (E-10):
+    // webaudio-chunk.js (the same code runs in the QE's OfflineAudioContext check)
+    const { src, e, g } = createChunkNodes(ctx, program, nOut, FS);
     g.connect(master);
-    const fd = program.fade, end = t0 + n / FS;
-    if (fd.fadeInEndFrame > 0) { g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(1, t0 + fd.fadeInEndFrame / FS); }
-    else g.gain.setValueAtTime(1, t0);                                  // continuation: constant 1.0 from its first sample
-    g.gain.setValueAtTime(1, t0 + fd.fadeOutStartFrame / FS);
-    g.gain.linearRampToValueAtTime(0, end);
-    src.start(t0);
-    src.stop(end + 0.01);                                      // scheduled at start (E-10): ends even if JS hangs
+    const fd = program.fade;
+    const { end, fadeOutStartS } = scheduleChunkAutomation({ src, e, g }, program, t0, FS);
     const chunk = { src, g, program, startFrame: Math.round(t0 * FS), frames: n, session, ended: false, continued: false };
     let resolveChunk;
     const done = new Promise((r) => { resolveChunk = r; });
@@ -507,18 +487,9 @@ export function createWebAudioAdapter(opts = {}) {
       if (!s || playing !== session || session.stopped || chunk.ended) throw new SafetyError('hold-not-now', 'the program is not playing');
       if (held) throw new SafetyError('hold-not-now', 'already holding');
       if (program.provenance.kind === 'live-tf') throw new SafetyError('hold-not-now', 'no hold on live-TF chunks (continuations own their fades)');
-      const t = s.ctx.currentTime + 128 / FS, f = Math.round(t * FS);
-      const { holdDb } = holdFor(program, f - chunk.startFrame, levelDbfs), lin = Math.pow(10, holdDb / 20);
-      if (e) {
-        if (typeof e.gain.cancelAndHoldAtTime === 'function') e.gain.cancelAndHoldAtTime(t); else e.gain.cancelScheduledValues(t);
-        e.gain.setValueAtTime(lin, t);
-      } else {
-        g.gain.cancelScheduledValues(t);
-        g.gain.setValueAtTime(lin, t);
-        g.gain.setValueAtTime(lin, t0 + fd.fadeOutStartFrame / FS);
-        g.gain.linearRampToValueAtTime(0, end);
-      }
-      s.gate.port.postMessage({ type: 'hold', atS: t, db: holdDb, expectAtS: t + holdExpectDelayS(chainDelayS) });
+      const t = s.ctx.currentTime + 128 / FS;
+      const { holdDb, atFrame: f } = applyHold({ e, g }, program, chunk.startFrame, t, levelDbfs, { fs: FS, fadeOutStartS, end });
+      s.gate.port.postMessage(holdMessage(t, holdDb, chainDelayS));
       held = Object.freeze({ levelDbfs, atFrame: f });
       emit('held', Object.freeze({ ...held, outs: [...program.buffers.keys()] }));
       return held;

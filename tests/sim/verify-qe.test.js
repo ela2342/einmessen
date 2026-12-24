@@ -119,7 +119,7 @@ test('the live WebAudio adapter refuses verify before any output, unconditionall
   assert.ok(call > 0, 'play() calls assertLiveVerifyAllowed on the checked program');
   const after = wa.slice(call);
   // E-70: the adapters resolve the watchdog via resolveLadderWatch() (resolveLadderExpectation stays exported, same number)
-  for (const sched of [/\.start\(/, /resolveLadder(Expectation|Watch)\(/]) {
+  for (const sched of [/scheduleChunkAutomation\(/, /resolveLadder(Expectation|Watch)\(/]) {   // src.start/stop moved into webaudio-chunk.js (export refactor)
     const j = after.search(sched);
     assert.ok(j > 0, `${sched} comes after the verify gate in play()`);
   }
