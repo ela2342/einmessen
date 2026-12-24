@@ -65,10 +65,10 @@ const ARM_TEXT = {
 export const CHAIN_CHECK_WHY = 'Above −35 dBFS, each start needs a fresh chain check: look at your amplifiers and faders, then click “I have just checked the amplifier chain”.';
 export const CHAIN_CHECK_VALID_MS = 60000;
 export function safetyCodeText(code, e = {}, nameOf = null) {
-  if (code === 'driver-limit-below-floor' || code === 'level-above-driver-limit') {   // SAFE-2 (BUG-069, ux-spec §5.6)
+  if (code === 'driver-limit-below-floor' || code === 'level-above-driver-limit' || code === 'driver-limit-unknown-gain') {   // SAFE-2 (BUG-069, ux-spec §5.6)
     const out = e.details?.out ?? e.out;
     const driver = Number.isInteger(out) ? (nameOf ? nameOf(out) : `output ${out + 1}`) : 'this driver';
-    return driverLimitText(code, { driver, limitDbfs: Number.isFinite(e.details?.limitDbfs) ? e.details.limitDbfs : null });
+    return driverLimitText(code, { driver, limitDbfs: Number.isFinite(e.details?.limitDbfs) ? e.details.limitDbfs : null, levelDbfs: Number.isFinite(e.details?.levelDbfs) ? e.details.levelDbfs : null });
   }
   if (code === 'chain-attestation-required') return '✕ Not started: above −35 dBFS each start needs a fresh chain check (within the last 60 s). Look at your amplifiers and faders, click “I have just checked the amplifier chain”, then start again. Nothing was played.';
   if (code === 'chain-attestation-invalid') return '✕ Not started: the chain check couldn\'t be used (internal error). Nothing was played. Check the chain again and retry; if it repeats, keep the session file and report it. ' + REPORT_LINE;

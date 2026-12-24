@@ -426,12 +426,15 @@ test('BUG-069 SAFE-2 power data: entered → confirmed (bound to the output and 
   // L_max only with a chain gain (AE: owner tops 7 W, 3.2 Ω, +22.6 dB → −15.1 dBFS); otherwise "not applied"
   assert.ok(Math.abs(T.powerLimitDbfs(dd(), 22.6) + 15.1) < 0.05);
   assert.equal(T.powerLimitText(T.powerLimitDbfs(dd(), 22.6)), 'max −15.2 dBFS (a quarter of its rated power)', 'shown rounded down (−15.12)');
-  assert.match(T.powerLimitText(T.powerLimitDbfs(dd(), undefined)), /^not applied: this output's chain gain is unknown/);
+  assert.equal(T.powerLimitText(T.powerLimitDbfs(dd(), undefined)), "! Blocked: the chain gain of this output is unknown (only the test rig's chain check provides it).", 'engine-spec v1.67: confirmed + unknown gain = blocked');
+  assert.equal(T.powerLimitText(null, 'unconfirmed'), 'not applied: the level cap applies.');
+  assert.match(safetyCodeText('driver-limit-unknown-gain', { details: { out: 1 } }, () => 'Top L High'), /^✕ Not started: Top L High has confirmed power data, but the gain of its amplifier chain is unknown/);
   // plausibility warnings, never a refusal
   assert.equal(T.powerWarnings({ way: 'high', peMaxW: 2500, zMinOhm: 1.5 }).length, 2);
   assert.deepEqual(T.powerWarnings({ way: 'low', peMaxW: 2500, zMinOhm: 4 }), []);
   // engine refusals → §5.6 texts with the driver name
   assert.match(safetyCodeText('driver-limit-below-floor', { details: { out: 1 } }, () => 'Top L High'), /too much for Top L High\./);
-  assert.equal(safetyCodeText('level-above-driver-limit', { details: { out: 1, limitDbfs: -27.25 } }, () => 'Top L High'), "ⓘ Limited to −27.3 dBFS by Top L High's power rating.");
+  assert.equal(safetyCodeText('level-above-driver-limit', { details: { out: 1, levelDbfs: -20, limitDbfs: -27.25 } }, () => 'Top L High'), "✕ Not started: −20.0 dBFS is above Top L High's power limit (−27.3 dBFS, a quarter of its rated power). Lower the level or that driver's trim to −27.3 dBFS or below. Nothing was played.");
+  assert.equal(T.driverLimitText('driver-limit-stop', { driver: 'Top L High', limitDbfs: -27.25 }), "ⓘ Limited to −27.3 dBFS by Top L High's power rating.");
   T.setConfirmIdentity(() => null);
 });

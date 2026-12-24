@@ -444,11 +444,17 @@ export function powerStateText(st, d) {
   }
   return "! Power data entered but not confirmed: it doesn't count until you confirm it.";
 }
-/** ux-spec §5.6 limit line (only claims an active limit when the chain gain is known). */
-export function powerLimitText(lMax) {
-  return lMax === null ? 'not applied: this output\'s chain gain is unknown (only the test rig\'s chain check provides it); the level cap applies.'
+/**
+ * ux-spec v1.77 §5.6 limit line (engine-spec v1.67): confirmed + known gain → the limit; confirmed + unknown gain → the
+ * driver is BLOCKED; unconfirmed or empty → not applied (cap only). Never claims an active limit without a gain.
+ */
+export function powerLimitText(lMax, state = 'confirmed') {
+  if (state !== 'confirmed') return 'not applied: the level cap applies.';
+  return lMax === null ? "! Blocked: the chain gain of this output is unknown (only the test rig's chain check provides it)."
     : `max ${dB1(lMax)} dBFS (a quarter of its rated power)`;
 }
+/** ux-spec v1.77: the hint next to "Confirm power data" when no chain check is available in this profile. */
+export const POWER_CONFIRM_BLOCKS = 'Without a chain check, confirming blocks this driver.';
 /** ux-spec §5.6 plausibility warnings (never a refusal). */
 export function powerWarnings(d) {
   const out = [];
@@ -459,9 +465,14 @@ export function powerWarnings(d) {
   return out;
 }
 /** ux-spec §5.6 texts for the engine's SAFE-2 refusals. */
-export function driverLimitText(code, { driver = 'this driver', limitDbfs = null } = {}) {
+export function driverLimitText(code, { driver = 'this driver', limitDbfs = null, levelDbfs = null } = {}) {
   if (code === 'driver-limit-below-floor') return `✕ Not started: with these power values and this chain gain, even einmessen's quietest test level would be too much for ${driver}. Check the values (the thermal “Pe” rating, Re) and your amplifier gain.`;
-  if (code === 'level-above-driver-limit') return `ⓘ Limited to ${limitDbfs === null ? '—' : dB1(limitDbfs)} dBFS by ${driver}'s power rating.`;
+  if (code === 'level-above-driver-limit') {   // ux-spec v1.76 §5.6: the engine refuses (nothing played)
+    const lm = limitDbfs === null ? '—' : dB1(limitDbfs);
+    return `✕ Not started: ${levelDbfs === null ? '—' : (Math.round(levelDbfs * 10) / 10).toFixed(1).replace('-', '−')} dBFS is above ${driver}'s power limit (${lm} dBFS, a quarter of its rated power). Lower the level or that driver's trim to ${lm} dBFS or below. Nothing was played.`;
+  }
+  if (code === 'driver-limit-unknown-gain') return `✕ Not started: ${driver} has confirmed power data, but the gain of its amplifier chain is unknown, so einmessen can't tell how much power a test level means. Remove the confirmation to play it with the level cap only, or run the chain check.`;
+  if (code === 'driver-limit-stop') return `ⓘ Limited to ${limitDbfs === null ? '—' : dB1(limitDbfs)} dBFS by ${driver}'s power rating.`;   // the level control's stop reason
   return null;
 }
 
