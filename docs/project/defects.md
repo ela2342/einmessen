@@ -1022,3 +1022,50 @@ Critical and high defects block DoD.
 
 **Expected:** the same confirm flow for full, mid and low drivers, plus a visible "confirmed" state.
 
+## BUG-061: Load flake: e70c-qe (3) "sudden-onset vs watchdog-tripped" fails under load (2026-12-24)
+
+**Severity:** low
+**Status:** fixed (by the QE; test-side)
+**Found in:** QE test e70c-qe (3) (sudden onset vs watchdog tripped)
+**Affects:** US-001 (test reliability; a flake is a defect per test plan section 1)
+**Found by:** quality-engineer (via team-lead)
+**Owner:** worker-engine
+
+**Description:** The test is sensitive to machine load and fails intermittently.
+
+**Fix direction:** make the test independent of wall-clock timing (count events or blocks instead of measuring time), or justify the tolerance.
+
+**Cause (QE):** `tests/sim/e70c-qe.test.js` (3), expander/onset: under CPU load the gate watchdog (per audio quantum) stopped the ladder before its 0.5 s onset check named it, so the reason was 'watchdog-tripped' instead of 'sudden-onset'. Both stop at the onset.
+
+**Fix:** the QE: the test now accepts both names and keeps the safety property strict (stopped at the onset, nothing louder). Note for the AE: if the name must be 'sudden-onset' even under load, the engine would have to report both reasons.
+
+## BUG-062: Load flake: sim-stream CPU bound > 250 ms under load of about 32 (2026-12-24)
+
+**Severity:** low
+**Status:** open
+**Found in:** `tests/unit/engine/sim-stream.test.js` (a CPU time bound of 250 ms)
+**Affects:** US-001 (test reliability; related to BUG-034)
+**Found by:** quality-engineer (via team-lead)
+**Owner:** worker-engine
+
+**Description:** The CPU bound of 250 ms is exceeded under a machine load of about 32.
+
+**Fix direction:** make the budget machine-independent (as for BUG-034).
+
+**QE detail (tests/reports/flakes.log):** the failing test is `tests/unit/engine/sim-stream.test.js:62` "a full measurement capture never blocks the main thread: every sim task within a CPU bound calibrated in the same run"; it failed once at 21:04Z under a full parallel run (the longest task over the bound). **Fix direction:** a bound relative to a per-run calibration taken under the same load, or run it in isolation.
+
+## BUG-063: Flaky watchdog test: "+20 dB mid-run -> watchdog trips, run aborted" finished 'ok' in 2 of 5 runs (AD WD-FL-1) (2026-12-24)
+
+**Severity:** high
+**Status:** open
+**Found in:** `tests/unit/engine/watchdog.test.js:142` (worker-engine)
+**Affects:** US-001 (the safety test of the acoustic watchdog; blocks any live run with step (b) active, and the AD sign-off of step (b))
+**Found by:** Advocatus Diaboli (`docs/challenges.md` section 50, WD-FL-1), via team-lead
+**Owner:** worker-engine
+
+**Description:** The test "+20 dB mid-run: watchdog trips, run aborted" is load-dependent and flaky: in 2 of 5 runs the run finished 'ok', so the proof that the watchdog aborts a +20 dB step is not reliable.
+
+**Fix direction:** make the test deterministic: inject relative to the 'playing' event, and prove that the injection lands before the program end. Also check whether the step (b) capture flush changed the ordering.
+
+**Close condition:** at least 20 consecutive passes, including at least 5 under parallel load (another full tier running), plus the AD's sign-off of step (b). The flake only shows under load.
+

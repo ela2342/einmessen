@@ -1,7 +1,7 @@
 # einmessen — UX specification
 
 Owner: UX Specialist (advisory). Implemented by worker-ui (`src/ui/`, `index.html`, `src/styles/`).
-Status: v1.60, 2026-12-24 (§6.1 no-positions scope; "main listening position" instead of "head position"; Compare takes U6 texts, ctl.compare-takes; S2 interim until Compare takes, strip tooltip; S2 redesign thresholds per AE; §10.3.1 scenario guide texts, dashboard default rule; ignored unlock note, plural ladder warnings; §10.3.2 takes never refused, Re-analyse deferred; §5.6 level-above-confirmed, confirmed chip; sample-rate texts per BUG-055 state; §10.2.1 linearity line per AE; ctl.spl-verify, §10.2.1 step 5; §5.6 ladder result placement; §5.6 E-70c ladder texts, ctl.gain-changed; ctl.help shortcuts; §6.2 music-unprotected; batch 2: Safety and level, Devices and calibration, monitor dock UI, Measurement method, App, ctl.protection-hp with AE OK; AD challenge X-1…X-12 incorporated, docs/challenges.md §3; AE answers incorporated, engine-spec §5; presets dj/dj-lowlatency/live per design-spec v1.1). Questions go to the UX Specialist; changes to this file go through the UX Specialist.
+Status: v1.62, 2026-12-24 (sequence pause ruled, OA-5/OA-6; §5.6 chain check above −35: placement + 4 texts; §6.1 no-positions scope; "main listening position" instead of "head position"; Compare takes U6 texts, ctl.compare-takes; S2 interim until Compare takes, strip tooltip; S2 redesign thresholds per AE; §10.3.1 scenario guide texts, dashboard default rule; ignored unlock note, plural ladder warnings; §10.3.2 takes never refused, Re-analyse deferred; §5.6 level-above-confirmed, confirmed chip; sample-rate texts per BUG-055 state; §10.2.1 linearity line per AE; ctl.spl-verify, §10.2.1 step 5; §5.6 ladder result placement; §5.6 E-70c ladder texts, ctl.gain-changed; ctl.help shortcuts; §6.2 music-unprotected; batch 2: Safety and level, Devices and calibration, monitor dock UI, Measurement method, App, ctl.protection-hp with AE OK; AD challenge X-1…X-12 incorporated, docs/challenges.md §3; AE answers incorporated, engine-spec §5; presets dj/dj-lowlatency/live per design-spec v1.1). Questions go to the UX Specialist; changes to this file go through the UX Specialist.
 
 Owner requirement (verbatim): *"Make sure the UI looks slick, is usable and easy to understand, tooltips everywhere, good
 flows, good information density suitable for engineers."*
@@ -1777,6 +1777,33 @@ also guards every later playback.
   `{level}` = the channel's top hold level, `{cap}` = the live cap (never a fixed number). If the event doesn't carry `{level}`,
   write `at its highest allowed level`.
 
+  **Chain check above −35 dBFS** (D-056, architecture §3.1 chain attestation; nothing visible while every planned level is
+  ≤ −35 dBFS):
+  - **Placement:** a secondary button `I have just checked the amplifier chain` (`ctl.chain-checked`) next to every start
+    button whose program goes above −35 dBFS (level ladder, Measure start, live TF start, `+120 s`, level check), shown only
+    then. After the click: `✓ chain checked · {s} s` counting down from 60; it covers **one** start and is used up by it, also
+    if that start is refused. STOP, disabling output, a device change or a routing change cancel it (`chain check cancelled`).
+    Agents never click it.
+  - **Start button disabled reason** (no attestation): `Above −35 dBFS, each start needs a fresh chain check: look at your
+    amplifiers and faders, then click “I have just checked the amplifier chain”.`
+  - **Programs in a sequence** (ladder channels, multi-step runs; architect + AD ruling, architecture §3.1): each program above
+    −35 needs its own operator check. The sequence pauses **in the silence between programs** (nothing plays while it waits)
+    with `Next: {driver} on output {out}, up to {level} dBFS (above −35 dBFS). Check the chain, then continue.`, the chain-check
+    button and `Continue` (disabled until checked). There is no "for the whole ladder" or "don't ask again" option and no
+    automatic continue: `Cancel`, STOP or leaving the 60 s unused ends the sequence (`Ladder ended before {driver}: no chain
+    check. Start the ladder again to continue.`; for runs: `Run ended before {driver}: no chain check. Nothing was saved.`).
+  - Refusals and stops:
+
+  | Code | Text |
+  |---|---|
+  | `chain-attestation-required` | `✕ Not started: above −35 dBFS each start needs a fresh chain check (within the last 60 s). Look at your amplifiers and faders, click “I have just checked the amplifier chain”, then start again. Nothing was played.` |
+  | `chain-attestation-invalid` | `✕ Not started: the chain check couldn't be used (internal error). Nothing was played. Check the chain again and retry; if it repeats, keep the session file and report it.` |
+  | `chain-attestation-lost` | `✕ Stopped: the test rig's automatic chain check no longer reports the chain as safe (it changed, or the check is too old). Output faded out; this run was discarded. Check the chain, then start again.` |
+  | `output-peak-tripped` | `✕ Stopped: einmessen's own output peaked higher than this program was checked for ({x} dBFS, allowed {y} dBFS). Output is off and disabled; nothing was saved. That points to a fault in einmessen, not in your chain: keep the session file and report it. Do the before-any-sound checklist again before playing anything.` |
+
+  - **Output band, while playing above −35:** the value line names how the start was attested: `started 21:03 · chain checked by
+    you` or `started 21:03 · chain checked by the test rig` (from `playing.chainAttestation`).
+
   **Ignored unlock file** (D-058, Setup → Safety & level, engine report): `! A safety-unlock file (local/safety-unlock.json) is
   present, but einmessen ignores it: no file can loosen the safety limits. Delete it to remove this note.`
 
@@ -1838,7 +1865,7 @@ also guards every later playback.
 | Setup, no permission | "Microphone access is needed to list devices by name and to record." | `Allow microphone access` |
 | Setup, permission denied | "Microphone access was blocked. Allow it in the address bar's site settings, then reload." | `Reload` |
 | Measure, setup incomplete | "Finish setup first: {missing items}." | `Go to Setup` |
-| Measure, no positions (only reachable if every position was deleted; a new session always gets the position pattern) | "Place the mic at the main listening position (P1, ★), at ear height where your head would be, and start the first measurement." | focuses the start button **without** activating it |
+| Measure, no positions (not reachable in the UI: a new session always gets the position pattern and the MLP can't be deleted; only an imported session file without positions; the S1 guide line covers it, nothing extra to build) | "Place the mic at the main listening position (P1, ★), at ear height where your head would be, and start the first measurement." | focuses the start button **without** activating it |
 | Analyze, no measurements | "No measurements yet." | `Go to Measure` |
 | Design, no usable take | "No usable measurement yet. Measure at least one position (5–7 recommended)." Also when excluding unverified takes leaves none (`no-usable-take`, D-047): "All takes are unverified. Measure again, or use a take anyway (Measure → take menu)." | `Go to Measure` |
 | Design, 1–4 positions | Computes (D-048: never an error). Variant cards show `! few positions` (< 3 per driver, warning) or `ⓘ 5–7 positions recommended` (3–4, info) | — |

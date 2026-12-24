@@ -1388,3 +1388,26 @@ The plan (agent code only a chained read; `attestChain(` only with the `qe-allow
   Strict cap −35 ✓. AD run: `static` PASS, `index.js` importable, safety suites (`safety-attacks`, `d050-ramp-qe`, `safety-live-page`, `verify-qe`, `ramp`, `watchdog`) **73/73**. The known e70c-qe (3) load flake (`watchdog-tripped` instead of
   `sudden-onset`, same stop point) is a classification difference, not a safety one; to be resolved as a flake (test plan §1) later. **AD: GO for the −35 live round** under the standing preconditions (live preflight §17 + SAFE-3 confirmed
   tops HP, D-028 chain check/GO before the session, strictRamp for agents, D-024 read-only page code); note: chain attestation (b) **isn't** active tonight, so at −35 the chain check runs procedurally (preflight) only.
+
+## 50. Review step (b), re-applied (chain attestation pull/operator/nonce/CW-2/AT-3 + E90-1), 2026-12-24
+
+Checked in `io/adapter.js`: `attestChain` only accepts `source: 'operator'` + `verdict: 'GO'`, engine-timestamped; `chain-check` only pull (`pullChainAttestation`, no-store), `#goFileIssue`: source chain-check, GO, age ≤ 60 s
+(start)/≤ 30 s (follow-up) **on the engine's own clock**, `referenceSha === policy.chainReferenceSha`, start only `mode: 'full'` (CW-3), nonce unconsumed; `#takeAttestation` consumes the nonce and starts the follow-up (`setInterval` ≤ 5 s,
+stops when no bound adapter is active); `chain-attestation-lost` → both adapters `stopAll` + error ✓; STOP/disarm → `clearChainAttestation` ✓. The requirement "> −35" is evaluated on the **regenerated** levels (`fin.levelDbfsRms`) ✓.
+E90-1: `programPeak` = checked buffers (incl. preamble) + 1 dB, ≤ −3 dBFS; the gate trips above it ✓.
+
+The worker's points:
+1. **Operator consumption by the claimed level:** `claimedMaxLevel` reads the same provenance level as the regeneration (trims ≤ 0 → claimed ≥ real), so it can't happen that "claimed ≤ −35, real > −35 and the operator GO isn't consumed". Safe.
+   Low **AT-5:** for robustness, **also** clear the operator GO in `#takeAttestation` when it's used (belt and braces, independent of the claim function).
+2. **Follow-up stops without an active adapter:** both adapters bind `bindActivity` (`sim.js:580`, `webaudio.js:525`); the first tick always runs ✓. A hung main thread → gate dead-man ✓.
+3. **Sync starts without `prepareChainAttestation()` → refused:** the safe side ✓.
+
+**Test state (AD run):** unit 569/573 (3 todo, **1 fail**), sim 162/164 (2 todo, 0 fail). **The fail is safety-relevant:** `tests/unit/engine/watchdog.test.js:142` "sim: **+20 dB mid-run** … watchdog trips … run aborted" gives
+`'ok' !== 'aborted'`, i.e. **the run completed despite +20 dB, and the watchdog didn't trip**. Isolated: 1 fail in 2 runs, then 3/3 green (load-dependent). Presumably a sim timing artifact (the CPU-time-bounded mic stream lags under load and the injection lands after the run's end,
+or the capture flush from (b) changes the order), **but that has to be proven**: as long as the only evidence of "watchdog catches +20 dB mid-run" is flaky, it doesn't count.
+**WD-FL-1 (high, test evidence):** worker-engine/QE analyse the cause; the test asserts deterministically (virtual time, injection relative to the **actual** program start/`playing` event, an assert that the injection landed **before** the program's end).
+**Verdict step (b): code OK; sign-off only once WD-FL-1 is resolved** (no live run with an active (b) before then).
+- **Joint ruling with the architect (2026-12-24): operator attestation per program (A), not per sequence (B).** AD agreed: (A) mirrors the agent rule exactly (every start > −35 needs a fresh full GO), (B) would let a fader
+  raise in the middle of the sequence through, and the "60 s window" variant would be (B) in disguise. Additions: **OA-5** the confirmation dialog names **what** starts next (output/driver, target level, "above −35") and offers **no**
+  "for the whole ladder"/"don't ask again" option (static: no such control/state); **OA-6** the pause falls into the **silence** between programs (the ladder has a hold/gap anyway); the dialog must not keep a program running or prolong a
+  ramp; if the operator doesn't confirm, the sequence ends (no timeout-continue).
