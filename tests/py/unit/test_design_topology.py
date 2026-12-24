@@ -260,6 +260,34 @@ class MusicProtection(unittest.TestCase):
         self.assertTrue(any("Tops L" in w and "(300 Hz)" in w for w in r["warnings"] if w.startswith("music-")))
 
 
+class OpenLowEdge(unittest.TestCase):
+    """F-81c: a driver without a lower edge: f6_lo from the band core downward with ½-oct persistence."""
+
+    def test_synthetic_null_and_mode(self):
+        from einmessen_design import bands
+        from einmessen_design.grid import make_grid
+        fl = make_grid(ed.preset("dj"), 48000).fl
+        M3 = np.where(fl < 100, -40 * np.log2(100 / fl), 0.0)               # roll-off below 100 Hz (24 dB/oct-ish)
+        M3 = M3 - 12 * np.exp(-((np.log2(fl / 300)) / 0.05) ** 2)            # a narrow passband null at 300 Hz
+        M3 = M3 + 30 * np.exp(-((np.log2(fl / 40)) / 0.03) ** 2)             # an LF room mode at 40 Hz below the range
+        lvl, f6, _ = bands.f6_points(M3, fl, 20, 12000, open_low=True)
+        self.assertAlmostEqual(f6, 100 * 2 ** (-6 / 40), delta=2)            # the real roll-off, not 300 Hz or 40 Hz
+        flat = np.zeros_like(fl)
+        self.assertEqual(bands.f6_points(flat, fl, 20, 12000, open_low=True)[1], 20.0)   # truly full range
+
+    def test_owner_tops_full_range(self):
+        c.require(c.NEW_NPZ, c.OLD_NPZ, c.CAL)
+        t = {"inputs": [{"id": "A", "name": "A", "refDriver": "m"}],
+             "drivers": [{"id": "m", "name": "Tops L", "out": 0, "band": {"low": None, "high": None}, "trimDb": 0, "group": "g"}],
+             "edges": [], "routes": [{"input": "A", "driver": "m", "gainDb": 0}], "timingRefDriver": "m"}
+        for seat in ("new", "old"):
+            p = c.with_cal_params(ed.preset("dj")); p["topology"] = t
+            r = ed.design(list(c.measurements(seat)), p, c.cal())
+            f6 = r["bands"]["m"]["f6Hz"][0]
+            self.assertTrue(80 < f6 < 160, (seat, f6))                       # the tops' real roll-off, not 20.14 Hz
+            self.assertGreater(r["bands"]["m"]["correctionHz"][0], 80)
+
+
 class DerivedBands(unittest.TestCase):
     """F-81 (design-spec v1.11) without overrides on the owner topology: within ±0.5 Hz of the owner values."""
 

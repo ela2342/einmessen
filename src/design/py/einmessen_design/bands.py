@@ -23,9 +23,34 @@ def _prelim(lo, hi):
     return a, b
 
 
-def f6_points(M3, fl, lo_hz, hi_hz, valid_from_hz=None):
+OPEN_FLOOR_HZ, OPEN_PERSIST_OCT = 20.0, 0.5          # design-spec F-81c
+
+
+def _open_low_f6(M3, fl, level, a, b, floor_hz):
+    """F-81c, open low edge: from the core √(a·b) downward, the first point below level − 6 dB that STAYS below for
+    the next ½ octave (skips passband room nulls; an upward search would stop on LF modes below a small speaker's
+    range). The crossing is interpolated linearly in log2 f; never crossed → floor_hz (a genuinely full-range driver)."""
+    thr = level - 6
+    lf = np.log2(fl)
+    core = int(np.searchsorted(fl, np.sqrt(a * b)))
+    stop = int(np.searchsorted(fl, floor_hz))
+    for i in range(min(core, len(fl) - 1), stop - 1, -1):
+        if M3[i] >= thr:
+            continue
+        below = (lf <= lf[i]) & (lf >= max(lf[i] - OPEN_PERSIST_OCT, np.log2(floor_hz)))
+        if np.all(M3[below] < thr):
+            j = i + 1                                       # the point above is ≥ thr: interpolate the crossing
+            if j < len(fl) and M3[j] != M3[i]:
+                x = (thr - M3[i]) / (M3[j] - M3[i])
+                return float(2 ** (lf[i] + x * (lf[j] - lf[i])))
+            return float(fl[i])
+    return float(floor_hz)
+
+
+def f6_points(M3, fl, lo_hz, hi_hz, valid_from_hz=None, open_low=False):
     """(level, f6_lo, f6_hi) of a 1/3-oct smoothed curve M3 on fl; f6 = the band edge of the grid if never crossed.
-    valid_from_hz (stimulus protection HP, E-03b): the downward search stops there (below it M3 isn't the driver)."""
+    valid_from_hz (stimulus protection HP, E-03b): the downward search stops there (below it M3 isn't the driver).
+    open_low (F-81c): the driver has no lower edge → search from the band core with ½-oct persistence."""
     sel = (fl >= lo_hz) & (fl <= hi_hz)
     if not np.any(sel):
         raise ValueError(f"band {lo_hz:.1f}–{hi_hz:.1f} Hz has no grid points")
@@ -33,9 +58,12 @@ def f6_points(M3, fl, lo_hz, hi_hz, valid_from_hz=None):
     i0, i1 = int(np.flatnonzero(sel)[0]), int(np.flatnonzero(sel)[-1])
     stop = 0 if valid_from_hz is None else int(np.searchsorted(fl, valid_from_hz))
     f6_lo = float(fl[stop]) if stop < len(fl) else float(fl[-1])
-    for i in range(i0, stop - 1, -1):
-        if M3[i] < level - 6:
-            f6_lo = float(fl[i]); break
+    if open_low:
+        f6_lo = _open_low_f6(M3, fl, level, lo_hz, hi_hz, max(OPEN_FLOOR_HZ, valid_from_hz or 0.0))
+    else:
+        for i in range(i0, stop - 1, -1):
+            if M3[i] < level - 6:
+                f6_lo = float(fl[i]); break
     f6_hi = float(fl[-1])
     for i in range(i1, len(fl)):
         if M3[i] < level - 6:
@@ -48,7 +76,7 @@ def derive(lo, hi, M3, fl, valid_from_hz=None):
     a, b = _prelim(lo, hi)
     if valid_from_hz is not None:
         a = max(a, valid_from_hz)
-    level, f6_lo, f6_hi = f6_points(M3, fl, a, b, valid_from_hz)
+    level, f6_lo, f6_hi = f6_points(M3, fl, a, b, valid_from_hz, open_low=lo is None)
     if lo is None:
         c_lo, l_lo = max(20.0, 1.0 * f6_lo), 1.08 * f6_lo
     elif lo["kind"] == "crossover":
