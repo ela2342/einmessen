@@ -45,7 +45,9 @@ export function LadderBlock() {
   const st = useLadderStatus();
   const [plan, setPlan] = useState(null);
   const chans = session.setup.channels;
-  useEffect(() => { services.ladder.plannedInfo().then(setPlan); }, [store.get().audio.status, chans.map((c) => c.out).join(',')]);
+  // QE live finding (2): the label's top ("up to …") follows the planned level, trims and cap, not only the outputs
+  const planKey = `${store.get().audio.status}|${session.setup.levelDbfsRms}|${chans.map((c) => `${c.out}:${c.trimDb || 0}`).join(',')}|${store.get().audio.governor.capDbfs}`;
+  useEffect(() => { let on = true; services.ladder.plannedInfo().then((x) => { if (on) setPlan(x); }); return () => { on = false; }; }, [planKey]);
   const outs = chans.map((c) => c.out);
   const running = lad.phase === 'running';
   const why = running ? 'The level ladder is running.' : services.audio.blockReason({ outs, kind: 'ladder' }) || (plan ? null : 'The measurement engine is not ready.');
