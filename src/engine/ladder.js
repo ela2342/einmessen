@@ -17,7 +17,7 @@
 // 30 min. Callers never pass numbers: the ADAPTER asks resolveLadderExpectation(handle, checkedProgram, adapter) for the
 // watchdog expectation of a program the governor has regenerated. Ladder steps use single-use step handles.
 
-import { pinkProgram, pinkSetProgram, SafetyError, envelopeDbAt, RAMP_FLOOR_DBFS, strictPreambleS, rampFrames } from './io/adapter.js';
+import { pinkProgram, pinkSetProgram, SafetyError, envelopeDbAt, RAMP_FLOOR_DBFS, RAMP_RATE_DB_PER_S, strictPreambleS, rampFrames } from './io/adapter.js';
 import { CaptureAssembler } from './io/capture-assembler.js';
 import { CAPTURE_LEAD_S, CAPTURE_CHUNK_FRAMES } from './io/gate-constants.js';
 import { bandPresence, identityDb, PRESENCE_WINDOW_S, IDENTITY_LOW_HZ, IDENTITY_HIGH_HZ } from './presence.js';
@@ -25,12 +25,24 @@ import { rfft } from './dsp/fft.js';
 import { isVerifyReference, plausibilityRules, checkPlausibility, PLAUSIBILITY } from './verify.js';
 import { NoiseEstimator } from './roomnoise.js';
 import { STRICT_POLICY } from './io/safety-policy.js';
+import { tPublish, tEvent } from './telemetry-bus.js';
+import { PLAN_DEFAULTS } from './plan.js';
+const MAX_BLOCKS = 10;                                                // plan.js: blocks 1…10   // D-059: write-only telemetry (never read back by the engine)
 
 export const LADDER_STEPS_DBFS = Object.freeze([-50, -35]);          // E-70: the two HOLD levels (the ramp runs between them)
 export const LADDER_STEP_S = 2, LADDER_GAP_S = 0.5, LADDER_AMBIENT_S = 1;
 export const LADDER_TOP_DBFS = -35, LADDER_PRE_HOLD_S = 2, LADDER_HOLD_S = 2;   // E-70 A0 with ramps
 export const LADDER_CHECK_S = 0.5, LADDER_WINDOW_S = 1;              // streaming checks: every 0.5 s on the last 1 s
 export const LADDER_NO_SIGNAL_RISE_DB = 10, LADDER_NO_SIGNAL_MARGIN_DB = 3;   // E-70b
+// D-060 / E-70e step 1 (team-lead partial scope): coherent presence = Z ≥ 15 dB in 2 consecutive checks; no-signal at −35
+export const PRESENCE_CONSECUTIVE = 2, LADDER_NO_SIGNAL_DBFS = -35, IDENTITY_FROM_DBFS = -40;
+export const PRESENCE_LOST_Z_DB = 9, PRESENCE_LOST_CONSECUTIVE = 3;   // E-70e (1)
+export const COHERENT_JUDGE_MIN_M_DB = 10, EMERGENCE_MAX_RISE_DB = 3;   // the emergence rule needs m ≥ +10 (AE v1.79)
+// AE v1.78/v1.79: confirm gate — present, identity passed, ≥ 1 coherent slope verdict passed (ΔG 6 dB, both Z ≥ Z_slope; waived
+// at m ≥ +30), Z ≥ Z_confirm at the confirm level; band-relative Z thresholds (see rampStep); the sub band uses a 4 s window
+export const SLOPE_MIN_Z_DB = 20, SLOPE_DELTA_G_DB = 6, CONFIRM_MIN_Z_DB = 25, LOW_MARGIN_FULL_DB = 30, LOW_MARGIN_WARN_DB = 20, SUB_PRESENCE_WINDOW_S = 4, SUB_Z_THRESHOLD_DB = 16.5;
+/** E-70e: coherent level uncertainty e(Z) = 20·log10(1 + 3·10^(−Z/20)) dB (3σ of the peak amplitude). */
+export const coherentErrDb = (z) => 20 * Math.log10(1 + 3 * Math.pow(10, -z / 20));
 // E-70c (v1.43…v1.51): sudden onset > gain rise + 6 dB; identity D = C(40–120) − C(1–4 kHz): sub ≥ +10 dB, mains ≤ +15 dB
 // (AE v1.51: room gain lifts a flat main's bass by up to ~9 dB); the top-hold margin ≥ ambient + 10 dB; a noisy room = the
 // p90 − p10 spread of 0.1 s windows of the 2 s ambient > 6 dB; the ambient = the median of its 0.5 s windows
@@ -181,7 +193,7 @@ function streamCapture(adapter, startFrame, nFrames, onData) {
  * confirms nothing).
  */
 export async function runLevelLadder({ adapter, client, channels, onStep = () => {}, onRamp = () => {}, signal, plausibility, micCal = null, gainChangedOuts,
-                                      levelDbfsRms = LADDER_TOP_DBFS, beforeProgram = null, onWaiting = () => {}, chainWaitMs }) {
+                                      levelDbfsRms = LADDER_TOP_DBFS, beforeProgram = null, onWaiting = () => {}, chainWaitMs, plannedBlocks = PLAN_DEFAULTS.blocks }) {
   const info = adapter.openInfo, fs = info.sampleRate, policy = adapter.governor.policy, token = adapter.sessionToken;
   if (!token) throw new SafetyError('not-open', 'adapter not open');
   // §13.5 verify ladder (channels carry inputId): plausibility against an engine-issued prediction at −50 dBFS, as its own
@@ -215,7 +227,11 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
   // team-lead: the warnings name their output(s): warningOuts { code: [out, …] } (null = the joint step's set)
   const warnings = [], warningOuts = {}, e70 = {}, referenceInvalidated = [];
   const warn = (code, out) => { if (!warnings.includes(code)) warnings.push(code); const l = (warningOuts[code] ??= []); if (!l.includes(out)) l.push(out); };
+  // AE v1.78: infos (no warning severity): 'low-margin' at +20…+30, 'late-presence'
+  const infos = [], infoOuts = {};
+  const addInfo = (code, out) => { if (!infos.includes(code)) infos.push(code); const l = (infoOuts[code] ??= []); if (!l.includes(out)) l.push(out); };
   const fail = (code, message, ch, levelDbfs) => {
+    tEvent('ladder-stop', { code, message, channel: ch?.out ?? null, levelDbfs: levelDbfs ?? null });
     for (const h of issued) data.get(h).dead = true;
     if (ch && e70[ch.out]) { e70[ch.out].verdict = e70[ch.out].verdict ?? code; e70[ch.out].confirmed = false; }
     return { ok: false, code, message, channel: ch?.out ?? null, levelDbfs: levelDbfs ?? null, warnings: [...warnings], warningOuts: structuredClone(warningOuts), channels: structuredClone(e70),
@@ -250,6 +266,7 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
     const ms = med(wins.map((q) => q.ms)), inBand = med(wins.map((q) => q.inBand));
     const noisy = spreadDb > NOISY_SPREAD_DB;
     if (noisy) warn('noisy-room', out);
+    tPublish('ambient', { out, rmsDbfs: db10(ms), inBandDbfs: db10(inBand), spreadDb, noisy });
     return { ms, inBand, rmsDbfs: db10(ms), peakDbfs: Math.max(...wins.map((q) => q.peakDbfs)), spreadDb, noisy };
   };
 
@@ -303,7 +320,10 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
     // the check window = ONE PERIOD of the stimulus (1.37 s at 48 kHz): any full period contains every stimulus bin exactly,
     // so a narrow band's (the sub's 40–120 Hz) energy doesn't scatter with the window position (a 1 s window did by ±1 dB
     // → false 'ladder-nonlinear' in quiet chains); only the room noise varies
-    const W = L, C = Math.round(LADDER_CHECK_S * fs), CW = Math.round(PRESENCE_WINDOW_S * fs);
+    const W = L, C = Math.round(LADDER_CHECK_S * fs);
+    // AE v1.79: the sub band (40–120 Hz) uses a 4 s coherent window (processing gain ≈ 25 dB instead of ≈ 22); mains 2 s
+    const subWin = !joint && (chs[0].kind ?? 'main') === 'sub';
+    const CW = Math.round((subWin ? SUB_PRESENCE_WINDOW_S : PRESENCE_WINDOW_S) * fs);
     // E-70c: the PLAYED stimulus (sum of the outputs' periodic buffers × the governor's envelope; the fade only lowers)
     const bufs = [...prog.buffers.values()];
     const sumBuf = new Float32Array(L);                                 // one period of the summed outputs
@@ -318,12 +338,22 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
       }
     } };
     const kind = joint ? 'set' : (chs[0].kind ?? 'main');
+    // AE v1.79: band-relative Z thresholds from the processing gain PG = 10·log10(B·T): Z_slope = min(20, PG − 5),
+    // Z_confirm = min(25, PG − 5) (mains 2 s ≈ 40 dB → 20/25; sub 4 s ≈ 25 dB → 20/20)
+    const inBandHz = joint ? [40, 5000] : kind === 'sub' ? BANDS.sub : BANDS.main;
+    const PG = 10 * Math.log10((inBandHz[1] - inBandHz[0]) * CW / fs);
+    // the sub's measured clean-signal Z ceiling at 4 s is ≈ 19.5–22 dB (signal-limited, AE): Z_slope = Z_confirm = 16.5 (AE v1.80, final)
+    const zSlope = kind === 'sub' ? SUB_Z_THRESHOLD_DB : Math.min(SLOPE_MIN_Z_DB, PG - 5), zConfirm = kind === 'sub' ? SUB_Z_THRESHOLD_DB : Math.min(CONFIRM_MIN_Z_DB, PG - 5);
+    if (chanRes) chanRes.zThresholds = { slope: zSlope, confirm: zConfirm, pgDb: PG };
     const bandsFor = joint ? { in: [40, 5000] } : kind === 'sub' ? { in: BANDS.sub, low: IDENTITY_LOW_HZ, high: IDENTITY_HIGH_HZ } : { in: BANDS.main, low: IDENTITY_LOW_HZ, high: IDENTITY_HIGH_HZ };
     const presenceAt = (x, b) => bandPresence(x.subarray(Math.max(0, b - CW), b), Math.max(0, b - CW), refAt, fs, bandsFor);
     const noisy = !!amb.noisy;
     const cr = chanRes ?? {};
     cr.slopeCheck = noisy ? 'correlation' : 'energy';
-    let nextCheck = W, why = null, noSignalChecked = !env || levelAt(env.rampEndFrame) < RAMP_FLOOR_DBFS + LADDER_NO_SIGNAL_RISE_DB;
+    let nextCheck = W, why = null, noSignalChecked = !env || levelAt(env.rampEndFrame) < LADDER_NO_SIGNAL_DBFS - 1e-9;
+    // E-70e step 1: the presence state — 'absent' until PRESENCE_CONSECUTIVE consecutive present windows; presFrom = the first
+    // of them (onset/slope references must lie at or after it: before it the mic is room noise, never a verdict)
+    let presRun = 0, isPresent = false, presFrom = Infinity, presRunFrom = null, lowZRun = 0, lastAbsentLv = null, justPresent = false, emergeLv = null;
     const hist = [], chunks = [];                                        // chunks: 0.5 s broadband power, for sudden-onset
     let holdStart = null, lastFilled = 0, lastX = null, lastPres = null, hadPeak = false, early = null;
     cr.chainGainCheck = joint ? null : (acousticRef?.[chs[0].out] ? 'ok' : 'not-evaluable');
@@ -363,7 +393,11 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
         if (signal?.aborted) { why = { code: 'aborted', message: 'ladder stopped' }; break; }
         const st = stats(x.subarray(a, b), fs, band), lv = heardAt((a + b) / 2), sig = Math.max(st.inBand - amb.inBand, 0);
         const phase = env && b <= env.rampStartFrame ? 'hold' : env && (a + b) / 2 < env.rampEndFrame ? 'ramp' : 'top';
-        onRamp({ out: joint ? null : chs[0].out, outs: chs.map((c) => c.out), levelDbfs: lv, rmsDbfs: st.rmsDbfs, peakDbfs: st.peakDbfs, phase });
+        // E-70e (D-060): presence on EVERY check (a start below the room noise is the normal case); computed before the
+        // display callback so onRamp carries it (QE)
+        const pres = presenceAt(x, b);
+        onRamp({ out: joint ? null : chs[0].out, outs: chs.map((c) => c.out), levelDbfs: lv, rmsDbfs: st.rmsDbfs, peakDbfs: st.peakDbfs, phase,
+                 zDb: pres.in.peakDb, present: pres.in.present, coherentDbfs: pres.in.present ? pres.in.levelDbfs : null, ambientInBandDbfs: db10(amb.inBand) });
         if (st.peakDbfs >= -10) { stopWith('ladder-peak', `mic peak ${st.peakDbfs.toFixed(1)} dBFS ≥ −10 at ${lv.toFixed(1)} dBFS`, lv); break; }
         if (st.rmsDbfs > -25) { stopWith('ladder-loud', `mic RMS ${st.rmsDbfs.toFixed(1)} dBFS > −25 at ${lv.toFixed(1)} dBFS`, lv); break; }
         // E-70c sudden onset: the latest 0.5 s vs the 0.5 s one second earlier, broadband (noisy room: the coherent in-band level)
@@ -375,28 +409,50 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
         // E-70b/c: the −40 checks trigger on the level at the window's END (a one-period window centres 0.68 s ≈ 0.4 dB
         // back; the QE bound is −40 + 0.7 dB for everything played)
         const lvEnd = heardAt(b), atFloor10 = lvEnd >= RAMP_FLOOR_DBFS + LADDER_NO_SIGNAL_RISE_DB - 1e-9;
-        const pres = (atFloor10 || noisy || earlyCand) ? presenceAt(x, b) : null;
-        if (pres) { lastPres = pres; if (pres.in.present) { hadPeak = true; delay = pres.in.lagFrames; } }
-        if (chunks.length >= 3 && !noisy && chunks[chunks.length - 3].a >= delay + F) {
-          const old = chunks[chunks.length - 3], rise = db10(seg.ms) - db10(old.ms), gRise = lvSeg - old.lv;
-          if (rise > gRise + ONSET_MARGIN_DB) { stopWith('sudden-onset', `the speaker came on abruptly (+${rise.toFixed(1)} dB within 1 s at ${lv.toFixed(1)} dBFS)`, lv); break; }
+        void atFloor10;
+        lastPres = pres;
+        if (pres.in.present) { if (presRun === 0) presRunFrom = a; presRun++; } else { presRun = 0; presRunFrom = null; }
+        justPresent = false;
+        if (!isPresent && presRun >= PRESENCE_CONSECUTIVE) { isPresent = true; justPresent = true; presFrom = presRunFrom; cr.presenceAtDb = lvEnd; if (lvEnd > IDENTITY_FROM_DBFS) addInfo('late-presence', chs[0].out); }
+        lowZRun = pres.in.peakDb < PRESENCE_LOST_Z_DB ? lowZRun + 1 : 0;   // E-70e: 'lost' = Z < 9 dB in 3 consecutive checks
+        if (isPresent && pres.in.present) { hadPeak = true; delay = pres.in.lagFrames; }
+        else if (!isPresent && pres.in.present) delay = pres.in.lagFrames;          // provisional, for the level mapping
+        // E-70e step 1 (D-060; AE: coherent path only after presence, today's ±2 dB / +6 dB rules, judged only at m ≥ +10;
+        // never in-band or broadband energy): m = C_in − A_in of this window
+        const ambInDb = db10(amb.inBand), mNow = pres.in.present ? pres.in.levelDbfs - ambInDb : null;
+        // a coherent level is only comparable once its whole presence window (CW back from b) lies after the sound arrived
+        const settled = (bb) => bb - CW >= delay + F;
+        // AE v1.79: a coherent level belongs to the gain at ITS window's centre − D (2 s mains, 4 s sub)
+        const lvC = heardAt(b - CW / 2);
+        // emergence (E-70e (3), AD §68 L3a): absent → present already ≥ +10 above the room while the gain rose ≤ 3 dB since the
+        // last absent check → the speaker jumped on (an amp waking from standby); not if present from the program's first check
+        // (the 2 s presence window smears an abrupt start over ≈ 4 checks: judged while the gain is still within 3 dB of it)
+        if (justPresent) emergeLv = lastAbsentLv;
+        // (+ the ramp over one coherent window: a 4 s sub window smears the wake-up over 2.4 dB of gain — PROPOSAL, AE)
+        if (isPresent && emergeLv !== null && mNow !== null && mNow >= COHERENT_JUDGE_MIN_M_DB && lv - emergeLv <= EMERGENCE_MAX_RISE_DB + RAMP_RATE_DB_PER_S * CW / fs) {
+          stopWith('sudden-onset', `the speaker came on abruptly: from undetectable to ${mNow.toFixed(1)} dB above the room within ${(lv - emergeLv).toFixed(1)} dB of gain at ${lv.toFixed(1)} dBFS (an amplifier waking from standby? E-70e)`, lv); break;
         }
-        if (noisy && pres?.in.present) {
-          const prevC = hist.findLast?.((h) => h.cIn !== undefined) ?? [...hist].reverse().find((h) => h.cIn !== undefined);
-          if (prevC && pres.in.levelDbfs - prevC.cIn > (lv - prevC.lv) + ONSET_MARGIN_DB) { stopWith('sudden-onset', `the speaker came on abruptly (+${(pres.in.levelDbfs - prevC.cIn).toFixed(1)} dB at ${lv.toFixed(1)} dBFS)`, lv); break; }
+        if (isPresent && pres.in.present && pres.in.peakDb >= zSlope && settled(b)) {
+          // the reference = the latest judged window that doesn't overlap this one's 2 s presence window (an abrupt step is
+          // fully visible between them; overlapping windows would smear it into the slope check)
+          // AE v1.79: no m precondition; both windows present with Z ≥ Z_slope; ΔC > ΔG + 6 + e(Z₁) + e(Z₂)
+          const prevC = [...hist].reverse().find((h) => h.cIn !== undefined && h.a >= presFrom && settled(h.b) && h.z >= zSlope && h.b <= b - CW);
+          if (prevC && b - prevC.b <= CW + 2 * C && pres.in.levelDbfs - prevC.cIn > (lvC - prevC.lvC) + ONSET_MARGIN_DB + coherentErrDb(pres.in.peakDb) + coherentErrDb(prevC.z)) { stopWith('sudden-onset', `the speaker came on abruptly (+${(pres.in.levelDbfs - prevC.cIn).toFixed(1)} dB of coherent level at ${lv.toFixed(1)} dBFS)`, lv); break; }
         }
-        // E-70b/E-70c at floor + 10 dB: presence by correlation in the expected band
-        if (!noSignalChecked && atFloor10) {
+        // E-70e step 1 (D-060): no-signal only at −35 (window end) if presence was never established — the end of the
+        // unattested region; below it a quiet or noisy start is normal and the ramp continues
+        if (!noSignalChecked && lvEnd >= LADDER_NO_SIGNAL_DBFS - 1e-9) {
           noSignalChecked = true;
-          if (!pres?.in.present) { stopWith('ladder-no-signal', `nothing from this speaker reaches the mic at ${lvEnd.toFixed(1)} dBFS (no correlation with the test signal, E-70b/c)`, lvEnd); break; }
+          if (!isPresent) { stopWith('ladder-no-signal', `nothing from this speaker reaches the mic at ${lvEnd.toFixed(1)} dBFS (no correlation with the test signal, E-70e)`, lvEnd); break; }
         }
         // EC-1 identity on coherent levels, every check from −40 on and at an early stop (D = C(40–120 Hz) − C(1–4 kHz))
-        if (!joint && pres && pres.in.present) {
+        if (!joint && isPresent && pres.in.present && (lvEnd >= IDENTITY_FROM_DBFS - 1e-9 || earlyCand)) {
           const D = identityDb(pres);
           cr.cInDb = pres.in.levelDbfs; cr.cOutDb = kind === 'sub' ? (pres.high.present ? pres.high.levelDbfs : null) : (pres.low.present ? pres.low.levelDbfs : null);
           if (D !== null && (kind === 'sub' ? D < IDENTITY_SUB_MIN_DB : D > IDENTITY_MAIN_MAX_DB)) {
             stopWith('unexpected-speaker', `the sound at this output doesn't match its speaker type (${kind}): C(40–120 Hz) − C(1–4 kHz) = ${D.toFixed(1)} dB`, lvEnd); break;
           }
+          if (D !== null) cr.identityPassed = true;
         }
         // v1.48 acoustic gain cross-check against the stored owner-rig reference: louder than +3 dB → stop before going higher.
         // AE (E-70c, step c): two measures, each compared with its own reference value (like with like):
@@ -405,8 +461,8 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
         //  · coherentGainDb: the COHERENT in-band level per dB of output (full-rate envelope peak) — the noisy-room check
         //    (music inflates the energy). A reference without coherentGainDb → in a noisy room the energy is compared anyway
         //    (it can only read louder: a false stop, never a missed one).
-        if (!joint && pres?.in.present) {
-          const eGain = !noisy && sig >= 10 * amb.inBand ? db10(sig) - lv : noisy ? db10(Math.max(st.inBand - amb.inBand, 1e-300)) - lv : null;
+        if (!joint && isPresent && pres.in.present) {
+          const eGain = !noisy && sig >= 10 * amb.inBand ? db10(sig) - lv : noisy && sig > 0 ? db10(sig) - lv : null;   // QE: never log(≤ 0) → null
           const cGain = pres.in.levelDbfs - lv;
           cr.coherentGainDb = cGain;
           if (eGain !== null) cr.gainDb = eGain;
@@ -422,7 +478,7 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
         }
         // E-90: "only as high as needed" — the first check with correlation and in-band P_sig ≥ ambient + 30 dB confirms this
         // level (the window's centre, its P_c and margin) and stops the ramp (50 ms)
-        if (earlyCand && pres.in.present && a >= delay + F) {
+        if (earlyCand && isPresent && pres.in.present && a >= delay + F) {
           early = { lv, st, pres, win: null, hold: null };
           try {
             early.hold = pb.holdAt(lv, { chainDelayS: delay / fs });       // instant decrease to the decision level
@@ -434,36 +490,36 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
           if (!early.win) why = { code: 'early', lv };                    // no room for a held window: the decision window stands
           break;
         }
-        // slope over the last 3 dB of gain: energy (quiet room) or the coherent in-band level (EC-2, noisy room)
-        if (!noisy && sig >= 10 * amb.inBand) {
-          let ref = null;
-          for (const h of hist) if (h.a >= delay + F && h.sig >= 10 * amb.inBand && Math.abs(h.lv - (lv - 3)) <= 0.31 && (!ref || Math.abs(h.lv - (lv - 3)) < Math.abs(ref.lv - (lv - 3)))) ref = h;
-          if (ref && a >= delay + F) {
-            const d = db10(sig) - db10(ref.sig), dG = lv - ref.lv;
-            if (d > dG + 2 || d < dG - 2) {
-              // classify: a narrow in-band skirt (e.g. a sub on a main output) makes the energy slope noisy — if the coherent
-              // identity is violated, that's the cause
-              const pi = pres ?? (joint ? null : presenceAt(x, b)), Di = pi?.in.present ? identityDb(pi) : null;
-              if (Di !== null && (kind === 'sub' ? Di < IDENTITY_SUB_MIN_DB : Di > IDENTITY_MAIN_MAX_DB)) { stopWith('unexpected-speaker', `the sound at this output doesn't match its speaker type (${kind}): C(40–120 Hz) − C(1–4 kHz) = ${Di.toFixed(1)} dB`, lv); break; }
-              stopWith('ladder-nonlinear', `+${dG.toFixed(1)} dB of gain gave ${d.toFixed(1)} dB at the mic (expected ${(dG - 2).toFixed(1)}…${(dG + 2).toFixed(1)})`, lv); break;
-            }
-          }
-        }
-        if (noisy && pres) {
+        // coherent slope (E-70e (3), AE v1.78): over ΔG = 6 dB, a verdict only if both windows have Z ≥ 20 dB (settled, after
+        // presence), tolerance ±(2 + e(Z₁) + e(Z₂)); a passed verdict is a confirm condition (v1.78 (c))
+        if (isPresent) {
           if (pres.in.present) {
-            let ref = null;
-            for (const h of hist) if (h.cIn !== undefined && Math.abs(h.lv - (lv - 3)) <= 0.31 && (!ref || Math.abs(h.lv - (lv - 3)) < Math.abs(ref.lv - (lv - 3)))) ref = h;
-            if (ref) {
-              const d = pres.in.levelDbfs - ref.cIn, dG = lv - ref.lv;
-              if (d > dG + 2 || d < dG - 2) { stopWith('ladder-nonlinear', `+${dG.toFixed(1)} dB of gain gave ${d.toFixed(1)} dB of coherent level (noisy room, expected ${(dG - 2).toFixed(1)}…${(dG + 2).toFixed(1)})`, lv); break; }
-            }
-          } else if (hadPeak) {
-            // EC-2: the rise can no longer be checked → never continue rising unchecked (stop; the AE's 10 s hold is not built yet)
+            if (pres.in.peakDb >= zSlope && settled(b)) {
+              let ref = null;
+              for (const h of hist) if (h.cIn !== undefined && h.a >= presFrom && settled(h.b) && h.z >= zSlope && Math.abs(h.lvC - (lvC - SLOPE_DELTA_G_DB)) <= 0.31 && (!ref || Math.abs(h.lvC - (lvC - SLOPE_DELTA_G_DB)) < Math.abs(ref.lvC - (lvC - SLOPE_DELTA_G_DB)))) ref = h;
+              if (ref) {
+                const d = pres.in.levelDbfs - ref.cIn, dG = lvC - ref.lvC, tol = 2 + coherentErrDb(ref.z) + coherentErrDb(pres.in.peakDb);
+                cr.slopeCheck = 'coherent';
+                if (d > dG + tol || d < dG - tol) {
+                  // classify: a wrong speaker type explains a bad coherent slope in the expected band
+                  const Di = !joint ? identityDb(pres) : null;
+                  if (Di !== null && (kind === 'sub' ? Di < IDENTITY_SUB_MIN_DB : Di > IDENTITY_MAIN_MAX_DB)) { stopWith('unexpected-speaker', `the sound at this output doesn't match its speaker type (${kind}): C(40–120 Hz) − C(1–4 kHz) = ${Di.toFixed(1)} dB`, lv); break; }
+                  stopWith('ladder-nonlinear', `+${dG.toFixed(1)} dB of gain gave ${d.toFixed(1)} dB of coherent level (expected ${(dG - tol).toFixed(1)}…${(dG + tol).toFixed(1)})`, lv); break;
+                }
+                cr.slopePassed = true;
+              }
+            } else if (cr.slopeCheck !== 'coherent') cr.slopeCheck = 'no-verdict';
+          } else if (lowZRun >= PRESENCE_LOST_CONSECUTIVE) {
+            // presence lost (Z < 9 dB in 3 checks): never continue rising unchecked — stop (the E-70e hold comes later)
             cr.slopeCheck = 'holding';
             stopWith('noisy-room', `the rise can't be checked while the room is this noisy (${lv.toFixed(1)} dBFS): pause the noise and repeat`, lv); break;
           }
         }
-        hist.push({ a, lv, sig, ...(pres?.in.present ? { cIn: pres.in.levelDbfs } : {}) });
+        if (!isPresent && !pres.in.present) lastAbsentLv = lv;           // the last check that heard nothing (emergence reference)
+        tPublish('ladder', { outs: chs.map((c) => c.out), joint, step: stepIndex, phase, levelDbfs: lv, rmsDbfs: st.rmsDbfs, peakDbfs: st.peakDbfs,
+                             inBandDbfs: db10(Math.max(sig, 1e-300)), ambientInBandDbfs: db10(amb.inBand), coherentDbfs: pres?.in.present ? pres.in.levelDbfs : null,
+                             present: pres ? pres.in.present : null, delayMs: delay / fs * 1000, gainDb: cr.gainDb ?? null, chainGainCheck: cr.chainGainCheck ?? null, noisy });
+        hist.push({ a, b, lv, lvC, sig, ...(pres?.in.present ? { cIn: pres.in.levelDbfs, z: pres.in.peakDb } : {}) });
       }
       if (why) { try { pb.stop(); } catch { /* stopped */ } cap.cancel(); }
     };
@@ -573,18 +629,35 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
       const confLevel = res.early ? res.early.lv : topC;                // E-90: the confirmed level = the window centre (early) or the top
       rec(confLevel, res.holdTop);
       // E-70c verdict at the top hold: correlation decides "present", the energy margin its size
-      const cr = e70[ch.out], marginDb = db10(Math.max(res.holdTop.inBand - amb.inBand, 1e-300) / amb.inBand);
+      // E-70e (D-060): in a noisy room the in-band ENERGY margin is meaningless (room > signal): the margin is the coherent
+      // m = C_in − A_in there (conservative by the late-reverb share); a quiet room keeps the energy margin (E-70c)
+      const cohM = amb.noisy && res.presTop?.in.present ? res.presTop.in.levelDbfs - db10(amb.inBand) : null;
+      const cr = e70[ch.out], marginDb = cohM ?? db10(Math.max(res.holdTop.inBand - amb.inBand, 1e-300) / amb.inBand);
       cr.marginDb = marginDb;
       if (res.presTop.in.present) { cr.cInDb = res.presTop.in.levelDbfs; if (res.presTop.low && res.presTop.high) cr.cOutDb = ch.kind === 'sub' ? (res.presTop.high.present ? res.presTop.high.levelDbfs : null) : (res.presTop.low.present ? res.presTop.low.levelDbfs : null); }
       if (!res.presTop.in.present) return fail('ladder-no-signal', `nothing from this speaker reaches the mic at ${topC} dBFS (no correlation with the test signal): check routing, the amplifier and the speaker connection`, ch, topC);
-      if (marginDb < TOP_MARGIN_DB) {
+      // AE v1.78: confirm iff present, identity passed, ≥ 1 coherent slope verdict passed and Z ≥ 25 at the confirm level;
+      // the margin m (coherent) only grades the result ('low-margin' info/warning), it is no gate
+      const zConf = res.presTop.in.peakDb, mCoh = res.presTop.in.levelDbfs - db10(amb.inBand);
+      cr.zDb = zConf;
+      // (c) is waived at m ≥ +30 (an early stop at the first checks leaves no 6 dB of rise to judge; the margin itself is the
+      // proof, as before v1.78) — PROPOSAL pending the AE's confirmation
+      const why0 = !cr.identityPassed ? 'its speaker type could not be checked' : !cr.slopePassed && mCoh < LOW_MARGIN_FULL_DB ? 'the level rise could not be checked even once' : zConf < (cr.zThresholds?.confirm ?? CONFIRM_MIN_Z_DB) ? `the test signal is too weak at the mic (Z ${zConf.toFixed(1)} dB < ${(cr.zThresholds?.confirm ?? CONFIRM_MIN_Z_DB).toFixed(1)})` : null;
+      if (why0) {
         referenceInvalidated.push({ out: ch.out, by: 'chain-too-quiet', at: new Date().toISOString() });   // EC-3
+        cr.confirmGate = why0;
         return fail('chain-too-quiet', `at ${topC.toFixed(1)} dBFS this speaker is only ${marginDb.toFixed(1)} dB above the room noise: raise the test level (up to ${policy.capDbfsRms} dBFS) or the amplifier gain, and repeat the level check`, ch, topC);
+      }
+      if (mCoh < LOW_MARGIN_FULL_DB) {
+        const bPlan = Math.max(1, plannedBlocks), need = Math.ceil(bPlan * Math.pow(10, (LOW_MARGIN_FULL_DB - mCoh) / 10) - 1e-9), blocks = Math.min(need, MAX_BLOCKS);
+        cr.lowMargin = { severity: mCoh < LOW_MARGIN_WARN_DB ? 'warning' : 'info', marginDb: mCoh, blocks, blocksCapped: need > MAX_BLOCKS };
+        if (mCoh < LOW_MARGIN_WARN_DB) warn('low-margin', ch.out); else addInfo('low-margin', ch.out);
       }
       cr.verdict = 'ok'; cr.confirmed = true;
       r.refLevelDbfs = confLevel; r.pBroadband = Math.max(res.holdTop.ms - amb.ms, 0);
       r.confirmedDbfs = confLevel; r.marginDb = marginDb;                // RA-2/E-90: confirmed by a completed ramp (+ its window)
       cr.confirmedDbfs = confLevel; cr.early = !!res.early;
+      tEvent('ladder-channel', { out: ch.out, ...cr });
       await sleepVirtual(adapter, gapFrames());
     }
     // E-70a RA-1: the joint step confirms the channel SET (design ladders; verify runs are sim-only and play one input at a time)
@@ -604,7 +677,8 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
                                  outs: new Set(channels.map((c) => c.out)), channels: result.channels, sets: result.sets, createdAtMs: now(), createdAtWallMs: Date.now(),
                                  referenceInvalidated: structuredClone(referenceInvalidated) });   // expiry: monotonic; display: wall clock
     for (const h of issued) data.get(h).dead = true;                  // step handles end with the ladder
-    return { ok: true, code: null, handle, summary: ladderSummary(handle), warnings: [...warnings], warningOuts: structuredClone(warningOuts), channels: structuredClone(e70), referenceInvalidated: structuredClone(referenceInvalidated) };
+    tEvent('ladder-done', { outs: channels.map((c) => c.out), warnings });
+    return { ok: true, code: null, handle, summary: ladderSummary(handle), warnings: [...warnings], warningOuts: structuredClone(warningOuts), info: [...infos], infoOuts: structuredClone(infoOuts), channels: structuredClone(e70), referenceInvalidated: structuredClone(referenceInvalidated) };
    } catch (e) {
     // QE: a capture that fails anywhere (ambient, hold, plausibility) is RETURNED like every ladder failure, never thrown
     if (e?.code === 'capture-late' || e?.code === 'capture-gap') return fail(e.code, e.message, null, null);

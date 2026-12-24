@@ -50,3 +50,4 @@ export { createLive } from './live/client.js';
 export { audioMode, audioModeFromSearch } from './io/audio-mode.js';
 export { ENGINE_VERSION } from './analysis.js';
 export { display };
+export { createTelemetry, TELEMETRY_VERSION } from './telemetry.js';   // D-059: read-only live telemetry

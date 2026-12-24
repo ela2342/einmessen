@@ -71,12 +71,16 @@ test('AG-2/AG-3: gainChangedOuts invalidates the reference of exactly those outp
   assert.deepEqual(next.referenceInvalidated, []);
 });
 
-test('E-70c: chain-too-quiet records referenceInvalidated (EC-3)', async () => {
-  const QUIET = { driftPpm: 8, noise: { rmsDbfs: -80, color: 'pink', seed: 3 }, channels: { 0: { delayMs: 10, gain: Math.pow(10, -40 / 20), filters: [{ type: 'hp', fHz: 60 }] } } };
-  const { r } = await ladder(QUIET, [{ out: 0, role: 'L' }]);
+test('E-70c/AE v1.78: chain-too-quiet (the Z / slope confirm gate fails) records referenceInvalidated (EC-3); a low margin alone confirms with low-margin', async () => {
+  const q = (db) => ({ driftPpm: 8, noise: { rmsDbfs: -80, color: 'pink', seed: 3 }, channels: { 0: { delayMs: 10, gain: Math.pow(10, db / 20), filters: [{ type: 'hp', fHz: 60 }] } } });
+  const { r } = await ladder(q(-60), [{ out: 0, role: 'L' }]);                 // Z ≈ 24 at −35 (< 25), no slope verdict
   assert.equal(r.code, 'chain-too-quiet', `${r.code} ${r.message}`);
   assert.deepEqual(r.referenceInvalidated.map((x) => [x.out, x.by]), [[0, 'chain-too-quiet']]);
-  assert.ok(r.channels[0].marginDb < 10);
+  assert.ok(r.channels[0].confirmGate, 'the failed gate is named');
+  const ok = (await ladder(q(-50), [{ out: 0, role: 'L' }])).r;                 // m ≈ −3, Z ≈ 31: confirmed, low-margin warning, blocks capped
+  assert.equal(ok.ok, true, `${ok.code} ${ok.message}`);
+  assert.ok(ok.warnings.includes('low-margin'));
+  assert.equal(ok.channels[0].lowMargin.severity, 'warning'); assert.equal(ok.channels[0].lowMargin.blocks, 10); assert.equal(ok.channels[0].lowMargin.blocksCapped, true);
 });
 
 test('E-70c: a path that is truly silent at −50 (nothing correlated) gets the info silent-at-start and continues', async () => {

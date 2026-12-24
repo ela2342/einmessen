@@ -73,6 +73,18 @@ export function createWebAudioAdapter(opts = {}) {
     get isPlaying() { return !!playing; },
     get graph() { return s?.graphInfo ?? null; },
     deviceKey() { return s?.deviceKey ?? null; },
+    /**
+     * D-059 telemetry (read-only): asks the gate for its state (answered on the next quantum) and returns the LAST answer —
+     * { watchdog: { expectedDbfs, measuredDbfs, marginDb }, gate: { armed, tripped, peakLimitDbfs, atS } } | null.
+     */
+    telemetryProbe() {
+      if (!s) return null;
+      try { s.gate.port.postMessage({ type: 'probe' }); } catch { /* closed */ }
+      const p = s.lastProbe; if (!p) return null;
+      const db = (x) => (x > 0 ? 20 * Math.log10(x) : null), fin = (x) => (Number.isFinite(x) ? x : null);
+      return { watchdog: { expectedDbfs: fin(p.expectDb), measuredDbfs: fin(p.measuredDb), marginDb: Number.isFinite(p.expectDb) && Number.isFinite(p.measuredDb) ? p.expectDb + 10 - p.measuredDb : null },
+               gate: { armed: !!p.armed, tripped: p.tripped || null, peakLimitDbfs: db(p.peakLimit), atS: fin(p.atS) } };
+    },
     /** IC-2/IC-4: the output in use { deviceId: the context's current sinkId, label } (null when closed). */
     outputIdentity() { if (!s) return null; const sk = s.ctx.sinkId; return Object.freeze({ deviceId: typeof sk === 'string' ? sk : '', label: s.info.outputLabel }); },
     /** WD-1: identity of this audio session (new per open(); renewed on device loss, context interruption, gate trips). */
@@ -193,6 +205,7 @@ export function createWebAudioAdapter(opts = {}) {
         // heartbeat (main thread → audio thread)
         s.heartbeat = setInterval(() => s?.gate.port.postMessage({ type: 'heartbeat' }), GATE_HEARTBEAT_MS);
         gate.port.onmessage = ({ data }) => {
+          if (data?.type === 'probe') { if (s) s.lastProbe = data; return; }   // D-059 telemetry: read-only gate state
           if (data?.type !== 'tripped') return;
           if (data.reason === 'heartbeat-missed') {
             governor.disarm('gate-heartbeat-missed');

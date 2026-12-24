@@ -20,7 +20,7 @@ class GateProcessor extends AudioWorkletProcessor {
       else if (data?.type === 'probe') {
         // read-only observable (QE offline check, AD §52 T4-W): the effective peak limit and watchdog expectation now
         const c = this.core, t = currentTime, lim = c.peakHold && t >= c.peakHold.atS ? c.peakHold.limit : c.peakLimit;
-        this.port.postMessage({ type: 'probe', atS: t, peakLimit: lim, expectDb: c.wd.expectedAt(t, 0, 0), armed: c.armed, tripped: c.tripped });
+        this.port.postMessage({ type: 'probe', atS: t, peakLimit: lim, expectDb: c.wd.expectedAt(t, 0, 0), measuredDb: c.wd.rms300Dbfs(), armed: c.armed, tripped: c.tripped });
       }
       else if (data?.type === 'watchdog-port') {
         // dedicated capture → gate channel (E-14b): { s: Σx², p: peak, n } per mic render quantum

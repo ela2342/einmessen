@@ -246,13 +246,13 @@ test('E-70 ladder: per channel one 0.6 dB/s ramp −50 → −35 with 2 s holds,
   assert.deepEqual(r.summary.sets.map((s) => s.outs), [[0, 1, 2]]);
 });
 
-test('E-70b: a deaf path aborts at floor + 10 dB (−40 dBFS) with ladder-no-signal, long before −35; nothing plays afterwards', async () => {
+test('E-70e (D-060): a deaf path aborts with ladder-no-signal at −35 (never earlier: a start below the room is normal); nothing plays afterwards', async () => {
   const deaf = { driftPpm: 8, noise: { rmsDbfs: -80, color: 'pink', seed: 3 }, channels: {} };
   const a = await sim(deaf, { speed: 5 });
   let maxLv = -Infinity;
   const r = await runLevelLadder({ adapter: a, client: createEngineClient({ mode: 'inline' }), channels: buildPlan({ channels: [{ out: 0 }] }).channels, onRamp: (x) => { maxLv = Math.max(maxLv, x.levelDbfs); } });
   assert.equal(r.ok, false); assert.equal(r.code, 'ladder-no-signal', r.message);
-  assert.ok(r.levelDbfs >= -40.3 && r.levelDbfs <= -39.4, `abort at ${r.levelDbfs}`);
+  assert.ok(r.levelDbfs >= -35.3 && r.levelDbfs <= -34.4, `abort at ${r.levelDbfs}`);
   const pb = a.lastPlayback, stop = pb.stopFrame;
   assert.ok(stop !== null, 'stopped');
   const lvAt = (f) => -35 + 20 * Math.log10(Math.max(a.outputGainAt(f), 1e-12));

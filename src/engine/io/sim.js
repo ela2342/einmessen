@@ -153,11 +153,21 @@ export function createSimAdapter(opts = {}) {
    * Test hook (E-70 slope check): cfg.expander = { aboveDbfs, dbPerDb } — above aboveDbfs of output level the acoustic path
    * gains dbPerDb dB per dB of drive (a non-linear / wrong path). Applied to the captured mic and the watchdog estimate.
    */
+  // Test hooks (D-060, AD §68 L3a/L3b; sim only, never on the WebAudio path), per output of the program (single-output
+  // programs: the ladder's per-channel steps): channels[out].standby = { belowDbfs } — the speaker produces NOTHING while
+  // the program level is below it (an amp in auto-standby), then the normal gain; channels[out].gainStep = { atS, db } —
+  // the acoustic path is db louder from atS after the program start. Applied to the captured mic and the watchdog estimate.
   const pathGainAt = (pb, i) => {
-    const g = pbGainAt(pb, i), ex = cfg.expander;
-    if (!ex || g <= 0) return g;
-    const lv = Math.max(...Object.values(pb.program.levelDbfsRms)) + 20 * Math.log10(g);
-    return lv > ex.aboveDbfs ? g * Math.pow(10, (lv - ex.aboveDbfs) * (ex.dbPerDb - 1) / 20) : g;
+    let g = pbGainAt(pb, i);
+    if (g <= 0) return g;
+    const lv = Math.max(...Object.values(pb.program.levelDbfsRms)) + 20 * Math.log10(g), ex = cfg.expander;
+    if (ex && lv > ex.aboveDbfs) g *= Math.pow(10, (lv - ex.aboveDbfs) * (ex.dbPerDb - 1) / 20);
+    for (const out of pb.program.buffers.keys()) {
+      const c = cfg.channels?.[out];
+      if (c?.standby && lv < c.standby.belowDbfs) return 0;
+      if (c?.gainStep && i >= Math.round(c.gainStep.atS * fs)) g *= Math.pow(10, c.gainStep.db / 20);
+    }
+    return g;
   };
   /** STOP of a whole chain (CC-1: master ramp): every chunk, also a scheduled continuation that hasn't started yet. */
   function stopChain(chain, atFrame = null) {
@@ -411,6 +421,16 @@ export function createSimAdapter(opts = {}) {
       open = null; emit('state', 'closed');
     },
     deviceKey() { return open?.deviceKey ?? null; },
+    /** D-059 telemetry (read-only): the current chain's watchdog (expected vs measured at the judged frame) and gate state. */
+    telemetryProbe() {
+      if (!open) return null;
+      const ch = playback?.chain, wd = ch?.wd, t = (ch?.wdFrame ?? nowFrame()) / fs;
+      const fin = (x) => (Number.isFinite(x) ? x : null);
+      const exp = wd && !ch.stopped && !ch.finished ? fin(wd.expectedAt(t, 0, 0)) : null, meas = wd ? fin(wd.rms300Dbfs()) : null;
+      const lim = ch ? (ch.peakHold && (ch.wdFrame ?? 0) >= ch.peakHold.frame ? ch.peakHold.limit : (ch.pbs[0]?.checked?.expectedPeak ?? null)) : null;
+      return { watchdog: wd ? { expectedDbfs: exp, measuredDbfs: meas, marginDb: exp !== null && meas !== null ? exp + 10 - meas : null } : null,
+               gate: { armed: governor.armed, tripped: playInfo?.tripReason ?? null, peakLimitDbfs: lim ? 20 * Math.log10(lim) : null } };
+    },
     /** IC-2/IC-4: the open output's identity { deviceId, label } (confirmations bind to it; null when closed). */
     outputIdentity() { return open ? Object.freeze({ deviceId: open.out.id, label: open.out.label }) : null; },
     /** Sim only (AD HD-2): pace the virtual clock — fn() → the frame it may reach at most; returns the unregister function. */
