@@ -190,9 +190,12 @@ function ChannelMapSection({ status }) {
 
 // ---------------------------------------------------------------------------------------------------- 3 mic & cal
 
-/** Live bug 2026-12-24 (placeholder wording until the UX): some browsers (e.g. a test-automation one) swallow the file dialog. */
-export const CAL_NO_DIALOG = 'No file dialog appeared? Drag the file from your file manager onto the box above, or paste its text below.';
-export const CAL_PASTE_SUMMARY = "Or paste the cal file's text";
+/** Live bug 2026-12-24 (ux-spec v1.117 Setup §3): some browsers (e.g. a test-automation one) swallow the file dialog. */
+export const CAL_NO_DIALOG = 'No file dialog? Some browsers block it. Drag the calibration file onto the box above, or paste its text below.';
+export const CAL_PASTE_SUMMARY = "Paste the calibration file's text instead";
+export const CAL_PASTE_PLACEHOLDER = 'Open the cal file in a text editor, select all, copy, and paste it here: a list of frequencies and dB values, often with a “Sens Factor” line at the top.';
+export const CAL_PASTE_ERROR = "This doesn't look like a calibration file: einmessen needs lines with a frequency and a dB value. Check that you copied the whole file.";
+const PASTED_NAME = 'pasted text';
 
 function MicSection({ status }) {
   const session = useStore((s) => s.session);
@@ -217,7 +220,8 @@ function MicSection({ status }) {
       if (services.db) await services.db.micCals.put(rec);
       store.set((s) => ({ ...s, micCal: rec }));
       updateSetup({ micCalId: rec.id });
-    } catch (x) { setErr(x.message); }
+      return true;
+    } catch (x) { setErr(f && f.pasted ? CAL_PASTE_ERROR : x.message); return false; }
   };
   const has = !!session.setup.micCalId && cal && cal.id === session.setup.micCalId;
   const panels = useMemo(() => (has ? [{ id: 'cal', kind: 'scan', height: 1, yRange: [-5, 5], unit: 'dB',
@@ -233,9 +237,9 @@ function MicSection({ status }) {
     </div>
     ${clicked && !has ? html`<div class="dim small" role="status" data-testid="cal-no-dialog">${CAL_NO_DIALOG}</div>` : null}
     <details class="cal-paste" data-testid="cal-paste" open=${clicked && !has ? true : undefined}><summary class="small" data-tip="ctl.load-cal" tabindex="0">${CAL_PASTE_SUMMARY}</summary>
-      <textarea class="input mono small" rows="4" aria-label="Calibration file text" data-tip="ctl.load-cal" data-testid="cal-paste-text" value=${paste} onInput=${(e) => setPaste(e.target.value)}></textarea>
+      <textarea class="input mono small" rows="4" aria-label="Calibration file text" data-tip="ctl.load-cal" data-testid="cal-paste-text" placeholder=${CAL_PASTE_PLACEHOLDER} value=${paste} onInput=${(e) => setPaste(e.target.value)}></textarea>
       <${Button} kind="small" tip="ctl.load-cal" testid="cal-paste-use" disabled=${noEngine || (paste.trim() ? false : 'Paste the file\'s text first.')}
-        onClick=${() => { const txt = paste; load({ name: 'pasted-cal.txt', text: async () => txt }).then(() => setPaste('')); }}>Use this text</${Button}>
+        onClick=${() => { const txt = paste; load({ name: PASTED_NAME, pasted: true, text: async () => txt }).then((ok) => { if (ok) setPaste(''); }); }}>Use this text</${Button}>
     </details>
     ${err ? html`<${Msg} kind="error" text=${err} fix="Use the manufacturer's file for this mic's serial number." />` : null}
     ${has ? html`<div class="cal-info">
