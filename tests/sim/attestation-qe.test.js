@@ -113,3 +113,78 @@ test('E90-1: a −50 program on a broken graph (+40 dB after the check) trips ou
     pb.stop?.(); await a.close();
   }
 });
+
+// ---- AD §57 NG-5 (iii)–(v): the NO-GO reason file exactly as tests/live/chain_snapshot.py write_nogo() writes it
+// ({source, verdict 'NO-GO', reasons[≥1], takenAt}); the code list is the harness's NOGO_CODES (= the engine's CHAIN_NOGO_CODES,
+// pinned by chain_snapshot --selftest)
+const NOGO_CODES = ['chain-routing-not-diagonal', 'chain-routing-unknown', 'chain-differs-from-reference', 'chain-unreadable',
+  'chain-not-stopped', 'no-reference', 'reference-not-approved', 'watch-stopped'];
+const noGoFile = (now, reasons) => ({ source: 'chain-check', verdict: 'NO-GO', reasons, takenAt: iso(now - 9000) });
+const errOf = (fn) => { try { fn(); return null; } catch (e) { return e; } };
+
+test('NG-5 (iii): a NO-GO reason file refuses the start (chain-attestation-required, the reason passed on), for every code', async () => {
+  const { CHAIN_NOGO_CODES } = await import('../../src/engine/io/adapter.js');
+  assert.deepEqual([...CHAIN_NOGO_CODES], NOGO_CODES, 'engine list = harness list');
+  for (const c of NOGO_CODES) {
+    let f = null;
+    const { g, now } = gov({ file: () => f });
+    f = noGoFile(now(), [c]);
+    await g.pullChainAttestation();
+    const e = errOf(() => g.check(prog(-40), CTX));
+    assert.equal(e?.code, 'chain-attestation-required', c);
+    assert.ok((e.details?.reasons ?? []).includes(c) || String(e.message).includes(c), `${c}: the reason reaches the error (${JSON.stringify(e.details)})`);
+    assert.equal(code(() => g.check(prog(-50), CTX)), 'ok', `${c}: below the attestation level nothing changes`);
+  }
+});
+
+test('NG-5 (iii): a NO-GO file during a chain-check-attested program stops it in the follow-up (chain-attestation-lost with the reason)', async () => {
+  let f = null, now = Date.now();
+  const policy = createSafetyPolicy({ attestationAboveDbfsRms: -45, chainAttestationUrl: 'tests/live/out/chain-go.json', chainReferenceSha: REF });
+  const g = new SafetyGovernor({ policy, attestationFetch: async () => f, clock: () => now, followUpMs: 50 });
+  armQe(g, CTX.deviceKey);
+  g.bindActivity(() => true);                                          // "a program is playing"
+  const lost = []; g.on((e) => { if (e.type === 'chain-attestation-lost') lost.push(e); });
+  f = goFile(now); await g.pullChainAttestation();
+  assert.equal(code(() => g.check(prog(-40), CTX)), 'ok', 'started on a full GO');
+  f = goFile(now, { mode: 'light' });
+  await new Promise((r) => setTimeout(r, 200));
+  assert.deepEqual(lost, [], 'a valid light follow-up keeps it going');
+  f = noGoFile(now, ['chain-routing-not-diagonal']);
+  const t0 = Date.now(); while (!lost.length && Date.now() - t0 < 2000) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(lost.length, 1, 'stopped by the NO-GO');
+  assert.deepEqual(lost[0].reasons, ['chain-routing-not-diagonal']);
+  assert.deepEqual([...(lost[0].nogo?.codes ?? [])], ['chain-routing-not-diagonal']);
+  g.disarm('test');
+});
+
+test('NG-5 (iv): a NO-GO file with GO-shaped extra fields (nonce, referenceSha, mode, chainGainDbByOut) is still refused', async () => {
+  let f = null;
+  const { g, now } = gov({ file: () => f });
+  f = { ...goFile(now()), verdict: 'NO-GO', reasons: ['chain-differs-from-reference'], chainGainDbByOut: { 0: 20 } };
+  await g.pullChainAttestation();
+  assert.equal(code(() => g.check(prog(-40), CTX)), 'chain-attestation-required');
+  for (const v of ['no-go', 'NOGO', 'go', ' GO', 'GO ', true, 1, null]) {
+    f = { ...goFile(now()), verdict: v };
+    await g.pullChainAttestation();
+    assert.equal(code(() => g.check(prog(-40), CTX)), 'chain-attestation-required', `verdict ${JSON.stringify(v)}`);
+  }
+});
+
+test('NG-5 (v): unknown, empty or malformed reason codes → the generic "unknown reason" (still NO-GO); known codes keep their text', async () => {
+  const { noGoInfo } = await import('../../src/engine/io/adapter.js');
+  const { SAFETY_ERROR_CODES } = await import('../../src/contracts/safety.js');
+  const now = Date.now();
+  for (const reasons of [['bogus-code'], [], ['Chain-Routing'], ['x'.repeat(65)], ['chain-routing-not-diagonal', 'bogus']]) {
+    const info = noGoInfo({ verdict: 'NO-GO', reasons, takenAt: iso(now) }, now);
+    assert.ok(info.codes.includes('chain-nogo-unknown'), `${JSON.stringify(reasons)} → ${JSON.stringify(info.codes)}`);
+  }
+  for (const c of NOGO_CODES) assert.deepEqual([...noGoInfo({ verdict: 'NO-GO', reasons: [c], takenAt: iso(now) }, now).codes], [c], c);
+  const info = noGoInfo({ verdict: 'NO-GO', reasons: ['watch-stopped'] }, now);
+  assert.equal(info.takenAt, null, 'no takenAt → shown as old (NG-4)');
+  assert.equal(typeof SAFETY_ERROR_CODES['chain-nogo-unknown'], 'string', 'the generic contract text exists');
+  for (const c of NOGO_CODES) assert.equal(typeof SAFETY_ERROR_CODES[c], 'string', `${c}: a contract text exists`);
+  // the UI's text (tests/unit/ui/audio-service.test.js pins the wording): an unknown code in a NO-GO → the generic reason
+  const { safetyCodeText } = await import('../../src/ui/services/audio.js');
+  const t = safetyCodeText('chain-attestation-required', { reasons: ['bogus-code'], nogo: noGoInfo({ verdict: 'NO-GO', reasons: ['bogus-code'], takenAt: iso(now) }, now) });
+  assert.match(t, /without a reason einmessen knows/, t);
+});
