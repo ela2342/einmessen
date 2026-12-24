@@ -135,6 +135,9 @@ Collection point (D-044): each entry with a recommendation; nothing blocks on th
 - D-052 (owner item, needs the owner present): REW SPL cross-check of the dB SPL readings: the owner starts REW's SPL meter by hand with the same UMIK and the same signal; agents only read; agreement within +/-0.5 dB removes the "not yet verified" mark (a 94 dB calibrator step also works). Recommendation: do it in the same supervised session as the first live Verify.
 - Later, needs the owner physically: (a) verify the SPL formula against REW with the same UMIK (engine-spec section 12; until then the SPL meter shows only relative dBFS); (b) a verify run through the real playback chain (US-012). Recommendation: do both in one supervised session, since both need the owner's UMIK and rig.
 
+## Known commit-message errata
+- Commit `689fae8`: the body states a wrong SAFE-2 formula (an FS_V term, "reference gain ~ +6.3 dB"). The code (`adapter.js`) correctly computes L_max = 10*log10(peMaxW/4 * zMinOhm) - chainReferenceGainDbByOut[out], with the GO gain only as a cross-check. The history cannot be amended; the docs (architecture section 3.1, engine-spec E-90) are authoritative.
+
 ## External Dependencies
 | Dependency | Status | Contact | Notes |
 |------------|--------|---------|-------|
