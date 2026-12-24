@@ -35,7 +35,7 @@ class Predict(unittest.TestCase):
     def test_topology_keys_are_inputs(self):
         need()
         import test_design_topology as tt
-        r = ed.design(list(c.measurements("new")), tt.owner_params("EA"), c.cal())
+        r = ed.design(list(c.measurements("new")), tt.reference_params("EA"), c.cal())
         pr = ed.predict_at(list(c.measurements("new")), r["params"], r["filters"], c.cal(), "P3")
         self.assertEqual(set(pr["inputs"]), {"in-L", "in-R"})
         np.testing.assert_allclose(pr["inputs"]["in-L"]["magDb6"], r["curves"]["predicted"]["P3"]["in-L"], atol=1e-3)

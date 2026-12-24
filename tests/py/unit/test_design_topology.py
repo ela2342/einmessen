@@ -2,8 +2,8 @@
 
     nix develop ~/hacks/rew-api --command python3 -I tests/py/unit/test_design_topology.py -v
 
-A8 gate: the owner topology from src/contracts/golden/topology-owner.json reproduces FIR_EA_* / FIR_EA0_* bit-exactly
-(float32 taps identical to the WAVs), with the owner bands given explicitly per driver (design-spec F-81: "A8 uses the
+A8 gate: the reference topology from tests/fixtures/rew-reference-topology.json reproduces FIR_EA_* / FIR_EA0_* bit-exactly
+(float32 taps identical to the WAVs), with the reference bands given explicitly per driver (design-spec F-81: "A8 uses the
 explicit owner values"). Further cases use the analytic sim room from test_design_rates (3-way, shared sub for L/R/C,
 mains only, route gains).
 """
@@ -16,8 +16,8 @@ import design_testlib as c  # noqa: E402
 import einmessen_design as ed  # noqa: E402
 from einmessen_design import topology  # noqa: E402
 
-GOLDEN = os.path.join(c.REPO, "src", "contracts", "golden", "topology-owner.json")
-OWNER_BANDS = {"correction": {"drv-tops-l": [150, 12000], "drv-tops-r": [150, 12000], "drv-sub": [30, 250]},
+GOLDEN = os.path.join(c.REPO, "tests", "fixtures", "rew-reference-topology.json")
+REFERENCE_BANDS = {"correction": {"drv-tops-l": [150, 12000], "drv-tops-r": [150, 12000], "drv-sub": [30, 250]},
                "level": {"drv-tops-l": [250, 10000], "drv-tops-r": [250, 10000], "drv-sub": [32, 180]}}
 WAV_ROLE = {"drv-tops-l": ("tops", 0), "drv-tops-r": ("tops", 1), "drv-sub": ("sub", 0)}
 
@@ -35,25 +35,25 @@ def resolve_phases(t, preset):
     return t
 
 
-def owner_topology(variant):
+def reference_topology(variant):
     c.require(GOLDEN)
     with open(GOLDEN, encoding="utf-8") as fh:
         t = json.load(fh)
     return resolve_phases(t, {"EA": "dj", "EA0": "dj-lowlatency"}[variant])
 
 
-def owner_params(variant):
+def reference_params(variant):
     p = c.params_for(variant)
-    p["topology"] = owner_topology(variant)
+    p["topology"] = reference_topology(variant)
     for which in ("correction", "level"):
-        p[which]["bandsHz"] = dict(p[which]["bandsHz"], **OWNER_BANDS[which])
+        p[which]["bandsHz"] = dict(p[which]["bandsHz"], **REFERENCE_BANDS[which])
     return p
 
 
-class OwnerA8(unittest.TestCase):
+class ReferenceA8(unittest.TestCase):
     def check(self, variant):
         c.require(c.NEW_NPZ, c.OLD_NPZ, c.CAL, *c.WAV[variant])
-        res = ed.design(list(c.measurements("new")), owner_params(variant), c.cal())
+        res = ed.design(list(c.measurements("new")), reference_params(variant), c.cal())
         legacy = c.einmessen_result(variant)
         _, t = c.read_wav_f32(c.WAV[variant][0])
         _, s = c.read_wav_f32(c.WAV[variant][1])
@@ -85,8 +85,8 @@ class OwnerA8(unittest.TestCase):
 
 
 class Plan(unittest.TestCase):
-    def test_owner_structure(self):
-        p = topology.Plan(owner_topology("EA"))
+    def test_reference_structure(self):
+        p = topology.Plan(reference_topology("EA"))
         self.assertEqual(len(p.components), 1)
         self.assertEqual(sorted(p.components[0]["drivers"]), ["drv-sub", "drv-tops-l", "drv-tops-r"])
         self.assertEqual(p.kind("drv-sub"), "sub")
@@ -130,8 +130,8 @@ class SimCases(unittest.TestCase):
         p["phaseCorrection"]["modelSource"] = "self"
         return p
 
-    def owner_like(self, gains=(0, 0)):
-        t = copy.deepcopy(owner_topology("EA0"))
+    def reference_like(self, gains=(0, 0)):
+        t = copy.deepcopy(reference_topology("EA0"))
         for r in t["routes"]:
             if r["driver"] == "drv-sub":
                 r["gainDb"] = gains[0] if r["input"] == "in-L" else gains[1]
@@ -142,19 +142,19 @@ class SimCases(unittest.TestCase):
         p["topology"] = t
         if bands:
             for which in ("correction", "level"):
-                p[which]["bandsHz"] = dict(p[which]["bandsHz"], **{k: v for k, v in OWNER_BANDS[which].items()
+                p[which]["bandsHz"] = dict(p[which]["bandsHz"], **{k: v for k, v in REFERENCE_BANDS[which].items()
                                                                   if any(d["id"] == k for d in t["drivers"])})
         return ed.design(self.tr.room(48000), p, None, internal=True)
 
-    def test_sim_owner_topology_equals_legacy(self):
-        a = self.run_t(self.owner_like())
+    def test_sim_reference_topology_equals_legacy(self):
+        a = self.run_t(self.reference_like())
         b = self.tr.result("dj-lowlatency", 48000)
         for fa, fb in zip(a["filters"], b["filters"]):
             np.testing.assert_array_equal(fa["taps"], fb["taps"])
 
     def test_route_gain_enters_prediction_and_alignment(self):
-        a = self.run_t(self.owner_like((0, 0)))
-        b = self.run_t(self.owner_like((-6, -6)))
+        a = self.run_t(self.reference_like((0, 0)))
+        b = self.run_t(self.reference_like((-6, -6)))
         pa, pb = a["curves"]["predicted"]["MLP"]["in-L"], b["curves"]["predicted"]["MLP"]["in-L"]
         fl = a["_internal"]["grid"].fl
         lo = (fl > 40) & (fl < 80)                                           # sub-only region: −6 dB route gain
@@ -163,17 +163,17 @@ class SimCases(unittest.TestCase):
         self.assertIn("in-L·10^(-6/20)", b["routing"]["summing"][0]["statement"])
 
     def test_shared_sub_three_inputs(self):
-        t = self.owner_like()
+        t = self.reference_like()
         t["inputs"].append({"id": "in-C", "name": "C", "refDriver": "drv-tops-c"})
         t["drivers"].insert(2, {"id": "drv-tops-c", "name": "Tops C", "out": 1, "band": {"low": "xo-200", "high": None},
                                 "trimDb": 0, "group": "tops"})
         t["routes"] += [{"input": "in-C", "driver": "drv-tops-c", "gainDb": 0},
                         {"input": "in-C", "driver": "drv-sub", "gainDb": 0}]
-        p_bands = dict(OWNER_BANDS)
+        p_bands = dict(REFERENCE_BANDS)
         p = self.base(); p["topology"] = t
         for which in ("correction", "level"):
             p[which]["bandsHz"] = dict(p[which]["bandsHz"], **p_bands[which],
-                                       **{"drv-tops-c": OWNER_BANDS[which]["drv-tops-r"]})
+                                       **{"drv-tops-c": REFERENCE_BANDS[which]["drv-tops-r"]})
         res = ed.design(self.tr.room(48000), p, None)        # C reuses output 1's measurement (same box position)
         pr = res["alignment"]["pairs"]
         self.assertEqual(sorted(pr[0]["inputs"]), ["in-C", "in-L", "in-R"])
@@ -188,8 +188,8 @@ class SimCases(unittest.TestCase):
                                      {"input": "in-R", "driver": "dr", "gainDb": 0}], "timingRefDriver": "dl"}
         p = self.base(); p["topology"] = t
         for which in ("correction", "level"):
-            p[which]["bandsHz"] = dict(p[which]["bandsHz"], dl=OWNER_BANDS[which]["drv-tops-l"],
-                                       dr=OWNER_BANDS[which]["drv-tops-r"])
+            p[which]["bandsHz"] = dict(p[which]["bandsHz"], dl=REFERENCE_BANDS[which]["drv-tops-l"],
+                                       dr=REFERENCE_BANDS[which]["drv-tops-r"])
         res = ed.design(self.tr.room(48000), p, None)
         self.assertIsNone(res["alignment"])
         self.assertEqual(len(res["level"]["components"]), 1)                # no edges: ONE component (D-065, AE)
@@ -197,10 +197,10 @@ class SimCases(unittest.TestCase):
         self.assertTrue(res["checks"]["cutOnlyPass"])
 
     def test_live_offset_per_component(self):
-        t = resolve_phases(owner_topology("EA"), "live")
+        t = resolve_phases(reference_topology("EA"), "live")
         p = c.reference_preset("live"); p["allowUncalibrated"] = True; p["topology"] = t
         for which in ("correction", "level"):
-            p[which]["bandsHz"] = dict(p[which]["bandsHz"], **OWNER_BANDS[which])
+            p[which]["bandsHz"] = dict(p[which]["bandsHz"], **REFERENCE_BANDS[which])
         res = ed.design(self.tr.room(48000), p, None)
         legacy = ed.design(self.tr.room(48000), dict(c.reference_preset("live"), allowUncalibrated=True), None)
         for fa, fb in zip(res["filters"], legacy["filters"]):
@@ -214,7 +214,7 @@ class ArchitectRules(unittest.TestCase):
 
     def test_topology_as_given_with_guards(self):
         from einmessen_design.topology import resolve
-        p = c.reference_preset("live"); p["topology"] = owner_topology("EA")       # edges zero-phase, variant minimum
+        p = c.reference_preset("live"); p["topology"] = reference_topology("EA")       # edges zero-phase, variant minimum
         plan = resolve(p)
         self.assertEqual({e["id"]: e["phase"] for e in plan.edges.values()}, {"xo-200": "zero", "hp-22": "zero"})
         self.assertEqual(sorted(w.split(":")[0] for w in plan.warnings), ["phase-mismatch", "phase-mismatch"])
@@ -230,8 +230,8 @@ class ArchitectRules(unittest.TestCase):
         for m in ms:                                                      # outputs scrambled, driverId set
             for ch, (drv, out) in zip(m["channels"], (("drv-tops-l", 7), ("drv-tops-r", 5), ("drv-sub", 6))):
                 ch["driverId"], ch["out"] = drv, out
-        r = ed.design(ms, owner_params("EA"), c.cal())
-        ref = ed.design(list(c.measurements("new")), owner_params("EA"), c.cal())
+        r = ed.design(ms, reference_params("EA"), c.cal())
+        ref = ed.design(list(c.measurements("new")), reference_params("EA"), c.cal())
         for a, b in zip(r["filters"], ref["filters"]):
             np.testing.assert_array_equal(a["taps"], b["taps"])
 
@@ -241,8 +241,8 @@ class ExcludeFromTarget(unittest.TestCase):
 
     def test_exclude_sub_from_target(self):
         c.require(c.NEW_NPZ, c.OLD_NPZ, c.CAL)
-        base = ed.design(list(c.measurements("new")), owner_params("EA0"), c.cal())
-        p = owner_params("EA0"); p["level"]["excludeFromTarget"] = ["drv-sub"]
+        base = ed.design(list(c.measurements("new")), reference_params("EA0"), c.cal())
+        p = reference_params("EA0"); p["level"]["excludeFromTarget"] = ["drv-sub"]
         r = ed.design(list(c.measurements("new")), p, c.cal())
         lv = base["level"]["perChannelDb"]
         self.assertAlmostEqual(base["level"]["targetLevelDb"], min(lv.values()))
@@ -254,10 +254,10 @@ class ExcludeFromTarget(unittest.TestCase):
 
     def test_all_excluded_refused_and_unknown_warns(self):
         c.require(c.NEW_NPZ, c.OLD_NPZ, c.CAL)
-        p = owner_params("EA0"); p["level"]["excludeFromTarget"] = ["drv-sub", "drv-tops-l", "drv-tops-r"]
+        p = reference_params("EA0"); p["level"]["excludeFromTarget"] = ["drv-sub", "drv-tops-l", "drv-tops-r"]
         with self.assertRaisesRegex(ValueError, "excludes every driver"):
             ed.design(list(c.measurements("new")), p, c.cal())
-        p = owner_params("EA0"); p["level"]["excludeFromTarget"] = ["nope"]
+        p = reference_params("EA0"); p["level"]["excludeFromTarget"] = ["nope"]
         r = ed.design(list(c.measurements("new")), p, c.cal())
         self.assertTrue(any(w.startswith("exclude-unknown-driver") for w in r["warnings"]))
         self.assertNotIn("excludedFromTarget", r["level"])                  # never an empty list (contract)
@@ -268,7 +268,7 @@ class MusicProtection(unittest.TestCase):
 
     def run_with(self, php, low_edge="xo-200"):
         c.require(c.NEW_NPZ, c.OLD_NPZ, c.CAL)
-        p = owner_params("EA")
+        p = reference_params("EA")
         t = p["topology"]
         tops = next(d for d in t["drivers"] if d["id"] == "drv-tops-l")
         tops["protectionHpHz"] = php
@@ -278,7 +278,7 @@ class MusicProtection(unittest.TestCase):
     def has(self, r):
         return any(w.startswith("music-unprotected") for w in r["warnings"])
 
-    def test_owner_rig_no_warning(self):
+    def test_reference_rig_no_warning(self):
         self.assertFalse(self.has(self.run_with(100)))                      # XO 200 Hz ≥ 100 Hz
 
     def test_edge_below_limit_warns(self):
@@ -302,7 +302,7 @@ class OpenLowEdge(unittest.TestCase):
         flat = np.zeros_like(fl)
         self.assertEqual(bands.f6_points(flat, fl, 20, 12000, open_low=True)[1], 20.0)   # truly full range
 
-    def test_owner_tops_full_range(self):
+    def test_reference_tops_full_range(self):
         c.require(c.NEW_NPZ, c.OLD_NPZ, c.CAL)
         t = {"inputs": [{"id": "A", "name": "A", "refDriver": "m"}],
              "drivers": [{"id": "m", "name": "Tops L", "out": 0, "band": {"low": None, "high": None}, "trimDb": 0, "group": "g"}],
@@ -323,7 +323,7 @@ class DerivedBands(unittest.TestCase):
         c.require(c.NEW_NPZ, c.OLD_NPZ, c.CAL)
         cls.r = {}
         for seat in ("new", "old"):
-            p = c.params_for("EA"); p["topology"] = owner_topology("EA")     # no per-driver bands → derived
+            p = c.params_for("EA"); p["topology"] = reference_topology("EA")     # no per-driver bands → derived
             cls.r[seat] = ed.design(list(c.measurements(seat)), p, c.cal())
 
     def test_tops(self):
@@ -331,8 +331,12 @@ class DerivedBands(unittest.TestCase):
             for d in ("drv-tops-l", "drv-tops-r"):
                 b = r["bands"][d]
                 self.assertEqual(b["source"], "derived")
-                np.testing.assert_allclose(b["correctionHz"], [150, 12000], atol=0.5, err_msg=f"{seat} {d}")
-                np.testing.assert_allclose(b["levelHz"], [250, 10000], atol=0.5, err_msg=f"{seat} {d}")
+                # low edge: the crossover rule, unchanged (owner value 150 / 250 Hz). High edge is open: since
+                # design-spec v1.38 min(12 kHz, f6_hi) / min(10 kHz, f6_hi/1.08), f6_hi from the two-pass core search
+                f6_hi = b["f6Hz"][1]
+                self.assertGreater(f6_hi, 9000, f"{seat} {d}")                # a top's real HF −6 dB point
+                np.testing.assert_allclose(b["correctionHz"], [150, min(12000, f6_hi)], atol=0.5, err_msg=f"{seat} {d}")
+                np.testing.assert_allclose(b["levelHz"], [250, min(10000, f6_hi / 1.08)], atol=0.5, err_msg=f"{seat} {d}")
 
     def test_sub(self):
         for seat, r in self.r.items():

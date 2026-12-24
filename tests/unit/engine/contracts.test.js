@@ -128,6 +128,7 @@ test('BUG-081 / D-065: rig fields optional in DesignParams, checked when present
   bad(validateDesignParams({ ...p, crossover: { ...p.crossover, order: 0 } }), /crossover.order/);
   bad(validateDesignParams({ ...p, subHighpass: { ...p.subHighpass, order: 2.5 } }), /subHighpass.order/);
   assert.ok('full-range-default' in DESIGN_CODES);
+  assert.ok('makeup-implausible' in DESIGN_CODES);                       // F-87a
 });
 
 test('F-89 alignment.manual in DesignParams; DESIGN_CODES', async () => {
