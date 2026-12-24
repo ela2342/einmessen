@@ -61,6 +61,12 @@ einmessen adds its own protection on top, enforced in the engine rather than in 
 - per-speaker **protection limits** (a test-signal high-pass for tweeters and small speakers, and a power limit from the
   speaker's rating) when you describe your speakers.
 
+> **Known limitation (BUG-093): don't use einmessen yet with tweeters or other HF-only drivers that are wired to their
+> own amplifier channel** (active multi-way setups without a passive crossover in front of the tweeter). The checks
+> that recognise such a driver before the level rises are still being built. Until then, a tweeter on an output that is
+> marked as a sub, or described as a full-range speaker without protection data, can receive full-range pink noise at
+> levels it may not survive. Full-range speakers, speakers with a passive crossover and subwoofers are fine.
+
 Every safety block will be overridable by a deliberate operator action ("I understand and accept the risk"), shown
 conspicuously while active — this is a tool for audio engineers, and you may know something einmessen doesn't. Overrides are not implemented yet.
 
