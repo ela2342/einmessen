@@ -144,7 +144,13 @@ test('BUG-044: captureAmbient keeps a per-bin raw ambient in memory; returns the
   cal.sha256 = 'b'.repeat(64);
   core.setMicCal(cal); push(fs * 0.5);
   const after = evs.get(1).ambient.dbfs;
-  for (let i = 5; i < after.length; i += 7) assert.ok(Math.abs(after[i] - before[i] + 3) < 0.01, `band ${i}: ${before[i]} → ${after[i]}`);
+  // E-61a: −3 dB where the Z band of G is flat; at its edges also the Z band's attenuation
+  const { calShapeDb } = await import('../../../src/engine/live/calshape.js');
+  const fc = e.fHz;
+  for (let i = 5; i < after.length; i += 7) {
+    const z = calShapeDb(null, fc[i]), d = after[i] - before[i];
+    assert.ok(Math.abs(d + 3 - z) < 0.01 + Math.abs(z) * 0.5, `band ${i} (${fc[i].toFixed(0)} Hz): ${before[i]} → ${after[i]} (Z ${z.toFixed(2)})`);
+  }
   // the diff uses it automatically at 1/6 oct; > 30 min → stale (rule b dropped, never a silent pass)
   const d = new ProgrammeDiff({ fs, tauS: 10, live: (rta) => ({ status: core.ambientStatus(), db: core.ambientBands(rta) }) });
   const ring = Float64Array.from(white(65536 + 8192, 0.01, 8)); d.progFrame([ring], 0, 0); d.micFrame(ring, 0, 0);
