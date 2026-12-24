@@ -9,8 +9,13 @@ also keeps test sessions out of the IndexedDB used on :8765. Live tests stay on 
 
 GET /version.json → {"commit": <git rev-parse HEAD or null>, "dirty": <git status --porcelain non-empty, or null>}, generated
 per request (no file is written), no-store. Exports record it as generator.gitCommit (architecture §6).
+
+POST /telemetry (D-059): the page's live telemetry, appended as JSONL to tests/live/out/telemetry-<session>.jsonl (git-ignored),
+one line per record {rx, page, sentAt, rec}. Same-origin / localhost only, Content-Type application/json, body ≤ 256 KiB,
+{v: 1, page: {appVersion, sessionId}, sentAt, records: [≤ 2000 objects]}; per file ≤ 32 MiB (then 507, nothing appended).
+204 on success (an empty records list is the probe). Telemetry never reaches anything but this file.
 """
-import functools, http.server, json, os, subprocess, sys
+import datetime, functools, glob, http.server, json, os, re, subprocess, sys, threading
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -29,7 +34,79 @@ def version_info():
     return {"commit": head.strip() if head else None, "dirty": None if status is None else bool(status.strip())}
 
 
+TELEMETRY_DIR = os.path.join(ROOT, "tests", "live", "out")
+TELEMETRY_MAX_BODY = 256 * 1024
+TELEMETRY_MAX_RECORDS = 2000
+TELEMETRY_MAX_FILE = 32 * 1024 * 1024
+TELEMETRY_MAX_TOTAL = 128 * 1024 * 1024                    # AD TM-2: across all telemetry-*.jsonl (each new session id gets a file)
+_SESSION_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_telemetry_lock = threading.Lock()
+
+
+def telemetry_path(session_id):
+    sid = session_id if isinstance(session_id, str) and _SESSION_RE.fullmatch(session_id) else "nosession"   # AD TM-1: fullmatch ('abc\n')
+    return os.path.join(TELEMETRY_DIR, f"telemetry-{sid}.jsonl")
+
+
 class NoStore(http.server.SimpleHTTPRequestHandler):
+    def _reply(self, code, body=b""):
+        self.send_response(code)
+        self.send_header("Content-Length", str(len(body)))
+        if body:
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.end_headers()
+        if body:
+            self.wfile.write(body)
+
+    def do_POST(self):
+        if self.path.split("?", 1)[0] != "/telemetry":
+            return self._reply(404, b"not found")
+        origin = self.headers.get("Origin")
+        port = self.server.server_address[1]
+        if origin is not None and origin not in (f"http://localhost:{port}", f"http://127.0.0.1:{port}"):
+            return self._reply(403, b"origin not allowed")
+        if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
+            return self._reply(415, b"application/json only")
+        try:
+            n = int(self.headers.get("Content-Length") or "-1")
+        except ValueError:
+            n = -1
+        if n < 0:
+            return self._reply(411, b"Content-Length required")
+        if n > TELEMETRY_MAX_BODY:
+            return self._reply(413, b"body too large")
+        try:
+            data = json.loads(self.rfile.read(n).decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):   # AD TM-4: deeply nested JSON
+            return self._reply(400, b"not JSON")
+        recs = data.get("records") if isinstance(data, dict) else None
+        if not isinstance(data, dict) or data.get("v") != 1 or not isinstance(recs, list) or len(recs) > TELEMETRY_MAX_RECORDS \
+                or not all(isinstance(r, dict) for r in recs):
+            return self._reply(400, b"expected {v: 1, page, sentAt, records: [objects]}")
+        page = data.get("page") if isinstance(data.get("page"), dict) else {}
+        path = telemetry_path(page.get("sessionId"))
+        rx = datetime.datetime.now().astimezone().isoformat(timespec="milliseconds")
+        lines = "".join(json.dumps({"rx": rx, "page": page, "sentAt": data.get("sentAt"), "rec": r}, separators=(",", ":")) + "\n" for r in recs)
+        data_b = lines.encode("utf-8")
+        with _telemetry_lock:
+            if os.path.islink(path):                                       # AD TM-3: never follow a symlink
+                return self._reply(403, b"telemetry file is a symlink")
+            size = os.path.getsize(path) if os.path.exists(path) else 0
+            total = sum(os.path.getsize(f) for f in glob.glob(os.path.join(TELEMETRY_DIR, "telemetry-*.jsonl")) if not os.path.islink(f))
+            if size + len(data_b) > TELEMETRY_MAX_FILE or total + len(data_b) > TELEMETRY_MAX_TOTAL:
+                return self._reply(507, b"telemetry cap reached")
+            if data_b:
+                os.makedirs(TELEMETRY_DIR, exist_ok=True)
+                fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o644)
+                try:
+                    os.write(fd, data_b)
+                finally:
+                    os.close(fd)
+        return self._reply(204)
+
+    def do_OPTIONS(self):   # no CORS: same-origin only
+        return self._reply(405, b"method not allowed")
+
     def do_GET(self):
         if self.path.split("?", 1)[0] == "/version.json":
             body = json.dumps(version_info()).encode()

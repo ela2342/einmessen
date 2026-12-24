@@ -1,0 +1,8 @@
+{
+  "_doc": "The telemetry record paths tests/live/telemetry_summary.py reads (schema: src/engine/telemetry.js, v 1). Checked against real engine records by tests/sim/telemetry-contract-qe.test.js and used by tests/py/test_telemetry_summary.py.",
+  "always": ["v", "t", "seq", "outputs", "events"],
+  "whilePlaying": ["outputs.*.levelDbfs", "program.id", "program.kind"],
+  "whileLadder": ["ladder.outs", "ladder.phase", "ladder.levelDbfs", "ladder.inBandDbfs", "ladder.coherentDbfs", "ladder.ambientInBandDbfs", "ladder.delayMs", "ladder.present"],
+  "optional": ["mic.rmsDbfs", "mic.lasDbfs", "mic.lcpeakDbfs", "ambient.rmsDbfs", "watchdog.expectedDbfs", "watchdog.measuredDbfs", "watchdog.marginDb", "gate.armed", "gate.tripped", "attestation.source", "program.rampMode", "ladder.step"],
+  "eventKinds": ["ladder-stop", "ladder-channel", "ladder-done", "error", "program-end"]
+}
