@@ -274,3 +274,34 @@ test('ux-spec v1.85 §5.6: the chain-check texts append the routing reason (chai
   assert.match(safetyCodeText('chain-attestation-lost', { reasons: ['chain-routing-not-diagonal'] }), /^✕ Stopped: .* Reason: the test rig's chain check found/);
   assert.doesNotMatch(safetyCodeText('chain-attestation-required', {}), /Reason:/);
 });
+
+test('ux-spec v1.87 §5.6 (AD §57 NG-2/NG-3/NG-4): every NO-GO code has a reason line, then the age of the check', async () => {
+  const { safetyCodeText, chainCheckAgeText } = await import('../../../src/ui/services/audio.js');
+  const { noGoInfo, CHAIN_NOGO_CODES } = await import('../../../src/engine/io/adapter.js');
+  const takenAt = '2026-12-24T09:30:05.000Z', now = Date.parse(takenAt) + 42400;
+  const d = new Date(takenAt), hms = [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, '0')).join(':');
+  for (const code of [...CHAIN_NOGO_CODES, 'chain-nogo-unknown']) {
+    const nogo = noGoInfo({ verdict: 'NO-GO', reason: code, takenAt }, now);
+    const t = safetyCodeText('chain-attestation-required', { details: { reasons: [code], nogo } });
+    assert.match(t, / Reason: /, code);
+    assert.ok(t.endsWith(` (chain check at ${hms}, 42 s ago)`), `${code}: ${t}`);
+    assert.doesNotMatch(t, /\{|undefined|null/, code);
+  }
+  // NG-2: the file carries no program name or diff; the texts never name them, extra fields are ignored
+  const nogo = noGoInfo({ verdict: 'NO-GO', reason: 'chain-differs-from-reference', takenAt }, now);
+  assert.match(safetyCodeText('chain-attestation-lost', { nogo: { ...nogo, software: 'REAPER', what: 'Tops fader +3 dB' } }),
+    /Reason: your playback software isn't set as in the approved reference: a fader, an effect or the routing differs\. Put it back/);
+  assert.match(safetyCodeText('chain-attestation-lost', { nogo: noGoInfo({ verdict: 'NO-GO', reason: 'chain-routing-unknown', takenAt }, now) }),
+    /Reason: the chain check couldn't read all of your playback software's routing, .* Make sure it's running with the project open/);
+  // an unknown or empty reason list in a NO-GO still says no (engine → chain-nogo-unknown), shown once
+  const unk = safetyCodeText('chain-attestation-lost', { reasons: ['bogus-code'], nogo: noGoInfo({ verdict: 'NO-GO', reasons: ['bogus-code'], takenAt }, now) });
+  assert.equal(unk.split('without a reason einmessen knows').length, 2);
+  assert.match(unk, /report it to whoever supports your einmessen\./);
+  // NG-4 without a time: treat it as old
+  assert.equal(chainCheckAgeText({ codes: ['watch-stopped'], takenAt: null, ageS: null }), '(time of the check unknown: treat it as old)');
+  assert.ok(safetyCodeText('chain-attestation-lost', { nogo: noGoInfo({ verdict: 'NO-GO', reason: 'watch-stopped' }, now) }).endsWith(' (time of the check unknown: treat it as old)'));
+  // reasons without a NO-GO (no nogo): known lines only, no age, unknown codes (incl. inherited names) dropped
+  const go = safetyCodeText('chain-attestation-lost', { reasons: ['chain-routing-not-diagonal', 'bogus-code', 'constructor'] });
+  assert.doesNotMatch(go, /chain check at|treat it as old|without a reason|function|\[object/);
+  assert.match(go, /Reason: the test rig's chain check found/);
+});

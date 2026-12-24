@@ -4,7 +4,7 @@
 //
 // stopAll() is synchronous and calls the adapter BEFORE any state update or await (QE).
 
-import { REPORT_LINE } from '../report.js';   // ux-spec §3.10 (10)
+import { REPORT_LINE, REPORT_TARGET } from '../report.js';   // ux-spec §3.10 (10)
 import { setIn } from '../state/store.js';
 import { nextLevel, levelOnLoad, effective, LEVEL_DEFAULT } from './level.js';
 import { createMockAdapter } from './mock-adapter.js';
@@ -64,11 +64,35 @@ const ARM_TEXT = {
 /** ux-spec v1.61 §5.6 (D-056 step (b)): chain attestation and output-gate texts. */
 export const CHAIN_CHECK_WHY = 'Above −35 dBFS, each start needs a fresh chain check: look at your amplifiers and faders, then click “I have just checked the amplifier chain”.';
 export const CHAIN_CHECK_VALID_MS = 60000;
-/** ux-spec v1.85 §5.6: reason lines appended to the chain-check texts (details.reasons / reasons). */
+/** ux-spec v1.87 §5.6 (AD §57 NG-2/NG-3): reason lines appended to the chain-check texts (nogo.codes, else reasons). A NO-GO
+ * file carries only {source, verdict, reasons, takenAt} (NG-2): the texts never name the program or what differed. */
 const CHAIN_REASON_TEXT = {
   'chain-routing-not-diagonal': "Reason: the test rig's chain check found that your playback software doesn't send each einmessen output to exactly one hardware output (one goes to two, or two to one). einmessen limits each speaker's power from one gain per output; when an output reaches two speakers, or two outputs reach the same speaker, it can't tell how much power each speaker gets. Route them one to one, nothing doubled, then start again.",
+  'chain-routing-unknown': "Reason: the chain check couldn't read all of your playback software's routing, so it can't confirm that each output goes to exactly one hardware output. Make sure it's running with the project open and nothing is being edited there, then start again.",
+  'chain-differs-from-reference': "Reason: your playback software isn't set as in the approved reference: a fader, an effect or the routing differs. Put it back as in the reference (or undo your last change there), then start again.",
+  'chain-unreadable': "Reason: the chain check couldn't read your playback software at all (not running, or not answering). Start it with the project open, then start again.",
+  'chain-not-stopped': "Reason: your playback software is playing or recording. Stop its transport (nothing may play from there during einmessen's tests), then start again.",
+  'no-reference': "Reason: there's no approved reference setting of your playback software to compare with, so the check can't confirm the chain is safe. The rig's owner has to record and approve one first.",
+  'reference-not-approved': "Reason: the reference setting of your playback software exists but isn't approved by the rig's owner yet. Above −35 dBFS nothing starts until it is.",
+  'watch-stopped': "Reason: the test rig's background chain check isn't running any more, so the chain can't be confirmed while playing. Restart it on the test rig, then start again.",
+  'chain-nogo-unknown': `Reason: the chain check said no without a reason einmessen knows. Treat the chain as unsafe: check it, and if it repeats, keep the session file and report it to ${REPORT_TARGET}.`,
 };
-const chainReasons = (e) => { const r = (e && (e.details?.reasons || e.reasons)) || []; return r.map((x) => CHAIN_REASON_TEXT[x]).filter(Boolean); };
+const pad2 = (n) => String(n).padStart(2, '0');
+/** NG-4 (ux-spec v1.87 §5.6): the age of the NO-GO check, after the reasons; a missing time is treated as old. */
+export function chainCheckAgeText(nogo) {
+  const t = Date.parse(nogo?.takenAt);
+  if (!Number.isFinite(t)) return '(time of the check unknown: treat it as old)';
+  const d = new Date(t), age = Number.isFinite(nogo.ageS) ? nogo.ageS : (Date.now() - t) / 1000;
+  return `(chain check at ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}, ${Math.max(0, Math.round(age))} s ago)`;
+}
+function chainReasons(e) {
+  const nogo = (e && (e.details?.nogo || e.nogo)) || null;
+  const codes = (nogo && Array.isArray(nogo.codes) && nogo.codes.length ? nogo.codes : (e && (e.details?.reasons || e.reasons))) || [];
+  // in a NO-GO an unknown code is still a NO-GO: shown as chain-nogo-unknown (once), never dropped silently
+  const keys = [...new Set(codes.map((c) => (Object.hasOwn(CHAIN_REASON_TEXT, c) ? c : nogo ? 'chain-nogo-unknown' : null)).filter(Boolean))];
+  const lines = keys.map((k) => CHAIN_REASON_TEXT[k]);
+  return lines.length && nogo ? [...lines, chainCheckAgeText(nogo)] : lines;
+}
 export function safetyCodeText(code, e = {}, nameOf = null) {
   if (code === 'chain-attestation-required' || code === 'chain-attestation-lost') {
     const base = safetyCodeBase(code, e, nameOf), extra = chainReasons(e);
