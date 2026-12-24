@@ -224,6 +224,21 @@ class Snapshot(unittest.TestCase):
         self.assertEqual(len(cs.diff({"a": 1, "b": None}, {"a": 1})), 1, "and the other way round")
         self.assertEqual(cs.diff({"t": [{"x": 1}]}, {"t": [{"x": 1, "I_FOLDERDEPTH": 0.0}]}), [("t[0].I_FOLDERDEPTH", cs.MISSING, 0.0)])
 
+    def test_ws6_hand_written_reference_keys_are_not_compared(self):
+        # AD §60 WS-6: approvedFxBoundsDb (an owner approval annotation, written by hand) must not make a check NO-GO
+        import json
+        def annotate(_):
+            with open(cs.REFERENCE, encoding="utf-8") as fh:
+                ref = json.load(fh)
+            ref["approvedFxBoundsDb"] = [{"track": 5, "fx": 0, "name": "VST: ReaEQ (Cockos)", "boundDb": 9.2}]
+            ref["approvedByOwner"] = True; ref["approvalNote"] = "D-028 + SG-5: amplifier knob unchanged (owner's words)"
+            with open(cs.REFERENCE, "w", encoding="utf-8") as fh:
+                json.dump(ref, fh)
+        codes, _ = self.run_main(FakeReaper(), "--reference", annotate, "--check", "--check --light")
+        self.assertEqual(codes, [0, 0, 0], "annotated reference, identical REAPER state → GO (full and light)")
+        self.assertEqual(cs.diff({"tracks": [], "approvedFxBoundsDb": [{"boundDb": 1}]}, {"tracks": []}), [])
+        self.assertEqual(len(cs.diff({"tracks": [], "somethingNew": 1}, {"tracks": []})), 1, "any other one-sided key is still a difference")
+
     def test_an_old_shaped_reference_never_goes(self):
         # a reference taken by an older version of this script (no I_FOLDERDEPTH / recFx / channels …, like the 2026-12-22 one):
         # full check → NO-GO chain-differs-from-reference; light check → NO-GO (light_view can't project it: chain-unreadable)

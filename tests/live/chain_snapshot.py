@@ -259,7 +259,10 @@ def snapshot(r, light=False):
     return s
 
 
-META = ("takenAt", "takenBy", "approvedByOwner", "authorisedVia", "approvalNote")
+# top-level keys that are NOT REAPER state: never compared (the reference sha still covers them through the file bytes). Every
+# hand-written reference key must be listed here, or the MISSING rule makes every check NO-GO (AD §60 WS-6). The owner's SG-5
+# "amplifier knob unchanged" confirmation goes into approvalNote, not a new key.
+META = ("takenAt", "takenBy", "approvedByOwner", "authorisedVia", "approvalNote", "approvedFxBoundsDb")
 
 
 class _Missing:
