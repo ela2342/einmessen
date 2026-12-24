@@ -3,6 +3,7 @@
 // (session.setup.levelLadder) and checked for staleness by the engine (expectedMicDbfs → 'ladder-stale').
 // Output goes through the audio service as an external playback, so STOP/Esc/hidden tab abort it like any other.
 import { REPORT_LINE } from '../report.js';   // ux-spec §3.10 (10)
+import { micPlausibilityText } from '../measurement-texts.js';   // GOAL (2)
 import { driverLimitText } from '../state/topology.js';   // SAFE-2 texts
 
 const STEP_S = 2, GAP_S = 0.5, LEAD_S = 0.3, AMBIENT_S = 1;
@@ -196,7 +197,10 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
           if (w && !waitAt) { waitAt = t; remS = Math.max(0, endsAt - t) / 1000; handle.extendTo(remS + 180 + 1, (t - t0) / 1000 + remS + 180); }
           else if (!w && waitAt) { endsAt = t + remS * 1000; handle.extendTo(remS, (t - t0) / 1000 + remS); waitAt = null; }
           setL((l) => ({ ...l, chainWait: w }));
-        }, (n) => { pausedBefore = n; }),
+        }, (n) => { pausedBefore = n; }, (mc) => {   // GOAL (2): shown while the ladder is still silent, only when flagged
+          if (ctl !== myCtl || !micCheckFlagged(mc)) return;
+          setL((l) => ({ ...l, micCheck: mc }));
+        }),
         // E-70: the ramp between the two holds (every 0.5 s); out null = the joint step with all channels
         onRamp: (rp) => {
           if (ctl !== myCtl) return;
@@ -234,7 +238,8 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
     // v1.52: the confirmed level per channel (the level the ladder stopped at) comes from the plain summary
     const confirmedOf = (o) => { const c = res.summary && res.summary.channels ? res.summary.channels[o] : null; return c && Number.isFinite(c.confirmedDbfs) ? c.confirmedDbfs : null; };
     const channels = Object.fromEntries(Object.entries(res.channels || {}).map(([o, v]) => [o, { ...v, confirmedDbfs: confirmedOf(o) }]));
-    const result = { warnings: [...(res.warnings || [])], warningOuts: res.warningOuts ? { ...res.warningOuts } : {}, channels, referenceInvalidated: [...(res.referenceInvalidated || [])] };
+    const result = { warnings: [...(res.warnings || [])], warningOuts: res.warningOuts ? { ...res.warningOuts } : {}, channels, referenceInvalidated: [...(res.referenceInvalidated || [])],
+      micCheck: res.micCheck && typeof res.micCheck === 'object' ? { ...res.micCheck } : null };   // GOAL (2)
     if (res.ok) {
       const raw = audio.adapter.raw;
       cur = { handle: res.handle, token: raw.sessionToken, policy: raw.governor && raw.governor.policy, summary: res.summary, atMs: Date.now() };
@@ -296,7 +301,7 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
    * operator path (the pause panel; true only after a fresh check + Continue); onWaiting = display, and a GO file that
    * arrives first closes the panel. Shared by the verify ladder (exported via the service).
    */
-  function chainHooks(nameOf, onWait = () => {}, onPausedBefore = () => {}) {
+  function chainHooks(nameOf, onWait = () => {}, onPausedBefore = () => {}, onMicCheck = () => {}) {
     return {
       beforeProgram: (info) => {
         const driver = info.outs.map(nameOf).join(' + ');
@@ -304,6 +309,7 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
         return audio.chainPause({ driver, out: info.outs.map((o) => o + 1).join(', '), levelDbfs: info.levelDbfs }).then((ok) => { if (ok === true) onPausedBefore(null); return ok === true; });
       },
       onWaiting: (w) => {
+        if (w && w.state === 'mic-check') { onMicCheck(w.micCheck || w); return; }   // GOAL (2): before any sound, display only
         onWait(w.state === 'waiting-chain' ? { outs: w.outs, levelDbfs: w.levelDbfs, driver: w.outs.map(nameOf).join(' + ') } : null);
         if (w.state === 'resumed') { onPausedBefore(null); if (w.by === 'file' && audio.cancelChainPause) audio.cancelChainPause(); }
       },
@@ -385,10 +391,11 @@ export function joinNames(names = []) {
   const n = (names || []).filter(Boolean);
   return n.length <= 1 ? (n[0] || '') : `${n.slice(0, -1).join(', ')} and ${n[n.length - 1]}`;
 }
-export function ladderWarningText(code, drivers = []) {
+export function ladderWarningText(code, drivers = [], micCheck = null) {
   const list = Array.isArray(drivers) ? drivers.filter(Boolean) : [drivers].filter(Boolean);
   const who = list.length ? joinNames(list) : 'A speaker', plural = list.length > 1;
   if (code === 'noisy-room') return "! The room isn't quiet (music or talking?). einmessen now checks the rise more strictly and may stop. Pause the noise for a clean result.";
+  if (code === 'mic-implausibly-quiet') return micCheckText(micCheck) || micPlausibilityText({ lowByDb: 15, micName: micCheck?.micLabel || null }).replace(/^! The mic seems to read about 15 dB too low:/, '! The mic seems to read too low:');   // no numbers from the engine: the v1.101 text without {d}
   if (code === 'silent-at-start') return `ⓘ ${who} ${plural ? "aren't" : "isn't"} audible yet at the start level (−50 dBFS). That's normal for quiet setups; the ramp goes on and checks again at −40.`;
   return String(code);
 }
@@ -500,4 +507,48 @@ export function ladderLimitedText(ch, driver) {
   if (!lb || lb.code !== 'driver-limit-estimate' || !Number.isFinite(lb.limitDbfs)) return null;
   const l = (Math.floor(lb.limitDbfs * 10 + 1e-9) / 10).toFixed(1).replace('-', '−');   // a limit is shown rounded down
   return `ⓘ ${driver} went only up to ${l} dBFS: its power limit (a quarter of its rated power, from the approved reference chain).`;
+}
+
+/**
+ * ux-spec v1.101 §5.6 (GOAL item 1, D-063, AE E-93): why a confirmed driver's ladder stopped rising. ✓ = confirmed (the
+ * engine's verdict), not a margin rule; the low-margin note for m < 30 stays separate.
+ * { kind: 'target-spl' | 'margin' | 'electrical', levelDbfs, marginDb, splDb? }
+ */
+export function ladderTargetText({ kind, levelDbfs, marginDb, splDb = null } = {}) {
+  if (!Number.isFinite(levelDbfs) || !Number.isFinite(marginDb)) return null;
+  const L = (Math.round(levelDbfs * 10) / 10).toFixed(1).replace('-', '−'), m = Math.floor(marginDb + 1e-9);
+  if (kind === 'target-spl' && Number.isFinite(splDb)) return `✓ Reached its target loudness at ${L} dBFS (≈ ${Math.round(splDb)} dB SPL, ${m} dB above the room).`;
+  if (kind === 'margin' || kind === 'target-spl') return `✓ Loud enough above the room at ${L} dBFS (${m} dB above the room noise).`;
+  if (kind === 'electrical') return `✓ Stopped at the safe electrical limit (${L} dBFS): ${m} dB above the room noise.`;
+  return null;
+}
+
+/**
+ * GOAL (2), worker-engine shape (result.micCheck / onWaiting 'mic-check') → the plausibility warning (ux-spec v1.101), or
+ * null. d = how many dB the mic reads too low (lowByDb); dB(A) only when the source is the cal.
+ */
+export function micCheckText(mc, micName = null) {
+  if (!mc) return null;
+  const d = Number.isFinite(mc.lowByDb) ? mc.lowByDb : Number.isFinite(mc.dDb) ? mc.dDb : null;
+  const roomDbA = mc.source === 'cal' && Number.isFinite(mc.roomSplDb) ? mc.roomSplDb : null;
+  if (d === null && roomDbA === null) return null;
+  return micPlausibilityText({ lowByDb: d, roomDbA, micName: micName || mc.micLabel || null });
+}
+
+/**
+ * GOAL (1), D-063 (AD LS-2/LS-4): why a driver's ladder stopped rising — an ADDITIONAL line next to any other stop or
+ * limit text, never instead of one; only for a confirmed driver (ux-spec v1.101: ✓ = confirmed). limitedBy 'target-spl'
+ * | 'margin' → its target; no limit and the top at the electrical cap → the safe electrical limit. null otherwise.
+ */
+export function ladderStopText(ch, { capDbfs = null } = {}) {
+  if (!ch || !Number.isFinite(ch.confirmedDbfs) || !(ch.verdict === 'ok' && ch.confirmed)) return null;
+  const lb = ch.limitedBy, margin = Number.isFinite(lb?.marginDb) ? lb.marginDb : ch.marginDb;
+  if (lb && (lb.code === 'target-spl' || lb.code === 'margin')) return ladderTargetText({ kind: lb.code, levelDbfs: ch.confirmedDbfs, marginDb: margin, splDb: Number.isFinite(lb.splDb) ? lb.splDb : null });
+  if (!lb && Number.isFinite(capDbfs) && ch.confirmedDbfs >= capDbfs - 0.05) return ladderTargetText({ kind: 'electrical', levelDbfs: ch.confirmedDbfs, marginDb: margin });
+  return null;
+}
+
+/** the engine flags the check (worker-engine: warning code 'mic-implausibly-quiet'); a plain reading is never a warning. */
+export function micCheckFlagged(mc) {
+  return !!mc && (mc.implausible === true || mc.code === 'mic-implausibly-quiet' || mc.warning === 'mic-implausibly-quiet' || (Array.isArray(mc.warnings) && mc.warnings.includes('mic-implausibly-quiet')));
 }

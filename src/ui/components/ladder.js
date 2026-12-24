@@ -8,7 +8,7 @@ import { Button } from './ui.js';
 import { StartButton } from './safety.js';
 import { num, hhmm, clock } from '../format.js';
 import { chClass } from '../state/selectors.js';
-import { ladderVerdictText, referenceResetText, ladderWarningText, ladderLimitedText } from '../services/ladder.js';
+import { ladderVerdictText, referenceResetText, ladderWarningText, ladderLimitedText, ladderStopText, micCheckText } from '../services/ladder.js';
 
 /** Ladder validity for the current setup (async engine check), re-evaluated when anything it depends on changes. */
 export function useLadderStatus() {
@@ -70,6 +70,7 @@ export function LadderBlock() {
     return names.length ? names : chans.length === 1 ? [chans[0].name] : [];
   };
   const armed = store.get().audio.governor.armed === true;
+  const micName = (() => { const a = store.get().audio, id = a.selected && a.selected.inputId; const d = (a.devices.inputs || []).find((x) => x.id === id); return d ? d.label : null; })();   // GOAL (2): Audio MIDI Setup → {mic}
   return html`<div class="ladder" data-testid="ladder" data-phase=${lad.phase}>
     <div class="row">
       <${StartButton} kind=${st && st.state === 'ok' ? '' : 'primary'} tip="term.level-ladder" reason=${why} testid="ladder-start" label=${label}
@@ -121,6 +122,7 @@ export function LadderBlock() {
         <span role="cell" class="lg-end small">${lad.joint.status === 'ok' ? html`<span class="ok">✓ ok</span>` : lad.joint.status === 'failed' ? html`<span class="err">✕ ${lad.error?.code || 'stopped'}</span>` : ''}</span>
       </div>` : null}
     </div>`; })() : null}
+    ${lad.phase === 'running' && lad.micCheck && !(lad.result && lad.result.warnings.includes('mic-implausibly-quiet')) ? html`<div class="small warn-text" role="status" data-testid="ladder-mic-check">${micCheckText(lad.micCheck, micName)}</div>` : null}
     ${lad.phase === 'running' && lad.chainWait ? html`<div class="small warn-text" role="status" data-testid="ladder-chain-wait">Waiting in silence for the test rig's chain check before ${lad.chainWait.driver} (output ${lad.chainWait.outs.map((o) => o + 1).join(', ')}, up to ${num(lad.chainWait.levelDbfs, 1)} dBFS). Nothing plays. You can also check it yourself.</div>` : null}
     ${ended && lad.levels && (lad.levels.text || lad.levels.block) ? html`<div class=${`small ladder-levels${lad.levels.block ? ' warn-text' : ''}`} data-testid="ladder-levels" role="status">${lad.levels.block || lad.levels.text}
       ${(lad.levels.notes || []).map((n) => html`<div class="dim">${n}</div>`)}</div>` : null}
@@ -129,13 +131,15 @@ export function LadderBlock() {
         const vr = lad.result.channels[c.out], v = ladderVerdictText(vr);
         const full = !v ? undefined : v.ok ? `In-band level at the top hold minus the room noise: ${num(vr.marginDb, 1)} dB (measured).` : lad.error && lad.error.channel === c.out ? `${lad.error.text} (${vr.verdict})` : vr.verdict;
         const lim = ladderLimitedText(vr, c.name);
+        const stopLine = ladderStopText(vr, { capDbfs: store.get().audio.governor.capDbfs });   // GOAL (1): an additional line (AD LS-2/LS-4)
         return html`<li key=${c.out}><span class=${`chip ch ${chClass(c.role, c)}`}>${c.name}</span>
           ${lim ? html`<span class="dim" data-tip="term.power-limit" tabindex="0" data-testid=${`ladder-limited-${c.out}`}>${lim}</span>` : null}
+          ${stopLine ? html`<span class="ok" data-tip="term.level-ladder" tabindex="0" data-testid=${`ladder-stop-${c.out}`}>${stopLine}</span>` : null}
           ${v ? html`<span class=${v.ok ? 'ok' : 'err'} data-tip="term.expected-level" tabindex="0" data-tip-value=${sourceLine('ladderVerdict', { value: full })} data-testid=${`ladder-verdict-${c.out}`}>${v.text}</span>` : null}
           <${AmpGainNote} out=${c.out} name=${c.name} lad=${lad} armed=${armed} /></li>`;
       })}</ul>` : null}
     ${ended && lad.result && lad.result.warnings.length ? html`<div class="ladder-notes small" data-testid="ladder-warnings">${lad.result.warnings.map((w) => html`<div key=${w} class=${w === 'silent-at-start' ? 'dim' : 'warn'}
-      data-tip="term.level-ladder" tabindex="0" data-code=${w}>${ladderWarningText(w, warnDriver(w))}</div>`)}</div>` : null}
+      data-tip="term.level-ladder" tabindex="0" data-code=${w}>${ladderWarningText(w, warnDriver(w), { ...(lad.result.micCheck || lad.micCheck || {}), micLabel: micName })}</div>`)}</div>` : null}
     ${ended && lad.result && lad.result.referenceInvalidated.length ? html`<div class="ladder-notes small dim" data-testid="ladder-reference-reset">${lad.result.referenceInvalidated.map((e) => html`<div key=${`${e.out}-${e.by}`}
       data-tip="term.level-ladder" tabindex="0">${referenceResetText(e, (o) => (chans.find((c) => c.out === o) || {}).name || `output ${o + 1}`)}</div>`)}</div>` : null}
     ${lad.phase === 'failed' && lad.error ? html`<div class="msg error" role="alert" data-tip="term.level-ladder" tabindex="0" data-tip-value=${`${lad.error.code}${lad.error.raw ? `: ${lad.error.raw}` : ''}`} data-testid="ladder-error">

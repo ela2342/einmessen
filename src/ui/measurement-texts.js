@@ -70,3 +70,28 @@ export function measurementCodeText(code, m = null, fallback = null) {
 export function measurementCodeShort(code) { return SHORT[code] || String(code).replace(/-/g, ' '); }
 
 export const MEASUREMENT_TEXT_CODES = Object.keys(T);
+
+const dbS = (v) => (Math.round(v * 10) / 10).toFixed(1).replace('-', '−');
+/**
+ * ux-spec v1.101 §5.6 (GOAL item 2, AE E-93; AD MP-4: names the effect): the mic reads implausibly low. A warning,
+ * never a block. { lowByDb (d) | null, roomDbA (only with a cal) | null, micName }
+ */
+export function micPlausibilityText({ lowByDb = null, roomDbA = null, micName = null } = {}) {
+  const d = Number.isFinite(lowByDb) ? lowByDb : null;
+  if (d === null && !Number.isFinite(roomDbA)) return null;
+  const first = d !== null ? `! The mic seems to read about ${Math.round(d)} dB too low: its own background hiss is quieter than this mic model makes.`
+    : `! The room reads ${Math.round(roomDbA)} dB(A); real rooms are rarely below 25 dB(A).`;
+  const tighten = Math.round(d !== null ? Math.min(d, 15) : 15);
+  return `${first} einmessen tightens its mic safety limits by ${tighten} dB for this session and measures relative to the room instead of in dB SPL. Set the mic's input volume to maximum (Mac: Audio MIDI Setup → ${micName || 'your mic'} → Input volume), or raise the gain on your interface for an analog mic, then record the room noise again. Less likely: the wrong input is selected.`;
+}
+
+/** ux-spec v1.99 §5.6 (GOAL item 3): disturbed blocks measured again (progress, result card, failure). */
+export function blockRetakeProgressText(n) { return Number.isInteger(n) ? `Block ${n} was disturbed by a short noise and is being measured again.` : null; }
+export function blockRetakeSummaryText(k, total) {
+  return Number.isInteger(k) && k > 0 && Number.isInteger(total) ? `${k} of ${total} blocks were measured again because of short noises; the result uses only undisturbed blocks.` : null;
+}
+export function blockRetakeFailText() {
+  return "✕ Stopped: every block was disturbed by noise, so einmessen couldn't get a clean measurement. Wait for a quiet moment (no talking, doors or traffic), then measure again. Nothing was saved.";
+}
+export const BLOCK_ONE_LEFT_TEXT = 'Only one undisturbed block: lower accuracy. Measure again in a quiet moment if you can.';
+export const BLOCK_LEVEL_CHANGED_TEXT = "✕ Stopped: the speaker's level changed during the measurement, so something in the chain changed (a fader, an amp, a gate). Nothing was saved. Check the chain, then run the level ladder and measure again.";
