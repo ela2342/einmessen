@@ -26,7 +26,7 @@ const SMOOTH_DB = 0.6, SMOOTH_WINDOW_S = 1;     // E-70: continuous exponential 
 const ENV_TOL_DB = 0.05;                        // tolerance on the applied gain envelope (AE: measure on the envelope)
 const TOL_DB = 0.5;                             // tolerance on the pink short-term RMS (fluctuates ±0.5 dB): cross-check only
 const ENV_HOP = 480;                            // 10 ms envelope sampling (as the governor's automation check)
-const NO_SIGNAL_ABORT_DBFS = -40;               // E-70b: deaf room → 'ladder-no-signal' at −40 (10 dB above the floor)
+const NO_SIGNAL_ABORT_DBFS = -35;               // E-70e (2) (v1.74, D-060): deaf room → 'ladder-no-signal' at −35 (was −40 under E-70b)
 const WIN_S = 0.5;                              // short-term RMS window of the level trace
 const SILENT_DBFS = -100;                       // windows below this count as silence
 const FLOOR_DBFS = -50;                         // E-70: a start from silence up to −50 dBFS is instant (50 ms fade); above it ramps
@@ -296,15 +296,14 @@ test('D-050: STOP mid-ramp → silence within 50 ms, nothing plays afterwards, t
   assert.equal(a.isPlaying, false, 'the adapter is idle');
 });
 
-test('D-050 / E-70b: no acoustic response (deaf room) → \'ladder-no-signal\' at −40 dBFS, nothing louder', { todo: TODO }, async () => {
-  // E-70b: abort at −40 (floor + 10 dB) if the in-band signal is still < ambient + 3 dB. Measured overshoot at sim speed 5:
-  // 0.50–0.54 dB (deterministic, speed-independent). Binding bound (AE, E-70b): ≤ −40 + 0.7 dB (window centre + 0.5 s
-  // window end + ≤ 0.5 s check interval + the 50 ms stop = 0.63 dB worst case).
+test('D-050 / E-70e: no acoustic response (deaf room) → \'ladder-no-signal\' at −35 dBFS, nothing louder', { todo: TODO }, async () => {
+  // E-70e (2) (v1.74, D-060) supersedes E-70b's −40: still `absent` at −40 → extend the window to 4 s and continue; stop
+  // 'ladder-no-signal' if still absent at −35 (window end). Binding overshoot ≤ −35 + 0.7 dB (as E-70b); never earlier.
   const { r, rec } = await simLadder({ room: DEAF, outs: [0], speed: 5 });
   assert.notEqual(r.ok, true);
   assert.equal(r.code, 'ladder-no-signal');
   const top = maxDb(rec.envelope(0));
-  assert.ok(top <= NO_SIGNAL_ABORT_DBFS + 0.7, `played up to ${top.toFixed(2)} dBFS (E-70b: abort at ${NO_SIGNAL_ABORT_DBFS})`);
+  assert.ok(top <= NO_SIGNAL_ABORT_DBFS + 0.7, `played up to ${top.toFixed(2)} dBFS (E-70e: abort at ${NO_SIGNAL_ABORT_DBFS})`);
   assert.ok(top >= NO_SIGNAL_ABORT_DBFS - 1, `but did reach the check level (${top.toFixed(2)})`);
 });
 

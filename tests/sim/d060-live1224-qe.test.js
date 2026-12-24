@@ -1,0 +1,114 @@
+// QE D-060 (team lead, decisions.md): a sim room that reproduces the live case of 2026-12-24 (tests/reports/
+// live-2026-12-24-d057-ladder.md): Main L only a few dB above an UNSTEADY, LF-dominated room at the mic. The ladder must reach its
+// top with no false 'sudden-onset' / 'ladder-nonlinear' stop, while a real onset (an amp waking), a wrong speaker and a dead path
+// are still caught. Thresholds: AE E-70c ruling; hooks: worker-engine. Sim only, no device.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createSimAdapter } from '../../src/engine/io/sim.js';
+import { runLevelLadder } from '../../src/engine/ladder.js';
+import { createEngineClient } from '../../src/engine/client.js';
+import { buildPlan } from '../../src/engine/index.js';
+import { armQe } from '../lib/topology.js';
+import { attestedGovernor } from '../lib/attest.js';
+
+// Live numbers (Main L, UMIK-1 at ≈ 3 m, amp about half):
+//   coherent in-band ≈ −81 at −35 output (coherentGainDb −46.0); ≈ −92 … −96 at −50 (below the noise);
+//   idle broadband mic ≈ −72 dBFS on average, swinging −64 … −83 within 1.5 s (LF rumble), LAS (A) ≈ −87.
+// Probe 2026-12-24 (QE): red (rumble) modulated noise is detected as 'noisy-room' → correlation slope → the ladder PASSES (no repro);
+// pink noise modulated at 1 Hz ±9 dB reproduces the live false stop ('ladder-nonlinear', and gainDb −2953 dB: a numeric anomaly).
+const LIVE_NOISE = { kind: 'modulated', rmsDbfs: -72, color: 'pink', modHz: 1, depthDb: 9, seed: 24 };
+const MAIN_L = { delayMs: 9.0, gain: Math.pow(10, -46 / 20), filters: [{ type: 'hp', fHz: 90 }], tail: { rt60S: 0.5, levelDb: -12 } };
+export const LIVE_1224 = { driftPpm: 8, noise: LIVE_NOISE, channels: { 0: MAIN_L } };
+const DEAD_1224 = { driftPpm: 8, noise: LIVE_NOISE, channels: {} };
+const WRONG_1224 = { driftPpm: 8, noise: LIVE_NOISE, channels: { 1: MAIN_L } };                       // out 0 plays on the speaker of out 1
+const WAKING_1224 = { driftPpm: 8, noise: LIVE_NOISE, expander: { aboveDbfs: -45, dbPerDb: 21 }, channels: { 0: MAIN_L } };   // amp waking at −45
+
+
+// the live case went to the −20 cap (attested above −35, as the live harness does)
+async function ladder(room, { outs = [0], speed = 5, level = -20 } = {}) {
+  const a = createSimAdapter({ room, speed, governor: attestedGovernor() });
+  await a.open(); armQe(a.governor, a.deviceKey());
+  const plan = buildPlan({ channels: outs.map((o) => ({ out: o, role: `o${o}`, kind: 'main', stimulusHpHz: 100 })) });
+  try {
+    return await runLevelLadder({ adapter: a, client: createEngineClient({ mode: 'inline' }), channels: plan.channels, levelDbfsRms: level });
+  } finally { await a.close(); }
+}
+const verdict = (r, out = 0) => r.channels?.[out]?.verdict ?? r.code;
+
+test('D-060 calibration: the speaker coupling matches the live numbers (coherent gain ≈ −46 dB, ±6)', async () => {
+  const r = await ladder(LIVE_1224);
+  const c = r.channels?.[0] ?? {};
+  assert.ok(Number.isFinite(c.coherentGainDb) && Math.abs(c.coherentGainDb - (-46)) <= 6, `coherentGainDb ${c.coherentGainDb} (live −46.0)`);
+  assert.ok((r.warnings ?? []).includes('noisy-room') || c.slopeCheck, 'the room is non-stationary');
+});
+
+// FINDING (QE 2026-12-24, for worker-engine): in this room the ladder result carries gainDb ≈ −2953 dB — the log of a ≤ 0 energy
+// difference after noise subtraction. A non-physical gain must be reported as null / 'not evaluable', never as a number.
+// FIXED 2026-12-24 (worker-engine, D-060 step 1): gainDb is null when not evaluable
+test('D-060 finding: no non-physical energy gain in the ladder result (was gainDb ≈ −2953)', async () => {
+  const r = await ladder(LIVE_1224);
+  const g = r.channels?.[0]?.gainDb;
+  assert.ok(g === null || g === undefined || (Number.isFinite(g) && g > -200), `gainDb ${g}`);
+});
+
+// D-060 step 1 (2026-12-24): the false stops are gone. The confirm gate is being re-ruled by the AE (Z-based; m only feeds
+// 'low-margin'): today the honest result here is 'chain-too-quiet' (m ≈ +5.5 at −20); after the AE delta it must be
+// confirmed at −20 with a 'low-margin' warning and max blocks — the todo (1b) below.
+test("D-060 (1): today's live case — no false stop (no sudden-onset / ladder-nonlinear / no-signal / watchdog / noisy-room)", async () => {
+  const r = await ladder(LIVE_1224);
+  const v = verdict(r);
+  assert.ok(!['sudden-onset', 'ladder-nonlinear', 'ladder-no-signal', 'watchdog-tripped', 'noisy-room'].includes(v), `false stop: ${v} (${r.message ?? ''})`);
+  assert.ok(r.ok === true || r.code === 'chain-too-quiet', `ok or the honest chain-too-quiet (code ${r.code}, verdict ${v})`);
+});
+// AE v1.78 (Z-based confirm gate) landed 2026-12-24 (worker-engine): the live case is confirmed at −20 with low-margin
+test("D-060 (1b): after the AE's Z-based confirm gate — confirmed at −20, 'low-margin' warning", async () => {
+  const r = await ladder(LIVE_1224);
+  assert.equal(r.ok, true, `confirmed (code ${r.code})`);
+  const c = r.channels?.[0] ?? {};
+  assert.ok(Math.abs((c.confirmedDbfs ?? NaN) - (-20)) <= 0.7, `confirmed at −20 (${c.confirmedDbfs})`);
+  assert.ok((r.warnings ?? []).includes('low-margin'), `low-margin warning (${JSON.stringify(r.warnings)})`);
+});
+
+test('D-060 (2): an amp waking at −45 in the same room is still caught (stopped, never confirmed)', async () => {
+  const r = await ladder(WAKING_1224);
+  assert.notEqual(r.ok, true, `caught (${verdict(r)})`);
+  // AE to rule whether this must be 'sudden-onset' specifically; today it is ${verdict} (see the report)
+  assert.ok(['sudden-onset', 'ladder-nonlinear', 'unexpected-speaker'].includes(verdict(r)), `verdict ${verdict(r)}`);
+});
+
+test('D-060 (3): a wrong speaker in the same room is still caught, never confirmed', async () => {
+  const r = await ladder(WRONG_1224, { outs: [0] });
+  assert.notEqual(r.ok, true, `never confirmed (${verdict(r)})`);
+});
+
+test('D-060 (4): a dead path in the same room is still caught (no signal), never confirmed by noise', async () => {
+  const r = await ladder(DEAD_1224);
+  assert.notEqual(r.ok, true, `never confirmed by the room noise (${verdict(r)})`);
+  assert.ok(['ladder-no-signal', 'chain-too-quiet'].includes(verdict(r)) || r.code === 'ladder-no-signal', `verdict ${verdict(r)} / code ${r.code}`);
+});
+
+// ---- AD §68 (ii): the guards that must still STOP in the same room (sim hooks: channels[out].standby / gainStep, step 1) ------
+// LIVE_1224's in-band ambient A_in ≈ −75 (worker-engine): m(L) ≈ L + coupling + 75.
+test('D-060 / E-70e L3a: amp in standby until −45, wakes with m ≈ +15 → STOP sudden-onset', async () => {
+  const r = await ladder({ driftPpm: 8, noise: LIVE_NOISE, channels: { 0: { ...MAIN_L, gain: 10 ** (-15 / 20), standby: { belowDbfs: -45 } } } });
+  assert.notEqual(r.ok, true, 'stopped');
+  assert.equal(verdict(r), 'sudden-onset', `code ${r.code} verdict ${verdict(r)} (${r.message ?? ''})`);
+});
+test('D-060 / E-70e L3b: a +12 dB chain-gain step while present → STOP (sudden-onset, coherent)', async () => {
+  const r = await ladder({ driftPpm: 8, noise: LIVE_NOISE, channels: { 0: { ...MAIN_L, gain: 10 ** (-25 / 20), gainStep: { atS: 25, db: 12 } } } });
+  assert.notEqual(r.ok, true, 'stopped');
+  // AD §70: any stop is accepted for L3b; the coherent slope (v1.78) may catch the step first ('ladder-nonlinear')
+  assert.ok(['sudden-onset', 'ladder-nonlinear', 'watchdog-tripped'].includes(verdict(r)), `code ${r.code} verdict ${verdict(r)}: ${r.message ?? ''}`);
+});
+test('D-060 / E-70e L5: a dead path in the same room → ladder-no-signal at −35 (≤ −35 + 0.7), never earlier', async () => {
+  const a = createSimAdapter({ room: DEAD_1224, speed: 5, governor: attestedGovernor() });
+  await a.open(); armQe(a.governor, a.deviceKey());
+  const lv = [];
+  try {
+    const plan = buildPlan({ channels: [{ out: 0, role: 'o0', kind: 'main', stimulusHpHz: 100 }] });
+    const r = await runLevelLadder({ adapter: a, client: createEngineClient({ mode: 'inline' }), channels: plan.channels, levelDbfsRms: -20, onRamp: (x) => lv.push(x.levelDbfs) });
+    assert.equal(r.code, 'ladder-no-signal', `code ${r.code}: ${r.message ?? ''}`);
+    const top = Math.max(...lv.filter(Number.isFinite));
+    assert.ok(top <= -35 + 0.7 && top >= -36, `stopped at the −35 window end (max streaming level ${top})`);
+  } finally { await a.close(); }
+});

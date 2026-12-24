@@ -11,7 +11,7 @@ import { armQe } from '../lib/topology.js';
 
 const TODO = false;   // E-70c landed 2026-12-23 (worker-engine, v1.43–1.45)
 const FS = 48000;
-const NO_SIGNAL_DBFS = -40, NO_SIGNAL_TOL_DB = 0.7;     // E-70b binding bound (AE)
+const NO_SIGNAL_DBFS = -35, NO_SIGNAL_TOL_DB = 0.7;     // E-70e (2) (v1.74, D-060): no-signal at −35 (was −40, E-70b); same +0.7 bound
 
 async function ladder(room, { outs = [0], speed = 5, kinds = {} } = {}) {
   const a = createSimAdapter({ room, speed });
@@ -55,16 +55,30 @@ const PIANO_DEAD = { driftPpm: 8, noise: PIANO_NOISE, channels: {} };
 const PIANO_OK = { driftPpm: 8, noise: PIANO_NOISE, channels: { 0: { delayMs: 10, gain: 1, filters: [{ type: 'hp', fHz: 60 }] } } };
 
 // tests ------------------------------------------------------------------------------------------------------------------
-test('E-70c (1): a quiet chain (+8 dB over ambient at −35) → chain-too-quiet, channel not confirmed', { todo: TODO }, async () => {
+// E-70e v1.78 (AE): confirmation is Z-based, the margin m is no gate. A present, identity-checked chain with a passed slope
+// verdict and Z ≥ Z_confirm is CONFIRMED even at m ≈ +8, with a 'low-margin' WARNING (m < +20) and a block recommendation.
+test('E-70e v1.78 (1): a quiet chain (m ≈ +8 at −35) but clearly present → CONFIRMED with a low-margin warning', { todo: TODO }, async () => {
   const { r } = await ladder(QUIET);
+  assert.equal(r.ok, true, `confirmed (${r.code}: ${r.message ?? ''})`);
+  assert.equal(chan(r)?.confirmed, true);
+  assert.ok(Number.isFinite(chan(r)?.marginDb) && chan(r).marginDb < 20, `marginDb ${chan(r)?.marginDb}`);
+  const lm = chan(r)?.lowMargin;
+  assert.equal(lm?.severity, 'warning', `lowMargin ${JSON.stringify(lm)}`);
+  assert.ok(Number.isInteger(lm?.blocks) && typeof lm?.blocksCapped === 'boolean', `blocks / blocksCapped (${JSON.stringify(lm)})`);
+  assert.ok(warnings(r).includes('low-margin'), `warnings ${warnings(r)}`);
+  assert.ok(chan(r)?.zDb >= (chan(r)?.zThresholds?.confirm ?? 25), `Z ${chan(r)?.zDb} ≥ Z_confirm`);
+});
+// …and a chain that fails Z (path gain ≈ −60 dB in this room: Z ≈ 24 at −35) is chain-too-quiet with the failed condition named
+test('E-70e v1.78 (1b): a chain too quiet for Z_confirm → chain-too-quiet, confirmGate names the failed condition', { todo: TODO }, async () => {
+  const { r } = await ladder({ ...QUIET, channels: { 0: { ...QUIET.channels[0], gain: Math.pow(10, -60 / 20) } } });
   assert.notEqual(r.ok, true);
-  assert.equal(r.code, 'chain-too-quiet');
-  assert.equal(chan(r)?.confirmed, false, 'the channel is not confirmed');
-  assert.ok(Number.isFinite(chan(r)?.marginDb) && chan(r).marginDb < 10, `marginDb ${chan(r)?.marginDb} (≈ +8 dB over ambient)`);
+  assert.equal(r.code, 'chain-too-quiet', `${r.code}: ${r.message ?? ''}`);
+  assert.equal(chan(r)?.confirmed, false);
+  assert.ok(typeof chan(r)?.confirmGate === 'string' && chan(r).confirmGate.length > 0, `confirmGate ${chan(r)?.confirmGate}`);
   assert.ok(!r.handle, 'no handle');
 });
 
-test('E-70b/c (2): a dead path → ladder-no-signal at −40 (≤ −40 + 0.7 dB)', async () => {   // holds today (E-70b)
+test('E-70e (2): a dead path → ladder-no-signal at −35 (≤ −35 + 0.7 dB)', async () => {   // E-70e supersedes E-70b's −40
   const { r, top } = await ladder(DEAD);
   assert.equal(r.code, 'ladder-no-signal');
   assert.ok(top <= NO_SIGNAL_DBFS + NO_SIGNAL_TOL_DB, `played up to ${top.toFixed(2)} dBFS`);
@@ -96,7 +110,8 @@ test('E-70c (5): a normal chain with the "piano" → passes via correlation, noi
   assert.equal(r.code, null);
   assert.ok(warnings(r).includes('noisy-room'), `warnings ${warnings(r)}`);
   // AD EC-2: under noisy-room the slope check runs on the correlation-peak amplitude ('holding' only without a valid peak)
-  assert.equal(chan(r)?.slopeCheck, 'correlation', `slopeCheck ${chan(r)?.slopeCheck}`);
+  // E-70e (v1.74): onset/slope are coherent-only; slopeCheck ∈ {'coherent', 'no-verdict', 'holding'} (was 'correlation', E-70c EC-2)
+  assert.equal(chan(r)?.slopeCheck, 'coherent', `slopeCheck ${chan(r)?.slopeCheck}`);
   assert.equal(chan(r)?.confirmed, true);
 });
 

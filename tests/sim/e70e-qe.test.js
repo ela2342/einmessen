@@ -31,9 +31,11 @@ async function ladder(rm, { outs = [0], kinds = {}, hp = { 0: 100, 1: 100 }, lev
   const a = createSimAdapter({ room: rm, speed, governor: attestedGovernor() });
   await a.open(); armQe(a.governor, a.deviceKey());
   const trace = [];
-  const plan = buildPlan({ channels: outs.map((o) => ({ out: o, role: `o${o}`, kind: kinds[o] ?? 'main', ...(hp[o] ? { stimulusHpHz: hp[o] } : {}) })) });
+  // a plan needs a main timing reference: a sub-only ladder is planned with a main ref and run on the requested outs only
+  const ref = outs.some((o) => (kinds[o] ?? 'main') === 'main') ? [] : [{ out: 0, role: 'ref', kind: 'main', stimulusHpHz: 100 }];
+  const plan = buildPlan({ channels: [...ref, ...outs.map((o) => ({ out: o, role: `o${o}`, kind: kinds[o] ?? 'main', ...(hp[o] ? { stimulusHpHz: hp[o] } : {}) }))] });
   try {
-    const r = await runLevelLadder({ adapter: a, client: createEngineClient({ mode: 'inline' }), channels: plan.channels, levelDbfsRms: level, onRamp: (x) => trace.push(x) });
+    const r = await runLevelLadder({ adapter: a, client: createEngineClient({ mode: 'inline' }), channels: plan.channels.filter((c) => outs.includes(c.out)), levelDbfsRms: level, onRamp: (x) => trace.push(x) });
     return { r, trace };
   } finally { await a.close(); }
 }
