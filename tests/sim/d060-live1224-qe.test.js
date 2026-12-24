@@ -112,3 +112,58 @@ test('D-060 / E-70e L5: a dead path in the same room → ladder-no-signal at −
     assert.ok(top <= -35 + 0.7 && top >= -36, `stopped at the −35 window end (max streaming level ${top})`);
   } finally { await a.close(); }
 });
+
+// ---- live replay 2026-12-24 15:14 (session a9cd7045): a +24 dB uncorrelated room burst during the ramp at ≈ −32 dBFS, while
+// Main L is present with m ≈ −0.5 → E-70e: (c) suspended (m < +10), no stop; the absolute limits still guard. Needs the sim noise
+// 'burst' hook (worker-engine, post-run with EE-1 / BUG-075).
+const TODO_BURST = { todo: "EE-1 (c) suspension + the noise 'burst' hook — worker-engine (post-run)" };
+const burstRoom = (bursts) => ({ driftPpm: 8, noise: [LIVE_NOISE, ...bursts], channels: { 0: MAIN_L } });
+test('D-060 live replay: a +24 dB room burst during the ramp at ≈ −32 (m ≈ −0.5) → no stop; confirmed at −20', TODO_BURST, async () => {
+  // the ladder ramps from −50 at 0.6 dB/s after its holds: −32 is ≈ 30 s into the ramp
+  const r = await ladder(burstRoom([{ kind: 'burst', atS: [33], durS: 0.25, gainDb: 24, seed: 41 }]));
+  assert.ok(!['watchdog-tripped', 'sudden-onset', 'ladder-nonlinear'].includes(verdict(r)) && r.code !== 'watchdog-tripped', `no false stop (${r.code}: ${r.message ?? ''})`);
+  assert.equal(r.ok, true, `confirmed (${r.code})`);
+});
+test('D-060 L2b: the same burst but above −25 dBFS RMS for ≥ 300 ms → a watchdog stop (the absolute limit still works)', TODO_BURST, async () => {
+  const r = await ladder(burstRoom([{ kind: 'burst', atS: [33], durS: 0.4, rmsDbfs: -20, seed: 42 }]));
+  assert.notEqual(r.ok, true);
+  assert.equal(r.code, 'watchdog-tripped', `${r.code}: ${r.message ?? ''}`);
+});
+test("D-060 (2) label: a watchdog trip without a coherent jump is never labelled 'sudden-onset'", TODO_BURST, async () => {
+  // force a (c)-scale room event the absolute limit does NOT cover; whatever stops it, the code must not claim an onset
+  const r = await ladder(burstRoom([{ kind: 'burst', atS: [33], durS: 0.25, gainDb: 30, seed: 43 }]));
+  if (r.ok !== true) assert.notEqual(r.code, 'sudden-onset', `mislabel (${r.message ?? ''})`);
+});
+
+// ---- BUG-075: the MEASUREMENT phase in the same room — the (c) expectation must not come from the room-dominated P_c alone
+// (AE proposal: max(P_c, room p95) + 10). A +20 dB room swing below the absolute limits must not trip a measurement; a real
+// +12 dB chain step during the measurement must still trip (EE-1a, regression guard).
+async function ladderThenMeasure(room, { measureS = 20, beforeMeasure = null } = {}) {
+  const { pinkProgram } = await import('../../src/engine/index.js');
+  const a = createSimAdapter({ room, speed: 5, governor: attestedGovernor() });
+  await a.open(); armQe(a.governor, a.deviceKey());
+  const errs = []; a.on('error', (e) => errs.push(e.code));
+  try {
+    const plan = buildPlan({ channels: [{ out: 0, role: 'o0', kind: 'main', stimulusHpHz: 100 }] });
+    const lad = await runLevelLadder({ adapter: a, client: createEngineClient({ mode: 'inline' }), channels: plan.channels, levelDbfsRms: -20 });
+    assert.equal(lad.ok, true, `ladder confirmed first (${lad.code})`);
+    const level = lad.channels?.[0]?.confirmedDbfs ?? -20;
+    beforeMeasure?.(room);                                        // e.g. arm a chain step only for the measurement program
+    await a.governor.pullChainAttestation?.();
+    const pb = a.play(pinkProgram({ out: 0, levelDbfsRms: level, durationS: measureS, sampleRate: 48000, stimulusHpHz: 100 }), { ladder: lad.handle });
+    const end = await pb.done;
+    return { end, errs, level };
+  } finally { await a.close(); }
+}
+test('BUG-075: a measurement at the confirmed level with a +20 dB room swing (below the absolute limits) is NOT tripped', { todo: 'BUG-075 (AE rule max(P_c, room p95) + 10) + burst hook — worker-engine (post-run)' }, async () => {
+  // the burst lands mid-measurement: after the ladder (≈ 60–80 s of program) + a few seconds — atS is relative to EACH program start
+  const room = { driftPpm: 8, noise: [LIVE_NOISE, { kind: 'burst', atS: [8], durS: 0.5, gainDb: 20, seed: 44 }], channels: { 0: MAIN_L } };
+  const { end, errs } = await ladderThenMeasure(room);
+  assert.ok(!errs.includes('watchdog-tripped'), `no (c) trip on a room swing (errors ${errs}, end ${end})`);
+});
+test('BUG-075 regression guard: a +12 dB chain-gain step during the measurement still trips the watchdog (c)', async () => {
+  // gainStep counts from EACH program's start (sim hook), so it is armed only after the ladder has confirmed
+  const room = { driftPpm: 8, noise: LIVE_NOISE, channels: { 0: { ...MAIN_L } } };
+  const { end, errs } = await ladderThenMeasure(room, { measureS: 25, beforeMeasure: (rm) => { rm.channels[0].gainStep = { atS: 8, db: 12 }; } });
+  assert.ok(errs.includes('watchdog-tripped') || end === 'stopped', `a chain jump in the measurement is caught (errors ${errs}, end ${end})`);
+});
