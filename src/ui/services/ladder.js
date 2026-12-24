@@ -4,6 +4,7 @@
 // Output goes through the audio service as an external playback, so STOP/Esc/hidden tab abort it like any other.
 import { REPORT_LINE } from '../report.js';   // ux-spec §3.10 (10)
 import { micPlausibilityText } from '../measurement-texts.js';   // GOAL (2)
+import { loudnessState } from '../state/loudness.js';   // D-063
 import { driverLimitText } from '../state/topology.js';   // SAFE-2 texts
 
 const STEP_S = 2, GAP_S = 0.5, LEAD_S = 0.3, AMBIENT_S = 1;
@@ -193,6 +194,11 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
         // D-063 / E-93: the session's mic cal (E-80 one rule in the engine): the SPL target and the mic check need it; without
         // a cal (or with an implausible one) the engine stops at room + 30 dB as before (AD §93 OK)
         ...(sessionMicCal(get()) ? { micCal: sessionMicCal(get()) } : {}),
+        // AD §96 / E-94: the ladder records where it ran (the selected position, else the MLP); measurements there get the
+        // tight position tolerance, derived by the engine itself
+        ...(ladderPositionId(get()) ? { meta: { positionId: ladderPositionId(get()) } } : {}),
+        // D-063: the user's target, only in SPL mode (a plausible cal); the engine caps it at its hearing maximum
+        ...(() => { const st = loudnessState({ micCal: sessionMicCal(get()), micCheck: get().ladder?.result?.micCheck || null, setup: s.setup }); return st.mode === 'spl' ? { targetSplDb: st.targetDb } : {}; })(),
         ...chainHooks(nameOf, (w) => {
           if (ctl !== myCtl) return;
           // the wait is silent and not part of the program: the backstop pauses with it (≤ 180 s engine wait, then resumes)
@@ -523,6 +529,7 @@ export function ladderTargetText({ kind, levelDbfs, marginDb, splDb = null } = {
   if (kind === 'target-spl' && Number.isFinite(splDb)) return `✓ Reached its target loudness at ${L} dBFS (≈ ${Math.round(splDb)} dB SPL, ${m} dB above the room).`;
   if (kind === 'margin' || kind === 'target-spl') return `✓ Loud enough above the room at ${L} dBFS (${m} dB above the room noise).`;
   if (kind === 'electrical') return `✓ Stopped at the safe electrical limit (${L} dBFS): ${m} dB above the room noise.`;
+  if (kind === 'highest') return `✓ Stopped at your highest level (${L} dBFS): ${m} dB above the room noise.`;   // ux-spec v1.113
   return null;
 }
 
@@ -543,11 +550,12 @@ export function micCheckText(mc, micName = null) {
  * limit text, never instead of one; only for a confirmed driver (ux-spec v1.101: ✓ = confirmed). limitedBy 'target-spl'
  * | 'margin' → its target; no limit and the top at the electrical cap → the safe electrical limit. null otherwise.
  */
-export function ladderStopText(ch, { capDbfs = null } = {}) {
+export function ladderStopText(ch, { capDbfs = null, plannedDbfs = null } = {}) {
   if (!ch || !Number.isFinite(ch.confirmedDbfs) || !(ch.verdict === 'ok' && ch.confirmed)) return null;
   const lb = ch.limitedBy, margin = Number.isFinite(ch.marginDb) ? ch.marginDb : lb?.marginDb;   // the verdict's margin first: the chip next to it shows the same number
   if (lb && (lb.code === 'target-spl' || lb.code === 'margin')) return ladderTargetText({ kind: lb.code, levelDbfs: ch.confirmedDbfs, marginDb: margin, splDb: Number.isFinite(lb.splDb) ? lb.splDb : null });
   if (!lb && Number.isFinite(capDbfs) && ch.confirmedDbfs >= capDbfs - 0.05) return ladderTargetText({ kind: 'electrical', levelDbfs: ch.confirmedDbfs, marginDb: margin });
+  if (!lb && Number.isFinite(plannedDbfs) && ch.confirmedDbfs >= plannedDbfs - 0.05) return ladderTargetText({ kind: 'highest', levelDbfs: ch.confirmedDbfs, marginDb: margin });   // the user's "Highest digital level" bound
   return null;
 }
 
@@ -560,4 +568,11 @@ export function micCheckFlagged(mc) {
 export function sessionMicCal(st) {
   const c = st && st.micCal, id = st && st.session && st.session.setup && st.session.setup.micCalId;
   return c && id && c.id === id ? c : null;
+}
+
+/** Where the level ladder runs: the position selected in Measure, else the main listening position. */
+export function ladderPositionId(st) {
+  const ps = (st && st.session && st.session.positions) || [];
+  const sel = st && st.measure && st.measure.activePositionId;
+  return (sel && ps.some((p) => p.id === sel) ? sel : (ps.find((p) => p.isMlp) || {}).id) ?? null;
 }

@@ -8,6 +8,7 @@ import { Button, KV, Msg, Status, Term } from '../components/ui.js';
 import { LadderBlock } from '../components/ladder.js';
 import { deferUntilPressEnds } from '../press.js';
 import { LevelControl } from '../components/output.js';
+import { LoudnessControl } from '../components/loudness.js';   // D-063 §10.2.1a
 import { StartButton } from '../components/safety.js';
 import { setupStatus, deviceProblems, channelProblems, readyToMeasure, chClass, agoText, allowedRatesText } from '../state/selectors.js';
 import { num, ms as fmtMs, int, hhmm, dbfs } from '../format.js';
@@ -278,7 +279,10 @@ function SafetySection({ status }) {
     </div>
     ${!a.governor.armed && a.armError ? html`<${Msg} kind="error" text=${a.armError} fix="Then run the safety check again." />` : null}
     <div class="two-col">
-      <div><div class="sub-title">Output level</div><${LevelControl} />
+      <div><${LoudnessControl} />
+        <details class="highest-level" data-testid="highest-level"><summary class="sub-title" data-tip="ctl.level" tabindex="0">Highest digital level: <span class="num">${num(level, 0)}</span> dBFS</summary>
+          <div class="dim small">The level ladder never goes above this, even if the target or the room margin isn't reached yet.</div>
+          <${LevelControl} /></details>
         <div class="sub-title ladder-title" data-tip="term.level-ladder" tabindex="0">Level ladder</div><${LadderBlock} /></div>
       <div><div class="sub-title">Level check <span class="dim">(optional)</span></div>
         <div class="level-checks">${session.setup.channels.map((c) => {

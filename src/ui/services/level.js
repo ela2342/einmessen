@@ -1,7 +1,7 @@
 // Level rules (ux-spec §5.4, AE): pure, unit-tested. The engine rejects anything above the cap; this is the UI's
 // convenience layer so the control can never even ask for it.
 export const LEVEL_MIN = -80;
-export const LEVEL_DEFAULT = -45;
+export const LEVEL_DEFAULT = -35;   // "Highest digital level" default (AE, ux-spec v1.113; team-lead ruling 2026-12-24)
 export const RAISE_STEP_MAX_DB = 3;
 export const RAISE_INTERVAL_MS = 500;
 
@@ -23,11 +23,12 @@ export function nextLevel({ current, requested, capDbfs, playing = null, lastRai
   return { level, changed: level !== current, reason };
 }
 
-/** UX decision #6: on reload/session open the level is min(stored, −45), and never above the cap. */
+/** UX decision #6: on reload/session open the level is min(stored, LEVEL_DEFAULT), and never above the cap. */
 export function levelOnLoad(stored, capDbfs) {
   const s = Number.isFinite(stored) ? stored : LEVEL_DEFAULT;
   const level = Math.min(s, LEVEL_DEFAULT, capDbfs);
-  return { level, loweredFrom: level < s ? Math.min(s, capDbfs) : null };
+  const from = Math.min(s, capDbfs);
+  return { level, loweredFrom: from > level ? from : null };   // a hint only when something was really lowered
 }
 
 /** Effective per-channel level = global + trim (0…−20 dB). */

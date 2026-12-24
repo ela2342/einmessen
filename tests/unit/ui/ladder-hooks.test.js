@@ -78,3 +78,12 @@ test('D-063 / E-93: the ladder gets the session mic cal (SPL target, mic check);
   await lad.run();
   assert.equal(seen[1].micCal, undefined, 'a cal of another session is never used');
 });
+
+test('AD §96: the ladder records its position (selected position, else the MLP)', async () => {
+  const { ladderPositionId } = await import('../../../src/ui/services/ladder.js');
+  const session = { positions: [{ id: 'P1', isMlp: true }, { id: 'P2' }] };
+  assert.equal(ladderPositionId({ session, measure: {} }), 'P1');
+  assert.equal(ladderPositionId({ session, measure: { activePositionId: 'P2' } }), 'P2');
+  assert.equal(ladderPositionId({ session, measure: { activePositionId: 'P9' } }), 'P1');
+  assert.equal(ladderPositionId({ session: { positions: [] }, measure: {} }), null);
+});

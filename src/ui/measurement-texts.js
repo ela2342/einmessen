@@ -95,3 +95,37 @@ export function blockRetakeFailText() {
 }
 export const BLOCK_ONE_LEFT_TEXT = 'Only one undisturbed block: lower accuracy. Measure again in a quiet moment if you can.';
 export const BLOCK_LEVEL_CHANGED_TEXT = "✕ Stopped: the speaker's level changed during the measurement, so something in the chain changed (a fader, an amp, a gate). Nothing was saved. Check the chain, then run the level ladder and measure again.";
+
+/**
+ * ux-spec v1.104/v1.115 (E-94, worker-engine S2 codes): position check and chain check lines, per driver. Values come from
+ * analysis.positionCheck[out] / analysis.chainCheck[out]. Pure; wired when the S2 engine branch lands. (AE check pending.)
+ * v = { pos: 'P3', driver: 'Main L', x (dB, magnitude), tol (dB), louder: boolean }
+ */
+export function positionCheckText(code, v = {}) {
+  const x = Number.isFinite(v.x) ? num(Math.abs(v.x), 1) : '?', tol = Number.isFinite(v.tol) ? num(v.tol, 0) : '?';
+  const P = v.pos || 'this position', D = v.driver || 'a speaker';
+  switch (code) {
+    case 'position-louder': return `ⓘ ${P} is ${x} dB louder for ${D} than where the level check ran. That's fine; if you moved much closer to a speaker, run the level check again.`;
+    case 'position-quieter': return `ⓘ ${P} is ${x} dB quieter for ${D} than where the level check ran: less margin above the room, so consider more blocks.`;
+    case 'position-unverified': return `ⓘ einmessen couldn't compare ${D}'s level at ${P} with the level check (too weak to tell); the usual safety checks still run.`;
+    case 'position-much-louder': return `✕ Stopped: ${P} is ${x} dB louder for ${D} than where the level check ran, more than the safety margin allows. Nothing was saved. If you moved the mic much closer to a speaker, run the level check again; otherwise check whether an amplifier or fader was turned up.`;
+    // v1.116 (AE): fires only when louder; quieter is only the warning below
+    case 'chain-changed-since-ladder': return `✕ This take can't be used: ${D} played ${x} dB louder than the level check predicted for this level (more than ${tol} dB), so something in the chain was turned up (a fader, an amplifier). Nothing was saved. Check the chain, run the level check again, then measure ${P} again.`;
+    case 'chain-quieter-than-ladder': return `! ${D} played ${x} dB quieter than at the level check. If you turned something down on purpose${v.atLadderPosition === false ? ', or this position is simply farther from the speaker' : ''}, that's fine; otherwise check the chain.`;
+    default: return null;
+  }
+}
+/** Joint step (ladder): joint-nonlinear abort and the mic-headroom info (ux-spec v1.105). */
+export const jointNonlinearText = (driver, x) => `✕ Stopped: ${driver || 'a speaker'} didn't get louder as expected when all speakers played together (${Number.isFinite(x) ? num(Math.abs(x), 1) : '?'} dB off). Something shared, such as an amplifier, a limiter or a sagging power supply, may be compressing. Check it, then repeat the level check.`;
+export const micHeadroomText = (x) => `ⓘ All speakers were turned down by ${Number.isFinite(x) ? num(Math.abs(x), 1) : '?'} dB together, so the mic doesn't overload when they play at once; their balance stays the same.`;
+/** US-023 sent-pane tooltip addition when a protection HP applies (ux-spec v1.116): x computed from the stimulus itself. */
+export function sentHpNote(hpHz, xDb) {
+  if (!Number.isFinite(hpHz) || !Number.isFinite(xDb)) return null;
+  return `The bass below the protection high-pass (${Math.round(hpHz)} Hz) isn't sent, so this reads about ${num(Math.max(0, xDb), 1)} dB below the set level.`;
+}
+/** x for sentHpNote: the declared level minus the power sum of the stimulus bands (worker-engine stimulusBandSpectrum). */
+export function sentDeficitDb(spec) {
+  if (!spec || !spec.dbfs || !Number.isFinite(spec.levelDbfsRms)) return null;
+  let p = 0; for (const d of spec.dbfs) if (Number.isFinite(d)) p += 10 ** (d / 10);
+  return p > 0 ? spec.levelDbfsRms - 10 * Math.log10(p) : null;
+}

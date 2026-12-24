@@ -6,6 +6,8 @@ import { useEffect, useState } from 'preact/hooks';
 import { useStore, services, store } from '../context.js';
 import { Button } from './ui.js';
 import { StartButton } from './safety.js';
+import { useLoudness } from './loudness.js';   // D-063
+import { ladderTargetLabel } from '../state/loudness.js';
 import { num, hhmm, clock } from '../format.js';
 import { chClass } from '../state/selectors.js';
 import { ladderVerdictText, referenceResetText, ladderWarningText, ladderLimitedText, ladderStopText } from '../services/ladder.js';
@@ -55,7 +57,9 @@ export function LadderBlock() {
   const range = steps.length ? `${num(steps[0], 0)} → up to ${num(steps[steps.length - 1], 0)}` : '—';   // ux-spec v1.47: only as high as needed
   const repeat = lad.phase === 'failed' || (st && st.state !== 'none');
   // E-70: per driver a hold at −50, a slow ramp (0.6 dB/s), a hold at the top; then all drivers together
-  const label = html`${repeat ? 'Repeat level ladder' : 'Level ladder'} · ${chans.map((c) => c.name).join(' ')} · <span class="num">${range}</span> dBFS · rising 0.6 dB/s · up to <span class="num">${plan ? Math.round(plan.totalS) : '—'}</span> s`;
+  const tgt = ladderTargetLabel(useLoudness());   // D-063 §10.2.1a: "to ≈ 75 dB SPL (or the safe limit)"
+  const label = tgt ? html`${repeat ? 'Repeat level ladder' : 'Level ladder'} · ${chans.map((c) => c.name).join(' ')} · ${tgt}`
+    : html`${repeat ? 'Repeat level ladder' : 'Level ladder'} · ${chans.map((c) => c.name).join(' ')} · <span class="num">${range}</span> dBFS · rising 0.6 dB/s · up to <span class="num">${plan ? Math.round(plan.totalS) : '—'}</span> s`;
   const cur = lad.current;
   const rp = lad.ramp || null;
   const curOut = rp && rp.out !== null && rp.out !== undefined ? rp.out : cur ? cur.out : null;
@@ -131,7 +135,7 @@ export function LadderBlock() {
         const vr = lad.result.channels[c.out], v = ladderVerdictText(vr);
         const full = !v ? undefined : v.ok ? `In-band level at the top hold minus the room noise: ${num(vr.marginDb, 1)} dB (measured).` : lad.error && lad.error.channel === c.out ? `${lad.error.text} (${vr.verdict})` : vr.verdict;
         const lim = ladderLimitedText(vr, c.name);
-        const stopLine = ladderStopText(vr, { capDbfs: store.get().audio.governor.capDbfs });   // GOAL (1): an additional line (AD LS-2/LS-4)
+        const stopLine = ladderStopText(vr, { capDbfs: store.get().audio.governor.capDbfs, plannedDbfs: session.setup.levelDbfsRms + Math.max(-20, Math.min(0, c.trimDb || 0)) });   // GOAL (1): an additional line (AD LS-2/LS-4)
         return html`<li key=${c.out}><span class=${`chip ch ${chClass(c.role, c)}`}>${c.name}</span>
           ${lim ? html`<span class="dim" data-tip="term.power-limit" tabindex="0" data-testid=${`ladder-limited-${c.out}`}>${lim}</span>` : null}
           ${stopLine ? html`<span class="ok" data-tip="term.level-ladder" tabindex="0" data-testid=${`ladder-stop-${c.out}`}>${stopLine}</span>` : null}
