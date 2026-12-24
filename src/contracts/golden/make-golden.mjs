@@ -113,21 +113,8 @@ const CREATED = '2026-12-22T12:00:00.000Z';
   });
 }
 
-// --- Topology: the owner setup as ONE example configuration (D-034, architecture §11.2)
-write('topology-owner.json', {
-  inputs: [{ id: 'in-L', name: 'L', refDriver: 'drv-tops-l' }, { id: 'in-R', name: 'R', refDriver: 'drv-tops-r' }],
-  drivers: [
-    { id: 'drv-tops-l', name: 'Tops L', out: 0, way: 'full', protectionHpHz: null, band: { low: 'xo-200', high: null }, trimDb: 0, group: 'tops' },
-    { id: 'drv-tops-r', name: 'Tops R', out: 1, way: 'full', protectionHpHz: null, band: { low: 'xo-200', high: null }, trimDb: 0, group: 'tops' },
-    { id: 'drv-sub', name: 'Sub', out: 2, way: 'sub', protectionHpHz: null, band: { low: 'hp-22', high: 'xo-200' }, trimDb: 0, group: 'sub' }],
-  edges: [
-    { id: 'xo-200', kind: 'crossover', fcHz: 200, type: 'lr', order: 4, phase: 'zero' },
-    { id: 'hp-22', kind: 'protect-hp', fcHz: 22, type: 'lr', order: 8, phase: 'zero' }],
-  routes: [
-    { input: 'in-L', driver: 'drv-tops-l', gainDb: 0 }, { input: 'in-R', driver: 'drv-tops-r', gainDb: 0 },
-    { input: 'in-L', driver: 'drv-sub', gainDb: 0 }, { input: 'in-R', driver: 'drv-sub', gainDb: 0 }],
-  timingRefDriver: 'drv-tops-l',
-});
+// The A8 reference topology is a hand-kept test fixture under tests/fixtures/, not
+// generated here: src/ holds no rig data (CLAUDE.md, BUG-079).
 
 // --- PredictResult (US-012, architecture §13.5): one per source
 {

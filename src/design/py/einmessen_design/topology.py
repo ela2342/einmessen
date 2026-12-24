@@ -46,8 +46,9 @@ def from_legacy(params):
 
 
 class Plan:
-    def __init__(self, topo):
+    def __init__(self, topo, blackbox=False):
         self.topology = topo
+        self.blackbox = blackbox            # D-065 default: drivers synthesised per output, so takes match by output
         self.edges = {e["id"]: e for e in topo.get("edges", [])}
         self.drivers = list(topo["drivers"])
         self.by_id = {d["id"]: d for d in self.drivers}
@@ -214,7 +215,7 @@ def resolve(params, measurements=None):
             names = {}
         if not outs:
             raise ValueError("no outputs: neither a topology, channels nor measured outputs to design for")
-        plan = Plan(bb_topology(outs, names))
+        plan = Plan(bb_topology(outs, names), blackbox=True)
         plan.legacy = False
         plan.warnings = ["full-range-default: no speaker setup: each output is corrected as one full-range channel "
                          "for the room (no crossover, alignment or protection; D-065)"]

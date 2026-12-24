@@ -1,22 +1,22 @@
-// Topology contract (D-034, architecture §11.2): validateTopology codes and severities; owner example fixture.
+// Topology contract (D-034, architecture §11.2): validateTopology codes and severities; reference example fixture (tests/fixtures).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { validateTopology, topologyErrors, TOPOLOGY_ISSUE_CODES, validateSession } from '../../../src/contracts/session.js';
 import { decodeGolden } from '../../../src/contracts/golden-codec.js';
 
-const owner = () => decodeGolden(JSON.parse(readFileSync(new URL('../../../src/contracts/golden/topology-owner.json', import.meta.url), 'utf8')));
+const reference = () => decodeGolden(JSON.parse(readFileSync(new URL('../../fixtures/rew-reference-topology.json', import.meta.url), 'utf8')));
 const codes = (t, o) => validateTopology(t, o).map((i) => `${i.code}:${i.severity}:${i.id}`);
 const has = (t, code, o) => validateTopology(t, o).some((i) => i.code === code);
 
-test('owner topology (2 tops + shared sub, 200/22 Hz): no errors, one shared-driver info', () => {
-  const issues = validateTopology(owner(), { maxOutChannels: 16 });
+test('reference topology (2 tops + shared sub): no errors, one shared-driver info', () => {
+  const issues = validateTopology(reference(), { maxOutChannels: 16 });
   assert.deepEqual(issues.map((i) => `${i.code}:${i.severity}:${i.id}`), ['shared-driver:info:drv-sub']);
   assert.match(issues[0].message, /Σ\(input·10\^\(gainDb\/20\)\).*\+20·log10\(2\)/);
 });
 
 test('every issue code is reachable with its severity', () => {
-  const t0 = owner;
+  const t0 = reference;
   const mod = (f) => { const t = t0(); f(t); return t; };
   assert.ok(has(mod((t) => { t.inputs[1].id = 'in-L'; }), 'duplicate-id'));
   assert.ok(has(mod((t) => { t.drivers[1].name = 'Tops L'; }), 'duplicate-name'));
@@ -65,8 +65,8 @@ test('band gap / overlap between non-shared edges: warning above 1/3 octave, inf
 
 test('session.setup.topology is validated (errors block)', () => {
   const s = decodeGolden(JSON.parse(readFileSync(new URL('../../../src/contracts/golden/session.json', import.meta.url), 'utf8')));
-  assert.ok(validateSession({ ...s, setup: { ...s.setup, topology: owner() } }).ok);
-  const bad = owner(); bad.routes.push({ ...bad.routes[0] });
+  assert.ok(validateSession({ ...s, setup: { ...s.setup, topology: reference() } }).ok);
+  const bad = reference(); bad.routes.push({ ...bad.routes[0] });
   const v = validateSession({ ...s, setup: { ...s.setup, topology: bad } });
   assert.ok(!v.ok && v.errors.some((e) => /duplicate-route/.test(e)));
 });
@@ -76,46 +76,46 @@ test('D-039: group is free text (non-empty, trimmed, ≤ 64) in session channels
   const withGroup = (g) => validateSession({ ...s, setup: { ...s.setup, channels: s.setup.channels.map((c) => ({ ...c, group: g })) } });
   for (const g of ['tops', 'sub', 'Delay line 2', 'Front-fill L+R', 'x'.repeat(64)]) assert.ok(withGroup(g).ok, g);
   for (const g of ['', ' tops', 'tops ', 'x'.repeat(65), 3, null]) assert.ok(!withGroup(g).ok, JSON.stringify(g));
-  const t = owner(); t.drivers[0].group = 'Front fill';
+  const t = reference(); t.drivers[0].group = 'Front fill';
   assert.equal(topologyErrors(validateTopology(t)).length, 0);
   t.drivers[0].group = ' padded';
   assert.ok(validateTopology(t).some((i) => i.code === 'field-invalid' && i.field === 'group'));
-  const u = owner(); u.inputs.push({ id: 'in-C', name: 'C', refDriver: 'drv-tops-l' });
+  const u = reference(); u.inputs.push({ id: 'in-C', name: 'C', refDriver: 'drv-tops-l' });
   const iss = validateTopology(u).find((i) => i.code === 'input-unrouted');
   assert.equal(iss.severity, 'warning');
 });
 
 test('topology additions: speakers, way, protectionHpHz, driver-in-several-speakers, speaker-kind-mismatch, unprotected-hf-driver', () => {
-  const t = owner();
+  const t = reference();
   t.speakers = [{ id: 'sp-l', name: 'Top L', kind: 'full', drivers: ['drv-tops-l'] }, { id: 'sp-r', name: 'Top R', kind: 'full', drivers: ['drv-tops-r'] },
                 { id: 'sp-sub', name: 'Sub', kind: 'sub', drivers: ['drv-sub'] }];
   assert.deepEqual(codes(t, { maxOutChannels: 16 }), ['shared-driver:info:drv-sub']);
-  const two = owner(); two.speakers = [{ id: 'a', name: 'A', kind: 'full', drivers: ['drv-tops-l'] }, { id: 'b', name: 'B', kind: '2way', drivers: ['drv-tops-l', 'drv-sub'] }];
+  const two = reference(); two.speakers = [{ id: 'a', name: 'A', kind: 'full', drivers: ['drv-tops-l'] }, { id: 'b', name: 'B', kind: '2way', drivers: ['drv-tops-l', 'drv-sub'] }];
   assert.ok(has(two, 'driver-in-several-speakers'));
-  const mm = owner(); mm.speakers = [{ id: 'a', name: 'A', kind: '3way', drivers: ['drv-tops-l'] }];
+  const mm = reference(); mm.speakers = [{ id: 'a', name: 'A', kind: '3way', drivers: ['drv-tops-l'] }];
   assert.equal(validateTopology(mm).find((i) => i.code === 'speaker-kind-mismatch').severity, 'warning');
-  const sm = owner(); sm.speakers = [{ id: 'a', name: 'A', kind: 'sub', drivers: ['drv-tops-l'] }];
+  const sm = reference(); sm.speakers = [{ id: 'a', name: 'A', kind: 'sub', drivers: ['drv-tops-l'] }];
   assert.ok(has(sm, 'speaker-kind-mismatch'));
-  const un = owner(); un.speakers = [{ id: 'a', name: 'A', kind: 'full', drivers: ['nope'] }];
+  const un = reference(); un.speakers = [{ id: 'a', name: 'A', kind: 'full', drivers: ['nope'] }];
   assert.ok(has(un, 'unknown-ref'));
-  const hf = owner(); hf.drivers[0].way = 'high'; hf.drivers[0].band.low = null;
+  const hf = reference(); hf.drivers[0].way = 'high'; hf.drivers[0].band.low = null;
   assert.equal(validateTopology(hf).find((i) => i.code === 'unprotected-hf-driver').severity, 'error');
-  const bw = owner(); bw.drivers[0].way = 'tweeter'; assert.ok(has(bw, 'field-invalid'));
-  const bp = owner(); bp.drivers[0].protectionHpHz = 5; assert.ok(has(bp, 'field-invalid'));
-  const okp = owner(); okp.drivers[0].protectionHpHz = 120; assert.equal(topologyErrors(validateTopology(okp)).length, 0);
+  const bw = reference(); bw.drivers[0].way = 'tweeter'; assert.ok(has(bw, 'field-invalid'));
+  const bp = reference(); bp.drivers[0].protectionHpHz = 5; assert.ok(has(bp, 'field-invalid'));
+  const okp = reference(); okp.drivers[0].protectionHpHz = 120; assert.equal(topologyErrors(validateTopology(okp)).length, 0);
 });
 
 test('architect rule: an unrouted input with refDriver null/omitted → only the warning input-unrouted; a SET but invalid refDriver → error', () => {
   for (const ref of [null, undefined]) {
-    const t = owner(); const inp = { id: 'in-C', name: 'C' }; if (ref === null) inp.refDriver = null; t.inputs.push(inp);
+    const t = reference(); const inp = { id: 'in-C', name: 'C' }; if (ref === null) inp.refDriver = null; t.inputs.push(inp);
     const issues = validateTopology(t, { maxOutChannels: 16 }).filter((i) => i.id === 'in-C');
     assert.deepEqual(issues.map((i) => `${i.code}:${i.severity}`), ['input-unrouted:warning'], `refDriver ${ref}`);
     assert.deepEqual(topologyErrors(validateTopology(t, { maxOutChannels: 16 })), [], 'does not block Measure');
   }
-  const bad = owner(); bad.inputs.push({ id: 'in-C', name: 'C', refDriver: '' });
+  const bad = reference(); bad.inputs.push({ id: 'in-C', name: 'C', refDriver: '' });
   assert.ok(validateTopology(bad).some((i) => i.id === 'in-C' && i.code === 'field-invalid' && i.severity === 'error'));
-  const bad2 = owner(); bad2.inputs.push({ id: 'in-C', name: 'C', refDriver: 'nope' });
+  const bad2 = reference(); bad2.inputs.push({ id: 'in-C', name: 'C', refDriver: 'nope' });
   assert.ok(validateTopology(bad2).some((i) => i.id === 'in-C' && i.code === 'unknown-ref'));
-  const routed = owner(); routed.inputs[0].refDriver = null;     // a ROUTED input still needs its reference driver
+  const routed = reference(); routed.inputs[0].refDriver = null;     // a ROUTED input still needs its reference driver
   assert.ok(validateTopology(routed).some((i) => i.code === 'field-invalid' && i.field === 'refDriver'));
 });

@@ -17,7 +17,7 @@ if (navigator.mediaDevices) for (const k of ['getUserMedia', 'enumerateDevices',
 let offlineRenders = 0;
 const OAC = window.OfflineAudioContext;
 window.OfflineAudioContext = class extends OAC { constructor(...a) { super(...a); offlineRenders++; } };
-const topo = decodeGolden(await (await fetch('/src/contracts/golden/topology-owner.json')).json());
+const topo = decodeGolden(await (await fetch('/tests/fixtures/rew-reference-topology.json')).json());
 function kaiser(n, beta = 8) { const w = new Float64Array(n), m = (n - 1) / 2 || 1; for (let i = 0; i < n; i++) w[i] = n === 1 ? 1 : besselI0(beta * Math.sqrt(Math.max(0, 1 - ((i - m) / m) ** 2))) / besselI0(beta); return w; }
 function lp(n, fc, fs) { const h = new Float64Array(n), m = (n - 1) / 2, w = kaiser(n); for (let i = 0; i < n; i++) { const x = i - m; h[i] = (x === 0 ? 2 * fc / fs : Math.sin(2 * Math.PI * fc / fs * x) / (Math.PI * x)) * w[i]; } return h; }
 function scaled(h, peakDb = -0.3) { const S = rspectrum(h, 1 << 18); let mx = 0; for (let k = 0; k < S.re.length; k++) mx = Math.max(mx, S.re[k] ** 2 + S.im[k] ** 2); const g = Math.pow(10, (peakDb - db10(mx)) / 20); return Float32Array.from(h, (v) => v * g); }

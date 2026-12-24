@@ -49,7 +49,7 @@ class NoRigInPresets(unittest.TestCase):
                 path = os.path.join(root, f)
                 with open(path, encoding="utf-8", errors="replace") as fh:
                     txt = fh.read()
-                for needle in ("rew_reference_params", "owner_profile"):
+                for needle in ("rew_reference_params", "owner_profile", "rew-reference-topology", "topology-owner"):
                     if needle in txt:
                         hits.append(f"{os.path.relpath(path, c.REPO)}: {needle}")
         self.assertEqual(hits, [], "src/ must not reference the test fixture")
@@ -68,7 +68,13 @@ class NoRigInPresets(unittest.TestCase):
         self.assertEqual(codes.count("phase-correction-not-applicable"), 1)
         self.assertEqual(len(r["level"]["components"]), 1)                   # D-065 (AE): ONE component, one L0
         self.assertEqual(sorted(r["level"]["components"][0]["drivers"]), ["drv-1", "drv-2", "drv-3"])
-        self.assertTrue(any(w.startswith("level-outlier") for w in r["warnings"]))          # the sub vs the tops
+        # F-81c v1.38: the sub output's level band now ends at its own −6 dB point (open upper edge), so it lands
+        # within a few dB of the tops (the −75.5 dB / +33 dB make-up of v1.37 was a band bug): no outlier, plausible make-up
+        self.assertFalse(any(w.startswith(("level-outlier", "makeup-implausible")) for w in r["warnings"]))
+        self.assertLess(r["bands"]["drv-3"]["f6Hz"][1], 2000)               # the sub's upper −6 dB point is found
+        self.assertLessEqual(r["bands"]["drv-3"]["levelHz"][1], 2000)
+        self.assertEqual(r["bands"]["drv-1"]["levelHz"][1], 10000.0)        # a top keeps the METHOD cap
+        self.assertLessEqual(r["makeupDb"], 12.0)
         self.assertEqual(r["curves"]["rolloffModel"].size, 0)
         for d in ("drv-1", "drv-2", "drv-3"):
             self.assertEqual(r["bands"][d]["source"], "derived")            # from the measured −6 dB points (F-81c)
@@ -88,7 +94,7 @@ class DerivedRolloffAnchors(unittest.TestCase):
         c.require(c.OLD_NPZ, c.CAL)
         import test_design_topology as tt
         dm = sys.modules["einmessen_design.design"]
-        p = c.with_cal_params(ed.preset("dj")); p["topology"] = tt.owner_topology("EA")
+        p = c.with_cal_params(ed.preset("dj")); p["topology"] = tt.reference_topology("EA")
         a = dm.analyse(list(c.measurements("old")), p, c.cal())
         ld = a["lowDriver"][a["comps"][0]["id"]]
         self.assertEqual((ld["driver"], ld["anchors"]), ("drv-sub", "derived"))
