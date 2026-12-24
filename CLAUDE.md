@@ -19,6 +19,7 @@ State: `docs/project/` (stories, status, decisions, defects). **ToDos, stories a
   coeffs_store). Can be reused via Pyodide.
 
 ## Rules
+- **NEVER let the owner's setup leak into the code** (owner, 2026-12-24). Rig values (her REAPER fingerprint, per-output gains, device names such as BlackHole or USBStreamer, channel maps, crossover frequencies) belong only in local per-setup profile data. They never go into code, policy constants, product defaults, specs or UI texts. Tests use fixtures. Every brief, review and commit gets checked for this (BUG-079 is the open instance from D-057).
 - **Cut only, always.** No filter may be > 0 dB at any frequency (check after windowing as well).
 - **Level safety:** every audio output has a hard cap, fade ramps and an emergency stop. The amp chain is far
   more powerful than needed. Warn the owner before anything produces sound; she chooses the level.

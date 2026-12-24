@@ -1,6 +1,6 @@
 # einmessen — Architecture
 
-Status: **v1.1 — final; §11 = D-032/033/034/035 decided; §12 = US-008 final (render-then-play, D-036); §13 = dashboard/takes/verify; §14 = US-007 live TF; §15 = D-063 SPL levels DRAFT** (v1.0.1: AD V-2, calibrated design curves; v1.0.2: engine-spec v1.2 — cut-only trim, post-roll
+Status: **v1.1 — final; §11 = D-032/033/034/035 decided; §12 = US-008 final (render-then-play, D-036); §13 = dashboard/takes/verify; §14 = US-007 live TF; §15 = D-063 SPL levels DRAFT; §16 = D-064 overrides DRAFT; §17 = chain data per setup DRAFT** (v1.0.1: AD V-2, calibrated design curves; v1.0.2: engine-spec v1.2 — cut-only trim, post-roll
 rule, 4-ch rows; v1.0.3: design-spec v1.1 — presets dj/dj-lowlatency/live, crossover phase, per-filter latency) (architect, 2026-12-22). Reviews: ux-specialist (§5), advocatus-diaboli (A-1…A-17),
 audio-engineer (ruling on §3/§4/§7, 2026-12-22). Method details: `docs/engine-spec.md` + D-015 (AE). **Binding where this
 document and engine-spec disagree on a contract (format, timing, cal location, cap behaviour): this document; on method:
@@ -239,7 +239,8 @@ supersedes D-025; AD SP-5: `/^BlackHole/` also matched
 A differently named BlackHole is refused (no unlock path, D-058).
 **No unlock path at all (D-058, AD §47 SAFE-1; supersedes D-011(2)/D-014's unlock file and D-056 amendment 2):** no
 file, setting, URL or console call can change **any** part of the strict policy — labels, channels, channel counts, levels,
-signal types. (Even widening labels/channels could admit the USBStreamer directly: −20 dBFS there ≈ 270 W into 7 W tops.)
+signal types. (Even widening labels/channels could admit an output whose chain gain einmessen doesn't know — at the same
+dBFS possibly tens of dB louder, hundreds of watts into small speakers.)
 If `local/safety-unlock.json` exists, the engine **ignores** it and shows a visible warning; the live preflight still
 requires its absence. A future product mechanism is US-009 and needs its own owner decision.
 **Per-driver power limit (SAFE-2):** topology drivers may carry `peMaxW` + `sensitivity` with `peMaxConfirmed === true`
@@ -1713,7 +1714,7 @@ channels + watchdogs.
 
 ## 15. D-063: levels in actual loudness (dB SPL) — DESIGN DRAFT
 
-Status: **DRAFT v2** (architect, 2026-12-24), for owner review. Consulted: audio-engineer (method, engine-spec v1.82/E-92),
+Status: **DRAFT v4** (architect, 2026-12-24); owner answers §15.7; AE method in §15.8/§15.9; AD conditions for louder venues in §15.8; UX wording for §15.9 pending. Consulted: audio-engineer (method, engine-spec v1.82/E-92),
 ux-specialist (UI). Two owner questions open (§15.7). Docs only; nothing here is built yet. Builds on D-052/E-80 (SPL display, `splVerified`), D-062 (room noise
 never stops anything; only correlated evidence stops) and the frozen SAFE-2 rule (§3.1).
 
@@ -1799,17 +1800,250 @@ never stops anything; only correlated evidence stops) and the frozen SAFE-2 rule
   gain ≠ cal gain → no SPL, relative mode; (c) reverberant room, coherent < total by the tail share → the +3 dB allowance
   holds; (d) property test: no SPL path raises any dBFS level. Existing dBFS tests stay for the lower layer.
 
-### 15.7 Open for the owner
-1. ~~Default target~~ → **75 dB SPL** (owner). **Still open:** whether the user may raise the target above the default up
-   to the hearing limit in the UI (only the *target*; electrical limits stay untouched). UX: OK with conditions — the
-   tooltip says it only moves the target; it stops at the hearing limit (85, provisional 81) with a reason; below the
-   default it is free; and it says that louder isn't more accurate once ~30 dB above the room (more blocks are the better
-   lever).
-2. **Still open:** whether "relative to room" mode is acceptable as the no-calibration experience, or einmessen should
-   require a cal file with a Sens Factor for measuring at all. UX + architect recommend: don't require it — relative mode
-   is complete (the margin above the room is what makes a measurement clean); requiring a cal file would lock out plain
-   measurement mics.
+### 15.7 Owner answers (2026-12-24)
+1. **Target SPL is user-settable**, default **75 dB SPL** ("the target SPL for my living room; a stadium might work
+   completely differently"). → §15.8 venue profiles for the hearing limits.
+2. **Uncalibrated (room-relative) measurement is supported but not desirable** → the UI nudges towards calibration: the
+   relative mode shows a persistent, non-blocking hint "Measuring relative to the room. For real loudness numbers, add a
+   calibration file — or calibrate this mic against a calibrated one (§15.9)", and the result card marks
+   "relative (uncalibrated)". No feature is blocked.
 
+### 15.8 Hearing limits per venue (AE values; one point with the AD)
+- The 85 / 95 dB SPL limits protect the **operator's ears at the mic position**; they must not make a large-venue
+  measurement impossible. They become part of a **venue profile** in the session: `session.setup.venue = { kind: 'room' |
+  'hall' | 'large' }` with **room 85 / 95** (default), **hall 95 / 105**, **large 100 / 110** (max target / hard stop; coherent
+  total SPL at the mic, + 3 dB reverb allowance, − the provisional 4 dB margin, §15.4). Rationale (AE): the method needs
+  margin above the room, not loudness — an empty arena's in-band ambient is ≈ 60–65 dB, so +30 → ≈ 95; above that loudness
+  buys nothing.
+- **Code-held absolute ceiling: hard stop at 115 dB SPL**; no profile can exceed it.
+- Choosing hall/large is a **deliberate operator action** with a hearing-protection notice ("wear hearing protection; keep
+  people away from the speakers"): per session, never pre-selected, never persisted, **never set by agents or
+  automation** (operator-only, like the protection confirmations), and shown at every start of a program above the room
+  profile.
+- **The electrical layer is untouched:** cap, SAFE-2, ramp, gate, chain attestation stay as they are; a louder profile only
+  lets the *target* rise. Raising the electrical cap for large venues would be a separate owner decision (D-033/D-056).
+- **Mic headroom (AD ruling, challenges.md §77/§78):** "lower the mic gain" would be a hidden limit raise — E-14b (b) is
+  in dBFS, so each dB of gain removed raises the backstop by a dB of SPL, and (b) at 18 dB gain (≈ 87 dB SPL ≈ one 7 W top
+  at Pe_max at 3 m) is the only fast guard against a REAPER-side jump when the attestation is operator-only. Therefore
+  hall/large are available **only** if all of:
+  1. a **valid cal for the current mic gain** (no relative mode); (b) is then stated **in SPL**: limit = min(venue upper value
+     + a small margin [AE], 115), converted to dBFS through the cal — changing the gain can't move it silently;
+  2. it never exceeds the **rig-derived Pe_max-equivalent mic level** (R-2: L_max of the weakest confirmed driver + the
+     ladder's acoustic reference gain, both measured at this gain); where that isn't evaluable, the room profile applies;
+  3. a **chain-check attestation with live follow-up** (R-1) — never operator-only;
+  4. never selected by agents or automation.
+  Without (1)–(3) v1 keeps (b) at −25 dBFS and the UI explains that louder venues aren't available yet.
+
+### 15.9 Calibrating a mic against a calibrated mic (AE method, v1 sequential)
+Owner request: "both mics go to the same location, a measurement is taken through both, and a calibration computed."
+- **Procedure:** reference mic R (has a cal; ideally SPL-verified) and mic D measured **R1 → D → R2** at the same spot:
+  capsule position within ±1 cm (fixed stand/clip), same orientation (valid only for R's cal orientation 0°/90°). **One
+  driver alone** (no Hadamard crosstalk; a full-range main or the timing-ref main), B ≥ 3, level so that m ≥ +30 in-band
+  (minimum +20); optional second pass on the sub for below ≈ 80 Hz. Raw H (D-016), the same window and length for all three
+  takes. The normal measurement path — no new output path.
+- **Repeat gate:** R1 vs R2 differing by > 0.5 dB (mean 500 Hz–2 kHz) → "the setup moved or the room changed — repeat";
+  no result.
+- **Frequency response:** H̄_R = power mean of R1, R2; `d(f) = 10·log10( S(|H_D|²) / S(|H̄_R|²) )` — **smooth the powers
+  first, then the ratio**; S = 1/6 oct up to 2 kHz, 1/3 oct above (capsule-spacing combs). **`cal_D(f) = cal_R(f) + d(f)`**
+  (REW convention; correct because stored H are uncalibrated). **Valid band:** both takes SNR_β(1/6 oct) ≥ 30 dB **and**
+  |Δ_RR(f)| ≤ 1.0 dB, contiguous around 1 kHz (typ. ≈ 40 Hz–16 kHz with a full-range main); outside held constant (E-41).
+- **Sensitivity (sign-safe, independent of OI-1):** ΔS = mean of d(f) over the 1/6-oct bands 500 Hz–2 kHz; store D's E-80
+  offset directly **K_D = K_R − ΔS** (L_SPL = L_E01 + 3.01 − cal(1 k) + K), cal_D normalised to cal_R's 1 kHz convention.
+  Valid only for **D's input gain at measurement time** (recorded as D's AGain, E-80 gain rule). SPL status inherited:
+  verified R → "derived from a verified reference"; provisional R → provisional.
+- **Uncertainty:** per band `u(f) = √(u_place² + u_R(f)² + u_snr²)`, `u_place = 0.87·|Δ_RR(f)|`, `u_R` = R's shape tolerance
+  (unknown file: ±0.5 dB 100 Hz–10 kHz, ±1 dB outside), `u_snr` negligible at ≥ 30 dB; **bands with u > 1.0 dB are flagged
+  and held**. Sensitivity: `u_S = √(u_place,500–2k² + u_K,R²)`, u_K,R = 0.3 dB (calibrator-verified R) / 4 dB (provisional R).
+  Result card: "good to ±x dB between a and b Hz; sensitivity ±y dB".
+- **Output:** a new `MicCal { source: 'derived', referenceCalSha, referenceSplStatus, againDb, uncertaintyDb: { fHz, db },
+  validBandHz, … }` plus a REW-format text export. A derived cal's SPL status is *derived*, never a copied `splVerified`.
+- **UI flow [UX]:** Setup → Microphone → "Calibrate this mic against a calibrated one": choose R, place both (picture:
+  capsules within 1 cm, same direction, fixed stand), measure R, swap, measure D, swap back, measure R; show the curve with
+  its uncertainty band, then "Use as calibration for D".
+- **Later (optional):** simultaneous two-mic measurement with **swap substitution** (measure, swap positions, measure,
+  average) — better at LF and faster, worse at HF (capsule-spacing combs above ≈ 5 kHz); needs the dual-input drift
+  handling (US-007). Not needed for v1.
+
+## 16. D-064: operator override for every safety block — DESIGN DRAFT
+
+Status: **DRAFT v3** (architect, 2026-12-24), docs only. AD risk notes in §16.5; UX in ux-spec v1.95 §5.7; AE fact check pending. Owner principle: "Every time safety prevents something, there should be the
+possibility to say 'I understand and accept the risk', with ample visual indication to the override being active."
+Relation to D-058 ("no unlock path"): file, URL, setting and console stay forbidden; D-064 adds **one** path — a deliberate,
+human-verified operator action in the UI (orchestrator to record the supersession).
+
+### 16.1 Mechanism
+- **One override registry in the engine**, in memory only, as a **`#private` field** of the governor with a single
+  `grantOverride(rule, params, assertion)` method that verifies the assertion itself (AD H1: a plain object would be
+  writable from the console with no assertion; a QE static check asserts no other write path).
+  Entry: `{ grantedAt, kind: 'disable' | 'raise-to', value?, assertionId }`. Every refusal/stop check consults it; an active override turns the refusal
+  into **"allowed under override"** (the check still runs, its result is recorded as `overridden`).
+- **Scope:** per rule, per page session. Ends on reload, session change, device change, `close()`, or an explicit "End
+  override". Never persisted, never exported as a setting, never copied by session import.
+- **Granting = one dialog + one touch** (orchestrator correction — minimal friction "when the show starts in ten
+  minutes"): (1) a dialog that names the rule, what will be allowed and the concrete risk in plain words, with the button
+  **"I understand and accept the risk"** (no typed confirmation); (2) the OS biometric prompt — a **WebAuthn
+  platform-authenticator assertion with `userVerification: 'required'`** (Touch ID / Windows Hello), credential registered
+  by the operator — as the agent barrier. No platform authenticator → overrides are unavailable on that machine (shown,
+  never faked).
+- **"Override all blocks for this session"**: one clearly marked action (same dialog listing every rule + one touch) that
+  grants every overridable rule at once; same scope and end conditions; the indication says "ALL safety blocks
+  overridden".
+- **Agents can't — what is technical and what isn't (AD H2/H3/H5, challenges.md §80):** step (2) is an OS dialog that
+  page clicks can't complete, **but** CDP `WebAuthn.addVirtualAuthenticator` (reachable from the playwright-mcp browser)
+  can register *and* assert silently with UV. Therefore: registration requires platform attachment **plus a verified
+  direct attestation** (known platform AAGUID/root), key changes need a new attested registration [feasibility in Chrome
+  to be verified; if platform attestation isn't available, this layer is weaker and the owner is told]; the WebAuthn
+  challenge contains the rule code and a nonce. Overrides are **refused** (not just labelled) in agent sessions
+  (`?agent=1`, set by every harness). Stated plainly: in-page checks can be patched by a script, so WebAuthn stops
+  *accidental* clicks, not a deliberately scripted agent — the real barrier against agents is the CLAUDE.md rule plus the
+  QE static check, as for all agent-forbidden actions. In addition: the engine refuses any grant
+  without a fresh assertion bound to the rule code and a nonce; the QE static check asserts no code path grants without it;
+  D-024 stays (no page code during live sound). The premise "agent mistakes, not manipulation" applies — a CDP virtual
+  authenticator would need a deliberately registered credential.
+- **Parameters:** `disable` (the rule doesn't block) or `raise-to` (the rule's limit is replaced by an operator-chosen value,
+  e.g. cap −20 → −12 dBFS). `raise-to` values stay bounded by physics/correctness ceilings where one exists (0 dBFS
+  digital full scale; the device's real channel count).
+
+- **Only while silent:** overrides are granted only while no output plays ("Stop first to change safety rules"; UX
+  §5.7, confirmed) — a stop rule has already stopped the output when it fires, and a start refusal happens in silence, so
+  nothing needs granting mid-program; this also matches `setTopology`'s `'busy'` rule. Ending an override is always
+  possible, also while playing.
+- UI: ux-spec v1.95 §5.7.
+
+### 16.2 Inventory and per-rule override (proposal)
+| Rule (code) | Override does | Notes |
+|---|---|---|
+| Level cap `level-above-cap` (−20, D-056) | raise-to (≤ 0 dBFS) | ramp rate still applies unless overridden too |
+| Ramp rate (≤ 6 dB / 10 s, D-050) | disable / raise-to (dB/s) | |
+| Signal types (pink/multinoise) | disable (allow sweeps; programme = US-009) | |
+| Allowed channels 0–2 | raise-to (any device channel) | |
+| Output device rule (label + 16 ch, D-026) | disable (any verified device) | no-fallback (sinkId verification): architect proposes **not** overridable (einmessen would play to a device the user didn't pick) — **owner question** |
+| Sample-rate policy | disable (any rate the program builders support) | a rate *mismatch* program ↔ context: architect proposes not overridable (it mis-places the HP) — **owner question** |
+| Stimulus protection HP (E-03b), `unprotected-hf-driver`, `protection-unconfirmed` | disable per driver | |
+| SAFE-2 per-driver Pe limit; no-source refusal (SG-6) | disable per driver | |
+| Chain attestation > −35 (CC20-1), `chain-wait-timeout`, `chain-routing-not-diagonal`, `chain-attestation-lost` | disable | |
+| Arming checklist (`not armed`) | — | not a block: it *is* the operator's acknowledgement |
+| Ladder handle required (WD-1) / ladder before runs | disable (run without ladder; then watchdog (c) has no expectation → (c) off) | |
+| Mic input rule (WD-2: explicit, ≠ output, not BlackHole, ambient ≥ −110) | disable | (c)/(b) then see whatever the input delivers |
+| Watchdog (a) mic peak, (b) mic RMS, (c) correlated > expected + 10, (d) sensor lost | disable per sub-rule | |
+| Hearing limits / venue profile (§15.8) | raise-to (≤ the 115 dB SPL ceiling?) [owner question] | |
+| Ladder verdicts (no-signal, unexpected-speaker, sudden-onset, …) | accept the verdict and continue | |
+| Measurement validity (clipping, clock-slip, drift-inconsistent …) | keep the take as "accepted with warnings" | the data may be wrong — marked everywhere |
+| Preview checks (taps > 0 dB, route gain > 0 dB) | disable | |
+| Verify plausibility `verify-implausible` | disable | |
+| Export cut-only block (D-002) | [owner question: is cut-only a *safety* rule or a method principle?] | |
+| Gate dead-man (main-thread heartbeat), hidden-tab stop, single-instance lock | [owner question — see AD] | these stop a runaway when the UI can't |
+| Provenance / branded renders / continuation handles | architect proposes not overridable — they refuse an *unknown signal*, not a risk; overriding means playing something einmessen didn't generate — **owner question** | |
+| STOP / Esc | — | an operator action, not a safety block |
+
+### 16.3 Recording
+- Every result carries `overrides: [{ rule, kind, value?, grantedAt }]` active at its time: measurements (`analysis`),
+  ladder results, designs (`result`), exports (`meta.json` + a prominent README line), live/preview runs.
+- Telemetry/log events `override-granted` / `override-ended` / `allowed-under-override` (with the rule's check result).
+- Session export keeps the *history* (what was overridden when), never an active override.
+
+### 16.4 UI (UX to design)
+- While any override is active: a **coloured frame around the whole app**, a **banner** "Safety override active: {rules} ·
+  End all", the **window title** prefixed "⚠ OVERRIDE", the output band and STOP area badged, the safety chip red.
+- Each refusal message offers "Override… (I understand and accept the risk)" next to the normal fix.
+- "End override" per rule and "End all" always one click; ending never needs verification.
+
+### 16.5 Owner questions (nothing excluded yet; AD risk notes, challenges.md §80)
+**Proposed exclusions (correctness or last-resort, not risk) — exclude, or make overridable too?**
+- Architect: device no-fallback (sinkId), program/context rate mismatch, foreign signals (provenance / branded renders /
+  continuation handles).
+- AD adds: the gate dead-man heartbeat and the hidden-tab stop (they cover the moment the operator can't act), the
+  single-instance lock, STOP / ramp-down integrity, the gate's output peak trip (−3 dBFS), policy immutability, and the
+  `?audio=live` guard.
+
+**Per-rule risks (AD Q1–Q15):**
+- Q1 cap raise-to: stay bounded by SAFE-2's L_max unless SAFE-2 is overridden too; show the watts.
+- Q2 ramp: keep a minimum ramp even under override.
+- Q3 output device (the most dangerous): an **output whose chain gain einmessen hasn't learned or approved** can be
+  arbitrarily loud at the same dBFS (e.g. an interface that bypasses the usual attenuation: tens of dB more, hundreds of
+  watts into small speakers). Proposal: unknown or changed output ⇒ its chain gain is **unknown** ⇒ any approved gain for it
+  is void, SAFE-2 treats it as "no source", the start is limited to −50 dBFS, and the ladder measures it first (§17).
+- Q4 channels: other channels reach engineer-headphone / IEM tracks — a hearing risk to people; name them in the dialog.
+- Q5 sweeps/sines: keep the HP and SAFE-2 for them.
+- Q6 HP disable: only with a hard ceiling (≤ −50 dBFS).
+- Q7 SAFE-2: show L_max and Pe_max in the dialog.
+- Q8 chain attestation: the one-click ReaVerb toggle (HZ-1) makes this especially risky.
+- Q9/Q10 no ladder / loopback mic: blinds the whole acoustic watchdog while it looks healthy — the dialog must say so.
+- Q11 watchdog (a)/(b): the only fast guard when attestation is operator-only.
+- Q12 accepting "unexpected speaker".
+- Q13 venues (§15.8).
+- Q14 combinations: refuse a set that leaves no fast layer on; one assertion per override; show the summed consequence
+  — this conflicts with "override all blocks for this session" (owner to weigh).
+- Q15 lifetime: dangerous overrides expire per program or after N minutes rather than per page session.
+- Low risk: measurement validity, verify plausibility, preview taps (boosts); D-002 cut-only — method or safety? (it affects
+  mugge's levels later).
+
+**Friction vs. spoofing (AD H4 vs. the orchestrator's correction):** the OS prompt is generic ("einmessen wants to verify
+you"); the AD wants the rule named in the same modal plus a trusted keyboard input before the assertion; the orchestrator
+dropped the typed confirmation for speed. Owner to choose: one button + touch (fast), or one key press + touch (the
+dialog then can't be "clicked through" by an accidental click).
+
+## 17. Chain data per setup, not in code (DESIGN DRAFT — owner: "einmessen shouldn't even know about that")
+
+Status: **DRAFT** (architect, 2026-12-24), docs only; AD reviews the trust model, AE the ladder-measured gain.
+**Defect:** `STRICT_POLICY.chainReferenceSha` and `chainReferenceGainDbByOut` (D-057, §3.1) hard-code the owner's REAPER
+fingerprint and gains in code — against D-032 (universal; her rig is only the test profile). Same for
+`chainAttestationUrl`. They move into **per-setup data**, keeping SAFE-2's property "only a trusted source".
+
+### 17.1 Output profiles (local, per output)
+- Key = the IC-4 **output identity** (`outputKey`: output deviceId + label + channel `out`). Stored in IDB `settings` under
+  `output:<outputKey>` — **local to this browser profile, never exported, never imported** (a session from elsewhere
+  never brings trust with it).
+- Record: `{ outputKey, chainGain: { db, source: 'approved', basis: 'external-snapshot' |
+  'measured' | 'manual', approvedAt, assertionId } | null, chainReference: { kind: 'external-snapshot', referenceSha,
+  attestationUrl, approvedAt, assertionId } | null }`.
+- `chainReference` replaces the code constants for setups that have an external chain check (the owner's REAPER harness is
+  one example); setups without one simply have none (operator attestation per start, §3.1).
+
+### 17.2 Trust model (replaces "the code constant is the only trusted source")
+- **Trusted = approved by a human, signed, bound, and unchanged (AD §82):** a record counts only if (a) it was approved with
+  the same human barrier as overrides (one dialog + WebAuthn platform assertion, §16.1; honest limits H2/H3); (b) **T1:** it
+  carries a WebAuthn signature over `{ outputKey, per-out gains, chainReferenceSha, attestation path, cap, version,
+  approvedAt }`, verified against the attested platform key at **every load and every arm** — a stored flag means nothing
+  (page script can write IDB); (c) its `outputKey` matches; (d) every signed value is exactly the current one.
+  **T3:** `outputKey` names only the first hop (e.g. the virtual device into the DAW); the same key can lead to another amp,
+  venue or knob position — so where a chain harness exists the record is bound to its `chainReferenceSha`; downstream
+  hardware is verifiable only acoustically (T4). **T6:** `version` is in the signed payload; the engine refuses a version
+  lower than the highest it has seen for that `outputKey` (signCount is often 0, so an old lower-gain record could be
+  replayed). **T7:** the attestation path is same-origin with a fixed relative pattern, never absolute.
+- **Unknown or changed output ⇒ unknown gain:** no record, a different `outputKey`, or a voided approval ⇒ SAFE-2 "no
+  source": confirmed-power drivers refused (SG-6); everything else starts at **−50 dBFS** and the ladder measures before
+  anything louder.
+- **Ladder-measured gain — lower-bound cross-check only (AE):** the acoustic route can't give a safe *upper* bound — every
+  unbounded loss (off-axis, distance under-estimated, cancellation/nulls, optimistic sensitivity specs, provisional cal
+  ±4 dB) makes it **under**-estimate the terminal voltage, the unsafe direction. With maximal efficiency credits (on-axis,
+  room gain, spec sensitivity, entered distance) it gives a **lower** bound ("the chain is at least this loud"). Rule: if
+  that lower bound **exceeds** the approved `chainGain` → the approved value is wrong → refuse / NO-GO ("re-approve").
+  So the trusted value is always operator-approved; the ladder only catches approvals that are too low. **T4 (AD):** every
+  session, before a record is used above −35, the ladder's coherent acoustic gain + the confirmed sensitivity gives this
+  lower bound; implied > recorded by more than **X = 6 dB with a provisional cal, 3 dB with a verified one** (AE: cal margin 4 / 1 dB +
+  e(Z) ≤ 1.35 at Z ≥ 25 + 0.3 dB level attribution, rounded up; efficiency credits are already inside the lower bound) →
+  the record is **void for the session** (a false void only fails closed). Since record changes no
+  longer pass an AD review, this is the only independent check.
+- **Precedence:** as in §3.1 (one trusted value per output); a GO's gain remains a cross-check (higher ⇒ NO-GO).
+- **Agents (T8):** they can *use* approved records, never create, change or approve them (static check). Note: the
+  playwright-mcp browser has its own IDB, so agent runs above −35 would need the owner to approve inside that profile
+  (prompt fatigue, §80 H4/H5) — owner question below.
+
+### 17.3 Migration
+- The current code constants become the owner's **approved output-profile records**, created once by her (one dialog +
+  Touch ID) from today's values; then the constants are deleted from code. Tests use fixtures (`qeOutputProfile()`), never
+  real rig values in code.
+- `chainAttestationUrl` moves into `chainReference.attestationUrl`; the harness file stays where it is.
+- Until migrated: unchanged behaviour (the frozen §3.1 rule), flagged as known debt.
+
+### 17.4 Owner questions (AD §82)
+1. **T2:** confirm the reading "a lower approved gain (or a first approval) is the loosening direction and needs a fresh
+   ladder + T4".
+2. **T5 value provenance:** tool-computed where possible (from an external chain check); otherwise typed with a shown
+   derivation (full-scale voltage, amp gain, path → total) and the resulting L_max in watts per driver in the dialog.
+3. **T8 agents above −35:** allow the owner to approve records inside the agent browser profile (an extra Touch ID there),
+   or keep agent runs ≤ −35 dBFS?
 ## 10. Open questions
 All interface questions are resolved (AE ruling 2026-12-22, UX review, AD challenge). Remaining items need no architecture
 change:

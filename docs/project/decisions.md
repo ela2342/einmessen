@@ -611,3 +611,16 @@ Next: the QE writes the approval note (which changes the file, so the sha is rec
 - **What the ladder does:** it ramps until the target loudness at the mic is reached (or the safe maximum), not to a dBFS number.
 - **What stays in dBFS/W, underneath:** the electrical protection (cap, per-driver power limit, ramp, peak gate). Loudness at the mic depends on mic position and can't replace it, but it drives the target and the display. dBFS is shown only as secondary information.
 **Process:** the architect drafts the design with the AE and the UX (mic calibration source, weighting, the watchdog and mic limits in dB SPL, UI texts, migration). The owner reviews it. Not on the path of the 2026-12-24 rerun.
+**Owner answers (2026-12-24, verbatim):** "Setting the measurement SPL should be supported, 75dB is the target SPL for my living room, a stadium might work completely differently. And uncalibrated measurement can be supported, it's not desirable though. A good feature to have would be to calibrate a microphone against an already calibrated: both mics go to the same location, a measurement is taken through both, and a calibration computed."
+- **Target SPL:** user-settable. 75 dB SPL is the living-room default, and other venues need other targets.
+- **Uncalibrated mode:** supported but discouraged.
+- **New feature:** calibrate a mic against an already calibrated reference mic at the same position (architect + AE draft).
+
+## D-064: Every safety block can be overridden by the operator ("I understand and accept the risk") (2026-12-24, principle; design pending)
+**Decision (owner, verbatim):** "This is supposed to be a tool for audio engineers. Every time safety prevents something, there should be the possibility to say 'I understand and accept the risk', with ample visual indication to the override being active. Nothing worse than a tool trying to be smarter than you under pressure when the show starts in ten minutes."
+**Principle:**
+- **Every refusal or stop rule offers an override:** this covers every safety refusal and every acoustic or electrical stop rule. The operator can override it explicitly, after a plain-words statement of what is being overridden and what the risk is.
+- **The override is impossible to miss:** while active, it is shown persistently and conspicuously (e.g. a coloured frame, a banner, the window title, the output band), and recorded in the result and the telemetry.
+- **Scope:** per rule and per session. It ends at reload or at a session change, and is never remembered silently.
+- **Agents never override:** the same rule as for the at-rig, attestation and safety statements (CLAUDE.md).
+**Process:** the architect designs the override mechanism with the UX (texts, visuals) and the AD (which rules, how scoped, how logged). The AD may name specific risks for the owner to decide on, but the principle stands. Not on the path of today's rerun.

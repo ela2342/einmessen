@@ -1291,3 +1291,30 @@ Critical and high defects block DoD.
 **Expected:** 'sudden-onset' only if the coherent level jumped; otherwise a room-transient code.
 
 **Note (QE correction):** the underlying false stop (rule (c) not suspended at a margin m < +10 dB, so a room transient trips the watchdog) is not a defect against the built scope. It is the known E-70e gap (EE-1, E-70e (1) v1.79), tracked with BUG-075, which is in progress. Link any further case there. **Also:** `ladder.delayMs` 98.3 ms is explained by worker-engine as the intended measured correlation lag (chain plus device latency): no defect. A UX note: if it is shown to the owner, it should say that it includes the device latency.
+
+## BUG-079: The owner's rig is hard-coded in `safety-policy.js` (violates D-032, "einmessen is universal") (2026-12-24)
+
+**Severity:** medium
+**Status:** open (design owner: the architect)
+**Found in:** `src/engine/io/safety-policy.js`
+**Affects:** US-001 (safety policy), D-032 (setup-agnostic), D-057 (reference), architecture section 3.1 (trust model)
+**Found by:** the owner (via team-lead)
+**Owner:** the architect (design), then worker-engine
+
+**Description:** `safety-policy.js` hard-codes the owner's rig: `chainReferenceSha` 9062ec8a..., `chainReferenceGainDbByOut` 21.54 / 21.54 / 28.28 (D-057). That violates the rule that her rig is only the test profile (einmessen is universal, D-032). The owner's prompt, verbatim: "USBStreamer vs. Blackhole. That is a detail of my setup, einmessen shouldn't even know about that."
+
+**Fix direction:** per-setup data (per output device and channel), with the trust model kept (architecture section 3.1).
+
+## BUG-080: Session telemetry silently switches off at the server's 32 MiB file cap (2026-12-24)
+
+**Severity:** medium
+**Status:** open
+**Found in:** the telemetry poster (worker-ui) and `tests/serve.py` (QE)
+**Affects:** US-001 / US-002 (live-run evidence: a long session silently loses telemetry)
+**Found by:** team-lead (a long live session)
+**Owner:** worker-ui (poster) and the QE (`serve.py`)
+
+**Description:** The session telemetry hit the server's 32 MiB per-file cap after about 2 hours (about 18 MiB per hour at 4 records per second, even while idle). The server answers 507, and the poster then switches off for good, so a long session silently loses telemetry.
+
+**Fix direction:** rotate files, or warn visibly, and lower the idle rate.
+

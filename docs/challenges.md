@@ -2074,3 +2074,96 @@ Recorded as the **owner's decision**. My assessment:
 - **R-2:** keep a fast (≤ 300 ms, audio-thread) broadband backstop at **≤ the mic level that corresponds to the weakest confirmed driver's Pe_max**. Derive it per rig from L_max plus the ladder's acoustic reference gain, or keep −25 as the default when it isn't evaluable. Never a fixed −10 for 7 W drivers.
 - **R-3:** a distortion guard once the speaker dominates (present, m ≥ +10): broadband − coherent > X dB (an AE number, a THD+N proxy) → stop. The coherent-only rules don't replace it.
 - **R-4:** a mic at clipping or the −6 peak stays a **stop** (it may *also* be a quality flag), at least until R-2 exists.
+
+## §79 Architecture §15.8 (D-063 venue profiles): mic limit (b) vs louder venues (architect question)
+**Not as proposed.** "Lower the mic gain and use its cal" raises the SPL of the (b) backstop by every dB of gain removed. (b) at 18 dB gain (≈ 87 dB SPL) is ≈ one 7 W top at Pe_max at 3 m (§77/§78), and it is the only fast guard against REAPER-side jumps on operator-only attestation. Conditions:
+- (1) Louder-than-room profiles need a valid cal for the *current* gain. (b) is defined in SPL = min(the venue's upper value + a small margin, 115) and converted to dBFS via the cal, so the gain can't move it silently.
+- (2) It is never above the rig-derived Pe_max-equivalent mic level (R-2, §78). If that isn't evaluable, the room profile applies.
+- (3) hall/large only with a chain-check attestation and live follow-up (R-1), never operator-only.
+- (4) Agents never select a profile.
+Without (1)–(3), v1 keeps (b) at −25 dBFS and the UI says louder venues aren't available yet.
+
+## §80 D-064 operator override (architecture §16 draft): risks as owner questions, the not-overridable set, the agent barrier
+**(1) Risk notes per rule (owner questions, not vetoes).** Numbers are for the owner rig.
+- **Q1 cap raise-to:** above the tops' L_max (−14.06) with SAFE-2 also off means > 7 W. *Should a cap raise-to stay bounded by SAFE-2's L_max unless SAFE-2 is overridden separately, and should the dialog show L_max and the resulting watts?*
+- **Q2 ramp disable:** an instant jump to the full level gives the acoustic watchdog no chance to act before full power. *Keep a minimum ramp (e.g. ≤ 6 dB/s) even under override?*
+- **Q3 output-device disable (the most dangerous one):** it allows the USBStreamer directly, bypassing REAPER's −29.5 dB, ≈ 270 W at −20. The chain-gain constant is only valid for the BlackHole → REAPER path, so on another device SAFE-2 would *under*-estimate. *Should the device override automatically void the chain constant (SG-6 refuses confirmed drivers) unless SAFE-2 is also overridden, and be limited to ≤ −50 dBFS until a new ladder exists?*
+- **Q4 channels raise-to:** other BlackHole channels feed other REAPER tracks (Eng HP, Mon Andi/Stage, Backing IEM). That is a **hearing risk to people wearing in-ears or headphones**, not to equipment. *Should the dialog list which REAPER tracks/people a channel reaches?*
+- **Q5 signal types disable:** sweeps and sines concentrate sustained power at one frequency (thermal and excursion), and a sweep through a tweeter's band is far harsher than pink at the same RMS. *Should the protection HP and SAFE-2 still apply to them?*
+- **Q6 stimulus protection HP disable:** full band into a tweeter or the 100 Hz-limited tops means excursion damage at modest levels. *Overridable only together with a hard level ceiling (e.g. ≤ −50 dBFS)?*
+- **Q7 SAFE-2 disable:** a thermal limit. *Show L_max and Pe_max in the dialog?*
+- **Q8 chain attestation disable:** no knowledge of the REAPER state (HZ-1, §76). One click on FX-bypass re-enables ReaVerb (§74). *Is the owner's visual check per start the accepted replacement?*
+- **Q9 "run without ladder" disable:** it turns watchdog (c) off silently. **Q10 mic input rule disable:** a BlackHole/loopback "mic" makes (a)/(b)/(c) **watch our own output, not the room**, so the *whole acoustic watchdog* is blind while looking healthy. *The dialog must say "this turns off the acoustic watchdog".*
+- **Q11 watchdog (a)/(b) disable:** with operator-only attestation they are the only fast guard against a REAPER jump (§78). *Should at least one fast acoustic or electrical layer always stay on?* See Q14.
+- **Q12 ladder verdicts accept:** accepting `unexpected-speaker` means playing a program planned for a woofer into what the mic identified as a tweeter. *Overridable?*
+- **Q13 hearing/venue raise-to:** see §79. A lower mic gain raises the limit silently.
+- **Low-risk ones (data quality only):** measurement validity, verify plausibility, preview taps > 0 dB (taps are boosts: they raise the level), and export cut-only D-002. D-002 isn't playback safety, but a boosting filter exported to mugge raises levels there: *method or safety?*
+- **Q14 combinations (the real danger):** each override is individually "understood", but cap + SAFE-2 + device + watchdog together remove every layer. *Should einmessen refuse a set of overrides that leaves no fast layer (gate peak trip, watchdog (a)/(b)) active? Should each additional override require its own assertion, and should a combination show the summed consequence?*
+- **Q15 lifetime:** "until reload" can mean hours. *Should the dangerous overrides (cap, ramp, device, HP, SAFE-2, watchdog) expire after one program or N minutes, rather than per page session?*
+
+**(2) The not-overridable set.** I agree with device no-fallback (sinkId), the rate mismatch, and provenance/branded renders/continuation handles. **Add:**
+- the **gate dead-man heartbeat** and the **hidden-tab stop**: they exist for the moment the operator *can't* act, so nobody can meaningfully accept that risk in advance;
+- the **single-instance lock**: two tabs mean double output and two governors;
+- **STOP/rampDown integrity** and the **gate's own output peak trip** (E-90 −3 dBFS), as the last electrical layer;
+- **policy integrity**: overrides live in the registry; `#policy` stays immutable (SP-1);
+- the `?audio=live` guard.
+
+**(3) Holes in WebAuthn as the agent barrier:**
+- **H1 (critical if built as drafted):** `governor.overrides = {…}` as a plain or public object can be written directly from `page.evaluate`/the console, with no assertion at all. It must be a private field (`#overrides`), changed only by a grant method that verifies the assertion, plus a QE static check.
+- **H2:** CDP's `WebAuthn.addVirtualAuthenticator({ isUserVerified: true, automaticPresenceSimulation: true })` is reachable from the playwright-mcp browser (`newCDPSession`) and both *registers* and *asserts* silently. "A deliberately registered credential" is one scripted call. Mitigation:
+  - at registration, require `authenticatorAttachment === 'platform'` **and** verify a direct attestation from a known platform AAGUID/root (Apple/Windows) in-page. A virtual authenticator gives none or self attestation → refuse;
+  - store the public key, and refuse when the stored key changes without a new attested registration.
+- **H3:** in-page verification can itself be patched by script (evaluate can replace functions). That is accepted under the "mistakes, not manipulation" premise, but then it should be said plainly: **WebAuthn stops accidental clicks, not a scripted agent.** The CLAUDE.md rule ("agents never use overrides") remains the real barrier, enforced by the QE static check on agent code.
+- **H4:** the Touch ID prompt is generic ("localhost wants to verify you"). An agent-triggered dialog could be approved by the owner by habit. Mitigation:
+  - the typed confirmation and the assertion happen in one modal that names the rule;
+  - the WebAuthn challenge includes the rule code;
+  - no assertion request without a preceding human keyboard input in that dialog (`isTrusted` events).
+- **H5:** the mcp Chrome profile may or may not have the platform authenticator. If it does, H4 applies to agent sessions too. Prefer: overrides unavailable when `navigator.webdriver`… (known unreliable, §17) or with `?agent=1`, as a label-plus-refusal, not only a label.
+
+## §81 EE-1 + BUG-075 code review (/tmp/em/ee1.diff; AD re-run: ee1.test.js 9/9; adapter.js and safety-policy.js untouched against HEAD)
+**OK with one condition.** Against §77:
+- **W1 ✓:** the switch exists only when `ladderStepInfo(ladder)` recognises an engine-issued, branded ladder step handle. Otherwise `setRelativeWatch` is undefined and no 'relative' message is posted.
+  - The webaudio closure also checks `playing === session`.
+  - The gate port's 'relative' message is unauthenticated, at the same trust level as expect/hold/probe, and the port lives only in the adapter closure. Accepted.
+- **W2 ✓:** each play posts 'arm', so gate-core.arm → wd.arm → reset → `relSuspended = false`, then the expectation, then (ladder only) the suspension. The messages are ordered on one port, and the sim creates a fresh wd per chain. A test covers it.
+- **W3 ✓:** the re-enable at present && m ≥ +10 per check; the test shows a +20 dB step at m ≈ −0.5 stopped within ≤ 3 s.
+- **W4 ✓:** only rule (c) reads `relSuspended`. (a), (b), (d), the gate peak, the heartbeat and the governor are untouched, and hold accumulation continues.
+- **W5 ✓:** p95 comes from the ladder's silent ambient pre-capture (0.1 s windows). The additive form P_c + p95 is ≤ 3 dB more lenient than max(), still capped by (b): **accepted** (the AE may tighten it).
+- **W6 ✓:** labels are 'sudden-onset' only on a coherent jump (short windows at the trip, with the e(Z) tolerance), else 'watchdog-tripped' with cause room-transient.
+- **W7 ✓:** the live replay, L2a (bursts → no stop), L2b (above −25 → stop), measurements keep (c), a non-ladder handle has no switch, L3a/L3b.
+- **J-1 (medium, the condition):** the **joint step keeps (c) suspended for its entire duration** ("each channel was judged alone"). The joint step is the loudest ladder program (all channels at their confirmed levels at once), and today's attestation is operator-only (HZ-1). Its coherent onset/slope still runs and (a)/(b) stay, but (c), the fast relative guard, never comes back, even when the sum clearly dominates.
+  - **Fix:** apply the same rule to the joint step on the joint presence (present && m ≥ +10 → (c) on). That is a small change.
+  - **Otherwise** the owner explicitly accepts, for today's rerun, that the joint step runs without (c).
+
+## §82 Architecture §17 trust model: chain data per setup in WebAuthn-approved local records instead of code constants
+**Acceptable in principle**, because it is fail-safe on unknown: unknown → SG-6 / −50 / ladder first. It replaces an *AD-reviewed number in git* with an *owner-approved number in IDB*, so these must also hold:
+- **T1 (verify at use, not at approval):** the record carries a WebAuthn signature over {outputKey, gains per out, chainReferenceSha, attestation path, policy cap, record version, approvedAt}. The engine verifies it against the **attested** platform key (§80 H2) **every time** it loads or arms. A stored "approved: true" flag is worthless, because page script can write IDB.
+- **T2, the direction is inverted in the draft:** for SAFE-2 the gain is an *upper bound*, so a **higher** gain is the *safe* direction (lower L_max). The dangerous approval is a **lower** gain than before, because it allows more power. So: a lower gain (or a first approval) needs a fresh ladder plus T4; a higher gain can be approved without one. *Owner question: is that the intended reading?*
+- **T3, the first hop only:** outputKey names the *first hop* only (BlackHole → REAPER). The same outputKey can lead to a different amp or speaker downstream, e.g. another venue, another amp, or the knob turned. So the record must also be bound to the chain reference sha (REAPER state, where a harness exists), and **the downstream hardware is only verifiable acoustically.**
+- **T4 (acoustic consistency, every session before the record is used above −35):** the ladder's coherent acoustic gain per output plus the driver's confirmed sensitivity implies an electrical gain. If that implied gain is above the recorded one by > X dB (an AE number) → the record is voided for the session (SG-6). This is the only independent check against an under-entered value or a changed amp, now that the AD no longer reviews the number.
+- **T5, value provenance:** where does the number come from without a code review? A typed value is error-prone (DAC V_FS, amp gain, REAPER). *Owner question: computed by a tool where one exists (the harness), typed only with a shown derivation (V_FS, amp gain, path dB → total) and the resulting L_max in W per driver in the dialog?*
+- **T6, replay:** an older approved record with a *lower* gain, re-inserted (restore, a copied profile), still has a valid signature. Platform authenticators often report signCount 0, so the counter can't be relied on. That is accepted under the "mistakes, not manipulation" premise. Keep the record version in the signed payload, and refuse a version lower than the highest seen in this profile. *Owner question: is that enough?*
+- **T7, the attestation path:** if it becomes per-setup data, it must stay **same-origin, a fixed pattern** (e.g. `tests/live/out/*.json` or a configured relative path). Never an absolute URL, because a foreign GO must be impossible.
+- **T8, agents:** they use records and never create or approve them (QE static check: no agent code calls the approve API; the approve API requires the assertion). Records are per browser profile, so the **playwright-mcp profile has none**, and agent runs above −35 need the owner to approve inside the agent profile. That is the §80 H4/H5 prompt-fatigue risk. *Owner question: approve in the agent profile, or keep agent runs ≤ −35 / constant-free?*
+
+## §83 Review checklist R9 (owner rule in CLAUDE.md: "NEVER let my setup leak into the code")
+- **R9, applied to every diff from now on:** no owner-rig value in code, policy constants, defaults, specs or UI texts. That covers:
+  - her REAPER fingerprint or sha;
+  - per-output gains;
+  - device names (BlackHole, USBStreamer, ADA8200, UMIK);
+  - channel maps;
+  - crossover or protection-HP values (200/100 Hz);
+  - Pe_max/Z of her drivers;
+  - fader values.
+  These live only in local per-setup profile data, and tests use fixtures. A diff that adds one is a finding (high when it changes a safety decision, otherwise medium).
+- **Known instances in safety-policy.js right now** (BUG-079 class; for the PM/architect, not new findings by me): `outputLabels ^BlackHole 16ch…`, `requiredMaxChannelCount 16`, `chainReferenceSha`, `chainReferenceGainDbByOut`, and `micInputRule.denyLabelPatterns ['^BlackHole']`.
+  - The last one is a generic "no loopback mic" rule, but it names one product.
+  - **Safety note for their removal:** each of them is currently a *guard*. Moving them to per-setup data must keep the guard behaviour: unknown → refuse / SG-6 / −50, never "no restriction" (§82 T1–T8).
+- **J-1 closed (/tmp/em/j1.diff; tiers pass per worker-engine):**
+  - the joint step uses the same re-enable rule;
+  - the test is discriminating: (c) is observed active after joint presence, and a +20 dB joint-only step is stopped in 0.45 s;
+  - the probes add `relativeActive` read-only, and the sim `gainStep.kind` is a sim-only hook;
+  - R9: no rig values.
+  - **Caveat (joint m from the full-band ambient against the 40 Hz–5 kHz coherent level → m reads low → (c) re-enables later):** (c) is on by ≈ −38 per channel, i.e. before the high-power part of the ramp (up to −20). That is acceptable for today. **JA-1 (low):** a band-matched joint ambient as a follow-up.
+  - The telemetry's `p.relativeActive !== false` shows "active" when unknown. That is display only (low), but it would be more honest as null.
+  **§81 has no open conditions. EE-1 + BUG-075 + J-1: GO for the rerun.**
