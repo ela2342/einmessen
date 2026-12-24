@@ -330,6 +330,7 @@ are proven on the real adapter, rendered into a tap, before anything reaches a d
    kind === 'strict' (an owner unlock active → agents play nothing); (d) `test -e local/safety-unlock.json` → absent.
    The app opens the WebAudio adapter only with an explicit `?audio=live` (AD §17); the live harness sets it only after this preflight.
    Also: no other audio playing (TIDAL runs on this machine, AD).
+   **MX-1 (AD §62, 2026-12-24):** Mixxx feeds the same BlackHole channels 1–3 that einmessen plays on ("mixxx main out" = 1/2, "mixxx hp out" = 3 → the sub). Before any sound: (a) the QE checks the Mixxx process state read-only (`pgrep -fl -i mixxx`) and reports it; (b) **the owner confirms, via the team lead, that Mixxx has no deck playing and no auto-DJ running, or is quit**. Agents never start, stop, quit or otherwise touch Mixxx (CLAUDE.md). No owner confirmation → no sound.
 
 1. Build under test = build that passed T0–T4 and T4-W (same files; no edits since).
 2. `local/safety-unlock.json` does not exist (checked with `test -e`, never created or opened for writing); the page reports
