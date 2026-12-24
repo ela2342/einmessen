@@ -253,3 +253,24 @@ test('ux-spec §3.10 (10): every "report it" text carries the how-to-report line
   assert.match(REPORT_LINE, new RegExp(`send both to ${REPORT_TARGET}\\.$`));
   for (const c of ['chain-attestation-invalid', 'output-peak-tripped']) assert.ok(safetyCodeText(c).includes(REPORT_LINE), c);
 });
+
+test('SAFE-2 (ux-spec v1.82 §5.6): the level control stops at the engine\'s power-limit estimate with "ⓘ Limited to … by {driver}\'s power rating."', async () => {
+  const store = createStore({ ...initialState(), session: makeSession('t', undefined, { channels: LRSUB }) });
+  const svc = createAudioService({ store, toast: () => {} });
+  const m = createMockAdapter();
+  m.governor.driverLimitEstimate = (out) => (out === 2 ? { limitDbfs: -41.27, basis: 'T1', source: 'reference' } : null);
+  svc.init(m, 'mock');
+  await svc.listDevices(); await svc.open({ outputId: 'mock-bh16', inputId: 'mock-umik' }); svc.arm();
+  svc.setLevel(-45);
+  const r = svc.setLevel(-38);
+  assert.equal(r.reason, 'confirmed'); assert.equal(store.get().session.setup.levelDbfsRms, -41.3);
+  assert.match(store.get().ui.levelFlash.text, /^ⓘ Limited to −41\.3 dBFS by .*'s power rating\.$/);
+});
+
+test('ux-spec v1.85 §5.6: the chain-check texts append the routing reason (chain-routing-not-diagonal)', async () => {
+  const { safetyCodeText } = await import('../../../src/ui/services/audio.js');
+  const req = safetyCodeText('chain-attestation-required', { details: { reasons: ['chain-routing-not-diagonal'] } });
+  assert.match(req, /^✕ Not started: above −35 dBFS each start needs a fresh chain check.* Reason: the test rig's chain check found that your playback software doesn't send each einmessen output to exactly one hardware output/);
+  assert.match(safetyCodeText('chain-attestation-lost', { reasons: ['chain-routing-not-diagonal'] }), /^✕ Stopped: .* Reason: the test rig's chain check found/);
+  assert.doesNotMatch(safetyCodeText('chain-attestation-required', {}), /Reason:/);
+});

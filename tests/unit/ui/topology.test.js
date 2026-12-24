@@ -425,10 +425,12 @@ test('BUG-069 SAFE-2 power data: entered → confirmed (bound to the output and 
   T.setConfirmIdentity(() => ID);
   // L_max only with a chain gain (AE: owner tops 7 W, 3.2 Ω, +22.6 dB → −15.1 dBFS); otherwise "not applied"
   assert.ok(Math.abs(T.powerLimitDbfs(dd(), 22.6) + 15.1) < 0.05);
-  assert.equal(T.powerLimitText(T.powerLimitDbfs(dd(), 22.6)), 'max −15.2 dBFS (a quarter of its rated power)', 'shown rounded down (−15.12)');
-  assert.equal(T.powerLimitText(T.powerLimitDbfs(dd(), undefined)), "! Blocked: the chain gain of this output is unknown (only the test rig's chain check provides it).", 'engine-spec v1.67: confirmed + unknown gain = blocked');
-  assert.equal(T.powerLimitText(null, 'unconfirmed'), 'not applied: the level cap applies.');
-  assert.match(safetyCodeText('driver-limit-unknown-gain', { details: { out: 1 } }, () => 'Top L High'), /^✕ Not started: Top L High has confirmed power data, but the gain of its amplifier chain is unknown/);
+  // ux-spec v1.82: one source (the approved reference chain gain); shown rounded down
+  assert.equal(T.powerLimitText(-27.25, 'confirmed', { cap: -20 }), 'Limit −27.3 dBFS (from the approved reference chain)');
+  assert.equal(T.powerLimitText(T.powerLimitDbfs(dd(), 22.6), 'confirmed', { cap: -20 }), "Limit −20.0 dBFS (level cap; the power limit −15.2 dBFS isn't reached)", 'the cap binds (−15.12 rounded down)');
+  assert.match(T.powerLimitText(null, 'confirmed', { driver: 'Top L High' }), /^✕ Doesn't play: Top L High has confirmed power data, but the approved reference chain gain isn't set yet\./);
+  assert.equal(T.powerLimitText(null, 'unconfirmed'), 'No power limit: the level cap applies.');
+  assert.match(safetyCodeText('driver-limit-unknown-gain', { details: { out: 1 } }, () => 'Top L High'), /^✕ Doesn't play: Top L High has confirmed power data/);
   // plausibility warnings, never a refusal
   assert.equal(T.powerWarnings({ way: 'high', peMaxW: 2500, zMinOhm: 1.5 }).length, 2);
   assert.deepEqual(T.powerWarnings({ way: 'low', peMaxW: 2500, zMinOhm: 4 }), []);

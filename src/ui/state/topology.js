@@ -445,16 +445,19 @@ export function powerStateText(st, d) {
   return "! Power data entered but not confirmed: it doesn't count until you confirm it.";
 }
 /**
- * ux-spec v1.77 §5.6 limit line (engine-spec v1.67): confirmed + known gain → the limit; confirmed + unknown gain → the
- * driver is BLOCKED; unconfirmed or empty → not applied (cap only). Never claims an active limit without a gain.
+ * ux-spec v1.82 §5.6 limit line (architecture §3.1, frozen): one source, the approved reference chain gain (a policy
+ * constant). lMax = the power limit from it (null = no reference: the driver is refused at every level); cap = the level cap.
+ * Unconfirmed or empty data: no power limit. Never claims an active limit without the reference.
  */
-export function powerLimitText(lMax, state = 'confirmed') {
-  if (state !== 'confirmed') return 'not applied: the level cap applies.';
-  return lMax === null ? "! Blocked: the chain gain of this output is unknown (only the test rig's chain check provides it)."
-    : `max ${dB1(lMax)} dBFS (a quarter of its rated power)`;
+export function powerLimitText(lMax, state = 'confirmed', { cap = null, driver = 'This driver' } = {}) {
+  if (state !== 'confirmed') return 'No power limit: the level cap applies.';
+  if (lMax === null) return noReferenceText(driver);
+  if (Number.isFinite(cap) && lMax >= cap) return `Limit ${dB1(cap)} dBFS (level cap; the power limit ${dB1(lMax)} dBFS isn't reached)`;
+  return `Limit ${dB1(lMax)} dBFS (from the approved reference chain)`;
 }
-/** ux-spec v1.77: the hint next to "Confirm power data" when no chain check is available in this profile. */
-export const POWER_CONFIRM_BLOCKS = 'Without a chain check, confirming blocks this driver.';
+const noReferenceText = (driver) => `✕ Doesn't play: ${driver} has confirmed power data, but the approved reference chain gain isn't set yet. Remove the power data (then only the level cap applies), or have the reference set; it can't be set from inside einmessen in this version.`;
+/** ux-spec v1.82: the hint next to "Confirm power data" while the reference chain gain isn't set. */
+export const POWER_CONFIRM_BLOCKS = 'Without the approved reference chain gain, confirming blocks this driver.';
 /** ux-spec §5.6 plausibility warnings (never a refusal). */
 export function powerWarnings(d) {
   const out = [];
@@ -471,7 +474,7 @@ export function driverLimitText(code, { driver = 'this driver', limitDbfs = null
     const lm = limitDbfs === null ? '—' : dB1(limitDbfs);
     return `✕ Not started: ${levelDbfs === null ? '—' : (Math.round(levelDbfs * 10) / 10).toFixed(1).replace('-', '−')} dBFS is above ${driver}'s power limit (${lm} dBFS, a quarter of its rated power). Lower the level or that driver's trim to ${lm} dBFS or below. Nothing was played.`;
   }
-  if (code === 'driver-limit-unknown-gain') return `✕ Not started: ${driver} has confirmed power data, but the gain of its amplifier chain is unknown, so einmessen can't tell how much power a test level means. Remove the confirmation to play it with the level cap only, or run the chain check.`;
+  if (code === 'driver-limit-unknown-gain') return noReferenceText(driver);   // v1.82
   if (code === 'driver-limit-stop') return `ⓘ Limited to ${limitDbfs === null ? '—' : dB1(limitDbfs)} dBFS by ${driver}'s power rating.`;   // the level control's stop reason
   return null;
 }

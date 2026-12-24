@@ -64,7 +64,19 @@ const ARM_TEXT = {
 /** ux-spec v1.61 §5.6 (D-056 step (b)): chain attestation and output-gate texts. */
 export const CHAIN_CHECK_WHY = 'Above −35 dBFS, each start needs a fresh chain check: look at your amplifiers and faders, then click “I have just checked the amplifier chain”.';
 export const CHAIN_CHECK_VALID_MS = 60000;
+/** ux-spec v1.85 §5.6: reason lines appended to the chain-check texts (details.reasons / reasons). */
+const CHAIN_REASON_TEXT = {
+  'chain-routing-not-diagonal': "Reason: the test rig's chain check found that your playback software doesn't send each einmessen output to exactly one hardware output (one goes to two, or two to one). einmessen limits each speaker's power from one gain per output; when an output reaches two speakers, or two outputs reach the same speaker, it can't tell how much power each speaker gets. Route them one to one, nothing doubled, then start again.",
+};
+const chainReasons = (e) => { const r = (e && (e.details?.reasons || e.reasons)) || []; return r.map((x) => CHAIN_REASON_TEXT[x]).filter(Boolean); };
 export function safetyCodeText(code, e = {}, nameOf = null) {
+  if (code === 'chain-attestation-required' || code === 'chain-attestation-lost') {
+    const base = safetyCodeBase(code, e, nameOf), extra = chainReasons(e);
+    return extra.length ? `${base} ${extra.join(' ')}` : base;
+  }
+  return safetyCodeBase(code, e, nameOf);
+}
+function safetyCodeBase(code, e = {}, nameOf = null) {
   if (code === 'driver-limit-below-floor' || code === 'level-above-driver-limit' || code === 'driver-limit-unknown-gain') {   // SAFE-2 (BUG-069, ux-spec §5.6)
     const out = e.details?.out ?? e.out;
     const driver = Number.isInteger(out) ? (nameOf ? nameOf(out) : `output ${out + 1}`) : 'this driver';
@@ -235,15 +247,21 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
   /** The highest global level at which no channel exceeds its ladder-confirmed level (null: no ceiling). */
   function ceilingLevel(trimOf = (o) => (get().session.setup.channels.find((c) => c.out === o) || {}).trimDb || 0) {
     const c = ceilingSource && ceilingSource();
-    if (!c || !c.confirmed) return null;
     let best = null;
-    for (const [o, conf] of Object.entries(c.confirmed)) {
-      if (!Number.isFinite(conf)) continue;
-      const lim = floor1(conf - Math.max(-20, Math.min(0, trimOf(Number(o)))));
-      if (!best || lim < best.level) best = { level: lim, out: Number(o), confirmed: conf };
+    const take = (o, top, kind) => {
+      if (!Number.isFinite(top)) return;
+      const lim = floor1(top - Math.max(-20, Math.min(0, trimOf(Number(o)))));
+      if (!best || lim < best.level) best = { level: lim, out: Number(o), confirmed: top, kind };
+    };
+    if (c && c.confirmed) for (const [o, conf] of Object.entries(c.confirmed)) take(o, conf, 'ladder');
+    // SAFE-2 (architecture §3.1, ux-spec §5.6): the engine's power-limit estimate per output (display/ceiling only)
+    const g = adapter && adapter.governor;
+    if (g && typeof g.driverLimitEstimate === 'function' && get().session) {
+      for (const ch of get().session.setup.channels) { let e = null; try { e = g.driverLimitEstimate(ch.out); } catch { e = null; } if (e && !e.refused && Number.isFinite(e.limitDbfs)) take(ch.out, e.limitDbfs, 'power'); }
     }
     return best;
   }
+  const ceilingText = (ceil) => (ceil.kind === 'power' ? driverLimitText('driver-limit-stop', { driver: nameOfOut(ceil.out), limitDbfs: ceil.confirmed }) : confirmedCeilingText(nameOfOut(ceil.out), ceil.confirmed));
   function channelLevels(outs) {
     const s = get().session, lvl = s.setup.levelDbfsRms;
     const levels = {};
@@ -406,7 +424,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     const ceil = r.level > s.setup.levelDbfsRms ? ceilingLevel() : null;
     if (ceil && r.level > ceil.level + 1e-9) {
       r.level = Math.max(s.setup.levelDbfsRms, ceil.level); r.changed = r.level !== s.setup.levelDbfsRms;
-      r.reason = 'confirmed'; r.reasonText = confirmedCeilingText(nameOfOut(ceil.out), ceil.confirmed);
+      r.reason = 'confirmed'; r.reasonText = ceilingText(ceil);
     }
     if (r.reason) store.set((st) => setIn(st, ['ui', 'levelFlash'], { at: Date.now(), reason: r.reason, ...(r.reasonText ? { text: r.reasonText } : {}) }));
     if (!r.changed) return r;

@@ -580,8 +580,13 @@ function PowerData({ d, topo, commit }) {
   const [pe, setPe] = useState(d.peMaxW ?? '');
   const [z, setZ] = useState(d.zMinOhm ?? '');
   const [err, setErr] = useState(null);
-  const chainGain = (store.get().audio.checked?.chainGainDbByOut || {})[d.out];
-  const lMax = st.state === 'confirmed' ? T.powerLimitDbfs(d, chainGain) : null;
+  const [askRemove, setAskRemove] = useState(false);
+  // architecture §3.1 (frozen): the engine's estimate from the approved reference chain gain (display/ceiling only; the governor guards)
+  const gov = services.audio && services.audio.adapter && services.audio.adapter.governor;
+  const est = gov && typeof gov.driverLimitEstimate === 'function' ? (() => { try { return gov.driverLimitEstimate(d.out); } catch { return null; } })() : null;
+  const referenceSet = !!(est && !est.refused && Number.isFinite(est.limitDbfs));   // { refused } = no reference / below floor
+  const lMax = st.state === 'confirmed' && referenceSet ? est.limitDbfs : null;
+  const cap = store.get().audio.governor?.capDbfs;
   const p = typeof pe === 'number' ? pe : NaN, zz = typeof z === 'number' ? z : NaN;
   const why = T.powerInputWhy(p, zz);
   // IC-2/IC-4 (AD §54), QE rule: the ONE place that binds a 'power' confirmation, on the user's own click; the SAME p and z are bound and committed
@@ -602,8 +607,13 @@ function PowerData({ d, topo, commit }) {
       <${Button} kind="small" tip="term.power-limit" testid=${`power-confirm-${d.name}`} disabled=${why || false} onClick=${confirmPower}>Confirm power data</${Button}>
       ${editing ? html`<${Button} kind="quiet small" tip="ctl.pe-max" value="Closes the fields; nothing changes." onClick=${() => { setEditing(false); setPe(d.peMaxW ?? ''); setZ(d.zMinOhm ?? ''); setErr(null); }}>cancel</${Button}>` : null}
     </span>` : html`<${Button} kind="quiet small" tip="ctl.pe-max" testid=${`power-edit-${d.name}`} onClick=${() => setEditing(true)}>change</${Button}>`}
+    ${(editing || st.state !== 'confirmed') && !referenceSet ? html`<span class="small warn-text" data-testid=${`power-confirm-blocks-${d.name}`}>${T.POWER_CONFIRM_BLOCKS}</span>` : null}
     <span class=${`small ${st.state === 'confirmed' ? 'ok-text' : st.state === 'none' ? 'dim' : 'warn-text'}`} data-tip="term.power-limit" tabindex="0" data-testid=${`power-state-${d.name}`}>${T.powerStateText(st, d)}</span>
-    ${st.state === 'confirmed' ? html`<span class="small dim" data-tip="term.power-limit" tabindex="0" data-testid=${`power-limit-${d.name}`}>${T.powerLimitText(lMax)}</span>` : null}
+    ${st.state !== 'none' ? html`<span class=${`small ${st.state === 'confirmed' && lMax === null ? 'warn-text' : 'dim'}`} data-tip="term.power-limit" tabindex="0" data-testid=${`power-limit-${d.name}`}>${st.state === 'confirmed' && est && est.refused === 'driver-limit-below-floor' ? T.driverLimitText('driver-limit-below-floor', { driver: d.name }) : T.powerLimitText(lMax, st.state, { cap, driver: d.name })}</span>` : null}
+    ${st.state !== 'none' && !askRemove ? html`<${Button} kind="quiet small" tip="term.power-limit" testid=${`power-remove-${d.name}`} onClick=${() => setAskRemove(true)}>Remove power data</${Button}>` : null}
+    ${askRemove ? html`<span class="small" role="group" aria-label="Confirm removal" data-testid=${`power-remove-confirm-${d.name}`}>Removes ${d.name}'s rated power and impedance. It then plays with the level cap only.
+      <${Button} kind="small danger" tip="term.power-limit" testid=${`power-remove-yes-${d.name}`} onClick=${() => { setAskRemove(false); setPe(''); setZ(''); setEditing(false); commit(T.setPowerData(topo, d.id, { peMaxW: null, zMinOhm: null }, null), `remove power data of ${d.name}`); }}>Remove power data</${Button}>
+      <${Button} kind="quiet small" tip="ctl.dismiss" onClick=${() => setAskRemove(false)}>Cancel</${Button}></span>` : null}
     ${warnings.map((w) => html`<span class="small warn-text" data-testid=${`power-warn-${d.name}`}>${w}</span>`)}
     ${err ? html`<span class="small warn-text" role="status">${err}</span>` : null}
   </span>`;

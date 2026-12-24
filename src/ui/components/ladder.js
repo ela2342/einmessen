@@ -8,7 +8,7 @@ import { Button } from './ui.js';
 import { StartButton } from './safety.js';
 import { num, hhmm, clock } from '../format.js';
 import { chClass } from '../state/selectors.js';
-import { ladderVerdictText, referenceResetText, ladderWarningText } from '../services/ladder.js';
+import { ladderVerdictText, referenceResetText, ladderWarningText, ladderLimitedText } from '../services/ladder.js';
 
 /** Ladder validity for the current setup (async engine check), re-evaluated when anything it depends on changes. */
 export function useLadderStatus() {
@@ -126,7 +126,9 @@ export function LadderBlock() {
       ${chans.filter((c) => lad.result.channels[c.out]).map((c) => {
         const vr = lad.result.channels[c.out], v = ladderVerdictText(vr);
         const full = !v ? undefined : v.ok ? `In-band level at the top hold minus the room noise: ${num(vr.marginDb, 1)} dB (measured).` : lad.error && lad.error.channel === c.out ? `${lad.error.text} (${vr.verdict})` : vr.verdict;
+        const lim = ladderLimitedText(vr, c.name);
         return html`<li key=${c.out}><span class=${`chip ch ${chClass(c.role, c)}`}>${c.name}</span>
+          ${lim ? html`<span class="dim" data-tip="term.power-limit" tabindex="0" data-testid=${`ladder-limited-${c.out}`}>${lim}</span>` : null}
           ${v ? html`<span class=${v.ok ? 'ok' : 'err'} data-tip="term.expected-level" tabindex="0" data-tip-value=${sourceLine('ladderVerdict', { value: full })} data-testid=${`ladder-verdict-${c.out}`}>${v.text}</span>` : null}
           <${AmpGainNote} out=${c.out} name=${c.name} lad=${lad} armed=${armed} /></li>`;
       })}</ul>` : null}

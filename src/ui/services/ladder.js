@@ -3,6 +3,7 @@
 // (session.setup.levelLadder) and checked for staleness by the engine (expectedMicDbfs → 'ladder-stale').
 // Output goes through the audio service as an external playback, so STOP/Esc/hidden tab abort it like any other.
 import { REPORT_LINE } from '../report.js';   // ux-spec §3.10 (10)
+import { driverLimitText } from '../state/topology.js';   // SAFE-2 texts
 
 const STEP_S = 2, GAP_S = 0.5, LEAD_S = 0.3, AMBIENT_S = 1;
 
@@ -81,6 +82,8 @@ export function ladderAbortText(fail, nameOf = (o) => `output ${o + 1}`, { lastL
       text = '✕ Stopped: the audio session changed during the ladder. Repeat it.'; break;
     case 'aborted':
       text = '✕ Level ladder stopped. Nothing else plays; repeat it when ready.'; break;
+    case 'driver-limit-unknown-gain': case 'driver-limit-below-floor': case 'level-above-driver-limit':   // SAFE-2 (architecture §3.1, ux-spec §5.6)
+      text = driverLimitText(fail.code, { driver, limitDbfs: Number.isFinite(fail.limitDbfs) ? fail.limitDbfs : Number.isFinite(fail.details?.limitDbfs) ? fail.details.limitDbfs : null, levelDbfs: lv }); break;
     default:
       text = `✕ Level ladder stopped on ${driver}${atLevel} (${fail.code || 'error'}). Repeat it; if it happens again, keep the session file.`;
   }
@@ -489,4 +492,12 @@ export function ladderHandleFor(cur, out, ch, raw) {
   const was = cur.summary.channels[out];
   if (!ch || (ch.stimulusHpHz ?? null) !== (was.stimulusHpHz ?? null) || (was.kind && ch.kind !== was.kind)) return null;
   return cur.handle;
+}
+
+/** ux-spec v1.84 §5.6: a ladder top lowered by the driver's power limit (channels[out].limitedBy), or null. */
+export function ladderLimitedText(ch, driver) {
+  const lb = ch && ch.limitedBy;
+  if (!lb || lb.code !== 'driver-limit-estimate' || !Number.isFinite(lb.limitDbfs)) return null;
+  const l = (Math.floor(lb.limitDbfs * 10 + 1e-9) / 10).toFixed(1).replace('-', '−');   // a limit is shown rounded down
+  return `ⓘ ${driver} went only up to ${l} dBFS: its power limit (a quarter of its rated power, from the approved reference chain).`;
 }

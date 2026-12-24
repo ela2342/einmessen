@@ -103,3 +103,17 @@ test('confirmedLevelProposal never plays a channel above its confirmed level (ro
     for (const o of [0, 1, 2]) { assert.ok(eff(p, o) <= conf[o] + 1e-9, `out ${o}: ${eff(p, o)} > ${conf[o]}`); assert.ok(p.trims[o] <= 0 && p.trims[o] >= -20); }
   }
 });
+
+test('SAFE-2 (architecture §3.1): ladder refusals for power data map to the ux-spec §5.6 texts', async () => {
+  const { ladderAbortText } = await import('../../../src/ui/services/ladder.js');
+  const nameOf = () => 'Top L High';
+  assert.match(ladderAbortText({ code: 'driver-limit-unknown-gain', channel: 1 }, nameOf).text, /^✕ Doesn't play: Top L High has confirmed power data, but the approved reference chain gain isn't set yet\./);
+  assert.match(ladderAbortText({ code: 'driver-limit-below-floor', channel: 1 }, nameOf).text, /too much for Top L High\./);
+});
+
+test('ux-spec v1.84 §5.6: a ladder top lowered by the power limit says so per driver (rounded down)', async () => {
+  const { ladderLimitedText } = await import('../../../src/ui/services/ladder.js');
+  assert.equal(ladderLimitedText({ limitedBy: { code: 'driver-limit-estimate', limitDbfs: -27.25 } }, 'Top L High'),
+    'ⓘ Top L High went only up to −27.3 dBFS: its power limit (a quarter of its rated power, from the approved reference chain).');
+  assert.equal(ladderLimitedText({}, 'x'), null);
+});

@@ -35,6 +35,8 @@ export async function createEngineBridge(eng, kind, opts = {}) {
       verifyRouting: (inputId) => (typeof gov.verifyRouting === 'function' ? gov.verifyRouting(inputId) : null),
       disarm(reason) { gov.disarm(reason); },
       // D-056 step (b): the level above which a start needs a fresh chain attestation (the operator GO goes to raw.governor)
+      /** SAFE-2 (architecture §3.1): the engine's power-limit estimate for an output, or null (display/ceiling only). */
+      driverLimitEstimate: (out) => (typeof gov.driverLimitEstimate === 'function' ? gov.driverLimitEstimate(out) : null),
       get attestationAboveDbfsRms() { return Number.isFinite(gov.attestationAboveDbfsRms) ? gov.attestationAboveDbfsRms : (policy.attestationAboveDbfsRms ?? -35); },
       check(req) {
         if (!info) return Object.assign(new Error('Audio is not open.'), { code: 'not-open' });
