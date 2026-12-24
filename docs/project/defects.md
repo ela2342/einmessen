@@ -1178,3 +1178,74 @@ Critical and high defects block DoD.
 
 **Verified:** Advocatus Diaboli (`docs/challenges.md` section 55): resolved by construction; `safe2-v163-qe` passes 7/7 including the formerly parked test. SAFE-2 constant-only is AD-signed.
 
+## BUG-071: After a watchdog trip, "Repeat level ladder" stays enabled while the governor is disarmed; the watchdog banner is stale (2026-12-24)
+
+**Severity:** medium (usability during live; fail-safe)
+**Status:** open
+**Found in:** Setup level ladder controls and stop banners (worker-ui)
+**Affects:** US-002 (safety UI, live use)
+**Found by:** quality-engineer, live session 2026-12-24 (details in `tests/reports/live-2026-12-24-d057-ladder.md`, local)
+**Owner:** worker-ui
+
+**Description:** The watchdog disarmed at 12:26:05 and the safety check reset (checked null), but the ladder button stayed enabled with no disabled reason. The owner's click did nothing visible ("looks like a lockup"); the way out was to run the safety check again. After run 3 (ladder-nonlinear), `audio.stopReason` was still 'watchdog' with run 2's `stoppedAt`, and the watchdog banner was still or again shown. Also: the ladder button label read "-50 -> up to -45" while the level was -20 dBFS (and the ladder ramped to -20).
+
+**Expected:** while disarmed, the ladder button is disabled with "Run the safety check again (output was disabled by ...)"; stale stop banners and state are cleared when a new run starts; the label shows the real planned top.
+
+## BUG-072: E-70c classifies low-SNR ladder steps as 'ladder-nonlinear' / 'sudden-onset' instead of a "too quiet" verdict (2026-12-24)
+
+**Severity:** medium (wrong verdict; fail-safe)
+**Status:** open
+**Found in:** E-70c ladder checks (worker-engine; the AE for the rule)
+**Affects:** US-001 (level ladder, live use)
+**Found by:** quality-engineer, live session 2026-12-24 (`tests/reports/live-2026-12-24-d057-ladder.md`, local)
+**Owner:** worker-engine (the AE decides the rule and the code)
+
+**Description:** Run 3: "+2.7 dB of gain gave 0.4 dB at the mic", with gainDb -40.3 (energy), i.e. about 2 dB over the room; cInDb -80.7 (coherent in-band, below the room's broadband level); slopeCheck 'energy'. The idle broadband room level swung -64...-83 dBFS within 1.5 s (LF-dominated). LAS rose +11.7 dB while broadband rose +5 dB at -36 dBFS output. Runs 1 and 2 gave 'sudden-onset' at in-band -93 / -92 dBFS at the -50 dBFS hold.
+
+**Expected (per D-060; the fix is in einmessen, not in the owner's setup):** low SNR before coherent presence must not produce any stop. The ladder keeps ramping under the electrical safety layer, judges only after presence, and reports a low margin plainly if presence comes late. "Move the mic closer" is not the prescribed remedy.
+
+**Related, not yet a defect:** H2, a capture-worklet lag feeding the watchdog; a bench check was proposed to worker-engine. It is filed only once measured.
+
+## BUG-073: Unit tier red once and green on re-run, no reproducible test name (2026-12-24)
+
+**Severity:** low
+**Status:** open (cause named: virtual-clock timing under load; test hardening pending)
+**Found in:** unit tier (test unknown)
+**Affects:** test reliability (a flake is a defect per test plan section 1)
+**Found by:** Advocatus Diaboli (about 12:1x), the change manager (at load about 37) and worker-ui (11:54), via team-lead
+**Owner:** QE (when it recurs: find the load-sensitive test)
+
+**Description:** The unit tier was red once and green on re-run, seen three times by three agents, with no reproducible test name.
+
+**Candidates (worker-engine):** the timing tests "interim BUG-016" and "livetf Extend". They failed at a machine load of 27-33 and pass alone, 28 of 28. Not yet confirmed as the red tests behind the three sightings.
+
+**Confirmed (QE, from `tests/reports/flakes.log`, 12:20 UTC):** the red tests are `tests/unit/engine/interim.test.js:124` (BUG-016) and `tests/unit/engine/livetf.test.js:296` (CC-2 Extend): virtual-clock timing under load. Fix direction: make both independent of load (as for BUG-034 and BUG-066).
+
+## BUG-074: tests/py/test_serve_telemetry: connection reset in the serial py tier (2026-12-24)
+
+**Severity:** low
+**Status:** fixed (test-side)
+**Found in:** `tests/py/test_serve_telemetry` (serial py tier); passes 6 of 6 alone
+**Affects:** test reliability
+**Found by:** worker-engine (about 12:00), via team-lead
+**Owner:** QE
+
+**Description:** A connection reset occurred in the serial py tier; the test passes 6 of 6 when run alone.
+
+**Fix:** the QE, test-side: for the oversized body, 413 or a connection reset is accepted; 3 runs in a row pass.
+
+## BUG-075: Measurement watchdog rule (c) takes its expectation from the ladder's room-dominated broadband P_c (2026-12-24)
+
+**Severity:** medium (a false trip is fail-safe; the follow-up is not for today's run)
+**Status:** open (decision: not for today's run; the next fix after it; needs AD review because it touches the watchdog)
+**Found in:** measurement watchdog rule (c), expectation from the ladder (worker-engine; the AE proposes the rule)
+**Affects:** US-001 (live measurement; false trips)
+**Found by:** AE / team-lead
+**Owner:** worker-engine (AE rule, AD review)
+
+**Description:** Watchdog rule (c) for a measurement takes its expectation from the ladder's broadband P_c. That value is room-dominated when the margin m is below +10 dB, so a room swing (+20 dB, as in run 2) can false-trip a measurement.
+
+**AE proposal:** expectation = max(P_c, room p95) + 10 dB, with the absolute limits unchanged.
+
+**Note:** if today's measurement false-trips, link it to this defect.
+

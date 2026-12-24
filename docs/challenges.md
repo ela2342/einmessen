@@ -1839,3 +1839,123 @@ Low items:
   - (iii) no diff in the governor, gate, watchdog or webaudio;
   - (iv) all tiers pass.
   L2 room transients can still false-trip via (c) until the full E-70e lands. That costs availability only.
+- **§68 (iii) basis (team-lead):** compare the diff against HEAD a4d3bae. gate-worklet.js and webaudio.js are already dirty from the D-059 telemetry probe (§69). worker-engine must attribute each hunk in those files to telemetry or to step 1, and step 1 must have **none** there.
+
+## §70 D-060 / E-70e step 1 code review (/tmp/em/d060.diff: ladder.js + d060.test.js)
+- **R1 / (iii):** the io diff against a4d3bae is **telemetry only** (§69: gate-worklet probe `measuredDb`, sim/webaudio `telemetryProbe`). There are no step-1 hunks in the governor, gate, watchdog or webaudio ✓. d060.test.js has a scope test as well.
+- **R2:** watchdog (c) is unchanged, so EE-1 is moot for step 1 ✓.
+- **Logic ✓:**
+  - presence is checked on every check, with 2 consecutive needed;
+  - before presence there are no onset, slope, identity or early-stop verdicts;
+  - every reference window lies at or after `presFrom`;
+  - no-signal at −35 at the window end, and at the top for ramps ending below −35;
+  - the coherent onset and slope use the e(Z) tolerance, with no verdict below Z 20;
+  - 'lost' is 3 × Z < 9 → a `noisy-room` stop (no hold, so it never rises unchecked after a loss);
+  - the coherent top margin in a noisy room.
+- **R3/R6:** the dead path plus the noisy room → `ladder-no-signal` at −35, with no earlier stop and no onset ✓ (d060).
+- **R4:** E-70c (3) expander/auto-on (silent until −45, then +20 dB) still gives `sudden-onset` ✓ (L3a). d060 shows the nonlinearity after presence is caught ✓.
+- **R8 ✗ (AD re-run: static PASS, unit PASS on the second run, sim FAIL 3):**
+  - e70c-qe (2), dead path, played to −35.00 against the old "≤ −40 + 0.7";
+  - (4), piano + dead path, played to −35.00 against the old bound;
+  - (5) slopeCheck is `'coherent'`, where the test expects `'correlation'`.
+  All three are the **intended** contract change, not regressions: the behaviour is safe, since nothing absent plays above −35 + 0.7. But the QE's tests must be updated:
+  - (2)/(4) → ≤ −35 + 0.7 with code `ladder-no-signal`;
+  - (5) → `'coherent'`.
+  The first unit run had one failure, which passed on re-run. That needs a name (BUG-061 class?).
+- **Open for GO:**
+  - (a) the QE updates e70c-qe (2)/(4)/(5) and the sim tier passes;
+  - (b) an L3b test: a +12 dB chain step while present with Z ≥ 25 → `sudden-onset` (coherent). If d060's nonlinear case already covers a step, say so.
+  With (a) + (b): **GO for the live run.**
+- **§70 re-review of the updated diff (AE fix: coherent onset/slope unconditional; broadband onset and energy slope removed), 12:30 UTC:**
+  - **L3a:** the emergence rule (absent → present at m ≥ +10 within ≤ 3 dB of the last absent check, judged across the ≈ 4 smeared checks; not when present from the first check) plus (c) ✓.
+  - **L3b:**
+    - +12 dB → (c), which is unchanged and fast, or the coherent onset or slope;
+    - +9 dB, below (c) → the coherent onset or slope ✓;
+    - the `settled()` rule (comparisons only on windows wholly after the arrival) is sound: it removes the delay bias and loosens nothing.
+  - sim.js `standby`/`gainStep` are sim-only test hooks ✓.
+  - The io diff against a4d3bae is still telemetry only ✓.
+  - **Re-run:**
+    - **sim PASS** (the QE's e70c-qe was updated: E-70e (2) at −35);
+    - d060 + e70c-qe alone: 19/19 and 10/10;
+    - in the **full unit tier**, d060.test.js:97 (L3b quiet room, the +9 dB case) failed **once** on its message assertion `/coherent/`, at 12:27 in flakes.log. It passes alone. The code check passed, so the run *stopped*, only by another rule (probably the emergence message, which lacks "coherent"). That is a load-dependent detector choice, safe either way. **TS-1 (low):** make the assertion path-agnostic, or explain why emergence fires while already present under load (skipped checks resetting presRun?).
+  - **GO for the live run on this state** (step 1).
+
+## §71 D-059 telemetry poster review (worker-ui: src/ui/services/telemetry.js, app.js, dock.js)
+**OK. Nothing found at high or medium.**
+- **TL-2 ✓:** there is a single `fetchFn('/telemetry', {POST, credentials 'omit', redirect 'error', mode 'same-origin', cache 'no-store'})`, only for http on localhost/127.0.0.1. The static test checks there is one call site, no absolute URL, no other transports, and that the engine never imports it.
+- **TL-1/TL-5 ✓:**
+  - the probe is an empty batch, and the poster turns on only on 2xx;
+  - any failure → off for good, with the queue dropped and the engine source closed;
+  - every path is in try/catch;
+  - `push()` returns nothing, and the only consumer of `state()` is the poster's own service.
+- **TE-3 ✓:** the SLM comes from the dock's already-running `sub.engineLive`, so the poster never starts its own live capture.
+- **Byte and record splitting** matches the serve.py caps.
+- The `?agent=1` label is title/badge only, with no decision use (grep).
+- **TP-1 (low, availability):** the engine source attaches only via the dock live subscription. With no dock live analysis there is no telemetry, even while audio is open. Optionally also attach on audio open.
+- **TP-1 withdrawn (worker-ui):** `app.js` calls `attach(null)` right after audio init, and the dock only upgrades that to `attach(engineLive)` (its cleanup falls back to `attach(null)`). A browser check shows records at ≈ 4/s without the dock. Without the dock, only the LAS/LAF/LCpeak fields are missing. My reading was wrong. No change.
+- **§70 L3b test (worker-engine, ladder.js 13:21 local):**
+  - quiet room, Z ≥ 25: +12 dB → (c) first, classified as sudden-onset; +9 dB → the coherent rules (ladder-nonlinear, because the 3 dB slope sees the partial step first);
+  - the coherent onset now compares with the latest **non-overlapping** window (`h.b ≤ b − CW`, within CW + 2·C), so an abrupt step isn't smeared ✓;
+  - **any stop code is fine** for the +9 case; I don't require 'sudden-onset' specifically;
+  - AD re-run: unit tier PASS;
+  - TS-1 was logged against the earlier test version (its title and regex have changed since), so it is **moot** unless it recurs.
+  (b) is satisfied. GO stands for step 1. The Z-based confirm-gate delta will be reviewed separately.
+- **§70 (a) closed (QE):**
+  - e70c-qe (2)/(4) now assert ladder-no-signal at ≤ −35 + 0.7, and (5) asserts 'coherent';
+  - all four tiers pass serially at 13:28;
+  - the QE's live-like L3a/L3b give sudden-onset and L5 gives no-signal at −35;
+  - the unit flake from my first run is named: interim.test.js:124 (BUG-016) and livetf.test.js:296 (CC-2), both virtual-clock timing under load. Those aren't safety tests on the D-060 path, and the entry goes to the PM.
+  **§70 has no open AD conditions.**
+
+## §72 Prepared points for the sub delta (engine-spec v1.78–v1.80; team-lead focus), before the diff
+- **Noise-only Z in the sub band:** N_eff ≈ 2·B·T_lag ≈ 2·80·1.5 ≈ 240, so the expected maximum ≈ √(2 ln 240) ≈ 3.3σ ≈ 10.5 dB. That is *lower* than the mains ≈ 13 dB. Z 16.5 ≈ 6.7σ is ample, *if* Z is normalised over the band-limited correlation. Required: the EE-2 empirical sub-band distribution (4 s window, LF-rumble room, speaker muted) with p99.9 well below 16.5.
+- **The coarse sub slope:** e(16.5) ≈ 3.2 dB, so ±(2 + 6.4) → [−2.4, +14.4] for ΔG 6.
+  - **What gets through:** a gain step ≤ ~+8 dB inside the comparison span passes the slope. The coherent onset with 4 s windows (ΔG ≈ 2.4 dB over a non-overlapping window) only trips above ≈ +14.8 dB.
+  - **What (c) adds:** it only helps where the sub dominates the broadband level. In an LF-rumble room it may not.
+  - **So** a sub gain step of ≈ +8…+12 dB at low m **can be confirmed undetected**.
+  - **Why it's still safe:**
+    - the sub is electrically bounded far below its rating: the constant 28.28 dB already assumes the amp at full knob, so at the −20 cap it gets ≈ 1.6 W of 1200 W;
+    - REAPER-side steps are caught by the light watch within ≤ 27 s.
+  - **Verdict:** acceptable for the **sub only** as a validity/quality limit, with no safety consequence. It must be stated in the result ("sub linearity checked only coarsely") and never extended to a way with a small Pe_max (tops/mid/high). Condition: the coarse thresholds are keyed to `kind === 'sub'` with a confirmed high Pe_max, or to the sub band, never to a generic noisy-room path.
+- **L3a for the sub:** the 4 s window smears a wake over ≈ 8 checks (≈ 2.4 dB of gain), and a half-filled window underestimates m by up to 3 dB. So the emergence rule (m ≥ +10 within ≤ 3 dB) may miss a wake at m +13…15. Required: a sub L3a sim (a wake at −45 with m +15, LF room) → a stop. If it isn't caught, it is still benign: after the wake the chain is the normal one and the confirmation is at the real gain. That would be a validity limit, documented.
+- **Loud chains at m ≥ +30 skip the slope:** OK. The early stop (CC20-3) confirms at the first m ≥ +30 check anyway, at the lowest sufficient level.
+- **D-056 time limits with 4 s windows:**
+  - the no-signal decision at the window end stays ≤ −35 + 0.7;
+  - HOLD-1's transient bound 0.6·(D + L/2 + 0.5) grows with L = 4 s (≈ +1.5 dB above the decision level before the hold lands). That is within the rule, but the QE's HOLD-1 test needs a sub/4 s case;
+  - the total ladder duration with longer sub windows/holds must stay ≤ maxDurationS 120 / MAX_TOTAL_S 180, including the EE-4 hold budget. Show the numbers.
+
+## §73 Confirm-gate delta review (/tmp/em/v178-179.diff, AE v1.78/v1.79; ladder.js only; AD re-run: unit PASS, sim PASS)
+**OK for safety. Nothing found at high or medium.**
+- **Confirming low-margin chains is safe:**
+  - they measure at ≤ the confirmed level, and level-above-confirmed is unchanged;
+  - the cap, ramp, gate, SAFE-2, the attestation, the absolute mic limits and watchdog (c) are unchanged (ladder.js only).
+- **What a room can hide now, and why it's bounded:**
+  - **Wrong speaker:** identity is required (`identityPassed`), and it is set only after the mismatch check passed with D computable (l.446–452). If D can't be computed, the channel isn't confirmed, which is conservative ✓.
+  - **Mains gain step:** the coherent onset needs ΔG + 6 + 2·e(20) ≈ ΔG + 10.6 dB, and the slope over 6 dB catches steps above ≈ 6.6 dB (±(2 + 2·2.3)). So a hidden step is ≤ ≈ 6.6 dB. On the tops at −20 that is ≤ ≈ 1.8 W of 7 W, and REAPER-side steps are also caught by the light watch ✓.
+  - **Sub:** slope ±8.4 and onset ≈ ΔG + 12.4, so steps up to ≈ 8 dB are hidden (§72). The sub's electrical margin is huge (≈ 1.6 W of 1200 W at the cap, with the full-knob constant). The coarse thresholds are keyed to `kind === 'sub'` only ✓ (my §72 condition).
+  - **Amp wake (L3a):** the emergence rule still needs m ≥ +10, so a wake into m < +10 is not flagged. That is benign: the confirmation is at the real post-wake gain.
+  - **Uncorrelated faults (rattle/distortion):** invisible to the coherent checks. They are a quality issue, not a safety one; the absolute limits still apply.
+- **Time limits:** the programs are unchanged. The 4 s sub window is analysis only. The no-signal decision is still at the window end ≥ −35. The sub's coherent level belongs to a window centre ≈ 1.2 dB below the current level, so m is underestimated, which is conservative.
+
+Low items:
+- **CG-1:** the result/UI text states that the sub's linearity and onset were checked only coarsely (thresholds in `zThresholds`) whenever the sub thresholds were used (my §72 condition).
+- **CG-2:** before the sub's 16.5 dB loses PROVISIONAL, the EE-2 empirical sub-band Z distribution is needed (4 s window, LF-rumble room, speaker muted, p99.9 well below 16.5). Also a sub L3a sim (a wake at −45 into m +15 → a stop, or a documented benign confirm).
+- **CG-3:** the m ≥ +30 slope waiver is marked "PROPOSAL pending the AE". It is safe either way, because the early stop is at the lowest sufficient level. The AE should confirm and the comment should be cleaned.
+- **CG-4 (cosmetic):** the moved comment at the import (`MAX_BLOCKS … // D-059: write-only telemetry`).
+- **§73 addendum (team-lead: duration, the sub at 16.5 final per the AE v1.80):**
+  - **Worst-case sub ladder duration, computed by the AD from the code:** a single-channel step has a preamble of (−20 − (−50))/0.6 = 50 s, plus a pre-hold of 2 s and a fade of 0.05 s, giving ≈ 52.1 s (≤ maxPreambleS 63.0). The program (hold) is 2 s, so the step totals ≈ 54 s against MAX_TOTAL_S 180. The joint step (n = 3, +4.77 dB) has a preamble of ≈ 58 s ≤ 63 ✓.
+  - **This delta can't change those numbers:** durations are fixed at render (provenance), the 4 s window is analysis only, and the governor enforces 63/180 as hard limits.
+  - **The EE-4 20 s hold budget is N/A in step 1:** there is no hold, and 'lost' stops at once with noisy-room. It applies when the full E-70e hold is built.
+  - **The sub at 16.5 is final (AE):** worker-engine should drop "PROVISIONAL" from the comment.
+  - **CG-2 is downgraded from a gate to a follow-up:**
+    - **False presence on a dead sub path:** it would at worst carry the ramp past −35 up to the top. With nothing playing there, that is harmless. The confirm then fails (Z/slope) → chain-too-quiet, or lost → noisy-room.
+    - **A missed sub wake:** benign.
+    - The QE's sub cases (pending worker-engine's Z/ambientInBand in onRamp) still follow.
+  - **GO for the live run on d060.diff + v178-179.diff.**
+- **§73 v1.80 delta (/tmp/em/v178-180.diff), OK:**
+  - **Emergence allowance** is now 3 dB + 0.6·CW (mains 4.2, sub 5.4 dB). This *widens* a stopping detector, so its only risk is false stops (availability). A smooth chain emerges at m ≈ −25 (mains) or ≈ −7 (sub), far below +10, so the wider allowance can't false-trigger. The QE §72 sub-wake case now gives sudden-onset ✓.
+  - **onRamp** gains `zDb`, `present`, `coherentDbfs` and `ambientInBandDbfs`, display only. It is the same callback position as before, with `pres` computed first.
+  - **Sub 16.5 final** ✓.
+  - **Durations** match the AD's numbers: 52.05 s preamble + 2 s for a single step; the joint preamble is 60.0 s ≤ 63 ✓.
+  - Tiers pass (worker-engine).
+  **GO stands.** Open low items: CG-1 and CG-3. The emergence widening is also marked "PROPOSAL, AE", so the AE has to confirm it.
