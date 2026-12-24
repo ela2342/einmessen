@@ -64,6 +64,8 @@ READ_ONLY = frozenset({
     # play-state diagnostic only (AD OK 2026-12-24, conditions: never in snapshot()/GO path/watch, writes no file, no transport
     # command): the play cursor and which project tab plays
     "GetPlayPosition", "GetPlayPosition2", "EnumProjects", "GetProjectName", "GetPlayStateEx",
+    # AD §75 P6: last audio/media xrun times — the silent load test of the parallel light check (and optional watch logging)
+    "GetUnderrunTime",
 })
 DIAGNOSTIC_ONLY = frozenset({"GetPlayPosition", "GetPlayPosition2", "EnumProjects", "GetProjectName", "GetPlayStateEx"})
 MONITOR_FX = 0x1000000                   # TrackFX_* index offset for monitoring FX (master only; not in the project chunk)
@@ -217,6 +219,66 @@ def light_snapshot(r):
          "master": light_track(r, m, master=True),
          "tracks": [light_track(r, r.call("GetTrack", 0, i)) for i in range(int(r.call("CountTracks", 0)))]}
     return s
+
+
+# AD §75 (2026-12-24): every REAPER call costs one main-loop cycle per connection (≈ 30–60 ms), so the light set is read over
+# LIGHT_K parallel read-only connections, partitioned by track (P2). Same calls, same fields, same whitelist per call; one wall
+# clock deadline for the whole check (P1): a deadline expiry, an exception or a hang in any connection → Unreadable (NO-GO
+# chain-unreadable), all sockets closed, never a partial snapshot. The FULL check stays sequential (P4).
+LIGHT_K = 4
+LIGHT_DEADLINE_S = 12.0
+
+
+def light_snapshot_parallel(first, factory=None, k=None, deadline_s=None):
+    """The light snapshot (identical structure to light_snapshot) over k connections: `first` (already open) plus k − 1 from
+    factory(). Reads play state first: if REAPER isn't stopped, nothing else is read (P5; run_check then says NO-GO)."""
+    import concurrent.futures as cf
+    k = LIGHT_K if k is None else k
+    deadline_s = LIGHT_DEADLINE_S if deadline_s is None else deadline_s
+    factory = factory or ReadOnlyReaper
+    t_end = time.monotonic() + deadline_s
+    play = first.call("GetPlayState")
+    s = {"takenAt": datetime.datetime.now().astimezone().isoformat(timespec="seconds"), "playState": play}
+    if play != 0:                                                   # P5: parallel reads only ever hit a stopped REAPER
+        s.update(audioDevice=None, master=None, tracks=None)
+        return s
+    s["audioDevice"] = {key: _out(first.call("GetAudioDeviceInfo", key, "", 512), 2) for key in AUDIO_INFO}
+    n = int(first.call("CountTracks", 0))
+    handles = [first.call("GetTrack", 0, i) for i in range(n)]
+    master = first.call("GetMasterTrack", 0)
+    conns = [first]
+    pool = None
+    try:
+        for _ in range(max(0, min(k, n + 1) - 1)):
+            conns.append(factory())
+        groups = [[] for _ in conns]                               # P2: a track's reads all on one connection
+        groups[0].append(("master", master))
+        for i, h in enumerate(handles):
+            groups[(i + 1) % len(conns)].append((i, h))
+        def work(c, items):
+            return [(key, light_track(c, h, master=(key == "master"))) for key, h in items]
+        pool = cf.ThreadPoolExecutor(max_workers=len(conns))
+        futs = [pool.submit(work, c, g) for c, g in zip(conns, groups) if g]
+        done, pending = cf.wait(futs, timeout=max(0.0, t_end - time.monotonic()))
+        if pending:
+            raise Unreadable(f"light check exceeded its {deadline_s:.0f} s deadline ({len(pending)} connection(s) still reading)")
+        out = {}
+        for f in done:
+            for key, t in f.result():                              # re-raises a thread's exception → Unreadable path
+                out[key] = t
+        if len(out) != n + 1:
+            raise Unreadable("light check incomplete")
+        s["master"] = out["master"]
+        s["tracks"] = [out[i] for i in range(n)]
+        return s
+    finally:
+        for c in conns[1:]:                                        # `first` is closed by the caller
+            try:
+                c.close()
+            except Exception:
+                pass
+        if pool is not None:
+            pool.shutdown(wait=False, cancel_futures=True)
 
 
 def light_view(snap):
@@ -404,7 +466,8 @@ def selftest():
         raise AssertionError(f"whitelist accepted {n!r}")
     for n in READ_ONLY:
         check_name(n)
-    assert len(READ_ONLY) == 29 and len(bad) == 13, (len(READ_ONLY), len(bad))
+    assert len(READ_ONLY) == 30 and len(bad) == 13, (len(READ_ONLY), len(bad))
+    assert 1 <= LIGHT_K <= 8 and 0 < LIGHT_DEADLINE_S <= 12, (LIGHT_K, LIGHT_DEADLINE_S)   # AD §75 P1/P4
     # AD (diagnostic getters): never used by snapshot() / the GO path / the watch
     import inspect
     for fn in (snapshot, light_snapshot, track_snapshot, light_track, fx_snapshot, channel_names, run_check, _check, watch, write_go, write_nogo):
@@ -578,7 +641,7 @@ def _check(light):
     try:
         r = ReadOnlyReaper()
         try:
-            cur = light_snapshot(r) if light else snapshot(r)
+            cur = light_snapshot_parallel(r) if light else snapshot(r)   # AD §75: light = parallel, full = sequential
         finally:
             r.close()
     except Exception as e:                                 # can't read → no sound (CLAUDE.md)

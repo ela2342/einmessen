@@ -205,6 +205,80 @@ class Snapshot(unittest.TestCase):
         self.assertEqual(codes, [0, 0, 1])
         self.assertNoGo("chain-differs-from-reference", "a light NO-GO replaces even a fresh full GO")
 
+    # ---- AD §75 P1–P5: the light check over LIGHT_K parallel read-only connections
+    def test_p2_parallel_light_snapshot_equals_the_sequential_one(self):
+        seq = cs.light_snapshot(FakeReaper())
+        fake = FakeReaper()
+        par = cs.light_snapshot_parallel(fake, factory=lambda: fake, k=4)
+        strip = lambda x: {kk: v for kk, v in x.items() if kk != "takenAt"}
+        self.assertEqual(strip(par), strip(seq), "identical structure and values")
+        self.assertEqual(cs.diff(seq, par), [], "and no difference by the diff itself")
+        # same calls (AD evidence): the parallel path issues exactly the sequential call multiset
+        a, b = FakeReaper(), FakeReaper()
+        cs.light_snapshot(a); cs.light_snapshot_parallel(b, factory=lambda: b, k=4)
+        import collections
+        self.assertEqual(collections.Counter(n for n, _ in a.calls), collections.Counter(n for n, _ in b.calls), "same call counts per function")
+
+    def test_p1_p3_a_failing_or_hanging_connection_is_no_go_within_the_deadline(self):
+        import time
+        class Failing(FakeReaper):
+            def call(self, name, *args):
+                if name == "GetTrackSendInfo_Value": raise ConnectionError("gone")
+                return super().call(name, *args)
+        class Hanging(FakeReaper):
+            def call(self, name, *args):
+                if name == "TrackFX_GetEnabled": time.sleep(2.5)
+                return super().call(name, *args)
+        for name, cls in (("failing", Failing), ("hanging", Hanging)):
+            good = FakeReaper()
+            def ref_then(fake):     # take the reference with a working fake, then check with the bad one
+                return fake
+            old = (cs.LIGHT_DEADLINE_S,)
+            cs.LIGHT_DEADLINE_S = 1.0
+            try:
+                holder = {"f": good}
+                bad = cls()
+                t0 = time.monotonic()
+                codes, _ = self.run_main(_Switch(holder), "--reference", lambda _: holder.__setitem__("f", bad), "--check --light")
+                took = time.monotonic() - t0
+            finally:
+                (cs.LIGHT_DEADLINE_S,) = old
+            self.assertEqual(codes[-1], 2, f"{name}: can't read → exit 2")
+            self.assertNoGo("chain-unreadable", name)
+            if name == "hanging":
+                self.assertLess(took, 2.4 + 1.0, f"hanging: NO-GO within the deadline, not after the hang ({took:.1f} s)")
+
+    def test_p5_a_playing_reaper_gets_no_parallel_reads(self):
+        fake = FakeReaper(play=1)
+        s = cs.light_snapshot_parallel(fake, factory=lambda: self.fail("no extra connection while playing"), k=4)
+        self.assertEqual(s["playState"], 1)
+        self.assertEqual([n for n, _ in fake.calls], ["GetPlayState"], "only the play state was read")
+        class Playing(FakeReaper):
+            def __init__(self): super().__init__(play=1)
+        holder = {"f": FakeReaper()}
+        codes, _ = self.run_main(_Switch(holder), "--reference", lambda _: holder.__setitem__("f", Playing()), "--check --light")
+        self.assertEqual(codes[-1], 1); self.assertNoGo("chain-not-stopped")
+
+    def test_ad75_main_mix_unmuted_or_raised_is_no_go(self):
+        # AD §75 evidence: a muted, off-path track (like Main Mix) unmuted, or its fader raised → light NO-GO
+        # a 4th track like Main Mix: no record input (off the einmessen paths while muted), muted in the reference
+        for field, value in (("B_MUTE", 0.0), ("D_VOL", 0.9)):
+            class Changed(FakeReaper):
+                changed = False
+                def call(self, name, *args):
+                    if name == "CountTracks": cs.check_name(name); return 4
+                    if name == "GetMediaTrackInfo_Value" and self._idx(args[0]) == 3:
+                        cs.check_name(name)
+                        if args[1] == "I_RECINPUT": return -1.0
+                        if self.changed and args[1] == field: return value
+                        if args[1] == "B_MUTE": return 1.0
+                    if name == "GetTrackNumSends" and self._idx(args[0]) == 3: cs.check_name(name); return 0
+                    return super().call(name, *args)
+            def change(f): f.changed = True
+            codes, _ = self.run_main(Changed(), "--reference", "--check --light", change, "--check --light")
+            self.assertEqual(codes, [0, 0, 1], f"{field}: light GO before, NO-GO after")
+            self.assertNoGo("chain-differs-from-reference", field)
+
     def test_light_check_sees_a_reroute(self):
         # AD §56 RD-1: the Sub's HW out moved onto USBStreamer 1 (the tops) mid-session → the next LIGHT check is a NO-GO
         class Moved(FakeReaper):
@@ -324,11 +398,11 @@ class Snapshot(unittest.TestCase):
             self.skipTest("no chain_reference.json yet (D-057 pending)")
         with open(REAL_REFERENCE, "rb") as fh:
             b = fh.read()
-        archived = os.path.join(os.path.dirname(REAL_REFERENCE), "chain_reference.2026-12-22.json")
-        if os.path.exists(archived):
+        import glob
+        for archived in glob.glob(os.path.join(os.path.dirname(REAL_REFERENCE), "chain_reference.*.json")):
             with open(archived, "rb") as fh:
                 if cs.approved_reference_sha() == cs._sha(fh.read()):
-                    self.skipTest("D-057 owner approval pending: chainReferenceSha still names the archived 2026-12-22 reference "
+                    self.skipTest(f"owner approval pending: chainReferenceSha still names the archived {os.path.basename(archived)} "
                                   f"(new reference sha {cs._sha(b)[:12]}…); set it AND chainReferenceGainDbByOut from the new file together")
         self.assertEqual(cs.approved_reference_sha(), cs._sha(b), "chainReferenceSha ≠ sha256(chain_reference.json)")
         with open(cs.POLICY_JS, encoding="utf-8") as fh:
