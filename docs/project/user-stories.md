@@ -167,6 +167,7 @@ Reference: `~/hacks/rew-api/scripts/design_fir.py`, method in `~/hacks/rew-api/d
 - [ ] Mic calibration file loading (REW/miniDSP format) (built, verification open: REW format verified (cal_plus3.txt, passes 2/4); miniDSP format worker-tested only)
 - [x] Arbitrary filter lengths exportable (D-005) (verified: 57,600 / 33,696 / 2^17 taps)
 - [x] Export states explicitly which gains it carries and which the playback system provides (AD S-5), stated generically, D-032; e.g. in the owner setup sub +6 dB because REAPER averages L+R at the mono output; shared drivers: how the inputs are summed (verified: meta gains carriedByFiles / playbackMustProvide (passes 1/4))
+- [ ] Low (worker-ui): the session export has an option that leaves out all raw recordings (architecture section 6 allows it; the UI has no option yet)
 
 **DoD:**
 - [ ] Code written

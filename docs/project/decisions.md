@@ -513,6 +513,14 @@ recorded decisions and sensible defaults (each documented as a decision).
 
 **Amendment 2 (owner, same day): the reference reader.** "Imagine you hired a smart 18 year old as your new assistant. Everything must be discoverable. No gatekeeping by jargon allowed." Every text in the product (tooltips, labels, messages, errors, warnings, dialogs, guides, export READMEs) is written so that a smart 18-year-old without an audio background can understand it and find their way: no unexplained jargon anywhere, every term reachable with one hover/click, and every state saying what to do next. The UX specialist uses this persona as the review standard for D-054 and for all future texts.
 
+**Status (2026-12-24):** delivered from the team side in ux-spec v1.70, pending the owner's own review:
+- 361 glossary entries in 12 groups, each fact-checked by the AE and behaviour-checked by worker-ui;
+- zero failures in the QE's content rule;
+- UI_TIPS empty and the KNOWN list empty after the v1.69 sync;
+- every displayed value mapped to a tooltip (§3.9.2), with source lines (§3.9.1);
+- the 12 "18-year-old gets stuck" gaps covered (§3.10).
+Features not yet built are labelled "planned" in their texts. The live frame counter now shows the engine's count of whole periods in the average (worker-ui, v1.70 sync). Still open: a few values with no element or §3.9.1 row yet (Analyze plot readout, dock SPL/spectrum source lines, Sens Factor, ladder chip expiry). New texts keep following this standard.
+
 ## D-055: Owner accepts REAPER Tops +0.65 dB above the reference for this live session (2026-12-23 evening)
 
 **Context:** in the live run, the ladder on Main L was silent at −50…−45 dBFS and jumped ~20 dB at −43 (watchdog trip, twice). The owner raised the REAPER faders: Tops D_VOL 0.04921 (+0.65 dB above the D-018 reference 0.04564), Sub 0.04869 (−0.09 dB, at the reference); everything else unchanged. The chain check correctly said NO-GO.

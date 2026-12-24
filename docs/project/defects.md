@@ -1129,3 +1129,27 @@ Critical and high defects block DoD.
 
 **Description:** The live TF sim test timed out once under load and passed on re-run.
 
+## BUG-068: An imported session shows only "not confirmed", without the reason that it comes from a file (AD IC-2) (2026-12-24)
+
+**Severity:** low (fail-safe functional gap)
+**Status:** open
+**Found in:** session import and the re-confirm prompt (worker-ui + UX)
+**Affects:** US-005 (import), US-002 (safety messages)
+**Found by:** Advocatus Diaboli (`docs/challenges.md` section 54, IC-1..IC-4 sign-off), via team-lead
+**Owner:** worker-ui (with the UX specialist for the text)
+
+**Description:** An imported session shows only "not confirmed", without the reason that the session comes from a file.
+
+**Fix:** a small flag set on import, so the UX's re-confirm prompt can name the reason.
+
+## BUG-069: No UI to enter and confirm a driver's power data (peMaxW, zMinOhm) for SAFE-2 (AD IC-2) (2026-12-24)
+
+**Severity:** low (fail-safe functional gap)
+**Status:** open
+**Found in:** routing editor / speaker builder (worker-ui, texts with the AE)
+**Affects:** US-002 (routing editor), US-001 (safety: SAFE-2, D-058)
+**Found by:** Advocatus Diaboli (`docs/challenges.md` section 54), via team-lead
+**Owner:** worker-ui (texts with the AE)
+
+**Description:** There is no UI to enter and confirm a driver's power data (`peMaxW`, `zMinOhm`) for SAFE-2, so the per-driver limit can never be confirmed and only the -20 dBFS cap applies. This is fail-safe and not needed for the owner's next session, because the tops' L_max of -15.1 dBFS is above the cap.
+
