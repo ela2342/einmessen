@@ -120,6 +120,20 @@ def _resolve_cal(params, mic_cal):
     return mic_cal
 
 
+ROLLOFF_FIT_FACTOR, ROLLOFF_TOP_FACTOR, ROLLOFF_MAX_F6_HZ = 0.93, 1.36, 60.0     # design-spec F-30a
+
+
+def _f6_lo(plan, d, smoothed_power, grid, band_info, valid_from):
+    """f6_lo of driver d (F-81/F-81c) on the bias-free 1/3-oct power (F-89b): from the derived bands if computed, else on
+    the preliminary edges (open low edge → the F-81c core search)."""
+    info = band_info.get(d, {})
+    if "f6Hz" in info:
+        return info["f6Hz"][0]
+    lo, hi = band_rules._prelim(plan.edge(d, "low"), plan.edge(d, "high"))
+    return band_rules.f6_points(db_pow(smoothed_power(d, 1 / 3)), grid.fl, lo, hi, valid_from.get(d),
+                                open_low=plan.edge(d, "low") is None)[1]
+
+
 def _check_fixed_options(params):
     cp, pc, al = params["correction"], params["phaseCorrection"], params["alignment"]
     for name, val, ok in (("correction.phase", cp["phase"], "minimum"),
@@ -127,10 +141,10 @@ def _check_fixed_options(params):
                           ("correction.boxcarPad", cp.get("boxcarPad", "edge"), "edge"),
                           ("phaseCorrection.appliesTo", pc.get("appliesTo", "all"), "all"),
                           ("alignment.positionWeights", al.get("positionWeights", "equal"), "equal"),
-                          ("crossover.type", params["crossover"]["type"], "lr")):
+                          ("crossover.type", (params.get("crossover") or {}).get("type", "lr"), "lr")):
         if val != ok:
             raise ValueError(f"{name}: {val!r} (only {ok!r} in v1)")
-    if params["crossover"].get("phase", "zero") not in ("zero", "minimum"):
+    if (params.get("crossover") or {}).get("phase", "zero") not in ("zero", "minimum"):
         raise ValueError(f"crossover.phase: {params['crossover'].get('phase')!r} ('zero' | 'minimum')")
     if al.get("negativeDelay", "advance-sub") not in ("advance-sub", "delay-mains"):
         raise ValueError(f"alignment.negativeDelay: {al.get('negativeDelay')!r} ('advance-sub' | 'delay-mains')")
@@ -187,7 +201,7 @@ def analyse(measurements, params, mic_cal=None, cache=None):
     cache: optional dict kept by the caller for one fixed (measurements, mic_cal) pair; windowed spectra are reused
     across runs whose FFT size, sample rate, IR window and calibration agree."""
     ms, sr, used_unv, excl_unv, invalid = _select(measurements, params)
-    plan = topology.resolve(params)
+    plan = topology.resolve(params, ms)
     _check_fixed_options(params)
     cal = _resolve_cal(params, mic_cal)
     grid = make_grid(params, sr)
@@ -289,6 +303,7 @@ def analyse(measurements, params, mic_cal=None, cache=None):
                              f"({', '.join(comp['drivers'])}); at least one must set the target level")
         L0c = min(levels[d] for d in counted)                               # F-82: one target per component
         comps.append({**comp, "L0": L0c, "T": L0c + S})
+
     comp_of = {d: c for c in comps for d in c["drivers"]}
     C = {d: correction.cut_only(comp_of[d]["T"], M[d], grid.fl, bands[d]["correction"], cp["boxcarPoints"])
          for d in drivers}
@@ -318,14 +333,28 @@ def analyse(measurements, params, mic_cal=None, cache=None):
             where = ", ".join(f"{a:.0f}–{b:.0f} Hz" for a, b in lowsnr.bands(low10, grid.fl))
             band_warnings.append(f"correction-held-low-snr: {name}: no correction in {where} (SNR below 10 dB; "
                                  "not cutting never boosts, F-89b)")
-    # roll-off model per component from its lowest driver, on the same (blended) M as level and correction (AE)
-    R_self = {}
+    # roll-off model per component from its lowest driver, on the same (blended) M as level and correction (AE).
+    # Anchors (F-30a): explicit in params (a saved profile, the A8 fixture) or derived from that driver's f6_lo:
+    # fitLoHz = max(20, 0.93·f6_lo), rolloffTopHz = 1.36·f6_lo; no driver reaching below 60 Hz → no model.
+    R_self, low_driver = {}, {}
+    pc = params["phaseCorrection"]
     for c in comps:
-        low = [d for d in c["drivers"] if plan.kind(d) == "sub"]
-        R_self[c["id"]] = rolloff.rolloff_model(M[low[0]], c["T"], grid, params["phaseCorrection"]) if low else None
+        # unrestricted f6 (a stimulus HP above the roll-off region is refused later, reason 'stimulus-hp')
+        f6 = {d: _f6_lo(plan, d, smoothed_power, grid, {}, {}) for d in c["drivers"]}
+        lowest = min(c["drivers"], key=lambda d: f6[d])
+        if f6[lowest] >= ROLLOFF_MAX_F6_HZ:
+            R_self[c["id"]], low_driver[c["id"]] = None, None
+            continue
+        low_driver[c["id"]] = {"driver": lowest, "f6LoHz": float(f6[lowest])}
+        pcx = dict(pc)
+        pcx.setdefault("fitLoHz", max(20.0, ROLLOFF_FIT_FACTOR * f6[lowest]))
+        pcx.setdefault("rolloffTopHz", ROLLOFF_TOP_FACTOR * f6[lowest])
+        low_driver[c["id"]].update(fitLoHz=float(pcx["fitLoHz"]), rolloffTopHz=float(pcx["rolloffTopHz"]),
+                                   anchors="explicit" if "fitLoHz" in pc else "derived")
+        R_self[c["id"]] = rolloff.rolloff_model(M[lowest], c["T"], grid, pcx)
     first = comps[0]
     return dict(usedUnverified=used_unv, excludedUnverified=excl_unv, invalidTakes=invalid, grid=grid, measurements=ms, positions=positions, plan=plan, drivers=drivers, X=X, M=M, S=S,
-                comps=comps, comp_of=comp_of, T=first["T"], L0=first["L0"], levels=levels, dips=dips,
+                comps=comps, comp_of=comp_of, lowDriver=low_driver, T=first["T"], L0=first["L0"], levels=levels, dips=dips,
                 dipMask=dip_mask, levelMask=use_mask, C=C, R_self=R_self[first["id"]], R_by_comp=R_self,
                 snrInfo=snr_info, bands=bands, bandInfo=band_info, validFrom=valid_from, bandWarnings=band_warnings, tPeak=t_peak, averager=avg, widths=widths, cal=cal)
 
@@ -380,19 +409,11 @@ def _validate_self_model(params, a, comp, grid, range_hz=None):
     ≤ 10 %. Measured GD: X alone, bulk arrival removed (tPeak), 1/12-oct complex smoothing (fixed), median over
     positions. Slope: the lowest of the near-equal best slopes (≤ best + 1 pp), minus 8 dB/oct (min 24).
     range_hz overrides the band (tests only). Returns (R or None, info)."""
-    plan = a["plan"]
-    low = [d for d in comp["drivers"] if plan.kind(d) == "sub"]
-    if not low:
+    ld = a["lowDriver"].get(comp["id"])
+    if not ld:
         return None, {"validated": False, "reason": "no-low-driver", "driver": None, "rangeHz": None,
                       "errorPct": None}
-    d = low[0]
-    info = a["bandInfo"].get(d, {})
-    if "f6Hz" in info:
-        f6 = info["f6Hz"][0]
-    else:
-        P = a["averager"].mean([abs(a["X"][(p, d)]) ** 2 for p in a["positions"]])
-        lo, hi = band_rules._prelim(plan.edge(d, "low"), plan.edge(d, "high"))
-        f6 = band_rules.f6_points(db_pow(smooth(P, grid.f, grid.fl, 1 / 3)), grid.fl, lo, hi)[1]
+    d, f6 = ld["driver"], ld["f6LoHz"]
     rng = tuple(range_hz) if range_hz else (f6, 1.36 * f6)
     vf = a["validFrom"].get(d)
     if vf is not None and vf > rng[0]:
@@ -410,7 +431,7 @@ def _validate_self_model(params, a, comp, grid, range_hz=None):
     errs = {}
     for slope in AP_SLOPES:
         R = rolloff.rolloff_model(a["M"][d], next(c for c in a["comps"] if c["id"] == comp["id"])["T"], grid,
-                                  dict(pc, slopeDbPerOct=slope))
+                                  dict(pc, slopeDbPerOct=slope, fitLoHz=ld["fitLoHz"], rolloffTopHz=ld["rolloffTopHz"]))
         _, Rmin = rolloff.allpass(R, grid)
         gd = -np.gradient(np.unwrap(np.angle(Rmin)), 2 * np.pi * grid.f) * 1e3
         model = np.interp(grid.fl[sel], grid.f, gd)
@@ -426,7 +447,8 @@ def _validate_self_model(params, a, comp, grid, range_hz=None):
     if not out["validated"]:
         return None, out
     T = next(c for c in a["comps"] if c["id"] == comp["id"])["T"]
-    return rolloff.rolloff_model(a["M"][d], T, grid, dict(pc, slopeDbPerOct=used)), out
+    return rolloff.rolloff_model(a["M"][d], T, grid, dict(pc, slopeDbPerOct=used, fitLoHz=ld["fitLoHz"],
+                                                         rolloffTopHz=ld["rolloffTopHz"])), out
 
 
 def _ap_failed_text(comp_id, v):
@@ -474,7 +496,7 @@ def design(measurements, params, mic_cal=None, internal=False, cache=None, diagn
     a = analyse(measurements, params, mic_cal, cache)
     grid, plan, drivers = a["grid"], a["plan"], a["drivers"]
     f, n = grid.f, grid.n
-    legacy = not params.get("topology")
+    legacy = plan.legacy
     warnings = list(plan.warnings) + list(a["bandWarnings"])
     if a["usedUnverified"]:                                             # F-121
         u = a["usedUnverified"]
@@ -522,6 +544,13 @@ def design(measurements, params, mic_cal=None, internal=False, cache=None, diagn
     ap_validation = {}
     for comp in a["comps"]:
         R_comp[comp["id"]] = _model_for(params, a, comp, grid, warnings)
+        if pc["enabled"] and topology.no_edges(plan.topology):
+            # D-065: without a speaker setup there is no roll-off/crossover to correct the phase of: AP off
+            if not any(w.startswith("phase-correction-not-applicable: no speaker setup") for w in warnings):
+                warnings.append("phase-correction-not-applicable: no speaker setup (no crossover or protection edges), "
+                                "so there is no roll-off to correct; phase correction stays off.")
+            R_comp[comp["id"]] = None
+            continue
         if pc["enabled"] and pc["modelSource"] == "self":
             R_val, ap_validation[comp["id"]] = _validate_self_model(params, a, comp, grid)
             if R_val is None:

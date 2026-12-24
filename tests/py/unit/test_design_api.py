@@ -69,7 +69,7 @@ class Codec(unittest.TestCase):
         with self.assertRaises(ValueError):
             ed.run_design({"op": "nope"}, [])
         with self.assertRaises(KeyError):
-            ed.run_design({"op": "run", "sessionKey": "missing", "params": ed.preset("dj")}, [])
+            ed.run_design({"op": "run", "sessionKey": "missing", "params": c.reference_preset("dj")}, [])
 
     def test_version(self):
         r, _ = rpc({"op": "version"})
@@ -89,14 +89,14 @@ class Flow(unittest.TestCase):
         self.assertEqual(len(old), 8)
         self.assertEqual(old[0]["channels"][0]["ir"].dtype, np.float32)
         rpc({"op": "loadMeasurements", "sessionKey": "old", "measurements": old, "micCal": mc})
-        rm, _ = rpc({"op": "rolloffModel", "sessionKey": "old", "params": c.with_cal_params(ed.preset("dj")),
+        rm, _ = rpc({"op": "rolloffModel", "sessionKey": "old", "params": c.with_cal_params(c.reference_preset("dj")),
                      "shelfDb": 5})
         self.assertEqual(rm["db"].dtype, np.float64)            # float64 kept (bit-exact A8 path)
         np.testing.assert_array_equal(rm["db"], c.rolloff_old()["db"])
 
         new = [dict(m) for m in c.measurements("new")]
         rpc({"op": "loadMeasurements", "sessionKey": "new", "measurements": new, "micCal": mc})
-        p = c.with_cal_params(ed.preset("dj"))
+        p = c.with_cal_params(c.reference_preset("dj"))
         p["phaseCorrection"].update(modelSource="override", modelOverride=rm)
         res, raw = rpc({"op": "run", "sessionKey": "new", "params": p})
         self.assertNotIn("NaN", raw)

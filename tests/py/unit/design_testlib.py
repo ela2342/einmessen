@@ -67,6 +67,28 @@ def cal():
 CAL_ID = "umik1-7161942"
 
 
+REFERENCE_PARAMS = os.path.join(HERE, "rew_reference_params.json")
+
+
+def _merge(base, over):
+    out = dict(base)
+    for k, v in over.items():
+        if k.startswith("_"):
+            continue
+        out[k] = _merge(base[k], v) if isinstance(v, dict) and isinstance(base.get(k), dict) else v
+    return out
+
+
+def reference_preset(name):
+    """A preset with the rew-api reference parameter set overlaid (tests/py/unit/rew_reference_params.json): rig values live only in this test
+    fixture, never in src/design/presets.json (CLAUDE.md, BUG-079 class)."""
+    import copy, json
+    import einmessen_design as ed
+    with open(REFERENCE_PARAMS, encoding="utf-8") as fh:
+        prof = json.load(fh)
+    return copy.deepcopy(_merge(ed.preset(name), prof))
+
+
 def with_cal_params(p, with_cal=True):
     """Select the calibration in DesignParams (micCalId), or the explicit uncalibrated path (allowUncalibrated)."""
     if with_cal:
@@ -88,7 +110,7 @@ def measurements(which):
 @functools.lru_cache(maxsize=None)
 def rolloff_old(with_cal=True):
     import einmessen_design as ed
-    return ed.rolloff_model(list(measurements("old")), with_cal_params(ed.preset("dj"), with_cal),
+    return ed.rolloff_model(list(measurements("old")), with_cal_params(reference_preset("dj"), with_cal),
                             cal() if with_cal else None,
                             shelf_db=SHELF)
 
@@ -97,7 +119,7 @@ def params_for(variant, with_cal=True):
     """DesignParams reproducing a rew-api variant: EA = preset dj, EA0 = preset dj-lowlatency, both with the roll-off model
     from the old seat (METHOD §13 command lines use --rolloff-from for both)."""
     import einmessen_design as ed
-    p = with_cal_params(ed.preset({"EA": "dj", "EA0": "dj-lowlatency"}[variant]), with_cal)
+    p = with_cal_params(reference_preset({"EA": "dj", "EA0": "dj-lowlatency"}[variant]), with_cal)
     p["phaseCorrection"]["modelSource"] = "override"
     p["phaseCorrection"]["modelOverride"] = rolloff_old(with_cal)
     return p

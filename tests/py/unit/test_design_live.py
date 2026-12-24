@@ -19,7 +19,7 @@ REPORT = []
 
 @functools.lru_cache(maxsize=None)
 def live():
-    p = c.with_cal_params(ed.preset("live"))
+    p = c.with_cal_params(c.reference_preset("live"))
     return ed.design(list(c.measurements("new")), p, c.cal(), internal=True)
 
 
@@ -30,7 +30,7 @@ def need():
 class Crossover(unittest.TestCase):
     def test_minphase_lr4_sums_to_allpass(self):
         """F-44.1 / F-32: |HP_min + LP_min| = 1 ± 0.01 dB over 10 Hz–20 kHz; both minimum phase (≤ −100 dB before t=0)."""
-        g = make_grid(ed.preset("live"), 48000)
+        g = make_grid(c.reference_preset("live"), 48000)
         hp, lp = crossover.lr_zero_phase(g.f, 200.0, 4)
         HP, LP = correction.minphase(hp, g.n), correction.minphase(lp, g.n)
         sel = (g.f >= 10) & (g.f <= 20000)
@@ -114,7 +114,7 @@ class Live(unittest.TestCase):
     def test_alignment_range_limit_warning(self):
         """F-34: optimum at a range limit → alignment-at-range-limit."""
         need()
-        p = c.with_cal_params(ed.preset("live"))
+        p = c.with_cal_params(c.reference_preset("live"))
         k = live()["alignment"]["subDelaySamples"]
         # shrink the range so the true optimum lies outside it
         lim = max(1, abs(k) // 2) / 48

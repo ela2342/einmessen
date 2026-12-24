@@ -19,6 +19,8 @@ export const DESIGN_CODES = Object.freeze({
   'unverified-takes-excluded': 'warning: unverified takes were excluded from the design',
   'override-unknown-measurement': 'warning: measurementOverrides names a measurement that is not a design input',
   'no-usable-take': 'error: no usable (verified or explicitly allowed) take for a required position/driver',
+  // D-065 (worker-design): no speaker setup → each output is one full-range channel
+  'full-range-default': 'info: no speaker setup; every output is corrected as one full-range channel (no crossover, alignment or protection)',
 });
 const PHASES = ['zero', 'minimum'];
 
@@ -39,7 +41,9 @@ export function validateDesignParams(p) {
       if (c.obj(v, `measurementOverrides.${id}`)) { c.bool(v.useUnverified, `measurementOverrides.${id}.useUnverified`);
         for (const k of Object.keys(v)) if (k !== 'useUnverified') c.fail(`measurementOverrides.${id}.${k}`, 'unknown field'); }
     }
-  if (c.arr(p.channels, 'channels')) {
+  // BUG-081 / D-065 (architecture §4.2): the rig fields are optional (presets carry none; without a topology the design
+  // builds one full-range channel per output) and checked only when present (stored legacy params)
+  if (p.channels !== undefined && p.channels !== null && c.arr(p.channels, 'channels')) {
     p.channels.forEach((ch, i) => {
       if (!c.obj(ch, `channels[${i}]`)) return;
       c.num(ch.out, `channels[${i}].out`, { int: true, min: 0 });
@@ -59,10 +63,17 @@ export function validateDesignParams(p) {
   }
   if (c.obj(p.smoothing, 'smoothing')) { c.arr(p.smoothing.breakpointsHz, 'smoothing.breakpointsHz'); c.arr(p.smoothing.widthsOct, 'smoothing.widthsOct'); }
   c.obj(p.target, 'target');
-  if (c.obj(p.level, 'level')) c.num(p.level.percentile, 'level.percentile', { min: 0, max: 100 });
-  if (c.obj(p.correction, 'correction')) { c.obj(p.correction.bandsHz, 'correction.bandsHz'); c.oneOf(p.correction.phase, ['minimum', 'zero', 'linear'], 'correction.phase'); }
-  if (c.obj(p.crossover, 'crossover')) { c.num(p.crossover.fcHz, 'crossover.fcHz', { min: 0 }); c.oneOf(p.crossover.phase, PHASES, 'crossover.phase'); }
-  if (c.obj(p.subHighpass, 'subHighpass')) { c.num(p.subHighpass.fcHz, 'subHighpass.fcHz', { min: 0 }); c.oneOf(p.subHighpass.phase, PHASES, 'subHighpass.phase'); }
+  // bandsHz maps { kind | driverId: [lo, hi] } (F-81): every entry is a range, refused here rather than deep in the design
+  const bandMap = (m, q) => { if (c.obj(m, q)) for (const [k, v] of Object.entries(m)) c.range(v, `${q}.${k}`); };
+  if (c.obj(p.level, 'level')) {
+    c.num(p.level.percentile, 'level.percentile', { min: 0, max: 100 });
+    if (p.level.bandsHz !== undefined) bandMap(p.level.bandsHz, 'level.bandsHz');
+  }
+  if (c.obj(p.correction, 'correction')) { bandMap(p.correction.bandsHz, 'correction.bandsHz'); c.oneOf(p.correction.phase, ['minimum', 'zero', 'linear'], 'correction.phase'); }
+  if (c.obj(p.crossover, 'crossover')) { if (p.crossover.fcHz !== undefined) c.num(p.crossover.fcHz, 'crossover.fcHz', { min: 0 });
+    if (p.crossover.order !== undefined) c.num(p.crossover.order, 'crossover.order', { int: true, min: 1 }); c.oneOf(p.crossover.phase, PHASES, 'crossover.phase'); }
+  if (c.obj(p.subHighpass, 'subHighpass')) { if (p.subHighpass.fcHz !== undefined) c.num(p.subHighpass.fcHz, 'subHighpass.fcHz', { min: 0 });
+    if (p.subHighpass.order !== undefined) c.num(p.subHighpass.order, 'subHighpass.order', { int: true, min: 1 }); c.oneOf(p.subHighpass.phase, PHASES, 'subHighpass.phase'); }
   if (c.obj(p.phaseCorrection, 'phaseCorrection')) {
     c.bool(p.phaseCorrection.enabled, 'phaseCorrection.enabled');
     c.oneOf(p.phaseCorrection.modelSource, ['self', 'override'], 'phaseCorrection.modelSource');
@@ -71,7 +82,8 @@ export function validateDesignParams(p) {
     if (p.phaseCorrection.modelSource === 'override' && !mo) c.fail('phaseCorrection.modelOverride', "required when modelSource is 'override'");
   }
   if (c.obj(p.alignment, 'alignment')) {
-    c.range(p.alignment.bandHz, 'alignment.bandHz'); c.range(p.alignment.delayRangeMs, 'alignment.delayRangeMs'); c.oneOf(p.alignment.polarity, ['scan', 'normal', 'inverted'], 'alignment.polarity');
+    if (p.alignment.bandHz !== undefined) c.range(p.alignment.bandHz, 'alignment.bandHz');   // legacy only (now [0.45, 2]·fc of the edge)
+    c.range(p.alignment.delayRangeMs, 'alignment.delayRangeMs'); c.oneOf(p.alignment.polarity, ['scan', 'normal', 'inverted'], 'alignment.polarity');
     // F-89 manual alignment: { [driverId | legacy role]: { delaySamples: int, polarity: 1 | −1 } }, default {}
     if (p.alignment.manual !== undefined && c.obj(p.alignment.manual, 'alignment.manual'))
       for (const [k, v] of Object.entries(p.alignment.manual)) {
