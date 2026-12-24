@@ -61,7 +61,11 @@ READ_ONLY = frozenset({
     # SAFE-2 chain gain / diagonal routing (AE + architect 2026-12-24): which REAPER channel index is which device channel.
     # Pure getters. ADDED PENDING AD REVIEW (requested 2026-12-24) — not committed before it.
     "GetNumAudioInputs", "GetNumAudioOutputs", "GetInputChannelName", "GetOutputChannelName",
+    # play-state diagnostic only (AD OK 2026-12-24, conditions: never in snapshot()/GO path/watch, writes no file, no transport
+    # command): the play cursor and which project tab plays
+    "GetPlayPosition", "GetPlayPosition2", "EnumProjects", "GetProjectName", "GetPlayStateEx",
 })
+DIAGNOSTIC_ONLY = frozenset({"GetPlayPosition", "GetPlayPosition2", "EnumProjects", "GetProjectName", "GetPlayStateEx"})
 MONITOR_FX = 0x1000000                   # TrackFX_* index offset for monitoring FX (master only; not in the project chunk)
 AUDIO_INFO = ("IDENT_IN", "IDENT_OUT", "SRATE", "BSIZE", "MODE")
 # Paths (fnmatch patterns on diff paths) that may differ between snapshots. Empty: every change is a no-go.
@@ -400,6 +404,12 @@ def selftest():
         raise AssertionError(f"whitelist accepted {n!r}")
     for n in READ_ONLY:
         check_name(n)
+    assert len(READ_ONLY) == 29 and len(bad) == 13, (len(READ_ONLY), len(bad))
+    # AD (diagnostic getters): never used by snapshot() / the GO path / the watch
+    import inspect
+    for fn in (snapshot, light_snapshot, track_snapshot, light_track, fx_snapshot, channel_names, run_check, _check, watch, write_go, write_nogo):
+        src = inspect.getsource(fn)
+        assert not any(f'"{n}"' in src for n in DIAGNOSTIC_ONLY), f"{fn.__name__} uses a diagnostic-only getter"
     assert not any("Set" in n for n in READ_ONLY)
     # the GO file is never written outside tests/live/out/ and never under local/
     assert os.path.dirname(GO_FILE).endswith(os.path.join("tests", "live", "out")), GO_FILE

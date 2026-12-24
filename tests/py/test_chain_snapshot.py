@@ -13,6 +13,7 @@ class _NoNetwork:
 
 
 cs.socket = _NoNetwork()
+REAL_REFERENCE = cs.REFERENCE   # the real tests/live/reference/chain_reference.json: only READ by the WS-1/WS-2 tests below
 cs.REFERENCE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "__no_reference__.json")   # never the real one
 
 
@@ -262,9 +263,9 @@ class Snapshot(unittest.TestCase):
         # WS-2: the REAL reference (taken at D-057) has every field the current code reads, and both diffs of the same state are
         # empty (full, and light via light_view). Skips until tests/live/reference/chain_reference.json exists.
         import json
-        if not os.path.exists(cs.REFERENCE):
+        if not os.path.exists(REAL_REFERENCE):
             self.skipTest("no chain_reference.json yet (D-057 pending)")
-        with open(cs.REFERENCE, encoding="utf-8") as fh:
+        with open(REAL_REFERENCE, encoding="utf-8") as fh:
             ref = json.load(fh)
         shape = cs.snapshot(FakeReaper())                       # the current code's snapshot shape
         def keys_missing(r, c, path=""):
@@ -285,10 +286,16 @@ class Snapshot(unittest.TestCase):
         # WS-1: the file the GO binds to is the one whose sha is chainReferenceSha, and chainReferenceGainDbByOut is that file's
         # gain (set together). Skips until chain_reference.json exists; then red until the engine constants are set from it.
         import json, re
-        if not os.path.exists(cs.REFERENCE):
+        if not os.path.exists(REAL_REFERENCE):
             self.skipTest("no chain_reference.json yet (D-057 pending)")
-        with open(cs.REFERENCE, "rb") as fh:
+        with open(REAL_REFERENCE, "rb") as fh:
             b = fh.read()
+        archived = os.path.join(os.path.dirname(REAL_REFERENCE), "chain_reference.2026-12-22.json")
+        if os.path.exists(archived):
+            with open(archived, "rb") as fh:
+                if cs.approved_reference_sha() == cs._sha(fh.read()):
+                    self.skipTest("D-057 owner approval pending: chainReferenceSha still names the archived 2026-12-22 reference "
+                                  f"(new reference sha {cs._sha(b)[:12]}…); set it AND chainReferenceGainDbByOut from the new file together")
         self.assertEqual(cs.approved_reference_sha(), cs._sha(b), "chainReferenceSha ≠ sha256(chain_reference.json)")
         with open(cs.POLICY_JS, encoding="utf-8") as fh:
             js = fh.read()
