@@ -68,6 +68,8 @@ export async function createEngineBridge(eng, kind, opts = {}) {
     stopAll: () => a.stopAll(),
     on: (ev, cb) => a.on(ev, cb),
     deviceKey: () => (a.deviceKey ? a.deviceKey() : null),
+    /** IC-2/IC-4: the open output's identity { deviceId (the current sinkId), label } for confirmation bindings; null when closed. */
+    outputIdentity: () => (typeof a.outputIdentity === 'function' ? a.outputIdentity() : null),
     /** D-056 (b): pull the chain-check GO file right before a SYNC start above the attestation level. Never throws. */
     prepareChainAttestation: async () => (typeof eng.prepareChainAttestation === 'function' ? eng.prepareChainAttestation(a) : { ok: false, why: 'this engine has no chain attestation' }),
     raw: a,

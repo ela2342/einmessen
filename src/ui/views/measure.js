@@ -1,5 +1,6 @@
 // Step 2 — Measure (ux-spec §1.5, §5.5): position list, guidance, meter, explicit start, segmented progress, result card.
 import { html } from '../html.js';
+import { sourceLine } from '../sourceline.js';   // ux-spec §3.9.1/§3.9.2
 import { canCompare, openCompare, oneTakeText } from './compare.js';   // U6
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { useStore, services, setUi, store } from '../context.js';
@@ -31,8 +32,8 @@ function GradeDots({ m, channels, usedAnyway = false }) {
   return html`<span class="grade-dots">${channels.map((c) => {
     const ch = m ? m.channels.find((x) => x.out === c.out) : null;
     const g = gradeInfo(ch ? ch.grade : null);
-    return html`<span class=${`gd ${g.cls}`} data-tip="term.q10" tabindex="0"
-      data-tip-value=${ch ? `${c.name}: ${g.text}${ch.q10Db !== null ? `, Q10 ${num(ch.q10Db, 1)} dB` : ''}` : `${c.name}: not measured`}>${g.glyph}</span>`;
+    return html`<span class=${`gd ${g.cls}`} data-tip="term.grade" tabindex="0"
+      data-tip-value=${ch ? sourceLine('grade', { value: `${c.name}: ${g.text}${ch.q10Db !== null ? `, Q10 ${num(ch.q10Db, 1)} dB` : ''}` }) : `${c.name}: not measured`}>${g.glyph}</span>`;
   })}</span>`;
 }
 
@@ -177,8 +178,8 @@ function Progress({ pr, what = null }) {
   const left = Math.max(0, pr.totalS - pr.elapsedS);
   const blk = Math.min(pr.blocks, Math.floor(seg / pr.M) + 1), sIn = (seg % pr.M) + 1;
   return html`<div class="progress" data-testid="measure-progress">
-    <div class="progress-head" data-testid=${what ? 'run-header' : undefined}><span class="progress-what">${what ? html`${what} · ` : null}${ramping ? html`<span class="ramp-up" data-testid="measure-ramping" data-tip="term.level-ladder" tabindex="0" data-tip-value="The level rises slowly (0.6 dB/s) before the measurement starts, so there is time to react.">ramping up… <span class="num">${Math.ceil(pre - pr.elapsedS)}</span> s</span>${' · '}` : null}<span class="term" tabindex="0" data-tip="term.block" data-term="term.block">Block</span> <span class="num">${blk}/${pr.blocks}</span>${' · '}<span class="term" tabindex="0" data-tip="term.segment" data-term="term.segment">segment</span> <span class="num">${Math.min(sIn, pr.M)}/${pr.M}</span></span>
-      <span><span class="num">${clock(left)} left</span>${what ? html` · <span class="dim">Esc stops</span>` : null}</span></div>
+    <div class="progress-head" data-testid=${what ? 'run-header' : undefined}><span class="progress-what">${what ? html`${what} · ` : null}${ramping ? html`<span class="ramp-up" data-testid="measure-ramping" data-tip="term.level-ladder" tabindex="0" data-tip-value=${sourceLine('ramp', { value: 'The level rises slowly (0.6 dB/s) before the measurement starts, so there is time to react' })}>ramping up… <span class="num">${Math.ceil(pre - pr.elapsedS)}</span> s</span>${' · '}` : null}<span class="term" tabindex="0" data-tip="term.block" data-term="term.block">Block</span> <span class="num" data-tip="term.block" data-tip-value=${sourceLine('runTime', { value: `block ${blk} of ${pr.blocks}` })}>${blk}/${pr.blocks}</span>${' · '}<span class="term" tabindex="0" data-tip="term.segment" data-term="term.segment">segment</span> <span class="num" data-tip="term.segment" data-tip-value=${sourceLine('runTime', { value: `segment ${Math.min(sIn, pr.M)} of ${pr.M}` })}>${Math.min(sIn, pr.M)}/${pr.M}</span></span>
+      <span><span class="num" data-tip="metric.time-left" tabindex="0" data-tip-value=${sourceLine('runTime', { value: `${clock(left)} left of ${clock(pr.totalS)}` })}>${clock(left)} left</span>${what ? html` · <span class="dim">Esc stops</span>` : null}</span></div>
     <div class="segments" role="progressbar" aria-valuemin="0" aria-valuemax=${total} aria-valuenow=${seg} aria-label="Captured segments">
       ${Array.from({ length: total }, (_, i) => html`<span class=${`seg${i < seg ? ' done' : i === seg ? ' current' : ''}${i % pr.M === 0 ? ' block-start' : ''}`}></span>`)}
     </div>
@@ -222,9 +223,9 @@ function ResultCard({ pr }) {
       ${invalid ? html`<span class="status error">✕ invalid</span>` : null}</header>
     ${invalid ? (m.analysis?.errors || []).map((e) => html`<${Msg} kind="error" text=${codeText(e, m)} fix="Measurement invalid — Redo." />`) : null}
     <table class="table result-table">
-      <thead><tr><th></th><th data-tip="term.q10" tabindex="0">Grade</th><th data-tip="term.q10" tabindex="0" class="r">Q10</th>
+      <thead><tr><th></th><th data-tip="term.grade" tabindex="0">Grade</th><th data-tip="term.q10" tabindex="0" class="r">Q10</th>
         <th data-tip="term.lag-spread" tabindex="0" class="r">Lag spread</th><th data-tip="term.arrival" tabindex="0" class="r">Arrival</th>
-        <th data-tip="term.relative-delay" tabindex="0" class="r">re ${ref ? ref.role : 'ref'}</th></tr></thead>
+        <th data-tip="term.re-ref" tabindex="0" class="r">re ${ref ? ref.role : 'ref'}</th></tr></thead>
       <tbody>${m.channels.map((c) => {
         const g = gradeInfo(c.quality?.grade), band = c.quality?.usefulBandHz;
         const ls = lagSpread(c), arr = c.tPeakS !== null && c.tPeakS !== undefined ? c.tPeakS * 1000 : null;
@@ -232,17 +233,17 @@ function ResultCard({ pr }) {
         const ch = session.setup.channels.find((x) => x.out === c.out);
         return html`<tr key=${c.out}>
           <td><span class=${`chip ch ${chClass(c.role)}`}>${ch ? ch.name : c.role}</span></td>
-          <td><span class=${`grade ${g.cls}`}>${g.glyph} ${g.text}</span></td>
-          <td class="r num" data-tip="term.q10" data-tip-value=${c.quality ? `Q10 ${num(c.quality.q10Db, 2)} dB in ${band ? `${freq(band[0])}–${freq(band[1])}` : '—'} · Q50 ${num(c.quality.q50Db, 1)} dB` : undefined}>
+          <td><span class=${`grade ${g.cls}`} data-tip="term.grade" tabindex="0" data-tip-value=${sourceLine('grade', { value: `${g.text}${c.quality ? ` (Q10 ${num(c.quality.q10Db, 1)} dB)` : ''}` })}>${g.glyph} ${g.text}</span></td>
+          <td class="r num" data-tip="term.q10" data-tip-value=${c.quality ? sourceLine('q10', { value: `Q10 ${num(c.quality.q10Db, 2)} dB in ${band ? `${freq(band[0])}–${freq(band[1])}` : '—'} · Q50 ${num(c.quality.q50Db, 1)} dB` }) : undefined}>
             ${c.quality ? html`${num(c.quality.q10Db, 0)} dB <span class="dim small">${band ? freqRange(band[0], band[1]) : ''}</span>` : '—'}</td>
-          <td class="r num" data-tip="term.lag-spread" data-tip-value=${ls !== null ? fmtSamples(ls) : undefined}>${ls !== null ? fmtSamples(ls) : '—'}</td>
-          <td class="r num" data-tip="term.arrival" data-tip-value=${c.quality?.arrival === 'no-signal' ? 'No test signal from this speaker reached the mic: check its routing and amplifier.' : arr !== null ? `${num(arr, 4)} ms after playback start` : undefined}>${c.quality?.arrival === 'no-signal' ? html`<span class="err-glyph" data-testid=${`arrival-no-signal-${c.out}`}>no signal</span>` : arr !== null ? fmtMs(arr, { sign: true }) : '—'}</td>
-          <td class="r num" data-tip="term.relative-delay">${c === ref ? html`<span class="dim">ref</span>` : rel !== null ? fmtMs(rel, { sign: true }) : '—'}</td></tr>`;
+          <td class="r num" data-tip="term.lag-spread" data-tip-value=${ls !== null ? sourceLine('lagSpread', { value: fmtSamples(ls) }) : undefined}>${ls !== null ? fmtSamples(ls) : '—'}</td>
+          <td class="r num" data-tip="term.arrival" data-tip-value=${c.quality?.arrival === 'no-signal' ? 'No test signal from this speaker reached the mic: check its routing and amplifier.' : arr !== null ? sourceLine('arrival', { value: `${num(arr, 4)} ms after playback start` }) : undefined}>${c.quality?.arrival === 'no-signal' ? html`<span class="err-glyph" data-testid=${`arrival-no-signal-${c.out}`}>no signal</span>` : arr !== null ? fmtMs(arr, { sign: true }) : '—'}</td>
+          <td class="r num" data-tip="term.re-ref" data-tip-value=${rel !== null && c !== ref ? sourceLine('arrival', { value: `${num(rel, 4)} ms re ${ref.role}` }) : undefined}>${c === ref ? html`<span class="dim">ref</span>` : rel !== null ? fmtMs(rel, { sign: true }) : '—'}</td></tr>`;
       })}</tbody>
     </table>
     <div class="run-row small">
-      <span data-tip="term.drift" tabindex="0">Drift <span class="num">${m.analysis?.driftPpm !== undefined ? ppm(m.analysis.driftPpm) : '—'}</span></span>
-      <span data-tip="term.residual-drift" tabindex="0">residual <span class="num">${m.analysis?.residualDriftPpm !== undefined ? ppm(m.analysis.residualDriftPpm) : '—'}</span></span>
+      <span data-tip="term.drift" tabindex="0" data-tip-value=${m.analysis?.driftPpm !== undefined ? sourceLine('drift', { value: ppm(m.analysis.driftPpm) }) : undefined}>Drift <span class="num">${m.analysis?.driftPpm !== undefined ? ppm(m.analysis.driftPpm) : '—'}</span></span>
+      <span data-tip="term.residual-drift" tabindex="0" data-tip-value=${m.analysis?.residualDriftPpm !== undefined ? sourceLine('drift', { value: `residual ${ppm(m.analysis.residualDriftPpm)}` }) : undefined}>residual <span class="num">${m.analysis?.residualDriftPpm !== undefined ? ppm(m.analysis.residualDriftPpm) : '—'}</span></span>
       <span data-tip="term.clipping" tabindex="0">clipping ${m.capture?.clipped ? html`<span class="err-glyph">yes</span>` : 'none'}</span>
       ${(m.analysis?.warnings || []).map((w) => html`<span class="status warn" data-tip="ctl.measure-warning" tabindex="0" data-tip-value=${codeText(w, m)} data-code=${w}>! ${measurementCodeShort(w)}</span>`)}
     </div>
@@ -270,9 +271,9 @@ function LastRun({ r }) {
   return html`<div class="last-run small" data-testid="last-run">
     <span class="dim">Last run</span> <b>${r.positionId}</b>:
     ${r.unverified && r.status !== 'invalid' ? html`<span class="grade warn" data-tip="term.unverified-take" tabindex="0">◐ unverified</span>`
-      : html`<span class=${`grade ${g.cls}`} data-tip="term.q10" tabindex="0">${g.glyph} ${r.status === 'invalid' ? 'invalid' : g.text}</span>`}
-    · <span data-tip="term.q10" tabindex="0" data-tip-value=${r.q10.map((q) => `${q.name} ${q.q10Db !== null ? num(q.q10Db, 1) : '—'} dB`).join(' · ')}>Q10 <span class="num">${r.q10.map((q) => (q.q10Db !== null ? num(q.q10Db, 0) : '—')).join(' / ')}</span></span>
-    ${r.driftPpm !== null ? html` · <span data-tip="term.drift" tabindex="0">drift <span class="num">${num(r.driftPpm, 1)}</span> ppm</span>` : null}
+      : html`<span class=${`grade ${g.cls}`} data-tip="term.grade" tabindex="0" data-tip-value=${sourceLine('grade', { value: r.status === 'invalid' ? 'invalid' : g.text })}>${g.glyph} ${r.status === 'invalid' ? 'invalid' : g.text}</span>`}
+    · <span data-tip="term.q10" tabindex="0" data-tip-value=${sourceLine('q10', { value: r.q10.map((q) => `${q.name} ${q.q10Db !== null ? num(q.q10Db, 1) : '—'} dB`).join(' · ') })}>Q10 <span class="num">${r.q10.map((q) => (q.q10Db !== null ? num(q.q10Db, 0) : '—')).join(' / ')}</span></span>
+    ${r.driftPpm !== null ? html` · <span data-tip="term.drift" tabindex="0" data-tip-value=${sourceLine('drift', { value: `${num(r.driftPpm, 2)} ppm` })}>drift <span class="num">${num(r.driftPpm, 1)}</span> ppm</span>` : null}
     ${learning ? html`<div class="verdict">${r.verdict}</div>` : null}
   </div>`;
 }
@@ -428,14 +429,14 @@ function MeasureInspectorExact() {
     </div>
     <${KV} k="Channels in run" v=${session.setup.channels.map((c) => c.name).join(' ')} tip="term.multi-noise" />
     <${KV} k="Stimulus" v="Periodic pink (multi-noise)" tip="term.periodic-noise" />
-    <${KV} k="Period" v=${last?.plan ? `${last.plan.periodSamples} samples` : 'auto (per rate)'} tip="term.period" />
-    <${KV} k="Hadamard order" v=${last?.plan ? String(last.plan.hadamardOrder) : '—'} tip="term.hadamard" />
+    <${KV} k="Period" v=${last?.plan ? `${last.plan.periodSamples} samples` : 'auto (per rate)'} tip="term.period" value=${sourceLine('runTime', { value: last?.plan ? `${last.plan.periodSamples} samples` : null })} />
+    <${KV} k="Hadamard order" v=${last?.plan ? String(last.plan.hadamardOrder) : '—'} tip="term.hadamard" value=${sourceLine('runTime', { value: last?.plan ? `order ${last.plan.hadamardOrder}` : null })} />
     <${KV} k="Log sweep" v="planned" tip="term.log-sweep" cls="dim" />
     ${last ? html`<div class="section-title">Last run (raw)</div>
       <${KV} k="Status" v=${last.status} tip="ctl.measure-warning" />
       <${KV} k="Engine" v=${last.analysis?.engineVersion ?? '—'} tip="status.engine" />
-      <${KV} k="Drift" v=${last.analysis?.driftPpm !== undefined ? ppm(last.analysis.driftPpm) : '—'} tip="term.drift" />
-      <${KV} k="Residual drift" v=${last.analysis?.residualDriftPpm !== undefined ? ppm(last.analysis.residualDriftPpm) : '—'} tip="term.residual-drift" />
+      <${KV} k="Drift" v=${last.analysis?.driftPpm !== undefined ? ppm(last.analysis.driftPpm) : '—'} tip="term.drift" value=${sourceLine('drift')} />
+      <${KV} k="Residual drift" v=${last.analysis?.residualDriftPpm !== undefined ? ppm(last.analysis.residualDriftPpm) : '—'} tip="term.residual-drift" value=${sourceLine('drift')} />
       <${KV} k="Ambient" v=${last.analysis?.ambientDbfs !== undefined ? `${num(last.analysis.ambientDbfs, 1)} dBFS` : '—'} tip="term.room-noise" />
       <${KV} k="Input peak" v=${last.capture?.peakDbfs !== undefined ? `${num(last.capture.peakDbfs, 1)} dBFS` : '—'} tip="term.clipping" />
       ${last.channels.map((c) => html`<${KV} k=${`${c.role} IR peak/noise`} v=${c.quality?.irPeakToNoiseDb !== undefined ? `${num(c.quality.irPeakToNoiseDb, 1)} dB` : '—'} tip="term.noise-floor" />`)}` : null}`;

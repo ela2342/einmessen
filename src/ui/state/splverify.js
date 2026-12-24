@@ -2,6 +2,7 @@
 // "Calibrate…" dialog. Only the owner's own reading (REW's LCeq or a calibrator) can mark SPL as verified; nothing here
 // invents a value. Δ = einmessen − REW. Pure (no DOM, no store): Node-testable.
 
+import { REPORT_LINE } from '../report.js';   // ux-spec §3.10 (10)
 import { validateSplVerification } from '../../contracts/session.js';
 
 export const REW_PASS_DB = 0.5;          // |Δ| ≤ 0.5 dB passes (ux-spec §10.2.1 step 4)
@@ -71,7 +72,7 @@ export function linearityCheck(delta1, delta2) {
 
 /** The ux-spec v1.50 §10.2.1 line when the two rounds disagree. */
 export function linearityText(d) {
-  return `The two checks differ by ${Number.isFinite(d) ? d.toFixed(1) : '—'} dB (more than 0.3 dB). Most likely the two 10 s readings didn't cover the same moment, or a noise disturbed one round. Start REW's average together with einmessen's, keep the room quiet, and repeat. If it stays, report it.`;
+  return `The two checks differ by ${Number.isFinite(d) ? d.toFixed(1) : '—'} dB (more than 0.3 dB). Most likely the two 10 s readings didn't cover the same moment, or a noise disturbed one round. Start REW's average together with einmessen's, keep the room quiet, and repeat. If it stays, report it. ${REPORT_LINE}`;
 }
 
 /**

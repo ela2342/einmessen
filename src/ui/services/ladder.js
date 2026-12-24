@@ -2,6 +2,7 @@
 // E-70: per driver a hold at −50, a 0.6 dB/s ramp, a hold at the top, then all together; the mic must follow. Required before any measurement; the result is stored in the session
 // (session.setup.levelLadder) and checked for staleness by the engine (expectedMicDbfs → 'ladder-stale').
 // Output goes through the audio service as an external playback, so STOP/Esc/hidden tab abort it like any other.
+import { REPORT_LINE } from '../report.js';   // ux-spec §3.10 (10)
 
 const STEP_S = 2, GAP_S = 0.5, LEAD_S = 0.3, AMBIENT_S = 1;
 
@@ -69,11 +70,11 @@ export function ladderAbortText(fail, nameOf = (o) => `output ${o + 1}`, { lastL
     case 'watchdog-tripped':
       text = `✕ Stopped by the acoustic watchdog on ${driver}${atLevel}. Check the chain, then repeat the level ladder.`; break;
     case 'capture-late':   // BUG-056: einmessen's own timing, not the computer or the chain (UX final text)
-      text = `✕ Stopped${atLevel}: einmessen started the recording too late. That's on our side, not your computer; nothing else plays. Repeat the level ladder. If it repeats, keep the session file and report it.`; break;
+      text = `✕ Stopped${atLevel}: einmessen started the recording too late. That's on our side, not your computer; nothing else plays. Repeat the level ladder. If it repeats, keep the session file and report it. ${REPORT_LINE}`; break;
     case 'capture-gap':   // a real dropout in the audio stream (or the mic disappeared)
       text = /microphone track ended/i.test(String(fail.message || ''))
         ? `✕ Stopped${atLevel}: the microphone disappeared (unplugged or switched off). Reconnect it, choose it again in Setup, then repeat the level ladder.`
-        : `✕ Stopped${atLevel}: the recording lost audio for a moment (a dropout in the audio stream). Close heavy apps or browser tabs, check the cable, then repeat the level ladder. If it repeats, keep the session file and report it.`; break;
+        : `✕ Stopped${atLevel}: the recording lost audio for a moment (a dropout in the audio stream). Close heavy apps or browser tabs, check the cable, then repeat the level ladder. If it repeats, keep the session file and report it. ${REPORT_LINE}`; break;
     case 'ladder-no-acoustic-input':
       text = '✕ Stopped: the input hears no room at all (digital loopback or dead input?). Choose the measurement mic as input, then repeat.'; break;
     case 'ladder-stale':
@@ -162,7 +163,7 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
     const why = audio.blockReason({ outs, kind: 'ladder' });
     if (why) return { ok: false, reason: why };
     const eng = await getEngine();
-    if (!eng || !eng.runLevelLadder || !audio.adapter.raw) return { ok: false, reason: 'The measurement engine is not available.' };
+    if (!eng || !eng.runLevelLadder || !audio.adapter.raw) return { ok: false, reason: "The measurement engine didn't load. Reload the page (Shift+Reload); if it stays, the banner above says why." };
     let x;
     try { x = info(eng); } catch (e) { return { ok: false, reason: e.message }; }
     if (!client) client = eng.createEngineClient({ mode: typeof Worker === 'function' ? 'worker' : 'inline' });

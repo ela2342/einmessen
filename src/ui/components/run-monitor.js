@@ -2,6 +2,7 @@
 // average from the engine's `block` events) and the convergence strip; "Played & heard" lives in the monitor dock.
 // Interim results are display only and never stored. Mic cal is applied as a view (display.applyCal, D-016).
 import { html } from '../html.js';
+import { sourceLine } from '../sourceline.js';   // ux-spec §3.9.1/§3.9.2
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { useStore, store, services } from '../context.js';
 import { PlotStack } from '../plot/stack.js';
@@ -106,7 +107,7 @@ export function RunMonitor() {
         <div class="sub-title" style="margin-top: var(--sp-3)">Drivers</div>
         ${chans.map((c) => { const d = last?.perDriver?.[String(c.out)]; return html`<div class="rm-driver" key=${c.out}><span class=${`chip ch ${chClass(c.role, c)}`}>${c.name}</span>
           <span class="num" data-tip="term.q10" tabindex="0">Q10 ${d && Number.isFinite(d.q10Db) ? num(d.q10Db, 0) : '—'}</span>
-          <span class="dim small" data-tip="term.snr-source" tabindex="0">${d ? (last.block >= 3 ? 'SNR' : d.snrSource === 'ambient' ? 'SNR est. (room noise)' : `SNR prelim. (${last.block} blocks)`) : ''}</span></div>`; })}
+          <span class="dim small" data-tip="term.snr-source" tabindex="0" data-tip-value=${sourceLine('snrSource')}>${d ? (last.block >= 3 ? 'SNR' : d.snrSource === 'ambient' ? 'SNR est. (room noise)' : `SNR prelim. (${last.block} blocks)`) : ''}</span></div>`; })}
         ${mo.driftPpm !== null && mo.driftPpm !== undefined ? html`<div class="small dim" data-tip="term.drift-provisional" tabindex="0">drift ${num(mo.driftPpm, 2)} ppm (provisional)</div>` : null}
       </aside>
     </div>
@@ -125,7 +126,7 @@ function Convergence({ mo, chans, B, learning }) {
       const lab = lastIdx >= 0 ? interimLabel({ block: lastIdx + 1, deltaDb: evs[lastIdx].deltaDb }, B) : null;
       return html`<div class="conv-row" key=${key} style=${`--conv-blocks:${B}`}><span class=${`chip ch ${chClass(c.role, c)}`}>${c.name}</span>
         ${cells.map((b, i) => { const e = evs[i]; const tr = e && i > 0 && evs[i - 1] ? q10Trend(evs[i - 1].q10Db, e.q10Db, b) : null;
-          return html`<span class="conv-cell num" data-tip="metric.block-delta" tabindex="0" data-tip-value=${tr ? tr.hint : undefined}>b${b} ${e ? html`${Number.isFinite(e.deltaDb) ? `Δ ${num(e.deltaDb, 1)} dB` : 'Δ —'} · Q10 ${Number.isFinite(e.q10Db) ? num(e.q10Db, 0) : '—'} ${tr ? tr.arrow : ''}` : '…'}</span>`; })}
+          return html`<span class="conv-cell num" data-tip="metric.block-delta" tabindex="0" data-tip-value=${sourceLine('blockDelta', { value: tr ? tr.hint : null })}>b${b} ${e ? html`${Number.isFinite(e.deltaDb) ? `Δ ${num(e.deltaDb, 1)} dB` : 'Δ —'} · Q10 ${Number.isFinite(e.q10Db) ? num(e.q10Db, 0) : '—'} ${tr ? tr.arrow : ''}` : '…'}</span>`; })}
         ${lab ? html`<span class=${`status ${lab.cls}`} data-tip=${lab.key === 'unsettled' ? 'term.unsettled' : 'term.convergence'} tabindex="0"
           data-tip-value=${lab.key === 'unsettled' ? 'Disturbance or time variance? Someone walked through, the mic moved?' : undefined}>${lab.text}</span>` : null}
         ${lastIdx >= 0 ? (evs[lastIdx].warnings || []).map((w) => WARN_CHIPS[w] ? html`<span class=${`status ${w === 'unsettled' ? 'warn' : 'none'}`} data-tip=${WARN_CHIPS[w][1]} tabindex="0">${WARN_CHIPS[w][0]}</span>` : null) : null}

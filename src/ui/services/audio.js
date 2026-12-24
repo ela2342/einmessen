@@ -4,6 +4,7 @@
 //
 // stopAll() is synchronous and calls the adapter BEFORE any state update or await (QE).
 
+import { REPORT_LINE } from '../report.js';   // ux-spec §3.10 (10)
 import { setIn } from '../state/store.js';
 import { nextLevel, levelOnLoad, effective, LEVEL_DEFAULT } from './level.js';
 import { createMockAdapter } from './mock-adapter.js';
@@ -65,11 +66,11 @@ export const CHAIN_CHECK_WHY = 'Above −35 dBFS, each start needs a fresh chain
 export const CHAIN_CHECK_VALID_MS = 60000;
 export function safetyCodeText(code, e = {}) {
   if (code === 'chain-attestation-required') return '✕ Not started: above −35 dBFS each start needs a fresh chain check (within the last 60 s). Look at your amplifiers and faders, click “I have just checked the amplifier chain”, then start again. Nothing was played.';
-  if (code === 'chain-attestation-invalid') return '✕ Not started: the chain check couldn\'t be used (internal error). Nothing was played. Check the chain again and retry; if it repeats, keep the session file and report it.';
+  if (code === 'chain-attestation-invalid') return '✕ Not started: the chain check couldn\'t be used (internal error). Nothing was played. Check the chain again and retry; if it repeats, keep the session file and report it. ' + REPORT_LINE;
   if (code === 'chain-attestation-lost') return '✕ Stopped: the test rig\'s automatic chain check no longer reports the chain as safe (it changed, or the check is too old). Output faded out; this run was discarded. Check the chain, then start again.';
   if (code === 'output-peak-tripped') {
     const nums = Number.isFinite(e.peakDbfs) && Number.isFinite(e.allowedDbfs) ? ` (${e.peakDbfs.toFixed(1).replace('-', '−')} dBFS, allowed ${e.allowedDbfs.toFixed(1).replace('-', '−')} dBFS)` : '';
-    return `✕ Stopped: einmessen's own output peaked higher than this program was checked for${nums}. Output is off and disabled; nothing was saved. That points to a fault in einmessen, not in your chain: keep the session file and report it. Do the before-any-sound checklist again before playing anything.`;
+    return `✕ Stopped: einmessen's own output peaked higher than this program was checked for${nums}. Output is off and disabled; nothing was saved. That points to a fault in einmessen, not in your chain: keep the session file and report it. ${REPORT_LINE} Do the before-any-sound checklist again before playing anything.`;
   }
   return null;
 }
@@ -626,6 +627,8 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     init, stopAll, start, blockReason, prepareAttestation, needsAttestation, useChainCheck, chainCheckValid, needsChainPause, chainPause, continueChainPause, cancelChainPause, maxLevel: (outs) => { if (!get().session || !outs || !outs.length) return null; const l = channelLevels(outs); return Math.max(...outs.map((o) => l[o])); }, get stopGeneration() { return stopGen; }, beginExternal, countdown, onStop: (fn) => { stopListeners.add(fn); return () => stopListeners.delete(fn); }, setLevel, setTrim, onSessionOpened, restoreLevel, listDevices, refreshPermission, requestPermission, closeAudio, open, arm, disarm,
     /** E-70: the adapter's frame clock (display of the ramp only); null when audio is closed. */
     nowFrame: () => { try { return adapter && adapter.raw && adapter.raw.nowFrame ? adapter.raw.nowFrame() : null; } catch { return null; } },
+    /** IC-2: the open output's identity (confirmations are bound to it); null while audio is closed. */
+    outputIdentity: () => { try { return adapter && get().audio.status === 'open' && typeof adapter.outputIdentity === 'function' ? adapter.outputIdentity() : null; } catch { return null; } },
     get adapter() { return adapter; }, get source() { return adapterSource; }, LEVEL_DEFAULT,
   };
 }

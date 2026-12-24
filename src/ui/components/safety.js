@@ -7,7 +7,7 @@ import { useStore, services, setUi } from '../context.js';
 import { Dialog } from './overlays.js';
 import { Button } from './ui.js';
 import { num } from '../format.js';
-import { fmtHpHz, unconfirmedProtection } from '../state/topology.js';
+import { fmtHpHz, unconfirmedProtection, protectionStatus } from '../state/topology.js';
 import { startLevelLine } from '../state/selectors.js';
 import { PRE_LADDER_MAX_DBFS } from '../services/audio.js';
 import { useLadderStatus } from './ladder.js';
@@ -45,7 +45,7 @@ export function SafetyDialog() {
       ${items.map((i) => html`<label class="check-row" key=${i.id} data-tip="ctl.safety-item" data-tip-value=${i.required ? "Required before output can be enabled." : "Recommended."}>
         <input type="checkbox" checked=${!!ticks[i.id]} data-testid=${`safety-${i.id}`}
           onChange=${(e) => { const v = e.target.checked; setTicks((t) => ({ ...t, [i.id]: v })); }} onKeyDown=${(e) => { if (e.key === 'Enter') e.preventDefault(); }} />
-        <span>${i.text}</span></label>`)}
+        <span>${i.text}</span></label>${i.id === 'gain' ? html`<details class="small how" data-testid="safety-how-check"><summary data-tip="ctl.safety-item">? How do I check this?</summary>Turn every amplifier's gain well down (e.g. about a quarter of the knob's travel), or to the setting you know is safe for this rig; the level ladder finds the rest. Make sure no limiter is bypassed and no fader (DAW, mixer, processor) sits above where it normally is. Then start: einmessen ramps up slowly from −50 dBFS, and STOP (Esc or Space) works at any time.</details>` : null}`)}
     </div>
     <div class="kv-block">
       <div><span class="dim">Output:</span> ${session.setup.outputLabel || '—'} → channels ${chans.map((c) => c.out + 1).join(', ')} (${chans.map((c) => c.name).join(', ')})</div>
@@ -55,9 +55,10 @@ export function SafetyDialog() {
           : 'full-band test noise'}</span>${(() => {
             const d = topoDrivers.find((x) => x.out === c.out);
             if (!d || d.protectionHpHz == null) return null;
-            return d.protectionConfirmed === true
+            const st = protectionStatus(d);   // IC-2: valid for this output and value
+            return st.state === 'confirmed'
               ? html` <span class="dim" data-tip="ctl.protection-hp" tabindex="0">· protection HP <span class="num">${fmtHpHz(d.protectionHpHz)}</span> ✓ confirmed</span>`
-              : html` <span class="warn" data-tip="ctl.protection-hp" tabindex="0" data-testid=${`safety-protection-unconfirmed-${c.out}`}>· ! protection HP <span class="num">${fmtHpHz(d.protectionHpHz)}</span> not confirmed</span>`;
+              : html` <span class="warn" data-tip="ctl.protection-hp" tabindex="0" data-testid=${`safety-protection-unconfirmed-${c.out}`}>· ! protection HP <span class="num">${fmtHpHz(d.protectionHpHz)}</span> ${st.state === 'reconfirm' ? 'needs re-confirmation' : 'not confirmed'}</span>`;
           })()}</li>`)}
       </ul>` : null}
       ${unconfirmed.length ? html`<div class="warn small" data-testid="safety-protection-unconfirmed">! ${unconfirmed.map((d) => d.name).join(', ')}: protection high-pass entered but not confirmed. ${unconfirmed.length > 1 ? 'They' : 'It'} won't play until you confirm it in Setup → Speakers & routing.</div>` : null}

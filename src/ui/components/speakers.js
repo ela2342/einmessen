@@ -6,6 +6,8 @@ import { useState, useEffect, useMemo, useRef } from 'preact/hooks';
 import { useStore, services } from '../context.js';
 import { Button, Msg } from './ui.js';
 import { StartButton } from './safety.js';
+import { sourceLine } from '../sourceline.js';   // ux-spec §3.9.1
+import { bindConfirmation } from '../../contracts/session.js';   // IC-2: only StimConfirm's click
 import { setupPatchFor, hpRule } from '../services/routing.js';
 import { engine } from '../services/engine.js';
 import { effective } from '../services/level.js';
@@ -54,13 +56,17 @@ function CheckAll({ topo, setup, commit, asking, setAsking, skipped, setSkipped,
         <${StartButton} kind="small" label=${`Play output ${d.out + 1}`} tip="ctl.check-outputs" reason=${why} testid="check-play" chainOuts=${[d.out]}
           value=${`Pink noise, ${num(lvl, 1)} dBFS RMS, output ${d.out + 1} only, 1 s. Each output needs its own click.`} run=${play} />
         <${Button} kind="quiet small" tip="ctl.check-outputs" testid="check-skip" onClick=${() => { setAsking(null); setSkipped([...skipped, d.id]); }}>Skip</${Button}>`
-      : p.skippedLeft.length ? html`<span class="warn-text">${p.skippedLeft.length} skipped: ${p.skippedLeft.map((x) => x.name).join(', ')}</span>
-        <${Button} kind="small" tip="ctl.check-outputs" testid="check-skipped" onClick=${() => setSkipped([])}>Check the skipped ones</${Button}>`
+      : p.skippedLeft.length ? (() => {
+        const sev = (x) => T.identifyValid(setup, x)?.result === 'several';
+        return html`<span class="warn-text" data-testid="check-left">${p.skippedLeft.length} to check: ${p.skippedLeft.map((x) => `${x.name} (${sev(x) ? 'several speakers played' : 'skipped'})`).join(', ')}</span>
+          <${Button} kind="small" tip="ctl.check-outputs" testid="check-skipped" onClick=${() => setSkipped([])}>Check these again</${Button}>
+          ${p.skippedLeft.every(sev) ? html`<div class="small warn-text" data-testid="check-several-note">Several speakers playing from one output means the signal is split somewhere in your playback system or cabling. Fix that first.</div>` : null}`;
+      })()
       : html`<span class="ok-text" data-testid="check-done">✓ Every output checked</span>`}
       <span class="spacer"></span>
       <${Button} kind="quiet small" tip="ctl.check-outputs" testid="check-close" onClick=${onClose}>Close</${Button}>
     </div>
-    ${isAsking ? html`<${HeardQuestion} d=${d} topo=${topo} setup=${setup} commit=${commit} done=${() => setAsking(null)} />` : null}
+    ${isAsking ? html`<${HeardQuestion} d=${d} topo=${topo} setup=${setup} commit=${commit} done=${() => setAsking(null)} onFlag=${() => { setAsking(null); setSkipped([...skipped, d.id]); }} />` : null}
   </div>`;
 }
 
@@ -145,7 +151,7 @@ export function SpeakersRouting() {
     </div>
     ${confirmTpl ? html`<div class="msg warn routing-confirm" role="alertdialog" aria-label="Replace routing">
       <span class="glyph" aria-hidden="true">!</span>
-      <span>Replace the current routing (${topo.drivers.length} driver${topo.drivers.length === 1 ? '' : 's'}, ${topo.inputs.length} input${topo.inputs.length === 1 ? '' : 's'})? Measurements of drivers that disappear stay in the session but are excluded.
+      <span>Replace the current routing (${topo.drivers.length} driver${topo.drivers.length === 1 ? '' : 's'}, ${topo.inputs.length} input${topo.inputs.length === 1 ? '' : 's'})? Existing takes stay in the session but become invalid (left out of designs) until you measure again.
         ${tplFloors.length ? html` <b data-testid="routing-template-floors">${tplFloors.length === 1 ? 'Output' : 'Outputs'} ${tplFloors.map((x) => `${x.out + 1} (${T.fmtHpHz(x.hz)})`).join(', ')} keep their protection floor: test noise there stays high-passed until you lower it under Outputs.</b>` : null}</span>
       <span class="action"><${Button} kind="small" tip="ctl.template" testid="routing-template-cancel" autofocus onClick=${() => setConfirmTpl(null)}>Cancel</${Button}>
         <${Button} kind="small danger" tip="ctl.template" testid="routing-template-replace" onClick=${() => applyTemplate(confirmTpl)}>Replace</${Button}></span>
@@ -165,7 +171,7 @@ export function SpeakersRouting() {
     ${view === 'matrix' ? html`<${MatrixView} ...${ctx} />` : html`<${SpeakerCards} ...${ctx} />`}
     <${BandsPerInput} topo=${topo} />
     <${OutputsBar} topo=${topo} maxOut=${maxOut} allowed=${allowed} blockedWhy=${blockedWhy} />
-    <div class="row small"><span class="dim" data-tip="term.timing-ref-driver" tabindex="0">${topo.drivers.length} driver${topo.drivers.length === 1 ? '' : 's'} → ${runs} run${runs === 1 ? '' : 's'} per position${runs > 1 ? ' — several runs per position not yet supported' : ''}${topo.timingRefDriver ? ` · every run includes ${(topo.drivers.find((d) => d.id === topo.timingRefDriver) || {}).name}` : ''}</span></div>
+    <div class="row small"><span class="dim" data-tip="status.runs" tabindex="0">${topo.drivers.length} driver${topo.drivers.length === 1 ? '' : 's'} → ${runs} run${runs === 1 ? '' : 's'} per position${runs > 1 ? ' — several runs per position not yet supported' : ''}${topo.timingRefDriver ? ` · every run includes ${(topo.drivers.find((d) => d.id === topo.timingRefDriver) || {}).name}` : ''}</span></div>
     ${(notStarted ? [] : issues).filter((i) => i.entity === 'topology' && i.severity !== 'info').map((i) => html`<${Msg} kind=${i.severity === 'error' ? 'error' : 'warn'} text=${T.topologyIssueText(i, topo).text} />`)}
     ${issues.filter((i) => i.code === 'xo-mismatch').map((i) => {   // UX G3: one-click fixes, undoable
       const f = T.mismatchFix(topo, i);
@@ -325,7 +331,7 @@ function GuideMe({ topo, opts, setup, allowed, maxOut, blockedWhy, onApply, onCl
         ? html`<span class="warn-text">${onBlocked.map((d) => d.name).join(', ')} ${onBlocked.length === 1 ? 'is' : 'are'} on outputs the safety profile blocks: nothing will play there.</span>`
         : `Outputs the safety profile blocks were skipped (allowed: ${allowed.map((o) => o + 1).join(', ')}).`}</div>` : null}`,
     () => html`<div class="small">${T.guideSummary(t)}. Crossovers and the sub high-pass are defaults — adjust or measure them afterwards.</div>
-      ${topo.drivers.length ? html`<div class="warn-text small">Applying replaces the current routing (${topo.drivers.length} driver${topo.drivers.length === 1 ? '' : 's'}); ↶ Undo brings it back. Measurements of drivers that disappear stay in the session but are excluded.</div>` : null}
+      ${topo.drivers.length ? html`<div class="warn-text small">Applying replaces the current routing (${topo.drivers.length} driver${topo.drivers.length === 1 ? '' : 's'}); ↶ Undo brings it back. Existing takes stay in the session but become invalid (left out of designs) until you measure again.</div>` : null}
       <div class="row"><${Button} kind="small primary" tip="ctl.check-outputs" testid="gm-apply-check" onClick=${() => onApply(t, true)}>▶ Apply and check all outputs…</${Button}>
         <${Button} kind="small" tip="ctl.guide-me" testid="gm-apply" onClick=${() => onApply(t, false)}>Apply, check later</${Button}></div>`,
   ][step];
@@ -377,14 +383,21 @@ function SpeakerCard({ sp, palette, topo, issues, commit, setup, asking, setAski
     commit(T.setSpeakerInputs(topo, sp.id, topo.inputs.filter((i) => next.has(i.id)).map((i) => i.id)));
   };
   const first = drivers[0];
+  const [nameClash, setNameClash] = useState(null);   // ux-spec v1.68: never refuse a rename silently
+  const rename = (e) => {
+    const v = String(e.target.value || '').trim();
+    if (v && topo.speakers.some((s) => s.id !== sp.id && s.name === v)) { setNameClash(v); e.target.value = sp.name; return; }
+    setNameClash(null); commit(T.renameSpeaker(topo, sp.id, e.target.value));
+  };
   return html`<div class=${`speaker-card pal-${palette}`} data-testid=${`speaker-${sp.name}`} data-issue=${worst(cardIssues) || undefined}>
     <div class="speaker-head">
       <span class="swatch" aria-hidden="true"></span>
       <input class="text-input slim name" value=${sp.name} aria-label="Speaker name" data-tip="ctl.speaker-name"
-        onChange=${(e) => commit(T.renameSpeaker(topo, sp.id, e.target.value))} />
+        onChange=${rename} />
       <span class="dim small" data-tip="term.speaker" tabindex="0">${T.KIND_LABEL[sp.kind]}${shared ? html` · <span data-tip="term.shared-driver" tabindex="0">shared Σ</span>` : ''}</span>
       <${IssueMark} list=${cardIssues} topo=${topo} />
     </div>
+    ${nameClash ? html`<div class="small warn-text" role="status" data-testid=${`speaker-name-clash-${sp.name}`}>A speaker named “${nameClash}” already exists. Choose another name.</div>` : null}
     <div class="speaker-plays" role="group" aria-label=${`${sp.name} plays`}>
       <span class="dim small">plays</span>
       ${topo.inputs.map((i) => html`<button type="button" class="chip toggle" aria-pressed=${plays.has(i.id)} data-tip="ctl.speaker-plays"
@@ -452,8 +465,8 @@ function WayRow({ d, sp, topo, issues, commit, setup, asking, setAsking, edgeOpe
       <${EdgeChip} d=${d} side="low" topo=${topo} issues=${issues} edgeOpen=${edgeOpen} setEdgeOpen=${setEdgeOpen} />
       <${EdgeChip} d=${d} side="high" topo=${topo} issues=${issues} edgeOpen=${edgeOpen} setEdgeOpen=${setEdgeOpen} />
       ${(d.way === 'mid' || d.way === 'high' || hp || d.protectionHpHz != null) ? html`<span class="stim-chip" data-tip="term.stimulus-protection" tabindex="0"
-        data-tip-value=${hp ? `Test noise to ${d.name} is high-passed at ${T.fmtHpHz(hp)} (LR4). The level isn't renormalised: it plays quieter than the set level.` : undefined}>
-        stim HP ${hp ? T.fmtHpHz(hp) : confirmHp ? T.fmtHpHz(confirmHp) : '—'}${d.protectionHpHz != null && d.protectionConfirmed === true ? ' ✓ confirmed' : ''}${hp ? (played && played[d.out] ? ` · plays ${num(played[d.out].playedDbfsRms, 1)} dBFS RMS at level ${num(played[d.out].requestedDbfsRms, 1)}` : ' · plays quieter (stimulus HP)') : ''}</span>` : null}
+        data-tip-value=${sourceLine('stimLimit', { value: hp ? `Test noise to ${d.name} is high-passed at ${T.fmtHpHz(hp)} (LR4). The level isn't renormalised: it plays quieter than the set level` : null })}>
+        stim HP ${hp ? T.fmtHpHz(hp) : confirmHp ? T.fmtHpHz(confirmHp) : '—'}${(() => { const st = T.protectionStatus(d); return st.state === 'confirmed' ? ' ✓ confirmed' : st.state === 'reconfirm' ? ' ! needs re-confirmation' : ''; })()}${hp ? (played && played[d.out] ? ` · plays ${num(played[d.out].playedDbfsRms, 1)} dBFS RMS at level ${num(played[d.out].requestedDbfsRms, 1)}` : ' · plays quieter (stimulus HP)') : ''}</span>` : null}
       <${ProtectionHp} d=${d} topo=${topo} commit=${commit} confirmHp=${confirmHp} />
     </div>
     ${edgeOpen && (edgeOpen === d.band.low || edgeOpen === d.band.high || edgeOpen.startsWith(`${d.id}:`)) && (edgeOpen.startsWith(`${d.id}:`) || isFirstUser(topo, edgeOpen, d.id))
@@ -537,7 +550,7 @@ function EdgeEditor({ edgeKey, d, topo, commit, close }) {
  */
 function ProtectionHp({ d, topo, commit, confirmHp }) {
   const [editing, setEditing] = useState(false);
-  const confirmed = d.protectionHpHz != null && d.protectionConfirmed === true;
+  const confirmed = d.protectionHpHz != null && T.protectionConfirmedNow(d);   // IC-2: valid for THIS output and value
   const lo = topo.edges.find((e) => e.id === d.band.low);
   const suggest = confirmHp ?? d.protectionHpHz ?? (lo ? Math.round(lo.fcHz / 2) : null);
   if (confirmHp != null || editing) {
@@ -556,17 +569,26 @@ function ProtectionHp({ d, topo, commit, confirmHp }) {
 
 function StimConfirm({ d, suggested, topo, commit, onCancel = null }) {
   const [v, setV] = useState(suggested ?? '');
+  const [err, setErr] = useState(null);
+  // IC-2/IC-4 (AD §54): the ONE place in src/ that binds a confirmation, on the user's own click (QE 5)
+  const confirm = () => {
+    const identity = services.audio && services.audio.outputIdentity ? services.audio.outputIdentity() : null;
+    if (!identity) { setErr('Open audio on the output device first, then confirm (the confirmation belongs to that output).'); return; }
+    try { commit(T.setProtectionHp(topo, d.id, v, bindConfirmation({ identity, driver: { ...d, protectionHpHz: v }, kind: 'protection' }))); setErr(null); }
+    catch (e) { setErr(e.code === 'confirmation-weak-output' ? 'Choose a specific output device to confirm (not the system default).' : e.message); }
+  };
   return html`<span class="stim-confirm" data-issue="warning">
     <span class="small">confirm: manufacturer's minimum crossover?</span>
     <label class="field numeric slim wide" data-tip="term.stimulus-protection"><input type="number" min="20" max="10000" step="10" value=${v} aria-label=${`${d.name} stimulus limit`}
       onInput=${(e) => setV(parseFloat(e.target.value))} /><span class="unit">Hz</span></label>
     <${Button} kind="small" tip="ctl.stim-confirm" testid=${`stim-confirm-${d.name}`} disabled=${!(v >= 20 && v <= 10000) ? 'Enter 20–10 000 Hz.' : false}
-      onClick=${() => commit(T.setProtectionHp(topo, d.id, v))}>Confirm</${Button}>
+      onClick=${confirm}>Confirm</${Button}>
     ${onCancel ? html`<${Button} kind="quiet small" tip="ctl.protection-hp" value="Closes the field; nothing changes." onClick=${onCancel}>cancel</${Button}>` : null}
+    ${err ? html`<span class="small warn-text" role="status" data-testid=${`stim-confirm-error-${d.name}`}>${err}</span>` : null}
   </span>`;
 }
 
-function HeardQuestion({ d, topo, setup, commit, done }) {
+function HeardQuestion({ d, topo, setup, commit, done, onFlag = null }) {
   const [other, setOther] = useState('');
   const [hint, setHint] = useState(null);
   const save = (result) => services.session.update((s) => ({ ...s, setup: { ...s.setup,
@@ -580,7 +602,7 @@ function HeardQuestion({ d, topo, setup, commit, done }) {
       ${topo.drivers.filter((x) => x.id !== d.id).map((x) => html`<option value=${x.id}>${x.name} (out ${x.out + 1})</option>`)}
     </select>
     <${Button} kind="quiet small" tip="ctl.heard-answer" onClick=${() => { save('nothing'); setHint('nothing'); }}>nothing</${Button}>
-    <${Button} kind="quiet small" tip="ctl.heard-answer" onClick=${() => { save('several'); setHint('several'); }}>several</${Button}>
+    <${Button} kind="quiet small" tip="ctl.heard-answer" onClick=${() => { save('several'); setHint('several'); if (onFlag) onFlag(); }}>several</${Button}>
     ${o ? html`<span class="small">You heard ${o.name}: output ${d.out + 1} reaches it.</span>
       <${Button} kind="small" tip="ctl.swap-outputs" testid=${`swap-${d.out}-${o.out}`} onClick=${() => { save('other'); commit(T.swapOutputs(topo, d.out, o.out), `swap outputs ${d.out + 1} ↔ ${o.out + 1}`); done(); }}>Swap outputs ${d.out + 1} ↔ ${o.out + 1}</${Button}>` : null}
     ${hint === 'nothing' ? html`<span class="small dim">Nothing played: is the amp on? Check the routing in the playback chain and any mute. The row stays “not yet”.</span>` : null}
@@ -722,7 +744,7 @@ function OutputsBar({ topo, maxOut, allowed, blockedWhy }) {
       const fl = floors[String(d.out)];
       return html`<span class="out-wrap" key=${d.id}><span class=${`out-item${blocked ? ' blocked' : ''}`} tabindex="0" data-tip="ctl.driver-out"
         data-tip-value=${blocked ? `Blocked: ${blockedWhy(d.out)}. Nothing plays there.` : undefined}><b>${d.out + 1}</b> ${d.name}${outNames[String(d.out)] ? html` <span class="dim">· ${outNames[String(d.out)]}</span>` : null}${blocked ? ' ⊘' : ''}</span>
-        ${typeof fl === 'number' ? html`<button type="button" class="floor-chip" data-tip="ctl.out-floor" data-tip-value=${`Test noise on output ${d.out + 1} stays high-passed at ${T.fmtHpHz(fl)} or above, whatever is routed there now.`}
+        ${typeof fl === 'number' ? html`<button type="button" class="floor-chip" data-tip="ctl.out-floor" data-tip-value=${sourceLine('outFloor', { value: `Test noise on output ${d.out + 1} stays high-passed at ${T.fmtHpHz(fl)} or above, whatever is routed there now` })}
           data-testid=${`floor-${d.out}`} onClick=${() => setLowering(lowering === d.out ? null : d.out)}>floor ${T.fmtHpHz(fl)}</button>` : null}</span>`;
     })}
     ${lowering !== null && typeof floors[String(lowering)] === 'number' ? html`<span class="floor-lower" role="alertdialog" aria-label=${`Lower the protection floor of output ${lowering + 1}`}>

@@ -3,6 +3,7 @@
 // AD §24: extendFromButton() only in the +120 s onClick (EX-1); userAction() only on deliberate clicks/changes (EX-2).
 
 import { html } from '../html.js';
+import { sourceLine } from '../sourceline.js';   // ux-spec §3.9.1/§3.9.2
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { useStore, services, store } from '../context.js';
 import { Button, Msg } from './ui.js';
@@ -78,7 +79,7 @@ export function LiveTfMain() {
   const checkedNow = useStore((s) => s.audio.checked);
   const rampNowV = running ? rampNow(checkedNow, services.audio.nowFrame ? services.audio.nowFrame() : null, store.get().audio.openInfo?.sampleRate || 48000) : null;
   const level = session.setup.levelDbfsRms + (ch?.trimDb || 0);
-  const why = running ? 'The live TF is running.' : services.liveTf ? services.liveTf.blockReason(out) : 'The live TF engine is not available.';
+  const why = running ? 'The live TF is running.' : services.liveTf ? services.liveTf.blockReason(out) : "The live TF engine didn't load. Reload the page (Shift+Reload); if it stays, the banner above says why.";
   // §13.3 Compare ▾ (component state; only the snapshots persist)
   const [cmpOpen, setCmpOpen] = useState(false);
   const [cmp, setCmp] = useState({ target: false, takePos: '', predPos: '', traces: true });
@@ -130,9 +131,9 @@ export function LiveTfMain() {
       <b data-tip="term.live-tf" data-term="term.live-tf" tabindex="0">Live TF</b>
       <span class=${`chip ch ${chClass(role)}`}>${ch ? ch.name : role}</span>
       <span class="dim" data-tip="ctl.live-source" tabindex="0">test noise</span>
-      <span class="dim" data-tip="term.live-coherence" tabindex="0" data-tip-value=${ev?.coherenceLabel || undefined}>coherence (1.4 s frames)</span>
+      <span class="dim" data-tip="term.live-coherence" tabindex="0" data-tip-value=${sourceLine('coherence', { value: ev?.coherenceLabel || null })}>coherence (1.4 s frames)</span>
       <span class="dim" data-tip="ctl.tf-averaging" tabindex="0">avg ${avgLabel}</span>
-      <span class="num" data-tip="ctl.freeze-delay" tabindex="0" data-testid="live-delay">delay ${delayText}</span>
+      <span class="num" data-tip="metric.live-delay" tabindex="0" data-testid="live-delay" data-tip-value=${sourceLine('liveDelay', { value: `delay ${delayText}` })}>delay ${delayText}</span>
       ${ev && Number.isFinite(ev.delayMs) ? html`<${Button} kind="quiet small" tip="ctl.freeze-delay" testid="live-freeze"
         onClick=${() => services.liveTf.freezeDelay(ev.delayFrozen ? null : ev.delayMs)}>${ev.delayFrozen ? 'Unfreeze' : '❄ Freeze'}</${Button}>` : null}
       <span class="spacer"></span>
@@ -157,7 +158,7 @@ export function LiveTfMain() {
         onClick=${() => { services.liveTf && services.liveTf.userAction(); setCmpOpen(!cmpOpen); }}>Compare ▾</${Button}>
       ${running ? html`<${Button} kind="" tip="ctl.live-extend" testid="live-extend"
         disabled=${rampNowV ? `Wait until the level has ramped up (${Math.ceil(rampNowV.leftS)} s).` : false} onClick=${(e) => { Promise.resolve(services.liveTf.extendFromButton(e)).then((r) => { if (!r.ok) store.set((s) => ({ ...s, liveTf: { ...(s.liveTf || {}), error: r.reason } })); }); }}>+120 s</${Button}><${ChainCheck} outs=${[out]} testid="live-extend-chain" />
-        <span class="num small" data-testid="live-status">frame ${Math.max(0, Math.floor((Date.now() - lt.startedAt) / 1000 / (lt.periodS || 1.365)))} · ${clock(left)} left</span>` : null}
+        <span class="num small" data-testid="live-status"><span data-tip="metric.live-frames" tabindex="0" data-testid="live-frames" data-tip-value=${sourceLine('liveFrames', { value: `${ev && Number.isFinite(ev.nEff) ? Math.floor(ev.nEff) : 0} frames averaged` })}>frame ${ev && Number.isFinite(ev.nEff) ? Math.floor(ev.nEff) : 0}</span> · <span data-tip="metric.time-left" tabindex="0" data-tip-value=${`${clock(left)} left until the live TF stops by itself (+120 s extends it).`}>${clock(left)} left</span></span>` : null}
       ${!running && lt.stopReason ? html`<span class="dim small" data-testid="live-stopped">${lt.stopReason === 'level-change'
         ? html`Stopped: level changed to <span class="num">${Number.isFinite(lt.stopLevelDbfs) ? num(lt.stopLevelDbfs, 1) : '—'}</span> dBFS. Start again to continue.`
         : STOP_TEXT[lt.stopReason] || 'Stopped.'}</span>` : null}

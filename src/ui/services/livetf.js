@@ -39,7 +39,7 @@ export function createLiveTfService({ store, audio, getEngine, getLadder, getLiv
     const why = blockReason(out);
     if (why) return { ok: false, reason: why };
     const eng = await getEngine();
-    if (!eng || !eng.startLiveTf) return { ok: false, reason: 'The live TF engine is not available.' };
+    if (!eng || !eng.startLiveTf) return { ok: false, reason: "The live TF engine didn't load. Reload the page (Shift+Reload); if it stays, the banner above says why." };
     const s = get().session, ch = s.setup.channels.find((c) => c.out === out);
     const level = s.setup.levelDbfsRms + (ch?.trimDb || 0);
     if (audio.needsAttestation && audio.needsAttestation(level)) {   // D-056 (b): a sync start above −35 pulls the GO right before

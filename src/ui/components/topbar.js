@@ -22,7 +22,7 @@ function StepNav() {
       return html`<a class="step" href=${`#/${r}`} aria-current=${route === r ? 'page' : undefined} data-tip=${`nav.${r}`}
         data-tip-value=${b ? `Status: ${b.text}` : 'Status: not started'} data-testid=${`nav-${r}`}>
         <span class="n">${i + 1}</span><span class="label">${LABELS[r]}</span>
-        ${b && b.glyph ? html`<span class=${`badge ${b.cls}`} aria-label=${b.text}>${b.glyph}</span>` : null}
+        ${b && b.glyph ? html`<span class=${`badge ${b.cls}`} aria-label=${b.text} data-tip="nav.step-badge" data-tip-value=${`${b.glyph}: ${b.text}`}>${b.glyph}</span>` : null}
       </a>`;
     })}
   </nav>`;

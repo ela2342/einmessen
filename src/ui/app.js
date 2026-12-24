@@ -33,6 +33,7 @@ import { MeasureView } from './views/measure.js';
 import { AnalyzeView, analyzeKey } from './views/analyze.js';
 import { guideActionPending, runGuideAction } from './views/compare.js';
 import { ladderHandleFor } from './services/ladder.js';
+import { setConfirmIdentity } from './state/topology.js';
 import { DesignView } from './views/design.js';
 import { ExportView } from './views/export.js';
 import { createDesignService } from './services/design.js';
@@ -179,6 +180,7 @@ async function boot() {
     return;
   }
   services.audio = createAudioService({ store, toast });
+  setConfirmIdentity(() => services.audio.outputIdentity());   // IC-2: protection confirmations are judged against the open output
   services.learningOn = () => store.get().ui.learning === true;
   window.addEventListener('keydown', onGlobalKey, true);   // once, at start, never removed (Esc = STOP)
   const q = new URLSearchParams(location.search);

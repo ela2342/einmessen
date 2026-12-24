@@ -104,7 +104,7 @@ export function createVerifyService({ store, audio, getEngine, design, db, toast
    */
   async function start({ designId, positionId, inputs, together = false }) {
     const eng = await getEngine();
-    if (!eng || !audio.adapter.raw) return { ok: false, reason: 'The measurement engine is not available.' };
+    if (!eng || !audio.adapter.raw) return { ok: false, reason: "The measurement engine didn't load. Reload the page (Shift+Reload); if it stays, the banner above says why." };
     if (get().audio.playing || get().audio.countdown) return { ok: false, reason: 'Stop the current output first.' };
     const variant = get().designs[designId];
     const label = variant ? variant.label || variant.id : designId;

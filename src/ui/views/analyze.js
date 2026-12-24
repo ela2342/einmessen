@@ -1,5 +1,6 @@
 // Step 3 — Analyze (ux-spec §1.6, §4): plot stack (magnitude, phase, GD, SNR) + Impulse/ETC tab, overlays, readout.
 import { html } from '../html.js';
+import { sourceLine } from '../sourceline.js';   // ux-spec §3.9.1/§3.9.2
 import { useState, useEffect, useMemo, useRef } from 'preact/hooks';
 import { useStore, services, store } from '../context.js';
 import { createStore } from '../state/store.js';
@@ -61,7 +62,7 @@ function useCurves(ids, smoothing) {
     setRes((r) => ({ ...r, status: 'computing' }));
     (async () => {
       const eng = await engine();
-      if (!eng || !eng.display) { if (!cancelled) setRes({ status: 'error', data: null, error: 'The measurement engine is not available.' }); return; }
+      if (!eng || !eng.display) { if (!cancelled) setRes({ status: 'error', data: null, error: "The measurement engine didn't load. Reload the page (Shift+Reload); if it stays, the banner above says why." }); return; }
       const out = await computeAnalyze({ display: eng.display, ids, smoothing, calId,
         getMeasurement: async (id) => { let m = recordCache.get(id); if (!m && services.db) { m = await services.db.measurements.get(id); if (m) recordCache.set(id, m); } return m; },
         getMicCal: async (cid) => (services.db ? (await services.db.micCals.get(cid)) || null : null),
@@ -290,10 +291,10 @@ function AnalyzeInspector() {
       const sp = i >= 0 ? spreadAt(r.positions.filter((x) => !st.positionsOff.includes(x.positionId)).map((x) => x.curves), i) : null;
       return html`<div class="ch-summary" key=${role}>
         <div class="kv"><span class=${`chip ch ${chClass(r.role, setupChannel(session, r))}`}>${analyzeName(data, role)}</span><span class="v small dim">${ch?.quality?.grade ?? ''}</span></div>
-        <${KV} k="Relative delay" v=${ch === ref ? 'reference' : rel !== null ? `${fmtMs(rel, { sign: true })} re ${analyzeName(data, keyOf(ref))}` : '—'} tip="term.relative-delay" value=${rel !== null ? `${num(rel, 4)} ms` : undefined} />
-        <${KV} k="Polarity" v=${ch?.polarity === -1 ? 'inverted' : ch?.polarity === 1 ? 'normal' : '—'} tip="ctl.polarity" />
-        <${KV} k="Q10" v=${ch?.quality?.q10Db !== undefined && ch?.quality?.q10Db !== null ? `${num(ch.quality.q10Db, 1)} dB` : '—'} tip="term.q10" />
-        ${sp ? html`<${KV} k=${`Spread @ ${freq(cur.x)}`} v=${`${num(sp.min, 1)} … ${num(sp.max, 1)} dB · σ ${num(sp.sigma, 1)}`} tip="term.position-spread" />` : null}
+        <${KV} k="Relative delay" v=${ch === ref ? 'reference' : rel !== null ? `${fmtMs(rel, { sign: true })} re ${analyzeName(data, keyOf(ref))}` : '—'} tip="term.relative-delay" value=${rel !== null ? sourceLine('arrival', { value: `${num(rel, 4)} ms` }) : undefined} />
+        <${KV} k="Polarity" v=${ch?.polarity === -1 ? 'inverted' : ch?.polarity === 1 ? 'normal' : '—'} tip="term.polarity" value=${sourceLine('polarity', { value: Number.isFinite(ch?.polarityConfidence) ? `confidence ${num(ch.polarityConfidence * 100, 0)} %` : null })} />
+        <${KV} k="Q10" v=${ch?.quality?.q10Db !== undefined && ch?.quality?.q10Db !== null ? `${num(ch.quality.q10Db, 1)} dB` : '—'} tip="term.q10" value=${ch?.quality?.q10Db !== undefined && ch?.quality?.q10Db !== null ? sourceLine('q10', { value: `${num(ch.quality.q10Db, 2)} dB` }) : undefined} />
+        ${sp ? html`<${KV} k=${`Spread @ ${freq(cur.x)}`} v=${`${num(sp.min, 1)} … ${num(sp.max, 1)} dB · σ ${num(sp.sigma, 1)}`} tip="term.sigma" value=${sourceLine('spread', { value: `σ ${num(sp.sigma, 2)} dB` })} />` : null}
       </div>`;
     })}`;
 }

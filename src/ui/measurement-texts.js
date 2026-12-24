@@ -2,6 +2,7 @@
 // contracts strings are engine descriptions with spec references; the UI never shows them (ux-spec §14 P1-3: no spec
 // references in the UI). Pure: no DOM, no store (Node-testable). Texts reviewed by the UX Specialist.
 
+import { REPORT_LINE } from './report.js';   // ux-spec §3.10 (10)
 import { num } from './format.js';
 
 const T = {
@@ -11,8 +12,8 @@ const T = {
   // UX final texts after BUG-056 (worker-engine root cause: capture-late is ours, capture-gap is a real dropout)
   'capture-gap': (m) => (/microphone track ended/i.test(String(m?.message ?? m?.analysis?.errorMessages?.[0] ?? ''))
     ? 'The microphone disappeared during the recording (unplugged or switched off), so the run was discarded. Nothing was saved. Reconnect it, choose it again in Setup, then measure again.'
-    : "The recording lost audio for a moment (a dropout in the audio stream), so the run was discarded. Nothing was saved. Possible causes: the computer was very busy, the audio interface or USB connection briefly dropped out, or the device's buffer is set very small. Close heavy apps or browser tabs, check the cable, then measure again. If it repeats, keep the session file and report it."),
-  'capture-late': "einmessen started the recording too late. That's on our side, not your computer; nothing was saved. Measure again. If it repeats, keep the session file and report it.",
+    : "The recording lost audio for a moment (a dropout in the audio stream), so the run was discarded. Nothing was saved. Possible causes: the computer was very busy, the audio interface or USB connection briefly dropped out, or the device's buffer is set very small. Close heavy apps or browser tabs, check the cable, then measure again. If it repeats, keep the session file and report it. " + REPORT_LINE),
+  'capture-late': "einmessen started the recording too late. That's on our side, not your computer; nothing was saved. Measure again. If it repeats, keep the session file and report it. " + REPORT_LINE,
   'no-signal': 'No test signal found at the microphone: check the output routing, the mic and the input selection.',
   'latency-exceeds-postroll': 'The system delay is longer than the recording allows. Check for extra latency in the playback chain (large buffers, plug-ins).',
   'arrival-spread': 'The speakers’ sound arrives more than 0.5 s apart. Check the routing and any delays in the chain.',

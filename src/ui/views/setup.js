@@ -1,5 +1,6 @@
 // Step 1 — Setup (ux-spec §1.4): devices, speakers & routing, mic & calibration, safety & level, room noise.
 import { html } from '../html.js';
+import { sourceLine } from '../sourceline.js';   // ux-spec §3.9.1/§3.9.2
 import { genTip } from '../tips-gen.js';
 import { useState, useEffect, useMemo, useRef } from 'preact/hooks';
 import { useStore, services, setUi, store } from '../context.js';
@@ -142,25 +143,27 @@ function DevicesSection({ status }) {
       <span class="dim small">Reads the device list from the browser. Produces no sound.</span></div>` : null}
     <div class="form-grid">
       <label class="lbl" data-tip="ctl.output-device">Output device</label>
-      <select class="select" value=${o} onChange=${(e) => setOut(e.target.value)} data-tip="ctl.output-device" data-testid="output-device" aria-label="Output device">
+      <div class="field-col"><select class="select" value=${o} onChange=${(e) => setOut(e.target.value)} data-tip="ctl.output-device" data-tip-value=${sourceLine('deviceNames')} data-testid="output-device" aria-label="Output device">
         ${a.adapterKind === 'webaudio' ? html`<option value="" disabled>Choose the output device…</option>` : null}
         ${outs.map((d) => html`<option value=${d.id}>${d.label || 'Unnamed device (allow microphone access to see names)'}</option>`)}</select>
+        <span class="dim small hint" data-testid="hint-output">The interface whose outputs go to your amplifiers (or to your playback system's inputs), not the computer's own speakers.</span></div>
       <label class="lbl" data-tip="ctl.input-device">Input device</label>
-      <select class="select" value=${i} onChange=${(e) => setIn(e.target.value)} data-tip="ctl.input-device" data-testid="input-device" aria-label="Input device">
+      <select class="select" value=${i} onChange=${(e) => setIn(e.target.value)} data-tip="ctl.input-device" data-tip-value=${sourceLine('deviceNames')} data-testid="input-device" aria-label="Input device">
         ${a.adapterKind === 'webaudio' ? html`<option value="" disabled>Choose the measurement mic…</option>` : null}
         ${ins.map((d) => html`<option value=${d.id}>${d.label || 'Unnamed device (allow microphone access to see names)'}</option>`)}</select>
       <label class="lbl" data-tip="ctl.input-channel">Input channel</label>
-      <div class="segmented" role="group" aria-label="Input channel">${[0, 1].map((c) => html`<button type="button" aria-pressed=${inCh === c} data-tip="ctl.input-channel" onClick=${() => setInCh(c)}>${c + 1}</button>`)}</div>
+      <div class="field-col"><div class="segmented" role="group" aria-label="Input channel">${[0, 1].map((c) => html`<button type="button" aria-pressed=${inCh === c} data-tip="ctl.input-channel" onClick=${() => setInCh(c)}>${c + 1}</button>`)}</div>
+        <span class="dim small hint" data-testid="hint-input-channel">The input your measurement mic is plugged into (1 = the first mic input). Speak near the mic: the meter should move.</span></div>
     </div>
     <div class="row">
       <${Button} kind=${a.status === 'open' ? '' : 'primary'} tip="ctl.open-audio" disabled=${busy || (a.adapterKind === 'engine-error' ? 'The measurement engine failed to load: reload with the cache cleared.' : !o ? 'Choose an output device first.' : !i ? 'Choose the measurement mic as input first.' : false)}
         onClick=${() => services.audio.open({ outputId: o, inputId: i, inputChannel: inCh })} testid="open-audio">${a.status === 'open' ? 'Re-open audio' : 'Open audio'}</${Button}>
       ${a.status === 'open' ? html`<${Button} kind="quiet" tip="ctl.close-audio" onClick=${() => services.audio.closeAudio()} testid="close-audio">Close audio</${Button}>` : null}
       ${info ? html`<span class="result-row">
-        <span class="num" data-tip="term.sample-rate" tabindex="0" data-tip-value=${`${info.sampleRate} Hz (AudioContext)`}>${int(info.sampleRate)} Hz</span>
+        <span class="num" data-tip="term.sample-rate" tabindex="0" data-tip-value=${sourceLine('sampleRate', { value: `${int(info.sampleRate)} Hz` })}>${int(info.sampleRate)} Hz</span>
         ${problems.length === 0 ? html`<span class="ok-glyph">✓</span>` : html`<span class="err-glyph">✕</span>`}
-        <span class="sep">·</span><span data-tip="term.discrete-channel" tabindex="0"><span class="num">${info.maxOutChannels}</span> output channels</span>
-        <span class="sep">·</span><span data-tip="term.base-latency" tabindex="0" data-tip-value=${`${num(info.baseLatencyS * 1000, 3)} ms`}>base latency <span class="num">${fmtMs(info.baseLatencyS * 1000)}</span></span>
+        <span class="sep">·</span><span data-tip="term.discrete-channel" tabindex="0" data-tip-value=${sourceLine('outputChannels', { value: `${info.maxOutChannels} output channels` })}><span class="num">${info.maxOutChannels}</span> output channels</span>
+        <span class="sep">·</span><span data-tip="term.base-latency" tabindex="0" data-tip-value=${sourceLine('baseLatency', { value: `${num(info.baseLatencyS * 1000, 3)} ms`, vars: { frames: Math.round(info.baseLatencyS * info.sampleRate), rate: `${int(info.sampleRate)} Hz` } })}>base latency <span class="num">${fmtMs(info.baseLatencyS * 1000)}</span></span>
       </span>` : null}
     </div>
     ${a.status === 'open' ? html`<${ProgrammeInput} />` : null}
@@ -226,7 +229,7 @@ function MicSection({ status }) {
     ${err ? html`<${Msg} kind="error" text=${err} fix="Use the manufacturer's file for this mic's serial number." />` : null}
     ${has ? html`<div class="cal-info">
       <div class="kv-inline"><span class="dim">File</span> <span class="mono">${cal.filename}</span>
-        ${cal.sensFactorDb !== null && cal.sensFactorDb !== undefined ? html`<span class="dim">·</span> <${Term} tip="term.sensitivity">Sens Factor</${Term}> = <span class="num">${num(cal.sensFactorDb, 2)} dB</span>` : null}
+        ${cal.sensFactorDb !== null && cal.sensFactorDb !== undefined ? html`<span class="dim">·</span> <${Term} tip="term.sensitivity">Sens Factor</${Term}> = <span class="num" data-tip="term.sensitivity" tabindex="0" data-tip-value=${sourceLine('sensFactor', { value: `${num(cal.sensFactorDb, 2)} dB` })}>${num(cal.sensFactorDb, 2)} dB</span>` : null}
         <span class="dim">·</span> <span class="num">${int(cal.f.length)}</span> points</div>
       <div class="cal-plot"><${PlotStack} panels=${panels} xRange=${[20, 20000]} resetRange=${[20, 20000]} fade=${false} heading="Calibration curve" /></div>
     </div>` : html`<${Msg} kind="warn" text="No calibration — highs will be off by the mic's own response." fix="Load the cal file for this mic, or continue: bass work is fine without it." />`}
@@ -235,6 +238,7 @@ function MicSection({ status }) {
       <div class="segmented" role="group" aria-label="Mic orientation">${[[0, '0° on-axis'], [90, '90° pointing up']].map(([v, l]) => html`
         <button type="button" aria-pressed=${session.setup.micOrientation === v} data-tip="term.orientation" onClick=${() => updateSetup({ micOrientation: v })}>${l}</button>`)}</div>
     </div>
+    <div class="dim small hint" data-testid="hint-orientation">0° = the mic points at the speakers. 90° = the mic points straight up, the usual choice with speakers around you. Use the cal file that matches the way you point it (the 0° and 90° files differ mainly above about 5 kHz): its file name (e.g. “_90deg”) or the maker's download page says which.</div>
   </${Section}>`;
 }
 
@@ -300,9 +304,9 @@ function NoiseSection({ status }) {
         ? html`<${Button} kind="" tip="ctl.room-noise" testid="record-noise-stop" value="Esc or a click cancels; nothing is saved."
             onClick=${() => { if (Date.now() - rec.startedAt > 1000) services.roomNoise.stop(); }}><span class="spinner" aria-hidden="true"></span> Recording… <span class="num" data-testid="noise-recording">${Math.max(0, Math.ceil((rec.startedAt + rec.durationS * 1000 - Date.now()) / 1000))}</span> s</${Button}>
           <span class="dim small">Stay quiet · Esc cancels</span>`
-        : html`<${Button} tip="ctl.room-noise" disabled=${services.roomNoise ? services.roomNoise.blockReason() || false : 'The measurement engine is not available.'}
+        : html`<${Button} tip="ctl.room-noise" disabled=${services.roomNoise ? services.roomNoise.blockReason() || false : "The measurement engine didn't load. Reload the page (Shift+Reload); if it stays, the banner above says why."}
             onClick=${() => services.roomNoise.record()} testid="record-noise">${rn ? 'Record room noise again (10 s, silent)' : 'Record room noise (10 s, silent)'}</${Button}>`}
-      ${rn ? html`<span>Room noise ${rn.spl && Number.isFinite(rn.dbaFs) ? html`<span class="num" data-testid="noise-spl">${num(rn.spl.dbA, 0)}</span><span class="unit" data-tip=${genTip('unit', `${rn.spl.status === 'verified' ? '' : '≈ '}dB(A)`)}> ${rn.spl.status === 'verified' ? '' : '≈ '}dB(A)</span>
+      ${rn ? html`<span data-tip="term.room-noise" tabindex="0" data-tip-value=${sourceLine('roomNoise', { value: Number.isFinite(rn.dbaFs) ? `${num(rn.dbaFs, 1)} dBFS(A)` : `${num(rn.dbfsRms, 1)} dBFS RMS` })}>Room noise ${rn.spl && Number.isFinite(rn.dbaFs) ? html`<span class="num" data-testid="noise-spl">${num(rn.spl.dbA, 0)}</span><span class="unit" data-tip=${genTip('unit', `${rn.spl.status === 'verified' ? '' : '≈ '}dB(A)`)}> ${rn.spl.status === 'verified' ? '' : '≈ '}dB(A)</span>
         <span class="dim small" data-tip=${rn.spl.status === 'verified' ? 'term.db-spl' : 'term.spl-estimate'} tabindex="0">${rn.spl.status === 'verified' ? '(verified)' : '(from the cal file, not yet verified)'}</span> · <span class="num">${num(rn.dbaFs, 1)}</span><span class="unit" data-tip=${genTip('unit', 'dBFS(A)')}> dBFS(A)</span> `
         : Number.isFinite(rn.dbaFs) ? html`<span class="num" data-testid="noise-dba">${num(rn.dbaFs, 1)}</span><span class="unit" data-tip=${genTip('unit', 'dBFS(A)')}> dBFS(A)</span> <span class="dim small" data-tip="term.db-rel" tabindex="0">(relative, no SPL calibration)</span> `
         : html`<span class="num">${num(rn.dbfsRms, 1)}</span><span class="unit"> dBFS RMS</span> `}<span class="dim small" data-testid="noise-age">· ${hhmm(rn.at)} (${agoText(rn.at)})</span></span>` : rec?.phase === 'recording' ? null : html`<span class="dim small">No output; records the mic only.</span>`}
@@ -350,20 +354,20 @@ function SetupInspector() {
   const info = a.openInfo, st = info?.inputSettings || {};
   const yesNo = (v) => (v === false ? 'off ✓' : v === true ? 'ON ✕' : '—');
   return html`<div class="section-title">System facts</div>
-    <${KV} k="Sample rate" v=${info ? `${int(info.sampleRate)} Hz` : '—'} tip="term.sample-rate" />
-    <${KV} k="Base latency" v=${info ? fmtMs(info.baseLatencyS * 1000) : '—'} tip="term.base-latency" value=${info ? `${num(info.baseLatencyS * 1000, 3)} ms (reported by the browser)` : undefined} />
-    <${KV} k="Output latency" v=${info && info.outputLatencyS !== undefined ? fmtMs(info.outputLatencyS * 1000) : '—'} tip="term.base-latency" />
-    <${KV} k="Output channels" v=${info ? String(info.maxOutChannels) : '—'} tip="term.discrete-channel" />
+    <${KV} k="Sample rate" v=${info ? `${int(info.sampleRate)} Hz` : '—'} tip="term.sample-rate" value=${info ? sourceLine('sampleRate', { value: `${int(info.sampleRate)} Hz` }) : undefined} />
+    <${KV} k="Base latency" v=${info ? fmtMs(info.baseLatencyS * 1000) : '—'} tip="term.base-latency" value=${info ? sourceLine('baseLatency', { value: `${num(info.baseLatencyS * 1000, 3)} ms`, vars: { frames: Math.round(info.baseLatencyS * info.sampleRate), rate: `${int(info.sampleRate)} Hz` } }) : undefined} />
+    <${KV} k="Output latency" v=${info && info.outputLatencyS !== undefined ? fmtMs(info.outputLatencyS * 1000) : '—'} tip="term.output-latency" value=${info && info.outputLatencyS !== undefined ? sourceLine('outputLatency', { value: `${num(info.outputLatencyS * 1000, 3)} ms` }) : undefined} />
+    <${KV} k="Output channels" v=${info ? String(info.maxOutChannels) : '—'} tip="term.discrete-channel" value=${info ? sourceLine('outputChannels', { value: `${info.maxOutChannels} output channels` }) : undefined} />
     <div class="section-title">Input track</div>
-    <${KV} k="Echo cancellation" v=${yesNo(st.echoCancellation)} tip="term.input-processing" />
-    <${KV} k="Noise suppression" v=${yesNo(st.noiseSuppression)} tip="term.input-processing" />
-    <${KV} k="Auto gain" v=${yesNo(st.autoGainControl)} tip="term.input-processing" />
-    <${KV} k="Track channels" v=${st.channelCount ?? '—'} tip="ctl.input-channel" />
+    <${KV} k="Echo cancellation" v=${yesNo(st.echoCancellation)} tip="term.input-processing" value=${info ? sourceLine('inputProcessing') : undefined} />
+    <${KV} k="Noise suppression" v=${yesNo(st.noiseSuppression)} tip="term.input-processing" value=${info ? sourceLine('inputProcessing') : undefined} />
+    <${KV} k="Auto gain" v=${yesNo(st.autoGainControl)} tip="term.input-processing" value=${info ? sourceLine('inputProcessing') : undefined} />
+    <${KV} k="Track channels" v=${st.channelCount ?? '—'} tip="term.input-processing" value=${info ? sourceLine('inputProcessing', { value: st.channelCount != null ? `${st.channelCount} channel${st.channelCount === 1 ? '' : 's'}` : null }) : undefined} />
     <div class="section-title">Safety</div>
     <${KV} k="Policy" v=${a.governor.policy === 'strict' ? 'strict' : 'owner unlock'} tip="term.hard-cap" />
     <${KV} k="Cap" v=${`${num(a.governor.capDbfs, 1)} dBFS`} tip="term.hard-cap" />
     <${KV} k="Output enabled" v=${a.governor.armed ? 'yes ✓' : 'no'} tip="ctl.safety-check" />
-    <${KV} k="Audio path" v=${a.adapterKind === 'mock' ? 'UI mock (no sound)' : a.adapterKind} tip="status.engine" />`;
+    <${KV} k="Audio path" v=${a.adapterKind === 'mock' ? 'UI mock (no sound)' : a.adapterKind} tip="status.engine" value=${sourceLine('audioPath', { value: a.adapterKind })} />`;
 }
 
 export function SetupView() {

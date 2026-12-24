@@ -172,7 +172,7 @@ export async function computeAnalyze({ display, ids, smoothing, calId, getMeasur
     if (isCancelled()) return null;
     if (!m) continue;
     out.records[id] = { positionId: m.positionId, timeRefS: m.timeRefS, plan: m.plan, uncalibrated: !cal,
-      channels: m.channels.map((c) => ({ out: c.out, role: c.role, driverId: c.driverId ?? null, kind: c.kind, tPeakS: c.tPeakS, polarity: c.polarity, quality: c.quality, validFromHz: c.validFromHz ?? null })) };
+      channels: m.channels.map((c) => ({ out: c.out, role: c.role, driverId: c.driverId ?? null, kind: c.kind, tPeakS: c.tPeakS, polarity: c.polarity, polarityConfidence: c.polarityConfidence ?? null, quality: c.quality, validFromHz: c.validFromHz ?? null })) };
     for (const ch of m.channels) {
       const c = channelCurves(display, m, ch, { fHz, smoothing, micCal: cal });
       const r = (out.byRole[ch.driverId || ch.role] ||= { kind: ch.kind, out: ch.out, role: ch.role, positions: [], validFromHz: null });

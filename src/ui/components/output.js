@@ -1,5 +1,6 @@
 // Output panel (live band), STOP, level control (ux-spec §5.1, §5.4; Tier A, reviewed: UX PROCEED WITH NOTES, AE, QE).
 import { html } from '../html.js';
+import { sourceLine } from '../sourceline.js';   // ux-spec §3.9.1/§3.9.2
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { useStore, services, setUi } from '../context.js';
 import { num, clock, hhmm } from '../format.js';
@@ -61,8 +62,8 @@ export function OutputPanel() {
   if (b) {
     const p = a.playing, el = p ? Math.min(p.durationS, (now - p.startedAt) / 1000) : null;
     const outsTip = bandOutsText(b, (x) => num(x, 1));
-    return html`<div class="output-panel live" data-testid="output-band" data-state="playing" data-checked=${b.checked ? 'true' : 'false'} data-tip="term.dbfs-rms" tabindex="0"
-      data-tip-value=${`${b.label}${b.stepText ? ` (${b.stepText}${b.hpHz ? `, high-passed at ${num(b.hpHz, 0)} Hz` : ''})` : ''}: ${outsTip}${p ? `, ${clock(el)} of ${clock(p.durationS)}` : ''}`}>
+    return html`<div class="output-panel live" data-testid="output-band" data-state="playing" data-checked=${b.checked ? 'true' : 'false'} data-tip="status.output-band" tabindex="0"
+      data-tip-value=${sourceLine(b.ramp ? 'ramp' : 'outputLevel', { value: `${b.label}${b.stepText ? ` (${b.stepText}${b.hpHz ? `, high-passed at ${num(b.hpHz, 0)} Hz` : ''})` : ''}: ${outsTip}${p ? `, ${clock(el)} of ${clock(p.durationS)}` : ''}` })}>
       <span class="state"><span aria-hidden="true">●</span> PLAYING</span><span class="state-label">· ${bandLabel(b)}</span>
       <span class=${`chips${b.roles.length > 1 ? ' multi' : ''}`}>${b.roles.map((r, i) => html`<span class=${`chip ch ${chClass(r)}`}>${b.names[i]}</span>`)}</span>
       ${b.ramp ? html`<span class="ramp-up" data-testid="output-band-ramp" data-tip="term.level-ladder" tabindex="0"
@@ -82,10 +83,10 @@ export function OutputPanel() {
   }
   const level = session ? session.setup.levelDbfsRms : null;
   return html`<div class="output-panel" data-testid="output-band" data-state=${a.outputState === 'stopped' ? 'stopped' : 'idle'} ref=${ref}>
-    ${a.outputState === 'stopped' ? html`<span class="state stopped"><span aria-hidden="true">■</span> Stopped</span>`
-      : html`<span class="state" data-tip="term.dbfs-rms"><span aria-hidden="true">○</span> <span class="state-long">Output off</span><span class="state-short">Off</span></span>`}
+    ${a.outputState === 'stopped' ? html`<span class="state stopped" data-tip="status.output-band" tabindex="0"><span aria-hidden="true">■</span> Stopped</span>`
+      : html`<span class="state" data-tip="status.output-band" tabindex="0"><span aria-hidden="true">○</span> <span class="state-long">Output off</span><span class="state-short">Off</span></span>`}
     ${session ? html`<button type="button" class="btn quiet small lvl-btn" aria-haspopup="dialog" aria-expanded=${open} data-tip="ctl.level"
-        data-tip-value=${`${num(level, 2)} dBFS RMS per channel (before trims)`} data-testid="level-open" onClick=${() => setOpen(!open)}>
+        data-tip-value=${sourceLine('outputLevel', { value: `${num(level, 2)} dBFS RMS per channel (before trims)` })} data-testid="level-open" onClick=${() => setOpen(!open)}>
         Level <span class="num">${num(level, 1)}</span><span class="unit"> dBFS</span> ▾</button>` : null}
     ${capLine}
     ${open && session ? html`<div class="popover level-popover" role="dialog" aria-label="Output level">
@@ -128,7 +129,7 @@ export function LevelControl({ compact = false }) {
     <div class="level-row">
       <div class="level-slider" role="slider" tabindex="0" aria-label="Output level" aria-valuemin=${LEVEL_MIN} aria-valuemax=${cap}
         aria-valuenow=${level} aria-valuetext=${`${num(level, 1)} dBFS RMS`} aria-disabled=${locked ? 'true' : undefined}
-        data-tip="ctl.level" data-tip-reason=${locked || rateTip} onKeyDown=${onKey}
+        data-tip="ctl.level" data-tip-value=${sourceLine('outputLevel', { value: `${num(level, 1)} dBFS RMS` })} data-tip-reason=${locked || rateTip} onKeyDown=${onKey}
         onPointerDown=${(e) => {
           if (locked) return;
           const r = e.currentTarget.getBoundingClientRect();

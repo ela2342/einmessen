@@ -246,3 +246,10 @@ test('AE Q1 / ux-spec v1.64 §5.6: raises stop at the ladder-confirmed level; th
   // no valid ladder: no ceiling
   ceiling = null; svc.setLevel(-36); assert.equal(lvl(), -36);
 });
+
+test('ux-spec §3.10 (10): every "report it" text carries the how-to-report line with the one REPORT_TARGET', async () => {
+  const { safetyCodeText } = await import('../../../src/ui/services/audio.js');
+  const { REPORT_LINE, REPORT_TARGET } = await import('../../../src/ui/report.js');
+  assert.match(REPORT_LINE, new RegExp(`send both to ${REPORT_TARGET}\\.$`));
+  for (const c of ['chain-attestation-invalid', 'output-peak-tripped']) assert.ok(safetyCodeText(c).includes(REPORT_LINE), c);
+});

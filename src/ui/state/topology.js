@@ -6,6 +6,8 @@
  * grouping only; routes are the input → driver matrix (a driver with several routes is shared = fed by their sum).
  */
 
+import { driverConfirmed, confirmationValue } from '../../contracts/session.js';
+
 export const WAYS_BY_KIND = Object.freeze({ full: ['full'], '2way': ['low', 'high'], '3way': ['low', 'mid', 'high'], sub: ['sub'] });
 export const KIND_LABEL = Object.freeze({ full: 'full-range', '2way': '2-way', '3way': '3-way', sub: 'sub' });
 export const WAY_LABEL = Object.freeze({ full: 'Full', low: 'Low', mid: 'Mid', high: 'High', sub: 'Sub' });
@@ -331,7 +333,7 @@ export function bandsPerInput(t) {
  * refuses it with 'protection-unconfirmed'). Returns the value to confirm, or null when no confirmation is needed.
  */
 export function stimulusConfirmNeeded(t, d) {
-  if (d.protectionHpHz != null && d.protectionConfirmed === true) return null;
+  if (d.protectionHpHz != null && protectionConfirmedNow(d)) return null;
   if (d.protectionHpHz != null) return d.protectionHpHz;   // set but not confirmed (typed, imported): confirm that value
   if (d.way !== 'high') return null;
   const lo = t.edges.find((e) => e.id === d.band.low);
@@ -340,13 +342,45 @@ export function stimulusConfirmNeeded(t, d) {
 
 /** D-058 SAFE-3: drivers with an entered but unconfirmed protection high-pass (they never play until confirmed). */
 export function unconfirmedProtection(t) {
-  return (t?.drivers || []).filter((d) => d.protectionHpHz != null && d.protectionConfirmed !== true);
+  return (t?.drivers || []).filter((d) => d.protectionHpHz != null && !protectionConfirmedNow(d));
 }
 
-/** Set (confirmed) or clear a driver's protection high-pass; a value is only ever stored together with its confirmation. */
-export function setProtectionHp(t, driverId, hz) {
-  return setDriver(t, driverId, hz == null ? { protectionHpHz: null, protectionConfirmed: false } : { protectionHpHz: hz, protectionConfirmed: true });
+/**
+ * Set or clear a driver's protection high-pass. IC-2/IC-4 (AD §54, architecture §3.1): a confirmation is a person's
+ * statement about THIS output, stored as the binding the UI's confirm handler made (bindConfirmation, on the click);
+ * without a binding the value is stored unconfirmed (it then never plays until confirmed).
+ */
+export function setProtectionHp(t, driverId, hz, binding = null) {
+  return setDriver(t, driverId, hz == null ? { protectionHpHz: null, protectionConfirmed: false } : { protectionHpHz: hz, protectionConfirmed: binding || false });
 }
+
+// ---------------------------------------------------------------------------- IC-2: confirmation status (display + guards)
+
+let identityOf = () => null;
+/** The audio service registers the open output's identity ({ deviceId, label }; null while closed). */
+export function setConfirmIdentity(fn) { identityOf = typeof fn === 'function' ? fn : () => null; }
+export const confirmIdentity = () => { try { return identityOf(); } catch { return null; } };
+
+const isBindingObj = (b) => b !== null && typeof b === 'object' && !Array.isArray(b) && typeof b.outputKey === 'string';
+const sameValue = (b, d) => { const v = confirmationValue('protection', d); return isBindingObj(b) && b.value && Object.keys(v).every((k) => Object.is(b.value[k], v[k])) && Object.keys(b.value).length === Object.keys(v).length; };
+const labelOfKey = (k) => { try { const a = JSON.parse(k); return Array.isArray(a) && typeof a[1] === 'string' ? a[1] : null; } catch { return null; } };
+
+/**
+ * A driver's protection confirmation (QE 4: exact). → { state: 'none' | 'confirmed' | 'reconfirm' | 'unconfirmed', reason?, device? }
+ * - with an open output: confirmed only if the binding is valid for THIS output and the current value (contracts);
+ * - audio closed: a binding whose value still matches shows as confirmed (the governor re-checks at every start);
+ * - a legacy `true` (IC-3), or a binding made on another output, needs re-confirmation ('legacy' / 'device');
+ * - an edited value voids it (value mismatch → unconfirmed).
+ */
+export function protectionStatus(d, identity = confirmIdentity()) {
+  if (!d || d.protectionHpHz == null) return { state: 'none' };
+  const b = d.protectionConfirmed;
+  if (identity ? driverConfirmed(d, 'protection', identity) : sameValue(b, d)) return { state: 'confirmed' };
+  if (b === true) return { state: 'reconfirm', reason: 'legacy' };
+  if (isBindingObj(b) && sameValue(b, d)) return { state: 'reconfirm', reason: 'device', device: labelOfKey(b.outputKey) };
+  return { state: 'unconfirmed' };
+}
+export const protectionConfirmedNow = (d) => protectionStatus(d).state === 'confirmed';
 
 // ------------------------------------------------------------------------------------------- legacy channel map bridge
 
@@ -479,12 +513,12 @@ export function outputGuard(t, out, channel, hpRule = null) {
   const lo = t.edges.find((e) => e.id === d.band.low) || null;
   const hf = d.way === 'mid' || d.way === 'high';
   if (hf && !lo) return `Set a lower edge or protection filter for ${d.name} before it can play.`;
-  if (d.way === 'high' && !(d.protectionHpHz != null && d.protectionConfirmed === true)) return "Confirm the tweeter's protection filter first.";
-  if (d.protectionHpHz != null && d.protectionConfirmed !== true) return `Confirm ${d.name}'s protection high-pass (${fmtHpHz(d.protectionHpHz)}) first.`;
+  if (d.way === 'high' && !(d.protectionHpHz != null && protectionConfirmedNow(d))) return "Confirm the tweeter's protection filter first.";
+  if (d.protectionHpHz != null && !protectionConfirmedNow(d)) return `Confirm ${d.name}'s protection high-pass (${fmtHpHz(d.protectionHpHz)}) first.`;
   const have = channel && channel.stimulusHpHz != null ? channel.stimulusHpHz : null;
   if (!hpRule) {
     const mayNeed = hf || (lo && lo.kind === 'crossover' && lo.fcHz >= 500) || d.protectionHpHz != null || (t.outProtection && t.outProtection[String(d.out)] != null);
-    return mayNeed ? `${d.name} needs the stimulus protection high-pass, which isn't available yet.` : null;
+    return mayNeed ? 'Not available yet: the engine is still loading (a few seconds). If it stays, reload the page.' : null;
   }
   let need;
   try { need = hpRule(d, t); } catch { return `Set a lower edge or protection filter for ${d.name} before it can play.`; }
@@ -608,12 +642,13 @@ export function checkOrder(t) {
 }
 
 /**
- * "Check all outputs" progress: a driver is checked once its valid answer is `expected` or `several` (`nothing` keeps it
+ * "Check all outputs" progress: a driver is checked once its valid answer is `expected` (`several` is a fault, `nothing` keeps it
  * "not yet", §9.E; `other` ends in a swap, which invalidates it). `current` = the first unchecked, unskipped driver.
  */
 export function checkProgress(t, setup, skipped = []) {
   const order = checkOrder(t);
-  const isChecked = (d) => { const r = identifyValid(setup, d); return !!r && (r.result === 'expected' || r.result === 'several'); };
+  // ux-spec v1.68: 'several' (two speakers from one output) is a routing fault, never "checked"; it stays in the to-check list
+  const isChecked = (d) => { const r = identifyValid(setup, d); return !!r && r.result === 'expected'; };
   const checked = order.filter(isChecked).length;
   const current = order.find((d) => !isChecked(d) && !skipped.includes(d.id)) || null;
   const skippedLeft = order.filter((d) => !isChecked(d) && skipped.includes(d.id));

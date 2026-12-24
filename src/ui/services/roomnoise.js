@@ -21,7 +21,7 @@ export function createRoomNoiseService({ store, audio, getEngine, getLive = () =
     const why = blockReason();
     if (why) return { ok: false, reason: why };
     const eng = await getEngine();
-    if (!eng || !eng.recordRoomNoise || !audio.adapter.raw) return { ok: false, reason: 'The measurement engine is not available.' };
+    if (!eng || !eng.recordRoomNoise || !audio.adapter.raw) return { ok: false, reason: "The measurement engine didn't load. Reload the page (Shift+Reload); if it stays, the banner above says why." };
     if (!client) client = eng.createEngineClient({ mode: typeof Worker === 'function' ? 'worker' : 'inline' });
     if (!durationS) durationS = eng.ROOM_NOISE_DEFAULT_S || 10;   // AE: 10 s (steady low-bass bands)
     const my = new AbortController(); ctl = my;

@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from '../../../src/ui/state/topology.js';
-import { validateTopology } from '../../../src/contracts/session.js';
+import { validateTopology, bindConfirmation } from '../../../src/contracts/session.js';
+
+// IC-2/IC-4: confirmations are bound to an output identity (a specific device, not the system default)
+const ID = { deviceId: 'dev-blackhole-16', label: 'BlackHole 16ch' };
+const bind = (t, id, hz) => bindConfirmation({ identity: ID, driver: { ...t.drivers.find((d) => d.id === id), protectionHpHz: hz }, kind: 'protection' });
 import { requiredStimulusHpHz } from '../../../src/engine/plan.js';
 
 const errors = (t, o) => validateTopology(t, o).filter((i) => i.severity === 'error');
@@ -171,12 +175,15 @@ test('outputGuard (RT-2): tweeters stay silent until confirmed, and the channel 
   assert.equal(g(proj()), "Confirm the tweeter's protection filter first.");
   t = T.setDriver(t, hi.id, { protectionHpHz: 1000 });
   assert.equal(g(proj()), "Confirm the tweeter's protection filter first.");   // RT-1: set but not confirmed doesn't count
+  T.setConfirmIdentity(() => ID);
   t = T.setDriver(t, hi.id, { protectionConfirmed: true });
+  assert.equal(g(proj()), "Confirm the tweeter's protection filter first.", 'IC-3: a legacy unbound `true` counts as unconfirmed');
+  t = T.setDriver(t, hi.id, { protectionConfirmed: bind(t, hi.id, 1000) });
   assert.equal(g(proj()), null);
   assert.equal(proj().stimulusHpHz, 1000);
   assert.match(g({ out: hi.out }), /high-passed at 1 kHz or above/);                     // no HP on the channel → silent
   assert.match(g({ out: hi.out, stimulusHpHz: 20 }), /high-passed at 1 kHz or above/);  // an imported 20 Hz doesn't pass
-  assert.match(g(proj(), null), /isn't available yet/);                                   // rule not loaded → blocked
+  assert.match(g(proj(), null), /^Not available yet: the engine is still loading/);                                   // rule not loaded → blocked
   const lo = t.drivers.find((d) => d.way === 'low');
   assert.equal(T.outputGuard(t, lo.out, { out: lo.out }, requiredStimulusHpHz), null);
   assert.match(T.outputGuard(t, 9, { out: 9 }, requiredStimulusHpHz), /isn't part of Speakers & routing/);
@@ -259,7 +266,7 @@ test('§9.F output names: label, rename (trim, ≤ 64, empty removes), editor li
   assert.equal(T.namesEditorOutputs(32, [0], true).outs.length, 32);
 });
 
-test('§9.E check-all: speaker order, checked = expected/several (nothing stays "not yet"), skip, invalidation', () => {
+test('§9.E check-all: speaker order, checked = expected only ("several" is a fault, flagged like skipped; nothing stays "not yet"), skip, invalidation', () => {
   const t = T.topologyFromChannels([{ out: 0, role: 'L', kind: 'main', name: 'L' }, { out: 1, role: 'R', kind: 'main', name: 'R' }, { out: 2, role: 'Sub', kind: 'sub', name: 'Sub' }], 0);
   assert.deepEqual(T.checkOrder(t).map((d) => d.name), ['L', 'R', 'Sub']);
   const rec = (d, result, extra = {}) => ({ [d.id]: { result, at: 'x', out: d.out, way: d.way, name: d.name, device: null, ...extra } });
@@ -271,7 +278,9 @@ test('§9.E check-all: speaker order, checked = expected/several (nothing stays 
   p = T.checkProgress(t, { identify: { ...rec(L, 'expected') } }, [R.id]);
   assert.equal(p.current.name, 'Sub'); assert.deepEqual(p.skippedLeft.map((d) => d.name), ['R']);
   p = T.checkProgress(t, { identify: { ...rec(L, 'expected'), ...rec(S, 'several') } }, [R.id]);
-  assert.equal(p.current, null); assert.deepEqual(p.skippedLeft.map((d) => d.name), ['R']);
+  assert.equal(p.checked, 1, 'ux-spec v1.68: several never counts as checked'); assert.equal(p.current.name, 'Sub');
+  p = T.checkProgress(t, { identify: { ...rec(L, 'expected'), ...rec(S, 'several') } }, [R.id, S.id]);   // the walkthrough flags it
+  assert.equal(p.current, null); assert.deepEqual(p.skippedLeft.map((d) => d.name), ['R', 'Sub']);
   // invalidated when the output or the device changes
   assert.equal(T.identifyValid({ identify: rec(L, 'expected', { out: 5 }) }, L), null);
   assert.equal(T.identifyValid({ identify: rec(L, 'expected'), outputLabel: 'Other device' }, L), null);
@@ -324,12 +333,42 @@ test('D-058 SAFE-3: a protection high-pass on ANY driver kind plays only once co
   assert.equal(T.stimulusConfirmNeeded(t, t.drivers.find((d) => d.id === lo.id)), 100);
   assert.deepEqual(T.unconfirmedProtection(t).map((d) => d.id), [lo.id]);
   assert.match(T.outputGuard(t, lo.out, { out: lo.out }, requiredStimulusHpHz), /Confirm .*protection high-pass \(100 Hz\) first/);
-  t = T.setProtectionHp(t, lo.id, 100);
+  assert.equal(T.setProtectionHp(t, lo.id, 100).drivers.find((x) => x.id === lo.id).protectionConfirmed, false, 'no binding → stored unconfirmed');
+  T.setConfirmIdentity(() => ID);
+  t = T.setProtectionHp(t, lo.id, 100, bind(t, lo.id, 100));
   const d = t.drivers.find((x) => x.id === lo.id);
-  assert.equal(d.protectionConfirmed, true); assert.equal(T.stimulusConfirmNeeded(t, d), null);
+  assert.equal(d.protectionConfirmed.value.protectionHpHz, 100); assert.equal(T.stimulusConfirmNeeded(t, d), null);
   assert.deepEqual(T.unconfirmedProtection(t), []);
   assert.equal(T.outputGuard(t, lo.out, T.channelsFromTopology(t, requiredStimulusHpHz).channels.find((c) => c.out === lo.out), requiredStimulusHpHz), null);
   t = T.setProtectionHp(t, lo.id, null);
   const r = t.drivers.find((x) => x.id === lo.id);
   assert.equal(r.protectionHpHz, null); assert.equal(r.protectionConfirmed, false);
+});
+
+test('IC-2/IC-4 (AD §54): a confirmation is valid only for this output, this driver position and this value; legacy and import need re-confirmation', async () => {
+  const { stripConfirmations } = await import('../../../src/ui/services/session.js');
+  let t = T.fromTemplate('2way', STRICT);
+  const hi = t.drivers.find((d) => d.way === 'high');
+  T.setConfirmIdentity(() => ID);
+  t = T.setProtectionHp(t, hi.id, 1000, bind(t, hi.id, 1000));
+  const st = () => T.protectionStatus(t.drivers.find((d) => d.id === hi.id));
+  assert.equal(st().state, 'confirmed');
+  T.setConfirmIdentity(() => ({ deviceId: 'dev-other', label: 'USB interface' }));
+  assert.deepEqual(st(), { state: 'reconfirm', reason: 'device', device: 'BlackHole 16ch' }, 'another output device');
+  T.setConfirmIdentity(() => null);
+  assert.equal(st().state, 'confirmed', 'audio closed: the value still matches (the governor re-checks at every start)');
+  T.setConfirmIdentity(() => ID);
+  t = T.setDriver(t, hi.id, { protectionHpHz: 800 });
+  assert.equal(st().state, 'unconfirmed', 'an edited value voids the confirmation');
+  t = T.setDriver(t, hi.id, { protectionHpHz: 1000, protectionConfirmed: true });
+  assert.deepEqual(st(), { state: 'reconfirm', reason: 'legacy' }, 'IC-3');
+  assert.throws(() => bindConfirmation({ identity: { deviceId: 'default', label: 'x' }, driver: hi, kind: 'protection' }), (e) => e.code === 'confirmation-weak-output');
+  // IC-1: an import clears every confirmation and the ladder reference, keeps the values and the floor
+  t = T.setProtectionHp(t, hi.id, 1000, bind(t, hi.id, 1000));
+  const data = { session: { setup: { topology: { ...t, outProtection: { [hi.out]: 1000 } }, levelLadder: { at: 'x' } } } };
+  const s2 = stripConfirmations(data).session.setup;
+  assert.equal(s2.topology.drivers.find((d) => d.id === hi.id).protectionConfirmed, false);
+  assert.equal(s2.topology.drivers.find((d) => d.id === hi.id).protectionHpHz, 1000);
+  assert.deepEqual(s2.topology.outProtection, { [hi.out]: 1000 }); assert.equal('levelLadder' in s2, false);
+  T.setConfirmIdentity(() => null);
 });

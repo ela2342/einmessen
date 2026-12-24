@@ -2,6 +2,7 @@
 // target + predicted response plot, numeric parameter form with "modified from default" dots, metrics.
 // Plot series from a DesignResult are `source: 'design'`: already calibrated, never passed through applyCal (D-019).
 import { html } from '../html.js';
+import { sourceLine } from '../sourceline.js';   // ux-spec §3.9.1/§3.9.2
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { useStore, services, store, setUi } from '../context.js';
 import { Button, KV, Empty, Msg, PLOT_CAPTIONS } from '../components/ui.js';
@@ -78,18 +79,18 @@ function VariantCard({ v, selected, compare }) {
     ${stale ? html`<div class="status stale">↻ Out of date — recomputing</div>` : null}
     ${r ? html`<div class="vc-grid">
       <span class="k" data-tip="metric.latency">Latency</span>
-      <span class="v num" data-tip="metric.latency" data-tip-value=${lat ? Object.entries(lat).map(([k, x]) => `${nm(k)} ${num(x, 2)} ms`).join(' · ') : undefined}>${latMax !== null ? fmtMs(latMax) : '—'}${overBudget ? html` <span class="warn-glyph">!</span>` : ''}</span>
+      <span class="v num" data-tip="metric.latency" data-tip-value=${sourceLine('latency', { value: lat ? Object.entries(lat).map(([k, x]) => `${nm(k)} ${num(x, 2)} ms`).join(' · ') : null })}>${latMax !== null ? fmtMs(latMax) : '—'}${overBudget ? html` <span class="warn-glyph">!</span>` : ''}</span>
       <span class="k" data-tip="metric.pre-ringing">Pre-ring</span>
-      <span class="v num" data-tip="metric.pre-ringing" data-tip-value=${pr ? `${nm(pr.role)}: −30 ms ${num(pr.preEnergy30msDb, 1)} dB, −5 ms ${num(pr.preEnergy5msDb, 1)} dB, peak ${num(pr.prePeakDb, 1)} dB, onset ${num(pr.onsetMs, 1)} ms` : 'not computed yet'}>
+      <span class="v num" data-tip="metric.pre-ringing" data-tip-value=${pr ? sourceLine('preRing', { value: `${nm(pr.role)}: −30 ms ${num(pr.preEnergy30msDb, 1)} dB, −5 ms ${num(pr.preEnergy5msDb, 1)} dB, peak ${num(pr.prePeakDb, 1)} dB, onset ${num(pr.onsetMs, 1)} ms` }) : 'not computed yet'}>
         ${pr ? (Number.isFinite(pr.preEnergy30msDb) ? `${num(pr.preEnergy30msDb, 0)} dB · ${Math.abs(pr.onsetMs) < 2 ? 'none' : fmtMs(Math.abs(pr.onsetMs))}` : `none · ${Math.abs(pr.onsetMs) < 2 ? 'none (< 2 ms)' : fmtMs(Math.abs(pr.onsetMs))}`) : '—'}</span>
       <span class="k" data-tip="metric.max-cut">Max cut</span>
-      <span class="v num" data-tip="metric.max-cut" data-tip-value=${mc ? `${num(mc.db, 2)} dB at ${freq(mc.f)} (${nm(mc.role)})` : undefined}>${mc ? html`${num(mc.db, 1)} dB <span class="dim">@ ${freq(mc.f)}</span>` : '—'}</span>
+      <span class="v num" data-tip="metric.max-cut" data-tip-value=${mc ? sourceLine('maxCutGain', { value: `${num(mc.db, 2)} dB at ${freq(mc.f)} (${nm(mc.role)})` }) : undefined}>${mc ? html`${num(mc.db, 1)} dB <span class="dim">@ ${freq(mc.f)}</span>` : '—'}</span>
       <span class="k" data-tip="metric.max-gain">Max gain</span>
-      <span class=${`v num ${pass ? 'ok' : 'err'}`} data-tip="metric.max-gain" data-tip-value=${mg ? `${num(mg.db, 3)} dB (${nm(mg.role)}${mg.f ? ` @ ${freq(mg.f)}` : ''}), checked on the float32 taps too` : undefined}>
+      <span class=${`v num ${pass ? 'ok' : 'err'}`} data-tip="metric.max-gain" data-tip-value=${mg ? sourceLine('maxCutGain', { value: `${num(mg.db, 3)} dB (${nm(mg.role)}${mg.f ? ` @ ${freq(mg.f)}` : ''}), checked on the float32 taps too` }) : undefined}>
         ${mg ? html`${num(mg.db, 2)} ${pass ? '✓ cut only' : '✕ export blocked'}` : '—'}</span>
       <span class="k" data-tip="metric.fit">Fit</span>
-      <span class="v num" data-tip="metric.fit">${fit ? html`±${num((fit.mx - fit.mn) / 2, 1)} dB <span class="dim">(${freqRange(fit.lo, fit.hi)})</span>` : '—'}</span>
-      <span class="k" data-tip="term.taps">Taps</span><span class="v num" data-tip="term.taps">${taps ? int(taps) : '—'}</span>
+      <span class="v num" data-tip="metric.fit" data-tip-value=${fit ? sourceLine('fit', { value: `±${num((fit.mx - fit.mn) / 2, 2)} dB in ${freqRange(fit.lo, fit.hi)}` }) : undefined}>${fit ? html`±${num((fit.mx - fit.mn) / 2, 1)} dB <span class="dim">(${freqRange(fit.lo, fit.hi)})</span>` : '—'}</span>
+      <span class="k" data-tip="term.taps">Taps</span><span class="v num" data-tip="term.taps" data-tip-value=${taps ? sourceLine('taps', { value: `${int(taps)} taps` }) : undefined}>${taps ? int(taps) : '—'}</span>
     </div>
     ${overBudget ? html`<div class="vc-warn">! ${num(latMax, 1)} ms > ${v.latencyBudgetMs} ms live budget</div>` : null}
     ${pass === false ? html`<div class="vc-err">✕ Internal error: the cut-only check failed. Export is blocked. This is a bug, not a setting.</div>` : null}
@@ -236,14 +237,14 @@ function DesignMain() {
       const err = store.get().design.variants[sel].error, it = issueText(err, issueCtx(session, null));
       return html`<${Msg} kind="error" text=${it.code && it.text && !/^Design message/.test(it.text) ? it.text : `${it.text} ${tidyNumbers(err)}`}
         fix=${it.action ? null : 'Check the parameters; if the DSP engine failed to load, reload the page.'}
-        action=${it.action ? html`<${Button} kind="small" tip=${it.action.kind === 'manual-alignment' ? 'ctl.manual-alignment' : 'ctl.design-warning'} testid=${it.action.kind === 'manual-alignment' ? 'open-manual-alignment' : `issue-action-${it.action.kind}`}
+        action=${it.action ? html`<${Button} kind="small" tip=${it.action.kind === 'manual-alignment' ? 'ctl.manual-alignment' : 'ctl.design-warning'} value=${it.action.kind === 'rolloff' ? ROLLOFF_PROFILE_TEXT : undefined} testid=${it.action.kind === 'manual-alignment' ? 'open-manual-alignment' : `issue-action-${it.action.kind}`}
           onClick=${() => runIssueAction(it.action)}>${it.action.label}</${Button}>` : null} />`;
     })() : null}
     ${r ? (() => {   // §6.2 actions for the selected variant's warnings (the card itself is a button, so they live here)
       const acts = []; const seen = new Set();
       for (const w of [...unmatchedAlignment(services.design.currentParams(sel)), ...(r.warnings || [])]) { const it = issueText(w, issueCtx(session, r)); if (it.action && !seen.has(it.action.kind + it.action.label)) { seen.add(it.action.kind + it.action.label); acts.push(it); } }
       return acts.length ? html`<div class="issue-actions small" data-testid="issue-actions">${acts.map((it) => html`<span class="issue-action"><span class=${it.sev === 'error' ? 'err' : 'warn'}>${SEV_GLYPH[it.sev]}</span> ${it.text}
-        <${Button} kind="quiet small" tip="ctl.design-warning" value=${`${it.code}: ${it.raw}`} testid=${`issue-action-${it.action.kind}`} onClick=${() => runIssueAction(it.action)}>${it.action.label}</${Button}></span>`)}</div>` : null;
+        <${Button} kind="quiet small" tip="ctl.design-warning" value=${it.action.kind === 'rolloff' ? ROLLOFF_PROFILE_TEXT : `${it.code}: ${it.raw}`} testid=${`issue-action-${it.action.kind}`} onClick=${() => runIssueAction(it.action)}>${it.action.label}</${Button}></span>`)}</div>` : null;
     })() : null}
     ${learning ? html`<div class="learn-caption"><div><b>Target:</b> ${PLOT_CAPTIONS.mag}</div><div><b>Prediction:</b> ${PLOT_CAPTIONS.prediction}</div></div>` : null}
     ${r ? (() => {
@@ -270,6 +271,21 @@ function DesignMain() {
 }
 
 // ---------------------------------------------------------------------------------------------------- inspector
+
+/** ux-spec §3.10 (8): Learning captions for the inspector groups, each ending in what's safe. */
+const GROUP_CAPTIONS = {
+  Target: 'The sound you\'re aiming for. The defaults are a safe start.',
+  Averaging: 'Which positions count, and whether the bass comes from the seats right around the head. Safe to leave as is.',
+  Smoothing: 'How much detail the correction follows: fine in the bass, broad up high. Safe to leave as is.',
+  Correction: 'Where and how strongly each speaker is corrected; it only ever cuts. Safe to leave as is.',
+  Crossover: 'How neighbouring speakers hand over to each other. Change it only to match your speakers.',
+  Sub: 'The sub\'s protection filter and its timing against the tops; einmessen finds the timing itself. Safe on auto.',
+  'LF phase correction': 'Makes the deepest bass arrive on time with the rest, at the cost of latency and some pre-ringing in the deepest bass. On in the DJ variant if the sub\'s roll-off check passes.',
+  Filter: 'How long the filters are and how much delay they add. Each variant\'s default fits its use.',
+  Metrics: 'Numbers that describe the result. Hover any of them to see what\'s good.',
+};
+/** ux-spec §3.10 (8): the "Choose roll-off profile" tooltip value. */
+export const ROLLOFF_PROFILE_TEXT = "A roll-off profile describes how the sub's level falls off in the deepest bass. The LF phase correction needs it to undo the sub's delay there. By default it comes from this session's measurements; you can load one from another session file, e.g. a broad, clean measurement of the same sub.";
 
 const GROUP_TIPS = { Target: 'term.target', Averaging: 'term.spatial-average', Correction: 'term.correction-range', Crossover: 'term.crossover',
   Sub: 'term.sub-align', 'LF phase correction': 'term.lf-phase', Filter: 'term.pre-delay' };
@@ -402,6 +418,7 @@ function ManualAlignment({ v, params, open, disc }) {
 }
 
 function DesignInspector() {
+  const learning = useStore((s) => !!s.ui.learning);   // §3.10 (8) group captions
   const sel = useStore((s) => s.design.selectedId);
   const designs = useStore((s) => s.designs || {});
   const sessionI = useStore((s) => s.session);
@@ -419,6 +436,8 @@ function DesignInspector() {
       return html`<div class="param-group" key=${group}>
         <button type="button" class="param-head" aria-expanded=${open} aria-label=${`${group} parameters`} data-tip=${GROUP_TIPS[group] || 'term.variant'}
           data-tip-value=${`${open ? 'Hide' : 'Show'} the ${group} parameters`} onClick=${() => setUi({ disclosures: { ...disc, [key]: !open } })}>${open ? '▾' : '▸'} ${group}</button>
+        ${learning && GROUP_CAPTIONS[group] ? html`<div class="learn-caption small" data-testid=${`group-caption-${group}`}>${GROUP_CAPTIONS[group]}</div>` : null}
+        ${learning && group === 'Correction' ? html`<div class="learn-caption small" data-testid="group-caption-Smoothing">${GROUP_CAPTIONS.Smoothing}</div>` : null}
         ${open ? fields.map(([path, label, unit, tip, step]) => html`<${ParamField} key=${path} id=${v.id} params=${params} preset=${preset} path=${path} label=${label} unit=${unit} tip=${tip} step=${step} />`) : null}
         ${open && group === 'Averaging' ? html`<${AveragingInfo} v=${v} params=${params} disc=${disc} />` : null}
       </div>`;
@@ -427,16 +446,16 @@ function DesignInspector() {
     <div class="param-row" data-tip="ctl.latency-budget"><span class="k">Latency budget</span><span class="mod-dot-spacer"></span>
       <label class="field numeric" data-tip="ctl.latency-budget"><input type="number" step="1" value=${v.latencyBudgetMs ?? ''} placeholder="—" aria-label="Latency budget"
         onChange=${(e) => { const x = parseFloat(e.target.value); services.design.update(v.id, { latencyBudgetMs: Number.isFinite(x) ? x : null }); }} /><span class="unit">ms</span></label></div>
-    ${r ? html`<div class="section-title">Metrics</div>
-      ${Object.entries(typeof r.latencyMs === 'object' ? r.latencyMs : {}).map(([k, x]) => html`<${KV} k=${`Latency ${resultNaming(r, sessionI).name(k)}`} v=${fmtMs(x)} tip="metric.latency" />`)}
-      <${KV} k="Sub delay" v=${r.alignment ? `${fmtMs(r.alignment.subDelayMs, { sign: true })} · ${r.alignment.polarity === -1 ? 'inverted' : 'normal'}` : '—'} tip="term.sub-align" />
-      <${KV} k="Summation loss" v=${r.alignment ? `${num(r.alignment.lossDb, 1)} dB (worst ${num(r.alignment.worstDb, 1)})` : '—'} tip="metric.summation-loss" />
-      <${KV} k="Target level" v=${r.level ? `${num(r.level.targetLevelDb, 1)} dB` : '—'} tip="term.target-level" />
-      <${KV} k="Make-up proposal" v=${r.makeupDb !== null && r.makeupDb !== undefined ? `${num(r.makeupDb, 1, { sign: true })} dB` : '—'} tip="metric.makeup" />
-      <${KV} k="Cut-only trim" v=${`${num(r.checks?.cutOnlyTrimDb ?? 0, 2)} dB`} tip="metric.cut-only-trim" />
-      ${Object.entries(r.checks?.maxGainDb || {}).map(([k, x]) => html`<${KV} k=${`Max gain ${resultNaming(r, sessionI).name(k)}`} v=${`${num(x, 2)} dB`} tip="metric.max-gain" />`)}
-      ${Object.entries(r.checks?.firErrorDb || {}).map(([k, x]) => html`<${KV} k=${`FIR error ${resultNaming(r, sessionI).name(k)}`} v=${`${num(x, 2)} dB / ${num(r.checks.firErrorDeg?.[k], 1)}°`} tip="term.windowing" />`)}
-      <${KV} k="Runtime" v=${r.runtimeMs ? `${int(r.runtimeMs)} ms` : '—'} tip="term.dsp" />` : null}`;
+    ${r ? html`<div class="section-title">Metrics</div>${learning ? html`<div class="learn-caption small" data-testid="group-caption-Metrics">${GROUP_CAPTIONS.Metrics}</div>` : null}
+      ${Object.entries(typeof r.latencyMs === 'object' ? r.latencyMs : {}).map(([k, x]) => html`<${KV} k=${`Latency ${resultNaming(r, sessionI).name(k)}`} v=${fmtMs(x)} tip="metric.latency" value=${sourceLine('latency', { value: `${num(x, 3)} ms` })} />`)}
+      <${KV} k="Sub delay" v=${r.alignment ? `${fmtMs(r.alignment.subDelayMs, { sign: true })} · ${r.alignment.polarity === -1 ? 'inverted' : 'normal'}` : '—'} tip="term.sub-align" value=${r.alignment ? sourceLine('subAlign', { value: `${num(r.alignment.subDelayMs, 3)} ms (${r.alignment.subDelaySamples} samples)` }) : undefined} />
+      <${KV} k="Summation loss" v=${r.alignment ? `${num(r.alignment.lossDb, 1)} dB (worst ${num(r.alignment.worstDb, 1)})` : '—'} tip="metric.summation-loss" value=${r.alignment ? sourceLine('summationLoss', { value: `${num(r.alignment.lossDb, 2)} dB` }) : undefined} />
+      <${KV} k="Target level" v=${r.level ? `${num(r.level.targetLevelDb, 1)} dB` : '—'} tip="term.target-level" value=${r.level ? sourceLine('targetLevel', { value: `${num(r.level.targetLevelDb, 2)} dB` }) : undefined} />
+      <${KV} k="Make-up proposal" v=${r.makeupDb !== null && r.makeupDb !== undefined ? `${num(r.makeupDb, 1, { sign: true })} dB` : '—'} tip="metric.makeup" value=${r.makeupDb !== null && r.makeupDb !== undefined ? sourceLine('makeup', { value: `${num(r.makeupDb, 1, { sign: true })} dB` }) : undefined} />
+      <${KV} k="Cut-only trim" v=${`${num(r.checks?.cutOnlyTrimDb ?? 0, 2)} dB`} tip="metric.cut-only-trim" value=${sourceLine('cutOnlyTrim', { value: `${num(r.checks?.cutOnlyTrimDb ?? 0, 3)} dB` })} />
+      ${Object.entries(r.checks?.maxGainDb || {}).map(([k, x]) => html`<${KV} k=${`Max gain ${resultNaming(r, sessionI).name(k)}`} v=${`${num(x, 2)} dB`} tip="metric.max-gain" value=${sourceLine('maxCutGain', { value: `${num(x, 3)} dB` })} />`)}
+      ${Object.entries(r.checks?.firErrorDb || {}).map(([k, x]) => html`<${KV} k=${`FIR error ${resultNaming(r, sessionI).name(k)}`} v=${`${num(x, 2)} dB / ${num(r.checks.firErrorDeg?.[k], 1)}°`} tip="warn.fir-truncation" value=${sourceLine('firError', { value: `${num(x, 3)} dB / ${num(r.checks.firErrorDeg?.[k], 2)}°` })} />`)}
+      <${KV} k="Runtime" v=${r.runtimeMs ? `${int(r.runtimeMs)} ms` : '—'} tip="metric.runtime" value=${r.runtimeMs ? sourceLine('runtime', { value: `${int(r.runtimeMs)} ms` }) : undefined} />` : null}`;
 }
 
 export function DesignView() {

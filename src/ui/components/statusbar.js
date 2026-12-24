@@ -4,6 +4,7 @@ import { useState, useEffect } from 'preact/hooks';
 import { useStore } from '../context.js';
 import { int, ppm, hhmm } from '../format.js';
 import { storageUsage } from '../state/selectors.js';
+import { sourceLine } from '../sourceline.js';   // ux-spec §3.9.1/§3.9.2: every value says where it comes from
 
 const go = (hash) => () => { location.hash = hash; };
 
@@ -38,16 +39,16 @@ export function StatusBar() {
   const sep = html`<span class="sep" aria-hidden="true">·</span>`;
   const su = storageUsage(est);
   return html`<footer class="statusbar" data-testid="statusbar">
-    <button class="item" data-tip="status.engine" onClick=${go('#/setup')}>${a.adapterKind === 'off' ? html`<span class="dim">○ Audio off</span>` : a.adapterKind === 'sim' ? html`<span class="warn">◆ Simulated room (no sound)</span>` : a.adapterKind === 'mock' ? html`<span class="warn">◆ UI mock (no sound)</span>` : a.adapterKind === 'engine-error' ? html`<span class="error" data-testid="engine-error">✕ Engine failed to load</span>` : 'WebAudio'}</button>${sep}
-    <button class="item" data-tip="status.sample-rate" data-tip-value=${info ? `${info.sampleRate} Hz` : 'Audio not open'} onClick=${go('#/setup')}>
+    <button class="item" data-tip="status.engine" data-tip-value=${sourceLine('audioPath', { value: a.adapterKind === 'sim' ? 'sim' : a.adapterKind === 'webaudio' ? 'WebAudio' : a.adapterKind })} onClick=${go('#/setup')}>${a.adapterKind === 'off' ? html`<span class="dim">○ Audio off</span>` : a.adapterKind === 'sim' ? html`<span class="warn">◆ Simulated room (no sound)</span>` : a.adapterKind === 'mock' ? html`<span class="warn">◆ UI mock (no sound)</span>` : a.adapterKind === 'engine-error' ? html`<span class="error" data-testid="engine-error">✕ Engine failed to load</span>` : 'WebAudio'}</button>${sep}
+    <button class="item" data-tip="status.sample-rate" data-tip-value=${sourceLine('sampleRate', { value: info ? `${int(info.sampleRate)} Hz` : 'Audio not open' })} onClick=${go('#/setup')}>
       <span class=${open ? (rateOk ? 'ok' : 'error') : ''}>●</span> <span class="num">${info ? int(info.sampleRate) : '—'}</span> Hz</button>${sep}
-    <button class="item" data-tip="status.output" onClick=${go('#/setup')}>Out: ${session.setup.outputLabel || '—'}${info ? html` <span class="num">(${nCh}/${info.maxOutChannels})</span>` : null}</button>${sep}
-    <span class="lp"><button class="item" data-tip="status.input" onClick=${go('#/setup')}>In: ${session.setup.inputLabel || '—'}</button>${sep}</span>
+    <button class="item" data-tip="status.output" data-tip-value=${sourceLine('outputChannels', { value: info ? `${session.setup.outputLabel || '—'} (${nCh}/${info.maxOutChannels})` : session.setup.outputLabel || null })} onClick=${go('#/setup')}>Out: ${session.setup.outputLabel || '—'}${info ? html` <span class="num">(${nCh}/${info.maxOutChannels})</span>` : null}</button>${sep}
+    <span class="lp"><button class="item" data-tip="status.input" data-tip-value=${sourceLine('deviceNames', { value: session.setup.inputLabel || null })} onClick=${go('#/setup')}>In: ${session.setup.inputLabel || '—'}</button>${sep}</span>
     <button class="item" data-tip="status.cal" onClick=${go('#/setup')}>Cal ${session.setup.micCalId ? html`<span class="ok">✓</span>` : html`<span class="warn">! none</span>`}</button>${sep}
-    <span class="lp"><button class="item" data-tip="status.drift" onClick=${go('#/measure')}>Drift <span class="num">${drift !== undefined && drift !== null ? ppm(drift) : '—'}</span></button>${sep}
-    <button class="item" data-tip="status.dsp" onClick=${go('#/design')}>DSP ${dsp === 'ready' ? html`<span class="ok">ready</span>` : dsp === 'error' ? html`<span class="error">✕ error</span>` : dsp === 'idle' ? 'not loaded' : `${dsp}…`}</button>${sep}</span>
+    <span class="lp"><button class="item" data-tip="status.drift" data-tip-value=${sourceLine('drift', { value: drift !== undefined && drift !== null ? ppm(drift) : null })} onClick=${go('#/measure')}>Drift <span class="num">${drift !== undefined && drift !== null ? ppm(drift) : '—'}</span></button>${sep}
+    <button class="item" data-tip="status.dsp" data-tip-value=${dsp === 'idle' ? `Normal until you open Design: it loads by itself then, in a few seconds. ${sourceLine('dsp')}` : sourceLine('dsp', { value: dsp })} onClick=${go('#/design')}>DSP ${dsp === 'ready' ? html`<span class="ok">ready</span>` : dsp === 'error' ? html`<span class="error">✕ error</span>` : dsp === 'idle' ? 'engine not loaded' : `${dsp}…`}</button>${sep}</span>
     <span class="item" data-tip="status.saved" tabindex="0">${savedAt ? `Saved ${hhmm(savedAt)}` : 'Not saved yet'}</span>
-    ${storage && storage.supported && !storage.persisted ? html`<span class="lp">${sep}<span class="item warn" data-tip="status.storage" tabindex="0">! storage not persistent</span></span>` : null}
+    ${storage && storage.supported && !storage.persisted ? html`<span class="lp">${sep}<span class="item warn" data-tip="status.storage" data-tip-value=${`The browser may delete einmessen's data when the disk gets full. Export a session file after each venue; some browsers let you allow it in the site settings. ${sourceLine('storage')}`} tabindex="0">! storage not persistent</span></span>` : null}
     ${su ? html`<span class="lp">${sep}<span class=${`item${su.warn ? ' warn' : ''}`} data-tip="status.storage" data-tip-value=${su.tip} tabindex="0" data-testid="storage-usage">${su.warn ? '! ' : ''}${su.text}</span></span>` : null}
     <button class="item more" aria-expanded=${more} aria-label="More status" data-tip="ctl.status-more" onClick=${() => setMore(!more)}>…</button>
     ${more ? html`<div class="status-more popover" role="dialog" aria-label="Status">

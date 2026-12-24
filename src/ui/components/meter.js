@@ -1,5 +1,6 @@
 // Live mic input meter (ux-spec §1.5): RMS bar, peak-hold tick, room-noise and clip marks, target zone, numbers.
 import { html } from '../html.js';
+import { sourceLine } from '../sourceline.js';
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { useStore, services } from '../context.js';
 import { num } from '../format.js';
@@ -32,7 +33,7 @@ export function MicMeter({ guide = true } = {}) {
   const noise = roomNoise ? roomNoise.dbfsRms : null;
   const above = noise !== null ? rms - noise : null;
   return html`<div class="meter-wrap">
-    <div class="meter" data-tip="ctl.mic-meter" tabindex="0" data-tip-value=${`RMS ${num(rms, 2)} dBFS · peak ${num(peak, 2)} dBFS${noise !== null ? ` · room noise ${num(noise, 1)} dBFS` : ''}`} data-testid="mic-meter">
+    <div class="meter" data-tip="ctl.mic-meter" tabindex="0" data-tip-value=${sourceLine('micMeter', { value: `RMS ${num(rms, 2)} dBFS · peak ${num(peak, 2)} dBFS${noise !== null ? ` · room noise ${num(noise, 1)} dBFS` : ''}` })} data-testid="mic-meter">
       ${noise !== null ? html`<div class="zone" style=${`left:${pos(noise + 25)}; right:${`calc(100% - ${pos(-12)})`}`}></div>` : null}
       <div class="rms" style=${`width:${pos(rms)}`}></div>
       ${peakReal ? html`<div class="peak" style=${`left:${pos(peakHold.current.v)}`}></div>` : null}

@@ -141,7 +141,8 @@ export function ladderValidity(cur, raw, plan, { maxAgeMs = 30 * 60 * 1000, now 
   for (const ch of plan ? plan.channels : []) {
     const c = sum.channels ? sum.channels[ch.out] : null;
     if (!c) return { state: 'stale', what: `output ${ch.out + 1} not in the ladder` };
-    if ((c.trimDb ?? 0) !== (ch.trimDb ?? 0)) return { state: 'stale', what: `trim of output ${ch.out + 1} changed` };
+    // AE E-90 v1.56 / ux-spec v1.72 §5.6: only a RAISED trim makes the ladder stale; lowering keeps it valid
+    if ((ch.trimDb ?? 0) > (c.trimDb ?? 0) + 1e-9) return { state: 'stale', what: `trim of output ${ch.out + 1} raised` };
     if ((c.stimulusHpHz ?? null) !== (ch.stimulusHpHz ?? null)) return { state: 'stale', what: `protection high-pass of output ${ch.out + 1} changed` };
     if (c.kind && ch.kind && c.kind !== ch.kind) return { state: 'stale', what: `kind of output ${ch.out + 1} changed` };
   }
@@ -239,7 +240,7 @@ export function createMeasureService({ store, audio, db, toast, getEngine, getLa
     const why = audio.blockReason({ outs, kind: 'measure' });
     if (why) return { ok: false, reason: why };
     const eng = await getEngine();
-    if (!eng || !audio.adapter.raw) return { ok: false, reason: 'The measurement engine is not available.' };
+    if (!eng || !audio.adapter.raw) return { ok: false, reason: "The measurement engine didn't load. Reload the page (Shift+Reload); if it stays, the banner above says why." };
     let plan;
     try { plan = planFor(eng); } catch (e) { return { ok: false, reason: e.message }; }
     // E-14b: no run without a valid level ladder (after the safety check and the policy, ux-spec §5.6)

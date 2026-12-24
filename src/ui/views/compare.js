@@ -78,7 +78,7 @@ function useCompare(cmpState, smoothing) {
     view.set((v) => ({ ...v, status: 'computing' }));
     (async () => {
       const eng = await engine();
-      if (!eng || !eng.display || !services.db) throw new Error('The measurement engine is not available.');
+      if (!eng || !eng.display || !services.db) throw new Error("The measurement engine didn't load. Reload the page (Shift+Reload); if it stays, the banner above says why.");
       const [a, b] = await Promise.all([services.db.measurements.get(cmpState.newId), services.db.measurements.get(cmpState.prevId)]);
       if (!a || !b) throw new Error('One of the two takes is no longer stored.');
       const data = await computeAnalyze({ display: eng.display, ids: [a.id, b.id], smoothing, calId,

@@ -2,6 +2,7 @@
 // per driver, required feed choice for shared drivers (no default), metadata preview as a key list with tooltips,
 // gains statement in the inspector, session file. Exports never run while output plays. Export records (§13.4).
 import { html } from '../html.js';
+import { sourceLine } from '../sourceline.js';   // ux-spec §3.9.1/§3.9.2
 import { useState, useMemo, useEffect } from 'preact/hooks';
 import { useStore, services, store, toast, download } from '../context.js';
 import { Button, Empty, Msg } from '../components/ui.js';
@@ -13,10 +14,25 @@ const plain = (k, v) => (ArrayBuffer.isView(v) ? `[${v.length} values]` : v);
 
 /** Tooltip key per metadata key (UX E2). */
 const META_TIPS = { latencyMs: 'metric.latency', latencyMaxMs: 'metric.latency', preDelaySamples: 'term.pre-delay', extraDelaySamples: 'term.sub-align',
-  sampleRate: 'term.sample-rate', files: 'term.wav-float', gains: 'term.gains-statement', playbackMustProvide: 'term.playback-must-provide',
-  checks: 'term.cut-only', alignment: 'term.sub-align', micCal: 'term.cal-file', measurements: 'term.spatial-average', preRinging: 'metric.pre-ringing',
-  params: 'term.variant', weighting: 'term.weighted-average', designFingerprint: 'term.export-record', topology: 'term.route', template: 'term.variant',
-  allowUncalibrated: 'term.uncalibrated', conditions: 'term.playback-must-provide', safetyNote: 'term.hard-cap' };
+  sampleRate: 'term.sample-rate', files: 'Files and their channels', gains: 'term.gains-statement', playbackMustProvide: 'term.playback-must-provide',
+  checks: 'Checks einmessen ran on the filters', alignment: 'Sub delay and polarity', micCal: 'Mic calibration file', measurements: 'term.spatial-average', preRinging: 'Pre-ringing figures',
+  params: 'term.variant', weighting: 'How the positions were weighted', designFingerprint: 'Fingerprint of these files (tells exports apart)', topology: 'term.route', template: 'Template it started from',
+  allowUncalibrated: 'term.uncalibrated', conditions: 'What your playback system must do', safetyNote: 'term.hard-cap' };
+
+/**
+ * ux-spec v1.71 §3.10 (9): metadata keys shown as "Human label (key)".
+ */
+export const META_LABELS = {
+  format: 'Metadata format', formatVersion: 'Format version', generator: 'Made with (einmessen and engine versions)', variant: 'Variant (internal id)', label: 'Variant name',
+  template: 'Template', createdAt: 'Exported at', designedAt: 'Designed at', session: 'Session', sampleRate: 'Sample rate, Hz',
+  designFingerprint: 'Fingerprint of this filter set', latencyMs: 'Latency per driver, ms', latencyMaxMs: 'Largest latency, ms', files: 'Files',
+  topology: 'Speakers and outputs', routingSource: 'Where the routing comes from', gains: 'Gains statement', notes: 'Notes',
+  conditions: 'Conditions for your playback system', safetyNote: 'Safety note', alignment: 'Sub alignment', checks: 'Checks',
+  preRinging: 'Pre-ringing', weighting: 'Position weighting', micCal: 'Mic calibration', allowUncalibrated: 'Designed without a cal file',
+  measurements: 'Measurements used', warnings: 'Warnings',
+  preDelaySamples: "Pre-delay in samples, = the filter's latency", extraDelaySamples: 'Extra delay in samples (alignment)', lengthSamples: 'Filter length in taps',
+};
+const metaKey = (k) => (META_LABELS[k] ? `${META_LABELS[k]} (${k})` : k);
 
 const exportUi = { layout: 'group', subFeed: null };   // shared between main + inspector (view-local, not persisted)
 const setExportUi = (p) => { Object.assign(exportUi, p); store.set((s) => ({ ...s, ui: { ...s.ui, exportTick: (s.ui.exportTick || 0) + 1 } })); };
@@ -44,7 +60,7 @@ function MetaSub({ summary, entries, depth }) {
   const [open, setOpen] = useState(false);
   return html`<div class="meta-sub">
     <button type="button" class="meta-toggle" aria-expanded=${open} data-tip="term.metadata" onClick=${() => setOpen(!open)}><span aria-hidden="true">${open ? '▾' : '▸'}</span> ${summary}</button>
-    ${open ? html`<dl class="meta-kv">${entries.slice(0, 50).map(([k, x]) => html`<dt>${k}</dt><dd><${MetaValue} v=${x} depth=${depth + 1} /></dd>`)}</dl>` : null}
+    ${open ? html`<dl class="meta-kv">${entries.slice(0, 50).map(([k, x]) => html`<dt>${metaKey(k)}</dt><dd><${MetaValue} v=${x} depth=${depth + 1} /></dd>`)}</dl>` : null}
   </div>`;
 }
 
@@ -58,7 +74,7 @@ function MetaList({ meta, pending }) {
     <label class="small" data-tip="term.metadata"><input type="checkbox" checked=${raw} onChange=${(e) => setRaw(e.target.checked)} /> Raw JSON</label>
     ${raw ? html`<pre class="meta-preview mono small" data-testid="meta-preview">${JSON.stringify({ ...meta, params: '…full design parameters…' }, plain, 2)}</pre>`
       : html`<dl class="meta-kv mono small" data-testid="meta-preview">${Object.entries(meta).filter(([k]) => k !== 'params').map(([k, v]) => html`
-        <dt data-tip=${META_TIPS[k] || 'term.metadata'} tabindex="0">${k}</dt><dd>${computed(k) ? html`<span class="dim">computing…</span>`
+        <dt data-tip=${META_TIPS[k] || 'term.metadata'} tabindex="0">${metaKey(k)}</dt><dd>${computed(k) ? html`<span class="dim">computing…</span>`
           : k === 'files' ? v.map((f) => html`<div>${f.name} <span class="dim">· ${f.channels.map((c) => `ch${c.index} ${c.driverName}`).join(', ')} · ${int(f.lengthSamples)} taps${f.sha256 ? ` · sha256 ${f.sha256.slice(0, 12)}…` : pending ? ' · sha256 computing…' : ''}</span></div>`)
           : k === 'latencyMs' && isObjLike(v) ? Object.entries(v).map(([d, x]) => html`<span>${names[d] || `driver ${d}`} ${fmtMs(x)}${'  '}</span>`)
           : html`<${MetaValue} v=${v} />`}</dd>`)}</dl>`}
@@ -132,8 +148,8 @@ function ExportMain() {
           <label data-tip=${ok ? 'term.variant' : 'term.cut-only'} data-tip-reason=${ok ? undefined : 'Export is blocked: this variant does not pass the cut-only check.'}>
             <input type="checkbox" checked=${ok && sel.has(d.id)} aria-disabled=${ok ? undefined : 'true'} data-testid=${`export-${d.template}`}
               onClick=${(e) => { if (!ok) e.preventDefault(); }} onChange=${(e) => { const n = new Set(sel); if (e.target.checked) n.add(d.id); else n.delete(d.id); setSel(n); setPreview(d.id); }} />
-            <b>${d.label}</b> <span class="dim small" data-tip="metric.latency">· latency ${fmtMs(d.result.latencyMaxMs ?? 0)}</span></label>
-          ${plan?.ok ? html`<ul class="files mono small">${plan.files.map((f) => html`<li>${f.name} <span class="dim">(${f.drivers.length === 1 ? 'mono' : `${f.drivers.length} ch: ${f.drivers.map((x) => x.driverName).join(', ')}`}, ${int(f.drivers[0].f.lengthSamples)} taps)</span></li>`)}
+            <b>${d.label}</b> <span class="dim small" data-tip="metric.latency" data-tip-value=${sourceLine('latency', { value: `${num(d.result.latencyMaxMs ?? 0, 3)} ms (largest)` })}>· latency ${fmtMs(d.result.latencyMaxMs ?? 0)}</span></label>
+          ${plan?.ok ? html`<ul class="files mono small">${plan.files.map((f) => html`<li data-tip="term.wav-float" tabindex="0" data-tip-value=${sourceLine('taps', { value: `${f.name}: ${int(f.drivers[0].f.lengthSamples)} taps` })}>${f.name} <span class="dim">(${f.drivers.length === 1 ? 'mono' : `${f.drivers.length} ch: ${f.drivers.map((x) => x.driverName).join(', ')}`}, ${int(f.drivers[0].f.lengthSamples)} taps)</span></li>`)}
             <li>meta.json</li><li>README.txt</li></ul>` : ok ? html`<${Msg} kind="error" text=${plan?.error} />` : null}
         </div>`;
       })}</div>
@@ -146,7 +162,8 @@ function ExportMain() {
         <span class="lbl" data-tip="ctl.sub-feed" tabindex="0">Your system feeds ${shared.map((d) => d.driverName).join(', ')} with</span>
         ${Object.entries(SUB_FEED).map(([k, v]) => html`<label class="radio" data-tip="ctl.sub-feed" data-tip-value=${k === 'average' ? 'e.g. a DAW summing stereo to a mono output: the filters assume the sum, so this adds +6.02 dB for 2 inputs.' : 'The filters assume the sum: no extra gain.'}>
           <input type="radio" name="subfeed" checked=${subFeed === k} onChange=${() => setExportUi({ subFeed: k })} data-testid=${`sub-feed-${k}`} /> ${v.label}</label>`)}
-        ${!subFeed ? html`<span class="warn-glyph small">! required</span>` : null}</div>` : null}
+        ${!subFeed ? html`<span class="warn-glyph small">! required</span>` : null}
+        <details class="small how" data-testid="sub-feed-how"><summary data-tip="ctl.sub-feed">? How do I find out?</summary>Look at how your DAW, mixer or processor sends L and R to the sub's output. Both at full level into one bus = Sum. Each at half level, or a “mono (L+R)/2” setting = Average. Not sure? Choose Sum, load the filters and run Verify: a sub about 6 dB too quiet usually means your system averages (about 3 dB means a −3 dB pan law: add +3.01 dB).</details></div>` : null}
       <div class="exp-row"><span class="lbl" data-tip="term.wav-float" tabindex="0">Format</span>
         <span class="mono">WAV · ${kHz} kHz · 32-bit float</span>
         <span class="dim small">Your playback system must run at ${kHz} kHz.</span></div>

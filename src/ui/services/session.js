@@ -9,6 +9,27 @@ import { channelProblems } from '../state/selectors.js';
 
 import { APP_VERSION, gitInfo } from '../version.js';   // architecture §6: the one definition
 export { APP_VERSION };
+
+/**
+ * AD §54 IC-1: confirmations are a person's statement about this rig on this machine, so an imported session carries none.
+ * Every protection / power confirmation and the last ladder's acoustic reference are cleared (the values stay as
+ * proposals; the outProtection floor stays: it can only make things safer).
+ */
+export function stripConfirmations(data) {
+  const setup0 = data?.session?.setup;
+  if (!setup0) return data;
+  // the per-output acoustic reference of the last ladder (how loud each speaker was at the mic HERE) belongs to that rig too
+  const { levelLadder, ...setupNoRef } = setup0; void levelLadder;
+  const t = setup0.topology;
+  if (!t || !Array.isArray(t.drivers)) return { ...data, session: { ...data.session, setup: setupNoRef } };
+  const drivers = t.drivers.map((d) => {
+    const x = { ...d };
+    if ('protectionConfirmed' in x) x.protectionConfirmed = false;
+    if ('peMaxConfirmed' in x) x.peMaxConfirmed = false;
+    return x;
+  });
+  return { ...data, session: { ...data.session, setup: { ...setupNoRef, topology: { ...t, drivers } } } };
+}
 const SAVE_DEBOUNCE_MS = 400;
 
 export function newId() { return globalThis.crypto.randomUUID(); }
@@ -160,7 +181,7 @@ export function createSessionService({ store, db, toast, download, onOpened = ()
     const existing = new Set([...(await db.sessions.list()).map((x) => x.id), ...(await db.measurements.list()).map((x) => x.id),
       ...(await db.designs.list()).map((x) => x.id), ...(await db.micCals.list()).map((x) => x.id), ...(await db.profiles.list()).map((x) => x.id),
       ...(db.traces ? (await db.traces.list()).map((x) => x.id) : []), ...(db.exports ? (await db.exports.list()).map((x) => x.id) : [])]);   // US-011: export records too
-    const data = importSession(buf, { existingIds: existing });
+    const data = stripConfirmations(importSession(buf, { existingIds: existing }));   // AD §54 IC-1: a file never carries a confirmation
     await db.saveAll(data);
     await refreshList();
     toast(`Imported ${data.session.name} (${data.measurements.length} measurements, ${data.designs.length} variants)`);

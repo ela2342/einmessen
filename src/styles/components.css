@@ -662,3 +662,6 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 .chain-check { display: inline-flex; align-items: center; gap: var(--sp-1); margin-left: var(--sp-2); }
 .chain-check.ok { color: var(--ok); }
 .chain-pause { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); background: var(--warn-bg); border-bottom: 1px solid var(--warn); }
+/* ux-spec §3.10 (1): one-line hints under the device selects */
+.field-col { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.field-col .hint { max-width: 48ch; }

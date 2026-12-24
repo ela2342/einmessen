@@ -1,6 +1,7 @@
 // Level ladder UI (ux-spec §5.6): the required step in Setup §4 (full) and a status row in Measure (compact).
 
 import { html } from '../html.js';
+import { sourceLine } from '../sourceline.js';   // ux-spec §3.9.1/§3.9.2
 import { useEffect, useState } from 'preact/hooks';
 import { useStore, services, store } from '../context.js';
 import { Button } from './ui.js';
@@ -26,8 +27,8 @@ function LadderChip({ st }) {
   if (!st) return null;
   if (st.state === 'ok') {
     const left = st.at ? Math.max(0, Math.ceil((30 * 60 * 1000 - (Date.now() - Date.parse(st.at))) / 60000)) : null;   // §5.6 v1.21: 30-min expiry
-    return html`<span class="status ok" data-tip="term.level-ladder" tabindex="0" data-testid="ladder-status" data-state="ok"
-      data-tip-value=${left !== null ? `valid for another ${left} min` : undefined}>✓ Level ladder ok ${hhmm(st.at)} — valid for this setup</span>`;
+    return html`<span class="status ok" data-tip="term.ladder-stale" tabindex="0" data-testid="ladder-status" data-state="ok"
+      data-tip-value=${sourceLine('ladderExpiry', { value: left !== null ? `valid for another ${left} min` : null })}>✓ Level ladder ok ${hhmm(st.at)} — valid for this setup</span>`;
   }
   if (st.state === 'stale') return html`<span class="status warn" data-tip="term.ladder-stale" tabindex="0" data-testid="ladder-status" data-state="stale">↻ ${st.reason}</span>`;
   const last = store.get().session?.setup?.levelLadder?.at;   // plain summary of the last ladder (reference only, WD-1)
@@ -83,11 +84,11 @@ export function LadderBlock() {
         // live mic level of the running hold (onRamp, every 0.5 s) is shown in its cell, marked as in progress
         const holdNow = isCur && rp && ((i === 0 && rp.phase === 'hold') || (i === hs.length - 1 && rp.phase === 'top'));
         const now = !x && (holdNow || (isCur && i === r.steps.length && !(rp && rp.phase === 'ramp')));
-        return html`<span role="cell" class=${`lg-cell num${x ? ' done' : ''}${now ? ' now' : ''}${!x && holdNow ? ' live' : ''}`} data-tip="term.expected-level" tabindex="0"
+        return html`<span role="cell" class=${`lg-cell num${x ? ' done' : ''}${now ? ' now' : ''}${!x && holdNow ? ' live' : ''}`} data-tip="term.level-ladder" tabindex="0"
           data-testid=${`ladder-cell-${r.out ?? ''}-${i}`}
-          data-tip-value=${x ? `${num(hs[i], 0)} dBFS out → mic ${num(x.rmsDbfs, 1)} dBFS RMS, peak ${num(x.peakDbfs, 1)}`
+          data-tip-value=${sourceLine('ladderMic', { value: x ? `${num(hs[i], 0)} dBFS out → mic ${num(x.rmsDbfs, 1)} dBFS RMS, peak ${num(x.peakDbfs, 1)}`
             : holdNow && Number.isFinite(rp.micDbfs) ? `holding ${num(hs[i], 0)} dBFS: mic now ${num(rp.micDbfs, 1)} dBFS RMS (measuring…)`
-            : r.live && Number.isFinite(r.live[i]) ? `mic about ${num(r.live[i], 1)} dBFS RMS during the hold; the checked value follows when this driver's ramp is done` : undefined}>${x ? num(x.rmsDbfs, 1)
+            : r.live && Number.isFinite(r.live[i]) ? `mic about ${num(r.live[i], 1)} dBFS RMS during the hold; the checked value follows when this driver's ramp is done` : null })}>${x ? num(x.rmsDbfs, 1)
             : holdNow && Number.isFinite(rp.micDbfs) ? html`<span class="dim">${num(rp.micDbfs, 1)}…</span>`
             : r.live && Number.isFinite(r.live[i]) ? html`<span class="dim" data-testid=${`ladder-live-${r.out}-${i}`}>${num(r.live[i], 1)}~</span>` : now ? '…' : ''}</span>`;
       };
@@ -95,7 +96,7 @@ export function LadderBlock() {
         const ramping = isCur && rp && rp.phase === 'ramp';
         const passed = r.steps.length >= 2 || r.status === 'ok';
         return html`<span role="cell" class=${`lg-cell lg-ramp num${ramping ? ' now' : passed ? ' done' : ''}`} data-tip="term.level-ladder" tabindex="0"
-          data-tip-value=${ramping ? `out ${num(rp.levelDbfs, 1)} dBFS → mic ${num(rp.micDbfs, 1)} dBFS RMS` : undefined}>${ramping ? html`↗ ${num(rp.levelDbfs, 0)}` : passed ? '↗' : ''}</span>`;
+          data-tip-value=${sourceLine('ladderMic', { value: ramping ? `out ${num(rp.levelDbfs, 1)} dBFS → mic ${num(rp.micDbfs, 1)} dBFS RMS` : null })}>${ramping ? html`↗ ${num(rp.levelDbfs, 0)}` : passed ? '↗' : ''}</span>`;
       };
       return html`<div class="ladder-caption dim small">mic level (dBFS) at each hold; the ramp in between rises 0.6 dB/s</div><div class="ladder-grid ramps" role="table" aria-label="Level ladder: mic level (dBFS) per hold">
       <div class="lg-row lg-head" role="row"><span role="columnheader"></span>${hs.map((l, i) => html`${i > 0 ? html`<span class="lg-cell dim" role="columnheader">ramp</span>` : null}<span class="lg-cell num dim" role="columnheader">${num(l, 0)}</span>`)}<span role="columnheader"></span></div>
@@ -126,7 +127,7 @@ export function LadderBlock() {
         const vr = lad.result.channels[c.out], v = ladderVerdictText(vr);
         const full = !v ? undefined : v.ok ? `In-band level at the top hold minus the room noise: ${num(vr.marginDb, 1)} dB (measured).` : lad.error && lad.error.channel === c.out ? `${lad.error.text} (${vr.verdict})` : vr.verdict;
         return html`<li key=${c.out}><span class=${`chip ch ${chClass(c.role, c)}`}>${c.name}</span>
-          ${v ? html`<span class=${v.ok ? 'ok' : 'err'} data-tip="term.level-ladder" tabindex="0" data-tip-value=${full} data-testid=${`ladder-verdict-${c.out}`}>${v.text}</span>` : null}
+          ${v ? html`<span class=${v.ok ? 'ok' : 'err'} data-tip="term.expected-level" tabindex="0" data-tip-value=${sourceLine('ladderVerdict', { value: full })} data-testid=${`ladder-verdict-${c.out}`}>${v.text}</span>` : null}
           <${AmpGainNote} out=${c.out} name=${c.name} lad=${lad} armed=${armed} /></li>`;
       })}</ul>` : null}
     ${ended && lad.result && lad.result.warnings.length ? html`<div class="ladder-notes small" data-testid="ladder-warnings">${lad.result.warnings.map((w) => html`<div key=${w} class=${w === 'silent-at-start' ? 'dim' : 'warn'}

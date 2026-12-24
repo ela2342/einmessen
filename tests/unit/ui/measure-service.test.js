@@ -356,3 +356,11 @@ test('AD HD-1: the audio service stores the engine \'held\' event on the checked
   cbs.playing({ playing: true, outs: [0], levelDbfsRms: { 0: -30 } });
   assert.equal(store.get().audio.checked.held, undefined, 'the next program starts unheld');
 });
+
+test('ux-spec v1.72 §5.6 (UI mirror of the ladder check): a lowered trim keeps the ladder, a raised one makes it stale', async () => {
+  const { ladderValidity } = await import('../../../src/ui/services/measure.js');
+  const cur = { handle: {}, token: 't', atMs: Date.now(), summary: { channels: { 0: { kind: 'main', trimDb: 0, stimulusHpHz: null } } } };
+  const plan = (t) => ({ levelDbfsRms: -40, channels: [{ out: 0, kind: 'main', trimDb: t }] });
+  assert.equal(ladderValidity(cur, { sessionToken: 't' }, plan(-3)).state, 'ok');
+  assert.deepEqual(ladderValidity({ ...cur, summary: { channels: { 0: { kind: 'main', trimDb: -3 } } } }, { sessionToken: 't' }, plan(0)), { state: 'stale', what: 'trim of output 1 raised' });
+});
