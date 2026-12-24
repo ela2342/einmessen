@@ -1153,3 +1153,26 @@ Critical and high defects block DoD.
 
 **Description:** There is no UI to enter and confirm a driver's power data (`peMaxW`, `zMinOhm`) for SAFE-2, so the per-driver limit can never be confirmed and only the -20 dBFS cap applies. This is fail-safe and not needed for the owner's next session, because the tops' L_max of -15.1 dBFS is above the cap.
 
+## BUG-070: SAFE-2 'driver-limit-below-floor' does not stick; the same driver still plays at -50 dBFS right after the refusal (2026-12-24)
+
+**Severity:** medium (safety defence-in-depth)
+**Status:** verified (resolved by construction)
+**Found in:** the governor's per-driver limits (`#driverLimits`, worker-engine)
+**Affects:** US-001 (safety: SAFE-2, D-058)
+**Found by:** quality-engineer, `tests/sim/safe2-v163-qe.test.js` (the last test, parked as todo `TODO_FLOOR_STICKY`)
+**Owner:** worker-engine
+
+**Description:** Repro (pure Node): (1) a driver on out 0 has confirmed values peMaxW 7 / zMinOhm 3.2. (2) A chain-check GO arrives with `chainGainDbByOut {0: 60}`, so L_max = -52.5 dBFS. (3) A -34 dBFS program is correctly refused with `driver-limit-below-floor`. (4) Straight after that, on the same governor with no re-arm, `check()` of a -50 dBFS program on out 0 returns ok.
+
+**Root cause:** `#driverLimits` only runs with a consumed GO (programs above -35 dBFS). The governor does not keep the knowledge that this driver has no safe level at all, so ladder-range programs (-50 to -35 dBFS), which need no GO, still reach it.
+
+**Expected:** once a consumed GO has shown L_max < -50 dBFS for a driver, every program on that output is refused until a new GO shows a gain that is safe (or a re-arm with changed data).
+
+**Context:** at the owner's reference gain (+22.56 dB) the owner tops have L_max -15.1 dBFS, so the owner rig is not affected today. This is about a chain gain far above the reference, or a very weak driver. Everything else in v1.63 passes the QE's independent tests: ranges, plausibility, warnings, and the floor boundary at exactly -50 dBFS.
+
+**Close condition:** the parked test `TODO_FLOOR_STICKY` becomes a real test and passes.
+
+**Fix:** worker-engine: the driver limit no longer depends on a session-held GO gain; it is recomputed statelessly from the policy constant at every check, so the refusal needs no memory.
+
+**Verified:** Advocatus Diaboli (`docs/challenges.md` section 55): resolved by construction; `safe2-v163-qe` passes 7/7 including the formerly parked test. SAFE-2 constant-only is AD-signed.
+

@@ -247,6 +247,31 @@ requires its absence. A future product mechanism is US-009 and needs its own own
 the **attested** chain gain (from the chain-check file, §3.1 attestation: `chainGainDbByOut`) and applies **min(cap, that)**
 — never higher; unconfirmed or missing values don't count (then only the cap). Doesn't bind today (tops ≈ −12 dBFS > cap
 −20) but can never become a louder path.
+**Trusted chain gain for SAFE-2 (AD §55, AE v1.66; FINAL ruling 2026-12-24, orchestrator + AD):** **one source only** —
+the policy constant `STRICT_POLICY.chainReferenceGainDbByOut = { [out]: dB } | null`, owner-approved, taken from the chain
+snapshot of the approved reference (D-057), changed **only together with `chainReferenceSha`** (owner decision + AD). Its
+code comment states that it includes DAC and amplifier gain (rig facts, unmeasured, LOW) and that an amplifier-knob change
+is caught only acoustically (chain-gain-changed, +3 dB), not by the REAPER check (SG-5); the owner confirms "amplifier knob
+unchanged since the reference" in her own words, recorded by the orchestrator (test-plan §5.2 item 9g).
+- A GO's `chainGainDbByOut` (when the harness provides it) is a **cross-check only**: higher than the constant for any
+  output ⇒ NO-GO. Absent ⇒ no cross-check, nothing else changes.
+- `L_max = min(cap, f(reference gain))`, recomputed at every start and follow-up — no state for disarm/re-arm to reset.
+- **Constant `null` ⇒ SG-3/SG-6: a driver with confirmed power data is refused entirely, at every level** — not only above
+  −35 (the gap below −35 was the problem: ≈ 8× rated power at −35 for an L_max < −50, AE). Drivers without confirmed power
+  data are unaffected (cap only).
+- A user-entered, bound per-output gain is the **later product path** (US-009), not built now. (The three-source variant
+  discussed in the crossing is void.)
+- **UI per driver:** "limit X dBFS (from the approved reference chain)"; without the constant: "Doesn't play: … reference
+  gain not set yet; remove the power data or set the reference".
+- **Frozen (team-lead decision):** no further change to this rule without asking the orchestrator first.
+- **Added GO condition (team-lead decision, AE SG-8; not a rule change):** the per-out constant is exact only if REAPER routes
+  one-to-one. The chain check therefore requires a **diagonal routing** — each einmessen out reaches exactly one hardware out
+  and no hardware out is fed by two einmessen outs — else **NO-GO `'chain-routing-not-diagonal'`**. Don't assume the owner
+  rig is diagonal (e.g. L/R also routed into the sub track for the music path would fail); the QE reports the actual routing
+  matrix from the snapshot at the next session, and a NO-GO there is an owner decision (change the routing, or build the
+  later gain-matrix support).
+- **V_FS default:** the constant uses the stricter ADA8200 reference level **+18 dBu** (6.15 V; higher gain → lower L_max);
+  "confirm the ADA8200 reference level (+16 or +18 dBu)" is on the owner's D-057 checklist.
 **Confirmations are bound (AD §54 IC-2; format ruled 2026-12-24):** `drivers[].protectionConfirmed` and
 `drivers[].peMaxConfirmed` are either absent or `{ confirmedAt: ISO, outputKey: string, value }` — `outputKey` =
 the **output** identity (AD IC-4): output **deviceId** (Chrome's per-origin/profile id — the label "BlackHole 16ch" alone is

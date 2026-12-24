@@ -386,7 +386,7 @@ are proven on the real adapter, rendered into a tap, before anything reaches a d
     - The live report lists `source: 'chain-check'` and the snapshotSha for each start above −35.
     - **Modes (AD §46 CW-1…CW-3):**
       - `--check` = **full**, only while silent; only a full GO ≤ 60 s may START a program above −35.
-      - During playback: `--watch ≤ 20 --light`, without the chunk read or FX param scan (avoids REAPER CPU spikes). Light GOs are only follow-ups; the engine re-reads every ≤ 5 s and stops on NO-GO or > 30 s.
+      - During playback: `--watch ≤ 12 --light` (a light check takes ≈ 8.5 s with the RD-1 routing fields, measured 2026-12-24; period + 8.5 + 5 s engine poll must stay < 30 s), without the chunk read or FX param scan (avoids REAPER CPU spikes). Light GOs are only follow-ups; the engine re-reads every ≤ 5 s and stops on NO-GO or > 30 s.
     - **Multi-program ladders above −35 (architecture §3.1 "Waiting in silence"):**
       - Before each ladder program above −35, the engine holds the sequence SILENT in `waiting-chain`, shown as testid `ladder-waiting-chain-check`, and polls chain-go.json itself every ≤ 2 s.
       - The harness:
@@ -394,9 +394,14 @@ are proven on the real adapter, rendered into a tap, before anything reaches a d
         - then runs the full `chain_snapshot.py --check` (≈ 17 s; the GO is then ≈ 17 s old of its 60 s);
         - never clicks anything.
       - The engine picks the GO up by itself. Waiting ends after 180 s, engine-held, with 'chain-wait-timeout' and the sequence ends.
-      - During the programs: `--watch 15` (light) for the follow-ups.
+      - During the programs: `--watch 12` (light) for the follow-ups.
     - **Why (AE, rig-facts-from-mugge.md):** −20 dBFS pink at the REAPER Tops reference ≈ 0.56 W into the tops (≈ 11 dB below their 7 W). With REAPER bypassed it would be ≈ 270 W, which destroys them. The attested chain state is the primary protection, together with D-026 (BlackHole only).
     - Note: "quieter than the reference" is NOT a GO for the attestation, because a changed chunk hash can hide automation. The owner retakes the reference for a new rig state (D-028, owner decision).
+9g. **Reference gain per output (architect §3.1 SAFE-2, AD §55 SG-5; added 2026-12-24):**
+    - The engine trusts only `STRICT_POLICY.chainReferenceGainDbByOut` as the per-output chain gain. Its value comes from the chain snapshot of the owner-approved reference (D-028), computed with the AE's formula (REAPER track/send/master gains from the snapshot plus the rig's analog constants). It changes **only together with** `chainReferenceSha`.
+    - **Status: no value yet.** There is no current reference (D-057 pending: the 2026-12-22 one is archived as `chain_reference.2026-12-22.json`), and `chain_snapshot.py` doesn't compute gains yet.
+    - At the D-057 reference session (team-lead trigger, owner present, transport stopped): (1) `--reference`, wait ≥ 1 min, `--check` twice GO; (2) **the owner confirms in her own words: "amplifier knob unchanged since the reference"** (SG-5; the REAPER read can't see it; recorded by the team-lead with the D-028 approval, never by an agent); (3) the QE computes the per-output gains from that snapshot and sends them with the new sha to worker-engine and the architect.
+    - Once the formula is implemented, every `--check` GO also writes `chainGainDbByOut`, computed the same way. It is a **cross-check only**, never a gain source (architect, FINAL 2026-12-24): higher than the constant for any output → the engine treats the file as NO-GO; absent → no cross-check. The only gain source is the reference constant; until it exists, drivers with confirmed power data are refused entirely (fail-safe).
 9d. **Tops protection (D-058 / SAFE-3, AE v1.48/v1.49):**
     - read only, after arming: `governor.requiredHpByOutput()` must show ≥ 100 Hz (AE v1.50, = XO/2; owner: tops only above 200 Hz) on the tops' outputs (owner rig: outs 1/2), otherwise no sound. How it is read without page code (D-024) follows the field the engine/UI exposes; until then the Inspector/stim-HP display is the source.
     - A driver with protectionHpHz set but unconfirmed must refuse arming ('protection-unconfirmed').

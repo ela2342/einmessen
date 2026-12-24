@@ -36,6 +36,8 @@ State: `docs/project/` (stories, status, decisions, defects). **ToDos, stories a
 - **Agents never tick "I'm at the rig and can reach STOP"** in the safety check (D-050 amendment 2): agent runs always use strictRamp (a ramp from −50 dBFS before every measurement, ≤ 0.6 dB/s).
 - **Agents never click "I changed the amplifier gain"** in a ladder result (AD challenges.md §40 AG-1): for agents it is the only acoustic detector of a changed amplifier gain.
 - **Agents never use the "I have just checked the chain" operator attestation** (architecture §3.1, D-056/CC20-1): above −35 dBFS, agent runs attest only via the QE harness with a fresh D-018 chain-check GO (source 'chain-check').
+- **Full REAPER chain reads (`chain_snapshot.py` full/--reference, chunk + FX-param reads) only while REAPER's transport is stopped:** check playState first. During playback only the light check is allowed (AD challenges.md §46 CW-1; a full read can cause an audible dropout in the owner's playback; this happened once on 2026-12-24 ~10:3x UTC).
+- **Agents never enter, edit or confirm protection or power data on the owner's behalf in a live session, and never enter or confirm a per-output chain gain** (SAFE-2 source c, AD challenges.md §55; agent runs use only the approved reference constant and chain-check GOs).
 - Autonomous tests: only pink noise, ≤ −35 dBFS RMS, channels 1–3, never change REAPER/REW (D-007). **D-056 (owner, 2026-12-23): the cap rises to −20 dBFS RMS once the AE's re-derivation, the AD review and worker-engine's change have landed; until then −35 applies.**
 
 ## ToDo (historical; new work items → `docs/project/user-stories.md` and `defects.md`)

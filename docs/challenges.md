@@ -1507,3 +1507,104 @@ rise afterwards, the gate peak follows); (3) `chainReferenceSha` set for the D-0
   (`speakers.js:577` StimConfirm) ✓; import sets `peMaxConfirmed=false` and strips the bindings/ladder acoustic reference ✓ IC-1. AD run: `ic2-qe` + `qe-ic2-static` **8/8** ✓.
   Notes: (a) **"imported" as the stated reason for re-confirming is missing:** acceptable for now; safety-equivalent (fail-safe "not confirmed"), it's only the explanation (UX nicety, low); (b) there is **no UI binding site for the power data (SAFE-2)**, so
   `peMaxConfirmed` can never become valid and only the cap applies: fail-safe; a functional gap for later (low). **IC-1…IC-4: OK.**
+
+## 55. E-90 v1.64: SAFE-2 below −35 via an estimated chain gain (AE), review 2026-12-24
+
+The rule: at `arm()` the chain gain per output is estimated as **max(the stored owner-rig value, the last chain-check value of this session)**; estimated L_max < −50 → refuse the driver; otherwise programs ≤ −35 for that driver ≤ the estimated L_max; above −35 the attested value decides; without an estimate only the cap.
+
+- **"Max of the two" is the right, conservative choice:** L_max = 10·log10(Pe_max/4·Z_min) − gain, so a **higher** gain gives a **lower** L_max; taking the larger gain gives the strictest limit ✓. Conditions: **SG-1** the stored value must come **only** from the engine-held/owner-approved
+  reference (D-028/`chainReferenceSha` state), never from an editable session field; the session value only from **consumed** chain-check GO files (§44/§50).
+- **Gap: the estimate can be stale downwards.** If a fader has been raised since the reference, the real gain is **higher** than both values → L_max too high → below −35 nothing catches it, because no attestation applies there. **SG-2:** for outputs where SAFE-2 **binds**
+  (estimated L_max < cap), the attestation threshold applies **per output**: `attestationAbove(out) = min(−35, L_max,est(out) − 6 dB)`, so a fresh chain-check GO is needed **before** the driver gets near its limit. For agents that's the harness watch anyway; for the owner tops (L_max ≈ −15) it changes nothing.
+- **"No estimate → cap only":** **acceptable only for supervised human use** (the later product, with the D-050 ramp as reaction time and the operator who knows the amplifier). **SG-3:** under the strict/automation profile, a driver with **confirmed** Pe_max/Z_min **and no** gain estimate → refuse
+  (`driver-limit-unknown-gain`). That's moot for the owner rig (the stored value exists) and fail-closed for anything else. Unconfirmed power data stays "only the cap" (as before).
+- **AE questions on §55 (2026-12-24):** (a) **outputKey as the identity for reusing the gain:** OK. The chain gain physically belongs to the **output channel**; the driver id in the key makes it **stricter** (a different driver on the same out loses the estimate → under strict SG-3 refusal),
+  never looser. Addition **SG-4:** reuse a GO's gain only if its `referenceSha` equals the current `chainReferenceSha` (a new reference → old gains invalid). (b) **The larger value, always the right direction?** Yes, **for SAFE-2**: a higher gain
+  only ever lowers L_max (at worst a false refusal); there's no case in which "max" allows more. Important: this rule must **not** be reused for checks where a higher assumed gain makes them **less** sensitive (e.g. an expectation from the
+  chain gain); there the respective minimum applies. The open conditions SG-1…SG-3 (§55) stand.
+- **SG follow-ups (orchestrator/worker-engine, 2026-12-24):**
+  1. **Deadlock (SG-1 vs SG-3):** agreed. A GO counts as a **gain source** as soon as the governor has read and **validated** it (fresh ≤ 60 s, `mode: 'full'`, current `referenceSha`, nonce not yet consumed). Consumption is the single use of
+     **start authorisation**, not a criterion of the gain value being true. The start rules stay unchanged. Condition: for the **arm-time** decision such a validated GO only applies while it is fresh; once consumed it becomes the session gain (SG-4: only with the current `referenceSha`).
+  2. **SG-3 lockout vs supervised use:** the engine can't tell a human from an agent; the at-rig opt-out (ramp) and the operator attestation (chain state, **no number**) aren't gain sources, so don't overload them. **AD ruling:** a third, **confirmed**
+     estimate source: **`chainGainDb` per output entered by the user**, bound like IC-2/IC-4 (`outputKey` + value, never from an import, a single UI site, agent-forbidden like at-rig/operator: static check + CLAUDE.md). With it, SAFE-2 works for every rig without a stored
+     reference; without it, the clear UI text applies: "Power data needs a known chain gain: enter the gain between einmessen and the amplifier output, or remove the power data (then only the general cap applies)." The voluntary step isn't punished, it just needs its second number.
+  3. **QE correction confirmed:** a disarm/re-arm must **not** clear the below-floor refusal or the session gain (otherwise it's an escape). Both are facts about the rig within the session; they change only through a new validated GO (a recomputation), a reference change
+     (`chainReferenceSha`) or a change of the `outputKey` (device/output/driver).
+- **Architect SG-1 ruling (architecture §3.1 "Trusted chain gain", 2026-12-24):** the trusted per-output gain is **only** the policy constant `chainReferenceGainDbByOut` (changed together with `chainReferenceSha`, under AD review); a GO is a pure
+  identity check (diff = 0 ⇒ chain = reference ⇒ gain = reference); a GO's harness-computed gain is only a cross-check (above the reference ⇒ NO-GO); while the constant is `null` SG-3 refuses. **AD: agreed, stricter than my follow-up (1)**,
+  and it removes the deadlock cleanly (the constant is a prerequisite, not a workaround). My (2) (a user-entered, confirmed `chainGainDb`) remains the later path for rigs **without** an owner reference (product, D-033 "later"), not for the strict profile today.
+  **Nuance SG-5:** the constant contains not only the REAPER part (which the snapshot checks) but also **DAC + amplifier** (rig facts from mugge, "never measured, confidence LOW"). An amplifier knob turned up is **not** seen by the REAPER check; for SAFE-2 the only
+  guard against that is the acoustic `chain-gain-changed` (+3 dB) in the ladder. Write down in the constant's comment which parts it contains and that the amplifier knob is only covered acoustically; the owner confirms "amplifier knob unchanged since the reference" as part of D-028.
+- **One SAFE-2 rule (architect proposal, 2026-12-24): sources (a) the policy constant `chainReferenceGainDbByOut`, (b) the gain of the validated GO of this start/follow-up (NO-GO if > (a)), (c) the operator-entered, IC-bound `chainGainDb`; `gain_used = MAX` over the available sources,
+  L_max = min(cap, f(gain_used)) recomputed at every start/follow-up, no reset-able state; with no source, SG-3 refuses.** **AD: agreed.** MAX is the most conservative; with (a) present a lower (b)/(c) can't loosen anything; "recompute instead of state" makes (3) hold by construction.
+  Two corrections: **SG-6** the UI text with no source must not say "to allow levels **above −35**": under SG-3 the driver is refused **entirely** (that was precisely the gap below −35), so: "Enter the chain gain for output N, or remove the power data, before this driver can play."
+  **SG-7** (c) without (a) is a human statement that could also be **too low**; that's acceptable (supervised use, the cap −20 still applies, and the acoustic `chain-gain-changed` needs an acoustic reference, so without one it isn't evaluable), but the UI shows the source "your entry" visibly
+  on every start; SG-5 (the amplifier knob only covered acoustically) applies to (a) and (b).
+- **Final (architect, 2026-12-24):** messages crossed; the **constant-only** ruling (the trusted gain only `chainReferenceGainDbByOut`, a GO only an identity check/cross-check, a user-entered gain later in the product, SG-5 comment + the owner's
+  confirmation "amplifier knob unchanged" in D-028) is final in architecture §3.1; the three-source proposal is withdrawn, and my agreement to it is void. **SG-6 still applies** (UI text without a source: the driver is refused
+  **entirely**, not just "above −35"); SG-7 is moot without (c).
+- **Definitive (checked in architecture §3.1 lines 250–269, 2026-12-24):** after crossing messages, the **three-source rule** is final: (a) the policy constant `chainReferenceGainDbByOut`, (b) the validated GO of this start/follow-up (NO-GO if > (a)), (c) the IC-bound
+  operator `chainGainDb`; `gain_used = MAX`, L_max = min(cap, f(gain_used)) recomputed at every start; no source → SG-3 refuses the driver entirely; SG-6 UI text and SG-7 ("your entry" at every start) included; SG-5 for (a)/(b). The previous entry ("constant-only final")
+  is **superseded** by this. AD: consistent with my last agreement; no further exchange.
+- **FINAL v1 (team-lead decision, architecture §3.1, frozen, 2026-12-24):** **constant-only.** The trusted gain only `chainReferenceGainDbByOut`; a GO's gain only a cross-check (higher ⇒ NO-GO); the operator gain is a later product path; L_max = min(cap, f(constant)),
+  recomputed per start/follow-up, no reset by re-arm; constant `null` + confirmed power data ⇒ the driver is refused at **every** level (SG-6). Supersedes both previous entries. AD: agreed (it was my first answer); no further exchange.
+
+## 56. Review `tests/live/chain_gain.py` + chain gain in `chain_snapshot.py` (SAFE-2 `chainReferenceGainDbByOut`, QE, 2026-12-24)
+
+Checked: a pure function (no I/O), every unknown → `CantCompute` (= "no gain" → SG-3 refuses the driver: fail-closed) ✓; upper bounds in-phase sum, pre-fader sends of muted tracks count, arm/monitor/solo ignored (input passes), max over the
+USBStreamer channels ✓ (all conservative); FX: chain bypassed/disabled/offline = 0 dB, enabled only with an owner-approved bound, otherwise `CantCompute` ✓; GO gain computed from the **reference** (GO = identical) ✓; `--gain` offline ✓; selftest (AD run) ✓.
+
+**The proposed READ_ONLY additions** `GetNumAudioInputs`, `GetNumAudioOutputs`, `GetInputChannelName`, `GetOutputChannelName`: pure getters of the audio device configuration with no side effects, matching the Get* rule → **approved** (a change to the whitelist, so documented here as the D-020 review).
+If the channel names of the aggregate device don't match the patterns (`BlackHole…ch…N`, `USBStreamer…N`) → `CantCompute` (fail-closed) ✓.
+
+The QE's points:
+1. **AUXRECV order:** REAPER writes the AUXRECV lines in receive order; a count mismatch → `CantCompute` ✓. OK.
+2. **Upper bounds:** in-phase sum/mono +6.02/pre-fader sends of muted tracks/solo ignored: OK. **But GN-1 (medium): +3.01 dB isn't an upper bound for every REAPER pan law.** The project pan law (and per-track pan modes) can be configured so that a hard-panned
+   signal gets **more** than +3 dB (compensated laws up to +6 dB); the snapshot doesn't read the project pan law (and `GetSetProjectInfo` contains "Set", so it isn't allowed). Demand: off-centre pan **+6.02 dB** as the upper bound (or `CantCompute` when pan ≠ centre).
+3. **New fields → the archived reference can never GO again:** intended; the D-057 reference contains them ✓.
+4. **`approvedFxBoundsDb` per (track index, fx index, exact name):** the trust path holds, because the reference file is pinned via `chainReferenceSha` (code) and the computed constant `chainReferenceGainDbByOut` is a code change too; editing the file → a different sha → no GO.
+   Condition: the AD review of the constant lists the `approvedFxBoundsDb` entries used, with the owner's statement.
+
+**Unmodelled gain stages (must fix before the D-057 constant):**
+- **GN-2 (high) Input (record) FX of the tracks are missing.** `t["fx"]` reads only the normal FX chain; `TrackFX_GetRecCount` (input FX, index `0x1000000 + i`) is only read for the **master** (= monitoring FX). With record monitoring on (`I_RECMON`), BlackHole's input runs through the
+  track's **input FX**, e.g. a compressor/limiter with make-up gain. That's an unmodelled gain stage → the computed gain is too low → L_max too high. Demand: read input FX per track (`TrackFX_GetRecCount`/`GetEnabled`/`GetOffline`/name, already on the whitelist) and include them in `_fx_db` like normal FX
+  (enabled → approved bound, otherwise `CantCompute`).
+- **GN-3 (medium) Volume/trim envelopes.** An active volume/trim envelope (`<VOLENV2`/`<VOLENV` with `ACT 1` in the already-read chunk) scales the fader (trim mode: up to +6 dB above it); the gain module doesn't see it. Demand: an active volume/trim envelope on a track on a path → `CantCompute`
+  (parse from the chunk, no new API names).
+- **SAFE-2 constant-only, code review (2026-12-24):** `STRICT_POLICY.chainReferenceGainDbByOut: null` the only trusted source ✓ (SG-1/§3.1 FINAL); `#driverLimitFor` **stateless** from the policy constant + IC-bound `driverConfirmed(d, 'power', identity)`
+  (none / unconfirmed → cap + warning / unknown-gain → refused at **every** level (SG-6) / limit = 10·log10(Pe_max/4·Z_min) − ref) ✓; `#driverLimits` in **both** check paths (`adapter.js:745` preview, `:868` periodic) → no state for re-arm (SG-3 follow-up (3)) ✓;
+  GO `chainGainDbByOut` only a cross-check in `#goFileIssue` (implausible or > the reference → NO-GO, `adapter.js:550–556`), `#driverLimits` ignores the GO (`void att`) ✓; `driver-limit-below-floor` before any sound ✓. **BUG-070 (the floor refusal doesn't stick) is resolved by construction**,
+  because the limit no longer depends on a GO gain held per session; the QE suite `safe2-v163-qe` incl. the formerly parked last test **7/7** in the AD run ✓. Note: under strict today (constant `null`), **every** driver with confirmed power data is unplayable until the D-057 constant is set (intended, a prerequisite).
+  The constant has to be computed with the GN-1…GN-3 fixes (§56). **SAFE-2: OK.**
+- **Addendum (QE, 2026-12-24): the 4 channel-name getters in READ_ONLY + the GO condition "diagonal routing".** **Getters: OK** (as approved above; selftest: 24 names allowed, 13 refused ✓) → they may be committed. **GN-1…GN-3 fixed**: pan +6.02 dB
+  (`chain_gain.py:27`), input FX per track `recFx` (`chain_snapshot.py:157/187`, also in light), active VOL/PAN/WIDTH envelopes → `CantCompute` (`chain_gain.py:348ff`) ✓.
+  **REAPER encodings checked** (against the ReaScript documentation of `GetSetTrackSendInfo`/`GetMediaTrackInfo_Value`): `I_SRCCHAN` −1 = none, low 10 bits offset, `>>10` channel count code (0 stereo, 1 mono, others multichannel → `CantCompute`) ✓; `I_DSTCHAN` low 10 bits
+  index, `&1024` mix to mono ✓; `I_RECINPUT` < 0 none, `&4096` MIDI, low 10 bits channel, `&1024` stereo pair, other flags (`&512` ReaRoute/loopback, `&2048` multichannel) → `CantCompute` ✓. Mono input on a stereo track on both channels, mono source → stereo
+  destination on both: matches REAPER behaviour ✓.
+  **Untraceable → always NO-GO:** `routing_issue` turns every `CantCompute` into `chain-routing-unknown` → NO-GO (both on `--gain` and before the attestation) ✓. **"Exactly one" counts every hardware output** (`reach` over all REAPER output indices, not just USBStreamer) ✓, which is the
+  conservative and correct choice (a path to the headphone/monitor output also counts as a second output).
+  **RD-1 (medium) The light check doesn't see routing changes.** The diagonal check runs (correctly) on the reference, and the GO says "identical to the reference". But in watch mode (light) only `D_VOL`/`B_MUTE` of the sends are compared, **not** `I_SRCCHAN`/`I_DSTCHAN`/`I_SENDMODE`,
+  `I_RECINPUT`, `B_MAINSEND`/`C_MAINSEND_OFFS`/`C_MAINSEND_NCH`. A **re-routing** during the session (e.g. Sub hw out moved from USB ch 3 to ch 1, onto the tops) stays a light GO until the next full check. Demand: add these routing fields to `LIGHT_TRACK`/`LIGHT_SEND` (the same
+  getters that are already called per send/track, so negligible cost).
+- **GN-1…GN-3 confirmed by the QE (py 198):** GN-2 input FX also apply to pre-FX sends of the record-input track, and their bounds count only per `(track, 0x1000000+i, name)` (a normal-chain bound doesn't cover them, tested) ✓; GN-3 also on the master ✓. **Closed.**
+  Open from §56: **RD-1** (routing fields in the light set), already with the QE.
+
+## §57 NO-GO reason file instead of deleting chain-go.json (team-lead request, 2026-12-24)
+**OK, under conditions NG-1…NG-6.** The engine side has already been checked. `#goFileIssue` refuses anything with `verdict !== 'GO'`, both at start and in the CW-2 follow-up, so a NO-GO file stops a running program at the next poll (≤ 5 s). Before, that took until the file counted as missing. `goReasons` passes only `^[a-z0-9-]{1,64}$`, so REAPER strings can't be injected.
+- **NG-1 (writer, critical if violated):** the same single writer, `chain_snapshot.py`, uses the same tmp + `os.replace` path. **Fail closed:** if the NO-GO write raises, `clear_go()` runs, so a previous GO can never survive a failed NO-GO write. This covers every NO-GO exit (exit 1 *and* exit 2 read errors, not stopped, routing issue, watch exceptions).
+- **NG-2 (shape):** a NO-GO file carries only `{source, verdict:'NO-GO', reasons:[…≥1], takenAt}`. It has **no** `nonce`, `referenceSha`, `mode` or `chainGainDbByOut`, so nothing GO-shaped exists in it even if a future engine refactor loosens the check.
+- **NG-3 (closed list):** the codes live as one constant in `chain_snapshot.py`, and a selftest fails on any code outside it. The UI maps unknown or empty codes to a generic "chain check failed (unknown reason)" text, which is still NO-GO.
+- **NG-4 (staleness):** every check overwrites, as the GO path already does. The UI shows the NO-GO with its takenAt age ("last check HH:MM:SS"), so an old reason isn't read as current. Watch stop: delete or a NO-GO `watch-stopped`, either is fine.
+- **NG-5 (tests, test-plan 9c updated):**
+  - (i) each NO-GO path writes the file with the right code;
+  - (ii) a GO followed by a NO-GO with a simulated write failure leaves no GO file;
+  - (iii) the engine refuses to start on a NO-GO file and stops in the follow-up;
+  - (iv) a NO-GO file with GO-shaped extra fields is still refused;
+  - (v) an unknown code shows the generic text.
+- **NG-6:** OA-4 / AT-S3 still hold: one writer only, and the engine and UI never write.
+
+## §58 RD-1 re-review (QE fix, py 199)
+- **RD-1 closed.** The light set now has I_RECINPUT, B_MAINSEND, C_MAINSEND_OFFS/NCH, I_FOLDERDEPTH, D_PAN, D_DUALPANL/R and I_NCHAN, plus I_SRCCHAN, I_DSTCHAN and I_SENDMODE on sends. `light_view` projects exactly these sets (selftest l.352–355). Hardware outs are covered as ROUTE_CATS category 1.
+- **RD-2 (medium, blocks the first watch session above −35):** the light set lacks **I_RECARM / I_RECMON**, which the full set reads (l.143). Input monitoring is a signal path. If a second track with the BlackHole input is armed and monitored mid-session, the einmessen signal reaches the outputs twice, about +6 dB coherent, and the light check stays GO. I_RECINPUT alone doesn't catch this, because that input may already be set and unchanged. The selftest fixture even sets `I_RECMON: 1`, and `light_view` drops it. Fix: add both to LIGHT_TRACK (2 getters per track).
+- **RD-3 (low):** **I_PANMODE** (pan law) changes the level by up to a few dB on panned or stereo tracks. It is cheap, so add it too. I_SOLO and B_PHASE on sends can only lower the level or cancel, so they stay out.
+- Light-check time: the QE measures it at the next live session against the ≤ 20 s spacing (was ≈ 4.3 s). Accepted.
