@@ -1,7 +1,7 @@
 # einmessen — UX specification
 
 Owner: UX Specialist (advisory). Implemented by worker-ui (`src/ui/`, `index.html`, `src/styles/`).
-Status: v1.58, 2026-12-23 (Compare takes U6 texts, ctl.compare-takes; S2 interim until Compare takes, strip tooltip; S2 redesign thresholds per AE; §10.3.1 scenario guide texts, dashboard default rule; ignored unlock note, plural ladder warnings; §10.3.2 takes never refused, Re-analyse deferred; §5.6 level-above-confirmed, confirmed chip; sample-rate texts per BUG-055 state; §10.2.1 linearity line per AE; ctl.spl-verify, §10.2.1 step 5; §5.6 ladder result placement; §5.6 E-70c ladder texts, ctl.gain-changed; ctl.help shortcuts; §6.2 music-unprotected; batch 2: Safety and level, Devices and calibration, monitor dock UI, Measurement method, App, ctl.protection-hp with AE OK; AD challenge X-1…X-12 incorporated, docs/challenges.md §3; AE answers incorporated, engine-spec §5; presets dj/dj-lowlatency/live per design-spec v1.1). Questions go to the UX Specialist; changes to this file go through the UX Specialist.
+Status: v1.60, 2026-12-24 (§6.1 no-positions scope; "main listening position" instead of "head position"; Compare takes U6 texts, ctl.compare-takes; S2 interim until Compare takes, strip tooltip; S2 redesign thresholds per AE; §10.3.1 scenario guide texts, dashboard default rule; ignored unlock note, plural ladder warnings; §10.3.2 takes never refused, Re-analyse deferred; §5.6 level-above-confirmed, confirmed chip; sample-rate texts per BUG-055 state; §10.2.1 linearity line per AE; ctl.spl-verify, §10.2.1 step 5; §5.6 ladder result placement; §5.6 E-70c ladder texts, ctl.gain-changed; ctl.help shortcuts; §6.2 music-unprotected; batch 2: Safety and level, Devices and calibration, monitor dock UI, Measurement method, App, ctl.protection-hp with AE OK; AD challenge X-1…X-12 incorporated, docs/challenges.md §3; AE answers incorporated, engine-spec §5; presets dj/dj-lowlatency/live per design-spec v1.1). Questions go to the UX Specialist; changes to this file go through the UX Specialist.
 
 Owner requirement (verbatim): *"Make sure the UI looks slick, is usable and easy to understand, tooltips everywhere, good
 flows, good information density suitable for engineers."*
@@ -188,14 +188,15 @@ Layout: left rail = **position list**; main = **guidance + run panel**; inspecto
   P3  cluster +10 cm R  — — —
 ```
 - Dots = per-channel quality grade in channel order (filled ● good, half ◐ usable, ring ○ poor; colour + glyph, §2.4).
-- ★ marks the head position (MLP). Exactly one. A `◎` tag marks **cluster** membership (user tag per position, pre-set from
+- ★ marks the main listening position (MLP). Exactly one. A `◎` tag marks **cluster** membership (user tag per position, pre-set from
   the position pattern; MLP is always in the cluster). Right-click/`⋯` menu: rename, set as MLP, toggle cluster, re-measure, exclude from average
   (row greyed, struck), delete (confirm).
 - `+ Add position` at the bottom. Multi-select with Shift/Ctrl for batch exclude.
 - Above the list: a **quality matrix** toggle that turns the list into a positions × channels grid of SNR numbers.
 
 **Guidance card** (main, top):
-- Big heading: `Next: P3 — 10 cm right of head, ear height`.
+- Big heading: `Next: P3 — 10 cm right of head, ear height` (P1: `Next: P1 — Main listening position, ear height`). Cluster notes
+  keep "of head": they say where the listener's head is.
 - A top-down schematic (240×240px) of the listening area: head at center, suggested pattern of points (MLP; 4-point cluster at
   ±10 cm; wide ring at ~40–50 cm), done points filled, next point pulsing ring, excluded points struck. Speakers drawn as
   channel-coloured triangles if the user has placed them (P2: dragging speakers on the schematic).
@@ -1240,7 +1241,7 @@ doesn't explain. Coverage: required for every key in the groups *Safety and leve
 | `ctl.room-noise` | Records 10 seconds of what the mic hears with everything silent: air conditioning, traffic, fans. einmessen stores it per third-octave band and as an A-weighted level, and uses it to show how far the test signal stands above the noise and to hide bands that are too close to it in the mic − programme view. Make the room as quiet as it will be during measuring (music off, nobody talking). It refuses to record while anything plays. | `term.room-noise`, `term.snr` |
 | `ctl.position` | Each position is one place where you put the mic. Select it before starting a run; the take then belongs to it. Positions are usually measured in the pattern's order: the main listening position first, then the cluster around the head, then the wider points. A position can be renamed, tagged as cluster, excluded from the average, or deleted via its menu. Measure all positions with the mic at ear height and pointing the same way. | `term.mlp`, `term.cluster`, `ctl.pattern` |
 | `ctl.pos-menu` | Rename to note where the position really is (useful when you measure again later). Set as MLP to mark the main listening position. The cluster tag puts it into the bass average around the head. Exclude keeps the take but leaves it out of averages and designs, for example when you suspect someone stood next to the mic. Delete removes the position from the session. | `term.mlp`, `term.cluster`, `ctl.pos-exclude` |
-| `ctl.pos-rename` | Positions matter again later: a re-measurement or a Verify run is only comparable if the mic is back on the same spot, within a few centimetres. Write down where it was relative to something fixed (the head position, a chair, a mark on the floor), its height and which way it pointed. | `ctl.position`, `term.verify` |
+| `ctl.pos-rename` | Positions matter again later: a re-measurement or a Verify run is only comparable if the mic is back on the same spot, within a few centimetres. Write down where it was relative to something fixed (the main listening position, a chair, a mark on the floor), its height and which way it pointed. | `ctl.position`, `term.verify` |
 | `ctl.pos-exclude` | Excluding is reversible: the take stays in the session and can be shown in Analyze, but the spatial average and every design ignore it. Use it when one position looks odd (a much louder or quieter result, a strange dip) and you want to see whether the design changes without it. If you're sure it was a mistake, measure that position again instead. | `term.spatial-average`, `ctl.pos-menu` |
 | `ctl.pos-delete` | Deleting removes the position from the list and its measurement from every average and design. Designs computed with it become out of date. Use it for positions you set up by mistake; for a position you want to keep but not use, exclude it. | `ctl.pos-exclude` |
 | `ctl.add-position` | The pattern covers a typical listening area: the head, a cluster around it, and wider points 40–50 cm away. Add positions for places that also matter, such as a second seat or a mixing position. Every added position counts in the spatial average with the same weight, so add only places where people really listen. | `ctl.pattern`, `term.spatial-average` |
@@ -1837,7 +1838,7 @@ also guards every later playback.
 | Setup, no permission | "Microphone access is needed to list devices by name and to record." | `Allow microphone access` |
 | Setup, permission denied | "Microphone access was blocked. Allow it in the address bar's site settings, then reload." | `Reload` |
 | Measure, setup incomplete | "Finish setup first: {missing items}." | `Go to Setup` |
-| Measure, no positions | "Place the mic at the head position (P1, MLP) and start the first measurement." | focuses the start button **without** activating it |
+| Measure, no positions (only reachable if every position was deleted; a new session always gets the position pattern) | "Place the mic at the main listening position (P1, ★), at ear height where your head would be, and start the first measurement." | focuses the start button **without** activating it |
 | Analyze, no measurements | "No measurements yet." | `Go to Measure` |
 | Design, no usable take | "No usable measurement yet. Measure at least one position (5–7 recommended)." Also when excluding unverified takes leaves none (`no-usable-take`, D-047): "All takes are unverified. Measure again, or use a take anyway (Measure → take menu)." | `Go to Measure` |
 | Design, 1–4 positions | Computes (D-048: never an error). Variant cards show `! few positions` (< 3 per driver, warning) or `ⓘ 5–7 positions recommended` (3–4, info) | — |

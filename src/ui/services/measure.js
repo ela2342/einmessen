@@ -12,7 +12,7 @@ export const AUTO_KEEP_S = 3;
 /** Default position pattern "Head cluster + wide (7)" (ux-spec §1.5). */
 export const PATTERNS = {
   'cluster-wide': [
-    { label: 'MLP', note: 'Head position, ear height', isMlp: true, bassCluster: true },
+    { label: 'MLP', note: 'Main listening position, ear height', isMlp: true, bassCluster: true },
     { label: '◎ left', note: '10 cm left of head, ear height', bassCluster: true },
     { label: '◎ right', note: '10 cm right of head, ear height', bassCluster: true },
     { label: '◎ front', note: '10 cm in front of head, ear height', bassCluster: true },
@@ -21,7 +21,7 @@ export const PATTERNS = {
     { label: 'wide R', note: '40–50 cm right of head, ear height', bassCluster: false },
   ],
   wide: [
-    { label: 'MLP', note: 'Head position, ear height', isMlp: true, bassCluster: true },
+    { label: 'MLP', note: 'Main listening position, ear height', isMlp: true, bassCluster: true },
     { label: 'wide L', note: '40–50 cm left of head, ear height', bassCluster: false },
     { label: 'wide R', note: '40–50 cm right of head, ear height', bassCluster: false },
     { label: 'wide front', note: '40–50 cm in front of head, ear height', bassCluster: false },

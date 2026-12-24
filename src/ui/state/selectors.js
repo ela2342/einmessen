@@ -174,7 +174,7 @@ export function nextGuide(state) {
   const todo = [...(s.positions || [])].sort((x, y) => x.order - y.order).filter((p) => !p.excluded && !done.has(p.id));
   if (!s.positions?.length || todo.length) {
     const p = todo[0];
-    return { text: p ? `Next: place the mic at ${p.id} (${p.note || p.label}) and press Measure ${p.id}.` : 'Next: measure the head position (P1, MLP).',
+    return { text: p ? `Next: place the mic at ${p.id} (${p.note || p.label}) and press Measure ${p.id}.` : 'Next: measure the main listening position (P1, ★): where your head is when you listen.',
       why: 'Several positions around the head average out local room effects.', action: go('measure', 'Go to Measure') };
   }
   const designs = (s.designIds || []).map((id) => state.designs?.[id]).filter(Boolean);
