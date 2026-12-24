@@ -287,6 +287,9 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 .topbar { container: topbar / inline-size; }
 .topbar-left { display: flex; align-items: center; gap: var(--sp-2); flex: 1 1 0; min-width: 0; overflow: hidden; height: 100%; }
 .topbar-fixed { display: flex; align-items: center; flex: none; }
+/* QE live finding (4): which window is the agent's / real audio, at a glance */
+.session-badge { font-size: var(--fs-small, 12px); font-weight: 600; padding: 2px 8px; margin-right: var(--sp-2, 8px); border-radius: 999px; border: 1px solid currentColor; color: var(--warn); white-space: nowrap; }
+.session-badge.live { background: var(--warn); color: var(--bg, #000); border-color: var(--warn); }
 .topbar .output-panel { flex: 0 1 auto; min-width: 0; overflow: hidden; }
 .output-panel .state, .output-panel .clock { flex: none; white-space: nowrap; }
 .output-panel .state-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; color: var(--live); }

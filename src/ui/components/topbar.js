@@ -5,6 +5,7 @@ import { useStore, services, setUi, setLearning, store } from '../context.js';
 import { guideActionPending, runGuideAction } from '../views/compare.js';
 import { stepBadges, nextGuide } from '../state/selectors.js';
 import { ROUTES } from '../state/store.js';
+import { pageTitle, sessionBadge } from '../title.js';   // QE live finding (4)
 import { OutputPanel, StopButton, OutputStatus } from './output.js';
 
 const LABELS = { setup: 'Setup', measure: 'Measure', analyze: 'Analyze', design: 'Design', export: 'Export' };
@@ -83,11 +84,14 @@ function GuideNext() {
 
 export function TopBar() {
   const live = useStore((s) => !!s.audio.playing);
-  useEffect(() => {   // ux-spec §2.4: title + favicon amber dot while playing
-    document.title = live ? '● einmessen — playing' : 'einmessen';
+  const realAudio = useStore((s) => s.audio.adapterKind === 'webaudio');
+  const agent = useStore((s) => s.ui.agentSession === true);
+  useEffect(() => {   // ux-spec §2.4: title + favicon amber dot while playing; QE (4): LIVE / agent session in the title
+    document.title = pageTitle({ playing: live, live: realAudio, agent });
     const fav = document.getElementById('favicon');
     if (fav) fav.href = live ? FAVICON_LIVE : FAVICON_IDLE;
-  }, [live]);
+  }, [live, realAudio, agent]);
+  const badge = sessionBadge({ live: realAudio, agent });
   const busy = useStore((s) => s.measure.phase === 'analysing' || s.design.workerStatus === 'running');
   // BUG-020 / UX L1 (generic): collapse the step names whenever the left group doesn't fit next to the output band at its
   // ACTUAL width (any band kind, any viewport). Measured on the expanded layout: expand again as soon as the full names fit.
@@ -153,6 +157,7 @@ export function TopBar() {
     </div>
     <${OutputPanel} />
     <div class="topbar-fixed">   <!-- reserved: never shrinks, never covered -->
+      ${badge ? html`<span class=${`session-badge${realAudio ? ' live' : ''}`} data-testid="session-badge">${badge}</span>` : null}
       <button type="button" class="btn quiet icon help" aria-label="Glossary and shortcuts" data-tip="ctl.help"
         onClick=${() => setUi({ help: { tab: 'glossary', key: null } })} data-testid="help">?</button>
     </div>

@@ -278,10 +278,11 @@ export function Dock() {
     },   // ≤ 15 fps
       { weighting: splSetting.weighting, time: splSetting.time });
     services.live = sub;
+    try { services.telemetry?.attach(sub.engineLive || null); } catch { /* D-059: observer only */ }
     setLiveGen((n) => n + 1);   // the new pipeline needs the mic cal again (SPL offset + calibrated RTA)
     const vis = () => { hidden.current = document.visibilityState === 'hidden'; };
     document.addEventListener('visibilitychange', vis);
-    return () => { sub.unsubscribe(); services.live = null; store.set((s) => ({ ...s, audio: { ...s.audio, liveAmbient: null } })); document.removeEventListener('visibilitychange', vis); };
+    return () => { try { services.telemetry?.attach(null); } catch { /* observer only */ } sub.unsubscribe(); services.live = null; store.set((s) => ({ ...s, audio: { ...s.audio, liveAmbient: null } })); document.removeEventListener('visibilitychange', vis); };
   }, [open, adapterKind, splSetting.weighting, splSetting.time]);
   // §12.4 Measure, idle: the last take of the selected position, per driver (1/6 oct), as the context lane
   const takeId = useStore((s) => {

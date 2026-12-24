@@ -11,6 +11,8 @@ import { createSessionService } from './services/session.js';
 import { setHpRule, reprojectSetup } from './services/routing.js';
 import { setDriverStyles, driverStyleMap } from './plot/styles.js';
 import { createAudioService, resolveAdapter } from './services/audio.js';
+import { createTelemetryPoster, createTelemetryService } from './services/telemetry.js';   // D-059
+import { APP_VERSION } from './version.js';
 import { TopBar, GUIDE_BUTTON_MAX_VH } from './components/topbar.js';
 import { StopButton } from './components/output.js';
 
@@ -188,9 +190,17 @@ async function boot() {
   const simSpeed = Number(q.get('simspeed'));
   // AD ruling (architecture §3.1): ?audio=live → WebAudio, ?audio=sim → simulated room, nothing → audio off
   const audioParam = q.get('audio');
+  if (q.get('agent') === '1') setUi({ agentSession: true });   // QE (4): a label in the title/top bar only, never a mode
   const { adapter, source, error: engineError } = await resolveAdapter(audioParam === 'live' ? 'webaudio' : audioParam === 'sim' ? 'sim' : audioParam === 'mock' ? 'mock' : null,
     { speed: Number.isFinite(simSpeed) && simSpeed > 0 ? simSpeed : 1, room: q.get('room') || undefined, liveStream: 'audio' });   // sim: live stream on the audio clock (the dock and the live TF hear playback, US-007)
   services.audio.init(adapter, source);
+  // D-059 (AD §64): telemetry to the page's own test server only (tests/serve.py), off without it; observer only
+  try {
+    const poster = createTelemetryPoster({ location: window.location, fetch: window.fetch.bind(window),
+      page: () => ({ appVersion: APP_VERSION, sessionId: store.get().session?.id ?? null }) });
+    services.telemetry = createTelemetryService({ audio: services.audio, poster });
+    services.telemetry.attach(null);
+  } catch { services.telemetry = null; }
   // never a silent mock: a failed engine load is an error state with the fix
   if (source === 'engine-error') setUi({ banner: { kind: 'error', text: `The measurement engine failed to load (${engineError}). Reload with the cache cleared (Shift+Reload). No sound and no measurement until then.` } });
   let db = null;
