@@ -28,20 +28,18 @@ def with_noise(ms, band, factor, roles=("L", "R")):
 
 
 class Units(unittest.TestCase):
-    def test_bias_free_power_exact_on_a_click(self):
-        """|X| = 1 (a click inside the window), N̄ = c per bin, window share s → Ŝ = 1 − c·s exactly."""
-        g = make_grid(c.owner_preset("dj") if hasattr(c, "owner_preset") else ed.preset("dj"), 48000)
+    def test_noise_mapping_exact_on_a_click(self):
+        """N̄ = c per bin of H̄, window share s → mapped noise c·s exactly; smoothed subtraction floors at −10 dB."""
+        g = make_grid(ed.preset("dj"), 48000)
         L, t0 = 65536, -0.01
-        ir = np.zeros(L); ir[480] = 1.0                                      # t = 0
+        ir = np.zeros(L); ir[480] = 1.0
         cval = 0.2
         ch = {"ir": ir.astype(np.float32), "sigma2Raw": np.full(L // 2 + 1, cval * 10, np.float32), "blocks": 10}
         win = ed.preset("dj")["irWindow"]
-        X = spectra.spectrum(ir, t0, g, win, None)
         s = float(np.sum(spectra.ir_window(t0 + np.arange(L) / 48000, win) ** 2) / L)
-        S = lowsnr.bias_free_power(X, ch, t0, g, win, None)
-        np.testing.assert_allclose(S, 1 - cval * s, rtol=1e-9)
-        ch["sigma2Raw"] = np.full(L // 2 + 1, 1e6, np.float32)                # noise ≫ signal → floor 1e-6
-        np.testing.assert_allclose(lowsnr.bias_free_power(X, ch, t0, g, win, None), 1e-6, rtol=1e-9)
+        np.testing.assert_allclose(lowsnr.noise_power(ch, t0, g, win, None), cval * s, rtol=1e-9)
+        self.assertIsNone(lowsnr.noise_power({"ir": ir, "sigma2Raw": None, "blocks": 0}, t0, g, win, None))
+        np.testing.assert_allclose(lowsnr.subtract_smoothed(np.array([1.0, 1.0]), np.array([0.5, 5.0])), [0.5, 0.1])
 
     def test_hold_gain(self):
         fl = make_grid(ed.preset("dj"), 48000).fl

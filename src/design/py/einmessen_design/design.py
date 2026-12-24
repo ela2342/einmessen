@@ -202,19 +202,16 @@ def analyse(measurements, params, mic_cal=None, cache=None):
         X.update({(m["positionId"], d): v for d, v in Xm.items()})
         t_peak.update({(m["positionId"], d): v for d, v in tm.items()})
 
-    # F-89b (1): bias-free power Ŝ for engine takes (σ² present); REW imports: plain |X|² (A8 bit-exact)
-    Pw, chans_of = {}, {d: [] for d in drivers}
+    # F-89b (1, v1.35): noise power N̄ per take for engine takes (σ² present); subtracted AFTER smoothing below
+    Pw, Nw, chans_of = {}, {}, {d: [] for d in drivers}
     for m in ms:
         chs = _channels_for(m, plan, drivers)
         for d in drivers:
             ch = chs[d]
             chans_of[d].append(ch)
-            x = X[(m["positionId"], d)]
-            if lowsnr.has_noise(ch):
-                t0 = float(ch["t0S"]) - float(m.get("timeRefS") or 0.0)
-                Pw[(m["positionId"], d)] = lowsnr.bias_free_power(x, ch, t0, grid, params["irWindow"], cal_inv)
-            else:
-                Pw[(m["positionId"], d)] = abs(x) ** 2
+            Pw[(m["positionId"], d)] = abs(X[(m["positionId"], d)]) ** 2
+            t0 = float(ch["t0S"]) - float(m.get("timeRefS") or 0.0)
+            Nw[(m["positionId"], d)] = lowsnr.noise_power(ch, t0, grid, params["irWindow"], cal_inv)
     snr = {d: lowsnr.driver_snr(chans_of[d], grid.fl, grid.sr) for d in drivers}     # F-89b (2/3), None for REW
 
     bass = (params.get("weighting") or {}).get("bass") or {}
@@ -224,8 +221,16 @@ def analyse(measurements, params, mic_cal=None, cache=None):
             raise ValueError(f"weighting.bass: needs ≥ 3 cluster positions including MLP, got {cl} (design-spec F-11)")
     avg = Averager(positions, params.get("weighting"), grid.f)
     widths = width_oct(grid.fl, params["smoothing"])
-    M = {d: db_pow(smooth(avg.mean([Pw[(p, d)] for p in positions]), grid.f, grid.fl, widths))
-         for d in drivers}
+    def smoothed_power(d, width):
+        """Position-weighted power of driver d smoothed on FL; bias-free (smooth(P) − smooth(N̄), floor 0.1·smooth(P))
+        when any take carries σ², else exactly as before (REW imports, A8 bit-exact)."""
+        Ps = smooth(avg.mean([Pw[(p, d)] for p in positions]), grid.f, grid.fl, width)
+        if all(Nw[(p, d)] is None for p in positions):
+            return Ps
+        Ns = smooth(avg.mean([Nw[(p, d)] if Nw[(p, d)] is not None else np.zeros_like(Pw[(p, d)])
+                              for p in positions]), grid.f, grid.fl, width)
+        return lowsnr.subtract_smoothed(Ps, Ns)
+    M = {d: db_pow(smoothed_power(d, widths)) for d in drivers}
 
     S = target.shape(grid.fl, params["target"])
     lvp, cp = params["level"], params["correction"]
@@ -248,9 +253,8 @@ def analyse(measurements, params, mic_cal=None, cache=None):
         lb = topology.driver_band_defaults(plan, d, "level", params)
         cb = topology.driver_band_defaults(plan, d, "correction", params)
         if lb is None or cb is None:                                         # F-81 derived from edges + f6
-            P = avg.mean([Pw[(p, d)] for p in positions])
             der = band_rules.derive(plan.edge(d, "low"), plan.edge(d, "high"),
-                                    db_pow(smooth(P, grid.f, grid.fl, 1 / 3)), grid.fl, valid_from[d])
+                                    db_pow(smoothed_power(d, 1 / 3)), grid.fl, valid_from[d])
             lb, cb = lb or der["level"], cb or der["correction"]
             band_info[d] = {"source": "derived", "f6Hz": list(der["f6"]), "inBandDb": der["inBandDb"]}
         else:
