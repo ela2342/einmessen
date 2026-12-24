@@ -253,6 +253,8 @@ async function boot() {
     if (dockSize) setUi({ dockSize });
     const spl = await db.getSetting('spl', null);   // SPL weighting/time: one per-browser setting for every view (ux-spec §12.2)
     if (spl && /^[ACZ]$/.test(spl.weighting) && /^[FS]$/.test(spl.time)) setUi({ spl });
+    const spectrumLook = await db.getSetting('spectrumLook', null);   // ux-spec v1.94 §10.2.1b: per browser, default Colour
+    if (spectrumLook === 'plot' || spectrumLook === 'colour') setUi({ spectrumLook });
     const dashCaptionsHidden = await db.getSetting('dashCaptionsHidden', null);   // ux-spec §10.2.6b: dismissed Learning captions
     if (dashCaptionsHidden && typeof dashCaptionsHidden === 'object') setUi({ dashCaptionsHidden });
     const guidance = await db.getSetting('guidance', null);   // per browser (ux-spec §3.6): 'pro' | 'learning' | null (not asked yet)

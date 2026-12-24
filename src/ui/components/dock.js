@@ -21,6 +21,7 @@ import { SnapshotButton, SnapshotChips, snapshotSeries } from './snapshots.js';
 import { chClass, diffRefChip, statusLines, designChangeWhat } from '../state/selectors.js';
 import { useLadderStatus } from './ladder.js';
 import { activeTakeMap } from '../state/takes.js';
+import { ColourSpectrum, SpectrumLook } from './spectrum.js';   // US-021, ux-spec v1.94 §10.2.1b
 
 const SLOTS = ['ls', 'leq', 'peak'];
 
@@ -308,6 +309,9 @@ export function Dock() {
   const progOpen = useStore((s) => !!(s.audio.programme && s.audio.programme.channels && !s.audio.programme.lost && !s.audio.programme.error));
   const [respDriver, setRespDriver] = useState('all');
   const [diffOn, setDiffOn] = useState(false);
+  // ux-spec v1.94 §10.2.1b: "Colour · Plot", default Colour, remembered per browser; Plot keeps snapshots, room noise, readouts
+  const look = useStore((s) => (s.ui.spectrumLook === 'plot' ? 'plot' : 'colour'));
+  const setLook = (v) => { setUi({ spectrumLook: v }); services.db && services.db.setSetting('spectrumLook', v); };
   const traces = useStore((s) => s.traces);   // §14 snapshots (dashboard RTA / Diff)
   const [respShow, setRespShow] = useState({ measured: true, predicted: true, target: true });
   const ctx0 = useMemo(() => contextFor(store.get()), [ctxKey]);
@@ -441,16 +445,19 @@ export function Dock() {
         <div class="dash-plots">
           <div class="dash-panel"><div class="tile-title diff-head">${diffMode
               ? html`<span data-tip="term.rta-diff" tabindex="0" data-testid="dash-diff-title">Mic − programme</span> <span class="dim small">· ≥ <span data-tip=${genTip('oct', '1/6 oct')}>1/6 oct</span> · ${tau} s avg · <span data-tip="term.db">dB</span></span>`
-              : html`<span data-tip="term.rta" tabindex="0">FFT RTA</span> <span class="dim small">· <span data-tip=${genTip('oct', '1/3 oct')}>1/3 oct</span> · <span data-tip="term.time-weighting">Slow</span> · <span data-tip="term.dbfs-rms">dBFS</span></span>`}
+              : look === 'colour'
+                ? html`<span data-tip="term.live-lane" tabindex="0" data-testid="dash-spectrum-title">Live spectrum</span> <span class="dim small">· <span data-tip=${genTip('oct', '1/24 oct')}>1/24 oct</span> · <span data-tip="term.time-weighting">Fast</span> · <span data-tip=${genTip('unit', 'dBFS')}>dBFS</span></span>`
+                : html`<span data-tip="term.rta" tabindex="0">FFT RTA</span> <span class="dim small">· <span data-tip=${genTip('oct', '1/3 oct')}>1/3 oct</span> · <span data-tip="term.time-weighting">Slow</span> · <span data-tip="term.dbfs-rms">dBFS</span></span>`}
+            ${!diffMode ? html`<${SpectrumLook} look=${look} onChange=${setLook} />` : null}
             <button type="button" class="chip toggle diff-chip" aria-pressed=${diffMode} data-tip="term.rta-diff" data-testid="dash-diff"
               aria-disabled=${diffWhy ? 'true' : undefined} data-tip-reason=${diffWhy || undefined}
               onClick=${() => { if (!diffWhy) setDiffOn(!diffOn); }}>Diff</button>
-            <${SnapshotButton} mode=${diffMode ? 'diff' : 'rta'} source=${diffMode ? { layer: 'programme-diff', bands: 6, averaging: tau } : { layer: 'rta', bands: 3, weighting: 'Z', averaging: 'S' }}
+            ${diffMode || look === 'plot' ? html`<${SnapshotButton} mode=${diffMode ? 'diff' : 'rta'} source=${diffMode ? { layer: 'programme-diff', bands: 6, averaging: tau } : { layer: 'rta', bands: 3, weighting: 'Z', averaging: 'S' }}
               ev=${() => (diffMode ? pd : live?.rta)}
-              why=${diffMode ? (diffReady ? null : 'Wait until the Diff is running.') : (open && live?.rta ? null : 'Open audio first: there is no live spectrum to freeze.')} /></div>
-            <${SnapshotChips} mode=${diffMode ? 'diff' : 'rta'} />
+              why=${diffMode ? (diffReady ? null : 'Wait until the Diff is running.') : (open && live?.rta ? null : 'Open audio first: there is no live spectrum to freeze.')} />` : null}</div>
+            ${diffMode || look === 'plot' ? html`<${SnapshotChips} mode=${diffMode ? 'diff' : 'rta'} />` : null}
             <${DashCaption} id=${diffMode ? 'diff' : 'rta'} />
-            <div class="dash-plot">${diffMode ? diffPlot : livePlot}</div></div>
+            <div class="dash-plot">${diffMode ? diffPlot : look === 'colour' ? html`<${ColourSpectrum} open=${open} liveGen=${liveGen} testid="dash-spectrum-colour" />` : livePlot}</div></div>
           <div class="dash-panel"><div class="tile-title resp-head"><span data-tip="term.context-lane" tabindex="0">Response</span><span class="dim small resp-of">· ${ctx ? ctx.label : '—'}</span>
             ${ctx ? html`<select class="select slim" aria-label="Response driver" data-tip="term.context-lane" value=${respDriver} onChange=${(e) => setRespDriver(e.target.value)}>
               <option value="all">Driver: all</option>${roles.map((r) => html`<option value=${r}>Driver: ${channelName(r)}</option>`)}</select>
@@ -470,13 +477,14 @@ export function Dock() {
       <div class="dock-head small">
         <span data-tip="term.monitor-dock" tabindex="0" class="dim">Spectrum</span>
         <span class="chip-toggle mini" aria-pressed="true" data-tip="term.live-lane">Mic</span>
+        ${size !== 'strip' ? html`<${SpectrumLook} look=${look} onChange=${setLook} />` : null}
         ${live?.source === 'stand-in' ? html`<span class="status none" data-tip="term.live-lane" data-tip-value="The live analyser (engine §13.1) isn't available yet; the SPL figures come from the input meter, unweighted.">stand-in</span>` : null}
         <span class="dim" data-tip="term.context-lane" tabindex="0">context: ${ctx ? ctx.label : 'none'}</span>
         <span class="spacer"></span>
         <button type="button" class="btn quiet small" aria-label=${size === 'strip' ? 'Normal size' : 'Strip size'} data-tip="ctl.dock-size" onClick=${() => setSize(size === 'strip' ? 'normal' : 'strip')}>${size === 'strip' ? '▔' : '▁'}</button>
       </div>
       ${size !== 'strip' ? html`<div class="dock-lanes">
-        <div class="live-lane">${open && livePanels.length ? html`<${PlotStack} panels=${livePanels} xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${false} syncKey="dock" heading="Live lane" testid="dock-live" />`
+        <div class="live-lane">${open && look === 'colour' ? html`<${ColourSpectrum} open=${open} liveGen=${liveGen} />` : open && livePanels.length ? html`<${PlotStack} panels=${livePanels} xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${false} syncKey="dock" heading="Live lane" testid="dock-live" />`
           : open ? html`<div class="lane-empty dim small">${live?.source === 'stand-in' ? 'Live spectrum needs the live analyser.' : 'Waiting for the live spectrum…'}</div>`
           : html`<div class="lane-empty small">Audio not open — the live spectrum and SPL appear here. <${Button} kind="small" tip="ctl.open-audio" testid="dock-open-audio"
             disabled=${adapterKind === 'off' ? 'Audio is off. Reload the page with ?audio=sim (simulated room) or ?audio=live (real devices) to enable it.' : adapterKind === 'engine-error' ? 'The measurement engine failed to load: reload with the cache cleared.' : false}
