@@ -16,10 +16,9 @@ import { RAMP_ROOM, quietRoom } from '../unit/engine/_ladder.js';
 import { ROOMS } from '../../src/engine/io/sim-room.js';
 
 const TODO = false;   // E-70 landed 2026-12-23
-// BUG (2026-12-24, sent to worker-engine): with all three outputs confirmed at −20 the E-70a joint ramp has to rise from the
-// RA-7 floor (−54.77 per channel) to −20 = 34.8 dB / 0.6 dB/s ≈ 58 s + the hold → "the ramp preamble would be 60.0 s > 60 s",
-// so the ladder can't finish at the planned cap. The 3-output RAMP20 tests are todo until the engine resolves it.
-const TODO_JOINT60 = 'engine: joint ramp to −20 exceeds the 60 s preamble cap (worker-engine)';
+// FIXED 2026-12-24 (worker-engine, AD §53 PR-1…PR-3): the preamble limit is derived from the policy, maxPreambleS(strict) =
+// (cap + 50 + 10·log10 n_channels) / 0.6 + 5.05 = 63.0 s, so the 3-output joint ramp to −20 fits; the 5 RAMP20 tests are real again.
+const TODO_JOINT60 = false;
 const FS = 48000;
 // ---- constants per engine-spec E-70 / E-70a / E-70b (v1.38, AE answers 2026-12-23) --------------------------------------
 const RATE_DB = 6, RATE_WINDOW_S = 10;          // D-050: ≤ 6 dB in any 10 s
@@ -449,4 +448,21 @@ test('step (c): after a ladder confirmed at −50 (default room), a −35 run is
   catch (e) { atConfirmed = e.code ?? e.name; }
   assert.equal(atConfirmed, 'ok', 'a run AT the confirmed level plays');
   a.stopAll(); await a.close();
+});
+
+// ---- AD §53 PR-1…PR-3 (derived preamble limit, hard total): an independent oracle of worker-engine's rule
+test('PR-1/PR-2: maxPreambleS(strict) = (cap + 50 + 10·log10 n) / 0.6 + 5.05 ≈ 63.0 s; program + preamble ≤ 180 s, one frame more → duration', async () => {
+  const { maxPreambleS, totalDurationIssue, MAX_TOTAL_S } = await import('../../src/engine/io/adapter.js');
+  const { STRICT_POLICY } = await import('../../src/engine/index.js');
+  const n = STRICT_POLICY.channels.length;
+  const oracle = (STRICT_POLICY.capDbfsRms + 50 + 10 * Math.log10(n)) / 0.6 + 5 + 0.05;
+  assert.ok(Math.abs(maxPreambleS(STRICT_POLICY) - oracle) < 1e-9, `maxPreambleS ${maxPreambleS(STRICT_POLICY)} vs oracle ${oracle}`);
+  assert.ok(Math.abs(oracle - 63.0) < 0.05, `strict ≈ 63.0 s (${oracle.toFixed(3)})`);
+  // the 3-output joint ramp to −20 from the RA-7 floor fits under it (the case that failed before)
+  const jointS = (-20 - (-50 - 10 * Math.log10(3))) / 0.6;
+  assert.ok(jointS + 2 < maxPreambleS(STRICT_POLICY), `joint ramp ${jointS.toFixed(1)} s + hold fits`);
+  assert.equal(MAX_TOTAL_S, 180);
+  const pre = Math.round(60 * FS);
+  assert.equal(totalDurationIssue(180 * FS - pre, pre, FS) ?? null, null, 'exactly 180 s total is allowed');
+  assert.ok(totalDurationIssue(180 * FS - pre + 1, pre, FS), 'one frame over 180 s → an issue (duration)');
 });

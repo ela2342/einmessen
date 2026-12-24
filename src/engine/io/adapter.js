@@ -47,7 +47,32 @@ export const RAMP_RATE_DB_PER_S = 0.6;       // ≤ 6 dB per 10 s, exponential (
 export const RAMP_CHECK_STEP_S = 0.01;       // RA-4: the governor samples the envelope every 10 ms
 export const RAMP_RATE_TOL = 0.01;           // RA-4: + 1 %
 export const MAX_PRE_HOLD_S = 5;             // ladder holds before the ramp (pink / pink-set provenance.preHoldS)
-export const MAX_PREAMBLE_S = 60;            // preamble on top of the program's own ≤ 120 s (live TF: total ≤ 120 s, CC-4)
+/**
+ * E-70a v1.60 (AE; AD §53 PR-1/PR-2): the longest ramp preamble a policy allows, DERIVED from its own constants only —
+ * the ramp from the RA-7 sum floor to its cap with every policy channel playing, at the D-050 rate, plus the longest
+ * pre-hold and the fade: (cap − RAMP_FLOOR + 10·log10 n_policy) / 0.6 + MAX_PRE_HOLD_S + FADE_S (strict: 63.0 s).
+ * Computed once per policy object, never from caller data. A longer preamble only means more time at a LOW level (rate
+ * and floor are unchanged).
+ * Invariant (PR-2): whatever this gives, preamble + program ≤ MAX_TOTAL_S — the scheduled stop is never > 180 s ahead.
+ */
+export const MAX_TOTAL_S = 180;
+const preambleCache = new WeakMap();
+export function maxPreambleS(policy) {
+  let v = preambleCache.get(policy);
+  if (v === undefined) {
+    const n = Math.max(1, policy.channels.length);
+    v = (policy.capDbfsRms - RAMP_FLOOR_DBFS + 10 * Math.log10(n)) / RAMP_RATE_DB_PER_S + MAX_PRE_HOLD_S + FADE_S;
+    preambleCache.set(policy, v);
+  }
+  return v;
+}
+/** PR-2: the hard total bound (program + preamble), → null or the refusal message. Pure (tested directly: no legal program reaches it today). */
+export function totalDurationIssue(programFrames, preambleFrames, fs) {
+  return programFrames + preambleFrames > MAX_TOTAL_S * fs
+    ? `program ${(programFrames / fs).toFixed(1)} s + ramp preamble ${(preambleFrames / fs).toFixed(1)} s > ${MAX_TOTAL_S} s in total (PR-2)` : null;
+}
+/** @deprecated display only: the strict profile's derived limit (use maxPreambleS(policy)). */
+export const MAX_PREAMBLE_S = maxPreambleS(STRICT_POLICY);
 /** Frames an exponential ramp of riseDb needs at ≤ 0.6 dB/s (ceil: the realised rate is ≤ the limit). */
 export function rampFrames(riseDb, fs) { return riseDb > 1e-9 ? Math.ceil(riseDb / RAMP_RATE_DB_PER_S * fs) : 0; }
 /** Display/planning: preamble length (s) of a program whose loudest output plays at levelDbfs under strictRamp. */
@@ -818,8 +843,11 @@ export class SafetyGovernor {
     const startDb = this.#allowedStartDb(ref.levelDbfsRms, ctx);
     if (startDb >= -1e-9) return { ...ref, preambleFrames: 0, envelope: null };
     const H = Math.round((pv.preHoldS ?? 0) * fs), R = rampFrames(-startDb, fs), P = F + H + R;
-    if (P > MAX_PREAMBLE_S * fs) fail('duration', `the ramp preamble would be ${(P / fs).toFixed(1)} s > ${MAX_PREAMBLE_S} s`);
+    const maxP = maxPreambleS(this.#policy);
+    if (P > Math.round(maxP * fs)) fail('duration', `the ramp preamble would be ${(P / fs).toFixed(1)} s > ${maxP.toFixed(1)} s`);
     const n = ref.playFrames, N = n + P;
+    const tot = totalDurationIssue(n, P, fs);
+    if (tot) fail('duration', tot);
     if (pv.kind === 'live-tf' && N > MAX_DURATION_S * fs) fail('duration', `live-TF chunk of ${(n / fs).toFixed(1)} s + ${(P / fs).toFixed(1)} s ramp preamble: the scheduled stop would be > ${MAX_DURATION_S} s ahead (CC-4); choose a shorter chunk`);
     const buffers = new Map();
     for (const [out, b] of ref.buffers) {

@@ -258,3 +258,28 @@ test('E-70d (AE, AD): after every ladder program the next capture starts ≥ max
     assert.ok(next - p.end >= gapMin - 1, `capture ${((next - p.end) / fs).toFixed(2)} s after the program end (≥ ${(gapMin / fs).toFixed(2)} s)`);
   }
 });
+
+test('E-70a v1.60 / AD PR-1…PR-3: the preamble limit is derived from the policy (n = its channels: strict 63.0 s); the −20 joint ramp of 3 channels passes; a 4th channel is refused first; total > 180 s → duration', async () => {
+  const { maxPreambleS, MAX_TOTAL_S, totalDurationIssue, pinkSetProgram, programFromPlan, RAMP_FLOOR_DBFS } = await import('../../../src/engine/io/adapter.js');
+  const strictV = (STRICT_POLICY.capDbfsRms - RAMP_FLOOR_DBFS + 10 * Math.log10(3)) / 0.6 + 5 + 0.05;
+  assert.ok(Math.abs(maxPreambleS(STRICT_POLICY) - strictV) < 1e-9 && Math.abs(strictV - 63.0) < 0.01, `strict ${maxPreambleS(STRICT_POLICY)}`);
+  const p7 = createSafetyPolicy({ capDbfsRms: -20, attestationAboveDbfsRms: -10, channels: [0, 1, 2, 3, 4, 5, 6] });
+  assert.ok(Math.abs(maxPreambleS(p7) - ((30 + 10 * Math.log10(7)) / 0.6 + 5.05)) < 1e-9, 'n from the policy, never from the program');
+  const CTX = { outputLabel: 'BlackHole 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: fs };
+  const pol = createSafetyPolicy({ capDbfsRms: -20, attestationAboveDbfsRms: -10 });
+  const g = new SafetyGovernor({ policy: pol }); g.arm('k', { topology: simpleTopology() });
+  // PR-3 (1): every channel at −20 → the joint step's preamble 60.0 s (> the old 60 s), now allowed
+  const c = g.check(pinkSetProgram({ channels: [{ out: 0 }, { out: 1 }, { out: 2 }], levelDbfsRms: -20, durationS: 2, preHoldS: 2 }), CTX);
+  assert.ok(c.preambleFrames / fs > 60 && c.preambleFrames / fs <= maxPreambleS(pol), `preamble ${c.preambleFrames / fs}`);
+  // PR-3 (2): more channels than the policy has → refused before any duration rule
+  assert.throws(() => g.check(pinkSetProgram({ channels: [{ out: 0 }, { out: 1 }, { out: 2 }, { out: 3 }], levelDbfsRms: -20, durationS: 2, preHoldS: 2 }), CTX), (e) => e.code === 'channel-not-allowed');
+  // PR-3 (3)/PR-2: the hard total bound — the rule itself, and the longest legal program today stays below it
+  assert.equal(totalDurationIssue(120 * fs, 61 * fs, fs) !== null, true);
+  assert.match(totalDurationIssue(120 * fs, 61 * fs, fs), /> 180 s in total \(PR-2\)/);
+  assert.equal(totalDurationIssue(120 * fs, 60 * fs, fs), null);
+  assert.equal(MAX_TOTAL_S, 180);
+  const chs = [0, 1, 2, 3, 4, 5, 6].map((o) => ({ out: o, kind: 'main' }));
+  const g7 = new SafetyGovernor({ policy: p7 }); g7.arm('k', { topology: simpleTopology(chs) });
+  const longest = g7.check(programFromPlan(buildPlan({ channels: chs, levelDbfsRms: -20, blocks: 5 }, { policy: p7 })), CTX);
+  assert.ok((longest.playFrames) / fs <= MAX_TOTAL_S, `7 channels × 5 blocks at −20: ${(longest.playFrames / fs).toFixed(1)} s in total`);
+});
