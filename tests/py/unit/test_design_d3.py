@@ -142,7 +142,7 @@ class D3OnEA(unittest.TestCase):
         for role, y in r["_internal"]["taps"].items():                      # Δ relation ≤ 1e-12 dB (spec §9)
             ratio_db = 20 * np.log10(np.dot(y, bt[role]) / np.dot(bt[role], bt[role]))
             self.assertAlmostEqual(ratio_db, 0.5 + r["checks"]["cutOnlyTrimDb"], delta=1e-12)
-        self.assertTrue(any(w.startswith("cut-only-trim:") for w in r["warnings"]))
+        self.assertFalse(any(w.startswith("cut-only-trim") for w in r["warnings"]))   # F-42: ≥ −0.5 dB is silent
         self.assertFalse(any("trim-large" in w for w in r["warnings"]))
 
     def test_cut_only_trim_thresholds(self):

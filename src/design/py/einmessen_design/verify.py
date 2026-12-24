@@ -29,6 +29,8 @@ NOTES = {
     "timing-informational": "The mic is not at the design position: timing is informational only.",
     "take-unverified": "The design measurement at this position is unverified (inconclusive clock-slip check) and is not "
                        "used: compared with the predicted average instead. Re-measure, or include it explicitly.",
+    "take-invalid": "The design measurement at this position is invalid or aborted and is not used: compared with the "
+                    "predicted average instead. Re-measure this position.",
     "polarity-inconclusive": "Polarity could not be judged at a crossover (|ρ| < 0.3); see the magnitude check.",
 }
 DEV_TOL_DB, TIMING_TOL_MS, SNR_MIN_DB, NULL_DB = 1.5, 0.25, 20.0, 10.0
@@ -72,6 +74,8 @@ def _take(measurements, position_id, measurement_id, params=None):
     m = ms[0]
     if m.get("kind", "design") == "verify":
         raise ValueError(f"predict: measurement {m['id']} is a verify measurement, not a design input")
+    if m.get("status", "ok") != "ok":
+        return "invalid"                                                # an invalid/aborted take is never a predict take
     if params is not None and not filter_unverified([m], params)[0]:
         return "unverified"                                             # F-120: not a predict take without override
     return m
@@ -135,7 +139,7 @@ def _xo_edges(plan, inp):
 def _prediction(measurements, params, filters, mic_cal, position_id, measurement_id, cache):
     """Complex Z_i per input at the take (+ context), or None if there is no take."""
     m = _take(measurements, position_id, measurement_id, params)
-    if m is None or m == "unverified":
+    if m is None or m in ("unverified", "invalid"):
         return m
     plan = topology.resolve(params)
     cal = _resolve_cal(params, mic_cal)
@@ -181,8 +185,8 @@ def predict_at(measurements, params, filters, mic_cal, position_id, measurement_
     """PredictResult (architecture §13.5). filters: DesignResult.filters (float32 taps, preDelaySamples)."""
     pz = _prediction(measurements, params, filters, mic_cal, position_id, measurement_id, cache)
     extra_notes = []
-    if pz == "unverified":
-        pz, extra_notes = None, [_note("take-unverified")]
+    if pz in ("unverified", "invalid"):
+        pz, extra_notes = None, [_note("take-" + pz)]
     if pz is None:
         if predicted_average is None or grid_f is None:
             raise ValueError(f"predict: no design measurement at position {position_id!r} and no predictedAverage")
@@ -262,9 +266,9 @@ def compare_verify(measurements, design, mic_cal, verify_measurement, position_i
     pos = position_id or vm["positionId"]
     pz = _prediction(measurements, params, filters, mic_cal, pos, measurement_id, cache)
     notes = []
-    if pz == "unverified":
+    if pz in ("unverified", "invalid"):
+        notes.append(_note("take-" + pz))
         pz = None
-        notes.append(_note("take-unverified"))
     plan = topology.resolve(params)
     cal = _resolve_cal(params, mic_cal)
     grid = pz["grid"] if pz else make_grid(params, vm["sampleRate"])

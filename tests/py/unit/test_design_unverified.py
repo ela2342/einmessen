@@ -82,6 +82,35 @@ class Unverified(unittest.TestCase):
         r = ed.design(ms, c.params_for("EA0"), c.cal())
         self.assertTrue(any(w.startswith("few-positions: 2 position(s)") for w in r["warnings"]))
 
+    def test_invalid_takes_excluded(self):
+        """Only status 'ok' takes enter a design (worker-design check of tonight's flow): invalid/aborted takes are left out
+        with a warning; none left → no-usable-take; predict falls back to the average with note 'take-invalid'."""
+        ms = copy.deepcopy(list(c.measurements("new")))
+        ms[2]["status"] = "invalid"
+        r = ed.design(ms, c.params_for("EA0"), c.cal())
+        self.assertNotIn(ms[2]["positionId"], r["positions"])
+        self.assertTrue(any(w.startswith("invalid-takes-excluded: 1 take(s) with status invalid") for w in r["warnings"]))
+        for m in ms:
+            m["status"] = "aborted"
+        with self.assertRaisesRegex(ValueError, "no-usable-take: every measurement is aborted"):
+            ed.design(ms, c.params_for("EA0"), c.cal())
+        base = c.einmessen_result("EA0")
+        ms[0]["status"] = "invalid"
+        pr = ed.predict_at(ms, base["params"], base["filters"], c.cal(), ms[0]["positionId"],
+                           predicted_average=base["curves"]["predictedAverage"], grid_f=base["grid"]["f"])
+        self.assertEqual([n["code"] for n in pr["notes"]], ["take-invalid", "average-no-take"])
+
+    def test_no_low_driver_is_info_not_failure(self):
+        """Gap 5: a mains-only setup gets 'phase-correction-not-applicable', not 'ap-validation-failed'."""
+        t = {"inputs": [{"id": "A", "name": "A", "refDriver": "m"}],
+             "drivers": [{"id": "m", "name": "Main L", "out": 0, "band": {"low": None, "high": None}, "trimDb": 0, "group": "g"}],
+             "edges": [], "routes": [{"input": "A", "driver": "m", "gainDb": 0}], "timingRefDriver": "m"}
+        ms = [m for m in c.measurements("new") if m["positionId"] == "MLP"]
+        p = c.with_cal_params(ed.preset("dj")); p["topology"] = t
+        r = ed.design(ms, p, c.cal())                                        # out 0 = a top: no low driver
+        self.assertTrue(any(w.startswith("phase-correction-not-applicable") for w in r["warnings"]))
+        self.assertFalse(any(w.startswith("ap-validation-failed") for w in r["warnings"]))
+
     def test_unknown_override_warns(self):
         p = c.params_for("EA0"); p["measurementOverrides"] = {"nope": {"useUnverified": True}}
         r = ed.design(list(c.measurements("new")), p, c.cal())

@@ -66,6 +66,11 @@ def _select(measurements, params):
         ms = list(measurements)
     if not ms:
         raise ValueError("no measurements")
+    invalid = [m for m in ms if m.get("status", "ok") != "ok"]          # only status 'ok' takes are design inputs
+    ms = [m for m in ms if m.get("status", "ok") == "ok"]
+    if invalid and not ms:
+        raise ValueError(f"no-usable-take: every measurement is {'/'.join(sorted({m.get('status') for m in invalid}))} "
+                         f"({', '.join(m['positionId'] for m in invalid)}); re-measure these positions")
     ms, used_unv, excl_unv = filter_unverified(ms, params)
     if not ms:
         raise ValueError(f"no-usable-take: no usable measurement left; {len(excl_unv)} unverified take(s) "
@@ -82,7 +87,8 @@ def _select(measurements, params):
             raise ValueError(f"measurement {m['id']}: kind 'verify' can never be a design input (US-012)")
         if (m.get("cal") or {}).get("applied"):
             raise ValueError(f"measurement {m['id']}: already calibrated; measurements must be raw (D-016)")
-    return ms, srs.pop(), used_unv, excl_unv
+    return ms, srs.pop(), used_unv, excl_unv, [{"measurementId": m["id"], "positionId": m["positionId"],
+                                                "status": m.get("status")} for m in invalid]
 
 
 def _peak_time(ch, t0, sr):
@@ -179,7 +185,7 @@ def analyse(measurements, params, mic_cal=None, cache=None):
     window on the FFT grid (bit-identical to design_fir.fr()). Whether it is used is decided by params.micCalId.
     cache: optional dict kept by the caller for one fixed (measurements, mic_cal) pair; windowed spectra are reused
     across runs whose FFT size, sample rate, IR window and calibration agree."""
-    ms, sr, used_unv, excl_unv = _select(measurements, params)
+    ms, sr, used_unv, excl_unv, invalid = _select(measurements, params)
     plan = topology.resolve(params)
     _check_fixed_options(params)
     cal = _resolve_cal(params, mic_cal)
@@ -266,7 +272,7 @@ def analyse(measurements, params, mic_cal=None, cache=None):
         low = [d for d in c["drivers"] if plan.kind(d) == "sub"]
         R_self[c["id"]] = rolloff.rolloff_model(M[low[0]], c["T"], grid, params["phaseCorrection"]) if low else None
     first = comps[0]
-    return dict(usedUnverified=used_unv, excludedUnverified=excl_unv, grid=grid, measurements=ms, positions=positions, plan=plan, drivers=drivers, X=X, M=M, S=S,
+    return dict(usedUnverified=used_unv, excludedUnverified=excl_unv, invalidTakes=invalid, grid=grid, measurements=ms, positions=positions, plan=plan, drivers=drivers, X=X, M=M, S=S,
                 comps=comps, comp_of=comp_of, T=first["T"], L0=first["L0"], levels=levels, dips=dips,
                 dipMask=dip_mask, levelMask=use_mask, C=C, R_self=R_self[first["id"]], R_by_comp=R_self,
                 bands=bands, bandInfo=band_info, validFrom=valid_from, bandWarnings=band_warnings, tPeak=t_peak, averager=avg, widths=widths, cal=cal)
@@ -423,6 +429,11 @@ def design(measurements, params, mic_cal=None, internal=False, cache=None, diagn
         warnings.append(f"design-uses-unverified-take: This design uses {len(u)} take(s) whose clock-slip check was "
                         f"inconclusive ({', '.join(x['positionId'] for x in u)}). A hidden sample slip would distort the "
                         "separation, mainly above 1 kHz. Re-measure these positions for a verified result.")
+    if a["invalidTakes"]:
+        e = a["invalidTakes"]
+        warnings.append(f"invalid-takes-excluded: {len(e)} take(s) with status "
+                        f"{'/'.join(sorted({x['status'] for x in e}))} were left out "
+                        f"({', '.join(x['positionId'] for x in e)}); only valid takes enter a design")
     if a["excludedUnverified"]:
         e = a["excludedUnverified"]
         warnings.append(f"unverified-takes-excluded: {len(e)} unverified take(s) were excluded "
@@ -462,7 +473,13 @@ def design(measurements, params, mic_cal=None, internal=False, cache=None, diagn
         if pc["enabled"] and pc["modelSource"] == "self":
             R_val, ap_validation[comp["id"]] = _validate_self_model(params, a, comp, grid)
             if R_val is None:
-                warnings.append(_ap_failed_text(comp["id"], ap_validation[comp["id"]]))
+                v = ap_validation[comp["id"]]
+                if v.get("reason") == "no-low-driver":
+                    warnings.append(f"phase-correction-not-applicable: component {comp['id']} has no driver reaching "
+                                    "the low-frequency roll-off (no sub/woofer), so there is nothing to correct; "
+                                    "phase correction stays off.")
+                else:
+                    warnings.append(_ap_failed_text(comp["id"], v))
                 continue
             R_comp[comp["id"]] = R_val
         if pc["enabled"]:
@@ -630,11 +647,12 @@ def design(measurements, params, mic_cal=None, internal=False, cache=None, diagn
             taps[r] = taps[r] * g
             Hw[r] = Hw[r] * g
         g32 = {r: fir.max_gain_padded(_f32(y), grid.sr, gb) for r, y in taps.items()}
-        warnings.append(f"cut-only-trim: all channels {trim_db:+.3f} dB (max gain was {worst:+.4f} dB)")
+        # F-42: a trim ≥ −0.5 dB is silent (the value is in checks.cutOnlyTrimDb); only larger trims are reported
         if trim_db < -3.0:
             warnings.append("cut-only-trim-excessive: trim below −3 dB is a design defect; export blocked (F-42)")
         elif trim_db < -0.5:
-            warnings.append("cut-only-trim-large: usually fir.preS too short for the phase correction (F-42)")
+            warnings.append(f"cut-only-trim-large: all channels trimmed by {trim_db:+.2f} dB (max gain was "
+                            f"{worst:+.2f} dB); usually fir.preS too short for the phase correction (F-42)")
 
     chk = {"maxGainDb": {}, "maxGainAtHz": {}, "maxGainDbFloat32": {}, "maxGainDb10to20k": {}, "cutOnlyTrimDb": trim_db,
            "firErrorDb": {}, "firErrorDeg": {}, "truncationDb": {}}
