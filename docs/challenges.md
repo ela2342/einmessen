@@ -1665,3 +1665,177 @@ REAPER reports GetPlayState = 1 although the owner never pressed Play. The QE wa
 - (3) no stop or transport command; the owner decides;
 - (4) the selftest whitelist count goes 24 → 28, and unsafe names stay refused.
 Suggested: also GetPlayStateEx(proj) per tab, to find which tab plays (a background project, or a control surface/OSC starting the transport).
+
+## §62 D-057 constants review (team-lead, 2026-12-24): chainReferenceSha 9062ec8a…9855, chainReferenceGainDbByOut {0: 21.54, 1: 21.54, 2: 28.28}
+The AD recomputed all of this independently from `tests/live/reference/chain_reference.json`:
+- **sha256** = `9062ec8a8096c042…cb0deb9855` ✓. The old 12-22 file is kept but no longer bound.
+- **Approval:** approvedByOwner true. The approvalNote holds (1) the reference approved, (2) SG-5 "amp knobs unchanged, leave as is", (3) Mixxx silent, incl. the headphone cue. approvedFxBoundsDb null. playState 0.
+- **Paths:**
+  - einmessen 1/2 = BlackHole In 1/2 → track "mixxx main out" (I_RECINPUT 1032) → Tops (D_VOL 0.03236 = −29.80 dB, ReaVerb off) → hwout ADAT 1/2.
+  - einmessen 3 = BlackHole In 3 → "mixxx hp out" (I_RECINPUT 10) → Sub (0.03518 = −29.07 dB, ReaVerb off) → mono hwout ADAT 3 (+6.02 dB worst-case L+R sum).
+  - Main Mix (ReaEQ on) is **muted** (track mute and receive mute), so it is off path. Master D_VOL 0 with no hwout.
+  - `routing_issue` gives None, so the routing is diagonal.
+- **Gains:** DAC 20·log10(6.15·√2) = 18.79 dB (the higher +18 dBu value, conservative) + amp 32.55 dB:
+  - tops 21.54 ✓, sub 28.28 ✓, identical to `chain_gain_db_by_out`;
+  - L_max tops = 10·log10(7/4·3.2) − 21.54 = **−14.06** and sub +2.7, so neither binds below the −20 cap;
+  - tops at −20 dBFS ≈ 0.45 W (7 W − 12 dB).
+- **OK**, with conditions:
+  - **DC-1:** the policy diff changes exactly these two fields, in one change. The WS-1 pair test turns green, and nothing else in STRICT_POLICY moves.
+  - **DC-2:** the GO binds only to this file. Any change to the file means a new sha, a new owner approval and an AD review.
+- **Residual MX-1 (medium, an owner/preflight item, not code):** the einmessen inputs **share BlackHole 1–3 with Mixxx**: the tracks are named "mixxx main/hp out" and are the Mixxx output path. Mixxx playing during a measurement adds music on the same path. At 0 dBFS that is ≈ 44 W into the 7 W tops. The REAPER chain check can't see it, and einmessen's STOP can't stop it. The watchdog only trips einmessen's own output. The owner's "Mixxx silent" is in the approvalNote. Add to the live preflight: the owner confirms that Mixxx has no deck playing and no auto-DJ, or that it is quit. Agents never touch Mixxx.
+- **DC-1 closed:** the safety-policy.js diff changes exactly chainReferenceSha and chainReferenceGainDbByOut to the reviewed values, with the comments kept. The AD's py re-run passes, including the WS-1 pair test and the real-reference shape test, which are no longer skipped. Open for the session: MX-1, Mixxx silence in the preflight.
+- worker-engine's /tmp/em/ref-constants.diff has also been reviewed. The only test change, e90-ladder.test.js:227, now sets `chainReferenceGainDbByOut: null` explicitly, so the SG-6 null case is still covered. **OK.**
+
+## §63 Live finding: the ladder/watchdog capture was blind or late while the dock LAS followed the ramp (team-lead, 2026-12-24)
+**Code facts (webaudio.js l.161–184, capture-worklet.js l.77–88, gate-worklet.js l.25–27, watchdog.js l.84–111):**
+- The capture worklet posts `{s, p, n}` per quantum to the gate **without a capture frame stamp**. The gate stamps each quantum with its own `currentTime` **on arrival**.
+- So `mic-lost` (> 200 ms) only detects the **absence** of messages. A **backlog** (stale quanta arriving steadily) or a **wrong but live source** refreshes `lastQuantumS` and is judged as "now".
+- `mic-silent` only catches < −120 dBFS, so room noise passes.
+- **How long the watchdog can be blind: unbounded by design.** Today it was seconds to tens of seconds. If lag is the mechanism, the +20.5 dB jump corresponds to ≈ 34 s of ramp at 0.6 dB/s.
+- The ladder's no-signal check (ladder.js l.391/579/598) only runs at the **top** (or at the early-stop end). A blind capture therefore lets the ramp run its full length without acoustic confirmation. Today it was stopped by sudden-onset, which was luck, not design.
+- **Common mode:** the dock LAS (the AnalyserNode on `micSplit`) saw the ramp. The ladder capture and the watchdog (both from the **capture worklet**) did not. So suspect the capture worklet path: its input connection, delivery latency or starvation. It is not acoustic. Hypotheses for worker-engine:
+  - (1) worklet → port delivery backlog;
+  - (2) the capture node still fed by an old `micSplit` or stream after a re-open (l.371, shared-programme path), so it hears another source;
+  - (3) process() starvation of the 0-output node.
+
+**Safety implication:**
+- What holds without the watchdog is **electrical** and independent of the mic:
+  - the governor (provenance, ramp ≤ 0.6 dB/s, cap −20) and the gate's own peak limit act on the **output samples**, so they cover the blind window fully;
+  - the chain is GO-attested and light-watched;
+  - chainReferenceGainDbByOut already assumes the **amp at full knob**, so a turned-up knob cannot exceed it;
+  - tops ≈ 0.45 W at −20 (−12 dB re 7 W), sub L_max +2.7.
+  - **So there is no thermal hazard in the reviewed reference state.**
+- What is **lost**, all acoustic:
+  - D-018's "abort if the mic levels look wrong";
+  - the absolute mic/SPL limits;
+  - chain-gain-changed (the only detector of an unexpected *real* gain beyond the rig-fact model, confidence LOW);
+  - miswire / unexpected-speaker correlation;
+  - early stop.
+  Defence in depth is gone, and ladder results from such a run are invalid.
+
+**Before the next live run (all high, engine; I'll review):**
+- **CL-1 capture freshness:** each watchdog quantum carries the capture's `currentFrame`. The gate compares it with its own `currentFrame` (the same render clock) and trips `watchdog:mic-stale` when the age exceeds ≈ 50 ms (a few quanta, bound by the AE). The ladder/measurement capture does the same on the main thread: a chunk whose frames lag `ctx.currentTime` by more than a bound → stop with `capture-late`. A sim test injects a backlog (delayed delivery with steady arrival) and must trip, which today's code would not.
+- **CL-2 source identity:** cross-check the capture worklet's level against the AnalyserNode (or a second, independent tap on the same `micSplit` output) over the same window. A difference above 3 dB for longer than 0.5 s while armed → stop with `capture-mismatch`. This would have caught today's case directly. It must also hold after any programme-input re-open (l.371).
+- **CL-3 presence by level, not only at the top:** the ladder must see correlation presence before rising more than X dB above its start, or before a level the AE derives from the ambient floor and the reference gain. Otherwise stop with `ladder-no-signal` early. A blind capture must never let the full ramp run.
+- **CL-4 pre-arm liveness (cheap):** before arming, confirm the capture worklet delivers fresh quanta whose level matches the analyser (CL-2) for ≥ 1 s. This is silent, with no sound.
+- Process: worker-engine first finds the root cause (with the QE's state capture) and doesn't patch blind. The fix comes with a hardware repro or a sim of the identified mechanism. The next live run starts only after the AD reviews CL-1…CL-4.
+
+## §64 Update on §63 plus D-059 telemetry acceptance criteria (team-lead, 2026-12-24)
+- **§63 re-rated:** worker-engine finds the ladder capture and the dock meter share one node path, and the owner's observation fits LAS (A-weighted) vs unweighted RMS at low acoustic SNR. Accepted **pending evidence**: the QE's state capture or the D-059 telemetry should show the capture fresh, with frames current.
+  - The §63 code facts are unchanged: there is no frame stamp, so a blind watchdog is *possible*, unbounded.
+  - CL-1 (freshness stamp) becomes **medium**, defence in depth, and should come before unattended or agent-only live runs. Its age should also appear in the telemetry.
+  - CL-3 (presence early in the ramp) stays **medium**: a failed presence check must not ride to the top for any reason.
+  - CL-2 and CL-4 are **low**.
+- **D-059 telemetry: review criteria for when it's built:**
+  - **TL-1 one-way:**
+    - the telemetry module only *reads* getters or snapshots;
+    - it never calls an adapter/governor/gate mutator, never posts to a worklet port, and never awaits inside a safety path;
+    - it is sampled from its own timer, and any exception is swallowed inside telemetry;
+    - a static check covers this: the telemetry source imports no mutating API, and no safety-path module imports telemetry except through a no-throw emit;
+    - its cost is measured: a 4 Hz sample, with any extra A-weighting or coherence math off the heartbeat path. The heartbeat must never miss because of telemetry; a sim with telemetry on shows no 'heartbeat-missed'.
+  - **TL-2 local only:**
+    - the post uses a fixed relative URL `/telemetry` (same origin), only when `location.origin` is `http://localhost:8765` or `http://127.0.0.1:<port>`;
+    - there are no absolute URLs and no other fetch targets (static check);
+    - failures are dropped, with no retry storm;
+    - serve.py binds 127.0.0.1 only (l.55 ✓).
+  - **TL-3 server write surface (high if violated):**
+    - the POST handler appends **only** to a fixed telemetry filename (for example `tests/live/out/telemetry-<serverStart>.jsonl`), with no client-supplied path or name, so no traversal;
+    - it can **never** write or replace `chain-go.json` (it shares `tests/live/out/`), which keeps OA-4 / AT-S3's single writer. The static check must cover serve.py too;
+    - it accepts JSON only, with a request size cap (≈ 64 KB) and a file size cap (≈ 50 MB), after which it stops appending;
+    - GET serving of chain-go.json is unchanged.
+  - **TL-4 forgery / CSRF:**
+    - any page in a browser on this machine can POST to localhost, so serve.py rejects requests whose `Origin` is not its own origin, and requires a per-server-start random token embedded in the served page (header);
+    - telemetry stays **diagnostic only**: it is never an input to a GO, an attestation, a level choice or a "safe to proceed" decision by an agent;
+    - chain_snapshot.py and the engine never read it (static check).
+  - **TL-5:** it is off unless the endpoint answers, and its presence or absence changes no other behaviour (the same test with and without the endpoint gives identical engine events).
+  - **TL-6:** the JSONL is git-ignored and never committed. It may contain device labels and IDs.
+
+## §65 Live report 2026-12-24 (QE), worker-engine's correction, H1/H2 verdict, operator-path findings
+- **Correction to §63 (worker-engine):** the ladder already runs a no-signal presence check at floor + 10 dB, i.e. −40 (ladder.js l.377–391 `atFloor10`), so it isn't only at the top. CL-3 is reduced to "earlier than +10?", which is the AE's number, low. My §63 sentence was wrong.
+- **H1 vs H2, my call: H1 (noise-dominated). H2 isn't needed for any of the three stops.**
+  - The ladder captures are **frame-stamped** in the worklet (capture-worklet.js l.2–25: `[startFrame, endFrame)` by `currentFrame`), and the ladder windows are frame-indexed. So a delivery lag can't fabricate sudden-onset or ladder-nonlinear verdicts, which are computed on audio-clock-aligned data.
+  - Run 2's "+20.5 dB within 0.5 s" happened during the −50 **hold**, when the output was constant. Our signal can't do that, so it is the room (±10 dB idle swings were measured).
+  - Only the **watchdog** uses arrival time (§63); its run-2 trip followed the same room transient.
+  - Cross-check requested: the ladder's detected delay (lagFrames) for runs 1 and 3 should be ≈ acoustic distance + device latency. If it is, the capture alignment is confirmed.
+  - CL-1 stays medium, as defence in depth.
+- **OP-1 (high, engine, NEW, a consequence of §57):** `#takeAttestation` (adapter.js l.584–596) accepts the operator attestation **even when a fresh NO-GO file is present** (`chain-differs-from-reference`, `chain-routing-not-diagonal`, …). Since §57 a NO-GO is positive evidence of a dangerous change, and one click must not override it. Rule: a NO-GO file with any code other than `watch-stopped`, younger than 30 min, blocks the operator path too. The `chain-attestation-required` reason shows its codes; only a newer full GO (or deleting it by a new check) clears it. Test: NO-GO chain-differs + an operator attestation → refused; `watch-stopped` + an operator attestation → allowed.
+- **OP-2 (medium, engine):** operator-attested programs run **without** the CW-2 follow-up. If the watch is running and the file turns into a fresh non-`watch-stopped` NO-GO mid-program, the output must stop. A negative-only follow-up for operator programs works: a missing or stale file doesn't stop, a fresh NO-GO does. Run 3 was not affected (all 62 light checks were GO).
+- **Process facts:**
+  - (a) the owner ticks the "Before any sound" statements; the agent is denied. **Agreed:** these are facts only she can attest. Add them to the CLAUDE.md owner-only list (PM).
+  - (b) run 2 without the watch at −50: allowed. Above −35 it would have needed an attestation (chain-wait), so it failed safe.
+  - (c) the owner's operator attestation on run 3: allowed. *Why* it was used instead of a harness full GO should be answered, as a usability question (does the ladder's chain-wait not pick up a full GO while the watch runs light?). OP-1/OP-2 make that path safe against a contradicting harness.
+  - (d) UI findings: all low for safety. The engine refused the Repeat click, so nothing played. #3, a stale `stopReason`/`stoppedAt`, is medium for diagnosis, because a trip must never be shown with another trip's time.
+  - **TIDAL:** the process was running and the owner says it was stopped. Same class as MX-1 if its output can reach BlackHole 1–3. The preflight should require it to be quit, or its output device to be shown as not BlackHole.
+
+## §66 D-060 review checklist (prepared 11:40 UTC, before the diff)
+- **R1:** electrical layer unchanged. There are no diffs in the governor (adapter.js check/regenerate/withRamp/attestation/driverLimit), the gate-core/gate-worklet peak limit, webaudio's guards or safety-policy.js.
+- **R2:** watchdog rules (a) peak −6, (b) RMS −25 and (d) lost/silent are unchanged and active from arm. If rule (c), expected + 10, gets a noise-aware floor, that floor is ≤ the measured room level + margin and never relaxes (a)/(b).
+- **R3:** the no-signal stop stays at a defined level (AE; today atFloor10 = −40). The dead-path sim (no acoustic path at all) still stops with `ladder-no-signal` at that level, not at the top.
+- **R4:** after presence, sudden-onset and nonlinear are judged on the coherent in-band level, and a real onset after presence (a sim step of +X dB on the acoustic path) is still caught.
+- **R5:** unexpected-speaker/identity (EC-1…3), chain-gain-changed (AG-1) and early stop/hold still run once presence exists, and none of them is silently skipped when presence never comes (then no-signal stops).
+- **R6:** presence can't come from room noise alone: correlation with the known stimulus, with a false-positive test on the ±10 dB LF room sim with the speaker muted. A false negative only delays the checks up to the no-signal level, which is bounded.
+- **R7:** the QE's live-case sim (a speaker below the room at −50, ±10 dB LF swings, 3 m) shows no false stops, and the D-060 "low margin" result text appears when presence comes only near the top.
+- **R8:** all tiers pass, and the e70c-qe flake (BUG-061) is not made worse.
+
+## §67 D-059 telemetry endpoint review (tests/serve.py POST /telemetry, QE; py 217)
+**OK. Nothing found at high or medium.** Against TL-2/TL-3/TL-4:
+- it binds 127.0.0.1 and accepts only the fixed path `/telemetry`;
+- a foreign Origin gets 403, and JSON-only plus OPTIONS 405 means a cross-origin browser POST is preflighted and refused. **This replaces the per-start token I asked for in TL-4; that deviation is accepted.** DNS rebinding carries a foreign Origin, so it is refused too;
+- the size caps are there: 256 KiB per request, 2000 records, 32 MiB per file;
+- the lock is there, and the file name is a fixed prefix/suffix (`telemetry-<id>.jsonl`), so it can never be `chain-go.json` and OA-4 holds;
+- it only appends and has no read-back path into the engine.
+
+Low items:
+- **TM-1:** `_SESSION_RE.match` with `$` accepts a trailing `\n` (verified: `'abc\n'` matches), which gives a file name with a newline. Use `fullmatch` (or `\Z`).
+- **TM-2:** no total cap across sessions, since every new sessionId gives a fresh 32 MiB. Add a directory-wide cap over `telemetry-*.jsonl` (e.g. 256 MiB → 507).
+- **TM-3:** open with `O_NOFOLLOW`, or refuse when the path is a symlink, so a planted link can't redirect the append.
+- **TM-4:** a deeply nested body raises RecursionError, which is uncaught (500, harmless). Catching it is optional.
+- **TL-4 remainder:** please confirm that a static check covers it: neither chain_snapshot.py nor src/engine reads `telemetry-*.jsonl`, and telemetry_summary.py has no write path. Telemetry is diagnostic only.
+
+## §68 E-70e review (engine-spec v1.74, D-060; AE request)
+**Overall OK. Principle accepted:** room noise is uncorrelated with the stimulus, and a danger from our chain is correlated. The −35 no-signal boundary ("nothing undetected ramps into attested levels") is the right anchor. Point by point:
+- **(1) Suspending E-14b (c) while absent or m < +10 dB:** OK in substance. The acoustic watchdog was never the thermal guard: the electrical layer plus SAFE-2 plus the attestation bound the drivers, and (a)/(b)/(d) bound the room.
+  - **EE-1 (medium, implementation condition):** the suspension is **ladder-only and engine-bound**, i.e. derived from the branded ladder handle or program provenance (WD-1 style). It is never a caller-supplied flag or message parameter.
+  - Every non-ladder program (measurement, verify, preview, live-TF, continuation) keeps (c) **unconditionally**.
+  - If the gate hasn't received a ladder suspension, (c) is active.
+  - Tests:
+    - (i) a measurement program at its confirmed level with a +12 dB chain step trips (c) as before;
+    - (ii) a non-ladder provenance can't obtain the suspension.
+- **(2) No-signal −40 → −35 with a 4 s window:** OK.
+- **(3) Emergence rule:** OK.
+  - **EE-3 (low, documented):** an emergence to 0 < m < +10 isn't caught as an onset. It is acceptable: it isn't loud, and the absolute limits and electrical layer apply.
+  - A chain jump while absent (e.g. a fader +30 dB at −45) is caught by emergence within ≈ 2 checks plus the window (≈ 2 s), by (b) −25 at 3 m, and by the light watch within ≤ 27 s. That is thermally harmless at these levels (τ 10 s).
+- **(4) Hysteresis and hold ≤ 10 s while lost:** OK, because it never rises and the level was reached with presence.
+  - **EE-4 (low-medium):** bound the **cumulative** hold per channel (e.g. ≤ 20 s), and state how holds fit the governor's preamble/total bounds (maxPreambleS 63 s, MAX_TOTAL_S 180 s). If they don't fit, stop with 'noisy-room' before the bound, never with an internal error. L7 tests repeated flicker up to the bound.
+- **(5) e(Z) and no slope verdict below Z 20:** OK. It is a 3σ amplitude bound, and linearity is accuracy, not safety. L6 covers the compressor case at m ≥ 20.
+- **EE-2 (low, test):** the false-presence margin is thin.
+  - **The numbers:** for noise only, the expected maximum of the normalised correlation over 0…1.5 s of lags (N_eff ≈ 2·B·T ≈ 1.4·10^4 in the mains band) is ≈ 4.4–4.7σ ≈ 13–13.5 dB. The threshold of 15 dB is only ≈ 1.5–2 dB above it.
+  - **The probabilities:** a single check is ≈ 10^-4–10^-3, and 2 consecutive checks ≈ 10^-6 or less.
+  - **Why it's safe:** a false present can't carry the ramp past −35 for long, because it is lost after 1.5 s, then a hold, then noisy-room.
+  - **Required:** the QE measures the Z distribution empirically on the L1 room with the speaker muted (≥ 1000 windows, mains and sub bands, 2 s and 4 s windows), with no 2-consecutive ≥ 15. This is my §66 R6.
+- **EE-1…EE-4 accepted by the AE (engine-spec v1.77):**
+  - cumulative hold ≤ 20 s per channel: ≈ 73 s ladder + 20 s = 93 s, within maxDurationS 120 and the 180 s total ✓;
+  - EE-2 pass criterion: false-present ≤ 10⁻⁴ per check, with the p99.9 of Z reported ✓.
+  **Spec closed.** The code review follows on worker-engine's diff (§66 R1–R8 + EE-1).
+
+## §69 D-059 telemetry, engine side (worker-engine: telemetry.js, telemetry-bus.js, probes; unit 4/4 re-run by the AD)
+**OK. Nothing found at high or medium.**
+- **TL-1 holds:**
+  - telemetry.js only uses `adapter.on` listeners, `meter()`, getters, `telemetryProbe()` and `tRead()`;
+  - it never calls play/stop/arm/attest/capture;
+  - subscribers run in their own `setTimeout` task with exceptions swallowed, and the bus is write-only for the engine (with a static tRead walk);
+  - there is a test that a hostile subscriber leaves the ladder result unchanged.
+- **Gate port load (worker-engine's question):** the 4 probes/s share the gate port with 20 heartbeats/s. Each is O(1) and handled in the same `onmessage`, so the effect on the heartbeat/trip path is negligible. The trip itself runs in `process()`, not on messages.
+- **The probe's `expectedAt(t, 0, 0)` side effect (hold mode):**
+  - **Why it's harmless today:** it can freeze `baseDb`, but only at `t ≥ holdToS`. The quantum path then stops accumulating as well, because both use the gate's `currentTime` and stamp capture quanta on arrival. So probe-first and quantum-first give the same `baseDb`.
+  - **TE-1 (low):** that is correct by reasoning, not by construction. Use a pure `peekExpectedAt(t)` that never writes `env.baseDb`, or add a unit test that proves probe-first and quantum-first give identical `baseDb` and trip times. I prefer the pure peek.
+- **TE-2 (low):** clamp `periodMs` to ≥ 100 ms, so the probe rate on the gate port stays bounded whatever the caller passes.
+- **TE-3 (low):**
+  - the UI hasn't wired up `createTelemetry` yet (worker-ui). The `live` SLM subscription must attach to the already-running dock analysis and never start the capture worklet's live role itself. Otherwise the TL-1 sim (telemetry on: no heartbeat-missed) has to cover that load;
+  - `meterOff`/`slmOff` should detach when the last subscriber leaves, not only on `close()`.
+- **E-70e step 1 (a subset: drop broadband/energy onset and slope while absent, no-signal at −35; no hold, no (c) change), team-lead question: OK.** Conditions:
+  - (i) L5 dead path → `ladder-no-signal` at −35 (+0.7), never above −35 while absent;
+  - (ii) L3a/L3b are still stopped, via (c) or the existing onset rules;
+  - (iii) no diff in the governor, gate, watchdog or webaudio;
+  - (iv) all tiers pass.
+  L2 room transients can still false-trip via (c) until the full E-70e lands. That costs availability only.

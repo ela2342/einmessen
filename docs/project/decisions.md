@@ -539,7 +539,51 @@ Features not yet built are labelled "planned" in their texts. The live frame cou
 **Context:** under D-056/CC20-1 and AD §46 only an exact match to the approved D-018/D-028 reference counts as a chain-check GO above −35 dBFS ("quieter" no longer suffices, because a changed track chunk can hide automation). The current REAPER state differs from the 2026-12-22 22:10 reference (Tops +0.65 dB, Sub −0.09 dB, Main Mix −43.6 dB; tracks 6/7 as the reference).
 **Decision (owner):** "Yes, current state": the QE takes a new read-only snapshot of REAPER exactly as it is now, which becomes the approved reference. The old reference file is kept for history, not deleted. The reference fingerprint constant in the engine's safety policy (architecture §3.1) is updated to the new snapshot's hash in the same change, reviewed by the AD. Thermal context (AE, rig-facts-from-mugge.md): at this state −20 dBFS pink gives ≈ 0.6 W into the tops (rated 7 W).
 
+**Executed (2026-12-24, owner at the rig):** the 12-23 attempt was refused because REAPER's transport was running. It turned out the "Live performance mode Clean" project's transport had been rolling since ~20:00 the day before; the owner stopped it.
+- **Snapshot:** read-only `--reference` at 12:05 local; sha256 664821e0…1aac before the approval note.
+- **Routing:** diagonal. Out 1 → Tops L (ADAT 1), out 2 → Tops R (ADAT 2), out 3 → Sub (ADAT 3).
+- **Effects:** no enabled FX on einmessen's paths (ReaVerbs bypassed; the Main Mix ReaEQ is off-path, because Main Mix is muted).
+- **Chain gain** (+18 dBu default): +21.54 / +21.54 / +28.28 dB. Tops L_max −14.06 dBFS, so it doesn't bind under the −20 cap.
+- **Owner confirmations (verbatim choices):** "Yes, approve" (this state is the reference); amp knobs "Unchanged, leave as is"; Mixxx "Yes, silent" during measurements, including its headphone cue, which feeds the sub.
+
+Owner, after the session: the PA4504 knobs are at half and have been all along, consistent with "unchanged". The chain-gain constant assumes full knob, so the real gain is lower (safe direction). The ladder's low acoustic margin at 3 m mic distance fits.
+
+Next: the QE writes the approval note (which changes the file, so the sha is recomputed afterwards). worker-engine then sets chainReferenceSha + chainReferenceGainDbByOut together; the AD reviews; the CM commits.
+
 ## D-058: The owner-unlock path is removed entirely; Pe_max and the tops HP are engine-held (2026-12-23 evening)
 
 **Context:** AD challenges.md §47. SAFE-1 (high): even without its level part (D-056 amendment 2), the unlock file could still widen the allowed output labels/channels, i.e. allow the USBStreamer directly; with the new rig facts, −20 dBFS straight onto the interface ≈ 270 W into 7 W tops. SAFE-2/SAFE-3 follow from rig-facts-from-mugge.md.
 **Decision (orchestrator, in line with D-033 "hardcode for now"):** (1) the owner-unlock path is **removed entirely**: no file, setting or URL can change any part of the strict policy (labels, channels, counts, levels, signal types). The preflight keeps requiring local/safety-unlock.json to be absent, and the engine ignores it if present (with a visible warning). A future product mechanism is US-009, and needs its own owner decision. (2) SAFE-2: per-driver Pe_max/sensitivity are engine-held topology data with a confirmed flag (like protectionHpHz); the governor applies min(cap, the per-driver limit at the attested gain); unconfirmed values don't count. (3) SAFE-3 (before the next live run): the armed topology carries protectionHpHz 100 Hz (AE engine-spec v1.50; the owner: "the tops only really make sense above 200"), confirmed, on the owner's tops; a live-preflight item reads governor.requiredHpByOutput() and requires ≥ 100 Hz on outputs 1/2, otherwise no sound. The chain-gain-changed reference is engine-held/approved; missing means "not evaluable", never "passed".
+
+## D-059: Live telemetry log, so agents can read every number without the owner's screen time (2026-12-24)
+
+**Context:** live session 2026-12-24.
+- **What happened:** three ladder stops on Main L (sudden-onset ×2, ladder-nonlinear).
+- **What was missing:** diagnosis depended on the owner reading the meters (LAS rising while the ladder's dBFS RMS bar didn't).
+- **Owner:** "Can you maybe add a bit of telemetry so you can see all the numbers yourself? I don't have much screen time today and need to use it efficiently."
+
+**Decision:**
+- **What the engine emits:** read-only telemetry, sampled ≈ 4×/s while audio is open.
+  - The output level and program per out, the attestation source/age and the ladder phase/step/verdicts.
+  - The mic levels: RMS unweighted, A-weighted (LAS) and C-peak, the in-band coherent level and the detected delay, plus peak and room noise.
+  - The watchdog's expected vs measured levels and margins, and the gate state.
+  - Every stop with its code and details.
+- **Where it goes:** the UI posts it in small batches only to the local test server: `tests/serve.py` POST /telemetry, appended as JSONL under `tests/live/out/`, which is git-ignored. Agents read that file.
+- **What it may not do:**
+  - Telemetry can never influence output, arming or any safety decision.
+  - It is never sent anywhere but the page's own origin on localhost.
+  - It is off unless the page was served by tests/serve.py (the endpoint answers).
+- **Built and reviewed:** worker-engine (event source), worker-ui (batched post), the QE (endpoint + a summary script), the AD review. Done between live sessions (D-024), and live runs wait for it.
+
+## D-060: The ladder must work when its start is below the room noise (2026-12-24)
+
+**Context:** live 2026-12-24, three Main L stops (sudden-onset ×2, ladder-nonlinear) with the speaker below or near the room noise at the mic (3 m, amp at half; that is normal for many rigs). The AD settled that room-noise swings were judged as onsets and nonlinearity at low SNR (§65, H1). Owner: "this stuff should work when the start of the ladder is too silent. Trying to work around bugs in einmessen by changing my test setup is very backwards."
+
+**Owner, same day:** "audio engineers who value their hearing and their equipment will likely want to start off too silent, just to have a safety margin." So a start below audibility is the intended, normal case, not an edge case. The ladder is designed around it, and the sim's default room starts below the room noise.
+
+**Decision:** the fix belongs in einmessen, not in the owner's setup.
+- **Low SNR at the mic never produces a false stop.** While the test signal isn't yet reliably detected (coherent presence), the ladder doesn't judge onset or linearity from broadband levels. It keeps ramping under the electrical safety layer (cap, ramp, peak gate, chain attestation) and the absolute mic limits.
+- **The acoustic checks start once presence is established,** and judge on the coherent in-band level.
+- **"No signal" stays a real stop,** at a defined level (AE).
+- **If presence is reached only near the top,** the result says so plainly ("low margin: more blocks needed").
+- **Process:** the AE rules the exact thresholds (E-70c), worker-engine builds it, and the QE reproduces the live case in sim (a speaker below the room noise at −50, an idle room swinging ±10 dB at LF, a 3 m-like level) and proves no false stops while real onsets and wrong speakers are still caught. The AD reviews. A prerequisite for the next live run.
