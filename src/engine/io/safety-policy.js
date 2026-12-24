@@ -72,13 +72,13 @@ export const STRICT_POLICY = make({
   // level) from an owner-approved ladder in the REAPER reference state; null = 'not evaluable' (never "passed")
   acousticReference: null,
   chainAttestationUrl: 'tests/live/out/chain-go.json',
-  chainReferenceSha: 'c1bb9cca34840a262213363817fbae94f13734120f9bf4a977c31c0c921a71cb',
+  chainReferenceSha: '9062ec8a8096c0421dc4ba4cabee482e0995f902e3c95d6ba10806cb0deb9855',   // D-057: tests/live/reference/chain_reference.json, owner-approved 2026-12-24
   // SAFE-2 trusted chain gain (architecture §3.1 FINAL, AD §55, SG-5/SG-6): { [out]: dB } from the chain snapshot of the
   // approved reference (D-057), owner-approved, changed ONLY together with chainReferenceSha. It is the electrical gain
   // from the einmessen sample level to the speaker terminals and INCLUDES the DAC and amplifier gain — rig facts, never
   // measured, confidence LOW. An amplifier-knob change is NOT caught by the REAPER chain check, only acoustically
   // (chain-gain-changed, +3 dB). null = not set yet ⇒ every driver with confirmed power data is refused at every level.
-  chainReferenceGainDbByOut: null,
+  chainReferenceGainDbByOut: { 0: 21.54, 1: 21.54, 2: 28.28 },     // from the same file (chain_gain.py, V_FS +18 dBu); changed only with the sha
   // WD-2 (architecture §3.1): the MEASUREMENT MIC must be an acoustic input — not the output device, not a loopback
   micInputRule: { denyLabelPatterns: ['^BlackHole'], forbidOutputDevice: true, requireVerifiedDeviceId: true },
   // programme inputs (§13.2, US-007, US-009) may be loopbacks, even the output device with disjoint channels (D-036/D-039)

@@ -223,8 +223,8 @@ test('SAFE-2 (AE v1.53, §3.1): L_max = 10·log10(Pe_max/4 · Z_min) − the ref
   assert.ok(r.ok, `${r.code} ${r.message}`);
   assert.ok(r.summary.channels[0].confirmedDbfs <= lMax(45) + 1e-9, `confirmed ${r.summary.channels[0].confirmedDbfs}`);
   assert.equal(r.channels[0].limitedBy?.code, 'driver-limit-estimate'); assert.ok(Math.abs(r.channels[0].limitedBy.limitDbfs - lMax(45)) < 1e-9);
-  // unknown gain: the ladder refuses before any sound
-  const b = await sim(RAMP35, { speed: 200, governor: new SafetyGovernor({ policy: createSafetyPolicy({ capDbfsRms: -20 }) }) });
+  // unknown gain (no reference constant; test policies inherit the strict one unless set): the ladder refuses before any sound
+  const b = await sim(RAMP35, { speed: 200, governor: new SafetyGovernor({ policy: createSafetyPolicy({ capDbfsRms: -20, chainReferenceGainDbByOut: null }) }) });
   const plays = []; b.on('playing', (e) => { if (e.playing) plays.push(e); });
   b.governor.arm(b.deviceKey(), { topology: bound(t) });
   const u = await ladder(b);
