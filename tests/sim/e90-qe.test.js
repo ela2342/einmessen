@@ -11,6 +11,7 @@ import { createSafetyPolicy } from '../../src/engine/io/safety-policy.js';
 import { RAMP_ROOM } from '../unit/engine/_ladder.js';
 import { armQe } from '../lib/topology.js';
 import { ownerRigTopology } from '../lib/topology.js';
+import { bindTopology, attachQe, QE_OUTPUT } from '../lib/confirm.js';
 import { rspectrum } from '../lib/signal.js';
 
 const TODO = false;   // E-90 / v1.48 owner-rig rulings landed 2026-12-24 (worker-engine, step c)
@@ -28,7 +29,7 @@ async function ownerLadder({ topsConfirmed = true, outs = [0, 1, 2] } = {}) {
   const a = createSimAdapter({ room: 'default', speed: 20 });
   await a.open();
   const programs = [];
-  try { a.governor.arm(a.deviceKey(), { topology: ownerRigTopology({ topsConfirmed }) }); }
+  try { a.governor.arm(a.deviceKey(), { topology: ownerRigTopology({ topsConfirmed, identity: a.outputIdentity() }) }); }
   catch (e) { await a.close(); return { r: { ok: false, code: e.code ?? e.name, message: e.message, atArm: true }, programs }; }   // v1.49: arming refused
   const orig = a.play.bind(a);
   a.play = (p, o) => { const pb = orig(p, o); programs.push(a.outputTap); return pb; };   // outputTap = the checked program
@@ -64,7 +65,7 @@ test('E-03b/v1.48 (holds today): every ladder program on the tops (outs 1/2) car
 // today's guard (fail-safe, already real): a tops plan WITHOUT the stimulus HP is refused before any sound
 test('E-03b (holds today): a tops program without its 100 Hz stimulus HP → stimulus-hp-required, nothing played', async () => {
   const a = createSimAdapter({ room: 'default', speed: 20 });
-  await a.open(); a.governor.arm(a.deviceKey(), { topology: ownerRigTopology() });
+  await a.open(); a.governor.arm(a.deviceKey(), { topology: ownerRigTopology({ identity: a.outputIdentity() }) });
   const plan = buildPlan({ channels: [{ out: 0, role: 'o0', kind: 'main' }] });   // no stimulusHpHz
   let code = 'ok';
   try { const r = await runLevelLadder({ adapter: a, client: createEngineClient({ mode: 'inline' }), channels: plan.channels }); code = r.ok ? 'ok' : r.code; }
@@ -133,7 +134,7 @@ function safe2Governor({ confirmed = true, chainGainDb = 30 } = {}) {
     referenceSha: STRICT_POLICY.chainReferenceSha, nonce: `s2-${++n}-${Math.random()}`, mode: 'full', chainGainDbByOut: { 0: chainGainDb, 1: chainGainDb } }) });
   const t = ownerRigTopology();
   for (const d of t.drivers) if (d.out === 0 || d.out === 1) Object.assign(d, { peMaxW: 7, zMinOhm: 3.2, peMaxConfirmed: confirmed });
-  g.arm('qe-dev', { topology: t });
+  attachQe(g); g.arm('qe-dev', { topology: bindTopology(t, QE_OUTPUT) });   // IC-2: bind after the power fields are set
   return g;
 }
 const CTX = { outputLabel: 'BlackHole 16ch', deviceKey: 'qe-dev', maxOutChannels: 16, sampleRate: FS };

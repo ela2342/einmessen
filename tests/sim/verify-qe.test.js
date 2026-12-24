@@ -11,6 +11,7 @@ import { runLevelLadder } from '../../src/engine/ladder.js';
 import { createEngineClient } from '../../src/engine/client.js';
 import { decodeGolden } from '../../src/contracts/golden-codec.js';
 import { qeTopology } from '../lib/topology.js';
+import { bindTopology } from '../lib/confirm.js';
 import { confirmedPlan } from '../unit/engine/_ladder.js';
 
 const opened = [];
@@ -146,7 +147,7 @@ function twoWayQe() {
 }
 async function simF114(feed) {
   const a = createSimAdapter({ room: 'ideal', speed: 400 }); opened.push(a);
-  await a.open(); a.governor.setFeedMap(feed); a.governor.arm(a.deviceKey(), { topology: twoWayQe() });
+  await a.open(); a.governor.setFeedMap(feed); a.governor.arm(a.deviceKey(), { topology: bindTopology(twoWayQe(), a.outputIdentity()) });
   const played = []; const orig = a.play.bind(a); a.play = (p, o) => { const pb = orig(p, o); played.push(p.provenance); return pb; };   // only what the governor let through
   return { a, played, client: createEngineClient({ mode: 'inline' }) };
 }
@@ -205,7 +206,7 @@ test('a ladder refused at a step leaves no capture behind: closing the adapter r
 test('F-114: a feed output that is a topology driver output with a required HP → feed-map-mismatch (or refused map)', async () => {
   const a = createSimAdapter({ room: 'ideal', speed: 400 }); opened.push(a); await a.open();
   let c = 'ok';
-  try { a.governor.setFeedMap({ 'in-M': 1 }); a.governor.arm(a.deviceKey(), { topology: twoWayQe() });
+  try { a.governor.setFeedMap({ 'in-M': 1 }); a.governor.arm(a.deviceKey(), { topology: bindTopology(twoWayQe(), a.outputIdentity()) });
         const p = programFromPlan(buildPlan({ kind: 'verify', channels: [{ out: 1, kind: 'main', inputId: 'in-M' }] }));
         a.governor.check(p, { outputLabel: 'BlackHole 16ch', deviceKey: a.deviceKey(), maxOutChannels: 16, sampleRate: 48000 }); }
   catch (e) { c = e.code; }

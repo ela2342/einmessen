@@ -13,6 +13,7 @@ import { runLevelLadder } from '../../../src/engine/ladder.js';
 import { createEngineClient } from '../../../src/engine/client.js';
 import { decodeGolden } from '../../../src/contracts/golden-codec.js';
 import { readFileSync } from 'node:fs';
+import { bound, withId } from './_confirm.js';   // IC-2: confirmations are bound to the output
 
 /** Stereo playback chain: in-L → full-range L (out 0), in-R → full-range R (out 1), both → sub (out 2). */
 const stereo = () => { const t = simpleTopology(); t.inputs = [{ id: 'in-L', name: 'L', refDriver: 'drv-0' }, { id: 'in-R', name: 'R', refDriver: 'drv-1' }];
@@ -33,7 +34,7 @@ function twoWay({ hf = false } = {}) {
     t.edges.push({ id: 'hp-2k', kind: 'protect-hp', fcHz: 2000, type: 'lr', order: 4, phase: 'zero' });
     t.routes.push({ input: 'in-T', driver: 'drv-hf', gainDb: 0 });
   }
-  return t;
+  return bound(t);
 }
 /** A contract-valid PredictResult (golden) with flat 0 dB per input, optionally + bumpDb over [f1, f2]. */
 function predict(inputs, bump = null) {
@@ -52,7 +53,7 @@ const vchans = [{ out: 0, kind: 'main', inputId: 'in-L' }, { out: 1, kind: 'main
 test('codes (QE #5)', () => { for (const c of ['feed-map-invalid', 'feed-map-mismatch', 'verify-implausible', 'verify-reference-missing', 'verify-supervised-only', 'verify-options-invalid', 'verify-inconclusive']) assert.ok(SAFETY_ERROR_CODES[c], c); });
 
 test('setFeedMap: validated (ids, policy outs, no output twice), deep-copied + frozen; verify plan bound to it', () => {
-  const g = new SafetyGovernor(); g.arm('k', { topology: stereo() });
+  const g = withId(new SafetyGovernor()); g.arm('k', { topology: stereo() });
   assert.throws(() => g.check(programFromPlan(vplan(vchans)), CTX), (e) => e.code === 'feed-map-mismatch', 'no feed map');
   for (const bad of [null, [], { 'in-L': 5 }, { 'in-L': 0, 'in-R': 0 }, { 'in-L': '0' }, { '': 1 }, new Proxy({}, {})])
     assert.throws(() => g.setFeedMap(bad), (e) => e.code === 'feed-map-invalid', JSON.stringify(bad));
@@ -84,10 +85,10 @@ test('setFeedMap while playing → busy; a changed feed map disarms (→ ladder 
 });
 
 test('D-046 amended: the governor/sim allow verify under strict (the live refusal sits in the WebAudio adapter); a feed output that is a protected driver output → refused (F-114)', async () => {
-  const g = new SafetyGovernor(); g.setFeedMap({ 'in-M': 0 }); g.arm('k', { topology: twoWay() });
+  const g = withId(new SafetyGovernor()); g.setFeedMap({ 'in-M': 0 }); g.arm('k', { topology: twoWay() });
   assert.ok(g.check(programFromPlan(vplan([{ out: 0, kind: 'main', inputId: 'in-M' }])), CTX).checked);
   assert.ok(g.check(pinkProgram({ out: 0, levelDbfsRms: -50, durationS: 2, verifyInputId: 'in-M' }), CTX).checked);
-  const g2 = new SafetyGovernor(); g2.setFeedMap({ 'in-M': 1 }); g2.arm('k', { topology: twoWay() });   // out 1 = the tweeter's driver output
+  const g2 = withId(new SafetyGovernor()); g2.setFeedMap({ 'in-M': 1 }); g2.arm('k', { topology: twoWay() });   // out 1 = the tweeter's driver output
   assert.throws(() => g2.check(programFromPlan(vplan([{ out: 1, kind: 'main', inputId: 'in-M' }])), CTX), (e) => e.code === 'feed-map-mismatch' && /F-114/.test(e.message));
   const { SAFETY_ERROR_CODES: C } = await import('../../../src/contracts/safety.js');
   assert.equal(C['verify-tweeter-supervised-only'], undefined);
@@ -106,7 +107,7 @@ test('D-046 amended: the governor/sim allow verify under strict (the live refusa
 
 test('owner profile (not strict): F-114 — an input feeding only mid/high runs with its required HP; mixed inputs are free after the probe', () => {
   const P = createSafetyPolicy({ capDbfsRms: -35, channels: [0, 1, 2, 3, 4] });
-  const g = new SafetyGovernor({ policy: P }); g.setFeedMap({ 'in-M': 0, 'in-T': 4 }); g.arm('k', { topology: twoWay({ hf: true }) });   // out 4: a feed output, not a driver output
+  const g = withId(new SafetyGovernor({ policy: P })); g.setFeedMap({ 'in-M': 0, 'in-T': 4 }); g.arm('k', { topology: twoWay({ hf: true }) });   // out 4: a feed output, not a driver output
   assert.deepEqual({ ...g.verifyRouting('in-T') }, { known: true, drivers: ['drv-hf'], nonFull: ['drv-hf'], feedsNonFull: true, feedsHigh: true, onlyHf: true, probeHpHz: 900, minHpHz: 1000 });
   assert.throws(() => g.check(programFromPlan(vplan([{ out: 4, kind: 'main', inputId: 'in-T' }], P)), CTX), (e) => e.code === 'stimulus-hp-required');
   assert.ok(g.check(programFromPlan(vplan([{ out: 4, kind: 'main', inputId: 'in-T', stimulusHpHz: 1000 }], P)), CTX).checked);

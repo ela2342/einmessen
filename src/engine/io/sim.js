@@ -400,6 +400,7 @@ export function createSimAdapter(opts = {}) {
         sampleRate: fs, maxOutChannels: opts.maxOutChannels ?? 16, outputLabel: out.label, inputLabel: inp.label,
         inputSettings: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, sampleRate: opts.micSampleRate ?? fs, channelCount: 1 },
         baseLatencyS: 0, outputLatencyS: 0, rawInputOk: true, deviceKey: `sim|${outputId}|${inputId}` } };
+      governor.attachOutputIdentity(() => adapter.outputIdentity());     // IC-2/IC-4: confirmations are bound to this output
       emit('state', 'open');
       return open.info;
     },
@@ -410,6 +411,8 @@ export function createSimAdapter(opts = {}) {
       open = null; emit('state', 'closed');
     },
     deviceKey() { return open?.deviceKey ?? null; },
+    /** IC-2/IC-4: the open output's identity { deviceId, label } (confirmations bind to it; null when closed). */
+    outputIdentity() { return open ? Object.freeze({ deviceId: open.out.id, label: open.out.label }) : null; },
     /** Sim only (AD HD-2): pace the virtual clock — fn() → the frame it may reach at most; returns the unregister function. */
     pace(fn) { pacers.add(fn); return () => pacers.delete(fn); },
 

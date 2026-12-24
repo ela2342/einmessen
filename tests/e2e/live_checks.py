@@ -135,7 +135,9 @@ def live(page):
     page.wait_for_function("() => document.querySelector('[data-testid=live-tf]')?.dataset.phase === 'running'", timeout=10000)
     check("live: starts on a real click and plays", state(page) == "playing")
     # frames, coherence, delay
-    page.wait_for_function("() => /frame [3-9]|frame \\d\\d/.test(document.querySelector('[data-testid=live-status]')?.innerText || '')", timeout=20000)
+    # UX v1.70 (worker-ui 2026-12-24): the counter (testid live-frames) = floor(engine nEff), starting after the ramp + one
+    # settling period, ~1 per 1.37 s; 60 s covers the ramp (≤ 0.6 dB/s) plus 3 periods with load margin
+    page.wait_for_function("() => /frame ([3-9]|\\d\\d)/.test(document.querySelector('[data-testid=live-frames]')?.innerText || '')", timeout=60000)
     page.evaluate(f"async () => {{ window.__svc = {SVC}; }}")
     h = page.wait_for_function(f"""() => {{ const e = window.__svc.liveTf.latest(); if (!(e && e.status === 'running' && e.coherence)) return null;
       const arr = (x) => x == null ? [] : (typeof x.length === 'number' ? Array.from(x) : Object.values(x)); const c = arr(e.coherence).filter(Number.isFinite); return {{ frames: e.frames, status: e.status, delayMs: e.delayMs, label: e.coherenceLabel,

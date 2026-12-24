@@ -3,7 +3,7 @@
 // minimum stimulus HP itself (requiredStimulusHpHz); callers' HP values are never trusted on their own.
 
 import { SafetyError } from './safety-error.js';
-import { validateTopology } from '../../contracts/session.js';
+import { validateTopology, driverConfirmed } from '../../contracts/session.js';
 import { requiredStimulusHpHz } from '../plan.js';
 
 /** Exact boundary (QE #2 / AE pending): hp ≥ minHp. A relative tolerance, if ruled, goes here. */
@@ -30,17 +30,19 @@ export function freezeTopology(t) {
 
 /**
  * Per output: { minHp: number | null, drivers: [ids] }. minHp = the MAXIMUM over every driver on that output (QE #1).
- * A 'high' driver needs protectionHpHz + protectionConfirmed === true (AE: the prefilled XO/2 doesn't count) →
+ * A 'high' driver needs protectionHpHz + a protection confirmation VALID for this output (IC-2/IC-4: bound to the output
+ * identity { deviceId, label }, the channel, the driver and the confirmed value; legacy `true` doesn't count) →
  * else SafetyError 'tweeter-unconfirmed'. A 'mid'/'high' driver without a lower edge → 'unprotected-hf-driver'.
- * E-03b v1.49 (AE): ANY driver (any way) with a protectionHpHz but protectionConfirmed !== true → 'protection-unconfirmed';
+ * E-03b v1.49 (AE): ANY driver (any way) with a protectionHpHz but no valid confirmation → 'protection-unconfirmed';
  * a confirmed protectionHpHz raises its output's minimum stimulus HP whatever the way (v1.48, requiredStimulusHpHz).
  */
-export function minHpMap(topology) {
+export function minHpMap(topology, identity = null) {
   const map = new Map();
   for (const d of topology.drivers ?? []) {
-    if (typeof d.protectionHpHz === 'number' && d.protectionConfirmed !== true)
+    const ok = driverConfirmed(d, 'protection', identity);
+    if (typeof d.protectionHpHz === 'number' && !ok)
       throw new SafetyError('protection-unconfirmed', `driver ${d.name ?? d.id} (${d.way}) has a protection limit of ${d.protectionHpHz} Hz that isn't confirmed: confirm it before any sound (E-03b v1.49)`);
-    if (d.way === 'high' && !(typeof d.protectionHpHz === 'number' && d.protectionConfirmed === true))
+    if (d.way === 'high' && !(typeof d.protectionHpHz === 'number' && ok))
       throw new SafetyError('tweeter-unconfirmed', `driver ${d.name ?? d.id} ('high') has no confirmed protection limit: confirm protectionHpHz before any sound (E-03b)`);
     let hp;
     try { hp = requiredStimulusHpHz(d, topology); }

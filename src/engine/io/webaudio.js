@@ -73,6 +73,8 @@ export function createWebAudioAdapter(opts = {}) {
     get isPlaying() { return !!playing; },
     get graph() { return s?.graphInfo ?? null; },
     deviceKey() { return s?.deviceKey ?? null; },
+    /** IC-2/IC-4: the output in use { deviceId: the context's current sinkId, label } (null when closed). */
+    outputIdentity() { if (!s) return null; const sk = s.ctx.sinkId; return Object.freeze({ deviceId: typeof sk === 'string' ? sk : '', label: s.info.outputLabel }); },
     /** WD-1: identity of this audio session (new per open(); renewed on device loss, context interruption, gate trips). */
     get sessionToken() { return s?.token ?? null; },
     nowFrame() { return s ? Math.round(s.ctx.currentTime * FS) : 0; },
@@ -185,6 +187,9 @@ export function createWebAudioAdapter(opts = {}) {
               info: { sampleRate: ctx.sampleRate, maxOutChannels: maxOut, usedOutChannels: nOut, inputSettings: st,
                       baseLatencyS: ctx.baseLatency ?? 0, outputLatencyS: ctx.outputLatency ?? 0, rawInputOk,
                       outputLabel: outLabel, inputLabel: inLabel, deviceKey, micChannel } };
+        // IC-2/IC-4: confirmations bind to the output ACTUALLY in use — the context's current sink (a setSinkId or a
+        // device change shows here) and its label; '' / 'default' / 'communications' never confirm anything
+        governor.attachOutputIdentity(() => adapter.outputIdentity());
         // heartbeat (main thread → audio thread)
         s.heartbeat = setInterval(() => s?.gate.port.postMessage({ type: 'heartbeat' }), GATE_HEARTBEAT_MS);
         gate.port.onmessage = ({ data }) => {

@@ -265,10 +265,12 @@ export function validateTopology(t, opts = {}) {
     if (!(typeof d.trimDb === 'number' && d.trimDb <= 0 && d.trimDb >= -20)) add('field-invalid', 'driver', d.id, 'trimDb must be 0…−20', 'trimDb');
     if (!isGroupName(d.group)) add('field-invalid', 'driver', d.id, 'group must be a non-empty, trimmed string of ≤ 64 characters (D-039)', 'group');
     if (d.way !== undefined && !DRIVER_WAYS.includes(d.way)) add('field-invalid', 'driver', d.id, `way must be ${DRIVER_WAYS.join('|')}`, 'way');
-    if (d.protectionConfirmed !== undefined && typeof d.protectionConfirmed !== 'boolean') add('field-invalid', 'driver', d.id, 'protectionConfirmed must be a boolean', 'protectionConfirmed');
+    // IC-2/IC-4 (architecture §3.1 "Confirmations are bound"): absent | false | true (legacy: loads, counts as unconfirmed) |
+    // a binding { confirmedAt, outputKey, value } — its VALIDITY for this output is confirmationValid(), not the validator
+    if (!confirmationShapeOk(d.protectionConfirmed)) add('field-invalid', 'driver', d.id, 'protectionConfirmed must be a boolean or a binding { confirmedAt, outputKey, value }', 'protectionConfirmed');
     // SAFE-2 (architecture §3.1, AE E-90 v1.53): optional power data; only peMaxConfirmed === true makes them count
     for (const k of ['peMaxW', 'zMinOhm', 'sensitivity']) if (d[k] !== undefined && d[k] !== null && !(typeof d[k] === 'number' && Number.isFinite(d[k]) && (k === 'sensitivity' || d[k] > 0))) add('field-invalid', 'driver', d.id, `${k} must be a positive number or null`, k);
-    if (d.peMaxConfirmed !== undefined && typeof d.peMaxConfirmed !== 'boolean') add('field-invalid', 'driver', d.id, 'peMaxConfirmed must be a boolean', 'peMaxConfirmed');
+    if (!confirmationShapeOk(d.peMaxConfirmed)) add('field-invalid', 'driver', d.id, 'peMaxConfirmed must be a boolean or a binding { confirmedAt, outputKey, value }', 'peMaxConfirmed');
     if (d.protectionHpHz !== undefined && d.protectionHpHz !== null && !(typeof d.protectionHpHz === 'number' && d.protectionHpHz >= 20 && d.protectionHpHz <= 10000))
       add('field-invalid', 'driver', d.id, 'protectionHpHz must be 20…10000 Hz or null', 'protectionHpHz');
     if (d.chainGainDb !== undefined && d.chainGainDb !== null && !(typeof d.chainGainDb === 'number' && Number.isFinite(d.chainGainDb))) add('field-invalid', 'driver', d.id, 'chainGainDb must be a number', 'chainGainDb');
@@ -401,6 +403,61 @@ const LEGACY_PHASES = Object.freeze({ xoPhase: 'zero', hpPhase: 'minimum' });
 
 /** THE legacy driver id: `drv-{out+1}`, from the output only (a rename never orphans measurements or designs). */
 export function legacyDriverId(c) { return `drv-${c.out + 1}`; }
+
+// ---- IC-2 / IC-4 (AD §54, architecture §3.1 "Confirmations are bound"; QE conditions 1–4) ------------------------------
+// A driver confirmation (protection HP: drivers[].protectionConfirmed; SAFE-2 power data: drivers[].peMaxConfirmed) counts
+// only for THIS output and THESE values: { confirmedAt (ISO, not in the future), outputKey (output deviceId | label |
+// channel | driver id), value (every confirmed field) }. Legacy `true` loads but counts as unconfirmed.
+const WEAK_DEVICE_IDS = new Set(['', 'default', 'communications']);
+const CONF_KEYS = ['confirmedAt', 'outputKey', 'value'];
+/** The confirmed fields per kind: protection → { protectionHpHz }; power → { peMaxW, zMinOhm }. */
+export function confirmationValue(kind, d) {
+  if (kind === 'protection') return { protectionHpHz: d?.protectionHpHz ?? null };
+  if (kind === 'power') return { peMaxW: d?.peMaxW ?? null, zMinOhm: d?.zMinOhm ?? null };
+  throw new Error(`confirmation kind ${kind}`);
+}
+/** outputKey of a driver on an output identity { deviceId, label } → string, or null if the identity is weak (fail-safe). */
+export function confirmationOutputKey(identity, driver) {
+  const id = identity?.deviceId, label = identity?.label;
+  if (typeof id !== 'string' || WEAK_DEVICE_IDS.has(id.trim().toLowerCase()) || id !== id.trim()) return null;
+  if (typeof label !== 'string' || !label.trim()) return null;
+  if (!Number.isInteger(driver?.out) || driver.out < 0 || typeof driver?.id !== 'string' || !driver.id) return null;
+  return JSON.stringify([id, label, driver.out, driver.id]);
+}
+/** A new binding (only the UI's confirm handler, on a user action — QE 5). Throws 'confirmation-weak-output' on a weak identity. */
+export function bindConfirmation({ identity, driver, kind, at = new Date() }) {
+  const outputKey = confirmationOutputKey(identity, driver);
+  if (outputKey === null) throw Object.assign(new Error("can't bind a confirmation to this output (no device id, the system default, or no label)"), { code: 'confirmation-weak-output' });
+  const t = at instanceof Date ? at : new Date(at);
+  if (!Number.isFinite(t.getTime())) throw Object.assign(new Error('confirmedAt invalid'), { code: 'confirmation-invalid' });
+  return { confirmedAt: t.toISOString(), outputKey, value: confirmationValue(kind, driver) };
+}
+const plainObj = (o) => o !== null && typeof o === 'object' && !Array.isArray(o) && Object.getPrototypeOf(o) === Object.prototype;
+const isBinding = (b) => plainObj(b) && Object.keys(b).length === CONF_KEYS.length && CONF_KEYS.every((k) => Object.hasOwn(b, k));
+function confirmationShapeOk(b) { return b === undefined || b === null || typeof b === 'boolean' || (isBinding(b) && typeof b.outputKey === 'string' && plainObj(b.value)); }
+/**
+ * Is `binding` a valid confirmation for this outputKey and these CURRENT values (QE 4: exact)? Exactly the three own keys;
+ * confirmedAt a parseable ISO date not in the future (+5 s clock slack); outputKey a string, exact match (and not
+ * null: a weak output never confirms); value exactly the current fields (same keys, Object.is per field). Else false.
+ */
+export function confirmationValid(binding, { outputKey, value, now = Date.now() } = {}) {
+  if (!isBinding(binding) || typeof outputKey !== 'string' || !outputKey) return false;
+  if (typeof binding.confirmedAt !== 'string' || !/^\d{4}-\d{2}-\d{2}T/.test(binding.confirmedAt)) return false;
+  const t = Date.parse(binding.confirmedAt);
+  if (!Number.isFinite(t) || t > now + 5000) return false;
+  if (typeof binding.outputKey !== 'string' || binding.outputKey !== outputKey) return false;
+  const v = binding.value;
+  if (!plainObj(v) || !plainObj(value)) return false;
+  const ka = Object.keys(v), kb = Object.keys(value);
+  const fieldOk = (x) => x === null || (typeof x === 'number' && Number.isFinite(x));   // NaN/∞/strings never confirm (QE 4)
+  if (ka.length !== kb.length || !kb.every((k) => Object.hasOwn(v, k) && fieldOk(v[k]) && Object.is(v[k], value[k]))) return false;
+  return true;
+}
+/** Convenience: is driver d's `kind` confirmation valid on the output identity? (governor + UI) */
+export function driverConfirmed(d, kind, identity, now) {
+  const b = kind === 'protection' ? d?.protectionConfirmed : d?.peMaxConfirmed;
+  return confirmationValid(b, { outputKey: confirmationOutputKey(identity, d), value: confirmationValue(kind, d), now });
+}
 
 /** Verify inputMap for a design without a topology in its params: session input id → design input id (= the role). */
 export function legacyInputMap(channels = []) {

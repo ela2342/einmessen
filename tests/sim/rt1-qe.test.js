@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { SafetyGovernor, pinkProgram } from '../../src/engine/io/adapter.js';
+import { bindTopology, attachQe } from '../lib/confirm.js';
 
 const fs = 48000;
 const CTX = { outputLabel: 'BlackHole 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: fs };
@@ -20,7 +21,9 @@ function topo(o = {}) {
     timingRefDriver: 'w',
   };
 }
-const arm = (t) => { const g = new SafetyGovernor(); g.arm('k', { topology: t }); return g; };
+// IC-2: confirmations are bindings to the governor's output identity; `true` in topo() is bound in place here
+const gov = () => attachQe(new SafetyGovernor());
+const arm = (t) => { const g = gov(); g.arm('k', { topology: bindTopology(t) }); return g; };
 const code = (fn) => { try { fn(); } catch (e) { return e.code ?? e.name; } return 'ok'; };
 const pink = (out, hp) => pinkProgram({ out, levelDbfsRms: -50, durationS: 1, stimulusHpHz: hp });
 
@@ -40,16 +43,16 @@ test('the minimum is max(XO/2, confirmed limit), exact at the boundary, and no m
 test('arm copies values, not behaviour: getters, prototype properties and toJSON tricks change nothing after arm', () => {
   // a getter that reports a safe limit at arm time and an unsafe one later
   let reads = 0;
-  const t = topo();
+  const t = bindTopology(topo());   // bound to 1200 BEFORE the getter exists (the getter's first read then matches the binding)
   Object.defineProperty(t.drivers[1], 'protectionHpHz', { get: () => (reads++ === 0 ? 1200 : 20), enumerable: true, configurable: true });
-  const c1 = code(() => arm(t));
+  let g2 = null;
+  const c1 = code(() => { g2 = arm(t); });
   if (c1 === 'ok') {
     const g = arm(topo());
     assert.equal(g.requiredHpByOutput()[1], 1500, 'reference');
-    const g2 = new SafetyGovernor(); g2.arm('k', { topology: t });
-    assert.equal(g2.requiredHpByOutput()[1], 1500, `getter read once at arm; later reads (${reads}) cannot lower it`);
+    assert.equal(g2.requiredHpByOutput()[1], 1500, `getter read at arm; later reads (${reads}) cannot lower it`);
     assert.equal(code(() => g2.check(pink(1, 30), CTX)), 'stimulus-hp-required');
-  } else assert.equal(c1, 'topology-invalid', `a getter topology is refused (${c1})`);
+  } else assert.ok(['topology-invalid', 'protection-unconfirmed', 'tweeter-unconfirmed'].includes(c1), `a getter topology is refused (${c1})`);
   // way inherited from a prototype: dropped by the copy → never silently "full"
   const proto = topo(); const tw = proto.drivers[1]; delete tw.way;
   proto.drivers[1] = Object.assign(Object.create({ way: 'high' }), tw);
@@ -72,7 +75,7 @@ test('setTopology risk rules: moving the tweeter to another output, lowering its
   for (const [name, next, expect] of cases) {
     const g = arm(topo());
     let r, err = null;
-    try { r = g.setTopology(next); } catch (e) { err = e.code ?? e.name; }
+    try { r = g.setTopology(bindTopology(next)); } catch (e) { err = e.code ?? e.name; }
     if (expect === 'refused-or-disarm') {
       // D-058 / AE v1.49 (AD §48): un-confirming is REFUSED by setTopology ('protection-unconfirmed'); the governor keeps the
       // protected topology (the UI disarms on the refusal), so nothing may become less protected
@@ -94,7 +97,7 @@ test('setTopology risk rules: moving the tweeter to another output, lowering its
 
 test('a disarmed governor stays closed: no path plays until re-armed, and re-arming keeps the new (stricter) topology', () => {
   const g = arm(topo());
-  g.setTopology(topo({ xo: 2000 }));                                   // riskier → disarmed
+  g.setTopology(bindTopology(topo({ xo: 2000 })));                                   // riskier → disarmed
   assert.equal(g.armed, false);
   assert.ok(code(() => g.check(pink(0, null), CTX)) !== 'ok', 'disarmed: even the woofer is refused');
   g.arm('k');

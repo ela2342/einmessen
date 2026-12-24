@@ -11,6 +11,7 @@ import { createSimAdapter } from '../../../src/engine/io/sim.js';
 import { runLevelLadder, acousticReferenceProposal, ladderGapFrames, EARLY_STOP_MARGIN_DB, CHAIN_GAIN_TOL_DB } from '../../../src/engine/ladder.js';
 import { createEngineClient } from '../../../src/engine/client.js';
 import { buildPlan } from '../../../src/engine/plan.js';
+import { bound, withId } from './_confirm.js';
 
 const fs = 48000;
 const client = createEngineClient({ mode: 'inline' });
@@ -205,12 +206,12 @@ test('architecture §3.1 beforeProgram: false → aborted before any sound; true
 
 test('SAFE-2 (AE v1.53): L_max = 10·log10(Pe_max/4 · Z_min) − chainGainDb per confirmed driver; owner tops −15.1; unconfirmed → warning only; it only lowers', async () => {
   const CTX = { outputLabel: 'BlackHole 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: fs };
-  const topo = (d0) => { const t = simpleTopology(); Object.assign(t.drivers[0], d0); return t; };
+  const topo = (d0) => { const t = simpleTopology(); Object.assign(t.drivers[0], d0); return bound(t); };   // IC-2: bound to the sim output
   const tops = { peMaxW: 7, zMinOhm: 3.2, peMaxConfirmed: true };
   const lMax = (g) => 10 * Math.log10((7 / 4) * 3.2) - g;
   assert.ok(Math.abs(lMax(22.56) - (-15.08)) < 0.01, 'the owner tops at the attested +22.56 dB');
   const run = (driver, gainDb, level) => {
-    const R = rig(); R.g.arm('k', { topology: topo(driver) });
+    const R = rig(); withId(R.g); R.g.arm('k', { topology: topo(driver) });
     R.go({ chainGainDbByOut: { 0: gainDb } });
     return R.g.pullChainAttestation().then(() => { try { return { ok: R.g.check(pinkProgram({ out: 0, levelDbfsRms: level, durationS: 2 }), CTX) }; } catch (e) { return { e }; } });
   };

@@ -25,6 +25,7 @@ import { previewShapeIssue, hpMaskIssue } from './preview-shape.js';
 import { freezeTopology, minHpMap, riskIncrease, hpSatisfies, verifyRouting } from './topology-guard.js';
 import { previewMix, topologyFingerprint } from './preview.js';
 import { SAMPLE_RATES, PERIOD_SAMPLES_BY_RATE } from '../../contracts/constants.js';
+import { driverConfirmed } from '../../contracts/session.js';
 
 export { SafetyError };
 
@@ -320,6 +321,7 @@ export function maxWindowRmsDbfs(buf, from, to) {
  */
 export class SafetyGovernor {
   #policy; #armedKey = null; #listeners = new Set(); #log = []; #issued = new WeakSet();
+  #identityFn = null; #armedIdentity = null;   // IC-2/IC-4: the adapter's output identity { deviceId, label } (never caller data)
   #topo = null; #topoHash = null; #minHp = null; #busy = new Set(); #feedMap = null;   // RT-1: private frozen topology + per-output minimum HP
   #strictRamp = true;                                                  // AD ST-2: ON for every arming; off only via arm(…, { strictRamp: false })
   // D-056 / AD §43–§46 chain attestation: operator GO (pushed) and the chain-check GO file (PULLED from the policy's URL)
@@ -385,6 +387,7 @@ export class SafetyGovernor {
     // go through topologyFromChannels). A re-arm may omit it only when the governor already holds one.
     if (topology === undefined || topology === null) {
       if (!this.#topo) throw new SafetyError('topology-required', 'arm(deviceKey, { topology }) needs the topology (RT-1: the engine derives the protection HP from it)');
+      this.#minHp = minHpMap(this.#topo, this.#identity());              // IC-2: the confirmations are judged for the output armed NOW
     } else {
       const next = this.#prepareTopology(topology);
       if (this.armed && next.hash !== this.#topoHash) this.disarm('topology-changed');
@@ -392,9 +395,18 @@ export class SafetyGovernor {
     }
     // AD ST-2: the opt-out lives only for THIS arming; every arm without it (re-arm, new device, after any disarm) is strict
     this.#strictRamp = strictRamp !== false;
-    this.#armedKey = deviceKey; this.#emit({ type: 'armed', deviceKey, strictRamp: this.#strictRamp });
+    this.#armedKey = deviceKey; this.#armedIdentity = JSON.stringify(this.#identity());
+    this.#emit({ type: 'armed', deviceKey, strictRamp: this.#strictRamp });
   }
-  #prepareTopology(t) { const f = freezeTopology(t); return { ...f, map: minHpMap(f.topology) }; }
+  /**
+   * IC-2/IC-4 (AD §54, architecture §3.1; QE 2): the ADAPTER registers how to read its current output identity
+   * { deviceId, label } (open() of sim/WebAudio). Confirmations are judged against it at arm()/setTopology(), and every
+   * check() re-reads it: an output change since arming (setSinkId, device change) refuses the start ('device-changed').
+   * Without an identity no confirmation is valid (fail-safe).
+   */
+  attachOutputIdentity(fn) { this.#identityFn = typeof fn === 'function' ? fn : null; }
+  #identity() { try { const v = this.#identityFn?.(); return v && typeof v === 'object' ? { deviceId: v.deviceId ?? null, label: v.label ?? null } : null; } catch { return null; } }
+  #prepareTopology(t) { const f = freezeTopology(t); return { ...f, map: minHpMap(f.topology, this.#identity()) }; }
   #applyTopology(next) { this.#topo = next?.topology ?? null; this.#topoHash = next?.hash ?? null; this.#minHp = next?.map ?? null; }
   /** Adapters register their "something is playing" state (setTopology is refused while it is true). */
   bindActivity(fn) { if (typeof fn === 'function') this.#busy.add(fn); }
@@ -562,7 +574,7 @@ export class SafetyGovernor {
       if (lv === undefined) continue;
       const has = Number.isFinite(d.peMaxW) && Number.isFinite(d.zMinOhm);
       if (!has) continue;
-      if (d.peMaxConfirmed !== true) { if (!warnings.includes('driver-limit-unconfirmed')) warnings.push('driver-limit-unconfirmed'); continue; }
+      if (!driverConfirmed(d, 'power', this.#identity())) { if (!warnings.includes('driver-limit-unconfirmed')) warnings.push('driver-limit-unconfirmed'); continue; }   // IC-2/IC-4: bound to output + { peMaxW, zMinOhm }
       const g = att?.chainGainDbByOut?.[d.out];
       if (!Number.isFinite(g)) continue;
       const lMax = 10 * Math.log10((d.peMaxW / 4) * d.zMinOhm) - g;
@@ -703,6 +715,7 @@ export class SafetyGovernor {
     if (claimedMaxLevel(program) > P.attestationAboveDbfsRms + 1e-9) this.#att.operator = null;
     if (!this.armed) fail('not-armed', 'not armed: complete the before-any-sound checklist');
     if (ctx?.deviceKey !== this.#armedKey) fail('device-changed', 'armed for a different device; re-arm');
+    if (JSON.stringify(this.#identity()) !== this.#armedIdentity) fail('device-changed', 'the output changed since arming (its confirmations were judged for the old one, IC-2): re-arm');
     if (!outputLabelAllowed(P, ctx?.outputLabel)) fail('output-not-allowed', `output "${ctx?.outputLabel}" not allowed by the ${P.kind} policy`);
     if (P.requiredMaxChannelCount != null && ctx?.maxOutChannels !== P.requiredMaxChannelCount)
       fail('channel-count', `device reports ${ctx?.maxOutChannels} output channels, the ${P.kind} policy requires ${P.requiredMaxChannelCount}`);

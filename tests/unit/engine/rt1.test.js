@@ -10,11 +10,12 @@ import { render, play as previewPlay } from '../../../src/engine/io/preview.js';
 import { maxGainDb } from '../../../src/contracts/taps.js';
 import { SAFETY_ERROR_CODES } from '../../../src/contracts/safety.js';
 import { withLadder, RAMP_ROOM } from './_ladder.js';   // E-90: RAMP_ROOM confirms −35 (the loud rooms stop at −50)
+import { bound, withId } from './_confirm.js';
 
 const fs = 48000;
 /** 2-way + sub, mono: woofer 0 (200…2000 Hz), tweeter 1 (≥ 2 kHz, confirmed protection 900 Hz → min = XO/2 = 1000 Hz), sub 2. */
 function topo3(o = {}) {
-  return {
+  return bound({
     inputs: [{ id: 'in-M', name: 'M', refDriver: 'drv-w' }],
     drivers: [
       { id: 'drv-w', name: 'Woofer', out: 0, way: 'low', protectionHpHz: null, band: { low: 'xo-200', high: 'xo-2k' }, trimDb: 0, group: 'main' },
@@ -25,10 +26,10 @@ function topo3(o = {}) {
             { id: 'hp-22', kind: 'protect-hp', fcHz: 22, type: 'lr', order: 8, phase: 'zero' }],
     routes: [{ input: 'in-M', driver: 'drv-w', gainDb: 0 }, { input: 'in-M', driver: 'drv-t', gainDb: 0 }, { input: 'in-M', driver: 'drv-sub', gainDb: 0 }],
     timingRefDriver: 'drv-w',
-  };
+  });   // IC-2: `true` → the binding for the sim output
 }
 const CTX = { outputLabel: 'BlackHole 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: fs };
-const armed = (t = topo3()) => { const g = new SafetyGovernor(); g.arm('k', { topology: t }); return g; };
+const armed = (t = topo3()) => { const g = withId(new SafetyGovernor()); g.arm('k', { topology: t }); return g; };
 const chans = (hp = 1000, o = {}) => [{ out: 0, kind: 'main', driverId: 'drv-w' }, { out: 1, kind: 'main', driverId: 'drv-t', stimulusHpHz: hp, ...o }, { out: 2, kind: 'sub', driverId: 'drv-sub' }];
 
 test('codes exist in SAFETY_ERROR_CODES (QE #6)', () => {
@@ -36,15 +37,15 @@ test('codes exist in SAFETY_ERROR_CODES (QE #6)', () => {
 });
 
 test('arm refusals: unconfirmed tweeter, HF driver without a lower edge, topology errors, a Proxy (QE #5)', () => {
-  const g = new SafetyGovernor();
+  const g = withId(new SafetyGovernor());
   // E-03b v1.49 (AE): a protectionHpHz that isn't confirmed → 'protection-unconfirmed' for ANY way; 'tweeter-unconfirmed'
   // stays for a 'high' driver without any value
   assert.throws(() => g.arm('k', { topology: topo3({ tweeter: { protectionConfirmed: false } }) }), (e) => e.code === 'protection-unconfirmed');
   assert.throws(() => g.arm('k', { topology: topo3({ tweeter: { protectionConfirmed: undefined } }) }), (e) => e.code === 'protection-unconfirmed');
   const fullUnconf = topo3(); fullUnconf.drivers[0].protectionHpHz = 100; fullUnconf.drivers[0].protectionConfirmed = false;
   assert.throws(() => g.arm('k', { topology: fullUnconf }), (e) => e.code === 'protection-unconfirmed', 'a full-range driver with an unconfirmed limit too');
-  const fullConf = topo3(); fullConf.drivers[0].protectionHpHz = 100; fullConf.drivers[0].protectionConfirmed = true;
-  const gc = new SafetyGovernor(); gc.arm('k', { topology: fullConf });
+  let fullConf = topo3(); fullConf.drivers[0].protectionHpHz = 100; fullConf.drivers[0].protectionConfirmed = true; fullConf = bound(fullConf);
+  const gc = withId(new SafetyGovernor()); gc.arm('k', { topology: fullConf });
   assert.equal(gc.requiredHpByOutput()[0], 100, 'v1.48: a confirmed limit raises the stimulus HP whatever the way (owner tops 100 Hz)');
   assert.throws(() => g.arm('k', { topology: topo3({ tweeter: { protectionHpHz: null } }) }), (e) => e.code === 'tweeter-unconfirmed');
   assert.throws(() => g.arm('k', { topology: topo3({ tweeter: { band: { low: null, high: null } } }) }), (e) => e.code === 'unprotected-hf-driver');
@@ -54,7 +55,7 @@ test('arm refusals: unconfirmed tweeter, HF driver without a lower edge, topolog
   assert.equal(g.armed, false);
   // mid driver: XO_low/2 automatically, no confirmation needed
   const mid = topo3({ tweeter: { way: 'mid', protectionHpHz: null, protectionConfirmed: undefined } });
-  const g2 = new SafetyGovernor(); g2.arm('k', { topology: mid });
+  const g2 = withId(new SafetyGovernor()); g2.arm('k', { topology: mid });
   assert.deepEqual(g2.requiredHpByOutput(), { 0: null, 1: 1000, 2: null });
 });
 
@@ -164,7 +165,7 @@ test('preview path (AE −50 dB floor): full-band pink or an LR4 one octave too 
 });
 
 test('AD TG-1: no legacy bypass — arm without a topology (undefined/null) → topology-required; setTopology(null) refused; a plain topology works', () => {
-  const g = new SafetyGovernor();
+  const g = withId(new SafetyGovernor());
   assert.throws(() => g.arm('k'), (e) => e.code === 'topology-required');
   assert.throws(() => g.arm('k', { topology: null }), (e) => e.code === 'topology-required');
   assert.equal(g.armed, false);
