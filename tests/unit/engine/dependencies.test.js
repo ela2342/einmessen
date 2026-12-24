@@ -11,13 +11,15 @@ const CH = [{ out: 0, role: 'L', kind: 'main', name: 'L' }, { out: 1, role: 'R',
 const topo = (ch = CH) => topologyFromChannels(ch, 0);
 const take = (o = {}) => ({ ...golden(), id: 'm-1', positionId: 'P1', take: 1, createdAt: '2026-12-23T10:00:00.000Z', ...o });
 
-test('setupHash: results-relevant fields only — a rename / group / speaker name changes nothing; trim, XO, rate, cal do', () => {
+test('setupHash: results-relevant fields only — a rename / group / speaker name / a TRIM changes nothing (architect §13.4); chain gain, XO, rate, cal do', () => {
   const t = topo(), h = setupHash({ topology: t, sampleRate: 48000, micCalId: 'c1' });
   const renamed = structuredClone(t); renamed.drivers[0].name = 'Left top'; renamed.drivers[0].group = 'Front'; renamed.speakers[0].name = 'X'; renamed.inputs[0].name = 'Links';
   assert.equal(setupHash({ topology: renamed, sampleRate: 48000, micCalId: 'c1' }), h);
   const trim = structuredClone(t); trim.drivers[1].trimDb = -1;
+  assert.equal(setupHash({ topology: trim, sampleRate: 48000, micCalId: 'c1' }), h, 'a trim is divided out of H: same hash');
+  const cg = structuredClone(t); cg.drivers[1].chainGainDb = (cg.drivers[1].chainGainDb ?? -27) + 1;
   const xo = structuredClone(t); xo.edges.find((e) => e.kind === 'crossover').fcHz = 120;
-  for (const [o, why] of [[{ topology: trim, sampleRate: 48000, micCalId: 'c1' }, 'trim'], [{ topology: xo, sampleRate: 48000, micCalId: 'c1' }, 'XO'],
+  for (const [o, why] of [[{ topology: cg, sampleRate: 48000, micCalId: 'c1' }, 'chain gain'], [{ topology: xo, sampleRate: 48000, micCalId: 'c1' }, 'XO'],
     [{ topology: t, sampleRate: 96000, micCalId: 'c1' }, 'rate'], [{ topology: t, sampleRate: 48000, micCalId: 'c2' }, 'cal']]) assert.notEqual(setupHash(o), h, why);
   assert.equal(fnv('a'), 'e40c292c');
 });
@@ -57,9 +59,11 @@ test('dependencyStates: design current → stale on a setup change or another ta
   assert.equal(s0.designs['d-1'].state, 'current'); assert.equal(s0.designs['d-2'].state, 'invalid');
   assert.deepEqual(s0.exports, { 'e-1': 'current', 'e-2': 'stale', 'e-3': 'orphaned' });
   assert.equal(s0.takes['m-1'].state, 'valid'); assert.deepEqual(s0.activeTakes, { P1: 'm-1' });
-  // a trim change (setup) → stale; a rename → still current
+  // a chain-gain change (setup) → stale; a trim (architect §13.4: divided out of H) or a rename → still current
   const trim = structuredClone(t); trim.drivers[0].trimDb = -2;
-  assert.equal(dependencyStates({ ...base, topology: trim }).designs['d-1'].state, 'stale');
+  assert.equal(dependencyStates({ ...base, topology: trim }).designs['d-1'].state, 'current');
+  const cg = structuredClone(t); cg.drivers[0].chainGainDb = (cg.drivers[0].chainGainDb ?? -27) + 1;
+  assert.equal(dependencyStates({ ...base, topology: cg }).designs['d-1'].state, 'stale');
   const ren = structuredClone(t); ren.drivers[0].name = 'Left';
   assert.equal(dependencyStates({ ...base, topology: ren }).designs['d-1'].state, 'current');
   // another engine version of the input take → stale; the take turning invalid → invalid
@@ -106,14 +110,27 @@ test('engine snapshots for the take rules: plan.channels[].chainGainDb and captu
   assert.equal(new Set(ids).size, 3, 'every open() is a new audio session');
 });
 
-test('inputsFingerprint canonicalises params.topology (architect §13.4): rename/regroup/speakers → same; trim → different', () => {
+test('inputsFingerprint canonicalises params.topology (architect §13.4): rename/regroup/speakers → same; a trim too (ruling extended: no design input); a protection HP → different', () => {
   const t = topologyFromChannels(CH, 0), params = { measurementIds: ['m-1'], template: 'dj', topology: t };
   const fp = inputsFingerprint(params, { 'm-1': 'v' }, 'h');
   const ren = structuredClone(t); ren.drivers[0].name = 'Left top'; ren.drivers[1].group = 'Front'; ren.inputs[0].name = 'Links'; ren.speakers = [{ id: 'x', name: 'Box', kind: 'full', drivers: ['drv-1'] }];
   assert.equal(inputsFingerprint({ ...params, topology: ren }, { 'm-1': 'v' }, 'h'), fp);
   const trim = structuredClone(t); trim.drivers[0].trimDb = -1;
-  assert.notEqual(inputsFingerprint({ ...params, topology: trim }, { 'm-1': 'v' }, 'h'), fp);
+  assert.equal(inputsFingerprint({ ...params, topology: trim }, { 'm-1': 'v' }, 'h'), fp);
+  const hp = structuredClone(t); hp.drivers[0].protectionHpHz = 150;
+  assert.notEqual(inputsFingerprint({ ...params, topology: hp }, { 'm-1': 'v' }, 'h'), fp);
   const xo = structuredClone(t); xo.edges[0].fcHz = 150;
   assert.notEqual(inputsFingerprint({ ...params, topology: xo }, { 'm-1': 'v' }, 'h'), fp);
   assert.equal(params.topology.drivers[0].name, 'L', 'the caller params are not mutated');
+});
+
+test('architect §13.4: inputsFingerprint ignores drivers[].trimDb and the legacy channels[].trimDb (no design input); other params still count', () => {
+  const t = topo(), sh = setupHash({ topology: t, sampleRate: 48000, micCalId: null });
+  const params = { template: 'dj', measurementIds: ['m-1'], topology: t, channels: [{ out: 0, trimDb: 0 }, { out: 1, trimDb: 0 }], fcHz: 100 };
+  const fp = inputsFingerprint(params, { 'm-1': 'e1' }, sh);
+  const tt = structuredClone(t); tt.drivers[0].trimDb = -4;
+  assert.equal(inputsFingerprint({ ...params, topology: tt }, { 'm-1': 'e1' }, sh), fp, 'a driver trim');
+  assert.equal(inputsFingerprint({ ...params, channels: [{ out: 0, trimDb: -3 }, { out: 1, trimDb: 0 }] }, { 'm-1': 'e1' }, sh), fp, 'a legacy channel trim');
+  assert.notEqual(inputsFingerprint({ ...params, fcHz: 120 }, { 'm-1': 'e1' }, sh), fp, 'a real design input still does');
+  assert.notEqual(inputsFingerprint({ ...params, channels: [{ out: 0, trimDb: 0 }, { out: 2, trimDb: 0 }] }, { 'm-1': 'e1' }, sh), fp, 'the channel set still does');
 });

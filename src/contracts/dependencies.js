@@ -15,13 +15,15 @@ export function fnv(str) {
 
 /**
  * Setup hash over the fields that change results only (architect (1)): drivers { id, out, band, way, protectionHpHz,
- * trimDb, chainGainDb }, edges { id, kind, fcHz, order, phase }, routes, inputs { id, refDriver }, timingRefDriver,
+ * chainGainDb }, edges { id, kind, fcHz, order, phase }, routes, inputs { id, refDriver }, timingRefDriver,
  * sampleRate, micCalId. Names, groups, speakers, outputNames, notes, identify are excluded (a rename invalidates nothing).
+ * drivers[].trimDb is excluded too (architect §13.4): a trim is divided out of H (X_c = the written stimulus, E-05), so it
+ * never changes a result — and the step (c) ladder's auto-trims would otherwise make every design stale.
  */
 export function setupHash({ topology, sampleRate, micCalId = null }) {
   const t = topology ?? {};
   const canon = {
-    d: (t.drivers ?? []).map((d) => [d.id, d.out, d.band?.low ?? null, d.band?.high ?? null, d.way ?? null, d.protectionHpHz ?? null, d.trimDb ?? 0, d.chainGainDb ?? null]),
+    d: (t.drivers ?? []).map((d) => [d.id, d.out, d.band?.low ?? null, d.band?.high ?? null, d.way ?? null, d.protectionHpHz ?? null, d.chainGainDb ?? null]),
     e: (t.edges ?? []).map((e) => [e.id, e.kind, e.fcHz, e.order ?? null, e.phase ?? null]),
     r: (t.routes ?? []).map((r) => [r.input, r.driver, r.gainDb]),
     i: (t.inputs ?? []).map((i) => [i.id, i.refDriver ?? null]),
@@ -39,14 +41,17 @@ export function canonicalDesignTopology(t) {
   const { speakers, ...rest } = t;
   void speakers;
   return { ...rest,
-    drivers: (t.drivers ?? []).map(({ name, group, ...d }) => { void name; void group; return d; }),
+    // architect §13.4: trimDb is no design input (divided out of H; design.py never reads it) — stripped like the names
+    drivers: (t.drivers ?? []).map(({ name, group, trimDb, ...d }) => { void name; void group; void trimDb; return d; }),
     inputs: (t.inputs ?? []).map(({ name, ...i }) => { void name; return i; }) };
 }
 
 /** THE inputsFingerprint (architect (3)): resolved DesignParams (topology canonicalised) + the takes' engine versions + the setup hash. */
 export function inputsFingerprint(resolvedParams, engineVersions = {}, setupHashValue = '') {
   const ev = (resolvedParams?.measurementIds ?? []).map((id) => `${id}:${engineVersions[id] ?? ''}`).join(',');
-  const params = resolvedParams && resolvedParams.topology !== undefined ? { ...resolvedParams, topology: canonicalDesignTopology(resolvedParams.topology) } : resolvedParams;
+  let params = resolvedParams && resolvedParams.topology !== undefined ? { ...resolvedParams, topology: canonicalDesignTopology(resolvedParams.topology) } : resolvedParams;
+  // legacy params.channels[].trimDb (pre-topology designs): ignored the same way (resolveParams may keep it as metadata)
+  if (params && Array.isArray(params.channels)) params = { ...params, channels: params.channels.map((c) => { if (!c || typeof c !== 'object') return c; const { trimDb, ...r } = c; void trimDb; return r; }) };
   return fnv(JSON.stringify({ params, ev, setup: setupHashValue }));
 }
 

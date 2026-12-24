@@ -163,7 +163,7 @@ test('US-011: fingerprint is the contracts inputsFingerprint incl. the setup has
   const renamed = structuredClone(s); renamed.setup.channels[0].name = 'Left top'; renamed.setup.outputNames = { 0: 'amp A' };
   assert.equal(fingerprint(p, ms, renamed), fp, 'a rename invalidates nothing');
   const trimmed = structuredClone(s); trimmed.setup.channels[0].trimDb = -3;
-  assert.notEqual(fingerprint(p, ms, trimmed), fp, 'a trim change does');
+  assert.equal(fingerprint(p, ms, trimmed), fp, 'a trim change does not either (architect §13.4: the trim is divided out of H, so the ladder\'s own trims never make a design stale)');
   const rate = structuredClone(s); rate.setup.sampleRate = 96000;
   assert.notEqual(sessionSetupHash(rate), sessionSetupHash(s));
   assert.notEqual(fingerprint(p, { a: { ...ms.a, engineVersion: 'e2' } }, s), fp, 'a new engine version does');
@@ -178,7 +178,7 @@ test('US-011: renaming a driver never makes a design stale (names are stripped f
   const p2 = resolveParams(v, presets.dj, s2, {});
   assert.equal(fingerprint(p1, {}, s), fingerprint(p2, {}, s2));
   const s3 = structuredClone(s); s3.setup.channels[0].trimDb = -2;
-  assert.notEqual(fingerprint(resolveParams(v, presets.dj, s3, {}), {}, s3), fingerprint(p1, {}, s), 'a trim change still does');
+  assert.equal(fingerprint(resolveParams(v, presets.dj, s3, {}), {}, s3), fingerprint(p1, {}, s), 'a trim change does not either (architect §13.4)');
 });
 
 test('§10.2.3 Status tile: statusLines texts, links, problems first; designChangeWhat', async () => {
