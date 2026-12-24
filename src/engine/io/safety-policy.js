@@ -37,6 +37,7 @@ function make(fields, isDeployable) {
     attestationAboveDbfsRms: fields.attestationAboveDbfsRms ?? -35,
     chainAttestationUrl: fields.chainAttestationUrl ?? null,
     chainReferenceSha: fields.chainReferenceSha ?? null,
+    chainReferenceGainDbByOut: fields.chainReferenceGainDbByOut ? Object.freeze({ ...fields.chainReferenceGainDbByOut }) : null,
     acousticReference: fields.acousticReference ? Object.freeze(Object.fromEntries(Object.entries(fields.acousticReference).map(([k, v]) => [k, Object.freeze({ ...v })]))) : null,
     outputLabelPatterns: Object.freeze([...fields.outputLabelPatterns]),
     micInputRule: Object.freeze({ ...fields.micInputRule, denyLabelPatterns: Object.freeze([...(fields.micInputRule?.denyLabelPatterns ?? [])]) }),
@@ -72,6 +73,12 @@ export const STRICT_POLICY = make({
   acousticReference: null,
   chainAttestationUrl: 'tests/live/out/chain-go.json',
   chainReferenceSha: 'c1bb9cca34840a262213363817fbae94f13734120f9bf4a977c31c0c921a71cb',
+  // SAFE-2 trusted chain gain (architecture §3.1 FINAL, AD §55, SG-5/SG-6): { [out]: dB } from the chain snapshot of the
+  // approved reference (D-057), owner-approved, changed ONLY together with chainReferenceSha. It is the electrical gain
+  // from the einmessen sample level to the speaker terminals and INCLUDES the DAC and amplifier gain — rig facts, never
+  // measured, confidence LOW. An amplifier-knob change is NOT caught by the REAPER chain check, only acoustically
+  // (chain-gain-changed, +3 dB). null = not set yet ⇒ every driver with confirmed power data is refused at every level.
+  chainReferenceGainDbByOut: null,
   // WD-2 (architecture §3.1): the MEASUREMENT MIC must be an acoustic input — not the output device, not a loopback
   micInputRule: { denyLabelPatterns: ['^BlackHole'], forbidOutputDevice: true, requireVerifiedDeviceId: true },
   // programme inputs (§13.2, US-007, US-009) may be loopbacks, even the output device with disjoint channels (D-036/D-039)
@@ -94,7 +101,7 @@ function parseTestLimits(text) {
   let obj;
   try { obj = JSON.parse(text); } catch (e) { fail(`not valid JSON (${e.message})`); }
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) fail('not an object');
-  const known = ['capDbfsRms', 'channels', 'signalTypes', 'outputLabels', 'requiredMaxChannelCount', 'sampleRates', 'attestationAboveDbfsRms', 'chainAttestationUrl', 'chainReferenceSha', 'acousticReference'];
+  const known = ['capDbfsRms', 'channels', 'signalTypes', 'outputLabels', 'requiredMaxChannelCount', 'sampleRates', 'attestationAboveDbfsRms', 'chainAttestationUrl', 'chainReferenceSha', 'chainReferenceGainDbByOut', 'acousticReference'];
   for (const k of Object.keys(obj)) if (!known.includes(k)) fail(`unknown key ${k}`);
   const out = {};
   if ('capDbfsRms' in obj) {
@@ -126,6 +133,11 @@ function parseTestLimits(text) {
   if ('attestationAboveDbfsRms' in obj) { if (!Number.isFinite(obj.attestationAboveDbfsRms)) fail('attestationAboveDbfsRms must be a number'); out.attestationAboveDbfsRms = obj.attestationAboveDbfsRms; }
   if ('chainAttestationUrl' in obj) { if (obj.chainAttestationUrl !== null && typeof obj.chainAttestationUrl !== 'string') fail('chainAttestationUrl must be a string or null'); out.chainAttestationUrl = obj.chainAttestationUrl; }
   if ('chainReferenceSha' in obj) { if (obj.chainReferenceSha !== null && !/^[0-9a-f]{64}$/.test(obj.chainReferenceSha)) fail('chainReferenceSha must be a sha256 hex or null'); out.chainReferenceSha = obj.chainReferenceSha; }
+  if ('chainReferenceGainDbByOut' in obj) {
+    const v = obj.chainReferenceGainDbByOut;   // test policies may carry any numbers: validity is judged where it's used (chainGainValid)
+    if (v !== null && !(v && typeof v === 'object' && !Array.isArray(v))) fail('chainReferenceGainDbByOut must be { [out]: dB } or null');
+    out.chainReferenceGainDbByOut = v;
+  }
   if ('acousticReference' in obj) {
     const v = obj.acousticReference;
     // AE (E-70c): both measures, compared like with like — gainDb (energy, quiet room), coherentGainDb (noisy room; optional)
@@ -162,6 +174,7 @@ function fromLimits(limits) {
     chainAttestationUrl: 'chainAttestationUrl' in l ? l.chainAttestationUrl : null,      // test policies: no file unless given
     chainReferenceSha: 'chainReferenceSha' in l ? l.chainReferenceSha : STRICT_POLICY.chainReferenceSha,
     acousticReference: l.acousticReference ?? null,
+    chainReferenceGainDbByOut: 'chainReferenceGainDbByOut' in l ? l.chainReferenceGainDbByOut : STRICT_POLICY.chainReferenceGainDbByOut,
     outputLabelPatterns: l.outputLabels ? l.outputLabels.map((x) => '^' + x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$') : STRICT_POLICY.outputLabelPatterns,
     // own labels → no channel-count requirement unless the owner states one; strict labels keep the strict rule
     requiredMaxChannelCount: 'requiredMaxChannelCount' in l ? l.requiredMaxChannelCount

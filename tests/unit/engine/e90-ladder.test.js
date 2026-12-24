@@ -204,32 +204,31 @@ test('architecture §3.1 beforeProgram: false → aborted before any sound; true
   }
 });
 
-test('SAFE-2 (AE v1.53): L_max = 10·log10(Pe_max/4 · Z_min) − chainGainDb per confirmed driver; owner tops −15.1; unconfirmed → warning only; it only lowers', async () => {
+test('SAFE-2 (AE v1.53, §3.1): L_max = 10·log10(Pe_max/4 · Z_min) − the reference chain gain; owner tops −15.1 (cap decides); it only lowers; the ladder caps its top and says so', async () => {
   const CTX = { outputLabel: 'BlackHole 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: fs };
-  const topo = (d0) => { const t = simpleTopology(); Object.assign(t.drivers[0], d0); return bound(t); };   // IC-2: bound to the sim output
-  const tops = { peMaxW: 7, zMinOhm: 3.2, peMaxConfirmed: true };
   const lMax = (g) => 10 * Math.log10((7 / 4) * 3.2) - g;
-  assert.ok(Math.abs(lMax(22.56) - (-15.08)) < 0.01, 'the owner tops at the attested +22.56 dB');
-  const run = (driver, gainDb, level) => {
-    const R = rig(); withId(R.g); R.g.arm('k', { topology: topo(driver) });
-    R.go({ chainGainDbByOut: { 0: gainDb } });
-    return R.g.pullChainAttestation().then(() => { try { return { ok: R.g.check(pinkProgram({ out: 0, levelDbfsRms: level, durationS: 2 }), CTX) }; } catch (e) { return { e }; } });
-  };
-  // owner tops: −15.1 is above the cap, so the cap (−20) decides — a −21 program plays
-  assert.ok((await run(tops, 22.56, -21)).ok);
-  // a hotter chain (+39.48 dB) → L_max −32.0: −31 refused with details, −33 accepted
-  const hot = await run(tops, 39.48, -31);
-  assert.equal(hot.e?.code, 'level-above-driver-limit', String(hot.e));
-  assert.equal(hot.e.details.out, 0); assert.equal(hot.e.details.levelDbfs, -31); assert.ok(Math.abs(hot.e.details.limitDbfs - lMax(39.48)) < 1e-9);
-  assert.ok((await run(tops, 39.48, -33)).ok);
-  // unconfirmed power data: never a limit, only the warning (and the cap)
-  const un = await run({ ...tops, peMaxConfirmed: false }, 39.48, -31);
-  assert.ok(un.ok, String(un.e)); assert.deepEqual([...un.ok.warnings], ['driver-limit-unconfirmed']);
-  // no power data: no warning
-  assert.deepEqual([...(await run({}, 39.48, -31)).ok.warnings], []);
-  // only lowers: a driver limit above the cap never raises it
-  const low = await run({ ...tops, peMaxW: 1200 }, 0, -19);
-  assert.equal(low.e?.code, 'level-above-cap');
+  assert.ok(Math.abs(lMax(22.56) - (-15.08)) < 0.01, 'the owner tops at the reference +22.56 dB');
+  const gov = (gain, d0 = {}) => { const g = withId(new SafetyGovernor({ policy: createSafetyPolicy({ capDbfsRms: -20, attestationAboveDbfsRms: -10, chainReferenceGainDbByOut: { 0: gain } }) }));
+    const t = simpleTopology(); Object.assign(t.drivers[0], { peMaxW: 7, zMinOhm: 3.2, peMaxConfirmed: true, ...d0 }); g.arm('k', { topology: bound(t) }); return g; };
+  const run = (g, lv) => { try { return { ok: g.check(pinkProgram({ out: 0, levelDbfsRms: lv, durationS: 2 }), CTX) }; } catch (e) { return { e }; } };
+  assert.ok(run(gov(22.56), -20).ok, 'owner tops: −15.1 is above the cap, the cap (−20) decides');
+  const hot = run(gov(39.48), -31);
+  assert.equal(hot.e?.code, 'level-above-driver-limit'); assert.equal(hot.e.details.out, 0); assert.ok(Math.abs(hot.e.details.limitDbfs - lMax(39.48)) < 1e-9);
+  assert.ok(run(gov(39.48), -33).ok);
+  assert.equal(run(gov(0, { peMaxW: 1200 }), -19).e?.code, 'level-above-cap', 'only lowers: a limit above the cap never raises it');
+  // the ladder: L_max −37.5 (gain 45) caps the ramp top below the planned −35 and reports it
+  const a = await sim(RAMP35, { speed: 200, governor: new SafetyGovernor({ policy: createSafetyPolicy({ capDbfsRms: -20, chainReferenceGainDbByOut: { 0: 45 } }) }) });
+  const t = simpleTopology(); Object.assign(t.drivers[0], { peMaxW: 7, zMinOhm: 3.2, peMaxConfirmed: true }); a.governor.arm(a.deviceKey(), { topology: bound(t) });
+  const r = await ladder(a);
+  assert.ok(r.ok, `${r.code} ${r.message}`);
+  assert.ok(r.summary.channels[0].confirmedDbfs <= lMax(45) + 1e-9, `confirmed ${r.summary.channels[0].confirmedDbfs}`);
+  assert.equal(r.channels[0].limitedBy?.code, 'driver-limit-estimate'); assert.ok(Math.abs(r.channels[0].limitedBy.limitDbfs - lMax(45)) < 1e-9);
+  // unknown gain: the ladder refuses before any sound
+  const b = await sim(RAMP35, { speed: 200, governor: new SafetyGovernor({ policy: createSafetyPolicy({ capDbfsRms: -20 }) }) });
+  const plays = []; b.on('playing', (e) => { if (e.playing) plays.push(e); });
+  b.governor.arm(b.deviceKey(), { topology: bound(t) });
+  const u = await ladder(b);
+  assert.equal(u.code, 'driver-limit-unknown-gain'); assert.equal(plays.length, 0);
 });
 
 test('E-70d (AE, AD): the gap rule itself — max(0.5 s, D + 0.5 s); before a measured D: base + output latency + 0.5 s', () => {

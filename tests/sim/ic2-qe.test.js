@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { SafetyGovernor, pinkProgram, STRICT_POLICY } from '../../src/engine/index.js';
+import { safe2Governor } from '../lib/attest.js';
 import { bindConfirmation, confirmationValid, confirmationOutputKey, confirmationValue, driverConfirmed } from '../../src/contracts/session.js';
 
 const FS = 48000;
@@ -145,9 +146,7 @@ test('QE 2: an output change after arming refuses EVERY start (device-changed) u
 
 // SAFE-2 power data (E-90): an invalid power binding → only the cap + 'driver-limit-unconfirmed' (QE 1: zMinOhm is bound)
 function powerGov(seen, edit = () => {}) {
-  let n = 0;
-  const g = new SafetyGovernor({ attestationFetch: async () => ({ source: 'chain-check', verdict: 'GO', snapshotSha: 'q'.repeat(64), takenAt: new Date().toISOString(),
-    referenceSha: STRICT_POLICY.chainReferenceSha, nonce: `ic2-${++n}-${Math.random()}`, mode: 'full', chainGainDbByOut: { 0: 30 } }) });
+  const g = safe2Governor({ 0: 30, 1: 30 });   // architecture §3.1 FINAL: the reference constant is the trusted gain (test policy)
   g.attachOutputIdentity(() => seen);
   const t = boundTopo(seen); const w = t.drivers[0]; Object.assign(w, { way: 'full', peMaxW: 7, zMinOhm: 3.2 });   // tweeter protection valid on the seen output: only the power data is under test
   w.peMaxConfirmed = bindConfirmation({ identity: A, driver: w, kind: 'power' });

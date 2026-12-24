@@ -212,7 +212,7 @@ export function createWebAudioAdapter(opts = {}) {
           }
         };
         const offGov = governor.on((e) => {
-          if (e.type === 'chain-attestation-lost') { adapter.stopAll(); emit('error', { code: 'chain-attestation-lost', message: `chain attestation lost while playing: ${e.why} (CW-2)` }); return; }
+          if (e.type === 'chain-attestation-lost') { adapter.stopAll(); emit('error', { code: 'chain-attestation-lost', reasons: e.reasons ?? [], message: `chain attestation lost while playing: ${e.why} (CW-2)` }); return; }
           if (e.type === 'disarmed') { s?.gate.port.postMessage({ type: 'disarm' }); adapter.stopAll(); if (s) s.token = Object.freeze({ session: s.deviceKey, after: e.reason }); } });
         s.offGov = offGov;
         ctx.onstatechange = () => {

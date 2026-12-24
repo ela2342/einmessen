@@ -57,6 +57,11 @@ export const MAX_PRE_HOLD_S = 5;             // ladder holds before the ramp (pi
  * Invariant (PR-2): whatever this gives, preamble + program ≤ MAX_TOTAL_S — the scheduled stop is never > 180 s ahead.
  */
 export const MAX_TOTAL_S = 180;
+/** The NO-GO reason codes a chain-check file names (reason / reasons[]), e.g. 'chain-routing-not-diagonal' (§3.1 SG-8). */
+export function goReasons(f) { return [...new Set([f?.reason, ...(Array.isArray(f?.reasons) ? f.reasons : [])].filter((x) => typeof x === 'string' && /^[a-z0-9-]{1,64}$/.test(x)))]; }
+/** SAFE-2 (§3.1): a plausible electrical chain gain (dB, einmessen sample level → speaker terminals); outside or non-finite ⇒ invalid. */
+export const CHAIN_GAIN_RANGE_DB = Object.freeze([-20, 80]);   // AE engine-spec v1.72: only catches garbage (both sides fail closed)
+export function chainGainValid(v) { return typeof v === 'number' && Number.isFinite(v) && v >= CHAIN_GAIN_RANGE_DB[0] && v <= CHAIN_GAIN_RANGE_DB[1]; }
 const preambleCache = new WeakMap();
 export function maxPreambleS(policy) {
   let v = preambleCache.get(policy);
@@ -321,7 +326,8 @@ export function maxWindowRmsDbfs(buf, from, to) {
  */
 export class SafetyGovernor {
   #policy; #armedKey = null; #listeners = new Set(); #log = []; #issued = new WeakSet();
-  #identityFn = null; #armedIdentity = null;   // IC-2/IC-4: the adapter's output identity { deviceId, label } (never caller data)
+  #identityFn = null; #armedIdentity = null;
+  // IC-2/IC-4: #identityFn = the adapter's output identity { deviceId, label } (never caller data)
   #topo = null; #topoHash = null; #minHp = null; #busy = new Set(); #feedMap = null;   // RT-1: private frozen topology + per-output minimum HP
   #strictRamp = true;                                                  // AD ST-2: ON for every arming; off only via arm(…, { strictRamp: false })
   // D-056 / AD §43–§46 chain attestation: operator GO (pushed) and the chain-check GO file (PULLED from the policy's URL)
@@ -395,7 +401,7 @@ export class SafetyGovernor {
     }
     // AD ST-2: the opt-out lives only for THIS arming; every arm without it (re-arm, new device, after any disarm) is strict
     this.#strictRamp = strictRamp !== false;
-    this.#armedKey = deviceKey; this.#armedIdentity = JSON.stringify(this.#identity());
+    this.#armedKey = deviceKey; this.#armedIdentity = JSON.stringify(this.#identity());   // QE: a re-arm does NOT clear a below-floor verdict
     this.#emit({ type: 'armed', deviceKey, strictRamp: this.#strictRamp });
   }
   /**
@@ -530,11 +536,25 @@ export class SafetyGovernor {
   /** Why a GO file can't (start) / can no longer (follow-up) attest, or null. */
   #goFileIssue(f, { start }) {
     if (f.source !== undefined && f.source !== 'chain-check') return 'not a chain-check file';
-    if (f.verdict !== 'GO') return `verdict ${f.verdict ?? 'missing'} (NO-GO)`;
+    if (f.verdict !== 'GO') {
+      // architecture §3.1 (AE SG-8): the harness names its NO-GO reason(s), e.g. 'chain-routing-not-diagonal' — surfaced as given
+      const rs = goReasons(f);
+      return `verdict ${f.verdict ?? 'missing'} (NO-GO${rs.length ? `: ${rs.join(', ')}` : ''})`;
+    }
     const t = Date.parse(f.takenAt), age = this.#clock() - t;
     if (!Number.isFinite(t)) return 'takenAt missing or invalid';
     if (age > (start ? 60000 : 30000) || age < -5000) return `the chain check is ${(age / 1000).toFixed(0)} s old (≤ ${start ? 60 : 30} s)`;
     if (!this.#policy.chainReferenceSha || f.referenceSha !== this.#policy.chainReferenceSha) return 'the chain check ran against another reference state (referenceSha)';
+    // §3.1 FINAL: the GO's chain gain (when the harness provides it) is a CROSS-CHECK against the approved reference only:
+    // an entry that is not a plausible finite gain, or higher than the reference's for that output ⇒ NO-GO
+    if (f.chainGainDbByOut !== undefined && f.chainGainDbByOut !== null) {
+      const g = f.chainGainDbByOut, ref = this.#policy.chainReferenceGainDbByOut;
+      if (typeof g !== 'object' || Array.isArray(g)) return 'chainGainDbByOut is not an object (NO-GO)';
+      for (const [out, v] of Object.entries(g)) {
+        if (!chainGainValid(v)) return `the chain gain in the GO for output ${Number(out) + 1} is not a plausible number (NO-GO)`;
+        if (chainGainValid(ref?.[out]) && v > ref[out] + 1e-9) return `the chain gain in the GO for output ${Number(out) + 1} (${v.toFixed(2)} dB) is above the approved reference (${ref[out].toFixed(2)} dB) — NO-GO`;
+      }
+    }
     if (start && f.mode !== 'full') return `a '${f.mode ?? 'unknown'}' check can't start a program (only 'full', CW-3)`;
     if (!start && f.mode !== 'full' && f.mode !== 'light') return `mode ${f.mode ?? 'missing'}`;
     if (start && (typeof f.nonce !== 'string' || !f.nonce || this.#att.consumed.has(f.nonce))) return 'this GO was already used (nonce) or has none';
@@ -558,7 +578,7 @@ export class SafetyGovernor {
     }
     if (op && this.#clock() - op.at <= 60000) return Object.freeze({ source: 'operator', at: op.at });
     const why = f ? this.#goFileIssue(f, { start: true }) : op ? 'the operator attestation is older than 60 s' : 'no chain attestation';
-    fail('chain-attestation-required', `a program above ${this.#policy.attestationAboveDbfsRms} dBFS (${maxLevel.toFixed(1)}) needs a fresh chain attestation: ${why}`);
+    fail('chain-attestation-required', `a program above ${this.#policy.attestationAboveDbfsRms} dBFS (${maxLevel.toFixed(1)}) needs a fresh chain attestation: ${why}`, { reasons: f ? goReasons(f) : [] });
   }
   /**
    * SAFE-2 (architecture §3.1, AE E-90 v1.53): per output the lowest L_max = 10·log10(peMaxW/4 · zMinOhm) − chainGainDb
@@ -568,19 +588,53 @@ export class SafetyGovernor {
    * only lower the limit, never raise anything above the cap. → warnings[].
    */
   #driverLimits(levels, att, fail) {
+    void att;                                                          // §3.1 FINAL: the GO's gain is a cross-check only (goFileIssue)
     const warnings = [];
     for (const d of this.#topo?.drivers ?? []) {
       const lv = levels[d.out];
       if (lv === undefined) continue;
-      const has = Number.isFinite(d.peMaxW) && Number.isFinite(d.zMinOhm);
-      if (!has) continue;
-      if (!driverConfirmed(d, 'power', this.#identity())) { if (!warnings.includes('driver-limit-unconfirmed')) warnings.push('driver-limit-unconfirmed'); continue; }   // IC-2/IC-4: bound to output + { peMaxW, zMinOhm }
-      const g = att?.chainGainDbByOut?.[d.out];
-      if (!Number.isFinite(g)) continue;
-      const lMax = 10 * Math.log10((d.peMaxW / 4) * d.zMinOhm) - g;
-      if (lv > lMax + 1e-9) fail('level-above-driver-limit', `output ${d.out + 1} (${d.name ?? d.id}): ${lv.toFixed(1)} dBFS is above the driver's power limit ${lMax.toFixed(1)} dBFS (Pe_max ${d.peMaxW} W / 4 into ${d.zMinOhm} Ω, chain gain ${g.toFixed(2)} dB)`, { out: d.out, levelDbfs: lv, limitDbfs: lMax });
+      const lim = this.#driverLimitFor(d);
+      if (lim.kind === 'none') continue;
+      if (lim.kind === 'unconfirmed') { if (!warnings.includes('driver-limit-unconfirmed')) warnings.push('driver-limit-unconfirmed'); continue; }
+      if (lim.kind === 'unknown-gain')
+        fail('driver-limit-unknown-gain', `output ${d.out + 1} (${d.name ?? d.id}): it has confirmed power data, but the approved reference has no chain gain for this output — it doesn't play at any level: remove the power data, or set the reference chain gain (architecture §3.1, SG-6)`, { out: d.out });
+      if (lim.limitDbfs < RAMP_FLOOR_DBFS)
+        fail('driver-limit-below-floor', `output ${d.out + 1} (${d.name ?? d.id}): the driver's power limit ${lim.limitDbfs.toFixed(1)} dBFS is below the −50 dBFS ladder start (Pe_max ${d.peMaxW} W / 4 into ${d.zMinOhm} Ω, reference chain gain ${lim.gainDb.toFixed(2)} dB): it can't be played safely — check the reference and the driver data`, { out: d.out, limitDbfs: lim.limitDbfs, source: 'reference' });
+      if (lv > lim.limitDbfs + 1e-9)
+        fail('level-above-driver-limit', `output ${d.out + 1} (${d.name ?? d.id}): ${lv.toFixed(1)} dBFS is above the driver's power limit ${lim.limitDbfs.toFixed(1)} dBFS (Pe_max ${d.peMaxW} W / 4 into ${d.zMinOhm} Ω, reference chain gain ${lim.gainDb.toFixed(2)} dB)`, { out: d.out, levelDbfs: lv, limitDbfs: lim.limitDbfs, source: 'reference' });
     }
     return Object.freeze(warnings);
+  }
+  /**
+   * SAFE-2 per driver (architecture §3.1 FINAL; AE v1.53/v1.63; IC-2): { kind: 'none' } (no power data) | 'unconfirmed'
+   * (entered but incomplete/unconfirmed/void: cap only + warning) | 'unknown-gain' (confirmed, but no valid reference gain for
+   * its output: refused at every level, SG-6) | 'limit' { limitDbfs = 10·log10(Pe_max/4 · Z_min) − ref, gainDb }. Stateless:
+   * recomputed at every start from the policy constant — nothing for a disarm/re-arm to reset.
+   */
+  #driverLimitFor(d) {
+    const any = Number.isFinite(d.peMaxW) || Number.isFinite(d.zMinOhm), has = Number.isFinite(d.peMaxW) && Number.isFinite(d.zMinOhm);
+    if (!any) return { kind: 'none' };
+    if (!has || !driverConfirmed(d, 'power', this.#identity())) return { kind: 'unconfirmed' };
+    const g = this.#policy.chainReferenceGainDbByOut?.[d.out];
+    if (!chainGainValid(g)) return { kind: 'unknown-gain' };
+    return { kind: 'limit', limitDbfs: 10 * Math.log10((d.peMaxW / 4) * d.zMinOhm) - g, gainDb: g };
+  }
+  /**
+   * Display/planning (worker-ui, the ladder): the SAFE-2 limit of output `out` = min over its drivers:
+   * { limitDbfs, source: 'reference', driverId } | { refused: 'driver-limit-unknown-gain' | 'driver-limit-below-floor', driverId, limitDbfs? }
+   * | null (no confirmed power data). The governor's check() stays the guard.
+   */
+  driverLimitEstimate(out) {
+    let best = null;
+    for (const d of this.#topo?.drivers ?? []) {
+      if (d.out !== out) continue;
+      const lim = this.#driverLimitFor(d);
+      if (lim.kind === 'unknown-gain') return Object.freeze({ refused: 'driver-limit-unknown-gain', driverId: d.id });
+      if (lim.kind !== 'limit') continue;
+      if (lim.limitDbfs < RAMP_FLOOR_DBFS) return Object.freeze({ refused: 'driver-limit-below-floor', driverId: d.id, limitDbfs: lim.limitDbfs });
+      if (!best || lim.limitDbfs < best.limitDbfs) best = { limitDbfs: lim.limitDbfs, source: 'reference', driverId: d.id };
+    }
+    return best ? Object.freeze(best) : null;
   }
 
   /** CW-2: while a chain-check-attested program plays, re-read the file every ≤ 5 s; a lost GO stops the output. */
@@ -595,7 +649,7 @@ export class SafetyGovernor {
       try { f = await this.#fetchGo(this.#policy.chainAttestationUrl); } catch { f = null; }
       if (this.#att.followTimer !== t) return;                          // superseded/cleared meanwhile
       const why = f && typeof f === 'object' ? this.#goFileIssue(f, { start: false }) : 'the GO file is missing';
-      if (why) { clearInterval(t); this.#att.followTimer = null; this.#emit({ type: 'chain-attestation-lost', why }); }
+      if (why) { clearInterval(t); this.#att.followTimer = null; this.#emit({ type: 'chain-attestation-lost', why, reasons: f && typeof f === 'object' ? goReasons(f) : [] }); }
     }, this.#followMs);
     t.unref?.();
     this.#att.followTimer = t;

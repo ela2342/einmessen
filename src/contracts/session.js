@@ -202,6 +202,7 @@ export const TOPOLOGY_ISSUE_CODES = Object.freeze({
   'driver-in-several-speakers': 'error',  // a physical driver belongs to at most one speaker box
   'speaker-kind-mismatch': 'warning',      // speaker kind vs number/ways of its drivers
   'unprotected-hf-driver': 'error',        // a 'mid'/'high' driver without a lower edge (AE, E-03b)
+  'driver-power-implausible': 'warning',   // SAFE-2 v1.63: zMinOhm < 2 or > 16 Ω, peMaxW < 1 W, > 2000 W on a mid/high (no refusal)
 });
 
 export const DRIVER_WAYS = Object.freeze(['full', 'low', 'mid', 'high', 'sub']);
@@ -270,6 +271,14 @@ export function validateTopology(t, opts = {}) {
     if (!confirmationShapeOk(d.protectionConfirmed)) add('field-invalid', 'driver', d.id, 'protectionConfirmed must be a boolean or a binding { confirmedAt, outputKey, value }', 'protectionConfirmed');
     // SAFE-2 (architecture §3.1, AE E-90 v1.53): optional power data; only peMaxConfirmed === true makes them count
     for (const k of ['peMaxW', 'zMinOhm', 'sensitivity']) if (d[k] !== undefined && d[k] !== null && !(typeof d[k] === 'number' && Number.isFinite(d[k]) && (k === 'sensitivity' || d[k] > 0))) add('field-invalid', 'driver', d.id, `${k} must be a positive number or null`, k);
+    // v1.63 (AE, BUG-069): input ranges — outside → field-invalid (refused, never clamped); plausibility → warning only
+    if (typeof d.peMaxW === 'number' && Number.isFinite(d.peMaxW) && d.peMaxW > 0 && !(d.peMaxW >= 0.5 && d.peMaxW <= 5000)) add('field-invalid', 'driver', d.id, 'peMaxW must be 0.5…5000 W (the thermal/continuous rating)', 'peMaxW');
+    if (typeof d.zMinOhm === 'number' && Number.isFinite(d.zMinOhm) && d.zMinOhm > 0 && !(d.zMinOhm >= 1 && d.zMinOhm <= 32)) add('field-invalid', 'driver', d.id, 'zMinOhm must be 1.0…32.0 Ω (Re or the data-sheet minimum)', 'zMinOhm');
+    if (typeof d.zMinOhm === 'number' && d.zMinOhm >= 1 && d.zMinOhm <= 32 && (d.zMinOhm < 2 || d.zMinOhm > 16)) add('driver-power-implausible', 'driver', d.id, `zMinOhm ${d.zMinOhm} Ω is unusual (2…16 Ω expected): check Re / the data-sheet minimum`, 'zMinOhm');
+    if (typeof d.peMaxW === 'number' && d.peMaxW >= 0.5 && d.peMaxW <= 5000) {
+      if (d.peMaxW < 1) add('driver-power-implausible', 'driver', d.id, `peMaxW ${d.peMaxW} W is very low: check the thermal rating`, 'peMaxW');
+      if (d.peMaxW > 2000 && (d.way === 'mid' || d.way === 'high')) add('driver-power-implausible', 'driver', d.id, `peMaxW ${d.peMaxW} W on a ${d.way} driver: a system rating ("with a crossover at X")? Use the driver's own Pe`, 'peMaxW');
+    }
     if (!confirmationShapeOk(d.peMaxConfirmed)) add('field-invalid', 'driver', d.id, 'peMaxConfirmed must be a boolean or a binding { confirmedAt, outputKey, value }', 'peMaxConfirmed');
     if (d.protectionHpHz !== undefined && d.protectionHpHz !== null && !(typeof d.protectionHpHz === 'number' && d.protectionHpHz >= 20 && d.protectionHpHz <= 10000))
       add('field-invalid', 'driver', d.id, 'protectionHpHz must be 20…10000 Hz or null', 'protectionHpHz');

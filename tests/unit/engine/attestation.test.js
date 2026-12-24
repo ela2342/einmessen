@@ -157,3 +157,14 @@ test('E90-1 end to end (QE hook brokenGraphGainDb): a −50 program on a broken 
   assert.ok((a.lastPlayback.tripFrame - a.lastPlayback.startFrame) / 48000 < 0.1, 'within the first 100 ms (during the fade-in)');
   assert.equal(a.governor.armed, false);
 });
+
+test('architecture §3.1 (AE SG-8): a NO-GO file naming chain-routing-not-diagonal → no start; the reason is surfaced (message + details.reasons), also on a follow-up loss', async () => {
+  const { SAFETY_ERROR_CODES } = await import('../../../src/contracts/safety.js');
+  assert.ok(SAFETY_ERROR_CODES['chain-routing-not-diagonal']);
+  const r = rig();
+  r.go({ verdict: 'NO-GO', reason: 'chain-routing-not-diagonal' });
+  await r.g.pullChainAttestation();
+  assert.throws(() => r.g.check(loud(-30), CTX), (e) => e.code === 'chain-attestation-required' && /chain-routing-not-diagonal/.test(e.message) && e.details.reasons.includes('chain-routing-not-diagonal'));
+  const r2 = rig(); r2.go({ verdict: 'NO-GO', reasons: ['chain-routing-not-diagonal', 'x y'] }); await r2.g.pullChainAttestation();
+  assert.throws(() => r2.g.check(loud(-30), CTX), (e) => e.details.reasons.length === 1, 'only well-formed codes are surfaced');
+});

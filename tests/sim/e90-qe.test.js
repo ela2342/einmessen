@@ -12,6 +12,7 @@ import { RAMP_ROOM } from '../unit/engine/_ladder.js';
 import { armQe } from '../lib/topology.js';
 import { ownerRigTopology } from '../lib/topology.js';
 import { bindTopology, attachQe, QE_OUTPUT } from '../lib/confirm.js';
+import { safe2Governor as refGainGovernor } from '../lib/attest.js';
 import { rspectrum } from '../lib/signal.js';
 
 const TODO = false;   // E-90 / v1.48 owner-rig rulings landed 2026-12-24 (worker-engine, step c)
@@ -127,11 +128,10 @@ test('SAFE-2 oracle: the AE\'s numbers (owner tops −15.1 dBFS; chain gain +30 
   assert.ok(Math.abs(lMax(7, 3.2, 22.56) - (-15.1)) < 0.05, lMax(7, 3.2, 22.56).toFixed(2));
   assert.ok(Math.abs(lMax(7, 3.2, 30) - (-22.5)) < 0.05, lMax(7, 3.2, 30).toFixed(2));
 });
-// SAFE-2 at the governor (check), with a consumed chain-check GO carrying chainGainDbByOut (only programs above −35 evaluate)
+// SAFE-2 at the governor (check). architecture §3.1 FINAL: the trusted chain gain is the policy constant
+// chainReferenceGainDbByOut (here a test policy); the GO only attests the chain state (above −35)
 function safe2Governor({ confirmed = true, chainGainDb = 30 } = {}) {
-  let n = 0;
-  const g = new SafetyGovernor({ attestationFetch: async () => ({ source: 'chain-check', verdict: 'GO', snapshotSha: 'q'.repeat(64), takenAt: new Date().toISOString(),
-    referenceSha: STRICT_POLICY.chainReferenceSha, nonce: `s2-${++n}-${Math.random()}`, mode: 'full', chainGainDbByOut: { 0: chainGainDb, 1: chainGainDb } }) });
+  const g = refGainGovernor({ 0: chainGainDb, 1: chainGainDb });
   const t = ownerRigTopology();
   for (const d of t.drivers) if (d.out === 0 || d.out === 1) Object.assign(d, { peMaxW: 7, zMinOhm: 3.2, peMaxConfirmed: confirmed });
   attachQe(g); g.arm('qe-dev', { topology: bindTopology(t, QE_OUTPUT) });   // IC-2: bind after the power fields are set

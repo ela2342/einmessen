@@ -195,7 +195,16 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
   }
   // E-90 (v1.52): per channel the ramp goes to min(planned level + trim, cap) and stops EARLIER at ambient + 30 dB (correlated)
   if (!(typeof levelDbfsRms === 'number' && Number.isFinite(levelDbfsRms))) return { ok: false, code: 'ladder-options-invalid', message: 'levelDbfsRms (the planned level) must be a number', channel: null, levelDbfs: null };
-  const topFor = (ch) => Math.min(levelDbfsRms + (ch.trimDb ?? 0), policy.capDbfsRms);
+  // SAFE-2 (architecture §3.1): the ladder caps its own top at the driver limit from the approved reference gain, and a
+  // driver the governor would refuse at every level (unknown gain / below the −50 floor) stops the ladder before any sound
+  const limitOf = (ch) => adapter.governor.driverLimitEstimate?.(ch.out) ?? null;
+  const topFor = (ch) => { const l = limitOf(ch); return Math.min(levelDbfsRms + (ch.trimDb ?? 0), policy.capDbfsRms, Number.isFinite(l?.limitDbfs) && !l.refused ? l.limitDbfs : Infinity); };
+  for (const ch of channels) {
+    const l = limitOf(ch);
+    if (l?.refused) return { ok: false, code: l.refused, message: l.refused === 'driver-limit-unknown-gain'
+      ? `output ${ch.out + 1}: its driver has confirmed power data, but the approved reference has no chain gain for this output — it doesn't play (remove the power data, or set the reference)`
+      : `output ${ch.out + 1}: the driver's power limit ${l.limitDbfs.toFixed(1)} dBFS is below the −50 dBFS ladder start — it can't be played safely`, channel: ch.out, levelDbfs: null };
+  }
   const top = Math.min(levelDbfsRms, policy.capDbfsRms);                // the verify / display default
   const acousticRef = policy.acousticReference ?? null;                 // v1.48 owner-rig acoustic reference (null = not evaluable)
   const steps = [-50, -45, -40, -35].filter((l) => l <= policy.capDbfsRms + 1e-9);   // verify retry levels (F-114)
@@ -558,6 +567,7 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
       const rec = (level, st) => { const step = { levelDbfs: level, rmsDbfs: st.rmsDbfs, peakDbfs: st.peakDbfs, inBandDbfs: db10(Math.max(st.inBand - amb.inBand, 1e-300)) }; r.steps.push(step); onStep({ out: ch.out, ...step }); };
       e70[ch.out] = { verdict: null, marginDb: null, cInDb: null, cOutDb: null, slopeCheck: amb.noisy ? 'correlation' : 'energy', confirmed: false };
       const topC = topFor(ch);
+      { const l = limitOf(ch); if (l && !l.refused && l.limitDbfs < Math.min(levelDbfsRms + (ch.trimDb ?? 0), policy.capDbfsRms) - 1e-9) e70[ch.out].limitedBy = { code: 'driver-limit-estimate', limitDbfs: l.limitDbfs, driverId: l.driverId }; }   // QE 5: never silent
       const res = await rampStep({ chs: [ch], band, amb, verifyCh: verify ? ch : null, onHoldStart: rec, chanRes: e70[ch.out], top: topC });   // the start hold: reported when it ends
       if (res.failed) return res.failed;
       const confLevel = res.early ? res.early.lv : topC;                // E-90: the confirmed level = the window centre (early) or the top
