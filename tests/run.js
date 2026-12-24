@@ -5,7 +5,7 @@
 // (node:test), py = tests/py (unittest, native numpy via `nix develop ~/hacks/rew-api`).
 // Python: set EINMESSEN_PYTHON to a python3 with numpy/scipy to skip `nix develop` (faster).
 // Exit code 0 only if every selected tier passed.
-import { spawnSync } from 'node:child_process';
+import { spawnSync, spawn } from 'node:child_process';
 import { readdirSync, statSync, existsSync, readFileSync, unlinkSync, mkdirSync, appendFileSync } from 'node:fs';
 import { join, relative, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -149,7 +149,26 @@ const tiers = {
 //   per tier  a watchdog on the whole node --test run; on expiry every file is re-run alone with its own limit and the
 //             culprit (e.g. an open handle that keeps the file's process alive after its tests passed) is named as TIMEOUT.
 const TEST_TIMEOUT_MS = 120_000, TIER_TIMEOUT_MS = 15 * 60_000, FILE_TIMEOUT_MS = 5 * 60_000;
-function nodeTests(dir) {
+
+// worker-engine 2026-12-24: spawnSync's timeout SIGKILL hits only the direct child, so `node --test`'s per-file processes
+// lived on as orphans (ppid 1). Run test processes in their OWN process group (detached) and kill the whole group — on a
+// timeout, and after every exit too (a leftover grandchild never survives the tier). Ctrl-C on the runner kills them as well.
+const GROUPS = new Set();
+const killGroup = (pid) => { try { process.kill(-pid, 'SIGKILL'); } catch { /* group already gone */ } };
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { for (const pid of GROUPS) killGroup(pid); process.exit(130); });
+function runGroup(cmd, args, { timeoutMs, capture = false } = {}) {
+  return new Promise((resolve) => {
+    const child = spawn(cmd, args, { cwd: ROOT, detached: true, stdio: capture ? ['ignore', 'pipe', 'pipe'] : ['ignore', 'inherit', 'inherit'] });
+    GROUPS.add(child.pid);
+    let out = '', err = '', timedOut = false;
+    if (capture) { child.stdout.on('data', (d) => { out += d; }); child.stderr.on('data', (d) => { err += d; }); }
+    const timer = setTimeout(() => { timedOut = true; killGroup(child.pid); }, timeoutMs);
+    child.on('error', (e) => { clearTimeout(timer); GROUPS.delete(child.pid); resolve({ status: 127, error: e, timedOut, stdout: out, stderr: err }); });
+    child.on('exit', (code) => { clearTimeout(timer); killGroup(child.pid); GROUPS.delete(child.pid); resolve({ status: code ?? 1, timedOut, stdout: out, stderr: err }); });
+  });
+}
+
+async function nodeTests(dir) {
   const files = walk(join(ROOT, 'tests', dir), (n) => n.endsWith('.test.js'));
   if (!files.length) { console.log(`EMPTY: no tests in tests/${dir}`); return EMPTY; }
   const tap = join(tmpdir(), `einmessen-${dir}-${process.pid}.tap`);
@@ -158,14 +177,14 @@ function nodeTests(dir) {
     // a failing test that leaves an adapter/timer open must not keep the process alive until the 15-min tier watchdog
     // (whose SIGKILL then orphans child node processes): exit as soon as all tests have finished (worker-engine 2026-12-24)
     '--test-force-exit', ...fs.map(rel)];
-  const r = spawnSync(process.execPath, args(files), { cwd: ROOT, stdio: ['ignore', 'inherit', 'inherit'], timeout: TIER_TIMEOUT_MS, killSignal: 'SIGKILL' });
-  if (r.error && r.error.code !== 'ETIMEDOUT') { console.error(`cannot run node: ${r.error.message}`); return 127; }
-  if (!(r.error && r.error.code === 'ETIMEDOUT')) { collectTapFailures(dir, tap); return r.status ?? 1; }
+  const r = await runGroup(process.execPath, args(files), { timeoutMs: TIER_TIMEOUT_MS });
+  if (r.error) { console.error(`cannot run node: ${r.error.message}`); return 127; }
+  if (!r.timedOut) { collectTapFailures(dir, tap); return r.status ?? 1; }
   console.error(`\nTIMEOUT: tier ${dir} did not finish within ${TIER_TIMEOUT_MS / 60000} min; re-running each file alone (limit ${FILE_TIMEOUT_MS / 60000} min) to find it`);
   let bad = 0;
   for (const f of files) {
-    const q = spawnSync(process.execPath, args([f], false), { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'], timeout: FILE_TIMEOUT_MS, killSignal: 'SIGKILL', encoding: 'utf8' });
-    if (q.error && q.error.code === 'ETIMEDOUT') { const m = `TIMEOUT ${rel(f)} (no exit within ${FILE_TIMEOUT_MS / 60000} min: hanging test or open handle)`; console.error(m); FAILURES.push({ tier: dir, name: m }); bad++; }
+    const q = await runGroup(process.execPath, args([f], false), { timeoutMs: FILE_TIMEOUT_MS, capture: true });
+    if (q.timedOut) { const m = `TIMEOUT ${rel(f)} (no exit within ${FILE_TIMEOUT_MS / 60000} min: hanging test or open handle)`; console.error(m); FAILURES.push({ tier: dir, name: m }); bad++; }
     else if (q.status !== 0) { console.error(`FAIL ${rel(f)}`); FAILURES.push({ tier: dir, name: `FAIL ${rel(f)} (alone)` }); bad++; }
   }
   void bad; return 1;   // the tier timed out: always a failure, even if every file passes alone (flaky interaction)
@@ -207,7 +226,7 @@ if (unknown.length) { console.error(`unknown tier(s): ${unknown.join(', ')}; use
 const results = [];
 for (const t of sel) {
   console.log(`\n=== tier ${t} ===`);
-  const t0 = Date.now(), status = tiers[t]();
+  const t0 = Date.now(), status = await tiers[t]();
   results.push({ t, status, s: ((Date.now() - t0) / 1000).toFixed(1) });
 }
 console.log('\n=== summary ===');

@@ -1,0 +1,104 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>QE T4-W HOLD-1 (AD §52): the WebAudio hold in an OfflineAudioContext — no device</title>
+<!-- OfflineAudioContext only. Guards throw on AudioContext, getUserMedia, enumerateDevices, selectAudioOutput, setSinkId. -->
+<pre id="out">running…</pre>
+<script type="module">
+import { createChunkNodes, scheduleChunkAutomation, applyHold, holdMessage, createGateNode, GATE_WORKLET_URL } from '/src/engine/io/webaudio-chunk.js';
+import { SafetyGovernor, pinkProgram, envelopeDbAt } from '/src/engine/io/adapter.js';
+import { qeTopology } from '/tests/lib/topology.js';
+
+for (const k of ['AudioContext', 'webkitAudioContext']) Object.defineProperty(window, k, { get() { throw new Error(`QE guard: ${k} is forbidden on this page`); } });
+if (navigator.mediaDevices) for (const k of ['getUserMedia', 'enumerateDevices', 'selectAudioOutput'])
+  navigator.mediaDevices[k] = () => { throw new Error(`QE guard: mediaDevices.${k} is forbidden`); };
+if (window.HTMLMediaElement) HTMLMediaElement.prototype.setSinkId = () => { throw new Error('QE guard: setSinkId is forbidden'); };
+let offlineRenders = 0;
+const OAC = window.OfflineAudioContext;
+window.OfflineAudioContext = class extends OAC { constructor(...a) { super(...a); offlineRenders++; } };
+
+const FS = 48000, NOUT = 3, Q = 128, D = 0.6;                         // D: chain latency for the watchdog expectation
+const CTX = { outputLabel: 'BlackHole 16ch', deviceKey: 'qe-offline', maxOutChannels: 16, sampleRate: FS };
+const dB = (x) => 20 * Math.log10(x);
+
+// one case: render a checked program through the production chunk + gate code, hold at `holdAtS` by `dropDb` below the
+// level playing then; collect gate probes/trips. → analysis rows
+async function runCase(name, program, holdAtS, dropDb) {
+  const g0 = new SafetyGovernor(); g0.arm(CTX.deviceKey, { topology: qeTopology() });
+  const checked = g0.check(program, CTX);
+  const lenS = checked.playFrames / FS + 0.5, ctx = new OfflineAudioContext({ numberOfChannels: NOUT, length: Math.ceil(lenS * FS), sampleRate: FS });
+  await ctx.audioWorklet.addModule(GATE_WORKLET_URL);
+  const gate = createGateNode(ctx, NOUT);
+  const nodes = createChunkNodes(ctx, checked, NOUT, FS);
+  nodes.g.connect(gate); gate.connect(ctx.destination);
+  const t0 = 0.1, sched = scheduleChunkAutomation(nodes, checked, t0, FS);
+  const probes = [], trips = [];
+  gate.port.onmessage = ({ data }) => { if (data?.type === 'probe') probes.push(data); if (data?.type === 'tripped') trips.push(data); };
+  const wd = new MessageChannel();
+  gate.port.postMessage({ type: 'watchdog-port', port: wd.port2 }, [wd.port2]);
+  let peak = 0; for (const b of checked.buffers.values()) for (let i = 0; i < b.length; i++) peak = Math.max(peak, Math.abs(b[i]));
+  gate.port.postMessage({ type: 'arm' });                               // arm FIRST: arming resets the expectations (as the adapter does)
+  gate.port.postMessage({ type: 'expect-peak', peak: peak * Math.pow(10, 1 / 20) });
+  gate.port.postMessage({ type: 'expect', dbfs: -60 });
+  let hold = null, holdErr = null, levelAtHold = null;
+  const step = 0.1;
+  for (let t = 0.05; t < lenS - 0.1; t += step) {
+    const tt = Math.round(t * FS / Q) * Q / FS;
+    ctx.suspend(tt).then(() => {
+      gate.port.postMessage({ type: 'heartbeat' });
+      for (let k = 0; k < Math.ceil(step * FS / Q); k++) wd.port1.postMessage({ s: Q * 1e-12, p: 1e-6, n: Q });   // a quiet mic: no mic-lost, never "too loud"
+      gate.port.postMessage({ type: 'probe' });
+      if (!hold && !holdErr && tt >= holdAtS) {
+        const t = ctx.currentTime + Q / FS;                             // exactly as the adapter: the next quantum
+        levelAtHold = checked.envelope ? envelopeDbAt(checked.envelope, Math.round((t - t0) * FS)) + checked.levelDbfsRms[0] : checked.levelDbfsRms[0];
+        try {
+          hold = applyHold(nodes, checked, Math.round(t0 * FS), t, levelAtHold - dropDb, { fs: FS, fadeOutStartS: sched.fadeOutStartS, end: sched.end });
+          hold.t = t;
+          gate.port.postMessage(holdMessage(t, hold.holdDb, D));
+        } catch (e) { holdErr = e.code ?? e.message; }
+      }
+      ctx.resume();
+    });
+  }
+  const buf = await ctx.startRendering();
+  const out = buf.getChannelData(0), inp = checked.buffers.get(0), off = Math.round(t0 * FS);
+  // gain per quantum: Σ out·in / Σ in² (exact for out = gain · in)
+  const gainAt = (f) => { let a = 0, b = 0; for (let i = f; i < f + Q; i++) { const x = inp[i - off] ?? 0; a += out[i] * x; b += x * x; } return b > 0 ? a / b : 0; };
+  const r = { name, holdErr, hold, levelAtHold, trips, probes: probes.length, rows: [] };
+  if (!hold) return r;
+  const hF = Math.round(hold.t * FS), foF = Math.round(sched.fadeOutStartS * FS), endF = Math.round(sched.end * FS);
+  const pre = gainAt(hF - 2 * Q), held = gainAt(hF + 2 * Q), heldDbExpected = hold.holdDb;
+  r.rows.push({ check: 'drop within one quantum to the hold gain', ok: Math.abs(dB(held) - heldDbExpected) < 0.05, got: dB(held).toFixed(3), want: heldDbExpected.toFixed(3) });
+  r.rows.push({ check: 'the hold is below the gain before it', ok: held < pre, got: `${dB(held).toFixed(2)} < ${dB(pre).toFixed(2)}` });
+  let maxDev = 0, rise = false, prev = Infinity;
+  for (let f = hF + 2 * Q; f < foF - 2 * Q; f += Q) { const g = gainAt(f); maxDev = Math.max(maxDev, Math.abs(dB(g) - heldDbExpected)); if (g > prev * 1.0001) rise = true; prev = g; }
+  r.rows.push({ check: 'constant hold until the fade-out (±0.01 dB)', ok: maxDev <= 0.01, got: maxDev.toFixed(4) });
+  r.rows.push({ check: 'no rise anywhere after the hold', ok: !rise });
+  const atFo = gainAt(foF - 2 * Q);
+  r.rows.push({ check: 'fade-out starts at the ORIGINAL frame (held until then)', ok: Math.abs(dB(atFo) - heldDbExpected) < 0.05, got: dB(atFo).toFixed(3) });
+  // linear from held at foF to 0 at endF: the per-quantum average at [f, f+Q) is held · (endF − (f + Q/2)) / (endF − foF)
+  let linDev = 0;
+  for (const f of [foF + Q, Math.round((foF + endF) / 2), endF - 3 * Q, endF - 2 * Q]) { const want = held * (endF - (f + Q / 2)) / (endF - foF); linDev = Math.max(linDev, Math.abs(gainAt(f) - want) / held); }
+  r.rows.push({ check: 'fade-out is linear to 0 at the original end frame', ok: linDev < 0.02, got: `max deviation ${(linDev * 100).toFixed(2)} % of the held gain` });
+  let after = 0; for (let i = Math.round((sched.end + 0.01) * FS) + Q; i < out.length; i++) after = Math.max(after, Math.abs(out[i]));
+  r.rows.push({ check: 'src.stop untouched: nothing after end + 10 ms', ok: after === 0, got: after });
+  // the gate follows the hold: peak limit lower from the hold time; the watchdog expectation lower only after D + 350 ms
+  const pb = probes.filter((p) => p.atS < hold.t - 0.01).pop(), pa = probes.find((p) => p.atS > hold.t + 0.01);
+  r.rows.push({ check: 'gate peak limit drops at the hold', ok: !!(pb && pa && pa.peakLimit < pb.peakLimit), got: `${pb?.peakLimit} → ${pa?.peakLimit}` });
+  const exp = hold.t + D + 0.35, eb = probes.filter((p) => p.atS < exp - 0.06 && p.atS > hold.t).pop(), ea = probes.find((p) => p.atS > exp + 0.06);
+  r.rows.push({ check: 'watchdog expectation unchanged until hold + D + 350 ms', ok: !!(eb && pb && eb.expectDb === pb.expectDb), got: `${pb?.expectDb} / ${eb?.expectDb}` });
+  r.rows.push({ check: 'watchdog expectation lower after hold + D + 350 ms', ok: !!(ea && eb && ea.expectDb < eb.expectDb), got: `${eb?.expectDb} → ${ea?.expectDb}` });
+  r.rows.push({ check: 'no gate trip', ok: trips.length === 0, got: JSON.stringify(trips).slice(0, 160) });
+  return r;
+}
+
+const res = { cases: [], offlineAvailable: typeof OAC === 'function' };
+try {
+  // (a) with the governor's envelope stage: a −45 pink (strict preamble −50 → −45), hold 3 s into the ramp, 2 dB down
+  res.cases.push(await runCase('envelope stage (strict ramp −50 → −45)', pinkProgram({ out: 0, levelDbfsRms: -45, durationS: 3, sampleRate: FS }), 3.0, 2));
+  // (b) without an envelope stage: a −50 pink (no preamble), hold at 1.5 s, 3 dB down → acts on g and re-schedules the fade-out
+  res.cases.push(await runCase('no envelope stage (−50, fades on g)', pinkProgram({ out: 0, levelDbfsRms: -50, durationS: 3, sampleRate: FS }), 1.5, 3));
+} catch (e) { res.error = String(e?.stack || e); }
+res.offlineRenders = offlineRenders;
+document.getElementById('out').textContent = JSON.stringify(res, null, 1);
+window.__result = res;
+</script>
