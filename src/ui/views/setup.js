@@ -268,7 +268,7 @@ function SafetySection({ status }) {
           const why = why0 === 'Complete the safety check first.' ? 'Complete the safety check first (button above).' : why0;
           const note = a.levelCheckNote && a.levelCheckNote.out === c.out ? a.levelCheckNote : null;
           return html`<div class="lc-row" key=${c.out}><span class=${`chip ch ${chClass(c.role, c)}`}>${c.name}</span>
-            <${StartButton} kind="" tip="ctl.level-check" reason=${why} testid=${`level-check-${c.out}`}
+            <${StartButton} kind="" tip="ctl.level-check" reason=${why} testid=${`level-check-${c.out}`} chainOuts=${[c.out]}
               label=${html`Level check ${c.name.length <= 8 ? c.name : `out ${c.out + 1}`} · <span class="num">${num(eff, 1)}</span> dBFS · <span class="num">${DURATION.levelCheck}</span> s`}
               value=${`Continuous pink noise on channel ${c.out + 1} only, ${num(eff, 1)} dBFS RMS, stops after ${DURATION.levelCheck} s`}
               run=${() => services.audio.start('levelCheck', c.out)} />

@@ -103,3 +103,24 @@ test('live TF: the 30 s warning shows, a deliberate action clears it, and withou
   live.unsubscribe();
   await bridge.close();
 });
+
+test('D-056 (b): above the attestation level, live TF start pulls the chain-check GO right before startLiveTf; STOP meanwhile cancels', async () => {
+  const store = createStore({ ...initialState(), session: makeSession('t', undefined, { channels: LRSUB }) });
+  let gen = 0, pulls = 0, starts = 0, release = null;
+  const audio = { blockReason: () => null, needsAttestation: (l) => l > -50, get stopGeneration() { return gen; },
+    prepareAttestation: () => { pulls++; return new Promise((r) => { release = () => r({ ok: true }); }); },
+    beginExternal: () => ({ active: () => true, end() {}, extendTo() {} }), adapter: { raw: { openInfo: { sampleRate: 48000 }, nowFrame: () => 0 } } };
+  const fakeEng = { startLiveTf: () => { starts++; return { reference: { L: 65536 }, on: () => () => {}, subscribeTf: () => () => {}, stop() {}, status: { endFrame: 0 } }; } };
+  const tf = createLiveTfService({ store, audio, getEngine: async () => fakeEng, getLadder: () => ({ handle: {} }), getLive: () => ({}) });
+  const p = tf.start(0);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(pulls, 1); assert.equal(starts, 0, 'nothing starts before the pull resolves');
+  release(); assert.equal((await p).ok, true); assert.equal(starts, 1);
+  // STOP during the pull: no start
+  const store2 = createStore({ ...initialState(), session: makeSession('t', undefined, { channels: LRSUB }) });
+  const tf2 = createLiveTfService({ store: store2, audio, getEngine: async () => fakeEng, getLadder: () => ({ handle: {} }), getLive: () => ({}) });
+  const q = tf2.start(0);
+  await new Promise((r) => setTimeout(r, 0));
+  gen++; release();
+  assert.equal((await q).ok, false); assert.equal(starts, 1);
+});

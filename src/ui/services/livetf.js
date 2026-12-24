@@ -8,6 +8,7 @@
 //   EX-2  keepAlive() is called ONLY on deliberate user actions (clicks/changes on the live controls, the "Keep running"
 //         button). Never from mouse movement, scroll, hover or timers, or the 10-min auto-stop is defeated.
 // The live TF never produces takes: nothing here builds a Measurement, stores or exports anything.
+import { safetyCodeText } from './audio.js';   // D-056 (b) texts (ux-spec §5.6)
 
 export const LIVE_TF_DEFAULT_S = 120;
 
@@ -41,11 +42,19 @@ export function createLiveTfService({ store, audio, getEngine, getLadder, getLiv
     if (!eng || !eng.startLiveTf) return { ok: false, reason: 'The live TF engine is not available.' };
     const s = get().session, ch = s.setup.channels.find((c) => c.out === out);
     const level = s.setup.levelDbfsRms + (ch?.trimDb || 0);
+    if (audio.needsAttestation && audio.needsAttestation(level)) {   // D-056 (b): a sync start above −35 pulls the GO right before
+      const gen = audio.stopGeneration;
+      await audio.prepareAttestation(level);
+      if (gen !== audio.stopGeneration) return { ok: false, reason: 'Stopped before it started.' };
+      const again = blockReason(out);
+      if (again) return { ok: false, reason: again };
+    }
     try {
       sess = eng.startLiveTf({ adapter: audio.adapter.raw, ladder: getLadder().handle, out, levelDbfsRms: level,
         stimulusHpHz: ch && ch.stimulusHpHz != null ? ch.stimulusHpHz : null, durationS: LIVE_TF_DEFAULT_S,
         ...(inactivityMs ? { inactivityMs } : {}), ...(warningMs ? { warningMs } : {}) });
-    } catch (e) { return { ok: false, reason: e.message, code: e.code }; }
+    } catch (e) { if (audio.useChainCheck) audio.useChainCheck(level); return { ok: false, reason: safetyCodeText(e.code, e) || e.message, code: e.code }; }
+    if (audio.useChainCheck) audio.useChainCheck(level);   // D-056 (b): used by this start
     const my = sess;
     handle = audio.beginExternal({ kind: 'liveTf', label: `Live TF ${ch ? ch.name : out + 1}`, outs: [out], levelDbfs: level,
       durationS: LIVE_TF_DEFAULT_S, outputEndsS: LIVE_TF_DEFAULT_S + 0.5 }, (why) => { if (why === 'level-change') my.stopCause = why; my.stop(); });
@@ -80,15 +89,26 @@ export function createLiveTfService({ store, audio, getEngine, getLadder, getLiv
   function extendFromButton(evt) {
     if (!evt || evt.type !== 'click' || evt.isTrusted === false) return { ok: false, reason: 'Extend needs a click on +120 s.' };
     if (!sess) return { ok: false, reason: 'The live TF isn’t running.' };
-    try {
-      const next = sess.extend();
-      const fs = audio.adapter.raw.openInfo.sampleRate;
-      const endS = (sess.status.endFrame - audio.adapter.raw.nowFrame()) / fs;
-      if (handle) handle.extendTo(endS + 0.5, (Date.now() - get().liveTf.startedAt) / 1000 + endS);
-      setL((l) => ({ ...l, endsAt: Date.now() + endS * 1000 }));
-      sess.keepAlive();   // the click on +120 s is a deliberate action (EX-2)
-      return { ok: true, next };
-    } catch (e) { return { ok: false, reason: e.message, code: e.code }; }
+    const doExtend = () => {
+      try {
+        const next = sess.extend();
+        const fs = audio.adapter.raw.openInfo.sampleRate;
+        const endS = (sess.status.endFrame - audio.adapter.raw.nowFrame()) / fs;
+        if (handle) handle.extendTo(endS + 0.5, (Date.now() - get().liveTf.startedAt) / 1000 + endS);
+        setL((l) => ({ ...l, endsAt: Date.now() + endS * 1000 }));
+        sess.keepAlive();   // the click on +120 s is a deliberate action (EX-2)
+        if (audio.useChainCheck) audio.useChainCheck(level);
+        return { ok: true, next };
+      } catch (e) { if (audio.useChainCheck) audio.useChainCheck(level); return { ok: false, reason: safetyCodeText(e.code, e) || e.message, code: e.code }; }
+    };
+    // D-056 (b): each +120 s above −35 is a new start: pull the chain-check GO first (then a Promise of the result)
+    const s = get().session, ch = s && s.setup.channels.find((c) => c.out === get().liveTf.out);
+    const level = s ? s.setup.levelDbfsRms + (ch?.trimDb || 0) : null;
+    if (audio.needsAttestation && audio.needsAttestation(level)) {
+      const my = sess, gen = audio.stopGeneration;
+      return audio.prepareAttestation(level).then(() => (sess === my && gen === audio.stopGeneration ? doExtend() : { ok: false, reason: 'The live TF stopped meanwhile.' }));
+    }
+    return doExtend();
   }
 
   /** EX-2: deliberate user actions only (wired to clicks/changes of the live controls and "Keep running"). */

@@ -51,7 +51,7 @@ function CheckAll({ topo, setup, commit, asking, setAsking, skipped, setSkipped,
     <div class="row small">
       <span class=${`status ${p.checked === p.total ? 'ok' : 'none'}`} data-tip="ctl.check-outputs" tabindex="0" data-testid="check-progress">${p.checked}/${p.total} checked</span>
       ${d ? html`<span>Next: <b>${label}</b> on ${T.outLabel(d.out, setup.outputNames)}</span>
-        <${StartButton} kind="small" label=${`Play output ${d.out + 1}`} tip="ctl.check-outputs" reason=${why} testid="check-play"
+        <${StartButton} kind="small" label=${`Play output ${d.out + 1}`} tip="ctl.check-outputs" reason=${why} testid="check-play" chainOuts=${[d.out]}
           value=${`Pink noise, ${num(lvl, 1)} dBFS RMS, output ${d.out + 1} only, 1 s. Each output needs its own click.`} run=${play} />
         <${Button} kind="quiet small" tip="ctl.check-outputs" testid="check-skip" onClick=${() => { setAsking(null); setSkipped([...skipped, d.id]); }}>Skip</${Button}>`
       : p.skippedLeft.length ? html`<span class="warn-text">${p.skippedLeft.length} skipped: ${p.skippedLeft.map((x) => x.name).join(', ')}</span>
@@ -442,7 +442,7 @@ function WayRow({ d, sp, topo, issues, commit, setup, asking, setAsking, edgeOpe
       <span class=${`way-swatch pattern-${T.wayPattern(d.way)}`} aria-hidden="true"></span>
       <span class="way-name" data-tip="term.way" tabindex="0">${sp.drivers.length > 1 ? T.WAY_LABEL[d.way] : d.name}</span>
       <${OutSelect} d=${d} topo=${topo} allowed=${allowed} blockedWhy=${blockedWhy} maxOut=${maxOut} commit=${commit} issue=${outIssue} />
-      <${StartButton} kind="small" label=${hasLadder ? '1 s' : '1 s · −50'} tip="ctl.identify" reason=${why} testid=${`identify-${d.out}`}
+      <${StartButton} kind="small" label=${hasLadder ? '1 s' : '1 s · −50'} tip="ctl.identify" reason=${why} testid=${`identify-${d.out}`} chainOuts=${[d.out]}
         value=${`Pink noise, ${num(lvl, 1)} dBFS RMS, output ${d.out + 1} only, 1 s${hp ? `, high-passed at ${T.fmtHpHz(hp)}` : ''}`} run=${identify} />
       <span class=${`id-state ${idState ? (idState.result === 'expected' ? 'ok' : 'warn') : 'none'}`} data-tip="ctl.identify-heard" tabindex="0"
         data-testid=${`id-state-${d.out}`}>${!idState ? '— not yet' : idState.result === 'expected' ? '✓ heard' : idState.result === 'nothing' ? '! nothing' : idState.result === 'several' ? '! several' : '✕ mismatch'}</span>
@@ -809,7 +809,7 @@ function MatrixView({ topo, issues, commit, setup, allowed, maxOut, asking, setA
             onChange=${(e) => { const g = e.target.value.trim(); if (g) commit(T.setDriver(topo, d.id, { group: g })); }} /></td>
           <td data-cell=${`${ri},6`}><input type="radio" name="timing-ref" checked=${topo.timingRefDriver === d.id} aria-label=${`${d.name} is the timing reference`} data-tip="term.timing-ref-driver"
             onChange=${() => { const t = JSON.parse(JSON.stringify(topo)); t.timingRefDriver = d.id; commit(t); }} /></td>
-          <td data-cell=${`${ri},7`}><${StartButton} kind="small" label="1 s" tip="ctl.identify" reason=${why} testid=${`m-identify-${d.out}`}
+          <td data-cell=${`${ri},7`}><${StartButton} kind="small" label="1 s" tip="ctl.identify" reason=${why} testid=${`m-identify-${d.out}`} chainOuts=${[d.out]}
             value=${`Pink noise, ${num(lvl, 1)} dBFS RMS, output ${d.out + 1} only, 1 s`}
             run=${() => { const r = services.audio.start('identify', d.out); if (r && r.ok !== false) setAsking({ driverId: d.id, at: Date.now() }); }} /></td>
           ${topo.inputs.map((inp, ci) => {

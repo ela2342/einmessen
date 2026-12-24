@@ -6,6 +6,7 @@
 //       reconfirmed) — then the verify measurement with that ladder's handle;
 //   (4) after the sound: compareVerify per take (Python), stored with the take. Verify takes never enter the design.
 // No design/Pyodide work while anything plays. Live verify is refused by the engine ('verify-supervised-only', D-046).
+import { safetyCodeText } from './audio.js';   // D-056 (b) texts (ux-spec §5.6)
 /** The plain-number part of a VerifyComparison (what the take card shows). */
 export function compact(c) {
   const inputs = {};
@@ -123,7 +124,7 @@ export function createVerifyService({ store, audio, getEngine, design, db, toast
     for (const group of groups) {
       let plan;
       try { plan = planFor(eng, group); } catch (e) { setV((v) => ({ ...v, phase: 'idle', error: { code: e.code || 'error', text: VERIFY_TEXT[e.code] || e.message } })); return { ok: false }; }
-      const why = audio.blockReason({ outs: plan.channels.map((c) => c.out), kind: 'verify' });
+      const why = audio.blockReason({ outs: plan.channels.map((c) => c.out), kind: 'verify', ignoreChain: true });   // the chain check comes right before the measurement
       if (why) { setV((v) => ({ ...v, phase: 'idle', error: { code: 'blocked', text: why } })); return { ok: false, reason: why }; }
       const names = group.map((i) => i.name).join('+');
       // (3a) verify ladder with the plausibility reference
@@ -145,6 +146,15 @@ export function createVerifyService({ store, audio, getEngine, design, db, toast
         setV((v) => ({ ...v, phase: 'idle', error: { code: lad.code, text, rows: lad.rows || null } }));
         return { ok: false, code: lad.code };
       }
+      // (3b) D-056 (b), architecture §3.1 A / OA-5/OA-6: before a measurement above −35, pause in the silence for a fresh
+      // operator chain check (with a chain-check file the engine pulls it instead)
+      const runMax = Math.max(...plan.channels.map((c) => plan.levelDbfsRms + (c.trimDb ?? 0)));
+      if (audio.needsChainPause && audio.needsChainPause(runMax)) {
+        setV((v) => ({ ...v, phase: 'chain-pause' }));
+        const go = await audio.chainPause({ driver: names, out: plan.channels.map((c) => c.out + 1).join(', '), levelDbfs: runMax });
+        if (!go || ctl !== myCtl) { setV((v) => ({ ...v, phase: 'idle', error: { code: 'chain-pause-ended', text: `Run ended before ${names}: no chain check. Nothing was saved.` } })); return { ok: false, code: 'chain-pause-ended' }; }
+      }
+      if (audio.useChainCheck) audio.useChainCheck(runMax);
       // (3b) the verify measurement with that ladder's handle
       setV((v) => ({ ...v, phase: 'playing' }));
       const tl = eng.timeline(plan);
@@ -157,7 +167,7 @@ export function createVerifyService({ store, audio, getEngine, design, db, toast
             verify: { designId, designFingerprint: variant?.inputsFingerprint || variant?.result?.designFingerprint || designId } } });
       } catch (e) {
         if (mh.active()) mh.end();
-        setV((v) => ({ ...v, phase: 'idle', error: { code: e.code || 'error', text: VERIFY_TEXT[e.code] || e.message } }));
+        setV((v) => ({ ...v, phase: 'idle', error: { code: e.code || 'error', text: VERIFY_TEXT[e.code] || safetyCodeText(e.code, e) || e.message } }));
         return { ok: false, code: e.code };
       }
       if (mh.active()) mh.end();

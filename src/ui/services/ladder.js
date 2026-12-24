@@ -333,3 +333,51 @@ export function referenceResetText(e, nameOf = (o) => `output ${o + 1}`) {
 export function levelAboveConfirmedText({ levelDbfs, driver, confirmedDbfs, marginDb }) {
   return `✕ Not started: ${r0(levelDbfs)} dBFS is above what the level ladder confirmed for ${driver} (${r0(confirmedDbfs)} dBFS), which already gives ${r0(marginDb)} dB above the room noise. Lower the level to ${r0(confirmedDbfs)} dBFS. If a region of the result is still noisy (often the deep bass), use more blocks instead of more level.`;
 }
+
+/**
+ * AE (QE Q1, step (c)): after a ladder that stopped below the planned level, set each channel's confirmed level via trims.
+ * common = min(max confirmed, min confirmed + 20) (trims are limited to 20 dB); trim_c = min(confirmed_c, the user's
+ * current effective level) − common (≤ 0: a lower level the user set stays). A channel that plays below its confirmed
+ * level because of the 20 dB limit is listed in `below` ({ name, db }); if that costs a channel its last 10 dB of margin
+ * above the room noise (margin_c − db < 10), `blocked` lists the speakers and nothing may start.
+ * channels: [{ out, name, trimDb }], confirmed: { [out]: dBFS }, margin: { [out]: dB } (optional).
+ * → null (nothing confirmed) or { levelDbfs, trims, lines, changed, below, blocked, kept }.
+ */
+export function confirmedLevelProposal({ levelDbfs, channels, confirmed, margin = {} }) {
+  const rows = (channels || []).filter((c) => Number.isFinite(confirmed?.[c.out]));
+  if (!rows.length) return null;
+  const hi = Math.max(...rows.map((c) => confirmed[c.out])), lo = Math.min(...rows.map((c) => confirmed[c.out]));
+  const common = Math.min(hi, lo + 20);
+  const r1 = (v) => Math.round(v * 10) / 10;
+  const trims = {}, below = [], kept = [], lines = [];
+  for (const c of rows) {
+    const eff = levelDbfs + Math.max(-20, Math.min(0, c.trimDb || 0));
+    const want = Math.min(confirmed[c.out], eff);
+    if (eff < confirmed[c.out] - 1e-9) kept.push(c.name);
+    const t = Math.max(-20, Math.min(0, want - common));
+    trims[c.out] = r1(t);
+    const plays = common + trims[c.out];
+    const db = confirmed[c.out] - plays;
+    if (want === confirmed[c.out] && db > 0.05) below.push({ name: c.name, out: c.out, db: r1(db) });
+    lines.push({ out: c.out, name: c.name, levelDbfs: r1(plays) });
+  }
+  const blocked = below.filter((b) => Number.isFinite(margin[b.out]) && margin[b.out] - b.db < 10).map((b) => b.name);
+  const changed = Math.abs(common - levelDbfs) > 1e-9 || rows.some((c) => Math.abs(trims[c.out] - (c.trimDb || 0)) > 1e-9);
+  return { levelDbfs: r1(common), trims, changed, below, blocked, kept, lines };
+}
+
+/** ux-spec v1.65 §5.6 texts for confirmedLevelProposal (p) with confirmed { out: dBFS } and margin { out: dB } (optional). */
+export function confirmedLevelNotes(p, { channels = [], confirmed = {}, margin = {} } = {}) {
+  if (!p) return { notes: [], block: null };
+  const nm = (o) => (channels.find((c) => c.out === o) || {}).name || `output ${Number(o) + 1}`;
+  const outs = Object.keys(p.trims).map(Number);
+  const quietOut = outs.reduce((a, b) => (confirmed[b] < confirmed[a] ? b : a), outs[0]);
+  const notes = p.below.map((b) => {
+    const m = Number.isFinite(margin[b.out]) ? margin[b.out] - b.db : null;
+    return `${b.name} plays ${r1(b.db)} dB below its confirmed level, because the trims only reach 20 dB and ${nm(quietOut)} needs all of it.${m !== null ? ` It's still ${r0(m)} dB above the room noise.` : ''}`;
+  });
+  const block = p.blocked.length
+    ? `✕ The speakers differ by more than 20 dB at the mic (${outs.map((o) => `${nm(o)} ${r1(confirmed[o])}`).join(', ')} dBFS), so ${joinNames(p.blocked)} would be less than 10 dB above the room noise. Check the levels and gains in the chain, then repeat the level ladder.`
+    : null;
+  return { notes, block };
+}

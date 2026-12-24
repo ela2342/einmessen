@@ -110,7 +110,7 @@ function RewFlow({ micCal, close }) {
       <div class="row">
         <label class="small">Speaker <select class="select" value=${String(out)} onChange=${(e) => setOut(Number(e.target.value))} data-tip="ctl.spl-verify" aria-label="Speaker for the check">
           ${chans.map((c) => html`<option value=${String(c.out)}>${c.name}</option>`)}</select></label>
-        <${StartButton} kind="" tip="ctl.level-check" testid="spl-verify-play" reason=${playing ? 'Playing.' : startWhy}
+        <${StartButton} kind="" tip="ctl.level-check" testid="spl-verify-play" chainOuts=${[out]} reason=${playing ? 'Playing.' : startWhy}
           label=${html`Play pink · ${ch ? ch.name : `out ${out + 1}`} · ${num(store.get().session?.setup?.levelDbfsRms, 0)} dBFS · 30 s`} run=${() => services.audio.start('levelCheck', out)} />
       </div>
       <div class="kv-block">

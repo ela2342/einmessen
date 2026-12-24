@@ -34,6 +34,8 @@ export async function createEngineBridge(eng, kind, opts = {}) {
       get feedMap() { return gov.feedMap || null; },
       verifyRouting: (inputId) => (typeof gov.verifyRouting === 'function' ? gov.verifyRouting(inputId) : null),
       disarm(reason) { gov.disarm(reason); },
+      // D-056 step (b): the level above which a start needs a fresh chain attestation (the operator GO goes to raw.governor)
+      get attestationAboveDbfsRms() { return Number.isFinite(gov.attestationAboveDbfsRms) ? gov.attestationAboveDbfsRms : (policy.attestationAboveDbfsRms ?? -35); },
       check(req) {
         if (!info) return Object.assign(new Error('Audio is not open.'), { code: 'not-open' });
         if (!gov.armed) return Object.assign(new Error('Complete the safety check first.'), { code: 'not-armed' });
@@ -66,6 +68,8 @@ export async function createEngineBridge(eng, kind, opts = {}) {
     stopAll: () => a.stopAll(),
     on: (ev, cb) => a.on(ev, cb),
     deviceKey: () => (a.deviceKey ? a.deviceKey() : null),
+    /** D-056 (b): pull the chain-check GO file right before a SYNC start above the attestation level. Never throws. */
+    prepareChainAttestation: async () => (typeof eng.prepareChainAttestation === 'function' ? eng.prepareChainAttestation(a) : { ok: false, why: 'this engine has no chain attestation' }),
     raw: a,
     engine: eng,
   };

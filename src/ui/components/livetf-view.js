@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState } from 'preact/hooks';
 import { useStore, services, store } from '../context.js';
 import { Button, Msg } from './ui.js';
 import { StartButton } from './safety.js';
+import { ChainCheck } from './chaincheck.js';   // D-056 (b): each +120 s above −35 is a new start
 import { PlotStack } from '../plot/stack.js';
 import { FREQ_PRESETS, levelMatchOffset, interpLog } from '../plot/data.js';
 import { num, clock, ms as fmtMs } from '../format.js';
@@ -148,14 +149,14 @@ export function LiveTfMain() {
         : html`<div class="lane-empty dim small">No impulse response yet.</div>`}</div>
     <div class="row start-row live-controls">
       ${running ? null : html`<${StartButton} tip="term.live-tf" label=${html`Live TF · ${ch ? ch.name : role} · <span class="num">${num(level, 0)}</span> dBFS · <span class="num">120</span> s`}
-        reason=${why} testid="live-start" value=${`Periodic pink on channel ${out + 1} only, ${num(level, 1)} dBFS RMS, stops by itself after 120 s`}
+        reason=${why} testid="live-start" chainOuts=${[out]} value=${`Periodic pink on channel ${out + 1} only, ${num(level, 1)} dBFS RMS, stops by itself after 120 s`}
         run=${async () => { const r = await services.liveTf.start(out); if (!r.ok) store.set((s) => ({ ...s, liveTf: { ...(s.liveTf || {}), error: r.reason } })); }} />`}
       <${SnapshotButton} mode="livetf" label="Snapshot" ev=${() => ev} why=${ev && ev.magDb ? null : 'No live response yet: start the live TF first.'}
         source=${{ layer: 'tf', driverId: did, out, averaging: String(lt.averaging ?? 4) }} onClick=${() => services.liveTf && services.liveTf.userAction()} />
       <${Button} kind="quiet small" tip="term.reference-trace" testid="live-compare" aria-expanded=${cmpOpen}
         onClick=${() => { services.liveTf && services.liveTf.userAction(); setCmpOpen(!cmpOpen); }}>Compare ▾</${Button}>
       ${running ? html`<${Button} kind="" tip="ctl.live-extend" testid="live-extend"
-        disabled=${rampNowV ? `Wait until the level has ramped up (${Math.ceil(rampNowV.leftS)} s).` : false} onClick=${(e) => { const r = services.liveTf.extendFromButton(e); if (!r.ok) store.set((s) => ({ ...s, liveTf: { ...(s.liveTf || {}), error: r.reason } })); }}>+120 s</${Button}>
+        disabled=${rampNowV ? `Wait until the level has ramped up (${Math.ceil(rampNowV.leftS)} s).` : false} onClick=${(e) => { Promise.resolve(services.liveTf.extendFromButton(e)).then((r) => { if (!r.ok) store.set((s) => ({ ...s, liveTf: { ...(s.liveTf || {}), error: r.reason } })); }); }}>+120 s</${Button}><${ChainCheck} outs=${[out]} testid="live-extend-chain" />
         <span class="num small" data-testid="live-status">frame ${Math.max(0, Math.floor((Date.now() - lt.startedAt) / 1000 / (lt.periodS || 1.365)))} · ${clock(left)} left</span>` : null}
       ${!running && lt.stopReason ? html`<span class="dim small" data-testid="live-stopped">${lt.stopReason === 'level-change'
         ? html`Stopped: level changed to <span class="num">${Number.isFinite(lt.stopLevelDbfs) ? num(lt.stopLevelDbfs, 1) : '—'}</span> dBFS. Start again to continue.`

@@ -304,6 +304,21 @@ required')`; programs ≤ −35 are unaffected. Two sources:
 - **`operator` — supervised human use:** `governor.attestChain({ source: 'operator', verdict: 'GO' })` from a deliberate
   per-start UI action ("I have just checked the amplifier chain"); time-stamped by the engine, valid ≤ 60 s, **consumed by
   the next start above −35 even if that start is refused** (AT-2), reset by STOP/disarm/device or topology change.
+- **Human sequences (ruling with the AD, challenges.md §50; option A):** an operator attestation covers exactly **one**
+  program start — no per-sequence or time-window exemption (both would let a mid-sequence fader raise go unnoticed). A
+  human multi-program ladder/run **pauses before each program above −35** and asks again. OA-5: the dialog names what
+  starts next (output/driver, target level, "above −35 dBFS") and offers no "for the whole ladder" / "don't ask again"
+  (static check by the QE). OA-6: the pause falls into the silence *between* programs — the dialog never keeps a program
+  playing or prolongs a ramp; without a confirmation the sequence **ends** (no timeout-continue). This mirrors the agent
+  rule (a fresh full GO before every start above −35).
+- **Waiting in silence (engine flow, worker-engine Q2, ratified):** before each program above −35 (each channel ramp and the
+  joint step) the sequence enters state `waiting-chain` — **nothing plays**. It proceeds as soon as a valid attestation
+  exists: either the engine's own poll of the chain file (every ≤ 2 s) finds a fresh **full** GO with an unconsumed nonce
+  (agent runs — no UI click needed), or the optional `beforeProgram({ outs, levelDbfs, index, joint }) → boolean` hook
+  resolves after an operator attestation. The engine then re-validates (pull/consume) and only then starts; room-noise
+  capture follows, also silent. **Engine-held maximum wait: 180 s** → the sequence ends with `'chain-wait-timeout'`
+  (consistent with OA-6: no confirmation → end, never continue). The UI exposes the state (e.g. testid
+  `ladder-waiting-chain-check`) so the harness and the operator can see it; the harness only *reads* it (D-024).
 - **Audit (AT-2):** the `playing` event and the log carry `chainAttestation { source, at, snapshotSha? }`; agent run
   reports require `source: 'chain-check'` for every start above −35.
 - The engine can't verify REAPER itself (D-032); the file makes the check real for agents, the operator action makes it

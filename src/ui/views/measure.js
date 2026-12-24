@@ -316,7 +316,7 @@ export function RemeasureButton() {
       ${frac !== null ? html`<div class="dash-progress" aria-hidden="true"><span style=${`width:${Math.round(frac * 100)}%`}></span></div>` : null}`
     : meas.phase === 'review' ? html`<div class="small">Result ${meas.pendingResult?.measurement?.positionId || ''} ready.
         <${Button} kind="primary small" tip="nav.measure" testid="dash-open-result" onClick=${() => { location.hash = '#/measure'; }}>Open the result in Measure</${Button}></div>`
-    : html`<${StartButton} kind="" label=${label} reason=${why} tip="ctl.measure-start" testid="dash-remeasure-start"
+    : html`<${StartButton} kind="" label=${label} reason=${why} tip="ctl.measure-start" testid="dash-remeasure-start" chainOuts=${chans.map((c) => c.out)}
         value=${durS !== null ? `Multi-noise on ${chans.map((c) => `ch ${c.out + 1}`).join(', ')}, ${num(session.setup.levelDbfsRms, 1)} dBFS RMS per channel, ${num(durS, 1)} s` : undefined} run=${run} />`}
     ${err && !running ? html`<${Msg} kind="error" text=${err.code === 'level-above-confirmed' ? levelAboveText(err) : err.code === 'refused' ? err.message : `Measurement ${p.id} failed: ${codeText(err.code, err)}`} />` : null}
   </div>`;
@@ -334,7 +334,7 @@ function RunPanel() {
     ${running ? null : html`<${LadderStatusRow} />`}
     ${running && !(meas.phase === 'playing' && meas.progress) ? html`<div class="run-header small" data-testid="run-header">${runWhat}<span class="dim">Esc stops</span></div>` : null}
     <div class=${`row start-row${meas.phase === 'countdown' || meas.phase === 'playing' || meas.phase === 'analysing' ? ' hidden' : ''}`}>
-      <${StartButton} label=${label} reason=${why} tip="ctl.measure-start" testid="measure-start"
+      <${StartButton} label=${label} reason=${why} tip="ctl.measure-start" testid="measure-start" chainOuts=${chans.map((c) => c.out)}
         value=${durS !== null ? `Multi-noise on ${chans.map((c) => `ch ${c.out + 1}`).join(', ')}, ${num(session.setup.levelDbfsRms, 1)} dBFS RMS per channel, ${num(durS, 1)} s` : undefined}
         run=${run} />
       <label class="lbl small" data-tip="ctl.start-delay">Start delay</label>

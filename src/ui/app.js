@@ -23,6 +23,7 @@ function MinSizeNotice() {
 }
 import { StatusBar } from './components/statusbar.js';
 import { Overlays, Banner } from './components/overlays.js';
+import { ChainPause } from './components/chaincheck.js';   // D-056 (b) sequence pause (§5.6)
 import { HelpPanel } from './components/help.js';
 import { Dock, dockKey } from './components/dock.js';
 import { Landing } from './views/landing.js';
@@ -160,7 +161,7 @@ function App() {
   return html`<div class=${`app${showGuide ? '' : ' no-guide'}${dash ? ' route-dashboard' : ''}`}>
     <${StopButton} />   <!-- D-051: OUTSIDE the top bar (its container query and z-index would trap a fixed child); first tab stop -->
     <${TopBar} />
-    <div><${MinSizeNotice} /><${Guide} /><${Banner} /></div>
+    <div><${MinSizeNotice} /><${Guide} /><${Banner} /><${ChainPause} /></div>
     ${dash ? null : hasSession && route ? html`<${Workspace} route=${route} />` : booted ? html`<${Landing} />` : html`<div class="boot" aria-busy="true"></div>`}
     <${Dock} />
     <${StatusBar} />

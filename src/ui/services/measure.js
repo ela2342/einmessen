@@ -3,6 +3,7 @@
 // the same position, nothing auto-starts. Measurements are persisted only after the output has ended (architecture §1.8).
 
 import { setIn } from '../state/store.js';
+import { safetyCodeText } from './audio.js';
 import { legacyDriverId } from '../state/topology.js';
 import { nextTakeNumber, rawDropCandidates } from '../state/takes.js';
 import { newTakeChecks } from '../../contracts/dependencies.js';
@@ -266,7 +267,9 @@ export function createMeasureService({ store, audio, db, toast, getEngine, getLa
     if (run && run.ctl === ctl) run.handle = handle;
     setMeasure((m) => ({ ...m, phase: 'playing', progress: { elapsedS: 0, totalS: recS, playS, blocks: plan.blocks, M: plan.hadamardOrder, segS: tl.segSamples / plan.sampleRate, prerollS: tl.preroll / plan.sampleRate } }));
     let m;
+    const runMax = Math.max(...plan.channels.map((c) => plan.levelDbfsRms + (c.trimDb ?? 0)));
     try {
+      if (audio.useChainCheck) audio.useChainCheck(runMax);   // D-056 (b): the operator check is used by this start (even a refused one)
       m = await eng.runMeasurement({ adapter: audio.adapter.raw, client, plan, signal: ctl.signal, ladder,
         meta: { sessionId: s.id, positionId, micCalId: s.setup.micCalId },
         onProgress: (p) => {
@@ -286,7 +289,7 @@ export function createMeasureService({ store, audio, db, toast, getEngine, getLa
       if (handle.active()) handle.end();
       if (!run || run.ctl !== ctl) return;   // already discarded by STOP
       run = null;
-      setMeasure((x) => ({ ...x, phase: 'idle', progress: null, errors: { ...x.errors, [positionId]: { code: e.code || 'error', message: e.message, ...(e.details ? { details: e.details } : {}) } } }));
+      setMeasure((x) => ({ ...x, phase: 'idle', progress: null, errors: { ...x.errors, [positionId]: { code: e.code || 'error', message: safetyCodeText(e.code, e) || e.message, ...(e.details ? { details: e.details } : {}) } } }));
       return;
     }
     if (handle.active()) handle.end();

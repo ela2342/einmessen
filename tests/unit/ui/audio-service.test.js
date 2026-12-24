@@ -133,3 +133,83 @@ test('no silent mock: a failing engine import is an error state with the reason;
   assert.equal((await resolveAdapter('mock')).source, 'mock');
   assert.equal((await resolveAdapter(null)).source, 'off');
 });
+
+test('D-056 (b): a level check above the attestation level pulls the chain-check GO first; STOP during the pull cancels it', async () => {
+  const store = createStore({ ...initialState(), session: makeSession('t', undefined, { channels: LRSUB }) });
+  const svc = createAudioService({ store, toast: () => {} });
+  const m = createMockAdapter();
+  let pulls = 0, release = null;
+  m.governor.attestationAboveDbfsRms = -50;   // so the −45 default level counts as "above"
+  m.governor.policy = { ...m.governor.policy, chainAttestationUrl: 'tests/live/out/chain-go.json' };   // the rig's file path
+  m.prepareChainAttestation = () => { pulls++; return new Promise((r) => { release = () => r({ ok: true }); }); };
+  svc.init(m, 'mock');
+  await svc.listDevices(); await svc.open({ outputId: 'mock-bh16', inputId: 'mock-umik' }); svc.arm();
+  assert.equal(svc.needsAttestation(-45), true); assert.equal(svc.needsAttestation(-50), false);
+  assert.equal(svc.blockReason({ outs: [0], kind: 'levelCheck' }), null, 'with a chain-check file the engine decides at the start');
+  // 1. the pull happens before the play; nothing plays until it resolves
+  const p = svc.start('levelCheck', 0);
+  assert.equal(typeof p.then, 'function'); assert.equal(pulls, 1); assert.equal(store.get().audio.playing, null);
+  release(); assert.equal((await p).ok, true); assert.equal(store.get().audio.playing.kind, 'levelCheck');
+  svc.stopAll('esc');
+  // 2. STOP while the pull is pending: the start is cancelled, nothing plays afterwards
+  const q = svc.start('levelCheck', 0);
+  svc.stopAll('esc'); release();
+  const r = await q;
+  assert.equal(r.ok, false); assert.equal(store.get().audio.playing, null);
+  // 3. Identify (≤ −50) stays synchronous and pulls nothing
+  m.governor.attestationAboveDbfsRms = -35;
+  assert.equal(svc.start('identify', 0).ok, true); assert.equal(pulls, 2);
+});
+
+test('D-056 (b), ux-spec §5.6: without a chain-check file a start above −35 waits for the operator check; it is used by one start and cancelled by STOP', async () => {
+  const { CHAIN_CHECK_WHY, safetyCodeText } = await import('../../../src/ui/services/audio.js');
+  const store = createStore({ ...initialState(), session: makeSession('t', undefined, { channels: LRSUB }) });
+  const svc = createAudioService({ store, toast: () => {} });
+  const m = createMockAdapter();
+  let govCb = null;
+  m.governor.attestationAboveDbfsRms = -50;
+  m.governor.on = (cb) => { govCb = cb; return () => {}; };
+  m.prepareChainAttestation = async () => ({ ok: false, why: 'no file' });
+  svc.init(m, 'mock');
+  await svc.listDevices(); await svc.open({ outputId: 'mock-bh16', inputId: 'mock-umik' }); svc.arm();
+  assert.equal(svc.blockReason({ outs: [0], kind: 'levelCheck' }), CHAIN_CHECK_WHY);
+  assert.equal(svc.blockReason({ outs: [0, 1, 2], kind: 'ladder' }), null, 'the ladder plays to its own top (≤ −35)');
+  // the governor reports the operator GO (the control's click) → the start is allowed, and the check is used by it
+  govCb({ type: 'chain-attestation', source: 'operator', at: 1 });
+  assert.ok(store.get().audio.chainCheck);
+  assert.equal(svc.blockReason({ outs: [0], kind: 'levelCheck' }), null);
+  const r = await svc.start('levelCheck', 0);
+  assert.equal(r.ok, true); assert.equal(store.get().audio.chainCheck, null, 'used by this start');
+  svc.stopAll('esc');
+  assert.equal(svc.blockReason({ outs: [0], kind: 'levelCheck' }), CHAIN_CHECK_WHY, 'one start only');
+  // STOP cancels a pending check, with the note
+  govCb({ type: 'chain-attestation', source: 'operator', at: 2 });
+  svc.stopAll('button');
+  assert.equal(store.get().audio.chainCheck, null); assert.equal(store.get().audio.chainCheckNote, 'cancelled');
+  // texts (§5.6)
+  assert.match(safetyCodeText('chain-attestation-required'), /^✕ Not started: above −35 dBFS each start needs a fresh chain check/);
+  assert.match(safetyCodeText('output-peak-tripped', { peakDbfs: -12.34, allowedDbfs: -15 }), /\(−12\.3 dBFS, allowed −15\.0 dBFS\)/);
+  assert.doesNotMatch(safetyCodeText('output-peak-tripped', {}), /allowed/);
+});
+
+test('D-056 (b), OA-5/OA-6: the sequence pause waits for a fresh check + Continue; Cancel, STOP or expiry end it; no timeout', async () => {
+  const store = createStore({ ...initialState(), session: makeSession('t', undefined, { channels: LRSUB }) });
+  const svc = createAudioService({ store, toast: () => {} });
+  const m = createMockAdapter();
+  let govCb = null;
+  m.governor.attestationAboveDbfsRms = -50;
+  m.governor.on = (cb) => { govCb = cb; return () => {}; };
+  svc.init(m, 'mock');
+  await svc.listDevices(); await svc.open({ outputId: 'mock-bh16', inputId: 'mock-umik' }); svc.arm();
+  assert.equal(svc.needsChainPause(-45), true); assert.equal(svc.needsChainPause(-55), false);
+  // Continue is refused without a check; with one it resumes
+  let p = svc.chainPause({ driver: 'Main L', out: '1', levelDbfs: -45 });
+  assert.deepEqual(store.get().audio.chainPause, { driver: 'Main L', out: '1', levelDbfs: -45 });
+  assert.equal(svc.continueChainPause(), false, 'no check yet');
+  govCb({ type: 'chain-attestation', source: 'operator', at: 1 });
+  assert.equal(svc.continueChainPause(), true); assert.equal(await p, true); assert.equal(store.get().audio.chainPause, null);
+  // Cancel ends it
+  p = svc.chainPause({ driver: 'Sub', out: '3', levelDbfs: -45 }); svc.cancelChainPause(); assert.equal(await p, false);
+  // STOP ends it
+  p = svc.chainPause({ driver: 'Sub', out: '3', levelDbfs: -45 }); svc.stopAll('esc'); assert.equal(await p, false);
+});

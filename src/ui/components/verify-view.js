@@ -10,7 +10,7 @@ import { VERIFY_TEXT } from '../services/verify.js';
 import { num } from '../format.js';
 import { outLabel } from '../state/topology.js';
 
-const PHASE_TEXT = { predicting: 'Computing the prediction…', ladder: 'Verify ladder (checks the filters are loaded)', playing: 'Measuring through your playback system', comparing: 'Comparing with the prediction…' };
+const PHASE_TEXT = { predicting: 'Computing the prediction…', ladder: 'Verify ladder (checks the filters are loaded)', playing: 'Measuring through your playback system', comparing: 'Comparing with the prediction…', 'chain-pause': 'Paused before measuring input {input}: nothing plays. Check the chain, then continue.' };
 
 /** One verify take: per input the deviation vs predicted (1/3 oct, level-aligned), pass, timing; ↻ after a design change. */
 function VerifyTake({ t, designs, session }) {
@@ -56,7 +56,7 @@ export function VerifyMain({ ModeSwitch }) {
   const adapterKind = useStore((s) => s.audio.adapterKind);
   // D-046: the engine refuses every live Verify ('verify-supervised-only'); say so calmly up front
   const outs = inputs.map((i) => feed[i.id]).filter(Number.isInteger);
-  const audioWhy = adapterKind === 'webaudio' ? VERIFY_TEXT['verify-supervised-only'] : (outs.length ? services.audio.blockReason({ outs, kind: 'verify' }) : null);
+  const audioWhy = adapterKind === 'webaudio' ? VERIFY_TEXT['verify-supervised-only'] : (outs.length ? services.audio.blockReason({ outs, kind: 'verify', ignoreChain: true }) : null);
   const startReason = pre || audioWhy || (vs.phase && vs.phase !== 'idle' ? 'Verify is running.' : null) || (!position ? 'Choose a position on the left.' : null);
   const takes = Object.values(useStore((s) => s.session.verifyResults) || {}).filter((t) => t && (!position || t.positionId === position.id)).sort((a, b) => (a.at < b.at ? 1 : -1));
   if (!list.length) {
@@ -96,7 +96,7 @@ export function VerifyMain({ ModeSwitch }) {
           label=${`Verify ${position ? position.label || position.id : ''} · ${together ? inputs.map((i) => i.name).join('+') : inputs.map((i) => i.name).join(', then ')}`}
           reason=${startReason} value=${`Pink noise into your playback system's inputs, one ${together ? 'run with all inputs' : 'input at a time'}; starts at −50 dBFS with a check that the filters are loaded`}
           run=${() => services.verify.start({ designId, positionId: position.id, inputs, together })} />
-        ${vs.phase && vs.phase !== 'idle' ? html`<span class="small" role="status" data-testid="verify-phase">${PHASE_TEXT[vs.phase] || vs.phase}${vs.step && vs.step.inputs ? ` · ${vs.step.inputs}` : ''}${(() => { const ck = checked; const lv = ck && ck.playing ? Math.max(...ck.outs.map((o) => ck.levelDbfsRms[o])) : null; return Number.isFinite(lv) ? ` · ${num(lv, 1)} dBFS` : ''; })()}</span>` : null}
+        ${vs.phase && vs.phase !== 'idle' ? html`<span class="small" role="status" data-testid="verify-phase">${(PHASE_TEXT[vs.phase] || vs.phase).replace('{input}', vs.step && vs.step.inputs ? vs.step.inputs : '')}${vs.step && vs.step.inputs && vs.phase !== 'chain-pause' ? ` · ${vs.step.inputs}` : ''}${(() => { const ck = checked; const lv = ck && ck.playing ? Math.max(...ck.outs.map((o) => ck.levelDbfsRms[o])) : null; return Number.isFinite(lv) ? ` · ${num(lv, 1)} dBFS` : ''; })()}</span>` : null}
       </div>
       ${vs.error && vs.error.text ? html`<${Msg} kind=${vs.error.code === 'verify-supervised-only' ? 'info' : 'error'} text=${vs.error.text} />` : null}
     </div>

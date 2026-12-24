@@ -1,5 +1,6 @@
 // Before-any-sound checklist (ux-spec §5.2) and start buttons (§5.3). Tier A, reviewed by UX/AE/QE.
 import { html } from '../html.js';
+import { ChainCheck } from './chaincheck.js';   // D-056 (b)
 import { useState, useRef } from 'preact/hooks';
 import { guardAccepts } from '../press.js';
 import { useStore, services, setUi } from '../context.js';
@@ -87,7 +88,8 @@ export function SafetyLink() {
  * Start button: label states what plays, where, how loud, how long. aria-disabled with the reason; 1 s double-
  * activation guard; never auto-focused. `run()` returns { ok, reason }.
  */
-export function StartButton({ label, reason, run, tip, testid, value, kind = 'primary' }) {
+/** chainOuts / chainLevel (D-056 (b), §5.6): the start's outputs or program level; above −35 the chain-check control follows. */
+export function StartButton({ label, reason, run, tip, testid, value, kind = 'primary', chainOuts = null, chainLevel = null }) {
   const last = useRef(-Infinity);   // BUG-022: from −∞, not page time 0 (the first click right after load counts)
   const [ignored, setIgnored] = useState(false);
   const click = () => {
@@ -100,5 +102,5 @@ export function StartButton({ label, reason, run, tip, testid, value, kind = 'pr
     run();
   };
   return html`<span class="start-wrap"><${Button} kind=${kind} tip=${tip} value=${value} disabled=${reason || false} onClick=${click} testid=${testid}
-    data-start="true"><span aria-hidden="true">▶</span> ${label}</${Button}>${ignored ? html`<span class="start-ignored small" role="status" data-testid=${testid ? `${testid}-ignored` : undefined}>Already started — wait a moment</span>` : null}</span>`;
+    data-start="true"><span aria-hidden="true">▶</span> ${label}</${Button}>${ignored ? html`<span class="start-ignored small" role="status" data-testid=${testid ? `${testid}-ignored` : undefined}>Already started — wait a moment</span>` : null}${chainOuts || Number.isFinite(chainLevel) ? html`<${ChainCheck} outs=${chainOuts} level=${chainLevel} testid=${testid ? `${testid}-chain` : 'chain-checked'} />` : null}</span>`;
 }

@@ -1,7 +1,7 @@
 # einmessen — UX specification
 
 Owner: UX Specialist (advisory). Implemented by worker-ui (`src/ui/`, `index.html`, `src/styles/`).
-Status: v1.62, 2026-12-24 (sequence pause ruled, OA-5/OA-6; §5.6 chain check above −35: placement + 4 texts; §6.1 no-positions scope; "main listening position" instead of "head position"; Compare takes U6 texts, ctl.compare-takes; S2 interim until Compare takes, strip tooltip; S2 redesign thresholds per AE; §10.3.1 scenario guide texts, dashboard default rule; ignored unlock note, plural ladder warnings; §10.3.2 takes never refused, Re-analyse deferred; §5.6 level-above-confirmed, confirmed chip; sample-rate texts per BUG-055 state; §10.2.1 linearity line per AE; ctl.spl-verify, §10.2.1 step 5; §5.6 ladder result placement; §5.6 E-70c ladder texts, ctl.gain-changed; ctl.help shortcuts; §6.2 music-unprotected; batch 2: Safety and level, Devices and calibration, monitor dock UI, Measurement method, App, ctl.protection-hp with AE OK; AD challenge X-1…X-12 incorporated, docs/challenges.md §3; AE answers incorporated, engine-spec §5; presets dj/dj-lowlatency/live per design-spec v1.1). Questions go to the UX Specialist; changes to this file go through the UX Specialist.
+Status: v1.65, 2026-12-24 (>20 dB spread per AE, auto-apply on hold; ladder-confirmed levels applied; pause panel, Verify pause text; sequence pause ruled, OA-5/OA-6; §5.6 chain check above −35: placement + 4 texts; §6.1 no-positions scope; "main listening position" instead of "head position"; Compare takes U6 texts, ctl.compare-takes; S2 interim until Compare takes, strip tooltip; S2 redesign thresholds per AE; §10.3.1 scenario guide texts, dashboard default rule; ignored unlock note, plural ladder warnings; §10.3.2 takes never refused, Re-analyse deferred; §5.6 level-above-confirmed, confirmed chip; sample-rate texts per BUG-055 state; §10.2.1 linearity line per AE; ctl.spl-verify, §10.2.1 step 5; §5.6 ladder result placement; §5.6 E-70c ladder texts, ctl.gain-changed; ctl.help shortcuts; §6.2 music-unprotected; batch 2: Safety and level, Devices and calibration, monitor dock UI, Measurement method, App, ctl.protection-hp with AE OK; AD challenge X-1…X-12 incorporated, docs/challenges.md §3; AE answers incorporated, engine-spec §5; presets dj/dj-lowlatency/live per design-spec v1.1). Questions go to the UX Specialist; changes to this file go through the UX Specialist.
 
 Owner requirement (verbatim): *"Make sure the UI looks slick, is usable and easy to understand, tooltips everywhere, good
 flows, good information density suitable for engineers."*
@@ -1792,6 +1792,10 @@ also guards every later playback.
     button and `Continue` (disabled until checked). There is no "for the whole ladder" or "don't ask again" option and no
     automatic continue: `Cancel`, STOP or leaving the 60 s unused ends the sequence (`Ladder ended before {driver}: no chain
     check. Start the ladder again to continue.`; for runs: `Run ended before {driver}: no chain check. Nothing was saved.`).
+  - The pause panel sits under the guide/banner strip on whatever view is open. `Continue` is disabled with `Click “I have just
+    checked the amplifier chain” first.`; `Cancel` ends the sequence. **Verify** (ladder ≤ −35, then one measurement per input
+    above −35): its start button needs no check; the pause comes before each measurement, and the status line reads
+    `Paused before measuring input {input}: nothing plays. Check the chain, then continue.`
   - Refusals and stops:
 
   | Code | Text |
@@ -1819,6 +1823,23 @@ also guards every later playback.
   `✕ room too noisy` · `✕ louder than reference` · `✕ not in step` (ladder-nonlinear) · `✕ peak too high` (ladder-peak) ·
   `✕ louder than expected` (ladder-loud) · `✕ stopped by watchdog` (watchdog-tripped). `{level}` = the level the ladder stopped at (the confirmed level), `{marginDb}` is measured (in-band level
   at that level minus the room noise), rounded to 1 dB.
+
+  **Measurement levels from the ladder** (E-90, AE on QE Q1): after a ladder that stopped below the planned level, einmessen
+  **applies** each channel's confirmed level automatically (common level = the highest confirmed level, trims ≤ 0; a lower
+  level the user set is kept). Lowering is always safe, so there is no button to forget. Shown at the top of the ladder result
+  list and as the value line of the level control:
+  `✓ Measurement levels set from the level ladder: L −44.6, R −44.9, Sub −41.2 dBFS (each about 30 dB above the room noise).
+  Lower is fine; higher is refused. For a cleaner result use more blocks.` (+ `Your lower level for {driver} is kept.` when it applies).
+  - Raising the level or a trim above a channel's confirmed level: the control stops there, with the reason `{driver} is
+    confirmed up to {confirmed} dBFS by the level ladder. Higher isn't needed (it's already about 30 dB above the room noise);
+    for a cleaner result use more blocks.`
+  - Confirmed levels more than 20 dB apart (beyond the trim range 0…−20 dB; AE ruling): the common level drops automatically to
+    the lowest confirmed level + 20 dB. Note per affected channel: `{driver} plays {x} dB below its confirmed level, because the
+    trims only reach 20 dB and {quiet} needs all of it. It's still {m} dB above the room noise.` Only if that leaves a channel
+    less than 10 dB above the room noise, starts are blocked: `✕ The speakers differ by more than 20 dB at the mic ({list}), so
+    {driver} would be less than 10 dB above the room noise. Check the levels and gains in the chain, then repeat the level ladder.`
+  - **On hold:** auto-apply waits for worker-engine + AE: the ladder handle currently refuses any trim change since the ladder,
+    so applied trims would make the next start fail (options: the handle accepts quieter trims, or is issued with them).
 
   **Previous-session reference reset** (`referenceInvalidated`, info, blocks nothing):
   `ⓘ {driver}: the comparison with the previous session was reset ({because you changed the amplifier gain | because the chain was too quiet}). A level different from last time is now shown as information only.`

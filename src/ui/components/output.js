@@ -2,7 +2,7 @@
 import { html } from '../html.js';
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { useStore, services, setUi } from '../context.js';
-import { num, clock } from '../format.js';
+import { num, clock, hhmm } from '../format.js';
 import { chClass } from '../state/selectors.js';
 import { effective, LEVEL_MIN } from '../services/level.js';
 import { Button } from './ui.js';
@@ -70,6 +70,7 @@ export function OutputPanel() {
       <span class="lvl" data-testid="output-band-level">${b.checked ? html`<span class="num">${num(b.levelDbfs, 1)}</span><span class="unit"> dBFS RMS</span>${b.ramp ? html` <span class="dim small lvl-extra">→ ${num(b.ramp.toDbfs, 0)}</span>` : b.perOut.length > 1 ? html` <span class="dim small lvl-max lvl-extra">max</span>` : null}${b.stepText ? html` <span class="dim small lvl-extra">(${b.stepText})</span>` : null}`
         : html`<span class="num">—</span><span class="dim small"> between steps</span>`}</span>
       <span class="dim small cap-sep" data-tip="term.hard-cap" tabindex="0">cap <span class="num">${num(g.capDbfs, 0)}</span></span>
+      ${a.checked && a.checked.chainAttestation ? html`<span class="dim small" data-testid="output-band-attest" data-tip="term.chain-attestation" tabindex="0">started ${hhmm(p ? new Date(p.startedAt) : new Date())} · chain checked by ${a.checked.chainAttestation.source === 'operator' ? 'you' : 'the test rig'}</span>` : null}
       ${p ? html`<span class="bar" aria-hidden="true"><span style=${`width:${(100 * el / p.durationS).toFixed(1)}%`}></span></span>
       <span class="num clock">${clock(el)} / ${clock(p.durationS)}</span>` : null}
     </div>`;

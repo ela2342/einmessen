@@ -657,3 +657,8 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 .dash-progress > span { display: block; height: 100%; background: var(--live); }
 .guide .guide-scenario { display: inline-flex; align-items: center; gap: 4px; flex: none; }
 @media (max-width: 1023px) { .guide .guide-scenario .dim { display: none; } }
+
+/* D-056 (b) operator chain check next to a start above −35 dBFS (ux-spec §5.6) */
+.chain-check { display: inline-flex; align-items: center; gap: var(--sp-1); margin-left: var(--sp-2); }
+.chain-check.ok { color: var(--ok); }
+.chain-pause { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); background: var(--warn-bg); border-bottom: 1px solid var(--warn); }
