@@ -46,6 +46,8 @@ test('GOAL (2) wiring: micCheckText from the engine shape (dB(A) only with a cal
   assert.equal(micCheckText({ roomSplDb: 17.6, source: 'uncalibrated' }), null, 'no dB(A) without the cal');
   assert.equal(micCheckFlagged({ lowByDb: 11 }), false, 'a reading alone is not a warning');
   assert.equal(micCheckFlagged({ lowByDb: 11, warning: 'mic-implausibly-quiet' }), true);
+  assert.equal(micCheckFlagged({ roomDbfs: -97, plausible: false, source: 'uncalibrated' }), true, 'worker-engine shape');
+  assert.equal(micCheckFlagged({ roomDbfs: -60, plausible: true }), false);
   assert.match(ladderWarningText('mic-implausibly-quiet', [], { lowByDb: 13 }), /about 13 dB too low/);
   assert.match(ladderWarningText('mic-implausibly-quiet', [], null), /^! The mic seems to read too low: .*tightens its mic safety limits/);
 });

@@ -550,5 +550,5 @@ export function ladderStopText(ch, { capDbfs = null } = {}) {
 
 /** the engine flags the check (worker-engine: warning code 'mic-implausibly-quiet'); a plain reading is never a warning. */
 export function micCheckFlagged(mc) {
-  return !!mc && (mc.implausible === true || mc.code === 'mic-implausibly-quiet' || mc.warning === 'mic-implausibly-quiet' || (Array.isArray(mc.warnings) && mc.warnings.includes('mic-implausibly-quiet')));
+  return !!mc && (mc.plausible === false || mc.implausible === true || mc.code === 'mic-implausibly-quiet' || mc.warning === 'mic-implausibly-quiet' || (Array.isArray(mc.warnings) && mc.warnings.includes('mic-implausibly-quiet')));
 }
