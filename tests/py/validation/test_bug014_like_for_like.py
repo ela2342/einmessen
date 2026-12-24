@@ -31,7 +31,7 @@ class LikeForLike(unittest.TestCase):
             mapping[it["key"]], mapping[it["key"] + "_t0"] = cls.irs[it["key"]], np.array(it["t0"])
         ed = R.ed()
         ms = ed.import_npz(mapping, session_id="qe-bug014")
-        p = ed.preset("dj"); p["micCalId"] = None; p["allowUncalibrated"] = True
+        p = R.reference_preset("dj"); p["micCalId"] = None; p["allowUncalibrated"] = True
         cls.res = ed.design(ms, p, None)
         cls.fl = np.asarray(cls.res["grid"]["f"], dtype=float)
         D = oracle()

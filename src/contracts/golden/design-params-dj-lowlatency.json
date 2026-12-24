@@ -6,23 +6,6 @@
   "golden-m1",
   "golden-m2"
  ],
- "channels": [
-  {
-   "out": 0,
-   "role": "L",
-   "kind": "main"
-  },
-  {
-   "out": 1,
-   "role": "R",
-   "kind": "main"
-  },
-  {
-   "out": 2,
-   "role": "Sub",
-   "kind": "sub"
-  }
- ],
  "fft": {
   "n": 262144
  },
@@ -71,50 +54,25 @@
   "percentile": 10,
   "dipThresholdDb": 3,
   "dipMedianWindowOct": 1,
-  "bandsHz": {
-   "main": [
-    250,
-    10000
-   ],
-   "sub": [
-    32,
-    180
-   ]
-  },
+  "bandsHz": {},
   "common": true
  },
  "correction": {
-  "bandsHz": {
-   "main": [
-    150,
-    12000
-   ],
-   "sub": [
-    30,
-    250
-   ]
-  },
+  "bandsHz": {},
   "outsideBand": "hold",
   "boxcarPoints": 9,
   "boxcarPad": "edge",
   "phase": "minimum"
  },
  "crossover": {
-  "type": "lr",
-  "order": 4,
-  "fcHz": 200,
   "phase": "zero"
  },
  "subHighpass": {
-  "fcHz": 22,
-  "order": 8,
   "phase": "minimum"
  },
  "phaseCorrection": {
   "enabled": false,
-  "rolloffTopHz": 38,
   "rolloffFadeHz": 3,
-  "fitLoHz": 27,
   "slopeDbPerOct": 40,
   "floorDb": -60,
   "appliesTo": "all",
@@ -122,10 +80,6 @@
   "modelOverride": null
  },
  "alignment": {
-  "bandHz": [
-   90,
-   400
-  ],
   "smoothingOct": 0.041666666666666664,
   "delayRangeMs": [
    -10,

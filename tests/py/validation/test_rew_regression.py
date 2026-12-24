@@ -7,7 +7,7 @@ Deliberately independent of worker-design's tests (tests/py/unit):
   - cut-only is checked by our own zero-padded DFT over 0 Hz–24 kHz on the float32 taps;
   - cal "exactly once" is proven by showing that 0x and 2x cal give measurable differences.
 """
-import functools, json, unittest
+import functools, json, os, unittest
 import numpy as np
 import helpers
 
@@ -18,6 +18,26 @@ VARIANTS = {"EA": "dj", "EA0": "dj-lowlatency"}   # D-023 preset names
 def ed():
     import einmessen_design
     return einmessen_design
+
+
+REFERENCE_PARAMS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "unit", "rew_reference_params.json")
+
+
+def _merge(base, over):
+    out = dict(base)
+    for k, v in over.items():
+        if not k.startswith("_"):
+            out[k] = _merge(base[k], v) if isinstance(v, dict) and isinstance(base.get(k), dict) else v
+    return out
+
+
+def reference_preset(name):
+    """A preset with the rew-api reference parameter set overlaid (tests/py/unit/rew_reference_params.json, test data only): since BUG-081 /
+    D-065 the product presets carry no rig values (CLAUDE.md)."""
+    import copy
+    with open(REFERENCE_PARAMS, encoding="utf-8") as fh:
+        prof = json.load(fh)
+    return copy.deepcopy(_merge(ed().preset(name), prof))
 
 
 @functools.lru_cache(maxsize=None)
@@ -55,7 +75,7 @@ def select_cal(p, factor):
 
 
 def params(variant, cal_factor=1.0):
-    p = select_cal(ed().preset(VARIANTS[variant]), cal_factor)
+    p = select_cal(reference_preset(VARIANTS[variant]), cal_factor)
     p["phaseCorrection"]["modelSource"] = "override"
     p["phaseCorrection"]["modelOverride"] = rolloff(cal_factor)
     return p
@@ -64,7 +84,7 @@ def params(variant, cal_factor=1.0):
 @functools.lru_cache(maxsize=None)
 def rolloff(cal_factor=1.0):
     c = None if cal_factor == 0 else cal(cal_factor)
-    return ed().rolloff_model(list(measurements("old")), select_cal(ed().preset("dj"), cal_factor), c)
+    return ed().rolloff_model(list(measurements("old")), select_cal(reference_preset("dj"), cal_factor), c)
 
 
 @functools.lru_cache(maxsize=None)

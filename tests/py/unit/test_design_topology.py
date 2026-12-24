@@ -26,7 +26,7 @@ def resolve_phases(t, preset):
     """What the UI's resolver does (architecture §11.2, amendment 1 revised): write the variant's phases into the
     edges (crossover.phase → crossover edges, subHighpass.phase → protect-hp edges)."""
     t = copy.deepcopy(t)
-    p = ed.preset(preset)
+    p = c.reference_preset(preset)
     for e in t["edges"]:
         if e["kind"] == "crossover":
             e["phase"] = p["crossover"]["phase"]
@@ -96,7 +96,7 @@ class Plan(unittest.TestCase):
                          [("drv-sub", [("in-L", "drv-tops-l", "xo-200"), ("in-R", "drv-tops-r", "xo-200")])])
 
     def test_legacy_equivalent(self):
-        t = topology.from_legacy(ed.preset("dj"))
+        t = topology.from_legacy(c.reference_preset("dj"))
         self.assertEqual([r["input"] + ">" + r["driver"] for r in t["routes"]], ["L>L", "R>R", "L>Sub", "R>Sub"])
 
     def test_three_way_and_two_components(self):
@@ -125,7 +125,7 @@ class SimCases(unittest.TestCase):
         cls.tr = tr
 
     def base(self):
-        p = ed.preset("dj-lowlatency")
+        p = c.reference_preset("dj-lowlatency")
         p["allowUncalibrated"] = True
         p["phaseCorrection"]["modelSource"] = "self"
         return p
@@ -192,17 +192,17 @@ class SimCases(unittest.TestCase):
                                        dr=OWNER_BANDS[which]["drv-tops-r"])
         res = ed.design(self.tr.room(48000), p, None)
         self.assertIsNone(res["alignment"])
-        self.assertEqual(len(res["level"]["components"]), 2)                # L and R are independent components
+        self.assertEqual(len(res["level"]["components"]), 1)                # no edges: ONE component (D-065, AE)
         self.assertEqual(res["routing"]["summing"], [])
         self.assertTrue(res["checks"]["cutOnlyPass"])
 
     def test_live_offset_per_component(self):
         t = resolve_phases(owner_topology("EA"), "live")
-        p = ed.preset("live"); p["allowUncalibrated"] = True; p["topology"] = t
+        p = c.reference_preset("live"); p["allowUncalibrated"] = True; p["topology"] = t
         for which in ("correction", "level"):
             p[which]["bandsHz"] = dict(p[which]["bandsHz"], **OWNER_BANDS[which])
         res = ed.design(self.tr.room(48000), p, None)
-        legacy = ed.design(self.tr.room(48000), dict(ed.preset("live"), allowUncalibrated=True), None)
+        legacy = ed.design(self.tr.room(48000), dict(c.reference_preset("live"), allowUncalibrated=True), None)
         for fa, fb in zip(res["filters"], legacy["filters"]):
             np.testing.assert_array_equal(fa["taps"], fb["taps"])
             self.assertEqual(fa["extraDelaySamples"], fb["extraDelaySamples"])
@@ -214,7 +214,7 @@ class ArchitectRules(unittest.TestCase):
 
     def test_topology_as_given_with_guards(self):
         from einmessen_design.topology import resolve
-        p = ed.preset("live"); p["topology"] = owner_topology("EA")       # edges zero-phase, variant minimum
+        p = c.reference_preset("live"); p["topology"] = owner_topology("EA")       # edges zero-phase, variant minimum
         plan = resolve(p)
         self.assertEqual({e["id"]: e["phase"] for e in plan.edges.values()}, {"xo-200": "zero", "hp-22": "zero"})
         self.assertEqual(sorted(w.split(":")[0] for w in plan.warnings), ["phase-mismatch", "phase-mismatch"])
@@ -352,7 +352,7 @@ class HfAlignment(unittest.TestCase):
              "edges": [{"id": "x", "kind": "crossover", "fcHz": 2500, "type": "lr", "order": 4, "phase": "zero"}],
              "routes": [{"input": "A", "driver": "lo", "gainDb": 0}, {"input": "A", "driver": "hi", "gainDb": 0}],
              "timingRefDriver": "lo"}
-        p = ed.preset("dj-lowlatency"); p["allowUncalibrated"] = True; p["topology"] = t
+        p = c.reference_preset("dj-lowlatency"); p["allowUncalibrated"] = True; p["topology"] = t
         p["phaseCorrection"]["modelSource"] = "self"
         for which in ("correction", "level"):
             p[which]["bandsHz"] = dict(p[which]["bandsHz"], lo=[150, 3000], hi=[2000, 12000])
@@ -371,7 +371,7 @@ class ApValidation(unittest.TestCase):
 
     def run_self(self, which):
         c.require(c.NEW_NPZ, c.OLD_NPZ, c.CAL)
-        return ed.design(list(c.measurements(which)), c.with_cal_params(ed.preset("dj")), c.cal())
+        return ed.design(list(c.measurements(which)), c.with_cal_params(c.reference_preset("dj")), c.cal())
 
     def test_old_seat_passes_slope_48(self):
         r = self.run_self("old")
@@ -385,7 +385,7 @@ class ApValidation(unittest.TestCase):
         """Consistency with METHOD §8 (30–38 Hz): 48/56 near-equal → lowest 48 − 8 = 40, METHOD's choice."""
         dm = sys.modules["einmessen_design.design"]
         c.require(c.OLD_NPZ, c.CAL)
-        p = c.with_cal_params(ed.preset("dj"))
+        p = c.with_cal_params(c.reference_preset("dj"))
         a = dm.analyse(list(c.measurements("old")), p, c.cal())
         _, v = dm._validate_self_model(p, a, a["comps"][0], a["grid"], range_hz=(30, 38))
         self.assertTrue(v["validated"])
@@ -404,7 +404,7 @@ class ApValidation(unittest.TestCase):
         """Artificial case: measured GD scaled up so the steepest model fits best → slope-at-range-limit at 72."""
         dm = sys.modules["einmessen_design.design"]
         c.require(c.OLD_NPZ, c.CAL)
-        p = c.with_cal_params(ed.preset("dj"))
+        p = c.with_cal_params(c.reference_preset("dj"))
         a = dm.analyse(list(c.measurements("old")), p, c.cal())
         real = dm.predict.group_delay_ms
         dm.predict.group_delay_ms = lambda Z, fl: 3.0 * real(Z, fl)        # 3× the measured GD (beyond any model)
