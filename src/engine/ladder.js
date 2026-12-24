@@ -19,7 +19,7 @@
 
 import { pinkProgram, pinkSetProgram, SafetyError, envelopeDbAt, RAMP_FLOOR_DBFS, strictPreambleS, rampFrames } from './io/adapter.js';
 import { CaptureAssembler } from './io/capture-assembler.js';
-import { CAPTURE_LEAD_S } from './io/gate-constants.js';
+import { CAPTURE_LEAD_S, CAPTURE_CHUNK_FRAMES } from './io/gate-constants.js';
 import { bandPresence, identityDb, PRESENCE_WINDOW_S, IDENTITY_LOW_HZ, IDENTITY_HIGH_HZ } from './presence.js';
 import { rfft } from './dsp/fft.js';
 import { isVerifyReference, plausibilityRules, checkPlausibility, PLAUSIBILITY } from './verify.js';
@@ -459,9 +459,15 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
       if (why) { try { pb.stop(); } catch { /* stopped */ } cap.cancel(); }
     };
     let cap;
+    // AD HD-2: on the sim the clock waits for the checks (≤ one capture chunk + 0.1 s past the next frame a check needs);
+    // a real device has no pace() — there the checks keep up by themselves
+    // (Infinity once the stream has ended — a capture gap/late/cancel must never freeze the clock with the program still on)
+    let streamOver = false;
+    const unpace = adapter.pace?.(() => (why || streamOver ? Infinity : pb.startFrame + Math.max(nextCheck, early?.win?.[1] ?? 0) + CAPTURE_CHUNK_FRAMES + Math.round(0.1 * fs))) ?? (() => {});
     try { cap = streamCapture(adapter, pb.startFrame, N, check); }
-    catch (e) { pb.stop(); throw e; }
-    const [x, how] = await Promise.all([cap.done.catch((e) => e), pb.done]);
+    catch (e) { unpace(); pb.stop(); throw e; }
+    cap.done.then(() => { streamOver = true; }, () => { streamOver = true; });
+    const [x, how] = await Promise.all([cap.done.catch((e) => e), pb.done]).finally(unpace);
     if (early && !why) why = { code: 'early', lv: early.lv };          // the program ended before the held window (never expected)
     const lvNow = why?.lv ?? null;
     if (tripped) {

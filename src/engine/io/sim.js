@@ -330,9 +330,28 @@ export function createSimAdapter(opts = {}) {
   // whatever the load (the sim's speed× virtual time no longer turns main-thread work into lost lead).
   let clockCache = null;
   const nextTask = globalThis.setImmediate ?? ((f) => setTimeout(f, 0));
+  // AD HD-2 (sim only): a streaming consumer (the ladder's checks) may PACE the virtual clock — it never runs more than
+  // the consumer's lead ahead of what it has processed. A real AudioContext doesn't wait, but there the checks keep up
+  // (≈ 15 ms per 0.5 s); the sim's speed× clock under CPU load otherwise outran them by tens of virtual seconds (the
+  // early-stop decision arrived after the program had ended). Frozen, the clock re-bases so it never jumps afterwards.
+  let vBase = 0, wBase = 0, vLast = 0, frozenSince = null, frozenCap = null;
+  const PACE_MAX_FREEZE_MS = 2000;
+  const pacers = new Set();
   const nowFrame = () => {
     if (!open) return 0;
-    if (clockCache === null) { clockCache = Math.floor((Date.now() - t0Real) / 1000 * speed * fs); nextTask(() => { clockCache = null; }); }
+    if (clockCache === null) {
+      let v = vBase + (Date.now() - wBase) / 1000 * speed * fs;
+      if (pacers.size) {
+        let cap = Infinity; for (const p of pacers) { try { cap = Math.min(cap, p()); } catch { /* a broken pacer never stops the clock */ } }
+        // a pace is never a deadlock: frozen for > 2 s of real time without the consumer moving its cap → the clock runs on
+        if (v > cap && !(frozenSince !== null && Date.now() - frozenSince > PACE_MAX_FREEZE_MS && cap === frozenCap)) {
+          if (cap !== frozenCap) { frozenCap = cap; frozenSince = Date.now(); }
+          v = Math.max(cap, vLast); vBase = v; wBase = Date.now();
+        } else if (v <= cap) frozenSince = null;
+      }
+      vLast = Math.max(vLast, v);
+      clockCache = Math.floor(vLast); nextTask(() => { clockCache = null; });
+    }
     return clockCache;
   };
 
@@ -375,7 +394,7 @@ export function createSimAdapter(opts = {}) {
       if (!inp) throw new SafetyError('input-not-verified', `input ${inputId} not found`);
       const why = micInputAllowed(governor.policy, { id: inputId, label: inp.label }, { id: outputId, label: out.label });   // WD-2
       if (why) throw new SafetyError('input-not-allowed', why);
-      t0Real = Date.now();
+      t0Real = Date.now(); vBase = 0; wBase = t0Real; vLast = 0; frozenSince = null; frozenCap = null; pacers.clear();
       token = Object.freeze({ session: 'sim' });
       open = { out, inp, micChannel, deviceKey: `sim|${outputId}|${inputId}`, info: {
         sampleRate: fs, maxOutChannels: opts.maxOutChannels ?? 16, outputLabel: out.label, inputLabel: inp.label,
@@ -387,10 +406,12 @@ export function createSimAdapter(opts = {}) {
     async close() {
       adapter.closeProgrammeInput();
       adapter.stopAll(); governor.disarm('adapter-close'); token = null;
-      for (const stop of liveTimers) stop(); liveTimers.clear();
+      for (const stop of liveTimers) stop(); liveTimers.clear(); pacers.clear();
       open = null; emit('state', 'closed');
     },
     deviceKey() { return open?.deviceKey ?? null; },
+    /** Sim only (AD HD-2): pace the virtual clock — fn() → the frame it may reach at most; returns the unregister function. */
+    pace(fn) { pacers.add(fn); return () => pacers.delete(fn); },
 
     play(program, { startFrame, ladder } = {}) {
       if (!open) throw new SafetyError('not-open', 'adapter not open');

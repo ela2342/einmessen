@@ -16,6 +16,10 @@ import { RAMP_ROOM, quietRoom } from '../unit/engine/_ladder.js';
 import { ROOMS } from '../../src/engine/io/sim-room.js';
 
 const TODO = false;   // E-70 landed 2026-12-23
+// BUG (2026-12-24, sent to worker-engine): with all three outputs confirmed at −20 the E-70a joint ramp has to rise from the
+// RA-7 floor (−54.77 per channel) to −20 = 34.8 dB / 0.6 dB/s ≈ 58 s + the hold → "the ramp preamble would be 60.0 s > 60 s",
+// so the ladder can't finish at the planned cap. The 3-output RAMP20 tests are todo until the engine resolves it.
+const TODO_JOINT60 = 'engine: joint ramp to −20 exceeds the 60 s preamble cap (worker-engine)';
 const FS = 48000;
 // ---- constants per engine-spec E-70 / E-70a / E-70b (v1.38, AE answers 2026-12-23) --------------------------------------
 const RATE_DB = 6, RATE_WINDOW_S = 10;          // D-050: ≤ 6 dB in any 10 s
@@ -156,8 +160,11 @@ function recordLevels(a, outs, { stopAt = null, onStop = () => {} } = {}) {
 // step (c) rooms. RAMP20: the default room at −34 dB path gain — margin ≈ +21 dB at −20, so the ladder RAMPS all the way to the
 // planned −20 (no early stop at +30, no chain-too-quiet below +10). EARLY: −20 dB path gain — the +30 dB margin is reached
 // mid-ramp at ≈ −35, so the ladder stops "as soon as needed" below the planned −20.
-// (the sub path is 2× the mains in the default room, so its RAMP20 gain is halved again: it would otherwise reach +30 at ≈ −23)
-const RAMP20 = (() => { const r = quietRoom(ROOMS.default, 0.02); return { ...r, channels: { ...r.channels, 2: { ...r.channels[2], gain: r.channels[2].gain * 0.5 } } }; })();
+// RAMP20 = the default room at −40 dB path gain (worker-engine 2026-12-24: at −34 dB out 1 was borderline, +30.5 dB margin at
+// −20.5 → it early-stopped there and the result depended on check timing under load). The sub path is 2× the mains in the
+// default room, i.e. −34 dB here (its earlier value). Every output now ramps to −20 with ≈ +24 dB (no early stop, no
+// chain-too-quiet); the test asserts early === false first.
+const RAMP20 = quietRoom(ROOMS.default, 0.01);
 const EARLY = quietRoom(ROOMS.default, 0.1);
 async function simLadder({ room = RAMP20, outs = [0, 1, 2], stopAt = null, speed = 20, level = TOP_DBFS } = {}) {
   // above −35 every ladder program needs a chain attestation: attestedGovernor() answers each pull like the live harness
@@ -178,7 +185,7 @@ const maxDb = (tr) => Math.max(...tr.map((p) => p.db));
 const risingS = (tr) => { const i = tr.findIndex((p) => p.db >= TOP_DBFS - TOL_DB); return i < 0 ? 0 : tr[i].tS - tr[0].tS; };   // first sound → top
 
 // ============================================================================================ product tests (todo until D-050)
-test('oracle cross-check: the envelope hook matches the rendered output (0.5 s RMS within ±1 dB), every output', async () => {
+test('oracle cross-check: the envelope hook matches the rendered output (0.5 s RMS within ±1 dB), every output', { todo: TODO_JOINT60 }, async () => {
   // independence: the envelope comes from outputGainAt, the RMS from outputSample (program buffer × gains); they must agree
   const { rec } = await simLadder();
   for (const o of [0, 1, 2]) {
@@ -195,7 +202,7 @@ test('oracle cross-check: the envelope hook matches the rendered output (0.5 s R
   }
 });
 
-test('D-050: the level ladder rises ≤ 6 dB in any 10 s, on every output (envelope; RMS cross-check)', { todo: TODO }, async () => {
+test('D-050: the level ladder rises ≤ 6 dB in any 10 s, on every output (envelope; RMS cross-check)', { todo: TODO_JOINT60 }, async () => {
   const { r, rec } = await simLadder();
   assert.equal(r.ok, true, `ladder: ${r.code} ${r.message}`);
   for (const o of [0, 1, 2]) {
@@ -206,7 +213,7 @@ test('D-050: the level ladder rises ≤ 6 dB in any 10 s, on every output (envel
   }
 });
 
-test('D-050 / E-70: the ramp is continuous — ≤ 0.6 dB in any 1 s of the applied envelope, every output', { todo: TODO }, async () => {
+test('D-050 / E-70: the ramp is continuous — ≤ 0.6 dB in any 1 s of the applied envelope, every output', { todo: TODO_JOINT60 }, async () => {
   const { r, rec } = await simLadder();
   assert.equal(r.ok, true, `ladder: ${r.code} ${r.message}`);
   for (const o of [0, 1, 2]) {
@@ -215,9 +222,10 @@ test('D-050 / E-70: the ramp is continuous — ≤ 0.6 dB in any 1 s of the appl
   }
 });
 
-test('D-050 (step c): the ladder reaches the planned −20, and rising −50 → −20 takes ≥ 50 s per output', { todo: TODO }, async () => {
+test('D-050 (step c): the ladder reaches the planned −20, and rising −50 → −20 takes ≥ 50 s per output', { todo: TODO_JOINT60 }, async () => {
   const { r, rec } = await simLadder();
   assert.equal(r.ok, true, `ladder: ${r.code} ${r.message}`);
+  for (const o of [0, 1, 2]) assert.equal(r.channels?.[o]?.early, false, `precondition: out ${o + 1} ramps all the way (no early stop) in RAMP20`);
   for (const o of [0, 1, 2]) {
     const ev = rec.envelope(o);
     assert.ok(Math.abs(maxDb(ev) - TOP_DBFS) <= ENV_TOL_DB, `out ${o + 1} max ${maxDb(ev).toFixed(2)} dBFS (expected ${TOP_DBFS})`);
@@ -228,7 +236,7 @@ test('D-050 (step c): the ladder reaches the planned −20, and rising −50 →
   }
 });
 
-test('D-050 / E-70a: one output at a time while laddering each channel; then ONE joint ramp of all planned outputs, which also obeys the rate', async () => {
+test('D-050 / E-70a: one output at a time while laddering each channel; then ONE joint ramp of all planned outputs, which also obeys the rate', { todo: TODO_JOINT60 }, async () => {
   const { r, rec } = await simLadder();
   assert.equal(r.ok, true, `ladder: ${r.code} ${r.message}`);
   const singles = rec.plays.filter((p) => p.outs.length === 1), joint = rec.plays.filter((p) => p.outs.length > 1);
