@@ -337,7 +337,7 @@ export function levelAboveConfirmedText({ levelDbfs, driver, confirmedDbfs, marg
 /**
  * AE (QE Q1, step (c)): after a ladder that stopped below the planned level, set each channel's confirmed level via trims.
  * common = min(max confirmed, min confirmed + 20) (trims are limited to 20 dB); trim_c = min(confirmed_c, the user's
- * current effective level) − common (≤ 0: a lower level the user set stays). A channel that plays below its confirmed
+ * current effective level) − common (≤ 0: a lower level the user set stays). All rounding floors to 0.1 dB (never louder). A channel that plays below its confirmed
  * level because of the 20 dB limit is listed in `below` ({ name, db }); if that costs a channel its last 10 dB of margin
  * above the room noise (margin_c − db < 10), `blocked` lists the speakers and nothing may start.
  * channels: [{ out, name, trimDb }], confirmed: { [out]: dBFS }, margin: { [out]: dB } (optional).
@@ -346,24 +346,25 @@ export function levelAboveConfirmedText({ levelDbfs, driver, confirmedDbfs, marg
 export function confirmedLevelProposal({ levelDbfs, channels, confirmed, margin = {} }) {
   const rows = (channels || []).filter((c) => Number.isFinite(confirmed?.[c.out]));
   if (!rows.length) return null;
+  // worker-engine: confirmed levels are arbitrary decimals (E-90 early stop) and the engine refuses anything above them
+  // (1e-9 tolerance), so every rounding goes toward QUIETER: floor to 0.1 dB (as audio.setTrim, AD RT-6)
+  const down = (v) => Math.floor(v * 10 + 1e-9) / 10;
   const hi = Math.max(...rows.map((c) => confirmed[c.out])), lo = Math.min(...rows.map((c) => confirmed[c.out]));
-  const common = Math.min(hi, lo + 20);
-  const r1 = (v) => Math.round(v * 10) / 10;
+  const common = down(Math.min(hi, lo + 20));
   const trims = {}, below = [], kept = [], lines = [];
   for (const c of rows) {
     const eff = levelDbfs + Math.max(-20, Math.min(0, c.trimDb || 0));
     const want = Math.min(confirmed[c.out], eff);
     if (eff < confirmed[c.out] - 1e-9) kept.push(c.name);
-    const t = Math.max(-20, Math.min(0, want - common));
-    trims[c.out] = r1(t);
+    trims[c.out] = Math.max(-20, Math.min(0, down(want - common)));
     const plays = common + trims[c.out];
     const db = confirmed[c.out] - plays;
-    if (want === confirmed[c.out] && db > 0.05) below.push({ name: c.name, out: c.out, db: r1(db) });
-    lines.push({ out: c.out, name: c.name, levelDbfs: r1(plays) });
+    if (want === confirmed[c.out] && db > 0.25) below.push({ name: c.name, out: c.out, db: Math.round(db * 10) / 10 });   // > rounding (≤ 0.2 dB)
+    lines.push({ out: c.out, name: c.name, levelDbfs: Math.round(plays * 10) / 10 });
   }
   const blocked = below.filter((b) => Number.isFinite(margin[b.out]) && margin[b.out] - b.db < 10).map((b) => b.name);
   const changed = Math.abs(common - levelDbfs) > 1e-9 || rows.some((c) => Math.abs(trims[c.out] - (c.trimDb || 0)) > 1e-9);
-  return { levelDbfs: r1(common), trims, changed, below, blocked, kept, lines };
+  return { levelDbfs: common, trims, changed, below, blocked, kept, lines };
 }
 
 /** ux-spec v1.65 §5.6 texts for confirmedLevelProposal (p) with confirmed { out: dBFS } and margin { out: dB } (optional). */

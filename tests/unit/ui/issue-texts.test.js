@@ -90,3 +90,16 @@ test('ux-spec v1.65 §5.6: notes and block text for the 20 dB trim limit', async
   assert.equal(confirmedLevelNotes(b, { channels, confirmed }).block, '✕ The speakers differ by more than 20 dB at the mic (L −70.0, R −44.0, Sub −44.0 dBFS), so R would be less than 10 dB above the room noise. Check the levels and gains in the chain, then repeat the level ladder.');
   assert.doesNotMatch(confirmedLevelNotes(r, { channels, confirmed }).notes[0], /room noise/, 'no margin → last sentence dropped');
 });
+
+test('confirmedLevelProposal never plays a channel above its confirmed level (rounding floors, worker-engine)', async () => {
+  const { confirmedLevelProposal } = await import('../../../src/ui/services/ladder.js');
+  const eff = (p, c) => p.levelDbfs + p.trims[c];
+  const a = confirmedLevelProposal({ levelDbfs: -35, channels: [{ out: 0, name: 'L', trimDb: 0 }, { out: 1, name: 'Sub', trimDb: 0 }], confirmed: { 0: -35.04, 1: -41.23 } });
+  assert.ok(a.levelDbfs <= -35.04 && eff(a, 0) <= -35.04 + 1e-9 && eff(a, 1) <= -41.23 + 1e-9, JSON.stringify(a));
+  for (let i = 0; i < 500; i++) {   // random decimals: nothing ever above its confirmed level, the trims ≤ 0 and ≥ −20
+    const conf = { 0: -30 - Math.random() * 30, 1: -30 - Math.random() * 30, 2: -30 - Math.random() * 30 };
+    const ch = [0, 1, 2].map((o) => ({ out: o, name: `c${o}`, trimDb: -Math.floor(Math.random() * 100) / 10 }));
+    const p = confirmedLevelProposal({ levelDbfs: -20 - Math.random() * 20, channels: ch, confirmed: conf });
+    for (const o of [0, 1, 2]) { assert.ok(eff(p, o) <= conf[o] + 1e-9, `out ${o}: ${eff(p, o)} > ${conf[o]}`); assert.ok(p.trims[o] <= 0 && p.trims[o] >= -20); }
+  }
+});
