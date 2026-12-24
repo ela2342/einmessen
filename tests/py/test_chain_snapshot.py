@@ -48,20 +48,43 @@ if __name__ == "__main__":
 
 
 class FakeReaper:
-    """Canned read-only REAPER: one track, one FX, one monitoring FX. Enforces the whitelist like the real client."""
+    """Canned read-only REAPER: three tracks with record inputs BlackHole 1/2/3, each with one HW out to USBStreamer 1/2/3
+    (diagonal routing, SAFE-2), one FX each, one monitoring FX on the master. Enforces the whitelist like the real client."""
+    IN = [f"ADAT INPUT {k} (USBStreamer )" for k in range(1, 9)] + [f"Input {k} (BlackHole 16ch)" for k in range(1, 17)]
+    OUT = [f"ADAT OUTPUT {k} (USBStreamer )" for k in range(1, 9)] + [f"Output {k} (BlackHole 16ch)" for k in range(1, 17)]
+
     def __init__(self, chunk="<TRACK\nNAME x\n<VST FILELDR 1\n>\n>", ok=True, play=0, vol=0.5):
         self.chunk, self.ok, self.play, self.vol, self.calls = chunk, ok, play, vol, []
+
+    @staticmethod
+    def _idx(tr):
+        return None if tr == "(MediaTrack*)0xm" else int(tr.rsplit("x", 1)[1])
 
     def call(self, name, *args):
         cs.check_name(name); self.calls.append((name, args))
         if name == "GetTrackStateChunk": return [self.ok, args[0], self.chunk, args[2], args[3]]
         if name == "GetTrackName": return [True, args[0], "Tops", 512]
-        if name == "GetMediaTrackInfo_Value": return self.vol if args[1] == "D_VOL" else 0.0
+        if name == "GetMediaTrackInfo_Value":
+            i = self._idx(args[0])
+            if args[1] == "D_VOL": return self.vol
+            if args[1] == "I_RECINPUT": return -1.0 if i is None else float(8 + i)      # BlackHole channel i+1 (REAPER input 8+i)
+            if args[1] == "I_NCHAN": return 1.0
+            if args[1] in ("D_DUALPANL", "D_DUALPANR"): return -1.0 if args[1] == "D_DUALPANL" else 1.0   # REAPER's neutral
+            return 0.0
+        if name == "GetTrackSendInfo_Value":
+            return {"D_VOL": 1.0, "I_DSTCHAN": float(1024 | self._idx(args[0]))}.get(args[3], 0.0)   # mono HW out → USBStreamer i+1
         if name == "GetPlayState": return self.play
         if name == "GetAudioDeviceInfo": return [True, args[0], "dev", 512]
-        if name in ("CountTracks", "TrackFX_GetCount", "TrackFX_GetRecCount"): return 1
-        if name in ("GetTrackNumSends", "TrackFX_GetNumParams"): return 1 if name == "TrackFX_GetNumParams" else 0
-        if name in ("GetTrack", "GetMasterTrack"): return "(MediaTrack*)0x1"
+        if name == "CountTracks": return 3
+        if name in ("TrackFX_GetCount", "TrackFX_GetRecCount"): return 1
+        if name == "TrackFX_GetNumParams": return 1
+        if name == "GetTrackNumSends": return 1 if args[1] == 1 and self._idx(args[0]) is not None else 0
+        if name == "GetTrack": return f"(MediaTrack*)0x{args[1]}"
+        if name == "GetMasterTrack": return "(MediaTrack*)0xm"
+        if name == "GetNumAudioInputs": return len(self.IN)
+        if name == "GetNumAudioOutputs": return len(self.OUT)
+        if name == "GetInputChannelName": return self.IN[args[0]]
+        if name == "GetOutputChannelName": return self.OUT[args[0]]
         if name == "TrackFX_GetFXName": return [True, args[0], args[1], f"fx{args[1]}", 512]
         if name in ("TrackFX_GetParamName", "TrackFX_GetFormattedParamValue"): return [True, args[0], args[1], args[2], "p", 256]
         if name in ("TrackFX_GetEnabled", "TrackFX_GetOffline"): return False
@@ -72,7 +95,22 @@ class FakeReaper:
     def close(self): pass
 
 
+class _Switch:
+    """A fake whose target can be swapped between runs (reference with one REAPER state, check with another)."""
+    def __init__(self, holder): self.h = holder
+    def call(self, name, *args): return self.h["f"].call(name, *args)
+    def close(self): pass
+
+
 class Snapshot(unittest.TestCase):
+    def assertNoGo(self, code, msg=""):
+        """No attestation: either no file, or (AD §57) a NO-GO reason file with exactly this code and nothing GO-shaped."""
+        if not os.path.exists(self.go_file):
+            return
+        f = helpers.read_json(self.go_file)
+        self.assertEqual((f.get("verdict"), f.get("reasons")), ("NO-GO", [code]), msg)
+        self.assertEqual(set(f), {"source", "verdict", "reasons", "takenAt"}, msg)
+
     def run_main(self, fake, *argv, approved="match"):
         """approved: 'match' = the owner constant equals the reference file's sha; None = constant unset; a str = that sha.
         GO_FILE/LOCK_FILE are redirected into the temp dir: a test never writes the real tests/live/out/."""
@@ -122,11 +160,129 @@ class Snapshot(unittest.TestCase):
             self.assertEqual(len(att["nonce"]), 32); self.assertEqual(len(att["snapshotSha"]), 64)
         self.assertNotEqual(seen[0]["nonce"], seen[1]["nonce"], "single use: a new nonce per check")
 
+    def test_go_carries_the_reference_chain_gain_as_cross_check(self):
+        seen = []
+        codes, _ = self.run_main(FakeReaper(), "--reference", "--check", lambda _: seen.append(helpers.read_json(self.go_file)))
+        self.assertEqual(codes, [0, 0])
+        g = seen[0]["chainGainDbByOut"]
+        k = cs.chain_gain.a_dac_db() + cs.chain_gain.a_amp_db()
+        self.assertEqual(set(g), {"0", "1", "2"})
+        for v in g.values():
+            self.assertAlmostEqual(v, round(k + 20 * __import__("math").log10(0.5), 2), places=2)
+
+    def test_light_check_sees_a_reroute(self):
+        # AD §56 RD-1: the Sub's HW out moved onto USBStreamer 1 (the tops) mid-session → the next LIGHT check is a NO-GO
+        class Moved(FakeReaper):
+            moved = False
+            def call(self, name, *args):
+                if self.moved and name == "GetTrackSendInfo_Value" and args[3] == "I_DSTCHAN" and self._idx(args[0]) == 2:
+                    cs.check_name(name); return float(1024 | 0)
+                return super().call(name, *args)
+        def move(f): f.moved = True
+        codes, _ = self.run_main(Moved(), "--reference", "--check --light", move, "--check --light")
+        self.assertEqual(codes, [0, 0, 1], "light GO before the move, light NO-GO after it")
+        self.assertNoGo("chain-differs-from-reference", "the light NO-GO replaced the attestation")
+
+    def test_light_check_sees_rec_arm_monitor_and_panmode(self):
+        # AD §58 RD-2/RD-3: a track armed / monitored / its pan mode changed mid-session → the next LIGHT check is a NO-GO
+        for field in ("I_RECARM", "I_RECMON", "I_PANMODE"):
+            class Flip(FakeReaper):
+                flipped = False
+                def call(self, name, *args):
+                    if self.flipped and name == "GetMediaTrackInfo_Value" and args[1] == field and self._idx(args[0]) == 1:
+                        cs.check_name(name); return 1.0
+                    return super().call(name, *args)
+            def flip(f): f.flipped = True
+            codes, _ = self.run_main(Flip(), "--reference", "--check --light", flip, "--check --light")
+            self.assertEqual(codes, [0, 0, 1], f"{field}: light GO before, NO-GO after")
+            f = helpers.read_json(self.go_file)
+            self.assertEqual((f["verdict"], f["reasons"]), ("NO-GO", ["chain-differs-from-reference"]), field)
+
+    def test_every_nogo_path_writes_its_code(self):
+        # AD §57 NG-5 (i): each NO-GO exit writes {source, verdict 'NO-GO', reasons, takenAt} with the right code, nothing else (NG-2)
+        class Playing(FakeReaper):
+            def __init__(self): super().__init__(play=1)
+        class Broken(FakeReaper):
+            def call(self, name, *args):
+                if name == "GetPlayState": raise ConnectionError("gone")
+                return super().call(name, *args)
+        class Moved(FakeReaper):
+            moved = False
+            def call(self, name, *args):
+                if self.moved and name == "GetMediaTrackInfo_Value" and args[1] == "D_VOL": cs.check_name(name); return 0.9
+                return super().call(name, *args)
+        class AllToOne(FakeReaper):
+            def call(self, name, *args):
+                if name == "GetTrackSendInfo_Value" and args[3] == "I_DSTCHAN": cs.check_name(name); return float(1024)
+                return super().call(name, *args)
+        def move(f): f.moved = True
+        cases = [
+            ("no reference", FakeReaper(), ["--check"], {}, "no-reference"),
+            ("not stopped", Playing(), ["--check"], {"ref": FakeReaper()}, "chain-not-stopped"),
+            ("unreadable", Broken(), ["--check"], {"ref": FakeReaper()}, "chain-unreadable"),
+            ("differs", Moved(), ["--reference", move, "--check"], {}, "chain-differs-from-reference"),
+            ("not diagonal", AllToOne(), ["--reference", "--check"], {}, "chain-routing-not-diagonal"),
+            ("constant unset", FakeReaper(), ["--reference", "--check"], {"approved": None}, "reference-not-approved"),
+            ("constant mismatch", FakeReaper(), ["--reference", "--check"], {"approved": "0" * 64}, "reference-not-approved"),
+        ]
+        for name, fake, argv, kw, code in cases:
+            ref_fake = kw.pop("ref", None)
+            if ref_fake is not None:   # take the reference with a working fake, then check with the failing one
+                holder = {"f": ref_fake}
+                def swap(_, h=holder, f=fake): h["f"] = f
+                old = cs.ReadOnlyReaper
+                try:
+                    codes, _ = self.run_main(_Switch(holder), "--reference", swap, *argv, **kw)
+                finally:
+                    cs.ReadOnlyReaper = old
+            else:
+                codes, _ = self.run_main(fake, *argv, **kw)
+            self.assertNotEqual(codes[-1], 0, name)
+            f = helpers.read_json(self.go_file)
+            self.assertEqual(set(f), {"source", "verdict", "reasons", "takenAt"}, f"{name}: NG-2 shape {f}")
+            self.assertEqual((f["source"], f["verdict"], f["reasons"]), ("chain-check", "NO-GO", [code]), name)
+            self.assertIn(code, cs.NOGO_CODES)
+
+    def test_failed_nogo_write_leaves_no_go_file(self):
+        # AD §57 NG-5 (ii): GO, then a NO-GO whose write fails → no file at all (fail closed), never the old GO
+        class Moved(FakeReaper):
+            moved = False
+            def call(self, name, *args):
+                if self.moved and name == "GetMediaTrackInfo_Value" and args[1] == "D_VOL": cs.check_name(name); return 0.9
+                return super().call(name, *args)
+        real_replace = os.replace
+        def move_and_break(f):
+            f.moved = True
+            def bad(src, dst):
+                with open(src, encoding="utf-8") as fh:
+                    nogo = "NO-GO" in fh.read()
+                if dst == self.go_file and nogo: raise OSError("disk full")
+                return real_replace(src, dst)
+            os.replace = bad
+        try:
+            codes, _ = self.run_main(Moved(), "--reference", "--check", lambda _: self.assertEqual(helpers.read_json(self.go_file)["verdict"], "GO"), move_and_break, "--check")
+        finally:
+            os.replace = real_replace
+        self.assertEqual(codes, [0, 0, 1])
+        self.assertFalse(os.path.exists(self.go_file), "the failed NO-GO write left no file (the GO is gone)")
+        self.assertEqual([n for n in os.listdir(os.path.dirname(self.go_file)) if n.endswith(".tmp")], [], "no tmp file left behind")
+        self.assertEqual(cs.write_nogo(["not-a-code"]), None, "an unknown code is never written")
+
+    def test_non_diagonal_routing_is_no_go(self):
+        class AllToOne(FakeReaper):
+            def call(self, name, *args):
+                if name == "GetTrackSendInfo_Value" and args[3] == "I_DSTCHAN":
+                    cs.check_name(name); return float(1024 | 0)                 # every track → USBStreamer 1
+                return super().call(name, *args)
+        codes, _ = self.run_main(AllToOne(), "--reference", "--check")
+        self.assertEqual(codes, [0, 1], "chain identical to the reference, but the routing is not diagonal → NO-GO")
+        self.assertNoGo("chain-routing-not-diagonal", "no attestation")
+
     def test_check_matches_but_constant_unset_or_wrong_writes_no_attestation(self):
         for approved in (None, "0" * 64):
             codes, _ = self.run_main(FakeReaper(), "--reference", "--check", approved=approved)
             self.assertEqual(codes, [0, 1], f"approved={approved}: the chain matches, but there is no attestation")
-            self.assertFalse(os.path.exists(self.go_file), f"approved={approved}: no GO file")
+            self.assertNoGo("reference-not-approved", f"approved={approved}: no GO file")
 
     def test_light_check_writes_light_attestation_and_reads_no_chunk_or_params(self):
         import json
@@ -139,12 +295,14 @@ class Snapshot(unittest.TestCase):
                       "TrackFX_GetFormattedParamValue", "TrackFX_GetFXName"):
             self.assertNotIn(heavy, names, f"light check must not call {heavy} (AD §46 CW-1/CW-6)")
 
-    def test_nogo_removes_an_existing_attestation(self):
+    def test_nogo_replaces_an_existing_attestation(self):
         def louder(fk): fk.vol = 0.6
         def exists(_): self.assertTrue(os.path.exists(self.go_file))
         codes, _ = self.run_main(FakeReaper(), "--reference", "--check", exists, louder, "--check")
         self.assertEqual(codes, [0, 0, 1])
-        self.assertFalse(os.path.exists(self.go_file), "a NO-GO deletes the previous attestation")
+        f = helpers.read_json(self.go_file)   # AD §57: the NO-GO REPLACES the previous attestation with a reason file
+        self.assertEqual((f["verdict"], f["reasons"]), ("NO-GO", ["chain-differs-from-reference"]))
+        self.assertNotIn("nonce", f, "nothing GO-shaped survives")
 
     def test_reference_metadata_and_louder_is_nogo(self):
         import json

@@ -21,6 +21,9 @@ Exit codes: 0 = go (identical to reference), 1 = no-go (differences), 2 = can't 
 """
 import argparse, datetime, fcntl, fnmatch, hashlib, json, os, re, secrets, signal, socket, sys, time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import chain_gain   # noqa: E402  (pure: the AE's SAFE-2 chain-gain formula, no I/O)
+
 HOST, PORT = "127.0.0.1", 2306           # reapy server inside REAPER (rew-api scripts/reaper.py), never the web interface
 HERE = os.path.dirname(os.path.abspath(__file__))
 REFERENCE = os.path.join(HERE, "reference", "chain_reference.json")
@@ -32,7 +35,10 @@ GO_FILE = os.path.join(HERE, "out", "chain-go.json")
 # architect §3.1: the owner-approved reference hash is a constant in the engine (D-028; changes need an owner decision + AD
 # review). The attestation is written only if the reference file's sha256 equals it, so an edited reference never attests.
 POLICY_JS = os.path.join(os.path.dirname(os.path.dirname(HERE)), "src", "engine", "io", "safety-policy.js")
-WATCH_MAX_S = 20                                           # architect/AD: re-attest spacing during a live session
+# architect/AD: re-attest spacing during a live session. Budget (QE, measured 2026-12-24 on the owner's REAPER, 9 tracks): a
+# light check takes ≈ 9.3 s (with the RD-1/RD-2/RD-3 fields) and its GO carries the takenAt of its START; the engine re-reads
+# every ≤ 5 s and stops at > 30 s → period + 9.3 + 5 ≤ 30 → period ≤ 15.7 s. 12 s leaves ≈ 3.7 s margin (20 would miss it).
+WATCH_MAX_S = 12
 
 
 def approved_reference_sha():
@@ -50,6 +56,9 @@ READ_ONLY = frozenset({
     "GetPlayState", "GetAudioDeviceInfo", "TrackFX_GetRecCount",
     "TrackFX_GetCount", "TrackFX_GetFXName", "TrackFX_GetEnabled", "TrackFX_GetOffline",
     "TrackFX_GetNumParams", "TrackFX_GetParamName", "TrackFX_GetParamNormalized", "TrackFX_GetFormattedParamValue",
+    # SAFE-2 chain gain / diagonal routing (AE + architect 2026-12-24): which REAPER channel index is which device channel.
+    # Pure getters. ADDED PENDING AD REVIEW (requested 2026-12-24) — not committed before it.
+    "GetNumAudioInputs", "GetNumAudioOutputs", "GetInputChannelName", "GetOutputChannelName",
 })
 MONITOR_FX = 0x1000000                   # TrackFX_* index offset for monitoring FX (master only; not in the project chunk)
 AUDIO_INFO = ("IDENT_IN", "IDENT_OUT", "SRATE", "BSIZE", "MODE")
@@ -134,7 +143,7 @@ class Unreadable(Exception):
 def track_snapshot(r, tr, master=False, light=False):
     t = {"name": _out(r.call("GetTrackName", tr, "", 512), 2)}
     for k in ("D_VOL", "D_PAN", "B_MUTE", "B_PHASE", "I_SOLO", "I_FXEN", "I_NCHAN", "B_MAINSEND", "C_MAINSEND_OFFS",
-              "C_MAINSEND_NCH", "D_DUALPANL", "D_DUALPANR", "I_PANMODE", "I_RECINPUT", "I_RECARM", "I_RECMON"):
+              "C_MAINSEND_NCH", "D_DUALPANL", "D_DUALPANR", "I_PANMODE", "I_RECINPUT", "I_RECARM", "I_RECMON", "I_FOLDERDEPTH"):
         t[k] = r.call("GetMediaTrackInfo_Value", tr, k)
     routes = {}
     for cat, label in ((-1, "receives"), (0, "sends"), (1, "hwout")):
@@ -147,6 +156,8 @@ def track_snapshot(r, tr, master=False, light=False):
     t["fx"] = [fx_snapshot(r, tr, fx, light) for fx in range(int(r.call("TrackFX_GetCount", tr)))]
     if master:   # monitoring FX live on the master, outside the project chunk (AD G-1)
         t["monitorFx"] = [fx_snapshot(r, tr, MONITOR_FX + i, light) for i in range(int(r.call("TrackFX_GetRecCount", tr)))]
+    else:        # AD GN-2: a track's input (record) FX — same index offset, in the signal path of the record input
+        t["recFx"] = [fx_snapshot(r, tr, MONITOR_FX + i, light) for i in range(int(r.call("TrackFX_GetRecCount", tr)))]
     if light:    # AD §46 CW-1: no chunk read while einmessen plays (plugin serialisation → CPU spike → dropouts)
         return t
     res = r.call("GetTrackStateChunk", tr, "", CHUNK_MAX, False)
@@ -158,14 +169,25 @@ def track_snapshot(r, tr, master=False, light=False):
     # No separate FILELDR field (AD, challenges.md §13, option a): the ReaVerb state is encoded in the chunk, so a text search
     # finds nothing; ReaVerb changes are caught by chunkSha256 and fx[].enabled/params, fail-safe.
     t["chunkSha256"] = hashlib.sha256(chunk.encode()).hexdigest()
+    # SAFE-2 chain gain (AE 2026-12-24): the source track of every receive, from the chunk already read (no new API call)
+    t["auxRecvSrc"] = chain_gain.aux_recv_sources(chunk)
+    t["activeEnvelopes"] = chain_gain.active_envelopes(chunk)   # AD GN-3
     return t
 
 
 # AD §46 CW-6: the light set reads ONLY what changes level or path (≈ 100 round trips instead of ≈ 400): per track
 # D_VOL/B_MUTE/B_PHASE/I_FXEN, per FX enabled/offline (no names, no params), sends/receives/hw outs D_VOL/B_MUTE, master D_VOL,
 # monitoring-FX count + enabled, play state, the audio device. FX parameters stay with the full check (while silent).
-LIGHT_TRACK = ("D_VOL", "B_MUTE", "B_PHASE", "I_FXEN")
+# AD §56 RD-1: plus everything that changes the einmessen ROUTING (the diagonal-routing condition) or the gain bound (pan, GN-1):
+# a re-route mid-session (e.g. the Sub HW out moved onto the tops' channel) must NO-GO at the next light check
+LIGHT_TRACK = ("D_VOL", "B_MUTE", "B_PHASE", "I_FXEN", "D_PAN", "I_NCHAN", "I_RECINPUT", "B_MAINSEND", "C_MAINSEND_OFFS",
+               "C_MAINSEND_NCH", "I_FOLDERDEPTH",
+               "I_RECARM", "I_RECMON", "I_PANMODE")   # AD §58 RD-2: a 2nd BlackHole track armed/monitored doubles the signal; RD-3 pan law
 LIGHT_SEND = ("D_VOL", "B_MUTE")
+# the routing fields of a send are the same object seen from both ends (a track's send = the destination's receive), so the
+# light check reads them once, on the sending side and the HW outs (≈ 9.3 s measured → fits the 30 s follow-up budget, see WATCH_MAX_S)
+LIGHT_ROUTE = LIGHT_SEND + ("D_PAN", "B_MONO", "I_SENDMODE", "I_SRCCHAN", "I_DSTCHAN")
+LIGHT_FIELDS_BY_CAT = {"receives": LIGHT_SEND, "sends": LIGHT_ROUTE, "hwout": LIGHT_ROUTE}
 ROUTE_CATS = ((-1, "receives"), (0, "sends"), (1, "hwout"))
 
 
@@ -173,7 +195,9 @@ def light_track(r, tr):
     t = {k: r.call("GetMediaTrackInfo_Value", tr, k) for k in LIGHT_TRACK}
     t["fx"] = [{"enabled": bool(r.call("TrackFX_GetEnabled", tr, fx)), "offline": bool(r.call("TrackFX_GetOffline", tr, fx))}
                for fx in range(int(r.call("TrackFX_GetCount", tr)))]
-    t["routing"] = {label: [{k: r.call("GetTrackSendInfo_Value", tr, cat, i, k) for k in LIGHT_SEND}
+    t["recFx"] = [{"enabled": bool(r.call("TrackFX_GetEnabled", tr, MONITOR_FX + i)), "offline": bool(r.call("TrackFX_GetOffline", tr, MONITOR_FX + i))}
+                  for i in range(int(r.call("TrackFX_GetRecCount", tr)))]   # AD GN-2: input FX change the level too
+    t["routing"] = {label: [{k: r.call("GetTrackSendInfo_Value", tr, cat, i, k) for k in LIGHT_FIELDS_BY_CAT[label]}
                             for i in range(int(r.call("GetTrackNumSends", tr, cat)))] for cat, label in ROUTE_CATS}
     return t
 
@@ -194,17 +218,34 @@ def light_view(snap):
     def tr(t):
         return {**{k: t[k] for k in LIGHT_TRACK},
                 "fx": [{"enabled": fx["enabled"], "offline": fx["offline"]} for fx in t.get("fx", [])],
-                "routing": {label: [{k: x[k] for k in LIGHT_SEND} for x in t.get("routing", {}).get(label, [])] for _, label in ROUTE_CATS}}
+                "recFx": [{"enabled": fx["enabled"], "offline": fx["offline"]} for fx in t.get("recFx", [])],
+                "routing": {label: [{k: x[k] for k in LIGHT_FIELDS_BY_CAT[label]} for x in t.get("routing", {}).get(label, [])] for _, label in ROUTE_CATS}}
     m = snap["master"]
     return {"takenAt": snap.get("takenAt"), "playState": snap.get("playState"), "audioDevice": snap.get("audioDevice"),
             "master": {"D_VOL": m["D_VOL"], "monitorFx": [{"enabled": fx["enabled"]} for fx in m.get("monitorFx", [])]},
             "tracks": [tr(t) for t in snap["tracks"]]}
 
 
+def channel_names(r):
+    """REAPER's device channel names (inputs and outputs of the open device, e.g. the aggregate's BlackHole / USBStreamer
+    channels). Anything but a list of strings → Unreadable (no sound)."""
+    out = {}
+    for key, count, get in (("in", "GetNumAudioInputs", "GetInputChannelName"), ("out", "GetNumAudioOutputs", "GetOutputChannelName")):
+        n = r.call(count)
+        if not isinstance(n, int) or isinstance(n, bool) or not 0 <= n <= 1024:
+            raise Unreadable(f"{count} returned {n!r}")
+        names = [r.call(get, i) for i in range(n)]
+        if not all(isinstance(x, str) for x in names):
+            raise Unreadable(f"{get}: not a string")
+        out[key] = names
+    return out
+
+
 def snapshot(r, light=False):
     s = {"takenAt": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
          "reaper": r.call("GetAppVersion"), "playState": r.call("GetPlayState"),
          "audioDevice": {k: _out(r.call("GetAudioDeviceInfo", k, "", 512), 2) for k in AUDIO_INFO},
+         "channels": channel_names(r),
          "master": track_snapshot(r, r.call("GetMasterTrack", 0), master=True, light=light), "tracks": []}
     for i in range(int(r.call("CountTracks", 0))):
         s["tracks"].append(track_snapshot(r, r.call("GetTrack", 0, i), light=light))
@@ -244,13 +285,78 @@ def clear_go():
         pass
 
 
+# AD §57 NG-3: the closed list of NO-GO reason codes (= the engine's CHAIN_NOGO_CODES, src/engine/io/adapter.js; the selftest
+# checks both). The UI maps anything else to a generic "chain check failed (unknown reason)" — still NO-GO.
+NOGO_CODES = ("chain-routing-not-diagonal", "chain-routing-unknown", "chain-differs-from-reference", "chain-unreadable",
+              "chain-not-stopped", "no-reference", "reference-not-approved", "watch-stopped")
+
+
+def write_nogo(codes):
+    """AD §57: a NO-GO reason file instead of deleting chain-go.json. NG-1 single writer, tmp + os.replace, FAIL CLOSED (any
+    error → clear_go(), so a previous GO never survives); NG-2 shape {source, verdict 'NO-GO', reasons[≥1], takenAt} only (no
+    nonce/referenceSha/mode/chainGainDbByOut); NG-3 codes ⊆ NOGO_CODES; NG-4 every check overwrites."""
+    tmp = None
+    try:
+        codes = list(dict.fromkeys(codes))
+        if not codes or any(c not in NOGO_CODES for c in codes):
+            raise ValueError(f"NO-GO codes {codes!r} not in the closed list")
+        att = {"source": "chain-check", "verdict": "NO-GO", "reasons": codes,
+               "takenAt": datetime.datetime.now().astimezone().isoformat(timespec="seconds")}
+        os.makedirs(os.path.dirname(GO_FILE), exist_ok=True)
+        tmp = f"{GO_FILE}.{os.getpid()}.{secrets.token_hex(4)}.tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(att, fh)
+        os.replace(tmp, GO_FILE)
+        return att
+    except Exception as e:                                  # NG-1: fail closed
+        clear_go()
+        if tmp:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        print(f"note: NO-GO reason file not written ({type(e).__name__}: {e}); attestation removed instead")
+        return None
+
+
+def reference_gain(ref):
+    """SAFE-2 (architect §3.1, AE 2026-12-24): chainGainDbByOut of the reference snapshot → (gains | None, reason).
+    Owner-approved FX bounds come only from the reference file's approvedFxBoundsDb (recorded by hand with the owner's
+    approval, D-028; this script never writes it)."""
+    approved = {}
+    for e in ref.get("approvedFxBoundsDb", []) or []:
+        approved[(e.get("track"), e.get("fx"), e.get("name"))] = e.get("boundDb")
+    try:
+        return chain_gain.chain_gain_db_by_out(ref, approved_fx=approved), None
+    except chain_gain.CantCompute as e:
+        return None, str(e)
+
+
+def routing_report(ref):
+    """The einmessen → hardware-output routing matrix of the reference, for the live report (architect: report it to the team lead)."""
+    approved = {(e.get("track"), e.get("fx"), e.get("name")): e.get("boundDb") for e in ref.get("approvedFxBoundsDb", []) or []}
+    try:
+        m = chain_gain.routing_matrix(ref, approved)
+    except chain_gain.CantCompute as e:
+        return f"routing can't be traced: {e}"
+    return "\n".join(f"  einmessen out {c + 1} → " + (", ".join(f"{n} ({g:+.2f} dB)" for n, g in outs.items()) or "nothing")
+                     for c, outs in sorted(m.items())) or "  einmessen reaches no hardware output"
+
+
 def write_go(cur, reference_bytes, mode="full"):
     # unique tmp name per writer: two concurrent checks never share a .tmp path (AD CW-5)
     """The attestation for exactly this snapshot. snapshotSha covers the whole snapshot incl. its takenAt, so every
-    check yields a new, single-use attestation; referenceSha = sha256 of the reference file's bytes."""
+    check yields a new, single-use attestation; referenceSha = sha256 of the reference file's bytes.
+    chainGainDbByOut (cross-check only, architect FINAL §3.1): a GO means "identical to the reference", so the gain is
+    computed from the reference snapshot (full data, also for light checks); omitted when it can't be computed."""
     att = {"source": "chain-check", "verdict": "GO", "snapshotSha": _sha(cur), "takenAt": cur["takenAt"],
            "referenceSha": _sha(reference_bytes), "nonce": secrets.token_hex(16),   # architect: single use is keyed on the nonce
            "mode": mode}   # AD §46 CW-3: only 'full' (silent, complete) may START a program above −35; 'light' only follows up
+    gains, why = reference_gain(json.loads(reference_bytes))
+    if gains:
+        att["chainGainDbByOut"] = {str(k): v for k, v in gains.items()}
+    else:
+        print(f"note: no chainGainDbByOut in the attestation (no cross-check): {why}")
     os.makedirs(os.path.dirname(GO_FILE), exist_ok=True)
     tmp = f"{GO_FILE}.{os.getpid()}.{secrets.token_hex(4)}.tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
@@ -281,15 +387,24 @@ def selftest():
     snap = {"takenAt": "t", "playState": 0, "audioDevice": {"SRATE": "48000"},
             "master": {"name": "m", "D_VOL": 1.0, "chunkSha256": "x", "fx": [{"name": "f", "enabled": True, "offline": False, "params": [1]}],
                        "monitorFx": [{"name": "g", "enabled": True, "offline": False, "params": [2]}]},
-            "tracks": [{"name": "a", "D_VOL": 0.5, "B_MUTE": 0, "B_PHASE": 0, "I_FXEN": 1, "D_PAN": 0.3, "chunkSha256": "y",
+            "tracks": [{"name": "a", **{k: 0 for k in LIGHT_TRACK}, "D_VOL": 0.5, "I_FXEN": 1, "D_PAN": 0.3, "I_RECMON": 1, "chunkSha256": "y",
                         "fx": [{"name": "h", "enabled": False, "offline": False, "params": [3]}],
-                        "routing": {"receives": [], "sends": [{"D_VOL": 1, "B_MUTE": 0, "D_PAN": 0}], "hwout": []}}]}
+                        "routing": {"receives": [], "sends": [{**{k: 0 for k in LIGHT_ROUTE}, "D_VOL": 1, "I_PHASE": 0}], "hwout": []}}]}
     lv = light_view(snap)
-    assert set(lv["tracks"][0]) == {"D_VOL", "B_MUTE", "B_PHASE", "I_FXEN", "fx", "routing"}, lv["tracks"][0].keys()
+    assert set(lv["tracks"][0]) == {*LIGHT_TRACK, "fx", "recFx", "routing"}, lv["tracks"][0].keys()
+    assert {"I_RECINPUT", "B_MAINSEND", "C_MAINSEND_OFFS", "C_MAINSEND_NCH"} <= set(LIGHT_TRACK), "AD RD-1"
+    assert all({"I_SRCCHAN", "I_DSTCHAN", "I_SENDMODE"} <= set(LIGHT_FIELDS_BY_CAT[c]) for c in ("sends", "hwout")), "AD RD-1"
     assert lv["tracks"][0]["fx"] == [{"enabled": False, "offline": False}] and lv["master"] == {"D_VOL": 1.0, "monitorFx": [{"enabled": True}]}
-    assert lv["tracks"][0]["routing"]["sends"] == [{"D_VOL": 1, "B_MUTE": 0}], "sends: only D_VOL/B_MUTE"
+    assert set(lv["tracks"][0]["routing"]["sends"][0]) == set(LIGHT_ROUTE), "sends: exactly LIGHT_ROUTE"
     assert "chunkSha256" in snap["tracks"][0] and "D_PAN" in snap["tracks"][0], "light_view does not mutate the reference"
     assert os.path.dirname(LOCK_FILE) == os.path.dirname(GO_FILE), "the watch lock lives next to the GO file"
+    # AD §57 NG-3: the NO-GO codes are one closed list, identical to the engine's CHAIN_NOGO_CODES
+    eng = os.path.join(os.path.dirname(POLICY_JS), "adapter.js")
+    with open(eng, encoding="utf-8") as fh:
+        m = re.search(r"CHAIN_NOGO_CODES\s*=\s*Object\.freeze\(\[([^\]]*)\]", fh.read())
+    assert m, "CHAIN_NOGO_CODES not found in adapter.js"
+    assert tuple(re.findall(r"'([a-z0-9-]+)'", m.group(1))) == NOGO_CODES, "NOGO_CODES ≠ the engine's CHAIN_NOGO_CODES"
+    assert all(re.fullmatch(r"[a-z0-9-]{1,64}", c) for c in NOGO_CODES)
     print(f"selftest ok: {len(READ_ONLY)} read-only names allowed, {len(bad)} unsafe names refused; GO file path ok; no connection made")
     return 0
 
@@ -299,6 +414,8 @@ def main():
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--selftest", action="store_true"); g.add_argument("--reference", action="store_true")
     g.add_argument("--check", action="store_true")
+    g.add_argument("--gain", action="store_true", help="offline: print the SAFE-2 chain gain per out from the reference file "
+                   "(the value for STRICT_POLICY.chainReferenceGainDbByOut; no REAPER connection)")
     g.add_argument("--watch", type=float, metavar="SECONDS",
                    help=f"live session, while einmessen may play: a LIGHT check every SECONDS start-to-start (≤ {WATCH_MAX_S}) until "
                         "Ctrl-C/SIGTERM/SIGHUP; each GO writes a fresh 'light' attestation (AD §46 CW-1/CW-4). Full checks only via --check")
@@ -307,6 +424,22 @@ def main():
     a = ap.parse_args()
     if a.selftest:
         return selftest()
+    if a.gain:
+        if not os.path.exists(REFERENCE):
+            print("no reference snapshot"); return 2
+        with open(REFERENCE, "rb") as fh:
+            ref_bytes = fh.read()
+        ref = json.loads(ref_bytes)
+        print(f"routing (reference):\n{routing_report(ref)}")
+        issue = chain_gain.routing_issue(ref, approved_fx={(e.get("track"), e.get("fx"), e.get("name")): e.get("boundDb") for e in ref.get("approvedFxBoundsDb", []) or []})
+        if issue:
+            print(f"NO-GO for any attestation: {issue}"); return 1
+        gains, why = reference_gain(ref)
+        if not gains:
+            print(f"can't compute: {why}"); return 1
+        print(json.dumps({"referenceSha": _sha(ref_bytes), "chainReferenceGainDbByOut": gains,
+                          "basis": f"A_DAC {chain_gain.a_dac_db():.2f} dB (V_FS {chain_gain.V_FS_POLICY} Vrms) + G_REAPER (max over USBStreamer channels) + A_amp {chain_gain.a_amp_db():.2f} dB"}, indent=1))
+        return 0
     if a.watch is not None:
         if not 1 <= a.watch <= WATCH_MAX_S:
             print(f"--watch must be 1…{WATCH_MAX_S} s"); return 2
@@ -372,7 +505,9 @@ def watch(period):
                 print(f"[watch] WARNING: the check took {took:.1f} s > the {period} s spacing", flush=True)
             time.sleep(max(0.0, period - took))            # start-to-start spacing (CW-4)
     except (KeyboardInterrupt, _Stop):
-        clear_go(); print("[watch] stopped; attestation removed"); return 0
+        write_nogo(["watch-stopped"]); print("[watch] stopped; NO-GO watch-stopped written (AD §57 NG-4)"); return 0
+    except Exception as e:                                 # NG-1: every NO-GO exit, also a crashing watch loop
+        write_nogo(["chain-unreadable"]); print(f"[watch] failed: {type(e).__name__}: {e}"); return 2
     finally:
         try:
             fcntl.flock(lock, fcntl.LOCK_UN)
@@ -382,10 +517,21 @@ def watch(period):
 
 def run_check(light=False):
     """Read-only check against the reference. Exit 0 = GO (+ attestation), 1 = NO-GO, 2 = can't read / no reference.
-    light=True (AD §46 CW-1, during playback): no chunk read and no FX param scan, compared with the matching reference subset."""
+    light=True (AD §46 CW-1, during playback): no chunk read and no FX param scan, compared with the matching reference subset.
+    Every NO-GO exit writes the NO-GO reason file (AD §57), fail closed."""
     clear_go()                                             # a stale attestation never survives a new check
+    try:
+        rc, code = _check(light)
+    except Exception as e:                                 # anything unexpected = can't read → no sound
+        print(f"NO-GO: chain check failed: {type(e).__name__}: {e}"); rc, code = 2, "chain-unreadable"
+    if rc != 0:
+        write_nogo([code])
+    return rc
+
+
+def _check(light):
     if not os.path.exists(REFERENCE):
-        print("no reference snapshot → no-go"); return 2
+        print("no reference snapshot → no-go"); return 2, "no-reference"
     try:
         r = ReadOnlyReaper()
         try:
@@ -393,9 +539,9 @@ def run_check(light=False):
         finally:
             r.close()
     except Exception as e:                                 # can't read → no sound (CLAUDE.md)
-        print(f"NO-GO: REAPER state can't be read: {type(e).__name__}: {e}"); return 2
+        print(f"NO-GO: REAPER state can't be read: {type(e).__name__}: {e}"); return 2, "chain-unreadable"
     if cur["playState"] != 0:                              # AD G-1: transport must be stopped
-        print(f"NO-GO: REAPER is not stopped (GetPlayState = {cur['playState']})"); return 1
+        print(f"NO-GO: REAPER is not stopped (GetPlayState = {cur['playState']})"); return 1, "chain-not-stopped"
     with open(REFERENCE, "rb") as fh:
         ref_bytes = fh.read()
     ref = json.loads(ref_bytes)
@@ -405,19 +551,26 @@ def run_check(light=False):
               f"(taken by {ref.get('takenBy')}, approvedByOwner={ref.get('approvedByOwner')}):")
         for path, x, y in d[:50]:
             print(f"  {path}: {x!r} → {y!r}")
-        return 1
+        return 1, "chain-differs-from-reference"
     print(f"GO{' (light)' if light else ''}: chain identical to the reference of {ref.get('takenAt')} ({len(cur['tracks'])} tracks); "
           f"reference taken by {ref.get('takenBy')}, approvedByOwner={ref.get('approvedByOwner')} (name this in the live report)")
+    # architect (team-lead decision, §3.1): the einmessen routing must be DIAGONAL (each out → exactly one hardware output, no
+    # hardware output fed by two outs). A GO means "identical to the reference", so the reference is judged (full data).
+    approved_fx = {(e.get("track"), e.get("fx"), e.get("name")): e.get("boundDb") for e in ref.get("approvedFxBoundsDb", []) or []}
+    issue = chain_gain.routing_issue(ref, approved_fx=approved_fx)
+    if issue:
+        print(f"NO-GO: {issue} (owner decision; report the routing below to the team lead)\n{routing_report(ref)}")
+        return 1, issue.split(":", 1)[0]
     approved, have = approved_reference_sha(), _sha(ref_bytes)
     if approved is None:
-        print("NO ATTESTATION: chainReferenceSha is not set in src/engine/io/safety-policy.js (owner decision + AD review)"); return 1
+        print("NO ATTESTATION: chainReferenceSha is not set in src/engine/io/safety-policy.js (owner decision + AD review)"); return 1, "reference-not-approved"
     if approved != have:
         print(f"NO ATTESTATION: the reference file's sha256 {have[:12]}… ≠ the owner-approved chainReferenceSha {approved[:12]}… "
-              "(the reference or the constant changed: report, owner decision)"); return 1
+              "(the reference or the constant changed: report, owner decision)"); return 1, "reference-not-approved"
     att = write_go(cur, ref_bytes, "light" if light else "full")
     print(f"attestation written: {os.path.relpath(GO_FILE)} snapshotSha={att['snapshotSha'][:12]}… referenceSha={att['referenceSha'][:12]}… "
           f"nonce={att['nonce'][:8]}… mode={att['mode']} takenAt={att['takenAt']} (valid ≤ 60 s, single use)")
-    return 0
+    return 0, None
 
 
 if __name__ == "__main__":
