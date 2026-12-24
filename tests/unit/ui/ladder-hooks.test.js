@@ -61,3 +61,12 @@ test('live bug 2026-12-24: a ladder refused before any output says so ({ refused
   const lad = createLadderService({ store, audio, getEngine: async () => null, planFor: () => null });
   assert.deepEqual(await lad.run(), { ok: false, refused: true, reason: 'Run the safety check again (output was disabled by the acoustic watchdog).' });
 });
+
+test('AD §96: the ladder records its position (selected position, else the MLP)', async () => {
+  const { ladderPositionId } = await import('../../../src/ui/services/ladder.js');
+  const session = { positions: [{ id: 'P1', isMlp: true }, { id: 'P2' }] };
+  assert.equal(ladderPositionId({ session, measure: {} }), 'P1');
+  assert.equal(ladderPositionId({ session, measure: { activePositionId: 'P2' } }), 'P2');
+  assert.equal(ladderPositionId({ session, measure: { activePositionId: 'P9' } }), 'P1');
+  assert.equal(ladderPositionId({ session: { positions: [] }, measure: {} }), null);
+});

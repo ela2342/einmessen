@@ -364,3 +364,25 @@ test('ux-spec v1.72 §5.6 (UI mirror of the ladder check): a lowered trim keeps 
   assert.equal(ladderValidity(cur, { sessionToken: 't' }, plan(-3)).state, 'ok');
   assert.deepEqual(ladderValidity({ ...cur, summary: { channels: { 0: { kind: 'main', trimDb: -3 } } } }, { sessionToken: 't' }, plan(0)), { state: 'stale', what: 'trim of output 1 raised' });
 });
+
+test('ux-spec v1.103 M3: position sequence progress, redo count, all measured; texts', async () => {
+  const { positionSequence, sequenceNextText, sequenceDoneText, takeNeedsRedo } = await import('../../../src/ui/services/measure.js');
+  const P = (id, o = {}) => ({ id, label: 'cluster', order: Number(id.slice(1)), ...o });
+  const pos = [P('P1'), P('P2'), P('P3'), P('P4', { excluded: true })];
+  const good = { status: 'ok', channels: [{ grade: 'good' }] }, poor = { status: 'ok', channels: [{ grade: 'good' }, { grade: 'weak' }] };
+  assert.deepEqual(positionSequence(pos, {}), { k: 0, N: 3, redo: 0, all: false, progress: '0 of 3 positions measured' });
+  const s = positionSequence(pos, { P1: good, P2: poor });
+  assert.equal(s.progress, '2 of 3 positions measured · 1 need a redo');
+  const done = positionSequence(pos, { P1: good, P2: poor, P3: good });
+  assert.equal(done.all, true); assert.equal(sequenceDoneText(done), 'All 3 positions measured. 1 need a redo.');
+  assert.equal(takeNeedsRedo({ status: 'invalid', channels: [] }), true); assert.equal(takeNeedsRedo(good), false);
+  assert.deepEqual(sequenceNextText(P('P2', { note: 'left of the head' })), { heading: 'Next: P2 — left of the head',
+    body: 'Move the mic to P2, keep it pointing the same way, then press Measure P2.', confirm: 'Mic at P2 and nobody touching it? Then press Measure P2.' });
+  assert.equal(positionSequence([], {}).progress, null);
+});
+
+test('E-94: meta.atLadderPosition is true only for the MLP', async () => {
+  const { atLadderPosition } = await import('../../../src/ui/services/measure.js');
+  const s = { positions: [{ id: 'P1', isMlp: true }, { id: 'P2', isMlp: false }] };
+  assert.equal(atLadderPosition(s, 'P1'), true); assert.equal(atLadderPosition(s, 'P2'), false); assert.equal(atLadderPosition(s, 'P9'), false);
+});
