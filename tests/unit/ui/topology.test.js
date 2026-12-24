@@ -372,3 +372,25 @@ test('IC-2/IC-4 (AD §54): a confirmation is valid only for this output, this dr
   assert.deepEqual(s2.topology.outProtection, { [hi.out]: 1000 }); assert.equal('levelLadder' in s2, false);
   T.setConfirmIdentity(() => null);
 });
+
+test('BUG-068: an imported session names the reason ("comes from a file") in the re-confirm prompt', async () => {
+  const { stripConfirmations } = await import('../../../src/ui/services/session.js');
+  let t = T.fromTemplate('2way', STRICT);
+  const hi = t.drivers.find((d) => d.way === 'high');
+  T.setConfirmIdentity(() => ID);
+  t = T.setProtectionHp(t, hi.id, 1000, bind(t, hi.id, 1000));
+  const s = stripConfirmations({ session: { id: 'S', setup: { topology: t } } }).session;
+  assert.match(s.importedAt, /^\d{4}-/); assert.deepEqual(s.importedUnconfirmed, [hi.id]);
+  T.setConfirmImported(() => s.importedUnconfirmed);
+  const d = s.setup.topology.drivers.find((x) => x.id === hi.id);
+  const st = T.protectionStatus(d);
+  assert.deepEqual(st, { state: 'reconfirm', reason: 'file' });
+  assert.equal(T.reconfirmText(st), "! Confirm the protection limits for this rig: this session comes from a file. The values are kept as proposals; check them against your speakers' data sheets, then confirm.");
+  assert.match(T.reconfirmText({ state: 'reconfirm', reason: 'device', device: 'USB interface' }), /set up with another audio device \(USB interface\)/);
+  assert.match(T.reconfirmText({ state: 'reconfirm', reason: 'legacy' }), /saved by an older einmessen version/);
+  assert.equal(T.reconfirmText({ state: 'confirmed' }), null);
+  // once confirmed again, the reason is gone
+  const t2 = T.setProtectionHp(s.setup.topology, hi.id, 1000, bind(s.setup.topology, hi.id, 1000));
+  assert.equal(T.protectionStatus(t2.drivers.find((x) => x.id === hi.id)).state, 'confirmed');
+  T.setConfirmImported(() => []); T.setConfirmIdentity(() => null);
+});

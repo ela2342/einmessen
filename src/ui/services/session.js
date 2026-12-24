@@ -22,13 +22,15 @@ export function stripConfirmations(data) {
   const { levelLadder, ...setupNoRef } = setup0; void levelLadder;
   const t = setup0.topology;
   if (!t || !Array.isArray(t.drivers)) return { ...data, session: { ...data.session, setup: setupNoRef } };
+  const stripped = t.drivers.filter((d) => d.protectionConfirmed || d.peMaxConfirmed).map((d) => d.id);
   const drivers = t.drivers.map((d) => {
     const x = { ...d };
     if ('protectionConfirmed' in x) x.protectionConfirmed = false;
     if ('peMaxConfirmed' in x) x.peMaxConfirmed = false;
     return x;
   });
-  return { ...data, session: { ...data.session, setup: { ...setupNoRef, topology: { ...t, drivers } } } };
+  // BUG-068: remember which drivers lost a confirmation through this import, so the re-confirm prompt can say why
+  return { ...data, session: { ...data.session, importedAt: new Date().toISOString(), importedUnconfirmed: [...new Set([...(data.session.importedUnconfirmed || []), ...stripped])], setup: { ...setupNoRef, topology: { ...t, drivers } } } };
 }
 const SAVE_DEBOUNCE_MS = 400;
 

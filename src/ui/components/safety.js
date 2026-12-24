@@ -7,7 +7,7 @@ import { useStore, services, setUi } from '../context.js';
 import { Dialog } from './overlays.js';
 import { Button } from './ui.js';
 import { num } from '../format.js';
-import { fmtHpHz, unconfirmedProtection, protectionStatus } from '../state/topology.js';
+import { fmtHpHz, unconfirmedProtection, protectionStatus, reconfirmText } from '../state/topology.js';
 import { startLevelLine } from '../state/selectors.js';
 import { PRE_LADDER_MAX_DBFS } from '../services/audio.js';
 import { useLadderStatus } from './ladder.js';
@@ -61,6 +61,7 @@ export function SafetyDialog() {
               : html` <span class="warn" data-tip="ctl.protection-hp" tabindex="0" data-testid=${`safety-protection-unconfirmed-${c.out}`}>· ! protection HP <span class="num">${fmtHpHz(d.protectionHpHz)}</span> ${st.state === 'reconfirm' ? 'needs re-confirmation' : 'not confirmed'}</span>`;
           })()}</li>`)}
       </ul>` : null}
+      ${(() => { const texts = [...new Set(topoDrivers.map((d) => reconfirmText(protectionStatus(d))).filter(Boolean))]; return texts.map((t) => html`<div class="warn small" data-testid="safety-reconfirm">${t}</div>`); })()}
       ${unconfirmed.length ? html`<div class="warn small" data-testid="safety-protection-unconfirmed">! ${unconfirmed.map((d) => d.name).join(', ')}: protection high-pass entered but not confirmed. ${unconfirmed.length > 1 ? 'They' : 'It'} won't play until you confirm it in Setup → Speakers & routing.</div>` : null}
       <div><span class="dim" data-tip="term.hard-cap" data-term="term.hard-cap" tabindex="0">Limit:</span> <span class="num">${num(gov.capDbfs, 0)}</span> dBFS RMS per channel.${' '}
         <span class="dim" data-tip="term.level-ladder" tabindex="0">Start level:</span> <span class="num" data-testid="safety-start-level">${num(start.value, start.note ? 0 : 1)}</span> dBFS RMS${start.note ? ` ${start.note}` : ''}.</div>

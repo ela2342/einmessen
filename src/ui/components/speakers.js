@@ -553,8 +553,9 @@ function ProtectionHp({ d, topo, commit, confirmHp }) {
   const confirmed = d.protectionHpHz != null && T.protectionConfirmedNow(d);   // IC-2: valid for THIS output and value
   const lo = topo.edges.find((e) => e.id === d.band.low);
   const suggest = confirmHp ?? d.protectionHpHz ?? (lo ? Math.round(lo.fcHz / 2) : null);
+  const re = T.reconfirmText(T.protectionStatus(d));   // ux-spec §5.6 (AD §54): why it must be confirmed again
   if (confirmHp != null || editing) {
-    return html`<${StimConfirm} d=${d} suggested=${suggest} topo=${topo} commit=${(t) => { setEditing(false); commit(t); }}
+    return html`${re ? html`<div class="small warn-text" role="status" data-testid=${`reconfirm-${d.name}`}>${re}</div>` : null}<${StimConfirm} d=${d} suggested=${suggest} topo=${topo} commit=${(t) => { setEditing(false); commit(t); }}
       onCancel=${confirmHp == null ? () => setEditing(false) : null} />`;
   }
   const mandatory = d.way === 'mid' || d.way === 'high';

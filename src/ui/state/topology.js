@@ -357,6 +357,9 @@ export function setProtectionHp(t, driverId, hz, binding = null) {
 // ---------------------------------------------------------------------------- IC-2: confirmation status (display + guards)
 
 let identityOf = () => null;
+let importedOf = () => [];
+/** BUG-068: the session's drivers whose confirmations were cleared by an import (session.importedUnconfirmed). */
+export function setConfirmImported(fn) { importedOf = typeof fn === 'function' ? fn : () => []; }
 /** The audio service registers the open output's identity ({ deviceId, label }; null while closed). */
 export function setConfirmIdentity(fn) { identityOf = typeof fn === 'function' ? fn : () => null; }
 export const confirmIdentity = () => { try { return identityOf(); } catch { return null; } };
@@ -378,7 +381,17 @@ export function protectionStatus(d, identity = confirmIdentity()) {
   if (identity ? driverConfirmed(d, 'protection', identity) : sameValue(b, d)) return { state: 'confirmed' };
   if (b === true) return { state: 'reconfirm', reason: 'legacy' };
   if (isBindingObj(b) && sameValue(b, d)) return { state: 'reconfirm', reason: 'device', device: labelOfKey(b.outputKey) };
+  if (!b) { let ids = []; try { ids = importedOf() || []; } catch { ids = []; } if (ids.includes(d.id)) return { state: 'reconfirm', reason: 'file' }; }   // BUG-068
   return { state: 'unconfirmed' };
+}
+
+/** ux-spec §5.6 (AD §54 IC-1…IC-3): the re-confirm prompt for a 'reconfirm' status, or null. */
+export function reconfirmText(st) {
+  if (!st || st.state !== 'reconfirm') return null;
+  const reason = st.reason === 'file' ? 'this session comes from a file'
+    : st.reason === 'device' ? `this session was set up with another audio device (${st.device || 'unknown device'})`
+      : 'this session was saved by an older einmessen version';
+  return `! Confirm the protection limits for this rig: ${reason}. The values are kept as proposals; check them against your speakers' data sheets, then confirm.`;
 }
 export const protectionConfirmedNow = (d) => protectionStatus(d).state === 'confirmed';
 
