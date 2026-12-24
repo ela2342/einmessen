@@ -87,3 +87,35 @@ test('AD §96: the ladder records its position (selected position, else the MLP)
   assert.equal(ladderPositionId({ session, measure: { activePositionId: 'P9' } }), 'P1');
   assert.equal(ladderPositionId({ session: { positions: [] }, measure: {} }), null);
 });
+
+test('BUG-088: the ladder runs only on the chosen speakers; none chosen is refused; texts', async () => {
+  const { ladderOuts, LADDER_NONE_CHOSEN } = await import('../../../src/ui/services/ladder.js');
+  const { ladderMissingText } = await import('../../../src/ui/services/measure.js');
+  const setup = { channels: [{ out: 0 }, { out: 1 }, { out: 2 }] };
+  assert.deepEqual(ladderOuts(setup), [0, 1, 2]);
+  assert.deepEqual(ladderOuts({ ...setup, ladderOuts: [2, 0, 7] }), [0, 2]);
+  assert.deepEqual(ladderOuts({ ...setup, ladderOuts: [] }), []);
+  assert.equal(LADDER_NONE_CHOSEN, 'Choose at least one speaker for the level ladder.');
+  assert.equal(ladderMissingText(['Sub']), 'Run the level ladder for Sub first.');
+  assert.equal(ladderMissingText(['Main L', 'Main R', 'Sub']), 'Run the level ladder for Main L, Main R and Sub first.');
+  const seen = [];
+  const eng = { runLevelLadder: async (o) => { seen.push(o.channels.map((c) => c.out)); return { ok: false, code: 'aborted', channel: null }; }, createEngineClient: () => ({}), LADDER_STEPS_DBFS: [-50, -35], ladderDurationS: () => 30 };
+  const audio = { ...fakeAudio(), blockReason: () => null, beginExternal: () => ({ end() {}, extendTo() {}, active: () => true }), adapter: { raw: { sessionToken: 't' }, governor: { policy: { capDbfsRms: -20 } } } };
+  const store = createStore(initialState());
+  store.set((s) => ({ ...s, session: { id: 's', positions: [], setup: { levelDbfsRms: -35, ladderOuts: [1], channels: [{ out: 0, name: 'L' }, { out: 1, name: 'R' }] } } }));
+  const lad = createLadderService({ store, audio, getEngine: async () => eng, planFor: () => ({ channels: [{ out: 0 }, { out: 1 }], levelDbfsRms: -35 }) });
+  await lad.run();
+  assert.deepEqual(seen[0], [1], 'only the chosen speaker plays');
+  store.set((s) => ({ ...s, session: { ...s.session, setup: { ...s.session.setup, ladderOuts: [] } } }));
+  assert.deepEqual(await lad.run(), { ok: false, refused: true, reason: LADDER_NONE_CHOSEN });
+});
+
+test('ux-spec v1.126: a new ladder that drops speakers of the current valid one says so before the run', async () => {
+  const { ladderReplacesText } = await import('../../../src/ui/services/ladder.js');
+  const cur = { handle: {}, summary: { channels: { 0: {}, 1: {}, 2: {} } } };
+  const nameOf = (o) => ['Main L', 'Main R', 'Sub'][o];
+  assert.equal(ladderReplacesText(cur, [2], nameOf), "! This replaces the earlier level ladder: Main L and Main R won't have a valid level check afterwards. Add them to this run, or run them again later.");
+  assert.equal(ladderReplacesText(cur, [0, 1, 2], nameOf), null, 'nothing dropped');
+  assert.equal(ladderReplacesText({ ...cur, invalidatedBy: 'watchdog' }, [2], nameOf), null, 'no valid earlier ladder');
+  assert.equal(ladderReplacesText(null, [0], nameOf), null);
+});
