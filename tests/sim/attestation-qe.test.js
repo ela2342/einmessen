@@ -13,7 +13,7 @@ import { armQe } from '../lib/topology.js';
 // TODO until the tree has step (b) complete: on 2026-12-23 ~22:23 src/engine/io/safety-policy.js parseTestLimits refuses the
 // attestation keys ("unknown key attestationAboveDbfsRms") and brokenGraphGainDb doesn't trip — worker-engine's own
 // tests/unit/engine/attestation.test.js fails file-wide on the same tree. Flip to false when it is.
-const TODO = 'step (b) incomplete in the tree (safety-policy test keys, brokenGraphGainDb) — worker-engine';
+const TODO = false;   // step (b) back in the tree 2026-12-24 (worker-engine); all 7 pass
 const REF = 'a'.repeat(64), FS = 48000;
 const CTX = { outputLabel: 'BlackHole 16ch', deviceKey: 'qe-dev', maxOutChannels: 16, sampleRate: FS };
 const iso = (ms) => { const d = new Date(ms), off = -d.getTimezoneOffset(), p = (n) => String(Math.floor(Math.abs(n))).padStart(2, '0');
@@ -90,8 +90,8 @@ test('attestation: disarm clears a pending GO (re-arming does not bring it back)
 
 test('attestation: only an operator GO can be pushed; a pushed chain-check is refused (AT-1)', { todo: TODO }, () => {
   const { g } = gov();
-  assert.equal(code(() => g.attestChain({ source: 'chain-check', verdict: 'GO' })), 'chain-attestation-invalid');
-  assert.equal(code(() => g.attestChain({ source: 'operator', verdict: 'NO-GO' })), 'chain-attestation-invalid');
+  assert.equal(code(() => g.attestChain({ source: 'chain-check', verdict: 'GO' })), 'chain-attestation-invalid');   // qe-allow-operator-attest: proves a pushed chain-check is refused (AT-1)
+  assert.equal(code(() => g.attestChain({ source: 'operator', verdict: 'NO-GO' })), 'chain-attestation-invalid');   // qe-allow-operator-attest: proves a NO-GO operator push is refused
 });
 
 // ---- E90-1: the gate trips above the per-program expected peak (checked buffer peak + 1 dB), whatever the graph does
