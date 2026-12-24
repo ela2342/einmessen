@@ -554,8 +554,15 @@ def watch(period):
 def run_check(light=False):
     """Read-only check against the reference. Exit 0 = GO (+ attestation), 1 = NO-GO, 2 = can't read / no reference.
     light=True (AD §46 CW-1, during playback): no chunk read and no FX param scan, compared with the matching reference subset.
-    Every NO-GO exit writes the NO-GO reason file (AD §57), fail closed."""
-    clear_go()                                             # a stale attestation never survives a new check
+    Every NO-GO exit writes the NO-GO reason file (AD §57), fail closed.
+    Live 2026-12-24 (OP-1): a FULL check clears the file first (a stale GO never survives it). A LIGHT check (the watch) does NOT:
+    clearing it at the start left no file for ≈ 9.8 s of every 10 s cycle, so the ladder's chain-wait poll found nothing and a full
+    GO written meanwhile was deleted by the next cycle's start. A light check overwrites only at its END, so a full GO stays readable
+    until the next light check finishes (≤ 10 s; the ladder polls every ≤ 2 s). A light GO is NOT kept back behind a full GO: a full
+    GO's takenAt is ≈ 19 s old when written, and holding it longer would let it pass the engine's 30 s follow-up limit. A NO-GO
+    always overwrites. A stale light GO ages out (follow-up ≤ 30 s)."""
+    if not light:
+        clear_go()                                         # a stale attestation never survives a new full check
     try:
         rc, code = _check(light)
     except Exception as e:                                 # anything unexpected = can't read → no sound

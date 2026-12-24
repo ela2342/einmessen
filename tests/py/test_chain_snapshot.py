@@ -171,6 +171,40 @@ class Snapshot(unittest.TestCase):
         for v in g.values():
             self.assertAlmostEqual(v, round(k + 20 * __import__("math").log10(0.5), 2), places=2)
 
+    def test_op1_light_watch_never_blanks_the_file(self):
+        # live 2026-12-24 OP-1: the watch's light checks deleted the file at their START (absent ≈ 9.8 s of every 10 s), so the
+        # ladder's chain-wait poll rarely saw a GO and a harness full GO vanished at the next cycle's start
+        removed = []
+        real_remove = os.remove
+        def spy(p):
+            removed.append(p); return real_remove(p)
+        os.remove = spy
+        try:
+            codes, _ = self.run_main(FakeReaper(), "--reference", "--check", lambda _: removed.clear(), "--check --light")
+        finally:
+            os.remove = real_remove
+        self.assertEqual(codes, [0, 0, 0])
+        self.assertNotIn(self.go_file, removed, "the light check did not delete the GO file")
+        self.assertEqual(helpers.read_json(self.go_file)["mode"], "light", "it overwrote at its end")
+        # a FULL check still clears first (a stale GO never survives a full check)
+        removed.clear(); os.remove = spy
+        try:
+            codes, _ = self.run_main(FakeReaper(), "--reference", "--check", lambda _: removed.clear(), "--check")
+        finally:
+            os.remove = real_remove
+        self.assertIn(self.go_file, removed)
+
+    def test_op1_light_nogo_still_overwrites_a_full_go(self):
+        class Moved(FakeReaper):
+            moved = False
+            def call(self, name, *args):
+                if self.moved and name == "GetMediaTrackInfo_Value" and args[1] == "D_VOL": cs.check_name(name); return 0.9
+                return super().call(name, *args)
+        def move(f): f.moved = True
+        codes, _ = self.run_main(Moved(), "--reference", "--check", move, "--check --light")
+        self.assertEqual(codes, [0, 0, 1])
+        self.assertNoGo("chain-differs-from-reference", "a light NO-GO replaces even a fresh full GO")
+
     def test_light_check_sees_a_reroute(self):
         # AD §56 RD-1: the Sub's HW out moved onto USBStreamer 1 (the tops) mid-session → the next LIGHT check is a NO-GO
         class Moved(FakeReaper):
