@@ -39,6 +39,11 @@ def checks(H, Hw, grid, band=(28.0, 20000.0), gain_band=(10.0, 20000.0), rel_flo
     over `gain_band` (cut-only after windowing, D-002)."""
     f = grid.f
     sel = (f >= band[0]) & (f <= band[1]) & (abs(H) > 10 ** (rel_floor_db / 20))
+    if not np.any(sel):                          # filter below the error floor everywhere in the band: nothing to judge
+        gsel0 = (f >= gain_band[0]) & (f <= gain_band[1])
+        gi0 = int(np.argmax(abs(Hw[gsel0])))
+        return {"maxGainDb": float(20 * np.log10(abs(Hw[gsel0][gi0]))), "maxGainAtHz": float(f[gsel0][gi0]),
+                "firErrorDb": 0.0, "firErrorDbAtHz": None, "firErrorDeg": 0.0, "firErrorDegAtHz": None}
     dm = 20 * np.log10(abs(Hw[sel]) / abs(H[sel]))
     dp = np.degrees(np.angle(Hw[sel] / H[sel]))
     gsel = (f >= gain_band[0]) & (f <= gain_band[1])

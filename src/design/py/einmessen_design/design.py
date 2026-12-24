@@ -17,6 +17,7 @@ import numpy as np
 
 from . import align, correction, fir, predict, rolloff, spectra, target, topology
 from . import bands as band_rules
+from . import lowsnr
 from .average import Averager
 from .grid import make_grid
 from .smoothing import db_pow, smooth, width_oct
@@ -201,6 +202,21 @@ def analyse(measurements, params, mic_cal=None, cache=None):
         X.update({(m["positionId"], d): v for d, v in Xm.items()})
         t_peak.update({(m["positionId"], d): v for d, v in tm.items()})
 
+    # F-89b (1): bias-free power Ŝ for engine takes (σ² present); REW imports: plain |X|² (A8 bit-exact)
+    Pw, chans_of = {}, {d: [] for d in drivers}
+    for m in ms:
+        chs = _channels_for(m, plan, drivers)
+        for d in drivers:
+            ch = chs[d]
+            chans_of[d].append(ch)
+            x = X[(m["positionId"], d)]
+            if lowsnr.has_noise(ch):
+                t0 = float(ch["t0S"]) - float(m.get("timeRefS") or 0.0)
+                Pw[(m["positionId"], d)] = lowsnr.bias_free_power(x, ch, t0, grid, params["irWindow"], cal_inv)
+            else:
+                Pw[(m["positionId"], d)] = abs(x) ** 2
+    snr = {d: lowsnr.driver_snr(chans_of[d], grid.fl, grid.sr) for d in drivers}     # F-89b (2/3), None for REW
+
     bass = (params.get("weighting") or {}).get("bass") or {}
     if bass.get("enabled"):
         cl = [p for p in positions if float(bass.get("positions", {}).get(p, 0.0)) > 0]
@@ -208,7 +224,7 @@ def analyse(measurements, params, mic_cal=None, cache=None):
             raise ValueError(f"weighting.bass: needs ≥ 3 cluster positions including MLP, got {cl} (design-spec F-11)")
     avg = Averager(positions, params.get("weighting"), grid.f)
     widths = width_oct(grid.fl, params["smoothing"])
-    M = {d: db_pow(smooth(avg.mean([abs(X[(p, d)]) ** 2 for p in positions]), grid.f, grid.fl, widths))
+    M = {d: db_pow(smooth(avg.mean([Pw[(p, d)] for p in positions]), grid.f, grid.fl, widths))
          for d in drivers}
 
     S = target.shape(grid.fl, params["target"])
@@ -232,7 +248,7 @@ def analyse(measurements, params, mic_cal=None, cache=None):
         lb = topology.driver_band_defaults(plan, d, "level", params)
         cb = topology.driver_band_defaults(plan, d, "correction", params)
         if lb is None or cb is None:                                         # F-81 derived from edges + f6
-            P = avg.mean([abs(X[(p, d)]) ** 2 for p in positions])
+            P = avg.mean([Pw[(p, d)] for p in positions])
             der = band_rules.derive(plan.edge(d, "low"), plan.edge(d, "high"),
                                     db_pow(smooth(P, grid.f, grid.fl, 1 / 3)), grid.fl, valid_from[d])
             lb, cb = lb or der["level"], cb or der["correction"]
@@ -257,8 +273,9 @@ def analyse(measurements, params, mic_cal=None, cache=None):
         band_info[d].update(correctionHz=[float(cb[0]), float(cb[1])], levelHz=[float(lb[0]), float(lb[1])])
     levels, dips, dip_mask, use_mask = {}, {}, {}, {}
     for d in drivers:
+        excl = None if snr[d] is None else snr[d] < lowsnr.HOLD_DB
         levels[d], dips[d], dip_mask[d], use_mask[d] = target.channel_level(M[d], S, grid.fl, grid.ppo,
-                                                                            bands[d]["level"], lvp)
+                                                                            bands[d]["level"], lvp, excl)
     comps = []
     for comp in plan.components:
         L0c = min(levels[d] for d in comp["drivers"])                       # F-82: one target per component
@@ -266,6 +283,32 @@ def analyse(measurements, params, mic_cal=None, cache=None):
     comp_of = {d: c for c in comps for d in c["drivers"]}
     C = {d: correction.cut_only(comp_of[d]["T"], M[d], grid.fl, bands[d]["correction"], cp["boxcarPoints"])
          for d in drivers}
+    # F-89b (2/3): hold the correction flat where the take can't hear (SNR_β < 10 dB), warn where it's < 20 dB
+    snr_info = {}
+    for d in drivers:
+        if snr[d] is None:
+            continue
+        C[d] = C[d] * lowsnr.hold_gain(snr[d], grid.fl)
+        lo, hi = bands[d]["correction"]
+        inb = (grid.fl >= lo) & (grid.fl <= hi)
+        low20, low10 = inb & (snr[d] < lowsnr.WARN_DB), inb & (snr[d] < lowsnr.HOLD_DB)
+        frac = float(np.mean(low20[inb])) if np.any(inb) else 0.0
+        name = plan.by_id[d].get("name", d)
+        snr_info[d] = {"lowSnrFraction": frac, "lowSnrBandsHz": [list(b) for b in lowsnr.bands(low20, grid.fl)],
+                       "heldBandsHz": [list(b) for b in lowsnr.bands(low10, grid.fl)]}
+        if frac > lowsnr.WARN_FRACTION:
+            worst = float(np.min(snr[d][low20]))
+            where = ", ".join(f"{a:.0f}–{b:.0f} Hz" for a, b in lowsnr.bands(low20, grid.fl))
+            how = (f"signal only {worst:.0f} dB above the room noise there" if worst >= 0 else
+                   "the signal doesn't rise above the room noise in parts of it")
+            band_warnings.append(f"correction-low-snr: The measurement of {name} is noisy in {where} ({how}), "
+                                 "so the correction is held flat where it's "
+                                 "below 10 dB and may follow noise between 10 and 20 dB. Measure with more blocks, or "
+                                 "louder or in a quieter moment.")
+        if np.any(low10):
+            where = ", ".join(f"{a:.0f}–{b:.0f} Hz" for a, b in lowsnr.bands(low10, grid.fl))
+            band_warnings.append(f"correction-held-low-snr: {name}: no correction in {where} (SNR below 10 dB; "
+                                 "not cutting never boosts, F-89b)")
     # roll-off model per component from its lowest driver, on the same (blended) M as level and correction (AE)
     R_self = {}
     for c in comps:
@@ -275,7 +318,7 @@ def analyse(measurements, params, mic_cal=None, cache=None):
     return dict(usedUnverified=used_unv, excludedUnverified=excl_unv, invalidTakes=invalid, grid=grid, measurements=ms, positions=positions, plan=plan, drivers=drivers, X=X, M=M, S=S,
                 comps=comps, comp_of=comp_of, T=first["T"], L0=first["L0"], levels=levels, dips=dips,
                 dipMask=dip_mask, levelMask=use_mask, C=C, R_self=R_self[first["id"]], R_by_comp=R_self,
-                bands=bands, bandInfo=band_info, validFrom=valid_from, bandWarnings=band_warnings, tPeak=t_peak, averager=avg, widths=widths, cal=cal)
+                snrInfo=snr_info, bands=bands, bandInfo=band_info, validFrom=valid_from, bandWarnings=band_warnings, tPeak=t_peak, averager=avg, widths=widths, cal=cal)
 
 
 def rolloff_model(measurements, params, mic_cal=None, shelf_db=5.0, cache=None):

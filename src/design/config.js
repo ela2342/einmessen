@@ -14,7 +14,7 @@ export const FS_ROOT = '/einmessen/src/design/';
 export const PY_FILES = [
   'presets.json',
   'py/pyodide_entry.py',
-  ...['__init__', 'api', 'align', 'average', 'correction', 'crossover', 'design', 'fir', 'grid', 'npz_import', 'predict', 'presets', 'bands',
+  ...['__init__', 'api', 'align', 'average', 'correction', 'crossover', 'design', 'fir', 'grid', 'npz_import', 'predict', 'presets', 'bands', 'lowsnr',
     'rolloff', 'smoothing', 'spectra', 'target', 'topology', 'verify'].map((m) => `py/einmessen_design/${m}.py`),
 ];
 
