@@ -76,6 +76,7 @@ export function createSimAdapter(opts = {}) {
     // E-70: the expectation follows the first chunk's gain envelope (spec from watchSpec, on the virtual audio clock)
     const wd = new Watchdog(fs), Q = 128;
     wd.arm(chain.startFrame / fs);
+    chain.wdFrame = chain.startFrame;
     if (spec.mode === 'const') wd.expect(spec.dbfs); else wd.expectEnvelope(spec);
     // cheap mic estimate per quantum (no room convolution, so it never stalls the event loop like a full render would):
     // Σ_pb Σ_out buffer · channel gain · gain(pb) + room-noise power; loudStep multiplies it from atS on
@@ -110,6 +111,7 @@ export function createSimAdapter(opts = {}) {
         }
         ss += noiseMs * Q;
         q++;
+        chain.wdFrame = chain.startFrame + q * Q;                       // AD WD-FL-1: how far the watchdog has judged the output
         const r = wd.quantum(ss, pk, Q, (chain.startFrame + q * Q) / fs);
         if (r) {
           const f = chain.startFrame + q * Q;
@@ -182,7 +184,14 @@ export function createSimAdapter(opts = {}) {
       resolveDone(how === 'ended' && pb.continuedBy ? 'continued' : how);
     };
     const endFrame = start + program.playFrames;
-    pb.timer = setTimeout(() => pb.finish('ended'), Math.max(0, (endFrame - nowFrame()) / fs / speed * 1000));
+    // AD WD-FL-1: like the gate on the audio thread, the sim watchdog judges EVERY quantum before the output counts as
+    // ended — under load its (budgeted) ticks may lag the virtual clock, and a program must not "end" unjudged
+    const endWhenJudged = () => {
+      if (pb.finished) return;
+      if (chain.stopped || !open || chain.wdFrame === undefined || chain.wdFrame > endFrame - 128) pb.finish('ended');   // the last partial quantum isn't judged
+      else pb.timer = setTimeout(endWhenJudged, 2);
+    };
+    pb.timer = setTimeout(endWhenJudged, Math.max(0, (endFrame - nowFrame()) / fs / speed * 1000));
     chain.pbs.push(pb); chain.endFrame = endFrame;
     if (prev) { prev.noFadeOut = true; prev.continuedBy = pb; }
     playback = pb;

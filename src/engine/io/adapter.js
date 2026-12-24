@@ -506,6 +506,7 @@ export class SafetyGovernor {
   }
   /** Consume an attestation for a start above the level (in check()); → { source, at, snapshotSha? } or fail. */
   #takeAttestation(fail, maxLevel, op) {
+    this.#att.operator = null;                                           // AD AT-5: whatever was claimed, a start above the level uses it up
     const f = this.#att.file;
     if (f && !this.#goFileIssue(f, { start: true })) {
       this.#att.consumed.add(f.nonce); this.#att.file = null;

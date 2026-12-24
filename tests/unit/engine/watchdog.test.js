@@ -144,7 +144,12 @@ test('sim: +20 dB mid-run (40 s: after the ≈ 30 s RA-7 ramp preamble) → watc
   const adapter = createSimAdapter({ room, speed: 50 }); await adapter.open(); adapter.governor.arm(adapter.deviceKey(), { topology: simpleTopology() });
   const client = createEngineClient({ mode: 'inline' }), plan = buildPlan({ channels: [{ out: 0, role: 'L' }, { out: 1, role: 'R' }] });
   const ladder = await withLadder(adapter, plan.channels);
+  // AD WD-FL-1: the step lands INSIDE the program (relative to its actual start, from the 'playing' event), and the sim
+  // watchdog judges every quantum before the program may end (deterministic under any load)
+  let prog = null; const off = adapter.on('playing', (e) => { if (e.playing && e.kind === 'plan') prog = e; });
   const m = await runMeasurement({ adapter, client, plan, ladder, interim: false });
+  off();
+  assert.ok(prog && (prog.endFrame - prog.startFrame) / fs > 40 + 1, `the +20 dB step at 40 s lies inside the ${((prog?.endFrame - prog?.startFrame) / fs).toFixed(1)} s program`);
   assert.equal(m.status, 'aborted'); assert.deepEqual(m.analysis.errors, ['watchdog-tripped']);
   assert.match(m.analysis.errorMessages[0], /mic-(peak|rms-abs|rms-expected)/);
   assert.ok(validateMeasurement(m).ok);
