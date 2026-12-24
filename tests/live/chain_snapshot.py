@@ -36,9 +36,11 @@ GO_FILE = os.path.join(HERE, "out", "chain-go.json")
 # review). The attestation is written only if the reference file's sha256 equals it, so an edited reference never attests.
 POLICY_JS = os.path.join(os.path.dirname(os.path.dirname(HERE)), "src", "engine", "io", "safety-policy.js")
 # architect/AD: re-attest spacing during a live session. Budget (QE, measured 2026-12-24 on the owner's REAPER, 9 tracks): a
-# light check takes ≈ 9.3 s (with the RD-1/RD-2/RD-3 fields) and its GO carries the takenAt of its START; the engine re-reads
-# every ≤ 5 s and stops at > 30 s → period + 9.3 + 5 ≤ 30 → period ≤ 15.7 s. 12 s leaves ≈ 3.7 s margin (20 would miss it).
-WATCH_MAX_S = 12
+# light check takes ≈ 9.8 s (with the RD-1…RD-4 fields, master read like a track) and its GO carries the takenAt of its START;
+# the engine re-reads every ≤ 5 s and stops at > 30 s → period + 9.8 + 5 ≤ 30. takenAt is stamped at the START and truncated
+# to whole seconds (≈ 1 s less real margin). AD §59 rule: if max light time + 18 s > 27 s → 10 s (team-lead 2026-12-24: 9.8 + 18 =
+# 27.8 → 10). Re-measure max/p95 over a whole live session (test-plan §5.2 9c).
+WATCH_MAX_S = 10
 
 
 def approved_reference_sha():
@@ -185,17 +187,19 @@ LIGHT_TRACK = ("D_VOL", "B_MUTE", "B_PHASE", "I_FXEN", "D_PAN", "I_NCHAN", "I_RE
                "I_RECARM", "I_RECMON", "I_PANMODE")   # AD §58 RD-2: a 2nd BlackHole track armed/monitored doubles the signal; RD-3 pan law
 LIGHT_SEND = ("D_VOL", "B_MUTE")
 # the routing fields of a send are the same object seen from both ends (a track's send = the destination's receive), so the
-# light check reads them once, on the sending side and the HW outs (≈ 9.3 s measured → fits the 30 s follow-up budget, see WATCH_MAX_S)
+# light check reads them once, on the sending side and the HW outs (≈ 9.8 s measured → fits the 30 s follow-up budget, see WATCH_MAX_S)
 LIGHT_ROUTE = LIGHT_SEND + ("D_PAN", "B_MONO", "I_SENDMODE", "I_SRCCHAN", "I_DSTCHAN")
 LIGHT_FIELDS_BY_CAT = {"receives": LIGHT_SEND, "sends": LIGHT_ROUTE, "hwout": LIGHT_ROUTE}
 ROUTE_CATS = ((-1, "receives"), (0, "sends"), (1, "hwout"))
 
 
-def light_track(r, tr):
+def light_track(r, tr, master=False):
+    """AD §59 RD-4: the master is read like a track (its FX, I_FXEN, fader, HW outs are on every master path); its
+    0x1000000 FX are the monitoring FX, a track's are its input FX (GN-2)."""
     t = {k: r.call("GetMediaTrackInfo_Value", tr, k) for k in LIGHT_TRACK}
     t["fx"] = [{"enabled": bool(r.call("TrackFX_GetEnabled", tr, fx)), "offline": bool(r.call("TrackFX_GetOffline", tr, fx))}
                for fx in range(int(r.call("TrackFX_GetCount", tr)))]
-    t["recFx"] = [{"enabled": bool(r.call("TrackFX_GetEnabled", tr, MONITOR_FX + i)), "offline": bool(r.call("TrackFX_GetOffline", tr, MONITOR_FX + i))}
+    t["monitorFx" if master else "recFx"] = [{"enabled": bool(r.call("TrackFX_GetEnabled", tr, MONITOR_FX + i)), "offline": bool(r.call("TrackFX_GetOffline", tr, MONITOR_FX + i))}
                   for i in range(int(r.call("TrackFX_GetRecCount", tr)))]   # AD GN-2: input FX change the level too
     t["routing"] = {label: [{k: r.call("GetTrackSendInfo_Value", tr, cat, i, k) for k in LIGHT_FIELDS_BY_CAT[label]}
                             for i in range(int(r.call("GetTrackNumSends", tr, cat)))] for cat, label in ROUTE_CATS}
@@ -206,15 +210,18 @@ def light_snapshot(r):
     m = r.call("GetMasterTrack", 0)
     s = {"takenAt": datetime.datetime.now().astimezone().isoformat(timespec="seconds"), "playState": r.call("GetPlayState"),
          "audioDevice": {k: _out(r.call("GetAudioDeviceInfo", k, "", 512), 2) for k in AUDIO_INFO},
-         "master": {"D_VOL": r.call("GetMediaTrackInfo_Value", m, "D_VOL"),
-                    "monitorFx": [{"enabled": bool(r.call("TrackFX_GetEnabled", m, MONITOR_FX + i))}
-                                  for i in range(int(r.call("TrackFX_GetRecCount", m)))]},
+         "master": light_track(r, m, master=True),
          "tracks": [light_track(r, r.call("GetTrack", 0, i)) for i in range(int(r.call("CountTracks", 0)))]}
     return s
 
 
 def light_view(snap):
     """The reference projected onto exactly the light set (CW-6). Never mutates `snap`."""
+    def mtr(m):   # AD §59 RD-4: the master like a track, with its monitoring FX instead of input FX
+        t = tr(m); del t["recFx"]
+        t["monitorFx"] = [{"enabled": fx["enabled"], "offline": fx["offline"]} for fx in m.get("monitorFx", [])]
+        return t
+
     def tr(t):
         return {**{k: t[k] for k in LIGHT_TRACK},
                 "fx": [{"enabled": fx["enabled"], "offline": fx["offline"]} for fx in t.get("fx", [])],
@@ -222,7 +229,7 @@ def light_view(snap):
                 "routing": {label: [{k: x[k] for k in LIGHT_FIELDS_BY_CAT[label]} for x in t.get("routing", {}).get(label, [])] for _, label in ROUTE_CATS}}
     m = snap["master"]
     return {"takenAt": snap.get("takenAt"), "playState": snap.get("playState"), "audioDevice": snap.get("audioDevice"),
-            "master": {"D_VOL": m["D_VOL"], "monitorFx": [{"enabled": fx["enabled"]} for fx in m.get("monitorFx", [])]},
+            "master": mtr(m),
             "tracks": [tr(t) for t in snap["tracks"]]}
 
 
@@ -385,7 +392,8 @@ def selftest():
     assert _sha(a) != _sha(b), "two snapshots of the same state get different snapshotSha"
     assert secrets.token_hex(16) != secrets.token_hex(16), "nonce is random per snapshot"
     snap = {"takenAt": "t", "playState": 0, "audioDevice": {"SRATE": "48000"},
-            "master": {"name": "m", "D_VOL": 1.0, "chunkSha256": "x", "fx": [{"name": "f", "enabled": True, "offline": False, "params": [1]}],
+            "master": {"name": "m", **{k: 0 for k in LIGHT_TRACK}, "D_VOL": 1.0, "chunkSha256": "x", "routing": {"receives": [], "sends": [], "hwout": []},
+                       "fx": [{"name": "f", "enabled": True, "offline": False, "params": [1]}],
                        "monitorFx": [{"name": "g", "enabled": True, "offline": False, "params": [2]}]},
             "tracks": [{"name": "a", **{k: 0 for k in LIGHT_TRACK}, "D_VOL": 0.5, "I_FXEN": 1, "D_PAN": 0.3, "I_RECMON": 1, "chunkSha256": "y",
                         "fx": [{"name": "h", "enabled": False, "offline": False, "params": [3]}],
@@ -394,7 +402,9 @@ def selftest():
     assert set(lv["tracks"][0]) == {*LIGHT_TRACK, "fx", "recFx", "routing"}, lv["tracks"][0].keys()
     assert {"I_RECINPUT", "B_MAINSEND", "C_MAINSEND_OFFS", "C_MAINSEND_NCH"} <= set(LIGHT_TRACK), "AD RD-1"
     assert all({"I_SRCCHAN", "I_DSTCHAN", "I_SENDMODE"} <= set(LIGHT_FIELDS_BY_CAT[c]) for c in ("sends", "hwout")), "AD RD-1"
-    assert lv["tracks"][0]["fx"] == [{"enabled": False, "offline": False}] and lv["master"] == {"D_VOL": 1.0, "monitorFx": [{"enabled": True}]}
+    assert lv["tracks"][0]["fx"] == [{"enabled": False, "offline": False}] and lv["master"]["D_VOL"] == 1.0
+    assert lv["master"]["monitorFx"] == [{"enabled": True, "offline": False}] and lv["master"]["fx"] == [{"enabled": True, "offline": False}], "AD RD-4"
+    assert set(lv["master"]) == {*LIGHT_TRACK, "fx", "monitorFx", "routing"}, lv["master"].keys()
     assert set(lv["tracks"][0]["routing"]["sends"][0]) == set(LIGHT_ROUTE), "sends: exactly LIGHT_ROUTE"
     assert "chunkSha256" in snap["tracks"][0] and "D_PAN" in snap["tracks"][0], "light_view does not mutate the reference"
     assert os.path.dirname(LOCK_FILE) == os.path.dirname(GO_FILE), "the watch lock lives next to the GO file"

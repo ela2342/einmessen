@@ -387,7 +387,7 @@ are proven on the real adapter, rendered into a tap, before anything reaches a d
     - The live report lists `source: 'chain-check'` and the snapshotSha for each start above −35.
     - **Modes (AD §46 CW-1…CW-3):**
       - `--check` = **full**, only while silent; only a full GO ≤ 60 s may START a program above −35.
-      - During playback: `--watch ≤ 12 --light` (a light check takes ≈ 9.3 s with the RD-1…RD-3 routing/arm/monitor/pan-mode fields, measured 2026-12-24 on the owner's REAPER; period + 9.3 + 5 s engine poll must stay < 30 s), without the chunk read or FX param scan (avoids REAPER CPU spikes). Light GOs are only follow-ups; the engine re-reads every ≤ 5 s and stops on NO-GO or > 30 s.
+      - During playback: `--watch ≤ 10 --light` (a light check takes ≈ 9.8 s with the RD-1…RD-4 fields (routing, arm/monitor, pan mode, the master read like a track), measured 2026-12-24 on the owner's REAPER; period + 9.8 + 5 s engine poll must stay < 30 s), without the chunk read or FX param scan (avoids REAPER CPU spikes). Light GOs are only follow-ups; the engine re-reads every ≤ 5 s and stops on NO-GO or > 30 s.
     - **Multi-program ladders above −35 (architecture §3.1 "Waiting in silence"):**
       - Before each ladder program above −35, the engine holds the sequence SILENT in `waiting-chain`, shown as testid `ladder-waiting-chain-check`, and polls chain-go.json itself every ≤ 2 s.
       - The harness:
@@ -395,7 +395,8 @@ are proven on the real adapter, rendered into a tap, before anything reaches a d
         - then runs the full `chain_snapshot.py --check` (≈ 17 s; the GO is then ≈ 17 s old of its 60 s);
         - never clicks anything.
       - The engine picks the GO up by itself. Waiting ends after 180 s, engine-held, with 'chain-wait-timeout' and the sequence ends.
-      - During the programs: `--watch 12` (light) for the follow-ups.
+      - During the programs: `--watch 10` (light) for the follow-ups. (AD §59 rule: if the max light time + 18 s > 27 s → WATCH_MAX_S 10; 9.8 + 18 = 27.8, team-lead 2026-12-24. takenAt is stamped at the start and truncated to whole seconds.)
+      - **Whole-session timing (AD §59, next live session):** capture the watch output (`[watch] … light exit N (T s)` per check) for the whole session; the live report states n, median, p95 and max of T, and any `WARNING: the check took …`. If max + 18 s > 27 s or p95 > 9 s, report to the team lead before the next session above −35 (the watch period or the light set must change).
     - **Why (AE, rig-facts-from-mugge.md):** −20 dBFS pink at the REAPER Tops reference ≈ 0.56 W into the tops (≈ 11 dB below their 7 W). With REAPER bypassed it would be ≈ 270 W, which destroys them. The attested chain state is the primary protection, together with D-026 (BlackHole only).
     - Note: "quieter than the reference" is NOT a GO for the attestation, because a changed chunk hash can hide automation. The owner retakes the reference for a new rig state (D-028, owner decision).
 9g. **Reference gain per output (architect §3.1 SAFE-2, AD §55 SG-5; added 2026-12-24):**

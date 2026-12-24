@@ -198,6 +198,25 @@ class Snapshot(unittest.TestCase):
             f = helpers.read_json(self.go_file)
             self.assertEqual((f["verdict"], f["reasons"]), ("NO-GO", ["chain-differs-from-reference"]), field)
 
+    def test_light_check_sees_the_master(self):
+        # AD §59 RD-4: a master FX enabled, the master FX chain switched, or a master HW out added mid-session → light NO-GO
+        def master_fx(f): f.master_fx_on = True
+        def master_fxen(f): f.master_fxen = 1.0   # the fake's default is 0
+        def master_hw(f): f.master_hw = 1
+        for name, step in (("master FX enabled", master_fx), ("master I_FXEN", master_fxen), ("master HW out added", master_hw)):
+            class M(FakeReaper):
+                master_fx_on, master_fxen, master_hw = False, None, 0
+                def call(self, name_, *args):
+                    if args and args[0] == "(MediaTrack*)0xm":
+                        if name_ == "TrackFX_GetEnabled" and args[1] < cs.MONITOR_FX and self.master_fx_on: cs.check_name(name_); return True
+                        if name_ == "GetMediaTrackInfo_Value" and args[1] == "I_FXEN" and self.master_fxen is not None: cs.check_name(name_); return self.master_fxen
+                        if name_ == "GetTrackNumSends" and args[1] == 1: cs.check_name(name_); return self.master_hw
+                        if name_ == "GetTrackSendInfo_Value": cs.check_name(name_); return {"D_VOL": 1.0, "I_DSTCHAN": 1024.0}.get(args[3], 0.0)   # → USBStreamer 1
+                    return super().call(name_, *args)
+            codes, _ = self.run_main(M(), "--reference", "--check --light", step, "--check --light")
+            self.assertEqual(codes, [0, 0, 1], f"{name}: light GO before, NO-GO after")
+            self.assertNoGo("chain-differs-from-reference", name)
+
     def test_every_nogo_path_writes_its_code(self):
         # AD §57 NG-5 (i): each NO-GO exit writes {source, verdict 'NO-GO', reasons, takenAt} with the right code, nothing else (NG-2)
         class Playing(FakeReaper):
