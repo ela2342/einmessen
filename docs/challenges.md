@@ -1959,3 +1959,63 @@ Low items:
   - **Durations** match the AD's numbers: 52.05 s preamble + 2 s for a single step; the joint preamble is 60.0 s ≤ 63 ✓.
   - Tiers pass (worker-engine).
   **GO stands.** Open low items: CG-1 and CG-3. The emergence widening is also marked "PROPOSAL, AE", so the AE has to confirm it.
+
+## §74 Prepared for the new D-057 reference (Tops −29.49, Sub −29.49; Tops/Sub FX chain bypassed with ReaVerb enabled; team-lead heads-up)
+- **I_FXEN 0 handling:** `chain_gain._fx_db` (l.88–100) returns 0 dB when `I_FXEN` is 0, before looking at the FX, so a bypassed chain with ReaVerb enabled = 0 dB ✓. Input FX (`_rec_fx_db`) are counted independently of I_FXEN, which is conservative ✓.
+- **Expected constants (AD, to compare with the QE's run):**
+  - tops 51.34 − 29.49 = **21.85** (+0.31);
+  - sub 51.34 − 29.49 + 6.02 = **27.87** (−0.41);
+  - L_max tops = 7.48 − 21.85 = **−14.37**, still above the −20 cap, so it doesn't bind;
+  - the sub has a large margin.
+  - **SAFE-2 holds.**
+- **CK-1 (medium, latent; today the master has no FX and no monitor FX):** `_fx_db` folds the **master's monitorFx** into the same list, and the `I_FXEN == 0` early return skips it. REAPER's monitoring FX are *not* bypassed by the master's FX-bypass. So a master with I_FXEN 0 and an enabled monitor FX would be under-counted. Also, monitor FX are keyed by a continuing index `i`, not 0x1000000 + i, so approval keys can collide with normal FX indices. Fix: compute monitor FX outside the I_FXEN short-circuit, with their own key space. A py test is needed.
+- **New exposure in this reference:** a *single* toggle (Tops/Sub I_FXEN 0 → 1) now activates ReaVerb. Before, the ReaVerb FX had to be un-bypassed itself.
+  - Before a start, the full check catches it.
+  - Mid-session, the light check catches it (I_FXEN is in LIGHT_TRACK) within ≤ ≈ 27 s, and watchdog (c) catches a ≥ +10 dB jump where the speaker dominates. The same class as before, just one click away.
+  - Acceptable with the watch running. The owner must not touch the FX buttons during the session (preflight note).
+- **Product note (team-lead: the exact fader match can't tolerate hand travel):** a future tolerance must be **one-sided**. Quieter than the reference (lower fader/gain) may be GO with the *reference* constant still used. Louder by any amount stays NO-GO. A tolerance must never widen the gain constant.
+
+## §75 Light-check speed-up: coverage rules (team-lead/QE; light check now 19.1–19.4 s with the same call count; budget 30 s unchanged)
+- **The new constants match §74:** b758b8a2…, 21.85/21.85/27.87. They are to be reviewed when worker-engine's change comes.
+- **Root cause first:** the same call count at twice the time points to REAPER-side load or round-trip latency, not to the check. Measure the round-trip latency of one trivial getter now vs this morning. Note: reading during playback can glitch the owner's audio (the full read is already only while stopped).
+- **Allowed** (no loss of "louder" detection):
+  - **A1 batching:** several whitelisted (name, args) calls in one round trip. Only if it stays a *list of whitelisted API calls*, each validated against READ_ONLY and the `_RULE` rule. **Never** a code string or script executed inside REAPER (reapy `inside_reaper` / custom functions = arbitrary code = can write). The selftest proves a batch with one non-whitelisted name is refused as a whole.
+  - **A2 structural pruning of level fields:** compute from the *reference* the set of tracks **structurally** reachable from the einmessen inputs (all routes, ignoring mute, volume and FX state; Main Mix is structurally on-path, because only its mute keeps it off). For tracks outside that set, the level fields may be dropped (D_VOL, D_PAN, D_DUALPAN, B_PHASE, I_FXEN, FX enabled/offline, recFx). **All routing and structure fields of all tracks stay**: B_MAINSEND/C_MAINSEND_*, I_NCHAN, I_FOLDERDEPTH, I_RECINPUT, I_RECARM/I_RECMON, send/hwout counts and their src/dst/mode/mute/vol, CountTracks, master.
+    - **Why it's safe:** a track can only become on-path through a routing change, and that change is a NO-GO by itself.
+    - **The condition:** B_MUTE stays for all tracks, because mute decides the effective path.
+  - **A3:** fewer handle look-ups, if the identity is checked each run (CountTracks plus a cheap identity per track, e.g. the name or GUID getter if whitelisted). Never read through a stale pointer.
+- **Not allowed:**
+  - **N1:** round-robin or partial coverage per check. Every check reads its complete set, because the detection latency must stay within one check.
+  - **N2:** dropping any routing/structure field anywhere.
+  - **N3:** dropping B_MUTE, I_FXEN or the FX enable state on structurally on-path tracks (I_FXEN is the one-click ReaVerb toggle, §74).
+  - **N4:** a "light" diff that treats a missing read as unchanged. Missing is still NO-GO (WS-2 MISSING).
+- **Evidence for my review:**
+  - the before/after call count per category;
+  - the light time measured read-only on the owner's REAPER;
+  - the RD-1…RD-4 and §59 py tests, all still NO-GO for their cases;
+  - a new test: changing a level field on a structurally on-path but muted track (Main Mix: unmute, raise D_VOL) → NO-GO.
+- **QE proposal: K = 4 parallel read-only connections. OK.**
+  - **Diagnosis:** a uniform 60 ms per call (the REAPER main-loop cycle) against 30 ms this morning. The same 327 calls, with no field-specific slowdown.
+  - **Coverage is identical,** with no field dropped, so A1–A3 aren't even needed. Each connection is the same ReadOnlyReaper with `check_name`, bound to 127.0.0.1, with no new names.
+  - Conditions:
+    - **P1:** a wall-clock deadline for the whole light check (e.g. ≤ 12 s). On expiry, or on any thread exception or hang → NO-GO chain-unreadable. All threads are joined (or abandoned as daemons) and all sockets closed. A partial snapshot is never diffed as if complete; MISSING keeps that a NO-GO anyway.
+    - **P2:** partition by track, so all reads of one track, including its send counts and send fields, go over one connection. The master, device and play state go on their own. The assembled structure must be identical to the sequential one (py equality test ✓).
+    - **P3:** failure injection for **both** a failing and a **hanging** connection → NO-GO within the deadline.
+    - **P4:** K ≤ 8 (selftest), and the full check stays sequential.
+    - **P5:** the light check still NO-GOs while playState ≠ 0. Parallel reads only ever run against a stopped REAPER, so playback is never glitched.
+  - Root cause of the 30 → 60 ms cycle: not ours, so just note it. It's worth telling the owner, in case her REAPER's responsiveness matters to her.
+- **Correction to P5 (team-lead's audio-path point):** P5's reasoning was **wrong**. einmessen's signal passes through REAPER via record monitoring (I_RECARM/I_RECMON) with the **transport stopped**, so playState 0 does *not* mean REAPER is idle. Its audio engine runs whenever the device is open. P5 itself stays (NO-GO while playing), but it doesn't protect the audio path.
+  - **The risk:** the audio thread is separate and the light check uses only cheap scalar getters (no chunk reads, unlike the CW-1 full read). Still, 4× the main-loop request rate is untested, so **P6 is required.**
+  - **P6, a silent read-only test** (no einmessen sound needed: REAPER's audio engine processes buffers continuously while the device is open):
+    - whitelist `GetUnderrunTime` (a pure getter that returns the last audio/media xrun times, matching the Get* rule);
+    - with the REAPER reference state open and the transport stopped, read it before and after **≥ 2 min of back-to-back light checks**, first at K = 1 (baseline), then at K = 4;
+    - **pass:** no new audio xrun at K = 4 beyond the baseline;
+    - also run it once at the session's actual sample rate and buffer size (BSIZE 32 in the reference: a small buffer, so the most sensitive case);
+    - if any xrun appears, K = 2 or a pause between batches gets the same test.
+  - Optionally, during the next live ladder, log `GetUnderrunTime` in the watch output as an ongoing monitor.
+- **K = 4 implementation (QE): P1–P5 verified from the report and the code.**
+  - LIGHT_K 4 and LIGHT_DEADLINE_S 12.0 at chain_snapshot.py l.226–227; the AD's py re-run passes.
+  - Live read-only: 6.7 s against 19.6 s, with 327 calls, identical to the sequential read.
+  - The new Main Mix unmute/D_VOL tests give NO-GO ✓.
+  - Budget: 10 + 6.8 + 5 = 21.8 s < 30 ✓.
+  - **No objection to the commit.** **The first live use of K = 4 during a session waits for P6** (the GetUnderrunTime xrun test, K = 1 vs K = 4, ≥ 2 min, BSIZE 32), which isn't in the report: the messages crossed. The fallback until then is K = 1, which is too slow for the follow-up budget. So P6 gates the run.

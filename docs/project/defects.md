@@ -1249,3 +1249,29 @@ Critical and high defects block DoD.
 
 **Note:** if today's measurement false-trips, link it to this defect.
 
+## BUG-076: The chain check needs an exact fader match to the reference, so a hand-set fader always gives NO-GO (2026-12-24)
+
+**Severity:** medium (product defect: fix the tool, not the setup)
+**Status:** open (fix direction to be decided by the architect and the AD)
+**Found in:** the chain check (`tests/live/` chain tool) and the engine's reference comparison (D-057)
+**Affects:** US-001 (live runs above -35 dBFS: the chain attestation); D-032 (setup-agnostic)
+**Found by:** the live session 2026-12-24 (via team-lead)
+**Owner:** worker-engine / QE (architect and AD decide the rule)
+
+**Description:** The chain check needs an exact fader match to the reference, so a hand-set fader (about +/-0.3 dB) always gives NO-GO. Today the owner had to take a new reference instead. Owner context: "I can't set the faders precisely." Per the rule "fix the tool, not the setup", the tool has to tolerate this.
+
+**Fix direction (to be decided by the architect and the AD):** a fader tolerance: quieter is OK, louder is bounded, and SAFE-2 uses the bound; mutes, FX and routing stay exact.
+
+## BUG-077: The light chain check slowed to 14-16 s per cycle, over its 10 s period (2026-12-24)
+
+**Severity:** low-medium (recorded as low; it puts a safety follow-up budget at risk)
+**Status:** open
+**Found in:** the light chain check in watch mode (`tests/live/`)
+**Affects:** live runs above -35 dBFS: the 30 s GO follow-up budget
+**Found by:** the live session 2026-12-24 (via team-lead)
+**Owner:** QE
+
+**Description:** The light chain check slowed to 14-16 s per cycle (9.8 s this morning; 17 overruns of the 10 s period). That puts the 30 s GO follow-up budget during runs above -35 dBFS at risk.
+
+**Root cause:** unknown (REAPER load?).
+
