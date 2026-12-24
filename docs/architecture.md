@@ -247,6 +247,16 @@ requires its absence. A future product mechanism is US-009 and needs its own own
 the **attested** chain gain (from the chain-check file, §3.1 attestation: `chainGainDbByOut`) and applies **min(cap, that)**
 — never higher; unconfirmed or missing values don't count (then only the cap). Doesn't bind today (tops ≈ −12 dBFS > cap
 −20) but can never become a louder path.
+**Confirmations are bound (AD §54 IC-2; format ruled 2026-12-24):** `drivers[].protectionConfirmed` and
+`drivers[].peMaxConfirmed` are either absent or `{ confirmedAt: ISO, outputKey: string, value }` — `outputKey` =
+the **output** identity (AD IC-4): output **deviceId** (Chrome's per-origin/profile id — the label "BlackHole 16ch" alone is
+identical on every machine) + label + channel `out` + driver id; *not* the input (the speakers and amp sit behind the
+output, a new mic changes nothing there). `value` covers **all** confirmed fields: protection → `{ protectionHpHz }`, power
+→ `{ peMaxW, zMinOhm }`. A confirmation counts only if `outputKey` matches the current arming **and** every field in `value`
+equals the driver's current value (editing any of them, or a new deviceId, voids it → re-confirm). Legacy `true` stays loadable but counts as unconfirmed; any other value → `field-invalid`. One contracts helper
+`confirmationValid(binding, { outputKey, value })` is used by the governor (at `arm()` and `setTopology()`) and the UI.
+Unconfirmed protection HP → `'protection-unconfirmed'` (refused); unconfirmed Pe_max → only the cap + warning
+`'driver-limit-unconfirmed'`. Session import strips the bindings (AD).
 **Tops HP in the armed topology (SAFE-3, before the next live run):** the armed topology carries `protectionHpHz: 100,
 protectionConfirmed: true` on the owner's tops (outs 0/1) — **100 Hz = XO/2** (AE, engine-spec v1.50: the tops are only
 meant to play above 200 Hz; 80 Hz is merely mugge's excursion floor) — in the QE fixture `qeTopology()` and the owner's
@@ -844,8 +854,12 @@ Channel colour is derived from role (not stored). `excluded` positions are kept 
 Migrations: `db.js` holds `MIGRATIONS[n]` per version; records are upgraded on read if `schemaVersion` is older. Unknown
 newer versions are refused with a clear message.
 
-**Raw recordings** (`Measurement.recording`, ~6 MB per position): kept by default so measurements can be re-analysed when the
-engine improves (`engineVersion` tells which ones are stale). Setting to drop them; the session export can omit them.
+**Raw recordings** (`Measurement.recording`, ~6 MB per take) — **one rule (ruling 2026-12-24, matches US-011 eb7eb74):**
+the **active** take of a position and every **pinned** take keep their raw recording, so they can be re-analysed when the
+engine improves (`engineVersion` / `stimulusVersion` tell which ones are stale, A-6). When **Keep** makes a new take active,
+the superseded take's raw recording is dropped unless it is pinned; its analysed result (IR, σ², quality) stays, so it
+remains viewable and comparable, just not re-analysable. Pinning is the explicit way to keep a raw recording. The session
+export can additionally omit all raw recordings ("without raw recordings").
 
 **Session export/import** (US-005, AD A-7): one zip `<name>.einmessen.zip`: `session.json` =
 `{ format: 'einmessen-session', formatVersion: 1, exportedAt, session, measurements, designs, micCals, profiles }` in which
@@ -872,7 +886,18 @@ length (D-005); > 4 GB refused. The reader accepts fmt 16/18/40 (extensible), fl
   Legacy group values `'tops'` / `'sub'` map to the file-name parts `Tops` / `Sub` (`FIR_<variant>_Tops.wav`, keeps the
   owner's existing file names); a channel with no group gets the default group `Mains` (orchestrator decision).
 - **WAV:** the session rate (44.1/48/96 kHz, D-035), IEEE float 32-bit, any length (D-005; ≤ 2.0 s per F-93).
-- **`meta.json`:** `{ format: 'einmessen-filters', formatVersion: 1, variant, template, createdAt, sampleRate,
+- **Provenance of every export (ruling 2026-12-24):** `meta.json` (and the session export's `session.json`) carry
+  `generator: { app: 'einmessen', appVersion, gitCommit | null, gitDirty | null, designVersion | null, designVersions?:
+  [...], engineVersions: [...], stimulusVersions: [...] }`. `appVersion` = the constant `APP_VERSION`, one definition in
+  **`src/ui/version.js`** (worker-ui; the store receives it as a parameter, so no new dependency), bumped by the CM per
+  release. `gitCommit` / `gitDirty` = `{ commit, dirty }` from `/version.json`, served by `tests/serve.py` at request time
+  (no build step, no committed generated file); both `null` when served otherwise. `designVersion` from
+  `DesignResult.designVersion` in `meta.json`; in the session export (several designs) `designVersion: null` plus the
+  distinct `designVersions[]`. `engineVersions` / `stimulusVersions` = the distinct values of the measurements used.
+  Replaces the bare `appVersion` field. The **whole `generator` block (and `createdAt`) is excluded from
+  `designFingerprint`** — the fingerprint answers "is this the current design?", so a new commit or app release must not make
+  exports of an unchanged design look stale.
+- **`meta.json`:** `{ format: 'einmessen-filters', formatVersion: 1, generator, variant, template, createdAt, sampleRate,
   designFingerprint, latencyMs: { [driverId]: ms }, latencyMaxMs,
   files: [{ name, group?, sha256, lengthSamples, channels: [{ index /* 1-based in the file */, driverId, driverName, out,
             preDelaySamples, extraDelaySamples, latencyMs }] }],
@@ -889,7 +914,8 @@ length (D-005); > 4 GB refused. The reader accepts fmt 16/18/40 (extensible), fl
   - `kind: 'makeup'` per connected component (D-034 level rule): the make-up gain the playback side may add
     (`design.result.makeupDb`), never applied in the files;
   - `kind: 'chain'` per driver: the measurement-time chain gain the filters assume (`drivers[].chainGainDb`, metadata
-    only, optional) and the driver trim (`trimDb`);
+    only, optional). (`trimDb` is *not* listed as an assumption — it is divided out of the measurement; it may appear in
+    README.txt as "measured at trim … dB" for information only.)
   - `kind: 'rate'`: "your playback system must run at <sampleRate>";
   - `kind: 'latency'` per file.
   User notes (ux-spec §8.7, "Insert example ▾", e.g. the REAPER text) go into `notes`, never into `playbackMustProvide`.
@@ -1506,8 +1532,9 @@ channels + watchdogs.
   re-measure; the quota indicator (§13.4 Storage) shows it.
 - **Contract details (worker-engine questions, ratified 2026-12-23):**
   - **Setup hash** (sync FNV-1a, not a security hash): canonical JSON over `{ sampleRate, micCalId, topology-or-
-    topologyFromChannels }` restricted to what changes results — drivers `{ id, out, band, way, protectionHpHz, trimDb,
-    chainGainDb }`, edges `{ id, kind, fcHz, order, phase }`, routes, inputs `{ id, refDriver }`, `timingRefDriver`.
+    topologyFromChannels }` restricted to what changes results — drivers `{ id, out, band, way, protectionHpHz,
+    chainGainDb }` (**not `trimDb`**: the played level per channel is divided out of H via X_c = the written stimulus, E-05,
+    so a trim never changes a result; ladder auto-trims must not make designs stale — ruling 2026-12-24), edges `{ id, kind, fcHz, order, phase }`, routes, inputs `{ id, refDriver }`, `timingRefDriver`.
     **Excluded:** names, groups, speakers, output names, notes, identify results — a rename never invalidates anything.
   - **Take `invalid`** if: `status ≠ 'ok'`; `sampleRate` ≠ setup rate; any design channel's `driverId` (legacy: `legacyDriverId(out)`)
     is not a topology driver or its `out` ≠ that driver's `out`; its recorded `plan.channels[].chainGainDb` ≠ the driver's
@@ -1516,7 +1543,8 @@ channels + watchdogs.
   - **Design fingerprint moves into `src/contracts/`** (one pure implementation, UI and contracts import it):
     `inputsFingerprint(resolvedParams, takes' engineVersions, setupHash)`. **It canonicalises `params.topology` itself**
     (BUG found by worker-ui): before hashing it removes everything result-neutral for the design — `drivers[].name`,
-    `drivers[].group`, `inputs[].name`, the whole `speakers` array — so a rename or regrouping never makes a design stale.
+    `drivers[].group`, **`drivers[].trimDb`** (and legacy `params.channels[].trimDb`; divided out of H, never read by the
+    design — design.py's `trim_db` is the unrelated cut-only trim), `inputs[].name`, the whole `speakers` array — so a rename or regrouping never makes a design stale.
     (Groups do change the *export* layout; that is caught by the export record's own fingerprint over taps + meta.) `designStates({ designs, … })` → `stale` on
     mismatch, `invalid` if any `params.measurementIds` take is invalid or missing.
   - **Export state:** `current` | `stale` (`record.designFingerprint` ≠ the current design fingerprint — SHA-256, async,
@@ -1526,7 +1554,7 @@ channels + watchdogs.
     median over 1/3-oct bands 500 Hz–2 kHz of the timing-ref driver's |FFT(ir)| differs by > 1 dB (AE); info when
     `capture.audioSessionId` differs or `createdAt` is > 24 h apart. New optional fields: `Measurement.capture.
     audioSessionId` (the adapter's session-token id) and `plan.channels[].chainGainDb` (snapshot at measuring time).
-- **Storage:** ~6 MB per take with raw recordings → the Measure view offers "drop raw recordings of inactive takes";
+- **Storage:** ~6 MB per raw recording; superseded unpinned takes drop theirs on Keep (§6 "Raw recordings");
   quota/persistence status shown (`navigator.storage.estimate()`, `persist()` §6).
 
 ### 13.5 Verification measurements

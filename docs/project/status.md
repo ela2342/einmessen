@@ -2,7 +2,7 @@
 
 ## Summary for the owner (2026-12-23, after the first live run)
 
-**State.** HEAD `5b275c6` (and later), 145 local commits, none pushed. The owner is present today; D-044 ended with D-049. Decisions today: D-049..D-055.
+**State.** HEAD `529da4e`, 180 local commits, tree clean, none pushed (the live run happened at `5b275c6`). The owner is present today; D-044 ended with D-049. Decisions today: D-049..D-055.
 
 **Live run (D-049).**
 - Preflight and the D-018 chain checks: GO (with the D-055 exception: REAPER Tops are +0.65 dB above the reference, accepted for this session only).
@@ -20,7 +20,7 @@
 **Next.** Fix BUG-056 (the live capture gap) and BUG-060 (confirming the protection high-pass on every driver way, D-058 SAFE-3), then repeat the live ladder (Main L, Main R, Sub) with the owner present. D-052 dB SPL readings, D-054 tooltips and the T4-W tap harness follow.
 
 **Blocked on you.**
-1. GitHub: the repo ela2342/einmessen does not exist and all tokens are invalid. Create it or run `gh auth login`; then the 145 commits can be pushed.
+1. GitHub: the repo ela2342/einmessen does not exist and all tokens are invalid. Create it or run `gh auth login`; then the 180 commits can be pushed.
 2. The live ladder and Verify need you at the rig (STOP within reach) and the microphone "Allow" click.
 3. Questions, none blocking, each with a recommendation (section "Open Questions for the Owner"): D-015 review, UX-1..UX-5, D-046 (presence for live Verify), US-013 priority, the REW SPL cross-check (D-052).
 
@@ -53,7 +53,7 @@ US-001, US-002, US-003, US-005 in IMPLEMENT; US-004 offline done (live compariso
 | US-004 | IMPLEMENT | 2/3 ACs verified; DoD 0/4 (deploy N/A) | in-progress |
 | US-005 | IMPLEMENT | 4/10 ACs verified; DoD 0/4 (deploy N/A) | in-progress |
 
-Acceptance criteria (verified / total; QE audit and verification sweep of 2026-12-23): US-001 7/17, US-002 14/20, US-003 17/22, US-004 2/3, US-005 4/10; US-010 2/16, US-012 9/11. Not yet audited: US-007 11, US-008 12, US-011 11, US-013 placeholder.
+Acceptance criteria (verified / total; QE audit and verification sweep of 2026-12-23): US-001 7/17, US-002 14/20, US-003 17/22, US-004 2/3, US-005 4/11; US-010 2/16, US-012 9/11. Not yet audited: US-007 11, US-008 12, US-011 11, US-013 placeholder.
 
 ## Backlog
 - US-006 mugge adapter (deferred, D-029)
@@ -97,17 +97,20 @@ Acceptance criteria (verified / total; QE audit and verification sweep of 2026-1
 - Known load flakes (QE): BUG-061 (e70c-qe (3), sudden onset vs watchdog tripped; fixed by the QE, test-side) and BUG-062 (sim-stream CPU bound > 250 ms at a machine load of about 32); low; owner worker-engine.
 - Step (b) is signed off by the AD (BUG-063 verified: 26/26 passes, 8 under load). Step (c) is in progress with the QE's conditional OK. BUG-065 (low, worker-ui: the output band shows about 1 dB too high after a hold; fixed by worker-ui, pending the commit and verification) and BUG-067 (watch, low, QE: the live TF sim test timed out once under load and passed on re-run; promote it if it recurs) and BUG-064 (low, worker-ui): Identify / level check can show "ended" while a watchdog trip on the program's tail follows within about 0.6 s; the UI should mark it "tripped after the end".
 - Watch: one earlier 15-minute tier timeout, attributed to orphaned test processes before the QE's `run.js` process-group kill (now in place); promote it if it recurs.
-- Open item: the derived preamble limit (E-70a v1.60, AD PR-1..PR-3), being built by worker-engine as part of this round.
+- The derived preamble limit (E-70a v1.60, AD PR-1..PR-3) is built and AD-signed (challenges sections 50-53).
+- State (2026-12-24): HEAD `529da4e`, the tree is clean, all tiers green (unit 604, sim 173, py 177). D-056 steps (a), (b), (c) and the derived preamble limit are AD-signed; BUG-066 is closed; the T4-W hold check is done. The engine and UI are complete for live runs up to -20 dBFS.
+- Next live session checklist (blockers for levels above -35 dBFS), in order: (1) the owner stops REAPER's transport and confirms the REAPER state to approve; (2) the QE takes the D-057 reference snapshot and runs `--check` for an exact GO, then reports the sha; (3) worker-engine sets `chainReferenceSha` to that sha (a small commit), then the AD quick-checks it; (4) the QE runs the chain tool in watch mode (light, every 15 s) for the whole session; (5) the preflight including SAFE-3: the tops protection HP 100 Hz confirmed in the armed topology; (6) a muted pass, then the live ladder up to -20 dBFS with the owner within reach of STOP.
+- Backlog (low, worker-ui; US-005 criterion): a session export option that leaves out all raw recordings (architecture section 6 allows it; the UI has no option yet, per worker-ui's behaviour check).
 - Live prerequisite D-024: no arbitrary page code (console, `browser_evaluate`, `browser_run_code`) during live sessions; read-only queries only; live sound only via the app's UI or the QE harness reviewed by the AD.
 - Low-priority QE task: move the UMIK-1 calibration file (7161942) out of `tests/fixtures/private/` to a versioned location, update `.gitignore` and the references (D-030).
 
 ## Blockers
 | Blocker | Affects | Owner | Since |
 |---------|---------|-------|-------|
-| GitHub repo ela2342/einmessen does not exist; all gh/keychain tokens are invalid. Owner must create the repo or run `gh auth login`. 145 local commits (HEAD 5b275c6) are waiting for a push. | Push of any commit | Owner (Gabriela) | 2026-12-22 |
+| GitHub repo ela2342/einmessen does not exist; all gh/keychain tokens are invalid. Owner must create the repo or run `gh auth login`. 180 local commits (HEAD 529da4e) are waiting for a push. | Push of any commit | Owner (Gabriela) | 2026-12-22 |
 | BUG-056 (HIGH, worker-engine): live capture-gap at the ladder hold window (800 frames late); aborts the live ladder | resuming the live ladder over the speakers | worker-engine | 2026-12-23 |
 | BUG-060 (HIGH, worker-ui): no UI control to set and confirm `protectionHpHz` on a full-range or mid driver (the confirm control exists only for way 'high'); prerequisite for the next live run (D-058 SAFE-3); the owner rig cannot be set up through the UI | next live run, `owner_rig.py` e2e fixture | worker-ui | 2026-12-23 |
-| First live run above -35 dBFS (step (c), AD challenges section 52: design and code OK): (1) BUG-066 (HD-2): done, verified (AD section 53); (2) the QE's T4-W browser check of the WebAudio hold; (3) `chainReferenceSha` set from the owner's D-057 snapshot; (4) chain watch mode during the session; (5) SAFE-3: tops HP confirmed (BUG-060) | the live ladder and runs above -35 dBFS | worker-engine, QE, owner (snapshot) | 2026-12-24 |
+| First live run above -35 dBFS: the engine and UI are complete up to -20 dBFS (D-056 steps (a), (b), (c) and the derived preamble limit are AD-signed, challenges sections 50-53; the T4-W hold check is done). What remains is the next-session checklist below: the owner's REAPER state approval, the D-057 snapshot, `chainReferenceSha`, chain watch mode, SAFE-3 | live runs above -35 dBFS | owner, QE, worker-engine, AD | 2026-12-24 |
 | Live comparison AC of US-004 needs owner (REW measurement + mic placement) | US-004 live AC | Owner | 2026-12-22 |
 | D-024: no arbitrary page code during live sessions (procedural, closes the SP-1 residual risk) | All live tests | All agents | 2026-12-22 |
 
@@ -122,6 +125,7 @@ Collection point (D-044): each entry with a recommendation; nothing blocks on th
 - UX-5 (non-blocking): live TF with the programme as the reference (measuring with music during a show, Smaart style) already in v1, or later? It needs drift tracking between two input clocks. Recommendation: later (P2); v1 with the noise reference.
 - D-046 (non-blocking): live Verify needs a supervised mode (owner present). How should presence be established? (cf. D-033 "later we build a mechanism".) Recommendation: decide together when you run the first live Verify.
 - Next session, for the D-057 snapshot (non-blocking): please stop REAPER's transport for the snapshot (the snapshot was refused while it was playing). Question: does your routing need the transport running? Recommendation: stop it for the snapshot. The snapshot tool's stopped-transport rule is a deliberate safety design (AD G-1), so any exception (accepting a playing transport with a documented reason) needs an AD/QE ruling first and is not a default.
+- Bug reports (non-blocking): where should bug reports go ("keep the session file and report it")? Recommendation: the GitHub issues of the einmessen repo once it exists (this depends on the repo and auth item above). Interim: a neutral wording in the UI through one constant, so the text changes in one place.
 - Backlog priority (non-blocking): should US-013 (more than 7 drivers per position, as several runs with a merge check) come soon? The routing editor limits one position to 7 drivers for now; a 3-way stereo system with 2 subs has 8. Recommendation: later, unless your own system needs more than 7 drivers.
 - D-052 (owner item, needs the owner present): REW SPL cross-check of the dB SPL readings: the owner starts REW's SPL meter by hand with the same UMIK and the same signal; agents only read; agreement within +/-0.5 dB removes the "not yet verified" mark (a 94 dB calibrator step also works). Recommendation: do it in the same supervised session as the first live Verify.
 - Later, needs the owner physically: (a) verify the SPL formula against REW with the same UMIK (engine-spec section 12; until then the SPL meter shows only relative dBFS); (b) a verify run through the real playback chain (US-012). Recommendation: do both in one supervised session, since both need the owner's UMIK and rig.

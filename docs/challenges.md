@@ -1488,3 +1488,16 @@ rise afterwards, the gate peak follows); (3) `chainReferenceSha` set for the D-0
 - **PR-1…PR-3 as built (worker-engine, checked 2026-12-24):** `maxPreambleS(policy) = (cap − RAMP_FLOOR + 10·log10 n_policy)/0.6 + MAX_PRE_HOLD_S + FADE_S`, `n = policy.channels.length` (strict 3), computed once per policy object
   (WeakMap cache), never from caller data → strict (−20 + 50 + 4.77)/0.6 + 5 + 0.05 = **63.0 s** ✓ (PR-1); `MAX_TOTAL_S = 180` with the pure `totalDurationIssue`, applied in `#withRamp` before the buffers are built, plus an invariant comment ✓ (PR-2);
   tests per the orchestrator (3-ch −20 joint ramp 60.0 s passes, a 4th channel → `channel-not-allowed` first, > 180 s directly, n from a 7-ch test policy) ✓ (PR-3). The live-TF rule (total ≤ 120 s, CC-4) is kept in addition ✓. **Resolved.**
+
+## 54. Import and protection confirmations (orchestrator question, worker-ui Routing check, 2026-12-24)
+
+**AD ruling: confirmations are a person's statement about a physical rig on this machine; a file can't carry them.** An imported session may come from another rig or be hand-edited.
+- **IC-1 Import clears every confirmation:** `protectionConfirmed` (protection HP incl. tweeter limit), `peMaxConfirmed` (SAFE-2 `peMaxW`/`zMinOhm`), and the per-output acoustic/rig references used for `chain-gain-changed`.
+  The **values** stay as **pre-filled proposals** (the user confirms or corrects them), and the protection floor `outProtection` (RT-3b) stays, because it can only make things safer. This matches the shipped tooltip (ux-spec v1.44); the code has to follow it.
+- **IC-2 Binding instead of a bare flag:** a confirmation is stored as `{ confirmedAt, deviceKey }` (output/input device of this machine). It's valid only when `deviceKey` matches the current arming; the **governor** checks that at `arm`/`setTopology`
+  (otherwise `protection-unconfirmed`, as for missing confirmations, so the engine is the authority, not just the UI). Import removes the binding (IC-1); a device change also invalidates it.
+- **IC-3 Older local sessions** (confirmations without a binding, from before IC-2): count as **unconfirmed once** (re-confirm on the first arming, then bound). A one-off bit of friction, no grey zone.
+- Consequence: SAFE-2 without a confirmation means "only the cap applies" (no driver limit), not a loosening beyond the cap; protection HP without a confirmation → no sound on that output (as today). Both fail-safe.
+- **IC-2 format per the architect (2026-12-24): output-bound instead of the full device key, plus the confirmed value recorded.** **AD: OK** (the speakers/amplifier sit behind the output; a mic swap doesn't change them; the value binding is a tightening).
+  Condition **IC-4:** the `outputKey` contains **the output `deviceId` (not just the label) + the label + the output channel `out` + the driver id**: the label alone ("BlackHole 16ch") is identical on every machine, and only the `deviceId` (random per origin/profile in Chrome) separates
+  "this machine/this interface". The recorded value covers **all** confirmed fields (protection HP; for SAFE-2 `peMaxW` **and** `zMinOhm`). Re-confirm if the deviceId changes (a cleared browser profile, a new interface).
