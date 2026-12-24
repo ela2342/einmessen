@@ -1057,7 +1057,7 @@ Critical and high defects block DoD.
 ## BUG-063: Flaky watchdog test: "+20 dB mid-run -> watchdog trips, run aborted" finished 'ok' in 2 of 5 runs (AD WD-FL-1) (2026-12-24)
 
 **Severity:** high
-**Status:** open
+**Status:** verified
 **Found in:** `tests/unit/engine/watchdog.test.js:142` (worker-engine)
 **Affects:** US-001 (the safety test of the acoustic watchdog; blocks any live run with step (b) active, and the AD sign-off of step (b))
 **Found by:** Advocatus Diaboli (`docs/challenges.md` section 50, WD-FL-1), via team-lead
@@ -1068,4 +1068,21 @@ Critical and high defects block DoD.
 **Fix direction:** make the test deterministic: inject relative to the 'playing' event, and prove that the injection lands before the program end. Also check whether the step (b) capture flush changed the ordering.
 
 **Close condition:** at least 20 consecutive passes, including at least 5 under parallel load (another full tier running), plus the AD's sign-off of step (b). The flake only shows under load.
+
+**Fix:** a sim-only change (worker-engine): a program ends only after its watchdog has judged up to the end.
+
+**Verified:** Advocatus Diaboli (`docs/challenges.md` section 50): 26 of 26 consecutive passes since the fix, 8 of them under parallel load; the AD signed off step (b). The close condition is met.
+
+## BUG-064: Identify / level check can show "ended" while a watchdog trip on the program's tail follows (AD WD-FL-2) (2026-12-24)
+
+**Severity:** low
+**Status:** open
+**Found in:** Identify and level-check UI (worker-ui)
+**Affects:** US-002 (safety messages)
+**Found by:** Advocatus Diaboli (`docs/challenges.md` section 50, WD-FL-2), via team-lead
+**Owner:** worker-ui
+
+**Description:** For Identify and the level check, the UI can show "ended" while a watchdog trip on the program's tail follows within about 0.6 s. The gate is already latched and disarmed, so there is no sound.
+
+**Fix:** the UI marks it "tripped after the end".
 

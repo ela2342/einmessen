@@ -326,6 +326,15 @@ required')`; programs ≤ −35 are unaffected. Two sources:
 - The ladder climbs only as high as needed (CC20-3); the absolute mic limits stay the binding acoustic limit (CC20-2); the
   peak rule keeps its crest-relative part (CC20-6, AE numbers).
 
+**Hold at a lower level (AD ES-1, early-stop overshoot; worker-engine proposal, ratified with conditions):**
+`playback.holdAt(levelDbfs)` on the adapter-issued handle, **lower-only** (≥ current level → `SafetyError
+('hold-above-current')`), internal to the ladder (not exported to the UI). Implemented inside the adapter so the governor's
+watchdog expectation and expected peak follow the lower level atomically. WebAudio: `cancelScheduledValues` on the chunk's
+own envelope gain `g_i` **removes its pre-scheduled fade-out too**, so the adapter must **re-schedule the original end
+fade-out (and keep `src.stop`)** in the same call — the CC-1/CC-4 invariant "a fade-out + stop ≤ 120 s ahead is always
+scheduled" must hold after a hold. The decrease itself may be immediate or a short ramp (AE). The `playing` event gets an
+update `hold: { levelDbfs, atFrame }`.
+
 **SafetyGovernor** (in `adapter.js`, used by every adapter, also unit-tested in Node):
 - **Armed only after the safety acknowledgement** (`governor.arm(deviceKey)`, called by the UI when the before-any-sound
   checklist is confirmed; `session.safety`). Disarmed by: any device/sinkId change, AudioContext close, or a state change
