@@ -25,9 +25,15 @@ class Telemetry(unittest.TestCase):
         h = {"Content-Type": ctype, "Content-Length": str(len(data))} if ctype else {"Content-Length": str(len(data))}
         if origin == "same": h["Origin"] = f"http://localhost:{self.port}"
         elif origin: h["Origin"] = origin
-        c.request("POST", path, body=data, headers=h)
-        r = c.getresponse(); r.read(); c.close()
-        return r.status
+        try:
+            c.request("POST", path, body=data, headers=h)
+            r = c.getresponse(); r.read()
+            return r.status
+        except (ConnectionResetError, BrokenPipeError):
+            # the server answers 413 without reading an oversized body; the client may then see a reset while still sending
+            return "reset"
+        finally:
+            c.close()
 
     def lines(self, sid):
         p = os.path.join(serve.TELEMETRY_DIR, f"telemetry-{sid}.jsonl")
@@ -72,7 +78,8 @@ class Telemetry(unittest.TestCase):
             "other path": (404, dict(body=self.batch([{}]), path="/telemetryx")),
         }
         for name, (code, kw) in cases.items():
-            self.assertEqual(self.post(**kw), code, name)
+            got = self.post(**kw)
+            self.assertIn(got, (code, "reset") if code == 413 else (code,), name)
         self.assertIsNone(self.lines("s1"), "no refused batch wrote anything")
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5); c.request("OPTIONS", "/telemetry")
         r = c.getresponse(); r.read(); c.close(); self.assertEqual(r.status, 405, "no CORS preflight")
