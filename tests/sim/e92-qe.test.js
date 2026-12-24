@@ -54,10 +54,12 @@ test('E-92 N4: our signal too loud at the mic (C_bb > −28 dBFS) → stopped, n
 });
 
 // ---- the target design (todo) -------------------------------------------------------------------------------------------
-const burst = (atS, durS, extra) => ({ kind: 'burst', atS: [atS], durS, seed: 51, ...extra });
+// sim burst hook (worker-engine): room.noiseBursts = [{ atS (program-relative), durS, gainDb | rmsDbfs }]
+const burst = (atS, durS, extra) => ({ atS, durS, ...extra });
+const roomB = (ch, bursts) => ({ driftPpm: 8, noise: LIVE_NOISE, noiseBursts: bursts, channels: { 0: ch } });
 
 test('E-92 N1: a door slam (0.3 s, +30 dB broadband, peak −3 dBFS) during the ladder ramp → no stop [expected outcome PARKED: R-4 may make a clipping slam a stop]', TODO_E92, async () => {
-  const a = createSimAdapter({ room: room(MAIN_L(), [LIVE_NOISE, burst(30, 0.3, { gainDb: 30, peakDbfs: -3 })]), speed: 5, governor: attestedGovernor() });
+  const a = createSimAdapter({ room: roomB(MAIN_L(), [burst(30, 0.3, { gainDb: 30 })]), speed: 5, governor: attestedGovernor() });
   await a.open(); armQe(a.governor, a.deviceKey());
   try {
     const plan = buildPlan({ channels: [{ out: 0, role: 'o0', kind: 'main', stimulusHpHz: 100 }] });
@@ -72,7 +74,7 @@ test('E-92 N1 (measurement part, after the rerun "A"): a door slam in block 2 �
 });
 
 test('E-92 N2: a voice 0.5 m from the mic for 5 s (broadband ≈ −27 dBFS) during the ramp → no stop', TODO_E92, async () => {
-  const a = createSimAdapter({ room: room(MAIN_L(), [LIVE_NOISE, burst(25, 5, { rmsDbfs: -27, color: 'pink', modHz: 4, depthDb: 10 })]), speed: 5, governor: attestedGovernor() });
+  const a = createSimAdapter({ room: roomB(MAIN_L(), [burst(25, 5, { rmsDbfs: -27 })]), speed: 5, governor: attestedGovernor() });
   await a.open(); armQe(a.governor, a.deviceKey());
   try {
     const plan = buildPlan({ channels: [{ out: 0, role: 'o0', kind: 'main', stimulusHpHz: 100 }] });
@@ -82,7 +84,7 @@ test('E-92 N2: a voice 0.5 m from the mic for 5 s (broadband ≈ −27 dBFS) dur
 });
 
 test('E-92 N5: 1.5 s at −8 dBFS broadband (room) → the last-resort stop [threshold PARKED: R-2 per-rig backstop]', TODO_E92, async () => {
-  const x = await ladderThenMeasure(room(MAIN_L(), [LIVE_NOISE]), { measureS: 20, beforeMeasure: (rm) => { rm.noise = [LIVE_NOISE, burst(6, 1.5, { rmsDbfs: -8 })]; } });
+  const x = await ladderThenMeasure(room(MAIN_L()), { measureS: 20, beforeMeasure: (rm) => { rm.noiseBursts = [burst(6, 1.5, { rmsDbfs: -8 })]; } });
   assert.ok(stoppedBy(x), `stopped (errors ${x.errs}, end ${x.end})`);
   assert.ok(x.errs.includes('mic-overload-room') || x.errs.includes('watchdog-tripped'), `last resort (${x.errs})`);
 });

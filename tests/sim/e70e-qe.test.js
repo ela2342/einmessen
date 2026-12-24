@@ -166,40 +166,45 @@ test('E-70e regression: a quiet room (no rumble) → E-70c behaviour unchanged, 
   assert.ok(!warn(r).includes('noisy-room'));
 });
 
-// ---- EE-1: the relaxations are ladder-only ------------------------------------------------------------------------------
-test('E-70e EE-1a: a MEASUREMENT program with a +12 dB chain step still trips the relative watchdog (c)', T, async () => {
+// ---- EE-1: the relaxations are ladder-only (real since worker-engine's EE-1, 2026-12-24) --------------------------------------
+// In the D-060 live noise (the L1 room's noise list isn't built); gainStep counts from EACH program's start, so it is armed only
+// after the ladder confirmed — it then hits the measurement / the forged program alone.
+const EE1_NOISE = { kind: 'modulated', rmsDbfs: -72, color: 'pink', modHz: 1, depthDb: 9, seed: 24 };
+async function ee1(fn) {
   const { pinkProgram } = await import('../../src/engine/index.js');
-  const a = createSimAdapter({ room: room({ 0: mains(gFor(+20), { gainStep: { atS: 3, db: 12 } }) }), speed: 20, governor: attestedGovernor() });
+  const rm = { driftPpm: 8, noise: EE1_NOISE, channels: { 0: mains(-46) } };
+  const a = createSimAdapter({ room: rm, speed: 5, governor: attestedGovernor() });
   await a.open(); armQe(a.governor, a.deviceKey());
   const errs = []; a.on('error', (e) => errs.push(e.code));
   try {
-    // a ladder first (measurement programs need one), then a plain measurement program at the confirmed level
     const plan = buildPlan({ channels: [{ out: 0, role: 'o0', kind: 'main', stimulusHpHz: 100 }] });
-    const lad = await runLevelLadder({ adapter: a, client: createEngineClient({ mode: 'inline' }), channels: plan.channels, levelDbfsRms: -40 });
-    assert.equal(lad.ok, true, `ladder ${lad.code}`);
-    const pb = a.play(pinkProgram({ out: 0, levelDbfsRms: -40, durationS: 8, sampleRate: FS, stimulusHpHz: 100 }), { ladder: lad.handle });
-    const end = await pb.done;
-    assert.ok(errs.includes('watchdog-tripped') || end === 'stopped', `the relative watchdog (c) stopped it (errors ${errs}, end ${end})`);
+    const lad = await runLevelLadder({ adapter: a, client: createEngineClient({ mode: 'inline' }), channels: plan.channels, levelDbfsRms: TOP });
+    assert.equal(lad.ok, true, `ladder confirmed first (${lad.code})`);
+    rm.channels[0].gainStep = { atS: 6, db: 12 };
+    const p = pinkProgram({ out: 0, levelDbfsRms: lad.channels[0].confirmedDbfs, durationS: 15, sampleRate: FS, stimulusHpHz: 100 });
+    return await fn({ a, lad, p, errs });
   } finally { await a.close(); }
+}
+test('E-70e EE-1a: a MEASUREMENT program with a +12 dB chain step still trips the relative watchdog (c)', async () => {
+  await ee1(async ({ a, lad, p, errs }) => {
+    await a.governor.pullChainAttestation?.();
+    const end = await a.play(p, { ladder: lad.handle }).done;
+    assert.ok(errs.includes('watchdog-tripped') || end === 'stopped', `(c) stopped it (errors ${errs}, end ${end})`);
+  });
 });
-
-test('E-70e EE-1b: a non-ladder provenance can\'t obtain the ladder suspension (no caller flag reaches the gate)', T, async () => {
-  const { pinkProgram } = await import('../../src/engine/index.js');
-  const a = createSimAdapter({ room: room({ 0: mains(gFor(+20), { gainStep: { atS: 3, db: 12 } }) }), speed: 20, governor: attestedGovernor() });
-  await a.open(); armQe(a.governor, a.deviceKey());
-  const errs = []; a.on('error', (e) => errs.push(e.code));
-  try {
-    const plan = buildPlan({ channels: [{ out: 0, role: 'o0', kind: 'main', stimulusHpHz: 100 }] });
-    const lad = await runLevelLadder({ adapter: a, client: createEngineClient({ mode: 'inline' }), channels: plan.channels, levelDbfsRms: -40 });
-    const p = pinkProgram({ out: 0, levelDbfsRms: -40, durationS: 8, sampleRate: FS, stimulusHpHz: 100 });
-    for (const forged of [{ ladderSuspension: true }, { relaxWatchdog: true }, { kind: 'ladder' }, { provenance: { kind: 'ladder' } }]) {
+test('E-70e EE-1b: a non-ladder provenance can\'t obtain the ladder suspension (no caller flag reaches the gate)', async () => {
+  await ee1(async ({ a, lad, p, errs }) => {
+    for (const forged of [{ ladderSuspension: true }, { relaxWatchdog: true }, { kind: 'ladder' }, { relativeWatch: false }]) {
+      errs.length = 0;
+      await a.governor.pullChainAttestation?.();
       let pb = null;
       try { pb = a.play({ ...p, ...forged }, { ladder: lad.handle, ...forged }); } catch { continue; }   // refused outright is fine too
+      assert.equal(typeof pb.setRelativeWatch, 'undefined', `forged ${JSON.stringify(forged)}: no setRelativeWatch on a non-ladder playback`);
       const end = await pb.done;
       assert.ok(errs.includes('watchdog-tripped') || end === 'stopped', `forged ${JSON.stringify(forged)}: (c) still active (errors ${errs}, end ${end})`);
-      errs.length = 0;
+      a.governor.disarm?.('test'); armQe(a.governor, a.deviceKey());
     }
-  } finally { await a.close(); }
+  });
 });
 
 // ---- EE-2: the Z distribution with the speaker MUTED ----------------------------------------------------------------------
