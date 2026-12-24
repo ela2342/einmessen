@@ -477,3 +477,15 @@ export function ladderLevelsText(p) {
 export function confirmedCeilingText(driver, confirmedDbfs) {
   return `${driver} is confirmed up to ${r1(confirmedDbfs)} dBFS by the level ladder. Higher isn't needed (it's already about 30 dB above the room noise); for a cleaner result use more blocks.`;
 }
+
+/**
+ * The ladder handle for one output, or null (E-14b): only while the ladder is valid for this page's adapter session and
+ * what it played on the output still holds. E-90 v1.56 / option (a): any trim is fine while the level stays ≤ the
+ * confirmed level (the engine enforces it; the UI ceiling stops raises), so only the stimulus HP and the kind must match.
+ */
+export function ladderHandleFor(cur, out, ch, raw) {
+  if (!cur || cur.invalidatedBy || (raw && raw.sessionToken !== cur.token) || !cur.summary?.channels?.[out]) return null;
+  const was = cur.summary.channels[out];
+  if (!ch || (ch.stimulusHpHz ?? null) !== (was.stimulusHpHz ?? null) || (was.kind && ch.kind !== was.kind)) return null;
+  return cur.handle;
+}

@@ -39,3 +39,17 @@ test('chainHooks: a chain-check GO file that arrives first closes the operator p
   assert.equal(audio.calls.cancel, 1); assert.equal(await p, false);
   assert.deepEqual(waits, [{ outs: [0], levelDbfs: -30, driver: 'out0' }, null]);
 });
+
+test('ladderHandleFor (E-90 option (a)): a changed trim keeps the handle; HP, kind, session or invalidation drop it', async () => {
+  const { ladderHandleFor } = await import('../../../src/ui/services/ladder.js');
+  const cur = { handle: { h: 1 }, token: 't', summary: { channels: { 0: { kind: 'main', trimDb: 0, stimulusHpHz: null } } } };
+  const raw = { sessionToken: 't' };
+  const ch = { out: 0, kind: 'main', trimDb: 0, stimulusHpHz: null };
+  assert.equal(ladderHandleFor(cur, 0, ch, raw), cur.handle);
+  assert.equal(ladderHandleFor(cur, 0, { ...ch, trimDb: -4.4 }, raw), cur.handle, 'the ladder set this trim itself');
+  assert.equal(ladderHandleFor(cur, 0, { ...ch, stimulusHpHz: 100 }, raw), null);
+  assert.equal(ladderHandleFor(cur, 0, { ...ch, kind: 'sub' }, raw), null);
+  assert.equal(ladderHandleFor(cur, 0, ch, { sessionToken: 'x' }), null);
+  assert.equal(ladderHandleFor({ ...cur, invalidatedBy: 'watchdog' }, 0, ch, raw), null);
+  assert.equal(ladderHandleFor(cur, 1, ch, raw), null, 'an output the ladder never played');
+});

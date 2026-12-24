@@ -32,6 +32,7 @@ import { SetupView } from './views/setup.js';
 import { MeasureView } from './views/measure.js';
 import { AnalyzeView, analyzeKey } from './views/analyze.js';
 import { guideActionPending, runGuideAction } from './views/compare.js';
+import { ladderHandleFor } from './services/ladder.js';
 import { DesignView } from './views/design.js';
 import { ExportView } from './views/export.js';
 import { createDesignService } from './services/design.js';
@@ -202,17 +203,8 @@ async function boot() {
     getLive: () => services.live && services.live.engineLive });
   services.audio.onWatchdog(() => services.ladder.invalidate('watchdog'));
   // level checks use the run handle when it's still valid for this channel (the engine re-checks it)
-  services.audio.setLadderSource((kind, out) => {
-    const cur = services.ladder.current();
-    const raw = services.audio.adapter && services.audio.adapter.raw;
-    if (!cur || cur.invalidatedBy || (raw && raw.sessionToken !== cur.token) || !cur.summary?.channels?.[out]) return null;
-    // the handle only counts for this output while what the ladder played there still holds (routing edits can change
-    // the trim, the stimulus protection HP or the driver kind on an output; the engine re-checks at play())
-    const was = cur.summary.channels[out];
-    const ch = (store.get().session?.setup?.channels || []).find((c) => c.out === out);
-    if (!ch || (ch.trimDb || 0) !== (was.trimDb || 0) || (ch.stimulusHpHz ?? null) !== (was.stimulusHpHz ?? null) || (was.kind && ch.kind !== was.kind)) return null;
-    return cur.handle;
-  });
+  services.audio.setLadderSource((kind, out) => ladderHandleFor(services.ladder.current(), out,
+    (store.get().session?.setup?.channels || []).find((c) => c.out === out), services.audio.adapter && services.audio.adapter.raw));
   // AD §26 RT-2: never trust a stored projection — recompute setup.channels from the topology on every open/import and
   // again once the engine's stimulus-HP rule is loaded
   const reproject = () => { const s = store.get().session; if (s && s.setup.topology) { const u = reprojectSetup(s.setup); if (u !== s.setup) services.session.update((x) => ({ ...x, setup: reprojectSetup(x.setup) })); } };
