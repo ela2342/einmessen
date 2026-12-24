@@ -395,6 +395,76 @@ export function reconfirmText(st) {
 }
 export const protectionConfirmedNow = (d) => protectionStatus(d).state === 'confirmed';
 
+// ------------------------------------------------------------------------- SAFE-2 power data (BUG-069, AE E-90 v1.63)
+
+export const PE_MAX_RANGE = Object.freeze([0.5, 5000]);
+export const Z_MIN_RANGE = Object.freeze([1, 32]);
+const fin = (x) => typeof x === 'number' && Number.isFinite(x);
+
+/** Store a driver's power data; with a binding from the confirm click it counts, otherwise it's entered but unconfirmed. */
+export function setPowerData(t, driverId, { peMaxW, zMinOhm }, binding = null) {
+  return setDriver(t, driverId, { peMaxW: fin(peMaxW) ? peMaxW : null, zMinOhm: fin(zMinOhm) ? zMinOhm : null, peMaxConfirmed: binding || false });
+}
+/** The Confirm button's disabled reason (ux-spec §5.6), or null. */
+export function powerInputWhy(pe, z) {
+  if (!fin(pe) || !fin(z)) return 'Enter both values first (rated power and minimum impedance).';
+  if (pe < PE_MAX_RANGE[0] || pe > PE_MAX_RANGE[1]) return 'Rated power must be 0.5–5000 W.';
+  if (z < Z_MIN_RANGE[0] || z > Z_MIN_RANGE[1]) return 'Minimum impedance must be 1–32 Ω.';
+  return null;
+}
+const samePower = (b, d) => { const v = confirmationValue('power', d); return isBindingObj(b) && b.value && Object.keys(b.value).length === Object.keys(v).length && Object.keys(v).every((k) => Object.is(b.value[k], v[k])); };
+/**
+ * → { state: 'none' (no values) | 'confirmed' | 'reconfirm' (reason legacy/device/file) | 'unconfirmed' (entered/edited/incomplete) }.
+ * Same rules as protectionStatus: valid only for this output, this position and these exact values (QE 4).
+ */
+export function powerStatus(d, identity = confirmIdentity()) {
+  if (!d || (!fin(d.peMaxW) && !fin(d.zMinOhm))) return { state: 'none' };
+  if (!fin(d.peMaxW) || !fin(d.zMinOhm)) return { state: 'unconfirmed' };
+  const b = d.peMaxConfirmed;
+  if (identity ? driverConfirmed(d, 'power', identity) : samePower(b, d)) return { state: 'confirmed' };
+  if (b === true) return { state: 'reconfirm', reason: 'legacy' };
+  if (isBindingObj(b) && samePower(b, d)) return { state: 'reconfirm', reason: 'device', device: labelOfKey(b.outputKey) };
+  if (!b) { let ids = []; try { ids = importedOf() || []; } catch { ids = []; } if (ids.includes(d.id)) return { state: 'reconfirm', reason: 'file' }; }
+  return { state: 'unconfirmed' };
+}
+/** L_max = 10·log10(Pe/4 · Z) − chain gain (dBFS RMS); null without a chain gain (then only the cap applies). */
+export function powerLimitDbfs(d, chainGainDb) {
+  if (!fin(d?.peMaxW) || !fin(d?.zMinOhm) || !fin(chainGainDb)) return null;
+  return 10 * Math.log10((d.peMaxW / 4) * d.zMinOhm) - chainGainDb;
+}
+const dB1 = (x) => (Math.floor(x * 10 + 1e-9) / 10).toFixed(1).replace('-', '−');   // a limit is shown rounded DOWN (never suggests louder)
+const nf = (x) => String(x);
+/** ux-spec §5.6 state line for the power data. */
+export function powerStateText(st, d) {
+  if (st.state === 'none') return 'ⓘ No power data: only the level cap limits this driver.';
+  if (st.state === 'confirmed') return `✓ power data confirmed · ${nf(d.peMaxW)} W, ${nf(d.zMinOhm)} Ω`;
+  if (st.state === 'reconfirm') {
+    const reason = st.reason === 'file' ? 'this session comes from a file' : st.reason === 'device' ? `this session was set up with another audio device (${st.device || 'unknown device'})` : 'this session was saved by an older einmessen version';
+    return `! Confirm the power data for this rig: ${reason}.`;
+  }
+  return "! Power data entered but not confirmed: it doesn't count until you confirm it.";
+}
+/** ux-spec §5.6 limit line (only claims an active limit when the chain gain is known). */
+export function powerLimitText(lMax) {
+  return lMax === null ? 'not applied: this output\'s chain gain is unknown (only the test rig\'s chain check provides it); the level cap applies.'
+    : `max ${dB1(lMax)} dBFS (a quarter of its rated power)`;
+}
+/** ux-spec §5.6 plausibility warnings (never a refusal). */
+export function powerWarnings(d) {
+  const out = [];
+  if (fin(d?.zMinOhm) && d.zMinOhm < 2) out.push(`! ${nf(d.zMinOhm)} Ω is unusually low for a speaker; check that it's Re from the data sheet.`);
+  if (fin(d?.zMinOhm) && d.zMinOhm > 16) out.push(`! ${nf(d.zMinOhm)} Ω is unusually high; most drivers are 2–16 Ω. Check that it's Re, not a system value.`);
+  if (fin(d?.peMaxW) && d.peMaxW < 1) out.push(`! ${nf(d.peMaxW)} W is unusually low; check that it's this driver's thermal rating.`);
+  if (fin(d?.peMaxW) && d.peMaxW > 2000 && (d.way === 'high' || d.way === 'mid')) out.push(`! ${nf(d.peMaxW)} W is unusually high for a tweeter or mid; that's probably a system or program rating. Use the driver's own thermal rating.`);
+  return out;
+}
+/** ux-spec §5.6 texts for the engine's SAFE-2 refusals. */
+export function driverLimitText(code, { driver = 'this driver', limitDbfs = null } = {}) {
+  if (code === 'driver-limit-below-floor') return `✕ Not started: with these power values and this chain gain, even einmessen's quietest test level would be too much for ${driver}. Check the values (the thermal “Pe” rating, Re) and your amplifier gain.`;
+  if (code === 'level-above-driver-limit') return `ⓘ Limited to ${limitDbfs === null ? '—' : dB1(limitDbfs)} dBFS by ${driver}'s power rating.`;
+  return null;
+}
+
 // ------------------------------------------------------------------------------------------- legacy channel map bridge
 
 const LEGACY_ROLE = (d, t) => {

@@ -10,7 +10,7 @@ import { nextLevel, levelOnLoad, effective, LEVEL_DEFAULT } from './level.js';
 import { createMockAdapter } from './mock-adapter.js';
 import { createEngineBridge } from './engine-bridge.js';
 import { watchdogText, confirmedCeilingText } from './ladder.js';
-import { outputGuard, topologyFromChannels } from '../state/topology.js';
+import { outputGuard, topologyFromChannels, driverLimitText } from '../state/topology.js';
 import { hpRule, setupPatchFor } from './routing.js';
 import { validateTopology } from '../../contracts/session.js';
 
@@ -64,7 +64,12 @@ const ARM_TEXT = {
 /** ux-spec v1.61 §5.6 (D-056 step (b)): chain attestation and output-gate texts. */
 export const CHAIN_CHECK_WHY = 'Above −35 dBFS, each start needs a fresh chain check: look at your amplifiers and faders, then click “I have just checked the amplifier chain”.';
 export const CHAIN_CHECK_VALID_MS = 60000;
-export function safetyCodeText(code, e = {}) {
+export function safetyCodeText(code, e = {}, nameOf = null) {
+  if (code === 'driver-limit-below-floor' || code === 'level-above-driver-limit') {   // SAFE-2 (BUG-069, ux-spec §5.6)
+    const out = e.details?.out ?? e.out;
+    const driver = Number.isInteger(out) ? (nameOf ? nameOf(out) : `output ${out + 1}`) : 'this driver';
+    return driverLimitText(code, { driver, limitDbfs: Number.isFinite(e.details?.limitDbfs) ? e.details.limitDbfs : null });
+  }
   if (code === 'chain-attestation-required') return '✕ Not started: above −35 dBFS each start needs a fresh chain check (within the last 60 s). Look at your amplifiers and faders, click “I have just checked the amplifier chain”, then start again. Nothing was played.';
   if (code === 'chain-attestation-invalid') return '✕ Not started: the chain check couldn\'t be used (internal error). Nothing was played. Check the chain again and retry; if it repeats, keep the session file and report it. ' + REPORT_LINE;
   if (code === 'chain-attestation-lost') return '✕ Stopped: the test rig\'s automatic chain check no longer reports the chain as safe (it changed, or the check is too old). Output faded out; this run was discarded. Check the chain, then start again.';
@@ -357,7 +362,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
         stimulusHpHz: ch && ch.stimulusHpHz != null ? ch.stimulusHpHz : null, ladder });
     } catch (e) {
       useChainCheck(levels[out]);
-      const t = safetyCodeText(e.code, e) || e.message;
+      const t = safetyCodeText(e.code, e, nameOfOut) || e.message;
       setAudio((a) => ({ ...a, outputState: 'refused', refusal: e.code || 'error', refusalText: t }));
       return { ok: false, reason: t };
     }

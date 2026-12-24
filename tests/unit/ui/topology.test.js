@@ -394,3 +394,44 @@ test('BUG-068: an imported session names the reason ("comes from a file") in the
   assert.equal(T.protectionStatus(t2.drivers.find((x) => x.id === hi.id)).state, 'confirmed');
   T.setConfirmImported(() => []); T.setConfirmIdentity(() => null);
 });
+
+test('BUG-069 SAFE-2 power data: entered → confirmed (bound to the output and both values) → edited = unconfirmed; texts per §5.6', async () => {
+  const { safetyCodeText } = await import('../../../src/ui/services/audio.js');
+  let t = T.fromTemplate('2way', STRICT);
+  const hi = t.drivers.find((d) => d.way === 'high');
+  const dd = () => t.drivers.find((d) => d.id === hi.id);
+  T.setConfirmIdentity(() => ID);
+  assert.deepEqual(T.powerStatus(dd()), { state: 'none' });
+  assert.equal(T.powerStateText({ state: 'none' }), 'ⓘ No power data: only the level cap limits this driver.');
+  assert.equal(T.powerInputWhy(7, NaN), 'Enter both values first (rated power and minimum impedance).');
+  assert.equal(T.powerInputWhy(0.4, 3.2), 'Rated power must be 0.5–5000 W.');
+  assert.equal(T.powerInputWhy(7, 40), 'Minimum impedance must be 1–32 Ω.');
+  assert.equal(T.powerInputWhy(7, 3.2), null);
+  t = T.setPowerData(t, hi.id, { peMaxW: 7, zMinOhm: 3.2 });
+  assert.equal(T.powerStatus(dd()).state, 'unconfirmed');
+  assert.match(T.powerStateText(T.powerStatus(dd()), dd()), /^! Power data entered but not confirmed/);
+  const p = 7, z = 3.2;
+  const b = bindConfirmation({ identity: ID, driver: { ...dd(), peMaxW: p, zMinOhm: z }, kind: 'power' });
+  t = T.setPowerData(t, hi.id, { peMaxW: p, zMinOhm: z }, b);
+  assert.equal(T.powerStatus(dd()).state, 'confirmed');
+  assert.equal(T.powerStateText(T.powerStatus(dd()), dd()), '✓ power data confirmed · 7 W, 3.2 Ω');
+  // QE (2): editing either value voids it
+  t = T.setDriver(t, hi.id, { zMinOhm: 4 });
+  assert.equal(T.powerStatus(dd()).state, 'unconfirmed');
+  t = T.setDriver(t, hi.id, { zMinOhm: 3.2 });
+  assert.equal(T.powerStatus(dd()).state, 'confirmed', 'back to the bound value');
+  T.setConfirmIdentity(() => ({ deviceId: 'dev-other', label: 'USB' }));
+  assert.equal(T.powerStatus(dd()).reason, 'device');
+  T.setConfirmIdentity(() => ID);
+  // L_max only with a chain gain (AE: owner tops 7 W, 3.2 Ω, +22.6 dB → −15.1 dBFS); otherwise "not applied"
+  assert.ok(Math.abs(T.powerLimitDbfs(dd(), 22.6) + 15.1) < 0.05);
+  assert.equal(T.powerLimitText(T.powerLimitDbfs(dd(), 22.6)), 'max −15.2 dBFS (a quarter of its rated power)', 'shown rounded down (−15.12)');
+  assert.match(T.powerLimitText(T.powerLimitDbfs(dd(), undefined)), /^not applied: this output's chain gain is unknown/);
+  // plausibility warnings, never a refusal
+  assert.equal(T.powerWarnings({ way: 'high', peMaxW: 2500, zMinOhm: 1.5 }).length, 2);
+  assert.deepEqual(T.powerWarnings({ way: 'low', peMaxW: 2500, zMinOhm: 4 }), []);
+  // engine refusals → §5.6 texts with the driver name
+  assert.match(safetyCodeText('driver-limit-below-floor', { details: { out: 1 } }, () => 'Top L High'), /too much for Top L High\./);
+  assert.equal(safetyCodeText('level-above-driver-limit', { details: { out: 1, limitDbfs: -27.25 } }, () => 'Top L High'), "ⓘ Limited to −27.3 dBFS by Top L High's power rating.");
+  T.setConfirmIdentity(() => null);
+});

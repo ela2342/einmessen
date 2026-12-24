@@ -3,7 +3,7 @@
 // derived legacy projection (setup.channels, timingRefOut) so measure / ladder / identify / live keep working.
 import { html } from '../html.js';
 import { useState, useEffect, useMemo, useRef } from 'preact/hooks';
-import { useStore, services } from '../context.js';
+import { useStore, services, store } from '../context.js';
 import { Button, Msg } from './ui.js';
 import { StartButton } from './safety.js';
 import { sourceLine } from '../sourceline.js';   // ux-spec §3.9.1
@@ -468,6 +468,7 @@ function WayRow({ d, sp, topo, issues, commit, setup, asking, setAsking, edgeOpe
         data-tip-value=${sourceLine('stimLimit', { value: hp ? `Test noise to ${d.name} is high-passed at ${T.fmtHpHz(hp)} (LR4). The level isn't renormalised: it plays quieter than the set level` : null })}>
         stim HP ${hp ? T.fmtHpHz(hp) : confirmHp ? T.fmtHpHz(confirmHp) : '—'}${(() => { const st = T.protectionStatus(d); return st.state === 'confirmed' ? ' ✓ confirmed' : st.state === 'reconfirm' ? ' ! needs re-confirmation' : ''; })()}${hp ? (played && played[d.out] ? ` · plays ${num(played[d.out].playedDbfsRms, 1)} dBFS RMS at level ${num(played[d.out].requestedDbfsRms, 1)}` : ' · plays quieter (stimulus HP)') : ''}</span>` : null}
       <${ProtectionHp} d=${d} topo=${topo} commit=${commit} confirmHp=${confirmHp} />
+      <${PowerData} d=${d} topo=${topo} commit=${commit} />
     </div>
     ${edgeOpen && (edgeOpen === d.band.low || edgeOpen === d.band.high || edgeOpen.startsWith(`${d.id}:`)) && (edgeOpen.startsWith(`${d.id}:`) || isFirstUser(topo, edgeOpen, d.id))
       ? html`<${EdgeEditor} key=${edgeOpen} edgeKey=${edgeOpen} d=${d} topo=${topo} commit=${commit} close=${() => setEdgeOpen(null)} />` : null}
@@ -566,6 +567,46 @@ function ProtectionHp({ d, topo, commit, confirmHp }) {
     <${Button} kind="quiet small" tip="ctl.protection-hp" value=${`Confirmed at ${T.fmtHpHz(d.protectionHpHz)}. Change it (confirm again).`} testid=${`protection-edit-${d.name}`} onClick=${() => setEditing(true)}>change</${Button}>
     ${mandatory ? null : html`<${Button} kind="quiet small" tip="ctl.protection-hp" value="Removes this driver's protection high-pass: test noise reaches it full-band again." testid=${`protection-remove-${d.name}`}
       onClick=${() => commit(T.setProtectionHp(topo, d.id, null))}>remove</${Button}>`}</span>`;
+}
+
+/**
+ * SAFE-2 power data (BUG-069, AE E-90 v1.63, ux-spec §5.6): rated power (thermal Pe) and minimum impedance (Re), entered and
+ * confirmed together in one deliberate step, bound to this output (IC-2/IC-4). A confirmed value only ever LOWERS what
+ * may play (min(cap, L_max)), and only once the test rig's chain check supplies the output's chain gain.
+ */
+function PowerData({ d, topo, commit }) {
+  const st = T.powerStatus(d);
+  const [editing, setEditing] = useState(false);
+  const [pe, setPe] = useState(d.peMaxW ?? '');
+  const [z, setZ] = useState(d.zMinOhm ?? '');
+  const [err, setErr] = useState(null);
+  const chainGain = (store.get().audio.checked?.chainGainDbByOut || {})[d.out];
+  const lMax = st.state === 'confirmed' ? T.powerLimitDbfs(d, chainGain) : null;
+  const p = typeof pe === 'number' ? pe : NaN, zz = typeof z === 'number' ? z : NaN;
+  const why = T.powerInputWhy(p, zz);
+  // IC-2/IC-4 (AD §54), QE rule: the ONE place that binds a 'power' confirmation, on the user's own click; the SAME p and z are bound and committed
+  const confirmPower = () => {
+    const identity = services.audio && services.audio.outputIdentity ? services.audio.outputIdentity() : null;
+    if (!identity) { setErr('Open audio on the output device first, then confirm (the confirmation belongs to that output).'); return; }
+    try { const b = bindConfirmation({ identity, driver: { ...d, peMaxW: p, zMinOhm: zz }, kind: 'power' }); commit(T.setPowerData(topo, d.id, { peMaxW: p, zMinOhm: zz }, b)); setErr(null); setEditing(false); }
+    catch (e) { setErr(e.code === 'confirmation-weak-output' ? 'Choose a specific output device to confirm (not the system default).' : e.message); }
+  };
+  const warnings = T.powerWarnings(editing ? { ...d, peMaxW: p, zMinOhm: zz } : d);
+  if (st.state === 'none' && !editing) return html`<span class="power-data"><${Button} kind="quiet small" tip="ctl.pe-max" testid=${`power-add-${d.name}`} onClick=${() => setEditing(true)}>+ power data</${Button}></span>`;
+  return html`<span class="power-data" data-testid=${`power-${d.name}`}>
+    ${editing || st.state !== 'confirmed' ? html`<span class="power-edit">
+      <label class="power-field" data-tip="ctl.pe-max"><span class="dim small">Rated power (Pe)</span><span class="field numeric slim"><input type="number" min="0.5" max="5000" step=${Number.isFinite(p) && p >= 10 ? 1 : 0.1} value=${pe} aria-label=${`${d.name} rated power (Pe)`}
+        data-testid=${`power-pe-${d.name}`} onInput=${(e) => { const v = parseFloat(e.target.value); setPe(Number.isFinite(v) ? v : ''); setEditing(true); }} /><span class="unit">W</span></span></label>
+      <label class="power-field" data-tip="ctl.z-min"><span class="dim small">Minimum impedance</span><span class="field numeric slim"><input type="number" min="1" max="32" step="0.1" value=${z} aria-label=${`${d.name} minimum impedance`}
+        data-testid=${`power-z-${d.name}`} onInput=${(e) => { const v = parseFloat(e.target.value); setZ(Number.isFinite(v) ? v : ''); setEditing(true); }} /><span class="unit">Ω</span></span></label>
+      <${Button} kind="small" tip="term.power-limit" testid=${`power-confirm-${d.name}`} disabled=${why || false} onClick=${confirmPower}>Confirm power data</${Button}>
+      ${editing ? html`<${Button} kind="quiet small" tip="ctl.pe-max" value="Closes the fields; nothing changes." onClick=${() => { setEditing(false); setPe(d.peMaxW ?? ''); setZ(d.zMinOhm ?? ''); setErr(null); }}>cancel</${Button}>` : null}
+    </span>` : html`<${Button} kind="quiet small" tip="ctl.pe-max" testid=${`power-edit-${d.name}`} onClick=${() => setEditing(true)}>change</${Button}>`}
+    <span class=${`small ${st.state === 'confirmed' ? 'ok-text' : st.state === 'none' ? 'dim' : 'warn-text'}`} data-tip="term.power-limit" tabindex="0" data-testid=${`power-state-${d.name}`}>${T.powerStateText(st, d)}</span>
+    ${st.state === 'confirmed' ? html`<span class="small dim" data-tip="term.power-limit" tabindex="0" data-testid=${`power-limit-${d.name}`}>${T.powerLimitText(lMax)}</span>` : null}
+    ${warnings.map((w) => html`<span class="small warn-text" data-testid=${`power-warn-${d.name}`}>${w}</span>`)}
+    ${err ? html`<span class="small warn-text" role="status">${err}</span>` : null}
+  </span>`;
 }
 
 function StimConfirm({ d, suggested, topo, commit, onCancel = null }) {

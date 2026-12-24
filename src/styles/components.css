@@ -665,3 +665,9 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 /* ux-spec §3.10 (1): one-line hints under the device selects */
 .field-col { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .field-col .hint { max-width: 48ch; }
+/* SAFE-2 power data (BUG-069): label above each field, stacked in the narrow way card */
+.power-data { display: flex; flex-direction: column; gap: 4px; flex-basis: 100%; }
+.power-edit { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-end; }
+.power-field { display: flex; flex-direction: column; gap: 2px; }
+.power-field .field { flex: none; }
+.stim-confirm { flex-wrap: wrap; } .stim-confirm .field { flex: none; }
