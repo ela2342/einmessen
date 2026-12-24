@@ -236,6 +236,33 @@ class ArchitectRules(unittest.TestCase):
             np.testing.assert_array_equal(a["taps"], b["taps"])
 
 
+class ExcludeFromTarget(unittest.TestCase):
+    """F-82 exclude option: a level-outlier driver can be left out of the component's common L0 (still corrected)."""
+
+    def test_exclude_sub_from_target(self):
+        c.require(c.NEW_NPZ, c.OLD_NPZ, c.CAL)
+        base = ed.design(list(c.measurements("new")), owner_params("EA0"), c.cal())
+        p = owner_params("EA0"); p["level"]["excludeFromTarget"] = ["drv-sub"]
+        r = ed.design(list(c.measurements("new")), p, c.cal())
+        lv = base["level"]["perChannelDb"]
+        self.assertAlmostEqual(base["level"]["targetLevelDb"], min(lv.values()))
+        self.assertAlmostEqual(r["level"]["targetLevelDb"], min(lv["drv-tops-l"], lv["drv-tops-r"]))
+        self.assertEqual(r["level"]["excludedFromTarget"], ["drv-sub"])
+        self.assertNotIn("excludedFromTarget", base["level"])
+        self.assertTrue(r["checks"]["cutOnlyPass"])
+        self.assertEqual(len(r["filters"]), 3)                               # the sub is still corrected
+
+    def test_all_excluded_refused_and_unknown_warns(self):
+        c.require(c.NEW_NPZ, c.OLD_NPZ, c.CAL)
+        p = owner_params("EA0"); p["level"]["excludeFromTarget"] = ["drv-sub", "drv-tops-l", "drv-tops-r"]
+        with self.assertRaisesRegex(ValueError, "excludes every driver"):
+            ed.design(list(c.measurements("new")), p, c.cal())
+        p = owner_params("EA0"); p["level"]["excludeFromTarget"] = ["nope"]
+        r = ed.design(list(c.measurements("new")), p, c.cal())
+        self.assertTrue(any(w.startswith("exclude-unknown-driver") for w in r["warnings"]))
+        self.assertNotIn("excludedFromTarget", r["level"])                  # never an empty list (contract)
+
+
 class MusicProtection(unittest.TestCase):
     """F-81b: a driver whose exported filter passes below its protectionHpHz → 'music-unprotected'."""
 

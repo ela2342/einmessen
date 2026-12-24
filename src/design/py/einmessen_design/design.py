@@ -281,8 +281,13 @@ def analyse(measurements, params, mic_cal=None, cache=None):
         levels[d], dips[d], dip_mask[d], use_mask[d] = target.channel_level(M[d], S, grid.fl, grid.ppo,
                                                                             bands[d]["level"], lvp, excl)
     comps = []
+    excl_target = set(lvp.get("excludeFromTarget") or [])                    # F-82 exclude option (level-outlier)
     for comp in plan.components:
-        L0c = min(levels[d] for d in comp["drivers"])                       # F-82: one target per component
+        counted = [d for d in comp["drivers"] if d not in excl_target]
+        if not counted:
+            raise ValueError(f"level.excludeFromTarget excludes every driver of component {comp['id']} "
+                             f"({', '.join(comp['drivers'])}); at least one must set the target level")
+        L0c = min(levels[d] for d in counted)                               # F-82: one target per component
         comps.append({**comp, "L0": L0c, "T": L0c + S})
     comp_of = {d: c for c in comps for d in c["drivers"]}
     C = {d: correction.cut_only(comp_of[d]["T"], M[d], grid.fl, bands[d]["correction"], cp["boxcarPoints"])
@@ -767,6 +772,7 @@ def design(measurements, params, mic_cal=None, internal=False, cache=None, diagn
     if diagnostics:
         diag["tapsFloat64"] = {r: np.asarray(y, dtype=np.float64) for r, y in taps.items()}
 
+    excl_target = set(params["level"].get("excludeFromTarget") or [])
     level = {"targetLevelDb": float(a["L0"]) if len(a["comps"]) == 1 else None,
              "perChannelDb": {k: float(v) for k, v in a["levels"].items()},
              "dipsHz": {k: [list(d) for d in v] for k, v in a["dips"].items()}}
@@ -777,8 +783,17 @@ def design(measurements, params, mic_cal=None, internal=False, cache=None, diagn
             med = float(np.median([a["levels"][d] for d in c["drivers"]]))
             for d in c["drivers"]:
                 if abs(a["levels"][d] - med) > 6:
+                    tail = ("; excluded from the common level (level.excludeFromTarget)" if d in excl_target else
+                            "; exclude it from the common level if it plays something unrelated")
                     warnings.append(f"level-outlier: driver {d} level {a['levels'][d]:.1f} dB is > 6 dB from the "
-                                    f"component median {med:.1f} dB (F-82)")
+                                    f"component median {med:.1f} dB (F-82){tail}")
+    if excl_target & set(drivers):                  # contract: present only as a non-empty list
+        level["excludedFromTarget"] = sorted(excl_target & set(drivers))
+    if excl_target:
+        unknown = sorted(excl_target - set(drivers))
+        if unknown:
+            warnings.append(f"exclude-unknown-driver: level.excludeFromTarget names {', '.join(unknown)}, "
+                            "which is not a driver of this design")
     result = {
         "schemaVersion": 1, "designVersion": DESIGN_VERSION, "params": params,
         "createdAt": None, "runtimeMs": None,

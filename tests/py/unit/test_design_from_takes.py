@@ -66,6 +66,11 @@ class FromTakes(unittest.TestCase):
         cls.params = d.get("params") or {}               # resolveParams() output per preset, if the rehearsal dumps it
         cls.ok = [m for m in cls.ms if m.get("status", "ok") == "ok"
                   and (m.get("analysis") or {}).get("verification") != "unverified"]
+        # a dump with ONLY unverified takes (e.g. E-26b unreliable under the stimulus HP): design them via the user's
+        # "use anyway" (D-047 measurementOverrides), as the SPA would after that choice, and expect the warning
+        cls.use_anyway = not cls.ok
+        if cls.use_anyway:
+            cls.ok = [m for m in cls.ms if m.get("status", "ok") == "ok"]
 
     def design(self, preset):
         if preset in self.params:                        # the SPA's own resolveParams() output: exactly its request
@@ -77,6 +82,8 @@ class FromTakes(unittest.TestCase):
                 p["micCalId"] = self.cal["id"]
             else:
                 p["allowUncalibrated"] = True
+        if self.use_anyway:
+            p["measurementOverrides"] = {m["id"]: {"useUnverified": True} for m in self.ok}
         return ed.design(self.ms, p, self.cal, internal=True)
 
     def test_presets(self):
@@ -100,8 +107,15 @@ class FromTakes(unittest.TestCase):
                 if preset == "live":
                     self.assertLessEqual(r["latencyMaxMs"], 10.0)
                 inputs = {i["id"] for i in self.topo["inputs"]}
-                for pos, cur in r["curves"]["predicted"].items():                                          # 5 (keys;
-                    self.assertEqual(set(cur), inputs, pos)                                                #  bound: info)
+                for pos, cur in r["curves"]["predicted"].items():                                          # 5
+                    self.assertEqual(set(cur), inputs, pos)
+                # 5, bound agreed with the QE: |pred − target| median ≤ 1 dB, max ≤ 2 dB in 35–100 Hz and
+                # 300 Hz–12.5 kHz; 100–300 Hz (crossover summation, weak sim sub) informational for now
+                fl, dev = r["_internal"]["grid"].fl, np.asarray(r["curves"]["predictedMinusTarget"], dtype=float)
+                for lo, hi in ((35, 100), (300, 12500)):
+                    sel = (fl >= lo) & (fl <= hi)
+                    self.assertLessEqual(float(np.median(np.abs(dev[sel]))), 1.0, (preset, lo, hi))
+                    self.assertLessEqual(float(np.max(np.abs(dev[sel]))), 2.0, (preset, lo, hi))
                 shared = [d for d in routed if sum(rt["driver"] == d for rt in self.topo["routes"]) > 1]
                 for d in shared:                                                                           # 6
                     pr = [q for q in (r["alignment"] or {}).get("pairs", []) if q["driver"] == d]
@@ -111,6 +125,8 @@ class FromTakes(unittest.TestCase):
                 for w in r["warnings"]:                                                                    # 7
                     self.assertIsNone(BAD.search(w), w)
                     self.assertFalse(w.startswith(("alignment-band-empty", "cut-only-trim-excessive")), w)
+                if self.use_anyway:
+                    self.assertTrue(any(w.startswith("design-uses-unverified-take") for w in r["warnings"]))
                 n = len(r["positions"])                                                                    # 8
                 codes = {w.split(":")[0] for w in r["warnings"]}
                 self.assertEqual("few-positions" in codes, n < 3)
