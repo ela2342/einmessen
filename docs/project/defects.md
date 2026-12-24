@@ -1318,3 +1318,31 @@ Critical and high defects block DoD.
 
 **Fix direction:** rotate files, or warn visibly, and lower the idle rate.
 
+## BUG-081: `src/design/presets.json` carries the owner's rig as product defaults (same class as BUG-079) (2026-12-24)
+
+**Severity:** medium (not on tonight's path; it affects every design for other rigs)
+**Status:** open
+**Found in:** `src/design/presets.json` (worker-design)
+**Affects:** US-003 (design pipeline), D-032 (einmessen is universal); same class as BUG-079; the owner rule in `CLAUDE.md` "NEVER let the owner's setup leak into the code"
+**Found by:** worker-design (assigned to worker-design by the orchestrator; the AD reviews for R9)
+**Owner:** worker-design (with the AE for method vs rig, the architect for the schema)
+
+**Description:** The presets carry the owner's rig as product defaults: channels L/R/Sub (legacy); crossover fcHz 200 / order 4; subHighpass fcHz 22 / order 8; phaseCorrection rolloffTopHz 38 / fitLoHz 27 / slopeDbPerOct 40 (her amp's subsonic at 28 Hz); correction/level bandsHz main 150-12000 / 250-10000 and sub 30-250 / 32-180; alignment.bandHz 90-400 (= 0.45/2 x her 200 Hz crossover). A design without a topology silently assumes her rig.
+
+**Fix:** the presets keep only method values; the rig values go into the owner profile / test fixture; without a topology the design refuses ('topology-required'); A8 runs from the fixture, bit-exact.
+
+## BUG-082: A single main with stimulusHpHz 100 always measures 'invalid' / 'no-valid-drift-channel', even in a clean room (2026-12-24)
+
+**Severity:** high (blocks the goal: tonight's Main L measurement would be invalid however loud or quiet the room)
+**Status:** open
+**Found in:** engine measurement of a main with a 100 Hz stimulus high-pass (`planChannels`, drift/analysis; worker-engine; the AE for the method)
+**Affects:** US-001 (measurement of the owner's tops, protection HP 100 Hz, BUG-060); the GOAL
+**Found by:** quality-engineer, dress rehearsal `tests/sim/rehearsal-qe.test.js`
+**Owner:** worker-engine (the AE for the method)
+
+**Description:** A single main with `stimulusHpHz` 100 always measures 'invalid' / 'no-valid-drift-channel', even in a clean room (`quietRoom(ROOMS.default)`, ladder confirmed, blocks 2). The same run at HP 40, 60 and 80 gives ok / 'good'. The owner's tops have the confirmed protection HP of 100 Hz (BUG-060) and `planChannels` passes it, so every scenario of the rehearsal fails at this point: the ladder confirms at -30 dBFS, then the measurement is invalid and the card says 'Poor'.
+
+**Repro:** `node --test --test-name-pattern="rehearsal finding" tests/sim/rehearsal-qe.test.js` (red).
+
+**Note:** the "+12 dB during the measurement" fault case is not discriminating until this is fixed.
+

@@ -19,6 +19,7 @@ State: `docs/project/` (stories, status, decisions, defects). **ToDos, stories a
   coeffs_store). Can be reused via Pyodide.
 
 ## Rules
+- **No live call without an end-to-end dress rehearsal** (owner, 2026-12-24: "Another day wasted, and not a single successful measurement yet"). Before the owner is asked to the rig, the complete flow she will run (ladder → measurement → result) must pass unattended in sim in an owner-like room: rumble, door and voice bursts, a quiet start, the mic reading 10–20 dB low. Intermediate states are never tested live. Her session is one sequence, start → one attestation → result.
 - **NEVER let the owner's setup leak into the code** (owner, 2026-12-24). Rig values (her REAPER fingerprint, per-output gains, device names such as BlackHole or USBStreamer, channel maps, crossover frequencies) belong only in local per-setup profile data. They never go into code, policy constants, product defaults, specs or UI texts. Tests use fixtures. Every brief, review and commit gets checked for this (BUG-079 is the open instance from D-057).
 - **Cut only, always.** No filter may be > 0 dB at any frequency (check after windowing as well).
 - **Level safety:** every audio output has a hard cap, fade ramps and an emergency stop. The amp chain is far

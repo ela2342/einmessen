@@ -1,6 +1,6 @@
 # einmessen — Architecture
 
-Status: **v1.1 — final; §11 = D-032/033/034/035 decided; §12 = US-008 final (render-then-play, D-036); §13 = dashboard/takes/verify; §14 = US-007 live TF; §15 = D-063 SPL levels DRAFT; §16 = D-064 overrides DRAFT; §17 = chain data per setup DRAFT** (v1.0.1: AD V-2, calibrated design curves; v1.0.2: engine-spec v1.2 — cut-only trim, post-roll
+Status: **v1.1 — final; §11 = D-032/033/034/035 decided; §12 = US-008 final (render-then-play, D-036); §13 = dashboard/takes/verify; §14 = US-007 live TF; §15 = D-063 SPL levels DRAFT; §16 = D-064 overrides DRAFT; §17 = chain data per setup DRAFT; §18 = implementation plan for §16/§17** (v1.0.1: AD V-2, calibrated design curves; v1.0.2: engine-spec v1.2 — cut-only trim, post-roll
 rule, 4-ch rows; v1.0.3: design-spec v1.1 — presets dj/dj-lowlatency/live, crossover phase, per-filter latency) (architect, 2026-12-22). Reviews: ux-specialist (§5), advocatus-diaboli (A-1…A-17),
 audio-engineer (ruling on §3/§4/§7, 2026-12-22). Method details: `docs/engine-spec.md` + D-015 (AE). **Binding where this
 document and engine-spec disagree on a contract (format, timing, cal location, cap behaviour): this document; on method:
@@ -640,6 +640,14 @@ The CPython tests call the same `run_design(meta, arrays)`, so Pyodide and CPyth
 
 ### 4.2 Design parameters (`DesignParams`, all explicit; defaults only in `presets.json`)
 
+**No rig values in presets (BUG-079 class, D-032; ruling 2026-12-24):** `presets.json` carries only *method/application*
+choices (phases, target, smoothing, level/correction rules, AP policy, FIR lengths, alignment search range). It does **not**
+carry `channels`, crossover/HP frequencies and orders, `bandsHz.main/sub`, `alignment.bandHz`, or the roll-off model's
+`rolloffTopHz` / `fitLoHz` (speaker-specific; derived from the topology edges and measured −6 dB points per §11.2 / AE).
+`bandsHz` stays as an empty per-driver override map `{}`. `phaseCorrection.enabled` in a preset means "enable if the
+METHOD §8 validation passes", never "on regardless". A design with neither `params.topology` nor legacy `channels` → error
+`topology-required` ("set up Speakers & routing"); stored legacy designs keep running (snapshot params). The owner's rig
+lives only in her session topology and, for A8, in test fixtures (`tests/py/unit/`, `topology-owner.json`).
 Presets (design-spec v1.1, AE; D-003): **`dj` = rew-api EA** (field values below); **`dj-lowlatency` = EA0**
 (`phaseCorrection.enabled=false`, `subHighpass.phase='minimum'`, `fir.preS=0.05`); **`live`** = new: everything minimum phase
 (`crossover.phase='minimum'`, `subHighpass.phase='minimum'`), phase correction off, `fir.preS=0.002`, `fir.fadeInS=0.001`, `alignment.delayRangeMs=[-8, 8]`, latency per filter
@@ -2044,6 +2052,71 @@ fingerprint and gains in code — against D-032 (universal; her rig is only the 
    derivation (full-scale voltage, amp gain, path → total) and the resulting L_max in watts per driver in the dialog.
 3. **T8 agents above −35:** allow the owner to approve records inside the agent browser profile (an extra Touch ID there),
    or keep agent runs ≤ −35 dBFS?
+## 18. Implementation plan for §16 (overrides) and §17 (per-setup chain data, BUG-079)
+
+Status: ready to build after the dress rehearsal is green. Docs only. Owner questions that are still open get a
+**conservative default** so nothing is blocked; the default is replaced by the owner's answer when it comes.
+
+### 18.1 Files and interfaces
+| Lane | File (new / changed) | Content |
+|---|---|---|
+| E | `src/contracts/overrides.js` (new) | `OVERRIDE_RULES` registry `{ code: { kind: 'disable' \| 'raise-to', bound?, excludedByDefault } }`, `Override` typedef, `validateOverrideGrant()` |
+| E | `src/contracts/output-profile.js` (new) | `OutputProfile` typedef; `signedPayload(record)` canonical bytes `{ outputKey, gainsByOut, chainReferenceSha, attestationPath, cap, version, approvedAt }`; `validateOutputProfile()`; T7 path pattern |
+| E | `src/engine/io/webauthn.js` (new) | `register({ platformOnly, uv: 'required', attestation: 'direct' })` + attestation/AAGUID verification; `assert({ challenge })`; `verifySignature(publicKey, payload, sig)` (WebCrypto ES256) |
+| E | `src/engine/io/adapter.js` (governor) | `#overrides` private registry; `grantOverride(code, params, assertion)`, `endOverride(code)`, `endAll()`, `activeOverrides()`; only while silent; refused with `?agent=1`; every check consults it and reports `overridden`; `#profiles`: `loadOutputProfile(record)` (verify signature at load and every arm, T1; version ≥ highest seen, T6; outputKey + chainReferenceSha binding, T3), replaces `STRICT_POLICY.chainReference*` / `chainAttestationUrl`; T4 session check after the ladder (X = 6 / 3 dB) |
+| E | `src/engine/index.js` | export the above; events `override-granted/-ended`, `allowed-under-override`, `profile-void` |
+| D | `src/design/client.js` | attach `overrides` (from the engine) to `DesignResult` |
+| U | `src/store/db.js`, `src/store/export-filters.js` | settings keys `output:<outputKey>` (signed record, never exported/imported), `output-version:<outputKey>`; `overrides` into `meta.json` + README line; session export keeps override *history* only |
+| U | `src/ui/components/override-*.js`, `src/ui/components/output-profiles.js`, `src/styles` | grant dialog (one button + touch, H4 default), "override all for this session", global indication (frame, strip, banner, title, badges), "Override…" next to each refusal, End controls; safety panel "Output profiles" with approval dialog (T5 derivation + watts) — ux-spec §5.7 |
+| Q | `tests/unit/engine/overrides.test.js`, `…/output-profile.test.js`, `tests/e2e/override_flow.py`, static checks in `tests/run.js` | below |
+
+### 18.2 Tasks, order, blockers
+| # | Task | Lane | Depends on | Blocked by owner question? → default |
+|---|---|---|---|---|
+| T0 | **Spike:** WebAuthn platform attestation in Chrome on macOS (direct attestation, AAGUID available?) and whether CDP virtual authenticators can be told apart | E + Q | — | gates the barrier strength; if not feasible → owner is told (§16.1 H2), build continues with UV-only |
+| T1 | Contracts `overrides.js`, `output-profile.js` + golden fixtures | E | — | no |
+| T2 | `webauthn.js` | E | T0 | §16.5 H4 (button vs key press) affects UI only |
+| T3 | Governor override registry + per-rule hooks (disable / raise-to, bounds) | E | T1, T2 | §16.5 exclusions + Q1–Q15 → **default: all proposed exclusions excluded; bounds per AD (cap ≤ SAFE-2 L_max, HP-off ≤ −50, device override ⇒ gain unknown ⇒ ≤ −50); dangerous overrides expire per program (Q15)** |
+| T4 | Governor output profiles (T1/T3/T6/T7 checks, unknown ⇒ SG-6 / −50, T4 session check) replacing the code constants behind a flag | E | T1, T2 | §17.4-1 → **default: lower gain = loosening ⇒ fresh ladder + T4**; §17.4-3 → **default: agent runs ≤ −35** |
+| T5 | Recording: overrides in all results, meta, logs | E, D, U | T3 | no |
+| T6 | UI override dialog + indication + Override… placements | U | T3 | H4 → default one button + touch |
+| T7 | UI output-profile approval (derivation + watts) | U | T4 | §17.4-2 → **default: computed from the chain check where possible, else typed with shown derivation** |
+| T8 | QE tests + static checks | Q | T3–T7 | no |
+| T9 | **Migration at an owner session:** she approves today's values as her output profile (Touch ID); flag on; delete `STRICT_POLICY.chainReference*` / `chainAttestationUrl` from code | E + owner | T4, T7, D-057 reference | owner presence |
+
+**T0 result (desk research, 2026-12-24) — status: UNVERIFIED** (from memory of the research agent; no web access was
+available in that run; confirm against the sources before relying on it):
+- Chrome's own Touch ID ("Chrome profile") credentials: `packed` **self-attestation** (no x5c), AAGUID
+  `adce0002-35bc-c60a-648b-0b25f1f05503` ("Chrome on Mac") — no vendor root, proves no hardware. Google Password Manager
+  passkeys: `none`, AAGUID `ea9b8d66-4d01-1d21-3ce4-b6b48cb575d4`. iCloud Keychain via the macOS provider: `none`, AAGUID
+  zero or `fbfc3007-154e-4ecc-8c0b-6e020557d7bd`; the `apple` format with an Apple root only for managed devices.
+- CDP virtual authenticator: `packed` with a fixed Chromium test batch certificate and test AAGUID
+  `01020304-0506-0708-0102-030405060708` (CTAP2); AAGUID/certificate apparently **not** selectable via CDP options;
+  `isUserVerified: true` + `automaticPresenceSimulation` passes UV silently.
+- **Conclusion:** a default CDP authenticator is distinguishable by AAGUID / test certificate, but real Touch ID offers **no
+  hardware-rooted attestation to require**, so the check is a hint against casual automation, **not** a security boundary
+  (W3C WebAuthn §6.5, §13.4; matches AD §80 H3). Design consequence: require a platform credential whose AAGUID is a known
+  platform value and refuse the Chromium test AAGUID/certificate; state honestly that this stops accidents and default
+  automation only.
+- Sources to confirm: Chromium `device/fido/mac/make_credential_operation.mm`, `device/fido/mac/util.mm`,
+  `device/fido/virtual_fido_device.cc`, `device/fido/virtual_ctap2_device.cc`, `device/fido/enclave/`;
+  https://chromedevtools.github.io/devtools-protocol/tot/WebAuthn/ ;
+  https://github.com/passkeydeveloper/passkey-authenticator-aaguids ; W3C WebAuthn Level 3 §6.5 / §13.4; Apple
+  "Supporting passkeys" developer docs.
+
+Build order: T0 → (T1 ∥ T0) → T2 → T3 → T4 → T5 → T6 ∥ T7 → T8 → T9. One worker-engine lane (T1–T5, all in
+`src/contracts` + `src/engine`), worker-ui after the APIs (T6/T7, store part of T5), QE alongside.
+
+### 18.3 Test list (minimum)
+- Overrides: grant refused without/with stale/foreign assertion; refused while playing; refused with `?agent=1`; no write
+  path besides `grantOverride` (static); each rule's `disable`/`raise-to` honoured within its bound; excluded rules can't
+  be granted; override ends on reload/session/device/close; "override all" grants all overridable only; Q15 expiry per
+  program; every result/meta/log carries `overrides`; End always works, also while playing.
+- Profiles: unsigned/edited/foreign-outputKey/lower-version record ⇒ void; signature re-verified at every arm; unknown
+  output ⇒ confirmed-power driver refused, others start ≤ −50; T4: implied lower bound > record + X ⇒ void for the session;
+  GO gain > record ⇒ NO-GO; attestation path absolute ⇒ refused; agents can't create/approve (static); the code constants
+  are gone after T9 (static).
+
 ## 10. Open questions
 All interface questions are resolved (AE ruling 2026-12-22, UX review, AD challenge). Remaining items need no architecture
 change:

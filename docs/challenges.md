@@ -2167,3 +2167,68 @@ Without (1)–(3), v1 keeps (b) at −25 dBFS and the UI says louder venues aren
   - **Caveat (joint m from the full-band ambient against the 40 Hz–5 kHz coherent level → m reads low → (c) re-enables later):** (c) is on by ≈ −38 per channel, i.e. before the high-power part of the ramp (up to −20). That is acceptable for today. **JA-1 (low):** a band-matched joint ambient as a follow-up.
   - The telemetry's `p.relativeActive !== false` shows "active" when unknown. That is display only (low), but it would be more honest as null.
   **§81 has no open conditions. EE-1 + BUG-075 + J-1: GO for the rerun.**
+
+## §84 GOAL (one Main L measurement, the owner does start + one attestation): review criteria for items (1)–(3), set in advance
+- **(1) D-063 ladder loudness stop** (75 dB SPL with a plausible cal, else room + X, or the cap, whichever comes first): **safe in direction**, because it only stops *earlier*. Conditions:
+  - **LS-1:** it is an additional early stop that never raises any limit or skips any other rule;
+  - **LS-2:** "plausible cal" means cal-to-chain consistency (item 2). With an implausible cal it falls back to room + X, never to "no SPL stop";
+  - **LS-3:** the confirmed level stays the stop level (HOLD-1 unchanged);
+  - **LS-4:** R9, so 75 dB SPL and X are product defaults from the spec, not the owner's values.
+- **(2) Mic plausibility:** **safety-relevant, not only a warning.** A mic reading d dB low weakens the dBFS-based absolute backstops (a)/(b) by d dB in real SPL, the same effect as lowering the gain (§79). With d = 10–20, (b) moves from ≈ 87 to ≈ 97–107 dB SPL, i.e. beyond the tops' Pe_max at 3 m. With the owner's operator-only attestation (HZ-1) that is the fast guard against a REAPER jump. Conditions:
+  - **MP-1:** estimate d from the ladder's coherent acoustic gain against the expectation (the chain-gain constant + confirmed sensitivity + distance, an AE formula), or from the cal-to-measured comparison;
+  - **MP-2:** if d ≥ 6 dB (an AE number), **tighten** (a)/(b) by min(d, 15) dB for this session, which keeps the backstop SPL-constant, **or** refuse above −35 without a chain-check attestation. Never just warn;
+  - **MP-3:** a mic reading *high* never loosens anything;
+  - **MP-4:** the warning text names the effect ("the microphone reads quieter than expected, so safety limits were tightened").
+- **(3) Block-wise robustness of the measurement (E-92 measurement row):** OK **as analysis only**: reject or repair blocks hit by room bursts in the captured data. Conditions:
+  - **BR-1:** no change to watchdog (a)/(b)/(d), and a trip still stops the program (R-4);
+  - **BR-2:** measurement (c) stays broadband with the BUG-075 p95 floor. Coherent-only (c) for measurements (W-c) waits for R-1…R-3 (§78);
+  - **BR-3:** rejected blocks are counted and shown, and a measurement with too few good blocks is 'poor' or refused, never silently passed;
+  - **BR-4:** a burst that is actually *our* chain changing (a coherent jump) must not be "repaired away". Coherent level changes between blocks above the e(Z) tolerance → a stop or 'invalid', not rejection.
+- **Dress rehearsal gate:** good. It must include the **fault** cases too, not only the false-stop cases:
+  - L3a amp wake;
+  - L3b chain step;
+  - L5 dead path;
+  - L4 wrong speaker;
+  - a +12 dB step during the *measurement*;
+  - the mic 15 dB low (MP-2 tightening active).
+  All must still stop or flag. Robustness must not buy a pass by hiding faults.
+
+## §85 Owner-flow decisions (team-lead, D-061/D-064): OP-1/OP-2 deferred; one operator attestation per Main L ladder + measurement sequence
+Recorded. Owner notes, not blockers, to be checked with item (1):
+- **N1:** the low-margin warning text itself tells the user to "raise the amplifier gain a little" or "move the mic closer". If she follows it *between* ladder and measurement, the attestation is still valid.
+  - **What still holds:** electrically it's bounded, because the chain constant assumes a full knob. Acoustically, measurement (c) catches only > +10 dB.
+  - **Proposal:** the "I changed the amplifier gain" control and any mic or input change also **clear the attestation** (they already invalidate the ladder reference).
+- **N2:** a REAPER change inside the ≤ 10 min window is not seen (HZ-1). The hands-off rule covers it.
+- **N3, scope:** the attestation must be bound to *this* sequence: the same outputs set **and** the ladder handle it was used with. It must also be cleared by **any stop code** (ladder failure, watchdog trip, refusal), not only STOP or disarm. Otherwise a failed ladder plus "Repeat" within 10 min reuses it without a fresh look, after something just went wrong.
+- **N4:** the UI shows the remaining validity ("attested for Main L, 7 min left"), so the owner knows what her one click covers.
+
+## §86 E-93 review (engine-spec v1.85, AE)
+- **(1) Loudness stop: OK.**
+  - LS-1 ✓: an additional stop only, and SPL never raises a dBFS value.
+  - LS-2 ✓: with mic-reads-low the relative mode applies (m ≥ +30, today's behaviour).
+  - LS-3 ✓.
+  - LS-4: 75/85/81 are product defaults ✓.
+  - A mic reading low but passing the test would aim too loud in SPL. That is bounded by the **electrical** cap and SAFE-2, which aren't affected by mic error, so it's acceptable.
+- **(2) Mic plausibility, warning only: one condition (MP-2).**
+  - Test (i), the self-noise test, is sound: any electronic attenuation after the capsule scales its self-noise, and the macOS input volume is digital, after the ADC. But "SPL mode off" is the only effect.
+  - **The risk:** the dBFS absolute backstops (a)/(b) then sit x dB higher in real SPL. With x = 15, (b) moves from ≈ 87 to ≈ 102 dB SPL.
+  - **Where it matters:** m-based logic is unaffected (room and signal scale alike). The exposure is the ladder window where (c) is suspended (m < +10), under operator-only attestation (HZ-1). There, a REAPER step to ≈ 100 W (+23 dB at −20 ≈ 98.6 dB SPL at 3 m) would not trip (b) at 102. It would be caught only by the (c) re-enable or the coherent onset after ≈ 1–3 s, which means excursion damage on the tops. With a correctly reading mic, (b) catches it in 300 ms.
+  - **MP-2 (condition, no block, no new false stops):** when test (i) gives x ≥ 6 dB, **tighten (a)/(b) by min(x, 15) dB for the session** (not from test (ii)). Because the room and our signal read x dB low too, the tightened thresholds sit at the *same real SPL*, so no extra false stops arise. Otherwise the owner explicitly accepts this residual.
+  - **The rehearsal shows the issue:** its door burst "RMS −30 dBFS, below the E-14b triggers" is below the triggers *only because* the mic reads 15 dB low. That is ≈ −15 dBFS-equivalent, ≈ 97 dB SPL, and it would trip (b) on a correctly reading mic. With MP-2 the rehearsal expectation for that burst becomes an E-14b stop, as R-4 intends. Use a door burst that is below the triggers in **real** SPL.
+  - **R9:** `selfNoiseHfDbfs` measured on the owner's unit is *unit data*. It goes in the local mic/cal profile, keyed by the cal file or mic identity, not as a code constant. A product table may hold only a model default.
+- **(3) Block robustness: one condition (BR-4).**
+  - BR-1/BR-2 ✓ (E-14b and measurement (c) unchanged). BR-3 ✓ (counted and shown, with info outcomes).
+  - **BR-4:** the burst test works on the *residual*. **A real chain change mid-measurement** (an amp knob or REAPER fader +6 dB, or a protection limiter kicking in) also makes a large residual. It would be flagged as a "burst", rejected and re-taken, so the fault would be **repaired away**, and the re-take would even continue at the changed chain.
+  - **Required:** before rejecting a disturbed block, compare its per-channel coherent gain (the block's H against H̄ over the accepted blocks, band 200 Hz–8 kHz) with the others. A change beyond ±(1 dB + e(Z)) consistently across the band → **stop / 'chain-changed'** (or invalid), never a re-take. Only an inconsistent, narrow-in-time residual counts as a room burst.
+  - The re-take as a branded continuation (CC), within maxDurationS/180 s and with the expectation unchanged, is OK.
+- **§86 accepted by the AE (E-93 v1.87):** MP-2 tightens (a)/(b) by min(d, 15) from test (i), or by a fixed 10 dB from the fallback (ii) (the team-lead's value). R9: self-noise is unit data. The rehearsal now uses real-level bursts. BR-4 checks the coherent gain before any rejection → 'chain-changed-during-run'. **Closed.**
+  - **Residual (team-lead's call, recorded):** the 10 dB fallback against a real 15–20 dB deficit leaves 5–10 dB of shift: (b) sits at ≈ 92–97 dB SPL.
+  - **A bigger gap: test (ii) only fires below 22 dB(A).** With test (i) off until her unit is measured, a 15 dB-low mic in a normal 35–40 dB(A) room reads 20–25 dB(A). At ≈ 25 that is only the 22–28 "info" band, so **there is no tightening at all**.
+  - **Recommendation:** have the QE measure her UMIK's self-noise *before* the GOAL session. It is read-only and silent, and it activates test (i). That makes MP-2 effective without depending on the room. Otherwise the session's (b) backstop may be up to the full deficit too high, which is the owner's risk under HZ-1.
+- **v1.88:** the MP-2 room fallback is now 15 dB (team-lead), so the 5–10 dB residual is closed for deficits ≤ 15 dB. **Still open, as a recommendation:** the fallback fires only below 22 dB(A), so in a normal 35–40 dB(A) room a low mic isn't detected until her unit's self-noise is measured (test (i)).
+- **v1.89:** without a unit hiss value, the 15 dB tightening applies below 28 dB(A). The owner's room is ≈ 29.6, just above that. **The AD prefers unconditional tightening until her hiss is measured.** It costs only false stops on loud room events if the mic actually reads correctly. A threshold of < 32 is arbitrary and fails silently. Measuring the hiss beforehand remains the clean fix.
+- **v1.90 (team-lead):** unconditional 15 dB tightening until the hiss is measured, plus a new **'mic-headroom'** stop: the ladder stops rising at broadband RMS ≥ the active (b) − 6 dB. **OK.**
+  - It is an additional stop that only lowers or holds (LS-1, HOLD-1 holdAt lowers only), so its worst case is an earlier confirm with less margin. The Z-gate then decides: chain-too-quiet or low-margin.
+  - Measurements at ≤ the confirmed level keep ≥ 6 dB of headroom below (b).
+  - Room events during the measurement can still trip the tightened (b). That costs availability only, as intended.
+  - **Spec side closed.** It still needs the code review when worker-engine delivers.

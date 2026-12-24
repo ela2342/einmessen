@@ -1,5 +1,55 @@
 # Project Status
 
+## GOAL (the only goal; owner escalation 2026-12-24)
+
+Owner: "Another day wasted, and not a single successful measurement yet. Heck, we're stuck at the initial calibration!" No sound until the orchestrator says otherwise. The owner is back ≈ 19:00 UTC for the next live session (dress rehearsal green first).
+
+**GOAL: one successful Main L measurement in the next live session, with the owner doing only start + one attestation.**
+
+**Gate (a new rule, also going into CLAUDE.md):** no live call until a full end-to-end sim dress rehearsal (ladder, measurement, result card) passes unattended in the owner-like room: rumble, door burst, voice burst, quiet start, the mic reading 10-20 dB low.
+
+| # | Work item | Owner |
+|---|---|---|
+| 0 | One operator attestation for the Main L ladder + measurement sequence (the same outputs; cleared by STOP, disarm, a device/topology change, a different output set, or 10 min) | worker-engine |
+| 1 | The minimal D-063 ladder loudness stop: stop rising at the target (75 dB SPL with a plausible cal, else room +X dB per the AE) or at the electrical cap, whichever comes first | AE (rule), worker-engine, AD (review) |
+| 2 | The mic plausibility check plus a warning (idle room implausibly quiet: "check your mic's input volume") | AE, worker-engine / worker-ui |
+| 3 | Block-wise robustness for the measurement (E-92 measurement row: reject and re-take disturbed blocks) without weakening the fast guards (AD R-2 / R-4) | AE, worker-engine, AD |
+| 4 | The QE dress-rehearsal sim covering items 1-3 end to end | QE |
+
+**Deadline and scope cut (team-lead, same day):** the owner is back in 2-3 hours, so the live session is not over. Dress rehearsal green and the page set up by about 19:00 UTC. Scope for that deadline, in priority order: (1) the ladder loudness stop; (2) the mic plausibility warning; (4) the dress-rehearsal sim of the full flow. Item (3), block-wise robustness, only if it is green in time; otherwise the measurement keeps today's behaviour and the dress rehearsal uses a quiet-ish room for the measurement phase. Every owner reports only green or blocked, no intermediate reports.
+
+**Decision on OP-1/OP-2 (team-lead):** deferred. There is no chain watch under D-061, hence no NO-GO files, so they are not needed for this goal. worker-engine's other queued items stay deferred.
+
+**Decision on the attestation flow (team-lead; sent to worker-engine, worker-ui and the AD):** (b) one operator attestation covers the Main L ladder + measurement sequence (the same outputs); it is cleared by STOP, disarm, a device/topology change, a different output set, or 10 minutes. Built by worker-engine as item (0). (c) "Start" = the owner's safety statements + start + that one attestation; the QE does open audio, the mic and the session. The AD's MP-2 (tighten the limits on a low-reading mic) is part of item (2).
+
+**AD review criteria in advance (challenges.md section 84):**
+- (1) Ladder loudness stop: LS-1 an additional stop only, never raising or skipping another rule; LS-2 an implausible cal falls back to room + X, never to "no SPL stop"; LS-3 HOLD-1 unchanged; LS-4 the values are product defaults (R9).
+- (2) Mic plausibility is safety-relevant, not just a warning: a mic reading 10-20 dB low moves the dBFS backstop (b) from about 87 to about 97-107 dB SPL, beyond the tops' Pe_max at 3 m. MP-1 estimate the offset d from the ladder's coherent gain against the expectation (AE formula); MP-2 at d >= about 6 dB tighten (a)/(b) by min(d, 15) for the session, or refuse above -35 without a chain-check GO; MP-3 a high reading never loosens anything; MP-4 the warning names the effect.
+- (3) Block robustness is OK as analysis only: BR-1 (a)/(b)/(d) unchanged and a trip still stops; BR-2 measurement (c) stays broadband with the p95 floor; BR-3 rejected blocks are counted and shown, too few gives poor/refused; BR-4 a coherent level jump between blocks is a stop/invalid, never "repaired away".
+- Dress rehearsal: it must include the fault cases too (amp wake, chain step, dead path, wrong speaker, a +12 dB step during the measurement, the mic 15 dB low), and all must still stop or flag.
+
+**Owner rule: no idling while waiting for her.** Verbatim: "if I am not at the console when you're ready for a run, don't just sit there twiddling thumbs. There's stuff to build." Mechanism: when the dress rehearsal is green, the change manager creates a git worktree `~/hacks/einmessen-live` at that commit, and team-lead restarts :8765 to serve from it. From then on the live page is frozen in that worktree, and everyone continues in the main tree on the deferred backlog, in this order: (1) the D-064 override build, (2) section 17 per-setup profiles (BUG-079), (3) the spectrum wiring, (4) block-wise robustness if it is not done, (5) OP-1/OP-2, (6) the low items. No "waiting for owner" idling.
+
+**Specified by the AE: engine-spec v1.85, E-93 (items 1 to 3); worker-engine builds, the AD reviews, the QE gets the dress-rehearsal room.**
+- (1) Loudness stop: the ladder stops rising at the first of: SPL mode (only with a plausible cal) coherent in-band >= 75 dB SPL with m >= +20; relative mode m >= +30 (so X = 30, today's behaviour); in SPL mode also m >= +30; the electrical limit; the hearing maximum of 85 dB SPL (81 with a provisional cal). Z-based confirmation unchanged.
+- (2) Mic plausibility ('mic-reads-low', a warning, never a block): the primary test uses the mic's own hiss in 10-16 kHz at maximum input volume (a per-model constant; reading more than 6 dB below it means the input is attenuated; catches a 10-20 dB error). It needs one read-only measurement by the QE on the owner's UMIK-1, no sound; until then this test is off. Fallback: an idle room below 22 dB(A) gives a warning, 22-28 dB(A) an info. Effect: relative mode instead of SPL, with a wording rule for the UX. To reconcile in the AD review: the AD's MP-2 wants the limits (a)/(b) tightened by min(d, 15) at d >= about 6 dB, or a refusal above -35 without a chain-check GO.
+- (3) Block-wise robustness (fast guards unchanged, R-2/R-4): a burst test on the residual (200 Hz-8 kHz, 50 ms frames, above the run median + 12 dB) plus a band-outlier test for B >= 3; disturbed blocks are rejected whole and re-taken as a sample-exact continuation (at most B extra, within 120 s); the mean over accepted blocks; never 'invalid' from a burst; a burst loud enough to trip the watchdog still stops.
+- Dress-rehearsal room (end of E-93): rumble, a quiet start, the mic reading 15 dB low (self-noise before the attenuation), a door burst (peak -12 dBFS) in block 2, a voice burst in the ramp and in block 3. Expected: mic-low warning, relative mode, ladder confirmed, blocks 2 and 3 re-taken, H within +/-0.3 dB of the clean run, the result card with notes. Control run: a door burst at -3 dBFS peak gives a watchdog stop.
+
+**AD review of E-93 (challenges.md section 86), sent to the AE:** item (1), the loudness stop, is GREEN as specified. The spec is BLOCKED on two small conditions: (MP-2) with 'mic-reads-low', tighten the mic limits by the measured offset (at most 15 dB) instead of only switching SPL off; (BR-4) a chain change mid-measurement must stop, not be rejected as a burst and re-taken. Items (2) and (3) wait for the AE's amendment and the AD's re-review.
+
+**AE update:** engine-spec v1.86 E-93 is aligned with the AD criteria (LS-1..4, MP-1..4, BR-1..4) and was sent to worker-engine, the UX and the QE; the AE considers the rules delivered. Whether block robustness (3) is included today is the orchestrator's call (it is specified). A fast diagnostic for the owner's low mic reading went to the QE: a read-only check of the macOS input volume. The AD's re-review of v1.86 (the MP-2 and BR-4 conditions) is still pending on my side.
+
+**Dress rehearsal status (QE, `tests/sim/rehearsal-qe.test.js`): BLOCKED.** The harness runs the full Main L flow unattended, with the owner's operator attestation via the pause panel, the governor on the sim's virtual clock, the room calibrated to the live 17:45 telemetry, and the result card via runVerdict/lastRunSummary.
+- Blocker 1: BUG-082 (high, worker-engine, AE): a single main with `stimulusHpHz` 100 always measures 'invalid' / 'no-valid-drift-channel', even in a clean room; HP 40/60/80 are fine. The owner's tops use 100 Hz, so tonight's Main L measurement would be invalid. Every scenario fails at this point.
+- Blocker 2: the attestation decision (b), one attestation for the ladder + measurement sequence, is item (0) and is not built yet: the QE measured 2 attestations (the ladder consumes the GO, the measurement at -30 dBFS needs a second fresh one within 60 s).
+- Green so far (-30, owner room, mic reading low): the ladder confirms at -30 in every room case (rumble/AM, quiet start, voice burst, door burst, mic 10/15/20 dB low or correct, no cal), with no false stops; the faults stop (amp wake at -40 and a +12 dB chain step in the ramp: ladder-nonlinear; dead path and wrong speaker: ladder-no-signal). The "+12 dB during the measurement" case is not discriminating until BUG-082 is fixed.
+- Not testable yet: E-93 items 1-2 (v1.90) are not in the tree (still the 20 dB SPL / -95 dBFS micCheck: no 'mic-reads-low', no tightening, no 'mic-headroom'); the QE needs the field names from worker-engine. The sim lacks two-component noise and band-limited bursts, so the rumble-plus-floor room and the 200 Hz-4 kHz voice are approximations.
+- Side note: the UMIK-1 has no OS input-volume control (read-only CoreAudio check), so a turned-down input is not the cause of the low mic reading.
+- On hold, not tonight: worker-design's presets change (BUG-081) reddens 22 of the QE's py validation tests (they need `owner_profile.json`).
+
+**Deferred (tracked, not worked now):** the D-064 override build, section 17, the spectrum wiring, and the BUG backlog (open defects stay listed below).
+
 ## Summary for the owner (2026-12-23, after the first live run)
 
 **State.** HEAD `529da4e`, 180 local commits, tree clean, none pushed (the live run happened at `5b275c6`). The owner is present today; D-044 ended with D-049. Decisions today: D-049..D-055.
@@ -111,6 +161,7 @@ Acceptance criteria (verified / total; QE audit and verification sweep of 2026-1
 - Live run 2026-12-24 15:14: BUG-078 (medium, worker-engine): after a watchdog (c) trip the ladder stop is labelled 'sudden-onset' although the coherent level did not jump; expected a room-transient code. The underlying false stop (rule (c) not suspended at m < +10 dB) is the known E-70e gap (EE-1), tracked with BUG-075 and not a new defect. `ladder.delayMs` 98.3 ms is the intended correlation lag (chain plus device latency); UX note: say so if it is shown to the owner.
 - BUG-079 (medium, design owner: the architect): `safety-policy.js` hard-codes the owner's rig (`chainReferenceSha`, `chainReferenceGainDbByOut` 21.54/21.54/28.28, D-057), against D-032; fix: per-setup data per output device and channel with the trust model kept (architecture section 3.1). Owner: "USBStreamer vs. Blackhole. That is a detail of my setup, einmessen shouldn't even know about that."
 - BUG-080 (medium, worker-ui poster and QE `serve.py`): session telemetry hits the server's 32 MiB per-file cap after about 2 h (about 18 MiB/h at 4 records/s, even idle); the server answers 507 and the poster switches off for good, so a long session silently loses telemetry; fix: rotate files or warn visibly, and lower the idle rate.
+- BUG-081 (medium, worker-design with the AE and the architect, AD reviews for R9; same class as BUG-079; not on tonight's path): `src/design/presets.json` carries the owner's rig as product defaults (crossover 200 Hz, sub HP 22 Hz, subsonic roll-off, bands, alignment band); fix: only method values in the presets, the rig values in the owner profile / test fixture, 'topology-required' without a topology, A8 bit-exact from the fixture. Deferred backlog (section 17 per-setup profiles).
 - Live prerequisite D-024: no arbitrary page code (console, `browser_evaluate`, `browser_run_code`) during live sessions; read-only queries only; live sound only via the app's UI or the QE harness reviewed by the AD.
 - Low-priority QE task: move the UMIK-1 calibration file (7161942) out of `tests/fixtures/private/` to a versioned location, update `.gitignore` and the references (D-030).
 
