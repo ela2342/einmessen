@@ -270,7 +270,7 @@ test('SAFE-2 (ux-spec v1.82 §5.6): the level control stops at the engine\'s pow
 test('ux-spec v1.85 §5.6: the chain-check texts append the routing reason (chain-routing-not-diagonal)', async () => {
   const { safetyCodeText } = await import('../../../src/ui/services/audio.js');
   const req = safetyCodeText('chain-attestation-required', { details: { reasons: ['chain-routing-not-diagonal'] } });
-  assert.match(req, /^✕ Not started: above −35 dBFS each start needs a fresh chain check.* Reason: the test rig's chain check found that your playback software doesn't send each einmessen output to exactly one hardware output/);
+  assert.match(req, /^✕ Not started: above −35 dBFS each start needs a fresh chain check.* Reason: the test rig's chain check found that the approved reference setting of your playback software doesn't send each einmessen output to exactly one hardware output/);
   assert.match(safetyCodeText('chain-attestation-lost', { reasons: ['chain-routing-not-diagonal'] }), /^✕ Stopped: .* Reason: the test rig's chain check found/);
   assert.doesNotMatch(safetyCodeText('chain-attestation-required', {}), /Reason:/);
 });
@@ -290,9 +290,9 @@ test('ux-spec v1.87 §5.6 (AD §57 NG-2/NG-3/NG-4): every NO-GO code has a reaso
   // NG-2: the file carries no program name or diff; the texts never name them, extra fields are ignored
   const nogo = noGoInfo({ verdict: 'NO-GO', reason: 'chain-differs-from-reference', takenAt }, now);
   assert.match(safetyCodeText('chain-attestation-lost', { nogo: { ...nogo, software: 'REAPER', what: 'Tops fader +3 dB' } }),
-    /Reason: your playback software isn't set as in the approved reference: a fader, an effect or the routing differs\. Put it back/);
+    /Reason: your playback software isn't set as in the approved reference: a fader, an effect, the routing, a track's record or monitoring setting, or the audio device differs\. Put it back/);
   assert.match(safetyCodeText('chain-attestation-lost', { nogo: noGoInfo({ verdict: 'NO-GO', reason: 'chain-routing-unknown', takenAt }, now) }),
-    /Reason: the chain check couldn't read all of your playback software's routing, .* Make sure it's running with the project open/);
+    /Reason: einmessen can't work out exactly how loud the approved reference setting of your playback software plays its outputs: .* record and approve a new reference; until then nothing starts above −35 dBFS\./);
   // an unknown or empty reason list in a NO-GO still says no (engine → chain-nogo-unknown), shown once
   const unk = safetyCodeText('chain-attestation-lost', { reasons: ['bogus-code'], nogo: noGoInfo({ verdict: 'NO-GO', reasons: ['bogus-code'], takenAt }, now) });
   assert.equal(unk.split('without a reason einmessen knows').length, 2);

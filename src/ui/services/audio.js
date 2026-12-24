@@ -64,17 +64,17 @@ const ARM_TEXT = {
 /** ux-spec v1.61 §5.6 (D-056 step (b)): chain attestation and output-gate texts. */
 export const CHAIN_CHECK_WHY = 'Above −35 dBFS, each start needs a fresh chain check: look at your amplifiers and faders, then click “I have just checked the amplifier chain”.';
 export const CHAIN_CHECK_VALID_MS = 60000;
-/** ux-spec v1.87 §5.6 (AD §57 NG-2/NG-3): reason lines appended to the chain-check texts (nogo.codes, else reasons). A NO-GO
+/** ux-spec v1.88 §5.6 (AD §57 NG-2/NG-3; QE-checked against chain_snapshot.py): reason lines appended to the chain-check texts (nogo.codes, else reasons). A NO-GO
  * file carries only {source, verdict, reasons, takenAt} (NG-2): the texts never name the program or what differed. */
 const CHAIN_REASON_TEXT = {
-  'chain-routing-not-diagonal': "Reason: the test rig's chain check found that your playback software doesn't send each einmessen output to exactly one hardware output (one goes to two, or two to one). einmessen limits each speaker's power from one gain per output; when an output reaches two speakers, or two outputs reach the same speaker, it can't tell how much power each speaker gets. Route them one to one, nothing doubled, then start again.",
-  'chain-routing-unknown': "Reason: the chain check couldn't read all of your playback software's routing, so it can't confirm that each output goes to exactly one hardware output. Make sure it's running with the project open and nothing is being edited there, then start again.",
-  'chain-differs-from-reference': "Reason: your playback software isn't set as in the approved reference: a fader, an effect or the routing differs. Put it back as in the reference (or undo your last change there), then start again.",
-  'chain-unreadable': "Reason: the chain check couldn't read your playback software at all (not running, or not answering). Start it with the project open, then start again.",
-  'chain-not-stopped': "Reason: your playback software is playing or recording. Stop its transport (nothing may play from there during einmessen's tests), then start again.",
+  'chain-routing-not-diagonal': "Reason: the test rig's chain check found that the approved reference setting of your playback software doesn't send each einmessen output to exactly one hardware output (one reaches two, or two reach one; headphone outputs count too). einmessen limits each speaker's power from one gain per output, so it can't tell how much power each speaker gets. The rig's owner has to change the routing to one to one and record and approve a new reference; until then nothing starts above −35 dBFS.",
+  'chain-routing-unknown': "Reason: einmessen can't work out exactly how loud the approved reference setting of your playback software plays its outputs: an effect or automation is active on einmessen's path, or the routing is unusual. The rig's owner has to bypass it (or approve a limit for that effect) and record and approve a new reference; until then nothing starts above −35 dBFS.",
+  'chain-differs-from-reference': "Reason: your playback software isn't set as in the approved reference: a fader, an effect, the routing, a track's record or monitoring setting, or the audio device differs. Put it back as in the reference (or undo your last change there), then start again. On the test rig, the chain check's terminal output lists what differs.",
+  'chain-unreadable': "Reason: the chain check couldn't read your playback software (not running, not answering, or the check itself failed). Start it with the project open, then start again.",
+  'chain-not-stopped': "Reason: your playback software is playing, paused or recording. Stop its transport, then start again (einmessen plays through input monitoring, which works with the transport stopped).",
   'no-reference': "Reason: there's no approved reference setting of your playback software to compare with, so the check can't confirm the chain is safe. The rig's owner has to record and approve one first.",
-  'reference-not-approved': "Reason: the reference setting of your playback software exists but isn't approved by the rig's owner yet. Above −35 dBFS nothing starts until it is.",
-  'watch-stopped': "Reason: the test rig's background chain check isn't running any more, so the chain can't be confirmed while playing. Restart it on the test rig, then start again.",
+  'reference-not-approved': "Reason: the reference setting of your playback software exists but isn't approved by the rig's owner, or has changed since it was approved. Above −35 dBFS nothing starts until a reference is approved.",
+  'watch-stopped': "Reason: the test rig's background chain check (the watcher) was stopped, so the chain can't be confirmed while playing. Whoever runs the test rig restarts it there (chain_snapshot.py --watch 12), then start again.",
   'chain-nogo-unknown': `Reason: the chain check said no without a reason einmessen knows. Treat the chain as unsafe: check it, and if it repeats, keep the session file and report it to ${REPORT_TARGET}.`,
 };
 const pad2 = (n) => String(n).padStart(2, '0');
