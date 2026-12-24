@@ -25,7 +25,7 @@ export class Watchdog {
     this.reset();
   }
   reset() {
-    this.armed = false; this.expectedDbfs = null; this.env = null; this.holdC = null; this.head = 0; this.count = 0; this.winS = 0; this.winN = 0;
+    this.armed = false; this.expectedDbfs = null; this.env = null; this.holdC = null; this.relSuspended = false; this.head = 0; this.count = 0; this.winS = 0; this.winN = 0;
     this.ring.fill(0); this.ringN.fill(0);
     this.lastQuantumS = -Infinity; this.zeroSinceS = null; this.tripped = null;
   }
@@ -42,6 +42,11 @@ export class Watchdog {
    * expectation follows the lower gain at once (the mic still hears the louder past for the chain latency: ≤ the ramp's
    * last ~1.5 dB, far inside the +10 dB margin).
    */
+  /**
+   * E-70e EE-1 (AE, AD §68): suspend rule (c) — ONLY the adapter calls this, and only for a LADDER program (its engine-issued
+   * step handle), while our speaker doesn't dominate the mic (not present, or coherent m < +10 dB). Rules (a)/(b)/(d) never.
+   */
+  suspendRelative(on) { this.relSuspended = !!on; }
   hold(atS, db) {
     if (!(Number.isFinite(atS) && Number.isFinite(db) && db <= 1e-9)) throw new Error('watchdog: invalid hold');
     if (this.env) {
@@ -98,8 +103,8 @@ export class Watchdog {
     else this.zeroSinceS = null;
     const rms = this.rms300Dbfs();
     if (rms > WATCHDOG_RMS_ABS_DBFS) return (this.tripped = 'mic-rms-abs');
-    const exp = this.expectedAt(nowS, sumSq, n);
-    if (exp !== null && rms > exp + WATCHDOG_EXPECTED_MARGIN_DB) return (this.tripped = 'mic-rms-expected');
+    const exp = this.expectedAt(nowS, sumSq, n);                       // (hold-mode accumulation continues while suspended)
+    if (exp !== null && !this.relSuspended && rms > exp + WATCHDOG_EXPECTED_MARGIN_DB) return (this.tripped = 'mic-rms-expected');
     return this.poll(nowS);
   }
   /** Time-based rules (d), also called when no quantum arrives. */

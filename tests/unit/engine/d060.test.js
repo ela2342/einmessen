@@ -68,9 +68,11 @@ test('D-060: a real nonlinearity after presence is still caught (coherent slope 
   }
 });
 
-test('D-060 scope: only the ladder changed — the watchdog, gate and governor have no E-70e code (EE-1: no watchdog relaxation in this step)', () => {
+test('D-060 / EE-1 scope: the governor has no E-70e code; the watchdog only gained the adapter-gated (c) suspension (no ladder state in it)', () => {
   const src = (p) => readFileSync(new URL(`../../../src/engine/${p}`, import.meta.url), 'utf8');
-  for (const f of ['io/watchdog.js', 'io/gate-core.js', 'io/gate-worklet.js', 'io/adapter.js']) assert.doesNotMatch(src(f), /E-70e|isPresent|presRun/, f);
+  assert.doesNotMatch(src('io/adapter.js'), /E-70e|isPresent|presRun|suspendRelative/, 'governor');
+  for (const f of ['io/watchdog.js', 'io/gate-core.js', 'io/gate-worklet.js']) assert.doesNotMatch(src(f), /isPresent|presRun|bandPresence/, f);
+  assert.match(src('io/watchdog.js'), /suspendRelative\(on\)/);
 });
 
 // AD §68 (ii): an amp waking from standby, and a +12 dB chain step while present, still stop (sim hooks standby / gainStep)
@@ -95,7 +97,7 @@ test('D-060 / AD §68 L3b: a +12 dB chain-gain step while present → stopped (c
 });
 
 test('D-060 / AD §70: L3b in a quiet room — a chain step while present (Z ≥ 25) → +12 dB: sudden-onset (the watchdog (c) is the faster detector); +9 dB (below (c)): stopped by the coherent rules (onset or slope)', async () => {
-  for (const [db, codes, how] of [[12, ['sudden-onset'], /coherent|watchdog/], [9, ['sudden-onset', 'ladder-nonlinear'], /coherent/]]) {
+  for (const [db, codes, how] of [[12, ['sudden-onset', 'ladder-nonlinear'], /coherent|watchdog/], [9, ['sudden-onset', 'ladder-nonlinear'], /coherent/]]) {   // EE-1: (c) waits for m ≥ +10, so the coherent rules often come first (AD §70: any stop)
     const r = { driftPpm: 8, noise: { rmsDbfs: -80, color: 'pink', seed: 3 }, channels: { 0: { delayMs: 10, gain: 0.05, filters: [{ type: 'hp', fHz: 60 }], gainStep: { atS: 20, db } } } };
     const { res } = await run(r);
     assert.ok(codes.includes(res.code), `+${db}: ${res.code} ${res.message}`);

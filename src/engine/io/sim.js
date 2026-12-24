@@ -4,8 +4,8 @@
 
 import { SafetyGovernor, programGainAt, envelopeGainAt, holdFor, holdExpectDelayS, liveTfProgram, MAX_DURATION_S, LIVE_TF_MIN_S } from './adapter.js';
 import { interpAt, kernelForRate } from '../dsp/resample.js';
-import { fftConvolve, MicStream, LazyConv } from './sim-room.js';
-import { resolveLadderWatch, ladderConfirmation } from '../ladder.js';
+import { fftConvolve, MicStream, LazyConv, burstGainAt } from './sim-room.js';
+import { resolveLadderWatch, ladderConfirmation, ladderStepInfo } from '../ladder.js';
 import { micInputAllowed, programmeInputAllowed } from './safety-policy.js';
 import { Watchdog, watchSpec } from './watchdog.js';
 import { SafetyError } from './safety-error.js';
@@ -79,6 +79,7 @@ export function createSimAdapter(opts = {}) {
     wd.arm(chain.startFrame / fs);
     chain.wdFrame = chain.startFrame;
     if (spec.mode === 'const') wd.expect(spec.dbfs); else wd.expectEnvelope(spec);
+    if (chain.ladderStep) wd.suspendRelative(true);                       // EE-1
     // cheap mic estimate per quantum (no room convolution, so it never stalls the event loop like a full render would):
     // Σ_pb Σ_out buffer · channel gain · gain(pb) + room-noise power; loudStep multiplies it from atS on
     let q = 0;
@@ -113,7 +114,7 @@ export function createSimAdapter(opts = {}) {
           v *= step && f >= step.at ? step.g : 1;
           ss += v * v; const a = Math.abs(v); if (a > pk) pk = a;
         }
-        ss += noiseMs * Q;
+        ss += noiseMs * Q * (cfg.noiseBursts ? burstGainAt(cfg, q * Q, fs) ** 2 : 1);   // QE burst hook (program-relative)
         q++;
         chain.wdFrame = chain.startFrame + q * Q;                       // AD WD-FL-1: how far the watchdog has judged the output
         const r = wd.quantum(ss, pk, Q, (chain.startFrame + q * Q) / fs);
@@ -165,7 +166,7 @@ export function createSimAdapter(opts = {}) {
     for (const out of pb.program.buffers.keys()) {
       const c = cfg.channels?.[out];
       if (c?.standby && lv < c.standby.belowDbfs) return 0;
-      if (c?.gainStep && i >= Math.round(c.gainStep.atS * fs)) g *= Math.pow(10, c.gainStep.db / 20);
+      if (c?.gainStep && (!c.gainStep.kind || c.gainStep.kind === pb.program.provenance?.kind) && i >= Math.round(c.gainStep.atS * fs)) g *= Math.pow(10, c.gainStep.db / 20);   // kind: only programs of that provenance kind (e.g. 'pink-set', the joint step)
     }
     return g;
   };
@@ -236,7 +237,9 @@ export function createSimAdapter(opts = {}) {
     }
     emit('playing', playingEvent(checked, { startFrame: start, endFrame, chunk: chain.pbs.length - 1, ladder }));
     // E-70: preambleFrames before the program's own content; programStartFrame = where the requested program begins
-    return Object.freeze({ startFrame: pb.startFrame, durationFrames: pb.durationFrames, stop: pb.stop, done: pb.done, holdAt: pb.holdAt,
+    // EE-1: only a ladder program's playback can switch rule (c) (active = our speaker dominates); others have no such method
+    const setRelativeWatch = chain.ladderStep ? (active) => { chain.wd?.suspendRelative(!active); } : undefined;
+    return Object.freeze({ startFrame: pb.startFrame, durationFrames: pb.durationFrames, stop: pb.stop, done: pb.done, holdAt: pb.holdAt, setRelativeWatch,
                            continuation: pb.handle, fadeOutStartFrame: start + program.fade.fadeOutStartFrame,
                            preambleFrames: checked.preambleFrames ?? 0, programStartFrame: start + (checked.preambleFrames ?? 0),
                            envelope: checked.envelope ?? null, rampMode: checked.rampMode });
@@ -428,7 +431,7 @@ export function createSimAdapter(opts = {}) {
       const fin = (x) => (Number.isFinite(x) ? x : null);
       const exp = wd && !ch.stopped && !ch.finished ? fin(wd.expectedAt(t, 0, 0)) : null, meas = wd ? fin(wd.rms300Dbfs()) : null;
       const lim = ch ? (ch.peakHold && (ch.wdFrame ?? 0) >= ch.peakHold.frame ? ch.peakHold.limit : (ch.pbs[0]?.checked?.expectedPeak ?? null)) : null;
-      return { watchdog: wd ? { expectedDbfs: exp, measuredDbfs: meas, marginDb: exp !== null && meas !== null ? exp + 10 - meas : null } : null,
+      return { watchdog: wd ? { expectedDbfs: exp, measuredDbfs: meas, marginDb: exp !== null && meas !== null ? exp + 10 - meas : null, relativeActive: !wd.relSuspended } : null,
                gate: { armed: governor.armed, tripped: playInfo?.tripReason ?? null, peakLimitDbfs: lim ? 20 * Math.log10(lim) : null } };
     },
     /** IC-2/IC-4: the open output's identity { deviceId, label } (confirmations bind to it; null when closed). */
@@ -445,7 +448,9 @@ export function createSimAdapter(opts = {}) {
       const expected = watch.expected;
       if (playback && !playback.finished) throw new SafetyError('busy', 'already playing');
       const start = startFrame ?? nowFrame() + Math.round(0.3 * fs);
-      const chain = { startFrame: start, endFrame: start, pbs: [], ladder, expected, stopped: false, finished: false };
+      // E-70e EE-1: a LADDER program (its engine-issued step handle) starts with rule (c) suspended; the ladder re-enables it
+      // once our speaker dominates (present and m ≥ +10). Every other program keeps (c) unconditionally.
+      const chain = { startFrame: start, endFrame: start, pbs: [], ladder, expected, stopped: false, finished: false, ladderStep: !!ladderStepInfo(ladder) };
       const pub = schedule(checked, start, chain, null, ladder);
       playInfo = { startFrame: start, get stopFrame() { return chain.pbs[0].stopFrame; }, tripFrame: null, tripReason: null, hold: null,
                    preambleFrames: checked.preambleFrames ?? 0, envelope: checked.envelope ?? null, rampMode: checked.rampMode };

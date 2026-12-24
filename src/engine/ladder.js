@@ -124,7 +124,7 @@ export function ladderSummary(handle) {
   if (!d || d.kind !== 'run') return null;
   const channels = {};
   for (const [out, c] of Object.entries(d.channels)) channels[out] = { kind: c.kind, trimDb: c.trimDb, stimulusHpHz: c.stimulusHpHz,
-    refLevelDbfs: c.refLevelDbfs, confirmedDbfs: c.confirmedDbfs ?? null, marginDb: c.marginDb ?? null, ambientDbfs: db10(c.ambientMs), steps: c.steps.map((s) => ({ ...s })) };
+    refLevelDbfs: c.refLevelDbfs, confirmedDbfs: c.confirmedDbfs ?? null, marginDb: c.marginDb ?? null, ambientDbfs: db10(c.ambientMs), ambientP95Dbfs: Number.isFinite(c.ambientP95Ms) ? db10(c.ambientP95Ms) : null, steps: c.steps.map((s) => ({ ...s })) };
   return { at: new Date(d.createdAtWallMs).toISOString(), sampleRate: d.sampleRate, deviceKey: d.deviceKey, channels,
            sets: (d.sets ?? []).map((st) => ({ outs: [...st.outs], levels: { ...st.levels } })), referenceInvalidated: structuredClone(d.referenceInvalidated ?? []) };
 }
@@ -266,8 +266,12 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
     const ms = med(wins.map((q) => q.ms)), inBand = med(wins.map((q) => q.inBand));
     const noisy = spreadDb > NOISY_SPREAD_DB;
     if (noisy) warn('noisy-room', out);
-    tPublish('ambient', { out, rmsDbfs: db10(ms), inBandDbfs: db10(inBand), spreadDb, noisy });
-    return { ms, inBand, rmsDbfs: db10(ms), peakDbfs: Math.max(...wins.map((q) => q.peakDbfs)), spreadDb, noisy };
+    // BUG-075 (AE): the room's broadband p95 over 0.1 s windows — the measurement watchdog's floor (a room swing ≠ a fault)
+    const ms01 = []; { const w1 = Math.round(0.1 * fs); for (let o = 0; o + w1 <= x.length; o += w1) { let e = 0; for (let i = o; i < o + w1; i++) e += x[i] * x[i]; ms01.push(e / w1); } }
+    ms01.sort((p, q) => p - q);
+    const p95Ms = ms01.length ? ms01[Math.min(ms01.length - 1, Math.floor(0.95 * ms01.length))] : ms;
+    tPublish('ambient', { out, rmsDbfs: db10(ms), inBandDbfs: db10(inBand), p95Dbfs: db10(p95Ms), spreadDb, noisy });
+    return { ms, p95Ms, inBand, rmsDbfs: db10(ms), peakDbfs: Math.max(...wins.map((q) => q.peakDbfs)), spreadDb, noisy };
   };
 
   /**
@@ -324,6 +328,8 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
     // AE v1.79: the sub band (40–120 Hz) uses a 4 s coherent window (processing gain ≈ 25 dB instead of ≈ 22); mains 2 s
     const subWin = !joint && (chs[0].kind ?? 'main') === 'sub';
     const CW = Math.round((subWin ? SUB_PRESENCE_WINDOW_S : PRESENCE_WINDOW_S) * fs);
+    // a coherent level is only comparable once its whole presence window (CW back from b) lies after the sound arrived
+    const settled = (bb) => bb - CW >= delay + F;
     // E-70c: the PLAYED stimulus (sum of the outputs' periodic buffers × the governor's envelope; the fade only lowers)
     const bufs = [...prog.buffers.values()];
     const sumBuf = new Float32Array(L);                                 // one period of the summed outputs
@@ -353,7 +359,7 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
     let nextCheck = W, why = null, noSignalChecked = !env || levelAt(env.rampEndFrame) < LADDER_NO_SIGNAL_DBFS - 1e-9;
     // E-70e step 1: the presence state — 'absent' until PRESENCE_CONSECUTIVE consecutive present windows; presFrom = the first
     // of them (onset/slope references must lie at or after it: before it the mic is room noise, never a verdict)
-    let presRun = 0, isPresent = false, presFrom = Infinity, presRunFrom = null, lowZRun = 0, lastAbsentLv = null, justPresent = false, emergeLv = null;
+    let presRun = 0, isPresent = false, presFrom = Infinity, presRunFrom = null, lowZRun = 0, lastAbsentLv = null, justPresent = false, emergeLv = null, relWatchOn = false;
     const hist = [], chunks = [];                                        // chunks: 0.5 s broadband power, for sudden-onset
     let holdStart = null, lastFilled = 0, lastX = null, lastPres = null, hadPeak = false, early = null;
     cr.chainGainCheck = joint ? null : (acousticRef?.[chs[0].out] ? 'ok' : 'not-evaluable');
@@ -420,8 +426,11 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
         // E-70e step 1 (D-060; AE: coherent path only after presence, today's ±2 dB / +6 dB rules, judged only at m ≥ +10;
         // never in-band or broadband energy): m = C_in − A_in of this window
         const ambInDb = db10(amb.inBand), mNow = pres.in.present ? pres.in.levelDbfs - ambInDb : null;
-        // a coherent level is only comparable once its whole presence window (CW back from b) lies after the sound arrived
-        const settled = (bb) => bb - CW >= delay + F;
+        // E-70e EE-1: watchdog rule (c) only while our speaker dominates the mic (present and m ≥ +10); the adapter offers
+        // the switch only for this ladder program (engine-issued step handle); the absolute limits always stay on
+        // (AD §81 J-1: the same rule on the joint step's presence — it is the loudest ladder program)
+        const relActive = isPresent && pres.in.present && mNow >= COHERENT_JUDGE_MIN_M_DB;
+        if (relActive !== relWatchOn) { relWatchOn = relActive; try { pb.setRelativeWatch?.(relActive); } catch { /* playback over */ } }
         // AE v1.79: a coherent level belongs to the gain at ITS window's centre − D (2 s mains, 4 s sub)
         const lvC = heardAt(b - CW / 2);
         // emergence (E-70e (3), AD §68 L3a): absent → present already ≥ +10 above the room while the gain rose ≤ 3 dB since the
@@ -536,10 +545,27 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
     if (early && !why) why = { code: 'early', lv: early.lv };          // the program ended before the held window (never expected)
     const lvNow = why?.lv ?? null;
     if (tripped) {
-      // E-70c: the watchdog (second line) stopped it; classify a sudden onset from the mic captured up to the trip
-      const onset = !joint && lastX ? onsetBefore(lastX, lastFilled, heardAt) : null;
-      if (onset) { cr.verdict = 'sudden-onset'; return { failed: fail('sudden-onset', `the speaker came on abruptly (+${onset.riseDb.toFixed(1)} dB within 1 s at ${onset.lv.toFixed(1)} dBFS; the watchdog stopped it)`, chs[0], onset.lv) }; }
-      return { failed: fail('watchdog-tripped', tripped.message, chs[0], lvNow) };
+      // E-70e (D-060, BUG live 2026-12-24): the watchdog stopped it. 'sudden-onset' ONLY if OUR coherent level jumped (the
+      // E-70e threshold ΔG + 6 + e₁ + e₂ against the window one coherent window earlier); a broadband jump with the
+      // coherent level flat is the room (a loud sound), reported as the watchdog stop it is
+      // short windows: the trip comes ≈ 0.3 s after a jump, which a 2 s window would hide (0.25 s at the end vs 0.5 s before)
+      let coh = null;
+      const shortP = (end, len) => bandPresence(lastX.subarray(Math.max(0, end - len), end), Math.max(0, end - len), refAt, fs, { in: bandsFor.in }).in;
+      const nA = Math.round(0.25 * fs), nB = Math.round(0.5 * fs), gapB = Math.round(0.75 * fs);
+      if (!joint && lastX && lastFilled - gapB - nB >= delay + F) {
+        const pNow = shortP(lastFilled, nA), pBef = shortP(lastFilled - gapB, nB);
+        if (pNow.present && pBef.present) {
+          const lvA = heardAt(lastFilled - nA / 2), lvB = heardAt(lastFilled - gapB - nB / 2);
+          const jump = pNow.levelDbfs - pBef.levelDbfs - (lvA - lvB);
+          coh = { jump, onset: jump > ONSET_MARGIN_DB + coherentErrDb(pNow.peakDb) + coherentErrDb(pBef.peakDb), lv: lvA };
+        }
+      }
+      if (coh?.onset) { cr.verdict = 'sudden-onset'; return { failed: fail('sudden-onset', `the speaker came on abruptly (+${coh.jump.toFixed(1)} dB of coherent level at ${coh.lv.toFixed(1)} dBFS; the watchdog stopped it)`, chs[0], coh.lv) }; }
+      cr.verdict = 'watchdog-tripped'; cr.cause = /mic-rms-expected/.test(tripped.message ?? '') ? 'room-transient' : null;
+      const f = fail('watchdog-tripped', cr.cause === 'room-transient'
+        ? `${tripped.message}: the microphone got much louder, but not from this speaker (its test signal didn't change) — a loud sound in the room? Repeat the level check in a quiet moment`
+        : tripped.message, chs[0], lvNow);
+      f.cause = cr.cause; return { failed: f };
     }
     chainDelayFrames = delay > 0 ? delay : chainDelayFrames;
     if (why?.code === 'early') return { early, presTop: early.heldPres ?? early.pres, holdStart, holdTop: early.held ?? early.st, startLevel: env ? top + env.startDb : top };
@@ -570,7 +596,7 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
       const amb = await ambientOf(band, ch.out);
       if (amb.rmsDbfs < LADDER_AMBIENT_FLOOR_DBFS)                     // WD-2: digital loopback or dead input
         return fail('ladder-no-acoustic-input', `input isn't acoustic (ambient ${amb.rmsDbfs.toFixed(1)} dBFS < ${LADDER_AMBIENT_FLOOR_DBFS}): digital loopback or dead input?`, ch, null);
-      const r = { kind: ch.kind, trimDb: ch.trimDb ?? 0, stimulusHpHz: ch.stimulusHpHz ?? null, ambientMs: amb.ms, ambientInBand: amb.inBand,
+      const r = { kind: ch.kind, trimDb: ch.trimDb ?? 0, stimulusHpHz: ch.stimulusHpHz ?? null, ambientMs: amb.ms, ambientP95Ms: amb.p95Ms, ambientInBand: amb.inBand,
                   steps: [], refLevelDbfs: null, pBroadband: null, confirmedDbfs: null };
       result.channels[ch.out] = r;
       let prev = null;
@@ -749,9 +775,12 @@ function planParts(d, plan) {
     // E-90 (worker-ui/AE): a different trim is fine — the played level (plan + trim) must stay ≤ the confirmed level
     if ((c.stimulusHpHz ?? null) !== (ch.stimulusHpHz ?? null)) throw new SafetyError('ladder-stale', `stimulus HP of output ${ch.out + 1} changed since the ladder`);
     if (c.kind !== ch.kind) throw new SafetyError('ladder-stale', `kind of output ${ch.out + 1} changed since the ladder`);
-    amb = Math.max(amb, c.ambientMs);
+    // BUG-075 (AE v1.78 follow-up): a MEASUREMENT's (c) expectation uses the room's p95 (not its median) as the floor, so a
+    // normal room swing can't trip the measurement
+    amb = Math.max(amb, c.ambientP95Ms ?? c.ambientMs);
     sum += channelPower(c, plan.levelDbfsRms + (ch.trimDb ?? 0));
   }
+  // the existing additive form P_c + room p95 (≥ max(P_c, room p95), ≤ 3 dB above it; the env-mode ramp keeps working)
   return { ambMs: amb, sigMs: sum };
 }
 const planExpectation = (d, plan) => { const p = planParts(d, plan); return db10(p.ambMs + p.sigMs); };

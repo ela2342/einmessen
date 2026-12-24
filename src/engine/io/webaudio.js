@@ -16,7 +16,7 @@
 // - Hidden tab, pagehide, context state ≠ running (not initiated by us), mic track ended, device change → stopAll().
 
 import { SafetyGovernor, liveTfProgram, MAX_DURATION_S, LIVE_TF_MIN_S } from './adapter.js';
-import { resolveLadderWatch, ladderConfirmation } from '../ladder.js';
+import { resolveLadderWatch, ladderConfirmation, ladderStepInfo } from '../ladder.js';
 import { watchSpec } from './watchdog.js';
 import { SafetyError } from './safety-error.js';
 import { outputLabelAllowed, isDeployablePolicy, micInputAllowed, programmeInputAllowed, sampleRateAllowed, KNOWN_SAMPLE_RATES } from './safety-policy.js';
@@ -82,7 +82,7 @@ export function createWebAudioAdapter(opts = {}) {
       try { s.gate.port.postMessage({ type: 'probe' }); } catch { /* closed */ }
       const p = s.lastProbe; if (!p) return null;
       const db = (x) => (x > 0 ? 20 * Math.log10(x) : null), fin = (x) => (Number.isFinite(x) ? x : null);
-      return { watchdog: { expectedDbfs: fin(p.expectDb), measuredDbfs: fin(p.measuredDb), marginDb: Number.isFinite(p.expectDb) && Number.isFinite(p.measuredDb) ? p.expectDb + 10 - p.measuredDb : null },
+      return { watchdog: { expectedDbfs: fin(p.expectDb), measuredDbfs: fin(p.measuredDb), marginDb: Number.isFinite(p.expectDb) && Number.isFinite(p.measuredDb) ? p.expectDb + 10 - p.measuredDb : null, relativeActive: p.relativeActive !== false },
                gate: { armed: !!p.armed, tripped: p.tripped || null, peakLimitDbfs: db(p.peakLimit), atS: fin(p.atS) } };
     },
     /** IC-2/IC-4: the output in use { deviceId: the context's current sinkId, label } (null when closed). */
@@ -296,6 +296,8 @@ export function createWebAudioAdapter(opts = {}) {
       gate.port.postMessage({ type: 'expect-peak', peak: program.expectedPeak });   // E90-1: this program's output-peak limit
       if (spec.mode === 'const') gate.port.postMessage({ type: 'expect', dbfs: spec.dbfs });   // watchdog rule (c) for this playback (after arm: arm resets)
       else gate.port.postMessage({ type: 'expect-env', spec });
+      // E-70e EE-1: a LADDER program (engine-issued step handle) starts with rule (c) suspended; the ladder re-enables it
+      if (ladderStepInfo(ladder)) gate.port.postMessage({ type: 'relative', suspended: true });
       const pub = scheduleChunk(program, t0, null, ladder);
       emit('state', 'playing');
       return pub;
@@ -514,7 +516,9 @@ export function createWebAudioAdapter(opts = {}) {
     };
     let handle = null;
     if (program.provenance.kind === 'live-tf') { handle = Object.freeze({ kind: 'einmessen-continuation', endFrame: chunk.startFrame + n }); continuations.set(handle, { chunk, used: false }); }
-    const pub = Object.freeze({ startFrame: chunk.startFrame, durationFrames: n, stop: () => { if (playing === session) playing.stop(); }, done, holdAt,
+    // EE-1: only a ladder program's playback can switch rule (c) (active = our speaker dominates)
+    const setRelativeWatch = ladderStepInfo(ladder) ? (active) => { if (s && playing === session) s.gate.port.postMessage({ type: 'relative', suspended: !active }); } : undefined;
+    const pub = Object.freeze({ startFrame: chunk.startFrame, durationFrames: n, stop: () => { if (playing === session) playing.stop(); }, done, holdAt, setRelativeWatch,
                                 continuation: handle, fadeOutStartFrame: chunk.startFrame + fd.fadeOutStartFrame,
                                 preambleFrames: program.preambleFrames ?? 0, programStartFrame: chunk.startFrame + (program.preambleFrames ?? 0),
                                 envelope: program.envelope ?? null, rampMode: program.rampMode });

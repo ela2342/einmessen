@@ -34,6 +34,8 @@ export class GateCore {
   hold(atS, db, expectAtS = atS) { this.wd.hold(Math.max(atS, expectAtS), db); this.peakHold = { atS, limit: this.peakLimit * Math.pow(10, Math.min(0, db) / 20) }; }
   /** E-70: expectation following the gain envelope (watchdog.js watchSpec). */
   expectEnvelope(spec) { this.wd.expectEnvelope(spec); }
+  /** E-70e EE-1: rule (c) suspended / active for the playing LADDER program (the adapter decides from the program's handle). */
+  suspendRelative(on) { this.wd.suspendRelative(on); }
   /** One mic render quantum (from the capture worklet over the dedicated port, or injected in tests/sim). */
   micQuantum(sumSq, peak, n, nowS) {
     if (!this.armed || this.tripped) return;

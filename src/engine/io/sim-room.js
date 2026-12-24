@@ -92,6 +92,23 @@ export function fftConvolve(x, h) {
  * E-70c (QE): non-stationary room noise. noise.kind 'modulated' { modHz, depthDb } multiplies the noise by
  * 10^(depthDb/20 · sin(2π·modHz·t)), normalised so the long-term RMS stays rmsDbfs (music/speech-like level swings).
  */
+/**
+ * Test hook (QE L2a/L2b, D-060; sim only): uncorrelated room bursts. cfg.noiseBursts = [{ atS: s | [s…], durS, gainDb | rmsDbfs }]
+ * — at program-relative times (every program's start, e.g. each ladder step), the room noise is gainDb louder (or reaches
+ * rmsDbfs absolute) for durS. → amplitude factor at program-relative frame r (1 outside a burst).
+ */
+export function burstGainAt(cfg, r, fs) {
+  let g = 1;
+  for (const b of cfg?.noiseBursts ?? []) {
+    for (const t of [].concat(b.atS)) {
+      if (r >= t * fs && r < (t + (b.durS ?? 0.3)) * fs) {
+        const f = Number.isFinite(b.rmsDbfs) ? Math.pow(10, (b.rmsDbfs - (cfg.noise?.rmsDbfs ?? -100)) / 20) : Math.pow(10, (b.gainDb ?? 20) / 20);
+        g = Math.max(g, f);
+      }
+    }
+  }
+  return g;
+}
 export function noiseModulation(cfg, fs) {
   if (cfg?.kind !== 'modulated') return null;
   const d = (cfg.depthDb ?? 15) / 20, w = 2 * Math.PI * (cfg.modHz ?? 3) / fs;
@@ -246,7 +263,7 @@ export class MicStream {
         convs.push(new LazyConv((o, m) => { const x = new Float64Array(m); for (let i = 0; i < m; i++) { const k = o + i; x[i] = k < buf.length ? buf[k] * p.gainAt(k) : 0; } return x; }, total, h));
       }
       const len = convs.length ? Math.max(...convs.map((c) => c.out.length)) : 1;
-      return { r0: p.r0, convs, acc: new Float64Array(len), accDone: 0, noise: pi === 0 };
+      return { r0: p.r0, convs, acc: new Float64Array(len), accDone: 0, noise: pi === 0, prog: p.buffers.size > 0 };
     });
     this.nz = null; this.nzBlock = -1;
   }
@@ -281,7 +298,7 @@ export class MicStream {
         v += eps === 0 && Number.isInteger(t) ? (t >= 0 && t < p.acc.length ? p.acc[t] : 0) : interpAt(p.acc, t, this.kernel);
       }
       if (!ok) break;
-      v += this.parts.length && this.parts[0].noise ? this.#noiseAt(j) : 0;
+      v += this.parts.length && this.parts[0].noise ? this.#noiseAt(j) * (this.room.cfg.noiseBursts && this.parts[0].prog ? burstGainAt(this.room.cfg, this.parts[0].r0 + j, fs) : 1) : 0;
       out.push(this.room.cfg.clip === false ? v : Math.max(-1, Math.min(1, v)));
       this.pos++;
       if ((this.pos & 1023) === 0 && deadline !== undefined && nowMs() > deadline) break;
