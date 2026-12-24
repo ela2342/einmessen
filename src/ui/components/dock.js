@@ -329,6 +329,7 @@ export function Dock() {
   }, [ltRun, ltEv, ltOut]);
   const ctx = (route === 'dashboard' ? ctx0 : ltCtx || ctx0) || takeCtx;
   const micCal = useStore((s) => (s.micCal && s.session && s.micCal.id === s.session.setup.micCalId ? s.micCal : null));
+  const inLabel = useStore((s) => s.audio.openInfo?.inputLabel ?? null), inCh = useStore((s) => s.audio.selected?.inputChannel ?? 0);
   useEffect(() => { const l = services.live; if (l && l.setMicCal) { try { l.setMicCal(micCal || null); } catch { /* cal is display-only */ } } }, [micCal, live && live.source, liveGen]);
   const runStimulus = useStore((s) => (s.measure.phase === 'playing' || s.measure.phase === 'countdown' ? s.measure.monitor?.stimulus : null));
   // UX R4: the playing output's "output (digital)" line also for pink programs (level check, identify, ladder steps)
@@ -361,29 +362,38 @@ export function Dock() {
   const ambient = runAmbient || (setupNoise ? { fHz: setupNoise.fHz, dbfs: setupNoise.spectrum, calibrated: !!setupNoise.calibrated && !!setupNoise.micCalSha, setup: true } : null);
   const channels = useStore((s) => s.session?.setup?.channels || []);
   // live lane: mic RTA as delivered (calibrated in the worker after setMicCal, architecture §13.1) + output lines
+  // owner 2026-12-24: with a cal loaded the live spectrum reads ≈ dB SPL per band = calibrated band dBFS (the worker applies
+  // the cal curve, rta.calibrated) + the E-80 offset (one rule: engine splCalibration). Display only; without a cal: dBFS.
+  const splAxis = useMemo(() => {
+    if (!micCal || !eng || typeof eng.splCalibration !== 'function') return null;
+    try { const sp = eng.splCalibration(micCal, { input: { label: inLabel, channel: inCh } }); return Number.isFinite(sp.offsetCalibratedDb) ? sp : null; } catch { return null; }
+  }, [micCal, eng, inLabel, inCh]);
   const livePanels = useMemo(() => {
     const rta = live?.rta;
+    const off = splAxis && rta && rta.calibrated ? splAxis.offsetCalibratedDb : 0;
+    const sh = (y) => (off && y ? Array.from(y, (v) => v + off) : y);
     const s = [];
     if (rta && rta.fHz) {
       const db = rta.dbfs;   // never applyCal on live series: the worker calibrates when setMicCal was given (team-lead ruling)
-      s.push({ id: 'mic', role: 'live', channelRole: 'mic', source: 'live', x: rta.fHz, y: db, label: 'mic' });
+      s.push({ id: 'mic', role: 'live', channelRole: 'mic', source: 'live', x: rta.fHz, y: sh(db), label: 'mic' });
       if (rta.peakDbfs) {
         const pk = rta.peakDbfs;
-        s.push({ id: 'mic-peak', role: 'peak-hold', channelRole: 'mic', source: 'live', x: rta.fHz, y: pk, label: 'peak hold' });
+        s.push({ id: 'mic-peak', role: 'peak-hold', channelRole: 'mic', source: 'live', x: rta.fHz, y: sh(pk), label: 'peak hold' });
       }
     }
     const pr = progOpen ? live?.programme?.rta : null;   // only while a programme input is open (the last event stays cached)
-    if (pr && pr.fHz) s.push({ id: 'programme', role: 'programme', channelRole: 'programme', source: 'live', x: pr.fHz, y: pr.dbfs, label: 'programme' });
+    // ux-spec v1.119 §12.2: no overlay across units: on the mic's SPL axis the dBFS programme / stimulus traces are left out
+    if (pr && pr.fHz && !off) s.push({ id: 'programme', role: 'programme', channelRole: 'programme', source: 'live', x: pr.fHz, y: pr.dbfs, label: 'programme' });
     // BUG-044: the live worker's in-memory room noise on this RTA's own bands (current cal) wins over the stored history
     const liveAmb = ambient && ambient.setup && rta && rta.ambient && rta.ambient.dbfs && rta.ambient.status !== 'missing' ? { fHz: rta.fHz, dbfs: rta.ambient.dbfs, calibrated: !!rta.calibrated, setup: true, stale: rta.ambient.status === 'stale' } : null;
     const amb = liveAmb || ambient;
     if (amb && amb.fHz) {
       // same scale as the mic trace: calibrate an uncalibrated ambient exactly when the live RTA is calibrated (never twice)
       const y = !amb.calibrated && rta && rta.calibrated && micCal && eng && eng.display ? eng.display.applyCal({ db: amb.dbfs }, amb.fHz, micCal).db : amb.dbfs;
-      s.push({ id: 'ambient', role: 'ambient-ref', channelRole: 'noise', source: 'live', x: amb.fHz, y, label: amb.setup ? `room noise (Setup${amb.stale ? ', out of date' : ''})` : 'ambient (pre-roll)' });
+      s.push({ id: 'ambient', role: 'ambient-ref', channelRole: 'noise', source: 'live', x: amb.fHz, y: sh(y), label: amb.setup ? `room noise (Setup${amb.stale ? ', out of date' : ''})` : 'ambient (pre-roll)' });
     }
     const overlays = limitedBands(rta);
-    if (stimulus) {
+    if (stimulus && !off) {
       const seen = new Map();
       for (const [out, sp] of Object.entries(stimulus)) {
         const k = sp.dbfs ? Array.from(sp.dbfs).slice(0, 8).join(',') : out;
@@ -395,10 +405,10 @@ export function Dock() {
     }
     // UX P1: the mic (base layer) always in view — 60 → 80 dB → follow the mic, the programme marked as clipped above
     const mx = (y) => { let m = -Infinity; if (y) for (const v of y) if (Number.isFinite(v) && v > m) m = v; return Number.isFinite(m) ? m : NaN; };
-    const win = liveWindow(rta && rta.dbfs ? mx(rta.dbfs) : NaN, pr && pr.dbfs ? mx(pr.dbfs) : NaN);
+    const win = liveWindow(rta && rta.dbfs ? mx(rta.dbfs) + off : NaN, pr && pr.dbfs && !off ? mx(pr.dbfs) : NaN);
     if (win && win.clipped) overlays.push({ type: 'hline', y: win.range[1] - 1, stroke: '#b39ddb', dash: [6, 3], label: 'programme above ↑', align: 'right' });
-    return s.length ? [{ id: 'live', kind: 'mag', height: 1, window: 60, unit: 'dBFS', series: s, overlays, ...(win ? { yRange: win.range } : {}) }] : [];
-  }, [live && live.rta, live && live.programme, progOpen, stimulus, ambient, micCal, eng]);
+    return s.length ? [{ id: 'live', kind: 'mag', height: 1, window: 60, unit: off ? '≈ dB SPL' : 'dBFS', series: s, overlays, ...(win ? { yRange: win.range } : {}) }] : [];
+  }, [live && live.rta, live && live.programme, progOpen, stimulus, ambient, micCal, eng, splAxis]);
   const panels = useMemo(() => (ctx ? [{ id: 'ctx', kind: 'mag', height: 1, window: 30, series: ctx.series }] : []), [ctx]);
   if (!hasSession) return null;
   const setSize = (v) => { setUi({ dockSize: v }); services.db && services.db.setSetting('dockSize', v); };
@@ -446,7 +456,7 @@ export function Dock() {
           <div class="dash-panel"><div class="tile-title diff-head">${diffMode
               ? html`<span data-tip="term.rta-diff" tabindex="0" data-testid="dash-diff-title">Mic − programme</span> <span class="dim small">· ≥ <span data-tip=${genTip('oct', '1/6 oct')}>1/6 oct</span> · ${tau} s avg · <span data-tip="term.db">dB</span></span>`
               : look === 'colour'
-                ? html`<span data-tip="term.live-lane" tabindex="0" data-testid="dash-spectrum-title">Live spectrum</span> <span class="dim small">· <span data-tip=${genTip('oct', '1/24 oct')}>1/24 oct</span> · <span data-tip="term.time-weighting">Fast</span> · <span data-tip=${genTip('unit', 'dBFS')}>dBFS</span></span>`
+                ? html`<span data-tip="term.live-lane" tabindex="0" data-testid="dash-spectrum-title">Live spectrum</span> <span class="dim small">· <span data-tip=${genTip('oct', '1/24 oct')}>1/24 oct</span> · <span data-tip="term.time-weighting">Fast</span> · ${splAxis ? html`<span data-tip="term.spl-estimate" tabindex="0" data-testid="dash-spectrum-spl">${splAxis.status === 'verified' ? 'dB SPL (verified)' : '≈ dB SPL (cal file, not yet verified)'}</span>` : html`<span data-tip=${genTip('unit', 'dBFS')}>dBFS</span>`}</span>`
                 : html`<span data-tip="term.rta" tabindex="0">FFT RTA</span> <span class="dim small">· <span data-tip=${genTip('oct', '1/3 oct')}>1/3 oct</span> · <span data-tip="term.time-weighting">Slow</span> · <span data-tip="term.dbfs-rms">dBFS</span></span>`}
             ${!diffMode ? html`<${SpectrumLook} look=${look} onChange=${setLook} />` : null}
             <button type="button" class="chip toggle diff-chip" aria-pressed=${diffMode} data-tip="term.rta-diff" data-testid="dash-diff"
@@ -457,7 +467,7 @@ export function Dock() {
               why=${diffMode ? (diffReady ? null : 'Wait until the Diff is running.') : (open && live?.rta ? null : 'Open audio first: there is no live spectrum to freeze.')} />` : null}</div>
             ${diffMode || look === 'plot' ? html`<${SnapshotChips} mode=${diffMode ? 'diff' : 'rta'} />` : null}
             <${DashCaption} id=${diffMode ? 'diff' : 'rta'} />
-            <div class="dash-plot">${diffMode ? diffPlot : look === 'colour' ? html`<${ColourSpectrum} open=${open} liveGen=${liveGen} testid="dash-spectrum-colour" />` : livePlot}</div></div>
+            <div class="dash-plot">${diffMode ? diffPlot : look === 'colour' ? html`<${ColourSpectrum} open=${open} liveGen=${liveGen} testid="dash-spectrum-colour" splOffsetDb=${splAxis ? splAxis.offsetCalibratedDb : null} unitName=${!splAxis ? 'dBFS' : splAxis.status === 'verified' ? 'dB SPL' : '≈ dB SPL'} />` : livePlot}</div></div>
           <div class="dash-panel"><div class="tile-title resp-head"><span data-tip="term.context-lane" tabindex="0">Response</span><span class="dim small resp-of">· ${ctx ? ctx.label : '—'}</span>
             ${ctx ? html`<select class="select slim" aria-label="Response driver" data-tip="term.context-lane" value=${respDriver} onChange=${(e) => setRespDriver(e.target.value)}>
               <option value="all">Driver: all</option>${roles.map((r) => html`<option value=${r}>Driver: ${channelName(r)}</option>`)}</select>
@@ -484,7 +494,7 @@ export function Dock() {
         <button type="button" class="btn quiet small" aria-label=${size === 'strip' ? 'Normal size' : 'Strip size'} data-tip="ctl.dock-size" onClick=${() => setSize(size === 'strip' ? 'normal' : 'strip')}>${size === 'strip' ? '▔' : '▁'}</button>
       </div>
       ${size !== 'strip' ? html`<div class="dock-lanes">
-        <div class="live-lane">${open && look === 'colour' ? html`<${ColourSpectrum} open=${open} liveGen=${liveGen} />` : open && livePanels.length ? html`<${PlotStack} panels=${livePanels} xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${false} syncKey="dock" heading="Live lane" testid="dock-live" />`
+        <div class="live-lane">${open && look === 'colour' ? html`<${ColourSpectrum} open=${open} liveGen=${liveGen} splOffsetDb=${splAxis ? splAxis.offsetCalibratedDb : null} unitName=${!splAxis ? 'dBFS' : splAxis.status === 'verified' ? 'dB SPL' : '≈ dB SPL'} />` : open && livePanels.length ? html`<${PlotStack} panels=${livePanels} xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${false} syncKey="dock" heading="Live lane" testid="dock-live" />`
           : open ? html`<div class="lane-empty dim small">${live?.source === 'stand-in' ? 'Live spectrum needs the live analyser.' : 'Waiting for the live spectrum…'}</div>`
           : html`<div class="lane-empty small">Audio not open — the live spectrum and SPL appear here. <${Button} kind="small" tip="ctl.open-audio" testid="dock-open-audio"
             disabled=${adapterKind === 'off' ? 'Audio is off. Reload the page with ?audio=sim (simulated room) or ?audio=live (real devices) to enable it.' : adapterKind === 'engine-error' ? 'The measurement engine failed to load: reload with the cache cleared.' : false}

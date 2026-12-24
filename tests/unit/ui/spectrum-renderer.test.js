@@ -116,3 +116,20 @@ test('performance: a 1200 px frame costs well under a 30 fps budget in JS (fake 
   console.log(`renderer JS: ${per.toFixed(2)} ms per 1200 px frame`);
   assert.ok(per < 8, `${per.toFixed(2)} ms per frame`);
 });
+
+test('owner 2026-12-24: setAxis shows ≈ dB SPL labels (dBFS + offset); the curve itself is unchanged', () => {
+  const { canvas, calls } = fakeCanvas();
+  const r = fakeRaf();
+  let t = 0;
+  const s = createSpectrumRenderer({ canvas, raf: r.raf, caf: r.caf, now: () => (t += 16.7), dpr: 1, labels: { unit: 'dBFS', freqUnit: 'Hz' } });
+  const f = bands24();
+  s.setData({ fHz: f, dbfs: new Float32Array(f.length).fill(-60) }); s.start(); r.step(3);
+  assert.ok(calls.fillText.includes('dBFS'));
+  assert.ok(calls.fillText.some((x) => /^−\d+$/.test(x)));
+  calls.fillText.length = 0;
+  s.setAxis(120, '≈ dB SPL'); r.step(2);
+  assert.ok(calls.fillText.includes('≈ dB SPL'));
+  assert.ok(calls.fillText.some((x) => /^\d+$/.test(x) && Number(x) > 40), `SPL labels: ${calls.fillText.join(' ')}`);
+  s.setAxis(null, null); calls.fillText.length = 0; r.step(2);
+  assert.ok(calls.fillText.includes('dBFS'), 'back to dBFS without a cal');
+});

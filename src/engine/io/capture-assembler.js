@@ -2,6 +2,9 @@
 // contiguous Float32Array for [startFrame, startFrame + nFrames). Any gap or overlap between consecutive chunks →
 // error 'capture-gap' (abort, never fill with zeros); a first chunk after the start → 'capture-late'. Pure; runs in the engine worker (and Node tests).
 
+const QUANTUM = 128;                 // Web Audio render quantum
+export const DUP_MAX_FRAMES = 8 * QUANTUM;   // the longest replayed overlap accepted as a duplicate (bit-identical only)
+
 export class CaptureError extends Error {
   constructor(code, message) { super(message ?? code); this.name = 'CaptureError'; this.code = code; }
 }
@@ -23,6 +26,8 @@ export class CaptureAssembler {
     this.filled = 0;
     this.error = null;
     this.peak = 0;
+    this.tail = null;               // the last ≤ DUP_MAX_FRAMES raw frames received { frame, data } (duplicate check)
+    this.duplicateFrames = 0;       // frames dropped as an exact replay of already received quanta (live 2026-12-24)
   }
 
   get done() { return this.filled >= this.nFrames; }
@@ -31,11 +36,25 @@ export class CaptureAssembler {
   push(frame, data) {
     if (this.error) throw this.error;
     if (this.done) return;
+    // Live 2026-12-24 (Main L, 'capture overlap: expected 11923712, got 11923584'): the browser's audio thread re-delivered
+    // a render quantum with the same frame stamp. An overlap of WHOLE quanta (k·128 frames, ≤ DUP_MAX_FRAMES) whose samples
+    // are bit-identical to the ones already received is a replay: drop the duplicate part and go on (counted). Anything
+    // else (a partial quantum, different samples, a longer overlap, a gap) stays 'capture-gap' (never repaired).
+    if (this.nextFrame !== null && frame < this.nextFrame) {
+      const k = this.nextFrame - frame;
+      if (k % QUANTUM === 0 && k <= DUP_MAX_FRAMES && this.#isReplay(frame, data, Math.min(k, data.length))) {
+        const dup = Math.min(k, data.length);
+        this.duplicateFrames += dup;
+        if (dup === data.length) return;                                 // the whole chunk was a replay
+        return this.push(this.nextFrame, data.subarray(k));
+      }
+    }
     if (this.nextFrame !== null && frame !== this.nextFrame) {
       this.error = new CaptureError('capture-gap', `capture ${frame > this.nextFrame ? 'gap' : 'overlap'}: expected frame ${this.nextFrame}, got ${frame}`);
       throw this.error;
     }
     this.nextFrame = frame + data.length;
+    this.#keepTail(frame, data);
     const cut = this.cut, end = this.startFrame + this.nFrames + (cut ? cut.n : 0);   // adapter frames covered
     if (this.nextFrame <= this.startFrame) return;                     // entirely before the capture window
     if (frame > this.startFrame && this.filled === 0 && !this.seen) {
@@ -55,9 +74,21 @@ export class CaptureAssembler {
     }
   }
 
+  /** frames [frame, frame + k) of data equal (bit-exact) to the same frames received before? */
+  #isReplay(frame, data, k) {
+    const t = this.tail;
+    if (!t || frame < t.frame || frame + k > t.frame + t.data.length) return false;
+    for (let i = 0; i < k; i++) if (!Object.is(data[i], t.data[frame - t.frame + i])) return false;
+    return true;
+  }
+  #keepTail(frame, data) {
+    const keep = Math.min(DUP_MAX_FRAMES, data.length);
+    this.tail = { frame: frame + data.length - keep, data: Float32Array.from(data.subarray(data.length - keep)) };
+  }
+
   result() {
     if (this.error) throw this.error;
     if (!this.done) throw new CaptureError('capture-incomplete', `captured ${this.filled} of ${this.nFrames} frames`);
-    return { samples: this.samples, frameGaps: [] };
+    return { samples: this.samples, frameGaps: [], duplicateFrames: this.duplicateFrames };
   }
 }

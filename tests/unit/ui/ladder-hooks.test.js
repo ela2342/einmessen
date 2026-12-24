@@ -18,8 +18,8 @@ test('chainHooks: beforeProgram opens the pause naming driver, outputs and level
   const lad = createLadderService({ store: createStore(initialState()), audio, getEngine: async () => null, planFor: () => null });
   let paused = 'unset';
   const h = lad.chainHooks((o) => ['L', 'R', 'Sub'][o], () => {}, (n) => { paused = n; });
-  const p = h.beforeProgram({ outs: [0, 2], levelDbfs: -28.5, index: 3, joint: true });
-  assert.deepEqual(audio.calls.pause[0], { driver: 'L + Sub', out: '1, 3', levelDbfs: -28.5 });
+  const p = h.beforeProgram({ outs: [0, 2], levelDbfs: -28.5, index: 3, joint: true, scope: { outs: [0, 1, 2] } });
+  assert.deepEqual(audio.calls.pause[0], { driver: 'L + Sub', out: '1, 3', levelDbfs: -28.5, scope: { outs: [0, 1, 2] } }, 'US-020: the ladder\'s scope goes to the pause (one attestation per sequence)');
   assert.equal(paused, 'L + Sub');
   audio.release(true);
   assert.equal(await p, true); assert.equal(paused, null, 'continued: no "ended before" text later');
@@ -60,6 +60,23 @@ test('live bug 2026-12-24: a ladder refused before any output says so ({ refused
   store.set((s) => ({ ...s, session: { setup: { channels: [{ out: 0, name: 'L', kind: 'main' }] } } }));
   const lad = createLadderService({ store, audio, getEngine: async () => null, planFor: () => null });
   assert.deepEqual(await lad.run(), { ok: false, refused: true, reason: 'Run the safety check again (output was disabled by the acoustic watchdog).' });
+});
+
+test('D-063 / E-93: the ladder gets the session mic cal (SPL target, mic check); none without a matching cal', async () => {
+  const seen = [];
+  const eng = { runLevelLadder: async (o) => { seen.push(o); return { ok: false, code: 'aborted', channel: null }; }, createEngineClient: () => ({}),
+    LADDER_STEPS_DBFS: [-50, -35], ladderDurationS: () => 30 };
+  const audio = { ...fakeAudio(), blockReason: () => null, beginExternal: () => ({ end() {}, extendTo() {}, active: () => true }),
+    adapter: { raw: { sessionToken: 't' }, governor: { policy: { capDbfsRms: -20 } } } };
+  const store = createStore(initialState());
+  const cal = { id: 'c1', f: [20, 20000], db: [0, 0], sensFactorDb: -1.4 };
+  store.set((s) => ({ ...s, micCal: cal, session: { id: 's', setup: { micCalId: 'c1', levelDbfsRms: -35, channels: [{ out: 0, name: 'L', kind: 'main' }] } } }));
+  const lad = createLadderService({ store, audio, getEngine: async () => eng, planFor: () => ({ channels: [{ out: 0 }], levelDbfsRms: -35 }) });
+  await lad.run();
+  assert.equal(seen[0].micCal, cal);
+  store.set((s) => ({ ...s, session: { ...s.session, setup: { ...s.session.setup, micCalId: 'other' } } }));
+  await lad.run();
+  assert.equal(seen[1].micCal, undefined, 'a cal of another session is never used');
 });
 
 test('AD §96: the ladder records its position (selected position, else the MLP)', async () => {

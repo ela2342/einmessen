@@ -57,6 +57,8 @@ export const MAX_PRE_HOLD_S = 5;             // ladder holds before the ramp (pi
  * Invariant (PR-2): whatever this gives, preamble + program ≤ MAX_TOTAL_S — the scheduled stop is never > 180 s ahead.
  */
 export const MAX_TOTAL_S = 180;
+/** team-lead (GOAL): one operator attestation covers a whole sequence (ladder + measurement) for at most 10 min. */
+export const SEQUENCE_ATTEST_MS = 10 * 60 * 1000;
 /**
  * AD §57 NG-3/NG-4: a NO-GO file → { codes, takenAt, ageS }: every code known to SAFETY_ERROR_CODES (CHAIN_NOGO_CODES), an
  * unknown or empty list → ['chain-nogo-unknown'] (still NO-GO); takenAt as written (ISO or null) and its age in s now.
@@ -339,11 +341,12 @@ export function maxWindowRmsDbfs(buf, from, to) {
 export class SafetyGovernor {
   #policy; #armedKey = null; #listeners = new Set(); #log = []; #issued = new WeakSet();
   #identityFn = null; #armedIdentity = null;
+  #micTightenDb = 0;   // E-93 (AE v1.90, AD MP-2/MP-3): the session's watchdog (a)/(b) tightening, set by the ladder's mic check, only up
   // IC-2/IC-4: #identityFn = the adapter's output identity { deviceId, label } (never caller data)
   #topo = null; #topoHash = null; #minHp = null; #busy = new Set(); #feedMap = null;   // RT-1: private frozen topology + per-output minimum HP
   #strictRamp = true;                                                  // AD ST-2: ON for every arming; off only via arm(…, { strictRamp: false })
   // D-056 / AD §43–§46 chain attestation: operator GO (pushed) and the chain-check GO file (PULLED from the policy's URL)
-  #att = { operator: null, file: null, consumed: new Set(), followTimer: null };
+  #att = { operator: null, file: null, consumed: new Set(), followTimer: null, sequence: null };
   #fetchGo; #clock; #opForPreview = null; #followMs = CHAIN_FOLLOW_UP_MS;
   /**
    * opts.attestationFetch(url) → Promise<object | null> (tests/sim: inject; browser default: fetch no-store of the policy
@@ -422,6 +425,15 @@ export class SafetyGovernor {
    * check() re-reads it: an output change since arming (setSinkId, device change) refuses the start ('device-changed').
    * Without an identity no confirmation is valid (fail-safe).
    */
+  /** E-93: tighten the acoustic watchdog's (a) peak / (b) RMS by db (0…15) for this audio session — only ever up (MP-3). */
+  tightenMic(db) { if (Number.isFinite(db) && db > this.#micTightenDb) { this.#micTightenDb = Math.min(15, db); this.#emit({ type: 'mic-tightened', db: this.#micTightenDb }); } return this.#micTightenDb; }
+  get micTighteningDb() { return this.#micTightenDb; }
+  /**
+   * Adapters only (io/webaudio.js, io/sim.js; static check RT-1), on open(): a new audio session starts untightened (the
+   * next ladder's mic check sets it again). AD §90 RT-1: a no-op while armed, so a mid-session call can never drop the
+   * MP-2 tightening. Returns true if it reset.
+   */
+  resetMicTightening() { if (this.armed) return false; this.#micTightenDb = 0; return true; }
   attachOutputIdentity(fn) { this.#identityFn = typeof fn === 'function' ? fn : null; }
   #identity() { try { const v = this.#identityFn?.(); return v && typeof v === 'object' ? { deviceId: v.deviceId ?? null, label: v.label ?? null } : null; } catch { return null; } }
   #prepareTopology(t) { const f = freezeTopology(t); return { ...f, map: minHpMap(f.topology, this.#identity()) }; }
@@ -439,6 +451,7 @@ export class SafetyGovernor {
     const next = this.#prepareTopology(topology);
     const reason = riskIncrease(this.#minHp, next.map, this.#topo !== null);
     const changed = (next?.hash ?? null) !== this.#topoHash;
+    if (changed) this.#clearSequence('topology-changed');               // a sequence attestation ends with any topology change
     if (changed && reason && this.armed) this.disarm(`topology-risk: ${reason}`);
     this.#applyTopology(next);
     if (changed) this.#emit({ type: 'topology', disarmed: !!(reason && changed), reason });
@@ -524,9 +537,23 @@ export class SafetyGovernor {
    * Operator GO (the safety dialog): valid ≤ 60 s from now (the engine's clock), consumed by the NEXT start above the
    * attestation level, even a refused one. 'chain-check' is never pushed: it is pulled from the GO file (AT-1).
    */
-  attestChain({ source, verdict } = {}) {
+  attestChain({ source, verdict, scope } = {}) {
     if (source !== 'operator') throw new SafetyError('chain-attestation-invalid', "only source 'operator' can be pushed; the chain-check GO is pulled from its file (AT-1)");
     if (verdict !== 'GO') throw new SafetyError('chain-attestation-invalid', "verdict must be 'GO'");
+    if (scope !== undefined) {
+      // team-lead (GOAL, AD §85 N1/N3/N4): ONE operator attestation for a whole sequence (the ladder, then the measurement)
+      // on exactly these outputs — not consumed by a start; cleared by STOP, disarm, any refusal/stop/failure, a device /
+      // topology / input change, another output set, "I changed the amplifier gain", or SEQUENCE_ATTEST_MS (10 min)
+      const outs = Array.isArray(scope?.outs) ? [...new Set(scope.outs)] : null;
+      if (!outs || !outs.length || !outs.every((o) => Number.isInteger(o) && this.#policy.channels.includes(o)))
+        throw new SafetyError('chain-attestation-invalid', 'scope.outs must list the outputs of the sequence (policy channels)');
+      if (!this.armed) throw new SafetyError('not-armed', 'a sequence attestation needs an armed session');
+      const at = this.#clock();
+      this.#att.operator = null;
+      this.#att.sequence = Object.freeze({ source: 'operator', at, expiresAt: at + SEQUENCE_ATTEST_MS, outs: Object.freeze(outs.sort((a, b) => a - b)), deviceKey: this.#armedKey, identity: this.#armedIdentity });
+      this.#emit({ type: 'chain-attestation', source: 'operator', at, scope: { outs: this.#att.sequence.outs, kind: 'sequence' }, expiresAt: this.#att.sequence.expiresAt });
+      return this.#att.sequence;
+    }
     this.#att.operator = Object.freeze({ source: 'operator', at: this.#clock() });
     this.#emit({ type: 'chain-attestation', source: 'operator', at: this.#att.operator.at });
     return this.#att.operator;
@@ -577,11 +604,49 @@ export class SafetyGovernor {
   /** STOP / disarm / device or topology change: every pending attestation is gone (consumed nonces stay consumed). */
   clearChainAttestation(reason = 'stop') {
     this.#att.operator = null; this.#att.file = null;
+    this.#clearSequence(reason);
     if (this.#att.followTimer) { clearInterval(this.#att.followTimer); this.#att.followTimer = null; }
     void reason;
   }
+  /** The sequence attestation (display: "approved for Main L · m:ss left"): { source, at, expiresAt, outs, remainingS } | null. */
+  get sequenceAttestation() {
+    const q = this.#att.sequence; if (!q) return null;
+    const left = q.expiresAt - this.#clock();
+    if (left <= 0) { this.#clearSequence('expired'); return null; }
+    return Object.freeze({ source: q.source, at: q.at, expiresAt: q.expiresAt, outs: q.outs, remainingS: left / 1000 });
+  }
+  /**
+   * Live 2026-12-24 (team-lead hotfix 2): does the active sequence attestation cover a program on `outs` (valid, same
+   * device/identity, outs ⊆ its scope)? Read-only (the start itself still goes through check()); the ladder uses it to
+   * skip its silent wait before a program the owner's ONE attestation already covers (Main L → Main R → Sub → joint).
+   */
+  sequenceCovers(outs) {
+    const q = this.#att.sequence;
+    if (!q || !Array.isArray(outs) || !outs.length) return false;
+    if (this.#clock() > q.expiresAt) { this.#clearSequence('expired'); return false; }
+    if (q.deviceKey !== this.#armedKey || q.identity !== this.#armedIdentity) return false;
+    return outs.every((o) => q.outs.includes(o));
+  }
+  /** Ends a sequence attestation (any stop, failure, refusal, change): emits 'chain-attestation-cleared' { reason }. */
+  #clearSequence(reason) {
+    if (!this.#att.sequence) return;
+    this.#att.sequence = null;
+    this.#emit({ type: 'chain-attestation-cleared', kind: 'sequence', reason });
+  }
+  /** Public: the ladder ('ladder-failed', 'gain-changed') and the adapters end a sequence explicitly. */
+  endSequenceAttestation(reason = 'ended') { this.#clearSequence(reason); }
   /** Consume an attestation for a start above the level (in check()); → { source, at, snapshotSha? } or fail. */
-  #takeAttestation(fail, maxLevel, op) {
+  #takeAttestation(fail, maxLevel, op, outs = null, kind = null) {
+    // the sequence attestation covers ladder steps and the measurement on ITS outputs, while valid (never preview / live TF)
+    const q = this.#att.sequence;
+    if (q) {
+      if (this.#clock() > q.expiresAt) this.#clearSequence('expired');
+      else if (q.deviceKey !== this.#armedKey || q.identity !== this.#armedIdentity) this.#clearSequence('device-changed');
+      else if (outs && (kind === 'pink' || kind === 'pink-set' || kind === 'plan') && outs.every((o) => q.outs.includes(o))) {
+        this.#att.operator = null;
+        return Object.freeze({ source: 'operator', at: q.at, scope: 'sequence', expiresAt: q.expiresAt });
+      } else if (outs && !outs.every((o) => q.outs.includes(o))) this.#clearSequence('other-outputs');
+    }
     this.#att.operator = null;                                           // AD AT-5: whatever was claimed, a start above the level uses it up
     const f = this.#att.file;
     if (f && !this.#goFileIssue(f, { start: true })) {
@@ -778,7 +843,7 @@ export class SafetyGovernor {
    */
   check(program, ctx) {
     const P = this.#policy;
-    const fail = (code, msg, details) => { this.#emit({ type: 'refused', code, msg }); throw new SafetyError(code, msg, details); };
+    const fail = (code, msg, details) => { this.#emit({ type: 'refused', code, msg }); this.#clearSequence(`refused: ${code}`); throw new SafetyError(code, msg, details); };
     // D-056 AT-2: an operator GO is consumed by the next start ABOVE the attestation level, even one refused below
     const op = this.#att.operator;
     if (claimedMaxLevel(program) > P.attestationAboveDbfsRms + 1e-9) this.#att.operator = null;
@@ -878,7 +943,7 @@ export class SafetyGovernor {
     const fin = cont ? { ...ref, preambleFrames: 0, envelope: null } : this.#withRamp(ref, ctx, fail);
     // D-056: a target above the attestation level on any channel → a fresh chain attestation (every start AND Extend, AT-3)
     const maxLevel = Math.max(...Object.values(fin.levelDbfsRms));
-    const chainAttestation = maxLevel > this.#policy.attestationAboveDbfsRms + 1e-9 ? this.#takeAttestation(fail, maxLevel, op) : null;
+    const chainAttestation = maxLevel > this.#policy.attestationAboveDbfsRms + 1e-9 ? this.#takeAttestation(fail, maxLevel, op, Object.keys(fin.levelDbfsRms).map(Number), fin.provenance?.kind ?? null) : null;
     fin.chainAttestation = chainAttestation;
     fin.warnings = this.#driverLimits(fin.levelDbfsRms, chainAttestation, fail);   // SAFE-2: min(cap, the driver's own limit)
     fin.expectedPeak = programPeak(fin);                                 // E90-1: the gate's per-program output-peak limit

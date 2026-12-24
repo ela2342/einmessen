@@ -43,8 +43,6 @@ export function createSimAdapter(opts = {}) {
   const cfg = typeof opts.room === 'string' || opts.room === undefined ? ROOMS[opts.room ?? 'default'] : opts.room;
   if (!cfg) throw new Error(`unknown sim room ${opts.room}`);
   const room = new SimRoom(cfg, fs);
-  let quiet = null;
-  const quietRoom = () => (quiet ??= new SimRoom({ ...cfg, noise: undefined }, fs));
   const governor = opts.governor ?? new SafetyGovernor();
   // test hook (AD TG-4, load-independent): opts.taskProbe(ms) gets the CPU time of every sim task (process.cpuUsage),
   // so the "never blocks the main thread" test measures work, not wall-clock gaps under parallel load
@@ -80,6 +78,7 @@ export function createSimAdapter(opts = {}) {
     chain.wdFrame = chain.startFrame;
     if (spec.mode === 'const') wd.expect(spec.dbfs); else wd.expectEnvelope(spec);
     if (chain.ladderStep) wd.suspendRelative(true);                       // EE-1
+    wd.setTightening(governor.micTighteningDb ?? 0);                      // E-93 MP-2: the session's (a)/(b) tightening
     // cheap mic estimate per quantum (no room convolution, so it never stalls the event loop like a full render would):
     // Σ_pb Σ_out buffer · channel gain · gain(pb) + room-noise power; loudStep multiplies it from atS on
     let q = 0;
@@ -115,6 +114,7 @@ export function createSimAdapter(opts = {}) {
           ss += v * v; const a = Math.abs(v); if (a > pk) pk = a;
         }
         ss += noiseMs * Q * (cfg.noiseBursts ? burstGainAt(cfg, q * Q, fs) ** 2 : 1);   // QE burst hook (program-relative)
+        if (cfg.mic) { const at = Math.pow(10, -(cfg.mic.attenuationDb ?? 0) / 10); ss = (ss + (Number.isFinite(cfg.mic.selfNoiseHfDbfs) ? Math.pow(10, (cfg.mic.selfNoiseHfDbfs + 6) / 10) * Q : 0)) * at; pk *= Math.sqrt(at); }   // E-93 mic hook
         q++;
         chain.wdFrame = chain.startFrame + q * Q;                       // AD WD-FL-1: how far the watchdog has judged the output
         const r = wd.quantum(ss, pk, Q, (chain.startFrame + q * Q) / fs);
@@ -395,6 +395,18 @@ export function createSimAdapter(opts = {}) {
     get openInfo() { return open?.info ?? null; },
     /** true while any chunk is scheduled or sounding (Setup's room-noise capture refuses then). */
     get isPlaying() { return !!playback && !playback.chain.finished; },
+    /**
+     * Sim-only test hook H-1 (QE S2, E-94 multi-position): move the mic to another position inside ONE audio session.
+     * `channels` replaces the room's per-output acoustic paths ({ [out]: channelIR desc }, the room cfg's `channels`
+     * shape; the room cfg object is updated, so test hooks set on cfg.channels[out] afterwards apply), and the IRs are
+     * rebuilt. Noise, drift and bursts are unchanged. Only while nothing is scheduled or sounding (a real mic is moved
+     * in silence); otherwise it throws 'sim-position-busy'. Never on the WebAudio path.
+     */
+    simSetPosition(channels) {
+      if (!channels || typeof channels !== 'object') throw new TypeError('simSetPosition(channels): { [out]: path desc }');
+      if (adapter.isPlaying) throw new SafetyError('sim-position-busy', 'the mic can only be moved while nothing plays');
+      cfg.channels = channels; room.buildIrs();
+    },
     nowFrame,
     async listDevices() { return structuredClone(devices); },
     /** BUG-051 (sim): permission is always granted; no listeners needed. */
@@ -412,8 +424,11 @@ export function createSimAdapter(opts = {}) {
       open = { out, inp, micChannel, deviceKey: `sim|${outputId}|${inputId}`, info: {
         sampleRate: fs, maxOutChannels: opts.maxOutChannels ?? 16, outputLabel: out.label, inputLabel: inp.label,
         inputSettings: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, sampleRate: opts.micSampleRate ?? fs, channelCount: 1 },
-        baseLatencyS: 0, outputLatencyS: 0, rawInputOk: true, deviceKey: `sim|${outputId}|${inputId}` } };
+        baseLatencyS: 0, outputLatencyS: 0, rawInputOk: true, deviceKey: `sim|${outputId}|${inputId}`,
+        // E-93 test hook: the sim mic's own HF self-noise (unit data); cfg.mic.unknownHiss → unknown, like an unmeasured unit
+        ...(cfg.mic?.unknownHiss ? {} : { micSelfNoiseHfDbfs: cfg.mic?.selfNoiseHfDbfs ?? -300 }) } };
       governor.attachOutputIdentity(() => adapter.outputIdentity());     // IC-2/IC-4: confirmations are bound to this output
+      governor.resetMicTightening?.();                                    // E-93: a new session starts untightened
       emit('state', 'open');
       return open.info;
     },
@@ -558,7 +573,11 @@ export function createSimAdapter(opts = {}) {
           while (next < nFrames && Math.min(nFrames, next + CAPTURE_CHUNK_FRAMES) <= have) {
             const d = buf.slice(next, Math.min(nFrames, next + CAPTURE_CHUNK_FRAMES));
             const skip = dropAt !== null && pb0 && startFrame + next - pb0.startFrame <= dropAt && dropAt < startFrame + next - pb0.startFrame + d.length;
-            if (!skip) port.postMessage({ type: 'chunk', frame: startFrame + next, data: d }, [d.buffer]);
+            // test hook (live 2026-12-24): opts.replayQuantum — like the live audio thread, every chunk after the first
+            // re-delivers the previous 128-frame quantum first (same samples, same frame stamp)
+            const rq = opts.replayQuantum && next >= 128 ? 128 : 0;
+            const dd = rq ? buf.slice(next - rq, Math.min(nFrames, next + CAPTURE_CHUNK_FRAMES)) : d;
+            if (!skip) port.postMessage({ type: 'chunk', frame: startFrame + next - rq, data: dd }, [dd.buffer]);
             next += CAPTURE_CHUNK_FRAMES;
           }
           if (next >= nFrames) { resolve(); return; }

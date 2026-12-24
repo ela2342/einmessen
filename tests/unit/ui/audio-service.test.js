@@ -202,7 +202,7 @@ test('D-056 (b), OA-5/OA-6: the sequence pause waits for a fresh check + Continu
   assert.equal(svc.needsChainPause(-45), true); assert.equal(svc.needsChainPause(-55), false);
   // Continue is refused without a check; with one it resumes
   let p = svc.chainPause({ driver: 'Main L', out: '1', levelDbfs: -45 });
-  assert.deepEqual(store.get().audio.chainPause, { driver: 'Main L', out: '1', levelDbfs: -45 });
+  assert.deepEqual(store.get().audio.chainPause, { driver: 'Main L', out: '1', levelDbfs: -45, scope: null });
   assert.equal(svc.continueChainPause(), false, 'no check yet');
   govCb({ type: 'chain-attestation', source: 'operator', at: 1 });
   assert.equal(svc.continueChainPause(), true); assert.equal(await p, true); assert.equal(store.get().audio.chainPause, null);
@@ -358,4 +358,20 @@ test('live bug: the watchdog banner and stop reason of an earlier run are cleare
   store.set((s) => ({ ...s, ui: { ...s.ui, banner: { kind: 'warn', text: 'Output device lost — output stopped.' } } }));
   assert.ok(svc.start('identify', 2).ok);
   assert.equal(store.get().ui.banner.text, 'Output device lost — output stopped.');
+});
+
+test('US-020: the engine sequence attestation covers later starts on its outputs; display text', async () => {
+  const { sequenceText } = await import('../../../src/ui/services/audio.js');
+  assert.equal(sequenceText({ remainingS: 421.2 }), '✓ Chain approved by you · valid for this sequence · 7:02 left');
+  const store = createStore({ ...initialState(), session: makeSession('t', undefined, { channels: LRSUB }) });
+  const svc = createAudioService({ store, toast: () => {} });
+  const m = createMockAdapter();
+  let seq = null;
+  m.raw = { governor: { get sequenceAttestation() { return seq; } } };
+  svc.init(m, 'mock');
+  assert.equal(svc.sequenceCovers([0]), false);
+  seq = { outs: [0, 1], remainingS: 300 };
+  assert.equal(svc.sequenceCovers([0]), true); assert.equal(svc.sequenceCovers([0, 2]), false);
+  seq = { outs: [0], remainingS: 0 };
+  assert.equal(svc.sequenceCovers([0]), false, 'expired');
 });

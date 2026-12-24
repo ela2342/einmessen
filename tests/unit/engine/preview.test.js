@@ -10,7 +10,7 @@ import { decodeGolden } from '../../../src/contracts/golden-codec.js';
 import { createSimAdapter } from '../../../src/engine/io/sim.js';
 
 const fs = 48000;
-const topo = () => decodeGolden(JSON.parse(readFileSync(new URL('../../../src/contracts/golden/topology-owner.json', import.meta.url), 'utf8')));
+const topo = () => decodeGolden(JSON.parse(readFileSync(new URL('../../fixtures/rew-reference-topology.json', import.meta.url), 'utf8')));
 function lowpass(n, fc) {
   const h = new Float64Array(n), m = (n - 1) / 2;
   for (let i = 0; i < n; i++) { const x = i - m, s = x === 0 ? 2 * fc / fs : Math.sin(2 * Math.PI * fc / fs * x) / (Math.PI * x); h[i] = s * (0.54 - 0.46 * Math.cos(2 * Math.PI * i / (n - 1))); }

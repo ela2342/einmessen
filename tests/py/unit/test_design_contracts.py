@@ -96,7 +96,7 @@ class PredictContracts(unittest.TestCase):
     def mine(self, pos):
         import test_design_topology as tt
         c.require(c.NEW_NPZ, c.OLD_NPZ, c.CAL)
-        r = ed.design(list(c.measurements("new")), tt.owner_params("EA"), c.cal())
+        r = ed.design(list(c.measurements("new")), tt.reference_params("EA"), c.cal())
         return ed.predict_at(list(c.measurements("new")), r["params"], r["filters"], c.cal(), pos,
                              predicted_average=r["curves"]["predictedAverage"], grid_f=r["grid"]["f"],
                              design_mic_cal=r["micCal"])
