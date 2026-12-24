@@ -53,3 +53,11 @@ test('ladderHandleFor (E-90 option (a)): a changed trim keeps the handle; HP, ki
   assert.equal(ladderHandleFor({ ...cur, invalidatedBy: 'watchdog' }, 0, ch, raw), null);
   assert.equal(ladderHandleFor(cur, 1, ch, raw), null, 'an output the ladder never played');
 });
+
+test('live bug 2026-12-24: a ladder refused before any output says so ({ refused: true }), so the start button can show it', async () => {
+  const audio = { ...fakeAudio(), blockReason: () => 'Run the safety check again (output was disabled by the acoustic watchdog).' };
+  const store = createStore(initialState());
+  store.set((s) => ({ ...s, session: { setup: { channels: [{ out: 0, name: 'L', kind: 'main' }] } } }));
+  const lad = createLadderService({ store, audio, getEngine: async () => null, planFor: () => null });
+  assert.deepEqual(await lad.run(), { ok: false, refused: true, reason: 'Run the safety check again (output was disabled by the acoustic watchdog).' });
+});

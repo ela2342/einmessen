@@ -305,3 +305,59 @@ test('ux-spec v1.87 §5.6 (AD §57 NG-2/NG-3/NG-4): every NO-GO code has a reaso
   assert.doesNotMatch(go, /chain check at|treat it as old|without a reason|function|\[object/);
   assert.match(go, /Reason: the test rig's chain check found/);
 });
+
+// live bug 2026-12-24 (QE): after a watchdog trip the start buttons name the cause; the next output clears the old banner
+async function setupWithEvents() {
+  const store = createStore({ ...initialState(), session: makeSession('t', undefined, { channels: LRSUB }) });
+  const svc = createAudioService({ store, toast: () => {} });
+  const m = createMockAdapter(), errs = [], gov = [];
+  const on0 = m.on.bind(m);
+  m.on = (ev, cb) => { if (ev === 'error') errs.push(cb); return on0(ev, cb); };
+  m.governor.on = (cb) => { gov.push(cb); return () => {}; };
+  svc.init(m, 'mock');
+  await svc.listDevices();
+  await svc.open({ outputId: 'mock-bh16', inputId: 'mock-umik' });
+  svc.arm();
+  const trip = (reason) => { m.governor.disarm(); gov.forEach((cb) => cb({ type: 'disarmed', reason: `watchdog-${reason}` })); errs.forEach((cb) => cb({ code: 'watchdog-tripped', reason })); };
+  return { store, svc, m, gov, trip };
+}
+
+test('live bug: after a watchdog trip every start is refused with the watchdog reason until the safety check is done again', async () => {
+  const { WATCHDOG_REARM_WHY } = await import('../../../src/ui/services/audio.js');
+  const { store, svc, trip } = await setupWithEvents();
+  assert.equal(svc.blockReason({ outs: [0, 1, 2], kind: 'ladder' }), null);
+  trip('mic-rms-expected');
+  assert.equal(WATCHDOG_REARM_WHY, 'Run the safety check again (output was disabled by the acoustic watchdog).');
+  assert.equal(svc.blockReason({ outs: [0, 1, 2], kind: 'ladder' }), WATCHDOG_REARM_WHY);
+  assert.equal(svc.blockReason({ outs: [0], kind: 'identify' }), WATCHDOG_REARM_WHY);
+  const r = svc.start('identify', 0);
+  assert.deepEqual(r, { ok: false, refused: true, reason: WATCHDOG_REARM_WHY });
+  assert.equal(store.get().audio.governor.armed, false);
+  assert.equal(store.get().audio.governor.disarmedBy, 'watchdog-mic-rms-expected');
+  svc.arm();
+  assert.equal(svc.blockReason({ outs: [0], kind: 'identify' }), null);
+  assert.equal(store.get().audio.governor.disarmedBy, null);
+});
+
+test('live bug: only a watchdog disarm gets the watchdog text; any other disarm keeps "Complete the safety check first."', async () => {
+  const { svc, m, gov } = await setupWithEvents();
+  m.governor.disarm(); gov.forEach((cb) => cb({ type: 'disarmed', reason: 'device change' }));
+  assert.equal(svc.blockReason({ outs: [0], kind: 'identify' }), 'Complete the safety check first.');
+});
+
+test('live bug: the watchdog banner and stop reason of an earlier run are cleared when the next output starts', async () => {
+  const { store, svc, trip } = await setupWithEvents();
+  assert.ok(svc.start('identify', 0).ok);
+  trip('mic-silent');
+  assert.match(store.get().ui.banner.code, /^watchdog-tripped/);
+  assert.equal(store.get().audio.stopReason, 'watchdog');
+  svc.arm();
+  assert.ok(svc.start('identify', 1).ok);
+  assert.equal(store.get().ui.banner, null, 'stale watchdog banner gone');
+  assert.equal(store.get().audio.stopReason, null);
+  svc.stopAll('esc');
+  // a banner of another kind stays
+  store.set((s) => ({ ...s, ui: { ...s.ui, banner: { kind: 'warn', text: 'Output device lost — output stopped.' } } }));
+  assert.ok(svc.start('identify', 2).ok);
+  assert.equal(store.get().ui.banner.text, 'Output device lost — output stopped.');
+});

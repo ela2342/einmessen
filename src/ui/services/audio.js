@@ -64,6 +64,8 @@ const ARM_TEXT = {
 /** ux-spec v1.61 §5.6 (D-056 step (b)): chain attestation and output-gate texts. */
 export const CHAIN_CHECK_WHY = 'Above −35 dBFS, each start needs a fresh chain check: look at your amplifiers and faders, then click “I have just checked the amplifier chain”.';
 export const CHAIN_CHECK_VALID_MS = 60000;
+/** Live bug 2026-12-24 (QE): after a watchdog trip the governor is disarmed; the start buttons say why, not just "safety check". */
+export const WATCHDOG_REARM_WHY = 'Run the safety check again (output was disabled by the acoustic watchdog).';
 /** ux-spec v1.88 §5.6 (AD §57 NG-2/NG-3; QE-checked against chain_snapshot.py): reason lines appended to the chain-check texts (nogo.codes, else reasons). A NO-GO
  * file carries only {source, verdict, reasons, takenAt} (NG-2): the texts never name the program or what differed. */
 const CHAIN_REASON_TEXT = {
@@ -122,6 +124,7 @@ const listNames = (n) => (n.length <= 1 ? n.join('') : `${n.slice(0, -1).join(',
 export function createAudioService({ store, toast, adapter = null, adapterSource = 'mock', now = () => performance.now() }) {
   let current = null;                // { playback, kind, backstop }
   let stoppedTimer = 0;
+  let disarmedBy = null;             // the governor's last disarm reason ('watchdog-…' → WATCHDOG_REARM_WHY); null once armed
   let lastRaiseAt = -Infinity;
   const stopListeners = new Set();   // notified after every effective stop (reason): the measure service discards its run
   const watchdogListeners = new Set();   // E-14b trips (the ladder service invalidates its handle)
@@ -179,7 +182,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
   }
 
   function syncGovernor() {
-    setAudio((a) => ({ ...a, governor: { ...a.governor, capDbfs: capDbfs(), policy: policy().kind, channels: [...(policy().channels || [])], sampleRates: Array.isArray(policy().sampleRates) ? [...policy().sampleRates] : null, allowed: allowedNow(a), armed: adapter.governor.armed },
+    setAudio((a) => ({ ...a, governor: { ...a.governor, capDbfs: capDbfs(), policy: policy().kind, channels: [...(policy().channels || [])], sampleRates: Array.isArray(policy().sampleRates) ? [...policy().sampleRates] : null, allowed: allowedNow(a), armed: adapter.governor.armed, disarmedBy: adapter.governor.armed ? null : disarmedBy },
       outputState: a.playing ? a.outputState : (a.outputState === 'stopped' || a.outputState === 'refused' ? a.outputState : idleState()) }));
   }
 
@@ -216,6 +219,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
         const driver = pl && pl.names && pl.names.length === 1 ? pl.names[0] : null;
         // the governor-checked level that was playing (never the UI's intent, BUG-047)
         const lvWd = ck && ck.playing ? Math.max(...ck.outs.map((o) => ck.levelDbfsRms[o]).filter(Number.isFinite)) : null;
+        disarmedBy = `watchdog-${e.reason || '?'}`;   // the engine disarmed before emitting; the start buttons name the cause
         stopAll('watchdog');
         store.set((s) => {
           let n = setIn(s, ['ui', 'banner'], { kind: 'error', text: watchdogText(e.reason, driver, Number.isFinite(lvWd) ? lvWd : null), code: `watchdog-tripped (${e.reason || '?'})` });
@@ -232,7 +236,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     });
     a.governor.on && a.governor.on((ev) => {
       if (ev && ev.type === 'chain-attestation' && ev.source === 'operator') setChainCheck({ atMs: Date.now(), engineAt: ev.at });
-      if (ev && ev.type === 'disarmed') { setChainCheck(null, 'cancelled'); if (pause) pause.resolve(false); }
+      if (ev && ev.type === 'disarmed') { disarmedBy = typeof ev.reason === 'string' ? ev.reason : 'disarm'; setChainCheck(null, 'cancelled'); if (pause) pause.resolve(false); }
       if (ev && (ev.type === 'disarmed' || ev.type === 'armed')) syncGovernor();
     });
   }
@@ -297,7 +301,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
   function blockReason({ outs = [], kind, ignoreChain = false } = {}) {
     const a = get().audio;
     if (!adapter || a.status !== 'open') return 'Open audio in Setup first.';
-    if (!adapter.governor.armed) return 'Complete the safety check first.';
+    if (!adapter.governor.armed) return /^watchdog-/.test(disarmedBy || '') ? WATCHDOG_REARM_WHY : 'Complete the safety check first.';
     const cb = kind !== 'ladder' && kind !== 'identify' && ceilingSource && ceilingSource();
     if (cb && cb.block) return cb.block;   // AE Q1: speakers more than 20 dB apart at the mic (§5.6 v1.65)
     // UX B1: name the drivers that sit on outputs the profile blocks (Measure plays them all)
@@ -345,6 +349,12 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
    * Output driven by another service (measurement: runMeasurement plays through the same adapter + governor).
    * `stop` is called synchronously by stopAll (it must abort the run). Returns a handle with end().
    */
+  /** Live bug 2026-12-24: a new output clears the previous run's watchdog banner and stop reason (they'd look current). */
+  function clearStaleStop() {
+    store.set((st) => (st.ui.banner && /^watchdog-tripped/.test(st.ui.banner.code || '') ? setIn(st, ['ui', 'banner'], null) : st));
+    if (get().audio.stopReason) setAudio((a) => ({ ...a, stopReason: null }));
+  }
+
   function beginExternal({ kind, label, outs, levelDbfs, durationS, outputEndsS = durationS }, stop) {
     const s = get().session;
     const chs = outs.map((o) => s.setup.channels.find((c) => c.out === o));
@@ -352,6 +362,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     // AE: backstop = end of the actual output + 2 s; it must never fire in a normal run (post-roll is silent)
     entry.backstop = setTimeout(() => { if (current === entry) stopAll('backstop'); }, (outputEndsS + BACKSTOP_EXTRA_S) * 1000);
     current = entry;
+    clearStaleStop();
     setAudio((a) => ({ ...a, refusal: null, countdown: null, outputState: 'playing',
       playing: { kind, outs, channels: chs.map((c, i) => (c ? c.role : String(outs[i] + 1))), names: chs.map((c, i) => (c ? c.name : String(outs[i] + 1))),
         levelDbfs, startedAt: Date.now(), durationS, label } }));
@@ -377,7 +388,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
   /** Start a fixed-duration pink-noise output on one channel. Never called by keyboard shortcuts. */
   function start(kind, out) {
     const why = blockReason({ outs: [out], kind });
-    if (why) return { ok: false, reason: why };
+    if (why) return { ok: false, refused: true, reason: why };
     const s = get().session;
     const ch = s.setup.channels.find((c) => c.out === out);
     const durationS = DURATION[kind];
@@ -391,7 +402,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
       return prepareAttestation(levels[out]).then(() => {
         if (gen !== stopGen) return { ok: false, reason: 'Stopped before it started.' };   // STOP/Esc during the pull wins
         const again = blockReason({ outs: [out], kind });
-        return again ? { ok: false, reason: again } : playNow(kind, out, ch, durationS, ladder, levels);
+        return again ? { ok: false, refused: true, reason: again } : playNow(kind, out, ch, durationS, ladder, levels);
       });
     }
     return playNow(kind, out, ch, durationS, ladder, levels);
@@ -406,13 +417,14 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
       useChainCheck(levels[out]);
       const t = safetyCodeText(e.code, e, nameOfOut) || e.message;
       setAudio((a) => ({ ...a, outputState: 'refused', refusal: e.code || 'error', refusalText: t }));
-      return { ok: false, reason: t };
+      return { ok: false, refused: true, reason: t };
     }
     useChainCheck(levels[out]);
     setAudio((a) => ({ ...a, levelCheckNote: null }));
     const entry = { playback, kind };
     entry.backstop = setTimeout(() => { if (current === entry) stopAll('backstop'); }, (durationS + BACKSTOP_EXTRA_S) * 1000);
     current = entry;
+    clearStaleStop();
     playback.done.then(() => onEnded(entry));
     const label = kind === 'levelCheck' ? `Level check ${ch ? ch.name : out + 1}` : `Identify ${ch ? ch.name : out + 1}`;
     setAudio((a) => ({ ...a, refusal: null, outputState: 'playing',
@@ -614,6 +626,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
       syncGovernor();
       return false;
     }
+    disarmedBy = null;
     setAudio((a) => ({ ...a, armError: null }));
     lastTopoHash = topo ? JSON.stringify(topo) : null;
     store.set((st) => (st.ui.banner && /^Speakers & routing changed/.test(st.ui.banner.text || '') ? setIn(st, ['ui', 'banner'], null) : st));

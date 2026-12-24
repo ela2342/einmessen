@@ -1,7 +1,7 @@
 // Before-any-sound checklist (ux-spec §5.2) and start buttons (§5.3). Tier A, reviewed by UX/AE/QE.
 import { html } from '../html.js';
 import { ChainCheck } from './chaincheck.js';   // D-056 (b)
-import { useState, useRef } from 'preact/hooks';
+import { useState, useRef, useEffect } from 'preact/hooks';
 import { guardAccepts } from '../press.js';
 import { useStore, services, setUi } from '../context.js';
 import { Dialog } from './overlays.js';
@@ -94,6 +94,10 @@ export function SafetyLink() {
 export function StartButton({ label, reason, run, tip, testid, value, kind = 'primary', chainOuts = null, chainLevel = null }) {
   const last = useRef(-Infinity);   // BUG-022: from −∞, not page time 0 (the first click right after load counts)
   const [ignored, setIgnored] = useState(false);
+  // live bug 2026-12-24: a start that run() refuses before any output ({ ok:false, refused:true, reason }) shows why next to
+  // the button, so a click never "does nothing"; failures after the start keep their own texts (ladder abort, measure error)
+  const [refused, setRefused] = useState(null);
+  useEffect(() => { setRefused(null); }, [reason]);
   const click = () => {
     const t = performance.now();
     if (!guardAccepts(last.current, t)) {   // visible feedback instead of silently dropping the click
@@ -101,8 +105,11 @@ export function StartButton({ label, reason, run, tip, testid, value, kind = 'pr
       return;
     }
     last.current = t;
-    run();
+    setRefused(null);
+    const r = run();   // synchronously in the click (user activation); a Promise result is shown when it settles
+    const show = (x) => { if (x && x.ok === false && x.refused === true && typeof x.reason === 'string' && x.reason) setRefused(x.reason); };
+    if (r && typeof r.then === 'function') r.then(show, () => {}); else show(r);
   };
   return html`<span class="start-wrap"><${Button} kind=${kind} tip=${tip} value=${value} disabled=${reason || false} onClick=${click} testid=${testid}
-    data-start="true"><span aria-hidden="true">▶</span> ${label}</${Button}>${ignored ? html`<span class="start-ignored small" role="status" data-testid=${testid ? `${testid}-ignored` : undefined}>Already started — wait a moment</span>` : null}${chainOuts || Number.isFinite(chainLevel) ? html`<${ChainCheck} outs=${chainOuts} level=${chainLevel} testid=${testid ? `${testid}-chain` : 'chain-checked'} />` : null}</span>`;
+    data-start="true"><span aria-hidden="true">▶</span> ${label}</${Button}>${ignored ? html`<span class="start-ignored small" role="status" data-testid=${testid ? `${testid}-ignored` : undefined}>Already started — wait a moment</span>` : null}${refused ? html`<span class="start-refused small" role="status" data-testid=${testid ? `${testid}-refused` : undefined}>✕ ${refused}</span>` : null}${chainOuts || Number.isFinite(chainLevel) ? html`<${ChainCheck} outs=${chainOuts} level=${chainLevel} testid=${testid ? `${testid}-chain` : 'chain-checked'} />` : null}</span>`;
 }

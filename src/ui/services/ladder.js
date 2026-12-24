@@ -164,11 +164,11 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
     const s = get().session;
     const outs = s.setup.channels.map((c) => c.out);
     const why = audio.blockReason({ outs, kind: 'ladder' });
-    if (why) return { ok: false, reason: why };
+    if (why) return { ok: false, refused: true, reason: why };
     const eng = await getEngine();
-    if (!eng || !eng.runLevelLadder || !audio.adapter.raw) return { ok: false, reason: "The measurement engine didn't load. Reload the page (Shift+Reload); if it stays, the banner above says why." };
+    if (!eng || !eng.runLevelLadder || !audio.adapter.raw) return { ok: false, refused: true, reason: "The measurement engine didn't load. Reload the page (Shift+Reload); if it stays, the banner above says why." };
     let x;
-    try { x = info(eng); } catch (e) { return { ok: false, reason: e.message }; }
+    try { x = info(eng); } catch (e) { return { ok: false, refused: true, reason: e.message }; }
     if (!client) client = eng.createEngineClient({ mode: typeof Worker === 'function' ? 'worker' : 'inline' });
     const nameOf = (o) => (s.setup.channels.find((c) => c.out === o) || {}).name || `output ${o + 1}`;
     const myCtl = new AbortController();

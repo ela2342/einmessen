@@ -427,6 +427,7 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 .progress-head .run-what { color: var(--text); }
 .start-wrap { display: inline-flex; align-items: center; gap: var(--sp-2); }
 .start-ignored { color: var(--warn); }
+.start-refused { color: var(--err, var(--warn)); }
 
 /* ---------------------------------------------------------------- dashboard = the dock maximised (ux-spec §10.2, D-041) */
 .app > .statusbar { grid-row: 5; }
