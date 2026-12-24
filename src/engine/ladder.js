@@ -27,6 +27,9 @@ import { NoiseEstimator } from './roomnoise.js';
 import { STRICT_POLICY } from './io/safety-policy.js';
 import { tPublish, tEvent } from './telemetry-bus.js';
 import { PLAN_DEFAULTS } from './plan.js';
+import { splCalibration } from './cal.js';
+import { WeightingFilter } from './live/weighting.js';
+import { WATCHDOG_RMS_ABS_DBFS } from './io/watchdog.js';
 const MAX_BLOCKS = 10;                                                // plan.js: blocks 1…10   // D-059: write-only telemetry (never read back by the engine)
 
 export const LADDER_STEPS_DBFS = Object.freeze([-50, -35]);          // E-70: the two HOLD levels (the ramp runs between them)
@@ -40,6 +43,12 @@ export const PRESENCE_LOST_Z_DB = 9, PRESENCE_LOST_CONSECUTIVE = 3;   // E-70e (
 export const COHERENT_JUDGE_MIN_M_DB = 10, EMERGENCE_MAX_RISE_DB = 3;   // the emergence rule needs m ≥ +10 (AE v1.79)
 // AE v1.78/v1.79: confirm gate — present, identity passed, ≥ 1 coherent slope verdict passed (ΔG 6 dB, both Z ≥ Z_slope; waived
 // at m ≥ +30), Z ≥ Z_confirm at the confirm level; band-relative Z thresholds (see rampStep); the sub band uses a 4 s window
+// E-93 (AE v1.86–v1.90, D-063 minimal): the ladder's loudness target at the mic (dB SPL, coherent in the presence band, not
+// A-weighted) with m ≥ +20; the hearing max (coherent + 3 dB) 85 dB SPL (81 with a provisional cal); the target option is
+// capped by the same; the mic check of the silent room (hiss test with the unit's selfNoiseHfDbfs; without it the dB(A)
+// fallback texts) and the session tightening of the watchdog (a)/(b); the mic-headroom stop (check-window RMS ≥ (b) − 6)
+export const LADDER_TARGET_SPL_DB = 75, TARGET_MIN_MARGIN_DB = 20, HEARING_MAX_SPL_DB = 85, HEARING_MAX_PROVISIONAL_SPL_DB = 81, HEARING_COHERENT_EXTRA_DB = 3;
+export const MIC_LOW_D_DB = 6, MIC_TIGHTEN_MAX_DB = 15, MIC_ROOM_DBA_WARN = 22, MIC_ROOM_DBA_INFO = 28, MIC_HEADROOM_DB = 6, MIC_HISS_BAND_HZ = Object.freeze([10000, 16000]);
 export const SLOPE_MIN_Z_DB = 20, SLOPE_DELTA_G_DB = 6, CONFIRM_MIN_Z_DB = 25, LOW_MARGIN_FULL_DB = 30, LOW_MARGIN_WARN_DB = 20, SUB_PRESENCE_WINDOW_S = 4, SUB_Z_THRESHOLD_DB = 16.5;
 /** E-70e: coherent level uncertainty e(Z) = 20·log10(1 + 3·10^(−Z/20)) dB (3σ of the peak amplitude). */
 export const coherentErrDb = (z) => 20 * Math.log10(1 + 3 * Math.pow(10, -z / 20));
@@ -193,7 +202,8 @@ function streamCapture(adapter, startFrame, nFrames, onData) {
  * confirms nothing).
  */
 export async function runLevelLadder({ adapter, client, channels, onStep = () => {}, onRamp = () => {}, signal, plausibility, micCal = null, gainChangedOuts,
-                                      levelDbfsRms = LADDER_TOP_DBFS, beforeProgram = null, onWaiting = () => {}, chainWaitMs, plannedBlocks = PLAN_DEFAULTS.blocks }) {
+                                      levelDbfsRms = LADDER_TOP_DBFS, beforeProgram = null, onWaiting = () => {}, chainWaitMs, plannedBlocks = PLAN_DEFAULTS.blocks,
+                                      targetSplDb = LADDER_TARGET_SPL_DB }) {
   const info = adapter.openInfo, fs = info.sampleRate, policy = adapter.governor.policy, token = adapter.sessionToken;
   if (!token) throw new SafetyError('not-open', 'adapter not open');
   // §13.5 verify ladder (channels carry inputId): plausibility against an engine-issued prediction at −50 dBFS, as its own
@@ -218,7 +228,12 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
       : `output ${ch.out + 1}: the driver's power limit ${l.limitDbfs.toFixed(1)} dBFS is below the −50 dBFS ladder start — it can't be played safely`, channel: ch.out, levelDbfs: null };
   }
   const top = Math.min(levelDbfsRms, policy.capDbfsRms);                // the verify / display default
-  const acousticRef = policy.acousticReference ?? null;                 // v1.48 owner-rig acoustic reference (null = not evaluable)
+  const acousticRef = policy.acousticReference ?? null;
+  // D-063: the SPL calibration of THIS mic input (E-80 one rule); the target applies only with a plausible cal
+  const spl = splCalibration(micCal, { input: { label: info.inputLabel ?? null, channel: info.micChannel ?? 0 } });
+  let micCheck = null, calOk = false;                                 // the silent-room plausibility, from the first ambient capture
+  const hearingMax = spl.status === 'verified' ? HEARING_MAX_SPL_DB : HEARING_MAX_PROVISIONAL_SPL_DB;
+  const targetCapped = Number.isFinite(targetSplDb) ? Math.min(targetSplDb, hearingMax) : Infinity;                 // v1.48 owner-rig acoustic reference (null = not evaluable)
   const steps = [-50, -45, -40, -35].filter((l) => l <= policy.capDbfsRms + 1e-9);   // verify retry levels (F-114)
   const ladderId = {}, issued = [];
   const result = { channels: {}, sets: [] };
@@ -231,11 +246,12 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
   const infos = [], infoOuts = {};
   const addInfo = (code, out) => { if (!infos.includes(code)) infos.push(code); const l = (infoOuts[code] ??= []); if (!l.includes(out)) l.push(out); };
   const fail = (code, message, ch, levelDbfs) => {
+    try { adapter.governor.endSequenceAttestation?.(`ladder-${code}`); } catch { /* no governor support */ }   // AD §85 N1: any ladder failure ends it
     tEvent('ladder-stop', { code, message, channel: ch?.out ?? null, levelDbfs: levelDbfs ?? null });
     for (const h of issued) data.get(h).dead = true;
     if (ch && e70[ch.out]) { e70[ch.out].verdict = e70[ch.out].verdict ?? code; e70[ch.out].confirmed = false; }
     return { ok: false, code, message, channel: ch?.out ?? null, levelDbfs: levelDbfs ?? null, warnings: [...warnings], warningOuts: structuredClone(warningOuts), channels: structuredClone(e70),
-             referenceInvalidated: structuredClone(referenceInvalidated) };
+             referenceInvalidated: structuredClone(referenceInvalidated), micCheck };
   };
   // AD §40 AG-2: "I changed the amplifier gain" for exactly these outputs — an option of THIS run only (never persisted),
   // only while armed; AG-3: recorded as referenceInvalidated { out, by, at } in the result and the summary
@@ -244,6 +260,7 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
       return { ok: false, code: 'ladder-options-invalid', message: 'gainChangedOuts must list outputs of this ladder', channel: null, levelDbfs: null };
     if (!adapter.governor.armed) return { ok: false, code: 'not-armed', message: 'gainChangedOuts only within the current arming', channel: null, levelDbfs: null };
     for (const o of new Set(gainChangedOuts)) referenceInvalidated.push({ out: o, by: 'gain-changed', at: new Date().toISOString() });
+    adapter.governor.endSequenceAttestation?.('gain-changed');           // AD §85 N3: "I changed the amplifier gain" ends a sequence attestation
   }
   let stepIndex = 0;
   // E-70d (AE, AD WD-FL-1): the gap between programs = max(0.5 s, D_chain + 0.5 s) — the tail (latency + fade + decay)
@@ -271,7 +288,7 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
     ms01.sort((p, q) => p - q);
     const p95Ms = ms01.length ? ms01[Math.min(ms01.length - 1, Math.floor(0.95 * ms01.length))] : ms;
     tPublish('ambient', { out, rmsDbfs: db10(ms), inBandDbfs: db10(inBand), p95Dbfs: db10(p95Ms), spreadDb, noisy });
-    return { ms, p95Ms, inBand, rmsDbfs: db10(ms), peakDbfs: Math.max(...wins.map((q) => q.peakDbfs)), spreadDb, noisy };
+    return { x, ms, p95Ms, inBand, rmsDbfs: db10(ms), peakDbfs: Math.max(...wins.map((q) => q.peakDbfs)), spreadDb, noisy };
   };
 
   /**
@@ -286,7 +303,9 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
     // beforeProgram resolves true (the operator path, after attestChain('operator')); false → 'aborted'; 180 s →
     // 'chain-wait-timeout'. Nothing plays while waiting; the GO is re-validated (pull/consume) only at the start itself.
     if (top > (adapter.governor.attestationAboveDbfsRms ?? Infinity) && (beforeProgram || adapter.governor.policy.chainAttestationUrl)) {
-      const info = { outs: chs.map((c) => c.out), levelDbfs: top, index: stepIndex + 1, joint };
+      // scope: what to pass to attestChain({ source: 'operator', verdict: 'GO', scope }) so ONE attestation covers this
+      // ladder and the measurement on the same outputs (team-lead GOAL item 0, AD §85 N1)
+      const info = { outs: chs.map((c) => c.out), levelDbfs: top, index: stepIndex + 1, joint, scope: { outs: channels.map((c) => c.out) } };
       if (!(await adapter.governor.pullChainAttestation()).ok) {
         try { onWaiting({ state: 'waiting-chain', ...info }); } catch { /* display only */ }
         let decided = null;
@@ -404,8 +423,9 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
         const pres = presenceAt(x, b);
         onRamp({ out: joint ? null : chs[0].out, outs: chs.map((c) => c.out), levelDbfs: lv, rmsDbfs: st.rmsDbfs, peakDbfs: st.peakDbfs, phase,
                  zDb: pres.in.peakDb, present: pres.in.present, coherentDbfs: pres.in.present ? pres.in.levelDbfs : null, ambientInBandDbfs: db10(amb.inBand) });
-        if (st.peakDbfs >= -10) { stopWith('ladder-peak', `mic peak ${st.peakDbfs.toFixed(1)} dBFS ≥ −10 at ${lv.toFixed(1)} dBFS`, lv); break; }
-        if (st.rmsDbfs > -25) { stopWith('ladder-loud', `mic RMS ${st.rmsDbfs.toFixed(1)} dBFS > −25 at ${lv.toFixed(1)} dBFS`, lv); break; }
+        const tg = adapter.governor.micTighteningDb ?? 0;                  // E-93 MP-2: the session tightening
+        if (st.peakDbfs >= -10 - tg) { stopWith('ladder-peak', `mic peak ${st.peakDbfs.toFixed(1)} dBFS ≥ ${(-10 - tg).toFixed(0)} at ${lv.toFixed(1)} dBFS`, lv); break; }
+        if (st.rmsDbfs > -25 - tg) { stopWith('ladder-loud', `mic RMS ${st.rmsDbfs.toFixed(1)} dBFS > ${(-25 - tg).toFixed(0)} at ${lv.toFixed(1)} dBFS`, lv); break; }
         // E-70c sudden onset: the latest 0.5 s vs the 0.5 s one second earlier, broadband (noisy room: the coherent in-band level)
         const seg = stats(x.subarray(b - C, b), fs, band), lvSeg = heardAt(b - C / 2);
         chunks.push({ ms: seg.ms, lv: lvSeg, a: b - C });
@@ -420,7 +440,17 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
         if (pres.in.present) { if (presRun === 0) presRunFrom = a; presRun++; } else { presRun = 0; presRunFrom = null; }
         justPresent = false;
         if (!isPresent && presRun >= PRESENCE_CONSECUTIVE) { isPresent = true; justPresent = true; presFrom = presRunFrom; cr.presenceAtDb = lvEnd; if (lvEnd > IDENTITY_FROM_DBFS) addInfo('late-presence', chs[0].out); }
-        lowZRun = pres.in.peakDb < PRESENCE_LOST_Z_DB ? lowZRun + 1 : 0;   // E-70e: 'lost' = Z < 9 dB in 3 consecutive checks
+        lowZRun = pres.in.peakDb < PRESENCE_LOST_Z_DB ? lowZRun + 1 : 0;
+        // D-063: our coherent loudness at the mic (dB SPL) reached the target → stop rising here (the early-stop path)
+        // E-93 (1): SPL mode (a plausible cal and no 'mic-reads-low') — our coherent level in the presence band in dB SPL
+        const mCohNow = pres.in.present ? pres.in.levelDbfs - db10(amb.inBand) : null;
+        const splNow = calOk && pres.in.present ? pres.in.levelDbfs + spl.offsetDb : null;
+        const targetHit = !joint && isPresent && splNow !== null && splNow >= targetCapped && mCohNow >= TARGET_MIN_MARGIN_DB;
+        const hearingHit = !joint && isPresent && splNow !== null && splNow + HEARING_COHERENT_EXTRA_DB >= hearingMax;
+        // E-70e (3) / E-93: the +30 early stop on the COHERENT margin, in every mode (the energy one below stays too)
+        const cohEarly = !joint && isPresent && mCohNow !== null && mCohNow >= EARLY_STOP_MARGIN_DB;
+        // E-93 v1.90: the mic's own headroom — the check-window broadband RMS reaching the active (b) threshold − 6 dB
+        const headroomHit = !joint && st.rmsDbfs >= WATCHDOG_RMS_ABS_DBFS - adapter.governor.micTighteningDb - MIC_HEADROOM_DB;
         if (isPresent && pres.in.present) { hadPeak = true; delay = pres.in.lagFrames; }
         else if (!isPresent && pres.in.present) delay = pres.in.lagFrames;          // provisional, for the level mapping
         // E-70e step 1 (D-060; AE: coherent path only after presence, today's ±2 dB / +6 dB rules, judged only at m ≥ +10;
@@ -455,7 +485,7 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
           if (!isPresent) { stopWith('ladder-no-signal', `nothing from this speaker reaches the mic at ${lvEnd.toFixed(1)} dBFS (no correlation with the test signal, E-70e)`, lvEnd); break; }
         }
         // EC-1 identity on coherent levels, every check from −40 on and at an early stop (D = C(40–120 Hz) − C(1–4 kHz))
-        if (!joint && isPresent && pres.in.present && (lvEnd >= IDENTITY_FROM_DBFS - 1e-9 || earlyCand)) {
+        if (!joint && isPresent && pres.in.present && (lvEnd >= IDENTITY_FROM_DBFS - 1e-9 || earlyCand || targetHit || cohEarly || hearingHit)) {
           const D = identityDb(pres);
           cr.cInDb = pres.in.levelDbfs; cr.cOutDb = kind === 'sub' ? (pres.high.present ? pres.high.levelDbfs : null) : (pres.low.present ? pres.low.levelDbfs : null);
           if (D !== null && (kind === 'sub' ? D < IDENTITY_SUB_MIN_DB : D > IDENTITY_MAIN_MAX_DB)) {
@@ -487,8 +517,12 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
         }
         // E-90: "only as high as needed" — the first check with correlation and in-band P_sig ≥ ambient + 30 dB confirms this
         // level (the window's centre, its P_c and margin) and stops the ramp (50 ms)
-        if (earlyCand && isPresent && pres.in.present && a >= delay + F) {
-          early = { lv, st, pres, win: null, hold: null };
+        if ((earlyCand || targetHit || cohEarly || hearingHit || (headroomHit && isPresent)) && isPresent && pres.in.present && a >= delay + F) {
+          const by = hearingHit ? { code: 'hearing-limit', splDb: splNow, hearingMaxSplDb: hearingMax, source: 'cal' }
+            : headroomHit ? { code: 'mic-headroom', rmsDbfs: st.rmsDbfs, limitDbfs: WATCHDOG_RMS_ABS_DBFS - adapter.governor.micTighteningDb - MIC_HEADROOM_DB }
+            : targetHit ? { code: 'target-spl', splDb: splNow, targetSplDb: targetCapped, marginDb: mCohNow, source: 'cal' }
+            : { code: 'margin', marginDb: cohEarly ? mCohNow : db10(sig / amb.inBand), source: 'room' };
+          early = { lv, st, pres, win: null, hold: null, by };
           try {
             early.hold = pb.holdAt(lv, { chainDelayS: delay / fs });       // instant decrease to the decision level
             const h = early.hold.atFrame - pb.startFrame, w0 = h + delay + F;
@@ -594,6 +628,26 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
     for (const ch of channels) {
       const band = BANDS[ch.kind] ?? BANDS.main;
       const amb = await ambientOf(band, ch.out);
+      if (!micCheck) {
+        // E-93 (2) (AE v1.86–v1.90), before any sound: the hiss test with the unit's own selfNoiseHfDbfs (local mic profile,
+        // R9) — d = selfNoise − the idle 10–16 kHz level; d ≥ 6 → 'mic-reads-low', tighten (a)/(b) by min(d, 15), relative
+        // mode. Without the unit's value (tonight): tighten 15 unconditionally + relative mode; the dB(A) texts stay.
+        // the unit's value: the local mic profile (micCal.selfNoiseHfDbfs), or what the adapter knows of its mic (sim only)
+        const hiss = Number.isFinite(micCal?.selfNoiseHfDbfs) ? micCal.selfNoiseHfDbfs : Number.isFinite(info.micSelfNoiseHfDbfs) ? info.micSelfNoiseHfDbfs : null;
+        const hf = stats(amb.x, fs, MIC_HISS_BAND_HZ).inBand;
+        const d = hiss !== null ? hiss - db10(hf) : null;
+        const roomDbA = Number.isFinite(spl.offsetDb) ? (() => { const w = new WeightingFilter('A', fs), y = w.process(amb.x); let e = 0; for (let k = 0; k < y.length; k++) e += y[k] * y[k]; return db10(e / y.length) + spl.offsetDb; })() : null;
+        const readsLow = d !== null ? d >= MIC_LOW_D_DB : true;
+        const tighten = d !== null ? (readsLow ? Math.min(d, MIC_TIGHTEN_MAX_DB) : 0) : MIC_TIGHTEN_MAX_DB;
+        adapter.governor.tightenMic?.(tighten);
+        const sev = d !== null ? (readsLow ? 'warning' : null) : roomDbA === null ? null : roomDbA < MIC_ROOM_DBA_WARN ? 'warning' : roomDbA < MIC_ROOM_DBA_INFO ? 'info' : null;
+        if (sev === 'warning') warn('mic-reads-low', ch.out); else if (sev === 'info') addInfo('mic-reads-low', ch.out);
+        calOk = Number.isFinite(spl.offsetDb) && (spl.status === 'verified' || spl.status === 'provisional') && d !== null && !readsLow;
+        micCheck = { roomDbfs: amb.rmsDbfs, roomDbA, lowByDb: d !== null && readsLow ? d : null, hfDbfs: db10(hf), selfNoiseHfDbfs: hiss,
+                     severity: sev, tightenDb: adapter.governor.micTighteningDb ?? tighten, mode: calOk ? 'spl' : 'relative',
+                     source: hiss !== null ? 'hiss' : 'room-fallback', plausible: !readsLow };
+        try { onWaiting({ state: 'mic-check', ...micCheck }); } catch { /* display only */ }
+      }
       if (amb.rmsDbfs < LADDER_AMBIENT_FLOOR_DBFS)                     // WD-2: digital loopback or dead input
         return fail('ladder-no-acoustic-input', `input isn't acoustic (ambient ${amb.rmsDbfs.toFixed(1)} dBFS < ${LADDER_AMBIENT_FLOOR_DBFS}): digital loopback or dead input?`, ch, null);
       const r = { kind: ch.kind, trimDb: ch.trimDb ?? 0, stimulusHpHz: ch.stimulusHpHz ?? null, ambientMs: amb.ms, ambientP95Ms: amb.p95Ms, ambientInBand: amb.inBand,
@@ -683,6 +737,7 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
       r.refLevelDbfs = confLevel; r.pBroadband = Math.max(res.holdTop.ms - amb.ms, 0);
       r.confirmedDbfs = confLevel; r.marginDb = marginDb;                // RA-2/E-90: confirmed by a completed ramp (+ its window)
       cr.confirmedDbfs = confLevel; cr.early = !!res.early;
+      if (res.early?.by) cr.limitedBy = res.early.by;                     // D-063: why the ladder stopped below its top
       tEvent('ladder-channel', { out: ch.out, ...cr });
       await sleepVirtual(adapter, gapFrames());
     }
@@ -704,7 +759,7 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
                                  referenceInvalidated: structuredClone(referenceInvalidated) });   // expiry: monotonic; display: wall clock
     for (const h of issued) data.get(h).dead = true;                  // step handles end with the ladder
     tEvent('ladder-done', { outs: channels.map((c) => c.out), warnings });
-    return { ok: true, code: null, handle, summary: ladderSummary(handle), warnings: [...warnings], warningOuts: structuredClone(warningOuts), info: [...infos], infoOuts: structuredClone(infoOuts), channels: structuredClone(e70), referenceInvalidated: structuredClone(referenceInvalidated) };
+    return { ok: true, code: null, handle, summary: ladderSummary(handle), warnings: [...warnings], warningOuts: structuredClone(warningOuts), info: [...infos], infoOuts: structuredClone(infoOuts), micCheck, channels: structuredClone(e70), referenceInvalidated: structuredClone(referenceInvalidated) };
    } catch (e) {
     // QE: a capture that fails anywhere (ambient, hold, plausibility) is RETURNED like every ladder failure, never thrown
     if (e?.code === 'capture-late' || e?.code === 'capture-gap') return fail(e.code, e.message, null, null);

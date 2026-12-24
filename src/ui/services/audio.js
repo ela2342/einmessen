@@ -64,6 +64,9 @@ const ARM_TEXT = {
 /** ux-spec v1.61 §5.6 (D-056 step (b)): chain attestation and output-gate texts. */
 export const CHAIN_CHECK_WHY = 'Above −35 dBFS, each start needs a fresh chain check: look at your amplifiers and faders, then click “I have just checked the amplifier chain”.';
 export const CHAIN_CHECK_VALID_MS = 60000;
+const mmss = (x) => `${Math.floor(x / 60)}:${String(Math.floor(x % 60)).padStart(2, '0')}`;
+/** ux-spec v1.105 §1.5 (US-020): the engine's sequence attestation as the operator sees it. */
+export const sequenceText = (q) => `✓ Chain approved by you · valid for this sequence · ${mmss(Math.max(0, Math.ceil(q.remainingS)))} left`;
 /** Live bug 2026-12-24 (QE): after a watchdog trip the governor is disarmed; the start buttons say why, not just "safety check". */
 export const WATCHDOG_REARM_WHY = 'Run the safety check again (output was disabled by the acoustic watchdog).';
 /** ux-spec v1.88 §5.6 (AD §57 NG-2/NG-3; QE-checked against chain_snapshot.py): reason lines appended to the chain-check texts (nogo.codes, else reasons). A NO-GO
@@ -142,6 +145,9 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
   // The operator's chain check, as the governor reported it (its 'chain-attestation' event): display + start gating only.
   // Never persisted, never pre-set (OA-1); used up by the next start above the level, cancelled by STOP/disarm/routing.
   const chainCheckValid = () => { const c = get().audio.chainCheck; return !!(c && Date.now() - c.atMs < CHAIN_CHECK_VALID_MS); };
+  /** US-020: the engine's one operator attestation for a whole sequence (ladder + measurement), or null. Display + start rules only. */
+  const sequenceAttestation = () => { try { const g = adapter && adapter.raw && adapter.raw.governor; const q = g && g.sequenceAttestation; return q && q.remainingS > 0 ? q : null; } catch { return null; } };
+  const sequenceCovers = (outs = []) => { const q = sequenceAttestation(); return !!q && Array.isArray(q.outs) && outs.length > 0 && outs.every((o) => q.outs.includes(o)); };
   let chainTimer = null;
   function setChainCheck(v, note = null) {
     if (chainTimer) { clearTimeout(chainTimer); chainTimer = null; }
@@ -157,11 +163,11 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
    */
   let pause = null;
   function needsChainPause(maxLevelDbfs) { return needsAttestation(maxLevelDbfs) && !policy().chainAttestationUrl && !chainCheckValid(); }
-  function chainPause({ driver, out, levelDbfs }) {
+  function chainPause({ driver, out, levelDbfs, scope = null }) {
     if (pause) pause.resolve(false);
     return new Promise((resolve) => {
       pause = { resolve: (v) => { pause = null; setAudio((a) => ({ ...a, chainPause: null })); resolve(v); } };
-      setAudio((a) => ({ ...a, chainPause: { driver, out, levelDbfs } }));
+      setAudio((a) => ({ ...a, chainPause: { driver, out, levelDbfs, scope } }));   // scope: one attestation covers the sequence (US-020)
     });
   }
   function continueChainPause() { if (pause && chainCheckValid()) { pause.resolve(true); return true; } return false; }
@@ -235,7 +241,8 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
       syncGovernor();
     });
     a.governor.on && a.governor.on((ev) => {
-      if (ev && ev.type === 'chain-attestation' && ev.source === 'operator') setChainCheck({ atMs: Date.now(), engineAt: ev.at });
+      if (ev && ev.type === 'chain-attestation' && ev.source === 'operator') setChainCheck({ atMs: Date.now(), engineAt: ev.at, ...(ev.scope ? { scope: ev.scope, expiresAt: ev.expiresAt } : {}) });
+      if (ev && ev.type === 'chain-attestation-cleared') setAudio((a) => ({ ...a, sequenceTick: (a.sequenceTick || 0) + 1 }));   // US-020: the display follows the engine
       if (ev && ev.type === 'disarmed') { disarmedBy = typeof ev.reason === 'string' ? ev.reason : 'disarm'; setChainCheck(null, 'cancelled'); if (pause) pause.resolve(false); }
       if (ev && (ev.type === 'disarmed' || ev.type === 'armed')) syncGovernor();
     });
@@ -316,7 +323,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     // D-056 (b), ux-spec v1.61 §5.6: above the attestation level a start needs a fresh check. Without a chain-check file in
     // the profile only the operator's own click can provide it (with one, the engine pulls the file at the start).
     // The ladder plays to its own top (E-70, ≤ −35 today), so its output level doesn't count here.
-    if (kind !== 'ladder' && !ignoreChain && outs.length && needsAttestation(Math.max(...outs.map((o) => levels[o]))) && !policy().chainAttestationUrl && !chainCheckValid()) return CHAIN_CHECK_WHY;
+    if (kind !== 'ladder' && !ignoreChain && outs.length && needsAttestation(Math.max(...outs.map((o) => levels[o]))) && !policy().chainAttestationUrl && !chainCheckValid() && !sequenceCovers(outs)) return CHAIN_CHECK_WHY;
     const err = adapter.governor.check({ signalType: kind === 'measure' || kind === 'verify' ? 'multinoise' : 'pink', channels: outs, levelsDbfs: levels, maxDurationS: 1 });
     if (err && err.code !== 'not-armed' && err.code !== 'not-open') return `Not allowed by the safety policy: ${err.message}`;
     // ux-spec §9.D / E-03b: drivers that need the stimulus protection HP (and unconfirmed tweeters) never play without it
@@ -684,7 +691,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     setCeilingSource: (fn) => { ceilingSource = fn; }, applyLadderLevels, ceilingLevel,
     /** Is output on `out` covered by a valid ladder? (no source configured = no ladder rule, e.g. the UI mock) */
     hasLadder: (out) => !ladderSource || !!ladderSource('identify', out),
-    init, stopAll, start, blockReason, prepareAttestation, needsAttestation, useChainCheck, chainCheckValid, needsChainPause, chainPause, continueChainPause, cancelChainPause, maxLevel: (outs) => { if (!get().session || !outs || !outs.length) return null; const l = channelLevels(outs); return Math.max(...outs.map((o) => l[o])); }, get stopGeneration() { return stopGen; }, beginExternal, countdown, onStop: (fn) => { stopListeners.add(fn); return () => stopListeners.delete(fn); }, setLevel, setTrim, onSessionOpened, restoreLevel, listDevices, refreshPermission, requestPermission, closeAudio, open, arm, disarm,
+    init, stopAll, start, blockReason, prepareAttestation, needsAttestation, useChainCheck, chainCheckValid, sequenceAttestation, sequenceCovers, needsChainPause, chainPause, continueChainPause, cancelChainPause, maxLevel: (outs) => { if (!get().session || !outs || !outs.length) return null; const l = channelLevels(outs); return Math.max(...outs.map((o) => l[o])); }, get stopGeneration() { return stopGen; }, beginExternal, countdown, onStop: (fn) => { stopListeners.add(fn); return () => stopListeners.delete(fn); }, setLevel, setTrim, onSessionOpened, restoreLevel, listDevices, refreshPermission, requestPermission, closeAudio, open, arm, disarm,
     /** E-70: the adapter's frame clock (display of the ramp only); null when audio is closed. */
     nowFrame: () => { try { return adapter && adapter.raw && adapter.raw.nowFrame ? adapter.raw.nowFrame() : null; } catch { return null; } },
     /** IC-2: the open output's identity (confirmations are bound to it); null while audio is closed. */

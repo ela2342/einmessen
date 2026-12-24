@@ -20,6 +20,7 @@ const PEAK_LIN = Math.fround(Math.pow(10, WATCHDOG_PEAK_DBFS / 20));   // float3
 export class Watchdog {
   constructor(fs) {
     this.fs = fs;
+    this.tightenDb = 0;                                                  // E-93 (AE MP-2): session tightening of (a)/(b); never loosened
     this.ring = new Float64Array(Math.ceil(WATCHDOG_WINDOW_S * fs / 64) + 8);   // sums per quantum (any quantum size ≥ 64)
     this.ringN = new Uint32Array(this.ring.length);
     this.reset();
@@ -47,6 +48,8 @@ export class Watchdog {
    * step handle), while our speaker doesn't dominate the mic (not present, or coherent m < +10 dB). Rules (a)/(b)/(d) never.
    */
   suspendRelative(on) { this.relSuspended = !!on; }
+  /** E-93 (AE v1.86–v1.90, AD MP-2/MP-3): tighten (a) peak and (b) RMS by db (0…15) for the session — only ever up; survives arm(). */
+  setTightening(db) { if (Number.isFinite(db)) this.tightenDb = Math.max(this.tightenDb, Math.min(15, Math.max(0, db))); }
   hold(atS, db) {
     if (!(Number.isFinite(atS) && Number.isFinite(db) && db <= 1e-9)) throw new Error('watchdog: invalid hold');
     if (this.env) {
@@ -98,11 +101,11 @@ export class Watchdog {
       const t = (this.head - this.count + this.ring.length) % this.ring.length;
       this.winS -= this.ring[t]; this.winN -= this.ringN[t]; this.count--;
     }
-    if (peak >= PEAK_LIN) return (this.tripped = 'mic-peak');
+    if (peak >= PEAK_LIN * Math.pow(10, -this.tightenDb / 20)) return (this.tripped = 'mic-peak');
     if (sumSq / n < SILENT_MS) { if (this.zeroSinceS === null) this.zeroSinceS = nowS - n / this.fs; }   // quantum below −120 dBFS
     else this.zeroSinceS = null;
     const rms = this.rms300Dbfs();
-    if (rms > WATCHDOG_RMS_ABS_DBFS) return (this.tripped = 'mic-rms-abs');
+    if (rms > WATCHDOG_RMS_ABS_DBFS - this.tightenDb) return (this.tripped = 'mic-rms-abs');
     const exp = this.expectedAt(nowS, sumSq, n);                       // (hold-mode accumulation continues while suspended)
     if (exp !== null && !this.relSuspended && rms > exp + WATCHDOG_EXPECTED_MARGIN_DB) return (this.tripped = 'mic-rms-expected');
     return this.poll(nowS);

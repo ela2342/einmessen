@@ -76,12 +76,12 @@ const dbS = (v) => (Math.round(v * 10) / 10).toFixed(1).replace('-', '−');
  * ux-spec v1.101 §5.6 (GOAL item 2, AE E-93; AD MP-4: names the effect): the mic reads implausibly low. A warning,
  * never a block. { lowByDb (d) | null, roomDbA (only with a cal) | null, micName }
  */
-export function micPlausibilityText({ lowByDb = null, roomDbA = null, micName = null } = {}) {
+export function micPlausibilityText({ lowByDb = null, roomDbA = null, micName = null, tightenDb = null } = {}) {
   const d = Number.isFinite(lowByDb) ? lowByDb : null;
   if (d === null && !Number.isFinite(roomDbA)) return null;
   const first = d !== null ? `! The mic seems to read about ${Math.round(d)} dB too low: its own background hiss is quieter than this mic model makes.`
     : `! The room reads ${Math.round(roomDbA)} dB(A); real rooms are rarely below 25 dB(A).`;
-  const tighten = Math.round(d !== null ? Math.min(d, 15) : 15);
+  const tighten = Math.round(Number.isFinite(tightenDb) ? tightenDb : d !== null ? Math.min(d, 15) : 15);   // the engine's own value when given
   return `${first} einmessen tightens its mic safety limits by ${tighten} dB for this session and measures relative to the room instead of in dB SPL. Set the mic's input volume to maximum (Mac: Audio MIDI Setup → ${micName || 'your mic'} → Input volume), or raise the gain on your interface for an analog mic, then record the room noise again. Less likely: the wrong input is selected.`;
 }
 

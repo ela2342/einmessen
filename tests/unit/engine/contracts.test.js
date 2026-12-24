@@ -118,6 +118,17 @@ test('F-89 alignment.manual in DesignParams; DESIGN_CODES', async () => {
   bad(validateDesignParams({ ...p, alignment: { ...p.alignment, manual: { 'drv-sub': { delaySamples: 3.5, polarity: -1 } } } }), /delaySamples/);
   bad(validateDesignParams({ ...p, alignment: { ...p.alignment, manual: { 'drv-sub': { delaySamples: 3, polarity: 0 } } } }), /polarity/);
   assert.ok('alignment-manual' in DESIGN_CODES && 'alignment-band-empty' in DESIGN_CODES);
+  for (const k of ['invalid-takes-excluded', 'phase-correction-not-applicable', 'take-invalid']) assert.ok(k in DESIGN_CODES, k);   // worker-design 2026-12-24
+  // architect §11.2: level.excludeFromTarget (params) / level.excludedFromTarget (result)
+  assert.ok('exclude-unknown-driver' in DESIGN_CODES);
+  ok(validateDesignParams({ ...p, level: { ...p.level, excludeFromTarget: ['drv-sub'] } }));
+  ok(validateDesignParams({ ...p, level: { ...p.level, excludeFromTarget: [] } }));
+  bad(validateDesignParams({ ...p, level: { ...p.level, excludeFromTarget: 'drv-sub' } }), /excludeFromTarget/);
+  bad(validateDesignParams({ ...p, level: { ...p.level, excludeFromTarget: ['a', 'a'] } }), /duplicate/);
+  bad(validateDesignParams({ ...p, level: { ...p.level, excludeFromTarget: [3] } }), /excludeFromTarget\[0\]/);
+  const r = load('design-result.json');
+  ok(validateDesignResult({ ...r, level: { excludedFromTarget: ['drv-sub'] } }));
+  bad(validateDesignResult({ ...r, level: { excludedFromTarget: [] } }), /non-empty/);
 });
 
 test('validateSession: additive optional setup fields (architecture §11.2) — outputNames, identify, levelLadder, programmeInput; no schema bump', async () => {

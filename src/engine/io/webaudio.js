@@ -202,6 +202,7 @@ export function createWebAudioAdapter(opts = {}) {
         // IC-2/IC-4: confirmations bind to the output ACTUALLY in use — the context's current sink (a setSinkId or a
         // device change shows here) and its label; '' / 'default' / 'communications' never confirm anything
         governor.attachOutputIdentity(() => adapter.outputIdentity());
+        governor.resetMicTightening?.();                                  // E-93: a new session starts untightened
         // heartbeat (main thread → audio thread)
         s.heartbeat = setInterval(() => s?.gate.port.postMessage({ type: 'heartbeat' }), GATE_HEARTBEAT_MS);
         gate.port.onmessage = ({ data }) => {
@@ -298,6 +299,7 @@ export function createWebAudioAdapter(opts = {}) {
       else gate.port.postMessage({ type: 'expect-env', spec });
       // E-70e EE-1: a LADDER program (engine-issued step handle) starts with rule (c) suspended; the ladder re-enables it
       if (ladderStepInfo(ladder)) gate.port.postMessage({ type: 'relative', suspended: true });
+      gate.port.postMessage({ type: 'tighten', db: governor.micTighteningDb ?? 0 });   // E-93 MP-2: the session's (a)/(b) tightening
       const pub = scheduleChunk(program, t0, null, ladder);
       emit('state', 'playing');
       return pub;

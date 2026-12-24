@@ -190,6 +190,9 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
     try {
       res = await eng.runLevelLadder({ adapter: audio.adapter.raw, client, channels: x.plan.channels, signal: myCtl.signal, ...extra,
         levelDbfsRms: x.plan.levelDbfsRms,   // E-90: the ramp goes to the planned level (+ trim, ≤ cap) or stops earlier
+        // D-063 / E-93: the session's mic cal (E-80 one rule in the engine): the SPL target and the mic check need it; without
+        // a cal (or with an implausible one) the engine stops at room + 30 dB as before (AD §93 OK)
+        ...(sessionMicCal(get()) ? { micCal: sessionMicCal(get()) } : {}),
         ...chainHooks(nameOf, (w) => {
           if (ctl !== myCtl) return;
           // the wait is silent and not part of the program: the backstop pauses with it (≤ 180 s engine wait, then resumes)
@@ -306,7 +309,7 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
       beforeProgram: (info) => {
         const driver = info.outs.map(nameOf).join(' + ');
         onPausedBefore(driver);
-        return audio.chainPause({ driver, out: info.outs.map((o) => o + 1).join(', '), levelDbfs: info.levelDbfs }).then((ok) => { if (ok === true) onPausedBefore(null); return ok === true; });
+        return audio.chainPause({ driver, out: info.outs.map((o) => o + 1).join(', '), levelDbfs: info.levelDbfs, scope: info.scope || null }).then((ok) => { if (ok === true) onPausedBefore(null); return ok === true; });
       },
       onWaiting: (w) => {
         if (w && w.state === 'mic-check') { onMicCheck(w.micCheck || w); return; }   // GOAL (2): before any sound, display only
@@ -395,7 +398,7 @@ export function ladderWarningText(code, drivers = [], micCheck = null) {
   const list = Array.isArray(drivers) ? drivers.filter(Boolean) : [drivers].filter(Boolean);
   const who = list.length ? joinNames(list) : 'A speaker', plural = list.length > 1;
   if (code === 'noisy-room') return "! The room isn't quiet (music or talking?). einmessen now checks the rise more strictly and may stop. Pause the noise for a clean result.";
-  if (code === 'mic-implausibly-quiet') return micCheckText(micCheck) || micPlausibilityText({ lowByDb: 15, micName: micCheck?.micLabel || null }).replace(/^! The mic seems to read about 15 dB too low:/, '! The mic seems to read too low:');   // no numbers from the engine: the v1.101 text without {d}
+  if (code === 'mic-implausibly-quiet' || code === 'mic-reads-low') return micCheckText(micCheck) || micPlausibilityText({ lowByDb: 15, micName: micCheck?.micLabel || null }).replace(/^! The mic seems to read about 15 dB too low:/, '! The mic seems to read too low:');   // no numbers from the engine: the v1.101 text without {d}
   if (code === 'silent-at-start') return `ⓘ ${who} ${plural ? "aren't" : "isn't"} audible yet at the start level (−50 dBFS). That's normal for quiet setups; the ramp goes on and checks again at −40.`;
   return String(code);
 }
@@ -530,9 +533,9 @@ export function ladderTargetText({ kind, levelDbfs, marginDb, splDb = null } = {
 export function micCheckText(mc, micName = null) {
   if (!mc) return null;
   const d = Number.isFinite(mc.lowByDb) ? mc.lowByDb : Number.isFinite(mc.dDb) ? mc.dDb : null;
-  const roomDbA = mc.source === 'cal' && Number.isFinite(mc.roomSplDb) ? mc.roomSplDb : null;
+  const roomDbA = Number.isFinite(mc.roomDbA) ? mc.roomDbA : mc.source === 'cal' && Number.isFinite(mc.roomSplDb) ? mc.roomSplDb : null;   // worker-engine: roomDbA
   if (d === null && roomDbA === null) return null;
-  return micPlausibilityText({ lowByDb: d, roomDbA, micName: micName || mc.micLabel || null });
+  return micPlausibilityText({ lowByDb: d, roomDbA, micName: micName || mc.micLabel || null, tightenDb: Number.isFinite(mc.tightenDb) ? mc.tightenDb : null });
 }
 
 /**
@@ -550,5 +553,11 @@ export function ladderStopText(ch, { capDbfs = null } = {}) {
 
 /** the engine flags the check (worker-engine: warning code 'mic-implausibly-quiet'); a plain reading is never a warning. */
 export function micCheckFlagged(mc) {
-  return !!mc && (mc.plausible === false || mc.implausible === true || mc.code === 'mic-implausibly-quiet' || mc.warning === 'mic-implausibly-quiet' || (Array.isArray(mc.warnings) && mc.warnings.includes('mic-implausibly-quiet')));
+  return !!mc && (mc.plausible === false || mc.implausible === true || mc.code === 'mic-implausibly-quiet' || mc.warning === 'mic-implausibly-quiet' || mc.severity === 'warning' || (Array.isArray(mc.warnings) && (mc.warnings.includes('mic-implausibly-quiet') || mc.warnings.includes('mic-reads-low'))));
+}
+
+/** The mic cal of the open session (the one the dock and Analyze use), or null. */
+export function sessionMicCal(st) {
+  const c = st && st.micCal, id = st && st.session && st.session.setup && st.session.setup.micCalId;
+  return c && id && c.id === id ? c : null;
 }

@@ -52,3 +52,12 @@ test('GOAL (2) wiring: micCheckText from the engine shape (dB(A) only with a cal
   assert.match(ladderWarningText('mic-implausibly-quiet', [], { lowByDb: 13 }), /about 13 dB too low/);
   assert.match(ladderWarningText('mic-implausibly-quiet', [], null), /^! The mic seems to read too low: .*tightens its mic safety limits/);
 });
+
+test('worker-engine final micCheck shape: mic-reads-low, roomDbA, tightenDb, severity', async () => {
+  const { micCheckText, micCheckFlagged, ladderWarningText } = await import('../../../src/ui/services/ladder.js');
+  const mc = { roomDbfs: -96, roomDbA: 19.6, lowByDb: 12, tightenDb: 12, severity: 'warning', mode: 'relative', source: 'hiss', plausible: false };
+  assert.equal(micCheckFlagged(mc), true);
+  assert.match(ladderWarningText('mic-reads-low', [], mc), /about 12 dB too low.*tightens its mic safety limits by 12 dB/);
+  assert.match(micCheckText({ roomDbA: 19.6, severity: 'warning' }), /^! The room reads 20 dB\(A\)/);
+  assert.equal(micCheckFlagged({ severity: 'info', plausible: true }), false);
+});

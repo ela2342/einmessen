@@ -18,7 +18,14 @@ export const DESIGN_CODES = Object.freeze({
   'design-uses-unverified-take': 'warning: a design input take is unverified (slip freedom not provable) and used by explicit override',
   'unverified-takes-excluded': 'warning: unverified takes were excluded from the design',
   'override-unknown-measurement': 'warning: measurementOverrides names a measurement that is not a design input',
-  'no-usable-take': 'error: no usable (verified or explicitly allowed) take for a required position/driver',
+  'no-usable-take': 'error: no usable (verified or explicitly allowed) take for a required position/driver; also when all takes are invalid',
+  // worker-design 2026-12-24: invalid takes and the phase correction without a low driver
+  'invalid-takes-excluded': "warning: takes with status ≠ 'ok' were left out of the design",
+  'phase-correction-not-applicable': 'info: no low driver, so no all-pass phase correction (replaces ap-validation-failed for no-low-driver)',
+  // a note code (PredictResult/VerifyComparison notes[].code): a take referenced there is invalid (status ≠ 'ok')
+  // architect §11.2 (worker-design): level.excludeFromTarget names an id that is not a driver of the topology
+  'exclude-unknown-driver': 'warning: level.excludeFromTarget names an id that is not a driver (ignored)',
+  'take-invalid': "note: a take used for the prediction/verification has status ≠ 'ok'",
 });
 const PHASES = ['zero', 'minimum'];
 
@@ -59,7 +66,15 @@ export function validateDesignParams(p) {
   }
   if (c.obj(p.smoothing, 'smoothing')) { c.arr(p.smoothing.breakpointsHz, 'smoothing.breakpointsHz'); c.arr(p.smoothing.widthsOct, 'smoothing.widthsOct'); }
   c.obj(p.target, 'target');
-  if (c.obj(p.level, 'level')) c.num(p.level.percentile, 'level.percentile', { min: 0, max: 100 });
+  if (c.obj(p.level, 'level')) {
+    c.num(p.level.percentile, 'level.percentile', { min: 0, max: 100 });
+    // architect §11.2 (worker-design): optional, default []; session-scoped driver ids left out of the level target.
+    // Unknown ids are the design's 'exclude-unknown-driver' warning (the contract has no topology to check them against).
+    if (p.level.excludeFromTarget !== undefined && c.arr(p.level.excludeFromTarget, 'level.excludeFromTarget')) {
+      p.level.excludeFromTarget.forEach((id, i) => c.str(id, `level.excludeFromTarget[${i}]`));
+      if (new Set(p.level.excludeFromTarget).size !== p.level.excludeFromTarget.length) c.fail('level.excludeFromTarget', 'duplicate driver id');
+    }
+  }
   if (c.obj(p.correction, 'correction')) { c.obj(p.correction.bandsHz, 'correction.bandsHz'); c.oneOf(p.correction.phase, ['minimum', 'zero', 'linear'], 'correction.phase'); }
   if (c.obj(p.crossover, 'crossover')) { c.num(p.crossover.fcHz, 'crossover.fcHz', { min: 0 }); c.oneOf(p.crossover.phase, PHASES, 'crossover.phase'); }
   if (c.obj(p.subHighpass, 'subHighpass')) { c.num(p.subHighpass.fcHz, 'subHighpass.fcHz', { min: 0 }); c.oneOf(p.subHighpass.phase, PHASES, 'subHighpass.phase'); }
@@ -126,6 +141,11 @@ export function validateDesignResult(r) {
       c.fail('checks.cutOnlyPass', 'true although a maxGainDbFloat32 > 0 (D-002)');
   }
   c.num(r.makeupDb, 'makeupDb', { nullable: true });
+  // architect §11.2: level.excludedFromTarget [driverId…], present only when non-empty
+  if (r.level !== undefined && c.obj(r.level, 'level') && r.level.excludedFromTarget !== undefined && c.arr(r.level.excludedFromTarget, 'level.excludedFromTarget')) {
+    if (!r.level.excludedFromTarget.length) c.fail('level.excludedFromTarget', 'present only when non-empty');
+    r.level.excludedFromTarget.forEach((id, i) => c.str(id, `level.excludedFromTarget[${i}]`));
+  }
   // E-03b (architecture §11.2): lower valid edge per driver / legacy role, Hz or null
   if (c.obj(r.validFromHz, 'validFromHz')) for (const [k, v] of Object.entries(r.validFromHz)) c.num(v, `validFromHz.${k}`, { min: 0, nullable: true });
   if (r.curves !== null && c.obj(r.curves, 'curves') && nGrid !== undefined) {

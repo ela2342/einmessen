@@ -102,6 +102,7 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
     }
     if (abortReason) {
       await Promise.allSettled([captureP, cap.done, playback?.done].filter(Boolean));
+      adapter.governor.endSequenceAttestation?.(`measurement-${abortReason.code}`);   // AD §85 N1: a failed run ends it
       return abortedMeasurement(plan, abortReason.code, abortReason.message, fullMeta);
     }
     clearInterval(progressTimer); progressTimer = null;
@@ -114,6 +115,7 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
     const micRate = info.inputSettings?.sampleRate;                  // E-16 v1.9
     if (m.analysis && Number.isFinite(micRate) && micRate !== info.sampleRate && !m.analysis.warnings.includes('mic-resampled'))
       m.analysis.warnings.push('mic-resampled');
+    if (m.status !== 'ok') adapter.governor.endSequenceAttestation?.(`measurement-${m.status}`);   // AD §85 N1
     onProgress({ phase: 'done' });
     if (interim) onProgress({ type: 'done', measurement: m });
     return m;
