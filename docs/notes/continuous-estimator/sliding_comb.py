@@ -23,7 +23,7 @@ for L in (65536,131072):
                 Xs=xs[c][1][sel]*np.exp(2j*np.pi*k[sel]*s/L)   # known circular shift → linear phase
                 Hs=Y[sel]/Xs; Ht=np.fft.rfft(H[c],L)[sel]      # true H at those bins (exact sampling)
                 # compare with H's DFT of the IR folded to period L (what a periodic excitation measures)
-                hp=np.zeros(L); 
+                hp=np.zeros(L);
                 for j in range(0,len(H[c]),L): seg=H[c][j:j+L]; hp[:len(seg)]+=seg
                 Ht=np.fft.rfft(hp)[sel]
                 errs.append(np.max(abs(Hs-Ht))/np.sqrt(np.mean(abs(Ht)**2)))
