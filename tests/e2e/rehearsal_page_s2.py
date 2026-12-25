@@ -104,9 +104,10 @@ def blackbox_flow(page):
 def main():
     if os.environ.get("E2E_REHEARSAL") != "1":                          # opt-in gate run, never in the default e2e tier (team-lead)
         print("SKIP  rehearsal_page_s2: set E2E_REHEARSAL=1 to run this dress rehearsal"); return 0
-    if not os.path.exists(R.FIX):
-        print(f"SKIP  rehearsal_page_s2: private fixture missing ({R.FIX})"); return 0
-    topo = json.load(open(R.FIX))["topology"]
+    topo = R.load_topology()
+    if topo is None:
+        print(f"SKIP  rehearsal_page_s2: topology fixture missing ({R.TOPO_PATH})"); return 0
+    R.SETUP_TOPO.clear(); R.SETUP_TOPO.update(topo)
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True, args=["--mute-audio", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"])
         ctx = browser.new_context(viewport={"width": 1440, "height": 900})
@@ -114,6 +115,8 @@ def main():
         page = ctx.new_page()
         errors = []
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+        warns = []
+        page.on("console", lambda m: warns.append(m.text))   # every type: heartbeat traces + engine stop reasons
         page.goto(URL)
         if os.environ.get("E2E_S2_ONLY_BLACKBOX") == "1":                # item (3): the black-box session alone
             page.get_by_test_id("new-session-name").wait_for(state="visible", timeout=15000)   # the page must have rendered first
@@ -136,7 +139,9 @@ def main():
         attest, rows = R.run_ladder(page)
         takes = []
         for i in range(3):
-            if i:
+            if i and R.AUDIO == "loopback":
+                print(f"INFO  P{i + 1}: loopback has one fixed mic path (no positions); the owner moves her mic")
+            elif i:
                 mv = move_mic(page, i)
                 R.check(f"P{i + 1}: the sim mic moved inside the same audio session (H-1)", mv.get("ok") is True, json.dumps(mv))
             card, m = R.measure(page, i, attest)
@@ -144,7 +149,8 @@ def main():
             R.check(f"P{i + 1}: take ok + verified", (m or {}).get("status") == "ok" and (m or {}).get("verification") == "verified", json.dumps(m))
         glog = page.evaluate(f"""async () => {{ const g = {R.CTX}.services.audio?.adapter?.raw?.governor; return g ? g.log.filter((e) => /attest|refused/.test(e.type)).map((e) => JSON.stringify(e).slice(0, 200)) : []; }}""")
         n_att = sum(1 for e in glog if '"chain-attestation"' in e)
-        R.check("sequence: ONE attestation for the ladder plan + all three positions", n_att == 1 and not any("cleared" in e or "refused" in e for e in glog), json.dumps(glog)[:600])
+        R.check("sequence: ONE attestation for the ladder plan + all three positions" if R.OWNER_FIXTURE else "sequence: at most ONE attestation (black-box fixture: none needed)",
+                (n_att == 1 if R.OWNER_FIXTURE else n_att <= 1) and not any("cleared" in e or "refused" in e for e in glog), json.dumps(glog)[:600])
         trips = page.evaluate(f"""async () => {{ const g = {R.CTX}.services.audio?.adapter?.raw?.governor; return g ? g.log.filter((e) => /trip|heartbeat/.test(JSON.stringify(e))).map((e) => JSON.stringify(e).slice(0, 200)) : []; }}""")
         R.check("no gate trip / 'heartbeat-missed' around the takes (sim: no worklet gate; live-only risk, AD §105)", not trips, json.dumps(trips)[:300])
         n = page.evaluate(f"async () => Object.values({R.CTX}.store.get().measurements || {{}}).filter((m) => m.status === 'ok').length")
@@ -173,15 +179,18 @@ def main():
                 lat = v["latencyMs"]
                 worst = max(_vals(lat), default=None)
                 R.check("design live: latency within the 10 ms live budget (worst driver)", isinstance(worst, (int, float)) and worst <= 10, json.dumps(lat))
-        # the D-065 black-box variant in its own session (her session must NOT be black box: no 'black-box-cap' above)
-        bb_rows, bb_take, bb_res = blackbox_flow(page)
-        print("INFO  black-box design:", json.dumps(bb_res)[:1200])
-        R.long_report(page, "whole run incl. the black-box session", gate=False)
-        R.check("black box: the design computed without error", bool(bb_res) and all(not v["error"] and v["status"] != "error" for v in bb_res.values()), json.dumps(bb_res)[:400])
-        for name, v in bb_res.items():
-            R.check(f"black box design {name}: cut-only", v["cutOnly"] is True and all(g <= 0 for g in _vals(v["maxGainDb"])), json.dumps(v["maxGainDb"])[:200])
-        glog2 = page.evaluate(f"""async () => {{ const g = {R.CTX}.services.audio?.adapter?.raw?.governor; return g ? g.log.filter((e) => /refused/.test(e.type)).map((e) => JSON.stringify(e).slice(0, 200)) : []; }}""")
-        R.check("black box: no refusal at −35 (the BB-1 cap is respected, not hit)", not glog2, json.dumps(glog2)[:300])
+        # the D-065 black-box variant in its own session (her session must NOT be black box: no 'black-box-cap' above).
+        # Loopback: skipped (it opens sim devices by label); her session (P1–P3, design, export) is the loopback rehearsal.
+        if R.AUDIO != "loopback":
+            bb_rows, bb_take, bb_res = blackbox_flow(page)
+            print("INFO  black-box design:", json.dumps(bb_res)[:1200])
+            R.long_report(page, "whole run incl. the black-box session", gate=False)
+            R.check("black box: the design computed without error", bool(bb_res) and all(not v["error"] and v["status"] != "error" for v in bb_res.values()), json.dumps(bb_res)[:400])
+            for name, v in bb_res.items():
+                R.check(f"black box design {name}: cut-only", v["cutOnly"] is True and all(g <= 0 for g in _vals(v["maxGainDb"])), json.dumps(v["maxGainDb"])[:200])
+            glog2 = page.evaluate(f"""async () => {{ const g = {R.CTX}.services.audio?.adapter?.raw?.governor; return g ? g.log.filter((e) => /refused/.test(e.type)).map((e) => JSON.stringify(e).slice(0, 200)) : []; }}""")
+            R.check("black box: no refusal at −35 (the BB-1 cap is respected, not hit)", not glog2, json.dumps(glog2)[:300])
+        R.print_traces(warns)
         bad = [e for e in errors if "safety-unlock.json" not in e and "404" not in e]
         R.check("console: no errors besides the known 404s", not bad, " | ".join(bad[:3]))
         browser.close()

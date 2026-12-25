@@ -1872,6 +1872,8 @@ Critical and high defects block DoD.
 
 **Update (team lead):** not reproduced in 2 runs; likely the same long tasks as BUG-116 (a late-registered capture); confirmed once the harness logs the gap reason.
 
+**Cause found (worker-live, judged by the AE; via team-lead):** the gap reason string is 'capture overlap': Chrome re-ran `process()` for a quantum under audio-thread load, and the re-delivered copy had different samples, so the replay de-dup (E-17a) stopped the ladder. This supersedes the 'registered late' suspect above. It is not loopback-only: on a real input the copy may differ too, so it is a live risk of a spurious stop (not a safety risk; it fails closed). **Fix (worker-engine, in its one change set):** the ladder drops the second copy and continues; measurements keep stopping (E-93 later). worker-live's loopback replay (`d684a85`) is held, so the gate keeps exercising the live case.
+
 ## BUG-116: In the loopback S2 run, position P1 was stopped by gate-heartbeat-missed; the sim runs show main-thread tasks of 232 and 237 ms at the measurement start (BUG-095 class) (2026-12-25)
 
 **Severity:** high (a measurement is stopped by the heartbeat watchdog in the sim at load 8 to 11; gate before the next owner build; same class as BUG-095)
@@ -1888,3 +1890,61 @@ Critical and high defects block DoD.
 **Tests:** the S2 sim rehearsal passes on the fixed hash with the longest main-thread task below the limit; a unit test of the slicing; the long-task log in the gate report.
 
 **Cause named (worker-live's CPU profile on main `0b70554`, under normal load; via team-lead):** `SafetyGovernor.check` (`adapter.js:933`) inside `play()` (`webaudio.js:329`) does a synchronous full-buffer ramp plus peak/RMS scan: 244 ms at the measurement start and 120 to 158 ms per ladder step. It is a live risk, not only a gate artefact. **Fix (worker-engine, in its one change set):** the check stays complete; only where and when it runs changes (target: no main-thread task of 150 ms or more).
+
+## BUG-118: Pyflakes leftovers in older tests/e2e files, which the static tier does not catch (2026-12-25)
+
+**Severity:** low
+**Status:** open (low priority; the number 117 is skipped on purpose: it was withdrawn)
+**Found in:** `tests/e2e/live_checks.py:142` (an f-string without placeholders); `monitor_checks.py:16` (an unused `json` import) and `:339` (an unused `idle`); `routing_checks.py:11` (an unused `time` import); `verify_flow.py:13` (an unused `time` import) and `:118`, `:203` (unused `played`, `dpage`)
+**Found by:** quality-engineer (via team-lead)
+**Owner:** quality-engineer
+
+**Description:** the static tier does not run pyflakes on the older e2e files; these leftovers show up when it is run by hand.
+
+**Expected:** the leftovers are removed; consider running pyflakes in the static tier so new ones are caught (a proposal to the QE, not a requirement).
+
+## BUG-119: With E2E_TOPOLOGY, clean_gate's screenshots overwrite the owner-topology run's (same E2E_HASH folder) (2026-12-25)
+
+**Severity:** low
+**Status:** fixed by the QE in `805157e` (landing on main as `c193645`): the screenshot folders are now `<app-hash>-<topology name>`; verification: the next gate run with `E2E_TOPOLOGY`
+**Found in:** the QE harness, `clean_gate` with `E2E_TOPOLOGY` set
+**Found by:** quality-engineer (via team-lead)
+**Owner:** quality-engineer
+
+**Description:** the screenshots of a run with `E2E_TOPOLOGY` go into the same `E2E_HASH` folder as the owner-topology run and overwrite its files.
+
+**Expected:** the screenshots get a topology suffix, so no run overwrites another run's evidence (the team lead's screenshot check of the owner build depends on them).
+
+## BUG-120: Ladder: after the first channel's early-stop hold, the next channel's ramp does not rise on the WebAudio path (2026-12-25)
+
+**Severity:** high (likely the "second speaker" live bug: the level search stops working on the second speaker; gate before the next owner build)
+**Status:** open
+**Found in:** the loopback (real WebAudio path) ladder, main `c193645` (CI gate run 51823638788 plus 3 local runs; dump `/tmp/worker-live/ladder-loop.json`); suspect: the HOLD-1 hold state (`webaudio-chunk.js` `applyHold` / `pb.holdAt`)
+**Affects:** US-001, US-005 (the ladder over all speakers); README "Status" (the known second-speaker problem)
+**Found by:** worker-live (via team-lead)
+**Owner:** worker-engine (in its one change set)
+
+**Description:** the first channel (Tops L in the fixture topology) early-stops at -50 dBFS (margin 33.7 dB) and is confirmed. The second channel (Tops R) starts 2.3 dB below L at -50 (in-band -53.0), yet at the -35 top its coherent level at the mic is still about -53 dBFS (margin 31.3 dB), so the verdict is 'chain-too-quiet' ("the level rise could not be checked even once", slopePassed null). The room is not the cause: a probe puts the per-channel levels within 3 dB. The sim cannot show it, because there R early-stops too. Hypothesis: the HOLD-1 hold state (`applyHold` / `pb.holdAt` in `webaudio-chunk.js`) carries into the next program's envelope, so the second channel's ramp never rises on the real WebAudio path.
+
+**Expected:** the second and every later channel's ramp rises like the first one's; each channel's program starts with a clean envelope.
+
+**Tests:** a loopback ladder over at least two channels where the first early-stops (the case above) and the second reaches its own stop or the top with a checked slope; a unit test of the envelope reset between programs in the chunk player; the gate's S1 run on the fixed hash.
+
+## BUG-121: The black-box speaker checks fail for a normal undescribed rig in a normal noisy room ('hf-only-unverified', sub identity) (2026-12-25)
+
+**Severity:** medium-high (undescribed black-box outputs, the D-065 default, cannot pass the ladder's black-box checks in a normal noisy room; her rig is described, so it does not gate her build; D-060/D-062: it must work in a normal noisy room)
+**Status:** open. Gate before einmessen is offered to anyone with undescribed speakers; NOT a gate for her next build (her rig is described, so the black-box checks do not run for her). Nothing is built before the AD's OK; for 2b not before the owner's answer
+**Found in:** the black-box checks in the ladder (BB-2 HF-only check, the sub identity check) in the sim room 'living-room-noisy'
+**Affects:** US-025 (black-box default), US-014 (room-noise robustness); D-060, D-062, D-065
+**Found by:** audio-engineer (via the AE's message; the team lead has the details)
+**Owner:** worker-engine, the AD reviews; the NEXT change set, with the D-064 overrides, not the current one (team lead, 2026-12-25)
+
+**Description:** both checks require detecting a band that the room's noise legitimately hides, so for a normal undescribed rig in a normal noisy room they fail: 'hf-only-unverified' and the sub identity check.
+
+**Fix (AE's verdict, via team-lead):**
+1. The sub identity check fails when the 1 to 4 kHz band is absent; fix: an absent band counts at its detection limit (an upper bound): method only.
+2. (a) The HF-only check's M band (200 to 500 Hz) is detected too late before the -40 dBFS deadline; fix: a longer M correlation window from -45 dBFS: method only. (b) Move the deadline (to the -35 dBFS cap with a hold) only if (a) is not enough, and then as an owner question; it changes a safety condition, so the AD and the owner first, nothing built before.
+
+**Acceptance (AE):** in 'living-room-noisy', a black-box full-range output and a black-box sub output confirm; a bare tweeter and a main on a sub output still stop.
+
+**Tests:** the black-box checks pass in 'living-room-noisy' and other normal noisy sim rooms, and still stop for a real tweeter (the sim's bare-tweeter fixture); the AD's conditions are written as tests.
