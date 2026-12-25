@@ -43,7 +43,7 @@
 .cal-plot .plot-host { min-height: 120px; }
 .level-checks { display: flex; flex-direction: column; gap: 6px; margin-bottom: var(--sp-3); align-items: flex-start; }
 .lc-row { display: flex; align-items: center; gap: var(--sp-2); }
-.lc-row .chip { min-width: 40px; justify-content: center; }
+.lc-row .chip { min-width: 40px; justify-content: center; flex: none; }   /* never squeezed: a narrow panel clipped "Main L" to "ain L" */
 
 /* mic meter (ux-spec §1.5) */
 .meter-wrap { display: flex; flex-direction: column; gap: 4px; }
