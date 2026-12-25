@@ -1711,3 +1711,17 @@ Critical and high defects block DoD.
 **Description:** After the E-80 fix (BUG-101, verified live on 4ae5c87) the Z reading is about 6 dB too low against REW. BUG-086's "REW reads about 4 dB above" was the pre-fix state. The weighting of the 0.1 dB agreement in the live check was not stated by the owner.
 
 **Spec E-61d (AE, `lane/spec` `c4e1d6b`):** A matches, Z reads about 6 dB low against REW; the cause sits below about 100 Hz: our 10 Hz high-pass, the +/-12 dB calibration clamp, or the hold below the calibration file's range. Target: LZ equals REW within 0.5 dB. The variant is decided by worker-design's comparison rig (the AE sent worker-design the exact measurement list: rate, decay slopes and lags, Z variants against REW, a 1 Hz to 20 kHz spectrum; the AE reviews its final hash); the implementer comes after the rig data. All causes stay hypotheses until then.
+
+## BUG-107: A STOP pressed between Start and beginExternal does not cancel the ladder start; the ladder plays afterwards (2026-12-25)
+
+**Severity:** medium (a safety-relevant STOP gap, in a short window)
+**Status:** open (gate: fixed before the next owner build)
+**Found in:** `src/ui/services/ladder.js`: `runOnce` awaits `getEngine` after Start; a STOP in that window is not seen
+**Affects:** US-001, US-002 (STOP must always work; D-051); related to BUG-102 (its join guard itself is fine)
+**Found by:** Advocatus Diaboli, on main `1538747` (sent to worker-ui, the owner, via the change manager)
+**Owner:** worker-ui
+
+**Description:** The BUG-102 join guard is fine. But a STOP pressed between Start and `beginExternal`, while `runOnce` awaits `getEngine`, does not cancel the start, so the ladder plays afterwards.
+
+**Fix:** a pending-abort hook before the first await, plus a test.
+
