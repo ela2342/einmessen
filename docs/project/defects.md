@@ -13,7 +13,7 @@ Critical and high defects block DoD.
 **Found by:** Advocatus Diaboli, review of the engine safety path (`docs/challenges.md` section 12, SP-1)
 **Owner:** worker-engine
 
-**Description:** `governor.policy` is writable and `createSafetyPolicy()` is exported, so any module or console code can set a policy with arbitrary device and channels (e.g. directly to the USBStreamer, bypassing REAPER's gain staging), contradicting D-011/D-014. Demanded: do not export `createSafetyPolicy` to the browser (Node-only factory), private `#policy` with getter only and a frozen instance, adapter remembers the policy at `open()` and refuses `play()` on mismatch, plus a test. Residual risk (hand-written console code can create its own AudioContext) to be documented; during live tests `browser_evaluate` is read-only.
+**Description:** `governor.policy` is writable and `createSafetyPolicy()` is exported, so any module or console code can set a policy with arbitrary device and channels (e.g. directly to the the audio interface, bypassing REAPER's gain staging), contradicting D-011/D-014. Demanded: do not export `createSafetyPolicy` to the browser (Node-only factory), private `#policy` with getter only and a frozen instance, adapter remembers the policy at `open()` and refuses `play()` on mismatch, plus a test. Residual risk (hand-written console code can create its own AudioContext) to be documented; during live tests `browser_evaluate` is read-only.
 
 **Root cause:** see challenges.md section 12 SP-1.
 
@@ -78,7 +78,7 @@ Critical and high defects block DoD.
 
 **Verified:** AD re-review "SP-1..SP-6 fixed and checked" (challenges.md section 15). QE Q-POLICY tests `tests/sim/safety-attacks.test.js` + `tests/sim/safety-live-page.test.js` (green; SP-1 setter/test-only/forged policy, SP-2 provenance/sine/single-sample, SP-3 fades/playFrames/periodSamples, D-026 labels/channel count).
 
-## BUG-005: SP-5: output device match too broad (exact name '^BlackHole 16ch$') (2026-12-22)
+## BUG-005: SP-5: output device match too broad (the exact virtual-device label is required) (2026-12-22)
 
 **Severity:** medium
 **Status:** verified
@@ -87,7 +87,7 @@ Critical and high defects block DoD.
 **Found by:** Advocatus Diaboli, review of the engine safety path (`docs/challenges.md` section 12, SP-5)
 **Owner:** worker-engine
 
-**Description:** The pattern `'^BlackHole'` also matches 'BlackHole 2ch' and user-named aggregate/multi-output devices that could route directly into the interface. Demanded: strict policy `^BlackHole 16ch$` (D-007).
+**Description:** The pattern `'^<virtual-device-prefix>'` also matches '<other virtual device>' and user-named aggregate/multi-output devices that could route directly into the interface. Demanded: a strict policy matching the exact virtual-device label (D-007).
 
 **Root cause:** see challenges.md section 12 SP-5.
 
@@ -322,9 +322,9 @@ Critical and high defects block DoD.
 **Found by:** Advocatus Diaboli, review of E-14b (`docs/challenges.md` section 21, WD-2)
 **Owner:** worker-engine
 
-**Description:** `open()` without `inputId` takes the default input (silent input fallback, `deviceId: undefined`). With a loopback device (BlackHole) as the input, the "mic" sees the electrical loopback: the ladder passes (exactly +5 dB per step), rule (c) is perfectly predictable, so there is no acoustic protection and the measurement is worthless.
+**Description:** `open()` without `inputId` takes the default input (silent input fallback, `deviceId: undefined`). With a loopback device (the virtual audio device) as the input, the "mic" sees the electrical loopback: the ladder passes (exactly +5 dB per step), rule (c) is perfectly predictable, so there is no acoustic protection and the measurement is worthless.
 
-**Root cause:** the watchdog assumes "input = acoustic mic" and nothing checks it. AD demand: (a) `inputId` required, no default input; (b) strict policy: input label differs from the output label and does not match `/^BlackHole/` (owner setup: UMIK-1, as policy data, D-032); (c) ladder plausibility: ambient is not digital zero (`ambientMs > 0`) and above a minimum floor (AE value), otherwise `ladder-no-acoustic-input`.
+**Root cause:** the watchdog assumes "input = acoustic mic" and nothing checks it. AD demand: (a) `inputId` required, no default input; (b) strict policy: input label differs from the output label and does not match `/^<virtual-device-prefix>/` (owner setup: UMIK-1, as policy data, D-032); (c) ladder plausibility: ambient is not digital zero (`ambientMs > 0`) and above a minimum floor (AE value), otherwise `ladder-no-acoustic-input`.
 
 **Fix:** worker-engine (see commit history).
 
@@ -908,7 +908,7 @@ Critical and high defects block DoD.
 **Found by:** quality-engineer, live run 2026-12-23
 **Owner:** worker-ui (proposed), with the UX specialist and the AD consulted
 
-**Description:** The output device select pre-selects `outs[0]` without the user choosing. In the live run that was "Standard - MacBook speakers". In another device order it could be a direct interface such as the USBStreamer, which bypasses REAPER's attenuation.
+**Description:** The output device select pre-selects `outs[0]` without the user choosing. In the live run that was the laptop's built-in speakers. In another device order it could be a direct interface such as the the audio interface, which bypasses REAPER's attenuation.
 
 **Expected:** an explicit output choice, as WD-2 already requires for the mic (a placeholder, and Open audio disabled until a choice is made).
 
@@ -972,7 +972,7 @@ Critical and high defects block DoD.
 **Found by:** quality-engineer, live run 2026-12-23 evening (owner present, D-049/D-055)
 **Owner:** worker-engine
 
-**Description:** Attempt 3: Main L ramped to the -35 dBFS hold, then the ladder failed with `capture-gap: capture started late: first chunk at 244173952 > start 244173152`, i.e. the window's requested start was 800 frames (16.7 ms at 48 kHz) before the first delivered capture chunk. Real WebAudio adapter, BlackHole 16ch / UMIK-1, base latency 21.3 ms, output latency 43 ms. Not seen in the sim.
+**Description:** Attempt 3: Main L ramped to the -35 dBFS hold, then the ladder failed with `capture-gap: capture started late: first chunk at 244173952 > start 244173152`, i.e. the window's requested start was 800 frames (16.7 ms at 48 kHz) before the first delivered capture chunk. Real WebAudio adapter, the virtual audio device / UMIK-1, base latency 21.3 ms, output latency 43 ms. Not seen in the sim.
 
 **Expected:** hold windows scheduled at or after the capture's real start, or a defined tolerance, so a late first chunk never aborts a valid ladder.
 
@@ -1301,13 +1301,13 @@ Critical and high defects block DoD.
 **Found by:** the owner (via team-lead)
 **Owner:** the architect (design), then worker-engine
 
-**Description:** `safety-policy.js` hard-codes the owner's rig: `chainReferenceSha` 9062ec8a..., `chainReferenceGainDbByOut` 21.54 / 21.54 / 28.28 (D-057). That violates the rule that her rig is only the test profile (einmessen is universal, D-032). The owner's prompt, verbatim: "USBStreamer vs. Blackhole. That is a detail of my setup, einmessen shouldn't even know about that."
+**Description:** `safety-policy.js` hard-codes the owner's rig: `chainReferenceSha` (a fingerprint of the owner's chain), `chainReferenceGainDbByOut` (the owner's per-output reference gains) (D-057). That violates the rule that her rig is only the test profile (einmessen is universal, D-032). The owner's prompt, verbatim: "the audio interface vs. Blackhole. That is a detail of my setup, einmessen shouldn't even know about that."
 
 **Fix direction:** per-setup data (per output device and channel), with the trust model kept (architecture section 3.1).
 
 **Another leak (found by worker-design, via team-lead):** `src/contracts/golden/topology-owner.json` (the owner topology) is in `src/`, plus `owner_*` helper names in `tests/py/unit/test_design_topology.py`. worker-design moves it to `tests/fixtures/rew-reference-topology.json` with neutral names (lane: design; worker-engine reviews).
 
-**More leaks (worker-design, via team-lead):** `src/contracts/golden/make-golden.mjs` generates the owner topology (rig values in `src/`); `predict-result-position.json` and `verify-comparison.json` carry `drv-tops-l` and `xo-200`; `docs/architecture.md` line 650 names `topology-owner.json`. **Direction:** the golden test vectors move to `tests/fixtures`, or use a neutral made-up topology (for example a 2.1 at 120 Hz), with nothing rig-specific under `src/`. **Owners:** worker-engine, after S2 part 1 (not tonight); the architect fixes architecture section 650; worker-design does the `topology-owner.json` move once the change manager has re-staged lane/design.
+**More leaks (worker-design, via team-lead):** `src/contracts/golden/make-golden.mjs` generates the owner topology (rig values in `src/`); `predict-result-position.json` and `verify-comparison.json` carry her tops' driver id and her crossover label; `docs/architecture.md` line 650 names `topology-owner.json`. **Direction:** the golden test vectors move to `tests/fixtures`, or use a neutral made-up topology (for example a 2.1 at 120 Hz), with nothing rig-specific under `src/`. **Owners:** worker-engine, after S2 part 1 (not tonight); the architect fixes architecture section 650; worker-design does the `topology-owner.json` move once the change manager has re-staged lane/design.
 
 **Open part (deferred by worker-engine):** the owner's mic sensitivity value in `tests/unit/engine/spl.test.js` and `tests/unit/ui/spl.test.js` must be neutralised before the repo goes public.
 **Ruling (team-lead, to the QE):** the committed rig-leak check must be structural, not a list of her values; an optional deny-list lives in an uncommitted local file.

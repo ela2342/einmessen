@@ -139,7 +139,7 @@ Rule: every new owner decision gets its story in the same step it is recorded (s
 4. D-015 review; UX-1 to UX-5; US-013 priority; where bug reports go.
 5. D-046: how presence is established for live Verify.
 6. D-052 and D-053: the REW SPL cross-check in S3 (answered: REW may be used; agents read only, the owner operates it). Corrected: the owner has a second UNCALIBRATED mic, which is exactly the device US-016 calibrates against the calibrated UMIK-1 (the reference); the mic-vs-mic run is live in S3. Open: the second mic's type and connection (USB vs analog via an interface; the calibration is bound to the input gain).
-7. The audio interface's reference level (+16 or +18 dBu), the ReaEQ in "Main Mix" and the routing matrix.
+7. The audio interface's reference level (+16 or +18 dBu), the ReaEQ in the main-mix track and the routing matrix.
 
 ## Risks (said early, on purpose)
 
