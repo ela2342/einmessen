@@ -1081,8 +1081,14 @@ export class SafetyGovernor {
     const outs = Object.keys(levels).map(Number);
     const Sprog = db10(outs.reduce((a, o) => a + Math.pow(10, levels[o] / 10), 0));
     const strict = Math.min(0, RAMP_FLOOR_DBFS - Sprog);
-    if (this.#strictRamp) return strict;
     const c = ctx?.confirmed;
+    // owner (2026-12-25): "That slow ramp is fine for the initial level finding. It is not needed for the measurement." After
+    // a confirmed ladder (its RUN handle: measurement, verify, live TF) a program starts at its level with the normal fade, in
+    // every ramp mode, if each output plays at ≤ its confirmed level (single, or a confirmed set's level); the ladder's own
+    // programs (step handles) and anything without a confirmed ladder keep the ramp
+    if (c?.kind === 'run' && outs.length && outs.every((o) => (typeof c.singles?.[o] === 'number' && levels[o] <= c.singles[o] + 1e-9)
+      || (c.sets ?? []).some((st) => typeof st.levels?.[o] === 'number' && levels[o] <= st.levels[o] + 1e-9))) return 0;
+    if (this.#strictRamp) return strict;
     if (!c || typeof c !== 'object') return strict;
     const set = (c.sets ?? []).find((st) => outs.every((o) => typeof st.levels?.[o] === 'number' && st.levels[o] >= levels[o] - 1e-9));
     if (set) return 0;

@@ -934,7 +934,7 @@ export function ladderConfirmation(handle, adapter) {
   const singles = {};
   for (const [out, c] of Object.entries(src?.channels ?? {})) if (typeof c.confirmedDbfs === 'number') singles[out] = c.confirmedDbfs;
   const sets = (src?.sets ?? []).map((st) => Object.freeze({ outs: Object.freeze([...st.outs]), levels: Object.freeze({ ...st.levels }) }));
-  return Object.freeze({ singles: Object.freeze(singles), sets: Object.freeze(sets) });
+  return Object.freeze({ kind: d.kind, singles: Object.freeze(singles), sets: Object.freeze(sets) });   // kind: 'run' (a finished ladder) | 'step' (one of its own programs)
 }
 
 /** Expected broadband mic level of channel c at level L from its ladder data (AE formula, ambient-subtracted P_c). */
