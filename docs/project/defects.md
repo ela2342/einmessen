@@ -1600,7 +1600,7 @@ Critical and high defects block DoD.
 ## BUG-100: The SPL meter's weighting cannot be switched to Z or C: the control is not visible (2026-12-25)
 
 **Severity:** medium
-**Status:** open (after the live session)
+**Status:** fixed for the full dock (`ee3475f`); incomplete for the compact dock strip, see BUG-111 (open)
 **Found in:** the SPL meter (the monitor dock and dashboard SLM)
 **Affects:** US-002 (D-042 SPL meter), US-010 (SPL tile: weighting A/C/Z and time F/S), US-015
 **Found by:** the owner, live (via team-lead): she could not compare dB(Z) with REW
