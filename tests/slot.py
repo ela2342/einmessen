@@ -11,7 +11,7 @@ only if the owner is still us. Name: $EINMESSEN_AGENT, else $USER.
 """
 import fcntl, os, signal, subprocess, sys, time
 
-SLOTS = [f"/tmp/einmessen-test-slot.{i}" for i in (1, 2)]
+SLOTS = [f"{os.environ.get('EINMESSEN_SLOT_PREFIX', '/tmp/einmessen-test-slot')}.{i}" for i in (1, 2)]   # prefix override only for self-tests
 TIERS = os.environ.get("EINMESSEN_TIERS_LOCK", "/tmp/einmessen-tiers.lock")   # override only for self-tests
 POLL_S = 2.0
 NAME = os.environ.get("EINMESSEN_AGENT") or os.environ.get("USER") or "unknown"
