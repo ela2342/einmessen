@@ -2237,6 +2237,8 @@ checks that don't depend on a rig stay: an explicit sinkId, no default device, t
   (D-068); a route pin for real-sound agent runs would be set up with her first, outside product code.
 - **Migration:** she enters her chain gains once in Speakers & routing (agents never enter or confirm a chain gain).
   Until she does, her drivers with confirmed power data are refused (SG-6).
+- **Session import:** `outChainGainDb` is kept on import; since import strips the power confirmations (IC-1), an imported
+  gain binds only after the user's own power confirmation on this setup.
 - **Sim and mock:** neutral labels ("Sim output (16 ch)", "Mock interface", "Mock loopback").
 - **What counts as rig data (ruling 2026-12-25):** *her units and her choices* — device labels, the mic serial and her mic's
   sensitivity/gain values, speaker/group names, her crossover/HP/protection/roll-off values, amp/DAC models. A **product
