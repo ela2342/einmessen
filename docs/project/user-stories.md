@@ -926,3 +926,32 @@ Owner (verbatim): "Can we build a gh action that build the SPA and publishes it 
 - [ ] Statically validated (lint, types, syntax)
 - [ ] Tested (unit, integration, E2E per project), by the branch owner on a clean detached checkout of a committed hash (`tests/test_hash.sh`), the report naming the hash; before main the branch merges main and that exact hash is tested again; the change manager only checks the report and fast-forwards main (`--ff-only`); workers commit and merge main into their own lane themselves, in their own worktree only; tests in proportion to the change (docs-only: none; a small code change: static plus the touched area's tests; full tiers only for engine/safety lanes and owner builds; the worker names what was run, the reviewer checks the fit; full tiers run asynchronously in CI or on the owner's request, never as a merge gate; a green CI run on a pushed lane hash counts as that lane's test report; reviewers run no tests: they check the evidence on that hash and name missing tests; fixing failures from a full run: iterate on each fix with only that one test, then one final full pass)
 - [ ] Deployed and verified: not applicable (deploy-verify disabled)
+
+## US-031: A Z-weighting variant switch: IEC Z (10 Hz to 20 kHz) by default, plus a REW-compatible wide-band Z
+
+**As** an audio engineer comparing einmessen with REW,
+**I want** to switch the dB(Z) reading between the IEC Z and a REW-compatible wide-band Z,
+**so that** I can match REW's numbers when I need to, and still have the standard IEC reading by default.
+
+Owner (2026-12-25, on the explanation of BUG-106): "Ok, this is a good explanation. A way to switch between IEC and REW would probably help. IEC is the default, of course."
+
+**Status:** selected (owner decision; not on the critical path to the owner's measurement build)
+**Depends on:** US-015 / US-028 (dB SPL readings and the cal), engine-spec E-61a, E-61d
+**Blocks:** BUG-106 closes with it
+**Decisions:** the owner's answer above (BUG-106, a definition difference confirmed live: REW's Z also counts energy below 10 Hz)
+**Links:** BUG-106; engine-spec E-61d; the SLM comparison rig (`lane/slm-rig`)
+**Roadmap:** after the critical path; `lane/z-variant` (worker-design); worker-ui after engine-fix lands if the files overlap
+**Owners:** the audio engineer (E-61d, reviews the method), worker-design (the engine part, `lane/z-variant`), the UX specialist (the texts, reviews them), worker-ui (the UI)
+
+**Acceptance criteria:**
+- [ ] A visible control switches the dB(Z) variant; the default is the IEC Z (10 Hz to 20 kHz), labelled "Z (10 Hz-20 kHz)"
+- [ ] The wide-band variant is REW-compatible: the full mic calibration plus a first-order high-pass at about 2 Hz (the fit on the rig data: 2.02 Hz); it is labelled so that nobody mistakes it for the IEC reading ("Z, wide band, like REW")
+- [ ] Both variants, with the SLM rig on the same input, agree with their references: the IEC Z with the independent IEC reference, the wide-band Z with REW's Z within 0.5 dB on the rig data
+- [ ] The choice does not change any safety limit (all limits stay in dBFS) and is remembered like the other display choices
+- [ ] Texts explain, for a smart 18-year-old, why the two readings differ (energy below 10 Hz) and what each one is for
+
+**DoD:**
+- [ ] Code written
+- [ ] Statically validated (lint, types, syntax)
+- [ ] Tested (unit, integration, E2E per project), by the branch owner on a clean detached checkout of a committed hash (`tests/test_hash.sh`), the report naming the hash; before main the branch merges main and that exact hash is tested again; the change manager only checks the report and fast-forwards main (`--ff-only`); workers commit and merge main into their own lane themselves, in their own worktree only; tests in proportion to the change (docs-only: none; a small code change: static plus the touched area's tests; full tiers only for engine/safety lanes and owner builds; the worker names what was run, the reviewer checks the fit; full tiers run asynchronously in CI or on the owner's request, never as a merge gate; a green CI run on a pushed lane hash counts as that lane's test report; reviewers run no tests: they check the evidence on that hash and name missing tests; fixing failures from a full run: iterate on each fix with only that one test, then one final full pass)
+- [ ] Deployed and verified: not applicable (deploy-verify disabled)
