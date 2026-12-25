@@ -58,6 +58,7 @@ test('ux-spec v1.172: Z wide figures and units get generated tooltips', async ()
   const { slmFigureTip, levelUnitTip } = await import('../../../src/ui/tips-gen.js');
   assert.match(slmFigureTip('LZwS').short, /^LZwS: sound Level, Z-weighted, wide \(unweighted from about 2 Hz, like REW\), Slow/);
   assert.ok(slmFigureTip('LZweq'));
-  assert.match(levelUnitTip('≈ dB(Z wide)').short, /Z wide: from about 2 Hz, like REW/);
+  assert.match(levelUnitTip('≈ dB(Z wide)').short, /Z-weighted, wide \(unweighted from about 2 Hz, like REW\)/);
+  assert.doesNotMatch(levelUnitTip('≈ dB(Z wide)').short, /\) \(/, 'no two bracket pairs in a row');
   assert.match(levelUnitTip('dBFS(Z wide)').short, /Z wide/);
 });

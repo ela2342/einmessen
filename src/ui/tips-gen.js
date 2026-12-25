@@ -39,7 +39,7 @@ export function levelUnitTip(label) {
   if (!m) return null;
   const [, approx, unit, w, wide, rms1, spl, rms2] = m;
   const parts = [unit === 'dBFS' ? 'decibels relative to digital Full Scale (0 = the maximum, values are negative)' : 'decibels of sound pressure, relative to 20 µPa'];
-  if (w) parts.push(wide ? `${W[w].word} (Z wide: from about 2 Hz, like REW)` : W[w].word);
+  if (w) parts.push(wide ? W.Zw.word : W[w].word);   // UX review: the same words as the figure tip
   if (rms1 || rms2) parts.push('RMS = root-mean-square (the average power)');
   if (approx) parts.push('≈ = estimated from the mic calibration file');
   const why = unit === 'dBFS'
