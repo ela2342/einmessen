@@ -534,7 +534,7 @@ export function Dock() {
             disabled=${adapterKind === 'off' ? 'Audio is off. Reload the page with ?audio=sim (simulated room) or ?audio=live (real devices) to enable it.' : adapterKind === 'engine-error' ? 'The measurement engine failed to load: reload with the cache cleared.' : false}
             onClick=${() => { location.hash = '#/setup'; }}>Open audio</${Button}></div>`}</div>
         ${ctx ? html`<div class="context-lane"><${PlotStack} panels=${panels} xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${!!(ctx && ctx.live)} heading="Context lane" /></div>` : null}
-      </div>` : html`<div class="live-lane strip dim small" data-testid="dock-strip-hint" title=${open ? "Strip size: the spectrum is hidden. \\ or ▔ shows it." : "Audio not open — SPL and spectrum appear here."}>${open ? html`Strip size: the spectrum is hidden. <kbd>\\</kbd> or ▔ shows it.` : 'Audio not open — SPL and spectrum appear here.'}</div>`}
+      </div>` : html`<div class="live-lane strip dim small" data-testid="dock-strip-hint" data-tip="ctl.dock-size" tabindex="0" data-tip-value=${open ? "Strip size: the spectrum is hidden. \\ or ▔ shows it." : "Audio not open — SPL and spectrum appear here."}>${open ? html`Strip size: the spectrum is hidden. <kbd>\\</kbd> or ▔ shows it.` : 'Audio not open — SPL and spectrum appear here.'}</div>`}
     </div>
   </section>`;
 }
