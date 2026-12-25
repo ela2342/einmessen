@@ -19,7 +19,7 @@ test('webaudio.js: destination only in the non-loopback branch; loopback context
   const connects = [...c.matchAll(/\.connect\(ctx\.destination\)/g)];
   assert.equal(connects.length, 1, 'exactly one connection to destination');
   assert.match(c, /if \(LOOPBACK\) gate\.connect\(room\.input\);\s*else gate\.connect\(ctx\.destination\);/);
-  assert.match(c, /sinkId: LOOPBACK \? \{ type: 'none' \} : outputId/);
+  assert.match(c, /sinkId: LOOPBACK \? \{ type: 'none' \} : out\.id/);   // D-068: the chosen device (an OS-default alias resolved)
   assert.match(c, /if \(LOOPBACK && ctx\.sinkId\?\.type !== 'none'\) throw/);
   assert.match(c, /if \(LOOPBACK && !isLoopbackPolicy\(policy\)\) throw new SafetyError\('policy-not-loopback'/);
   assert.match(c, /if \(!LOOPBACK && !isDeployablePolicy\(policy\)\) throw new SafetyError\('policy-not-deployable'/);

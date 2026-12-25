@@ -191,7 +191,7 @@ export function createWebAudioAdapter(opts = {}) {
         if (!out) throw new SafetyError('sink-not-verified', 'output device not found (no fallback)');
         // D-068: any output device the browser offers (no name rule); it must be chosen explicitly and verified as the sink
         // loopback: no device rate exists → the policy's first rate unless a rate was requested
-        if (LOOPBACK && sampleRate === 'device') sampleRate = policy.sampleRates[0];
+        if (LOOPBACK && sampleRate === 'device') sampleRate = policy.sampleRates.includes(48000) ? 48000 : policy.sampleRates[0];   // D-068: all rates allowed → 48 kHz
         try { ctx = new AudioContext({ ...(sampleRate === 'device' ? {} : { sampleRate }), latencyHint: 'playback', sinkId: LOOPBACK ? { type: 'none' } : out.id }); }
         catch (e) { throw new SafetyError('sink-not-verified', `AudioContext with sinkId failed (${e.message}); refusing (no fallback)`); }
         if (LOOPBACK && ctx.sinkId?.type !== 'none') throw new SafetyError('sink-not-verified', 'loopback: the context does not report sinkId { type: "none" }; refusing');
