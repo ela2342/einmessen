@@ -17,8 +17,9 @@ import { armQe } from '../lib/topology.js';
 
 const FS = 48000, TONIGHT = -30;
 const client = createEngineClient({ mode: 'inline' });
-// a synthetic, plausible UMIK-style cal (fixture, NOT the owner's file): Sens Factor −1.4 dB, flat, 18 dB gain → E-80 offset ≈ 116.4
-const CAL_TEXT = '"Sens Factor =-1.4dB, SERNO: 0000001"\n' + [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000].map((f) => `${f} ${f === 1000 ? 0 : 0.1}`).join('\n');
+// a synthetic, plausible UMIK-2-style cal (fixture, NOT the owner's file): Sens Factor −1.4 dB, flat, AGain 18 dB in the header
+// → E-80 v1.110 'provisional', offset ≈ 125.4 (BUG-101: without AGain a cal is 'unsupported-gain' and the ladder runs relative)
+const CAL_TEXT = '"Sens Factor =-1.4dB, AGain =18dB, SERNO: 0000001"\n' + [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000].map((f) => `${f} ${f === 1000 ? 0 : 0.1}`).join('\n');
 const plausibleCal = async () => ({ ...parseMicCal(CAL_TEXT, '0000001.txt'), id: 'qe-cal', text: CAL_TEXT, sha256: await sha256Hex(CAL_TEXT) });
 const INPUT_LABEL = 'Sim mic  Gain: 18dB';
 
