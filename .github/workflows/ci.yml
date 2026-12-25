@@ -4,9 +4,7 @@
 name: ci
 
 on:
-  push:
-    branches: ['**']
-  workflow_dispatch:
+  workflow_dispatch:                 # manual only until the hanging run is fixed (owner 2026-12-25); then push: '**' again
 
 permissions:
   contents: read

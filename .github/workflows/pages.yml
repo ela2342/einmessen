@@ -1,6 +1,8 @@
-# Publish the SPA on GitHub Pages (https://ela2342.github.io/einmessen/). Tests first; deploy only if they pass.
+# Publish the SPA on GitHub Pages (https://ela2342.github.io/einmessen/). For now WITHOUT a test gate (owner override
+# 2026-12-25: ship Pages, re-enable the tests once CI is fixed; the gate comes back then).
 # Pyodide is baked in (src/design/tools/fetch-pyodide.sh, pinned by the committed manifest): the published page
-# loads nothing from another origin, and its service worker (generated here) makes it work offline.
+# loads nothing from another origin. The offline service worker is NOT
+# generated yet (AD SW-1: no SW on loopback origins comes first).
 name: pages
 
 on:
@@ -16,19 +18,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - name: Tests (static, unit, sim)
-        run: node tests/run.js static unit sim
-
   build:
-    needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
