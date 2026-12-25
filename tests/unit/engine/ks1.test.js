@@ -24,16 +24,33 @@ test('KS-1: a user STOP or a real watchdog trip clears the attestation even if a
   g = rig(); g.disarm('stop'); assert.equal(g.sequenceAttestation, null, 'a plain disarm');
 });
 
-test("KS-1: disarm('watchdog-checks-stalled') keeps it, with the stop/clear calls of that same event; any later STOP clears it", async () => {
+test("KS-1 (the real order): stall → disarm → engine stopAll → the UI's bare stopAll later → re-arm → covered; after re-arm a STOP clears it", async () => {
   assert.equal(STALL_DISARM_REASON, 'watchdog-checks-stalled');
   const g = rig();
   g.disarm(STALL_DISARM_REASON);
-  g.clearChainAttestation('stop');                                      // the adapter's 'disarmed' listener → stopAll, same task
-  assert.ok(g.sequenceAttestation, 'kept through the stall event');
-  assert.equal(g.armed, false, 'latched');
+  g.clearChainAttestation('stop');                                      // the engine's own stopAll in the trip handler
   await tick();
-  g.arm('k', { topology: simpleTopology() });                           // re-arming is the one click
+  g.clearChainAttestation('stop');                                      // the UI's bare stopAll('watchdog'), a later task
+  g.clearChainAttestation('stop');                                      // a user STOP while nothing plays
+  assert.ok(g.sequenceAttestation, 'kept while the stall latch is set');
+  assert.equal(g.armed, false, 'latched');
+  g.arm('k', { topology: simpleTopology() });                           // re-arming is the one click; it ends the latch
   assert.equal(g.sequenceCovers([0]), true, 'the repeated step needs no new attestation');
-  g.clearChainAttestation('stop');                                      // a later user STOP
-  assert.equal(g.sequenceAttestation, null, 'a later STOP clears it (N3)');
+  g.clearChainAttestation('stop');
+  assert.equal(g.sequenceAttestation, null, 'after re-arm a STOP clears it (N3)');
+});
+
+test('KS-1: while latched, a clear for another reason (device loss, topology change, gain-changed, another trip) clears it and ends the latch', async () => {
+  for (const act of [(g) => g.disarm('device-lost'), (g) => g.clearChainAttestation('topology'), (g) => g.endSequenceAttestation('gain-changed'), (g) => g.disarm('watchdog-mic-rms-abs')]) {
+    const g = rig();
+    g.disarm(STALL_DISARM_REASON);
+    act(g);
+    assert.equal(g.sequenceAttestation, null, String(act));
+  }
+});
+
+test("KS-1: a 'mic-rms-abs' trip clears the sequence whatever stopAll calls follow", async () => {
+  const g = rig();
+  g.disarm('watchdog-mic-rms-abs'); g.clearChainAttestation('stop'); await tick(); g.clearChainAttestation('stop');
+  assert.equal(g.sequenceAttestation, null);
 });

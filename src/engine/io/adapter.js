@@ -370,8 +370,8 @@ export class SafetyGovernor {
   #policy; #armedKey = null; #listeners = new Set(); #log = []; #issued = new WeakSet();
   #identityFn = null; #armedIdentity = null;
   #micTightenDb = 0;   // E-93 (AE v1.90, AD MP-2/MP-3): the session's watchdog (a)/(b) tightening, set by the ladder's mic check, only up
-  #micRmsFloorDbfs = null;
-  #stallLatch = false;   // AD KS-1: set by disarm('watchdog-checks-stalled') for the rest of that task only   // E-93 v1.111 (AD §111 BS-1): the SPL-derived (b) floor for this audio session, only down
+  #micRmsFloorDbfs = null;   // E-93 v1.111 (AD §111 BS-1): the SPL-derived (b) floor for this audio session, only down
+  #stallLatch = false;   // AD KS-1: set by disarm('watchdog-checks-stalled'); held until the next arm() or a clear for another reason
   // IC-2/IC-4: #identityFn = the adapter's output identity { deviceId, label } (never caller data)
   #topo = null; #topoHash = null; #minHp = null; #busy = new Set(); #feedMap = null;   // RT-1: private frozen topology + per-output minimum HP
   #strictRamp = true;                                                  // AD ST-2: ON for every arming; off only via arm(…, { strictRamp: false })
@@ -432,6 +432,7 @@ export class SafetyGovernor {
    * new session token → ladders and continuation handles stale). Without a topology: legacy rules.
    */
   arm(deviceKey, { topology, strictRamp } = {}) {
+    this.#stallLatch = false;                                           // AD KS-1: re-arming ends the stall latch (the attestation stays)
     if (typeof deviceKey !== 'string' || !deviceKey) throw new SafetyError('arm', 'arm(deviceKey) needs the device key');
     if (strictRamp !== undefined && typeof strictRamp !== 'boolean') throw new SafetyError('arm', 'arm: strictRamp must be a boolean (default true)');
     // AD TG-1 (§28): no legacy bypass — arming always needs the topology (the UI always has one; legacy channel setups
@@ -674,9 +675,12 @@ export class SafetyGovernor {
   /** STOP / disarm / device or topology change: every pending attestation is gone (consumed nonces stay consumed). */
   clearChainAttestation(reason = 'stop') {
     this.#att.operator = null; this.#att.file = null;
-    // AD EF-1 / KS-1: the latched 'checks-stalled' stop keeps the session attestation — decided HERE, never by a caller:
-    // only the clears that belong to that same stall event (the same task as its disarm) keep it
-    if (!this.#stallLatch) this.#clearSequence(reason);
+    // AD EF-1 / KS-1: the latched 'checks-stalled' stop keeps the session attestation — decided HERE, never by a caller.
+    // While the stall latch is set (until the next arm()), plain STOPs ('stop'/'disarm': the engine's, the UI's, a user
+    // STOP while nothing plays) keep it; a clear for any other reason (another trip, device/topology/input change, a
+    // refusal, gain-changed) clears it and the latch
+    if (this.#stallLatch && (reason === 'stop' || reason === 'disarm')) { /* kept */ }
+    else this.#clearSequence(reason);
     if (this.#att.followTimer) { clearInterval(this.#att.followTimer); this.#att.followTimer = null; }
     void reason;
   }
@@ -701,6 +705,7 @@ export class SafetyGovernor {
   }
   /** Ends a sequence attestation (any stop, failure, refusal, change): emits 'chain-attestation-cleared' { reason }. */
   #clearSequence(reason) {
+    this.#stallLatch = false;
     if (!this.#att.sequence) return;
     this.#att.sequence = null;
     this.#emit({ type: 'chain-attestation-cleared', kind: 'sequence', reason });
@@ -810,12 +815,13 @@ export class SafetyGovernor {
   /** Called by the UI after the before-any-sound checklist; deviceKey = hash(outputId, inputId, sinkId). */
   /**
    * AD EF-1 / KS-1: disarm('watchdog-checks-stalled') — the latched stop of a stalled check loop — keeps the owner's
-   * session attestation, and so do the stop/clear calls of that same event (same task: the adapter's trip handler and its
-   * 'disarmed' listener). Every other disarm, STOP, trip or change clears it as before (N3).
+   * session attestation and sets the stall latch: until the next arm(), plain STOPs ('stop' / a plain 'disarm') keep it
+   * too, in any order (the engine's stopAll, the UI's bare stopAll). A disarm or clear for any other reason (another trip,
+   * device loss, close, topology/input change, a refusal, gain-changed) clears it and ends the latch (N3).
    */
   disarm(reason = 'disarm') {
-    if (reason === STALL_DISARM_REASON && !this.#stallLatch) { this.#stallLatch = true; queueMicrotask(() => { this.#stallLatch = false; }); }
-    this.clearChainAttestation('disarm'); this.#strictRamp = true;
+    if (reason === STALL_DISARM_REASON) this.#stallLatch = true;
+    this.clearChainAttestation(reason === STALL_DISARM_REASON ? 'disarm' : reason); this.#strictRamp = true;   // another reason clears (and ends the latch)
     if (this.#armedKey !== null) { this.#armedKey = null; this.#emit({ type: 'disarmed', reason }); }
   }
 
