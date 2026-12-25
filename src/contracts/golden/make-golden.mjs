@@ -149,6 +149,17 @@ write('topology-example.json', EXAMPLE_TOPOLOGY);
     notes: [{ code: 'average-no-take', text: 'No design-input take at this position: deviations below 300 Hz are expected.' }] });
 }
 
+// --- PredictionMask (US-024 live monitor, architecture §13.5; worker-design's predictionMask): the example topology's ids
+{
+  const n = 8, f = Float32Array.from({ length: n }, (_, i) => 20 * 2 ** i), curve = (v) => new Float32Array(n).fill(v);
+  const excluded = [{ loHz: 60, hiHz: 70, reason: 'design-dip:drv-3' }, { loHz: 18, hiHz: 30, reason: 'position-null' }];
+  write('prediction-mask.json', { schemaVersion: 1, designVersion: 'golden', positionId: 'P1', measurementId: 'golden-m1', atMeasuredPosition: true,
+    grid: { f },
+    average: { bandHz: [35, 12000], statusBandHz: [35, 12000], excluded, predictedDb: curve(-1) },
+    inputs: { 'in-L': { bandHz: [35, 12000], excluded, predictedDb: curve(-1) }, 'in-R': { bandHz: [35, 12000], excluded: [], predictedDb: curve(-1.2) } },
+    notes: [] });
+}
+
 // --- VerifyComparison (US-012, architecture §13.5)
 {
   const n = 8, f = Float32Array.from({ length: n }, (_, i) => 20 * 2 ** i), curve = (v) => new Float32Array(n).fill(v);

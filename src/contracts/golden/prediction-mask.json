@@ -1,0 +1,71 @@
+{
+ "schemaVersion": 1,
+ "designVersion": "golden",
+ "positionId": "P1",
+ "measurementId": "golden-m1",
+ "atMeasuredPosition": true,
+ "grid": {
+  "f": {
+   "$f32": "AACgQQAAIEIAAKBCAAAgQwAAoEMAACBEAACgRAAAIEU="
+  }
+ },
+ "average": {
+  "bandHz": [
+   35,
+   12000
+  ],
+  "statusBandHz": [
+   35,
+   12000
+  ],
+  "excluded": [
+   {
+    "loHz": 60,
+    "hiHz": 70,
+    "reason": "design-dip:drv-3"
+   },
+   {
+    "loHz": 18,
+    "hiHz": 30,
+    "reason": "position-null"
+   }
+  ],
+  "predictedDb": {
+   "$f32": "AACAvwAAgL8AAIC/AACAvwAAgL8AAIC/AACAvwAAgL8="
+  }
+ },
+ "inputs": {
+  "in-L": {
+   "bandHz": [
+    35,
+    12000
+   ],
+   "excluded": [
+    {
+     "loHz": 60,
+     "hiHz": 70,
+     "reason": "design-dip:drv-3"
+    },
+    {
+     "loHz": 18,
+     "hiHz": 30,
+     "reason": "position-null"
+    }
+   ],
+   "predictedDb": {
+    "$f32": "AACAvwAAgL8AAIC/AACAvwAAgL8AAIC/AACAvwAAgL8="
+   }
+  },
+  "in-R": {
+   "bandHz": [
+    35,
+    12000
+   ],
+   "excluded": [],
+   "predictedDb": {
+    "$f32": "mpmZv5qZmb+amZm/mpmZv5qZmb+amZm/mpmZv5qZmb8="
+   }
+  }
+ },
+ "notes": []
+}
