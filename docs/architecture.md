@@ -989,7 +989,7 @@ length (D-005); > 4 GB refused. The reader accepts fmt 16/18/40 (extensible), fl
 | A3 | Sim without cyclic prefix/drift correction must fail S3 (guards against regressions that silently disable them, L-P01) | L-P01 | tests/sim |
 | A4 | SNR/coherence: S5/S6/S7 — SNR_avg at 1/3 oct = truth ± 2 dB where SNR_true ≥ 0 dB (mains + sub, white/pink/red noise); actual error ⟨\|H̄−H\|²⟩ = ⟨N̄⟩ ± 2 dB; silent channel 0 ± 1.5 dB; sub quality independent of HF noise | L-P02, E-35…E-37a | tests/sim |
 | A5 | Capture frame-aligned to playback start; clock slip → `clock-discontinuity`, invalid (S11a); capture gap → abort (S11b); clip → invalid (S11c) | E-17, E-18, E-26, AD A-4 | tests/sim |
-| A6 | Governor: rejects > cap (actual buffer RMS), fades ≤ 50 ms, auto-stops, STOP/Esc from every view. Default policy strict (pink/multinoise, ≤ −20 dBFS RMS (D-056), ch 1–3, the test profile's output device only; programs > −35 need a fresh chain attestation, CC20-1) without any unlock; open() refuses when sinkId can't be verified; gate mutes within 250 ms when the main thread stops sending heartbeats (simulated long task); capture path has no route to destination; second tab can't open audio; hidden tab stops output | D-007, CLAUDE.md, AD A-1/2/3/12/13/14 | tests/unit/engine + tests/e2e |
+| A6 | Governor: rejects > cap (actual buffer RMS), fades ≤ 50 ms, auto-stops, STOP/Esc from every view. Default policy strict (pink/multinoise, ≤ −20 dBFS RMS (D-056), any device and channel (D-068); programs > −35 need a fresh chain attestation, CC20-1) without any unlock; open() refuses when sinkId can't be verified; gate mutes within 250 ms when the main thread stops sending heartbeats (simulated long task); capture path has no route to destination; second tab can't open audio; hidden tab stops output | D-007, CLAUDE.md, AD A-1/2/3/12/13/14 | tests/unit/engine + tests/e2e |
 | A7 | Live acceptance **A1–A9 of engine-spec §9** (D-007 limits; mic not moved between runs, AD A-17): repeatability R−L ≤ 0.01 ms / Sub−L ≤ 0.02 ms, L/R Q10 ≥ 25 dB, sub ≥ 15 dB, E-37b ≥ 50 dB (provisional thresholds, AE reviews after the first run) | US-001, engine-spec §9 | tests/e2e (hardware, opt-in) |
 | A8 | (Expected `cutOnlyTrimDb = 0` for EA/EA0; a non-zero trim is reported as a defect, not absorbed.) Design on rew-api `design/irs.npz` (7 pos) with roll-off model from `old_position_1/irs.npz` (`shelfDb` 5), the owner's mic cal fixture: preset dj reproduces `FIR_EA_*.wav`, preset dj-lowlatency `FIR_EA0_*.wav`. Tolerances (AE): delay and polarity identical; L0 ± 0.01 dB; filter ≤ 0.01 dB / ≤ 0.1° (28 Hz–20 kHz where \|H\| > −40 dB); max\|Δtap\| ≤ 1e-6·max\|tap\|; length and pre-delay identical; maxGainDb ≤ 0 (10 Hz–20 kHz). SPL offset not reproduced | US-003, METHOD | tests/py/validation (CPython) and once in Pyodide (tests/browser) |
 | A9 | Cut-only by construction (trim, `cutOnlyTrimDb`) and checked: max gain ≤ 0.0 dB exactly over the **full band 0–24 kHz** (D-002 "at any frequency", CLAUDE.md) after windowing, exact DFT, on float64 and on the exported float32 taps; export blocked otherwise. If EA/EA0 fail only outside 10 Hz–20 kHz, that's a defect for the AE, not a tolerance change | D-002 | tests/py/unit + tests/e2e |
@@ -1703,7 +1703,7 @@ channels + watchdogs.
   **continues it automatically** while it plays — the next chunk is scheduled **seamlessly** at the exact end frame
   (periodic noise → phase-continuous, no audible gap), with **no user action**, until the user stops it; each chunk is
   separately checked by the governor (provenance, E-12, cap) — the strict profile is
-  untouched (pink, ≤ −20 dBFS RMS/ch since D-056, ch 1–3; > −35 needs a fresh chain attestation, CC20-1).
+  untouched (pink, ≤ −20 dBFS RMS/ch since D-056; > −35 needs a fresh chain attestation, CC20-1).
   **Continuation chunks (governor exception, E-54; AD challenge challenges.md §19 CC-1…CC-4 adopted):** a fade at the seam
   would break the steady state, so the new chunk has no fade-in — under these rules only:
   - **Per-chunk gain (CC-1):** graph `src_i → g_i → master → gate → destination`. Each chunk pre-schedules on its *own*
@@ -2257,15 +2257,11 @@ checks that don't depend on a rig stay: an explicit sinkId, no default device, t
   - Trust, honestly stated (AD): unknown devices and malformed profiles are no weaker (SG-6). The gains themselves are
     weaker than before: they used to change only through a reviewed code diff, now through an unreviewed file edit, and a
     lower gain (a typo, a stale copy) loosens SAFE-2. The ladder's chain-gain-changed check is no backstop today (it
-    needs an acoustic reference, which is not set ⇒ 'not-evaluable'). Hence three conditions on the engine change:
-    - **C1:** every gain is range-checked (`chainGainValid`, −20…80 dB); any value out of range ⇒ the whole profile is
-      ignored ⇒ SG-6.
-    - **C2:** the loaded values are visible: the arming checklist shows "chain data from local/output-profiles.json:
-      out N = X dB → L_max Y dBFS / Z W per confirmed driver", and telemetry records them, so the owner sees what she
-      relies on when she ticks.
-    - **C3:** tests: no match, two matches, malformed, out of range ⇒ SG-6; an exact match ⇒ the values land only in the
-      private governor field (never in policy, never exported); a static check that no code path writes `local/`.
-    Approval dialog, versioning, a sha file and the T4 extension remain §17 (paused) or owner proposals.
+    needs an acoustic reference, which is not set ⇒ 'not-evaluable'). The owner trusts her file like the former code
+    constants (owner decision, 2026-12-25).
+  - Tests: no match, two matches, malformed ⇒ SG-6; an exact match ⇒ the values land only in the private governor field
+    (never in policy, never exported); a static check that no code path writes `local/`.
+  - Approval dialog, versioning, a sha file and the T4 extension remain §17 (paused).
   - Migration: worker-engine generates the file from the former constants into its report (never under `local/`); the
     owner places it before she runs the first build that contains BUG-112. Without it her drivers with confirmed power data are refused (SG-6).
 - **Sim and mock:** neutral labels ("Sim output (16 ch)", "Mock interface", "Mock loopback").
@@ -2284,7 +2280,7 @@ checks that don't depend on a rig stay: an explicit sinkId, no default device, t
   - docs: `engine-spec.md`, `design-spec.md` (AE), `challenges.md` (AD) — neutralise or move values to the deny-list;
     `architecture.md` is clean (ab45a40).
 - Tests: any device label and channel count opens; no profile file ⇒ unknown (SG-6 path); an exact match applies its
-  gains; label mismatch, channel-count mismatch, two matches, malformed JSON, an out-of-range gain or an absolute path ⇒
+  gains; label mismatch, channel-count mismatch, two matches, malformed JSON or an absolute path ⇒
   unknown / ignored whole;
   no write path to the governor's profile field outside `open()` (static); the shipped `safety-policy.js` / `sim.js` /
   `mock-adapter.js` contain no deny-listed value (static, against the private deny-list).
