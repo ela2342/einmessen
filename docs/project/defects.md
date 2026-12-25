@@ -1794,7 +1794,7 @@ Critical and high defects block DoD.
 ## BUG-111: The compact dock strip has no visible A/C/Z or Slow/Fast controls below about 900 px viewport height; two elements are clipped (2026-12-25)
 
 **Severity:** high (it is the owner's morning complaint: she could not switch the SPL weighting to Z; her MacBook viewport is about 1440x780)
-**Status:** fixed on main `c79adea`, verification pending (the QE's owner-build gate on `b17a871`)
+**Status:** verified (the QE's owner-build gate on `b17a871`: layout sweep 56/56 at four viewport sizes)
 **Found in:** the monitor dock's compact strip (UI), seen on `149acc4`
 **Affects:** US-002, US-010, US-015 (D-042 SPL meter); linked to BUG-100 (the same control, decided there, not delivered in this layout)
 **Found by:** quality-engineer (the UI gate at other viewport sizes), via team-lead
@@ -1830,7 +1830,7 @@ Critical and high defects block DoD.
 ## BUG-113: The "Verify against REW..." button is in the UI although the owner rejected it (2026-12-25)
 
 **Severity:** medium (a rejected feature that must be deleted; gate before the next owner build)
-**Status:** fixed on main `c79adea`, verification pending (the QE's owner-build gate on `b17a871`)
+**Status:** fixed on main `c79adea`; the QE's gate on `b17a871` saw no REW element; verification pending a dedicated check the QE adds
 **Found in:** the UI (the "Verify against REW..." button), ux-spec, glossary, and anything in the engine-spec or code that exists only for it
 **Affects:** US-015 and US-028 (the REW cross-check is done by the SLM comparison rig under tests/, not in the app); D-052
 **Found by:** the owner, live (via team-lead): "should not be there" (she did not ask for it)
@@ -1854,3 +1854,33 @@ Critical and high defects block DoD.
 **Expected:** any stop during a measurement, whatever its reason, ends with a visible state within a few seconds: a plain message naming the reason, "Nothing was saved" where true, and the controls back (a failure card, never a silent page). A stall stop in sim under load must not fire spuriously: check whether the timer counts wall-clock against a sim running slower than real time (the BUG-108 class: sim speed against wall-clock timers).
 
 **Tests:** a unit or sim test that forces a 'checks-stalled' stop during a position measurement and asserts the UI shows the stop reason and a re-enabled start button within 5 s; a rehearsal run of S1 at machine load similar to the gate's, with no spurious stall.
+
+## BUG-115: On the loopback path the level ladder stops at -30 dBFS with the capture-dropout stop (2026-12-25)
+
+**Severity:** high (the real WebAudio path cannot complete a ladder; gate before the next owner build)
+**Status:** open (gate: fixed before the next owner build)
+**Found in:** the loopback (real WebAudio, no-device sink) run of the QE's owner-build gate on main `b17a871`, scenario S1 (log `/tmp/qe-owner-gate-loop.log`)
+**Affects:** US-001, US-005 (the owner's ladder, which uses the same WebAudio path); the loopback rehearsal gate (D-049, L-P16)
+**Found by:** quality-engineer (the owner gate), via team-lead
+**Owner:** worker-live (trace); worker-engine if the fix is in the engine (in its one change set)
+
+**Description:** on the loopback path the ladder stopped at -30 dBFS with the capture-dropout stop. The cause is unknown: the capture worklet under load, or the loopback room node. Not yet known whether the real page on her machine would show it (the loopback adds a synthetic room node); the stop itself is the engine's capture-gap protection working as designed.
+
+**Expected:** the ladder runs to its target through the real WebAudio path without a capture-dropout stop in an otherwise idle gate run; if the machine load is the cause, the gate must run at a load where the real page would not drop either (L-P22: gates do not hold the whole machine, but timing-critical parts may hold it briefly).
+
+**Tests:** the loopback ladder rehearsal (S1) passes on the fixed hash, with the capture-gap statistics in the log.
+
+## BUG-116: In S2, position P1 was stopped by gate-heartbeat-missed: main-thread tasks of 232 and 237 ms at the measurement start (BUG-095 class) (2026-12-25)
+
+**Severity:** high (a measurement is stopped by the heartbeat watchdog in the sim at load 8 to 11; gate before the next owner build; same class as BUG-095)
+**Status:** open (gate: fixed before the next owner build)
+**Found in:** the sim run S2 of the QE's owner-build gate on main `b17a871` (log `/tmp/qe-owner-gate-sim.log`); related to BUG-095 (the S2 position watch costs about 17 ms of main thread per channel every 0.5 s) and BUG-096
+**Affects:** US-001 (multi-position measurement); the owner-build gate
+**Found by:** quality-engineer (the owner gate), via team-lead
+**Owner:** worker-live (trace), worker-engine (the fix, in its one change set)
+
+**Description:** in S2, P1 was stopped by 'gate-heartbeat-missed'. The sim shows main-thread tasks of 232 and 237 ms at the measurement start, at machine load 8 to 11, above the gate's 200 ms heartbeat limit. It may be partly a load artefact of the sim, but BUG-095 already found that the position watch itself costs main thread per channel, so the engine's own cost is the first suspect.
+
+**Expected:** no main-thread task above the heartbeat limit at the measurement start; the position watch's work is split into slices or moved off the main thread (BUG-095's remedy), and the gate runs at a load where the real page would be fine.
+
+**Tests:** the S2 sim rehearsal passes on the fixed hash with the longest main-thread task below the limit; a unit test of the slicing; the long-task log in the gate report.
