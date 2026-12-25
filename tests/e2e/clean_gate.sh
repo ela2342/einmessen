@@ -1,0 +1,46 @@
+#!/bin/zsh
+# L-P17 clean-commit page rehearsal: the UI gate (S1 + S2) with the harness from THIS checkout and the app from a clean
+# detached checkout of <app-hash>. Run it from a clean detached checkout of the harness commit, never from a working tree:
+#
+#   git worktree add --detach /tmp/qe-harness-<h> <h> && cd /tmp/qe-harness-<h>
+#   EINMESSEN_AGENT=<name> tests/slot.sh --heavy tests/e2e/clean_gate.sh <app-hash> <port> [loopback]
+#
+# Refuses to start if either checkout has modified or untracked files, and re-checks both at the end. The log names both
+# hashes. Optional env: E2E_HERO_DIR (README shots), E2E_SESSION_NAME (default "Living room"), E2E_ROOM.
+set -e
+A=${1:?usage: clean_gate.sh <app-hash> <port> [loopback]} P=${2:?port} MODE=${3:-sim}
+HROOT=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
+H=$(git -C "$HROOT" rev-parse --short HEAD)
+dirty() { git -C "$1" status --porcelain --untracked-files=normal | grep -v '^?? tests/fixtures/private$' || true; }
+[ -z "$(dirty "$HROOT")" ] || { echo "ABORT harness checkout $HROOT is not clean:"; dirty "$HROOT"; exit 1; }
+AD=/tmp/qe-app-$A
+[ -d "$AD" ] || git -C "$HROOT" worktree add --detach "$AD" "$A" >/dev/null
+A=$(git -C "$AD" rev-parse --short HEAD)
+[ -z "$(dirty "$AD")" ] || { echo "ABORT app checkout $AD is not clean:"; dirty "$AD"; exit 1; }
+[ ! -e "$AD/local/safety-unlock.json" ] || { echo "ABORT $AD/local/safety-unlock.json exists"; exit 1; }
+# the private (git-ignored) topology fixture, read-only, from the main tree
+PRIV=${EINMESSEN_PRIVATE_FIXTURES:-$HOME/hacks/einmessen/tests/fixtures/private}
+[ -e "$HROOT/tests/fixtures/private" ] || ln -s "$PRIV" "$HROOT/tests/fixtures/private"
+if curl -s -o /dev/null "http://127.0.0.1:$P/"; then echo "ABORT port $P already in use"; exit 1; fi
+(cd "$AD" && exec python3 -I tests/serve.py "$P" >/dev/null 2>&1) &
+SRV=$!
+trap 'kill $SRV 2>/dev/null' EXIT
+for i in {1..40}; do curl -s -o /dev/null "http://127.0.0.1:$P/index.html" && break; sleep 0.25; done
+echo "=== START $(date -u +%H:%M:%SZ) · harness $H (clean) · app $A (clean, $AD) on :$P · $MODE · load $(sysctl -n vm.loadavg)"
+export PLAYWRIGHT_BROWSERS_PATH=$(nix build --no-link --print-out-paths nixpkgs#playwright-driver.browsers)
+EXPR='let p = (builtins.getFlake "nixpkgs").legacyPackages.${builtins.currentSystem}; in p.python3.withPackages (ps: [ps.playwright])'
+export E2E_REHEARSAL=1 E2E_BASE=http://127.0.0.1:$P E2E_HASH=$A E2E_UI_GATE=1 E2E_SESSION_NAME=${E2E_SESSION_NAME:-Living room}
+cd "$HROOT"
+if [ "$MODE" = loopback ]; then
+  export E2E_AUDIO=loopback E2E_ROOM=${E2E_ROOM:-living-room-noisy}
+  FILES=(tests/e2e/rehearsal_page.py)
+else
+  FILES=(tests/e2e/rehearsal_page.py tests/e2e/rehearsal_page_s2.py)
+fi
+rc=0
+for f in $FILES; do
+  echo "=== $f"; nix shell --impure --expr "$EXPR" --command python3 -I -B "$f" || rc=1
+done
+echo "=== still clean: harness $([ -z "$(dirty "$HROOT")" ] && echo yes || echo NO) · app $([ -z "$(dirty "$AD")" ] && echo yes || echo NO)"
+echo "=== END $(date -u +%H:%M:%SZ) · harness $H · app $A · rc $rc · load $(sysctl -n vm.loadavg)"
+exit $rc

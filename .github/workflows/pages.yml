@@ -1,0 +1,48 @@
+# Publish the SPA on GitHub Pages (https://ela2342.github.io/einmessen/). For now WITHOUT a test gate (owner override
+# 2026-12-25: ship Pages, re-enable the tests once CI is fixed; the gate comes back then).
+# Pyodide is baked in (src/design/tools/fetch-pyodide.sh, pinned by the committed manifest): the published page
+# loads nothing from another origin. The offline service worker is NOT
+# generated yet (AD SW-1: no SW on loopback origins comes first).
+name: pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Fetch and verify Pyodide (pinned manifest)
+        run: src/design/tools/fetch-pyodide.sh
+      - name: Assemble _site
+        run: .github/scripts/build-site.sh _site "$GITHUB_SHA"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
