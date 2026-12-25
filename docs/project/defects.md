@@ -2051,3 +2051,18 @@ Critical and high defects block DoD.
 **Tests:** a unit test of the new limit; the loopback runs log the maximum stale quanta per batch.
 
 **Gate (team lead, 2026-12-25):** goes before her build.
+
+## BUG-127: In the normal monitor dock at 1440x780 the SPL block's last line (the calibration badge and notes) is cut off at the dock's bottom edge (2026-12-25)
+
+**Severity:** low-medium (a visible half-cut line on her real viewport; the block scrolls, so nothing is lost; it is the kind of defect the UI gate's screenshot check exists for, L-P20)
+**Status:** open (the fix is in worker-ui's current `lane/ui-main` set, with the Z variant, BUG-122 and BUG-125)
+**Found in:** the normal monitor dock at 1440x780, the SPL block: the line below the A / C / Z and Slow / Fast rows ("approx. dB SPL (from the cal file)" with the dBFS part, then the cal notes) is cut at the bottom edge of the dock
+**Affects:** US-002, US-010, US-015 (the SPL readout); related to BUG-111 (the compact strip at small heights, fixed) and BUG-100
+**Found by:** worker-ui (via team-lead); pre-existing
+**Owner:** worker-ui; the UX specialist reviews and decides whether the line moves into a tooltip or stays visible
+
+**Description:** at her real viewport (about 1440x780) the visible state of the dock shows a half-cut line at the bottom of the SPL block, below the A / C / Z and Slow / Fast rows. The block scrolls, so the content is reachable, but nothing tells the user and the cut line looks like a fault.
+
+**Expected:** no half-cut line in the visible state at 1440x780, 1366x768 and 1440x900: either the block fits, or the line moves into a tooltip (the UX decides), or the scroll position ends on a whole line.
+
+**Tests:** the UI gate's layout sweep (the four sizes) with a check that no text line is cut at a container's bottom edge in the dock; a screenshot of the dock at 1440x780 in the gate artefacts.
