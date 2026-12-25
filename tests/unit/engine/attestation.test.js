@@ -82,14 +82,14 @@ test('chain-check GO file (pulled): fresh full GO → ok once (nonce); stale, wr
   assert.equal(code(() => g.check(loud(), CTX)), 'chain-attestation-required', 'missing file');
 });
 
-test('AT-3: an Extend above −35 needs a fresh attestation too', async () => {
+test('AT-3 / AD LT-1: an engine continuation above −35 inherits its attested chunk\'s attestation; a new start needs a fresh one', async () => {
   const { g, go } = rig();
   go(); await g.pullChainAttestation();
   const A = g.check(liveTfProgram({ out: 0, levelDbfsRms: -30, durationS: 10 }), CTX);
+  assert.equal(A.chainAttestation.source, 'chain-check');
   const B = liveTfProgram({ out: 0, levelDbfsRms: -30, durationS: 5, phaseOffset: (A.playFrames - A.preambleFrames) % 65536 }, { continuation: true });
-  assert.equal(code(() => g.check(B, { ...CTX, continuation: { prev: A } })), 'chain-attestation-required');
-  g.attestChain({ source: 'operator', verdict: 'GO' });   // qe-allow-operator-attest: engine unit test of the operator GO rules (sim/governor only)
-  assert.equal(g.check(B, { ...CTX, continuation: { prev: A } }).chainAttestation.source, 'operator');
+  assert.equal(g.check(B, { ...CTX, continuation: { prev: A } }).chainAttestation, A.chainAttestation, 'the continuation inherits it');
+  assert.equal(code(() => g.check(liveTfProgram({ out: 0, levelDbfsRms: -30, durationS: 10 }), CTX)), 'chain-attestation-required', 'a new start needs a fresh one');
 });
 
 test('E90-1: the gate trips above the checked program peak + 1 dB (and never passes > −3 dBFS)', () => {
