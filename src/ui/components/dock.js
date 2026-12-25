@@ -95,13 +95,13 @@ function SplBlock({ live, size, notes = [], gainDb = null, micGainDb = null }) {
   const din = spl.preset === 'din';
   const slots = din ? ['leq30', 'peak', 'ls'] : SLOTS;
   const slot = din ? (slots.includes(slot0) ? slot0 : 'leq30') : (SLOTS.includes(slot0) ? slot0 : 'ls');
-  const L = { ...splLabels({ ...spl, weighting: wEng }), leq30: `L${wEng === 'Zwide' ? 'Zw' : wEng}eq,30 min` };
-  const unit = L.unit;
   const setSpl = (x) => { const v = { ...spl, ...x }; setUi({ spl: v }); services.db && services.db.setSetting('spl', v); };
   const wNow = spl.weighting || 'A', tNow = spl.time || 'S';   // BUG-100: the visible choice
   const zBand = spl.zBand === 'wide' ? 'wide' : 'iec';   // ux-spec v1.172: the Z variant (kept while A or C is chosen)
   const zWideOk = !!(live && live.zWide);   // the engine offers Z wide
   const wEng = zWideOk ? engineWeighting({ weighting: wNow, zBand }) : wNow;
+  const L = { ...splLabels({ ...spl, weighting: wEng }), leq30: `L${wEng === 'Zwide' ? 'Zw' : wEng}eq,30 min` };
+  const unit = L.unit;
   const verified = useStore((s) => (s.micCal && s.session && s.micCal.id === s.session.setup.micCalId ? s.micCal.splVerified || null : null));
   const splTexts = useSplTexts();
   // ux-spec v1.157 (defect fix): after ~2 s without a live reading the current figure shows —; LAeq / LCpeak keep their
