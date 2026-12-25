@@ -63,6 +63,12 @@ export function createEngineClient({ mode = 'worker' } = {}) {
     presence(y, a, x, fs, bands, opts = {}) {
       return call('presence', { y, a, x, fs, bands, ...(opts.maxLagS ? { maxLagS: opts.maxLagS } : {}) }, mode === 'worker' ? [y.buffer, x.buffer] : [], opts).promise;
     },
+    /** BUG-095: the ladder's DSP batch in the engine worker; args.x and every args.refs[i].ref are TRANSFERRED. */
+    ladderDsp(args, opts = {}) {
+      return call('ladderDsp', args, mode === 'worker' ? [args.x.buffer, ...(args.refs ?? []).map((r) => r.ref.buffer)] : [], opts).promise;
+    },
+    /** BUG-095: pre-warm the ladder's FFT plans in the engine worker. */
+    warm(fs, opts = {}) { return call('warm', { fs }, [], opts).promise; },
     terminate() {
       worker?.terminate();
       for (const [, p] of pending) p.reject(Object.assign(new Error('engine terminated'), { code: 'aborted' }));

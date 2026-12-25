@@ -25,8 +25,8 @@ import { CAPTURE_CHUNK_FRAMES } from './io/gate-constants.js';
 // registration message comes on top. The ladder's check streams (ramp, step, ambient windows) start this far ahead;
 // a ladder check never needs a start sooner. Measurements keep the 0.3 s capture lead.
 export const LADDER_CAPTURE_LEAD_S = 0.6;
-import { bandPresence, identityDb, identityBounds, PRESENCE_WINDOW_S, PRESENCE_MAX_LAG_S, IDENTITY_LOW_HZ, IDENTITY_HIGH_HZ } from './presence.js';
-import { rfft } from './dsp/fft.js';
+import { identityDb, identityBounds, PRESENCE_WINDOW_S, PRESENCE_MAX_LAG_S, IDENTITY_LOW_HZ, IDENTITY_HIGH_HZ } from './presence.js';
+import { stats } from './ladder-dsp.js';
 import { isVerifyReference, plausibilityRules, checkPlausibility, PLAUSIBILITY } from './verify.js';
 import { NoiseEstimator } from './roomnoise.js';
 import { STRICT_POLICY } from './io/safety-policy.js';
@@ -175,20 +175,7 @@ export function ladderDetectableAt(handle, out, levelDbfs) {
   return { detectable: predictedZDb >= c.zConfirmDb, predictedZDb, zConfirmDb: c.zConfirmDb };
 }
 
-function stats(x, fs, band) {
-  let ss = 0, pk = 0;
-  for (let i = 0; i < x.length; i++) { ss += x[i] * x[i]; const a = Math.abs(x[i]); if (a > pk) pk = a; }
-  // Hann-windowed (E-70c, QE v1.51 d): a rectangular window leaks a strong low band (a sub path) into the 200 Hz bins and
-  // made the in-band power of a sub on a main output fluctuate by ±2 dB (false 'ladder-nonlinear'); the window's scale
-  // cancels in the in-band fraction pb/all
-  const off = Math.max(0, x.length - 65536), m = x.length - off, w = new Float64Array(m);
-  for (let i = 0; i < m; i++) w[i] = x[off + i] * (0.5 - 0.5 * Math.cos(2 * Math.PI * (i + 0.5) / m));
-  const N = 65536, X = rfft(w, N), df = fs / N;
-  let pb = 0, all = 0;
-  for (let k = 1; k < N / 2; k++) { const p = X.re[k] ** 2 + X.im[k] ** 2; all += p; if (k * df >= band[0] && k * df <= band[1]) pb += p; }
-  const ms = ss / x.length;
-  return { ms, rmsDbfs: db10(ms), peakDbfs: 20 * Math.log10(Math.max(pk, 1e-15)), inBand: all > 0 ? ms * pb / all : 0 };
-}
+// the ladder's stats() lives in ladder-dsp.js (BUG-095: the engine worker runs it)
 
 async function captureWindow(adapter, client, startFrame, nFrames, what = 'capture') {
   // BUG-037: say WHICH window is not integer (the CaptureAssembler only says "integer frames"); never round here
@@ -344,11 +331,28 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
   // before the first: base + output latency + 0.5 s
   let chainDelayFrames = null;
   const gapFrames = () => ladderGapFrames({ chainDelayFrames, info, fs });
+  // BUG-095 (worker-live's 4× profile): the ladder's spectral work (stats, presence) runs in the engine worker, in ONE batch
+  // per check; the main thread only slices the mic span and fills the played reference (both transferred). tasks:
+  // { kind: 'stats', a, b, band } | { kind: 'presence', a, b, bands, ref: a refAt (default: none) } on mic frames of x.
+  const MLAG = Math.round(PRESENCE_MAX_LAG_S * fs);
+  const dsp = async (x, tasks) => {
+    let lo = Infinity, hi = -Infinity;
+    const spans = new Map();
+    for (const t of tasks) {
+      lo = Math.min(lo, t.a); hi = Math.max(hi, t.b);
+      if (t.kind === 'presence') { const sp = spans.get(t.ref) ?? [Infinity, -Infinity]; sp[0] = Math.min(sp[0], t.a - MLAG); sp[1] = Math.max(sp[1], t.b); spans.set(t.ref, sp); }
+    }
+    const refs = [], idx = new Map();
+    for (const [r, [r0, r1]] of spans) { const arr = new Float64Array(r1 - r0); r.fill(r0, arr); idx.set(r, refs.length); refs.push({ ref: arr, ref0: r0 }); }
+    const wire = tasks.map((t) => (t.kind === 'presence' ? { kind: 'presence', a: t.a, b: t.b, bands: t.bands, ref: idx.get(t.ref) } : { kind: 'stats', a: t.a, b: t.b, band: t.band }));
+    return client.ladderDsp({ x: x.slice(lo, hi), x0: lo, refs, fs, tasks: wire });
+  };
+  try { await client.warm?.(fs); } catch { /* a cold plan only costs time */ }   // BUG-095: plans built before the first check
   // E-70c: the ambient = the median of the 0.5 s windows of 2 s of silence; their spread > 6 dB → 'noisy-room'
   const ambientOf = async (band, out = null) => {
     const x = await captureWindow(adapter, client, adapter.nowFrame() + Math.round(LADDER_CAPTURE_LEAD_S * fs), Math.round(LADDER_AMBIENT_E70C_S * fs), 'ambient');
     const w = Math.round(AMBIENT_WINDOW_S * fs), wins = [];
-    for (let o = 0; o + w <= x.length; o += w) wins.push(stats(x.subarray(o, o + w), fs, band));
+    { const tasks = []; for (let o = 0; o + w <= x.length; o += w) tasks.push({ kind: 'stats', a: o, b: o + w, band }); wins.push(...await dsp(x, tasks)); }   // BUG-095
     const med = (v) => { const a = [...v].sort((p, q) => p - q); return a[Math.floor(a.length / 2)]; };
     // the spread on a 20 Hz high-passed copy (2 × 1st order): sub-audio drift/rumble isn't "music or talking"
     const ws = Math.round(AMBIENT_SPREAD_WINDOW_S * fs), dbs = [], hpA = Math.exp(-2 * Math.PI * 20 / fs), h = new Float64Array(x.length);
@@ -477,7 +481,7 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
     const sbCheck = !joint && (chs[0].kind ?? 'main') === 'sub' && !!adapter.governor.isBlackBoxOutput?.(chs[0].out);
     const sb = { highRun: 0 };
     if (hfCheck && chanRes) chanRes.hfCheck = 'pending';
-    const presenceAt = (x, b) => bandPresence(x.subarray(Math.max(0, b - CW), b), Math.max(0, b - CW), refAt, fs, bandsFor);
+    const presTask = (bb) => ({ kind: 'presence', a: Math.max(0, bb - CW), b: bb, bands: bandsFor, ref: refAt });   // BUG-095: in the worker
     const noisy = !!amb.noisy;
     const cr = chanRes ?? {};
     cr.slopeCheck = noisy ? 'correlation' : 'energy';
@@ -489,15 +493,25 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
     let holdStart = null, lastFilled = 0, lastX = null, lastPres = null, hadPeak = false, early = null;
     cr.chainGainCheck = joint ? null : (acousticRef?.[chs[0].out] ? 'ok' : 'not-evaluable');
     const stopWith = (code, message, lv) => { why = { code, message, lv }; };
-    // ≤ one window per task (team-lead: no main-thread task > 50 ms): a backlog continues in the next task
-    let pending = false;
+    // ≤ one window per task (team-lead: no main-thread task > 50 ms): a backlog continues in the next task. BUG-095: a check's
+    // spectral work is ONE engine-worker batch; checks stay strictly one at a time (in order), a backlog continues after it
+    let pending = false, inflight = null, streamError = null;
+    const failCheck = (e) => {                                          // fail closed, as a failed check stream (BUG-102)
+      if (why || streamError) return;
+      streamError = e;
+      try { console.error('einmessen ladder: a level check failed, programme stopped:', e); } catch { /* no console */ }
+      try { tEvent('ladder-stream-failed', { code: e?.code ?? null, message: String(e?.message ?? e) }); } catch { /* telemetry off */ }
+      try { pb.stop(); } catch { /* stopped */ }
+      try { cap?.cancel(); } catch { /* ended */ }
+    };
     const check = (x, filled) => {
       lastX = x; lastFilled = filled;
-      if (pending) return;
-      checkOne(x, filled);
-      if (!why && filled >= nextCheck) { pending = true; setTimeout(() => { pending = false; check(lastX, lastFilled); }, 0); }
+      if (pending || why || streamError) return;
+      pending = true;
+      inflight = checkOne(x, filled).then((worked) => worked, (e) => { failCheck(e); return false; })
+        .then((worked) => { pending = false; inflight = null; if (worked && !why && !streamError) check(lastX, lastFilled); });
     };
-    const checkOne = (x, filled) => {
+    const checkOne = async (x, filled) => {
       // HOLD-1 (AD ES-1, AE E-90 v1.58): after the early-stop decision the output holds the decision level; the confirmed
       // stats come from one steady window at it, D + 50 ms after the hold (the mic hears it D later) — then STOP
       if (early) {
@@ -505,29 +519,39 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
         lastCheckFrame = adapter.nowFrame();                              // v1.114: the hold's windows keep the liveness
         if (signal?.aborted) why = { code: 'aborted', message: 'ladder stopped' };
         else if (early.win && filled >= early.win[1]) {
-          early.held = stats(x.subarray(early.win[0], early.win[1]), fs, band);
-          early.heldPres = presenceAt(x, early.win[1]);
-          why = { code: 'early', lv: early.lv };
+          [early.held, early.heldPres] = await dsp(x, [{ kind: 'stats', a: early.win[0], b: early.win[1], band }, presTask(early.win[1])]);
+          if (!why) why = { code: 'early', lv: early.lv };
         }
         if (why) { try { pb.stop(); } catch { /* stopped */ } cap.cancel(); }
-        return;
+        return false;
       }
+      let worked = false;
       // worker-ui: the start hold's result as soon as its window is captured (not only after the whole program)
       if (holdA && !holdStart && filled >= holdA[1]) {
-        holdStart = stats(x.subarray(holdA[0], holdA[1]), fs, band);
-        const ph = presenceAt(x, holdA[1]);
+        worked = true;
+        const [hs, ph] = await dsp(x, [{ kind: 'stats', a: holdA[0], b: holdA[1], band }, presTask(holdA[1])]);
+        if (why) return false;
+        holdStart = hs;
         if (ph.in.present) delay = ph.in.lagFrames;
         else if (!joint) warn('silent-at-start', chs[0].out);              // E-70c: info only
         try { onHoldStart?.(top + env.startDb, holdStart); } catch { /* a display callback never stops the ladder */ }
       }
       for (let once = 0; once < 1 && !why && filled >= nextCheck; once++) {
+        worked = true;
         const a = nextCheck - W, b = nextCheck; nextCheck += C;
         if (signal?.aborted) { why = { code: 'aborted', message: 'ladder stopped' }; break; }
-        const st = stats(x.subarray(a, b), fs, band), lv = heardAt((a + b) / 2), sig = Math.max(st.inBand - amb.inBand, 0);
+        // BUG-095: this check's whole spectral work in one worker batch (window stats, presence, the 0.5 s segment, the
+        // joint step's per-channel presences); the rules below run on its results exactly as before
+        const jointDue = joint && jointRefs.length ? jointRefs.filter((jr) => b >= jr.CW) : [];
+        const rs = await dsp(x, [{ kind: 'stats', a, b, band }, presTask(b), { kind: 'stats', a: b - C, b, band },
+          ...jointDue.map((jr) => ({ kind: 'presence', a: b - jr.CW, b, bands: { in: jr.band }, ref: jr.refAt }))]);
+        if (why) break;                                                   // stopped meanwhile (STOP, a trip, stalled)
+        const jointPres = new Map(jointDue.map((jr, i) => [jr, rs[3 + i].in]));
+        const st = rs[0], lv = heardAt((a + b) / 2), sig = Math.max(st.inBand - amb.inBand, 0);
         const phase = env && b <= env.rampStartFrame ? 'hold' : env && (a + b) / 2 < env.rampEndFrame ? 'ramp' : 'top';
         // E-70e (D-060): presence on EVERY check (a start below the room noise is the normal case); computed before the
         // display callback so onRamp carries it (QE)
-        const pres = presenceAt(x, b);
+        const pres = rs[1];
         onRamp({ out: joint ? null : chs[0].out, outs: chs.map((c) => c.out), levelDbfs: lv, rmsDbfs: st.rmsDbfs, peakDbfs: st.peakDbfs, phase,
                  zDb: pres.in.peakDb, present: pres.in.present, coherentDbfs: pres.in.present ? pres.in.levelDbfs : null, ambientInBandDbfs: db10(amb.inBand) });
         const tg = adapter.governor.micTighteningDb ?? 0;                  // E-93 MP-2: the session tightening
@@ -535,7 +559,7 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
         if (st.peakDbfs >= -10 - tg) { stopWith('ladder-peak', `mic peak ${st.peakDbfs.toFixed(1)} dBFS ≥ ${(-10 - tg).toFixed(0)} at ${lv.toFixed(1)} dBFS`, lv); break; }
         if (st.rmsDbfs > bEff) { stopWith('ladder-loud', `mic RMS ${st.rmsDbfs.toFixed(1)} dBFS > ${bEff.toFixed(1)} at ${lv.toFixed(1)} dBFS`, lv); break; }
         // E-70c sudden onset: the latest 0.5 s vs the 0.5 s one second earlier, broadband (noisy room: the coherent in-band level)
-        const seg = stats(x.subarray(b - C, b), fs, band), lvSeg = heardAt(b - C / 2);
+        const seg = rs[2], lvSeg = heardAt(b - C / 2);
         chunks.push({ ms: seg.ms, lv: lvSeg, a: b - C });
         // E-90: an early-stop candidate (in-band P_sig ≥ ambient + 30 dB) also gets its presence, so the identity and chain-gain
         // checks below judge the confirmed level even below −40 (an early stop never confirms an unchecked speaker)
@@ -692,7 +716,7 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
           let jn = null;
           for (const jr of jointRefs) {
             if (b < jr.CW) continue;
-            const pc = bandPresence(x.subarray(b - jr.CW, b), b - jr.CW, jr.refAt, fs, { in: jr.band }).in;
+            const pc = jointPres.get(jr);                                // BUG-095: from this check's worker batch
             if (pc.present && pc.peakDb >= jr.zSlope) { jr.run++; jr.delay = pc.lagFrames; } else { jr.run = 0; continue; }
             if (jr.run < PRESENCE_CONSECUTIVE || b - jr.CW < jr.delay + F) continue;
             const lvc = jr.top + envelopeDbAt(env, Math.round(b - jr.CW / 2 - jr.delay));
@@ -770,6 +794,7 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
         hist.push({ a, b, lv, lvC, sig, ...(pres?.in.present ? { cIn: pres.in.levelDbfs, z: pres.in.peakDb } : {}) });
       }
       if (why) { try { pb.stop(); } catch { /* stopped */ } cap.cancel(); }
+      return worked;
     };
     let cap;
     // AD HD-2: on the sim the clock waits for the checks (≤ one capture chunk + 0.1 s past the next frame a check needs);
@@ -805,16 +830,16 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
     catch (e) { unpace(); clearInterval(liveness); pb.stop(); throw e; }
     // fail closed (live 2026-12-25): if the check stream fails (a capture gap, a throw in a check), the programme stops
     // AT ONCE — never keeps rising without its checks — and the real reason is reported (console + telemetry + the stop)
-    let streamError = null;
     cap.done.then(() => { streamOver = true; }, (e) => {
       streamOver = true;
-      if (why || e?.code === 'aborted') return;                         // our own stop / cancel
+      if (why || streamError || e?.code === 'aborted') return;          // our own stop / cancel / a failed check
       streamError = e;
       try { console.error('einmessen ladder: the check stream failed, programme stopped:', e); } catch { /* no console */ }
       try { tEvent('ladder-stream-failed', { code: e?.code ?? null, message: String(e?.message ?? e) }); } catch { /* telemetry off */ }
       try { pb.stop(); } catch { /* stopped */ }
     });
     const [x, how] = await Promise.all([cap.done.catch((e) => e), pb.done]).finally(() => { unpace(); clearInterval(liveness); });
+    while (inflight) await inflight;                                      // BUG-095: the check in flight (and its backlog) first
     { const st = cap.stats?.(); if (st?.rerunFrames > 0) { try { tEvent('ladder-rerun-dropped', { outs: chs.map((c) => c.out), quanta: st.rerunFrames / 128 }); } catch { /* telemetry off */ } }   // BUG-115
       if (st?.restampedFrames > 0) { try { tEvent('ladder-chunk-restamped', { outs: chs.map((c) => c.out), quanta: st.restampedFrames / 128 }); } catch { /* telemetry off */ } } }   // BUG-115 (part 2)
     if (early && !why) why = { code: 'early', lv: early.lv };          // the program ended before the held window (never expected)
@@ -828,10 +853,11 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
       // coherent level flat is the room (a loud sound), reported as the watchdog stop it is
       // short windows: the trip comes ≈ 0.3 s after a jump, which a 2 s window would hide (0.25 s at the end vs 0.5 s before)
       let coh = null;
-      const shortP = (end, len) => bandPresence(lastX.subarray(Math.max(0, end - len), end), Math.max(0, end - len), refAt, fs, { in: bandsFor.in }).in;
+      const shortT = (end, len) => ({ kind: 'presence', a: Math.max(0, end - len), b: end, bands: { in: bandsFor.in }, ref: refAt });   // BUG-095: in the worker
       const nA = Math.round(0.25 * fs), nB = Math.round(0.5 * fs), gapB = Math.round(0.75 * fs);
       if (!joint && lastX && lastFilled - gapB - nB >= delay + F) {
-        const pNow = shortP(lastFilled, nA), pBef = shortP(lastFilled - gapB, nB);
+        const [rNow, rBef] = await dsp(lastX, [shortT(lastFilled, nA), shortT(lastFilled - gapB, nB)]);
+        const pNow = rNow.in, pBef = rBef.in;
         if (pNow.present && pBef.present) {
           const lvA = heardAt(lastFilled - nA / 2), lvB = heardAt(lastFilled - gapB - nB / 2);
           const jump = pNow.levelDbfs - pBef.levelDbfs - (lvA - lvB);
@@ -852,9 +878,9 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
     if (streamError) return { failed: fail(streamError.code === 'capture-gap' || streamError.code === 'capture-late' ? streamError.code : 'ladder-checks-failed',
       `the level check's analysis failed, the programme was stopped: ${streamError.message ?? streamError}`, joint ? null : chs[0], null) };
     if (how !== 'ended' || !(x instanceof Float32Array)) return { failed: fail('aborted', `ladder step did not complete (${how}${x instanceof Error ? `: ${x.message}` : ''})`, chs[0], null) };
-    if (holdA && !holdStart) holdStart = stats(x.subarray(holdA[0], holdA[1]), fs, band);
-    const holdTop = stats(x.subarray(holdB[0], holdB[1]), fs, band);
-    const presTop = presenceAt(x, holdB[1]);
+    const [hsEnd, holdTop, presTop] = await dsp(x, [{ kind: 'stats', a: holdA ? holdA[0] : holdB[0], b: holdA ? holdA[1] : holdB[1], band },
+      { kind: 'stats', a: holdB[0], b: holdB[1], band }, presTask(holdB[1])]);   // BUG-095: in the worker
+    if (holdA && !holdStart) holdStart = hsEnd;
     return { holdStart, holdTop, presTop, startLevel: env ? top + env.startDb : top };
   };
 
@@ -880,7 +906,7 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
         // mode. Without the unit's value (tonight): tighten 15 unconditionally + relative mode; the dB(A) texts stay.
         // the unit's value: the local mic profile (micCal.selfNoiseHfDbfs), or what the adapter knows of its mic (sim only)
         const hiss = Number.isFinite(micCal?.selfNoiseHfDbfs) ? micCal.selfNoiseHfDbfs : Number.isFinite(info.micSelfNoiseHfDbfs) ? info.micSelfNoiseHfDbfs : null;
-        const hf = stats(amb.x, fs, MIC_HISS_BAND_HZ).inBand;
+        const hf = (await dsp(amb.x, [{ kind: 'stats', a: 0, b: amb.x.length, band: MIC_HISS_BAND_HZ }]))[0].inBand;   // BUG-095
         const d = hiss !== null ? hiss - db10(hf) : null;
         const roomDbA = Number.isFinite(spl.offsetDb) ? (() => { const w = new WeightingFilter('A', fs), y = w.process(amb.x); let e = 0; for (let k = 0; k < y.length; k++) e += y[k] * y[k]; return db10(e / y.length) + spl.offsetDb; })() : null;
         const readsLow = d !== null ? d >= MIC_LOW_D_DB : true;
@@ -918,7 +944,7 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
         const [x, how] = await Promise.all([capP.catch((e) => e), pb.done]);
         if (tripped) return { failed: tripFail(ch, level) };              // BUG-129: its own code
         if (how !== 'ended' || !(x instanceof Float32Array)) return { failed: fail('aborted', 'ladder step did not complete', ch, level) };
-        const st = stats(x.subarray(Math.round(0.5 * fs)), fs, band);
+        const st = (await dsp(x, [{ kind: 'stats', a: Math.round(0.5 * fs), b: x.length, band }]))[0];   // BUG-095
         onStep({ out: ch.out, levelDbfs: level, rmsDbfs: st.rmsDbfs, peakDbfs: st.peakDbfs, probe: !record || undefined, plausibility: true });
         if (st.peakDbfs >= -10) return { failed: fail('ladder-peak', `mic peak ${st.peakDbfs.toFixed(1)} dBFS ≥ −10 at ${level} dBFS`, ch, level) };
         if (st.rmsDbfs > micRmsAbs()) return { failed: fail('ladder-loud', `mic RMS ${st.rmsDbfs.toFixed(1)} dBFS > ${micRmsAbs().toFixed(1)} at ${level} dBFS`, ch, level) };

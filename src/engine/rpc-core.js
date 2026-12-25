@@ -6,6 +6,7 @@ import { toMeasurement } from './result.js';
 import { CaptureAssembler } from './io/capture-assembler.js';
 import { InterimAnalyser } from './interim.js';
 import { bandPresence, PRESENCE_MAX_LAG_S } from './presence.js';
+import { runLadderDsp, warmLadderDsp } from './ladder-dsp.js';
 
 /** Collect the ArrayBuffers of all typed arrays in a value (for postMessage transfer lists), deduplicated. */
 export function transferablesOf(value, out = new Set()) {
@@ -37,6 +38,10 @@ export function createEngineCore() {
      * BUG-121 v1.125 (2a), team-lead (BUG-095): a band-presence correlation off the main thread — y = mic frames [a, a + n),
      * x = the played reference for frames [a − M, a + n) (M = maxLagS · fs). → bandPresence's result.
      */
+    /** BUG-095: a batch of the ladder's DSP tasks (ladder-dsp.js runLadderDsp) off the main thread. */
+    ladderDsp(_id, args) { return runLadderDsp(args); },
+    /** BUG-095: build the ladder's FFT plans before its first check (here, in the thread that runs them). */
+    warm(_id, { fs }) { return warmLadderDsp(fs); },
     presence(_id, { y, a, x, fs, bands, maxLagS = PRESENCE_MAX_LAG_S }) {
       const M = Math.round(maxLagS * fs), x0 = a - M;
       const refAt = { fill(k0, out) { for (let i = 0; i < out.length; i++) { const j = k0 - x0 + i; out[i] = j >= 0 && j < x.length ? x[j] : 0; } } };
