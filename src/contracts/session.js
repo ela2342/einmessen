@@ -25,7 +25,8 @@ export const ID_REFERENCES = Object.freeze({
 
 /** Export/level group name (D-039): free text, non-empty, trimmed, ≤ 64 characters. */
 export const isGroupName = (g) => typeof g === 'string' && g.length > 0 && g.length <= 64 && g.trim() === g;
-/** @typedef {{ id, name, serial, sensFactorDb, againDb?, f: Float64Array, db: Float64Array, filename, text, sha256, splVerified? }} MicCal */
+/** @typedef {{ id, name, serial, sensFactorDb, againDb?, userGainDb?, f: Float64Array, db: Float64Array, filename, text, sha256, splVerified? }} MicCal */
+// userGainDb (E-80 v1.110, BUG-101): the gain the cal file was made at, entered by the user when the header has no AGain
 /**
  * E-80 (architecture §13.1): SPL verification, a field on its MicCal (cannot drift from its cal). Bound to the cal
  * (calSha256 + calSerial) AND the input (device label + channel: the preamp chain). Written by the store, never by the engine.
@@ -151,6 +152,7 @@ export function validateMicCal(m) {
   c.str(m.serial, 'serial', { nullable: true });
   c.num(m.sensFactorDb, 'sensFactorDb', { nullable: true });
   if (m.againDb !== undefined) c.num(m.againDb, 'againDb', { nullable: true });
+  if (m.userGainDb !== undefined) c.num(m.userGainDb, 'userGainDb', { nullable: true, min: -20, max: 60 });
   if (m.splVerified !== undefined && m.splVerified !== null) for (const e of validateSplVerification(m.splVerified).errors) c.errors.push(`splVerified.${e}`);
   if (c.f64(m.f, 'f') && c.f64(m.db, 'db')) {
     if (m.f.length !== m.db.length) c.fail('db', 'length must equal f');
