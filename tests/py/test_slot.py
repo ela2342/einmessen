@@ -1,6 +1,6 @@
 """tests/slot.sh (the 2-slot machine-wide test semaphore): self-test on private slot files and a private tiers lock, so it
 never touches the real /tmp/einmessen-test-slot.* or /tmp/einmessen-tiers.lock."""
-import os, signal, subprocess, tempfile, time, unittest
+import os, shutil, signal, subprocess, tempfile, time, unittest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 SLOT = os.path.join(ROOT, "tests", "slot.sh")
@@ -16,10 +16,13 @@ class SlotTest(unittest.TestCase):
     def tearDown(self):
         for p in self.procs:
             if p.poll() is None:
-                p.kill(); p.wait()
+                p.kill()
+            p.wait()
+        shutil.rmtree(self.d, ignore_errors=True)
 
     def start(self, *args):
-        p = subprocess.Popen([SLOT, *args], env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        # no pipes: nothing reads them, and unclosed pipes are unraisable ResourceWarnings (the py tier fails on those)
+        p = subprocess.Popen([SLOT, *args], env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.procs.append(p); return p
 
     def run_(self, *args, timeout=30):
