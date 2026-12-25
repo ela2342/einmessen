@@ -5,6 +5,8 @@
 name: gate
 
 on:
+  push:
+    branches: ['lane/ci-gate']         # the workflow's own lane: gates its own commit (a dispatch needs the file on main first)
   workflow_dispatch:
     inputs:
       app:
@@ -19,7 +21,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: gate-${{ inputs.app }}
+  group: gate-${{ inputs.app || github.sha }}
   cancel-in-progress: false
 
 jobs:
@@ -34,12 +36,12 @@ jobs:
       - name: app checkout (clean, at the commit)
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.app }}
+          ref: ${{ inputs.app || github.sha }}
           path: app
       - name: harness checkout
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.harness }}
+          ref: ${{ inputs.harness || 'main' }}
           path: harness
       - uses: actions/setup-node@v4
         with:
@@ -65,7 +67,7 @@ jobs:
           E2E_REHEARSAL: '1'
           E2E_UI_GATE: '1'
           E2E_BASE: http://127.0.0.1:8790
-          E2E_HASH: ${{ inputs.app }}-${{ matrix.mode }}
+          E2E_HASH: ${{ inputs.app || github.sha }}-${{ matrix.mode }}
           E2E_SESSION_NAME: Living room
           E2E_TOPOLOGY: ${{ github.workspace }}/harness/tests/fixtures/rew-reference-topology.json
           MODE: ${{ matrix.mode }}
@@ -86,7 +88,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: gate-${{ inputs.app }}-${{ matrix.mode }}
+          name: gate-${{ inputs.app || github.sha }}-${{ matrix.mode }}
           path: |
             gate-${{ matrix.mode }}.log
             serve.log
