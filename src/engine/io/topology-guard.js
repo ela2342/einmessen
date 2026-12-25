@@ -85,12 +85,12 @@ export const hpSatisfies = (hp, minHp) => minHp === null || (typeof hp === 'numb
  * a tweeter 'full' here takes responsibility for that declaration (the UI's topologyFromChannels does the same).
  */
 export function simpleTopology(channels = [{ out: 0, kind: 'main' }, { out: 1, kind: 'main' }, { out: 2, kind: 'sub' }], { described = true } = {}) {
+  // a DESCRIBED test/legacy fixture (BB-3, AD §108 per driver): each driver's marker says it is a known speaker (by: 'fixture')
   const drivers = channels.map((c) => ({ id: c.driverId ?? `drv-${c.out}`, name: `Out ${c.out + 1}`, out: c.out, way: c.kind === 'sub' ? 'sub' : 'full',
-    protectionHpHz: null, band: { low: null, high: null }, trimDb: 0, group: c.kind === 'sub' ? 'sub' : 'main' }));
-  // a DESCRIBED test/legacy fixture (BB-3): the marker says these full-range/sub outputs are known speakers (by: 'fixture')
+    protectionHpHz: null, band: { low: null, high: null }, trimDb: 0, group: c.kind === 'sub' ? 'sub' : 'main',
+    ...(described ? { described: { at: '2026-01-01T00:00:00.000Z', by: 'fixture' } } : {}) }));
   return { inputs: [{ id: 'in-1', name: 'In', refDriver: drivers[0].id }], drivers, edges: [],
-           routes: drivers.map((d) => ({ input: 'in-1', driver: d.id, gainDb: 0 })), timingRefDriver: drivers[0].id,
-           ...(described ? { described: { at: '2026-01-01T00:00:00.000Z', by: 'fixture' } } : {}) };
+           routes: drivers.map((d) => ({ input: 'in-1', driver: d.id, gainDb: 0 })), timingRefDriver: drivers[0].id };
 }
 
 /**

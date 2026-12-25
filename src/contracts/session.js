@@ -410,22 +410,41 @@ export const topologyErrors = (issues) => issues.filter((i) => i.severity === 'e
 // D-065 / BUG-079: no default crossover/sub-HP edges any more (they were a real rig's values); topologyFromChannels needs explicit edges
 
 /**
- * BB-3 (AD §97, fail-safe default; worker-ui/team-lead): is each output DESCRIBED? → { [out]: boolean } over the topology's
- * drivers. An output is described iff the topology carries a valid `described` marker ({ at: ISO time, by: non-empty
- * string }, written only by an explicit editor action — or a test fixture), OR one of its drivers has a protection or
- * power-data confirmation valid for the output identity (IC-1…IC-4: owner-made). Everything else is black-box (BB-1 cap).
- * The `blackBox: true` flag of blackBoxTopology() is informational only.
+ * BB-3 (AD §97) + AD §108 BB3-1/BB3-2 (fail-safe default): is each output DESCRIBED? → { [out]: boolean }. Judged PER
+ * OUTPUT, over EVERY driver on it: each driver must be COMPLETE — an explicit way (DRIVER_WAYS) and, where the rule needs
+ * one (a 'high' way, or any way with a protectionHpHz), a protection confirmation valid for the output identity — AND be
+ * vouched for, either by its own `described` marker ({ at: ISO time, by: non-empty string }, set by the editor for THAT
+ * driver — or a test fixture) or by an owner-made protection / power confirmation (IC-1…IC-4). A whole-topology
+ * `described` field is IGNORED (a stray marker from an import can never lift the cap of every output). Everything else is
+ * black-box (BB-1 cap). The `blackBox: true` flag of blackBoxTopology() is informational only.
  */
 export function describedMarkerValid(m) {
   return !!m && typeof m === 'object' && !Array.isArray(m) && typeof m.at === 'string' && Number.isFinite(Date.parse(m.at)) && typeof m.by === 'string' && m.by.length > 0;
 }
 export function topologyDescribed(topology, identity = null, now) {
-  const marker = describedMarkerValid(topology?.described), out = {};
+  return Object.fromEntries(Object.entries(topologyDescribedDetail(topology, identity, now)).map(([o, v]) => [o, v.described]));
+}
+/**
+ * The same judgement with the reasons, for the UI's per-output rows: { [out]: { described, missing: [{ driverId, what }] } },
+ * what ∈ 'way' (no explicit way) | 'protection-hp' (a protection HP needed but not confirmed) | 'marker' (neither a
+ * driver marker nor an owner confirmation).
+ */
+export function topologyDescribedDetail(topology, identity = null, now) {
+  const out = {};
   for (const d of topology?.drivers ?? []) {
-    const conf = driverConfirmed(d, 'protection', identity, now) || driverConfirmed(d, 'power', identity, now);
-    out[d.out] = (out[d.out] ?? false) || marker || conf;
+    const o = (out[d.out] ??= { described: true, missing: [] });
+    const protOk = driverConfirmed(d, 'protection', identity, now);
+    const needsProt = d.way === 'high' || typeof d.protectionHpHz === 'number';
+    if (!DRIVER_WAYS.includes(d.way)) o.missing.push({ driverId: d.id, what: 'way' });
+    if (needsProt && !protOk) o.missing.push({ driverId: d.id, what: 'protection-hp' });
+    if (!(describedMarkerValid(d.described) || protOk || driverConfirmed(d, 'power', identity, now))) o.missing.push({ driverId: d.id, what: 'marker' });
+    o.described = o.missing.length === 0;
   }
   return out;
+}
+/** Test fixtures / the editor's per-driver marker: every driver of `t` marked described (a copy). */
+export function withDriversDescribed(t, marker = { at: '2026-01-01T00:00:00.000Z', by: 'fixture' }) {
+  return { ...t, drivers: (t.drivers ?? []).map((d) => ({ ...d, described: { ...marker } })) };
 }
 
 /** D-065 / AD §92 BB-1 (architecture §3.1): the cap of an output without a speaker description (the unattested region). */
