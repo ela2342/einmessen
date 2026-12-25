@@ -98,6 +98,8 @@ export function measurementCodeText(code, m = null, fallback = null) {
 
 /** Chip label for a warning code. */
 export function measurementCodeShort(code) { return SHORT[code] || String(code).replace(/-/g, ' '); }
+/** The chip label only when there is a real one (never the code made readable by replacing dashes). */
+export function measurementCodeShortOrNull(code) { return Object.hasOwn(SHORT, code) ? SHORT[code] : null; }
 
 export const MEASUREMENT_TEXT_CODES = Object.keys(T);
 

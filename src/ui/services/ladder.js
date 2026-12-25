@@ -3,7 +3,7 @@
 // (session.setup.levelLadder) and checked for staleness by the engine (expectedMicDbfs → 'ladder-stale').
 // Output goes through the audio service as an external playback, so STOP/Esc/hidden tab abort it like any other.
 import { REPORT_LINE, REPORT_TARGET } from '../report.js';   // ux-spec §3.10 (10)
-import { micPlausibilityText } from '../measurement-texts.js';   // GOAL (2)
+import { micPlausibilityText, measurementCodeShortOrNull } from '../measurement-texts.js';   // GOAL (2); BUG-122 chips
 import { loudnessState } from '../state/loudness.js';   // D-063
 import { driverLimitText } from '../state/topology.js';   // SAFE-2 texts
 
@@ -496,6 +496,15 @@ export function ladderDriverNotes(code, outs = [], channels = {}, nameOf = (o) =
 }
 export const DRIVER_NOTE_CODES = Object.freeze(['low-margin', 'late-presence']);
 
+/**
+ * BUG-122: the short chip for a ladder verdict or stop code; never the raw code. The verdict chips, then the measurement
+ * chips (e.g. capture-gap → "audio dropout"), else "stopped". The full text stays in the error line / tooltip.
+ */
+export function ladderStopShort(code) {
+  if (!code) return 'stopped';
+  return (Object.hasOwn(LADDER_VERDICT_SHORT, code) ? LADDER_VERDICT_SHORT[code] : null) ?? measurementCodeShortOrNull(code) ?? 'stopped';
+}
+
 /** Per-driver result chip per verdict (ux-spec v1.47 §5.6). */
 export const LADDER_VERDICT_SHORT = {
   'chain-too-quiet': 'too quiet', 'ladder-no-signal': 'no sound', 'sudden-onset': 'came on abruptly', 'unexpected-speaker': 'wrong speaker?',
@@ -509,7 +518,7 @@ export function ladderVerdictText(v) {
   // ux-spec v1.145: a negative margin is normal (detected by correlation below the room noise)
   const mTxt = !Number.isFinite(v.marginDb) ? '' : Math.round(v.marginDb) >= 0 ? ` · ${r0(v.marginDb)} dB above room noise` : ` · detected ${r0(-v.marginDb)} dB below room noise`;
   if (v.verdict === 'ok' && v.confirmed) return { ok: true, text: `✓ confirmed${Number.isFinite(v.confirmedDbfs) ? ` at ${r0(v.confirmedDbfs)} dBFS` : ''}${mTxt}` };
-  return { ok: false, text: `✕ ${LADDER_VERDICT_SHORT[v.verdict] || v.verdict}` };
+  return { ok: false, text: `✕ ${ladderStopShort(v.verdict)}` };
 }
 
 /** referenceInvalidated entry → info line (EC-3, ux-spec v1.47 §5.6; blocks nothing). */
