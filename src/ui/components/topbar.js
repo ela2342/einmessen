@@ -147,8 +147,8 @@ export function TopBar() {
     };
     observeAll();
     // BUG-095 profile (worker-live, CPU ×4): the band's text changes every second while playing (clock, ramp level); a full
-    // yield search (up to 9 forced layouts) per change made 51–80 ms tasks. Mutations are coalesced into one look per
-    // animation frame, and the search runs only when the widths that decide it changed.
+    // yield search (up to 9 forced layouts) per change made 51–80 ms tasks. Only structural (child-list) mutations are
+    // observed, coalesced into one look per animation frame, and the search runs only when the widths that decide it changed.
     let sig = null, scheduled = 0;
     const widths = () => {
       const header = el.parentElement, band = header && header.querySelector('[data-testid=output-band]'), nav = el.querySelector('.stepnav');
@@ -159,7 +159,7 @@ export function TopBar() {
       if (recs.some((r) => r.type === 'childList')) observeAll();
       if (!scheduled) scheduled = requestAnimationFrame(checkIfChanged);
     });   // band content changes (state, label) can change its width
-    mo.observe(el.parentElement, { subtree: true, childList: true, characterData: true });
+    mo.observe(el.parentElement, { subtree: true, childList: true });   // team-lead: no characterData (the clock/ramp text ticks); width changes reach the ResizeObserver on the band and the steps
     check(); sig = widths();
     return () => { ro.disconnect(); mo.disconnect(); if (scheduled) cancelAnimationFrame(scheduled); };
   }, []);
