@@ -248,7 +248,7 @@ test('AE Q1 / ux-spec v1.64 §5.6: raises stop at the ladder-confirmed level; th
 test('ux-spec §3.10 (10): every "report it" text carries the how-to-report line with the one REPORT_TARGET', async () => {
   const { safetyCodeText } = await import('../../../src/ui/services/audio.js');
   const { REPORT_LINE, REPORT_TARGET } = await import('../../../src/ui/report.js');
-  assert.match(REPORT_LINE, new RegExp(`send both to ${REPORT_TARGET}\\.$`));
+  assert.ok(REPORT_LINE.endsWith(`send both to ${REPORT_TARGET}.`));   // REPORT_TARGET has parentheses: no RegExp
   for (const c of ['chain-attestation-invalid', 'output-peak-tripped']) assert.ok(safetyCodeText(c).includes(REPORT_LINE), c);
 });
 
@@ -294,7 +294,7 @@ test('ux-spec v1.87 §5.6 (AD §57 NG-2/NG-3/NG-4): every NO-GO code has a reaso
   // an unknown or empty reason list in a NO-GO still says no (engine → chain-nogo-unknown), shown once
   const unk = safetyCodeText('chain-attestation-lost', { reasons: ['bogus-code'], nogo: noGoInfo({ verdict: 'NO-GO', reasons: ['bogus-code'], takenAt }, now) });
   assert.equal(unk.split('without a reason einmessen knows').length, 2);
-  assert.match(unk, /report it to whoever supports your einmessen\./);
+  assert.match(unk, /report it to the einmessen issue tracker \(github\.com\/ela2342\/einmessen\/issues\)\./);
   // NG-4 without a time: treat it as old
   assert.equal(chainCheckAgeText({ codes: ['watch-stopped'], takenAt: null, ageS: null }), '(time of the check unknown: treat it as old)');
   assert.ok(safetyCodeText('chain-attestation-lost', { nogo: noGoInfo({ verdict: 'NO-GO', reason: 'watch-stopped' }, now) }).endsWith(' (time of the check unknown: treat it as old)'));

@@ -2,7 +2,7 @@
 import { html } from '../html.js';
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { useStore, setUi, services, store } from '../context.js';
-import { Button } from './ui.js';
+import { Button, WithLinks } from './ui.js';
 import { SafetyDialog } from './safety.js';
 import { SplVerifyDialog } from './splverify.js';
 
@@ -118,6 +118,6 @@ export function Banner() {
   const b = useStore((s) => s.ui.banner);
   if (!b) return null;
   return html`<div class=${`banner ${b.kind}`} role=${b.kind === 'info' ? 'status' : 'alert'} data-testid="banner"><span class="glyph" aria-hidden="true">${b.kind === 'error' ? '✕' : b.kind === 'info' ? '' : '!'}</span>
-    <span class="text">${b.text}</span>${b.action ? html`<${Button} kind="small" tip="nav.setup" testid="banner-action"
+    <span class="text"><${WithLinks} text=${b.text} /></span>${b.action ? html`<${Button} kind="small" tip="nav.setup" testid="banner-action"
       onClick=${() => { const ui = store.get().ui; setUi({ banner: null, ...(b.action.section ? { disclosures: { ...ui.disclosures, [`setup.${b.action.section}`]: true }, setupFocus: b.action.section } : {}) }); location.hash = `#/${b.action.route}`; }}>${b.action.label}</${Button}>` : null}<${Button} kind="quiet small" tip="ctl.dismiss" onClick=${() => setUi({ banner: null })}>${b.action ? 'OK' : 'Dismiss'}</${Button}></div>`;
 }
