@@ -44,6 +44,8 @@ const TOL_DB = 0.01;
 const db10 = (x) => 10 * Math.log10(Math.max(x, 1e-300));
 
 // ---- E-70 / E-70a / E-70b (D-050, v1.34…v1.38): gradual level increase ------------------------------------------------
+// owner (2026-12-25): the program kinds that start at their level after a confirmed ladder (no strictRamp preamble)
+const NO_RAMP_AFTER_LADDER = new Set(['plan', 'live-tf']);
 export const RAMP_FLOOR_DBFS = -50;          // a start may jump (50 ms fade) only up to here (strictRamp), per output
 export const RAMP_RATE_DB_PER_S = 0.6;       // ≤ 6 dB per 10 s, exponential (constant dB/s)
 export const RAMP_CHECK_STEP_S = 0.01;       // RA-4: the governor samples the envelope every 10 ms
@@ -1003,7 +1005,7 @@ export class SafetyGovernor {
     // BUG-116 (live long tasks): with a ramp preamble, the buffers that PLAY are preamble + these buffers, and #withRamp
     // scans every sample of them (peak, non-finite, every SP-3 window) — a superset of the scans here, so they run once,
     // there. Without a ramp they run here. Nothing is sampled or skipped: every played sample is checked exactly once.
-    const willRamp = !cont && this.#allowedStartDb(ref.levelDbfsRms, ctx) < -1e-9;
+    const willRamp = !cont && this.#allowedStartDb(ref.levelDbfsRms, ctx, ref.provenance?.kind) < -1e-9;
     const peaks = new Map();
     for (const [out, buf] of ref.buffers) {
       if (buf.length !== n) fail('fade', `buffer ${out + 1} length ≠ playFrames`);
@@ -1077,16 +1079,16 @@ export class SafetyGovernor {
    * resolved (ctx.confirmed; RA-1/RA-2): a confirmed set ⊇ outputs at ≥ the levels → full level; else the sum may start at
    * the weakest confirmed single level (S_conf,single, i.e. −10·log10 n per channel at equal levels).
    */
-  #allowedStartDb(levels, ctx) {
+  #allowedStartDb(levels, ctx, kind = null) {
     const outs = Object.keys(levels).map(Number);
     const Sprog = db10(outs.reduce((a, o) => a + Math.pow(10, levels[o] / 10), 0));
     const strict = Math.min(0, RAMP_FLOOR_DBFS - Sprog);
     const c = ctx?.confirmed;
     // owner (2026-12-25): "That slow ramp is fine for the initial level finding. It is not needed for the measurement." After
-    // a confirmed ladder (its RUN handle: measurement, verify, live TF) a program starts at its level with the normal fade, in
+    // a confirmed ladder (its RUN handle) a measurement (verify included) or a live TF starts at its level with the normal fade, in
     // every ramp mode, if each output plays at ≤ its confirmed level (single, or a confirmed set's level); the ladder's own
     // programs (step handles) and anything without a confirmed ladder keep the ramp
-    if (c?.kind === 'run' && outs.length && outs.every((o) => (typeof c.singles?.[o] === 'number' && levels[o] <= c.singles[o] + 1e-9)
+    if (NO_RAMP_AFTER_LADDER.has(kind) && c?.kind === 'run' && outs.length && outs.every((o) => (typeof c.singles?.[o] === 'number' && levels[o] <= c.singles[o] + 1e-9)
       || (c.sets ?? []).some((st) => typeof st.levels?.[o] === 'number' && levels[o] <= st.levels[o] + 1e-9))) return 0;
     if (this.#strictRamp) return strict;
     if (!c || typeof c !== 'object') return strict;
@@ -1101,12 +1103,12 @@ export class SafetyGovernor {
    * Display/planning only (worker-ui: durations from the engine): the start (dB rel. to the levels, ≤ 0) the governor
    * would give these per-output levels now, with the adapter-resolved confirmation. Enforcement stays in check().
    */
-  rampStartDb(levels, { confirmed = null } = {}) { return this.#allowedStartDb(levels, { confirmed }); }
+  rampStartDb(levels, { confirmed = null, kind = 'plan' } = {}) { return this.#allowedStartDb(levels, { confirmed }, kind); }
 
   /** Adds the preamble (periodic kinds) + the gain envelope, and re-checks the result (RA-4/RA-5, QE #1). */
   #withRamp(ref, ctx, fail, peaks) {
     const fs = ref.sampleRate, F = Math.round(FADE_S * fs), pv = ref.provenance, L = ref.periodSamples;
-    const startDb = this.#allowedStartDb(ref.levelDbfsRms, ctx);
+    const startDb = this.#allowedStartDb(ref.levelDbfsRms, ctx, pv?.kind);
     if (startDb >= -1e-9) return { ...ref, preambleFrames: 0, envelope: null };
     const H = Math.round((pv.preHoldS ?? 0) * fs), R = rampFrames(-startDb, fs), P = F + H + R;
     const maxP = maxPreambleS(this.#policy);
