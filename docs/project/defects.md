@@ -1660,7 +1660,7 @@ Critical and high defects block DoD.
 
 **Conditions for the final hash of `lane/engine-fix` (AD, R10):** EF-1: a 'checks-stalled' stop latches (disarm) and re-arming is one click, but it does NOT end the session attestation; stops that can mean a chain change (watchdog, coherent onset or position, chain-changed, refusals) still clear it. EF-3: the early-stop (HOLD-1) hold ends with the programme, with no continuation after `early`, with a test. Low item (not blocking, `f9086fb`): a duplicate measurement-stream id in the worklet overwrites without closing the old port; close first if the id exists.
 
-**See BUG-120 (team lead, 2026-12-25):** the cause of this live failure (12:01 and 12:03: L's checks ran, then R got exactly one check and nothing more) is very likely the early-stop hold record lost in the ladder. BUG-102's fix only made the failure safe.
+**See BUG-120 (team lead, 2026-12-25):** the cause of this live failure (12:01 and 12:03: L's checks ran, then R got exactly one check and nothing more) is very likely the energy early stop firing before any confirmable state (BUG-120). BUG-102's fix only made the failure safe.
 
 ## BUG-103: The SPL meter's time weighting decays differently from REW (2026-12-25)
 
@@ -1932,7 +1932,7 @@ Critical and high defects block DoD.
 
 **Tests:** a loopback ladder over at least two channels where the first early-stops (the case above) and the second reaches its own stop or the top with a checked slope; a unit test of the envelope reset between programs in the chunk player; the gate's S1 run on the fixed hash.
 
-**Cause found (worker-live's probe, via team-lead):** the playback is fine. `ladder.js` applies the early-stop hold, then loses its record when no held window fits, so the verdict treats the channel as if it reached the top. This replaces the HOLD-1 envelope hypothesis above. **Very likely the owner's 12:01 and 12:03 live failure** (R got exactly one check), which BUG-102 only made fail safe: link BUG-102. **Closing rule (L-P24):** BUG-120 stays open until a test reproduces her symptom on the loopback path before the fix and passes after it.
+**Cause found (worker-engine, confirmed by the AE; via team-lead):** the energy early stop fired before any confirmable state: a reverberant tail adds energy but no coherence, so at the start hold the in-band energy margin m was already at +30 while the coherent margin m_coh was below +30 and no slope verdict existed yet; the held level was then refused ('chain-too-quiet', "the level rise could not be checked even once"). The fix (engine-spec v1.126; worker-engine's change set): the energy early stop fires only where the confirm gate can pass (a passed slope verdict, or m_coh at +30 or more); otherwise the ramp continues within every limit. This replaces both earlier hypotheses (the HOLD-1 envelope, and worker-live's 'hold record lost in `ladder.js`', which was a hypothesis from the dump). **Very likely the owner's 12:01 and 12:03 live failure** (R got exactly one check), which BUG-102 only made fail safe: link BUG-102. **Closing rule (L-P24):** BUG-120 stays open until a test reproduces her symptom on the loopback path before the fix and passes after it. The proof is worker-live's loopback run with her fixture in the default room on the final hash: the symptom (the next channel gets one check, then a wrong verdict) must be gone.
 
 ## BUG-121: The black-box speaker checks fail for a normal undescribed rig in a normal noisy room ('hf-only-unverified', sub identity) (2026-12-25)
 
