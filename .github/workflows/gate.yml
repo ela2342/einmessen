@@ -20,12 +20,16 @@ on:
         description: 'profile run (BUG-095): CDP CPU throttle rate for rehearsal_page.py in loopback + sim, e.g. 4; empty = a normal gate run'
         required: false
         default: ''
+      room:
+        description: 'loopback room (?room=), default the default room; e.g. living-room-noisy (with the neutral fixture it stops at the black-box checks)'
+        required: false
+        default: 'default'
 
 permissions:
   contents: read
 
 concurrency:
-  group: gate-${{ inputs.app || github.sha }}-${{ inputs.cpu_throttle }}
+  group: gate-${{ inputs.app || github.sha }}-${{ inputs.cpu_throttle }}-${{ inputs.room }}
   cancel-in-progress: false
 
 jobs:
@@ -101,6 +105,7 @@ jobs:
           # names the long tasks and the heartbeat gaps (profile/<mode>/profile-summary.txt, in the log and the artefact)
           E2E_CPU_THROTTLE: ${{ inputs.cpu_throttle }}
           E2E_PROFILE_DIR: ${{ github.workspace }}/profile/${{ matrix.mode }}
+          LOOPBACK_ROOM: ${{ inputs.room || 'default' }}
         run: |
           set -o pipefail
           app=$(git -C ../app rev-parse --short HEAD); har=$(git rev-parse --short HEAD)
@@ -109,7 +114,7 @@ jobs:
             # the default room: with the neutral (protection-less = black-box) fixture the owner-like 'living-room-noisy'
             # stops at the black-box checks (−46 dB coupling under −72 dBFS pink: hf-only-unverified / sub identity, in the sim
             # too); the owner-like room stays in the QE's local gate with the private, described fixture
-            loopback) export E2E_AUDIO=loopback E2E_ROOM=default; files="tests/e2e/rehearsal_page.py tests/e2e/rehearsal_page_s2.py" ;;
+            loopback) export E2E_AUDIO=loopback E2E_ROOM="$LOOPBACK_ROOM"; files="tests/e2e/rehearsal_page.py tests/e2e/rehearsal_page_s2.py" ;;
             layout)   files="tests/e2e/slm_layout.py" ;;
             *)        files="tests/e2e/rehearsal_page.py tests/e2e/rehearsal_page_s2.py" ;;
           esac
