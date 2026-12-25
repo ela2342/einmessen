@@ -44,6 +44,7 @@ test("BUG-102 / E-70e v1.114: the 2nd programme's check stream goes silent → '
   a.pace = () => () => {};      // no sim pacing: on a device the clock runs on although the checks stop (the paced sim clock would wait for them)
   let attests = 0; const att0 = attest(governor); const attestCount = (info) => { attests++; return att0(info); };
   const cleared = []; governor.on((e) => { if (e.type === 'chain-attestation-cleared') cleared.push(e.reason); });
+  a.on('error', (e) => { if (e?.code === 'watchdog-tripped') a.stopAll(); });   // like the UI: a synchronous STOP in the trip handler (KS-1: still the same stall event)
   const capture = a.capture.bind(a);
   let longStreams = 0, lastCheckAt = null, checksOut1 = 0;
   a.capture = (startFrame, nFrames, port) => {                           // stall injector: the 2nd ramp stream delivers 40 chunks (≈ 3.4 s), then nothing
