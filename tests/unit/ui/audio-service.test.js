@@ -375,3 +375,15 @@ test('US-020: the engine sequence attestation covers later starts on its outputs
   seq = { outs: [0], remainingS: 0 };
   assert.equal(svc.sequenceCovers([0]), false, 'expired');
 });
+
+test('AD EF-1: a checks-stalled watchdog stop keeps the session attestation (stopAll keepSequence); other reasons do not', async () => {
+  const { m, trip, store } = await setupWithEvents();
+  const calls = [];
+  const s0 = m.stopAll.bind(m);
+  m.stopAll = (o) => { calls.push(o ?? null); return s0(); };
+  trip('checks-stalled');
+  assert.deepEqual(calls.at(-1), { keepSequence: true });
+  assert.match(store.get().ui.banner.text, /^The safety checks during playback stopped keeping up/);
+  trip('mic-peak');
+  assert.equal(calls.at(-1), null);
+});
