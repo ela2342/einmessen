@@ -1,12 +1,17 @@
 // Capture worklet (engine-spec E-15/E-17, architecture §13.1): numberOfOutputs = 0, WRITES NO OUTPUT. Two consumers:
-//  - measurement port ({ type: 'port', port, startFrame, endFrame }): frame-stamped chunks of channel 0 for
-//    [startFrame, endFrame), then the port is closed; a missing input → { type: 'gap' } (never zero-filled, E-17);
+//  - measurement ports ({ type: 'port', id, port, startFrame, endFrame }): frame-stamped chunks of channel 0 for
+//    [startFrame, endFrame), then the port is closed; a missing input → { type: 'gap' } (never zero-filled, E-17).
+//    SEVERAL at once (live finding 2026-12-25: a measurement's recording and its E-94 position watch run concurrently; the
+//    old single slot let the watch's registration silently close the recording). { type: 'end', id } ends exactly that
+//    one (CL-1); at most MAX_MEAS_STREAMS — beyond that the OLDEST gets a { type: 'gap', reason: 'superseded' }, never silence;
 //  - live port ({ type: 'port', role: 'live', port }): continuous chunks until { type: 'end', role: 'live' } — the live
 //    worker drops/counts what it can't process; postMessage never blocks the audio thread.
 // Chunks are { type: 'chunk', frame, data: Float32Array } of up to CAPTURE_CHUNK_FRAMES frames.
 // A SEPARATE instance serves the programme input (§13.2: { type: 'port', role: 'programme', port, channels }): multi-
 // channel chunks, never a measurement or watchdog consumer.
 import { CAPTURE_PROCESSOR_NAME, CAPTURE_CHUNK_FRAMES } from './gate-constants.js';
+
+export const MAX_MEAS_STREAMS = 4;   // concurrent measurement streams (a run: its recording + its position watch)
 
 class Stream {
   constructor(port, startFrame = -Infinity, endFrame = Infinity) {
@@ -60,16 +65,23 @@ class MultiStream {
 class CaptureProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
-    this.meas = null; this.live = null; this.wd = null; this.prog = null;
+    this.meas = new Map(); this.anon = 0; this.live = null; this.wd = null; this.prog = null;
     this.port.onmessage = ({ data }) => {
       if (data?.type === 'watchdog-port') { this.wd = data.port; return; }
       if (data?.type === 'port' && data.role === 'programme') { this.prog?.port.close(); this.prog = new MultiStream(data.port, data.channels); return; }
       if (data?.type === 'end' && data.role === 'programme') { this.prog?.flush(); this.prog?.port.close(); this.prog = null; return; }
       if (data?.type === 'port' && data.role === 'live') { this.live?.port.close(); this.live = new Stream(data.port); }
-      else if (data?.type === 'port') { this.meas?.port.close(); this.meas = new Stream(data.port, data.startFrame, data.endFrame); this.meas.id = data.id ?? null; }
+      else if (data?.type === 'port') {
+        if (this.meas.size >= MAX_MEAS_STREAMS) {                          // bounded audio-thread work: the oldest is told, never silently cut
+          const [k, old] = this.meas.entries().next().value;
+          try { old.port.postMessage({ type: 'gap', frame: currentFrame, reason: 'superseded' }); old.port.close(); } catch { /* consumer gone */ }
+          this.meas.delete(k);
+        }
+        this.meas.set(data.id ?? `anon-${++this.anon}`, new Stream(data.port, data.startFrame, data.endFrame));
+      }
       else if (data?.type === 'end' && data.role === 'live') { this.live?.flush(); this.live?.port.close(); this.live = null; }
-      else if (data?.type === 'end') {                                   // CL-1: by id (an 'end' for an older capture never ends a newer one)
-        if (this.meas && (data.id === undefined || data.id === this.meas.id)) { this.meas.port.close(); this.meas = null; }
+      else if (data?.type === 'end') {                                   // CL-1: by id (an 'end' for one capture never ends another)
+        for (const [k, m] of [...this.meas]) if (data.id === undefined || data.id === k) { m.port.close(); this.meas.delete(k); }
       }
     };
   }
@@ -77,14 +89,15 @@ class CaptureProcessor extends AudioWorkletProcessor {
     const x = inputs[0]?.[0], f = currentFrame;
     if (this.prog) { if (x) this.prog.feed(inputs[0], f); return true; }   // programme instance: no watchdog, no measurement
     if (!x) {                       // input disconnected (track ended): never fill with zeros (E-17) → report a gap
-      if (this.meas) { this.meas.port.postMessage({ type: 'gap', frame: f, reason: 'no input' }); this.meas.port.close(); this.meas = null; }
+      for (const m of this.meas.values()) { m.port.postMessage({ type: 'gap', frame: f, reason: 'no input' }); m.port.close(); }
+      this.meas.clear();
       return true;
     }
     if (this.wd) {                  // E-14b: per-quantum mic power + sample peak to the gate (audio thread → audio thread)
       let ss = 0, pk = 0; for (let i = 0; i < x.length; i++) { const v = x[i]; ss += v * v; const a = v < 0 ? -v : v; if (a > pk) pk = a; }
       this.wd.postMessage({ s: ss, p: pk, n: x.length });
     }
-    if (this.meas && !this.meas.feed(x, f)) this.meas = null;
+    for (const [k, m] of this.meas) if (!m.feed(x, f)) this.meas.delete(k);   // deleting the current entry while iterating a Map is safe
     if (this.live) this.live.feed(x, f);
     return true;
   }
