@@ -12,9 +12,9 @@ test('BUG-115: a differing whole-quantum re-run → dropped in a check stream (f
   const a = new CaptureAssembler(0, 4096, { tolerateRerun: true });
   a.push(0, chunk(0, 1024, 0.1));
   a.push(896, chunk(896, 1152, 0.5));                                   // re-runs 896…1023 (128 frames) with OTHER samples
+  a.push(2048, chunk(2048, 2048, 0.2)); assert.ok(a.done);              // BUG-121: the next chunk settles it as a re-run
   assert.equal(a.rerunFrames, 128); assert.equal(a.samples[900], chunk(0, 1024, 0.1)[900], 'the first copy is kept');
   assert.equal(a.samples[1024], chunk(896, 1152, 0.5)[128], 'the new frames follow');
-  a.push(2048, chunk(2048, 2048, 0.2)); assert.ok(a.done);
   const g = new CaptureAssembler(0, 4096, { tolerateRerun: true }); g.push(0, chunk(0, 1024, 0.1));
   assert.throws(() => g.push(1100, chunk(1100, 100, 0.1)), (e) => e.code === 'capture-gap', 'a gap is never repaired');
   const p = new CaptureAssembler(0, 4096, { tolerateRerun: true }); p.push(0, chunk(0, 1024, 0.1));

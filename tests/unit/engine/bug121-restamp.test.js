@@ -37,7 +37,7 @@ test('BUG-121: a real re-run (the next chunk follows the stamped place) is still
 test('BUG-121: a held chunk that completes the window as a re-run settles at once (no next chunk will come)', () => {
   const a = new CaptureAssembler(0, 1280, { tolerateRerun: true });
   a.push(0, ramp(0, 1024));
-  a.push(768, ramp(768, 512));
+  a.push(768, ramp(768, 512).map((v) => v + 0.5));
   assert.ok(a.done, 'done without waiting for another chunk'); assert.equal(a.result().rerunFrames, 256);
 });
 
