@@ -66,9 +66,9 @@ export const STRICT_POLICY = make({
   // BUG-055 / D-068: the rates a LIVE device may run at: every D-035 rate. Every program must match the open rate.
   sampleRates: [...KNOWN_SAMPLE_RATES],
   // D-056 / AD §43–§46 (architecture §3.1): every program with a target above this level on any channel needs a fresh
-  // chain attestation (governor.attestChain operator GO, or a PULLED chain-check GO file). D-068 / §19.4: the chain data
-  // (the GO file's path, its reference fingerprint, the per-output chain gains for SAFE-2) is NOT in the policy: it comes
-  // from the owner's local/output-profiles.json for the opened device only (io/output-profiles.js → governor session).
+  // chain attestation (governor.attestChain operator GO; a pulled chain-check GO file only for test policies that name
+  // one). D-068 / §19.4: no rig chain data in the policy — the per-output chain gain for SAFE-2 is the user's own setup
+  // value (topology.outChainGainDb), entered next to the power data.
   attestationAboveDbfsRms: -35,
   // v1.48 (AE, test profile): an acoustic reference { [out]: { gainDb } } from an owner-approved ladder; null = 'not
   // evaluable' (never "passed")

@@ -27,7 +27,6 @@ import { isDeployablePolicy, micInputAllowed, programmeInputAllowed, sampleRateA
          isLoopbackPolicy, LOOPBACK_OUTPUT, LOOPBACK_INPUT, LOOPBACK_SAMPLE_RATE } from './safety-policy.js';
 import { assertAdapterAllowed, audioMode } from './audio-mode.js';
 import { createLoopbackRoom, loopbackRoomFromSearch, loopbackRoomLabel } from './loopback-room.js';
-import { resolveOutputChain } from './output-profiles.js';
 import { assertLiveVerifyAllowed } from './verify-gate.js';
 import { GATE_WORKLET_URL, createGateNode, createChunkNodes, scheduleChunkAutomation, applyHold, holdMessage } from './webaudio-chunk.js';
 import { playingEvent, notPlayingEvent } from './playing-event.js';
@@ -247,9 +246,6 @@ export function createWebAudioAdapter(opts = {}) {
         const analyser = new AnalyserNode(ctx, { fftSize: 4096, channelCount: 1, channelCountMode: 'explicit' });
         micSplit.connect(analyser, micChannel, 0);                    // analyser is a sink, not connected onwards
         const outLabel = out.label;
-        // D-068 / §19.4: the owner's chain data for exactly this device (local/output-profiles.json), else unknown (SG-6)
-        const oc = await resolveOutputChain({ outputLabel: outLabel, maxOutChannels: maxOut });
-        governor.attachOutputChain(oc.chain);
         const inLabel = (await adapter.listDevices()).inputs.find((d) => d.id === st.deviceId)?.label ?? track.label;
         const deviceKey = `${out.id}|${st.deviceId ?? inputId ?? ''}|${LOOPBACK ? 'loopback' : ctx.sinkId}`;
         const token = Object.freeze({ session: deviceKey, opened: Date.now() });
@@ -257,7 +253,7 @@ export function createWebAudioAdapter(opts = {}) {
               graphInfo: { destinationInputs: LOOPBACK ? [] : ['gate'], loopback: LOOPBACK ? room.info : null, captureOutputs: capture.numberOfOutputs, gateOutputs: gate.numberOfOutputs },
               info: { sampleRate: ctx.sampleRate, maxOutChannels: maxOut, usedOutChannels: nOut, inputSettings: st,
                       baseLatencyS: ctx.baseLatency ?? 0, outputLatencyS: ctx.outputLatency ?? 0, rawInputOk,
-                      outputLabel: outLabel, inputLabel: inLabel, deviceKey, micChannel, outputProfile: oc.outputProfile } };
+                      outputLabel: outLabel, inputLabel: inLabel, deviceKey, micChannel } };
         // IC-2/IC-4: confirmations bind to the output ACTUALLY in use — the context's current sink (a setSinkId or a
         // device change shows here) and its label; '' / 'default' / 'communications' never confirm anything
         governor.attachOutputIdentity(() => adapter.outputIdentity());
@@ -313,7 +309,6 @@ export function createWebAudioAdapter(opts = {}) {
         emit('state', 'open');
         return s.info;
       } catch (e) {
-        governor.attachOutputChain(null);
         stream?.getTracks().forEach((t) => t.stop());
         room?.disconnect();
         try { await ctx?.close(); } catch { /* ignore */ }
@@ -328,7 +323,6 @@ export function createWebAudioAdapter(opts = {}) {
       adapter.closeProgrammeInput();
       adapter.stopAll();
       governor.disarm('adapter-close');
-      governor.attachOutputChain(null);                                // D-068: the chain data belongs to this audio session only
       teardownGlobal();
       s.offGov?.();
       s.capture.port.postMessage({ type: 'end', role: 'live' });

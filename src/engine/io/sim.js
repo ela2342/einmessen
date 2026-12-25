@@ -433,16 +433,13 @@ export function createSimAdapter(opts = {}) {
         // E-93 test hook: the sim mic's own HF self-noise (unit data); cfg.mic.unknownHiss → unknown, like an unmeasured unit
         ...(cfg.mic?.unknownHiss ? {} : { micSelfNoiseHfDbfs: cfg.mic?.selfNoiseHfDbfs ?? -300 }) } };
       governor.attachOutputIdentity(() => adapter.outputIdentity());     // IC-2/IC-4: confirmations are bound to this output
-      // D-068 test hook: opts.outputChain stands for a matched local/output-profiles.json entry (the sim reads no file)
-      governor.attachOutputChain(opts.outputChain ?? null);
-      open.info.outputProfile = opts.outputChain ? 'matched' : 'none';
       governor.resetMicTightening?.();                                    // E-93: a new session starts untightened
       emit('state', 'open');
       return open.info;
     },
     async close() {
       adapter.closeProgrammeInput();
-      adapter.stopAll(); governor.disarm('adapter-close'); governor.attachOutputChain(null); token = null;
+      adapter.stopAll(); governor.disarm('adapter-close'); token = null;
       for (const stop of liveTimers) stop(); liveTimers.clear(); pacers.clear();
       open = null; emit('state', 'closed');
     },

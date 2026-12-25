@@ -369,10 +369,7 @@ export class SafetyGovernor {
   #identityFn = null; #armedIdentity = null;
   #micTightenDb = 0;   // E-93 (AE v1.90, AD MP-2/MP-3): the session's watchdog (a)/(b) tightening, set by the ladder's mic check, only up
   #micRmsFloorDbfs = null;   // E-93 v1.111 (AD §111 BS-1): the SPL-derived (b) floor for this audio session, only down
-  #stallLatch = false;
-  // D-068 / architecture §19.4: the output's chain data for THIS audio session — from the owner's local/output-profiles.json
-  // when the opened device matches exactly one profile (set only by the adapters' open(), cleared on close); never policy
-  #outputChain = null;   // AD KS-1: set by disarm('watchdog-checks-stalled'); held until the next arm() or a clear for another reason
+  #stallLatch = false;   // AD KS-1: set by disarm('watchdog-checks-stalled'); held until the next arm() or a clear for another reason
   // IC-2/IC-4: #identityFn = the adapter's output identity { deviceId, label } (never caller data)
   #topo = null; #topoHash = null; #minHp = null; #busy = new Set(); #feedMap = null;   // RT-1: private frozen topology + per-output minimum HP
   #strictRamp = true;                                                  // AD ST-2: ON for every arming; off only via arm(…, { strictRamp: false })
@@ -454,26 +451,16 @@ export class SafetyGovernor {
   /** E-93: tighten the acoustic watchdog's (a) peak / (b) RMS by db (0…15) for this audio session — only ever up (MP-3). */
   tightenMic(db) { if (Number.isFinite(db) && db > this.#micTightenDb) { this.#micTightenDb = Math.min(15, db); this.#emit({ type: 'mic-tightened', db: this.#micTightenDb }); } return this.#micTightenDb; }
   get micTighteningDb() { return this.#micTightenDb; }
-  /**
-   * D-068 (adapters only, in open()/close(); static check): the opened output's chain data from the owner's local profile
-   * file, or null (unknown: SG-6). { gainDbByOut: { [out]: dB }, referenceSha|null, attestationUrl|null } — frozen copy.
-   */
-  attachOutputChain(chain) {
-    if (chain === null || chain === undefined) { this.#outputChain = null; return; }
-    const gains = {};
-    for (const [k, v] of Object.entries(chain.gainDbByOut ?? {})) if (/^\d+$/.test(k) && Number.isFinite(v)) gains[k] = v;
-    this.#outputChain = Object.freeze({ gains: Object.freeze(gains), sha: typeof chain.referenceSha === 'string' ? chain.referenceSha : null,
-                                        url: typeof chain.attestationUrl === 'string' ? chain.attestationUrl : null });
-  }
-  /** Display: is chain data from a local output profile in use for this session (no values: the file is the owner's)? */
-  get outputChainKnown() { return this.#outputChain !== null; }
-  /** The chain-check GO file this session can pull (from the matched profile; test policies may name one), or null. */
+  /** The chain-check GO file this session can pull (a TEST policy may name one; the strict profile has none), or null. */
   get chainAttestationUrl() { return this.#chainRef().url; }
-  /** The chain data in force: the session's matched output profile, else a TEST policy's fields (the strict one has none). */
+  /**
+   * The chain data in force. D-068 (owner 2026-12-25, architecture §3.1/§19.4): the per-output chain gain is the user's
+   * own setup value, topology.outChainGainDb { [out]: dB } (SAFE-2 turns confirmed watts into a dBFS limit with it;
+   * absent → that output's confirmed-power drivers are refused, SG-6). Test policies may still carry their own fields.
+   */
   #chainRef() {
-    if (this.#outputChain) return this.#outputChain;
     const P = this.#policy;
-    return { gains: P.chainReferenceGainDbByOut ?? null, sha: P.chainReferenceSha ?? null, url: P.chainAttestationUrl ?? null };
+    return { gains: this.#topo?.outChainGainDb ?? P.chainReferenceGainDbByOut ?? null, sha: P.chainReferenceSha ?? null, url: P.chainAttestationUrl ?? null };
   }
   /**
    * E-93 v1.111 (AD §111 BS-1): with a valid cal for the current gain, (b) is also bounded by dBFS(the venue's hard-stop

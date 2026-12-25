@@ -178,7 +178,8 @@ export function validateMicCal(m) {
  *             phase: 'zero'|'minimum' }} TopologyEdge   a 'crossover' edge is ONE object shared by both neighbours
  * @typedef {{ input: string, driver: string, gainDb: number }} TopologyRoute  a driver with several routes is shared (sum)
  * @typedef {{ inputs: TopologyInput[], speakers?: TopologySpeaker[], drivers: TopologyDriver[], edges: TopologyEdge[],
- *             routes: TopologyRoute[], timingRefDriver: string, outProtection?: { [out: string]: number } }} Topology
+ *             routes: TopologyRoute[], timingRefDriver: string, outProtection?: { [out: string]: number },
+ *             outChainGainDb?: { [out: string]: number } }} Topology
  * @typedef {{ code: string, severity: 'error'|'warning'|'info', entity: 'input'|'driver'|'route'|'edge'|'topology',
  *             id: string|null, field?: string, message: string }} TopologyIssue
  * ids are stable session-scoped strings (never remapped on import); names are unique per entity kind.
@@ -365,6 +366,13 @@ export function validateTopology(t, opts = {}) {
 
   // timing reference
   // RT-3b (worker-ui, AD §27): per-output protection floor { [out]: hpHz }, survives template replacement
+  // D-068 (architecture §3.1/§19.4): the user's chain gain per output, dB from einmessen's sample level to the speaker
+  // terminals (DAC + amp + anything between); shape only, no range (the owner is the operator)
+  if (t.outChainGainDb !== undefined && t.outChainGainDb !== null) {
+    if (typeof t.outChainGainDb !== 'object' || Array.isArray(t.outChainGainDb)) add('field-invalid', 'topology', null, 'outChainGainDb must be an object { [out]: dB }', 'outChainGainDb');
+    else for (const [k, v] of Object.entries(t.outChainGainDb))
+      if (!/^(0|[1-9]\d*)$/.test(k) || !(typeof v === 'number' && Number.isFinite(v))) add('field-invalid', 'topology', null, `outChainGainDb.${k}: output index → a finite dB value`, 'outChainGainDb');
+  }
   if (t.outProtection !== undefined && t.outProtection !== null) {
     if (typeof t.outProtection !== 'object' || Array.isArray(t.outProtection)) add('field-invalid', 'topology', null, 'outProtection must be an object { [out]: Hz }', 'outProtection');
     else for (const [k, v] of Object.entries(t.outProtection))

@@ -60,6 +60,8 @@ export function minHpMap(topology, identity = null) {
     const cur = map.get(Number(k));
     if (cur && (cur.minHp === null || v > cur.minHp)) cur.minHp = v;
   }
+  // D-068: the user's per-output chain gain (SAFE-2), compared on a topology change (a lower or new value loosens SAFE-2)
+  for (const [out, cur] of map) { const g = topology.outChainGainDb?.[String(out)]; cur.chainGainDb = Number.isFinite(g) ? g : null; }
   return map;
 }
 
@@ -72,6 +74,7 @@ export function riskIncrease(oldMap, newMap, hadTopology) {
     if (!o) return `new output ${out + 1}`;
     if ((n.minHp ?? 0) < (o.minHp ?? 0)) return `output ${out + 1}: protection HP lowered (${o.minHp} → ${n.minHp ?? 'none'} Hz)`;
     if (o.blackBox && !n.blackBox) return `output ${out + 1}: a speaker description replaces the black-box output (its −35 dBFS cap is lifted)`;
+    if (n.chainGainDb !== null && (o.chainGainDb === null || n.chainGainDb < o.chainGainDb)) return `output ${out + 1}: chain gain ${o.chainGainDb === null ? 'entered' : 'lowered'} (a higher power limit)`;
   }
   return null;
 }
