@@ -1053,7 +1053,7 @@ workers touch disjoint file sets (§2), so the three lanes run in parallel.
 | Q4 | Design regression A8–A10 (CPython), A17 (sim from irs.npz → engine → design) | D1/D3, Q3, E5 |
 | Q5 | Safety tests A6 (unit + E2E) | E4, U1 |
 | Q6 | E2E flows in sim mode: setup → measure 3 positions → analyze → design dj + dj-lowlatency + live → compare → export → reimport (A12–A16) | U4–U8 |
-| Q7 | Hardware smoke A7 (D-007 limits, opt-in, the test profile's output device only) | E5, U5 |
+| Q7 | Hardware smoke A7 (D-007 limits, opt-in) | E5, U5 |
 
 ### Order: walking skeleton first (AD A-16)
 
