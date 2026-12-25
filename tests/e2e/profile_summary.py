@@ -66,9 +66,16 @@ def summarise(trace, min_ms=100, rate=None):
     hb = sorted({e["ts"] for e in marks if e["pid"] == pid})
     t0 = hb[0]
     gaps = [(hb[i] - hb[i - 1]) / 1000 for i in range(1, len(hb))]
-    tasks = sorted(((e["ts"], e.get("dur", 0)) for e in ev
-                    if e.get("ph") == "X" and e.get("pid") == pid and e.get("tid") == tid
-                    and e.get("name") in ("RunTask", "ThreadControllerImpl::RunTask") and e.get("dur", 0) >= min_ms * 1000))
+    # a task shows up as RunTask and as ThreadControllerImpl::RunTask nested in it: keep only the outermost
+    cand = sorted(((e["ts"], e.get("dur", 0)) for e in ev
+                   if e.get("ph") == "X" and e.get("pid") == pid and e.get("tid") == tid
+                   and e.get("name") in ("RunTask", "ThreadControllerImpl::RunTask") and e.get("dur", 0) >= min_ms * 1000),
+                  key=lambda t: (t[0], -t[1]))
+    tasks = []
+    for ts, dur in cand:
+        if tasks and ts < tasks[-1][0] + tasks[-1][1]:
+            continue
+        tasks.append((ts, dur))
     samples = _samples(ev, pid, tid)
     sts = [s[0] for s in samples]
 
