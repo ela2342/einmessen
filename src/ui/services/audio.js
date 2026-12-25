@@ -141,7 +141,8 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
   let current = null;                // { playback, kind, backstop }
   let stoppedTimer = 0;
   let disarmedBy = null;             // the governor's last disarm reason ('watchdog-…' → WATCHDOG_REARM_WHY); null once armed
-  let disarmRisk = null;             // its structured risk { code, … } for a riskier setup change (display only)
+  let disarmRisk = null;
+  let lastGateTripAt = 0;            // when the output gate last muted because the main thread stopped answering (ms)             // its structured risk { code, … } for a riskier setup change (display only)
   let lastRaiseAt = -Infinity;
   const stopListeners = new Set();   // notified after every effective stop (reason): the measure service discards its run
   const watchdogListeners = new Set();   // E-14b trips (the ladder service invalidates its handle)
@@ -252,6 +253,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
         syncGovernor();
         return;
       }
+      if (e && e.code === 'gate-tripped') lastGateTripAt = Date.now();   // AD: the gate muted first (heartbeat missed); the watchdog may trip after it
       stopAll(e && e.code === 'aborted' && /hidden/.test(e.message || '') ? 'hidden' : 'device');
       const known = e && safetyCodeText(e.code, e);   // D-056 (b): chain check lost, output gate tripped (§5.6)
       store.set((s) => setIn(s, ['ui', 'banner'], { kind: 'error', text: known || `Output stopped: ${e && e.message ? e.message : 'audio error'}.`, ...(known ? { code: e.code } : {}) }));
@@ -714,6 +716,8 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     setCeilingSource: (fn) => { ceilingSource = fn; }, applyLadderLevels, ceilingLevel,
     /** Is output on `out` covered by a valid ladder? (no source configured = no ladder rule, e.g. the UI mock) */
     hasLadder: (out) => !ladderSource || !!ladderSource('identify', out),
+    /** AD (gate red): the time of the last output-gate trip (heartbeat missed), 0 if none. */
+    get lastGateTripAt() { return lastGateTripAt; },
     init, stopAll, start, blockReason, prepareAttestation, needsAttestation, useChainCheck, chainCheckValid, sequenceAttestation, sequenceCovers, needsChainPause, chainPause, continueChainPause, cancelChainPause, maxLevel: (outs) => { if (!get().session || !outs || !outs.length) return null; const l = channelLevels(outs); return Math.max(...outs.map((o) => l[o])); }, get stopGeneration() { return stopGen; }, beginExternal, countdown, onStop: (fn) => { stopListeners.add(fn); return () => stopListeners.delete(fn); }, setLevel, setTrim, onSessionOpened, restoreLevel, listDevices, refreshPermission, requestPermission, closeAudio, open, arm, disarm,
     /** E-70: the adapter's frame clock (display of the ramp only); null when audio is closed. */
     nowFrame: () => { try { return adapter && adapter.raw && adapter.raw.nowFrame ? adapter.raw.nowFrame() : null; } catch { return null; } },

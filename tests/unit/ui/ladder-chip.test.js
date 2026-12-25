@@ -31,3 +31,13 @@ test('BUG-122 (static): the ladder grid never interpolates the raw error code', 
   const view = readFileSync(new URL('../../../src/ui/components/ladder.js', import.meta.url), 'utf8');
   assert.doesNotMatch(view, /\$\{lad\.error\?\.code/, 'components/ladder.js prints lad.error.code raw');
 });
+
+test('AD (gate red): a watchdog stop after the output gate muted (page too busy) names that cause, not the chain', async () => {
+  const { ladderAbortText, gateTrippedText } = await import('../../../src/ui/services/ladder.js');
+  const nameOf = () => 'Tops L';
+  const plain = ladderAbortText({ code: 'watchdog-tripped', channel: 0, levelDbfs: -53.4 }, nameOf).text;
+  assert.match(plain, /^✕ Stopped by the acoustic watchdog on Tops L at −53\.4 dBFS\. Check the chain/);
+  const busy = ladderAbortText({ code: 'watchdog-tripped', channel: 0, levelDbfs: -53.4 }, nameOf, { gateTripped: true }).text;
+  assert.equal(busy, gateTrippedText('Tops L', ' at −53.4 dBFS'));
+  assert.match(busy, /too busy/); assert.doesNotMatch(busy, /Check the chain/);
+});

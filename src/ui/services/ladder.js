@@ -41,7 +41,7 @@ export function confirmGateKind(g, code = null) {
  * Abort text per ux-spec §5.6 (cause + action). `fail` = the engine's { code, message, channel, levelDbfs, partial };
  * `nameOf(out)` → driver name. Returns { text, code, raw }.
  */
-export function ladderAbortText(fail, nameOf = (o) => `output ${o + 1}`, { lastLevelDbfs = null, lastOut = null, wayOf = () => null, capDbfs = null } = {}) {
+export function ladderAbortText(fail, nameOf = (o) => `output ${o + 1}`, { lastLevelDbfs = null, lastOut = null, wayOf = () => null, capDbfs = null, gateTripped = false } = {}) {
   const out = fail.channel ?? lastOut;
   const driver = out === null || out === undefined ? 'the speakers' : nameOf(out);
   const steps = fail.partial?.channels?.[out]?.steps || [];
@@ -100,7 +100,12 @@ export function ladderAbortText(fail, nameOf = (o) => `output ${o + 1}`, { lastL
       text = `✕ Stopped: einmessen's safety checks stopped keeping up while ${who} played${sec ? ` (no result for ${r1(Number(sec[1]))} s)` : ''}, so the sound was stopped to be safe. Nothing was saved. This usually means the computer was too busy: close other heavy programs or tabs, then repeat the step. If it happens again, keep the session file and report it to ${REPORT_TARGET}.`; break;
     }
     case 'watchdog-tripped':
-      text = `✕ Stopped by the acoustic watchdog on ${driver}${atLevel}. Check the chain, then repeat the level ladder.`; break;
+      // AD (gate red): when the output gate muted first (the page stopped answering), the watchdog only saw the silence after
+      // it: name the real cause (wording pending the UX), not the chain
+      text = gateTripped ? gateTrippedText(driver, atLevel)
+        : `✕ Stopped by the acoustic watchdog on ${driver}${atLevel}. Check the chain, then repeat the level ladder.`; break;
+    case 'gate-tripped':
+      text = gateTrippedText(driver, atLevel); break;
     case 'ladder-busy':   // ux-spec (UX OK): the engine refuses a second ladder on the same adapter
       text = '✕ Not started: a level ladder is already running. Wait for it to finish, or press STOP to end it.'; break;
     case 'capture-late':   // BUG-056: einmessen's own timing, not the computer or the chain (UX final text)
@@ -213,6 +218,7 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
   }
 
   async function runOnce() {
+    const ladderStartedAt = Date.now();   // AD: a gate trip after this point explains a watchdog stop of this ladder
     const s = get().session;
     const outs = ladderOuts(s.setup);
     if (!outs.length) return { ok: false, refused: true, reason: LADDER_NONE_CHOSEN };
@@ -335,7 +341,7 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
       setL((l) => ({ ...l, phase: 'failed', result, current: null, ramp: null, chainWait: null, error: { text, code: 'chain-pause-ended' } }));
       return { ok: false, reason: text, code: 'chain-pause-ended' };
     }
-    const err = ladderAbortText(res, nameOf, { lastLevelDbfs: lr ? lr.levelDbfs : null, lastOut: lr && lr.out !== null && lr.out !== undefined ? lr.out : null, wayOf, capDbfs: audio.adapter.governor?.policy?.capDbfsRms });
+    const err = ladderAbortText(res, nameOf, { lastLevelDbfs: lr ? lr.levelDbfs : null, lastOut: lr && lr.out !== null && lr.out !== undefined ? lr.out : null, wayOf, capDbfs: audio.adapter.governor?.policy?.capDbfsRms, gateTripped: (audio.lastGateTripAt || 0) >= ladderStartedAt });
     setL((l) => ({ ...l, phase: 'failed', result, current: null, ramp: null, joint: l.joint && l.joint.status === 'running' && res.channel === null ? { ...l.joint, status: 'failed' } : l.joint, error: err,
       rows: Object.fromEntries(Object.entries(l.rows).map(([o, r]) => [o, Number(o) === res.channel ? { ...r, status: 'failed' } : r])) }));
     return { ok: false, reason: err.text, code: res.code };
@@ -524,6 +530,9 @@ export function confirmedFromSummary(summary) {
   }
   return Object.keys(conf).length ? { confirmed: conf, margin, headroomDb, jointLowerDb } : null;
 }
+
+/** AD (gate red): the ladder stop when the output gate muted because einmessen's page was too busy (wording pending the UX). */
+export const gateTrippedText = (driver, atLevel = '') => `✕ Stopped on ${driver}${atLevel}: einmessen's page was too busy to keep the output's safety gate alive, so the gate muted the sound to be safe. Nothing is wrong with the chain. Close other heavy programs or tabs, then repeat the level ladder.`;
 
 /**
  * BUG-122: the short chip for a ladder verdict or stop code; never the raw code. The verdict chips, then the measurement
