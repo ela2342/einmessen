@@ -11,7 +11,8 @@ import { FREQ_PRESETS, liveWindow, diffYRange } from '../plot/data.js';
 import { num, hhmm, int, ms as fmtMs, freqRange } from '../format.js';
 import { subscribeLive, limitedBands, splLabels } from '../services/live.js';
 import { genTip } from '../tips-gen.js';
-import { splReading, splWarningLines, splWarningTip, dinLimitLines, calNotes } from '../state/spl.js';
+import { splReading, splWarningLines, splWarningTip, dinLimitLines, calNotes, SPL_WARNINGS_AS_NOTES } from '../state/spl.js';
+import { honouredCal } from '../state/splverify.js';
 import { engine } from '../services/engine.js';
 import { bandNow } from '../services/ladder.js';
 import { channelCurves } from '../analyze/compute.js';
@@ -57,7 +58,6 @@ function contextFor(st) {
 const SPL_DEFAULT = { weighting: 'A', time: 'S' };
 export const SLM_STALE_S = 2;   // ux-spec v1.157: no live reading for this long → the SLM is stale
 const hhmmss = (ms) => { const d = new Date(ms), p = (n) => String(n).padStart(2, '0'); return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; };
-const W_NEXT = Object.freeze({ A: 'C', C: 'Z', Z: 'A' });   // BUG-100: the strip's unit button cycles the weighting
 
 /** BUG-021: the mic meters (Setup, Measure, run monitor) read the same live pipeline as the dock. */
 const liveMeterListeners = new Set();
@@ -70,8 +70,8 @@ export function onLiveSlm(fn) { liveSlmListeners.add(fn); return () => liveSlmLi
 function UnitParts({ spl, reading }) {
   const w = spl.weighting || 'A', slow = (spl.time || 'S') !== 'F';
   const time = html`<span data-tip="term.time-weighting">${slow ? 'Slow' : 'Fast'}</span>`;
-  // E-80: with a cal file the unit is ≈ dB(A) (estimated) or dB(A) (verified); without one it stays relative dBFS
-  if (reading && reading.spl) return html`<span data-tip=${genTip('unit', reading.unit)}>${reading.unit}</span> · ${time}`;
+  // E-80: with a cal file the unit is ≈ dB(A) (estimated) or dB(A) · … · calibrator-checked; without one it stays relative dBFS
+  if (reading && reading.spl) return html`<span data-tip=${genTip('unit', reading.unit)}>${reading.unit}</span> · ${time}${reading.approx ? '' : html` · <span data-tip="term.db-spl">calibrator-checked</span>`}`;
   return html`<span data-tip=${genTip('unit', `dBFS(${w})`)}>dBFS(${w})</span> · ${time} · <span data-tip="term.db-rel">relative</span>`;
 }
 
@@ -108,6 +108,8 @@ function SplBlock({ live, size, notes = [], gainDb = null, micGainDb = null }) {
   const staleS = open && live && Number.isFinite(live.at) ? (Math.max(tickNow, Date.now()) - live.at) / 1000 : 0;
   const stale = staleS >= SLM_STALE_S;
   const pausedAt = stale ? hhmmss(live.at) : null;
+  // ux-spec v1.158: mic-gain-unknown is a cal note (info), not a ! warning line
+  const warnCodes = (slm && slm.splWarnings ? slm.splWarnings : []).filter((c) => !SPL_WARNINGS_AS_NOTES.includes(c));
   const read0 = (sl) => splReading(slm, sl, { weighting: spl.weighting || 'A', verified, gainDb });
   const read = (sl) => { const r = read0(sl); return stale && sl === 'ls' ? { ...r, value: null } : r; };
   const R = read(slot);
@@ -135,22 +137,21 @@ function SplBlock({ live, size, notes = [], gainDb = null, micGainDb = null }) {
     <button type="button" class="spl-big num" data-tip="ctl.spl-slot" data-tip-value=${big !== null && big !== undefined ? `${num(big, 2)} ${R.unit}${R.spl && Number.isFinite(R.dbfs) ? ` (${num(R.dbfs, 1)} ${R.dbfsUnit})` : ''}` : 'no value yet'}
       onClick=${() => setSlot(slots[(slots.indexOf(slot) + 1) % slots.length])} data-testid="spl-big">${open && big !== null && big !== undefined ? num(big, 1) : '—'}</button>
     ${size === 'strip'
-      // BUG-100 (ux-spec v1.139): no room in the strip: the unit line is the button and cycles the weighting A → C → Z
-      ? html`<button type="button" class="spl-unit" data-tip="term.weighting" data-tip-value=${`Weighting ${wNow}: click for ${W_NEXT[wNow]} (cycles A → C → Z)`}
-          onClick=${() => setSpl({ weighting: W_NEXT[wNow] })} data-testid="spl-unit"><${UnitParts} spl=${spl} reading=${R} /></button>`
-      : html`<button type="button" class="spl-unit" data-tip="ctl.spl-unit" aria-expanded=${menu} onClick=${() => setMenu(!menu)} data-testid="spl-unit"><${UnitParts} spl=${spl} reading=${R} /></button>
-        <div class="spl-choices small" data-testid="spl-choices">
-          <div class="segmented" role="group" aria-label="Frequency weighting">${['A', 'C', 'Z'].map((w) => html`<button type="button" key=${w} aria-pressed=${wNow === w} data-tip="term.weighting" data-testid=${`spl-weighting-${w}`} onClick=${() => setSpl({ weighting: w })}>${w}</button>`)}</div>
-          <div class="segmented" role="group" aria-label="Time weighting">${[['S', 'Slow'], ['F', 'Fast']].map(([t, l]) => html`<button type="button" key=${t} aria-pressed=${tNow === t} data-tip="term.time-weighting" data-testid=${`spl-time-${t}`} onClick=${() => setSpl({ time: t })}>${l}</button>`)}</div>
-        </div>`}
-    ${R.spl ? html`<div class="spl-cal small" data-testid="spl-cal" data-state=${R.badge.state}>
+      // BUG-100 follow-up (QE, owner's laptop ≈1440×780 → strip): the strip shows the same A·C·Z and Slow·Fast switches;
+      // the unit line is plain text there, and it carries the calibration badge (no room for the badge line)
+      ? html`<span class="spl-unit plain" data-tip=${R.spl ? R.badge.tip : 'ctl.spl-unit'} data-tip-value=${R.spl ? R.badge.text : undefined} tabindex="0" data-testid="spl-unit"><${UnitParts} spl=${spl} reading=${R} /></span>`
+      : html`<button type="button" class="spl-unit" data-tip="ctl.spl-unit" aria-expanded=${menu} onClick=${() => setMenu(!menu)} data-testid="spl-unit"><${UnitParts} spl=${spl} reading=${R} /></button>`}
+    <div class="spl-choices small" data-testid="spl-choices">
+      <div class="segmented" role="group" aria-label="Frequency weighting">${['A', 'C', 'Z'].map((w) => html`<button type="button" key=${w} aria-pressed=${wNow === w} data-tip="term.weighting" data-testid=${`spl-weighting-${w}`} onClick=${() => setSpl({ weighting: w })}>${w}</button>`)}</div>
+      <div class="segmented" role="group" aria-label="Time weighting">${[['S', 'Slow'], ['F', 'Fast']].map(([t, l]) => html`<button type="button" key=${t} aria-pressed=${tNow === t} data-tip="term.time-weighting" data-testid=${`spl-time-${t}`} onClick=${() => setSpl({ time: t })}>${l}</button>`)}</div>
+    </div>
+    ${R.spl && size !== 'strip' ? html`<div class="spl-cal small" data-testid="spl-cal" data-state=${R.badge.state}>
       <span class=${R.badge.state === 'verified' ? 'ok' : 'dim'} data-tip=${R.badge.tip} data-tip-value=${R.badge.value} tabindex="0" data-testid="spl-badge">${R.badge.text}</span>
       ${open && Number.isFinite(R.dbfs) ? html`<span class="dim num" data-tip="term.dbfs-rms" tabindex="0" data-testid="spl-dbfs"> · ${num(R.dbfs, 1)} ${R.dbfsUnit}</span>` : null}
-      ${R.badge.state === 'provisional' && size !== 'strip' ? html` <${Button} kind="quiet small" tip="ctl.spl-verify" testid="spl-verify-open" onClick=${() => setUi({ dialog: { kind: 'spl-verify', method: 'rew' } })}>Verify against REW…</${Button}>
-        <${Button} kind="quiet small" tip="ctl.spl-verify" testid="spl-calibrate-open" onClick=${() => setUi({ dialog: { kind: 'spl-verify', method: 'calibrator' } })}>Calibrate…</${Button}>` : null}
+      ${R.badge.state === 'provisional' && size !== 'strip' ? html` <${Button} kind="quiet small" tip="ctl.spl-verify" testid="spl-calibrate-open" onClick=${() => setUi({ dialog: { kind: 'spl-verify', method: 'calibrator' } })}>Calibrate…</${Button}>` : null}
     </div>` : null}
     ${notes.length && size !== 'strip' ? html`<div class="spl-notes small dim" data-testid="spl-cal-notes">${notes.map((n) => html`<div key=${n.code} data-code=${n.code} data-tip=${n.tip} data-tip-value=${n.value} tabindex="0">${n.text}</div>`)}</div>` : null}
-    ${slm && slm.splWarnings && slm.splWarnings.length ? html`<div class="spl-warn small warn" data-testid="spl-warnings">${splWarningLines(slm.splWarnings, splTexts, { micGainDb, calGainDb: gainDb }).map((t, i) => html`<div key=${t} data-tip=${splWarningTip(slm.splWarnings[i])} data-tip-value=${`! ${t}`} tabindex="0">! ${t}</div>`)}</div>` : null}
+    ${warnCodes.length ? html`<div class="spl-warn small warn" data-testid="spl-warnings">${splWarningLines(warnCodes, splTexts, { micGainDb, calGainDb: gainDb }).map((t, i) => html`<div key=${t} data-tip=${splWarningTip(warnCodes[i])} data-tip-value=${`! ${t}`} tabindex="0">! ${t}</div>`)}</div>` : null}
     ${menu && size !== 'strip' ? html`<div class="spl-menu small" role="group" aria-label="SPL preset">
       <div class="segmented" role="group" aria-label="Preset"><span class="dim">Preset:</span>${[[false, 'none'], [true, 'DIN 15905-5']].map(([on, l]) => html`<button type="button" aria-pressed=${din === on} data-tip="ctl.din-15905" data-testid=${on ? 'spl-preset-din' : 'spl-preset-none'} onClick=${() => setPreset(on)}>${l}</button>`)}</div>
     </div>` : null}
@@ -283,8 +284,9 @@ export function Dock() {
   const route = useStore((s) => s.route);
   const ctxKey = useStore((s) => `${s.route}|${s.design.selectedId}|${s.design.compareId}|${Object.keys(s.designs || {}).length}|${(s.session?.designIds || []).join(',')}|${Object.values(s.designs || {}).map((d) => d.result?.createdAt).join(',')}`);
   const [live, setLive] = useState(null);
-  const [liveGen, setLiveGen] = useState(0);   // a new live pipeline per subscription (weighting/time change, reopen)
+  const [liveGen, setLiveGen] = useState(0);   // a new live pipeline per subscription (audio reopen)
   const splSetting = useStore((s) => s.ui.spl || SPL_DEFAULT);
+  const splNow = useRef(splSetting); splNow.current = splSetting;   // the pipeline starts on the current choice; later changes go through select()
   const hidden = useRef(false);
   useEffect(() => {
     if (!open || !services.audio.adapter) { setLive(null); return undefined; }
@@ -297,14 +299,16 @@ export function Dock() {
       if (st !== undefined && st !== amb) { amb = st; store.set((s) => ({ ...s, audio: { ...s.audio, liveAmbient: st } })); }
       const t = performance.now(); if (hidden.current || t - last < 66) return; last = t; setLive({ ...x, at: Date.now() });   // ux-spec v1.157: receipt time (stale state)
     },   // ≤ 15 fps
-      { weighting: splSetting.weighting, time: splSetting.time });
+      { weighting: splNow.current.weighting, time: splNow.current.time });
     services.live = sub;
     try { services.telemetry?.attach(sub.engineLive || null); } catch { /* D-059: observer only */ }
     setLiveGen((n) => n + 1);   // the new pipeline needs the mic cal again (SPL offset + calibrated RTA)
     const vis = () => { hidden.current = document.visibilityState === 'hidden'; };
     document.addEventListener('visibilitychange', vis);
     return () => { try { services.telemetry?.attach(null); } catch { /* observer only */ } sub.unsubscribe(); services.live = null; store.set((s) => ({ ...s, audio: { ...s.audio, liveAmbient: null } })); document.removeEventListener('visibilitychange', vis); };
-  }, [open, adapterKind, splSetting.weighting, splSetting.time]);
+  }, [open, adapterKind]);
+  // BUG-100 follow-up: A/C/Z and Slow/Fast switch the running pipeline's figure at once (all combinations run already)
+  useEffect(() => { if (services.live && services.live.select) services.live.select({ weighting: splSetting.weighting, time: splSetting.time }); }, [splSetting.weighting, splSetting.time]);
   // §12.4 Measure, idle: the last take of the selected position, per driver (1/6 oct), as the context lane
   const takeId = useStore((s) => {
     if (s.route !== 'measure' || s.measure.phase !== 'idle') return null;
@@ -350,7 +354,7 @@ export function Dock() {
   const ctx = (route === 'dashboard' ? ctx0 : ltCtx || ctx0) || takeCtx;
   const micCal = useStore((s) => (s.micCal && s.session && s.micCal.id === s.session.setup.micCalId ? s.micCal : null));
   const inLabel = useStore((s) => s.audio.openInfo?.inputLabel ?? null), inCh = useStore((s) => s.audio.selected?.inputChannel ?? 0);
-  useEffect(() => { const l = services.live; if (l && l.setMicCal) { try { l.setMicCal(micCal || null); } catch { /* cal is display-only */ } } }, [micCal, live && live.source, liveGen]);
+  useEffect(() => { const l = services.live; if (l && l.setMicCal) { try { l.setMicCal(honouredCal(micCal) || null); } catch { /* cal is display-only */ } } }, [micCal, live && live.source, liveGen]);
   const runStimulus = useStore((s) => (s.measure.phase === 'playing' || s.measure.phase === 'countdown' ? s.measure.monitor?.stimulus : null));
   // UX R4: the playing output's "output (digital)" line also for pink programs (level check, identify, ladder steps)
   const pinkKey = useStore((s) => {
@@ -486,7 +490,7 @@ export function Dock() {
           <div class="dash-panel"><div class="tile-title diff-head">${diffMode
               ? html`<span data-tip="term.rta-diff" tabindex="0" data-testid="dash-diff-title">Mic − programme</span> <span class="dim small">· ≥ <span data-tip=${genTip('oct', '1/6 oct')}>1/6 oct</span> · ${tau} s avg · <span data-tip="term.db">dB</span></span>`
               : look === 'colour'
-                ? html`<span data-tip="term.live-lane" tabindex="0" data-testid="dash-spectrum-title">Live spectrum</span> <span class="dim small">· <span data-tip=${genTip('oct', '1/24 oct')}>1/24 oct</span> · <span data-tip="term.time-weighting">Fast</span> · ${splAxis ? html`<span data-tip="term.spl-estimate" tabindex="0" data-testid="dash-spectrum-spl">${splAxis.status === 'verified' ? 'dB SPL (verified)' : '≈ dB SPL (cal file, not yet verified)'}</span>` : html`<span data-tip=${genTip('unit', 'dBFS')}>dBFS</span>`}</span>`
+                ? html`<span data-tip="term.live-lane" tabindex="0" data-testid="dash-spectrum-title">Live spectrum</span> <span class="dim small">· <span data-tip=${genTip('oct', '1/24 oct')}>1/24 oct</span> · <span data-tip="term.time-weighting">Fast</span> · ${splAxis ? html`<span data-tip="term.spl-estimate" tabindex="0" data-testid="dash-spectrum-spl">${splAxis.status === 'verified' ? 'dB SPL (calibrator-checked)' : '≈ dB SPL (from the cal file)'}</span>` : html`<span data-tip=${genTip('unit', 'dBFS')}>dBFS</span>`}</span>`
                 : html`<span data-tip="term.rta" tabindex="0">FFT RTA</span> <span class="dim small">· <span data-tip=${genTip('oct', '1/3 oct')}>1/3 oct</span> · <span data-tip="term.time-weighting">Slow</span> · <span data-tip="term.dbfs-rms">dBFS</span></span>`}
             ${!diffMode ? html`<${SpectrumLook} look=${look} onChange=${setLook} />` : null}
             <button type="button" class="chip toggle diff-chip" aria-pressed=${diffMode} data-tip="term.rta-diff" data-testid="dash-diff"
@@ -530,7 +534,7 @@ export function Dock() {
             disabled=${adapterKind === 'off' ? 'Audio is off. Reload the page with ?audio=sim (simulated room) or ?audio=live (real devices) to enable it.' : adapterKind === 'engine-error' ? 'The measurement engine failed to load: reload with the cache cleared.' : false}
             onClick=${() => { location.hash = '#/setup'; }}>Open audio</${Button}></div>`}</div>
         ${ctx ? html`<div class="context-lane"><${PlotStack} panels=${panels} xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${!!(ctx && ctx.live)} heading="Context lane" /></div>` : null}
-      </div>` : html`<div class="live-lane strip dim small">${open ? html`Strip size: the spectrum is hidden. <kbd>\\</kbd> or ▔ shows it.` : 'Audio not open — SPL and spectrum appear here.'}</div>`}
+      </div>` : html`<div class="live-lane strip dim small" data-testid="dock-strip-hint" data-tip="ctl.dock-size" tabindex="0" data-tip-value=${open ? "Strip size: the spectrum is hidden. \\ or ▔ shows it." : "Audio not open — SPL and spectrum appear here."}>${open ? html`Strip size: the spectrum is hidden. <kbd>\\</kbd> or ▔ shows it.` : 'Audio not open — SPL and spectrum appear here.'}</div>`}
     </div>
   </section>`;
 }

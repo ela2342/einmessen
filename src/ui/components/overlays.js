@@ -108,7 +108,7 @@ export function Overlays() {
     ${dialog && dialog.kind === 'rename' ? html`<${RenameDialog} />` : null}
     ${dialog && dialog.kind === 'delete' ? html`<${DeleteDialog} id=${dialog.id} />` : null}
     ${dialog && dialog.kind === 'safety' ? html`<${SafetyDialog} />` : null}
-    ${dialog && dialog.kind === 'spl-verify' ? html`<${SplVerifyDialog} method=${dialog.method || 'rew'} />` : null}
+    ${dialog && dialog.kind === 'spl-verify' ? html`<${SplVerifyDialog} />` : null}
     ${dialog && dialog.kind === 'rename-position' ? html`<${RenamePositionDialog} id=${dialog.id} />` : null}
     ${dialog && dialog.kind === 'delete-position' ? html`<${DeletePositionDialog} id=${dialog.id} />` : null}
     <div class="toasts" role="status" aria-live="polite">${toasts.map((t) => html`<div class="toast" key=${t.id}>${t.text}</div>`)}</div>`;

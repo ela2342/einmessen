@@ -9,7 +9,6 @@ import { createSpectrumRenderer } from '../plot/spectrum-renderer.js';
 export const SPECTRUM_TEXT = Object.freeze({
   noSignal: 'No sound from the mic yet. Open audio in Setup, or check that the mic is connected.',
   unit: 'dBFS', freqUnit: 'Hz', splUnit: '≈ dB SPL',
-  splCaption: '≈ dB SPL (cal file, not yet verified)',
   aria: (unit) => `Live spectrum of the mic, coloured by level, 1/24 octave, in ${unit}`,   // ux-spec v1.119
   segTip: 'Colour: a fast overview, coloured by level. Plot: the measuring view with snapshots, room noise and exact readouts.',
 });

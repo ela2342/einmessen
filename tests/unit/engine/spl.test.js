@@ -20,7 +20,9 @@ async function cal(sf = -1.378, extra = AG18, at1k = 0.05) {
   return { ...c, id: 'c1', text, sha256: await sha256Hex(text) };
 }
 const IN = { label: 'Umik-1  Gain: 18dB', channel: 0 };
-const ver = (c, o = {}) => ({ schemaVersion: 1, id: 'v1', calSerial: c.serial, calSha256: c.sha256, inputDeviceLabel: IN.label, inputChannel: 0, micGainDb: 18, method: 'rew', sigma: 1, createdAt: '2026-12-23T12:00:00Z', ...o });
+// v1.122: a calibrator is the only verification method; 'rew' records (older sessions) are built explicitly where needed
+const ver = (c, o = {}) => ({ schemaVersion: 1, id: 'v1', calSerial: c.serial, calSha256: c.sha256, inputDeviceLabel: IN.label, inputChannel: 0, micGainDb: 18, method: 'calibrator', kDb: 120, createdAt: '2026-12-23T12:00:00Z', ...o });
+const rewVer = (c, o = {}) => ver(c, { method: 'rew', kDb: undefined, sigma: 1, ...o });
 
 test('E-80 v1.109 provisional (AGain 18): L_SPL = L_E01 + 3.01 + 94 − S_nom − σ·SensFactor − cal(1 kHz), S_nom = −26.9897', async () => {
   assert.ok(Math.abs(SPL_NOMINAL_SENS_DBFS - (-30 + 10 * Math.log10(2))) < 1e-12 && Math.abs(SPL_NOMINAL_SENS_DBFS + 26.9897) < 1e-4);
@@ -126,12 +128,25 @@ test('E-80 v1.42 mic gain: G_dev from the label vs G_cal = the AGain — match �
   assert.equal(v.status, 'provisional'); assert.ok(v.warnings.includes('spl-verification-other-input'));
 });
 
-test('E-80 splVerified: rew σ / calibrator K, bound to cal sha + serial AND input label + channel; any mismatch → ignored + warning', async () => {
+test('E-80 v1.122: a stored REW verification (older sessions) no longer counts: provisional with the formula K, info rew-check-retired', async () => {
+  const c = await cal(), none = splCalibration(c, { input: IN });
+  for (const sigma of [1, -1]) {
+    const r = splCalibration({ ...c, splVerified: rewVer(c, { sigma }) }, { input: IN });
+    assert.equal(r.status, 'provisional', `σ ${sigma}`); assert.equal(r.sigma, none.sigma);
+    assert.ok(Math.abs(r.offsetDb - none.offsetDb) < 1e-12, `σ ${sigma}: the formula K, the stored σ is not used`);
+    assert.deepEqual([...r.infos], ['rew-check-retired']); assert.deepEqual([...r.warnings], []);
+  }
+  assert.ok(SPL_WARNING_TEXTS['rew-check-retired']);
+  const g12 = await cal(-1.378, '"AGain: 12dB"\n');                           // at another gain: the gain status, not verified
+  const r12 = splCalibration({ ...g12, splVerified: rewVer(g12, { micGainDb: 12 }) }, { input: { ...IN, label: 'Umik-1  Gain: 12dB' } });
+  assert.equal(r12.status, 'provisional-gain'); assert.ok(r12.infos.includes('rew-check-retired'));
+  assert.deepEqual(validateSplVerification(rewVer(c)).errors, [], 'older records still load');
+  assert.equal(validateMicCal({ ...c, splVerified: rewVer(c) }).ok, true);
+});
+
+test('E-80 splVerified: calibrator K, bound to cal sha + serial AND input label + channel; any mismatch → ignored + warning', async () => {
   const c = await cal();
   assert.deepEqual(validateSplVerification(ver(c)).errors, []);
-  const rew = splCalibration({ ...c, splVerified: ver(c, { sigma: -1 }) }, { input: IN });
-  assert.equal(rew.status, 'verified'); assert.equal(rew.sigma, -1);
-  assert.ok(Math.abs(rew.offsetDb - (splCalibration(c, { input: IN }).offsetDb - 2 * 1.378)) < 1e-9, 'the other sign: 2.76 dB less');
   const K = calibratorK({ micCal: c, calibratorDbSpl: 94, toneLevelDbfs: -21.5 });
   assert.ok(Math.abs(K - (94 - (-21.5 + 10 * Math.log10(2) - calDbAt(c, 1000)))) < 1e-12);
   const cb = splCalibration({ ...c, splVerified: ver(c, { method: 'calibrator', sigma: undefined, kDb: K }) }, { input: IN });
@@ -143,7 +158,7 @@ test('E-80 splVerified: rew σ / calibrator K, bound to cal sha + serial AND inp
     const r = splCalibration({ ...c, splVerified: v }, { input });
     assert.equal(r.status, 'provisional'); assert.ok(r.warnings.includes(w), `${w}: ${r.warnings}`);
   }
-  assert.ok(validateSplVerification(ver(c, { sigma: 2 })).errors.length);
+  assert.ok(validateSplVerification(rewVer(c, { sigma: 2 })).errors.length);           // a malformed old REW record is still refused
   assert.ok(validateSplVerification(ver(c, { method: 'calibrator', kDb: NaN })).errors.length);
   assert.ok(validateMicCal({ ...c, splVerified: ver(c, { inputChannel: -1 }) }).errors.some((e) => /splVerified\.inputChannel/.test(e)));
   assert.equal(validateMicCal({ ...c, splVerified: ver(c) }).ok, true);

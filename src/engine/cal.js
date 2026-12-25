@@ -115,7 +115,9 @@ export function calibratorK({ micCal, calibratorDbSpl, toneLevelDbfs, toneHz = 1
  * (v1.109/v1.121: S_nom = −26.9897 for every gain; G = the cal's gain — header AGain, else the user-entered gain
  * micCal.userGainDb or the `userGainDb` option — only decides the status),
  * or from micCal.splVerified when it matches the cal (sha256 + serial) AND the input (device label + channel, architect:
- * the preamp chain belongs to the verification) AND the mic gain G_dev (v1.42): method 'rew' → its σ, 'calibrator' → its kDb.
+ * the preamp chain belongs to the verification) AND the mic gain G_dev (v1.42): method 'calibrator' → its kDb. v1.122: the REW
+ * cross-check is retired; a stored method 'rew' (older sessions) no longer counts: the status is as without a verification,
+ * plus info 'rew-check-retired'.
  * Status: 'verified' | 'provisional' (G = 18, REW-confirmed convention) | 'provisional-gain' (G ≠ 18: the same offset,
  * but unconfirmed for that gain — DISPLAY ONLY, never for SPL targets or SPL hearing limits) | null (no cal / no Sens Factor).
  * v1.116: no AGain and no user gain → the nominal 18 dB is assumed, as REW does: 'provisional' + info 'gain-assumed-18'.
@@ -145,6 +147,7 @@ export function splCalibration(micCal, { input = null, userGainDb = null } = {})
   const gDev = micGainFromLabel(input?.label);
   const gainIssue = gDev === null ? 'mic-gain-unknown' : Math.abs(gDev - gCal) > 1e-9 ? 'mic-gain-mismatch' : null;
   let v = micCal.splVerified ?? null;
+  if (v?.method === 'rew') { infos.push('rew-check-retired'); v = null; }   // v1.122: only a calibrator verifies
   if (v) {
     const okCal = v.calSha256 === micCal.sha256 && (v.calSerial ?? null) === (micCal.serial ?? null);
     const okIn = input && v.inputDeviceLabel === input.label && v.inputChannel === input.channel && (v.micGainDb ?? null) === gDev;
@@ -153,7 +156,6 @@ export function splCalibration(micCal, { input = null, userGainDb = null } = {})
   }
   let K = null, status = null, sigma = null;
   if (v?.method === 'calibrator' && Number.isFinite(v.kDb)) { K = v.kDb; status = 'verified'; }
-  else if (v?.method === 'rew' && (v.sigma === 1 || v.sigma === -1) && sf !== null) { sigma = v.sigma; K = SPL_REF_DB - splNominalSensDbfs(gCal) - sigma * sf; status = 'verified'; }
   else if (sf !== null) {
     sigma = SPL_SIGMA_PROVISIONAL; K = SPL_REF_DB - splNominalSensDbfs(gCal) - sigma * sf;
     status = Math.abs(gCal - SPL_NOMINAL_GAIN_DB) < 1e-9 ? 'provisional' : 'provisional-gain';
@@ -169,6 +171,7 @@ export const SPL_WARNING_TEXTS = Object.freeze({
   'mic-gain-mismatch': "the mic's gain setting (device label) differs from the cal file's gain (AGain in its header, or the gain you entered): the SPL is off by the difference and stays unverified — set the gain to match",
   'mic-gain-unsupported': "The calibration file's gain line (AGain) can't be read, so einmessen can't work out dB SPL from it. Enter the mic's gain setting; until then levels stay in dBFS.",
   'gain-assumed-18': "The calibration file doesn't state the mic's gain setting; assuming the standard 18 dB, as REW does.",
+  'rew-check-retired': 'An earlier check against REW is no longer used. Check the level with a calibrator to remove the ≈.',
   'mic-gain-unknown': "the mic's gain setting is not in the device label: SPL from the cal file assumes the cal file's gain and stays unverified",
   'spl-verification-other-cal': 'the stored SPL verification belongs to another cal file: SPL from the cal file, not yet verified',
   'spl-verification-other-input': 'the stored SPL verification was made on another input (device/channel): SPL from the cal file, not yet verified',
