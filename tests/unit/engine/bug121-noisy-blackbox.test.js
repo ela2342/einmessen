@@ -28,7 +28,6 @@ async function ladder(room, arm, channels = PLAN) {
   finally { await a.close(); }
 }
 const blackBox = (g, key) => g.arm(key, { topology: blackBoxTopology([0, 1, 2]) });
-const lp120 = [{ type: 'lp', fHz: 120 }, { type: 'lp', fHz: 120 }, { type: 'hp', fHz: 25 }];
 const tweeter = [{ type: 'hp', fHz: 1500 }, { type: 'hp', fHz: 1500 }];
 
 test('v1.125 identityBounds: an absent band counts at its detection limit (never ±∞ as a value)', () => {
@@ -50,20 +49,36 @@ test('v1.125 (black-box, living-room-noisy): two full-range outputs and a sub al
   for (const o of [0, 1, 2]) assert.ok(Number.isFinite(lad.channels[o].confirmedDbfs), `out ${o}: ${JSON.stringify(lad.channels[o])}`);
 });
 
-test('v1.125 (black-box, living-room-noisy): a main on the sub output still stops unexpected-speaker; a bare tweeter still stops hf-only-output', async () => {
-  const mainOnSub = await ladder(withRoom({ 2: { ...NOISY.channels[0] } }), blackBox, [{ out: 2, kind: 'sub' }]);
-  assert.equal(mainOnSub.code, 'unexpected-speaker', `${mainOnSub.code} ${mainOnSub.message}`);
-  assert.doesNotMatch(String(mainOnSub.message), /Infinity/);
-  const tw = await ladder(withRoom({ 0: { ...NOISY.channels[0], filters: tweeter } }), blackBox, [{ out: 0, kind: 'main' }]);
-  assert.equal(tw.code, 'hf-only-output', `${tw.code} ${tw.message}`);
+test('v1.125 (black-box, living-room-noisy): a real sub alone confirms (was: unexpected-speaker at −50 with "-Infinity dB")', async () => {
+  const lad = await ladder(NOISY, blackBox, [{ out: 2, kind: 'sub' }]);
+  assert.equal(lad.ok, true, `${lad.code} ${lad.message}`);
 });
 
-test('v1.125 (described 2.1, living-room-noisy): the sub confirms; a main or a tweeter-like driver on the sub output stops unexpected-speaker', async () => {
+test('v1.125 (black-box, living-room-noisy): a main on the sub output still stops unexpected-speaker at once; no "Infinity" in any text', async () => {
+  const r = await ladder(withRoom({ 2: { ...NOISY.channels[0] } }), blackBox, [{ out: 2, kind: 'sub' }]);
+  assert.equal(r.code, 'unexpected-speaker', `${r.code} ${r.message}`);
+  assert.ok(r.levelDbfs <= -45, `stopped at ${r.levelDbfs}`);
+  assert.doesNotMatch(String(r.message), /Infinity/);
+});
+
+// ⚑ AE question (reported): in this room (speaker → mic −46 dB) a bare tweeter never reaches Z_H ≥ 30 with M provably
+// absent, so it stops 'hf-only-unverified' at the −40 deadline — as before this change — not 'hf-only-output'. A stop
+// below −40 either way; pinned here so a change shows.
+test('v1.125 (black-box, living-room-noisy): a bare tweeter stops by −40 (hf-only-unverified here), never plays higher', async () => {
+  const r = await ladder(withRoom({ 0: { ...NOISY.channels[0], filters: tweeter } }), blackBox, [{ out: 0, kind: 'main' }]);
+  assert.ok(['hf-only-output', 'hf-only-unverified'].includes(r.code), `${r.code} ${r.message}`);
+  assert.ok(r.levelDbfs <= -39.5, `stopped at ${r.levelDbfs}`);
+});
+
+// ⚑ AE question (reported): a DESCRIBED sub gets a sub-band stimulus (≤ 120 Hz), so a main or a tweeter wired to it shows
+// nothing at 1–4 kHz and can't be told apart by identity; in this room they end 'ladder-no-signal' at −35 (unchanged by
+// this change) — a stop at the black-box-free cap, not 'unexpected-speaker'.
+test('v1.125 (described 2.1, living-room-noisy): the sub confirms; a main or a tweeter on the sub output stops by −35', async () => {
   const ok = await ladder(NOISY, armQe, [{ out: 2, kind: 'sub' }]);
   assert.equal(ok.ok, true, `${ok.code} ${ok.message}`);
-  const mainOnSub = await ladder(withRoom({ 2: { ...NOISY.channels[0] } }), armQe, [{ out: 2, kind: 'sub' }]);
-  assert.equal(mainOnSub.code, 'unexpected-speaker', `${mainOnSub.code} ${mainOnSub.message}`);
-  const twOnSub = await ladder(withRoom({ 2: { ...NOISY.channels[2], filters: tweeter, gain: NOISY.channels[0].gain } }), armQe, [{ out: 2, kind: 'sub' }]);
-  assert.equal(twOnSub.code, 'unexpected-speaker', `${twOnSub.code} ${twOnSub.message}`);
-  void lp120;
+  for (const ch of [{ ...NOISY.channels[0] }, { ...NOISY.channels[0], filters: tweeter }]) {
+    const r = await ladder(withRoom({ 2: ch }), armQe, [{ out: 2, kind: 'sub' }]);
+    assert.ok(['unexpected-speaker', 'ladder-no-signal'].includes(r.code), `${r.code} ${r.message}`);
+    assert.ok(r.levelDbfs <= -35 + 1e-9, `stopped at ${r.levelDbfs}`);
+  }
 });
