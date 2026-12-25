@@ -16,7 +16,7 @@ function fixture() {
   const session = {
     schemaVersion: 1, id: 'S1', name: 'Venue 2026-12-22', createdAt: '2026-12-22T12:00:00.000Z', updatedAt: '2026-12-22T12:41:00.000Z',
     appVersion: '0.1.0',
-    setup: { adapterKind: 'sim', outputLabel: 'BlackHole 16ch', inputLabel: 'UMIK-1', sampleRate: 48000,
+    setup: { adapterKind: 'sim', outputLabel: 'Example Interface 16ch', inputLabel: 'Example Mic', sampleRate: 48000,
       channels: [{ out: 0, role: 'L', kind: 'main', name: 'L', group: 'tops', chainGainDb: -27, trimDb: 0 }],
       levelDbfsRms: -45, timingRefOut: 0, micCalId: 'C1', micOrientation: 0, blocks: 3 },
     safety: null,
@@ -42,7 +42,7 @@ function fixture() {
   };
   return {
     session, measurements: [meas('M1', 20), meas('M2', 30)], designs: [design],
-    micCals: [{ id: 'C1', name: 'UMIK-1', serial: '7161942', sensFactorDb: -1.37, f: f64(600, 40), db: f64(600, 41), filename: '7161942.txt', text: '"Sens Factor =-1.37dB"', sha256: 'x' }],
+    micCals: [{ id: 'C1', name: 'Example Mic', serial: '0000001', sensFactorDb: -1.37, f: f64(600, 40), db: f64(600, 41), filename: 'example-mic.txt', text: '"Sens Factor =-1.37dB"', sha256: 'x' }],
     profiles: [{ id: 'R1', name: 'Tops roll-off', f: f32(100, 50), db: f32(100, 51), sourceDesignId: 'D1' }],
   };
 }
