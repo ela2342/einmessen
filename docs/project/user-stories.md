@@ -334,6 +334,7 @@ Concept: ux-spec section 10; data flow: architecture section 13. Constraints kno
 - [ ] Flexible workflow (ux-spec 10.3): every view reachable at any time (keys 0-5) and never blocking; the guide strip is the dismissable wizard and offers "do this next" per scenario (full setup, quick re-check, verify filters) that changes only guidance texts; the current/stale/invalid vocabulary and badges are the same everywhere, each badge tooltip says what changed; undo/redo covers design parameters, routing edits, exclude/include and deletions; pin variant result as reference (P1)
 - [ ] Tooltips (D-038): every technical term in the dashboard has a two-level tooltip (short definition plus expandable why/how and glossary link); the tooltip coverage test is green
 - [ ] Learning-mode captions for the SPL tile, RTA and response panel (ux-spec section 3.6) (built, verification open: learning captions on the dashboard not yet checked)
+- [ ] The SPL readout updates at least 5 times per second, with a latency of at most 0.3 s (owner request, 2026-12-25; engine-spec E-61c: filter hop at most 0.1 s; BUG-103)
 
 **DoD:**
 - [ ] Code written

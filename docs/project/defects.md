@@ -1675,6 +1675,8 @@ Critical and high defects block DoD.
 
 **Updated defect line (AE):** the engine time weighting is IEC-correct (exponential, tau 1 s and 0.125 s). The slower decay comes after it: most likely smoothing, easing or hold on the displayed number (worker-ui), else a second readout path. Rule and test in engine-spec E-61b: decay 4.34 +/- 0.2 dB/s (Slow) and 34.7 +/- 2 dB/s (Fast) on the displayed value, a 200 ms burst at -7.4 and -1.0 dB, with the calibration shape on and off. Owners: worker-engine (the test), worker-ui (the display). This revises the earlier first look, which put the most likely cause on the calibration-shape FIR latency.
 
+**Likely single cause found in the code (AE, `calshape.js`; spec E-61c, `lane/spec` `c4e1d6b`):** the calibration-shape FIR runs in 0.34 s blocks, so the SLM steps about every 0.34 s and lags about 0.5 s; that reads about 2 dB high during a Slow decay, i.e. it "decays slower". **Rule E-61c (also the owner's request that the readout update 5 times per second):** filter hop at most 0.1 s, readout at least 5 Hz, latency at most 0.3 s; it is not a UI throttle (the UI runs at 15 fps and the engine at 20 Hz). **Owner:** worker-engine, after BUG-102. All causes stay hypotheses until the comparison rig (see BUG-106) delivers.
+
 ## BUG-104: The Dashboard STATUS card still shows "Ladder (valid 30 min)": the deleted 30-minute ladder staleness is still in the code (2026-12-25)
 
 **Severity:** low
@@ -1708,3 +1710,4 @@ Critical and high defects block DoD.
 
 **Description:** After the E-80 fix (BUG-101, verified live on 4ae5c87) the Z reading is about 6 dB too low against REW. BUG-086's "REW reads about 4 dB above" was the pre-fix state. The weighting of the 0.1 dB agreement in the live check was not stated by the owner.
 
+**Spec E-61d (AE, `lane/spec` `c4e1d6b`):** A matches, Z reads about 6 dB low against REW; the cause sits below about 100 Hz: our 10 Hz high-pass, the +/-12 dB calibration clamp, or the hold below the calibration file's range. Target: LZ equals REW within 0.5 dB. The variant is decided by worker-design's comparison rig (the AE sent worker-design the exact measurement list: rate, decay slopes and lags, Z variants against REW, a 1 Hz to 20 kHz spectrum; the AE reviews its final hash); the implementer comes after the rig data. All causes stay hypotheses until then.

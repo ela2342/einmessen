@@ -32,6 +32,8 @@ Re-run plan: CM commits the QE harness → a detached worktree of that hash for 
 
 **BUG-106 (medium, the AE then worker-engine):** after the SPL fix the Z reading is about 6 dB too low (owner, live on build `4ae5c87`: "Oh, and the Z reading is now 6dB too low."); BUG-086's 4 dB was the pre-fix state. The README (lane/lead `9dedb0d`) says: in a live side-by-side check the levels agreed within 0.1 dB (the weighting is not stated, because the owner did not state it), dB(Z) reads about 6 dB low, and the meter falls more slowly than REW's (BUG-103).
 
+**AE: E-61c and E-61d (`lane/spec` `c4e1d6b`).** E-61c (BUG-103 and the owner's request for a readout 5 times per second): the calibration-shape FIR runs in 0.34 s blocks, so the SLM steps about every 0.34 s and lags about 0.5 s (about 2 dB high during a Slow decay); rule: filter hop at most 0.1 s, readout at least 5 Hz, latency at most 0.3 s; owner worker-engine, after BUG-102. E-61d (BUG-106): A matches, Z reads about 6 dB low against REW; the cause is below about 100 Hz (the 10 Hz high-pass, the +/-12 dB calibration clamp, or the hold below the file's range); target LZ within 0.5 dB of REW; decided by worker-design's comparison rig, implementer after the rig data. Causes stay hypotheses until the rig delivers.
+
 ## FEATURE FREEZE (owner, 2026-12-25) until the basic flow works live with her
 
 The owner: "I hate how you wasted time building features actively making this a nuisance to work with, while at the same time not even getting the bare minimum right. An SPL level!"
