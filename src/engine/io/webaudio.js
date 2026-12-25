@@ -30,6 +30,7 @@ import { createLoopbackRoom, loopbackRoomFromSearch, loopbackRoomLabel } from '.
 import { assertLiveVerifyAllowed } from './verify-gate.js';
 import { GATE_WORKLET_URL, createGateNode, createChunkNodes, scheduleChunkAutomation, applyHold, holdMessage } from './webaudio-chunk.js';
 import { playingEvent, notPlayingEvent } from './playing-event.js';
+import { tEvent } from '../telemetry-bus.js';
 import { GATE_HEARTBEAT_MS, CAPTURE_PROCESSOR_NAME, GATE_FADE_MS, CAPTURE_MIN_LEAD_S, COHERENT_TRIP_REASONS, WATCHDOG_IDLE_TAIL_S } from './gate-constants.js';
 
 const T_STOP = GATE_FADE_MS / 1000;
@@ -238,6 +239,14 @@ export function createWebAudioAdapter(opts = {}) {
         const micSplit = new ChannelSplitterNode(ctx, { numberOfOutputs: Math.max(1, st.channelCount ?? 1) });
         micSrc.connect(micSplit);
         micSplit.connect(capture, micChannel, 0);                     // no output → no route to destination (E-15)
+        // BUG-123: the worklet stamps from its own frame clock while currentFrame lags; each stale run is counted here
+        capture.port.onmessage = ({ data }) => {
+          if (data?.type === 'stale-stamp') { try { tEvent('capture-stale-stamp', { frame: data.frame, quanta: data.quanta, total: data.total }); } catch { /* telemetry off */ } }
+          else if (data?.type === 'clock-mismatch') {
+            try { console.error('einmessen capture: currentFrame stayed behind the worklet clock; the recordings were stopped (capture-gap)', data); } catch { /* no console */ }
+            try { tEvent('capture-clock-mismatch', { frame: data.frame, clockFrame: data.clockFrame }); } catch { /* telemetry off */ }
+          }
+        };
         { // E-14b: dedicated capture → gate channel for the acoustic watchdog (audio thread to audio thread)
           const { port1, port2 } = new MessageChannel();
           capture.port.postMessage({ type: 'watchdog-port', port: port1 }, [port1]);
