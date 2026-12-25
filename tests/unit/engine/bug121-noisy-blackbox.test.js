@@ -49,9 +49,21 @@ test('v1.125 (black-box, living-room-noisy): two full-range outputs and a sub al
   for (const o of [0, 1, 2]) assert.ok(Number.isFinite(lad.channels[o].confirmedDbfs), `out ${o}: ${JSON.stringify(lad.channels[o])}`);
 });
 
-test('v1.125 (black-box, living-room-noisy): a real sub alone confirms (was: unexpected-speaker at −50 with "-Infinity dB")', async () => {
+test('v1.125 (black-box, living-room-noisy): a real sub alone confirms (was: unexpected-speaker at −50 with "-Infinity dB"); its identity passes before the −40 deadline', async () => {
   const lad = await ladder(NOISY, blackBox, [{ out: 2, kind: 'sub' }]);
   assert.equal(lad.ok, true, `${lad.code} ${lad.message}`);
+  const at = lad.channels[2].identityPassedAtDbfs;
+  assert.ok(Number.isFinite(at) && at < -40, `identity passed at ${at} dBFS (the AD's margin to the −40 deadline)`);
+  console.log(`# sub identity passed at ${at.toFixed(1)} dBFS (living-room-noisy, black-box)`);
+});
+
+// AD (engine-bb): SB-1 keeps a deadline — in a rumbling room (+10 dB of room noise over living-room-noisy) the bound can leave a
+// tweeter on a black-box sub output "undecided"; 1–4 kHz present but no proven sub identity by −40 → 'sub-unverified'
+test('AD SB-1 deadline (black-box, living-room-noisy + 10 dB rumble): a tweeter on the sub output stops by −40', async () => {
+  const rumble = { ...NOISY, noise: { ...NOISY.noise, rmsDbfs: NOISY.noise.rmsDbfs + 10 } };
+  const r = await ladder({ ...rumble, channels: { ...rumble.channels, 2: { ...NOISY.channels[0], filters: tweeter } } }, blackBox, [{ out: 2, kind: 'sub' }]);
+  assert.ok(['unexpected-speaker', 'sub-unverified'].includes(r.code), `${r.code} ${r.message}`);
+  assert.ok(r.levelDbfs <= -40 + 0.5, `stopped at ${r.levelDbfs}`);
 });
 
 test('v1.125 (black-box, living-room-noisy): a main on the sub output still stops unexpected-speaker at once; no "Infinity" in any text', async () => {

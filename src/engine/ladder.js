@@ -84,7 +84,7 @@ const identityText = (kind, pres) => {
 export const LADDER_AMBIENT_E70C_S = 2, AMBIENT_WINDOW_S = 0.5, AMBIENT_SPREAD_WINDOW_S = 0.1;   // spread on 0.1 s windows: speech/music swing faster than 0.5 s
 export const EARLY_STOP_MARGIN_DB = 30, CHAIN_GAIN_TOL_DB = 3;
 export const CHAIN_WAIT_MAX_MS = 180000, CHAIN_POLL_MS = 2000;       // architect §3.1: the engine-held maximum wait, the file poll        // E-90 v1.52 ("as needed"), v1.48 (acoustic gain cross-check)
-export const LADDER_CODES = Object.freeze(['chain-gain-changed', 'chain-too-quiet', 'ladder-no-signal', 'sudden-onset', 'unexpected-speaker', 'noisy-room', 'watchdog-tripped']);
+export const LADDER_CODES = Object.freeze(['chain-gain-changed', 'chain-too-quiet', 'ladder-no-signal', 'sudden-onset', 'unexpected-speaker', 'sub-unverified', 'noisy-room', 'watchdog-tripped']);
 /**
  * Display (worker-ui): expected ladder duration (s) for n channels ramping to `plannedTop` (the planned level + trim, clamped
  * to the strict cap; strictRamp; + the joint step if n > 1). An early stop (E-90) only shortens it; chain waits aren't counted.
@@ -308,7 +308,12 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
   // follows must not relabel it); the stop carries that error's own code, 'watchdog-tripped' only for a watchdog trip
   const off = adapter.on('error', (e) => { tripped ??= e; });
   const tripCode = (t) => (typeof t?.code === 'string' && t.code ? t.code : 'watchdog-tripped');
-  const tripFail = (ch, lv) => { const code = tripCode(tripped), f = fail(code, tripped.message, ch, lv); f.reason = tripped.reason ?? null; return f; };
+  const tripFail = (ch, lv) => {
+    const code = tripCode(tripped), f = fail(code, tripped.message, ch, lv);
+    f.reason = tripped.reason ?? null;
+    if (Number.isFinite(tripped.peakDbfs)) f.details = { peakDbfs: tripped.peakDbfs, allowedDbfs: tripped.allowedDbfs ?? null };   // output-peak-tripped
+    return f;
+  };
   // team-lead: the warnings name their output(s): warningOuts { code: [out, …] } (null = the joint step's set)
   const warnings = [], warningOuts = {}, e70 = {}, referenceInvalidated = [];
   const warn = (code, out) => { if (!warnings.includes(code)) warnings.push(code); const l = (warningOuts[code] ??= []); if (!l.includes(out)) l.push(out); };
@@ -601,7 +606,7 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
           if (kind === 'sub' ? subIdentityWrong(pres) : D !== null && D > IDENTITY_MAIN_MAX_DB) {
             stopWith('unexpected-speaker', `the sound at this output doesn't match its speaker type (${kind}): ${identityText(kind, pres)}`, lvEnd); break;
           }
-          if (kind === 'sub' ? subIdentityOk(pres) : D !== null) cr.identityPassed = true;   // v1.125: a sub passes only on the bound
+          if ((kind === 'sub' ? subIdentityOk(pres) : D !== null) && !cr.identityPassed) { cr.identityPassed = true; cr.identityPassedAtDbfs = lvEnd; }   // v1.125: a sub passes only on the bound
         }
         if (sbCheck) {
           const hi = pres.high;
@@ -611,6 +616,14 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
           const subTxt = `the sound at output ${chs[0].out + 1} doesn't match a sub (almost nothing at 40–120 Hz, but present at 1–4 kHz): a tweeter or a main on this output? Check the wiring, or describe the speaker`;
           if (sb.highRun >= PRESENCE_CONSECUTIVE && !pres.in.present) { stopWith('unexpected-speaker', subTxt, lvEnd); break; }
           if (pres.in.present && subIdentityWrong(pres)) { stopWith('unexpected-speaker', `the sound at this output doesn't match its speaker type (sub): ${identityText('sub', pres)}`, lvEnd); break; }
+          // AD (engine-bb, SB-1 keeps a deadline): the bound may leave a tweeter "undecided" in a rumbling room, so like
+          // E-97's 'hf-only-unverified': 1–4 kHz present (2 checks) but the sub identity not proven by −40 → stop
+          if (subIdentityOk(pres) && !cr.identityPassed) { cr.identityPassed = true; cr.identityPassedAtDbfs = lvEnd; }
+          sb.hfRun = hi?.present ? (sb.hfRun ?? 0) + 1 : 0;
+          if (sb.hfRun >= PRESENCE_CONSECUTIVE) sb.hfSeen = true;
+          if (sb.hfSeen && !cr.identityPassed && lvEnd >= HF_CHECK_DEADLINE_DBFS - 1e-9) {
+            stopWith('sub-unverified', `can't yet tell a sub from a tweeter on output ${chs[0].out + 1} here (it plays at 1–4 kHz, and the room's bass noise hides whether it plays deep bass): describe the speaker, or repeat in a quieter moment`, lvEnd); break;
+          }
         }
         // E-97 BB-2: from the first present check on, every check: (i) M and H present and D_MH < −15 → 'hf-only-output';
         // (ii) H present with Z_H ≥ 30 and M absent (Z_M < 9 in 3 checks) → 'hf-only-output'; passed = both present, D ≥ −15.
