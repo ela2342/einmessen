@@ -516,3 +516,47 @@ expected vs actual, story and AC.
 - Committing the UMIK-1 cal file and the REW fixtures → owner (AD S-4).
 - Chain check resolved by D-018/D-020 (snapshot + ladder, whitelist). `tests/live/chain_snapshot.py` is written and passes
   its offline tests; **AD review pending** before the first run against REAPER.
+
+## 9. Dress rehearsals: the gates before each live session (QE, roadmap 2026-12-24)
+
+No live call until the session's rehearsal passes **unattended**. The rehearsals are sim tests, run in the normal serial tiers.
+**Owner-like room** (calibrated to the live 17:45 telemetry of 2026-12-24): idle mic −74…−77 dBFS broadband, −82.6 in-band
+(200 Hz–5 kHz), pink with 1 Hz ±9 dB AM; Main L coupling −46.4 dB (m ≈ +7 at −30, +16 at −20); quiet start (m(−50) ≈ −13).
+Disturbances are given in REAL level: a voice burst of 3 s at −32 dBFS RMS, a door burst of 0.3 s at RMS −30 / peak −12, and the
+mic reading 10/15/20 dB low (or correctly). The owner's actions are simulated as she does them. The pause-panel attestation is
+`attestChain` with the `qe-allow-operator-attest` pragma, sim only, and the attestations are counted. The governor runs on the
+sim's virtual clock. **Fault cases must still stop or flag:** amp wake, a chain step in the ramp, a dead path, a wrong speaker,
+a +12 dB step during the measurement, a door burst at −3 dBFS peak (E-14b), and BR-4 (a +6 dB step in block 2).
+
+### 9.1 S1 (M1, tonight): `tests/sim/rehearsal-qe.test.js`
+Main L: ladder → measurement at the confirmed level with the ladder's recommended blocks → result card (`runVerdict`,
+`lastRunSummary`). Asserts: ladder confirmed at −30 (low-margin), measurement `ok`, card not "Poor", exactly ONE attestation
+(US-020), E-93 items (1)/(2) as built (limitedBy, the mic check / warning), and the faults above.
+
+### 9.2 S2 (M2–M4, 2026-12-25 morning): `tests/sim/rehearsal-s2-qe.test.js` + `tests/py/validation/test_rehearsal_s2_design.py`
+- **All channels:** Main L, Main R and Sub ladder plus the joint step (each confirmed, the joint sum floor RA-7), then a
+  3-channel measurement per position.
+- **Multi-position sequence (E-94):** the ladder at the MLP only; positions never re-ladder (+3 dB → nothing, +8 → info
+  'position-louder', +12 → (c) trip; 'chain-gain-changed' is ladder-only). P1…P7 (positions differ in delay/gain/room per position), one take each, plus a **re-measure**
+  of one position (the new take replaces or adds as designed, US-011), per-position quality. The bursts land in some positions.
+  With E-92/US-014 built, the disturbed blocks are re-taken; otherwise those positions are graded down, never stopped.
+- **Attestation count = as designed** (one per sequence, US-020) and no refusal between positions within the sequence.
+- **Design from those takes** (via the SPA's design request, `src/design/marshal.js` encode → `pyodide_entry.call`, native
+  CPython): variants dj, dj-lowlatency and live; asserts agreed with worker-design: cut-only (≤ 0 dB at every frequency after
+  windowing, CLAUDE.md), the prediction present per driver and consistent with the measured takes, the latency per variant
+  within its budget (live ≤ LIVE_BUDGET_MS), pre-ringing reported, and the topology/rig coming only from the test profile
+  (BUG-079/081: no rig value in code).
+- **Faults:** as above, in the multi-channel ladder, plus a wrong-channel swap (L↔R) caught by the identity rule.
+
+### 9.3 S3 (M5–M6, 2026-12-25 afternoon): `tests/sim/rehearsal-s3-qe.test.js` (+ e2e for the export download)
+- **Export:** a WAV per driver, meta.json and the generated README, byte-checked (format, rate, length, cut-only on the exported
+  taps, meta ↔ session consistency).
+- **Verify in the sim** (live Verify needs the owner, D-046): the verification measurement against the prediction, the
+  plausibility at −50 first (F-114), the verdict.
+- **dB SPL target path:** relative mode (no cal / mic-reads-low → m ≥ +30 or the top) and SPL mode (a plausible cal → stop at
+  the target, 75 default; the hearing limit), with LS-1…LS-4 (an additional stop only; HOLD-1 unchanged).
+- **Mic-vs-mic calibration** (US-016, E-95, architecture §15.9): R1 → D → R2 at one position (one driver, B ≥ 3, m ≥ +30), asserted
+  over 100 Hz–10 kHz at 1/6 oct: sensitivity ≤ 0.1 dB, response ≤ 0.2 dB per band in the clean sim, stated u ≥ the actual error,
+  bands with u > 1 dB held, the repeat gate r = 0.5 dB (500 Hz–2 kHz), provisional R → u_S ≈ 4 dB, valid only at D's gain; R and D
+  on different input devices (own clocks), the input switch disarms, D replays R1's levels. Sim first, then **live in S3**
+  (R = the UMIK-1, D = the owner's second, uncalibrated mic). The REW SPL cross-check (E-95): the owner operates REW, agents read only.
