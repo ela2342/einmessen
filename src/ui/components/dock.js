@@ -55,6 +55,8 @@ function contextFor(st) {
 }
 
 const SPL_DEFAULT = { weighting: 'A', time: 'S' };
+export const SLM_STALE_S = 2;   // ux-spec v1.157: no live reading for this long → the SLM is stale
+const hhmmss = (ms) => { const d = new Date(ms), p = (n) => String(n).padStart(2, '0'); return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; };
 const W_NEXT = Object.freeze({ A: 'C', C: 'Z', Z: 'A' });   // BUG-100: the strip's unit button cycles the weighting
 
 /** BUG-021: the mic meters (Setup, Measure, run monitor) read the same live pipeline as the dock. */
@@ -99,7 +101,15 @@ function SplBlock({ live, size, notes = [], gainDb = null, micGainDb = null }) {
   const wNow = spl.weighting || 'A', tNow = spl.time || 'S';   // BUG-100: the visible choice
   const verified = useStore((s) => (s.micCal && s.session && s.micCal.id === s.session.setup.micCalId ? s.micCal.splVerified || null : null));
   const splTexts = useSplTexts();
-  const read = (sl) => splReading(slm, sl, { weighting: spl.weighting || 'A', verified, gainDb });
+  // ux-spec v1.157 (defect fix): after ~2 s without a live reading the current figure shows —; LAeq / LCpeak keep their
+  // accumulated values, dimmed and labelled "paused {HH:MM:SS}"; a dim note says why
+  const [tickNow, setTickNow] = useState(Date.now());
+  useEffect(() => { if (!open) return undefined; const t = setInterval(() => setTickNow(Date.now()), 1000); return () => clearInterval(t); }, [open]);
+  const staleS = open && live && Number.isFinite(live.at) ? (Math.max(tickNow, Date.now()) - live.at) / 1000 : 0;
+  const stale = staleS >= SLM_STALE_S;
+  const pausedAt = stale ? hhmmss(live.at) : null;
+  const read0 = (sl) => splReading(slm, sl, { weighting: spl.weighting || 'A', verified, gainDb });
+  const read = (sl) => { const r = read0(sl); return stale && sl === 'ls' ? { ...r, value: null } : r; };
   const R = read(slot);
   const big = R.value;
   const others = slots.filter((x) => x !== slot);
@@ -117,7 +127,7 @@ function SplBlock({ live, size, notes = [], gainDb = null, micGainDb = null }) {
     : bn.stepText ? `● ${bn.label.replace(/^Level ladder/, 'Ladder')} · ${num(bn.levelDbfs, 0)} dBFS · ${bn.stepText}`
       : `● ${bn.label}`;
   return html`<div class="dock-spl" data-testid="dock-spl">
-    <div class="spl-label"><span data-tip=${genTip('slm', L[slot])} tabindex="0" data-testid="spl-figure">${L[slot]}</span>${slot !== 'ls' && slot !== 'leq30' && slm ? html`<span class="dim"> since ${hhmm(slm.since)}</span>` : ''}
+    <div class="spl-label"><span data-tip=${genTip('slm', L[slot])} tabindex="0" data-testid="spl-figure">${L[slot]}</span>${stale && slot !== 'ls' ? html`<span class="dim" data-testid="spl-paused"> paused ${pausedAt}</span>` : null}${slot !== 'ls' && slot !== 'leq30' && slm ? html`<span class="dim"> since ${hhmm(slm.since)}</span>` : ''}
       ${slot !== 'ls' && open ? html`<button type="button" class="btn quiet small" aria-label="Reset Leq and peak" data-tip="ctl.spl-reset"
         onClick=${() => { const u = services.live?.reset(); setUndo(() => u); setTimeout(() => setUndo(null), 10000); }}>↺</button>` : null}
       ${undo ? html`<button type="button" class="btn quiet small" data-tip="ctl.spl-reset" onClick=${() => { undo && undo(); setUndo(null); }}>undo</button>` : null}
@@ -149,7 +159,8 @@ function SplBlock({ live, size, notes = [], gainDb = null, micGainDb = null }) {
       ${dinLimitLines(slm).map((l) => html`<div key=${l.id} class=${l.state === 'error' ? 'err' : l.state === 'warn' ? 'warn' : 'dim'} data-state=${l.state} data-testid=${`spl-din-${l.id}`}
         data-tip=${l.state === 'needs-spl' ? 'term.spl-estimate' : 'ctl.din-15905'} tabindex="0">${l.text}${l.partial ? ' (less than 30 min so far)' : ''}</div>`)}
     </div>` : null}
-    ${size !== 'strip' ? html`<div class="spl-secondary small">${others.map((o) => html`<span><span data-tip=${genTip('slm', L[o])} tabindex="0">${L[o]}</span>${din && o === 'peak' ? ' max' : ''} <span class="num">${(() => { const r = read(o); return r.value !== null && r.value !== undefined ? num(r.value, 1) : '—'; })()}</span></span>`)}</div>
+    ${stale ? html`<div class="spl-stale small dim" role="status" data-tip="term.spl" tabindex="0" data-testid="spl-stale">No mic signal for ${Math.round(staleS)} s: the sound level isn't updating. Check that audio is open and the mic is connected.</div>` : null}
+    ${size !== 'strip' ? html`<div class="spl-secondary small">${others.map((o) => html`<span class=${stale && o !== 'ls' ? 'dim' : ''}><span data-tip=${genTip('slm', L[o])} tabindex="0">${L[o]}</span>${din && o === 'peak' ? ' max' : ''}${stale && o !== 'ls' ? ` paused ${pausedAt}` : ''} <span class="num">${(() => { const r = read(o); return r.value !== null && r.value !== undefined ? num(r.value, 1) : '—'; })()}</span></span>`)}</div>
       <div class="spl-clip small"><button type="button" class=${`clip-led${clip ? ' on' : ''}`} aria-label=${clip ? 'Clip: click to clear' : 'No clip'}
         data-tip="term.clip-led" data-tip-value=${clip ? `last clip ${hhmm(clip)}` : 'no clip since reset'} onClick=${() => services.live?.clearClip()}>●</button> clip
         <span class="dim">· <span data-tip="term.peak" tabindex="0">peak</span> <span class="num">${(() => { const r = read('peak'); return r.value !== null && r.value !== undefined ? `${num(r.value, 1)}${r.spl ? ` ${r.unit}` : ''}` : '—'; })()}</span></span></div>` : null}
@@ -284,7 +295,7 @@ export function Dock() {
       if (x.slm) for (const fn of liveSlmListeners) fn(x.slm, x.rta || null);
       const st = x.rta && x.rta.ambient ? x.rta.ambient.status : undefined;
       if (st !== undefined && st !== amb) { amb = st; store.set((s) => ({ ...s, audio: { ...s.audio, liveAmbient: st } })); }
-      const t = performance.now(); if (hidden.current || t - last < 66) return; last = t; setLive(x);
+      const t = performance.now(); if (hidden.current || t - last < 66) return; last = t; setLive({ ...x, at: Date.now() });   // ux-spec v1.157: receipt time (stale state)
     },   // ≤ 15 fps
       { weighting: splSetting.weighting, time: splSetting.time });
     services.live = sub;
