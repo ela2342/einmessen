@@ -400,3 +400,15 @@ test('E-94: meta.atLadderPosition is true only for the MLP', async () => {
   const s = { positions: [{ id: 'P1', isMlp: true }, { id: 'P2', isMlp: false }] };
   assert.equal(atLadderPosition(s, 'P1'), true); assert.equal(atLadderPosition(s, 'P2'), false); assert.equal(atLadderPosition(s, 'P9'), false);
 });
+
+test('ux-spec v1.148: checks-stalled names the driver and the stall time; v1.149: the report target is the issue tracker (link in the UI)', async () => {
+  const L = await import('../../../src/ui/services/ladder.js');
+  const { reportParts, REPORT_URL, REPORT_TARGET } = await import('../../../src/ui/report.js');
+  const t = L.ladderAbortText({ code: 'checks-stalled', channel: 1, message: "the level check's analysis stopped (no completed check for 1.2 s while the programme played)" }, (o) => ['Main L', 'Main R'][o]).text;
+  assert.match(t, /^✕ Stopped: einmessen's safety checks stopped keeping up while Main R played \(no result for 1\.2 s\)/);
+  assert.match(t, /report it to the einmessen issue tracker \(github\.com\/ela2342\/einmessen\/issues\)\.$/);
+  assert.match(L.ladderAbortText({ code: 'checks-stalled', channel: null }, () => 'x').text, /while the test signal played/);
+  assert.equal(REPORT_TARGET, 'the einmessen issue tracker (github.com/ela2342/einmessen/issues)');
+  const parts = reportParts(`report it to ${REPORT_TARGET}.`);
+  assert.deepEqual(parts.map((p) => (typeof p === 'string' ? p : p.link)), ['report it to the einmessen issue tracker (', REPORT_URL, ').']);
+});

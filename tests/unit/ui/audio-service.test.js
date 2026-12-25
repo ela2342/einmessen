@@ -248,7 +248,7 @@ test('AE Q1 / ux-spec v1.64 §5.6: raises stop at the ladder-confirmed level; th
 test('ux-spec §3.10 (10): every "report it" text carries the how-to-report line with the one REPORT_TARGET', async () => {
   const { safetyCodeText } = await import('../../../src/ui/services/audio.js');
   const { REPORT_LINE, REPORT_TARGET } = await import('../../../src/ui/report.js');
-  assert.match(REPORT_LINE, new RegExp(`send both to ${REPORT_TARGET}\\.$`));
+  assert.ok(REPORT_LINE.endsWith(`send both to ${REPORT_TARGET}.`));   // REPORT_TARGET has parentheses: no RegExp
   for (const c of ['chain-attestation-invalid', 'output-peak-tripped']) assert.ok(safetyCodeText(c).includes(REPORT_LINE), c);
 });
 
@@ -294,7 +294,7 @@ test('ux-spec v1.87 §5.6 (AD §57 NG-2/NG-3/NG-4): every NO-GO code has a reaso
   // an unknown or empty reason list in a NO-GO still says no (engine → chain-nogo-unknown), shown once
   const unk = safetyCodeText('chain-attestation-lost', { reasons: ['bogus-code'], nogo: noGoInfo({ verdict: 'NO-GO', reasons: ['bogus-code'], takenAt }, now) });
   assert.equal(unk.split('without a reason einmessen knows').length, 2);
-  assert.match(unk, /report it to whoever supports your einmessen\./);
+  assert.match(unk, /report it to the einmessen issue tracker \(github\.com\/ela2342\/einmessen\/issues\)\./);
   // NG-4 without a time: treat it as old
   assert.equal(chainCheckAgeText({ codes: ['watch-stopped'], takenAt: null, ageS: null }), '(time of the check unknown: treat it as old)');
   assert.ok(safetyCodeText('chain-attestation-lost', { nogo: noGoInfo({ verdict: 'NO-GO', reason: 'watch-stopped' }, now) }).endsWith(' (time of the check unknown: treat it as old)'));
@@ -374,4 +374,24 @@ test('US-020: the engine sequence attestation covers later starts on its outputs
   assert.equal(svc.sequenceCovers([0]), true); assert.equal(svc.sequenceCovers([0, 2]), false);
   seq = { outs: [0], remainingS: 0 };
   assert.equal(svc.sequenceCovers([0]), false, 'expired');
+});
+
+test('AD KS-1: a checks-stalled watchdog stop calls plain stopAll (the governor decides about the attestation); its banner names the stall', async () => {
+  const { m, trip, store } = await setupWithEvents();
+  const calls = [];
+  const s0 = m.stopAll.bind(m);
+  m.stopAll = (...a) => { calls.push(a.length); return s0(); };
+  trip('checks-stalled');
+  assert.deepEqual(calls, [0], 'stopAll() without any option');
+  assert.match(store.get().ui.banner.text, /^The safety checks during playback stopped keeping up/);
+});
+
+test('AD KS-1 (static): no keepSequence anywhere in src/ui', async () => {
+  const { readdirSync, readFileSync, statSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const root = new URL('../../../src/ui/', import.meta.url).pathname;
+  const hits = [];
+  const walk = (d) => { for (const n of readdirSync(d)) { const p = join(d, n); if (statSync(p).isDirectory()) walk(p); else if (/\.js$/.test(n) && /keepSequence/.test(readFileSync(p, 'utf8'))) hits.push(p.slice(root.length)); } };
+  walk(root);
+  assert.deepEqual(hits, []);
 });

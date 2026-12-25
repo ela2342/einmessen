@@ -2,7 +2,7 @@
 import { html } from '../html.js';
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { useStore, setUi, services, store } from '../context.js';
-import { Button } from './ui.js';
+import { Button, WithLinks } from './ui.js';
 import { SafetyDialog } from './safety.js';
 import { SplVerifyDialog } from './splverify.js';
 
@@ -118,5 +118,5 @@ export function Banner() {
   const b = useStore((s) => s.ui.banner);
   if (!b) return null;
   return html`<div class=${`banner ${b.kind}`} role="alert" data-testid="banner"><span class="glyph" aria-hidden="true">${b.kind === 'error' ? '✕' : '!'}</span>
-    <span class="text">${b.text}</span><${Button} kind="quiet small" tip="ctl.dismiss" onClick=${() => setUi({ banner: null })}>Dismiss</${Button}></div>`;
+    <span class="text"><${WithLinks} text=${b.text} /></span><${Button} kind="quiet small" tip="ctl.dismiss" onClick=${() => setUi({ banner: null })}>Dismiss</${Button}></div>`;
 }

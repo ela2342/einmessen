@@ -25,6 +25,7 @@ const T = {
   aborted: 'Stopped before the end; nothing was analysed.',
   'gate-tripped': 'The output safety gate muted the run. Measure again.',
   'watchdog-tripped': 'The acoustic watchdog muted the output: the mic heard much more than expected, or nothing at all.',
+  'checks-stalled': 'The safety checks during playback stopped keeping up, so einmessen stopped to be safe. Close other heavy programs, then repeat.',   // ux-spec v1.148 (BUG-102)
   internal: 'Unexpected engine error. Measure again; if it repeats, keep the session file.',
   // warnings (analysed; results usable with care)
   'mic-resampled': 'The browser resampled the mic input; the drift correction takes care of it.',
