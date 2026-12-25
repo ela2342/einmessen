@@ -247,8 +247,9 @@ with its variants and predictions, and the export, though the safety layer keeps
 
 Live measurement in a real room is the part being stabilised now. Known problems at the moment: the level search can
 stop working on the second speaker, and recording several positions can fail on real audio hardware. SPL readings
-from a UMIK-1 calibration file now match REW: dB(A) agreed within 0.1 dB in a live side-by-side check. Two differences
-are still being fixed: dB(Z) reads about 6 dB low, and the meter falls more slowly than REW's after a sound stops.
+from a UMIK-1 calibration file now match REW: in a live side-by-side check the levels agreed within 0.1 dB. Two
+differences are still being fixed: dB(Z) reads about 6 dB low, and the meter falls more slowly than REW's after a sound
+stops.
 Other microphones and gain settings haven't been checked against a reference yet, so einmessen marks those readings as
 estimates.
 
