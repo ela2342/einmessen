@@ -1,12 +1,14 @@
 # Full test tiers asynchronously in CI (owner 2026-12-25: full runs happen in CI, not locally per feature).
-# One step per tier with its own timeout, so the log shows where a run stops; unit and sim run node --test directly
-# (≤ 4 parallel files, a per-test timeout) instead of run.js's 15-min tier watchdog + per-file re-run.
+# One job per tier (unit and sim sharded over 4 runners each), each with its own timeout, so the log shows where a run
+# stops; node --test directly (2 files at a time per runner, 5 min per test), not run.js's tier watchdog + re-runs.
 # The py tier is not run: its fixtures (tests/fixtures/rew, golden data) are generated from local measurement data
 # outside the repository (tests/fixtures/make_fixtures.py). Pyodide is not needed: no unit/sim test loads it.
 name: ci
 
 on:
-  workflow_dispatch:                 # manual only until the suite is green on the runner (owner 2026-12-25); then push: '**'
+  push:
+    branches: ['**']                 # every push, async (owner 2026-12-25); green since BUG-109 (run 51805882477)
+  workflow_dispatch:
     inputs:
       files:
         description: 'single-test run: test files (globs, space-separated); empty = all tiers'
