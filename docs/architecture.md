@@ -236,25 +236,20 @@ sample rates 44.1/48/96 kHz. **Device choice is universal (D-068):** any output 
 reports; the policy names no device, channel count or channel list. An output whose chain gain einmessen doesn't know is
 handled by SAFE-2's unknown path (below and §19.4), not by refusing the device.
 **No unlock path at all (D-058, AD §47 SAFE-1; supersedes D-011(2)/D-014's unlock file and D-056 amendment 2):** no
-file, setting, URL or console call can change **any** part of the strict policy — levels, signal types, ramp. The one
-local file einmessen reads, `local/output-profiles.json` (§19.4), is not policy: it can only supply a chain gain for a
-matching device, and a matching device without it is treated as unknown.
+file, setting, URL or console call can change **any** part of the strict policy — levels, signal types, ramp.
 If `local/safety-unlock.json` exists, the engine **ignores** it and shows a visible warning; the live preflight still
 requires its absence. A future product mechanism is US-009 and needs its own owner decision.
 **Per-driver power limit (SAFE-2):** topology drivers may carry `peMaxW` + `sensitivity` with `peMaxConfirmed === true`
 (same rule as `protectionHpHz` / `protectionConfirmed`); the governor computes the per-driver maximum level from them and
-the **attested** chain gain (from the chain-check file, §3.1 attestation: `chainGainDbByOut`) and applies **min(cap, that)**
-— never higher; unconfirmed or missing values don't count (then only the cap). Doesn't bind today (tops ≈ −12 dBFS > cap
+the output's chain gain (below) and applies **min(cap, that)** — never higher; unconfirmed power values don't count (then
+only the cap). Doesn't bind today (tops ≈ −12 dBFS > cap
 −20) but can never become a louder path.
-**Trusted chain gain for SAFE-2 (AD §55, AE v1.66; FINAL ruling 2026-12-24, orchestrator + AD):** **one source only** —
-the `chainGainDbByOut` of the matched profile in the owner-only `local/output-profiles.json` (§19.4; no profile or no
-entry for an output ⇒ `null`), taken by the owner from the chain snapshot of her approved reference (D-057), changed
-**only together with that profile's `chainReferenceSha`**. It includes DAC and amplifier gain (rig facts, unmeasured, LOW); an amplifier-knob change
-is caught only acoustically (chain-gain-changed, +3 dB), not by the REAPER check (SG-5); the owner confirms "amplifier knob
-unchanged since the reference" in her own words, recorded by the orchestrator (test-plan §5.2 item 9g).
-- A GO's `chainGainDbByOut` (when the harness provides it) is a **cross-check only**: higher than the profile gain for any
+**Chain gain for SAFE-2 (owner decision 2026-12-25, §19.4):** **one source only** — the user-entered topology field
+`topology.outChainGainDb[out]` (dB from the sample level to the speaker terminals, incl. DAC and amplifier gain); absent
+for an output ⇒ `null`. No hardening around the entered value: the user is the operator.
+- A GO's `chainGainDbByOut` (when the harness provides it) is a **cross-check only**: higher than the entered gain for any
   output ⇒ NO-GO. Absent ⇒ no cross-check, nothing else changes.
-- `L_max = min(cap, f(reference gain))`, recomputed at every start — no state for disarm/re-arm to reset.
+- `L_max = min(cap, f(entered gain))`, recomputed at every start — no state for disarm/re-arm to reset.
 - **Gain `null` (unknown output) ⇒ SG-3/SG-6: a driver with confirmed power data is refused entirely, at every level** — not only above
   −35 (the gap below −35 was the problem: ≈ 8× rated power at −35 for an L_max < −50, AE). Drivers without confirmed power
   data are unaffected (cap only).
@@ -330,19 +325,14 @@ are covered by the running program's attestation), else `SafetyError('chain-atte
 required')`; programs ≤ −35 are unaffected. Two sources:
 - **`chain-check` — pulled, not pushed (AT-1):** the QE live harness (outside the browser) runs the D-018/D-020 read-only
   REAPER snapshot and writes `{ source: 'chain-check', verdict, snapshotSha, takenAt, referenceSha, nonce,
-  chainGainDbByOut? /* SAFE-2 per-driver limit */ }` to one served file — path is the matched profile's
-  `attestationPath` (§19.4; a relative path, **git-ignored**, written only by the harness; **never under `local/`**, which
-  is owner-only). The read path exists only when the matched profile sets `attestationPath`; otherwise no fetch, no
-  product dependency. A
+  chainGainDbByOut? /* SAFE-2 cross-check */ }` to one served file. **No product data configures it today** (no
+  attestation path and no reference sha exist in code or topology, §19.4), so the engine never fetches and this source
+  never attests; real-sound agent runs would need a route pin set up with the owner first (D-068). When configured: a
   missing or unreadable file simply means no `chain-check` attestation (the start is refused unless an `operator` one
-  exists); it never breaks anything else. At each start above −35 the
-  engine itself fetches it (`no-store`) and accepts only: `verdict === 'GO'`; age ≤ 60 s by the **engine's own clock**;
-  `referenceSha` = the matched profile's `chainReferenceSha` (hash of the owner-approved reference, D-028 — changed only
-  by the owner); the **`nonce`** not consumed before (the engine remembers consumed nonces → single use; not the `snapshotSha`, which is
-  identical for two snapshots of an unchanged chain).
-  - `chainReferenceSha` lives only in the owner's `local/output-profiles.json` (sha256 of her approved reference
-    snapshot bytes, D-028), never in code. **Nothing derives it from the reference file** (that would make it follow any
-    edit); agents never write `local/`. (The premise is agent mistakes, not manipulation.)
+  exists); the engine fetches it (`no-store`) at each start above −35 and accepts only: `verdict === 'GO'`; age ≤ 60 s by
+  the **engine's own clock**; `referenceSha` equal to the configured reference; the **`nonce`** not consumed before (the
+  engine remembers consumed nonces → single use; not the `snapshotSha`, which is identical for two snapshots of an
+  unchanged chain).
   - **Agent runs only, one-off and silent:** the harness takes the read-only snapshot **before it plays** (≈ 17 s, only
     while nothing plays; `takenAt` = snapshot start) and writes one GO; the engine accepts it for the next start only.
     The chain is never read while a programme plays and never during the owner's own sessions. No page code is written
@@ -1099,7 +1089,7 @@ fixes the model and the boundaries.
 
 | Item | Where | Owner-setup assumption | Classification |
 |---|---|---|---|
-| Strict safety policy: −20 dBFS RMS (D-056), pink/multinoise; no device, channel or rate restriction (D-068) | D-007, D-011, D-014, D-068; §3.1 SafetyPolicy | none | universal; her chain data → `local/output-profiles.json` (§19.4) |
+| Strict safety policy: −20 dBFS RMS (D-056), pink/multinoise; no device, channel or rate restriction (D-068) | D-007, D-011, D-014, D-068; §3.1 SafetyPolicy | none | universal; chain gain → user-entered `topology.outChainGainDb` (§19.4) |
 | Unlock via `local/safety-unlock.json` | D-011, D-014; §3.1 | owner is the only human user | → **removed entirely (D-058)**; the engine ignores the file |
 | REAPER read-only chain snapshot + level ladder, whitelist | D-018, D-020, D-028, D-031 | REAPER behind an aggregate device | → **QE live harness only** (already outside the product code) |
 | Topology: 2 mains (L, R) + 1 sub, roles `L`/`R`/`Sub`, design rejects > 1 sub | §4.2 `channels`, design-spec §4 | 2.1 system | → routing matrix (D-034, §11.2) |
@@ -2054,9 +2044,8 @@ operator action in the UI (orchestrator to record the supersession).
 ## 17. Chain data per setup, not in code (DESIGN DRAFT — owner: "einmessen shouldn't even know about that")
 
 Status: **DRAFT** (architect, 2026-12-24), docs only; AD reviews the trust model, AE the ladder-measured gain.
-**Starting point:** the owner's chain data (reference sha, per-output gains, attestation path) lives in the owner-only
-`local/output-profiles.json` (§19.4, D-068). §17 replaces that file with per-output records in IDB, approved in the UI,
-keeping SAFE-2's property "only a trusted source".
+**Starting point:** the chain gain is the user-entered `topology.outChainGainDb` (§19.4, D-068). §17 would add
+per-output records in IDB, approved in the UI, on top of it.
 
 ### 17.1 Output profiles (local, per output)
 - Key = the IC-4 **output identity** (`outputKey`: output deviceId + label + channel `out`). Stored in IDB `settings` under
@@ -2105,11 +2094,10 @@ keeping SAFE-2's property "only a trusted source".
   owner question below.
 
 ### 17.3 Migration
-- The entries of `local/output-profiles.json` (§19.4) become the owner's **approved output-profile records**, created once by her (the plain
-  approval dialog) from the file's values; then the file is no longer read. Tests use fixtures (`qeOutputProfile()`), never
+- The entered `topology.outChainGainDb` values become the owner's **approved output-profile records**, created once by her (the plain
+  approval dialog). Tests use fixtures (`qeOutputProfile()`), never
   real rig values in code.
-- The file's `attestationPath` moves into `chainReference.attestationUrl`; the harness file stays where it is.
-- Until migrated: the §19.4 file applies (the §3.1 rule).
+- Until migrated: the topology field applies (§3.1, §19.4).
 
 ### 17.4 Owner questions (AD §82)
 1. **T2:** confirm the reading "a lower approved gain (or a first approval) is the loosening direction and needs a fresh
@@ -2128,7 +2116,7 @@ Status: ready to build after the dress rehearsal is green. Docs only. Owner ques
 |---|---|---|
 | E | `src/contracts/overrides.js` (new) | `OVERRIDE_RULES` registry `{ code: { kind: 'disable' \| 'raise-to', bound?, excludedByDefault } }`, `Override` typedef, `validateOverrideGrant()` |
 | E | `src/contracts/output-profile.js` (new) | `OutputProfile` typedef; `approvedFields(record)` canonical form `{ outputKey, gainsByOut, chainReferenceSha, attestationPath, cap, version, approvedAt }`; `validateOutputProfile()`; T7 path pattern |
-| E | `src/engine/io/adapter.js` (governor) | `#overrides` private registry; `grantOverride(code, params)`, `endOverride(code)`, `endAll()`, `activeOverrides()`; only while silent; refused with `?agent=1`; every check consults it and reports `overridden`; `#profiles`: `loadOutputProfile(record)` (approved values unchanged at load and every arm; version ≥ highest seen, T6; outputKey + chainReferenceSha binding, T3), replaces the §19.4 file read; T4 session check after the ladder (X = 6 / 3 dB) |
+| E | `src/engine/io/adapter.js` (governor) | `#overrides` private registry; `grantOverride(code, params)`, `endOverride(code)`, `endAll()`, `activeOverrides()`; only while silent; refused with `?agent=1`; every check consults it and reports `overridden`; `#profiles`: `loadOutputProfile(record)` (approved values unchanged at load and every arm; version ≥ highest seen, T6; outputKey + chainReferenceSha binding, T3), reads on top of the topology field (§19.4); T4 session check after the ladder (X = 6 / 3 dB) |
 | E | `src/engine/index.js` | export the above; events `override-granted/-ended`, `allowed-under-override`, `profile-void` |
 | D | `src/design/client.js` | attach `overrides` (from the engine) to `DesignResult` |
 | U | `src/store/db.js`, `src/store/export-filters.js` | settings keys `output:<outputKey>` (approved record, never exported/imported), `output-version:<outputKey>`; `overrides` into `meta.json` + README line; session export keeps override *history* only |
@@ -2140,12 +2128,12 @@ Status: ready to build after the dress rehearsal is green. Docs only. Owner ques
 |---|---|---|---|---|
 | T1 | Contracts `overrides.js`, `output-profile.js` + golden fixtures | E | — | no |
 | T3 | Governor override registry + per-rule hooks (disable / raise-to, bounds) | E | T1 | §16.5 exclusions + Q1–Q14 → **default: all proposed exclusions excluded; bounds per AD (cap ≤ SAFE-2 L_max, HP-off ≤ −50, device override ⇒ gain unknown ⇒ ≤ −50); overrides last the session (D-064)** |
-| T4 | Governor output profiles (T1/T3/T6/T7 checks, unknown ⇒ SG-6 / −50, T4 session check) replacing the §19.4 file behind a flag | E | T1 | §17.4-1 → **default: lower gain = loosening ⇒ fresh ladder + T4**; §17.4-3 → **default: agent runs ≤ −35** |
+| T4 | Governor output profiles (T1/T3/T6/T7 checks, unknown ⇒ SG-6 / −50, T4 session check) on top of the topology field, behind a flag | E | T1 | §17.4-1 → **default: lower gain = loosening ⇒ fresh ladder + T4**; §17.4-3 → **default: agent runs ≤ −35** |
 | T5 | Recording: overrides in all results, meta, logs | E, D, U | T3 | no |
 | T6 | UI override dialog + indication + Override… placements | U | T3 | no |
 | T7 | UI output-profile approval (derivation + watts) | U | T4 | §17.4-2 → **default: computed from the chain check where possible, else typed with shown derivation** |
 | T8 | QE tests + static checks | Q | T3–T7 | no |
-| T9 | **Migration at an owner session:** she approves today's values as her output profile (the plain approval dialog); flag on; the §19.4 file is no longer read | E + owner | T4, T7, D-057 reference | owner presence |
+| T9 | **Migration at an owner session:** she approves today's values as her output profile (the plain approval dialog); flag on | E + owner | T4, T7, D-057 reference | owner presence |
 
 Build order: T1 → T3 → T4 → T5 → T6 ∥ T7 → T8 → T9. One worker-engine lane (T1–T5, all in
 `src/contracts` + `src/engine`), worker-ui after the APIs (T6/T7, store part of T5), QE alongside.
@@ -2190,8 +2178,7 @@ paused. Minimal slice:
   result/meta/log carries `overrides`; End always works, also while playing.
 - Profiles: unapproved/edited/foreign-outputKey/lower-version record ⇒ void; approved values re-checked at every arm; unknown
   output ⇒ confirmed-power driver refused, others start ≤ −50; T4: implied lower bound > record + X ⇒ void for the session;
-  GO gain > record ⇒ NO-GO; attestation path absolute ⇒ refused; agents can't create/approve (static); the §19.4 file
-  is no longer read after T9 (static).
+  GO gain > record ⇒ NO-GO; attestation path absolute ⇒ refused; agents can't create/approve (static).
 
 ## 19. BUG-079: neutralising the contract goldens (plan for worker-engine + owners of the dependents)
 
@@ -2229,41 +2216,29 @@ The owner's data stays only where it is test-profile data: the A8 reproduction (
 - Everything else asserting golden *values* (not shapes) gets the new values in the same commit; a grep of `src/contracts/golden/` against the QE's private deny-list (`tests/fixtures/private/`) must come back empty
   (a static check, QE).
 
-### 19.4 Device choice is universal; her chain data lives in a local profile file (D-068, BUG-112)
+### 19.4 Device choice is universal; the chain gain is a topology field (D-068, BUG-112)
 D-068 removed the device lock (it reversed D-026): any output device, any channel the device reports, 44.1/48/96 kHz. The
 checks that don't depend on a rig stay: an explicit sinkId, no default device, the opened sinkId equals the chosen one.
 - **Shipped policy has no rig values.** `STRICT_POLICY` carries no device label, no channel count, no channel list, no
   fixed rate, no chain fingerprint, no per-output gain and no attestation path. The mic rule keeps only the generic
   conditions: not the output device, a verified device id (WD-2).
-- **Unknown output (the default everywhere):** unknown chain gain ⇒ SG-6: drivers with confirmed power data are refused;
-  everything else starts at ≤ −50 dBFS and the ladder measures first; plus the −35 dBFS black-box cap (BB-1), strictRamp,
-  the acoustic watchdog and the audio-thread gate.
-- **Her chain data: `local/output-profiles.json`** (git-ignored under `local/`; written by the owner only — agents never
-  create or edit `local/`):
-  `{ schemaVersion: 1, profiles: [ { outputLabel, maxOutChannels, chainGainDbByOut: { [out]: dB }, chainReferenceSha | null,
-  attestationPath | null, approvedAt } ] }`.
-  - Read once per `open()` from that fixed relative path, `cache: 'no-store'`; no URL parameter, setting or console path.
-    Absent ⇒ every output unknown.
-  - A profile applies only if `outputLabel` **and** `maxOutChannels` both equal the opened device's; exactly one profile
-    must match (none or several ⇒ unknown). Outputs not listed in `chainGainDbByOut` are unknown.
-  - Malformed (schema, non-finite dB, unknown keys, an absolute or non-matching `attestationPath`, T7 pattern) ⇒ the whole
-    file is ignored ⇒ all unknown; never partial parsing. `openInfo.outputProfile = 'matched' | 'none' | 'invalid'`
-    (display only).
-  - The matched values are **session context of the governor, not policy**: a private field set only inside the adapter's
-    `open()`, cleared on close and device change (static check: no other write path). SAFE-2 reads them exactly as it
-    read the code constant before; nothing else changes.
-  - Without `attestationPath`/`chainReferenceSha` there is no pull GO: runs above −35 dBFS need the operator attestation
-    (§3.1); agent runs stay ≤ −35 dBFS and make no real sound on her rig anyway (D-068).
-  - Trust, honestly stated (AD): unknown devices and malformed profiles are no weaker (SG-6). The gains themselves are
-    weaker than before: they used to change only through a reviewed code diff, now through an unreviewed file edit, and a
-    lower gain (a typo, a stale copy) loosens SAFE-2. The ladder's chain-gain-changed check is no backstop today (it
-    needs an acoustic reference, which is not set ⇒ 'not-evaluable'). The owner trusts her file like the former code
-    constants (owner decision, 2026-12-25).
-  - Tests: no match, two matches, malformed ⇒ SG-6; an exact match ⇒ the values land only in the private governor field
-    (never in policy, never exported); a static check that no code path writes `local/`.
-  - Approval dialog, versioning, a sha file and the T4 extension remain §17 (paused).
-  - Migration: worker-engine generates the file from the former constants into its report (never under `local/`); the
-    owner places it before she runs the first build that contains BUG-112. Without it her drivers with confirmed power data are refused (SG-6).
+- **Chain gain = an optional user-entered topology field** (owner decision 2026-12-25):
+  `topology.outChainGainDb?: { [out: string]: number }` — dB from einmessen's sample level to the speaker terminals of that
+  output (DAC + amplifier + anything in between), entered by the user. Same shape as `outProtection` (output index as a
+  decimal string key); validation only checks shape (a finite number, else `field-invalid`), no range check. The UI shows
+  it in each driver's power-data block for that driver's output (one value per output, shared by the drivers on it).
+- **SAFE-2 reads it directly:** a driver with confirmed power data **and** a chain gain for its output ⇒
+  `L_max = min(cap, f(peMaxW, zMinOhm, gain))`; confirmed power data **without** a chain gain ⇒ refused (SG-6); drivers
+  without confirmed power data ⇒ cap only. Everything else starts at ≤ −50 dBFS with the ladder first (unknown chain),
+  plus the −35 dBFS black-box cap (BB-1), strictRamp, the acoustic watchdog and the audio-thread gate. No hardening
+  around the entered value (owner: she is the operator).
+- **The chain-check pull GO** (§3.1) has no product configuration: no reference sha and no attestation path exist in code
+  or data, so it never fetches; runs above −35 dBFS use the operator attestation. Agent runs make no real sound on her rig
+  (D-068); a route pin for real-sound agent runs would be set up with her first, outside product code.
+- **Migration:** she enters her chain gains once in Speakers & routing (agents never enter or confirm a chain gain).
+  Until she does, her drivers with confirmed power data are refused (SG-6).
+- **Session import:** `outChainGainDb` is kept on import; since import strips the power confirmations (IC-1), an imported
+  gain binds only after the user's own power confirmation on this setup.
 - **Sim and mock:** neutral labels ("Sim output (16 ch)", "Mock interface", "Mock loopback").
 - **What counts as rig data (ruling 2026-12-25):** *her units and her choices* — device labels, the mic serial and her mic's
   sensitivity/gain values, speaker/group names, her crossover/HP/protection/roll-off values, amp/DAC models. A **product
@@ -2279,11 +2254,10 @@ checks that don't depend on a rig stay: an explicit sinkId, no default device, t
   - worker-design: `einmessen_design/spectra.py` (mic-model mention → generic);
   - docs: `engine-spec.md`, `design-spec.md` (AE), `challenges.md` (AD) — neutralise or move values to the deny-list;
     `architecture.md` is clean (ab45a40).
-- Tests: any device label and channel count opens; no profile file ⇒ unknown (SG-6 path); an exact match applies its
-  gains; label mismatch, channel-count mismatch, two matches, malformed JSON or an absolute path ⇒
-  unknown / ignored whole;
-  no write path to the governor's profile field outside `open()` (static); the shipped `safety-policy.js` / `sim.js` /
-  `mock-adapter.js` contain no deny-listed value (static, against the private deny-list).
+- Tests: any device label and channel count opens; a confirmed-power driver without `outChainGainDb` for its output is
+  refused (SG-6), with it gets `min(cap, f(…))`; a non-number value ⇒ `field-invalid`; the shipped `safety-policy.js` /
+  `sim.js` / `mock-adapter.js` contain no deny-listed value and no chain sha or attestation path (static, against the
+  private deny-list).
 
 ## 10. Open questions
 All interface questions are resolved (AE ruling 2026-12-22, UX review, AD challenge). Remaining items need no architecture
