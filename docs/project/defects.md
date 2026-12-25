@@ -1886,6 +1886,8 @@ Critical and high defects block DoD.
 
 **Cause found (worker-live, judged by the AE; via team-lead):** the gap reason string is 'capture overlap': Chrome re-ran `process()` for a quantum under audio-thread load, and the re-delivered copy had different samples, so the replay de-dup (E-17a) stopped the ladder. This supersedes the 'registered late' suspect above. It is not loopback-only: on a real input the copy may differ too, so it is a live risk of a spurious stop (not a safety risk; it fails closed). **Fix (worker-engine, in its one change set):** the ladder drops the second copy and continues; measurements keep stopping (E-93 later). worker-live's loopback replay (`d684a85`) is held, so the gate keeps exercising the live case.
 
+**Update (gate run 51831933019 on `f261833`, via team-lead):** still red on the loopback path; root cause: a frame-stamp shift in the capture worklet (worker-engine); BUG-122 (the raw code on the chip) was found in the same run.
+
 ## BUG-116: In the loopback S2 run, position P1 was stopped by gate-heartbeat-missed; the sim runs show main-thread tasks of 232 and 237 ms at the measurement start (BUG-095 class) (2026-12-25)
 
 **Severity:** high (a measurement is stopped by the heartbeat watchdog in the sim at load 8 to 11; gate before the next owner build; same class as BUG-095)
@@ -1962,3 +1964,18 @@ Critical and high defects block DoD.
 **Acceptance (AE):** in 'living-room-noisy', a black-box full-range output and a black-box sub output confirm; a bare tweeter and a main on a sub output still stop.
 
 **Tests:** the black-box checks pass in 'living-room-noisy' and other normal noisy sim rooms, and still stop for a real tweeter (the sim's bare-tweeter fixture); the AD's conditions are written as tests.
+
+## BUG-122: The ladder result chip shows the raw engine code ("capture-gap Tops L") instead of a readable text (2026-12-25)
+
+**Severity:** low-medium (it is a UI text defect: a user sees an engine code, which breaks the rule that every text is for a smart 18-year-old, D-054)
+**Status:** open (owner: worker-ui right after engine-fix lands; the UX reviews the text)
+**Found in:** the ladder result chip in the UI; found by the owner-build gate's raw-code scan on `f261833` (CI run 51831933019)
+**Affects:** US-001, US-020 (the ladder); D-054 (no jargon, every text explained)
+**Found by:** the gate (quality-engineer), via team-lead
+**Owner:** worker-ui, right after engine-fix lands; the UX specialist reviews the text
+
+**Description:** the chip shows "capture-gap" followed by the output name, with a cross mark, instead of a plain sentence that names the cause and what to do.
+
+**Expected:** every ladder stop reason maps to a readable text in the UI (ux-spec section 6.2 pattern); the raw code appears only in the log. The gate's raw-code scan stays and must pass.
+
+**Tests:** the gate's raw-code scan on the fixed hash (no engine code text on any main view); a unit test that every ladder stop reason has a text.
