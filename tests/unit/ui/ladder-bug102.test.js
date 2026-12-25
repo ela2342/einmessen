@@ -46,3 +46,18 @@ test('BUG-102: two clicks before the first await starts the program run ONE engi
   assert.equal(st.starts, 1);
   assert.equal(a, b);
 });
+
+test('AD (1538747): STOP between Start and beginExternal (engine still loading) cancels the start: nothing begins, result aborted', async () => {
+  const store = createStore({ audio: { status: 'open', governor: { armed: true } }, session: { id: 'S', setup: { channels: chans, levelDbfsRms: -35 }, positions: [] }, ladder: { phase: 'idle' }, measure: {}, ui: {} });
+  let gen = 0, began = 0, starts = 0, release;
+  const eng = { LADDER_STEPS_DBFS: [-50, -35], ladderDurationS: () => 30, createEngineClient: () => ({}), async runLevelLadder() { starts++; return { ok: true }; } };
+  const audio = { blockReason: () => null, get stopGeneration() { return gen; }, beginExternal: () => { began++; return { active: () => false, end() {}, extendTo() {} }; },
+    adapter: { raw: { sessionToken: 't', governor: { policy: { capDbfsRms: -20 } } }, governor: { policy: { capDbfsRms: -20 } } }, onStop: () => () => {} };
+  const svc = createLadderService({ store, audio, getEngine: () => new Promise((r) => { release = () => r(eng); }), planFor: () => ({ channels: chans.map((c) => ({ ...c })), levelDbfsRms: -35 }) });
+  const p = svc.run();
+  gen++;                                                                  // STOP / Esc while the engine module loads
+  release();
+  const r = await p;
+  assert.equal(r.ok, false); assert.equal(r.code, 'aborted');
+  assert.equal(began, 0, 'no external playback began'); assert.equal(starts, 0, 'the engine ladder never started');
+});

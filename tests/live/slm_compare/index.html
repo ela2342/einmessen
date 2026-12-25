@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>einmessen · SLM comparison rig</title>
+<style>
+  body { font: 15px/1.45 system-ui, sans-serif; margin: 2rem auto; max-width: 52rem; padding: 0 1rem; }
+  button { font-size: 1.1rem; padding: .5rem 1.2rem; }
+  table { border-collapse: collapse; margin-top: 1rem; }
+  td, th { padding: .2rem .7rem; text-align: right; font-variant-numeric: tabular-nums; }
+  th { text-align: left; }
+  .dim { color: #666; } .bad { color: #b00; } .ok { color: #070; }
+  pre { background: #f4f4f4; padding: .5rem; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<h1>SLM comparison rig</h1>
+<p>This page compares einmessen's sound level meter with REW's. It <b>plays nothing</b>: it only listens to the mic and
+reads REW's SPL meter. Press <b>Start</b> once, allow the microphone, then leave the tab open. It runs until you close the
+tab; the log is written to <code>tests/live/out/</code> on this machine.</p>
+<p><button id="start">Start</button> <span id="state" class="dim">not started</span></p>
+<table id="levels"><thead><tr><th></th><th>einmessen</th><th>einmessen without cal shape</th><th>REW</th></tr></thead><tbody></tbody></table>
+<pre id="log"></pre>
+<script type="module" src="./rig.js"></script>
+</body>
+</html>

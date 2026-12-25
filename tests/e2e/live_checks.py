@@ -149,35 +149,38 @@ def live(page):
     check("live: delay shown (tracking)", re.search(r"\d+(\.\d+)?\s*ms\s*\(tracking\)", dtext) is not None, dtext)
     check("live: the plot shows coherence fading (low-γ² parts drawn faded)", page.get_by_test_id("live-tf-plot").count() == 1,
           "plot present; fade is drawn on canvas (not inspected)")
-    # EX-2: hover, scroll and keyboard over the live view never count as an action
-    ua0 = page.evaluate("window.__qe.ua")
-    box = page.get_by_test_id("live-tf").bounding_box()
-    for k in range(8):
-        page.mouse.move(box["x"] + 30 + 60 * k, box["y"] + box["height"] / 2)
-    page.mouse.wheel(0, 300); page.mouse.wheel(0, -300); page.keyboard.press("Tab")
-    page.wait_for_timeout(300)
-    check("EX-2: hover / scroll / Tab are not deliberate actions (no keepAlive)", page.evaluate("window.__qe.ua") == ua0, f"{page.evaluate('window.__qe.ua') - ua0} calls")
-    page.get_by_role("button", name="Phase").first.click()
-    check("EX-2: a click on a live control is (keepAlive)", page.evaluate("window.__qe.ua") == ua0 + 1)
-    # EX-1: a script-dispatched click (isTrusted false) on +120 s is refused; nothing else calls extend
-    ex0 = page.evaluate("window.__qe.extOk")
-    page.evaluate("document.querySelector('[data-testid=live-extend]').dispatchEvent(new MouseEvent('click', { bubbles: true }))")
-    check("EX-1: a synthetic (untrusted) click on +120 s does not extend", page.evaluate("window.__qe.extOk") == ex0)
-    # CC-4: right after start the next program would schedule > 120 s ahead → +120 s gives only what fits (or refuses)
-    l0 = left_s(page)
-    page.get_by_test_id("live-extend").click()
-    page.wait_for_timeout(300)
-    l1 = left_s(page)
-    err = page.evaluate("document.querySelector('[data-testid=live-tf] .msg.error')?.innerText || ''")
-    check("CC-4: +120 s never schedules the end more than 120 s ahead", l1 is not None and l1 <= 121, f"left {l0} s → {l1} s; {err[:100]!r}")
-    # later in the program: +120 s really extends (a real click)
-    page.wait_for_function("() => { const t = document.querySelector('[data-testid=live-status]')?.innerText || ''; const m = /(\\d+):(\\d\\d)/.exec(t); return m && (+m[1] * 60 + +m[2]) < 105; }", timeout=40000)
-    l2 = left_s(page); e0 = page.evaluate("window.__qe.extOk")
-    page.get_by_test_id("live-extend").click()
-    page.wait_for_timeout(300)
-    l3 = left_s(page)
-    check("live: +120 s (real click) extends seamlessly up to the 120 s cap", page.evaluate("window.__qe.extOk") == e0 + 1 and l3 is not None and l3 > l2 + 8 and l3 <= 121 and state(page) == "playing",
-          f"left {l2} s → {l3} s")
+    # RETIRED (owner 2026-12-25): keepAlive/EX-2, the +120 s Extend (EX-1, CC-4) and the 120 s auto-end are deleted with the live TF
+    # inactivity stop; the long-session no-lapse checks live in tests/sim/no-lapse-qe.test.js
+    if os.environ.get("E2E_OLD_TIMERS") == "1":
+        # EX-2: hover, scroll and keyboard over the live view never count as an action
+        ua0 = page.evaluate("window.__qe.ua")
+        box = page.get_by_test_id("live-tf").bounding_box()
+        for k in range(8):
+            page.mouse.move(box["x"] + 30 + 60 * k, box["y"] + box["height"] / 2)
+        page.mouse.wheel(0, 300); page.mouse.wheel(0, -300); page.keyboard.press("Tab")
+        page.wait_for_timeout(300)
+        check("EX-2: hover / scroll / Tab are not deliberate actions (no keepAlive)", page.evaluate("window.__qe.ua") == ua0, f"{page.evaluate('window.__qe.ua') - ua0} calls")
+        page.get_by_role("button", name="Phase").first.click()
+        check("EX-2: a click on a live control is (keepAlive)", page.evaluate("window.__qe.ua") == ua0 + 1)
+        # EX-1: a script-dispatched click (isTrusted false) on +120 s is refused; nothing else calls extend
+        ex0 = page.evaluate("window.__qe.extOk")
+        page.evaluate("document.querySelector('[data-testid=live-extend]').dispatchEvent(new MouseEvent('click', { bubbles: true }))")
+        check("EX-1: a synthetic (untrusted) click on +120 s does not extend", page.evaluate("window.__qe.extOk") == ex0)
+        # CC-4: right after start the next program would schedule > 120 s ahead → +120 s gives only what fits (or refuses)
+        l0 = left_s(page)
+        page.get_by_test_id("live-extend").click()
+        page.wait_for_timeout(300)
+        l1 = left_s(page)
+        err = page.evaluate("document.querySelector('[data-testid=live-tf] .msg.error')?.innerText || ''")
+        check("CC-4: +120 s never schedules the end more than 120 s ahead", l1 is not None and l1 <= 121, f"left {l0} s → {l1} s; {err[:100]!r}")
+        # later in the program: +120 s really extends (a real click)
+        page.wait_for_function("() => { const t = document.querySelector('[data-testid=live-status]')?.innerText || ''; const m = /(\\d+):(\\d\\d)/.exec(t); return m && (+m[1] * 60 + +m[2]) < 105; }", timeout=40000)
+        l2 = left_s(page); e0 = page.evaluate("window.__qe.extOk")
+        page.get_by_test_id("live-extend").click()
+        page.wait_for_timeout(300)
+        l3 = left_s(page)
+        check("live: +120 s (real click) extends seamlessly up to the 120 s cap", page.evaluate("window.__qe.extOk") == e0 + 1 and l3 is not None and l3 > l2 + 8 and l3 <= 121 and state(page) == "playing",
+              f"left {l2} s → {l3} s")
     # STOP ends it
     page.get_by_test_id("stop").click()
     page.wait_for_function("() => document.querySelector('[data-testid=live-tf]')?.dataset.phase === 'idle'", timeout=5000)
@@ -290,10 +293,11 @@ def main():
                 check(f"{step.__name__}: completed", False, f"{type(e).__name__}: {str(e)[:200]}")
         fast = browser.new_context(viewport={"width": 1280, "height": 900}).new_page()
         fast.on("pageerror", lambda e: errors.append(str(e)))
-        try:
-            ends_by_itself(fast)
-        except Exception as e:
-            check("ends_by_itself: completed", False, f"{type(e).__name__}: {str(e)[:200]}")
+        if os.environ.get("E2E_OLD_TIMERS") == "1":                       # RETIRED (owner 2026-12-25): no 120 s auto-end any more
+            try:
+                ends_by_itself(fast)
+            except Exception as e:
+                check("ends_by_itself: completed", False, f"{type(e).__name__}: {str(e)[:200]}")
         check("no uncaught page errors", not errors, "; ".join(errors[:2]))
         browser.close()
     failed = [r for r in results if not r[1]]

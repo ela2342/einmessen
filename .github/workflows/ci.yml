@@ -35,3 +35,21 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 20
         run: node --test --test-concurrency=4 --test-timeout=120000 --test-force-exit --test-reporter=spec 'tests/sim/**/*.test.js'
+
+  slm-rig:                           # the SLM comparison rig's offline tests (synthetic WAV + mocked REW; no fixtures)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: numpy + scipy
+        run: python -m pip install --quiet numpy scipy
+      - name: Rig tests
+        run: |
+          python -I tests/live/slm_compare/rew_read.py --selftest
+          python -I tests/py/test_slm_rig.py -v
