@@ -327,7 +327,7 @@ as policy data, not hard-coded. The owner-specific checks (REAPER snapshot, ladd
 **Decision:** Owner: "Hardcode the limit for now, so nothing bad happens during unsupervised testing. Later we build a mechanism to ramp
 up volumes gradually, calculate max RMS, etc." → The strict profile (D-007: pink/multi-noise, ≤ −35 dBFS RMS/ch, D-026 device, ch 1–3) is
 **the only profile**; `PRODUCT_PROFILE_AVAILABLE = false` stays; no UI/URL/console path raises the limit. The local unlock file (D-014, ceiling −30)
-stays as it is. No Touch ID/WebAuthn now. The product level mechanism (gradual ramp-up, max-RMS calculation, SPL watchdog, auto level) is
+stays as it is. No Touch ID/WebAuthn (confirmed 2026-12-25: none at all, also not for overrides). The product level mechanism (gradual ramp-up, max-RMS calculation, SPL watchdog, auto level) is
 **later** (a separate story).
 **Impact:** Architect: §11 records Q1/Q2 as "later"; nothing is built for product mode. The acoustic watchdog (AD DS32-3) is allowed as an
 additional tightening.

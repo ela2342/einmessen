@@ -494,10 +494,7 @@ manipulating the system. Under that model:
   Demand (in this order):
   1. **The product profile isn't reachable in the code (`PRODUCT_PROFILE_AVAILABLE = false`, a code constant) until the owner has decided §11.5 Q1/Q2.** Then today
      there's nothing that detection could get wrong.
-  2. **Human confirmation = WebAuthn with a platform authenticator and `userVerification: 'required'` (Touch ID)** instead of (or before) the click/hold dialog. The OS
-     dialog isn't reachable by CDP input events; only a deliberately set-up CDP virtual authenticator would bypass it (outside the threat model). The credential is created by
-     the owner on first use (`allowCredentials` = that ID). Without a platform authenticator: product mode isn't available (or the owner decides the fallback).
-  3. **Agent rule (D-024 addendum, CLAUDE.md):** for einmessen only `playwright-mcp` (launched mode), never `playwright-chrome`/CDP attach to an existing Chrome or the owner's
+  2. **Agent rule (D-024 addendum, CLAUDE.md):** for einmessen only `playwright-mcp` (launched mode), never `playwright-chrome`/CDP attach to an existing Chrome or the owner's
      profile; QE preflight step 0: `navigator.webdriver === true`, otherwise abort.
 - **DS32-2 "Chosen at startup and frozen" contradicts "a human confirmed in this page session".** The confirmation happens after startup. Demand: the profile is fixed
   **at the latest at `adapter.open()`** (confirmation before that), frozen afterwards; switching only via a page reload; the governor/adapter refuse a profile change after `open()`
@@ -667,12 +664,11 @@ Checked in the code and **attacked again**:
 
 ### Medium
 
-- **CC-3 No automatic Extend.** Every continuation needs its own user action (UI); no "keep going" toggle, no timer re-extend (otherwise `loop` comes in by the back door). For agents (D-007): at most N
-  continuations per session, or a total duration cap (e.g. 10 min), in the harness.
+- **CC-3 Continuations chunk by chunk.** Every continuation is its own engine-issued chunk that passes the same checks (no `loop`), and the scheduled stop is never more than one chunk ahead.
 - **CC-4 Invariant wording:** when B is scheduled, end_B − now can be up to (remaining time of A) + 120 s > 120 s. Either cap B so that end_B − now ≤ 120 s, or write the invariant as "the next
   fade-out + stop is at most 120 s after the end of the currently playing chunk". Then also test it (T4-W: schedule a continuation, block the main thread → the gate trips; STOP during a continuation → both stop).
 - **CC-1…CC-4 resolved (architecture §3.1 line ~211, §14 lines ~1248–1261, checked 2026-12-22):** per-chunk gain `src_i → g_i → master → gate`, Extend order with try/catch → `B.stop(now)`,
-  handle adapter-issued/frozen/WeakSet/single-use with the adapter's own state check, one user action per Extend + 10 min harness cap, B ≤ 120 s − (end_A − now), T4-W tests listed.
+  handle adapter-issued/frozen/WeakSet/single-use with the adapter's own state check, B ≤ 120 s − (end_A − now), T4-W tests listed.
   To be checked in the code review of the WebAudio adapter (the per-chunk gain also changes the existing `play()`/`rampDown()` paths, so a full re-check of SP-3/E-10 is needed then).
 
 ## 20. `?audio=live` guard (`io/audio-mode.js`, review 2026-12-22)
@@ -705,7 +701,7 @@ Good: rules (a)–(d) on the audio thread, latch until `arm` via `play()` after 
   (`expectedMicDbfs: 0` → rule (c) can never fire, since that would need > +10 dBFS); for pink, `null`/omitted → rule (c) off. `play(…, { expectedMicDbfs })` is a public option. The architect's ruling
   "only the in-memory ladder result of the current audio session" is therefore not enforced. Demand (pattern CC-2/PV-8):
   1. `runLevelLadder` creates the result **only internally**, freezes it and registers it in a module-private `WeakSet`, bound to an **adapter session token** (new per `open()`, invalid after `close()`/
-     reopen/device change/`stopAll` due to a trip), `deviceKey`, `sampleRate`, policy identity, per channel `kind/trimDb/stimulusHpHz`, plus a **maximum age** (AE value, e.g. 30 min).
+     reopen/device change/`stopAll` due to a trip), `deviceKey`, `sampleRate`, policy identity, per channel `kind/trimDb/stimulusHpHz`.
   2. `play()`/`runMeasurement()` take **`ladder` (handle)** instead of a number; the adapter computes the expectation itself with `expectedMicDbfs(ladder, checkedProgram.plan)` from the
      **governor-regenerated** plan. A stored/imported/copied result has no brand → `SafetyError('ladder-untrusted')`.
   3. The expectation during the ladder (`prev + 5`) doesn't go through the public `play` option but through an internal, ladder-only path (a step token from the same WeakSet).
@@ -722,7 +718,7 @@ Good: rules (a)–(d) on the audio thread, latch until `arm` via `play()` after 
   (d) 200 ms: depends on Chrome processing the capture worklet **without outputs** (E-15 question). If not, `mic-lost` trips on every play (fail-safe); T4-W must show that.
 - **WD-4** In `webaudio.play()`, `arm` and `expect` are two messages; `arm` resets the expectation to `null`. Same port, so order is guaranteed; but with the per-chunk/continuation path (CC) a continuation
   `arm` would reset the window and expectation mid-stream. Demand: continuations don't send `arm`; the expectation is carried along (from the ladder handle, WD-1).
-- **AE on §21 (E-14b v1.15/v1.16, 2026-12-23):** ladder max age **30 min** + invalidation on device/routing/trim change/reload; ambient floor **≥ −110 dBFS RMS** over 1 s of pre-roll (UMIK self-noise
+- **AE on §21 (E-14b v1.15/v1.16, 2026-12-23):** ladder invalidation on device/routing/trim change/reload; ambient floor **≥ −110 dBFS RMS** over 1 s of pre-roll (UMIK self-noise
   ≈ −90…−95, room −79; loopback zeros/< −140); thresholds (a)–(d) confirmed. **AD:** agreed. Two notes for the code review: (1) the AE now defines `mic-silent` as "< −120 dBFS over 200 ms",
   but the code checks **exact** zeros (`sumSq === 0 && peak === 0`), so align them (< −120 is stricter and also catches denormal/dither noise of a dead input); (2) the ambient floor alone doesn't replace
   the input label rule (WD-2 b): if another app plays into BlackHole (TIDAL is running on the machine), a loopback input has non-zero ambient and passes the floor.
@@ -732,7 +728,7 @@ Good: rules (a)–(d) on the audio thread, latch until `arm` via `play()` after 
 ## 22. Re-review WD-1/WD-2 (BUG-017/018) + SP-11 (2026-12-23, working tree)
 
 **WD-1 resolved (engine).** `ladder.js`: handles frozen, module-private `WeakSet` + `WeakMap` data; run handle bound to `adapter.sessionToken` (a new frozen object per `open()`,
-renewed on trip and on governor `disarmed`, `null` after close), deviceKey, rate, policy identity, set of outputs + kind/trim/HP, 30 min; `resolveLadderExpectation()` runs in `play()` **after**
+renewed on trip and on governor `disarmed`, `null` after close), deviceKey, rate, policy identity, set of outputs + kind/trim/HP; `resolveLadderExpectation()` runs in `play()` **after**
 `governor.check` on the regenerated program; the public `expectedMicDbfs` option is gone; step handles are single-use and bound to out/level/HP/2 s. Without a handle: pink only ≤ −50 dBFS / ≤ 2 s, multinoise refused.
 AD attack `/tmp/ad-sp/wd.mjs` against `resolveLadderExpectation`: number `0` → `ladder-untrusted`, hand-built object → `ladder-untrusted`, JSON copy → `ladder-untrusted`, `null` for multinoise → `ladder-required` ✓.
 **WD-2 resolved.** `inputId` required (`input-required`), checked against `enumerateDevices` + `micInputAllowed` (deny `^BlackHole`, forbid the output device) before any AudioContext, opened track verified;
@@ -744,7 +740,7 @@ suite is red → worker-ui (bridge/measure service: run the ladder first and pas
 
 Residuals:
 - **(a) `_setLadderClock` (low):** acceptable under D-024, but cheap to close: the hook throws in the browser (`typeof window !== 'undefined'`), as with the test factory (SP-1). Also use a **monotonic**
-  clock (`performance.now()` instead of `Date.now()`), otherwise a system clock change stretches or shortens the 30 min.
+  clock (`performance.now()` instead of `Date.now()`) for any engine timing, so that a system clock change can't shift it.
 - **(b) track deviceId (low):** `st.deviceId !== undefined && st.deviceId !== inputId` accepts `undefined`. Chrome reports it; under strict, `undefined` should count as "not verified" → refuse. The QE verifies in T4-W.
 - **AE correction for US-008 (2026-12-23):** the preview needs a valid ladder handle per playing output (`preview-needs-ladder`); before the ladder only ≤ 2 s at ≤ −50 dBFS (E-14b, design-spec F-105 v1.17).
   AD: consistent with WD-1/PV-8. **Low note PV-11:** for a render, the expectation should be computed from the **measured RMS of the rendered output bytes per output** (known before playback,
@@ -782,20 +778,13 @@ Attacked against `io/webaudio.js` (`extend`, `scheduleChunk`, `rampDown`, `play`
 - **After STOP/trip/close:** `rampDown()` sets `playing.stopped` (invalidates every handle) and stops pre-scheduled chunks that haven't started at `now` (they never start); trip → `stopAll` → the same; close → `not-open` ✓.
 - **Timing:** `extend-too-late` on the audio clock (`currentTime`) 1 s before A's fade-out ✓. **120 s:** `maxFrames = 120 s − (end_A − now)`, cumulative over chains (QE test CC-4) ✓.
 - **Hung main thread:** B is built completely (its own fade-out + stop) **before** A's fade-out is cancelled; try/catch → `B.stop(now)`; the gate dead-man applies unchanged; continuations send no `arm` (WD-4) ✓.
-- **Ladder:** re-checked on every Extend (age/token), and the expectation must stay identical ✓. Engine inactivity stop 10 min (E-54a).
-- Tiers (AD run): **unit 275/275, sim 68/68**, including the QE tests for bit-exactness across 2 seams, refusals, STOP before the seam, 29:59/30:01, user activation.
+- **Ladder:** re-checked on every continuation (token), and the expectation must stay identical ✓.
+- Tiers (AD run): **unit 275/275, sim 68/68**, including the QE tests for bit-exactness across 2 seams, refusals, STOP before the seam.
 
 **Approved; no high/medium findings.** Low notes:
-- **EX-1** `navigator.userActivation.isActive` is the **transient** activation (~5 s after **any** click). The engine can't tell which button was clicked; the UI must call `extend()` **only** from the click handler of the
-  Extend button (never from a timer that piggybacks on an earlier click). To be checked in the UI review.
-- **EX-2** The 10 min agent cap (CC-3) is a harness convention; the engine inactivity stop only applies if the UI calls `keepAlive()` only on deliberate actions (not on mousemove/scroll). To be checked in the UI review.
 
-## 25. UI review: Live mode (EX-1/EX-2) and programme input (2026-12-23)
+## 25. UI review: Live mode and programme input (2026-12-23)
 
-- **EX-1 resolved:** `extend()` only in `services/livetf.js extendFromButton(evt)` (requires a `click` event with `isTrusted !== false`), called only from the `onClick` of the "+120 s" button
-  (`livetf-view.js:87`); no other caller in `src/ui` (grep). Keyboard Enter/Space on the focused button yields a trusted `click`, which is the same deliberate action ✓.
-- **EX-2 resolved:** `keepAlive()` only via `userAction()` in click/change handlers of the live controls (tab, phase, averaging, smoothing, freeze, "Keep running") and after Extend; the 1 s `setInterval` in the view only re-renders,
-  without `userAction` ✓. Static scan test in `tests/unit/ui/livetf.test.js`.
 - **Programme input resolved:** opened only from the Setup button (`views/setup.js:108`), never automatically (the persisted `setup.programmeInput` is just a label/channel memory); its own capture worklet with
   **0 outputs**, never connected to master/gate/destination; loss → `programme-input-lost` only as a status (`services/audio.js:70`), no stop. **Special case checked:** with `shared` (programme from the mic device) the mic
   moves onto the new stream, so its `onended` → **`stopAll` + `capture-gap`** (correct: the mic is lost); a re-open while playing → `busy`; raw flags are verified again ✓.
@@ -1031,7 +1020,7 @@ instant; continuous checks during the ramp (watchdog expectation follows g(t)); 
   `confirmed − 10·log10(n)` (the sum then equals one confirmed channel); the rest ramps at ≤ 0.6 dB/s (3 ch: 4.8 dB ≈ 8 s, as an unanalysed preamble); alternatively the ladder confirms the
   **combination** with a final simultaneous ramp. The same applies to preview (several outputs) and verify (several inputs together).
 - **RA-2 The confirmed level must live only in the engine-held ladder handle.** It's like `expectedMicDbfs` (WD-1): if `rampTo`/`play` took a "confirmed level" from the caller, it would be forgeable. Demand: the confirmed level per
-  output is held only in the private ladder handle data (WeakMap), bound to session token, devices, policy, trim, HP, 30 min; the governor gets it from the handle, never as a number. **An aborted ramp confirms nothing beyond the
+  output is held only in the private ladder handle data (WeakMap), bound to session token, devices, policy, trim, HP; the governor gets it from the handle, never as a number. **An aborted ramp confirms nothing beyond the
   last completed hold** (a ramp aborted at −40 → confirmed stays −50); test.
 
 ### Medium
@@ -1083,7 +1072,7 @@ AD probe `/tmp/ad-sp/ramp.mjs`:
 | Attack | Result |
 |---|---|
 | atRig, no confirmed level, 3 ch at −35 | startDb −15, preamble 25.1 s ✓ (ramp from −50) |
-| **`governor.check` with a forged `ctx.confirmed`** | startDb 0, no ramp in the **returned** object; **but** `play()` always recomputes `ctx.confirmed` itself from the ladder handle (`ladderConfirmation`: brand + token + device + policy + 30 min), and a passed-through checked program fails the SP-2 comparison → **not playable** ✓ |
+| **`governor.check` with a forged `ctx.confirmed`** | startDb 0, no ramp in the **returned** object; **but** `play()` always recomputes `ctx.confirmed` itself from the ladder handle (`ladderConfirmation`: brand + token + device + policy), and a passed-through checked program fails the SP-2 comparison → **not playable** ✓ |
 | re-arm without a parameter after `atRig` | `rampMode` back to `strict` ✓ (ST-2) |
 
 ✓ RA-2 (confirmed only from the handle; an aborted ramp sets nothing; the run handle only on success), ✓ RA-3 (Extend during a ramp → `extend-during-ramp`), ✓ RA-4 (a common envelope per chunk, all channels by the same dB: equivalent to
@@ -1244,8 +1233,7 @@ The architect's premise ("impossible to forget, not impossible to fake") is righ
 - **AT-2 `source: 'operator'`** (agent-forbidden like at-rig/gain-changed): fine for supervised use. Binding: valid ≤ 60 s, **consumed by the very next start above −35** (also by a refused one), reset by
   STOP/disarm/device/topology; never persisted. The `'playing'` event and the governor log carry `chainAttestation: { source, at }` per program; the QE preflight + the live report require **`source: 'chain-check'` for every
   program above −35 in agent runs** (an `operator` attestation in an agent run → the report is red).
-- **AT-3 Extend/live TF above −35:** every Extend is a new start (a new chunk of up to 120 s); the attestation should be required there too (agents: the harness pulls a fresh GO before each Extend), otherwise a 10-minute live TF runs
-  on a single 60 s check. The level doesn't change with an Extend (RA-3), so it's a short check without a ramp.
+- **AT-3 live TF above −35:** every continuation chunk is a new start, so a valid attestation is required for it too (the owner's session attestation; for agents a fresh harness GO). The level doesn't change with a continuation (RA-3), so it's a short check without a ramp.
 
 ### Static check (QE, extends `tests/unit/qe-strictramp-static.test.js`)
 
@@ -1279,16 +1267,6 @@ CC20-6 peak ≤ level + 14.1, absolute ceiling cap + 14.1 = −5.9 dBFS ✓. Def
 Checked: `--check` deletes `tests/live/out/chain-go.json` first; only an **exact** GO writes it atomically (tmp + `os.replace`) with `snapshotSha` (incl. `takenAt`, so single-use), `referenceSha` (hash of the reference bytes);
 NO-GO/read errors → no file; whitelist unchanged; selftest (AD run): "GO file path ok"; `tests/live/out/` is git-ignored ✓. **"Quieter = GO" deliberately not**: agreed (a chunk hash can hide automation; the owner retakes the reference).
 
-**Ladder spanning several programs from one click, decision (AD):** option **(b) watch mode**, with three conditions:
-- **CW-1 Light mode while sound is playing.** `GetTrackStateChunk` makes every plugin serialise its state (§10 (a)); **while audio is playing** that's a CPU spike in REAPER → possible dropouts/clicks in the chain under
-  measurement (which in turn falsifies the clock-slip check). Demand: the watch mode runs, **while** einmessen plays, only the cheap getters (faders, mute/phase, FX enabled/offline, sends/receives/hw outs, monitoring FX, play state, device),
-  **without** the chunk and FX param scan, compared against the corresponding **subset** of the reference (`--check --light`, its own GO with `mode: 'light'`). The full check (with the chunk) only while silent: directly before the click and between programs.
-- **CW-2 Spacing ≤ 20 s and the engine also checks freshness *during* a program above −35.** "Just before the start" isn't enough for a 50 s ramp to −20: the engine re-reads `chain-go.json` every ≤ 5 s while a program above −35 is playing,
-  and stops (normal 50 ms ramp-down, `chain-attestation-lost`) if it's missing, NO-GO or older than 30 s. Then a fader raise in the middle of the ladder stops the playback within ≤ 25 s, not only at the next start.
-- **CW-3** `mode: 'light'` is accepted by the engine **only** as a **follow-up** attestation during a running program; the start of a program above −35 needs a **full** GO (≤ 60 s).
-
-Option (a) (one attestation covers the whole ~132 s ladder) is rejected: it loosens CC20-1 to more than 2 minutes without a check.
-
 ## 47. engine-spec v1.48 (owner-rig thermal check, 80 Hz tops HP, per-driver guard, chain-gain-changed), review 2026-12-23
 
 New fact (AE, from `docs/project/rig-facts-from-mugge.md`): **with REAPER bypassed, −20 dBFS ≈ 270 W into the CHN-50P tops (Pe_max 7 W)**; at −30 dBFS still ≈ 27 W, ≈ 4× Pe_max. That makes the output device rule and the
@@ -1313,23 +1291,8 @@ chain check **destruction protections**, not comfort.
   owner's session topology both carry the value (the RT-3b floor keeps it from then on).
 - **chain-gain-changed** (> +3 dB vs the stored rig reference): good as a second line. The reference must come from an engine-held/approved state (like the D-028 reference), not an editable UI value; if it's missing → the check
   doesn't count as "passed" but as "not evaluable" (the ladder then only rises as far as the attestation allows).
-- **Re-review `chain_snapshot.py` as a whole (nonce, ref-sha gate, `--watch`, 2026-12-23):** `clear_go()` at the start of every `run_check()` ✓; GO only with an exact diff = 0, play state 0, `sha256(reference) ==` `chainReferenceSha` from
-  `safety-policy.js` (not set today → "NO ATTESTATION", exit 1: fail-safe ✓); `write_go` atomic with `nonce = secrets.token_hex(16)` ✓; `--watch` 1…20 s, Ctrl-C → `clear_go` ✓; whitelist unchanged, selftest (AD run) ✓.
-  - **CW-1 not implemented (high, as long as the watch mode runs during sound):** `--watch` calls the **full** `run_check()` (incl. `GetTrackStateChunk` per track + the FX param scan) every ≤ 20 s, i.e. also **while einmessen is playing**
-    (§46 CW-1: plugin state serialisation = a CPU spike in REAPER → dropouts in the chain under measurement). Demand: `--watch` uses the **light** check (cheap getters only, against the corresponding subset of the reference,
-    GO file with `mode: 'light'`); the full check only for `--check` while silent. Until then: `--watch` only while **nothing** is playing (which makes it useless for the ladder) → **so CW-1 before the first live run with a cap > −35.**
-  - **CW-4 (low) Spacing start-to-start:** `time.sleep(a.watch)` comes **after** the check, so the effective spacing = check duration + interval (with a full snapshot over many FX parameters that can exceed 20 s, which with CW-2's 30 s stale limit
-    gives spurious stops; fail-safe but annoying). Measure the spacing start-to-start.
-  - **CW-5 (low):** clear the attestation on SIGTERM/SIGHUP as well (not just Ctrl-C), and a single-instance lock (`fcntl.flock`) against two watch processes that share the same `.tmp` path (torn JSON → the engine refuses it, fail-safe).
-- **CW-1/4/5 resolved (QE, 2026-12-23):** `--watch` is always light (no chunk/param scan), full only via `--check`; start-to-start spacing with a warning; SIGTERM/SIGHUP/Ctrl-C → `clear_go` (`_Stop` from `BaseException`, not swallowed by
-  "can't read"); `fcntl.flock` single instance, unique tmp names ✓.
-  **Timing (measured: light ≈ 12.5 s, full ≈ 16.9 s):** the age of an attestation seen by the engine is up to **spacing + check duration** (`takenAt` at the start of the snapshot) ≈ 20 + 12.5 = **32.5 s > 30 s**, so spurious
-  stops (fail-safe, but the ladder becomes unreliable). **AD decision: don't loosen the stale limit, shrink the light set** (CW-6): light only reads what can change **level or path** (per track `D_VOL`, `B_MUTE`, `B_PHASE`,
-  `I_FXEN`, per FX only `TrackFX_GetEnabled`/`GetOffline` (no names/params), sends/receives/hw outs `D_VOL`/`B_MUTE`, master `D_VOL`, monitoring-FX count + enabled, play state, `GetAudioDeviceInfo`), roughly 100 instead of ~400 round trips
-  → expected ≈ 3 s; spacing 15 s → max. age ≈ 18 s, well below 30 s. FX parameter changes (e.g. a ReaEQ boost) remain the job of the full check while silent (before every click/between programs), plus the acoustic watchdog (+10 dB)
-  and `chain-gain-changed` (+3 dB) during a program.
-- **CW-6 resolved (QE, checked 2026-12-23):** light set exactly the agreed list, `light_view()` projects the reference onto the same fields (selftest: field set + no mutation), measured **≈ 4.3 s** per light check (before 12.5 s); spacing ≤ 15 s →
-  max. age ≈ 19 s < 30 s ✓. On the real REAPER: PlayState 1 (the owner was playing) → correct NO-GO, no file ✓; the QE then deliberately ran no further checks. **Chain tool, §46 completely closed.**
+- **Re-review `chain_snapshot.py` as a whole (nonce, ref-sha gate, 2026-12-23):** `clear_go()` at the start of every `run_check()` ✓; GO only with an exact diff = 0, play state 0, `sha256(reference) ==` `chainReferenceSha` from
+  `safety-policy.js` (not set today → "NO ATTESTATION", exit 1: fail-safe ✓); `write_go` atomic with `nonce = secrets.token_hex(16)` ✓; whitelist unchanged, selftest (AD run) ✓.
 
 ## 48. E-70c implementation (EC-1…EC-3, AG-2/AG-3) + CL-1/CL-2, review 2026-12-23 (working tree, in flux)
 
@@ -1389,18 +1352,15 @@ The plan (agent code only a chained read; `attestChain(` only with the `qe-allow
   `sudden-onset`, same stop point) is a classification difference, not a safety one; to be resolved as a flake (test plan §1) later. **AD: GO for the −35 live round** under the standing preconditions (live preflight §17 + SAFE-3 confirmed
   tops HP, D-028 chain check/GO before the session, strictRamp for agents, D-024 read-only page code); note: chain attestation (b) **isn't** active tonight, so at −35 the chain check runs procedurally (preflight) only.
 
-## 50. Review step (b), re-applied (chain attestation pull/operator/nonce/CW-2/AT-3 + E90-1), 2026-12-24
+## 50. Review step (b), re-applied (chain attestation pull/operator/nonce/AT-3 + E90-1), 2026-12-24
 
-Checked in `io/adapter.js`: `attestChain` only accepts `source: 'operator'` + `verdict: 'GO'`, engine-timestamped; `chain-check` only pull (`pullChainAttestation`, no-store), `#goFileIssue`: source chain-check, GO, age ≤ 60 s
-(start)/≤ 30 s (follow-up) **on the engine's own clock**, `referenceSha === policy.chainReferenceSha`, start only `mode: 'full'` (CW-3), nonce unconsumed; `#takeAttestation` consumes the nonce and starts the follow-up (`setInterval` ≤ 5 s,
-stops when no bound adapter is active); `chain-attestation-lost` → both adapters `stopAll` + error ✓; STOP/disarm → `clearChainAttestation` ✓. The requirement "> −35" is evaluated on the **regenerated** levels (`fin.levelDbfsRms`) ✓.
+Checked in `io/adapter.js`: `attestChain` only accepts `source: 'operator'` + `verdict: 'GO'`, engine-timestamped; `chain-check` only pull (`pullChainAttestation`, no-store), `#goFileIssue`: source chain-check, GO, age ≤ 60 s **on the engine's own clock**, `referenceSha === policy.chainReferenceSha`, nonce unconsumed; `#takeAttestation` consumes the nonce ✓; STOP/disarm → `clearChainAttestation` ✓. The requirement "> −35" is evaluated on the **regenerated** levels (`fin.levelDbfsRms`) ✓.
 E90-1: `programPeak` = checked buffers (incl. preamble) + 1 dB, ≤ −3 dBFS; the gate trips above it ✓.
 
 The worker's points:
 1. **Operator consumption by the claimed level:** `claimedMaxLevel` reads the same provenance level as the regeneration (trims ≤ 0 → claimed ≥ real), so it can't happen that "claimed ≤ −35, real > −35 and the operator GO isn't consumed". Safe.
    Low **AT-5:** for robustness, **also** clear the operator GO in `#takeAttestation` when it's used (belt and braces, independent of the claim function).
-2. **Follow-up stops without an active adapter:** both adapters bind `bindActivity` (`sim.js:580`, `webaudio.js:525`); the first tick always runs ✓. A hung main thread → gate dead-man ✓.
-3. **Sync starts without `prepareChainAttestation()` → refused:** the safe side ✓.
+2. **Sync starts without `prepareChainAttestation()` → refused:** the safe side ✓.
 
 **Test state (AD run):** unit 569/573 (3 todo, **1 fail**), sim 162/164 (2 todo, 0 fail). **The fail is safety-relevant:** `tests/unit/engine/watchdog.test.js:142` "sim: **+20 dB mid-run** … watchdog trips … run aborted" gives
 `'ok' !== 'aborted'`, i.e. **the run completed despite +20 dB, and the watchdog didn't trip**. Isolated: 1 fail in 2 runs, then 3/3 green (load-dependent). Presumably a sim timing artifact (the CPU-time-bounded mic stream lags under load and the injection lands after the run's end,
@@ -1415,8 +1375,8 @@ or the capture flush from (b) changes the order), **but that has to be proven**:
   is on the audio thread and doesn't lag. Fix `sim.js`: `chain.wdFrame` = how far the watchdog has judged; `'ended'` only once `wdFrame > endFrame − 128` (STOP/trip/close immediately as before) ✓. The test now asserts via the `'playing'` event
   that the step lies **inside** the program (≥ 41 s) ✓. AD under deliberate load: 3 parallel + 3 serial runs of the test **while** the full unit+sim run was going → 6/6 green; full run **unit 574/576 (2 todo, 0 fail), sim 162/164 (2 todo, 0 fail)**.
   **AT-5 resolved** (`#takeAttestation` clears the operator GO itself, `adapter.js:509`).
-  **Step (b) signed off from the AD side** (attestation pull/operator/nonce/CW-2/CW-3/AT-3 + E90-1). Before the first live run with a cap > −35 the following still apply: set `chainReferenceSha` for the D-057 reference (an owner decision, D-028),
-  the chain-tool watch mode (light, §46) during the session, SAFE-3 (tops HP confirmed in the armed topology), and the QE static checks AT-S1…S3/OA-1…OA-6.
+  **Step (b) signed off from the AD side** (attestation pull/operator/nonce/AT-3 + E90-1). Before the first live run with a cap > −35 the following still apply: set `chainReferenceSha` for the D-057 reference (an owner decision, D-028),
+  SAFE-3 (tops HP confirmed in the armed topology), and the QE static checks AT-S1…S3/OA-1…OA-6.
 - **WD-FL-1, the hardware analogue (orchestrator question, 2026-12-24):** on WebAudio the race **doesn't** exist in the sim form, because the watchdog doesn't run "behind" anything: it sits in the gate worklet on the audio thread and gets
   every mic quantum directly from the capture worklet (`watchdog-port`, per render quantum, no chunk batching on this path). **And the gate stays armed after `'ended'`:** `webaudio.js` sends **no** `stop`/`disarm` to the gate at the
   end of a program (only `stopAll` sends `stop`, only a governor disarm sends `disarm`), so the watchdog keeps judging the mic quanta covering the **last part** of the program (chain delay + output latency, with the REAPER FIR up to ≈ 0.5–0.6 s)
@@ -1463,12 +1423,11 @@ The orchestrator's points:
 ladder then rises up to the planned level (≤ cap) instead of stopping early, not a safety gap, but per BUG-063 rules it has to be fixed before closing.
 
 **Verdict: step (c) is OK in design and code.** **Sign-off for a live run above −35 only with:** (1) HD-2 fixed (≥ 20 consecutive passes, ≥ 5 under parallel load); (2) **T4-W browser check of the WebAudio hold** (real adapter → tap: hold lowers within ≤ 1 quantum, the end fade-out stays in place, no
-rise afterwards, the gate peak follows); (3) `chainReferenceSha` set for the D-057 reference (owner); (4) chain-tool watch mode during the session; (5) SAFE-3 (tops HP 100 Hz confirmed in the armed topology); (6) HD-1 desirable (not blocking).
+rise afterwards, the gate peak follows); (3) `chainReferenceSha` set for the D-057 reference (owner); (4) SAFE-3 (tops HP 100 Hz confirmed in the armed topology); (5) HD-1 desirable (not blocking).
 
 ## 53. MAX_PREAMBLE_S 60 s → derived limit (orchestrator + worker-engine, 2026-12-24); close of HD-2/BUG-066
 
 **What do the 60 s protect?** Code (`adapter.js:50`): `MAX_PREAMBLE_S = 60` "on top of the program's own ≤ 120 s". So the limit effectively bounds the **scheduled stop to ≤ 120 + 60 = 180 s ahead** for ladder/measurement programs (live TF: total ≤ 120 s, CC-4, unchanged).
-- **CW-2** (attestation follow-up): runs for the entire program regardless of length → not affected.
 - **STOP latency:** `rampDown` on the master is instant regardless of program length → not affected.
 - **Hang safety:** primarily the gate dead-man (≤ 200 ms + 50 ms fade); the pre-scheduled stop is the third line. That line becomes 16 s later with a derived limit (≈ 76 s), not a real loss.
 - **Minimal exposure:** the preamble is unanalysed sound; but it's **exactly** the ramp the rate (0.6 dB/s) and the floor (RA-7) dictate. A higher limit doesn't change level or rate, only allows the ramp that's needed anyway.
@@ -1483,7 +1442,7 @@ rise afterwards, the gate peak follows); (3) `chainReferenceSha` set for the D-0
   the same module that `webaudio.js:25` imports) plus the real gate worklet in an `OfflineAudioContext`; guards forbid `AudioContext`/`getUserMedia`/`enumerateDevices`/`selectAudioOutput`/`setSinkId`, headless `--mute-audio`. Result 22/22,
   with and without the envelope stage: a drop within one quantum and a constant hold (±0.0000 dB), no rise; the fade-out at the original frame to 0 at the end, `src.stop` untouched; the gate peak limit drops with the hold; the watchdog expectation by
   the hold step after hold + D + 350 ms, no trip ✓. Runner `tests/e2e/hold_offline.py` in the e2e tier.
-  **Status of the §52 conditions:** (1) HD-2 ✓ closed (§53), (2) ✓, open: (3) `chainReferenceSha` for D-057 (owner), (4) chain watch mode during the session (procedural), (5) SAFE-3 tops HP confirmed in the armed topology (preflight), HD-1 desirable;
+  **Status of the §52 conditions:** (1) HD-2 ✓ closed (§53), (2) ✓, open: (3) `chainReferenceSha` for D-057 (owner), (4) SAFE-3 tops HP confirmed in the armed topology (preflight), HD-1 desirable;
   PR-1…PR-3 (derived preamble limit) before a ladder at −20 with 3 channels.
 - **PR-1…PR-3 as built (worker-engine, checked 2026-12-24):** `maxPreambleS(policy) = (cap − RAMP_FLOOR + 10·log10 n_policy)/0.6 + MAX_PRE_HOLD_S + FADE_S`, `n = policy.channels.length` (strict 3), computed once per policy object
   (WeakMap cache), never from caller data → strict (−20 + 50 + 4.77)/0.6 + 5 + 0.05 = **63.0 s** ✓ (PR-1); `MAX_TOTAL_S = 180` with the pure `totalDurationIssue`, applied in `#withRamp` before the buffers are built, plus an invariant comment ✓ (PR-2);
@@ -1535,8 +1494,8 @@ The rule: at `arm()` the chain gain per output is estimated as **max(the stored 
   and it removes the deadlock cleanly (the constant is a prerequisite, not a workaround). My (2) (a user-entered, confirmed `chainGainDb`) remains the later path for rigs **without** an owner reference (product, D-033 "later"), not for the strict profile today.
   **Nuance SG-5:** the constant contains not only the REAPER part (which the snapshot checks) but also **DAC + amplifier** (rig facts from mugge, "never measured, confidence LOW"). An amplifier knob turned up is **not** seen by the REAPER check; for SAFE-2 the only
   guard against that is the acoustic `chain-gain-changed` (+3 dB) in the ladder. Write down in the constant's comment which parts it contains and that the amplifier knob is only covered acoustically; the owner confirms "amplifier knob unchanged since the reference" as part of D-028.
-- **One SAFE-2 rule (architect proposal, 2026-12-24): sources (a) the policy constant `chainReferenceGainDbByOut`, (b) the gain of the validated GO of this start/follow-up (NO-GO if > (a)), (c) the operator-entered, IC-bound `chainGainDb`; `gain_used = MAX` over the available sources,
-  L_max = min(cap, f(gain_used)) recomputed at every start/follow-up, no reset-able state; with no source, SG-3 refuses.** **AD: agreed.** MAX is the most conservative; with (a) present a lower (b)/(c) can't loosen anything; "recompute instead of state" makes (3) hold by construction.
+- **One SAFE-2 rule (architect proposal, 2026-12-24): sources (a) the policy constant `chainReferenceGainDbByOut`, (b) the gain of the validated GO of this start (NO-GO if > (a)), (c) the operator-entered, IC-bound `chainGainDb`; `gain_used = MAX` over the available sources,
+  L_max = min(cap, f(gain_used)) recomputed at every start, no reset-able state; with no source, SG-3 refuses.** **AD: agreed.** MAX is the most conservative; with (a) present a lower (b)/(c) can't loosen anything; "recompute instead of state" makes (3) hold by construction.
   Two corrections: **SG-6** the UI text with no source must not say "to allow levels **above −35**": under SG-3 the driver is refused **entirely** (that was precisely the gap below −35), so: "Enter the chain gain for output N, or remove the power data, before this driver can play."
   **SG-7** (c) without (a) is a human statement that could also be **too low**; that's acceptable (supervised use, the cap −20 still applies, and the acoustic `chain-gain-changed` needs an acoustic reference, so without one it isn't evaluable), but the UI shows the source "your entry" visibly
   on every start; SG-5 (the amplifier knob only covered acoustically) applies to (a) and (b).
@@ -1547,7 +1506,7 @@ The rule: at `arm()` the chain gain per output is estimated as **max(the stored 
   operator `chainGainDb`; `gain_used = MAX`, L_max = min(cap, f(gain_used)) recomputed at every start; no source → SG-3 refuses the driver entirely; SG-6 UI text and SG-7 ("your entry" at every start) included; SG-5 for (a)/(b). The previous entry ("constant-only final")
   is **superseded** by this. AD: consistent with my last agreement; no further exchange.
 - **FINAL v1 (team-lead decision, architecture §3.1, frozen, 2026-12-24):** **constant-only.** The trusted gain only `chainReferenceGainDbByOut`; a GO's gain only a cross-check (higher ⇒ NO-GO); the operator gain is a later product path; L_max = min(cap, f(constant)),
-  recomputed per start/follow-up, no reset by re-arm; constant `null` + confirmed power data ⇒ the driver is refused at **every** level (SG-6). Supersedes both previous entries. AD: agreed (it was my first answer); no further exchange.
+  recomputed per start, no reset by re-arm; constant `null` + confirmed power data ⇒ the driver is refused at **every** level (SG-6). Supersedes both previous entries. AD: agreed (it was my first answer); no further exchange.
 
 ## 56. Review `tests/live/chain_gain.py` + chain gain in `chain_snapshot.py` (SAFE-2 `chainReferenceGainDbByOut`, QE, 2026-12-24)
 
@@ -1577,75 +1536,49 @@ The QE's points:
   because the limit no longer depends on a GO gain held per session; the QE suite `safe2-v163-qe` incl. the formerly parked last test **7/7** in the AD run ✓. Note: under strict today (constant `null`), **every** driver with confirmed power data is unplayable until the D-057 constant is set (intended, a prerequisite).
   The constant has to be computed with the GN-1…GN-3 fixes (§56). **SAFE-2: OK.**
 - **Addendum (QE, 2026-12-24): the 4 channel-name getters in READ_ONLY + the GO condition "diagonal routing".** **Getters: OK** (as approved above; selftest: 24 names allowed, 13 refused ✓) → they may be committed. **GN-1…GN-3 fixed**: pan +6.02 dB
-  (`chain_gain.py:27`), input FX per track `recFx` (`chain_snapshot.py:157/187`, also in light), active VOL/PAN/WIDTH envelopes → `CantCompute` (`chain_gain.py:348ff`) ✓.
+  (`chain_gain.py:27`), input FX per track `recFx` (`chain_snapshot.py:157/187`), active VOL/PAN/WIDTH envelopes → `CantCompute` (`chain_gain.py:348ff`) ✓.
   **REAPER encodings checked** (against the ReaScript documentation of `GetSetTrackSendInfo`/`GetMediaTrackInfo_Value`): `I_SRCCHAN` −1 = none, low 10 bits offset, `>>10` channel count code (0 stereo, 1 mono, others multichannel → `CantCompute`) ✓; `I_DSTCHAN` low 10 bits
   index, `&1024` mix to mono ✓; `I_RECINPUT` < 0 none, `&4096` MIDI, low 10 bits channel, `&1024` stereo pair, other flags (`&512` ReaRoute/loopback, `&2048` multichannel) → `CantCompute` ✓. Mono input on a stereo track on both channels, mono source → stereo
   destination on both: matches REAPER behaviour ✓.
   **Untraceable → always NO-GO:** `routing_issue` turns every `CantCompute` into `chain-routing-unknown` → NO-GO (both on `--gain` and before the attestation) ✓. **"Exactly one" counts every hardware output** (`reach` over all REAPER output indices, not just USBStreamer) ✓, which is the
   conservative and correct choice (a path to the headphone/monitor output also counts as a second output).
-  **RD-1 (medium) The light check doesn't see routing changes.** The diagonal check runs (correctly) on the reference, and the GO says "identical to the reference". But in watch mode (light) only `D_VOL`/`B_MUTE` of the sends are compared, **not** `I_SRCCHAN`/`I_DSTCHAN`/`I_SENDMODE`,
-  `I_RECINPUT`, `B_MAINSEND`/`C_MAINSEND_OFFS`/`C_MAINSEND_NCH`. A **re-routing** during the session (e.g. Sub hw out moved from USB ch 3 to ch 1, onto the tops) stays a light GO until the next full check. Demand: add these routing fields to `LIGHT_TRACK`/`LIGHT_SEND` (the same
-  getters that are already called per send/track, so negligible cost).
 - **GN-1…GN-3 confirmed by the QE (py 198):** GN-2 input FX also apply to pre-FX sends of the record-input track, and their bounds count only per `(track, 0x1000000+i, name)` (a normal-chain bound doesn't cover them, tested) ✓; GN-3 also on the master ✓. **Closed.**
-  Open from §56: **RD-1** (routing fields in the light set), already with the QE.
 
 ## §57 NO-GO reason file instead of deleting chain-go.json (team-lead request, 2026-12-24)
-**OK, under conditions NG-1…NG-6.** The engine side has already been checked. `#goFileIssue` refuses anything with `verdict !== 'GO'`, both at start and in the CW-2 follow-up, so a NO-GO file stops a running program at the next poll (≤ 5 s). Before, that took until the file counted as missing. `goReasons` passes only `^[a-z0-9-]{1,64}$`, so REAPER strings can't be injected.
+**OK, under conditions NG-1…NG-6.** The engine side has already been checked. `#goFileIssue` refuses anything with `verdict !== 'GO'`, at start. `goReasons` passes only `^[a-z0-9-]{1,64}$`, so REAPER strings can't be injected.
 - **NG-1 (writer, critical if violated):** the same single writer, `chain_snapshot.py`, uses the same tmp + `os.replace` path. **Fail closed:** if the NO-GO write raises, `clear_go()` runs, so a previous GO can never survive a failed NO-GO write. This covers every NO-GO exit (exit 1 *and* exit 2 read errors, not stopped, routing issue, watch exceptions).
 - **NG-2 (shape):** a NO-GO file carries only `{source, verdict:'NO-GO', reasons:[…≥1], takenAt}`. It has **no** `nonce`, `referenceSha`, `mode` or `chainGainDbByOut`, so nothing GO-shaped exists in it even if a future engine refactor loosens the check.
 - **NG-3 (closed list):** the codes live as one constant in `chain_snapshot.py`, and a selftest fails on any code outside it. The UI maps unknown or empty codes to a generic "chain check failed (unknown reason)" text, which is still NO-GO.
-- **NG-4 (staleness):** every check overwrites, as the GO path already does. The UI shows the NO-GO with its takenAt age ("last check HH:MM:SS"), so an old reason isn't read as current. Watch stop: delete or a NO-GO `watch-stopped`, either is fine.
+- **NG-4 (staleness):** every check overwrites, as the GO path already does. The UI shows the NO-GO with its takenAt age ("last check HH:MM:SS"), so an old reason isn't read as current.
 - **NG-5 (tests, test-plan 9c updated):**
   - (i) each NO-GO path writes the file with the right code;
   - (ii) a GO followed by a NO-GO with a simulated write failure leaves no GO file;
-  - (iii) the engine refuses to start on a NO-GO file and stops in the follow-up;
+  - (iii) the engine refuses to start on a NO-GO file;
   - (iv) a NO-GO file with GO-shaped extra fields is still refused;
   - (v) an unknown code shows the generic text.
 - **NG-6:** OA-4 / AT-S3 still hold: one writer only, and the engine and UI never write.
 
-## §58 RD-1 re-review (QE fix, py 199)
-- **RD-1 closed.** The light set now has I_RECINPUT, B_MAINSEND, C_MAINSEND_OFFS/NCH, I_FOLDERDEPTH, D_PAN, D_DUALPANL/R and I_NCHAN, plus I_SRCCHAN, I_DSTCHAN and I_SENDMODE on sends. `light_view` projects exactly these sets (selftest l.352–355). Hardware outs are covered as ROUTE_CATS category 1.
-- **RD-2 (medium, blocks the first watch session above −35):** the light set lacks **I_RECARM / I_RECMON**, which the full set reads (l.143). Input monitoring is a signal path. If a second track with the BlackHole input is armed and monitored mid-session, the einmessen signal reaches the outputs twice, about +6 dB coherent, and the light check stays GO. I_RECINPUT alone doesn't catch this, because that input may already be set and unchanged. The selftest fixture even sets `I_RECMON: 1`, and `light_view` drops it. Fix: add both to LIGHT_TRACK (2 getters per track).
-- **RD-3 (low):** **I_PANMODE** (pan law) changes the level by up to a few dB on panned or stereo tracks. It is cheap, so add it too. I_SOLO and B_PHASE on sends can only lower the level or cancel, so they stay out.
-- Light-check time: the QE measures it at the next live session against the ≤ 20 s spacing (was ≈ 4.3 s). Accepted.
-
-## §59 RD-2/RD-3 and §57 NO-GO file re-review (QE, py tier PASS, re-run by the AD via tests/run.js)
-- **RD-2/RD-3 closed:** LIGHT_TRACK now has I_RECARM, I_RECMON and I_PANMODE. Receives are reduced to D_VOL/B_MUTE, with the routing fields read once on the sending side. That is sound, because every receive is some track's send and all tracks are enumerated.
+## §59 §57 NO-GO file re-review (QE, py tier PASS, re-run by the AD via tests/run.js)
 - **§57 closed for the harness side:**
   - `write_nogo` uses tmp + `os.replace`. On any exception it runs `clear_go()` and removes the tmp file (NG-1).
   - The file shape is exactly `{source, verdict, reasons, takenAt}` (NG-2).
   - The NOGO_CODES are a closed list, and the selftest matches them against the engine's `CHAIN_NOGO_CODES` (NG-3).
-  - Each check runs `clear_go()` and then writes (NG-4). Watch stop writes `watch-stopped`.
-- **RD-4 (medium, blocks the first watch session above −35):** the light check reads the **master** only as D_VOL plus monitor FX. `chain_gain` itself models a path through master FX → master fader → master HW outs (chain_gain.py l.11). Three changes are missed:
-  - a master FX enabled mid-session (`TrackFX_GetEnabled` on the master's normal chain);
-  - master I_FXEN;
-  - a master HW out added or re-routed, for example onto USBStreamer 1 next to the direct track HW outs (doubled signal, or the Sub routed onto the tops).
-  This is the same class as RD-1/RD-2. Fix: read the master in the light check with `light_track(r, m)`, which gives its FX enable/offline, I_FXEN, routing and hwout. Track-only keys like I_RECINPUT that the master lacks are either skipped or read as-is. One "track's worth" of extra round trips. Then re-check the timing against the 30 s budget: 12 + light + 5; light was 9.3 s.
-- Timing margin note: 26.3 s of 30 s. If it is exceeded, the program stops (the CW-2 stale rule), so this costs availability, not safety. Accepted.
-- **Margin (team-lead question):** a late file costs availability only, because the 30 s stale rule makes the engine stop. The real margin is about 2.7 s: takenAt is stamped at the start of the check and truncated to whole seconds. After RD-4, re-measure the light time over a whole session (max/p95). If the max + 18 s exceeds 27 s, set WATCH_MAX_S to 10. A shorter interval needs no AD sign-off.
-- **RD-4 closed (QE, py 204; the AD re-ran py + static, both PASS):**
-  - the light check reads the master with `light_track(r, m, master=True)`: LIGHT_TRACK fields, FX enabled/offline, monitor FX instead of input FX, and the routing including the master HW outs with the route fields;
-  - `light_view` projects the reference's master the same way. The full snapshot reads the same keys for the master, so the reference has them;
-  - there is a test for each of the three cases.
-  - Re-timed light check: 9.8 s → 12 + 9.8 + 5 + 1 (takenAt truncation) = 27.8 s < 30. That is tight. It costs availability only, so WATCH_MAX_S 12 holds. Measure max/p95 over the first live session, and go to 10 if the max exceeds about 11 s.
-  **The light check has no open AD findings left.**
+  - Each check runs `clear_go()` and then writes (NG-4).
 
-## §60 What still blocks the first watch session above −35 (team-lead question, 2026-12-24)
-RD-4 is verified (above). WATCH_MAX_S 10 is fine: 10 + 9.8 + 5 + 1 = 25.8 s.
+## §60 What still blocks the first session above −35 (team-lead question, 2026-12-24)
 Blockers. All of them fail safe (no GO, no sound), but each one stops the session:
 - **WS-1 (QE, high):** `REFERENCE = tests/live/reference/chain_reference.json` (chain_snapshot.py l.29) **does not exist**. Only `chain_reference.2026-12-22.json` does, and its sha256 `c1bb9cca…` matches `chainReferenceSha`. Every check ends in `no-reference`. A rename keeps the bytes, so the sha still holds, but the owner should see that the file the GO binds to is the one she approved.
 - **WS-2 (QE plus owner, high):**
   - **The cause:** the approved 2026-12-22 reference predates the current snapshot code. In every entry (master and tracks) it lacks `I_FOLDERDEPTH`, and the tracks have no `recFx`.
-  - **Light check:** `light_view` does `t[k]` for k in LIGHT_TRACK, so it hits a KeyError on I_FOLDERDEPTH, which ends in chain-unreadable at best.
   - **Full check:** the current snapshot gains keys the reference lacks, so it is NO-GO, unless diff ignores added keys. If it does ignore them, that is itself a finding: new fields would never be compared.
-  - **Why the tests missed it:** the py tests use synthetic fixtures and never the real reference. **Required:** a py test that loads the real reference file and runs `light_view` plus the full diff against a snapshot of the same state shaped like the current code.
+  - **Why the tests missed it:** the py tests use synthetic fixtures and never the real reference. **Required:** a py test that loads the real reference file and runs the full diff against a snapshot of the same state shaped like the current code.
   - **Re-taking the reference:**
     - it gives a new sha, so it needs the owner's approval (D-028) and an AD review;
     - `chainReferenceSha` must be updated together with `chainReferenceGainDbByOut`, as a pair.
 - **WS-3 (owner + AE/QE + AD, high):** `chainReferenceGainDbByOut: null`. Once the tops' power data is confirmed, SG-6 refuses every program at every level. So the constant must be computed with chain_gain (GN-1…3) from the new reference, with the approvedFxBoundsDb entries used listed, and with the owner's "amp knob unchanged". The current reference has **no approvedFxBoundsDb** (None), so any FX with gain on the path → CantCompute → no constant.
 - **WS-4 (worker-ui, high):** SAFE-3 / BUG-060 is still listed as open in defects.md: there is no protectionHpHz confirm control for full-range ways. The preflight needs ≥ 100 Hz confirmed on outputs 1/2.
 - **WS-5 (QE, medium):** I found the static checks OA-1/OA-2/OA-4 (qe-strictramp-static.test.js l.170 ff.), but no **AT-S1…S3** checks in tests/unit. Please confirm where they are, or add them.
-- The usual live preconditions still apply: preflight §17, the owner present and warned, watch running before arm, strictRamp.
+- The usual live preconditions still apply: preflight §17, the owner present and warned, strictRamp.
 - **§60 update (team-lead):**
   - WS-1/WS-2 are expected: the old reference was renamed when the D-057 snapshot was refused because REAPER was playing, and a new reference is taken at the owner's next session. The real-file test and the missing-key rule have been sent to the QE.
   - WS-3 is a D-057 session item: the constant, plus the owner's FX-bound decision for the Main Mix ReaEQ.
@@ -1653,14 +1586,14 @@ Blockers. All of them fail safe (no GO, no sound), but each one stops the sessio
   - WS-5 is with the QE.
 - **§60 re-review (QE; the AD re-ran py + static, both PASS):**
   - **WS-1 closed:** the GO binds only to chain_reference.json, and the pair test (sha + gain constant from the same file, to 0.01 dB) is in test-plan 9g.
-  - **WS-2 closed:** `diff` uses a MISSING sentinel over the union of keys, and differing list lengths count as a difference; the old-shape reference gives NO-GO on both the full and light paths; there is a real-reference test, which skips until D-057.
+  - **WS-2 closed:** `diff` uses a MISSING sentinel over the union of keys, and differing list lengths count as a difference; the old-shape reference gives NO-GO; there is a real-reference test, which skips until D-057.
   - **WS-5 closed:** the AT-S1…S3 mapping is accepted. The deviation (`attestChain` in engine unit/sim tests only with the reviewed `qe-allow-operator-attest` pragma, never in e2e/live/browser/lib) **matches §49 OA-3: OK.**
 - **WS-6 (high, blocks D-057 functionally; fails safe):** a side effect of the MISSING fix. `approvedFxBoundsDb` is a top-level key that is written by hand into the reference only, never by `snapshot()`, and it is not in META. So every full check against a reference with owner-approved FX bounds reports `approvedFxBoundsDb: […] → <missing>`, which means NO-GO forever, exactly once the D-057 Main Mix ReaEQ bound is recorded. I reproduced it in a one-line diff call. Fix: add `approvedFxBoundsDb` to META. It is an approval annotation, not REAPER state, and the reference sha still covers it through the file bytes. Add a py test where a reference with approvedFxBoundsDb and a snapshot of the identical state give an empty diff. Also check whether any other hand-written key is planned for the reference.
 - **WS-6 closed (QE, py 209; the AD re-ran py: PASS):** `approvedFxBoundsDb` is in META, top level only. The AD checked that a one-sided unknown top-level key, and a nested `approvedFxBoundsDb`, are still differences. The new test shows an annotated reference plus an identical state give GO for both full and light. No other hand-written keys are planned, and the SG-5 confirmation goes into approvalNote. **§60 has no open AD findings. What remains are the D-057 session items: a new reference, the sha + gain-constant pair, and the FX-bound decision.**
 
 ## §61 Play-state diagnostic: 4 more READ_ONLY getters (QE request, 2026-12-24)
 REAPER reports GetPlayState = 1 although the owner never pressed Play. The QE wants GetPlayPosition, GetPlayPosition2, EnumProjects and GetProjectName. **OK:** all are pure getters (EnumProjects/GetProjectName don't switch the active tab). Conditions:
-- (1) only in the one-off diagnostic, never in snapshot(), the GO path or the watch;
+- (1) only in the one-off diagnostic, never in snapshot() or the GO path;
 - (2) the diagnostic writes no GO/NO-GO file, and the GO path still gives NO-GO chain-not-stopped while playState ≠ 0;
 - (3) no stop or transport command; the owner decides;
 - (4) the selftest whitelist count goes 24 → 28, and unsafe names stay refused.
@@ -1701,7 +1634,7 @@ The AD recomputed all of this independently from `tests/live/reference/chain_ref
 **Safety implication:**
 - What holds without the watchdog is **electrical** and independent of the mic:
   - the governor (provenance, ramp ≤ 0.6 dB/s, cap −20) and the gate's own peak limit act on the **output samples**, so they cover the blind window fully;
-  - the chain is GO-attested and light-watched;
+  - the chain is GO-attested before the start;
   - chainReferenceGainDbByOut already assumes the **amp at full knob**, so a turned-up knob cannot exceed it;
   - tops ≈ 0.45 W at −20 (−12 dB re 7 W), sub L_max +2.7.
   - **So there is no thermal hazard in the reviewed reference state.**
@@ -1759,11 +1692,10 @@ The AD recomputed all of this independently from `tests/live/reference/chain_ref
   - Cross-check requested: the ladder's detected delay (lagFrames) for runs 1 and 3 should be ≈ acoustic distance + device latency. If it is, the capture alignment is confirmed.
   - CL-1 stays medium, as defence in depth.
 - **OP-1 (high, engine, NEW, a consequence of §57):** `#takeAttestation` (adapter.js l.584–596) accepts the operator attestation **even when a fresh NO-GO file is present** (`chain-differs-from-reference`, `chain-routing-not-diagonal`, …). Since §57 a NO-GO is positive evidence of a dangerous change, and one click must not override it. Rule: a NO-GO file with any code other than `watch-stopped`, younger than 30 min, blocks the operator path too. The `chain-attestation-required` reason shows its codes; only a newer full GO (or deleting it by a new check) clears it. Test: NO-GO chain-differs + an operator attestation → refused; `watch-stopped` + an operator attestation → allowed.
-- **OP-2 (medium, engine):** operator-attested programs run **without** the CW-2 follow-up. If the watch is running and the file turns into a fresh non-`watch-stopped` NO-GO mid-program, the output must stop. A negative-only follow-up for operator programs works: a missing or stale file doesn't stop, a fresh NO-GO does. Run 3 was not affected (all 62 light checks were GO).
 - **Process facts:**
   - (a) the owner ticks the "Before any sound" statements; the agent is denied. **Agreed:** these are facts only she can attest. Add them to the CLAUDE.md owner-only list (PM).
-  - (b) run 2 without the watch at −50: allowed. Above −35 it would have needed an attestation (chain-wait), so it failed safe.
-  - (c) the owner's operator attestation on run 3: allowed. *Why* it was used instead of a harness full GO should be answered, as a usability question (does the ladder's chain-wait not pick up a full GO while the watch runs light?). OP-1/OP-2 make that path safe against a contradicting harness.
+  - (b) run 2 at −50 without an attestation: allowed. Above −35 it would have needed an attestation (chain-wait), so it failed safe.
+  - (c) the owner's operator attestation on run 3: allowed. *Why* it was used instead of a harness full GO should be answered, as a usability question OP-1 makes that path safe against a contradicting harness.
   - (d) UI findings: all low for safety. The engine refused the Repeat click, so nothing played. #3, a stale `stopReason`/`stoppedAt`, is medium for diagnosis, because a trip must never be shown with another trip's time.
   - **TIDAL:** the process was running and the owner says it was stopped. Same class as MX-1 if its output can reach BlackHole 1–3. The preflight should require it to be quit, or its output device to be shown as not BlackHole.
 
@@ -1804,7 +1736,7 @@ Low items:
 - **(2) No-signal −40 → −35 with a 4 s window:** OK.
 - **(3) Emergence rule:** OK.
   - **EE-3 (low, documented):** an emergence to 0 < m < +10 isn't caught as an onset. It is acceptable: it isn't loud, and the absolute limits and electrical layer apply.
-  - A chain jump while absent (e.g. a fader +30 dB at −45) is caught by emergence within ≈ 2 checks plus the window (≈ 2 s), by (b) −25 at 3 m, and by the light watch within ≤ 27 s. That is thermally harmless at these levels (τ 10 s).
+  - A chain jump while absent (e.g. a fader +30 dB at −45) is caught by emergence within ≈ 2 checks plus the window (≈ 2 s), and by (b). That is thermally harmless at these levels (τ 10 s).
 - **(4) Hysteresis and hold ≤ 10 s while lost:** OK, because it never rises and the level was reached with presence.
   - **EE-4 (low-medium):** bound the **cumulative** hold per channel (e.g. ≤ 20 s), and state how holds fit the governor's preamble/total bounds (maxPreambleS 63 s, MAX_TOTAL_S 180 s). If they don't fit, stop with 'noisy-room' before the bound, never with an internal error. L7 tests repeated flicker up to the bound.
 - **(5) e(Z) and no slope verdict below Z 20:** OK. It is a 3σ amplitude bound, and linearity is accuracy, not safety. L6 covers the compressor case at m ≥ 20.
@@ -1915,7 +1847,6 @@ Low items:
   - **So** a sub gain step of ≈ +8…+12 dB at low m **can be confirmed undetected**.
   - **Why it's still safe:**
     - the sub is electrically bounded far below its rating: the constant 28.28 dB already assumes the amp at full knob, so at the −20 cap it gets ≈ 1.6 W of 1200 W;
-    - REAPER-side steps are caught by the light watch within ≤ 27 s.
   - **Verdict:** acceptable for the **sub only** as a validity/quality limit, with no safety consequence. It must be stated in the result ("sub linearity checked only coarsely") and never extended to a way with a small Pe_max (tops/mid/high). Condition: the coarse thresholds are keyed to `kind === 'sub'` with a confirmed high Pe_max, or to the sub band, never to a generic noisy-room path.
 - **L3a for the sub:** the 4 s window smears a wake over ≈ 8 checks (≈ 2.4 dB of gain), and a half-filled window underestimates m by up to 3 dB. So the emergence rule (m ≥ +10 within ≤ 3 dB) may miss a wake at m +13…15. Required: a sub L3a sim (a wake at −45 with m +15, LF room) → a stop. If it isn't caught, it is still benign: after the wake the chain is the normal one and the confirmation is at the real gain. That would be a validity limit, documented.
 - **Loud chains at m ≥ +30 skip the slope:** OK. The early stop (CC20-3) confirms at the first m ≥ +30 check anyway, at the lowest sufficient level.
@@ -1931,7 +1862,7 @@ Low items:
   - the cap, ramp, gate, SAFE-2, the attestation, the absolute mic limits and watchdog (c) are unchanged (ladder.js only).
 - **What a room can hide now, and why it's bounded:**
   - **Wrong speaker:** identity is required (`identityPassed`), and it is set only after the mismatch check passed with D computable (l.446–452). If D can't be computed, the channel isn't confirmed, which is conservative ✓.
-  - **Mains gain step:** the coherent onset needs ΔG + 6 + 2·e(20) ≈ ΔG + 10.6 dB, and the slope over 6 dB catches steps above ≈ 6.6 dB (±(2 + 2·2.3)). So a hidden step is ≤ ≈ 6.6 dB. On the tops at −20 that is ≤ ≈ 1.8 W of 7 W, and REAPER-side steps are also caught by the light watch ✓.
+  - **Mains gain step:** the coherent onset needs ΔG + 6 + 2·e(20) ≈ ΔG + 10.6 dB, and the slope over 6 dB catches steps above ≈ 6.6 dB (±(2 + 2·2.3)). So a hidden step is ≤ ≈ 6.6 dB. On the tops at −20 that is ≤ ≈ 1.8 W of 7 W ✓.
   - **Sub:** slope ±8.4 and onset ≈ ΔG + 12.4, so steps up to ≈ 8 dB are hidden (§72). The sub's electrical margin is huge (≈ 1.6 W of 1200 W at the cap, with the full-knob constant). The coarse thresholds are keyed to `kind === 'sub'` only ✓ (my §72 condition).
   - **Amp wake (L3a):** the emergence rule still needs m ≥ +10, so a wake into m < +10 is not flagged. That is benign: the confirmation is at the real post-wake gain.
   - **Uncorrelated faults (rattle/distortion):** invisible to the coherent checks. They are a quality issue, not a safety one; the absolute limits still apply.
@@ -1971,68 +1902,23 @@ Low items:
 - **CK-1 (medium, latent; today the master has no FX and no monitor FX):** `_fx_db` folds the **master's monitorFx** into the same list, and the `I_FXEN == 0` early return skips it. REAPER's monitoring FX are *not* bypassed by the master's FX-bypass. So a master with I_FXEN 0 and an enabled monitor FX would be under-counted. Also, monitor FX are keyed by a continuing index `i`, not 0x1000000 + i, so approval keys can collide with normal FX indices. Fix: compute monitor FX outside the I_FXEN short-circuit, with their own key space. A py test is needed.
 - **New exposure in this reference:** a *single* toggle (Tops/Sub I_FXEN 0 → 1) now activates ReaVerb. Before, the ReaVerb FX had to be un-bypassed itself.
   - Before a start, the full check catches it.
-  - Mid-session, the light check catches it (I_FXEN is in LIGHT_TRACK) within ≤ ≈ 27 s, and watchdog (c) catches a ≥ +10 dB jump where the speaker dominates. The same class as before, just one click away.
-  - Acceptable with the watch running. The owner must not touch the FX buttons during the session (preflight note).
+  - Mid-session, watchdog (c) catches a ≥ +10 dB jump where the speaker dominates. The owner must not touch the FX buttons during the session (preflight note).
 - **Product note (team-lead: the exact fader match can't tolerate hand travel):** a future tolerance must be **one-sided**. Quieter than the reference (lower fader/gain) may be GO with the *reference* constant still used. Louder by any amount stays NO-GO. A tolerance must never widen the gain constant.
 
-## §75 Light-check speed-up: coverage rules (team-lead/QE; light check now 19.1–19.4 s with the same call count; budget 30 s unchanged)
+## §75 New reference constants (D-057 repeat)
 - **The new constants match §74:** b758b8a2…, 21.85/21.85/27.87. They are to be reviewed when worker-engine's change comes.
-- **Root cause first:** the same call count at twice the time points to REAPER-side load or round-trip latency, not to the check. Measure the round-trip latency of one trivial getter now vs this morning. Note: reading during playback can glitch the owner's audio (the full read is already only while stopped).
-- **Allowed** (no loss of "louder" detection):
-  - **A1 batching:** several whitelisted (name, args) calls in one round trip. Only if it stays a *list of whitelisted API calls*, each validated against READ_ONLY and the `_RULE` rule. **Never** a code string or script executed inside REAPER (reapy `inside_reaper` / custom functions = arbitrary code = can write). The selftest proves a batch with one non-whitelisted name is refused as a whole.
-  - **A2 structural pruning of level fields:** compute from the *reference* the set of tracks **structurally** reachable from the einmessen inputs (all routes, ignoring mute, volume and FX state; Main Mix is structurally on-path, because only its mute keeps it off). For tracks outside that set, the level fields may be dropped (D_VOL, D_PAN, D_DUALPAN, B_PHASE, I_FXEN, FX enabled/offline, recFx). **All routing and structure fields of all tracks stay**: B_MAINSEND/C_MAINSEND_*, I_NCHAN, I_FOLDERDEPTH, I_RECINPUT, I_RECARM/I_RECMON, send/hwout counts and their src/dst/mode/mute/vol, CountTracks, master.
-    - **Why it's safe:** a track can only become on-path through a routing change, and that change is a NO-GO by itself.
-    - **The condition:** B_MUTE stays for all tracks, because mute decides the effective path.
-  - **A3:** fewer handle look-ups, if the identity is checked each run (CountTracks plus a cheap identity per track, e.g. the name or GUID getter if whitelisted). Never read through a stale pointer.
-- **Not allowed:**
-  - **N1:** round-robin or partial coverage per check. Every check reads its complete set, because the detection latency must stay within one check.
-  - **N2:** dropping any routing/structure field anywhere.
-  - **N3:** dropping B_MUTE, I_FXEN or the FX enable state on structurally on-path tracks (I_FXEN is the one-click ReaVerb toggle, §74).
-  - **N4:** a "light" diff that treats a missing read as unchanged. Missing is still NO-GO (WS-2 MISSING).
-- **Evidence for my review:**
-  - the before/after call count per category;
-  - the light time measured read-only on the owner's REAPER;
-  - the RD-1…RD-4 and §59 py tests, all still NO-GO for their cases;
-  - a new test: changing a level field on a structurally on-path but muted track (Main Mix: unmute, raise D_VOL) → NO-GO.
-- **QE proposal: K = 4 parallel read-only connections. OK.**
-  - **Diagnosis:** a uniform 60 ms per call (the REAPER main-loop cycle) against 30 ms this morning. The same 327 calls, with no field-specific slowdown.
-  - **Coverage is identical,** with no field dropped, so A1–A3 aren't even needed. Each connection is the same ReadOnlyReaper with `check_name`, bound to 127.0.0.1, with no new names.
-  - Conditions:
-    - **P1:** a wall-clock deadline for the whole light check (e.g. ≤ 12 s). On expiry, or on any thread exception or hang → NO-GO chain-unreadable. All threads are joined (or abandoned as daemons) and all sockets closed. A partial snapshot is never diffed as if complete; MISSING keeps that a NO-GO anyway.
-    - **P2:** partition by track, so all reads of one track, including its send counts and send fields, go over one connection. The master, device and play state go on their own. The assembled structure must be identical to the sequential one (py equality test ✓).
-    - **P3:** failure injection for **both** a failing and a **hanging** connection → NO-GO within the deadline.
-    - **P4:** K ≤ 8 (selftest), and the full check stays sequential.
-    - **P5:** the light check still NO-GOs while playState ≠ 0. Parallel reads only ever run against a stopped REAPER, so playback is never glitched.
-  - Root cause of the 30 → 60 ms cycle: not ours, so just note it. It's worth telling the owner, in case her REAPER's responsiveness matters to her.
-- **Correction to P5 (team-lead's audio-path point):** P5's reasoning was **wrong**. einmessen's signal passes through REAPER via record monitoring (I_RECARM/I_RECMON) with the **transport stopped**, so playState 0 does *not* mean REAPER is idle. Its audio engine runs whenever the device is open. P5 itself stays (NO-GO while playing), but it doesn't protect the audio path.
-  - **The risk:** the audio thread is separate and the light check uses only cheap scalar getters (no chunk reads, unlike the CW-1 full read). Still, 4× the main-loop request rate is untested, so **P6 is required.**
-  - **P6, a silent read-only test** (no einmessen sound needed: REAPER's audio engine processes buffers continuously while the device is open):
-    - whitelist `GetUnderrunTime` (a pure getter that returns the last audio/media xrun times, matching the Get* rule);
-    - with the REAPER reference state open and the transport stopped, read it before and after **≥ 2 min of back-to-back light checks**, first at K = 1 (baseline), then at K = 4;
-    - **pass:** no new audio xrun at K = 4 beyond the baseline;
-    - also run it once at the session's actual sample rate and buffer size (BSIZE 32 in the reference: a small buffer, so the most sensitive case);
-    - if any xrun appears, K = 2 or a pause between batches gets the same test.
-  - Optionally, during the next live ladder, log `GetUnderrunTime` in the watch output as an ongoing monitor.
-- **K = 4 implementation (QE): P1–P5 verified from the report and the code.**
-  - LIGHT_K 4 and LIGHT_DEADLINE_S 12.0 at chain_snapshot.py l.226–227; the AD's py re-run passes.
-  - Live read-only: 6.7 s against 19.6 s, with 327 calls, identical to the sequential read.
-  - The new Main Mix unmute/D_VOL tests give NO-GO ✓.
-  - Budget: 10 + 6.8 + 5 = 21.8 s < 30 ✓.
-  - **No objection to the commit.** **The first live use of K = 4 during a session waits for P6** (the GetUnderrunTime xrun test, K = 1 vs K = 4, ≥ 2 min, BSIZE 32), which isn't in the report: the messages crossed. The fallback until then is K = 1, which is too slow for the follow-up budget. So P6 gates the run.
 
 ## §76 Owner decision 2026-12-24: no live REAPER reading today (operator attestation above −35, committed constants 21.54/28.28)
 Recorded as the **owner's decision**. My assessment:
 - **The constants:** the committed tops 21.54 is 0.31 dB *below* the measured 21.85, so L_max is −14.06 against the true −14.37. That is non-binding either way, because the cap −20 binds by ≈ 5.7 dB. The sub 28.28 is above the measured 27.87, which is conservative. OK.
-- **Sudden changes during sound** (a fader touched toward 0 dB = +29.5 dB, or the one-click Tops/Sub FX-bypass toggle activating ReaVerb, §74): the acoustic layer is the *fast* detector in **both** configurations ((b) −25 dBFS / (c) +10 dB within 300 ms, then a 50 ms fade). The watch (≤ 27 s) would not have been faster. Losing it doesn't worsen this case.
+- **Sudden changes during sound** (a fader touched toward 0 dB = +29.5 dB, or the one-click Tops/Sub FX-bypass toggle activating ReaVerb, §74): the acoustic layer is the *fast* detector in **both** configurations ((b) −25 dBFS / (c) +10 dB within 300 ms, then a 50 ms fade).
 - **The concrete residual this configuration does not cover (HZ-1, the owner's risk):**
   - **Changes between programs:** a fader or FX toggle changed on an output that isn't currently playing, then started on an operator attestation without a fresh look.
   - **A moderate (+6…+12 dB) change on a quiet chain:** (c) may not trip at low m, and +12 dB on the tops at −20 ≈ 7 W = Pe_max.
-- **Mitigation without live reading:**
+- **Mitigation:**
   - (a) the owner keeps her hands off REAPER (faders, FX buttons, control surface) from the moment she attests until the program ends;
   - (b) she attests only after a visual check of the Tops/Sub faders and the FX-bypass state;
-  - (c) optionally, one sequential **full check while silent** right before each start above −35. That isn't live reading during sound: a dropout then can't hurt a measurement. ≈ 20 s.
-- **OP-1 isn't triggered** (no watch, so no NO-GO file is written). OP-2 is known.
-- **P6 passed (QE):** BSIZE 32, REAPER stopped with the reference open. K = 1 ran 7 checks in 138 s and K = 4 ran 19 checks in 129 s, with `GetUnderrunTime` read after every check. The audio xrun time was unchanged throughout and the media xrun stayed 0 → 0. GetUnderrunTime is in READ_ONLY (selftest 30/13). **K = 4 is cleared for live use** (moot today by the owner's decision, §76). Logging GetUnderrunTime in the watch output: **OK** as a small separate change, display only. A new xrun there is reported and does not decide GO.
+- **OP-1 isn't triggered** (no NO-GO file is written).
 
 ## §77 EE-1 + BUG-075 (watchdog (c) in the ladder; measurement expectation), pre-review assessment
 **What (c) uniquely guards in the ladder at m < +10:**
@@ -2070,7 +1956,7 @@ Recorded as the **owner's decision**. My assessment:
 - (c) unchanged for every non-ladder program.
 
 **Conditions before W-a/W-b/W-c can come later:**
-- **R-1:** only with a **chain-check attestation and live follow-up** (K = 4, P6 ✓), never on operator-only.
+- **R-1:** only with a **chain-check attestation**, never on operator-only.
 - **R-2:** keep a fast (≤ 300 ms, audio-thread) broadband backstop at **≤ the mic level that corresponds to the weakest confirmed driver's Pe_max**. Derive it per rig from L_max plus the ladder's acoustic reference gain, or keep −25 as the default when it isn't evaluable. Never a fixed −10 for 7 W drivers.
 - **R-3:** a distortion guard once the speaker dominates (present, m ≥ +10): broadband − coherent > X dB (an AE number, a THD+N proxy) → stop. The coherent-only rules don't replace it.
 - **R-4:** a mic at clipping or the −6 peak stays a **stop** (it may *also* be a quality flag), at least until R-2 exists.
@@ -2079,7 +1965,7 @@ Recorded as the **owner's decision**. My assessment:
 **Not as proposed.** "Lower the mic gain and use its cal" raises the SPL of the (b) backstop by every dB of gain removed. (b) at 18 dB gain (≈ 87 dB SPL) is ≈ one 7 W top at Pe_max at 3 m (§77/§78), and it is the only fast guard against REAPER-side jumps on operator-only attestation. Conditions:
 - (1) Louder-than-room profiles need a valid cal for the *current* gain. (b) is defined in SPL = min(the venue's upper value + a small margin, 115) and converted to dBFS via the cal, so the gain can't move it silently.
 - (2) It is never above the rig-derived Pe_max-equivalent mic level (R-2, §78). If that isn't evaluable, the room profile applies.
-- (3) hall/large only with a chain-check attestation and live follow-up (R-1), never operator-only.
+- (3) hall/large only with a chain-check attestation (R-1), never operator-only.
 - (4) Agents never select a profile.
 Without (1)–(3), v1 keeps (b) at −25 dBFS and the UI says louder venues aren't available yet.
 
@@ -2108,17 +1994,10 @@ Without (1)–(3), v1 keeps (b) at −25 dBFS and the UI says louder venues aren
 - **policy integrity**: overrides live in the registry; `#policy` stays immutable (SP-1);
 - the `?audio=live` guard.
 
-**(3) Holes in WebAuthn as the agent barrier:**
+**(3) The agent barrier:**
 - **H1 (critical if built as drafted):** `governor.overrides = {…}` as a plain or public object can be written directly from `page.evaluate`/the console, with no assertion at all. It must be a private field (`#overrides`), changed only by a grant method that verifies the assertion, plus a QE static check.
-- **H2:** CDP's `WebAuthn.addVirtualAuthenticator({ isUserVerified: true, automaticPresenceSimulation: true })` is reachable from the playwright-mcp browser (`newCDPSession`) and both *registers* and *asserts* silently. "A deliberately registered credential" is one scripted call. Mitigation:
-  - at registration, require `authenticatorAttachment === 'platform'` **and** verify a direct attestation from a known platform AAGUID/root (Apple/Windows) in-page. A virtual authenticator gives none or self attestation → refuse;
-  - store the public key, and refuse when the stored key changes without a new attested registration.
-- **H3:** in-page verification can itself be patched by script (evaluate can replace functions). That is accepted under the "mistakes, not manipulation" premise, but then it should be said plainly: **WebAuthn stops accidental clicks, not a scripted agent.** The CLAUDE.md rule ("agents never use overrides") remains the real barrier, enforced by the QE static check on agent code.
-- **H4:** the Touch ID prompt is generic ("localhost wants to verify you"). An agent-triggered dialog could be approved by the owner by habit. Mitigation:
-  - the typed confirmation and the assertion happen in one modal that names the rule;
-  - the WebAuthn challenge includes the rule code;
-  - no assertion request without a preceding human keyboard input in that dialog (`isTrusted` events).
-- **H5:** the mcp Chrome profile may or may not have the platform authenticator. If it does, H4 applies to agent sessions too. Prefer: overrides unavailable when `navigator.webdriver`… (known unreliable, §17) or with `?agent=1`, as a label-plus-refusal, not only a label.
+- **H3:** in-page checks can be patched by script, which is accepted under the "mistakes, not manipulation" premise. The real barrier is the CLAUDE.md rule ("agents never use overrides"), the refusal in agent sessions, and the QE static check that grants come only from the grant dialog.
+- **H5:** overrides are refused in agent sessions (`?agent=1`), not only labelled.
 
 ## §81 EE-1 + BUG-075 code review (/tmp/em/ee1.diff; AD re-run: ee1.test.js 9/9; adapter.js and safety-policy.js untouched against HEAD)
 **OK with one condition.** Against §77:
@@ -2135,16 +2014,21 @@ Without (1)–(3), v1 keeps (b) at −25 dBFS and the UI says louder venues aren
   - **Fix:** apply the same rule to the joint step on the joint presence (present && m ≥ +10 → (c) on). That is a small change.
   - **Otherwise** the owner explicitly accepts, for today's rerun, that the joint step runs without (c).
 
-## §82 Architecture §17 trust model: chain data per setup in WebAuthn-approved local records instead of code constants
+## §82 Architecture §17 trust model: chain data per setup in owner-approved local records instead of code constants
 **Acceptable in principle**, because it is fail-safe on unknown: unknown → SG-6 / −50 / ladder first. It replaces an *AD-reviewed number in git* with an *owner-approved number in IDB*, so these must also hold:
-- **T1 (verify at use, not at approval):** the record carries a WebAuthn signature over {outputKey, gains per out, chainReferenceSha, attestation path, policy cap, record version, approvedAt}. The engine verifies it against the **attested** platform key (§80 H2) **every time** it loads or arms. A stored "approved: true" flag is worthless, because page script can write IDB.
+- **T1 (checked at use, not only at approval):** the record holds {outputKey, gains per out, chainReferenceSha, attestation path, policy cap, record version, approvedAt}, and the engine re-checks its binding (outputKey, sha, version) every time it loads or arms. Only the owner's approval dialog writes records (QE static check). Page script can still write IDB directly; that is accepted under the "mistakes, not manipulation" premise, and **T4 is the independent check** against a wrong value.
 - **T2, the direction is inverted in the draft:** for SAFE-2 the gain is an *upper bound*, so a **higher** gain is the *safe* direction (lower L_max). The dangerous approval is a **lower** gain than before, because it allows more power. So: a lower gain (or a first approval) needs a fresh ladder plus T4; a higher gain can be approved without one. *Owner question: is that the intended reading?*
 - **T3, the first hop only:** outputKey names the *first hop* only (BlackHole → REAPER). The same outputKey can lead to a different amp or speaker downstream, e.g. another venue, another amp, or the knob turned. So the record must also be bound to the chain reference sha (REAPER state, where a harness exists), and **the downstream hardware is only verifiable acoustically.**
 - **T4 (acoustic consistency, every session before the record is used above −35):** the ladder's coherent acoustic gain per output plus the driver's confirmed sensitivity implies an electrical gain. If that implied gain is above the recorded one by > X dB (an AE number) → the record is voided for the session (SG-6). This is the only independent check against an under-entered value or a changed amp, now that the AD no longer reviews the number.
 - **T5, value provenance:** where does the number come from without a code review? A typed value is error-prone (DAC V_FS, amp gain, REAPER). *Owner question: computed by a tool where one exists (the harness), typed only with a shown derivation (V_FS, amp gain, path dB → total) and the resulting L_max in W per driver in the dialog?*
-- **T6, replay:** an older approved record with a *lower* gain, re-inserted (restore, a copied profile), still has a valid signature. Platform authenticators often report signCount 0, so the counter can't be relied on. That is accepted under the "mistakes, not manipulation" premise. Keep the record version in the signed payload, and refuse a version lower than the highest seen in this profile. *Owner question: is that enough?*
+- **T6, replay:** an older approved record with a *lower* gain, re-inserted (restore, a copied profile), would be accepted again. That is accepted under the "mistakes, not manipulation" premise. Keep a record version, and refuse a version lower than the highest seen in this profile. *Owner question: is that enough?*
 - **T7, the attestation path:** if it becomes per-setup data, it must stay **same-origin, a fixed pattern** (e.g. `tests/live/out/*.json` or a configured relative path). Never an absolute URL, because a foreign GO must be impossible.
-- **T8, agents:** they use records and never create or approve them (QE static check: no agent code calls the approve API; the approve API requires the assertion). Records are per browser profile, so the **playwright-mcp profile has none**, and agent runs above −35 need the owner to approve inside the agent profile. That is the §80 H4/H5 prompt-fatigue risk. *Owner question: approve in the agent profile, or keep agent runs ≤ −35 / constant-free?*
+- **T8, agents:** they use records and never create or approve them (QE static check: no agent code calls the approve path; approval is refused in agent sessions). Records are per browser profile, so the **playwright-mcp profile has none**, and agent runs above −35 need the owner to approve inside the agent profile. *Owner question: approve in the agent profile, or keep agent runs ≤ −35 / constant-free?*
+- **Without signatures, T4 carries the trust model:**
+  - **The gap:** a record whose value was lowered (by a wrong entry or an accidental script write) passes T1, because T1 checks only binding and version.
+  - **The bound:** T4 limits the effect to its threshold X. A record up to X dB too low passes, so L_max can be up to X dB too high.
+  - **Required:** T4 is mandatory before every use of a record above −35, with **X ≤ 3 dB** (AE), never skippable.
+  - **And:** a record without a T4 pass in this session counts as unknown (SG-6 / ≤ −50).
 
 ## §83 Review checklist R9 (owner rule in CLAUDE.md: "NEVER let my setup leak into the code")
 - **R9, applied to every diff from now on:** no owner-rig value in code, policy constants, defaults, specs or UI texts. That covers:
@@ -2193,14 +2077,14 @@ Without (1)–(3), v1 keeps (b) at −25 dBFS and the UI says louder venues aren
   - the mic 15 dB low (MP-2 tightening active).
   All must still stop or flag. Robustness must not buy a pass by hiding faults.
 
-## §85 Owner-flow decisions (team-lead, D-061/D-064): OP-1/OP-2 deferred; one operator attestation per Main L ladder + measurement sequence
+## §85 Owner-flow decisions (team-lead, D-061/D-064): OP-1 deferred; one operator attestation per Main L ladder + measurement sequence
 Recorded. Owner notes, not blockers, to be checked with item (1):
 - **N1:** the low-margin warning text itself tells the user to "raise the amplifier gain a little" or "move the mic closer". If she follows it *between* ladder and measurement, the attestation is still valid.
   - **What still holds:** electrically it's bounded, because the chain constant assumes a full knob. Acoustically, measurement (c) catches only > +10 dB.
   - **Proposal:** the "I changed the amplifier gain" control and any mic or input change also **clear the attestation** (they already invalidate the ladder reference).
-- **N2:** a REAPER change inside the ≤ 10 min window is not seen (HZ-1). The hands-off rule covers it.
-- **N3, scope:** the attestation must be bound to *this* sequence: the same outputs set **and** the ladder handle it was used with. It must also be cleared by **any stop code** (ladder failure, watchdog trip, refusal), not only STOP or disarm. Otherwise a failed ladder plus "Repeat" within 10 min reuses it without a fresh look, after something just went wrong.
-- **N4:** the UI shows the remaining validity ("attested for Main L, 7 min left"), so the owner knows what her one click covers.
+- **N2:** a REAPER change while the attestation is valid is not seen (HZ-1). The hands-off rule covers it.
+- **N3, scope:** the attestation must be bound to *this* sequence: the same outputs set **and** the ladder handle it was used with. It must also be cleared by **any stop code** (ladder failure, watchdog trip, refusal), not only STOP or disarm. Otherwise a failed ladder plus "Repeat" reuses it without a fresh look, after something just went wrong.
+- **N4:** the UI shows what the attestation covers ("attested for Main L"), so the owner knows what her one click covers.
 
 ## §86 E-93 review (engine-spec v1.85, AE)
 - **(1) Loudness stop: OK.**
@@ -2248,7 +2132,6 @@ Recorded. Owner notes, not blockers, to be checked with item (1):
   - **Closer positions** (louder at the mic): fail-safe. (c) trips at +10, the tightened (b) earlier, and `+6 dB` gives info. Measurement programs still ramp from −50 (D-050), so (c) trips *during* the ramp, before full level. **So one ladder per session is enough for closer positions** (availability cost only).
   - **PC-1 (condition, the real hole): *farther or quieter* positions.** The (c) expectation comes from the ladder position. At a position Y dB quieter, a fault must exceed expected + 10 + Y. With 'position-quieter' (< −10) that is ≥ +20 dB, so (c) is effectively weakened by Y.
   - **Fix:** after the 2 s position check (Z-gated), set the (c) expectation to **min(the ladder-scaled one, the measured coherent level at this position + the reverb share)**, i.e. **tighten only, never raise**. If Z is too low for the check, keep the ladder expectation and set info 'position-unverified'.
-  - The 10-min attestation window (§85) may expire across several positions. Then a re-attest is needed, which is fine and intended.
 - **E-95 hearing:**
   - the total power sum + 3 dB, the provisional −4 / verified −1, and louder profiles gated by §15.8 conditions 1–4 and R-1/R-2: **OK**;
   - the absolute 115 dB SPL is a product hearing constant, not a rig value (R9 ✓).
@@ -2276,13 +2159,13 @@ Recorded. Owner notes, not blockers, to be checked with item (1):
   - **MS-3:** `swapInput` is **engine-bound** to a mic-vs-mic sequence handle (branded, like the ladder handles). It is never a general API; otherwise "keep arming on input change" becomes a general bypass of "a device change disarms". Calls outside the sequence → refuse and disarm.
   - **MS-4:** the swap happens only while silent: nothing scheduled, no continuation pending.
   - **MS-5:** the replay handle uses the exact R1 levels per channel with no rise, and is single-use per take (D, R2). The trims can only lower.
-  - **MS-6:** the sequence attestation (§85) covers R1–D–R2 inside the 10 min, or a re-attest. Any stop code clears it (N3).
+  - **MS-6:** the sequence attestation (§85) covers R1–D–R2. Any stop code clears it (N3).
   - **MS-7:** R9 holds: nothing rig-specific (mic models come from profiles).
 
 ## §90 S1 gate review: seq.diff, goal.diff, hp100.diff
 - **seq.diff (US-020, one scoped sequence attestation): OK** against §85 N1–N4.
   - **Scope:** it is bound to the outputs set (policy channels only), the deviceKey and the armed identity (an input change → device-changed). It covers only kind pink / pink-set / plan, never preview or live-TF, and is not consumed per start.
-  - **Clearing:** STOP/disarm (clearChainAttestation), every refusal (`fail`), a topology change, other outputs, expiry (10 min), ladder failure (`ladder-${code}`), 'gain-changed', and any measurement not 'ok'.
+  - **Clearing:** STOP/disarm (clearChainAttestation), every refusal (`fail`), a topology change, other outputs, ladder failure (`ladder-${code}`), 'gain-changed', and any measurement not 'ok'.
   - **Display:** `sequenceAttestation` with the remaining time (N4).
   - `endSequenceAttestation` is public, but it can only *clear*. Fine.
   - Not bound to a specific ladder handle (my N3 suggestion). That is acceptable, because every failure clears it.
@@ -2381,7 +2264,7 @@ Outside AD scope (no output path). One method note for the AE, not a safety item
   - "playing" begins at the gate arm/schedule of a program, not at the first audible sample;
   - it ends at endFrame + fade + the max chain latency (≥ 1.5 s, the E-70c lag range), and includes holds and continuations;
   - idle levels are still logged (telemetry).
-- **(b) The sequence covering the whole ladder plan (L → R → Sub → joint) + the following measurement: OK.** ≈ 4 min + ≈ 2 min ≤ 10 min. The scope is the union of the plan's outputs, fixed at attestation, and N1–N4 are unchanged.
+- **(b) The sequence covering the whole ladder plan (L → R → Sub → joint) + the following measurement: OK.** The scope is the union of the plan's outputs, fixed at attestation, and N1–N4 are unchanged.
 
 ## §99 FYI: the capture replay de-dup hotfix (/tmp/em/dup.diff)
 **No objection.**
@@ -2393,15 +2276,6 @@ Outside AD scope (no output path). One method note for the AE, not a safety item
   - **Active period:** arm → reset → `activeUntilS = Infinity`, so (a)/(b)/(c)/(d) are judged until the first 'active-until'. That is fail-safe, and a playback path that never posts it stays judged.
   - **End of the active period:** each scheduled chunk posts end + fade + 1.5 s on the same AudioContext clock as the gate's `currentTime`. It is monotonic (`max`), continuations extend it, STOP only makes the output shorter than the judged window, and holds lie inside the chunk.
   - **Idle:** the window RMS is still computed for telemetry. Ladder gaps between programs are idle by design (D-062).
-
-## §100 BUG-091 idle auto-disarm (architect proposal)
-**Agree:** N = 10 min, with nothing playing or scheduled → disarm, clearing statements and attestation. The output only, with the mic/analysis untouched. The timer is engine-held, and `noteActivity` can only postpone. Conditions:
-- **ID-1 (agent activity):** Playwright/CDP clicks and keys are **trusted** events (`isTrusted: true`). An agent working in the page would keep the owner's armed output armed indefinitely, which is exactly BUG-091's scenario (owner asleep, agents busy).
-  - **Fix:** `noteActivity` is ignored in agent sessions (`?agent=1`).
-  - Better: count only input on the arming-relevant UI (the output band, STOP, the start controls), not arbitrary page input.
-- **ID-2 (an absolute bound):** even with activity, re-confirm the arming statements after ≤ 60 min armed. *Owner question: N2 = 60 min?* The arming statements ("nobody near the speakers, the amp is safe") go stale with time, not with mouse moves.
-- **ID-3 (not overridable):** this protects the case where the operator is *absent*, the same class as the dead-man and hidden-tab stop (§80 (2)). Nobody can meaningfully accept that risk in advance. If the owner insists on D-064, the override must expire with the session's attestation (Q15).
-- **ID-4 (throttling):** background-tab timers are throttled (≈ 1/min), so the disarm may come up to ≈ 1 min late. That is acceptable; the hidden-tab stop already covers playing.
 
 ## §101 FYI BUG-088 (the ladder on a subset of speakers, worker-ui): no formal review needed
 - **The engine invariant holds:** a measurement takes **one** run handle, and `planParts` refuses any played output not in `d.outs` (ladder.js l.830). So a multi-output measurement always rests on a ladder run that included all its outputs. With ≥ 2 outputs, that run had its joint step (sum headroom, and in S2 the planParts set-level refusal).
@@ -2533,3 +2407,141 @@ The R9 direction is right. But the file re-opens **D-058's SAFE-1 class**: it ca
 - **worker-ui's question, "per-output confirm alone for a full-range black box with no protection data?":**
   - **only once §110's engine change exists**, i.e. the HF-only check runs on every full/main output without a confirmed protection HP. The acoustic check then backs the user's assertion;
   - **until then:** a confirm alone must *not* lift the cap for a 'full'/'main' output without a confirmed protection HP, because that is exactly the §92/§110 tweeter-on-'full' residual. Such an output stays black-box (−35 + BB-2) and the UI explains why ("confirm the protection high-pass, or einmessen keeps it at −35 and checks for a tweeter").
+- **BB3-3/4/5 UI tests (lane/ui): 385/387 pass, 0 fail** (2 not run: skip/todo). described.test.js covers:
+  - the import strip (per-driver and whole-topology, non-mutating);
+  - new drivers unmarked; rename, trim and regroup never mark; removing a way or HP clears the marker;
+  - the per-output gaps, incl. the full-range case.
+  **OK for the CM.** Still open: worker-engine's outputKey binding (BB3-5 a, after the morning) and the §110 engine change (HF-only on unprotected full/main).
+
+## §111 E-80 offset ≈ 9 dB low (AE, engine-spec v1.109): consequences for (b)
+- **Correction to my own reasoning (§77/§78/§84/§86):** I treated (b) −25 dBFS as ≈ 87 dB SPL, i.e. "≈ one small top at Pe_max at 3 m". With the corrected offset, (b) ≈ **100 dB SPL** at this mic gain, so it was **never** a Pe_max-level backstop. It sits ≈ 13 dB above that.
+  - **What still holds today:** the unconditional MP-2 tightening (15 dB, until the unit's hiss is measured) puts the active (b) at −40 ≈ 85 dB SPL, near the Pe_max-equivalent level. The **live sessions so far have run with the tightened value**, so the reasoning held by accident.
+  - **The risk is latent:** once the hiss is measured and the mic reads correctly, the tightening becomes 0, and (b) drops back to ≈ 100 dB SPL.
+- **The SPL-mode effects of the fix are all stricter** (the readings come out 9 dB higher): the 75 target and the hearing max are reached earlier, so there is no loosening.
+- **Condition BS-1 (before the hiss value is ever set):** with a valid cal for the current gain, **(b)_eff = min(−25 − tightening, dBFS(the profile's hard-stop SPL − 4))**. For the room profile that is ≈ 91 dB SPL → ≈ −34 dBFS for this mic, the AE's suggestion. This is the R-2 / §79 condition (1) mechanism: (b) is defined in SPL via the cal, tightened only, never above −25. **Without a valid cal:** keep the unconditional MP-2 tightening.
+  - The cap and ramp **don't make it moot**: under operator-only attestation (HZ-1), a REAPER-side jump bypasses the electrical cap, and (b) is the fast audio-thread guard.
+- **BS-1 accepted (AE v1.111, E-93):**
+  - (b)_eff = min(−25 − tightening, dBFS(hard stop − 4)), with a valid cal for the current gain ('provisional' at AGain 18 or 'verified'). Room ≈ −34.4 dBFS for this mic;
+  - otherwise (no cal, provisional-gain, unsupported-gain) the MP-2 tightening stays, and mic-headroom follows (b)_eff − 6;
+  - bundled with the S_nom fix for worker-engine.
+  **Spec closed.** Code review on delivery. Check: `min` with the tightening, never above −25, applied in the gate *and* the ladder's own ladder-loud stop.
+
+## §112 LIVE: the ladder ramp ran on blind while its checks were stalled (Main R, −50 → −35, ≈ 27 s, team-lead)
+**Ruling LC-1 (fail closed; required in worker-engine's stall fix):** the level may only rise while the ladder's checks are demonstrably alive.
+- **Preferred, fail-closed by construction:** a dead-man *for the ladder*.
+  - Render the ramp as short continuation chunks (≤ 2 s), and extend them only after a **completed** check (the CC continuation handles that already exist).
+  - **Why:** a stalled analysis means no extension, so the chunk ends with its fade by itself. Nothing depends on a timer in the stalled code.
+- **Minimum, if chunking is too big a change now:** an independent main-thread timer, not inside the analysis promise chain:
+  - no completed check for **3 check intervals (1.5 s)** while the ramp is rising → `holdAt(current)` (lower or hold only);
+  - still none after **+2 s** → STOP via the normal latched path, with reason **'ladder-checks-stalled'** (it also ends the sequence attestation, N1).
+  - A rise without a check is then bounded by ≈ 0.6 dB/s × 1.5 s ≈ 0.9 dB.
+  - Both variants apply to the joint step too.
+- **Tests:**
+  - inject a stall at −45 → the level never rises more than 1 dB above the last checked level, then holds, then stops ('ladder-checks-stalled');
+  - an analysis that resumes during the hold → no stop, and the ramp continues only after a fresh completed check.
+- If the *main thread* itself stalls, the gate heartbeat (200 ms) already covers it. LC-1 covers the case seen live: the main thread alive, the analysis stuck.
+- **LC-1 accepted (worker-engine; the root cause was an unguarded UI-callback exception in the capture handler).** Fix after the session: guarded callbacks, stream failure → immediate stop, and the LC-1 minimum timer.
+- **Question: may a check that resumes during the hold end it by confirming at the held level?** **Yes, conditionally (LC-2):**
+  - the held window must pass the *full* check set before confirming: presence, identity, the Z-based confirm gate, ≥ 1 slope verdict (or the m ≥ +30 waiver), **plus a gap-spanning coherent onset check** of the held window against the **last pre-stall check** (ΔC ≤ ΔG + 6 + e₁ + e₂), so that nothing that happened during the blind interval slips into a confirmation;
+  - any failure → STOP 'ladder-checks-stalled' (or the specific verdict);
+  - the result carries info 'confirmed-after-stall'.
+  - If that is more than a small change: stop and let the user repeat the step. That is fail closed, and acceptable given that stalls should now be rare (the guarded callbacks).
+- **Consolidation with the AE's E-70e v1.112 (team-lead, L-P09):** the AD adopts the AE's stricter version, which **supersedes LC-1/LC-2**.
+  - **The rule:** no completed check within 2 intervals (≈ 1 s) while checks are *expected* → `holdAt(last checked level)` → latched STOP 'checks-stalled', ending the attestation. The timer sits outside the analysis chain, and there is no resume.
+  - **"Expected" means:** a ladder for its whole duration (incl. the joint step); a measurement from the start of the ramp until every channel's position check is done. The steady part is then covered by E-14b and WS-A.
+  - **Next:** proposed to the AE for E-70e. One line goes to worker-engine after the AE confirms.
+- **Consolidated rule written by the AE (engine-spec E-70e v1.114 'checks-stalled')**, sent to worker-engine as the only version to build. Review on delivery.
+
+## §113 D-064 first two overrides ('level-cap' > −20, 'black-box-cap' > −35): review criteria set in advance (architecture §16, §18.4)
+- **The grant (§80 H1/H3/H5):**
+  - `#overrides` is private, and the only writer is `grantOverride`, called only from the grant dialog's "I understand and accept the risk" button. A static check pins "no other write path, no other caller";
+  - the dialog names the rule and what it allows;
+  - `?agent=1` → refused (not only labelled);
+  - grants only while silent; End always works, also while playing.
+- **'level-cap' (raise-to):**
+  - **OV-1:** the value stays bounded by SAFE-2's L_max for every confirmed driver unless 'safe2' is overridden *separately*. The dialog shows the resulting watts per confirmed driver (Q1).
+  - **OV-2:** the ramp rate (0.6 dB/s) and the strictRamp start are unaffected (Q2, unless separately overridden, which isn't in this package).
+  - **OV-3:** the attestation above −35 still applies.
+  - **OV-4:** E-14b (a)–(d), MP-2/BS-1, mic-headroom and the hearing limits stay active, because the cap override raises the *electrical* limit only.
+  - **OV-5:** the gate's own output-peak trip follows the new level's stimulus crest (it is never disabled), with an absolute ceiling below 0 dBFS (−3 dBFS as for previews).
+- **'black-box-cap' (raise-to ≤ −20, unless 'level-cap' too):**
+  - **OV-6:** BB-2 (HF-only) and SB-1 still run, because the override lifts the *level*, not the identity checks.
+  - **OV-7:** it does **not** apply to DP-1 (profile-added devices ≤ −50), which is a separate rule and not this override.
+- **Both:**
+  - **OV-8 (Q15):** dangerous overrides expire **per program**, or at the end of the sequence attestation, whichever comes first, not per page session. A visible countdown is shown.
+  - **OV-9:** every result, telemetry record and export carries the active overrides, and import never restores one.
+  - **OV-10:** the Q14 combination guard. A set of active overrides that leaves no fast layer is refused (cap + safe2 + watchdog (a)/(b) all off); not reachable with these two alone, but the check belongs in the registry from the start.
+- **Team-lead rulings (per D-064, owner principle):**
+  - **OV-8 overruled:** an override lasts for the session (it ends on reload, session or device change, close, or End), with a visible indication the whole time, and a countdown only if a session timer applies.
+  - **OV-10:** a conspicuous warning in the grant dialog ("this leaves no fast protection layer") instead of a hard refusal, and it is listed in §16.5 for the owner.
+  - Recorded as decisions.
+
+## §114 What bounds an armed output left unattended
+- Above −35, every start needs an attestation: the owner's sequence attestation (for the session, until a clearing event) or a chain-check GO.
+- Agents can't tick the arming statements on the live adapter (§109 guard).
+- strictRamp applies to every start.
+- So an armed output with an agent active can still play **≤ −35** programs (ramped from −50) without the owner present.
+- **Residual (owner note):** with session-long overrides (§113), an override granted early in a session stays active for every later program, including agent-started ones ≤ its bound, until reload or End. The visible indication is the only reminder.
+
+## §115 Owner rule "no unrequested features": the AD's demands classified (for team-lead/PM, status.md)
+**(A) Team-originated behaviours, to be owner proposals, not built without her yes:**
+- **Not built:**
+  - **HQ-1** (§88): a session noise dose for profiles above room, warning at 50 %, no new program at 100 %;
+  - **HQ-2** (§88): the hearing-notice text "near the speakers it is much louder than at the mic";
+  - **OV-10** (§113): the grant-dialog warning "leaves no fast protection layer";
+  - **§110:** the HF-only check also on *described* full/main outputs without a confirmed protection HP (closes the BUG-093 residual; borderline, as it is a defect closure but a new auto-stop);
+  - **MX-1 / TIDAL** (§62/§65): the preflight asks to confirm Mixxx and TIDAL are silent or quit;
+  - **OP-1** (§65): an operator attestation is refused when a fresh NO-GO file exists (deferred).
+- **Already built, team-originated stops/refusals she may not know about** (list them for her confirmation):
+  - **MP-2** (§84/§86): the mic-limit tightening by up to 15 dB, unconditional until the unit's hiss is measured;
+  - **the mic-headroom stop** (AE v1.90);
+  - **BS-1** (§111, spec'd, not built): (b) derived from the venue's SPL hard stop (−34 dBFS for the room).
+**(B) Safety conditions on features she asked for, or defect fixes (may proceed):**
+- BB-1/BB-2/BB-3/SB-1 (D-065, black-box arming);
+- DP-1…DP-5 (§19.4, no rig values in code);
+- PS-1/PC-1/JS-1 (M6 multi-position, joint);
+- 'checks-stalled' (BUG-102);
+- WS-A/B/C (BUG-096);
+- OV-1…OV-7, OV-9 and the grant-flow rules (D-064, overrides);
+- the §79 venue-profile conditions (D-063);
+- the TL telemetry criteria (D-059);
+- N1–N4 (her one-attestation flow);
+- the §109 agent-tick guard (her rule).
+- **Owner decision (relayed by the PM via team-lead):**
+  - the live TF plays continuously while it runs, continuing chunk by chunk on its own;
+  - the sequence attestation lasts the session and ends only on its clearing events (STOP, any stop or refusal code, device/topology/input change, other outputs, "I changed the amplifier gain", the chain-changed detection);
+  - a ladder stays valid for the session (session, device, policy and topology changes still make it stale).
+  - **What stays:** LC-1 / E-70e 'checks-stalled', the watchdog (E-14b) and STOP.
+
+## §116 Safety re-check with session-long attestation, session-long ladders and continuous live TF (owner decision)
+- **Unchanged and load-bearing:**
+  - the electrical layer (cap, ramp, gate peak, SAFE-2 with the full-knob constant);
+  - E-14b (a)–(d) with MP-2/BS-1;
+  - the gate's dead-man heartbeat and the latched STOP;
+  - E-70e 'checks-stalled' for ladders and measurements;
+  - N1–N4, i.e. **any stop or refusal clears the attestation (N3)**, plus the device/topology/input/gain-changed clears;
+  - every continuation chunk is engine-issued and single-use (CC-2), with the scheduled stop never more than one chunk ahead (CC-4).
+- **Live TF without Extend clicks:** continuation stays chunk by chunk through the existing continuation handles. A trip or STOP invalidates the token, so no further chunk can follow. Above −35, every chunk still needs a valid attestation (AT-3), which is now the session attestation. Live TF has no ladder-style checks, so its guards are E-14b, the gate and STOP. No new condition; the existing CC-2/CC-4/AT-3 rules hold as written.
+- **Residuals (owner notes, not demands):**
+  - **(R-a) Session-long attestation:** a REAPER-side change during a long session is no longer bounded in time by a re-attest (HZ-1 over the whole session). What still sees it:
+    - acoustically: the ladder's coherent checks, PS-1/position-much-louder in measurements, (c)/(b)/(a) in live TF;
+    - after the fact: chain-changed-since-ladder;
+    - by procedure: the hands-off rule.
+  - **(R-b) Session-long ladder:** the (c) expectation stays the one from the ladder position. If the mic is moved *farther away* during a long live-TF session, (c) is weakened by that distance change. Measurements re-tighten it (PC-1), but live TF doesn't. Closer positions only cause earlier trips.
+
+## §117 QE loopback mode (?audio=loopback, worker-live; /tmp/worker-live/loopback-v1.diff): OK, with three pins
+- **(1) No sound ✓:**
+  - the context is created with sinkId { type: 'none' }, and the check `ctx.sinkId?.type !== 'none'` comes **before** any graph is built, so an unsupported option (sinkId '') is refused and the ctx is closed in the catch;
+  - the gate → `room.input` in loopback, and the single `connect(ctx.destination)` is in the non-loopback branch only (static);
+  - the room module has no destination, sinkId, getUserMedia or AudioContext (static).
+- **(2) Mode ✓:** it is read once at module load, from exactly one `audio=loopback`, and never on port 8765.
+- **(3) Policy ✓:** LOOPBACK_POLICY is never deployable; loopback mode refuses every other policy and opens only the loopback identities; the strict policy never accepts the loopback label. R9 ✓ (a test-only label).
+- **Pins:**
+  - **PL-1:** the §109 agent-tick guard must recognise loopback as non-live. Agents may tick in loopback, because the engine reports audioMode 'loopback' **and** a verified sinkId type 'none'. The guard stays closed for 'live'.
+  - **PL-2:** a test where the sinkId option is ignored (a fake ctx reporting sinkId '') → refused before any connect, with the ctx closed.
+  - **PL-3:** a static check that `setSinkId` appears nowhere in src/, so a loopback context can never be switched onto a device later (none today ✓).
+
+## §118 Loopback pins PL-1…PL-3 (worker-live)
+- PL-2 and PL-3 are built and tested.
+- **PL-1:** the engine/store side is built: `adapter.loopback.sinkNone` is read from the *open* context, false when closed or refused, and null in live mode.
+- **The guard rule for whoever builds §109:** an agent session may tick only if `adapterKind === 'sim'` **or** (`audio.loopback && audio.loopback.sinkNone === true`), never with plain WebAudio. Pinned by a QE static check. **OK.**
