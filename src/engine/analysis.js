@@ -597,8 +597,7 @@ export function analyse(recording, plan, opts = {}) {
     for (let k = kLo; k <= kHi; k++) { const w = taper(k * fs / L, plan.stimulusBandHz, plan.validBandHz); vs += 2 * sigma2[k] * w * w; }
     const meanVar = vs / (L * L);
     const irPeakToNoiseDb = meanVar > 0 ? db20(tm.peakAbs / Math.sqrt(meanVar / B)) : 300;
-    const validLags = [...lagPerBlock].filter(Number.isFinite);
-    const spread = validLags.length >= 2 ? Math.max(...validLags) - Math.min(...validLags) : null;   // E-37a v1.129: < 2 timeable blocks → none
+    const spread = lagSpreadOf(lagPerBlock);
     const caps = [];
     if (spread !== null && spread > (ch.kind === 'sub' ? 2 : 0.5)) caps.push('ok');
     if (Math.abs(eps) > 100e-6 || Math.abs(epsRes) > 0.1e-6) caps.push('ok');
@@ -669,6 +668,11 @@ export function periodRmsDbfs(period) {
 }
 
 export const BLOCK_LAG_MIN_PEAK_DB = 15;   // E-37a v1.129 (AE): the presence threshold of E-19 / E-70e
+/** E-37a v1.129: max − min over the timeable blocks; null with fewer than 2 (then no 'block-lag-step' and no grade cap) */
+export function lagSpreadOf(lags) {
+  const v = [...lags].filter(Number.isFinite);
+  return v.length >= 2 ? Math.max(...v) - Math.min(...v) : null;
+}
 
 /**
  * E-37a v1.129 (AE): the per-block lag for the display and the grade cap — the cross-correlation of each block H_cb with

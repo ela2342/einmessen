@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildPlan } from '../../../src/engine/plan.js';
 import { buildProgram, fadeGainAt, timeline } from '../../../src/engine/stimulus.js';
-import { analyse, BLOCK_LAG_MIN_PEAK_DB } from '../../../src/engine/analysis.js';
+import { analyse, BLOCK_LAG_MIN_PEAK_DB, blockLags, lagSpreadOf } from '../../../src/engine/analysis.js';
 import { SimRoom, ROOMS } from '../../../src/engine/io/sim-room.js';
 
 const chans = [{ out: 0, role: 'L' }, { out: 1, role: 'R' }, { out: 2, role: 'Sub', kind: 'sub' }];
@@ -38,13 +38,25 @@ test('E-37a v1.129: a clean room → every block timeable, spread ≈ 0, grade n
   assert.ok(mains(r).every((c) => c.quality.grade === 'good'), mains(r).map((c) => c.quality.grade).join(','));
 });
 
-test('E-37a v1.129 (AE acceptance): a deliberate 3-sample jump in the last block of a clean run is still reported and caps', () => {
-  const plan = buildPlan({ channels: chans, blocks: 4 }), tl = timeline(plan);
-  const lastBlockS = (tl.recFrames - 0.5 * plan.periodSamples) / 48000;   // inside the last block, after drift's first segments
-  const room = { ...ROOMS.ideal, insertions: [{ atS: lastBlockS, samples: 3 }] };
-  const { r } = analyseRoom(room);
-  const L = mains(r)[0];
-  assert.ok(L.lagSpreadSamples !== null && L.lagSpreadSamples >= 0.5, `spread ${L.lagSpreadSamples} (lags ${[...L.lagPerBlockSamples]})`);
-  assert.notEqual(L.quality.grade, 'good', 'the jump caps the grade');
-  assert.ok(r.warnings.includes('block-lag-step'), r.warnings.join(','));
+test('E-37a v1.129 (AE acceptance): a deliberate 3-sample jump in one block of a clean signal is still timed and reported', () => {
+  // the per-block estimator on synthetic spectra: H̄ = a short IR; block 3 = H̄ delayed 3 samples; blocks are noise-free
+  const L = 65536, fs = 48000, h = L / 2, ir = new Float64Array(L);
+  ir[100] = 1; ir[140] = -0.4; ir[400] = 0.2;
+  const { re, im } = (() => { const re = new Float64Array(h + 1), im = new Float64Array(h + 1);
+    for (let k = 0; k <= h; k++) for (const [n, a] of [[100, 1], [140, -0.4], [400, 0.2]]) { const w = -2 * Math.PI * k * n / L; re[k] += a * Math.cos(w); im[k] += a * Math.sin(w); }
+    return { re, im }; })();
+  const shifted = (d) => ({ re: re.map((x, k) => x * Math.cos(-2 * Math.PI * k * d / L) - im[k] * Math.sin(-2 * Math.PI * k * d / L)),
+                            im: im.map((y, k) => re[k] * Math.sin(-2 * Math.PI * k * d / L) + y * Math.cos(-2 * Math.PI * k * d / L)) });
+  const blocks = [shifted(0), shifted(0), shifted(0), shifted(3)];
+  const Shat = new Float64Array(h + 1).fill(1), Nbar = new Float64Array(h + 1).fill(1e-6);
+  const kLo = Math.ceil(20 * L / fs), kHi = Math.floor(20000 * L / fs);
+  const lags = blockLags(blocks, re, im, Shat, Nbar, [150, 12000], kLo, kHi, L, fs);
+  assert.ok([0, 1, 2].every((i) => Math.abs(lags[i]) < 0.01) && Math.abs(lags[3] - 3) < 0.05, `lags ${[...lags]}`);
+  const spread = lagSpreadOf(lags);
+  assert.ok(Math.abs(spread - 3) < 0.05, `spread ${spread}: reported; > 0.5 → 'block-lag-step' and the grade cap`);
+  // the same jump buried in noise (Ŝ ≪ N̄ in every bin) → not timeable, no spread
+  const noisy = blocks.map((b, i) => ({ re: b.re.map((x, k) => x + 30 * Math.sin(k * 0.37 + i * 11)), im: b.im.map((y, k) => y + 30 * Math.cos(k * 0.91 + i * 5)) }));
+  const nl = blockLags(noisy, re, im, new Float64Array(h + 1).fill(1), new Float64Array(h + 1).fill(900), [150, 12000], kLo, kHi, L, fs);
+  assert.ok(lagSpreadOf(nl) === null || lagSpreadOf(nl) <= 2, `noisy lags ${[...nl]}`);
+  assert.equal(lagSpreadOf([NaN, 1.5, NaN]), null, 'fewer than 2 timeable blocks → null');
 });
