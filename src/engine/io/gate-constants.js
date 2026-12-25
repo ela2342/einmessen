@@ -13,7 +13,7 @@ export const CAPTURE_CHUNK_FRAMES = 4096;   // 32 render quanta per message (E-1
 export const CAPTURE_LEAD_S = 0.3;
 export const CAPTURE_MIN_LEAD_S = 0.15;
 // E-94 v1.95 (AD §91): the coherent rule-(c) stops the engine may raise through adapter.tripCoherent (latched like a trip)
-export const COHERENT_TRIP_REASONS = Object.freeze(['position-much-louder', 'position-watch-failed']);   // AD §106 WS-A: a failed watch stops
+export const COHERENT_TRIP_REASONS = Object.freeze(['position-much-louder', 'position-watch-failed', 'checks-stalled']);   // AD §106 WS-A: a failed watch stops; E-70e v1.114: stalled checks stop
 // hotfix 3 (live 2026-12-24, D-062): the mic rules stay active this long after a program's scheduled end + fade — the
 // longest output → mic delay searched (1.5 s, E-19 / E-70c PRESENCE_MAX_LAG_S); after it the idle mic never trips
 export const WATCHDOG_IDLE_TAIL_S = 1.5;

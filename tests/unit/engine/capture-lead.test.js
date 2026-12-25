@@ -99,7 +99,7 @@ test('CL-1 (AD §41): an aborted measurement / ladder / room noise leaves no cap
   assert.equal(a.activeCaptureCount, 0, 'room-noise capture ended');
   // WebAudio: the worklet 'end' carries the capture id (never ends a newer capture)
   const wl = readFileSync(new URL('../../../src/engine/io/capture-worklet.js', import.meta.url), 'utf8');
-  assert.match(wl, /data\.id === this\.meas\.id/);
+  assert.match(wl, /data\.id === undefined \|\| data\.id === k/);   // several streams since 2026-12-25: each ended by its own id
   const ms = readFileSync(new URL('../../../src/engine/measure.js', import.meta.url), 'utf8');
   assert.match(ms.slice(ms.indexOf('const abort = '), ms.indexOf('const offErr')), /cap\?\.end\?\.\(\)/);
 });
