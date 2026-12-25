@@ -87,6 +87,7 @@ const SIM_OUTPUT_LABEL = 'Sim output (16 ch)';   // §19: a neutral sim output l
               predicted: null, predictedAverage: null, predictedMinusTarget: null, systemGroupDelayMedianMs: curve(1) },
     warnings: ['design-uses-unverified-take'],
     unverifiedTakes: { used: [{ measurementId: 'golden-m2', positionId: 'P2', reasons: ['single-block'] }], excluded: [] },   // D-047
+    overrides: [], inputOverrides: [],                                                                                         // D-064 (§16.3)
   });
 }
 

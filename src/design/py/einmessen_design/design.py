@@ -56,13 +56,25 @@ def filter_unverified(ms, params):
 
 
 def _iso_time(s):
-    """An ISO 8601 date-time as JS Date.parse accepts it (the engine writes toISOString(): ...T...Z)."""
-    from datetime import datetime
+    """An ISO 8601 date-time 'YYYY-MM-DDTHH:MM:SS[.fff][Z|±HH:MM]' (the engine writes toISOString()). Only the
+    stdlib `time` module (Pyodide-safe import list, test_design_units.Purity)."""
+    if not isinstance(s, str) or len(s) < 19:
+        return False
     try:
-        datetime.fromisoformat(s.replace("Z", "+00:00"))
-        return True
+        time.strptime(s[:19], "%Y-%m-%dT%H:%M:%S")
     except ValueError:
         return False
+    rest = s[19:]
+    if rest.startswith("."):
+        digits = len(rest) - len(rest[1:].lstrip("0123456789")) - 1
+        if digits < 1:
+            return False
+        rest = rest[1 + digits:]
+    if rest in ("", "Z"):
+        return True
+    if len(rest) == 6 and rest[0] in "+-" and rest[3] == ":" and (rest[1:3] + rest[4:]).isdigit():
+        return int(rest[1:3]) <= 23 and int(rest[4:]) <= 59
+    return False
 
 
 def _input_overrides(ms):

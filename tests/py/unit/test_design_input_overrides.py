@@ -63,5 +63,15 @@ class InputOverrides(unittest.TestCase):
                 ed.design(ms, self.p, c.cal())
 
 
+class IsoTime(unittest.TestCase):
+    def test_accepts_engine_times_refuses_others(self):
+        D = sys.modules["einmessen_design.design"]
+        for ok in ("2026-12-25T06:00:00.000Z", "2026-12-25T06:00:00Z", "2026-12-25T06:00:00", "2026-12-25T06:00:00.5+01:00"):
+            self.assertTrue(D._iso_time(ok), ok)
+        for bad in ("yesterday", "2026-12-25", "2026-13-25T06:00:00Z", "2026-12-25T06:00:00.Z", "2026-12-25T06:00:00+1:00",
+                    "2026-12-25T06:00:00 junk", None, 5):
+            self.assertFalse(D._iso_time(bad), bad)
+
+
 if __name__ == "__main__":
     unittest.main()
