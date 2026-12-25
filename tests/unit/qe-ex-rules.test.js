@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+const RETIRED_TIMERS = 'RETIRED (owner 2026-12-25: the live TF 10-min stop, the 120 s Extend, the 10-min sequence lapse and the 30-min ladder staleness are deleted) — kept as todo until the removal lands, then deleted';
 
 const UI = fileURLToPath(new URL('../../src/ui/', import.meta.url));
 const files = (d) => readdirSync(d).flatMap((n) => { const p = join(d, n); return statSync(p).isDirectory() ? files(p) : n.endsWith('.js') ? [p] : []; });
@@ -25,7 +26,7 @@ function body(src, name) {
   return null;
 }
 
-test('EX-1 (static): engine extend() is called only inside services/livetf.js extendFromButton', () => {
+test('EX-1 (static): engine extend() is called only inside services/livetf.js extendFromButton', { todo: RETIRED_TIMERS }, () => {
   for (const { name, src } of SRC) {
     const s = stripComments(src);
     const calls = [...s.matchAll(/\.extend\s*\(/g)].length;
@@ -39,7 +40,7 @@ test('EX-1 (static): engine extend() is called only inside services/livetf.js ex
   }
 });
 
-test('EX-2 (static): keepAlive() only in extendFromButton/userAction; userAction only from the control setters', () => {
+test('EX-2 (static): keepAlive() only in extendFromButton/userAction; userAction only from the control setters', { todo: RETIRED_TIMERS }, () => {
   const s = stripComments(SRC.find((f) => f.name === join('services', 'livetf.js')).src);
   for (const { name, src } of SRC) if (name !== join('services', 'livetf.js')) assert.doesNotMatch(stripComments(src), /keepAlive\s*\(/, `${name}: keepAlive outside the service`);
   const total = [...s.matchAll(/keepAlive\s*\(/g)].length;
@@ -52,7 +53,7 @@ test('EX-2 (static): keepAlive() only in extendFromButton/userAction; userAction
   for (const f of uaCallers) assert.ok(body(s, f) && /userAction\s*\(\s*\)/.test(body(s, f)), `${f} counts as a deliberate action`);
 });
 
-test('EX-1/EX-2 (static): in the views every live-TF action runs from an onClick/onChange handler, never from timers, effects, hover/scroll/key handlers', () => {
+test('EX-1/EX-2 (static): in the views every live-TF action runs from an onClick/onChange handler, never from timers, effects, hover/scroll/key handlers', { todo: RETIRED_TIMERS }, () => {
   let n = 0;
   for (const { name, src } of SRC) {
     if (name === join('services', 'livetf.js')) continue;

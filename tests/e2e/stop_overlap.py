@@ -237,7 +237,8 @@ def main():
             page.wait_for_timeout(1200)
             inspect(page, "live TF", w)
             page.wait_for_timeout(1500)
-            page.get_by_test_id("live-extend").click()               # live TF incl. extend (UX gate)
+            if page.get_by_test_id("live-extend").count():           # owner 2026-12-25: Extend retired; only while it still exists
+                page.get_by_test_id("live-extend").click()           # live TF incl. extend (UX gate)
             page.wait_for_timeout(400)
             inspect(page, "live TF after +120 s", w)
             stop_output(page, "live TF", w)

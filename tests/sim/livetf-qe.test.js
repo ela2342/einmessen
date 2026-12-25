@@ -12,6 +12,7 @@ import { buildPlan } from '../../src/engine/plan.js';
 import { armQe } from '../lib/topology.js';
 import { attestedGovernor } from '../lib/attest.js';
 import { RAMP_ROOM } from '../unit/engine/_ladder.js';
+const RETIRED_TIMERS = 'RETIRED (owner 2026-12-25: the live TF 10-min stop, the 120 s Extend, the 10-min sequence lapse and the 30-min ladder staleness are deleted) — kept as todo until the removal lands, then deleted';
 
 const opened = [];
 after(async () => { for (const a of opened) { try { a.stopAll(); await a.close(); } catch { /* closed */ } } });
@@ -81,7 +82,7 @@ test('QE #1: three chunks (two Extends) form ONE periodic signal: y[n] = y[n+L] 
   } finally { s.stop(); }
 });
 
-test('QE #4: Extend needs a user action; no activation → refused, the running chunk is unaffected and still ends on time', async () => {
+test('QE #4: Extend needs a user action; no activation → refused, the running chunk is unaffected and still ends on time', { todo: RETIRED_TIMERS }, async () => {
   const { a, ladder, setActive } = await sim();
   const s = startLiveTf({ adapter: a, ladder, out: 0, levelDbfsRms: LV, durationS: 4 });
   try {
@@ -99,7 +100,7 @@ test('QE #4: Extend needs a user action; no activation → refused, the running 
   assert.equal(ev.reason, 'ended'); assert.equal(s2.status.chunks.length, 1);
 });
 
-test('CC-4: Extends can never schedule the stop more than 120 s ahead; the cap is cumulative over chains', async () => {
+test('CC-4: Extends can never schedule the stop more than 120 s ahead; the cap is cumulative over chains', { todo: RETIRED_TIMERS }, async () => {
   const { a, ladder } = await sim({ speed: 1 });                      // real time: "now" stays ≈ the start
   const s = startLiveTf({ adapter: a, ladder, out: 0, levelDbfsRms: LV, durationS: 60 });
   try {
@@ -129,7 +130,7 @@ test('QE #2: stop() cancels a pre-scheduled chunk; Extend after stop → live-tf
   assert.equal(s.status.running, false); assert.equal(s.status.reason, 'user');
 });
 
-test('QE #3: Extend re-checks the ladder age: 29:59 ok, 30:01 → ladder-stale (nothing added)', async () => {
+test('QE #3: Extend re-checks the ladder age: 29:59 ok, 30:01 → ladder-stale (nothing added)', { todo: RETIRED_TIMERS }, async () => {
   let now = Date.now();
   _setLadderClock(() => now);
   try {
