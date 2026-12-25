@@ -209,7 +209,7 @@ export function createVerifyService({ store, audio, getEngine, design, db, toast
       if (m.status === 'aborted') {
         const ss = safetyStop && safetyStop.ctl === myCtl ? safetyStop : null; safetyStop = null;
         const code = ss ? ss.code : (m.analysis?.errors?.[0] && m.analysis.errors[0] !== 'aborted' ? m.analysis.errors[0] : 'aborted');
-        setV((v) => ({ ...v, phase: 'idle', error: { code, text: code === 'aborted' ? 'Stopped — nothing saved.' : `${measurementCodeText(code)} Nothing was saved.` } }));
+        setV((v) => ({ ...v, phase: 'idle', error: { code, text: code === 'aborted' ? 'Stopped — nothing saved.' : `Stopped, nothing was saved. ${measurementCodeText(code)}` } }));
         return { ok: false };
       }
       m.id = newId();

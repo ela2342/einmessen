@@ -105,5 +105,5 @@ test('BUG-114: a safety stop during the verify measurement names its reason (not
   const v = store.get().verify;
   assert.equal(v.phase, 'idle');
   assert.equal(v.error.code, 'checks-stalled');
-  assert.match(v.error.text, /safety checks during playback stopped keeping up.*Nothing was saved\./);
+  assert.match(v.error.text, /^Stopped, nothing was saved\. The safety checks during playback stopped keeping up, .* then repeat\.$/);
 });
