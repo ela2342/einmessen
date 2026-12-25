@@ -2,6 +2,7 @@
 // Esc/STOP in countdown/playing/analysing discards the run (nothing saved). In review Esc never discards. Redo → idle on
 // the same position, nothing auto-starts. Measurements are persisted only after the output has ended (architecture §1.8).
 
+import { plannedPreambleS, runWindow, rearmFromProgress } from './run-window.js';   // BUG-108
 import { setIn } from '../state/store.js';
 import { safetyCodeText } from './audio.js';
 import { legacyDriverId } from '../state/topology.js';
@@ -269,8 +270,11 @@ export function createMeasureService({ store, audio, db, toast, getEngine, getLa
     const tl = eng.timeline(plan), s = get().session;
     const playS = tl.playFrames / plan.sampleRate, recS = tl.recFrames / plan.sampleRate;
     if (!client) client = eng.createEngineClient({ mode: typeof Worker === 'function' ? 'worker' : 'inline' });
+    // BUG-108: the backstop covers the engine's strictRamp preamble (planned by its own rule; re-armed from its first progress)
+    const preS = plannedPreambleS(eng, { adapter: audio.adapter.raw, ladder, plan });
+    let rearmed = false;
     const handle = audio.beginExternal({ kind: 'measure', label: `Measure ${positionId}`, outs: plan.channels.map((c) => c.out),
-      levelDbfs: plan.levelDbfsRms, durationS: recS, outputEndsS: 0.3 + tl.preroll / plan.sampleRate + playS }, () => ctl.abort());
+      levelDbfs: plan.levelDbfsRms, ...runWindow(tl, plan.sampleRate, preS) }, () => ctl.abort());
     if (run && run.ctl === ctl) run.handle = handle;
     setMeasure((m) => ({ ...m, phase: 'playing', progress: { elapsedS: 0, totalS: recS, playS, blocks: plan.blocks, M: plan.hadamardOrder, segS: tl.segSamples / plan.sampleRate, prerollS: tl.preroll / plan.sampleRate } }));
     let m;
@@ -291,6 +295,7 @@ export function createMeasureService({ store, audio, db, toast, getEngine, getLa
             return;
           }
           if (p.type === 'done') return;
+          if (p.phase === 'playing' && !rearmed) { rearmed = true; const w = rearmFromProgress(p, tl, plan.sampleRate, preS); if (w && handle.active()) handle.extendTo(w.outputEndsS, w.durationS); }
           if (p.phase === 'playing') setMeasure((x) => ({ ...x, progress: { ...x.progress, elapsedS: p.elapsedS, totalS: p.totalS } }));
           if (p.phase === 'analysing') { if (handle.active()) handle.end(); setMeasure((x) => (x.phase === 'analysing' ? x : { ...x, phase: 'analysing' })); }
         } });
