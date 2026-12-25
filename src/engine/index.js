@@ -29,6 +29,7 @@ export { SafetyGovernor, programFromPlan, pinkProgram, liveTfProgram, MAX_DURATI
          RAMP_FLOOR_DBFS, RAMP_RATE_DB_PER_S, strictPreambleS, envelopeDbAt } from './io/adapter.js';
 export { startLiveTf, LIVE_TF_INACTIVITY_MS, LIVE_TF_WARNING_MS, liveIdleFromSearch } from './livetf.js';
 export { TF_AVERAGING, TF_DEFAULT_AVERAGING, TF_COHERENCE_LABEL, TF_ETC_WINDOWS, liveSmoothingOct } from './live/tf.js';
+export { SLM_WEIGHTINGS, SLM_BAND_TEXT } from './live/slm.js';   // E-61d: the UI offers Z wide only if the engine has it
 // createSafetyPolicy is deliberately NOT exported (AD SP-1): tests import io/safety-policy.js. D-058: no unlock path.
 export { STRICT_POLICY, loadSafetyPolicy, outputLabelAllowed, isDeployablePolicy } from './io/safety-policy.js';
 export { GATE_HEARTBEAT_MS, GATE_TRIP_MS, GATE_FADE_MS } from './io/gate-constants.js';
