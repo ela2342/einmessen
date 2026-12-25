@@ -23,7 +23,7 @@ const policy = createSafetyPolicy({ capDbfsRms: -20, chainAttestationUrl: 'go.js
 function rig() {
   let t = 1_000_000, file = null, n = 0;
   const go = (o = {}) => { file = { source: 'chain-check', verdict: 'GO', snapshotSha: 's'.repeat(64), takenAt: new Date(t).toISOString(), referenceSha: REF, nonce: `n${++n}`, mode: 'full', ...o }; };
-  const g = new SafetyGovernor({ policy, clock: () => t, attestationFetch: async () => (file ? structuredClone(file) : null), followUpMs: 50 });
+  const g = new SafetyGovernor({ policy, clock: () => t, attestationFetch: async () => (file ? structuredClone(file) : null) });
   g.arm('k', { topology: simpleTopology() });
   return { g, go, setFile: (f) => { file = f; }, tick: (ms) => { t += ms; } };
 }
@@ -32,10 +32,11 @@ const code = (fn) => { try { fn(); return 'ok'; } catch (e) { return e.code; } }
 const opened = [];
 after(async () => { for (const a of opened) await a.close(); });
 
-test('strict profile: attestation above −35; the GO file URL and the reference sha are policy constants', () => {
+test('strict profile: attestation above −35; no rig chain data in the policy (D-068: it comes from the local output profile)', () => {
   assert.equal(STRICT_POLICY.attestationAboveDbfsRms, -35);
-  assert.equal(STRICT_POLICY.chainAttestationUrl, 'tests/live/out/chain-go.json');
-  assert.match(STRICT_POLICY.chainReferenceSha, /^[0-9a-f]{64}$/);
+  assert.equal(STRICT_POLICY.chainAttestationUrl, null);
+  assert.equal(STRICT_POLICY.chainReferenceSha, null);
+  assert.equal(STRICT_POLICY.chainReferenceGainDbByOut, null);
   assert.equal(createSafetyPolicy({ capDbfsRms: -30 }).chainAttestationUrl, null, 'test policies: no file unless given');
 });
 
@@ -91,38 +92,6 @@ test('AT-3: an Extend above −35 needs a fresh attestation too', async () => {
   assert.equal(g.check(B, { ...CTX, continuation: { prev: A } }).chainAttestation.source, 'operator');
 });
 
-test('CW-2: while a chain-check-attested program plays, a NO-GO (or a stale / missing file) stops it with chain-attestation-lost; operator programs are not followed up', async () => {
-  for (const lose of [(r) => r.go({ verdict: 'NO-GO' }), (r) => r.setFile(null), (r) => r.tick(31000)]) {
-    const r = rig();
-    const a = createSimAdapter({ room: QUIET30, speed: 20, governor: r.g }); opened.push(a);
-    await a.open(); r.g.arm(a.deviceKey(), { topology: simpleTopology() });
-    const lad = await ladder30(a, r);
-    const errs = []; a.on('error', (e) => errs.push(e.code));
-    r.go(); await r.g.pullChainAttestation();
-    const pb = a.play(pinkProgram({ out: 0, levelDbfsRms: -30, durationS: 30 }), { ladder: lad });   // ≈ 2.8 s real at speed 20
-    await new Promise((res) => setTimeout(res, 120));
-    assert.deepEqual(errs, [], 'GO still valid: keeps playing');
-    lose(r);
-    const t0 = Date.now(); while (!errs.includes('chain-attestation-lost') && Date.now() - t0 < 2000) await new Promise((res) => setTimeout(res, 20));
-    assert.ok(errs.includes('chain-attestation-lost'), `errors ${errs}`);
-    assert.equal(await pb.done, 'stopped');
-    await a.close();
-  }
-  // an operator-attested program has no follow-up: a NO-GO file changes nothing
-  const r = rig();
-  const a = createSimAdapter({ room: QUIET30, speed: 20, governor: r.g }); opened.push(a);
-  await a.open(); r.g.arm(a.deviceKey(), { topology: simpleTopology() });
-  const lad = await ladder30(a, r);
-  const errs = []; a.on('error', (e) => errs.push(e.code));
-  r.g.attestChain({ source: 'operator', verdict: 'GO' }); r.go({ verdict: 'NO-GO' });   // qe-allow-operator-attest: engine unit test of the operator GO rules (sim/governor only)
-  const evs = []; a.on('playing', (e) => evs.push(e));
-  const pb = a.play(pinkProgram({ out: 0, levelDbfsRms: -30, durationS: 30 }), { ladder: lad });
-  assert.equal(evs[0].chainAttestation.source, 'operator', 'the playing event carries the attestation');
-  await new Promise((res) => setTimeout(res, 300));
-  assert.deepEqual(errs, []);
-  pb.stop(); await pb.done;
-});
-
 test('E90-1: the gate trips above the checked program peak + 1 dB (and never passes > −3 dBFS)', () => {
   const p = loud(-35), pk = programPeak({ buffers: p.buffers });
   let raw = 0; for (const v of p.buffers.get(0)) raw = Math.max(raw, Math.abs(v));
@@ -158,7 +127,7 @@ test('E90-1 end to end (QE hook brokenGraphGainDb): a −50 program on a broken 
   assert.equal(a.governor.armed, false);
 });
 
-test('architecture §3.1 (AE SG-8): a NO-GO file naming chain-routing-not-diagonal → no start; the reason is surfaced (message + details.reasons), also on a follow-up loss', async () => {
+test('architecture §3.1 (AE SG-8): a NO-GO file naming chain-routing-not-diagonal → no start; the reason is surfaced (message + details.reasons)', async () => {
   const { SAFETY_ERROR_CODES } = await import('../../../src/contracts/safety.js');
   assert.ok(SAFETY_ERROR_CODES['chain-routing-not-diagonal']);
   const r = rig();
@@ -169,7 +138,7 @@ test('architecture §3.1 (AE SG-8): a NO-GO file naming chain-routing-not-diagon
   assert.throws(() => r2.g.check(loud(-30), CTX), (e) => e.details.reasons.length === 1, 'only well-formed codes are surfaced');
 });
 
-test('AD §57 NG-5 (iii)/(iv) + NG-3/NG-4: a NO-GO file refuses the start and stops a playing program at the follow-up; GO-shaped extra fields change nothing; codes mapped (unknown → generic) with takenAt/age', async () => {
+test('AD §57 NG-5 (iii)/(iv) + NG-3/NG-4: a NO-GO file refuses the start (no follow-up: owner 2026-12-25); GO-shaped extra fields change nothing; codes mapped (unknown → generic) with takenAt/age', async () => {
   const { noGoInfo, CHAIN_NOGO_CODES } = await import('../../../src/engine/io/adapter.js');
   const { SAFETY_ERROR_CODES } = await import('../../../src/contracts/safety.js');
   for (const c of [...CHAIN_NOGO_CODES, 'chain-nogo-unknown']) assert.ok(SAFETY_ERROR_CODES[c], c);
@@ -183,20 +152,6 @@ test('AD §57 NG-5 (iii)/(iv) + NG-3/NG-4: a NO-GO file refuses the start and st
   const r2 = rig(); r2.setFile(nogo({ nonce: 'n1', referenceSha: 'a'.repeat(64), mode: 'full', chainGainDbByOut: { 0: 1 }, snapshotSha: 's'.repeat(64) }));
   assert.equal((await r2.g.pullChainAttestation()).ok, false);
   assert.throws(() => r2.g.check(loud(-30), CTX), (e) => e.code === 'chain-attestation-required');
-  // (iii) follow-up: a playing attested program is stopped when the file turns into a NO-GO
-  const r3 = rig();
-  const a = createSimAdapter({ room: QUIET30, speed: 20, governor: r3.g }); opened.push(a);
-  await a.open(); r3.g.arm(a.deviceKey(), { topology: simpleTopology() });
-  const lad = await ladder30(a, r3);
-  const errs = []; a.on('error', (e) => errs.push(e));
-  r3.go(); await r3.g.pullChainAttestation();
-  const pb = a.play(pinkProgram({ out: 0, levelDbfsRms: -30, durationS: 30 }), { ladder: lad });
-  await new Promise((res) => setTimeout(res, 120));
-  r3.setFile(nogo({ reasons: ['chain-not-stopped'] }));
-  const t0 = Date.now(); while (!errs.some((e) => e.code === 'chain-attestation-lost') && Date.now() - t0 < 2000) await new Promise((res) => setTimeout(res, 20));
-  const lost = errs.find((e) => e.code === 'chain-attestation-lost');
-  assert.ok(lost, 'stopped by the follow-up'); assert.deepEqual(lost.reasons, ['chain-not-stopped']);
-  assert.equal(await pb.done, 'stopped');
   // NG-3: unknown / empty → generic (still NO-GO); NG-4: takenAt missing → null age
   assert.deepEqual([...noGoInfo({ verdict: 'NO-GO', reasons: ['made-up'] }).codes], ['chain-nogo-unknown']);
   assert.deepEqual([...noGoInfo({ verdict: 'NO-GO', reasons: [] }).codes], ['chain-nogo-unknown']);

@@ -62,7 +62,7 @@ export function startLiveTf({ adapter, ladder, out, levelDbfsRms, stimulusHpHz =
     if (nowF < rampEnd || c.startFrame + c.durationFrames - nowF > LIVE_TF_CONTINUE_LEAD_S * fs) return;
     try { continueNow(); }
     catch (e) { finish('error', `the live TF could not continue: ${e?.message ?? e}`); }
-  }, 250);
+  }, 100);
   autoTimer.unref?.();
   const track = (pb) => pb.done.then((how) => {
     if (how === 'continued' || stopped) return;

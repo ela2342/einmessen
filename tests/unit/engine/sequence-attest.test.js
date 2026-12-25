@@ -1,9 +1,9 @@
 // team-lead GOAL (AD §85 N1/N3/N4): ONE operator attestation for the Main L sequence — the ladder, then the measurement on
 // the same outputs; not consumed by a start; cleared by STOP, disarm, refusals/failures, a device/topology/output change,
-// the operator's amp-gain statement, or 10 min. Engine unit test of the operator path (sim/governor only).
+// or the operator's amp-gain statement — no time lapse (owner 2026-12-25: it lasts the session). Engine unit test of the operator path (sim/governor only).
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { SafetyGovernor, pinkProgram, SEQUENCE_ATTEST_MS } from '../../../src/engine/io/adapter.js';
+import { SafetyGovernor, pinkProgram } from '../../../src/engine/io/adapter.js';
 import { createSafetyPolicy } from '../../../src/engine/io/safety-policy.js';
 import { simpleTopology } from '../../../src/engine/io/topology-guard.js';
 import { createSimAdapter } from '../../../src/engine/io/sim.js';
@@ -25,10 +25,10 @@ test('sequence attestation: covers several starts above −35 on its outputs; sc
   g.attestChain({ source: 'operator', verdict: 'GO', scope: { outs: [0] } });   // qe-allow-operator-attest: engine unit test of the sequence attestation (governor only)
   assert.equal(code(g, -30), 'ok'); assert.equal(code(g, -25), 'ok'); assert.equal(code(g, -20), 'ok');
   const q = g.sequenceAttestation;
-  assert.deepEqual([...q.outs], [0]); assert.equal(q.expiresAt - q.at, SEQUENCE_ATTEST_MS); assert.ok(q.remainingS > 599);
-  tick(SEQUENCE_ATTEST_MS + 1);
-  assert.equal(code(g, -30), 'chain-attestation-required', '10 min');
-  assert.equal(g.sequenceAttestation, null);
+  assert.deepEqual([...q.outs], [0]); assert.ok(!('expiresAt' in q) && !('remainingS' in q), 'no lapse');
+  tick(3 * 60 * 60 * 1000);                                              // a 3-hour show
+  assert.equal(code(g, -30), 'ok', 'still valid after hours (owner 2026-12-25)');
+  g.clearChainAttestation('stop'); assert.equal(g.sequenceAttestation, null, 'STOP ends it');
   g.attestChain({ source: 'operator', verdict: 'GO' });   // qe-allow-operator-attest: the plain operator GO stays single-use
   assert.equal(code(g, -30), 'ok'); assert.equal(code(g, -30), 'chain-attestation-required');
 });

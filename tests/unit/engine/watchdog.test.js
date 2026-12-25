@@ -96,7 +96,7 @@ test('WD-1: no free numbers — multinoise without a handle, a number, null, a J
   await a.close();
 });
 
-test('WD-1: stale handles — another adapter, reopen, after a trip, 31 min old, HP/kind changed, outputs not covered; a quieter trim keeps it (AE v1.56), a louder level is refused', async () => {
+test('WD-1: stale handles — another adapter, reopen, after a trip, HP/kind changed (no age limit), outputs not covered; a quieter trim keeps it (AE v1.56), a louder level is refused', async () => {
   const mk = async () => { const a = createSimAdapter({ room: RAMP_ROOM, speed: 400 }); await a.open(); a.governor.arm(a.deviceKey(), { topology: simpleTopology() }); return a; };
   const a = await mk(), b = await mk();
   const h = await withLadder(a, [{ out: 0 }, { out: 1 }]);
@@ -110,7 +110,7 @@ test('WD-1: stale handles — another adapter, reopen, after a trip, 31 min old,
   assert.throws(() => a.play(plan([{ out: 0, stimulusHpHz: 500 }, { out: 1 }]), { ladder: h }), (e) => e.code === 'ladder-stale');
   assert.throws(() => a.play(plan([{ out: 0, kind: 'sub', role: 'Sub' }, { out: 1 }]), { ladder: h }), (e) => e.code === 'ladder-stale');
   const t = performance.now(); _setLadderClock(() => t + 31 * 60 * 1000);
-  try { assert.throws(() => a.play(plan([{ out: 0 }, { out: 1 }]), { ladder: h }), (e) => e.code === 'ladder-stale'); } finally { _setLadderClock(null); }
+  try { const p = a.play(plan([{ out: 0 }, { out: 1 }]), { ladder: h }); assert.ok(p, 'no age limit (owner 2026-12-25)'); a.stopAll(); await p.done; } finally { _setLadderClock(null); }
   const { ladderCheck } = await import('../../../src/engine/ladder.js');
   assert.deepEqual(ladderCheck(h, buildPlan({ channels: [{ out: 0 }, { out: 1 }] }), a), { ok: true });
   assert.deepEqual(ladderCheck(h, buildPlan({ channels: [{ out: 0, trimDb: -6 }, { out: 1 }] }), a), { ok: true });
