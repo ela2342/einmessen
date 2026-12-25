@@ -1807,15 +1807,19 @@ Critical and high defects block DoD.
 ## BUG-112: The output choice is limited to BlackHole; no other output can be chosen (2026-12-25)
 
 **Severity:** high (a violation of "einmessen is universal, no dependency on her setup"; with any other interface the tool is unusable)
-**Status:** open (gate: fixed before the next owner build; file:line follows from the architect's diagnosis)
-**Found in:** the output selection (UI and/or the strict policy's output label pattern; to be confirmed)
+**Status:** open (gate: fixed before the next owner build; diagnosed by the architect, below)
+**Found in:** `src/engine/io/safety-policy.js` (the strict policy) and its enforcement points (below)
 **Affects:** US-019, US-025 (no dependency on a concrete setup); BUG-079 (rig names in product code), arch 19.4 (device names out of code)
 **Found by:** the owner, live (via team-lead): "not allow me to choose any output but blackhole"
-**Owner:** worker-ui and/or worker-engine, after the architect's diagnosis (team lead assigns)
+**Owner:** worker-engine (the policy), the QE for the tests that encode the lock (team lead confirms)
 
 **Description:** the output selection offers or accepts only a BlackHole device. Likely cause: a device-name pattern in the strict safety policy or the UI that is her rig's virtual device (the BUG-079 pattern). Not yet diagnosed; the architect is diagnosing and will send file:line.
 
 **Expected:** any output device the browser offers can be chosen; any limits come from what the user declares about the output (levels, protection), never from a device name. Tests use synthetic device labels; a test must prove an arbitrary label is selectable.
+
+**Diagnosis (architect, read-only, on main `473cecf` and her live tree `4ae5c87`, same engine code):** `STRICT_POLICY` in `src/engine/io/safety-policy.js` hard-codes her rig: `:60` outputLabelPatterns (a fixed virtual-device label), `:61` requiredMaxChannelCount 16, `:58` channels [0, 1, 2], `:65` sampleRates [48000], `:83` a mic deny pattern for the same device name, `:72-80` her chain fingerprint, per-output gains and the attestation URL. Enforced at: `webaudio.js:144` (`open()` refuses 'output-not-allowed', which is what she sees); `webaudio.js:149-154` (the rate and the 16-channel check); `adapter.js:906-908` (the governor check); `adapter.js:410-417` `allowedOutputs()` (every output shown disabled, then `speakers.js:88`). The Setup dropdown (`setup.js:147-149`) lists every device, but opening any other one fails. The test doubles encode it too (`sim.js:56/58`, `mock-adapter.js:10/28/38`).
+
+**Fix direction (architect, for worker-engine):** drop the label and 16-channel lock and the fixed channels and rates from the policy. An unknown device then goes through the already-designed path: unknown chain gain gives SG-6 / start at most -50 dBFS, plus the ladder first, the black-box cap of -35, strictRamp and the watchdog. Her chain constants apply only when the open device matches the outputKey stored with them in her local profile data, and they move out of the code (BUG-079). Sim and mock get neutral labels. QE: tests asserting 'output-not-allowed' or 'channel-count' change. This reverses D-026 (the exact BlackHole label), so a decision is needed; it is a safety-policy change (the AD reviews the final hash, R10).
 
 ## BUG-113: The "Verify against REW..." button is in the UI although the owner rejected it (2026-12-25)
 
