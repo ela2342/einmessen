@@ -577,8 +577,20 @@ function ProtectionHp({ d, topo, commit, confirmHp }) {
 /**
  * SAFE-2 power data (BUG-069, AE E-90 v1.63, ux-spec §5.6): rated power (thermal Pe) and minimum impedance (Re), entered and
  * confirmed together in one deliberate step, bound to this output (IC-2/IC-4). A confirmed value only ever LOWERS what
- * may play (min(cap, L_max)), and only once the test rig's chain check supplies the output's chain gain.
+ * may play (min(cap, L_max)), and only with this output's chain gain, which the user enters next to it (owner 2026-12-25).
+ * The chain gain field: optional, no confirm button, no range warning, no dialog; agents never fill it.
  */
+/** ux-spec v1.166 §5.6 (owner): this output's chain gain, on the power-data row. A typed number counts at once. */
+function ChainGainField({ d, topo, commit }) {
+  const cur = T.chainGainOf(topo, d.out);
+  const [v, setV] = useState(cur ?? '');
+  useEffect(() => { setV(cur ?? ''); }, [cur]);
+  const put = (raw) => { const x = parseFloat(String(raw).replace(',', '.').replace('−', '-')); commit(T.setChainGain(topo, d.out, Number.isFinite(x) ? x : null)); };
+  return html`<span class="chain-gain"><label class="power-field" data-tip="ctl.chain-gain"><span class="dim small">Chain gain</span><span class="field numeric slim"><input type="text" inputmode="decimal" value=${v}
+      aria-label=${`Output ${d.out + 1} chain gain in dB`} data-testid=${`chain-gain-${d.out}`} onInput=${(e) => setV(e.target.value)} onChange=${(e) => put(e.target.value)} /><span class="unit">dB</span></span></label>
+    <span class="dim small chain-gain-hint" data-tip="ctl.chain-gain" tabindex="0">${T.CHAIN_GAIN_HINT}</span></span>`;
+}
+
 function PowerData({ d, topo, commit }) {
   const st = T.powerStatus(d);
   const [editing, setEditing] = useState(false);
@@ -586,10 +598,10 @@ function PowerData({ d, topo, commit }) {
   const [z, setZ] = useState(d.zMinOhm ?? '');
   const [err, setErr] = useState(null);
   const [askRemove, setAskRemove] = useState(false);
-  // architecture §3.1 (frozen): the engine's estimate from the approved reference chain gain (display/ceiling only; the governor guards)
+  // the engine's estimate from the power data and this output's entered chain gain (display/ceiling only; the governor guards)
   const gov = services.audio && services.audio.adapter && services.audio.adapter.governor;
   const est = gov && typeof gov.driverLimitEstimate === 'function' ? (() => { try { return gov.driverLimitEstimate(d.out); } catch { return null; } })() : null;
-  const referenceSet = !!(est && !est.refused && Number.isFinite(est.limitDbfs));   // { refused } = no reference / below floor
+  const referenceSet = !!(est && !est.refused && Number.isFinite(est.limitDbfs));   // { refused } = no chain gain / below floor
   const lMax = st.state === 'confirmed' && referenceSet ? est.limitDbfs : null;
   const cap = store.get().audio.governor?.capDbfs;
   const p = typeof pe === 'number' ? pe : NaN, zz = typeof z === 'number' ? z : NaN;
@@ -602,7 +614,7 @@ function PowerData({ d, topo, commit }) {
     catch (e) { setErr(e.code === 'confirmation-weak-output' ? 'Choose a specific output device to confirm (not the system default).' : e.message); }
   };
   const warnings = T.powerWarnings(editing ? { ...d, peMaxW: p, zMinOhm: zz } : d);
-  if (st.state === 'none' && !editing) return html`<span class="power-data"><${Button} kind="quiet small" tip="ctl.pe-max" testid=${`power-add-${d.name}`} onClick=${() => setEditing(true)}>+ power data</${Button}></span>`;
+  if (st.state === 'none' && !editing) return html`<span class="power-data"><${Button} kind="quiet small" tip="ctl.pe-max" testid=${`power-add-${d.name}`} onClick=${() => setEditing(true)}>+ power data</${Button}><${ChainGainField} d=${d} topo=${topo} commit=${commit} /></span>`;
   return html`<span class="power-data" data-testid=${`power-${d.name}`}>
     ${editing || st.state !== 'confirmed' ? html`<span class="power-edit">
       <label class="power-field" data-tip="ctl.pe-max"><span class="dim small">Rated power (Pe)</span><span class="field numeric slim"><input type="number" min="0.5" max="5000" step=${Number.isFinite(p) && p >= 10 ? 1 : 0.1} value=${pe} aria-label=${`${d.name} rated power (Pe)`}
@@ -612,9 +624,10 @@ function PowerData({ d, topo, commit }) {
       <${Button} kind="small" tip="term.power-limit" testid=${`power-confirm-${d.name}`} disabled=${why || false} onClick=${confirmPower}>Confirm power data</${Button}>
       ${editing ? html`<${Button} kind="quiet small" tip="ctl.pe-max" value="Closes the fields; nothing changes." onClick=${() => { setEditing(false); setPe(d.peMaxW ?? ''); setZ(d.zMinOhm ?? ''); setErr(null); }}>cancel</${Button}>` : null}
     </span>` : html`<${Button} kind="quiet small" tip="ctl.pe-max" testid=${`power-edit-${d.name}`} onClick=${() => setEditing(true)}>change</${Button}>`}
-    ${(editing || st.state !== 'confirmed') && !referenceSet ? html`<span class="small warn-text" data-testid=${`power-confirm-blocks-${d.name}`}>${T.POWER_CONFIRM_BLOCKS}</span>` : null}
+    <${ChainGainField} d=${d} topo=${topo} commit=${commit} />
+    ${(editing || st.state !== 'confirmed') && T.chainGainOf(topo, d.out) === null ? html`<span class="small warn-text" data-testid=${`power-confirm-blocks-${d.name}`}>${T.POWER_CONFIRM_BLOCKS}</span>` : null}
     <span class=${`small ${st.state === 'confirmed' ? 'ok-text' : st.state === 'none' ? 'dim' : 'warn-text'}`} data-tip="term.power-limit" tabindex="0" data-testid=${`power-state-${d.name}`}>${T.powerStateText(st, d)}</span>
-    ${st.state !== 'none' ? html`<span class=${`small ${st.state === 'confirmed' && lMax === null ? 'warn-text' : 'dim'}`} data-tip="term.power-limit" tabindex="0" data-testid=${`power-limit-${d.name}`}>${st.state === 'confirmed' && est && est.refused === 'driver-limit-below-floor' ? T.driverLimitText('driver-limit-below-floor', { driver: d.name }) : T.powerLimitText(lMax, st.state, { cap, driver: d.name })}</span>` : null}
+    ${st.state !== 'none' ? html`<span class=${`small ${st.state === 'confirmed' && lMax === null ? 'warn-text' : 'dim'}`} data-tip="term.power-limit" tabindex="0" data-testid=${`power-limit-${d.name}`}>${st.state === 'confirmed' && est && est.refused === 'driver-limit-below-floor' ? T.driverLimitText('driver-limit-below-floor', { driver: d.name }) : T.powerLimitText(lMax, st.state, { cap, driver: d.name, out: d.out })}</span>` : null}
     ${st.state !== 'none' && !askRemove ? html`<${Button} kind="quiet small" tip="term.power-limit" testid=${`power-remove-${d.name}`} onClick=${() => setAskRemove(true)}>Remove power data</${Button}>` : null}
     ${askRemove ? html`<span class="small" role="group" aria-label="Confirm removal" data-testid=${`power-remove-confirm-${d.name}`}>Removes ${d.name}'s rated power and impedance. It then plays with the level cap only.
       <${Button} kind="small danger" tip="term.power-limit" testid=${`power-remove-yes-${d.name}`} onClick=${() => { setAskRemove(false); setPe(''); setZ(''); setEditing(false); commit(T.setPowerData(topo, d.id, { peMaxW: null, zMinOhm: null }, null), `remove power data of ${d.name}`); }}>Remove power data</${Button}>

@@ -129,6 +129,7 @@ export class LiveCore {
       this.subs.set(id, { layer, inst, lastEmit: -Infinity });
     }
     else if (layer === 'rta') {
+      if (weighting === 'Zwide') throw Object.assign(new Error("rta: weighting 'Zwide' is for the SPL meter only (E-61d); use 'Z'"), { code: 'layer-unavailable' });
       const inst = new Rta({ fs: this.fs, bands, weighting: weighting ?? 'Z', averaging, peakHold });
       if (this.micCal) inst.setMicCal(this.micCal);
       this.subs.set(id, { layer, inst, lastEmit: -Infinity });

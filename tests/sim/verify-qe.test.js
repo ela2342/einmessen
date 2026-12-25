@@ -208,7 +208,7 @@ test('F-114: a feed output that is a topology driver output with a required HP â
   let c = 'ok';
   try { a.governor.setFeedMap({ 'in-M': 1 }); a.governor.arm(a.deviceKey(), { topology: bindTopology(twoWayQe(), a.outputIdentity()) });
         const p = programFromPlan(buildPlan({ kind: 'verify', channels: [{ out: 1, kind: 'main', inputId: 'in-M' }] }));
-        a.governor.check(p, { outputLabel: 'BlackHole 16ch', deviceKey: a.deviceKey(), maxOutChannels: 16, sampleRate: 48000 }); }
+        a.governor.check(p, { outputLabel: 'Example Interface 16ch', deviceKey: a.deviceKey(), maxOutChannels: 16, sampleRate: 48000 }); }
   catch (e) { c = e.code; }
   assert.ok(['feed-map-mismatch', 'feed-map-invalid'].includes(c), `feed to the tweeter's output: ${c}`);
 });

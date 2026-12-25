@@ -107,14 +107,14 @@ test('confirmedLevelProposal never plays a channel above its confirmed level (ro
 test('SAFE-2 (architecture §3.1): ladder refusals for power data map to the ux-spec §5.6 texts', async () => {
   const { ladderAbortText } = await import('../../../src/ui/services/ladder.js');
   const nameOf = () => 'Top L High';
-  assert.match(ladderAbortText({ code: 'driver-limit-unknown-gain', channel: 1 }, nameOf).text, /^✕ Doesn't play: Top L High has confirmed power data, but the approved reference chain gain isn't set yet\./);
+  assert.match(ladderAbortText({ code: 'driver-limit-unknown-gain', channel: 1 }, nameOf).text, /^✕ Doesn't play: Top L High has confirmed power data, but no chain gain is entered for output 2 \(how much your mixer, processor and amplifier raise it\), .* Two ways out: enter this output's chain gain in Setup → Speakers & routing, next to the power data; or press "Remove power data" for Top L High, /);
   assert.match(ladderAbortText({ code: 'driver-limit-below-floor', channel: 1 }, nameOf).text, /too much for Top L High\./);
 });
 
 test('ux-spec v1.84 §5.6: a ladder top lowered by the power limit says so per driver (rounded down)', async () => {
   const { ladderLimitedText } = await import('../../../src/ui/services/ladder.js');
   assert.equal(ladderLimitedText({ limitedBy: { code: 'driver-limit-estimate', limitDbfs: -27.25 } }, 'Top L High'),
-    'ⓘ Top L High went only up to −27.3 dBFS: its power limit (a quarter of its rated power, from the approved reference chain).');
+    'ⓘ Top L High went only up to −27.3 dBFS: its power limit (a quarter of its rated power, from your power data and this output\'s chain gain).');
   assert.equal(ladderLimitedText({}, 'x'), null);
 });
 

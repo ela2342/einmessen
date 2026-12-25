@@ -1,11 +1,13 @@
-// QE Q-POLICY / Q-PROV (test-plan §2.1; D-007, D-011, D-014, D-025/D-026; AD SP-1…SP-9).
+// QE Q-POLICY / Q-PROV (test-plan §2.1; D-007, D-011, D-014, D-068; AD SP-1…SP-9). D-068: no device-name or channel-count
+// rule any more; the device labels here are neutral fixtures (BUG-079: never the owner's device names).
 // Pure Node: SafetyGovernor.check() and the sim adapter only. No audio device, no WebAudio, nothing under local/.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { buildPlan, SafetyGovernor, programFromPlan, pinkProgram, STRICT_POLICY, outputLabelAllowed, isDeployablePolicy,
+import { buildPlan, SafetyGovernor, programFromPlan, pinkProgram, STRICT_POLICY, isDeployablePolicy,
          createAdapter } from '../../src/engine/index.js';
+import { MAX_OUTPUT_CHANNELS } from '../../src/engine/io/safety-policy.js';
 import * as engine from '../../src/engine/index.js';
 import { runLevelLadder } from '../../src/engine/ladder.js';
 import { createEngineClient } from '../../src/engine/client.js';
@@ -16,7 +18,7 @@ import { attestedGovernor } from '../lib/attest.js';
 import { RAMP_ROOM } from '../unit/engine/_ladder.js';
 
 const LOCAL = fileURLToPath(new URL('../../local/', import.meta.url));
-const CTX = { outputLabel: 'BlackHole 16ch', deviceKey: 'qe-dev', maxOutChannels: 16, sampleRate: 48000 };   // BUG-055: the rate is part of every check
+const CTX = { outputLabel: 'Example Interface 16ch', deviceKey: 'qe-dev', maxOutChannels: 16, sampleRate: 48000 };   // BUG-055: the rate is part of every check
 const CH3 = [{ out: 0, role: 'L', kind: 'main' }, { out: 1, role: 'R', kind: 'main' }, { out: 2, role: 'Sub', kind: 'sub' }];
 
 function armed(policy) { const g = new SafetyGovernor(policy ? { policy } : {}); armQe(g, CTX.deviceKey); return g; }
@@ -32,12 +34,14 @@ test('precondition: no owner unlock file exists, and no test creates one (D-014)
   assert.equal(existsSync(LOCAL + 'safety-unlock.json'), false, 'local/safety-unlock.json must not exist for autonomous tests');
 });
 
-test('strict default (D-056 step c): cap −20 dBFS RMS, attestation above −35, pink/multinoise, channels 1–3, BlackHole 16ch, 16 channels', () => {
+test('strict default (D-056 step c, D-068): cap −20 dBFS RMS, attestation above −35, pink/multinoise, every output up to 32, no device rule', () => {
   assert.equal(STRICT_POLICY.capDbfsRms, -20);
   assert.equal(STRICT_POLICY.attestationAboveDbfsRms, -35, 'above −35 every start needs a chain attestation');
-  assert.deepEqual([...STRICT_POLICY.channels].sort(), [0, 1, 2]);
+  assert.deepEqual([...STRICT_POLICY.channels].sort((a, b) => a - b), Array.from({ length: MAX_OUTPUT_CHANNELS }, (_, i) => i));
+  assert.equal(MAX_OUTPUT_CHANNELS, 32);
   assert.deepEqual([...STRICT_POLICY.signalTypes].sort(), ['multinoise', 'pink']);
-  assert.equal(STRICT_POLICY.requiredMaxChannelCount, 16);
+  assert.equal('requiredMaxChannelCount' in STRICT_POLICY, false, 'D-068: no channel-count rule');
+  assert.equal('outputLabelPatterns' in STRICT_POLICY, false, 'D-068: no device-name rule');
   assert.equal(isDeployablePolicy(STRICT_POLICY), true);
   const g = armed();
   assert.ok(g.check(programFromPlan(plan3()), CTX), 'the default engine program passes');
@@ -56,22 +60,21 @@ test('level: above the cap (−20) is rejected, never clamped (E-11); above −3
   assert.ok(ga.check(pinkProgram({ out: 0, levelDbfsRms: -20, durationS: 2 }), CTX), 'pink at the cap −20 with an attestation');
 });
 
-test('channels and signal types outside the policy are refused', () => {
-  rejects(() => armed().check(programFromPlan(buildPlan({ channels: [{ out: 3, role: 'X', kind: 'main' }] })), CTX),
-    ['channel-not-allowed', 'channels'], 'out 3 (channel 4)');
+test('channels and signal types outside the policy are refused; an output the device lacks is refused', () => {
+  rejects(() => armed().check(programFromPlan(buildPlan({ channels: [{ out: MAX_OUTPUT_CHANNELS, role: 'X', kind: 'main' }] })), { ...CTX, maxOutChannels: 64 }),
+    ['channel-not-allowed', 'channels'], `out ${MAX_OUTPUT_CHANNELS + 1} (beyond the policy's 32)`);
+  rejects(() => armed().check(programFromPlan(plan3()), { ...CTX, maxOutChannels: 2 }), 'channel-missing', 'out 3 (Sub) on a 2-output device');
   const p = programFromPlan(plan3()); p.signalType = 'sweep';
   rejects(() => armed().check(p, CTX), ['signal-not-allowed', 'provenance'], 'signalType sweep');
 });
 
-test('output device: exact label rule and 16 channels (D-026); no fallback', () => {
-  for (const l of ['BlackHole 16ch', 'BlackHole 16ch (Virtual)']) assert.equal(outputLabelAllowed(STRICT_POLICY, l), true, l);
-  for (const l of ['BlackHole 2ch', 'BlackHole 16ch + USBStreamer', 'Aggregate Device', 'BlackHole 16ch (sim)', 'MacBook Pro Speakers',
-                   'USBStreamer', '', ' BlackHole 16ch', 'BlackHole 16ch ', 'blackhole 16ch', 'CoreAudio Hauptgerät']) {
-    assert.equal(outputLabelAllowed(STRICT_POLICY, l), false, `label ${JSON.stringify(l)} must be refused`);
-  }
+test('D-068: any output device may be chosen, whatever its name or channel count (no fallback, no device rule)', () => {
   const prog = programFromPlan(plan3());
-  rejects(() => armed().check(prog, { ...CTX, outputLabel: 'BlackHole 2ch' }), 'output-not-allowed', 'BlackHole 2ch');
-  for (const n of [2, 8, 32]) rejects(() => armed().check(prog, { ...CTX, maxOutChannels: n }), 'channel-count', `maxOutChannels ${n}`);
+  for (const [label, n] of [['Example Interface 2ch', 3], ['Some USB Audio', 8], ['Example Virtual 16ch', 16], ['Aggregate Device', 32],
+                            ['Built-in Output', 3], ['', 3]]) {
+    const g = armed();
+    assert.ok(g.check(prog, { ...CTX, outputLabel: label, maxOutChannels: n }), `label ${JSON.stringify(label)} with ${n} outputs is not refused`);
+  }
 });
 
 test('arming: not armed / other device → refused', () => {
@@ -101,7 +104,7 @@ test('SP-1 / ?audio=live guard in Node: the WebAudio adapter is refused outright
 });
 
 test('D-058 SAFE-1: no unlock content is accepted any more, not even the formerly valid −30 — every text → unlock-invalid', () => {
-  for (const t of ['{"capDbfsRms": -30}', '{"capDbfsRms": -32}', '{"capDbfsRms": -35}', '{"capDbfsRms": -40}', '{"outputLabels": ["BlackHole 16ch"]}', '{"channels": [0, 1, 2]}', '{"capDbfsRms": -29.9}', '{"capDbfsRms": 0}',
+  for (const t of ['{"capDbfsRms": -30}', '{"capDbfsRms": -32}', '{"capDbfsRms": -35}', '{"capDbfsRms": -40}', '{"outputLabels": ["Example Interface 16ch"]}', '{"channels": [0, 1, 2]}', '{"capDbfsRms": -29.9}', '{"capDbfsRms": 0}',
                    '{"capDbfsRms": "loud"}', 'not json', '[]', '{}', '', '{"signalTypes": ["sine"]}', '{"channels": []}']) {
     let code = 'accepted', msg = '';
     try { parseSafetyUnlock(t); } catch (e) { code = e.code ?? e.name; msg = e.message; }
@@ -113,7 +116,8 @@ test('D-058 SAFE-1: no unlock content is accepted any more, not even the formerl
 });
 
 test('SP-2 provenance: hand-built or altered buffers are refused', () => {
-  for (const c of ['provenance', 'fade', 'level-above-cap', 'channel-count', 'output-not-allowed', 'policy-not-deployable']) assert.ok(c in SAFETY_ERROR_CODES, c);
+  for (const c of ['provenance', 'fade', 'level-above-cap', 'channel-missing', 'policy-not-deployable']) assert.ok(c in SAFETY_ERROR_CODES, c);
+  for (const c of ['channel-count', 'output-not-allowed']) assert.equal(c in SAFETY_ERROR_CODES, false, `D-068: '${c}' is gone`);
   const g = armed(), base = programFromPlan(plan3());
   const sine = new Float32Array(base.playFrames);
   for (let i = 0; i < sine.length; i++) sine[i] = 0.025 * Math.sin(2 * Math.PI * 1000 * i / 48000);   // ≈ −35 dBFS RMS

@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { audioModeFromSearch, adapterAllowed, LIVE_PAGE_PORT } from '../../../src/engine/io/audio-mode.js';
-import { STRICT_POLICY, LOOPBACK_POLICY, LOOPBACK_OUTPUT, LOOPBACK_INPUT, isDeployablePolicy, isLoopbackPolicy, outputLabelAllowed, micInputAllowed, loadSafetyPolicy } from '../../../src/engine/io/safety-policy.js';
+import { STRICT_POLICY, LOOPBACK_POLICY, LOOPBACK_OUTPUT, LOOPBACK_INPUT, isDeployablePolicy, isLoopbackPolicy, micInputAllowed, loadSafetyPolicy } from '../../../src/engine/io/safety-policy.js';
 import { ROOMS } from '../../../src/engine/io/sim-room.js';
 import { loopbackRoomFromSearch, loopbackRoomLabel, biquadOptions, tailIr } from '../../../src/engine/io/loopback-room.js';
 
@@ -27,10 +27,9 @@ test('the loopback policy: strict limits, test identity, never deployable; stric
   assert.equal(isDeployablePolicy(LOOPBACK_POLICY), false);
   assert.equal(isLoopbackPolicy(LOOPBACK_POLICY), true); assert.equal(isLoopbackPolicy(STRICT_POLICY), false);
   assert.equal(isLoopbackPolicy({ ...LOOPBACK_POLICY }), false, 'a copy is not the policy');
-  for (const k of ['capDbfsRms', 'attestationAboveDbfsRms', 'sampleRates', 'channels', 'signalTypes']) assert.deepEqual(LOOPBACK_POLICY[k], STRICT_POLICY[k], k);
-  assert.equal(outputLabelAllowed(LOOPBACK_POLICY, LOOPBACK_OUTPUT.label), true);
-  assert.equal(outputLabelAllowed(STRICT_POLICY, LOOPBACK_OUTPUT.label), false);
-  assert.equal(outputLabelAllowed(LOOPBACK_POLICY, `${LOOPBACK_OUTPUT.label} `), false);
+  for (const k of ['capDbfsRms', 'attestationAboveDbfsRms', 'sampleRates', 'signalTypes']) assert.deepEqual(LOOPBACK_POLICY[k], STRICT_POLICY[k], k);
+  assert.deepEqual([...LOOPBACK_POLICY.channels], [0, 1, 2], 'the simulated rooms model outputs 1–3');
+  assert.ok(!('outputLabelPatterns' in LOOPBACK_POLICY), 'D-068: no label rule; the adapter pins the loopback identities');
   assert.equal(micInputAllowed(LOOPBACK_POLICY, LOOPBACK_INPUT, LOOPBACK_OUTPUT), null);
 });
 

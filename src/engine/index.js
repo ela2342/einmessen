@@ -26,11 +26,12 @@ export { SafetyError } from './io/safety-error.js';
 /** D-056: before a SYNC start above the attestation level (live TF, preview, Extend): pull the chain-check GO file. */
 export const prepareChainAttestation = (adapter) => adapter.governor.pullChainAttestation();
 export { SafetyGovernor, programFromPlan, pinkProgram, liveTfProgram, MAX_DURATION_S,
-         RAMP_FLOOR_DBFS, RAMP_RATE_DB_PER_S, strictPreambleS, envelopeDbAt } from './io/adapter.js';
-export { startLiveTf, LIVE_TF_INACTIVITY_MS, LIVE_TF_WARNING_MS, liveIdleFromSearch } from './livetf.js';
+         RAMP_FLOOR_DBFS, RAMP_RATE_DB_PER_S, strictPreambleS, envelopeDbAt, MAX_TOTAL_S } from './io/adapter.js';
+export { startLiveTf, LIVE_TF_CONTINUE_LEAD_S, LIVE_TF_FIRST_CHUNK_MIN_S } from './livetf.js';
 export { TF_AVERAGING, TF_DEFAULT_AVERAGING, TF_COHERENCE_LABEL, TF_ETC_WINDOWS, liveSmoothingOct } from './live/tf.js';
+export { SLM_WEIGHTINGS, SLM_BAND_TEXT } from './live/slm.js';   // E-61d: the UI offers Z wide only if the engine has it
 // createSafetyPolicy is deliberately NOT exported (AD SP-1): tests import io/safety-policy.js. D-058: no unlock path.
-export { STRICT_POLICY, loadSafetyPolicy, outputLabelAllowed, isDeployablePolicy } from './io/safety-policy.js';
+export { STRICT_POLICY, loadSafetyPolicy, isDeployablePolicy, MAX_OUTPUT_CHANNELS } from './io/safety-policy.js';
 export { GATE_HEARTBEAT_MS, GATE_TRIP_MS, GATE_FADE_MS } from './io/gate-constants.js';
 export { ROOMS as SIM_ROOMS } from './io/sim-room.js';
 export { runMeasurement } from './measure.js';
@@ -43,7 +44,7 @@ export const preview = Object.freeze({
   render: ({ design, topology, source, sampleRate, capDbfsRms }) => previewRender({ design, topology, source, sampleRate, capDbfsRms }),
   play: previewPlay, toWav: previewToWav, sourceLevelRule: previewSourceLevelRule,
 });
-export { runLevelLadder, acousticReferenceProposal, ladderSummary, isLadderHandle, ladderCheck, LADDER_STEPS_DBFS, LADDER_MAX_AGE_MS, PRE_LADDER_MAX_DBFS,
+export { runLevelLadder, acousticReferenceProposal, ladderSummary, ladderDetectableAt, isLadderHandle, ladderCheck, LADDER_STEPS_DBFS, PRE_LADDER_MAX_DBFS,
          ladderDurationS, plannedPreamble, LADDER_TOP_DBFS, LADDER_PRE_HOLD_S, LADDER_HOLD_S, LADDER_STEP_S, LADDER_GAP_S, LADDER_AMBIENT_S } from './ladder.js';
 export { WATCHDOG_PEAK_DBFS, WATCHDOG_RMS_ABS_DBFS, WATCHDOG_EXPECTED_MARGIN_DB, WATCHDOG_WINDOW_S, WATCHDOG_LOST_S } from './io/watchdog.js';
 export { createLive } from './live/client.js';

@@ -18,7 +18,7 @@ import { SAFETY_ERROR_CODES } from '../../../src/contracts/safety.js';
 import { withLadder, RAMP_ROOM, quietRoom } from './_ladder.js';   // E-90: RAMP_ROOM ramps to −35 (no +30 dB early stop below it)
 
 const fs = 48000, F = 2400;
-const CTX = { outputLabel: 'BlackHole 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: fs };
+const CTX = { outputLabel: 'Example Interface 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: fs };
 const chans3 = [{ out: 0, role: 'L' }, { out: 1, role: 'R' }, { out: 2, role: 'Sub', kind: 'sub' }];
 const opened = [];
 after(async () => { for (const a of opened) await a.close(); });
