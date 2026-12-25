@@ -79,6 +79,7 @@ export function createSimAdapter(opts = {}) {
     if (spec.mode === 'const') wd.expect(spec.dbfs); else wd.expectEnvelope(spec);
     if (chain.ladderStep) wd.suspendRelative(true);                       // EE-1
     wd.setTightening(governor.micTighteningDb ?? 0);                      // E-93 MP-2: the session's (a)/(b) tightening
+    if (Number.isFinite(governor.micRmsAbsLimitDbfs)) wd.setRmsAbsLimit(governor.micRmsAbsLimitDbfs);   // E-93 v1.111 BS-1
     // cheap mic estimate per quantum (no room convolution, so it never stalls the event loop like a full render would):
     // Σ_pb Σ_out buffer · channel gain · gain(pb) + room-noise power; loudStep multiplies it from atS on
     let q = 0;

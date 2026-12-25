@@ -300,6 +300,7 @@ export function createWebAudioAdapter(opts = {}) {
       // E-70e EE-1: a LADDER program (engine-issued step handle) starts with rule (c) suspended; the ladder re-enables it
       if (ladderStepInfo(ladder)) gate.port.postMessage({ type: 'relative', suspended: true });
       gate.port.postMessage({ type: 'tighten', db: governor.micTighteningDb ?? 0 });   // E-93 MP-2: the session's (a)/(b) tightening
+      if (Number.isFinite(governor.micRmsAbsLimitDbfs)) gate.port.postMessage({ type: 'rms-abs-limit', dbfs: governor.micRmsAbsLimitDbfs });   // BS-1
       const pub = scheduleChunk(program, t0, null, ladder);
       emit('state', 'playing');
       return pub;

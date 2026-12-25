@@ -16,6 +16,7 @@
 // then checked on the regenerated values (fade exactly 50 ms, sliding-window RMS, crest-limited peak).
 
 import { SafetyError } from './safety-error.js';
+import { WATCHDOG_RMS_ABS_DBFS } from './watchdog.js';
 import { STRICT_POLICY, isPolicy, outputLabelAllowed } from './safety-policy.js';
 import { buildProgram, channelStimulus, periodicPinkUnit } from '../stimulus.js';
 import { signalShapeIssues, crestDb, CREST_MIN_DB, CREST_MAX_DB } from './signal-shape.js';
@@ -367,6 +368,7 @@ export class SafetyGovernor {
   #policy; #armedKey = null; #listeners = new Set(); #log = []; #issued = new WeakSet();
   #identityFn = null; #armedIdentity = null;
   #micTightenDb = 0;   // E-93 (AE v1.90, AD MP-2/MP-3): the session's watchdog (a)/(b) tightening, set by the ladder's mic check, only up
+  #micRmsFloorDbfs = null;   // E-93 v1.111 (AD §111 BS-1): the SPL-derived (b) floor for this audio session, only down
   // IC-2/IC-4: #identityFn = the adapter's output identity { deviceId, label } (never caller data)
   #topo = null; #topoHash = null; #minHp = null; #busy = new Set(); #feedMap = null;   // RT-1: private frozen topology + per-output minimum HP
   #strictRamp = true;                                                  // AD ST-2: ON for every arming; off only via arm(…, { strictRamp: false })
@@ -454,11 +456,25 @@ export class SafetyGovernor {
   tightenMic(db) { if (Number.isFinite(db) && db > this.#micTightenDb) { this.#micTightenDb = Math.min(15, db); this.#emit({ type: 'mic-tightened', db: this.#micTightenDb }); } return this.#micTightenDb; }
   get micTighteningDb() { return this.#micTightenDb; }
   /**
+   * E-93 v1.111 (AD §111 BS-1): with a valid cal for the current gain, (b) is also bounded by dBFS(the venue's hard-stop
+   * SPL − 4): set by the ladder's mic check, only ever down, never above −25. → the floor (dBFS) or null.
+   */
+  limitMicRms(dbfs) {
+    if (Number.isFinite(dbfs)) {
+      const v = Math.min(dbfs, WATCHDOG_RMS_ABS_DBFS);
+      if (this.#micRmsFloorDbfs === null || v < this.#micRmsFloorDbfs) { this.#micRmsFloorDbfs = v; this.#emit({ type: 'mic-rms-limited', dbfs: v }); }
+    }
+    return this.#micRmsFloorDbfs;
+  }
+  get micRmsAbsLimitDbfs() { return this.#micRmsFloorDbfs; }
+  /** the active E-14b (b) threshold: min(−25 − tightening, the BS-1 floor). */
+  get micRmsAbsDbfs() { return Math.min(WATCHDOG_RMS_ABS_DBFS - this.#micTightenDb, this.#micRmsFloorDbfs ?? Infinity); }
+  /**
    * Adapters only (io/webaudio.js, io/sim.js; static check RT-1), on open(): a new audio session starts untightened (the
    * next ladder's mic check sets it again). AD §90 RT-1: a no-op while armed, so a mid-session call can never drop the
    * MP-2 tightening. Returns true if it reset.
    */
-  resetMicTightening() { if (this.armed) return false; this.#micTightenDb = 0; return true; }
+  resetMicTightening() { if (this.armed) return false; this.#micTightenDb = 0; this.#micRmsFloorDbfs = null; return true; }
   attachOutputIdentity(fn) { this.#identityFn = typeof fn === 'function' ? fn : null; }
   #identity() { try { const v = this.#identityFn?.(); return v && typeof v === 'object' ? { deviceId: v.deviceId ?? null, label: v.label ?? null } : null; } catch { return null; } }
   #prepareTopology(t) {

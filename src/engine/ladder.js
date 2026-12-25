@@ -52,6 +52,8 @@ export const COHERENT_JUDGE_MIN_M_DB = 10, EMERGENCE_MAX_RISE_DB = 3;   // the e
 // capped by the same; the mic check of the silent room (hiss test with the unit's selfNoiseHfDbfs; without it the dB(A)
 // fallback texts) and the session tightening of the watchdog (a)/(b); the mic-headroom stop (check-window RMS ≥ (b) − 6)
 export const LADDER_TARGET_SPL_DB = 75, TARGET_MIN_MARGIN_DB = 20, HEARING_MAX_SPL_DB = 85, HEARING_MAX_PROVISIONAL_SPL_DB = 81, HEARING_COHERENT_EXTRA_DB = 3;
+// E-93 v1.111 BS-1: the room venue profile's hard stop (architecture §15.8; the only profile built) and the margin below it
+export const VENUE_ROOM_HARD_STOP_SPL_DB = 95, BS1_MARGIN_DB = 4;
 export const MIC_LOW_D_DB = 6, MIC_TIGHTEN_MAX_DB = 15, MIC_ROOM_DBA_WARN = 22, MIC_ROOM_DBA_INFO = 28, MIC_HEADROOM_DB = 6, MIC_HISS_BAND_HZ = Object.freeze([10000, 16000]);
 export const SLOPE_MIN_Z_DB = 20, SLOPE_DELTA_G_DB = 6, CONFIRM_MIN_Z_DB = 25, LOW_MARGIN_FULL_DB = 30, LOW_MARGIN_WARN_DB = 20, SUB_PRESENCE_WINDOW_S = 4, SUB_Z_THRESHOLD_DB = 16.5;
 /** E-70e: coherent level uncertainty e(Z) = 20·log10(1 + 3·10^(−Z/20)) dB (3σ of the peak amplitude). */
@@ -230,6 +232,8 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
     }
   };
   onRamp = guardCb('onRamp', onRamp); onStep = guardCb('onStep', onStep);
+  // the active E-14b (b) threshold (dBFS): min(−25 − MP-2 tightening, the BS-1 floor) — the governor's, as in the gate
+  const micRmsAbs = () => adapter.governor.micRmsAbsDbfs ?? (WATCHDOG_RMS_ABS_DBFS - (adapter.governor.micTighteningDb ?? 0));
   const info = adapter.openInfo, fs = info.sampleRate, policy = adapter.governor.policy, token = adapter.sessionToken;
   if (!token) throw new SafetyError('not-open', 'adapter not open');
   // §13.5 verify ladder (channels carry inputId): plausibility against an engine-issued prediction at −50 dBFS, as its own
@@ -481,8 +485,9 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
         onRamp({ out: joint ? null : chs[0].out, outs: chs.map((c) => c.out), levelDbfs: lv, rmsDbfs: st.rmsDbfs, peakDbfs: st.peakDbfs, phase,
                  zDb: pres.in.peakDb, present: pres.in.present, coherentDbfs: pres.in.present ? pres.in.levelDbfs : null, ambientInBandDbfs: db10(amb.inBand) });
         const tg = adapter.governor.micTighteningDb ?? 0;                  // E-93 MP-2: the session tightening
+        const bEff = micRmsAbs();                                         // (b)_eff: MP-2 tightening and the BS-1 floor
         if (st.peakDbfs >= -10 - tg) { stopWith('ladder-peak', `mic peak ${st.peakDbfs.toFixed(1)} dBFS ≥ ${(-10 - tg).toFixed(0)} at ${lv.toFixed(1)} dBFS`, lv); break; }
-        if (st.rmsDbfs > -25 - tg) { stopWith('ladder-loud', `mic RMS ${st.rmsDbfs.toFixed(1)} dBFS > ${(-25 - tg).toFixed(0)} at ${lv.toFixed(1)} dBFS`, lv); break; }
+        if (st.rmsDbfs > bEff) { stopWith('ladder-loud', `mic RMS ${st.rmsDbfs.toFixed(1)} dBFS > ${bEff.toFixed(1)} at ${lv.toFixed(1)} dBFS`, lv); break; }
         // E-70c sudden onset: the latest 0.5 s vs the 0.5 s one second earlier, broadband (noisy room: the coherent in-band level)
         const seg = stats(x.subarray(b - C, b), fs, band), lvSeg = heardAt(b - C / 2);
         chunks.push({ ms: seg.ms, lv: lvSeg, a: b - C });
@@ -507,7 +512,7 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
         // E-70e (3) / E-93: the +30 early stop on the COHERENT margin, in every mode (the energy one below stays too)
         const cohEarly = !joint && isPresent && mCohNow !== null && mCohNow >= EARLY_STOP_MARGIN_DB;
         // E-93 v1.90: the mic's own headroom — the check-window broadband RMS reaching the active (b) threshold − 6 dB
-        const headroomRaw = st.rmsDbfs >= WATCHDOG_RMS_ABS_DBFS - adapter.governor.micTighteningDb - MIC_HEADROOM_DB;
+        const headroomRaw = st.rmsDbfs >= bEff - MIC_HEADROOM_DB;
         const headroomHit = !joint && headroomRaw, jointHeadroom = joint && headroomRaw;   // E-94: the joint step on the SUM
         if (isPresent && pres.in.present) { hadPeak = true; delay = pres.in.lagFrames; }
         else if (!isPresent && pres.in.present) delay = pres.in.lagFrames;          // provisional, for the level mapping
@@ -621,7 +626,7 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
         // E-94 ⚑: mic headroom on the SUM of the joint step (the E-93 (1b) rule): stop rising; every channel's run level is
         // lowered by the same excess (keeps the balance), limitedBy 'mic-headroom' for the set
         if (jointHeadroom && isPresent && pres.in.present && a >= delay + F) {
-          const by = { code: 'mic-headroom', rmsDbfs: st.rmsDbfs, limitDbfs: WATCHDOG_RMS_ABS_DBFS - adapter.governor.micTighteningDb - MIC_HEADROOM_DB };
+          const by = { code: 'mic-headroom', rmsDbfs: st.rmsDbfs, limitDbfs: micRmsAbs() - MIC_HEADROOM_DB };
           early = { lv, st, pres, win: null, hold: null, by };
           try {
             early.hold = pb.holdAt(lv, { chainDelayS: delay / fs });
@@ -635,7 +640,7 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
         // level (the window's centre, its P_c and margin) and stops the ramp (50 ms)
         if ((earlyCand || targetHit || cohEarly || hearingHit || (headroomHit && isPresent)) && isPresent && pres.in.present && a >= delay + F) {
           const by = hearingHit ? { code: 'hearing-limit', splDb: splNow, hearingMaxSplDb: hearingMax, source: 'cal' }
-            : headroomHit ? { code: 'mic-headroom', rmsDbfs: st.rmsDbfs, limitDbfs: WATCHDOG_RMS_ABS_DBFS - adapter.governor.micTighteningDb - MIC_HEADROOM_DB }
+            : headroomHit ? { code: 'mic-headroom', rmsDbfs: st.rmsDbfs, limitDbfs: micRmsAbs() - MIC_HEADROOM_DB }
             : targetHit ? { code: 'target-spl', splDb: splNow, targetSplDb: targetCapped, marginDb: mCohNow, source: 'cal' }
             : { code: 'margin', marginDb: cohEarly ? mCohNow : db10(sig / amb.inBand), source: 'room' };
           early = { lv, st, pres, win: null, hold: null, by };
@@ -795,11 +800,15 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
         const readsLow = d !== null ? d >= MIC_LOW_D_DB : true;
         const tighten = d !== null ? (readsLow ? Math.min(d, MIC_TIGHTEN_MAX_DB) : 0) : MIC_TIGHTEN_MAX_DB;
         adapter.governor.tightenMic?.(tighten);
+        // E-93 v1.111 (AD §111 BS-1): with a valid cal for the current gain, (b) is also bounded in SPL — dBFS(the venue's
+        // hard stop − 4 dB) (room: 95 − 4 = 91 dB SPL); only tightens, never above −25. Otherwise the MP-2 tightening alone.
+        const calForGain = Number.isFinite(spl.offsetDb) && (spl.status === 'verified' || spl.status === 'provisional') && !spl.warnings.includes('mic-gain-mismatch');
+        if (calForGain) adapter.governor.limitMicRms?.(VENUE_ROOM_HARD_STOP_SPL_DB - BS1_MARGIN_DB - spl.offsetDb);
         const sev = d !== null ? (readsLow ? 'warning' : null) : roomDbA === null ? null : roomDbA < MIC_ROOM_DBA_WARN ? 'warning' : roomDbA < MIC_ROOM_DBA_INFO ? 'info' : null;
         if (sev === 'warning') warn('mic-reads-low', ch.out); else if (sev === 'info') addInfo('mic-reads-low', ch.out);
         calOk = Number.isFinite(spl.offsetDb) && (spl.status === 'verified' || spl.status === 'provisional') && d !== null && !readsLow;
         micCheck = { roomDbfs: amb.rmsDbfs, roomDbA, lowByDb: d !== null && readsLow ? d : null, hfDbfs: db10(hf), selfNoiseHfDbfs: hiss,
-                     severity: sev, tightenDb: adapter.governor.micTighteningDb ?? tighten, mode: calOk ? 'spl' : 'relative',
+                     severity: sev, tightenDb: adapter.governor.micTighteningDb ?? tighten, rmsAbsDbfs: micRmsAbs(), mode: calOk ? 'spl' : 'relative',
                      source: hiss !== null ? 'hiss' : 'room-fallback', plausible: !readsLow };
         try { onWaiting({ state: 'mic-check', ...micCheck }); } catch { /* display only */ }
       }
@@ -826,7 +835,7 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
         const st = stats(x.subarray(Math.round(0.5 * fs)), fs, band);
         onStep({ out: ch.out, levelDbfs: level, rmsDbfs: st.rmsDbfs, peakDbfs: st.peakDbfs, probe: !record || undefined, plausibility: true });
         if (st.peakDbfs >= -10) return { failed: fail('ladder-peak', `mic peak ${st.peakDbfs.toFixed(1)} dBFS ≥ −10 at ${level} dBFS`, ch, level) };
-        if (st.rmsDbfs > -25) return { failed: fail('ladder-loud', `mic RMS ${st.rmsDbfs.toFixed(1)} dBFS > −25 at ${level} dBFS`, ch, level) };
+        if (st.rmsDbfs > micRmsAbs()) return { failed: fail('ladder-loud', `mic RMS ${st.rmsDbfs.toFixed(1)} dBFS > ${micRmsAbs().toFixed(1)} at ${level} dBFS`, ch, level) };
         prev = st.rmsDbfs;
         return { x, st, prog };
       };
