@@ -1,7 +1,7 @@
 {
  "schemaVersion": 1,
  "preset": "live",
- "name": "live",
+ "name": "example-live",
  "measurementIds": [
   "golden-m1",
   "golden-m2"

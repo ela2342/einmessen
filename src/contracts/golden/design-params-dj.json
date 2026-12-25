@@ -1,7 +1,7 @@
 {
  "schemaVersion": 1,
  "preset": "dj",
- "name": "EA",
+ "name": "example-dj",
  "measurementIds": [
   "golden-m1",
   "golden-m2"
