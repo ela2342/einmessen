@@ -1,6 +1,6 @@
 # einmessen — Architecture
 
-Status: **v1.1 — final; §11 = D-032/033/034/035 decided; §12 = US-008 final (render-then-play, D-036); §13 = dashboard/takes/verify; §14 = US-007 live TF; §15 = D-063 SPL levels DRAFT; §16 = D-064 overrides DRAFT; §17 = chain data per setup DRAFT; §18 = implementation plan for §16/§17** (v1.0.1: AD V-2, calibrated design curves; v1.0.2: engine-spec v1.2 — cut-only trim, post-roll
+Status: **v1.1 — final; §11 = D-032/033/034/035 decided; §12 = US-008 final (render-then-play, D-036); §13 = dashboard/takes/verify; §14 = US-007 live TF; §15 = D-063 SPL levels DRAFT; §16 = D-064 overrides DRAFT; §18 = implementation plan for §16** (v1.0.1: AD V-2, calibrated design curves; v1.0.2: engine-spec v1.2 — cut-only trim, post-roll
 rule, 4-ch rows; v1.0.3: design-spec v1.1 — presets dj/dj-lowlatency/live, crossover phase, per-filter latency) (architect, 2026-12-22). Reviews: ux-specialist (§5), advocatus-diaboli (A-1…A-17),
 audio-engineer (ruling on §3/§4/§7, 2026-12-22). Method details: `docs/engine-spec.md` + D-015 (AE). **Binding where this
 document and engine-spec disagree on a contract (format, timing, cal location, cap behaviour): this document; on method:
@@ -247,26 +247,14 @@ only the cap). Doesn't bind today (tops ≈ −12 dBFS > cap
 **Chain gain for SAFE-2 (owner decision 2026-12-25, §19.4):** **one source only** — the user-entered topology field
 `topology.outChainGainDb[out]` (dB from the sample level to the speaker terminals, incl. DAC and amplifier gain); absent
 for an output ⇒ `null`. No hardening around the entered value: the user is the operator.
-- A GO's `chainGainDbByOut` (when the harness provides it) is a **cross-check only**: higher than the entered gain for any
-  output ⇒ NO-GO. Absent ⇒ no cross-check, nothing else changes.
 - `L_max = min(cap, f(entered gain))`, recomputed at every start — no state for disarm/re-arm to reset.
 - **Gain `null` (unknown output) ⇒ SG-3/SG-6: a driver with confirmed power data is refused entirely, at every level** — not only above
   −35 (the gap below −35 was the problem: ≈ 8× rated power at −35 for an L_max < −50, AE). Drivers without confirmed power
   data are unaffected (cap only).
-- A user-entered, bound per-output gain is the **later product path** (US-009), not built now. (The three-source variant
-  discussed in the crossing is void.)
-- **UI per driver:** "limit X dBFS (from the approved reference chain)"; without the constant: "Doesn't play: … reference
-  gain not set yet; remove the power data or set the reference".
-- **Frozen (team-lead decision):** no further change to this rule without asking the orchestrator first.
-- **Added GO condition (team-lead decision, AE SG-8; not a rule change):** the per-out constant is exact only if REAPER routes
-  one-to-one. The chain check therefore requires a **diagonal routing** — each einmessen out reaches exactly one hardware out
-  and no hardware out is fed by two einmessen outs — else **NO-GO `'chain-routing-not-diagonal'`**. Don't assume the owner
-  rig is diagonal (e.g. L/R also routed into the sub track for the music path would fail); the QE reports the actual routing
-  matrix from the snapshot at the next session, and a NO-GO there is an owner decision (change the routing, or build the
-  later gain-matrix support).
-- **V_FS default:** the constant uses the stricter of the two documented reference levels of the owner's
-  interface, **+18 dBu** (6.15 V; higher gain → lower L_max); "confirm the interface's reference level (+16 or +18 dBu)" is
-  on the owner's D-057 checklist.
+- **UI per driver:** "limit X dBFS (from the chain gain you entered for this output)"; without it: "Doesn't play: … chain
+  gain for this output not entered; enter it or remove the power data".
+- The gain is per output: it is exact only if each einmessen output reaches its speaker through its own path (one
+  output → one amplifier channel); where the user's routing mixes outputs, the entered value is the user's call.
 **Confirmations are bound (AD §54 IC-2; format ruled 2026-12-24):** `drivers[].protectionConfirmed` and
 `drivers[].peMaxConfirmed` are either absent or `{ confirmedAt: ISO, outputKey: string, value }` — `outputKey` =
 the **output** identity (AD IC-4): output **deviceId** (Chrome's per-origin/profile id — a virtual device's label alone is
@@ -322,22 +310,8 @@ required HP 0 and SAFE-2 n/a, full-band pink could reach −20 dBFS into an unde
 `attestationAboveDbfsRms: −35`. Any program start (ladder step, run, the start of a live TF, preview) whose
 target level on any channel is above −35 dBFS RMS needs a fresh attestation (a live TF's automatic continuation chunks
 are covered by the running program's attestation), else `SafetyError('chain-attestation-
-required')`; programs ≤ −35 are unaffected. Two sources:
-- **`chain-check` — pulled, not pushed (AT-1):** the QE live harness (outside the browser) runs the D-018/D-020 read-only
-  REAPER snapshot and writes `{ source: 'chain-check', verdict, snapshotSha, takenAt, referenceSha, nonce,
-  chainGainDbByOut? /* SAFE-2 cross-check */ }` to one served file. **No product data configures it today** (no
-  attestation path and no reference sha exist in code or topology, §19.4), so the engine never fetches and this source
-  never attests; real-sound agent runs would need a route pin set up with the owner first (D-068). When configured: a
-  missing or unreadable file simply means no `chain-check` attestation (the start is refused unless an `operator` one
-  exists); the engine fetches it (`no-store`) at each start above −35 and accepts only: `verdict === 'GO'`; age ≤ 60 s by
-  the **engine's own clock**; `referenceSha` equal to the configured reference; the **`nonce`** not consumed before (the
-  engine remembers consumed nonces → single use; not the `snapshotSha`, which is identical for two snapshots of an
-  unchanged chain).
-  - **Agent runs only, one-off and silent:** the harness takes the read-only snapshot **before it plays** (≈ 17 s, only
-    while nothing plays; `takenAt` = snapshot start) and writes one GO; the engine accepts it for the next start only.
-    The chain is never read while a programme plays and never during the owner's own sessions. No page code is written
-    during live sound (D-024), a stale file is caught by time, a GO can't be reused.
-- **`operator` — supervised human use:** `governor.attestChain({ source: 'operator', verdict: 'GO' })` from a deliberate
+required')`; programs ≤ −35 are unaffected. One source:
+- **`operator`:** `governor.attestChain({ source: 'operator', verdict: 'GO' })` from a deliberate
   per-start UI action ("I have just checked the amplifier chain"); time-stamped by the engine, valid ≤ 60 s, **consumed by
   the next start above −35 even if that start is refused** (AT-2), reset by STOP/disarm/device or topology change.
 - **Human sequences (ruling with the AD, challenges.md §50; option A):** an operator attestation covers exactly **one**
@@ -345,20 +319,16 @@ required')`; programs ≤ −35 are unaffected. Two sources:
   human multi-program ladder/run **pauses before each program above −35** and asks again. OA-5: the dialog names what
   starts next (output/driver, target level, "above −35 dBFS") and offers no "for the whole ladder" / "don't ask again"
   (static check by the QE). OA-6: the pause falls into the silence *between* programs — the dialog never keeps a program
-  playing or prolongs a ramp; without a confirmation the sequence **ends** (no timeout-continue). This mirrors the agent
-  rule (a fresh full GO before every start above −35).
+  playing or prolongs a ramp; without a confirmation the sequence **ends** (no timeout-continue).
 - **Waiting in silence (engine flow, worker-engine Q2, ratified):** before each program above −35 (each channel ramp and the
-  joint step) the sequence enters state `waiting-chain` — **nothing plays**. It proceeds as soon as a valid attestation
-  exists: either the engine's own poll of the chain file (every ≤ 2 s) finds a fresh GO with an unconsumed nonce
-  (agent runs — no UI click needed), or the optional `beforeProgram({ outs, levelDbfs, index, joint }) → boolean` hook
-  resolves after an operator attestation. The engine then re-validates (pull/consume) and only then starts; room-noise
+  joint step) the sequence enters state `waiting-chain` — **nothing plays**. It proceeds as soon as the optional
+  `beforeProgram({ outs, levelDbfs, index, joint }) → boolean` hook resolves after an operator attestation. The engine
+  then re-validates (consume) and only then starts; room-noise
   capture follows, also silent. **Engine-held maximum wait: 180 s** → the sequence ends with `'chain-wait-timeout'`
   (consistent with OA-6: no confirmation → end, never continue). The UI exposes the state (e.g. testid
-  `ladder-waiting-chain-check`) so the harness and the operator can see it; the harness only *reads* it (D-024).
-- **Audit (AT-2):** the `playing` event and the log carry `chainAttestation { source, at, snapshotSha? }`; agent run
-  reports require `source: 'chain-check'` for every start above −35.
-- The engine can't verify REAPER itself (D-032); the file makes the check real for agents, the operator action makes it
-  impossible to forget for humans — premise "agent mistakes, not manipulation" (challenges.md §14).
+  `ladder-waiting-chain-check`) so the operator can see it.
+- **Audit (AT-2):** the `playing` event and the log carry `chainAttestation { source, at }`.
+- The engine can't verify the chain itself (D-032); the operator action makes the check impossible to forget.
 - The ladder climbs only as high as needed (CC20-3); the absolute mic limits stay the binding acoustic limit (CC20-2); the
   peak rule keeps its crest-relative part (CC20-6, AE numbers).
 
@@ -1232,7 +1202,7 @@ TopologyIssue = { code, severity: 'error' | 'warning' | 'info', entity: 'input' 
   `validFromHz`.
   One rule for identify, level check, ladder and measurement. Why XO/2 and not 0.7·fc (AE): at the start of the correction
   band (0.75·XO) the stimulus is −1.6 dB instead of −4.9 dB; LR4 gives −24.6 dB at XO/4 (one octave below the HP) and
-  −48 dB at XO/8 — enough, because protection comes mainly from the low level (≤ −20 dBFS, D-056, chain-checked above −35) plus band-limiting, and excursion
+  −48 dB at XO/8 — enough, because protection comes mainly from the low level (≤ −20 dBFS, D-056, attested above −35) plus band-limiting, and excursion
   falls steeply with frequency; a user who needs more sets a higher `protectionHpHz`. Validity below the HP:
   f ≥ f_HP/1.5; below that the SNR is just lower (shown, not hidden). `unprotected-hf-driver` stays an **error** for mid and
   high (AE confirmed: a mid without a lower edge is a misconfiguration or really `full`).
@@ -1864,7 +1834,8 @@ never stops anything; only correlated evidence stops) and the frozen SAFE-2 rule
      + a small margin [AE], 115), converted to dBFS through the cal — changing the gain can't move it silently;
   2. it never exceeds the **rig-derived Pe_max-equivalent mic level** (R-2: L_max of the weakest confirmed driver + the
      ladder's acoustic reference gain, both measured at this gain); where that isn't evaluable, the room profile applies;
-  3. a **chain-check attestation** (R-1) — never operator-only;
+  3. a **non-operator chain attestation** (R-1) — never operator-only; no such source exists any more (§19.4), so this
+     condition can't be met today;
   4. never selected by agents or automation.
   Without (1)–(3) v1 keeps (b) at −25 dBFS and the UI explains that louder venues aren't available yet.
 
@@ -1979,7 +1950,7 @@ operator action in the UI (orchestrator to record the supersession).
 | Signal types (pink/multinoise) | disable (allow sweeps; programme = US-009) | |
 | Stimulus protection HP (E-03b), `unprotected-hf-driver`, `protection-unconfirmed` | disable per driver | |
 | SAFE-2 per-driver Pe limit; no-source refusal (SG-6) | disable per driver | |
-| Chain attestation > −35 (CC20-1), `chain-wait-timeout`, `chain-routing-not-diagonal` | disable | |
+| Chain attestation > −35 (CC20-1), `chain-wait-timeout` | disable | |
 | Arming checklist (`not armed`) | — | not a block: it *is* the operator's acknowledgement |
 | Ladder handle required (WD-1) / ladder before runs | disable (run without ladder; then watchdog (c) has no expectation → (c) off) | |
 | Mic input rule (WD-2: explicit, ≠ output, not a loopback device, ambient ≥ −110) | disable | (c)/(b) then see whatever the input delivers |
@@ -2024,10 +1995,10 @@ operator action in the UI (orchestrator to record the supersession).
 **Per-rule risks (AD Q1–Q14):**
 - Q1 cap raise-to: stay bounded by SAFE-2's L_max unless SAFE-2 is overridden too; show the watts.
 - Q2 ramp: keep a minimum ramp even under override.
-- Q3 output device (the most dangerous): an **output whose chain gain einmessen hasn't learned or approved** can be
+- Q3 output device (the most dangerous): an **output without an entered chain gain** can be
   arbitrarily loud at the same dBFS (e.g. an interface that bypasses the usual attenuation: tens of dB more, hundreds of
-  watts into small speakers). Proposal: unknown or changed output ⇒ its chain gain is **unknown** ⇒ any approved gain for it
-  is void, SAFE-2 treats it as "no source", the start is limited to −50 dBFS, and the ladder measures it first (§17).
+  watts into small speakers). Proposal: unknown or changed output ⇒ its chain gain is **unknown** ⇒ SAFE-2 treats it
+  as "no source", the start is limited to −50 dBFS, and the ladder measures it first (§19.4).
 - Q4 channels: other channels reach engineer-headphone / IEM tracks — a hearing risk to people; name them in the dialog.
 - Q5 sweeps/sines: keep the HP and SAFE-2 for them.
 - Q6 HP disable: only with a hard ceiling (≤ −50 dBFS).
@@ -2041,72 +2012,7 @@ operator action in the UI (orchestrator to record the supersession).
 - Low risk: measurement validity, verify plausibility, preview taps (boosts); D-002 cut-only — method or safety? (it affects
   mugge's levels later).
 
-## 17. Chain data per setup, not in code (DESIGN DRAFT — owner: "einmessen shouldn't even know about that")
-
-Status: **DRAFT** (architect, 2026-12-24), docs only; AD reviews the trust model, AE the ladder-measured gain.
-**Starting point:** the chain gain is the user-entered `topology.outChainGainDb` (§19.4, D-068). §17 would add
-per-output records in IDB, approved in the UI, on top of it.
-
-### 17.1 Output profiles (local, per output)
-- Key = the IC-4 **output identity** (`outputKey`: output deviceId + label + channel `out`). Stored in IDB `settings` under
-  `output:<outputKey>` — **local to this browser profile, never exported, never imported** (a session from elsewhere
-  never brings trust with it).
-- Record: `{ outputKey, chainGain: { db, source: 'approved', basis: 'external-snapshot' |
-  'measured' | 'manual', approvedAt, version } | null, chainReference: { kind: 'external-snapshot', referenceSha,
-  attestationUrl, approvedAt } | null }`.
-- `chainReference` replaces the local file's sha and attestation path for setups that have an external chain check (the owner's REAPER harness is
-  one example); setups without one simply have none (operator attestation per start, §3.1).
-
-### 17.2 Trust model (replaces "the code constant is the only trusted source")
-- **Trusted = approved by the operator, bound, and unchanged (AD §82, revised for a plain confirmation):** a record counts
-  only if (a) the operator approved it through the **same plain dialog as overrides** ("I understand and accept the
-  risk", showing the value, its derivation and the resulting watts per driver); agents never approve (refused with
-  `?agent=1`, static check — the same barrier as overrides); (b) its `outputKey` matches; (c) every approved value is
-  exactly the current one (any edit voids it, IC-4 pattern). Honestly stated: page script could
-  write IDB — the premise is agent mistakes, not manipulation, and the T4 acoustic check below is the independent guard.
-  **T3:** `outputKey` names only the first hop (e.g. the virtual device into the DAW); the same key can lead to another amp,
-  venue or knob position — so where a chain harness exists the record is bound to its `chainReferenceSha`; downstream
-  hardware is verifiable only acoustically (T4). **T6:** a monotonic `version` per `outputKey`; the engine refuses a version
-  lower than the highest it has seen (so an old lower-gain record isn't silently brought back). **T7:** the attestation
-  path is same-origin with a fixed relative pattern, never absolute.
-- **Unknown or changed output ⇒ unknown gain:** no record, a different `outputKey`, or a voided approval ⇒ SAFE-2 "no
-  source": confirmed-power drivers refused (SG-6); everything else starts at **−50 dBFS** and the ladder measures before
-  anything louder.
-- **Ladder-measured gain — lower-bound cross-check only (AE):** the acoustic route can't give a safe *upper* bound — every
-  unbounded loss (off-axis, distance under-estimated, cancellation/nulls, optimistic sensitivity specs, provisional cal
-  ±4 dB) makes it **under**-estimate the terminal voltage, the unsafe direction. With maximal efficiency credits (on-axis,
-  room gain, spec sensitivity, entered distance) it gives a **lower** bound ("the chain is at least this loud"). Rule: if
-  that lower bound **exceeds** the approved `chainGain` → the approved value is wrong → refuse / NO-GO ("re-approve").
-  So the trusted value is always operator-approved; the ladder only catches approvals that are too low. **T4 (AD):** every
-  session, before a record is used above −35, the ladder's coherent acoustic gain + the confirmed sensitivity gives this
-  lower bound; implied > recorded by more than **X = 6 dB with a provisional cal, 3 dB with a verified one** (AE: cal margin 4 / 1 dB +
-  e(Z) ≤ 1.35 at Z ≥ 25 + 0.3 dB level attribution, rounded up; efficiency credits are already inside the lower bound) →
-  the record is **void for the session** (a false void only fails closed). Since record changes no
-  longer pass an AD review, this is the only independent check.
-- **Design input for when §17 resumes (AD §82, team-lead 2026-12-25):** with no signatures, T1 checks only a record's
-  binding (`outputKey`, `chainReferenceSha`) and its version. **T4 is therefore mandatory**: it must pass before every use
-  of a record above −35 dBFS, with X ≤ 3 dB. A record without a T4 pass in this session counts as **unknown**
-  (SG-6, start ≤ −50 dBFS). Open when it resumes: X ≤ 3 dB against the 6 dB allowance with a provisional cal above, which
-  would mean a provisional cal can never enable a record (AE to confirm).
-- **Precedence:** as in §3.1 (one trusted value per output); a GO's gain remains a cross-check (higher ⇒ NO-GO).
-- **Agents (T8):** they can *use* approved records, never create, change or approve them (static check). Note: the
-  playwright-mcp browser has its own IDB, so agent runs above −35 would need the owner to approve inside that profile —
-  owner question below.
-
-### 17.3 Migration
-- The entered `topology.outChainGainDb` values become the owner's **approved output-profile records**, created once by her (the plain
-  approval dialog). Tests use fixtures (`qeOutputProfile()`), never
-  real rig values in code.
-- Until migrated: the topology field applies (§3.1, §19.4).
-
-### 17.4 Owner questions (AD §82)
-1. **T2:** confirm the reading "a lower approved gain (or a first approval) is the loosening direction and needs a fresh
-   ladder + T4".
-2. **T5 value provenance:** tool-computed where possible (from an external chain check); otherwise typed with a shown
-   derivation (full-scale voltage, amp gain, path → total) and the resulting L_max in watts per driver in the dialog.
-3. **T8 agents above −35:** allow the owner to approve records inside the agent browser profile (the plain dialog there),
-   or keep agent runs ≤ −35 dBFS?
-## 18. Implementation plan for §16 (overrides) and §17 (per-setup chain data, BUG-079)
+## 18. Implementation plan for §16 (overrides)
 
 Status: ready to build after the dress rehearsal is green. Docs only. Owner questions that are still open get a
 **conservative default** so nothing is blocked; the default is replaced by the owner's answer when it comes.
@@ -2115,32 +2021,27 @@ Status: ready to build after the dress rehearsal is green. Docs only. Owner ques
 | Lane | File (new / changed) | Content |
 |---|---|---|
 | E | `src/contracts/overrides.js` (new) | `OVERRIDE_RULES` registry `{ code: { kind: 'disable' \| 'raise-to', bound?, excludedByDefault } }`, `Override` typedef, `validateOverrideGrant()` |
-| E | `src/contracts/output-profile.js` (new) | `OutputProfile` typedef; `approvedFields(record)` canonical form `{ outputKey, gainsByOut, chainReferenceSha, attestationPath, cap, version, approvedAt }`; `validateOutputProfile()`; T7 path pattern |
-| E | `src/engine/io/adapter.js` (governor) | `#overrides` private registry; `grantOverride(code, params)`, `endOverride(code)`, `endAll()`, `activeOverrides()`; only while silent; refused with `?agent=1`; every check consults it and reports `overridden`; `#profiles`: `loadOutputProfile(record)` (approved values unchanged at load and every arm; version ≥ highest seen, T6; outputKey + chainReferenceSha binding, T3), reads on top of the topology field (§19.4); T4 session check after the ladder (X = 6 / 3 dB) |
-| E | `src/engine/index.js` | export the above; events `override-granted/-ended`, `allowed-under-override`, `profile-void` |
+| E | `src/engine/io/adapter.js` (governor) | `#overrides` private registry; `grantOverride(code, params)`, `endOverride(code)`, `endAll()`, `activeOverrides()`; only while silent; refused with `?agent=1`; every check consults it and reports `overridden` |
+| E | `src/engine/index.js` | export the above; events `override-granted/-ended`, `allowed-under-override` |
 | D | `src/design/client.js` | attach `overrides` (from the engine) to `DesignResult` |
-| U | `src/store/db.js`, `src/store/export-filters.js` | settings keys `output:<outputKey>` (approved record, never exported/imported), `output-version:<outputKey>`; `overrides` into `meta.json` + README line; session export keeps override *history* only |
-| U | `src/ui/components/override-*.js`, `src/ui/components/output-profiles.js`, `src/styles` | grant dialog (one button "I understand and accept the risk"), "override all for this session", global indication (frame, strip, banner, title, badges), "Override…" next to each refusal, End controls; safety panel "Output profiles" with approval dialog (T5 derivation + watts) — ux-spec §5.7 |
-| Q | `tests/unit/engine/overrides.test.js`, `…/output-profile.test.js`, `tests/e2e/override_flow.py`, static checks in `tests/run.js` | below |
+| U | `src/store/db.js`, `src/store/export-filters.js` | `overrides` into `meta.json` + README line; session export keeps override *history* only |
+| U | `src/ui/components/override-*.js`, `src/styles` | grant dialog (one button "I understand and accept the risk"), "override all for this session", global indication (frame, strip, banner, title, badges), "Override…" next to each refusal, End controls — ux-spec §5.7 |
+| Q | `tests/unit/engine/overrides.test.js`, `tests/e2e/override_flow.py`, static checks in `tests/run.js` | below |
 
 ### 18.2 Tasks, order, blockers
 | # | Task | Lane | Depends on | Blocked by owner question? → default |
 |---|---|---|---|---|
-| T1 | Contracts `overrides.js`, `output-profile.js` + golden fixtures | E | — | no |
+| T1 | Contract `overrides.js` + golden fixtures | E | — | no |
 | T3 | Governor override registry + per-rule hooks (disable / raise-to, bounds) | E | T1 | §16.5 exclusions + Q1–Q14 → **default: all proposed exclusions excluded; bounds per AD (cap ≤ SAFE-2 L_max, HP-off ≤ −50, device override ⇒ gain unknown ⇒ ≤ −50); overrides last the session (D-064)** |
-| T4 | Governor output profiles (T1/T3/T6/T7 checks, unknown ⇒ SG-6 / −50, T4 session check) on top of the topology field, behind a flag | E | T1 | §17.4-1 → **default: lower gain = loosening ⇒ fresh ladder + T4**; §17.4-3 → **default: agent runs ≤ −35** |
 | T5 | Recording: overrides in all results, meta, logs | E, D, U | T3 | no |
 | T6 | UI override dialog + indication + Override… placements | U | T3 | no |
-| T7 | UI output-profile approval (derivation + watts) | U | T4 | §17.4-2 → **default: computed from the chain check where possible, else typed with shown derivation** |
-| T8 | QE tests + static checks | Q | T3–T7 | no |
-| T9 | **Migration at an owner session:** she approves today's values as her output profile (the plain approval dialog); flag on | E + owner | T4, T7, D-057 reference | owner presence |
+| T8 | QE tests + static checks | Q | T3–T6 | no |
 
-Build order: T1 → T3 → T4 → T5 → T6 ∥ T7 → T8 → T9. One worker-engine lane (T1–T5, all in
-`src/contracts` + `src/engine`), worker-ui after the APIs (T6/T7, store part of T5), QE alongside.
+Build order: T1 → T3 → T5 → T6 → T8. One worker-engine lane (T1, T3, T5, all in `src/contracts` +
+`src/engine`), worker-ui after the APIs (T6, store part of T5), QE alongside.
 
 ### 18.4 Kickoff after S2 — ready task list for D-064 (overrides)
-§17 (per-setup profiles) follows after D-064; the tasks below are D-064 only. Defaults for open owner questions as in
-§18.2. Each task is done when its acceptance tests (in brackets) pass in `tests/run.js unit sim` on a clean detached checkout
+Defaults for open owner questions as in §18.2. Each task is done when its acceptance tests (in brackets) pass in `tests/run.js unit sim` on a clean detached checkout
 of a named commit hash (test-plan §1.0) and the AD has reviewed
 the safety-touching ones.
 
@@ -2176,9 +2077,6 @@ paused. Minimal slice:
   path besides `grantOverride` (static); each rule's `disable`/`raise-to` honoured within its bound; excluded rules can't
   be granted; override ends on reload/session/device/close; "override all" grants all overridable only; every
   result/meta/log carries `overrides`; End always works, also while playing.
-- Profiles: unapproved/edited/foreign-outputKey/lower-version record ⇒ void; approved values re-checked at every arm; unknown
-  output ⇒ confirmed-power driver refused, others start ≤ −50; T4: implied lower bound > record + X ⇒ void for the session;
-  GO gain > record ⇒ NO-GO; attestation path absolute ⇒ refused; agents can't create/approve (static).
 
 ## 19. BUG-079: neutralising the contract goldens (plan for worker-engine + owners of the dependents)
 
@@ -2232,9 +2130,11 @@ checks that don't depend on a rig stay: an explicit sinkId, no default device, t
   without confirmed power data ⇒ cap only. Everything else starts at ≤ −50 dBFS with the ladder first (unknown chain),
   plus the −35 dBFS black-box cap (BB-1), strictRamp, the acoustic watchdog and the audio-thread gate. No hardening
   around the entered value (owner: she is the operator).
-- **The chain-check pull GO** (§3.1) has no product configuration: no reference sha and no attestation path exist in code
-  or data, so it never fetches; runs above −35 dBFS use the operator attestation. Agent runs make no real sound on her rig
-  (D-068); a route pin for real-sound agent runs would be set up with her first, outside product code.
+- **The chain-check pull GO is deleted** (team-lead decision 2026-12-25): the engine's GO-file fetch, its nonce/reference
+  checks, the `chain-check` attestation source, the waiting-state poll and `chain-routing-not-diagonal` go; runs above
+  −35 dBFS use the operator attestation only (§3.1). Engine removal: in worker-engine's next change set (with the D-064
+  overrides, same governor files), not in BUG-112. Agent runs make no real sound on her rig (D-068); a route pin for
+  real-sound agent runs would be built with her then.
 - **Migration:** she enters her chain gains once in Speakers & routing (agents never enter or confirm a chain gain).
   Until she does, her drivers with confirmed power data are refused (SG-6).
 - **Session import:** `outChainGainDb` is kept on import; since import strips the power confirmations (IC-1), an imported
