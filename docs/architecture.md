@@ -2254,9 +2254,18 @@ checks that don't depend on a rig stay: an explicit sinkId, no default device, t
     read the code constant before; nothing else changes.
   - Without `attestationPath`/`chainReferenceSha` there is no pull GO: runs above −35 dBFS need the operator attestation
     (§3.1); agent runs stay ≤ −35 dBFS and make no real sound on her rig anyway (D-068).
-  - Trust is unchanged, not weaker: the value moves from agent-editable code to an owner-only file; the ladder's
-    chain-gain-changed acoustic check stays as it is. A lower recorded gain loosens SAFE-2, so the AD reviews the change.
-    Approval dialog, versioning and the T4 extension remain §17 (paused).
+  - Trust, honestly stated (AD): unknown devices and malformed profiles are no weaker (SG-6). The gains themselves are
+    weaker than before: they used to change only through a reviewed code diff, now through an unreviewed file edit, and a
+    lower gain (a typo, a stale copy) loosens SAFE-2. The ladder's chain-gain-changed check is no backstop today (it
+    needs an acoustic reference, which is not set ⇒ 'not-evaluable'). Hence three conditions on the engine change:
+    - **C1:** every gain is range-checked (`chainGainValid`, −20…80 dB); any value out of range ⇒ the whole profile is
+      ignored ⇒ SG-6.
+    - **C2:** the loaded values are visible: the arming checklist shows "chain data from local/output-profiles.json:
+      out N = X dB → L_max Y dBFS / Z W per confirmed driver", and telemetry records them, so the owner sees what she
+      relies on when she ticks.
+    - **C3:** tests: no match, two matches, malformed, out of range ⇒ SG-6; an exact match ⇒ the values land only in the
+      private governor field (never in policy, never exported); a static check that no code path writes `local/`.
+    Approval dialog, versioning, a sha file and the T4 extension remain §17 (paused) or owner proposals.
   - Migration: worker-engine generates the file from the former constants into its report (never under `local/`); the
     owner places it before she runs the first build that contains BUG-112. Without it her drivers with confirmed power data are refused (SG-6).
 - **Sim and mock:** neutral labels ("Sim output (16 ch)", "Mock interface", "Mock loopback").
@@ -2275,7 +2284,8 @@ checks that don't depend on a rig stay: an explicit sinkId, no default device, t
   - docs: `engine-spec.md`, `design-spec.md` (AE), `challenges.md` (AD) — neutralise or move values to the deny-list;
     `architecture.md` is clean (ab45a40).
 - Tests: any device label and channel count opens; no profile file ⇒ unknown (SG-6 path); an exact match applies its
-  gains; label mismatch, channel-count mismatch, two matches, malformed JSON or an absolute path ⇒ unknown / ignored whole;
+  gains; label mismatch, channel-count mismatch, two matches, malformed JSON, an out-of-range gain or an absolute path ⇒
+  unknown / ignored whole;
   no write path to the governor's profile field outside `open()` (static); the shipped `safety-policy.js` / `sim.js` /
   `mock-adapter.js` contain no deny-listed value (static, against the private deny-list).
 
