@@ -21,7 +21,9 @@ import ui_gate as G
 BASE = os.environ.get("E2E_BASE", "http://127.0.0.1:8766")
 ROOM = os.environ.get("E2E_ROOM", "default")
 AUDIO = os.environ.get("E2E_AUDIO", "sim")                      # 'sim' (SimAdapter) | 'loopback' (the real WebAudio adapter into an in-browser room)
-URL = (f"{BASE}/index.html?audio=loopback&room={ROOM}&agent=1" if AUDIO == "loopback" else f"{BASE}/index.html?audio=sim&simspeed=20&room={ROOM}")
+# E2E_SIMSPEED=1 runs the sim in real time, so the UI's wall-clock timers (backstops) see real durations: BUG-108 hid at 20×
+SIMSPEED = os.environ.get("E2E_SIMSPEED", "20")
+URL = (f"{BASE}/index.html?audio=loopback&room={ROOM}&agent=1" if AUDIO == "loopback" else f"{BASE}/index.html?audio=sim&simspeed={SIMSPEED}&room={ROOM}")
 FIX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "fixtures", "private", "owner-session-topology.json")
 LEVEL = -30
 results = []

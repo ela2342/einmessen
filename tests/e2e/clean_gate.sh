@@ -3,12 +3,13 @@
 # detached checkout of <app-hash>. Run it from a clean detached checkout of the harness commit, never from a working tree:
 #
 #   git worktree add --detach /tmp/qe-harness-<h> <h> && cd /tmp/qe-harness-<h>
-#   EINMESSEN_AGENT=<name> tests/slot.sh --quiet tests/e2e/clean_gate.sh <app-hash> <port> [loopback]   (--quiet: timing)
+#   EINMESSEN_AGENT=<name> tests/slot.sh --quiet tests/e2e/clean_gate.sh <app-hash> <port> [sim|realtime|loopback]
+#   sim = S1 + S2 at simspeed 20; realtime = S1 at simspeed 1 (wall-clock timers, BUG-108); loopback = S1, real WebAudio path
 #
 # Refuses to start if either checkout has modified or untracked files, and re-checks both at the end. The log names both
 # hashes. Optional env: E2E_HERO_DIR (README shots), E2E_SESSION_NAME (default "Living room"), E2E_ROOM.
 set -e
-A=${1:?usage: clean_gate.sh <app-hash> <port> [loopback]} P=${2:?port} MODE=${3:-sim}
+A=${1:?usage: clean_gate.sh <app-hash> <port> [sim|realtime|loopback]} P=${2:?port} MODE=${3:-sim}
 HROOT=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 H=$(git -C "$HROOT" rev-parse --short HEAD)
 dirty() { git -C "$1" status --porcelain --untracked-files=normal | grep -v '^?? tests/fixtures/private$' || true; }
@@ -33,6 +34,9 @@ export E2E_REHEARSAL=1 E2E_BASE=http://127.0.0.1:$P E2E_HASH=$A E2E_UI_GATE=1 E2
 cd "$HROOT"
 if [ "$MODE" = loopback ]; then
   export E2E_AUDIO=loopback E2E_ROOM=${E2E_ROOM:-living-room-noisy}
+  FILES=(tests/e2e/rehearsal_page.py)
+elif [ "$MODE" = realtime ]; then        # S1 (ladder + one position) in the sim at simspeed=1: wall-clock timers see real time
+  export E2E_SIMSPEED=1 E2E_HASH=$A-realtime
   FILES=(tests/e2e/rehearsal_page.py)
 else
   FILES=(tests/e2e/rehearsal_page.py tests/e2e/rehearsal_page_s2.py)
