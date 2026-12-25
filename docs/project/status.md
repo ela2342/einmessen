@@ -26,6 +26,8 @@ Re-run plan: CM commits the QE harness → a detached worktree of that hash for 
 
 **BUG-101 verified live (owner, 2026-12-25, on build `4ae5c87`, main's hash; mic only, no sound output):** "REW and einmessen measurements within a tenth of a dB. Differences in decay though." The SPL levels agree with REW within 0.1 dB. **New defect BUG-103 (medium, the AE then worker-engine, after BUG-102):** the SPL meter's time weighting decays differently from REW (likely not IEC 61672 exponential weighting, tau 1 s Slow and 0.125 s Fast); acceptance: after a tone-burst stop the level falls at 4.34 dB/s for Slow and 34.7 dB/s for Fast; the owner is asked whether einmessen decays faster or slower and whether Fast differs too.
 
+**QE findings on `18d728f` (preview, sim):** BUG-104 (low, worker-engine): the Dashboard STATUS card still shows "Ladder (valid 30 min)": the owner-deleted 30-minute ladder staleness is still in the code; the queued timer removal must remove this text too. BUG-105 (medium, worker-ui): in the Design view the dock spectrum says "No sound from the mic yet..." while the LAS next to it shows a live 41.9 dB(A). The QE sent both to the workers.
+
 ## FEATURE FREEZE (owner, 2026-12-25) until the basic flow works live with her
 
 The owner: "I hate how you wasted time building features actively making this a nuisance to work with, while at the same time not even getting the bare minimum right. An SPL level!"

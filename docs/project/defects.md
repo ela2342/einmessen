@@ -1670,3 +1670,25 @@ Critical and high defects block DoD.
 
 **Open question to the owner (asked by the team-lead):** whether einmessen decays faster or slower than REW, and whether Fast differs too; the answer will be added here.
 
+## BUG-104: The Dashboard STATUS card still shows "Ladder (valid 30 min)": the deleted 30-minute ladder staleness is still in the code (2026-12-25)
+
+**Severity:** low
+**Status:** open (to be removed with worker-engine's queued timer removal)
+**Found in:** the Dashboard STATUS card text (preview build 18d728f, sim)
+**Affects:** US-020 / US-010; the owner's decision that the 10-minute and 30-minute timers go
+**Found by:** quality-engineer (screenshot `/tmp/qe-hero-18d728f/einmessen-dashboard.png`)
+**Owner:** worker-engine (the timer removal must also remove this text)
+
+**Description:** The owner deleted the ladder's 30-minute staleness; the Dashboard STATUS card still shows "Ladder (valid 30 min)", so the timer (or its text) is still in the code.
+
+## BUG-105: The dock spectrum says "No sound from the mic yet" while the LAS next to it shows a live level (2026-12-25)
+
+**Severity:** medium (two readings disagree on the same screen)
+**Status:** open
+**Found in:** the dock spectrum empty state versus the SLM, Design view at the end of S2 (preview build 18d728f, sim)
+**Affects:** US-002 (D-041/D-042 dock), US-021/US-022
+**Found by:** quality-engineer (screenshot `/tmp/qe-hero-18d728f/einmessen-design.png`)
+**Owner:** worker-ui
+
+**Description:** In the Design view the dock spectrum says "No sound from the mic yet. Open audio in Setup, or check that the mic is connected." while the LAS next to it shows a live 41.9 dB(A). The two disagree.
+
