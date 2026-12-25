@@ -2082,3 +2082,18 @@ Critical and high defects block DoD.
 **Expected:** after a watchdog stop the chip names the stop in a readable text and does not say "ok" (the ladder-stop texts follow the same pattern as BUG-122: every stop reason has a readable text).
 
 **Tests:** a unit test that the chip after a watchdog stop never shows "ok"; the gate's screenshot of the stop state.
+
+## BUG-129: The ladder ends under the watchdog's stop code for every audio error, gate trips included, and a later error overwrites the earlier one (2026-12-25)
+
+**Severity:** low-medium (a mislabelled stop: no safety impact, but telemetry and texts then name the wrong cause)
+**Status:** open (worker-engine, its next small set; the UI's ordering logic on `lane/ui-main` `99f87af` stays as the display rule)
+**Found in:** `src/engine/ladder.js:293` (the AD's analysis)
+**Affects:** US-001, US-005 (the ladder's stop reasons); BUG-122 (readable stop texts), BUG-128
+**Found by:** the AD, via team-lead
+**Owner:** worker-engine (next small set)
+
+**Description:** `ladder.js:293` ends the ladder under the watchdog's stop code for every audio error, gate trips included, and a later error overwrites the earlier one. So the CI "acoustic watchdog" stops on Tops L were probably gate trips under the watchdog's label.
+
+**Expected:** the stop code carries the first real cause (for example 'gate-tripped' against a watchdog reason); a later error never overwrites the first; telemetry and texts do not depend on the UI reconstructing the order. The UI's ordering logic stays as the display rule.
+
+**Tests:** a unit test where a gate trip is followed by a watchdog error: the stop code is the gate trip, and the reverse order gives the watchdog reason; the CI gate's stop-reason scan names the true cause.
