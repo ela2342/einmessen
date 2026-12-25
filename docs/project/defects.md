@@ -1719,7 +1719,7 @@ Critical and high defects block DoD.
 ## BUG-107: A STOP pressed between Start and beginExternal does not cancel the ladder start; the ladder plays afterwards (2026-12-25)
 
 **Severity:** medium (a safety-relevant STOP gap, in a short window)
-**Status:** open (gate: fixed before the next owner build)
+**Status:** fixed on main `b1420b5` (worker-ui, AD binding OK); verification pending: the owner-build gate rehearsal
 **Found in:** `src/ui/services/ladder.js`: `runOnce` awaits `getEngine` after Start; a STOP in that window is not seen
 **Affects:** US-001, US-002 (STOP must always work; D-051); related to BUG-102 (its join guard itself is fine)
 **Found by:** Advocatus Diaboli, on main `1538747` (sent to worker-ui, the owner, via the change manager)
@@ -1734,7 +1734,7 @@ Critical and high defects block DoD.
 ## BUG-108: The UI's backstop timer ignores the strictRamp preamble, so a measurement is stopped about 40 s early with "Nothing was saved" (2026-12-25)
 
 **Severity:** high (under strictRamp, which is every agent arming and every arming without the at-rig box, a normal measurement cannot complete)
-**Status:** open (fix by worker-ui; diagnosis by the architect)
+**Status:** fixed on main `b1420b5` and `f35bd23` (the backstop cap) by worker-ui, AD binding OK; verification pending: the QE's realtime before/after and the owner-build gate rehearsal. `livetf.js:60` was checked by worker-ui: not affected
 **Found in:** `src/ui/services/measure.js` lines 272-273 (`beginExternal`), the same in `src/ui/services/verify.js` lines 185-186; the backstop itself is `src/ui/services/audio.js:371`
 **Affects:** US-001, US-002, US-012 (measurement and verify under strictRamp); the rehearsal gate
 **Found by:** the loopback rehearsal (log `/tmp/qe-loop-95c3628.log`), app `95c3628`; diagnosed read-only by the architect
