@@ -160,6 +160,28 @@ class RigServer(unittest.TestCase):
         self.assertEqual(self.req("/rig/nope?session=s-2", b"{}")[0], 404)
 
 
+class ServerProcess(unittest.TestCase):
+    def test_main_starts_and_serves_the_page(self):
+        """The command the owner's run uses: `rig_server.py <port> --no-rew` starts, serves the page, sends nothing to REW."""
+        import socket
+        with socket.socket() as so:
+            so.bind(("127.0.0.1", 0)); port = so.getsockname()[1]
+        out = tempfile.mkdtemp(prefix="slm-proc-")
+        env = dict(os.environ, EINMESSEN_RIG_OUT=out)
+        p = subprocess.Popen([sys.executable, "-I", os.path.join(RIG, "rig_server.py"), str(port), "--no-rew"], env=env,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        try:
+            line = p.stdout.readline()
+            self.assertIn(f"http://localhost:{port}/tests/live/slm_compare/index.html", line)
+            self.assertIn("REW off", line)
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/tests/live/slm_compare/index.html", timeout=5) as r:
+                self.assertIn(b"Start", r.read())
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/rig/rew", timeout=5) as r:
+                self.assertEqual(json.loads(r.read())["error"], "rew-disabled")
+        finally:
+            p.terminate(); p.wait(5); p.stdout.close(); shutil.rmtree(out, ignore_errors=True)
+
+
 class Reference(unittest.TestCase):
     def test_weighting_table(self):
         """IEC 61672-1 Table 3 values, at the exact base-10 frequencies 1000·10^(n/10) the table refers to."""

@@ -156,8 +156,9 @@ def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     port = int(args[0]) if args else 8794
     rp = os.environ.get("EINMESSEN_RIG_REW_PORT")
-    srv = make_server(port, rew="--no-rew" not in sys.argv, rew_port=int(rp) if rp else None)
-    print(f"SLM rig: http://localhost:{port}/tests/live/slm_compare/index.html  (out: {OUT}; REW {'on' if srv.RequestHandlerClass.rew_enabled else 'off'})")
+    rew = "--no-rew" not in sys.argv
+    srv = make_server(port, rew=rew, rew_port=int(rp) if rp else None)
+    print(f"SLM rig: http://localhost:{port}/tests/live/slm_compare/index.html  (out: {OUT}; REW {'on' if rew else 'off'})", flush=True)
     srv.serve_forever()
 
 
