@@ -8,7 +8,8 @@ import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gitInfo, builtWithServiceWorker, resetGitInfo } from '../../../src/ui/version.js';
-import { registerServiceWorker, SW_URL } from '../../../src/ui/sw-register.js';
+import { registerServiceWorker, SW_URL, isLoopbackHost } from '../../../src/ui/sw-register.js';
+import vm from 'node:vm';
 import { makeSw, siteManifest } from '../../../.github/scripts/make-sw.mjs';
 
 const ROOT = new URL('../../../', import.meta.url);
@@ -90,4 +91,64 @@ test('the published app loads nothing from another origin: no URL to another hos
   }
   assert.deepEqual(hits, []);
   assert.doesNotMatch(code('src/design/worker.js') + code('src/design/client.js') + code('src/design/config.js'), /cdn|jsdelivr/i);
+});
+
+test('AD SW-1 (a): never registers on a loopback origin, even on a built site', async () => {
+  for (const h of ['localhost', 'LOCALHOST', 'app.localhost', '127.0.0.1', '127.1.2.3', '::1', '[::1]', '0.0.0.0', 'localhost.']) assert.equal(isLoopbackHost(h), true, h);
+  for (const h of ['ela2342.github.io', 'einmessen.test', '192.168.1.2', '10.0.0.1', 'localhost.example.com', '127.0.0.1.nip.io', '']) assert.equal(isLoopbackHost(h), false, h);
+  const calls = [], nav = { serviceWorker: { register: async (...a) => { calls.push(a); } } };
+  for (const hostname of ['localhost', '127.0.0.1', '[::1]'])
+    assert.equal(await registerServiceWorker({ navigator: nav, location: { hostname }, builtWithServiceWorker: async () => true }), 'loopback', hostname);
+  assert.deepEqual(calls, []);
+  assert.equal(await registerServiceWorker({ navigator: nav, location: { hostname: 'ela2342.github.io' }, builtWithServiceWorker: async () => true }), 'registered');
+});
+
+/** Run the generated sw.js in a VM with a fake ServiceWorkerGlobalScope; → { fire(type, extra), log }. */
+function loadSw(swSource, hostname) {
+  const log = { unregister: 0, opened: [], deleted: [], put: [], fetched: [], responded: 0 };
+  const listeners = {};
+  const store = new Map([['einmessen-old', true]]);
+  const self = {
+    location: { hostname, origin: `https://${hostname}` },
+    registration: { scope: `https://${hostname}/einmessen/`, unregister: async () => { log.unregister++; return true; } },
+    addEventListener: (t, f) => { listeners[t] = f; },
+  };
+  const caches = {
+    keys: async () => [...store.keys()],
+    delete: async (k) => { log.deleted.push(k); return store.delete(k); },
+    open: async (k) => { log.opened.push(k); store.set(k, true); return { put: async (u) => { log.put.push(u); }, match: async () => undefined }; },
+  };
+  const body = (u) => `content of ${u}`;
+  const ctx = vm.createContext({ self, caches, URL, Request: class { constructor(u) { this.url = u; } },
+    fetch: async (r) => { const u = r.url ?? r; log.fetched.push(u); return { ok: true, status: 200, clone() { return this; }, arrayBuffer: async () => new TextEncoder().encode(body(u)).buffer }; },
+    crypto: globalThis.crypto, TextEncoder, console });
+  vm.runInContext(swSource, ctx);
+  const fire = async (type, extra = {}) => {
+    let p = null;
+    const ev = { waitUntil: (x) => { p = x; }, respondWith: (x) => { log.responded++; p = x; }, ...extra };
+    listeners[type](ev);
+    if (p) await p;
+  };
+  return { fire, log, body };
+}
+
+test('AD SW-1 (b): on a loopback origin the worker unregisters, deletes its caches and answers nothing; elsewhere it precaches', async () => {
+  const site = mkdtempSync(join(tmpdir(), 'em-sw1-'));
+  writeFileSync(join(site, 'index.html'), 'x'); writeFileSync(join(site, 'version.json'), JSON.stringify({ commit: SHA, dirty: false }));
+  makeSw(site, SHA);
+  const src = readFileSync(join(site, 'sw.js'), 'utf8');
+  for (const host of ['127.0.0.1', 'localhost']) {
+    const { fire, log } = loadSw(src, host);
+    await fire('install'); await fire('activate');
+    await fire('fetch', { request: { method: 'GET', url: `https://${host}/einmessen/index.html`, mode: 'navigate' } });
+    assert.ok(log.unregister >= 1, `${host}: unregistered`);
+    assert.deepEqual(log.opened, [], `${host}: no cache opened`); assert.deepEqual(log.fetched, [], `${host}: nothing precached`);
+    assert.equal(log.responded, 0, `${host}: fetch passes through`);
+    assert.ok(log.deleted.includes('einmessen-old'), `${host}: old einmessen caches deleted`);
+  }
+  // a public origin: the manifest's hashes are those of the real files, so the VM's fake bodies fail the integrity check
+  const pub = loadSw(src, 'ela2342.github.io');
+  await assert.rejects(pub.fire('install'), /content does not match the build/);
+  assert.deepEqual(pub.log.opened, [`einmessen-${SHA}`]); assert.equal(pub.log.unregister, 0);
+  assert.ok(pub.log.deleted.includes(`einmessen-${SHA}`), 'the half-filled cache is deleted on failure');
 });
