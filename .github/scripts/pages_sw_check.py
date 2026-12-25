@@ -20,7 +20,8 @@ def check(n, ok, d=""):
 
 def build(sha, corrupt=None):
     tmp = os.path.join(ROOT, "einmessen.next")
-    subprocess.run(["bash", os.path.join(SRC, ".github/scripts/build-site.sh"), tmp, sha], check=True, cwd=SRC, stdout=subprocess.DEVNULL)
+    subprocess.run(["bash", os.path.join(SRC, ".github/scripts/build-site.sh"), tmp, sha], check=True, cwd=SRC, stdout=subprocess.DEVNULL,
+                   env={**os.environ, "SW": "1"})                       # the Pages build: with the offline service worker
     if corrupt:
         with open(os.path.join(tmp, corrupt), "a") as f: f.write("\n// corrupted after the build\n")
     live = os.path.join(ROOT, "einmessen")
