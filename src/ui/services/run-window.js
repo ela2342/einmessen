@@ -26,5 +26,6 @@ export function rearmFromProgress(p, tl, sampleRate, plannedPre = 0, { maxTotalS
   const el = Number.isFinite(p.elapsedS) ? p.elapsedS : 0;
   const w = runWindow(tl, sampleRate, p.preambleS);
   const cap = 0.3 + maxTotalS + ENGINE_FADE_S;
-  return { outputEndsS: Math.min(cap, Math.max(0, w.outputEndsS - el)), durationS: Math.min(cap, Number.isFinite(p.totalS) ? p.totalS : w.durationS) };
+  // only the OUTPUT end is capped (the backstop); durationS is the band's recording length incl. the capture tail (AD note)
+  return { outputEndsS: Math.min(cap, Math.max(0, w.outputEndsS - el)), durationS: Number.isFinite(p.totalS) ? p.totalS : w.durationS };
 }
