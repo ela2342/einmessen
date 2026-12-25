@@ -26,3 +26,20 @@ test('BUG-120: energy margin ≥ +30 but coherent < +30 at the start → no dead
     assert.ok(r.summary.channels[0].confirmedDbfs > -50, `the ramp went on past the start (${r.summary.channels[0].confirmedDbfs})`);
   } finally { await a.close(); }
 });
+
+test('BUG-120 (AE/PM condition 2): an early stop where no held window fits → the verdict judges the HELD level, never the top', async () => {
+  const { SIM_ROOMS } = await import('../../../src/engine/index.js');
+  const a = createSimAdapter({ room: SIM_ROOMS.default, speed: 50, governor: new SafetyGovernor({ policy: createSafetyPolicy({ capDbfsRms: -20, attestationAboveDbfsRms: -10 }) }) });
+  try {
+    await a.open(); a.governor.arm(a.deviceKey(), { topology: simpleTopology([{ out: 0, kind: 'main' }]) });
+    // no room for a held window: the hold itself is refused ('hold-not-now'), so early.win stays null
+    const play = a.play.bind(a);
+    a.play = (prog, o) => { const pb = play(prog, o); return Object.freeze({ ...pb, holdAt: () => { throw Object.assign(new Error('no room'), { code: 'hold-not-now' }); } }); };
+    const r = await runLevelLadder({ adapter: a, client: createEngineClient({ mode: 'inline' }), levelDbfsRms: -30, channels: buildPlan({ channels: [{ out: 0, kind: 'main' }] }).channels });
+    assert.equal(r.ok, true, `${r.code} ${r.message}`);
+    const c = r.channels[0];
+    assert.equal(c.early, true, 'recorded as an early stop');
+    assert.ok(r.summary.channels[0].confirmedDbfs < -30 - 1, `confirmed at the decision level ${r.summary.channels[0].confirmedDbfs}, not the −30 top`);
+    assert.ok(c.limitedBy, 'with its reason');
+  } finally { await a.close(); }
+});
