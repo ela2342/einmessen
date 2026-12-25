@@ -7,7 +7,7 @@
 name: gate
 
 on:
-  workflow_dispatch:                   # gh workflow run gate.yml -f app=<commit> [-f harness=<ref>]
+  workflow_dispatch:                   # gh workflow run gate.yml -f app=<commit> [-f harness=<ref>] [-f cpu_throttle=4]
     inputs:
       app:
         description: 'app commit to gate (full or short hash)'
@@ -16,12 +16,16 @@ on:
         description: 'harness ref (tests/e2e), default main'
         required: false
         default: 'main'
+      cpu_throttle:
+        description: 'profile run (BUG-095): CDP CPU throttle rate for rehearsal_page.py in loopback + sim, e.g. 4; empty = a normal gate run'
+        required: false
+        default: ''
 
 permissions:
   contents: read
 
 concurrency:
-  group: gate-${{ inputs.app || github.sha }}
+  group: gate-${{ inputs.app || github.sha }}-${{ inputs.cpu_throttle }}
   cancel-in-progress: false
 
 jobs:
@@ -93,6 +97,10 @@ jobs:
           E2E_SESSION_NAME: Living room
           E2E_TOPOLOGY: ${{ github.workspace }}/harness/tests/fixtures/rew-reference-topology.json
           MODE: ${{ matrix.mode }}
+          # a profile run: tests/e2e/profile_wrap.py runs rehearsal_page.py unchanged with the CPU throttled and a trace on, and
+          # names the long tasks and the heartbeat gaps (profile/<mode>/profile-summary.txt, in the log and the artefact)
+          E2E_CPU_THROTTLE: ${{ inputs.cpu_throttle }}
+          E2E_PROFILE_DIR: ${{ github.workspace }}/profile/${{ matrix.mode }}
         run: |
           set -o pipefail
           app=$(git -C ../app rev-parse --short HEAD); har=$(git rev-parse --short HEAD)
@@ -106,7 +114,13 @@ jobs:
             *)        files="tests/e2e/rehearsal_page.py tests/e2e/rehearsal_page_s2.py" ;;
           esac
           rc=0
-          for f in $files; do echo "=== $f"; python3 -I -B "$f" 2>&1 | tee -a "../gate-$MODE.log" || rc=1; done
+          for f in $files; do
+            run="$f"
+            if [ -n "$E2E_CPU_THROTTLE" ] && [ "$f" = tests/e2e/rehearsal_page.py ] && [ "$MODE" != layout ]; then
+              run="tests/e2e/profile_wrap.py $f"; echo "=== profile run: CPU throttle ×$E2E_CPU_THROTTLE"
+            fi
+            echo "=== $f"; python3 -I -B $run 2>&1 | tee -a "../gate-$MODE.log" || rc=1
+          done
           if grep -q '^SKIP ' "../gate-$MODE.log"; then echo "::error::a gate file skipped (fixture or opt-in missing)"; rc=1; fi
           exit $rc
       - name: artefacts
@@ -118,4 +132,6 @@ jobs:
             gate-${{ matrix.mode }}.log
             serve.log
             harness/tests/reports/e2e/screens/
+            app/tests/live/out/telemetry-*.jsonl
+            profile/
           if-no-files-found: warn
