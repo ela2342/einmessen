@@ -142,14 +142,6 @@ test('AE (E-70c): acousticReferenceProposal — a quiet-room ladder offers { gai
   assert.equal(acousticReferenceProposal({ ok: false }), null);
 });
 
-test('E-70c/E-90: an early stop below −40 still checks the identity (a sub on a main output never gets confirmed)', async () => {
-  const sub = { driftPpm: 8, noise: { rmsDbfs: -80, color: 'pink', seed: 3 }, channels: { 0: { delayMs: 10, gain: 2, filters: [{ type: 'lp', fHz: 120 }, { type: 'lp', fHz: 120 }] } } };
-  const a = await sim(sub, { speed: 50 });
-  const r = await ladder(a);
-  assert.equal(r.code, 'unexpected-speaker', `${r.code} ${r.message}`);
-  assert.ok(!r.handle);
-});
-
 test('architecture §3.1 waiting-chain: silent until a fresh GO (engine poll) — waiting/resumed reported; no GO → chain-wait-timeout; nothing plays meanwhile', async () => {
   {
     const R = rig(), a = await sim(QUIET30, { speed: 50, governor: R.g });

@@ -118,16 +118,3 @@ test("D-065 kind hint: a black-box 'sub' channel keeps way 'sub' (the ladder's s
   } finally { await a.close(); }
 });
 
-test("AD §103 SB-1: a tweeter-like response (HP 2 kHz) on a black-box output marked 'sub' → unexpected-speaker at ≤ −45, never at −35", async () => {
-  const room = { driftPpm: 8, noise: { rmsDbfs: -80, color: 'pink', seed: 3 }, channels: { 2: { delayMs: 10, gain: 1, filters: [{ type: 'hp', fHz: 2000 }, { type: 'hp', fHz: 2000 }] } } };
-  const { a, governor } = await open(room);
-  try {
-    governor.arm(a.deviceKey(), { topology: blackBoxTopology([{ out: 0 }, { out: 2, kind: 'sub' }]) });
-    let top = -Infinity;
-    const lad = await runLevelLadder({ adapter: a, client, channels: buildPlan({ channels: [{ out: 0, kind: 'main' }, { out: 2, kind: 'sub' }] }).channels.filter((c) => c.out === 2), levelDbfsRms: -35,
-      onRamp: (r) => { top = Math.max(top, r.levelDbfs); } });
-    assert.equal(lad.ok, false);
-    assert.equal(lad.code, 'unexpected-speaker', `${lad.code} ${lad.message}`);
-    assert.ok(lad.levelDbfs <= -45 && top <= -45, `stopped at ${lad.levelDbfs}, highest ${top}`);
-  } finally { await a.close(); }
-});

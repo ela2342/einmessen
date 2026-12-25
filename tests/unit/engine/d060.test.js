@@ -125,7 +125,7 @@ test('AE v1.78/v1.79: the owner case (QE live room) → confirmed at −20 with 
     const { res } = await run(LIVE_1224);
     assert.ok(res.ok, `${res.code} ${res.message}`);
     const c = res.channels[0];
-    assert.equal(c.confirmedDbfs, -20); assert.ok(c.zDb >= 25 && c.slopePassed && c.identityPassed);
+    assert.equal(c.confirmedDbfs, -20); assert.ok(c.zDb >= 25 && c.slopePassed);
     assert.equal(c.lowMargin.severity, 'warning'); assert.equal(c.lowMargin.blocks, 10); assert.equal(c.lowMargin.blocksCapped, true);
     assert.ok(res.warnings.includes('low-margin'));
   }
