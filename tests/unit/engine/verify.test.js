@@ -195,8 +195,8 @@ test('BUG-036: verifyGate is behavioural for every policy × program kind; the W
   assert.match(ext, /liveTfProgram\(/, 'extend builds only live-TF continuations');
   assert.equal((src.match(/scheduleChunk\(/g) ?? []).length, 3, 'scheduleChunk: definition + play + extend only');
   const lad = readFileSync(new URL('../../../src/engine/ladder.js', import.meta.url), 'utf8');
-  assert.match(lad, /adapter\.play\(prog, \{ ladder: stepHandle \}\)/, 'ladder ramp steps go through adapter.play');
-  assert.match(lad, /adapter\.play\(prog, \{ startFrame: [^}]*, ladder: stepHandle \}\)/, 'ladder plausibility steps go through adapter.play');
+  // BUG-124: both ladder play paths (ramp steps and plausibility steps) pass an explicit startFrame
+  assert.equal((lad.match(/adapter\.play\(prog, \{ startFrame: [^}]*, ladder: stepHandle \}\)/g) ?? []).length, 2, 'ladder ramp and plausibility steps go through adapter.play');
   assert.equal((lad.match(/adapter\.play\(/g) ?? []).length, 2, 'no other play path in the ladder');
 });
 
