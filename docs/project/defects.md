@@ -1787,7 +1787,7 @@ Critical and high defects block DoD.
 
 **Fix:** use the driver's name; add a test in the export tests (a driver with a name, a README that contains the name and not the id).
 
-## BUG-111: The compact dock strip has no A/C/Z weighting and no Slow/Fast switch below about 900 px viewport height; two elements are clipped (2026-12-25)
+## BUG-111: The compact dock strip has no visible A/C/Z or Slow/Fast controls below about 900 px viewport height; two elements are clipped (2026-12-25)
 
 **Severity:** high (it is the owner's morning complaint: she could not switch the SPL weighting to Z; her MacBook viewport is about 1440x780)
 **Status:** open (gate: fixed before the next owner build)
@@ -1796,8 +1796,10 @@ Critical and high defects block DoD.
 **Found by:** quality-engineer (the UI gate at other viewport sizes), via team-lead
 **Owner:** worker-ui (the UX specialist for the compact layout)
 
-**Description:** below about 900 px viewport height the dock collapses to a compact strip that has no A/C/Z weighting switches and no Slow/Fast switch: 0 switches at 1280x720 and 1366x768 (screenshot `/tmp/qe-acz-setup-1366x768.png`). The same screenshot shows two clipped elements: the dock strip's text and the "I have just ch..." buttons. BUG-100 was judged as fixed or as a harness artefact from a 1440x900 screenshot, but the owner's real viewport is smaller (see L-P20).
+**Description (corrected by the QE, via team-lead):** below about 900 px viewport height the dock collapses to a compact strip. In it, Z is reachable only by clicking the unit text, which cycles A, C, Z (by design, ux-spec v1.139), and there is no Slow/Fast control at all; so nothing visible tells her the weighting can be switched, which is her complaint "the button is not visible". Seen at 1280x720 and 1366x768 (screenshot `/tmp/qe-acz-setup-1366x768.png`, build `149acc4`). The same screenshot shows two clipped elements: the dock strip's text and the "I have just ch..." buttons. BUG-100 was judged from a 1440x900 screenshot, but her real viewport is smaller (see L-P20).
 
-**Expected:** the A / C / Z and Slow / Fast controls are visible and clickable at every supported viewport, including 1440x780 and 1366x768 (BUG-100's decided design: in the strip dock the weighting letter is a cycling button); nothing is clipped.
+**Decision (team lead, per the owner's complaint):** the compact strip gets visible, labelled A / C / Z and Slow / Fast switches; the hidden cycling by clicking the unit text may stay as an extra. This is a defect fix for a control she asked for (BUG-100), not a new feature.
+
+**Expected:** the A / C / Z and Slow / Fast switches are visible, labelled and clickable at every supported viewport, including 1440x780 and 1366x768; nothing is clipped.
 
 **Tests:** a UI check at 1440x780, 1366x768, 1280x720 and 1440x900 that counts the visible weighting and time-weighting controls and checks that no element's text is clipped; screenshots of each main view at those sizes before the next owner build (L-P20).
