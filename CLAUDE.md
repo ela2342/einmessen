@@ -9,6 +9,7 @@ Measurement engine + SPA + Pyodide design pipeline (US-001…US-005, selected pe
 Protocol: `~/mobile/gabriela-bogk/team-protocol/orchestration.md`. Project config: `.claude/team/config.md`,
 consultation matrix: `.claude/team/consultation-matrix.md`, project lessons: `.claude/team/lessons-learned.md`.
 State: `docs/project/` (stories, status, decisions, defects). **ToDos, stories and bugs live there, not in this file.**
+Resuming in a fresh session or on another machine: `docs/project/resume.md`. The owner's standing preferences and the rejected features: `.claude/team/owner-agreements.md`.
 
 ## Related
 - `../rew-api/design/METHOD.md` — the method developed with REW, with the rationale for every step. **The reference.**
