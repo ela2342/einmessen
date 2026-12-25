@@ -316,24 +316,42 @@ export function Dock() {
   const splSetting = useStore((s) => s.ui.spl || SPL_DEFAULT);
   const splNow = useRef(splSetting); splNow.current = splSetting;   // the pipeline starts on the current choice; later changes go through select()
   const hidden = useRef(false);
+  const flushRef = useRef({ cancel: () => {} }).current;   // the coalesced live flush (cancelled with the pipeline)
   useEffect(() => {
     if (!open || !services.audio.adapter) { setLive(null); return undefined; }
     let last = 0;
     let amb;   // BUG-044: the live worker's ambient status ('ok' | 'stale' | 'missing') for Setup §5, only on change
-    const sub = subscribeLive(services.audio.adapter, (x) => {
-      if (x.meter) for (const fn of liveMeterListeners) fn(x.meter);
-      if (x.slm) for (const fn of liveSlmListeners) fn(x.slm, x.rta || null);
+    // team-lead/AD (gate: heartbeat trips under load): the pipeline emits once per meter/RTA event; all of them are
+    // coalesced into ONE flush per animation frame (dock ≤ 15 fps), so the main thread renders at most once per frame,
+    // however many meters run. The receipt time (stale state, ux-spec v1.157) is taken per event, before coalescing.
+    let pending = null, scheduled = 0, lastMeter = null, lastSlm = null, lastAt = 0;
+    const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (f) => setTimeout(f, 16);
+    const caf = typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : clearTimeout;
+    const flush = () => {
+      scheduled = 0;
+      const x = pending; pending = null;
+      if (!x) return;
+      if (x.meter && x.meter !== lastMeter) { lastMeter = x.meter; for (const fn of liveMeterListeners) fn(x.meter); }
+      if (x.slm && x.slm !== lastSlm) { lastSlm = x.slm; for (const fn of liveSlmListeners) fn(x.slm, x.rta || null); }
       const st = x.rta && x.rta.ambient ? x.rta.ambient.status : undefined;
       if (st !== undefined && st !== amb) { amb = st; store.set((s) => ({ ...s, audio: { ...s.audio, liveAmbient: st } })); }
-      const t = performance.now(); if (hidden.current || t - last < 66) return; last = t; setLive({ ...x, at: Date.now() });   // ux-spec v1.157: receipt time (stale state)
-    },   // ≤ 15 fps
+      if (hidden.current) return;
+      const t = performance.now();
+      if (t - last < 66) { pending = pending || x; scheduled = raf(flush); return; }   // the dock: at most 15 renders per second
+      last = t; setLive({ ...x, at: lastAt });
+    };
+    flushRef.cancel = () => { if (scheduled) caf(scheduled); scheduled = 0; pending = null; };
+    const sub = subscribeLive(services.audio.adapter, (x) => {
+      pending = x; lastAt = Date.now();
+      if (!scheduled) scheduled = raf(flush);
+    },   // one flush per animation frame at most
       { weighting: engineWeighting(splNow.current), time: splNow.current.time });
     services.live = sub;
     try { services.telemetry?.attach(sub.engineLive || null); } catch { /* D-059: observer only */ }
     setLiveGen((n) => n + 1);   // the new pipeline needs the mic cal again (SPL offset + calibrated RTA)
     const vis = () => { hidden.current = document.visibilityState === 'hidden'; };
     document.addEventListener('visibilitychange', vis);
-    return () => { try { services.telemetry?.attach(null); } catch { /* observer only */ } sub.unsubscribe(); services.live = null; store.set((s) => ({ ...s, audio: { ...s.audio, liveAmbient: null } })); document.removeEventListener('visibilitychange', vis); };
+    return () => { flushRef.cancel(); try { services.telemetry?.attach(null); } catch { /* observer only */ } sub.unsubscribe(); services.live = null; store.set((s) => ({ ...s, audio: { ...s.audio, liveAmbient: null } })); document.removeEventListener('visibilitychange', vis); };
   }, [open, adapterKind]);
   // BUG-100 follow-up: A/C/Z and Slow/Fast switch the running pipeline's figure at once (all combinations run already)
   useEffect(() => { if (services.live && services.live.select) services.live.select({ weighting: services.live.zWide && services.live.zWide() ? engineWeighting(splSetting) : splSetting.weighting, time: splSetting.time }); }, [splSetting.weighting, splSetting.time, splSetting.zBand]);

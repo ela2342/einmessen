@@ -152,3 +152,16 @@ test('team-lead (gate load): the two Z-wide meters run only while Z wide is chos
   assert.equal(n, before, 'switching among A/C/Z subscribes nothing new');
   sub.unsubscribe(); assert.deepEqual(Object.keys(subs), []);
 });
+
+test('UX (v1.177): a Z-wide meter just started by the switch never looks like a dead mic feed — the pipeline keeps emitting', () => {
+  const subs = {};
+  const live = { attach() {}, subscribe: (spec, cb) => { if (spec.layer !== 'slm') return () => {}; const k = `${spec.weighting}${spec.timeWeighting}`; subs[k] = cb; return () => { delete subs[k]; }; }, reset() {} };
+  const got = [];
+  const sub = subscribeLive({ raw: {}, engine: { createLive: () => live, SLM_WEIGHTINGS: ['A', 'C', 'Z', 'Zwide'] } }, (x) => got.push(x), { weighting: 'Z', time: 'S' });
+  sub.select({ weighting: 'Zwide', time: 'S' });
+  const n = got.length;
+  assert.equal(got.at(-1).slm, null, 'warm-up: no Z-wide figure yet ("—")');
+  subs.ZF({ levelDbfs: -60 });   // the always-on Z/Fast meter keeps arriving
+  assert.equal(got.length, n + 1, 'every pipeline event still reaches the dock (its receipt time drives the stale note, not the chosen figure)');
+  assert.equal(got.at(-1).slm, null);
+});
