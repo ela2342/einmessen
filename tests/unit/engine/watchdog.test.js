@@ -189,19 +189,20 @@ test('ladder on the sim: A0 steps per channel; a run with its handle passes; an 
   await adapter.close();
 });
 
-test('WD-2: digital-zero / dead ambient → ladder-no-acoustic-input; a loopback or the output device as mic → input-not-allowed', async () => {
+test('WD-2: digital-zero / dead ambient → ladder-no-acoustic-input; the output device as mic → input-not-allowed (D-068: no device-name rule)', async () => {
   const dead = createSimAdapter({ room: { channels: { 0: { delayMs: 10 } } }, speed: 400 }); await dead.open(); dead.governor.arm(dead.deviceKey(), { topology: simpleTopology() });
   const r = await runLevelLadder({ adapter: dead, client: createEngineClient({ mode: 'inline' }), channels: buildPlan({ channels: [{ out: 0 }] }).channels });
   assert.equal(r.code, 'ladder-no-acoustic-input');
   await dead.close();
-  for (const inputLabel of ['BlackHole 2ch', 'BlackHole 16ch', 'BlackHole 16ch (Virtual)']) {
-    const a = createSimAdapter({ room: 'ideal', inputLabel });
-    await assert.rejects(a.open(), (e) => e.code === 'input-not-allowed', inputLabel);
+  {
+    const a = createSimAdapter({ room: 'ideal', inputLabel: 'Sim output' });   // the mic named like the output device
+    await assert.rejects(a.open(), (e) => e.code === 'input-not-allowed', 'same label as the output');
   }
   const { micInputAllowed, STRICT_POLICY } = await import('../../../src/engine/io/safety-policy.js');
   assert.match(micInputAllowed(STRICT_POLICY, { id: 'x', label: 'USB Audio' }, { id: 'x', label: 'Other' }), /output device/);
   assert.match(micInputAllowed(STRICT_POLICY, { id: 'm', label: 'Same' }, { id: 'o', label: 'Same' }), /output device/);
-  assert.equal(micInputAllowed(STRICT_POLICY, { id: 'm', label: 'Umik-1  Gain: 18dB' }, { id: 'o', label: 'BlackHole 16ch' }), null);
+  assert.equal(micInputAllowed(STRICT_POLICY, { id: 'm', label: 'Umik-1  Gain: 18dB' }, { id: 'o', label: 'Any Interface' }), null);
+  assert.equal(micInputAllowed(STRICT_POLICY, { id: 'v', label: 'Virtual Loopback 2ch' }, { id: 'o', label: 'Any Interface' }), null, 'D-068: a name never refuses; a digital loopback is caught by the ambient floor (above)');
   assert.equal(STRICT_POLICY.programmeInputRule.forbidOutputDevice, false, 'programme inputs keep their own (open) rule');
 });
 

@@ -1,4 +1,4 @@
-// SafetyPolicy (D-011, D-014, D-026, D-032, D-058, architecture §3.1, AD A-3/SP-1/§47). STRICT ALWAYS: the strict profile
+// SafetyPolicy (D-011, D-014, D-032, D-068, D-058, architecture §3.1, AD A-3/SP-1/§47). STRICT ALWAYS: the strict profile
 // is the ONLY deployable policy. D-058 SAFE-1: the owner unlock path is removed entirely — local/safety-unlock.json is
 // never read, parsed or applied (labels, channels, counts, levels, signal types); loadSafetyPolicy() only reports that
 // such a file exists (unlockFileIgnored: true) so the UI can warn. Policies are created only here (branded, frozen):
@@ -9,8 +9,12 @@
 
 /** Test-only policies (createSafetyPolicy) may not exceed this cap; they never drive real audio (not deployable). */
 const TEST_POLICY_CEILING_DBFS_RMS = -20;
+/** Test-only policies without `channels` get outputs 1–3 (the autonomous-test channels); the strict profile has all. */
+const TEST_DEFAULT_CHANNELS = Object.freeze([0, 1, 2]);
 export const KNOWN_SIGNAL_TYPES = Object.freeze(['pink', 'multinoise']);
 export const KNOWN_SAMPLE_RATES = Object.freeze([44100, 48000, 96000]);   // D-035 (= contracts SAMPLE_RATES)
+/** D-068: the outputs a device may offer (indices 0…31; the governor also bounds by the open device's own count). */
+export const MAX_OUTPUT_CHANNELS = 32;
 /** BUG-055: may a LIVE device run at this rate under the policy? */
 export const sampleRateAllowed = (policy, rate) => policy.sampleRates.includes(rate);
 const UNLOCK_URL_FROM_HERE = '../../../local/safety-unlock.json';     // src/engine/io/ → repo root/local/
@@ -39,7 +43,6 @@ function make(fields, isDeployable) {
     chainReferenceSha: fields.chainReferenceSha ?? null,
     chainReferenceGainDbByOut: fields.chainReferenceGainDbByOut ? Object.freeze({ ...fields.chainReferenceGainDbByOut }) : null,
     acousticReference: fields.acousticReference ? Object.freeze(Object.fromEntries(Object.entries(fields.acousticReference).map(([k, v]) => [k, Object.freeze({ ...v })]))) : null,
-    outputLabelPatterns: Object.freeze([...fields.outputLabelPatterns]),
     micInputRule: Object.freeze({ ...fields.micInputRule, denyLabelPatterns: Object.freeze([...(fields.micInputRule?.denyLabelPatterns ?? [])]) }),
     programmeInputRule: Object.freeze({ ...fields.programmeInputRule, denyLabelPatterns: Object.freeze([...(fields.programmeInputRule?.denyLabelPatterns ?? [])]) }),
   });
@@ -49,20 +52,18 @@ function make(fields, isDeployable) {
 }
 
 /**
- * The strict D-007 profile (D-026, D-056): pink/multinoise, ≤ −20 dBFS RMS per channel (E-90; default plan level −35), outputs 0–2, output label exactly
- * "BlackHole 16ch" (Chrome may append " (Virtual)") and the device must report exactly 16 output channels.
+ * The strict profile (D-056, D-068): pink/multinoise, ≤ −20 dBFS RMS per channel (E-90; default plan level −35). D-068
+ * (universal): any output device the browser offers, any of its outputs, any D-035 rate — no device name, channel count
+ * or rate of one rig. What may play on an output comes from what the user declares about it (black-box cap, protection,
+ * power data) and the engine's own checks, never from the device's name.
  */
 export const STRICT_POLICY = make({
   kind: 'strict',
   capDbfsRms: -20,                                                     // D-056 / E-90 (was −35)
-  channels: [0, 1, 2],
+  channels: Array.from({ length: MAX_OUTPUT_CHANNELS }, (_, i) => i),   // D-068: every output the device reports (bounded by it)
   signalTypes: ['pink', 'multinoise'],
-  outputLabelPatterns: ['^BlackHole 16ch( \\(Virtual\\))?$'],
-  requiredMaxChannelCount: 16,
-  // BUG-055 (architect §11.2): the rates a LIVE device may run at. Strict = 48 kHz, the verified rig rate and the A8
-  // reference; widened by a decision after a QE live check at 44.1/96 kHz. Enforced where real audio opens (WebAudio
-  // open()); the sim measures the D-035 rates under any policy. Every program must match the open rate (governor, any rate).
-  sampleRates: [48000],
+  // BUG-055 / D-068: the rates a LIVE device may run at: every D-035 rate. Every program must match the open rate.
+  sampleRates: [...KNOWN_SAMPLE_RATES],
   // D-056 / AD §43–§46 (architecture §3.1): every program with a target above this level on any channel needs a fresh
   // chain attestation (governor.attestChain operator GO, or the PULLED chain-check GO file at chainAttestationUrl, whose
   // referenceSha must equal chainReferenceSha — a hard constant: sha256 of tests/live/reference/chain_reference.json as
@@ -80,10 +81,10 @@ export const STRICT_POLICY = make({
   // (chain-gain-changed, +3 dB). null = not set yet ⇒ every driver with confirmed power data is refused at every level.
   chainReferenceGainDbByOut: { 0: 21.54, 1: 21.54, 2: 28.28 },     // from the same file (chain_gain.py, V_FS +18 dBu); changed only with the sha
   // WD-2 (architecture §3.1): the MEASUREMENT MIC must be an acoustic input — not the output device, not a loopback
-  micInputRule: { denyLabelPatterns: ['^BlackHole'], forbidOutputDevice: true, requireVerifiedDeviceId: true },
+  micInputRule: { denyLabelPatterns: [], forbidOutputDevice: true, requireVerifiedDeviceId: true },   // D-068: no device-name rule
   // programme inputs (§13.2, US-007, US-009) may be loopbacks, even the output device with disjoint channels (D-036/D-039)
   programmeInputRule: { denyLabelPatterns: [], forbidOutputDevice: false },
-  source: 'built-in (D-007/D-011/D-014/D-026)',
+  source: 'built-in (D-007/D-011/D-014/D-068)',
 }, true);
 
 export const isPolicy = (p) => brand.has(p);
@@ -93,15 +94,14 @@ export const isDeployablePolicy = (p) => deployable.has(p);
 /**
  * TEST-ONLY limits for createSafetyPolicy (pure, never from a file): every present field must be valid, else the whole
  * set is refused (SafetyError 'test-policy-invalid'): capDbfsRms finite and ≤ the test ceiling; channels non-empty
- * integers 0…31; signalTypes ⊆ {pink, multinoise}; outputLabels non-empty strings; requiredMaxChannelCount integer 1…64
- * or null; sampleRates ⊆ {44100, 48000, 96000}. Unknown keys → refused.
+ * integers 0…31; signalTypes ⊆ {pink, multinoise}; sampleRates ⊆ {44100, 48000, 96000}. Unknown keys → refused.
  */
 function parseTestLimits(text) {
   const fail = (why) => { throw new SafetyError('test-policy-invalid', `test policy rejected: ${why}`); };
   let obj;
   try { obj = JSON.parse(text); } catch (e) { fail(`not valid JSON (${e.message})`); }
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) fail('not an object');
-  const known = ['capDbfsRms', 'channels', 'signalTypes', 'outputLabels', 'requiredMaxChannelCount', 'sampleRates', 'attestationAboveDbfsRms', 'chainAttestationUrl', 'chainReferenceSha', 'chainReferenceGainDbByOut', 'acousticReference'];
+  const known = ['capDbfsRms', 'channels', 'signalTypes', 'sampleRates', 'attestationAboveDbfsRms', 'chainAttestationUrl', 'chainReferenceSha', 'chainReferenceGainDbByOut', 'acousticReference'];
   for (const k of Object.keys(obj)) if (!known.includes(k)) fail(`unknown key ${k}`);
   const out = {};
   if ('capDbfsRms' in obj) {
@@ -119,11 +119,6 @@ function parseTestLimits(text) {
     const v = obj.signalTypes;
     if (!Array.isArray(v) || !v.length || !v.every((t) => KNOWN_SIGNAL_TYPES.includes(t))) fail('signalTypes must be a non-empty subset of pink/multinoise');
     out.signalTypes = [...new Set(v)];
-  }
-  if ('outputLabels' in obj) {
-    const v = obj.outputLabels;
-    if (!Array.isArray(v) || !v.length || !v.every((x) => typeof x === 'string' && x.length > 0)) fail('outputLabels must be non-empty strings');
-    out.outputLabels = [...v];
   }
   if ('sampleRates' in obj) {
     const v = obj.sampleRates;
@@ -145,11 +140,6 @@ function parseTestLimits(text) {
       fail('acousticReference must be { [out]: { gainDb, coherentGainDb? } } or null');
     out.acousticReference = v;
   }
-  if ('requiredMaxChannelCount' in obj) {
-    const v = obj.requiredMaxChannelCount;
-    if (v !== null && !(Number.isInteger(v) && v >= 1 && v <= 64)) fail('requiredMaxChannelCount must be an integer 1…64 or null');
-    out.requiredMaxChannelCount = v;
-  }
   return out;
 }
 
@@ -167,7 +157,7 @@ function fromLimits(limits) {
   return make({
     kind: 'owner-unlock',
     capDbfsRms: l.capDbfsRms ?? STRICT_POLICY.capDbfsRms,
-    channels: l.channels ?? STRICT_POLICY.channels,
+    channels: l.channels ?? TEST_DEFAULT_CHANNELS,                       // test policies: outputs 1–3 unless given (agent runs, CLAUDE.md)
     signalTypes: l.signalTypes ?? STRICT_POLICY.signalTypes,
     sampleRates: l.sampleRates ?? STRICT_POLICY.sampleRates,
     attestationAboveDbfsRms: l.attestationAboveDbfsRms ?? STRICT_POLICY.attestationAboveDbfsRms,
@@ -175,10 +165,6 @@ function fromLimits(limits) {
     chainReferenceSha: 'chainReferenceSha' in l ? l.chainReferenceSha : STRICT_POLICY.chainReferenceSha,
     acousticReference: l.acousticReference ?? null,
     chainReferenceGainDbByOut: 'chainReferenceGainDbByOut' in l ? l.chainReferenceGainDbByOut : STRICT_POLICY.chainReferenceGainDbByOut,
-    outputLabelPatterns: l.outputLabels ? l.outputLabels.map((x) => '^' + x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$') : STRICT_POLICY.outputLabelPatterns,
-    // own labels → no channel-count requirement unless the owner states one; strict labels keep the strict rule
-    requiredMaxChannelCount: 'requiredMaxChannelCount' in l ? l.requiredMaxChannelCount
-      : (l.outputLabels ? null : STRICT_POLICY.requiredMaxChannelCount),
     micInputRule: STRICT_POLICY.micInputRule,                           // not widenable by the unlock file
     programmeInputRule: STRICT_POLICY.programmeInputRule,
     source: 'test factory (not deployable)',
@@ -209,12 +195,6 @@ export async function loadSafetyPolicy() {
   } catch (e) {
     return { policy: STRICT_POLICY, reasons: [], unlockFileIgnored: false };
   }
-}
-
-/** Does the output device label satisfy the policy? */
-export function outputLabelAllowed(policy, label) {
-  if (typeof label !== 'string' || !label) return false;
-  return policy.outputLabelPatterns.some((p) => new RegExp(p).test(label));
 }
 
 /**

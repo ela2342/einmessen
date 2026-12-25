@@ -19,7 +19,7 @@ import { SafetyGovernor, liveTfProgram, MAX_DURATION_S, LIVE_TF_MIN_S, levelNowO
 import { resolveLadderWatch, ladderConfirmation, ladderStepInfo } from '../ladder.js';
 import { watchSpec } from './watchdog.js';
 import { SafetyError } from './safety-error.js';
-import { outputLabelAllowed, isDeployablePolicy, micInputAllowed, programmeInputAllowed, sampleRateAllowed, KNOWN_SAMPLE_RATES } from './safety-policy.js';
+import { isDeployablePolicy, micInputAllowed, programmeInputAllowed, sampleRateAllowed, KNOWN_SAMPLE_RATES } from './safety-policy.js';
 import { assertAdapterAllowed } from './audio-mode.js';
 import { assertLiveVerifyAllowed } from './verify-gate.js';
 import { GATE_WORKLET_URL, createGateNode, createChunkNodes, scheduleChunkAutomation, applyHold, holdMessage } from './webaudio-chunk.js';
@@ -141,7 +141,7 @@ export function createWebAudioAdapter(opts = {}) {
         const why = micInputAllowed(policy, { id: inputId, label: inp.label }, out ? { id: outputId, label: out.label } : null);
         if (why) throw new SafetyError('input-not-allowed', why);
         if (!out) throw new SafetyError('sink-not-verified', 'output device not found (no fallback)');
-        if (!outputLabelAllowed(governor.policy, out.label)) throw new SafetyError('output-not-allowed', `output "${out.label}" not allowed by the ${governor.policy.kind} policy`);
+        // D-068: any output device the browser offers (no name rule); it must be chosen explicitly and verified as the sink
         try { ctx = new AudioContext({ ...(sampleRate === 'device' ? {} : { sampleRate }), latencyHint: 'playback', sinkId: outputId }); }
         catch (e) { throw new SafetyError('sink-not-verified', `AudioContext with sinkId failed (${e.message}); refusing (no fallback)`); }
         if (ctx.sinkId !== outputId) throw new SafetyError('sink-not-verified', `context plays to "${ctx.sinkId || 'default'}", not the selected output; refusing`);
@@ -150,8 +150,6 @@ export function createWebAudioAdapter(opts = {}) {
           throw new SafetyError('sample-rate', `the device runs at ${ctx.sampleRate} Hz; the ${policy.kind} policy allows ${policy.sampleRates.map((r) => `${r / 1000} kHz`).join(', ')} (set the device's rate in the OS audio settings)`);
         FS = ctx.sampleRate;
         const maxOut = ctx.destination.maxChannelCount;
-        if (policy.requiredMaxChannelCount != null && maxOut !== policy.requiredMaxChannelCount)
-          throw new SafetyError('channel-count', `output reports ${maxOut} channels, the ${policy.kind} policy requires ${policy.requiredMaxChannelCount} (D-026)`);
         const nOut = Math.min(maxOut, Math.max(...governor.policy.channels) + 1);
         ctx.destination.channelCount = nOut;
         ctx.destination.channelCountMode = 'explicit';

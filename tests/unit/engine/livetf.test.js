@@ -163,7 +163,7 @@ test('liveTfProgram: one output, 2…120 s, phase-continuous buffers; governor r
   assert.equal(c.buffers.size, 1);
   assert.throws(() => liveTfProgram({ out: 0, levelDbfsRms: -40, durationS: 121 }), (e) => e.code === 'duration');
   assert.throws(() => liveTfProgram({ out: [0, 1], levelDbfsRms: -40, durationS: 10 }), (e) => e.code === 'live-tf-outputs');
-  assert.throws(() => g.check(liveTfProgram({ out: 5, levelDbfsRms: -40, durationS: 10 }), ctx), (e) => e.code === 'channel-not-allowed');
+  assert.throws(() => g.check(liveTfProgram({ out: 5, levelDbfsRms: -40, durationS: 10 }), ctx), (e) => e.code === 'output-not-in-topology', 'D-068: the topology bounds the outputs');
   assert.throws(() => g.check(liveTfProgram({ out: 0, levelDbfsRms: -19, durationS: 10 }), ctx), (e) => e.code === 'level-above-cap');   // E-90: cap −20
   // a program built as a continuation, presented without the adapter's continuation context → refused (fade)
   assert.throws(() => g.check(liveTfProgram({ out: 0, levelDbfsRms: -40, durationS: 10 }, { continuation: true }), ctx), (e) => e.code === 'fade');

@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ProgrammeCore, ProgrammeDiff, TruePeak, PROGRAMME_UNIT } from '../../../src/engine/live/programme.js';
 import { LiveCore } from '../../../src/engine/live/live.js';
-import { programmeInputAllowed, STRICT_POLICY } from '../../../src/engine/io/safety-policy.js';
+import { programmeInputAllowed, STRICT_POLICY, createSafetyPolicy } from '../../../src/engine/io/safety-policy.js';
 import { createSimAdapter } from '../../../src/engine/io/sim.js';
 import { createLive } from '../../../src/engine/live/client.js';
 import { validateSession } from '../../../src/contracts/session.js';
@@ -19,7 +19,8 @@ test('programme input rule: loopback/output device allowed with ownOutput flags;
   const out = { id: 'bh', label: 'BlackHole 16ch' }, mic = { id: 'umik', label: 'UMIK-1' };
   const r = programmeInputAllowed(STRICT_POLICY, { id: 'bh', label: 'BlackHole 16ch' }, [0, 5], mic, out);
   assert.equal(r.why, null);
-  assert.deepEqual(r.ownOutput, [true, false], 'channel 1 is einmessen\'s own output (policy channels 1–3); channel 6 is not');
+  assert.deepEqual(r.ownOutput, [true, true], 'D-068: on the output device every channel may carry einmessen\'s own output');
+  assert.deepEqual(programmeInputAllowed(createSafetyPolicy({ channels: [0, 1, 2] }), { id: 'bh', label: 'BlackHole 16ch' }, [0, 5], mic, out).ownOutput, [true, false], 'a policy with outputs 1–3');
   assert.deepEqual(programmeInputAllowed(STRICT_POLICY, { id: 'line', label: 'Line in' }, [0, 1], mic, out).ownOutput, [false, false]);
   // architect §13.2: the mic's device is allowed with disjoint channels (Smaart: mic on 1, console on 3/4)
   assert.equal(programmeInputAllowed(STRICT_POLICY, { id: 'umik', label: 'UMIK-1' }, [0], { ...mic, channel: 0 }, out).code, 'programme-overlaps-mic');

@@ -67,12 +67,12 @@ test('builders at 44.1/48/96 kHz: L per rate (65536/65536/131072); pink-set need
   assert.throws(() => pinkProgram({ out: 0, levelDbfsRms: -50, durationS: 2, sampleRate: 96000, periodSamples: 65536 }), (e) => e.code === 'program');
 });
 
-test('policy: strict sampleRates = [48000] (D-026 rig, explicit); a test policy may list more; describePolicy shows them', () => {
-  assert.deepEqual([...STRICT_POLICY.sampleRates], [48000]);
-  assert.equal(sampleRateAllowed(STRICT_POLICY, 48000), true); assert.equal(sampleRateAllowed(STRICT_POLICY, 44100), false);
+test('policy: strict sampleRates = every D-035 rate (D-068, universal); a test policy may list fewer; describePolicy shows them', () => {
+  assert.deepEqual([...STRICT_POLICY.sampleRates], [44100, 48000, 96000]);
+  assert.equal(sampleRateAllowed(STRICT_POLICY, 48000), true); assert.equal(sampleRateAllowed(STRICT_POLICY, 44100), true); assert.equal(sampleRateAllowed(STRICT_POLICY, 32000), false);
   assert.deepEqual([...createSafetyPolicy({ sampleRates: [96000, 44100] }).sampleRates], [44100, 96000]);   // test factory (D-058: no unlock)
   for (const bad of [[], [32000], ['48000'], 48000]) assert.throws(() => createSafetyPolicy({ sampleRates: bad }), (e) => e.code === 'test-policy-invalid', JSON.stringify(bad));
-  assert.deepEqual([...new SafetyGovernor().describePolicy().sampleRates], [48000]);
+  assert.deepEqual([...new SafetyGovernor().describePolicy().sampleRates], [44100, 48000, 96000]);
 });
 
 test('sim (D-035): ladder + measurement at 44.1 and 96 kHz under the strict governor (the sim measures every rate)', { todo: SP3_96K }, async () => {

@@ -56,7 +56,7 @@ test('codes (QE #5)', () => { for (const c of ['feed-map-invalid', 'feed-map-mis
 test('setFeedMap: validated (ids, policy outs, no output twice), deep-copied + frozen; verify plan bound to it', () => {
   const g = withId(new SafetyGovernor()); g.arm('k', { topology: stereo() });
   assert.throws(() => g.check(programFromPlan(vplan(vchans)), CTX), (e) => e.code === 'feed-map-mismatch', 'no feed map');
-  for (const bad of [null, [], { 'in-L': 5 }, { 'in-L': 0, 'in-R': 0 }, { 'in-L': '0' }, { '': 1 }, new Proxy({}, {})])
+  for (const bad of [null, [], { 'in-L': 40 }, { 'in-L': 0, 'in-R': 0 }, { 'in-L': '0' }, { '': 1 }, new Proxy({}, {})])
     assert.throws(() => g.setFeedMap(bad), (e) => e.code === 'feed-map-invalid', JSON.stringify(bad));
   const src = { 'in-L': 0, 'in-R': 1 };
   g.disarm(); const fm = g.setFeedMap(src); g.arm('k');

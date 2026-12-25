@@ -17,7 +17,7 @@ const CTX = { outputLabel: 'BlackHole 16ch', deviceKey: 'k', maxOutChannels: 16,
 
 test('IC-2/IC-4 helpers: key = deviceId | label | channel | driver; weak outputs never bind; value covers every confirmed field', () => {
   const d = { id: 'drv-0', out: 0, protectionHpHz: 100, peMaxW: 7, zMinOhm: 3.2 };
-  assert.equal(confirmationOutputKey(A, d), JSON.stringify(['sim-out', 'BlackHole 16ch', 0, 'drv-0']));
+  assert.equal(confirmationOutputKey(A, d), JSON.stringify(['sim-out', 'Sim output', 0, 'drv-0']));
   for (const weak of [{ deviceId: '', label: 'X' }, { deviceId: 'default', label: 'X' }, { deviceId: 'Communications', label: 'X' }, { deviceId: 'x', label: '' }, { deviceId: 'x', label: '  ' }, null, { label: 'X' }]) {
     assert.equal(confirmationOutputKey(weak, d), null, JSON.stringify(weak));
     assert.throws(() => bindConfirmation({ identity: weak, driver: d, kind: 'protection' }), (e) => e.code === 'confirmation-weak-output');

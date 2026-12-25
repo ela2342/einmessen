@@ -697,7 +697,7 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
     // E-70e v1.114 'checks-stalled' (AD/AE consolidated, BUG-102): a ladder programme expects its checks for its WHOLE
     // duration (incl. the joint step). An independent timer, outside the analysis chain: no COMPLETED check within two
     // check intervals (≈ 1 s; the first one is due one window after the start) → hold at the last checked level at once,
-    // then a latched STOP 'checks-stalled' (the failure ends the sequence attestation). No resume: the step is repeated.
+    // then a latched STOP 'checks-stalled' (latched: re-arm needed; the session attestation is kept, AD EF-1/KS-1). No resume: the step is repeated.
     let lastCheckFrame = null, lastCheckLv = null;
     const STALL_FRAMES = Math.round(LADDER_STALL_INTERVALS * LADDER_CHECK_S * fs);
     const liveness = setInterval(() => {

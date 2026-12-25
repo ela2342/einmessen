@@ -17,7 +17,7 @@
 
 import { SafetyError } from './safety-error.js';
 import { WATCHDOG_RMS_ABS_DBFS } from './watchdog.js';
-import { STRICT_POLICY, isPolicy, outputLabelAllowed } from './safety-policy.js';
+import { STRICT_POLICY, isPolicy } from './safety-policy.js';
 import { buildProgram, channelStimulus, periodicPinkUnit } from '../stimulus.js';
 import { signalShapeIssues, crestDb, CREST_MIN_DB, CREST_MAX_DB } from './signal-shape.js';
 import { buildPlan } from '../plan.js';
@@ -405,8 +405,7 @@ export class SafetyGovernor {
   describePolicy() {
     const P = this.#policy;
     return Object.freeze({ kind: P.kind, capDbfsRms: P.capDbfsRms, channels: Object.freeze([...P.channels]), signalTypes: Object.freeze([...P.signalTypes]),
-                           sampleRates: Object.freeze([...P.sampleRates]),
-                           outputLabelRule: Object.freeze({ patterns: Object.freeze([...P.outputLabelPatterns]), requiredMaxChannelCount: P.requiredMaxChannelCount ?? null }) });
+                           sampleRates: Object.freeze([...P.sampleRates]) });
   }
   /**
    * Architecture §11.2 (display only): per output of the open device → { allowed, reason? }, so the editor can show
@@ -414,12 +413,8 @@ export class SafetyGovernor {
    */
   allowedOutputs(openInfo) {
     const P = this.#policy, n = openInfo?.maxOutChannels ?? 0, res = {};
-    const labelOk = outputLabelAllowed(P, openInfo?.outputLabel);
-    const countOk = P.requiredMaxChannelCount == null || openInfo?.maxOutChannels === P.requiredMaxChannelCount;
-    for (let out = 0; out < n; out++) {
-      if (!labelOk) res[out] = { allowed: false, reason: `output device "${openInfo?.outputLabel}" not allowed by the ${P.kind} policy` };
-      else if (!countOk) res[out] = { allowed: false, reason: `device reports ${n} output channels, the ${P.kind} policy requires ${P.requiredMaxChannelCount}` };
-      else if (!P.channels.includes(out)) res[out] = { allowed: false, reason: `output ${out + 1} is outside the ${P.kind} policy's channels (${P.channels.map((c) => c + 1).join(', ')})` };
+    for (let out = 0; out < n; out++) {                                  // D-068: no device-name or channel-count rule
+      if (!P.channels.includes(out)) res[out] = { allowed: false, reason: `output ${out + 1} is outside the ${P.kind} policy's channels (${P.channels.map((c) => c + 1).join(', ')})` };
       else res[out] = { allowed: true };
     }
     return Object.freeze(res);
@@ -939,9 +934,6 @@ export class SafetyGovernor {
     if (!this.armed) fail('not-armed', 'not armed: complete the before-any-sound checklist');
     if (ctx?.deviceKey !== this.#armedKey) fail('device-changed', 'armed for a different device; re-arm');
     if (JSON.stringify(this.#identity()) !== this.#armedIdentity) fail('device-changed', 'the output changed since arming (its confirmations were judged for the old one, IC-2): re-arm');
-    if (!outputLabelAllowed(P, ctx?.outputLabel)) fail('output-not-allowed', `output "${ctx?.outputLabel}" not allowed by the ${P.kind} policy`);
-    if (P.requiredMaxChannelCount != null && ctx?.maxOutChannels !== P.requiredMaxChannelCount)
-      fail('channel-count', `device reports ${ctx?.maxOutChannels} output channels, the ${P.kind} policy requires ${P.requiredMaxChannelCount}`);
     if (program && program.buffers === undefined && program.provenance && program.signalType === undefined)   // play({ provenance })
       program = { ...program, signalType: program.provenance.kind === 'plan' ? 'multinoise' : 'pink', loop: false };
     if (!P.signalTypes.includes(program?.signalType)) fail('signal-not-allowed', `signal type ${program?.signalType} not allowed`);

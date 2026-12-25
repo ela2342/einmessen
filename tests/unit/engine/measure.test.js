@@ -16,7 +16,7 @@ const chans = [{ out: 0, role: 'L' }, { out: 1, role: 'R' }, { out: 2, role: 'Su
 const ctx = { outputLabel: 'BlackHole 16ch (Virtual)', deviceKey: 'k', maxOutChannels: 16, sampleRate: 48000 };
 const armed = (policy) => { const g = new SafetyGovernor(policy ? { policy } : {}); g.arm('k', { topology: simpleTopology() }); return g; };
 
-test('U2 governor: not armed, wrong device, label, channel count, signal type, loop, level, manipulated buffers', () => {
+test('U2 governor: not armed, wrong device, signal type, loop, level, manipulated buffers (D-068: any device label)', () => {
   const plan = buildPlan({ channels: chans });
   const prog = programFromPlan(plan);
   const g = new SafetyGovernor();
@@ -24,7 +24,7 @@ test('U2 governor: not armed, wrong device, label, channel count, signal type, l
   g.arm('k', { topology: simpleTopology() });
   assert.ok(g.check(prog, ctx));
   assert.throws(() => g.check(prog, { ...ctx, deviceKey: 'other' }), (e) => e.code === 'device-changed');
-  assert.throws(() => g.check(prog, { ...ctx, outputLabel: 'MacBook Pro Speakers' }), (e) => e.code === 'output-not-allowed');
+  assert.ok(g.check(prog, { ...ctx, outputLabel: 'MacBook Pro Speakers' }), 'D-068: the device name never decides');
   assert.throws(() => g.check({ ...prog, signalType: 'sweep' }, ctx), (e) => e.code === 'signal-not-allowed');
   assert.throws(() => g.check({ ...prog, loop: true }, ctx), (e) => e.code === 'loop');
   assert.throws(() => g.check({ ...prog, levelDbfsRms: { ...prog.levelDbfsRms, 0: -20 } }, ctx), (e) => e.code === 'provenance');
@@ -37,19 +37,22 @@ test('U2 governor: not armed, wrong device, label, channel count, signal type, l
   assert.throws(() => new SafetyGovernor({ policy: { ...STRICT_POLICY } }), (e) => e.code === 'invalid-policy');
 });
 
-test('D-026 strict device rule: exact BlackHole 16ch label (+ " (Virtual)") and exactly 16 output channels', () => {
+test('D-068 universal devices: any output label and any channel count are accepted; an output beyond the device → channel-missing; outside the topology → output-not-in-topology', () => {
   const prog = programFromPlan(buildPlan({ channels: chans }));
   const g = armed();
-  for (const label of ['BlackHole 16ch', 'BlackHole 16ch (Virtual)']) assert.ok(g.check(prog, { ...ctx, outputLabel: label }), label);
-  for (const label of ['BlackHole 2ch', 'BlackHole + USBStreamer', 'BlackHole 16ch + USBStreamer', 'Aggregate Device',
-                       'blackhole 16ch', 'BlackHole 16ch (Virtual) ', 'USBStreamer'])
-    assert.throws(() => g.check(prog, { ...ctx, outputLabel: label }), (e) => e.code === 'output-not-allowed', label);
-  for (const n of [2, 8, 15, 17, 32, undefined]) assert.throws(() => g.check(prog, { ...ctx, maxOutChannels: n }), (e) => e.code === 'channel-count', String(n));
+  for (const label of ['Any Interface', 'MacBook Pro Speakers', 'Aggregate Device', 'Some Device (Virtual)', 'USB Audio 2.0'])
+    assert.ok(g.check(prog, { ...ctx, outputLabel: label }), label);
+  for (const n of [3, 8, 16, 32]) assert.ok(g.check(prog, { ...ctx, maxOutChannels: n }), String(n));
+  assert.throws(() => g.check(prog, { ...ctx, maxOutChannels: 2 }), (e) => e.code === 'channel-missing', 'the device has only 2 outputs');
+  assert.throws(() => g.check(pinkProgram({ out: 9, levelDbfsRms: -40, durationS: 2 }), ctx), (e) => e.code === 'output-not-in-topology', 'not described in the topology');
+  assert.equal(STRICT_POLICY.channels.length, 32);
+  assert.deepEqual([...STRICT_POLICY.sampleRates], [44100, 48000, 96000]);
+  assert.ok(!('outputLabelPatterns' in STRICT_POLICY) && !('requiredMaxChannelCount' in STRICT_POLICY));
 });
 
 test('SP-1 policy cannot be swapped: no setter, frozen governor, test-only policies not deployable, not in index.js', async () => {
   const g = new SafetyGovernor();
-  const owner = createSafetyPolicy({ outputLabels: ['USBStreamer'], channels: [0, 1, 2, 3, 4, 5, 6, 7], capDbfsRms: -30 });
+  const owner = createSafetyPolicy({ channels: [0, 1, 2, 3, 4, 5, 6, 7], capDbfsRms: -30 });
   assert.throws(() => { 'use strict'; g.policy = owner; }, TypeError);
   assert.throws(() => { 'use strict'; g.armedKey = 'x'; }, TypeError);
   assert.equal(g.policy, STRICT_POLICY);
@@ -73,7 +76,7 @@ test('SP-2 provenance: a non-pink buffer labelled pink, a re-seeded buffer, a mi
   const { provenance, ...bare } = pk;
   assert.throws(() => g.check(bare, ctx), (e) => e.code === 'provenance');
   assert.throws(() => g.check({ ...pk, provenance: { ...provenance, levelDbfsRms: -19 } }, ctx), (e) => e.code === 'level-above-cap');   // E-90: the cap is −20
-  assert.throws(() => g.check({ ...pk, provenance: { ...provenance, out: 5 } }, ctx), (e) => e.code === 'provenance' || e.code === 'channel-not-allowed');
+  assert.throws(() => g.check({ ...pk, provenance: { ...provenance, out: 5 } }, ctx), (e) => ['provenance', 'channel-not-allowed', 'output-not-in-topology'].includes(e.code));
   const plan = buildPlan({ channels: chans }), prog = programFromPlan(plan);
   assert.throws(() => g.check({ ...prog, provenance: { kind: 'plan', plan: { ...plan, levelDbfsRms: -19 } } }, ctx), (e) => e.code === 'level-above-cap');
   assert.throws(() => g.check({ ...prog, provenance: { kind: 'magic' } }, ctx), (e) => e.code === 'provenance');
@@ -153,8 +156,9 @@ test('abort mid-run → status aborted, not analysed; capture gap → aborted ca
     await assert.rejects(runMeasurement({ adapter, client: createEngineClient({ mode: 'inline' }), plan: buildPlan({ channels: chans }) }),
       (e) => e.code === 'ladder-required');                            // WD-1: refused before anything else
     await assert.rejects(withLadder(adapter, chans), (e) => e.code === 'not-armed');
-    const bad = createSimAdapter({ room: 'ideal', outputLabel: 'MacBook Pro Speakers' }); await bad.open(); bad.governor.arm(bad.deviceKey(), { topology: simpleTopology() });
-    await assert.rejects(withLadder(bad, chans), (e) => e.code === 'output-not-allowed');
+    const any = createSimAdapter({ room: 'ideal', outputLabel: 'MacBook Pro Speakers', speed: 400 }); await any.open(); any.governor.arm(any.deviceKey(), { topology: simpleTopology() });
+    assert.equal(any.openInfo?.outputLabel ?? 'MacBook Pro Speakers', 'MacBook Pro Speakers');   // D-068: any output device opens
+    await any.close();
   }
 });
 

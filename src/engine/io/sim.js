@@ -52,10 +52,10 @@ export function createSimAdapter(opts = {}) {
   const speed = opts.speed ?? 50;
   const listeners = { state: new Set(), error: new Set(), devicechange: new Set(), playing: new Set(), permissionchange: new Set(), held: new Set() };
   const emit = (ev, x) => { for (const cb of listeners[ev]) cb(x); };
-  const devices = { inputs: [{ id: 'sim-in', label: opts.inputLabel ?? 'Sim mic (UMIK-1 model)' },
-                             { id: 'sim-loop', label: opts.outputLabel ?? 'BlackHole 16ch' },          // the output device as an input (loopback)
+  const devices = { inputs: [{ id: 'sim-in', label: opts.inputLabel ?? 'Sim mic' },
+                             { id: 'sim-loop', label: opts.outputLabel ?? 'Sim output' },              // the output device as an input (loopback)
                              { id: 'sim-line', label: 'Sim line input' }],
-                    outputs: [{ id: 'sim-out', label: opts.outputLabel ?? 'BlackHole 16ch' }] };   // passes the strict label rule (D-026)
+                    outputs: [{ id: 'sim-out', label: opts.outputLabel ?? 'Sim output' }] };   // a neutral label (D-068: no device-name rule)
   let open = null, t0Real = 0, playback = null, outputTap = null, playInfo = null, playSeq = 0;
   let token = null;                                                    // WD-1 session token: new per open(), renewed on trip
   const history = [];                                                   // recent playbacks (a capture renders the ones it belongs to)

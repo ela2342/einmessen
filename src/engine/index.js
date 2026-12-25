@@ -26,11 +26,11 @@ export { SafetyError } from './io/safety-error.js';
 /** D-056: before a SYNC start above the attestation level (live TF, preview, Extend): pull the chain-check GO file. */
 export const prepareChainAttestation = (adapter) => adapter.governor.pullChainAttestation();
 export { SafetyGovernor, programFromPlan, pinkProgram, liveTfProgram, MAX_DURATION_S,
-         RAMP_FLOOR_DBFS, RAMP_RATE_DB_PER_S, strictPreambleS, envelopeDbAt } from './io/adapter.js';
+         RAMP_FLOOR_DBFS, RAMP_RATE_DB_PER_S, strictPreambleS, envelopeDbAt, MAX_TOTAL_S } from './io/adapter.js';
 export { startLiveTf, LIVE_TF_INACTIVITY_MS, LIVE_TF_WARNING_MS, liveIdleFromSearch } from './livetf.js';
 export { TF_AVERAGING, TF_DEFAULT_AVERAGING, TF_COHERENCE_LABEL, TF_ETC_WINDOWS, liveSmoothingOct } from './live/tf.js';
 // createSafetyPolicy is deliberately NOT exported (AD SP-1): tests import io/safety-policy.js. D-058: no unlock path.
-export { STRICT_POLICY, loadSafetyPolicy, outputLabelAllowed, isDeployablePolicy } from './io/safety-policy.js';
+export { STRICT_POLICY, loadSafetyPolicy, isDeployablePolicy, MAX_OUTPUT_CHANNELS } from './io/safety-policy.js';
 export { GATE_HEARTBEAT_MS, GATE_TRIP_MS, GATE_FADE_MS } from './io/gate-constants.js';
 export { ROOMS as SIM_ROOMS } from './io/sim-room.js';
 export { runMeasurement } from './measure.js';

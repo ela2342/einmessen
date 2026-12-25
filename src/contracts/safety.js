@@ -4,8 +4,6 @@ export const SAFETY_ERROR_CODES = Object.freeze({
   'not-armed': 'governor not armed: complete the before-any-sound checklist',
   'arm': 'arm() called without a device key',
   'device-changed': 'armed for a different device; re-arm',
-  'output-not-allowed': 'output device label not allowed by the active policy (D-026)',
-  'channel-count': 'output device channel count differs from the policy requirement (D-026)',
   'channel-not-allowed': 'output channel not allowed by the active policy',
   'channel-missing': 'the device has no such output channel',
   'signal-not-allowed': 'signal type not allowed by the active policy',
