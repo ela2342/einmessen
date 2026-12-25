@@ -2103,7 +2103,7 @@ Critical and high defects block DoD.
 ## BUG-130: A described sub's ladder plays sub band only, so a main or tweeter wrongly wired to that output gets bass up to -35 dBFS before the stop (wiring gap) (2026-12-25)
 
 **Severity:** low (the AD, 2026-12-25: not a blocker; a main on the sub output is harmless at -35 dBFS; the only hazard is a bare tweeter or compression driver AND an extreme chain gain AND a skipped Identify step). Not a regression: the same on main, found in engine-bb's acceptance
-**Status:** open, low; the Identify step is enough for now (README: "einmessen believes what you tell it"); the probe is a proposal to the owner after the feature freeze, put to her by the team lead; nothing is built before her answer
+**Status:** premise found wrong, closing as invalid (to be confirmed by the team lead): the claim that a described sub gets a sub-band-only stimulus was not checked against the code; the code gives it full-band pink with a 22 Hz high-pass (the AD's own correction). The wrong-speaker stop itself is deleted (BUG-131), so there is no identity check left to have a gap
 **Found in:** the ladder's identity check for a described sub (engine-spec E-97/EC-1, v1.130 and v1.131)
 **Affects:** US-025 (described outputs), US-001; the protection of a tweeter or a main wired to a sub output (SAFE-2 context)
 **Found by:** the audio engineer (via team-lead); found in engine-bb's acceptance
@@ -2122,17 +2122,19 @@ Critical and high defects block DoD.
 ## BUG-131: The owner's real, correctly wired sub stopped with 'unexpected-speaker' live: the sub identity threshold of +10 dB is too strict for a full-band stimulus (2026-12-25)
 
 **Severity:** high (a live false stop on her real sub blocks her ladder; gate before her next live run)
-**Status:** open (spec fix v1.133 on `lane/spec` `c2c92fa`, in review; the AD must review it because it loosens a protection threshold; the code fix is worker-engine's)
+**Status:** to be fixed by DELETION (owner decision, 2026-12-25): the 'unexpected-speaker' stop is deleted completely, for mains and subs, on `lane/hotfix-sub` (worker-engine); the v1.133 retune (`lane/spec` `c2c92fa`) is withdrawn; no AD review for this fix (owner override): it lands on green CI plus the team lead's read of the diff
 **Found in:** the sub identity check in the ladder (engine-spec E-70c, EC-1); live 2026-12-25
 **Affects:** US-001, US-005 (the ladder over all speakers), US-025; the sub identity, SB-1 and the v1.125/v1.130 detection-limit bounds (the same threshold constant)
 **Found by:** the owner, live (via the audio engineer)
-**Owner:** the audio engineer (spec), worker-engine (code), the AD reviews (protection threshold)
+**Owner:** worker-engine (`lane/hotfix-sub`); the audio engineer replaces `c2c92fa` with the deletion in the engine-spec
 
 **Description:** before any crossover exists, a sub's ladder stimulus is full-band pink noise, and a real unfiltered sub radiates up to 1 to 2 kHz (cone and cabinet). In the AE's sim the identity difference D is +4.5 to +19 dB depending on the sub's natural roll-off, so the +10 dB threshold stopped real subs ('unexpected-speaker').
 
-**Fix (AE, engine-spec v1.133):** (a) D is computed on transfer gains: the coherent level minus the stimulus energy in each band (this removes pink noise's bias of about -1 dB against the narrower sub band); (b) the sub threshold becomes D of 0 dB or more (was +10); the mains rule keeps +15 on the normalised D; the black-box SB-1 rules and the v1.125 and v1.130 detection-limit bounds use the same constant. In the sim: a real unfiltered sub gives +5.5 to +20, a full-range main on the sub output about -5, a tweeter or small top far below 0. A big full-range main with strong room gain might pass, and the AE notes that it can take full-band pink at ladder levels, while the drivers at risk (tweeters, small tops) have no bass and still stop.
+**Decision (owner, 2026-12-25):** she ruled the identity check a feature she never asked for: "IT'S A USELESS FEATURE". The fix is to delete the 'unexpected-speaker' stop completely, for mains and subs, not to retune the threshold (the AE's v1.133 retune from +10 to 0 dB, with D on transfer gains, is withdrawn).
 
-**Tests:** an unfiltered sub (2nd-order roll-off at 1.5 kHz) confirms; a tweeter, a small top and a full-range main (HP 60 Hz) on the sub output still stop 'unexpected-speaker'; the loopback ladder with her fixture on the fixed hash; the AD's review.
+**Lesson:** a team-added stop condition (the identity check) ran first on her live rig and stopped her real, correctly wired sub, against the no-features-without-owner rule. Behaviour she did not ask for is a labelled proposal, not a build.
+
+**Tests:** the 'unexpected-speaker' code, its texts and its tests are gone; a grep check that the code is absent; her real sub passes the ladder on loopback with her fixture; the other stops ('ladder-loud', 'ladder-peak', 'ladder-no-signal') still stop as before.
 
 ## BUG-132: serve.py's total telemetry cap counts the rotated parts, so a long session silently hits 128 MiB and all telemetry stops (2026-12-25)
 
