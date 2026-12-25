@@ -8,6 +8,13 @@ The name is the German word audio engineers use for exactly this job: tuning a P
 
 ![einmessen: filter variants with latency and pre-ringing, the per-channel correction and the predicted response](docs/images/einmessen-design.png)
 
+**Try it in your browser** (Chrome; nothing to install, and after the first visit it also works offline):
+
+- **[Simulated room](https://ela2342.github.io/einmessen/?audio=sim):** the whole workflow with a simulated room and
+  speakers, no hardware and no sound.
+- **[Real audio](https://ela2342.github.io/einmessen/?audio=live):** your audio interface and measurement microphone.
+  This plays test noise through your speakers, so read [Safety](#safety) first and set your amplifiers low.
+
 > **This is work in progress.** The whole workflow (measuring, combining several microphone positions, designing
 > filters, exporting them) runs end to end in a simulated room and on recorded reference measurements. Measuring live in
 > a real room is still being stabilised, and the [Status](#status) section says what is known to be wrong right now. If

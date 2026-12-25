@@ -4,7 +4,7 @@ import { html } from '../html.js';
 import { sourceLine } from '../sourceline.js';   // ux-spec §3.9.1/§3.9.2
 import { useEffect, useState } from 'preact/hooks';
 import { useStore, services, store } from '../context.js';
-import { Button } from './ui.js';
+import { Button, WithLinks } from './ui.js';
 import { StartButton } from './safety.js';
 import { useLoudness } from './loudness.js';   // D-063
 import { ladderTargetLabel } from '../state/loudness.js';
@@ -165,7 +165,7 @@ export function LadderBlock({ compact = false } = {}) {
     ${ended && lad.result && lad.result.referenceInvalidated.length ? html`<div class="ladder-notes small dim" data-testid="ladder-reference-reset">${lad.result.referenceInvalidated.map((e) => html`<div key=${`${e.out}-${e.by}`}
       data-tip="term.level-ladder" tabindex="0">${referenceResetText(e, (o) => (chans.find((c) => c.out === o) || {}).name || `output ${o + 1}`)}</div>`)}</div>` : null}
     ${lad.phase === 'failed' && lad.error ? html`<div class="msg error" role="alert" data-tip="term.level-ladder" tabindex="0" data-tip-value=${`${lad.error.value ? `${lad.error.value} · ` : ''}${lad.error.code}${lad.error.raw ? `: ${lad.error.raw}` : ''}`} data-testid="ladder-error">
-      <span>${lad.error.text}</span></div>` : null}
+      <span><${WithLinks} text=${lad.error.text} /></span></div>` : null}
     ${learning ? html`<div class="learn-caption">The app raises the level slowly, one speaker at a time, and checks that the mic follows. If anything is louder or stranger than expected, it stops.</div>` : null}
   </div>`;
 }
