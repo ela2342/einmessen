@@ -31,7 +31,7 @@ import { assertLiveVerifyAllowed } from './verify-gate.js';
 import { GATE_WORKLET_URL, createGateNode, createChunkNodes, scheduleChunkAutomation, applyHold, holdMessage } from './webaudio-chunk.js';
 import { playingEvent, notPlayingEvent } from './playing-event.js';
 import { tEvent } from '../telemetry-bus.js';
-import { GATE_HEARTBEAT_MS, CAPTURE_PROCESSOR_NAME, GATE_FADE_MS, CAPTURE_MIN_LEAD_S, COHERENT_TRIP_REASONS, WATCHDOG_IDLE_TAIL_S } from './gate-constants.js';
+import { GATE_HEARTBEAT_MS, CAPTURE_PROCESSOR_NAME, GATE_FADE_MS, CAPTURE_MIN_LEAD_S, COHERENT_TRIP_REASONS, WATCHDOG_IDLE_TAIL_S, MAX_STALE_QUANTA } from './gate-constants.js';
 
 const T_STOP = GATE_FADE_MS / 1000;
 const ALIASES = new Set(['default', 'communications']);
@@ -241,7 +241,7 @@ export function createWebAudioAdapter(opts = {}) {
         micSplit.connect(capture, micChannel, 0);                     // no output → no route to destination (E-15)
         // BUG-123: the worklet stamps from its own frame clock while currentFrame lags; each stale run is counted here
         capture.port.onmessage = ({ data }) => {
-          if (data?.type === 'stale-stamp') { try { tEvent('capture-stale-stamp', { frame: data.frame, quanta: data.quanta, total: data.total }); } catch { /* telemetry off */ } }
+          if (data?.type === 'stale-stamp') { try { tEvent('capture-stale-stamp', { frame: data.frame, quanta: data.quanta, total: data.total, longest: data.longest, limit: MAX_STALE_QUANTA }); } catch { /* telemetry off */ } }
           else if (data?.type === 'clock-mismatch') {
             try { console.error('einmessen capture: currentFrame stayed behind the worklet clock; the recordings were stopped (capture-gap)', data); } catch { /* no console */ }
             try { tEvent('capture-clock-mismatch', { frame: data.frame, clockFrame: data.clockFrame }); } catch { /* telemetry off */ }
