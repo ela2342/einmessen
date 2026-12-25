@@ -32,7 +32,8 @@ from stop_overlap import OVERLAP_JS
 BASE = os.environ.get("E2E_BASE", "http://127.0.0.1:8766")
 URL = f"{BASE}/index.html?audio=sim&simspeed=1"
 WIDTHS = [800, 900, 1024, 1280, 1440, 1920, 2560]
-HEIGHTS = [600, 768, 900, 1080, 1440]
+HEIGHTS = [600, 768, 900, 1080, 1440] + [int(x) for x in os.environ.get("E2E_EXTRA_HEIGHTS", "").split(",") if x.strip()]   # e.g. 819,820 (US-022 readout row)
+PANEL = os.environ.get("E2E_PANEL", "")          # US-022: 'folded' → the control panel folded to its 48 px rail before every inspection
 ZOOMS = [0.5, 0.8, 1.0, 1.25, 1.5, 2.0]
 MIN_NOTICE = "einmessen is made for at least 800 × 600"
 
@@ -100,6 +101,11 @@ def ensure(page, cfg):
     page.set_viewport_size({"width": w, "height": h})
     page.evaluate(f"document.documentElement.style.fontSize = '{font}%' === '100%' ? '' : '{font}%'")
     page.wait_for_timeout(120)                                     # ResizeObserver-driven layout (compact nav etc.)
+    if PANEL in ("folded", "unfolded"):
+        # US-022: >= 1024 px the panel folds to its 48 px rail (ui.panelCollapsed); below, it is a right drawer (ui.panelOpen)
+        page.evaluate("""async ([fold, w]) => { const c = await import('/src/ui/context.js'); const u = c.store.get().ui;
+            if (w < 1024) { if (!!u.panelOpen === fold) c.setUi({ panelOpen: !fold }); } else if (!!u.panelCollapsed !== fold) c.setUi({ panelCollapsed: fold }); }""", [PANEL == "folded", w])
+        page.wait_for_timeout(80)
 
 
 def inspect(page, state, overlay, cfg, modal=False):
@@ -284,16 +290,18 @@ def main():
 
         # ladder (Setup)
         def start_ladder():
-            wait_enabled(page, "ladder-start"); page.get_by_test_id("ladder-start").click()
-            page.wait_for_function("() => document.querySelector('[data-testid=ladder]')?.dataset.phase === 'running'", timeout=10000)
+            wait_enabled(page, "ladder-start"); page.locator("[data-testid=ladder-start]:visible").first.click()   # US-022: the panel's or, folded, the stage header's
+            page.wait_for_function("() => [...document.querySelectorAll('[data-testid=ladder]')].some((e) => e.dataset.phase === 'running') || document.querySelector('[data-testid=output-status]')?.dataset.outputState === 'playing'", timeout=10000)
             page.wait_for_timeout(400)
-        ladder_alive = lambda: page.evaluate("document.querySelector('[data-testid=ladder]')?.dataset.phase === 'running'")
+        ladder_alive = lambda: page.evaluate("[...document.querySelectorAll('[data-testid=ladder]')].some((e) => e.dataset.phase === 'running') || (!document.querySelector('[data-testid=ladder]') && document.querySelector('[data-testid=output-status]')?.dataset.outputState === 'playing')")
         sweep(page, "ladder", start_ladder, ladder_alive, ALL_CONFIGS)
         esc_stop(page, "ladder"); wait_idle(page)
         # a completed ladder is needed for the later states
         ensure(page, ("1440x900", 1440, 900, 100)); start_ladder()
         # E-70: ≈ 30 s per channel + the joint ramp at simspeed 1 (≈ 133 s for 3 channels)
-        page.wait_for_function("() => document.querySelector('[data-testid=ladder]')?.dataset.phase !== 'running'", timeout=420000)
+        page.wait_for_function("() => ![...document.querySelectorAll('[data-testid=ladder]')].some((e) => e.dataset.phase === 'running') && document.querySelector('[data-testid=output-status]')?.dataset.outputState !== 'playing'", timeout=420000)
+        if PANEL == "folded":                                            # the ladder status lives in the (folded) panel: unfold to read it
+            page.evaluate("async () => (await import('/src/ui/context.js')).setUi({ panelCollapsed: false })"); page.wait_for_timeout(300)
         ph = page.evaluate("document.querySelector('[data-testid=ladder]')?.dataset.phase")
         if ph != "done":
             results.append(("ladder", "none", "complete run", [f"the ladder ended '{ph}': {page.evaluate('document.querySelector(\"[data-testid=ladder-error]\")?.innerText')}"]))
@@ -349,7 +357,7 @@ def main():
             pass
         page.get_by_label("Start delay").select_option("10")
         def start_countdown():
-            wait_enabled(page, "measure-start"); page.get_by_test_id("measure-start").click()
+            wait_enabled(page, "measure-start"); page.locator("[data-testid=measure-start]:visible").first.click()
             page.wait_for_function("() => document.querySelector('[data-testid=run-panel]')?.dataset.phase === 'countdown'", timeout=5000)
         cd_alive = lambda: page.evaluate("document.querySelector('[data-testid=run-panel]')?.dataset.phase === 'countdown'")
         sweep(page, "countdown", start_countdown, cd_alive, SHORT_CONFIGS)
@@ -359,8 +367,13 @@ def main():
                 page.get_by_test_id(t).first.click(); page.wait_for_timeout(300)
         page.get_by_label("Start delay").select_option("0")
         def start_run():
-            wait_enabled(page, "measure-start"); page.get_by_test_id("measure-start").click()
-            page.wait_for_function("() => document.querySelector('[data-testid=output-status]')?.dataset.outputState === 'playing'", timeout=15000)
+            wait_enabled(page, "measure-start"); page.locator("[data-testid=measure-start]:visible").first.click()
+            try:
+                page.wait_for_function("() => document.querySelector('[data-testid=output-status]')?.dataset.outputState === 'playing'", timeout=15000)
+            except Exception:
+                page.screenshot(path="tests/reports/e2e/stop-matrix/run-not-started.png")
+                raise SystemExit("ABORT: the measurement run did not start: " + " | ".join(page.evaluate("""() => [...document.querySelectorAll('[role=alert],[role=status],.toast,[data-testid=measure-error]')]
+                    .map((e) => (e.parentElement?.innerText || e.innerText).replace(/\\s+/g, ' ').slice(0, 240)).filter((t) => t.trim().length > 2)""")))
         def run_cleanup():
             if page.get_by_test_id("discard").count() and page.get_by_test_id("discard").first.is_visible():
                 page.get_by_test_id("discard").first.click(); page.wait_for_timeout(300)

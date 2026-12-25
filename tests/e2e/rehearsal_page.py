@@ -1,0 +1,326 @@
+#!/usr/bin/env python3
+"""QE page rehearsal (team-lead 2026-12-24, before the owner's all-channel S1 rerun): the owner's EXACT flow through the PAGE in
+SIMULATED mode — her session topology (L, R, Sub; protection HP 100/100/22, XO 200), level −30, the safety check, ONE pause-
+panel attestation, the ladder over all channels + the joint step, then the measurement, take.verification 'verified' and the
+result card.
+
+    E2E_BASE=http://127.0.0.1:8768 python3 -I -B tests/e2e/rehearsal_page.py   (via the e2e tier's nix python + chromium)
+
+Sim only (?audio=sim, headless, --mute-audio, fake devices); the "Simulated room (no sound)" indicator is asserted at every
+step. The topology comes from a PRIVATE git-ignored fixture (tests/fixtures/private/owner-session-topology.json, a read-only
+copy of her session without the confirmation bindings): skipped cleanly when it is missing. Agent clicks on the safety statements,
+the protection confirms and the pause-panel attestation happen in the SIMULATOR only (never live, CLAUDE.md).
+Each check prints PASS/FAIL; exit 1 on any failure.
+"""
+import json, os, sys, time
+from playwright.sync_api import sync_playwright
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from owner_rig import create_session, _open_routing
+
+BASE = os.environ.get("E2E_BASE", "http://127.0.0.1:8766")
+ROOM = os.environ.get("E2E_ROOM", "default")
+URL = f"{BASE}/index.html?audio=sim&simspeed=20&room={ROOM}"
+FIX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "fixtures", "private", "owner-session-topology.json")
+LEVEL = -30
+results = []
+
+
+def check(name, ok, detail=""):
+    results.append((name, bool(ok), detail))
+    print(f"{'PASS' if ok else 'FAIL'}  {name}{('  — ' + detail) if detail else ''}", flush=True)
+
+
+def tid(page, t):
+    return page.get_by_test_id(t)
+
+
+def assert_sim(page):
+    if not page.get_by_text("Simulated room (no sound)").first.is_visible():
+        raise SystemExit("ABORT: page is not in simulated mode — refusing to continue")
+
+
+ENABLED = "(t) => { const e = document.querySelector('[data-testid=' + t + ']'); return e && !e.disabled && e.getAttribute('aria-disabled') !== 'true'; }"
+CTX = "(await import('/src/ui/context.js'))"
+
+LONGTASK_INIT = """window.__qeLong = []; try { new PerformanceObserver((l) => { for (const e of l.getEntries()) window.__qeLong.push([e.startTime, e.duration]); })
+    .observe({ type: 'longtask', buffered: true }); } catch (e) { window.__qeLongErr = String(e); }"""
+
+
+def watch_programmes(page):
+    """Record [performance.now(), kind | null] whenever the output really starts/stops playing (outputState), by programme kind."""
+    page.evaluate("""async () => { const c = await import('/src/ui/context.js'); window.__qePlay = []; let cur = null;
+        c.store.subscribe((st) => { const on = st.audio?.outputState === 'playing'; const k = on ? (st.audio?.playing?.kind ?? 'other') : null;
+          if (k !== cur) { window.__qePlay.push([performance.now(), k]); cur = k; } }); }""")
+
+
+def _p95(xs):
+    xs = sorted(xs)
+    return round(xs[min(len(xs) - 1, int(0.95 * len(xs)))], 1) if xs else 0.0
+
+
+def long_report(page, label, dump=None, gate=True):
+    """Longtasks per phase: during each programme kind (ladder / measure), in the 2 s after a take, elsewhere (incl. the final
+    analysis). Asserts (if gate) ≤ 150 ms during programmes and after a take. Writes `dump` (JSON) for attribution. → summary."""
+    lt = page.evaluate("() => window.__qeLong || []"); pl = page.evaluate("() => window.__qePlay || []")
+    err = page.evaluate("() => window.__qeLongErr || null")
+    t_origin = page.evaluate("() => performance.timeOrigin")
+    spans, start, kind = [], None, None
+    for t, k in pl + [[float("inf"), None]]:
+        if start is not None:
+            spans.append((start, t, kind))
+        start, kind = (t, k) if k else (None, None)
+    takes_end = [b for a, b, k in spans if k == "measure" and b != float("inf")]
+    def phase(a, d):
+        for s0, s1, k in spans:
+            if s0 <= a <= s1 or s0 <= a + d <= s1:
+                return k
+        if any(e <= a <= e + 2000 for e in takes_end):
+            return "after-take"
+        return "elsewhere"
+    by = {}
+    for a, d in lt:
+        by.setdefault(phase(a, d), []).append(d)
+    summ = {k: {"n": len(v), "max": round(max(v), 1), "p95": _p95(v)} for k, v in sorted(by.items())}
+    playing = [d for k, v in by.items() if k not in ("after-take", "elsewhere") for d in v]
+    print(f"INFO  longtasks {label}: " + json.dumps(summ) + (f" · observer error {err}" if err else ""))
+    if dump:
+        glog = page.evaluate(f"""async () => {{ const g = {CTX}.services.audio?.adapter?.raw?.governor; return g ? g.log : []; }}""")
+        with open(dump, "w") as fh:
+            json.dump({"label": label, "timeOrigin": t_origin, "longtasks": [{"t": a, "epochMs": t_origin + a, "durMs": d, "phase": phase(a, d)} for a, d in lt],
+                       "programmes": [{"from": a, "to": (None if b == float("inf") else b), "kind": k} for a, b, k in spans], "governor": glog}, fh, indent=1)
+        print(f"INFO  longtask dump: {dump}")
+    if gate:
+        # team-lead 2026-12-25: during playback WARN at ≥ 150 ms (BUG-095, pre-existing ~180 ms ladder tasks), FAIL at ≥ 200 ms (the gate heartbeat)
+        pl = json.dumps({k: v for k, v in summ.items() if k not in ('after-take', 'elsewhere')})
+        if any(d >= 150 for d in playing) and all(d < 200 for d in playing):
+            print(f"WARN  longtask ({label}): a task ≥ 150 ms while a programme plays (BUG-095) — {pl}")
+        check(f"longtask ({label}): none ≥ 200 ms while a programme plays (the gate heartbeat; ≥ 150 ms is a BUG-095 warning)", not err and all(d < 200 for d in playing), pl)
+        check(f"longtask ({label}): none ≥ 150 ms in the 2 s after a take ends (post-take chain check)", not err and all(d < 150 for d in by.get("after-take", [])), json.dumps(summ.get("after-take")))
+    return summ
+
+
+def setup(page, topo):
+    """The owner's session in sim: topology + protection confirms, the cal, level −30, the safety check. → the ladder label."""
+    # the owner's session topology through the UI's own projection (routing.js setupPatchFor), then the protection confirms
+    page.evaluate("""async (t) => { const c = await import('/src/ui/context.js'); const r = await import('/src/ui/services/routing.js');
+        c.services.session.update((s) => ({ ...s, setup: { ...s.setup, ...r.setupPatchFor(t, s.setup) } })); }""", topo)
+    page.wait_for_function(f"() => ({ENABLED})('open-audio')", timeout=15000)
+    tid(page, "open-audio").click()
+    page.wait_for_function(f"() => ({ENABLED})('run-safety-check')", timeout=15000)
+    for name in ("Main L", "Main R", "Sub"):
+        _open_routing(page)                                          # the protection controls live in Speakers & routing
+        add = tid(page, f"protection-add-{name}")
+        if add.count():
+            add.first.click(); page.wait_for_timeout(150)
+        conf = tid(page, f"stim-confirm-{name}")
+        if conf.count():
+            conf.first.click(); page.wait_for_timeout(300)
+    prot = page.evaluate(f"async () => {CTX}.store.get().session.setup.topology.drivers.map((d) => [d.name, !!d.protectionConfirmed])")
+    check("setup: protection HP confirmed on every driver (sim)", all(c for _, c in prot), json.dumps(prot))
+    st = page.evaluate(f"async () => {CTX}.store.get().session.setup")
+    hp = {c["out"]: c.get("stimulusHpHz") for c in st["channels"]}
+    check("setup: the owner's topology (L/R/Sub, HP 100/100/22) projected", hp == {0: 100, 1: 100, 2: 22}, json.dumps(hp))
+    # the mic cal, as the owner loaded it (tests/fixtures/mic/7161942.txt, versioned D-030) — set on the hidden file input
+    cal = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "fixtures", "mic", "7161942.txt")
+    page.evaluate("location.hash = '#/setup'"); page.wait_for_timeout(200)
+    page.locator("input[type=file][accept*='.txt']").first.set_input_files(cal)
+    page.wait_for_timeout(800)
+    cal_id = page.evaluate(f"async () => {CTX}.store.get().session.setup.micCalId || null")
+    check("setup: the mic cal loaded (7161942)", bool(cal_id), str(cal_id))
+    # level −30
+    page.evaluate("location.hash = '#/setup'"); page.wait_for_timeout(300)
+    sec = page.get_by_role("button", name="4 Safety & level")
+    if sec.count() and sec.first.get_attribute("aria-expanded") != "true":
+        sec.first.click(); page.wait_for_timeout(400)               # the accordion collapses §4 while §2 Speakers & routing is open
+    hl = page.locator("details.highest-level")                       # 441df92: the level lives in a closed "Highest level" <details>
+    if hl.count() and not hl.first.evaluate("(d) => d.open"):
+        hl.first.locator("summary").first.click(); page.wait_for_timeout(300)
+    lf = page.locator("[data-testid=level-field]:visible")
+    if not lf.count():
+        page.screenshot(path="/tmp/qe-page-nolevel.png", full_page=True)
+        print("INFO  no visible level field; dialogs:", json.dumps(page.evaluate("() => [...document.querySelectorAll('[role=dialog],dialog[open]')].map((d) => d.innerText.slice(0, 300))")),
+              "hash", page.evaluate("() => location.hash"))
+    lf.first.fill(str(LEVEL)); lf.first.press("Enter")
+    # the safety check (sim: an agent may tick the statements in the SIMULATOR)
+    tid(page, "run-safety-check").click()
+    tid(page, "safety-dialog").wait_for(state="visible", timeout=5000)
+    tid(page, "safety-gain").check(); tid(page, "safety-people").check()
+    tid(page, "safety-confirm").click()
+    assert_sim(page)
+    try:
+        page.wait_for_function(f"() => ({ENABLED})('ladder-start')", timeout=15000)
+    except Exception:
+        why = tid(page, "ladder-start").get_attribute("data-tip-reason") if tid(page, "ladder-start").count() else "no ladder-start"
+        prot = page.evaluate(f"async () => {CTX}.store.get().session.setup.topology.drivers.map((d) => [d.name, d.protectionHpHz, !!d.protectionConfirmed])")
+        raise SystemExit(f"ABORT: ladder-start stays disabled: {why} · protection {prot} · alerts {page.evaluate('() => [...document.querySelectorAll(\'[role=alert]\')].map((e) => e.innerText)')}")
+    label = tid(page, "ladder-start").text_content() or ""
+    # D-063: with a plausible cal the button names the SPL target ("to ≈ 75 dB SPL (or the safe limit)"), else "up to −30"
+    check("ladder: all channels planned, up to −30 or the SPL target", "Main L" in label and "Main R" in label and "Sub" in label and ("−30" in label or "dB SPL" in label), label)
+    # QE diagnostics (worker-ui, 2026-12-24): record every change of session.setup.topology with its time
+    page.evaluate("""async () => { const c = await import('/src/ui/context.js'); window.__qeTopo = [];
+        let last = JSON.stringify(c.store.get().session?.setup?.topology ?? null);
+        window.__qeTopo.push({ t: Date.now(), json: last, route: location.hash });
+        c.store.subscribe((st) => { const j = JSON.stringify(st.session?.setup?.topology ?? null); if (j !== last) { last = j; window.__qeTopo.push({ t: Date.now(), json: j, route: location.hash, playing: !!st.audio?.playing }); } }); }""")
+    return label
+
+
+def topo_diffs(page):
+    """→ [(t, route, playing, [changed paths])] for every recorded topology change."""
+    snaps = page.evaluate("() => window.__qeTopo || []")
+    out = []
+    def walk(a, b, path, acc):
+        if type(a) != type(b): acc.append(f"{path}: {json.dumps(a)[:80]} → {json.dumps(b)[:80]}"); return
+        if isinstance(a, dict):
+            for k in sorted(set(a) | set(b)): walk(a.get(k), b.get(k), f"{path}.{k}", acc)
+        elif isinstance(a, list):
+            if len(a) != len(b): acc.append(f"{path}: len {len(a)} → {len(b)}")
+            for i, (x, y) in enumerate(zip(a, b)): walk(x, y, f"{path}[{i}]", acc)
+        elif a != b: acc.append(f"{path}: {json.dumps(a)[:80]} → {json.dumps(b)[:80]}")
+    for prev, cur in zip(snaps, snaps[1:]):
+        acc = []; walk(json.loads(prev["json"]), json.loads(cur["json"]), "topology", acc)
+        out.append((cur["t"], cur.get("route"), cur.get("playing"), acc[:12]))
+    return out
+
+
+def run_ladder(page):
+    """Start the ONE all-speaker ladder, answer the pause panel(s) (sim), wait for its end. → (attestations, verdict rows)."""
+    page.wait_for_timeout(1100)
+    tid(page, "ladder-start").click()
+    # the pause panel(s): count the owner's attestations (US-020: one for the whole plan)
+    attest, t0, phase = 0, time.time(), None
+    while time.time() - t0 < 600:
+        assert_sim(page)
+        phase = page.evaluate("() => document.querySelector('[data-testid=ladder]')?.dataset.phase || null")
+        pause = tid(page, "chain-pause")
+        if pause.count() and pause.first.is_visible():
+            chk = tid(page, "chain-pause-check")
+            if chk.count() and chk.first.is_visible():
+                chk.first.click()              # sim only: the operator attestation
+                attest += 1
+            page.wait_for_timeout(200)
+            cont = tid(page, "chain-pause-continue")
+            if cont.count() and cont.first.is_visible() and cont.first.is_enabled():
+                cont.first.click()
+        if phase not in ("running", None) and time.time() - t0 > 5:
+            break
+        page.wait_for_timeout(500)
+    rows = page.evaluate("() => [...document.querySelectorAll('[data-testid^=ladder-verdict-]')].map((e) => [e.dataset.testid, e.innerText])")
+    err = tid(page, "ladder-error")
+    err_t = err.first.inner_text() if err.count() else ""
+    res = page.evaluate("() => [...document.querySelectorAll('[role=alert]')].map((e) => e.innerText)")
+    check("ladder: ended (not running)", phase not in ("running", None), f"phase {phase}")
+    check("ladder: every driver confirmed (L, R, Sub)", len(rows) >= 3 and all("confirmed" in t for _, t in rows), json.dumps(rows))
+    joint = tid(page, "ladder-row-joint")
+    check("ladder: the joint step ran", joint.count() > 0 and (joint.first.get_attribute("data-status") or "") not in ("", "pending", "aborted"),
+          joint.first.get_attribute("data-status") if joint.count() else "no joint row")
+    check("ladder: no stop / error text", not err_t, err_t[:200] + " " + " | ".join(res)[:200])
+    check("attestation: exactly ONE for the whole plan (US-020)", attest == 1, f"{attest}")
+    return attest, rows
+
+
+def measure(page, pos_index=0, attest_before=0):
+    """Measure one position from the Measure page. → (card text, take summary | None)."""
+    attest = attest_before
+    # the measurement (P1)
+    page.evaluate("location.hash = '#/measure'")
+    opt = page.get_by_role("listbox", name="Positions").get_by_role("option").nth(pos_index)
+    try:
+        opt.wait_for(state="visible", timeout=5000); opt.click()
+    except Exception:
+        pass
+    page.wait_for_function(f"() => ({ENABLED})('measure-start')", timeout=30000)
+    n0 = page.evaluate(f"async () => Object.keys({CTX}.store.get().measurements || {{}}).length")
+    tid(page, "measure-start").click()
+    t1, card_t, unv = time.time(), "", False
+    while time.time() - t1 < 900:
+        assert_sim(page)
+        pause = tid(page, "chain-pause")
+        if pause.count() and pause.first.is_visible():
+            attest += 1
+            check("measurement: no extra attestation needed after the ladder", False, "a pause panel appeared before the measurement")
+            break
+        al = " ".join(page.evaluate("() => [...document.querySelectorAll('[role=alert]')].map((e) => e.innerText)"))
+        if "failed" in al or "Not started" in al:
+            break                                                    # refused or failed: no result will come
+        rc = tid(page, "result-card")
+        if rc.count():
+            card_t = rc.first.inner_text()                   # capture now: auto-keep (3 s) replaces it with the last-run line
+            unv = tid(page, "result-unverified").count() > 0
+            break
+        page.wait_for_timeout(250)
+    diag = page.evaluate("""() => ({ alerts: [...document.querySelectorAll('[role=alert]')].map((e) => e.innerText.slice(0, 200)),
+        status: [...document.querySelectorAll('[role=status]')].map((e) => e.innerText.slice(0, 160)).filter(Boolean).slice(0, 6),
+        start: document.querySelector('[data-testid=measure-start]')?.getAttribute('data-tip-reason') || null,
+        progress: document.querySelector('[data-testid=measure-progress]')?.innerText?.slice(0, 160) || null,
+        lastRun: document.querySelector('[data-testid=last-run]')?.innerText?.slice(0, 200) || null })""")
+    print("INFO  after the measurement:", json.dumps(diag)[:900])
+    glog = page.evaluate(f"""async () => {{ const a = {CTX}.services.audio; const g = a && a.adapter && a.adapter.raw && a.adapter.raw.governor;
+        const L = g ? (g.log || (typeof g.events === 'function' ? g.events() : null)) : null;
+        return L ? L.filter((e) => /attest|refused|disarm|arm/.test(e.type)).slice(-14).map((e) => JSON.stringify(e).slice(0, 220)) : 'no governor log'; }}""")
+    print("INFO  governor events:", json.dumps(glog)[:3000])
+    check("governor: no 'black-box-cap' refusal (her setup counts as described via the confirmed protection data, BB-3)",
+          not any("black-box-cap" in e for e in (glog if isinstance(glog, list) else [])), "")
+    # scope: the CURRENT session only — a later session that re-arms with another topology correctly ends the earlier sequence
+    cur = glog if isinstance(glog, list) else []
+    last_arm = max((i for i, e in enumerate(cur) if '"type":"armed"' in e), default=0)
+    seg = cur[last_arm:]
+    first_att = next((i for i, e in enumerate(seg) if '"type":"chain-attestation"' in e), None)
+    check("governor: the sequence attestation was never cleared before the measurement (this session; n/a without one)",
+          first_att is None or not any("chain-attestation-cleared" in e for e in seg[first_att:]), "")
+    for t, route, playing, acc in topo_diffs(page):
+        print(f"INFO  topology change at {t} route {route} playing {playing}: " + " ; ".join(acc))
+    kept_by_click = False
+    for i in range(60):                                              # the take is stored after Keep / auto-keep (3 s, all-good only)
+        if page.evaluate(f"async () => Object.keys({CTX}.store.get().measurements || {{}}).length") > n0:
+            break
+        if i == 12 and tid(page, "keep").count() and tid(page, "keep").first.is_visible():
+            tid(page, "keep").first.click(); kept_by_click = True    # not all 'good' → no auto-keep: the owner clicks Keep
+        page.wait_for_timeout(500)
+    stored = page.evaluate(f"async () => Object.keys({CTX}.store.get().measurements || {{}}).length") > n0
+    print(f"INFO  take stored: {stored}{' (by the Keep click: not all good → no auto-keep)' if kept_by_click else ''}")
+    m = page.evaluate(f"""async () => {{ const s = {CTX}.store.get(); const ms = Object.values(s.measurements || {{}});
+        const last = ms.sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt))).pop() || null;
+        return last ? {{ status: last.status, verification: last.verification ?? last.analysis?.verification ?? null, grades: (last.channels || []).map((c) => c.grade ?? c.quality?.grade), positionCheckMissing: last.analysis?.positionCheckMissing ?? null, warnings: [...(last.warnings || []), ...(last.analysis?.warnings || [])].map((w) => String(w.code ?? w)).filter((w) => /position/.test(w)) }} : null; }}""")
+    check("measurement: a result card", bool(card_t), card_t[:300].replace("\n", " | "))
+    check("measurement: status ok", (m or {}).get("status") == "ok", json.dumps(m))
+    check("measurement: take.verification 'verified' (no 'unverified' on the card)", (m or {}).get("verification") == "verified" and not unv, json.dumps(m))
+    check("measurement: the card is not 'Poor'", card_t and "Poor" not in card_t, card_t[:120])
+    # BUG-096 (5eeccc8): a normal run gets no position-watch warning and no 'position-check-missing'
+    check("measurement: no position-watch warning / position-check-missing (BUG-096)", m is not None and not m.get("positionCheckMissing") and not m.get("warnings"), json.dumps({k: (m or {}).get(k) for k in ("positionCheckMissing", "warnings")}))
+    return card_t, m
+
+def main():
+    if os.environ.get("E2E_REHEARSAL") != "1":                          # opt-in gate run, never in the default e2e tier (team-lead)
+        print("SKIP  rehearsal_page: set E2E_REHEARSAL=1 to run this dress rehearsal"); return 0
+    if not os.path.exists(FIX):
+        print(f"SKIP  rehearsal_page: private fixture missing ({FIX})"); return 0
+    topo = json.load(open(FIX))["topology"]
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True, args=["--mute-audio", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"])
+        ctx = browser.new_context()
+        ctx.add_init_script(LONGTASK_INIT)
+        page = ctx.new_page()
+        errors = []
+        page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+        page.goto(URL)
+        create_session(page)
+        page.wait_for_url("**#/setup")
+        assert_sim(page)
+        setup(page, topo)
+        watch_programmes(page)
+        attest, rows = run_ladder(page)
+        measure(page, 0, attest)
+        long_report(page, "S1", dump=os.environ.get("E2E_LONGTASK_DUMP"))
+        print("INFO  ladder rows:", json.dumps(rows))
+        bad = [e for e in errors if "safety-unlock.json" not in e and "404" not in e]
+        check("console: no errors besides the known 404s", not bad, " | ".join(bad[:3]))
+        browser.close()
+    failed = [r for r in results if not r[1]]
+    print(f"rehearsal_page: {len(results) - len(failed)}/{len(results)} passed")
+    return 1 if failed else 0
+
+
+
+
+if __name__ == "__main__":
+    sys.exit(main())

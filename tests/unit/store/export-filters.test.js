@@ -120,7 +120,8 @@ test('filter export ignores DesignResult.diagnostics', async () => {
 
 test('legacy groups tops/sub keep the old file names (FIR_EA_Tops.wav); missing group → Mains/Sub', async () => {
   const { groupName } = await import('../../../src/store/export-filters.js');
-  assert.equal(groupName('tops', 'main'), 'Tops'); assert.equal(groupName('sub', 'sub'), 'Sub');
+  assert.equal(groupName('tops', 'main'), 'Tops'); assert.equal(groupName('sub', 'sub'), 'Sub');   // BUG-079: generic title-case, no list of rig names
+  assert.equal(groupName('fills', 'main'), 'Fills'); assert.equal(groupName('Delay line', 'main'), 'Delay line');
   assert.equal(groupName(undefined, 'main'), 'Mains'); assert.equal(groupName('', 'sub'), 'Sub'); assert.equal(groupName(' Fills ', 'main'), 'Fills');
   const legacy = { ...session, setup: { channels: session.setup.channels.map((c) => ({ ...c, group: c.kind === 'sub' ? 'sub' : 'tops' })) } };
   assert.deepEqual(planFiles(design({ label: 'EA' }), { session: legacy }).files.map((f) => f.name), ['FIR_EA_Tops.wav', 'FIR_EA_Sub.wav']);
@@ -161,4 +162,17 @@ test('architect §6: the export fingerprint ignores the generator block (a new r
   const b = await buildFilterZip(design(), { ...opts, appVersion: '0.2.0', gitCommit: 'bbb', gitDirty: true });
   assert.equal(a.meta.designFingerprint, b.meta.designFingerprint);
   assert.notDeepEqual(a.meta.generator, b.meta.generator);
+});
+
+test('D-065 black box: the feed lines name outputs/channels, never driver ids; F-87a make-up "not proposed"', () => {
+  const design = { result: { filters: [{ role: 'drv-1', driver: 'drv-1', out: 0, sampleRate: 48000 }, { role: 'drv-2', driver: 'drv-2', out: 1, sampleRate: 48000 }], routing: { summing: [] },
+    makeupDb: null, warnings: [{ code: 'makeup-implausible', message: 'x' }] } };
+  const lines = gainsStatement(design, { setup: { channels: [] } }).playbackMustProvide;
+  const feeds = lines.filter((l) => l.kind === 'routing').map((l) => l.text);
+  assert.deepEqual(feeds, ['Feed Output 1 with its own channel from your playback system.', 'Feed Output 2 with its own channel from your playback system.']);
+  assert.ok(feeds.every((t) => !/drv-/.test(t)));
+  const named = gainsStatement(design, { setup: { channels: [{ out: 0, name: 'Main L' }], outputNames: { 1: 'Main R amp' } } }).playbackMustProvide.filter((l) => l.kind === 'routing').map((l) => l.text);
+  assert.deepEqual(named, ['Feed Main L with its own channel from your playback system.', 'Feed Main R amp with its own channel from your playback system.']);
+  const mk = lines.find((l) => l.kind === 'makeup');
+  assert.equal(mk.gainDb, null); assert.equal(mk.text, 'Make-up gain: none proposed. The filters would lower the midrange by more than 12 dB; check the levels of the outputs before adding gain by hand.');
 });

@@ -24,7 +24,7 @@ self.onmessage = ({ data: m }) => {
     } else if (m.op === 'stop') { port?.close?.(); port = null; core = null; }
     else if (m.op === 'startProgramme') {
       pport?.close?.();
-      prog = new ProgrammeCore({ fs: m.fs, channels: m.channels, ownOutput: m.ownOutput, emit });
+      prog = new ProgrammeCore({ fs: m.fs, channels: m.channels, ownOutput: m.ownOutput, sharedWithMic: !!m.sharedWithMic, emit });
       for (const [id, o] of subs) if (isProg(o)) prog.subscribe(id, o);
       core?.link(prog);
       pport = m.port;

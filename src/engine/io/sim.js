@@ -2,7 +2,7 @@
 // time, output through a SimRoom. Pure JS (no DOM/WebAudio); works in Node and the browser. Capture chunks go to a
 // MessagePort exactly like the capture worklet's, so the engine worker path is identical.
 
-import { SafetyGovernor, programGainAt, envelopeGainAt, holdFor, holdExpectDelayS, liveTfProgram, MAX_DURATION_S, LIVE_TF_MIN_S } from './adapter.js';
+import { SafetyGovernor, programGainAt, envelopeGainAt, holdFor, holdExpectDelayS, liveTfProgram, MAX_DURATION_S, LIVE_TF_MIN_S, levelNowOf } from './adapter.js';
 import { interpAt, kernelForRate } from '../dsp/resample.js';
 import { fftConvolve, MicStream, LazyConv, burstGainAt } from './sim-room.js';
 import { resolveLadderWatch, ladderConfirmation, ladderStepInfo } from '../ladder.js';
@@ -10,7 +10,7 @@ import { micInputAllowed, programmeInputAllowed } from './safety-policy.js';
 import { Watchdog, watchSpec } from './watchdog.js';
 import { SafetyError } from './safety-error.js';
 import { SimRoom, ROOMS } from './sim-room.js';
-import { CAPTURE_CHUNK_FRAMES, GATE_FADE_MS } from './gate-constants.js';
+import { CAPTURE_CHUNK_FRAMES, GATE_FADE_MS, COHERENT_TRIP_REASONS } from './gate-constants.js';
 import { assertAdapterAllowed } from './audio-mode.js';
 import { playingEvent, notPlayingEvent } from './playing-event.js';
 
@@ -239,7 +239,9 @@ export function createSimAdapter(opts = {}) {
     // E-70: preambleFrames before the program's own content; programStartFrame = where the requested program begins
     // EE-1: only a ladder program's playback can switch rule (c) (active = our speaker dominates); others have no such method
     const setRelativeWatch = chain.ladderStep ? (active) => { chain.wd?.suspendRelative(!active); } : undefined;
-    return Object.freeze({ startFrame: pb.startFrame, durationFrames: pb.durationFrames, stop: pb.stop, done: pb.done, holdAt: pb.holdAt, setRelativeWatch,
+    // E-94 PC-1: a measurement (plan) program may only TIGHTEN its (c) signal expectation (quieter position)
+    const lowerSignalExpectation = checked.provenance?.kind === 'plan' ? (db) => chain.wd?.lowerSignalExpectation(db) ?? 0 : undefined;
+    return Object.freeze({ startFrame: pb.startFrame, durationFrames: pb.durationFrames, stop: pb.stop, done: pb.done, holdAt: pb.holdAt, setRelativeWatch, lowerSignalExpectation,
                            continuation: pb.handle, fadeOutStartFrame: start + program.fade.fadeOutStartFrame,
                            preambleFrames: checked.preambleFrames ?? 0, programStartFrame: start + (checked.preambleFrames ?? 0),
                            envelope: checked.envelope ?? null, rampMode: checked.rampMode });
@@ -395,6 +397,8 @@ export function createSimAdapter(opts = {}) {
     get openInfo() { return open?.info ?? null; },
     /** true while any chunk is scheduled or sounding (Setup's room-noise capture refuses then). */
     get isPlaying() { return !!playback && !playback.chain.finished; },
+    /** US-023 (display only): { [out]: dBFS } played now (declared level + the governor's envelope), or null. */
+    outputLevelNow() { return playback && !playback.chain.finished && !playback.chain.stopped ? levelNowOf(playback.program, playback.startFrame, nowFrame()) : null; },
     /**
      * Sim-only test hook H-1 (QE S2, E-94 multi-position): move the mic to another position inside ONE audio session.
      * `channels` replaces the room's per-output acoustic paths ({ [out]: channelIR desc }, the room cfg's `channels`
@@ -673,6 +677,23 @@ export function createSimAdapter(opts = {}) {
       meters.add(cb);
       const t = setInterval(() => cb({ rmsDbfs: cfg.noise ? cfg.noise.rmsDbfs : -120, peakDbfs: cfg.noise ? cfg.noise.rmsDbfs + 10 : -120 }), 100);
       return () => { clearInterval(t); meters.delete(cb); };
+    },
+    /**
+     * E-94 v1.95 (AD §91): a COHERENT rule-(c) stop decided by the engine's position check / PS-1 (position-watch.js) —
+     * the same latched path as a watchdog trip: stop now, disarm, every ladder handle stale, 'watchdog-tripped' error.
+     * Only stops, never starts or raises anything; unknown reasons are refused. → true if a running program was stopped.
+     */
+    tripCoherent(reason, message) {
+      if (!COHERENT_TRIP_REASONS.includes(reason)) throw new SafetyError('trip-reason', `unknown coherent trip reason ${reason}`);
+      const ch = playback?.chain;
+      if (!ch || ch.finished || ch.stopped) return false;
+      const f = nowFrame();
+      playInfo.tripFrame = f; playInfo.tripReason = reason;
+      stopChain(ch, f);
+      governor.disarm(`watchdog-${reason}`);
+      token = Object.freeze({ session: 'sim', after: reason });
+      emit('error', { code: 'watchdog-tripped', reason, message: message ?? `acoustic watchdog tripped: ${reason} (E-94)` });
+      return true;
     },
     stopAll() { governor.clearChainAttestation('stop'); if (playback && !playback.chain.finished) stopChain(playback.chain); },   // D-056: STOP resets attestations
     on(ev, cb) { listeners[ev].add(cb); return () => listeners[ev].delete(cb); },

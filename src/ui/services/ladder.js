@@ -143,8 +143,11 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
   const get = () => store.get();
   const setL = (fn) => store.set((s) => ({ ...s, ladder: fn(s.ladder || { phase: 'idle' }) }));
 
-  function info(eng) {
-    const plan = planFor(eng);
+  function info(eng, outs = null) {
+    const full = planFor(eng);
+    // BUG-088 (ux-spec v1.123 §5.6): the ladder runs only on the chosen speakers; the joint step needs ≥ 2 (engine)
+    const plan = outs ? { ...full, channels: full.channels.filter((c) => outs.includes(c.out)) } : full;
+    if (!plan.channels.length) throw new Error(LADDER_NONE_CHOSEN);
     const cap = audio.adapter.governor.policy.capDbfsRms;
     // E-90 / ux-spec v1.66 (3): the ramp goes from −50 up to the planned level (+ trim, ≤ cap) and may stop earlier
     const top = Math.min(cap, Math.max(...plan.channels.map((c) => plan.levelDbfsRms + (c.trimDb ?? 0))));
@@ -159,18 +162,19 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
   async function plannedInfo() {
     const eng = await getEngine();
     if (!eng || !eng.runLevelLadder || get().audio.status !== 'open') return null;
-    try { const x = info(eng); return { steps: x.steps, totalS: x.totalS, channels: x.plan.channels.map((c) => c.out) }; } catch { return null; }
+    try { const x = info(eng, ladderOuts(get().session?.setup)); return { steps: x.steps, totalS: x.totalS, channels: x.plan.channels.map((c) => c.out) }; } catch { return null; }
   }
 
   async function run() {
     const s = get().session;
-    const outs = s.setup.channels.map((c) => c.out);
+    const outs = ladderOuts(s.setup);
+    if (!outs.length) return { ok: false, refused: true, reason: LADDER_NONE_CHOSEN };
     const why = audio.blockReason({ outs, kind: 'ladder' });
     if (why) return { ok: false, refused: true, reason: why };
     const eng = await getEngine();
     if (!eng || !eng.runLevelLadder || !audio.adapter.raw) return { ok: false, refused: true, reason: "The measurement engine didn't load. Reload the page (Shift+Reload); if it stays, the banner above says why." };
     let x;
-    try { x = info(eng); } catch (e) { return { ok: false, refused: true, reason: e.message }; }
+    try { x = info(eng, outs); } catch (e) { return { ok: false, refused: true, reason: e.message }; }
     if (!client) client = eng.createEngineClient({ mode: typeof Worker === 'function' ? 'worker' : 'inline' });
     const nameOf = (o) => (s.setup.channels.find((c) => c.out === o) || {}).name || `output ${o + 1}`;
     const myCtl = new AbortController();
@@ -575,4 +579,24 @@ export function ladderPositionId(st) {
   const ps = (st && st.session && st.session.positions) || [];
   const sel = st && st.measure && st.measure.activePositionId;
   return (sel && ps.some((p) => p.id === sel) ? sel : (ps.find((p) => p.isMlp) || {}).id) ?? null;
+}
+
+/** BUG-088 (ux-spec v1.123 §5.6): the speakers the level ladder runs on: setup.ladderOuts (kept in the session), default all. */
+export const LADDER_NONE_CHOSEN = 'Choose at least one speaker for the level ladder.';
+export const LADDER_FOR_TIP = "Each speaker is checked on its own; with two or more, they're also checked together at the end.";
+export function ladderOuts(setup) {
+  const all = ((setup && setup.channels) || []).map((c) => c.out);
+  return Array.isArray(setup && setup.ladderOuts) ? all.filter((o) => setup.ladderOuts.includes(o)) : all;
+}
+
+/**
+ * BUG-088 follow-up (ux-spec v1.126 §5.6): a new ladder replaces the earlier one entirely. When the chosen speakers drop some
+ * the current valid ladder covered, say so before the run. cur = the ladder service's current() handle; null = nothing to say.
+ */
+export function ladderReplacesText(cur, chosenOuts, nameOf = (o) => `output ${o + 1}`) {
+  const had = cur && cur.handle && !cur.invalidatedBy && cur.summary && cur.summary.channels ? Object.keys(cur.summary.channels).map(Number) : [];
+  const dropped = had.filter((o) => !chosenOuts.includes(o)).sort((a, b) => a - b).map(nameOf);
+  if (!dropped.length) return null;
+  const list = dropped.length === 1 ? dropped[0] : `${dropped.slice(0, -1).join(', ')} and ${dropped[dropped.length - 1]}`;
+  return `! This replaces the earlier level ladder: ${list} won't have a valid level check afterwards. Add them to this run, or run them again later.`;
 }

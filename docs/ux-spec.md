@@ -1,7 +1,7 @@
 # einmessen — UX specification
 
 Owner: UX Specialist (advisory). Implemented by worker-ui (`src/ui/`, `index.html`, `src/styles/`).
-Status: v1.121, 2026-12-24 (§6.2 makeup-implausible per AE; live-lane band-level caveat (AE); live spectrum ≈ dB SPL with a cal (owner); BB-3 migration notice; cal paste fallback; E-94 texts per AE; HP sent-level note computed; position-much-louder, chain-changed/-quieter; sent-pane HP note; Room venue text matches engine stop; highest-level wording + outcome per AE; output level stays under Details as highest digital level; US-024 quality indicator per AE E-96; ctl.live-monitor, metric.live-quality, term.black-box; §9.0 per AE: speaker+room, PA crossover protects, common level; §12.8 live monitor mode US-024; §9.0 black-box default D-065; US-023 sent/heard spectrum; no per-position checkbox; §12.7 live-first layout US-022; ctl.loudness-target, term.above-room; US-020 sequence attestation; phantom; E-94 position check/joint step texts; E-95 REW step + two-device wizard; M3 position sequence; D-063 measurement loudness control; ctl.override*, agent refusal (sync after build); GOAL texts per AE E-93; mic plausibility names its safety effect (AD MP-4); GOAL texts draft: mic plausibility, ladder target, re-taken blocks; rate-mismatch risk text per AE; §5.7 risk texts per AE + AD §16.5; §5.7: no typed confirmation, override-all, owner-question texts; §5.7 safety overrides D-064 (draft); dock Colour look; term.live-lane learn; D-063 texts AE-checked: 4 dB margin note, 1 m placement, direction; venue availability per arch §15.8 / AD §79; §10.2.1a D-063 venue profile, uncalibrated nudge, mic-vs-mic wizard (draft); ladder slope wording, silent-at-start merged; E-70e (D-060): low-margin, late-presence, no-signal at −35, coherent ladder wording; NO-GO reasons per QE; NO-GO reasons: no {software}/{what} (NG-2); chain-check NO-GO reasons (AD §57), check age; chain-routing-not-diagonal reason; ladder limitedBy power-limit line; AE OK on SAFE-2 texts; SAFE-2 per frozen architecture §3.1: reference constant only, none = refused; SAFE-2 lockout texts withdrawn pending AD, back to v1.76 wording; level-above-driver-limit refusal; BUG-069 power data: ctl.pe-max, ctl.z-min, term.power-limit, §5.6 lines; stale-chip cause texts; trim facts per AE; AE: stim limit = max rule, ladder expiry (raise-only trims, reload, policy); §3.9.1 rows Sens Factor/stim HP/floor/ladder expiry, META_LABELS, engine-missing texts; D-054 values: 10 value tooltips, §3.9.1 updates, §3.9.2 wiring map, §3.10 gap texts; batch 2 complete: Export and session, Workflow, Preview, Units and basics; import re-confirm (AD §54); batch 2: Routing with AE + worker-ui check; batch 2: Design, Live analysis with AE OK; chain-check wait + timeout; >20 dB spread per AE, auto-apply on hold; ladder-confirmed levels applied; pause panel, Verify pause text; sequence pause ruled, OA-5/OA-6; §5.6 chain check above −35: placement + 4 texts; §6.1 no-positions scope; "main listening position" instead of "head position"; Compare takes U6 texts, ctl.compare-takes; S2 interim until Compare takes, strip tooltip; S2 redesign thresholds per AE; §10.3.1 scenario guide texts, dashboard default rule; ignored unlock note, plural ladder warnings; §10.3.2 takes never refused, Re-analyse deferred; §5.6 level-above-confirmed, confirmed chip; sample-rate texts per BUG-055 state; §10.2.1 linearity line per AE; ctl.spl-verify, §10.2.1 step 5; §5.6 ladder result placement; §5.6 E-70c ladder texts, ctl.gain-changed; ctl.help shortcuts; §6.2 music-unprotected; batch 2: Safety and level, Devices and calibration, monitor dock UI, Measurement method, App, ctl.protection-hp with AE OK; AD challenge X-1…X-12 incorporated, docs/challenges.md §3; AE answers incorporated, engine-spec §5; presets dj/dj-lowlatency/live per design-spec v1.1). Questions go to the UX Specialist; changes to this file go through the UX Specialist.
+Status: v1.135, 2026-12-25 (BB-3 case (c) per AD §110; BB-3 per-output gap lines; US-022 tab names, driver chips; position-check-missing: names the speakers; no short-take cause (engine); WS-A position-watch texts; black-box override risk text AE-checked; black-box-cap override variant + risk text; black-box-cap, no-outputs-selected refusals; ladder-replaces note; BUG-091 final activity list, 60-min dropped, override risk text; idle auto-disarm texts BUG-091; ladder speaker choice BUG-088; live reason music-thin-above; §6.2 makeup-implausible per AE; live-lane band-level caveat (AE); live spectrum ≈ dB SPL with a cal (owner); BB-3 migration notice; cal paste fallback; E-94 texts per AE; HP sent-level note computed; position-much-louder, chain-changed/-quieter; sent-pane HP note; Room venue text matches engine stop; highest-level wording + outcome per AE; output level stays under Details as highest digital level; US-024 quality indicator per AE E-96; ctl.live-monitor, metric.live-quality, term.black-box; §9.0 per AE: speaker+room, PA crossover protects, common level; §12.8 live monitor mode US-024; §9.0 black-box default D-065; US-023 sent/heard spectrum; no per-position checkbox; §12.7 live-first layout US-022; ctl.loudness-target, term.above-room; US-020 sequence attestation; phantom; E-94 position check/joint step texts; E-95 REW step + two-device wizard; M3 position sequence; D-063 measurement loudness control; ctl.override*, agent refusal (sync after build); GOAL texts per AE E-93; mic plausibility names its safety effect (AD MP-4); GOAL texts draft: mic plausibility, ladder target, re-taken blocks; rate-mismatch risk text per AE; §5.7 risk texts per AE + AD §16.5; §5.7: no typed confirmation, override-all, owner-question texts; §5.7 safety overrides D-064 (draft); dock Colour look; term.live-lane learn; D-063 texts AE-checked: 4 dB margin note, 1 m placement, direction; venue availability per arch §15.8 / AD §79; §10.2.1a D-063 venue profile, uncalibrated nudge, mic-vs-mic wizard (draft); ladder slope wording, silent-at-start merged; E-70e (D-060): low-margin, late-presence, no-signal at −35, coherent ladder wording; NO-GO reasons per QE; NO-GO reasons: no {software}/{what} (NG-2); chain-check NO-GO reasons (AD §57), check age; chain-routing-not-diagonal reason; ladder limitedBy power-limit line; AE OK on SAFE-2 texts; SAFE-2 per frozen architecture §3.1: reference constant only, none = refused; SAFE-2 lockout texts withdrawn pending AD, back to v1.76 wording; level-above-driver-limit refusal; BUG-069 power data: ctl.pe-max, ctl.z-min, term.power-limit, §5.6 lines; stale-chip cause texts; trim facts per AE; AE: stim limit = max rule, ladder expiry (raise-only trims, reload, policy); §3.9.1 rows Sens Factor/stim HP/floor/ladder expiry, META_LABELS, engine-missing texts; D-054 values: 10 value tooltips, §3.9.1 updates, §3.9.2 wiring map, §3.10 gap texts; batch 2 complete: Export and session, Workflow, Preview, Units and basics; import re-confirm (AD §54); batch 2: Routing with AE + worker-ui check; batch 2: Design, Live analysis with AE OK; chain-check wait + timeout; >20 dB spread per AE, auto-apply on hold; ladder-confirmed levels applied; pause panel, Verify pause text; sequence pause ruled, OA-5/OA-6; §5.6 chain check above −35: placement + 4 texts; §6.1 no-positions scope; "main listening position" instead of "head position"; Compare takes U6 texts, ctl.compare-takes; S2 interim until Compare takes, strip tooltip; S2 redesign thresholds per AE; §10.3.1 scenario guide texts, dashboard default rule; ignored unlock note, plural ladder warnings; §10.3.2 takes never refused, Re-analyse deferred; §5.6 level-above-confirmed, confirmed chip; sample-rate texts per BUG-055 state; §10.2.1 linearity line per AE; ctl.spl-verify, §10.2.1 step 5; §5.6 ladder result placement; §5.6 E-70c ladder texts, ctl.gain-changed; ctl.help shortcuts; §6.2 music-unprotected; batch 2: Safety and level, Devices and calibration, monitor dock UI, Measurement method, App, ctl.protection-hp with AE OK; AD challenge X-1…X-12 incorporated, docs/challenges.md §3; AE answers incorporated, engine-spec §5; presets dj/dj-lowlatency/live per design-spec v1.1). Questions go to the UX Specialist; changes to this file go through the UX Specialist.
 
 Owner requirement (verbatim): *"Make sure the UI looks slick, is usable and easy to understand, tooltips everywhere, good
 flows, good information density suitable for engineers."*
@@ -258,6 +258,14 @@ Layout: left rail = **position list**; main = **guidance + run panel**; inspecto
   elsewhere) · `chain-quieter-than-ladder` (warning, take kept): `! {driver} played {x} dB quieter than
   at the level check. If you turned something down on purpose{, or this position is simply farther from the speaker}, that's fine; otherwise
   check the chain.` (the bracket only away from the level-check spot)
+- AD §106 WS-A: `position-watch-failed` (latched stop): `✕ Stopped: einmessen couldn't keep watching the speakers' level at
+  the mic during this run (an internal error), so it stopped to be safe. Nothing was saved. Measure P{n} again; if it repeats, keep the session
+  file and report it to {reportTarget}.` (chip `position watch failed`) · `position-check-missing` (warning, take unverified,
+  D-047): `! The position check for {driver} at P{n} couldn't be completed (it compares the speaker's level here with the
+  level check; often because the computer was busy right after the run), so this take is unverified and left out of designs unless you use it anyway. Measure P{n} again if you can.`
+  (chip `position not checked`; unverified reason `the position check couldn't be completed`; {driver} from
+  `analysis.positionCheckMissing`, joined with "and"; when empty: `The position check for P{n} couldn't be completed …`). "Level check" always means
+  the ladder; the per-position check is the "position check".
 - Joint step (all speakers together after each was confirmed alone): `✕ Stopped: {driver} didn't get louder as expected when
   all speakers played together ({x} dB off). Something shared, such as an amplifier, a limiter or a sagging power supply, may be compressing. Check
   it, then repeat the level check.` (`joint-nonlinear`). When the mic's headroom limits the sum: `ⓘ All speakers were turned
@@ -1915,6 +1923,15 @@ Limit: {active limit} dBFS RMS per channel. Start level: {level} dBFS RMS.
 - After a page reload the stored ack does **not** re-enable output: the dialog reappears with **all boxes unticked** (never
   pre-ticked), and they have to be ticked again. (Implementation: `SafetyGovernor.arm(deviceKey)`, architecture §5.)
 
+**Idle auto-disarm (BUG-091, architecture §3.1):**
+- After 10 min with nothing playing or scheduled and no use of the output controls: banner `ⓘ Sound output was switched off
+  (disarmed) after 10 minutes without use, so nothing can start by accident. The mic and the live view keep running. To
+  play again, do the before-any-sound check.` Action `Safety check…`. The output band reads `○ Disarmed (idle)`.
+- The 60-minute re-confirmation is an owner question; no text until it's decided.
+- Counts as use (calls `noteActivity()`): the output band, STOP, the start buttons and the level fields (level, trims,
+  highest digital level). Doesn't count: the safety panel, navigation, scrolling, typing elsewhere, plots, live monitoring.
+  Never counted in agent sessions. Use only postpones the switch-off; it never re-arms.
+
 ### 5.3 No accidental starts
 
 - Sound starts only from a button whose label states channels, level and duration: `▶ Measure P3 · L R Sub · −40 dBFS · 33 s`,
@@ -2002,6 +2019,14 @@ also guards every later playback.
   disabled with "Run the level ladder first". Setup order: Identify (quiet) → level ladder → optional level check → measure.
   If the engine still refuses an output with `ladder-required` (a UI bug, since the UI shouldn't offer it), show inline
   `✕ Not played: this channel needs the level ladder first (above −50 dBFS).` and log the code. Measure shows a compact ladder status row above the start button.
+- **Which speakers** (BUG-088): above the start button, `Level ladder for:` with one toggle chip per speaker (all on by
+  default, remembered in the session; tooltip `term.level-ladder`, value line `Each speaker is checked on its own; with two or
+  more, they're also checked together at the end.`). None chosen: start disabled with `Choose at least one speaker for the
+  level ladder.` The start label lists only the chosen ones; the joint step runs only with ≥ 2. A measurement that includes
+  a speaker without a valid ladder is disabled with `Run the level ladder for {driver} first.`
+  A new ladder replaces the previous ladder's result entirely. Only when the chosen speakers drop ones the current valid
+  ladder covers, a line next to the start button, before the run: `! This replaces the earlier level ladder: {Main L and
+  Main R} won't have a valid level check afterwards. Add them to this run, or run them again later.`
 - **Start button** (§5.3 label rule): `▶ Level ladder · L R Sub · −50 → up to {top} dBFS · rising 0.6 dB/s · up to {total} s` ({top} = the planned level, ≤ the live cap; the ladder stops rising as soon as a driver is about 30 dB above the room noise). It needs the
   before-any-sound checklist. No shortcut, no auto-start, and STOP/Esc/hidden tab work as always.
 - **Progress:** one row per driver. While a driver ramps, its row shows the output level rising (`−50 → {top}`, now `−43.2`)
@@ -2291,6 +2316,8 @@ Owner questions (formerly "not overridable"; texts ready, the decision is the ow
 | Export cut-only | `einmessen may export filters that boost some frequencies above 0 dB. They can clip your playback system and push speakers harder than during the measurement.` |
 | Dead-man gate | `If the page stops responding, output no longer mutes by itself. A frozen tab could keep playing until you close it or press STOP.` |
 | Hidden-tab stop | `Output keeps playing when you switch to another tab or window, where you can't see the STOP button.` |
+| Black-box cap (−35 dBFS) | `einmessen may play {driver} above −35 dBFS although it knows nothing about the speaker behind that output. It gets no test-signal high-pass and no power limit from einmessen, only your PA's own protection, if it has any. Still active: the level cap (−20 dBFS), the slow ramp, the level check (including its check that the output isn't a bare tweeter: it must play low frequencies too, which says nothing about how much power the speaker takes) and the mic watchdog.` |
+| Idle auto-disarm | `Output stays armed while nobody is at the page. Anyone who touches a start button later, or a script, can start sound without the before-any-sound check being fresh.` |
 | Single-instance lock | `A second einmessen window may run at the same time. Both can play, and each one's limits only know about its own sound.` |
 | Gate output peak trip | `einmessen's own last guard against a wrong signal in its audio (for example two programs overlapping) stops working. Such a fault could play at full scale.` |
 | STOP and fade-out integrity | `STOP may no longer fade out and silence every output reliably.` |
@@ -2652,7 +2679,21 @@ until described. Once per session, on first open, an info banner under the top b
 before speaker descriptions became optional. {Main L, Main R and Sub} have no confirmed description, so einmessen treats them
 as black boxes and plays them at most −35 dBFS until you describe them.` Actions `Describe your speakers…` (opens Setup →
 Speakers & routing) and `OK`. While it applies, each affected row in Speakers & routing keeps the line `at most −35 dBFS
-until described`, and the level control's limit reason names it.
+until described`, and the level control's limit reason names it. What's missing is named after it (AD §108), one
+short line per case: (a) no type chosen: `{driver}: choose what it is (sub, full range, 2-way …)`; (b) high-pass not
+confirmed: `{driver}: confirm its protection high-pass from the data sheet`; (c) a full-range or main output
+without a confirmed protection high-pass (AD §110; a plain confirmation doesn't lift the cap until the engine's tweeter check
+covers it): `{driver}: confirm its protection high-pass from the data sheet, or einmessen keeps it at −35 dBFS and checks
+that it isn't a bare tweeter`; (d) any other driver that's set but never described: `{driver}: check its settings and
+confirm the description`. No `Confirm as full range` action for now. Several gaps in one card: joined with ` · ` in the card's order, e.g. `at most −35 dBFS until
+described · Low: choose what it is · High: confirm its protection high-pass` (way names inside a speaker card; the driver
+name where a row is a single output).
+
+Start refusals: `black-box-cap`: `✕ Not started: {driver} has no speaker description yet, so einmessen plays it at most −35
+dBFS (you asked for {requested} dBFS). Lower the level to −35 dBFS or below, or describe your speakers in Setup → Speakers &
+routing. Nothing was played.` With the D-064 override UI built, the action row adds `⚠ Override… (I understand and accept the
+risk)` as the third way out (§5.7 (4) placement). · `no-outputs-selected`: `✕ Not started: no speaker is selected for this run. Choose at least
+one, then start again. Nothing was played.`
 
 **(4) Results and design for black-box outputs:**
 - Variant cards and the Design inspector: `Room correction only (black box)` as the card subtitle; the Crossover, Sub and
@@ -3940,7 +3981,8 @@ shown twice. Analyze, Design and Export keep their own plots as the main area an
 | < 1024 | stage fills; the panel is a right drawer (`]`), over the stage, below the top bar | full height |
 
 **Heights:** readout row 88 px (≥ 820 tall), 64 px below; the spectrum takes the rest above the splitter, never below 220 px
-(below that the lower lane becomes a tab next to the spectrum: `Spectrum | Live TF`). The lower lane only exists when there's
+(below that the lower lane becomes a tab next to the spectrum, named after what it shows: `Spectrum | Live TF`, `Spectrum |
+Response` for a take or design response, `Spectrum | Run` for the run monitor). The lower lane only exists when there's
 something to show (Live TF running, a run monitor, a context response); otherwise the spectrum takes the full stage.
 
 **Collapse:** `]` collapses the panel to a 48 px rail (icons for its sections, each opens it), `\` collapses the lower lane,
@@ -3969,7 +4011,9 @@ sits outside the stage. The status bar stays.
 - Nothing playing: the Sent pane reads `Nothing is being sent right now.` (and Heard keeps running).
 
 **Readout row:** the big figure (default `≈ dB SPL` LAS per §12.2's unit rules, `dBFS` without SPL), LAeq and LCpeak, the clip
-LED; during a ladder or run, one chip per driver with its current coherent level (`Main L ≈ 72 dB SPL · 28 dB above room`).
+LED; during a ladder or run, one chip per driver with its current coherent level (`Main L ≈ 72 dB SPL · 28 dB above room`; without
+SPL `Main L −48 dBFS · 28 dB above room`; not detected yet: `Sub · not heard yet`, muted). Tooltip `term.above-room`,
+the chip text as the value line plus its source (`coherent level in Sub's band, measured now`).
 
 ### 12.8 "We're live" monitor mode (US-024, one spec with US-021/022/023)
 
@@ -4003,7 +4047,7 @@ shows only after it has held for 10 s.
 - `◐ Off: {±y} dB around {f} Hz` (3–6 dB)
 - `○ Far off: {±y} dB around {f} Hz. Check the system.` (above 6 dB, or three neighbouring bands beyond ±6)
 - `… Can't judge right now: {reason}` (fewer than half of the bands judgeable): `collecting: not enough music analysed yet` ·
-  `the music is too quiet` · `too little in the music below {f} Hz` · `the room is louder than the PA at the mic` · `the music
+  `the music is too quiet` · `too little in the music below {f} Hz` · `too little treble in the music above {f} kHz to judge that range` · `the room is louder than the PA at the mic` · `the music
   and the mic don't match well, even though it's loud: something between the programme tap and the PA changes the sound over
   time (a limiter, effects, a DJ's EQ)` · `no match: the programme input may not be what the PA is playing` · `re-syncing to
   the programme`.

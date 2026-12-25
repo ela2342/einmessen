@@ -16,6 +16,7 @@ export function qeTopology() {
     routes: [{ input: 'in-L', driver: 'drv-l', gainDb: 0 }, { input: 'in-R', driver: 'drv-r', gainDb: 0 },
              { input: 'in-L', driver: 'drv-sub', gainDb: 0 }, { input: 'in-R', driver: 'drv-sub', gainDb: 0 }],
     timingRefDriver: 'drv-l',
+    described: { at: '2026-12-24T00:00:00.000Z', by: 'fixture' },   // BB-3 (AD §97): a described QE fixture, not black-box
   };
 }
 

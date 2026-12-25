@@ -8,7 +8,7 @@
 
 import { rfft } from '../dsp/fft.js';
 import { analogWeightingDb } from './weighting.js';
-import { calDbAt } from '../cal.js';
+import { calShapePowerFactors } from './calshape.js';
 
 export const RTA_SPLIT_HZ = 500;
 export const BAND_FRACTIONS = Object.freeze([1, 3, 6, 12, 24]);
@@ -52,12 +52,8 @@ function bandPower(P, df, f1, f2) {
   return s;
 }
 
-/** Per-bin power correction 10^(−cal(f)/10) on an n-point FFT grid (E-41 rule, held edges). */
-function calPowerFactors(micCal, n, fs) {
-  const h = n / 2, K = new Float64Array(h + 1);
-  for (let k = 0; k <= h; k++) K[k] = Math.pow(10, -calDbAt(micCal, k * fs / n) / 10);
-  return K;
-}
+/** Per-bin power correction on an n-point FFT grid: E-61a |G(f)|² (shape relative to 1 kHz clamped to ±12 dB, Z band) · 10^(−cal(1 kHz)/10). */
+const calPowerFactors = (micCal, n, fs) => calShapePowerFactors(micCal, n, fs);
 
 export class Rta {
   /** opts: { fs, bands: 1|3|6|12|24, weighting 'A'|'C'|'Z', averaging 'none'|'F'|'S'|'inf'|τ seconds, peakHold } */

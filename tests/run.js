@@ -168,6 +168,8 @@ function runGroup(cmd, args, { timeoutMs, capture = false } = {}) {
   });
 }
 
+const TEST_CONCURRENCY = Math.max(1, Number.parseInt(process.env.EINMESSEN_TEST_CONCURRENCY ?? '', 10) || 4);
+
 async function nodeTests(dir) {
   const files = walk(join(ROOT, 'tests', dir), (n) => n.endsWith('.test.js'));
   if (!files.length) { console.log(`EMPTY: no tests in tests/${dir}`); return EMPTY; }
@@ -176,7 +178,8 @@ async function nodeTests(dir) {
     ...(withTap ? ['--test-reporter=tap', `--test-reporter-destination=${tap}`] : []), `--test-timeout=${TEST_TIMEOUT_MS}`,
     // a failing test that leaves an adapter/timer open must not keep the process alive until the 15-min tier watchdog
     // (whose SIGKILL then orphans child node processes): exit as soon as all tests have finished (worker-engine 2026-12-24)
-    '--test-force-exit', ...fs.map(rel)];
+    // load (team-lead 2026-12-25): node --test runs one file per core by default (17 here) — cap it at 4, override for a quiet machine
+    `--test-concurrency=${TEST_CONCURRENCY}`, '--test-force-exit', ...fs.map(rel)];
   const r = await runGroup(process.execPath, args(files), { timeoutMs: TIER_TIMEOUT_MS });
   if (r.error) { console.error(`cannot run node: ${r.error.message}`); return 127; }
   if (!r.timedOut) { collectTapFailures(dir, tap); return r.status ?? 1; }

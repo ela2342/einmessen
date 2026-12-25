@@ -43,7 +43,7 @@ export const isUnverified = (m) => !!m && (m.verification === 'unverified' || m.
 /** Plain-language verification reasons (AE): 'single-block' → "only one block measured", slip checks → "too noisy …". */
 export function verificationReasonText(reasons = []) {
   const T = { 'single-block': 'only one block measured', 'slip-detection-unreliable:E-26': 'too noisy to check for a lost sample',
-    'slip-detection-unreliable:E-26b': 'too noisy to check the timing between segments' };
+    'slip-detection-unreliable:E-26b': 'too noisy to check the timing between segments', 'position-check-missing': 'the position check couldn\'t be completed' };
   return [...new Set((reasons || []).map((r) => T[r] || (String(r).startsWith('slip-detection-unreliable') ? 'too noisy to check for a lost sample' : String(r))))].join('; ');
 }
 
@@ -223,6 +223,12 @@ export function createMeasureService({ store, audio, db, toast, getEngine, getLa
       v = c.ok ? { state: 'ok' } : c.code === 'ladder-required' ? { state: 'none' } : { state: 'stale', what: shortWhat(c.what) };
     } else v = ladderValidity(cur, raw, plan, { maxAgeMs: eng.LADDER_MAX_AGE_MS ?? 30 * 60 * 1000 });
     if (v.state === 'ok') return { state: 'ok', handle: cur.handle, at: cur.atMs ? new Date(cur.atMs).toISOString() : cur.summary?.at };   // UI wall clock (the summary's time can be the sim clock)
+    // BUG-088 (ux-spec v1.123): a valid ladder that didn't include some of this run's speakers names them
+    const ladderChans = cur && cur.summary && cur.summary.channels ? cur.summary.channels : null;
+    if (ladderChans && !cur.invalidatedBy) {
+      const names = plan.channels.filter((c) => !ladderChans[c.out]).map((c) => ((get().session?.setup?.channels || []).find((x) => x.out === c.out) || {}).name || `output ${c.out + 1}`);
+      if (names.length) return { state: 'stale', code: 'ladder-missing-speaker', what: 'speaker not in the ladder', reason: ladderMissingText(names) };
+    }
     if (v.state === 'none') return { state: 'none', code: 'ladder-required', reason: LADDER_REQUIRED };
     return { state: 'stale', code: 'ladder-stale', what: v.what, reason: `Level ladder out of date (${v.what}). Repeat it before measuring.` };
   }
@@ -434,4 +440,11 @@ export const sequenceDoneText = (seq) => `All ${seq.N} positions measured.${seq.
 export function atLadderPosition(session, positionId) {
   const p = session && (session.positions || []).find((x) => x.id === positionId);
   return !!(p && p.isMlp);
+}
+
+/** BUG-088 (ux-spec v1.123 §5.6): "Run the level ladder for {driver} first." (several: joined with commas and "and"). */
+export function ladderMissingText(names) {
+  const n = names.filter(Boolean);
+  const list = n.length <= 1 ? (n[0] || 'this speaker') : `${n.slice(0, -1).join(', ')} and ${n[n.length - 1]}`;
+  return `Run the level ladder for ${list} first.`;
 }

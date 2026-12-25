@@ -245,11 +245,9 @@ class ExportChain(unittest.TestCase):
         self.assertEqual(sum(len(fm["channels"]) for fm in meta["files"]), len(meta["topology"]["drivers"]))
 
 
-    @unittest.expectedFailure
     def test_blackbox_feed_statement_names_outputs_not_driver_ids(self):
-        """Known gap (reported 2026-12-24): without a topology the export's feed statement falls back to the filter
-        role, so the README says "Feed Output 1 with drv-1". architecture §11.2: names, never driver ids. Flips to an
-        unexpected success (a failure) once the design or the export carries the black box's input names."""
+        """Without a topology the export's feed statement names the session's outputs, never a driver id
+        (architecture §11.2; worker-ui 8f59f5f fixed "Feed Output 1 with drv-1")."""
         p, session, r, out, files = self.chain("blackbox_case", "dj", "per-driver")
         readme = files["README.txt"].decode("utf-8")
         for line in readme.splitlines():

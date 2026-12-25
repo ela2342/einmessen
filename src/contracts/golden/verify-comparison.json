@@ -37,7 +37,7 @@
     {
      "loHz": 60,
      "hiHz": 70,
-     "reason": "design-dip:drv-sub"
+     "reason": "design-dip:drv-3"
     }
    ],
    "maxAbsDeviationDb": 0.4,
@@ -45,8 +45,8 @@
    "pass": true,
    "timing": [
     {
-     "edge": "xo-200",
-     "fcHz": 200,
+     "edge": "xo-1",
+     "fcHz": 120,
      "deltaGdMs": 0.2,
      "toleranceMs": 1,
      "withinTolerance": true,

@@ -61,6 +61,11 @@ einmessen adds its own protection on top, enforced in the engine rather than in 
 - per-speaker **protection limits** (a test-signal high-pass for tweeters and small speakers, and a power limit from the
   speaker's rating) when you describe your speakers.
 
+> **einmessen trusts your speaker description (BUG-093).** Outputs you haven't described are treated as a black box:
+> capped at −35 dBFS and checked for a bare tweeter before the level rises. But if an output you *describe* as
+> full-range is really a tweeter, or a driver that needs a protection high-pass, einmessen can play deep bass into it at
+> up to −20 dBFS. Describe tweeters as tweeters, with their protection high-pass.
+
 Every safety block will be overridable by a deliberate operator action ("I understand and accept the risk"), shown
 conspicuously while active — this is a tool for audio engineers, and you may know something einmessen doesn't. Overrides are not implemented yet.
 
