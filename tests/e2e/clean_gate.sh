@@ -37,7 +37,7 @@ EXPR='let p = (builtins.getFlake "nixpkgs").legacyPackages.${builtins.currentSys
 export E2E_REHEARSAL=1 E2E_BASE=http://127.0.0.1:$P E2E_HASH=$A E2E_UI_GATE=1 E2E_SESSION_NAME=${E2E_SESSION_NAME:-Living room}
 cd "$HROOT"
 if [ "$MODE" = loopback ]; then
-  export E2E_AUDIO=loopback E2E_ROOM=${E2E_ROOM:-living-room-noisy}
+  export E2E_AUDIO=loopback E2E_ROOM=${E2E_ROOM:-living-room-noisy} E2E_HASH=$A-loopback   # own screenshot folder
   FILES=(tests/e2e/rehearsal_page.py tests/e2e/rehearsal_page_s2.py)   # her whole session: ladder, P1–P3, design, export
 elif [ "$MODE" = layout ]; then          # the SLM layout sweep: every view at 1440×780, 1366×768, 1280×720, 1440×900
   FILES=(tests/e2e/slm_layout.py)

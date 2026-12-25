@@ -242,9 +242,16 @@ def run_ladder(page):
     return attest, rows
 
 
+def print_traces(console_lines):
+    """The gate's heartbeat-missed traces (worker-live 95c3628: console.warn on a trip) → INFO lines."""
+    hb = [e for e in console_lines if "heartbeat-missed trace" in e]
+    print(f"INFO  gate heartbeat traces: {len(hb)}" + "".join(f"\nINFO  trace: {t[:3000]}" for t in hb[:3]))
+
+
 def ended_by_alert(al):
     """An alert that means no result will come: refused, failed, or stopped (e.g. the UI backstop's "Nothing was saved")."""
-    return any(k in al for k in ("failed", "Not started", "Nothing was saved", "Stopped by", "stopped by", "stopped to be safe", "stopped keeping up"))
+    return any(k in al for k in ("failed", "Not started", "Nothing was saved", "Stopped by", "stopped by", "stopped to be safe",
+                                 "stopped keeping up", "Output stopped", "Stopped at", "heartbeat missed", "lost audio"))
 
 
 def measure(page, pos_index=0, attest_before=0):
@@ -374,8 +381,7 @@ def main():
         print("INFO  ladder rows:", json.dumps(rows))
         if AUDIO == "loopback":
             print("INFO  AudioContext clock vs wall time (ratio 1.0 = real time):", json.dumps(clock_report(page)))
-            hb = [e for e in errors_all if "heartbeat-missed trace" in e]
-            print(f"INFO  gate heartbeat traces: {len(hb)}" + ("".join(f"\nINFO  trace: {t[:3000]}" for t in hb[:3])))
+            print_traces(errors_all)
         bad = [e for e in errors if "safety-unlock.json" not in e and "404" not in e]
         check("console: no errors besides the known 404s", not bad, " | ".join(bad[:3]))
         browser.close()

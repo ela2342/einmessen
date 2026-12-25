@@ -114,6 +114,8 @@ def main():
         page = ctx.new_page()
         errors = []
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+        warns = []
+        page.on("console", lambda m: warns.append(m.text) if m.type in ("error", "warning") else None)
         page.goto(URL)
         if os.environ.get("E2E_S2_ONLY_BLACKBOX") == "1":                # item (3): the black-box session alone
             page.get_by_test_id("new-session-name").wait_for(state="visible", timeout=15000)   # the page must have rendered first
@@ -186,6 +188,8 @@ def main():
                 R.check(f"black box design {name}: cut-only", v["cutOnly"] is True and all(g <= 0 for g in _vals(v["maxGainDb"])), json.dumps(v["maxGainDb"])[:200])
             glog2 = page.evaluate(f"""async () => {{ const g = {R.CTX}.services.audio?.adapter?.raw?.governor; return g ? g.log.filter((e) => /refused/.test(e.type)).map((e) => JSON.stringify(e).slice(0, 200)) : []; }}""")
             R.check("black box: no refusal at −35 (the BB-1 cap is respected, not hit)", not glog2, json.dumps(glog2)[:300])
+        if R.AUDIO == "loopback":
+            R.print_traces(warns)
         bad = [e for e in errors if "safety-unlock.json" not in e and "404" not in e]
         R.check("console: no errors besides the known 404s", not bad, " | ".join(bad[:3]))
         browser.close()
