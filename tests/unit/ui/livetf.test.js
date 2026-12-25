@@ -67,13 +67,14 @@ test('live TF (fake engine): a chunk moves the backstop to the new part\'s end; 
   assert.deepEqual(ext[0], ['begin', true]);
   handlers.chunk({ startFrame: 48000 * 100, endFrame: 48000 * 241 });   // the new part ends 240 s from now
   assert.deepEqual(ext[1], ['extend', 240.5, true]);
-  handlers.stopped({ reason: 'error', message: 'the level is above what the ladder confirmed' });
+  handlers.stopped({ reason: 'error', code: 'some-unknown-code', message: 'the level is above what the ladder confirmed' });
   assert.equal(store.get().liveTf.phase, 'idle');
   assert.equal(store.get().liveTf.stopReason, 'error');
   assert.equal(store.get().liveTf.stopMessage, 'the level is above what the ladder confirmed');
+  assert.equal(store.get().liveTf.stopCodeText, null, 'a code without a UI text falls back to the message');
   const src = readFileSync(new URL('../../../src/ui/components/livetf-view.js', import.meta.url), 'utf8');
-  assert.match(src, /`Live TF stopped: \$\{lt\.stopMessage \|\| 'it could not continue\.'\}`/, 'UX: "Live TF stopped: {engine message}"');
-  assert.match(src, /ended: 'Live TF ended\. Press ▶ Live TF to start it again\.'/);
+  assert.match(src, /lt\.stopCodeText \|\| `Live TF stopped: \$\{lt\.stopMessage \|\| 'it could not continue\.'\}`/, 'UX: the code\'s own text, else "Live TF stopped: {engine message}"');
+  assert.match(src, /ended: 'Live TF ended: the computer was too busy to keep it running \(the page couldn\\'t run for over 5 s\)\. Close other heavy programs or tabs, then press ▶ Live TF\.'/);
   assert.equal(ended, 1, 'the band ends with it');
 });
 

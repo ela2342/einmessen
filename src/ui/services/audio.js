@@ -138,7 +138,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
   // BUG-112 (D-068): the rig's chain-check file is a governor field now (never in the policy)
   const chainUrl = () => { try { const g = adapter.raw && adapter.raw.governor; return (g && g.chainAttestationUrl) || adapter.governor.chainAttestationUrl || null; } catch { return null; } };
   const capDbfs = () => policy().capDbfsRms;
-  // D-056 step (b): sync starts above this level (live TF, +120 s, level check) pull the chain-check GO right before
+  // D-056 step (b): sync starts above this level (live TF, level check) pull the chain-check GO right before
   const attestAbove = () => (Number.isFinite(adapter.governor.attestationAboveDbfsRms) ? adapter.governor.attestationAboveDbfsRms : -35);
   const needsAttestation = (maxLevelDbfs) => Number.isFinite(maxLevelDbfs) && maxLevelDbfs > attestAbove() + 1e-9;
   // The operator's chain check, as the governor reported it (its 'chain-attestation' event): display + start gating only.

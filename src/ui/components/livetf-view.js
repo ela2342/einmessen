@@ -151,7 +151,7 @@ export function LiveTfMain() {
         <span class="num small" data-testid="live-status"><span data-tip="metric.live-frames" tabindex="0" data-testid="live-frames" data-tip-value=${sourceLine('liveFrames', { value: `${ev && Number.isFinite(ev.nEff) ? Math.floor(ev.nEff) : 0} frames averaged` })}>frame ${ev && Number.isFinite(ev.nEff) ? Math.floor(ev.nEff) : 0}</span></span>` : null}
       ${!running && lt.stopReason ? html`<span class="dim small" data-testid="live-stopped">${lt.stopReason === 'level-change'
         ? html`Stopped: level changed to <span class="num">${Number.isFinite(lt.stopLevelDbfs) ? num(lt.stopLevelDbfs, 1) : '—'}</span> dBFS. Start again to continue.`
-        : lt.stopReason === 'error' ? `Live TF stopped: ${lt.stopMessage || 'it could not continue.'}` : STOP_TEXT[lt.stopReason] || 'Stopped.'}</span>` : null}
+        : lt.stopReason === 'error' ? (lt.stopCodeText || `Live TF stopped: ${lt.stopMessage || 'it could not continue.'}`) : STOP_TEXT[lt.stopReason] || 'Stopped.'}</span>` : null}
     </div>
     ${cmpOpen ? html`<div class="row small live-compare" role="group" aria-label="Compare" data-testid="live-compare-row">
       <label data-tip="term.reference-trace"><input type="checkbox" checked=${cmp.target} disabled=${!dr} onChange=${(e) => setCmp((c0) => ({ ...c0, target: e.target.checked }))} /> target</label>
@@ -168,7 +168,7 @@ export function LiveTfMain() {
 }
 
 const STOP_TEXT = {
-  ended: 'Live TF ended. Press ▶ Live TF to start it again.',   // the last part played out without a continuation
+  ended: 'Live TF ended: the computer was too busy to keep it running (the page couldn\'t run for over 5 s). Close other heavy programs or tabs, then press ▶ Live TF.',   // fallback: the main thread was starved for > 5 s, so no continuation ran (worker-engine)
   user: 'Stopped.',
   stopped: 'Stopped.',
   error: 'Stopped by an error.',

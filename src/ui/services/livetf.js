@@ -57,8 +57,8 @@ export function createLiveTfService({ store, audio, getEngine, getLadder, getLiv
     setL((l) => ({ ...l, phase: 'running', out, startedAt: Date.now(), periodS, stopReason: null, stopMessage: null, frozenDelayMs: null }));
     offs = [
       my.on('chunk', (x) => onChunk(my, x)),
-      // a refused continuation: the governor's code (when the engine passes it) gets the UI's safety text, else its message
-      my.on('stopped', (x) => finish(my, x.reason, x.code ? safetyCodeText(x.code, x) || x.message : x.message)),
+      // a refused continuation: the UI's own safety text for the governor's code (a whole sentence), else the engine's message
+      my.on('stopped', (x) => finish(my, x.reason, x.message || null, x.code ? safetyCodeText(x.code, x) || null : null)),
     ];
     tfOff = my.subscribeTf(getLive(), opts(), (ev) => { if (sess === my) publish(ev); });
     return { ok: true };
@@ -74,7 +74,7 @@ export function createLiveTfService({ store, audio, getEngine, getLadder, getLiv
     handle.extendTo(endS + 0.5, (Date.now() - get().liveTf.startedAt) / 1000 + endS);
   }
 
-  function finish(my, reason, message = null) {
+  function finish(my, reason, message = null, codeText = null) {
     if (sess !== my) return;
     for (const off of offs) off(); offs = [];
     if (tfOff) { tfOff(); tfOff = null; }
@@ -84,7 +84,7 @@ export function createLiveTfService({ store, audio, getEngine, getLadder, getLiv
     const why = my.stopCause === 'level-change' ? 'level-change' : reason;
     const s = get().session, ch = s && s.setup.channels.find((c) => c.out === get().liveTf.out);
     const newLevel = why === 'level-change' && s ? s.setup.levelDbfsRms + (ch ? ch.trimDb || 0 : 0) : null;
-    setL((l) => ({ ...l, phase: 'idle', stopReason: why, stopMessage: why === 'error' ? message || null : null, stopLevelDbfs: newLevel }));
+    setL((l) => ({ ...l, phase: 'idle', stopReason: why, stopMessage: why === 'error' ? message || null : null, stopCodeText: why === 'error' ? codeText : null, stopLevelDbfs: newLevel }));
   }
 
   // averaging is a construction option of the tf layer: a change re-subscribes (which restarts the averaging, as a reset)
