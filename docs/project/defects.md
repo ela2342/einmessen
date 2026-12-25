@@ -1751,3 +1751,36 @@ Critical and high defects block DoD.
 **Owner exposure (team-lead, per the architect):** keep high. The owner is only unaffected if she ticks "I'm at the rig" after a confirmed ladder (preamble 0). With strictRamp, the default, her measurement would hit it as well.
 
 **Independent confirmation (worker-live; the QE's loopback diagnostic `c1a24e6`):** the same root cause found separately: `src/ui/services/measure.js:273` sets the UI backstop (outputEndsS + 2 s, wall clock) from the plan timeline without the governor's ramp preamble, so the run is stopped about (preamble - 2 s) before its output ends; the same pattern is in `verify.js:186`; also check `livetf.js:60`. Repro: `/tmp/worker-live/measure-backstop-repro.test.js` (fails on main `101751f`: backstop 23.7 s, output end 31.7 s, preamble 8.0 s). Not a loopback artefact: the none-sink audio clock measured at 0.99989 times wall time.
+
+**Verified (worker-live):** their repro passes on main `b1420b5` (clean export). Their report is closed as a duplicate of this defect.
+
+## BUG-109: Six unit tests fail on the GitHub runner (4 vCPU): timing and wall-clock assumptions; the unit tier also exceeds 15 minutes (2026-12-25)
+
+**Severity:** medium (it blocks turning CI back on, and CI is meant to be the report for lane hashes)
+**Status:** open
+**Found in:** unit tier on CI (run 51792388896 on `a2bcc71`; log `/tmp/worker-live/ci-51792388896.log`)
+**Found by:** worker-live
+**Owner:** per test below (worker-live's reading; to be confirmed by the team lead)
+
+**Description:** six tests assume more CPU or wall-clock speed than a 4-vCPU runner gives:
+- E-70e L2b 'the same burst ABOVE -25 dBFS RMS for 300 ms or more: the absolute limit (b) still stops' (worker-engine, QE)
+- EE-1 'a loud room burst trips (c): room-transient, never sudden-onset' (worker-engine)
+- BUG-016 'the sim streams capture chunks in virtual real time: block events arrive DURING the run' (worker-engine)
+- BUG-013/BUG-008 'level check stopped with Esc: the next measurements are OK' (120 s timeout; worker-engine)
+- E-70 analysis 'a strict run equals an atRig run without preamble' (120 s timeout; worker-engine)
+- US-023 'outputLevelNow follows the governor ramp' (worker-engine, worker-ui)
+
+**Fix:** iterate on each single test (the single-test rule), then one full CI pass; lane/ci gives per-tier steps once it lands. Also bring the unit tier under 15 minutes. A failing safety test must be fixed, not loosened, unless the timing assumption itself is the defect (the test must not depend on the runner's speed).
+
+## BUG-110: The export README names "drv-3" instead of the driver's name (2026-12-25)
+
+**Severity:** medium (the export is the product's deliverable; a wrong label in its README misleads the person loading the filters)
+**Status:** open
+**Found in:** export README; the QE's main_flow on lane/pages `a2bcc71` and `de8cb43` (same code as main at the time)
+**Affects:** US-005
+**Found by:** quality-engineer (main_flow), reported by worker-live; the QE agrees it is a product defect
+**Owner:** the export README's owner: worker-ui, or worker-design if the text comes from the Python side (team lead to confirm)
+
+**Description:** worker-live calls it a regression of BUG-043 (an earlier export-README defect); the README shows the driver's id 'drv-3' where it should show the driver's name. Not yet bisected.
+
+**Fix:** use the driver's name; add a test in the export tests (a driver with a name, a README that contains the name and not the id).
