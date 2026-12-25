@@ -1685,6 +1685,8 @@ Critical and high defects block DoD.
 
 **Cause confirmed in simulation (audio-engineer; worker-design's SLM rig, lane/slm-rig `9686a8e`, reviewed and approved to run):** with the cal-shape filter on, einmessen's value steps every 0.34 s, lags 0.50 s and reads +2.1 dB high 0.5 s after a drop; Fast with G reads +17 dB at 0.5 s. The Slow slope itself is correct at 4.2 dB/s. With the filter off: 0.085 s steps, 0.08 s lag. A and Z levels match their definitions within 0.1 dB. So E-61c stands: worker-engine shortens the filter hop to 0.1 s or less, or goes minimum-phase, after BUG-102. Not yet verified on the rig live.
 
+**Verified live (audio-engineer, the live rig interim, 2026-12-25):** the readout fix is confirmed: 0.085 s per update.
+
 ## BUG-104: The Dashboard STATUS card still shows "Ladder (valid 30 min)": the deleted 30-minute ladder staleness is still in the code (2026-12-25)
 
 **Severity:** low
@@ -1710,7 +1712,7 @@ Critical and high defects block DoD.
 ## BUG-106: After the SPL fix the Z reading is about 6 dB too low (2026-12-25)
 
 **Severity:** medium (the dB(A) level agrees with REW; the Z reading does not)
-**Status:** open
+**Status:** cause confirmed live by the rig interim (a definition difference, not an error: see the end of this entry); open as an owner question, not a fix
 **Found in:** the SPL readout in Z weighting (engine live path, E-61/E-80; the cal-curve shape E-61a/E-61b)
 **Affects:** US-015, US-028, US-010 (the SPL meter, D-042); BUG-086 was the pre-fix state
 **Found by:** the owner, live on :8765, build 4ae5c87 (after the SPL fix): "Oh, and the Z reading is now 6dB too low."
@@ -1723,6 +1725,8 @@ Critical and high defects block DoD.
 **Status (audio-engineer):** the sim rig shows A and Z match their definitions within 0.1 dB, so the -6 dB needs the live room data (energy below 20 Hz). The live rig run waits only for the AD's REW OK.
 
 **Leading hypothesis (worker-design's synthetic analysis; engine-spec v1.124, lane/spec `5415cd0`):** a definition difference, not an error against IEC. With the committed cal file, einmessen's Z (LR4 high-pass at 10 Hz, the +-12 dB clamp, the hold) is within about 0.5 dB of IEC Z (flat 10 Hz to 20 kHz) in every synthetic room, rumble included; the clamp never acts (max G +5.75 dB); the hold matters only with content below 10 Hz. A -6 dB gap needs a meter that also counts energy below 10 Hz, and REW's SPL meter reports highPassActive: false (infrasound about 25 dB above the pink in 3 to 10 Hz would give about -6 dB). To be confirmed by the rig (1/3 octave from 1 Hz; einmessen vs REW read-only). If confirmed it is an owner question, not a fix (see status.md).
+
+**Confirmed live (audio-engineer, the live rig interim, 2026-12-25):** a large share of the room's energy lies below 10 Hz. REW's Z counts it; einmessen's IEC Z (10 Hz to 20 kHz) does not. The reference computed with einmessen's band matches einmessen, the full-band reference matches REW, and A agrees within 0.06 dB. So it is a definition difference, not an error against IEC. The owner question in status.md is now unconditional. Recommendation: keep the IEC Z, labelled "Z (10 Hz-20 kHz)", with a note that REW's Z is wider.
 
 ## BUG-107: A STOP pressed between Start and beginExternal does not cancel the ladder start; the ladder plays afterwards (2026-12-25)
 
