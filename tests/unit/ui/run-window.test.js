@@ -25,7 +25,8 @@ test('rearmFromProgress: re-arms only when the engine\'s real preamble differs f
   assert.ok(Math.abs(w.outputEndsS - (86.3 - 0.1)) < 1e-9); assert.equal(w.durationS, 90);
   // AD low item: a bad progress value can never stretch the window past the engine's 180 s bound (+ lead + fade)
   const bad = rearmFromProgress({ phase: 'playing', elapsedS: 0, totalS: 1e6, preambleS: 1e5 }, tl, fs, 41);
-  assert.ok(bad.outputEndsS <= 180.35 + 1e-9 && bad.durationS <= 180.35 + 1e-9);
+  assert.ok(bad.outputEndsS <= 180.35 + 1e-9, 'the backstop window is capped');
+  assert.equal(rearmFromProgress({ phase: 'playing', elapsedS: 0, totalS: 181, preambleS: 45 }, tl, fs, 41).durationS, 181, 'the recording length (band) is not capped');
 });
 
 test('BUG-108: with a 41 s strictRamp preamble (3 outputs) the backstop does not fire before the engine\'s end, and still fires on an overrun', async (t) => {
