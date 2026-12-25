@@ -635,7 +635,7 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 .topbar.band-compact .session-btn { max-width: 96px; }
 .topbar.band-compact .output-panel .lvl-extra, .topbar.band-compact .output-panel .ramp-left,
 .topbar.band-compact .output-panel .bar, .topbar.band-compact .output-panel .chips.multi { display: none; }
-.topbar.band-min .output-panel .lvl, .topbar.band-min .output-panel .clock, .topbar.band-min .output-panel .chips,
+.topbar.band-min .output-panel .lvl, .topbar.band-min .output-panel .chips,   /* §15.1: the band keeps its state, kind and timer */
 .topbar.band-min .brand .brand-name { display: none; }
 .topbar.band-min .learning-chip .lc-long { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .topbar.band-min .learning-chip .lc-short { display: inline; }
