@@ -1760,7 +1760,7 @@ Critical and high defects block DoD.
 **Status:** open
 **Found in:** unit tier on CI (run 51792388896 on `a2bcc71`; log `/tmp/worker-live/ci-51792388896.log`)
 **Found by:** worker-live
-**Owner:** per test below (worker-live's reading; to be confirmed by the team lead)
+**Owner:** worker-engine, owner and coordinator, AFTER lane/engine-fix lands (not on the critical path). For each of the six tests worker-engine checks the file's owner: tests in its own files it fixes itself; tests in QE files (qe-*, tests/sim/*-qe) or UI files go to the QE or worker-ui with a short note. Per-test owners below are worker-live's first reading (team lead, 2026-12-25). When CI is green, worker-live switches ci.yml back to push: '**'.
 
 **Description:** six tests assume more CPU or wall-clock speed than a 4-vCPU runner gives:
 - E-70e L2b 'the same burst ABOVE -25 dBFS RMS for 300 ms or more: the absolute limit (b) still stops' (worker-engine, QE)
@@ -1779,7 +1779,7 @@ Critical and high defects block DoD.
 **Found in:** export README; the QE's main_flow on lane/pages `a2bcc71` and `de8cb43` (same code as main at the time)
 **Affects:** US-005
 **Found by:** quality-engineer (main_flow), reported by worker-live; the QE agrees it is a product defect
-**Owner:** the export README's owner: worker-ui, or worker-design if the text comes from the Python side (team lead to confirm)
+**Owner:** whoever fixed BUG-043 (see its record), otherwise worker-ui, since the README text comes from the UI/store export path; they check whether the design-side metadata or the store's export writer drops the name. Priority: low, but fixed before the next owner build, because she reads that README (team lead, 2026-12-25).
 
 **Description:** worker-live calls it a regression of BUG-043 (an earlier export-README defect); the README shows the driver's id 'drv-3' where it should show the driver's name. Not yet bisected.
 
