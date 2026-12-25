@@ -180,7 +180,8 @@ Details: [`tests/README.md`](tests/README.md) and [`docs/test-plan.md`](docs/tes
 
 ## Licence
 
-**TBD** — the licence has not been chosen yet.
+einmessen is free software, licensed under the **GNU General Public License v3.0** (see [`LICENSE`](LICENSE)).
+You may use, study, change and share it; if you distribute changed versions, they must be under the same licence.
 
 ---
 
