@@ -394,3 +394,32 @@ test('AD KS-1 (static): no keepSequence anywhere in src/ui', async () => {
   walk(root);
   assert.deepEqual(hits, []);
 });
+
+test('worker-engine (BUG-112): a riskier setup change disarms with a structured risk code; the start buttons say why (ux-spec v1.169), never the engine text', async () => {
+  const { topologyRearmWhy } = await import('../../../src/ui/services/audio.js');
+  const R = 'Run the safety check again: ';
+  assert.equal(topologyRearmWhy({ code: 'chain-gain-entered', out: 1, old: null, new: 20 }), `${R}you entered a chain gain for output 2, so its driver may now play louder than before.`);
+  assert.equal(topologyRearmWhy({ code: 'chain-gain-lowered', out: 2, old: 30, new: 20 }), `${R}you lowered output 3's chain gain, so its driver may now play louder than before.`);
+  assert.equal(topologyRearmWhy({ code: 'new-output', out: 3 }), `${R}you added output 4, and it hasn't been checked yet.`);
+  assert.equal(topologyRearmWhy({ code: 'protection-hp-lowered', out: 0, old: 2000, new: 1000 }), `${R}you lowered output 1's protection high-pass from 2000 Hz to 1000 Hz, so more bass now reaches that driver.`);
+  assert.equal(topologyRearmWhy({ code: 'protection-hp-removed', out: 0, old: 2000, new: null }), `${R}you removed output 1's protection high-pass (2000 Hz), so more bass now reaches that driver.`);
+  assert.equal(topologyRearmWhy({ code: 'black-box-described', out: 1 }), `${R}you described the speaker on output 2, so it's no longer held to the −35 dBFS limit for undescribed outputs and may play louder than before.`);
+  assert.equal(topologyRearmWhy({ code: 'topology-removed' }), `${R}you removed the speaker description, so einmessen's older rules for outputs apply again and a speaker may play louder than before.`);
+  const general = `${R}a change in Speakers & routing can let a speaker play louder than before.`;
+  assert.equal(topologyRearmWhy({ code: 'something-new', out: 0 }), general);
+  assert.equal(topologyRearmWhy(null), general, 'no risk object → the general line');
+  assert.equal(topologyRearmWhy({ code: 'chain-gain-entered' }), general, 'a code without its output → the general line');
+  // wired: the governor's disarmed event → blockReason, until the next arm
+  const store = createStore({ ...initialState(), session: makeSession('t', undefined, { channels: LRSUB }) });
+  const svc = createAudioService({ store, toast: () => {} });
+  const m = createMockAdapter();
+  let on = null; m.governor.on = (cb) => { on = cb; };
+  svc.init(m, 'mock');
+  await svc.listDevices(); await svc.open({ outputId: 'mock-bh16', inputId: 'mock-umik' }); svc.arm();
+  m.governor.disarm();
+  on({ type: 'disarmed', reason: 'topology-risk: output 2: chain gain lowered (a higher power limit)', risk: { code: 'chain-gain-lowered', out: 1, old: 30, new: 20 } });
+  assert.equal(svc.blockReason({ outs: [0], kind: 'levelCheck' }), `${R}you lowered output 2's chain gain, so its driver may now play louder than before.`);
+  svc.arm();
+  m.governor.disarm(); on({ type: 'disarmed', reason: 'disarm' });
+  assert.equal(svc.blockReason({ outs: [0], kind: 'levelCheck' }), 'Complete the safety check first.', 'the risk is forgotten after an arm');
+});

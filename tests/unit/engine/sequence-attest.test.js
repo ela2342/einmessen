@@ -13,7 +13,7 @@ import { createEngineClient } from '../../../src/engine/client.js';
 import { buildPlan } from '../../../src/engine/plan.js';
 import { confirmedPlan } from './_ladder.js';
 
-const CTX = { outputLabel: 'BlackHole 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: 48000 };
+const CTX = { outputLabel: 'Example Interface 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: 48000 };
 const client = createEngineClient({ mode: 'inline' }), opened = [];
 after(async () => { for (const a of opened) await a.close(); });
 const rig = () => { let t = 1e6; const g = new SafetyGovernor({ policy: createSafetyPolicy({ capDbfsRms: -20, attestationAboveDbfsRms: -35 }), clock: () => t }); g.arm('k', { topology: simpleTopology() }); return { g, tick: (ms) => { t += ms; } }; };

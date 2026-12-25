@@ -47,7 +47,7 @@ function predict(inputs, bump = null) {
   return p;
 }
 
-const CTX = { outputLabel: 'BlackHole 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: 48000 };
+const CTX = { outputLabel: 'Example Interface 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: 48000 };
 const vplan = (chs, policy) => buildPlan({ kind: 'verify', channels: chs }, policy ? { policy } : {});
 const vchans = [{ out: 0, kind: 'main', inputId: 'in-L' }, { out: 1, kind: 'main', inputId: 'in-R' }];
 

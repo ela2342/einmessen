@@ -12,7 +12,7 @@ import { mulberry32 } from '../../../src/engine/dsp/prng.js';
 import { createSimAdapter } from '../../../src/engine/io/sim.js';
 import { SafetyGovernor, liveTfProgram, programFromPlan } from '../../../src/engine/io/adapter.js';
 import { buildPlan } from '../../../src/engine/plan.js';
-import { startLiveTf, LIVE_TF_CONTINUE_LEAD_S } from '../../../src/engine/livetf.js';
+import { startLiveTf, LIVE_TF_CONTINUE_LEAD_S, LIVE_TF_FIRST_CHUNK_MIN_S } from '../../../src/engine/livetf.js';
 import { createLive } from '../../../src/engine/live/client.js';
 import { _setLadderClock } from '../../../src/engine/ladder.js';
 import { withLadder, RAMP_ROOM } from './_ladder.js';   // E-90: RAMP_ROOM confirms −35
@@ -156,7 +156,7 @@ test('LiveCore: tf layer at ≤ 10 Hz; unknown references refused (programme-inp
 
 test('liveTfProgram: one output, 2…120 s, phase-continuous buffers; governor regenerates it; fade-less start refused', () => {
   const g = new SafetyGovernor(); g.arm('k', { topology: simpleTopology() });
-  const ctx = { outputLabel: 'BlackHole 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: fs };
+  const ctx = { outputLabel: 'Example Interface 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: fs };
   const p = liveTfProgram({ out: 1, levelDbfsRms: -40, durationS: 10, phaseOffset: 1000 });
   const c = g.check(p, ctx);
   assert.equal(c.provenance.kind, 'live-tf');
@@ -174,7 +174,7 @@ test('liveTfProgram: one output, 2…120 s, phase-continuous buffers; governor r
 
 test('governor continuation (QE #1): only the exact continuation of a governor-checked chunk; everything else refused', () => {
   const g = new SafetyGovernor(); g.arm('k', { topology: simpleTopology() });
-  const ctx = { outputLabel: 'BlackHole 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: fs };
+  const ctx = { outputLabel: 'Example Interface 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: fs };
   const base = { out: 0, levelDbfsRms: -40, durationS: 10, seed: 77, stimulusHpHz: 300 };
   const A = g.check(liveTfProgram(base), ctx);
   const ph = (A.playFrames - A.preambleFrames) % L;                    // E-70: A's ramp preamble precedes its phaseOffset point
@@ -336,6 +336,13 @@ test('E-54 v1.115 (owner 2026-12-25): no inactivity stop, no keepAlive — the r
   const t0 = Date.now(); while (!st2.length && Date.now() - t0 < 10000) await new Promise((r) => setTimeout(r, 50));
   assert.equal(st2[0]?.reason, 'error'); assert.equal(st2[0].code, 'not-armed'); assert.match(st2[0].message, /refused for the test/);
   assert.equal(LIVE_TF_CONTINUE_LEAD_S, 5);
+  // QE finding: a requested first chunk shorter than the lead is lengthened, so the run continues instead of ending
+  const s3 = startLiveTf({ adapter: a, ladder, out: 0, levelDbfsRms: -50, durationS: 3 }), c3 = [], st3 = [];
+  s3.on('chunk', (c) => c3.push(c)); s3.on('stopped', (e) => st3.push(e));
+  assert.ok(s3.status.chunks[0].endFrame - s3.status.chunks[0].startFrame >= LIVE_TF_FIRST_CHUNK_MIN_S * fs, 'the first chunk is at least the minimum');
+  const t3 = Date.now(); while (!c3.length && !st3.length && Date.now() - t3 < 15000) await new Promise((r) => setTimeout(r, 50));
+  assert.ok(c3.length >= 1 && st3.length === 0, `continued (chunks ${c3.length}, stops ${JSON.stringify(st3)})`);
+  s3.stop();
   assert.throws(() => startLiveTf({ adapter: a, ladder, out: 0 }), (e) => e.code === 'level-missing');
   await a.close();
 });

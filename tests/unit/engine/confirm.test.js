@@ -11,9 +11,9 @@ import { SIM_OUTPUT, bound, withId } from './_confirm.js';
 
 const opened = [];
 after(async () => { for (const a of opened) await a.close(); });
-const A = SIM_OUTPUT, B = Object.freeze({ deviceId: 'other-out', label: 'BlackHole 16ch' });
+const A = SIM_OUTPUT, B = Object.freeze({ deviceId: 'other-out', label: 'Example Interface 16ch' });
 const tops = (o = {}) => { const t = simpleTopology(); Object.assign(t.drivers[0], { protectionHpHz: 100, protectionConfirmed: true, ...o }); return t; };
-const CTX = { outputLabel: 'BlackHole 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: 48000 };
+const CTX = { outputLabel: 'Example Interface 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: 48000 };
 
 test('IC-2/IC-4 helpers: key = deviceId | label | channel | driver; weak outputs never bind; value covers every confirmed field', () => {
   const d = { id: 'drv-0', out: 0, protectionHpHz: 100, peMaxW: 7, zMinOhm: 3.2 };
@@ -36,7 +36,7 @@ test('IC-2 confirmationValid is exact (QE 4): other output, channel, driver, val
   const ok = (bb, dd = d, id = A) => driverConfirmed({ ...dd, protectionConfirmed: bb }, 'protection', id);
   assert.equal(ok(b), true);
   assert.equal(ok(b, d, B), false, 'another output device');
-  assert.equal(ok(b, d, { ...A, label: 'blackhole 16ch' }), false, 'label case');
+  assert.equal(ok(b, d, { ...A, label: 'sim output' }), false, 'label case');
   assert.equal(ok(b, d, { ...A, deviceId: 'sim-out ' }), false, 'whitespace');
   assert.equal(ok(b, { ...d, out: 1 }), false, 'the driver moved to another channel');
   assert.equal(ok(b, { ...d, id: 'drv-x' }), false, 'another driver');

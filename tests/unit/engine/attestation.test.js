@@ -18,7 +18,7 @@ async function ladder30(a, r) {
   return lad;
 }
 
-const REF = 'a'.repeat(64), CTX = { outputLabel: 'BlackHole 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: 48000 };
+const REF = 'a'.repeat(64), CTX = { outputLabel: 'Example Interface 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: 48000 };
 const policy = createSafetyPolicy({ capDbfsRms: -20, chainAttestationUrl: 'go.json', chainReferenceSha: REF, attestationAboveDbfsRms: -35 });
 function rig() {
   let t = 1_000_000, file = null, n = 0;

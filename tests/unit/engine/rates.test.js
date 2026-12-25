@@ -20,7 +20,7 @@ import { mulberry32 } from '../../../src/engine/dsp/prng.js';
 import { PERIOD_SAMPLES_BY_RATE } from '../../../src/contracts/constants.js';
 
 const SP3_96K = 'pending architect + AD ruling: SP-3 RMS window = one period at 96 kHz (65536 samples refuse valid 96 k programs by ≈ 0.2 dB)';
-const CTX = (fs) => ({ outputLabel: 'BlackHole 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: fs });
+const CTX = (fs) => ({ outputLabel: 'Example Interface 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: fs });
 const opened = [];
 after(async () => { for (const a of opened) await a.close(); });
 

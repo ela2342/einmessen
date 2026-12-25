@@ -16,11 +16,11 @@ const fs = 48000;
 const white = (n, rms, seed) => { const r = mulberry32(seed), x = new Float32Array(n); for (let i = 0; i < n; i++) x[i] = (r() - 0.5) * Math.sqrt(12) * rms; return x; };
 
 test('programme input rule: loopback/output device allowed with ownOutput flags; not the mic; 1–2 distinct channels', () => {
-  const out = { id: 'bh', label: 'BlackHole 16ch' }, mic = { id: 'umik', label: 'UMIK-1' };
-  const r = programmeInputAllowed(STRICT_POLICY, { id: 'bh', label: 'BlackHole 16ch' }, [0, 5], mic, out);
+  const out = { id: 'bh', label: 'Example Interface 16ch' }, mic = { id: 'umik', label: 'UMIK-1' };
+  const r = programmeInputAllowed(STRICT_POLICY, { id: 'bh', label: 'Example Interface 16ch' }, [0, 5], mic, out);
   assert.equal(r.why, null);
   assert.deepEqual(r.ownOutput, [true, true], 'D-068: on the output device every channel may carry einmessen\'s own output');
-  assert.deepEqual(programmeInputAllowed(createSafetyPolicy({ channels: [0, 1, 2] }), { id: 'bh', label: 'BlackHole 16ch' }, [0, 5], mic, out).ownOutput, [true, false], 'a policy with outputs 1–3');
+  assert.deepEqual(programmeInputAllowed(createSafetyPolicy({ channels: [0, 1, 2] }), { id: 'bh', label: 'Example Interface 16ch' }, [0, 5], mic, out).ownOutput, [true, false], 'a policy with outputs 1–3');
   assert.deepEqual(programmeInputAllowed(STRICT_POLICY, { id: 'line', label: 'Line in' }, [0, 1], mic, out).ownOutput, [false, false]);
   // architect §13.2: the mic's device is allowed with disjoint channels (Smaart: mic on 1, console on 3/4)
   assert.equal(programmeInputAllowed(STRICT_POLICY, { id: 'umik', label: 'UMIK-1' }, [0], { ...mic, channel: 0 }, out).code, 'programme-overlaps-mic');
@@ -166,7 +166,7 @@ test('BUG-044: captureAmbient keeps a per-bin raw ambient in memory; returns the
 test('session contract: setup.programmeInput { deviceLabel, channels } | null', () => {
   const s = decodeGolden(JSON.parse(readFileSync(new URL('../../../src/contracts/golden/session.json', import.meta.url), 'utf8')));
   const ok = (pi) => validateSession({ ...s, setup: { ...s.setup, programmeInput: pi } }).ok;
-  assert.ok(ok(null)); assert.ok(ok({ deviceLabel: 'BlackHole 16ch', channels: [0, 1] }));
+  assert.ok(ok(null)); assert.ok(ok({ deviceLabel: 'Example Interface 16ch', channels: [0, 1] }));
   assert.ok(!ok({ deviceLabel: 'x', channels: [] })); assert.ok(!ok({ deviceLabel: 'x', channels: [1, 1] })); assert.ok(!ok({ channels: [0] }));
 });
 

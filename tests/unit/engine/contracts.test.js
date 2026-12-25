@@ -158,7 +158,7 @@ test('validateSession: additive optional setup fields (architecture §11.2) — 
   const s = decodeGolden(JSON.parse(readFileSync(new URL('../../../src/contracts/golden/session.json', import.meta.url), 'utf8')));
   const ok = (extra) => validateSession({ ...s, setup: { ...s.setup, ...extra } });
   const at = '2026-12-23T10:00:00.000Z';
-  const good = { outputNames: { 0: 'Amp 1 A', 2: 'Sub amp' }, identify: { 'drv-sub': { result: 'expected', at } }, programmeInput: { deviceLabel: 'BlackHole 16ch', channels: [2, 3] },
+  const good = { outputNames: { 0: 'Amp 1 A', 2: 'Sub amp' }, identify: { 'drv-sub': { result: 'expected', at } }, programmeInput: { deviceLabel: 'Example Interface 16ch', channels: [2, 3] },
                  levelLadder: { at, sampleRate: 48000, deviceKey: 'k', invalidatedBy: null, channels: { 0: { kind: 'main', trimDb: 0, stimulusHpHz: null, refLevelDbfs: -62.1, ambientDbfs: -95, steps: [] } } } };
   assert.ok(ok(good).ok, JSON.stringify(ok(good).errors));
   assert.ok(ok({ outputNames: null, identify: null, levelLadder: null, programmeInput: null }).ok);

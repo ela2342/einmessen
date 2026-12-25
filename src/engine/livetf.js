@@ -11,6 +11,8 @@ import { SafetyError } from './io/safety-error.js';
 
 /** The next chunk is scheduled this long before the current one's end (well before the ≥ 1 s Extend deadline, CC-2). */
 export const LIVE_TF_CONTINUE_LEAD_S = 5;
+/** The shortest first chunk: the lead + the CC-2 last second + margin, so the engine can always continue it. */
+export const LIVE_TF_FIRST_CHUNK_MIN_S = LIVE_TF_CONTINUE_LEAD_S + 3;
 
 /**
  * startLiveTf({ adapter, ladder, out, levelDbfsRms, stimulusHpHz, durationS, seed })
@@ -29,6 +31,9 @@ export function startLiveTf({ adapter, ladder, out, levelDbfsRms, stimulusHpHz =
   // only after the ramp (reference.startFrame)
   const maxA = Math.max(LIVE_TF_MIN_S, Math.floor(MAX_DURATION_S - strictPreambleS(levelDbfsRms, fs) - 0.5));
   if (durationS === undefined || (typeof durationS === 'number' && durationS <= MAX_DURATION_S)) durationS = Math.min(durationS ?? maxA, maxA);   // > 120 s: refused below
+  // QE finding: a first chunk shorter than the continuation lead (+ the CC-2 last second, + one timer step) could end
+  // before the engine continues it, i.e. the live TF would stop by itself. The first chunk is at least that long.
+  if (typeof durationS === 'number') durationS = Math.min(Math.max(durationS, LIVE_TF_FIRST_CHUNK_MIN_S), Math.max(maxA, LIVE_TF_FIRST_CHUNK_MIN_S));
   const program = liveTfProgram({ out, levelDbfsRms, durationS, seed, sampleRate: fs, stimulusHpHz });
   const first = adapter.play(program, { ladder });                     // governor + ladder (WD-1) + watchdog inside
   const pv = program.provenance, info = adapter.openInfo;

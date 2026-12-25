@@ -27,7 +27,7 @@ export { SafetyError } from './io/safety-error.js';
 export const prepareChainAttestation = (adapter) => adapter.governor.pullChainAttestation();
 export { SafetyGovernor, programFromPlan, pinkProgram, liveTfProgram, MAX_DURATION_S,
          RAMP_FLOOR_DBFS, RAMP_RATE_DB_PER_S, strictPreambleS, envelopeDbAt, MAX_TOTAL_S } from './io/adapter.js';
-export { startLiveTf, LIVE_TF_CONTINUE_LEAD_S } from './livetf.js';
+export { startLiveTf, LIVE_TF_CONTINUE_LEAD_S, LIVE_TF_FIRST_CHUNK_MIN_S } from './livetf.js';
 export { TF_AVERAGING, TF_DEFAULT_AVERAGING, TF_COHERENCE_LABEL, TF_ETC_WINDOWS, liveSmoothingOct } from './live/tf.js';
 // createSafetyPolicy is deliberately NOT exported (AD SP-1): tests import io/safety-policy.js. D-058: no unlock path.
 export { STRICT_POLICY, loadSafetyPolicy, isDeployablePolicy, MAX_OUTPUT_CHANNELS } from './io/safety-policy.js';

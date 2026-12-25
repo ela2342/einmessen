@@ -68,6 +68,22 @@ export const CHAIN_CHECK_VALID_MS = 60000;
 export const sequenceText = () => '✓ Chain approved by you · valid for this sequence';
 /** Live bug 2026-12-24 (QE): after a watchdog trip the governor is disarmed; the start buttons say why, not just "safety check". */
 export const WATCHDOG_REARM_WHY = 'Run the safety check again (output was disabled by the acoustic watchdog).';
+/**
+ * A riskier setup change disarms (worker-engine): the 'disarmed' event's risk { code, out?, old?, new? } (out 0-based) →
+ * the start buttons' reason (ux-spec v1.168/v1.169 §5.6). The engine's own reason text is never shown; unknown → the general line.
+ */
+export function topologyRearmWhy(risk) {
+  const c = risk && risk.code, n = risk && Number.isInteger(risk.out) ? risk.out + 1 : null;
+  const hz = (x) => String(Math.round(x * 10) / 10);
+  if (c === 'chain-gain-entered' && n) return `Run the safety check again: you entered a chain gain for output ${n}, so its driver may now play louder than before.`;
+  if (c === 'chain-gain-lowered' && n) return `Run the safety check again: you lowered output ${n}'s chain gain, so its driver may now play louder than before.`;
+  if (c === 'new-output' && n) return `Run the safety check again: you added output ${n}, and it hasn't been checked yet.`;
+  if (c === 'protection-hp-lowered' && n && Number.isFinite(risk.old) && Number.isFinite(risk.new)) return `Run the safety check again: you lowered output ${n}'s protection high-pass from ${hz(risk.old)} Hz to ${hz(risk.new)} Hz, so more bass now reaches that driver.`;
+  if (c === 'protection-hp-removed' && n && Number.isFinite(risk.old)) return `Run the safety check again: you removed output ${n}'s protection high-pass (${hz(risk.old)} Hz), so more bass now reaches that driver.`;
+  if (c === 'black-box-described' && n) return `Run the safety check again: you described the speaker on output ${n}, so it's no longer held to the −35 dBFS limit for undescribed outputs and may play louder than before.`;
+  if (c === 'topology-removed') return "Run the safety check again: you removed the speaker description, so einmessen's older rules for outputs apply again and a speaker may play louder than before.";
+  return 'Run the safety check again: a change in Speakers & routing can let a speaker play louder than before.';
+}
 /** ux-spec v1.88 §5.6 (AD §57 NG-2/NG-3; QE-checked against chain_snapshot.py): reason lines appended to the chain-check texts (nogo.codes, else reasons). A NO-GO
  * file carries only {source, verdict, reasons, takenAt} (NG-2): the texts never name the program or what differed. */
 const CHAIN_REASON_TEXT = {
@@ -125,6 +141,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
   let current = null;                // { playback, kind, backstop }
   let stoppedTimer = 0;
   let disarmedBy = null;             // the governor's last disarm reason ('watchdog-…' → WATCHDOG_REARM_WHY); null once armed
+  let disarmRisk = null;             // its structured risk { code, … } for a riskier setup change (display only)
   let lastRaiseAt = -Infinity;
   const stopListeners = new Set();   // notified after every effective stop (reason): the measure service discards its run
   const watchdogListeners = new Set();   // E-14b trips (the ladder service invalidates its handle)
@@ -243,7 +260,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     a.governor.on && a.governor.on((ev) => {
       if (ev && ev.type === 'chain-attestation' && ev.source === 'operator') setChainCheck({ atMs: Date.now(), engineAt: ev.at, ...(ev.scope ? { scope: ev.scope } : {}) });
       if (ev && ev.type === 'chain-attestation-cleared') setAudio((a) => ({ ...a, sequenceTick: (a.sequenceTick || 0) + 1 }));   // US-020: the display follows the engine
-      if (ev && ev.type === 'disarmed') { disarmedBy = typeof ev.reason === 'string' ? ev.reason : 'disarm'; setChainCheck(null, 'cancelled'); if (pause) pause.resolve(false); }
+      if (ev && ev.type === 'disarmed') { disarmedBy = typeof ev.reason === 'string' ? ev.reason : 'disarm'; disarmRisk = ev.risk && typeof ev.risk === 'object' ? ev.risk : null; setChainCheck(null, 'cancelled'); if (pause) pause.resolve(false); }
       if (ev && (ev.type === 'disarmed' || ev.type === 'armed')) syncGovernor();
     });
   }
@@ -309,7 +326,11 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
   function blockReason({ outs = [], kind, ignoreChain = false } = {}) {
     const a = get().audio;
     if (!adapter || a.status !== 'open') return 'Open audio in Setup first.';
-    if (!adapter.governor.armed) return /^watchdog-/.test(disarmedBy || '') ? WATCHDOG_REARM_WHY : 'Complete the safety check first.';
+    if (!adapter.governor.armed) {
+      if (/^watchdog-/.test(disarmedBy || '')) return WATCHDOG_REARM_WHY;
+      if (/^topology-risk: /.test(disarmedBy || '')) return topologyRearmWhy(disarmRisk);   // e.g. a chain gain entered or lowered
+      return 'Complete the safety check first.';
+    }
     const cb = kind !== 'ladder' && kind !== 'identify' && ceilingSource && ceilingSource();
     if (cb && cb.block) return cb.block;   // AE Q1: speakers more than 20 dB apart at the mic (§5.6 v1.65)
     // UX B1: name the drivers that sit on outputs the profile blocks (Measure plays them all)
@@ -635,7 +656,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
       syncGovernor();
       return false;
     }
-    disarmedBy = null;
+    disarmedBy = null; disarmRisk = null;
     setAudio((a) => ({ ...a, armError: null }));
     lastTopoHash = topo ? JSON.stringify(topo) : null;
     store.set((st) => (st.ui.banner && /^Speakers & routing changed/.test(st.ui.banner.text || '') ? setIn(st, ['ui', 'banner'], null) : st));
