@@ -1,7 +1,7 @@
 // Monitor dock (ux-spec §12, D-041/D-042): always at the bottom, same in every view, never moves. SPL block + spectrum
 // pane (live lane = mic RTA, context lane = the view's responses). The app never resizes it by itself.
 import { html } from '../html.js';
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState, useLayoutEffect } from 'preact/hooks';
 import { useStore, services, setUi, store } from '../context.js';
 import { Button, KV, DASH_CAPTIONS } from './ui.js';
 import { MicMeter } from './meter.js';
@@ -84,6 +84,7 @@ function useSplTexts() {
 }
 
 function SplBlock({ live, size, notes = [], gainDb = null, micGainDb = null }) {
+  const blockRef = useRef(null);
   const a = useStore((s) => s.audio);
   const [slot0, setSlot] = useState('ls');
   const [undo, setUndo] = useState(null);
@@ -131,44 +132,66 @@ function SplBlock({ live, size, notes = [], gainDb = null, micGainDb = null }) {
     : bn.ramp ? `● ${bn.label.replace(/^Level ladder/, 'Ladder')} · ramping up ${num(bn.levelDbfs, 0)} dBFS`
     : bn.stepText ? `● ${bn.label.replace(/^Level ladder/, 'Ladder')} · ${num(bn.levelDbfs, 0)} dBFS · ${bn.stepText}`
       : `● ${bn.label}`;
-  return html`<div class="dock-spl" data-testid="dock-spl">
+  // BUG-127 / ux-spec v1.176: in the normal dock nothing is shown half. Elements marked data-yield are dropped (in DOM
+  // order, from the first that doesn't fit whole) when they would cross the block's bottom edge; measured, not by size.
+  useLayoutEffect(() => {
+    const el = blockRef.current;
+    if (!el) return undefined;
+    const fit = () => {
+      const items = [...el.querySelectorAll(':scope > [data-yield]')];
+      for (const it of items) it.style.display = '';
+      if (size !== 'normal') return;
+      const bottom = el.getBoundingClientRect().bottom - (parseFloat(getComputedStyle(el).paddingBottom) || 0);
+      let gone = false;
+      for (const it of items) { if (gone || it.getBoundingClientRect().bottom > bottom + 0.5) { it.style.display = 'none'; gone = true; } }
+    };
+    fit();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(fit) : null;
+    if (ro) ro.observe(el);
+    return () => { if (ro) ro.disconnect(); };
+  }, [size, notes.length, warnCodes.length, stale, din, menu, wNow, zWideOk]);
+  // the unit line's tooltip carries the badge and the cal notes where they aren't shown (strip, normal dock; ux-spec v1.176)
+  const unitTipValue = R.spl ? [R.badge.text, ...(size === 'max' ? [] : notes.map((n) => n.text))].join(' ') : (size === 'max' ? undefined : notes.map((n) => n.text).join(' ') || undefined);
+  const compact = size !== 'max';   // strip and normal dock: badge, notes and Calibrate… live in the tooltip / the tile
+  const clipLed = html`<button type="button" class=${`clip-led${clip ? ' on' : ''}`} aria-label=${clip ? 'Clip: click to clear' : 'No clip'}
+        data-tip="term.clip-led" data-tip-value=${clip ? `last clip ${hhmm(clip)}` : 'no clip since reset'} onClick=${() => services.live?.clearClip()} data-testid="spl-clip-led">●</button>`;
+  return html`<div class="dock-spl" data-testid="dock-spl" ref=${blockRef}>
     <div class="spl-label"><span data-tip=${genTip('slm', L[slot])} tabindex="0" data-testid="spl-figure">${L[slot]}</span>${stale && slot !== 'ls' ? html`<span class="dim" data-testid="spl-paused"> paused ${pausedAt}</span>` : null}${slot !== 'ls' && slot !== 'leq30' && slm ? html`<span class="dim"> since ${hhmm(slm.since)}</span>` : ''}
       ${slot !== 'ls' && open ? html`<button type="button" class="btn quiet small" aria-label="Reset Leq and peak" data-tip="ctl.spl-reset"
         onClick=${() => { const u = services.live?.reset(); setUndo(() => u); setTimeout(() => setUndo(null), 10000); }}>↺</button>` : null}
       ${undo ? html`<button type="button" class="btn quiet small" data-tip="ctl.spl-reset" onClick=${() => { undo && undo(); setUndo(null); }}>undo</button>` : null}
-      ${run ? html`<span class="run-badge">${run}</span>` : null}</div>
+      ${run ? html`<span class="run-badge">${run}</span>` : null}${size === 'normal' ? html`<span class="spl-clip-name">${clipLed}</span>` : null}</div>
     <button type="button" class="spl-big num" data-tip="ctl.spl-slot" data-tip-value=${big !== null && big !== undefined ? `${num(big, 2)} ${R.unit}${R.spl && Number.isFinite(R.dbfs) ? ` (${num(R.dbfs, 1)} ${R.dbfsUnit})` : ''}${Z_BAND_TEXT[wEng] && slot !== 'peak' ? ` · ${Z_BAND_TEXT[wEng]}` : ''}` : 'no value yet'}
       onClick=${() => setSlot(slots[(slots.indexOf(slot) + 1) % slots.length])} data-testid="spl-big">${open && big !== null && big !== undefined ? num(big, 1) : '—'}</button>
     ${size === 'strip'
       // BUG-100 follow-up (QE, owner's laptop ≈1440×780 → strip): the strip shows the same A·C·Z and Slow·Fast switches;
       // the unit line is plain text there, and it carries the calibration badge (no room for the badge line)
-      ? html`<span class="spl-unit plain" data-tip=${R.spl ? R.badge.tip : 'ctl.spl-unit'} data-tip-value=${R.spl ? R.badge.text : undefined} tabindex="0" data-testid="spl-unit"><${UnitParts} spl=${spl} reading=${R} wLabel=${wEng === 'Zwide' ? 'Z wide' : null} /></span>`
-      : html`<button type="button" class="spl-unit" data-tip="ctl.spl-unit" aria-expanded=${menu} onClick=${() => setMenu(!menu)} data-testid="spl-unit"><${UnitParts} spl=${spl} reading=${R} wLabel=${wEng === 'Zwide' ? 'Z wide' : null} /></button>`}
+      ? html`<span class="spl-unit plain" data-tip=${R.spl ? R.badge.tip : 'ctl.spl-unit'} data-tip-value=${unitTipValue} tabindex="0" data-testid="spl-unit"><${UnitParts} spl=${spl} reading=${R} wLabel=${wEng === 'Zwide' ? 'Z wide' : null} /></span>`
+      : html`<button type="button" class="spl-unit" data-tip="ctl.spl-unit" data-tip-value=${compact ? unitTipValue : undefined} aria-expanded=${menu} onClick=${() => setMenu(!menu)} data-testid="spl-unit"><${UnitParts} spl=${spl} reading=${R} wLabel=${wEng === 'Zwide' ? 'Z wide' : null} /></button>`}
     <div class="spl-choices small" data-testid="spl-choices">
       <div class="spl-wrow"><div class="segmented" role="group" aria-label="Frequency weighting">${['A', 'C', 'Z'].map((w) => html`<button type="button" key=${w} aria-pressed=${wNow === w} data-tip="term.weighting" data-testid=${`spl-weighting-${w}`} onClick=${() => setSpl({ weighting: w })}>${w}</button>`)}</div>
         ${wNow === 'Z' && zWideOk ? html`<div class="segmented z-variant" role="group" aria-label="Z variant" data-testid="spl-zband"><span class="dim seg-lead" aria-hidden="true">Z:</span>${[['iec', 'IEC', 'Z (IEC, 10 Hz–20 kHz)'], ['wide', 'wide', 'Z wide (like REW, ≈ 2 Hz–20 kHz)']].map(([b, l, aria]) => html`<button type="button" key=${b} aria-pressed=${zBand === b} aria-label=${aria} data-tip="ctl.z-variant" data-testid=${`spl-zband-${b}`} onClick=${() => setSpl({ zBand: b })}>${l}</button>`)}</div>` : null}</div>
       <div class="segmented" role="group" aria-label="Time weighting">${[['S', 'Slow'], ['F', 'Fast']].map(([t, l]) => html`<button type="button" key=${t} aria-pressed=${tNow === t} data-tip="term.time-weighting" data-testid=${`spl-time-${t}`} onClick=${() => setSpl({ time: t })}>${l}</button>`)}</div>
     </div>
     ${wNow === 'Z' && zWideOk && size === 'max' ? html`<div class="spl-zhint small dim" data-tip="ctl.z-variant" tabindex="0" data-testid="spl-zhint">IEC Z is flat from 10 Hz, like any standard sound level meter; Z wide reaches down to about 2 Hz, like REW. In rooms with strong infrasound, Z wide reads higher.</div>` : null}
-    ${R.spl && size !== 'strip' ? html`<div class="spl-cal small" data-testid="spl-cal" data-state=${R.badge.state}>
+    ${R.spl && !compact ? html`<div class="spl-cal small" data-testid="spl-cal" data-state=${R.badge.state}>
       <span class=${R.badge.state === 'verified' ? 'ok' : 'dim'} data-tip=${R.badge.tip} data-tip-value=${R.badge.value} tabindex="0" data-testid="spl-badge">${R.badge.text}</span>
       ${open && Number.isFinite(R.dbfs) ? html`<span class="dim num" data-tip="term.dbfs-rms" tabindex="0" data-testid="spl-dbfs"> · ${num(R.dbfs, 1)} ${R.dbfsUnit}</span>` : null}
       ${R.badge.state === 'provisional' && size !== 'strip' ? html` <${Button} kind="quiet small" tip="ctl.spl-verify" testid="spl-calibrate-open" onClick=${() => setUi({ dialog: { kind: 'spl-verify', method: 'calibrator' } })}>Calibrate…</${Button}>` : null}
     </div>` : null}
-    ${notes.length && size !== 'strip' ? html`<div class="spl-notes small dim" data-testid="spl-cal-notes">${notes.map((n) => html`<div key=${n.code} data-code=${n.code} data-tip=${n.tip} data-tip-value=${n.value} tabindex="0">${n.text}</div>`)}</div>` : null}
-    ${warnCodes.length ? html`<div class="spl-warn small warn" data-testid="spl-warnings">${splWarningLines(warnCodes, splTexts, { micGainDb, calGainDb: gainDb }).map((t, i) => html`<div key=${t} data-tip=${splWarningTip(warnCodes[i])} data-tip-value=${`! ${t}`} tabindex="0">! ${t}</div>`)}</div>` : null}
-    ${menu && size !== 'strip' ? html`<div class="spl-menu small" role="group" aria-label="SPL preset">
+    ${notes.length && !compact ? html`<div class="spl-notes small dim" data-testid="spl-cal-notes">${notes.map((n) => html`<div key=${n.code} data-code=${n.code} data-tip=${n.tip} data-tip-value=${n.value} tabindex="0">${n.text}</div>`)}</div>` : null}
+    ${warnCodes.length ? html`<div class="spl-warn small warn" data-yield data-testid="spl-warnings">${splWarningLines(warnCodes, splTexts, { micGainDb, calGainDb: gainDb }).map((t, i) => html`<div key=${t} data-tip=${splWarningTip(warnCodes[i])} data-tip-value=${`! ${t}`} tabindex="0">! ${t}</div>`)}</div>` : null}
+    ${menu && size !== 'strip' ? html`<div class="spl-menu small" data-yield role="group" aria-label="SPL preset">
       <div class="segmented" role="group" aria-label="Preset"><span class="dim">Preset:</span>${[[false, 'none'], [true, 'DIN 15905-5']].map(([on, l]) => html`<button type="button" aria-pressed=${din === on} data-tip="ctl.din-15905" data-testid=${on ? 'spl-preset-din' : 'spl-preset-none'} onClick=${() => setPreset(on)}>${l}</button>`)}</div>
     </div>` : null}
-    ${din && size !== 'strip' ? html`<div class="spl-din small" data-testid="spl-din">
+    ${din && size !== 'strip' ? html`<div class="spl-din small" data-yield data-testid="spl-din">
       <div class="dim" data-tip="ctl.din-15905" tabindex="0">DIN 15905-5 · at the mic position, indicative — not a compliance measurement</div>
       ${dinLimitLines(slm).map((l) => html`<div key=${l.id} class=${l.state === 'error' ? 'err' : l.state === 'warn' ? 'warn' : 'dim'} data-state=${l.state} data-testid=${`spl-din-${l.id}`}
         data-tip=${l.state === 'needs-spl' ? 'term.spl-estimate' : 'ctl.din-15905'} tabindex="0">${l.text}${l.partial ? ' (less than 30 min so far)' : ''}</div>`)}
     </div>` : null}
-    ${stale ? html`<div class="spl-stale small dim" role="status" data-tip="term.spl" tabindex="0" data-testid="spl-stale">No mic signal for ${Math.round(staleS)} s: the sound level isn't updating. Check that audio is open and the mic is connected.</div>` : null}
-    ${size !== 'strip' ? html`<div class="spl-secondary small">${others.map((o) => html`<span class=${stale && o !== 'ls' ? 'dim' : ''}><span data-tip=${genTip('slm', L[o])} tabindex="0">${L[o]}</span>${din && o === 'peak' ? ' max' : ''}${stale && o !== 'ls' ? ` paused ${pausedAt}` : ''} <span class="num">${(() => { const r = read(o); return r.value !== null && r.value !== undefined ? num(r.value, 1) : '—'; })()}</span></span>`)}</div>
-      <div class="spl-clip small"><button type="button" class=${`clip-led${clip ? ' on' : ''}`} aria-label=${clip ? 'Clip: click to clear' : 'No clip'}
-        data-tip="term.clip-led" data-tip-value=${clip ? `last clip ${hhmm(clip)}` : 'no clip since reset'} onClick=${() => services.live?.clearClip()}>●</button> clip
+    ${stale ? html`<div class="spl-stale small dim" data-yield role="status" data-tip="term.spl" tabindex="0" data-testid="spl-stale">No mic signal for ${Math.round(staleS)} s: the sound level isn't updating. Check that audio is open and the mic is connected.</div>` : null}
+    ${size !== 'strip' ? html`<div class="spl-secondary small" data-yield data-testid="spl-secondary">${others.map((o) => html`<span class=${stale && o !== 'ls' ? 'dim' : ''}><span data-tip=${genTip('slm', L[o])} tabindex="0">${L[o]}</span>${din && o === 'peak' ? ' max' : ''}${stale && o !== 'ls' ? ` paused ${pausedAt}` : ''} <span class="num">${(() => { const r = read(o); return r.value !== null && r.value !== undefined ? num(r.value, 1) : '—'; })()}</span></span>`)}</div>
+      <div class="spl-clip small" data-yield>${size === 'normal' ? null : clipLed}${size === 'normal' ? '' : ' clip'}
         <span class="dim">· <span data-tip="term.peak" tabindex="0">peak</span> <span class="num">${(() => { const r = read('peak'); return r.value !== null && r.value !== undefined ? `${num(r.value, 1)}${r.spl ? ` ${r.unit}` : ''}` : '—'; })()}</span></span></div>` : null}
   </div>`;
 }

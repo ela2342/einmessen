@@ -715,3 +715,8 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 .spl-wrow { display: inline-flex; align-items: center; gap: var(--sp-1); flex-wrap: nowrap; }
 .segmented .seg-lead { display: inline-flex; align-items: center; padding: 0 4px 0 7px; }
 .spl-zhint { margin-top: 2px; }
+/* BUG-127 / ux-spec v1.176: in the normal dock nothing is shown half (dock.js drops what doesn't fit whole); the clip LED
+   sits on the figure's name row, so the clip/peak line isn't needed there */
+.dock.normal .dock-spl { overflow: hidden; }
+.dock.normal .spl-clip { display: none; }
+.spl-clip-name { margin-left: auto; display: inline-flex; align-items: center; }
