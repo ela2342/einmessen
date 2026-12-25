@@ -2464,3 +2464,72 @@ Outside AD scope (no output path). One method note for the AE, not a safety item
   - an error after the recording only → `evaluated: false` as built, **and** the measurement result carries a warning and is not 'ok' without the position check: 'unverified' / no green grade.
   - Test: an injected throw at mid-ramp → the program stops ≤ 1 check later.
 - **WS-B (team-lead's point, added):** the **5 s cancel** case is treated like the after-recording error: `evaluated: false` → the result is at most 'unverified', with a visible reason ('position check didn't finish'), never "ok, verified".
+- **WS-A built (main): OK.** A failing check while playing → onTrip('position-watch-failed') → tripCoherent (a whitelisted reason) → latched, disarm, token renewed, aborted, attestation ended. The test stops output < 0.5 s after the failure. An after-recording error → warning plus 'unverified' ('position-check-missing').
+- **WS-B not yet met (the cancel path):** `finish()` settles `evaluated: !failed`. The **5 s settle-timeout cancel** (and any cancel) therefore settles **evaluated: true**, even when channels never reached their position check. measure.js also maps only `!evaluated && error`. So a timed-out watch comes out "ok, verified". **Fix:**
+  - `evaluated = !failed && outs.every((o) => st[o].done)`;
+  - measure.js maps **any** `!evaluated` (with or without error) to 'unverified' + 'position-check-missing' (reason 'timeout' / 'error');
+  - test: a watch held past the 5 s bound → 'unverified'. That test is also the cheap way to cover the after-recording mapping without a new sim hook.
+
+## §107 Architecture §19.4: device names out of product code (a per-machine `local/device-profile.json`)
+The R9 direction is right. But the file re-opens **D-058's SAFE-1 class**: it can *add an allowed output device*, e.g. the amp interface directly, bypassing REAPER (≈ 270 W at −20 on the owner rig, §47). Conditions:
+- **DP-1 (high), a newly allowed device starts in the strictest regime:**
+  - for an output of a profile-added device with **no approved per-output chain-gain record** (§17 T1–T8), the level stays **≤ −50 dBFS**, i.e. no rise above the ramp floor;
+  - only when its record exists may it go to the black-box cap or the normal regime.
+  - **Why:** BB-1's −35 isn't enough for a direct-to-amp path: on such a path, −35 dBFS can already exceed a small speaker's rating (example: ≈ 8.5 W into a 7 W driver).
+- **DP-2, the hash check:**
+  - a preflight-only SHA check protects **agent** runs (good);
+  - the engine itself must **fail closed** on a malformed profile: an empty allow-list, never partial parsing ("ignored" must mean *nothing allowed*, not "the valid entries allowed");
+  - the approved hash lives in the QE harness config, not in product code (R9). Interim until §17's signed profiles.
+- **DP-3, the generic mic deny is too narrow:** "not one of the allowed output devices" lets **other loopback or virtual devices** (Loopback, Soundflower, aggregate devices) through as the "mic". That blinds the whole acoustic watchdog (§80 Q10). Keep a **product-level** generic loopback deny (driver-class knowledge, not her setup, so R9 holds) plus the profile's additions, plus WD-2's ambient ≥ −110 and ≠ output.
+- **DP-4, agents:** "never touch local/" is a rule plus the permission system, not a technical barrier. The preflight hash is the *detection*. Agent live runs must refuse to start when the hash differs or the file is missing, as a preflight NO-GO (as proposed).
+- **DP-5:** the profile must not be able to change `requiredMaxChannelCount` *downwards* to match an arbitrary device in a way that defeats the identity check. Count plus label pattern must both match, and both stay owner-authored.
+- **DP-2 deviation (architect):** the approved hash goes in `local/device-profile.sha256`, owner-written next to the profile, rather than in the harness config (which is agent-writable). **No objection.**
+  - It detects one-file accidental edits only (an agent or a tool touching just the profile), not a coordinated edit of both. That matches the "mistakes, not manipulation" premise.
+  - The load-bearing protection is **DP-1**, which is engine-enforced regardless of file integrity: profile-added devices stay ≤ −50 without an approved chain record.
+  - §19.4 now goes to the owner (D-058) and is not built until she answers.
+- **WS-B built (timeout path): OK.** The 5 s cancel → evaluated: false plus the error → 'position-check-missing' / 'unverified', and the test covers it.
+- **WS-C (medium, the remaining hole):** a *normal* finish can still claim `evaluated: true` for an incomplete check. The drain calls `finish()` as soon as `step()` returns false (no more full windows, `filled < nextCheck`). If the recording ends before a channel's first full window at the run level (a short take, or the sub's 4 s window), that channel has no position check, yet the watch settles `evaluated: !failed` = **true**. measure.js also maps only `!evaluated && error`. **Fix:**
+  - in `finish`, `evaluated = !failed && outs.every((o) => st[o].done)`, with an error such as "the position check didn't reach output N";
+  - measure.js maps **any** `!evaluated` → unverified.
+  - Test: a take shorter than one sub window → unverified.
+- **WS-C fixed in code (worker-engine):** `finish()` settles `evaluated: !failed && outs.every(done)`, with an error when incomplete, and measure.js maps **any** `!evaluated` → 'position-check-missing' / unverified. **OK in code. Pending:** the test run after the PM's quiet window, plus a short-take case (a take shorter than one sub window → unverified). The CM commits after that report.
+- **BUG-096 closed:** watch-settle.test.js 5/5, incl. WS-C (a 3 s take against the 4 s sub window → evaluated false, "didn't reach output 3") and WS-B (held past the bound → unverified), targeted 118/0 (worker-engine). WS-A/B/C are all met. **OK to commit.**
+
+## §108 BB-3 UI marker (lane/ui: the routing editor writes topology.described)
+"Any explicit editor edit" is **too broad**. Conditions:
+- **BB3-1, per output, not per topology:** one edit (e.g. renaming or adding one speaker) must not lift the −35 cap for **every** output. The marker is per output (or per driver), set when *that output's* drivers were assigned or edited by the user.
+- **BB3-2, a completed description:** an output counts as described only when every driver on it has an explicit way, **and** a confirmed protection HP wherever the rule requires one (a high way; any way with `protectionHpHz` set; E-03b / v1.49). Otherwise it stays black-box (−35), with the UI naming what's missing.
+- **BB3-3, templates:** a template choice counts only for the outputs the template maps, and only after the user confirms its per-output mapping in the editor, because a template guessed wrong is exactly the tweeter-on-'full' case (§92).
+- **BB3-4:** import, reprojection and code-applied templates never set it (as built). A local reload keeps it (it's the owner's own data), and any later edit that *removes* a way or protection clears it for that output.
+
+## §109 Scope of the "agents never tick the safety statements" rule (team-lead question)
+**Agreed:** sim-adapter pages may be ticked by agents for tests, **with a technical guard**. In an agent session (`?agent=1`) the statements are tickable only when the engine reports adapter kind 'sim'. With the WebAudio adapter they are disabled outright, whatever the port, pinned by a QE static or e2e check. A port-based reading alone is exactly the mistake class the rule guards against. The final wording goes to the owner.
+
+## §110 BUG-093 on main (5eeccc8 / caa85ba): closed for undescribed outputs, one residual
+- **Closed:**
+  - (i) a tweeter on a black-box 'sub' → SB-1 stops it at ≤ −45;
+  - (ii) a tweeter on an undescribed 'full'/'main' → the BB-1 −35 cap plus the BB-2 HF-only check.
+  - BB-3 on the engine side is per driver/output with completeness (`topologyDescribed`: way set, protection confirmed where required, plus a valid marker or a confirmation).
+- **Residual (a user-description error):** a tweeter on an output the user **described** as full-range 'main' with no protection data. `needsProt` is false, so the output counts as *described*. It gets the −20 cap, BB-2 doesn't run (black-box only), and the main identity rule (D ≤ +15) passes a tweeter. So full-band pink up to −20 reaches it.
+- **Recommendation (small engine change, closes it):** run the BB-2 HF-only check on **every** 'full'/'main' output **without a confirmed protection HP**, not only black-box ones. A real full-range speaker has bass and passes.
+- **Until then the README keeps:** "einmessen trusts your speaker description. If an output you describe as full-range is really a tweeter, or a driver that needs a protection high-pass, einmessen can play deep bass into it at up to −20 dBFS. Describe tweeters as tweeters, with their protection high-pass."
+- **§108 engine side (/tmp/em/bb31.diff): per-output completeness OK. One hole, BB3-5 (medium):**
+  - `describedMarkerValid` accepts **any** `{ at, by }`, unbound;
+  - `stripConfirmations` (ui/services/session.js l.19–33) strips protection/power confirmations on import, but **not `drivers[].described`**;
+  - so an imported session file whose drivers carry `described` markers, e.g. from another rig, or a hand-edited file, lifts the black-box cap for every such output, with no editor action.
+  - **Fix (both):**
+    - (a) engine: bind the marker like IC-2. `described = { at, by, outputKey }`, valid only if the outputKey matches the current [deviceId, label, out, driverId];
+    - (b) worker-ui: `stripConfirmations` also deletes `described` on import (BB3-4).
+  - Test: an import carrying markers → all outputs black-box.
+- **BB3-5 accepted (worker-engine):**
+  - the marker is bound like IC-2 (`{ at, by, outputKey }`, valid only for the current [deviceId, label, out, driverId]); a weak or absent identity → never valid;
+  - test: imported markers, bound to another output or unbound → black-box;
+  - the package is scheduled after the morning session with its own rehearsal, and nothing is committed meanwhile. Review on delivery, together with worker-ui's import strip (b).
+  - **Live main (caa85ba) note:**
+    - `topologyDescribed` still honours a **whole-topology** `described` marker (the HEAD version), and the import doesn't strip it;
+    - nothing on main writes it, so the exposure is **only via importing a session file**;
+    - the morning session must not import session files until the BB3-5 package lands. That is an owner/team-lead note.
+- **BB3-5 (b) and BB3-3 on lane/ui (worker-ui):** the import strip removes per-driver and whole-topology `described` without mutating the input. Only edited description fields mark a driver, while template, guide and "+ speaker" drivers stay unmarked, and rename, trim and regroup never mark. A per-output confirm is needed for template outputs. **OK in design**; tests pending (tiers lock).
+- **worker-ui's question, "per-output confirm alone for a full-range black box with no protection data?":**
+  - **only once §110's engine change exists**, i.e. the HF-only check runs on every full/main output without a confirmed protection HP. The acoustic check then backs the user's assertion;
+  - **until then:** a confirm alone must *not* lift the cap for a 'full'/'main' output without a confirmed protection HP, because that is exactly the §92/§110 tweeter-on-'full' residual. Such an output stays black-box (−35 + BB-2) and the UI explains why ("confirm the protection high-pass, or einmessen keeps it at −35 and checks for a tweeter").

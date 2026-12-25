@@ -138,10 +138,10 @@ test('E-54a: no frame before startFrame + fade + latency + L + 0.2 s; none overl
   assert.ok(tf2.read().warnings.includes('seam-gap'));
 });
 
-test('LiveCore: tf layer at ≤ 10 Hz; programme-input refused (later, D-036); update() keeps the average', () => {
+test('LiveCore: tf layer at ≤ 10 Hz; unknown references refused (programme-input: US-024, live-progtf-core); update() keeps the average', () => {
   const evs = [];
   const core = new LiveCore({ fs, emit: (id, e) => evs.push(e) });
-  assert.throws(() => core.subscribe(1, { layer: 'tf', reference: 'programme-input' }), (e) => e.code === 'layer-unavailable');
+  assert.throws(() => core.subscribe(1, { layer: 'tf', reference: 'pink-noise' }), (e) => e.code === 'layer-unavailable');
   const { y, startFrame, ref } = micStream({ h: delayIR(300, 0.5, 512), seconds: 4 });
   core.subscribe(2, { layer: 'tf', reference: 'stimulus', stimulus: ref });
   for (let o = 0; o < y.length; o += 4096) core.push(startFrame + o, y.subarray(o, Math.min(y.length, o + 4096)));

@@ -42,6 +42,62 @@ def assert_sim(page):
 ENABLED = "(t) => { const e = document.querySelector('[data-testid=' + t + ']'); return e && !e.disabled && e.getAttribute('aria-disabled') !== 'true'; }"
 CTX = "(await import('/src/ui/context.js'))"
 
+LONGTASK_INIT = """window.__qeLong = []; try { new PerformanceObserver((l) => { for (const e of l.getEntries()) window.__qeLong.push([e.startTime, e.duration]); })
+    .observe({ type: 'longtask', buffered: true }); } catch (e) { window.__qeLongErr = String(e); }"""
+
+
+def watch_programmes(page):
+    """Record [performance.now(), kind | null] whenever the output really starts/stops playing (outputState), by programme kind."""
+    page.evaluate("""async () => { const c = await import('/src/ui/context.js'); window.__qePlay = []; let cur = null;
+        c.store.subscribe((st) => { const on = st.audio?.outputState === 'playing'; const k = on ? (st.audio?.playing?.kind ?? 'other') : null;
+          if (k !== cur) { window.__qePlay.push([performance.now(), k]); cur = k; } }); }""")
+
+
+def _p95(xs):
+    xs = sorted(xs)
+    return round(xs[min(len(xs) - 1, int(0.95 * len(xs)))], 1) if xs else 0.0
+
+
+def long_report(page, label, dump=None, gate=True):
+    """Longtasks per phase: during each programme kind (ladder / measure), in the 2 s after a take, elsewhere (incl. the final
+    analysis). Asserts (if gate) ≤ 150 ms during programmes and after a take. Writes `dump` (JSON) for attribution. → summary."""
+    lt = page.evaluate("() => window.__qeLong || []"); pl = page.evaluate("() => window.__qePlay || []")
+    err = page.evaluate("() => window.__qeLongErr || null")
+    t_origin = page.evaluate("() => performance.timeOrigin")
+    spans, start, kind = [], None, None
+    for t, k in pl + [[float("inf"), None]]:
+        if start is not None:
+            spans.append((start, t, kind))
+        start, kind = (t, k) if k else (None, None)
+    takes_end = [b for a, b, k in spans if k == "measure" and b != float("inf")]
+    def phase(a, d):
+        for s0, s1, k in spans:
+            if s0 <= a <= s1 or s0 <= a + d <= s1:
+                return k
+        if any(e <= a <= e + 2000 for e in takes_end):
+            return "after-take"
+        return "elsewhere"
+    by = {}
+    for a, d in lt:
+        by.setdefault(phase(a, d), []).append(d)
+    summ = {k: {"n": len(v), "max": round(max(v), 1), "p95": _p95(v)} for k, v in sorted(by.items())}
+    playing = [d for k, v in by.items() if k not in ("after-take", "elsewhere") for d in v]
+    print(f"INFO  longtasks {label}: " + json.dumps(summ) + (f" · observer error {err}" if err else ""))
+    if dump:
+        glog = page.evaluate(f"""async () => {{ const g = {CTX}.services.audio?.adapter?.raw?.governor; return g ? g.log : []; }}""")
+        with open(dump, "w") as fh:
+            json.dump({"label": label, "timeOrigin": t_origin, "longtasks": [{"t": a, "epochMs": t_origin + a, "durMs": d, "phase": phase(a, d)} for a, d in lt],
+                       "programmes": [{"from": a, "to": (None if b == float("inf") else b), "kind": k} for a, b, k in spans], "governor": glog}, fh, indent=1)
+        print(f"INFO  longtask dump: {dump}")
+    if gate:
+        # team-lead 2026-12-25: during playback WARN at ≥ 150 ms (BUG-095, pre-existing ~180 ms ladder tasks), FAIL at ≥ 200 ms (the gate heartbeat)
+        pl = json.dumps({k: v for k, v in summ.items() if k not in ('after-take', 'elsewhere')})
+        if any(d >= 150 for d in playing) and all(d < 200 for d in playing):
+            print(f"WARN  longtask ({label}): a task ≥ 150 ms while a programme plays (BUG-095) — {pl}")
+        check(f"longtask ({label}): none ≥ 200 ms while a programme plays (the gate heartbeat; ≥ 150 ms is a BUG-095 warning)", not err and all(d < 200 for d in playing), pl)
+        check(f"longtask ({label}): none ≥ 150 ms in the 2 s after a take ends (post-take chain check)", not err and all(d < 150 for d in by.get("after-take", [])), json.dumps(summ.get("after-take")))
+    return summ
+
 
 def setup(page, topo):
     """The owner's session in sim: topology + protection confirms, the cal, level −30, the safety check. → the ladder label."""
@@ -204,7 +260,13 @@ def measure(page, pos_index=0, attest_before=0):
     print("INFO  governor events:", json.dumps(glog)[:3000])
     check("governor: no 'black-box-cap' refusal (her setup counts as described via the confirmed protection data, BB-3)",
           not any("black-box-cap" in e for e in (glog if isinstance(glog, list) else [])), "")
-    check("governor: the sequence attestation was never cleared before the measurement", not any("chain-attestation-cleared" in e for e in (glog if isinstance(glog, list) else [])), "")
+    # scope: the CURRENT session only — a later session that re-arms with another topology correctly ends the earlier sequence
+    cur = glog if isinstance(glog, list) else []
+    last_arm = max((i for i, e in enumerate(cur) if '"type":"armed"' in e), default=0)
+    seg = cur[last_arm:]
+    first_att = next((i for i, e in enumerate(seg) if '"type":"chain-attestation"' in e), None)
+    check("governor: the sequence attestation was never cleared before the measurement (this session; n/a without one)",
+          first_att is None or not any("chain-attestation-cleared" in e for e in seg[first_att:]), "")
     for t, route, playing, acc in topo_diffs(page):
         print(f"INFO  topology change at {t} route {route} playing {playing}: " + " ; ".join(acc))
     kept_by_click = False
@@ -218,11 +280,13 @@ def measure(page, pos_index=0, attest_before=0):
     print(f"INFO  take stored: {stored}{' (by the Keep click: not all good → no auto-keep)' if kept_by_click else ''}")
     m = page.evaluate(f"""async () => {{ const s = {CTX}.store.get(); const ms = Object.values(s.measurements || {{}});
         const last = ms.sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt))).pop() || null;
-        return last ? {{ status: last.status, verification: last.verification ?? last.analysis?.verification ?? null, grades: (last.channels || []).map((c) => c.grade ?? c.quality?.grade) }} : null; }}""")
+        return last ? {{ status: last.status, verification: last.verification ?? last.analysis?.verification ?? null, grades: (last.channels || []).map((c) => c.grade ?? c.quality?.grade), positionCheckMissing: last.analysis?.positionCheckMissing ?? null, warnings: [...(last.warnings || []), ...(last.analysis?.warnings || [])].map((w) => String(w.code ?? w)).filter((w) => /position/.test(w)) }} : null; }}""")
     check("measurement: a result card", bool(card_t), card_t[:300].replace("\n", " | "))
     check("measurement: status ok", (m or {}).get("status") == "ok", json.dumps(m))
     check("measurement: take.verification 'verified' (no 'unverified' on the card)", (m or {}).get("verification") == "verified" and not unv, json.dumps(m))
     check("measurement: the card is not 'Poor'", card_t and "Poor" not in card_t, card_t[:120])
+    # BUG-096 (5eeccc8): a normal run gets no position-watch warning and no 'position-check-missing'
+    check("measurement: no position-watch warning / position-check-missing (BUG-096)", m is not None and not m.get("positionCheckMissing") and not m.get("warnings"), json.dumps({k: (m or {}).get(k) for k in ("positionCheckMissing", "warnings")}))
     return card_t, m
 
 def main():
@@ -233,7 +297,9 @@ def main():
     topo = json.load(open(FIX))["topology"]
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True, args=["--mute-audio", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"])
-        page = browser.new_context().new_page()
+        ctx = browser.new_context()
+        ctx.add_init_script(LONGTASK_INIT)
+        page = ctx.new_page()
         errors = []
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
         page.goto(URL)
@@ -241,8 +307,10 @@ def main():
         page.wait_for_url("**#/setup")
         assert_sim(page)
         setup(page, topo)
+        watch_programmes(page)
         attest, rows = run_ladder(page)
         measure(page, 0, attest)
+        long_report(page, "S1", dump=os.environ.get("E2E_LONGTASK_DUMP"))
         print("INFO  ladder rows:", json.dumps(rows))
         bad = [e for e in errors if "safety-unlock.json" not in e and "404" not in e]
         check("console: no errors besides the known 404s", not bad, " | ".join(bad[:3]))

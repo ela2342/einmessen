@@ -33,25 +33,9 @@ def move_mic(page, pos_index):
         try { raw.simSetPosition(ch); return { ok: true }; } catch (e) { return { error: e.code || e.message }; } }""", MOVES[pos_index])
 
 
-def long_report(page, label="S2 her session"):
-    """Classify every longtask: during a programme (must be ≤ 150 ms), in the 2 s after a take ends (none > 150 ms), else (report)."""
-    lt = page.evaluate("() => window.__qeLong || []"); pl = page.evaluate("() => window.__qePlay || []")
-    err = page.evaluate("() => window.__qeLongErr || null")
-    spans, takes_end, start, kind = [], [], None, None
-    for t, k in pl + [[float("inf"), None]]:
-        if start is not None:
-            spans.append((start, t, kind))
-            if kind == "measure": takes_end.append(t)
-        start, kind = (t, k) if k else (None, None)
-    during = [(a, d) for a, d in lt if any(s0 <= a <= s1 or s0 <= a + d <= s1 for s0, s1, _ in spans)]
-    after = [(a, d) for a, d in lt if any(e <= a <= e + 2000 for e in takes_end)]
-    rest = [(a, d) for a, d in lt if (a, d) not in during and (a, d) not in after]
-    mx = lambda xs: round(max((d for _, d in xs), default=0.0), 1)
-    print(f"INFO  longtasks {label}: total {len(lt)}, programmes {len(spans)} (takes {len(takes_end)}); max during programmes {mx(during)} ms, "
-          f"max ≤ 2 s after a take {mx(after)} ms, max elsewhere (incl. the final analysis, inline in sim) {mx(rest)} ms{' · observer error ' + err if err else ''}")
-    R.check(f"longtask ({label}): none > 150 ms while a programme plays", not err and all(d <= 150 for _, d in during), f"max {mx(during)} ms over {len(during)}")
-    R.check(f"longtask ({label}): none > 150 ms in the 2 s after a take ends (post-take chain check)", not err and all(d <= 150 for _, d in after), f"max {mx(after)} ms over {len(after)}")
-    return {"during": mx(during), "afterTake": mx(after), "elsewhere": mx(rest)}
+def _vals(x):
+    """A per-driver dict → its values; a number → [number]; None → []."""
+    return list(x.values()) if isinstance(x, dict) else ([] if x is None else [x])
 
 
 def design(page):
@@ -84,9 +68,15 @@ def blackbox_flow(page):
     page.wait_for_url("**#/setup")
     page.evaluate("""async (ch) => { const c = await import('/src/ui/context.js');
         c.services.session.update((s) => { const { topology, ...rest } = s.setup; return { ...s, setup: { ...rest, channels: ch } }; }); }""", BB_CHANNELS)
-    page.wait_for_function(f"() => ({R.ENABLED})('open-audio')", timeout=15000)
-    R.tid(page, "open-audio").click()
-    page.wait_for_function(f"() => ({R.ENABLED})('run-safety-check')", timeout=15000)
+    # the audio of the previous session may still be open (a session switch need not close it): open only if offered
+    page.wait_for_function(f"() => ({R.ENABLED})('open-audio') || ({R.ENABLED})('run-safety-check')", timeout=30000)
+    if page.evaluate(f"() => ({R.ENABLED})('open-audio')"):
+        R.tid(page, "open-audio").click()
+    page.wait_for_function(f"() => ({R.ENABLED})('run-safety-check')", timeout=30000)
+    # her mic cal in this session too (without a cal and without the "design uncalibrated" consent the design waits: needs-confirm)
+    cal = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "fixtures", "mic", "7161942.txt")
+    page.locator("input[type=file][accept*='.txt']").first.set_input_files(cal); page.wait_for_timeout(800)
+    R.check("black box: the mic cal loaded", bool(page.evaluate(f"async () => {R.CTX}.store.get().session.setup.micCalId || null")), "")
     st = page.evaluate(f"async () => {R.CTX}.store.get().session.setup")
     R.check("black box: no stored topology, three channels", not st.get("topology") and len(st.get("channels", [])) == 3, json.dumps({k: st.get(k) for k in ("topology",)})[:120])
     R.tid(page, "run-safety-check").click()
@@ -118,20 +108,29 @@ def main():
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True, args=["--mute-audio", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"])
         ctx = browser.new_context(viewport={"width": 1440, "height": 900})
-        # team-lead (AD §105 task split): main-thread longtasks as the sim's proxy for the live gate heartbeat
-        ctx.add_init_script("""window.__qeLong = []; try { new PerformanceObserver((l) => { for (const e of l.getEntries()) window.__qeLong.push([e.startTime, e.duration]); })
-            .observe({ type: 'longtask', buffered: true }); } catch (e) { window.__qeLongErr = String(e); }""")
+        ctx.add_init_script(R.LONGTASK_INIT)          # team-lead (AD §105 task split): main-thread longtasks, the sim's heartbeat proxy
         page = ctx.new_page()
         errors = []
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
         page.goto(URL)
+        if os.environ.get("E2E_S2_ONLY_BLACKBOX") == "1":                # item (3): the black-box session alone
+            page.get_by_test_id("new-session-name").wait_for(state="visible", timeout=15000)   # the page must have rendered first
+            R.assert_sim(page); R.watch_programmes(page)
+            bb_rows, bb_take, bb_res = blackbox_flow(page)
+            print("INFO  black-box design:", json.dumps(bb_res)[:1200])
+            R.check("black box: the design computed without error", bool(bb_res) and all(not v["error"] and v["status"] != "error" for v in bb_res.values()), json.dumps(bb_res)[:400])
+            for name, v in bb_res.items():
+                R.check(f"black box design {name}: cut-only", v["cutOnly"] is True and all(g <= 0 for g in _vals(v["maxGainDb"])), json.dumps(v["maxGainDb"])[:200])
+            gl = page.evaluate(f"""async () => {{ const g = {R.CTX}.services.audio?.adapter?.raw?.governor; return g ? g.log.filter((e) => /refused/.test(e.type)).map((e) => JSON.stringify(e).slice(0, 200)) : []; }}""")
+            R.check("black box: no refusal at −35", not gl, json.dumps(gl)[:300])
+            R.long_report(page, "black-box session", dump=os.environ.get("E2E_LONGTASK_DUMP"), gate=False)
+            browser.close(); failed = [r for r in R.results if not r[1]]
+            print(f"rehearsal_page_s2: {len(R.results) - len(failed)}/{len(R.results)} passed (black box only)"); return 1 if failed else 0
         create_session(page)
         page.wait_for_url("**#/setup")
         R.assert_sim(page)
         R.setup(page, topo)
-        page.evaluate("""async () => { const c = await import('/src/ui/context.js'); window.__qePlay = []; let cur = null;
-            c.store.subscribe((st) => { const on = st.audio?.outputState === 'playing'; const k = on ? (st.audio?.playing?.kind ?? 'other') : null;
-              if (k !== cur) { window.__qePlay.push([performance.now(), k]); cur = k; } }); }""")   # programme = the output really plays (outputState), not the analysis
+        R.watch_programmes(page)
         attest, rows = R.run_ladder(page)
         takes = []
         for i in range(3):
@@ -148,24 +147,27 @@ def main():
         R.check("no gate trip / 'heartbeat-missed' around the takes (sim: no worklet gate; live-only risk, AD §105)", not trips, json.dumps(trips)[:300])
         n = page.evaluate(f"async () => Object.values({R.CTX}.store.get().measurements || {{}}).filter((m) => m.status === 'ok').length")
         R.check("takes: three positions stored", n >= 3, str(n))
-        long_report(page)
+        R.long_report(page, "S2 her session", dump=os.environ.get("E2E_LONGTASK_DUMP"))
+        if os.environ.get("E2E_S2_STOP_AFTER_TAKES") == "1":            # playback longtask numbers only (team-lead), skip design + black box
+            browser.close(); failed = [r for r in R.results if not r[1]]
+            print(f"rehearsal_page_s2: {len(R.results) - len(failed)}/{len(R.results)} passed (stopped after the takes)"); return 1 if failed else 0
         res = design(page)
         print("INFO  design:", json.dumps(res)[:1500])
         R.check("design: the default variants computed without error", bool(res) and all(v["status"] == "done" or (v["status"] not in ("error",) and not v["error"]) for v in res.values()), json.dumps(res)[:400])
         for name, v in res.items():
-            R.check(f"design {name}: cut-only (max gain ≤ 0 dB on the float32 taps)", v["cutOnly"] is True and (v["maxGainDb"] is None or v["maxGainDb"] <= 0), json.dumps(v)[:200])
+            R.check(f"design {name}: cut-only (max gain ≤ 0 dB on the float32 taps, every driver)", v["cutOnly"] is True and all(g <= 0 for g in _vals(v["maxGainDb"])), json.dumps(v["maxGainDb"])[:200])
             R.check(f"design {name}: a prediction per input", v["predicted"], json.dumps(v)[:200])
             if name == "live":
                 lat = v["latencyMs"]
-                worst = max(lat.values()) if isinstance(lat, dict) and lat else lat
-                R.check("design live: latency within the 10 ms live budget", isinstance(worst, (int, float)) and worst <= 10, json.dumps(lat))
+                worst = max(_vals(lat), default=None)
+                R.check("design live: latency within the 10 ms live budget (worst driver)", isinstance(worst, (int, float)) and worst <= 10, json.dumps(lat))
         # the D-065 black-box variant in its own session (her session must NOT be black box: no 'black-box-cap' above)
         bb_rows, bb_take, bb_res = blackbox_flow(page)
         print("INFO  black-box design:", json.dumps(bb_res)[:1200])
-        long_report(page, "whole run incl. the black-box session")
+        R.long_report(page, "whole run incl. the black-box session", gate=False)
         R.check("black box: the design computed without error", bool(bb_res) and all(not v["error"] and v["status"] != "error" for v in bb_res.values()), json.dumps(bb_res)[:400])
         for name, v in bb_res.items():
-            R.check(f"black box design {name}: cut-only", v["cutOnly"] is True and (v["maxGainDb"] is None or v["maxGainDb"] <= 0), json.dumps(v)[:200])
+            R.check(f"black box design {name}: cut-only", v["cutOnly"] is True and all(g <= 0 for g in _vals(v["maxGainDb"])), json.dumps(v["maxGainDb"])[:200])
         glog2 = page.evaluate(f"""async () => {{ const g = {R.CTX}.services.audio?.adapter?.raw?.governor; return g ? g.log.filter((e) => /refused/.test(e.type)).map((e) => JSON.stringify(e).slice(0, 200)) : []; }}""")
         R.check("black box: no refusal at −35 (the BB-1 cap is respected, not hit)", not glog2, json.dumps(glog2)[:300])
         bad = [e for e in errors if "safety-unlock.json" not in e and "404" not in e]

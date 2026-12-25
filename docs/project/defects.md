@@ -1314,6 +1314,14 @@ Critical and high defects block DoD.
 
 **Widened (team-lead):** the owner's virtual-device and audio-interface labels are in product code: `safety-policy.js` (the strict policy's output label pattern and the mic deny pattern), `sim.js` (its default output label) and `mock-adapter.js` (its strict pattern and the mock device labels). **Design (the architect):** the agent allow-list moves to the per-machine profile, and with no profile agents get no output device. **Owners:** worker-engine and worker-ui, with AD review; built after the morning. It must be done before going public.
 
+**Architect's ruling and the QE's sweep (architecture section 19.4):** rig data means her units and choices (device labels, the mic serial and her mic's sensitivity/gain, speaker/group names, her crossover / high-pass / protection / roll-off values, amplifier and DAC models) and any default that assumes her equipment; a product or format name used generically is not rig data. **Remaining instances, by owner (all after the morning session):** worker-engine: `safety-policy.js` (to the section 19.4 machine profile), `sim.js`, `cal.js`; worker-ui: `mock-adapter.js`, `splverify.js`, `export-filters.js` (the special-cased legacy group name becomes a generic title-case rule); worker-design: `spectra.py`; the AE: engine-spec and design-spec; the AD: `challenges.md`. `architecture.md` is clean (ab45a40) and the goldens are clean (the QE's static test). The QE's private deny-list is at `tests/fixtures/private/rig-denylist.json` (uncommitted).
+
+**Rulings (team-lead, from the QE's sweep):** her speaker group name in `src/store/export-filters.js` is a real instance; the sim and mock device and mic labels are already in; the mic model name in `cal.js`, `splverify.js` and `spectra.py` is fine where it names a supported cal-file format (a product feature for a common mic), not her unit; her serial, sensitivity and gain must not be there.
+
+**Progress:** the golden cleanup (the goldens and mic-cal values neutralised; worker-engine plus worker-design's py patch) is on main as `a1d0d2a`, committed after BUG-092 (`2c29889`). The rest (device-label rules in product code, the instances by owner above) is still open.
+
+**Ruling (team-lead):** `cal.js` is not clean: its silent fallback default mic gain (used when the header has none) is a default that assumes her equipment (the architect's ruling). After the morning worker-engine removes the silent default: no header gain means ask the user or refuse. The sim output label stays until the section 19.4 profile work and the owner's answer.
+
 ## BUG-080: Session telemetry silently switches off at the server's 32 MiB file cap (2026-12-24)
 
 **Severity:** medium
@@ -1539,7 +1547,7 @@ Critical and high defects block DoD.
 
 ## BUG-095: The S2 position watch costs about 17 ms of main thread per channel every 0.5 s during a measurement (2026-12-25)
 
-**Severity:** low to medium (a performance item; harmless at 1x on the owner's Mac)
+**Severity:** medium-high (raised: the ladder-phase tasks reach about 180 ms on both builds, about 20 ms under the gate's 200 ms heartbeat; originally a low-to-medium performance item, harmless at 1x on the owner's Mac)
 **Status:** open (after M6)
 **Found in:** the S2 position watch on `lane/engine-s2` (worker-engine)
 **Affects:** US-001 (multi-position measurement, M3); test reliability
@@ -1554,10 +1562,12 @@ Critical and high defects block DoD.
 
 **Follow-up (worker-engine's measurement, via team-lead):** a long main-thread task can eat into the gate's 200 ms heartbeat. The position watch is now split one channel per task, so the p99 lag is about 66 ms. The ladder's joint-step per-channel loop still runs as one task and needs the same split. Follow-up for worker-engine, **medium, before any rig with more than 3 channels** (this part is safety-adjacent because of the heartbeat; it may need the AD's look).
 
+**Update (team-lead, 2026-12-25):** raised to medium-high. The ladder-phase tasks reach about 180 ms on both builds, about 20 ms under the gate's 200 ms heartbeat. worker-engine attributes and splits them after the morning.
+
 ## BUG-096: The first merged-tree sim run on 7335e89 hung (2285 s against about 305 s normally), the rerun was green (2026-12-25)
 
 **Severity:** medium
-**Status:** open (cause unknown; worker-engine is checking the code path)
+**Status:** fixed (in the live build 5eeccc8; verification: S1 19/19 and her S2 session fully green on the rehearsal)
 **Found in:** the sim tier on the merged tree `7335e89`
 **Affects:** test reliability; possibly a real defect (an await that never settles) from the task split
 **Found by:** the change manager's full tier run (via team-lead)
@@ -1567,3 +1577,19 @@ Critical and high defects block DoD.
 
 **Next step:** worker-engine checks the code path; the change manager keeps full logs from now on. Promote to a high defect if it recurs or the path is confirmed.
 
+**Update (team-lead, 2026-12-25):** it is present in the build frozen at `7335e89` as a hang / fail-open that only triggers if a position check throws, so it is rare. A second freeze with the WS-A/B/C fix follows once it is rehearsed.
+
+**Fix (team-lead, 2026-12-25):** the position watch always settles and fails closed (WS-A/B/C, AD section 106), in commit `5eeccc8` (the live build, `7335e89` plus this fix). The original question (a hung sim run on `7335e89`, 2285 s) was about a possible await-never-settles path; this removes it. The rehearsal basis: S1 19/19 and her S2 session fully green.
+
+## BUG-097: A normal take can end 'position-check-missing': the plan does not make every take long enough for each speaker's first position-check window (2026-12-25)
+
+**Severity:** low (a small item)
+**Status:** verify, then close (likely not needed)
+**Found in:** the measurement plan (worker-engine); proposed by the UX specialist
+**Affects:** US-001 (multi-position measurement, the S2 position check)
+**Found by:** the UX specialist, via team-lead
+**Owner:** worker-engine
+
+**Description:** The measurement plan should make every take long enough for each speaker's first full position-check window (the sub needs 4 s), so that a normal take never ends up 'position-check-missing'.
+
+**Update (worker-engine, via team-lead):** the shortest normal measurement already runs far longer than 4 s after the ramp, so a normal take cannot be too short. **Next step:** one test (worker-engine, after the morning) confirming that the shortest plan the UI can start completes the position check on every output, the sub included. If it does, close this defect as not needed.
