@@ -25,6 +25,26 @@ AUDIO = os.environ.get("E2E_AUDIO", "sim")                      # 'sim' (SimAdap
 SIMSPEED = os.environ.get("E2E_SIMSPEED", "20")
 URL = (f"{BASE}/index.html?audio=loopback&room={ROOM}&agent=1" if AUDIO == "loopback" else f"{BASE}/index.html?audio=sim&simspeed={SIMSPEED}&room={ROOM}")
 FIX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "fixtures", "private", "owner-session-topology.json")
+# CI / public runs (worker-live's CI gate): E2E_TOPOLOGY=<path> to a neutral fixture, e.g. tests/fixtures/rew-reference-topology.json
+# (a bare topology or {"topology": …}). Without it, the owner's git-ignored session topology.
+TOPO_PATH = os.environ.get("E2E_TOPOLOGY") or FIX
+OWNER_FIXTURE = not os.environ.get("E2E_TOPOLOGY")
+
+
+SETUP_TOPO = {}                                                    # the topology this run uses (for the ladder-label check)
+
+
+def load_topology():
+    """→ the topology to rehearse with, or None if its file is missing (the caller SKIPs)."""
+    if not os.path.exists(TOPO_PATH):
+        return None
+    with open(TOPO_PATH) as f:
+        d = json.load(f)
+    return d.get("topology", d) if isinstance(d, dict) else None
+
+
+def driver_names(topo):
+    return [d["name"] for d in topo.get("drivers", []) if d.get("name")]
 LEVEL = -30
 results = []
 
@@ -131,7 +151,7 @@ def setup(page, topo):
     page.wait_for_function(f"() => ({ENABLED})('open-audio')", timeout=15000)
     tid(page, "open-audio").click()
     page.wait_for_function(f"() => ({ENABLED})('run-safety-check')", timeout=15000)
-    for name in ("Main L", "Main R", "Sub"):
+    for name in driver_names(topo):
         _open_routing(page)                                          # the protection controls live in Speakers & routing
         add = tid(page, f"protection-add-{name}")
         if add.count():
@@ -140,10 +160,14 @@ def setup(page, topo):
         if conf.count():
             conf.first.click(); page.wait_for_timeout(300)
     prot = page.evaluate(f"async () => {CTX}.store.get().session.setup.topology.drivers.map((d) => [d.name, !!d.protectionConfirmed])")
-    check("setup: protection HP confirmed on every driver (sim)", all(c for _, c in prot), json.dumps(prot))
     st = page.evaluate(f"async () => {CTX}.store.get().session.setup")
     hp = {c["out"]: c.get("stimulusHpHz") for c in st["channels"]}
-    check("setup: the owner's topology (L/R/Sub, HP 100/100/22) projected", hp == {0: 100, 1: 100, 2: 22}, json.dumps(hp))
+    if OWNER_FIXTURE:
+        check("setup: protection HP confirmed on every driver (sim)", all(c for _, c in prot), json.dumps(prot))
+        check("setup: the owner's topology (L/R/Sub, HP 100/100/22) projected", hp == {0: 100, 1: 100, 2: 22}, json.dumps(hp))
+    else:
+        check("setup: the fixture topology projected (one channel per driver output)",
+              sorted(hp) == sorted({d["out"] for d in topo["drivers"]}), json.dumps({"hp": hp, "protection": prot}))
     # the mic cal, as the owner loaded it (tests/fixtures/mic/7161942.txt, versioned D-030) — set on the hidden file input
     cal = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "fixtures", "mic", "7161942.txt")
     page.evaluate("location.hash = '#/setup'"); page.wait_for_timeout(200)
@@ -179,7 +203,7 @@ def setup(page, topo):
         raise SystemExit(f"ABORT: ladder-start stays disabled: {why} · protection {prot} · alerts {page.evaluate('() => [...document.querySelectorAll(\'[role=alert]\')].map((e) => e.innerText)')}")
     label = tid(page, "ladder-start").text_content() or ""
     # D-063: with a plausible cal the button names the SPL target ("to ≈ 75 dB SPL (or the safe limit)"), else "up to −30"
-    check("ladder: all channels planned, up to −30 or the SPL target", "Main L" in label and "Main R" in label and "Sub" in label and ("−30" in label or "dB SPL" in label), label)
+    check("ladder: all channels planned, up to −30 or the SPL target", all(n in label for n in driver_names(SETUP_TOPO)) and ("−30" in label or "dB SPL" in label), label)
     # QE diagnostics (worker-ui, 2026-12-24): record every change of session.setup.topology with its time
     page.evaluate("""async () => { const c = await import('/src/ui/context.js'); window.__qeTopo = [];
         let last = JSON.stringify(c.store.get().session?.setup?.topology ?? null);
@@ -242,10 +266,17 @@ def run_ladder(page):
     return attest, rows
 
 
+ENGINE_STOP_LINES = ("check stream failed", "capture gap", "position watch", "checks stalled", "heartbeat", "watchdog")
+
+
 def print_traces(console_lines):
-    """The gate's heartbeat-missed traces (worker-live 95c3628: console.warn on a trip) → INFO lines."""
+    """The gate's heartbeat-missed traces (worker-live 95c3628: console.warn on a trip) and the engine's stop lines (e.g. the
+    ladder's 'capture gap (<reason>)': registered-late / superseded / no input / frame mismatch) → INFO lines."""
     hb = [e for e in console_lines if "heartbeat-missed trace" in e]
     print(f"INFO  gate heartbeat traces: {len(hb)}" + "".join(f"\nINFO  trace: {t[:3000]}" for t in hb[:3]))
+    eng = [e for e in console_lines if "heartbeat-missed trace" not in e and any(k in e for k in ENGINE_STOP_LINES)]
+    for e in eng[:8]:
+        print(f"INFO  engine: {e[:600]}")
 
 
 def ended_by_alert(al):
@@ -334,9 +365,10 @@ def measure(page, pos_index=0, attest_before=0):
 def main():
     if os.environ.get("E2E_REHEARSAL") != "1":                          # opt-in gate run, never in the default e2e tier (team-lead)
         print("SKIP  rehearsal_page: set E2E_REHEARSAL=1 to run this dress rehearsal"); return 0
-    if not os.path.exists(FIX):
-        print(f"SKIP  rehearsal_page: private fixture missing ({FIX})"); return 0
-    topo = json.load(open(FIX))["topology"]
+    topo = load_topology()
+    if topo is None:
+        print(f"SKIP  rehearsal_page: topology fixture missing ({TOPO_PATH})"); return 0
+    SETUP_TOPO.clear(); SETUP_TOPO.update(topo)
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True, args=["--mute-audio", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"]
                                     + os.environ.get("E2E_CHROME_ARGS", "").split())     # e.g. --enable-logging=stderr --v=1
@@ -348,7 +380,7 @@ def main():
         errors = []
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
         errors_all = []
-        page.on("console", lambda m: errors_all.append(m.text) if m.type in ("error", "warning") else None)
+        page.on("console", lambda m: errors_all.append(m.text))   # every type: the engine logs its stop reasons too
         clog = os.environ.get("E2E_CONSOLE_LOG")                       # optional: every console line (warn/info too) to a file
         if clog:
             cf = open(clog, "w", buffering=1)
@@ -381,7 +413,7 @@ def main():
         print("INFO  ladder rows:", json.dumps(rows))
         if AUDIO == "loopback":
             print("INFO  AudioContext clock vs wall time (ratio 1.0 = real time):", json.dumps(clock_report(page)))
-            print_traces(errors_all)
+        print_traces(errors_all)
         bad = [e for e in errors if "safety-unlock.json" not in e and "404" not in e]
         check("console: no errors besides the known 404s", not bad, " | ".join(bad[:3]))
         browser.close()

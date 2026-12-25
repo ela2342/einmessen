@@ -53,9 +53,10 @@ def sweep(page):
 def main():
     if os.environ.get("E2E_REHEARSAL") != "1":
         print("SKIP  slm_layout: set E2E_REHEARSAL=1 to run this sweep"); return 0
-    if not os.path.exists(R.FIX):
-        print(f"SKIP  slm_layout: private fixture missing ({R.FIX})"); return 0
-    topo = json.load(open(R.FIX))["topology"]
+    topo = R.load_topology()
+    if topo is None:
+        print(f"SKIP  slm_layout: topology fixture missing ({R.TOPO_PATH})"); return 0
+    R.SETUP_TOPO.clear(); R.SETUP_TOPO.update(topo)
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True, args=["--mute-audio", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"])
         page = browser.new_context(viewport={"width": 1440, "height": 900}).new_page()

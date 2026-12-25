@@ -94,6 +94,26 @@ def check_raw_codes(page, view, check):
 GATE_SIZES = [(1440, 900), (1440, 780), (1366, 768)]   # 1440×780: the owner's real viewport (team lead)
 
 
+NO_REW_JS = r"""() => { const vis = (e) => { const r = e.getBoundingClientRect(); const cs = getComputedStyle(e);
+    return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none'; };
+  const hits = [];
+  for (const e of document.querySelectorAll('button, a, [role=button], [role=menuitem], label, summary'))
+    if (vis(e) && /\bREW\b/.test(e.innerText || e.getAttribute('aria-label') || '')) hits.push((e.innerText || e.getAttribute('aria-label')).trim().slice(0, 60));
+  const text = document.body.innerText;
+  if (/Verify against REW/i.test(text)) hits.push('text: Verify against REW');
+  return hits; }"""
+
+
+def check_no_rew(page, view, check):
+    """BUG-113 (owner): REW is gone from the UI — no REW button/link/menu entry and no "Verify against REW" text anywhere."""
+    try:
+        hits = page.evaluate(NO_REW_JS)
+    except Exception as e:
+        check(f"UI gate {view}: no REW control or text (BUG-113)", False, f"{type(e).__name__}: {str(e)[:120]}"); return [f"{view}: REW scan error"]
+    check(f"UI gate {view}: no REW control or text (BUG-113)", not hits, " | ".join(hits[:5]))
+    return [] if not hits else [f"{view}: REW {hits[:3]}"]
+
+
 def check_controls(page, view, specs, check, sizes=None):
     """Run `specs` at each viewport in `sizes` (default GATE_SIZES), then restore 1440×900. → problems (also via `check`)."""
     probs = []
@@ -140,7 +160,7 @@ def _check_controls_once(page, view, specs, check):
                 probs.append(f"{view}: {name} {detail[:160]}")
         except Exception as e:
             probs.append(f"{view}: {name} error {type(e).__name__}"); check(f"UI gate {view}: {name}", False, f"{type(e).__name__}: {str(e)[:120]}")
-    return probs + check_raw_codes(page, view, check)
+    return probs + check_raw_codes(page, view, check) + check_no_rew(page, view, check)
 
 
 def shoot(page, label, view, restore=(1440, 900)):
