@@ -116,6 +116,7 @@ Owner of this file: the project manager. It is the plan of record; `status.md` t
 | D-063 levels in dB SPL, target, venue profiles, mic-vs-mic | US-015, US-016, US-017, US-028, US-029 | M1/M6 |
 | D-064 operator overrides | US-018 | M2 (off the critical path) |
 | D-065 default setup without a speaker setup | US-025 | M1/M4 |
+| D-066 published on GitHub Pages, self-contained, offline | US-030 | owner-requested, worker-live on lane/pages |
 
 Rule: every new owner decision gets its story in the same step it is recorded (see `status.md`). Process decisions (commits, team roster, test-session rules) have no story and are listed above for completeness.
 
@@ -128,11 +129,11 @@ Rule: every new owner decision gets its story in the same step it is recorded (s
 | Per-setup profiles (US-019, BUG-079/081) | the design part (BUG-081 presets; per D-065 a black-box default, no refusal) with M4; the safety-policy part (section 17) off the critical path | |
 | D-064 operator overrides (US-018) | off the critical path; interleaved as needed | |
 | T4-W tap harness | before S3 if the WebAudio path needs it for the supervised Verify | |
-| GitHub repo and push | done (private repo, main pushed) | going public: the owner's scan decision and the licence |
+| GitHub repo and push | done: the repo is PUBLIC under GPL-3.0 (main pushed as it is, with history) | every push is public from now on |
 
 ## Open owner decisions
 
-1. GitHub: the repo exists and is private (github.com/ela2342/einmessen), main is pushed. Going public waits on the owner's scan decision (author name/e-mail, team-protocol paths, rig facts; BUG-079 rest incl. the owner's mic sensitivity value; the README BUG-093 warning) and the licence choice.
+1. GitHub: the repo is public under GPL-3.0 (github.com/ela2342/einmessen), published as it is with its history; every push is public from now on.
 2. S2 and S3 timing, and that she is available for them (S3: a supervised Verify, REW operated by her, and her second mic for the mic-vs-mic run).
 3. D-064: the override scope.
 4. D-015 review; UX-1 to UX-5; US-013 priority; where bug reports go.

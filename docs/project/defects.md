@@ -1309,6 +1309,8 @@ Critical and high defects block DoD.
 
 **Ruling (team-lead):** `cal.js` is not clean: its silent fallback default mic gain (used when the header has none) is a default that assumes her equipment (the architect's ruling). After the morning worker-engine removes the silent default: no header gain means ask the user or refuse. The sim output label stays until the section 19.4 profile work and the owner's answer.
 
+**Noted (paused by the freeze):** the sim device labels show a rig-specific virtual-device name in product code (the BUG-079 class); for now the QE crops the README hero screenshot to hide it.
+
 ## BUG-080: Session telemetry silently switches off at the server's 32 MiB file cap (2026-12-24)
 
 **Severity:** medium
@@ -1627,6 +1629,8 @@ Critical and high defects block DoD.
 **AE spec (engine-spec v1.110 to v1.113):** S_nom -18 -> -26.99 dBFS (reproduces REW's convention exactly; sigma = +1 confirmed; her room now reads about 38 dB(A)). Verification: steady pink at about 70 dB, REW A-weighted Leq over 10 s against einmessen's LAeq over 10 s: |delta| <= 0.5 dB verified; a repeat 10 dB quieter within 0.3. Gain rule (v1.110): S_nom shifts 1:1 with the header AGain; AGain != 18 is display only; no AGain means no SPL unless the user enters the gain. BS-1 (v1.111): (b)_eff = min(-25 - tightening, dBFS(hard stop - 4)), about 91 dB SPL (-34.4 dBFS) for the room profile, tighten only. E-93 recheck (v1.113): the earlier "mic reads low" came from this constant error.
 
 **Acceptance (AE, 2026-12-25; sim/unit, no owner needed, before the next live session):** (a) for a UMIK header (synthetic Sens Factor, AGain 18) the derived dBFS-at-94 equals REW's formula (-30 + 3.0103 + Sens Factor) within 0.001 dB; (b) every SPL readout uses the same offset: the SLM (LAS/LAF/Leq/LCpeak), the RTA bands, the room-noise figure and the ladder's room dB(A); checked against one synthetic signal, all within 0.1 dB of each other. **Live verification (one owner step, 2 minutes):** steady pink (the REW generator or Main L) at about 70 dB; REW's SPL meter A-weighted Leq over 10 s against einmessen's LAeq over the same 10 s; |delta| <= 0.5 dB closes BUG-101 and sets splVerified; a repeat 10 dB quieter must agree within 0.3 dB; if a delta of about 3 dB remains, it is the REW dBFS convention: the AE adjusts by exactly 3.01 dB and re-checks.
+
+**Rule change (AE, E-80 v1.116/v1.117; replaces the gain rule of v1.110 "no AGain: no SPL unless the user enters the gain"):** no AGain in the header: assume 18 dB as REW does, with a visible note 'gain-assumed-18'; an unreadable AGain: 'unsupported-gain'; no sensitivity: 'no-sensitivity'. **Acceptance addition:** her real calibration file gives -28.3677 dBFS at 94 dB SPL, within 0.001 dB. Parked (proposal, not built): a mic-gain entry field on the calibration card (the engine keeps `MicCal.userGainDb` internally; no UI uses it).
 
 ## BUG-102: The ladder freezes at the second program; errors are swallowed instead of surfaced with their real reason (2026-12-25)
 
