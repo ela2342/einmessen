@@ -38,6 +38,7 @@ her words, dated.
   P1–P3, design and export. Allowed meanwhile: defect fixes (named by her: BUG-101, BUG-102, BUG-098 SPL on the gauge, BUG-100 the visible weighting switch), the timer removals, loopback mode, the D-064 overrides
   ('level-cap', 'black-box-cap'), and anything she asks for herself (GitHub Pages and offline: D-066; the 5 Hz SPL
   readout; the SPL comparison rig).
+- **She is the operator; don't build defences against her** (2026-12-25: "I will not randomly do things with the PA without aligning with you. Stop overcomplicating this. You have done enough damage this way."). Values she provides about her own rig (e.g. local/output-profiles.json) are trusted; no extra range checks, confirmations or displays around them. Safety work targets agent automation and product defects, not the owner's own deliberate configuration. The engine's own hard caps, ramps, watchdog and gate stay: they guard against product defects, not against her.
 - **Universal, not her rig** (2026-12-22: "einmessen is supposed to be universal, independent of concrete setup.").
   Her rig is only the test profile.
 - **Fix the tool, not her setup** (D-060/D-062, 2026-12-24: "If you're building something that only works in an
@@ -48,6 +49,7 @@ her words, dated.
 - **Commit often, without waiting for her** (2026-12-22: "Keep committing. This is how you roll back if you break
   something by accident."). In this repo the CM may fast-forward main and push without asking her each time (2026-12-24:
   "Merge as you see fit"); 2026-12-25: "Just go ahead and ship."
+- **She only tests main** (2026-12-25: "unless there's a good reason, I don't ever want to test anything but main."). Her live page, Pages, rehearsals and UI gates run on main commits only; no preview builds of unlanded lanes. A test mode or feature she should see lands on main first.
 - **Keep building while she's away**: freeze a ready live build in its own worktree and keep working.
 - **The test, branch and review rules** (commit first; one branch per worker; workers test, the CM orchestrates;
   proportional tests; full tiers only in CI or on her request; CI as the report; one review on the final hash; reviewers

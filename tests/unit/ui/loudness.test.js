@@ -12,8 +12,8 @@ test('relative mode without a sensitivity value, or when the mic check flags the
   assert.match(LOUDNESS_TEXT.relativeHint, /^Measuring relative to the room\./);
 });
 test('SPL mode: default 75, max = venue 85 − 4 dB while unchecked; checked → 85; the stored target is clamped', () => {
-  assert.deepEqual(loudnessState({ micCal: CAL }), { mode: 'spl', targetDb: 75, maxDb: 81, chip: '≈ from your cal file · not checked yet' });
-  assert.equal(loudnessState({ micCal: { ...CAL, splVerified: { method: 'rew' } } }).maxDb, 85);
+  assert.deepEqual(loudnessState({ micCal: CAL }), { mode: 'spl', targetDb: 75, maxDb: 81, chip: '≈ from your cal file' });
+  assert.equal(loudnessState({ micCal: { ...CAL, splVerified: { method: 'calibrator' } } }).maxDb, 85);
   assert.equal(loudnessState({ micCal: CAL, setup: { loudnessTargetSplDb: 90 } }).targetDb, 81);
   assert.equal(ladderTargetLabel(loudnessState({ micCal: CAL })), 'to ≈ 75 dB SPL (or the safe limit)');
   assert.equal(parseLoudness('78', 81), 78); assert.equal(parseLoudness('95', 81), 81); assert.equal(parseLoudness('', 81), null); assert.equal(parseLoudness('x', 81), null);

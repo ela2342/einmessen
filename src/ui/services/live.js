@@ -3,6 +3,9 @@
 // Sound-level figures (ux-spec §10.2.1): L_S (slow, 1 s exponential), Leq since reset (energy mean), peak since reset.
 
 const SLOW_TAU_S = 1;
+/** Every SLM weighting × time combination the dock can show; all run at once on the live pipeline. */
+export const SLM_COMBOS = Object.freeze([['A', 'S'], ['A', 'F'], ['C', 'S'], ['C', 'F'], ['Z', 'S'], ['Z', 'F']]);
+const PEAK_KEY = 'AS';
 
 /** SPL figure labels for a weighting/time setting; the peak is always C-weighted (LCpeak, ux-spec §10.2.1/§12.2). */
 export function splLabels({ weighting = 'A', time = 'S' } = {}) {
@@ -47,24 +50,38 @@ export function subscribeLive(adapter, cb, { now = () => Date.now(), weighting =
     let prog = { rta: null, slm: null };   // §13.2 programme layers (emit only while a programme input is open)
     let meter = null;   // BUG-021: the mic meter's RMS from the same live pipeline as the dock (Z, Fast)
     const emit = () => cb({ slm, rta, meter, programme: prog.rta || prog.slm || prog.diff ? prog : null, source: 'engine' });
-    const offS = live.subscribe({ layer: 'slm', weighting, timeWeighting: time }, (e) => {
-      if (e.lcpeakDbfs !== null && e.lcpeakDbfs !== undefined && e.lcpeakDbfs >= -1) clipAt = e.at ?? now();
-      peak = e.lcpeakDbfs ?? peak;
-      slm = { ls: e.levelDbfs, leq: e.leqDbfs, peak, since, clipAt, splOffsetDb: e.splOffsetDb ?? null, weighting: e.weighting, timeWeighting: e.timeWeighting,
-        // E-80 (display only): dB SPL from the cal file; status 'provisional' | 'verified' | null (dBFS only)
-        splStatus: e.splStatus ?? null, spl: e.spl ?? null, splWarnings: Array.isArray(e.splWarnings) ? e.splWarnings : [],
-        leq10sDbfs: e.leq10sDbfs ?? null, leq10sPartial: e.leq10sPartial ?? null, leqT: e.leqT ?? null };   // rolling Leq_T (DIN 15905-5 preset)
-      emit();
-    });
+    // BUG-100 follow-up: every weighting × time combination runs all the time on the one pipeline, like a real sound level
+    // meter, so switching A/C/Z or Slow/Fast is instant: no new pipeline, no "—" or "relative" flash while the mic cal is
+    // re-sent, no Slow figure ramping up from scratch, and LAeq / LCpeak keep accumulating since the last reset
+    let sel = `${weighting}${time}`;
+    const lastBy = new Map();
+    const toSlm = (e) => ({ ls: e.levelDbfs, leq: e.leqDbfs, peak, since, clipAt, splOffsetDb: e.splOffsetDb ?? null, weighting: e.weighting, timeWeighting: e.timeWeighting,
+      // E-80 (display only): dB SPL from the cal file; status 'provisional' | 'verified' | null (dBFS only)
+      splStatus: e.splStatus ?? null, spl: e.spl ?? null, splWarnings: Array.isArray(e.splWarnings) ? e.splWarnings : [],
+      leq10sDbfs: e.leq10sDbfs ?? null, leq10sPartial: e.leq10sPartial ?? null, leqT: e.leqT ?? null });   // rolling Leq_T (DIN 15905-5 preset)
+    const offSs = SLM_COMBOS.map(([w, t]) => live.subscribe({ layer: 'slm', weighting: w, timeWeighting: t }, (e) => {
+      const k = `${w}${t}`;
+      if (k === PEAK_KEY) {   // LCpeak and the clip LED don't depend on the weighting: one source for them
+        if (e.lcpeakDbfs !== null && e.lcpeakDbfs !== undefined && e.lcpeakDbfs >= -1) clipAt = e.at ?? now();
+        peak = e.lcpeakDbfs ?? peak;
+      }
+      // BUG-021: the mic meter's RMS (Z, Fast) comes from the same pipeline as the dock
+      if (k === 'ZF') meter = { rmsDbfs: e.levelDbfs, peakDbfs: Number.isFinite(e.peakRecentDbfs) ? e.peakRecentDbfs : null, at: Date.now() };   // receipt time (e.at is engine time in s)
+      lastBy.set(k, e);
+      if (k === sel) slm = toSlm(e);
+      if (k === sel || k === 'ZF') emit();
+    }));
+    const offS = () => { for (const f of offSs) f(); };
     // the live RTA arrives already calibrated when a cal is set (calibrated + micCalSha): plot as source 'live', never applyCal
     const offR = live.subscribe({ layer: 'rta', bands: 3, weighting: 'Z', averaging: 'S', peakHold: true }, (e) => { rta = e; emit(); });
     const offPR = safeSub(live, { layer: 'programme-rta', channel: 'sum', bands: 3, weighting: 'Z', averaging: 'S' }, (e) => { prog = { ...prog, rta: e }; emit(); });
     const offPS = safeSub(live, { layer: 'programme-slm', timeWeighting: 'F' }, (e) => { prog = { ...prog, slm: e }; emit(); });
     // §13.2 / D-039: mic − programme (power ratio of long-averaged spectra, τ 15 s) — analysis only, never a measurement
     const offPD = safeSub(live, { layer: 'programme-diff', tauS: 15 }, (e) => { prog = { ...prog, diff: e }; emit(); });
-    const offM = live.subscribe({ layer: 'slm', weighting: 'Z', timeWeighting: 'F' }, (e) => { meter = { rmsDbfs: e.levelDbfs, peakDbfs: Number.isFinite(e.peakRecentDbfs) ? e.peakRecentDbfs : null, at: Date.now() }; emit(); });   // receipt time (e.at is engine time in s)
     return {
-      unsubscribe: () => { offS(); offR(); offM(); offPR(); offPS(); offPD(); },
+      unsubscribe: () => { offS(); offR(); offPR(); offPS(); offPD(); },
+      /** Switch the shown weighting/time at once, from the already running meter (BUG-100 follow-up). */
+      select: ({ weighting: w = 'A', time: t = 'S' } = {}) => { sel = `${w}${t}`; const e = lastBy.get(sel); slm = e ? toSlm(e) : null; emit(); },
       reset: () => { live.reset('slm'); live.reset('rta'); since = now(); peak = null; return null; },   // the dock reset also clears the RTA peak hold
       clearClip: () => { clipAt = null; if (slm) slm = { ...slm, clipAt }; emit(); },
       setMicCal: (c) => live.setMicCal && live.setMicCal(c),

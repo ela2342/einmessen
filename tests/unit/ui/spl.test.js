@@ -15,17 +15,19 @@ test('no cal: dBFS only, badge "relative — no SPL calibration"', () => {
 test('provisional (cal file): ≈ dB(A) primary, dBFS kept as secondary, honest badge', () => {
   const r = splReading(slm({ splStatus: 'provisional', spl: { levelDb: 78.4, leqDb: 77.0, lcpeakDb: 99.8 } }), 'ls', { weighting: 'A' });
   assert.deepEqual([r.value, r.unit, r.approx, r.dbfs, r.dbfsUnit], [78.4, '≈ dB(A)', true, -41.6, 'dBFS(A)']);
-  assert.equal(r.badge.text, '≈ dB SPL (from the cal file, not yet verified)');
+  assert.equal(r.badge.text, '≈ dB SPL (from the cal file)');
   assert.equal(r.badge.tip, 'term.spl-estimate');
   const p = splReading(slm({ splStatus: 'provisional', spl: { levelDb: 78.4, leqDb: 77, lcpeakDb: 99.8 } }), 'peak', { weighting: 'A' });
   assert.equal(p.unit, '≈ dB(C)', 'LCpeak is always C-weighted');
 });
 
-test('verified: no ≈, badge names the method and date', () => {
+test('calibrator-checked: no ≈, badge names the calibrator and date; no REW wording anywhere (ux-spec v1.159)', () => {
   const s = slm({ splStatus: 'verified', spl: { levelDb: 80.1, leqDb: 79, lcpeakDb: 101 } });
-  const r = splReading(s, 'leq', { weighting: 'C', verified: { method: 'rew', sigma: 1, createdAt: '2026-12-23T20:00:00Z' } });
+  const r = splReading(s, 'leq', { weighting: 'C', verified: { method: 'calibrator', kDb: 113, createdAt: '2026-12-23T20:00:00Z' } });
   assert.deepEqual([r.value, r.unit, r.approx], [79, 'dB(C)', false]);
-  assert.equal(r.badge.text, 'dB SPL (verified against REW, ±1 dB) · 2026-12-23');
+  assert.equal(r.badge.text, 'dB SPL (calibrator, 94 dB @ 1 kHz) · 2026-12-23');
+  assert.equal(splBadge('provisional').text, '≈ dB SPL (from the cal file)');
+  assert.ok(!/REW|verified/.test(splBadge('provisional-gain', null, { gainDb: 12 }).value), 'the provisional-gain value line says "checked with a calibrator"');
   assert.equal(splBadge('verified', { method: 'calibrator', kDb: 1.2, createdAt: '2026-12-24', note: '114 dB @ 1 kHz' }).text, 'dB SPL (calibrator, 114 dB @ 1 kHz) · 2026-12-24');
 });
 
@@ -39,32 +41,17 @@ test('SPL warnings: engine texts, sentence-cased', () => {
     ["The mic's gain setting is not in the device label.", 'x']);
 });
 
-test('SPL verification logic (§10.2.1): pass / sign flip / deviation; second round ≥ 5 dB lower; record validates', async () => {
+test('calibrator check record (§10.2.1 v1.159): validates; method calibrator, kDb and note', async () => {
   const V = await import('../../../src/ui/state/splverify.js');
-  const sf = -1.378;   // the UMIK-1 fixture's Sens Factor
-  assert.equal(V.rewVerdict({ einDb: 80.3, rewDb: 80.0, sigma: 1, sensFactorDb: sf }).kind, 'pass');
-  const flip = V.rewVerdict({ einDb: 82.75, rewDb: 80.0, sigma: 1, sensFactorDb: sf });   // Δ = +2.75 ≈ −2σ·sf (spec: "Δ ≈ +2.8")
-  assert.deepEqual([flip.kind, flip.sigma], ['flip', -1]);
-  assert.ok(Math.abs(V.einForSigma(82.75, { provisionalSigma: 1, sigma: -1, sensFactorDb: sf }) - 79.994) < 0.01, 'the flipped σ explains Δ');
-  assert.equal(V.rewVerdict({ einDb: 77.25, rewDb: 80.0, sigma: 1, sensFactorDb: sf }).kind, 'deviation', 'the other direction is not a sign error');
-  assert.equal(V.rewVerdict({ einDb: 84, rewDb: 80, sigma: 1, sensFactorDb: sf }).kind, 'deviation');
-  assert.match(V.rewVerdictText({ kind: 'pass', delta: 0.2 }), /^✓ verified \(Δ \+0\.2 dB\)$/);
-  assert.match(V.rewVerdictText({ kind: 'deviation', delta: -4 }), /^Deviation −4\.0 dB — please report it/);
-  assert.equal(V.secondRoundLevelOk(-35, -40), true); assert.equal(V.secondRoundLevelOk(-35, -38), false);
+  assert.equal(V.rewVerdict, undefined, 'the REW comparison is gone');
   const micCal = { serial: '7161942', sha256: 'a'.repeat(64) };
-  const rec = V.buildSplVerification({ micCal, input: { label: 'Umik-1  Gain: 18dB', channel: 0 }, micGainDb: 18, method: 'rew', sigma: -1, id: 'v1', now: new Date('2026-12-23T21:00:00Z') });
-  assert.deepEqual([rec.method, rec.sigma, rec.calSha256, rec.inputChannel, rec.createdAt], ['rew', -1, 'a'.repeat(64), 0, '2026-12-23T21:00:00.000Z']);
-  assert.throws(() => V.buildSplVerification({ micCal: { serial: null, sha256: 'nothex' }, input: { label: 'x', channel: 0 }, method: 'rew', sigma: 1, id: 'v' }), /invalid SPL verification/);
-  const cal = V.buildSplVerification({ micCal, input: { label: 'x', channel: 1 }, method: 'calibrator', kDb: 113.2, id: 'v2', note: '94 dB @ 1 kHz' });
-  assert.equal(cal.kDb, 113.2); assert.equal(cal.note, '94 dB @ 1 kHz');
+  const cal = V.buildSplVerification({ micCal, input: { label: 'x', channel: 1 }, kDb: 113.2, id: 'v2', note: '94 dB @ 1 kHz', now: new Date('2026-12-23T21:00:00Z') });
+  assert.deepEqual([cal.method, cal.kDb, cal.note, cal.calSha256, cal.inputChannel, cal.createdAt], ['calibrator', 113.2, '94 dB @ 1 kHz', 'a'.repeat(64), 1, '2026-12-23T21:00:00.000Z']);
+  assert.throws(() => V.buildSplVerification({ micCal: { serial: null, sha256: 'nothex' }, input: { label: 'x', channel: 0 }, kDb: 1, id: 'v' }), /invalid SPL verification/);
 });
 
-test('SPL verification (AE additions): linearity 0.3 dB between rounds; calibrator tone frequency and stability', async () => {
+test('calibrator check (AE): tone frequency and stability', async () => {
   const V = await import('../../../src/ui/state/splverify.js');
-  assert.deepEqual(V.linearityCheck(0.2, -0.05).ok, true);
-  const bad = V.linearityCheck(0.4, -0.2);
-  assert.equal(bad.ok, false); assert.ok(Math.abs(bad.d - 0.6) < 1e-9);
-  assert.match(V.linearityText(0.6), /^The two checks differ by 0\.6 dB \(more than 0\.3 dB\)\. Most likely the two 10 s readings/);
   const f = [200, 250, 315, 400, 500, 630, 800, 1000, 1250];
   assert.equal(V.calibratorToneHz(f, [-90, -90, -90, -90, -90, -90, -60, -20, -55]), 1000);
   assert.equal(V.calibratorToneHz(f, [-90, -25, -60, -90, -90, -90, -90, -90, -90]), 250);
@@ -80,7 +67,7 @@ test('DIN 15905-5 preset (§10.2.1): limits only against verified SPL; margin, w
     spl: { levelDb: 90, leqDb: 90, lcpeakDb: lcpeak, leqT: { 30: { db: laeq30, partial } } } });
   const prov = dinLimitLines(slm('provisional', 92.6, 120));
   assert.deepEqual(prov.map((l) => l.state), ['needs-spl', 'needs-spl']);
-  assert.equal(prov[0].text, '≤ 99 dB(A) LAeq,30 · limits need verified SPL');
+  assert.equal(prov[0].text, '≤ 99 dB(A) LAeq,30 · limits need a calibrated SPL');
   const ok = dinLimitLines(slm('verified', 92.6, 120));
   assert.equal(ok[0].text, '≤ 99 dB(A) LAeq,30 · LAeq,30 −6.4 dB to limit'); assert.equal(ok[0].state, 'ok');
   assert.equal(dinLimitLines(slm('verified', 97.5, 120))[0].state, 'warn');
@@ -89,4 +76,17 @@ test('DIN 15905-5 preset (§10.2.1): limits only against verified SPL; margin, w
   assert.equal(dinLimitLines(slm('verified', 90, 120, true))[0].partial, true);
   const r = splReading(slm('provisional', 92.6, 120), 'leq30', { weighting: 'A' });
   assert.deepEqual([r.value, r.unit, r.dbfs], [92.6, '≈ dB(A)', -40]);
+});
+
+test('ux-spec v1.159: a record from the removed REW flow is not honoured (≈ from the cal file); a calibrator record is', async () => {
+  const { honouredCal } = await import('../../../src/ui/state/splverify.js');
+  const { loudnessState } = await import('../../../src/ui/state/loudness.js');
+  const base = { id: 'c', sha256: 'a'.repeat(64), sensFactorDb: -1.4 };
+  const rew = { ...base, splVerified: { method: 'rew', sigma: 1, createdAt: '2026-12-23' } };
+  const cal = { ...base, splVerified: { method: 'calibrator', kDb: 113, createdAt: '2026-12-24' } };
+  assert.equal(honouredCal(rew).splVerified, undefined);
+  assert.equal(rew.splVerified.method, 'rew', 'the stored record itself is left as it is');
+  assert.equal(honouredCal(cal), cal); assert.equal(honouredCal(null), null);
+  assert.equal(loudnessState({ micCal: rew }).chip, '≈ from your cal file');
+  assert.equal(loudnessState({ micCal: cal }).chip, 'checked with a calibrator');
 });

@@ -26,6 +26,8 @@ export async function createEngineBridge(eng, kind, opts = {}) {
   let info = null;
   return {
     kind: a.kind,
+    /** QE loopback mode: { room, outputs, unmodelled } (the simulated room behind the WebAudio adapter), else null. */
+    get loopback() { return a.loopback ?? null; },
     policyReasons: reasons,
     unlockFileIgnored: !!unlockFileIgnored,   // D-058: local/safety-unlock.json exists but is ignored (strict only)
     governor: {

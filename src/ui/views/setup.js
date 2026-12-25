@@ -1,5 +1,6 @@
 // Step 1 — Setup (ux-spec §1.4): devices, speakers & routing, mic & calibration, safety & level, room noise.
 import { html } from '../html.js';
+import { policyLabel } from '../state/selectors.js';   // never 'owner unlock' for the loopback test policy
 import { sourceLine } from '../sourceline.js';   // ux-spec §3.9.1/§3.9.2
 import { genTip } from '../tips-gen.js';
 import { useState, useEffect, useMemo, useRef } from 'preact/hooks';
@@ -11,6 +12,7 @@ import { LevelControl } from '../components/output.js';
 import { LoudnessControl } from '../components/loudness.js';   // D-063 §10.2.1a
 import { StartButton } from '../components/safety.js';
 import { setupStatus, deviceProblems, channelProblems, readyToMeasure, chClass, agoText, allowedRatesText } from '../state/selectors.js';
+import { honouredCal } from '../state/splverify.js';
 import { num, ms as fmtMs, int, hhmm, dbfs } from '../format.js';
 import { effective } from '../services/level.js';
 import { DURATION } from '../services/audio.js';
@@ -207,7 +209,7 @@ function MicSection({ status }) {
   useEffect(() => { engine().then((e) => setEngineOk(!!(e && e.parseMicCal))); }, []);
   useEffect(() => {
     const id = session.setup.micCalId;
-    if (id && (!cal || cal.id !== id) && services.db) services.db.micCals.get(id).then((c) => c && store.set((s) => ({ ...s, micCal: c })));
+    if (id && (!cal || cal.id !== id) && services.db) services.db.micCals.get(id).then((c) => c && store.set((s) => ({ ...s, micCal: honouredCal(c) })));
   }, [session.setup.micCalId]);
   const load = async (f) => {
     setErr(null);
@@ -274,7 +276,7 @@ function SafetySection({ status }) {
         : html`<${Button} kind="primary" tip="ctl.safety-check" disabled=${a.status !== 'open' ? 'Open audio first.' : false}
           onClick=${() => setUi({ dialog: { kind: 'safety' } })} testid="run-safety-check">Run safety check…</${Button}>`}
       ${a.status === 'open' ? html`<${Button} kind="quiet small" tip="ctl.close-audio" onClick=${() => services.audio.closeAudio()} testid="close-audio-safety">Close audio</${Button}>` : null}
-      <span class="dim small" data-tip="term.hard-cap" tabindex="0">Hard cap <span class="num">${num(a.governor.capDbfs, 0)}</span> dBFS RMS per channel · ${a.governor.policy === 'strict' ? 'strict' : 'owner unlock'} (not editable in the app)</span>
+      <span class="dim small" data-tip="term.hard-cap" tabindex="0">Hard cap <span class="num">${num(a.governor.capDbfs, 0)}</span> dBFS RMS per channel · ${policyLabel(a.governor.policy)} (not editable in the app)</span>
       ${a.unlockFileIgnored ? html`<div class="warn small" role="status" data-tip="term.hard-cap" tabindex="0" data-testid="unlock-ignored">! A safety-unlock file (local/safety-unlock.json) is present, but einmessen ignores it: no file can loosen the safety limits. Delete it to remove this note.</div>` : null}
     </div>
     ${!a.governor.armed && a.armError ? html`<${Msg} kind="error" text=${a.armError} fix="Then run the safety check again." />` : null}
@@ -326,7 +328,7 @@ function NoiseSection({ status }) {
         : html`<${Button} tip="ctl.room-noise" disabled=${services.roomNoise ? services.roomNoise.blockReason() || false : "The measurement engine didn't load. Reload the page (Shift+Reload); if it stays, the banner above says why."}
             onClick=${() => services.roomNoise.record()} testid="record-noise">${rn ? 'Record room noise again (10 s, silent)' : 'Record room noise (10 s, silent)'}</${Button}>`}
       ${rn ? html`<span data-tip="term.room-noise" tabindex="0" data-tip-value=${sourceLine('roomNoise', { value: Number.isFinite(rn.dbaFs) ? `${num(rn.dbaFs, 1)} dBFS(A)` : `${num(rn.dbfsRms, 1)} dBFS RMS` })}>Room noise ${rn.spl && Number.isFinite(rn.dbaFs) ? html`<span class="num" data-testid="noise-spl">${num(rn.spl.dbA, 0)}</span><span class="unit" data-tip=${genTip('unit', `${rn.spl.status === 'verified' ? '' : '≈ '}dB(A)`)}> ${rn.spl.status === 'verified' ? '' : '≈ '}dB(A)</span>
-        <span class="dim small" data-tip=${rn.spl.status === 'verified' ? 'term.db-spl' : 'term.spl-estimate'} tabindex="0">${rn.spl.status === 'verified' ? '(verified)' : '(from the cal file, not yet verified)'}</span> · <span class="num">${num(rn.dbaFs, 1)}</span><span class="unit" data-tip=${genTip('unit', 'dBFS(A)')}> dBFS(A)</span> `
+        <span class="dim small" data-tip=${rn.spl.status === 'verified' ? 'term.db-spl' : 'term.spl-estimate'} tabindex="0">${rn.spl.status === 'verified' ? '(calibrator-checked)' : '(from the cal file)'}</span> · <span class="num">${num(rn.dbaFs, 1)}</span><span class="unit" data-tip=${genTip('unit', 'dBFS(A)')}> dBFS(A)</span> `
         : Number.isFinite(rn.dbaFs) ? html`<span class="num" data-testid="noise-dba">${num(rn.dbaFs, 1)}</span><span class="unit" data-tip=${genTip('unit', 'dBFS(A)')}> dBFS(A)</span> <span class="dim small" data-tip="term.db-rel" tabindex="0">(relative, no SPL calibration)</span> `
         : html`<span class="num">${num(rn.dbfsRms, 1)}</span><span class="unit"> dBFS RMS</span> `}<span class="dim small" data-testid="noise-age">· ${hhmm(rn.at)} (${agoText(rn.at)})</span></span>` : rec?.phase === 'recording' ? null : html`<span class="dim small">No output; records the mic only.</span>`}
     </div>
@@ -383,7 +385,7 @@ function SetupInspector() {
     <${KV} k="Auto gain" v=${yesNo(st.autoGainControl)} tip="term.input-processing" value=${info ? sourceLine('inputProcessing') : undefined} />
     <${KV} k="Track channels" v=${st.channelCount ?? '—'} tip="term.input-processing" value=${info ? sourceLine('inputProcessing', { value: st.channelCount != null ? `${st.channelCount} channel${st.channelCount === 1 ? '' : 's'}` : null }) : undefined} />
     <div class="section-title">Safety</div>
-    <${KV} k="Policy" v=${a.governor.policy === 'strict' ? 'strict' : 'owner unlock'} tip="term.hard-cap" />
+    <${KV} k="Policy" v=${policyLabel(a.governor.policy)} tip="term.hard-cap" />
     <${KV} k="Cap" v=${`${num(a.governor.capDbfs, 1)} dBFS`} tip="term.hard-cap" />
     <${KV} k="Output enabled" v=${a.governor.armed ? 'yes ✓' : 'no'} tip="ctl.safety-check" />
     <${KV} k="Audio path" v=${a.adapterKind === 'mock' ? 'UI mock (no sound)' : a.adapterKind} tip="status.engine" value=${sourceLine('audioPath', { value: a.adapterKind })} />`;

@@ -21,7 +21,7 @@ const PTS = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000].map((f) 
 
 test('cal file with AGain: no note; without a sensitivity value: the no-sensitivity note (term.sensitivity)', () => {
   const withGain = parseMicCal(`"Sens Factor =-1.378dB, AGain =18dB, SERNO: X"\n${PTS}\n`, 'x.txt');
-  assert.deepEqual(calNotes(withGain, splCalibration(withGain)), []);
+  assert.deepEqual(calNotes(withGain, splCalibration(withGain, { input: { label: 'Mic Gain: 18dB', channel: 0 } })), [], 'gain stated and checkable: no note');
   const noSens = parseMicCal(`"SERNO: Y"\n${PTS}\n`, 'y.txt');
   assert.deepEqual(calNotes(noSens, splCalibration(noSens)).map((n) => [n.code, n.tip]), [['no-sensitivity', 'term.sensitivity']]);
   assert.deepEqual(calNotes(null, null), []);
@@ -52,4 +52,17 @@ test('ux-spec v1.154/1.155: provisional-gain badge names the cal gain; mic-gain-
   const t = L.ladderAbortText({ code: 'checks-stalled', channel: 0, message: 'stopped' }, () => 'Main L').text;
   assert.match(t, /while Main L played, so the sound was stopped/);
   assert.doesNotMatch(t, /no result for —/);
+});
+
+test('ux-spec v1.158: gain notes never contradict: assumed-18 alone; mic-gain-unknown as an info only with a stated cal gain', async () => {
+  const { SPL_WARNINGS_AS_NOTES } = await import('../../../src/ui/state/spl.js');
+  const micCal = parseMicCal(readFileSync(new URL('../../fixtures/mic/7161942.txt', import.meta.url), 'utf8'), '7161942.txt');
+  const noLabelGain = splCalibration(micCal, { input: { label: 'Sim mic', channel: 0 } });
+  assert.ok(noLabelGain.warnings.includes('mic-gain-unknown'), 'fixture: the engine warns');
+  assert.deepEqual(calNotes(micCal, noLabelGain).map((n) => n.code), ['gain-assumed-18'], 'no second, contradicting gain note');
+  const withGain = parseMicCal(`"Sens Factor =-1.378dB, AGain =18dB, SERNO: X"\n${PTS}\n`, 'x.txt');
+  const n = calNotes(withGain, splCalibration(withGain, { input: { label: 'Sim mic', channel: 0 } }));
+  assert.deepEqual(n.map((x) => [x.code, x.tip]), [['mic-gain-unknown', 'term.mic-gain']]);
+  assert.match(n[0].text, /^ⓘ Your mic doesn't report its gain setting, so einmessen can't check it against the 18 dB/);
+  assert.ok(SPL_WARNINGS_AS_NOTES.includes('mic-gain-unknown'), 'never shown as a ! warning line');
 });

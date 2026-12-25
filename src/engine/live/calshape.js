@@ -29,10 +29,17 @@ export function calShapePowerFactors(micCal, n, fs) {
   return K;
 }
 
+/** E-61c (v1.119, BUG-103): the block hop is at most 0.1 s, a power of two (4096 at 44.1/48 kHz, 8192 at 96 kHz). */
+export const calShapeHop = (fs) => 2 ** Math.floor(Math.log2(0.1 * fs));
+
 /**
  * Streaming linear-phase FIR of G (frequency sampling, L = 16384 taps at 44.1/48 kHz, 32768 at 96 kHz; Tukey-tapered so the bin
- * values are exact), applied by overlap-save. Latency ≈ L/2 + one hop (display only). process(x) → the filtered samples
- * available so far (same total count as fed, delayed). Accuracy vs G on the 1/6-oct grid: see tests (±0.2 dB, AE).
+ * values are exact), applied by overlap-save on M = 2L with a SHORT hop (E-61c): every H = calShapeHop(fs) new samples the
+ * latest M input samples are transformed and the newest H outputs (all valid, H ≤ M − L + 1) are released. The SLM's
+ * exponential therefore advances every ≤ 0.1 s (was 16385 samples = 0.34 s), and the latency is L/2 + H ≈ 0.26 s at 48 kHz
+ * (was ≈ 0.51 s). The output is the same exact linear convolution as before (zero history), only released in shorter
+ * blocks. process(x) → the filtered samples available so far (same total count as fed, delayed). Accuracy vs G on the
+ * 1/6-oct grid: see tests (±0.2 dB, AE).
  */
 export class CalShapeFilter {
   constructor(micCal, fs) {
@@ -49,11 +56,13 @@ export class CalShapeFilter {
       const a = Math.abs(j), w = a > half - taper ? 0.5 * (1 + Math.cos(Math.PI * (a - (half - taper)) / taper)) : 1;
       kern[j + half] = imp[(j + M) % M] * w;
     }
-    this.L = L; this.M = M; this.H = M - L + 1;                           // hop (new samples per block)
+    this.L = L; this.M = M; this.H = Math.min(calShapeHop(fs), M - L + 1);   // hop (new samples per block), E-61c
     this.K = rfft(kern, M);
-    this.buf = new Float64Array(M); this.fill = L - 1;                    // the first L − 1 history samples are zeros
+    this.buf = new Float64Array(M); this.fill = M - this.H;                // the history before the first sample is zeros
     this.out = [];
   }
+  /** Latency of the released output in samples: the kernel's centre (L/2) plus at most one hop of buffering. */
+  get latencySamples() { return this.L / 2 + this.H; }
   /** Feed samples, get the filtered samples that became available (delayed by L/2 + buffering). */
   process(x) {
     const res = [];
@@ -63,8 +72,8 @@ export class CalShapeFilter {
         const X = rfft(this.buf, this.M), re = new Float64Array(X.re.length), im = new Float64Array(X.im.length);
         for (let k = 0; k < re.length; k++) { re[k] = X.re[k] * this.K.re[k] - X.im[k] * this.K.im[k]; im[k] = X.re[k] * this.K.im[k] + X.im[k] * this.K.re[k]; }
         const y = irfft(re, im, this.M);
-        res.push(y.subarray(this.L - 1));                               // the valid part (H samples)
-        this.buf.copyWithin(0, this.M - (this.L - 1)); this.fill = this.L - 1;
+        res.push(y.subarray(this.M - this.H));                          // the newest H outputs (valid: M − H ≥ L − 1)
+        this.buf.copyWithin(0, this.H); this.fill = this.M - this.H;    // slide the window by one hop
       }
     }
     if (!res.length) return new Float64Array(0);
