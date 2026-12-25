@@ -1725,3 +1725,5 @@ Critical and high defects block DoD.
 
 **Fix:** a pending-abort hook before the first await, plus a test.
 
+**Scope (change manager, after the AD):** the live tree (`~/hacks/einmessen-live`, :8765) is at `4ae5c87` (moved by the team-lead at about 13:05 local for the owner's mic-only SPL measurement with the SPL fix), not `5eeccc8` as first written. The AD says the defect predates the BUG-102 guard, so `4ae5c87` is likely affected, and `5eeccc8` probably too. The owner knows and is not using the ladder on that build.
+
