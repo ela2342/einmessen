@@ -418,6 +418,9 @@ test('E-v1.129 (ux-spec v1.175): lag spread null from the engine (blocks too wea
   assert.equal(L({ lagSpreadSamples: 0.25, lagPerBlockSamples: [0, 3] }), 0.25);
   assert.equal(L({ lagPerBlockSamples: [1, -0.5, 2] }), 2.5, 'older takes without the field: computed as before');
   assert.equal(L({}), null);
+  assert.equal(L({ lagPerBlockSamples: Float32Array.from([NaN, 1.5, NaN, 0.5]) }), 1, 'NaN blocks (untimeable) are skipped');
+  assert.equal(L({ lagPerBlockSamples: Float32Array.from([NaN, 1.5]) }), null, 'one timed block → no spread, never 0');
+  assert.equal(L({ lagPerBlockSamples: Float32Array.from([NaN, NaN]) }), null, 'none timed → —, never −Infinity');
   const { sourceLine } = await import('../../../src/ui/sourceline.js');
   assert.match(sourceLine('lagSpread', { value: '—' }), /too little signal to time on its own/);
 });

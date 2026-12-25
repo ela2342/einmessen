@@ -102,11 +102,12 @@ export function summarize(m) {
  */
 export function lagSpread(ch) {
   if (ch && Object.hasOwn(ch, 'lagSpreadSamples')) return Number.isFinite(ch.lagSpreadSamples) ? ch.lagSpreadSamples : null;
-  const l = ch.lagPerBlockSamples;
+  const l = ch && ch.lagPerBlockSamples;
   if (!l || !l.length) return null;
-  let lo = Infinity, hi = -Infinity;
-  for (const v of l) { if (v < lo) lo = v; if (v > hi) hi = v; }
-  return hi - lo;
+  // E-37a v1.129: untimeable blocks are NaN; fewer than 2 timed blocks → no spread (never −Infinity or a fake 0)
+  let lo = Infinity, hi = -Infinity, n = 0;
+  for (const v of l) { if (!Number.isFinite(v)) continue; n++; if (v < lo) lo = v; if (v > hi) hi = v; }
+  return n >= 2 ? hi - lo : null;
 }
 
 /** One-line likely cause for a poor run (ux-spec §1.5). */

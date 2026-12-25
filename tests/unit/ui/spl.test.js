@@ -44,7 +44,7 @@ test('SPL warnings: engine texts, sentence-cased', () => {
 test('calibrator check record (§10.2.1 v1.159): validates; method calibrator, kDb and note', async () => {
   const V = await import('../../../src/ui/state/splverify.js');
   assert.equal(V.rewVerdict, undefined, 'the REW comparison is gone');
-  const micCal = { serial: '7161942', sha256: 'a'.repeat(64) };
+  const micCal = { serial: '0000001', sha256: 'a'.repeat(64) };
   const cal = V.buildSplVerification({ micCal, input: { label: 'x', channel: 1 }, kDb: 113.2, id: 'v2', note: '94 dB @ 1 kHz', now: new Date('2026-12-23T21:00:00Z') });
   assert.deepEqual([cal.method, cal.kDb, cal.note, cal.calSha256, cal.inputChannel, cal.createdAt], ['calibrator', 113.2, '94 dB @ 1 kHz', 'a'.repeat(64), 1, '2026-12-23T21:00:00.000Z']);
   assert.throws(() => V.buildSplVerification({ micCal: { serial: null, sha256: 'nothex' }, input: { label: 'x', channel: 0 }, kDb: 1, id: 'v' }), /invalid SPL verification/);

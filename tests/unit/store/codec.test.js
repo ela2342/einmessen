@@ -42,7 +42,7 @@ function fixture() {
   };
   return {
     session, measurements: [meas('M1', 20), meas('M2', 30)], designs: [design],
-    micCals: [{ id: 'C1', name: 'UMIK-1', serial: '7161942', sensFactorDb: -1.37, f: f64(600, 40), db: f64(600, 41), filename: '7161942.txt', text: '"Sens Factor =-1.37dB"', sha256: 'x' }],
+    micCals: [{ id: 'C1', name: 'Example Mic', serial: '0000001', sensFactorDb: -1.37, f: f64(600, 40), db: f64(600, 41), filename: 'example-mic.txt', text: '"Sens Factor =-1.37dB"', sha256: 'x' }],
     profiles: [{ id: 'R1', name: 'Tops roll-off', f: f32(100, 50), db: f32(100, 51), sourceDesignId: 'D1' }],
   };
 }
