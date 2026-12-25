@@ -57,7 +57,6 @@ function contextFor(st) {
 const SPL_DEFAULT = { weighting: 'A', time: 'S' };
 export const SLM_STALE_S = 2;   // ux-spec v1.157: no live reading for this long → the SLM is stale
 const hhmmss = (ms) => { const d = new Date(ms), p = (n) => String(n).padStart(2, '0'); return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; };
-const W_NEXT = Object.freeze({ A: 'C', C: 'Z', Z: 'A' });   // BUG-100: the strip's unit button cycles the weighting
 
 /** BUG-021: the mic meters (Setup, Measure, run monitor) read the same live pipeline as the dock. */
 const liveMeterListeners = new Set();
@@ -137,15 +136,15 @@ function SplBlock({ live, size, notes = [], gainDb = null, micGainDb = null }) {
     <button type="button" class="spl-big num" data-tip="ctl.spl-slot" data-tip-value=${big !== null && big !== undefined ? `${num(big, 2)} ${R.unit}${R.spl && Number.isFinite(R.dbfs) ? ` (${num(R.dbfs, 1)} ${R.dbfsUnit})` : ''}` : 'no value yet'}
       onClick=${() => setSlot(slots[(slots.indexOf(slot) + 1) % slots.length])} data-testid="spl-big">${open && big !== null && big !== undefined ? num(big, 1) : '—'}</button>
     ${size === 'strip'
-      // BUG-100 (ux-spec v1.139): no room in the strip: the unit line is the button and cycles the weighting A → C → Z
-      ? html`<button type="button" class="spl-unit" data-tip="term.weighting" data-tip-value=${`Weighting ${wNow}: click for ${W_NEXT[wNow]} (cycles A → C → Z)`}
-          onClick=${() => setSpl({ weighting: W_NEXT[wNow] })} data-testid="spl-unit"><${UnitParts} spl=${spl} reading=${R} /></button>`
-      : html`<button type="button" class="spl-unit" data-tip="ctl.spl-unit" aria-expanded=${menu} onClick=${() => setMenu(!menu)} data-testid="spl-unit"><${UnitParts} spl=${spl} reading=${R} /></button>
-        <div class="spl-choices small" data-testid="spl-choices">
-          <div class="segmented" role="group" aria-label="Frequency weighting">${['A', 'C', 'Z'].map((w) => html`<button type="button" key=${w} aria-pressed=${wNow === w} data-tip="term.weighting" data-testid=${`spl-weighting-${w}`} onClick=${() => setSpl({ weighting: w })}>${w}</button>`)}</div>
-          <div class="segmented" role="group" aria-label="Time weighting">${[['S', 'Slow'], ['F', 'Fast']].map(([t, l]) => html`<button type="button" key=${t} aria-pressed=${tNow === t} data-tip="term.time-weighting" data-testid=${`spl-time-${t}`} onClick=${() => setSpl({ time: t })}>${l}</button>`)}</div>
-        </div>`}
-    ${R.spl ? html`<div class="spl-cal small" data-testid="spl-cal" data-state=${R.badge.state}>
+      // BUG-100 follow-up (QE, owner's laptop ≈1440×780 → strip): the strip shows the same A·C·Z and Slow·Fast switches;
+      // the unit line is plain text there, and it carries the calibration badge (no room for the badge line)
+      ? html`<span class="spl-unit plain" data-tip=${R.spl ? R.badge.tip : 'ctl.spl-unit'} data-tip-value=${R.spl ? R.badge.text : undefined} tabindex="0" data-testid="spl-unit"><${UnitParts} spl=${spl} reading=${R} /></span>`
+      : html`<button type="button" class="spl-unit" data-tip="ctl.spl-unit" aria-expanded=${menu} onClick=${() => setMenu(!menu)} data-testid="spl-unit"><${UnitParts} spl=${spl} reading=${R} /></button>`}
+    <div class="spl-choices small" data-testid="spl-choices">
+      <div class="segmented" role="group" aria-label="Frequency weighting">${['A', 'C', 'Z'].map((w) => html`<button type="button" key=${w} aria-pressed=${wNow === w} data-tip="term.weighting" data-testid=${`spl-weighting-${w}`} onClick=${() => setSpl({ weighting: w })}>${w}</button>`)}</div>
+      <div class="segmented" role="group" aria-label="Time weighting">${[['S', 'Slow'], ['F', 'Fast']].map(([t, l]) => html`<button type="button" key=${t} aria-pressed=${tNow === t} data-tip="term.time-weighting" data-testid=${`spl-time-${t}`} onClick=${() => setSpl({ time: t })}>${l}</button>`)}</div>
+    </div>
+    ${R.spl && size !== 'strip' ? html`<div class="spl-cal small" data-testid="spl-cal" data-state=${R.badge.state}>
       <span class=${R.badge.state === 'verified' ? 'ok' : 'dim'} data-tip=${R.badge.tip} data-tip-value=${R.badge.value} tabindex="0" data-testid="spl-badge">${R.badge.text}</span>
       ${open && Number.isFinite(R.dbfs) ? html`<span class="dim num" data-tip="term.dbfs-rms" tabindex="0" data-testid="spl-dbfs"> · ${num(R.dbfs, 1)} ${R.dbfsUnit}</span>` : null}
       ${R.badge.state === 'provisional' && size !== 'strip' ? html` <${Button} kind="quiet small" tip="ctl.spl-verify" testid="spl-verify-open" onClick=${() => setUi({ dialog: { kind: 'spl-verify', method: 'rew' } })}>Verify against REW…</${Button}>
@@ -532,7 +531,7 @@ export function Dock() {
             disabled=${adapterKind === 'off' ? 'Audio is off. Reload the page with ?audio=sim (simulated room) or ?audio=live (real devices) to enable it.' : adapterKind === 'engine-error' ? 'The measurement engine failed to load: reload with the cache cleared.' : false}
             onClick=${() => { location.hash = '#/setup'; }}>Open audio</${Button}></div>`}</div>
         ${ctx ? html`<div class="context-lane"><${PlotStack} panels=${panels} xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${!!(ctx && ctx.live)} heading="Context lane" /></div>` : null}
-      </div>` : html`<div class="live-lane strip dim small">${open ? html`Strip size: the spectrum is hidden. <kbd>\\</kbd> or ▔ shows it.` : 'Audio not open — SPL and spectrum appear here.'}</div>`}
+      </div>` : html`<div class="live-lane strip dim small" data-testid="dock-strip-hint" title=${open ? "Strip size: the spectrum is hidden. \\ or ▔ shows it." : "Audio not open — SPL and spectrum appear here."}>${open ? html`Strip size: the spectrum is hidden. <kbd>\\</kbd> or ▔ shows it.` : 'Audio not open — SPL and spectrum appear here.'}</div>`}
     </div>
   </section>`;
 }
