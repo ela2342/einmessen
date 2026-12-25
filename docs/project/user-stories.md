@@ -972,14 +972,19 @@ Owner (2026-12-25, after her first live measurements, verbatim): "when I suggest
 **Roadmap:** after the hotfix lane and engine-bb / BUG-095. Owners: the AE (spec), worker-engine (engine), worker-ui (the view, about 2 to 3 days, reusing the live TF view), the UX specialist (texts and layout)
 **Scope:** a continuous multi-output measurement replaces the Hadamard blocks. The method is the one the AE picks from the measured comparison of (a) a sliding Hadamard, (b) non-repeating noise with exact least squares and (c) circularly time-shifted copies of one sequence. No new stops, warnings or thresholds: the existing safety rules (caps, ramp, watchdog, gate, STOP) apply unchanged.
 
-**Acceptance criteria:**
-- [ ] The take runs until she presses Stop; each output's magnitude and coherence update about 50 times a second on screen (30 when the page is busy); phase on `P`, as in the live TF
-- [ ] The honest limit is stated on screen: each update looks at the last few seconds, so a change in the room takes that long to show fully (the exact window follows from the AE's chosen method)
+**Acceptance criteria:** (the method is (c), shifted copies of one sequence; engine-spec v1.136 section 14, E-100 to E-109, `lane/spec` `3c07074`; the figures are E-109: sim, 3 outputs, 48 kHz, loop L = 131 072, bands 40-200 / 200-2k / 2k-16k Hz)
+- [ ] The take runs until she presses Stop; a fresh result arrives about 47 times a second (every 21 ms); each output's magnitude and coherence update on screen about 50 times a second (30 when the page is busy); phase on `P`, as in the live TF
+- [ ] The honest limit is stated on screen: each update looks at the last few seconds (a loop of about 2.7 s; 5 to 6 s with many speakers), so a change in the room takes that long to show fully
 - [ ] Layout at 1440x780: one plot with all outputs in their colours, and under it a thin coherence strip per output (0 to 1); where coherence is low the curve fades (blank below 0.5, fully drawn from 0.9); hover shows the value and where it comes from
 - [ ] A plain-words explanation of coherence for a smart 18-year-old (D-054): how much of what the mic hears at that frequency really comes from this speaker's test signal; the room's echoes of the speaker do not lower it; it rises as the take runs longer or the room gets quieter
-- [ ] The mic meter and per-output numbers stay in the right column; after Stop, the full analysis replaces the live curves in one step; the design pipeline is unchanged
-- [ ] Drift is handled as the live analysis does today; the separation of the outputs is checked in the sim against an independent reference (the AE's measured comparison names the numbers)
-- [ ] No new stops, warnings or thresholds; nothing in the take ends it except Stop or the existing safety layers
+- [ ] The mic meter and per-output numbers stay in the right column; after Stop, the full analysis replaces the live curves in one step; the design pipeline is unchanged; no new stops, warnings or thresholds
+- [ ] E-109.1: crosstalk and own error at most -65 dB at reverb 0.5 s; crosstalk at most -55 dB at reverb 0.8 s
+- [ ] E-109.2: drift of 20 and 100 ppm over a 30 s take: error at most -40 dB at 2 to 16 kHz and at most -55 dB below 2 kHz
+- [ ] E-109.3: room noise 10 dB below the speakers, 10 s take: error at most -12 dB, and the reported SNR matches the measured error within 3 dB per third octave
+- [ ] E-109.4: a -6 dB step on one output shows in the newest result within 3.7 s; the other outputs move by at most 0.1 dB
+- [ ] E-109.5: one result per hop with no gaps over 10 minutes; CPU at most 40 % of one core in node
+- [ ] E-109.6: a 30 minute open-ended take with no automatic end; STOP fades out within T_stop
+- [ ] E-109.7: the distortion property shows at -40 +- 6 dB in the other slots, with coherence unaffected
 - [ ] The chosen method is validated on real recordings from normal rigs, including hers, not only in the sim (L-P25)
 
 **DoD:**
