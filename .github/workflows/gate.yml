@@ -76,7 +76,10 @@ jobs:
           app=$(git -C ../app rev-parse --short HEAD); har=$(git rev-parse --short HEAD)
           echo "=== app $app · harness $har · $MODE"
           case "$MODE" in
-            loopback) export E2E_AUDIO=loopback E2E_ROOM=living-room-noisy; files="tests/e2e/rehearsal_page.py tests/e2e/rehearsal_page_s2.py" ;;
+            # the default room: with the neutral (protection-less = black-box) fixture the owner-like 'living-room-noisy'
+            # stops at the black-box checks (−46 dB coupling under −72 dBFS pink: hf-only-unverified / sub identity, in the sim
+            # too); the owner-like room stays in the QE's local gate with the private, described fixture
+            loopback) export E2E_AUDIO=loopback E2E_ROOM=default; files="tests/e2e/rehearsal_page.py tests/e2e/rehearsal_page_s2.py" ;;
             layout)   files="tests/e2e/slm_layout.py" ;;
             *)        files="tests/e2e/rehearsal_page.py tests/e2e/rehearsal_page_s2.py" ;;
           esac
