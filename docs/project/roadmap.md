@@ -118,6 +118,7 @@ Owner of this file: the project manager. It is the plan of record; `status.md` t
 | D-065 default setup without a speaker setup | US-025 | M1/M4 |
 | D-066 published on GitHub Pages, self-contained, offline | US-030 | owner-requested, worker-live on lane/pages |
 | D-068 device choice is universal; the BlackHole/16-channel lock is removed (reverses D-026) | US-019, US-025 | BUG-112, worker-engine after engine-fix |
+| D-070 continuous multi-output measurement replaces the Hadamard blocks (owner: "Whenever AE comes back, build the recommendation.") | US-032 | after the hotfix lane and engine-bb / BUG-095; AE, worker-engine, worker-ui |
 
 Rule: every new owner decision gets its story in the same step it is recorded (see `status.md`). Process decisions (commits, team roster, test-session rules) have no story and are listed above for completeness.
 
