@@ -24,7 +24,7 @@ US-001 to US-005 were selected by the owner (D-010).
 - [x] SNR and coherence per frequency, derived from the block-to-block variation (verified: QE sweep 2026-12-23: tests/sim/coherence-qe.test.js, coherence gamma^2 vs truth-based S/(S+sigma^2) on 2 channels, white noise 6 dB below the mic, 63 Hz-12.5 kHz: deviation <= 0.005 (tolerance 0.05), noise-free gamma^2 > 0.999; SNR earlier (S5a, S6). Note: with noise only 3 dB below the mic RMS analyse() refuses with 'no signal at the microphone')
 - [x] P0 (D-040): the engine delivers interim results during a run: the per-output stimulus spectrum, the mic input for the live RTA, and progressively (per block, as soon as the Hadamard separation is possible) the separated per-driver transfer functions; interim results never disturb the recording or the final result (details with the UX specialist) (verified: QE sweep 2026-12-23: monitor_checks, block events arrive during the run (0-3-6-9 cells), delta finite at blocks >= 2; sweep_us002, the stimulus spectrum per output, the mic RTA and the TF plot are drawn during the run)
 - [ ] Safety: hard-coded strict limit (D-007/D-033: pink/multi-noise only, per channel: strict cap -35 dBFS RMS until the D-056/E-90 implementation lands and the AD review passes, then -20 dBFS RMS (peak <= level + 14.1, absolute -5.9; above -35 only with a fresh D-018 chain attestation); no UI, URL, console or file path raises it, D-058), fades on start/stop, emergency stop (built, verification open: verified in Node/sim (safety-attacks 15 tests, safety-live-page, stimulus-provenance, Esc stop 12-53 ms in E2E); real WebAudio gate/fades open (T4-W))
-- [ ] D-050: every level increase einmessen plays (the level ladder, the verify ladder and any later level change) rises gradually, at most 6 dB per 10 s (0.6 dB/s), preferably as a smooth ramp; enforced in the engine (the governor), not only in the UI; the -50 to -35 dBFS ladder therefore takes at least 25 s of rising level; the AE specifies the exact form (ramp vs small steps, mic plausibility checks and abort criteria while rising); the live ladder over the speakers waits for it
+- [ ] D-050: every level increase einmessen plays (the level ladder, the verify ladder and any later level change) rises gradually, at most 6 dB per 10 s (0.6 dB/s), preferably as a smooth ramp; enforced in the engine (the governor), not only in the UI; the -50 to -35 dBFS ladder therefore takes at least 25 s of rising level; the AE specifies the exact form (ramp vs small steps, mic plausibility checks and abort criteria while rising); the live ladder over the speakers waits for it **Amended (owner, 2026-12-25, after her first live measurements): the slow ramp is for the initial level finding only; after a confirmed ladder, measurements, verify and the live transfer function start at their level with the normal fade, without the strictRamp preamble ("That slow ramp is fine for the initial level finding. It is not needed for the measurement.").**
 - [x] Pure DSP functions are separate from WebAudio I/O and testable in Node (verified: all engine tests import src/engine in Node)
 - [ ] Audio-adapter interface with a WebAudio implementation and a simulated-room implementation (development and E2E without hardware) (built, verification open: sim adapter verified (E2E passes 1-5); WebAudio needs T4-W)
 - [x] Simulation tests with known truth (delays, drift, filtering, noise) pass (verified: tests/sim/engine-acceptance.test.js, 19 tests)
@@ -949,6 +949,43 @@ Owner (2026-12-25, on the explanation of BUG-106): "Ok, this is a good explanati
 - [ ] Both variants, with the SLM rig on the same input, agree with their references: the IEC Z with the independent IEC reference, the wide-band Z with REW's Z within 0.5 dB on the rig data
 - [ ] The choice does not change any safety limit (all limits stay in dBFS) and is remembered like the other display choices
 - [ ] Texts explain, for a smart 18-year-old, why the two readings differ (energy below 10 Hz) and what each one is for
+
+**DoD:**
+- [ ] Code written
+- [ ] Statically validated (lint, types, syntax)
+- [ ] Tested (unit, integration, E2E per project), by the branch owner on a clean detached checkout of a committed hash (`tests/test_hash.sh`), the report naming the hash; before main the branch merges main and that exact hash is tested again; the change manager only checks the report and fast-forwards main (`--ff-only`); workers commit and merge main into their own lane themselves, in their own worktree only; tests in proportion to the change (docs-only: none; a small code change: static plus the touched area's tests; full tiers only for engine/safety lanes and owner builds; the worker names what was run, the reviewer checks the fit; full tiers run asynchronously in CI or on the owner's request, never as a merge gate; a green CI run on a pushed lane hash counts as that lane's test report; reviewers run no tests: they check the evidence on that hash and name missing tests; fixing failures from a full run: iterate on each fix with only that one test, then one final full pass)
+- [ ] Deployed and verified: not applicable (deploy-verify disabled)
+
+## US-032: Continuous multi-output measurement with a live per-output transfer function and coherence view
+
+**As** an audio engineer measuring several speakers at once,
+**I want** all outputs measured continuously, with each output's frequency response and coherence updating live on screen until I press Stop,
+**so that** I watch the measurement settle and stop when it looks good, instead of waiting for fixed blocks.
+
+Owner (2026-12-25, after her first live measurements, verbatim): "when I suggested the multiple speakers at the same time measurement, and the convolution with a known signal to isolate the speakers, I had a continuous model in mind, not a block based model. You built something else."; "All in all, I would have expected a more dynamic measurement update."; "Why not with a 60Hz refresh rate?". **Decision (owner, going to bed, 2026-12-25):** "Whenever AE comes back, build the recommendation."
+
+**Status:** selected (owner decision D-070; the method is the AE's recommendation from the measured comparison; no further yes is needed for the chosen method)
+**Depends on:** US-001 (the measurement engine), US-007 / US-024 (the live transfer function), the hotfix lane and the engine-bb and BUG-095 work (the build starts after them)
+**Blocks:** none
+**Decisions:** D-070 (to be written in decisions.md by the team lead); D-006 (her decorrelated-noise idea; the team had turned it into periodic Hadamard blocks)
+**Links:** the AE's note (the measured comparison); the UX's live-view design (ux-spec, to follow); BUG-095
+**Roadmap:** after the hotfix lane and engine-bb / BUG-095. Owners: the AE (spec), worker-engine (engine), worker-ui (the view, about 2 to 3 days, reusing the live TF view), the UX specialist (texts and layout)
+**Scope:** a continuous multi-output measurement replaces the Hadamard blocks. The method is the one the AE picks from the measured comparison of (a) a sliding Hadamard, (b) non-repeating noise with exact least squares and (c) circularly time-shifted copies of one sequence. No new stops, warnings or thresholds: the existing safety rules (caps, ramp, watchdog, gate, STOP) apply unchanged.
+
+**Acceptance criteria:** (the method is (c), shifted copies of one sequence; engine-spec v1.136 section 14, E-100 to E-109, `lane/spec` `3c07074`; the figures are E-109: sim, 3 outputs, 48 kHz, loop L = 131 072, bands 40-200 / 200-2k / 2k-16k Hz)
+- [ ] The take runs until she presses `Finish take` or STOP, with no timer and no automatic end; a fresh result arrives about 47 times a second (every 21 ms); each output's magnitude and coherence update on screen about 50 times a second (30 when the page is busy); phase on `P`, as in the live TF
+- [ ] The honest limit is stated on screen: a change shows within one loop (1.4 s with 1 speaker, 2.7 s with 2 to 3, 5.5 s with 4 to 6, 11 s with 7); two curves per output: the averaged one (settles over about three averaging times, about 16 s at the default with 2 to 3 speakers; the averaging length is selectable) and, faint behind it, the newest window alone; until two loops have run the coherence strips read `collecting`
+- [ ] Layout at 1440x780: one plot with all outputs in their colours, and under it a thin coherence strip per output (0 to 1); where coherence is low the curve fades (blank below 0.5, fully drawn from 0.9); hover shows the value and where it comes from
+- [ ] A plain-words explanation of coherence for a smart 18-year-old (D-054): how much of what the mic hears at that frequency really comes from this speaker's test signal; the room's echoes of the speaker do not lower it; it rises as the take runs longer or the room gets quieter
+- [ ] The mic meter and per-output numbers stay in the right column; after Stop, the full analysis replaces the live curves in one step; the design pipeline is unchanged; no new stops, warnings or thresholds
+- [ ] E-109.1: crosstalk and own error at most -65 dB at reverb 0.5 s; crosstalk at most -55 dB at reverb 0.8 s
+- [ ] E-109.2: drift of 20 and 100 ppm over a 30 s take: error at most -40 dB at 2 to 16 kHz and at most -55 dB below 2 kHz
+- [ ] E-109.3: room noise 10 dB below the speakers, 10 s take: error at most -12 dB, and the reported SNR matches the measured error within 3 dB per third octave
+- [ ] E-109.4: a -6 dB step on one output shows in the newest result within 3.7 s; the other outputs move by at most 0.1 dB
+- [ ] E-109.5: one result per hop with no gaps over 10 minutes; CPU at most 40 % of one core in node
+- [ ] E-109.6: a 30 minute open-ended take with no automatic end; STOP fades out within T_stop
+- [ ] E-109.7: the distortion property shows at -40 +- 6 dB in the other slots, with coherence unaffected
+- [ ] The chosen method is validated on real recordings from normal rigs, including hers, not only in the sim (L-P25)
 
 **DoD:**
 - [ ] Code written
