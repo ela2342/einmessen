@@ -14,7 +14,7 @@ export const LOUDNESS_TEXT = Object.freeze({
   below: 'einmessen raises the level slowly until the speaker reaches this at the mic, or until a safety limit stops it.',
   relative: 'Measurement loudness: 30 dB above the room noise',
   relativeHint: 'Measuring relative to the room. For real loudness numbers, add a calibration file with a sensitivity value, or calibrate this mic against a calibrated one.',
-  chipUnchecked: '≈ from your cal file · not checked yet',
+  chipUnchecked: '≈ from your cal file',
   venueTip: 'With an unchecked calibration, einmessen keeps a safety margin: it aims and stops 4 dB lower.',
   louderUnavailable: (reason) => `Louder venues aren't available yet: ${reason}.`,
 });
@@ -30,7 +30,7 @@ export function loudnessState({ micCal = null, micCheck = null, setup = {}, venu
   const checked = !!micCal.splVerified;
   const maxDb = (VENUES[venue] || VENUES.room).maxDb - (checked ? 0 : UNCHECKED_MARGIN_DB);
   const want = Number.isFinite(setup.loudnessTargetSplDb) ? setup.loudnessTargetSplDb : LOUDNESS_DEFAULT_SPL;
-  const chip = checked ? `checked with ${micCal.splVerified.method === 'calibrator' ? 'a calibrator' : 'REW'}` : LOUDNESS_TEXT.chipUnchecked;
+  const chip = checked ? 'checked with a calibrator' : LOUDNESS_TEXT.chipUnchecked;
   return { mode: 'spl', targetDb: Math.min(want, maxDb), maxDb, chip };
 }
 

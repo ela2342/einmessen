@@ -69,8 +69,8 @@ export function onLiveSlm(fn) { liveSlmListeners.add(fn); return () => liveSlmLi
 function UnitParts({ spl, reading }) {
   const w = spl.weighting || 'A', slow = (spl.time || 'S') !== 'F';
   const time = html`<span data-tip="term.time-weighting">${slow ? 'Slow' : 'Fast'}</span>`;
-  // E-80: with a cal file the unit is ≈ dB(A) (estimated) or dB(A) (verified); without one it stays relative dBFS
-  if (reading && reading.spl) return html`<span data-tip=${genTip('unit', reading.unit)}>${reading.unit}</span> · ${time}`;
+  // E-80: with a cal file the unit is ≈ dB(A) (estimated) or dB(A) · … · calibrator-checked; without one it stays relative dBFS
+  if (reading && reading.spl) return html`<span data-tip=${genTip('unit', reading.unit)}>${reading.unit}</span> · ${time}${reading.approx ? '' : html` · <span data-tip="term.db-spl">calibrator-checked</span>`}`;
   return html`<span data-tip=${genTip('unit', `dBFS(${w})`)}>dBFS(${w})</span> · ${time} · <span data-tip="term.db-rel">relative</span>`;
 }
 
@@ -147,8 +147,7 @@ function SplBlock({ live, size, notes = [], gainDb = null, micGainDb = null }) {
     ${R.spl && size !== 'strip' ? html`<div class="spl-cal small" data-testid="spl-cal" data-state=${R.badge.state}>
       <span class=${R.badge.state === 'verified' ? 'ok' : 'dim'} data-tip=${R.badge.tip} data-tip-value=${R.badge.value} tabindex="0" data-testid="spl-badge">${R.badge.text}</span>
       ${open && Number.isFinite(R.dbfs) ? html`<span class="dim num" data-tip="term.dbfs-rms" tabindex="0" data-testid="spl-dbfs"> · ${num(R.dbfs, 1)} ${R.dbfsUnit}</span>` : null}
-      ${R.badge.state === 'provisional' && size !== 'strip' ? html` <${Button} kind="quiet small" tip="ctl.spl-verify" testid="spl-verify-open" onClick=${() => setUi({ dialog: { kind: 'spl-verify', method: 'rew' } })}>Verify against REW…</${Button}>
-        <${Button} kind="quiet small" tip="ctl.spl-verify" testid="spl-calibrate-open" onClick=${() => setUi({ dialog: { kind: 'spl-verify', method: 'calibrator' } })}>Calibrate…</${Button}>` : null}
+      ${R.badge.state === 'provisional' && size !== 'strip' ? html` <${Button} kind="quiet small" tip="ctl.spl-verify" testid="spl-calibrate-open" onClick=${() => setUi({ dialog: { kind: 'spl-verify', method: 'calibrator' } })}>Calibrate…</${Button}>` : null}
     </div>` : null}
     ${notes.length && size !== 'strip' ? html`<div class="spl-notes small dim" data-testid="spl-cal-notes">${notes.map((n) => html`<div key=${n.code} data-code=${n.code} data-tip=${n.tip} data-tip-value=${n.value} tabindex="0">${n.text}</div>`)}</div>` : null}
     ${warnCodes.length ? html`<div class="spl-warn small warn" data-testid="spl-warnings">${splWarningLines(warnCodes, splTexts, { micGainDb, calGainDb: gainDb }).map((t, i) => html`<div key=${t} data-tip=${splWarningTip(warnCodes[i])} data-tip-value=${`! ${t}`} tabindex="0">! ${t}</div>`)}</div>` : null}
@@ -490,7 +489,7 @@ export function Dock() {
           <div class="dash-panel"><div class="tile-title diff-head">${diffMode
               ? html`<span data-tip="term.rta-diff" tabindex="0" data-testid="dash-diff-title">Mic − programme</span> <span class="dim small">· ≥ <span data-tip=${genTip('oct', '1/6 oct')}>1/6 oct</span> · ${tau} s avg · <span data-tip="term.db">dB</span></span>`
               : look === 'colour'
-                ? html`<span data-tip="term.live-lane" tabindex="0" data-testid="dash-spectrum-title">Live spectrum</span> <span class="dim small">· <span data-tip=${genTip('oct', '1/24 oct')}>1/24 oct</span> · <span data-tip="term.time-weighting">Fast</span> · ${splAxis ? html`<span data-tip="term.spl-estimate" tabindex="0" data-testid="dash-spectrum-spl">${splAxis.status === 'verified' ? 'dB SPL (verified)' : '≈ dB SPL (cal file, not yet verified)'}</span>` : html`<span data-tip=${genTip('unit', 'dBFS')}>dBFS</span>`}</span>`
+                ? html`<span data-tip="term.live-lane" tabindex="0" data-testid="dash-spectrum-title">Live spectrum</span> <span class="dim small">· <span data-tip=${genTip('oct', '1/24 oct')}>1/24 oct</span> · <span data-tip="term.time-weighting">Fast</span> · ${splAxis ? html`<span data-tip="term.spl-estimate" tabindex="0" data-testid="dash-spectrum-spl">${splAxis.status === 'verified' ? 'dB SPL (calibrator-checked)' : '≈ dB SPL (from the cal file)'}</span>` : html`<span data-tip=${genTip('unit', 'dBFS')}>dBFS</span>`}</span>`
                 : html`<span data-tip="term.rta" tabindex="0">FFT RTA</span> <span class="dim small">· <span data-tip=${genTip('oct', '1/3 oct')}>1/3 oct</span> · <span data-tip="term.time-weighting">Slow</span> · <span data-tip="term.dbfs-rms">dBFS</span></span>`}
             ${!diffMode ? html`<${SpectrumLook} look=${look} onChange=${setLook} />` : null}
             <button type="button" class="chip toggle diff-chip" aria-pressed=${diffMode} data-tip="term.rta-diff" data-testid="dash-diff"
