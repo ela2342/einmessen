@@ -2103,7 +2103,7 @@ Critical and high defects block DoD.
 ## BUG-130: A described sub's ladder plays sub band only, so a main or tweeter wrongly wired to that output gets bass up to -35 dBFS before the stop (wiring gap) (2026-12-25)
 
 **Severity:** low (the AD, 2026-12-25: not a blocker; a main on the sub output is harmless at -35 dBFS; the only hazard is a bare tweeter or compression driver AND an extreme chain gain AND a skipped Identify step). Not a regression: the same on main, found in engine-bb's acceptance
-**Status:** premise found wrong, closing as invalid (to be confirmed by the team lead): the claim that a described sub gets a sub-band-only stimulus was not checked against the code; the code gives it full-band pink with a 22 Hz high-pass (the AD's own correction). The wrong-speaker stop itself is deleted (BUG-131), so there is no identity check left to have a gap
+**Status:** closed, superseded by the owner's decision (2026-12-25): the tweeter-on-a-sub-output case is no longer checked by design, because the identity stop is deleted (BUG-131). Only the AE's note stays: the human check, the Identify step. (The premise that a described sub gets a sub-band-only stimulus was also found wrong: the code gives it full-band pink with a 22 Hz high-pass.)
 **Found in:** the ladder's identity check for a described sub (engine-spec E-97/EC-1, v1.130 and v1.131)
 **Affects:** US-025 (described outputs), US-001; the protection of a tweeter or a main wired to a sub output (SAFE-2 context)
 **Found by:** the audio engineer (via team-lead); found in engine-bb's acceptance
