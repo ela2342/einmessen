@@ -28,10 +28,10 @@
 .setup-section.card + .setup-section.card { margin-top: 0; }
 .setup-section { padding: 0; }
 .setup-head { display: flex; align-items: center; gap: var(--sp-3); padding: 8px var(--sp-3); min-height: 40px; }
-.setup-toggle { display: flex; align-items: center; gap: var(--sp-2); border: 0; background: transparent; cursor: pointer; font-size: var(--fs-mid); font-weight: 600; padding: 0; }
+.setup-toggle { display: flex; align-items: center; gap: var(--sp-2); border: 0; background: transparent; cursor: pointer; font-size: var(--fs-mid); font-weight: 600; padding: 0; text-align: left; flex: 0 1 auto; min-width: 0; }   /* left-aligned when it wraps in a narrow panel; the summary gives way first */
 .setup-toggle .n { width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--border-strong); display: inline-flex; align-items: center; justify-content: center;
   font-size: var(--fs-small); color: var(--text-dim); }
-.setup-head .summary { color: var(--text-dim); font-size: var(--fs-small); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.setup-head .summary { color: var(--text-dim); font-size: var(--fs-small); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 0; }
 .setup-body { padding: 0 var(--sp-3) var(--sp-3) calc(var(--sp-3) + 28px); }
 .setup-footer { display: flex; justify-content: flex-end; align-items: center; gap: var(--sp-3); padding: var(--sp-3) 0; }
 .result-row { display: inline-flex; gap: 6px; align-items: center; }
@@ -43,7 +43,7 @@
 .cal-plot .plot-host { min-height: 120px; }
 .level-checks { display: flex; flex-direction: column; gap: 6px; margin-bottom: var(--sp-3); align-items: flex-start; }
 .lc-row { display: flex; align-items: center; gap: var(--sp-2); }
-.lc-row .chip { min-width: 40px; justify-content: center; }
+.lc-row .chip { min-width: 40px; justify-content: center; flex: none; }   /* never squeezed: a narrow panel clipped "Main L" to "ain L" */
 
 /* mic meter (ux-spec §1.5) */
 .meter-wrap { display: flex; flex-direction: column; gap: 4px; }
