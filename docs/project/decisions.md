@@ -663,3 +663,22 @@ definition difference: IEC Z ends at 10 Hz, while REW's Z with its high-pass off
 course." einmessen offers two Z variants: IEC Z (10 Hz–20 kHz, the default) and a REW-compatible wide-band Z. Every
 reading and export names its variant. A and C stay IEC. Built as US-031 (AE spec E-61d, worker-design engine,
 the UX texts, worker-ui UI); not on the critical path to her measurement build. BUG-106 closes with it.
+
+## D-070: Continuous multi-output measurement replaces the Hadamard blocks (2026-12-25)
+
+**Context:** the owner, after her first live measurements: "when I suggested the multiple speakers at the same time
+measurement, and the convolution with a known signal to isolate the speakers, I had a continuous model in mind, not a
+block based model. You built something else." D-006 credited her idea (decorrelated noise per speaker) but turned it into
+periodic Hadamard blocks. They update only once per cycle: an interim result about every 11 s, level curve only. She also
+asked "Why not with a 60Hz refresh rate?" and pointed to a dual-FFT analyser's live coherence view. The comb proposal
+(one share of the frequency bins per speaker) was rejected: every speaker must play full-band, so the crossover overlap
+is excited as in real use.
+**Decision (owner, going to bed):** "Whenever AE comes back, build the recommendation." The AE picks the method from
+measured simulations of (a) sliding Hadamard, (b) non-repeating noise per speaker solved by exact least squares against
+the known signals, and (c) circularly time-shifted copies of one periodic sequence. The criteria are separation,
+reaction time, CPU, clock drift and distortion, and the sims are committed as evidence. All speakers play full-band at the
+same time. The take runs until she stops it. Each output's TF and coherence update live (the view draws at display rate).
+There are no new stops, warnings or thresholds, and the safety layers are unchanged.
+**Impact:** the AE (an engine-spec section replacing the Hadamard method of D-006 for measurements), worker-engine (the estimator in the
+engine worker, after the hotfix and engine-bb/095), worker-ui (the live view, UX design), the QE (rehearsal of a
+stop-ended take). Story US-032.
