@@ -25,7 +25,7 @@ import { CAPTURE_CHUNK_FRAMES } from './io/gate-constants.js';
 // registration message comes on top. The ladder's check streams (ramp, step, ambient windows) start this far ahead;
 // a ladder check never needs a start sooner. Measurements keep the 0.3 s capture lead.
 export const LADDER_CAPTURE_LEAD_S = 0.6;
-import { bandPresence, identityDb, PRESENCE_WINDOW_S, IDENTITY_LOW_HZ, IDENTITY_HIGH_HZ } from './presence.js';
+import { bandPresence, identityDb, identityBounds, PRESENCE_WINDOW_S, IDENTITY_LOW_HZ, IDENTITY_HIGH_HZ } from './presence.js';
 import { rfft } from './dsp/fft.js';
 import { isVerifyReference, plausibilityRules, checkPlausibility, PLAUSIBILITY } from './verify.js';
 import { NoiseEstimator } from './roomnoise.js';
@@ -67,6 +67,18 @@ export const coherentErrDb = (z) => 20 * Math.log10(1 + 3 * Math.pow(10, -z / 20
 // (AE v1.51: room gain lifts a flat main's bass by up to ~9 dB); the top-hold margin ≥ ambient + 10 dB; a noisy room = the
 // p90 − p10 spread of 0.1 s windows of the 2 s ambient > 6 dB; the ambient = the median of its 0.5 s windows
 export const ONSET_MARGIN_DB = 6, IDENTITY_SUB_MIN_DB = 10, IDENTITY_MAIN_MAX_DB = 15, TOP_MARGIN_DB = 10, NOISY_SPREAD_DB = 6;   // AE v1.51: mains D ≤ +15 (room gain)
+// v1.125 (1), BUG-121: a sub's identity on the BOUNDS of D (an absent band counts at its detection limit): wrong only if
+// even the largest possible D is < +10, confirmed only if even the smallest is ≥ +10; in between: no verdict yet
+const subIdentityWrong = (pres) => { const b = identityBounds(pres); return b !== null && b.hi < IDENTITY_SUB_MIN_DB; };
+const subIdentityOk = (pres) => { const b = identityBounds(pres); return b !== null && b.lo >= IDENTITY_SUB_MIN_DB; };
+const identityText = (kind, pres) => {
+  if (kind !== 'sub') {                                                // never "Infinity" in a text: name the absent band
+    if (!pres.high?.present) { const v = pres.low.levelDbfs - (pres.high?.limDbfs ?? Infinity); return Number.isFinite(v) ? `C(40–120 Hz) − C(1–4 kHz) ≥ ${v.toFixed(1)} dB (1–4 kHz not detected)` : 'nothing detected at 1–4 kHz'; }
+    return `C(40–120 Hz) − C(1–4 kHz) = ${identityDb(pres).toFixed(1)} dB`;
+  }
+  const b = identityBounds(pres);
+  return b.lo === b.hi ? `C(40–120 Hz) − C(1–4 kHz) = ${b.hi.toFixed(1)} dB` : `C(40–120 Hz) − C(1–4 kHz) ≤ ${b.hi.toFixed(1)} dB (40–120 Hz not detected yet, counted at its detection limit)`;
+};
 export const LADDER_AMBIENT_E70C_S = 2, AMBIENT_WINDOW_S = 0.5, AMBIENT_SPREAD_WINDOW_S = 0.1;   // spread on 0.1 s windows: speech/music swing faster than 0.5 s
 export const EARLY_STOP_MARGIN_DB = 30, CHAIN_GAIN_TOL_DB = 3;
 export const CHAIN_WAIT_MAX_MS = 180000, CHAIN_POLL_MS = 2000;       // architect §3.1: the engine-held maximum wait, the file poll        // E-90 v1.52 ("as needed"), v1.48 (acoustic gain cross-check)
@@ -584,17 +596,19 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
         if (!joint && isPresent && pres.in.present && (lvEnd >= IDENTITY_FROM_DBFS - 1e-9 || earlyCand || targetHit || cohEarly || hearingHit)) {
           const D = identityDb(pres);
           cr.cInDb = pres.in.levelDbfs; cr.cOutDb = kind === 'sub' ? (pres.high.present ? pres.high.levelDbfs : null) : (pres.low.present ? pres.low.levelDbfs : null);
-          if (D !== null && (kind === 'sub' ? D < IDENTITY_SUB_MIN_DB : D > IDENTITY_MAIN_MAX_DB)) {
-            stopWith('unexpected-speaker', `the sound at this output doesn't match its speaker type (${kind}): C(40–120 Hz) − C(1–4 kHz) = ${D.toFixed(1)} dB`, lvEnd); break;
+          if (kind === 'sub' ? subIdentityWrong(pres) : D !== null && D > IDENTITY_MAIN_MAX_DB) {
+            stopWith('unexpected-speaker', `the sound at this output doesn't match its speaker type (${kind}): ${identityText(kind, pres)}`, lvEnd); break;
           }
-          if (D !== null) cr.identityPassed = true;
+          if (kind === 'sub' ? subIdentityOk(pres) : D !== null) cr.identityPassed = true;   // v1.125: a sub passes only on the bound
         }
         if (sbCheck) {
-          const hi = pres.high, D = identityDb(pres);
-          sb.highRun = hi?.present ? sb.highRun + 1 : 0;
+          const hi = pres.high;
+          // v1.125 (1), BUG-121: "HF present, sub band absent" is a wrong speaker only if even the sub band's detection limit
+          // stays > 10 dB below the HF level (a noisy room hides a real sub's bass longer than its faint 1–4 kHz leakage)
+          sb.highRun = hi?.present && subIdentityWrong(pres) ? sb.highRun + 1 : 0;
           const subTxt = `the sound at output ${chs[0].out + 1} doesn't match a sub (almost nothing at 40–120 Hz, but present at 1–4 kHz): a tweeter or a main on this output? Check the wiring, or describe the speaker`;
           if (sb.highRun >= PRESENCE_CONSECUTIVE && !pres.in.present) { stopWith('unexpected-speaker', subTxt, lvEnd); break; }
-          if (D !== null && D < IDENTITY_SUB_MIN_DB) { stopWith('unexpected-speaker', `the sound at this output doesn't match its speaker type (sub): C(40–120 Hz) − C(1–4 kHz) = ${D.toFixed(1)} dB`, lvEnd); break; }
+          if (pres.in.present && subIdentityWrong(pres)) { stopWith('unexpected-speaker', `the sound at this output doesn't match its speaker type (sub): ${identityText('sub', pres)}`, lvEnd); break; }
         }
         // E-97 BB-2: from the first present check on, every check: (i) M and H present and D_MH < −15 → 'hf-only-output';
         // (ii) H present with Z_H ≥ 30 and M absent (Z_M < 9 in 3 checks) → 'hf-only-output'; passed = both present, D ≥ −15.
@@ -700,7 +714,7 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
                 if (d > dG + tol || d < dG - tol) {
                   // classify: a wrong speaker type explains a bad coherent slope in the expected band
                   const Di = !joint ? identityDb(pres) : null;
-                  if (Di !== null && (kind === 'sub' ? Di < IDENTITY_SUB_MIN_DB : Di > IDENTITY_MAIN_MAX_DB)) { stopWith('unexpected-speaker', `the sound at this output doesn't match its speaker type (${kind}): C(40–120 Hz) − C(1–4 kHz) = ${Di.toFixed(1)} dB`, lv); break; }
+                  if (!joint && (kind === 'sub' ? subIdentityWrong(pres) : Di !== null && Di > IDENTITY_MAIN_MAX_DB)) { stopWith('unexpected-speaker', `the sound at this output doesn't match its speaker type (${kind}): ${identityText(kind, pres)}`, lv); break; }
                   stopWith('ladder-nonlinear', `+${dG.toFixed(1)} dB of gain gave ${d.toFixed(1)} dB of coherent level (expected ${(dG - tol).toFixed(1)}…${(dG + tol).toFixed(1)})`, lv); break;
                 }
                 cr.slopePassed = true;
