@@ -39,8 +39,6 @@ r=cs.ReadOnlyReaper()
 try: print(r.call('GetPlayState'))
 finally: r.close()" 2>&1 | tail -1)
 case "$ps" in 0) ok "REAPER transport stopped (GetPlayState 0)";; *) bad "REAPER GetPlayState = $ps (must be 0)";; esac
-# watch: must NOT be running before the team lead's go
-if pgrep -f "chain_snapshot.py --watch" >/dev/null; then note "a chain watch is running"; else ok "no chain watch running (starts on the team lead's go)"; fi
 # D-059 telemetry: the newest log and its age (records must arrive after the page reload)
 t=$(ls -t tests/live/out/telemetry-*.jsonl 2>/dev/null | head -1)
 if [ -n "$t" ]; then age=$(( $(date +%s) - $(stat -f %m "$t") )); note "newest telemetry log $(basename "$t"), last write ${age}s ago, $(wc -l < "$t" | tr -d ' ') records"

@@ -29,7 +29,8 @@ export function marginPhrase(m) {
   return v >= 0 ? `${v} dB above the room noise in its band` : `its test signal is clearly detected, but ${-v} dB below the room noise in its band`;
 }
 /** ux-spec v1.146: the engine's confirmGate (why it isn't confirmed) → 'type' | 'rise' | 'detect'. */
-export function confirmGateKind(g) {
+export function confirmGateKind(g, code = null) {
+  if (code === 'type' || code === 'rise' || code === 'detect') return code;   // the engine's stable confirmGateCode
   const t = String(g || '');
   if (/speaker type/.test(t)) return 'type';
   if (/level rise/.test(t)) return 'rise';
@@ -65,7 +66,7 @@ export function ladderAbortText(fail, nameOf = (o) => `output ${o + 1}`, { lastL
       // ux-spec v1.146: three texts by the engine's confirmGate; the margin is information only (value line), no 10 dB rule
       const cr = fail.channels?.[out] || {};
       const m = cr.marginDb;
-      const kind = confirmGateKind(cr.confirmGate);
+      const kind = confirmGateKind(cr.confirmGate, cr.confirmGateCode);
       const L = Number.isFinite(fail.levelDbfs) ? r1(fail.levelDbfs) : level;
       const head = kind === 'type' ? `✕ Not confirmed: einmessen couldn't check that ${driver} plays the expected kind of sound.`
         : kind === 'rise' ? `✕ Not confirmed: ${driver}'s signal stayed too weak to check that it rises properly with the level.`
@@ -115,7 +116,7 @@ export function ladderAbortText(fail, nameOf = (o) => `output ${o + 1}`, { lastL
     case 'aborted':
       text = '✕ Level ladder stopped. Nothing else plays; repeat it when ready.'; break;
     case 'driver-limit-unknown-gain': case 'driver-limit-below-floor': case 'level-above-driver-limit':   // SAFE-2 (architecture §3.1, ux-spec §5.6)
-      text = driverLimitText(fail.code, { driver, limitDbfs: Number.isFinite(fail.limitDbfs) ? fail.limitDbfs : Number.isFinite(fail.details?.limitDbfs) ? fail.details.limitDbfs : null, levelDbfs: lv }); break;
+      text = driverLimitText(fail.code, { driver, limitDbfs: Number.isFinite(fail.limitDbfs) ? fail.limitDbfs : Number.isFinite(fail.details?.limitDbfs) ? fail.details.limitDbfs : null, levelDbfs: lv, out: Number.isInteger(out) ? out : null }); break;
     default:
       text = `✕ Level ladder stopped on ${driver}${atLevel} (${fail.code || 'error'}). Repeat it; if it happens again, keep the session file.`;
   }
@@ -603,7 +604,7 @@ export function ladderLimitedText(ch, driver) {
   const lb = ch && ch.limitedBy;
   if (!lb || lb.code !== 'driver-limit-estimate' || !Number.isFinite(lb.limitDbfs)) return null;
   const l = (Math.floor(lb.limitDbfs * 10 + 1e-9) / 10).toFixed(1).replace('-', '−');   // a limit is shown rounded down
-  return `ⓘ ${driver} went only up to ${l} dBFS: its power limit (a quarter of its rated power, from the approved reference chain).`;
+  return `ⓘ ${driver} went only up to ${l} dBFS: its power limit (a quarter of its rated power, from your power data and this output's chain gain).`;
 }
 
 /**

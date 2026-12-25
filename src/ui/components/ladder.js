@@ -35,7 +35,7 @@ function LadderChip({ st }) {
   if (st.state === 'stale') return html`<span class="status warn" data-tip="term.ladder-stale" tabindex="0" data-testid="ladder-status" data-state="stale">↻ ${st.reason}</span>`;
   const last = store.get().session?.setup?.levelLadder?.at;   // plain summary of the last ladder (reference only, WD-1)
   return html`<span class="status none" data-tip="term.level-ladder" tabindex="0" data-testid="ladder-status" data-state="none"
-    data-tip-value=${last ? 'The ladder is valid for one audio session (and 30 min); the stored result is only a reference.' : undefined}>${last ? `— Level ladder needed for this audio session (last ok ${hhmm(last)})` : '— Level ladder not run yet'}</span>`;
+    data-tip-value=${last ? 'The ladder is valid for one audio session; the stored result is only a reference.' : undefined}>${last ? `— Level ladder needed for this audio session (last ok ${hhmm(last)})` : '— Level ladder not run yet'}</span>`;
 }
 
 /** Setup §4: start button, progress grid, result chip, abort text. */
