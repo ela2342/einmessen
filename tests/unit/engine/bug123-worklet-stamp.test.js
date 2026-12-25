@@ -47,6 +47,18 @@ for (const [name, N, k] of [['f261833: 1 quantum', 1574912, 1], ['8fef744: a bat
   });
 }
 
+test('BUG-123 (AD: limit 16): a stale run of 12 quanta (longer than the first limit 8) is still placed; the longest run is reported', async () => {
+  assert.equal(MAX_STALE_QUANTA, 16);
+  const N = 4096 + 40 * Q, start = 4096, end = 4096 + 128 * Q;
+  const lag = (f) => (f >= N && f < N + 12 * Q ? N - Q : f);
+  const two = (f) => (f >= N + 40 * Q && f < N + 42 * Q ? N + 39 * Q : lag(f));   // a later, shorter run of 2
+  const { msgs, chunks, posted } = await run({ start, end, stamp: two });
+  assert.ok(!msgs.some((m) => m.type === 'gap'), 'no gap');
+  assert.ok(assemble(start, end - start, chunks).done, 'a measurement completes');
+  const s = posted.filter((p) => p.type === 'stale-stamp');
+  assert.deepEqual(s.map((p) => [p.quanta, p.longest]), [[12, 12], [2, 12]], 'each run, and the longest so far');
+});
+
 test('BUG-123: quanta really skipped (currentFrame ahead) still reach the consumers as a gap — never repaired', async () => {
   const start = 4096, end = 4096 + 64 * Q, skipFrom = 4096 + 20 * Q;
   const P = new Proc(); P.port.postMessage = () => {};

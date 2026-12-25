@@ -17,3 +17,6 @@ export const COHERENT_TRIP_REASONS = Object.freeze(['position-much-louder', 'pos
 // hotfix 3 (live 2026-12-24, D-062): the mic rules stay active this long after a program's scheduled end + fade — the
 // longest output → mic delay searched (1.5 s, E-19 / E-70c PRESENCE_MAX_LAG_S); after it the idle mic never trips
 export const WATCHDOG_IDLE_TAIL_S = 1.5;
+// BUG-123 (capture worklet): currentFrame lagging behind the worklet's own clock for more than this many quanta in a row is
+// no stale render batch → 'clock-mismatch' (fail closed). AD: 16 = double the longest run seen in loopback (7, noisy room).
+export const MAX_STALE_QUANTA = 16;

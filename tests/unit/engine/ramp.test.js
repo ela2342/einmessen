@@ -9,7 +9,7 @@ import { SafetyGovernor, pinkProgram, pinkSetProgram, liveTfProgram, programFrom
          strictPreambleS, RAMP_FLOOR_DBFS, RAMP_RATE_DB_PER_S } from '../../../src/engine/io/adapter.js';
 import { simpleTopology } from '../../../src/engine/io/topology-guard.js';
 import { Watchdog, watchSpec } from '../../../src/engine/io/watchdog.js';
-import { runLevelLadder, ladderDurationS, plannedPreamble } from '../../../src/engine/ladder.js';
+import { runLevelLadder, ladderDurationS, plannedPreamble, LADDER_CAPTURE_LEAD_S } from '../../../src/engine/ladder.js';
 import { runMeasurement } from '../../../src/engine/measure.js';
 import { createEngineClient } from '../../../src/engine/client.js';
 import { buildPlan } from '../../../src/engine/plan.js';
@@ -240,9 +240,10 @@ test('E-70 ladder: per channel one 0.6 dB/s ramp −50 → −35 with 2 s holds,
   assert.ok(Math.abs(plays[3].ramp.fromDbfs - (-50 - 10 * Math.log10(3))) < 1e-9, 'RA-7: the joint step starts at −54.8 per channel');
   assert.ok(ramps.length > 4 * 50, `streaming checks: ${ramps.length}`);
   assert.ok(ramps.some((x) => x.phase === 'hold') && ramps.some((x) => x.phase === 'ramp') && ramps.some((x) => x.phase === 'top'));
-  // display duration = the programs actually scheduled + per step 2 s ambient + 0.3 s capture lead + 0.3 s play lead + 0.5 s gap
+  // display duration = the programs actually scheduled + per step 2 s ambient + the capture lead + the play lead + 0.5 s gap
+  // (BUG-124: both leads are LADDER_CAPTURE_LEAD_S)
   const progS = plays.reduce((t, e) => t + (e.endFrame - e.startFrame) / 48000, 0);
-  assert.ok(Math.abs(ladderDurationS(3) - (progS + plays.length * (2 + 0.3 + 0.3 + 0.5))) < 0.2, `display ${ladderDurationS(3)} vs ${progS} + steps`);
+  assert.ok(Math.abs(ladderDurationS(3) - (progS + plays.length * (2 + 2 * LADDER_CAPTURE_LEAD_S + 0.5))) < 0.2, `display ${ladderDurationS(3)} vs ${progS} + steps`);
   assert.deepEqual(r.summary.sets.map((s) => s.outs), [[0, 1, 2]]);
 });
 

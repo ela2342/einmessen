@@ -19,7 +19,12 @@
 
 import { pinkProgram, pinkSetProgram, SafetyError, envelopeDbAt, RAMP_FLOOR_DBFS, RAMP_RATE_DB_PER_S, strictPreambleS, rampFrames } from './io/adapter.js';
 import { CaptureAssembler } from './io/capture-assembler.js';
-import { CAPTURE_LEAD_S, CAPTURE_CHUNK_FRAMES } from './io/gate-constants.js';
+import { CAPTURE_CHUNK_FRAMES } from './io/gate-constants.js';
+// BUG-124 (worker-live, loopback e0951b7: the Sub ladder's check stream 'registered-late' by 64 frames although the
+// adapter's 150 ms lead check had passed): the audio thread renders up to ~170 ms ahead of ctx.currentTime and the
+// registration message comes on top. The ladder's check streams (ramp, step, ambient windows) start this far ahead;
+// a ladder check never needs a start sooner. Measurements keep the 0.3 s capture lead.
+export const LADDER_CAPTURE_LEAD_S = 0.6;
 import { bandPresence, identityDb, PRESENCE_WINDOW_S, IDENTITY_LOW_HZ, IDENTITY_HIGH_HZ } from './presence.js';
 import { rfft } from './dsp/fft.js';
 import { isVerifyReference, plausibilityRules, checkPlausibility, PLAUSIBILITY } from './verify.js';
@@ -72,7 +77,7 @@ export const LADDER_CODES = Object.freeze(['chain-gain-changed', 'chain-too-quie
  */
 export function ladderDurationS(n, plannedTop = LADDER_TOP_DBFS, fs = 48000) {
   const top = Math.min(plannedTop, STRICT_POLICY.capDbfsRms);
-  const step = (sumDbfs) => LADDER_AMBIENT_E70C_S + CAPTURE_LEAD_S + strictPreambleS(sumDbfs, fs, LADDER_PRE_HOLD_S) + LADDER_HOLD_S + 0.3 + LADDER_GAP_S;
+  const step = (sumDbfs) => LADDER_AMBIENT_E70C_S + LADDER_CAPTURE_LEAD_S + strictPreambleS(sumDbfs, fs, LADDER_PRE_HOLD_S) + LADDER_HOLD_S + LADDER_CAPTURE_LEAD_S + LADDER_GAP_S;
   return n * step(top) + (n > 1 ? step(top + 10 * Math.log10(n)) : 0);   // RA-7: the joint step ramps from a −50 dBFS SUM
 }
 export const LADDER_AMBIENT_FLOOR_DBFS = -110;                         // AE v1.17 (acoustic-input check)
@@ -318,7 +323,7 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
   const gapFrames = () => ladderGapFrames({ chainDelayFrames, info, fs });
   // E-70c: the ambient = the median of the 0.5 s windows of 2 s of silence; their spread > 6 dB → 'noisy-room'
   const ambientOf = async (band, out = null) => {
-    const x = await captureWindow(adapter, client, adapter.nowFrame() + Math.round(CAPTURE_LEAD_S * fs), Math.round(LADDER_AMBIENT_E70C_S * fs), 'ambient');
+    const x = await captureWindow(adapter, client, adapter.nowFrame() + Math.round(LADDER_CAPTURE_LEAD_S * fs), Math.round(LADDER_AMBIENT_E70C_S * fs), 'ambient');
     const w = Math.round(AMBIENT_WINDOW_S * fs), wins = [];
     for (let o = 0; o + w <= x.length; o += w) wins.push(stats(x.subarray(o, o + w), fs, band));
     const med = (v) => { const a = [...v].sort((p, q) => p - q); return a[Math.floor(a.length / 2)]; };
@@ -381,7 +386,7 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
                                        ...(joint ? { levels: { ...levels } } : {}) });
     issued.push(stepHandle);
     if (top > (adapter.governor.attestationAboveDbfsRms ?? Infinity)) await adapter.governor.pullChainAttestation();   // D-056
-    const pb = adapter.play(prog, { ladder: stepHandle });
+    const pb = adapter.play(prog, { startFrame: adapter.nowFrame() + Math.round(LADDER_CAPTURE_LEAD_S * fs), ladder: stepHandle });   // BUG-124: the ramp's check stream starts with it
     const env = pb.envelope ?? null, P = pb.preambleFrames ?? 0, N = pb.durationFrames, F = Math.round(0.05 * fs), L = prog.periodSamples;
     const levelAt = (k) => top + envelopeDbAt(env, k);                  // the loudest output's level at program frame k
     // E-70c v1.51: the mic hears the output `delay` frames later (chain latency up to 1.5 s): mic windows are compared
@@ -853,7 +858,7 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
         const stepHandle = issue('step', { kind: 'step', ladderId, token, out: ch.out, outs: [ch.out], levelDbfs: level, hpHz: hp, index: stepIndex, verify, probe: !record,
                                            expected: prev === null ? null : prev + 5, used: false, dead: false, confirm: result });
         issued.push(stepHandle);
-        const pb = adapter.play(prog, { startFrame: adapter.nowFrame() + Math.round(0.3 * fs), ladder: stepHandle });
+        const pb = adapter.play(prog, { startFrame: adapter.nowFrame() + Math.round(LADDER_CAPTURE_LEAD_S * fs), ladder: stepHandle });   // BUG-124
         const capP = captureWindow(adapter, client, pb.startFrame + (pb.preambleFrames ?? 0), Math.round(LADDER_STEP_S * fs), `step ${level} dBFS`);
         const [x, how] = await Promise.all([capP.catch((e) => e), pb.done]);
         if (tripped) return { failed: fail('watchdog-tripped', tripped.message, ch, level) };
@@ -872,7 +877,7 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
         const route = adapter.governor.verifyRouting(ch.inputId);
         const probeHp = route && route.feedsHigh && !route.onlyHf ? route.probeHpHz : null;
         const hp = probeHp ?? (ch.stimulusHpHz ?? null);
-        const ambX = await captureWindow(adapter, client, adapter.nowFrame() + Math.round(CAPTURE_LEAD_S * fs), Math.round(PLAUSIBILITY.ambientS * fs), 'verify ambient');
+        const ambX = await captureWindow(adapter, client, adapter.nowFrame() + Math.round(LADDER_CAPTURE_LEAD_S * fs), Math.round(PLAUSIBILITY.ambientS * fs), 'verify ambient');
         const ambEst = new NoiseEstimator({ fs, bands: 3, micCal }); ambEst.push(ambX);
         const ambient = ambEst.result().spectrum;
         const levels = plausibility.retryInconclusive === true ? steps.filter((l) => l <= PLAUSIBILITY.maxRetryLevelDbfs) : [steps[0]];

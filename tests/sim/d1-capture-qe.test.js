@@ -1,11 +1,12 @@
 // QE regression for live defect D1 (2026-12-23 evening): the ladder's −35 hold failed with "capture-gap: capture started
 // late: first chunk at 244173952 > start 244173152" (800 frames = 16.7 ms) on the real WebAudio adapter. worker-engine's
-// fix: captures are registered CAPTURE_LEAD_S (0.3 s) ahead; a late start is 'capture-late' (no longer 'capture-gap');
+// fix: captures are registered CAPTURE_LEAD_S (0.3 s) ahead, the ladder's check streams start LADDER_CAPTURE_LEAD_S (0.6 s,
+// BUG-124) ahead; a late start is 'capture-late' (no longer 'capture-gap');
 // sim hook captureLatencyS models the worklet getting the registration that much later. Sim only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createSimAdapter } from '../../src/engine/io/sim.js';
-import { runLevelLadder } from '../../src/engine/ladder.js';
+import { runLevelLadder, LADDER_CAPTURE_LEAD_S } from '../../src/engine/ladder.js';
 import { createEngineClient } from '../../src/engine/client.js';
 import { buildPlan } from '../../src/engine/index.js';
 import { CAPTURE_LEAD_S } from '../../src/engine/io/gate-constants.js';
@@ -32,7 +33,7 @@ test('D1: a capture registered up to 0.1 s late (live: 16.7 ms) no longer fails 
 });
 
 test('D1: a capture registered later than the lead → capture-late (never capture-gap), no handle, nothing left playing', async () => {
-  const { r, playingAfter } = await ladder(CAPTURE_LEAD_S + 0.2);
+  const { r, playingAfter } = await ladder(LADDER_CAPTURE_LEAD_S + 0.2);
   assert.notEqual(r.ok, true);
   assert.equal(r.code, 'capture-late', `${r.code}: ${r.message}`);
   assert.match(String(r.message), /capture started late/, 'the message names the late start (not "capture gap")');
