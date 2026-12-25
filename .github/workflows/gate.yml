@@ -2,12 +2,12 @@
 # WebAudio adapter into the in-browser simulated room, no device), sim (S1 + S2) and layout (the SLM sweep over every view
 # and laptop size), in parallel, on one app commit, with logs and screenshots as artefacts. The topology is the NEUTRAL
 # fixture (tests/fixtures/rew-reference-topology.json), never the owner's private one: the repo and its artefacts are public.
+# A red run on a real defect is the gate doing its job (first runs: BUG-095 longtasks in sim; BUG-115 + the second-channel
+# ramp in loopback).
 name: gate
 
 on:
-  push:
-    branches: ['lane/ci-gate']         # the workflow's own lane: gates its own commit (a dispatch needs the file on main first)
-  workflow_dispatch:
+  workflow_dispatch:                   # gh workflow run gate.yml -f app=<commit> [-f harness=<ref>]
     inputs:
       app:
         description: 'app commit to gate (full or short hash)'
