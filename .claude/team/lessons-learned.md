@@ -49,3 +49,15 @@ In `cd $main && git worktree add -b X … && cd $wt && …; git merge …`, the 
 
 ## L-P20 — Screenshots at the owner's real viewport, not a convenient one (2026-12-25)
 I judged "A/C/Z are visible" from a 1440×900 screenshot, and told the owner her complaint was a harness artefact. The QE then found that below ~900 px viewport height the dock collapses to a compact strip with no A/C/Z or Slow/Fast at all. Her 1440×900 MacBook with Chrome's toolbars gives a viewport of roughly 1440×780, so the defect was exactly what she saw. **Rule:** UI gates and the team lead's screenshot check cover every main view at the owner's real viewport (≈1440×780) and a common laptop size (1366×768), plus 1440×900. Never mark a FAIL as "expected" or "harness" without checking it at her size.
+
+## L-P21 — Bundle same-owner, same-file changes into one change set (2026-12-25)
+I queued worker-engine's BUG-114, BUG-112, the timer removals and the AE's ladder fixes as separate landings. Each touched the same governor and adapter files and needed the same full engine test and the same AD review, so every one paid the full cost again, and every landing moved main under the others. Owner: "Three small changes, each carrying the load of a heavy test. You could as well ship all of that in one change set." **Rule:** changes by one owner to the same files that need the same heavy test and review go into one change set: one lane, one test run, one review, one landing. Split only when one part is a real blocker that has to ship earlier.
+
+## L-P22: a gate must not hold the whole machine (2026-12-25)
+The owner-build gate ran loopback, sim and layout as one ~1 h chain under `slot.sh --quiet`, and main was frozen for all
+of it, docs lanes included. For its loopback part, no worker could run even a targeted test. The drain didn't even buy a
+quiet machine (load 6–10). Owner: "So we are back at simple bugs in a one hour test blocking all progress, huh?"
+**Rule:** gates run in CI (workflow_dispatch on a hash, parallel jobs, artefacts), not on the shared machine. Locally,
+only the timing-critical part may hold all slots, and only briefly. A freeze covers code landings only; docs-only lanes
+keep landing, because they carry over to the build.
+
