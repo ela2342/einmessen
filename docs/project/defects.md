@@ -1665,7 +1665,7 @@ Critical and high defects block DoD.
 **Found in:** the SLM time weighting (`src/engine/live/slm.js` and the E-80/SLM spec)
 **Affects:** US-010 / D-042 (the SPL meter), US-015; the owner compares the meter with REW
 **Found by:** the owner, live on :8765 (build 4ae5c87, mic only): "REW and einmessen measurements within a tenth of a dB. Differences in decay though."
-**Owner:** worker-engine (the test) and worker-ui (the display); the AE wrote the rule and the acceptance test (E-61b)
+**Owner:** worker-design (reassigned by team-lead, 2026-12-25, to unserialise worker-engine; includes E-61c, the filter hop); worker-ui only if the cause is in the on-screen value (E-61b suspect 1); the AE wrote the rule and the acceptance test (E-61b)
 
 **Description:** The SLM time weighting decays differently from REW. Likely cause, to be confirmed: Slow/Fast is not implemented as IEC 61672 exponential time weighting (tau = 1 s for Slow, 0.125 s for Fast), but as a window or block average, or with a different tau.
 
@@ -1710,7 +1710,7 @@ Critical and high defects block DoD.
 **Found in:** the SPL readout in Z weighting (engine live path, E-61/E-80; the cal-curve shape E-61a/E-61b)
 **Affects:** US-015, US-028, US-010 (the SPL meter, D-042); BUG-086 was the pre-fix state
 **Found by:** the owner, live on :8765, build 4ae5c87 (after the SPL fix): "Oh, and the Z reading is now 6dB too low."
-**Owner:** the AE (spec; it already has this as a new Z defect), then worker-engine
+**Owner:** worker-design (reassigned by team-lead, 2026-12-25; from the SLM rig's data), with the AE for the spec (E-61d)
 
 **Description:** After the E-80 fix (BUG-101, verified live on 4ae5c87) the Z reading is about 6 dB too low against REW. BUG-086's "REW reads about 4 dB above" was the pre-fix state. The weighting of the 0.1 dB agreement in the live check was not stated by the owner.
 
@@ -1762,7 +1762,7 @@ Critical and high defects block DoD.
 **Status:** open
 **Found in:** unit tier on CI (run 51792388896 on `a2bcc71`; log `/tmp/worker-live/ci-51792388896.log`)
 **Found by:** worker-live
-**Owner:** worker-engine, owner and coordinator, AFTER lane/engine-fix lands (not on the critical path). For each of the six tests worker-engine checks the file's owner: tests in its own files it fixes itself; tests in QE files (qe-*, tests/sim/*-qe) or UI files go to the QE or worker-ui with a short note. Per-test owners below are worker-live's first reading (team lead, 2026-12-25). When CI is green, worker-live switches ci.yml back to push: '**'.
+**Owner:** worker-live, owner and coordinator (reassigned from worker-engine by team-lead, 2026-12-25, to unserialise worker-engine; it is not on the critical path). For each of the six tests worker-live checks the file's owner: tests in worker-engine's files go to worker-engine with a short note; tests in QE files (qe-*, tests/sim/*-qe) or UI files go to the QE or worker-ui with a short note. Per-test owners below are worker-live's first reading (team lead, 2026-12-25). When CI is green, worker-live switches ci.yml back to push: '**'.
 
 **Description:** six tests assume more CPU or wall-clock speed than a 4-vCPU runner gives:
 - E-70e L2b 'the same burst ABOVE -25 dBFS RMS for 300 ms or more: the absolute limit (b) still stops' (worker-engine, QE)
@@ -1787,7 +1787,7 @@ Critical and high defects block DoD.
 
 **Fix:** use the driver's name; add a test in the export tests (a driver with a name, a README that contains the name and not the id).
 
-## BUG-111: The compact dock strip has no A/C/Z weighting and no Slow/Fast switch below about 900 px viewport height; two elements are clipped (2026-12-25)
+## BUG-111: The compact dock strip has no visible A/C/Z or Slow/Fast controls below about 900 px viewport height; two elements are clipped (2026-12-25)
 
 **Severity:** high (it is the owner's morning complaint: she could not switch the SPL weighting to Z; her MacBook viewport is about 1440x780)
 **Status:** open (gate: fixed before the next owner build)
@@ -1796,8 +1796,36 @@ Critical and high defects block DoD.
 **Found by:** quality-engineer (the UI gate at other viewport sizes), via team-lead
 **Owner:** worker-ui (the UX specialist for the compact layout)
 
-**Description:** below about 900 px viewport height the dock collapses to a compact strip that has no A/C/Z weighting switches and no Slow/Fast switch: 0 switches at 1280x720 and 1366x768 (screenshot `/tmp/qe-acz-setup-1366x768.png`). The same screenshot shows two clipped elements: the dock strip's text and the "I have just ch..." buttons. BUG-100 was judged as fixed or as a harness artefact from a 1440x900 screenshot, but the owner's real viewport is smaller (see L-P20).
+**Description (corrected by the QE, via team-lead):** below about 900 px viewport height the dock collapses to a compact strip. In it, Z is reachable only by clicking the unit text, which cycles A, C, Z (by design, ux-spec v1.139), and there is no Slow/Fast control at all; so nothing visible tells her the weighting can be switched, which is her complaint "the button is not visible". Seen at 1280x720 and 1366x768 (screenshot `/tmp/qe-acz-setup-1366x768.png`, build `149acc4`). The same screenshot shows two clipped elements: the dock strip's text and the "I have just ch..." buttons. BUG-100 was judged from a 1440x900 screenshot, but her real viewport is smaller (see L-P20).
 
-**Expected:** the A / C / Z and Slow / Fast controls are visible and clickable at every supported viewport, including 1440x780 and 1366x768 (BUG-100's decided design: in the strip dock the weighting letter is a cycling button); nothing is clipped.
+**Decision (team lead, per the owner's complaint):** the compact strip gets visible, labelled A / C / Z and Slow / Fast switches; the hidden cycling by clicking the unit text may stay as an extra. This is a defect fix for a control she asked for (BUG-100), not a new feature.
+
+**Expected:** the A / C / Z and Slow / Fast switches are visible, labelled and clickable at every supported viewport, including 1440x780 and 1366x768; nothing is clipped.
 
 **Tests:** a UI check at 1440x780, 1366x768, 1280x720 and 1440x900 that counts the visible weighting and time-weighting controls and checks that no element's text is clipped; screenshots of each main view at those sizes before the next owner build (L-P20).
+
+## BUG-112: The output choice is limited to BlackHole; no other output can be chosen (2026-12-25)
+
+**Severity:** high (a violation of "einmessen is universal, no dependency on her setup"; with any other interface the tool is unusable)
+**Status:** open (gate: fixed before the next owner build; file:line follows from the architect's diagnosis)
+**Found in:** the output selection (UI and/or the strict policy's output label pattern; to be confirmed)
+**Affects:** US-019, US-025 (no dependency on a concrete setup); BUG-079 (rig names in product code), arch 19.4 (device names out of code)
+**Found by:** the owner, live (via team-lead): "not allow me to choose any output but blackhole"
+**Owner:** worker-ui and/or worker-engine, after the architect's diagnosis (team lead assigns)
+
+**Description:** the output selection offers or accepts only a BlackHole device. Likely cause: a device-name pattern in the strict safety policy or the UI that is her rig's virtual device (the BUG-079 pattern). Not yet diagnosed; the architect is diagnosing and will send file:line.
+
+**Expected:** any output device the browser offers can be chosen; any limits come from what the user declares about the output (levels, protection), never from a device name. Tests use synthetic device labels; a test must prove an arbitrary label is selectable.
+
+## BUG-113: The "Verify against REW..." button is in the UI although the owner rejected it (2026-12-25)
+
+**Severity:** medium (a rejected feature that must be deleted; gate before the next owner build)
+**Status:** open (gate: removed before the next owner build)
+**Found in:** the UI (the "Verify against REW..." button), ux-spec, glossary, and anything in the engine-spec or code that exists only for it
+**Affects:** US-015 and US-028 (the REW cross-check is done by the SLM comparison rig under tests/, not in the app); D-052
+**Found by:** the owner, live (via team-lead): "should not be there" (she did not ask for it)
+**Owner:** the UX specialist (ux-spec and glossary), then worker-ui (the UI and its code); the audio engineer checks the engine-spec for text and code that exist only for the button
+
+**Description:** the owner never asked for this button and wants it gone. Per her rule, a rejected feature is deleted completely, not shelved: removed from the UI, the ux-spec, the glossary, and the engine-spec and code if anything exists only for it. This is a deletion, not a hiding of the button. The REW comparison itself stays a test rig (owner, 2026-12-25: "Build a rig for comparison, don't change and ship the whole app for this"); the rig is not part of the app.
+
+**Expected:** no "Verify against REW" text or control in the app; spec and glossary without it; no code only it uses. A test (or a grep check) that the text is gone. User stories that name the button get the criterion removed (the PM checks the stories once the UX confirms the scope).
