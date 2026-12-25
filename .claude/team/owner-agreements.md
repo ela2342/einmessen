@@ -39,6 +39,11 @@ her words, dated.
   ('level-cap', 'black-box-cap'), and anything she asks for herself (GitHub Pages and offline: D-066; the 5 Hz SPL
   readout; the SPL comparison rig).
 - **She is the operator; don't build defences against her** (2026-12-25: "I will not randomly do things with the PA without aligning with you. Stop overcomplicating this. You have done enough damage this way."). Values she provides about her own rig (e.g. local/output-profiles.json) are trusted; no extra range checks, confirmations or displays around them. Safety work targets agent automation and product defects, not the owner's own deliberate configuration. The engine's own hard caps, ramps, watchdog and gate stay: they guard against product defects, not against her.
+- **The AD finds wrong assumptions; it doesn't make safety rules** (2026-12-25: "Their job is to detect incorrect
+  assumptions, not to produce bullshit safety rules."; earlier: "AD can shut up."). This came after the AD's EC-1 sub
+  identity stop ('unexpected-speaker', which she never asked for) stopped her correctly wired sub live. It is deleted
+  completely. An AD review checks a change's assumptions against the code and the evidence. A new stop, threshold,
+  hold or landing condition that adds behaviour is at most a labelled proposal for her in status.md.
 - **Universal, not her rig** (2026-12-22: "einmessen is supposed to be universal, independent of concrete setup.").
   Her rig is only the test profile.
 - **Fix the tool, not her setup** (D-060/D-062, 2026-12-24: "If you're building something that only works in an
