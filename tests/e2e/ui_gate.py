@@ -177,8 +177,11 @@ def _group_btn(group, label):
 STOP = [("STOP", _tid("stop"), "enabled")]
 # owner 2026-12-25 / UX v1.139 / BUG-100: the weighting (A/C/Z) and time (Fast/Slow) switches are visible directly under the SPL
 # number, WITHOUT opening any menu. Until BUG-100 lands these checks FAIL — the expected failure (named so in the check text).
-SLM = [(f"SLM weighting {w} visible without a menu (expected FAIL until BUG-100)", _group_btn("Frequency weighting", w), "enabled") for w in ("A", "C", "Z")] + \
-      [(f"SLM time {t} visible without a menu (expected FAIL until BUG-100)", _group_btn("Time weighting", t), "enabled") for t in ("Fast", "Slow")]
+# by test id (dock.js spl-weighting-{A,C,Z} / spl-time-{S,F}). The role+exact-name lookup reported a false "missing" in the
+# rehearsals while the switches were on screen (149acc4 screenshots; BUG-100 is on main since ee3475f); visibility, the hit
+# test and the trial click below still check that a user can reach them.
+SLM = [(f"SLM weighting {w} visible without a menu (BUG-100)", _tid(f"spl-weighting-{w}"), "enabled") for w in ("A", "C", "Z")] + \
+      [(f"SLM time {l} visible without a menu (BUG-100)", _tid(f"spl-time-{t}"), "enabled") for t, l in (("F", "Fast"), ("S", "Slow"))]
 def open_setup_section(page, sid):
     """Unfold Setup section `sid` (devices, channels, mic, safety, noise) the way a user does: one click on its header."""
     t = page.locator(f"[data-testid=setup-{sid}] .setup-toggle")
