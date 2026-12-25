@@ -1870,6 +1870,8 @@ Critical and high defects block DoD.
 
 **Tests:** the loopback ladder rehearsal (S1) passes on the fixed hash, with the capture-gap statistics in the log.
 
+**Update (team lead):** not reproduced in 2 runs; likely the same long tasks as BUG-116 (a late-registered capture); confirmed once the harness logs the gap reason.
+
 ## BUG-116: In the loopback S2 run, position P1 was stopped by gate-heartbeat-missed; the sim runs show main-thread tasks of 232 and 237 ms at the measurement start (BUG-095 class) (2026-12-25)
 
 **Severity:** high (a measurement is stopped by the heartbeat watchdog in the sim at load 8 to 11; gate before the next owner build; same class as BUG-095)
@@ -1884,3 +1886,5 @@ Critical and high defects block DoD.
 **Expected:** no main-thread task above the heartbeat limit at the measurement start; the position watch's work is split into slices or moved off the main thread (BUG-095's remedy), and the gate runs at a load where the real page would be fine.
 
 **Tests:** the S2 sim rehearsal passes on the fixed hash with the longest main-thread task below the limit; a unit test of the slicing; the long-task log in the gate report.
+
+**Cause named (worker-live's CPU profile on main `0b70554`, under normal load; via team-lead):** `SafetyGovernor.check` (`adapter.js:933`) inside `play()` (`webaudio.js:329`) does a synchronous full-buffer ramp plus peak/RMS scan: 244 ms at the measurement start and 120 to 158 ms per ladder step. It is a live risk, not only a gate artefact. **Fix (worker-engine, in its one change set):** the check stays complete; only where and when it runs changes (target: no main-thread task of 150 ms or more).
