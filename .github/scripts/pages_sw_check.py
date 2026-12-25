@@ -4,7 +4,8 @@
   (1) a new build replaces the cache only after every tab has closed;
   (2) a failed precache (a corrupted file) leaves the old version working, online and offline.
 The site is served by tests/serve.py from <site-root> (<site-root>/einmessen = the built site). Because SW-1 forbids
-loopback origins, the browser maps the test hostname einmessen.test to 127.0.0.1 and treats it as a secure origin.
+loopback origins, the browser maps the test hostname einmessen.test to 127.0.0.1 and treats it as a secure origin
+(the full 'chromium' channel: the headless shell ignores --unsafely-treat-insecure-origin-as-secure).
 Usage: python3 -I pages_sw_check.py <port> <site-root> <src-tree>   (needs node on PATH for build-site.sh)"""
 import json, os, shutil, subprocess, sys, time
 from playwright.sync_api import sync_playwright
@@ -51,7 +52,7 @@ def settle(p, t=60):
 A, B, C = "a" * 40, "b" * 40, "c" * 40
 build(A)
 with sync_playwright() as pw:
-    br = pw.chromium.launch(headless=True, args=["--mute-audio", f"--host-resolver-rules=MAP {HOST} 127.0.0.1",
+    br = pw.chromium.launch(headless=True, channel="chromium", args=["--mute-audio", f"--host-resolver-rules=MAP {HOST} 127.0.0.1",
                                                  f"--unsafely-treat-insecure-origin-as-secure=http://{HOST}:{PORT}"])
     lc = br.new_context(); lp = lc.new_page(); lp.goto(LOOP_URL); lp.wait_for_selector('button[aria-label="STOP all output"]'); lp.wait_for_timeout(3000)
     regs = lp.evaluate("async () => (await navigator.serviceWorker.getRegistrations()).length")
