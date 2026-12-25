@@ -486,6 +486,8 @@ recorded decisions and sensible defaults (each documented as a decision).
 
 **Amendment (owner, same morning):** a level that has been reached through a ramp in this session ("confirmed level": e.g. by the level ladder; the handle is at most 30 min old, same devices, routing and policy) may be started later with the normal 50 ms fade. Anything above the confirmed level ramps at ≤ 0.6 dB/s. Spec: engine-spec E-70 (v1.34, AE).
 
+**Amendment 3 (owner, 2026-12-25, after her first live measurements):** "That slow ramp is fine for the initial level finding. It is not needed for the measurement." The ≤ 6 dB per 10 s ramp applies to the level ladder (finding the level). Once the ladder has confirmed a level, measurements, verify and the live TF start at their level with the normal fade, without the strictRamp preamble, whether or not "I'm at the rig" is ticked. Without a confirmed ladder, nothing changes. The engine caps, the confirmed-level bound, the watchdog, the gate and STOP stay.
+
 ## D-051: STOP sits top left and is always visible; the UI is responsive (2026-12-23)
 
 **Context:** owner, during the live run: "the UI isn't responsive to resizes. It is built for exactly one size currently, and doesn't resize. Which hides the stop button in some configurations, this definitely needs to go to the top left."

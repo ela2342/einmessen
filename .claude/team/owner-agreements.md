@@ -48,7 +48,9 @@ her words, dated.
   Her rig is only the test profile.
 - **Fix the tool, not her setup** (D-060/D-062, 2026-12-24: "If you're building something that only works in an
   absolutely quiet room, you are building the wrong thing.").
-- **Cut only, always**, and **level increases ≤ 6 dB per 10 s**, enforced in the engine (D-050).
+- **Cut only, always**, and **the level search rises ≤ 6 dB per 10 s**, enforced in the engine (D-050). After a confirmed
+  level, measurements start at that level without the slow ramp (2026-12-25: "That slow ramp is fine for the initial level
+  finding. It is not needed for the measurement.").
 
 ## Process
 - **Commit often, without waiting for her** (2026-12-22: "Keep committing. This is how you roll back if you break
