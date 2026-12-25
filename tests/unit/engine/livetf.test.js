@@ -379,13 +379,11 @@ test('resetAveraging (AE E-51 v1.24): H̄/P/N_eff restart, the drift model and i
   assert.equal(tf.read().status, 'waiting');
 });
 
-test('E-70a RA-3: Extend is refused while A ramps; after the ramp B continues at A\'s constant gain, seamless, phase across the preamble', async () => {
+test('E-70a RA-3 (no preamble after a confirmed ladder, owner): B continues A at its constant gain, seamless, phase continuous', async () => {
   const { a, ladder } = await simLive({ speed: 20 });
   const A = a.play(liveTfProgram({ out: 0, levelDbfsRms: -40, durationS: 30, phaseOffset: 123 }), { ladder });   // long: an overshooting poll under load stays ≥ 1 s before the fade-out
-  assert.ok(A.preambleFrames > 0 && A.envelope.rampEndFrame === A.preambleFrames, 'live TF ramps over the whole preamble');
-  assert.ok(Math.abs(A.envelope.fromDbfs + 50) < 1e-9 && A.envelope.rateDbPerS <= 0.6);
-  assert.throws(() => a.extend(A.continuation, { durationS: 3 }), (e) => e.code === 'extend-during-ramp');
-  await waitFrame(a, A.startFrame + A.envelope.rampEndFrame + 2400);
+  assert.equal(A.preambleFrames, 0, 'no ramp preamble after a confirmed ladder'); assert.equal(A.envelope, null);
+  await waitFrame(a, A.startFrame + 2400);
   const B = a.extend(A.continuation, { durationS: 3 });
   const seam = A.startFrame + A.durationFrames;
   assert.equal(B.startFrame, seam);
@@ -394,18 +392,16 @@ test('E-70a RA-3: Extend is refused while A ramps; after the ramp B continues at
   const c0 = A.programStartFrame;                                       // phase = phaseOffset at the content start
   for (let f = seam - 3000; f < seam + 3000; f++) assert.equal(a.outputSample(0, f), st.period[(123 + f - c0) % L], `frame ${f}`);
   assert.equal(a.outputGainAt(seam - 1), 1); assert.equal(a.outputGainAt(seam), 1);
-  // the preamble is the same periodic sequence, continuous into the content
-  for (let f = c0 - 2000; f < c0 + 2000; f += 7) assert.ok(Math.abs(a.outputSample(0, f) - st.period[(((123 + f - c0) % L) + L) % L] * a.outputGainAt(f)) < 1e-7);
   A.stop(); await B.done;
   await a.close();
 });
 
-test('E-70: startLiveTf references the content start (TF frames only after the ramp); default A fits CC-4 with the preamble', async () => {
+test('owner (2026-12-25): after a confirmed ladder startLiveTf plays at its level at once (no ramp preamble); the content starts with the output; A fits CC-4', async () => {
   const { a, ladder } = await simLive({ speed: 100 });
   const s = startLiveTf({ adapter: a, ladder, out: 0, levelDbfsRms: -40 });
   const r = s.reference, ch = s.status.chunks[0];
   assert.equal(r.outputStartFrame, ch.startFrame);
-  assert.ok(r.startFrame > r.outputStartFrame && r.rampEndFrame === r.startFrame, JSON.stringify(r));
+  assert.ok(r.startFrame === r.outputStartFrame && r.rampEndFrame === r.startFrame, JSON.stringify(r));
   assert.ok(ch.endFrame - ch.startFrame <= 120 * fs, `scheduled ${(ch.endFrame - ch.startFrame) / fs} s ≤ 120 s`);
   s.stop(); await a.close();
 });
