@@ -1,10 +1,12 @@
-# Full test tiers, asynchronously, on every push (owner 2026-12-25: full runs happen in CI, not locally per feature).
-# The py tier is not run here: its fixtures (tests/fixtures/rew, the REW-regression and golden data) are generated
-# from local measurement data outside the repository (tests/fixtures/make_fixtures.py), so CI cannot build them.
+# Full test tiers asynchronously in CI (owner 2026-12-25: full runs happen in CI, not locally per feature).
+# One step per tier with its own timeout, so the log shows where a run stops; unit and sim run node --test directly
+# (≤ 4 parallel files, a per-test timeout) instead of run.js's 15-min tier watchdog + per-file re-run.
+# The py tier is not run: its fixtures (tests/fixtures/rew, golden data) are generated from local measurement data
+# outside the repository (tests/fixtures/make_fixtures.py). Pyodide is not needed: no unit/sim test loads it.
 name: ci
 
 on:
-  workflow_dispatch:                 # manual only until the hanging run is fixed (owner 2026-12-25); then push: '**' again
+  workflow_dispatch:                 # manual only until the suite is green on the runner (owner 2026-12-25); then push: '**'
 
 permissions:
   contents: read
@@ -16,14 +18,23 @@ concurrency:
 jobs:
   tiers:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: Tests (static, unit, sim)
-        run: node tests/run.js static unit sim
+      - name: static
+        timeout-minutes: 5
+        run: node tests/run.js static
+      - name: unit
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        run: node --test --test-concurrency=4 --test-timeout=120000 --test-force-exit --test-reporter=spec 'tests/unit/**/*.test.js'
+      - name: sim
+        if: ${{ !cancelled() }}
+        timeout-minutes: 20
+        run: node --test --test-concurrency=4 --test-timeout=120000 --test-force-exit --test-reporter=spec 'tests/sim/**/*.test.js'
 
   slm-rig:                           # the SLM comparison rig's offline tests (synthetic WAV + mocked REW; no fixtures)
     runs-on: ubuntu-latest
