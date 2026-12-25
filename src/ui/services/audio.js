@@ -194,7 +194,8 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
 
   function init(a, source) {
     adapter = a; adapterSource = source;
-    setAudio((x) => ({ ...x, adapterKind: source === 'mock' ? 'mock' : source === 'off' ? 'off' : source === 'engine-error' ? 'engine-error' : a.kind, outputState: 'idle', unlockFileIgnored: !!(a && a.unlockFileIgnored) }));
+    setAudio((x) => ({ ...x, adapterKind: source === 'mock' ? 'mock' : source === 'off' ? 'off' : source === 'engine-error' ? 'engine-error' : a.kind, outputState: 'idle', unlockFileIgnored: !!(a && a.unlockFileIgnored),
+                         loopback: source === 'engine' && a && a.loopback ? { room: a.loopback.room ?? null, label: a.loopback.label ?? a.loopback.room ?? null, sinkNone: false } : null }));   // QE loopback: banner + telemetry
     syncGovernor();
     // engine events: context lost/closed/suspended → stop; errors (gate trip, device lost, tab hidden) → stop + banner;
     // any disarm by the engine (e.g. heartbeat trip) → the checklist must be completed again (UI follows the governor)
@@ -226,7 +227,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
         // the governor-checked level that was playing (never the UI's intent, BUG-047)
         const lvWd = ck && ck.playing ? Math.max(...ck.outs.map((o) => ck.levelDbfsRms[o]).filter(Number.isFinite)) : null;
         disarmedBy = `watchdog-${e.reason || '?'}`;   // the engine disarmed before emitting; the start buttons name the cause
-        stopAll('watchdog');   // AD KS-1: the governor alone decides whether the attestation survives (synchronous: inside the stall event)
+        stopAll('watchdog', { code: e.reason === 'checks-stalled' ? 'checks-stalled' : 'watchdog-tripped' });   // AD KS-1: the governor alone decides whether the attestation survives (synchronous: inside the stall event)
         store.set((s) => {
           let n = setIn(s, ['ui', 'banner'], { kind: 'error', text: watchdogText(e.reason, driver, Number.isFinite(lvWd) ? lvWd : null), code: `watchdog-tripped (${e.reason || '?'})` });
           return n;
@@ -249,7 +250,8 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
   }
 
   /** Emergency stop: synchronous, idempotent, safe when nothing plays. Returns true if something was stopped. */
-  function stopAll(reason = 'button') {
+  /** detail (optional, for the stop listeners): e.g. { code } of the engine stop that caused it. */
+  function stopAll(reason = 'button', detail = null) {
     if (adapter) adapter.stopAll();                        // first, before anything else
     stopGen++;                                             // a start still awaiting its chain attestation is cancelled
     if (get().audio.chainCheck) setChainCheck(null, 'cancelled');   // §5.6: STOP cancels a pending chain check
@@ -258,7 +260,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     if (current) { clearTimeout(current.backstop); const pb = current.playback; current = null; try { pb.stop(reason); } catch { /* idempotent */ } }
     const cd = get().audio.countdown;
     if (cd && cd.timer) clearTimeout(cd.timer);
-    for (const fn of stopListeners) { try { fn(reason, had); } catch { /* never block a stop */ } }   // also when silent (analysing)
+    for (const fn of stopListeners) { try { fn(reason, had, detail); } catch { /* never block a stop */ } }   // also when silent (analysing)
     if (!had) return false;
     clearTimeout(stoppedTimer);
     setAudio((a) => ({ ...a, playing: null, countdown: null, outputState: 'stopped', stopReason: reason, stoppedAt: Date.now() }));
@@ -570,7 +572,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     disarm();
     closeProgramme();
     try { if (adapter && adapter.close) await adapter.close(); } catch { /* closing never fails visibly */ }
-    setAudio((a) => ({ ...a, status: 'closed', openInfo: null, checked: null, error: null, errorCode: null, liveAmbient: null }));
+    setAudio((a) => ({ ...a, status: 'closed', openInfo: null, checked: null, error: null, errorCode: null, liveAmbient: null, ...(a.loopback ? { loopback: { ...a.loopback, sinkNone: false } } : {}) }));
     syncGovernor();
   }
 
@@ -581,7 +583,8 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
       const info = await adapter.open({ outputId, inputId, inputChannel });
       const d = get().audio.devices;
       const outL = d.outputs.find((x) => x.id === outputId)?.label ?? null, inL = d.inputs.find((x) => x.id === inputId)?.label ?? null;
-      setAudio((a) => ({ ...a, status: 'open', openInfo: info, selected: { outputId, inputId, inputChannel } }));
+      setAudio((a) => ({ ...a, status: 'open', openInfo: info, selected: { outputId, inputId, inputChannel },
+                         ...(a.loopback && adapter.loopback ? { loopback: { room: adapter.loopback.room ?? null, label: adapter.loopback.label ?? adapter.loopback.room ?? null, sinkNone: adapter.loopback.sinkNone === true } } : {}) }));   // AD PL-1: verified no-device context
       const hasMeasurements = (get().session?.measurementIds || []).length > 0;
       applySetup({ outputLabel: outL, inputLabel: inL, ...(hasMeasurements ? {} : { sampleRate: info.sampleRate }) });   // D-035: one rate per session
       syncGovernor();

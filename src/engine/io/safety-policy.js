@@ -24,6 +24,7 @@ export const SAFETY_UNLOCK_PATH = '/local/safety-unlock.json';
 const fetchRef = typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : null;
 
 import { SafetyError } from './safety-error.js';
+import { audioMode } from './audio-mode.js';
 
 const brand = new WeakSet();
 const deployable = new WeakSet();
@@ -85,6 +86,24 @@ export const STRICT_POLICY = make({
   programmeInputRule: { denyLabelPatterns: [], forbidOutputDevice: false },
   source: 'built-in (D-007/D-011/D-014/D-026)',
 }, true);
+
+/**
+ * QE loopback mode (?audio=loopback, BUG-102): the strict profile's limits (cap, attestation level, channels, signal
+ * types, rates, chain fields) with the TEST-ONLY loopback output identity instead of the device label. NEVER deployable:
+ * the WebAudio adapter accepts it only in loopback mode (sinkId { type: 'none' }, no device output) and refuses every
+ * other policy there; in live mode it is refused like any non-deployable policy ('policy-not-deployable').
+ */
+export const LOOPBACK_OUTPUT = Object.freeze({ id: 'loopback-out', label: 'einmessen loopback (no sound)' });
+export const LOOPBACK_INPUT = Object.freeze({ id: 'loopback-in', label: 'einmessen loopback mic' });
+const loopbackBrand = new WeakSet();
+export const LOOPBACK_POLICY = (() => {
+  const p = make({ ...STRICT_POLICY, kind: 'loopback', outputLabelPatterns: ['^einmessen loopback \\(no sound\\)$'], requiredMaxChannelCount: null,
+                   source: 'test-only loopback (?audio=loopback, no sound)' }, false);
+  loopbackBrand.add(p);
+  return p;
+})();
+/** The loopback test policy (only that object, never a copy). */
+export const isLoopbackPolicy = (p) => loopbackBrand.has(p);
 
 export const isPolicy = (p) => brand.has(p);
 /** Only deployable policies may drive real audio output (WebAudio adapter, SP-1). */
@@ -200,6 +219,7 @@ export function createSafetyPolicy(limits) {
  * file has no effect. In Node (tests) never fetches. Returns { policy: STRICT_POLICY, reasons, unlockFileIgnored }.
  */
 export async function loadSafetyPolicy() {
+  if (audioMode() === 'loopback') return { policy: LOOPBACK_POLICY, reasons: ['?audio=loopback: the test-only loopback policy (simulated room, no sound)'], unlockFileIgnored: false };
   if (typeof window === 'undefined' || !fetchRef) return { policy: STRICT_POLICY, reasons: ['not a browser: strict'], unlockFileIgnored: false };
   try {
     const url = new URL(UNLOCK_URL_FROM_HERE, import.meta.url);

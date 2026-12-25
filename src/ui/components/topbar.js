@@ -16,11 +16,11 @@ function StepNav() {
   const hasSession = useStore((s) => !!s.session);
   if (!hasSession) return null;
   return html`<nav class="stepnav" aria-label="Steps">
-    <a class="step dash" href="#/dashboard" aria-current=${route === 'dashboard' ? 'page' : undefined} data-tip="nav.dashboard" data-testid="nav-dashboard">
+    <a class="step dash" href="#/dashboard" aria-current=${route === 'dashboard' ? 'page' : undefined} aria-label="Step 0: Dashboard" data-tip="nav.dashboard" data-testid="nav-dashboard">
       <span class="n">0</span><span class="label">Dashboard</span></a>
     ${ROUTES.map((r, i) => {
       const b = badges[r];
-      return html`<a class="step" href=${`#/${r}`} aria-current=${route === r ? 'page' : undefined} data-tip=${`nav.${r}`}
+      return html`<a class="step" href=${`#/${r}`} aria-current=${route === r ? 'page' : undefined} aria-label=${`Step ${i + 1}: ${LABELS[r]}${b && b.text ? ` (${b.text})` : ''}`} data-tip=${`nav.${r}`}
         data-tip-value=${b ? `Status: ${b.text}` : 'Status: not started'} data-testid=${`nav-${r}`}>
         <span class="n">${i + 1}</span><span class="label">${LABELS[r]}</span>
         ${b && b.glyph ? html`<span class=${`badge ${b.cls}`} aria-label=${b.text} data-tip="nav.step-badge" data-tip-value=${`${b.glyph}: ${b.text}`}>${b.glyph}</span>` : null}
@@ -82,25 +82,40 @@ function GuideNext() {
     onClick=${() => { if (go) runGuideAction(guide.action); else setUi({ help: { tab: 'guides', key: null } }); }}>Next ▸</button>`;
 }
 
+/** §15.1 yield order (ux-spec v1.162): cumulative class sets, tried in order until the bar fits. */
+export const YIELD_LEVELS = Object.freeze([
+  [],
+  ['guide-hide'],
+  ['guide-hide', 'venue-short'],
+  ['guide-hide', 'venue-icon'],
+  ['guide-hide', 'venue-icon', 'logo-glyph'],
+  ['guide-hide', 'venue-icon', 'logo-glyph', 'learn-icon'],
+  ['guide-hide', 'venue-icon', 'logo-glyph', 'learn-icon', 'band-compact'],
+  ['guide-hide', 'venue-icon', 'logo-glyph', 'learn-icon', 'band-compact', 'band-min'],
+  ['guide-hide', 'venue-icon', 'logo-glyph', 'learn-icon', 'band-compact', 'band-min', 'nav-compact'],
+].map((l) => Object.freeze(l)));
+const YIELD_ALL = [...new Set(YIELD_LEVELS.flat())];
+
 export function TopBar() {
   const live = useStore((s) => !!s.audio.playing);
-  const realAudio = useStore((s) => s.audio.adapterKind === 'webaudio');
+  const loopback = useStore((s) => !!s.audio.loopback);   // QE loopback: WebAudio adapter, no output device
+  const realAudio = useStore((s) => s.audio.adapterKind === 'webaudio' && !s.audio.loopback);
   const agent = useStore((s) => s.ui.agentSession === true);
   useEffect(() => {   // ux-spec §2.4: title + favicon amber dot while playing; QE (4): LIVE / agent session in the title
-    document.title = pageTitle({ playing: live, live: realAudio, agent });
+    document.title = pageTitle({ playing: live, live: realAudio, agent, loopback });
     const fav = document.getElementById('favicon');
     if (fav) fav.href = live ? FAVICON_LIVE : FAVICON_IDLE;
-  }, [live, realAudio, agent]);
-  const badge = sessionBadge({ live: realAudio, agent });
+  }, [live, realAudio, agent, loopback]);
+  const badge = sessionBadge({ live: realAudio, agent, loopback });
   const busy = useStore((s) => s.measure.phase === 'analysing' || s.design.workerStatus === 'running');
   // BUG-020 / UX L1 (generic): collapse the step names whenever the left group doesn't fit next to the output band at its
   // ACTUAL width (any band kind, any viewport). Measured on the expanded layout: expand again as soon as the full names fit.
   const left = useRef(null);
-  const [compact, setCompact] = useState(false);
-  // BUG-054 / §15.1 yield order, MEASURED: 0 = full, 1 = nav numbers, 2 = + venue name short and band extras hidden,
-  // 3 = + band level/clock into the tooltip. STOP and the band's state word never yield.
+  // BUG-054 / §15.1 yield order (ux-spec v1.162), MEASURED on the live layout, never by breakpoint. Cumulative steps:
+  // the Next ▸ button, the venue name (truncated, then ▾ only), the logo text, the Learning chip's text, the band's extras,
+  // the band's level and cap, and LAST the inactive steps' names (the active step always keeps its name).
+  // STOP and the band's state word never yield.
   const [yieldLevel, setYieldLevel] = useState(0);
-  const [preLevel, setPreLevel] = useState(0);   // 0 all, 1 no Next button, 2 venue truncated, 3 venue ▾ only
   useEffect(() => {
     const el = left.current;
     if (!el || typeof ResizeObserver === 'undefined') return undefined;
@@ -110,27 +125,18 @@ export function TopBar() {
       return Math.max(el.scrollWidth - el.clientWidth, nav ? nav.scrollWidth - nav.clientWidth : 0);
     };
     // Decide from the EXPANDED layout every time (no remembered width: the cause can shrink, e.g. a band text or font change).
-    // While compact, expand tentatively and synchronously, measure, restore: a forced layout, no paint in between.
-    const LEVELS = [[], ['nav-compact'], ['nav-compact', 'band-compact'], ['nav-compact', 'band-compact', 'band-min']];
-    const ALL = ['nav-compact', 'band-compact', 'band-min'];
-    const PRE = [[], ['guide-hide'], ['guide-hide', 'venue-short'], ['guide-hide', 'venue-icon']], PRE_ALL = ['guide-hide', 'venue-short', 'venue-icon'];
+    // Each level is tried on the live layout (forced layout, no paint in between); the first that fits wins.
     const check = () => {
       if (!el.isConnected) return;
       const header = el.parentElement;
-      const had = [...ALL, ...PRE_ALL].filter((c) => header.classList.contains(c));
-      // try each level on the live layout (forced layout, no paint in between), take the first that fits.
-      // Before level 1 (§15.1/§15.3): the `Next ▸` button goes, then the venue name truncates, then becomes ▾ only.
-      // These sub-steps don't change the level numbers (data-yield).
-      let pick = LEVELS.length - 1, pre = PRE.length - 1;
-      outer: for (let i = 0; i < LEVELS.length; i++) {
-        for (const c of ALL) header.classList.toggle(c, LEVELS[i].includes(c));
-        for (let j = i === 0 ? 0 : PRE.length - 1; j < PRE.length; j++) {
-          for (const c of PRE_ALL) header.classList.toggle(c, PRE[j].includes(c));
-          if (excess() <= 1) { pick = i; pre = j; break outer; }
-        }
+      const had = YIELD_ALL.filter((c) => header.classList.contains(c));
+      let pick = YIELD_LEVELS.length - 1;
+      for (let i = 0; i < YIELD_LEVELS.length; i++) {
+        for (const c of YIELD_ALL) header.classList.toggle(c, YIELD_LEVELS[i].includes(c));
+        if (excess() <= 1) { pick = i; break; }
       }
-      for (const c of [...ALL, ...PRE_ALL]) header.classList.toggle(c, had.includes(c));
-      setCompact(pick >= 1); setYieldLevel(pick); setPreLevel(pre);
+      for (const c of YIELD_ALL) header.classList.toggle(c, had.includes(c));
+      setYieldLevel(pick);
     };
     const ro = new ResizeObserver(check);
     const observeAll = () => {
@@ -145,8 +151,9 @@ export function TopBar() {
     check();
     return () => { ro.disconnect(); mo.disconnect(); };
   }, []);
-  return html`<header class=${`topbar${live ? ' live' : ''}${compact ? ' nav-compact' : ''}${yieldLevel >= 2 ? ' band-compact' : ''}${yieldLevel >= 3 ? ' band-min' : ''}${preLevel >= 1 ? ' guide-hide' : ''}${preLevel === 2 ? ' venue-short' : ''}${preLevel >= 3 ? ' venue-icon' : ''}`} data-testid="topbar"
-    data-nav-compact=${compact ? 'true' : 'false'} data-yield=${yieldLevel} data-yield-pre=${preLevel}>
+  const yc = YIELD_LEVELS[yieldLevel] || [];
+  return html`<header class=${`topbar${live ? ' live' : ''}${yc.map((c) => ` ${c}`).join('')}`} data-testid="topbar"
+    data-nav-compact=${yc.includes('nav-compact') ? 'true' : 'false'} data-yield=${yieldLevel}>
     <div class="topbar-left" ref=${left}>   <!-- BUG-020: everything here gives way first (shrinks to nothing before STOP or the output state) -->
       <a class="brand" href="#/" data-tip="term.local-only"><span class="dot" aria-hidden="true"></span><span class="brand-name">einmessen</span></a>
       <${SessionMenu} />

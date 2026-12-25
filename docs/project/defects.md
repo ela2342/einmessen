@@ -1663,7 +1663,7 @@ Critical and high defects block DoD.
 ## BUG-103: The SPL meter's time weighting decays differently from REW (2026-12-25)
 
 **Severity:** medium (the levels are correct; how the reading moves is not)
-**Status:** open (after BUG-102)
+**Status:** latency part fixed on main `b8fb2ca` (BUG-103 filter latency; the live check is parked until the owner is back at the rig); remainder: the minimum-phase cal shape is an owner proposal (no owner until she says yes), see status.md
 **Found in:** the SLM time weighting (`src/engine/live/slm.js` and the E-80/SLM spec)
 **Affects:** US-010 / D-042 (the SPL meter), US-015; the owner compares the meter with REW
 **Found by:** the owner, live on :8765 (build 4ae5c87, mic only): "REW and einmessen measurements within a tenth of a dB. Differences in decay though."
@@ -1720,6 +1720,8 @@ Critical and high defects block DoD.
 
 **Status (audio-engineer):** the sim rig shows A and Z match their definitions within 0.1 dB, so the -6 dB needs the live room data (energy below 20 Hz). The live rig run waits only for the AD's REW OK.
 
+**Leading hypothesis (worker-design's synthetic analysis; engine-spec v1.124, lane/spec `5415cd0`):** a definition difference, not an error against IEC. With the committed cal file, einmessen's Z (LR4 high-pass at 10 Hz, the +-12 dB clamp, the hold) is within about 0.5 dB of IEC Z (flat 10 Hz to 20 kHz) in every synthetic room, rumble included; the clamp never acts (max G +5.75 dB); the hold matters only with content below 10 Hz. A -6 dB gap needs a meter that also counts energy below 10 Hz, and REW's SPL meter reports highPassActive: false (infrasound about 25 dB above the pink in 3 to 10 Hz would give about -6 dB). To be confirmed by the rig (1/3 octave from 1 Hz; einmessen vs REW read-only). If confirmed it is an owner question, not a fix (see status.md).
+
 ## BUG-107: A STOP pressed between Start and beginExternal does not cancel the ladder start; the ladder plays afterwards (2026-12-25)
 
 **Severity:** medium (a safety-relevant STOP gap, in a short window)
@@ -1761,7 +1763,7 @@ Critical and high defects block DoD.
 ## BUG-109: Six unit tests fail on the GitHub runner (4 vCPU): timing and wall-clock assumptions; the unit tier also exceeds 15 minutes (2026-12-25)
 
 **Severity:** medium (it blocks turning CI back on, and CI is meant to be the report for lane hashes)
-**Status:** open
+**Status:** fixed by worker-live on `lane/bug109` `458f3a7` (CI sharded over 4 runners, `ci.yml` back to push '**'; green full run `51805882477`; team lead OK, landing as .github only); verification: CI green on main
 **Found in:** unit tier on CI (run 51792388896 on `a2bcc71`; log `/tmp/worker-live/ci-51792388896.log`)
 **Found by:** worker-live
 **Owner:** worker-live, owner and coordinator (reassigned from worker-engine by team-lead, 2026-12-25, to unserialise worker-engine; it is not on the critical path). For each of the six tests worker-live checks the file's owner: tests in worker-engine's files go to worker-engine with a short note; tests in QE files (qe-*, tests/sim/*-qe) or UI files go to the QE or worker-ui with a short note. Per-test owners below are worker-live's first reading (team lead, 2026-12-25). When CI is green, worker-live switches ci.yml back to push: '**'.
@@ -1792,7 +1794,7 @@ Critical and high defects block DoD.
 ## BUG-111: The compact dock strip has no visible A/C/Z or Slow/Fast controls below about 900 px viewport height; two elements are clipped (2026-12-25)
 
 **Severity:** high (it is the owner's morning complaint: she could not switch the SPL weighting to Z; her MacBook viewport is about 1440x780)
-**Status:** open (gate: fixed before the next owner build)
+**Status:** fixed on main `c79adea`, verification pending (the QE's owner-build gate on `b17a871`)
 **Found in:** the monitor dock's compact strip (UI), seen on `149acc4`
 **Affects:** US-002, US-010, US-015 (D-042 SPL meter); linked to BUG-100 (the same control, decided there, not delivered in this layout)
 **Found by:** quality-engineer (the UI gate at other viewport sizes), via team-lead
@@ -1813,7 +1815,7 @@ Critical and high defects block DoD.
 **Found in:** `src/engine/io/safety-policy.js` (the strict policy) and its enforcement points (below)
 **Affects:** US-019, US-025 (no dependency on a concrete setup); BUG-079 (rig names in product code), arch 19.4 (device names out of code)
 **Found by:** the owner, live (via team-lead): "not allow me to choose any output but blackhole"
-**Owner:** worker-engine (policy and adapters), next after engine-fix lands, ahead of the timer removals; the QE for the tests that encode the lock and the agent-run route pin in the harness; worker-ui for the texts; the AD reviews (team lead, D-068)
+**Owner:** worker-engine (policy and adapters), in worker-engine's ONE change set with the timer removals (WIP `4d17dae` on `lane/engine-fix`, the QE's and worker-ui's patches folded in, one AD review); the QE for the tests that encode the lock and the agent-run route pin in the harness; worker-ui for the texts; the AD reviews (team lead, D-068)
 
 **Description:** the output selection offers or accepts only a BlackHole device. Likely cause: a device-name pattern in the strict safety policy or the UI that is her rig's virtual device (the BUG-079 pattern). Not yet diagnosed; the architect is diagnosing and will send file:line.
 
@@ -1823,10 +1825,12 @@ Critical and high defects block DoD.
 
 **Fix direction (architect, for worker-engine):** drop the label and 16-channel lock and the fixed channels and rates from the policy. An unknown device then goes through the already-designed path: unknown chain gain gives SG-6 / start at most -50 dBFS, plus the ladder first, the black-box cap of -35, strictRamp and the watchdog. Her chain constants apply only when the open device matches the outputKey stored with them in her local profile data, and they move out of the code (BUG-079). Sim and mock get neutral labels. QE: tests asserting 'output-not-allowed' or 'channel-count' change. This reverses D-026 (the exact BlackHole label), so a decision is needed; it is a safety-policy change (the AD reviews the final hash, R10).
 
+**Added (owner, 2026-12-25, via team-lead):** she is blocked from choosing her laptop's built-in speakers "because it is the default". The "no default device" rule (D-011) wrongly refuses an explicitly chosen OS-default device; its intent was "no silent fallback", not "never the default". In BUG-112's scope for worker-engine: the OS default device may be chosen like any other; only a silent fallback (opening a different device than the chosen one) is refused. D-068 is corrected accordingly. Test: choosing the default device explicitly opens it, and the opened sinkId equals the chosen one.
+
 ## BUG-113: The "Verify against REW..." button is in the UI although the owner rejected it (2026-12-25)
 
 **Severity:** medium (a rejected feature that must be deleted; gate before the next owner build)
-**Status:** open (gate: removed before the next owner build)
+**Status:** fixed on main `c79adea`, verification pending (the QE's owner-build gate on `b17a871`)
 **Found in:** the UI (the "Verify against REW..." button), ux-spec, glossary, and anything in the engine-spec or code that exists only for it
 **Affects:** US-015 and US-028 (the REW cross-check is done by the SLM comparison rig under tests/, not in the app); D-052
 **Found by:** the owner, live (via team-lead): "should not be there" (she did not ask for it)
@@ -1835,3 +1839,18 @@ Critical and high defects block DoD.
 **Description:** the owner never asked for this button and wants it gone. Per her rule, a rejected feature is deleted completely, not shelved: removed from the UI, the ux-spec, the glossary, and the engine-spec and code if anything exists only for it. This is a deletion, not a hiding of the button. The REW comparison itself stays a test rig (owner, 2026-12-25: "Build a rig for comparison, don't change and ship the whole app for this"); the rig is not part of the app.
 
 **Expected:** no "Verify against REW" text or control in the app; spec and glossary without it; no code only it uses. A test (or a grep check) that the text is gone. User stories that name the button get the criterion removed (the PM checks the stories once the UX confirms the scope).
+
+## BUG-114: A checks-stalled stop during the P1 measurement never reaches the UI: no result and no failure for 900 s (2026-12-25)
+
+**Severity:** high (a stop that the user cannot see; the page hangs silently during a measurement)
+**Status:** open (gate: fixed before the next owner build)
+**Found in:** the position watch's new checks-stalled stop (engine) and its path to the UI (to be diagnosed); seen on main `ce96129`
+**Affects:** US-001, US-005 (measurement flow); the stall rule E-70e (v1.114) and the position watch (E-94)
+**Found by:** quality-engineer (the UI gate on main `ce96129`; log `/tmp/qe-gate-6c3b56e.log`), via team-lead
+**Owner:** split: the UI part worker-ui (`lane/ui-main` `3024338`); the engine and sim part (sim pacing) worker-engine, in the one engine change set (`5ceae0f`)
+
+**Description:** in S1 (sim, machine load 16-19), the position watch's new 'checks-stalled' stop fired during the P1 measurement. Afterwards the page showed no result and no failure for 900 s: the stop never reached the UI. Whether the stop itself is a sim-load artefact is under investigation (the stall timer is wall-clock, 2 check intervals, about 1 s, and a loaded sim machine can delay checks); the missing report is a defect either way.
+
+**Expected:** any stop during a measurement, whatever its reason, ends with a visible state within a few seconds: a plain message naming the reason, "Nothing was saved" where true, and the controls back (a failure card, never a silent page). A stall stop in sim under load must not fire spuriously: check whether the timer counts wall-clock against a sim running slower than real time (the BUG-108 class: sim speed against wall-clock timers).
+
+**Tests:** a unit or sim test that forces a 'checks-stalled' stop during a position measurement and asserts the UI shows the stop reason and a re-enabled start button within 5 s; a rehearsal run of S1 at machine load similar to the gate's, with no spurious stall.
