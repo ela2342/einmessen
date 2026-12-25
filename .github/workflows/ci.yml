@@ -1,0 +1,26 @@
+# Full test tiers, asynchronously, on every push (owner 2026-12-25: full runs happen in CI, not locally per feature).
+# The py tier is not run here: its fixtures (tests/fixtures/rew, the REW-regression and golden data) are generated
+# from local measurement data outside the repository (tests/fixtures/make_fixtures.py), so CI cannot build them.
+name: ci
+
+on:
+  workflow_dispatch:                 # manual only until the hanging run is fixed (owner 2026-12-25); then push: '**' again
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tiers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Tests (static, unit, sim)
+        run: node tests/run.js static unit sim
