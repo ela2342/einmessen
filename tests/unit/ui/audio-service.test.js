@@ -375,3 +375,15 @@ test('US-020: the engine sequence attestation covers later starts on its outputs
   seq = { outs: [0], remainingS: 0 };
   assert.equal(svc.sequenceCovers([0]), false, 'expired');
 });
+
+test('D-065 / BB-3: refusal texts, empty-run reason, migration notice wording', async () => {
+  const { safetyCodeText, NO_OUTPUTS_WHY, blackBoxMigrationText } = await import('../../../src/ui/services/audio.js');
+  assert.equal(safetyCodeText('black-box-cap', { details: { requested: -30, cap: -35, out: 0 } }, (o) => ['Main L'][o]),
+    '✕ Not started: Main L has no speaker description yet, so einmessen plays it at most −35 dBFS (you asked for −30.0 dBFS). Lower the level to −35 dBFS or below, or describe your speakers in Setup → Speakers & routing. Nothing was played.');
+  assert.equal(safetyCodeText('no-outputs-selected', {}), '✕ Not started: no speaker is selected for this run. Choose at least one, then start again. Nothing was played.');
+  assert.equal(NO_OUTPUTS_WHY, 'Choose at least one speaker for this run.');
+  assert.equal(blackBoxMigrationText(['Main L', 'Main R', 'Sub']), 'ⓘ This session is from before speaker descriptions became optional. Main L, Main R and Sub have no confirmed description, so einmessen treats them as black boxes and plays them at most −35 dBFS until you describe them.');
+  assert.match(blackBoxMigrationText(['Sub']), /Sub has no confirmed description, so einmessen treats it as a black box and plays it/);
+  const { svc } = await setup();
+  assert.equal(svc.blockReason({ outs: [], kind: 'measure' }), NO_OUTPUTS_WHY);
+});
