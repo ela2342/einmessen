@@ -62,7 +62,8 @@ test('v1.125 (black-box, living-room-noisy): a real sub alone confirms (was: une
 test('AD SB-1 deadline (black-box, living-room-noisy + 10 dB rumble): a tweeter on the sub output stops by −40', async () => {
   const rumble = { ...NOISY, noise: { ...NOISY.noise, rmsDbfs: NOISY.noise.rmsDbfs + 10 } };
   const r = await ladder({ ...rumble, channels: { ...rumble.channels, 2: { ...NOISY.channels[0], filters: tweeter } } }, blackBox, [{ out: 2, kind: 'sub' }]);
-  assert.ok(['unexpected-speaker', 'sub-unverified'].includes(r.code), `${r.code} ${r.message}`);
+  // AD follow-up: this room leaves the bound undecided, so it is the DEADLINE that stops it (not the bound)
+  assert.equal(r.code, 'sub-unverified', `${r.code} ${r.message}`);
   assert.ok(r.levelDbfs <= -40 + 0.5, `stopped at ${r.levelDbfs}`);
 });
 
