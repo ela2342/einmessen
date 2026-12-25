@@ -45,8 +45,8 @@ export function createLive({ mode = 'worker' } = {}) {
   }
   function startProgramme(port, info) {
     progInfo = info;
-    if (worker) { worker.postMessage({ op: 'startProgramme', fs: info.sampleRate, channels: info.channels.length, ownOutput: info.ownOutput, port }, [port]); return; }
-    prog = new ProgrammeCore({ fs: info.sampleRate, channels: info.channels.length, ownOutput: info.ownOutput, emit: deliver });
+    if (worker) { worker.postMessage({ op: 'startProgramme', fs: info.sampleRate, channels: info.channels.length, ownOutput: info.ownOutput, sharedWithMic: !!info.sharedWithMic, port }, [port]); return; }
+    prog = new ProgrammeCore({ fs: info.sampleRate, channels: info.channels.length, ownOutput: info.ownOutput, sharedWithMic: !!info.sharedWithMic, emit: deliver });
     for (const [id, o] of opts) if (isProg(o)) prog.subscribe(id, o);
     core?.link(prog);
     port.onmessage = ({ data }) => { if (data?.type === 'chunk') prog.push(data.frame, data.channels ?? [data.data]); };
@@ -64,7 +64,8 @@ export function createLive({ mode = 'worker' } = {}) {
     /**
      * subscribe({ layer: 'rta'|'slm', … } | { layer: 'programme-rta', channel: 0|1|'sum', bands, weighting, averaging, peakHold }
      *          | { layer: 'programme-slm', timeWeighting } | { layer: 'programme-diff', tauS, ambient }
-     *          | { layer: 'tf', reference: 'stimulus', stimulus, averaging, smoothing, etc, delayMs }, cb) → unsubscribe
+     *          | { layer: 'tf', reference: 'stimulus', stimulus, averaging, smoothing, etc, delayMs }
+     *          | { layer: 'tf', reference: 'programme-input', tapPoint, averagingTauS, smoothing, compare } (US-024, plays nothing), cb) → unsubscribe
      * Programme layers emit only while a programme input is open (they resume when it is reopened).
      * The returned unsubscribe function has .update(opts).
      */
