@@ -1,8 +1,8 @@
 # Publish the SPA on GitHub Pages (https://ela2342.github.io/einmessen/). For now WITHOUT a test gate (owner override
 # 2026-12-25: ship Pages, re-enable the tests once CI is fixed; the gate comes back then).
 # Pyodide is baked in (src/design/tools/fetch-pyodide.sh, pinned by the committed manifest): the published page
-# loads nothing from another origin. The offline service worker is NOT
-# generated yet (AD SW-1: no SW on loopback origins comes first).
+# loads nothing from another origin, and its offline service worker (generated with SW=1; never on loopback origins,
+# AD SW-1) makes it work offline after one visit.
 name: pages
 
 on:
@@ -29,7 +29,7 @@ jobs:
       - name: Fetch and verify Pyodide (pinned manifest)
         run: src/design/tools/fetch-pyodide.sh
       - name: Assemble _site
-        run: .github/scripts/build-site.sh _site "$GITHUB_SHA"
+        run: SW=1 .github/scripts/build-site.sh _site "$GITHUB_SHA"
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
