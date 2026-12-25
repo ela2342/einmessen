@@ -53,3 +53,4 @@ jobs:
         run: |
           python -I tests/live/slm_compare/rew_read.py --selftest
           python -I tests/py/test_slm_rig.py -v
+          python -I tests/py/test_z_candidates.py -v
