@@ -578,27 +578,29 @@ export function analyse(recording, plan, opts = {}) {
     if (amb) for (let k = kLo; k <= kHi; k++)
       ambientNoise[k] = (amb.re[k] ** 2 + amb.im[k] ** 2) / (M * B * (X.re[k] ** 2 + X.im[k] ** 2));
     if (noiseSource === 'ambient') for (let k = kLo; k <= kHi; k++) sigma2[k] = ambientNoise[k] * B;
-    // lag per block (E-31): cross-correlation of H_cb with H̄ (X = 1 here, so pass unit spectrum)
-    const one = unitSpectrum(h);
-    const lagPerBlock = Float32Array.from(blocks.map((b) => xcorrLag(b.re, b.im, hRe, hIm, one, kLo, kHi, L)));
-    // IR (E-32): uncalibrated, window rotation, ir[i] ↔ (D_shift + i)/fs
-    const { R, I } = irFromH(hRe, hIm, L, fs, plan, kLo, kHi);
-    const rot = rotateToWindow(R, I, L, dShift, kLo, kHi), ir = rot.ir;
-    const tm = irTiming(ir, fs, { re: rot.re, im: rot.im, kLo, kHi });
     // quality
     const Nbar = new Float64Array(h + 1), Shat = new Float64Array(h + 1), H2 = new Float64Array(h + 1);
     for (let k = kLo; k <= kHi; k++) { Nbar[k] = sigma2[k] / B; H2[k] = hRe[k] ** 2 + hIm[k] ** 2; Shat[k] = Math.max(H2[k] - Nbar[k], 0); }
     let usefulBandHz = USEFUL_BAND_BY_KIND[ch.kind] ?? autoUsefulBand(Shat, L, fs);
     if (ch.stimulusHpHz) usefulBandHz = [Math.max(usefulBandHz[0], ch.stimulusHpHz / 1.5), usefulBandHz[1]];   // E-03b valid band
     const q = bandQuality(H2, Nbar, usefulBandHz, L, fs);
+    // lag per block (E-31, display + grade cap only; E-37a v1.129, AE): H_cb against H̄ over the useful band U_c, weighted
+    // W_k = Ŝ_k/(Ŝ_k + N̄_k) so noise-only bins can't steer the peak; a block counts only with a correlation peak ≥ 15 dB
+    // over its RMS (NaN = too little signal to time this block). The drift paths keep their own lags and gates.
+    const lagPerBlock = blockLags(blocks, hRe, hIm, Shat, Nbar, usefulBandHz, kLo, kHi, L, fs);
+    // IR (E-32): uncalibrated, window rotation, ir[i] ↔ (D_shift + i)/fs
+    const { R, I } = irFromH(hRe, hIm, L, fs, plan, kLo, kHi);
+    const rot = rotateToWindow(R, I, L, dShift, kLo, kHi), ir = rot.ir;
+    const tm = irTiming(ir, fs, { re: rot.re, im: rot.im, kLo, kHi });
     // E-37b spike metric via Parseval: mean_i var_b(ir_b[i]) = (1/L²)·Σ_full σ²·W²
     let vs = 0;
     for (let k = kLo; k <= kHi; k++) { const w = taper(k * fs / L, plan.stimulusBandHz, plan.validBandHz); vs += 2 * sigma2[k] * w * w; }
     const meanVar = vs / (L * L);
     const irPeakToNoiseDb = meanVar > 0 ? db20(tm.peakAbs / Math.sqrt(meanVar / B)) : 300;
-    const spread = Math.max(...lagPerBlock) - Math.min(...lagPerBlock);
+    const validLags = [...lagPerBlock].filter(Number.isFinite);
+    const spread = validLags.length >= 2 ? Math.max(...validLags) - Math.min(...validLags) : null;   // E-37a v1.129: < 2 timeable blocks → none
     const caps = [];
-    if (spread > (ch.kind === 'sub' ? 2 : 0.5)) caps.push('ok');
+    if (spread !== null && spread > (ch.kind === 'sub' ? 2 : 0.5)) caps.push('ok');
     if (Math.abs(eps) > 100e-6 || Math.abs(epsRes) > 0.1e-6) caps.push('ok');
     if (peakDbfs >= -1) caps.push('weak');
     const dr = est.perChannel[c];
@@ -619,7 +621,7 @@ export function analyse(recording, plan, opts = {}) {
   for (const ch of channels) {
     const w = { ambient: 'noise-from-ambient', 'spare-row': 'noise-from-spare-row' }[ch.noiseSource];
     if (w && !warnings.includes(w)) warnings.push(w);
-    if (ch.kind === 'main' && ch.lagSpreadSamples > 0.5 && !warnings.includes('block-lag-step')) warnings.push('block-lag-step');
+    if (ch.kind === 'main' && ch.lagSpreadSamples !== null && ch.lagSpreadSamples > 0.5 && !warnings.includes('block-lag-step')) warnings.push('block-lag-step');
   }
 
   // ---- E-21 window checks — only on channels that carry signal (BUG-012, S6/A6): a silent channel (below ambient + 20 dB,
@@ -666,9 +668,37 @@ export function periodRmsDbfs(period) {
   return db10(s / period.length);
 }
 
-function unitSpectrum(h) {
-  const re = new Float64Array(h + 1).fill(1), im = new Float64Array(h + 1);
-  return { re, im };
+export const BLOCK_LAG_MIN_PEAK_DB = 15;   // E-37a v1.129 (AE): the presence threshold of E-19 / E-70e
+
+/**
+ * E-37a v1.129 (AE): the per-block lag for the display and the grade cap — the cross-correlation of each block H_cb with
+ * H̄ over the useful band, weighted W_k = Ŝ_k/(Ŝ_k + N̄_k); NaN where its peak is < BLOCK_LAG_MIN_PEAK_DB over the
+ * correlation RMS (or the band holds no signal).
+ */
+export function blockLags(blocks, hRe, hIm, Shat, Nbar, band, kLo, kHi, L, fs) {
+  const out = new Float32Array(blocks.length).fill(NaN);
+  const k0 = Math.max(kLo, Math.ceil(band[0] * L / fs)), k1 = Math.min(kHi, Math.floor(band[1] * L / fs));
+  if (!(k1 > k0)) return out;
+  const h = L / 2, W = new Float64Array(h + 1);
+  let any = false;
+  for (let k = k0; k <= k1; k++) { const d = Shat[k] + Nbar[k]; W[k] = d > 0 ? Shat[k] / d : 0; if (W[k] > 0) any = true; }
+  if (!any) return out;
+  blocks.forEach((b, i) => {
+    const re = new Float64Array(h + 1), im = new Float64Array(h + 1);
+    for (let k = k0; k <= k1; k++) {                                    // W · H_cb · conj(H̄)
+      re[k] = W[k] * (b.re[k] * hRe[k] + b.im[k] * hIm[k]);
+      im[k] = W[k] * (b.im[k] * hRe[k] - b.re[k] * hIm[k]);
+    }
+    const r = irfft(re, im, L);
+    let pk = 0, pv = -1, ss = 0;
+    for (let j = 0; j < L; j++) { const v = Math.abs(r[j]); ss += v * v; if (v > pv) { pv = v; pk = j; } }
+    const peakDb = ss > 0 ? db20(pv / Math.sqrt(ss / L)) : -Infinity;
+    if (!(peakDb >= BLOCK_LAG_MIN_PEAK_DB)) return;
+    let lag = refinePeak(re, im, k0, k1, L, pk).t;
+    if (lag > L / 2) lag -= L;
+    out[i] = lag;
+  });
+  return out;
 }
 
 /**
