@@ -348,7 +348,11 @@ export function maxWindowRmsDbfs(buf, from, to) { return scanBuffer(buf, from, t
  * windowStarts(from, to), exactly as maxWindowRmsDbfs defines it (same block sums, same windows) }. Two scans of every
  * played sample were the governor's longest main-thread task.
  */
+let scannedSamples = 0;
+/** Test hook (BUG-116): the number of samples scanBuffer has visited so far (deterministic, unlike a wall clock). */
+export const _scannedSamples = () => scannedSamples;
 export function scanBuffer(buf, from, to) {
+  scannedSamples += buf.length;
   let pk = 0, bad = false;
   const edgePeak = (a, b) => { for (let i = a; i < b; i++) { const v = buf[i], x = v < 0 ? -v : v; if (x > pk) pk = x; else if (!(x <= pk)) bad = true; } };
   edgePeak(0, Math.max(0, from)); edgePeak(Math.max(from, to), buf.length);

@@ -2,10 +2,11 @@
 // ramp build + two scans of every sample (244 ms at a measurement start, up to 158 ms per ladder step) — over the gate's
 // 200 ms heartbeat under load. The check is unchanged in what it guarantees (every played sample is scanned, every SP-3
 // window evaluated); it now scans each played sample ONCE (peak + window sums in one pass) and builds the ramp preamble
-// in block copies. Pinned: the longest check of a realistic measurement and ladder program stays well under 150 ms.
+// in block copies. Pinned deterministically: each played sample is visited exactly once (timing only logged; the real
+// timing proof is the page gate's long-task check).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SafetyGovernor, programFromPlan, pinkSetProgram, scanBuffer, maxWindowRmsDbfs, windowStarts } from '../../../src/engine/io/adapter.js';
+import { SafetyGovernor, programFromPlan, pinkSetProgram, scanBuffer, maxWindowRmsDbfs, windowStarts, _scannedSamples } from '../../../src/engine/io/adapter.js';
 import { buildPlan } from '../../../src/engine/plan.js';
 import { createSafetyPolicy } from '../../../src/engine/io/safety-policy.js';
 import { simpleTopology } from '../../../src/engine/io/topology-guard.js';
@@ -35,15 +36,19 @@ test('BUG-116: one pass gives exactly the old peak and the old SP-3 window maxim
   }
 });
 
-test('BUG-116: the longest governor check (3-channel measurement with a 41 s strict ramp; a joint ladder step) stays < 150 ms', () => {
+test('BUG-116: every played sample is scanned exactly once (measurement with a strict ramp, a joint ladder step, a program without a ramp); timing logged only', (t) => {
   const g = gov();
+  const visits = (prog) => { const before = _scannedSamples(), t0 = performance.now(); const c = g.check(prog, CTX); return { c, n: _scannedSamples() - before, ms: performance.now() - t0 }; };
+  const played = (c) => [...c.buffers.values()].reduce((a, b) => a + b.length, 0);
   const plan = buildPlan({ channels: [{ out: 0, kind: 'main' }, { out: 1, kind: 'main' }, { out: 2, kind: 'sub' }], levelDbfsRms: -30, blocks: 3 });
-  const prog = programFromPlan(plan);
-  let checked = null;
-  const tMeas = best(() => { checked = g.check(prog, CTX); });
-  assert.ok(checked.preambleFrames / 48000 > 40, `a long strict ramp (${(checked.preambleFrames / 48000).toFixed(1)} s)`);
-  const joint = pinkSetProgram({ channels: [{ out: 0 }, { out: 1 }, { out: 2 }], levelDbfsRms: -35, durationS: 2, preHoldS: 2 });
-  const tStep = best(() => g.check(joint, CTX));
-  assert.ok(tMeas < 150, `measurement check ${tMeas.toFixed(0)} ms`);
-  assert.ok(tStep < 150, `ladder joint step ${tStep.toFixed(0)} ms`);
+  const m = visits(programFromPlan(plan));
+  assert.ok(m.c.preambleFrames / 48000 > 40, `a long strict ramp (${(m.c.preambleFrames / 48000).toFixed(1)} s)`);
+  assert.equal(m.n, played(m.c), 'measurement: each played sample once');
+  const j = visits(pinkSetProgram({ channels: [{ out: 0 }, { out: 1 }, { out: 2 }], levelDbfsRms: -35, durationS: 2, preHoldS: 2 }));
+  assert.equal(j.n, played(j.c), 'joint ladder step: each played sample once');
+  // no ramp: a level at the floor → the program plays as built, scanned once in check() itself
+  const flat = buildPlan({ channels: [{ out: 0, kind: 'main' }], levelDbfsRms: -50, blocks: 1 });
+  const f = visits(programFromPlan(flat));
+  assert.equal(f.c.preambleFrames, 0); assert.equal(f.n, played(f.c), 'no ramp: each played sample once');
+  t.diagnostic(`check ms (logged, not asserted): measurement ${m.ms.toFixed(0)}, joint step ${j.ms.toFixed(0)}, flat ${f.ms.toFixed(0)}`);
 });
