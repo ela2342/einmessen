@@ -10,6 +10,7 @@ import { StartButton, SafetyLink } from '../components/safety.js';
 import { LadderStatusRow, useLadderStatus } from '../components/ladder.js';
 import { deferUntilPressEnds } from '../press.js';
 import { LiveTfMain, LiveTfInspector } from '../components/livetf-view.js';
+import { LiveMonitorMain } from '../components/monitor-view.js';   // US-024 (plays nothing)
 import { VerifyMain } from '../components/verify-view.js';
 import { MicMeter } from '../components/meter.js';
 import { readyToMeasure, setupStatus, chClass, channelProblems } from '../state/selectors.js';
@@ -323,7 +324,9 @@ export function RemeasureButton() {
   if (!session.positions.length) return null;
   const running = meas.phase === 'countdown' || meas.phase === 'playing' || meas.phase === 'analysing';
   const err = p ? meas.errors[p.id] : null;
-  const label = html`Re-measure ${p ? p.id : '—'} · ${chans.map((c) => c.name).join(' ')} · <span class="num">${num(session.setup.levelDbfsRms, 0)}</span> dBFS · <span class="num">${durS !== null ? Math.round(durS) : '—'}</span> s`;
+  // team-lead: "Re-measure" only for a position that already has a take; otherwise the same "Measure P{n}" as Measure's own start
+  const measured = !!p && Object.values(store.get().measurements || {}).some((m) => m.positionId === p.id);
+  const label = html`${measured ? 'Re-measure' : 'Measure'} ${p ? p.id : '—'} · ${chans.map((c) => c.name).join(' ')} · <span class="num">${num(session.setup.levelDbfsRms, 0)}</span> dBFS · <span class="num">${durS !== null ? Math.round(durS) : '—'}</span> s`;
   const frac = meas.progress && meas.progress.totalS > 0 && Number.isFinite(meas.progress.elapsedS) ? Math.min(1, meas.progress.elapsedS / meas.progress.totalS) : null;
   return html`<div class="dash-remeasure panel-pad" data-testid="dash-remeasure" data-phase=${meas.phase}>
     ${running ? html`<div class="small" role="status"><span class="live-dot" aria-hidden="true">●</span> ${meas.phase === 'analysing' ? 'Analysing' : meas.phase === 'countdown' ? 'Starting' : 'Measuring'} ${p ? p.id : ''}
@@ -385,7 +388,7 @@ function ModeSwitch() {
   const busy = useStore((s) => !!s.audio.playing || !!s.audio.countdown || (s.measure.phase !== 'idle'));
   const set = (m) => store.set((s) => ({ ...s, measure: { ...s.measure, mode: m } }));
   return html`<div class="segmented mode-switch" role="group" aria-label="Measure mode" data-testid="measure-mode">
-    ${[['measure', 'Measure'], ['verify', 'Verify'], ['live', 'Live']].map(([k, l]) => html`<button type="button" aria-pressed=${mode === k} data-tip="ctl.measure-mode"
+    ${[['measure', 'Measure'], ['verify', 'Verify'], ['live', 'Live'], ['monitor', 'Live monitor']].map(([k, l]) => html`<button type="button" aria-pressed=${mode === k} data-tip="ctl.measure-mode"
       aria-disabled=${busy && mode !== k ? 'true' : undefined}
       data-tip-reason=${busy && mode !== k ? 'Stop the current output or finish the run first.' : undefined}
       onClick=${() => { if (busy && mode !== k) return; set(k); }} data-testid=${`mode-${k}`}>${l}</button>`)}
@@ -395,6 +398,7 @@ function ModeSwitch() {
 function MeasureMain() {
   const mode = useStore((s) => s.measure.mode || 'measure');
   if (mode === 'live') return html`<div class="measure live-mode"><${ModeSwitch} /><${LiveTfMain} /></div>`;
+  if (mode === 'monitor') return html`<div class="measure live-mode"><${ModeSwitch} /><${LiveMonitorMain} /></div>`;
   if (mode === 'verify') return html`<${VerifyMain} ModeSwitch=${ModeSwitch} />`;
   return html`<${MeasureMainExact} />`;
 }
@@ -420,7 +424,8 @@ function MeasureMainExact() {
     const missing = [st.devices !== 'ok' && 'audio devices', st.safety !== 'ok' && 'safety check'].filter(Boolean).join(', ');
     const line = st.channels === 'none' ? `Set up speakers & routing first: choose a template, or let Guide me build it.${missing ? ` Also: ${missing}.` : ''}`   // UX P0-1
       : routingProblem ? `Fix speakers & routing first: ${routingProblem.text}${missing ? ` Also: ${missing}.` : ''}` : `Finish setup first: ${missing}.`;
-    return html`<${Empty} icon="◎" line=${line} action=${html`<${Button} kind="primary" tip="nav.setup" onClick=${() => { location.hash = '#/setup'; }}>Go to Setup</${Button}>`} />`;
+    // US-024: the live monitor plays nothing and needs no safety check, so the mode switch stays reachable here
+    return html`<div class="measure"><${ModeSwitch} /><${Empty} icon="◎" line=${line} action=${html`<${Button} kind="primary" tip="nav.setup" onClick=${() => { location.hash = '#/setup'; }}>Go to Setup</${Button}>`} /></div>`;
   }
   void measurements;
   // UX §14 P1-10: a new session gets its positions in the effect above; until then a neutral state, not "All positions measured"

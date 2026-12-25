@@ -240,6 +240,15 @@ export function createDesignService({ store, db, toast, loadClient, newId = () =
     return c.compareVerify({ ...rec.result, params }, measurement, verifyCompareOpts(params, get().session, { positionId, micAtPosition, sessionKey: get().session.id }));
   }
 
+  /** US-024: the F-111 comparison mask (worker-design predictionMask) for the live monitor; static per design × position. */
+  async function predictionMask(designId, { positionId = null } = {}) {
+    const rec = get().designs[designId];
+    if (!rec || !rec.result || !rec.params) throw new Error('This variant has no design result yet.');
+    const c = await ensureLoaded(rec.params);
+    if (typeof c.predictionMask !== 'function') return null;   // an older design client: the monitor falls back to predictedAverage
+    return c.predictionMask({ ...rec.result, params: rec.result.params || rec.params }, { positionId, sessionKey: get().session.id });
+  }
+
   async function getPresets() {
     if (presets) return presets;
     const c = await ensureClient();
@@ -379,7 +388,7 @@ export function createDesignService({ store, db, toast, loadClient, newId = () =
   /** D-047: does the active choice include this unverified take in designs? */
   function usesUnverified(id) { return takeUseAnyway(get().session, id); }
 
-  return { usesUnverified, allowUncalibratedAll, ensureClient, getPresets, ensureDefaults, addVariant, runVariant, setParam, resetParam, undo, removeVariant, update, isStale, currentParams, predict, compareVerify };
+  return { usesUnverified, allowUncalibratedAll, ensureClient, getPresets, ensureDefaults, addVariant, runVariant, setParam, resetParam, undo, removeVariant, update, isStale, currentParams, predict, compareVerify, predictionMask };
 }
 
 // ---------------------------------------------------------------------------------------------------- issue texts

@@ -99,3 +99,43 @@ html, body { overflow-x: hidden; }
   .min-size-notice { display: flex; align-items: center; gap: var(--sp-2); padding: 4px var(--sp-3); background: var(--warn-bg); color: var(--text); font-size: var(--fs-small); }
   .min-size-notice.dismissed { display: none; }
 }
+
+/* US-022 (ux-spec v1.106 §12.7): live stage (left, flex) + control panel (right, resizable); ≥ 1024 px only */
+.workspace.staged { grid-template-columns: minmax(0, 1fr) 6px var(--panel-w, 380px); grid-template-areas: "stage split panel"; }
+.workspace.staged.panel-collapsed { grid-template-columns: minmax(0, 1fr) 0 48px; }
+.stage { grid-area: stage; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.stage > .dock { flex: 1; height: auto; min-height: 0; border-top: 0; }
+.stage > .dock .live-lane { min-height: 220px; }
+.stage > .dock .context-lane { height: 40%; min-height: 120px; }
+/* US-022 gap 4 (§12.7): too short for a 220 px spectrum plus the lower lane → `Spectrum | Live TF` tabs, one lane at a time */
+.stage > .dock .dock-lanes.tabbed .lane-tabs { flex: none; align-self: flex-start; margin: 2px var(--sp-2); }
+.stage > .dock .dock-lanes.tabbed .live-lane, .stage > .dock .dock-lanes.tabbed .context-lane { min-height: 0; height: auto; flex: 1; }
+.stage > .dock .dock-lanes.tab-spectrum .context-lane, .stage > .dock .dock-lanes.tab-lower .live-lane { display: none; }
+.stage-splitter { grid-area: split; cursor: col-resize; background: var(--border); }
+.stage-splitter:hover, .stage-splitter:focus-visible { background: var(--accent, var(--border-strong)); outline: none; }
+.control-panel { grid-area: panel; min-width: 0; min-height: 0; overflow: auto; background: var(--bg-panel); border-left: 1px solid var(--border); position: relative; }
+.control-panel > .collapse-btn { position: sticky; top: 0; float: right; z-index: 2; }
+.control-panel .panel-rail { border-bottom: 1px solid var(--border); }
+.control-panel .panel-inspector { border-top: 1px solid var(--border); }
+.control-panel .main { overflow: visible; }
+/* §12.7: the readout row on top of the stage (88 px; 64 px below 820 px tall), the spectrum fills the rest */
+.stage > .dock.stage { grid-template-columns: minmax(0, 1fr); grid-template-rows: 88px minmax(0, 1fr); }
+.stage > .dock .dock-spl { flex-direction: row; align-items: center; gap: var(--sp-4); border-right: 0; border-bottom: 1px solid var(--border); padding: 0 var(--sp-3); }
+.stage > .dock .dock-spl .spl-big { font-size: 56px; line-height: 1; }
+@media (max-height: 819px) { .stage > .dock.stage { grid-template-rows: 64px minmax(0, 1fr); } .stage > .dock .dock-spl .spl-big { font-size: 40px; } }
+.stage-header { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-1) var(--sp-2); border-bottom: 1px solid var(--border); background: var(--bg-panel); flex-wrap: wrap; }
+.stage-header .dash-remeasure { padding: 0; }
+/* QE STOP matrix (lane/ui): nothing in the control panel may be wider than the panel; long start labels wrap */
+.control-panel, .control-panel .main { overflow-x: hidden; }
+.control-panel .main { min-width: 0; }
+.control-panel .two-col { grid-template-columns: minmax(0, 1fr) !important; }
+.control-panel .btn { white-space: normal; max-width: 100%; text-align: left; }
+.control-panel .start-wrap { display: inline-flex; flex-wrap: wrap; max-width: 100%; }
+.control-panel .row { flex-wrap: wrap; min-width: 0; }
+.control-panel > .collapse-btn { pointer-events: auto; }
+/* §12.7 < 1024 px: the control panel is a right drawer over the stage */
+.workspace.staged.drawer { grid-template-columns: minmax(0, 1fr); grid-template-areas: "stage"; }
+.workspace.staged.drawer .control-panel { position: fixed; right: 0; top: calc(var(--topbar-h) + var(--guide-h)); bottom: var(--statusbar-h); width: var(--panel-w); z-index: 30;
+  box-shadow: -8px 0 24px rgba(0, 0, 0, .45); transform: translateX(100%); visibility: hidden; transition: transform var(--dur) var(--ease), visibility 0s linear var(--dur); }
+.workspace.staged.drawer.drawer-open .control-panel { transform: none; visibility: visible; transition: transform var(--dur) var(--ease); }
+.no-guide .workspace.staged.drawer .control-panel { top: var(--topbar-h); }

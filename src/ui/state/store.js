@@ -53,6 +53,7 @@ export function initialState() {
       playing: null, countdown: null, stoppedAt: 0, meter: null, error: null, chainCheck: null, chainCheckNote: null, chainPause: null,
     },
     ladder: { phase: 'idle' },
+    monitor: { phase: 'idle', compareWith: 'design' },   // US-024 live monitor (plays nothing)
     measure: { phase: 'idle', activePositionId: null, startDelayS: 0, countdownEndsAt: 0, progress: null, pendingResult: null, lastRun: null, errors: {} },
     analyze: {},
     design: { workerStatus: 'idle', presets: null, variants: {}, selectedId: null, compareId: null, history: {} },

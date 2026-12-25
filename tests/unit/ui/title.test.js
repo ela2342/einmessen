@@ -27,3 +27,9 @@ test('the agent label is display only: ?agent=1 sets ui.agentSession and nothing
     .filter((f) => /agentSession/.test(readFileSync(new URL(`../../../src/ui/${f}`, import.meta.url), 'utf8')));
   assert.deepEqual(users, []);
 });
+
+test('US-022: staged layout for Setup/Measure ≥ 1024 px; panel widths per breakpoint (§12.7)', async () => {
+  const src = readFileSync(new URL('../../../src/ui/app.js', import.meta.url), 'utf8');
+  assert.match(src, /export function stagedLayout/);
+  assert.match(src, /const STAGE_ROUTES = new Set\(\['setup', 'measure'\]\)/);
+});

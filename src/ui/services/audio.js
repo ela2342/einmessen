@@ -12,7 +12,7 @@ import { createEngineBridge } from './engine-bridge.js';
 import { watchdogText, confirmedCeilingText } from './ladder.js';
 import { outputGuard, topologyFromChannels, driverLimitText } from '../state/topology.js';
 import { hpRule, setupPatchFor } from './routing.js';
-import { validateTopology } from '../../contracts/session.js';
+import { validateTopology, topologyDescribed, BLACK_BOX_CAP_DBFS } from '../../contracts/session.js';
 
 export const DURATION = { levelCheck: 30, identify: 1 };
 export const PRE_LADDER_MAX_DBFS = -50;   // engine ladder.js (AE v1.18)
@@ -64,6 +64,7 @@ const ARM_TEXT = {
 /** ux-spec v1.61 §5.6 (D-056 step (b)): chain attestation and output-gate texts. */
 export const CHAIN_CHECK_WHY = 'Above −35 dBFS, each start needs a fresh chain check: look at your amplifiers and faders, then click “I have just checked the amplifier chain”.';
 export const CHAIN_CHECK_VALID_MS = 60000;
+export const NO_OUTPUTS_WHY = 'Choose at least one speaker for this run.';   // ux-spec v1.127
 const mmss = (x) => `${Math.floor(x / 60)}:${String(Math.floor(x % 60)).padStart(2, '0')}`;
 /** ux-spec v1.105 §1.5 (US-020): the engine's sequence attestation as the operator sees it. */
 export const sequenceText = (q) => `✓ Chain approved by you · valid for this sequence · ${mmss(Math.max(0, Math.ceil(q.remainingS)))} left`;
@@ -106,6 +107,13 @@ export function safetyCodeText(code, e = {}, nameOf = null) {
   return safetyCodeBase(code, e, nameOf);
 }
 function safetyCodeBase(code, e = {}, nameOf = null) {
+  // D-065 / BB-1 (ux-spec v1.127 §9.0)
+  if (code === 'black-box-cap') {
+    const d = e.details || e, drv = nameOf && Number.isFinite(d.out) ? nameOf(d.out) : 'this output';
+    const req = Number.isFinite(d.requested) ? `${(Math.round(d.requested * 10) / 10).toFixed(1).replace('-', '−')} dBFS` : 'more';
+    return `✕ Not started: ${drv} has no speaker description yet, so einmessen plays it at most −35 dBFS (you asked for ${req}). Lower the level to −35 dBFS or below, or describe your speakers in Setup → Speakers & routing. Nothing was played.`;
+  }
+  if (code === 'no-outputs-selected') return '✕ Not started: no speaker is selected for this run. Choose at least one, then start again. Nothing was played.';
   if (code === 'driver-limit-below-floor' || code === 'level-above-driver-limit' || code === 'driver-limit-unknown-gain') {   // SAFE-2 (BUG-069, ux-spec §5.6)
     const out = e.details?.out ?? e.out;
     const driver = Number.isInteger(out) ? (nameOf ? nameOf(out) : `output ${out + 1}`) : 'this driver';
@@ -280,6 +288,16 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
   const floor1 = (v) => Math.floor(v * 10 + 1e-9) / 10;   // never louder
   const nameOfOut = (o) => { const c = get().session.setup.channels.find((x) => x.out === o); return c ? c.name : `output ${o + 1}`; };
   /** The highest global level at which no channel exceeds its ladder-confirmed level (null: no ceiling). */
+  /** D-065 / BB-3: outputs of the session whose speaker isn't described (contracts topologyDescribed, the governor's rule). */
+  function undescribedOuts() {
+    const s = get().session;
+    if (!s) return [];
+    const topo = effectiveTopology(s);
+    if (!topo) return [];
+    let id = null; try { id = adapter && adapter.outputIdentity ? adapter.outputIdentity() : null; } catch { id = null; }
+    let d = {}; try { d = topologyDescribed(topo, id); } catch { d = {}; }
+    return Object.entries(d).filter(([, v]) => !v).map(([o]) => Number(o));
+  }
   function ceilingLevel(trimOf = (o) => (get().session.setup.channels.find((c) => c.out === o) || {}).trimDb || 0) {
     const c = ceilingSource && ceilingSource();
     let best = null;
@@ -289,6 +307,8 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
       if (!best || lim < best.level) best = { level: lim, out: Number(o), confirmed: top, kind };
     };
     if (c && c.confirmed) for (const [o, conf] of Object.entries(c.confirmed)) take(o, conf, 'ladder');
+    // D-065 / BB-1: an output without a speaker description plays at most −35 dBFS (display/ceiling; the engine enforces)
+    for (const o of undescribedOuts()) take(o, BLACK_BOX_CAP_DBFS, 'black-box');
     // SAFE-2 (architecture §3.1, ux-spec §5.6): the engine's power-limit estimate per output (display/ceiling only)
     const g = adapter && adapter.governor;
     if (g && typeof g.driverLimitEstimate === 'function' && get().session) {
@@ -296,7 +316,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     }
     return best;
   }
-  const ceilingText = (ceil) => (ceil.kind === 'power' ? driverLimitText('driver-limit-stop', { driver: nameOfOut(ceil.out), limitDbfs: ceil.confirmed }) : confirmedCeilingText(nameOfOut(ceil.out), ceil.confirmed));
+  const ceilingText = (ceil) => (ceil.kind === 'black-box' ? `Limited to −35 dBFS: ${nameOfOut(ceil.out)} has no speaker description yet.` : ceil.kind === 'power' ? driverLimitText('driver-limit-stop', { driver: nameOfOut(ceil.out), limitDbfs: ceil.confirmed }) : confirmedCeilingText(nameOfOut(ceil.out), ceil.confirmed));
   function channelLevels(outs) {
     const s = get().session, lvl = s.setup.levelDbfsRms;
     const levels = {};
@@ -307,6 +327,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
   /** Why output can't start now (ux-spec §5.5 priority), or null. */
   function blockReason({ outs = [], kind, ignoreChain = false } = {}) {
     const a = get().audio;
+    if (Array.isArray(outs) && !outs.length && kind !== 'identify') return NO_OUTPUTS_WHY;   // BB-3: never start an empty run
     if (!adapter || a.status !== 'open') return 'Open audio in Setup first.';
     if (!adapter.governor.armed) return /^watchdog-/.test(disarmedBy || '') ? WATCHDOG_REARM_WHY : 'Complete the safety check first.';
     const cb = kind !== 'ladder' && kind !== 'identify' && ceilingSource && ceilingSource();
@@ -524,6 +545,21 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     if (level !== s.setup.levelDbfsRms) applySetup({ levelDbfsRms: level });
     store.set((st) => setIn(st, ['ui', 'levelRestore'], loweredFrom !== null ? { from: loweredFrom } : null));
     disarm('session opened');   // never re-armed automatically (ux-spec §5.2)
+    blackBoxNotice();
+  }
+  /**
+   * D-065 / BB-3 (ux-spec v1.118 §9.0): once per session, an info banner for outputs without a confirmed description.
+   * Only with audio open: protection confirmations are bound to the output identity, so before that nothing is decidable.
+   */
+  function blackBoxNotice() {
+    const s = get().session;
+    if (!s || get().audio.status !== 'open' || (get().ui.bbNotified || {})[s.id]) return;
+    // only sessions that carry a speaker setup from before D-065 (a new session is a black box by design: no notice)
+    const und = s.setup && s.setup.topology && !s.setup.topology.described ? undescribedOuts() : [];
+    store.set((st) => setIn(st, ['ui', 'bbNotified'], { ...(st.ui.bbNotified || {}), [s.id]: true }));
+    if (!und.length) return;
+    store.set((st) => setIn(st, ['ui', 'banner'], { kind: 'info', code: 'black-box-migration', text: blackBoxMigrationText(und.map(nameOfOut)),
+      action: { label: 'Describe your speakers…', route: 'setup', section: 'channels' } }));
   }
 
   function restoreLevel() {
@@ -582,6 +618,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
       const d = get().audio.devices;
       const outL = d.outputs.find((x) => x.id === outputId)?.label ?? null, inL = d.inputs.find((x) => x.id === inputId)?.label ?? null;
       setAudio((a) => ({ ...a, status: 'open', openInfo: info, selected: { outputId, inputId, inputChannel } }));
+      Promise.resolve().then(blackBoxNotice);   // BB-3: after the identity is known
       const hasMeasurements = (get().session?.measurementIds || []).length > 0;
       applySetup({ outputLabel: outL, inputLabel: inL, ...(hasMeasurements ? {} : { sampleRate: info.sampleRate }) });   // D-035: one rate per session
       syncGovernor();
@@ -698,4 +735,11 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     outputIdentity: () => { try { return adapter && get().audio.status === 'open' && typeof adapter.outputIdentity === 'function' ? adapter.outputIdentity() : null; } catch { return null; } },
     get adapter() { return adapter; }, get source() { return adapterSource; }, LEVEL_DEFAULT,
   };
+}
+
+/** ux-spec v1.118 §9.0: the one-time notice for sessions from before speaker descriptions became optional. */
+export function blackBoxMigrationText(names) {
+  const n = names.filter(Boolean);
+  const list = n.length <= 1 ? (n[0] || 'An output') : `${n.slice(0, -1).join(', ')} and ${n[n.length - 1]}`;
+  return `ⓘ This session is from before speaker descriptions became optional. ${list} ${n.length > 1 ? 'have' : 'has'} no confirmed description, so einmessen treats ${n.length > 1 ? 'them' : 'it'} as ${n.length > 1 ? 'black boxes' : 'a black box'} and plays ${n.length > 1 ? 'them' : 'it'} at most −35 dBFS until you describe ${n.length > 1 ? 'them' : 'it'}.`;
 }

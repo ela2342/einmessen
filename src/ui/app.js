@@ -1,5 +1,6 @@
 // App root (architecture §5): boot, hash router, layout, global keyboard (Esc = STOP first), overlays.
 import { render } from 'preact';
+import { useEffect } from 'preact/hooks';   // US-022 staged workspace
 import { html } from './html.js';
 import { store, useStore, services, setUi, toast, download } from './context.js';
 import { parseRoute, ROUTES } from './state/store.js';
@@ -35,6 +36,9 @@ import { MeasureView } from './views/measure.js';
 import { AnalyzeView, analyzeKey } from './views/analyze.js';
 import { guideActionPending, runGuideAction } from './views/compare.js';
 import { ladderHandleFor } from './services/ladder.js';
+import { LadderBlock } from './components/ladder.js';   // US-022 stage header
+import { RemeasureButton } from './views/measure.js';
+import { nextPosition } from './services/measure.js';
 import { setConfirmIdentity, setConfirmImported } from './state/topology.js';
 import { DesignView } from './views/design.js';
 import { ExportView } from './views/export.js';
@@ -43,6 +47,7 @@ import { createMeasureService } from './services/measure.js';
 import { createLadderService } from './services/ladder.js';
 import { createRoomNoiseService } from './services/roomnoise.js';
 import { createLiveTfService } from './services/livetf.js';
+import { createMonitorService } from './services/monitor.js';   // US-024
 import { createVerifyService } from './services/verify.js';
 import { createTracesService } from './services/traces.js';
 import { engine } from './services/engine.js';
@@ -66,6 +71,7 @@ export function onGlobalKey(e) {
     if (st.ui.dialog) setUi({ dialog: null });
     else if (st.ui.overlay) setUi({ overlay: null });
     else if (st.ui.help) setUi({ help: null });
+    else if (st.ui.panelOpen) setUi({ panelOpen: false });   // US-022: close the drawer
     else if (st.ui.railOpen || st.ui.inspectorOpen) setUi({ railOpen: false, inspectorOpen: false });
     return;
   }
@@ -89,7 +95,61 @@ export function onGlobalKey(e) {
   if (dockKey(e)) { e.preventDefault(); return; }
   if (st.route === 'analyze' && !e.ctrlKey && !e.metaKey && analyzeKey(e)) { e.preventDefault(); return; }
   if (e.key === '[') setUi(w < 1024 ? { railOpen: !st.ui.railOpen, inspectorOpen: false } : { railCollapsed: !st.ui.railCollapsed });
+  else if (e.key === ']' && stagedLayout(st.route, w, st.ui.stageLayout)) setUi(drawerLayout(w) ? { panelOpen: !st.ui.panelOpen } : { panelCollapsed: !st.ui.panelCollapsed });   // US-022: the panel to its 48 px rail
   else if (e.key === ']') setUi(w < 1280 ? { inspectorOpen: !st.ui.inspectorOpen, railOpen: false } : { inspectorCollapsed: !st.ui.inspectorCollapsed });
+}
+
+/** US-022 (ux-spec v1.106 §12.7): Setup and Measure get the live stage (left, flex) + the control panel (right, resizable). */
+const STAGE_ROUTES = new Set(['setup', 'measure']);
+export function stagedLayout(route, vw, setting) { return STAGE_ROUTES.has(route) && vw >= 800 && setting !== 'off'; }
+/** §12.7: below 1024 px the control panel is a right drawer over the stage (closed by default). */
+export const drawerLayout = (vw) => vw < 1024;
+/** Default panel width per breakpoint (§12.7): 30 / 35 / 38 % of the window, clamped to the breakpoint's range. */
+export function panelDefaultW(vw) {
+  const [f, lo, hi] = vw >= 1920 ? [0.30, 380, 520] : vw >= 1440 ? [0.35, 360, 480] : vw >= 1280 ? [0.38, 340, 440] : [0, 340, 340];
+  return Math.round(Math.min(hi, Math.max(lo, vw * f)));
+}
+export function panelClampW(vw, w) {
+  const [lo, hi] = vw >= 1920 ? [380, 520] : vw >= 1440 ? [360, 480] : vw >= 1280 ? [340, 440] : [340, 340];
+  return Math.round(Math.min(hi, Math.max(lo, w)));
+}
+function Splitter() {
+  const vw = useStore((s) => s.ui.vw ?? window.innerWidth);
+  const down = (e) => {
+    e.preventDefault();
+    const move = (ev) => setUi({ panelW: panelClampW(vw, window.innerWidth - ev.clientX) });
+    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); const w = store.get().ui.panelW; if (services.db && Number.isFinite(w)) services.db.setSetting('panelW', w); };
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+  };
+  return html`<div class="stage-splitter" role="separator" aria-orientation="vertical" aria-label="Resize the control panel" tabindex="0" data-tip="ctl.collapse-inspector" data-testid="stage-splitter"
+    onPointerDown=${down} onDblClick=${() => { setUi({ panelW: null }); services.db && services.db.setSetting('panelW', null); }}
+    onKeyDown=${(e) => { const w = store.get().ui.panelW ?? panelDefaultW(vw); if (e.key === 'ArrowLeft') setUi({ panelW: panelClampW(vw, w + 20) }); else if (e.key === 'ArrowRight') setUi({ panelW: panelClampW(vw, w - 20) }); }}></div>`;
+}
+function StagedWorkspace({ parts }) {
+  const vw = useStore((s) => s.ui.vw ?? window.innerWidth);
+  const w = useStore((s) => s.ui.panelW);
+  const drawer = drawerLayout(vw);
+  const drawerOpen = useStore((s) => !!s.ui.panelOpen);
+  const collapsed = useStore((s) => (drawer ? !s.ui.panelOpen : !!s.ui.panelCollapsed));
+  const pw = drawer ? 340 : collapsed ? 48 : panelClampW(vw, Number.isFinite(w) ? w : panelDefaultW(vw));
+  const route = useStore((s) => s.route);
+  // the Measure view picks the next position when it mounts; with the panel collapsed it isn't mounted, so do it here
+  useEffect(() => { const st = store.get(); if (route === 'measure' && st.session && !st.measure.activePositionId) store.set((x) => ({ ...x, measure: { ...x.measure, activePositionId: nextPosition(x.session, x.measurements) } })); }, [route, collapsed]);
+  // §12.7: the primary action never disappears: with the panel collapsed the stage header carries the current start button
+  const primary = !collapsed ? null : route === 'measure' ? html`<${RemeasureButton} />` : route === 'setup' && store.get().session ? html`<${LadderBlock} compact=${true} />` : null;
+  const toggle = () => setUi(drawer ? { panelOpen: !drawerOpen } : { panelCollapsed: !collapsed });
+  return html`<div class=${`workspace staged${drawer ? ' drawer' : ''}${drawer && drawerOpen ? ' drawer-open' : ''}${collapsed ? ' panel-collapsed' : ''}`} style=${`--panel-w:${pw}px`} data-testid="staged-workspace">
+    <section class="stage" aria-label="Live stage" data-testid="live-stage">
+      ${collapsed ? html`<div class="stage-header row small" data-testid="stage-header">${primary}
+        <button type="button" class="btn quiet small" data-tip="ctl.collapse-inspector" data-testid="stage-show-panel" onClick=${toggle}>Show controls ‹</button></div>` : null}
+      <${Dock} stage=${true} /></section>
+    ${collapsed || drawer ? null : html`<${Splitter} />`}
+    <aside class="control-panel" aria-label="Control panel" data-testid="control-panel">
+      <button type="button" class="btn quiet icon small collapse-btn" aria-label=${collapsed ? 'Show the control panel' : 'Collapse the control panel'} data-tip="ctl.collapse-inspector"
+        data-testid="panel-collapse" onClick=${toggle}>${collapsed ? '‹' : '›'}</button>
+      ${collapsed ? null : html`${parts.rail ? html`<div class="panel-rail">${parts.rail}</div>` : null}<main class="main" id="main">${parts.main}</main>${parts.inspector ? html`<div class="panel-inspector">${parts.inspector}</div>` : null}`}
+    </aside>
+  </div>`;
 }
 
 function Workspace({ route }) {
@@ -100,6 +160,8 @@ function Workspace({ route }) {
   const railOpen = useStore((s) => s.ui.railOpen);
   const inspOpen = useStore((s) => s.ui.inspectorOpen);
   const single = !parts.rail && !parts.inspector;
+  const staged = useStore((s) => stagedLayout(route, s.ui.vw ?? window.innerWidth, s.ui.stageLayout));
+  if (staged) return html`<${StagedWorkspace} parts=${parts} />`;
   const cls = ['workspace', single && 'single', !single && !parts.rail && 'no-rail', !single && !parts.inspector && 'no-inspector', railCollapsed && 'rail-collapsed', inspCollapsed && 'inspector-collapsed', railOpen && 'rail-open', inspOpen && 'inspector-open'].filter(Boolean).join(' ');
   if (single) return html`<div class=${cls}><main class="main" id="main">${parts.main}</main></div>`;
   return html`<div class=${cls}>
@@ -162,12 +224,13 @@ function App() {
   const showGuide = useStore((s) => !!s.session && !s.ui.guideDismissed && (s.ui.vh ?? window.innerHeight) >= GUIDE_BUTTON_MAX_VH);
   const booted = useStore((s) => !!s.ui.booted);
   const dash = hasSession && route === 'dashboard';   // D-041: the dashboard IS the monitor dock, maximised (no second copy)
+  const staged = useStore((s) => !!s.session && stagedLayout(s.route, s.ui.vw ?? window.innerWidth, s.ui.stageLayout));   // US-022: the dock lives in the stage
   return html`<div class=${`app${showGuide ? '' : ' no-guide'}${dash ? ' route-dashboard' : ''}`}>
     <${StopButton} />   <!-- D-051: OUTSIDE the top bar (its container query and z-index would trap a fixed child); first tab stop -->
     <${TopBar} />
     <div><${MinSizeNotice} /><${Guide} /><${Banner} /><${ChainPause} /></div>
     ${dash ? null : hasSession && route ? html`<${Workspace} route=${route} />` : booted ? html`<${Landing} />` : html`<div class="boot" aria-busy="true"></div>`}
-    <${Dock} />
+    ${staged ? null : html`<${Dock} />`}
     <${StatusBar} />
     <${HelpPanel} />
     <${Overlays} />
@@ -214,6 +277,7 @@ async function boot() {
   services.traces = createTracesService({ store, db, toast });   // §14 reference traces (snapshots)
   services.liveTf = createLiveTfService({ store, audio: services.audio, getEngine: engine, getLadder: () => services.ladder && services.ladder.current(),
     getLive: () => services.live && services.live.engineLive });
+  services.monitor = createMonitorService({ store, audio: services.audio, design: services.design, getLive: () => services.live && services.live.engineLive });   // US-024: plays nothing
   services.audio.onWatchdog(() => services.ladder.invalidate('watchdog'));
   // level checks use the run handle when it's still valid for this channel (the engine re-checks it)
   services.audio.setLadderSource((kind, out) => ladderHandleFor(services.ladder.current(), out,
@@ -253,8 +317,12 @@ async function boot() {
     if (dockSize) setUi({ dockSize });
     const spl = await db.getSetting('spl', null);   // SPL weighting/time: one per-browser setting for every view (ux-spec §12.2)
     if (spl && /^[ACZ]$/.test(spl.weighting) && /^[FS]$/.test(spl.time)) setUi({ spl });
+    const spectrumShow = await db.getSetting('spectrumShow', null);   // US-023
+    if (['heard', 'sent', 'both'].includes(spectrumShow)) setUi({ spectrumShow });
     const spectrumLook = await db.getSetting('spectrumLook', null);   // ux-spec v1.94 §10.2.1b: per browser, default Colour
     if (spectrumLook === 'plot' || spectrumLook === 'colour') setUi({ spectrumLook });
+    const panelW = await db.getSetting('panelW', null);   // US-022: remembered per browser
+    if (Number.isFinite(panelW)) setUi({ panelW });
     const dashCaptionsHidden = await db.getSetting('dashCaptionsHidden', null);   // ux-spec §10.2.6b: dismissed Learning captions
     if (dashCaptionsHidden && typeof dashCaptionsHidden === 'object') setUi({ dashCaptionsHidden });
     const guidance = await db.getSetting('guidance', null);   // per browser (ux-spec §3.6): 'pro' | 'learning' | null (not asked yet)
