@@ -32,7 +32,8 @@ her words, dated.
   - the 10-min sequence-attestation lapse (it is now session-long);
   - the ladder's 30-min staleness;
   - the REAPER watch mode;
-  - Touch ID / WebAuthn.
+  - Touch ID / WebAuthn;
+  - the "Verify against REW…" button (2026-12-25: "That should not be there.").
 - **The feature freeze (2026-12-25)** holds until the basic flow works live: a correct SPL, a ladder over all speakers,
   P1–P3, design and export. Allowed meanwhile: defect fixes (named by her: BUG-101, BUG-102, BUG-098 SPL on the gauge, BUG-100 the visible weighting switch), the timer removals, loopback mode, the D-064 overrides
   ('level-cap', 'black-box-cap'), and anything she asks for herself (GitHub Pages and offline: D-066; the 5 Hz SPL
