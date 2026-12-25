@@ -1904,7 +1904,7 @@ Critical and high defects block DoD.
 ## BUG-119: With E2E_TOPOLOGY, clean_gate's screenshots overwrite the owner-topology run's (same E2E_HASH folder) (2026-12-25)
 
 **Severity:** low
-**Status:** open (low priority)
+**Status:** fixed by the QE in `805157e` (landing on main as `c193645`): the screenshot folders are now `<app-hash>-<topology name>`; verification: the next gate run with `E2E_TOPOLOGY`
 **Found in:** the QE harness, `clean_gate` with `E2E_TOPOLOGY` set
 **Found by:** quality-engineer (via team-lead)
 **Owner:** quality-engineer
