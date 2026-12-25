@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Live preflight, the shell half (test-plan §5.2 item 0, AD §17 + MX-1 + D-059). READ-ONLY: it changes nothing, takes no lock,
 # starts nothing, never touches REAPER beyond one GetPlayState read, never touches Mixxx/TIDAL. Exit 0 = all PASS, 1 = a FAIL.
-# The page half (origin, adapter, strict policy, cap, constants, output off, STOP top-left) is a read-only browser evaluate.
+# The page half is tests/live/preflight_page.js (origin, ?audio=live, no service worker, strict policy, cap): a read-only
+# browser_evaluate on the owner's :8765 tab.
 #     bash tests/live/preflight.sh
 cd "$(dirname "$0")/../.." || exit 2
 fail=0
