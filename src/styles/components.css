@@ -378,6 +378,10 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 .dock.strip { height: var(--dock-strip-h); }
 @media (max-width: 767px) { .dock { height: var(--dock-strip-h); } }
 .dock-spl { display: flex; flex-direction: column; padding: 6px var(--sp-3); border-right: 1px solid var(--border); min-width: 0; overflow: hidden; }
+/* the SPL block is a fixed-size column: a long SPL warning keeps to 3 lines (full text in its tooltip) and the block
+   scrolls rather than cut off the figures below it (QE screenshots, 1024 px) */
+.dock-spl { overflow-y: auto; }
+.dock:not(.stage) .spl-warn > div { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .dock.strip .dock-spl { flex-direction: row; align-items: center; gap: var(--sp-2); padding: 0 var(--sp-2); }
 .spl-label { display: flex; align-items: center; gap: 4px; font-size: var(--fs-small); color: var(--text-dim); min-height: 20px; position: relative; z-index: 1; }   /* the big digits (line-height 1) overflow upward; the label stays hoverable */
 .run-badge { margin-left: auto; color: var(--live); font-weight: 700; font-family: var(--font-num); white-space: nowrap; }
