@@ -56,13 +56,6 @@ export function createEngineClient({ mode = 'worker' } = {}) {
     capture(startFrame, nFrames, port, opts = {}) {
       return call('capture', { startFrame, nFrames, port, interimPlan: opts.interimPlan ?? null, excise: opts.excise ?? null, tolerateRerun: opts.tolerateRerun === true }, mode === 'worker' ? [port] : [], opts).promise;
     },
-    /**
-     * BUG-121 (2a): a band-presence correlation in the engine worker (see rpc-core presence). y and x are TRANSFERRED
-     * (no copy on the main thread): pass arrays the caller no longer needs.
-     */
-    presence(y, a, x, fs, bands, opts = {}) {
-      return call('presence', { y, a, x, fs, bands, ...(opts.maxLagS ? { maxLagS: opts.maxLagS } : {}) }, mode === 'worker' ? [y.buffer, x.buffer] : [], opts).promise;
-    },
     terminate() {
       worker?.terminate();
       for (const [, p] of pending) p.reject(Object.assign(new Error('engine terminated'), { code: 'aborted' }));
