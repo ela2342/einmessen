@@ -1311,6 +1311,8 @@ Critical and high defects block DoD.
 
 **Noted (paused by the freeze):** the sim device labels show a rig-specific virtual-device name in product code (the BUG-079 class); for now the QE crops the README hero screenshot to hide it.
 
+**Decision D-068 (2026-12-25, with BUG-112):** her chain constants (the reference fingerprint, the per-output gains and the attestation URL in the strict policy) move out of the code into local profile data, keyed by outputKey; they apply only when the opened device matches the outputKey stored with them, otherwise the 'unknown device' path applies (SG-6, start at most -50 dBFS, the black-box cap, strictRamp, the watchdog). The sim and mock device labels become neutral. Owner of the change: worker-engine, after engine-fix lands.
+
 ## BUG-080: Session telemetry silently switches off at the server's 32 MiB file cap (2026-12-24)
 
 **Severity:** medium
