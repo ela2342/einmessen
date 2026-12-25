@@ -39,6 +39,6 @@ test('E-94: single-output sets and sets at or above the own confirmed level chan
 
 test('BUG-125 (AD gap): the note text for a joint set lowered for another reason', async () => {
   const { jointLowerText, micHeadroomText } = await import('../../../src/ui/measurement-texts.js');
-  assert.equal(jointLowerText(3), 'ⓘ All speakers were turned down by 3.0 dB together, because the level ladder confirmed them lower when playing together.');
+  assert.equal(jointLowerText(3), 'ⓘ All speakers were turned down by 3.0 dB together, because the level ladder stopped earlier with all of them playing at once than with each alone. Their balance stays the same; measure as usual.');
   assert.match(micHeadroomText(1.6), /^ⓘ All speakers were turned down by 1\.6 dB together, so the mic doesn't overload/);
 });
