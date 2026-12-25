@@ -9,6 +9,9 @@ import { legacyDriverId } from '../state/topology.js';
 import { nextTakeNumber, rawDropCandidates } from '../state/takes.js';
 import { newTakeChecks } from '../../contracts/dependencies.js';
 
+/** BUG-114: stops the app makes for safety (not the user's STOP): the run's late engine result still lands as its failure. */
+export const SAFETY_STOP_REASONS = new Set(['watchdog', 'backstop', 'device', 'hidden', 'pagehide']);
+
 export const AUTO_KEEP_S = 3;
 
 /** Default position pattern "Head cluster + wide (7)" (ux-spec §1.5). */
@@ -161,6 +164,9 @@ export function planChannels(setup) {
 
 export function createMeasureService({ store, audio, db, toast, getEngine, getLadder = null, newId = () => globalThis.crypto.randomUUID() }) {
   let run = null;               // { ctl, positionId, handle }
+  // BUG-114: a run the app stopped for safety (watchdog, backstop, device, hidden tab): its late engine result still lands
+  // as the visible failure of that position (never dropped). A user STOP (button, Esc, …) discards the run as before.
+  let safetyStopped = null;     // { ctl, positionId }
   let autoKeepTimer = 0;
   let client = null;
 
@@ -170,12 +176,17 @@ export function createMeasureService({ store, audio, db, toast, getEngine, getLa
   const emptyMonitor = () => ({ stimulus: null, grid: null, blocks: [], driftPpm: null, startedAt: Date.now(), stopped: false });
   const posLabel = (id) => id;
 
-  audio.onStop((reason) => {
+  audio.onStop((reason, _had, detail) => {
     const ph = get().measure.phase;
     if (!run || !(ph === 'countdown' || ph === 'playing' || ph === 'analysing')) return;
     const r = run; run = null;
     r.ctl.abort();
-    setMeasure((m) => ({ ...m, phase: 'idle', progress: null, monitor: m.monitor ? { ...m.monitor, stopped: true } : null }));
+    const safety = SAFETY_STOP_REASONS.has(reason);
+    safetyStopped = safety ? { ctl: r.ctl, positionId: r.positionId } : null;
+    // BUG-114: a safety stop shows its failure at once (the engine's own reason replaces it when its result arrives)
+    const errNow = safety && detail && detail.code ? { code: detail.code, message: null } : null;   // the view words the code
+    setMeasure((m) => ({ ...m, phase: 'idle', progress: null, monitor: m.monitor ? { ...m.monitor, stopped: true } : null,
+      ...(errNow ? { errors: { ...m.errors, [r.positionId]: errNow } } : {}) }));
     const word = ph === 'analysing' ? 'cancelled' : 'stopped';
     if (reason === 'hidden') store.set((s) => setIn(s, ['ui', 'banner'], { kind: 'warn', text: `Output stopped because the tab was hidden — measurement ${posLabel(r.positionId)} discarded.` }));
     else if (reason === 'device') store.set((s) => setIn(s, ['ui', 'banner'], { kind: 'error', text: `Output device lost — output stopped, measurement ${posLabel(r.positionId)} discarded.` }));
@@ -300,12 +311,14 @@ export function createMeasureService({ store, audio, db, toast, getEngine, getLa
         } });
     } catch (e) {
       if (handle.active()) handle.end();
+      if (landSafetyStopped(ctl, positionId, { code: e.code || 'error', message: safetyCodeText(e.code, e) || e.message })) return;
       if (!run || run.ctl !== ctl) return;   // already discarded by STOP
       run = null;
       setMeasure((x) => ({ ...x, phase: 'idle', progress: null, errors: { ...x.errors, [positionId]: { code: e.code || 'error', message: safetyCodeText(e.code, e) || e.message, ...(e.details ? { details: e.details } : {}) } } }));
       return;
     }
     if (handle.active()) handle.end();
+    if (m && m.status === 'aborted' && landSafetyStopped(ctl, positionId, { code: m.analysis?.errors?.[0] || 'aborted', message: m.analysis?.errorMessages?.[0] || null })) return;
     if (!run || run.ctl !== ctl) return;     // discarded meanwhile
     run = null;
     if (m.status === 'aborted') {
@@ -321,6 +334,20 @@ export function createMeasureService({ store, audio, db, toast, getEngine, getLa
     setMeasure((x) => ({ ...x, phase: 'review', progress: null, pendingResult: { measurement: m, autoKeepAt } }));
     store.set((st) => setIn(st, ['ui', 'lastDriftPpm'], m.analysis?.driftPpm ?? null));
     if (autoKeepAt) autoKeepTimer = setTimeout(() => { if (get().measure.pendingResult?.measurement === m) keep(); }, AUTO_KEEP_S * 1000);
+  }
+
+  /** BUG-114: the engine's result for a run stopped for safety → that position's failure (if nothing newer started). */
+  function landSafetyStopped(ctl, positionId, err) {
+    if (!safetyStopped || safetyStopped.ctl !== ctl) return false;
+    safetyStopped = null;
+    if (run) return true;   // a newer run is going: its state wins
+    // the engine's generic 'aborted' (our own abort of its signal) never replaces the safety stop's own reason
+    const e = { code: err.code, message: err.message || null };
+    setMeasure((x) => {
+      const keep = err.code === 'aborted' && x.errors && x.errors[positionId];
+      return { ...x, ...(x.phase === 'countdown' || x.phase === 'playing' || x.phase === 'analysing' ? { phase: 'idle', progress: null } : {}), errors: { ...x.errors, [positionId]: keep ? x.errors[positionId] : e } };
+    });
+    return true;
   }
 
   function cancelAutoKeep() {

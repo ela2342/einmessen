@@ -243,6 +243,22 @@ export function buildMeta(design, { session, measurements = [], micCal = null, l
 }
 
 const f2 = (x, d = 2) => (x === null || x === undefined || Number.isNaN(x) ? '—' : (x < 0 ? '−' : x > 0 ? '+' : '') + Math.abs(x).toFixed(d));
+const reEscape = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * BUG-110 (architecture §11.2: names, never driver ids): a design warning names drivers by id ('alignment-low-snr: drv-3 …',
+ * 'level-outlier: driver drv-3 …'); for the README, every driver id in its text becomes that driver's name in double
+ * quotes (UX: user names can be ordinary words or contain spaces, e.g. driver "Left top"). One pass with one alternation
+ * (longest ids first), so an id inside a name already substituted is never rewritten again; whole ids only (no hyphen or
+ * word character on either side, so 'drv-tops' never matches inside 'drv-tops-l'). meta.json keeps the raw warnings.
+ */
+export function namedWarning(w, drivers = []) {
+  const s = typeof w === 'string' ? w : (w?.message ?? w?.code ?? String(w));
+  const names = new Map(drivers.filter((d) => d?.driverId && d.name && d.name !== d.driverId).map((d) => [String(d.driverId), d.name]));
+  if (!names.size) return s;
+  const alt = [...names.keys()].sort((a, b) => b.length - a.length).map(reEscape).join('|');
+  return s.replace(new RegExp(`(?<![\\w-])(?:${alt})(?![\\w-])`, 'g'), (id) => `"${names.get(id)}"`);
+}
 
 /** README.txt: the same facts for humans. */
 export function buildReadme(meta) {
@@ -271,7 +287,7 @@ export function buildReadme(meta) {
   for (const n of meta.notes || []) L.push(`Note${n.group ? ` (${n.group})` : ''}: ${n.text}`);
   L.push('', `Mic calibration: ${meta.micCal ? `${meta.micCal.name || ''} ${meta.micCal.serial ? `(serial ${meta.micCal.serial})` : ''}`.trim() : 'none (uncalibrated)'}`);
   L.push(`Positions: ${meta.measurements.map((m) => m.positionId).join(', ') || '—'}`);
-  if (meta.warnings.length) L.push(`Warnings: ${meta.warnings.join(', ')}`);
+  if (meta.warnings.length) L.push('Warnings:', ...meta.warnings.map((w) => `- ${namedWarning(w, meta.topology?.drivers)}`));   // UX: one per line
   L.push('', 'All design parameters are in meta.json.');
   return L.join('\n') + '\n';
 }
