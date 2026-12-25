@@ -1311,7 +1311,7 @@ Critical and high defects block DoD.
 
 **Noted (paused by the freeze):** the sim device labels show a rig-specific virtual-device name in product code (the BUG-079 class); for now the QE crops the README hero screenshot to hide it.
 
-**Decision D-068 (2026-12-25, with BUG-112):** her chain constants (the reference fingerprint, the per-output gains and the attestation URL in the strict policy) move out of the code into local profile data, keyed by outputKey; they apply only when the opened device matches the outputKey stored with them, otherwise the 'unknown device' path applies (SG-6, start at most -50 dBFS, the black-box cap, strictRamp, the watchdog). The sim and mock device labels become neutral. Owner of the change: worker-engine, after engine-fix lands.
+**Decision D-068 (2026-12-25, with BUG-112):** her chain constants (the reference fingerprint, the per-output gains and the attestation URL in the strict policy) move out of the code; **decided by the owner (2026-12-25): the chain gain is an optional per-output field in Setup, stored with the topology, and there is no local profile file**; an output without that field takes the 'unknown device' path (SG-6, start at most -50 dBFS, the black-box cap, strictRamp, the watchdog). The sim and mock device labels become neutral. Owner of the change: worker-engine, after engine-fix lands.
 
 ## BUG-080: Session telemetry silently switches off at the server's 32 MiB file cap (2026-12-24)
 
@@ -1794,7 +1794,7 @@ Critical and high defects block DoD.
 ## BUG-111: The compact dock strip has no visible A/C/Z or Slow/Fast controls below about 900 px viewport height; two elements are clipped (2026-12-25)
 
 **Severity:** high (it is the owner's morning complaint: she could not switch the SPL weighting to Z; her MacBook viewport is about 1440x780)
-**Status:** fixed on main `c79adea`, verification pending (the QE's owner-build gate on `b17a871`)
+**Status:** verified (the QE's owner-build gate on `b17a871`: layout sweep 56/56 at four viewport sizes)
 **Found in:** the monitor dock's compact strip (UI), seen on `149acc4`
 **Affects:** US-002, US-010, US-015 (D-042 SPL meter); linked to BUG-100 (the same control, decided there, not delivered in this layout)
 **Found by:** quality-engineer (the UI gate at other viewport sizes), via team-lead
@@ -1823,14 +1823,14 @@ Critical and high defects block DoD.
 
 **Diagnosis (architect, read-only, on main `473cecf` and her live tree `4ae5c87`, same engine code):** `STRICT_POLICY` in `src/engine/io/safety-policy.js` hard-codes her rig: `:60` outputLabelPatterns (a fixed virtual-device label), `:61` requiredMaxChannelCount 16, `:58` channels [0, 1, 2], `:65` sampleRates [48000], `:83` a mic deny pattern for the same device name, `:72-80` her chain fingerprint, per-output gains and the attestation URL. Enforced at: `webaudio.js:144` (`open()` refuses 'output-not-allowed', which is what she sees); `webaudio.js:149-154` (the rate and the 16-channel check); `adapter.js:906-908` (the governor check); `adapter.js:410-417` `allowedOutputs()` (every output shown disabled, then `speakers.js:88`). The Setup dropdown (`setup.js:147-149`) lists every device, but opening any other one fails. The test doubles encode it too (`sim.js:56/58`, `mock-adapter.js:10/28/38`).
 
-**Fix direction (architect, for worker-engine):** drop the label and 16-channel lock and the fixed channels and rates from the policy. An unknown device then goes through the already-designed path: unknown chain gain gives SG-6 / start at most -50 dBFS, plus the ladder first, the black-box cap of -35, strictRamp and the watchdog. Her chain constants apply only when the open device matches the outputKey stored with them in her local profile data, and they move out of the code (BUG-079). Sim and mock get neutral labels. QE: tests asserting 'output-not-allowed' or 'channel-count' change. This reverses D-026 (the exact BlackHole label), so a decision is needed; it is a safety-policy change (the AD reviews the final hash, R10).
+**Fix direction (architect, for worker-engine):** drop the label and 16-channel lock and the fixed channels and rates from the policy. An unknown device then goes through the already-designed path: unknown chain gain gives SG-6 / start at most -50 dBFS, plus the ladder first, the black-box cap of -35, strictRamp and the watchdog. Her chain constants leave the code (BUG-079): **decided by the owner (2026-12-25, "Exactly. Drop that file."):** the chain gain becomes an optional per-output field in Setup, Speakers and routing, stored with the topology; there is no local profile file. Sim and mock get neutral labels. QE: tests asserting 'output-not-allowed' or 'channel-count' change. This reverses D-026 (the exact BlackHole label), so a decision is needed; it is a safety-policy change (the AD reviews the final hash, R10).
 
 **Added (owner, 2026-12-25, via team-lead):** she is blocked from choosing her laptop's built-in speakers "because it is the default". The "no default device" rule (D-011) wrongly refuses an explicitly chosen OS-default device; its intent was "no silent fallback", not "never the default". In BUG-112's scope for worker-engine: the OS default device may be chosen like any other; only a silent fallback (opening a different device than the chosen one) is refused. D-068 is corrected accordingly. Test: choosing the default device explicitly opens it, and the opened sinkId equals the chosen one.
 
 ## BUG-113: The "Verify against REW..." button is in the UI although the owner rejected it (2026-12-25)
 
 **Severity:** medium (a rejected feature that must be deleted; gate before the next owner build)
-**Status:** fixed on main `c79adea`, verification pending (the QE's owner-build gate on `b17a871`)
+**Status:** fixed on main `c79adea`; the QE's gate on `b17a871` saw no REW element; verification pending a dedicated check the QE adds
 **Found in:** the UI (the "Verify against REW..." button), ux-spec, glossary, and anything in the engine-spec or code that exists only for it
 **Affects:** US-015 and US-028 (the REW cross-check is done by the SLM comparison rig under tests/, not in the app); D-052
 **Found by:** the owner, live (via team-lead): "should not be there" (she did not ask for it)
@@ -1854,3 +1854,61 @@ Critical and high defects block DoD.
 **Expected:** any stop during a measurement, whatever its reason, ends with a visible state within a few seconds: a plain message naming the reason, "Nothing was saved" where true, and the controls back (a failure card, never a silent page). A stall stop in sim under load must not fire spuriously: check whether the timer counts wall-clock against a sim running slower than real time (the BUG-108 class: sim speed against wall-clock timers).
 
 **Tests:** a unit or sim test that forces a 'checks-stalled' stop during a position measurement and asserts the UI shows the stop reason and a re-enabled start button within 5 s; a rehearsal run of S1 at machine load similar to the gate's, with no spurious stall.
+
+## BUG-115: On the loopback path the level ladder stops at -30 dBFS with the capture-dropout stop (2026-12-25)
+
+**Severity:** high (the real WebAudio path cannot complete a ladder; gate before the next owner build)
+**Status:** open (gate: fixed before the next owner build)
+**Found in:** the loopback (real WebAudio, no-device sink) run of the QE's owner-build gate on main `b17a871`, scenario S1 (log `/tmp/qe-owner-gate-loop.log`)
+**Affects:** US-001, US-005 (the owner's ladder, which uses the same WebAudio path); the loopback rehearsal gate (D-049, L-P16)
+**Found by:** quality-engineer (the owner gate), via team-lead
+**Owner:** worker-live (trace); worker-engine if the fix is in the engine (in its one change set)
+
+**Description:** on the loopback path the ladder stopped at -30 dBFS with the capture-dropout stop. The cause is unknown: the capture worklet under load, or the loopback room node. Not yet known whether the real page on her machine would show it (the loopback adds a synthetic room node); the stop itself is the engine's capture-gap protection working as designed. **Leading suspect (worker-live):** the capture-gap reason 'registered late' (main-thread work longer than the 0.3 s capture lead), which would tie BUG-115 to the same long main-thread tasks as BUG-116; the next run logs the reason string.
+
+**Expected:** the ladder runs to its target through the real WebAudio path without a capture-dropout stop in an otherwise idle gate run; if the machine load is the cause, the gate must run at a load where the real page would not drop either (L-P22: gates do not hold the whole machine, but timing-critical parts may hold it briefly).
+
+**Tests:** the loopback ladder rehearsal (S1) passes on the fixed hash, with the capture-gap statistics in the log.
+
+**Update (team lead):** not reproduced in 2 runs; likely the same long tasks as BUG-116 (a late-registered capture); confirmed once the harness logs the gap reason.
+
+## BUG-116: In the loopback S2 run, position P1 was stopped by gate-heartbeat-missed; the sim runs show main-thread tasks of 232 and 237 ms at the measurement start (BUG-095 class) (2026-12-25)
+
+**Severity:** high (a measurement is stopped by the heartbeat watchdog in the sim at load 8 to 11; gate before the next owner build; same class as BUG-095)
+**Status:** open (gate: fixed before the next owner build)
+**Found in:** the LOOPBACK run S2 of the QE's owner-build gate on main `b17a871` (log `/tmp/qe-owner-gate-loop.log`): the heartbeat stop; the long main-thread tasks were measured in the SIM runs S1 and S2 (log `/tmp/qe-owner-gate-sim.log`), where they only failed the longtask check; related to BUG-095 (the S2 position watch costs about 17 ms of main thread per channel every 0.5 s) and BUG-096
+**Affects:** US-001 (multi-position measurement); the owner-build gate
+**Found by:** quality-engineer (the owner gate), via team-lead
+**Owner:** worker-live (trace), worker-engine (the fix, in its one change set)
+
+**Description:** in the loopback S2 run, P1 was stopped by 'gate-heartbeat-missed'. In the sim S1 and S2 runs the main thread showed tasks of 232 and 237 ms at the measurement start, at machine load 8 to 11, above the gate's 200 ms heartbeat limit; there they only failed the longtask check. It may be partly a load artefact, but BUG-095 already found that the position watch itself costs main thread per channel, so the engine's own cost is the first suspect.
+
+**Expected:** no main-thread task above the heartbeat limit at the measurement start; the position watch's work is split into slices or moved off the main thread (BUG-095's remedy), and the gate runs at a load where the real page would be fine.
+
+**Tests:** the S2 sim rehearsal passes on the fixed hash with the longest main-thread task below the limit; a unit test of the slicing; the long-task log in the gate report.
+
+**Cause named (worker-live's CPU profile on main `0b70554`, under normal load; via team-lead):** `SafetyGovernor.check` (`adapter.js:933`) inside `play()` (`webaudio.js:329`) does a synchronous full-buffer ramp plus peak/RMS scan: 244 ms at the measurement start and 120 to 158 ms per ladder step. It is a live risk, not only a gate artefact. **Fix (worker-engine, in its one change set):** the check stays complete; only where and when it runs changes (target: no main-thread task of 150 ms or more).
+
+## BUG-118: Pyflakes leftovers in older tests/e2e files, which the static tier does not catch (2026-12-25)
+
+**Severity:** low
+**Status:** open (low priority; the number 117 is skipped on purpose: it was withdrawn)
+**Found in:** `tests/e2e/live_checks.py:142` (an f-string without placeholders); `monitor_checks.py:16` (an unused `json` import) and `:339` (an unused `idle`); `routing_checks.py:11` (an unused `time` import); `verify_flow.py:13` (an unused `time` import) and `:118`, `:203` (unused `played`, `dpage`)
+**Found by:** quality-engineer (via team-lead)
+**Owner:** quality-engineer
+
+**Description:** the static tier does not run pyflakes on the older e2e files; these leftovers show up when it is run by hand.
+
+**Expected:** the leftovers are removed; consider running pyflakes in the static tier so new ones are caught (a proposal to the QE, not a requirement).
+
+## BUG-119: With E2E_TOPOLOGY, clean_gate's screenshots overwrite the owner-topology run's (same E2E_HASH folder) (2026-12-25)
+
+**Severity:** low
+**Status:** fixed by the QE in `805157e` (landing on main as `c193645`): the screenshot folders are now `<app-hash>-<topology name>`; verification: the next gate run with `E2E_TOPOLOGY`
+**Found in:** the QE harness, `clean_gate` with `E2E_TOPOLOGY` set
+**Found by:** quality-engineer (via team-lead)
+**Owner:** quality-engineer
+
+**Description:** the screenshots of a run with `E2E_TOPOLOGY` go into the same `E2E_HASH` folder as the owner-topology run and overwrite its files.
+
+**Expected:** the screenshots get a topology suffix, so no run overwrites another run's evidence (the team lead's screenshot check of the owner build depends on them).
