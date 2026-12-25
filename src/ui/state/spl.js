@@ -42,6 +42,9 @@ export function splBadge(status, verified = null, { gainDb = null } = {}) {
   return { text: 'relative — no SPL calibration', tip: 'term.db-rel', state: 'none' };
 }
 
+/** SPL warnings the dock shows as cal notes instead (ux-spec v1.158): never as a ! line. */
+export const SPL_WARNINGS_AS_NOTES = Object.freeze(['mic-gain-unknown']);
+
 /** The tooltip key of an SPL warning line (ux-spec v1.154: the gain mismatch explains the mic gain). */
 export const splWarningTip = (code) => (code === 'mic-gain-mismatch' ? 'term.mic-gain' : 'term.spl-estimate');
 
@@ -107,6 +110,12 @@ export function calNotes(micCal, sp) {
   const out = [];
   if (sp && Array.isArray(sp.infos) && sp.infos.includes('gain-assumed-18')) {
     out.push({ code: 'gain-assumed-18', text: CAL_NOTE_TEXT['gain-assumed-18'], tip: 'term.mic-gain', value: 'Gain from: assumed (18 dB); the cal file has no AGain line' });
+  }
+  // ux-spec v1.158: the cal file states its gain, the device name has none → an info, never next to gain-assumed-18
+  const assumed = out.some((n) => n.code === 'gain-assumed-18');
+  if (!assumed && sp && Array.isArray(sp.warnings) && sp.warnings.includes('mic-gain-unknown') && Number.isFinite(sp.gainDb)) {
+    const g = Math.round(sp.gainDb);
+    out.push({ code: 'mic-gain-unknown', text: `ⓘ Your mic doesn't report its gain setting, so einmessen can't check it against the ${g} dB the calibration file was made at. Make sure the mic is set to ${g} dB; the dB SPL stays an estimate until it's checked.`, tip: 'term.mic-gain' });
   }
   if (!Number.isFinite(micCal.sensFactorDb)) out.push({ code: 'no-sensitivity', text: CAL_NOTE_TEXT['no-sensitivity'], tip: 'term.sensitivity' });
   return out;
