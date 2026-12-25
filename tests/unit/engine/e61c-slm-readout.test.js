@@ -105,7 +105,7 @@ for (const g of [true, false]) {
   test(`E-61b tone burst (IEC): 200 ms at 1 kHz reads 10·log10(1 − e^(−T/τ)) below the steady tone, ±1 dB, G ${g ? 'on' : 'off'}`, () => {
     for (const [tw, tau] of [['S', 1], ['F', 0.125]]) {
       const steady = tone({ withCal: g, timeWeighting: tw }), burst = tone({ withCal: g, timeWeighting: tw, burstS: 0.2 });
-      const want = 10 * Math.log10(1 - Math.exp(-0.2 / tau));            // S −7.4 dB, F −0.94 dB
+      const want = 10 * Math.log10(1 - Math.exp(-0.2 / tau));            // S −7.4 dB, F −0.98 dB
       assert.ok(Math.abs(burst - steady - want) <= 1, `${tw}: ${(burst - steady).toFixed(2)} dB vs ${want.toFixed(2)} dB`);
     }
   });
