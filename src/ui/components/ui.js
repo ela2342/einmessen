@@ -29,7 +29,7 @@ export function WithLinks({ text }) {
   if (typeof text !== 'string') return text ?? null;
   const parts = reportParts(text);
   if (parts.length === 1 && typeof parts[0] === 'string') return text;
-  return html`${parts.map((p) => (typeof p === 'string' ? p : html`<a href=${p.link} target="_blank" rel="noopener noreferrer" data-tip="ctl.export-session">${p.text}</a>`))}`;
+  return html`${parts.map((p) => (typeof p === 'string' ? p : html`<a href=${p.link} target="_blank" rel="noopener noreferrer" data-tip="ctl.report-issue">${p.text}</a>`))}`;
 }
 
 export function Msg({ kind = 'warn', text, fix, action }) {
