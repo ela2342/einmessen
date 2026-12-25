@@ -629,7 +629,7 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
               hf.mLongBusy = true;
               const bAt = b, a0 = b - W, Mlag = Math.round(PRESENCE_MAX_LAG_S * fs), xr = new Float64Array(W + Mlag);
               refAt.fill(a0 - Mlag, xr);
-              client.presence(x.subarray(a0, b), a0, xr, fs, { hfM: HF_CHECK_M_HZ })
+              client.presence(x.slice(a0, b), a0, xr, fs, { hfM: HF_CHECK_M_HZ })   // both transferred
                 .then((r) => { hf.mLong = { pres: r.hfM, b: bAt, W }; }, () => { /* a failed long window: the 2 s one stays */ })
                 .finally(() => { hf.mLongBusy = false; });
             }
