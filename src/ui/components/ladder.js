@@ -10,7 +10,7 @@ import { useLoudness } from './loudness.js';   // D-063
 import { ladderTargetLabel } from '../state/loudness.js';
 import { num, hhmm, clock } from '../format.js';
 import { chClass } from '../state/selectors.js';
-import { ladderStopShort, ladderVerdictText, referenceResetText, ladderWarningText, ladderDriverNotes, DRIVER_NOTE_CODES, ladderLimitedText, ladderStopText, ladderOuts, LADDER_NONE_CHOSEN, LADDER_FOR_TIP, ladderReplacesText } from '../services/ladder.js';
+import { ladderStopShort, ladderVerdictText, ladderWarningText, ladderDriverNotes, DRIVER_NOTE_CODES, ladderLimitedText, ladderStopText, ladderOuts, LADDER_NONE_CHOSEN, LADDER_FOR_TIP, ladderReplacesText } from '../services/ladder.js';
 
 /** Ladder validity for the current setup (async engine check), re-evaluated when anything it depends on changes. */
 export function useLadderStatus() {
@@ -79,7 +79,6 @@ export function LadderBlock({ compact = false } = {}) {
     const names = outs.map((o) => (chans.find((c) => c.out === o) || {}).name).filter(Boolean);
     return names.length ? names : chans.length === 1 ? [chans[0].name] : [];
   };
-  const armed = store.get().audio.governor.armed === true;
   const micName = (() => { const a = store.get().audio, id = a.selected && a.selected.inputId; const d = (a.devices.inputs || []).find((x) => x.id === id); return d ? d.label : null; })();   // GOAL (2): Audio MIDI Setup → {mic}
   const toggle = (o) => services.session.update((x) => { const cur = ladderOuts(x.setup); const next = cur.includes(o) ? cur.filter((v) => v !== o) : [...cur, o];
     return { ...x, setup: { ...x.setup, ladderOuts: next.length === x.setup.channels.length ? null : next } }; });
@@ -152,8 +151,7 @@ export function LadderBlock({ compact = false } = {}) {
         return html`<li key=${c.out}><span class=${`chip ch ${chClass(c.role, c)}`}>${c.name}</span>
           ${lim ? html`<span class="dim" data-tip="term.power-limit" tabindex="0" data-testid=${`ladder-limited-${c.out}`}>${lim}</span>` : null}
           ${stopLine ? html`<span class="ok" data-tip="term.level-ladder" tabindex="0" data-testid=${`ladder-stop-${c.out}`}>${stopLine}</span>` : null}
-          ${v ? html`<span class=${v.ok ? 'ok' : 'err'} data-tip="term.expected-level" tabindex="0" data-tip-value=${sourceLine('ladderVerdict', { value: full })} data-testid=${`ladder-verdict-${c.out}`}>${v.text}</span>` : null}
-          <${AmpGainNote} out=${c.out} name=${c.name} lad=${lad} armed=${armed} /></li>`;
+          ${v ? html`<span class=${v.ok ? 'ok' : 'err'} data-tip="term.expected-level" tabindex="0" data-tip-value=${sourceLine('ladderVerdict', { value: full })} data-testid=${`ladder-verdict-${c.out}`}>${v.text}</span>` : null}</li>`;
       })}</ul>` : null}
     ${ended && lad.result && lad.result.warnings.length ? html`<div class="ladder-notes small" data-testid="ladder-warnings">${lad.result.warnings.map((w) => DRIVER_NOTE_CODES.includes(w)
       // ux-spec v1.145: per-driver notes with that driver's numbers (never the raw code)
@@ -162,29 +160,10 @@ export function LadderBlock({ compact = false } = {}) {
       data-tip="term.level-ladder" tabindex="0" data-code=${w}>${ladderWarningText(w, warnDriver(w), { ...(lad.result.micCheck || lad.micCheck || {}), micLabel: micName })}</div>`)}</div>` : null}
     ${ended && lad.result && (lad.result.info || []).some((w) => DRIVER_NOTE_CODES.includes(w)) ? html`<div class="ladder-notes small dim" data-testid="ladder-infos">${lad.result.info.filter((w) => DRIVER_NOTE_CODES.includes(w)).map((w) =>
       ladderDriverNotes(w, lad.result.infoOuts?.[w] || [], lad.result.channels, (o) => (chans.find((c) => c.out === o) || {}).name || `output ${o + 1}`).map((n) => html`<div key=${`i-${w}-${n.out}`} data-tip="term.level-ladder" tabindex="0" data-code=${w}>${n.text}</div>`))}</div>` : null}
-    ${ended && lad.result && lad.result.referenceInvalidated.length ? html`<div class="ladder-notes small dim" data-testid="ladder-reference-reset">${lad.result.referenceInvalidated.map((e) => html`<div key=${`${e.out}-${e.by}`}
-      data-tip="term.level-ladder" tabindex="0">${referenceResetText(e, (o) => (chans.find((c) => c.out === o) || {}).name || `output ${o + 1}`)}</div>`)}</div>` : null}
     ${lad.phase === 'failed' && lad.error ? html`<div class="msg error" role="alert" data-tip="term.level-ladder" tabindex="0" data-tip-value=${`${lad.error.value ? `${lad.error.value} · ` : ''}${lad.error.code}${lad.error.raw ? `: ${lad.error.raw}` : ''}`} data-testid="ladder-error">
       <span><${WithLinks} text=${lad.error.text} /></span></div>` : null}
     ${learning ? html`<div class="learn-caption">The app raises the level slowly, one speaker at a time, and checks that the mic follows. If anything is louder or stranger than expected, it stops.</div>` : null}
   </div>`;
-}
-
-/**
- * E-70c AG-2 (AD §40): "I changed the amplifier gain" for one channel. A separate deliberate control, never pre-set; it only
- * queues the option for that channel's NEXT ladder run in the current arming (memory only, nothing persisted). Agents never
- * click it (CLAUDE.md, AD AG-1). This is the one place in src/ui that names the engine option.
- */
-function AmpGainNote({ out, name, lad, armed }) {
-  const queued = Object.values(lad.next || {}).some((v) => v.includes(out));
-  if (queued) {
-    return html`<span class="ok" data-testid=${`amp-gain-noted-${out}`}>✓ Noted for the next level ladder on ${name}: it won't be compared with the previous session. Only for that one run.</span>
-      <${Button} kind="quiet small" tip="ctl.gain-changed" value="Takes the note back; nothing else changes." onClick=${() => services.ladder.unqueueNext(out)}>undo</${Button}>`;
-  }
-  return html`<${Button} kind="quiet small" tip="ctl.gain-changed" testid=${`amp-gain-changed-${out}`}
-    disabled=${armed ? false : 'Enable output (safety check) first: the note only applies within the current arming.'}
-    onClick=${() => services.ladder.queueNext({ gainChangedOuts: [out] })   // qe-allow-gainchange: AG-2, the single deliberate per-channel action; next run only, never stored
-    }>I changed the amplifier gain</${Button}>`;
 }
 
 /** Measure: compact status row above the start button; the link only navigates. */

@@ -78,3 +78,39 @@ test('ux-spec v1.180 (BUG-129): output-peak-tripped reads as einmessen\'s fault,
   assert.equal(measurementCodeText('output-peak-tripped', { peakDbfs: -18, allowedDbfs: -21.5 }), "einmessen's own output peaked higher than this run was checked for (−18.0 dBFS, allowed −21.5 dBFS): a fault in einmessen, not in your chain. Keep the session file and report it; do the before-any-sound checklist again before measuring.");
   assert.doesNotMatch(measurementCodeText('output-peak-tripped'), /\(/);
 });
+
+test('ux-spec v1.181 (BUG-129): the aborted sources and programme-input-lost read in plain words; chips stopped / input lost', async () => {
+  const { ladderAbortText } = await import('../../../src/ui/services/ladder.js');
+  const T = (code, message) => ladderAbortText({ code, channel: 0, message }, () => 'Tops L').text;
+  assert.equal(T('aborted', 'audio context suspended'), "✕ Level ladder stopped: the browser stopped einmessen's audio (the audio context is suspended). Nothing else plays. Reopen audio, then repeat the level ladder.");
+  assert.match(T('aborted', 'tab hidden'), /^✕ Level ladder stopped: einmessen's tab was hidden/);
+  assert.match(T('aborted', 'output device lost'), /^✕ Level ladder stopped: the audio output device disappeared/);
+  assert.equal(T('aborted', 'stopped by the user'), '✕ Level ladder stopped. Nothing else plays; repeat it when ready.', 'your own stop: unchanged');
+  assert.match(T('programme-input-lost', 'programme input device lost'), /the programme input \(the music feed einmessen listens to\) disappeared\. Nothing else plays\. Reconnect it, or close it in Setup/);
+  assert.match(T('programme-input-lost', 'programme input ended'), /listens to\) ended\./);
+  assert.equal(ladderStopShort('programme-input-lost'), 'input lost');
+  assert.equal(ladderStopShort('aborted'), 'stopped');
+  for (const c of ['gate-tripped', 'output-peak-tripped', 'programme-input-lost', 'aborted']) assert.doesNotMatch(T(c, ''), new RegExp(`\\(${c}\\)`), `${c} never shows raw`);
+});
+
+test('owner (hotfix-sub, ux-spec v1.183/v1.184): the deleted ladder stops have no text or chip left in the UI', () => {
+  const ladderSrc = readFileSync(new URL('../../../src/ui/services/ladder.js', import.meta.url), 'utf8');
+  const mt = readFileSync(new URL('../../../src/ui/measurement-texts.js', import.meta.url), 'utf8');
+  for (const c of ['unexpected-speaker', 'sudden-onset', 'chain-gain-changed', 'ladder-nonlinear', 'joint-nonlinear', 'sub-unverified', 'hf-only-output', 'hf-only-unverified']) {
+    assert.doesNotMatch(ladderSrc, new RegExp(`case '${c}'`), `${c}: stop text deleted`);
+    assert.equal(Object.hasOwn(LADDER_VERDICT_SHORT, c), false, `${c}: chip deleted`);
+  }
+  assert.doesNotMatch(ladderSrc, /case 'noisy-room'/, 'noisy-room: the stop text is deleted (the note stays)');
+  assert.equal(Object.hasOwn(LADDER_VERDICT_SHORT, 'noisy-room'), false);
+  assert.doesNotMatch(ladderSrc, /speaker type|plays the expected kind of sound/, "the confirm gate's speaker-type case is deleted");
+  assert.doesNotMatch(mt, /jointNonlinearText/);
+});
+
+test('team-lead (decision A, ux-spec v1.186): the amp-gain statement and the previous-session reset note are gone from the UI', () => {
+  const view = readFileSync(new URL('../../../src/ui/components/ladder.js', import.meta.url), 'utf8');
+  const svc = readFileSync(new URL('../../../src/ui/services/ladder.js', import.meta.url), 'utf8');
+  // built from parts, so this test itself never spells the control or its engine option (QE strictramp scan)
+  const gone = new RegExp([['I changed the ampl', 'ifier ga', 'in'].join(''), ['gain', 'Changed', 'Outs'].join(''), 'AmpGainNote', 'queueNext', 'referenceResetText', ['ctl', 'gain-ch' + 'anged'].join('\\.')].join('|'));
+  for (const [name, src] of [['components/ladder.js', view], ['services/ladder.js', svc]]) assert.doesNotMatch(src, gone, name);
+  assert.doesNotMatch(view, /ladder-reference-reset/);
+});
