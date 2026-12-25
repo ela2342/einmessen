@@ -59,6 +59,8 @@ export const MAX_PRE_HOLD_S = 5;             // ladder holds before the ramp (pi
  */
 export const MAX_TOTAL_S = 180;
 /** team-lead (GOAL): one operator attestation covers a whole sequence (ladder + measurement) for at most 10 min. */
+/** AD EF-1/KS-1: the disarm reason of the latched 'checks-stalled' stop (the adapters' trip path: `watchdog-${reason}`). */
+export const STALL_DISARM_REASON = 'watchdog-checks-stalled';
 export const SEQUENCE_ATTEST_MS = 10 * 60 * 1000;
 /**
  * AD §57 NG-3/NG-4: a NO-GO file → { codes, takenAt, ageS }: every code known to SAFETY_ERROR_CODES (CHAIN_NOGO_CODES), an
@@ -368,7 +370,8 @@ export class SafetyGovernor {
   #policy; #armedKey = null; #listeners = new Set(); #log = []; #issued = new WeakSet();
   #identityFn = null; #armedIdentity = null;
   #micTightenDb = 0;   // E-93 (AE v1.90, AD MP-2/MP-3): the session's watchdog (a)/(b) tightening, set by the ladder's mic check, only up
-  #micRmsFloorDbfs = null;   // E-93 v1.111 (AD §111 BS-1): the SPL-derived (b) floor for this audio session, only down
+  #micRmsFloorDbfs = null;
+  #stallLatch = false;   // AD KS-1: set by disarm('watchdog-checks-stalled') for the rest of that task only   // E-93 v1.111 (AD §111 BS-1): the SPL-derived (b) floor for this audio session, only down
   // IC-2/IC-4: #identityFn = the adapter's output identity { deviceId, label } (never caller data)
   #topo = null; #topoHash = null; #minHp = null; #busy = new Set(); #feedMap = null;   // RT-1: private frozen topology + per-output minimum HP
   #strictRamp = true;                                                  // AD ST-2: ON for every arming; off only via arm(…, { strictRamp: false })
@@ -669,9 +672,11 @@ export class SafetyGovernor {
     return null;
   }
   /** STOP / disarm / device or topology change: every pending attestation is gone (consumed nonces stay consumed). */
-  clearChainAttestation(reason = 'stop', { keepSequence = false } = {}) {
+  clearChainAttestation(reason = 'stop') {
     this.#att.operator = null; this.#att.file = null;
-    if (!keepSequence) this.#clearSequence(reason);                      // AD EF-1: a 'checks-stalled' stop keeps it
+    // AD EF-1 / KS-1: the latched 'checks-stalled' stop keeps the session attestation — decided HERE, never by a caller:
+    // only the clears that belong to that same stall event (the same task as its disarm) keep it
+    if (!this.#stallLatch) this.#clearSequence(reason);
     if (this.#att.followTimer) { clearInterval(this.#att.followTimer); this.#att.followTimer = null; }
     void reason;
   }
@@ -803,10 +808,15 @@ export class SafetyGovernor {
   }
 
   /** Called by the UI after the before-any-sound checklist; deviceKey = hash(outputId, inputId, sinkId). */
-  /** keepSequence (AD EF-1): the latched 'checks-stalled' stop disarms but keeps the owner's session attestation. */
-  disarm(reason = 'disarm', { keepSequence = false } = {}) {
-    this.clearChainAttestation('disarm', { keepSequence }); this.#strictRamp = true;
-    if (this.#armedKey !== null) { this.#armedKey = null; this.#emit({ type: 'disarmed', reason, keepSequence }); }
+  /**
+   * AD EF-1 / KS-1: disarm('watchdog-checks-stalled') — the latched stop of a stalled check loop — keeps the owner's
+   * session attestation, and so do the stop/clear calls of that same event (same task: the adapter's trip handler and its
+   * 'disarmed' listener). Every other disarm, STOP, trip or change clears it as before (N3).
+   */
+  disarm(reason = 'disarm') {
+    if (reason === STALL_DISARM_REASON && !this.#stallLatch) { this.#stallLatch = true; queueMicrotask(() => { this.#stallLatch = false; }); }
+    this.clearChainAttestation('disarm'); this.#strictRamp = true;
+    if (this.#armedKey !== null) { this.#armedKey = null; this.#emit({ type: 'disarmed', reason }); }
   }
 
   /** Regenerate the program from its provenance under this governor's policy (SP-2). */
