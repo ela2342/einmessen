@@ -499,7 +499,7 @@ export function Dock({ stage = false } = {}) {
           : open ? html`<div class="lane-empty dim small">${live?.source === 'stand-in' ? 'Live spectrum needs the live analyser.' : 'Waiting for the live spectrum…'}</div>`
           : html`<div class="lane-empty small">Audio not open — the live spectrum and SPL appear here. <${Button} kind="small" tip="ctl.open-audio" testid="dock-open-audio"
             disabled=${adapterKind === 'off' ? 'Audio is off. Reload the page with ?audio=sim (simulated room) or ?audio=live (real devices) to enable it.' : adapterKind === 'engine-error' ? 'The measurement engine failed to load: reload with the cache cleared.' : false}
-            onClick=${() => { location.hash = '#/setup'; }}>Open audio</${Button}></div>`}</div>
+            onClick=${() => { location.hash = '#/setup'; if (stage) setUi({ panelOpen: true, panelCollapsed: false }); }}>Open audio</${Button}></div>`}   // US-022: reveal the controls</div>
         ${ctx ? html`<div class="context-lane"><${PlotStack} panels=${panels} xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${!!(ctx && ctx.live)} heading="Context lane" /></div>` : null}
       </div>` : html`<div class="live-lane strip dim small">${open ? html`Strip size: the spectrum is hidden. <kbd>\\</kbd> or ▔ shows it.` : 'Audio not open — SPL and spectrum appear here.'}</div>`}
     </div>

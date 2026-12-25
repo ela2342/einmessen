@@ -70,6 +70,7 @@ export function onGlobalKey(e) {
     if (st.ui.dialog) setUi({ dialog: null });
     else if (st.ui.overlay) setUi({ overlay: null });
     else if (st.ui.help) setUi({ help: null });
+    else if (st.ui.panelOpen) setUi({ panelOpen: false });   // US-022: close the drawer
     else if (st.ui.railOpen || st.ui.inspectorOpen) setUi({ railOpen: false, inspectorOpen: false });
     return;
   }
@@ -93,13 +94,15 @@ export function onGlobalKey(e) {
   if (dockKey(e)) { e.preventDefault(); return; }
   if (st.route === 'analyze' && !e.ctrlKey && !e.metaKey && analyzeKey(e)) { e.preventDefault(); return; }
   if (e.key === '[') setUi(w < 1024 ? { railOpen: !st.ui.railOpen, inspectorOpen: false } : { railCollapsed: !st.ui.railCollapsed });
-  else if (e.key === ']' && stagedLayout(st.route, w, st.ui.stageLayout)) setUi({ panelCollapsed: !st.ui.panelCollapsed });   // US-022: the panel to its 48 px rail
+  else if (e.key === ']' && stagedLayout(st.route, w, st.ui.stageLayout)) setUi(drawerLayout(w) ? { panelOpen: !st.ui.panelOpen } : { panelCollapsed: !st.ui.panelCollapsed });   // US-022: the panel to its 48 px rail
   else if (e.key === ']') setUi(w < 1280 ? { inspectorOpen: !st.ui.inspectorOpen, railOpen: false } : { inspectorCollapsed: !st.ui.inspectorCollapsed });
 }
 
 /** US-022 (ux-spec v1.106 §12.7): Setup and Measure get the live stage (left, flex) + the control panel (right, resizable). */
 const STAGE_ROUTES = new Set(['setup', 'measure']);
-export function stagedLayout(route, vw, setting) { return STAGE_ROUTES.has(route) && vw >= 1024 && setting !== 'off'; }
+export function stagedLayout(route, vw, setting) { return STAGE_ROUTES.has(route) && vw >= 800 && setting !== 'off'; }
+/** §12.7: below 1024 px the control panel is a right drawer over the stage (closed by default). */
+export const drawerLayout = (vw) => vw < 1024;
 /** Default panel width per breakpoint (§12.7): 30 / 35 / 38 % of the window, clamped to the breakpoint's range. */
 export function panelDefaultW(vw) {
   const [f, lo, hi] = vw >= 1920 ? [0.30, 380, 520] : vw >= 1440 ? [0.35, 360, 480] : vw >= 1280 ? [0.38, 340, 440] : [0, 340, 340];
@@ -124,22 +127,25 @@ function Splitter() {
 function StagedWorkspace({ parts }) {
   const vw = useStore((s) => s.ui.vw ?? window.innerWidth);
   const w = useStore((s) => s.ui.panelW);
-  const collapsed = useStore((s) => !!s.ui.panelCollapsed);
-  const pw = collapsed ? 48 : panelClampW(vw, Number.isFinite(w) ? w : panelDefaultW(vw));
+  const drawer = drawerLayout(vw);
+  const drawerOpen = useStore((s) => !!s.ui.panelOpen);
+  const collapsed = useStore((s) => (drawer ? !s.ui.panelOpen : !!s.ui.panelCollapsed));
+  const pw = drawer ? 340 : collapsed ? 48 : panelClampW(vw, Number.isFinite(w) ? w : panelDefaultW(vw));
   const route = useStore((s) => s.route);
   // the Measure view picks the next position when it mounts; with the panel collapsed it isn't mounted, so do it here
   useEffect(() => { const st = store.get(); if (route === 'measure' && st.session && !st.measure.activePositionId) store.set((x) => ({ ...x, measure: { ...x.measure, activePositionId: nextPosition(x.session, x.measurements) } })); }, [route, collapsed]);
   // §12.7: the primary action never disappears: with the panel collapsed the stage header carries the current start button
   const primary = !collapsed ? null : route === 'measure' ? html`<${RemeasureButton} />` : route === 'setup' && store.get().session ? html`<${LadderBlock} compact=${true} />` : null;
-  return html`<div class=${`workspace staged${collapsed ? ' panel-collapsed' : ''}`} style=${`--panel-w:${pw}px`} data-testid="staged-workspace">
+  const toggle = () => setUi(drawer ? { panelOpen: !drawerOpen } : { panelCollapsed: !collapsed });
+  return html`<div class=${`workspace staged${drawer ? ' drawer' : ''}${drawer && drawerOpen ? ' drawer-open' : ''}${collapsed ? ' panel-collapsed' : ''}`} style=${`--panel-w:${pw}px`} data-testid="staged-workspace">
     <section class="stage" aria-label="Live stage" data-testid="live-stage">
       ${collapsed ? html`<div class="stage-header row small" data-testid="stage-header">${primary}
-        <button type="button" class="btn quiet small" data-tip="ctl.collapse-inspector" data-testid="stage-show-panel" onClick=${() => setUi({ panelCollapsed: false })}>Show controls ‹</button></div>` : null}
+        <button type="button" class="btn quiet small" data-tip="ctl.collapse-inspector" data-testid="stage-show-panel" onClick=${toggle}>Show controls ‹</button></div>` : null}
       <${Dock} stage=${true} /></section>
-    ${collapsed ? null : html`<${Splitter} />`}
+    ${collapsed || drawer ? null : html`<${Splitter} />`}
     <aside class="control-panel" aria-label="Control panel" data-testid="control-panel">
       <button type="button" class="btn quiet icon small collapse-btn" aria-label=${collapsed ? 'Show the control panel' : 'Collapse the control panel'} data-tip="ctl.collapse-inspector"
-        data-testid="panel-collapse" onClick=${() => setUi({ panelCollapsed: !collapsed })}>${collapsed ? '‹' : '›'}</button>
+        data-testid="panel-collapse" onClick=${toggle}>${collapsed ? '‹' : '›'}</button>
       ${collapsed ? null : html`${parts.rail ? html`<div class="panel-rail">${parts.rail}</div>` : null}<main class="main" id="main">${parts.main}</main>${parts.inspector ? html`<div class="panel-inspector">${parts.inspector}</div>` : null}`}
     </aside>
   </div>`;

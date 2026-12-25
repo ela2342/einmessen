@@ -129,3 +129,9 @@ html, body { overflow-x: hidden; }
 .control-panel .start-wrap { display: inline-flex; flex-wrap: wrap; max-width: 100%; }
 .control-panel .row { flex-wrap: wrap; min-width: 0; }
 .control-panel > .collapse-btn { pointer-events: auto; }
+/* §12.7 < 1024 px: the control panel is a right drawer over the stage */
+.workspace.staged.drawer { grid-template-columns: minmax(0, 1fr); grid-template-areas: "stage"; }
+.workspace.staged.drawer .control-panel { position: fixed; right: 0; top: calc(var(--topbar-h) + var(--guide-h)); bottom: var(--statusbar-h); width: var(--panel-w); z-index: 30;
+  box-shadow: -8px 0 24px rgba(0, 0, 0, .45); transform: translateX(100%); visibility: hidden; transition: transform var(--dur) var(--ease), visibility 0s linear var(--dur); }
+.workspace.staged.drawer.drawer-open .control-panel { transform: none; visibility: visible; transition: transform var(--dur) var(--ease); }
+.no-guide .workspace.staged.drawer .control-panel { top: var(--topbar-h); }
