@@ -1888,18 +1888,3 @@ Critical and high defects block DoD.
 **Tests:** the S2 sim rehearsal passes on the fixed hash with the longest main-thread task below the limit; a unit test of the slicing; the long-task log in the gate report.
 
 **Cause named (worker-live's CPU profile on main `0b70554`, under normal load; via team-lead):** `SafetyGovernor.check` (`adapter.js:933`) inside `play()` (`webaudio.js:329`) does a synchronous full-buffer ramp plus peak/RMS scan: 244 ms at the measurement start and 120 to 158 ms per ladder step. It is a live risk, not only a gate artefact. **Fix (worker-engine, in its one change set):** the check stays complete; only where and when it runs changes (target: no main-thread task of 150 ms or more).
-
-## BUG-117: The sequence attestation still expires after 10 minutes in the code (SEQUENCE_ATTEST_MS), although the owner deleted that lapse (2026-12-25)
-
-**Severity:** medium-high (in a long session she would be asked to attest again after 10 minutes, or a running sequence could end as 'expired'; it is the timer pattern she rejected)
-**Status:** open (it belongs to the timer removals in worker-engine's one change set)
-**Found in:** `src/engine/io/adapter.js:64` `SEQUENCE_ATTEST_MS = 10 * 60 * 1000`: the sequence attestation gets `expiresAt = at + 10 min`, and `sequenceAttestation` / `sequenceCovers` / consume clear it as 'expired' (about `adapter.js:691`, `:702`, `:720`)
-**Affects:** US-020 (the criterion: one attestation lasts the session, no time limit; owner decision 2026-12-25); US-018; architecture 3.1 (already describes the no-limit rule, `lane/arch` `d99fd4a`, under AD review)
-**Found by:** architect (read-only), via the architect's message
-**Owner:** worker-engine (small change, in the one change set that touches the governor, with the other timer removals); then worker-ui and the UX specialist for the text
-
-**Description:** the owner decision "the 10-minute timers go" (2026-12-25) includes the sequence attestation's 10-minute lapse: it lasts the session and ends only on the existing clear triggers (STOP, any stop, device/topology/mic change, "I changed the amp gain", the chain-changed detection). The engine-spec says so (v1.115), but the code still has the constant and the expiry. Not previously filed as a defect (BUG-104 is only the Dashboard text "Ladder (valid 30 min)").
-
-**Expected:** no time limit on the sequence attestation in the code: the constant and every 'expired' path are removed; only the listed clear triggers end it. The UI text "valid for this sequence, m:ss left" (US-020 criterion) loses its countdown: worker-ui and the UX specialist change it to a text without a time ("Chain approved by you, valid for this sequence"), and the UX spec and glossary follow.
-
-**Tests:** a unit test that a sequence attestation is still valid after 10, 30 and 120 minutes of a fake clock and that every listed clear trigger still clears it; a grep check that `SEQUENCE_ATTEST_MS` is gone.
