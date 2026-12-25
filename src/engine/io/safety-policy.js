@@ -91,7 +91,8 @@ export const LOOPBACK_INPUT = Object.freeze({ id: 'loopback-in', label: 'einmess
 const loopbackBrand = new WeakSet();
 export const LOOPBACK_POLICY = (() => {
   // D-068: no label rule — the adapter opens only the loopback identities in loopback mode (it refuses any other id)
-  const p = make({ ...STRICT_POLICY, kind: 'loopback', source: 'test-only loopback (?audio=loopback, no sound)' }, false);
+  // the simulated rooms (SIM_ROOMS) model outputs 1–3, so the loopback room takes exactly those (D-068: the strict profile has 32)
+  const p = make({ ...STRICT_POLICY, kind: 'loopback', channels: [0, 1, 2], source: 'test-only loopback (?audio=loopback, no sound)' }, false);
   loopbackBrand.add(p);
   return p;
 })();
