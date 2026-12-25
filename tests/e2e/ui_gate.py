@@ -1,0 +1,187 @@
+"""QE UI gate (owner 2026-12-25: "taking a screenshot to validate all UI elements are actually there and usable. Like the
+buttons in the LAS."): for every main view, (1) control presence — each user control is visible, inside the viewport,
+enabled where expected, and a trial click lands on it (elementFromPoint at its centre is the control itself); (2) a
+screenshot per view at 1440×900 and 1024×768, saved to tests/reports/e2e/screens/<hash>/<label>-<view>-<w>x<h>.png
+(the team-lead reviews them before any build goes to her). Used by tests/e2e/rehearsal_page*.py; sim / loopback only.
+
+A control spec: (name, locator-fn, expect) with expect 'enabled' (must be clickable now) or 'present' (visible, may be
+disabled by state). `reveal` (optional) runs first to open a menu/section the control lives in, e.g. the SLM unit menu.
+"""
+import json, os
+
+SIZES = [(1440, 900), (1024, 768)]
+
+
+def screens_dir():
+    h = os.environ.get("E2E_HASH") or "unknown"
+    d = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "reports", "e2e", "screens", h)
+    os.makedirs(d, exist_ok=True)
+    return os.path.abspath(d)
+
+
+HIT_JS = """(el) => { const r = el.getBoundingClientRect(); const x = r.x + r.width / 2, y = r.y + r.height / 2;
+  const inView = r.width > 0 && r.height > 0 && r.x >= 0 && r.y >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;
+  const hit = document.elementFromPoint(x, y); return { inView, rect: [r.x, r.y, r.width, r.height].map(Math.round),
+  hitsSelf: !!hit && (hit === el || el.contains(hit) || hit.contains(el)), hit: hit ? (hit.closest('[data-testid]')?.dataset.testid || hit.tagName) : null }; }"""
+
+
+# Raw engine codes in visible text (team lead, after worker-ui saw "low-margin" on the live page). The list comes from the
+# build under test: every exported *CODES / *REASONS / *ERRORS / *WARNINGS / *VERDICT* table of these modules (array values
+# or object keys). Only code-shaped strings (lowercase, with '-' or ':') count, so plain words ('loop', 'collecting') don't.
+CODE_MODULES = ["src/contracts/measurement.js", "src/contracts/safety.js", "src/contracts/session.js", "src/contracts/design.js",
+                "src/contracts/live.js", "src/engine/ladder.js", "src/engine/io/adapter.js", "src/engine/io/gate-constants.js",
+                "src/engine/live/quality.js", "src/ui/services/ladder.js"]
+RAW_CODES_JS = r"""async (mods) => {
+  const codes = new Set(), missing = [];
+  for (const m of mods) {
+    let mod; try { mod = await import(new URL('/' + m, location.origin).href); } catch (e) { missing.push(m); continue; }
+    for (const [name, v] of Object.entries(mod)) {
+      if (!/CODES|REASONS|ERRORS|WARNINGS|VERDICT/.test(name) || !v || typeof v !== 'object') continue;
+      for (const c of (Array.isArray(v) || v instanceof Set) ? [...v] : Object.keys(v))
+        if (typeof c === 'string' && /^[a-z0-9]+([-:][A-Za-z0-9]+)+$/.test(c)) codes.add(c);
+    }
+  }
+  // ladder notes raised inline (warn('low-margin', …) / addInfo(…)) are not in an exported table in every build: read them
+  // from the engine source the page serves
+  for (const m of ['src/engine/ladder.js']) {
+    try {
+      const src = await (await fetch(new URL('/' + m, location.origin).href, { cache: 'no-store' })).text();
+      for (const x of src.matchAll(/\b(?:warn|addInfo|addWarning|info)\(\s*'([a-z0-9]+(?:[-:][A-Za-z0-9]+)+)'/g)) codes.add(x[1]);
+    } catch (e) { missing.push(m + ' (source)'); }
+  }
+  // visible text only, minus dev panels and code/pre blocks
+  const skip = 'code, pre, [data-dev], [data-testid^="dev-"], script, style, template';
+  const parts = [];
+  const walk = (el) => {
+    if (el.matches && el.matches(skip)) return;
+    const cs = el.nodeType === 1 ? getComputedStyle(el) : null;
+    if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return;
+    for (const n of el.childNodes) {
+      if (n.nodeType === 3) { if (n.textContent.trim()) parts.push(n.textContent); }
+      else if (n.nodeType === 1) walk(n);
+    }
+  };
+  walk(document.body);
+  const text = parts.join(' ').replace(/\s+/g, ' ');
+  const word = (ch) => ch !== undefined && /[A-Za-z0-9:_-]/.test(ch);
+  const hits = [];
+  for (const c of codes) {
+    for (let i = text.indexOf(c); i >= 0; i = text.indexOf(c, i + 1)) {
+      if (word(text[i - 1]) || word(text[i + c.length])) continue;
+      hits.push({ code: c, ctx: text.slice(Math.max(0, i - 40), i + c.length + 40) }); break;
+    }
+  }
+  return { n: codes.size, missing, hits };
+}"""
+
+
+def check_raw_codes(page, view, check):
+    """FAIL if any engine code appears verbatim in the page's visible text. → list of problems."""
+    try:
+        r = page.evaluate(RAW_CODES_JS, CODE_MODULES)
+    except Exception as e:
+        check(f"UI gate {view}: no raw engine codes in visible text", False, f"{type(e).__name__}: {str(e)[:120]}")
+        return [f"{view}: raw-code scan error"]
+    ok = bool(r["n"]) and not r["hits"]
+    detail = (f"{r['n']} codes scanned" + (f"; modules missing: {r['missing']}" if r["missing"] else "") +
+              ("" if not r["hits"] else "; seen: " + " | ".join(f"{h['code']} «{h['ctx']}»" for h in r["hits"][:5])))
+    check(f"UI gate {view}: no raw engine codes in visible text", ok, detail[:400])
+    return [] if ok else [f"{view}: raw codes {[h['code'] for h in r['hits']]}"]
+
+
+def check_controls(page, view, specs, check):
+    """→ list of problems; also reports each through `check` (PASS/FAIL lines)."""
+    probs = []
+    for name, loc_fn, expect, *rest in specs:
+        reveal = rest[0] if rest else None
+        try:
+            if reveal:
+                reveal(page)
+            loc = loc_fn(page)
+            n = loc.count()
+            if not n:
+                probs.append(f"{view}: {name} missing"); check(f"UI gate {view}: {name} present", False, "missing"); continue
+            el = loc.first
+            el.scroll_into_view_if_needed(timeout=2000)
+            vis = el.is_visible()
+            info = el.evaluate(HIT_JS)
+            enabled = el.is_enabled()
+            ok = vis and info["inView"] and info["hitsSelf"]
+            if expect == "enabled":
+                ok = ok and enabled
+                if ok:
+                    try:
+                        el.click(trial=True, timeout=2000)
+                    except Exception as e:
+                        ok = False; info["trial"] = str(e).splitlines()[0][:80]
+            detail = json.dumps({"visible": vis, "enabled": enabled, **info})
+            check(f"UI gate {view}: {name} visible, in view, {'enabled + clickable' if expect == 'enabled' else 'present'}", ok, detail[:240])
+            if not ok:
+                probs.append(f"{view}: {name} {detail[:160]}")
+        except Exception as e:
+            probs.append(f"{view}: {name} error {type(e).__name__}"); check(f"UI gate {view}: {name}", False, f"{type(e).__name__}: {str(e)[:120]}")
+    return probs + check_raw_codes(page, view, check)
+
+
+def shoot(page, label, view, restore=(1440, 900)):
+    """Screenshot `view` at every size in SIZES (full viewport), then restore the viewport. → the file paths."""
+    d, out = screens_dir(), []
+    for w, h in SIZES:
+        page.set_viewport_size({"width": w, "height": h})
+        page.mouse.move(w - 2, h // 2)                                   # no hover tooltip left over from the trial clicks (no Esc: Esc is STOP)
+        page.wait_for_timeout(400)
+        p = os.path.join(d, f"{label}-{view}-{w}x{h}.png"); page.screenshot(path=p); out.append(p)
+    page.set_viewport_size({"width": restore[0], "height": restore[1]}); page.wait_for_timeout(200)
+    return out
+
+
+def hero(page, name):
+    """README hero shot (team lead): with E2E_HERO_DIR set, a clean 1440×900 shot of the current view to <dir>/<name>.png
+    — no hover tooltip, no focus ring. Returns the path or None. The caller picks a neutral session name (E2E_SESSION_NAME)."""
+    d = os.environ.get("E2E_HERO_DIR")
+    if not d:
+        return None
+    os.makedirs(d, exist_ok=True)
+    page.set_viewport_size({"width": 1440, "height": 900})
+    page.evaluate("() => document.activeElement && document.activeElement.blur && document.activeElement.blur()")
+    page.mouse.move(1438, 450); page.wait_for_timeout(2500)            # let the live spectrum fill in
+    p = os.path.join(d, f"{name}.png"); page.screenshot(path=p)
+    print(f"INFO  hero shot: {p}")
+    return p
+
+
+# ---- per-view control lists (ux-spec views; test ids from src/ui) --------------------------------------------------------
+def _tid(t):
+    return lambda page: page.locator(f"[data-testid={t}]:visible")
+
+
+def _group_btn(group, label):
+    return lambda page: page.get_by_role("group", name=group).get_by_role("button", name=label, exact=True)
+
+
+STOP = [("STOP", _tid("stop"), "enabled")]
+# owner 2026-12-25 / UX v1.139 / BUG-100: the weighting (A/C/Z) and time (Fast/Slow) switches are visible directly under the SPL
+# number, WITHOUT opening any menu. Until BUG-100 lands these checks FAIL — the expected failure (named so in the check text).
+SLM = [(f"SLM weighting {w} visible without a menu (expected FAIL until BUG-100)", _group_btn("Frequency weighting", w), "enabled") for w in ("A", "C", "Z")] + \
+      [(f"SLM time {t} visible without a menu (expected FAIL until BUG-100)", _group_btn("Time weighting", t), "enabled") for t in ("Fast", "Slow")]
+def open_setup_section(page, sid):
+    """Unfold Setup section `sid` (devices, channels, mic, safety, noise) the way a user does: one click on its header."""
+    t = page.locator(f"[data-testid=setup-{sid}] .setup-toggle")
+    if t.count() and t.first.get_attribute("aria-expanded") != "true":
+        t.first.click(); page.wait_for_timeout(300)
+
+
+# §1 folds once audio is open (a ✓ section collapses), so the device selects are checked after unfolding it, as a user would.
+SETUP_DEVICES = STOP + [("output device (§1 unfolded)", _tid("output-device"), "present", lambda p: open_setup_section(p, "devices")),
+                        ("input device (§1 unfolded)", _tid("input-device"), "present")]
+SETUP = STOP + [("safety check / close audio", lambda p: p.locator("[data-testid=run-safety-check]:visible, [data-testid=close-audio-safety]:visible"), "present"),
+                ("ladder chips", lambda p: p.get_by_test_id("ladder-for").locator("button"), "present"),
+                ("ladder start", _tid("ladder-start"), "present"),
+                ("Highest level (details)", _tid("highest-level"), "present")] + SLM
+MEASURE = STOP + [("measure start", _tid("measure-start"), "present"), ("positions list", lambda p: p.get_by_role("listbox", name="Positions"), "present"),
+                  ("blocks", _tid("blocks"), "present")] + SLM
+RESULT = STOP + [("Keep", _tid("keep"), "enabled"), ("Discard", _tid("discard"), "enabled")]
+DESIGN = STOP + [("design variant chips", lambda p: p.locator("[data-testid^=variant-]:visible"), "present"),
+                 ("design plot", _tid("design-plot"), "present"), ("design prediction", _tid("design-prediction"), "present")]
+EXPORT = STOP + [("download filters", _tid("download-filters"), "present"), ("download session", _tid("download-session"), "present")]
+DASHBOARD = STOP + [("dashboard", _tid("dashboard"), "present")] + SLM

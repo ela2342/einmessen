@@ -13,6 +13,7 @@ import { buildPlan, pinkProgram } from '../../src/engine/index.js';
 import { decodeGolden } from '../../src/contracts/golden-codec.js';
 import { convolve, rspectrum, besselI0, db10, db20 } from '../lib/signal.js';
 import { RAMP_ROOM } from '../unit/engine/_ladder.js';
+const RETIRED_TIMERS = 'RETIRED (owner 2026-12-25: the live TF 10-min stop, the 120 s Extend, the 10-min sequence lapse and the 30-min ladder staleness are deleted) — kept as todo until the removal lands, then deleted';
 
 const fs = 48000;
 const topo = () => withDriversDescribed(decodeGolden(JSON.parse(readFileSync(new URL('../fixtures/rew-reference-topology.json', import.meta.url), 'utf8'))));   // BB-3 (AD §108): described per driver (BUG-079: fixture under tests/)
@@ -88,7 +89,7 @@ test('source level rule (step c, cap −20): n_max 1 → −20, 2 → −23.01, 
 });
 
 // ---------------------------------------------------------------------------------------------------------------- AE F-105 cases
-test('AE F-105: preview without a ladder → preview-needs-ladder; with a handle > 30 min old → ladder-stale; just under → ok', async () => {
+test('AE F-105: preview without a ladder → preview-needs-ladder; with a handle > 30 min old → ladder-stale; just under → ok', { todo: RETIRED_TIMERS }, async () => {
   const d = design(), t = topo();
   let now = Date.now();
   _setLadderClock(() => now);
