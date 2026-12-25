@@ -43,13 +43,13 @@ test('one projection: arm topology, plan, design params and verify inputMap agre
   assert.deepEqual(plan, arm);
   assert.deepEqual(byOut(p.topology.drivers.map((d) => [d.out, d.id])), arm);
   assert.deepEqual(arm, { 0: 'drv-1', 1: 'drv-2', 2: 'drv-3' });
-  // the variant's crossover / sub HP (not the template defaults) go into the legacy topology's edges
-  const p2 = resolveParams(variant({ crossover: { fcHz: 90 }, subHighpass: { fcHz: 25 } }), presets.dj, s, {});
-  assert.equal(p2.topology.edges.find((e) => e.kind === 'crossover').fcHz, 90);
-  assert.equal(p2.topology.edges.find((e) => e.kind === 'protect-hp').fcHz, 25);
+  // D-065 (architect §11.2 (2)): a session without a stored topology designs as a black box, whatever the variant's
+  // crossover / sub-HP values (presets no longer carry rig values); only a described topology has edges
+  const p2 = resolveParams(variant({ crossover: { fcHz: 90, order: 4 }, subHighpass: { fcHz: 25, order: 8 } }), presets.dj, s, {});
+  assert.deepEqual(p2.topology.edges, []);
   // verify: new designs (params.topology) match by id; designs from before B' get the explicit inputMap
   assert.deepEqual(verifyCompareOpts(p, s, { positionId: 'P1' }), { positionId: 'P1' });
-  assert.deepEqual(verifyCompareOpts({ channels: p.channels }, s, { positionId: 'P1' }), { positionId: 'P1', inputMap: { 'in-L': 'L', 'in-R': 'R' } });
+  assert.deepEqual(verifyCompareOpts({ channels: p.channels }, s, { positionId: 'P1' }), { positionId: 'P1', inputMap: { 'in-L': 'L', 'in-R': 'R', 'in-3': 'Sub' } });   // D-065: the black-box sub has its own input
   assert.deepEqual(Object.keys(legacyInputMap(s.setup.channels)), p.topology.inputs.map((i) => i.id));
 });
 
@@ -85,7 +85,7 @@ test('export: the routing statement names inputs by name from the design topolog
   const texts = g.playbackMustProvide ? g.playbackMustProvide.map((x) => x.text) : g.map((x) => x.text);
   const all = JSON.stringify(texts);
   assert.match(all, /Feed L with L\./);
-  assert.match(all, /Feed Sub with the sum L \+ R/);
+  assert.match(all, /Feed Sub with Sub\./);   // D-065: a black-box sub is fed 1:1 by its own input
   assert.doesNotMatch(all, /drv-|in-L|undefined/);
 });
 

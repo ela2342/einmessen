@@ -3,7 +3,7 @@
 // minimum stimulus HP itself (requiredStimulusHpHz); callers' HP values are never trusted on their own.
 
 import { SafetyError } from './safety-error.js';
-import { validateTopology, driverConfirmed } from '../../contracts/session.js';
+import { validateTopology, driverConfirmed, topologyDescribed } from '../../contracts/session.js';
 import { requiredStimulusHpHz } from '../plan.js';
 
 /** Exact boundary (QE #2 / AE pending): hp ≥ minHp. A relative tolerance, if ruled, goes here. */
@@ -49,10 +49,12 @@ export function minHpMap(topology, identity = null) {
     catch (e) { throw new SafetyError(e.code === 'unprotected-hf-driver' ? 'unprotected-hf-driver' : 'topology-invalid', e.message); }
     const cur = map.get(d.out) ?? { minHp: null, drivers: [], blackBox: true };
     cur.drivers.push(d.id);
-    cur.blackBox = cur.blackBox && d.blackBox === true;                 // BB-1: an output is black-box iff ALL its drivers are
     if (hp !== null && (cur.minHp === null || hp > cur.minHp)) cur.minHp = hp;
     map.set(d.out, cur);
   }
+  // BB-3 (AD §97): black-box unless DESCRIBED (an editor marker, or an owner-confirmed protection/power datum on the output)
+  const described = topologyDescribed(topology, identity);
+  for (const [out, cur] of map) cur.blackBox = !described[out];
   // RT-3b (AD §27): the per-output protection floor raises the minimum: max(requiredStimulusHpHz(d, t), outProtection[out])
   for (const [k, v] of Object.entries(topology.outProtection ?? {})) {
     const cur = map.get(Number(k));
@@ -82,11 +84,13 @@ export const hpSatisfies = (hp, minHp) => minHp === null || (typeof hp === 'numb
  * crossovers, one input feeding all (so no HP minimum anywhere). For tests and legacy setups; a caller that declares
  * a tweeter 'full' here takes responsibility for that declaration (the UI's topologyFromChannels does the same).
  */
-export function simpleTopology(channels = [{ out: 0, kind: 'main' }, { out: 1, kind: 'main' }, { out: 2, kind: 'sub' }]) {
+export function simpleTopology(channels = [{ out: 0, kind: 'main' }, { out: 1, kind: 'main' }, { out: 2, kind: 'sub' }], { described = true } = {}) {
   const drivers = channels.map((c) => ({ id: c.driverId ?? `drv-${c.out}`, name: `Out ${c.out + 1}`, out: c.out, way: c.kind === 'sub' ? 'sub' : 'full',
     protectionHpHz: null, band: { low: null, high: null }, trimDb: 0, group: c.kind === 'sub' ? 'sub' : 'main' }));
+  // a DESCRIBED test/legacy fixture (BB-3): the marker says these full-range/sub outputs are known speakers (by: 'fixture')
   return { inputs: [{ id: 'in-1', name: 'In', refDriver: drivers[0].id }], drivers, edges: [],
-           routes: drivers.map((d) => ({ input: 'in-1', driver: d.id, gainDb: 0 })), timingRefDriver: drivers[0].id };
+           routes: drivers.map((d) => ({ input: 'in-1', driver: d.id, gainDb: 0 })), timingRefDriver: drivers[0].id,
+           ...(described ? { described: { at: '2026-01-01T00:00:00.000Z', by: 'fixture' } } : {}) };
 }
 
 /**

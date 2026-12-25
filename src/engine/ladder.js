@@ -389,10 +389,17 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
     const zSlope = kind === 'sub' ? SUB_Z_THRESHOLD_DB : Math.min(SLOPE_MIN_Z_DB, PG - 5), zConfirm = kind === 'sub' ? SUB_Z_THRESHOLD_DB : Math.min(CONFIRM_MIN_Z_DB, PG - 5);
     if (chanRes) chanRes.zThresholds = { slope: zSlope, confirm: zConfirm, pgDb: PG };
     // E-97 (v1.98, AD §92 BB-2): a black-box output (no speaker description) gets the HF-only check on M/H coherent bands
-    const hfCheck = !joint && !!adapter.governor.isBlackBoxOutput?.(chs[0].out);
+    // (not for a 'sub' channel: there the EC-1 identity rule D ≥ +10 dB already stops a tweeter-like response, and a sub's
+    // M/H bands are empty by design — AE asked)
+    const hfCheck = !joint && (chs[0].kind ?? 'main') !== 'sub' && !!adapter.governor.isBlackBoxOutput?.(chs[0].out);
     const bandsFor0 = joint ? { in: [40, 5000] } : kind === 'sub' ? { in: BANDS.sub, low: IDENTITY_LOW_HZ, high: IDENTITY_HIGH_HZ } : { in: BANDS.main, low: IDENTITY_LOW_HZ, high: IDENTITY_HIGH_HZ };
     const bandsFor = hfCheck ? { ...bandsFor0, hfM: HF_CHECK_M_HZ, hfH: HF_CHECK_H_HZ } : bandsFor0;
     const hf = { mRun: 0, hRun: 0, mLowRun: 0, passed: false };
+    // AD §103 SB-1: a 'sub' on a BLACK-BOX output is unverified — its identity is judged from the FIRST check, not only once
+    // the sub band is present (a tweeter gives nothing at 40–120 Hz, so presence would never come and the ramp would run
+    // full-band pink into it): 1–4 kHz present (2 consecutive) while the sub band is absent, or D < +10 → unexpected-speaker
+    const sbCheck = !joint && (chs[0].kind ?? 'main') === 'sub' && !!adapter.governor.isBlackBoxOutput?.(chs[0].out);
+    const sb = { highRun: 0 };
     if (hfCheck && chanRes) chanRes.hfCheck = 'pending';
     const presenceAt = (x, b) => bandPresence(x.subarray(Math.max(0, b - CW), b), Math.max(0, b - CW), refAt, fs, bandsFor);
     const noisy = !!amb.noisy;
@@ -516,6 +523,13 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
             stopWith('unexpected-speaker', `the sound at this output doesn't match its speaker type (${kind}): C(40–120 Hz) − C(1–4 kHz) = ${D.toFixed(1)} dB`, lvEnd); break;
           }
           if (D !== null) cr.identityPassed = true;
+        }
+        if (sbCheck) {
+          const hi = pres.high, D = identityDb(pres);
+          sb.highRun = hi?.present ? sb.highRun + 1 : 0;
+          const subTxt = `the sound at output ${chs[0].out + 1} doesn't match a sub (almost nothing at 40–120 Hz, but present at 1–4 kHz): a tweeter or a main on this output? Check the wiring, or describe the speaker`;
+          if (sb.highRun >= PRESENCE_CONSECUTIVE && !pres.in.present) { stopWith('unexpected-speaker', subTxt, lvEnd); break; }
+          if (D !== null && D < IDENTITY_SUB_MIN_DB) { stopWith('unexpected-speaker', `the sound at this output doesn't match its speaker type (sub): C(40–120 Hz) − C(1–4 kHz) = ${D.toFixed(1)} dB`, lvEnd); break; }
         }
         // E-97 BB-2: from the first present check on, every check: (i) M and H present and D_MH < −15 → 'hf-only-output';
         // (ii) H present with Z_H ≥ 30 and M absent (Z_M < 9 in 3 checks) → 'hf-only-output'; passed = both present, D ≥ −15.
@@ -791,7 +805,15 @@ export async function runLevelLadder({ adapter, client, channels, onStep = () =>
       cr.marginDb = marginDb;
       if (res.presTop.in.present) { cr.cInDb = res.presTop.in.levelDbfs; if (res.presTop.low && res.presTop.high) cr.cOutDb = ch.kind === 'sub' ? (res.presTop.high.present ? res.presTop.high.levelDbfs : null) : (res.presTop.low.present ? res.presTop.low.levelDbfs : null); }
       if (!res.presTop.in.present) return fail('ladder-no-signal', `nothing from this speaker reaches the mic at ${topC} dBFS (no correlation with the test signal): check routing, the amplifier and the speaker connection`, ch, topC);
-      // E-97: a black-box channel is confirmed only if the HF-only check passed
+      // E-97: a black-box channel is confirmed only if the HF-only check passed. An early stop (m ≥ +30 at the first present
+      // checks) can come before two consecutive M/H windows: then the confirm window (the HOLD-1 held window, or the top
+      // hold) is the second look — both present there decides it like any check
+      if (cr.hfCheck === 'pending' && res.presTop?.hfM && res.presTop?.hfH && res.presTop.hfM.present && res.presTop.hfH.present) {
+        const D = res.presTop.hfM.levelDbfs - res.presTop.hfH.levelDbfs;
+        cr.hfDb = D;
+        if (D < HF_ONLY_D_DB) { cr.hfCheck = 'hf-only'; return fail('hf-only-output', `output ${ch.out + 1} sounds like a tweeter or a high-frequency driver alone (almost nothing below 500 Hz). Test noise contains deep bass, which can destroy such a driver. Describe it as a tweeter with its protection high-pass, or check the wiring.`, ch, topC); }
+        cr.hfCheck = 'passed';
+      }
       if (cr.hfCheck && cr.hfCheck !== 'passed') return fail('hf-only-unverified', `couldn't confirm that output ${ch.out + 1} plays low frequencies; describe the speaker (its type and protection) to continue`, ch, topC);
       // AE v1.78: confirm iff present, identity passed, ≥ 1 coherent slope verdict passed and Z ≥ 25 at the confirm level;
       // the margin m (coherent) only grades the result ('low-margin' info/warning), it is no gate

@@ -16,6 +16,7 @@ const UNCONF = ['protection-unconfirmed', 'tweeter-unconfirmed'];
 // mono 2-way + sub; tweeter (out 1) XO 3 kHz, protection 1200 Hz confirmed → required 1500 Hz (as rt1-qe)
 function topo(tw = {}) {
   return {
+    described: { at: '2026-01-01T00:00:00.000Z', by: 'fixture' },   // BB-3: a described fixture
     inputs: [{ id: 'i', name: 'M', refDriver: 'w' }],
     drivers: [
       { id: 'w', name: 'W', out: 0, way: 'low', protectionHpHz: null, band: { low: 'x1', high: 'x2' }, trimDb: 0, group: 'm' },

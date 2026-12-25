@@ -20,7 +20,8 @@ const stereo = () => { const t = simpleTopology(); t.inputs = [{ id: 'in-L', nam
   t.routes = [{ input: 'in-L', driver: 'drv-0', gainDb: 0 }, { input: 'in-R', driver: 'drv-1', gainDb: 0 }, { input: 'in-L', driver: 'drv-2', gainDb: 0 }, { input: 'in-R', driver: 'drv-2', gainDb: 0 }]; return t; };
 /** 2-way + sub on in-M (woofer 0, tweeter 1 confirmed 900 Hz, XO 2 kHz); hf: + in-T feeding only a protected HF driver on out 3. */
 function twoWay({ hf = false } = {}) {
-  const t = { inputs: [{ id: 'in-M', name: 'M', refDriver: 'drv-w' }],
+  const t = { described: { at: '2026-01-01T00:00:00.000Z', by: 'fixture' },   // BB-3: a described fixture
+    inputs: [{ id: 'in-M', name: 'M', refDriver: 'drv-w' }],
     drivers: [{ id: 'drv-w', name: 'W', out: 0, way: 'low', protectionHpHz: null, band: { low: 'xo-200', high: 'xo-2k' }, trimDb: 0, group: 'm' },
               { id: 'drv-t', name: 'T', out: 1, way: 'high', protectionHpHz: 900, protectionConfirmed: true, band: { low: 'xo-2k', high: null }, trimDb: 0, group: 'm' },
               { id: 'drv-s', name: 'S', out: 2, way: 'sub', protectionHpHz: null, band: { low: 'hp-22', high: 'xo-200' }, trimDb: 0, group: 's' }],

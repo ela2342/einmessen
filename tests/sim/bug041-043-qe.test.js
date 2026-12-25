@@ -12,13 +12,13 @@ test('BUG-041: legacy input ids are in-{out+1} for non-L/R/C mains, independent 
   const a = topologyFromChannels(chans([['Fill', 'main'], ['Delay', 'main'], ['Sub', 'sub']]));
   const b = topologyFromChannels(chans([['Front fill', 'main'], ['Tower 2', 'main'], ['Sub', 'sub']]));
   const ids = (t) => t.inputs.map((i) => i.id).sort();
-  assert.deepEqual(ids(a), ['in-1', 'in-2'], `non-L/R/C mains: ${ids(a)}`);
+  assert.deepEqual(ids(a), ['in-1', 'in-2', 'in-3'], `non-L/R/C mains + the sub's own input (D-065): ${ids(a)}`);
   assert.deepEqual(ids(b), ids(a), 'renaming the channels keeps the input ids');
   assert.deepEqual(a.drivers.map((d) => d.id), b.drivers.map((d) => d.id), 'driver ids are rename-stable too (B′: drv-{out+1})');
   assert.ok(a.drivers.every((d) => /^drv-\d+$/.test(d.id)), a.drivers.map((d) => d.id));
   // L/R(/C) keep their semantic ids
   const lr = topologyFromChannels(chans([['L', 'main'], ['R', 'main'], ['Sub', 'sub']]));
-  assert.deepEqual(ids(lr), ['in-L', 'in-R']);
+  assert.deepEqual(ids(lr), ['in-3', 'in-L', 'in-R'], `D-065: the sub gets its own input: ${ids(lr)}`);
   // the ids never contain the (user-chosen) name
   for (const t of [a, b]) for (const i of t.inputs) assert.doesNotMatch(i.id, /fill|delay|tower/i);
 });
@@ -101,7 +101,8 @@ test('BUG-038: a design WITHOUT a topology in its params gets the explicit legac
   const session = { setup: { channels: [{ out: 0, role: 'L', name: 'L', kind: 'main' }, { out: 1, role: 'R', name: 'R', kind: 'main' }, { out: 2, role: 'Sub', name: 'Sub', kind: 'sub' }] } };
   const legacy = verifyCompareOpts({ name: 'old' }, session, { positionId: 'P1' });
   assert.equal(legacy.positionId, 'P1');
-  assert.deepEqual(legacy.inputMap, { 'in-L': 'L', 'in-R': 'R' }, `explicit map, no name fallback: ${JSON.stringify(legacy.inputMap)}`);
+  // D-065 (black-box projection): a 'sub' channel gets its own input in-{out+1}
+  assert.deepEqual(legacy.inputMap, { 'in-L': 'L', 'in-R': 'R', 'in-3': 'Sub' }, `explicit map, no name fallback: ${JSON.stringify(legacy.inputMap)}`);
   const withTopo = verifyCompareOpts({ topology: { inputs: [] } }, session, { positionId: 'P1' });
   assert.equal(withTopo.inputMap, undefined, 'a topology design maps by id itself');
   // a renamed legacy main keeps its id in the map (BUG-041 interplay)
