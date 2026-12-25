@@ -1663,7 +1663,7 @@ Critical and high defects block DoD.
 ## BUG-103: The SPL meter's time weighting decays differently from REW (2026-12-25)
 
 **Severity:** medium (the levels are correct; how the reading moves is not)
-**Status:** open (after BUG-102)
+**Status:** latency part fixed on main `b8fb2ca` (BUG-103 filter latency; the live check is parked until the owner is back at the rig); remainder: the minimum-phase cal shape is an owner proposal (no owner until she says yes), see status.md
 **Found in:** the SLM time weighting (`src/engine/live/slm.js` and the E-80/SLM spec)
 **Affects:** US-010 / D-042 (the SPL meter), US-015; the owner compares the meter with REW
 **Found by:** the owner, live on :8765 (build 4ae5c87, mic only): "REW and einmessen measurements within a tenth of a dB. Differences in decay though."
@@ -1763,7 +1763,7 @@ Critical and high defects block DoD.
 ## BUG-109: Six unit tests fail on the GitHub runner (4 vCPU): timing and wall-clock assumptions; the unit tier also exceeds 15 minutes (2026-12-25)
 
 **Severity:** medium (it blocks turning CI back on, and CI is meant to be the report for lane hashes)
-**Status:** open
+**Status:** fixed by worker-live on `lane/bug109` `458f3a7` (CI sharded over 4 runners, `ci.yml` back to push '**'; green full run `51805882477`; team lead OK, landing as .github only); verification: CI green on main
 **Found in:** unit tier on CI (run 51792388896 on `a2bcc71`; log `/tmp/worker-live/ci-51792388896.log`)
 **Found by:** worker-live
 **Owner:** worker-live, owner and coordinator (reassigned from worker-engine by team-lead, 2026-12-25, to unserialise worker-engine; it is not on the critical path). For each of the six tests worker-live checks the file's owner: tests in worker-engine's files go to worker-engine with a short note; tests in QE files (qe-*, tests/sim/*-qe) or UI files go to the QE or worker-ui with a short note. Per-test owners below are worker-live's first reading (team lead, 2026-12-25). When CI is green, worker-live switches ci.yml back to push: '**'.
@@ -1794,7 +1794,7 @@ Critical and high defects block DoD.
 ## BUG-111: The compact dock strip has no visible A/C/Z or Slow/Fast controls below about 900 px viewport height; two elements are clipped (2026-12-25)
 
 **Severity:** high (it is the owner's morning complaint: she could not switch the SPL weighting to Z; her MacBook viewport is about 1440x780)
-**Status:** open (gate: fixed before the next owner build)
+**Status:** fixed on main `c79adea`, verification pending (the QE's owner-build gate on `b17a871`)
 **Found in:** the monitor dock's compact strip (UI), seen on `149acc4`
 **Affects:** US-002, US-010, US-015 (D-042 SPL meter); linked to BUG-100 (the same control, decided there, not delivered in this layout)
 **Found by:** quality-engineer (the UI gate at other viewport sizes), via team-lead
@@ -1815,7 +1815,7 @@ Critical and high defects block DoD.
 **Found in:** `src/engine/io/safety-policy.js` (the strict policy) and its enforcement points (below)
 **Affects:** US-019, US-025 (no dependency on a concrete setup); BUG-079 (rig names in product code), arch 19.4 (device names out of code)
 **Found by:** the owner, live (via team-lead): "not allow me to choose any output but blackhole"
-**Owner:** worker-engine (policy and adapters), next after engine-fix lands, ahead of the timer removals; the QE for the tests that encode the lock and the agent-run route pin in the harness; worker-ui for the texts; the AD reviews (team lead, D-068)
+**Owner:** worker-engine (policy and adapters), in worker-engine's ONE change set with the timer removals (WIP `4d17dae` on `lane/engine-fix`, the QE's and worker-ui's patches folded in, one AD review); the QE for the tests that encode the lock and the agent-run route pin in the harness; worker-ui for the texts; the AD reviews (team lead, D-068)
 
 **Description:** the output selection offers or accepts only a BlackHole device. Likely cause: a device-name pattern in the strict safety policy or the UI that is her rig's virtual device (the BUG-079 pattern). Not yet diagnosed; the architect is diagnosing and will send file:line.
 
@@ -1830,7 +1830,7 @@ Critical and high defects block DoD.
 ## BUG-113: The "Verify against REW..." button is in the UI although the owner rejected it (2026-12-25)
 
 **Severity:** medium (a rejected feature that must be deleted; gate before the next owner build)
-**Status:** open (gate: removed before the next owner build)
+**Status:** fixed on main `c79adea`, verification pending (the QE's owner-build gate on `b17a871`)
 **Found in:** the UI (the "Verify against REW..." button), ux-spec, glossary, and anything in the engine-spec or code that exists only for it
 **Affects:** US-015 and US-028 (the REW cross-check is done by the SLM comparison rig under tests/, not in the app); D-052
 **Found by:** the owner, live (via team-lead): "should not be there" (she did not ask for it)
@@ -1847,7 +1847,7 @@ Critical and high defects block DoD.
 **Found in:** the position watch's new checks-stalled stop (engine) and its path to the UI (to be diagnosed); seen on main `ce96129`
 **Affects:** US-001, US-005 (measurement flow); the stall rule E-70e (v1.114) and the position watch (E-94)
 **Found by:** quality-engineer (the UI gate on main `ce96129`; log `/tmp/qe-gate-6c3b56e.log`), via team-lead
-**Owner:** worker-engine, ahead of BUG-112; worker-ui if the missing piece turns out to be in the UI
+**Owner:** split: the UI part worker-ui (`lane/ui-main` `3024338`); the engine and sim part (sim pacing) worker-engine, in the one engine change set (`5ceae0f`)
 
 **Description:** in S1 (sim, machine load 16-19), the position watch's new 'checks-stalled' stop fired during the P1 measurement. Afterwards the page showed no result and no failure for 900 s: the stop never reached the UI. Whether the stop itself is a sim-load artefact is under investigation (the stall timer is wall-clock, 2 check intervals, about 1 s, and a loaded sim machine can delay checks); the missing report is a defect either way.
 
