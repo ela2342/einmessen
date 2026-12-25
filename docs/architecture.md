@@ -2159,7 +2159,8 @@ Build order: T1 → T3 → T4 → T5 → T6 ∥ T7 → T8 → T9. One worker-eng
 
 ### 18.4 Kickoff after S2 — ready task list for D-064 (overrides)
 §17 (per-setup profiles) follows after D-064; the tasks below are D-064 only. Defaults for open owner questions as in
-§18.2. Each task is done when its acceptance tests (in brackets) pass in `tests/run.js unit sim` and the AD has reviewed
+§18.2. Each task is done when its acceptance tests (in brackets) pass in `tests/run.js unit sim` on a clean detached checkout
+of a named commit hash (test-plan §1.0) and the AD has reviewed
 the safety-touching ones.
 
 | Order | Who | Task | Acceptance |
