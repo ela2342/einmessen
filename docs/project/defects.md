@@ -1545,6 +1545,8 @@ Critical and high defects block DoD.
 
 **Reopened (the AD's analysis of gate 51841212154, via team-lead; the AD's analysis, not a lane regression):** the heartbeat send gaps are 172 to 207 ms during the ladder on main code (main-thread work of 150 to 200 ms, p95 159 to 172 ms). The gate mutes the output at the heartbeat limit, and on slower machines the watchdog then trips. The safety layers are right and stay. **Owner:** worker-live profiles and names the tasks; the fix goes to the code's owner (worker-engine or worker-ui). **Target:** heartbeat send gap p99 under 120 ms on the CI runner. **Gate check (the QE adds it):** FAIL at a gap of 200 ms or more, WARN at p99 of 120 ms or more. Related: BUG-116 (the `SafetyGovernor.check` scan), BUG-124 (capture-late), BUG-115.
 
+**Causes named (worker-live's profile at 4x CPU on the CI runner, runs 51845252959, 51846616456 and 51846566393; via team-lead):** every heartbeat gap above 200 ms is one of three engine ladder tasks on the main thread: the ambient stats FFT, the presence checks (including the first-use FFT plans) and `shortP`. The same on main and on both ui-main builds. **Engine fix (worker-engine, its next set after engine-bb):** move the ladder analysis into the engine worker and pre-warm the FFT plans. **UI side (worker-ui, in the ui-main set):** BUG-127's dock fit adds a periodic forced layout, and the topbar's MutationObserver forces layout on every header text change. **Target unchanged:** heartbeat send gap p99 under 120 ms and no gap of 200 ms or more at 4x CPU.
+
 ## BUG-096: The first merged-tree sim run on 7335e89 hung (2285 s against about 305 s normally), the rerun was green (2026-12-25)
 
 **Severity:** medium
@@ -2082,3 +2084,37 @@ Critical and high defects block DoD.
 **Expected:** after a watchdog stop the chip names the stop in a readable text and does not say "ok" (the ladder-stop texts follow the same pattern as BUG-122: every stop reason has a readable text).
 
 **Tests:** a unit test that the chip after a watchdog stop never shows "ok"; the gate's screenshot of the stop state.
+
+## BUG-129: The ladder ends under the watchdog's stop code for every audio error, gate trips included, and a later error overwrites the earlier one (2026-12-25)
+
+**Severity:** low-medium (a mislabelled stop: no safety impact, but telemetry and texts then name the wrong cause)
+**Status:** open (worker-engine, its next small set; the UI's ordering logic on `lane/ui-main` `99f87af` stays as the display rule)
+**Found in:** `src/engine/ladder.js:293` (the AD's analysis)
+**Affects:** US-001, US-005 (the ladder's stop reasons); BUG-122 (readable stop texts), BUG-128
+**Found by:** the AD, via team-lead
+**Owner:** worker-engine (next small set)
+
+**Description:** `ladder.js:293` ends the ladder under the watchdog's stop code for every audio error, gate trips included, and a later error overwrites the earlier one. So the CI "acoustic watchdog" stops on Tops L were probably gate trips under the watchdog's label.
+
+**Expected:** the stop code carries the first real cause (for example 'gate-tripped' against a watchdog reason); a later error never overwrites the first; telemetry and texts do not depend on the UI reconstructing the order. The UI's ordering logic stays as the display rule.
+
+**Tests:** a unit test where a gate trip is followed by a watchdog error: the stop code is the gate trip, and the reverse order gives the watchdog reason; the CI gate's stop-reason scan names the true cause.
+
+## BUG-130: A described sub's ladder plays sub band only, so a main or tweeter wrongly wired to that output gets bass up to -35 dBFS before the stop (wiring gap) (2026-12-25)
+
+**Severity:** low (the AD, 2026-12-25: not a blocker; a main on the sub output is harmless at -35 dBFS; the only hazard is a bare tweeter or compression driver AND an extreme chain gain AND a skipped Identify step). Not a regression: the same on main, found in engine-bb's acceptance
+**Status:** open, low; the Identify step is enough for now (README: "einmessen believes what you tell it"); the probe is a proposal to the owner after the feature freeze, put to her by the team lead; nothing is built before her answer
+**Found in:** the ladder's identity check for a described sub (engine-spec E-97/EC-1, v1.130 and v1.131)
+**Affects:** US-025 (described outputs), US-001; the protection of a tweeter or a main wired to a sub output (SAFE-2 context)
+**Found by:** the audio engineer (via team-lead); found in engine-bb's acceptance
+**Owner:** the AD (the safety assessment); the owner decides on the proposal; worker-engine builds only after both
+
+**Description:** for a described sub, the ladder plays the sub band only (up to 120 Hz). A main or tweeter wrongly wired to that output therefore gets bass up to -35 dBFS before the 'ladder-no-signal' stop, because the identity check has no HF to compare.
+
+**Mitigation now:** the Identify step's human check (the person confirms what is connected before the level rises).
+
+**Proposal for the owner (after the AD):** a brief low-level 1 to 4 kHz probe at about -50 to -45 dBFS at the start of the sub's ladder, so the identity check has a band to compare. Alternatives named by the AE: an explicit "Identify" step. Nothing is built before her answer.
+
+**Tests (if built):** in 'living-room-noisy' with a described 2.1 setup, the sub confirms; a main and a tweeter wired to the sub output stop at the probe level, before any bass above the probe's level; a described sub with no HF driver still passes.
+
+**The AD's conditions for the probe (b), if she says yes:** 1 to 4 kHz at -45 dBFS or lower, for at most the first 2 checks; the bass ramp waits at -45 for its verdict; the same detection-limit bounds rule, with the AE re-deriving the +10 dB threshold for the mixed stimulus; and a sim test that a real sub's own 1 to 4 kHz does not trip it.
