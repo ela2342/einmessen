@@ -72,3 +72,12 @@ export function dinLimitLines(slm) {
     return { ...base, state: d > -DIN_WARN_DB ? 'warn' : 'ok', margin: d, text: `${lim} · ${l.label} ${r(d)} dB to limit` };
   });
 }
+
+/** BUG-098 (ux-spec v1.139): the Safety & level gauge's main figure. rmsDbfs = the raw (Z) mic level; sp = the engine's
+ * splCalibration() for this mic input. → { prefix, value, unit } or null (no cal / no sensitivity: dBFS only). */
+export function gaugeSpl(rmsDbfs, sp) {
+  if (!sp || !Number.isFinite(sp.offsetDb) || !Number.isFinite(rmsDbfs) || rmsDbfs <= -120) return null;
+  const verified = sp.status === 'verified';
+  return { prefix: verified ? '' : '≈ ', value: rmsDbfs + sp.offsetDb, unit: 'dB SPL (Z)' };
+}
+export const GAUGE_SPL_TIP = "≈ dB SPL from your cal file's sensitivity, not yet checked; the limits use the dBFS input level.";

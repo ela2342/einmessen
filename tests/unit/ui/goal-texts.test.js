@@ -6,9 +6,11 @@ import { micPlausibilityText, blockRetakeProgressText, blockRetakeSummaryText, b
 
 test('ladder target (v1.101): target SPL, loud enough above the room, electrical limit', () => {
   assert.equal(ladderTargetText({ kind: 'target-spl', levelDbfs: -31.24, marginDb: 34.7, splDb: 75.2 }),
-    '✓ Reached its target loudness at −31.2 dBFS (≈ 75 dB SPL, 35 dB above the room).');
-  assert.equal(ladderTargetText({ kind: 'margin', levelDbfs: -33, marginDb: 30.2 }), '✓ Loud enough above the room at −33.0 dBFS (30 dB above the room noise).');
-  assert.equal(ladderTargetText({ kind: 'electrical', levelDbfs: -20, marginDb: 22 }), '✓ Stopped at the safe electrical limit (−20.0 dBFS): 22 dB above the room noise.');
+    '✓ Reached its target loudness at −31.2 dBFS (≈ 75 dB SPL, 35 dB above the room noise in its band).');
+  assert.equal(ladderTargetText({ kind: 'margin', levelDbfs: -33, marginDb: 30.2 }), '✓ Loud enough above the room at −33.0 dBFS (30 dB above the room noise in its band).');
+  assert.equal(ladderTargetText({ kind: 'electrical', levelDbfs: -20, marginDb: 22 }), '✓ Stopped at the safe electrical limit (−20.0 dBFS): 22 dB above the room noise in its band.');
+  // ux-spec v1.145: a negative margin (detected by correlation below the room noise)
+  assert.equal(ladderTargetText({ kind: 'electrical', levelDbfs: -20, marginDb: -4.4 }), '✓ Stopped at the safe electrical limit (−20.0 dBFS): its test signal is clearly detected, but 4 dB below the room noise in its band.');
   assert.equal(ladderTargetText({ kind: 'x', levelDbfs: -30, marginDb: 40 }), null);
 });
 
@@ -31,9 +33,9 @@ test('re-taken blocks: progress, result card (only when any), failure', () => {
 test('GOAL (1) wiring: ladderStopText — only for a confirmed driver; target / margin / electrical cap; none otherwise', async () => {
   const { ladderStopText } = await import('../../../src/ui/services/ladder.js');
   const ok = { verdict: 'ok', confirmed: true };
-  assert.match(ladderStopText({ ...ok, confirmedDbfs: -31.2, marginDb: 34, limitedBy: { code: 'target-spl', splDb: 75.4, targetSplDb: 75 } }), /^✓ Reached its target loudness at −31\.2 dBFS \(≈ 75 dB SPL, 34 dB above the room\)\.$/);
+  assert.match(ladderStopText({ ...ok, confirmedDbfs: -31.2, marginDb: 34, limitedBy: { code: 'target-spl', splDb: 75.4, targetSplDb: 75 } }), /^✓ Reached its target loudness at −31\.2 dBFS \(≈ 75 dB SPL, 34 dB above the room noise in its band\)\.$/);
   assert.match(ladderStopText({ ...ok, confirmedDbfs: -33, limitedBy: { code: 'margin', marginDb: 30.2 } }), /^✓ Loud enough above the room at −33\.0 dBFS \(30 dB/);
-  assert.match(ladderStopText({ ...ok, confirmedDbfs: -50, marginDb: 34.9, limitedBy: { code: 'margin', marginDb: 34.2 } }), /\(35 dB above the room noise\)/, 'same number as the verdict chip (sim check: 34 vs 35)');
+  assert.match(ladderStopText({ ...ok, confirmedDbfs: -50, marginDb: 34.9, limitedBy: { code: 'margin', marginDb: 34.2 } }), /\(35 dB above the room noise in its band\)/, 'same number as the verdict chip (sim check: 34 vs 35)');
   assert.match(ladderStopText({ ...ok, confirmedDbfs: -20, marginDb: 12 }, { capDbfs: -20 }), /^✓ Stopped at the safe electrical limit \(−20\.0 dBFS\): 12 dB/);
   assert.equal(ladderStopText({ ...ok, confirmedDbfs: -35, marginDb: 31 }, { capDbfs: -20 }), null, 'reached the planned level: nothing extra');
   assert.equal(ladderStopText({ verdict: 'chain-too-quiet', confirmedDbfs: -20, marginDb: 5 }, { capDbfs: -20 }), null, 'not confirmed: no ✓');
@@ -65,7 +67,7 @@ test('worker-engine final micCheck shape: mic-reads-low, roomDbA, tightenDb, sev
 test('ux-spec v1.113: the ladder stopped at the user\'s highest digital level', async () => {
   const { ladderStopText } = await import('../../../src/ui/services/ladder.js');
   const ok = { verdict: 'ok', confirmed: true };
-  assert.equal(ladderStopText({ ...ok, confirmedDbfs: -35, marginDb: 24.6 }, { capDbfs: -20, plannedDbfs: -35 }), '✓ Stopped at your highest level (−35.0 dBFS): 25 dB above the room noise.');
+  assert.equal(ladderStopText({ ...ok, confirmedDbfs: -35, marginDb: 24.6 }, { capDbfs: -20, plannedDbfs: -35 }), '✓ Stopped at your highest level (−35.0 dBFS): 25 dB above the room noise in its band.');
   assert.equal(ladderStopText({ ...ok, confirmedDbfs: -38, marginDb: 31 }, { capDbfs: -20, plannedDbfs: -35 }), null, 'stopped below the bound without a reason: nothing extra');
 });
 
