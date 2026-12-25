@@ -12,6 +12,7 @@ import { mulberry32 } from '../../../src/engine/dsp/prng.js';
 import { createSimAdapter } from '../../../src/engine/io/sim.js';
 import { SafetyGovernor, liveTfProgram, programFromPlan } from '../../../src/engine/io/adapter.js';
 import { buildPlan } from '../../../src/engine/plan.js';
+import { createSafetyPolicy } from '../../../src/engine/io/safety-policy.js';
 import { startLiveTf, LIVE_TF_CONTINUE_LEAD_S, LIVE_TF_FIRST_CHUNK_MIN_S } from '../../../src/engine/livetf.js';
 import { createLive } from '../../../src/engine/live/client.js';
 import { _setLadderClock } from '../../../src/engine/ladder.js';
@@ -170,6 +171,23 @@ test('liveTfProgram: one output, 2…120 s, phase-continuous buffers; governor r
   // a second output smuggled into the buffers → refused
   const two = liveTfProgram({ out: 0, levelDbfsRms: -40, durationS: 10 }); two.buffers.set(1, two.buffers.get(0));
   assert.throws(() => g.check(two, ctx), (e) => e.code === 'provenance');
+});
+
+test('AD LT-1: a live TF above −35 with ONE operator attestation continues ≥ 3 times (the continuations inherit it); a new start needs a new one', () => {
+  const g = new SafetyGovernor({ policy: createSafetyPolicy({ capDbfsRms: -20, attestationAboveDbfsRms: -35 }) }); g.arm('k', { topology: simpleTopology() });
+  const ctx = { outputLabel: 'Example Interface 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: fs };
+  const base = { out: 0, levelDbfsRms: -30, durationS: 10, seed: 77 };
+  assert.throws(() => g.check(liveTfProgram(base), ctx), (e) => e.code === 'chain-attestation-required', 'above −35 without an attestation');
+  g.attestChain({ source: 'operator', verdict: 'GO' });   // qe-allow-operator-attest: governor unit test of the live-TF attestation (never live)
+  let prev = g.check(liveTfProgram(base), ctx);
+  assert.equal(prev.chainAttestation.source, 'operator');
+  let phase = (prev.playFrames - prev.preambleFrames) % L;
+  for (let i = 0; i < 3; i++) {
+    const next = g.check(liveTfProgram({ ...base, durationS: 5, phaseOffset: phase }, { continuation: true }), { ...ctx, continuation: { prev } });
+    assert.equal(next.chainAttestation, prev.chainAttestation, `continuation ${i + 1} inherits the session's attestation`);
+    phase = (phase + next.playFrames) % L; prev = next;                 // a continuation has no preamble
+  }
+  assert.throws(() => g.check(liveTfProgram(base), ctx), (e) => e.code === 'chain-attestation-required', 'a new start (after a STOP) needs a new attestation');
 });
 
 test('governor continuation (QE #1): only the exact continuation of a governor-checked chunk; everything else refused', () => {

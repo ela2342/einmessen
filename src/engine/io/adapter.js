@@ -1051,7 +1051,12 @@ export class SafetyGovernor {
     if (fin.preambleFrames === 0 && willRamp) fail('internal', 'ramp decision changed during the check');
     // D-056: a target above the attestation level on any channel → a fresh chain attestation (every start AND Extend, AT-3)
     const maxLevel = Math.max(...Object.values(fin.levelDbfsRms));
-    const chainAttestation = maxLevel > this.#policy.attestationAboveDbfsRms + 1e-9 ? this.#takeAttestation(fail, maxLevel, op, Object.keys(fin.levelDbfsRms).map(Number), fin.provenance?.kind ?? null) : null;
+    // AD LT-1 (E-54 v1.115): an engine continuation of an attested live-TF chunk inherits that chunk's attestation — the
+    // same governor-checked session (CC-2: same out, level, seed, phase), so the same outputs and level. STOP, a trip, a
+    // disarm or a device/topology change still end it (the adapter refuses a stale continuation; check() refuses unarmed).
+    const inherited = cont && cont.prev?.chainAttestation ? cont.prev.chainAttestation : null;
+    const chainAttestation = maxLevel > this.#policy.attestationAboveDbfsRms + 1e-9
+      ? (inherited ?? this.#takeAttestation(fail, maxLevel, op, Object.keys(fin.levelDbfsRms).map(Number), fin.provenance?.kind ?? null)) : null;
     fin.chainAttestation = chainAttestation;
     fin.warnings = this.#driverLimits(fin.levelDbfsRms, chainAttestation, fail);   // SAFE-2: min(cap, the driver's own limit)
     fin.expectedPeak = peakLimitFrom(Math.max(0, ...peaks.values()));    // E90-1: the gate's per-program output-peak limit (the same scans)
