@@ -1527,7 +1527,7 @@ Critical and high defects block DoD.
 ## BUG-095: The S2 position watch costs about 17 ms of main thread per channel every 0.5 s during a measurement (2026-12-25)
 
 **Severity:** medium-high (raised: the ladder-phase tasks reach about 180 ms on both builds, about 20 ms under the gate's 200 ms heartbeat; originally a low-to-medium performance item, harmless at 1x on the owner's Mac)
-**Status:** open (after M6)
+**Status:** REOPENED with a target (2026-12-25, team lead; the AD's analysis of the CI gate run 51841212154)
 **Found in:** the S2 position watch on `lane/engine-s2` (worker-engine)
 **Affects:** US-001 (multi-position measurement, M3); test reliability
 **Found by:** team-lead (via a profile)
@@ -1542,6 +1542,8 @@ Critical and high defects block DoD.
 **Follow-up (worker-engine's measurement, via team-lead):** a long main-thread task can eat into the gate's 200 ms heartbeat. The position watch is now split one channel per task, so the p99 lag is about 66 ms. The ladder's joint-step per-channel loop still runs as one task and needs the same split. Follow-up for worker-engine, **medium, before any rig with more than 3 channels** (this part is safety-adjacent because of the heartbeat; it may need the AD's look).
 
 **Update (team-lead, 2026-12-25):** raised to medium-high. The ladder-phase tasks reach about 180 ms on both builds, about 20 ms under the gate's 200 ms heartbeat. worker-engine attributes and splits them after the morning.
+
+**Reopened (the AD's analysis of gate 51841212154, via team-lead; the AD's analysis, not a lane regression):** the heartbeat send gaps are 172 to 207 ms during the ladder on main code (main-thread work of 150 to 200 ms, p95 159 to 172 ms). The gate mutes the output at the heartbeat limit, and on slower machines the watchdog then trips. The safety layers are right and stay. **Owner:** worker-live profiles and names the tasks; the fix goes to the code's owner (worker-engine or worker-ui). **Target:** heartbeat send gap p99 under 120 ms on the CI runner. **Gate check (the QE adds it):** FAIL at a gap of 200 ms or more, WARN at p99 of 120 ms or more. Related: BUG-116 (the `SafetyGovernor.check` scan), BUG-124 (capture-late), BUG-115.
 
 ## BUG-096: The first merged-tree sim run on 7335e89 hung (2285 s against about 305 s normally), the rerun was green (2026-12-25)
 
@@ -2066,3 +2068,17 @@ Critical and high defects block DoD.
 **Expected:** no half-cut line in the visible state at 1440x780, 1366x768 and 1440x900: either the block fits, or the line moves into a tooltip (the UX decides), or the scroll position ends on a whole line.
 
 **Tests:** the UI gate's layout sweep (the four sizes) with a check that no text line is cut at a container's bottom edge in the dock; a screenshot of the dock at 1440x780 in the gate artefacts.
+
+## BUG-128: A small "x ok" chip shows after a watchdog stop (2026-12-25)
+
+**Severity:** low
+**Status:** open
+**Found in:** the UI after a watchdog stop (from the CI gate run 51841212154, via team-lead)
+**Found by:** the gate (via team-lead)
+**Owner:** worker-ui; the UX specialist reviews the text
+
+**Description:** after a watchdog stop, a small chip shows a cross mark with "ok", which contradicts itself: a stop that is marked OK. The exact chip text is in the gate artefacts.
+
+**Expected:** after a watchdog stop the chip names the stop in a readable text and does not say "ok" (the ladder-stop texts follow the same pattern as BUG-122: every stop reason has a readable text).
+
+**Tests:** a unit test that the chip after a watchdog stop never shows "ok"; the gate's screenshot of the stop state.
