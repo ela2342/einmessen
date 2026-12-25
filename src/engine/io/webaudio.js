@@ -160,7 +160,7 @@ export function createWebAudioAdapter(opts = {}) {
       if (s) throw new Error('adapter already open');
       const policy = governor.policy;                                 // remembered: play() refuses if it changes (SP-1)
       if (LOOPBACK && !isLoopbackPolicy(policy)) throw new SafetyError('policy-not-loopback', 'loopback mode runs only with the loopback test policy');
-      if (!LOOPBACK && !isDeployablePolicy(policy)) throw new SafetyError('policy-not-deployable', 'only the strict policy or the owner unlock file may drive real audio output');
+      if (!LOOPBACK && !isDeployablePolicy(policy)) throw new SafetyError('policy-not-deployable', 'only the strict policy may drive real audio output');
       const roomName = LOOPBACK ? loopbackRoomFromSearch(globalThis.location?.search) : null;
       if (LOOPBACK && !roomName) throw new SafetyError('loopback-room', 'loopback: unknown ?room= (use a SIM_ROOMS name)');
       if (LOOPBACK && (outputId !== LOOPBACK_OUTPUT.id || inputId !== LOOPBACK_INPUT.id)) throw new SafetyError('sink-not-verified', 'loopback mode opens only the loopback test identities');
