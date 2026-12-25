@@ -83,7 +83,8 @@ test('E-94 PC-1: a quieter position tightens the (c) signal expectation (only do
 });
 
 test('E-94: a 12 dB quieter position → info position-quieter, (c) tightened, run ok; chain check warns quieter', async () => {
-  const { m } = await run({ step: { atS: 1, db: -12 }, ladderMeta: { positionId: 'P1' }, meta: { positionId: 'P2' } });
+  // the quieter position from the program's first sample (no preamble after a confirmed ladder to hide a later step in)
+  const { m } = await run({ step: { atS: 0, db: -12 }, ladderMeta: { positionId: 'P1' }, meta: { positionId: 'P2' } });
   assert.equal(m.status, 'ok', JSON.stringify(m.analysis.errors));
   assert.equal(m.analysis.positionCheck[0].verdict, 'quieter', JSON.stringify(m.analysis.positionCheck));
   assert.ok(m.analysis.warnings.includes('position-quieter'));
