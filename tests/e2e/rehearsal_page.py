@@ -244,7 +244,7 @@ def run_ladder(page):
 
 def ended_by_alert(al):
     """An alert that means no result will come: refused, failed, or stopped (e.g. the UI backstop's "Nothing was saved")."""
-    return any(k in al for k in ("failed", "Not started", "Nothing was saved", "Stopped by", "stopped by"))
+    return any(k in al for k in ("failed", "Not started", "Nothing was saved", "Stopped by", "stopped by", "stopped to be safe", "stopped keeping up"))
 
 
 def measure(page, pos_index=0, attest_before=0):
