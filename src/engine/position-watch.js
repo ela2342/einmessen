@@ -21,7 +21,7 @@ const MAX_LAG_S = 1.5, FADE_S = 0.05;
  * preamble), playback (adapter.play's result: envelope, preambleFrames), startFrame, onTrip(reason, message), onEvent? })
  * → { result: Promise<{ perOut: { [out]: { deltaDb, zDb, verdict } }, infos: [{ code, out, deltaDb }] }>, cancel() }.
  */
-export function startPositionWatch({ adapter, refs, program, playback, startFrame, onTrip, onEvent = () => {} }) {
+export function startPositionWatch({ adapter, refs, program, playback, startFrame, onTrip, onEvent = () => {}, holdOpenForTest = false }) {
   const fs = program.sampleRate, L = program.periodSamples, P = playback.preambleFrames ?? 0, env = playback.envelope ?? null;
   const outs = [...program.buffers.keys()].filter((o) => refs[o]);
   const perOut = {}, infos = [];
@@ -46,7 +46,15 @@ export function startPositionWatch({ adapter, refs, program, playback, startFram
   const levelAt = (o, k) => program.levelDbfsRms[o] + envelopeDbAt(env, Math.max(0, k));   // dBFS played by out at frame k
   let nextCheck = Math.min(...outs.map((o) => st[o].CW)), over = false, pending = false, lastX = null, lastFilled = 0, settle;
   const result = new Promise((r) => { settle = r; });
-  const finish = () => { if (over) return; over = true; try { stream.cancel(); } catch { /* ended */ } settle({ perOut, infos, evaluated: true }); };
+  // AD §106 WS-B: evaluated only if no check failed AND every channel got its position check (a cancel before that — the
+  // 5 s bound, an abort — is NOT evaluated)
+  const finish = () => {
+    if (over) return;
+    over = true;
+    try { stream.cancel(); } catch { /* ended */ }
+    const missing = outs.filter((o) => !st[o].done), complete = !missing.length;
+    settle({ perOut, infos, evaluated: !failed && complete, missing: missing.map(Number),
+      ...(failed ? { error: failed } : !complete ? { error: `the position check did not finish (it didn't reach output ${missing.map((o) => Number(o) + 1).join(', ')})` } : {}) }); };
   const trip = (o, dev, z, phase) => {
     perOut[o] = { deltaDb: dev, zDb: z, verdict: 'much-louder', phase };
     const msg = `output ${Number(o) + 1} is ${dev.toFixed(1)} dB louder at the mic than the level check predicted (${phase === 'ramp' ? 'during the ramp' : 'at the run level'}): the chain or the mic position changed (E-94)`;
@@ -96,18 +104,30 @@ export function startPositionWatch({ adapter, refs, program, playback, startFram
         const d = Math.min(...lows);
         if (d > 0) { const got = playback.lowerSignalExpectation?.(d) ?? 0; infos.push({ code: 'position-tightened', lowerDb: d, applied: got }); }
       }
-      finish();
+      if (!holdOpenForTest) finish();                                    // (tests: AD §106 WS-B, a watch that doesn't finish)
     }
     return true;
   };
   // one unit per task; a backlog continues in the next task (setTimeout 0), never in a synchronous loop
+  // a throwing check must never leave `result` unsettled (runMeasurement awaits it): any error ends the watch, recorded
+  // AD §106 WS-A (fail closed): while the program still PLAYS, a failed check stops it through the normal latched path
+  // ('position-watch-failed'); after the recording the result settles with evaluated: false (the take is then unverified)
+  let failed = null, playing = true;
+  Promise.resolve(playback.done).then(() => { playing = false; }, () => { playing = false; });
+  const safeStep = (x, filled) => {
+    try { return step(x, filled); } catch (e) {
+      failed = e?.message ?? String(e);
+      if (playing && !over) { try { onTrip('position-watch-failed', `the position check failed while playing (${failed}): stopped to be safe (E-94)`); } catch { /* the trip path is the adapter's */ } }
+      finish(); return false;
+    }
+  };
   const onData = (x, filled) => {
     lastX = x; lastFilled = filled;
     if (pending || over) return;
-    step(x, filled);
+    safeStep(x, filled);
     if (!over && filled >= nextCheck) { pending = true; setTimeout(() => { pending = false; onData(lastX, lastFilled); }, 0); }
   };
-  const drain = () => { if (over || !lastX) return finish(); if (step(lastX, lastFilled)) setTimeout(drain, 0); else finish(); };
+  const drain = () => { if (over || !lastX) return holdOpenForTest ? undefined : finish(); if (safeStep(lastX, lastFilled)) setTimeout(drain, 0); else if (!holdOpenForTest) finish(); };
   const stream = streamCapture(adapter, startFrame, nFrames, onData);
   stream.done.then(() => setTimeout(drain, 0), () => finish());
   return { result, cancel: finish };

@@ -90,6 +90,7 @@ export const MEASUREMENT_ERRORS = Object.freeze({
   'internal': 'unexpected engine error',
   // E-94 v1.94/v1.95 (AE; AD §91)
   'position-much-louder': 'E-94: a channel\'s coherent level at the mic was > +10 dB above the level check\'s prediction (during the ramp: + e(Z)); stopped like a watchdog trip (chain or mic position changed)',
+  'position-watch-failed': 'E-94 (AD §106 WS-A): the coherent position check failed while the run was playing; stopped (fail closed)',
   'chain-changed-since-ladder': 'E-94 v1.94: the run\'s coherent level (the ladder\'s matched filter, presence band) is more than T above the level check\'s prediction (T = 3 dB + e(Z) at the level-check spot, 10 dB elsewhere): the chain got louder since the level check',
 });
 
@@ -110,11 +111,12 @@ export const MEASUREMENT_WARNINGS = Object.freeze({
   'position-louder': 'E-94: this position is > 6 dB louder for a channel than where the level check ran (fine; re-run the level check if you moved much closer)',
   'position-quieter': 'E-94: this position is > 10 dB quieter for a channel than where the level check ran (lower margin; more blocks help)',
   'position-unverified': 'E-94: the position check could not judge a channel (test signal too weak at the mic)',
+  'position-check-missing': 'E-94 (AD §106 WS-A): the position check could not be completed for this take (the take is unverified)',
   'chain-quieter-than-ladder': 'E-94 v1.94: the run\'s coherent level is more than T below the level check\'s prediction (the chain got quieter, or the mic moved away)',
 });
 
 /** E-26c reasons for analysis.verification 'unverified'. */
-export const VERIFICATION_REASONS = Object.freeze(['slip-detection-unreliable:E-26', 'slip-detection-unreliable:E-26b', 'single-block']);
+export const VERIFICATION_REASONS = Object.freeze(['slip-detection-unreliable:E-26', 'slip-detection-unreliable:E-26b', 'single-block', 'position-check-missing']);
 
 export const MEASUREMENT_CODES = Object.freeze({ ...MEASUREMENT_ERRORS, ...MEASUREMENT_WARNINGS });
 

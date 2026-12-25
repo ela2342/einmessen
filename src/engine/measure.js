@@ -9,6 +9,8 @@ import { COHERENT_TRIP_REASONS } from './io/gate-constants.js';
 import { timeline } from './stimulus.js';
 import { stimulusSpectrum } from './interim.js';
 
+const WATCH_SETTLE_MS = 5000;   // the bounded wait for the position watch after the analysis
+
 const abortedMeasurement = (plan, code, message, meta) => ({
   schemaVersion: 1, id: meta.id ?? null, sessionId: meta.sessionId ?? null, positionId: meta.positionId ?? null,
   createdAt: new Date().toISOString(), source: meta.source ?? 'einmessen', status: 'aborted', sampleRate: plan.sampleRate,
@@ -96,7 +98,8 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
     // E-94 v1.94/v1.95: the coherent position check + PS-1 (real time, through the adapter's latched (c) trip path)
     try { refs = measurementReference(ladder, adapter); } catch { refs = null; }   // play() has validated the handle already
     if (refs) watch = startPositionWatch({ adapter, refs, program, playback, startFrame: f0,
-      onTrip: (reason, message) => { posTrip = { reason, message }; if (!adapter.tripCoherent?.(reason, message)) abort(reason, message); } });
+      onTrip: (reason, message) => { posTrip = { reason, message }; if (!adapter.tripCoherent?.(reason, message)) abort(reason, message); },
+      ...(testHooks?.positionWatchOnEvent ? { onEvent: testHooks.positionWatchOnEvent } : {}), holdOpenForTest: !!testHooks?.positionWatchHoldOpen });   // tests only (AD §106)
     const total = (capFrames + preamble) / fs;
     onProgress({ phase: 'playing', elapsedS: 0, totalS: total, preambleS: preamble / fs });
     progressTimer = setInterval(() => {
@@ -122,7 +125,19 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
       onProgress: (p) => onProgress({ phase: 'analysing', pass: p.pass }) });
     if (signal?.aborted) return abortedMeasurement(plan, 'aborted', 'stopped during analysis', fullMeta);
     // E-94: the position check's outcome (info codes) and the post-hoc 'chain-changed-since-ladder' check
-    const pos = watch ? await watch.result : null;
+    // never wait forever on the watch (team-lead 2026-12-25): after the analysis the run is over, so its remaining
+    // checks get WATCH_SETTLE_MS of real time, then it is cancelled (cancel settles its result at once)
+    // AD §106 WS-B: a watch cancelled by that bound did NOT finish → evaluated: false (the take is then unverified, below)
+    const settleMs = testHooks?.watchSettleMs ?? WATCH_SETTLE_MS;
+    const pos = watch ? await Promise.race([watch.result, new Promise((r) => setTimeout(r, settleMs))])
+      .then((v) => v ?? (watch.cancel(), watch.result.then((r) => ({ ...r, evaluated: false, error: r.error ?? `the position check didn't finish within ${(settleMs / 1000).toFixed(1)} s` })))) : null;
+    // AD §106 WS-A: a position check that failed after the recording → a warning and the take unverified (never graded ok)
+    if (m.analysis && pos && !pos.evaluated) {                         // WS-B: ANY not-evaluated watch (error, timeout, cancel)
+      if (!m.analysis.warnings.includes('position-check-missing')) m.analysis.warnings.push('position-check-missing');
+      m.analysis.verification = 'unverified';
+      m.analysis.verificationReasons = [...new Set([...(m.analysis.verificationReasons ?? []), 'position-check-missing'])];
+      m.analysis.positionCheckMissing = [...(pos.missing ?? [])];      // outputs whose position check never ran (UI text)
+    }
     if (m.analysis && pos?.evaluated) {
       m.analysis.positionCheck = pos.perOut;
       for (const i of pos.infos) if (i.code !== 'position-tightened' && !m.analysis.warnings.includes(i.code)) m.analysis.warnings.push(i.code);
