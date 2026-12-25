@@ -29,7 +29,7 @@ function topo3(o = {}) {
     timingRefDriver: 'drv-w',
   });   // IC-2: `true` → the binding for the sim output
 }
-const CTX = { outputLabel: 'BlackHole 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: fs };
+const CTX = { outputLabel: 'Example Interface 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: fs };
 const armed = (t = topo3()) => { const g = withId(new SafetyGovernor()); g.arm('k', { topology: t }); return g; };
 const chans = (hp = 1000, o = {}) => [{ out: 0, kind: 'main', driverId: 'drv-w' }, { out: 1, kind: 'main', driverId: 'drv-t', stimulusHpHz: hp, ...o }, { out: 2, kind: 'sub', driverId: 'drv-sub' }];
 

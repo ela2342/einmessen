@@ -5,7 +5,7 @@ import { SafetyGovernor, pinkProgram } from '../../src/engine/io/adapter.js';
 import { bindTopology, attachQe } from '../lib/confirm.js';
 
 const fs = 48000;
-const CTX = { outputLabel: 'BlackHole 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: fs };
+const CTX = { outputLabel: 'Example Interface 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: fs };
 /** QE topology: stereo-less mono 2-way + sub; tweeter XO 3 kHz, confirmed limit 1200 Hz → min = max(XO/2, limit) = 1500 Hz. */
 function topo(o = {}) {
   return {

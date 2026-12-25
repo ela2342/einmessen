@@ -137,7 +137,7 @@ function safe2Governor({ confirmed = true, chainGainDb = 30 } = {}) {
   attachQe(g); g.arm('qe-dev', { topology: bindTopology(t, QE_OUTPUT) });   // IC-2: bind after the power fields are set
   return g;
 }
-const CTX = { outputLabel: 'BlackHole 16ch', deviceKey: 'qe-dev', maxOutChannels: 16, sampleRate: FS };
+const CTX = { outputLabel: 'Example Interface 16ch', deviceKey: 'qe-dev', maxOutChannels: 16, sampleRate: FS };
 const topsPink = (lv) => pinkProgram({ out: 0, levelDbfsRms: lv, durationS: 2, sampleRate: FS, stimulusHpHz: 100 });
 const codeOf = (fn) => { try { return { code: 'ok', v: fn() }; } catch (e) { return { code: e.code ?? e.name, details: e.details }; } };
 test('SAFE-2: chain gain +30 dB on the tops → a −20 dBFS program is refused (L_max −22.5); at −23 it plays', async () => {

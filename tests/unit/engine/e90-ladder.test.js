@@ -205,7 +205,7 @@ test('architecture §3.1 beforeProgram: false → aborted before any sound; true
 });
 
 test('SAFE-2 (AE v1.53, §3.1): L_max = 10·log10(Pe_max/4 · Z_min) − the reference chain gain; owner tops −15.1 (cap decides); it only lowers; the ladder caps its top and says so', async () => {
-  const CTX = { outputLabel: 'BlackHole 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: fs };
+  const CTX = { outputLabel: 'Example Interface 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: fs };
   const lMax = (g) => 10 * Math.log10((7 / 4) * 3.2) - g;
   assert.ok(Math.abs(lMax(22.56) - (-15.08)) < 0.01, 'the owner tops at the reference +22.56 dB');
   const gov = (gain, d0 = {}) => { const g = withId(new SafetyGovernor({ policy: createSafetyPolicy({ capDbfsRms: -20, attestationAboveDbfsRms: -10, chainReferenceGainDbByOut: { 0: gain } }) }));
@@ -261,11 +261,11 @@ test('E-70d (AE, AD): after every ladder program the next capture starts ≥ max
 
 test('E-70a v1.60 / AD PR-1…PR-3: the preamble limit is derived from the policy (n = its channels: strict 63.0 s); the −20 joint ramp of 3 channels passes; a 4th channel is refused first; total > 180 s → duration', async () => {
   const { maxPreambleS, MAX_TOTAL_S, totalDurationIssue, pinkSetProgram, programFromPlan, RAMP_FLOOR_DBFS } = await import('../../../src/engine/io/adapter.js');
-  const strictV = (STRICT_POLICY.capDbfsRms - RAMP_FLOOR_DBFS + 10 * Math.log10(3)) / 0.6 + 5 + 0.05;
-  assert.ok(Math.abs(maxPreambleS(STRICT_POLICY) - strictV) < 1e-9 && Math.abs(strictV - 63.0) < 0.01, `strict ${maxPreambleS(STRICT_POLICY)}`);
+  const strictV = (STRICT_POLICY.capDbfsRms - RAMP_FLOOR_DBFS + 10 * Math.log10(STRICT_POLICY.channels.length)) / 0.6 + 5 + 0.05;
+  assert.ok(Math.abs(maxPreambleS(STRICT_POLICY) - strictV) < 1e-9 && Math.abs(strictV - 80.14) < 0.01, `strict ${maxPreambleS(STRICT_POLICY)} (D-068: n = 32 outputs)`);
   const p7 = createSafetyPolicy({ capDbfsRms: -20, attestationAboveDbfsRms: -10, channels: [0, 1, 2, 3, 4, 5, 6] });
   assert.ok(Math.abs(maxPreambleS(p7) - ((30 + 10 * Math.log10(7)) / 0.6 + 5.05)) < 1e-9, 'n from the policy, never from the program');
-  const CTX = { outputLabel: 'BlackHole 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: fs };
+  const CTX = { outputLabel: 'Example Interface 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: fs };
   const pol = createSafetyPolicy({ capDbfsRms: -20, attestationAboveDbfsRms: -10 });
   const g = new SafetyGovernor({ policy: pol }); g.arm('k', { topology: simpleTopology() });
   // PR-3 (1): every channel at −20 → the joint step's preamble 60.0 s (> the old 60 s), now allowed

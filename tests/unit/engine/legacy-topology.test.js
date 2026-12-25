@@ -51,7 +51,7 @@ test('the projection validates clean, ids from the output only, and arms the gov
   assert.equal(legacyDriverId({ out: 0, role: 'Left' }), 'drv-1');
   const g = new SafetyGovernor(); g.arm('k', { topology: t });
   const plan = buildPlan({ channels: ch.map((c) => ({ out: c.out, kind: c.kind, driverId: legacyDriverId(c) })) });
-  assert.ok(g.check(programFromPlan(plan), { outputLabel: 'BlackHole 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: 48000 }).checked);
+  assert.ok(g.check(programFromPlan(plan), { outputLabel: 'Example Interface 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: 48000 }).checked);
 });
 
 test('architect F1: a main other than L/R/C gets input id in-{out+1}; renaming it keeps the input (and driver) id', () => {

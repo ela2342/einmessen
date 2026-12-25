@@ -8,9 +8,9 @@ globalThis.document = { visibilityState: 'visible', addEventListener() {}, remov
 globalThis.location = { search: '?audio=live' };
 globalThis.AudioContext = class { constructor() { touched.push('AudioContext'); throw new Error('AudioContext must not be reached'); } };
 const devices = [
-  { kind: 'audiooutput', deviceId: 'out-bh', label: 'BlackHole 16ch' },
-  { kind: 'audioinput', deviceId: 'in-bh', label: 'BlackHole 2ch' },
-  { kind: 'audioinput', deviceId: 'out-bh', label: 'BlackHole 16ch' },
+  { kind: 'audiooutput', deviceId: 'out-bh', label: 'Some Interface 8ch' },
+  { kind: 'audioinput', deviceId: 'in-bh', label: 'Some Interface 8ch' },       // the output device's own input (same label)
+  { kind: 'audioinput', deviceId: 'out-bh', label: 'Some Interface 8ch' },
   { kind: 'audioinput', deviceId: 'in-umik', label: 'Umik-1  Gain: 18dB' },
 ];
 Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {
@@ -20,7 +20,7 @@ Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {
 
 const { createAdapter } = await import('../../../src/engine/index.js');
 
-test('WD-2 live page: no inputId → input-required; loopback or the output device as mic → input-not-allowed; before any AudioContext/getUserMedia', async () => {
+test('WD-2 live page: no inputId → input-required; the output device (same id or label) as mic → input-not-allowed; before any AudioContext/getUserMedia (D-068: no device-name rule)', async () => {
   const a = createAdapter('webaudio');
   await assert.rejects(a.open({ outputId: 'out-bh' }), (e) => e.code === 'input-required');
   await assert.rejects(a.open({ outputId: 'out-bh', inputId: 'default' }), (e) => e.code === 'input-required');

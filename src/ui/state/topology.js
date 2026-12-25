@@ -445,19 +445,38 @@ export function powerStateText(st, d) {
   return "! Power data entered but not confirmed: it doesn't count until you confirm it.";
 }
 /**
- * ux-spec v1.82 §5.6 limit line (architecture §3.1, frozen): one source, the approved reference chain gain (a policy
- * constant). lMax = the power limit from it (null = no reference: the driver is refused at every level); cap = the level cap.
- * Unconfirmed or empty data: no power limit. Never claims an active limit without the reference.
+ * ux-spec v1.166 §5.6 limit line (owner 2026-12-25): one source, this output's chain gain as the user entered it in
+ * Speakers & routing (topology.outChainGainDb). lMax = the power limit from it (null = no chain gain: the driver is
+ * refused at every level); cap = the level cap. Unconfirmed or empty data: no power limit.
  */
-export function powerLimitText(lMax, state = 'confirmed', { cap = null, driver = 'This driver' } = {}) {
+export function powerLimitText(lMax, state = 'confirmed', { cap = null, driver = 'This driver', out = null } = {}) {
   if (state !== 'confirmed') return 'No power limit: the level cap applies.';
-  if (lMax === null) return noReferenceText(driver);
+  if (lMax === null) return noChainGainText(driver, out);
   if (Number.isFinite(cap) && lMax >= cap) return `Limit ${dB1(cap)} dBFS (level cap; the power limit ${dB1(lMax)} dBFS isn't reached)`;
-  return `Limit ${dB1(lMax)} dBFS (from the approved reference chain)`;
+  return `Limit ${dB1(lMax)} dBFS (from your power data and this output's chain gain)`;
 }
-const noReferenceText = (driver) => `✕ Doesn't play: ${driver} has confirmed power data, but the approved reference chain gain isn't set yet. Remove the power data (then only the level cap applies), or have the reference set; it can't be set from inside einmessen in this version.`;
-/** ux-spec v1.82: the hint next to "Confirm power data" while the reference chain gain isn't set. */
-export const POWER_CONFIRM_BLOCKS = 'Without the approved reference chain gain, confirming blocks this driver.';
+const noChainGainText = (driver, out = null) => `✕ Doesn't play: ${driver} has confirmed power data, but no chain gain is entered for ${Number.isInteger(out) ? `output ${out + 1}` : 'its output'} (how much your mixer, processor and amplifier raise it), so einmessen can't work out which test level stays within the driver's rating. Two ways out: enter this output's chain gain in Setup → Speakers & routing, next to the power data; or press "Remove power data" for ${driver}, so it plays without a power limit and only the level cap applies.`;
+/** ux-spec v1.166: the hint next to "Confirm power data" while this output has no chain gain. */
+export const POWER_CONFIRM_BLOCKS = 'Without a chain gain for this output, confirming blocks this driver. Enter it next to the power data.';
+/** ux-spec v1.166: the hint under the Chain gain field. */
+export const CHAIN_GAIN_HINT = 'Optional. Only used for drivers with confirmed power data: einmessen then keeps them within a quarter of their rating.';
+/**
+ * Owner 2026-12-25 / architecture §19.4 (BUG-112): an output's chain gain, user-entered in Speakers & routing:
+ * topology.outChainGainDb = { [out as decimal string]: dB } (dB from einmessen's sample level to that output's speaker
+ * terminals; shared by all drivers on the output). → the number, or null when not entered. Shape only, no range check.
+ */
+export function chainGainOf(t, out) {
+  const v = t && t.outChainGainDb ? t.outChainGainDb[String(out)] : undefined;
+  return fin(v) ? v : null;
+}
+/** Sets (a number) or clears (anything else) output `out`'s chain gain. No range check, no confirmation (owner). */
+export function setChainGain(t0, out, db) {
+  const t = clone(t0);
+  const m = { ...(t.outChainGainDb || {}) };
+  if (fin(db)) m[String(out)] = db; else delete m[String(out)];
+  if (Object.keys(m).length) t.outChainGainDb = m; else delete t.outChainGainDb;
+  return t;
+}
 /** ux-spec §5.6 plausibility warnings (never a refusal). */
 export function powerWarnings(d) {
   const out = [];
@@ -468,13 +487,13 @@ export function powerWarnings(d) {
   return out;
 }
 /** ux-spec §5.6 texts for the engine's SAFE-2 refusals. */
-export function driverLimitText(code, { driver = 'this driver', limitDbfs = null, levelDbfs = null } = {}) {
+export function driverLimitText(code, { driver = 'this driver', limitDbfs = null, levelDbfs = null, out = null } = {}) {
   if (code === 'driver-limit-below-floor') return `✕ Not started: with these power values and this chain gain, even einmessen's quietest test level would be too much for ${driver}. Check the values (the thermal “Pe” rating, Re) and your amplifier gain.`;
   if (code === 'level-above-driver-limit') {   // ux-spec v1.76 §5.6: the engine refuses (nothing played)
     const lm = limitDbfs === null ? '—' : dB1(limitDbfs);
     return `✕ Not started: ${levelDbfs === null ? '—' : (Math.round(levelDbfs * 10) / 10).toFixed(1).replace('-', '−')} dBFS is above ${driver}'s power limit (${lm} dBFS, a quarter of its rated power). Lower the level or that driver's trim to ${lm} dBFS or below. Nothing was played.`;
   }
-  if (code === 'driver-limit-unknown-gain') return noReferenceText(driver);   // v1.82
+  if (code === 'driver-limit-unknown-gain') return noChainGainText(driver, out);   // v1.166
   if (code === 'driver-limit-stop') return `ⓘ Limited to ${limitDbfs === null ? '—' : dB1(limitDbfs)} dBFS by ${driver}'s power rating.`;   // the level control's stop reason
   return null;
 }
