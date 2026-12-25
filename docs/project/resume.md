@@ -35,8 +35,7 @@ working setup. The lane table at the end is a snapshot with a date; trust `git` 
     linked.
   - **Lanes use their own ports** (e.g. the SLM rig on 8794).
 - **Test tooling:**
-  - `tests/slot.sh` is the machine-wide test semaphore (6 slots / `--heavy` 3 / `--quiet` all, once lane/qe-harness has
-    landed; 2 slots before that).
+  - `tests/slot.sh` is the machine-wide test semaphore (6 slots / `--heavy` 3 / `--quiet` all; on main since 27bc339).
   - `tests/test_hash.sh <hash> <tiers>` runs a clean checkout of exactly one commit.
   - The CI workflow `.github/workflows/ci.yml` runs the full tiers on every pushed branch, once lane/pages has landed.
 - **Browser:** for agents, only `playwright-mcp`, under `/tmp/einmessen-browser.lock`. Its Chrome has no mic permission.
