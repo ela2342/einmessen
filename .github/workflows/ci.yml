@@ -115,3 +115,4 @@ jobs:
           python -I tests/py/test_slm_rig.py -v
           python -I tests/py/test_z_candidates.py -v
           python -I tests/py/test_rew_edge.py -v
+          python -I tests/py/test_zwide_check.py -v
