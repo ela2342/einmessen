@@ -65,7 +65,7 @@ working setup. The lane table at the end is a snapshot with a date; trust `git` 
 | lane/slm-rig | worker-design | SLM comparison rig (74f3754). Parked live use until the owner is back at the rig (BUG-106 data) |
 | lane/bug110 | worker-live | export README driver-id warnings (86900ba, UX OK) |
 | lane/bug109 | worker-live | CI sharded over 4 runners (fca65d8); then ci.yml goes back to running on push |
-| lane/engine-fix | worker-engine | ONE change set (WIP 89f228c): BUG-114 sim pacing, BUG-112/D-068 device choice with `local/output-profiles.json`, the timer and watch-mode removals, the AE's two ladder fixes. One test, one AD review, one landing. D-064 overrides follow as the next set |
+| lane/engine-fix | worker-engine | ONE change set (WIP 89f228c): BUG-114 sim pacing, BUG-112/D-068 device choice (chain gain as an optional setup field; the profile file was dropped), the timer and watch-mode removals, the AE's two ladder fixes. One test, one AD review, one landing. D-064 overrides follow as the next set |
 | lane/spec, lane/arch, lane/pm, lane/lead, lane/ux | AE, architect, PM, team lead, UX | docs, land no-ff after the code lanes |
 
 **Parked or obsolete:** lane/bb3, lane/override (D-064, after engine-fix), and the stale lanes listed in the previous
