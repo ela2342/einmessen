@@ -39,5 +39,18 @@ test('AD (gate red): a watchdog stop after the output gate muted (page too busy)
   assert.match(plain, /^✕ Stopped by the acoustic watchdog on Tops L at −53\.4 dBFS\. Check the chain/);
   const busy = ladderAbortText({ code: 'watchdog-tripped', channel: 0, levelDbfs: -53.4 }, nameOf, { gateTripped: true }).text;
   assert.equal(busy, gateTrippedText('Tops L', ' at −53.4 dBFS'));
-  assert.match(busy, /too busy/); assert.doesNotMatch(busy, /Check the chain/);
+  assert.equal(busy, "✕ Stopped on Tops L at −53.4 dBFS: einmessen's page stopped answering for a moment, so the output's safety gate muted the sound to be safe. This usually means the computer was too busy: close other heavy programs or tabs, then repeat the level ladder. If it happens again, keep the session file and report it to the einmessen issue tracker (github.com/ela2342/einmessen/issues).");
+  assert.doesNotMatch(busy, /Check the chain/);
+  assert.equal(ladderAbortText({ code: 'gate-tripped', channel: 0 }, nameOf).text.startsWith("✕ Stopped on Tops L: einmessen's page stopped answering"), true, 'without a level, no " at … dBFS"');
+  const { measurementCodeText } = await import('../../../src/ui/measurement-texts.js');
+  assert.equal(measurementCodeText('gate-tripped'), "einmessen's page stopped answering for a moment, so the output's safety gate muted the run to be safe. Close other heavy programs, then measure again.");
+});
+
+test("team-lead: a stopped driver's chip never says ok (2ae7040 showed '✕ ok' after a watchdog stop)", () => {
+  assert.equal(ladderVerdictText({ verdict: 'ok', confirmed: false }).text, '✕ stopped');
+  assert.equal(ladderVerdictText({ verdict: 'ok', confirmed: false, marginDb: 12 }).ok, false);
+  for (const c of [...abortCodes, ...Object.keys(LADDER_VERDICT_SHORT), 'ok']) {
+    const v = ladderVerdictText({ verdict: c, confirmed: false });
+    assert.doesNotMatch(v.text, /\bok\b/, `${c} → ${v.text}`);
+  }
 });

@@ -101,7 +101,7 @@ export function ladderAbortText(fail, nameOf = (o) => `output ${o + 1}`, { lastL
     }
     case 'watchdog-tripped':
       // AD (gate red): when the output gate muted first (the page stopped answering), the watchdog only saw the silence after
-      // it: name the real cause (wording pending the UX), not the chain
+      // it: name the real cause (ux-spec v1.178), not the chain
       text = gateTripped ? gateTrippedText(driver, atLevel)
         : `✕ Stopped by the acoustic watchdog on ${driver}${atLevel}. Check the chain, then repeat the level ladder.`; break;
     case 'gate-tripped':
@@ -531,8 +531,8 @@ export function confirmedFromSummary(summary) {
   return Object.keys(conf).length ? { confirmed: conf, margin, headroomDb, jointLowerDb } : null;
 }
 
-/** AD (gate red): the ladder stop when the output gate muted because einmessen's page was too busy (wording pending the UX). */
-export const gateTrippedText = (driver, atLevel = '') => `✕ Stopped on ${driver}${atLevel}: einmessen's page was too busy to keep the output's safety gate alive, so the gate muted the sound to be safe. Nothing is wrong with the chain. Close other heavy programs or tabs, then repeat the level ladder.`;
+/** AD (gate red), ux-spec v1.178: the ladder stop when the output gate muted because einmessen's page stopped answering (it wins over the watchdog trip that follows). */
+export const gateTrippedText = (driver, atLevel = '') => `✕ Stopped on ${driver}${atLevel}: einmessen's page stopped answering for a moment, so the output's safety gate muted the sound to be safe. This usually means the computer was too busy: close other heavy programs or tabs, then repeat the level ladder. If it happens again, keep the session file and report it to ${REPORT_TARGET}.`;
 
 /**
  * BUG-122: the short chip for a ladder verdict or stop code; never the raw code. The verdict chips, then the measurement

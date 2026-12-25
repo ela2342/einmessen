@@ -23,7 +23,7 @@ const T = {
   'recording-too-short': 'The recording is shorter than planned. Measure again.',
   'raw-input-not-confirmed': 'The browser didn’t confirm a raw mic input: echo cancellation, noise suppression or auto gain may be on, or the sample rate doesn’t match the session.',
   aborted: 'Stopped before the end; nothing was analysed.',
-  'gate-tripped': 'The output safety gate muted the run. Measure again.',
+  'gate-tripped': "einmessen's page stopped answering for a moment, so the output's safety gate muted the run to be safe. Close other heavy programs, then measure again.",   // ux-spec v1.178
   'watchdog-tripped': 'The acoustic watchdog muted the output: the mic heard much more than expected, or nothing at all.',
   'checks-stalled': 'The safety checks during playback stopped keeping up, so einmessen stopped to be safe. Close other heavy programs, then repeat.',   // ux-spec v1.148 (BUG-102)
   internal: 'Unexpected engine error. Measure again; if it repeats, keep the session file.',
