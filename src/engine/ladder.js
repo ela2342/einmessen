@@ -49,6 +49,8 @@ export const PRESENCE_LOST_Z_DB = 9, PRESENCE_LOST_CONSECUTIVE = 3;   // E-70e (
 export const LADDER_STALL_INTERVALS = 2;
 // E-97 (v1.98): the HF-only check of black-box outputs — coherent M = 200–500 Hz vs H = 2–5 kHz (2 s matched filter)
 export const HF_CHECK_M_HZ = Object.freeze([200, 500]), HF_CHECK_H_HZ = Object.freeze([2000, 5000]), HF_ONLY_D_DB = -15, HF_ONLY_H_Z_DB = 30, HF_CHECK_DEADLINE_DBFS = -40;
+// v1.125 (2a), BUG-121: H present, M still absent → M's correlation window grows (+3 / +6 dB processing gain): 4 s from −45, 8 s from −42
+export const HF_M_LONG_WINDOWS = Object.freeze([[-45, 4], [-42, 8]]);
 export const COHERENT_JUDGE_MIN_M_DB = 10, EMERGENCE_MAX_RISE_DB = 3;   // the emergence rule needs m ≥ +10 (AE v1.79)
 // AE v1.78/v1.79: confirm gate — present, identity passed, ≥ 1 coherent slope verdict passed (ΔG 6 dB, both Z ≥ Z_slope; waived
 // at m ≥ +30), Z ≥ Z_confirm at the confirm level; band-relative Z thresholds (see rampStep); the sub band uses a 4 s window
@@ -463,7 +465,7 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
     const hfCheck = !joint && (chs[0].kind ?? 'main') !== 'sub' && !!adapter.governor.isBlackBoxOutput?.(chs[0].out);
     const bandsFor0 = joint ? { in: [40, 5000] } : kind === 'sub' ? { in: BANDS.sub, low: IDENTITY_LOW_HZ, high: IDENTITY_HIGH_HZ } : { in: BANDS.main, low: IDENTITY_LOW_HZ, high: IDENTITY_HIGH_HZ };
     const bandsFor = hfCheck ? { ...bandsFor0, hfM: HF_CHECK_M_HZ, hfH: HF_CHECK_H_HZ } : bandsFor0;
-    const hf = { mRun: 0, hRun: 0, mLowRun: 0, passed: false };
+    const hf = { mRun: 0, hRun: 0, mLowRun: 0, passed: false, mWinS: null };   // v1.125 (2a): M's long window, once grown
     // AD §103 SB-1: a 'sub' on a BLACK-BOX output is unverified — its identity is judged from the FIRST check, not only once
     // the sub band is present (a tweeter gives nothing at 40–120 Hz, so presence would never come and the ramp would run
     // full-band pink into it): 1–4 kHz present (2 consecutive) while the sub band is absent, or D < +10 → unexpected-speaker
@@ -614,7 +616,19 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
         // (ii) H present with Z_H ≥ 30 and M absent (Z_M < 9 in 3 checks) → 'hf-only-output'; passed = both present, D ≥ −15.
         // Deadline: H present but not passed by −40 → 'hf-only-unverified' (v1 without the 10 s hold at −40: stricter, AE asked)
         if (hfCheck && isPresent) {
-          const pm = pres.hfM, ph = pres.hfH;
+          const ph = pres.hfH;
+          let pm = pres.hfM;
+          // v1.125 (2a): H present but M absent at −45 / −42 → M in a 4 s / 8 s window (it stays grown); its level belongs to
+          // the gain at ITS window's centre − D (v1.58), moved to the 2 s window's gain so D_MH compares like with like
+          for (const [from, wS] of HF_M_LONG_WINDOWS) if (ph.present && !pm.present && lvEnd >= from - 1e-9 && (hf.mWinS ?? 0) < wS) hf.mWinS = wS;
+          if (hf.mWinS !== null) {
+            const W = Math.min(b, Math.round(hf.mWinS * fs));
+            if (W > CW) {
+              const pl = bandPresence(x.subarray(b - W, b), b - W, refAt, fs, { hfM: HF_CHECK_M_HZ }).hfM;
+              pm = { ...pl, levelDbfs: pl.levelDbfs + (heardAt(b - CW / 2) - heardAt(b - W / 2)) };
+              cr.hfMWindowS = W / fs;
+            }
+          }
           hf.mRun = pm.present ? hf.mRun + 1 : 0; hf.hRun = ph.present ? hf.hRun + 1 : 0; hf.mLowRun = pm.peakDb < PRESENCE_LOST_Z_DB ? hf.mLowRun + 1 : 0;
           const mOk = hf.mRun >= PRESENCE_CONSECUTIVE, hOk = hf.hRun >= PRESENCE_CONSECUTIVE;
           const D = mOk && hOk ? pm.levelDbfs - ph.levelDbfs : null;

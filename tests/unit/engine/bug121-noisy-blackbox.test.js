@@ -21,7 +21,10 @@ async function ladder(room, arm, channels = PLAN) {
   const governor = new SafetyGovernor({ policy: STRICT_POLICY, attestationFetch: async () => null });
   const a = createSimAdapter({ room, speed: 50, governor });
   await a.open(); arm(governor, a.deviceKey());
-  try { return await runLevelLadder({ adapter: a, client, channels: buildPlan({ channels }).channels, levelDbfsRms: -35 }); }
+  // a sub-only plan has no timing reference: plan with a main, ladder only the outputs asked for
+  const plan = buildPlan({ channels: channels.some((c) => c.kind === 'main') ? channels : [{ out: 0, kind: 'main' }, ...channels] });
+  const outs = new Set(channels.map((c) => c.out));
+  try { return await runLevelLadder({ adapter: a, client, channels: plan.channels.filter((c) => outs.has(c.out)), levelDbfsRms: -35 }); }
   finally { await a.close(); }
 }
 const blackBox = (g, key) => g.arm(key, { topology: blackBoxTopology([0, 1, 2]) });
