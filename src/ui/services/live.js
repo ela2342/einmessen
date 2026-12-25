@@ -70,7 +70,10 @@ export function subscribeLive(adapter, cb, { now = () => Date.now(), weighting =
     const weightings = new Set(Array.isArray(eng.SLM_WEIGHTINGS) ? eng.SLM_WEIGHTINGS : ['A', 'C', 'Z']);
     const keyOf = (w, t) => `${weightings.has(w) ? w : w === 'Zwide' ? 'Z' : w}${t}`;
     sel = keyOf(weighting, time);
-    const offSs = SLM_COMBOS.filter(([w]) => weightings.has(w)).map(([w, t]) => live.subscribe({ layer: 'slm', weighting: w, timeWeighting: t }, (e) => {
+    // A/C/Z × S/F run all the time (instant switching, LAeq/LCpeak keep accumulating); the two Z-wide meters run only while
+    // Z wide is chosen (team-lead: fewer meters on a loaded machine; a switch to Z wide starts them, its Slow figure settles)
+    const subs = new Map();
+    const subscribeCombo = (w, t) => live.subscribe({ layer: 'slm', weighting: w, timeWeighting: t }, (e) => {
       const k = `${w}${t}`;
       if (k === PEAK_KEY) {   // LCpeak and the clip LED don't depend on the weighting: one source for them
         if (e.lcpeakDbfs !== null && e.lcpeakDbfs !== undefined && e.lcpeakDbfs >= -1) clipAt = e.at ?? now();
@@ -81,8 +84,18 @@ export function subscribeLive(adapter, cb, { now = () => Date.now(), weighting =
       lastBy.set(k, e);
       if (k === sel) slm = toSlm(e);
       if (k === sel || k === 'ZF') emit();
-    }));
-    const offS = () => { for (const f of offSs) f(); };
+    });
+    const ensure = () => {
+      const wantWide = sel === 'ZwideS' || sel === 'ZwideF';
+      for (const [w, t] of SLM_COMBOS) {
+        if (!weightings.has(w)) continue;
+        const k = `${w}${t}`, want = w !== 'Zwide' || wantWide;
+        if (want && !subs.has(k)) subs.set(k, subscribeCombo(w, t));
+        if (!want && subs.has(k)) { subs.get(k)(); subs.delete(k); lastBy.delete(k); }
+      }
+    };
+    ensure();
+    const offS = () => { for (const f of subs.values()) f(); subs.clear(); };
     // the live RTA arrives already calibrated when a cal is set (calibrated + micCalSha): plot as source 'live', never applyCal
     const offR = live.subscribe({ layer: 'rta', bands: 3, weighting: 'Z', averaging: 'S', peakHold: true }, (e) => { rta = e; emit(); });
     const offPR = safeSub(live, { layer: 'programme-rta', channel: 'sum', bands: 3, weighting: 'Z', averaging: 'S' }, (e) => { prog = { ...prog, rta: e }; emit(); });
@@ -93,7 +106,7 @@ export function subscribeLive(adapter, cb, { now = () => Date.now(), weighting =
       unsubscribe: () => { offS(); offR(); offPR(); offPS(); offPD(); },
       /** Switch the shown weighting/time at once, from the already running meter (BUG-100 follow-up). */
       zWide: () => weightings.has('Zwide'),
-      select: ({ weighting: w = 'A', time: t = 'S' } = {}) => { sel = keyOf(w, t); const e = lastBy.get(sel); slm = e ? toSlm(e) : null; emit(); },
+      select: ({ weighting: w = 'A', time: t = 'S' } = {}) => { sel = keyOf(w, t); ensure(); const e = lastBy.get(sel); slm = e ? toSlm(e) : null; emit(); },
       reset: () => { live.reset('slm'); live.reset('rta'); since = now(); peak = null; return null; },   // the dock reset also clears the RTA peak hold
       clearClip: () => { clipAt = null; if (slm) slm = { ...slm, clipAt }; emit(); },
       setMicCal: (c) => live.setMicCal && live.setMicCal(c),

@@ -126,7 +126,7 @@ test('ux-spec v1.172 Z variant: Z wide runs as two more SLMs when the engine off
     return { subs, got, sub };
   };
   const a = mk(['A', 'C', 'Z', 'Zwide']);
-  assert.deepEqual(Object.keys(a.subs).sort(), ['AF', 'AS', 'CF', 'CS', 'ZF', 'ZS', 'ZwideF', 'ZwideS']);
+  assert.deepEqual(Object.keys(a.subs).sort(), ['AF', 'AS', 'CF', 'CS', 'ZF', 'ZS', 'ZwideF', 'ZwideS'], 'started on Z wide → its meters run');
   a.subs.ZwideS({ levelDbfs: -40, weighting: 'Zwide', band: '≈ 2 Hz–20 kHz' }); a.subs.ZS({ levelDbfs: -42, weighting: 'Z' });
   assert.equal(a.got.at(-1).slm.ls, -40, 'the wide figure when chosen'); assert.equal(a.got.at(-1).zWide, true);
   a.sub.select({ weighting: 'Z', time: 'S' }); assert.equal(a.got.at(-1).slm.ls, -42, 'back to IEC at once');
@@ -134,4 +134,21 @@ test('ux-spec v1.172 Z variant: Z wide runs as two more SLMs when the engine off
   assert.deepEqual(Object.keys(b.subs).sort(), ['AF', 'AS', 'CF', 'CS', 'ZF', 'ZS']);
   b.subs.ZS({ levelDbfs: -42, weighting: 'Z' });
   assert.equal(b.got.at(-1).slm.ls, -42); assert.equal(b.got.at(-1).zWide, false);
+});
+
+test('team-lead (gate load): the two Z-wide meters run only while Z wide is chosen; A/C/Z × S/F always', () => {
+  const subs = {}; let n = 0;
+  const live = { attach() {}, subscribe: (spec, cb) => { if (spec.layer !== 'slm') return () => {}; const k = `${spec.weighting}${spec.timeWeighting}`; subs[k] = cb; n++; return () => { delete subs[k]; }; }, reset() {} };
+  const got = [];
+  const sub = subscribeLive({ raw: {}, engine: { createLive: () => live, SLM_WEIGHTINGS: ['A', 'C', 'Z', 'Zwide'] } }, (x) => got.push(x), { weighting: 'A', time: 'S' });
+  assert.deepEqual(Object.keys(subs).sort(), ['AF', 'AS', 'CF', 'CS', 'ZF', 'ZS'], 'six meters while A/C/Z is shown');
+  sub.select({ weighting: 'Zwide', time: 'S' });
+  assert.deepEqual(Object.keys(subs).sort(), ['AF', 'AS', 'CF', 'CS', 'ZF', 'ZS', 'ZwideF', 'ZwideS'], 'Z wide chosen → its two meters start');
+  subs.ZwideS({ levelDbfs: -40, weighting: 'Zwide' });
+  assert.equal(got.at(-1).slm.ls, -40);
+  sub.select({ weighting: 'Z', time: 'S' });
+  assert.deepEqual(Object.keys(subs).sort(), ['AF', 'AS', 'CF', 'CS', 'ZF', 'ZS'], 'back to IEC → they stop');
+  const before = n; sub.select({ weighting: 'A', time: 'F' });
+  assert.equal(n, before, 'switching among A/C/Z subscribes nothing new');
+  sub.unsubscribe(); assert.deepEqual(Object.keys(subs), []);
 });
