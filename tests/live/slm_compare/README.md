@@ -47,6 +47,10 @@ meta, so levels are compared rather than the SPL formula re-derived.
 
 `replay.mjs` runs a recorded session's audio through the same einmessen path offline (node).
 
+`z_candidates.py` (BUG-106 / E-61d) computes, on synthetic room spectra, what each element of einmessen's Z band (the
+10 Hz high-pass, the ±12 dB clamp, the hold below the cal file's range) costs against the IEC Z reference; its table is
+pinned in `tests/py/test_z_candidates.py`, which also checks the emulation against einmessen's real LiveCore code.
+
 ## Files
 
 | File | Role |
