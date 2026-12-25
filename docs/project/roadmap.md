@@ -117,6 +117,7 @@ Owner of this file: the project manager. It is the plan of record; `status.md` t
 | D-064 operator overrides | US-018 | M2 (off the critical path) |
 | D-065 default setup without a speaker setup | US-025 | M1/M4 |
 | D-066 published on GitHub Pages, self-contained, offline | US-030 | owner-requested, worker-live on lane/pages |
+| D-068 device choice is universal; the BlackHole/16-channel lock is removed (reverses D-026) | US-019, US-025 | BUG-112, worker-engine after engine-fix |
 
 Rule: every new owner decision gets its story in the same step it is recorded (see `status.md`). Process decisions (commits, team roster, test-session rules) have no story and are listed above for completeness.
 

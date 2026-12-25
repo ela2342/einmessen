@@ -1311,6 +1311,8 @@ Critical and high defects block DoD.
 
 **Noted (paused by the freeze):** the sim device labels show a rig-specific virtual-device name in product code (the BUG-079 class); for now the QE crops the README hero screenshot to hide it.
 
+**Decision D-068 (2026-12-25, with BUG-112):** her chain constants (the reference fingerprint, the per-output gains and the attestation URL in the strict policy) move out of the code into local profile data, keyed by outputKey; they apply only when the opened device matches the outputKey stored with them, otherwise the 'unknown device' path applies (SG-6, start at most -50 dBFS, the black-box cap, strictRamp, the watchdog). The sim and mock device labels become neutral. Owner of the change: worker-engine, after engine-fix lands.
+
 ## BUG-080: Session telemetry silently switches off at the server's 32 MiB file cap (2026-12-24)
 
 **Severity:** medium
@@ -1811,7 +1813,7 @@ Critical and high defects block DoD.
 **Found in:** `src/engine/io/safety-policy.js` (the strict policy) and its enforcement points (below)
 **Affects:** US-019, US-025 (no dependency on a concrete setup); BUG-079 (rig names in product code), arch 19.4 (device names out of code)
 **Found by:** the owner, live (via team-lead): "not allow me to choose any output but blackhole"
-**Owner:** worker-engine (the policy), the QE for the tests that encode the lock (team lead confirms)
+**Owner:** worker-engine (policy and adapters), next after engine-fix lands, ahead of the timer removals; the QE for the tests that encode the lock and the agent-run route pin in the harness; worker-ui for the texts; the AD reviews (team lead, D-068)
 
 **Description:** the output selection offers or accepts only a BlackHole device. Likely cause: a device-name pattern in the strict safety policy or the UI that is her rig's virtual device (the BUG-079 pattern). Not yet diagnosed; the architect is diagnosing and will send file:line.
 
