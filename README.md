@@ -8,7 +8,7 @@ The name is the German word audio engineers use for exactly this job: tuning a P
 
 ![einmessen: filter variants with latency and pre-ringing, the per-channel correction and the predicted response](docs/images/einmessen-design.png)
 
-**Try it in your browser** (Chrome; nothing to install; offline use after the first visit is coming with the next deploy):
+**Try it in your browser** (Chrome; nothing to install, and after the first visit it also works offline):
 
 - **[Simulated room](https://ela2342.github.io/einmessen/?audio=sim):** the whole workflow with a simulated room and
   speakers, no hardware and no sound.
@@ -202,8 +202,11 @@ update until you clear its cache. `tests/serve.py` has two extras for developmen
 serving, and it can write the page's diagnostic log to a file under `tests/live/out/` on your machine. The page works
 without either.
 
-The filter design downloads Pyodide the first time it runs. To work offline, put a Pyodide distribution in
-`vendor/pyodide/` (`src/design/tools/fetch-pyodide.sh` fetches one).
+The filter design needs Pyodide in `vendor/pyodide/`. For a local clone, fetch it once with
+`src/design/tools/fetch-pyodide.sh` (about 25 MB). It checks every file against the checksums committed in the
+repository, and after that nothing is loaded from the internet. einmessen never falls back to a CDN: without
+`vendor/pyodide/` the design step says so and names the script. The published site at ela2342.github.io has Pyodide
+built in.
 
 ---
 
