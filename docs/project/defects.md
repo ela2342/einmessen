@@ -1644,7 +1644,7 @@ Critical and high defects block DoD.
 ## BUG-102: The ladder freezes at the second program; errors are swallowed instead of surfaced with their real reason (2026-12-25)
 
 **Severity:** high (it ended today's live session without a measurement)
-**Status:** mitigated (fails closed, now naming the reason 'ladder-stream-failed'); open until her next live run either passes or names the reason
+**Status:** mitigated (fails closed, now naming the reason 'ladder-stream-failed'); open. It closes when the cause is named (her next run's 'ladder-stream-failed' reason, or a reproduction) and is covered by a test; one passing live run does not close an intermittent bug (team lead, L-P24)
 **Found in:** the level ladder's second program (the live WORKER analysis path); the error handling around it
 **Affects:** US-001, US-020 (the sequence), US-014; the GOAL
 **Found by:** the live session of 2026-12-25 (via team-lead)
