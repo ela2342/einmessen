@@ -33,7 +33,7 @@ export function startLiveTf({ adapter, ladder, out, levelDbfsRms, stimulusHpHz =
   if (durationS === undefined || (typeof durationS === 'number' && durationS <= MAX_DURATION_S)) durationS = Math.min(durationS ?? maxA, maxA);   // > 120 s: refused below
   // QE finding: a first chunk shorter than the continuation lead (+ the CC-2 last second, + one timer step) could end
   // before the engine continues it, i.e. the live TF would stop by itself. The first chunk is at least that long.
-  if (typeof durationS === 'number') durationS = Math.min(Math.max(durationS, LIVE_TF_FIRST_CHUNK_MIN_S), Math.max(maxA, LIVE_TF_FIRST_CHUNK_MIN_S));
+  if (typeof durationS === 'number' && durationS >= LIVE_TF_MIN_S && durationS < LIVE_TF_FIRST_CHUNK_MIN_S) durationS = Math.min(LIVE_TF_FIRST_CHUNK_MIN_S, Math.max(maxA, LIVE_TF_MIN_S));   // only lengthens a short valid request; invalid ones stay refused
   const program = liveTfProgram({ out, levelDbfsRms, durationS, seed, sampleRate: fs, stimulusHpHz });
   const first = adapter.play(program, { ladder });                     // governor + ladder (WD-1) + watchdog inside
   const pv = program.provenance, info = adapter.openInfo;

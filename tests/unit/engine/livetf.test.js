@@ -292,13 +292,13 @@ test('QE #3 / WD-4: a continuation re-checks the ladder (token) but has no age l
 test('session + live worker on the sim (audio-clock stream): TF of the ideal room channel 1 (10 ms, gain 1), the engine continues by itself, no takes', async () => {
   const { a, ladder } = await simLive({ room: 'ideal' });               // the ideal room's exact 10 ms / 0 dB truth; E-90: at its confirmed −50
   const live = createLive({ mode: 'inline' }); live.attach(a);
-  const s = startLiveTf({ adapter: a, ladder, out: 0, levelDbfsRms: -50, durationS: 6 });
+  const s = startLiveTf({ adapter: a, ladder, out: 0, levelDbfsRms: -50, durationS: LIVE_TF_FIRST_CHUNK_MIN_S });
   const evs = [], chunks = [];
   s.on('chunk', (c) => chunks.push(c));
   s.subscribeTf(live, { averaging: 4 }, (e) => evs.push(e));
-  await waitFrame(a, s.reference.startFrame + 9 * fs);
+  await waitFrame(a, s.reference.startFrame + (LIVE_TF_FIRST_CHUNK_MIN_S + 3) * fs);
   assert.ok(chunks.length >= 1, 'E-54 v1.115: the engine scheduled the continuation itself');
-  assert.equal(s.reference.seams[0], s.reference.startFrame + 6 * fs, 'seamless: the seam at the end of the first chunk');
+  assert.equal(s.reference.seams[0], s.reference.startFrame + LIVE_TF_FIRST_CHUNK_MIN_S * fs, 'seamless: the seam at the end of the first chunk');
   s.stop();
   // the sim's live stream renders lazily within a time budget and may lag the virtual clock on a loaded machine
   // (worker-ui: flaky 2/4): wait for the analysis to catch up instead of a fixed sleep
@@ -329,13 +329,7 @@ test('E-54 v1.115 (owner 2026-12-25): no inactivity stop, no keepAlive — the r
   assert.ok(chunks[0].endFrame - a.nowFrame() <= 120 * fs, 'CC-4: never more than 120 s scheduled ahead');
   s.stop();
   assert.deepEqual(stops, [{ reason: 'user' }]);
-  // a refused continuation (here: the governor disarmed) ends the run with 'error' and its reason
-  const s2 = startLiveTf({ adapter: a, ladder, out: 0, levelDbfsRms: -50, durationS: 7 }), st2 = [];
-  s2.on('stopped', (e) => st2.push(e));
-  a.extend = () => { throw Object.assign(new Error('refused for the test'), { code: 'not-armed' }); };
-  const t0 = Date.now(); while (!st2.length && Date.now() - t0 < 10000) await new Promise((r) => setTimeout(r, 50));
-  assert.equal(st2[0]?.reason, 'error'); assert.equal(st2[0].code, 'not-armed'); assert.match(st2[0].message, /refused for the test/);
-  assert.equal(LIVE_TF_CONTINUE_LEAD_S, 5);
+  await waitFrame(a, a.nowFrame() + 1 * fs);                             // the stop's fade has ended
   // QE finding: a requested first chunk shorter than the lead is lengthened, so the run continues instead of ending
   const s3 = startLiveTf({ adapter: a, ladder, out: 0, levelDbfsRms: -50, durationS: 3 }), c3 = [], st3 = [];
   s3.on('chunk', (c) => c3.push(c)); s3.on('stopped', (e) => st3.push(e));
@@ -343,6 +337,14 @@ test('E-54 v1.115 (owner 2026-12-25): no inactivity stop, no keepAlive — the r
   const t3 = Date.now(); while (!c3.length && !st3.length && Date.now() - t3 < 15000) await new Promise((r) => setTimeout(r, 50));
   assert.ok(c3.length >= 1 && st3.length === 0, `continued (chunks ${c3.length}, stops ${JSON.stringify(st3)})`);
   s3.stop();
+  await waitFrame(a, a.nowFrame() + 1 * fs);
+  // a refused continuation (here: the governor disarmed) ends the run with 'error' and its reason
+  const s2 = startLiveTf({ adapter: a, ladder, out: 0, levelDbfsRms: -50, durationS: 7 }), st2 = [];
+  s2.on('stopped', (e) => st2.push(e));
+  a.extend = () => { throw Object.assign(new Error('refused for the test'), { code: 'not-armed' }); };
+  const t0 = Date.now(); while (!st2.length && Date.now() - t0 < 10000) await new Promise((r) => setTimeout(r, 50));
+  assert.equal(st2[0]?.reason, 'error'); assert.equal(st2[0].code, 'not-armed'); assert.match(st2[0].message, /refused for the test/);
+  assert.equal(LIVE_TF_CONTINUE_LEAD_S, 5);
   assert.throws(() => startLiveTf({ adapter: a, ladder, out: 0 }), (e) => e.code === 'level-missing');
   await a.close();
 });
