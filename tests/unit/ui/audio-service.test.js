@@ -376,14 +376,22 @@ test('US-020: the engine sequence attestation covers later starts on its outputs
   assert.equal(svc.sequenceCovers([0]), false, 'expired');
 });
 
-test('AD EF-1: a checks-stalled watchdog stop keeps the session attestation (stopAll keepSequence); other reasons do not', async () => {
+test('AD KS-1: a checks-stalled watchdog stop calls plain stopAll (the governor decides about the attestation); its banner names the stall', async () => {
   const { m, trip, store } = await setupWithEvents();
   const calls = [];
   const s0 = m.stopAll.bind(m);
-  m.stopAll = (o) => { calls.push(o ?? null); return s0(); };
+  m.stopAll = (...a) => { calls.push(a.length); return s0(); };
   trip('checks-stalled');
-  assert.deepEqual(calls.at(-1), { keepSequence: true });
+  assert.deepEqual(calls, [0], 'stopAll() without any option');
   assert.match(store.get().ui.banner.text, /^The safety checks during playback stopped keeping up/);
-  trip('mic-peak');
-  assert.equal(calls.at(-1), null);
+});
+
+test('AD KS-1 (static): no keepSequence anywhere in src/ui', async () => {
+  const { readdirSync, readFileSync, statSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const root = new URL('../../../src/ui/', import.meta.url).pathname;
+  const hits = [];
+  const walk = (d) => { for (const n of readdirSync(d)) { const p = join(d, n); if (statSync(p).isDirectory()) walk(p); else if (/\.js$/.test(n) && /keepSequence/.test(readFileSync(p, 'utf8'))) hits.push(p.slice(root.length)); } };
+  walk(root);
+  assert.deepEqual(hits, []);
 });
