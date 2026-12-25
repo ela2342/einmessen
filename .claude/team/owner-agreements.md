@@ -34,6 +34,11 @@ her words, dated.
   - the REAPER watch mode;
   - Touch ID / WebAuthn;
   - the "Verify against REW…" button (2026-12-25: "That should not be there.").
+  - the team-added level-ladder stops (2026-12-25: "IT'S A USELESS FEATURE"; "Every single one of these rules is a
+    failure to deliver a measurement under pressure in a real life situation."): 'unexpected-speaker' (the identity
+    check, mains and subs), 'sudden-onset', 'noisy-room', 'chain-gain-changed', 'ladder-nonlinear',
+    'joint-nonlinear', 'hf-only-output', 'hf-only-unverified', 'sub-unverified'. Kept: 'ladder-loud', 'ladder-peak',
+    'ladder-no-signal', and the engine's caps, ramp, watchdog, gate and STOP.
 - **The feature freeze (2026-12-25)** holds until the basic flow works live: a correct SPL, a ladder over all speakers,
   P1–P3, design and export. Allowed meanwhile: defect fixes (named by her: BUG-101, BUG-102, BUG-098 SPL on the gauge, BUG-100 the visible weighting switch), the timer removals, loopback mode, the D-064 overrides
   ('level-cap', 'black-box-cap'), and anything she asks for herself (GitHub Pages and offline: D-066; the 5 Hz SPL
