@@ -2274,6 +2274,54 @@ The owner's data stays only where it is test-profile data: the A8 reproduction (
 - Everything else asserting golden *values* (not shapes) gets the new values in the same commit; a grep of `src/contracts/golden/` against the QE's private deny-list (`tests/fixtures/private/`) must come back empty
   (a static check, QE).
 
+### 19.4 Device names out of product code (BUG-079 scope extension) — **OWNER QUESTION, not built**
+Status: needs an owner decision (D-058: any mechanism that widens output devices "needs its own owner decision"); until she
+answers nothing changes — the current label patterns stay in `safety-policy.js`. Design below incl. the AD's conditions
+(challenges.md §107).
+Found in code (team lead): the strict policy's output-label pattern and the mic deny pattern name the owner's virtual
+device; the sim's and the mock adapter's default labels name it and her interface. Target:
+- **Shipped policy has no device names.** `STRICT_POLICY.outputLabelPatterns = []` and the mic deny list carries only the
+  generic rule "the mic is not one of the allowed output devices" (catches the loopback of the test rig). **With no
+  machine profile present, no output device is allowed at all** — strictly safer than today, never weaker.
+- **Per-machine device profile, owner-only:** `local/device-profile.json` (git-ignored, under `local/`, which agents never
+  create or edit — D-011/D-014 rule) = `{ outputLabelPatterns, expectedChannelCount, micDenyLabelPatterns }`. The engine
+  fetches it at startup from the fixed relative path (no-store); it can **only add allowed output devices** on top of an
+  empty list, never change cap, channels, signal types or any other part of the policy. Malformed → ignored (no device).
+  **Approved hash, not in code:** the owner writes `local/device-profile.sha256` next to the profile (both owner-only);
+  the agent live preflight requires both files present and `sha256(profile) === approved`, else NO-GO (AD DP-4) — the hash
+  is neither in product code nor in agent-writable test config.
+- **DP-1 (high):** an output of a *profile-added* device without an approved per-output chain-gain record (§17) stays at
+  **≤ −50 dBFS** (BB-1's −35 isn't enough: an amp interface direct at −35 can still overload small speakers).
+- **DP-2:** a malformed profile → the engine fails closed (empty allow-list, never partial parsing).
+- **DP-3:** the mic rule keeps a **product-level generic loopback/virtual-device deny** (driver-class knowledge, not her
+  devices) + the profile's additions + WD-2 — "mic ≠ allowed outputs" alone would let other virtual devices through.
+- **DP-5:** label **and** channel count must both match; both are owner-authored.
+- **Relation to D-058** ("no file changes the strict policy"): this is a narrow, orchestrator-recorded exception — the file
+  can only lift "no device" to the listed devices, and the device list today is code that agents could edit just the same;
+  §17's signed per-output profiles replace the file later (then without any file). [Orchestrator to record.]
+- **Sim and mock:** neutral labels ("Sim output (16 ch)", "Mock interface", "Mock loopback"); the sim policy used in tests
+  allows the sim's own label via a test fixture, never via the shipped policy. The rig values move to the QE's private
+  deny-list (§19.1).
+- **UI:** with no allowed device: "No output device is enabled for einmessen on this machine (machine profile missing).";
+  never a fallback to any device.
+- **What counts as rig data (ruling 2026-12-25):** *her units and her choices* — device labels, the mic serial and her mic's
+  sensitivity/gain values, speaker/group names, her crossover/HP/protection/roll-off values, amp/DAC models. A **product
+  or format name used generically** (e.g. "REW/miniDSP cal-file format", "a USB measurement mic such as …" as an example)
+  is not rig data; it becomes rig data the moment it is a *default that assumes her equipment* (a default mic gain, a
+  default device label).
+- **Remaining instances (QE sweep 2026-12-25, values in the private deny-list), by owner:**
+  - worker-engine: `io/safety-policy.js` (output-label rule → §19.4 profile), `io/sim.js` (default labels → neutral),
+    `cal.js` (mic-model-specific defaults/texts → generic, format names may stay);
+  - worker-ui: `services/mock-adapter.js` (labels → neutral), `state/splverify.js` (mic-model text → generic),
+    `store/export-filters.js` (the special-cased legacy group name → a generic rule: legacy lowercase group values are
+    title-cased, no named group);
+  - worker-design: `einmessen_design/spectra.py` (mic-model mention → generic);
+  - docs: `engine-spec.md`, `design-spec.md` (AE), `challenges.md` (AD) — neutralise or move values to the deny-list;
+    `architecture.md` is clean (ab45a40).
+- Tests: no profile → every output refused; profile with a pattern → only matching devices; profile with any non-device
+  field → ignored whole; the shipped `safety-policy.js` / `sim.js` / `mock-adapter.js` contain no deny-listed value
+  (static, against the private deny-list).
+
 ## 10. Open questions
 All interface questions are resolved (AE ruling 2026-12-22, UX review, AD challenge). Remaining items need no architecture
 change:
