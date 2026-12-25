@@ -2258,7 +2258,7 @@ checks that don't depend on a rig stay: an explicit sinkId, no default device, t
     chain-gain-changed acoustic check stays as it is. A lower recorded gain loosens SAFE-2, so the AD reviews the change.
     Approval dialog, versioning and the T4 extension remain §17 (paused).
   - Migration: worker-engine generates the file from the former constants into its report (never under `local/`); the
-    owner places it before her next live session. Without it her drivers with confirmed power data are refused (SG-6).
+    owner places it before she runs the first build that contains BUG-112. Without it her drivers with confirmed power data are refused (SG-6).
 - **Sim and mock:** neutral labels ("Sim output (16 ch)", "Mock interface", "Mock loopback").
 - **What counts as rig data (ruling 2026-12-25):** *her units and her choices* — device labels, the mic serial and her mic's
   sensitivity/gain values, speaker/group names, her crossover/HP/protection/roll-off values, amp/DAC models. A **product
