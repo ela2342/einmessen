@@ -107,8 +107,9 @@ export function SpeakersRouting() {
       clearTimeout(undoTimer.current);
       undoTimer.current = setTimeout(() => setUndo(null), 15_000);
     }
-    // D-065 / BB-3: an explicit edit in the editor is a speaker description (marker; the governor lifts the black-box cap)
-    writeTopology({ ...next, described: { at: new Date().toISOString(), by: 'editor' } });
+    // D-065 / BB-3: the described marker is per output and per completed description (AD §108); written once the
+    // contracts support it (worker-engine), never globally
+    writeTopology(next);
   };
   const doUndo = () => { if (undo) { writeTopology(undo.topology); setUndo(null); } };
   const pickView = (v) => { setView(v); try { localStorage.setItem(VIEW_KEY, v); } catch { /* private mode */ } };
