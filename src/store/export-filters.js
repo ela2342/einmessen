@@ -243,6 +243,20 @@ export function buildMeta(design, { session, measurements = [], micCal = null, l
 }
 
 const f2 = (x, d = 2) => (x === null || x === undefined || Number.isNaN(x) ? '—' : (x < 0 ? '−' : x > 0 ? '+' : '') + Math.abs(x).toFixed(d));
+const reEscape = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * BUG-110 (architecture §11.2: names, never driver ids): a design warning names drivers by id ('alignment-low-snr: drv-3 …',
+ * 'level-outlier: driver drv-3 …'); for the README, every driver id in its text becomes that driver's name. Whole ids only
+ * (no hyphen or word character on either side, so 'drv-tops' never matches inside 'drv-tops-l'); longer ids first.
+ * meta.json keeps the warnings as the design wrote them.
+ */
+export function namedWarning(w, drivers = []) {
+  let s = typeof w === 'string' ? w : (w?.message ?? w?.code ?? String(w));
+  const byLen = [...drivers].filter((d) => d?.driverId && d.name && d.name !== d.driverId).sort((a, b) => String(b.driverId).length - String(a.driverId).length);
+  for (const d of byLen) s = s.replace(new RegExp(`(?<![\\w-])${reEscape(d.driverId)}(?![\\w-])`, 'g'), () => d.name);
+  return s;
+}
 
 /** README.txt: the same facts for humans. */
 export function buildReadme(meta) {
@@ -271,7 +285,7 @@ export function buildReadme(meta) {
   for (const n of meta.notes || []) L.push(`Note${n.group ? ` (${n.group})` : ''}: ${n.text}`);
   L.push('', `Mic calibration: ${meta.micCal ? `${meta.micCal.name || ''} ${meta.micCal.serial ? `(serial ${meta.micCal.serial})` : ''}`.trim() : 'none (uncalibrated)'}`);
   L.push(`Positions: ${meta.measurements.map((m) => m.positionId).join(', ') || '—'}`);
-  if (meta.warnings.length) L.push(`Warnings: ${meta.warnings.join(', ')}`);
+  if (meta.warnings.length) L.push(`Warnings: ${meta.warnings.map((w) => namedWarning(w, meta.topology?.drivers)).join(', ')}`);
   L.push('', 'All design parameters are in meta.json.');
   return L.join('\n') + '\n';
 }

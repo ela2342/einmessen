@@ -2,7 +2,7 @@
 // export record; US-005, A9, A11, A12).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildFilterZip, planFiles, gainsStatement, validateTaps, sharedDrivers, PLAYBACK_CONDITIONS, ExportError } from '../../../src/store/export-filters.js';
+import { buildFilterZip, planFiles, gainsStatement, validateTaps, sharedDrivers, PLAYBACK_CONDITIONS, ExportError, namedWarning } from '../../../src/store/export-filters.js';
 import { readZip } from '../../../src/store/zip.js';
 import { decodeWav } from '../../../src/store/wav.js';
 import { mulberry32 } from '../../lib/rng.js';
@@ -162,6 +162,36 @@ test('architect §6: the export fingerprint ignores the generator block (a new r
   const b = await buildFilterZip(design(), { ...opts, appVersion: '0.2.0', gitCommit: 'bbb', gitDirty: true });
   assert.equal(a.meta.designFingerprint, b.meta.designFingerprint);
   assert.notDeepEqual(a.meta.generator, b.meta.generator);
+});
+
+test('BUG-110: the README names drivers in the design warnings too, never drv-N; meta.json keeps the warnings raw', async () => {
+  const filt = (out, driver, n = 4800) => { const t = new Float32Array(n); t[n / 2] = 0.5; return { out, role: driver, driver, taps: t, sampleRate: 48000, preDelaySamples: n / 2, extraDelaySamples: 0, lengthSamples: n }; };
+  const topology = { inputs: [{ id: 'in-1', name: 'L', refDriver: 'drv-1' }, { id: 'in-2', name: 'R', refDriver: 'drv-2' }],
+    drivers: [{ id: 'drv-1', name: 'Main L', out: 0 }, { id: 'drv-2', name: 'Main R', out: 1 }, { id: 'drv-3', name: 'Sub', out: 2 }],
+    routes: [{ input: 'in-1', driver: 'drv-1' }, { input: 'in-2', driver: 'drv-2' }, { input: 'in-1', driver: 'drv-3' }, { input: 'in-2', driver: 'drv-3' }] };
+  const warnings = ['alignment-low-snr: drv-3 at 200 Hz: SNR_β(1/12 oct) < 20 dB over 47 % of the alignment band',
+    'level-outlier: driver drv-3 level -44.7 dB is > 6 dB from the component median -38.5 dB (F-82)', 'positions-recommended: 3 positions'];
+  const d = { id: 'D1', label: 'DJ', template: 'dj', params: { preset: 'dj', topology },
+    result: { params: { preset: 'dj', topology, allowUncalibrated: true }, filters: [filt(0, 'drv-1'), filt(1, 'drv-2'), filt(2, 'drv-3')],
+      latencyMs: { 'drv-1': 50, 'drv-2': 50, 'drv-3': 50 }, latencyMaxMs: 50, makeupDb: 2,
+      checks: { cutOnlyPass: true, cutOnlyTrimDb: 0, maxGainDb: { 'drv-1': -6, 'drv-2': -6, 'drv-3': -6 } }, warnings } };
+  const s = { id: 'S1', name: 'S', setup: { channels: [{ out: 0, name: 'Main L' }, { out: 1, name: 'Main R' }, { out: 2, name: 'Sub' }], topology } };
+  const z = await buildFilterZip(d, { session: s, subFeed: 'sum', layout: 'per-driver', date: new Date('2026-12-25T12:00:00Z'), newId: () => 'E1' });
+  const files = readZip(await z.blob.arrayBuffer()), td = new TextDecoder();
+  const readme = td.decode(files.get('README.txt'));
+  assert.ok(!/\bdrv-\d+\b/.test(readme), readme.split('\n').filter((l) => /drv-\d/.test(l)).join('\n'));
+  assert.match(readme, /alignment-low-snr: Sub at 200 Hz/);
+  assert.match(readme, /level-outlier: driver Sub level/);
+  assert.deepEqual(JSON.parse(td.decode(files.get('meta.json'))).warnings, warnings, 'meta.json: raw, as the design wrote them');
+});
+
+test('BUG-110: namedWarning replaces whole ids only, longer ids first, keeps unknown ids and object warnings readable', () => {
+  const drivers = [{ driverId: 'drv-tops', name: 'Tops' }, { driverId: 'drv-tops-l', name: 'Tops L' }, { driverId: 'drv-1', name: 'Main (L)' }];
+  assert.equal(namedWarning('drv-tops-l and drv-tops; drv-10 stays; xdrv-1 and drv-1x stay; drv-1.', drivers),
+    'Tops L and Tops; drv-10 stays; xdrv-1 and drv-1x stay; Main (L).');
+  assert.equal(namedWarning({ code: 'x', message: 'driver drv-1 low' }, drivers), 'driver Main (L) low');
+  assert.equal(namedWarning('drv-9 unknown', drivers), 'drv-9 unknown');
+  assert.equal(namedWarning('$& drv-1', [{ driverId: 'drv-1', name: '$1 odd' }]), '$& $1 odd', 'no replacement patterns in names');
 });
 
 test('D-065 black box: the feed lines name outputs/channels, never driver ids; F-87a make-up "not proposed"', () => {
