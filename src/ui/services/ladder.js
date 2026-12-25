@@ -22,6 +22,19 @@ export function ladderDurationS(nChannels, nSteps, k = {}) {
 
 const r0 = (x) => (Number.isFinite(x) ? String(Math.round(x)).replace('-', '−') : '—');
 const r1 = (x) => (Number.isFinite(x) ? (Math.round(x * 10) / 10).toFixed(1).replace('-', '−') : '—');
+/** ux-spec v1.145 §5.6 (D-060, AE v1.78): the margin phrase of every ladder outcome line; m < 0 is normal (correlation). */
+export function marginPhrase(m) {
+  if (!Number.isFinite(m)) return '— dB above the room noise in its band';
+  const v = Math.round(m);
+  return v >= 0 ? `${v} dB above the room noise in its band` : `its test signal is clearly detected, but ${-v} dB below the room noise in its band`;
+}
+/** ux-spec v1.146: the engine's confirmGate (why it isn't confirmed) → 'type' | 'rise' | 'detect'. */
+export function confirmGateKind(g) {
+  const t = String(g || '');
+  if (/speaker type/.test(t)) return 'type';
+  if (/level rise/.test(t)) return 'rise';
+  return 'detect';
+}
 
 /**
  * Abort text per ux-spec §5.6 (cause + action). `fail` = the engine's { code, message, channel, levelDbfs, partial };
@@ -36,7 +49,7 @@ export function ladderAbortText(fail, nameOf = (o) => `output ${o + 1}`, { lastL
   const lv = Number.isFinite(fail.levelDbfs) ? fail.levelDbfs : Number.isFinite(lastLevelDbfs) ? lastLevelDbfs : null;
   const level = r1(lv);
   const atLevel = lv !== null ? ` at ${level} dBFS` : '';
-  let text;
+  let text, valueLine = null;
   switch (fail.code) {
     case 'ladder-peak':
       text = `✕ Stopped: the mic peaked at ${r1(last?.peakDbfs)} dBFS on ${driver} at ${level} dBFS. Lower the amp gain or move the mic away, then repeat.`; break;
@@ -49,9 +62,17 @@ export function ladderAbortText(fail, nameOf = (o) => `output ${o + 1}`, { lastL
     }
     // E-70c, ux-spec v1.47 §5.6 abort texts ({level} = the top hold level, {cap} = the live cap)
     case 'chain-too-quiet': {
-      const m = fail.channels?.[out]?.marginDb;
-      const at = Number.isFinite(fail.levelDbfs) ? `at its top level (${r1(fail.levelDbfs)} dBFS)` : 'at its highest allowed level';
-      text = `✕ Not confirmed: ${driver} reached only ${Number.isFinite(m) ? r0(m) : '—'} dB above the room noise ${at}; it needs at least 10 dB (30 dB is ideal). Raise the measurement level (up to ${Number.isFinite(capDbfs) ? r0(capDbfs) : 'the cap,'} dBFS) or the amplifier gain, or move the mic closer, then repeat.`.replace('the cap, dBFS', 'the cap'); break;
+      // ux-spec v1.146: three texts by the engine's confirmGate; the margin is information only (value line), no 10 dB rule
+      const cr = fail.channels?.[out] || {};
+      const m = cr.marginDb;
+      const kind = confirmGateKind(cr.confirmGate);
+      const L = Number.isFinite(fail.levelDbfs) ? r1(fail.levelDbfs) : level;
+      const head = kind === 'type' ? `✕ Not confirmed: einmessen couldn't check that ${driver} plays the expected kind of sound.`
+        : kind === 'rise' ? `✕ Not confirmed: ${driver}'s signal stayed too weak to check that it rises properly with the level.`
+          : `✕ Not confirmed: einmessen couldn't clearly detect ${driver}'s test signal even at its top level (${L} dBFS).`;
+      text = `${head} Allow a higher level (Highest digital level, up to ${Number.isFinite(capDbfs) ? r0(capDbfs) : 'the cap'} dBFS), or try again in a quieter moment. More amplifier gain or a closer mic would also help.`;
+      if (Number.isFinite(m)) valueLine = `${r0(m)} dB relative to the room noise in its band`;
+      break;
     }
     case 'sudden-onset': {
       const x = /\+([\d.]+) dB/.exec(String(fail.message || ''));
@@ -89,7 +110,7 @@ export function ladderAbortText(fail, nameOf = (o) => `output ${o + 1}`, { lastL
     default:
       text = `✕ Level ladder stopped on ${driver}${atLevel} (${fail.code || 'error'}). Repeat it; if it happens again, keep the session file.`;
   }
-  return { text, code: fail.code, raw: fail.message || '', channel: out ?? null };
+  return { text, code: fail.code, raw: fail.message || '', channel: out ?? null, ...(valueLine ? { value: valueLine } : {}) };
 }
 
 /** Watchdog trip reasons (adapter 'error' { code: 'watchdog-tripped', reason }) → banner text (ux-spec §5.6). */
@@ -251,7 +272,7 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
     // v1.52: the confirmed level per channel (the level the ladder stopped at) comes from the plain summary
     const confirmedOf = (o) => { const c = res.summary && res.summary.channels ? res.summary.channels[o] : null; return c && Number.isFinite(c.confirmedDbfs) ? c.confirmedDbfs : null; };
     const channels = Object.fromEntries(Object.entries(res.channels || {}).map(([o, v]) => [o, { ...v, confirmedDbfs: confirmedOf(o) }]));
-    const result = { warnings: [...(res.warnings || [])], warningOuts: res.warningOuts ? { ...res.warningOuts } : {}, channels, referenceInvalidated: [...(res.referenceInvalidated || [])],
+    const result = { warnings: [...(res.warnings || [])], warningOuts: res.warningOuts ? { ...res.warningOuts } : {}, info: [...(res.info || [])], infoOuts: res.infoOuts ? { ...res.infoOuts } : {}, channels, referenceInvalidated: [...(res.referenceInvalidated || [])],
       micCheck: res.micCheck && typeof res.micCheck === 'object' ? { ...res.micCheck } : null };   // GOAL (2)
     if (res.ok) {
       const raw = audio.adapter.raw;
@@ -413,6 +434,33 @@ export function ladderWarningText(code, drivers = [], micCheck = null) {
   return String(code);
 }
 
+/**
+ * ux-spec v1.145 §5.6: the per-driver notes the engine reports as warnings/infos with a driver's numbers (they used to show
+ * as raw codes): 'low-margin' (by its margin: info +20…+30, warning +10…+20, warning below +10 incl. negative) and
+ * 'late-presence'. outs = warningOuts/infoOuts[code]; channels = result.channels; → [{ code, out, sev, text }].
+ */
+export function ladderDriverNotes(code, outs = [], channels = {}, nameOf = (o) => `output ${o + 1}`) {
+  const lines = [];
+  for (const out of outs || []) {
+    if (out === null || out === undefined) continue;
+    const cr = channels?.[out] || {}, driver = nameOf(out);
+    if (code === 'low-margin') {
+      const lm = cr.lowMargin || {}, m = Number.isFinite(lm.marginDb) ? lm.marginDb : cr.marginDb;
+      if (!Number.isFinite(m)) continue;
+      const B = Number.isFinite(lm.blocks) ? lm.blocks : 'more', v = Math.round(m);
+      if (v >= 20) lines.push({ code, out, sev: 'info', text: `ⓘ ${driver} reaches ${v} dB above the room noise${Number.isFinite(cr.confirmedDbfs) ? ` at ${r1(cr.confirmedDbfs)} dBFS` : ''} (the room is loud compared with this speaker). The measurement works; use ${B} blocks for full accuracy.` });
+      else if (v >= 10) lines.push({ code, out, sev: 'warning', text: `! ${driver} reaches only ${v} dB above the room noise. The measurement still works but will be noisier, especially in the bass: use ${B} blocks (a longer measurement) for full accuracy. A closer mic or more amplifier gain would also raise the margin.` });
+      else lines.push({ code, out, sev: 'warning', text: `! ${driver}'s test signal is clearly detected, but ${v >= 0 ? `only ${v} dB above` : `${-v} dB below`} the room noise in its band. The measurement will be noisy: use ${B} blocks.` });
+    } else if (code === 'late-presence' || code === 'silent-at-start') {
+      lines.push({ code, out, sev: 'info', text: Number.isFinite(cr.presenceAtDb)
+        ? `ⓘ The test signal only became detectable at ${r1(cr.presenceAtDb)} dBFS, because the room is louder than ${driver} at low levels. That's normal; the check continued safely.`
+        : `ⓘ The test signal isn't detectable yet, because the room is louder than ${driver} at low levels. That's normal; the check continues safely.` });
+    }
+  }
+  return lines;
+}
+export const DRIVER_NOTE_CODES = Object.freeze(['low-margin', 'late-presence']);
+
 /** Per-driver result chip per verdict (ux-spec v1.47 §5.6). */
 export const LADDER_VERDICT_SHORT = {
   'chain-too-quiet': 'too quiet', 'ladder-no-signal': 'no sound', 'sudden-onset': 'came on abruptly', 'unexpected-speaker': 'wrong speaker?',
@@ -423,7 +471,9 @@ export const LADDER_VERDICT_SHORT = {
 /** "✓ confirmed · 18 dB above room noise" / "✕ too quiet" from r.channels[out] ({ verdict, marginDb, confirmed }); else null. */
 export function ladderVerdictText(v) {
   if (!v || !v.verdict) return null;
-  if (v.verdict === 'ok' && v.confirmed) return { ok: true, text: `✓ confirmed${Number.isFinite(v.confirmedDbfs) ? ` at ${r0(v.confirmedDbfs)} dBFS` : ''}${Number.isFinite(v.marginDb) ? ` · ${r0(v.marginDb)} dB above room noise` : ''}` };
+  // ux-spec v1.145: a negative margin is normal (detected by correlation below the room noise)
+  const mTxt = !Number.isFinite(v.marginDb) ? '' : Math.round(v.marginDb) >= 0 ? ` · ${r0(v.marginDb)} dB above room noise` : ` · detected ${r0(-v.marginDb)} dB below room noise`;
+  if (v.verdict === 'ok' && v.confirmed) return { ok: true, text: `✓ confirmed${Number.isFinite(v.confirmedDbfs) ? ` at ${r0(v.confirmedDbfs)} dBFS` : ''}${mTxt}` };
   return { ok: false, text: `✕ ${LADDER_VERDICT_SHORT[v.verdict] || v.verdict}` };
 }
 
@@ -530,10 +580,12 @@ export function ladderLimitedText(ch, driver) {
 export function ladderTargetText({ kind, levelDbfs, marginDb, splDb = null } = {}) {
   if (!Number.isFinite(levelDbfs) || !Number.isFinite(marginDb)) return null;
   const L = (Math.round(levelDbfs * 10) / 10).toFixed(1).replace("-", "−"), m = Math.round(marginDb);   // same rounding as the verdict chip next to it
-  if (kind === 'target-spl' && Number.isFinite(splDb)) return `✓ Reached its target loudness at ${L} dBFS (≈ ${Math.round(splDb)} dB SPL, ${m} dB above the room).`;
-  if (kind === 'margin' || kind === 'target-spl') return `✓ Loud enough above the room at ${L} dBFS (${m} dB above the room noise).`;
-  if (kind === 'electrical') return `✓ Stopped at the safe electrical limit (${L} dBFS): ${m} dB above the room noise.`;
-  if (kind === 'highest') return `✓ Stopped at your highest level (${L} dBFS): ${m} dB above the room noise.`;   // ux-spec v1.113
+  void m;   // ux-spec v1.145: every outcome line uses the margin phrase (m < 0: detected below the room noise)
+  const mp = marginPhrase(marginDb);
+  if (kind === 'target-spl' && Number.isFinite(splDb)) return `✓ Reached its target loudness at ${L} dBFS (≈ ${Math.round(splDb)} dB SPL, ${mp}).`;
+  if (kind === 'margin' || kind === 'target-spl') return `✓ Loud enough above the room at ${L} dBFS (${mp}).`;
+  if (kind === 'electrical') return `✓ Stopped at the safe electrical limit (${L} dBFS): ${mp}.`;
+  if (kind === 'highest') return `✓ Stopped at your highest level (${L} dBFS): ${mp}.`;   // ux-spec v1.113
   return null;
 }
 
