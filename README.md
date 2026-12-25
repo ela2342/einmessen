@@ -8,6 +8,13 @@ The name is the German word audio engineers use for exactly this job: tuning a P
 
 ![einmessen: filter variants with latency and pre-ringing, the per-channel correction and the predicted response](docs/images/einmessen-design.png)
 
+**Try it in your browser** (Chrome; nothing to install; offline use after the first visit is coming with the next deploy):
+
+- **[Simulated room](https://ela2342.github.io/einmessen/?audio=sim):** the whole workflow with a simulated room and
+  speakers, no hardware and no sound.
+- **[Real audio](https://ela2342.github.io/einmessen/?audio=live):** your audio interface and measurement microphone.
+  This plays test noise through your speakers, so read [Safety](#safety) first and set your amplifiers low.
+
 > **This is work in progress.** The whole workflow (measuring, combining several microphone positions, designing
 > filters, exporting them) runs end to end in a simulated room and on recorded reference measurements. Measuring live in
 > a real room is still being stabilised, and the [Status](#status) section says what is known to be wrong right now. If
@@ -246,9 +253,12 @@ The measurement engine works and has been checked in simulation and against refe
 with its variants and predictions, and the export, though the safety layer keeps being reviewed.
 
 Live measurement in a real room is the part being stabilised now. Known problems at the moment: the level search can
-stop working on the second speaker, and recording several positions can fail on real audio hardware. **SPL readings
-are about 9 dB too low** because of a wrong constant in how the microphone calibration file is read. A fix is in
-progress; until then, don't rely on einmessen's dB SPL figures without checking them against another meter.
+stop working on the second speaker, and recording several positions can fail on real audio hardware. SPL readings
+from a UMIK-1 calibration file now match REW: in a live side-by-side check the levels agreed within 0.1 dB. Two
+differences are still being fixed: dB(Z) reads about 6 dB low, and the meter falls more slowly than REW's after a sound
+stops.
+Other microphones and gain settings haven't been checked against a reference yet, so einmessen marks those readings as
+estimates.
 
 The live monitor (comparing the programme with what the microphone hears) works in the engine, and its screen is
 still being built, as are the overrides described under [Safety](#safety). Comparing one microphone against another,

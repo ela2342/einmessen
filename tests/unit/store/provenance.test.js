@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generatorBlock, generatorText } from '../../../src/store/provenance.js';
-import { gitInfo, resetGitInfo } from '../../../src/ui/version.js';
+import { gitInfo, resetGitInfo, VERSION_URL } from '../../../src/ui/version.js';
 
 test('generatorBlock: distinct engine/stimulus versions over the measurements; one design → designVersion', () => {
   const ms = [{ engineVersion: 'e2' }, { analysis: { engineVersion: 'e1' }, plan: { stimulusVersion: 2 } }, { engineVersion: 'e2', plan: { stimulusVersion: 1 } }, {}];
@@ -20,12 +20,13 @@ test('generatorText: plain words, unknowns said so', () => {
     'Made with einmessen (version unknown); design method unknown; measurement engine unknown; test signal version unknown.');
 });
 
-test('gitInfo: /version.json no-store → { gitCommit, gitDirty }; both null when absent or broken; cached', async () => {
+test('gitInfo: version.json next to index.html (relative: works under a /einmessen/ prefix), no-store → { gitCommit, gitDirty }; both null when absent or broken; cached', async () => {
   const calls = [];
   const none = { gitCommit: null, gitDirty: null };
   resetGitInfo();
   assert.deepEqual(await gitInfo(async (u, o) => { calls.push([u, o]); return { ok: true, json: async () => ({ commit: 'abc1234', dirty: true }) }; }), { gitCommit: 'abc1234', gitDirty: true });
-  assert.deepEqual(calls, [['/version.json', { cache: 'no-store' }]]);
+  assert.deepEqual(calls, [[VERSION_URL, { cache: 'no-store' }]]);
+  assert.equal(VERSION_URL, new URL('../../version.json', new URL('../../../src/ui/version.js', import.meta.url)).href, 'the repo/site root, relative to the module');
   assert.deepEqual(await gitInfo(async () => { throw new Error('not called'); }), { gitCommit: 'abc1234', gitDirty: true }, 'cached');
   resetGitInfo(); assert.deepEqual(await gitInfo(async () => ({ ok: false })), none);
   resetGitInfo(); assert.deepEqual(await gitInfo(async () => { throw new Error('offline'); }), none);

@@ -2,7 +2,7 @@
 // E-70: per driver a hold at −50, a 0.6 dB/s ramp, a hold at the top, then all together; the mic must follow. Required before any measurement; the result is stored in the session
 // (session.setup.levelLadder) and checked for staleness by the engine (expectedMicDbfs → 'ladder-stale').
 // Output goes through the audio service as an external playback, so STOP/Esc/hidden tab abort it like any other.
-import { REPORT_LINE } from '../report.js';   // ux-spec §3.10 (10)
+import { REPORT_LINE, REPORT_TARGET } from '../report.js';   // ux-spec §3.10 (10)
 import { micPlausibilityText } from '../measurement-texts.js';   // GOAL (2)
 import { loudnessState } from '../state/loudness.js';   // D-063
 import { driverLimitText } from '../state/topology.js';   // SAFE-2 texts
@@ -91,8 +91,17 @@ export function ladderAbortText(fail, nameOf = (o) => `output ${o + 1}`, { lastL
     }
     case 'ladder-no-signal':
       text = `✕ Stopped: no sound from ${driver} reached the mic at −40 dBFS. Check the routing, the amplifier (on, not muted) and the speaker cable, then repeat.`; break;
+    case 'ladder-checks-failed':   // ux-spec v1.151 (BUG-102): any other failure of the check stream
+      text = `✕ Stopped: einmessen's level-check analysis failed (an internal error), so nothing was confirmed and the sound was stopped. Repeat the level check; if it happens again, keep the session file and report it to ${REPORT_TARGET}.`; break;
+    case 'checks-stalled': {   // ux-spec v1.148 (BUG-102): the engine's checks stalled while the programme played
+      const sec = Number.isFinite(fail.stalledS) ? [null, String(fail.stalledS)] : /for ([\d.]+) s/.exec(String(fail.message || ''));   // worker-engine: numeric stalledS
+      const who = out === null || out === undefined ? 'the test signal' : driver;
+      text = `✕ Stopped: einmessen's safety checks stopped keeping up while ${who} played${sec ? ` (no result for ${r1(Number(sec[1]))} s)` : ''}, so the sound was stopped to be safe. Nothing was saved. This usually means the computer was too busy: close other heavy programs or tabs, then repeat the step. If it happens again, keep the session file and report it to ${REPORT_TARGET}.`; break;
+    }
     case 'watchdog-tripped':
       text = `✕ Stopped by the acoustic watchdog on ${driver}${atLevel}. Check the chain, then repeat the level ladder.`; break;
+    case 'ladder-busy':   // ux-spec (UX OK): the engine refuses a second ladder on the same adapter
+      text = '✕ Not started: a level ladder is already running. Wait for it to finish, or press STOP to end it.'; break;
     case 'capture-late':   // BUG-056: einmessen's own timing, not the computer or the chain (UX final text)
       text = `✕ Stopped${atLevel}: einmessen started the recording too late. That's on our side, not your computer; nothing else plays. Repeat the level ladder. If it repeats, keep the session file and report it. ${REPORT_LINE}`; break;
     case 'capture-gap':   // a real dropout in the audio stream (or the mic disappeared)
@@ -123,6 +132,8 @@ export function watchdogText(reason, driver, levelDbfs = null) {
     'mic-lost': 'the mic signal was lost',
     'mic-silent': `the mic heard nothing${on}`,
   }[reason] || `the mic level was out of range${on}`;
+  // BUG-102 (ux-spec v1.148): the engine's checks stopped keeping up: not the mic, not the chain
+  if (reason === 'checks-stalled') return 'The safety checks during playback stopped keeping up, so einmessen stopped to be safe. Close other heavy programs, then repeat.';
   return `Stopped by the acoustic watchdog: ${what}. Nothing saved. Check the chain, then repeat the level ladder.`;
 }
 
@@ -163,6 +174,11 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
   }
   const get = () => store.get();
   const setL = (fn) => store.set((s) => ({ ...s, ladder: fn(s.ladder || { phase: 'idle' }) }));
+  /** A ladder display callback threw: log it loudly (never rethrow into the engine; it keeps judging and fails closed itself). */
+  const uiCallbackFailed = (where, e) => {
+    if (typeof console !== 'undefined') console.error(`ladder ${where} display update failed`, e);
+    try { setL((l) => ({ ...l, uiError: { where, message: e && e.message ? e.message : String(e), at: Date.now() } })); } catch { /* nothing more to do */ }
+  };
 
   function info(eng, outs = null) {
     const full = planFor(eng);
@@ -186,13 +202,27 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
     try { const x = info(eng, ladderOuts(get().session?.setup)); return { steps: x.steps, totalS: x.totalS, channels: x.plan.channels.map((c) => c.out) }; } catch { return null; }
   }
 
-  async function run() {
+  // BUG-102 (team-lead): run() awaits the engine before the program starts, so a second click in that gap started a second
+  // engine ladder on the same adapter. Synchronous guard before any await: a call while one is in flight joins it.
+  let inflight = null;
+  function run() {
+    if (inflight) return inflight;
+    inflight = runOnce().finally(() => { inflight = null; });
+    return inflight;
+  }
+
+  async function runOnce() {
     const s = get().session;
     const outs = ladderOuts(s.setup);
     if (!outs.length) return { ok: false, refused: true, reason: LADDER_NONE_CHOSEN };
     const why = audio.blockReason({ outs, kind: 'ladder' });
     if (why) return { ok: false, refused: true, reason: why };
+    // AD (main 1538747): a STOP/Esc between Start and beginExternal (the engine module may still be loading) must cancel
+    // the start: remember the stop generation now, before the first await, and refuse if a stop happened meanwhile
+    const gen0 = audio.stopGeneration;
+    const stoppedMeanwhile = () => Number.isFinite(gen0) && audio.stopGeneration !== gen0;
     const eng = await getEngine();
+    if (stoppedMeanwhile()) return { ok: false, refused: true, code: 'aborted', reason: ladderAbortText({ code: 'aborted' }).text };
     if (!eng || !eng.runLevelLadder || !audio.adapter.raw) return { ok: false, refused: true, reason: "The measurement engine didn't load. Reload the page (Shift+Reload); if it stays, the banner above says why." };
     let x;
     try { x = info(eng, outs); } catch (e) { return { ok: false, refused: true, reason: e.message }; }
@@ -236,13 +266,16 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
           setL((l) => ({ ...l, micCheck: mc }));
         }),
         // E-70: the ramp between the two holds (every 0.5 s); out null = the joint step with all channels
-        onRamp: (rp) => {
+        // worker-engine (live ladder stall): a display callback must never throw into the engine's ladder loop. Every row
+        // access is null-safe (a row missing from l.rows is (re)created) and the whole update is caught and logged.
+        onRamp: (rp) => { try {
           if (ctl !== myCtl) return;
           setL((l) => {
-            const rows = { ...l.rows };
-            if (rp.out === null || rp.out === undefined) { for (const o of outs) if (rows[o].status === 'running') rows[o] = { ...rows[o], status: 'ok' }; }
+            const rows = { ...(l.rows || {}) };
+            for (const o of [...outs, ...(rp.out === null || rp.out === undefined ? [] : [rp.out])]) if (!rows[o]) rows[o] = { steps: [], status: 'pending' };
+            if (rp.out === null || rp.out === undefined) { for (const o of outs) if (rows[o] && rows[o].status === 'running') rows[o] = { ...rows[o], status: 'ok' }; }
             else {
-              for (const o of outs) if (o !== rp.out && rows[o].status === 'running') rows[o] = { ...rows[o], status: 'ok' };
+              for (const o of outs) if (o !== rp.out && rows[o] && rows[o].status === 'running') rows[o] = { ...rows[o], status: 'ok' };
               // the live mic level of the running hold (index 0 = start hold, last = top hold), kept until the engine's
               // onStep result for that hold arrives (it reports both when the driver's program ends)
               const live = [...(rows[rp.out].live || [])];
@@ -253,15 +286,16 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
             const joint = rp.out === null || rp.out === undefined ? { status: 'running', levelDbfs: rp.levelDbfs, micDbfs: rp.rmsDbfs, phase: rp.phase } : l.joint || null;
             return { ...l, rows, joint, ramp: { out: rp.out ?? null, outs: rp.outs, levelDbfs: rp.levelDbfs, micDbfs: rp.rmsDbfs, phase: rp.phase } };
           });
-        },
-        onStep: (st) => {
+        } catch (e) { uiCallbackFailed('onRamp', e); } },
+        onStep: (st) => { try {
           if (ctl !== myCtl) return;
           setL((l) => {
-            const rows = { ...l.rows, [st.out]: { ...l.rows[st.out], steps: [...(l.rows[st.out]?.steps || []), st], status: 'running' } };
-            for (const o of outs) if (o !== st.out && rows[o].status === 'running') rows[o] = { ...rows[o], status: 'ok' };
+            const r0 = (l.rows || {})[st.out] || { steps: [], status: 'pending' };
+            const rows = { ...(l.rows || {}), [st.out]: { ...r0, steps: [...(r0.steps || []), st], status: 'running' } };
+            for (const o of outs) if (o !== st.out && rows[o] && rows[o].status === 'running') rows[o] = { ...rows[o], status: 'ok' };
             return { ...l, rows, current: { out: st.out, step: rows[st.out].steps.length, levelDbfs: st.levelDbfs, micDbfs: st.rmsDbfs } };
           });
-        } });
+        } catch (e) { uiCallbackFailed('onStep', e); } } });
     } catch (e) {
       res = { ok: false, code: e && e.code ? e.code : 'error', message: e && e.message ? e.message : String(e), channel: null, levelDbfs: null };
     } finally {

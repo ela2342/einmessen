@@ -6,6 +6,7 @@
 //       reconfirmed) — then the verify measurement with that ladder's handle;
 //   (4) after the sound: compareVerify per take (Python), stored with the take. Verify takes never enter the design.
 // No design/Pyodide work while anything plays. Live verify is refused by the engine ('verify-supervised-only', D-046).
+import { plannedPreambleS, runWindow, rearmFromProgress } from './run-window.js';   // BUG-108
 import { safetyCodeText } from './audio.js';   // D-056 (b) texts (ux-spec §5.6)
 import { levelAboveConfirmedText } from './ladder.js';
 /** The plain-number part of a VerifyComparison (what the take card shows). */
@@ -182,11 +183,15 @@ export function createVerifyService({ store, audio, getEngine, design, db, toast
       // (3b) the verify measurement with that ladder's handle
       setV((v) => ({ ...v, phase: 'playing' }));
       const tl = eng.timeline(plan);
+      // BUG-108: the backstop covers the engine's strictRamp preamble too (as in Measure)
+      const preS = plannedPreambleS(eng, { adapter: audio.adapter.raw, ladder: lad.handle, plan });
+      let rearmed = false;
       const mh = audio.beginExternal({ kind: 'measure', label: `Verify ${positionId} · ${names}`, outs: plan.channels.map((c) => c.out), levelDbfs: plan.levelDbfsRms,
-        durationS: tl.recFrames / plan.sampleRate, outputEndsS: 0.3 + tl.preroll / plan.sampleRate + tl.playFrames / plan.sampleRate }, () => myCtl.abort());
+        ...runWindow(tl, plan.sampleRate, preS) }, () => myCtl.abort());
       let m;
       try {
         m = await eng.runMeasurement({ adapter: audio.adapter.raw, client, plan, signal: myCtl.signal, ladder: lad.handle,
+          onProgress: (p) => { if (p && p.phase === 'playing' && !rearmed) { rearmed = true; const w = rearmFromProgress(p, tl, plan.sampleRate, preS); if (w && mh.active()) mh.extendTo(w.outputEndsS, w.durationS); } },
           meta: { sessionId: get().session.id, positionId, micCalId: get().session.setup.micCalId,
             verify: { designId, designFingerprint: variant?.inputsFingerprint || variant?.result?.designFingerprint || designId } } });
       } catch (e) {

@@ -1309,6 +1309,8 @@ Critical and high defects block DoD.
 
 **Ruling (team-lead):** `cal.js` is not clean: its silent fallback default mic gain (used when the header has none) is a default that assumes her equipment (the architect's ruling). After the morning worker-engine removes the silent default: no header gain means ask the user or refuse. The sim output label stays until the section 19.4 profile work and the owner's answer.
 
+**Noted (paused by the freeze):** the sim device labels show a rig-specific virtual-device name in product code (the BUG-079 class); for now the QE crops the README hero screenshot to hide it.
+
 ## BUG-080: Session telemetry silently switches off at the server's 32 MiB file cap (2026-12-24)
 
 **Severity:** medium
@@ -1418,6 +1420,7 @@ Critical and high defects block DoD.
 
 **Description:** The SPL display uses only the 1 kHz offset of the calibration, so the Z reading under-reads for broadband signals. REW reads about 4 dB above einmessen. The steady-pink LAeq check against REW is pending.
 
+**Update:** the 4 dB above is the state before the E-80 fix (BUG-101). After the fix the Z reading is still off, now in the other direction: see BUG-106.
 
 ## BUG-087: The calibration "Load" button is swallowed by Playwright's file-chooser interception (2026-12-24)
 
@@ -1612,7 +1615,7 @@ Critical and high defects block DoD.
 ## BUG-101: E-80 uses a nominal mic sensitivity that is 8.99 dB off from REW's convention, so every SPL reading is 8.99 dB low (2026-12-25)
 
 **Severity:** high (it affects every SPL figure)
-**Status:** open (the fix after the live session; the AE records E-80 as provisional until verified)
+**Status:** verified (live, on build 4ae5c87)
 **Found in:** `cal.js` (one constant) and engine-spec E-80
 **Affects:** US-015, US-028 (all dB SPL readings), BUG-086, BUG-099; D-052
 **Found by:** the AE's live diagnosis (via team-lead); it explains the owner's gap of einmessen 28.9 against REW 38.0 dB(A)
@@ -1627,6 +1630,12 @@ Critical and high defects block DoD.
 **AE spec (engine-spec v1.110 to v1.113):** S_nom -18 -> -26.99 dBFS (reproduces REW's convention exactly; sigma = +1 confirmed; her room now reads about 38 dB(A)). Verification: steady pink at about 70 dB, REW A-weighted Leq over 10 s against einmessen's LAeq over 10 s: |delta| <= 0.5 dB verified; a repeat 10 dB quieter within 0.3. Gain rule (v1.110): S_nom shifts 1:1 with the header AGain; AGain != 18 is display only; no AGain means no SPL unless the user enters the gain. BS-1 (v1.111): (b)_eff = min(-25 - tightening, dBFS(hard stop - 4)), about 91 dB SPL (-34.4 dBFS) for the room profile, tighten only. E-93 recheck (v1.113): the earlier "mic reads low" came from this constant error.
 
 **Acceptance (AE, 2026-12-25; sim/unit, no owner needed, before the next live session):** (a) for a UMIK header (synthetic Sens Factor, AGain 18) the derived dBFS-at-94 equals REW's formula (-30 + 3.0103 + Sens Factor) within 0.001 dB; (b) every SPL readout uses the same offset: the SLM (LAS/LAF/Leq/LCpeak), the RTA bands, the room-noise figure and the ladder's room dB(A); checked against one synthetic signal, all within 0.1 dB of each other. **Live verification (one owner step, 2 minutes):** steady pink (the REW generator or Main L) at about 70 dB; REW's SPL meter A-weighted Leq over 10 s against einmessen's LAeq over the same 10 s; |delta| <= 0.5 dB closes BUG-101 and sets splVerified; a repeat 10 dB quieter must agree within 0.3 dB; if a delta of about 3 dB remains, it is the REW dBFS convention: the AE adjusts by exactly 3.01 dB and re-checks.
+
+**Rule change (AE, E-80 v1.116/v1.117; replaces the gain rule of v1.110 "no AGain: no SPL unless the user enters the gain"):** no AGain in the header: assume 18 dB as REW does, with a visible note 'gain-assumed-18'; an unreadable AGain: 'unsupported-gain'; no sensitivity: 'no-sensitivity'. **Acceptance addition:** her real calibration file gives -28.3677 dBFS at 94 dB SPL, within 0.001 dB. Parked (proposal, not built): a mic-gain entry field on the calibration card (the engine keeps `MicCal.userGainDb` internally; no UI uses it).
+
+**Condition EF-2 (AD, R10): met on `0b2ab73`:** E-80 v1.116: a missing AGain assumes 18 dB with a visible note; her real calibration file gives -28.3677 dBFS at 94 dB SPL within 0.001 dB. BS-1 also on the final hash: the mic limit (b) only goes down, never above -25, survives arm, and is reset only while disarmed; the ladder-loud, mic-headroom and verify stops use `micRmsAbsDbfs`.
+
+**Verified live (owner, 2026-12-25, :8765, build 4ae5c87, mic only, no sound output; 4ae5c87 is main's hash):** "REW and einmessen measurements within a tenth of a dB. Differences in decay though." The levels agree with REW within 0.1 dB, inside the +/-0.5 dB acceptance; the decay difference is filed as BUG-103.
 
 ## BUG-102: The ladder freezes at the second program; errors are swallowed instead of surfaced with their real reason (2026-12-25)
 
@@ -1644,3 +1653,101 @@ Critical and high defects block DoD.
 **Proposed test (QE, awaiting the team-lead's go; nobody builds before it):** a `?audio=loopback` mode: the real WebAudio adapter with its output wired into an in-browser simulated room, and that room's output fed in as the mic. Nothing reaches a speaker, there is a test-only output identity, and the "Simulated room" banner shows. worker-engine builds it (AD review); the QE adds the e2e mode and the L to R freeze repro.
 
 **Loopback mode builder (team-lead):** worker-live builds the `?audio=loopback` mode, with worker-engine and the AD reviewing; the QE adds the e2e mode.
+
+**Conditions for the final hash of `lane/engine-fix` (AD, R10):** EF-1: a 'checks-stalled' stop latches (disarm) and re-arming is one click, but it does NOT end the session attestation; stops that can mean a chain change (watchdog, coherent onset or position, chain-changed, refusals) still clear it. EF-3: the early-stop (HOLD-1) hold ends with the programme, with no continuation after `early`, with a test. Low item (not blocking, `f9086fb`): a duplicate measurement-stream id in the worklet overwrites without closing the old port; close first if the id exists.
+
+## BUG-103: The SPL meter's time weighting decays differently from REW (2026-12-25)
+
+**Severity:** medium (the levels are correct; how the reading moves is not)
+**Status:** open (after BUG-102)
+**Found in:** the SLM time weighting (`src/engine/live/slm.js` and the E-80/SLM spec)
+**Affects:** US-010 / D-042 (the SPL meter), US-015; the owner compares the meter with REW
+**Found by:** the owner, live on :8765 (build 4ae5c87, mic only): "REW and einmessen measurements within a tenth of a dB. Differences in decay though."
+**Owner:** worker-engine (the test) and worker-ui (the display); the AE wrote the rule and the acceptance test (E-61b)
+
+**Description:** The SLM time weighting decays differently from REW. Likely cause, to be confirmed: Slow/Fast is not implemented as IEC 61672 exponential time weighting (tau = 1 s for Slow, 0.125 s for Fast), but as a window or block average, or with a different tau.
+
+**Acceptance test (AE):** a step response: after a tone-burst stop, the level falls at 4.34 dB/s for Slow and 34.7 dB/s for Fast.
+
+**Open question to the owner (asked by the team-lead):** whether einmessen decays faster or slower than REW, and whether Fast differs too; the answer will be added here.
+
+**First look by the AE (read-only, `src/engine/live/slm.js`; cc worker-engine):** the time weighting already matches IEC 61672: an exponential on the squared weighted signal, alpha = 1 - exp(-1/(tau*fs)), tau 0.125 s for Fast and 1 s for Slow, with no block average; that gives 4.34 and 34.7 dB/s by construction. So the visible decay difference most likely comes from the E-61a calibration-shape FIR (linear phase, about 0.35 s latency): einmessen's reading reacts later than REW's when a sound starts and stops, with the same slope but shifted. A second candidate: any UI-side smoothing or peak-hold on the readout; the AE found none in `services/live.js`, but worker-ui should confirm. **Rule and acceptance test: engine-spec E-61b (`lane/spec` commit 01fd6c0).** Slope test: a 1 kHz tone for 5 s, then silence; on the published readout the decay from -3 to -23 dB must be 4.34 +/- 0.2 dB/s (Slow) and 34.7 +/- 2 dB/s (Fast) (linear fit, R^2 >= 0.99); report the onset delay. Burst test: a 200 ms burst reads -7.4 +/- 1 dB (Slow) and -1.0 +/- 1 dB (Fast) relative to the steady level. Run both with the calibration-shape filter on and off. If the slope passes but she still sees a lag: the filter becomes minimum phase (about 20 ms latency; E-61a already allows that). **Her answer decides it:** if einmessen decays later with the same speed, it is the latency; if it decays at a different speed, it is the time weighting or UI smoothing.
+
+**Updated defect line (AE):** the engine time weighting is IEC-correct (exponential, tau 1 s and 0.125 s). The slower decay comes after it: most likely smoothing, easing or hold on the displayed number (worker-ui), else a second readout path. Rule and test in engine-spec E-61b: decay 4.34 +/- 0.2 dB/s (Slow) and 34.7 +/- 2 dB/s (Fast) on the displayed value, a 200 ms burst at -7.4 and -1.0 dB, with the calibration shape on and off. Owners: worker-engine (the test), worker-ui (the display). This revises the earlier first look, which put the most likely cause on the calibration-shape FIR latency.
+
+**Likely single cause found in the code (AE, `calshape.js`; spec E-61c, `lane/spec` `c4e1d6b`):** the calibration-shape FIR runs in 0.34 s blocks, so the SLM steps about every 0.34 s and lags about 0.5 s; that reads about 2 dB high during a Slow decay, i.e. it "decays slower". **Rule E-61c (also the owner's request that the readout update 5 times per second):** filter hop at most 0.1 s, readout at least 5 Hz, latency at most 0.3 s; it is not a UI throttle (the UI runs at 15 fps and the engine at 20 Hz). **Owner:** worker-engine, after BUG-102. All causes stay hypotheses until the comparison rig (see BUG-106) delivers.
+
+**Cause confirmed in simulation (audio-engineer; worker-design's SLM rig, lane/slm-rig `9686a8e`, reviewed and approved to run):** with the cal-shape filter on, einmessen's value steps every 0.34 s, lags 0.50 s and reads +2.1 dB high 0.5 s after a drop; Fast with G reads +17 dB at 0.5 s. The Slow slope itself is correct at 4.2 dB/s. With the filter off: 0.085 s steps, 0.08 s lag. A and Z levels match their definitions within 0.1 dB. So E-61c stands: worker-engine shortens the filter hop to 0.1 s or less, or goes minimum-phase, after BUG-102. Not yet verified on the rig live.
+
+## BUG-104: The Dashboard STATUS card still shows "Ladder (valid 30 min)": the deleted 30-minute ladder staleness is still in the code (2026-12-25)
+
+**Severity:** low
+**Status:** open (to be removed with worker-engine's queued timer removal)
+**Found in:** the Dashboard STATUS card text (preview build 18d728f, sim)
+**Affects:** US-020 / US-010; the owner's decision that the 10-minute and 30-minute timers go
+**Found by:** quality-engineer (screenshot `/tmp/qe-hero-18d728f/einmessen-dashboard.png`)
+**Owner:** worker-engine (the timer removal must also remove this text)
+
+**Description:** The owner deleted the ladder's 30-minute staleness; the Dashboard STATUS card still shows "Ladder (valid 30 min)", so the timer (or its text) is still in the code.
+
+## BUG-105: The dock spectrum says "No sound from the mic yet" while the LAS next to it shows a live level (2026-12-25)
+
+**Severity:** medium (two readings disagree on the same screen)
+**Status:** open
+**Found in:** the dock spectrum empty state versus the SLM, Design view at the end of S2 (preview build 18d728f, sim)
+**Affects:** US-002 (D-041/D-042 dock), US-021/US-022
+**Found by:** quality-engineer (screenshot `/tmp/qe-hero-18d728f/einmessen-design.png`)
+**Owner:** worker-ui
+
+**Description:** In the Design view the dock spectrum says "No sound from the mic yet. Open audio in Setup, or check that the mic is connected." while the LAS next to it shows a live 41.9 dB(A). The two disagree.
+
+## BUG-106: After the SPL fix the Z reading is about 6 dB too low (2026-12-25)
+
+**Severity:** medium (the dB(A) level agrees with REW; the Z reading does not)
+**Status:** open
+**Found in:** the SPL readout in Z weighting (engine live path, E-61/E-80; the cal-curve shape E-61a/E-61b)
+**Affects:** US-015, US-028, US-010 (the SPL meter, D-042); BUG-086 was the pre-fix state
+**Found by:** the owner, live on :8765, build 4ae5c87 (after the SPL fix): "Oh, and the Z reading is now 6dB too low."
+**Owner:** the AE (spec; it already has this as a new Z defect), then worker-engine
+
+**Description:** After the E-80 fix (BUG-101, verified live on 4ae5c87) the Z reading is about 6 dB too low against REW. BUG-086's "REW reads about 4 dB above" was the pre-fix state. The weighting of the 0.1 dB agreement in the live check was not stated by the owner.
+
+**Spec E-61d (AE, `lane/spec` `c4e1d6b`):** A matches, Z reads about 6 dB low against REW; the cause sits below about 100 Hz: our 10 Hz high-pass, the +/-12 dB calibration clamp, or the hold below the calibration file's range. Target: LZ equals REW within 0.5 dB. The variant is decided by worker-design's comparison rig (the AE sent worker-design the exact measurement list: rate, decay slopes and lags, Z variants against REW, a 1 Hz to 20 kHz spectrum; the AE reviews its final hash); the implementer comes after the rig data. All causes stay hypotheses until then.
+
+**Status (audio-engineer):** the sim rig shows A and Z match their definitions within 0.1 dB, so the -6 dB needs the live room data (energy below 20 Hz). The live rig run waits only for the AD's REW OK.
+
+## BUG-107: A STOP pressed between Start and beginExternal does not cancel the ladder start; the ladder plays afterwards (2026-12-25)
+
+**Severity:** medium (a safety-relevant STOP gap, in a short window)
+**Status:** fixed on main `b1420b5` (worker-ui, AD binding OK); verification pending: the owner-build gate rehearsal
+**Found in:** `src/ui/services/ladder.js`: `runOnce` awaits `getEngine` after Start; a STOP in that window is not seen
+**Affects:** US-001, US-002 (STOP must always work; D-051); related to BUG-102 (its join guard itself is fine)
+**Found by:** Advocatus Diaboli, on main `1538747` (sent to worker-ui, the owner, via the change manager)
+**Owner:** worker-ui
+
+**Description:** The BUG-102 join guard is fine. But a STOP pressed between Start and `beginExternal`, while `runOnce` awaits `getEngine`, does not cancel the start, so the ladder plays afterwards.
+
+**Fix:** a pending-abort hook before the first await, plus a test.
+
+**Scope (change manager, after the AD):** the live tree (`~/hacks/einmessen-live`, :8765) is at `4ae5c87` (moved by the team-lead at about 13:05 local for the owner's mic-only SPL measurement with the SPL fix), not `5eeccc8` as first written. The AD says the defect predates the BUG-102 guard, so `4ae5c87` is likely affected, and `5eeccc8` probably too. The owner knows and is not using the ladder on that build.
+
+## BUG-108: The UI's backstop timer ignores the strictRamp preamble, so a measurement is stopped about 40 s early with "Nothing was saved" (2026-12-25)
+
+**Severity:** high (under strictRamp, which is every agent arming and every arming without the at-rig box, a normal measurement cannot complete)
+**Status:** fixed on main `b1420b5` and `f35bd23` (the backstop cap) by worker-ui, AD binding OK; verification pending: the QE's realtime before/after and the owner-build gate rehearsal. `livetf.js:60` was checked by worker-ui: not affected
+**Found in:** `src/ui/services/measure.js` lines 272-273 (`beginExternal`), the same in `src/ui/services/verify.js` lines 185-186; the backstop itself is `src/ui/services/audio.js:371`
+**Affects:** US-001, US-002, US-012 (measurement and verify under strictRamp); the rehearsal gate
+**Found by:** the loopback rehearsal (log `/tmp/qe-loop-95c3628.log`), app `95c3628`; diagnosed read-only by the architect
+**Owner:** worker-ui (UI files); the same text went to worker-engine and the team-lead
+
+**Description:** The measurement does not fail to signal its end. The UI's backstop fires too early because it leaves out the strictRamp preamble. `beginExternal({ ..., outputEndsS: 0.3 + tl.preroll/fs + playS })` has no preamble, but the engine prepends one (`src/engine/measure.js:91` computes `preamble = plannedPreamble(...)`; `:102` captures `capFrames + preamble`). Under strictRamp (adapter.js:372, 443) the start is at a power sum of at most -50 dBFS, ramped at 0.6 dB/s (adapter.js:1016-1026, 97): for 3 outputs at -30 dBFS, Sprog = -25.2 dBFS, so startDb = -24.8 dB, a ramp of 41 s plus a 50 ms fade. The backstop (`audio.js:371`, wall clock, `outputEndsS + 2 s`) therefore fires about 40 s before the output really ends: `stopAll('backstop')`, "Output ran past its fixed duration ... Nothing was saved". An added offset: the D-056 chain-attestation pull (engine `measure.js:65`, for runs above -35 dBFS) and the UI's `useChainCheck` happen after `beginExternal` has started the backstop timer, so their latency also eats the margin. The ladder (`ladder.js` UI :207, totalS + 1) and the live TF already include their ramp.
+
+**Why the sim passes:** the sim runs at simspeed=20 in `rehearsal_page.py:22` (default 50, `sim.js:52`), while the backstop is in wall-clock milliseconds, so in sim the backstop is 20 times generous and can never catch this. The loopback clock itself is fine (the QE's clock probe ratio is 1.000).
+
+**Fix (worker-ui):** (a) `outputEndsS = 0.3 + preroll + plannedPreamble(...).preambleS + playS`, with the same call as `plannedDurationS` (also in `verify.js`), as the initial value; and, recommended (b), re-arm the backstop on the engine's first `phase: 'playing'` progress (it comes after the attestation pull and `play()`, carries `preambleS` and is reported at elapsedS 0): `handle.extendTo((totalS - elapsedS) + small margin)`, which removes the pull latency too.
+
+**Tests:** (1) a fast unit test: a UI measure-service test with a stub engine whose `plannedPreamble` returns 41 s and whose `runMeasurement` resolves after preamble + play on a fake clock; assert `stopAll('backstop')` is never called and a result card appears; minimal version: a spy on `beginExternal` asserting `outputEndsS >= preamble + 0.3 + preroll + playS`. (2) The real-adapter path: the sim adapter at speed 1, or the WebAudio loopback at 3 outputs at -30 dBFS under strictRamp (about 75 s; in the heavy rehearsal tier). (3) Test-gap note: any wall-clock timer in the UI is unchecked by sim runs at speed above 1; the rehearsal should run at least one measurement at simspeed=1, or the backstop should run on the adapter's frame clock.
+
+**Owner exposure (team-lead, per the architect):** keep high. The owner is only unaffected if she ticks "I'm at the rig" after a confirmed ladder (preamble 0). With strictRamp, the default, her measurement would hit it as well.
+
+**Independent confirmation (worker-live; the QE's loopback diagnostic `c1a24e6`):** the same root cause found separately: `src/ui/services/measure.js:273` sets the UI backstop (outputEndsS + 2 s, wall clock) from the plan timeline without the governor's ramp preamble, so the run is stopped about (preamble - 2 s) before its output ends; the same pattern is in `verify.js:186`; also check `livetf.js:60`. Repro: `/tmp/worker-live/measure-backstop-repro.test.js` (fails on main `101751f`: backstop 23.7 s, output end 31.7 s, preamble 8.0 s). Not a loopback artefact: the none-sink audio clock measured at 0.99989 times wall time.

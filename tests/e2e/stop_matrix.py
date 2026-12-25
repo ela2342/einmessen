@@ -108,12 +108,36 @@ def ensure(page, cfg):
         page.wait_for_timeout(80)
 
 
+def show_panel(page):
+    """US-022: the start controls of the level check / identify / room noise live in the control panel; with it folded (or
+    the drawer closed) unfold it for the click. ensure() folds it again before the next inspection."""
+    if PANEL:
+        page.evaluate("""async () => { const c = await import('/src/ui/context.js'); const w = innerWidth;
+            c.setUi(w < 1024 ? { panelOpen: true } : { panelCollapsed: false }); }""")
+        page.wait_for_timeout(250)
+
+
 def inspect(page, state, overlay, cfg, modal=False):
     probs = page.evaluate(OVERLAP_JS) + page.evaluate(EXTRA_JS, {"modal": modal, "notice": MIN_NOTICE})
     try:
         page.get_by_test_id("stop").click(trial=True, timeout=800)
     except Exception as e:
-        probs.append(f"STOP not clickable (actionability: {str(e).splitlines()[0][:80]})")
+        # 2026-12-25 diagnosis (tests/e2e/stop_diag.py): a lone 800 ms timeout under load/longtasks is not a covered STOP.
+        # Probe what is actually under STOP, retry once: covered / off-screen still FAILS; hit + retry ok → a note only.
+        hit = page.evaluate("""() => { const s = document.querySelector('[data-testid=stop]'); if (!s) return 'missing'; const r = s.getBoundingClientRect();
+            if (r.right > innerWidth || r.bottom > innerHeight || r.x < 0 || r.y < 0) return 'off-screen';
+            const pts = [[r.x + r.width / 2, r.y + r.height / 2], [r.x + 2, r.y + 2], [r.x + r.width - 2, r.y + r.height - 2]];
+            return pts.every(([x, y]) => document.elementFromPoint(x, y)?.closest('[data-testid=stop]')) ? 'stop' : 'covered'; }""")
+        retry_ok = False
+        if hit == "stop":
+            try:
+                page.get_by_test_id("stop").click(trial=True, timeout=2000); retry_ok = True
+            except Exception:
+                pass
+        if hit == "stop" and retry_ok:
+            NOTES.append(f"slow STOP actionability (passed on retry, STOP was the hit target): {state} / {overlay} / {cfg[0]}")
+        else:
+            probs.append(f"STOP not clickable ({hit}; actionability: {str(e).splitlines()[0][:80]})")
     results.append((state, overlay, cfg[0], probs))
     if probs:
         os.makedirs("tests/reports/e2e/stop-matrix", exist_ok=True)
@@ -310,6 +334,7 @@ def main():
 
         # level check (Setup, output 1)
         def start_level():
+            show_panel(page)
             lc = page.get_by_test_id("level-check-0"); lc.scroll_into_view_if_needed()
             wait_enabled(page, "level-check-0"); lc.click()
             page.wait_for_function("() => document.querySelector('[data-testid=output-status]')?.dataset.outputState === 'playing'", timeout=10000)
@@ -318,6 +343,7 @@ def main():
 
         # identify (1 s burst): the short config set
         def start_identify():
+            show_panel(page)
             idb = page.get_by_test_id("identify-0")
             if not idb.count() or not idb.is_visible():
                 sec = page.get_by_test_id("setup-channels")
@@ -340,6 +366,7 @@ def main():
 
         # room noise recording (silent, 10 s)
         def start_noise():
+            show_panel(page)
             if not page.get_by_test_id("record-noise").is_visible():
                 page.get_by_test_id("setup-noise").locator(".setup-toggle").click()
             wait_enabled(page, "record-noise"); page.get_by_test_id("record-noise").click()
@@ -421,6 +448,8 @@ def main():
             ensure(page, ("1440x900", 1440, 900, 100))
             if not live_alive():
                 start_live()
+            if not page.get_by_test_id("live-extend").count():         # owner 2026-12-25: no Extend any more
+                raise RuntimeError("no Extend control (retired)")
             wait_enabled(page, "live-extend", 30000)                   # E-70 RA-3: Extend only after A's ramp
             page.get_by_test_id("live-extend").click(); page.wait_for_timeout(400)
             sweep(page, "live TF after Extend", start_live, live_alive, SHORT_CONFIGS)

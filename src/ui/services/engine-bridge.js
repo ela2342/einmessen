@@ -67,7 +67,7 @@ export async function createEngineBridge(eng, kind, opts = {}) {
       };
     },
     meter: (cb) => a.meter(cb),
-    stopAll: () => a.stopAll(),
+    stopAll: (o) => (o ? a.stopAll(o) : a.stopAll()),   // AD EF-1: { keepSequence } passes through
     on: (ev, cb) => a.on(ev, cb),
     deviceKey: () => (a.deviceKey ? a.deviceKey() : null),
     /** IC-2/IC-4: the open output's identity { deviceId (the current sinkId), label } for confirmation bindings; null when closed. */
