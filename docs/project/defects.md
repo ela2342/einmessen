@@ -1730,6 +1730,8 @@ Critical and high defects block DoD.
 
 **The REW-like alternative, concrete (AE, from worker-design's fit on the rig snapshot; evidence once the script and report are committed):** REW's Z behaves like the full cal plus a 1st-order high-pass at about 2 Hz (median +0.02 dB against REW over 23 windows). So the alternative to keeping the IEC Z is an additional wide-band Z from about 2 Hz that matches REW; it is a feature, only on her request. The AE's recommendation is unchanged: keep the IEC Z.
 
+**Numbers from worker-design (via the AE; interim, 8.5 minutes of the owner's rig session, rig and einmessen code on main `333639a`, REW Z/Slow with its high-pass off; tools committed on `lane/slm-rig` `12a5f75`; the final report follows when she closes the tab; the rig-specific values stay out of the repo docs):** einmessen's dB(A) is correct within 0.1 dB of an independent IEC reference; einmessen's dB(Z) reads about 5 dB below REW's (median -5.0 dB over 10 s Leq windows). Fitted: REW's Z equals the full mic cal plus a 1st-order high-pass at 2.02 Hz (per 10 s window 1.5 to 2.4 Hz; the remaining difference only +-0.13 dB over 49 windows). This supersedes the earlier 23-window figure.
+
 ## BUG-107: A STOP pressed between Start and beginExternal does not cancel the ladder start; the ladder plays afterwards (2026-12-25)
 
 **Severity:** medium (a safety-relevant STOP gap, in a short window)
