@@ -37,6 +37,8 @@ Every failing test is named in the runner's summary (`failing tests:` with `file
 
 **Bundle changes that need the same test and review** (owner, 2026-12-25: "Three small changes, each carrying the load of a heavy test. You could as well ship all of that in one change set."): changes by the same owner to the same files that need the same heavy test and the same review are bundled into one change set (one test run, one review, one landing), not landed one by one. Small changes that each force a heavy run are the cost this rule removes; a change that needs a different review (for example a safety-touching one) can still be reviewed in the same bundle, but the review covers the final bundle hash once.
 
+**Touched-test set for engine files** (worker-live and team lead, 2026-12-25; main CI went red on run 51811958507): a new or moved file under `src/engine` adds `tests/unit/engine/rpc.test.js` to the touched-test set, because it imports every `src/engine` and `src/contracts` module in Node. The case: `loopback-noise-worklet.js` had a top-level `AudioWorkletProcessor`, which does not exist in Node, and broke that import; the fix is on `lane/loopback` `3938e94`. A worklet file must register its processor only inside the worklet scope.
+
 ### 1.1 Pyodide feasibility (decision of this plan)
 
 - **Pyodide in Node (npm package `pyodide`) is rejected.** It needs `npm install` (we have no npm workflow) and downloads
