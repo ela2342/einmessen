@@ -61,3 +61,12 @@ quiet machine (load 6–10). Owner: "So we are back at simple bugs in a one hour
 only the timing-critical part may hold all slots, and only briefly. A freeze covers code landings only; docs-only lanes
 keep landing, because they carry over to the build.
 
+## L-P23: rig data leaves the code into the app, not into a side channel (2026-12-25)
+When D-068 removed her chain constants from the code, the team lead moved them into a hand-edited file,
+`local/output-profiles.json`, because an older agent rule said a chain gain may not be entered from inside einmessen.
+worker-engine built the file reader and matching, the UX and worker-ui wrote texts for it, and the owner then asked why
+the file existed at all. Owner: "One more irresponsible detour." **Rule:** setup data a user knows about her own rig is
+entered in the app, like every other setup value, unless she asks otherwise. An agent-safety rule ("agents never enter
+X") is enforced in the harness, never by taking the input away from her. Before inventing a new mechanism (a file, a
+flag, a mode), ask: would a normal user of this tool expect it? If not, it is a proposal to her, not a build.
+

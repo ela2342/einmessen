@@ -1311,7 +1311,7 @@ Critical and high defects block DoD.
 
 **Noted (paused by the freeze):** the sim device labels show a rig-specific virtual-device name in product code (the BUG-079 class); for now the QE crops the README hero screenshot to hide it.
 
-**Decision D-068 (2026-12-25, with BUG-112):** her chain constants (the reference fingerprint, the per-output gains and the attestation URL in the strict policy) move out of the code into local profile data, keyed by outputKey; they apply only when the opened device matches the outputKey stored with them, otherwise the 'unknown device' path applies (SG-6, start at most -50 dBFS, the black-box cap, strictRamp, the watchdog). The sim and mock device labels become neutral. Owner of the change: worker-engine, after engine-fix lands.
+**Decision D-068 (2026-12-25, with BUG-112):** her chain constants (the reference fingerprint, the per-output gains and the attestation URL in the strict policy) move out of the code; **decided by the owner (2026-12-25): the chain gain is an optional per-output field in Setup, stored with the topology, and there is no local profile file**; an output without that field takes the 'unknown device' path (SG-6, start at most -50 dBFS, the black-box cap, strictRamp, the watchdog). The sim and mock device labels become neutral. Owner of the change: worker-engine, after engine-fix lands.
 
 ## BUG-080: Session telemetry silently switches off at the server's 32 MiB file cap (2026-12-24)
 
@@ -1823,7 +1823,7 @@ Critical and high defects block DoD.
 
 **Diagnosis (architect, read-only, on main `473cecf` and her live tree `4ae5c87`, same engine code):** `STRICT_POLICY` in `src/engine/io/safety-policy.js` hard-codes her rig: `:60` outputLabelPatterns (a fixed virtual-device label), `:61` requiredMaxChannelCount 16, `:58` channels [0, 1, 2], `:65` sampleRates [48000], `:83` a mic deny pattern for the same device name, `:72-80` her chain fingerprint, per-output gains and the attestation URL. Enforced at: `webaudio.js:144` (`open()` refuses 'output-not-allowed', which is what she sees); `webaudio.js:149-154` (the rate and the 16-channel check); `adapter.js:906-908` (the governor check); `adapter.js:410-417` `allowedOutputs()` (every output shown disabled, then `speakers.js:88`). The Setup dropdown (`setup.js:147-149`) lists every device, but opening any other one fails. The test doubles encode it too (`sim.js:56/58`, `mock-adapter.js:10/28/38`).
 
-**Fix direction (architect, for worker-engine):** drop the label and 16-channel lock and the fixed channels and rates from the policy. An unknown device then goes through the already-designed path: unknown chain gain gives SG-6 / start at most -50 dBFS, plus the ladder first, the black-box cap of -35, strictRamp and the watchdog. Her chain constants apply only when the open device matches the outputKey stored with them in her local profile data, and they move out of the code (BUG-079). Sim and mock get neutral labels. QE: tests asserting 'output-not-allowed' or 'channel-count' change. This reverses D-026 (the exact BlackHole label), so a decision is needed; it is a safety-policy change (the AD reviews the final hash, R10).
+**Fix direction (architect, for worker-engine):** drop the label and 16-channel lock and the fixed channels and rates from the policy. An unknown device then goes through the already-designed path: unknown chain gain gives SG-6 / start at most -50 dBFS, plus the ladder first, the black-box cap of -35, strictRamp and the watchdog. Her chain constants leave the code (BUG-079): **decided by the owner (2026-12-25, "Exactly. Drop that file."):** the chain gain becomes an optional per-output field in Setup, Speakers and routing, stored with the topology; there is no local profile file. Sim and mock get neutral labels. QE: tests asserting 'output-not-allowed' or 'channel-count' change. This reverses D-026 (the exact BlackHole label), so a decision is needed; it is a safety-policy change (the AD reviews the final hash, R10).
 
 **Added (owner, 2026-12-25, via team-lead):** she is blocked from choosing her laptop's built-in speakers "because it is the default". The "no default device" rule (D-011) wrongly refuses an explicitly chosen OS-default device; its intent was "no silent fallback", not "never the default". In BUG-112's scope for worker-engine: the OS default device may be chosen like any other; only a silent fallback (opening a different device than the chosen one) is refused. D-068 is corrected accordingly. Test: choosing the default device explicitly opens it, and the opened sinkId equals the chosen one.
 
@@ -1870,6 +1870,8 @@ Critical and high defects block DoD.
 
 **Tests:** the loopback ladder rehearsal (S1) passes on the fixed hash, with the capture-gap statistics in the log.
 
+**Update (team lead):** not reproduced in 2 runs; likely the same long tasks as BUG-116 (a late-registered capture); confirmed once the harness logs the gap reason.
+
 ## BUG-116: In the loopback S2 run, position P1 was stopped by gate-heartbeat-missed; the sim runs show main-thread tasks of 232 and 237 ms at the measurement start (BUG-095 class) (2026-12-25)
 
 **Severity:** high (a measurement is stopped by the heartbeat watchdog in the sim at load 8 to 11; gate before the next owner build; same class as BUG-095)
@@ -1884,3 +1886,5 @@ Critical and high defects block DoD.
 **Expected:** no main-thread task above the heartbeat limit at the measurement start; the position watch's work is split into slices or moved off the main thread (BUG-095's remedy), and the gate runs at a load where the real page would be fine.
 
 **Tests:** the S2 sim rehearsal passes on the fixed hash with the longest main-thread task below the limit; a unit test of the slicing; the long-task log in the gate report.
+
+**Cause named (worker-live's CPU profile on main `0b70554`, under normal load; via team-lead):** `SafetyGovernor.check` (`adapter.js:933`) inside `play()` (`webaudio.js:329`) does a synchronous full-buffer ramp plus peak/RMS scan: 244 ms at the measurement start and 120 to 158 ms per ladder step. It is a live risk, not only a gate artefact. **Fix (worker-engine, in its one change set):** the check stays complete; only where and when it runs changes (target: no main-thread task of 150 ms or more).
