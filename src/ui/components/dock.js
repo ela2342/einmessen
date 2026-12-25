@@ -55,6 +55,7 @@ function contextFor(st) {
 }
 
 const SPL_DEFAULT = { weighting: 'A', time: 'S' };
+const W_NEXT = Object.freeze({ A: 'C', C: 'Z', Z: 'A' });   // BUG-100: the strip's unit button cycles the weighting
 
 /** BUG-021: the mic meters (Setup, Measure, run monitor) read the same live pipeline as the dock. */
 const liveMeterListeners = new Set();
@@ -95,6 +96,7 @@ function SplBlock({ live, size }) {
   const L = { ...splLabels(spl), leq30: `L${spl.weighting || 'A'}eq,30 min` };
   const unit = L.unit;
   const setSpl = (x) => { const v = { ...spl, ...x }; setUi({ spl: v }); services.db && services.db.setSetting('spl', v); };
+  const wNow = spl.weighting || 'A', tNow = spl.time || 'S';   // BUG-100: the visible choice
   const verified = useStore((s) => (s.micCal && s.session && s.micCal.id === s.session.setup.micCalId ? s.micCal.splVerified || null : null));
   const splTexts = useSplTexts();
   const read = (sl) => splReading(slm, sl, { weighting: spl.weighting || 'A', verified });
@@ -122,7 +124,15 @@ function SplBlock({ live, size }) {
       ${run ? html`<span class="run-badge">${run}</span>` : null}</div>
     <button type="button" class="spl-big num" data-tip="ctl.spl-slot" data-tip-value=${big !== null && big !== undefined ? `${num(big, 2)} ${R.unit}${R.spl && Number.isFinite(R.dbfs) ? ` (${num(R.dbfs, 1)} ${R.dbfsUnit})` : ''}` : 'no value yet'}
       onClick=${() => setSlot(slots[(slots.indexOf(slot) + 1) % slots.length])} data-testid="spl-big">${open && big !== null && big !== undefined ? num(big, 1) : '—'}</button>
-    <button type="button" class="spl-unit" data-tip="ctl.spl-unit" aria-expanded=${menu} onClick=${() => setMenu(!menu)} data-testid="spl-unit"><${UnitParts} spl=${spl} reading=${R} /></button>
+    ${size === 'strip'
+      // BUG-100 (ux-spec v1.139): no room in the strip: the unit line is the button and cycles the weighting A → C → Z
+      ? html`<button type="button" class="spl-unit" data-tip="term.weighting" data-tip-value=${`Weighting ${wNow}: click for ${W_NEXT[wNow]} (cycles A → C → Z)`}
+          onClick=${() => setSpl({ weighting: W_NEXT[wNow] })} data-testid="spl-unit"><${UnitParts} spl=${spl} reading=${R} /></button>`
+      : html`<button type="button" class="spl-unit" data-tip="ctl.spl-unit" aria-expanded=${menu} onClick=${() => setMenu(!menu)} data-testid="spl-unit"><${UnitParts} spl=${spl} reading=${R} /></button>
+        <div class="spl-choices small" data-testid="spl-choices">
+          <div class="segmented" role="group" aria-label="Frequency weighting">${['A', 'C', 'Z'].map((w) => html`<button type="button" key=${w} aria-pressed=${wNow === w} data-tip="term.weighting" data-testid=${`spl-weighting-${w}`} onClick=${() => setSpl({ weighting: w })}>${w}</button>`)}</div>
+          <div class="segmented" role="group" aria-label="Time weighting">${[['S', 'Slow'], ['F', 'Fast']].map(([t, l]) => html`<button type="button" key=${t} aria-pressed=${tNow === t} data-tip="term.time-weighting" data-testid=${`spl-time-${t}`} onClick=${() => setSpl({ time: t })}>${l}</button>`)}</div>
+        </div>`}
     ${R.spl ? html`<div class="spl-cal small" data-testid="spl-cal" data-state=${R.badge.state}>
       <span class=${R.badge.state === 'verified' ? 'ok' : 'dim'} data-tip=${R.badge.tip} tabindex="0" data-testid="spl-badge">${R.badge.text}</span>
       ${open && Number.isFinite(R.dbfs) ? html`<span class="dim num" data-tip="term.dbfs-rms" tabindex="0" data-testid="spl-dbfs"> · ${num(R.dbfs, 1)} ${R.dbfsUnit}</span>` : null}
@@ -130,9 +140,7 @@ function SplBlock({ live, size }) {
         <${Button} kind="quiet small" tip="ctl.spl-verify" testid="spl-calibrate-open" onClick=${() => setUi({ dialog: { kind: 'spl-verify', method: 'calibrator' } })}>Calibrate…</${Button}>` : null}
     </div>` : null}
     ${slm && slm.splWarnings && slm.splWarnings.length ? html`<div class="spl-warn small warn" data-testid="spl-warnings">${splWarningLines(slm.splWarnings, splTexts).map((t) => html`<div key=${t} data-tip="term.spl-estimate" tabindex="0">! ${t}</div>`)}</div>` : null}
-    ${menu ? html`<div class="spl-menu small" role="group" aria-label="SPL weighting and time">
-      <div class="segmented" role="group" aria-label="Frequency weighting">${['A', 'C', 'Z'].map((w) => html`<button type="button" aria-pressed=${spl.weighting === w} data-tip="term.weighting" onClick=${() => setSpl({ weighting: w })}>${w}</button>`)}</div>
-      <div class="segmented" role="group" aria-label="Time weighting">${[['F', 'Fast'], ['S', 'Slow']].map(([t, l]) => html`<button type="button" aria-pressed=${spl.time === t} data-tip="term.time-weighting" onClick=${() => setSpl({ time: t })}>${l}</button>`)}</div>
+    ${menu && size !== 'strip' ? html`<div class="spl-menu small" role="group" aria-label="SPL preset">
       <div class="segmented" role="group" aria-label="Preset"><span class="dim">Preset:</span>${[[false, 'none'], [true, 'DIN 15905-5']].map(([on, l]) => html`<button type="button" aria-pressed=${din === on} data-tip="ctl.din-15905" data-testid=${on ? 'spl-preset-din' : 'spl-preset-none'} onClick=${() => setPreset(on)}>${l}</button>`)}</div>
     </div>` : null}
     ${din && size !== 'strip' ? html`<div class="spl-din small" data-testid="spl-din">
