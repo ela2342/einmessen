@@ -624,3 +624,13 @@ Next: the QE writes the approval note (which changes the file, so the sha is rec
 - **Scope:** per rule and per session. It ends at reload or at a session change, and is never remembered silently.
 - **Agents never override:** the same rule as for the at-rig, attestation and safety statements (CLAUDE.md).
 **Process:** the architect designs the override mechanism with the UX (texts, visuals) and the AD (which rules, how scoped, how logged). The AD may name specific risks for the owner to decide on, but the principle stands. Not on the path of today's rerun.
+
+## D-065: The default setup is no speaker setup: pure room correction of a black-box PA (2026-12-24)
+**Decision (owner, verbatim):** "Default setup is no speaker setup - pure room correction on a black box PA."
+**Consequences:**
+- **Without a speaker topology,** einmessen does not refuse ('topology-required' is replaced). Each output channel is treated as one black-box full-range channel: measured, corrected cut-only for the room, with no crossover, sub-alignment or driver-protection assumptions beyond what the measurement shows.
+- **Correction bands** come from the measured response of each channel (F-81c on an open edge), never from presets.
+- **A speaker topology is optional extra knowledge** (crossover, sub alignment, per-driver protection) that enables more, never a prerequisite.
+- **Safety still applies to black-box outputs:** cap, ramp, ladder, watchdog. Without protection data only the cap applies (SAFE-2 refuses nothing that it doesn't know).
+**Process:** the architect, AE and worker-design adapt BUG-081 (no 'topology-required' refusal; a black-box default), worker-ui adapts the Setup flow (topology optional, off by default), and the UX texts follow.
+**Addendum (owner, same day), the black-box cap:** the AD (§92) required a cap of ≤ −35 dBFS for outputs without a speaker description (BB-1) plus an HF-only ladder check (BB-2, E-97). Asked whether to keep the cap, the owner answered: "Can I defer to the decision that EVERYTHING needs to be overridable?" So BB-1 and BB-2 are the default, and both are overridable per D-064 (arch §16.2: 'black-box-cap' raise-to ≤ −20 dBFS, beyond only with the level-cap override). The per-output "full-range" confirmation is not built. Stories: US-025, US-018.

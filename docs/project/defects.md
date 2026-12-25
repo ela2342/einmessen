@@ -1533,6 +1533,8 @@ Critical and high defects block DoD.
 
 **Related:** BUG-073, whose named candidates included this same test (`interim.test.js:124`, "BUG-016"); this is a recurrence. Fix direction as for BUG-034, BUG-066 and BUG-073: make the assertion independent of machine load (count chunks and virtual time, not wall-clock), or establish that the run really is slow.
 
+**Recurrence (change manager, 2026-12-25):** in the commit of the docs (`1f4ff5f`) the unit tier failed 760/1 on the first run, on this test, at a load average of 15; the rerun was 761/0.
+
 ## BUG-095: The S2 position watch costs about 17 ms of main thread per channel every 0.5 s during a measurement (2026-12-25)
 
 **Severity:** low to medium (a performance item; harmless at 1x on the owner's Mac)

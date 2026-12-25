@@ -2232,3 +2232,235 @@ Recorded. Owner notes, not blockers, to be checked with item (1):
   - Measurements at ≤ the confirmed level keep ≥ 6 dB of headroom below (b).
   - Room events during the measurement can still trip the tightened (b). That costs availability only, as intended.
   - **Spec side closed.** It still needs the code review when worker-engine delivers.
+
+## §87 Process change (PM, the owner's "24 hours to M6", target 2026-12-25 ≈ 17:30 UTC)
+- **AD scope from now on:** only changes touching speaker or hearing protection (governor, gate, watchdog, policy, attestation, levels), on demand. Design, UI and docs go through the CM with tiers green and no AD loop.
+- **S1 priority:** the E-93 amendment code (MP-2 tightening incl. v1.90 unconditional + mic-headroom, BR-4) and the one-attestation handover (§85 N1–N4).
+- **S2/S3, safety-touching items to expect:**
+  - the joint step and multi-position runs: per-position re-ladder? Does the attestation scope cover position changes?
+  - the full D-063 SPL target and venue profiles (§79 conditions 1–4 apply).
+- **Standing review checklist:** R1–R9, W1–W7, EE-1, MP-2, BR-4, §85 N3.
+
+## §88 E-94/E-95 ⚑ review (engine-spec v1.91)
+- **JS-1 (condition):** the joint ramp starts "from their confirmed levels − 10·log10 n". That is a start far above the strictRamp floor: confirmed −25, n = 3 → −29.8 per channel, while the governor allows −50 − 10·log10 n (RA-7). "RA-1/RA-7 unchanged" contradicts it. **The governor's `#allowedStartDb` stays authoritative:** under strictRamp the joint step ramps from the floor (−50 − 10·log10 n); no joint exemption. If a faster joint start is wanted, that needs its own decision plus AD review (it loosens D-050).
+- **Joint mic headroom** on the broadband sum, lowering every channel equally: OK (it only lowers). **(c) on the power sum:** OK, unchanged.
+- **Position check:**
+  - **Closer positions** (louder at the mic): fail-safe. (c) trips at +10, the tightened (b) earlier, and `+6 dB` gives info. Measurement programs still ramp from −50 (D-050), so (c) trips *during* the ramp, before full level. **So one ladder per session is enough for closer positions** (availability cost only).
+  - **PC-1 (condition, the real hole): *farther or quieter* positions.** The (c) expectation comes from the ladder position. At a position Y dB quieter, a fault must exceed expected + 10 + Y. With 'position-quieter' (< −10) that is ≥ +20 dB, so (c) is effectively weakened by Y.
+  - **Fix:** after the 2 s position check (Z-gated), set the (c) expectation to **min(the ladder-scaled one, the measured coherent level at this position + the reverb share)**, i.e. **tighten only, never raise**. If Z is too low for the check, keep the ladder expectation and set info 'position-unverified'.
+  - The 10-min attestation window (§85) may expire across several positions. Then a re-attest is needed, which is fine and intended.
+- **E-95 hearing:**
+  - the total power sum + 3 dB, the provisional −4 / verified −1, and louder profiles gated by §15.8 conditions 1–4 and R-1/R-2: **OK**;
+  - the absolute 115 dB SPL is a product hearing constant, not a rig value (R9 ✓).
+  - **Owner questions:**
+    - **HQ-1, dose:** 100 dB(A) ≈ 15 min/day, 105 ≈ 4.7 min and 110 ≈ 1.5 min (NIOSH). Hall/large measurement runs (minutes per position, times positions) can exceed the daily dose for people in the room. Show a cumulative session dose for profiles above room, and stop or warn at 100 %?
+    - **HQ-2:** the mic SPL ≠ the SPL at a person standing near a speaker (which can be ≫). Should the hearing notice say so?
+- **AE v1.93:**
+  - JS-1 accepted: the joint start follows the governor's allowed start.
+  - PC-1 accepted: (c) is lowered by max(0, Y − e(Z)), tighten only, with the p95 floor kept and low Z → 'position-unverified'.
+  - **Spec closed**; the code review follows on delivery.
+  - HQ-1 (a session dose above 'room': warning at 50 %, no new program at 100 % without a D-064 override) and HQ-2 (the distance note) are the AE's recommendations. **The AD agrees.** They are owner decisions.
+
+## §89 Architecture §15.9 input-only swap (mic-vs-mic R → D → R, arming kept)
+- **(1) Is the re-baselined watchdog enough?** Not by itself.
+  - **The problem:** a re-baseline from D's own pre-capture and first coherent readings **absorbs any chain change made during or around the swap**, e.g. a REAPER touch while silent. It becomes D's baseline, so (c) is blind to it for the whole D take.
+  - **Why it's indistinguishable:** a chain change and D's unknown sensitivity look the same in D's first readings (one equation, two unknowns).
+  - **Bounds:** the electrical exposure is identical to R1's (same levels, cap, SAFE-2), so the residual is the HZ-1 class, bounded electrically for the D take's duration. Acceptable with:
+    - **MS-1 (mandatory post-hoc):** R2 must match R1 per channel on the coherent level (±(1 dB + e(Z))). Otherwise the whole sequence gets 'chain-changed-during-run', and D's data is discarded, never used.
+    - **MS-2 (D's absolute limits, tighten only):** from D's early coherent readings against R1 at the same electrical level, k = C_D − C_R1.
+      - If k < 0 (D reads lower): (a)/(b) and the (c) expectation for D shift down by |k|, which is SPL-constant.
+      - If k > 0: keep R's dBFS thresholds (possible false trips only). **Never loosen by k**, because a chain that got louder would show up as k > 0 and would otherwise be masked.
+      - Without enough Z for k: the unconditional MP-2 tightening (15 dB) for D.
+- **(2) WD-2 on swap: yes, re-run in full:** explicit, ≠ output device, not a loopback, ambient ≥ −110, deviceId verified, raw input (SP-6 flags false). Plus (d) mic-silent/lost, active from the first quantum of D.
+- **(3) More:**
+  - **MS-3:** `swapInput` is **engine-bound** to a mic-vs-mic sequence handle (branded, like the ladder handles). It is never a general API; otherwise "keep arming on input change" becomes a general bypass of "a device change disarms". Calls outside the sequence → refuse and disarm.
+  - **MS-4:** the swap happens only while silent: nothing scheduled, no continuation pending.
+  - **MS-5:** the replay handle uses the exact R1 levels per channel with no rise, and is single-use per take (D, R2). The trims can only lower.
+  - **MS-6:** the sequence attestation (§85) covers R1–D–R2 inside the 10 min, or a re-attest. Any stop code clears it (N3).
+  - **MS-7:** R9 holds: nothing rig-specific (mic models come from profiles).
+
+## §90 S1 gate review: seq.diff, goal.diff, hp100.diff
+- **seq.diff (US-020, one scoped sequence attestation): OK** against §85 N1–N4.
+  - **Scope:** it is bound to the outputs set (policy channels only), the deviceKey and the armed identity (an input change → device-changed). It covers only kind pink / pink-set / plan, never preview or live-TF, and is not consumed per start.
+  - **Clearing:** STOP/disarm (clearChainAttestation), every refusal (`fail`), a topology change, other outputs, expiry (10 min), ladder failure (`ladder-${code}`), 'gain-changed', and any measurement not 'ok'.
+  - **Display:** `sequenceAttestation` with the remaining time (N4).
+  - `endSequenceAttestation` is public, but it can only *clear*. Fine.
+  - Not bound to a specific ladder handle (my N3 suggestion). That is acceptable, because every failure clears it.
+- **goal.diff (E-93 stops + the mic check): OK with one condition.**
+  - **MP-2 ✓:**
+    - (a)/(b) are tightened by min(d, 15), and by 15 unconditionally without the unit's hiss value (v1.90);
+    - it only goes up (`Math.max`), lives in the governor (`#micTightenDb`), and is posted to the gate on every play before the expectation;
+    - the ladder's own hard stops (−10 peak / −25 RMS) are tightened too;
+    - relative mode applies unless d is known and fine.
+  - The LS stops (target, hearing, coherent margin, mic-headroom) only trigger the early stop/hold ✓. R9 ✓: the hiss is from the local `micCal` profile.
+  - **RT-1 (medium, the condition):** `governor.resetMicTightening()` is a **public** method, documented "adapters only". Any page code calling it mid-session sets the tightening back to 0, and the next play posts `tighten 0` to the gate. That is a silent loosening of MP-2 by up to 15 dB.
+    - **Fix:** either make it effective only when no audio session is open (refuse while open or armed), or move it to the adapter-internal path (a symbol or closure-provided capability).
+    - Plus a QE static check: only `io/webaudio.js` and `io/sim.js` reference it.
+  - **BR-4 / block robustness:** not in this diff (item 3 deferred), so nothing to review. The rehearsal fault "+12 dB during the measurement → 'ok'" follows from that.
+- **hp100.diff (BUG-082):** analysis only (the drift band from hpHz/1.5). Not a protection change, so outside AD scope. It looks right.
+- **Team-lead's call on "+12 dB during the measurement" as an S2 gate: accepted.** The condition is that S1 stays at ≤ −30 dBFS planned. That is engine-enforced through the ladder top (min(planned + trim, cap)) plus 'level-above-confirmed'. If the owner raises the planned level to −20 in S1, +12 dB is ≈ 7 W into the tops, undetected (owner note).
+
+## §91 E-94 v1.94 ⚑ (+12 dB step inside the measurement's strictRamp)
+- **(1) A coherent real-time 'position-much-louder' stop** (> +10 dB, within 2 s of reaching the level): **OK for S1.** The S1 level is ≤ −30 planned, so a +12 dB step is ≈ 0.7 W on the tops. The stop must go through the normal stop path (rampDown/STOP, latched, the sequence attestation cleared), not only set a flag.
+- **PS-1 (condition for S2/S3, when levels can reach the −20 cap):**
+  - **The gap:** the check starts only *after* the level is reached. A step early in the ≈ 50 s ramp (−50 → −20) then plays at rising power, up to ≈ 7 W at the top, for the rest of the ramp plus 2 s.
+  - **Fix:** run the same coherent comparison **during the ramp**, against the expectation scaled to the ramp envelope (like the ladder's streaming checks, the E-70e onset/slope with the e(Z) tolerance). Stop when it exceeds +10 dB.
+- **(2) Post-hoc 'chain-changed-since-ladder'** with the ladder's own matched filter, T = 3 + e + e at the MLP and 10 dB elsewhere → invalid plus the attestation ended: **OK.**
+- **Known limit, +6…+10 dB at a non-MLP position:** accepted. It is bounded below Pe_max: +10 dB at −20 ≈ 4.5 W < 7 W on the tops.
+- **§91 accepted (AE v1.95):** 'position-much-louder' uses the latched stop path with the attestation cleared. PS-1: a coherent comparison during the measurement ramp (envelope-scaled, Z ≥ Z_slope, stop above +10 + e(Z)), with no judgement while absent. A step while still absent is judged at the first present check against the scaled expectation, and measurement (c) (broadband) stays active throughout, so there is no gap. **Spec closed**; the code review comes on delivery (PS-1 before S2/S3).
+
+## §92 Architecture §3.1 / D-065: arming without a speaker description (black-box topology)
+- **Routing intent of BUG-033 kept:** unselected outputs are refused, and an empty selection can't arm.
+- **Protection intent not kept:**
+  - with required HP 0 and SAFE-2 n/a, full-band pink can reach the −20 cap into an undeclared tweeter or 7 W top;
+  - the ladder's identity rule for "full" (D ≤ +15) checks only for *too much bass*, so a tweeter passes.
+- **Condition:**
+  - **BB-1:** black-box outputs are capped at ≤ −35 dBFS (the unattested region) until a speaker description exists;
+  - **BB-2:** the ladder gets an HF-only check (a tweeter-like response, e.g. C(1–4 kHz) − C(40–120 Hz) above an AE threshold *and* no presence in the low band) → `unexpected-speaker`.
+  Thresholds per the AE.
+- **RT-1 closed (/tmp/em/rt1.diff):**
+  - `resetMicTightening()` is a no-op while armed, with a discriminating test and a static check limiting callers to the adapters/sim.
+  - Disarmed-but-open is covered by the static check. After a trip-disarm the ladder handle is stale, so a new ladder means a new mic check, which tightens again.
+  - **S1 is green** per §90.
+
+## §93 worker-ui: the ladder service passes the session micCal (ladder.js run())
+**OK.** It passes the cal only when its id === `session.setup.micCalId` (the dock/Analyze rule). Effects:
+- with a cal but without `selfNoiseHfDbfs`, d is unknown, so the unconditional 15 dB tightening and relative mode stay (calOk needs d);
+- with a cal carrying the unit's hiss value, MP-2 works as specified, so tightening is relaxed only when the hiss test says the mic reads correctly;
+- the hearing max and target cap come from the engine. Nothing loosens without the unit hiss value.
+- **Residual (low):** a hiss value from another unit's profile would mis-set d. It is bound to the session's cal id, so that is acceptable.
+
+## §94 worker-ui lane/ui: the D-063 loudness UI (targetSplDb), reviewed in ~/hacks/einmessen-wt/ui
+**OK.**
+- `targetSplDb` can only make the ladder stop *earlier* (LS-1). The engine caps it at its own hearing max (85/81), and the target is honoured only when the engine's *own* mic check gives calOk (d known and not low). So a UI mode mismatch is harmless. For example, before the first ladder `micCheck` is null and the UI shows SPL mode, but the engine stays relative without the hiss value.
+- The rise is still bounded by the planned "Highest digital level", the cap, SAFE-2 and E-14b.
+- Hall and Large are disabled with a reason (§79) ✓. There is no URL or settings path ✓. R9 ✓: 75/85/95/105/110 are product defaults.
+- **The "Highest digital level" default, −45 vs the UX's −35:** both stay in the unattested region (≤ −35, no chain attestation needed). −45 is stricter, so its only cost is margin. It is an AE/owner choice, with no safety objection either way.
+- **Low:** the Room text says "stops at 95", while today's engine stops at the hearing max 85 (81 provisional) plus 3 dB coherent. The engine is stricter, so it is safe, but the text should match the engine (UX).
+- **Addendum, LEVEL_DEFAULT −45 → −35 (AE ruling, ux-spec v1.113): OK.**
+  - −35 is exactly the attestation boundary (attestation only *above* −35 + 1e-9), so the default needs no attestation.
+  - The ladder still starts at −50 and ramps at 0.6 dB/s.
+  - The reload clamp min(stored, −35, cap) means a stored louder level never comes back silently.
+
+## §95 FYI: e26b.diff (the pairSlip band from channel 0's hpHz/1.5), analysis only
+Outside AD scope (no output path). One method note for the AE, not a safety item: the band follows **channel 0's** HP only. In a multi-channel plan where another channel has a higher HP than channel 0, that channel's stop band would still be inside the slip correlation. Taking max(hpHz)/1.5 over the channels in the pair might be more robust.
+
+## §96 worker-ui: meta.atLadderPosition = position.isMlp (lane/ui)
+**OK for safety:** it only tightens (3 dB + e(Z) instead of 10 dB), and the engine's default stays 10.
+- **Low (correctness, AE/worker-engine):** "is the MLP" ≠ "the ladder ran here". If the ladder ran at another position:
+  - at the MLP the tight tolerance compares against an expectation from elsewhere, giving false 'chain-changed', which is the safe direction;
+  - at the real ladder position the loose 10 dB applies, which is the known +6…+10 limit.
+- **Better:** the ladder handle records its positionId, and atLadderPosition = (position.id === handle.positionId), derived in the engine rather than passed by the UI.
+
+## §97 S2 engine package ⚑ review (/tmp/em/s2-lane.patch; ~/hacks/einmessen-wt/engine-s2; AD re-run: position-watch + joint-e94 + blackbox 13/13)
+**OK with one condition (BB-3).**
+- **1. Position stop / PS-1 ✓:**
+  - `tripCoherent(reason)` accepts only reasons in COHERENT_TRIP_REASONS (else it throws). It can only *stop*.
+  - WebAudio posts gate `stop 'watchdog:<reason>'`, so the gate latches its fade and its 'tripped' handler disarms, which clears the attestation and renews the token. The sim uses the same latched path.
+  - The check runs during the ramp (> exp + 10 + e(Z)) and in the first window at the run level.
+- **2. PC-1 ✓:** `lowerSignalExpectation` only lowers the signal part of an env expectation (db > 0, ≤ 60, monotonic), and the room floor stays. It exists for plan programs only and is reset at the next arm. A 60 dB lowering only makes (c) stricter.
+- **3. Post-hoc chain-changed-since-ladder ✓:** → invalid, with the attestation ended through the N1 path.
+- **4. Joint ✓:**
+  - the per-channel joint-nonlinear check;
+  - the sum-headroom early stop lowers all levels equally (HOLD-1, lower only);
+  - planParts refuses a measurement above the headroom-limited set's levels.
+- **5. BB-1 ✓ in the governor:**
+  - −35 is enforced in check() (declared level) and for previews (1 s RMS + 0.5);
+  - 'no-outputs-selected';
+  - riskIncrease: black-box → described → disarm;
+  - the ladder top uses `outputCapDbfs`.
+- **BB-3 (medium, the condition):** "black-box" is decided by `driver.blackBox === true`, a flag **supplied by the caller's topology**. `blackBoxTopology()` is a contracts helper the UI calls, while the engine never derives it itself.
+  - **The risk:** a topology without that flag, e.g. a UI path that builds "one full-range driver per output" without the helper, or an imported or old session, is treated as **described**. That gives the −20 cap with required HP 0, i.e. exactly the §92 hazard.
+  - **Fix (fail-safe default):** invert the default. A driver counts as described only if it carries an explicit user-description marker set by the routing editor (e.g. `described: true`, or any confirmed protection or way data entered by the user). Otherwise it is black-box. Alternatively, arm(null) makes the engine build the black-box topology itself, and topologies without the marker are refused.
+  - **Test:** a topology of full-range drivers with no flag and no protection data → capped at −35.
+- **6. BB-2 ✓:** the HF-only check is immediate at −40 (stricter than spec, AE OK).
+- **7. Non-⚑:** not reviewed (US-023 tap, §96 positionId).
+
+## §98 Tonight's hotfix pre-criteria (team-lead)
+- **(a) E-14b (a)/(b) judged only while playing: OK in principle**, because an idle trip has nothing of ours to stop and only stales the ladder (D-062). Conditions:
+  - "playing" begins at the gate arm/schedule of a program, not at the first audible sample;
+  - it ends at endFrame + fade + the max chain latency (≥ 1.5 s, the E-70c lag range), and includes holds and continuations;
+  - idle levels are still logged (telemetry).
+- **(b) The sequence covering the whole ladder plan (L → R → Sub → joint) + the following measurement: OK.** ≈ 4 min + ≈ 2 min ≤ 10 min. The scope is the union of the plan's outputs, fixed at attestation, and N1–N4 are unchanged.
+
+## §99 FYI: the capture replay de-dup hotfix (/tmp/em/dup.diff)
+**No objection.**
+- It drops only overlapping frame ranges of whole 128-frame quanta (≤ 8) whose samples are **bit-identical**, i.e. the same frames delivered twice. Everything else is still a capture-gap abort, and nothing is filled.
+- Analysis capture only. The watchdog is fed separately: a browser replay there would double-count energy, which is conservative.
+- Low: an all-zero quantum (digital silence) replayed is identical too. Dropping it is still correct, because the frames are the same, and (d) mic-silent remains the guard.
+- **hf2 OK:** `sequenceCovers(outs)` is read-only, apart from clearing on expiry, which is the safe direction. It only skips the ladder's silent wait, and the start still goes through check()/#takeAttestation. N1–N4 are unchanged.
+- **hf3 OK, meets the §98 pre-criteria:**
+  - **Active period:** arm → reset → `activeUntilS = Infinity`, so (a)/(b)/(c)/(d) are judged until the first 'active-until'. That is fail-safe, and a playback path that never posts it stays judged.
+  - **End of the active period:** each scheduled chunk posts end + fade + 1.5 s on the same AudioContext clock as the gate's `currentTime`. It is monotonic (`max`), continuations extend it, STOP only makes the output shorter than the judged window, and holds lie inside the chunk.
+  - **Idle:** the window RMS is still computed for telemetry. Ladder gaps between programs are idle by design (D-062).
+
+## §100 BUG-091 idle auto-disarm (architect proposal)
+**Agree:** N = 10 min, with nothing playing or scheduled → disarm, clearing statements and attestation. The output only, with the mic/analysis untouched. The timer is engine-held, and `noteActivity` can only postpone. Conditions:
+- **ID-1 (agent activity):** Playwright/CDP clicks and keys are **trusted** events (`isTrusted: true`). An agent working in the page would keep the owner's armed output armed indefinitely, which is exactly BUG-091's scenario (owner asleep, agents busy).
+  - **Fix:** `noteActivity` is ignored in agent sessions (`?agent=1`).
+  - Better: count only input on the arming-relevant UI (the output band, STOP, the start controls), not arbitrary page input.
+- **ID-2 (an absolute bound):** even with activity, re-confirm the arming statements after ≤ 60 min armed. *Owner question: N2 = 60 min?* The arming statements ("nobody near the speakers, the amp is safe") go stale with time, not with mouse moves.
+- **ID-3 (not overridable):** this protects the case where the operator is *absent*, the same class as the dead-man and hidden-tab stop (§80 (2)). Nobody can meaningfully accept that risk in advance. If the owner insists on D-064, the override must expire with the session's attestation (Q15).
+- **ID-4 (throttling):** background-tab timers are throttled (≈ 1/min), so the disarm may come up to ≈ 1 min late. That is acceptable; the hidden-tab stop already covers playing.
+
+## §101 FYI BUG-088 (the ladder on a subset of speakers, worker-ui): no formal review needed
+- **The engine invariant holds:** a measurement takes **one** run handle, and `planParts` refuses any played output not in `d.outs` (ladder.js l.830). So a multi-output measurement always rests on a ladder run that included all its outputs. With ≥ 2 outputs, that run had its joint step (sum headroom, and in S2 the planParts set-level refusal).
+- Subsets can't be combined across handles. No level, cap or ramp change.
+
+## §102 BUG-092 comparison scope (/tmp/em/bug092.patch): OK
+- `safetyContentKey` excludes only the display fields (driver/input/speaker names, driver group) plus `trimDb`, which is compared increase-only.
+- Everything else is compared exactly: outputs, ids, ways, bands, edges, routes incl. gain, protection/power data and the IC bindings (bound by driverId and outputKey, not by name), and the described marker.
+- A lowered or equal trim keeps the state, which is consistent with v1.56 (handles stay valid for lowering trims). Any increase → clear/disarm.
+- riskIncrease is unchanged, and the topology is still applied in every case.
+- The tests cover both directions and the page path (red on main).
+
+## §103 lane/engine-s2: a black-box 'sub' channel skips the HF-only check (team-lead request)
+**Condition.** The claim "the sub identity rule stops a tweeter on a sub output" **doesn't hold** as built:
+- identity (D = C(40–120) − C(1–4 kHz) ≥ +10) is judged only once `isPresent`, and for kind 'sub' presence is measured in the **sub band (40–120 Hz)**;
+- a tweeter produces ~nothing there, so presence is never established and identity **never runs**;
+- the channel ramps on to **−35** (the black-box cap) and only then stops with `ladder-no-signal`.
+- **Meanwhile** the tweeter receives **full-band pink**, because there is no sub low-pass in the stimulus (grep: none), for the whole ≈ 25 s ramp from −50 to −35. That deep bass is exactly the hazard the HF-only text names. A wrong or imported 'sub' marking makes this a realistic path.
+- **Required (SB-1)**, for black-box outputs the 'sub' kind is *unverified*. Run a sub-appropriate identity check **from the first check** (not from −40), on the HF band as well:
+  - the 1–4 kHz band is present (Z ≥ 15, 2 consecutive) while the sub band is absent, **or** D < +10 → `unexpected-speaker` immediately;
+  - confirmation of a black-box sub requires sub-band presence **and** D ≥ +10.
+  - (The plain HF-only check would never pass for a real sub, which is presumably why it was skipped.)
+- **Test:** a tweeter-like response (HP 2 kHz) on a black-box output marked 'sub' → stop at ≤ −45 dBFS, never ramping to −35.
+- **Main (the freeze, 0103c0f + BUG-088 + BUG-092): the same gap class exists generically, but not for the owner's rig.**
+  - **(i) The sub variant:** a tweeter on an output marked 'sub' is never present in 40–120 Hz, so it gets full-band pink up to the −35 no-signal stop.
+  - **(ii) Worse, and main-only:** BB-1/BB-2 are S2-only. A tweeter on an output declared as a full-range 'main' with no protection data passes the main identity rule (D ≤ +15) and can ramp to the **−20 cap**.
+  - **Owner's rig, tomorrow:** no HF-only drivers. The tops carry the confirmed 100 Hz HP (IC-bound). A tops ↔ sub swap gives the sub program (HP 22 Hz) into the tops only until the identity check at −40 (D < +10 → unexpected-speaker), ≈ 4–5 mW at the reference gain. **No pre-freeze condition for her session.** Owner note: the frozen build is safe only on rigs without a separately wired tweeter output, and S2 (BB-1/BB-2/BB-3/SB-1) is required before einmessen is used on any other rig.
+- **SB-1 built (lane/engine-s2, ladder.js): OK.**
+  - From the first check, not gated by presence: 1–4 kHz present 2 × while the sub band is absent, or D < +10 when both are measurable → unexpected-speaker.
+  - The confirm needs sub presence and D ≥ +10. It applies to black-box outputs only.
+  - The test (HP 2 kHz on a black-box 'sub' → stop, with the max level played ≤ −45) is red without SB-1. The AD re-ran the SB-1 test: pass. Regression 48/0 per worker-engine.
+  - **Low (availability):** an early "D < +10 whenever measurable" at very low Z could false-stop a real sub in a noisy room. The default-room regression confirms, so this needs watching in the L1-rumble room (QE).
+- **§103 low closed (QE, tests/sim/bb-sub-qe.test.js 5/5):** a real black-box sub confirms in the live-like room (pink, 1 Hz ±9 dB) and in the LF-rumble room (red, 0.5 Hz ±9 dB) at m ≈ +10/+15, with no false unexpected-speaker. A full-range speaker on that output is stopped from the first checks. The caveat (two rooms approximating the L1 room) is accepted. **§103 has no open AD items.**
+
+## §104 The S2 merge resolution (b01733c on lane/engine-s2) in the 5 safety files: OK
+- **Against main (a1d0d2a), what S2 adds:** exactly the §97-reviewed parts, i.e. COHERENT_TRIP_REASONS / `tripCoherent`, PC-1 `lowerSignalExpectation` (watchdog, gate-core, gate-worklet 'lower-signal', the plan-only playback method), and the display-only `outputLevelNow`.
+- **Against the lane (15a1a5e), what main adds:** exactly the §98 hotfix 3: WATCHDOG_IDLE_TAIL_S, `setActiveUntil`/`isActive`, the idle early returns, gate 'active-until', and the per-chunk post in webaudio.
+- **Union intact:**
+  - `reset()` sets `activeUntilS = Infinity` (fail-safe after arm);
+  - `tightenDb` lives in the constructor and survives arm (MP-2);
+  - `relSuspended` resets.
+  - **Interaction:** `tripCoherent` posts a gate 'stop', which is independent of the watchdog's idle window, so a coherent stop always works. PC-1 and active-until touch different fields.
+- **The tier note:** the unit failure "BUG-016: the sim streams capture chunks in virtual real time" (interim.test.js) failed 3 of 3 runs on this lane. That is more than a flake (it was listed in §70 as a load flake). It is not a safety test on these files, but a consistent failure should be root-caused before the merge, or explicitly waived by team-lead. **This is not an AD block.**
+
+## §105 S2 position watch split per task (position-watch.js, measure.js; lane/engine-s2): OK
+- **(1) Timing:**
+  - each check round does one channel per task, and `nextCheck` advances only after the last channel of the round;
+  - `onData` re-schedules itself (setTimeout 0) while `filled ≥ nextCheck`, so a backlog is drained continuously, not one step per arriving chunk. The round time is K short tasks, ≪ C = 0.5 s;
+  - no decision depends on a skippable task: a skipped round can't happen, because steps are only *deferred*, never dropped;
+  - `trip` → onTrip → finish. The PS-1 and position-much-louder bounds are unchanged (plus ms).
+- **(2) Stale results:**
+  - `over` (set by finish/cancel) guards every step and the drain, and measure.js `abort` calls `watch.cancel()`;
+  - a stale step can at worst call the trip, i.e. a *stop* (the safe direction), or `lowerSignalExpectation`, which is bound to `playing === session`;
+  - the post-hoc `chainChangedCheck` is async and can only mark the result invalid or end the attestation (the safe direction).
+
+## §106 "Watch always settles" (main, position-watch.js + measure.js)
+- **(2) The bounded 5 s wait after the analysis, then cancel:** OK, because the run is over by then.
+- **(1) Condition WS-A (medium):** a throwing check now ends the watch, and with it **PS-1 and the position stop**, for the rest of a *still-playing* run. That is fail-open for a safety check. At S2 levels (up to −20), a +12 dB step after the error ≈ 7 W into the tops goes unguarded by the coherent stop. Measurement (c) is broadband and weak at low m (§91). **Required:**
+  - an error **while the program is still playing** (before the recording ends) → **stop** through the normal path (`onTrip`/abort) with code 'position-watch-failed', i.e. fail closed;
+  - an error after the recording only → `evaluated: false` as built, **and** the measurement result carries a warning and is not 'ok' without the position check: 'unverified' / no green grade.
+  - Test: an injected throw at mid-ramp → the program stops ≤ 1 check later.
+- **WS-B (team-lead's point, added):** the **5 s cancel** case is treated like the after-recording error: `evaluated: false` → the result is at most 'unverified', with a visible reason ('position check didn't finish'), never "ok, verified".
