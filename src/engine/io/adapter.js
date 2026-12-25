@@ -23,7 +23,7 @@ import { signalShapeIssues, crestDb, CREST_MIN_DB, CREST_MAX_DB } from './signal
 import { buildPlan } from '../plan.js';
 import { verifyRender } from './preview-brand.js';
 import { previewShapeIssue, hpMaskIssue } from './preview-shape.js';
-import { freezeTopology, minHpMap, riskIncrease, hpSatisfies, verifyRouting } from './topology-guard.js';
+import { freezeTopology, minHpMap, riskIncreaseDetail, hpSatisfies, verifyRouting } from './topology-guard.js';
 import { previewMix, topologyFingerprint } from './preview.js';
 import { SAMPLE_RATES, PERIOD_SAMPLES_BY_RATE } from '../../contracts/constants.js';
 import { driverConfirmed, BLACK_BOX_CAP_DBFS } from '../../contracts/session.js';
@@ -549,11 +549,11 @@ export class SafetyGovernor {
     for (const f of this.#busy) { let b = false; try { b = f(); } catch { b = true; } if (b) throw new SafetyError('busy', 'the topology can only change while nothing plays'); }
     if (topology === null || topology === undefined) throw new SafetyError('topology-required', 'setTopology needs a topology (AD TG-1: no way back to an unrestricted state)');
     const next = this.#prepareTopology(topology);
-    const reason = riskIncrease(this.#minHp, next.map, this.#topo !== null);
+    const risk = riskIncreaseDetail(this.#minHp, next.map, this.#topo !== null), reason = risk?.text ?? null;
     const changed = (next?.hash ?? null) !== this.#topoHash;
     // BUG-092: the sequence attestation ends with any SAFETY-relevant change (not with a rename, a regroup or a lowered trim)
     if (changed && this.#topoChanged(next)) this.#clearSequence('topology-changed');
-    if (changed && reason && this.armed) this.disarm(`topology-risk: ${reason}`);
+    if (changed && reason && this.armed) this.disarm(`topology-risk: ${reason}`, { risk });
     this.#applyTopology(next);
     if (changed) this.#emit({ type: 'topology', disarmed: !!(reason && changed), reason });
     return Object.freeze({ disarmed: !!(changed && reason), reason: changed ? reason : null });
@@ -827,10 +827,12 @@ export class SafetyGovernor {
    * too, in any order (the engine's stopAll, the UI's bare stopAll). A disarm or clear for any other reason (another trip,
    * device loss, close, topology/input change, a refusal, gain-changed) clears it and ends the latch (N3).
    */
-  disarm(reason = 'disarm') {
+  disarm(reason = 'disarm', { risk } = {}) {
     if (reason === STALL_DISARM_REASON) this.#stallLatch = true;
     this.clearChainAttestation(reason === STALL_DISARM_REASON ? 'disarm' : reason); this.#strictRamp = true;   // another reason clears (and ends the latch)
-    if (this.#armedKey !== null) { this.#armedKey = null; this.#emit({ type: 'disarmed', reason }); }
+    // a riskier topology change: the structured reason for the UI ({ code, out, old, new }), display only
+    const r = risk && typeof risk.code === 'string' ? Object.freeze({ code: risk.code, ...(Number.isInteger(risk.out) ? { out: risk.out } : {}), ...('old' in risk ? { old: risk.old } : {}), ...('new' in risk ? { new: risk.new } : {}) }) : null;
+    if (this.#armedKey !== null) { this.#armedKey = null; this.#emit({ type: 'disarmed', reason, ...(r ? { risk: r } : {}) }); }
   }
 
   /** Regenerate the program from its provenance under this governor's policy (SP-2). */

@@ -48,6 +48,13 @@ test('D-068 (the trim rule): a lower or newly entered chain gain disarms and end
   const k = gov(topo(30)); att(k);
   k.setTopology(topo(25)); assert.equal(k.armed, false, 'lower gain: a higher power limit'); assert.equal(k.sequenceAttestation, null, 'attestation ended');
   const h = gov(topo()); h.setTopology(topo(30)); assert.equal(h.armed, false, 'newly entered');
+  // the structured reason for the UI (worker-ui switches on the code, not the text)
+  const evs = [], m = gov(topo(30)); m.on((e) => { if (e.type === 'disarmed') evs.push(e); });
+  m.setTopology(topo(25));
+  assert.deepEqual({ ...evs[0].risk }, { code: 'chain-gain-lowered', out: 0, old: 30, new: 25 });
+  const evs2 = [], m2 = gov(topo()); m2.on((e) => { if (e.type === 'disarmed') evs2.push(e); });
+  m2.setTopology(topo(30));
+  assert.deepEqual({ ...evs2[0].risk }, { code: 'chain-gain-entered', out: 0, old: null, new: 30 });
 });
 
 test('D-068 (static): no rig chain data in shipped code (no reference sha, no GO-file path); no code writes under local/', async () => {

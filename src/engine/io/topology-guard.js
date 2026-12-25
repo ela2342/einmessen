@@ -66,15 +66,25 @@ export function minHpMap(topology, identity = null) {
 }
 
 /** Why the new map is riskier than the old one (→ disarm), or null. Computed from the two engine-derived maps only (AD §27), never from a caller flag. old null = legacy. */
-export function riskIncrease(oldMap, newMap, hadTopology) {
+export function riskIncrease(oldMap, newMap, hadTopology) { return riskIncreaseDetail(oldMap, newMap, hadTopology)?.text ?? null; }
+/**
+ * The same decision with a stable code for the UI (worker-ui switches on `code`, never on the text):
+ * { code: 'topology-removed' | 'new-output' | 'protection-hp-lowered' | 'protection-hp-removed' | 'black-box-described' |
+ *   'chain-gain-entered' | 'chain-gain-lowered', out (0-based, absent for topology-removed), old, new, text } | null.
+ */
+export function riskIncreaseDetail(oldMap, newMap, hadTopology) {
   if (!hadTopology) return null;                                       // legacy → a topology only restricts
-  if (!newMap) return 'topology removed (back to the legacy rules)';
+  if (!newMap) return { code: 'topology-removed', text: 'topology removed (back to the legacy rules)' };
   for (const [out, n] of newMap) {
     const o = oldMap.get(out);
-    if (!o) return `new output ${out + 1}`;
-    if ((n.minHp ?? 0) < (o.minHp ?? 0)) return `output ${out + 1}: protection HP lowered (${o.minHp} → ${n.minHp ?? 'none'} Hz)`;
-    if (o.blackBox && !n.blackBox) return `output ${out + 1}: a speaker description replaces the black-box output (its −35 dBFS cap is lifted)`;
-    if (n.chainGainDb !== null && (o.chainGainDb === null || n.chainGainDb < o.chainGainDb)) return `output ${out + 1}: chain gain ${o.chainGainDb === null ? 'entered' : 'lowered'} (a higher power limit)`;
+    if (!o) return { code: 'new-output', out, text: `new output ${out + 1}` };
+    if ((n.minHp ?? 0) < (o.minHp ?? 0))
+      return { code: n.minHp === null ? 'protection-hp-removed' : 'protection-hp-lowered', out, old: o.minHp, new: n.minHp ?? null, text: `output ${out + 1}: protection HP lowered (${o.minHp} → ${n.minHp ?? 'none'} Hz)` };
+    if (o.blackBox && !n.blackBox) return { code: 'black-box-described', out, text: `output ${out + 1}: a speaker description replaces the black-box output (its −35 dBFS cap is lifted)` };
+    if (n.chainGainDb !== null && (o.chainGainDb === null || n.chainGainDb < o.chainGainDb)) {
+      const entered = o.chainGainDb === null;
+      return { code: entered ? 'chain-gain-entered' : 'chain-gain-lowered', out, old: o.chainGainDb, new: n.chainGainDb, text: `output ${out + 1}: chain gain ${entered ? 'entered' : 'lowered'} (a higher power limit)` };
+    }
   }
   return null;
 }
