@@ -1,6 +1,7 @@
 // E-80 (engine-spec v1.41, D-052, architecture §13.1): dB SPL from the cal file — display only. Pure Node; no audio.
-// v1.109/v1.110 (BUG-101): S_nom(G) = −26.9897 + (G − 18) (REW's dBFSAt94dBSPL convention); G = the header AGain (or a
-// user-entered gain); v1.116: no gain stated → 18 dB assumed as REW does ('gain-assumed-18'); G ≠ 18 → 'provisional-gain'.
+// v1.109/v1.121 (BUG-101): S_nom = −26.9897 for every gain (REW's dBFSAt94dBSPL convention; v1.121 dropped the v1.110
+// 1:1 shift: the Sens Factor already contains the internal gain); G = the header AGain (or a user-entered gain) only sets
+// the status; v1.116: no gain stated → 18 dB assumed as REW does ('gain-assumed-18'); G ≠ 18 → 'provisional-gain'.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -42,7 +43,7 @@ test('E-80 v1.109 provisional (AGain 18): L_SPL = L_E01 + 3.01 + 94 − S_nom �
 // the dBFS (sine reference, E-01 + 3.01) a 94 dB SPL 1 kHz tone reads with this calibration: REW's dBFSAt94dBSPL
 const dbfsAt94 = (s, c) => 94 - s.offsetDb - calDbAt(c, 1000) + 10 * Math.log10(2);
 
-test('E-80 v1.109/v1.110 synthetic headers: SensFactor −2.000 / AGain 18 → dBFSAt94 −28.9897 (REW); AGain 0 / 12 → shifted 1:1, provisional-gain', async () => {
+test('E-80 v1.109/v1.121 synthetic headers: SensFactor −2.000 / AGain 18 → dBFSAt94 −28.9897 (REW); AGain 0 / 12 → NOT shifted (the same −26.99 as 18), provisional-gain', async () => {
   const c18 = await cal(-2, AG18), s18 = splCalibration(c18, { input: IN });
   assert.equal(s18.status, 'provisional');
   assert.ok(Math.abs(dbfsAt94(s18, c18) - (-28.9897)) < 1e-4, `${dbfsAt94(s18, c18)}`);
@@ -50,13 +51,17 @@ test('E-80 v1.109/v1.110 synthetic headers: SensFactor −2.000 / AGain 18 → d
   const c05 = await cal(-0.5, AG18);
   assert.ok(Math.abs(dbfsAt94(splCalibration(c05, { input: IN }), c05) - (-27.4897)) < 1e-4);
   assert.ok(splCalibration(c18, { input: IN }).offsetDb > splCalibration(c05, { input: IN }).offsetDb);
-  for (const [G, want] of [[0, -44.9897], [12, -32.9897]]) {
+  // v1.121: the Sens Factor already contains the mic's internal gain → S_nom = −26.9897 for every AGain; only the status differs
+  const c0x18 = await cal(0, `"AGain: 18dB"\n`), s0x18 = splCalibration(c0x18, { input: IN });
+  for (const G of [0, 12, 24]) {
     const c = await cal(0, `"AGain: ${G}dB"\n`), s = splCalibration(c, { input: { ...IN, label: `Umik-1  Gain: ${G}dB` } });
     assert.equal(s.status, 'provisional-gain', `AGain ${G}`); assert.equal(s.gainDb, G);
-    assert.ok(Math.abs(dbfsAt94(s, c) - want) < 1e-4, `AGain ${G}: ${dbfsAt94(s, c)}`);
-    assert.ok(Math.abs(splNominalSensDbfs(G) - want) < 1e-4);
+    assert.ok(Math.abs(dbfsAt94(s, c) - -26.9897) < 1e-4, `AGain ${G}: ${dbfsAt94(s, c)}`);
+    assert.ok(Math.abs(s.offsetDb - s0x18.offsetDb) < 1e-12, `AGain ${G}: the same offset as AGain 18`);
+    assert.ok(Math.abs(splNominalSensDbfs(G) - SPL_NOMINAL_SENS_DBFS) < 1e-12);
     assert.deepEqual([...s.warnings], []);
   }
+  assert.equal(s0x18.status, 'provisional');
 });
 
 test("E-80 v1.116: no AGain in the header → the nominal 18 dB assumed as REW does: 'provisional' + info 'gain-assumed-18'; a user-entered gain overrides", async () => {
@@ -71,7 +76,7 @@ test("E-80 v1.116: no AGain in the header → the nominal 18 dB assumed as REW d
   const u18 = splCalibration(c, { input: IN, userGainDb: 18 });
   assert.equal(u18.status, 'provisional'); assert.deepEqual([...u18.infos], []);
   const u0 = splCalibration(c, { input: { ...IN, label: 'Umik-1  Gain: 0dB' }, userGainDb: 0 });
-  assert.equal(u0.status, 'provisional-gain'); assert.ok(Math.abs(u0.offsetDb - (ref.offsetDb + 18)) < 1e-9, 'S_nom 18 dB lower → offset 18 dB higher');
+  assert.equal(u0.status, 'provisional-gain'); assert.ok(Math.abs(u0.offsetDb - ref.offsetDb) < 1e-12, 'v1.121: a user gain 0 dB → no shift either');
   assert.equal(splCalibration({ ...c, userGainDb: 0 }, { input: { ...IN, label: 'Umik-1  Gain: 0dB' } }).status, 'provisional-gain', 'stored on the cal');
   // the header wins over a user entry
   assert.equal(splCalibration(await cal(-1.378, '"AGain: 12dB"\n'), { input: IN, userGainDb: 18 }).gainDb, 12);
