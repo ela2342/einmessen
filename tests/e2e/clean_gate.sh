@@ -4,12 +4,13 @@
 #
 #   git worktree add --detach /tmp/qe-harness-<h> <h> && cd /tmp/qe-harness-<h>
 #   EINMESSEN_AGENT=<name> tests/slot.sh --quiet tests/e2e/clean_gate.sh <app-hash> <port> [sim|realtime|loopback]
-#   sim = S1 + S2 at simspeed 20; realtime = S1 at simspeed 1 (wall-clock timers, BUG-108); loopback = S1, real WebAudio path
+#   sim = S1 + S2 at simspeed 20; realtime = S1 at simspeed 1 (wall-clock timers, BUG-108); loopback = S1, real WebAudio path;
+#   layout = the SLM switch sweep over every view and laptop size (tests/e2e/slm_layout.py)
 #
 # Refuses to start if either checkout has modified or untracked files, and re-checks both at the end. The log names both
 # hashes. Optional env: E2E_HERO_DIR (README shots), E2E_SESSION_NAME (default "Living room"), E2E_ROOM.
 set -e
-A=${1:?usage: clean_gate.sh <app-hash> <port> [sim|realtime|loopback]} P=${2:?port} MODE=${3:-sim}
+A=${1:?usage: clean_gate.sh <app-hash> <port> [sim|realtime|loopback|layout]} P=${2:?port} MODE=${3:-sim}
 HROOT=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 H=$(git -C "$HROOT" rev-parse --short HEAD)
 dirty() { git -C "$1" status --porcelain --untracked-files=normal | grep -v -e '^?? tests/fixtures/private$' -e '^?? vendor/pyodide$' || true; }
@@ -38,6 +39,8 @@ cd "$HROOT"
 if [ "$MODE" = loopback ]; then
   export E2E_AUDIO=loopback E2E_ROOM=${E2E_ROOM:-living-room-noisy}
   FILES=(tests/e2e/rehearsal_page.py)
+elif [ "$MODE" = layout ]; then          # the SLM layout sweep: every view at 1440×780, 1366×768, 1280×720, 1440×900
+  FILES=(tests/e2e/slm_layout.py)
 elif [ "$MODE" = realtime ]; then        # S1 (ladder + one position) in the sim at simspeed=1: wall-clock timers see real time
   export E2E_SIMSPEED=1 E2E_HASH=$A-realtime
   FILES=(tests/e2e/rehearsal_page.py)
