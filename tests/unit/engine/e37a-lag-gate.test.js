@@ -55,7 +55,8 @@ test('E-37a v1.129 (AE acceptance): a deliberate 3-sample jump in one block of a
   const spread = lagSpreadOf(lags);
   assert.ok(Math.abs(spread - 3) < 0.05, `spread ${spread}: reported; > 0.5 → 'block-lag-step' and the grade cap`);
   // the same jump buried in noise (Ŝ ≪ N̄ in every bin) → not timeable, no spread
-  const noisy = blocks.map((b, i) => ({ re: b.re.map((x, k) => x + 30 * Math.sin(k * 0.37 + i * 11)), im: b.im.map((y, k) => y + 30 * Math.cos(k * 0.91 + i * 5)) }));
+  let seed = 12345; const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648 - 0.5; };
+  const noisy = blocks.map((b) => ({ re: b.re.map((x) => x + 60 * rnd()), im: b.im.map((y) => y + 60 * rnd()) }));
   const nl = blockLags(noisy, re, im, new Float64Array(h + 1).fill(1), new Float64Array(h + 1).fill(900), [150, 12000], kLo, kHi, L, fs);
   assert.ok(lagSpreadOf(nl) === null || lagSpreadOf(nl) <= 2, `noisy lags ${[...nl]}`);
   assert.equal(lagSpreadOf([NaN, 1.5, NaN]), null, 'fewer than 2 timeable blocks → null');
