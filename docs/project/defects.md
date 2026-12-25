@@ -1663,7 +1663,7 @@ Critical and high defects block DoD.
 ## BUG-103: The SPL meter's time weighting decays differently from REW (2026-12-25)
 
 **Severity:** medium (the levels are correct; how the reading moves is not)
-**Status:** open (after BUG-102)
+**Status:** latency part fixed on main `b8fb2ca` (BUG-103 filter latency; the live check is parked until the owner is back at the rig); remainder: the minimum-phase cal shape is an owner proposal (no owner until she says yes), see status.md
 **Found in:** the SLM time weighting (`src/engine/live/slm.js` and the E-80/SLM spec)
 **Affects:** US-010 / D-042 (the SPL meter), US-015; the owner compares the meter with REW
 **Found by:** the owner, live on :8765 (build 4ae5c87, mic only): "REW and einmessen measurements within a tenth of a dB. Differences in decay though."
@@ -1794,7 +1794,7 @@ Critical and high defects block DoD.
 ## BUG-111: The compact dock strip has no visible A/C/Z or Slow/Fast controls below about 900 px viewport height; two elements are clipped (2026-12-25)
 
 **Severity:** high (it is the owner's morning complaint: she could not switch the SPL weighting to Z; her MacBook viewport is about 1440x780)
-**Status:** open (gate: fixed before the next owner build)
+**Status:** fixed on main `c79adea`, verification pending (the QE's owner-build gate on `b17a871`)
 **Found in:** the monitor dock's compact strip (UI), seen on `149acc4`
 **Affects:** US-002, US-010, US-015 (D-042 SPL meter); linked to BUG-100 (the same control, decided there, not delivered in this layout)
 **Found by:** quality-engineer (the UI gate at other viewport sizes), via team-lead
@@ -1830,7 +1830,7 @@ Critical and high defects block DoD.
 ## BUG-113: The "Verify against REW..." button is in the UI although the owner rejected it (2026-12-25)
 
 **Severity:** medium (a rejected feature that must be deleted; gate before the next owner build)
-**Status:** open (gate: removed before the next owner build)
+**Status:** fixed on main `c79adea`, verification pending (the QE's owner-build gate on `b17a871`)
 **Found in:** the UI (the "Verify against REW..." button), ux-spec, glossary, and anything in the engine-spec or code that exists only for it
 **Affects:** US-015 and US-028 (the REW cross-check is done by the SLM comparison rig under tests/, not in the app); D-052
 **Found by:** the owner, live (via team-lead): "should not be there" (she did not ask for it)
@@ -1847,7 +1847,7 @@ Critical and high defects block DoD.
 **Found in:** the position watch's new checks-stalled stop (engine) and its path to the UI (to be diagnosed); seen on main `ce96129`
 **Affects:** US-001, US-005 (measurement flow); the stall rule E-70e (v1.114) and the position watch (E-94)
 **Found by:** quality-engineer (the UI gate on main `ce96129`; log `/tmp/qe-gate-6c3b56e.log`), via team-lead
-**Owner:** worker-engine, ahead of BUG-112; worker-ui if the missing piece turns out to be in the UI
+**Owner:** split: the UI part worker-ui (`lane/ui-main` `3024338`); the engine and sim part (sim pacing) worker-engine, in the one engine change set (`5ceae0f`)
 
 **Description:** in S1 (sim, machine load 16-19), the position watch's new 'checks-stalled' stop fired during the P1 measurement. Afterwards the page showed no result and no failure for 900 s: the stop never reached the UI. Whether the stop itself is a sim-load artefact is under investigation (the stall timer is wall-clock, 2 check intervals, about 1 s, and a loaded sim machine can delay checks); the missing report is a defect either way.
 
