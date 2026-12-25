@@ -1662,7 +1662,7 @@ Critical and high defects block DoD.
 **Found in:** the SLM time weighting (`src/engine/live/slm.js` and the E-80/SLM spec)
 **Affects:** US-010 / D-042 (the SPL meter), US-015; the owner compares the meter with REW
 **Found by:** the owner, live on :8765 (build 4ae5c87, mic only): "REW and einmessen measurements within a tenth of a dB. Differences in decay though."
-**Owner:** the AE (checks engine-spec against IEC 61672, writes the rule and an acceptance test), then worker-engine (the fix)
+**Owner:** worker-engine (the test) and worker-ui (the display); the AE wrote the rule and the acceptance test (E-61b)
 
 **Description:** The SLM time weighting decays differently from REW. Likely cause, to be confirmed: Slow/Fast is not implemented as IEC 61672 exponential time weighting (tau = 1 s for Slow, 0.125 s for Fast), but as a window or block average, or with a different tau.
 
@@ -1671,6 +1671,8 @@ Critical and high defects block DoD.
 **Open question to the owner (asked by the team-lead):** whether einmessen decays faster or slower than REW, and whether Fast differs too; the answer will be added here.
 
 **First look by the AE (read-only, `src/engine/live/slm.js`; cc worker-engine):** the time weighting already matches IEC 61672: an exponential on the squared weighted signal, alpha = 1 - exp(-1/(tau*fs)), tau 0.125 s for Fast and 1 s for Slow, with no block average; that gives 4.34 and 34.7 dB/s by construction. So the visible decay difference most likely comes from the E-61a calibration-shape FIR (linear phase, about 0.35 s latency): einmessen's reading reacts later than REW's when a sound starts and stops, with the same slope but shifted. A second candidate: any UI-side smoothing or peak-hold on the readout; the AE found none in `services/live.js`, but worker-ui should confirm. **Rule and acceptance test: engine-spec E-61b (`lane/spec` commit 01fd6c0).** Slope test: a 1 kHz tone for 5 s, then silence; on the published readout the decay from -3 to -23 dB must be 4.34 +/- 0.2 dB/s (Slow) and 34.7 +/- 2 dB/s (Fast) (linear fit, R^2 >= 0.99); report the onset delay. Burst test: a 200 ms burst reads -7.4 +/- 1 dB (Slow) and -1.0 +/- 1 dB (Fast) relative to the steady level. Run both with the calibration-shape filter on and off. If the slope passes but she still sees a lag: the filter becomes minimum phase (about 20 ms latency; E-61a already allows that). **Her answer decides it:** if einmessen decays later with the same speed, it is the latency; if it decays at a different speed, it is the time weighting or UI smoothing.
+
+**Updated defect line (AE):** the engine time weighting is IEC-correct (exponential, tau 1 s and 0.125 s). The slower decay comes after it: most likely smoothing, easing or hold on the displayed number (worker-ui), else a second readout path. Rule and test in engine-spec E-61b: decay 4.34 +/- 0.2 dB/s (Slow) and 34.7 +/- 2 dB/s (Fast) on the displayed value, a 200 ms burst at -7.4 and -1.0 dB, with the calibration shape on and off. Owners: worker-engine (the test), worker-ui (the display). This revises the earlier first look, which put the most likely cause on the calibration-shape FIR latency.
 
 ## BUG-104: The Dashboard STATUS card still shows "Ladder (valid 30 min)": the deleted 30-minute ladder staleness is still in the code (2026-12-25)
 
