@@ -1612,6 +1612,8 @@ Critical and high defects block DoD.
 
 **Decided (UX, ux-spec v1.139; with worker-ui for after BUG-101/102):** visible "A, C, Z" and "Slow, Fast" segmented controls under the SPL figure (dock and dashboard), so she can match REW; in the strip dock the weighting letter is a cycling button.
 
+**See also BUG-111:** the controls decided here are missing in the compact dock strip at viewport heights below about 900 px, which is the owner's real viewport; BUG-111 is the open defect for that.
+
 ## BUG-101: E-80 uses a nominal mic sensitivity that is 8.99 dB off from REW's convention, so every SPL reading is 8.99 dB low (2026-12-25)
 
 **Severity:** high (it affects every SPL figure)
@@ -1784,3 +1786,18 @@ Critical and high defects block DoD.
 **Description:** worker-live calls it a regression of BUG-043 (an earlier export-README defect); the README shows the driver's id 'drv-3' where it should show the driver's name. Not yet bisected.
 
 **Fix:** use the driver's name; add a test in the export tests (a driver with a name, a README that contains the name and not the id).
+
+## BUG-111: The compact dock strip has no A/C/Z weighting and no Slow/Fast switch below about 900 px viewport height; two elements are clipped (2026-12-25)
+
+**Severity:** high (it is the owner's morning complaint: she could not switch the SPL weighting to Z; her MacBook viewport is about 1440x780)
+**Status:** open (gate: fixed before the next owner build)
+**Found in:** the monitor dock's compact strip (UI), seen on `149acc4`
+**Affects:** US-002, US-010, US-015 (D-042 SPL meter); linked to BUG-100 (the same control, decided there, not delivered in this layout)
+**Found by:** quality-engineer (the UI gate at other viewport sizes), via team-lead
+**Owner:** worker-ui (the UX specialist for the compact layout)
+
+**Description:** below about 900 px viewport height the dock collapses to a compact strip that has no A/C/Z weighting switches and no Slow/Fast switch: 0 switches at 1280x720 and 1366x768 (screenshot `/tmp/qe-acz-setup-1366x768.png`). The same screenshot shows two clipped elements: the dock strip's text and the "I have just ch..." buttons. BUG-100 was judged as fixed or as a harness artefact from a 1440x900 screenshot, but the owner's real viewport is smaller (see L-P20).
+
+**Expected:** the A / C / Z and Slow / Fast controls are visible and clickable at every supported viewport, including 1440x780 and 1366x768 (BUG-100's decided design: in the strip dock the weighting letter is a cycling button); nothing is clipped.
+
+**Tests:** a UI check at 1440x780, 1366x768, 1280x720 and 1440x900 that counts the visible weighting and time-weighting controls and checks that no element's text is clipped; screenshots of each main view at those sizes before the next owner build (L-P20).
