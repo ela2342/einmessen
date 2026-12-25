@@ -91,7 +91,7 @@ def check_raw_codes(page, view, check):
 
 # the control checks run at every one of these viewports (team lead, 2026-12-25: the A/C/Z switch was missing below ~900 px
 # height, the compact dock; a 1440×900 MacBook with Chrome's toolbars is ≈ 1440×780)
-GATE_SIZES = [(1440, 900), (1366, 768)]
+GATE_SIZES = [(1440, 900), (1440, 780), (1366, 768)]   # 1440×780: the owner's real viewport (team lead)
 
 
 def check_controls(page, view, specs, check, sizes=None):
@@ -231,19 +231,23 @@ def _slm_weighting_check(page, view, check):
 # The weighting switch is checked by FUNCTION (click → the unit changes), not by the presence of one particular widget: the
 # compact strip cycles A → C → Z on the unit line by design. Slow/Fast: the switch where the dock has one (full size).
 def _slm_time_check(page, view, check):
-    """Slow/Fast: the switch in the full dock must work (unit line then says Fast, then Slow again). The compact strip has
-    no time control: reported as a WARN line until worker-ui/UX confirm whether that is intended (QE question 2026-12-25)."""
+    """Slow/Fast: a visible switch at every size, and it works (unit line then says Fast, then Slow again). Team lead,
+    BUG-111: the owner's complaint is "the button is not visible"; a missing control in the compact strip is a FAIL."""
     f = page.locator("[data-testid=spl-time-F]:visible")
     if not f.count():
-        print(f"WARN  UI gate {view}: no Slow/Fast control in this dock size (strip?) — unit {_unit(page)!r}")
-        return []
+        check(f"UI gate {view}: SLM Slow/Fast switch visible and works (BUG-111)", False, f"no Slow/Fast control at this size — unit {_unit(page)!r}")
+        return [f"{view}: no Slow/Fast switch"]
     f.first.click(); page.wait_for_timeout(300); fast = "Fast" in _unit(page)
     page.locator("[data-testid=spl-time-S]:visible").first.click(); page.wait_for_timeout(300); slow = "Slow" in _unit(page)
     check(f"UI gate {view}: SLM Slow/Fast switch works (unit shows Fast, then Slow)", fast and slow, _unit(page))
     return [] if fast and slow else [f"{view}: Slow/Fast switch"]
 
 
-SLM = [("SLM weighting → Z", _slm_weighting_check, "func"), ("SLM Slow/Fast", _slm_time_check, "func")]
+# BUG-111 (team lead): VISIBLE, labelled A·C·Z and Slow·Fast switches at every size (presence + hit test + trial click), and
+# the functional checks: Z can be set (switch, or the strip's cycle) and the unit reads (Z); Slow/Fast switches the unit.
+SLM = [(f"SLM weighting {w} switch visible (BUG-111)", _tid(f"spl-weighting-{w}"), "enabled") for w in ("A", "C", "Z")] + \
+      [(f"SLM time {l} switch visible (BUG-111)", _tid(f"spl-time-{t}"), "enabled") for t, l in (("F", "Fast"), ("S", "Slow"))] + \
+      [("SLM weighting → Z", _slm_weighting_check, "func"), ("SLM Slow/Fast", _slm_time_check, "func")]
 
 def open_setup_section(page, sid):
     """Unfold Setup section `sid` (devices, channels, mic, safety, noise) the way a user does: one click on its header."""
