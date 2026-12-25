@@ -21,7 +21,7 @@ Owner of this file: the project manager. It is the plan of record; `status.md` t
 |---|---|---|---|---|
 | S1 | tonight (2026-12-24) | M1: first Main L measurement | start + one attestation | the M1 dress rehearsal (QE; blocked on BUG-082 and the attestation handover) |
 | S1+S2 (combined, the owner sets the time) | tomorrow morning (2026-12-25) | M2 + M3 + M4: all channels, the joint step, multi-position in one sequence, then the correction design | start + attestation(s); moves the mic between positions | the S2 rehearsal (QE; designed now): ladder and measurement for Main L, Main R and Sub with the joint step, a multi-position sequence, and the design from the takes |
-| S3 | tomorrow afternoon (by about 17:30 UTC) | M5 + M6: export, Verify, the SPL cross-check with REW, mic-vs-mic calibration | start + attestation; supervised Verify (D-046: owner present); REW's SPL meter operated by her (agents only read); the mic-vs-mic run with her second (uncalibrated) mic | the S3 rehearsal (QE; designed now): export, a Verify run in sim, the SPL path, the mic-vs-mic procedure in the sim, then live in S3 (reference R = the calibrated UMIK-1, device D = her second mic) |
+| S3 | tomorrow afternoon (by about 17:30 UTC) | M5 + M6: export, Verify, mic-vs-mic calibration (the in-app REW cross-check is removed by the owner, BUG-113) | start + attestation; supervised Verify (D-046: owner present); the mic-vs-mic run with her second (uncalibrated) mic | the S3 rehearsal (QE; designed now): export, a Verify run in sim, the SPL path, the mic-vs-mic procedure in the sim, then live in S3 (reference R = the calibrated UMIK-1, device D = her second mic) |
 
 | M | Name | Deliverable the owner sees |
 |---|---|---|
@@ -30,7 +30,7 @@ Owner of this file: the project manager. It is the plan of record; `status.md` t
 | M3 | Multi-position measurement | A position grid, takes per position with re-measure, per-position quality, all in one sequence |
 | M4 | Correction design from einmessen takes | Design variants (dj, dj-lowlatency, live) from the measured takes with prediction, pre-ringing and latency |
 | M5 | Export and Verify | Filter files exported (WAV per driver and meta.json), and a verification measurement compared with the prediction |
-| M6 | Levels in dB SPL and mic-vs-mic calibration | Target level in dB SPL (user-settable, venue profiles), readings verified against REW (the UMIK cal file + the REW SPL cross-check are M6's calibration evidence), and the mic-vs-mic calibration of her second (uncalibrated) mic against the calibrated UMIK-1, run live in S3 |
+| M6 | Levels in dB SPL and mic-vs-mic calibration | Target level in dB SPL (user-settable, venue profiles), readings from the UMIK cal file, verified only with a 94 dB calibrator (the in-app REW cross-check is removed, BUG-113; the comparison with REW lives in the test rig), and the mic-vs-mic calibration of her second (uncalibrated) mic against the calibrated UMIK-1, run live in S3 |
 
 **Update (overnight 2026-12-24/25):** the owner went to bed ("Keep working"). The morning session is S1 and S2 in one (all channels and the joint step, multi-position, then the design), gated by a green page rehearsal on the frozen hash. S3 stays in the afternoon. The overnight lanes are in `status.md`.
 
