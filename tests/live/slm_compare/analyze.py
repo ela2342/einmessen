@@ -76,6 +76,10 @@ def reference_series(meta, audio, segs, cal, kinds="ACZ", variants=R.VARIANTS):
                     ts.append((frame0 + j) / fs)
                     for key in acc:
                         acc[key].append(ms[key])
+                j, ms = ref.flush(len(x))                                   # the recording's last seconds too
+                ts.append((frame0 + j) / fs)
+                for key in acc:
+                    acc[key].append(ms[key])
                 s_sum += ref.sum; s_cnt += ref.cnt
             t = np.concatenate(ts) if ts else np.zeros(0)
             for tw in "SF":
@@ -95,11 +99,16 @@ def hold(t_src, v_src, t):
 
 
 def lag_s(a, b, dt, max_s=3.0):
-    """Delay of b behind a (s) from the cross-correlation of the first differences (parabolic peak refinement)."""
+    """Delay of b behind a (s) from the cross-correlation of the first differences (parabolic peak refinement), over
+    the span where both are defined (inner gaps interpolated; never zero-filled, which would fake a step)."""
     m = np.isfinite(a) & np.isfinite(b)
     if m.sum() < 50:
         return None
-    da, db = np.diff(np.where(m, a, 0)), np.diff(np.where(m, b, 0))
+    i0, i1 = np.flatnonzero(m)[[0, -1]]
+    x = np.arange(i0, i1 + 1)
+    aa = np.interp(x, x[m[i0:i1 + 1]], a[i0:i1 + 1][m[i0:i1 + 1]])
+    bb = np.interp(x, x[m[i0:i1 + 1]], b[i0:i1 + 1][m[i0:i1 + 1]])
+    da, db = np.diff(aa), np.diff(bb)
     da = da - da.mean(); db = db - db.mean()
     K = int(max_s / dt)
     c = np.array([np.dot(da[max(0, -k):len(da) - max(0, k)], db[max(0, k):len(db) - max(0, -k)]) for k in range(-K, K + 1)])
@@ -216,7 +225,9 @@ def analyze(jsonl, cal_text=None):
            "rewSession": {p: (v.get("body") if v.get("ok") else v.get("error")) for p, v in ((rs or {}).get("reads") or {}).items()},
            "rewSettingsSeen": sorted(rew_by), "rewReads": len(rew),
            "rewFailures": sum(1 for r in recs if r.get("kind") == "rew" and not r.get("ok")),
-           "notes": ["REW timing figures include the constant capture latency of the clock mapping (≈ one 4096-frame chunk).",
+           "notes": ["REW timing figures include the constant capture latency of the clock mapping (≈ one 4096-frame chunk), "
+                     "and, in the onset delay, up to one poll interval (200 ms) of display hold.",
+                     "The zero-phase reference spreads a sudden step by tens of ms (its LF content), so event times are ±0.1 s.",
                      "em = einmessen's LiveCore (the app's engine path) as a display shows it (latest value); ref_iii = the main reference."]}
 
     # (a) readout rate
@@ -229,7 +240,7 @@ def analyze(jsonl, cal_text=None):
     rep["levelVsRefDb"], rep["lagS"], rep["leqDb"] = {}, {}, {}
     for s in SERIES:
         ref = G[f"ref_{MAIN}_{s}"]
-        W = windows(t, ref)
+        W = windows(t, G[f"ref_{MAIN}_{s[0]}S"])                        # steadiness judged on the Slow reference
         per = lambda name: stat([np.nanmedian(G[name][w] - ref[w]) for w in W])
         rep["levelVsRefDb"][s] = {"windows": len(W), **{n: per(n) for n in srcs(s) if n != f"ref_{MAIN}_{s}"}}
         rep["lagS"][s] = {n: lag_s(ref, G[n], 1 / GRID_HZ) for n in srcs(s) if n.startswith(("em_", "rew_"))}
@@ -250,7 +261,7 @@ def analyze(jsonl, cal_text=None):
     for key in rew_by:
         if key not in SERIES:
             continue
-        W = windows(t, G[f"ref_{MAIN}_{key}"])
+        W = windows(t, G[f"ref_{MAIN}_{key[0]}S"])
         rv = G[f"rew_{key}"]
         rep["vsRew"][key] = {"windows": len(W), **{n: stat([np.nanmedian(G[n][w] - rv[w]) for w in W])
                                                    for n in srcs(key) if n != f"rew_{key}"}}

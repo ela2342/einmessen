@@ -143,6 +143,8 @@ class Reference:
         if not len(y):
             return empty
         sq = y * y
+        if getattr(self, "_capture", None) is not None:
+            self._capture.append(sq)
         self.sum += float(sq.sum()); self.cnt += len(sq)
         res = {}
         for t in TAU:
@@ -159,6 +161,24 @@ class Reference:
             self.short_acc, self.short_n, prev = 0.0, 0, j + 1
         self.short_acc += cs[-1] - cs[prev]; self.short_n += len(sq) - prev
         return idx[keep] + 1, {"S": res["S"][keep], "F": res["F"][keep], "short": np.asarray(short)}
+
+    def flush(self, n_input):
+        """Push the remaining input samples out (zeros behind them); returns feed()'s result cropped to the n_input real
+        samples, and the Leq counts only those."""
+        need = n_input - self.n_out
+        if need <= 0:
+            return np.zeros(0, dtype=np.int64), {"S": np.zeros(0), "F": np.zeros(0), "short": np.zeros(0)}
+        start = self.n_out
+        s0, c0 = self.sum, self.cnt
+        y_sq = []
+        self._capture = y_sq
+        idx, res = self.feed(np.zeros(self.M + self.L))
+        self._capture = None
+        sq = np.concatenate(y_sq) if y_sq else np.zeros(0)
+        real = max(0, min(len(sq), n_input - start))
+        self.sum, self.cnt = s0 + float(sq[:real].sum()), c0 + real      # Leq: only the real samples
+        keep = idx <= n_input
+        return idx[keep], {k: v[keep] for k, v in res.items()}
 
     def leq(self):
         return self.sum / self.cnt if self.cnt else float("nan")

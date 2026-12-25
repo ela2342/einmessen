@@ -162,18 +162,22 @@ class RigServer(unittest.TestCase):
 
 class Reference(unittest.TestCase):
     def test_weighting_table(self):
-        """IEC 61672-1 Table 3 nominal values."""
-        for kind, f, db in (("A", 1000, 0.0), ("A", 100, -19.1), ("A", 31.5, -39.4), ("A", 10000, -2.5),
-                            ("C", 1000, 0.0), ("C", 31.5, -3.0), ("C", 10000, -4.4), ("Z", 50, 0.0)):
-            self.assertAlmostEqual(float(R.weighting_db(kind, np.array([f]))[0]), db, delta=0.1, msg=(kind, f))
+        """IEC 61672-1 Table 3 values, at the exact base-10 frequencies 1000·10^(n/10) the table refers to."""
+        ex = lambda n: 1000 * 10 ** (n / 10)
+        for kind, f, db in (("A", ex(0), 0.0), ("A", ex(-10), -19.1), ("A", ex(-15), -39.4), ("A", ex(10), -2.5),
+                            ("C", ex(0), 0.0), ("C", ex(-15), -3.0), ("C", ex(10), -4.4), ("Z", 50, 0.0)):
+            self.assertAlmostEqual(float(R.weighting_db(kind, np.array([f]))[0]), db, delta=0.05, msg=(kind, f))
 
     def test_fir_realises_the_prototype(self):
-        """The zero-phase FIR's magnitude within 0.1 dB of the target at the 1/3-oct centres 10 Hz–20 kHz (class-1 margin)."""
+        """The zero-phase FIR's magnitude vs the target at the 1/3-oct centres: within 0.1 dB from 20 Hz to 20 kHz and
+        0.5 dB at 10–20 Hz (where A is −70…−50 dB; class 1 allows +2.5/−∞ there)."""
         fc = R.thirds_hz(10, 20000)
         for kind in "ACZ":
             h = R.fir(kind, FS, None, "nocal")
-            err = R.realised_db(h, FS, fc) - R.response_db(kind, fc, None, "nocal")
-            self.assertLess(float(np.max(np.abs(err))), 0.1, (kind, fc[np.argmax(np.abs(err))]))
+            err = np.abs(R.realised_db(h, FS, fc) - R.response_db(kind, fc, None, "nocal"))
+            hi, lo = fc >= 19.9, fc < 19.9
+            self.assertLess(float(np.max(err[hi])), 0.1, (kind, fc[hi][np.argmax(err[hi])]))
+            self.assertLess(float(np.max(err[lo])), 0.5, (kind, fc[lo][np.argmax(err[lo])]))
 
     def test_variants(self):
         cal = R.parse_cal(open(CAL, encoding="latin-1").read())
@@ -187,38 +191,43 @@ class Reference(unittest.TestCase):
         np.testing.assert_allclose(R.response_db("Z", f, cal, "nocal"), R._dc_block_db(f))
 
     def test_sine_level_time_constants_and_short_level(self):
-        t = np.arange(int(6 * FS)) / FS
-        x = 0.1 * np.sin(2 * np.pi * 1000 * t) * (t < 3)                    # 1 kHz at −20 dBFS peak for 3 s, then silence
+        t = np.arange(int(11 * FS)) / FS
+        x = 0.1 * np.sin(2 * np.pi * 1000 * t) * (t < 8)                    # 1 kHz at −20 dBFS peak for 8 s, then silence
         ref = R.Reference("A", FS, None, "nocal")
         k, ms = ref.feed(x)
+        k2, ms2 = ref.flush(len(x))
+        k = np.concatenate([k, k2]); ms = {key: np.concatenate([ms[key], ms2[key]]) for key in ms}
+        self.assertEqual(int(k[-1]), len(x) - len(x) % ref.hop)              # flush delivers up to the last sample
         tt = k / FS
         for tw, rate in (("F", 34.74), ("S", 4.343)):
             lv = 10 * np.log10(np.maximum(ms[tw], 1e-30))
-            self.assertAlmostEqual(float(np.median(lv[(tt > 2.0) & (tt < 2.9)])), 20 * np.log10(0.1 / np.sqrt(2)), delta=0.05)
-            dec = (tt > 3.05) & (tt < 3.05 + (1.0 if tw == "S" else 0.15))
+            self.assertAlmostEqual(float(np.median(lv[(tt > 7.0) & (tt < 7.9)])), 20 * np.log10(0.1 / np.sqrt(2)), delta=0.05)   # settled
+            dec = (tt > 8.05) & (tt < 8.05 + (1.0 if tw == "S" else 0.15))
             self.assertAlmostEqual(-np.polyfit(tt[dec], lv[dec], 1)[0], rate, delta=0.02 * rate, msg=tw)
         sh = 10 * np.log10(np.maximum(ms["short"], 1e-30))
-        self.assertAlmostEqual(float(np.median(sh[(tt > 1) & (tt < 2.9)])), 20 * np.log10(0.1 / np.sqrt(2)), delta=0.05)
-        self.assertLess(float(np.max(sh[tt > 3.1])), -100)                    # no latency: silent right after the stop
+        self.assertAlmostEqual(float(np.median(sh[(tt > 1) & (tt < 7.9)])), 20 * np.log10(0.1 / np.sqrt(2)), delta=0.05)
+        self.assertLess(float(np.max(sh[tt > 8.1])), -100)                    # no latency: silent right after the stop
 
     def test_spectrum_total(self):
         x = np.random.default_rng(3).standard_normal(FS * 30) * 0.01
         sp = R.third_octave_spectrum([x], FS, None, 0.0, nfft=1 << 17)
         self.assertAlmostEqual(sp["totalZFrom1HzDb"], 10 * np.log10(np.mean(x ** 2)), delta=0.1)
         bands = 10 * np.log10(sum(10 ** (v / 10) for v in sp["db"] if v is not None))
-        self.assertAlmostEqual(bands, sp["totalZFrom1HzDb"], delta=0.2)
+        covered = (20000 * 2 ** (1 / 6) - 2 ** (-1 / 6)) / (FS / 2 - 0.9)     # white noise: the bands end at 22.4 kHz
+        self.assertAlmostEqual(bands, sp["totalZFrom1HzDb"] + 10 * np.log10(covered), delta=0.1)
 
 
-def synth_session(d, seconds=40, seed=1):
-    """Pink-ish noise: 15 s at −30 dBFS RMS, a sudden drop by 30 dB at 15 s, back at 27 s; float32, 1 s chunk index."""
+def synth_session(d, seconds=80, seed=1):
+    """Pink-ish noise: 35 s at −30 dBFS RMS, a sudden drop by 30 dB at 35 s, back at 47 s; float32, 1 s chunk index.
+    Long steady stretches so the 10 s windows of the analysis find steady passages."""
     rng = np.random.default_rng(seed)
     n = int(seconds * FS)
     W = np.fft.rfft(rng.standard_normal(n)); f = np.fft.rfftfreq(n, 1 / FS)
-    W[1:] /= np.sqrt(f[1:]); W[0] = 0
+    W[1:] /= np.sqrt(f[1:]); W[(f < 20) | (f > 20000)] = 0                # pink, 20 Hz–20 kHz (no infrasound swings)
     x = np.fft.irfft(W, n)
     x *= 10 ** (-30 / 20) / np.sqrt(np.mean(x ** 2))
     t = np.arange(n) / FS
-    x = np.where((t >= 15) & (t < 27), x * 10 ** (-30 / 20), x).astype("<f4")
+    x = np.where((t >= 35) & (t < 47), x * 10 ** (-30 / 20), x).astype("<f4")
     x.tofile(os.path.join(d, "syn.f32"))
     frame0 = 12345
     with open(os.path.join(d, "syn.f32.jsonl"), "w") as fh:
@@ -270,19 +279,21 @@ class EndToEnd(unittest.TestCase):
         self.assertAlmostEqual(self.rep["readout"]["rew_ZS"]["medianS"], 0.2, delta=0.01)
 
     def test_decay_event_and_the_reference_rates(self):
-        """The 30 dB drop at 15 s is found; the reference itself decays at the IEC rates, with zero onset delay."""
+        """The 30 dB drop at 35 s (audio time = + frame0/fs) is found; the reference itself decays at the IEC rates, with
+        zero onset delay. (The zero-phase reference spreads a sudden step by tens of ms, so the event time is ±0.15 s.)"""
         ev = self.rep["decay"]["events"]
         self.assertTrue(ev)
-        e = min(ev, key=lambda e: abs(e["t"] - 15))
-        self.assertAlmostEqual(e["t"], 15, delta=0.1)
+        t_drop = 35 + self.frame0 / FS
+        e = min(ev, key=lambda e: abs(e["t"] - t_drop))
+        self.assertAlmostEqual(e["t"], t_drop, delta=0.15)
         for s, rate in (("AS", 4.343), ("AF", 34.74), ("ZS", 4.343)):
             m = e["series"][s][f"ref_iii_{s}"]
             self.assertAlmostEqual(m["slopeDbPerS"], rate, delta=0.05 * rate, msg=s)
             self.assertAlmostEqual(m["onsetDelayS"], 0.0, delta=1 / A.GRID_HZ + 1e-9)
             self.assertAlmostEqual(m["diffAt0p5sDb"], 0.0, places=6)
         rew = e["series"]["ZS"]["rew_ZS"]
-        self.assertAlmostEqual(rew["onsetDelayS"], 0.3, delta=0.06)            # the synthetic REW's 0.3 s
-        self.assertAlmostEqual(rew["diffAt1sDb"], 0.5 + 0.3 * 4.343, delta=0.3)
+        self.assertTrue(0.3 - 0.06 <= rew["onsetDelayS"] <= 0.5 + 0.06, rew)    # its 0.3 s + up to one 0.2 s update step
+        self.assertAlmostEqual(rew["diffAt1sDb"], 0.5 + 0.3 * 4.343, delta=0.6)  # depends on the noise's own decay in that second
 
     def test_einmessen_sources_present(self):
         """Not a verdict on einmessen (that's the live run's job): G on and off exist for all six and were compared."""
