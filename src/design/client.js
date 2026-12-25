@@ -203,6 +203,18 @@ export function createDesignClient(opts = {}) {
       return call({ op: 'compareVerify', sessionKey: key, design: slim, verifyMeasurement, positionId, measurementId,
         micAtPosition, inputMap }, o);
     },
+    /** US-024 live monitor: the static half of compareVerify (design-spec F-111), once per design × position:
+     *  { grid: {f}, average: { bandHz, excluded: [{loHz, hiHz, reason}], predictedDb }, inputs: { [id]: same },
+     *  atMeasuredPosition, positionId, measurementId, notes }. predictedDb: 1/6 oct on grid.f. Without a design take at
+     *  positionId (or positionId null): the design's predicted average, no position nulls. Low SNR is the caller's. */
+    async predictionMask(design, { positionId = null, measurementId = null, sessionKey, ...o } = {}) {
+      const key = sessionKey ?? current;
+      await useSession(key, o);
+      const slim = { params: design.params, filters: design.filters, level: design.level, bands: design.bands ?? null,
+        validFromHz: design.validFromHz ?? null,
+        curves: { predictedAverage: design.curves?.predictedAverage ?? null }, grid: { f: design.grid?.f ?? null } };
+      return call({ op: 'predictionMask', sessionKey: key, design: slim, positionId, measurementId }, o);
+    },
     async importNpz(bytes, { sessionId = 'rew-import', micCalId = null, ...o } = {}) {
       const u8 = bytes instanceof ArrayBuffer ? new Uint8Array(bytes)
         : new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
