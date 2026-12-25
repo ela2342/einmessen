@@ -9,7 +9,7 @@ disabled by state). `reveal` (optional) runs first to open a menu/section the co
 """
 import json, os
 
-SIZES = [(1440, 900), (1024, 768)]
+SIZES = [(1440, 780), (1366, 768), (1440, 900)]   # screenshots: her real viewport first (L-P20)
 
 
 def screens_dir():

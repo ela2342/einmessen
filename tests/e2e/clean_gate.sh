@@ -4,7 +4,7 @@
 #
 #   git worktree add --detach /tmp/qe-harness-<h> <h> && cd /tmp/qe-harness-<h>
 #   EINMESSEN_AGENT=<name> tests/slot.sh --quiet tests/e2e/clean_gate.sh <app-hash> <port> [sim|realtime|loopback]
-#   sim = S1 + S2 at simspeed 20; realtime = S1 at simspeed 1 (wall-clock timers, BUG-108); loopback = S1, real WebAudio path;
+#   sim = S1 + S2 at simspeed 20; realtime = S1 at simspeed 1 (wall-clock timers, BUG-108); loopback = S1 + S2 (P1–P3, design, export) on the real WebAudio path;
 #   layout = the SLM switch sweep over every view and laptop size (tests/e2e/slm_layout.py)
 #
 # Refuses to start if either checkout has modified or untracked files, and re-checks both at the end. The log names both
@@ -38,7 +38,7 @@ export E2E_REHEARSAL=1 E2E_BASE=http://127.0.0.1:$P E2E_HASH=$A E2E_UI_GATE=1 E2
 cd "$HROOT"
 if [ "$MODE" = loopback ]; then
   export E2E_AUDIO=loopback E2E_ROOM=${E2E_ROOM:-living-room-noisy}
-  FILES=(tests/e2e/rehearsal_page.py)
+  FILES=(tests/e2e/rehearsal_page.py tests/e2e/rehearsal_page_s2.py)   # her whole session: ladder, P1–P3, design, export
 elif [ "$MODE" = layout ]; then          # the SLM layout sweep: every view at 1440×780, 1366×768, 1280×720, 1440×900
   FILES=(tests/e2e/slm_layout.py)
 elif [ "$MODE" = realtime ]; then        # S1 (ladder + one position) in the sim at simspeed=1: wall-clock timers see real time

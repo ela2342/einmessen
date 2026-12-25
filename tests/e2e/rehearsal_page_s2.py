@@ -136,7 +136,9 @@ def main():
         attest, rows = R.run_ladder(page)
         takes = []
         for i in range(3):
-            if i:
+            if i and R.AUDIO == "loopback":
+                print(f"INFO  P{i + 1}: loopback has one fixed mic path (no positions); the owner moves her mic")
+            elif i:
                 mv = move_mic(page, i)
                 R.check(f"P{i + 1}: the sim mic moved inside the same audio session (H-1)", mv.get("ok") is True, json.dumps(mv))
             card, m = R.measure(page, i, attest)
@@ -173,15 +175,17 @@ def main():
                 lat = v["latencyMs"]
                 worst = max(_vals(lat), default=None)
                 R.check("design live: latency within the 10 ms live budget (worst driver)", isinstance(worst, (int, float)) and worst <= 10, json.dumps(lat))
-        # the D-065 black-box variant in its own session (her session must NOT be black box: no 'black-box-cap' above)
-        bb_rows, bb_take, bb_res = blackbox_flow(page)
-        print("INFO  black-box design:", json.dumps(bb_res)[:1200])
-        R.long_report(page, "whole run incl. the black-box session", gate=False)
-        R.check("black box: the design computed without error", bool(bb_res) and all(not v["error"] and v["status"] != "error" for v in bb_res.values()), json.dumps(bb_res)[:400])
-        for name, v in bb_res.items():
-            R.check(f"black box design {name}: cut-only", v["cutOnly"] is True and all(g <= 0 for g in _vals(v["maxGainDb"])), json.dumps(v["maxGainDb"])[:200])
-        glog2 = page.evaluate(f"""async () => {{ const g = {R.CTX}.services.audio?.adapter?.raw?.governor; return g ? g.log.filter((e) => /refused/.test(e.type)).map((e) => JSON.stringify(e).slice(0, 200)) : []; }}""")
-        R.check("black box: no refusal at −35 (the BB-1 cap is respected, not hit)", not glog2, json.dumps(glog2)[:300])
+        # the D-065 black-box variant in its own session (her session must NOT be black box: no 'black-box-cap' above).
+        # Loopback: skipped (it opens sim devices by label); her session (P1–P3, design, export) is the loopback rehearsal.
+        if R.AUDIO != "loopback":
+            bb_rows, bb_take, bb_res = blackbox_flow(page)
+            print("INFO  black-box design:", json.dumps(bb_res)[:1200])
+            R.long_report(page, "whole run incl. the black-box session", gate=False)
+            R.check("black box: the design computed without error", bool(bb_res) and all(not v["error"] and v["status"] != "error" for v in bb_res.values()), json.dumps(bb_res)[:400])
+            for name, v in bb_res.items():
+                R.check(f"black box design {name}: cut-only", v["cutOnly"] is True and all(g <= 0 for g in _vals(v["maxGainDb"])), json.dumps(v["maxGainDb"])[:200])
+            glog2 = page.evaluate(f"""async () => {{ const g = {R.CTX}.services.audio?.adapter?.raw?.governor; return g ? g.log.filter((e) => /refused/.test(e.type)).map((e) => JSON.stringify(e).slice(0, 200)) : []; }}""")
+            R.check("black box: no refusal at −35 (the BB-1 cap is respected, not hit)", not glog2, json.dumps(glog2)[:300])
         bad = [e for e in errors if "safety-unlock.json" not in e and "404" not in e]
         R.check("console: no errors besides the known 404s", not bad, " | ".join(bad[:3]))
         browser.close()
