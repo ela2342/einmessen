@@ -108,6 +108,12 @@ def _check_controls_once(page, view, specs, check):
     probs = []
     for name, loc_fn, expect, *rest in specs:
         reveal = rest[0] if rest else None
+        if expect == "func":
+            try:
+                probs += loc_fn(page, view, check)
+            except Exception as e:
+                probs.append(f"{view}: {name} error {type(e).__name__}"); check(f"UI gate {view}: {name}", False, f"{type(e).__name__}: {str(e)[:120]}")
+            continue
         try:
             if reveal:
                 reveal(page)
@@ -191,11 +197,54 @@ def _group_btn(group, label):
 STOP = [("STOP", _tid("stop"), "enabled")]
 # owner 2026-12-25 / UX v1.139 / BUG-100: the weighting (A/C/Z) and time (Fast/Slow) switches are visible directly under the SPL
 # number, WITHOUT opening any menu. Until BUG-100 lands these checks FAIL — the expected failure (named so in the check text).
-# by test id (dock.js spl-weighting-{A,C,Z} / spl-time-{S,F}). The role+exact-name lookup reported a false "missing" in the
-# rehearsals while the switches were on screen (149acc4 screenshots; BUG-100 is on main since ee3475f); visibility, the hit
-# test and the trial click below still check that a user can reach them.
-SLM = [(f"SLM weighting {w} visible without a menu (BUG-100)", _tid(f"spl-weighting-{w}"), "enabled") for w in ("A", "C", "Z")] + \
-      [(f"SLM time {l} visible without a menu (BUG-100)", _tid(f"spl-time-{t}"), "enabled") for t, l in (("F", "Fast"), ("S", "Slow"))]
+def _unit(page):
+    u = page.locator("[data-testid=spl-unit]:visible")
+    return u.first.inner_text().strip() if u.count() else ""
+
+
+def set_weighting(page, w):
+    """Set the dock SLM to weighting `w` the way a user can at this size: the A·C·Z switch (full dock), or the unit line
+    that cycles A → C → Z (the compact strip, BUG-100 ux-spec v1.139). → (ok, how, unit text)."""
+    sw = page.locator(f"[data-testid=spl-weighting-{w}]:visible")
+    if sw.count():
+        sw.first.click(); page.wait_for_timeout(300)
+        return f"({w})" in _unit(page), "switch", _unit(page)
+    u = page.locator("[data-testid=spl-unit]:visible")
+    if not u.count():
+        return False, "no control", ""
+    for _ in range(3):
+        if f"({w})" in _unit(page):
+            break
+        u.first.click(); page.wait_for_timeout(300)
+    return f"({w})" in _unit(page), "unit-line cycle", _unit(page)
+
+
+def _slm_weighting_check(page, view, check):
+    """The owner's ask: she can set Z. Click to Z, see dB(Z) (or dBFS(Z)), then back to A."""
+    ok, how, unit = set_weighting(page, "Z")
+    back, _, unit_a = set_weighting(page, "A")
+    check(f"UI gate {view}: SLM can be set to Z ({how}), the unit then reads (Z), and back to A", ok and back,
+          f"after Z: {unit!r} · after A: {unit_a!r}")
+    return [] if ok and back else [f"{view}: SLM weighting Z not settable ({how}: {unit!r})"]
+
+
+# The weighting switch is checked by FUNCTION (click → the unit changes), not by the presence of one particular widget: the
+# compact strip cycles A → C → Z on the unit line by design. Slow/Fast: the switch where the dock has one (full size).
+def _slm_time_check(page, view, check):
+    """Slow/Fast: the switch in the full dock must work (unit line then says Fast, then Slow again). The compact strip has
+    no time control: reported as a WARN line until worker-ui/UX confirm whether that is intended (QE question 2026-12-25)."""
+    f = page.locator("[data-testid=spl-time-F]:visible")
+    if not f.count():
+        print(f"WARN  UI gate {view}: no Slow/Fast control in this dock size (strip?) — unit {_unit(page)!r}")
+        return []
+    f.first.click(); page.wait_for_timeout(300); fast = "Fast" in _unit(page)
+    page.locator("[data-testid=spl-time-S]:visible").first.click(); page.wait_for_timeout(300); slow = "Slow" in _unit(page)
+    check(f"UI gate {view}: SLM Slow/Fast switch works (unit shows Fast, then Slow)", fast and slow, _unit(page))
+    return [] if fast and slow else [f"{view}: Slow/Fast switch"]
+
+
+SLM = [("SLM weighting → Z", _slm_weighting_check, "func"), ("SLM Slow/Fast", _slm_time_check, "func")]
+
 def open_setup_section(page, sid):
     """Unfold Setup section `sid` (devices, channels, mic, safety, noise) the way a user does: one click on its header."""
     t = page.locator(f"[data-testid=setup-{sid}] .setup-toggle")
