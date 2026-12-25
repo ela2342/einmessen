@@ -15,5 +15,6 @@ printf '{"commit": "%s", "dirty": false}\n' "$SHA" > "$OUT/version.json"
 find "$OUT" \( -name '.DS_Store' -o -name '__pycache__' -o -name '*.pyc' \) -prune -exec rm -rf {} +
 touch "$OUT/.nojekyll"                                            # serve files as they are (no Jekyll processing)
 node "$ROOT/.github/scripts/make-sw.mjs" "$OUT" "$SHA"              # offline service worker + "sw": true in version.json
+[ -f "$OUT/sw.js" ] && grep -q '"sw":true' "$OUT/version.json" || { echo "sw.js was not generated" >&2; exit 1; }
 for bad in tests docs spike local; do [ ! -e "$OUT/$bad" ] || { echo "$bad/ must not be published" >&2; exit 1; }; done
 echo "site: $(find "$OUT" -type f | wc -l | tr -d ' ') files, $(du -sh "$OUT" | cut -f1) in $OUT"

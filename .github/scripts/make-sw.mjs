@@ -2,7 +2,7 @@
 // Generate <site>/sw.js from sw-template.js with a precache manifest of EVERY file in <site> (path + SHA-256) and the
 // commit as the cache version. Also marks <site>/version.json with "sw": true (the page registers only then).
 //   node .github/scripts/make-sw.mjs <site-dir> <commit-sha>
-import { readFileSync, writeFileSync, readdirSync, statSync } from 'node:fs';
+import { readFileSync, writeFileSync, readdirSync, statSync, realpathSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join, relative, sep, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,7 +28,8 @@ export function makeSw(site, sha) {
   return { files: manifest.length, bytes: manifest.reduce((s, [r]) => s + statSync(join(site, r)).size, 0) };
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+// run as a script (realpath: /tmp is a symlink on macOS, and the module URL is the resolved path)
+if (process.argv[1] && realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1])) {
   const [site, sha] = process.argv.slice(2);
   const r = makeSw(site, sha);
   console.log(`sw.js: ${r.files} files, ${(r.bytes / 1e6).toFixed(1)} MB precached (cache einmessen-${sha.slice(0, 12)}…)`);
