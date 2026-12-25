@@ -46,14 +46,17 @@ test('AD PL-3: setSinkId appears nowhere in src/ (a sink can only be chosen at A
 
 test('heartbeat trace (diagnostic): the trip event carries the last 64 beats [audioS, sentMs]; the 200 ms rule is unchanged', async () => {
   const { GateCore } = await import('../../../src/engine/io/gate-core.js');
-  const g = new GateCore(48000);
+  const g = new GateCore(48000), Q = 128, fs = 48000;
   g.arm(0);
-  for (let i = 1; i <= 70; i++) g.heartbeat(i * 0.05, 1000 + i * 50);
-  g.healthy(70 * 0.05 + 0.19);
+  let t = 0, beats = 0;
+  const step = (beat) => { t += Q / fs; if (beat && t >= beats * 0.05) { beats++; g.heartbeat(t, 1000 + beats * 50); } g.micQuantum(Q * 1e-8, 2e-4, Q, t); g.healthy(t); };
+  while (beats < 70) step(true);
+  const last = t;
+  while (t < last + 0.19) step(false);
   assert.equal(g.takeEvents().some((e) => e.type === 'tripped'), false, 'no trip within 200 ms');
-  g.healthy(70 * 0.05 + 0.21);
-  const t = g.takeEvents().find((e) => e.type === 'tripped');
-  assert.equal(t.reason, 'heartbeat-missed');
-  assert.equal(t.trace.length, 64); assert.deepEqual(t.trace.at(-1), [3.5, 4500]);
-  assert.ok(Math.abs(t.tripAtS - 3.71) < 1e-9);
+  while (t < last + 0.21) step(false);
+  const tr = g.takeEvents().find((e) => e.type === 'tripped');
+  assert.equal(tr.reason, 'heartbeat-missed');
+  assert.equal(tr.trace.length, 64); assert.deepEqual(tr.trace.at(-1), [last, 1000 + 70 * 50]);
+  assert.ok(tr.tripAtS - last > 0.2 && tr.tripAtS - last < 0.2 + Q / fs + 1e-9);
 });
