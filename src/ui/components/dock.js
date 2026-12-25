@@ -11,7 +11,7 @@ import { FREQ_PRESETS, liveWindow, diffYRange } from '../plot/data.js';
 import { num, hhmm, int, ms as fmtMs, freqRange } from '../format.js';
 import { subscribeLive, limitedBands, splLabels } from '../services/live.js';
 import { genTip } from '../tips-gen.js';
-import { splReading, splWarningLines, dinLimitLines } from '../state/spl.js';
+import { splReading, splWarningLines, splWarningTip, dinLimitLines, calNotes } from '../state/spl.js';
 import { engine } from '../services/engine.js';
 import { bandNow } from '../services/ladder.js';
 import { channelCurves } from '../analyze/compute.js';
@@ -55,6 +55,8 @@ function contextFor(st) {
 }
 
 const SPL_DEFAULT = { weighting: 'A', time: 'S' };
+export const SLM_STALE_S = 2;   // ux-spec v1.157: no live reading for this long → the SLM is stale
+const hhmmss = (ms) => { const d = new Date(ms), p = (n) => String(n).padStart(2, '0'); return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; };
 const W_NEXT = Object.freeze({ A: 'C', C: 'Z', Z: 'A' });   // BUG-100: the strip's unit button cycles the weighting
 
 /** BUG-021: the mic meters (Setup, Measure, run monitor) read the same live pipeline as the dock. */
@@ -81,7 +83,7 @@ function useSplTexts() {
   return t || {};
 }
 
-function SplBlock({ live, size }) {
+function SplBlock({ live, size, notes = [], gainDb = null, micGainDb = null }) {
   const a = useStore((s) => s.audio);
   const [slot0, setSlot] = useState('ls');
   const [undo, setUndo] = useState(null);
@@ -99,7 +101,15 @@ function SplBlock({ live, size }) {
   const wNow = spl.weighting || 'A', tNow = spl.time || 'S';   // BUG-100: the visible choice
   const verified = useStore((s) => (s.micCal && s.session && s.micCal.id === s.session.setup.micCalId ? s.micCal.splVerified || null : null));
   const splTexts = useSplTexts();
-  const read = (sl) => splReading(slm, sl, { weighting: spl.weighting || 'A', verified });
+  // ux-spec v1.157 (defect fix): after ~2 s without a live reading the current figure shows —; LAeq / LCpeak keep their
+  // accumulated values, dimmed and labelled "paused {HH:MM:SS}"; a dim note says why
+  const [tickNow, setTickNow] = useState(Date.now());
+  useEffect(() => { if (!open) return undefined; const t = setInterval(() => setTickNow(Date.now()), 1000); return () => clearInterval(t); }, [open]);
+  const staleS = open && live && Number.isFinite(live.at) ? (Math.max(tickNow, Date.now()) - live.at) / 1000 : 0;
+  const stale = staleS >= SLM_STALE_S;
+  const pausedAt = stale ? hhmmss(live.at) : null;
+  const read0 = (sl) => splReading(slm, sl, { weighting: spl.weighting || 'A', verified, gainDb });
+  const read = (sl) => { const r = read0(sl); return stale && sl === 'ls' ? { ...r, value: null } : r; };
   const R = read(slot);
   const big = R.value;
   const others = slots.filter((x) => x !== slot);
@@ -117,7 +127,7 @@ function SplBlock({ live, size }) {
     : bn.stepText ? `● ${bn.label.replace(/^Level ladder/, 'Ladder')} · ${num(bn.levelDbfs, 0)} dBFS · ${bn.stepText}`
       : `● ${bn.label}`;
   return html`<div class="dock-spl" data-testid="dock-spl">
-    <div class="spl-label"><span data-tip=${genTip('slm', L[slot])} tabindex="0" data-testid="spl-figure">${L[slot]}</span>${slot !== 'ls' && slot !== 'leq30' && slm ? html`<span class="dim"> since ${hhmm(slm.since)}</span>` : ''}
+    <div class="spl-label"><span data-tip=${genTip('slm', L[slot])} tabindex="0" data-testid="spl-figure">${L[slot]}</span>${stale && slot !== 'ls' ? html`<span class="dim" data-testid="spl-paused"> paused ${pausedAt}</span>` : null}${slot !== 'ls' && slot !== 'leq30' && slm ? html`<span class="dim"> since ${hhmm(slm.since)}</span>` : ''}
       ${slot !== 'ls' && open ? html`<button type="button" class="btn quiet small" aria-label="Reset Leq and peak" data-tip="ctl.spl-reset"
         onClick=${() => { const u = services.live?.reset(); setUndo(() => u); setTimeout(() => setUndo(null), 10000); }}>↺</button>` : null}
       ${undo ? html`<button type="button" class="btn quiet small" data-tip="ctl.spl-reset" onClick=${() => { undo && undo(); setUndo(null); }}>undo</button>` : null}
@@ -134,12 +144,13 @@ function SplBlock({ live, size }) {
           <div class="segmented" role="group" aria-label="Time weighting">${[['S', 'Slow'], ['F', 'Fast']].map(([t, l]) => html`<button type="button" key=${t} aria-pressed=${tNow === t} data-tip="term.time-weighting" data-testid=${`spl-time-${t}`} onClick=${() => setSpl({ time: t })}>${l}</button>`)}</div>
         </div>`}
     ${R.spl ? html`<div class="spl-cal small" data-testid="spl-cal" data-state=${R.badge.state}>
-      <span class=${R.badge.state === 'verified' ? 'ok' : 'dim'} data-tip=${R.badge.tip} tabindex="0" data-testid="spl-badge">${R.badge.text}</span>
+      <span class=${R.badge.state === 'verified' ? 'ok' : 'dim'} data-tip=${R.badge.tip} data-tip-value=${R.badge.value} tabindex="0" data-testid="spl-badge">${R.badge.text}</span>
       ${open && Number.isFinite(R.dbfs) ? html`<span class="dim num" data-tip="term.dbfs-rms" tabindex="0" data-testid="spl-dbfs"> · ${num(R.dbfs, 1)} ${R.dbfsUnit}</span>` : null}
       ${R.badge.state === 'provisional' && size !== 'strip' ? html` <${Button} kind="quiet small" tip="ctl.spl-verify" testid="spl-verify-open" onClick=${() => setUi({ dialog: { kind: 'spl-verify', method: 'rew' } })}>Verify against REW…</${Button}>
         <${Button} kind="quiet small" tip="ctl.spl-verify" testid="spl-calibrate-open" onClick=${() => setUi({ dialog: { kind: 'spl-verify', method: 'calibrator' } })}>Calibrate…</${Button}>` : null}
     </div>` : null}
-    ${slm && slm.splWarnings && slm.splWarnings.length ? html`<div class="spl-warn small warn" data-testid="spl-warnings">${splWarningLines(slm.splWarnings, splTexts).map((t) => html`<div key=${t} data-tip="term.spl-estimate" data-tip-value=${`! ${t}`} tabindex="0">! ${t}</div>`)}</div>` : null}
+    ${notes.length && size !== 'strip' ? html`<div class="spl-notes small dim" data-testid="spl-cal-notes">${notes.map((n) => html`<div key=${n.code} data-code=${n.code} data-tip=${n.tip} data-tip-value=${n.value} tabindex="0">${n.text}</div>`)}</div>` : null}
+    ${slm && slm.splWarnings && slm.splWarnings.length ? html`<div class="spl-warn small warn" data-testid="spl-warnings">${splWarningLines(slm.splWarnings, splTexts, { micGainDb, calGainDb: gainDb }).map((t, i) => html`<div key=${t} data-tip=${splWarningTip(slm.splWarnings[i])} data-tip-value=${`! ${t}`} tabindex="0">! ${t}</div>`)}</div>` : null}
     ${menu && size !== 'strip' ? html`<div class="spl-menu small" role="group" aria-label="SPL preset">
       <div class="segmented" role="group" aria-label="Preset"><span class="dim">Preset:</span>${[[false, 'none'], [true, 'DIN 15905-5']].map(([on, l]) => html`<button type="button" aria-pressed=${din === on} data-tip="ctl.din-15905" data-testid=${on ? 'spl-preset-din' : 'spl-preset-none'} onClick=${() => setPreset(on)}>${l}</button>`)}</div>
     </div>` : null}
@@ -148,7 +159,8 @@ function SplBlock({ live, size }) {
       ${dinLimitLines(slm).map((l) => html`<div key=${l.id} class=${l.state === 'error' ? 'err' : l.state === 'warn' ? 'warn' : 'dim'} data-state=${l.state} data-testid=${`spl-din-${l.id}`}
         data-tip=${l.state === 'needs-spl' ? 'term.spl-estimate' : 'ctl.din-15905'} tabindex="0">${l.text}${l.partial ? ' (less than 30 min so far)' : ''}</div>`)}
     </div>` : null}
-    ${size !== 'strip' ? html`<div class="spl-secondary small">${others.map((o) => html`<span><span data-tip=${genTip('slm', L[o])} tabindex="0">${L[o]}</span>${din && o === 'peak' ? ' max' : ''} <span class="num">${(() => { const r = read(o); return r.value !== null && r.value !== undefined ? num(r.value, 1) : '—'; })()}</span></span>`)}</div>
+    ${stale ? html`<div class="spl-stale small dim" role="status" data-tip="term.spl" tabindex="0" data-testid="spl-stale">No mic signal for ${Math.round(staleS)} s: the sound level isn't updating. Check that audio is open and the mic is connected.</div>` : null}
+    ${size !== 'strip' ? html`<div class="spl-secondary small">${others.map((o) => html`<span class=${stale && o !== 'ls' ? 'dim' : ''}><span data-tip=${genTip('slm', L[o])} tabindex="0">${L[o]}</span>${din && o === 'peak' ? ' max' : ''}${stale && o !== 'ls' ? ` paused ${pausedAt}` : ''} <span class="num">${(() => { const r = read(o); return r.value !== null && r.value !== undefined ? num(r.value, 1) : '—'; })()}</span></span>`)}</div>
       <div class="spl-clip small"><button type="button" class=${`clip-led${clip ? ' on' : ''}`} aria-label=${clip ? 'Clip: click to clear' : 'No clip'}
         data-tip="term.clip-led" data-tip-value=${clip ? `last clip ${hhmm(clip)}` : 'no clip since reset'} onClick=${() => services.live?.clearClip()}>●</button> clip
         <span class="dim">· <span data-tip="term.peak" tabindex="0">peak</span> <span class="num">${(() => { const r = read('peak'); return r.value !== null && r.value !== undefined ? `${num(r.value, 1)}${r.spl ? ` ${r.unit}` : ''}` : '—'; })()}</span></span></div>` : null}
@@ -283,7 +295,7 @@ export function Dock() {
       if (x.slm) for (const fn of liveSlmListeners) fn(x.slm, x.rta || null);
       const st = x.rta && x.rta.ambient ? x.rta.ambient.status : undefined;
       if (st !== undefined && st !== amb) { amb = st; store.set((s) => ({ ...s, audio: { ...s.audio, liveAmbient: st } })); }
-      const t = performance.now(); if (hidden.current || t - last < 66) return; last = t; setLive(x);
+      const t = performance.now(); if (hidden.current || t - last < 66) return; last = t; setLive({ ...x, at: Date.now() });   // ux-spec v1.157: receipt time (stale state)
     },   // ≤ 15 fps
       { weighting: splSetting.weighting, time: splSetting.time });
     services.live = sub;
@@ -376,6 +388,16 @@ export function Dock() {
     if (!micCal || !eng || typeof eng.splCalibration !== 'function') return null;
     try { const sp = eng.splCalibration(micCal, { input: { label: inLabel, channel: inCh } }); return Number.isFinite(sp.offsetCalibratedDb) ? sp : null; } catch { return null; }
   }, [micCal, eng, inLabel, inCh]);
+  // ux-spec v1.152/v1.153: the cal notes (18 dB assumed, no sensitivity) next to the SPL value
+  const calNotesNow = useMemo(() => {
+    if (!micCal) return [];
+    let sp = null;
+    try { sp = eng && typeof eng.splCalibration === 'function' ? eng.splCalibration(micCal, { input: { label: inLabel, channel: inCh } }) : null; } catch { sp = null; }
+    return calNotes(micCal, sp);
+  }, [micCal, eng, inLabel, inCh]);
+  // ux-spec v1.154: the cal file's gain (badge) and the mic's gain from its device label (mismatch text)
+  const calGainNow = splAxis && Number.isFinite(splAxis.gainDb) ? splAxis.gainDb : null;
+  const micGainNow = (() => { try { return eng && typeof eng.micGainFromLabel === 'function' ? eng.micGainFromLabel(inLabel) : null; } catch { return null; } })();
   const livePanels = useMemo(() => {
     const rta = live?.rta;
     const off = splAxis && rta && rta.calibrated ? splAxis.offsetCalibratedDb : 0;
@@ -454,7 +476,7 @@ export function Dock() {
       : html`<div class="lane-empty dim small">No design yet — the response (measured, predicted, target) appears here after Design.</div>`;
     return html`<section class="dock max dashboard" aria-label="Dashboard" data-testid="dashboard">
       <div class="dash-tiles">
-        <div class="dash-tile spl-tile"><${SplBlock} live=${live} size="max" /><${DashCaption} id="spl" /></div>
+        <div class="dash-tile spl-tile"><${SplBlock} live=${live} size="max" notes=${calNotesNow} gainDb=${calGainNow} micGainDb=${micGainNow} /><${DashCaption} id="spl" /></div>
         <div class="dash-tile"><div class="tile-title" data-tip="ctl.mic-meter" tabindex="0">Meters</div><${MicMeter} guide=${false} />
           <${ProgrammeMeter} live=${live} /><${DashCaption} id="meters" /></div>
         <div class="dash-tile"><div class="tile-title" data-tip="term.monitor-dock" tabindex="0">Status</div><${DashCaption} id="status" /><${DashStatus} /></div>
@@ -490,7 +512,7 @@ export function Dock() {
     </section>`;
   }
   return html`<section ref=${dockRef} class=${`dock ${size}${overlay ? ' overlay' : ''}`} aria-label="Monitor dock" data-testid="dock" data-size=${size} data-overlay=${overlay ? 'true' : undefined}>
-    <${SplBlock} live=${live} size=${size} />
+    <${SplBlock} live=${live} size=${size} notes=${calNotesNow} gainDb=${calGainNow} micGainDb=${micGainNow} />
     <div class="dock-pane">
       <div class="dock-head small">
         <span data-tip="term.monitor-dock" tabindex="0" class="dim">Spectrum</span>

@@ -15,7 +15,7 @@ const slotSpl = (slm, slot) => (slot === 'leq30' ? slm?.spl?.leqT?.[30]?.db : sl
  * @returns {{ value: number|null, unit: string, approx: boolean, spl: boolean, dbfs: number|null, dbfsUnit: string,
  *             badge: { text: string, tip: string, state: 'provisional'|'verified'|'none' } }}
  */
-export function splReading(slm, slot, { weighting = 'A', verified = null } = {}) {
+export function splReading(slm, slot, { weighting = 'A', verified = null, gainDb = null } = {}) {
   const w = slot === 'peak' ? 'C' : weighting;   // the peak is always C-weighted (LCpeak)
   const dbfs = Number.isFinite(slotDbfs(slm, slot)) ? slotDbfs(slm, slot) : null;
   const status = slm ? slm.splStatus ?? null : null;
@@ -25,23 +25,34 @@ export function splReading(slm, slot, { weighting = 'A', verified = null } = {})
     return { value: dbfs, unit: dbfsUnit, approx: false, spl: false, dbfs, dbfsUnit, badge: splBadge(null) };
   }
   const approx = status !== 'verified';
-  return { value: v, unit: `${approx ? '≈ ' : ''}dB(${w})`, approx, spl: true, dbfs, dbfsUnit, badge: splBadge(status, verified) };
+  return { value: v, unit: `${approx ? '≈ ' : ''}dB(${w})`, approx, spl: true, dbfs, dbfsUnit, badge: splBadge(status, verified, { gainDb }) };
 }
 
 /** The calibration badge (ux-spec §10.2.1). `verified` = micCal.splVerified when the engine reports 'verified'. */
-export function splBadge(status, verified = null) {
+export function splBadge(status, verified = null, { gainDb = null } = {}) {
   if (status === 'verified') {
     const date = verified && verified.createdAt ? ` · ${String(verified.createdAt).slice(0, 10)}` : '';
     const how = verified && verified.method === 'calibrator' ? `calibrator, ${verified.note || '94 dB @ 1 kHz'}` : 'verified against REW, ±1 dB';
     return { text: `dB SPL (${how})${date}`, tip: 'term.db-spl', state: 'verified' };
   }
   if (status === 'provisional') return { text: '≈ dB SPL (from the cal file, not yet verified)', tip: 'term.spl-estimate', state: 'provisional' };
+  // ux-spec v1.154/v1.155 (E-80 v1.121): the cal file states a gain other than 18 dB → an estimate, display only
+  if (status === 'provisional-gain') return { text: Number.isFinite(gainDb) ? `≈ dB SPL (estimated: the cal file was made at ${Math.round(gainDb)} dB mic gain, not the standard 18 dB)` : '≈ dB SPL (estimated: the cal file states a mic gain other than the standard 18 dB)', tip: 'term.spl-estimate', state: 'provisional',
+    value: "The file states a mic gain other than the standard 18 dB. How that affects its sensitivity isn't documented, so this dB SPL is an estimate and is shown only: loudness targets and hearing limits measure relative to the room until it's checked against REW or a calibrator." };
   return { text: 'relative — no SPL calibration', tip: 'term.db-rel', state: 'none' };
 }
 
+/** The tooltip key of an SPL warning line (ux-spec v1.154: the gain mismatch explains the mic gain). */
+export const splWarningTip = (code) => (code === 'mic-gain-mismatch' ? 'term.mic-gain' : 'term.spl-estimate');
+
 /** Display lines for the engine's SPL warnings (SPL_WARNING_TEXTS from the engine; unknown codes as they are). */
-export function splWarningLines(codes = [], texts = {}) {
+export function splWarningLines(codes = [], texts = {}, { micGainDb = null, calGainDb = null } = {}) {
   return (codes || []).map((c) => {
+    // ux-spec v1.154: the gain mismatch in the UI's own words (with the numbers), not the engine's fragment
+    if (c === 'mic-gain-mismatch' && Number.isFinite(micGainDb) && Number.isFinite(calGainDb)) {
+      const m = Math.round(micGainDb), k = Math.round(calGainDb);
+      return `Your mic is set to ${m} dB gain, but its calibration file was made at ${k} dB, so the dB SPL is off by about ${Math.abs(m - k)} dB. Set the mic's gain to ${k} dB, or load the file made for ${m} dB.`;
+    }
     const t = texts[c];
     return t ? `${t.charAt(0).toUpperCase()}${t.slice(1)}.` : String(c);
   });
@@ -81,3 +92,22 @@ export function gaugeSpl(rmsDbfs, sp) {
   return { prefix: verified ? '' : '≈ ', value: rmsDbfs + sp.offsetDb, unit: 'dB SPL (Z)' };
 }
 export const GAUGE_SPL_TIP = "≈ dB SPL from your cal file's sensitivity, not yet checked; the limits use the dBFS input level.";
+
+/**
+ * ux-spec v1.152/v1.153 (E-80 v1.116/v1.117): plain notes at the SPL value about the cal file (no warning colour, no
+ * block). micCal = the session's cal; sp = the engine's splCalibration() for this input (or null).
+ * → [{ code, text, tip, value? }]
+ */
+export const CAL_NOTE_TEXT = Object.freeze({
+  'gain-assumed-18': "ⓘ Your calibration file doesn't state the mic's gain, so einmessen assumes the standard 18 dB, as REW does. If your mic runs at another gain, the dB SPL is off by the difference.",
+  'no-sensitivity': 'ⓘ This calibration file has no sensitivity value, so it corrects the frequency response only; levels are shown relative to the room.',
+});
+export function calNotes(micCal, sp) {
+  if (!micCal) return [];
+  const out = [];
+  if (sp && Array.isArray(sp.infos) && sp.infos.includes('gain-assumed-18')) {
+    out.push({ code: 'gain-assumed-18', text: CAL_NOTE_TEXT['gain-assumed-18'], tip: 'term.mic-gain', value: 'Gain from: assumed (18 dB); the cal file has no AGain line' });
+  }
+  if (!Number.isFinite(micCal.sensFactorDb)) out.push({ code: 'no-sensitivity', text: CAL_NOTE_TEXT['no-sensitivity'], tip: 'term.sensitivity' });
+  return out;
+}
