@@ -32,7 +32,7 @@ export function OutputStatus() {
   // E-70: announce the ramp once (static text), never every level tick
   const rp = a.checked && a.checked.playing && a.checked.ramp && a.checked.ramp.rampS > 0 ? a.checked.ramp : null;
   const lvlText = b && b.checked ? (rp ? `, ramping up from ${num(rp.fromDbfs, 0)} to ${num(b.levelDbfs, 1)} dBFS RMS over ${Math.round(rp.rampS)} s` : `, ${num(b.levelDbfs, 1)} dBFS RMS`) : '';
-  const text = b && (a.outputState === 'playing' || b.checked) ? `Output started: ${b.label}${lvlText}${a.playing ? `, ${Math.round(a.playing.durationS)} s` : ''}`
+  const text = b && (a.outputState === 'playing' || b.checked) ? `Output started: ${b.label}${lvlText}${a.playing && !a.playing.openEnded ? `, ${Math.round(a.playing.durationS)} s` : ''}`
     : a.outputState === 'stopped' ? 'Stopped' : a.outputState === 'refused' ? `Output refused: ${a.refusalText || a.refusal}` : '';
   return html`<div class="sr-only" role="status" aria-live="polite" data-testid="output-status" data-output-state=${a.outputState || 'idle'}
     data-refusal=${a.outputState === 'refused' ? a.refusal : undefined}>${text}</div>`;
@@ -60,10 +60,10 @@ export function OutputPanel() {
   // It also appears when the engine reports output the UI didn't register (never hide sound).
   const b = bandNow(a.playing, a.checked, chans, services.audio.nowFrame ? services.audio.nowFrame() : null, a.openInfo?.sampleRate || 48000);
   if (b) {
-    const p = a.playing, el = p ? Math.min(p.durationS, (now - p.startedAt) / 1000) : null;
+    const p = a.playing, el = p ? (p.openEnded ? (now - p.startedAt) / 1000 : Math.min(p.durationS, (now - p.startedAt) / 1000)) : null;   // open-ended (live TF): elapsed only
     const outsTip = bandOutsText(b, (x) => num(x, 1));
     return html`<div class="output-panel live" data-testid="output-band" data-state="playing" data-checked=${b.checked ? 'true' : 'false'} data-tip="status.output-band" tabindex="0"
-      data-tip-value=${sourceLine(b.ramp ? 'ramp' : 'outputLevel', { value: `${b.label}${b.stepText ? ` (${b.stepText}${b.hpHz ? `, high-passed at ${num(b.hpHz, 0)} Hz` : ''})` : ''}: ${outsTip}${p ? `, ${clock(el)} of ${clock(p.durationS)}` : ''}` })}>
+      data-tip-value=${sourceLine(b.ramp ? 'ramp' : 'outputLevel', { value: `${b.label}${b.stepText ? ` (${b.stepText}${b.hpHz ? `, high-passed at ${num(b.hpHz, 0)} Hz` : ''})` : ''}: ${outsTip}${p ? (p.openEnded ? `, running ${clock(el)}` : `, ${clock(el)} of ${clock(p.durationS)}`) : ''}` })}>
       <span class="state"><span aria-hidden="true">●</span> PLAYING</span><span class="state-label">· ${bandLabel(b)}</span>
       <span class=${`chips${b.roles.length > 1 ? ' multi' : ''}`}>${b.roles.map((r, i) => html`<span class=${`chip ch ${chClass(r)}`}>${b.names[i]}</span>`)}</span>
       ${b.ramp ? html`<span class="ramp-up" data-testid="output-band-ramp" data-tip="term.level-ladder" tabindex="0"
@@ -72,7 +72,7 @@ export function OutputPanel() {
         : html`<span class="num">—</span><span class="dim small"> between steps</span>`}</span>
       <span class="dim small cap-sep" data-tip="term.hard-cap" tabindex="0">cap <span class="num">${num(g.capDbfs, 0)}</span></span>
       ${a.checked && a.checked.chainAttestation ? html`<span class="dim small" data-testid="output-band-attest" data-tip="term.chain-attestation" tabindex="0">started ${hhmm(p ? new Date(p.startedAt) : new Date())} · chain checked by ${a.checked.chainAttestation.source === 'operator' ? 'you' : 'the test rig'}</span>` : null}
-      ${p ? html`<span class="bar" aria-hidden="true"><span style=${`width:${(100 * el / p.durationS).toFixed(1)}%`}></span></span>
+      ${p && p.openEnded ? html`<span class="num clock">${clock(el)}</span>` : p ? html`<span class="bar" aria-hidden="true"><span style=${`width:${(100 * el / p.durationS).toFixed(1)}%`}></span></span>
       <span class="num clock">${clock(el)} / ${clock(p.durationS)}</span>` : null}
     </div>`;
   }

@@ -3,11 +3,18 @@
 // through its governor.check() on the regenerated buffers. This file adds no safety of its own.
 
 /** Policy reasons the UI can show BEFORE trying (start-button tooltips): pure, mirrors the policy fields. */
-export function policyReason(policy, { outs = [], levelsDbfs = {}, signalType = 'pink', outputLabel, outputLabelAllowed }) {
+/** "1–32" for a contiguous channel list, else "1, 2, 5" (1-based). */
+function channelList(chs) {
+  const s = [...chs].sort((a, b) => a - b);
+  const contiguous = s.length > 2 && s.every((c, i) => i === 0 || c === s[i - 1] + 1);
+  return contiguous ? `${s[0] + 1}–${s[s.length - 1] + 1}` : s.map((c) => c + 1).join(', ');
+}
+
+// D-068 (BUG-112): no device-name or channel-count rule; what may play on an output never depends on the device's name.
+export function policyReason(policy, { outs = [], levelsDbfs = {}, signalType = 'pink' }) {
   if (!policy.signalTypes.includes(signalType)) return `signal type ${signalType} is not allowed by the ${policy.kind} policy`;
-  for (const o of outs) if (!policy.channels.includes(o)) return `output channel ${o + 1} is not allowed by the ${policy.kind} policy (channels ${policy.channels.map((c) => c + 1).join(', ')} only)`;
+  for (const o of outs) if (!policy.channels.includes(o)) return `output channel ${o + 1} is not allowed by the ${policy.kind} policy (channels ${channelList(policy.channels)} only)`;
   for (const [o, l] of Object.entries(levelsDbfs)) if (l > policy.capDbfsRms + 1e-9) return `level ${l} dBFS RMS on channel ${Number(o) + 1} is above the cap ${policy.capDbfsRms}`;
-  if (outputLabel !== undefined && outputLabelAllowed && !outputLabelAllowed(policy, outputLabel)) return `output “${outputLabel}” is not allowed by the ${policy.kind} policy`;
   return null;
 }
 
@@ -41,8 +48,7 @@ export async function createEngineBridge(eng, kind, opts = {}) {
       check(req) {
         if (!info) return Object.assign(new Error('Audio is not open.'), { code: 'not-open' });
         if (!gov.armed) return Object.assign(new Error('Complete the safety check first.'), { code: 'not-armed' });
-        const r = policyReason(policy, { outs: req.channels, levelsDbfs: req.levelsDbfs, signalType: req.signalType,
-          outputLabel: info.outputLabel, outputLabelAllowed: eng.outputLabelAllowed });
+        const r = policyReason(policy, { outs: req.channels, levelsDbfs: req.levelsDbfs, signalType: req.signalType });
         return r ? Object.assign(new Error(r), { code: 'policy' }) : null;
       },
       on: (cb) => gov.on(cb),

@@ -29,7 +29,8 @@ export function marginPhrase(m) {
   return v >= 0 ? `${v} dB above the room noise in its band` : `its test signal is clearly detected, but ${-v} dB below the room noise in its band`;
 }
 /** ux-spec v1.146: the engine's confirmGate (why it isn't confirmed) → 'type' | 'rise' | 'detect'. */
-export function confirmGateKind(g) {
+export function confirmGateKind(g, code = null) {
+  if (code === 'type' || code === 'rise' || code === 'detect') return code;   // the engine's stable confirmGateCode
   const t = String(g || '');
   if (/speaker type/.test(t)) return 'type';
   if (/level rise/.test(t)) return 'rise';
@@ -65,7 +66,7 @@ export function ladderAbortText(fail, nameOf = (o) => `output ${o + 1}`, { lastL
       // ux-spec v1.146: three texts by the engine's confirmGate; the margin is information only (value line), no 10 dB rule
       const cr = fail.channels?.[out] || {};
       const m = cr.marginDb;
-      const kind = confirmGateKind(cr.confirmGate);
+      const kind = confirmGateKind(cr.confirmGate, cr.confirmGateCode);
       const L = Number.isFinite(fail.levelDbfs) ? r1(fail.levelDbfs) : level;
       const head = kind === 'type' ? `✕ Not confirmed: einmessen couldn't check that ${driver} plays the expected kind of sound.`
         : kind === 'rise' ? `✕ Not confirmed: ${driver}'s signal stayed too weak to check that it rises properly with the level.`

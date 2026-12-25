@@ -15,7 +15,7 @@ import { armQe } from '../lib/topology.js';
 // tests/unit/engine/attestation.test.js fails file-wide on the same tree. Flip to false when it is.
 const TODO = false;   // step (b) back in the tree 2026-12-24 (worker-engine); all 7 pass
 const REF = 'a'.repeat(64), FS = 48000;
-const CTX = { outputLabel: 'BlackHole 16ch', deviceKey: 'qe-dev', maxOutChannels: 16, sampleRate: FS };
+const CTX = { outputLabel: 'Example Interface 16ch', deviceKey: 'qe-dev', maxOutChannels: 16, sampleRate: FS };
 const iso = (ms) => { const d = new Date(ms), off = -d.getTimezoneOffset(), p = (n) => String(Math.floor(Math.abs(n))).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}${off >= 0 ? '+' : '-'}${p(off / 60)}:${p(off % 60)}`; };   // python isoformat(timespec='seconds') with offset
 let nonceN = 0;

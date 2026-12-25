@@ -15,7 +15,10 @@ export const LIVE_TF_CONTINUE_LEAD_S = 5;
 /**
  * startLiveTf({ adapter, ladder, out, levelDbfsRms, stimulusHpHz, durationS, seed })
  * → session { reference, status, stop(), on(event, cb), subscribeTf(live, opts, cb) }.
- * Events: 'chunk' { startFrame, endFrame }, 'stopped' { reason: 'user'|'ended'|'error', message? }.
+ * Events: 'chunk' { startFrame, endFrame }, 'stopped' { reason: 'user'|'stopped'|'ended'|'error', code?, message? } — 'error': a
+ * continuation was refused (code = the refusal's SafetyError code); 'stopped': any stop not by session.stop() (STOP/Esc,
+ * a watchdog/gate trip, the device lost); 'ended': the last chunk played out without a continuation (a fallback: the
+ * timer could not run in time, e.g. a starved main thread).
  */
 export function startLiveTf({ adapter, ladder, out, levelDbfsRms, stimulusHpHz = null, durationS, seed }) {
   if (typeof levelDbfsRms !== 'number') throw new SafetyError('level-missing', 'live TF: the level is chosen by the user (no default)');
@@ -39,11 +42,11 @@ export function startLiveTf({ adapter, ladder, out, levelDbfsRms, stimulusHpHz =
   const endFrame = () => chunks[chunks.length - 1].endFrame;
   const pushTf = (u) => { for (const off of tfSubs) off.update(u); };
 
-  const finish = (why, message) => {
+  const finish = (why, message, code) => {
     if (stopped) return;
     stopped = true; reason = why;
     clearInterval(autoTimer);
-    emit('stopped', { reason: why, ...(message ? { message } : {}) });
+    emit('stopped', { reason: why, ...(code ? { code } : {}), ...(message ? { message } : {}) });
   };
   const continueNow = () => {
     const next = adapter.extend(current.continuation, {});             // governor + CC-2/CC-4 + ladder watch, as before
@@ -61,7 +64,7 @@ export function startLiveTf({ adapter, ladder, out, levelDbfsRms, stimulusHpHz =
     const rampEnd = c.envelope ? c.startFrame + c.envelope.rampEndFrame : c.startFrame;
     if (nowF < rampEnd || c.startFrame + c.durationFrames - nowF > LIVE_TF_CONTINUE_LEAD_S * fs) return;
     try { continueNow(); }
-    catch (e) { finish('error', `the live TF could not continue: ${e?.message ?? e}`); }
+    catch (e) { finish('error', String(e?.message ?? e), e?.code ?? 'internal'); }   // worker-ui: the code for its own text
   }, 100);
   autoTimer.unref?.();
   const track = (pb) => pb.done.then((how) => {

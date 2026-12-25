@@ -126,11 +126,11 @@ export const LADDER_REQUIRED = 'Run the level ladder first (Setup → Safety & l
 export function shortWhat(w) {
   const s = String(w || 'setup changed');
   if (/another audio session|reopen/.test(s)) return 'audio was reopened';
-  if (/older than 30 min/.test(s)) return 'older than 30 min';
   return s.replace(/ since the ladder$/, '').replace(/: run it again$/, '').replace(/^output (\d+) was not part of the ladder$/, 'output $1 not in the ladder');
 }
 
-export function ladderValidity(cur, raw, plan, { maxAgeMs = 30 * 60 * 1000, now = Date.now() } = {}) {
+// owner 2026-12-25 (BUG-104): the ladder has no age limit; it stays valid for the audio session
+export function ladderValidity(cur, raw, plan) {
   if (!cur || !cur.handle) return { state: 'none' };
   if (cur.invalidatedBy === 'watchdog') return { state: 'stale', what: 'acoustic watchdog tripped' };
   if (raw && raw.sessionToken !== undefined && raw.sessionToken !== cur.token) return { state: 'stale', what: 'audio was reopened' };
@@ -138,7 +138,6 @@ export function ladderValidity(cur, raw, plan, { maxAgeMs = 30 * 60 * 1000, now 
   if (raw && typeof raw.deviceKey === 'function' && sum.deviceKey && raw.deviceKey() !== sum.deviceKey) return { state: 'stale', what: 'audio device changed' };
   if (plan && sum.sampleRate && plan.sampleRate !== sum.sampleRate) return { state: 'stale', what: 'sample rate changed' };
   if (raw && raw.governor && cur.policy && raw.governor.policy !== cur.policy) return { state: 'stale', what: 'safety policy changed' };
-  if (now - cur.atMs > maxAgeMs) return { state: 'stale', what: 'older than 30 min' };
   for (const ch of plan ? plan.channels : []) {
     const c = sum.channels ? sum.channels[ch.out] : null;
     if (!c) return { state: 'stale', what: `output ${ch.out + 1} not in the ladder` };
@@ -222,7 +221,7 @@ export function createMeasureService({ store, audio, db, toast, getEngine, getLa
     if (cur && cur.handle && typeof eng.ladderCheck === 'function' && raw && !cur.invalidatedBy) {
       const c = eng.ladderCheck(cur.handle, plan, raw);
       v = c.ok ? { state: 'ok' } : c.code === 'ladder-required' ? { state: 'none' } : { state: 'stale', what: shortWhat(c.what) };
-    } else v = ladderValidity(cur, raw, plan, { maxAgeMs: eng.LADDER_MAX_AGE_MS ?? 30 * 60 * 1000 });
+    } else v = ladderValidity(cur, raw, plan);
     if (v.state === 'ok') return { state: 'ok', handle: cur.handle, at: cur.atMs ? new Date(cur.atMs).toISOString() : cur.summary?.at };   // UI wall clock (the summary's time can be the sim clock)
     // BUG-088 (ux-spec v1.123): a valid ladder that didn't include some of this run's speakers names them
     const ladderChans = cur && cur.summary && cur.summary.channels ? cur.summary.channels : null;

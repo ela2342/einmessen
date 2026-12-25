@@ -334,7 +334,7 @@ test('E-54 v1.115 (owner 2026-12-25): no inactivity stop, no keepAlive — the r
   s2.on('stopped', (e) => st2.push(e));
   a.extend = () => { throw Object.assign(new Error('refused for the test'), { code: 'not-armed' }); };
   const t0 = Date.now(); while (!st2.length && Date.now() - t0 < 10000) await new Promise((r) => setTimeout(r, 50));
-  assert.equal(st2[0]?.reason, 'error'); assert.match(st2[0].message, /refused for the test/);
+  assert.equal(st2[0]?.reason, 'error'); assert.equal(st2[0].code, 'not-armed'); assert.match(st2[0].message, /refused for the test/);
   assert.equal(LIVE_TF_CONTINUE_LEAD_S, 5);
   assert.throws(() => startLiveTf({ adapter: a, ladder, out: 0 }), (e) => e.code === 'level-missing');
   await a.close();
