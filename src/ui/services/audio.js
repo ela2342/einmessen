@@ -226,7 +226,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
         // the governor-checked level that was playing (never the UI's intent, BUG-047)
         const lvWd = ck && ck.playing ? Math.max(...ck.outs.map((o) => ck.levelDbfsRms[o]).filter(Number.isFinite)) : null;
         disarmedBy = `watchdog-${e.reason || '?'}`;   // the engine disarmed before emitting; the start buttons name the cause
-        stopAll('watchdog');
+        stopAll('watchdog', { keepSequence: e.reason === 'checks-stalled' });   // AD EF-1: the engine already stopped; don't end the attestation
         store.set((s) => {
           let n = setIn(s, ['ui', 'banner'], { kind: 'error', text: watchdogText(e.reason, driver, Number.isFinite(lvWd) ? lvWd : null), code: `watchdog-tripped (${e.reason || '?'})` });
           return n;
@@ -249,8 +249,9 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
   }
 
   /** Emergency stop: synchronous, idempotent, safe when nothing plays. Returns true if something was stopped. */
-  function stopAll(reason = 'button') {
-    if (adapter) adapter.stopAll();                        // first, before anything else
+  function stopAll(reason = 'button', { keepSequence = false } = {}) {
+    // AD EF-1 (worker-engine): an engine-side 'checks-stalled' stop keeps the session attestation → keepSequence
+    if (adapter) adapter.stopAll(keepSequence ? { keepSequence: true } : undefined);   // first, before anything else
     stopGen++;                                             // a start still awaiting its chain attestation is cancelled
     if (get().audio.chainCheck) setChainCheck(null, 'cancelled');   // §5.6: STOP cancels a pending chain check
     if (pause) pause.resolve(false);                                // … and ends a paused sequence
