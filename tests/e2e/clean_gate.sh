@@ -3,7 +3,7 @@
 # detached checkout of <app-hash>. Run it from a clean detached checkout of the harness commit, never from a working tree:
 #
 #   git worktree add --detach /tmp/qe-harness-<h> <h> && cd /tmp/qe-harness-<h>
-#   EINMESSEN_AGENT=<name> tests/slot.sh --heavy tests/e2e/clean_gate.sh <app-hash> <port> [loopback]
+#   EINMESSEN_AGENT=<name> tests/slot.sh --quiet tests/e2e/clean_gate.sh <app-hash> <port> [loopback]   (--quiet: timing)
 #
 # Refuses to start if either checkout has modified or untracked files, and re-checks both at the end. The log names both
 # hashes. Optional env: E2E_HERO_DIR (README shots), E2E_SESSION_NAME (default "Living room"), E2E_ROOM.

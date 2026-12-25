@@ -157,6 +157,9 @@ def main():
         print("INFO  design:", json.dumps(res)[:1500])
         if os.environ.get("E2E_UI_GATE", "1") == "1":
             G.check_controls(page, "design", G.DESIGN, R.check); G.shoot(page, "S2", "design"); G.hero(page, "einmessen-design")
+            page.evaluate("location.hash = '#/dashboard'"); page.wait_for_timeout(800)
+            G.hero(page, "einmessen-dashboard-design")                  # the Dashboard once a design exists (Response filled)
+            page.evaluate("location.hash = '#/design'"); page.wait_for_timeout(800)
             page.evaluate("location.hash = '#/export'"); page.wait_for_timeout(800)
             G.check_controls(page, "export", G.EXPORT, R.check); G.shoot(page, "S2", "export")
             page.evaluate("location.hash = '#/measure'"); page.wait_for_timeout(500)

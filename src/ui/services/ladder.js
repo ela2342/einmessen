@@ -94,7 +94,7 @@ export function ladderAbortText(fail, nameOf = (o) => `output ${o + 1}`, { lastL
     case 'ladder-checks-failed':   // ux-spec v1.151 (BUG-102): any other failure of the check stream
       text = `✕ Stopped: einmessen's level-check analysis failed (an internal error), so nothing was confirmed and the sound was stopped. Repeat the level check; if it happens again, keep the session file and report it to ${REPORT_TARGET}.`; break;
     case 'checks-stalled': {   // ux-spec v1.148 (BUG-102): the engine's checks stalled while the programme played
-      const sec = /for ([\d.]+) s/.exec(String(fail.message || ''));
+      const sec = Number.isFinite(fail.stalledS) ? [null, String(fail.stalledS)] : /for ([\d.]+) s/.exec(String(fail.message || ''));   // worker-engine: numeric stalledS
       const who = out === null || out === undefined ? 'the test signal' : driver;
       text = `✕ Stopped: einmessen's safety checks stopped keeping up while ${who} played${sec ? ` (no result for ${r1(Number(sec[1]))} s)` : ''}, so the sound was stopped to be safe. Nothing was saved. This usually means the computer was too busy: close other heavy programs or tabs, then repeat the step. If it happens again, keep the session file and report it to ${REPORT_TARGET}.`; break;
     }
@@ -132,6 +132,8 @@ export function watchdogText(reason, driver, levelDbfs = null) {
     'mic-lost': 'the mic signal was lost',
     'mic-silent': `the mic heard nothing${on}`,
   }[reason] || `the mic level was out of range${on}`;
+  // BUG-102 (ux-spec v1.148): the engine's checks stopped keeping up: not the mic, not the chain
+  if (reason === 'checks-stalled') return 'The safety checks during playback stopped keeping up, so einmessen stopped to be safe. Close other heavy programs, then repeat.';
   return `Stopped by the acoustic watchdog: ${what}. Nothing saved. Check the chain, then repeat the level ladder.`;
 }
 
@@ -215,7 +217,12 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
     if (!outs.length) return { ok: false, refused: true, reason: LADDER_NONE_CHOSEN };
     const why = audio.blockReason({ outs, kind: 'ladder' });
     if (why) return { ok: false, refused: true, reason: why };
+    // AD (main 1538747): a STOP/Esc between Start and beginExternal (the engine module may still be loading) must cancel
+    // the start: remember the stop generation now, before the first await, and refuse if a stop happened meanwhile
+    const gen0 = audio.stopGeneration;
+    const stoppedMeanwhile = () => Number.isFinite(gen0) && audio.stopGeneration !== gen0;
     const eng = await getEngine();
+    if (stoppedMeanwhile()) return { ok: false, refused: true, code: 'aborted', reason: ladderAbortText({ code: 'aborted' }).text };
     if (!eng || !eng.runLevelLadder || !audio.adapter.raw) return { ok: false, refused: true, reason: "The measurement engine didn't load. Reload the page (Shift+Reload); if it stays, the banner above says why." };
     let x;
     try { x = info(eng, outs); } catch (e) { return { ok: false, refused: true, reason: e.message }; }
