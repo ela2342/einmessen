@@ -510,7 +510,7 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
         chunks.push({ ms: seg.ms, lv: lvSeg, a: b - C });
         // E-90: an early-stop candidate (in-band P_sig ≥ ambient + 30 dB) also gets its presence, so the identity and chain-gain
         // checks below judge the confirmed level even below −40 (an early stop never confirms an unchecked speaker)
-        const earlyCand = !joint && !noisy && a >= delay + F && sig >= Math.pow(10, EARLY_STOP_MARGIN_DB / 10) * amb.inBand;
+        const earlyCandEnergy = !joint && !noisy && a >= delay + F && sig >= Math.pow(10, EARLY_STOP_MARGIN_DB / 10) * amb.inBand;
         // E-70b/c: the −40 checks trigger on the level at the window's END (a one-period window centres 0.68 s ≈ 0.4 dB
         // back; the QE bound is −40 + 0.7 dB for everything played)
         const lvEnd = heardAt(b), atFloor10 = lvEnd >= RAMP_FLOOR_DBFS + LADDER_NO_SIGNAL_RISE_DB - 1e-9;
@@ -528,6 +528,12 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
         const hearingHit = !joint && isPresent && splNow !== null && splNow + HEARING_COHERENT_EXTRA_DB >= hearingMax;
         // E-70e (3) / E-93: the +30 early stop on the COHERENT margin, in every mode (the energy one below stays too)
         const cohEarly = !joint && isPresent && mCohNow !== null && mCohNow >= EARLY_STOP_MARGIN_DB;
+        // BUG-120 (loopback, worker-live's probe): the ENERGY early stop fired at m_energy ≥ +30 while the coherent margin
+        // was just below +30 and no slope verdict had passed yet; the confirm gate (AE v1.78: a slope verdict, or m_coh ≥ +30
+        // when none can be made) then refused the held level ('the level rise could not be checked even once') — a dead
+        // end on any well-coupled speaker. The energy early stop now only fires where the confirm gate can pass: after a
+        // passed slope verdict, or at m_coh ≥ LOW_MARGIN_FULL_DB. Otherwise the ramp goes on (within every limit).
+        const earlyCand = earlyCandEnergy && (cr.slopePassed === true || (mCohNow !== null && mCohNow >= LOW_MARGIN_FULL_DB));
         // E-93 v1.90: the mic's own headroom — the check-window broadband RMS reaching the active (b) threshold − 6 dB
         const headroomRaw = st.rmsDbfs >= bEff - MIC_HEADROOM_DB;
         const headroomHit = !joint && headroomRaw, jointHeadroom = joint && headroomRaw;   // E-94: the joint step on the SUM
@@ -922,7 +928,7 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
         referenceInvalidated.push({ out: ch.out, by: 'chain-too-quiet', at: new Date().toISOString() });   // EC-3
         cr.confirmGate = why0; cr.confirmGateCode = gate0;              // worker-ui: a stable code ('type' | 'rise' | 'detect')
         // AE (v1.78): the message says the real reason — the confirm gate (Z, slope, identity), never "x dB above the room"
-        return fail('chain-too-quiet', `at ${topC.toFixed(1)} dBFS this speaker could not be confirmed: ${why0}. Raise the test level (up to ${policy.capDbfsRms} dBFS) or the amplifier gain, and repeat the level check`, ch, topC);
+        return fail('chain-too-quiet', `at ${confLevel.toFixed(1)} dBFS this speaker could not be confirmed: ${why0}. Raise the test level (up to ${policy.capDbfsRms} dBFS) or the amplifier gain, and repeat the level check`, ch, confLevel);
       }
       if (mCoh < LOW_MARGIN_FULL_DB) {
         const bPlan = Math.max(1, plannedBlocks), need = Math.ceil(bPlan * Math.pow(10, (LOW_MARGIN_FULL_DB - mCoh) / 10) - 1e-9), blocks = Math.min(need, MAX_BLOCKS);
