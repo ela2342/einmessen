@@ -87,14 +87,16 @@ export async function sha256Hex(text) {
 
 // ---- E-80 (engine-spec v1.41, D-052/D-053): dB SPL from the cal file — DISPLAY ONLY (every safety limit stays dBFS) ----
 export const SPL_SINE_REF_DB = 10 * Math.log10(2);                   // E-01 sample RMS → AES17 sine reference (+3.01 dB)
-// E-80 v1.109 (BUG-101, REW API dBFSAt94dBSPL): S_nom = −30 + 10·log10 2 = −26.9897 dBFS at the nominal gain (REW's
-// convention; was −18, which read ≈ 9 dB low). v1.110 gain rule: a gain stage before the converter acts 1:1 →
-// S_nom(G) = S_nom + (G − 18). Only G = 18 is confirmed against REW: other gains → 'provisional-gain' (display only).
+// E-80 v1.109 (BUG-101, REW API dBFSAt94dBSPL): S_nom = −30 + 10·log10 2 = −26.9897 dBFS (REW's convention; was −18,
+// which read ≈ 9 dB low). v1.121 gain rule (replaces the v1.110 1:1 shift): S_nom = −26.9897 for EVERY gain, because the
+// Sens Factor already contains the mic's internal gain (a shift would count it twice). Only G = 18 is confirmed against
+// REW: another stated gain → 'provisional-gain' (display only, never for SPL targets or SPL hearing limits).
 export const SPL_REF_DB = 94, SPL_NOMINAL_SENS_DBFS = -30 + 10 * Math.log10(2), SPL_NOMINAL_GAIN_DB = 18;
 export const SPL_SIGMA_PROVISIONAL = 1;                              // the Sens Factor sign (σ = +1 confirmed against REW, v1.109)
-/** E-80 v1.110: the nominal sensitivity (dBFS at 94 dB SPL, 1 kHz, sine reference) at gain G dB. */
+/** E-80 v1.121: the nominal sensitivity (dBFS at 94 dB SPL, 1 kHz, sine reference): the same for every gain G (no shift;
+ *  the parameter is kept for callers and documents that G does not enter). */
 export const SPL_GAIN_MIN_DB = 0, SPL_GAIN_MAX_DB = 60;             // E-80 v1.117: a readable AGain lies in 0…60 dB
-export const splNominalSensDbfs = (gainDb) => SPL_NOMINAL_SENS_DBFS + (gainDb - SPL_NOMINAL_GAIN_DB);
+export const splNominalSensDbfs = (gainDb) => SPL_NOMINAL_SENS_DBFS;   // eslint-disable-line no-unused-vars
 /** E-80 v1.42: the mic gain from an input device label ("Umik-1  Gain: 18dB") → dB, or null. */
 export function micGainFromLabel(label) {
   const m = /Gain:\s*(-?\d+(?:\.\d+)?)\s*dB/i.exec(String(label ?? ''));
@@ -109,13 +111,15 @@ export function calibratorK({ micCal, calibratorDbSpl, toneLevelDbfs, toneHz = 1
 }
 
 /**
- * E-80: the SPL offset of a mic cal on a given input. L_SPL = L_E01 + 3.01 − cal(1 kHz) + K, K = 94 − S_nom(G) − σ·SensFactor
- * (v1.109/v1.110: S_nom(G) = −26.9897 + (G − 18), G = the cal's gain: header AGain, else the user-entered gain —
- * micCal.userGainDb or the `userGainDb` option),
+ * E-80: the SPL offset of a mic cal on a given input. L_SPL = L_E01 + 3.01 − cal(1 kHz) + K, K = 94 − S_nom − σ·SensFactor
+ * (v1.109/v1.121: S_nom = −26.9897 for every gain; G = the cal's gain — header AGain, else the user-entered gain
+ * micCal.userGainDb or the `userGainDb` option — only decides the status),
  * or from micCal.splVerified when it matches the cal (sha256 + serial) AND the input (device label + channel, architect:
- * the preamp chain belongs to the verification) AND the mic gain G_dev (v1.42): method 'rew' → its σ, 'calibrator' → its kDb.
- * Status: 'verified' | 'provisional' (G = 18, REW-confirmed convention) | 'provisional-gain' (G ≠ 18: the gain rule is
- * extrapolated — DISPLAY ONLY, never for SPL targets or SPL hearing limits) | null (no cal / no Sens Factor).
+ * the preamp chain belongs to the verification) AND the mic gain G_dev (v1.42): method 'calibrator' → its kDb. v1.122: the REW
+ * cross-check is retired; a stored method 'rew' (older sessions) no longer counts: the status is as without a verification,
+ * plus info 'rew-check-retired'.
+ * Status: 'verified' | 'provisional' (G = 18, REW-confirmed convention) | 'provisional-gain' (G ≠ 18: the same offset,
+ * but unconfirmed for that gain — DISPLAY ONLY, never for SPL targets or SPL hearing limits) | null (no cal / no Sens Factor).
  * v1.116: no AGain and no user gain → the nominal 18 dB is assumed, as REW does: 'provisional' + info 'gain-assumed-18'.
  * v1.117: an AGain line present but unreadable (not a number, or outside 0…60 dB) → 'unsupported-gain' (offsets null,
  * warning 'mic-gain-unsupported') unless a user gain is entered; no Sens Factor → 'no-sensitivity' (offsets null).
@@ -143,6 +147,7 @@ export function splCalibration(micCal, { input = null, userGainDb = null } = {})
   const gDev = micGainFromLabel(input?.label);
   const gainIssue = gDev === null ? 'mic-gain-unknown' : Math.abs(gDev - gCal) > 1e-9 ? 'mic-gain-mismatch' : null;
   let v = micCal.splVerified ?? null;
+  if (v?.method === 'rew') { infos.push('rew-check-retired'); v = null; }   // v1.122: only a calibrator verifies
   if (v) {
     const okCal = v.calSha256 === micCal.sha256 && (v.calSerial ?? null) === (micCal.serial ?? null);
     const okIn = input && v.inputDeviceLabel === input.label && v.inputChannel === input.channel && (v.micGainDb ?? null) === gDev;
@@ -151,7 +156,6 @@ export function splCalibration(micCal, { input = null, userGainDb = null } = {})
   }
   let K = null, status = null, sigma = null;
   if (v?.method === 'calibrator' && Number.isFinite(v.kDb)) { K = v.kDb; status = 'verified'; }
-  else if (v?.method === 'rew' && (v.sigma === 1 || v.sigma === -1) && sf !== null) { sigma = v.sigma; K = SPL_REF_DB - splNominalSensDbfs(gCal) - sigma * sf; status = 'verified'; }
   else if (sf !== null) {
     sigma = SPL_SIGMA_PROVISIONAL; K = SPL_REF_DB - splNominalSensDbfs(gCal) - sigma * sf;
     status = Math.abs(gCal - SPL_NOMINAL_GAIN_DB) < 1e-9 ? 'provisional' : 'provisional-gain';
@@ -167,6 +171,7 @@ export const SPL_WARNING_TEXTS = Object.freeze({
   'mic-gain-mismatch': "the mic's gain setting (device label) differs from the cal file's gain (AGain in its header, or the gain you entered): the SPL is off by the difference and stays unverified — set the gain to match",
   'mic-gain-unsupported': "The calibration file's gain line (AGain) can't be read, so einmessen can't work out dB SPL from it. Enter the mic's gain setting; until then levels stay in dBFS.",
   'gain-assumed-18': "The calibration file doesn't state the mic's gain setting; assuming the standard 18 dB, as REW does.",
+  'rew-check-retired': 'An earlier check against REW is no longer used. Check the level with a calibrator to remove the ≈.',
   'mic-gain-unknown': "the mic's gain setting is not in the device label: SPL from the cal file assumes the cal file's gain and stays unverified",
   'spl-verification-other-cal': 'the stored SPL verification belongs to another cal file: SPL from the cal file, not yet verified',
   'spl-verification-other-input': 'the stored SPL verification was made on another input (device/channel): SPL from the cal file, not yet verified',
