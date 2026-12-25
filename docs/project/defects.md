@@ -2031,6 +2031,8 @@ Critical and high defects block DoD.
 
 **Tests:** the loopback loud-room case passes end to end on the fixed hash (ladder, joint step, P1); a UI test that the plan after a headroom-limited joint step never exceeds the confirmed level (the governor's refusal is unchanged); the CI gate's loud room case green.
 
+**How (the AD):** the UI applies the joint-confirmed levels from `ladderSummary(handle).sets` as the run levels; the governor's refusal is right and stays unchanged.
+
 ## BUG-126: The stale-stamp limit of 8 quanta has thin headroom: up to 7 stale quanta per batch were observed (2026-12-25)
 
 **Severity:** low-medium (a stop limit with almost no headroom would turn a slightly worse load into a stop; it fails closed)
