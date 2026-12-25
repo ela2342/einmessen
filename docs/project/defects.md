@@ -2118,3 +2118,18 @@ Critical and high defects block DoD.
 **Tests (if built):** in 'living-room-noisy' with a described 2.1 setup, the sub confirms; a main and a tweeter wired to the sub output stop at the probe level, before any bass above the probe's level; a described sub with no HF driver still passes.
 
 **The AD's conditions for the probe (b), if she says yes:** 1 to 4 kHz at -45 dBFS or lower, for at most the first 2 checks; the bass ramp waits at -45 for its verdict; the same detection-limit bounds rule, with the AE re-deriving the +10 dB threshold for the mixed stimulus; and a sim test that a real sub's own 1 to 4 kHz does not trip it.
+
+## BUG-131: The owner's real, correctly wired sub stopped with 'unexpected-speaker' live: the sub identity threshold of +10 dB is too strict for a full-band stimulus (2026-12-25)
+
+**Severity:** high (a live false stop on her real sub blocks her ladder; gate before her next live run)
+**Status:** open (spec fix v1.133 on `lane/spec` `c2c92fa`, in review; the AD must review it because it loosens a protection threshold; the code fix is worker-engine's)
+**Found in:** the sub identity check in the ladder (engine-spec E-70c, EC-1); live 2026-12-25
+**Affects:** US-001, US-005 (the ladder over all speakers), US-025; the sub identity, SB-1 and the v1.125/v1.130 detection-limit bounds (the same threshold constant)
+**Found by:** the owner, live (via the audio engineer)
+**Owner:** the audio engineer (spec), worker-engine (code), the AD reviews (protection threshold)
+
+**Description:** before any crossover exists, a sub's ladder stimulus is full-band pink noise, and a real unfiltered sub radiates up to 1 to 2 kHz (cone and cabinet). In the AE's sim the identity difference D is +4.5 to +19 dB depending on the sub's natural roll-off, so the +10 dB threshold stopped real subs ('unexpected-speaker').
+
+**Fix (AE, engine-spec v1.133):** (a) D is computed on transfer gains: the coherent level minus the stimulus energy in each band (this removes pink noise's bias of about -1 dB against the narrower sub band); (b) the sub threshold becomes D of 0 dB or more (was +10); the mains rule keeps +15 on the normalised D; the black-box SB-1 rules and the v1.125 and v1.130 detection-limit bounds use the same constant. In the sim: a real unfiltered sub gives +5.5 to +20, a full-range main on the sub output about -5, a tweeter or small top far below 0. A big full-range main with strong room gain might pass, and the AE notes that it can take full-band pink at ladder levels, while the drivers at risk (tweeters, small tops) have no bass and still stop.
+
+**Tests:** an unfiltered sub (2nd-order roll-off at 1.5 kHz) confirms; a tweeter, a small top and a full-range main (HP 60 Hz) on the sub output still stop 'unexpected-speaker'; the loopback ladder with her fixture on the fixed hash; the AD's review.
