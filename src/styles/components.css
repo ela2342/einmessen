@@ -378,6 +378,10 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 .dock.strip { height: var(--dock-strip-h); }
 @media (max-width: 767px) { .dock { height: var(--dock-strip-h); } }
 .dock-spl { display: flex; flex-direction: column; padding: 6px var(--sp-3); border-right: 1px solid var(--border); min-width: 0; overflow: hidden; }
+/* the SPL block is a fixed-size column: a long SPL warning keeps to 3 lines (full text in its tooltip) and the block
+   scrolls rather than cut off the figures below it (QE screenshots, 1024 px) */
+.dock-spl { overflow-y: auto; }
+.dock:not(.stage) .spl-warn > div { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .dock.strip .dock-spl { flex-direction: row; align-items: center; gap: var(--sp-2); padding: 0 var(--sp-2); }
 .spl-label { display: flex; align-items: center; gap: 4px; font-size: var(--fs-small); color: var(--text-dim); min-height: 20px; position: relative; z-index: 1; }   /* the big digits (line-height 1) overflow upward; the label stays hoverable */
 .run-badge { margin-left: auto; color: var(--live); font-weight: 700; font-family: var(--font-num); white-space: nowrap; }
@@ -387,6 +391,8 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
   text-align: left; font-family: inherit; text-decoration: underline dotted var(--text-micro); text-underline-offset: 3px; }
 .spl-unit:hover { color: var(--text); }
 .spl-menu { display: flex; gap: var(--sp-2); margin: 2px 0; }
+/* BUG-100: the weighting and time choices, visible under the big number */
+.spl-choices { display: flex; gap: var(--sp-2); margin: 2px 0; flex-wrap: wrap; }
 .spl-secondary { display: flex; gap: var(--sp-3); margin-top: 4px; color: var(--text-dim); }
 .spl-clip { display: flex; align-items: center; gap: 4px; margin-top: 2px; color: var(--text-dim); }
 .clip-led { border: 0; background: transparent; color: var(--text-micro); cursor: pointer; padding: 0; font-size: 12px; }
@@ -657,6 +663,9 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 .dock.normal.overlay { position: relative; z-index: 40; margin-top: calc(var(--dock-strip-h) - var(--dock-h)); box-shadow: 0 -8px 24px rgba(0, 0, 0, .45); }
 /* §10.2.6: the dashboard's re-measure button and its compact progress */
 .dash-remeasure { display: flex; flex-direction: column; gap: 4px; }
+/* d0c5ed8 (1440 px): the start button in the narrow positions column wraps and grows instead of running off the edge */
+.dash-remeasure .btn { white-space: normal; max-width: 100%; height: auto; min-height: var(--ctl-h); padding-top: 3px; padding-bottom: 3px; line-height: 1.3; text-align: left; }
+.dash-remeasure .start-wrap { max-width: 100%; flex-wrap: wrap; }
 .dash-progress { height: 4px; background: var(--bg-input); border-radius: 2px; overflow: hidden; }
 .dash-progress > span { display: block; height: 100%; background: var(--live); }
 .guide .guide-scenario { display: inline-flex; align-items: center; gap: 4px; flex: none; }

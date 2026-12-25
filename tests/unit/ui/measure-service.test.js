@@ -278,9 +278,16 @@ test('live-run texts: capture-gap has its own cause/action; the watchdog shows t
 test('E-70c ladder texts (ux-spec v1.47 §5.6): stop codes carry their numbers; chips; warnings; reference reset (EC-3)', async () => {
   const L = await import('../../../src/ui/services/ladder.js');
   const nameOf = (o) => ({ 0: 'Main L', 1: 'Main R', 2: 'Sub' }[o]);
-  const q = L.ladderAbortText({ code: 'chain-too-quiet', channel: 2, levelDbfs: -35, channels: { 2: { verdict: 'chain-too-quiet', marginDb: 6.4, confirmed: false } } }, nameOf, { capDbfs: -35 }).text;
-  assert.equal(q, '✕ Not confirmed: Sub reached only 6 dB above the room noise at its top level (−35.0 dBFS); it needs at least 10 dB (30 dB is ideal). Raise the measurement level (up to −35 dBFS) or the amplifier gain, or move the mic closer, then repeat.');
-  assert.match(L.ladderAbortText({ code: 'chain-too-quiet', channel: 2, channels: {} }, nameOf).text, /at its highest allowed level; .* \(up to the cap\)/);
+  // ux-spec v1.146: chain-too-quiet by the engine's confirmGate; the margin only in the value line
+  const tq = (gate, m = 6.4) => L.ladderAbortText({ code: 'chain-too-quiet', channel: 2, levelDbfs: -35, channels: { 2: { verdict: 'chain-too-quiet', marginDb: m, confirmed: false, confirmGate: gate } } }, nameOf, { capDbfs: -35 });
+  const q = tq('the test signal is too weak at the mic (Z 12.0 dB < 25.0)');
+  assert.equal(q.text, "✕ Not confirmed: einmessen couldn't clearly detect Sub's test signal even at its top level (−35.0 dBFS). Allow a higher level (Highest digital level, up to −35 dBFS), or try again in a quieter moment. More amplifier gain or a closer mic would also help.");
+  assert.equal(q.value, '6 dB relative to the room noise in its band');
+  assert.match(tq('the level rise could not be checked even once').text, /^✕ Not confirmed: Sub's signal stayed too weak to check that it rises properly/);
+  assert.match(tq('its speaker type could not be checked').text, /^✕ Not confirmed: einmessen couldn't check that Sub plays the expected kind of sound\./);
+  assert.equal(tq('x', -3.2).value, '−3 dB relative to the room noise in its band');
+  assert.doesNotMatch(q.text, /at least 10 dB|blocks/);
+  assert.match(L.ladderAbortText({ code: 'chain-too-quiet', channel: 2, channels: {} }, nameOf).text, /up to the cap dBFS|up to the cap/);
   assert.match(L.ladderAbortText({ code: 'sudden-onset', channel: 0, levelDbfs: -42, message: 'the speaker came on abruptly (+12.3 dB within 1 s at -42.0 dBFS)' }, nameOf).text, /^✕ Stopped: Main L came on abruptly \(\+12\.3 dB at the mic within 0\.5 s/);
   assert.match(L.ladderAbortText({ code: 'unexpected-speaker', channel: 2, levelDbfs: -40 }, nameOf, { wayOf: () => 'sub' }).text, /doesn't fit a sub \(too much bass or treble/);
   assert.match(L.ladderAbortText({ code: 'noisy-room', channel: 1, levelDbfs: -44 }, nameOf).text, /too noisy to check that Main R rises steadily/);
@@ -288,6 +295,13 @@ test('E-70c ladder texts (ux-spec v1.47 §5.6): stop codes carry their numbers; 
   assert.equal(L.ladderAbortText({ code: 'noisy-room', channel: 1 }, nameOf).channel, 1);
   assert.deepEqual(L.ladderVerdictText({ verdict: 'ok', marginDb: 18.44, confirmed: true }), { ok: true, text: '✓ confirmed · 18 dB above room noise' });
   assert.equal(L.ladderVerdictText({ verdict: 'ok', marginDb: 18.44, confirmed: true, confirmedDbfs: -28 }).text, '✓ confirmed at −28 dBFS · 18 dB above room noise');
+  assert.equal(L.ladderVerdictText({ verdict: 'ok', marginDb: -4.4, confirmed: true, confirmedDbfs: -28 }).text, '✓ confirmed at −28 dBFS · detected 4 dB below room noise');   // v1.145
+  const notes = L.ladderDriverNotes('low-margin', [0, 1, 2], { 0: { lowMargin: { marginDb: 24.2, blocks: 6 }, confirmedDbfs: -30 }, 1: { lowMargin: { marginDb: 14, blocks: 10 } }, 2: { lowMargin: { marginDb: -5, blocks: 10 } } }, nameOf);
+  assert.deepEqual(notes.map((n) => n.sev), ['info', 'warning', 'warning']);
+  assert.match(notes[0].text, /^ⓘ Main L reaches 24 dB above the room noise at −30\.0 dBFS/);
+  assert.match(notes[1].text, /^! Main R reaches only 14 dB above the room noise\./);
+  assert.equal(notes[2].text, "! Sub's test signal is clearly detected, but 5 dB below the room noise in its band. The measurement will be noisy: use 10 blocks.");
+  assert.match(L.ladderDriverNotes('late-presence', [2], { 2: { presenceAtDb: -42.3 } }, nameOf)[0].text, /only became detectable at −42\.3 dBFS, because the room is louder than Sub/);
   assert.equal(L.levelAboveConfirmedText({ levelDbfs: -25, driver: 'Sub', confirmedDbfs: -28, marginDb: 31.6 }), '✕ Not started: −25 dBFS is above what the level ladder confirmed for Sub (−28 dBFS), which already gives 32 dB above the room noise. Lower the level to −28 dBFS. If a region of the result is still noisy (often the deep bass), use more blocks instead of more level.');
   assert.deepEqual(L.ladderVerdictText({ verdict: 'chain-too-quiet', marginDb: 6.1, confirmed: false }), { ok: false, text: '✕ too quiet' });
   assert.equal(L.ladderVerdictText({ verdict: 'ladder-nonlinear' }).text, '✕ not in step');
@@ -385,4 +399,16 @@ test('E-94: meta.atLadderPosition is true only for the MLP', async () => {
   const { atLadderPosition } = await import('../../../src/ui/services/measure.js');
   const s = { positions: [{ id: 'P1', isMlp: true }, { id: 'P2', isMlp: false }] };
   assert.equal(atLadderPosition(s, 'P1'), true); assert.equal(atLadderPosition(s, 'P2'), false); assert.equal(atLadderPosition(s, 'P9'), false);
+});
+
+test('ux-spec v1.148: checks-stalled names the driver and the stall time; v1.149: the report target is the issue tracker (link in the UI)', async () => {
+  const L = await import('../../../src/ui/services/ladder.js');
+  const { reportParts, REPORT_URL, REPORT_TARGET } = await import('../../../src/ui/report.js');
+  const t = L.ladderAbortText({ code: 'checks-stalled', channel: 1, message: "the level check's analysis stopped (no completed check for 1.2 s while the programme played)" }, (o) => ['Main L', 'Main R'][o]).text;
+  assert.match(t, /^✕ Stopped: einmessen's safety checks stopped keeping up while Main R played \(no result for 1\.2 s\)/);
+  assert.match(t, /report it to the einmessen issue tracker \(github\.com\/ela2342\/einmessen\/issues\)\.$/);
+  assert.match(L.ladderAbortText({ code: 'checks-stalled', channel: null }, () => 'x').text, /while the test signal played/);
+  assert.equal(REPORT_TARGET, 'the einmessen issue tracker (github.com/ela2342/einmessen/issues)');
+  const parts = reportParts(`report it to ${REPORT_TARGET}.`);
+  assert.deepEqual(parts.map((p) => (typeof p === 'string' ? p : p.link)), ['report it to the einmessen issue tracker (', REPORT_URL, ').']);
 });

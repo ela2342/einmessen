@@ -4,13 +4,13 @@ import { html } from '../html.js';
 import { sourceLine } from '../sourceline.js';   // ux-spec §3.9.1/§3.9.2
 import { useEffect, useState } from 'preact/hooks';
 import { useStore, services, store } from '../context.js';
-import { Button } from './ui.js';
+import { Button, WithLinks } from './ui.js';
 import { StartButton } from './safety.js';
 import { useLoudness } from './loudness.js';   // D-063
 import { ladderTargetLabel } from '../state/loudness.js';
 import { num, hhmm, clock } from '../format.js';
 import { chClass } from '../state/selectors.js';
-import { ladderVerdictText, referenceResetText, ladderWarningText, ladderLimitedText, ladderStopText, ladderOuts, LADDER_NONE_CHOSEN, LADDER_FOR_TIP, ladderReplacesText } from '../services/ladder.js';
+import { ladderVerdictText, referenceResetText, ladderWarningText, ladderDriverNotes, DRIVER_NOTE_CODES, ladderLimitedText, ladderStopText, ladderOuts, LADDER_NONE_CHOSEN, LADDER_FOR_TIP, ladderReplacesText } from '../services/ladder.js';
 
 /** Ladder validity for the current setup (async engine check), re-evaluated when anything it depends on changes. */
 export function useLadderStatus() {
@@ -155,12 +155,17 @@ export function LadderBlock({ compact = false } = {}) {
           ${v ? html`<span class=${v.ok ? 'ok' : 'err'} data-tip="term.expected-level" tabindex="0" data-tip-value=${sourceLine('ladderVerdict', { value: full })} data-testid=${`ladder-verdict-${c.out}`}>${v.text}</span>` : null}
           <${AmpGainNote} out=${c.out} name=${c.name} lad=${lad} armed=${armed} /></li>`;
       })}</ul>` : null}
-    ${ended && lad.result && lad.result.warnings.length ? html`<div class="ladder-notes small" data-testid="ladder-warnings">${lad.result.warnings.map((w) => html`<div key=${w} class=${w === 'silent-at-start' ? 'dim' : 'warn'}
+    ${ended && lad.result && lad.result.warnings.length ? html`<div class="ladder-notes small" data-testid="ladder-warnings">${lad.result.warnings.map((w) => DRIVER_NOTE_CODES.includes(w)
+      // ux-spec v1.145: per-driver notes with that driver's numbers (never the raw code)
+      ? ladderDriverNotes(w, lad.result.warningOuts?.[w] || [], lad.result.channels, (o) => (chans.find((c) => c.out === o) || {}).name || `output ${o + 1}`).map((n) => html`<div key=${`${w}-${n.out}`} class=${n.sev === 'info' ? 'dim' : 'warn'} data-tip="term.level-ladder" tabindex="0" data-code=${w}>${n.text}</div>`)
+      : html`<div key=${w} class=${w === 'silent-at-start' ? 'dim' : 'warn'}
       data-tip="term.level-ladder" tabindex="0" data-code=${w}>${ladderWarningText(w, warnDriver(w), { ...(lad.result.micCheck || lad.micCheck || {}), micLabel: micName })}</div>`)}</div>` : null}
+    ${ended && lad.result && (lad.result.info || []).some((w) => DRIVER_NOTE_CODES.includes(w)) ? html`<div class="ladder-notes small dim" data-testid="ladder-infos">${lad.result.info.filter((w) => DRIVER_NOTE_CODES.includes(w)).map((w) =>
+      ladderDriverNotes(w, lad.result.infoOuts?.[w] || [], lad.result.channels, (o) => (chans.find((c) => c.out === o) || {}).name || `output ${o + 1}`).map((n) => html`<div key=${`i-${w}-${n.out}`} data-tip="term.level-ladder" tabindex="0" data-code=${w}>${n.text}</div>`))}</div>` : null}
     ${ended && lad.result && lad.result.referenceInvalidated.length ? html`<div class="ladder-notes small dim" data-testid="ladder-reference-reset">${lad.result.referenceInvalidated.map((e) => html`<div key=${`${e.out}-${e.by}`}
       data-tip="term.level-ladder" tabindex="0">${referenceResetText(e, (o) => (chans.find((c) => c.out === o) || {}).name || `output ${o + 1}`)}</div>`)}</div>` : null}
-    ${lad.phase === 'failed' && lad.error ? html`<div class="msg error" role="alert" data-tip="term.level-ladder" tabindex="0" data-tip-value=${`${lad.error.code}${lad.error.raw ? `: ${lad.error.raw}` : ''}`} data-testid="ladder-error">
-      <span>${lad.error.text}</span></div>` : null}
+    ${lad.phase === 'failed' && lad.error ? html`<div class="msg error" role="alert" data-tip="term.level-ladder" tabindex="0" data-tip-value=${`${lad.error.value ? `${lad.error.value} · ` : ''}${lad.error.code}${lad.error.raw ? `: ${lad.error.raw}` : ''}`} data-testid="ladder-error">
+      <span><${WithLinks} text=${lad.error.text} /></span></div>` : null}
     ${learning ? html`<div class="learn-caption">The app raises the level slowly, one speaker at a time, and checks that the mic follows. If anything is louder or stranger than expected, it stops.</div>` : null}
   </div>`;
 }

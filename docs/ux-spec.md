@@ -1,7 +1,7 @@
 # einmessen — UX specification
 
 Owner: UX Specialist (advisory). Implemented by worker-ui (`src/ui/`, `index.html`, `src/styles/`).
-Status: v1.135, 2026-12-25 (BB-3 case (c) per AD §110; BB-3 per-output gap lines; US-022 tab names, driver chips; position-check-missing: names the speakers; no short-take cause (engine); WS-A position-watch texts; black-box override risk text AE-checked; black-box-cap override variant + risk text; black-box-cap, no-outputs-selected refusals; ladder-replaces note; BUG-091 final activity list, 60-min dropped, override risk text; idle auto-disarm texts BUG-091; ladder speaker choice BUG-088; live reason music-thin-above; §6.2 makeup-implausible per AE; live-lane band-level caveat (AE); live spectrum ≈ dB SPL with a cal (owner); BB-3 migration notice; cal paste fallback; E-94 texts per AE; HP sent-level note computed; position-much-louder, chain-changed/-quieter; sent-pane HP note; Room venue text matches engine stop; highest-level wording + outcome per AE; output level stays under Details as highest digital level; US-024 quality indicator per AE E-96; ctl.live-monitor, metric.live-quality, term.black-box; §9.0 per AE: speaker+room, PA crossover protects, common level; §12.8 live monitor mode US-024; §9.0 black-box default D-065; US-023 sent/heard spectrum; no per-position checkbox; §12.7 live-first layout US-022; ctl.loudness-target, term.above-room; US-020 sequence attestation; phantom; E-94 position check/joint step texts; E-95 REW step + two-device wizard; M3 position sequence; D-063 measurement loudness control; ctl.override*, agent refusal (sync after build); GOAL texts per AE E-93; mic plausibility names its safety effect (AD MP-4); GOAL texts draft: mic plausibility, ladder target, re-taken blocks; rate-mismatch risk text per AE; §5.7 risk texts per AE + AD §16.5; §5.7: no typed confirmation, override-all, owner-question texts; §5.7 safety overrides D-064 (draft); dock Colour look; term.live-lane learn; D-063 texts AE-checked: 4 dB margin note, 1 m placement, direction; venue availability per arch §15.8 / AD §79; §10.2.1a D-063 venue profile, uncalibrated nudge, mic-vs-mic wizard (draft); ladder slope wording, silent-at-start merged; E-70e (D-060): low-margin, late-presence, no-signal at −35, coherent ladder wording; NO-GO reasons per QE; NO-GO reasons: no {software}/{what} (NG-2); chain-check NO-GO reasons (AD §57), check age; chain-routing-not-diagonal reason; ladder limitedBy power-limit line; AE OK on SAFE-2 texts; SAFE-2 per frozen architecture §3.1: reference constant only, none = refused; SAFE-2 lockout texts withdrawn pending AD, back to v1.76 wording; level-above-driver-limit refusal; BUG-069 power data: ctl.pe-max, ctl.z-min, term.power-limit, §5.6 lines; stale-chip cause texts; trim facts per AE; AE: stim limit = max rule, ladder expiry (raise-only trims, reload, policy); §3.9.1 rows Sens Factor/stim HP/floor/ladder expiry, META_LABELS, engine-missing texts; D-054 values: 10 value tooltips, §3.9.1 updates, §3.9.2 wiring map, §3.10 gap texts; batch 2 complete: Export and session, Workflow, Preview, Units and basics; import re-confirm (AD §54); batch 2: Routing with AE + worker-ui check; batch 2: Design, Live analysis with AE OK; chain-check wait + timeout; >20 dB spread per AE, auto-apply on hold; ladder-confirmed levels applied; pause panel, Verify pause text; sequence pause ruled, OA-5/OA-6; §5.6 chain check above −35: placement + 4 texts; §6.1 no-positions scope; "main listening position" instead of "head position"; Compare takes U6 texts, ctl.compare-takes; S2 interim until Compare takes, strip tooltip; S2 redesign thresholds per AE; §10.3.1 scenario guide texts, dashboard default rule; ignored unlock note, plural ladder warnings; §10.3.2 takes never refused, Re-analyse deferred; §5.6 level-above-confirmed, confirmed chip; sample-rate texts per BUG-055 state; §10.2.1 linearity line per AE; ctl.spl-verify, §10.2.1 step 5; §5.6 ladder result placement; §5.6 E-70c ladder texts, ctl.gain-changed; ctl.help shortcuts; §6.2 music-unprotected; batch 2: Safety and level, Devices and calibration, monitor dock UI, Measurement method, App, ctl.protection-hp with AE OK; AD challenge X-1…X-12 incorporated, docs/challenges.md §3; AE answers incorporated, engine-spec §5; presets dj/dj-lowlatency/live per design-spec v1.1). Questions go to the UX Specialist; changes to this file go through the UX Specialist.
+Status: v1.157, 2026-12-25 (SLM stale state; ladder-busy; provisional-gain fallback; provisional-gain value line per E-80 v1.121; provisional-gain badge corrected; mic-gain-mismatch text; unsupported-gain, no-sensitivity texts (E-80 v1.117); term.mic-gain, gain-assumed-18 note; no-position start label; fixed a doubled §5.3 heading; ladder-checks-failed; SPL provisional-gain / unsupported-gain; ctl.report-issue; REPORT_TARGET = the GitHub issue tracker (owner); checks-stalled text; spread rule by detection (v1.78); chain-too-quiet per v1.78 confirmGate; ladder margin phrase for m < 0; verdict source line per v1.78; black-box override risk text with {value}/{cap}; BUG-098 gauge in dB SPL, BUG-100 visible weighting; thin-music reasons per worker-live; US-024 indicator lines, no-compare/no-programme, number format; music-thin-above wording + value line; BB-3 case (c) per AD §110; BB-3 per-output gap lines; US-022 tab names, driver chips; position-check-missing: names the speakers; no short-take cause (engine); WS-A position-watch texts; black-box override risk text AE-checked; black-box-cap override variant + risk text; black-box-cap, no-outputs-selected refusals; ladder-replaces note; ladder speaker choice BUG-088; live reason music-thin-above; §6.2 makeup-implausible per AE; live-lane band-level caveat (AE); live spectrum ≈ dB SPL with a cal (owner); BB-3 migration notice; cal paste fallback; E-94 texts per AE; HP sent-level note computed; position-much-louder, chain-changed/-quieter; sent-pane HP note; Room venue text matches engine stop; highest-level wording + outcome per AE; output level stays under Details as highest digital level; US-024 quality indicator per AE E-96; ctl.live-monitor, metric.live-quality, term.black-box; §9.0 per AE: speaker+room, PA crossover protects, common level; §12.8 live monitor mode US-024; §9.0 black-box default D-065; US-023 sent/heard spectrum; no per-position checkbox; §12.7 live-first layout US-022; ctl.loudness-target, term.above-room; US-020 sequence attestation; phantom; E-94 position check/joint step texts; E-95 REW step + two-device wizard; M3 position sequence; D-063 measurement loudness control; ctl.override*, agent refusal (sync after build); GOAL texts per AE E-93; mic plausibility names its safety effect (AD MP-4); GOAL texts draft: mic plausibility, ladder target, re-taken blocks; rate-mismatch risk text per AE; §5.7 risk texts per AE + AD §16.5; §5.7: no typed confirmation, override-all, owner-question texts; §5.7 safety overrides D-064 (draft); dock Colour look; term.live-lane learn; D-063 texts AE-checked: 4 dB margin note, 1 m placement, direction; venue availability per arch §15.8 / AD §79; §10.2.1a D-063 venue profile, uncalibrated nudge, mic-vs-mic wizard (draft); ladder slope wording, silent-at-start merged; E-70e (D-060): low-margin, late-presence, no-signal at −35, coherent ladder wording; NO-GO reasons per QE; NO-GO reasons: no {software}/{what} (NG-2); chain-check NO-GO reasons (AD §57), check age; chain-routing-not-diagonal reason; ladder limitedBy power-limit line; AE OK on SAFE-2 texts; SAFE-2 per frozen architecture §3.1: reference constant only, none = refused; SAFE-2 lockout texts withdrawn pending AD, back to v1.76 wording; level-above-driver-limit refusal; BUG-069 power data: ctl.pe-max, ctl.z-min, term.power-limit, §5.6 lines; stale-chip cause texts; trim facts per AE; AE: stim limit = max rule, ladder expiry (raise-only trims, reload, policy); §3.9.1 rows Sens Factor/stim HP/floor/ladder expiry, META_LABELS, engine-missing texts; D-054 values: 10 value tooltips, §3.9.1 updates, §3.9.2 wiring map, §3.10 gap texts; batch 2 complete: Export and session, Workflow, Preview, Units and basics; import re-confirm (AD §54); batch 2: Routing with AE + worker-ui check; batch 2: Design, Live analysis with AE OK; chain-check wait + timeout; >20 dB spread per AE, auto-apply on hold; ladder-confirmed levels applied; pause panel, Verify pause text; sequence pause ruled, OA-5/OA-6; §5.6 chain check above −35: placement + 4 texts; §6.1 no-positions scope; "main listening position" instead of "head position"; Compare takes U6 texts, ctl.compare-takes; S2 interim until Compare takes, strip tooltip; S2 redesign thresholds per AE; §10.3.1 scenario guide texts, dashboard default rule; ignored unlock note, plural ladder warnings; §10.3.2 takes never refused, Re-analyse deferred; §5.6 level-above-confirmed, confirmed chip; sample-rate texts per BUG-055 state; §10.2.1 linearity line per AE; ctl.spl-verify, §10.2.1 step 5; §5.6 ladder result placement; §5.6 E-70c ladder texts, ctl.gain-changed; ctl.help shortcuts; §6.2 music-unprotected; batch 2: Safety and level, Devices and calibration, monitor dock UI, Measurement method, App, ctl.protection-hp with AE OK; AD challenge X-1…X-12 incorporated, docs/challenges.md §3; AE answers incorporated, engine-spec §5; presets dj/dj-lowlatency/live per design-spec v1.1). Questions go to the UX Specialist; changes to this file go through the UX Specialist.
 
 Owner requirement (verbatim): *"Make sure the UI looks slick, is usable and easy to understand, tooltips everywhere, good
 flows, good information density suitable for engineers."*
@@ -271,10 +271,9 @@ Layout: left rail = **position list**; main = **guidance + run panel**; inspecto
   it, then repeat the level check.` (`joint-nonlinear`). When the mic's headroom limits the sum: `ⓘ All speakers were turned
   down by {x} dB together, so the mic doesn't overload when they play at once; their balance stays the same.`
   (`limitedBy: 'mic-headroom'`).
-- Safety per start is unchanged: every start ramps (strict ramp), a level ladder older than 30 min must run again (the
-  start is disabled with that reason). Above −35 dBFS one operator chain check covers the whole sequence (US-020): the ladder
+- Safety per start is unchanged: every start ramps (strict ramp). Above −35 dBFS one operator chain check covers the whole sequence (US-020): the ladder
   plan, then its measurements and positions on the same outputs at or below the confirmed levels. Shown as `Chain approved
-  by you · valid for this sequence · {m:ss} left`; it ends after 10 min, on any stop or STOP, disarm, a device, routing or
+  by you · valid for this sequence`; it ends on any stop or STOP, disarm, a device, routing or
   mic change, or “I changed the amplifier gain”. A recovery ladder after a stop needs a fresh check.
 
 **Inspector (Measure):** run parameters — channels in this run (checkboxes, max 4 per run), blocks (1–10, default 3) with
@@ -283,7 +282,7 @@ resulting duration, period length (65536, read-only, Details), stimulus `Periodi
 
 **Live view — superseded by §13 (US-007, Measure mode `Live`).** Old sketch, kept for reference: (toggle in the Measure header, `Live TF`): continuous multi-noise, a magnitude plot with coherence fade and
 an SNR band updated every block (10.9 s at 3 channels). It's output, so the same start
-rules apply. Auto-stops after 120 s; "+60 s" button extends. Not used for the design; `Snapshot` saves it as a position.
+rules apply. Runs until you stop it. Not used for the design; `Snapshot` saves it as a position.
 
 ### 1.6 Step 3 — Analyze
 
@@ -648,7 +647,7 @@ Short line, then *Why* line. Use these texts verbatim; improve wording only thro
 | `ctl.gain-changed` | I changed the amplifier gain | I changed the amplifier gain: this speaker's gain change was on purpose, not an accident. | Then the next level ladder for this speaker isn't compared with the previous session. Only for that one run; never stored. |
 | `ctl.override-all` | Override all safety blocks | Override all safety blocks: turns off every safety block for this session, once confirmed. | The strongest exception: the dialog lists every rule and its risk. Use it only when you know exactly why. |
 | `ctl.override-end` | End override | End override: turns this safety block back on at once; one click, no confirmation. | Always available, also while sound plays. Results made under the override stay marked. |
-| `ctl.override` | Override… | Override… (I understand and accept the risk): lets you turn off this one safety block. | A deliberate exception: a dialog names the risk, you confirm it with Touch ID or Windows Hello. Only while nothing plays. |
+| `ctl.override` | Override… | Override… (I understand and accept the risk): lets you turn off this one safety block. | A deliberate exception: a dialog names the risk, and you accept it with one button. Only while nothing plays. |
 | `ctl.effective-level` | Effective level | Effective level: what is actually sent on this channel: output level plus trim. | Marked * when it's limited to −50 dBFS because the level ladder hasn't run yet. |
 | `ctl.restore-level` | Restore level | Restore level: sets the level back to what it was before the reload. | After a reload einmessen starts at −45 dBFS or lower for safety. Restoring sets the value only; it never plays anything. |
 | `ctl.level-step` | Level step | Level step: changes the output level by the shown amount (−6, −1, +1, +3 dB). | Never beyond the cap. While a level check plays, any change stops it; during a measurement the level is locked. |
@@ -668,7 +667,7 @@ Short line, then *Why* line. Use these texts verbatim; improve wording only thro
 | `term.level-ladder` | Level ladder | Level ladder: pink noise rising slowly (0.6 dB/s) from −50 dBFS, one speaker at a time. | Required before measuring: einmessen checks that the mic follows the rising level before anything gets louder. |
 | `term.expected-level` | Expected level | Expected level: the mic level predicted from the ladder for the measurement level. | If the mic later gets 10 dB or more above this, the safety watchdog stops playback. |
 | `term.watchdog-trip` | Watchdog trip | Watchdog trip: einmessen stopped playback because the mic heard something unexpected. | Reasons: mic too loud or much louder than expected, or the mic lost/silent. Nothing is saved; check the chain, then repeat the ladder. |
-| `term.ladder-stale` | Ladder out of date | Ladder out of date: the last ladder no longer applies; outputs fall back to −50 dBFS. | Happens after 30 min, a reload, a change of device, routing, safety policy or stimulus filter, or a raised trim. Run the ladder again. |
+| `term.ladder-stale` | Ladder out of date | Ladder out of date: the last ladder no longer applies; outputs fall back to −50 dBFS. | Happens after a reload, a change of device, routing, safety policy or stimulus filter, or a raised trim. Run the ladder again. |
 | `ctl.identify` | Identify | Identify: 1 s of pink noise on this one output, to hear which speaker it is. | Exactly one speaker should sound. Before the ladder it plays quietly at −50 dBFS. Then answer “What did you hear?”. |
 | `term.room-noise` | Room noise | Room noise: what the mic hears with everything silent, measured over 10 s. | The baseline for the quality figures: your measurement should be well above it. Record it again if the room gets noisier. |
 | `term.clipping` | Clipping | Clipping: the mic signal hit the digital maximum (≥ −1 dBFS) and got cut off. | Clipped samples ruin the whole measurement. Lower the output level or the mic gain by about 6 dB and measure again. |
@@ -686,6 +685,7 @@ Short line, then *Why* line. Use these texts verbatim; improve wording only thro
 | `term.input-processing` | Input processing | Input processing: echo cancelling, noise suppression and auto gain that browsers add. | All three must be off for measuring; einmessen checks it and refuses to open the mic otherwise. |
 | `term.cal-file` | Calibration file | Calibration file: the mic's own frequency errors, measured by its maker per serial number. | Load it: einmessen subtracts the mic's errors. Without it, the filters would also try to “correct” the mic in the treble. |
 | `term.sensitivity` | Sens Factor (sensitivity) | Sens Factor: the cal file's number linking the mic's digital level to sound pressure. | Needed only for absolute dB SPL readings, never for the correction. Its sign convention isn't confirmed yet, hence the ≈. |
+| `term.mic-gain` | Mic gain (AGain) | Mic gain (AGain): the mic's input gain the calibration file was made at, in dB. | einmessen's dB SPL is only right at that gain; if the file doesn't say, it assumes 18 dB, as REW does. |
 | `term.orientation` | Mic orientation | Mic orientation: which way the mic points: 0° = at the speakers, 90° = straight up. | It must match the cal file you loaded, and stay the same for all positions; otherwise the treble is off by a few dB. |
 | `term.uncalibrated` | Uncalibrated | Uncalibrated: no calibration file loaded, so results include the mic's own response. | Fine for bass work; above a few kHz results may be off by a few dB, and dB SPL isn't available. |
 | `ctl.load-cal` | Load calibration file | Load calibration file: reads your mic's cal file (REW/miniDSP text) into the session. | Use the file for your mic's serial number and orientation. Drag and drop works too. |
@@ -739,7 +739,6 @@ Short line, then *Why* line. Use these texts verbatim; improve wording only thro
 | `ctl.live-source` | Live source | Live source: what the live measurement plays to: one speaker alone, or one playback input. | One speaker shows that driver alone; an input through your playback system with the filters loaded shows the finished result (continuous verify). |
 | `ctl.tf-averaging` | Averaging | Averaging: how many 1.4 s frames the live TF averages; default 4, about 5.5 s. | More frames are steadier and less noisy but react more slowly. With ∞ nothing is ever forgotten, so reset after you move anything. |
 | `ctl.freeze-delay` | Freeze delay | Freeze delay: keeps the delay removed from the phase display fixed instead of tracking it. | With tracking on, the phase stays readable; frozen, you can see how the phase changes over time against a fixed reference. |
-| `ctl.live-extend` | +120 s | +120 s: continues the live TF for another 120 s without a gap, then it stops itself. | No endless test noise: each extension is an explicit click, and after 10 min without any interaction live mode stops on its own. |
 | `term.reference-trace` | Reference trace | Reference trace: a saved live TF or RTA curve kept on screen to compare against. | Compare now against earlier (before/after a change) without touching the design data. |
 | `term.continuous-verify` | Continuous verify | Continuous verify: live TF on one input with the filters loaded, against the prediction. | A quick check that the filters work as designed; the thorough check is Verify mode. |
 | `ctl.measure-mode` | Measure mode | Measure mode: Measure for the design, Live for quick feedback, Verify to check filters. | Only Measure makes takes for the design; Live never stores anything; Verify takes are never design inputs. |
@@ -885,6 +884,7 @@ Short line, then *Why* line. Use these texts verbatim; improve wording only thro
 | `ctl.delete-session` | Delete session | Delete session: removes this session, its measurements and designs from this browser. | This can't be undone. Export a session file first if you might ever need it again. |
 | `ctl.rename-session` | Rename session | Rename session: changes this session's name; new export file names follow it. | Only the label changes. Measurements, designs and files you already downloaded stay as they are. |
 | `term.local-only` | Runs entirely in your browser | Runs entirely in your browser: recordings, settings and filters stay on this computer. | No account and no upload; at most program code is downloaded. Export a session file to keep a copy outside the browser. |
+| `ctl.report-issue` | Issue tracker | Issue tracker: einmessen's public list of reported problems, on GitHub; opens a new tab. | Report a bug there: what you did, what happened, and the session file if you're happy to share it. |
 | `ctl.collapse-rail` | Collapse left panel | Collapse left panel: hides or shows the list on the left, to give the plots more room. | Only hides it: the positions or variants and your selection stay. Key [ toggles it. |
 | `ctl.collapse-inspector` | Collapse inspector | Collapse inspector: hides or shows the settings panel on the right, for more room. | The inspector holds the settings of what's selected; hiding it changes none of them. Key ] toggles it. |
 | `ctl.guide` | Guide | Guide: the strip that names the next step on the quickest path to finished filters. | Its button only takes you to the right view; it never starts sound by itself. |
@@ -1268,7 +1268,6 @@ doesn't explain. Coverage: required for every key in the groups *Safety and leve
 | `ctl.live-source` | Choose what the live measurement plays and looks at. “Driver” plays pink noise on one speaker's output, so you see that speaker alone, e.g. while you turn it or move the mic. “Input through playback system” plays pink noise into your playback system's input (e.g. L), so the signal passes your filters, crossover and all speakers of that input: with the exported filters loaded that's a continuous verify. In Driver mode the stimulus protection high-pass applies to tweeters and mids as usual. In Input mode the signal goes through your playback system, so its filters must be loaded: they're what protects the tweeters then, as in Verify. | `term.continuous-verify`, `term.live-tf` |
 | `ctl.tf-averaging` | The live display is an average that slowly forgets the past. With 4 frames it reflects about the last 5.5 s; with 16 about 22 s. Short averaging shows changes quickly but looks noisy, especially in the bass and in a loud room; long averaging is smooth but takes a while to show a change. After a small disturbance the display is back to normal within about 30 s plus three averaging times. ∞ averages everything since the start: the cleanest result for a fixed setup, but it never recovers from a change, so use Reset averaging after moving the mic or changing a setting. | `term.live-tf`, `term.live-coherence` |
 | `ctl.freeze-delay` | Sound needs time to reach the mic, and that delay makes the phase spin around rapidly with frequency, which is unreadable. einmessen therefore removes the delay it measures (the impulse-response peak) before drawing the phase. Normally it tracks that delay. Freeze keeps the current value: useful when you change something and want to see whether the timing moved, for example while adjusting a speaker's delay. The delay readout itself keeps showing the live value. | `term.phase`, `term.live-tf`, `term.arrival` |
-| `ctl.live-extend` | Live TF plays in chunks of at most 120 s. Extending joins the next chunk seamlessly, at exactly the same level and with the noise loop continuing where it left off, so the averaging isn't disturbed. Extending isn't possible while the level is still ramping up. If you forget it's running, einmessen warns 30 s before it stops after 10 minutes without any click or key press. | `term.live-tf`, `ctl.stop` |
 | `term.reference-trace` | Freeze the current curve as a reference, change something, and see the difference live. A reference is a picture, not a measurement: it isn't used by the design, isn't part of a position, and doesn't have the quality checks of a proper run. It remembers its settings (averaging, smoothing), so compare like with like. | `term.snapshot`, `term.live-tf`, `term.rta` |
 | `term.continuous-verify` | With the filters loaded in your playback system, einmessen feeds pink noise into one of its inputs (for example L) and shows the live response, against what the design predicted at that position. A good result follows the prediction within about ±1.5 dB per third-octave from 35 Hz to 12.5 kHz. The prediction exists only for positions you measured, so put the mic back on one of them; elsewhere, deviations below about 300 Hz are normal because room modes change with position. For a documented result use Verify mode, which runs a full measurement with a filters-loaded check first. | `term.verify`, `term.prediction`, `term.live-tf` |
 | `metric.cut-only-trim` | Cutting a filter to its final length (windowing) can add tiny ripples, a few hundredths of a dB, that may poke above 0 dB where the correction is near 0. Instead of clipping those spots, einmessen lowers all filters of the set by the same small amount, so the cut-only rule holds exactly and the speakers keep their level relation. Usually 0. A trim of more than 0.5 dB is unusual and worth a look; more than 3 dB means something is wrong with the design and blocks the export. | `term.cut-only`, `metric.max-gain`, `term.windowing`, `term.db` |
@@ -1276,10 +1275,10 @@ doesn't explain. Coverage: required for every key in the groups *Safety and leve
 | `metric.measured-full-period` | This view includes everything the mic received during one full period of the test noise, including reverberation that arrives up to 1.4 s late. It shows the steady-state response, what you'd measure with continuous noise. The design uses a shorter window (−20 to +500 ms) because late reverberation can't be corrected by a filter; in reverberant rooms the bass therefore reads a bit higher here than in Design. | `metric.measured-design-window`, `term.ir` |
 | `metric.measured-design-window` | The design cuts the impulse response to a window from 20 ms before to 500 ms after the arrival, with soft edges, before turning it into a frequency response. Reflections and reverberation later than that can't be fixed by a filter and would only add noise. So this “before” curve can differ slightly from Analyze's full-period view in the bass of reverberant rooms; that's expected, not an error. | `metric.measured-full-period`, `term.ir`, `term.ms` |
 | `term.peak-hold` | Music changes constantly, so the live bars jump around. Peak hold remembers each band's maximum, which helps spot the frequencies that get loudest: a booming bass note, a sharp cymbal range, a feedback-prone frequency. It records momentary peaks of the averaged bars (with the chosen Fast/Slow averaging), not single samples. Reset it when you change something, otherwise old peaks stay on screen. | `term.rta`, `term.time-weighting` |
-| `term.level-ladder` | Before the first measurement, einmessen turns each speaker up slowly, starting very quietly at −50 dBFS and rising 0.6 dB per second only as high as needed (until the speaker stands clearly, about 30 dB, above the room noise, or at most to the measurement level, never above the cap), while it listens at the mic. It listens only for its own test noise, so room rumble or music can't make it misjudge the speaker; once that's detected, the mic must rise about as much as the output does (within ±2 dB when the signal is strong, more loosely while it's still weak). If anything is louder than expected, doesn't follow, or nothing arrives, it stops at once. A good ladder stays valid for 30 minutes or until you change the device or routing, or raise a trim; then it runs again. | `term.watchdog-trip`, `ctl.level`, `term.ladder-stale`, `term.dbfs-rms`, `term.db` |
+| `term.level-ladder` | Before the first measurement, einmessen turns each speaker up slowly, starting very quietly at −50 dBFS and rising 0.6 dB per second only as high as needed (until the speaker stands clearly, about 30 dB, above the room noise, or at most to the measurement level, never above the cap), while it listens at the mic. It listens only for its own test noise, so room rumble or music can't make it misjudge the speaker; once that's detected, the mic must rise about as much as the output does (within ±2 dB when the signal is strong, more loosely while it's still weak). If anything is louder than expected, doesn't follow, or nothing arrives, it stops at once. A good ladder stays valid until you change the device or routing, or raise a trim; then it runs again. | `term.watchdog-trip`, `ctl.level`, `term.ladder-stale`, `term.dbfs-rms`, `term.db` |
 | `term.expected-level` | While the ladder rises, einmessen records how the mic level follows the output level. From that it predicts the mic level at the measurement level. During every later playback it compares the real mic level with that prediction. A big jump above it means something in the chain changed (someone turned up an amp, a routing switched), and the watchdog stops at once. The prediction is an estimate (about ±1–2 dB). | `term.level-ladder`, `term.watchdog-trip` |
 | `term.watchdog-trip` | The acoustic watchdog listens to the mic during every playback and stops instantly when: the mic peaks above −6 dBFS, its level stays above −25 dBFS for 300 ms (while the level is still rising, einmessen already stops at a −10 dBFS peak), it gets more than 10 dB louder than the ladder predicted, or the mic disappears or goes silent for 200 ms. These usually mean the chain changed (amp gain, routing) or the mic was unplugged. After a trip the ladder is out of date; check what changed, then run it again. | `term.expected-level`, `term.level-ladder`, `ctl.stop` |
-| `term.ladder-stale` | A level ladder describes how loud the speakers are at the mic with the current setup. Anything that changes that (another device, different routing, a safety-policy change, a raised trim, a stimulus limit, a reload) or simply time (30 minutes, because amps and rooms change) makes it out of date; lowering a level or trim doesn't. Until it runs again, every output is limited to a quiet −50 dBFS and measurements are blocked. The chip says what changed. | `term.level-ladder`, `ctl.trim`, `term.dbfs-rms` |
+| `term.ladder-stale` | A level ladder describes how loud the speakers are at the mic with the current setup. Anything that changes that (another device, different routing, a safety-policy change, a raised trim, a stimulus limit, a reload) makes it out of date; lowering a level or trim doesn't. Until it runs again, every output is limited to a quiet −50 dBFS and measurements are blocked. The chip says what changed. | `term.level-ladder`, `ctl.trim`, `term.dbfs-rms` |
 | `term.valid-band` | A tweeter is never played bass: its test noise is rolled off below its stimulus limit, so its measurement says little well below it (the valid band starts at about two thirds of the limit, e.g. 67 Hz for a 100 Hz limit). einmessen dims that part of the curve and never corrects there. Where the signal-to-noise ratio is low, the curve is drawn faded instead. Near a crossover the test signal is already turned down by the stimulus limit, so if the signal-to-noise ratio there is too low, einmessen warns that the delay may be off. | `term.stimulus-protection`, `term.snr` |
 | `term.profile-limit` | The safety profile is a fixed set of rules for what einmessen may play, where and how loud. The strict profile (used now) allows only outputs 1–3, pink noise, and at most −20 dBFS RMS (above −35 only with a fresh chain check), and requires a specific 16-channel device. You can still build a routing with more outputs, but blocked outputs are marked ⊘ and never play. Widening the profile isn't possible from inside the app. | `term.hard-cap`, `term.stimulus-protection` |
 | `ctl.out-floor` | If a tweeter was ever set up on this output, einmessen keeps playing that output only high-passed, even after you change the speakers, in case the tweeter is still plugged in. Lower it only when you're sure nothing delicate is connected there. | `term.stimulus-protection` |
@@ -1324,7 +1323,7 @@ doesn't explain. Coverage: required for every key in the groups *Safety and leve
 | `ctl.safety-check` | einmessen won't send any sound until you confirm, in the room, that the chain is safe. The check is asked again after every reload, device change or audio reopen, because any of those can mean a different chain. After the safety check, the level ladder is the next step. | `ctl.safety-item`, `term.level-ladder` |
 | `ctl.safety-confirm` | Confirming the checklist arms the safety layer for this page load. Every sound still needs its own labelled start button, ramps up from quiet, and stays under the cap and the safety profile. If you change the device or reload the page, you'll be asked to confirm again. | `ctl.safety-check` |
 | `term.ramp` | einmessen never jumps to the set level. Each playback (Identify, ladder, measurement, live TF) starts at −50 dBFS, lower when several speakers start together, and rises by 0.6 dB per second. Going from −50 to −35 takes about 25 s; up to −20 dBFS up to 50 s. The countdown includes this ramp. If you've ticked “I'm at the rig” and the level was already confirmed by a ramp, it may start directly. | `ctl.at-rig`, `term.fade`, `term.level-ladder`, `term.dbfs-rms`, `term.db` |
-| `term.chain-attestation` | Above −35 dBFS the test signal gets loud enough that a changed amp or DAW setting could be dangerous. So every start with a target above −35 (ladder, run, live TF, each +120 s) needs a fresh confirmation that the chain is still at its safe setting: either the automatic check of the test rig, or you clicking “I have just checked the amplifier chain” right before. It's valid for 60 seconds and for one start only; STOP, disabling output or changing the device or routing cancels it. | `term.hard-cap`, `ctl.chain-checked`, `term.dbfs-rms` |
+| `term.chain-attestation` | Above −35 dBFS the test signal gets loud enough that a changed amp or DAW setting could be dangerous. So every start with a target above −35 (ladder, run, live TF) needs a fresh confirmation that the chain is still at its safe setting: either the automatic check of the test rig, or you clicking “I have just checked the amplifier chain” right before. It's valid for 60 seconds and for one start only; STOP, disabling output or changing the device or routing cancels it. | `term.hard-cap`, `ctl.chain-checked`, `term.dbfs-rms` |
 | `ctl.chain-checked` | Click this only after you've looked at the chain: amplifier knobs, DAW or mixer faders and any processor at the settings you know are safe. It allows the next start above −35 dBFS within 60 seconds, once. einmessen can't see your amps, so this confirmation is what keeps a forgotten fader from turning the louder test level into an accident. Automated tests never use it; they rely on the rig's own check. | `term.chain-attestation`, `ctl.stop` |
 | `ctl.mic-permission` | Browsers only reveal device names and allow recording after you allow microphone access for this site. einmessen uses the mic only for measuring, the live spectrum and the SPL meter; the audio stays in your browser. If you blocked it by mistake, allow it again in the address bar's site settings and reload. | `ctl.input-device` |
 | `ctl.output-device` | einmessen plays its test signal only on the device you choose here, on the outputs your routing names. Pick the interface whose outputs go to your amps (or, in a DAW setup, the virtual device the DAW listens to). If the device disappears or isn't the one you chose, einmessen stops and refuses to play rather than using another. | `term.discrete-channel`, `term.direct-output` |
@@ -1371,7 +1370,7 @@ doesn't explain. Coverage: required for every key in the groups *Safety and leve
 | `ctl.help` | The help panel has three parts. The glossary lists every term einmessen shows, with the short line and the long explanation, and is searchable. The guides walk through typical jobs step by step. Shortcuts lists the keys: 0–5 for the views, Space for STOP while something plays, \ for the dock size, [ and ] for the side panels, ? for help, Esc to close, Ctrl/Cmd+E to go to Export, Ctrl/Cmd+S to export the session file. Nothing in the help panel plays sound or changes your session. | `ctl.help-tab`, `ctl.glossary-search`, `term.learning-mode` |
 | `ctl.new-session` | A new session starts empty: no devices chosen, no speakers, no measurements. Give it a name (usually venue and date), then work through Setup. Earlier sessions stay in this browser, listed on the start screen, and you can switch back at any time. Even with the same speakers as before you need to measure again in a new room: the room is part of every measurement. | `ctl.session-name`, `term.session-file` |
 | `ctl.session-name` | The name is only a label: changing it changes no measurement or filter. It's used in the session list on the start screen, for the session file's name and for the filter downloads. Avoid characters some systems can't use in file names, such as / or :. You can rename the session at any time from the Session menu. | `ctl.rename-session`, `ctl.session-menu` |
-| `ctl.continue` | einmessen saves after every change and every completed measurement, in this browser's storage. Continue opens the most recent session. Audio devices aren't opened automatically: for safety you open them again in Setup and do the safety check again, and the level ladder runs again if it's older than 30 minutes. | `term.autosave`, `ctl.safety-check`, `term.ladder-stale` |
+| `ctl.continue` | einmessen saves after every change and every completed measurement, in this browser's storage. Continue opens the most recent session. Audio devices aren't opened automatically: for safety you open them again in Setup and do the safety check again, and the level ladder runs again. | `term.autosave`, `ctl.safety-check`, `term.ladder-stale` |
 | `ctl.open-session` | The start screen lists every session saved in this browser, with its name and date. Opening one loads its devices, speakers, measurements and designs. As with Continue, audio isn't opened automatically and the safety check is asked again. Sessions saved in another browser or on another computer don't show up here: move them with a session file. | `term.session-file`, `ctl.continue` |
 | `ctl.close-session` | Closing a session takes you to the start screen, where you can open another session or start a new one. There's no Save button because einmessen saves continuously. To keep a copy outside the browser, or to move it to another computer, export a session file first: clearing the browser's site data would delete the saved sessions. | `term.autosave`, `term.session-file` |
 | `ctl.delete-session` | Deleting frees the browser storage the session uses (each recording takes a few megabytes). Filter files and session files you downloaded earlier aren't affected: they're separate files on your computer. If you only want the session out of the way, closing it is enough. | `term.session-file`, `ctl.close-session` |
@@ -1447,14 +1446,16 @@ doesn't explain. Coverage: required for every key in the groups *Safety and leve
 | `ctl.pe-max` | A voice coil heats up with the average power it gets. Data sheets list several power figures; einmessen needs the thermal or continuous one, often called Pe, RMS, AES or nominal power. Program, music, peak or max power are 2–4 times higher and would let too much through: if the sheet only gives a program rating, enter half of it. For tweeters and mids, don't use a rating “with a crossover at X Hz”. With this value and the minimum impedance, einmessen never sends this driver more than a quarter of its rated power, given the gain of your amplifier chain. It needs the approved reference chain gain; until that's set, a driver with confirmed power data doesn't play at all, because even a quiet test level could exceed its rating. Left empty, only the level cap applies. | `term.power-limit`, `ctl.z-min`, `term.chain-gain` |
 | `ctl.z-min` | A speaker's impedance changes with frequency; its lowest value is close to the DC resistance of the voice coil, Re, which data sheets list (e.g. 3.4 Ω for a nominal 4 Ω driver). The lower it is, the more power the same voltage pushes into the driver, so einmessen uses the lowest value to stay on the safe side. The impedance curve's minimum lies just above Re, so Re is the most cautious choice; enter it or the data sheet's minimum, between 1 and 32 Ω. Values below 2 Ω or above 16 Ω are unusual and get a warning. | `ctl.pe-max`, `term.power-limit` |
 | `term.power-limit` | With rated power and minimum impedance confirmed, einmessen calculates the test level at which the driver would get a quarter of its rated power: 10·log10(Pe/4 · Z) minus the chain gain, in dBFS. The chain gain (how much your amplifier chain amplifies this output) comes from the approved reference chain, a fixed, approved value; without it, a driver with confirmed power data doesn't play at all. An amplifier turned up since then is caught only by the mic (more than 3 dB louder than the reference), so leave the amp knobs as they were. The level actually allowed is the lower of the power limit and the cap. Both values are confirmed together; editing one, an import or another audio device clears the confirmation. | `ctl.pe-max`, `ctl.z-min`, `term.hard-cap`, `term.chain-gain`, `term.dbfs-rms` |
-| `ctl.override` | Every safety block in einmessen can be overridden, because you may know something einmessen doesn't. Override… opens a dialog that names the rule, what will be allowed and the concrete risk in plain words. You accept with one button and confirm with Touch ID or Windows Hello, so a person, not a script, decides. While it's active, a magenta frame, a banner and badges on the output band and STOP stay visible, and everything made meanwhile is marked “made under override”. It lasts until you end it, reload, or change the session or device. | `ctl.override-end`, `ctl.override-all`, `ctl.stop` |
+| `ctl.override` | Every safety block in einmessen can be overridden, because you may know something einmessen doesn't. Override… opens a dialog that names the rule, what will be allowed and the concrete risk in plain words. You accept it with one button; automated sessions can't. While it's active, a magenta frame, a banner and badges on the output band and STOP stay visible, and everything made meanwhile is marked “made under override”. It lasts until you end it, reload, or change the session or device. | `ctl.override-end`, `ctl.override-all`, `ctl.stop` |
 | `ctl.override-end` | Ending an override needs nothing but a click: the rule applies again immediately, for the next start and, where it checks continuously, for what's playing now. The banner chip disappears; when no override is left, the frame and badges go too. Overrides also end by themselves when you reload the page or change the session or audio device, and einmessen says so. Results made while it was active keep their “made under override” mark. | `ctl.override`, `ctl.override-all` |
-| `ctl.override-all` | Instead of overriding one rule at a time, you can override all of them at once. The dialog lists every safety block with a one-line risk, you accept all of them with one button and confirm with Touch ID or Windows Hello. While it's active, the banner reads “ALL safety blocks overridden”, the window title says so, the frame is twice as thick, and every start button warns. One End turns everything back on. Only STOP stays exactly as it is. | `ctl.override`, `ctl.override-end`, `ctl.stop` |
+| `ctl.override-all` | Instead of overriding one rule at a time, you can override all of them at once. The dialog lists every safety block with a one-line risk, and you accept all of them with one button. While it's active, the banner reads “ALL safety blocks overridden”, the window title says so, the frame is twice as thick, and every start button warns. One End turns everything back on. Only STOP stays exactly as it is. | `ctl.override`, `ctl.override-end`, `ctl.stop` |
 | `ctl.loudness-target` | The level ladder turns each speaker up slowly and stops at the first of these: the part of the mic signal that matches its test noise reaches this loudness at the mic (unweighted, in that speaker's own band); the speaker is already 30 dB above the room noise; the mic nears its own safe input level; or the safe electrical limit. 75 dB SPL is about as loud as a vacuum cleaner at 1 m for a main speaker; for a sub the number isn't comparable with everyday sounds. More loudness doesn't make the measurement more accurate; more blocks help more. The maximum depends on the venue profile (Room: 85), 4 dB lower while the calibration isn't checked. It never raises an electrical safety limit. | `term.above-room`, `term.level-ladder`, `term.db-spl`, `term.spl-estimate` |
 | `term.above-room` | Without a calibration file that states the mic's sensitivity, or while einmessen can't yet confirm that the mic reads correctly, it can't tell absolute loudness. It can always tell how far a speaker stands above the room noise, and that's what matters for a clean measurement. The level ladder then aims for 30 dB above the room. Readings say “{m} dB above the room” and results carry “relative (uncalibrated)”. For real dB SPL numbers, load a calibration file with a sensitivity value, or calibrate the mic against a calibrated one. | `ctl.loudness-target`, `term.room-noise`, `term.cal-file`, `term.db` |
 | `ctl.live-monitor` | During a show, einmessen can listen without playing anything. It records two inputs: a copy of the programme going to the PA (from the mixer or the DAW) and the mic. It shows both spectra, works out how the PA and room change the music on its way to the mic (the live transfer function), and compares that with what the design predicted. Room and crowd noise never stop it; noisy parts are just left out. The two inputs have separate clocks, so einmessen tracks their drift and re-syncs if needed. STOP ends monitoring. | `metric.live-quality`, `term.programme-input`, `term.live-tf`, `term.live-coherence` |
 | `metric.live-quality` | einmessen compares the live transfer function with the design's prediction for the measured area, in 1/3-octave bands from 200 Hz to 12.5 kHz, after lining both up at their median level between 500 Hz and 2 kHz. It judges only bands where the music and the mic match well enough (coherence 0.7 or more), leaves out deliberate design dips, and averages over at least 30 s, so a status needs 10 s to change. Good means 90 % of the judged bands are within ±3 dB. Below 200 Hz the bass differs a lot between seats, so it's shown but not rated. When too little can be judged, it says why. | `ctl.live-monitor`, `term.live-coherence`, `term.prediction`, `term.oct-fraction`, `term.db`, `term.hz` |
 | `term.black-box` | Without a speaker description, each output is a black box: einmessen measures what comes out at the listening positions and corrects speaker and room together, with cuts only, within the range the output actually plays. It assumes nothing about the drivers, crossovers or amplifiers inside, so it adds no crossover, no sub timing and no per-speaker protection; your PA's own crossover protects its drivers, as with music. The general safety rules still apply: level cap, slow ramp, level check and mic watchdog. Describe your speakers in Setup to get more. | `term.speaker`, `term.cut-only` |
+| `ctl.report-issue` | The link opens einmessen's issue tracker on GitHub in a new browser tab; nothing is sent from einmessen itself. To report a problem you need a free GitHub account. Describe what you did just before, what you expected and what happened, and copy the error text. Issues there are public: anyone can read them. A session file helps a lot, but it contains your measurements and setup, so attach it only if you're happy for others to see it. | `ctl.export-session`, `term.local-only` |
+| `term.mic-gain` | A USB measurement mic has a built-in preamp with a gain setting, and its calibration file is made at one of them; the file states it in its header as AGain (often 18 dB). The sensitivity in the file is only correct at that gain: every dB of difference shifts einmessen's dB SPL by a dB. einmessen reads the mic's gain from its device name where the mic reports it. If the file doesn't state a gain, einmessen assumes the standard 18 dB, as REW does, and says so. If the gains differ, the SPL is shown as an estimate only, and einmessen doesn't use it for loudness targets or hearing limits (it measures relative to the room then) until it's checked against REW or a calibrator. | `term.sensitivity`, `term.cal-file`, `term.spl-estimate`, `term.db` |
 
 ### 3.5 Help panel
 
@@ -1623,7 +1624,7 @@ U user-set):
 | Design | every card metric: latency (C), pre-ring (C), max cut (C), max gain (C), fit (C), taps (C); every inspector parameter (U, with default source); metrics: latency per driver, sub delay/polarity (C), summation loss (C), target level (C), make-up (C), cut-only trim (C), max gain per driver (C), FIR error (C), runtime (M, of the DSP engine) |
 | Export | file names (C), taps (C), latency (C), format/rate (B/C), every metadata key (C/U), gains statement lines (C) |
 | Dashboard / dock | SPL figures (M), unit line (C), clip/peak (M), RTA bands (M), meters (M), status lines (C), positions (as Measure) |
-| Live TF | frame counter (C), time left (C), delay (M), averaging (U), coherence (C) |
+| Live TF | frame counter (C), delay (M), averaging (U), coherence (C) |
 
 Batch 2 delivers the texts for all of these (plus the remaining ~180 glossary terms at D-054 depth) in one glossary edit, then
 one sync.
@@ -1640,7 +1641,7 @@ Shown as the value line of the tooltip, after the pro text. `{…}` = the actual
 | Output channels `(3/16)` | 16 = what the device reports it offers (`destination.maxChannelCount`), exact; the strict safety profile requires exactly 16. 3 = the channels einmessen opens: up to the highest channel the safety profile allows (strict: 1–3), not derived from your routing. |
 | Device names | As your operating system names them (`enumerateDevices()`), shown as given. Empty until you allow microphone access. |
 | Echo cancellation / noise suppression / auto gain / track channels | Reported by the browser for the open mic (`getSettings()`): what it actually applied. einmessen refuses to open unless all three are off. Channels = what the device delivers. |
-| Audio path `sim` / `WebAudio` | Chosen by the page address (`?audio=sim` or `?audio=live`). sim = a simulated room, no sound at all; WebAudio = your real devices. |
+| Audio path `sim` / `WebAudio` | Chosen by the page address (`?audio=sim` or `?audio=live`). sim = a simulated room, no sound at all; WebAudio = your real devices. Test-only `?audio=loopback` (QE rehearsal, never on the live page): status item `◆ Loopback test (no sound): simulated room {name}` (warn style, like the sim's), value line `webaudio (loopback)`. |
 | Mic meter RMS / peak | Measured by einmessen from the last 4096 samples (85 ms at 48 kHz), updated every 0.1 s; RMS = sample RMS, peak = the largest sample in that window. RMS fluctuates about ±1–2 dB on noise (estimate). In sim it's a fixed stand-in. |
 | SPL figures LAS, LAF, LAeq, LCpeak, LCeq,10 s | Calculated by einmessen from every mic sample: A/C weighting per IEC 61672 (within 0.3 dB up to 16 kHz), Fast/Slow 125 ms / 1 s, Leq since reset or rolling over T, LCpeak = the highest C-weighted sample. Indicative, not a class-1 meter. |
 | `≈ dB SPL` | Calculated: the dBFS level plus an offset from the cal file (dBFS + 3.01 + 94 + 18 − Sens Factor − cal at 1 kHz). Unverified: about ±3 dB, because the sign convention of the Sens Factor isn't confirmed yet. After verification against REW or a calibrator: about ±1 dB. Only valid at the mic gain the cal file assumes. Never used for safety. |
@@ -1648,7 +1649,7 @@ Shown as the value line of the tooltip, after the pro text. `{…}` = the actual
 | RTA bands | Measured by einmessen: Hann-windowed FFT frames, 65 536 points for bands below 500 Hz and 8192 above (doubled at 96 kHz), 15 frames per second; band power summed from the bins, the mic's cal curve applied if loaded. Spread of a band reading (sim, 1/3 oct, Slow): ±0.15 dB above 500 Hz, ±0.7 dB below; Fast about twice as much; no bias. Bands narrower than about 2 FFT bins are widened to that minimum and greyed (`resolution-limited`): they average over a wider range than their nominal width. |
 | Room noise (Setup §5) | Measured by einmessen: 10 s of the mic with everything silent, averaged into an RMS level and 1/3-octave bands (cal curve applied if loaded). Spread (sim): ±0.5 dB at 20–31 Hz, ±0.45 dB at 40–100 Hz, ±0.2 dB at 125–400 Hz, ±0.1 dB above. `≈ dB(A)` (when available) = the A-weighted sum of the bands. |
 | Ladder mic level | Measured continuously while the level rises slowly: only the part of the mic signal that matches einmessen's own test noise, in the speaker's band (mains 200 Hz–5 kHz, sub 40–120 Hz), compared with the room noise measured just before; readings every 0.5 s, each over one noise period (1.37 s at 48 kHz). Room rumble, music or talking can't make it misjudge the speaker; only sound loud enough to hit the mic's safety limits stops it. Starting below the room noise is normal. Once the test signal is detected, the mic must rise about as much as the output does: within ±2 dB plus the reading's uncertainty (3 dB steps at a strong signal, 6 dB steps while still weak; no verdict at all while it's very weak). The ladder stops as soon as the speaker is about 30 dB above the room noise. About ±0.3 dB on pink noise (estimate). |
-| Ladder verdict / expected level | Calculated: a speaker is confirmed when, at its top level, it's at least 10 dB above the room noise and clearly correlated with the test signal (30 dB is the aim). The expected level for the measurement is the measured mic level scaled to the run level; it fluctuates about ±1–2 dB (estimate). The watchdog stops playback if the mic gets 10 dB louder than expected. |
+| Ladder verdict / expected level | Calculated: a speaker is confirmed when its test signal is clearly detected at the mic (by correlation with einmessen's own test noise, which works even below the room noise); the margin above the room noise only decides whether a low-margin note appears (30 dB is the aim). The expected level for the measurement is the measured mic level scaled to the run level; it fluctuates about ±1–2 dB (estimate). The watchdog stops playback if the mic gets 10 dB louder than expected. |
 | Output level dBFS (top bar, buttons) | Set by you, checked by the safety governor: the RMS of the test signal einmessen sends, exact. With a stimulus high-pass (tweeters) the actual RMS is a little lower. Digital level only: how loud it is in the room depends on your amplifiers. |
 | Ramp (`from −50 dBFS at 0.6 dB/s`) | Calculated by the safety governor: every playback starts quietly, at −50 dBFS (lower when several speakers start together), and rises at 0.6 dB per second to the set level; exact to the sample. Only if you ticked "I'm at the rig" may a level you already confirmed by a ramp start directly. |
 | Block / segment / time left | Calculated from the measurement plan (a block = 4 segments with 1–3 speakers, 8 with 4–7; each segment = 2 periods of 65 536 samples, 1.37 s at 48 kHz) and the audio clock; exact. Time left includes the slow ramp-up before the first segment. |
@@ -1683,7 +1684,7 @@ Shown as the value line of the tooltip, after the pro text. `{…}` = the actual
 | Sens Factor | From your cal file, as written there (the mic maker measured it); einmessen doesn't measure it. Its sign convention is provisional until checked against REW or a calibrator. Used only for the `≈ dB SPL` estimate, never for safety. |
 | Stimulus limit (stim HP) | Set by you and einmessen: the higher of your confirmed value (data sheet) and half the lower crossover, for tweeters, mids and drivers crossed at 500 Hz or above; any other driver with a confirmed protection high-pass gets that value. Test noise to the driver is rolled off below it (−6 dB there, about −25 dB an octave lower). |
 | Protection floor | Calculated by einmessen: the highest stimulus limit any driver ever had on this output, kept even after the routing changes, until you lower it. |
-| Ladder expiry | Calculated: 30 min after the level ladder ran, or at once on a reload or when the device, the routing, the safety policy or a stimulus limit changes, or a trim is raised (lowering keeps it valid); the chip counts down. |
+| Ladder expiry | Calculated: at once on a reload or when the device, the routing, the safety policy or a stimulus limit changes, or a trim is raised (lowering keeps it valid). |
 | Watchdog reasons | Checked by the safety layer on every 128-sample block: mic peak above −10 dBFS while the level rises (ramp checks) and above −6 dBFS always (watchdog), mic RMS above −25 dBFS for 300 ms, more than 10 dB above the expected level, or the mic lost/silent for 200 ms. |
 
 Warning detail texts (AE): `arrival-ambiguous` = "Two almost equally strong peaks within ±5 ms (e.g. a reflection from a desk or the floor): the arrival time may jump between them. Timing between the speakers of this run stays exact." `decay-longer-than-window` = "The room or a filter rings longer than the measuring window, which slightly falsifies the bass. Fix: a longer measuring period, or a shorter pre-window if no long filters are in the chain."
@@ -1722,7 +1723,7 @@ line}"` (part 3, §3.9.1 filled with the actual number). Keys:
 | Export lines | `term.wav-float`, `term.taps`, `metric.latency`, `term.metadata`, `term.gains-statement` |
 | Verified vs predicted | `metric.verify-diff` |
 | SPL figures, unit line, clip, RTA bands | `gen:slm|…`, `gen:unit|…`, `term.clip-led`, `term.rta` |
-| Live TF frames, time left, delay, averaging, coherence | `metric.live-frames`, `metric.time-left`, `metric.live-delay`, `ctl.tf-averaging`, `term.live-coherence` |
+| Live TF frames, delay, averaging, coherence | `metric.live-frames`, `metric.live-delay`, `ctl.tf-averaging`, `term.live-coherence` |
 
 ### 3.10 Where an 18-year-old gets stuck (audit for batch 2)
 
@@ -1785,8 +1786,9 @@ Walked Setup → ladder → measure → design → export with the §3 persona. 
    +3.01 dB).` Metadata keys are shown as `Human label (key)`, labels below (META_LABELS).
 10. Bug-report line (after "keep the session file and report it"): `To report it: export the session file (Session → Export
     session file), note what you did just before, and send both to {reportTarget}.` `{reportTarget}` is one constant
-    (`REPORT_TARGET`), shown wherever a text says "report it"; interim value `whoever supports your einmessen`, later the
-    issue-tracker URL (owner decision pending). Never a hard-coded person or repo in the texts.
+    (`REPORT_TARGET`), shown wherever a text says "report it": `the einmessen issue tracker (github.com/ela2342/einmessen/issues)`
+    (owner decision), rendered as a link to https://github.com/ela2342/einmessen/issues wherever the UI can show one (plain text
+    in files and exports). Only this one constant names it; the texts use `{reportTarget}`.
 11. Status bar: `DSP engine not loaded` → `Normal until you open Design: it loads by itself then, in a few seconds.`
     `! storage not persistent` → `The browser may delete einmessen's data when the disk gets full. Export a session file after
     each venue; some browsers let you allow it in the site settings.`
@@ -1923,14 +1925,15 @@ Limit: {active limit} dBFS RMS per channel. Start level: {level} dBFS RMS.
 - After a page reload the stored ack does **not** re-enable output: the dialog reappears with **all boxes unticked** (never
   pre-ticked), and they have to be ticked again. (Implementation: `SafetyGovernor.arm(deviceKey)`, architecture §5.)
 
-**Idle auto-disarm (BUG-091, architecture §3.1):**
-- After 10 min with nothing playing or scheduled and no use of the output controls: banner `ⓘ Sound output was switched off
-  (disarmed) after 10 minutes without use, so nothing can start by accident. The mic and the live view keep running. To
-  play again, do the before-any-sound check.` Action `Safety check…`. The output band reads `○ Disarmed (idle)`.
-- The 60-minute re-confirmation is an owner question; no text until it's decided.
-- Counts as use (calls `noteActivity()`): the output band, STOP, the start buttons and the level fields (level, trims,
-  highest digital level). Doesn't count: the safety panel, navigation, scrolling, typing elsewhere, plots, live monitoring.
-  Never counted in agent sessions. Use only postpones the switch-off; it never re-arms.
+**Mic level gauge in dB SPL (BUG-098; D-063, D-052):** with a cal file (sensitivity present), the Safety & level gauge's main
+figure is `≈ {x} dB SPL (Z)` (unweighted, the same reading the mic meter takes; `dB SPL` once verified), and the second
+line keeps the digital input level the mic's safety limits use: `mic input −42.3 dBFS RMS · peak −30.1 dBFS`. The bar, its
+room-noise mark and its clip/limit marks stay on the dBFS scale and are labelled in dBFS (the safety limits are electrical
+and never shown in dB SPL). Without a cal file: dBFS only, as today. Tooltip `ctl.mic-meter`; value line `≈ dB SPL from your
+cal file's sensitivity, not yet checked; the limits use the dBFS input level.`
+
+**Measure with no position selected** (dashboard defect): start button `▶ Measure · choose a position first` (disabled), reason
+`Choose a position in the list, then measure it.`
 
 ### 5.3 No accidental starts
 
@@ -1944,7 +1947,7 @@ Limit: {active limit} dBFS RMS per channel. Start level: {level} dBFS RMS.
   output first".
 - Double-click protection: a start button ignores further activations for 1 s.
 - Every output has a fixed maximum duration: measurement = its computed length + 2 s tail; level check 30 s; identify 1 s;
-  live TF 120 s per program (extendable by an explicit `+120 s`, §13.3). The app stops itself at the end.
+  these stop by themselves at the end. The live TF runs until you stop it (§13.3).
 - Switching between views (steps) never starts or stops output; the output band stays visible in every view.
 - Page hidden (tab switch, minimised window) during output: **output stops and a running measurement is aborted** (STOP
   isn't visible and timers are throttled; architecture §3.1, AD A-14). On return: banner `Output stopped because the tab was
@@ -2041,8 +2044,11 @@ also guards every later playback.
   | `ladder-peak` | `✕ Stopped: the mic peaked at {x} dBFS on {driver} at {level} dBFS. Lower the amp gain or move the mic away, then repeat.` |
   | `ladder-loud` | `✕ Stopped: {driver} was louder at the mic than expected at {level} dBFS ({x} dB over). Check the amplifier gain before going on.` |
   | `ladder-nonlinear` | `✕ Stopped: {driver} didn't get louder in step with the level ({in} dB more in, {out} dB at the mic). Something in the chain may limit or switch. Check it, then repeat.` |
+  | `ladder-busy` | `✕ Not started: a level ladder is already running. Wait for it to finish, or press STOP to end it.` |
+  | `ladder-checks-failed` | `✕ Stopped: einmessen's level-check analysis failed (an internal error), so nothing was confirmed and the sound was stopped. Repeat the level check; if it happens again, keep the session file and report it to {reportTarget}.` |
+  | `checks-stalled` (BUG-102, latched stop) | `✕ Stopped: einmessen's safety checks stopped keeping up while {driver} played (no result for {s} s), so the sound was stopped to be safe. Nothing was saved. This usually means the computer was too busy: close other heavy programs or tabs, then repeat the step. If it happens again, keep the session file and report it to {reportTarget}.` Measurement-texts line: `The safety checks during playback stopped keeping up, so einmessen stopped to be safe. Close other heavy programs, then repeat.` |
   | `ladder-no-signal` | `✕ Stopped: no sound from {driver} reached the mic at −35 dBFS. Check the routing, the amplifier (on, not muted) and the speaker cable, then repeat.` |
-  | `chain-too-quiet` | `✕ Not confirmed: {driver} reached only {x} dB above the room noise at its top level ({level} dBFS); it needs at least 10 dB (30 dB is ideal). Raise the measurement level (up to {cap} dBFS) or the amplifier gain, or move the mic closer, then repeat.` |
+  | `chain-too-quiet` (by `confirmGate`) | Not detected: `✕ Not confirmed: einmessen couldn't clearly detect {driver}'s test signal even at its top level ({L} dBFS).` · Rise not judged: `✕ Not confirmed: {driver}'s signal stayed too weak to check that it rises properly with the level.` · Type not checked: `✕ Not confirmed: einmessen couldn't check that {output} plays the expected kind of sound.` Each continues: `Allow a higher level (Highest digital level, up to {cap} dBFS), or try again in a quieter moment. More amplifier gain or a closer mic would also help.` Value line: `{m} dB relative to the room noise in its band` (information only). |
   | `sudden-onset` | `✕ Stopped: {driver} came on abruptly (+{x} dB at the mic within 0.5 s, far more than the level rose). An amplifier waking from standby, a noise gate or an expander does that. Switch it off, or repeat now that the amplifier is awake.` |
   | `unexpected-speaker` | `✕ Stopped: the sound from this output doesn't fit a {way} (too much bass or treble for that kind of speaker). Is it wired to another speaker? Check the cabling and routing (Identify helps), then repeat.` |
   | `noisy-room` | `✕ Stopped: the room is too noisy to check that {driver} rises steadily, so einmessen didn't go louder. Pause the music or talking, then repeat.` |
@@ -2055,7 +2061,7 @@ also guards every later playback.
   **Chain check above −35 dBFS** (D-056, architecture §3.1 chain attestation; nothing visible while every planned level is
   ≤ −35 dBFS):
   - **Placement:** a secondary button `I have just checked the amplifier chain` (`ctl.chain-checked`) next to every start
-    button whose program goes above −35 dBFS (level ladder, Measure start, live TF start, `+120 s`, level check), shown only
+    button whose program goes above −35 dBFS (level ladder, Measure start, live TF start, level check), shown only
     then. After the click: `✓ chain checked · {s} s` counting down from 60; it covers **one** start and is used up by it, also
     if that start is refused. STOP, disabling output, a device change or a routing change cancel it (`chain check cancelled`).
     Agents never click it.
@@ -2082,15 +2088,13 @@ also guards every later playback.
   |---|---|
   | `chain-attestation-required` | `✕ Not started: above −35 dBFS each start needs a fresh chain check (within the last 60 s). Look at your amplifiers and faders, click “I have just checked the amplifier chain”, then start again. Nothing was played.` |
   | `chain-attestation-invalid` | `✕ Not started: the chain check couldn't be used (internal error). Nothing was played. Check the chain again and retry; if it repeats, keep the session file and report it.` |
-  | `chain-attestation-lost` | `✕ Stopped: the test rig's automatic chain check no longer reports the chain as safe (it changed, or the check is too old). Output faded out; this run was discarded. Check the chain, then start again.` |
-  | reason `chain-routing-not-diagonal` (appended to `chain-attestation-required` / `-lost`) | `Reason: the test rig's chain check found that the approved reference setting of your playback software doesn't send each einmessen output to exactly one hardware output (one reaches two, or two reach one; headphone outputs count too). einmessen limits each speaker's power from one gain per output, so it can't tell how much power each speaker gets. The rig's owner has to change the routing to one to one and record and approve a new reference; until then nothing starts above −35 dBFS.` |
+  | reason `chain-routing-not-diagonal` (appended to `chain-attestation-required`) | `Reason: the test rig's chain check found that the approved reference setting of your playback software doesn't send each einmessen output to exactly one hardware output (one reaches two, or two reach one; headphone outputs count too). einmessen limits each speaker's power from one gain per output, so it can't tell how much power each speaker gets. The rig's owner has to change the routing to one to one and record and approve a new reference; until then nothing starts above −35 dBFS.` |
   | reason `chain-routing-unknown` | `Reason: einmessen can't work out exactly how loud the approved reference setting of your playback software plays its outputs: an effect or automation is active on einmessen's path, or the routing is unusual. The rig's owner has to bypass it (or approve a limit for that effect) and record and approve a new reference; until then nothing starts above −35 dBFS.` |
   | reason `chain-differs-from-reference` | `Reason: your playback software isn't set as in the approved reference: a fader, an effect, the routing, a track's record or monitoring setting, or the audio device differs. Put it back as in the reference (or undo your last change there), then start again. On the test rig, the chain check's terminal output lists what differs.` |
   | reason `chain-unreadable` | `Reason: the chain check couldn't read your playback software (not running, not answering, or the check itself failed). Start it with the project open, then start again.` |
   | reason `chain-not-stopped` | `Reason: your playback software is playing, paused or recording. Stop its transport, then start again (einmessen plays through input monitoring, which works with the transport stopped).` |
   | reason `no-reference` | `Reason: there's no approved reference setting of your playback software to compare with, so the check can't confirm the chain is safe. The rig's owner has to record and approve one first.` |
   | reason `reference-not-approved` | `Reason: the reference setting of your playback software exists but isn't approved by the rig's owner, or has changed since it was approved. Above −35 dBFS nothing starts until a reference is approved.` |
-  | reason `watch-stopped` | `Reason: the test rig's background chain check (the watcher) was stopped, so the chain can't be confirmed while playing. Whoever runs the test rig restarts it there (chain_snapshot.py --watch 12), then start again.` |
   | reason `chain-nogo-unknown` | `Reason: the chain check said no without a reason einmessen knows. Treat the chain as unsafe: check it, and if it repeats, keep the session file and report it to {reportTarget}.` |
   | age of the check (NG-4, once, after the last reason line) | ` (chain check at {HH:MM:SS}, {n} s ago)`; without a time: ` (time of the check unknown: treat it as old)`. The check file carries only source, verdict, reasons and time (NG-2), so the texts never name the program or what differed. |
   | `output-peak-tripped` | `✕ Stopped: einmessen's own output peaked higher than this program was checked for ({x} dBFS, allowed {y} dBFS). Output is off and disabled; nothing was saved. That points to a fault in einmessen, not in your chain: keep the session file and report it. Do the before-any-sound checklist again before playing anything.` |
@@ -2123,8 +2127,8 @@ also guards every later playback.
     einmessen in this version.` Next to `Confirm power data`, while it isn't set: `Without the approved reference chain gain,
     confirming blocks this driver.`
   - Ladder result, when the power limit lowered a driver's top (`limitedBy.code = 'driver-limit-estimate'`): `ⓘ {driver} went
-    only up to {L} dBFS: its power limit (a quarter of its rated power, from the approved reference chain).` If that leaves it
-    less than 10 dB above the room noise, the normal `chain-too-quiet` text follows.
+    only up to {L} dBFS: its power limit (a quarter of its rated power, from the approved reference chain).` If it isn't confirmed
+    there, the normal `chain-too-quiet` text follows.
   - A user-entered chain gain per output is a later product path (US-009), not in this version. **Deferred facts for US-009**
     (AE, 2026-12-24, not to build now): chain gain = voltage gain from einmessen's output to the speaker terminals, dB re 1 V
     (terminals get 10^((L + gain)/20) Vrms at L dBFS); range −40…+60 dB, step 0.1. Worked out as DAC term 20·log10(V_FS·1.414)
@@ -2177,9 +2181,13 @@ also guards every later playback.
   | `late-presence` (info, never a warning; `silent-at-start` is the same message) | `ⓘ The test signal only became detectable at {L} dBFS, because the room is louder than {driver} at low levels. That's normal; the check continued safely.` Without `{L}` (still nothing at the start): `ⓘ The test signal isn't detectable yet, because the room is louder than {driver} at low levels. That's normal; the check continues safely.` |
   | `low-margin` (info, {m} = +20…+30 dB) | `ⓘ {driver} reaches {m} dB above the room noise at {L} dBFS (the room is loud compared with this speaker). The measurement works; use {B} blocks for full accuracy.` |
   | `low-margin` (warning, {m} = +10…+20 dB) | `! {driver} reaches only {m} dB above the room noise. The measurement still works but will be noisier, especially in the bass: use {B} blocks (a longer measurement) for full accuracy. A closer mic or more amplifier gain would also raise the margin.` |
+  | `low-margin` (warning, {m} below +10 dB, also negative: D-060, the signal is detected by correlation even below the room noise) | `! {driver}'s test signal is clearly detected, but {only {m} dB above | {|m|} dB below} the room noise in its band. The measurement will be noisy: use {B} blocks.` |
+
+  **Margin phrase** in every ladder outcome line (`{m} dB above the room noise`): for m ≥ 0 `{m} dB above the room noise in its
+  band`; for m < 0 `its test signal is clearly detected, but {|m|} dB below the room noise in its band`.
 
   **Per-driver result chip** (one line per driver in the result list below the grid, with the gain button; the grid column is too narrow for them; its tooltip shows the full text above, the code in the value line):
-  `✓ confirmed at {level} dBFS · {marginDb} dB above room noise` · `✕ too quiet` · `✕ no sound` · `✕ came on abruptly` · `✕ wrong speaker?` ·
+  `✓ confirmed at {level} dBFS · {marginDb} dB above room noise` (m < 0: `✓ confirmed at {level} dBFS · detected {|m|} dB below room noise`) · `✕ too quiet` · `✕ no sound` · `✕ came on abruptly` · `✕ wrong speaker?` ·
   `✕ room too noisy` · `✕ louder than reference` · `✕ not in step` (ladder-nonlinear) · `✕ peak too high` (ladder-peak) ·
   `✕ louder than expected` (ladder-loud) · `✕ stopped by watchdog` (watchdog-tripped). `{level}` = the level the ladder stopped at (the confirmed level), `{marginDb}` is measured (in-band level
   at that level minus the room noise), rounded to 1 dB.
@@ -2195,9 +2203,12 @@ also guards every later playback.
     for a cleaner result use more blocks.`
   - Confirmed levels more than 20 dB apart (beyond the trim range 0…−20 dB; AE ruling): the common level drops automatically to
     the lowest confirmed level + 20 dB. Note per affected channel: `{driver} plays {x} dB below its confirmed level, because the
-    trims only reach 20 dB and {quiet} needs all of it. It's still {m} dB above the room noise.` Only if that leaves a channel
-    less than 10 dB above the room noise, starts are blocked: `✕ The speakers differ by more than 20 dB at the mic ({list}), so
-    {driver} would be less than 10 dB above the room noise. Check the levels and gains in the chain, then repeat the level ladder.`
+    trims only reach 20 dB and {quiet} needs all of it. It's still {m} dB above the room noise.` If the channel that has to
+    play lower would then no longer be clearly detected (its predicted detection strength below the confirm threshold;
+    worker-engine), starts are blocked: `✕ The speakers differ by more than 20 dB at the mic ({list}). To fit them, {driver}
+    would have to play {Δ} dB below its checked level, where its test signal can't be detected clearly any more. Turn the
+    louder speakers' amplifiers down, or measure them in separate runs.` Otherwise nothing is blocked and the low-margin note
+    shows, with the margin lowered by {Δ}.
   - **On hold:** auto-apply waits for worker-engine + AE: the ladder handle currently refuses any trim change since the ladder,
     so applied trims would make the next start fail (options: the handle accepts quieter trims, or is issued with them).
 
@@ -2209,9 +2220,9 @@ also guards every later playback.
   It's consumed by that one ladder run, cleared by any disarm, and never stored.
 
   After an abort, nothing else plays; the button reads `▶ Repeat level ladder · …` (not focused).
-- **Stale** (`ladder-stale`: device, routing, safety policy or stimulus HP changed, a trim raised, a reload, or **older than 30 min**; `{what changed}` = `acoustic watchdog tripped` · `audio was reopened` · `audio device changed` · `sample rate changed` · `safety policy changed` · `older than 30 min` · `output N not in the ladder` · `protection high-pass of output N changed` · `kind of output N changed` · `trim of output N raised`): the chip turns
-  `↻ Level ladder out of date ({what changed} / older than 30 min). Repeat it before measuring.`, and outputs fall back to
-  −50 dBFS. A countdown in the chip's tooltip shows when it expires (`valid for another 12 min`), with the repeat button next to it (navigation only from other views).
+- **Stale** (`ladder-stale`: device, routing, safety policy or stimulus HP changed, a trim raised, or a reload; `{what changed}` = `acoustic watchdog tripped` · `audio was reopened` · `audio device changed` · `sample rate changed` · `safety policy changed` · `output N not in the ladder` · `protection high-pass of output N changed` · `kind of output N changed` · `trim of output N raised`): the chip turns
+  `↻ Level ladder out of date ({what changed}). Repeat it before measuring.`, and outputs fall back to
+  −50 dBFS, with the repeat button next to it (navigation only from other views).
 - **Measure:** while the ladder isn't valid, the start button is disabled with the reason `Run the level ladder first (Setup →
   Safety & level)` and a `Level ladder…` link that only navigates. Disabled-reason priority (§5.5): after "safety check not
   done" and "not allowed by the safety policy".
@@ -2226,7 +2237,7 @@ also guards every later playback.
   | `mic-lost` | the mic input disappeared. | Reconnect the mic and reopen audio. |
   | `mic-silent` | the mic went silent while {driver} played. | Check the mic and its cable, then repeat. |
 - More ladder states (worker-ui wording, approved): after a reload or audio reopen, `— Level ladder needed for this audio
-  session (last ok 00:44)` (tip: "The ladder is valid for one audio session and 30 min; the stored result is only a
+  session (last ok 00:44)` (tip: "The ladder is valid for one audio session; the stored result is only a
   reference."); abort `ladder-no-acoustic-input`: `✕ Stopped: the input hears no room sound at all (a loopback or a dead
   input?). Choose the measurement mic as input, then repeat.`; abort `ladder-stale`: `✕ Stopped: the audio session changed
   during the ladder. Repeat it.`
@@ -2267,22 +2278,17 @@ there is always text.
   (`up to 0 dBFS`).
 - `The risk:` {the rule's risk text below, in full, never truncated}.
 - `Lasts until you end it, reload the page, or change the session or device. Everything made meanwhile is marked.`
-- Buttons: `Cancel` (default focus) and `I understand and accept the risk` → the OS prompt (Touch ID / Windows Hello, one
-  touch). No typed confirmation. Cancel, or a failed check: nothing changes, and the dialog says `Not confirmed: the override
-  wasn't turned on.` Enter never confirms.
+- Buttons: `Cancel` (default focus) and `I understand and accept the risk`, which turns the override on. Cancel changes
+  nothing. Enter never confirms.
 
 **Override all blocks for this session** (one clearly marked action, in the safety chip's menu and in every override dialog
 as a secondary link `Override all safety blocks instead…`):
 - Same dialog, titled `Override ALL safety blocks for this session`, listing every rule with its one-line risk (the table
-  below, short form), then `I understand and accept all these risks` → one touch.
+  below, short form), then `I understand and accept all these risks`.
 - Indication: the banner reads `⚠ ALL safety blocks overridden · End`, the title `⚠ ALL OVERRIDDEN · einmessen`, the frame
   doubles to 8 px, and every start button's second line reads `⚠ Starts with all safety blocks overridden`.
 - `End` ends all at once (no per-rule chips in this mode). Everything made meanwhile is marked `⚠ made with all safety
   blocks overridden`.
-- First use on this computer: `Set up override confirmation: einmessen asks your computer to register Touch ID / Windows
-  Hello for overrides, so a person (not a script) confirms each one. It stays on this computer.`
-- No platform authenticator: `Overrides need Touch ID or Windows Hello on this computer, so a person confirms them. None is
-  set up here, so overrides aren't available.` (Shown where `Override…` would be, never faked.)
 
 **(3) Risk texts per rule** (§16.2; AE/AD to check the facts; `{…}` from the rule):
 | Rule | Risk text |
@@ -2316,25 +2322,24 @@ Owner questions (formerly "not overridable"; texts ready, the decision is the ow
 | Export cut-only | `einmessen may export filters that boost some frequencies above 0 dB. They can clip your playback system and push speakers harder than during the measurement.` |
 | Dead-man gate | `If the page stops responding, output no longer mutes by itself. A frozen tab could keep playing until you close it or press STOP.` |
 | Hidden-tab stop | `Output keeps playing when you switch to another tab or window, where you can't see the STOP button.` |
-| Black-box cap (−35 dBFS) | `einmessen may play {driver} above −35 dBFS although it knows nothing about the speaker behind that output. It gets no test-signal high-pass and no power limit from einmessen, only your PA's own protection, if it has any. Still active: the level cap (−20 dBFS), the slow ramp, the level check (including its check that the output isn't a bare tweeter: it must play low frequencies too, which says nothing about how much power the speaker takes) and the mic watchdog.` |
-| Idle auto-disarm | `Output stays armed while nobody is at the page. Anyone who touches a start button later, or a script, can start sound without the before-any-sound check being fresh.` |
+| Black-box cap (−35 dBFS) | `einmessen may play {driver} up to {value} dBFS instead of −35, although it knows nothing about the speaker behind that output. It gets no test-signal high-pass and no power limit from einmessen, only your PA's own protection, if it has any. Still active: the level cap ({cap} dBFS), the slow ramp, the level check (including its check that the output isn't a bare tweeter: it must play low frequencies too, which says nothing about how much power the speaker takes) and the mic watchdog.` |
 | Single-instance lock | `A second einmessen window may run at the same time. Both can play, and each one's limits only know about its own sound.` |
 | Gate output peak trip | `einmessen's own last guard against a wrong signal in its audio (for example two programs overlapping) stops working. Such a fault could play at full scale.` |
 | STOP and fade-out integrity | `STOP may no longer fade out and silence every output reliably.` |
 | Policy immutability | `Safety limits could change while sound is playing.` |
 | Live-audio address guard | `Real sound may start without the explicit live-audio page address, for example in a page opened for testing or simulation.` |
 
-Open with the owner (architecture §16.5): which of these stay excluded; Q14, whether a set of overrides that leaves no fast
-safety layer is refused, which conflicts with "Override all"; Q15, whether dangerous overrides expire per program or after N
-minutes instead of per page session; and whether the grant takes one button plus a touch, or one key press plus a touch.
+Open with the owner (architecture §16.5): which of these stay excluded. A set of overrides that leaves no fast safety stop
+active is allowed, with a warning in its dialog and the banner: `! With these overrides, nothing stops the sound quickly by
+itself any more; only STOP does.`
 
-**Agent / automated sessions** (`?agent=1`, or any session without a platform authenticator assertion): `Override…` and
+**Agent / automated sessions** (`?agent=1`): `Override…` and
 `Override all` are replaced by `Overrides aren't available in an automated session: only a person at this computer can
 accept a safety risk.`
 
 **(4) `Override…` placement:** in every refusal or stop message of an overridable rule, after the normal fix, as a quiet
 text button `⚠ Override… (I understand and accept the risk)` in `--override`. Never the first or default action, never
-focused automatically, keyboard-reachable; disabled with the no-authenticator reason where it applies. While output is playing
+focused automatically, keyboard-reachable. While output is playing
 it isn't offered (architecture §16.1): `Stop first to change safety rules.` `End` always works, also while playing.
 
 **(5) Marking results:**
@@ -2544,25 +2549,17 @@ manual operation isn't enabled in this build.`
 ```
 Who is operating?
 ☐ I'm operating einmessen myself (this isn't an automated test).
-[ Switch to manual operation ]                         ← variant A (box alone)
-[ Verify with Touch ID / Windows Hello… ]              ← variant B (WebAuthn, owner question Q2)
+[ Switch to manual operation ]
 Automation profile stays active until you confirm. A reload returns to it.
 ```
-- The box is required in both variants and is never pre-ticked or persisted. The button stays disabled until it's ticked.
-- **Variant A:** the button latches the product profile.
-- **Variant B:** the button opens the OS dialog (platform authenticator, user verification required). Success latches it.
-  Cancel or failure shows `Not verified — still in the automation profile.` with the box unticked again. The UI states:
-  - No platform authenticator: `Manual operation needs Touch ID or Windows Hello on this device. Not available here.` The
-    button is disabled with that reason, and there's no fallback unless the owner decides one.
-  - First use (no credential registered yet): the button reads `Register this device for manual operation…` and creates
-    the credential (OS dialog). Then the normal verify follows right away. The stored credential id selects nothing; it only
-    says which credential to ask for.
+- The box is required and is never pre-ticked or persisted. The button stays disabled until it's ticked.
+- The button latches the product profile.
 - **Audio already open** (opened under automation): the button label adds `· reopens audio`. On success:
   1. If output is active, the button is disabled with "Stop the current output first".
   2. Otherwise a banner `Reopening audio under manual operation…`. The adapter closes and reopens with the product profile.
      Then the result row is updated, and the before-any-sound checklist is required again.
 - After the latch: the profile chip turns to `● Manual operation`, the block collapses to `✓ Manual operation (this page
-  load) — verified 12:20` (variant B) or `confirmed 12:20` (variant A). There's no way back except a reload.
+  load) — confirmed 12:20`. There's no way back except a reload.
 
 ### 8.3 Setup: devices
 
@@ -3106,6 +3103,15 @@ and cursor (§4.3); their readouts show both.
 - Tile layout, top to bottom: label line (`LAeq · since 07:31 ↺`), big number, unit line (`dBFS(A) · Slow · relative`, a
   button that opens the weighting/time menu), secondary figures, clip LED + peak, preset/limit line (when active), sparkline
   (P1).
+- **No mic feed** (defect fix): after about 2 s without a live reading, the current figure (`LAS`/`LAF`) shows `—`; `LAeq` and
+  `LCpeak` keep their accumulated values, dimmed, labelled `paused {HH:MM:SS}` (they resume when the feed returns; Reset
+  works as usual). Dim note under the figures: `No mic signal for {s} s: the sound level isn't updating. Check that audio is
+  open and the mic is connected.` Tooltip `term.spl`.
+- **Visible weighting (BUG-100):**- **Visible weighting (BUG-100):** the weighting and time choices are shown, not hidden in a menu: two small segmented controls
+  directly under the big number in the dock's SPL block and the dashboard tile, `A · C · Z` and `Slow · Fast`, the current one
+  highlighted, each with its tooltip (`term.weighting`, `term.time-weighting`). The unit line repeats the choice (`≈ dB(Z) ·
+  Slow`). In the strip dock, where there's no room, the weighting letter in the unit line is itself the button and cycles
+  A → C → Z (tooltip says so). To compare with REW, choose the same weighting and time there.
 - Controls: weighting `A | C | Z`, time `F | S` (Fast 125 ms / Slow 1 s), Leq period select `since reset | 1 | 5 | 15 | 30 |
   60 min` (sliding), `Reset` (resets Leq and peak max; one-click undo for 10 s in the tile).
 - **Preset `DIN 15905-5`** (P1, owner D-039), in the weighting/time menu as `Preset: none | DIN 15905-5`:
@@ -3122,6 +3128,24 @@ and cursor (§4.3); their readouts show both.
   - **With a cal file (Sens Factor):** primary unit `≈ dB SPL` with weighting, e.g. `≈ 78.4 dB(C)`, and the badge `≈ dB SPL (from
     the cal file, not yet verified)` (tooltip `term.spl-estimate`). dBFS stays visible small as the secondary unit (`−41.6
     dBFS(C)`).
+  - **Cal file made at a gain other than 18 dB** (`splCalibration` status `provisional-gain`: the file's AGain, or an
+    entered gain, isn't 18 dB): badge `≈ dB SPL (estimated: the cal file was made at {gainDb} dB mic gain, not the standard 18
+    dB)` (without a known {gainDb}: `≈ dB SPL (estimated: the cal file states a mic gain other than the standard 18 dB)`), value line `The file states a mic gain other than the standard 18 dB. How that affects its sensitivity isn't
+    documented, so this dB SPL is an estimate and is shown only: loudness targets and hearing limits measure relative to the
+    room until it's checked against REW or a calibrator.` (E-80 v1.121: no level shift is applied.) **Mic set to another gain than the cal file** (`mic-gain-mismatch`, from the device name; einmessen only
+    warns, it doesn't correct): `! Your mic is set to {micGain} dB gain, but its calibration file was made at {calGain} dB,
+    so the dB SPL is off by about {diff} dB. Set the mic's gain to {calGain} dB, or load the file made for {micGain} dB.`
+    No gain stated in the cal file (E-80 v1.116, BUG-101): einmessen assumes 18 dB, as REW does, keeps showing
+    dB SPL, and shows next to the value (a plain note, no warning colour, never a block): `ⓘ Your calibration file doesn't
+    state the mic's gain, so einmessen assumes the standard 18 dB, as REW does. If your mic runs at another gain, the dB SPL is
+    off by the difference.` (info `gain-assumed-18`, tooltip `term.mic-gain`, value line `Gain from: assumed (18 dB); the
+    cal file has no AGain line`).
+    Gain line present but unreadable (`unsupported-gain`, E-80 v1.117: not a number, or outside 0…60 dB): no dB SPL,
+    relative to the room: `The calibration file's gain line ('{raw}') can't be read, so einmessen can't show dB SPL and
+    measures relative to the room. Check the file, or use one whose gain line is a number in dB.` (If a gain-entry field is ever built, add `…, or enter the
+    mic's gain setting`; the engine already has `userGainDb`.) · No sensitivity value
+    (`no-sensitivity`): `This calibration file has no sensitivity value, so it corrects the frequency response only; levels
+    are shown relative to the room.`
   - **After verification:** the `≈` goes and the badge reads `dB SPL (verified against REW, ±1 dB)` or `dB SPL (calibrator, 94
     dB @ 1 kHz)`, with the date.
   - **No cal file / unknown mic:** dBFS only, `relative — no SPL calibration` (as before).
@@ -3184,7 +3208,7 @@ margin below the cap (lead decision, owner: a quiet margin she controls). The en
   Hearing protection on?`, and the output band adds `· {Hall} profile`.
 - Availability (architecture §15.8, AD §77–§79, settled): Hall and Large can only be chosen when all of these hold: a valid
   calibration file for the mic's current gain; the venue's limit stays below what the weakest speaker with confirmed power
-  data can take at the mic; the test rig's automatic chain check with live follow-up is running; and a person (never an
+  data can take at the mic; the test rig's automatic chain check is running; and a person (never an
   agent) chooses it. Otherwise both options are disabled with `Louder venues aren't available yet: {reason}.`, where
   {reason} is the first missing condition: `your mic has no calibration file for its current gain` · `einmessen can't yet
   tell how loud your weakest speaker may play at the mic` · `they need the test rig's automatic chain check, which isn't
@@ -3805,7 +3829,7 @@ display."* Agreed with the audio engineer (metrology) and the architect (archite
 │ ├ Coherence ──────────────────────────────────────────────────────────────────────────── 0 … 1, blank < 0.5 ──────┤ │
 │ ├ Phase (bulk delay removed) ──────────────────────────────────────────────────────────── −180 … +180° ───────────┤ │
 │ └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘ │
-│  ▶ Live TF · Main L Low · −40 dBFS · 120 s     [+120 s]   frame 37 · 00:51 left   Snapshot   Compare ▾   [IR/ETC]     │
+│  ▶ Live TF · Main L Low · −40 dBFS     ■ Stop live TF     frame 37   Snapshot   Compare ▾   [IR/ETC]                    │
 ├ right column (inspector) ─────────────────────────────────────────────────────────────────────────────────────────────┤
 │ Source: driver [Main L Low ▾] / input through playback system [L ▾] · Averaging [1 2 4 8 16 ∞] · Smoothing [Var ▾]     │
 │ Compare: target · previous take of position [P3 ▾] · prediction at position [P3 ▾] · reference traces                 │
@@ -3813,9 +3837,9 @@ display."* Agreed with the audio engineer (metrology) and the architect (archite
 ```
 - **Source:** a driver (pink on that output, with its stimulus protection, §9.D), or an **input through the playback system**
   (pink into the system's input, filters loaded: continuous verify, §13.5).
-- **Start/extend (safety, §5):** the start button carries the label rule (`▶ Live TF · Main L Low · −40 dBFS · 120 s`). A
-  program runs at most 120 s and stops by itself. `+120 s` (explicit) continues seamlessly at the end of the current program;
-  each program is checked by the governor. No auto-continuation, no shortcut. The output band shows the countdown. The level is
+- **Start/stop (safety, §5):** the start button carries the label rule (`▶ Live TF · Main L Low · −40 dBFS`). It runs until
+  you press `■ Stop live TF` or STOP; the engine continues it seamlessly on its own, each part checked by the governor. The
+  output band shows the elapsed time. The level is
   locked while it plays (the level-check interim applies: changing it stops the live TF). The hidden-tab stop and all watchdogs
   apply.
 - **Panels:** magnitude (default), coherence band, and phase (toggle `P`). IR/ETC in a side tab with the peak marker used for
@@ -3823,8 +3847,6 @@ display."* Agreed with the audio engineer (metrology) and the architect (archite
 - **Coherence display:** blank where coherence < 0.5, fade from 0.5 to 0.9, full ≥ 0.9. The label always names the frame length:
   `coherence (1.4 s frames)`. In the measurement it's `coherence (11 s blocks)`. Same room, different values, so they're never
   shown on one axis.
-- **Inactivity:** after almost 10 minutes without interaction a banner says `No interaction for almost 10 minutes: the live TF
-  stops in 30 s.` [Keep running]; then it stops (`Stopped after 10 minutes without interaction.`).
 - **Averaging:** exponential over frames, `1 · 2 · 4 · 8 · 16 · ∞`, default 4 (≈ 5.5 s). A `Reset averaging` button (always
   visible next to the selector) restarts it. With `∞` a note shows under the selector: `∞: changes and steps are not forgotten
   — reset after moving anything.` With finite averaging, small disturbances settle within about 30 s + 3 × the averaging time
@@ -3866,7 +3888,7 @@ display."* Agreed with the audio engineer (metrology) and the architect (archite
 
 | Item | Prio |
 |---|---|
-| Measure `Live` mode: one driver, pink, magnitude + coherence (blank/fade) + averaging + smoothing, start/extend/auto-stop, delay tracking for phase | P0 |
+| Measure `Live` mode: one driver, pink, magnitude + coherence (blank/fade) + averaging + smoothing, start/stop, delay tracking for phase | P0 |
 | Dock Live context on every view; dashboard response panel live | P0 |
 | Phase panel, IR/ETC with peak marker, Freeze delay | P0 |
 | Snapshots as reference traces, compare overlays (target, previous take) | P1 |
@@ -3877,7 +3899,7 @@ display."* Agreed with the audio engineer (metrology) and the architect (archite
 ### 13.7 Tooltips (D-038)
 
 In the central glossary (§3.3 group *Measurement method*, learn texts in §3.4): `term.live-tf`, `term.live-coherence`,
-`ctl.live-source`, `ctl.tf-averaging`, `ctl.freeze-delay`, `ctl.live-extend`, `term.reference-trace`, `term.continuous-verify`.
+`ctl.live-source`, `ctl.tf-averaging`, `ctl.freeze-delay`, `term.reference-trace`, `term.continuous-verify`.
 
 ---
 
@@ -4043,14 +4065,26 @@ average over the measured positions (or that position's prediction when the mic 
 the median 500 Hz–2 kHz; judged from 200 Hz to 12.5 kHz within the correction ranges (35 Hz–12.5 kHz at a measured position);
 bands with coherence below 0.7, design dips and position nulls are left out; averaged over at least 30 s, and a change
 shows only after it has held for 10 s.
-- `● Good: within ±3 dB of the design from {a} Hz to {b} kHz` (90 % of the judged bands), plus the worst band
-- `◐ Off: {±y} dB around {f} Hz` (3–6 dB)
-- `○ Far off: {±y} dB around {f} Hz. Check the system.` (above 6 dB, or three neighbouring bands beyond ±6)
+- `● Good: within ±3 dB of the {design | target} from {a} to {b} · worst {±y} dB around {f}` (90 % of the judged bands)
+- `◐ Off from the {design | target}: {±y} dB around {f}` (3–6 dB)
+- `○ Far off from the {design | target}: {±y} dB around {f}. Check the system.` (above 6 dB, or three neighbouring bands beyond ±6)
 - `… Can't judge right now: {reason}` (fewer than half of the bands judgeable): `collecting: not enough music analysed yet` ·
-  `the music is too quiet` · `too little in the music below {f} Hz` · `too little treble in the music above {f} kHz to judge that range` · `the room is louder than the PA at the mic` · `the music
+  `the music is too quiet` · `the music has too little bass below {f} to judge that range: that's the music, not your system` · `the music has too little treble above {f} to judge that range: that's the music, not your system` · `the room is louder than the PA at the mic` · `the music
   and the mic don't match well, even though it's loud: something between the programme tap and the PA changes the sound over
   time (a limiter, effects, a DJ's EQ)` · `no match: the programme input may not be what the PA is playing` · `re-syncing to
   the programme`.
+- Thin music (`music-thin-above` / `music-thin-below`, worker-live: `fHz` = lower or upper edge of the first failing
+  1/3-oct band, exact; a band fails when the programme is more than 50 dB below its loudest band): these bands are left
+  out; the status only becomes `Can't judge` when fewer than half the bands remain. Otherwise the status line shows and the
+  reason follows as a second line: `Not judged above {f}: the music has too little treble there. That's the music, not your
+  system.` (below: `Not judged below {f}: the music has too little bass there. …`). Value line: `Judged {a} to {b}
+  (quality.judgedHz); above {f} the programme is more than 50 dB below its loudest band.` Several reasons: sorted by how
+  many bands they cover, the largest first.
+- `no-compare`: `… Can't judge yet: there's nothing to compare with. Make a design in Design, or choose Compare with:
+  Target.` · `no-programme`: the indicator is replaced by the programme-input line above (`To compare what goes out …`) with
+  `Choose programme input`.
+- Numbers: dB with one decimal and a sign (`+2.1 dB`, `−4.5 dB`); frequencies in Hz below 1 kHz (whole numbers), in kHz
+  from 1 kHz with at most one decimal (`2.5 kHz`, `4 kHz`, `12.5 kHz`).
 - Below 200 Hz the lane shows the deviation as information only: `Bass varies a lot from seat to seat; not part of the
   rating here.` Note under the lane: `Compared with what the design predicted for the measured area; other positions differ,
   most in the bass.` `Compare with:` defaults to `Design {variant}`; `Target` stays selectable.
