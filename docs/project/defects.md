@@ -1712,7 +1712,7 @@ Critical and high defects block DoD.
 ## BUG-106: After the SPL fix the Z reading is about 6 dB too low (2026-12-25)
 
 **Severity:** medium (the dB(A) level agrees with REW; the Z reading does not)
-**Status:** cause confirmed live by the rig interim (a definition difference, not an error: see the end of this entry); open as an owner question, not a fix
+**Status:** decided by the owner (2026-12-25): a Z variant switch, IEC Z the default, plus a REW-compatible wide-band Z (US-031); closes with US-031; no change to the IEC Z
 **Found in:** the SPL readout in Z weighting (engine live path, E-61/E-80; the cal-curve shape E-61a/E-61b)
 **Affects:** US-015, US-028, US-010 (the SPL meter, D-042); BUG-086 was the pre-fix state
 **Found by:** the owner, live on :8765, build 4ae5c87 (after the SPL fix): "Oh, and the Z reading is now 6dB too low."
@@ -1729,6 +1729,10 @@ Critical and high defects block DoD.
 **Confirmed live (audio-engineer, the live rig interim, 2026-12-25):** a large share of the room's energy lies below 10 Hz. REW's Z counts it; einmessen's IEC Z (10 Hz to 20 kHz) does not. The reference computed with einmessen's band matches einmessen, the full-band reference matches REW, and A agrees within 0.06 dB. So it is a definition difference, not an error against IEC. The owner question in status.md is now unconditional. Recommendation: keep the IEC Z, labelled "Z (10 Hz-20 kHz)", with a note that REW's Z is wider.
 
 **The REW-like alternative, concrete (AE, from worker-design's fit on the rig snapshot; evidence once the script and report are committed):** REW's Z behaves like the full cal plus a 1st-order high-pass at about 2 Hz (median +0.02 dB against REW over 23 windows). So the alternative to keeping the IEC Z is an additional wide-band Z from about 2 Hz that matches REW; it is a feature, only on her request. The AE's recommendation is unchanged: keep the IEC Z.
+
+**Numbers from worker-design (via the AE; interim, 8.5 minutes of the owner's rig session, rig and einmessen code on main `333639a`, REW Z/Slow with its high-pass off; tools committed on `lane/slm-rig` `12a5f75`; the final report follows when she closes the tab; the rig-specific values stay out of the repo docs):** einmessen's dB(A) is correct within 0.1 dB of an independent IEC reference; einmessen's dB(Z) reads about 5 dB below REW's (median -5.0 dB over 10 s Leq windows). Fitted: REW's Z equals the full mic cal plus a 1st-order high-pass at 2.02 Hz (per 10 s window 1.5 to 2.4 Hz; the remaining difference only +-0.13 dB over 49 windows). This supersedes the earlier 23-window figure.
+
+**Decided (owner, 2026-12-25):** "Ok, this is a good explanation. A way to switch between IEC and REW would probably help. IEC is the default, of course." The work is US-031: the IEC Z (10 Hz to 20 kHz) stays the default; a REW-compatible wide-band Z (full cal plus a first-order cut at about 2 Hz) is added; a switch chooses. Owners: the AE (E-61d, reviews the method), worker-design (engine, `lane/z-variant`), the UX specialist (texts), worker-ui (UI after engine-fix lands if files overlap). Not on the critical path to her measurement build. BUG-106 closes with US-031.
 
 ## BUG-107: A STOP pressed between Start and beginExternal does not cancel the ladder start; the ladder plays afterwards (2026-12-25)
 
