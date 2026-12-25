@@ -8,7 +8,31 @@ import {
 const BASE_URL = new URL('./', import.meta.url).href;
 
 /**
- * @param {{ workerUrl?: string, localUrl?: string, cdnUrl?: string, fetchImpl?: typeof fetch }} [opts]
+ * Snapshot of the operator overrides active right now (D-064, architecture §16.3): a deep copy of
+ * [{ rule, kind, value?, grantedAt }]. Fails closed: a design whose override state can't be read is not run (its
+ * result would otherwise claim "no overrides").
+ */
+export function overridesSnapshot(getOverrides) {
+  if (!getOverrides) return [];
+  let list;
+  try { list = getOverrides(); } catch (e) { throw new Error(`design: the active overrides can't be read (${e.message}); not designing`); }
+  if (!Array.isArray(list)) throw new Error('design: getOverrides() must return an array (D-064)');
+  return list.map((o, i) => {
+    if (!o || typeof o.rule !== 'string' || !o.rule || typeof o.kind !== 'string' || !o.kind || typeof o.grantedAt !== 'string'
+        || !Number.isFinite(Date.parse(o.grantedAt))) {
+      throw new Error(`design: override ${i} is malformed (needs rule, kind, grantedAt as an ISO time; architecture §16.3)`);
+    }
+    const out = { rule: o.rule, kind: o.kind, grantedAt: o.grantedAt };
+    if (o.value !== undefined) out.value = structuredClone(o.value);
+    return out;
+  });
+}
+
+/**
+ * @param {{ workerUrl?: string, localUrl?: string, cdnUrl?: string, fetchImpl?: typeof fetch,
+ *           getOverrides?: () => Array<{ rule: string, kind: string, value?: any, grantedAt: string }> }} [opts]
+ *   getOverrides: the engine's activeOverrides (D-064); every DesignResult records the overrides active when it was
+ *   requested (architecture §16.3). Without it, results carry overrides: [].
  */
 export function createDesignClient(opts = {}) {
   const listeners = new Set();
@@ -143,9 +167,12 @@ export function createDesignClient(opts = {}) {
     },
     /** DesignParams → DesignResult on the current session (o.sessionKey to pick another one). */
     async run(params, o = {}) {
+      const overrides = overridesSnapshot(opts.getOverrides);            // D-064: active at request time, before any work
       const sessionKey = o.sessionKey ?? current;
       await useSession(sessionKey, o);
-      return call({ op: 'run', sessionKey, params, diagnostics: !!o.diagnostics }, o);   // diagnostics: + float64 taps
+      const result = await call({ op: 'run', sessionKey, params, diagnostics: !!o.diagnostics }, o);   // diagnostics: + float64 taps
+      result.overrides = overrides;
+      return result;
     },
     /** Roll-off model {f, db} of a loaded session (e.g. another seat), for phaseCorrection.modelOverride. */
     async rolloffModel(sessionKey, params, shelfDb = 5, o = {}) {

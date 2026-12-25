@@ -21,6 +21,8 @@ export const DESIGN_CODES = Object.freeze({
   'no-usable-take': 'error: no usable (verified or explicitly allowed) take for a required position/driver',
   // D-065 (worker-design): no speaker setup → each output is one full-range channel
   'full-range-default': 'info: no speaker setup; every output is corrected as one full-range channel (no crossover, alignment or protection)',
+  // D-064 (architecture §16.3): design input takes were taken/accepted under an operator override
+  'design-input-overridden': 'warning: input takes carry operator overrides (DesignResult.inputOverrides); their data may be wrong',
   // F-87a (design-spec v1.37): a make-up proposal above +12 dB is not proposed (makeupDb null)
   'makeup-implausible': 'warning: the outputs\' levels differ too much to propose a make-up gain (> +12 dB); makeupDb is null',
 });
@@ -112,6 +114,18 @@ export function validateDesignResult(r) {
   if (c.arr(r.positions, 'positions')) r.positions.forEach((p, i) => c.str(p, `positions[${i}]`));
   if (r.micCal !== null && c.obj(r.micCal, 'micCal')) { c.str(r.micCal.id, 'micCal.id'); c.str(r.micCal.sha256, 'micCal.sha256'); }
   if (r.micCal === null && r.params && r.params.allowUncalibrated !== true) c.fail('micCal', 'null requires params.allowUncalibrated = true');
+  // D-064 (architecture §16.3): the operator overrides active when the design was requested; absent in older results
+  const isoTime = (v, path) => { if (c.str(v, path) && !Number.isFinite(Date.parse(v))) c.fail(path, `expected an ISO time, got ${JSON.stringify(v)}`); };
+  if (r.overrides !== undefined && c.arr(r.overrides, 'overrides')) r.overrides.forEach((o, i) => {
+    if (!c.obj(o, `overrides[${i}]`)) return;
+    c.str(o.rule, `overrides[${i}].rule`); c.str(o.kind, `overrides[${i}].kind`); isoTime(o.grantedAt, `overrides[${i}].grantedAt`);
+  });
+  // D-064: the overrides recorded on the design's input takes (analysis.overrides), per take; absent in older results
+  if (r.inputOverrides !== undefined && c.arr(r.inputOverrides, 'inputOverrides')) r.inputOverrides.forEach((o, i) => {
+    if (!c.obj(o, `inputOverrides[${i}]`)) return;
+    c.str(o.measurementId, `inputOverrides[${i}].measurementId`);
+    c.str(o.rule, `inputOverrides[${i}].rule`); c.str(o.kind, `inputOverrides[${i}].kind`); isoTime(o.grantedAt, `inputOverrides[${i}].grantedAt`);
+  });
   let nGrid;
   if (c.obj(r.grid, 'grid') && c.f32(r.grid.f, 'grid.f')) nGrid = r.grid.f.length;
   if (c.arr(r.filters, 'filters')) r.filters.forEach((f, i) => {

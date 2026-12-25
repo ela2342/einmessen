@@ -55,6 +55,39 @@ def filter_unverified(ms, params):
     return kept, used, excl
 
 
+def _iso_time(s):
+    """An ISO 8601 date-time as JS Date.parse accepts it (the engine writes toISOString(): ...T...Z)."""
+    from datetime import datetime
+    try:
+        datetime.fromisoformat(s.replace("Z", "+00:00"))
+        return True
+    except ValueError:
+        return False
+
+
+def _input_overrides(ms):
+    """D-064 (architecture §16.3): the operator overrides recorded on the design's INPUT takes (analysis.overrides), one
+    entry per take and override. Collected here, where the final input set is known (after the invalid/unverified
+    exclusions). Fails closed on a malformed entry (a result must never under-report an override)."""
+    out = []
+    for m in ms:
+        ovs = (m.get("analysis") or {}).get("overrides")
+        if ovs is None:
+            continue
+        if not isinstance(ovs, list):
+            raise ValueError(f"measurement {m['id']}: analysis.overrides must be a list (D-064)")
+        for i, o in enumerate(ovs):
+            if not (isinstance(o, dict) and all(isinstance(o.get(k), str) and o.get(k) for k in ("rule", "kind", "grantedAt"))
+                    and _iso_time(o["grantedAt"])):
+                raise ValueError(f"measurement {m['id']}: analysis.overrides[{i}] is malformed "
+                                 "(needs rule, kind, grantedAt as an ISO time)")
+            e = {"measurementId": m["id"], "rule": o["rule"], "kind": o["kind"], "grantedAt": o["grantedAt"]}
+            if "value" in o:
+                e["value"] = o["value"]
+            out.append(e)
+    return out
+
+
 def _select(measurements, params):
     ids = params.get("measurementIds") or []
     if ids:
@@ -510,6 +543,14 @@ def design(measurements, params, mic_cal=None, internal=False, cache=None, diagn
         warnings.append(f"design-uses-unverified-take: This design uses {len(u)} take(s) whose clock-slip check was "
                         f"inconclusive ({', '.join(x['positionId'] for x in u)}). A hidden sample slip would distort the "
                         "separation, mainly above 1 kHz. Re-measure these positions for a verified result.")
+    input_ovr = _input_overrides(a["measurements"])
+    if input_ovr:                                                       # D-064: the data may be wrong, say so
+        takes = list(dict.fromkeys(o["measurementId"] for o in input_ovr))
+        pos = list(dict.fromkeys(m["positionId"] for m in a["measurements"] if m["id"] in takes))
+        rules = list(dict.fromkeys(o["rule"] for o in input_ovr))
+        warnings.append(f"design-input-overridden: {len(takes)} take(s) used by this design were taken or accepted under "
+                        f"an operator override ({', '.join(pos)}; {', '.join(rules)}). Their data may be wrong; "
+                        "re-measure without the override for a result you can rely on (D-064).")
     if a["invalidTakes"]:
         e = a["invalidTakes"]
         warnings.append(f"invalid-takes-excluded: {len(e)} take(s) with status "
@@ -839,6 +880,8 @@ def design(measurements, params, mic_cal=None, internal=False, cache=None, diagn
         "createdAt": None, "runtimeMs": None,
         "positions": list(a["positions"]),
         "unverifiedTakes": {"used": a["usedUnverified"], "excluded": a["excludedUnverified"]},   # F-120 (D-047)
+        "inputOverrides": input_ovr,                                    # D-064: overrides on the input takes
+        "overrides": [],                                                # D-064: filled by the JS client (active at request)
         "micCal": None if cal is None else {"id": cal.get("id", params.get("micCalId")), "sha256": cal.get("sha256"),
                                             "orientation": cal.get("orientation")},
         "grid": {"f": _f32(grid.fl)},
