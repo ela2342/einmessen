@@ -1632,6 +1632,8 @@ Critical and high defects block DoD.
 
 **Rule change (AE, E-80 v1.116/v1.117; replaces the gain rule of v1.110 "no AGain: no SPL unless the user enters the gain"):** no AGain in the header: assume 18 dB as REW does, with a visible note 'gain-assumed-18'; an unreadable AGain: 'unsupported-gain'; no sensitivity: 'no-sensitivity'. **Acceptance addition:** her real calibration file gives -28.3677 dBFS at 94 dB SPL, within 0.001 dB. Parked (proposal, not built): a mic-gain entry field on the calibration card (the engine keeps `MicCal.userGainDb` internally; no UI uses it).
 
+**Condition EF-2 (AD, R10): met on `0b2ab73`:** E-80 v1.116: a missing AGain assumes 18 dB with a visible note; her real calibration file gives -28.3677 dBFS at 94 dB SPL within 0.001 dB. BS-1 also on the final hash: the mic limit (b) only goes down, never above -25, survives arm, and is reset only while disarmed; the ladder-loud, mic-headroom and verify stops use `micRmsAbsDbfs`.
+
 ## BUG-102: The ladder freezes at the second program; errors are swallowed instead of surfaced with their real reason (2026-12-25)
 
 **Severity:** high (it ended today's live session without a measurement)
@@ -1648,3 +1650,5 @@ Critical and high defects block DoD.
 **Proposed test (QE, awaiting the team-lead's go; nobody builds before it):** a `?audio=loopback` mode: the real WebAudio adapter with its output wired into an in-browser simulated room, and that room's output fed in as the mic. Nothing reaches a speaker, there is a test-only output identity, and the "Simulated room" banner shows. worker-engine builds it (AD review); the QE adds the e2e mode and the L to R freeze repro.
 
 **Loopback mode builder (team-lead):** worker-live builds the `?audio=loopback` mode, with worker-engine and the AD reviewing; the QE adds the e2e mode.
+
+**Conditions for the final hash of `lane/engine-fix` (AD, R10):** EF-1: a 'checks-stalled' stop latches (disarm) and re-arming is one click, but it does NOT end the session attestation; stops that can mean a chain change (watchdog, coherent onset or position, chain-changed, refusals) still clear it. EF-3: the early-stop (HOLD-1) hold ends with the programme, with no continuation after `early`, with a test. Low item (not blocking, `f9086fb`): a duplicate measurement-stream id in the worklet overwrites without closing the old port; close first if the id exists.
