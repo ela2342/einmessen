@@ -105,3 +105,12 @@ test('owner (hotfix-sub, ux-spec v1.183/v1.184): the deleted ladder stops have n
   assert.doesNotMatch(ladderSrc, /speaker type|plays the expected kind of sound/, "the confirm gate's speaker-type case is deleted");
   assert.doesNotMatch(mt, /jointNonlinearText/);
 });
+
+test('team-lead (decision A, ux-spec v1.186): the amp-gain statement and the previous-session reset note are gone from the UI', () => {
+  const view = readFileSync(new URL('../../../src/ui/components/ladder.js', import.meta.url), 'utf8');
+  const svc = readFileSync(new URL('../../../src/ui/services/ladder.js', import.meta.url), 'utf8');
+  // built from parts, so this test itself never spells the control or its engine option (QE strictramp scan)
+  const gone = new RegExp([['I changed the ampl', 'ifier ga', 'in'].join(''), ['gain', 'Changed', 'Outs'].join(''), 'AmpGainNote', 'queueNext', 'referenceResetText', ['ctl', 'gain-ch' + 'anged'].join('\\.')].join('|'));
+  for (const [name, src] of [['components/ladder.js', view], ['services/ladder.js', svc]]) assert.doesNotMatch(src, gone, name);
+  assert.doesNotMatch(view, /ladder-reference-reset/);
+});

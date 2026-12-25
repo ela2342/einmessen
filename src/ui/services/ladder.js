@@ -149,30 +149,15 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
   const current = () => cur;
   const invalidate = (by) => { if (cur && !cur.invalidatedBy) { cur = { ...cur, invalidatedBy: by }; setL((l) => ({ ...l, invalidated: by, tick: (l.tick || 0) + 1 })); } };
   // a closed/reopened audio session renews the engine token: the handle is gone with it
-  // E-70c AG-2: deliberate per-channel options for the NEXT ladder run only (set by one onClick in components/ladder.js).
-  // Memory only, never persisted; consumed by the next run; dropped when the audio session ends or another session opens.
-  let nextOpts = {};
-  const publishNext = () => setL((l) => ({ ...l, next: Object.fromEntries(Object.entries(nextOpts).map(([k, v]) => [k, [...v]])) }));
-  const clearNext = () => { if (Object.keys(nextOpts).length) { nextOpts = {}; publishNext(); } };
   let lastStatus = store.get().audio?.status, lastSession = store.get().session?.id, lastArmed = store.get().audio?.governor?.armed === true;
   store.subscribe((s) => {
     const armedNow = s.audio?.governor?.armed === true;   // ux-spec v1.47: the note is cleared by any disarm
-    if (armedNow !== lastArmed) { lastArmed = armedNow; if (!armedNow) clearNext(); }
+    if (armedNow !== lastArmed) lastArmed = armedNow;
     const st = s.audio?.status;
-    if (st !== lastStatus) { lastStatus = st; if (st !== 'open') { if (cur) invalidate('audio closed'); clearNext(); } }
+    if (st !== lastStatus) { lastStatus = st; if (st !== 'open' && cur) invalidate('audio closed'); }
     const sid = s.session?.id;
-    if (sid !== lastSession) { lastSession = sid; clearNext(); }
+    if (sid !== lastSession) lastSession = sid;
   });
-  /** Adds output lists for the next run, e.g. { someOption: [out] } (merged per key; generic, the caller names the option). */
-  function queueNext(opts) {
-    for (const [k, v] of Object.entries(opts || {})) if (Array.isArray(v)) nextOpts[k] = [...new Set([...(nextOpts[k] || []), ...v])];
-    publishNext();
-  }
-  /** Takes one output back out of every queued list. */
-  function unqueueNext(out) {
-    for (const k of Object.keys(nextOpts)) { nextOpts[k] = nextOpts[k].filter((o) => o !== out); if (!nextOpts[k].length) delete nextOpts[k]; }
-    publishNext();
-  }
   const get = () => store.get();
   const setL = (fn) => store.set((s) => ({ ...s, ladder: fn(s.ladder || { phase: 'idle' }) }));
   /** A ladder display callback threw: log it loudly (never rethrow into the engine; it keeps judging and fails closed itself). */
@@ -233,20 +218,17 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
     const myCtl = new AbortController();
     ctl = myCtl;
     cur = null;   // a new ladder replaces the old handle, whatever its outcome
-    // AG-2: the queued per-channel options apply to this run only (outputs of this ladder only), then they are gone
-    const extra = Object.fromEntries(Object.entries(nextOpts).map(([k, v]) => [k, v.filter((o) => outs.includes(o))]).filter(([, v]) => v.length));
-    nextOpts = {};
     const handle = audio.beginExternal({ kind: 'ladder', label: 'Level ladder', outs, levelDbfs: x.steps[x.steps.length - 1], durationS: x.totalS,
       outputEndsS: x.totalS + 1 }, () => myCtl.abort());
     const t0 = Date.now();
     let endsAt = t0 + (x.totalS + 1) * 1000, waitAt = null, remS = 0;   // D-056 chain waits shift the backstop
     blockText = null;   // a new ladder decides afresh (AE Q1)
     pausedBefore = null;
-    setL(() => ({ phase: 'running', invalidated: null, next: {}, result: null, levels: null, rows: Object.fromEntries(outs.map((o) => [o, { steps: [], status: 'pending' }])), current: { out: outs[0], step: 0 },
+    setL(() => ({ phase: 'running', invalidated: null, result: null, levels: null, rows: Object.fromEntries(outs.map((o) => [o, { steps: [], status: 'pending' }])), current: { out: outs[0], step: 0 },
       steps: x.steps, error: null, startedAt: Date.now(), totalS: x.totalS, ramp: null, joint: outs.length > 1 ? { status: 'pending' } : null }));
     let res;
     try {
-      res = await eng.runLevelLadder({ adapter: audio.adapter.raw, client, channels: x.plan.channels, signal: myCtl.signal, ...extra,
+      res = await eng.runLevelLadder({ adapter: audio.adapter.raw, client, channels: x.plan.channels, signal: myCtl.signal,
         levelDbfsRms: x.plan.levelDbfsRms,   // E-90: the ramp goes to the planned level (+ trim, ≤ cap) or stops earlier
         // D-063 / E-93: the session's mic cal (E-80 one rule in the engine): the SPL target and the mic check need it; without
         // a cal (or with an implausible one) the engine stops at room + 30 dB as before (AD §93 OK)
@@ -387,7 +369,7 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
 
   function stop() { if (ctl) ctl.abort(); }
 
-  return { run, stop, plannedInfo, current, invalidate, queueNext, unqueueNext, chainHooks };
+  return { run, stop, plannedInfo, current, invalidate, chainHooks };
 }
 
 const KIND_LABEL = { plan: 'Measurement', pink: 'Pink noise', 'live-tf': 'Live TF', 'preview-render': 'Preview' };
@@ -567,11 +549,6 @@ export function ladderVerdictText(v) {
   return { ok: false, text: `✕ ${ladderStopShort(v.verdict)}` };
 }
 
-/** referenceInvalidated entry → info line (EC-3, ux-spec v1.47 §5.6; blocks nothing). */
-export function referenceResetText(e, nameOf = (o) => `output ${o + 1}`) {
-  const why = e.by === 'chain-too-quiet' ? 'because the chain was too quiet' : 'because you changed the amplifier gain';
-  return `ⓘ ${nameOf(e.out)}: the comparison with the previous session was reset (${why}). A level different from last time is now shown as information only.`;
-}
 
 /**
  * ux-spec v1.52 §5.6: refusal at a measurement start (E-90 'level-above-confirmed'), not a ladder stop. No "repeat the

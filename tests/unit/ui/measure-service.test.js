@@ -302,7 +302,6 @@ test('E-70c ladder texts (ux-spec v1.47 §5.6): stop codes carry their numbers; 
   assert.match(L.ladderWarningText('silent-at-start', ['Main L', 'Main R', 'Sub']), /^ⓘ Main L, Main R and Sub aren't audible yet/);
   assert.match(L.ladderWarningText('silent-at-start', []), /^ⓘ A speaker isn't audible yet/);
   assert.equal(L.ladderWarningText('noisy-room'), "! The room isn't quiet (music or talking?). Pause the noise for a clean result.", 'ux-spec v1.184: a note only');
-  assert.match(L.referenceResetText({ out: 2, by: 'chain-too-quiet' }, nameOf), /^ⓘ Sub: the comparison with the previous session was reset \(because the chain was too quiet\)/);
 });
 
 test('US-011: a re-measure is take 2 (active); the superseded take loses its raw recording unless pinned (D-039 §6)', { skip, timeout: 120000 }, async () => {
