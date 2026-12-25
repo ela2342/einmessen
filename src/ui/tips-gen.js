@@ -9,6 +9,8 @@ const W = {
   A: { word: 'A-weighted', why: 'A-weighting follows hearing at moderate levels (less bass).' },
   C: { word: 'C-weighted', why: 'C-weighting is nearly flat and keeps the bass.' },
   Z: { word: 'Z-weighted (unweighted)', why: 'Z means no weighting: every frequency counts the same.' },
+  // ux-spec v1.172 (AE E-61d): the Z variant "wide, like REW"
+  Zw: { word: 'Z-weighted, wide (unweighted from about 2 Hz, like REW)', why: 'Z wide means no weighting from about 2 Hz up, like REW; IEC Z starts at 10 Hz, so in rooms with strong infrasound Z wide reads higher.' },
 };
 const TIME = { F: 'Fast (125 ms) time weighting', S: 'Slow (1 s) time weighting' };
 
@@ -17,7 +19,7 @@ export const genTip = (family, label) => `gen:${family}|${label}`;
 
 /** SPL figure (`LAS`, `LAeq,10 s`, `LCpeak`, `LAeq since reset`) → { title, short, why, base } or null. */
 export function slmFigureTip(label) {
-  const m = /^L([ACZ])(?:([FS])|eq(?:,\s*(.+?))?|(peak))(\s+since reset)?$/.exec(String(label).trim());
+  const m = /^L([ACZ]w?)(?:([FS])|eq(?:,\s*(.+?))?|(peak))(\s+since reset)?$/.exec(String(label).trim());
   if (!m) return null;
   const [, w, time, T, peak, reset] = m;
   const parts = ['sound Level', W[w].word];
@@ -33,11 +35,11 @@ export function slmFigureTip(label) {
 
 /** Level unit (`dBFS(A)`, `dB(A)`, `≈ dB(C)`, `dBFS RMS`, `dB SPL`, `≈ dB SPL`) → tip or null. */
 export function levelUnitTip(label) {
-  const m = /^(≈\s*)?(dBFS|dB)(?:\s*\(([ACZ])\))?(\s+RMS)?(\s+SPL)?(\s+RMS)?$/.exec(String(label).trim());
+  const m = /^(≈\s*)?(dBFS|dB)(?:\s*\(([ACZ])( wide)?\))?(\s+RMS)?(\s+SPL)?(\s+RMS)?$/.exec(String(label).trim());
   if (!m) return null;
-  const [, approx, unit, w, rms1, spl, rms2] = m;
+  const [, approx, unit, w, wide, rms1, spl, rms2] = m;
   const parts = [unit === 'dBFS' ? 'decibels relative to digital Full Scale (0 = the maximum, values are negative)' : 'decibels of sound pressure, relative to 20 µPa'];
-  if (w) parts.push(W[w].word);
+  if (w) parts.push(wide ? `${W[w].word} (Z wide: from about 2 Hz, like REW)` : W[w].word);
   if (rms1 || rms2) parts.push('RMS = root-mean-square (the average power)');
   if (approx) parts.push('≈ = estimated from the mic calibration file');
   const why = unit === 'dBFS'

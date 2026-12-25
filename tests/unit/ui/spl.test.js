@@ -90,3 +90,10 @@ test('ux-spec v1.159: a record from the removed REW flow is not honoured (≈ fr
   assert.equal(loudnessState({ micCal: rew }).chip, '≈ from your cal file');
   assert.equal(loudnessState({ micCal: cal }).chip, 'checked with a calibrator');
 });
+
+test('ux-spec v1.172: Z wide shows as (Z wide) in the unit; the peak stays C', () => {
+  const s = { ls: -40, leq: -41, peak: -20, splStatus: 'provisional', spl: { levelDb: 60, leqDb: 59, lcpeakDb: 80 } };
+  assert.equal(splReading(s, 'ls', { weighting: 'Zwide' }).unit, '≈ dB(Z wide)');
+  assert.equal(splReading({ ...s, splStatus: null, spl: null }, 'ls', { weighting: 'Zwide' }).unit, 'dBFS(Z wide)');
+  assert.equal(splReading(s, 'peak', { weighting: 'Zwide' }).unit, '≈ dB(C)');
+});

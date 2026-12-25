@@ -110,3 +110,28 @@ test('§13.2: subscribeLive forwards programme-rta (sum) and programme-slm as `p
   subs['programme-slm']({ layer: 'programme-slm', perChannel: [{ channel: 2, levelDbfs: -20 }] });
   assert.equal(got.at(-1).programme.slm.perChannel[0].levelDbfs, -20);
 });
+
+test('ux-spec v1.172 Z variant: Z wide runs as two more SLMs when the engine offers it (SLM_WEIGHTINGS); names, unit, fallback', async () => {
+  const { engineWeighting, splLabels: L } = await import('../../../src/ui/services/live.js');
+  assert.equal(engineWeighting({ weighting: 'Z', zBand: 'wide' }), 'Zwide');
+  assert.equal(engineWeighting({ weighting: 'Z', zBand: 'iec' }), 'Z');
+  assert.equal(engineWeighting({ weighting: 'A', zBand: 'wide' }), 'A', 'only Z has a variant; the choice is kept for later');
+  assert.deepEqual(L({ weighting: 'Zwide', time: 'S' }), { ls: 'LZwS', leq: 'LZweq', peak: 'LCpeak', unit: 'dBFS(Z wide) · Slow · relative' });
+  assert.equal(L({ weighting: 'Zwide', time: 'F' }).ls, 'LZwF');
+  const mk = (weightings) => {
+    const subs = {};
+    const live = { attach() {}, subscribe: (spec, cb) => { if (spec.layer === 'slm') subs[`${spec.weighting}${spec.timeWeighting}`] = cb; return () => {}; }, reset() {} };
+    const got = [];
+    const sub = subscribeLive({ raw: {}, engine: { createLive: () => live, ...(weightings ? { SLM_WEIGHTINGS: weightings } : {}) } }, (x) => got.push(x), { weighting: 'Zwide', time: 'S' });
+    return { subs, got, sub };
+  };
+  const a = mk(['A', 'C', 'Z', 'Zwide']);
+  assert.deepEqual(Object.keys(a.subs).sort(), ['AF', 'AS', 'CF', 'CS', 'ZF', 'ZS', 'ZwideF', 'ZwideS']);
+  a.subs.ZwideS({ levelDbfs: -40, weighting: 'Zwide', band: '≈ 2 Hz–20 kHz' }); a.subs.ZS({ levelDbfs: -42, weighting: 'Z' });
+  assert.equal(a.got.at(-1).slm.ls, -40, 'the wide figure when chosen'); assert.equal(a.got.at(-1).zWide, true);
+  a.sub.select({ weighting: 'Z', time: 'S' }); assert.equal(a.got.at(-1).slm.ls, -42, 'back to IEC at once');
+  const b = mk(null);   // an engine without Z wide: never subscribed (its worker would refuse it); the choice falls back to IEC Z
+  assert.deepEqual(Object.keys(b.subs).sort(), ['AF', 'AS', 'CF', 'CS', 'ZF', 'ZS']);
+  b.subs.ZS({ levelDbfs: -42, weighting: 'Z' });
+  assert.equal(b.got.at(-1).slm.ls, -42); assert.equal(b.got.at(-1).zWide, false);
+});
