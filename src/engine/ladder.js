@@ -25,6 +25,12 @@ import { CAPTURE_CHUNK_FRAMES } from './io/gate-constants.js';
 // registration message comes on top. The ladder's check streams (ramp, step, ambient windows) start this far ahead;
 // a ladder check never needs a start sooner. Measurements keep the 0.3 s capture lead.
 export const LADDER_CAPTURE_LEAD_S = 0.6;
+// AD (engine-095): the bound on one engine-worker DSP batch (wall clock) — its floor; a batch gets max(this, 3 × its span)
+export const LADDER_DSP_MIN_BOUND_MS = 2000;
+const bounded = (p, ms) => new Promise((resolve, reject) => {
+  const t = setTimeout(() => reject(Object.assign(new Error(`the level check's analysis didn't answer within ${(ms / 1000).toFixed(1)} s (engine worker)`), { code: 'ladder-checks-failed' })), ms);
+  Promise.resolve(p).then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
+});
 import { identityDb, identityBounds, PRESENCE_WINDOW_S, PRESENCE_MAX_LAG_S, IDENTITY_LOW_HZ, IDENTITY_HIGH_HZ } from './presence.js';
 import { stats } from './ladder-dsp.js';
 import { isVerifyReference, plausibilityRules, checkPlausibility, PLAUSIBILITY } from './verify.js';
@@ -345,9 +351,12 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
     const refs = [], idx = new Map();
     for (const [r, [r0, r1]] of spans) { const arr = new Float64Array(r1 - r0); r.fill(r0, arr); idx.set(r, refs.length); refs.push({ ref: arr, ref0: r0 }); }
     const wire = tasks.map((t) => (t.kind === 'presence' ? { kind: 'presence', a: t.a, b: t.b, bands: t.bands, ref: idx.get(t.ref) } : { kind: 'stats', a: t.a, b: t.b, band: t.band }));
-    return client.ladderDsp({ x: x.slice(lo, hi), x0: lo, refs, fs, tasks: wire });
+    // AD (engine-095): a worker that never answers must not hang the ladder — every batch is bounded (wall clock, max(2 s,
+    // 3 × its span)); past it → 'ladder-checks-failed' (in the stream: failCheck, fail closed; elsewhere: the ladder's fail)
+    return bounded(client.ladderDsp({ x: x.slice(lo, hi), x0: lo, refs, fs, tasks: wire }), Math.max(LADDER_DSP_MIN_BOUND_MS, 3000 * (hi - lo) / fs));
   };
-  try { await client.warm?.(fs); } catch { /* a cold plan only costs time */ }   // BUG-095: plans built before the first check
+  // BUG-095: plans built before the first check (bounded too: a cold plan only costs time, a hung worker never blocks)
+  try { await bounded(client.warm?.(fs) ?? Promise.resolve(), LADDER_DSP_MIN_BOUND_MS); } catch { /* the batches carry their own bound */ }
   // E-70c: the ambient = the median of the 0.5 s windows of 2 s of silence; their spread > 6 dB → 'noisy-room'
   const ambientOf = async (band, out = null) => {
     const x = await captureWindow(adapter, client, adapter.nowFrame() + Math.round(LADDER_CAPTURE_LEAD_S * fs), Math.round(LADDER_AMBIENT_E70C_S * fs), 'ambient');
@@ -1060,7 +1069,7 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
     return { ok: true, code: null, handle, summary: ladderSummary(handle), warnings: [...warnings], warningOuts: structuredClone(warningOuts), info: [...infos], infoOuts: structuredClone(infoOuts), micCheck, channels: structuredClone(e70), referenceInvalidated: structuredClone(referenceInvalidated) };
    } catch (e) {
     // QE: a capture that fails anywhere (ambient, hold, plausibility) is RETURNED like every ladder failure, never thrown
-    if (e?.code === 'capture-late' || e?.code === 'capture-gap') return fail(e.code, e.message, null, null);
+    if (e?.code === 'capture-late' || e?.code === 'capture-gap' || e?.code === 'ladder-checks-failed') return fail(e.code, e.message, null, null);   // AD: a bounded DSP batch too
     throw e;
    }
   } finally { off(); }
