@@ -51,6 +51,7 @@ export function runIssueAction(a) {
   else if (a.kind === 'filter-settings') open('design.Filter');
   else if (a.kind === 'setup-driver' || a.kind === 'setup-speakers') { setUi({ disclosures: { ...disc, 'setup.channels': true }, setupFocus: 'channels' }); location.hash = '#/setup'; }
   else if (a.kind === 'measure') location.hash = '#/measure';
+  else if (a.kind === 'analyze') location.hash = '#/analyze';   // F-87a makeup-implausible
   else if (a.kind === 'load-cal') { setUi({ disclosures: { ...disc, 'setup.mic': true }, setupFocus: 'mic' }); location.hash = '#/setup'; }
 }
 

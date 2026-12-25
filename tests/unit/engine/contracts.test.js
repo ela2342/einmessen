@@ -111,6 +111,26 @@ test('§13.5 verify: plan inputId required; ChannelResult inputId/driverId; Veri
   bad(validatePredictResult({ ...pos, timing: { 'in-L': { tPeakS: 'x', edges: [] } } }), /tPeakS/);
 });
 
+test('BUG-081 / D-065: rig fields optional in DesignParams, checked when present; full-range-default code', async () => {
+  const { DESIGN_CODES } = await import('../../../src/contracts/design.js');
+  const p = load('design-params-dj.json');
+  assert.ok(!('channels' in p) && !('fcHz' in p.crossover) && !('fcHz' in p.subHighpass) && !('bandHz' in p.alignment));
+  ok(validateDesignParams(p));                                           // the rig-free preset
+  ok(validateDesignParams({ ...p, channels: [{ out: 0, role: 'L', kind: 'main' }], crossover: { ...p.crossover, fcHz: 200, order: 4, type: 'lr' },
+    subHighpass: { ...p.subHighpass, fcHz: 22, order: 8 }, alignment: { ...p.alignment, bandHz: [90, 400] } }));   // stored legacy params
+  bad(validateDesignParams({ ...p, crossover: { ...p.crossover, fcHz: 'x' } }), /crossover.fcHz/);
+  bad(validateDesignParams({ ...p, alignment: { ...p.alignment, bandHz: [400, 90] } }), /alignment.bandHz/);
+  bad(validateDesignParams({ ...p, channels: [{ out: 0, role: 'Sub', kind: 'sub' }] }), /at least one main/);
+  ok(validateDesignParams({ ...p, correction: { ...p.correction, bandsHz: { 'drv-1': [150, 12000] } } }));
+  bad(validateDesignParams({ ...p, correction: { ...p.correction, bandsHz: { 'drv-1': [12000, 150] } } }), /correction.bandsHz.drv-1/);
+  bad(validateDesignParams({ ...p, correction: { ...p.correction, bandsHz: { main: 'x' } } }), /correction.bandsHz.main/);
+  bad(validateDesignParams({ ...p, level: { ...p.level, bandsHz: { sub: [180, 32] } } }), /level.bandsHz.sub/);
+  bad(validateDesignParams({ ...p, crossover: { ...p.crossover, order: 0 } }), /crossover.order/);
+  bad(validateDesignParams({ ...p, subHighpass: { ...p.subHighpass, order: 2.5 } }), /subHighpass.order/);
+  assert.ok('full-range-default' in DESIGN_CODES);
+  assert.ok('makeup-implausible' in DESIGN_CODES);                       // F-87a
+});
+
 test('F-89 alignment.manual in DesignParams; DESIGN_CODES', async () => {
   const { DESIGN_CODES } = await import('../../../src/contracts/design.js');
   const p = load('design-params-dj.json');

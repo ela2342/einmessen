@@ -61,3 +61,26 @@ test('worker-engine final micCheck shape: mic-reads-low, roomDbA, tightenDb, sev
   assert.match(micCheckText({ roomDbA: 19.6, severity: 'warning' }), /^! The room reads 20 dB\(A\)/);
   assert.equal(micCheckFlagged({ severity: 'info', plausible: true }), false);
 });
+
+test('ux-spec v1.113: the ladder stopped at the user\'s highest digital level', async () => {
+  const { ladderStopText } = await import('../../../src/ui/services/ladder.js');
+  const ok = { verdict: 'ok', confirmed: true };
+  assert.equal(ladderStopText({ ...ok, confirmedDbfs: -35, marginDb: 24.6 }, { capDbfs: -20, plannedDbfs: -35 }), '✓ Stopped at your highest level (−35.0 dBFS): 25 dB above the room noise.');
+  assert.equal(ladderStopText({ ...ok, confirmedDbfs: -38, marginDb: 31 }, { capDbfs: -20, plannedDbfs: -35 }), null, 'stopped below the bound without a reason: nothing extra');
+});
+
+test('ux-spec v1.104/v1.115: position / chain check texts, joint step, sent-pane HP note', async () => {
+  const { positionCheckText, jointNonlinearText, micHeadroomText, sentHpNote, sentDeficitDb } = await import('../../../src/ui/measurement-texts.js');
+  assert.equal(positionCheckText('position-louder', { pos: 'P3', driver: 'Main L', x: 7.24 }), "ⓘ P3 is 7.2 dB louder for Main L than where the level check ran. That's fine; if you moved much closer to a speaker, run the level check again.");
+  assert.match(positionCheckText('position-much-louder', { pos: 'P5', driver: 'Sub', x: 12 }), /^✕ Stopped: P5 is 12\.0 dB louder for Sub .*Nothing was saved\./);
+  assert.match(positionCheckText('chain-changed-since-ladder', { pos: 'P2', driver: 'Main R', x: 4.1, tol: 3 }), /played 4\.1 dB louder than the level check predicted for this level \(more than 3 dB\), so something in the chain was turned up .*Nothing was saved\./);
+  assert.match(positionCheckText('chain-quieter-than-ladder', { driver: 'Main L', x: -2 }), /^! Main L played 2\.0 dB quieter .*on purpose, that's fine/);
+  assert.match(positionCheckText('chain-quieter-than-ladder', { driver: 'Main L', x: -2, atLadderPosition: false }), /on purpose, or this position is simply farther from the speaker, that's fine/);
+  assert.equal(positionCheckText('nope'), null);
+  assert.match(jointNonlinearText('Sub', -3.2), /\(3\.2 dB off\).*sagging power supply/);
+  assert.match(micHeadroomText(6), /turned down by 6\.0 dB together/);
+  assert.equal(sentHpNote(100, 1.52), "The bass below the protection high-pass (100 Hz) isn't sent, so this reads about 1.5 dB below the set level.");
+  const half = 10 * Math.log10(0.5);   // two equal bands at −3 dB each sum to 0 dB; one missing → 3 dB deficit
+  assert.ok(Math.abs(sentDeficitDb({ levelDbfsRms: 0, dbfs: [half, half] })) < 1e-9);
+  assert.ok(Math.abs(sentDeficitDb({ levelDbfsRms: 0, dbfs: [half] }) - 3.0103) < 1e-3);
+});

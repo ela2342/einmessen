@@ -223,6 +223,12 @@ export function createMeasureService({ store, audio, db, toast, getEngine, getLa
       v = c.ok ? { state: 'ok' } : c.code === 'ladder-required' ? { state: 'none' } : { state: 'stale', what: shortWhat(c.what) };
     } else v = ladderValidity(cur, raw, plan, { maxAgeMs: eng.LADDER_MAX_AGE_MS ?? 30 * 60 * 1000 });
     if (v.state === 'ok') return { state: 'ok', handle: cur.handle, at: cur.atMs ? new Date(cur.atMs).toISOString() : cur.summary?.at };   // UI wall clock (the summary's time can be the sim clock)
+    // BUG-088 (ux-spec v1.123): a valid ladder that didn't include some of this run's speakers names them
+    const ladderChans = cur && cur.summary && cur.summary.channels ? cur.summary.channels : null;
+    if (ladderChans && !cur.invalidatedBy) {
+      const names = plan.channels.filter((c) => !ladderChans[c.out]).map((c) => ((get().session?.setup?.channels || []).find((x) => x.out === c.out) || {}).name || `output ${c.out + 1}`);
+      if (names.length) return { state: 'stale', code: 'ladder-missing-speaker', what: 'speaker not in the ladder', reason: ladderMissingText(names) };
+    }
     if (v.state === 'none') return { state: 'none', code: 'ladder-required', reason: LADDER_REQUIRED };
     return { state: 'stale', code: 'ladder-stale', what: v.what, reason: `Level ladder out of date (${v.what}). Repeat it before measuring.` };
   }
@@ -272,7 +278,9 @@ export function createMeasureService({ store, audio, db, toast, getEngine, getLa
     try {
       if (audio.useChainCheck) audio.useChainCheck(runMax);   // D-056 (b): the operator check is used by this start (even a refused one)
       m = await eng.runMeasurement({ adapter: audio.adapter.raw, client, plan, signal: ctl.signal, ladder,
-        meta: { sessionId: s.id, positionId, micCalId: s.setup.micCalId },
+        // E-94 (worker-engine): the take at the level-check spot gets the tight 3 dB + e(Z) position tolerance; the ladder
+        // runs at the MLP and its handle is valid only in this audio session (the engine refuses others), so: the MLP
+        meta: { sessionId: s.id, positionId, micCalId: s.setup.micCalId, atLadderPosition: atLadderPosition(s, positionId) },
         onProgress: (p) => {
           if (!run || run.ctl !== ctl) return;
           // D-040 interim contract (architecture §3.4): display only, never stored
@@ -407,4 +415,36 @@ export function firstResultEtaS(progress, nDrivers) {
   if (!progress) return null;
   const until = progress.prerollS + (nDrivers === 1 ? progress.segS : progress.M * progress.segS) + 0.3;
   return Math.max(0, until - (progress.elapsedS || 0));
+}
+
+/** ux-spec v1.103 §1.5 "Position sequence (M3)": a take needs a redo when it's invalid or any driver is poor / no signal. */
+export function takeNeedsRedo(m) {
+  return !!m && (m.status === 'invalid' || (m.channels || []).some((c) => c.grade === 'weak' || c.grade === 'unusable'));
+}
+/**
+ * Sequence state over the non-excluded positions, from the ACTIVE take per position (US-011):
+ * { k, N, redo, all, progress } — progress = "{k} of {N} positions measured[ · {j} need a redo]".
+ */
+export function positionSequence(positions = [], activeByPos = {}) {
+  const live = positions.filter((p) => !p.excluded);
+  const N = live.length, measured = live.filter((p) => activeByPos[p.id]);
+  const k = measured.length, redo = measured.filter((p) => takeNeedsRedo(activeByPos[p.id])).length;
+  return { k, N, redo, all: N > 0 && k === N,
+    progress: N ? `${k} of ${N} positions measured${redo ? ` · ${redo} need a redo` : ''}` : null };
+}
+export const sequenceNextText = (p) => ({ heading: `Next: ${p.id} — ${p.note || p.label}`, body: `Move the mic to ${p.id}, keep it pointing the same way, then press Measure ${p.id}.`,
+  confirm: `Mic at ${p.id} and nobody touching it? Then press Measure ${p.id}.` });
+export const sequenceDoneText = (seq) => `All ${seq.N} positions measured.${seq.redo ? ` ${seq.redo} need a redo.` : ''}`;
+
+/** E-94: true only for the main listening position (where the level ladder runs); every other position gets 10 dB. */
+export function atLadderPosition(session, positionId) {
+  const p = session && (session.positions || []).find((x) => x.id === positionId);
+  return !!(p && p.isMlp);
+}
+
+/** BUG-088 (ux-spec v1.123 §5.6): "Run the level ladder for {driver} first." (several: joined with commas and "and"). */
+export function ladderMissingText(names) {
+  const n = names.filter(Boolean);
+  const list = n.length <= 1 ? (n[0] || 'this speaker') : `${n.slice(0, -1).join(', ')} and ${n[n.length - 1]}`;
+  return `Run the level ladder for ${list} first.`;
 }

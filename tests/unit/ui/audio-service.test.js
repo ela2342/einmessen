@@ -30,7 +30,7 @@ test('level check plays one channel at the effective level; only one output at a
   const { svc, a } = await setup();
   assert.ok(svc.start('levelCheck', 0).ok);
   assert.equal(a().outputState, 'playing');
-  assert.deepEqual([a().playing.kind, a().playing.outs, a().playing.levelDbfs, a().playing.durationS], ['levelCheck', [0], -45, 30]);
+  assert.deepEqual([a().playing.kind, a().playing.outs, a().playing.levelDbfs, a().playing.durationS], ['levelCheck', [0], -35, 30]);
   assert.equal(svc.blockReason({ outs: [1], kind: 'identify' }), 'Stop the current output first.');
   assert.equal(svc.start('identify', 1).ok, false);
   assert.equal(svc.stopAll('esc'), true);
@@ -74,16 +74,14 @@ test('output ends by itself after its fixed duration (identify 1 s)', async () =
   assert.equal(a().outputState, 'armed');
 });
 
-test('session open: level = min(stored, −45) with a restore hint; never re-armed', async () => {
+test('session open: level = min(stored, −35, cap); never re-armed (mock cap −35 = the default: nothing to restore)', async () => {
   const { svc, store, a } = await setup();
-  store.set((s) => ({ ...s, session: { ...s.session, setup: { ...s.session.setup, levelDbfsRms: -38 } } }));
+  store.set((s) => ({ ...s, session: { ...s.session, setup: { ...s.session.setup, levelDbfsRms: -30 } } }));
   svc.onSessionOpened();
-  assert.equal(store.get().session.setup.levelDbfsRms, -45);
-  assert.deepEqual(store.get().ui.levelRestore, { from: -38 });
+  assert.equal(store.get().session.setup.levelDbfsRms, -35);
+  assert.equal(store.get().ui.levelRestore ?? null, null);
   assert.equal(a().governor.armed, false);
-  svc.restoreLevel();
-  assert.equal(store.get().session.setup.levelDbfsRms, -38);
-  assert.equal(a().playing, null, 'restore never plays');
+  assert.equal(a().playing, null);
 });
 
 test('device change disarms and stops', async () => {

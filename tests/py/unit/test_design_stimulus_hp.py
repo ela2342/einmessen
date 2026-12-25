@@ -97,7 +97,7 @@ class StimulusHp(unittest.TestCase):
     def test_derived_f6_not_below_valid(self):
         need()
         import test_design_topology as tt
-        p = c.params_for("EA0"); p["topology"] = tt.owner_topology("EA0")   # derived bands
+        p = c.params_for("EA0"); p["topology"] = tt.reference_topology("EA0")   # derived bands
         ms = v2(c.measurements("new"), {0: 450, 1: 450})                   # valid from 300 Hz > tops' f6 (~148 Hz)
         p["alignment"]["manual"] = {"drv-sub": {"delaySamples": -50, "polarity": 1}}   # 200 Hz XO band is empty (F-89)
         r = ed.design(ms, p, c.cal())

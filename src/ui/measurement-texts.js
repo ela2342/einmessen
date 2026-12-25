@@ -139,3 +139,14 @@ export function positionCheckText(code, v = {}) {
 /** Joint step (ladder): joint-nonlinear abort and the mic-headroom info (ux-spec v1.105). */
 export const jointNonlinearText = (driver, x) => `✕ Stopped: ${driver || 'a speaker'} didn't get louder as expected when all speakers played together (${Number.isFinite(x) ? num(Math.abs(x), 1) : '?'} dB off). Something shared, such as an amplifier, a limiter or a sagging power supply, may be compressing. Check it, then repeat the level check.`;
 export const micHeadroomText = (x) => `ⓘ All speakers were turned down by ${Number.isFinite(x) ? num(Math.abs(x), 1) : '?'} dB together, so the mic doesn't overload when they play at once; their balance stays the same.`;
+/** US-023 sent-pane tooltip addition when a protection HP applies (ux-spec v1.116): x computed from the stimulus itself. */
+export function sentHpNote(hpHz, xDb) {
+  if (!Number.isFinite(hpHz) || !Number.isFinite(xDb)) return null;
+  return `The bass below the protection high-pass (${Math.round(hpHz)} Hz) isn't sent, so this reads about ${num(Math.max(0, xDb), 1)} dB below the set level.`;
+}
+/** x for sentHpNote: the declared level minus the power sum of the stimulus bands (worker-engine stimulusBandSpectrum). */
+export function sentDeficitDb(spec) {
+  if (!spec || !spec.dbfs || !Number.isFinite(spec.levelDbfsRms)) return null;
+  let p = 0; for (const d of spec.dbfs) if (Number.isFinite(d)) p += 10 ** (d / 10);
+  return p > 0 ? spec.levelDbfsRms - 10 * Math.log10(p) : null;
+}

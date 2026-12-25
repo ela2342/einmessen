@@ -1,6 +1,7 @@
 // Session lifecycle: create/open/rename/delete, autosave, import/export (ux-spec §1.2, §0.6; architecture §6).
 // Saves are deferred while output plays (architecture §1 principle 8: nothing heavy on the main thread during output).
 
+import { LEVEL_DEFAULT } from './level.js';   // "Highest digital level" default (−35, AE)
 import { exportSession, importSession } from '../../store/index.js';
 import { setIn } from '../state/store.js';
 import { hhmm } from '../format.js';
@@ -54,7 +55,7 @@ export function makeSession(name, now = new Date(), { channels = [] } = {}) {
     setup: {
       adapterKind: 'webaudio', outputLabel: null, inputLabel: null, sampleRate: 48000,
       channels: channels.map((c) => ({ ...c })),
-      levelDbfsRms: -45, timingRefOut: channels.find((c) => c.kind === 'main')?.out ?? null, micCalId: null, micOrientation: 0, blocks: 3,
+      levelDbfsRms: LEVEL_DEFAULT, timingRefOut: channels.find((c) => c.kind === 'main')?.out ?? null, micCalId: null, micOrientation: 0, blocks: 3,
     },
     safety: null,
     roomNoise: null,

@@ -24,7 +24,7 @@ def need():
 
 class Alpha(unittest.TestCase):
     def test_raised_cosine_106_to_212(self):
-        bass = ed.preset("dj")["weighting"]["bass"]
+        bass = c.reference_preset("dj")["weighting"]["bass"]
         self.assertEqual(bass["transitionOct"], 1)
         self.assertFalse(bass["enabled"])                               # off by default (EA reproducibility)
         f = np.array([50.0, 150 / 2 ** 0.5, 150.0, 150 * 2 ** 0.5, 400.0])
@@ -191,11 +191,11 @@ class Synthetic(unittest.TestCase):
 
     def setUp(self):
         from einmessen_design.grid import make_grid
-        self.grid = make_grid(ed.preset("dj"), 48000)
+        self.grid = make_grid(c.reference_preset("dj"), 48000)
         rng = np.random.default_rng(3)
         n = len(self.grid.f)
         self.X = {(p, m): rng.normal(size=n) + 1j * rng.normal(size=n) for p in ("A", "B") for m in ("L", "R")}
-        self.widths = dmod.width_oct(self.grid.fl, ed.preset("dj")["smoothing"])
+        self.widths = dmod.width_oct(self.grid.fl, c.reference_preset("dj")["smoothing"])
 
     def test_makeup_unity_and_minus_6(self):
         from einmessen_design import predict

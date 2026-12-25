@@ -46,8 +46,9 @@ def from_legacy(params):
 
 
 class Plan:
-    def __init__(self, topo):
+    def __init__(self, topo, blackbox=False):
         self.topology = topo
+        self.blackbox = blackbox            # D-065 default: drivers synthesised per output, so takes match by output
         self.edges = {e["id"]: e for e in topo.get("edges", [])}
         self.drivers = list(topo["drivers"])
         self.by_id = {d["id"]: d for d in self.drivers}
@@ -94,6 +95,12 @@ class Plan:
         return "sub" if (lo is None or lo["kind"] == "protect-hp") and hi is not None and hi["kind"] == "crossover" else "main"
 
     def _components(self):
+        if not self.edges:
+            # D-065 (AE): without a speaker setup all outputs form ONE component (one L0, common makeup); F-82's
+            # level-outlier handles unrelated outputs. (1:1 routes would otherwise give one component per output.)
+            routed = [d["id"] for d in self.drivers if self.feeds[d["id"]]]
+            return [{"id": "c0", "drivers": routed,
+                     "inputs": [i["id"] for i in self.inputs if self.of_input[i["id"]]]}] if routed else []
         parent = {}
 
         def find(x):
@@ -166,14 +173,52 @@ def _fmt_xo(src, e):
     return out
 
 
-def resolve(params):
+def _has_legacy(params):
+    return bool(params.get("channels")) and "fcHz" in (params.get("crossover") or {})
+
+
+def bb_topology(outs, names=None):
+    """D-065 default (architecture §4.2): no speaker setup → every output is a black-box full-range channel: one input
+    and one driver per output (ids in-/drv-{out+1} as the UI's projection), open band edges (bands from the measured
+    −6 dB points, F-81c), routes 1:1, no edges (no crossover, no sub alignment, no protection, AP off)."""
+    outs = sorted(set(int(o) for o in outs))
+    names = names or {}
+    drv = [{"id": f"drv-{o + 1}", "name": names.get(o, f"Output {o + 1}"), "out": o, "way": "full",
+            "band": {"low": None, "high": None}, "trimDb": 0, "group": "outputs"} for o in outs]
+    inp = [{"id": f"in-{o + 1}", "name": names.get(o, f"Output {o + 1}"), "refDriver": f"drv-{o + 1}"} for o in outs]
+    return {"inputs": inp, "drivers": drv, "edges": [],
+            "routes": [{"input": f"in-{o + 1}", "driver": f"drv-{o + 1}", "gainDb": 0} for o in outs],
+            "timingRefDriver": f"drv-{outs[0] + 1}" if outs else None}
+
+
+def no_edges(topo):
+    return not topo.get("edges")
+
+
+def resolve(params, measurements=None):
     """Plan for params. With a topology, it is taken as given (architecture §11.2, amendment 1 revised): the UI's
     resolver has already written the variant's phases into the edges. Guards: 'phase-mismatch' if the variant's
-    crossover.phase / subHighpass.phase differ from the edges, 'legacy-xo-ignored' if its fc/order differ (edges win)."""
+    crossover.phase / subHighpass.phase differ from the edges, 'legacy-xo-ignored' if its fc/order differ (edges win).
+    Without a topology: stored legacy params (channels + crossover/HP fc) design as before; otherwise the D-065
+    default (one full-range channel per output) from params.channels, else the measurements' outputs."""
     topo = params.get("topology")
     if not topo:
-        plan = Plan(from_legacy(params))
-        plan.warnings = []
+        if params.get("channels") and _has_legacy(params):
+            plan = Plan(from_legacy(params))
+            plan.warnings, plan.legacy = [], True
+            return plan
+        if params.get("channels"):
+            outs = [c["out"] for c in params["channels"]]
+            names = {c["out"]: c.get("role") for c in params["channels"] if c.get("role")}
+        else:
+            outs = sorted({ch["out"] for m in (measurements or []) for ch in m["channels"]})
+            names = {}
+        if not outs:
+            raise ValueError("no outputs: neither a topology, channels nor measured outputs to design for")
+        plan = Plan(bb_topology(outs, names), blackbox=True)
+        plan.legacy = False
+        plan.warnings = ["full-range-default: no speaker setup: each output is corrected as one full-range channel "
+                         "for the room (no crossover, alignment or protection; D-065)"]
         return plan
     xo, hp = params.get("crossover") or {}, params.get("subHighpass") or {}
     warnings = []
@@ -188,7 +233,7 @@ def resolve(params):
             warnings.append(f"legacy-xo-ignored: edge {e['id']} uses {e['fcHz']} Hz / order {e['order']} from the "
                             f"topology; the variant's {', '.join(_fmt_xo(src, e))} is ignored")
     plan = Plan(topo)
-    plan.warnings = warnings
+    plan.warnings, plan.legacy = warnings, False
     return plan
 
 

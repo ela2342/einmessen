@@ -66,7 +66,9 @@ export function driversOf(design, session) {
   return (design.result?.filters || []).map((f) => {
     const ch = chans.find((c) => c.out === f.out) || chans.find((c) => c.role === f.role) || {};
     const kind = roleKind.get(f.role) || ch.kind || (f.role === 'Sub' ? 'sub' : 'main');
-    return { f, driverId: f.driver ?? String(f.out), driverName: ch.name || f.role, group: groupName(ch.group, kind), kind,
+    // architecture §11.2: names, never driver ids (D-065 black box: no topology → the session's channel / output name)
+    const outName = (session?.setup?.outputNames || {})[f.out] || (Number.isInteger(f.out) ? `Output ${f.out + 1}` : null);
+    return { f, driverId: f.driver ?? String(f.out), driverName: ch.name || (/^drv-/.test(String(f.role)) ? outName : f.role) || outName || String(f.role), group: groupName(ch.group, kind), kind,
       out: f.out, chainGainDb: ch.chainGainDb ?? null, trimDb: ch.trimDb ?? 0, role: f.driver && ch.role ? ch.role : f.role };
   });
 }
@@ -147,7 +149,7 @@ function feedsOf(design, drivers) {
   if (Array.isArray(summing)) {
     const norm = (i) => (typeof i === 'string' ? { input: i, gainDb: 0 } : i);
     const shared = new Map(summing.map((s) => [String(s.driverId ?? s.driver), { ...s, inputs: (s.inputs || []).map(norm) }]));
-    return new Map(drivers.map((d) => [d.driverId, shared.get(d.driverId) || { inputs: [{ input: d.role, gainDb: 0 }] }]));
+    return new Map(drivers.map((d) => [d.driverId, shared.get(d.driverId) || { inputs: [], own: true }]));   // black box: fed 1:1 by its own channel
   }
   const mains = drivers.filter((d) => d.kind === 'main').map((d) => d.role);
   return new Map(drivers.map((d) => [d.driverId, { inputs: d.kind === 'sub' ? mains.map((m) => ({ input: m, gainDb: 0 })) : [{ input: d.role, gainDb: 0 }] }]));
@@ -169,14 +171,16 @@ export function gainsStatement(design, session, { subFeed = null, files = null }
   const out = [];
   for (const d of drivers) {
     const ins = feeds.get(d.driverId)?.inputs || [];
-    const terms = ins.map((i) => (i.gainDb ? `${i.input} × 10^(${i.gainDb}/20)` : i.input)).join(' + ') || d.driverName;
+    const terms = ins.map((i) => (i.gainDb ? `${i.input} × 10^(${i.gainDb}/20)` : i.input)).join(' + ') || 'its own channel from your playback system';
     const n = ins.length;
     const e = { kind: 'routing', driverId: d.driverId, group: d.group, gainDb: n > 1 ? SUB_FEED[subFeed].factor(n) : 0,
       text: `Feed ${d.driverName} with ${n > 1 ? `the sum ${terms}` : terms}.${n > 1 ? ` If your playback system averages its ${n} inputs instead of summing, add +${(20 * Math.log10(n)).toFixed(2)} dB.` : ''}` };
     if (n > 1) e.subFeed = subFeed;
     out.push(e);
   }
-  if (r.makeupDb !== null && r.makeupDb !== undefined) {
+  if (r.makeupDb === null && (r.warnings || []).some((w) => String(w.code || w).startsWith('makeup-implausible'))) {   // F-87a
+    out.push({ kind: 'makeup', gainDb: null, text: 'Make-up gain: none proposed. The filters would lower the midrange by more than 12 dB; check the levels of the outputs before adding gain by hand.' });
+  } else if (r.makeupDb !== null && r.makeupDb !== undefined) {
     out.push({ kind: 'makeup', gainDb: r.makeupDb, text: 'Make-up gain proposal, the same for all drivers of this system (level change 500 Hz–2 kHz, rounded to 0.5 dB). Not applied in the files (cut only, D-002).' });
   }
   for (const d of drivers) {

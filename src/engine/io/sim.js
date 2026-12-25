@@ -577,7 +577,11 @@ export function createSimAdapter(opts = {}) {
           while (next < nFrames && Math.min(nFrames, next + CAPTURE_CHUNK_FRAMES) <= have) {
             const d = buf.slice(next, Math.min(nFrames, next + CAPTURE_CHUNK_FRAMES));
             const skip = dropAt !== null && pb0 && startFrame + next - pb0.startFrame <= dropAt && dropAt < startFrame + next - pb0.startFrame + d.length;
-            if (!skip) port.postMessage({ type: 'chunk', frame: startFrame + next, data: d }, [d.buffer]);
+            // test hook (live 2026-12-24): opts.replayQuantum — like the live audio thread, every chunk after the first
+            // re-delivers the previous 128-frame quantum first (same samples, same frame stamp)
+            const rq = opts.replayQuantum && next >= 128 ? 128 : 0;
+            const dd = rq ? buf.slice(next - rq, Math.min(nFrames, next + CAPTURE_CHUNK_FRAMES)) : d;
+            if (!skip) port.postMessage({ type: 'chunk', frame: startFrame + next - rq, data: dd }, [dd.buffer]);
             next += CAPTURE_CHUNK_FRAMES;
           }
           if (next >= nFrames) { resolve(); return; }

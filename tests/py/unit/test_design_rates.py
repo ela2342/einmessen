@@ -79,7 +79,7 @@ def room(fs):
 
 @functools.lru_cache(maxsize=None)
 def result(preset, fs):
-    p = ed.preset(preset)
+    p = c.reference_preset(preset)
     p["allowUncalibrated"] = True
     p["phaseCorrection"]["modelSource"] = "self"
     return ed.design(room(fs), p, None, internal=True)
@@ -89,7 +89,7 @@ def mag16(res):
     """1/6-oct power-smoothed filter magnitude on the 48 kHz FL, from the exact DTFT of the float32 taps sampled at
     ≈ 0.011 Hz (zero-padded FFT 2^22 / 2^23 at 96 kHz), so the box edges don't quantise differently per rate (the
     plain rfft grid, 0.168 vs 0.183 Hz, alone gives ≈ 0.11 dB on the steep 30 Hz slopes)."""
-    fl = make_grid(ed.preset("dj"), 48000).fl
+    fl = make_grid(c.reference_preset("dj"), 48000).fl
     out = {}
     for flt in res["filters"]:
         sr = flt["sampleRate"]
@@ -101,7 +101,7 @@ def mag16(res):
 
 class Grid(unittest.TestCase):
     def test_fft_size_and_grid_per_rate(self):
-        p = ed.preset("dj")
+        p = c.reference_preset("dj")
         self.assertEqual([fft_size(p, r) for r in RATES], [2 ** 18, 2 ** 18, 2 ** 19])
         for r in RATES:
             g = make_grid(p, r)
@@ -114,7 +114,7 @@ class Grid(unittest.TestCase):
     def test_tap_length_limit_every_rate(self):
         """F-93: pre + post ≤ 2.0 s → 88 200 / 96 000 / 192 000 taps."""
         for r in RATES:
-            p = ed.preset("dj"); p["allowUncalibrated"] = True; p["fir"]["postS"] = 1.6
+            p = c.reference_preset("dj"); p["allowUncalibrated"] = True; p["fir"]["postS"] = 1.6
             with self.assertRaisesRegex(ValueError, "F-93"):
                 ed.design(room(r), p, None)
 
@@ -124,7 +124,7 @@ class PerRate(unittest.TestCase):
         for preset in ("dj", "dj-lowlatency", "live"):
             for r in RATES:
                 res = result(preset, r)
-                fp = ed.preset(preset)["fir"]
+                fp = c.reference_preset(preset)["fir"]
                 flt = res["filters"][0]
                 self.assertEqual(flt["sampleRate"], r)
                 self.assertEqual(flt["lengthSamples"], round((fp["preS"] + fp["postS"]) * r))
@@ -167,7 +167,7 @@ class PerRate(unittest.TestCase):
 
     def test_mixed_rates_refused(self):
         with self.assertRaisesRegex(ValueError, "mixed sample rates"):
-            p = ed.preset("dj"); p["allowUncalibrated"] = True
+            p = c.reference_preset("dj"); p["allowUncalibrated"] = True
             ed.design(room(48000)[:2] + room(96000)[2:], p, None)
 
 

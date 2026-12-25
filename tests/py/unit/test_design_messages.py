@@ -40,14 +40,14 @@ class Messages(unittest.TestCase):
         return r
 
     def test_ap_validation_reasons(self):
-        self.design("self model new seat (slope-at-range-limit)", c.with_cal_params(ed.preset("dj")))
-        r = self.design("self model old seat (pass)", c.with_cal_params(ed.preset("dj")), list(c.measurements("old")))
+        self.design("self model new seat (slope-at-range-limit)", c.with_cal_params(c.reference_preset("dj")))
+        r = self.design("self model old seat (pass)", c.with_cal_params(c.reference_preset("dj")), list(c.measurements("old")))
         self.assertTrue(list(r["phaseCorrection"].values())[0]["validated"])
         ms = copy.deepcopy(self.ms)                                         # stimulus HP on the sub: data from 60 Hz
         for m in ms:
             for ch in m["channels"]:
                 ch["validFromHz"] = 60.0 if ch["role"] == "Sub" else 20.0
-        p = c.with_cal_params(ed.preset("dj")); p["correction"]["bandsHz"]["sub"] = [60, 250]
+        p = c.with_cal_params(c.reference_preset("dj")); p["correction"]["bandsHz"]["sub"] = [60, 250]
         p["level"]["bandsHz"]["sub"] = [64, 180]
         r = self.design("self model, sub with stimulus HP", p, ms)
         v = list(r["phaseCorrection"].values())[0]
@@ -58,20 +58,20 @@ class Messages(unittest.TestCase):
         for m in ms20:
             for ch in m["channels"]:
                 ch["validFromHz"] = 20.0
-        r = self.design("self model, default validFromHz", c.with_cal_params(ed.preset("dj")), ms20)
+        r = self.design("self model, default validFromHz", c.with_cal_params(c.reference_preset("dj")), ms20)
         self.assertNotEqual(list(r["phaseCorrection"].values())[0]["reason"], "stimulus-hp")
 
     def test_other_warnings(self):
         import test_design_topology as tt
         p = c.params_for("EA"); p["fir"]["preS"] = 0.3
         self.design("fir-truncation-large", p)
-        p = ed.preset("live"); p = c.with_cal_params(p); p["topology"] = tt.owner_topology("EA")
+        p = c.reference_preset("live"); p = c.with_cal_params(p); p["topology"] = tt.reference_topology("EA")
         p["crossover"] = dict(p["crossover"], fcHz=250); p["phaseCorrection"]["modelSource"] = "self"
         r = self.design("phase-mismatch + legacy-xo-ignored", p)
         self.assertTrue(any(w.startswith("legacy-xo-ignored") for w in r["warnings"]))
         p2 = copy.deepcopy(p); p2["subHighpass"] = {"phase": "zero"}       # variant without fc/order: no "None Hz"
         self.design("legacy-xo without fc", p2)
-        p = c.with_cal_params(ed.preset("dj")); p["weighting"]["bass"].update(enabled=True, positions={"MLP": 1, "P5": 1, "P6": 1})
+        p = c.with_cal_params(c.reference_preset("dj")); p["weighting"]["bass"].update(enabled=True, positions={"MLP": 1, "P5": 1, "P6": 1})
         self.design("rolloff-self-with-cluster", p)
         p = c.params_for("EA0"); p["alignment"]["manual"] = {"Sub": {"delaySamples": -50, "polarity": 1}}
         self.design("alignment-manual", p)

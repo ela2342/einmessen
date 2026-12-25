@@ -156,6 +156,18 @@ export function envelopeIssue(env, { fs, fadeFrames, startMaxDb, endFrame }) {
 }
 
 /** Multinoise program for a plan: exactly buildProgram()'s buffers (QE request a), with provenance. */
+/**
+ * BUG-092: the safety content of a (validated, frozen) topology as a canonical string — without the display-only fields
+ * (names of drivers / inputs / speakers, driver group) and without the driver trims (compared separately, increase-only).
+ */
+export function safetyContentKey(t) {
+  const strip = (o, keys) => { const c = { ...o }; for (const k of keys) delete c[k]; return c; };
+  return JSON.stringify({ ...t,
+    drivers: (t.drivers ?? []).map((d) => strip(d, ['name', 'group', 'trimDb'])),
+    inputs: (t.inputs ?? []).map((i) => strip(i, ['name'])),
+    speakers: (t.speakers ?? []).map((sp) => strip(sp, ['name'])) });
+}
+
 export function programFromPlan(plan) {
   const p = buildProgram(plan);
   const levelDbfsRms = {};
@@ -424,7 +436,7 @@ export class SafetyGovernor {
       this.#minHp = minHpMap(this.#topo, this.#identity());              // IC-2: the confirmations are judged for the output armed NOW
     } else {
       const next = this.#prepareTopology(topology);
-      if (this.armed && next.hash !== this.#topoHash) this.disarm('topology-changed');
+      if (this.armed && this.#topoChanged(next)) this.disarm('topology-changed');   // BUG-092: by safety content, not by bytes
       this.#applyTopology(next);
     }
     // AD ST-2: the opt-out lives only for THIS arming; every arm without it (re-arm, new device, after any disarm) is strict
@@ -462,6 +474,20 @@ export class SafetyGovernor {
   /** BB-1 (AD §92, D-065): is `out` a black-box output (no speaker description) → capped at BLACK_BOX_CAP_DBFS. */
   #blackBox(out) { return this.#minHp?.get(out)?.blackBox === true; }
   #applyTopology(next) { this.#topo = next?.topology ?? null; this.#topoHash = next?.hash ?? null; this.#minHp = next?.map ?? null; }
+  /**
+   * BUG-092 (live page flow 2026-12-24, AD OK): has the topology changed in a way that matters for safety? The content is
+   * compared without the display-only fields (driver / input / speaker names, driver group) and without the driver trims;
+   * a trim that only DECREASES (or stays) keeps the state — the ladder's end-of-run auto-apply lowers the trims inside a
+   * rebuilt black-box topology — while ANY trim increase counts as a change (a user edit can raise). Everything else
+   * (outputs, drivers, ways, edges, routes, protection and power data and their confirmations, the described marker) is
+   * compared exactly. No previous topology → changed.
+   */
+  #topoChanged(next) {
+    if (!this.#topo) return true;
+    if (safetyContentKey(next.topology) !== safetyContentKey(this.#topo)) return true;
+    const old = new Map((this.#topo.drivers ?? []).map((d) => [d.id, d.trimDb ?? 0]));
+    return (next.topology.drivers ?? []).some((d) => (d.trimDb ?? 0) > (old.get(d.id) ?? 0) + 1e-9);
+  }
   /** Adapters register their "something is playing" state (setTopology is refused while it is true). */
   bindActivity(fn) { if (typeof fn === 'function') this.#busy.add(fn); }
   /**
@@ -475,7 +501,8 @@ export class SafetyGovernor {
     const next = this.#prepareTopology(topology);
     const reason = riskIncrease(this.#minHp, next.map, this.#topo !== null);
     const changed = (next?.hash ?? null) !== this.#topoHash;
-    if (changed) this.#clearSequence('topology-changed');               // a sequence attestation ends with any topology change
+    // BUG-092: the sequence attestation ends with any SAFETY-relevant change (not with a rename, a regroup or a lowered trim)
+    if (changed && this.#topoChanged(next)) this.#clearSequence('topology-changed');
     if (changed && reason && this.armed) this.disarm(`topology-risk: ${reason}`);
     this.#applyTopology(next);
     if (changed) this.#emit({ type: 'topology', disarmed: !!(reason && changed), reason });
@@ -638,6 +665,18 @@ export class SafetyGovernor {
     const left = q.expiresAt - this.#clock();
     if (left <= 0) { this.#clearSequence('expired'); return null; }
     return Object.freeze({ source: q.source, at: q.at, expiresAt: q.expiresAt, outs: q.outs, remainingS: left / 1000 });
+  }
+  /**
+   * Live 2026-12-24 (team-lead hotfix 2): does the active sequence attestation cover a program on `outs` (valid, same
+   * device/identity, outs ⊆ its scope)? Read-only (the start itself still goes through check()); the ladder uses it to
+   * skip its silent wait before a program the owner's ONE attestation already covers (Main L → Main R → Sub → joint).
+   */
+  sequenceCovers(outs) {
+    const q = this.#att.sequence;
+    if (!q || !Array.isArray(outs) || !outs.length) return false;
+    if (this.#clock() > q.expiresAt) { this.#clearSequence('expired'); return false; }
+    if (q.deviceKey !== this.#armedKey || q.identity !== this.#armedIdentity) return false;
+    return outs.every((o) => q.outs.includes(o));
   }
   /** Ends a sequence attestation (any stop, failure, refusal, change): emits 'chain-attestation-cleared' { reason }. */
   #clearSequence(reason) {

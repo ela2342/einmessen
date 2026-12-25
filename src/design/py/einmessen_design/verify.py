@@ -141,7 +141,7 @@ def _prediction(measurements, params, filters, mic_cal, position_id, measurement
     m = _take(measurements, position_id, measurement_id, params)
     if m is None or m in ("unverified", "invalid"):
         return m
-    plan = topology.resolve(params)
+    plan = topology.resolve(params, measurements)
     cal = _resolve_cal(params, mic_cal)
     grid = make_grid(params, m["sampleRate"])
     cal_inv = None if cal is None else 10 ** (-spectra.cal_db_on(grid.f, cal) / 20)
@@ -157,7 +157,7 @@ def _prediction(measurements, params, filters, mic_cal, position_id, measurement
             raise ValueError(f"predict: filter {d} is at {flt.get('sampleRate')} Hz, the take at {grid.sr} Hz")
         y = np.asarray(flt["taps"], dtype=np.float32).astype(float)
         Hw[d] = np.fft.rfft(y, grid.n) * np.exp(2j * np.pi * grid.f * int(flt["preDelaySamples"]) / grid.sr)
-    legacy = not params.get("topology")
+    legacy = plan.legacy
     Z, keys = {}, {}
     for i in plan.inputs:
         terms = [(d, g) for d, g in plan.of_input[i["id"]] if d in Hw]
@@ -194,8 +194,8 @@ def predict_at(measurements, params, filters, mic_cal, position_id, measurement_
         pa = np.asarray(predicted_average, dtype=float)
         curve = {"magDb6": _f32(pa), "magDb3": _f32(_resmooth_log(pa, fl, 1 / 3))}
         # the spatial average is one curve (over positions × inputs); listed under every input key like 'position'
-        plan = topology.resolve(params)
-        legacy = not params.get("topology")
+        plan = topology.resolve(params, measurements)
+        legacy = plan.legacy
         keys = ["+".join(d for d, _ in plan.of_input[i["id"]]) if legacy else i["id"]
                 for i in plan.inputs if plan.of_input[i["id"]]]
         return {"schemaVersion": 1, "source": "average", "positionId": position_id, "measurementId": None,
@@ -269,7 +269,7 @@ def compare_verify(measurements, design, mic_cal, verify_measurement, position_i
     if pz in ("unverified", "invalid"):
         notes.append(_note("take-" + pz))
         pz = None
-    plan = topology.resolve(params)
+    plan = topology.resolve(params, measurements)
     cal = _resolve_cal(params, mic_cal)
     grid = pz["grid"] if pz else make_grid(params, vm["sampleRate"])
     if int(vm["sampleRate"]) != grid.sr:

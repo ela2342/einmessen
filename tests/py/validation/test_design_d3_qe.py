@@ -234,7 +234,7 @@ class LivePreset(unittest.TestCase):
     @staticmethod
     @functools.lru_cache(maxsize=None)
     def live():
-        p = R.select_cal(ed().preset("live"), 1.0)
+        p = R.select_cal(R.reference_preset("live"), 1.0)
         p["phaseCorrection"]["modelSource"] = "override"; p["phaseCorrection"]["modelOverride"] = R.rolloff(1.0)
         return ed().design(list(R.measurements("new")), p, R.cal()), p
 

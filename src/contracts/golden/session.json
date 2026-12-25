@@ -7,7 +7,7 @@
  "appVersion": "golden",
  "setup": {
   "adapterKind": "sim",
-  "outputLabel": "BlackHole 16ch (sim)",
+  "outputLabel": "Sim output (16 ch)",
   "inputLabel": "sim mic",
   "sampleRate": 48000,
   "channels": [
@@ -16,7 +16,7 @@
     "role": "L",
     "kind": "main",
     "name": "Left",
-    "group": "tops",
+    "group": "Mains",
     "chainGainDb": null,
     "trimDb": 0
    },
@@ -25,7 +25,7 @@
     "role": "R",
     "kind": "main",
     "name": "Right",
-    "group": "tops",
+    "group": "Mains",
     "chainGainDb": null,
     "trimDb": 0
    },

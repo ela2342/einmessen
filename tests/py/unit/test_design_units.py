@@ -98,7 +98,7 @@ class Presets(unittest.TestCase):
     def test_values_match_design_fir_constants(self):
         """presets.json dj/live = the constants of rew-api design_fir.py (EA / EA0 command lines)."""
         o = c.oracle_module(tag="pristine")
-        dj, live = ed.preset("dj"), ed.preset("dj-lowlatency")
+        dj, live = c.reference_preset("dj"), c.reference_preset("dj-lowlatency")   # the original = the owner rig
         self.assertEqual(dj["fft"]["n"], o.N)
         np.testing.assert_array_equal(c_fl(dj), o.FL)
         self.assertEqual(dj["crossover"]["fcHz"], o.XO_FC)
@@ -128,7 +128,7 @@ def c_fl(p):
 class Cal(unittest.TestCase):
     def test_parse_header_and_rows(self):
         more = "".join(f"{f}\t0.0\n" for f in (2000, 3000, 4000, 5000, 6000, 7000, 8000))
-        txt = '"Sens Factor =-1.378dB, SERNO: 7161942"\n10.0\t-5.0\n20.0, -1.0\n* comment\n1000 0.5 12.0\n' + more
+        txt = '"Sens Factor =-2.000dB, SERNO: 0000000"\n10.0\t-5.0\n20.0, -1.0\n* comment\n1000 0.5 12.0\n' + more
         cal = ed.parse_cal_text(txt)
         np.testing.assert_array_equal(cal["f"][:3], [10, 20, 1000])
         np.testing.assert_array_equal(cal["db"][:3], [-5, -1, 0.5])
@@ -155,7 +155,7 @@ class Cal(unittest.TestCase):
 
 class Blocks(unittest.TestCase):
     def setUp(self):
-        self.grid = make_grid(ed.preset("dj"), 48000)
+        self.grid = make_grid(c.reference_preset("dj"), 48000)
 
     def test_cut_only_never_boosts(self):
         rng = np.random.default_rng(1)
@@ -181,7 +181,7 @@ class Blocks(unittest.TestCase):
         self.assertLess(np.sum(h[n // 2:] ** 2) / np.sum(h ** 2), 1e-8)   # causal
 
     def test_shape(self):
-        t = ed.preset("dj")["target"]
+        t = c.reference_preset("dj")["target"]
         s = target.shape(np.array([20.0, 40.0, 69.282, 120.0, 200.0, 400.0]), t)
         np.testing.assert_allclose(s, [5, 5, 2.5, 0, 0, -1], atol=1e-3)
 
@@ -219,18 +219,18 @@ class Validation(unittest.TestCase):
     def test_errors(self):
         c.require(c.NEW_NPZ, c.CAL)
         ms, cal = list(c.measurements("new")), c.cal()
-        p = c.with_cal_params(ed.preset("dj")); p["measurementIds"] = ["nope"]
+        p = c.with_cal_params(c.reference_preset("dj")); p["measurementIds"] = ["nope"]
         with self.assertRaises(ValueError):
             ed.design(ms, p, cal)
-        p = c.with_cal_params(ed.preset("dj")); p["weighting"]["bass"]["enabled"] = True   # no cluster positions
+        p = c.with_cal_params(c.reference_preset("dj")); p["weighting"]["bass"]["enabled"] = True   # no cluster positions
         with self.assertRaises(ValueError):
             ed.design(ms, p, cal)
-        p = c.with_cal_params(ed.preset("dj")); p["phaseCorrection"]["modelSource"] = "override"
+        p = c.with_cal_params(c.reference_preset("dj")); p["phaseCorrection"]["modelSource"] = "override"
         with self.assertRaises(ValueError):
             ed.design(ms, p, cal)
         for path, val in ((("correction", "outsideBand"), "zero"), (("alignment", "positionWeights"), "weighted"),
                           (("phaseCorrection", "appliesTo"), "sub")):
-            p = c.with_cal_params(ed.preset("dj")); p[path[0]][path[1]] = val
+            p = c.with_cal_params(c.reference_preset("dj")); p[path[0]][path[1]] = val
             with self.assertRaises(ValueError, msg=path):
                 ed.design(ms, p, cal)
 
@@ -241,7 +241,7 @@ class Validation(unittest.TestCase):
         for name in ("dj", "dj-lowlatency", "live"):
             fp = ed.preset(name)["fir"]
             self.assertLessEqual(fp["preS"] + fp["postS"], 2.0, name)
-        p = c.with_cal_params(ed.preset("dj")); p["fir"]["postS"] = 1.6     # 0.5 + 1.6 = 2.1 s
+        p = c.with_cal_params(c.reference_preset("dj")); p["fir"]["postS"] = 1.6     # 0.5 + 1.6 = 2.1 s
         with self.assertRaisesRegex(ValueError, "F-93"):
             ed.design(ms, p, cal)
 
@@ -250,23 +250,23 @@ class Validation(unittest.TestCase):
         c.require(c.NEW_NPZ, c.CAL)
         ms, cal = list(c.measurements("new")), c.cal()
         with self.assertRaisesRegex(ValueError, "allowUncalibrated"):
-            ed.design(ms, ed.preset("dj"), cal)                       # micCalId null in the preset
-        p = ed.preset("dj"); p["micCalId"] = "other"
+            ed.design(ms, c.reference_preset("dj"), cal)                       # micCalId null in the preset
+        p = c.reference_preset("dj"); p["micCalId"] = "other"
         with self.assertRaisesRegex(ValueError, "does not match"):
             ed.design(ms, p, cal)
-        p = ed.preset("dj"); p["micCalId"] = c.CAL_ID
+        p = c.reference_preset("dj"); p["micCalId"] = c.CAL_ID
         with self.assertRaisesRegex(ValueError, "no calibration data"):
             ed.design(ms, p, None)
         bad = [dict(m) for m in ms]; bad[0]["cal"] = {"applied": True}
         with self.assertRaisesRegex(ValueError, "already calibrated"):
-            ed.design(bad, c.with_cal_params(ed.preset("dj")), cal)
+            ed.design(bad, c.with_cal_params(c.reference_preset("dj")), cal)
 
     def test_cal_plus_3db_moves_curves_by_exactly_minus_3db(self):
         """A21 hook (Python side): constant +3.000 dB cal → measured curve exactly −3.000 dB (±0.001) vs no cal."""
         c.require(c.NEW_NPZ)
         ms = list(c.measurements("new"))[:2]
-        p0 = c.with_cal_params(ed.preset("dj-lowlatency"), False)
-        p3 = ed.preset("dj-lowlatency"); p3["micCalId"] = "plus3"
+        p0 = c.with_cal_params(c.reference_preset("dj-lowlatency"), False)
+        p3 = c.reference_preset("dj-lowlatency"); p3["micCalId"] = "plus3"
         cal3 = {"id": "plus3", "f": np.geomspace(10.0, 30000.0, 12), "db": np.full(12, 3.0)}
         a0 = ed.analyse(ms, p0, None)
         a3 = ed.analyse(ms, p3, cal3)

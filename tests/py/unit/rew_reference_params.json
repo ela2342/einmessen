@@ -1,0 +1,64 @@
+{
+  "_comment": "Regression fixture matching the A8 REW recordings: the parameter set the rew-api reference FIRs (design/FIR_EA*_*.wav) were designed with; A8 bit-exactness needs exactly these values. Test data only, never referenced from src/ (checked in test_design_no_rig.py). Overlaid onto a preset.",
+  "channels": [
+    {
+      "out": 0,
+      "role": "L",
+      "kind": "main"
+    },
+    {
+      "out": 1,
+      "role": "R",
+      "kind": "main"
+    },
+    {
+      "out": 2,
+      "role": "Sub",
+      "kind": "sub"
+    }
+  ],
+  "crossover": {
+    "type": "lr",
+    "order": 4,
+    "fcHz": 200
+  },
+  "subHighpass": {
+    "fcHz": 22,
+    "order": 8
+  },
+  "correction": {
+    "bandsHz": {
+      "main": [
+        150,
+        12000
+      ],
+      "sub": [
+        30,
+        250
+      ]
+    }
+  },
+  "level": {
+    "bandsHz": {
+      "main": [
+        250,
+        10000
+      ],
+      "sub": [
+        32,
+        180
+      ]
+    }
+  },
+  "alignment": {
+    "bandHz": [
+      90,
+      400
+    ]
+  },
+  "phaseCorrection": {
+    "rolloffTopHz": 38,
+    "fitLoHz": 27,
+    "slopeDbPerOct": 40
+  }
+}

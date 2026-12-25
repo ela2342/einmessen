@@ -26,6 +26,7 @@ export class Watchdog {
     this.reset();
   }
   reset() {
+    this.activeUntilS = Infinity;                                        // hotfix 3: judged only while a program plays (+ tail)
     this.armed = false; this.expectedDbfs = null; this.env = null; this.holdC = null; this.relSuspended = false; this.head = 0; this.count = 0; this.winS = 0; this.winN = 0;
     this.ring.fill(0); this.ringN.fill(0);
     this.lastQuantumS = -Infinity; this.zeroSinceS = null; this.tripped = null;
@@ -59,6 +60,17 @@ export class Watchdog {
     if (d > (this.env.sigLowerDb ?? 0)) { this.env.sigLowerDb = d; this.env.sigMs0 ??= this.env.sigMs; this.env.sigMs = this.env.sigMs0 * Math.pow(10, -d / 10); }
     return this.env.sigLowerDb;
   }
+  /**
+   * Live hotfix 3 (2026-12-24, D-062, AD pre-criteria): the rules judge only while a program plays — from the gate's arm
+   * for it until its scheduled end + the fade + the max chain latency (the adapter passes that end; continuations extend
+   * it, nothing shortens it). After it, room noise in the idle mic (or while the ladder waits between programs) never
+   * trips: the window RMS is still computed (telemetry). Until the first call: judged (Infinity, fail-safe).
+   */
+  setActiveUntil(atS) {
+    if (!Number.isFinite(atS)) return;
+    this.activeUntilS = Number.isFinite(this.activeUntilS) ? Math.max(this.activeUntilS, atS) : atS;
+  }
+  isActive(nowS) { return nowS <= this.activeUntilS; }
   /** E-93 (AE v1.86–v1.90, AD MP-2/MP-3): tighten (a) peak and (b) RMS by db (0…15) for the session — only ever up; survives arm(). */
   setTightening(db) { if (Number.isFinite(db)) this.tightenDb = Math.max(this.tightenDb, Math.min(15, Math.max(0, db))); }
   hold(atS, db) {
@@ -112,6 +124,10 @@ export class Watchdog {
       const t = (this.head - this.count + this.ring.length) % this.ring.length;
       this.winS -= this.ring[t]; this.winN -= this.ringN[t]; this.count--;
     }
+    if (nowS > this.activeUntilS) {                                     // hotfix 3: idle → measure only, never trip
+      if (sumSq / n < SILENT_MS) { if (this.zeroSinceS === null) this.zeroSinceS = nowS - n / this.fs; } else this.zeroSinceS = null;
+      return null;
+    }
     if (peak >= PEAK_LIN * Math.pow(10, -this.tightenDb / 20)) return (this.tripped = 'mic-peak');
     if (sumSq / n < SILENT_MS) { if (this.zeroSinceS === null) this.zeroSinceS = nowS - n / this.fs; }   // quantum below −120 dBFS
     else this.zeroSinceS = null;
@@ -124,6 +140,7 @@ export class Watchdog {
   /** Time-based rules (d), also called when no quantum arrives. */
   poll(nowS) {
     if (!this.armed || this.tripped) return this.tripped;
+    if (nowS > this.activeUntilS) return null;                          // hotfix 3: idle → no time rule (d) either
     if (nowS - this.lastQuantumS > WATCHDOG_LOST_S) return (this.tripped = 'mic-lost');
     if (this.zeroSinceS !== null && nowS - this.zeroSinceS > WATCHDOG_LOST_S) return (this.tripped = 'mic-silent');
     return null;
