@@ -77,7 +77,9 @@ class CaptureProcessor extends AudioWorkletProcessor {
           try { old.port.postMessage({ type: 'gap', frame: currentFrame, reason: 'superseded' }); old.port.close(); } catch { /* consumer gone */ }
           this.meas.delete(k);
         }
-        this.meas.set(data.id ?? `anon-${++this.anon}`, new Stream(data.port, data.startFrame, data.endFrame));
+        const key = data.id ?? `anon-${++this.anon}`, prev = this.meas.get(key);
+        if (prev) { try { prev.port.postMessage({ type: 'gap', frame: currentFrame, reason: 'superseded' }); prev.port.close(); } catch { /* consumer gone */ } }   // AD §120: a reused id never leaks a port
+        this.meas.set(key, new Stream(data.port, data.startFrame, data.endFrame));
       }
       else if (data?.type === 'end' && data.role === 'live') { this.live?.flush(); this.live?.port.close(); this.live = null; }
       else if (data?.type === 'end') {                                   // CL-1: by id (an 'end' for one capture never ends another)

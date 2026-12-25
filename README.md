@@ -6,6 +6,15 @@ the end you download a set of filter files that a convolution engine (a DSP, a D
 
 The name is the German word audio engineers use for exactly this job: tuning a PA to a room before the show.
 
+![einmessen: filter variants with latency and pre-ringing, the per-channel correction and the predicted response](docs/images/einmessen-design.png)
+
+**Try it in your browser** (Chrome; nothing to install, and after the first visit it also works offline):
+
+- **[Simulated room](https://ela2342.github.io/einmessen/?audio=sim):** the whole workflow with a simulated room and
+  speakers, no hardware and no sound.
+- **[Real audio](https://ela2342.github.io/einmessen/?audio=live):** your audio interface and measurement microphone.
+  This plays test noise through your speakers, so read [Safety](#safety) first and set your amplifiers low.
+
 > **This is work in progress.** The whole workflow (measuring, combining several microphone positions, designing
 > filters, exporting them) runs end to end in a simulated room and on recorded reference measurements. Measuring live in
 > a real room is still being stabilised, and the [Status](#status) section says what is known to be wrong right now. If
@@ -193,8 +202,11 @@ update until you clear its cache. `tests/serve.py` has two extras for developmen
 serving, and it can write the page's diagnostic log to a file under `tests/live/out/` on your machine. The page works
 without either.
 
-The filter design downloads Pyodide the first time it runs. To work offline, put a Pyodide distribution in
-`vendor/pyodide/` (`src/design/tools/fetch-pyodide.sh` fetches one).
+The filter design needs Pyodide in `vendor/pyodide/`. For a local clone, fetch it once with
+`src/design/tools/fetch-pyodide.sh` (about 25 MB). It checks every file against the checksums committed in the
+repository, and after that nothing is loaded from the internet. einmessen never falls back to a CDN: without
+`vendor/pyodide/` the design step says so and names the script. The published site at ela2342.github.io has Pyodide
+built in.
 
 ---
 
@@ -244,9 +256,12 @@ The measurement engine works and has been checked in simulation and against refe
 with its variants and predictions, and the export, though the safety layer keeps being reviewed.
 
 Live measurement in a real room is the part being stabilised now. Known problems at the moment: the level search can
-stop working on the second speaker, and recording several positions can fail on real audio hardware. **SPL readings
-are about 9 dB too low** because of a wrong constant in how the microphone calibration file is read. A fix is in
-progress; until then, don't rely on einmessen's dB SPL figures without checking them against another meter.
+stop working on the second speaker, and recording several positions can fail on real audio hardware. SPL readings
+from a UMIK-1 calibration file now match REW: in a live side-by-side check the levels agreed within 0.1 dB. Two
+differences are still being fixed: dB(Z) reads about 6 dB low, and the meter falls more slowly than REW's after a sound
+stops.
+Other microphones and gain settings haven't been checked against a reference yet, so einmessen marks those readings as
+estimates.
 
 The live monitor (comparing the programme with what the microphone hears) works in the engine, and its screen is
 still being built, as are the overrides described under [Safety](#safety). Comparing one microphone against another,

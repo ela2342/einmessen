@@ -227,7 +227,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
         // the governor-checked level that was playing (never the UI's intent, BUG-047)
         const lvWd = ck && ck.playing ? Math.max(...ck.outs.map((o) => ck.levelDbfsRms[o]).filter(Number.isFinite)) : null;
         disarmedBy = `watchdog-${e.reason || '?'}`;   // the engine disarmed before emitting; the start buttons name the cause
-        stopAll('watchdog');
+        stopAll('watchdog');   // AD KS-1: the governor alone decides whether the attestation survives (synchronous: inside the stall event)
         store.set((s) => {
           let n = setIn(s, ['ui', 'banner'], { kind: 'error', text: watchdogText(e.reason, driver, Number.isFinite(lvWd) ? lvWd : null), code: `watchdog-tripped (${e.reason || '?'})` });
           return n;

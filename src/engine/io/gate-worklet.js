@@ -16,6 +16,7 @@ class GateProcessor extends AudioWorkletProcessor {
       else if (data?.type === 'expect') { try { this.core.expect(data.dbfs); } catch { this.core.trip('watchdog:bad-expectation'); } }
       else if (data?.type === 'expect-peak') this.core.expectPeak(data.peak);
       else if (data?.type === 'tighten') this.core.tighten(data.db);   // E-93 MP-2 (only up)
+      else if (data?.type === 'rms-abs-limit') this.core.rmsAbsLimit(data.dbfs);   // E-93 v1.111 BS-1 (only down)
       else if (data?.type === 'lower-signal') this.core.lowerSignalExpectation(data.db);   // E-94 PC-1 (tighten only)
       else if (data?.type === 'active-until') this.core.activeUntil(data.atS);   // hotfix 3: mic rules only while a program plays
       else if (data?.type === 'relative') this.core.suspendRelative(data.suspended === true);   // EE-1 (ladder programs only, adapter-gated)

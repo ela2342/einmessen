@@ -13,6 +13,7 @@ import { setDriverStyles, driverStyleMap } from './plot/styles.js';
 import { createAudioService, resolveAdapter } from './services/audio.js';
 import { createTelemetryPoster, createTelemetryService } from './services/telemetry.js';   // D-059
 import { APP_VERSION } from './version.js';
+import { registerServiceWorker } from './sw-register.js';
 import { TopBar, GUIDE_BUTTON_MAX_VH } from './components/topbar.js';
 import { StopButton } from './components/output.js';
 
@@ -195,6 +196,7 @@ async function boot() {
   const { adapter, source, error: engineError } = await resolveAdapter(audioParam === 'live' || audioParam === 'loopback' ? 'webaudio' : audioParam === 'sim' ? 'sim' : audioParam === 'mock' ? 'mock' : null,
     { speed: Number.isFinite(simSpeed) && simSpeed > 0 ? simSpeed : 1, room: q.get('room') || undefined, liveStream: 'audio' });   // sim: live stream on the audio clock (the dock and the live TF hear playback, US-007)
   services.audio.init(adapter, source);
+  registerServiceWorker();   // offline SW: only on the built GitHub Pages site (version.json "sw": true), never on serve.py
   // D-059 (AD §64): telemetry to the page's own test server only (tests/serve.py), off without it; observer only
   try {
     const poster = createTelemetryPoster({ location: window.location, fetch: window.fetch.bind(window),

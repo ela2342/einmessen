@@ -268,7 +268,7 @@ export function createWebAudioAdapter(opts = {}) {
             emit('error', { code: 'output-peak-tripped', peakDbfs: db(data.peak), allowedDbfs: db(data.limit), message: `output gate muted: the output reached ${db(data.peak).toFixed(1)} dBFS, allowed ${db(data.limit).toFixed(1)} dBFS (wrong audio graph?)` });
           } else if (String(data.reason).startsWith('watchdog:')) {
             const reason = data.reason.slice(9);
-            governor.disarm(`watchdog-${reason}`);                     // latched: the checklist must be completed again
+            governor.disarm(`watchdog-${reason}`);                     // latched (AD EF-1/KS-1: the governor keeps the attestation for checks-stalled)
             if (s) s.token = Object.freeze({ session: s.deviceKey, after: reason });   // every ladder handle is now stale
             adapter.stopAll();
             emit('error', { code: 'watchdog-tripped', reason, message: `acoustic watchdog tripped: ${reason} (E-14b)` });
@@ -351,6 +351,7 @@ export function createWebAudioAdapter(opts = {}) {
       // E-70e EE-1: a LADDER program (engine-issued step handle) starts with rule (c) suspended; the ladder re-enables it
       if (ladderStepInfo(ladder)) gate.port.postMessage({ type: 'relative', suspended: true });
       gate.port.postMessage({ type: 'tighten', db: governor.micTighteningDb ?? 0 });   // E-93 MP-2: the session's (a)/(b) tightening
+      if (Number.isFinite(governor.micRmsAbsLimitDbfs)) gate.port.postMessage({ type: 'rms-abs-limit', dbfs: governor.micRmsAbsLimitDbfs });   // BS-1
       const pub = scheduleChunk(program, t0, null, ladder);
       emit('state', 'playing');
       return pub;
@@ -530,7 +531,7 @@ export function createWebAudioAdapter(opts = {}) {
       return true;
     },
     stopAll() {
-      governor.clearChainAttestation('stop');                           // D-056: STOP resets every pending attestation
+      governor.clearChainAttestation('stop');                           // D-056: STOP resets every pending attestation (the governor keeps it on checks-stalled, EF-1)
       if (!s) return;
       s.gate.port.postMessage({ type: 'stop', reason: 'stopAll' });
       rampDown();
