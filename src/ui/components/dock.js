@@ -134,21 +134,24 @@ function SplBlock({ live, size, notes = [], gainDb = null, micGainDb = null }) {
       : `● ${bn.label}`;
   // BUG-127 / ux-spec v1.176: in the normal dock nothing is shown half. Elements marked data-yield are dropped (in DOM
   // order, from the first that doesn't fit whole) when they would cross the block's bottom edge; measured, not by size.
+  // BUG-095 profile (worker-live, CPU ×4): one write pass, one read pass, one write pass (a single layout, never one per
+  // child), only when something it depends on changed or the window was resized; no ResizeObserver on the block itself.
   useLayoutEffect(() => {
     const el = blockRef.current;
     if (!el) return undefined;
     const fit = () => {
       const items = [...el.querySelectorAll(':scope > [data-yield]')];
-      for (const it of items) it.style.display = '';
-      if (size !== 'normal') return;
-      const bottom = el.getBoundingClientRect().bottom - (parseFloat(getComputedStyle(el).paddingBottom) || 0);
-      let gone = false;
-      for (const it of items) { if (gone || it.getBoundingClientRect().bottom > bottom + 0.5) { it.style.display = 'none'; gone = true; } }
+      if (size !== 'normal') { for (const it of items) if (it.style.display) it.style.display = ''; return; }
+      for (const it of items) if (it.style.display) it.style.display = '';
+      const r = el.getBoundingClientRect(), bottom = r.bottom - (parseFloat(getComputedStyle(el).paddingBottom) || 0);
+      const cut = items.findIndex((it) => it.getBoundingClientRect().bottom > bottom + 0.5);   // reads only, after one layout
+      if (cut >= 0) for (let i = cut; i < items.length; i++) items[i].style.display = 'none';
     };
     fit();
-    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(fit) : null;
-    if (ro) ro.observe(el);
-    return () => { if (ro) ro.disconnect(); };
+    let t = 0;
+    const onResize = () => { clearTimeout(t); t = setTimeout(fit, 120); };
+    window.addEventListener('resize', onResize);
+    return () => { clearTimeout(t); window.removeEventListener('resize', onResize); };
   }, [size, notes.length, warnCodes.length, stale, din, menu, wNow, zWideOk]);
   // the unit line's tooltip carries the badge and the cal notes where they aren't shown (strip, normal dock; ux-spec v1.176)
   const unitTipValue = R.spl ? [R.badge.text, ...(size === 'max' ? [] : notes.map((n) => n.text))].join(' ') : (size === 'max' ? undefined : notes.map((n) => n.text).join(' ') || undefined);
