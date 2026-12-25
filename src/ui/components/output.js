@@ -8,6 +8,7 @@ import { chClass } from '../state/selectors.js';
 import { effective, LEVEL_MIN } from '../services/level.js';
 import { Button } from './ui.js';
 import { bandNow, bandLabel, bandOutsText } from '../services/ladder.js';
+import { MONITOR_TEXT } from '../services/monitor.js';   // US-024
 
 const SLIDER_MAX = -20;
 
@@ -45,6 +46,7 @@ export function OutputPanel() {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
   const now = useNow(!!a.playing || !!a.countdown);
+  const monitoring = useStore((s) => s.monitor && s.monitor.phase === 'running');
   useEffect(() => {
     if (!open) return undefined;
     const close = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
@@ -75,6 +77,11 @@ export function OutputPanel() {
       ${p ? html`<span class="bar" aria-hidden="true"><span style=${`width:${(100 * el / p.durationS).toFixed(1)}%`}></span></span>
       <span class="num clock">${clock(el)} / ${clock(p.durationS)}</span>` : null}
     </div>`;
+  }
+  // US-024 (§12.8): monitoring is its own state, never PLAYING; shown only when nothing plays (a program always wins)
+  if (monitoring && !a.countdown) {
+    return html`<div class="output-panel listening" data-testid="output-band" data-state="listening" data-tip="ctl.live-monitor" tabindex="0">
+      <span class="state">${MONITOR_TEXT.band}</span></div>`;
   }
   if (a.countdown) {
     const left = Math.max(0, Math.ceil((a.countdown.endsAt - now) / 1000));

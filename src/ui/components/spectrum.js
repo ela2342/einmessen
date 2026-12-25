@@ -61,7 +61,9 @@ export function SpectrumShow({ show, onChange }) {
  * US-023: the "Sent to the speakers" pane: the same renderer and axes as the mic, fed from the playing program's stimulus
  * spectrum shifted to the level playing now (adapter.outputLevelNow, polled at 10 Hz). Display only.
  */
-export function SentSpectrum({ testid = 'spectrum-sent' }) {
+export function SentSpectrum({ testid = 'spectrum-sent', programme = null, programmeLabel = null }) {
+  // US-024: programme() → the programme input's RTA ({ fHz, dbfs }) while the live monitor runs, else null (test signal)
+  const progRef = useRef(programme); progRef.current = programme;
   const ref = useRef(null);
   useEffect(() => {
     const canvas = ref.current;
@@ -73,6 +75,8 @@ export function SentSpectrum({ testid = 'spectrum-sent' }) {
       const k = checked && checked.playing ? JSON.stringify([checked.kind, checked.outs, checked.levelDbfsRms, checked.stimulusHpHz]) : null;
       if (k !== key) { key = k; per = k ? sentSpectraFor(checked, eng, { planFor: services.measure ? services.measure.planFor : null }) : null; }
       let now = null; try { now = a && a.adapter && a.adapter.raw && typeof a.adapter.raw.outputLevelNow === 'function' ? a.adapter.raw.outputLevelNow() : null; } catch { now = null; }
+      const pg = typeof progRef.current === 'function' ? progRef.current() : null;
+      if (pg) { r.setData(pg && pg.fHz && pg.dbfs ? { fHz: pg.fHz, dbfs: pg.dbfs } : null); return; }
       r.setData(per && now ? sentCurve(per, now) : null);
     };
     tick(); const t = setInterval(tick, 100); r.start();
@@ -80,6 +84,6 @@ export function SentSpectrum({ testid = 'spectrum-sent' }) {
     if (ro) ro.observe(canvas);
     return () => { clearInterval(t); if (ro) ro.disconnect(); r.destroy(); };
   }, []);
-  return html`<div class="sent-pane"><div class="pane-label small dim" data-tip="term.live-lane" data-tip-value=${SENT_TEXT.axis} tabindex="0">${SENT_TEXT.testSignal}</div>
-    <canvas ref=${ref} class="spectrum-colour" role="img" aria-label="Spectrum of the test signal sent to the speakers, in dBFS" data-tip="term.live-lane" tabindex="0" data-testid=${testid}></canvas></div>`;
+  return html`<div class="sent-pane"><div class="pane-label small dim" data-tip="term.live-lane" data-tip-value=${SENT_TEXT.axis} tabindex="0">${programme ? SENT_TEXT.programme(programmeLabel) : SENT_TEXT.testSignal}</div>
+    <canvas ref=${ref} class="spectrum-colour" role="img" aria-label=${programme ? "Spectrum of the programme input (what goes to the PA), in dBFS" : "Spectrum of the test signal sent to the speakers, in dBFS"} data-tip="term.live-lane" tabindex="0" data-testid=${testid}></canvas></div>`;
 }

@@ -7,6 +7,8 @@ export const SENT_TEXT = Object.freeze({
   testSignal: 'Sent to the speakers · test signal',
   nothing: 'Nothing is being sent right now.',
   axis: 'dBFS, the digital level sent to your interface',
+  // §12.7/§12.8 (US-024): in the live monitor the sent pane shows the programme input (what goes to the PA)
+  programme: (label) => `Sent to the PA · programme input${label ? ` ${label}` : ''}`,
 });
 
 const p10 = (db) => (Number.isFinite(db) ? 10 ** (db / 10) : 0);

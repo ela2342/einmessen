@@ -80,7 +80,7 @@ const PROGRAMME_ERROR_TEXT = {
  * §10.2.4 / §13.2: optional programme input = an input device + 1–2 channels (the mic device too, on other channels).
  * Analysis only: nothing of it plays. Opened only on a user action; the last choice is offered again on reopen.
  */
-function ProgrammeInput() {
+export function ProgrammeInput() {   // also in the US-024 live monitor
   const a = useStore((s) => s.audio);
   const saved = useStore((s) => s.session?.setup?.programmeInput || null);
   const ins = a.devices.inputs;

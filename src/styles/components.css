@@ -687,3 +687,13 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 .sent-pane, .heard-pane { flex: 1; min-height: 140px; display: flex; flex-direction: column; min-width: 0; width: 100%; }
 .live-lane:not(.both) > .sent-pane { height: 100%; }
 .pane-label { padding: 2px var(--sp-2); }
+
+/* US-024 §12.8: the live quality indicator (glyph + words; colour only as an extra) and the LISTENING band */
+.live-quality { display: flex; flex-direction: column; gap: 2px; }
+.live-quality .q-line { font-weight: 600; }
+.live-quality.readout { margin-left: auto; max-width: 40ch; }
+.live-quality.readout .q-line { font-size: var(--fs-mid, 1rem); }
+.live-quality.q-good .q-line { color: var(--ok, inherit); }
+.live-quality.q-off .q-line { color: var(--warn, inherit); }
+.live-quality.q-far-off .q-line { color: var(--err, inherit); }
+.output-panel.listening .state { font-weight: 600; }
