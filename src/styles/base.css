@@ -135,6 +135,11 @@ html, body { overflow-x: hidden; }
 .control-panel .btn.small { height: auto; min-height: 22px; padding-top: 2px; padding-bottom: 2px; }
 .control-panel .status { white-space: normal; max-width: 100%; }   /* status notes wrap in the narrow panel (one was cut off at 1024 px) */
 .control-panel .start-wrap { display: inline-flex; flex-wrap: wrap; max-width: 100%; }
+/* d0c5ed8 (1024 px): the Measure guidance card stacks text over the position diagram in the narrow panel
+   (side by side, the text ran one word per line); the diagram keeps its own size */
+.control-panel .guidance { flex-direction: column; align-items: stretch; }
+.control-panel .guidance-text { min-width: 0; }
+.control-panel .guidance svg { align-self: center; max-width: 100%; height: auto; }
 .control-panel .row { flex-wrap: wrap; min-width: 0; }
 .control-panel > .collapse-btn { pointer-events: auto; }
 /* §12.7 < 1024 px: the control panel is a right drawer over the stage */

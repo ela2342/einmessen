@@ -319,6 +319,9 @@ function useMeasureStart() {
 }
 
 /** ux-spec §10.2.6 (P1): the dashboard's labelled re-measure button; same rules as Measure, compact progress, result in Measure. */
+export const NO_POSITION_LABEL = 'Measure · choose a position first';   // ux-spec v1.152 (the ▶ comes from StartButton)
+export const NO_POSITION_WHY = 'Choose a position in the list, then measure it.';
+
 export function RemeasureButton() {
   const { session, meas, durS, p, chans, why, run } = useMeasureStart();
   if (!session.positions.length) return null;
@@ -326,7 +329,8 @@ export function RemeasureButton() {
   const err = p ? meas.errors[p.id] : null;
   // team-lead: "Re-measure" only for a position that already has a take; otherwise the same "Measure P{n}" as Measure's own start
   const measured = !!p && Object.values(store.get().measurements || {}).some((m) => m.positionId === p.id);
-  const label = html`${measured ? 'Re-measure' : 'Measure'} ${p ? p.id : '—'} · ${chans.map((c) => c.name).join(' ')} · <span class="num">${num(session.setup.levelDbfsRms, 0)}</span> dBFS · <span class="num">${durS !== null ? Math.round(durS) : '—'}</span> s`;
+  // team-lead (dashboard defect): with no position selected the button says what to do instead of "Measure — · …"
+  const label = !p ? NO_POSITION_LABEL : html`${measured ? 'Re-measure' : 'Measure'} ${p.id} · ${chans.map((c) => c.name).join(' ')} · <span class="num">${num(session.setup.levelDbfsRms, 0)}</span> dBFS · <span class="num">${durS !== null ? Math.round(durS) : '—'}</span> s`;
   const frac = meas.progress && meas.progress.totalS > 0 && Number.isFinite(meas.progress.elapsedS) ? Math.min(1, meas.progress.elapsedS / meas.progress.totalS) : null;
   return html`<div class="dash-remeasure panel-pad" data-testid="dash-remeasure" data-phase=${meas.phase}>
     ${running ? html`<div class="small" role="status"><span class="live-dot" aria-hidden="true">●</span> ${meas.phase === 'analysing' ? 'Analysing' : meas.phase === 'countdown' ? 'Starting' : 'Measuring'} ${p ? p.id : ''}
@@ -334,7 +338,7 @@ export function RemeasureButton() {
       ${frac !== null ? html`<div class="dash-progress" aria-hidden="true"><span style=${`width:${Math.round(frac * 100)}%`}></span></div>` : null}`
     : meas.phase === 'review' ? html`<div class="small">Result ${meas.pendingResult?.measurement?.positionId || ''} ready.
         <${Button} kind="primary small" tip="nav.measure" testid="dash-open-result" onClick=${() => { location.hash = '#/measure'; }}>Open the result in Measure</${Button}></div>`
-    : html`<${StartButton} kind="" label=${label} reason=${why} tip="ctl.measure-start" testid="dash-remeasure-start" chainOuts=${chans.map((c) => c.out)}
+    : html`<${StartButton} kind="" label=${label} reason=${!p ? NO_POSITION_WHY : why} tip="ctl.measure-start" testid="dash-remeasure-start" chainOuts=${chans.map((c) => c.out)}
         value=${durS !== null ? `Multi-noise on ${chans.map((c) => `ch ${c.out + 1}`).join(', ')}, ${num(session.setup.levelDbfsRms, 1)} dBFS RMS per channel, ${num(durS, 1)} s` : undefined} run=${run} />`}
     ${err && !running ? html`<${Msg} kind="error" text=${err.code === 'level-above-confirmed' ? levelAboveText(err) : err.code === 'refused' ? err.message : `Measurement ${p.id} failed: ${codeText(err.code, err)}`} />` : null}
   </div>`;

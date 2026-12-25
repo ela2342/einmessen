@@ -387,3 +387,40 @@ test('D-065 / BB-3: refusal texts, empty-run reason, migration notice wording', 
   const { svc } = await setup();
   assert.equal(svc.blockReason({ outs: [], kind: 'measure' }), NO_OUTPUTS_WHY);
 });
+
+test('d0c5ed8: the black-box migration banner follows the ENGINE verdict and goes away once every output is described', async () => {
+  const { createAudioService } = await import('../../../src/ui/services/audio.js');
+  const topo = { inputs: [], speakers: [], edges: [], routes: [], drivers: [0, 1, 2].map((o) => ({ id: `drv-${o + 1}`, out: o, way: 'full' })) };
+  const store = createStore({ ...initialState(), session: makeSession('t', undefined, { channels: LRSUB }) });
+  store.set((s) => ({ ...s, session: { ...s.session, setup: { ...s.session.setup, topology: topo } } }));
+  const svc = createAudioService({ store, toast: () => {} });
+  const m = createMockAdapter();
+  let black = new Set([0, 1, 2]);
+  m.governor.isBlackBoxOutput = (o) => black.has(o);
+  Object.defineProperty(m.governor, 'hasTopology', { get: () => true, configurable: true });
+  svc.init(m, 'mock');
+  await svc.listDevices();
+  await svc.open({ outputId: 'mock-bh16', inputId: 'mock-umik' });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(store.get().ui.banner?.code, 'black-box-migration');
+  black = new Set();                                                     // e.g. the protection HPs were confirmed
+  store.set((s) => ({ ...s, session: { ...s.session, setup: { ...s.session.setup, topology: { ...topo } } } }));
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(store.get().ui.banner, null, 'no banner once the engine counts every output as described');
+});
+
+test('d0c5ed8: no banner at all when the engine already counts every output as described', async () => {
+  const { createAudioService } = await import('../../../src/ui/services/audio.js');
+  const topo = { inputs: [], speakers: [], edges: [], routes: [], drivers: [0, 1, 2].map((o) => ({ id: `drv-${o + 1}`, out: o, way: 'full' })) };
+  const store = createStore({ ...initialState(), session: makeSession('t', undefined, { channels: LRSUB }) });
+  store.set((s) => ({ ...s, session: { ...s.session, setup: { ...s.session.setup, topology: topo } } }));
+  const svc = createAudioService({ store, toast: () => {} });
+  const m = createMockAdapter();
+  m.governor.isBlackBoxOutput = () => false;
+  Object.defineProperty(m.governor, 'hasTopology', { get: () => true, configurable: true });
+  svc.init(m, 'mock');
+  await svc.listDevices();
+  await svc.open({ outputId: 'mock-bh16', inputId: 'mock-umik' });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.notEqual(store.get().ui.banner?.code, 'black-box-migration');
+});

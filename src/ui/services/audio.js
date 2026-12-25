@@ -295,6 +295,13 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     if (!s) return [];
     const topo = effectiveTopology(s);
     if (!topo) return [];
+    // team-lead (d0c5ed8 screenshots): the SAME rule as the engine. With an open audio session the governor's own verdict
+    // (isBlackBoxOutput, judged against the open output identity) decides; the contracts rule is only the fallback.
+    const g = adapter && adapter.governor;
+    if (g && typeof g.isBlackBoxOutput === 'function' && get().audio.status === 'open' && g.hasTopology) {   // without its topology the governor has no verdict yet
+      const outs = [...new Set((topo.drivers || []).map((d) => d.out))];
+      try { const v = outs.map((o) => [o, g.isBlackBoxOutput(o)]); if (v.every(([, b]) => b === true || b === false)) return v.filter(([, b]) => b).map(([o]) => o); } catch { /* fall back below */ }
+    }
     let id = null; try { id = adapter && adapter.outputIdentity ? adapter.outputIdentity() : null; } catch { id = null; }
     let d = {}; try { d = topologyDescribed(topo, id); } catch { d = {}; }
     return Object.entries(d).filter(([, v]) => !v).map(([o]) => Number(o));
@@ -554,7 +561,11 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
    */
   function blackBoxNotice() {
     const s = get().session;
-    if (!s || get().audio.status !== 'open' || (get().ui.bbNotified || {})[s.id]) return;
+    if (!s || get().audio.status !== 'open') return;
+    // a shown migration banner goes away as soon as the engine counts every output as described
+    const shown = get().ui.banner && get().ui.banner.code === 'black-box-migration';
+    if (shown && !undescribedOuts().length) store.set((st) => setIn(st, ['ui', 'banner'], null));
+    if ((get().ui.bbNotified || {})[s.id]) return;
     // only sessions that carry a speaker setup from before D-065 (a new session is a black box by design: no notice)
     const und = s.setup && s.setup.topology && !s.setup.topology.described ? undescribedOuts() : [];
     store.set((st) => setIn(st, ['ui', 'bbNotified'], { ...(st.ui.bbNotified || {}), [s.id]: true }));
@@ -708,6 +719,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
       return;
     }
     setAudio((a) => ({ ...a, governor: { ...a.governor, topoTick: (a.governor.topoTick || 0) + 1 } }));   // BUG-031: ladder chip re-checks
+    if (get().ui.banner && get().ui.banner.code === 'black-box-migration') blackBoxNotice();   // re-judged with the engine's new verdict
     if (r && r.disarmed) {
       store.set((st) => setIn(st, ['ui', 'banner'], { kind: 'warn', text: `Speakers & routing changed (${r.reason}): run the safety check again before any sound.` }));
       setAudio((a) => ({ ...a, armError: null }));
@@ -715,6 +727,15 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     syncGovernor();
   }
   store.subscribe((st) => { if (st.session && st.audio.status === 'open') syncTopology(); });
+  // team-lead (d0c5ed8): the migration banner is re-judged whenever the speaker setup changes (e.g. the protection HPs
+  // were confirmed after the banner appeared), so it never outlives its reason
+  let lastBbTopo = null;
+  store.subscribe((st) => {
+    const t = st.session && st.session.setup ? st.session.setup.topology : null;
+    if (t === lastBbTopo) return;
+    lastBbTopo = t;
+    if (st.ui.banner && st.ui.banner.code === 'black-box-migration') Promise.resolve().then(blackBoxNotice);
+  });
 
   // hidden tab, page hide, unload: stop (architecture §3.1, AD A-14)
   if (typeof document !== 'undefined') {
