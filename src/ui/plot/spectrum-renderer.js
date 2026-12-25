@@ -162,6 +162,7 @@ export function createSpectrumRenderer(opts = {}) {
   const LEFT = 30, BOTTOM = 14;
   let ctx = null, cw = 0, ch = 0, pw = 0, ph = 0, pix = null, target = null, shown = null, peak = null, auto = createAutoRange();
   let data = null, dirty = true, running = false, handle = null, last = 0, frames = 0, fpsT0 = 0, fpsN = 0, fps = 0;
+  let labelOffsetDb = 0, unitText = labels.unit || '';   // owner 2026-12-24: ≈ dB SPL axis = dBFS + the cal's SPL offset (labels only)
 
   const xOf = (f) => LEFT + ((Math.log10(f) - logLo) / (logHi - logLo)) * pw;
   function layout() {
@@ -195,10 +196,10 @@ export function createSpectrumRenderer(opts = {}) {
     ctx.fillStyle = labelColor; ctx.font = '8px monospace'; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
     for (let d = Math.ceil(lo / 12) * 12; d <= hi; d += 12) {   // kept inside the canvas; none on top of the unit tag below
       const y = yOf(d, lo, hi);
-      if (labels.unit && y > ph - 8) continue;
-      ctx.fillText(dbText(d), LEFT - 3, Math.max(5, y));
+      if (unitText && y > ph - 8) continue;
+      ctx.fillText(dbText(d + labelOffsetDb), LEFT - 3, Math.max(5, y));
     }
-    if (labels.unit) { ctx.textBaseline = 'top'; ctx.fillText(labels.unit, LEFT - 3, ph + 2); }
+    if (unitText) { ctx.textBaseline = 'top'; ctx.fillText(unitText, LEFT - 3, ph + 2); }
     ctx.textBaseline = 'top';
     // ux-spec §4.1: the frequency unit once, at the right end (the last label there is right-aligned with it: "20k Hz")
     const inRange = FREQ_LABELS.filter(([f]) => f >= fLo && f <= fHi), lastI = inRange.length - 1;
@@ -261,6 +262,8 @@ export function createSpectrumRenderer(opts = {}) {
   return {
     /** the latest live RTA event ({ fHz, dbfs }) or null (no signal). Cheap: resampled on the next frame. */
     setData(ev) { data = ev && ev.fHz && ev.dbfs ? ev : null; dirty = true; },
+    /** Axis labels in another unit: value = dBFS + offset (display only; the curve and its colours don't change). */
+    setAxis(offsetDb, unit) { labelOffsetDb = Number.isFinite(offsetDb) ? offsetDb : 0; unitText = unit || labels.unit || ''; },
     start() { if (running || !canvas) return; running = true; last = 0; fpsT0 = now(); fpsN = 0; handle = raf(loop); },
     stop() { running = false; if (handle !== null) { try { caf(handle); } catch { /* gone */ } handle = null; } },
     resetPeaks() { if (peak) peak.reset(); },

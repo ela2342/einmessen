@@ -10,6 +10,7 @@ import { THIRDS } from '../interim.js';
 import { AMBIENT_MAX_AGE_MS } from './programme.js';
 import { LiveTf, TF_HOP_S } from './tf.js';
 import { ProgrammeDiff } from './programme.js';
+import { ProgrammeTf } from './progtf.js';
 
 export const LIVE_MAX_RATE_HZ = 20;
 export const LIVE_LAYERS = Object.freeze(['slm', 'rta', 'programme-rta', 'programme-slm', 'programme-diff', 'tf']);
@@ -30,9 +31,18 @@ export class LiveCore {
   }
 
   subscribe(id, o) {
+    if (o?.layer === 'tf' && o.reference === 'programme-input') {
+      // US-024 (E-96): the programme as the reference; fed by the linked ProgrammeCore (link()); plays nothing
+      const inst = new ProgrammeTf({ fs: this.fs, averagingTauS: o.averagingTauS, smoothing: o.smoothing, tapPoint: o.tapPoint, compare: o.compare ?? null,
+        sameDevice: this.programme ? !!this.programme.sharedWithMic : true, ambient: () => this.ambientThirdsRaw() });
+      if (this.micCal) inst.setMicCal(this.micCal);
+      this.subs.set(id, { layer: 'tf', programme: true, inst, lastEmit: -Infinity, lastWall: -Infinity });
+      this.programme?.progTfs.add(inst);
+      return;
+    }
     if (o?.layer === 'tf') {
-      // US-007 (architecture §14): reference 'stimulus' only in v1; 'programme-input' (E-55…E-57) is specified, not built
-      if (o.reference !== 'stimulus') throw Object.assign(new Error("tf: only reference 'stimulus' in v1 (programme-input comes later, D-036)"), { code: 'layer-unavailable' });
+      // US-007 (architecture §14): reference 'stimulus' (E-50…E-54a) or 'programme-input' (above)
+      if (o.reference !== 'stimulus') throw Object.assign(new Error(`tf: unknown reference '${o.reference}' ('stimulus' or 'programme-input')`), { code: 'layer-unavailable' });
       const inst = new LiveTf({ fs: this.fs, stimulus: o.stimulus, averaging: o.averaging, smoothing: o.smoothing, etc: o.etc, delayMs: o.delayMs ?? null });
       this.subs.set(id, { layer: 'tf', inst, lastEmit: -Infinity, lastWall: -Infinity });
       return;
@@ -49,8 +59,21 @@ export class LiveCore {
   }
   /** Link the programme core (§13.2) so programme-diff subscriptions get the programme side; null unlinks. */
   link(programme) {
+    if (this.programme && this.programme !== programme) for (const s of this.subs.values()) if (s.programme) { this.programme.progTfs.delete(s.inst); s.inst.programmeClosed(); }
     this.programme = programme;
-    if (programme) for (const s of this.subs.values()) if (s.layer === 'programme-diff') programme.diffs.add(s.inst);
+    if (programme) for (const s of this.subs.values()) {
+      if (s.layer === 'programme-diff') programme.diffs.add(s.inst);
+      if (s.programme) { s.inst.sameDevice = !!programme.sharedWithMic; programme.progTfs.add(s.inst); }
+    }
+  }
+  /** US-024: the held room noise on 1/3 octaves, RAW dBFS (no mic cal, Z), for the E-96 room gate; null if none/stale. */
+  ambientThirdsRaw() {
+    if (!this.ambient || this.ambientStatus() !== 'ok') return null;
+    if (!this.ambientRawThirds || this.ambientRawThirds.src !== this.ambient) {
+      const r = new Rta({ fs: this.fs, bands: 3, weighting: 'Z', averaging: 'inf' });
+      this.ambientRawThirds = { src: this.ambient, fHz: Float64Array.from(r.fc), dbfs: Float64Array.from(r.bandsFromSpectra(this.ambient.PL, this.ambient.PH), (v) => (v > 0 ? 10 * Math.log10(v) : -Infinity)) };
+    }
+    return this.ambientRawThirds;
   }
   /**
    * BUG-044 (architecture §13.2): room noise as an averaged RAW per-bin power spectrum (both RTA FFT sizes), held in this
@@ -100,7 +123,11 @@ export class LiveCore {
     if (s?.layer === 'programme-diff' && o && 'ambient' in o) s.inst.setAmbient(o.ambient);
   }
   subscribeMeter(id, { layer, bands = 3, weighting, timeWeighting = 'F', averaging = 'F', peakHold = false }) {
-    if (layer === 'slm') this.subs.set(id, { layer, inst: new SoundLevelMeter({ fs: this.fs, weighting: weighting ?? 'A', timeWeighting }), lastEmit: -Infinity });
+    if (layer === 'slm') {
+      const inst = new SoundLevelMeter({ fs: this.fs, weighting: weighting ?? 'A', timeWeighting });
+      if (this.micCal) inst.setMicCal(this.micCal);                        // E-61a: the cal shape before the weighting
+      this.subs.set(id, { layer, inst, lastEmit: -Infinity });
+    }
     else if (layer === 'rta') {
       const inst = new Rta({ fs: this.fs, bands, weighting: weighting ?? 'Z', averaging, peakHold });
       if (this.micCal) inst.setMicCal(this.micCal);
@@ -109,7 +136,12 @@ export class LiveCore {
     else if (PROGRAMME_LAYERS.includes(layer)) throw Object.assign(new Error('programme layers run on the programme core (open a programme input, §13.2)'), { code: 'layer-unavailable' });
     else throw Object.assign(new Error(`unknown layer ${layer}`), { code: 'layer-unknown' });
   }
-  unsubscribe(id) { const s = this.subs.get(id); if (s?.layer === 'programme-diff') this.programme?.diffs.delete(s.inst); this.subs.delete(id); }
+  unsubscribe(id) {
+    const s = this.subs.get(id);
+    if (s?.layer === 'programme-diff') this.programme?.diffs.delete(s.inst);
+    if (s?.programme) this.programme?.progTfs.delete(s.inst);
+    this.subs.delete(id);
+  }
   reset(layer) { for (const s of this.subs.values()) if (!layer || s.layer === layer) (s.layer === 'tf' ? s.inst.resetAveraging() : s.inst.reset()); }
   /**
    * Mic cal: the RTA applies it per bin before banding (calibrated: true, micCalSha). The SLM ignores the cal curve shape
@@ -118,7 +150,8 @@ export class LiveCore {
   setMicCal(micCal, input = null) {
     this.micCal = micCal ?? null; this.ambientCache = new Map();         // ambient bands re-formed with the new cal
     this.spl = splCalibration(this.micCal, { input }); this.splOffsetDb = this.spl.offsetDb;
-    for (const s of this.subs.values()) if (s.layer === 'rta' || s.layer === 'programme-diff') s.inst.setMicCal(this.micCal);
+    for (const s of this.subs.values()) if (s.layer === 'rta' || s.layer === 'programme-diff' || s.layer === 'slm') s.inst.setMicCal(this.micCal);   // E-61a: the SLM too
+    for (const s of this.subs.values()) if (s.programme) s.inst.setMicCal(this.micCal);   // US-024 programme-input TF (display + quality in the cal'd domain)
   }
 
   /** Feed one chunk { frame, data }. Gaps (missed chunks, worker behind) are counted, never filled. */
@@ -127,7 +160,7 @@ export class LiveCore {
       if (frame > this.nextFrame) this.dropped += frame - this.nextFrame;
       else return;                                                      // overlap/old chunk: ignore
     }
-    for (const s of this.subs.values()) if (s.layer === 'tf') s.inst.push(frame, data);   // own ring, own gap handling
+    for (const s of this.subs.values()) if (s.layer === 'tf') (s.programme ? s.inst.pushMic(frame, data) : s.inst.push(frame, data));   // own ring, own gap handling
     this.nextFrame = frame + data.length;
     const R = this.ring, N = R.length;
     for (let i = 0; i < data.length; i++) { R[this.head] = data[i]; this.head = (this.head + 1) % N; }
@@ -163,7 +196,7 @@ export class LiveCore {
       if (s.layer === 'tf') {
         // ≤ 10 Hz in audio time, and never faster than 10 Hz on the wall clock (the sim streams faster than real time)
         const w = wallNow();
-        if (tS - s.lastEmit >= TF_HOP_S - 1e-9 && w - s.lastWall >= 1000 / TF_MAX_RATE_HZ) { s.lastEmit = tS; s.lastWall = w; this.emit(id, { ...s.inst.read(), at: tS, dropped: this.dropped }); }
+        if (tS - s.lastEmit >= TF_HOP_S - 1e-9 && w - s.lastWall >= 1000 / TF_MAX_RATE_HZ) { s.lastEmit = tS; s.lastWall = w; this.emit(id, { ...s.inst.read(s.programme ? tS : undefined), at: tS, dropped: this.dropped }); }
         continue;
       }
       if (s.layer === 'rta') {

@@ -51,6 +51,8 @@ class Contracts(unittest.TestCase):
             p = ed.preset(name)
             for k in ("measurementIds", "micCalId"):            # the only per-design fields
                 g.pop(k); p.pop(k)
+            self.assertEqual(g.pop("name"), f"example-{name}")   # BUG-079: a neutral example name (architecture §19)
+            p.pop("name")
             self.assertEqual(g, p, name)
 
     def test_mic_cal_parses_identically(self):
@@ -114,7 +116,10 @@ class PredictContracts(unittest.TestCase):
     def test_position(self):
         g, m = load("predict-result-position.json"), self.mine("P3")
         self.check(g, m)
-        self.assertEqual(sorted(g["drivers"]), sorted(m["drivers"]))
+        # shape, not ids: the golden uses the neutral example topology (drv-1/2/3, BUG-079), mine the A8 reference one
+        self.assertEqual(len(g["drivers"]), len(m["drivers"]))
+        for gd, md in zip(g["drivers"].values(), m["drivers"].values()):
+            self.assertEqual(sorted(gd), sorted(md))
         self.assertIsInstance(m["timing"], dict)
 
     def test_average(self):

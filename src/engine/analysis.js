@@ -532,7 +532,9 @@ export function analyse(recording, plan, opts = {}) {
         const sl = estimateDrift(Ys, plan, stim, M, kLo, kHi, L, tCentres, validity, false).slip;
         if (sl?.slip) throw slipError(sl);
         if (sl?.unreliable) { if (!warnings.includes('slip-detection-unreliable')) warnings.push('slip-detection-unreliable'); unverified.add('slip-detection-unreliable:E-26'); }
-        const ps = pairSlip(Ys, M, { re: stim[0].Xre, im: stim[0].Xim }, kLo, kHi, L);
+        // BUG-082 sibling (rehearsal 2026-12-24, AE v1.94 drift-band rule): the pair lags are whitened by 1/|X_0|², so the
+        // band starts at channel 0's E-03b valid band (≥ hpHz / 1.5) — below it its stop band amplifies the noise
+        const ps = pairSlip(Ys, M, { re: stim[0].Xre, im: stim[0].Xim }, driftKLo(plan.channels[0], kLo, L, fs), kHi, L);
         if (ps.unreliable) { if (!warnings.includes('slip-detection-unreliable')) warnings.push('slip-detection-unreliable'); unverified.add('slip-detection-unreliable:E-26b'); }
         // E-26b v1.33 (iii): with a reliable E-26, the pair verdict must overlap E-26's best-step range, else no verdict
         if (ps.slip && sl && !sl.unreliable && sl.bracket) {
@@ -769,11 +771,22 @@ function peakDrift(Ys, ch, X, M, kLo, kHi, L, tCentres) {
   return { lags, eps: fit.b, a: fit.a, rho: fit.rms, residuals: fit.residuals, peakFraction: peakFraction(peakDbs) };
 }
 
-function estimateDrift(Ys, plan, stim, M, kLo, kHi, L, tCentres, validity, cancel = false, mode = 'segments') {
+/**
+ * Lowest drift bin for channel ch (BUG, rehearsal 2026-12-24): with a protection high-pass the stimulus X_c is ~ −50 dB
+ * or less in the stop band (LR4, 100 Hz → −56 dB at 20 Hz), and the 1/|X_c|² weighting of the drift correlation turns the
+ * ambient noise there into the dominant term: the correlation peak drops below 15 dB and no channel is drift-valid.
+ * Restrict the drift band to the E-03b valid band (≥ hpHz / 1.5, LR4 ≈ −16 dB there), like the quality band.
+ */
+function driftKLo(ch, kLo, L, fs) {
+  return ch.stimulusHpHz ? Math.max(kLo, Math.ceil(ch.stimulusHpHz / 1.5 * L / fs)) : kLo;
+}
+
+function estimateDrift(Ys, plan, stim, M, kLo0, kHi, L, tCentres, validity, cancel = false, mode = 'segments') {
   const B = plan.blocks;
-  const perCh = mode === 'segments' && cancel && plan.channels.length > 1 ? cancelCrosstalk(Ys, plan, M, kLo, kHi, L) : null;
+  const perCh = mode === 'segments' && cancel && plan.channels.length > 1 ? cancelCrosstalk(Ys, plan, M, kLo0, kHi, L) : null;
   const perChannel = plan.channels.map((ch, c) => {
     const X = { re: stim[c].Xre, im: stim[c].Xim };
+    const kLo = driftKLo(ch, kLo0, L, plan.sampleRate);
     if (mode === 'blocks') return blockDrift(Ys, ch, X, M, B, kLo, kHi, L, tCentres);
     if (mode === 'peaks') return peakDrift(Ys, ch, X, M, kLo, kHi, L, tCentres);
     return channelDrift(perCh ? perCh[c] : Ys, ch, X, M, kLo, kHi, L, tCentres);

@@ -16,7 +16,7 @@ US-001 to US-005 were selected by the owner (D-010).
 
 **Acceptance criteria:**
 - [ ] Stimulus generation for 1-4 channels: periodic pink noise, L=65536, own seed/random phases per channel, Hadamard sign pattern with row 0 unused (M=4 segments, rows {1,2,3}, for 1-3 channels; M=8, rows {1,2,4,7}, for 4 channels; D-017), each segment = 2 periods (cyclic prefix); stimulus band 16 Hz-21 kHz, valid analysis band 20 Hz-20 kHz (D-015) (built, verification open: 1-3 ch verified (tests/sim/stimulus-provenance, engine-acceptance S1-S3, S5a, S16); 4-ch M=8 only worker-tested)
-- [ ] Setup-agnostic (D-032): output/input device chosen explicitly by the user (never a silent fallback), any channel map; the owner setup (BlackHole 16ch, channels 1-3) is only the test/automation profile (built, verification open: label/channel-count refusals verified (safety-attacks D-026); no-fallback on a real device needs T4-W)
+- [ ] Setup-agnostic (D-032): output/input device chosen explicitly by the user (never a silent fallback), any channel map; the owner setup (a virtual output device, channels 1-3) is only the test/automation profile (built, verification open: label/channel-count refusals verified (safety-attacks D-026); no-fallback on a real device needs T4-W)
 - [ ] Device sample rate 44.1/48/96 kHz (D-035): stimulus length, timings and windows defined in seconds and valid per rate; tests per rate (built, verification open: engine worker tests only; sim kernel verified at 44.1/96 (lib-harness S17)) (note: BUG-055 partially fixed: the adapter opens the device at its own rate; only the strict profile limits it to 48 kHz for now; 44.1/96 kHz need a live check, and 96 kHz also needs the one-period RMS window, still to be built)
 - [ ] Capture via AudioWorklet with frame-accurate alignment to the playback start (built, verification open: needs T4-W (blocked by D-044))
 - [x] Two-pass drift correction (lag fit, then Kaiser sinc resampling, 32 taps, D-015) (verified: tests/sim/engine-acceptance S3, Q-SENS)
@@ -50,7 +50,7 @@ Owner requirements (verbatim): "the UI looks slick, is usable and easy to unders
 **Status:** in-progress
 **Depends on:** US-001 (engine, simulated adapter), US-003 (Design view), US-005 (Export view)
 **Blocks:** none
-**Decisions:** D-054, D-042, D-041, D-040, D-001, D-004, D-007, D-010, D-038
+**Decisions:** D-051, D-054, D-042, D-041, D-040, D-001, D-004, D-007, D-010, D-038
 
 **Acceptance criteria:**
 - [x] Setup view: devices, channel map/names, level, safety status (verified: E2E passes 1-5)
@@ -68,8 +68,9 @@ Owner requirements (verbatim): "the UI looks slick, is usable and easy to unders
 - [x] Help panel: non-modal right drawer that never covers the top bar/STOP; tabs Glossary (searchable incl. synonyms, related links, "where you see it"), Guides (scenarios S1-S6; links navigate only, never start output), Shortcuts (verified: QE sweep 2026-12-23, E2E: non-modal right drawer (no aria-modal, page stays usable), never covers the top bar or STOP, tabs Glossary/Guides/Shortcuts, search finds RTA/coherence/latency, all 16 Guides links only navigate)
 - [x] Learning mode (per-browser setting Pro | Learning, default Pro, one-time question on the landing page) only adds text (inline learn text, plot captions, verdict lines, guide why-line); it never changes defaults, safety behaviour or data; Pro mode shows none of it (verified: QE sweep 2026-12-23, E2E: Pro shows 0 learn captions, Learning shows them, and the defaults/safety/data snapshot is unchanged)
 - [x] Tooltip tests: glossary = ux-spec section 3.3/3.4 verbatim (generated tips.js); learn coverage for the required groups; E2E per view: no glossary term visible without a tooltip marker (verified: tests/unit/ui tips.test.js + tooltip-coverage.test.js, E2E sweep pass 4)
-- [x] No setup-specific wording in the product UI (D-039 section 3): no BlackHole/REAPER/USBStreamer, no fixed "Tops/Sub"; owner values only as "example" in tooltips; export file names come from the Setup groups (verified: QE sweep 2026-12-23: sweep of all 6 views (text plus tooltip/aria/title) and all TIPS finds no BlackHole/REAPER/USBStreamer/fixed Tops outside device names and 'e.g.' examples; the static scan of src/ui finds only the dev mock adapter (?audio=mock))
+- [x] No setup-specific wording in the product UI (D-039 section 3): no device or DAW names of any particular rig, no fixed "Tops/Sub"; owner values only as "example" in tooltips; export file names come from the Setup groups (verified: QE sweep 2026-12-23: sweep of all 6 views (text plus tooltip/aria/title) and all TIPS finds no rig-specific device or DAW names or fixed Tops outside device names and 'e.g.' examples; the static scan of src/ui finds only the dev mock adapter (?audio=mock))
 - [x] Esc = stop everywhere (verified: E2E in sim: run 12 ms, level check 50-53 ms, idle Esc on all 5 views (passes 1/3/5))
+- [x] STOP sits top left, fixed, and is always visible and uncovered at every window size, zoom and font size; the whole UI is responsive (D-051; BUG-054 part 1 verified by the QE's `stop_matrix` 589/664; the step-nav overflow BUG-050 stays open)
 - [ ] Hover readouts on all plots (built, verification open: dock spectrum, dashboard RTA and dashboard response verified (QE sweep) in addition to Analyze and Design; the live-TF IR/ETC plot hover is still open)
 - [ ] Look and feel: slick, easy to understand, good flows, information density suitable for engineers (reviewed by UX Specialist) (built, verification open: needs the UX specialist's review, not a QE item)
 - [x] Playwright E2E for the main flows in simulated mode (verified: checked-in replayable E2E in `tests/e2e/` run by `node tests/run.js e2e`, headless Chromium, sim, real clicks; QE-reported results: main_flow 26/26, verify_flow 16/16, monitor_checks 34/34, routing_checks 31/31, live_checks 27/27, stop_overlap 17/17; also engine_error.py and preview_equiv.py)
@@ -248,7 +249,7 @@ Acceptance criteria to be defined with the UX concept (ux-spec); the dashboard (
 
 Owner request ("Could we do the convolution in the browser too? ... certainly useful enough to test"). Acceptance criteria from architecture section 12. Notes so far:
 - Scope v1 (D-036): offline render plus live preview with generated pink/multinoise only; no programme material (files, device input) until US-009.
-- The same device (BlackHole) may be used for input and output, with disjoint input and output channels.
+- The same device (a virtual loopback device) may be used for input and output, with disjoint input and output channels.
 - Safety under D-007/D-033: agents only with a pink-noise input or an offline render.
 - Latency is displayed (input to output, per variant).
 - Long filters (D-005, e.g. 57,600 taps) must be supported.
@@ -324,7 +325,7 @@ Concept: ux-spec section 10; data flow: architecture section 13. Constraints kno
 - [ ] Meters tile (mic, programme input, last-run output levels with clip indicator) and status tile (output state, profile and cap, rate, cal state, active variant + latency, design/export staleness, each line links to where it is resolved) (built, verification open: meters/status tile links not yet checked)
 - [ ] RTA of the measurement mic ("FFT RTA", Hann-windowed fractional-octave band power, 1/3 default, 1/6 / 1/12 / 1/24, Fast/Slow/Infinite averaging, bars or line); resolution-limited bands are merged and greyed, never faked detail; peak hold; Y axis dBFS (dB SPL once verified)
 - [x] The dashboard is the large form of the persistent spectrum pane in the app shell (D-041, US-002); the pane and the dashboard RTA share the live-analysis data (verified: QE sweep 2026-12-23: the dock check (the dashboard is the large form of the dock))
-- [x] Programme input (P1): a freely chosen input device and channels in Setup (D-039 section 3: the app knows only audio devices, no BlackHole or REAPER concept), 1-2 channels, analysis only with no route to any output; if the programme device is also the output device, an info hint asks the user to pick the channels carrying the mix (the app cannot know which channel carries what) (verified: QE sweep 2026-12-23: live_checks: mic device with disjoint channels, the mic channel refused, 'also an einmessen output', loss stops nothing)
+- [x] Programme input (P1): a freely chosen input device and channels in Setup (D-039 section 3: the app knows only audio devices, no concept of any particular virtual device or DAW), 1-2 channels, analysis only with no route to any output; if the programme device is also the output device, an info hint asks the user to pick the channels carrying the mix (the app cannot know which channel carries what) (verified: QE sweep 2026-12-23: live_checks: mic device with disjoint channels, the mic channel refused, 'also an einmessen output', loss stops nothing)
 - [ ] Mic minus programme difference "Diff" (P1): ratio of long-averaged power spectra, only with Slow/Infinite averaging and >= 10 s of data, smoothed to at least 1/6 oct, bands where the programme is less than 10 dB above the mic noise floor hidden, labelled "approx. magnitude from programme (power ratio), no phase, no coherence, biased by room noise and reverb" (built, verification open: verified against ux-spec v1.29 section 10.2.4 in monitor_checks (disabled with a reason, collecting text, dB-only mode, titles, info, no-reference/missing/stale chips with links, re-record clears); one check is red until worker-ui changes the missing chip's link text)
 - [ ] RTA snapshots (P1, up to 8, stored in the session); target overlay on the RTA as level-matched shape only (in Diff mode or with the pink-noise reference), otherwise disabled with the reason (built, verification open: snapshots and target overlay not yet checked)
 - [ ] Response panel: measured spatial average, predicted for the active variant, target, verified (P1), pinned reference (P1), SNR band; deviation readout; stale designs drawn at 50 % with "out of date, Recompute"
@@ -428,3 +429,496 @@ The routing editor limits a position to 7 drivers for now ("several runs per pos
 - [ ] Tested (unit, integration, E2E per project)
 - [ ] Deployed and verified: not applicable (deploy-verify disabled)
 
+## US-014: Room-noise robustness (einmessen works in a normal, noisy room)
+
+**As** an audio engineer measuring in a real venue,
+**I want** room noise never to stop or fail a ladder or a measurement, only to lower the grade, cost averaging time or trigger a re-take of the affected blocks,
+**so that** I can measure in a normal, noisy room and not only in an absolutely quiet one.
+
+Owner (verbatim): "If you're building something that only works in an absolutely quiet room, you are building the wrong thing." (D-062)
+
+**Status:** selected (owner decision D-062)
+**Depends on:** US-001 (engine, watchdog, ladder)
+**Blocks:** M1/M2 measurement runs in noisy rooms (US-002, US-007)
+**Decisions:** D-062, D-060, D-050
+**Links:** decisions.md D-062; engine-spec E-70e, E-92, E-93 (v1.86); AD challenges.md sections 84-86; BUG-072, BUG-075, BUG-078
+**Roadmap:** M1 (ladder), M2/M3 (block re-takes in a noisy room)
+**Build state (2026-12-24, PM, from status.md and defects.md):** E-93 is specified and AD-reviewed for the ladder stop (green); the block re-take and the mic items wait for the AE amendment and the AD re-review (MP-2, BR-4); BUG-075 (watchdog (c) in the measurement) is an open follow-up.
+
+**Acceptance criteria:**
+- [ ] Uncorrelated room noise (doors, voices, traffic, HVAC, bumps) never stops a ladder or a measurement and never fails a channel; it may only lower the result's grade, cost averaging time or cause re-takes (D-062)
+- [ ] Only evidence correlated with einmessen's own stimulus stops an acoustic rule, plus the fixed absolute mic limit as a last resort, set far above normal room events; applies to the ladder, the watchdog, measurement validity, Verify and the live TF
+- [ ] The AE audits every acoustic rule against this principle (keep, convert to coherent, or demote to grade/info), recorded in the engine-spec
+- [ ] The ladder works when its start is below the room noise (D-060): a start below audibility is the normal case, with presence judged on the coherent level
+- [ ] Block-wise robustness (E-92 measurement row, E-93): a burst test on the residual (200 Hz-8 kHz, 50 ms frames, above the run median + 12 dB) plus a band-outlier test for B >= 3; disturbed blocks are rejected whole and re-taken as a sample-exact continuation (at most B extra, within 120 s); the mean over the accepted blocks; rejected blocks are counted and shown (BR-3); too few accepted blocks gives poor/refused
+- [ ] A burst never makes a measurement 'invalid'; a burst loud enough to trip the watchdog (a)/(b)/(d) still stops (BR-1); measurement (c) stays broadband with the p95 floor (BR-2); a coherent level jump between blocks is a stop or invalid, never "repaired away" (BR-4)
+- [ ] The QE's dress-rehearsal sim proves it with room swings and bursts (rumble, quiet start, door burst, voice burst) and the fault cases (amp wake, chain step, dead path, wrong speaker, a +12 dB step during the measurement) which must still stop or flag; H within +/-0.3 dB of the clean run
+- [ ] Watchdog stops are labelled with the real cause: 'sudden-onset' only if the coherent level jumped, otherwise a room-transient code (BUG-078)
+
+**DoD:**
+- [ ] Code written
+- [ ] Statically validated (lint, types, syntax)
+- [ ] Tested (unit, integration, E2E per project)
+- [ ] Deployed and verified: not applicable (deploy-verify disabled)
+
+## US-015: Levels in dB SPL: a user-settable target, venue profiles and a relative mode
+
+**As** an audio engineer,
+**I want** to set and read the measurement level as actual loudness at the mic in dB SPL, with a target I can change per venue,
+**so that** the level means the same thing in a living room and a stadium, and the ladder stops at a loudness I chose instead of at a dBFS number.
+
+Owner (verbatim): "I think things would be much more sane if you started using actual loudness instead of dBFS." And: "Setting the measurement SPL should be supported, 75dB is the target SPL for my living room, a stadium might work completely differently. And uncalibrated measurement can be supported, it's not desirable though." (D-063)
+
+**Status:** selected (owner decision D-063; design draft in architecture section 15)
+**Depends on:** US-001, US-002, US-010 (SPL readings), US-017 (mic plausibility)
+**Blocks:** M6 (the full design); the minimal loudness stop is part of M1
+**Decisions:** D-063, D-052, D-053, D-056
+**Links:** decisions.md D-063, D-052, D-053; architecture.md section 15 (15.1-15.8); engine-spec E-80, E-92, E-93; AD challenges.md sections 77, 78, 84, 86; BUG-055 (sample rates)
+**Roadmap:** M1 (the minimal stop), M6 (the full design)
+**Owner answers (2026-12-24, via team-lead):** REW may be used in S3 for the SPL cross-check (agents read only, the owner operates REW); she has a second uncalibrated mic (the device US-016 calibrates against the UMIK-1). M6's calibration evidence is the UMIK cal file plus the REW SPL cross-check and the mic-vs-mic run.
+**Build state (2026-12-24, PM, from status.md and defects.md):** The minimal D-063 ladder loudness stop (E-93 item 1) is specified and AD-green; UI wired and sim-verified; engine build in progress. Readings are still marked "approx. dB SPL (from the cal file, not yet verified)" (D-052); the REW cross-check needs the owner. The rest (user-settable target, venue profiles, relative mode) is design draft.
+
+**Acceptance criteria:**
+- [ ] What the user sees and sets is loudness at the mic in dB SPL (e.g. "measure at 75 dB SPL; room 42 dB(A)"); dBFS is secondary information; electrical protection (cap, per-driver power limit, ramp, peak gate) stays in dBFS/W, and the acoustic layer can never raise an electrical limit (architecture 15.1)
+- [ ] The target is user-settable, default 75 dB SPL per driver (coherent in-band, Z-weighted, sub included); the ladder stops rising at the first of: coherent SPL >= target with m >= +20, relative mode m >= +30, the electrical limit, the hearing maximum; the stop reason is one of 'target' | 'electrical-limit' | 'hearing-limit' | 'correlated-stop' | 'user' and the UI says which (E-93 (1), architecture 15.3)
+- [ ] Readings are in dB SPL from the cal file, marked "approx. dB SPL (from the cal file, not yet verified)" until the REW cross-check (+/-0.5 dB, same UMIK and signal, the owner starts REW's SPL meter by hand, agents only read) or a 94 dB calibrator step confirms it, then the mark goes (D-052, D-053)
+- [ ] Uncalibrated (room-relative) measurement is supported but discouraged: targets are expressed relative to the room ("signal 30 dB above the room noise"), the UI shows a persistent non-blocking hint towards calibration and the result card marks "relative (uncalibrated)"; no feature is blocked (architecture 15.7)
+- [ ] Venue profiles (session.setup.venue: room / hall / large) set the hearing limits (room 85/95, hall 95/105, large 100/110 dB SPL; code-held absolute ceiling 115 dB SPL); hall/large are a deliberate operator action with a hearing-protection notice, per session, never pre-selected, never persisted, never set by agents, and available only with a valid cal for the current mic gain, a chain-check attestation with live follow-up, and the rig-derived Pe_max-equivalent mic level (architecture 15.8; otherwise the room profile applies and the UI explains)
+- [ ] Stored data and exports are unchanged in meaning (data model and migration per architecture 15.6); the safety limits stay dBFS (the strict cap, D-056)
+- [ ] Sample rates 44.1/48/96 kHz work for the SPL path (BUG-055: the 96 kHz one-period RMS window and a live check at 44.1/96 kHz)
+- [ ] Tooltips explain every new term and unit (D-038, D-054)
+
+**DoD:**
+- [ ] Code written
+- [ ] Statically validated (lint, types, syntax)
+- [ ] Tested (unit, integration, E2E per project)
+- [ ] Deployed and verified: not applicable (deploy-verify disabled)
+
+## US-016: Calibrate a mic against an already calibrated mic
+
+**As** an audio engineer with a second, uncalibrated mic,
+**I want** to calibrate a microphone against an already calibrated one: both mics at the same location, a measurement through both, and a calibration computed,
+**so that** I can use any mic for real dB SPL numbers without a manufacturer cal file.
+
+Owner (verbatim): "A good feature to have would be to calibrate a microphone against an already calibrated: both mics go to the same location, a measurement is taken through both, and a calibration computed." (D-063 owner answers)
+
+**Status:** selected (the owner set "24 hours to M6", and M6 includes mic-vs-mic; first item to cut if time runs short, see roadmap.md)
+**Depends on:** US-015 (SPL), US-001 (measurement path)
+**Blocks:** none
+**Decisions:** D-063
+**Links:** architecture.md section 15.9 (AE method, v1 sequential); engine-spec E-41, E-80; ux-spec (Setup, Microphone)
+**Roadmap:** M6
+**Owner answer (2026-12-24, corrected via team-lead):** she has a second UNCALIBRATED mic, which is the device the feature calibrates (D) against the calibrated UMIK-1 (the reference, R). The run is live in S3: R = UMIK, then D = her second mic, then R again. Open: the second mic's type and connection (USB vs analog via an interface; the calibration is bound to the input gain). M6's calibration evidence also includes the REW SPL cross-check (US-015).
+**Build state (2026-12-24, PM, from status.md and defects.md):** Not built (design draft: the AE's method and the architecture section).
+
+**Acceptance criteria:** (verified in the simulator first, then live in S3)
+- [ ] Procedure (v1 sequential): reference mic R (with a cal, ideally SPL-verified) and mic D measured R1, D, R2 at the same spot (capsule position within +/-1 cm, same orientation), one driver alone, B >= 3, level so that m >= +30 in-band (minimum +20), the normal measurement path with raw H (D-016) and the same window and length for all takes
+- [ ] Repeat gate: R1 vs R2 differing by more than 0.5 dB (mean 500 Hz-2 kHz) gives "the setup moved or the room changed, repeat" and no result
+- [ ] Frequency response: d(f) = 10*log10(S(|H_D|^2) / S(|H_R|^2)) with the powers smoothed first (1/6 octave up to 2 kHz, 1/3 octave above); cal_D(f) = cal_R(f) + d(f); a valid band of SNR >= 30 dB and |R1-R2| <= 1.0 dB, contiguous around 1 kHz, held constant outside
+- [ ] Sensitivity: K_D = K_R - the mean of d(f) over 500 Hz-2 kHz, valid only for D's input gain at measurement time (recorded); the SPL status is inherited (verified reference gives "derived from a verified reference", provisional gives provisional), never a copied splVerified
+- [ ] Uncertainty per band u(f) with bands above 1.0 dB flagged and held; the result card reads "good to +/-x dB between a and b Hz; sensitivity +/-y dB"
+- [ ] Output: a MicCal with source 'derived' (referenceCalSha, referenceSplStatus, againDb, uncertaintyDb, validBandHz) plus a REW-format text export
+- [ ] UI flow in Setup, Microphone: "Calibrate this mic against a calibrated one": choose R, place both, measure R, swap, measure D, swap back, measure R; show the curve with its uncertainty band, then "Use as calibration for D"
+- [ ] Tooltips and plain-language explanations for every term (D-038, D-054)
+
+**DoD:**
+- [ ] Code written
+- [ ] Statically validated (lint, types, syntax)
+- [ ] Tested (unit, integration, E2E per project)
+- [ ] Deployed and verified: not applicable (deploy-verify disabled)
+
+## US-017: Mic plausibility check: warn when the mic reads implausibly low
+
+**As** an audio engineer,
+**I want** einmessen to notice when the mic input is attenuated (for example a turned-down input volume) and to tell me the effect,
+**so that** a mic reading 10-20 dB low does not silently move the safety margin and the dB SPL numbers.
+
+Owner (verbatim): No verbatim quote recorded: found in the first live runs (the owner's mic read low) and specified by the AE and the AD as part of the GOAL (E-93 item 2; AD MP-1..MP-4).
+
+**Status:** selected (part of the GOAL, 2026-12-24)
+**Depends on:** US-001 (ladder), US-015 (SPL), US-002 (warning display)
+**Blocks:** M1
+**Decisions:** D-062, D-063, D-056
+**Links:** engine-spec E-93 (v1.86); AD challenges.md sections 84 and 86 (MP-1..MP-4); ux-spec v1.101 text; worker-engine item (2)
+**Roadmap:** M1
+**Build state (2026-12-24, PM, from status.md and defects.md):** UI warning built (worker-ui, unit-verified; the sim room's mic is plausible so it did not fire in the browser); the engine side (E-93 item 2, v1.90) was not in the tree at the last QE check; the primary hiss test needs one read-only measurement by the QE on the owner's UMIK-1; the AD's MP-2 condition (tighten the limits by the offset) is part of the pending amendment.
+
+**Acceptance criteria:**
+- [ ] 'mic-reads-low' is a warning, never a block: the primary test compares the mic's own hiss in 10-16 kHz (at maximum input volume, a per-model constant) with what is measured; a reading more than 6 dB below it means the input is attenuated; it needs one read-only measurement by the QE on the owner's UMIK-1 (no sound), until then the test is off
+- [ ] Fallback test: an idle room below 22 dB(A) gives a warning, 22-28 dB(A) an info
+- [ ] Offset estimate (MP-1): the offset d is estimated from the ladder's coherent gain against the expectation (AE formula)
+- [ ] Effect (MP-2): at d >= about 6 dB the mic limits (a)/(b) are tightened by min(d, 15) dB for the session, or the run above -35 dBFS is refused without a chain-check GO; SPL is switched to relative mode
+- [ ] A high reading never loosens anything (MP-3)
+- [ ] The warning names the effect (MP-4): a mic reading low moves the loudness backstop up and shrinks the safety margin, not only "check your mic's input volume"; it shows before any sound and in the ladder result
+- [ ] The QE's dress rehearsal includes the mic reading 10, 15 and 20 dB low and asserts the warning, relative mode and the tightening
+
+**DoD:**
+- [ ] Code written
+- [ ] Statically validated (lint, types, syntax)
+- [ ] Tested (unit, integration, E2E per project)
+- [ ] Deployed and verified: not applicable (deploy-verify disabled)
+
+## US-018: Operator overrides: every safety block can be overridden by the operator
+
+**As** an audio engineer under time pressure,
+**I want** to override any safety refusal or stop with an explicit "I understand and accept the risk", with an unmistakable indication that the override is active,
+**so that** the tool never tries to be smarter than me when the show starts in ten minutes.
+
+Owner (verbatim): "This is supposed to be a tool for audio engineers. Every time safety prevents something, there should be the possibility to say 'I understand and accept the risk', with ample visual indication to the override being active. Nothing worse than a tool trying to be smarter than you under pressure when the show starts in ten minutes." (D-064)
+
+**Status:** selected (owner decision D-064; design draft in architecture sections 16 and 18)
+**Depends on:** US-001 (governor), US-002 (UI), the architect, UX and AD designs
+**Blocks:** M2
+**Decisions:** D-064, D-058, D-033, D-056
+**Links:** decisions.md D-064; architecture.md sections 16 and 18 (implementation plan); ux-spec 5.7; AD challenges.md sections 80, 82; CLAUDE.md (agents never override)
+**Roadmap:** M2
+**Build state (2026-12-24, PM, from status.md and defects.md):** Design draft v3 (architect) with AD risk notes; the implementation is in the parked override build (/tmp/worker-ui-park/override) and is on the deferred backlog; not built in the tree.
+
+**Acceptance criteria:**
+- [ ] Every refusal or stop rule offers an override, after a plain-words statement of what is overridden and the risk, per the inventory in architecture 16.2 (rules the architect proposes as not overridable are an owner decision: output device no-fallback, sample-rate mismatch, provenance, gate dead-man; the cut-only export rule)
+- [ ] Override row 'black-box-cap' (architecture 16.2; per the owner, via the architect): the black-box cap BB-1 (at most -35 dBFS for outputs without a speaker description) is overridable like every block: raise-to at most -20 dBFS, or further only together with the level-cap override
+- [ ] One override registry in the engine, in memory only, a #private governor field with a single grantOverride(rule, params, assertion) method that verifies the assertion itself; no other write path (a static check by the QE)
+- [ ] Scope: per rule and per page session; ends on reload, session change, device change, close() or "End override"; never persisted, exported as a setting, or copied by session import
+- [ ] Granting is one dialog plus one human-verifying touch (the OS biometric/WebAuthn prompt); never possible for agents or automation (CLAUDE.md rule, like the at-rig box and the attestation)
+- [ ] While any override is active it is conspicuous and persistent: a coloured frame around the app, a banner "Safety override active: {rules}, End all", the window title prefixed with a warning mark, the output band and STOP area badged, the safety chip red; "End override" is always one click and never needs verification
+- [ ] Every result carries the overrides active at its time (measurements, ladder results, designs, exports with meta.json and a README line, live and preview runs); telemetry events override-granted, override-ended, allowed-under-override
+- [ ] The override build is reviewed by the AD (which rules, scoping, logging) and tested by the QE (no other write path; agents cannot grant; the visual state)
+- [ ] Tooltips and plain-language texts for every override dialog and banner (D-038, D-054)
+
+**DoD:**
+- [ ] Code written
+- [ ] Statically validated (lint, types, syntax)
+- [ ] Tested (unit, integration, E2E per project)
+- [ ] Deployed and verified: not applicable (deploy-verify disabled)
+
+## US-019: Per-setup profiles: no rig in the code
+
+**As** an audio engineer with any rig,
+**I want** einmessen to hold my chain data and rig defaults as per-setup data, never as constants in the code,
+**so that** einmessen works for any setup and does not even know which interface or virtual device the owner's rig uses.
+
+Owner (her exact words name her interface and her virtual device and are omitted here; the point: which interface and virtual device her rig uses is a detail of her setup, and einmessen shouldn't even know about it). And: "einmessen is supposed to be universal, independent of concrete setup." (D-032); CLAUDE.md rule: "NEVER let the owner's setup leak into the code."
+
+**Status:** selected (owner request, D-032)
+**Depends on:** US-001 (safety policy), US-003 (design presets), US-002 (setup UI)
+**Blocks:** M4
+**Decisions:** D-032, D-057, D-058
+**Links:** architecture.md sections 17 and 18; AD challenges.md section 82 (trust model, T1..T8); BUG-079 (safety-policy.js), BUG-081 (presets.json); CLAUDE.md rule
+**Roadmap:** M4 (with M2 for the safety-policy part if the owner wants it earlier)
+**Build state (2026-12-24, PM, from status.md and defects.md):** Design draft (architecture 17, AD trust model); implementation on the deferred backlog; BUG-079 and BUG-081 open; the parked presets rig removal (worker-design) is waiting.
+
+**Acceptance criteria:**
+- [ ] Output profiles are local per output (key = the output identity: device id + label + channel), stored in the browser profile, never exported and never imported: a session from elsewhere never brings trust with it (architecture 17.1)
+- [ ] A chain-gain record counts only if it was approved by a human with the same human barrier as overrides, carries a signature over its values verified at every load and arm, matches the output key and every signed value; a stored flag means nothing; versions never go backwards (T1, T3, T6, T7)
+- [ ] An unknown or changed output means an unknown gain: confirmed-power drivers are refused (no source), everything else starts at -50 dBFS and the ladder measures before anything louder; the ladder's acoustic lower bound voids a record that is too low for the session (T4)
+- [ ] Agents can use approved records but never create, change or approve them (a static check, T8)
+- [ ] The owner's current code constants (reference sha, per-output gains, attestation URL) become her approved output-profile records, created once by her, and are then deleted from the code; tests use fixtures, never real rig values in code (BUG-079)
+- [ ] Design presets keep only method values; rig values (crossover 200 Hz, sub HP 22 Hz, the subsonic roll-off, bands, alignment band) move to the owner profile or test fixture; a design without a topology does not refuse: per D-065 every output is treated as a black-box full-range channel (pure room correction, no crossover, alignment or driver-protection assumptions; the correction bands come from the measured response); a speaker topology is optional extra knowledge; A8 (the rew-api EA reproduction) runs from the fixture, bit-exact (BUG-081)
+- [ ] The UI's design service never uses the bare preset or a hard-coded rig fallback: with a topology it passes it as params.topology, without one it passes black-box params (D-065)
+- [ ] (pending the owner's answer, architecture 19.4) The names of the allowed output devices are not in the code: they live in `local/device-profile.json` with an approved checksum `local/device-profile.sha256`, written only by the owner; the shipped app knows no device and allows none until the file exists; a device added this way stays at -50 dBFS or lower until its chain gain is approved (section 17); a malformed file allows nothing; agents' live runs stop if the file or its checksum does not match. Alternative: keep the name in the code until the signed per-output profiles exist
+
+**DoD:**
+- [ ] Code written
+- [ ] Statically validated (lint, types, syntax)
+- [ ] Tested (unit, integration, E2E per project)
+- [ ] Deployed and verified: not applicable (deploy-verify disabled)
+
+## US-020: One attestation per measurement sequence
+
+**As** the owner at the rig,
+**I want** to attest the amplifier chain once for the whole Main L ladder-and-measurement sequence,
+**so that** the live session needs only my start and one attestation, not one per step.
+
+Owner (verbatim): Owner escalation 2026-12-24: "Another day wasted, and not a single successful measurement yet. Heck, we're stuck at the initial calibration!" The goal set by the orchestrator: one successful Main L measurement with the owner doing only start + one attestation.
+
+**Status:** selected (GOAL item (0); orchestrator decision)
+**Depends on:** US-001 (governor, ladder, measurement), US-002 (display)
+**Blocks:** M1
+**Decisions:** D-056, D-061, D-064
+**Links:** status.md GOAL section (decision (b), item (0)); AD challenges.md sections 65, 84; worker-engine item (0), worker-ui display
+**Roadmap:** M1
+**Build state (2026-12-24, PM, from status.md and defects.md):** Not built at the last QE check (the QE counted 2 attestations); worker-engine builds it as item (0); the UI display ("Chain approved by you, valid for this sequence, m:ss left") waits for worker-engine's state shape.
+
+**Acceptance criteria:**
+- [ ] One operator attestation covers the Main L ladder and measurement sequence for the same outputs
+- [ ] It is cleared by STOP, disarm, a device or topology change, a different output set, or 10 minutes
+- [ ] "Start" means the owner's safety statements, start and that one attestation; the QE (or a setup step) does open audio, the mic and the session
+- [ ] The attestation is never clicked by agents (CLAUDE.md); the QE harness asserts it is not set by automation
+- [ ] Decision (team-lead; AD section 85 N3 stands): any stop clears the attestation. A recovery re-ladder after a more-than +10 dB watchdog (c) trip at some position therefore needs a fresh operator attestation (one click, rare; the owner takes a fresh look after something went wrong). The normal multi-position flow (no trip) runs on the one sequence attestation. Position runs never evaluate chain-gain-changed; only the ladder at the MLP does (AE E-94 v1.92)
+- [ ] The UI shows "Chain approved by you, valid for this sequence, m:ss left" and what ended it when it ends
+- [ ] The dress rehearsal measures exactly one attestation for the full sequence (not two)
+
+**DoD:**
+- [ ] Code written
+- [ ] Statically validated (lint, types, syntax)
+- [ ] Tested (unit, integration, E2E per project)
+- [ ] Deployed and verified: not applicable (deploy-verify disabled)
+
+## US-021: A colourful, fast live spectrum ("mountain range") like mugge's
+
+**As** an audio engineer,
+**I want** a colourful, fast live spectrum display like the one in her mugge,
+**so that** I can read the room and the signal at a glance in the dock and the dashboard.
+
+Owner (verbatim): "BTW that spectrum view you have there is super boring and slow. for mugge, on the main screen, we had a very pretty, colorful and fast one." (2026-12-24; the parked renderer by worker-ui is adapted from her mugge renderer, F-101/F-133/F-143/F-148)
+
+**Status:** selected (owner request, 2026-12-24; low priority behind the GOAL)
+**Depends on:** US-010 (dashboard), US-002 (the monitor dock), US-001 (the live RTA)
+**Blocks:** none
+**Decisions:** D-041, D-042
+**Links:** ux-spec section 10 and 12.6 (dock); worker-ui's parked renderer /tmp/worker-ui-park/spectrum-renderer.js (and its test)
+**Roadmap:** M3 (spectrum wiring)
+**Build state (2026-12-24, PM, from status.md and defects.md):** A renderer was written and parked by worker-ui (colour LUT, per-column fill with an outline, peak hold with hold + decay and a 3-pass smooth, 12 dB snapped auto-range with fast attack and slow release, display-rate gliding); not wired into the dock.
+
+**Acceptance criteria:**
+- [ ] The monitor dock and the dashboard draw the engine's fractional-octave live RTA as a colourful filled spectrum with a peak-hold outline, at display rate with gliding between the 20 Hz updates
+- [ ] The colour map, the auto-range (12 dB snapped, fast attack, slow release), the frequency grid and labels follow the mugge renderer; every text on the canvas comes from the UX's labels
+- [ ] The level reference is stated (dBFS or approx. dB SPL, D-052) and the cal is applied exactly once (A21)
+- [ ] No allocations per frame, no effect on audio state (display only); a hidden tab pauses the display
+- [ ] Hover readouts, the tooltips and the plain-language explanations stay (D-038, D-054)
+
+**DoD:**
+- [ ] Code written
+- [ ] Statically validated (lint, types, syntax)
+- [ ] Tested (unit, integration, E2E per project)
+- [ ] Deployed and verified: not applicable (deploy-verify disabled)
+
+## US-022: Live measurement as the primary screen area
+
+**As** an audio engineer,
+**I want** the live measurement data (spectrum, approx. dB SPL, live transfer function) to be the large, primary area of the screen, with compact controls,
+**so that** I can read what matters at a glance, also on a laptop screen, without wasted space.
+
+Owner (verbatim): "There is a UX thing: those measurements are the most interesting data on the screen. But currently it's squished at the bottom. A lot of the space is wasted." (2026-12-24)
+
+**Status:** selected (owner request; now, not deferred)
+**Depends on:** US-002 (the app shell and the monitor dock), US-010 (the dashboard), US-021 (the colourful spectrum), US-007 (live TF)
+**Blocks:** none
+**Decisions:** D-041, D-042, D-051
+**Links:** ux-spec section 12.6 (dock) and section 10 (dashboard); the UX spec for this story is to be written by the UX specialist
+**Roadmap:** now (M1 to M3), not deferred. Owners: the UX specialist (spec), worker-ui (build, together with US-021).
+
+**Acceptance criteria:**
+- [ ] The live mic data (the spectrum, approx. dB SPL and the live transfer function) is the primary, large, resizable area of the screen
+- [ ] The controls are compact, so that the data area gets the freed space
+- [ ] STOP and the output band are always visible, at every size, zoom and font size (D-051), and never covered by the data area or its resize handle
+- [ ] It works on a laptop screen (the responsive layout rules of D-051; the QE's size matrix still passes)
+- [ ] The tooltips and plain-language explanations stay for every term and unit (D-038, D-054)
+
+**DoD:**
+- [ ] Code written
+- [ ] Statically validated (lint, types, syntax)
+- [ ] Tested (unit, integration, E2E per project)
+- [ ] Deployed and verified: not applicable (deploy-verify disabled)
+
+## US-023: Spectrum of the signal sent to the output, next to the mic spectrum
+
+**As** an audio engineer,
+**I want** to see the spectrum of the input signal, be it the generated test signal or the live signal going to the PA, next to what the mic hears,
+**so that** I can compare what was sent with what came back.
+
+Owner (verbatim): "I also want to see the spectrum of the input signal, be it the generated test signal or the live signal going to the PA." (2026-12-24)
+
+**Status:** selected (owner request; with US-021 and US-022)
+**Depends on:** US-021 (the colour renderer), US-022 (the primary screen area), US-010 (the dashboard), US-007 (the live TF reference channel), US-001 (the engine tap)
+**Blocks:** none
+**Decisions:** D-041, D-042
+**Links:** ux-spec section 12.6 (dock) and section 10 (dashboard); the UX spec (together with US-022) is to be written
+**Roadmap:** with US-021 and US-022 (M1 to M3). Owners: the UX specialist (spec, with US-022), worker-ui (build), worker-engine (expose a read-only stimulus spectrum tap).
+
+**Acceptance criteria:**
+- [ ] A spectrum of the signal sent to the output is shown alongside or overlaid on the mic spectrum in the primary area (US-022): either einmessen's generated stimulus (tapped from the engine, no capture) or, in live/TF mode, the live program reference input (the US-007 reference channel)
+- [ ] The same colour renderer and axes as the mic spectrum (US-021), so the two can be compared directly
+- [ ] Clearly labelled: "sent to the speakers" versus "heard by the mic"
+- [ ] No new output path and no effect on audio state: display only; worker-engine exposes a read-only stimulus spectrum tap
+- [ ] The tooltips and plain-language explanations for every term and unit (D-038, D-054), and the level reference is stated
+
+**DoD:**
+- [ ] Code written
+- [ ] Statically validated (lint, types, syntax)
+- [ ] Tested (unit, integration, E2E per project)
+- [ ] Deployed and verified: not applicable (deploy-verify disabled)
+
+## US-024: "We're live" monitor mode
+
+**As** an audio engineer running a show,
+**I want** a Live monitor mode in which einmessen plays nothing and only listens, showing the signal going out, the signal the mic sees, and how good or bad we are,
+**so that** I can watch the system during the show.
+
+Owner (verbatim): "One use case is 'we're live'. I want to see the signal going out, the signal the mic sees, and how good or bad we are." (2026-12-24)
+
+**Status:** selected (owner request; the owner's real-world use case)
+**Depends on:** US-023 (the spectrum of the signal going out), US-021 (the colourful spectrum), US-022 (the primary screen area), US-007 (the live TF with the programme as the reference), US-010 (the dashboard)
+**Blocks:** none
+**Decisions:** D-036, D-041, D-042, D-062
+**Links:** ux-spec sections 10 and 13; architecture sections 13 and 14; engine-spec section 12 and E-54a
+**Roadmap:** M3 at the latest (the owner's real-world use case). Owners: the UX specialist (one spec with US-021/022/023), worker-ui, worker-engine (the live TF exists per US-007; check what is missing).
+
+**Scope change to note:** the live TF with the programme as the reference was P2 and "later" in US-007 and in the owner question UX-5 (it needs drift tracking between the two input clocks). The owner's "we're live" use case needs exactly that, so it comes into scope here; the owner question UX-5 is answered by this request.
+
+**Acceptance criteria:**
+- [ ] A "Live" monitor mode in which einmessen produces no output at all and only listens (analysis only, no new output path; D-036: programme material is analysed, never played)
+- [ ] (a) The spectrum of the program going out (the reference input, US-023) is shown
+- [ ] (b) The mic spectrum (US-021) is shown, with approx. dB SPL
+- [ ] (c) "How good or bad": the live transfer function (mic against program, US-007) with coherence, its deviation from the target curve or the measured design, and one plain-words quality indicator
+- [ ] All of it in the primary area of US-022, with STOP and the output band always visible
+- [ ] The live TF with the programme as the reference works for real program material (the drift between the two input clocks is tracked), and says plainly when the margin is low or the room noise dominates (D-062); a room noise burst never stops the monitor
+- [ ] The tooltips and plain-language explanations for every term and unit, including the quality indicator (D-038, D-054)
+
+**DoD:**
+- [ ] Code written
+- [ ] Statically validated (lint, types, syntax)
+- [ ] Tested (unit, integration, E2E per project)
+- [ ] Deployed and verified: not applicable (deploy-verify disabled)
+
+## US-025: The default setup is no speaker setup: pure room correction of a black-box PA
+
+**As** an audio engineer with any PA, whose speakers einmessen knows nothing about,
+**I want** einmessen to work without any speaker setup, treating every output as one black-box full-range channel,
+**so that** I can measure and correct the room without describing my loudspeakers first.
+
+Owner (verbatim): "Default setup is no speaker setup - pure room correction on a black box PA." (D-065)
+
+**Status:** selected (owner decision D-065)
+**Depends on:** US-001, US-002 (Setup), US-003 (design), US-019 (per-setup profiles)
+**Blocks:** none
+**Decisions:** D-065, D-032, D-034
+**Links:** decisions.md D-065; architecture sections 4.2 and 11.2; BUG-081 (design side), BUG-033 (arm() requires a topology)
+**Roadmap:** M1 (the black-box path is the S1 path: Main L alone), M4 (design)
+**Build state (2026-12-24, PM, from status.md and defects.md):** The design side and the UI adaptation are open (BUG-081, with worker-design, the architect, the AE and worker-ui); the tonight path (Main L as one channel) already runs as a single main; BUG-082 (100 Hz HP) blocks it.
+
+**Acceptance criteria:**
+- [ ] Without a speaker topology einmessen does not refuse ('topology-required' is replaced): each output channel is one black-box full-range channel, measured and corrected cut-only for the room, with no crossover, sub-alignment or driver-protection assumptions beyond what the measurement shows (D-065)
+- [ ] The correction bands come from the measured response of each channel (F-81c on an open edge), never from presets; the design presets hold only method values (BUG-081)
+- [ ] A speaker topology is optional extra knowledge (crossover, sub alignment, per-driver protection) that enables more, never a prerequisite; the Setup flow shows it as optional and off by default
+- [ ] Safety still applies to black-box outputs: the cap, the ramp, the ladder and the watchdog; without protection data only the cap applies (SAFE-2 refuses nothing it does not know)
+- [ ] BB-1 (architecture 3.1/16.2): black-box outputs (no speaker description) default to a cap of at most -35 dBFS RMS; BB-2: the ladder has an HF-only check that stops on a tweeter-like response (a response that is only high-frequency); the per-output "full-range" confirmation (option c) is not built
+- [ ] BB-3 (architecture 3.1 and 16.2): a driver counts as "described" only with an explicit `described: true` from the Speakers editor, or with user-entered confirmed protection or way data; anything else, including imported and old sessions, is black-box and capped at -35 dBFS, which is overridable per D-064 (override row 'black-box-cap')
+- [ ] BB3-1 to BB3-4 (AD section 108): (BB3-1) the 'described' marker is per output, not per session; (BB3-2) it is set only with a completed description (the driver types plus the required protection high-pass); (BB3-3) templates are confirmed output by output; (BB3-4) the marker is never set by an import or a re-projection. Owners: worker-ui (the editor) and worker-engine (`topologyDescribed` per output), after the morning; `lane/ui` (`0a2dbfb`) stays off main until then
+- [ ] BB3-5 (AD section 108): an imported session file can no longer switch off the -35 dBFS protection for undescribed speakers; until this fix is on the live build, nobody imports a session file on the live page (the owner continues her existing session; agents do not import on :8765)
+- [ ] BUG-033 reading (confirmed by the architect, architecture section 3.1): the governor's arm() keeps requiring a topology object, and without a speaker setup the UI supplies the black-box topology (one full-range channel per output), so the governor is never topology-less; the verified BUG-033 rule is not weakened (the AD's confirmation is still open)
+- [ ] The UI's design service never uses a hard-coded rig fallback (BUG-081 second leak, `LEGACY_EDGES`): without a topology it passes black-box params
+- [ ] Tooltips and plain-language texts explain what a black-box channel means (D-038, D-054)
+
+**DoD:**
+- [ ] Code written
+- [ ] Statically validated (lint, types, syntax)
+- [ ] Tested (unit, integration, E2E per project)
+- [ ] Deployed and verified: not applicable (deploy-verify disabled)
+
+## US-026: Reading the REAPER chain live is an optional feature
+
+**As** an audio engineer,
+**I want** the live reading of my REAPER chain to be optional, not a requirement for a session,
+**so that** the session does not depend on a tool that kept breaking on hand-set faders and slow answers, and I attest the chain myself.
+
+Owner (verbatim): "I think we just drop the silly 'reading reaper live' thing." (D-061)
+
+**Status:** selected (owner decision D-061; the optional form is open)
+**Depends on:** US-020 (one attestation), US-019 (per-setup profiles)
+**Blocks:** none
+**Decisions:** D-061, D-057, D-018, D-020
+**Links:** decisions.md D-061, D-057; BUG-076 (fader tolerance), BUG-077 (speed), OP-1/OP-2; architecture section 17
+**Roadmap:** off the critical path; M2 or later (an owner decision about its form)
+**Build state (2026-12-24, PM, from status.md and defects.md):** Dropped for the current sessions; the open items (BUG-076, BUG-077, OP-1/OP-2) are deferred.
+
+**Acceptance criteria:**
+- [ ] For a session the owner attests the chain herself ("I have just checked the amplifier chain"; agents never click it); no light watch, no agent REAPER reads, no P6 audio-dropout test (D-061)
+- [ ] SAFE-2 uses the committed reference gain constants (until the per-setup profiles replace them, US-019); the cap, the ramp, the peak gate, the acoustic watchdog, the ladder and the absolute mic limits stay active
+- [ ] Open owner decision, to be made after the run: whether live REAPER reading stays in the product as an option and in what form; if it stays: the fader tolerance (BUG-076: quieter is fine, louder bounded, mutes/FX/routing exact), the speed (BUG-077), OP-1 and OP-2, and the unused reference b758b8a2
+- [ ] If it stays, it is per-setup data (US-019), never a code constant, and agents never write or approve it
+
+**DoD:**
+- [ ] Code written
+- [ ] Statically validated (lint, types, syntax)
+- [ ] Tested (unit, integration, E2E per project)
+- [ ] Deployed and verified: not applicable (deploy-verify disabled)
+
+## US-027: Live telemetry so the team can read every number without the owner's screen time
+
+**As** an owner with little screen time and a team that must diagnose live runs,
+**I want** einmessen to log every number of a live session to a local file that agents can read,
+**so that** a failed run can be diagnosed without me reading the meters.
+
+Owner (verbatim): "Can you maybe add a bit of telemetry so you can see all the numbers yourself? I don't have much screen time today and need to use it efficiently." (D-059)
+
+**Status:** selected (owner request, D-059; built and in use)
+**Depends on:** US-001 (engine events), US-002 (the UI poster)
+**Blocks:** none
+**Decisions:** D-059, D-024
+**Links:** decisions.md D-059; `tests/serve.py` POST /telemetry; `tests/live/out/`; BUG-080 (file cap)
+**Roadmap:** M1 (diagnosis of the live runs); continuous
+**Build state (2026-12-24, PM, from status.md and defects.md):** Built (engine events, the UI poster, the endpoint and a summary script); BUG-080 (rotation or warning) is open.
+
+**Acceptance criteria:**
+- [ ] The engine emits read-only telemetry about 4 times a second while audio is open: output level and program per out, the attestation source and age, the ladder phase/step/verdicts, the mic levels (RMS unweighted, LAS, C-peak, the in-band coherent level and delay, peak and room noise), the watchdog's expected and measured levels and margins and the gate state, and every stop with its code and details
+- [ ] The UI posts it in small batches only to the local test server (`tests/serve.py` POST /telemetry), appended as JSONL under `tests/live/out/` (git-ignored); agents read that file
+- [ ] Telemetry never influences output, arming or any safety decision; it is never sent anywhere but the page's own origin on localhost; it is off unless the page was served by `tests/serve.py`
+- [ ] A long session does not silently lose telemetry: files rotate or a visible warning appears when the server's 32 MiB per-file cap is reached (the server answers 507, the poster must not switch off for good), and the idle rate is lowered (BUG-080: about 18 MiB per hour at 4 records per second, even idle)
+- [ ] A summary script and a QE test cover the endpoint and the poster
+
+**DoD:**
+- [ ] Code written
+- [ ] Statically validated (lint, types, syntax)
+- [ ] Tested (unit, integration, E2E per project)
+- [ ] Deployed and verified: not applicable (deploy-verify disabled)
+
+## US-028: Load, check and verify the microphone calibration
+
+**As** an audio engineer,
+**I want** to load my mic's calibration file in Setup, see whether it is usable and whether its SPL numbers are verified, and be told plainly when no calibration is loaded,
+**so that** the readings and the loudness stop use a calibration I know about, and I am never surprised by an absent one.
+
+Owner (verbatim): No verbatim quote recorded: found in the live sessions of 2026-12-24 (no calibration file was ever loaded in the live session, so the SPL path ran in relative mode). Related owner decisions: D-052 (readings in dB SPL, marked until verified) and D-030 (the UMIK-1 cal file may go into the repo).
+
+**Status:** selected (found in the live session; part of M6, with the first parts needed from S1)
+**Depends on:** US-015 (dB SPL), US-017 (mic plausibility), US-005 (loading REW/miniDSP cal files)
+**Blocks:** none
+**Decisions:** D-052, D-053, D-030, D-016, D-019
+**Links:** architecture section 15.2 (the calibration source table), 13.1; engine-spec E-80, E-41; tests/fixtures (the UMIK-1 cal file, versioned)
+**Roadmap:** S1 (load and show the state), M6 (verified SPL)
+**Build state (2026-12-24, PM, from status.md and defects.md):** Partly built (REW-format loading; the SPL mark; the E-80 formula pinned by the AE); the verified path needs the REW cross-check session (S3) and the one-off D-053 query (REW was not reachable at the first attempt).
+
+**Acceptance criteria:**
+- [ ] Setup has a clear "Microphone calibration" step: load a REW or miniDSP calibration file (the format check and the Sens Factor sign convention shown), or run without one; the state is always visible (loaded / not loaded / provisional / verified) in Setup, in the dock and in the result card
+- [ ] With no calibration loaded the app says so plainly and uses the relative (room-based) mode instead of dB SPL (US-015); it never shows dB SPL without a calibration; it is never a silent absence
+- [ ] The calibration is applied exactly once per view and never stored into measurement data (D-016, D-019, A21)
+- [ ] The SPL status is bound to the calibration file and the mic input gain: a change of file or gain voids "verified"; verified means the REW cross-check (+/-0.5 dB) or a 94 dB calibrator step passed (D-052, D-053)
+- [ ] The one-off REW query for the Sens Factor sign (D-053, `GET /audio/input-cal`, once, after the AD's review) is available as a documented step; any further REW call needs a new decision
+- [ ] The file's serial and provenance are shown; the UMIK-1 file in the repo is a fixture, not a product default
+- [ ] Tooltips and plain-language texts for every term (Sens Factor, AGain, provisional, verified; D-038, D-054)
+
+**DoD:**
+- [ ] Code written
+- [ ] Statically validated (lint, types, syntax)
+- [ ] Tested (unit, integration, E2E per project)
+- [ ] Deployed and verified: not applicable (deploy-verify disabled)
+
+## US-029: Hearing dose of a measurement session for the people in the room
+
+**As** an audio engineer measuring in a hall or a large venue,
+**I want** einmessen to track the cumulative noise dose of a session above the room profile and warn before it becomes a hearing risk,
+**so that** measurement runs, which can last minutes per position, do not exceed a safe daily dose for the people near the speakers.
+
+Owner (verbatim): No verbatim quote recorded: the AE and the AD raised it (AD challenges.md section 89: HQ-1 and HQ-2); they are owner decisions, not yet decided.
+
+**Status:** draft (owner decisions HQ-1 and HQ-2 pending)
+**Depends on:** US-015 (venue profiles), US-018 (overrides)
+**Blocks:** none
+**Decisions:** D-063, D-064
+**Links:** AD challenges.md section 89 (HQ-1, HQ-2); architecture section 15.8; engine-spec E-95
+**Roadmap:** M6 (with the venue profiles)
+**Build state (2026-12-24, PM, from status.md and defects.md):** Not built; the two owner decisions (HQ-1, HQ-2) are open and are listed in status.md.
+
+**Acceptance criteria:**
+- [ ] HQ-1 (the AE's recommendation, the AD agrees): for profiles above 'room' (hall, large) the UI shows a cumulative session dose (reference: 100 dB(A) is about 15 min/day, 105 about 4.7 min, 110 about 1.5 min, NIOSH); a warning at 50 % of the dose; no new program at 100 % without a D-064 override
+- [ ] HQ-2 (the AE's recommendation, the AD agrees): the hearing notice says that the SPL at the mic is not the SPL at a person standing near a speaker, which can be much higher
+- [ ] The dose is computed from the actual output levels and durations (the coherent SPL at the mic with the venue margin); it is display and a stop on the next program only, never a new way to raise a level
+- [ ] Choosing hall or large stays a deliberate operator action, per session, never pre-selected, never set by agents (architecture 15.8)
+- [ ] Tooltips and plain-language texts for the dose and its limits (D-038, D-054)
+
+**DoD:**
+- [ ] Code written
+- [ ] Statically validated (lint, types, syntax)
+- [ ] Tested (unit, integration, E2E per project)
+- [ ] Deployed and verified: not applicable (deploy-verify disabled)

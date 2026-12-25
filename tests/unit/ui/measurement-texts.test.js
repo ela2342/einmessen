@@ -5,6 +5,9 @@ import assert from 'node:assert/strict';
 import { MEASUREMENT_CODES } from '../../../src/contracts/measurement.js';
 import { measurementCodeText, measurementCodeShort, stripSpecRef, MEASUREMENT_TEXT_CODES } from '../../../src/ui/measurement-texts.js';
 
+// the UX's agreed texts that are longer than a chip line (ux-spec v1.104–v1.132)
+const LONG_UX_TEXTS = ['capture-gap', 'position-much-louder', 'chain-changed-since-ladder', 'position-louder', 'position-quieter', 'chain-quieter-than-ladder', 'position-watch-failed', 'position-check-missing'];
+
 test('every measurement code has a UI text without spec references', () => {
   for (const code of Object.keys(MEASUREMENT_CODES)) {
     assert.ok(MEASUREMENT_TEXT_CODES.includes(code), `no UI text for ${code}`);
@@ -12,7 +15,7 @@ test('every measurement code has a UI text without spec references', () => {
     assert.doesNotMatch(t, /\b[EFD]-\d+|\bv1\.\d+/, `${code}: ${t}`);
     // UX-reviewed: a dropout text names its possible causes (capture-gap, 384); everything else stays short
     const extra = t.includes(REPORT_LINE) ? REPORT_LINE.length + 1 : 0;   // ux-spec §3.10 (10): the how-to-report line
-    assert.ok(t.length > 10 && t.length <= (code === 'capture-gap' ? 420 : 200) + extra, `${code}: ${t.length}`);
+    assert.ok(t.length > 10 && t.length <= (LONG_UX_TEXTS.includes(code) ? 420 : 200) + extra, `${code}: ${t.length}`);
   }
 });
 

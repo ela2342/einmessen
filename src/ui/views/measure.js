@@ -14,7 +14,7 @@ import { VerifyMain } from '../components/verify-view.js';
 import { MicMeter } from '../components/meter.js';
 import { readyToMeasure, setupStatus, chClass, channelProblems } from '../state/selectors.js';
 import { num, ms as fmtMs, ppm, clock, hhmm, freq, freqRange, samples as fmtSamples } from '../format.js';
-import { gradeInfo, lagSpread, likelyCause, makePositions, nextPosition, runVerdict, isUnverified, verificationReasonText } from '../services/measure.js';
+import { gradeInfo, lagSpread, likelyCause, makePositions, nextPosition, runVerdict, isUnverified, verificationReasonText, positionSequence, sequenceNextText, sequenceDoneText } from '../services/measure.js';
 import { MEASUREMENT_CODES } from '../../contracts/measurement.js';
 import { measurementCodeText, measurementCodeShort } from '../measurement-texts.js';
 import { takeUseAnyway, withTakeUseAnyway } from '../services/design.js';
@@ -22,6 +22,14 @@ import { activeMeasurements, positionTakeInfo, takeValidity, takeInvalidText, ta
 import { RunMonitor } from '../components/run-monitor.js';
 
 const updateSession = (fn) => services.session.update(fn);
+/** ux-spec v1.103 M3: the sequence over the active takes (one hook for the list, the card and the run panel). */
+function useSequence() {
+  const session = useStore((s) => s.session);
+  const measurements = useStore((s) => s.measurements);
+  const byPos = {};
+  for (const m of Object.values(activeMeasurements(session, measurements))) byPos[m.positionId] = m;
+  return positionSequence(session.positions, byPos);
+}
 
 function GradeDots({ m, channels, usedAnyway = false }) {
   if (m && isUnverified(m)) {   // D-047: ◐ unverified (amber) instead of the grades: excluded from designs by default
@@ -92,7 +100,9 @@ export function PositionList({ caption = null } = {}) {
     const n = Math.max(0, ...s.positions.map((p) => Number(String(p.id).replace(/^P/, '')) || 0)) + 1;
     return { ...s, positions: [...s.positions, { id: `P${n}`, label: 'custom', order: s.positions.length, weight: 1, bassCluster: false, isMlp: s.positions.length === 0, excluded: false, patternSlot: null, note: '' }] };
   });
+  const seq = positionSequence(session.positions, byPos);
   return html`<div class="section-title">Positions</div>${caption}
+    ${seq.progress ? html`<div class="small dim seq-progress" role="status" data-testid="seq-progress">${seq.progress}</div>` : null}
     <div class="pos-list" ref=${ref} role="listbox" aria-label="Positions">
       ${positions.map((p) => {
         const m = byPos[p.id];
@@ -149,12 +159,16 @@ function Guidance() {
   const p = session.positions.find((x) => x.id === active);
   const mlp = session.positions.find((x) => x.isMlp);
   const live = session.positions.filter((x) => !x.excluded);
-  const all = live.length > 0 && live.every((x) => done.has(x.id));   // P1-10: never "all measured" for an empty list
+  const seq = useSequence();
+  const all = seq.all;   // P1-10: never "all measured" for an empty list (active takes, US-011)
+  const nx = p && !all ? sequenceNextText(p) : null;
   return html`<section class="card guidance">
     <div class="guidance-text">
-      <h2 class="guide-heading" tabindex="-1" id="guide-heading">${all ? 'All positions measured' : p ? html`Next: ${p.id} — ${p.note || p.label}` : 'Choose a position'}</h2>
+      <h2 class="guide-heading" tabindex="-1" id="guide-heading" data-testid="seq-heading">${all ? sequenceDoneText(seq) : nx ? nx.heading : 'Choose a position'}</h2>
+      ${seq.progress && !all ? html`<p class="small dim" data-testid="seq-progress-card">${seq.progress}</p>` : null}
+      ${nx ? html`<p data-testid="seq-next">${nx.body}</p>` : null}
       <p class="dim">Mic: same orientation as ${mlp ? mlp.id : 'P1'} (${session.setup.micOrientation}°), ear height, nothing within 50 cm.</p>
-      ${all ? html`<p>Re-measure any position from the list, or go on to <a href="#/analyze" data-tip="nav.analyze">Analyze</a> / <a href="#/design" data-tip="nav.design">Design</a>.</p>` : null}
+      ${all ? html`<p><${Button} kind="primary small" tip="nav.design" testid="seq-next-design" onClick=${() => { location.hash = '#/design'; }}>Next: Design</${Button}> <span class="dim small">or re-measure any position from the list.</span></p>` : null}
       <p class="small dim"><span class="term" tabindex="0" data-tip="ctl.pattern" data-term="ctl.pattern">Pattern</span>: head cluster + wide (${session.positions.length})</p>
     </div>
     <${Schematic} positions=${session.positions} done=${done} active=${active} />
@@ -323,8 +337,18 @@ export function RemeasureButton() {
   </div>`;
 }
 
+/** "Skip P{n}": the following not-yet-measured position in pattern order (the skipped one stays unmeasured). */
+function skipTo(s, id) {
+  const list = [...s.session.positions].sort((a, b) => a.order - b.order).filter((x) => !x.excluded);
+  const done = new Set(Object.values(activeMeasurements(s.session, s.measurements)).map((m) => m.positionId));
+  const i = list.findIndex((x) => x.id === id);
+  const rest = [...list.slice(i + 1), ...list.slice(0, i)];
+  return (rest.find((x) => !done.has(x.id)) || list[i] || {}).id ?? id;
+}
+
 function RunPanel() {
   const { session, meas, durS, p, chans, why, run } = useMeasureStart();
+  const seq = useSequence();
   const label = html`Measure ${p ? p.id : '—'} · ${chans.map((c) => c.name).join(' ')} · <span class="num">${num(session.setup.levelDbfsRms, 0)}</span> dBFS · <span class="num">${durS !== null ? Math.round(durS) : '—'}</span> s`;
   const err = p ? meas.errors[p.id] : null;
   const running = meas.phase === 'countdown' || meas.phase === 'playing' || meas.phase === 'analysing';
@@ -334,10 +358,13 @@ function RunPanel() {
     ${monitorShown(meas) ? null : html`<${MicMeter} />`}
     ${running ? null : html`<${LadderStatusRow} />`}
     ${running && !(meas.phase === 'playing' && meas.progress) ? html`<div class="run-header small" data-testid="run-header">${runWhat}<span class="dim">Esc stops</span></div>` : null}
+    ${!running && p && !seq.all ? html`<div class="small" data-testid="seq-confirm">${sequenceNextText(p).confirm}</div>` : null}
     <div class=${`row start-row${meas.phase === 'countdown' || meas.phase === 'playing' || meas.phase === 'analysing' ? ' hidden' : ''}`}>
       <${StartButton} label=${label} reason=${why} tip="ctl.measure-start" testid="measure-start" chainOuts=${chans.map((c) => c.out)}
         value=${durS !== null ? `Multi-noise on ${chans.map((c) => `ch ${c.out + 1}`).join(', ')}, ${num(session.setup.levelDbfsRms, 1)} dBFS RMS per channel, ${num(durS, 1)} s` : undefined}
         run=${run} />
+      ${p && !seq.all && meas.phase === 'idle' ? html`<button type="button" class="btn quiet small" data-tip="ctl.position" data-testid="seq-skip"
+        onClick=${() => store.set((s) => (s.measure.phase === 'idle' ? { ...s, measure: { ...s.measure, activePositionId: skipTo(s, p.id) } } : s))}>Skip ${p.id}</button>` : null}
       <label class="lbl small" data-tip="ctl.start-delay">Start delay</label>
       <select class="select slim" value=${meas.startDelayS} data-tip="ctl.start-delay" aria-label="Start delay" disabled=${meas.phase !== 'idle'}
         onChange=${(e) => store.set((s) => ({ ...s, measure: { ...s.measure, startDelayS: Number(e.target.value) } }))}>

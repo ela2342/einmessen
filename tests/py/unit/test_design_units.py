@@ -128,7 +128,7 @@ def c_fl(p):
 class Cal(unittest.TestCase):
     def test_parse_header_and_rows(self):
         more = "".join(f"{f}\t0.0\n" for f in (2000, 3000, 4000, 5000, 6000, 7000, 8000))
-        txt = '"Sens Factor =-1.378dB, SERNO: 7161942"\n10.0\t-5.0\n20.0, -1.0\n* comment\n1000 0.5 12.0\n' + more
+        txt = '"Sens Factor =-2.000dB, SERNO: 0000000"\n10.0\t-5.0\n20.0, -1.0\n* comment\n1000 0.5 12.0\n' + more
         cal = ed.parse_cal_text(txt)
         np.testing.assert_array_equal(cal["f"][:3], [10, 20, 1000])
         np.testing.assert_array_equal(cal["db"][:3], [-5, -1, 0.5])

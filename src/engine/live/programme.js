@@ -88,8 +88,9 @@ class ProgrammeLevel {
  * 'programme-rta' / 'programme-slm'; feeds every linked ProgrammeDiff. Gaps are counted, never filled.
  */
 export class ProgrammeCore {
-  constructor({ fs, channels = 1, ownOutput = null, emit }) {
-    this.fs = fs; this.nCh = channels; this.ownOutput = ownOutput; this.emit = emit;
+  constructor({ fs, channels = 1, ownOutput = null, sharedWithMic = false, emit }) {
+    this.fs = fs; this.nCh = channels; this.ownOutput = ownOutput; this.emit = emit; this.sharedWithMic = !!sharedWithMic;
+    this.progTfs = new Set();                                           // US-024 ProgrammeTf instances (linked by the LiveCore)
     const { nLF } = rtaSizes(fs);
     this.rings = [...Array(channels).keys()].map(() => new Float64Array(nLF + 8192)); this.head = 0; this.filled = 0;
     this.subs = new Map(); this.diffs = new Set(); this.nextFrame = null; this.dropped = 0; this.sinceHop = 0; this.hop = Math.round(fs / 15);
@@ -107,6 +108,7 @@ export class ProgrammeCore {
       else return;
     }
     const n = chans[0].length;
+    for (const t of this.progTfs) t.pushProgramme(frame, chans.length >= this.nCh ? chans.slice(0, this.nCh) : chans);   // raw chunks, own ring and gap handling
     this.nextFrame = frame + n;
     const N = this.rings[0].length;
     for (let i = 0; i < n; i++) { for (let c = 0; c < this.nCh; c++) this.rings[c][this.head] = (chans[c] ?? chans[0])[i]; this.head = (this.head + 1) % N; }

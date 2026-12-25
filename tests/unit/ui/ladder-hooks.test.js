@@ -18,8 +18,8 @@ test('chainHooks: beforeProgram opens the pause naming driver, outputs and level
   const lad = createLadderService({ store: createStore(initialState()), audio, getEngine: async () => null, planFor: () => null });
   let paused = 'unset';
   const h = lad.chainHooks((o) => ['L', 'R', 'Sub'][o], () => {}, (n) => { paused = n; });
-  const p = h.beforeProgram({ outs: [0, 2], levelDbfs: -28.5, index: 3, joint: true });
-  assert.deepEqual(audio.calls.pause[0], { driver: 'L + Sub', out: '1, 3', levelDbfs: -28.5 });
+  const p = h.beforeProgram({ outs: [0, 2], levelDbfs: -28.5, index: 3, joint: true, scope: { outs: [0, 1, 2] } });
+  assert.deepEqual(audio.calls.pause[0], { driver: 'L + Sub', out: '1, 3', levelDbfs: -28.5, scope: { outs: [0, 1, 2] } }, 'US-020: the ladder\'s scope goes to the pause (one attestation per sequence)');
   assert.equal(paused, 'L + Sub');
   audio.release(true);
   assert.equal(await p, true); assert.equal(paused, null, 'continued: no "ended before" text later');
@@ -60,4 +60,62 @@ test('live bug 2026-12-24: a ladder refused before any output says so ({ refused
   store.set((s) => ({ ...s, session: { setup: { channels: [{ out: 0, name: 'L', kind: 'main' }] } } }));
   const lad = createLadderService({ store, audio, getEngine: async () => null, planFor: () => null });
   assert.deepEqual(await lad.run(), { ok: false, refused: true, reason: 'Run the safety check again (output was disabled by the acoustic watchdog).' });
+});
+
+test('D-063 / E-93: the ladder gets the session mic cal (SPL target, mic check); none without a matching cal', async () => {
+  const seen = [];
+  const eng = { runLevelLadder: async (o) => { seen.push(o); return { ok: false, code: 'aborted', channel: null }; }, createEngineClient: () => ({}),
+    LADDER_STEPS_DBFS: [-50, -35], ladderDurationS: () => 30 };
+  const audio = { ...fakeAudio(), blockReason: () => null, beginExternal: () => ({ end() {}, extendTo() {}, active: () => true }),
+    adapter: { raw: { sessionToken: 't' }, governor: { policy: { capDbfsRms: -20 } } } };
+  const store = createStore(initialState());
+  const cal = { id: 'c1', f: [20, 20000], db: [0, 0], sensFactorDb: -1.4 };
+  store.set((s) => ({ ...s, micCal: cal, session: { id: 's', setup: { micCalId: 'c1', levelDbfsRms: -35, channels: [{ out: 0, name: 'L', kind: 'main' }] } } }));
+  const lad = createLadderService({ store, audio, getEngine: async () => eng, planFor: () => ({ channels: [{ out: 0 }], levelDbfsRms: -35 }) });
+  await lad.run();
+  assert.equal(seen[0].micCal, cal);
+  store.set((s) => ({ ...s, session: { ...s.session, setup: { ...s.session.setup, micCalId: 'other' } } }));
+  await lad.run();
+  assert.equal(seen[1].micCal, undefined, 'a cal of another session is never used');
+});
+
+test('AD §96: the ladder records its position (selected position, else the MLP)', async () => {
+  const { ladderPositionId } = await import('../../../src/ui/services/ladder.js');
+  const session = { positions: [{ id: 'P1', isMlp: true }, { id: 'P2' }] };
+  assert.equal(ladderPositionId({ session, measure: {} }), 'P1');
+  assert.equal(ladderPositionId({ session, measure: { activePositionId: 'P2' } }), 'P2');
+  assert.equal(ladderPositionId({ session, measure: { activePositionId: 'P9' } }), 'P1');
+  assert.equal(ladderPositionId({ session: { positions: [] }, measure: {} }), null);
+});
+
+test('BUG-088: the ladder runs only on the chosen speakers; none chosen is refused; texts', async () => {
+  const { ladderOuts, LADDER_NONE_CHOSEN } = await import('../../../src/ui/services/ladder.js');
+  const { ladderMissingText } = await import('../../../src/ui/services/measure.js');
+  const setup = { channels: [{ out: 0 }, { out: 1 }, { out: 2 }] };
+  assert.deepEqual(ladderOuts(setup), [0, 1, 2]);
+  assert.deepEqual(ladderOuts({ ...setup, ladderOuts: [2, 0, 7] }), [0, 2]);
+  assert.deepEqual(ladderOuts({ ...setup, ladderOuts: [] }), []);
+  assert.equal(LADDER_NONE_CHOSEN, 'Choose at least one speaker for the level ladder.');
+  assert.equal(ladderMissingText(['Sub']), 'Run the level ladder for Sub first.');
+  assert.equal(ladderMissingText(['Main L', 'Main R', 'Sub']), 'Run the level ladder for Main L, Main R and Sub first.');
+  const seen = [];
+  const eng = { runLevelLadder: async (o) => { seen.push(o.channels.map((c) => c.out)); return { ok: false, code: 'aborted', channel: null }; }, createEngineClient: () => ({}), LADDER_STEPS_DBFS: [-50, -35], ladderDurationS: () => 30 };
+  const audio = { ...fakeAudio(), blockReason: () => null, beginExternal: () => ({ end() {}, extendTo() {}, active: () => true }), adapter: { raw: { sessionToken: 't' }, governor: { policy: { capDbfsRms: -20 } } } };
+  const store = createStore(initialState());
+  store.set((s) => ({ ...s, session: { id: 's', positions: [], setup: { levelDbfsRms: -35, ladderOuts: [1], channels: [{ out: 0, name: 'L' }, { out: 1, name: 'R' }] } } }));
+  const lad = createLadderService({ store, audio, getEngine: async () => eng, planFor: () => ({ channels: [{ out: 0 }, { out: 1 }], levelDbfsRms: -35 }) });
+  await lad.run();
+  assert.deepEqual(seen[0], [1], 'only the chosen speaker plays');
+  store.set((s) => ({ ...s, session: { ...s.session, setup: { ...s.session.setup, ladderOuts: [] } } }));
+  assert.deepEqual(await lad.run(), { ok: false, refused: true, reason: LADDER_NONE_CHOSEN });
+});
+
+test('ux-spec v1.126: a new ladder that drops speakers of the current valid one says so before the run', async () => {
+  const { ladderReplacesText } = await import('../../../src/ui/services/ladder.js');
+  const cur = { handle: {}, summary: { channels: { 0: {}, 1: {}, 2: {} } } };
+  const nameOf = (o) => ['Main L', 'Main R', 'Sub'][o];
+  assert.equal(ladderReplacesText(cur, [2], nameOf), "! This replaces the earlier level ladder: Main L and Main R won't have a valid level check afterwards. Add them to this run, or run them again later.");
+  assert.equal(ladderReplacesText(cur, [0, 1, 2], nameOf), null, 'nothing dropped');
+  assert.equal(ladderReplacesText({ ...cur, invalidatedBy: 'watchdog' }, [2], nameOf), null, 'no valid earlier ladder');
+  assert.equal(ladderReplacesText(null, [0], nameOf), null);
 });

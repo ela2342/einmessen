@@ -25,7 +25,7 @@ import { previewShapeIssue, hpMaskIssue } from './preview-shape.js';
 import { freezeTopology, minHpMap, riskIncrease, hpSatisfies, verifyRouting } from './topology-guard.js';
 import { previewMix, topologyFingerprint } from './preview.js';
 import { SAMPLE_RATES, PERIOD_SAMPLES_BY_RATE } from '../../contracts/constants.js';
-import { driverConfirmed } from '../../contracts/session.js';
+import { driverConfirmed, BLACK_BOX_CAP_DBFS } from '../../contracts/session.js';
 
 export { SafetyError };
 
@@ -57,6 +57,8 @@ export const MAX_PRE_HOLD_S = 5;             // ladder holds before the ramp (pi
  * Invariant (PR-2): whatever this gives, preamble + program ≤ MAX_TOTAL_S — the scheduled stop is never > 180 s ahead.
  */
 export const MAX_TOTAL_S = 180;
+/** team-lead (GOAL): one operator attestation covers a whole sequence (ladder + measurement) for at most 10 min. */
+export const SEQUENCE_ATTEST_MS = 10 * 60 * 1000;
 /**
  * AD §57 NG-3/NG-4: a NO-GO file → { codes, takenAt, ageS }: every code known to SAFETY_ERROR_CODES (CHAIN_NOGO_CODES), an
  * unknown or empty list → ['chain-nogo-unknown'] (still NO-GO); takenAt as written (ISO or null) and its age in s now.
@@ -103,6 +105,19 @@ export function strictPreambleS(levelDbfs, fs = 48000, preHoldS = 0) {
  * Gain envelope in dB (≤ 0, relative to the program's declared level) at frame i: knots [[frame, dB], …] ascending,
  * dB-linear (= exponential gain) between knots, the first knot's value before it, 0 dB after the last. null → 0 dB.
  */
+/**
+ * US-023 (display only): the level each output plays NOW — its declared level + the governor's envelope at program frame
+ * (frame − startFrame) (the ramp preamble; the fades and a HOLD-1 hold are not modelled). → { [out]: dBFS } | null.
+ */
+export function levelNowOf(program, startFrame, frame) {
+  if (!program?.levelDbfsRms) return null;
+  const k = frame - startFrame, n = program.playFrames ?? Infinity;
+  if (k < 0 || k >= n) return null;
+  const e = envelopeDbAt(program.envelope ?? null, k), out = {};
+  for (const [o, l] of Object.entries(program.levelDbfsRms)) out[o] = l + e;
+  return out;
+}
+
 export function envelopeDbAt(env, i) {
   const k = env?.knots;
   if (!k || !k.length) return 0;
@@ -141,6 +156,18 @@ export function envelopeIssue(env, { fs, fadeFrames, startMaxDb, endFrame }) {
 }
 
 /** Multinoise program for a plan: exactly buildProgram()'s buffers (QE request a), with provenance. */
+/**
+ * BUG-092: the safety content of a (validated, frozen) topology as a canonical string — without the display-only fields
+ * (names of drivers / inputs / speakers, driver group) and without the driver trims (compared separately, increase-only).
+ */
+export function safetyContentKey(t) {
+  const strip = (o, keys) => { const c = { ...o }; for (const k of keys) delete c[k]; return c; };
+  return JSON.stringify({ ...t,
+    drivers: (t.drivers ?? []).map((d) => strip(d, ['name', 'group', 'trimDb'])),
+    inputs: (t.inputs ?? []).map((i) => strip(i, ['name'])),
+    speakers: (t.speakers ?? []).map((sp) => strip(sp, ['name'])) });
+}
+
 export function programFromPlan(plan) {
   const p = buildProgram(plan);
   const levelDbfsRms = {};
@@ -339,11 +366,12 @@ export function maxWindowRmsDbfs(buf, from, to) {
 export class SafetyGovernor {
   #policy; #armedKey = null; #listeners = new Set(); #log = []; #issued = new WeakSet();
   #identityFn = null; #armedIdentity = null;
+  #micTightenDb = 0;   // E-93 (AE v1.90, AD MP-2/MP-3): the session's watchdog (a)/(b) tightening, set by the ladder's mic check, only up
   // IC-2/IC-4: #identityFn = the adapter's output identity { deviceId, label } (never caller data)
   #topo = null; #topoHash = null; #minHp = null; #busy = new Set(); #feedMap = null;   // RT-1: private frozen topology + per-output minimum HP
   #strictRamp = true;                                                  // AD ST-2: ON for every arming; off only via arm(…, { strictRamp: false })
   // D-056 / AD §43–§46 chain attestation: operator GO (pushed) and the chain-check GO file (PULLED from the policy's URL)
-  #att = { operator: null, file: null, consumed: new Set(), followTimer: null };
+  #att = { operator: null, file: null, consumed: new Set(), followTimer: null, sequence: null };
   #fetchGo; #clock; #opForPreview = null; #followMs = CHAIN_FOLLOW_UP_MS;
   /**
    * opts.attestationFetch(url) → Promise<object | null> (tests/sim: inject; browser default: fetch no-store of the policy
@@ -408,7 +436,7 @@ export class SafetyGovernor {
       this.#minHp = minHpMap(this.#topo, this.#identity());              // IC-2: the confirmations are judged for the output armed NOW
     } else {
       const next = this.#prepareTopology(topology);
-      if (this.armed && next.hash !== this.#topoHash) this.disarm('topology-changed');
+      if (this.armed && this.#topoChanged(next)) this.disarm('topology-changed');   // BUG-092: by safety content, not by bytes
       this.#applyTopology(next);
     }
     // AD ST-2: the opt-out lives only for THIS arming; every arm without it (re-arm, new device, after any disarm) is strict
@@ -422,10 +450,44 @@ export class SafetyGovernor {
    * check() re-reads it: an output change since arming (setSinkId, device change) refuses the start ('device-changed').
    * Without an identity no confirmation is valid (fail-safe).
    */
+  /** E-93: tighten the acoustic watchdog's (a) peak / (b) RMS by db (0…15) for this audio session — only ever up (MP-3). */
+  tightenMic(db) { if (Number.isFinite(db) && db > this.#micTightenDb) { this.#micTightenDb = Math.min(15, db); this.#emit({ type: 'mic-tightened', db: this.#micTightenDb }); } return this.#micTightenDb; }
+  get micTighteningDb() { return this.#micTightenDb; }
+  /**
+   * Adapters only (io/webaudio.js, io/sim.js; static check RT-1), on open(): a new audio session starts untightened (the
+   * next ladder's mic check sets it again). AD §90 RT-1: a no-op while armed, so a mid-session call can never drop the
+   * MP-2 tightening. Returns true if it reset.
+   */
+  resetMicTightening() { if (this.armed) return false; this.#micTightenDb = 0; return true; }
   attachOutputIdentity(fn) { this.#identityFn = typeof fn === 'function' ? fn : null; }
   #identity() { try { const v = this.#identityFn?.(); return v && typeof v === 'object' ? { deviceId: v.deviceId ?? null, label: v.label ?? null } : null; } catch { return null; } }
-  #prepareTopology(t) { const f = freezeTopology(t); return { ...f, map: minHpMap(f.topology, this.#identity()) }; }
+  #prepareTopology(t) {
+    // D-065: an empty output selection can't arm (the black-box topology of no outputs)
+    if (t && typeof t === 'object' && Array.isArray(t.drivers) && !t.drivers.length) throw new SafetyError('no-outputs-selected', 'no output is selected: choose the outputs to measure first');
+    const f = freezeTopology(t);
+    return { ...f, map: minHpMap(f.topology, this.#identity()) };
+  }
+  /** BB-1: the highest level out may play under this topology (the policy cap, or −35 for a black-box output). */
+  outputCapDbfs(out) { return this.#blackBox(out) ? Math.min(this.#policy.capDbfsRms, BLACK_BOX_CAP_DBFS) : this.#policy.capDbfsRms; }
+  /** Is `out` a black-box output (no speaker description, D-065)? */
+  isBlackBoxOutput(out) { return this.#blackBox(out); }
+  /** BB-1 (AD §92, D-065): is `out` a black-box output (no speaker description) → capped at BLACK_BOX_CAP_DBFS. */
+  #blackBox(out) { return this.#minHp?.get(out)?.blackBox === true; }
   #applyTopology(next) { this.#topo = next?.topology ?? null; this.#topoHash = next?.hash ?? null; this.#minHp = next?.map ?? null; }
+  /**
+   * BUG-092 (live page flow 2026-12-24, AD OK): has the topology changed in a way that matters for safety? The content is
+   * compared without the display-only fields (driver / input / speaker names, driver group) and without the driver trims;
+   * a trim that only DECREASES (or stays) keeps the state — the ladder's end-of-run auto-apply lowers the trims inside a
+   * rebuilt black-box topology — while ANY trim increase counts as a change (a user edit can raise). Everything else
+   * (outputs, drivers, ways, edges, routes, protection and power data and their confirmations, the described marker) is
+   * compared exactly. No previous topology → changed.
+   */
+  #topoChanged(next) {
+    if (!this.#topo) return true;
+    if (safetyContentKey(next.topology) !== safetyContentKey(this.#topo)) return true;
+    const old = new Map((this.#topo.drivers ?? []).map((d) => [d.id, d.trimDb ?? 0]));
+    return (next.topology.drivers ?? []).some((d) => (d.trimDb ?? 0) > (old.get(d.id) ?? 0) + 1e-9);
+  }
   /** Adapters register their "something is playing" state (setTopology is refused while it is true). */
   bindActivity(fn) { if (typeof fn === 'function') this.#busy.add(fn); }
   /**
@@ -439,6 +501,8 @@ export class SafetyGovernor {
     const next = this.#prepareTopology(topology);
     const reason = riskIncrease(this.#minHp, next.map, this.#topo !== null);
     const changed = (next?.hash ?? null) !== this.#topoHash;
+    // BUG-092: the sequence attestation ends with any SAFETY-relevant change (not with a rename, a regroup or a lowered trim)
+    if (changed && this.#topoChanged(next)) this.#clearSequence('topology-changed');
     if (changed && reason && this.armed) this.disarm(`topology-risk: ${reason}`);
     this.#applyTopology(next);
     if (changed) this.#emit({ type: 'topology', disarmed: !!(reason && changed), reason });
@@ -524,9 +588,23 @@ export class SafetyGovernor {
    * Operator GO (the safety dialog): valid ≤ 60 s from now (the engine's clock), consumed by the NEXT start above the
    * attestation level, even a refused one. 'chain-check' is never pushed: it is pulled from the GO file (AT-1).
    */
-  attestChain({ source, verdict } = {}) {
+  attestChain({ source, verdict, scope } = {}) {
     if (source !== 'operator') throw new SafetyError('chain-attestation-invalid', "only source 'operator' can be pushed; the chain-check GO is pulled from its file (AT-1)");
     if (verdict !== 'GO') throw new SafetyError('chain-attestation-invalid', "verdict must be 'GO'");
+    if (scope !== undefined) {
+      // team-lead (GOAL, AD §85 N1/N3/N4): ONE operator attestation for a whole sequence (the ladder, then the measurement)
+      // on exactly these outputs — not consumed by a start; cleared by STOP, disarm, any refusal/stop/failure, a device /
+      // topology / input change, another output set, "I changed the amplifier gain", or SEQUENCE_ATTEST_MS (10 min)
+      const outs = Array.isArray(scope?.outs) ? [...new Set(scope.outs)] : null;
+      if (!outs || !outs.length || !outs.every((o) => Number.isInteger(o) && this.#policy.channels.includes(o)))
+        throw new SafetyError('chain-attestation-invalid', 'scope.outs must list the outputs of the sequence (policy channels)');
+      if (!this.armed) throw new SafetyError('not-armed', 'a sequence attestation needs an armed session');
+      const at = this.#clock();
+      this.#att.operator = null;
+      this.#att.sequence = Object.freeze({ source: 'operator', at, expiresAt: at + SEQUENCE_ATTEST_MS, outs: Object.freeze(outs.sort((a, b) => a - b)), deviceKey: this.#armedKey, identity: this.#armedIdentity });
+      this.#emit({ type: 'chain-attestation', source: 'operator', at, scope: { outs: this.#att.sequence.outs, kind: 'sequence' }, expiresAt: this.#att.sequence.expiresAt });
+      return this.#att.sequence;
+    }
     this.#att.operator = Object.freeze({ source: 'operator', at: this.#clock() });
     this.#emit({ type: 'chain-attestation', source: 'operator', at: this.#att.operator.at });
     return this.#att.operator;
@@ -577,11 +655,49 @@ export class SafetyGovernor {
   /** STOP / disarm / device or topology change: every pending attestation is gone (consumed nonces stay consumed). */
   clearChainAttestation(reason = 'stop') {
     this.#att.operator = null; this.#att.file = null;
+    this.#clearSequence(reason);
     if (this.#att.followTimer) { clearInterval(this.#att.followTimer); this.#att.followTimer = null; }
     void reason;
   }
+  /** The sequence attestation (display: "approved for Main L · m:ss left"): { source, at, expiresAt, outs, remainingS } | null. */
+  get sequenceAttestation() {
+    const q = this.#att.sequence; if (!q) return null;
+    const left = q.expiresAt - this.#clock();
+    if (left <= 0) { this.#clearSequence('expired'); return null; }
+    return Object.freeze({ source: q.source, at: q.at, expiresAt: q.expiresAt, outs: q.outs, remainingS: left / 1000 });
+  }
+  /**
+   * Live 2026-12-24 (team-lead hotfix 2): does the active sequence attestation cover a program on `outs` (valid, same
+   * device/identity, outs ⊆ its scope)? Read-only (the start itself still goes through check()); the ladder uses it to
+   * skip its silent wait before a program the owner's ONE attestation already covers (Main L → Main R → Sub → joint).
+   */
+  sequenceCovers(outs) {
+    const q = this.#att.sequence;
+    if (!q || !Array.isArray(outs) || !outs.length) return false;
+    if (this.#clock() > q.expiresAt) { this.#clearSequence('expired'); return false; }
+    if (q.deviceKey !== this.#armedKey || q.identity !== this.#armedIdentity) return false;
+    return outs.every((o) => q.outs.includes(o));
+  }
+  /** Ends a sequence attestation (any stop, failure, refusal, change): emits 'chain-attestation-cleared' { reason }. */
+  #clearSequence(reason) {
+    if (!this.#att.sequence) return;
+    this.#att.sequence = null;
+    this.#emit({ type: 'chain-attestation-cleared', kind: 'sequence', reason });
+  }
+  /** Public: the ladder ('ladder-failed', 'gain-changed') and the adapters end a sequence explicitly. */
+  endSequenceAttestation(reason = 'ended') { this.#clearSequence(reason); }
   /** Consume an attestation for a start above the level (in check()); → { source, at, snapshotSha? } or fail. */
-  #takeAttestation(fail, maxLevel, op) {
+  #takeAttestation(fail, maxLevel, op, outs = null, kind = null) {
+    // the sequence attestation covers ladder steps and the measurement on ITS outputs, while valid (never preview / live TF)
+    const q = this.#att.sequence;
+    if (q) {
+      if (this.#clock() > q.expiresAt) this.#clearSequence('expired');
+      else if (q.deviceKey !== this.#armedKey || q.identity !== this.#armedIdentity) this.#clearSequence('device-changed');
+      else if (outs && (kind === 'pink' || kind === 'pink-set' || kind === 'plan') && outs.every((o) => q.outs.includes(o))) {
+        this.#att.operator = null;
+        return Object.freeze({ source: 'operator', at: q.at, scope: 'sequence', expiresAt: q.expiresAt });
+      } else if (outs && !outs.every((o) => q.outs.includes(o))) this.#clearSequence('other-outputs');
+    }
     this.#att.operator = null;                                           // AD AT-5: whatever was claimed, a start above the level uses it up
     const f = this.#att.file;
     if (f && !this.#goFileIssue(f, { start: true })) {
@@ -732,6 +848,8 @@ export class SafetyGovernor {
       if (ctx.maxOutChannels !== undefined && out >= ctx.maxOutChannels) fail('channel-missing', `device has no output ${out + 1}`);
       let pk = 0; for (let i = 0; i < n; i++) { const a = Math.abs(b[i]); if (a > pk) pk = a; }
       const peakDb = 20 * Math.log10(Math.max(pk, 1e-300));
+      if (this.#blackBox(out) && winMax(b, Math.round(fs)) > BLACK_BOX_CAP_DBFS + 0.5)   // BB-1, as the preview cap rule (1 s RMS + 0.5 dB)
+        fail('black-box-cap', `preview output ${out + 1} has no speaker description: at most ${BLACK_BOX_CAP_DBFS} dBFS RMS (BB-1)`, { cap: BLACK_BOX_CAP_DBFS, out });
       const r1 = winMax(b, fs), r03 = winMax(b, Math.round(0.3 * fs));
       if (r1 > P.capDbfsRms + 0.5) fail('level-above-cap', `preview output ${out + 1}: RMS (1 s) ${r1.toFixed(2)} dBFS > cap + 0.5 dB`, { requested: r1, cap: P.capDbfsRms });
       if (r03 > P.capDbfsRms + 3) fail('level-above-cap', `preview output ${out + 1}: RMS (300 ms) ${r03.toFixed(2)} dBFS > cap + 3 dB`, { requested: r03, cap: P.capDbfsRms });
@@ -778,7 +896,7 @@ export class SafetyGovernor {
    */
   check(program, ctx) {
     const P = this.#policy;
-    const fail = (code, msg, details) => { this.#emit({ type: 'refused', code, msg }); throw new SafetyError(code, msg, details); };
+    const fail = (code, msg, details) => { this.#emit({ type: 'refused', code, msg }); this.#clearSequence(`refused: ${code}`); throw new SafetyError(code, msg, details); };
     // D-056 AT-2: an operator GO is consumed by the next start ABOVE the attestation level, even one refused below
     const op = this.#att.operator;
     if (claimedMaxLevel(program) > P.attestationAboveDbfsRms + 1e-9) this.#att.operator = null;
@@ -846,6 +964,8 @@ export class SafetyGovernor {
       const declared = ref.levelDbfsRms[out];
       if (typeof declared !== 'number' || !Number.isFinite(declared)) fail('level-missing', `no declared level for output ${out + 1}`);
       if (declared > P.capDbfsRms + 1e-9) fail('level-above-cap', `declared ${declared} dBFS RMS > cap ${P.capDbfsRms}`, { requested: declared, cap: P.capDbfsRms });
+      if (this.#blackBox(out) && declared > BLACK_BOX_CAP_DBFS + 1e-9)
+        fail('black-box-cap', `output ${out + 1} has no speaker description: at most ${BLACK_BOX_CAP_DBFS} dBFS RMS until it is described (BB-1)`, { requested: declared, cap: BLACK_BOX_CAP_DBFS, out });
       // SP-4 peak ≤ min(−12 dBFS, declared + 14.1 dB)
       let peak = 0;
       for (let i = 0; i < n; i++) { const a = Math.abs(buf[i]); if (!(a <= 1e9)) fail('program', 'non-finite sample'); if (a > peak) peak = a; }
@@ -878,7 +998,7 @@ export class SafetyGovernor {
     const fin = cont ? { ...ref, preambleFrames: 0, envelope: null } : this.#withRamp(ref, ctx, fail);
     // D-056: a target above the attestation level on any channel → a fresh chain attestation (every start AND Extend, AT-3)
     const maxLevel = Math.max(...Object.values(fin.levelDbfsRms));
-    const chainAttestation = maxLevel > this.#policy.attestationAboveDbfsRms + 1e-9 ? this.#takeAttestation(fail, maxLevel, op) : null;
+    const chainAttestation = maxLevel > this.#policy.attestationAboveDbfsRms + 1e-9 ? this.#takeAttestation(fail, maxLevel, op, Object.keys(fin.levelDbfsRms).map(Number), fin.provenance?.kind ?? null) : null;
     fin.chainAttestation = chainAttestation;
     fin.warnings = this.#driverLimits(fin.levelDbfsRms, chainAttestation, fail);   // SAFE-2: min(cap, the driver's own limit)
     fin.expectedPeak = programPeak(fin);                                 // E90-1: the gate's per-program output-peak limit

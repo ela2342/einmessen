@@ -15,7 +15,7 @@
 // - Every play() goes through governor.check() on the finished buffers; source.stop() is scheduled when it starts.
 // - Hidden tab, pagehide, context state ≠ running (not initiated by us), mic track ended, device change → stopAll().
 
-import { SafetyGovernor, liveTfProgram, MAX_DURATION_S, LIVE_TF_MIN_S } from './adapter.js';
+import { SafetyGovernor, liveTfProgram, MAX_DURATION_S, LIVE_TF_MIN_S, levelNowOf } from './adapter.js';
 import { resolveLadderWatch, ladderConfirmation, ladderStepInfo } from '../ladder.js';
 import { watchSpec } from './watchdog.js';
 import { SafetyError } from './safety-error.js';
@@ -24,7 +24,7 @@ import { assertAdapterAllowed } from './audio-mode.js';
 import { assertLiveVerifyAllowed } from './verify-gate.js';
 import { GATE_WORKLET_URL, createGateNode, createChunkNodes, scheduleChunkAutomation, applyHold, holdMessage } from './webaudio-chunk.js';
 import { playingEvent, notPlayingEvent } from './playing-event.js';
-import { GATE_HEARTBEAT_MS, CAPTURE_PROCESSOR_NAME, GATE_FADE_MS, CAPTURE_MIN_LEAD_S } from './gate-constants.js';
+import { GATE_HEARTBEAT_MS, CAPTURE_PROCESSOR_NAME, GATE_FADE_MS, CAPTURE_MIN_LEAD_S, COHERENT_TRIP_REASONS, WATCHDOG_IDLE_TAIL_S } from './gate-constants.js';
 
 const T_STOP = GATE_FADE_MS / 1000;
 const continuations = new WeakMap();                                   // CC-2: handle → { chunk, used } (module-private)
@@ -202,6 +202,7 @@ export function createWebAudioAdapter(opts = {}) {
         // IC-2/IC-4: confirmations bind to the output ACTUALLY in use — the context's current sink (a setSinkId or a
         // device change shows here) and its label; '' / 'default' / 'communications' never confirm anything
         governor.attachOutputIdentity(() => adapter.outputIdentity());
+        governor.resetMicTightening?.();                                  // E-93: a new session starts untightened
         // heartbeat (main thread → audio thread)
         s.heartbeat = setInterval(() => s?.gate.port.postMessage({ type: 'heartbeat' }), GATE_HEARTBEAT_MS);
         gate.port.onmessage = ({ data }) => {
@@ -298,6 +299,7 @@ export function createWebAudioAdapter(opts = {}) {
       else gate.port.postMessage({ type: 'expect-env', spec });
       // E-70e EE-1: a LADDER program (engine-issued step handle) starts with rule (c) suspended; the ladder re-enables it
       if (ladderStepInfo(ladder)) gate.port.postMessage({ type: 'relative', suspended: true });
+      gate.port.postMessage({ type: 'tighten', db: governor.micTighteningDb ?? 0 });   // E-93 MP-2: the session's (a)/(b) tightening
       const pub = scheduleChunk(program, t0, null, ladder);
       emit('state', 'playing');
       return pub;
@@ -457,6 +459,24 @@ export function createWebAudioAdapter(opts = {}) {
     },
 
     /** Emergency stop (E-14): synchronous, idempotent, ≤ 50 ms ramp on the master gain AND gate STOP (audio thread). */
+    /**
+     * E-94 v1.95 (AD §91): a COHERENT rule-(c) stop from the engine's position check / PS-1 (position-watch.js). The gate
+     * trips with 'watchdog:<reason>', so its own 'tripped' event takes the normal latched path (disarm, stale handles,
+     * stopAll, 'watchdog-tripped'). Only stops; unknown reasons are refused. → true if posted.
+     */
+    /** US-023 (display only): { [out]: dBFS } played now (declared level + the governor's envelope), or null. */
+    outputLevelNow() {
+      if (!s || !playing || playing.stopped) return null;
+      const f = Math.round(s.ctx.currentTime * FS);
+      const c = [...playing.chunks].reverse().find((x) => !x.ended && f >= x.startFrame);
+      return c ? levelNowOf(c.program, c.startFrame, f) : null;
+    },
+    tripCoherent(reason) {
+      if (!COHERENT_TRIP_REASONS.includes(reason)) throw new SafetyError('trip-reason', `unknown coherent trip reason ${reason}`);
+      if (!s) return false;
+      s.gate.port.postMessage({ type: 'stop', reason: `watchdog:${reason}` });
+      return true;
+    },
     stopAll() {
       governor.clearChainAttestation('stop');                           // D-056: STOP resets every pending attestation
       if (!s) return;
@@ -497,6 +517,9 @@ export function createWebAudioAdapter(opts = {}) {
       if (session.chunks.every((c) => c.ended)) { if (playing === session) playing = null; emit('playing', notPlayingEvent(session.stopped ? 'stopped' : 'ended')); emit('state', 'idle'); session.resolveDone(session.stopped ? 'stopped' : 'ended'); }
     };
     session.chunks.push(chunk);
+    // hotfix 3 (D-062, AD pre-criteria): the gate's mic rules judge until this chunk's scheduled end + fade + the max chain
+    // latency (1.5 s, E-19/E-70c); a continuation extends it; idle room noise never trips
+    s.gate.port.postMessage({ type: 'active-until', atS: t0 + n / FS + GATE_FADE_MS / 1000 + WATCHDOG_IDLE_TAIL_S });
     emit('playing', playingEvent(program, { startFrame: chunk.startFrame, endFrame: chunk.startFrame + n, chunk: session.chunks.length - 1, ladder }));
     // HOLD-1 (AE E-90 v1.58, architect §3.1): lower to `levelDbfs` and hold it from the next quantum — a decrease, so
     // instant. On the envelope stage e_i (its remaining automation is replaced by the constant); without one on g_i, and
@@ -518,7 +541,9 @@ export function createWebAudioAdapter(opts = {}) {
     if (program.provenance.kind === 'live-tf') { handle = Object.freeze({ kind: 'einmessen-continuation', endFrame: chunk.startFrame + n }); continuations.set(handle, { chunk, used: false }); }
     // EE-1: only a ladder program's playback can switch rule (c) (active = our speaker dominates)
     const setRelativeWatch = ladderStepInfo(ladder) ? (active) => { if (s && playing === session) s.gate.port.postMessage({ type: 'relative', suspended: !active }); } : undefined;
-    const pub = Object.freeze({ startFrame: chunk.startFrame, durationFrames: n, stop: () => { if (playing === session) playing.stop(); }, done, holdAt, setRelativeWatch,
+    // E-94 PC-1: a measurement (plan) program may only TIGHTEN its (c) signal expectation (quieter position)
+    const lowerSignalExpectation = program.provenance?.kind === 'plan' ? (db) => { if (s && playing === session && Number.isFinite(db) && db > 0) s.gate.port.postMessage({ type: 'lower-signal', db }); return db; } : undefined;
+    const pub = Object.freeze({ startFrame: chunk.startFrame, durationFrames: n, stop: () => { if (playing === session) playing.stop(); }, done, holdAt, setRelativeWatch, lowerSignalExpectation,
                                 continuation: handle, fadeOutStartFrame: chunk.startFrame + fd.fadeOutStartFrame,
                                 preambleFrames: program.preambleFrames ?? 0, programStartFrame: chunk.startFrame + (program.preambleFrames ?? 0),
                                 envelope: program.envelope ?? null, rampMode: program.rampMode });

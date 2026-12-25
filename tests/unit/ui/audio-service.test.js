@@ -30,7 +30,7 @@ test('level check plays one channel at the effective level; only one output at a
   const { svc, a } = await setup();
   assert.ok(svc.start('levelCheck', 0).ok);
   assert.equal(a().outputState, 'playing');
-  assert.deepEqual([a().playing.kind, a().playing.outs, a().playing.levelDbfs, a().playing.durationS], ['levelCheck', [0], -45, 30]);
+  assert.deepEqual([a().playing.kind, a().playing.outs, a().playing.levelDbfs, a().playing.durationS], ['levelCheck', [0], -35, 30]);
   assert.equal(svc.blockReason({ outs: [1], kind: 'identify' }), 'Stop the current output first.');
   assert.equal(svc.start('identify', 1).ok, false);
   assert.equal(svc.stopAll('esc'), true);
@@ -74,16 +74,14 @@ test('output ends by itself after its fixed duration (identify 1 s)', async () =
   assert.equal(a().outputState, 'armed');
 });
 
-test('session open: level = min(stored, −45) with a restore hint; never re-armed', async () => {
+test('session open: level = min(stored, −35, cap); never re-armed (mock cap −35 = the default: nothing to restore)', async () => {
   const { svc, store, a } = await setup();
-  store.set((s) => ({ ...s, session: { ...s.session, setup: { ...s.session.setup, levelDbfsRms: -38 } } }));
+  store.set((s) => ({ ...s, session: { ...s.session, setup: { ...s.session.setup, levelDbfsRms: -30 } } }));
   svc.onSessionOpened();
-  assert.equal(store.get().session.setup.levelDbfsRms, -45);
-  assert.deepEqual(store.get().ui.levelRestore, { from: -38 });
+  assert.equal(store.get().session.setup.levelDbfsRms, -35);
+  assert.equal(store.get().ui.levelRestore ?? null, null);
   assert.equal(a().governor.armed, false);
-  svc.restoreLevel();
-  assert.equal(store.get().session.setup.levelDbfsRms, -38);
-  assert.equal(a().playing, null, 'restore never plays');
+  assert.equal(a().playing, null);
 });
 
 test('device change disarms and stops', async () => {
@@ -204,7 +202,7 @@ test('D-056 (b), OA-5/OA-6: the sequence pause waits for a fresh check + Continu
   assert.equal(svc.needsChainPause(-45), true); assert.equal(svc.needsChainPause(-55), false);
   // Continue is refused without a check; with one it resumes
   let p = svc.chainPause({ driver: 'Main L', out: '1', levelDbfs: -45 });
-  assert.deepEqual(store.get().audio.chainPause, { driver: 'Main L', out: '1', levelDbfs: -45 });
+  assert.deepEqual(store.get().audio.chainPause, { driver: 'Main L', out: '1', levelDbfs: -45, scope: null });
   assert.equal(svc.continueChainPause(), false, 'no check yet');
   govCb({ type: 'chain-attestation', source: 'operator', at: 1 });
   assert.equal(svc.continueChainPause(), true); assert.equal(await p, true); assert.equal(store.get().audio.chainPause, null);
@@ -360,4 +358,20 @@ test('live bug: the watchdog banner and stop reason of an earlier run are cleare
   store.set((s) => ({ ...s, ui: { ...s.ui, banner: { kind: 'warn', text: 'Output device lost — output stopped.' } } }));
   assert.ok(svc.start('identify', 2).ok);
   assert.equal(store.get().ui.banner.text, 'Output device lost — output stopped.');
+});
+
+test('US-020: the engine sequence attestation covers later starts on its outputs; display text', async () => {
+  const { sequenceText } = await import('../../../src/ui/services/audio.js');
+  assert.equal(sequenceText({ remainingS: 421.2 }), '✓ Chain approved by you · valid for this sequence · 7:02 left');
+  const store = createStore({ ...initialState(), session: makeSession('t', undefined, { channels: LRSUB }) });
+  const svc = createAudioService({ store, toast: () => {} });
+  const m = createMockAdapter();
+  let seq = null;
+  m.raw = { governor: { get sequenceAttestation() { return seq; } } };
+  svc.init(m, 'mock');
+  assert.equal(svc.sequenceCovers([0]), false);
+  seq = { outs: [0, 1], remainingS: 300 };
+  assert.equal(svc.sequenceCovers([0]), true); assert.equal(svc.sequenceCovers([0, 2]), false);
+  seq = { outs: [0], remainingS: 0 };
+  assert.equal(svc.sequenceCovers([0]), false, 'expired');
 });

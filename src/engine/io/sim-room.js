@@ -140,8 +140,14 @@ export function coloredNoise(n, rms, color = 'white', seed = 7) {
 export class SimRoom {
   constructor(cfg = {}, fs = 48000) {
     this.cfg = cfg; this.fs = fs;
+    this.buildIrs();
+  }
+
+  /** (Re)build the per-output IRs from cfg.channels (H-1: a mic position change rebuilds them). */
+  buildIrs() {
+    const cfg = this.cfg;
     this.irs = new Map();
-    for (const [out, desc] of Object.entries(cfg.channels ?? {})) this.irs.set(Number(out), channelIR(desc, fs, (cfg.seed ?? 1) + Number(out)));
+    for (const [out, desc] of Object.entries(cfg.channels ?? {})) this.irs.set(Number(out), channelIR(desc, this.fs, (cfg.seed ?? 1) + Number(out)));
   }
 
   /**
@@ -299,6 +305,11 @@ export class MicStream {
       }
       if (!ok) break;
       v += this.parts.length && this.parts[0].noise ? this.#noiseAt(j) * (this.room.cfg.noiseBursts && this.parts[0].prog ? burstGainAt(this.room.cfg, this.parts[0].r0 + j, fs) : 1) : 0;
+      const mic = this.room.cfg.mic;                                       // E-93 test hook: self-noise BEFORE the input attenuation
+      if (mic) {
+        if (Number.isFinite(mic.selfNoiseHfDbfs)) { this.micRnd ??= (() => { let x = 0x9e3779b9; return () => { x ^= x << 13; x ^= x >>> 17; x ^= x << 5; return ((x >>> 0) / 4294967296) - 0.5; }; })(); v += this.micRnd() * Math.sqrt(12) * Math.pow(10, (mic.selfNoiseHfDbfs + 6) / 20); }
+        v *= Math.pow(10, -(mic.attenuationDb ?? 0) / 20);
+      }
       out.push(this.room.cfg.clip === false ? v : Math.max(-1, Math.min(1, v)));
       this.pos++;
       if ((this.pos & 1023) === 0 && deadline !== undefined && nowMs() > deadline) break;

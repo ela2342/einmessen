@@ -155,7 +155,7 @@ test('architecture §3.1 waiting-chain: silent until a fresh GO (engine poll) �
     const R = rig(), a = await sim(QUIET30, { speed: 50, governor: R.g });
     const plays = [], waits = [];
     a.on('playing', (e) => { if (e.playing) plays.push(e); });
-    const p = ladder(a, { levelDbfsRms: -30, onWaiting: (w) => waits.push({ ...w, plays: plays.length }) });
+    const p = ladder(a, { levelDbfsRms: -30, onWaiting: (w) => { if (w.state !== 'mic-check') waits.push({ ...w, plays: plays.length }); } });   // (D-063: the mic check reports via onWaiting too)
     await new Promise((res) => setTimeout(res, 300));
     assert.deepEqual(waits.map((w) => w.state), ['waiting-chain']);
     assert.deepEqual(waits[0].outs, [0]); assert.equal(waits[0].levelDbfs, -30); assert.equal(waits[0].joint, false);
@@ -178,7 +178,7 @@ test('architecture §3.1 waiting-chain: silent until a fresh GO (engine poll) �
     // a program at ≤ −35 never waits
     const R = rig(), a = await sim(QUIET30, { speed: 200, governor: R.g });
     const waits = [];
-    const r = await ladder(a, { levelDbfsRms: -35, onWaiting: (w) => waits.push(w) });
+    const r = await ladder(a, { levelDbfsRms: -35, onWaiting: (w) => { if (w.state !== 'mic-check') waits.push(w); } });
     assert.ok(r.ok, `${r.code} ${r.message}`); assert.deepEqual(waits, []);
   }
 });
@@ -196,7 +196,7 @@ test('architecture §3.1 beforeProgram: false → aborted before any sound; true
   {
     const R = rig(), a = await sim(QUIET30, { speed: 50, governor: R.g });
     const plays = [], waits = []; a.on('playing', (e) => { if (e.playing) plays.push(e); });
-    const r = await ladder(a, { levelDbfsRms: -30, onWaiting: (w) => waits.push(w.state + (w.by ? `:${w.by}` : '')),
+    const r = await ladder(a, { levelDbfsRms: -30, onWaiting: (w) => { if (w.state !== 'mic-check') waits.push(w.state + (w.by ? `:${w.by}` : '')); },
       beforeProgram: async () => { R.g.attestChain({ source: 'operator', verdict: 'GO' }); return true; } });   // qe-allow-operator-attest: engine unit test of the beforeProgram operator path (sim only)
     assert.ok(r.ok, `${r.code} ${r.message}`);
     assert.deepEqual(waits, ['waiting-chain', 'resumed:operator']);

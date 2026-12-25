@@ -8,6 +8,7 @@ import { Button, KV, Msg, Status, Term } from '../components/ui.js';
 import { LadderBlock } from '../components/ladder.js';
 import { deferUntilPressEnds } from '../press.js';
 import { LevelControl } from '../components/output.js';
+import { LoudnessControl } from '../components/loudness.js';   // D-063 §10.2.1a
 import { StartButton } from '../components/safety.js';
 import { setupStatus, deviceProblems, channelProblems, readyToMeasure, chClass, agoText, allowedRatesText } from '../state/selectors.js';
 import { num, ms as fmtMs, int, hhmm, dbfs } from '../format.js';
@@ -190,10 +191,18 @@ function ChannelMapSection({ status }) {
 
 // ---------------------------------------------------------------------------------------------------- 3 mic & cal
 
+/** Live bug 2026-12-24 (ux-spec v1.117 Setup §3): some browsers (e.g. a test-automation one) swallow the file dialog. */
+export const CAL_NO_DIALOG = 'No file dialog? Some browsers block it. Drag the calibration file onto the box above, or paste its text below.';
+export const CAL_PASTE_SUMMARY = "Paste the calibration file's text instead";
+export const CAL_PASTE_PLACEHOLDER = 'Open the cal file in a text editor, select all, copy, and paste it here: a list of frequencies and dB values, often with a “Sens Factor” line at the top.';
+export const CAL_PASTE_ERROR = "This doesn't look like a calibration file: einmessen needs lines with a frequency and a dB value. Check that you copied the whole file.";
+const PASTED_NAME = 'pasted text';
+
 function MicSection({ status }) {
   const session = useStore((s) => s.session);
   const cal = useStore((s) => s.micCal);
   const [err, setErr] = useState(null), [drag, setDrag] = useState(false), [engineOk, setEngineOk] = useState(null);
+  const [clicked, setClicked] = useState(false), [paste, setPaste] = useState('');   // live bug 2026-12-24: a browser may swallow the file dialog
   const file = useRef(null);
   useEffect(() => { engine().then((e) => setEngineOk(!!(e && e.parseMicCal))); }, []);
   useEffect(() => {
@@ -212,7 +221,8 @@ function MicSection({ status }) {
       if (services.db) await services.db.micCals.put(rec);
       store.set((s) => ({ ...s, micCal: rec }));
       updateSetup({ micCalId: rec.id });
-    } catch (x) { setErr(x.message); }
+      return true;
+    } catch (x) { setErr(f && f.pasted ? CAL_PASTE_ERROR : x.message); return false; }
   };
   const has = !!session.setup.micCalId && cal && cal.id === session.setup.micCalId;
   const panels = useMemo(() => (has ? [{ id: 'cal', kind: 'scan', height: 1, yRange: [-5, 5], unit: 'dB',
@@ -222,10 +232,16 @@ function MicSection({ status }) {
   return html`<${Section} n="3" id="mic" heading="Microphone & calibration" tip="term.cal-file" status=${status} summary=${summary}>
     <div class=${`dropzone${drag ? ' drag' : ''}`} onDragOver=${(e) => { e.preventDefault(); setDrag(true); }} onDragLeave=${() => setDrag(false)}
       onDrop=${(e) => { e.preventDefault(); setDrag(false); const f = e.dataTransfer.files[0]; if (f) load(f); }}>
-      <${Button} tip="ctl.load-cal" disabled=${noEngine} onClick=${() => file.current.click()} testid="load-cal">Load calibration file…</${Button}>
+      <${Button} tip="ctl.load-cal" disabled=${noEngine} onClick=${() => { setClicked(true); file.current.click(); }} testid="load-cal">Load calibration file…</${Button}>
       <span class="dim small">or drop it here (REW / miniDSP .txt)</span>
-      <input type="file" accept=".txt,.cal,.frd,text/plain" hidden ref=${file} onChange=${(e) => { const f = e.target.files[0]; e.target.value = ''; if (f) load(f); }} />
+      <input type="file" accept=".txt,.cal,.frd,text/plain" hidden ref=${file} onChange=${(e) => { const f = e.target.files[0]; e.target.value = ''; if (f) { setClicked(false); load(f); } }} />
     </div>
+    ${clicked && !has ? html`<div class="dim small" role="status" data-testid="cal-no-dialog">${CAL_NO_DIALOG}</div>` : null}
+    <details class="cal-paste" data-testid="cal-paste" open=${clicked && !has ? true : undefined}><summary class="small" data-tip="ctl.load-cal" tabindex="0">${CAL_PASTE_SUMMARY}</summary>
+      <textarea class="input mono small" rows="4" aria-label="Calibration file text" data-tip="ctl.load-cal" data-testid="cal-paste-text" placeholder=${CAL_PASTE_PLACEHOLDER} value=${paste} onInput=${(e) => setPaste(e.target.value)}></textarea>
+      <${Button} kind="small" tip="ctl.load-cal" testid="cal-paste-use" disabled=${noEngine || (paste.trim() ? false : 'Paste the file\'s text first.')}
+        onClick=${() => { const txt = paste; load({ name: PASTED_NAME, pasted: true, text: async () => txt }).then((ok) => { if (ok) setPaste(''); }); }}>Use this text</${Button}>
+    </details>
     ${err ? html`<${Msg} kind="error" text=${err} fix="Use the manufacturer's file for this mic's serial number." />` : null}
     ${has ? html`<div class="cal-info">
       <div class="kv-inline"><span class="dim">File</span> <span class="mono">${cal.filename}</span>
@@ -263,7 +279,10 @@ function SafetySection({ status }) {
     </div>
     ${!a.governor.armed && a.armError ? html`<${Msg} kind="error" text=${a.armError} fix="Then run the safety check again." />` : null}
     <div class="two-col">
-      <div><div class="sub-title">Output level</div><${LevelControl} />
+      <div><${LoudnessControl} />
+        <details class="highest-level" data-testid="highest-level"><summary class="sub-title" data-tip="ctl.level" tabindex="0">Highest digital level: <span class="num">${num(level, 0)}</span> dBFS</summary>
+          <div class="dim small">The level ladder never goes above this, even if the target or the room margin isn't reached yet.</div>
+          <${LevelControl} /></details>
         <div class="sub-title ladder-title" data-tip="term.level-ladder" tabindex="0">Level ladder</div><${LadderBlock} /></div>
       <div><div class="sub-title">Level check <span class="dim">(optional)</span></div>
         <div class="level-checks">${session.setup.channels.map((c) => {

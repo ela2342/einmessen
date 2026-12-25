@@ -124,8 +124,10 @@ test('BUG-015: deltaDb finite at blocks 2/3 even when the event arrays are trans
 test('BUG-016: the sim streams capture chunks in virtual real time → block events arrive DURING the run', async () => {
   // virtual audio clock, not wall-clock ratios (a loaded machine slows both the run and the analysis; team-lead 2026-12-23)
   // E-70: the capture also renders the ≈ 33 s ramp preamble (its reverb runs into segment 0), so under load the sim's
-  // lazy mic rendering lags the virtual clock more at speed 20; speed 10 halves that lag (virtual s per real s)
-  const adapter = createSimAdapter({ room: 'default', speed: 10 });
+  // lazy mic rendering lags the virtual clock more at speed 20; speed 10 halves that lag (virtual s per real s).
+  // S2 (E-94): the measurement also runs the coherent position watch on the main thread; under a full parallel tier the
+  // margin at speed 10 fell to ≈ 0 (red 3/3 on the lane), at speed 5 it stays ≈ 22 s even with 8 busy cores
+  const adapter = createSimAdapter({ room: 'default', speed: 5 });
   await adapter.open(); adapter.governor.arm(adapter.deviceKey(), { topology: simpleTopology() });
   const ladder = await withLadder(adapter, chans);
   const at = {};

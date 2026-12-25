@@ -27,10 +27,11 @@ test('locked during measurement and identify', () => {
   assert.equal(nextLevel({ ...base, playing: 'identify', requested: -50 }).level, -45);
 });
 
-test('on load: min(stored, −45), never above cap; reports what it lowered', () => {
-  assert.deepEqual(levelOnLoad(-38, -35), { level: -45, loweredFrom: -38 });
-  assert.deepEqual(levelOnLoad(-50, -35), { level: -50, loweredFrom: null });
-  assert.deepEqual(levelOnLoad(-20, -35), { level: -45, loweredFrom: -35 });
-  assert.deepEqual(levelOnLoad(undefined, -35), { level: -45, loweredFrom: null });
+test('on load: min(stored, −35 default), never above cap; reports what it lowered', () => {
+  assert.deepEqual(levelOnLoad(-30, -20), { level: -35, loweredFrom: -30 });
+  assert.deepEqual(levelOnLoad(-50, -20), { level: -50, loweredFrom: null });
+  assert.deepEqual(levelOnLoad(-10, -20), { level: -35, loweredFrom: -20 });
+  assert.deepEqual(levelOnLoad(-20, -35), { level: -35, loweredFrom: null }, 'cap = default: nothing to restore');
+  assert.deepEqual(levelOnLoad(undefined, -20), { level: -35, loweredFrom: null });
   assert.equal(effective(-40, -3), -43); assert.equal(effective(-40, 5), -40); assert.equal(effective(-40, -30), -60);
 });

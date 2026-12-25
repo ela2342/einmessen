@@ -6,9 +6,11 @@ import { useEffect, useState } from 'preact/hooks';
 import { useStore, services, store } from '../context.js';
 import { Button } from './ui.js';
 import { StartButton } from './safety.js';
+import { useLoudness } from './loudness.js';   // D-063
+import { ladderTargetLabel } from '../state/loudness.js';
 import { num, hhmm, clock } from '../format.js';
 import { chClass } from '../state/selectors.js';
-import { ladderVerdictText, referenceResetText, ladderWarningText, ladderLimitedText, ladderStopText } from '../services/ladder.js';
+import { ladderVerdictText, referenceResetText, ladderWarningText, ladderLimitedText, ladderStopText, ladderOuts, LADDER_NONE_CHOSEN, LADDER_FOR_TIP, ladderReplacesText } from '../services/ladder.js';
 
 /** Ladder validity for the current setup (async engine check), re-evaluated when anything it depends on changes. */
 export function useLadderStatus() {
@@ -37,25 +39,33 @@ function LadderChip({ st }) {
 }
 
 /** Setup §4: start button, progress grid, result chip, abort text. */
-export function LadderBlock() {
+export function LadderBlock({ compact = false } = {}) {
   const session = useStore((s) => s.session);
   const lad = useStore((s) => s.ladder || { phase: 'idle' });
   const learning = useStore((s) => !!s.ui.learning);
   useStore((s) => `${s.audio.status}|${s.audio.governor.armed}|${!!s.audio.playing}|${!!s.audio.countdown}`);
   const st = useLadderStatus();
   const [plan, setPlan] = useState(null);
-  const chans = session.setup.channels;
+  const allChans = session.setup.channels;
+  const chosen = ladderOuts(session.setup);
+  const chans = allChans.filter((c) => chosen.includes(c.out));   // BUG-088: only the chosen speakers
   // QE live finding (2): the label's top ("up to …") follows the planned level, trims and cap, not only the outputs
   const planKey = `${store.get().audio.status}|${session.setup.levelDbfsRms}|${chans.map((c) => `${c.out}:${c.trimDb || 0}`).join(',')}|${store.get().audio.governor.capDbfs}`;
   useEffect(() => { let on = true; services.ladder.plannedInfo().then((x) => { if (on) setPlan(x); }); return () => { on = false; }; }, [planKey]);
   const outs = chans.map((c) => c.out);
   const running = lad.phase === 'running';
-  const why = running ? 'The level ladder is running.' : services.audio.blockReason({ outs, kind: 'ladder' }) || (plan ? null : 'The measurement engine is not ready.');
+  const why = running ? 'The level ladder is running.' : !outs.length ? LADDER_NONE_CHOSEN : services.audio.blockReason({ outs, kind: 'ladder' }) || (plan ? null : 'The measurement engine is not ready.');
   const steps = plan ? plan.steps : (lad.steps || []);
   const range = steps.length ? `${num(steps[0], 0)} → up to ${num(steps[steps.length - 1], 0)}` : '—';   // ux-spec v1.47: only as high as needed
   const repeat = lad.phase === 'failed' || (st && st.state !== 'none');
   // E-70: per driver a hold at −50, a slow ramp (0.6 dB/s), a hold at the top; then all drivers together
-  const label = html`${repeat ? 'Repeat level ladder' : 'Level ladder'} · ${chans.map((c) => c.name).join(' ')} · <span class="num">${range}</span> dBFS · rising 0.6 dB/s · up to <span class="num">${plan ? Math.round(plan.totalS) : '—'}</span> s`;
+  const tgt = ladderTargetLabel(useLoudness());   // D-063 §10.2.1a: "to ≈ 75 dB SPL (or the safe limit)"
+  const label = tgt ? html`${repeat ? 'Repeat level ladder' : 'Level ladder'} · ${chans.map((c) => c.name).join(' ')} · ${tgt}`
+    : html`${repeat ? 'Repeat level ladder' : 'Level ladder'} · ${chans.map((c) => c.name).join(' ')} · <span class="num">${range}</span> dBFS · rising 0.6 dB/s · up to <span class="num">${plan ? Math.round(plan.totalS) : '—'}</span> s`;
+  if (compact) {   // US-022: the stage header's copy of the primary action while the control panel is collapsed (same label and rules)
+    return html`<div class="ladder compact" data-testid="ladder-compact"><${StartButton} kind="primary" tip="term.level-ladder" reason=${why} testid="ladder-start" label=${label}
+      run=${() => services.ladder.run()} /></div>`;
+  }
   const cur = lad.current;
   const rp = lad.ramp || null;
   const curOut = rp && rp.out !== null && rp.out !== undefined ? rp.out : cur ? cur.out : null;
@@ -71,13 +81,20 @@ export function LadderBlock() {
   };
   const armed = store.get().audio.governor.armed === true;
   const micName = (() => { const a = store.get().audio, id = a.selected && a.selected.inputId; const d = (a.devices.inputs || []).find((x) => x.id === id); return d ? d.label : null; })();   // GOAL (2): Audio MIDI Setup → {mic}
+  const toggle = (o) => services.session.update((x) => { const cur = ladderOuts(x.setup); const next = cur.includes(o) ? cur.filter((v) => v !== o) : [...cur, o];
+    return { ...x, setup: { ...x.setup, ladderOuts: next.length === x.setup.channels.length ? null : next } }; });
   return html`<div class="ladder" data-testid="ladder" data-phase=${lad.phase}>
+    ${allChans.length > 1 ? html`<div class="row small ladder-for" data-testid="ladder-for"><span data-tip="term.level-ladder" data-tip-value=${LADDER_FOR_TIP} tabindex="0">Level ladder for:</span>
+      ${allChans.map((c) => html`<button type="button" class=${`chip toggle ch ${chClass(c.role, c)}`} aria-pressed=${chosen.includes(c.out)} disabled=${running}
+        data-tip="term.level-ladder" data-tip-value=${LADDER_FOR_TIP} data-testid=${`ladder-for-${c.out}`} onClick=${() => toggle(c.out)}>${c.name}</button>`)}</div>` : null}
     <div class="row">
       <${StartButton} kind=${st && st.state === 'ok' ? '' : 'primary'} tip="term.level-ladder" reason=${why} testid="ladder-start" label=${label}
         value=${plan ? `Pink on one driver at a time (${chans.map((c) => `ch ${c.out + 1}`).join(', ')}): ${num(steps[0], 0)} dBFS RMS, rising at 0.6 dB/s to ${num(steps[steps.length - 1], 0)}${chans.length > 1 ? ', then all together' : ''}; stops if the mic doesn't follow` : undefined}
         run=${() => services.ladder.run()} />
       ${running ? null : html`<${LadderChip} st=${st} />`}
     </div>
+    ${(() => { if (running || !services.ladder) return null; const t = ladderReplacesText(services.ladder.current(), chosen, (o) => (allChans.find((c) => c.out === o) || {}).name || `output ${o + 1}`);
+      return t ? html`<div class="small warn-text" role="status" data-testid="ladder-replaces">${t}</div>` : null; })()}
     ${running ? html`<div class="ladder-head small num" role="status" data-testid="ladder-progress">Ladder · ${curName || '—'} · ${phaseText} → ${num(steps[steps.length - 1], 0)} · up to ${clock(left)} left</div>` : null}
     ${lad.rows && lad.phase !== 'idle' ? (() => {
       const hs = lad.steps || steps;   // E-70: the two holds; the ramp runs between them
@@ -122,7 +139,7 @@ export function LadderBlock() {
         <span role="cell" class="lg-end small">${lad.joint.status === 'ok' ? html`<span class="ok">✓ ok</span>` : lad.joint.status === 'failed' ? html`<span class="err">✕ ${lad.error?.code || 'stopped'}</span>` : ''}</span>
       </div>` : null}
     </div>`; })() : null}
-    ${lad.phase === 'running' && lad.micCheck && !(lad.result && lad.result.warnings.includes('mic-implausibly-quiet')) ? html`<div class="small warn-text" role="status" data-testid="ladder-mic-check">${ladderWarningText('mic-implausibly-quiet', [], { ...lad.micCheck, micLabel: micName })}</div>` : null}
+    ${lad.phase === 'running' && lad.micCheck && !(lad.result && (lad.result.warnings.includes('mic-implausibly-quiet') || lad.result.warnings.includes('mic-reads-low'))) ? html`<div class="small warn-text" role="status" data-testid="ladder-mic-check">${ladderWarningText('mic-implausibly-quiet', [], { ...lad.micCheck, micLabel: micName })}</div>` : null}
     ${lad.phase === 'running' && lad.chainWait ? html`<div class="small warn-text" role="status" data-testid="ladder-chain-wait">Waiting in silence for the test rig's chain check before ${lad.chainWait.driver} (output ${lad.chainWait.outs.map((o) => o + 1).join(', ')}, up to ${num(lad.chainWait.levelDbfs, 1)} dBFS). Nothing plays. You can also check it yourself.</div>` : null}
     ${ended && lad.levels && (lad.levels.text || lad.levels.block) ? html`<div class=${`small ladder-levels${lad.levels.block ? ' warn-text' : ''}`} data-testid="ladder-levels" role="status">${lad.levels.block || lad.levels.text}
       ${(lad.levels.notes || []).map((n) => html`<div class="dim">${n}</div>`)}</div>` : null}
@@ -131,7 +148,7 @@ export function LadderBlock() {
         const vr = lad.result.channels[c.out], v = ladderVerdictText(vr);
         const full = !v ? undefined : v.ok ? `In-band level at the top hold minus the room noise: ${num(vr.marginDb, 1)} dB (measured).` : lad.error && lad.error.channel === c.out ? `${lad.error.text} (${vr.verdict})` : vr.verdict;
         const lim = ladderLimitedText(vr, c.name);
-        const stopLine = ladderStopText(vr, { capDbfs: store.get().audio.governor.capDbfs });   // GOAL (1): an additional line (AD LS-2/LS-4)
+        const stopLine = ladderStopText(vr, { capDbfs: store.get().audio.governor.capDbfs, plannedDbfs: session.setup.levelDbfsRms + Math.max(-20, Math.min(0, c.trimDb || 0)) });   // GOAL (1): an additional line (AD LS-2/LS-4)
         return html`<li key=${c.out}><span class=${`chip ch ${chClass(c.role, c)}`}>${c.name}</span>
           ${lim ? html`<span class="dim" data-tip="term.power-limit" tabindex="0" data-testid=${`ladder-limited-${c.out}`}>${lim}</span>` : null}
           ${stopLine ? html`<span class="ok" data-tip="term.level-ladder" tabindex="0" data-testid=${`ladder-stop-${c.out}`}>${stopLine}</span>` : null}

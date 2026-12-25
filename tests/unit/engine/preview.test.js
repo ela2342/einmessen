@@ -10,7 +10,7 @@ import { decodeGolden } from '../../../src/contracts/golden-codec.js';
 import { createSimAdapter } from '../../../src/engine/io/sim.js';
 
 const fs = 48000;
-const topo = () => decodeGolden(JSON.parse(readFileSync(new URL('../../fixtures/rew-reference-topology.json', import.meta.url), 'utf8')));
+const topo = () => ({ ...decodeGolden(JSON.parse(readFileSync(new URL('../../../src/contracts/golden/topology-example.json', import.meta.url), 'utf8'))), described: { at: '2026-01-01T00:00:00.000Z', by: 'fixture' } });   // BB-3: a described fixture
 function lowpass(n, fc) {
   const h = new Float64Array(n), m = (n - 1) / 2;
   for (let i = 0; i < n; i++) { const x = i - m, s = x === 0 ? 2 * fc / fs : Math.sin(2 * Math.PI * fc / fs * x) / (Math.PI * x); h[i] = s * (0.54 - 0.46 * Math.cos(2 * Math.PI * i / (n - 1))); }
@@ -20,7 +20,7 @@ const scaleTo = (h, db) => { const t = Float32Array.from(h); const g = Math.pow(
 function design() {
   const lp = lowpass(2401, 200), hp = Float64Array.from(lp, (v, i) => (i === 1200 ? 1 : 0) - v);
   const f = (out, role, driver, taps) => ({ out, role, driver, taps, sampleRate: fs, preDelaySamples: 1200, lengthSamples: taps.length });
-  return { filters: [f(0, 'L', 'drv-tops-l', scaleTo(hp, -0.2)), f(1, 'R', 'drv-tops-r', scaleTo(hp, -0.2)), f(2, 'Sub', 'drv-sub', scaleTo(lp, -0.2))],
+  return { filters: [f(0, 'L', 'drv-1', scaleTo(hp, -0.2)), f(1, 'R', 'drv-2', scaleTo(hp, -0.2)), f(2, 'Sub', 'drv-3', scaleTo(lp, -0.2))],
            checks: { cutOnlyPass: true } };
 }
 const src = (o = {}) => ({ kind: 'pink', durationS: 2, ...o });

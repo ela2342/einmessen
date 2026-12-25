@@ -145,6 +145,13 @@ const T = {
     text: (p) => `${p.name || 'A driver'}: the filter passes frequencies below its protection limit (${p.f ? hz(p.f) : '—'}). Give it a lower edge (crossover or protective high-pass) at least this high in Speakers & routing, or make sure your playback system provides one.`,
     action: { label: 'Open Setup → Speakers', kind: 'setup-speakers' },
   },
+  // F-87a (design-spec v1.37; ux-spec v1.121 §6.2): no make-up proposed above +12 dB
+  'makeup-implausible': {
+    sev: 'warning',
+    parse: (s) => ({ x: pick(/make-up would be ([+-]?[\d.]+) dB/, s) }),
+    text: (p) => `No make-up gain proposed: the filters would make the system about ${p.x ? sig(Math.abs(Number(p.x))) : 'more than 12'} dB quieter in the midrange, more than einmessen considers plausible (12 dB). That usually means one output is much quieter than the others where it plays (its amplifier is turned down, it isn't really part of this system, or the speaker setup doesn't match it), one speaker is much louder than the rest (e.g. a position very close to it), or the speaker setup doesn't match the wiring. Check the level-outlier warning and Identify before adding gain by hand.`,   // ux-spec v1.121
+    action: { label: 'Open Analyze', kind: 'analyze' },
+  },
   'level-outlier': {
     sev: 'warning',
     parse: (s) => ({ d: pick(/driver (\S+) level/, s), lv: pick(/level (-?[\d.]+) dB/, s), med: pick(/median (-?[\d.]+) dB/, s) }),
