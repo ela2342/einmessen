@@ -1985,7 +1985,7 @@ Critical and high defects block DoD.
 ## BUG-123: After a short early flush the capture worklet stamps the next chunk 128 frames too early (the source of BUG-115) (2026-12-25)
 
 **Severity:** high (it is the source of BUG-115, the ladder's capture-gap stop on the real WebAudio path; follow-up required by the AD)
-**Status:** proven on loopback with her fixture on `9c6d9c6` (0 capture gaps in 4 runs, her room green end to end); closed functionally (the AD); live verification stays pending her next run (L-P24)
+**Status:** fixed on main `4e4ee5b` (engine-fix `9c6d9c6`: the worklet's own frame clock), proven on loopback with her fixture (0 gaps in 4 runs); live verification pending her next run (L-P24)
 **Found in:** the capture worklet (worker-live's probe on `f261833`): after a short early flush of 3072 frames the next chunk is stamped 128 frames too early; the chunk stamps run (1571840, 3072) then (1574784, 128) then (1575040, 4096), where the second should start at 1574912
 **Affects:** US-001, US-005 (every measurement path that reads the capture stream); BUG-115
 **Found by:** worker-live (the probe), via team-lead
@@ -2013,6 +2013,8 @@ Critical and high defects block DoD.
 **Fix:** more lead for the ladder's check streams only (for example 0.3 to 0.5 s), never accepting a late start (the AD's rule).
 
 **Tests:** the loopback ladder over all channels with early-stops passes on the fixed hash; a unit test that a registration with a late start is still refused; a count of 'capture-late' stops in the gate log (zero expected). If it does not recur on `9c6d9c6`, it stays here as a low item.
+
+**Gate (team lead, 2026-12-25):** goes before her build.
 
 ## BUG-125: In loud rooms, after a green ladder and joint step, P1 is refused: "level ladder out of date: -50 above the joint-confirmed -51.6, limited by mic headroom" (2026-12-25)
 
@@ -2043,3 +2045,5 @@ Critical and high defects block DoD.
 **Expected:** a limit with real headroom over the observed maximum (the value is the AD's call with worker-engine), and a counter in the telemetry that shows how close each run came to it. After BUG-123's source fix the restamp path should never be taken at all.
 
 **Tests:** a unit test of the new limit; the loopback runs log the maximum stale quanta per batch.
+
+**Gate (team lead, 2026-12-25):** goes before her build.
