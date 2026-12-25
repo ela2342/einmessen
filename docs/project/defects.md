@@ -1614,7 +1614,7 @@ Critical and high defects block DoD.
 ## BUG-101: E-80 uses a nominal mic sensitivity that is 8.99 dB off from REW's convention, so every SPL reading is 8.99 dB low (2026-12-25)
 
 **Severity:** high (it affects every SPL figure)
-**Status:** open (the fix after the live session; the AE records E-80 as provisional until verified)
+**Status:** verified (live, on build 4ae5c87)
 **Found in:** `cal.js` (one constant) and engine-spec E-80
 **Affects:** US-015, US-028 (all dB SPL readings), BUG-086, BUG-099; D-052
 **Found by:** the AE's live diagnosis (via team-lead); it explains the owner's gap of einmessen 28.9 against REW 38.0 dB(A)
@@ -1634,6 +1634,8 @@ Critical and high defects block DoD.
 
 **Condition EF-2 (AD, R10): met on `0b2ab73`:** E-80 v1.116: a missing AGain assumes 18 dB with a visible note; her real calibration file gives -28.3677 dBFS at 94 dB SPL within 0.001 dB. BS-1 also on the final hash: the mic limit (b) only goes down, never above -25, survives arm, and is reset only while disarmed; the ladder-loud, mic-headroom and verify stops use `micRmsAbsDbfs`.
 
+**Verified live (owner, 2026-12-25, :8765, build 4ae5c87, mic only, no sound output; 4ae5c87 is main's hash):** "REW and einmessen measurements within a tenth of a dB. Differences in decay though." The levels agree with REW within 0.1 dB, inside the +/-0.5 dB acceptance; the decay difference is filed as BUG-103.
+
 ## BUG-102: The ladder freezes at the second program; errors are swallowed instead of surfaced with their real reason (2026-12-25)
 
 **Severity:** high (it ended today's live session without a measurement)
@@ -1652,3 +1654,19 @@ Critical and high defects block DoD.
 **Loopback mode builder (team-lead):** worker-live builds the `?audio=loopback` mode, with worker-engine and the AD reviewing; the QE adds the e2e mode.
 
 **Conditions for the final hash of `lane/engine-fix` (AD, R10):** EF-1: a 'checks-stalled' stop latches (disarm) and re-arming is one click, but it does NOT end the session attestation; stops that can mean a chain change (watchdog, coherent onset or position, chain-changed, refusals) still clear it. EF-3: the early-stop (HOLD-1) hold ends with the programme, with no continuation after `early`, with a test. Low item (not blocking, `f9086fb`): a duplicate measurement-stream id in the worklet overwrites without closing the old port; close first if the id exists.
+
+## BUG-103: The SPL meter's time weighting decays differently from REW (2026-12-25)
+
+**Severity:** medium (the levels are correct; how the reading moves is not)
+**Status:** open (after BUG-102)
+**Found in:** the SLM time weighting (`src/engine/live/slm.js` and the E-80/SLM spec)
+**Affects:** US-010 / D-042 (the SPL meter), US-015; the owner compares the meter with REW
+**Found by:** the owner, live on :8765 (build 4ae5c87, mic only): "REW and einmessen measurements within a tenth of a dB. Differences in decay though."
+**Owner:** the AE (checks engine-spec against IEC 61672, writes the rule and an acceptance test), then worker-engine (the fix)
+
+**Description:** The SLM time weighting decays differently from REW. Likely cause, to be confirmed: Slow/Fast is not implemented as IEC 61672 exponential time weighting (tau = 1 s for Slow, 0.125 s for Fast), but as a window or block average, or with a different tau.
+
+**Acceptance test (AE):** a step response: after a tone-burst stop, the level falls at 4.34 dB/s for Slow and 34.7 dB/s for Fast.
+
+**Open question to the owner (asked by the team-lead):** whether einmessen decays faster or slower than REW, and whether Fast differs too; the answer will be added here.
+
