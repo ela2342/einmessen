@@ -43,3 +43,17 @@ test('AD PL-3: setSinkId appears nowhere in src/ (a sink can only be chosen at A
   const hits = walk(root).filter((p) => /setSinkId/.test(code(p)));
   assert.deepEqual(hits, []);
 });
+
+test('heartbeat trace (diagnostic): the trip event carries the last 64 beats [audioS, sentMs]; the 200 ms rule is unchanged', async () => {
+  const { GateCore } = await import('../../../src/engine/io/gate-core.js');
+  const g = new GateCore(48000);
+  g.arm(0);
+  for (let i = 1; i <= 70; i++) g.heartbeat(i * 0.05, 1000 + i * 50);
+  g.healthy(70 * 0.05 + 0.19);
+  assert.equal(g.takeEvents().some((e) => e.type === 'tripped'), false, 'no trip within 200 ms');
+  g.healthy(70 * 0.05 + 0.21);
+  const t = g.takeEvents().find((e) => e.type === 'tripped');
+  assert.equal(t.reason, 'heartbeat-missed');
+  assert.equal(t.trace.length, 64); assert.deepEqual(t.trace.at(-1), [3.5, 4500]);
+  assert.ok(Math.abs(t.tripAtS - 3.71) < 1e-9);
+});

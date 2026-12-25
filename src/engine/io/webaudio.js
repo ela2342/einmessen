@@ -250,14 +250,17 @@ export function createWebAudioAdapter(opts = {}) {
         governor.attachOutputIdentity(() => adapter.outputIdentity());
         governor.resetMicTightening?.();                                  // E-93: a new session starts untightened
         // heartbeat (main thread → audio thread)
-        s.heartbeat = setInterval(() => s?.gate.port.postMessage({ type: 'heartbeat' }), GATE_HEARTBEAT_MS);
+        s.heartbeat = setInterval(() => s?.gate.port.postMessage({ type: 'heartbeat', sentMs: performance.now() }), GATE_HEARTBEAT_MS);   // sentMs: trip trace only
         gate.port.onmessage = ({ data }) => {
           if (data?.type === 'probe') { if (s) s.lastProbe = data; return; }   // D-059 telemetry: read-only gate state
           if (data?.type !== 'tripped') return;
           if (data.reason === 'heartbeat-missed') {
             governor.disarm('gate-heartbeat-missed');
             adapter.stopAll();
-            emit('error', { code: 'gate-tripped', message: 'output gate muted: main thread unresponsive (heartbeat missed)' });
+            // diagnostic (QE/BUG-095): which clock stalled — main-thread send gaps (sentMs) vs the gate's audio time (audioS)
+            const trace = { beats: (data.trace ?? []).map(([audioS, sentMs]) => ({ audioS, sentMs })), tripAtS: data.tripAtS ?? null, receivedMs: performance.now() };
+            console.warn('einmessen gate heartbeat-missed trace', JSON.stringify(trace));
+            emit('error', { code: 'gate-tripped', message: 'output gate muted: main thread unresponsive (heartbeat missed)', trace });
           } else if (data.reason === 'output-peak') {
             governor.disarm('gate-output-peak');                       // E90-1: the output exceeded its checked peak (+1 dB): a wrong graph
             adapter.stopAll();

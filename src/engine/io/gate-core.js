@@ -47,7 +47,11 @@ export class GateCore {
     const r = this.wd.quantum(sumSq, peak, n, nowS);
     if (r) this.trip(`watchdog:${r}`);
   }
-  heartbeat(nowS) { this.lastHeartbeatS = nowS; }
+  /** sentMs: the main thread's performance.now() at send (diagnostic only: the trace of the last 64 beats). */
+  heartbeat(nowS, sentMs = null) {
+    this.lastHeartbeatS = nowS;
+    (this.hbTrace ??= []).push([nowS, sentMs]); if (this.hbTrace.length > 64) this.hbTrace.shift();
+  }
   stop(reason = 'stop') { this.trip(reason); }
   disarm() { if (this.armed) { this.armed = false; this.events.push({ type: 'disarmed' }); } }
   trip(reason, extra = null) {
@@ -57,7 +61,7 @@ export class GateCore {
   }
   /** Is output allowed at time nowS (s, audio clock)? Trips on a missed heartbeat. */
   healthy(nowS) {
-    if (this.armed && nowS - this.lastHeartbeatS > GATE_TRIP_MS / 1000) this.trip('heartbeat-missed');
+    if (this.armed && nowS - this.lastHeartbeatS > GATE_TRIP_MS / 1000) this.trip('heartbeat-missed', { trace: [...(this.hbTrace ?? [])], tripAtS: nowS });
     if (this.armed) { const r = this.wd.poll(nowS); if (r) this.trip(`watchdog:${r}`); }
     return this.armed && !this.tripped;
   }
