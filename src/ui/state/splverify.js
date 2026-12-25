@@ -4,6 +4,16 @@
 
 import { validateSplVerification } from '../../contracts/session.js';
 
+/**
+ * ux-spec v1.159 (owner: REW verification gone entirely): only a calibrator check counts. A record saved by the removed
+ * REW flow is not honoured: the cal is treated as not checked (≈ from the cal file). The stored record is left as it is.
+ */
+export function honouredCal(micCal) {
+  if (!micCal || !micCal.splVerified || micCal.splVerified.method === 'calibrator') return micCal;
+  const { splVerified, ...rest } = micCal;   // eslint-disable-line no-unused-vars
+  return rest;
+}
+
 export const CALIBRATOR_MIN_DBFS = -60;  // a calibrator tone below this isn't a tone at the mic
 export const TONE_NOMINALS_HZ = [1000, 250];   // calibrator frequencies (most at 1 kHz, some at 250 Hz)
 export const TONE_TOLERANCE = 0.1;       // dominant frequency within ±10 % of the nominal

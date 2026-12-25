@@ -27,7 +27,7 @@ export function loudnessState({ micCal = null, micCheck = null, setup = {}, venu
   const hasSens = !!micCal && Number.isFinite(micCal.sensFactorDb);
   const flagged = !!micCheck && micCheck.plausible === false;
   if (!hasSens || flagged) return { mode: 'relative', targetDb: null, maxDb: null, chip: null };
-  const checked = !!micCal.splVerified;
+  const checked = !!micCal.splVerified && micCal.splVerified.method === 'calibrator';   // ux-spec v1.159: an old REW record isn't a check
   const maxDb = (VENUES[venue] || VENUES.room).maxDb - (checked ? 0 : UNCHECKED_MARGIN_DB);
   const want = Number.isFinite(setup.loudnessTargetSplDb) ? setup.loudnessTargetSplDb : LOUDNESS_DEFAULT_SPL;
   const chip = checked ? 'checked with a calibrator' : LOUDNESS_TEXT.chipUnchecked;

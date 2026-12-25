@@ -27,7 +27,6 @@ test('calibrator-checked: no ≈, badge names the calibrator and date; no REW wo
   assert.deepEqual([r.value, r.unit, r.approx], [79, 'dB(C)', false]);
   assert.equal(r.badge.text, 'dB SPL (calibrator, 94 dB @ 1 kHz) · 2026-12-23');
   assert.equal(splBadge('provisional').text, '≈ dB SPL (from the cal file)');
-  assert.equal(splBadge('verified', { method: 'rew', sigma: 1, createdAt: '2026-12-23' }).text, 'dB SPL (checked) · 2026-12-23', 'an old REW record is not called a calibrator');
   assert.ok(!/REW|verified/.test(splBadge('provisional-gain', null, { gainDb: 12 }).value), 'the provisional-gain value line says "checked with a calibrator"');
   assert.equal(splBadge('verified', { method: 'calibrator', kDb: 1.2, createdAt: '2026-12-24', note: '114 dB @ 1 kHz' }).text, 'dB SPL (calibrator, 114 dB @ 1 kHz) · 2026-12-24');
 });
@@ -77,4 +76,17 @@ test('DIN 15905-5 preset (§10.2.1): limits only against verified SPL; margin, w
   assert.equal(dinLimitLines(slm('verified', 90, 120, true))[0].partial, true);
   const r = splReading(slm('provisional', 92.6, 120), 'leq30', { weighting: 'A' });
   assert.deepEqual([r.value, r.unit, r.dbfs], [92.6, '≈ dB(A)', -40]);
+});
+
+test('ux-spec v1.159: a record from the removed REW flow is not honoured (≈ from the cal file); a calibrator record is', async () => {
+  const { honouredCal } = await import('../../../src/ui/state/splverify.js');
+  const { loudnessState } = await import('../../../src/ui/state/loudness.js');
+  const base = { id: 'c', sha256: 'a'.repeat(64), sensFactorDb: -1.4 };
+  const rew = { ...base, splVerified: { method: 'rew', sigma: 1, createdAt: '2026-12-23' } };
+  const cal = { ...base, splVerified: { method: 'calibrator', kDb: 113, createdAt: '2026-12-24' } };
+  assert.equal(honouredCal(rew).splVerified, undefined);
+  assert.equal(rew.splVerified.method, 'rew', 'the stored record itself is left as it is');
+  assert.equal(honouredCal(cal), cal); assert.equal(honouredCal(null), null);
+  assert.equal(loudnessState({ micCal: rew }).chip, '≈ from your cal file');
+  assert.equal(loudnessState({ micCal: cal }).chip, 'checked with a calibrator');
 });

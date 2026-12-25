@@ -88,7 +88,7 @@ function CalibratorFlow({ micCal, close }) {
   const save = async () => { try { setSaved(await saveVerification(micCal, { method: 'calibrator', kDb: res.kDb, note: `${level} dB @ ${res.toneHz === 250 ? '250 Hz' : '1 kHz'}` })); } catch (e) { setRes({ error: String(e.message || e) }); } };
   return html`<${Dialog} heading="Calibrate with an acoustic calibrator" onClose=${close} testid="spl-calibrate"
     footer=${html`<${Button} kind="quiet" tip="ctl.close-dialog" onClick=${close}>${saved ? 'Close' : 'Cancel'}</${Button}>
-      ${res && Number.isFinite(res.kDb) && !saved ? html`<${Button} kind="primary" tip="ctl.spl-verify" testid="spl-calibrate-save" onClick=${save}>Save as verified</${Button}>` : null}`}>
+      ${res && Number.isFinite(res.kDb) && !saved ? html`<${Button} kind="primary" tip="ctl.spl-verify" testid="spl-calibrate-save" onClick=${save}>Save calibration check</${Button}>` : null}`}>
     <p>Put the calibrator on the mic and switch it on. Nothing plays.</p>
     <div class="row"><span class="small">Calibrator level</span>
       <div class="segmented" role="group" aria-label="Calibrator level">${[94, 114].map((l) => html`<button type="button" aria-pressed=${level === l} data-tip="ctl.spl-verify" onClick=${() => { setLevel(l); setRes(null); }}>${l} dB</button>`)}</div></div>

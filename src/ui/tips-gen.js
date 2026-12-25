@@ -39,7 +39,7 @@ export function levelUnitTip(label) {
   const parts = [unit === 'dBFS' ? 'decibels relative to digital Full Scale (0 = the maximum, values are negative)' : 'decibels of sound pressure, relative to 20 µPa'];
   if (w) parts.push(W[w].word);
   if (rms1 || rms2) parts.push('RMS = root-mean-square (the average power)');
-  if (approx) parts.push('≈ = estimated from the mic calibration file, not yet verified');
+  if (approx) parts.push('≈ = estimated from the mic calibration file');
   const why = unit === 'dBFS'
     ? 'Closer to 0 is louder. A digital level: it says how loud in the room only with a calibration.'
     : 'Sound pressure in the room: about 30–40 in a quiet room, 85 loud music, 100+ in a club.';

@@ -12,6 +12,7 @@ import { num, hhmm, int, ms as fmtMs, freqRange } from '../format.js';
 import { subscribeLive, limitedBands, splLabels } from '../services/live.js';
 import { genTip } from '../tips-gen.js';
 import { splReading, splWarningLines, splWarningTip, dinLimitLines, calNotes, SPL_WARNINGS_AS_NOTES } from '../state/spl.js';
+import { honouredCal } from '../state/splverify.js';
 import { engine } from '../services/engine.js';
 import { bandNow } from '../services/ladder.js';
 import { channelCurves } from '../analyze/compute.js';
@@ -353,7 +354,7 @@ export function Dock() {
   const ctx = (route === 'dashboard' ? ctx0 : ltCtx || ctx0) || takeCtx;
   const micCal = useStore((s) => (s.micCal && s.session && s.micCal.id === s.session.setup.micCalId ? s.micCal : null));
   const inLabel = useStore((s) => s.audio.openInfo?.inputLabel ?? null), inCh = useStore((s) => s.audio.selected?.inputChannel ?? 0);
-  useEffect(() => { const l = services.live; if (l && l.setMicCal) { try { l.setMicCal(micCal || null); } catch { /* cal is display-only */ } } }, [micCal, live && live.source, liveGen]);
+  useEffect(() => { const l = services.live; if (l && l.setMicCal) { try { l.setMicCal(honouredCal(micCal) || null); } catch { /* cal is display-only */ } } }, [micCal, live && live.source, liveGen]);
   const runStimulus = useStore((s) => (s.measure.phase === 'playing' || s.measure.phase === 'countdown' ? s.measure.monitor?.stimulus : null));
   // UX R4: the playing output's "output (digital)" line also for pink programs (level check, identify, ladder steps)
   const pinkKey = useStore((s) => {
