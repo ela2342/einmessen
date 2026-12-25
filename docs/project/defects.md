@@ -1823,6 +1823,8 @@ Critical and high defects block DoD.
 
 **Fix direction (architect, for worker-engine):** drop the label and 16-channel lock and the fixed channels and rates from the policy. An unknown device then goes through the already-designed path: unknown chain gain gives SG-6 / start at most -50 dBFS, plus the ladder first, the black-box cap of -35, strictRamp and the watchdog. Her chain constants apply only when the open device matches the outputKey stored with them in her local profile data, and they move out of the code (BUG-079). Sim and mock get neutral labels. QE: tests asserting 'output-not-allowed' or 'channel-count' change. This reverses D-026 (the exact BlackHole label), so a decision is needed; it is a safety-policy change (the AD reviews the final hash, R10).
 
+**Added (owner, 2026-12-25, via team-lead):** she is blocked from choosing her laptop's built-in speakers "because it is the default". The "no default device" rule (D-011) wrongly refuses an explicitly chosen OS-default device; its intent was "no silent fallback", not "never the default". In BUG-112's scope for worker-engine: the OS default device may be chosen like any other; only a silent fallback (opening a different device than the chosen one) is refused. D-068 is corrected accordingly. Test: choosing the default device explicitly opens it, and the opened sinkId equals the chosen one.
+
 ## BUG-113: The "Verify against REW..." button is in the UI although the owner rejected it (2026-12-25)
 
 **Severity:** medium (a rejected feature that must be deleted; gate before the next owner build)
