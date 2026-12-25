@@ -649,7 +649,7 @@ Owner (verbatim): Owner escalation 2026-12-24: "Another day wasted, and not a si
 - [ ] The attestation is never clicked by agents (CLAUDE.md); the QE harness asserts it is not set by automation
 - [ ] Decision (team-lead; AD section 85 N3 stands): any stop clears the attestation. A recovery re-ladder after a more-than +10 dB watchdog (c) trip at some position therefore needs a fresh operator attestation (one click, rare; the owner takes a fresh look after something went wrong). The normal multi-position flow (no trip) runs on the one sequence attestation. Position runs never evaluate chain-gain-changed; only the ladder at the MLP does (AE E-94 v1.92)
 - [ ] Decided (team-lead, under the no-features rule; AD section 120 EF-1): a 'checks-stalled' stop latches and re-arms with one click; it does NOT reset the session attestation. Open owner question (c): should a watchdog, onset or chain-change stop still reset the session attestation (rule N3)? Recommendation (team-lead): keep it
-- [ ] The UI shows "Chain approved by you, valid for this sequence, m:ss left" and what ended it when it ends
+- [ ] The UI shows "Chain approved by you, valid for this sequence" (no countdown: the 10-minute lapse was deleted, owner 2026-12-25; the timer removals in worker-engine's change set) and what ended it when it ends
 - [ ] The dress rehearsal measures exactly one attestation for the full sequence (not two)
 
 **DoD:**

@@ -9,6 +9,7 @@
 import { plannedPreambleS, runWindow, rearmFromProgress } from './run-window.js';   // BUG-108
 import { safetyCodeText } from './audio.js';   // D-056 (b) texts (ux-spec §5.6)
 import { levelAboveConfirmedText } from './ladder.js';
+import { measurementCodeText } from '../measurement-texts.js';
 /** The plain-number part of a VerifyComparison (what the take card shows). */
 export function compact(c) {
   const inputs = {};
@@ -71,6 +72,9 @@ export function createVerifyService({ store, audio, getEngine, design, db, toast
   const get = () => store.get();
   const setV = (fn) => store.set((s) => ({ ...s, verify: fn(s.verify || { phase: 'idle' }) }));
   let client = null, ctl = null, lastFeedHash = null;
+  // BUG-114: the reason of a safety stop (watchdog …) during a verify run, so its 'aborted' result names it
+  let safetyStop = null;   // { ctl, code }
+  if (audio.onStop) audio.onStop((reason, _had, detail) => { if (ctl && reason === 'watchdog' && detail && detail.code) safetyStop = { ctl, code: detail.code }; });
 
   /** Apply the session's feed map to the governor (only while silent; called on edits). Returns { ok, reason? }. */
   function syncFeedMap() {
@@ -202,7 +206,12 @@ export function createVerifyService({ store, audio, getEngine, design, db, toast
         return { ok: false, code: e.code };
       }
       if (mh.active()) mh.end();
-      if (m.status === 'aborted') { setV((v) => ({ ...v, phase: 'idle', error: { code: 'aborted', text: 'Stopped — nothing saved.' } })); return { ok: false }; }
+      if (m.status === 'aborted') {
+        const ss = safetyStop && safetyStop.ctl === myCtl ? safetyStop : null; safetyStop = null;
+        const code = ss ? ss.code : (m.analysis?.errors?.[0] && m.analysis.errors[0] !== 'aborted' ? m.analysis.errors[0] : 'aborted');
+        setV((v) => ({ ...v, phase: 'idle', error: { code, text: code === 'aborted' ? 'Stopped — nothing saved.' : `Stopped, nothing was saved. ${measurementCodeText(code)}` } }));
+        return { ok: false };
+      }
       m.id = newId();
       takes.push(m);
     }

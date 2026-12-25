@@ -1,42 +1,102 @@
 # Full test tiers asynchronously in CI (owner 2026-12-25: full runs happen in CI, not locally per feature).
-# One step per tier with its own timeout, so the log shows where a run stops; unit and sim run node --test directly
-# (≤ 4 parallel files, a per-test timeout) instead of run.js's 15-min tier watchdog + per-file re-run.
+# One job per tier (unit and sim sharded over 4 runners each), each with its own timeout, so the log shows where a run
+# stops; node --test directly (2 files at a time per runner, 5 min per test), not run.js's tier watchdog + re-runs.
 # The py tier is not run: its fixtures (tests/fixtures/rew, golden data) are generated from local measurement data
 # outside the repository (tests/fixtures/make_fixtures.py). Pyodide is not needed: no unit/sim test loads it.
 name: ci
 
 on:
-  workflow_dispatch:                 # manual only until the suite is green on the runner (owner 2026-12-25); then push: '**'
+  push:
+    branches: ['**']                 # every push, async (owner 2026-12-25); green since BUG-109 (run 51805882477)
+  workflow_dispatch:
+    inputs:
+      files:
+        description: 'single-test run: test files (globs, space-separated); empty = all tiers'
+        required: false
+        default: ''
+      name:
+        description: 'single-test run: --test-name-pattern (regex); empty = every test in the files'
+        required: false
+        default: ''
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}-${{ inputs.files }}-${{ inputs.name }}   # a single-test dispatch never cancels another
   cancel-in-progress: true
 
 jobs:
-  tiers:
+  single:                            # the single-test rule: iterate one failing test on the runner
+    if: ${{ inputs.files != '' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: selected tests
+        env:
+          FILES: ${{ inputs.files }}
+          NAME: ${{ inputs.name }}
+        run: |
+          set -f
+          args=(--test --test-concurrency=4 --test-timeout=300000 --test-force-exit --test-reporter=spec)
+          [ -n "$NAME" ] && args+=(--test-name-pattern="$NAME")
+          read -r -a files <<< "$FILES"
+          node "${args[@]}" "${files[@]}"
+
+  static:
+    if: ${{ inputs.files == '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
       - name: static
-        timeout-minutes: 5
+        env:
+          EINMESSEN_PYTHON: python3      # the python syntax check without nix (ubuntu-latest: python 3.12)
         run: node tests/run.js static
-      - name: unit
-        if: ${{ !cancelled() }}
-        timeout-minutes: 15
-        run: node --test --test-concurrency=4 --test-timeout=120000 --test-force-exit --test-reporter=spec 'tests/unit/**/*.test.js'
-      - name: sim
-        if: ${{ !cancelled() }}
-        timeout-minutes: 20
-        run: node --test --test-concurrency=4 --test-timeout=120000 --test-force-exit --test-reporter=spec 'tests/sim/**/*.test.js'
+
+  # BUG-109: several unit/sim tests are CPU-heavy sim runs (90–125 s alone on a 4-vCPU runner) and timing-sensitive under
+  # contention. Each tier is sharded over parallel runners (node --test-shard), 2 files at a time per runner, 5 min per test.
+  unit:
+    if: ${{ inputs.files == '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: unit shard ${{ matrix.shard }}/4
+        run: node --test --test-shard=${{ matrix.shard }}/4 --test-concurrency=2 --test-timeout=300000 --test-force-exit --test-reporter=spec 'tests/unit/**/*.test.js'
+
+  sim:
+    if: ${{ inputs.files == '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: sim shard ${{ matrix.shard }}/4
+        run: node --test --test-shard=${{ matrix.shard }}/4 --test-concurrency=2 --test-timeout=300000 --test-force-exit --test-reporter=spec 'tests/sim/**/*.test.js'
 
   slm-rig:                           # the SLM comparison rig's offline tests (synthetic WAV + mocked REW; no fixtures)
+    if: ${{ inputs.files == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -53,3 +113,4 @@ jobs:
         run: |
           python -I tests/live/slm_compare/rew_read.py --selftest
           python -I tests/py/test_slm_rig.py -v
+          python -I tests/py/test_z_candidates.py -v
