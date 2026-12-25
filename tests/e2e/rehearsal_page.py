@@ -16,10 +16,12 @@ import json, os, sys, time
 from playwright.sync_api import sync_playwright
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from owner_rig import create_session, _open_routing
+import ui_gate as G
 
 BASE = os.environ.get("E2E_BASE", "http://127.0.0.1:8766")
 ROOM = os.environ.get("E2E_ROOM", "default")
-URL = f"{BASE}/index.html?audio=sim&simspeed=20&room={ROOM}"
+AUDIO = os.environ.get("E2E_AUDIO", "sim")                      # 'sim' (SimAdapter) | 'loopback' (the real WebAudio adapter into an in-browser room)
+URL = (f"{BASE}/index.html?audio=loopback&room={ROOM}&agent=1" if AUDIO == "loopback" else f"{BASE}/index.html?audio=sim&simspeed=20&room={ROOM}")
 FIX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "fixtures", "private", "owner-session-topology.json")
 LEVEL = -30
 results = []
@@ -35,8 +37,9 @@ def tid(page, t):
 
 
 def assert_sim(page):
-    if not page.get_by_text("Simulated room (no sound)").first.is_visible():
-        raise SystemExit("ABORT: page is not in simulated mode — refusing to continue")
+    marker = "Loopback test (no sound)" if AUDIO == "loopback" else "Simulated room (no sound)"
+    if not page.get_by_text(marker).first.is_visible():
+        raise SystemExit(f"ABORT: page is not in {AUDIO} mode (no '{marker}' banner) — refusing to continue")
 
 
 ENABLED = "(t) => { const e = document.querySelector('[data-testid=' + t + ']'); return e && !e.disabled && e.getAttribute('aria-disabled') !== 'true'; }"
@@ -104,6 +107,9 @@ def setup(page, topo):
     # the owner's session topology through the UI's own projection (routing.js setupPatchFor), then the protection confirms
     page.evaluate("""async (t) => { const c = await import('/src/ui/context.js'); const r = await import('/src/ui/services/routing.js');
         c.services.session.update((s) => ({ ...s, setup: { ...s.setup, ...r.setupPatchFor(t, s.setup) } })); }""", topo)
+    if AUDIO == "loopback":                                          # the real WebAudio adapter: choose the two loopback devices
+        tid(page, "output-device").select_option(label="einmessen loopback (no sound)")
+        tid(page, "input-device").select_option(label="einmessen loopback mic")
     page.wait_for_function(f"() => ({ENABLED})('open-audio')", timeout=15000)
     tid(page, "open-audio").click()
     page.wait_for_function(f"() => ({ENABLED})('run-safety-check')", timeout=15000)
@@ -231,7 +237,7 @@ def measure(page, pos_index=0, attest_before=0):
     page.wait_for_function(f"() => ({ENABLED})('measure-start')", timeout=30000)
     n0 = page.evaluate(f"async () => Object.keys({CTX}.store.get().measurements || {{}}).length")
     tid(page, "measure-start").click()
-    t1, card_t, unv = time.time(), "", False
+    t1, card_t, unv, al = time.time(), "", False, ""
     while time.time() - t1 < 900:
         assert_sim(page)
         pause = tid(page, "chain-pause")
@@ -246,6 +252,8 @@ def measure(page, pos_index=0, attest_before=0):
         if rc.count():
             card_t = rc.first.inner_text()                   # capture now: auto-keep (3 s) replaces it with the last-run line
             unv = tid(page, "result-unverified").count() > 0
+            if os.environ.get("E2E_UI_GATE", "1") == "1" and pos_index == 0:
+                G.check_controls(page, "result card", G.RESULT, check)   # Keep / Discard while the card is up
             break
         page.wait_for_timeout(250)
     diag = page.evaluate("""() => ({ alerts: [...document.querySelectorAll('[role=alert]')].map((e) => e.innerText.slice(0, 200)),
@@ -254,6 +262,10 @@ def measure(page, pos_index=0, attest_before=0):
         progress: document.querySelector('[data-testid=measure-progress]')?.innerText?.slice(0, 160) || null,
         lastRun: document.querySelector('[data-testid=last-run]')?.innerText?.slice(0, 200) || null })""")
     print("INFO  after the measurement:", json.dumps(diag)[:900])
+    # a hang (e.g. the capture worklet's single measurement stream taken over by the position watch, live adapter only)
+    # shows as no card, no failure alert, until the time limit
+    check("measurement: ended (a result card or a failure) before the time limit", bool(card_t) or "failed" in al or "Not started" in al,
+          f"{time.time() - t1:.0f} s · {AUDIO}")
     glog = page.evaluate(f"""async () => {{ const a = {CTX}.services.audio; const g = a && a.adapter && a.adapter.raw && a.adapter.raw.governor;
         const L = g ? (g.log || (typeof g.events === 'function' ? g.events() : null)) : null;
         return L ? L.filter((e) => /attest|refused|disarm|arm/.test(e.type)).slice(-14).map((e) => JSON.stringify(e).slice(0, 220)) : 'no governor log'; }}""")
@@ -296,20 +308,41 @@ def main():
         print(f"SKIP  rehearsal_page: private fixture missing ({FIX})"); return 0
     topo = json.load(open(FIX))["topology"]
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True, args=["--mute-audio", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"])
+        browser = p.chromium.launch(headless=True, args=["--mute-audio", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"]
+                                    + os.environ.get("E2E_CHROME_ARGS", "").split())     # e.g. --enable-logging=stderr --v=1
         ctx = browser.new_context()
         ctx.add_init_script(LONGTASK_INIT)
         page = ctx.new_page()
         errors = []
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+        clog = os.environ.get("E2E_CONSOLE_LOG")                       # optional: every console line (warn/info too) to a file
+        if clog:
+            cf = open(clog, "w", buffering=1)
+            page.on("console", lambda m: cf.write(f"{time.time():.3f} {m.type} {m.text}\n"))
         page.goto(URL)
-        create_session(page)
+        create_session(page, os.environ.get("E2E_SESSION_NAME"))   # e.g. a neutral "Living room" for the README shot
         page.wait_for_url("**#/setup")
         assert_sim(page)
         setup(page, topo)
+        gate = os.environ.get("E2E_UI_GATE", "1") == "1"
+        if gate:
+            G.check_controls(page, "setup", G.SETUP, check); G.shoot(page, "S1", "setup")
+            G.check_controls(page, "setup devices", G.SETUP_DEVICES, check); G.shoot(page, "S1", "setup-devices")
+            G.open_setup_section(page, "safety")                         # back to §4 for the ladder
         watch_programmes(page)
         attest, rows = run_ladder(page)
-        measure(page, 0, attest)
+        if gate:
+            G.check_raw_codes(page, "ladder result", check)               # e.g. a driver note shown as the raw "low-margin"
+        try:
+            measure(page, 0, attest)
+        except Exception as e:                                           # e.g. a failed ladder never enables measure-start
+            check("measure: P1 ran", False, f"{type(e).__name__}: {str(e).splitlines()[0][:120]}")
+        if gate:
+            G.check_controls(page, "measure", G.MEASURE, check); G.shoot(page, "S1", "measure")
+            page.evaluate("location.hash = '#/dashboard'"); page.wait_for_timeout(800)
+            G.check_controls(page, "dashboard", G.DASHBOARD, check); G.shoot(page, "S1", "dashboard")
+            G.hero(page, "einmessen-dashboard")
+            print(f"INFO  screenshots: {G.screens_dir()}")
         long_report(page, "S1", dump=os.environ.get("E2E_LONGTASK_DUMP"))
         print("INFO  ladder rows:", json.dumps(rows))
         bad = [e for e in errors if "safety-unlock.json" not in e and "404" not in e]
