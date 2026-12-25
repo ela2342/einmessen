@@ -25,7 +25,7 @@ import { previewShapeIssue, hpMaskIssue } from './preview-shape.js';
 import { freezeTopology, minHpMap, riskIncrease, hpSatisfies, verifyRouting } from './topology-guard.js';
 import { previewMix, topologyFingerprint } from './preview.js';
 import { SAMPLE_RATES, PERIOD_SAMPLES_BY_RATE } from '../../contracts/constants.js';
-import { driverConfirmed } from '../../contracts/session.js';
+import { driverConfirmed, BLACK_BOX_CAP_DBFS } from '../../contracts/session.js';
 
 export { SafetyError };
 
@@ -105,6 +105,19 @@ export function strictPreambleS(levelDbfs, fs = 48000, preHoldS = 0) {
  * Gain envelope in dB (≤ 0, relative to the program's declared level) at frame i: knots [[frame, dB], …] ascending,
  * dB-linear (= exponential gain) between knots, the first knot's value before it, 0 dB after the last. null → 0 dB.
  */
+/**
+ * US-023 (display only): the level each output plays NOW — its declared level + the governor's envelope at program frame
+ * (frame − startFrame) (the ramp preamble; the fades and a HOLD-1 hold are not modelled). → { [out]: dBFS } | null.
+ */
+export function levelNowOf(program, startFrame, frame) {
+  if (!program?.levelDbfsRms) return null;
+  const k = frame - startFrame, n = program.playFrames ?? Infinity;
+  if (k < 0 || k >= n) return null;
+  const e = envelopeDbAt(program.envelope ?? null, k), out = {};
+  for (const [o, l] of Object.entries(program.levelDbfsRms)) out[o] = l + e;
+  return out;
+}
+
 export function envelopeDbAt(env, i) {
   const k = env?.knots;
   if (!k || !k.length) return 0;
@@ -448,7 +461,18 @@ export class SafetyGovernor {
   resetMicTightening() { if (this.armed) return false; this.#micTightenDb = 0; return true; }
   attachOutputIdentity(fn) { this.#identityFn = typeof fn === 'function' ? fn : null; }
   #identity() { try { const v = this.#identityFn?.(); return v && typeof v === 'object' ? { deviceId: v.deviceId ?? null, label: v.label ?? null } : null; } catch { return null; } }
-  #prepareTopology(t) { const f = freezeTopology(t); return { ...f, map: minHpMap(f.topology, this.#identity()) }; }
+  #prepareTopology(t) {
+    // D-065: an empty output selection can't arm (the black-box topology of no outputs)
+    if (t && typeof t === 'object' && Array.isArray(t.drivers) && !t.drivers.length) throw new SafetyError('no-outputs-selected', 'no output is selected: choose the outputs to measure first');
+    const f = freezeTopology(t);
+    return { ...f, map: minHpMap(f.topology, this.#identity()) };
+  }
+  /** BB-1: the highest level out may play under this topology (the policy cap, or −35 for a black-box output). */
+  outputCapDbfs(out) { return this.#blackBox(out) ? Math.min(this.#policy.capDbfsRms, BLACK_BOX_CAP_DBFS) : this.#policy.capDbfsRms; }
+  /** Is `out` a black-box output (no speaker description, D-065)? */
+  isBlackBoxOutput(out) { return this.#blackBox(out); }
+  /** BB-1 (AD §92, D-065): is `out` a black-box output (no speaker description) → capped at BLACK_BOX_CAP_DBFS. */
+  #blackBox(out) { return this.#minHp?.get(out)?.blackBox === true; }
   #applyTopology(next) { this.#topo = next?.topology ?? null; this.#topoHash = next?.hash ?? null; this.#minHp = next?.map ?? null; }
   /**
    * BUG-092 (live page flow 2026-12-24, AD OK): has the topology changed in a way that matters for safety? The content is
@@ -824,6 +848,8 @@ export class SafetyGovernor {
       if (ctx.maxOutChannels !== undefined && out >= ctx.maxOutChannels) fail('channel-missing', `device has no output ${out + 1}`);
       let pk = 0; for (let i = 0; i < n; i++) { const a = Math.abs(b[i]); if (a > pk) pk = a; }
       const peakDb = 20 * Math.log10(Math.max(pk, 1e-300));
+      if (this.#blackBox(out) && winMax(b, Math.round(fs)) > BLACK_BOX_CAP_DBFS + 0.5)   // BB-1, as the preview cap rule (1 s RMS + 0.5 dB)
+        fail('black-box-cap', `preview output ${out + 1} has no speaker description: at most ${BLACK_BOX_CAP_DBFS} dBFS RMS (BB-1)`, { cap: BLACK_BOX_CAP_DBFS, out });
       const r1 = winMax(b, fs), r03 = winMax(b, Math.round(0.3 * fs));
       if (r1 > P.capDbfsRms + 0.5) fail('level-above-cap', `preview output ${out + 1}: RMS (1 s) ${r1.toFixed(2)} dBFS > cap + 0.5 dB`, { requested: r1, cap: P.capDbfsRms });
       if (r03 > P.capDbfsRms + 3) fail('level-above-cap', `preview output ${out + 1}: RMS (300 ms) ${r03.toFixed(2)} dBFS > cap + 3 dB`, { requested: r03, cap: P.capDbfsRms });
@@ -938,6 +964,8 @@ export class SafetyGovernor {
       const declared = ref.levelDbfsRms[out];
       if (typeof declared !== 'number' || !Number.isFinite(declared)) fail('level-missing', `no declared level for output ${out + 1}`);
       if (declared > P.capDbfsRms + 1e-9) fail('level-above-cap', `declared ${declared} dBFS RMS > cap ${P.capDbfsRms}`, { requested: declared, cap: P.capDbfsRms });
+      if (this.#blackBox(out) && declared > BLACK_BOX_CAP_DBFS + 1e-9)
+        fail('black-box-cap', `output ${out + 1} has no speaker description: at most ${BLACK_BOX_CAP_DBFS} dBFS RMS until it is described (BB-1)`, { requested: declared, cap: BLACK_BOX_CAP_DBFS, out });
       // SP-4 peak ≤ min(−12 dBFS, declared + 14.1 dB)
       let peak = 0;
       for (let i = 0; i < n; i++) { const a = Math.abs(buf[i]); if (!(a <= 1e9)) fail('program', 'non-finite sample'); if (a > peak) peak = a; }

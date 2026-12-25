@@ -2,7 +2,7 @@
 // src/ui/state/topology.js implementation (agreement), clean against validateTopology, ids from the output only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { topologyFromChannels, legacyDriverId, legacyInputMap, legacyAlignmentKeys, LEGACY_EDGES, validateTopology } from '../../../src/contracts/session.js';
+import { topologyFromChannels, legacyDriverId, legacyInputMap, legacyAlignmentKeys, validateTopology, topologyDescribed } from '../../../src/contracts/session.js';
 import * as UI from '../../../src/ui/state/topology.js';
 import { SafetyGovernor, programFromPlan } from '../../../src/engine/io/adapter.js';
 import { buildPlan } from '../../../src/engine/plan.js';
@@ -22,7 +22,7 @@ test('agreement: contracts topologyFromChannels / legacyDriverId / legacyInputMa
   // architect F1 changed the input ids of non-L/R/C mains (in-{out+1}); agreement holds for L/R/C maps (and everywhere once
   // worker-ui re-exports the canonical function)
   const lrc = MAPS.filter((ch) => ch.every((c) => c.kind === 'sub' || ['L', 'R', 'C'].includes(c.role)));
-  for (const ch of lrc) for (const ref of [null, 0, 1, 2]) for (const legacy of [undefined, { xoHz: 120 }, { hpHz: 30, hpOrder: 4 }])
+  for (const ch of lrc) for (const ref of [null, 0, 1, 2]) for (const legacy of [undefined, { xoHz: 120, xoOrder: 4, hpHz: 30, hpOrder: 8 }])
     assert.deepEqual(topologyFromChannels(ch, ref, legacy), UI.topologyFromChannels(ch, ref, legacy), JSON.stringify({ ch, ref, legacy }));
   for (const ch of MAPS) {
     if (lrc.includes(ch)) assert.deepEqual(legacyInputMap(ch), UI.legacyInputMap(ch));
@@ -30,14 +30,24 @@ test('agreement: contracts topologyFromChannels / legacyDriverId / legacyInputMa
     const manual = Object.fromEntries(ch.map((c, i) => [i % 2 ? c.role : legacyDriverId(c), { delaySamples: i }]));
     assert.deepEqual(legacyAlignmentKeys(manual, ch), uiAlign(manual, ch));
   }
-  assert.deepEqual(LEGACY_EDGES, UI.LEGACY_EDGES);
+  assert.equal(UI.LEGACY_EDGES, undefined, 'D-065: no default rig edges anywhere');
 });
 
 test('the projection validates clean, ids from the output only, and arms the governor (TG-1 path)', () => {
   const ch = MAPS[2], t = topologyFromChannels(ch, 0);
   assert.deepEqual(validateTopology(t).filter((i) => i.severity === 'error'), []);
   assert.deepEqual(t.drivers.map((d) => d.id), ['drv-1', 'drv-2', 'drv-3']);
-  assert.deepEqual(t.edges.map((e) => [e.kind, e.fcHz, e.order]).sort(), [['crossover', 200, 4], ['protect-hp', 22, 8]]);
+  // D-065: without explicit edges the black-box projection — every channel full-range, no edges, routes 1:1, not described
+  assert.deepEqual(t.edges, []);
+  // (the sub keeps its kind as a hint: way 'sub', no edges — worker-ui's D-065 finding)
+  assert.deepEqual(t.drivers.map((d) => [d.way, d.blackBox, d.band.low, d.band.high]), [['full', true, null, null], ['full', true, null, null], ['sub', true, null, null]]);
+  assert.deepEqual(validateTopology(t).filter((i) => i.severity !== 'info'), [], 'no warnings either');
+  assert.deepEqual(t.routes.map((r) => [r.input, r.driver]), [['in-L', 'drv-1'], ['in-R', 'drv-2'], ['in-3', 'drv-3']]);
+  assert.deepEqual(topologyDescribed(t), { 0: false, 1: false, 2: false }, 'BB-3: a plain channel list is black-box');
+  // with explicit edges (all four): the crossover shape, values from the caller only
+  const e = topologyFromChannels(ch, 0, { xoHz: 120, xoOrder: 4, hpHz: 30, hpOrder: 8 });
+  assert.deepEqual(e.edges.map((x) => [x.kind, x.fcHz, x.order]).sort(), [['crossover', 120, 4], ['protect-hp', 30, 8]]);
+  assert.deepEqual(topologyFromChannels(ch, 0, { xoHz: 120 }).edges, [], 'incomplete edges → no fallback values, black-box');
   assert.equal(legacyDriverId({ out: 0, role: 'Left' }), 'drv-1');
   const g = new SafetyGovernor(); g.arm('k', { topology: t });
   const plan = buildPlan({ channels: ch.map((c) => ({ out: c.out, kind: c.kind, driverId: legacyDriverId(c) })) });

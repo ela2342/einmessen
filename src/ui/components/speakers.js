@@ -184,10 +184,15 @@ export function SpeakersRouting() {
 }
 
 /** The legacy design's crossover and sub HP (design presets), so the bridged topology keeps the design unchanged. */
-function legacyEdges(presets) {
-  const p = presets && (presets.dj || Object.values(presets)[0]);
-  if (!p || !p.crossover) return T.LEGACY_EDGES;
-  return { xoHz: p.crossover.fcHz, xoOrder: p.crossover.order, hpHz: p.subHighpass ? p.subHighpass.fcHz : T.LEGACY_EDGES.hpHz, hpOrder: p.subHighpass ? p.subHighpass.order : T.LEGACY_EDGES.hpOrder };
+function legacyEdges() {
+  // D-065 (architect §11.2): a session without a stored topology is a black box; the editor never adds preset edges
+  return null;
+}
+/** All four edge values from design params (crossover + sub HP), or null (no defaults, D-065 / BUG-079). */
+export function designEdges(p) {
+  const x = p && p.crossover, h = p && p.subHighpass;
+  const ok = (v) => Number.isFinite(v);
+  return x && h && ok(x.fcHz) && ok(x.order) && ok(h.fcHz) && ok(h.order) ? { xoHz: x.fcHz, xoOrder: x.order, hpHz: h.fcHz, hpOrder: h.order } : null;
 }
 
 function legacyNote(t) {

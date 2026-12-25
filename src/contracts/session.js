@@ -407,7 +407,51 @@ export const topologyErrors = (issues) => issues.filter((i) => i.severity === 'e
 // verify inputMap all use it. Pure; ids: drv-{out+1}, in-L/in-R/in-C or in-{out+1} (architect F1), spk-{out+1}, xo-1 / hp-k.
 
 /** The legacy design presets' edge values. */
-export const LEGACY_EDGES = Object.freeze({ xoHz: 200, xoOrder: 4, hpHz: 22, hpOrder: 8 });
+// D-065 / BUG-079: no default crossover/sub-HP edges any more (they were a real rig's values); topologyFromChannels needs explicit edges
+
+/**
+ * BB-3 (AD §97, fail-safe default; worker-ui/team-lead): is each output DESCRIBED? → { [out]: boolean } over the topology's
+ * drivers. An output is described iff the topology carries a valid `described` marker ({ at: ISO time, by: non-empty
+ * string }, written only by an explicit editor action — or a test fixture), OR one of its drivers has a protection or
+ * power-data confirmation valid for the output identity (IC-1…IC-4: owner-made). Everything else is black-box (BB-1 cap).
+ * The `blackBox: true` flag of blackBoxTopology() is informational only.
+ */
+export function describedMarkerValid(m) {
+  return !!m && typeof m === 'object' && !Array.isArray(m) && typeof m.at === 'string' && Number.isFinite(Date.parse(m.at)) && typeof m.by === 'string' && m.by.length > 0;
+}
+export function topologyDescribed(topology, identity = null, now) {
+  const marker = describedMarkerValid(topology?.described), out = {};
+  for (const d of topology?.drivers ?? []) {
+    const conf = driverConfirmed(d, 'protection', identity, now) || driverConfirmed(d, 'power', identity, now);
+    out[d.out] = (out[d.out] ?? false) || marker || conf;
+  }
+  return out;
+}
+
+/** D-065 / AD §92 BB-1 (architecture §3.1): the cap of an output without a speaker description (the unattested region). */
+export const BLACK_BOX_CAP_DBFS = -35;
+/**
+ * D-065 (architecture §3.1/§4.2): the BLACK-BOX topology — what arm() gets without a user speaker setup. One input and
+ * one full-range driver per SELECTED output (ids drv-{out+1}, in-{out+1}, spk-{out+1}), open band edges, routes 1:1, no
+ * edges, no protection data; every driver is marked blackBox: true (BB-1: such outputs are capped at ≤ −35 dBFS RMS until
+ * a speaker description exists). channels: [{ out, name? }] or [out]. An empty selection gives an empty topology, which
+ * the governor refuses ('no-outputs-selected').
+ */
+export function blackBoxTopology(channels = []) {
+  const list = channels.map((c) => (typeof c === 'number' ? { out: c } : c)).filter((c) => Number.isInteger(c?.out) && c.out >= 0);
+  const seen = new Set(), t = { inputs: [], speakers: [], drivers: [], edges: [], routes: [], timingRefDriver: '' };
+  for (const c of list) {
+    if (seen.has(c.out)) continue;
+    seen.add(c.out);
+    const n = c.name || `Out ${c.out + 1}`, id = `drv-${c.out + 1}`, inId = `in-${c.out + 1}`, sub = c.kind === 'sub';   // kind: a hint only
+    t.inputs.push({ id: inId, name: n, refDriver: id });
+    t.drivers.push({ id, name: n, out: c.out, way: sub ? 'sub' : 'full', protectionHpHz: null, band: { low: null, high: null }, trimDb: 0, group: 'Outputs', blackBox: true });
+    t.speakers.push({ id: `spk-${c.out + 1}`, name: n, kind: sub ? 'sub' : 'full', drivers: [id] });
+    t.routes.push({ input: inId, driver: id, gainDb: 0 });
+  }
+  t.timingRefDriver = t.drivers[0]?.id ?? '';
+  return t;
+}
 const LEGACY_PHASES = Object.freeze({ xoPhase: 'zero', hpPhase: 'minimum' });
 
 /** THE legacy driver id: `drv-{out+1}`, from the output only (a rename never orphans measurements or designs). */
@@ -502,8 +546,12 @@ function legacyFixRefs(t) {
  * sub protection HP are those the legacy design used (`legacy` = { xoHz, xoOrder, hpHz, hpOrder }, default 200 Hz LR4 /
  * 22 Hz LR8), so the first edit doesn't silently change the design.
  */
-export function topologyFromChannels(channels = [], timingRefOut = null, legacy = LEGACY_EDGES) {
-  const L = { ...LEGACY_EDGES, ...(legacy || {}) };
+export function topologyFromChannels(channels = [], timingRefOut = null, edges = null) {
+  // D-065 (architecture §11.2): no default rig values. Without explicit edges { xoHz, xoOrder, hpHz, hpOrder } (all four)
+  // a channel list is the BLACK-BOX projection: one full-range driver per channel (a 'sub' channel too — its kind no
+  // longer implies a crossover), open band edges, no protection, blackBox: true, routes 1:1; BB-3 then judges the outputs
+  // by topologyDescribed() (an editor marker or owner-confirmed data), so this never lifts the −35 cap on its own.
+  const L = edges && ['xoHz', 'xoOrder', 'hpHz', 'hpOrder'].every((k) => Number.isFinite(edges[k])) ? edges : null;
   const t = { inputs: [], speakers: [], drivers: [], edges: [], routes: [], timingRefDriver: '' };
   const mains = channels.filter((c) => c.kind !== 'sub');
   const subs = channels.filter((c) => c.kind === 'sub');
@@ -513,25 +561,40 @@ export function topologyFromChannels(channels = [], timingRefOut = null, legacy 
     const n = ['L', 'R', 'C'].includes(c.role) ? c.role : c.name || `In ${c.out + 1}`;
     if (!t.inputs.some((i) => i.id === inputIdOf(c))) t.inputs.push({ id: inputIdOf(c), name: n, refDriver: null });
   }
-  const xo = subs.length ? { id: 'xo-1', kind: 'crossover', fcHz: L.xoHz, type: 'lr', order: L.xoOrder, phase: LEGACY_PHASES.xoPhase } : null;
-  if (xo) t.edges.push(xo);
-  for (const c of mains) {
-    const n = ['L', 'R', 'C'].includes(c.role) ? c.role : c.name || `In ${c.out + 1}`;
-    const id = legacyDriverId(c);
-    t.drivers.push({ id, name: c.name || n, out: c.out, way: 'full', protectionHpHz: null, band: { low: xo ? xo.id : null, high: null },
-      trimDb: c.trimDb ?? 0, group: c.group || 'Mains', ...(c.chainGainDb != null ? { chainGainDb: c.chainGainDb } : {}) });
-    t.speakers.push({ id: `spk-${c.out + 1}`, name: c.name || n, kind: 'full', drivers: [id] });
-    t.routes.push({ input: inputIdOf(c), driver: id, gainDb: 0 });
+  const extra = (c) => (c.chainGainDb != null ? { chainGainDb: c.chainGainDb } : {});
+  if (!L) {
+    for (const c of channels) {
+      const sub = c.kind === 'sub', n = sub ? c.name || 'Sub' : (['L', 'R', 'C'].includes(c.role) ? c.role : c.name || `In ${c.out + 1}`);
+      const id = legacyDriverId(c), inId = sub ? `in-${c.out + 1}` : inputIdOf(c);
+      if (sub && !t.inputs.some((i) => i.id === inId)) t.inputs.push({ id: inId, name: n, refDriver: null });
+      // worker-ui D-065 finding: the channel's kind stays a HINT (a 'sub' output plays bass: way 'sub' → the ladder's sub
+      // band and identity rule), but no edges, no protection, still black-box — it implies no crossover and lifts nothing
+      t.drivers.push({ id, name: c.name || n, out: c.out, way: sub ? 'sub' : 'full', protectionHpHz: null, band: { low: null, high: null },
+        trimDb: c.trimDb ?? 0, group: c.group || (sub ? 'Sub' : 'Mains'), blackBox: true, ...extra(c) });
+      t.speakers.push({ id: `spk-${c.out + 1}`, name: c.name || n, kind: sub ? 'sub' : 'full', drivers: [id] });
+      t.routes.push({ input: inId, driver: id, gainDb: 0 });
+    }
+  } else {
+    const xo = subs.length ? { id: 'xo-1', kind: 'crossover', fcHz: L.xoHz, type: 'lr', order: L.xoOrder, phase: LEGACY_PHASES.xoPhase } : null;
+    if (xo) t.edges.push(xo);
+    for (const c of mains) {
+      const n = ['L', 'R', 'C'].includes(c.role) ? c.role : c.name || `In ${c.out + 1}`;
+      const id = legacyDriverId(c);
+      t.drivers.push({ id, name: c.name || n, out: c.out, way: 'full', protectionHpHz: null, band: { low: xo ? xo.id : null, high: null },
+        trimDb: c.trimDb ?? 0, group: c.group || 'Mains', ...extra(c) });
+      t.speakers.push({ id: `spk-${c.out + 1}`, name: c.name || n, kind: 'full', drivers: [id] });
+      t.routes.push({ input: inputIdOf(c), driver: id, gainDb: 0 });
+    }
+    subs.forEach((c, k) => {
+      const id = legacyDriverId(c);
+      const hp = { id: `hp-${k + 1}`, kind: 'protect-hp', fcHz: L.hpHz, type: 'lr', order: L.hpOrder, phase: LEGACY_PHASES.hpPhase };
+      t.edges.push(hp);
+      t.drivers.push({ id, name: c.name || 'Sub', out: c.out, way: 'sub', protectionHpHz: null, band: { low: hp.id, high: xo.id },
+        trimDb: c.trimDb ?? 0, group: c.group || 'Sub', ...extra(c) });
+      t.speakers.push({ id: `spk-${c.out + 1}`, name: c.name || 'Sub', kind: 'sub', drivers: [id] });
+      for (const i of t.inputs) t.routes.push({ input: i.id, driver: id, gainDb: 0 });
+    });
   }
-  subs.forEach((c, k) => {
-    const id = legacyDriverId(c);
-    const hp = { id: `hp-${k + 1}`, kind: 'protect-hp', fcHz: L.hpHz, type: 'lr', order: L.hpOrder, phase: LEGACY_PHASES.hpPhase };
-    t.edges.push(hp);
-    t.drivers.push({ id, name: c.name || 'Sub', out: c.out, way: 'sub', protectionHpHz: null, band: { low: hp.id, high: xo.id },
-      trimDb: c.trimDb ?? 0, group: c.group || 'Sub', ...(c.chainGainDb != null ? { chainGainDb: c.chainGainDb } : {}) });
-    t.speakers.push({ id: `spk-${c.out + 1}`, name: c.name || 'Sub', kind: 'sub', drivers: [id] });
-    for (const i of t.inputs) t.routes.push({ input: i.id, driver: id, gainDb: 0 });
-  });
   const ref = t.drivers.find((d) => d.out === timingRefOut);
   t.timingRefDriver = ref ? ref.id : '';
   return legacyFixRefs(t);

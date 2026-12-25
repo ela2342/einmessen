@@ -94,7 +94,7 @@ test('live-TF Extend: chunk 0 and chunk 1 each emit; one playing:false at the en
 test('preview multi-out: one event with every output and its rendered (checked) level', async () => {
   const { render, play } = await import('../../../src/engine/io/preview.js');
   const { maxGainDb } = await import('../../../src/contracts/taps.js');
-  const topo = decodeGolden(JSON.parse(readFileSync(new URL('../../../src/contracts/golden/topology-example.json', import.meta.url), 'utf8')));
+  const topo = { ...decodeGolden(JSON.parse(readFileSync(new URL('../../../src/contracts/golden/topology-example.json', import.meta.url), 'utf8'))), described: { at: '2026-01-01T00:00:00.000Z', by: 'fixture' } };   // BB-3: a described fixture
   const fs = 48000, lp = (n, fc) => { const h = new Float64Array(n), m = (n - 1) / 2; for (let i = 0; i < n; i++) { const x = i - m, s = x === 0 ? 2 * fc / fs : Math.sin(2 * Math.PI * fc / fs * x) / (Math.PI * x); h[i] = s * (0.54 - 0.46 * Math.cos(2 * Math.PI * i / (n - 1))); } return h; };
   const scaleTo = (h, db) => { const t = Float32Array.from(h); const g = Math.pow(10, (db - maxGainDb(t, fs).maxGainDb) / 20); return Float32Array.from(t, (v) => v * g); };
   const l = lp(2401, 200), hp = Float64Array.from(l, (v, i) => (i === 1200 ? 1 : 0) - v);

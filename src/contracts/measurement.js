@@ -88,6 +88,9 @@ export const MEASUREMENT_ERRORS = Object.freeze({
   'gate-tripped': 'output gate muted during the run (heartbeat lost)',
   'watchdog-tripped': 'E-14b: acoustic watchdog muted the output (mic peak ≥ −6 dBFS, RMS > −25 dBFS or > expected + 10 dB, mic lost/silent)',
   'internal': 'unexpected engine error',
+  // E-94 v1.94/v1.95 (AE; AD §91)
+  'position-much-louder': 'E-94: a channel\'s coherent level at the mic was > +10 dB above the level check\'s prediction (during the ramp: + e(Z)); stopped like a watchdog trip (chain or mic position changed)',
+  'chain-changed-since-ladder': 'E-94 v1.94: the run\'s coherent level (the ladder\'s matched filter, presence band) is more than T above the level check\'s prediction (T = 3 dB + e(Z) at the level-check spot, 10 dB elsewhere): the chain got louder since the level check',
 });
 
 export const MEASUREMENT_WARNINGS = Object.freeze({
@@ -103,6 +106,11 @@ export const MEASUREMENT_WARNINGS = Object.freeze({
   'noise-from-spare-row': 'E-38: B = 1, noise from a spare Hadamard row',
   'low-mic-snr': 'E-19 v1.27: test signal less than 10 dB above the room noise over the first block (analysed; results noisier)',
   'block-lag-step': 'E-31: per-block lags jump after correction (possible slip in the last segment)',
+  // E-94 position check (first window at the run level), info only
+  'position-louder': 'E-94: this position is > 6 dB louder for a channel than where the level check ran (fine; re-run the level check if you moved much closer)',
+  'position-quieter': 'E-94: this position is > 10 dB quieter for a channel than where the level check ran (lower margin; more blocks help)',
+  'position-unverified': 'E-94: the position check could not judge a channel (test signal too weak at the mic)',
+  'chain-quieter-than-ladder': 'E-94 v1.94: the run\'s coherent level is more than T below the level check\'s prediction (the chain got quieter, or the mic moved away)',
 });
 
 /** E-26c reasons for analysis.verification 'unverified'. */

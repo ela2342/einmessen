@@ -2,7 +2,7 @@
 // stale detection, persistence. No design run and no Pyodide load while output plays (they queue, ux-spec §5.3).
 
 import { designIssue, issueCode } from '../issue-texts.js';
-import { legacyDriverId, legacyInputMap, topologyFromChannels, LEGACY_EDGES } from '../state/topology.js';
+import { legacyDriverId, legacyInputMap, topologyFromChannels } from '../state/topology.js';
 import { legacyAlignmentKeys } from '../../contracts/session.js';
 import { fnv, inputsFingerprint, setupHash } from '../../contracts/dependencies.js';
 import { activeMeasurements, takeValidity } from '../state/takes.js';
@@ -80,9 +80,7 @@ export function resolveParams(variant, preset, session, measurements) {
   // protect-hp edge; a stored topology keeps its fc/order (the design warns 'phase-mismatch' if they disagree).
   const legacy = !session.setup.topology;
   const t = legacy
-    ? topologyFromChannels(session.setup.channels, session.setup.timingRefOut ?? null, {
-      xoHz: p.crossover?.fcHz ?? LEGACY_EDGES.xoHz, xoOrder: p.crossover?.order ?? LEGACY_EDGES.xoOrder,
-      hpHz: p.subHighpass?.fcHz ?? LEGACY_EDGES.hpHz, hpOrder: p.subHighpass?.order ?? LEGACY_EDGES.hpOrder })
+    ? topologyFromChannels(session.setup.channels, session.setup.timingRefOut ?? null, null)   // D-065 (architect §11.2 (2)): no stored topology = black box, never preset edges
     : clone(session.setup.topology);
   t.edges = (t.edges || []).map((e) => (e.kind === 'crossover' ? { ...e, phase: p.crossover?.phase ?? e.phase }
     : e.kind === 'protect-hp' ? { ...e, phase: p.subHighpass?.phase ?? e.phase } : e));
@@ -440,3 +438,4 @@ export function exportState(design, records = []) {
   const last = mine[0], made = design?.result?.createdAt;
   return { state: made && String(last.createdAt) < String(made) ? 'older' : 'current', at: last.createdAt };
 }
+
