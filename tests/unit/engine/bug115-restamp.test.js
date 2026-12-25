@@ -121,8 +121,8 @@ test('BUG-115/restamp (ladder end to end, sim): an early-stamped chunk in a shor
     assert.equal(injected, 1, 'the early stamp was injected (a short check window)');
     assert.equal(injectedLong, 1, 'the early stamp was injected (the ramp stream)');
     assert.equal(lad.ok, true, `${lad.code} ${lad.message}`);
-    const ev = tRead().events.filter((e) => e.kind === 'ladder-chunk-restamped');   // AD condition b: counted in telemetry
-    assert.ok(ev.some((e) => e.what && e.quanta === 2), `the short window's restamp is reported: ${JSON.stringify(ev)}`);
+    const ev = tRead().events.filter((e) => e.kind === 'ladder-chunk-restamped');   // AD condition b: counted in telemetry (quanta = the frames placed, the held chunk's length)
+    assert.ok(ev.some((e) => e.what && e.quanta === 4), `the short window's restamp is reported: ${JSON.stringify(ev)}`);
     assert.ok(ev.some((e) => Array.isArray(e.outs) && e.quanta === 1), `the ramp stream's restamp is reported: ${JSON.stringify(ev)}`);
   } finally { for (const p of ports) { try { p.close(); } catch { /* closed */ } } await a.close(); }
 });
