@@ -1886,6 +1886,10 @@ Critical and high defects block DoD.
 
 **Cause found (worker-live, judged by the AE; via team-lead):** the gap reason string is 'capture overlap': Chrome re-ran `process()` for a quantum under audio-thread load, and the re-delivered copy had different samples, so the replay de-dup (E-17a) stopped the ladder. This supersedes the 'registered late' suspect above. It is not loopback-only: on a real input the copy may differ too, so it is a live risk of a spurious stop (not a safety risk; it fails closed). **Fix (worker-engine, in its one change set):** the ladder drops the second copy and continues; measurements keep stopping (E-93 later). worker-live's loopback replay (`d684a85`) is held, so the gate keeps exercising the live case.
 
+**Update (gate run 51831933019 on `f261833`, via team-lead):** still red on the loopback path; root cause: a frame-stamp shift in the capture worklet (worker-engine); BUG-122 (the raw code on the chip) was found in the same run.
+
+**Source filed as BUG-123:** after a short early flush the capture worklet stamps the next chunk 128 frames too early; worker-engine's assembler restamp (in engine-fix) handles it for the ladder's check streams only; the AD requires the source fix as a follow-up (BUG-123). Note: worker-engine's commits `a21d434`, `5fc5cc5` and `8fef744` (`lane/engine-fix`) and the test file `bug121-restamp.test.js` say "bug121" by mistake: they are BUG-115's fix (the misstamped chunk is held and placed at its true frames, for the check streams only). BUG-121 stays the AE's black-box defect.
+
 ## BUG-116: In the loopback S2 run, position P1 was stopped by gate-heartbeat-missed; the sim runs show main-thread tasks of 232 and 237 ms at the measurement start (BUG-095 class) (2026-12-25)
 
 **Severity:** high (a measurement is stopped by the heartbeat watchdog in the sim at load 8 to 11; gate before the next owner build; same class as BUG-095)
@@ -1962,3 +1966,35 @@ Critical and high defects block DoD.
 **Acceptance (AE):** in 'living-room-noisy', a black-box full-range output and a black-box sub output confirm; a bare tweeter and a main on a sub output still stop.
 
 **Tests:** the black-box checks pass in 'living-room-noisy' and other normal noisy sim rooms, and still stop for a real tweeter (the sim's bare-tweeter fixture); the AD's conditions are written as tests.
+
+## BUG-122: The ladder result chip shows the raw engine code ("capture-gap Tops L") instead of a readable text (2026-12-25)
+
+**Severity:** low-medium (it is a UI text defect: a user sees an engine code, which breaks the rule that every text is for a smart 18-year-old, D-054)
+**Status:** open (owner: worker-ui right after engine-fix lands; the UX reviews the text)
+**Found in:** the ladder result chip in the UI; found by the owner-build gate's raw-code scan on `f261833` (CI run 51831933019)
+**Affects:** US-001, US-020 (the ladder); D-054 (no jargon, every text explained)
+**Found by:** the gate (quality-engineer), via team-lead
+**Owner:** worker-ui, right after engine-fix lands; the UX specialist reviews the text
+
+**Description:** the chip shows "capture-gap" followed by the output name, with a cross mark, instead of a plain sentence that names the cause and what to do.
+
+**Expected:** every ladder stop reason maps to a readable text in the UI (ux-spec section 6.2 pattern); the raw code appears only in the log. The gate's raw-code scan stays and must pass.
+
+**Tests:** the gate's raw-code scan on the fixed hash (no engine code text on any main view); a unit test that every ladder stop reason has a text.
+
+## BUG-123: After a short early flush the capture worklet stamps the next chunk 128 frames too early (the source of BUG-115) (2026-12-25)
+
+**Severity:** high (it is the source of BUG-115, the ladder's capture-gap stop on the real WebAudio path; follow-up required by the AD)
+**Status:** open (the source fix is a follow-up; worker-engine's assembler restamp in engine-fix is a mitigation for the ladder's check streams only)
+**Found in:** the capture worklet (worker-live's probe on `f261833`): after a short early flush of 3072 frames the next chunk is stamped 128 frames too early; the chunk stamps run (1571840, 3072) then (1574784, 128) then (1575040, 4096), where the second should start at 1574912
+**Affects:** US-001, US-005 (every measurement path that reads the capture stream); BUG-115
+**Found by:** worker-live (the probe), via team-lead
+**Owner:** worker-engine (the AD requires the source fix as a follow-up); the AD reviews
+
+**Description:** the worklet's stamping of the chunk after a short early flush is off by one quantum (128 frames). The engine's assembler restamp (in engine-fix, worker-engine) handles it for the ladder's check streams only; the other streams still see the shifted stamp, and the restamp hides the source.
+
+**Expected:** the worklet stamps every chunk with the true frame position; after the source fix the assembler restamp path becomes a counted, never-taken branch (a counter in the telemetry that must stay at zero).
+
+**Tests:** a unit test of the worklet's stamping across a short early flush, using the numbers above (the stamp after the flush is 1574912); a loopback run with the restamp counter at zero.
+
+**Note (team lead):** worker-engine's commits `a21d434` and `5fc5cc5` say "BUG-121" but mean BUG-115 (BUG-121 is the black-box noisy-room defect).
