@@ -1,5 +1,6 @@
 // Step 1 — Setup (ux-spec §1.4): devices, speakers & routing, mic & calibration, safety & level, room noise.
 import { html } from '../html.js';
+import { policyLabel } from '../state/selectors.js';   // never 'owner unlock' for the loopback test policy
 import { sourceLine } from '../sourceline.js';   // ux-spec §3.9.1/§3.9.2
 import { genTip } from '../tips-gen.js';
 import { useState, useEffect, useMemo, useRef } from 'preact/hooks';
@@ -275,7 +276,7 @@ function SafetySection({ status }) {
         : html`<${Button} kind="primary" tip="ctl.safety-check" disabled=${a.status !== 'open' ? 'Open audio first.' : false}
           onClick=${() => setUi({ dialog: { kind: 'safety' } })} testid="run-safety-check">Run safety check…</${Button}>`}
       ${a.status === 'open' ? html`<${Button} kind="quiet small" tip="ctl.close-audio" onClick=${() => services.audio.closeAudio()} testid="close-audio-safety">Close audio</${Button}>` : null}
-      <span class="dim small" data-tip="term.hard-cap" tabindex="0">Hard cap <span class="num">${num(a.governor.capDbfs, 0)}</span> dBFS RMS per channel · ${a.governor.policy === 'strict' ? 'strict' : 'owner unlock'} (not editable in the app)</span>
+      <span class="dim small" data-tip="term.hard-cap" tabindex="0">Hard cap <span class="num">${num(a.governor.capDbfs, 0)}</span> dBFS RMS per channel · ${policyLabel(a.governor.policy)} (not editable in the app)</span>
       ${a.unlockFileIgnored ? html`<div class="warn small" role="status" data-tip="term.hard-cap" tabindex="0" data-testid="unlock-ignored">! A safety-unlock file (local/safety-unlock.json) is present, but einmessen ignores it: no file can loosen the safety limits. Delete it to remove this note.</div>` : null}
     </div>
     ${!a.governor.armed && a.armError ? html`<${Msg} kind="error" text=${a.armError} fix="Then run the safety check again." />` : null}
@@ -384,7 +385,7 @@ function SetupInspector() {
     <${KV} k="Auto gain" v=${yesNo(st.autoGainControl)} tip="term.input-processing" value=${info ? sourceLine('inputProcessing') : undefined} />
     <${KV} k="Track channels" v=${st.channelCount ?? '—'} tip="term.input-processing" value=${info ? sourceLine('inputProcessing', { value: st.channelCount != null ? `${st.channelCount} channel${st.channelCount === 1 ? '' : 's'}` : null }) : undefined} />
     <div class="section-title">Safety</div>
-    <${KV} k="Policy" v=${a.governor.policy === 'strict' ? 'strict' : 'owner unlock'} tip="term.hard-cap" />
+    <${KV} k="Policy" v=${policyLabel(a.governor.policy)} tip="term.hard-cap" />
     <${KV} k="Cap" v=${`${num(a.governor.capDbfs, 1)} dBFS`} tip="term.hard-cap" />
     <${KV} k="Output enabled" v=${a.governor.armed ? 'yes ✓' : 'no'} tip="ctl.safety-check" />
     <${KV} k="Audio path" v=${a.adapterKind === 'mock' ? 'UI mock (no sound)' : a.adapterKind} tip="status.engine" value=${sourceLine('audioPath', { value: a.adapterKind })} />`;

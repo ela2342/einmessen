@@ -28,7 +28,8 @@ export function createTelemetryPoster(deps = {}) {
   let state = 'off', queue = [], timer = null, inflight = false;
   const off = () => { state = 'off'; queue = []; if (timer !== null) { try { clearT(timer); } catch { /* ignore */ } timer = null; } };
   const pageInfo = () => {
-    try { const p = page() || {}; return { appVersion: typeof p.appVersion === 'string' ? p.appVersion : null, sessionId: typeof p.sessionId === 'string' ? p.sessionId : null }; }
+    try { const p = page() || {}; return { appVersion: typeof p.appVersion === 'string' ? p.appVersion : null, sessionId: typeof p.sessionId === 'string' ? p.sessionId : null,
+                                         ...(p.audioMode === 'loopback' ? { audioMode: 'loopback' } : {}) }; }   // QE loopback runs never mix with live
     catch { return { appVersion: null, sessionId: null }; }
   };
   const post = (records) => {

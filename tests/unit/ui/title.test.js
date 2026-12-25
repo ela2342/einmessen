@@ -27,3 +27,11 @@ test('the agent label is display only: ?agent=1 sets ui.agentSession and nothing
     .filter((f) => /agentSession/.test(readFileSync(new URL(`../../../src/ui/${f}`, import.meta.url), 'utf8')));
   assert.deepEqual(users, []);
 });
+
+test('QE loopback run: never "LIVE", says what it is (title and badge)', async () => {
+  const { pageTitle, sessionBadge } = await import('../../../src/ui/title.js');
+  assert.equal(sessionBadge({ live: false, agent: true, loopback: true }), 'Loopback test (no sound) — agent session');
+  assert.equal(sessionBadge({ loopback: true }), 'Loopback test (no sound)');
+  assert.doesNotMatch(pageTitle({ live: false, agent: true, loopback: true }), /LIVE/);
+  assert.match(pageTitle({ live: false, agent: true, loopback: true }), /Loopback test \(no sound\)/);
+});
