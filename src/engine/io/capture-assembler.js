@@ -36,8 +36,8 @@ export class CaptureAssembler {
     this.duplicateFrames = 0;       // frames dropped as an exact replay of already received quanta (live 2026-12-24)
     this.tolerateRerun = !!tolerateRerun;
     this.rerunFrames = 0;           // BUG-115: frames of a differing re-run dropped (tolerateRerun only)
-    this.restampedFrames = 0;       // BUG-121: frames of a chunk stamped too early, placed at their true frames (tolerateRerun only)
-    this.pend = null;               // BUG-121: an accepted overlap { frame, data, k, at } held until the next chunk tells which it was
+    this.restampedFrames = 0;       // BUG-115 (part 2; source BUG-123): frames of a chunk stamped too early, placed at their true frames (tolerateRerun only)
+    this.pend = null;               // BUG-115 (part 2; source BUG-123): an accepted overlap { frame, data, k, at } held until the next chunk tells which it was
   }
 
   get done() { return this.filled >= this.nFrames; }
@@ -47,7 +47,7 @@ export class CaptureAssembler {
     if (this.error) throw this.error;
     if (this.done) return;
     if (this.pend) {
-      // BUG-121 (worker-live, loopback f261833: 'capture gap: expected frame 1049856, got 1050368' with no real loss): an
+      // BUG-115, part 2 (worker-live, loopback f261833: 'capture gap: expected frame 1049856, got 1050368' with no real loss): an
       // overlap of k frames can also be the NEXT quanta stamped k frames too early (a stale frame stamp for one render
       // batch); the stamp is right again on the following chunk. The following chunk tells the two apart: at
       // at + length → the held chunk belonged at 'at' (its data are the next frames, placed whole, nothing lost);
@@ -67,7 +67,7 @@ export class CaptureAssembler {
       const rerun = !replay && this.tolerateRerun && k % QUANTUM === 0 && k <= DUP_MAX_FRAMES && frame >= (this.tail?.frame ?? Infinity);
       if (replay || rerun) {
         const p = { frame, data, k, at: this.nextFrame, replay };
-        // BUG-121: a check stream holds the chunk until the next one shows whether it was stamped too early — unless,
+        // BUG-115 (part 2; source BUG-123): a check stream holds the chunk until the next one shows whether it was stamped too early — unless,
         // read as a re-run, it already completes the window (then the worklet sends nothing more: settle it now)
         if (this.tolerateRerun && this.nextFrame + Math.max(0, data.length - k) < this.#endFrame()) { this.pend = { ...p, data: Float32Array.from(data) }; return; }
         return this.#resolveRerun(p);

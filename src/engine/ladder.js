@@ -181,7 +181,7 @@ async function captureWindow(adapter, client, startFrame, nFrames, what = 'captu
   let r;
   try { r = await p; } catch (e) { cap?.end?.(); throw e; }          // CL-1: never leave the stream running
   if (r.rerunFrames > 0) { try { tEvent('ladder-rerun-dropped', { what, quanta: r.rerunFrames / 128 }); } catch { /* telemetry off */ } }
-  if (r.restampedFrames > 0) { try { tEvent('ladder-chunk-restamped', { what, quanta: r.restampedFrames / 128 }); } catch { /* telemetry off */ } }   // BUG-121
+  if (r.restampedFrames > 0) { try { tEvent('ladder-chunk-restamped', { what, quanta: r.restampedFrames / 128 }); } catch { /* telemetry off */ } }   // BUG-115 (part 2)
   return r.samples;
 }
 
@@ -757,7 +757,7 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
     });
     const [x, how] = await Promise.all([cap.done.catch((e) => e), pb.done]).finally(() => { unpace(); clearInterval(liveness); });
     { const st = cap.stats?.(); if (st?.rerunFrames > 0) { try { tEvent('ladder-rerun-dropped', { outs: chs.map((c) => c.out), quanta: st.rerunFrames / 128 }); } catch { /* telemetry off */ } }   // BUG-115
-      if (st?.restampedFrames > 0) { try { tEvent('ladder-chunk-restamped', { outs: chs.map((c) => c.out), quanta: st.restampedFrames / 128 }); } catch { /* telemetry off */ } } }   // BUG-121
+      if (st?.restampedFrames > 0) { try { tEvent('ladder-chunk-restamped', { outs: chs.map((c) => c.out), quanta: st.restampedFrames / 128 }); } catch { /* telemetry off */ } } }   // BUG-115 (part 2)
     if (early && !why) why = { code: 'early', lv: early.lv };          // the program ended before the held window (never expected)
     const lvNow = why?.lv ?? null;
     // our own latched 'checks-stalled' stop also arrives as a watchdog trip: it is reported as what it is
