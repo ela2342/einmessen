@@ -41,6 +41,8 @@ export class GateCore {
   activeUntil(atS) { this.wd.setActiveUntil(atS); }
   /** E-93 MP-2: the session's (a)/(b) tightening (dB, only up). */
   tighten(db) { this.wd.setTightening(db); }
+  /** E-93 v1.111 BS-1: the session's SPL-derived (b) floor (dBFS, only down). */
+  rmsAbsLimit(dbfs) { this.wd.setRmsAbsLimit(dbfs); }
   /** One mic render quantum (from the capture worklet over the dedicated port, or injected in tests/sim). */
   micQuantum(sumSq, peak, n, nowS) {
     if (!this.armed || this.tripped) return;

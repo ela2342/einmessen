@@ -152,6 +152,7 @@ export function validateMicCal(m) {
   c.str(m.serial, 'serial', { nullable: true });
   c.num(m.sensFactorDb, 'sensFactorDb', { nullable: true });
   if (m.againDb !== undefined) c.num(m.againDb, 'againDb', { nullable: true });
+  if (m.againUnreadable !== undefined) c.bool(m.againUnreadable, 'againUnreadable');   // E-80 v1.117
   if (m.userGainDb !== undefined) c.num(m.userGainDb, 'userGainDb', { nullable: true, min: -20, max: 60 });
   if (m.splVerified !== undefined && m.splVerified !== null) for (const e of validateSplVerification(m.splVerified).errors) c.errors.push(`splVerified.${e}`);
   if (c.f64(m.f, 'f') && c.f64(m.db, 'db')) {
