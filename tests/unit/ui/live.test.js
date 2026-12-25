@@ -30,14 +30,14 @@ test('subscribeLive falls back to the adapter meter (stand-in) and unsubscribes'
 
 test('subscribeLive uses the engine createLive API (architecture §13.1) when present', () => {
   const subs = {};
-  const live = { attach: (a) => { live.attached = a; }, subscribe: (spec, cb) => { const k = spec.layer === 'slm' && spec.weighting === 'Z' ? 'meter' : spec.layer; subs[k] = cb; return () => { delete subs[k]; }; }, reset: (l) => { (live.resets ||= []).push(l); } };
+  const live = { attach: (a) => { live.attached = a; }, subscribe: (spec, cb) => { const k = spec.layer === 'slm' ? `slm${spec.weighting}${spec.timeWeighting}` : spec.layer; subs[k] = cb; return () => { delete subs[k]; }; }, reset: (l) => { (live.resets ||= []).push(l); } };
   const adapter = { raw: { id: 'raw' }, engine: { createLive: () => live } };
   const got = [];
   const sub = subscribeLive(adapter, (x) => got.push(x));
   assert.equal(sub.source, 'engine'); assert.equal(live.attached.id, 'raw');
-  subs.slm({ levelDbfs: -40, leqDbfs: -42, lcpeakDbfs: -0.5, splOffsetDb: null, weighting: 'A', timeWeighting: 'S', at: 5 });
+  subs.slmAS({ levelDbfs: -40, leqDbfs: -42, lcpeakDbfs: -0.5, splOffsetDb: null, weighting: 'A', timeWeighting: 'S', at: 5 });
   assert.equal(got.at(-1).slm.ls, -40); assert.equal(got.at(-1).slm.leq, -42); assert.equal(got.at(-1).slm.clipAt, 5);
-  subs.meter({ levelDbfs: -37, at: Date.now() });
+  subs.slmZF({ levelDbfs: -37, at: Date.now() });
   assert.equal(got.at(-1).meter.rmsDbfs, -37, 'BUG-021: Z/Fast meter from the same live pipeline');
   subs.rta({ fHz: [100], dbfs: [-50], calibrated: true, micCalSha: 'x' });
   assert.equal(got.at(-1).rta.calibrated, true);
@@ -61,14 +61,25 @@ test('M1/M2: SPL labels follow the one weighting/time setting; the peak is alway
   assert.deepEqual(splLabels({ weighting: 'Z', time: 'F' }), { ls: 'LZF', leq: 'LZeq', peak: 'LCpeak', unit: 'dBFS(Z) · Fast · relative' });
 });
 
-test('subscribeLive passes the weighting/time setting to the engine SLM', () => {
-  const specs = [];
-  const live = { attach() {}, subscribe: (spec) => { specs.push(spec); return () => {}; }, reset() {} };
-  const adapter = { raw: {}, engine: { createLive: () => live } };
-  subscribeLive(adapter, () => {}, { weighting: 'C', time: 'F' });
-  assert.deepEqual([specs[0].weighting, specs[0].timeWeighting], ['C', 'F']);
+test('BUG-100 follow-up: all six weighting × time SLMs run on the one pipeline; the setting picks one, select() switches at once', () => {
+  const subs = {};
+  const live = { attach() {}, subscribe: (spec, cb) => { if (spec.layer === 'slm') subs[`${spec.weighting}${spec.timeWeighting}`] = cb; return () => { delete subs[`${spec.weighting}${spec.timeWeighting}`]; }; }, reset() {} };
+  const got = [];
+  const sub = subscribeLive({ raw: {}, engine: { createLive: () => live } }, (x) => got.push(x), { weighting: 'C', time: 'F' });
+  assert.deepEqual(Object.keys(subs).sort(), ['AF', 'AS', 'CF', 'CS', 'ZF', 'ZS']);
+  const ev = (w, t, l, spl) => ({ levelDbfs: l, leqDbfs: l - 1, lcpeakDbfs: -20, weighting: w, timeWeighting: t, spl, splStatus: 'provisional' });
+  subs.AS(ev('A', 'S', -50, 44)); subs.ZS(ev('Z', 'S', -45, 49)); subs.CF(ev('C', 'F', -47, 47));
+  assert.equal(got.at(-1).slm.ls, -47, 'the chosen C/Fast figure');
+  assert.equal(got.at(-1).slm.peak, -20, 'LCpeak from one weighting-independent source');
+  sub.select({ weighting: 'Z', time: 'S' });
+  assert.equal(got.at(-1).slm.ls, -45, 'Z/Slow shows at once, from the meter that was already running');
+  assert.equal(got.at(-1).slm.spl, 49); assert.equal(got.at(-1).slm.splStatus, 'provisional', 'the SPL stays: no "relative" flash');
+  const n = got.length; subs.CF(ev('C', 'F', -30, 64));
+  assert.equal(got.length, n, 'an unselected combination emits nothing (Z/Fast feeds the mic meter only)');
+  sub.select({ weighting: 'A', time: 'F' });
+  assert.equal(got.at(-1).slm, null, 'no reading yet for a combination that has not reported');
+  sub.unsubscribe(); assert.deepEqual(Object.keys(subs), []);
 });
-
 test('UX R4: programSpectrum of a pink program gives the dock its output line (≈ L − 14.9 dB per band)', async () => {
   let eng = null; try { eng = await import('../../../src/engine/index.js'); } catch { return; }
   if (!eng.programSpectrum) return;
@@ -81,16 +92,16 @@ test('UX R4: programSpectrum of a pink program gives the dock its output line (�
 
 test('BUG-021: the live meter carries the ~100 ms sample peak (peakRecentDbfs) for every adapter', () => {
   const subs = {};
-  const live = { attach() {}, subscribe: (spec, cb) => { const k = spec.layer === 'slm' && spec.weighting === 'Z' ? 'meter' : spec.layer; subs[k] = cb; return () => {}; }, reset() {} };
+  const live = { attach() {}, subscribe: (spec, cb) => { const k = spec.layer === 'slm' ? `slm${spec.weighting}${spec.timeWeighting}` : spec.layer; subs[k] = cb; return () => {}; }, reset() {} };
   const got = [];
   subscribeLive({ raw: {}, engine: { createLive: () => live } }, (x) => got.push(x));
-  subs.meter({ levelDbfs: -40, peakRecentDbfs: -28 });
+  subs.slmZF({ levelDbfs: -40, peakRecentDbfs: -28 });
   assert.equal(got.at(-1).meter.peakDbfs, -28);
 });
 
 test('§13.2: subscribeLive forwards programme-rta (sum) and programme-slm as `programme`', () => {
   const subs = {};
-  const live = { attach() {}, subscribe: (spec, cb) => { const k = spec.layer === 'slm' && spec.weighting === 'Z' ? 'meter' : spec.layer; subs[k] = cb; subs[`${k}:spec`] = spec; return () => {}; }, reset() {} };
+  const live = { attach() {}, subscribe: (spec, cb) => { const k = spec.layer === 'slm' ? `slm${spec.weighting}${spec.timeWeighting}` : spec.layer; subs[k] = cb; subs[`${k}:spec`] = spec; return () => {}; }, reset() {} };
   const got = [];
   subscribeLive({ raw: {}, engine: { createLive: () => live } }, (x) => got.push(x));
   assert.equal(subs['programme-rta:spec'].channel, 'sum');

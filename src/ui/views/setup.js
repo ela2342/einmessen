@@ -11,6 +11,7 @@ import { LevelControl } from '../components/output.js';
 import { LoudnessControl } from '../components/loudness.js';   // D-063 §10.2.1a
 import { StartButton } from '../components/safety.js';
 import { setupStatus, deviceProblems, channelProblems, readyToMeasure, chClass, agoText, allowedRatesText } from '../state/selectors.js';
+import { honouredCal } from '../state/splverify.js';
 import { num, ms as fmtMs, int, hhmm, dbfs } from '../format.js';
 import { effective } from '../services/level.js';
 import { DURATION } from '../services/audio.js';
@@ -207,7 +208,7 @@ function MicSection({ status }) {
   useEffect(() => { engine().then((e) => setEngineOk(!!(e && e.parseMicCal))); }, []);
   useEffect(() => {
     const id = session.setup.micCalId;
-    if (id && (!cal || cal.id !== id) && services.db) services.db.micCals.get(id).then((c) => c && store.set((s) => ({ ...s, micCal: c })));
+    if (id && (!cal || cal.id !== id) && services.db) services.db.micCals.get(id).then((c) => c && store.set((s) => ({ ...s, micCal: honouredCal(c) })));
   }, [session.setup.micCalId]);
   const load = async (f) => {
     setErr(null);
@@ -326,7 +327,7 @@ function NoiseSection({ status }) {
         : html`<${Button} tip="ctl.room-noise" disabled=${services.roomNoise ? services.roomNoise.blockReason() || false : "The measurement engine didn't load. Reload the page (Shift+Reload); if it stays, the banner above says why."}
             onClick=${() => services.roomNoise.record()} testid="record-noise">${rn ? 'Record room noise again (10 s, silent)' : 'Record room noise (10 s, silent)'}</${Button}>`}
       ${rn ? html`<span data-tip="term.room-noise" tabindex="0" data-tip-value=${sourceLine('roomNoise', { value: Number.isFinite(rn.dbaFs) ? `${num(rn.dbaFs, 1)} dBFS(A)` : `${num(rn.dbfsRms, 1)} dBFS RMS` })}>Room noise ${rn.spl && Number.isFinite(rn.dbaFs) ? html`<span class="num" data-testid="noise-spl">${num(rn.spl.dbA, 0)}</span><span class="unit" data-tip=${genTip('unit', `${rn.spl.status === 'verified' ? '' : '≈ '}dB(A)`)}> ${rn.spl.status === 'verified' ? '' : '≈ '}dB(A)</span>
-        <span class="dim small" data-tip=${rn.spl.status === 'verified' ? 'term.db-spl' : 'term.spl-estimate'} tabindex="0">${rn.spl.status === 'verified' ? '(verified)' : '(from the cal file, not yet verified)'}</span> · <span class="num">${num(rn.dbaFs, 1)}</span><span class="unit" data-tip=${genTip('unit', 'dBFS(A)')}> dBFS(A)</span> `
+        <span class="dim small" data-tip=${rn.spl.status === 'verified' ? 'term.db-spl' : 'term.spl-estimate'} tabindex="0">${rn.spl.status === 'verified' ? '(calibrator-checked)' : '(from the cal file)'}</span> · <span class="num">${num(rn.dbaFs, 1)}</span><span class="unit" data-tip=${genTip('unit', 'dBFS(A)')}> dBFS(A)</span> `
         : Number.isFinite(rn.dbaFs) ? html`<span class="num" data-testid="noise-dba">${num(rn.dbaFs, 1)}</span><span class="unit" data-tip=${genTip('unit', 'dBFS(A)')}> dBFS(A)</span> <span class="dim small" data-tip="term.db-rel" tabindex="0">(relative, no SPL calibration)</span> `
         : html`<span class="num">${num(rn.dbfsRms, 1)}</span><span class="unit"> dBFS RMS</span> `}<span class="dim small" data-testid="noise-age">· ${hhmm(rn.at)} (${agoText(rn.at)})</span></span>` : rec?.phase === 'recording' ? null : html`<span class="dim small">No output; records the mic only.</span>`}
     </div>
