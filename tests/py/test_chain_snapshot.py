@@ -1,5 +1,5 @@
 """Offline tests of tests/live/chain_snapshot.py (D-020 whitelist, diff logic). Never connects to REAPER."""
-import importlib.util, os, socket, unittest
+import importlib.util, os, unittest
 import helpers
 
 spec = importlib.util.spec_from_file_location("chain_snapshot", os.path.join(helpers.TESTS, "live", "chain_snapshot.py"))
@@ -114,12 +114,12 @@ class Snapshot(unittest.TestCase):
 
     def run_main(self, fake, *argv, approved="match"):
         """approved: 'match' = the owner constant equals the reference file's sha; None = constant unset; a str = that sha.
-        GO_FILE/LOCK_FILE are redirected into the temp dir: a test never writes the real tests/live/out/."""
+        GO_FILE is redirected into the temp dir: a test never writes the real tests/live/out/."""
         import sys, tempfile
         d = tempfile.mkdtemp()
-        old = (cs.REFERENCE, cs.ReadOnlyReaper, sys.argv, cs.GO_FILE, cs.LOCK_FILE, cs.approved_reference_sha)
+        old = (cs.REFERENCE, cs.ReadOnlyReaper, sys.argv, cs.GO_FILE, cs.approved_reference_sha)
         cs.REFERENCE = os.path.join(d, "ref.json"); cs.ReadOnlyReaper = lambda: fake
-        cs.GO_FILE = os.path.join(d, "out", "chain-go.json"); cs.LOCK_FILE = os.path.join(d, "out", ".lock")
+        cs.GO_FILE = os.path.join(d, "out", "chain-go.json")
         def _approved():
             if approved == "match":
                 with open(cs.REFERENCE, "rb") as fh:
@@ -135,7 +135,7 @@ class Snapshot(unittest.TestCase):
                 sys.argv = ["chain_snapshot.py", *a.split()]; codes.append(cs.main())
             return codes, cs.REFERENCE
         finally:
-            cs.REFERENCE, cs.ReadOnlyReaper, sys.argv, cs.GO_FILE, cs.LOCK_FILE, cs.approved_reference_sha = old
+            cs.REFERENCE, cs.ReadOnlyReaper, sys.argv, cs.GO_FILE, cs.approved_reference_sha = old
 
     def test_monitoring_fx_and_device_are_read(self):
         s = cs.snapshot(FakeReaper())
@@ -151,7 +151,6 @@ class Snapshot(unittest.TestCase):
 
     def test_reference_check_cycle(self):
         # matches the reference + the owner constant matches → GO and an attestation per check (fresh nonce each time)
-        import json
         seen = []
         def grab(_): seen.append(helpers.read_json(self.go_file))
         codes, _ = self.run_main(FakeReaper(), "--reference", "--check", grab, "--check", grab)
@@ -171,96 +170,8 @@ class Snapshot(unittest.TestCase):
         for v in g.values():
             self.assertAlmostEqual(v, round(k + 20 * __import__("math").log10(0.5), 2), places=2)
 
-    def test_op1_light_watch_never_blanks_the_file(self):
-        # live 2026-12-24 OP-1: the watch's light checks deleted the file at their START (absent ≈ 9.8 s of every 10 s), so the
-        # ladder's chain-wait poll rarely saw a GO and a harness full GO vanished at the next cycle's start
-        removed = []
-        real_remove = os.remove
-        def spy(p):
-            removed.append(p); return real_remove(p)
-        os.remove = spy
-        try:
-            codes, _ = self.run_main(FakeReaper(), "--reference", "--check", lambda _: removed.clear(), "--check --light")
-        finally:
-            os.remove = real_remove
-        self.assertEqual(codes, [0, 0, 0])
-        self.assertNotIn(self.go_file, removed, "the light check did not delete the GO file")
-        self.assertEqual(helpers.read_json(self.go_file)["mode"], "light", "it overwrote at its end")
-        # a FULL check still clears first (a stale GO never survives a full check)
-        removed.clear(); os.remove = spy
-        try:
-            codes, _ = self.run_main(FakeReaper(), "--reference", "--check", lambda _: removed.clear(), "--check")
-        finally:
-            os.remove = real_remove
-        self.assertIn(self.go_file, removed)
-
-    def test_op1_light_nogo_still_overwrites_a_full_go(self):
-        class Moved(FakeReaper):
-            moved = False
-            def call(self, name, *args):
-                if self.moved and name == "GetMediaTrackInfo_Value" and args[1] == "D_VOL": cs.check_name(name); return 0.9
-                return super().call(name, *args)
-        def move(f): f.moved = True
-        codes, _ = self.run_main(Moved(), "--reference", "--check", move, "--check --light")
-        self.assertEqual(codes, [0, 0, 1])
-        self.assertNoGo("chain-differs-from-reference", "a light NO-GO replaces even a fresh full GO")
-
-    # ---- AD §75 P1–P5: the light check over LIGHT_K parallel read-only connections
-    def test_p2_parallel_light_snapshot_equals_the_sequential_one(self):
-        seq = cs.light_snapshot(FakeReaper())
-        fake = FakeReaper()
-        par = cs.light_snapshot_parallel(fake, factory=lambda: fake, k=4)
-        strip = lambda x: {kk: v for kk, v in x.items() if kk != "takenAt"}
-        self.assertEqual(strip(par), strip(seq), "identical structure and values")
-        self.assertEqual(cs.diff(seq, par), [], "and no difference by the diff itself")
-        # same calls (AD evidence): the parallel path issues exactly the sequential call multiset
-        a, b = FakeReaper(), FakeReaper()
-        cs.light_snapshot(a); cs.light_snapshot_parallel(b, factory=lambda: b, k=4)
-        import collections
-        self.assertEqual(collections.Counter(n for n, _ in a.calls), collections.Counter(n for n, _ in b.calls), "same call counts per function")
-
-    def test_p1_p3_a_failing_or_hanging_connection_is_no_go_within_the_deadline(self):
-        import time
-        class Failing(FakeReaper):
-            def call(self, name, *args):
-                if name == "GetTrackSendInfo_Value": raise ConnectionError("gone")
-                return super().call(name, *args)
-        class Hanging(FakeReaper):
-            def call(self, name, *args):
-                if name == "TrackFX_GetEnabled": time.sleep(2.5)
-                return super().call(name, *args)
-        for name, cls in (("failing", Failing), ("hanging", Hanging)):
-            good = FakeReaper()
-            def ref_then(fake):     # take the reference with a working fake, then check with the bad one
-                return fake
-            old = (cs.LIGHT_DEADLINE_S,)
-            cs.LIGHT_DEADLINE_S = 1.0
-            try:
-                holder = {"f": good}
-                bad = cls()
-                t0 = time.monotonic()
-                codes, _ = self.run_main(_Switch(holder), "--reference", lambda _: holder.__setitem__("f", bad), "--check --light")
-                took = time.monotonic() - t0
-            finally:
-                (cs.LIGHT_DEADLINE_S,) = old
-            self.assertEqual(codes[-1], 2, f"{name}: can't read → exit 2")
-            self.assertNoGo("chain-unreadable", name)
-            if name == "hanging":
-                self.assertLess(took, 2.4 + 1.0, f"hanging: NO-GO within the deadline, not after the hang ({took:.1f} s)")
-
-    def test_p5_a_playing_reaper_gets_no_parallel_reads(self):
-        fake = FakeReaper(play=1)
-        s = cs.light_snapshot_parallel(fake, factory=lambda: self.fail("no extra connection while playing"), k=4)
-        self.assertEqual(s["playState"], 1)
-        self.assertEqual([n for n, _ in fake.calls], ["GetPlayState"], "only the play state was read")
-        class Playing(FakeReaper):
-            def __init__(self): super().__init__(play=1)
-        holder = {"f": FakeReaper()}
-        codes, _ = self.run_main(_Switch(holder), "--reference", lambda _: holder.__setitem__("f", Playing()), "--check --light")
-        self.assertEqual(codes[-1], 1); self.assertNoGo("chain-not-stopped")
-
     def test_ad75_main_mix_unmuted_or_raised_is_no_go(self):
-        # AD §75 evidence: a muted, off-path track (like Main Mix) unmuted, or its fader raised → light NO-GO
+        # AD §75 evidence: a muted, off-path track (like Main Mix) unmuted, or its fader raised → NO-GO
         # a 4th track like Main Mix: no record input (off the einmessen paths while muted), muted in the reference
         for field, value in (("B_MUTE", 0.0), ("D_VOL", 0.9)):
             class Changed(FakeReaper):
@@ -275,58 +186,10 @@ class Snapshot(unittest.TestCase):
                     if name == "GetTrackNumSends" and self._idx(args[0]) == 3: cs.check_name(name); return 0
                     return super().call(name, *args)
             def change(f): f.changed = True
-            codes, _ = self.run_main(Changed(), "--reference", "--check --light", change, "--check --light")
-            self.assertEqual(codes, [0, 0, 1], f"{field}: light GO before, NO-GO after")
+            codes, _ = self.run_main(Changed(), "--reference", "--check", change, "--check")
+            self.assertEqual(codes, [0, 0, 1], f"{field}: GO before, NO-GO after")
             self.assertNoGo("chain-differs-from-reference", field)
 
-    def test_light_check_sees_a_reroute(self):
-        # AD §56 RD-1: the Sub's HW out moved onto USBStreamer 1 (the tops) mid-session → the next LIGHT check is a NO-GO
-        class Moved(FakeReaper):
-            moved = False
-            def call(self, name, *args):
-                if self.moved and name == "GetTrackSendInfo_Value" and args[3] == "I_DSTCHAN" and self._idx(args[0]) == 2:
-                    cs.check_name(name); return float(1024 | 0)
-                return super().call(name, *args)
-        def move(f): f.moved = True
-        codes, _ = self.run_main(Moved(), "--reference", "--check --light", move, "--check --light")
-        self.assertEqual(codes, [0, 0, 1], "light GO before the move, light NO-GO after it")
-        self.assertNoGo("chain-differs-from-reference", "the light NO-GO replaced the attestation")
-
-    def test_light_check_sees_rec_arm_monitor_and_panmode(self):
-        # AD §58 RD-2/RD-3: a track armed / monitored / its pan mode changed mid-session → the next LIGHT check is a NO-GO
-        for field in ("I_RECARM", "I_RECMON", "I_PANMODE"):
-            class Flip(FakeReaper):
-                flipped = False
-                def call(self, name, *args):
-                    if self.flipped and name == "GetMediaTrackInfo_Value" and args[1] == field and self._idx(args[0]) == 1:
-                        cs.check_name(name); return 1.0
-                    return super().call(name, *args)
-            def flip(f): f.flipped = True
-            codes, _ = self.run_main(Flip(), "--reference", "--check --light", flip, "--check --light")
-            self.assertEqual(codes, [0, 0, 1], f"{field}: light GO before, NO-GO after")
-            f = helpers.read_json(self.go_file)
-            self.assertEqual((f["verdict"], f["reasons"]), ("NO-GO", ["chain-differs-from-reference"]), field)
-
-    def test_light_check_sees_the_master(self):
-        # AD §59 RD-4: a master FX enabled, the master FX chain switched, or a master HW out added mid-session → light NO-GO
-        def master_fx(f): f.master_fx_on = True
-        def master_fxen(f): f.master_fxen = 1.0   # the fake's default is 0
-        def master_hw(f): f.master_hw = 1
-        for name, step in (("master FX enabled", master_fx), ("master I_FXEN", master_fxen), ("master HW out added", master_hw)):
-            class M(FakeReaper):
-                master_fx_on, master_fxen, master_hw = False, None, 0
-                def call(self, name_, *args):
-                    if args and args[0] == "(MediaTrack*)0xm":
-                        if name_ == "TrackFX_GetEnabled" and args[1] < cs.MONITOR_FX and self.master_fx_on: cs.check_name(name_); return True
-                        if name_ == "GetMediaTrackInfo_Value" and args[1] == "I_FXEN" and self.master_fxen is not None: cs.check_name(name_); return self.master_fxen
-                        if name_ == "GetTrackNumSends" and args[1] == 1: cs.check_name(name_); return self.master_hw
-                        if name_ == "GetTrackSendInfo_Value": cs.check_name(name_); return {"D_VOL": 1.0, "I_DSTCHAN": 1024.0}.get(args[3], 0.0)   # → USBStreamer 1
-                    return super().call(name_, *args)
-            codes, _ = self.run_main(M(), "--reference", "--check --light", step, "--check --light")
-            self.assertEqual(codes, [0, 0, 1], f"{name}: light GO before, NO-GO after")
-            self.assertNoGo("chain-differs-from-reference", name)
-
-    # ---- AD §60 WS-2: schema drift between the reference file and the current code
     def test_missing_key_in_the_reference_is_a_difference(self):
         self.assertEqual(cs.diff({"a": 1}, {"a": 1, "b": 0}), [("b", cs.MISSING, 0)])
         self.assertEqual(len(cs.diff({"a": 1}, {"a": 1, "b": None})), 1, "absent vs None is a difference too")
@@ -343,14 +206,14 @@ class Snapshot(unittest.TestCase):
             ref["approvedByOwner"] = True; ref["approvalNote"] = "D-028 + SG-5: amplifier knob unchanged (owner's words)"
             with open(cs.REFERENCE, "w", encoding="utf-8") as fh:
                 json.dump(ref, fh)
-        codes, _ = self.run_main(FakeReaper(), "--reference", annotate, "--check", "--check --light")
-        self.assertEqual(codes, [0, 0, 0], "annotated reference, identical REAPER state → GO (full and light)")
+        codes, _ = self.run_main(FakeReaper(), "--reference", annotate, "--check")
+        self.assertEqual(codes, [0, 0], "annotated reference, identical REAPER state → GO")
         self.assertEqual(cs.diff({"tracks": [], "approvedFxBoundsDb": [{"boundDb": 1}]}, {"tracks": []}), [])
         self.assertEqual(len(cs.diff({"tracks": [], "somethingNew": 1}, {"tracks": []})), 1, "any other one-sided key is still a difference")
 
     def test_an_old_shaped_reference_never_goes(self):
         # a reference taken by an older version of this script (no I_FOLDERDEPTH / recFx / channels …, like the 2026-12-22 one):
-        # full check → NO-GO chain-differs-from-reference; light check → NO-GO (light_view can't project it: chain-unreadable)
+        # → NO-GO chain-differs-from-reference
         import json
         def age(_):
             with open(cs.REFERENCE, encoding="utf-8") as fh:
@@ -362,14 +225,10 @@ class Snapshot(unittest.TestCase):
                 json.dump(ref, fh)
         codes, _ = self.run_main(FakeReaper(), "--reference", age, "--check")
         self.assertEqual(codes, [0, 1]); self.assertNoGo("chain-differs-from-reference")
-        codes, _ = self.run_main(FakeReaper(), "--reference", age, "--check --light")
-        self.assertNotEqual(codes[-1], 0, "light never GO on an old-shaped reference")
-        f = helpers.read_json(self.go_file)
-        self.assertEqual(f["verdict"], "NO-GO"); self.assertIn(f["reasons"][0], ("chain-unreadable", "chain-differs-from-reference"))
 
     def test_real_reference_matches_the_current_shape(self):
         # WS-2: the REAL reference (taken at D-057) has every field the current code reads, and both diffs of the same state are
-        # empty (full, and light via light_view). Skips until tests/live/reference/chain_reference.json exists.
+        # empty. Skips until tests/live/reference/chain_reference.json exists.
         import json
         if not os.path.exists(REAL_REFERENCE):
             self.skipTest("no chain_reference.json yet (D-057 pending)")
@@ -388,12 +247,13 @@ class Snapshot(unittest.TestCase):
             return out
         self.assertEqual(keys_missing(ref, shape), [], "the reference lacks fields the current code reads (retake it)")
         self.assertEqual(cs.diff(ref, json.loads(json.dumps(ref))), [])
-        self.assertEqual(cs.diff(cs.light_view(ref), cs.light_view(json.loads(json.dumps(ref)))), [])
 
     def test_ws1_reference_sha_and_gain_are_one_pair(self):
         # WS-1: the file the GO binds to is the one whose sha is chainReferenceSha, and chainReferenceGainDbByOut is that file's
         # gain (set together). Skips until chain_reference.json exists; then red until the engine constants are set from it.
         import json, re
+        if "chainReferenceSha:" not in open(cs.POLICY_JS, encoding="utf-8").read().split("export const STRICT_POLICY", 1)[-1].split("});", 1)[0]:
+            self.skipTest("D-068: the strict policy carries no chain constants any more (they come from a matched local output profile)")
         if not os.path.exists(REAL_REFERENCE):
             self.skipTest("no chain_reference.json yet (D-057 pending)")
         with open(REAL_REFERENCE, "rb") as fh:
@@ -503,17 +363,6 @@ class Snapshot(unittest.TestCase):
             self.assertEqual(codes, [0, 1], f"approved={approved}: the chain matches, but there is no attestation")
             self.assertNoGo("reference-not-approved", f"approved={approved}: no GO file")
 
-    def test_light_check_writes_light_attestation_and_reads_no_chunk_or_params(self):
-        import json
-        fake = FakeReaper()
-        codes, _ = self.run_main(fake, "--reference", lambda f: f.calls.clear(), "--check --light")
-        self.assertEqual(codes, [0, 0])
-        self.assertEqual(helpers.read_json(self.go_file)["mode"], "light")
-        names = {n for n, _ in fake.calls}
-        for heavy in ("GetTrackStateChunk", "TrackFX_GetNumParams", "TrackFX_GetParamName", "TrackFX_GetParamNormalized",
-                      "TrackFX_GetFormattedParamValue", "TrackFX_GetFXName"):
-            self.assertNotIn(heavy, names, f"light check must not call {heavy} (AD §46 CW-1/CW-6)")
-
     def test_nogo_replaces_an_existing_attestation(self):
         def louder(fk): fk.vol = 0.6
         def exists(_): self.assertTrue(os.path.exists(self.go_file))
@@ -524,7 +373,6 @@ class Snapshot(unittest.TestCase):
         self.assertNotIn("nonce", f, "nothing GO-shaped survives")
 
     def test_reference_metadata_and_louder_is_nogo(self):
-        import json
         seen = {}
         def louder(fk): fk.vol = 0.6
         def keep(_): seen["ref"] = helpers.read_json(cs.REFERENCE)
