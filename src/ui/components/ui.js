@@ -1,5 +1,6 @@
 // Small shared components: buttons with tips and aria-disabled guards, key/value rows, status chips, messages.
 import { html } from '../html.js';
+import { reportParts } from '../report.js';   // ux-spec v1.149: the issue tracker as a link
 
 /**
  * Button. `disabled` = reason string (or true): rendered aria-disabled (native disabled swallows the tooltip events,
@@ -23,10 +24,18 @@ export function Status({ kind = 'none', text, tip }) {
 }
 
 /** Inline message: glyph + cause + fix + optional action (ux-spec §6.2). */
+/** A UI text with the issue tracker as a link (opens in a new tab); other texts pass through. */
+export function WithLinks({ text }) {
+  if (typeof text !== 'string') return text ?? null;
+  const parts = reportParts(text);
+  if (parts.length === 1 && typeof parts[0] === 'string') return text;
+  return html`${parts.map((p) => (typeof p === 'string' ? p : html`<a href=${p.link} target="_blank" rel="noopener noreferrer" data-tip="ctl.report-issue">${p.text}</a>`))}`;
+}
+
 export function Msg({ kind = 'warn', text, fix, action }) {
   return html`<div class=${`msg ${kind}`} role=${kind === 'error' ? 'alert' : 'status'}>
-    <span class="glyph" aria-hidden="true">${GLYPH[kind]}</span><span>${text}</span>${action ? html`<span class="action">${action}</span>` : null}
-    ${fix ? html`<span class="fix">${fix}</span>` : null}</div>`;
+    <span class="glyph" aria-hidden="true">${GLYPH[kind]}</span><span><${WithLinks} text=${text} /></span>${action ? html`<span class="action">${action}</span>` : null}
+    ${fix ? html`<span class="fix"><${WithLinks} text=${fix} /></span>` : null}</div>`;
 }
 
 /** A technical term in running text: dotted underline, focusable, tooltip. */

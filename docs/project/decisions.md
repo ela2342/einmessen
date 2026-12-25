@@ -629,3 +629,16 @@ Next: the QE writes the approval note (which changes the file, so the sha is rec
 - **Safety still applies to black-box outputs:** cap, ramp, ladder, watchdog. Without protection data only the cap applies (SAFE-2 refuses nothing that it doesn't know).
 **Process:** the architect, AE and worker-design adapt BUG-081 (no 'topology-required' refusal; a black-box default), worker-ui adapts the Setup flow (topology optional, off by default), and the UX texts follow.
 **Addendum (owner, same day), the black-box cap:** the AD (§92) required a cap of ≤ −35 dBFS for outputs without a speaker description (BB-1) plus an HF-only ladder check (BB-2, E-97). Asked whether to keep the cap, the owner answered: "Can I defer to the decision that EVERYTHING needs to be overridable?" So BB-1 and BB-2 are the default, and both are overridable per D-064 (arch §16.2: 'black-box-cap' raise-to ≤ −20 dBFS, beyond only with the level-cap override). The per-output "full-range" confirmation is not built. Stories: US-025, US-018.
+
+## D-066: Published on GitHub Pages, self-contained and usable offline (2026-12-25)
+**Owner:** "Can we build a gh action that build the SPA and publishes it on github?"; "can't we bake everything in, instead of depending on a third party CDN?"; "Checksums and build time downloads are fine. Just want to make sure the result works offline."; service worker: "Yes, approved."
+- **Publishing:** a GitHub Actions workflow tests (static, unit, sim) and publishes main to https://ela2342.github.io/einmessen/. Pages is enabled with source = GitHub Actions (owner, 2026-12-25).
+- **No third party at runtime:** Pyodide and its packages are baked into the published site. The build downloads them and verifies them against SHA-256 checksums committed to the repo; any mismatch fails the deploy. The runtime jsdelivr fallback is removed. Pyodide's (MPL-2.0) and numpy's (BSD-3-Clause) licences are published with it.
+- **Offline:** a service worker precaches the whole built site, versioned by commit. It activates only once every einmessen tab is closed, never mid-session. It only exists on the built site and never registers under tests/serve.py (:8765, :8790, test servers).
+- **Unchanged:** real audio still needs an explicit `?audio=live`; all protection stays in the engine.
+
+## D-067: No review log in the repo; the AD reports to the authors (2026-12-25)
+**Owner:** asked "Why is the devil's advocate editing files in the repo?"; offered (A) the AD reports only to the authors and the log leaves the repo, or (B) keep docs/challenges.md as the AD's file: "A is fine."
+- The AD sends each finding and verdict as a message to the author (and the CM), naming the commit hash. The author records what matters in the document that owns it (spec, architecture, defects).
+- docs/challenges.md is removed once the rules it holds that are still in force (cited as "AD §N" across docs, CLAUDE.md and code comments) have moved into their owning documents. The architect does that after BUG-102 has landed; lane/ad is not merged.
+- The AD's role is unchanged: it reviews the final merge-ready hash of safety-touching lanes, and its OK is the CM's gate for those.

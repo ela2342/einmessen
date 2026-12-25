@@ -11,6 +11,7 @@ Protocol: `~/mobile/gabriela-bogk/team-protocol/orchestration.md` (global). This
 - deploy-verify: **disabled** (no deployment target; the app runs locally in the browser)
 
 ## Git Workflow
+- **The CM does not run tests (owner, 2026-12-25):** the branch owner tests its own commit on a clean checkout (`tests/test_hash.sh`), merges main into its branch and tests that exact hash before main; the CM only checks the report, fast-forwards main (`--ff-only`) and pushes, so the commit that lands is exactly the commit that was tested. Workers commit (WIP) and merge main into their OWN lane themselves, only in their own worktree; they never touch main, other lanes or the remote, and never force, reset or rebase. The CM creates branches and worktrees, does the `--ff-only` of main to a tested hash, the push scan and the push ("CM just orchestrates").
 - **Commit regularly and autonomously (D-027, supersedes D-008):** the Change Manager (`change-manager`) commits after every verified
   work package, local only until the GitHub remote exists. No rebase/amend/force. Never commit `local/`, `vendor/pyodide/`,
   `tests/fixtures/private/`, `tests/fixtures/rew/`, `tests/reports/`.
@@ -31,7 +32,7 @@ Lean roster for a greenfield single-repo project (protocol scope adapted; ration
 | UX Specialist | ux-specialist | Advisory | Flows, information density for engineers, tooltips, visual design |
 | Quality Engineer | quality-engineer | Quality | Test plans, simulation tests, Playwright E2E, defect filing |
 | Advocatus Diaboli | advocatus-diaboli | Challenge | Challenges architecture and non-obvious decisions |
-| Change Manager | change-manager | Git | Commits per D-027; sole git writer |
+| Change Manager | change-manager | Git | Commits per D-027 (now: workers commit their own lanes); the only writer of main and the remote; runs no tests and does not commit for workers: creates branches and worktrees, checks the branch owner's report (naming the tested hash), fast-forwards main (`--ff-only`), runs the push scan and pushes |
 
 ### Workers (task-scoped)
 | Agent name | Scope |

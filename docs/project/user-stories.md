@@ -32,11 +32,12 @@ US-001 to US-005 were selected by the owner (D-010).
 - [ ] Live test: E-37b broadband IR peak/noise reproduces the spike's L/R figure (the former >= 50 dB criterion; threshold per engine-spec A5) (built, verification open: not run (D-044))
 - [ ] Live test: Q10 per-frequency quality >= 25 dB in the valid band (provisional; live thresholds per engine-spec A5, to be confirmed after the first engine run) (built, verification open: not run (D-044))
 - [x] A21: calibration exactly once in every view: a constant +3 dB calibration file moves the design-result curves, the Analyze plot and the Design-view plot each by exactly -3.000 +/- 0.001 dB (not -6); JS cal.js vs. Python golden <= 0.001 dB; cross-view comparison is like-for-like only (Analyze vs Design measured curve for the same positions, smoothing and the same window: <= 0.01 dB); full-period (Analyze) vs IR-windowed (Design) curves are informational (<= 0.1 dB) and labelled unambiguously in the views. Measurement data stays uncalibrated; design curves are calibrated and never get the display calibration (D-016, D-019; BUG-014 ruling, confirmed by the architect) (verified: E2E pass 4 (-3.00000 dB per view), tests/py/validation/test_bug014_like_for_like.py (0.00001 dB), test_rew_regression cal-once; note: worker-ui A21 unit tests are red since E-14b landed)
+- [ ] Low priority (AE, queued; removes a refusal): the cut-only trim range is 0 to -60 dB (it was 0 to -20 dB), so every channel runs at its own confirmed level and the spread block practically never fires; the remedy order is: einmessen trims further, then the Z-based block with "turn the louder amp down" as the last resort; the control range and its text ("0 to -60 dB") follow (worker-ui, UX)
 
 **DoD:**
 - [ ] Code written
 - [ ] Statically validated (lint, types, syntax)
-- [ ] Tested (unit, integration, E2E per project)
+- [ ] Tested (unit, integration, E2E per project), by the branch owner on a clean detached checkout of a committed hash (`tests/test_hash.sh`), the report naming the hash; before main the branch merges main and that exact hash is tested again; the change manager only checks the report and fast-forwards main (`--ff-only`); workers commit and merge main into their own lane themselves, in their own worktree only; tests in proportion to the change (docs-only: none; a small code change: static plus the touched area's tests; full tiers only for engine/safety lanes and owner builds; the worker names what was run, the reviewer checks the fit; full tiers run asynchronously in CI or on the owner's request, never as a merge gate; a green CI run on a pushed lane hash counts as that lane's test report; reviewers run no tests: they check the evidence on that hash and name missing tests; fixing failures from a full run: iterate on each fix with only that one test, then one final full pass)
 - [ ] Deployed and verified: not applicable (deploy-verify disabled)
 
 ## US-002: SPA shell + UX
@@ -78,7 +79,7 @@ Owner requirements (verbatim): "the UI looks slick, is usable and easy to unders
 **DoD:**
 - [ ] Code written
 - [ ] Statically validated (lint, types, syntax)
-- [ ] Tested (unit, integration, E2E per project), tooltip coverage test green (D-038)
+- [ ] Tested (unit, integration, E2E per project), by the branch owner on a clean detached checkout of a committed hash (`tests/test_hash.sh`), the report naming the hash; before main the branch merges main and that exact hash is tested again; the change manager only checks the report and fast-forwards main (`--ff-only`); workers commit and merge main into their own lane themselves, in their own worktree only; tests in proportion to the change (docs-only: none; a small code change: static plus the touched area's tests; full tiers only for engine/safety lanes and owner builds; the worker names what was run, the reviewer checks the fit; full tiers run asynchronously in CI or on the owner's request, never as a merge gate; a green CI run on a pushed lane hash counts as that lane's test report; reviewers run no tests: they check the evidence on that hash and name missing tests; fixing failures from a full run: iterate on each fix with only that one test, then one final full pass), tooltip coverage test green (D-038)
 - [ ] Deployed and verified: not applicable (deploy-verify disabled)
 
 ## US-003: Design pipeline in Pyodide
@@ -121,7 +122,7 @@ Reference: `~/hacks/rew-api/scripts/design_fir.py`, method in `~/hacks/rew-api/d
 **DoD:**
 - [ ] Code written
 - [ ] Statically validated (lint, types, syntax)
-- [ ] Tested (unit, integration, E2E per project)
+- [ ] Tested (unit, integration, E2E per project), by the branch owner on a clean detached checkout of a committed hash (`tests/test_hash.sh`), the report naming the hash; before main the branch merges main and that exact hash is tested again; the change manager only checks the report and fast-forwards main (`--ff-only`); workers commit and merge main into their own lane themselves, in their own worktree only; tests in proportion to the change (docs-only: none; a small code change: static plus the touched area's tests; full tiers only for engine/safety lanes and owner builds; the worker names what was run, the reviewer checks the fit; full tiers run asynchronously in CI or on the owner's request, never as a merge gate; a green CI run on a pushed lane hash counts as that lane's test report; reviewers run no tests: they check the evidence on that hash and name missing tests; fixing failures from a full run: iterate on each fix with only that one test, then one final full pass)
 - [ ] Deployed and verified: not applicable (deploy-verify disabled)
 
 ## US-004: Validation against REW
@@ -143,7 +144,7 @@ Reference: `~/hacks/rew-api/scripts/design_fir.py`, method in `~/hacks/rew-api/d
 **DoD:**
 - [ ] Code written
 - [ ] Statically validated (lint, types, syntax)
-- [ ] Tested (unit, integration, E2E per project)
+- [ ] Tested (unit, integration, E2E per project), by the branch owner on a clean detached checkout of a committed hash (`tests/test_hash.sh`), the report naming the hash; before main the branch merges main and that exact hash is tested again; the change manager only checks the report and fast-forwards main (`--ff-only`); workers commit and merge main into their own lane themselves, in their own worktree only; tests in proportion to the change (docs-only: none; a small code change: static plus the touched area's tests; full tiers only for engine/safety lanes and owner builds; the worker names what was run, the reviewer checks the fit; full tiers run asynchronously in CI or on the owner's request, never as a merge gate; a green CI run on a pushed lane hash counts as that lane's test report; reviewers run no tests: they check the evidence on that hash and name missing tests; fixing failures from a full run: iterate on each fix with only that one test, then one final full pass)
 - [ ] Deployed and verified: not applicable (deploy-verify disabled)
 
 ## US-005: Persistence + export
@@ -173,7 +174,7 @@ Reference: `~/hacks/rew-api/scripts/design_fir.py`, method in `~/hacks/rew-api/d
 **DoD:**
 - [ ] Code written
 - [ ] Statically validated (lint, types, syntax)
-- [ ] Tested (unit, integration, E2E per project)
+- [ ] Tested (unit, integration, E2E per project), by the branch owner on a clean detached checkout of a committed hash (`tests/test_hash.sh`), the report naming the hash; before main the branch merges main and that exact hash is tested again; the change manager only checks the report and fast-forwards main (`--ff-only`); workers commit and merge main into their own lane themselves, in their own worktree only; tests in proportion to the change (docs-only: none; a small code change: static plus the touched area's tests; full tiers only for engine/safety lanes and owner builds; the worker names what was run, the reviewer checks the fit; full tiers run asynchronously in CI or on the owner's request, never as a merge gate; a green CI run on a pushed lane hash counts as that lane's test report; reviewers run no tests: they check the evidence on that hash and name missing tests; fixing failures from a full run: iterate on each fix with only that one test, then one final full pass)
 - [ ] Deployed and verified: not applicable (deploy-verify disabled)
 
 ## US-006: mugge adapter
@@ -195,7 +196,7 @@ Deferred to later; acceptance criteria not yet defined.
 **DoD:**
 - [ ] Code written
 - [ ] Statically validated (lint, types, syntax)
-- [ ] Tested (unit, integration, E2E per project)
+- [ ] Tested (unit, integration, E2E per project), by the branch owner on a clean detached checkout of a committed hash (`tests/test_hash.sh`), the report naming the hash; before main the branch merges main and that exact hash is tested again; the change manager only checks the report and fast-forwards main (`--ff-only`); workers commit and merge main into their own lane themselves, in their own worktree only; tests in proportion to the change (docs-only: none; a small code change: static plus the touched area's tests; full tiers only for engine/safety lanes and owner builds; the worker names what was run, the reviewer checks the fit; full tiers run asynchronously in CI or on the owner's request, never as a merge gate; a green CI run on a pushed lane hash counts as that lane's test report; reviewers run no tests: they check the evidence on that hash and name missing tests; fixing failures from a full run: iterate on each fix with only that one test, then one final full pass)
 - [ ] Deployed and verified: not applicable (deploy-verify disabled)
 
 ## US-007: Live transfer function (Smaart-like)
@@ -232,7 +233,7 @@ Acceptance criteria to be defined with the UX concept (ux-spec); the dashboard (
 **DoD:**
 - [ ] Code written
 - [ ] Statically validated (lint, types, syntax)
-- [ ] Tested (unit, integration, E2E per project), tooltip coverage test green (D-038)
+- [ ] Tested (unit, integration, E2E per project), by the branch owner on a clean detached checkout of a committed hash (`tests/test_hash.sh`), the report naming the hash; before main the branch merges main and that exact hash is tested again; the change manager only checks the report and fast-forwards main (`--ff-only`); workers commit and merge main into their own lane themselves, in their own worktree only; tests in proportion to the change (docs-only: none; a small code change: static plus the touched area's tests; full tiers only for engine/safety lanes and owner builds; the worker names what was run, the reviewer checks the fit; full tiers run asynchronously in CI or on the owner's request, never as a merge gate; a green CI run on a pushed lane hash counts as that lane's test report; reviewers run no tests: they check the evidence on that hash and name missing tests; fixing failures from a full run: iterate on each fix with only that one test, then one final full pass), tooltip coverage test green (D-038)
 - [ ] Deployed and verified: not applicable (deploy-verify disabled)
 
 ## US-008: Convolution in the browser (live preview)
@@ -272,7 +273,7 @@ Owner request ("Could we do the convolution in the browser too? ... certainly us
 **DoD:**
 - [ ] Code written
 - [ ] Statically validated (lint, types, syntax)
-- [ ] Tested (unit, integration, E2E per project)
+- [ ] Tested (unit, integration, E2E per project), by the branch owner on a clean detached checkout of a committed hash (`tests/test_hash.sh`), the report naming the hash; before main the branch merges main and that exact hash is tested again; the change manager only checks the report and fast-forwards main (`--ff-only`); workers commit and merge main into their own lane themselves, in their own worktree only; tests in proportion to the change (docs-only: none; a small code change: static plus the touched area's tests; full tiers only for engine/safety lanes and owner builds; the worker names what was run, the reviewer checks the fit; full tiers run asynchronously in CI or on the owner's request, never as a merge gate; a green CI run on a pushed lane hash counts as that lane's test report; reviewers run no tests: they check the evidence on that hash and name missing tests; fixing failures from a full run: iterate on each fix with only that one test, then one final full pass)
 - [ ] Deployed and verified: not applicable (deploy-verify disabled)
 
 ## US-009: Product level mechanism
@@ -294,7 +295,7 @@ Scope noted by the owner: gradual ramp-up, max-RMS calculation, SPL watchdog, au
 **DoD:**
 - [ ] Code written
 - [ ] Statically validated (lint, types, syntax)
-- [ ] Tested (unit, integration, E2E per project)
+- [ ] Tested (unit, integration, E2E per project), by the branch owner on a clean detached checkout of a committed hash (`tests/test_hash.sh`), the report naming the hash; before main the branch merges main and that exact hash is tested again; the change manager only checks the report and fast-forwards main (`--ff-only`); workers commit and merge main into their own lane themselves, in their own worktree only; tests in proportion to the change (docs-only: none; a small code change: static plus the touched area's tests; full tiers only for engine/safety lanes and owner builds; the worker names what was run, the reviewer checks the fit; full tiers run asynchronously in CI or on the owner's request, never as a merge gate; a green CI run on a pushed lane hash counts as that lane's test report; reviewers run no tests: they check the evidence on that hash and name missing tests; fixing failures from a full run: iterate on each fix with only that one test, then one final full pass)
 - [ ] Deployed and verified: not applicable (deploy-verify disabled)
 
 ## US-010: Engineer dashboard + flexible workflow
@@ -333,11 +334,12 @@ Concept: ux-spec section 10; data flow: architecture section 13. Constraints kno
 - [ ] Flexible workflow (ux-spec 10.3): every view reachable at any time (keys 0-5) and never blocking; the guide strip is the dismissable wizard and offers "do this next" per scenario (full setup, quick re-check, verify filters) that changes only guidance texts; the current/stale/invalid vocabulary and badges are the same everywhere, each badge tooltip says what changed; undo/redo covers design parameters, routing edits, exclude/include and deletions; pin variant result as reference (P1)
 - [ ] Tooltips (D-038): every technical term in the dashboard has a two-level tooltip (short definition plus expandable why/how and glossary link); the tooltip coverage test is green
 - [ ] Learning-mode captions for the SPL tile, RTA and response panel (ux-spec section 3.6) (built, verification open: learning captions on the dashboard not yet checked)
+- [ ] The SPL readout updates at least 5 times per second, with a latency of at most 0.3 s (owner request, 2026-12-25; engine-spec E-61c: filter hop at most 0.1 s; BUG-103)
 
 **DoD:**
 - [ ] Code written
 - [ ] Statically validated (lint, types, syntax)
-- [ ] Tested (unit, integration, E2E per project), tooltip coverage test green (D-038)
+- [ ] Tested (unit, integration, E2E per project), by the branch owner on a clean detached checkout of a committed hash (`tests/test_hash.sh`), the report naming the hash; before main the branch merges main and that exact hash is tested again; the change manager only checks the report and fast-forwards main (`--ff-only`); workers commit and merge main into their own lane themselves, in their own worktree only; tests in proportion to the change (docs-only: none; a small code change: static plus the touched area's tests; full tiers only for engine/safety lanes and owner builds; the worker names what was run, the reviewer checks the fit; full tiers run asynchronously in CI or on the owner's request, never as a merge gate; a green CI run on a pushed lane hash counts as that lane's test report; reviewers run no tests: they check the evidence on that hash and name missing tests; fixing failures from a full run: iterate on each fix with only that one test, then one final full pass), tooltip coverage test green (D-038)
 - [ ] Deployed and verified: not applicable (deploy-verify disabled)
 
 ## US-011: Takes, dependency model and export records
@@ -369,7 +371,7 @@ Concept: ux-spec section 10; data flow: architecture section 13. Constraints kno
 **DoD:**
 - [ ] Code written
 - [ ] Statically validated (lint, types, syntax)
-- [ ] Tested (unit, integration, E2E per project)
+- [ ] Tested (unit, integration, E2E per project), by the branch owner on a clean detached checkout of a committed hash (`tests/test_hash.sh`), the report naming the hash; before main the branch merges main and that exact hash is tested again; the change manager only checks the report and fast-forwards main (`--ff-only`); workers commit and merge main into their own lane themselves, in their own worktree only; tests in proportion to the change (docs-only: none; a small code change: static plus the touched area's tests; full tiers only for engine/safety lanes and owner builds; the worker names what was run, the reviewer checks the fit; full tiers run asynchronously in CI or on the owner's request, never as a merge gate; a green CI run on a pushed lane hash counts as that lane's test report; reviewers run no tests: they check the evidence on that hash and name missing tests; fixing failures from a full run: iterate on each fix with only that one test, then one final full pass)
 - [ ] Deployed and verified: not applicable (deploy-verify disabled)
 
 ## US-012: Verification measurements
@@ -403,7 +405,7 @@ Boundary (architecture section 14): US-012 is the exact verification measurement
 **DoD:**
 - [ ] Code written
 - [ ] Statically validated (lint, types, syntax)
-- [ ] Tested (unit, integration, E2E per project)
+- [ ] Tested (unit, integration, E2E per project), by the branch owner on a clean detached checkout of a committed hash (`tests/test_hash.sh`), the report naming the hash; before main the branch merges main and that exact hash is tested again; the change manager only checks the report and fast-forwards main (`--ff-only`); workers commit and merge main into their own lane themselves, in their own worktree only; tests in proportion to the change (docs-only: none; a small code change: static plus the touched area's tests; full tiers only for engine/safety lanes and owner builds; the worker names what was run, the reviewer checks the fit; full tiers run asynchronously in CI or on the owner's request, never as a merge gate; a green CI run on a pushed lane hash counts as that lane's test report; reviewers run no tests: they check the evidence on that hash and name missing tests; fixing failures from a full run: iterate on each fix with only that one test, then one final full pass)
 - [ ] Deployed and verified: not applicable (deploy-verify disabled)
 
 ## US-013: Measurement runs with more than 7 drivers per position (multi-run merge)
@@ -425,7 +427,7 @@ The routing editor limits a position to 7 drivers for now ("several runs per pos
 **DoD:**
 - [ ] Code written
 - [ ] Statically validated (lint, types, syntax)
-- [ ] Tested (unit, integration, E2E per project)
+- [ ] Tested (unit, integration, E2E per project), by the branch owner on a clean detached checkout of a committed hash (`tests/test_hash.sh`), the report naming the hash; before main the branch merges main and that exact hash is tested again; the change manager only checks the report and fast-forwards main (`--ff-only`); workers commit and merge main into their own lane themselves, in their own worktree only; tests in proportion to the change (docs-only: none; a small code change: static plus the touched area's tests; full tiers only for engine/safety lanes and owner builds; the worker names what was run, the reviewer checks the fit; full tiers run asynchronously in CI or on the owner's request, never as a merge gate; a green CI run on a pushed lane hash counts as that lane's test report; reviewers run no tests: they check the evidence on that hash and name missing tests; fixing failures from a full run: iterate on each fix with only that one test, then one final full pass)
 - [ ] Deployed and verified: not applicable (deploy-verify disabled)
 
 ## US-014: Room-noise robustness (einmessen works in a normal, noisy room)
@@ -457,7 +459,7 @@ Owner (verbatim): "If you're building something that only works in an absolutely
 **DoD:**
 - [ ] Code written
 - [ ] Statically validated (lint, types, syntax)
-- [ ] Tested (unit, integration, E2E per project)
+- [ ] Tested (unit, integration, E2E per project), by the branch owner on a clean detached checkout of a committed hash (`tests/test_hash.sh`), the report naming the hash; before main the branch merges main and that exact hash is tested again; the change manager only checks the report and fast-forwards main (`--ff-only`); workers commit and merge main into their own lane themselves, in their own worktree only; tests in proportion to the change (docs-only: none; a small code change: static plus the touched area's tests; full tiers only for engine/safety lanes and owner builds; the worker names what was run, the reviewer checks the fit; full tiers run asynchronously in CI or on the owner's request, never as a merge gate; a green CI run on a pushed lane hash counts as that lane's test report; reviewers run no tests: they check the evidence on that hash and name missing tests; fixing failures from a full run: iterate on each fix with only that one test, then one final full pass)
 - [ ] Deployed and verified: not applicable (deploy-verify disabled)
 
 ## US-015: Levels in dB SPL: a user-settable target, venue profiles and a relative mode
@@ -490,7 +492,7 @@ Owner (verbatim): "I think things would be much more sane if you started using a
 **DoD:**
 - [ ] Code written
 - [ ] Statically validated (lint, types, syntax)
-- [ ] Tested (unit, integration, E2E per project)
+- [ ] Tested (unit, integration, E2E per project), by the branch owner on a clean detached checkout of a committed hash (`tests/test_hash.sh`), the report naming the hash; before main the branch merges main and that exact hash is tested again; the change manager only checks the report and fast-forwards main (`--ff-only`); workers commit and merge main into their own lane themselves, in their own worktree only; tests in proportion to the change (docs-only: none; a small code change: static plus the touched area's tests; full tiers only for engine/safety lanes and owner builds; the worker names what was run, the reviewer checks the fit; full tiers run asynchronously in CI or on the owner's request, never as a merge gate; a green CI run on a pushed lane hash counts as that lane's test report; reviewers run no tests: they check the evidence on that hash and name missing tests; fixing failures from a full run: iterate on each fix with only that one test, then one final full pass)
 - [ ] Deployed and verified: not applicable (deploy-verify disabled)
 
 ## US-016: Calibrate a mic against an already calibrated mic
@@ -523,7 +525,7 @@ Owner (verbatim): "A good feature to have would be to calibrate a microphone aga
 **DoD:**
 - [ ] Code written
 - [ ] Statically validated (lint, types, syntax)
-- [ ] Tested (unit, integration, E2E per project)
+- [ ] Tested (unit, integration, E2E per project), by the branch owner on a clean detached checkout of a committed hash (`tests/test_hash.sh`), the report naming the hash; before main the branch merges main and that exact hash is tested again; the change manager only checks the report and fast-forwards main (`--ff-only`); workers commit and merge main into their own lane themselves, in their own worktree only; tests in proportion to the change (docs-only: none; a small code change: static plus the touched area's tests; full tiers only for engine/safety lanes and owner builds; the worker names what was run, the reviewer checks the fit; full tiers run asynchronously in CI or on the owner's request, never as a merge gate; a green CI run on a pushed lane hash counts as that lane's test report; reviewers run no tests: they check the evidence on that hash and name missing tests; fixing failures from a full run: iterate on each fix with only that one test, then one final full pass)
 - [ ] Deployed and verified: not applicable (deploy-verify disabled)
 
 ## US-017: Mic plausibility check: warn when the mic reads implausibly low
@@ -555,7 +557,7 @@ Owner (verbatim): No verbatim quote recorded: found in the first live runs (the 
 **DoD:**
 - [ ] Code written
 - [ ] Statically validated (lint, types, syntax)
-- [ ] Tested (unit, integration, E2E per project)
+- [ ] Tested (unit, integration, E2E per project), by the branch owner on a clean detached checkout of a committed hash (`tests/test_hash.sh`), the report naming the hash; before main the branch merges main and that exact hash is tested again; the change manager only checks the report and fast-forwards main (`--ff-only`); workers commit and merge main into their own lane themselves, in their own worktree only; tests in proportion to the change (docs-only: none; a small code change: static plus the touched area's tests; full tiers only for engine/safety lanes and owner builds; the worker names what was run, the reviewer checks the fit; full tiers run asynchronously in CI or on the owner's request, never as a merge gate; a green CI run on a pushed lane hash counts as that lane's test report; reviewers run no tests: they check the evidence on that hash and name missing tests; fixing failures from a full run: iterate on each fix with only that one test, then one final full pass)
 - [ ] Deployed and verified: not applicable (deploy-verify disabled)
 
 ## US-018: Operator overrides: every safety block can be overridden by the operator
@@ -589,7 +591,7 @@ Owner (verbatim): "This is supposed to be a tool for audio engineers. Every time
 **DoD:**
 - [ ] Code written
 - [ ] Statically validated (lint, types, syntax)
-- [ ] Tested (unit, integration, E2E per project)
+- [ ] Tested (unit, integration, E2E per project), by the branch owner on a clean detached checkout of a committed hash (`tests/test_hash.sh`), the report naming the hash; before main the branch merges main and that exact hash is tested again; the change manager only checks the report and fast-forwards main (`--ff-only`); workers commit and merge main into their own lane themselves, in their own worktree only; tests in proportion to the change (docs-only: none; a small code change: static plus the touched area's tests; full tiers only for engine/safety lanes and owner builds; the worker names what was run, the reviewer checks the fit; full tiers run asynchronously in CI or on the owner's request, never as a merge gate; a green CI run on a pushed lane hash counts as that lane's test report; reviewers run no tests: they check the evidence on that hash and name missing tests; fixing failures from a full run: iterate on each fix with only that one test, then one final full pass)
 - [ ] Deployed and verified: not applicable (deploy-verify disabled)
 
 ## US-019: Per-setup profiles: no rig in the code
@@ -621,7 +623,7 @@ Owner (her exact words name her interface and her virtual device and are omitted
 **DoD:**
 - [ ] Code written
 - [ ] Statically validated (lint, types, syntax)
-- [ ] Tested (unit, integration, E2E per project)
+- [ ] Tested (unit, integration, E2E per project), by the branch owner on a clean detached checkout of a committed hash (`tests/test_hash.sh`), the report naming the hash; before main the branch merges main and that exact hash is tested again; the change manager only checks the report and fast-forwards main (`--ff-only`); workers commit and merge main into their own lane themselves, in their own worktree only; tests in proportion to the change (docs-only: none; a small code change: static plus the touched area's tests; full tiers only for engine/safety lanes and owner builds; the worker names what was run, the reviewer checks the fit; full tiers run asynchronously in CI or on the owner's request, never as a merge gate; a green CI run on a pushed lane hash counts as that lane's test report; reviewers run no tests: they check the evidence on that hash and name missing tests; fixing failures from a full run: iterate on each fix with only that one test, then one final full pass)
 - [ ] Deployed and verified: not applicable (deploy-verify disabled)
 
 ## US-020: One attestation per measurement sequence
@@ -642,17 +644,18 @@ Owner (verbatim): Owner escalation 2026-12-24: "Another day wasted, and not a si
 
 **Acceptance criteria:**
 - [ ] One operator attestation covers the Main L ladder and measurement sequence for the same outputs
-- [ ] It lasts the session and is cleared only by STOP, any stop, a disarm, a device, topology or mic change, "I changed the amp gain", a different output set, or the chain-changed detection (owner decision, 2026-12-25: no time limit)
+- [ ] It lasts the session and is cleared only by STOP, any stop (except a 'checks-stalled' stop, see below), a disarm, a device, topology or mic change, "I changed the amp gain", a different output set, or the chain-changed detection (owner decision, 2026-12-25: no time limit)
 - [ ] "Start" means the owner's safety statements, start and that one attestation; the QE (or a setup step) does open audio, the mic and the session
 - [ ] The attestation is never clicked by agents (CLAUDE.md); the QE harness asserts it is not set by automation
 - [ ] Decision (team-lead; AD section 85 N3 stands): any stop clears the attestation. A recovery re-ladder after a more-than +10 dB watchdog (c) trip at some position therefore needs a fresh operator attestation (one click, rare; the owner takes a fresh look after something went wrong). The normal multi-position flow (no trip) runs on the one sequence attestation. Position runs never evaluate chain-gain-changed; only the ladder at the MLP does (AE E-94 v1.92)
+- [ ] Decided (team-lead, under the no-features rule; AD section 120 EF-1): a 'checks-stalled' stop latches and re-arms with one click; it does NOT reset the session attestation. Open owner question (c): should a watchdog, onset or chain-change stop still reset the session attestation (rule N3)? Recommendation (team-lead): keep it
 - [ ] The UI shows "Chain approved by you, valid for this sequence, m:ss left" and what ended it when it ends
 - [ ] The dress rehearsal measures exactly one attestation for the full sequence (not two)
 
 **DoD:**
 - [ ] Code written
 - [ ] Statically validated (lint, types, syntax)
-- [ ] Tested (unit, integration, E2E per project)
+- [ ] Tested (unit, integration, E2E per project), by the branch owner on a clean detached checkout of a committed hash (`tests/test_hash.sh`), the report naming the hash; before main the branch merges main and that exact hash is tested again; the change manager only checks the report and fast-forwards main (`--ff-only`); workers commit and merge main into their own lane themselves, in their own worktree only; tests in proportion to the change (docs-only: none; a small code change: static plus the touched area's tests; full tiers only for engine/safety lanes and owner builds; the worker names what was run, the reviewer checks the fit; full tiers run asynchronously in CI or on the owner's request, never as a merge gate; a green CI run on a pushed lane hash counts as that lane's test report; reviewers run no tests: they check the evidence on that hash and name missing tests; fixing failures from a full run: iterate on each fix with only that one test, then one final full pass)
 - [ ] Deployed and verified: not applicable (deploy-verify disabled)
 
 ## US-021: A colourful, fast live spectrum ("mountain range") like mugge's
@@ -681,7 +684,7 @@ Owner (verbatim): "BTW that spectrum view you have there is super boring and slo
 **DoD:**
 - [ ] Code written
 - [ ] Statically validated (lint, types, syntax)
-- [ ] Tested (unit, integration, E2E per project)
+- [ ] Tested (unit, integration, E2E per project), by the branch owner on a clean detached checkout of a committed hash (`tests/test_hash.sh`), the report naming the hash; before main the branch merges main and that exact hash is tested again; the change manager only checks the report and fast-forwards main (`--ff-only`); workers commit and merge main into their own lane themselves, in their own worktree only; tests in proportion to the change (docs-only: none; a small code change: static plus the touched area's tests; full tiers only for engine/safety lanes and owner builds; the worker names what was run, the reviewer checks the fit; full tiers run asynchronously in CI or on the owner's request, never as a merge gate; a green CI run on a pushed lane hash counts as that lane's test report; reviewers run no tests: they check the evidence on that hash and name missing tests; fixing failures from a full run: iterate on each fix with only that one test, then one final full pass)
 - [ ] Deployed and verified: not applicable (deploy-verify disabled)
 
 ## US-022: Live measurement as the primary screen area
@@ -709,7 +712,7 @@ Owner (verbatim): "There is a UX thing: those measurements are the most interest
 **DoD:**
 - [ ] Code written
 - [ ] Statically validated (lint, types, syntax)
-- [ ] Tested (unit, integration, E2E per project)
+- [ ] Tested (unit, integration, E2E per project), by the branch owner on a clean detached checkout of a committed hash (`tests/test_hash.sh`), the report naming the hash; before main the branch merges main and that exact hash is tested again; the change manager only checks the report and fast-forwards main (`--ff-only`); workers commit and merge main into their own lane themselves, in their own worktree only; tests in proportion to the change (docs-only: none; a small code change: static plus the touched area's tests; full tiers only for engine/safety lanes and owner builds; the worker names what was run, the reviewer checks the fit; full tiers run asynchronously in CI or on the owner's request, never as a merge gate; a green CI run on a pushed lane hash counts as that lane's test report; reviewers run no tests: they check the evidence on that hash and name missing tests; fixing failures from a full run: iterate on each fix with only that one test, then one final full pass)
 - [ ] Deployed and verified: not applicable (deploy-verify disabled)
 
 ## US-023: Spectrum of the signal sent to the output, next to the mic spectrum
@@ -737,7 +740,7 @@ Owner (verbatim): "I also want to see the spectrum of the input signal, be it th
 **DoD:**
 - [ ] Code written
 - [ ] Statically validated (lint, types, syntax)
-- [ ] Tested (unit, integration, E2E per project)
+- [ ] Tested (unit, integration, E2E per project), by the branch owner on a clean detached checkout of a committed hash (`tests/test_hash.sh`), the report naming the hash; before main the branch merges main and that exact hash is tested again; the change manager only checks the report and fast-forwards main (`--ff-only`); workers commit and merge main into their own lane themselves, in their own worktree only; tests in proportion to the change (docs-only: none; a small code change: static plus the touched area's tests; full tiers only for engine/safety lanes and owner builds; the worker names what was run, the reviewer checks the fit; full tiers run asynchronously in CI or on the owner's request, never as a merge gate; a green CI run on a pushed lane hash counts as that lane's test report; reviewers run no tests: they check the evidence on that hash and name missing tests; fixing failures from a full run: iterate on each fix with only that one test, then one final full pass)
 - [ ] Deployed and verified: not applicable (deploy-verify disabled)
 
 ## US-024: "We're live" monitor mode
@@ -769,7 +772,7 @@ Owner (verbatim): "One use case is 'we're live'. I want to see the signal going 
 **DoD:**
 - [ ] Code written
 - [ ] Statically validated (lint, types, syntax)
-- [ ] Tested (unit, integration, E2E per project)
+- [ ] Tested (unit, integration, E2E per project), by the branch owner on a clean detached checkout of a committed hash (`tests/test_hash.sh`), the report naming the hash; before main the branch merges main and that exact hash is tested again; the change manager only checks the report and fast-forwards main (`--ff-only`); workers commit and merge main into their own lane themselves, in their own worktree only; tests in proportion to the change (docs-only: none; a small code change: static plus the touched area's tests; full tiers only for engine/safety lanes and owner builds; the worker names what was run, the reviewer checks the fit; full tiers run asynchronously in CI or on the owner's request, never as a merge gate; a green CI run on a pushed lane hash counts as that lane's test report; reviewers run no tests: they check the evidence on that hash and name missing tests; fixing failures from a full run: iterate on each fix with only that one test, then one final full pass)
 - [ ] Deployed and verified: not applicable (deploy-verify disabled)
 
 ## US-025: The default setup is no speaker setup: pure room correction of a black-box PA
@@ -804,7 +807,7 @@ Owner (verbatim): "Default setup is no speaker setup - pure room correction on a
 **DoD:**
 - [ ] Code written
 - [ ] Statically validated (lint, types, syntax)
-- [ ] Tested (unit, integration, E2E per project)
+- [ ] Tested (unit, integration, E2E per project), by the branch owner on a clean detached checkout of a committed hash (`tests/test_hash.sh`), the report naming the hash; before main the branch merges main and that exact hash is tested again; the change manager only checks the report and fast-forwards main (`--ff-only`); workers commit and merge main into their own lane themselves, in their own worktree only; tests in proportion to the change (docs-only: none; a small code change: static plus the touched area's tests; full tiers only for engine/safety lanes and owner builds; the worker names what was run, the reviewer checks the fit; full tiers run asynchronously in CI or on the owner's request, never as a merge gate; a green CI run on a pushed lane hash counts as that lane's test report; reviewers run no tests: they check the evidence on that hash and name missing tests; fixing failures from a full run: iterate on each fix with only that one test, then one final full pass)
 - [ ] Deployed and verified: not applicable (deploy-verify disabled)
 
 ## US-027: Live telemetry so the team can read every number without the owner's screen time
@@ -833,7 +836,7 @@ Owner (verbatim): "Can you maybe add a bit of telemetry so you can see all the n
 **DoD:**
 - [ ] Code written
 - [ ] Statically validated (lint, types, syntax)
-- [ ] Tested (unit, integration, E2E per project)
+- [ ] Tested (unit, integration, E2E per project), by the branch owner on a clean detached checkout of a committed hash (`tests/test_hash.sh`), the report naming the hash; before main the branch merges main and that exact hash is tested again; the change manager only checks the report and fast-forwards main (`--ff-only`); workers commit and merge main into their own lane themselves, in their own worktree only; tests in proportion to the change (docs-only: none; a small code change: static plus the touched area's tests; full tiers only for engine/safety lanes and owner builds; the worker names what was run, the reviewer checks the fit; full tiers run asynchronously in CI or on the owner's request, never as a merge gate; a green CI run on a pushed lane hash counts as that lane's test report; reviewers run no tests: they check the evidence on that hash and name missing tests; fixing failures from a full run: iterate on each fix with only that one test, then one final full pass)
 - [ ] Deployed and verified: not applicable (deploy-verify disabled)
 
 ## US-028: Load, check and verify the microphone calibration
@@ -864,7 +867,7 @@ Owner (verbatim): No verbatim quote recorded: found in the live sessions of 2026
 **DoD:**
 - [ ] Code written
 - [ ] Statically validated (lint, types, syntax)
-- [ ] Tested (unit, integration, E2E per project)
+- [ ] Tested (unit, integration, E2E per project), by the branch owner on a clean detached checkout of a committed hash (`tests/test_hash.sh`), the report naming the hash; before main the branch merges main and that exact hash is tested again; the change manager only checks the report and fast-forwards main (`--ff-only`); workers commit and merge main into their own lane themselves, in their own worktree only; tests in proportion to the change (docs-only: none; a small code change: static plus the touched area's tests; full tiers only for engine/safety lanes and owner builds; the worker names what was run, the reviewer checks the fit; full tiers run asynchronously in CI or on the owner's request, never as a merge gate; a green CI run on a pushed lane hash counts as that lane's test report; reviewers run no tests: they check the evidence on that hash and name missing tests; fixing failures from a full run: iterate on each fix with only that one test, then one final full pass)
 - [ ] Deployed and verified: not applicable (deploy-verify disabled)
 
 ## US-029: Hearing dose of a measurement session for the people in the room
@@ -893,5 +896,33 @@ Owner (verbatim): No verbatim quote recorded: the AE and the AD raised it (AD ch
 **DoD:**
 - [ ] Code written
 - [ ] Statically validated (lint, types, syntax)
-- [ ] Tested (unit, integration, E2E per project)
+- [ ] Tested (unit, integration, E2E per project), by the branch owner on a clean detached checkout of a committed hash (`tests/test_hash.sh`), the report naming the hash; before main the branch merges main and that exact hash is tested again; the change manager only checks the report and fast-forwards main (`--ff-only`); workers commit and merge main into their own lane themselves, in their own worktree only; tests in proportion to the change (docs-only: none; a small code change: static plus the touched area's tests; full tiers only for engine/safety lanes and owner builds; the worker names what was run, the reviewer checks the fit; full tiers run asynchronously in CI or on the owner's request, never as a merge gate; a green CI run on a pushed lane hash counts as that lane's test report; reviewers run no tests: they check the evidence on that hash and name missing tests; fixing failures from a full run: iterate on each fix with only that one test, then one final full pass)
+- [ ] Deployed and verified: not applicable (deploy-verify disabled)
+
+## US-030: Published on GitHub Pages, self-contained and usable offline
+
+**As** an audio engineer,
+**I want** einmessen published as a web page that works without any third party at runtime, also offline,
+**so that** I can open it at a venue without internet and without depending on a CDN.
+
+Owner (verbatim): "Can we build a gh action that build the SPA and publishes it on github?"; "can't we bake everything in, instead of depending on a third party CDN?"; "Checksums and build time downloads are fine. Just want to make sure the result works offline."; for the service worker: "Yes, approved." (D-066)
+
+**Status:** selected (owner request, D-066; the workflow, "bake everything in" and the service worker are approved by the owner)
+**Depends on:** US-002 (the app), US-003 (Pyodide design)
+**Blocks:** none
+**Decisions:** D-066
+**Links:** decisions.md D-066; the GitHub Actions workflow; `lane/pages` (to be created by the change manager)
+**Roadmap:** after the feature freeze is not required: it is owner-requested publishing work, started by worker-live on `lane/pages` once the change manager has created the lane. Owner: worker-live.
+
+**Acceptance criteria:**
+- [ ] A GitHub Actions workflow tests (static, unit, sim) and publishes main to https://ela2342.github.io/einmessen/; Pages is enabled with the source "GitHub Actions" (done by the owner, 2026-12-25)
+- [ ] No third party at runtime: Pyodide and its packages are baked into the published site; the build downloads them and verifies them against SHA-256 checksums committed to the repo; any mismatch fails the deploy; the runtime CDN fallback is removed; Pyodide's (MPL-2.0) and numpy's (BSD-3-Clause) licences are published with it
+- [ ] Offline: a service worker precaches the whole built site, versioned by commit; it activates only once every einmessen tab is closed, never mid-session; it exists only on the built site and never registers under `tests/serve.py` (:8765, :8790, test servers)
+- [ ] Unchanged: real audio still needs an explicit `?audio=live`; all protection stays in the engine
+- [ ] Follow-up (eventually): the CI also runs the Python design tier; today it does not, because of git-ignored generated fixtures; the design tests must run in CI
+
+**DoD:**
+- [ ] Code written
+- [ ] Statically validated (lint, types, syntax)
+- [ ] Tested (unit, integration, E2E per project), by the branch owner on a clean detached checkout of a committed hash (`tests/test_hash.sh`), the report naming the hash; before main the branch merges main and that exact hash is tested again; the change manager only checks the report and fast-forwards main (`--ff-only`); workers commit and merge main into their own lane themselves, in their own worktree only; tests in proportion to the change (docs-only: none; a small code change: static plus the touched area's tests; full tiers only for engine/safety lanes and owner builds; the worker names what was run, the reviewer checks the fit; full tiers run asynchronously in CI or on the owner's request, never as a merge gate; a green CI run on a pushed lane hash counts as that lane's test report; reviewers run no tests: they check the evidence on that hash and name missing tests; fixing failures from a full run: iterate on each fix with only that one test, then one final full pass)
 - [ ] Deployed and verified: not applicable (deploy-verify disabled)
