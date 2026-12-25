@@ -294,10 +294,6 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 .output-panel .state, .output-panel .clock { flex: none; white-space: nowrap; }
 .output-panel .state-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; color: var(--live); }
 .output-panel .state-short { display: none; }
-@container topbar (max-width: 1599px) {   /* while live, the band is wide: step names collapse to numbers (never cut mid-word) */
-  .topbar.live .stepnav .step .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-  .topbar.live .step { padding: 0 9px; }
-}
 @container topbar (max-width: 1599px) {   /* BUG-050: the band's secondary bits give way before the step nav overflows */
   .output-panel.live .cap-sep, .output-panel.live .lvl-max { display: none; }
 }
@@ -315,8 +311,8 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 @container topbar (max-width: 960px) {
   .output-panel.live .chips { display: none; }
   .topbar .session-btn .session-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }   /* §15.1: an icon menu ▾ (name in the tooltip) */
-  .stepnav .step .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-  .step { padding: 0 8px; }
+  .stepnav .step:not([aria-current="page"]) .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }   /* v1.162: the active step keeps its name */
+  .step:not([aria-current="page"]) { padding: 0 8px; }
 }
 @container topbar (max-width: 820px) {
   .output-panel.live .state-label { display: none; }
@@ -327,8 +323,8 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
   .learning-chip .lc-short { display: inline; }
 }
 @media (max-width: 1023px) {
-  .stepnav .step .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }   /* still named for AT */
-  .step { padding: 0 9px; }
+  .stepnav .step:not([aria-current="page"]) .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }   /* still named for AT; the active step keeps its name */
+  .step:not([aria-current="page"]) { padding: 0 9px; }
   .output-panel { gap: var(--sp-2); padding: 0 var(--sp-2); }
   .output-panel .lvl-btn .unit { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .output-panel.live .bar, .output-panel.live .chips { display: none; }
@@ -476,8 +472,11 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 .prog-meter-row { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; gap: var(--sp-2); align-items: center; }
 .meter.prog .rms { background: var(--trace-programme); }
 /* BUG-020 / UX L1: measured collapse (any band kind, any width): step names become numbers, still named for AT */
-.topbar.nav-compact .stepnav .step .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.topbar.nav-compact .step { padding: 0 9px; }
+.topbar.nav-compact .stepnav .step:not([aria-current="page"]) .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }   /* §15.1 v1.162: last, inactive steps only */
+.topbar.nav-compact .step:not([aria-current="page"]) { padding: 0 9px; }
+.topbar.logo-glyph .brand .brand-name { display: none; }
+.topbar.learn-icon .learning-chip .lc-long { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.topbar.learn-icon .learning-chip .lc-short { display: inline; }
 
 /* ---------------------------------------------------------------- Speakers & routing (ux-spec §9) */
 .pal-0 { --ch: var(--ch-l); } .pal-1 { --ch: var(--ch-r); } .pal-2 { --ch: var(--ch-sub); } .pal-3 { --ch: var(--ch-c); }
