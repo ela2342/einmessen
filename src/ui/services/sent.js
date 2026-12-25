@@ -29,3 +29,24 @@ export function sentCurve(perOut, levelNow, { outs = null, only = null } = {}) {
   const hps = keys.map((o) => perOut[o].hpHz).filter(Number.isFinite);
   return { fHz: f, dbfs, outs: keys, hpHz: hps.length ? Math.max(...hps) : null };
 }
+
+/**
+ * The per-output stimulus spectra for what plays now, from the governor-checked 'playing' event (audio.checked):
+ * a measurement plan (kind 'plan') via the measure service's plan, else the pink stimulus per output (same level and
+ * protection HP). eng = the engine module; planFor(eng) = the current measurement plan. → { [out]: spectrum } | null.
+ */
+export function sentSpectraFor(checked, eng, { planFor = null, bands = 24 } = {}) {
+  if (!checked || !checked.playing || !eng || typeof eng.stimulusBandSpectrum !== 'function') return null;
+  try {
+    if (checked.kind === 'plan' && planFor) return eng.stimulusBandSpectrum(planFor(eng), { bands });
+    if (typeof eng.pinkProgram !== 'function') return null;
+    const out = {};
+    for (const o of checked.outs || []) {
+      const lv = checked.levelDbfsRms[o];
+      if (!Number.isFinite(lv)) continue;
+      const prog = eng.pinkProgram({ out: o, levelDbfsRms: lv, durationS: 2, stimulusHpHz: checked.stimulusHpHz ? checked.stimulusHpHz[o] ?? null : null });
+      Object.assign(out, eng.stimulusBandSpectrum(prog, { bands }));
+    }
+    return Object.keys(out).length ? out : null;
+  } catch { return null; }
+}

@@ -21,7 +21,7 @@ import { SnapshotButton, SnapshotChips, snapshotSeries } from './snapshots.js';
 import { chClass, diffRefChip, statusLines, designChangeWhat } from '../state/selectors.js';
 import { useLadderStatus } from './ladder.js';
 import { activeTakeMap } from '../state/takes.js';
-import { ColourSpectrum, SpectrumLook } from './spectrum.js';   // US-021, ux-spec v1.94 §10.2.1b
+import { ColourSpectrum, SpectrumLook, SpectrumShow, SentSpectrum } from './spectrum.js';   // US-021, ux-spec v1.94 §10.2.1b
 
 const SLOTS = ['ls', 'leq', 'peak'];
 
@@ -313,6 +313,9 @@ export function Dock({ stage = false } = {}) {
   // ux-spec v1.94 §10.2.1b: "Colour · Plot", default Colour, remembered per browser; Plot keeps snapshots, room noise, readouts
   const look = useStore((s) => (s.ui.spectrumLook === 'plot' ? 'plot' : 'colour'));
   const setLook = (v) => { setUi({ spectrumLook: v }); services.db && services.db.setSetting('spectrumLook', v); };
+  // US-023 (ux-spec §12.7): Heard · Sent · Both, default Heard, remembered per browser (Colour look only in v1)
+  const show = useStore((s) => (['sent', 'both'].includes(s.ui.spectrumShow) ? s.ui.spectrumShow : 'heard'));
+  const setShow = (v) => { setUi({ spectrumShow: v }); services.db && services.db.setSetting('spectrumShow', v); };
   const traces = useStore((s) => s.traces);   // §14 snapshots (dashboard RTA / Diff)
   const [respShow, setRespShow] = useState({ measured: true, predicted: true, target: true });
   const ctx0 = useMemo(() => contextFor(store.get()), [ctxKey]);
@@ -489,17 +492,18 @@ export function Dock({ stage = false } = {}) {
         <span data-tip="term.monitor-dock" tabindex="0" class="dim">Spectrum</span>
         <span class="chip-toggle mini" aria-pressed="true" data-tip="term.live-lane">Mic</span>
         ${size !== 'strip' ? html`<${SpectrumLook} look=${look} onChange=${setLook} />` : null}
+        ${size !== 'strip' && look === 'colour' ? html`<${SpectrumShow} show=${show} onChange=${setShow} />` : null}
         ${live?.source === 'stand-in' ? html`<span class="status none" data-tip="term.live-lane" data-tip-value="The live analyser (engine §13.1) isn't available yet; the SPL figures come from the input meter, unweighted.">stand-in</span>` : null}
         <span class="dim" data-tip="term.context-lane" tabindex="0">context: ${ctx ? ctx.label : 'none'}</span>
         <span class="spacer"></span>
         ${stage ? null : html`<button type="button" class="btn quiet small" aria-label=${size === 'strip' ? 'Normal size' : 'Strip size'} data-tip="ctl.dock-size" onClick=${() => setSize(size === 'strip' ? 'normal' : 'strip')}>${size === 'strip' ? '▔' : '▁'}</button>`}
       </div>
       ${size !== 'strip' ? html`<div class="dock-lanes">
-        <div class="live-lane">${open && look === 'colour' ? html`<${ColourSpectrum} open=${open} liveGen=${liveGen} splOffsetDb=${splAxis ? splAxis.offsetCalibratedDb : null} unitName=${!splAxis ? 'dBFS' : splAxis.status === 'verified' ? 'dB SPL' : '≈ dB SPL'} />` : open && livePanels.length ? html`<${PlotStack} panels=${livePanels} xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${false} syncKey="dock" heading="Live lane" testid="dock-live" />`
+        <div class=${`live-lane${look === 'colour' && show === 'both' ? ' both' : ''}`}>${open && look === 'colour' && show !== 'heard' ? html`${show === 'both' ? html`<${SentSpectrum} />` : null}${show === 'sent' ? html`<${SentSpectrum} />` : html`<div class="heard-pane"><div class="pane-label small dim">Heard by the mic</div><${ColourSpectrum} open=${open} liveGen=${liveGen} splOffsetDb=${splAxis ? splAxis.offsetCalibratedDb : null} unitName=${!splAxis ? 'dBFS' : splAxis.status === 'verified' ? 'dB SPL' : '≈ dB SPL'} /></div>`}` : open && look === 'colour' ? html`<${ColourSpectrum} open=${open} liveGen=${liveGen} splOffsetDb=${splAxis ? splAxis.offsetCalibratedDb : null} unitName=${!splAxis ? 'dBFS' : splAxis.status === 'verified' ? 'dB SPL' : '≈ dB SPL'} />` : open && livePanels.length ? html`<${PlotStack} panels=${livePanels} xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${false} syncKey="dock" heading="Live lane" testid="dock-live" />`
           : open ? html`<div class="lane-empty dim small">${live?.source === 'stand-in' ? 'Live spectrum needs the live analyser.' : 'Waiting for the live spectrum…'}</div>`
           : html`<div class="lane-empty small">Audio not open — the live spectrum and SPL appear here. <${Button} kind="small" tip="ctl.open-audio" testid="dock-open-audio"
             disabled=${adapterKind === 'off' ? 'Audio is off. Reload the page with ?audio=sim (simulated room) or ?audio=live (real devices) to enable it.' : adapterKind === 'engine-error' ? 'The measurement engine failed to load: reload with the cache cleared.' : false}
-            onClick=${() => { location.hash = '#/setup'; if (stage) setUi({ panelOpen: true, panelCollapsed: false }); }}>Open audio</${Button}></div>`}   // US-022: reveal the controls</div>
+            onClick=${() => { location.hash = '#/setup'; if (stage) setUi({ panelOpen: true, panelCollapsed: false }); /* US-022: reveal the controls */ }}>Open audio</${Button}></div>`}</div>
         ${ctx ? html`<div class="context-lane"><${PlotStack} panels=${panels} xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${!!(ctx && ctx.live)} heading="Context lane" /></div>` : null}
       </div>` : html`<div class="live-lane strip dim small">${open ? html`Strip size: the spectrum is hidden. <kbd>\\</kbd> or ▔ shows it.` : 'Audio not open — SPL and spectrum appear here.'}</div>`}
     </div>

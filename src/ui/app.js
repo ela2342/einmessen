@@ -315,6 +315,8 @@ async function boot() {
     if (dockSize) setUi({ dockSize });
     const spl = await db.getSetting('spl', null);   // SPL weighting/time: one per-browser setting for every view (ux-spec §12.2)
     if (spl && /^[ACZ]$/.test(spl.weighting) && /^[FS]$/.test(spl.time)) setUi({ spl });
+    const spectrumShow = await db.getSetting('spectrumShow', null);   // US-023
+    if (['heard', 'sent', 'both'].includes(spectrumShow)) setUi({ spectrumShow });
     const spectrumLook = await db.getSetting('spectrumLook', null);   // ux-spec v1.94 §10.2.1b: per browser, default Colour
     if (spectrumLook === 'plot' || spectrumLook === 'colour') setUi({ spectrumLook });
     const panelW = await db.getSetting('panelW', null);   // US-022: remembered per browser

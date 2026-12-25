@@ -679,3 +679,9 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 /* US-021: the colourful live spectrum (canvas fills its lane) */
 .spectrum-colour { display: block; width: 100%; height: 100%; min-height: 80px; background: var(--bg-plot); border-radius: var(--radius-s); }
 .live-lane .spectrum-colour, .dash-plot .spectrum-colour { height: 100%; align-self: stretch; }
+
+/* US-023: Sent / Heard panes (Both = stacked, min 140 px each) */
+.live-lane.both { flex-direction: column; align-items: stretch; }
+.sent-pane, .heard-pane { flex: 1; min-height: 140px; display: flex; flex-direction: column; min-width: 0; width: 100%; }
+.live-lane:not(.both) > .sent-pane { height: 100%; }
+.pane-label { padding: 2px var(--sp-2); }

@@ -3,7 +3,8 @@
 // Fast RTA subscription while the canvas is mounted and the tab visible; no new capture. Display only.
 import { html } from '../html.js';
 import { useEffect, useRef } from 'preact/hooks';
-import { services } from '../context.js';
+import { services, store } from '../context.js';
+import { sentCurve, sentSpectraFor, SENT_TEXT } from '../services/sent.js';   // US-023
 import { createSpectrumRenderer } from '../plot/spectrum-renderer.js';
 
 export const SPECTRUM_TEXT = Object.freeze({
@@ -47,4 +48,38 @@ export function ColourSpectrum({ open, liveGen = 0, testid = 'spectrum-colour', 
 export function SpectrumLook({ look, onChange }) {
   return html`<div class="segmented mini" role="group" aria-label="Spectrum look" data-tip="term.live-lane" data-tip-value=${SPECTRUM_TEXT.segTip} data-testid="spectrum-look">
     ${[['colour', 'Colour'], ['plot', 'Plot']].map(([k, l]) => html`<button type="button" aria-pressed=${look === k} data-tip="term.live-lane" data-tip-value=${SPECTRUM_TEXT.segTip} data-testid=${`spectrum-look-${k}`} onClick=${() => onChange(k)}>${l}</button>`)}</div>`;
+}
+
+/** US-023: "Show: Heard · Sent · Both" (ux-spec §12.7; default Heard, remembered per browser). */
+export const SHOW_TEXT = Object.freeze({ tip: 'Heard: the mic. Sent: the test signal einmessen sends to the speakers. Compare shapes, not numbers: one is the digital level at your interface, the other what the mic picks up.' });
+export function SpectrumShow({ show, onChange }) {
+  return html`<div class="segmented mini" role="group" aria-label="Show" data-tip="term.live-lane" data-tip-value=${SHOW_TEXT.tip} data-testid="spectrum-show">
+    ${[['heard', 'Heard'], ['sent', 'Sent'], ['both', 'Both']].map(([k, l]) => html`<button type="button" aria-pressed=${show === k} data-tip="term.live-lane" data-tip-value=${SHOW_TEXT.tip} data-testid=${`spectrum-show-${k}`} onClick=${() => onChange(k)}>${l}</button>`)}</div>`;
+}
+
+/**
+ * US-023: the "Sent to the speakers" pane: the same renderer and axes as the mic, fed from the playing program's stimulus
+ * spectrum shifted to the level playing now (adapter.outputLevelNow, polled at 10 Hz). Display only.
+ */
+export function SentSpectrum({ testid = 'spectrum-sent' }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const canvas = ref.current;
+    if (!canvas || typeof canvas.getContext !== 'function') return undefined;
+    const r = createSpectrumRenderer({ canvas, labels: { noSignal: SENT_TEXT.nothing, unit: 'dBFS', freqUnit: 'Hz' } });
+    let key = null, per = null;
+    const tick = () => {
+      const a = services.audio, checked = store.get().audio.checked, eng = a && a.adapter && a.adapter.engine;
+      const k = checked && checked.playing ? JSON.stringify([checked.kind, checked.outs, checked.levelDbfsRms, checked.stimulusHpHz]) : null;
+      if (k !== key) { key = k; per = k ? sentSpectraFor(checked, eng, { planFor: services.measure ? services.measure.planFor : null }) : null; }
+      let now = null; try { now = a && a.adapter && a.adapter.raw && typeof a.adapter.raw.outputLevelNow === 'function' ? a.adapter.raw.outputLevelNow() : null; } catch { now = null; }
+      r.setData(per && now ? sentCurve(per, now) : null);
+    };
+    tick(); const t = setInterval(tick, 100); r.start();
+    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => r.invalidate()) : null;
+    if (ro) ro.observe(canvas);
+    return () => { clearInterval(t); if (ro) ro.disconnect(); r.destroy(); };
+  }, []);
+  return html`<div class="sent-pane"><div class="pane-label small dim" data-tip="term.live-lane" data-tip-value=${SENT_TEXT.axis} tabindex="0">${SENT_TEXT.testSignal}</div>
+    <canvas ref=${ref} class="spectrum-colour" role="img" aria-label="Spectrum of the test signal sent to the speakers, in dBFS" data-tip="term.live-lane" tabindex="0" data-testid=${testid}></canvas></div>`;
 }
