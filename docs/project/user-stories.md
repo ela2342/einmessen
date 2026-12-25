@@ -955,3 +955,35 @@ Owner (2026-12-25, on the explanation of BUG-106): "Ok, this is a good explanati
 - [ ] Statically validated (lint, types, syntax)
 - [ ] Tested (unit, integration, E2E per project), by the branch owner on a clean detached checkout of a committed hash (`tests/test_hash.sh`), the report naming the hash; before main the branch merges main and that exact hash is tested again; the change manager only checks the report and fast-forwards main (`--ff-only`); workers commit and merge main into their own lane themselves, in their own worktree only; tests in proportion to the change (docs-only: none; a small code change: static plus the touched area's tests; full tiers only for engine/safety lanes and owner builds; the worker names what was run, the reviewer checks the fit; full tiers run asynchronously in CI or on the owner's request, never as a merge gate; a green CI run on a pushed lane hash counts as that lane's test report; reviewers run no tests: they check the evidence on that hash and name missing tests; fixing failures from a full run: iterate on each fix with only that one test, then one final full pass)
 - [ ] Deployed and verified: not applicable (deploy-verify disabled)
+
+## US-032: Continuous multi-output measurement with a live per-output transfer function and coherence view
+
+**As** an audio engineer measuring several speakers at once,
+**I want** all outputs measured continuously, with each output's frequency response and coherence updating live on screen until I press Stop,
+**so that** I watch the measurement settle and stop when it looks good, instead of waiting for fixed blocks.
+
+Owner (2026-12-25, after her first live measurements, verbatim): "when I suggested the multiple speakers at the same time measurement, and the convolution with a known signal to isolate the speakers, I had a continuous model in mind, not a block based model. You built something else."; "All in all, I would have expected a more dynamic measurement update."; "Why not with a 60Hz refresh rate?". **Decision (owner, going to bed, 2026-12-25):** "Whenever AE comes back, build the recommendation."
+
+**Status:** selected (owner decision D-070; the method is the AE's recommendation from the measured comparison; no further yes is needed for the chosen method)
+**Depends on:** US-001 (the measurement engine), US-007 / US-024 (the live transfer function), the hotfix lane and the engine-bb and BUG-095 work (the build starts after them)
+**Blocks:** none
+**Decisions:** D-070 (to be written in decisions.md by the team lead); D-006 (her decorrelated-noise idea; the team had turned it into periodic Hadamard blocks)
+**Links:** the AE's note (the measured comparison); the UX's live-view design (ux-spec, to follow); BUG-095
+**Roadmap:** after the hotfix lane and engine-bb / BUG-095. Owners: the AE (spec), worker-engine (engine), worker-ui (the view, about 2 to 3 days, reusing the live TF view), the UX specialist (texts and layout)
+**Scope:** a continuous multi-output measurement replaces the Hadamard blocks. The method is the one the AE picks from the measured comparison of (a) a sliding Hadamard, (b) non-repeating noise with exact least squares and (c) circularly time-shifted copies of one sequence. No new stops, warnings or thresholds: the existing safety rules (caps, ramp, watchdog, gate, STOP) apply unchanged.
+
+**Acceptance criteria:**
+- [ ] The take runs until she presses Stop; each output's magnitude and coherence update about 50 times a second on screen (30 when the page is busy); phase on `P`, as in the live TF
+- [ ] The honest limit is stated on screen: each update looks at the last few seconds, so a change in the room takes that long to show fully (the exact window follows from the AE's chosen method)
+- [ ] Layout at 1440x780: one plot with all outputs in their colours, and under it a thin coherence strip per output (0 to 1); where coherence is low the curve fades (blank below 0.5, fully drawn from 0.9); hover shows the value and where it comes from
+- [ ] A plain-words explanation of coherence for a smart 18-year-old (D-054): how much of what the mic hears at that frequency really comes from this speaker's test signal; the room's echoes of the speaker do not lower it; it rises as the take runs longer or the room gets quieter
+- [ ] The mic meter and per-output numbers stay in the right column; after Stop, the full analysis replaces the live curves in one step; the design pipeline is unchanged
+- [ ] Drift is handled as the live analysis does today; the separation of the outputs is checked in the sim against an independent reference (the AE's measured comparison names the numbers)
+- [ ] No new stops, warnings or thresholds; nothing in the take ends it except Stop or the existing safety layers
+- [ ] The chosen method is validated on real recordings from normal rigs, including hers, not only in the sim (L-P25)
+
+**DoD:**
+- [ ] Code written
+- [ ] Statically validated (lint, types, syntax)
+- [ ] Tested (unit, integration, E2E per project), by the branch owner on a clean detached checkout of a committed hash (`tests/test_hash.sh`), the report naming the hash; before main the branch merges main and that exact hash is tested again; the change manager only checks the report and fast-forwards main (`--ff-only`); workers commit and merge main into their own lane themselves, in their own worktree only; tests in proportion to the change (docs-only: none; a small code change: static plus the touched area's tests; full tiers only for engine/safety lanes and owner builds; the worker names what was run, the reviewer checks the fit; full tiers run asynchronously in CI or on the owner's request, never as a merge gate; a green CI run on a pushed lane hash counts as that lane's test report; reviewers run no tests: they check the evidence on that hash and name missing tests; fixing failures from a full run: iterate on each fix with only that one test, then one final full pass)
+- [ ] Deployed and verified: not applicable (deploy-verify disabled)
