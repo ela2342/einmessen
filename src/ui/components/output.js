@@ -1,5 +1,6 @@
 // Output panel (live band), STOP, level control (ux-spec §5.1, §5.4; Tier A, reviewed: UX PROCEED WITH NOTES, AE, QE).
 import { html } from '../html.js';
+import { policyLabel } from '../state/selectors.js';   // never 'owner unlock' for the loopback test policy
 import { sourceLine } from '../sourceline.js';   // ux-spec §3.9.1/§3.9.2
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { useStore, services, setUi } from '../context.js';
@@ -53,8 +54,8 @@ export function OutputPanel() {
     return () => { document.removeEventListener('pointerdown', close); document.removeEventListener('keydown', esc); };
   }, [open]);
   const g = a.governor;
-  const capLine = html`<span class="cap" data-tip="term.hard-cap" tabindex="0" data-tip-value=${`Cap ${num(g.capDbfs, 1)} dBFS RMS per channel · policy ${g.policy === 'strict' ? 'strict' : 'owner unlock'} (from the engine)`}>
-    Cap <span class="num">${num(g.capDbfs, 0)}</span> · ${g.policy === 'strict' ? 'strict' : 'owner unlock'}</span>`;
+  const capLine = html`<span class="cap" data-tip="term.hard-cap" tabindex="0" data-tip-value=${`Cap ${num(g.capDbfs, 1)} dBFS RMS per channel · policy ${policyLabel(g.policy)} (from the engine)`}>
+    Cap <span class="num">${num(g.capDbfs, 0)}</span> · ${policyLabel(g.policy)}</span>`;
 
   // BUG-047 (AD §35): the band shows ONLY the governor-checked program (adapter 'playing' event); the cap separately.
   // It also appears when the engine reports output the UI didn't register (never hide sound).
@@ -90,7 +91,7 @@ export function OutputPanel() {
         Level <span class="num">${num(level, 1)}</span><span class="unit"> dBFS</span> ▾</button>` : null}
     ${capLine}
     ${open && session ? html`<div class="popover level-popover" role="dialog" aria-label="Output level">
-      <div class="popover-head"><b>Output level</b><span class="dim small" data-tip="term.hard-cap" data-term="term.hard-cap" tabindex="0">Cap <span class="num">${num(g.capDbfs, 0)}</span> dBFS RMS · ${g.policy === 'strict' ? 'strict' : 'owner unlock'}</span></div>
+      <div class="popover-head"><b>Output level</b><span class="dim small" data-tip="term.hard-cap" data-term="term.hard-cap" tabindex="0">Cap <span class="num">${num(g.capDbfs, 0)}</span> dBFS RMS · ${policyLabel(g.policy)}</span></div>
       <${LevelControl} /></div>` : null}
   </div>`;
 }
@@ -156,7 +157,7 @@ export function LevelControl({ compact = false }) {
       ${[-6, -1, 1, 3].map((d) => html`<${Button} kind="small" tip="ctl.level-step" value=${`${d > 0 ? '+' : '−'}${Math.abs(d)} dB`}
         disabled=${locked || (d > 0 && level >= cap ? `Already at the cap (${num(cap, 0)} dBFS RMS).` : false)}
         onClick=${() => set(level + d)}>${d > 0 ? '+' : '−'}${Math.abs(d)}</${Button}>`)}
-      <span class="dim small" data-tip="term.hard-cap" tabindex="0">Cap <span class="num">${num(cap, 0)}</span> · ${a.governor.policy === 'strict' ? 'strict' : 'owner unlock'}</span>
+      <span class="dim small" data-tip="term.hard-cap" tabindex="0">Cap <span class="num">${num(cap, 0)}</span> · ${policyLabel(a.governor.policy)}</span>
     </div>
     ${ladLevels && (ladLevels.text || ladLevels.block) ? html`<div class=${`small ${ladLevels.block ? 'warn-text' : 'dim'}`} data-testid="level-from-ladder" data-tip="term.level-ladder" tabindex="0">${ladLevels.block || ladLevels.text}</div>` : null}
     ${flash && flash.reason === 'confirmed' && Date.now() - flash.at < 8000 ? html`<div class="small warn-text" role="status" data-testid="level-confirmed-stop">${flash.text}</div>` : null}

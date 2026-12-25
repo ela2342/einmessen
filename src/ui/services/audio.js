@@ -194,7 +194,8 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
 
   function init(a, source) {
     adapter = a; adapterSource = source;
-    setAudio((x) => ({ ...x, adapterKind: source === 'mock' ? 'mock' : source === 'off' ? 'off' : source === 'engine-error' ? 'engine-error' : a.kind, outputState: 'idle', unlockFileIgnored: !!(a && a.unlockFileIgnored) }));
+    setAudio((x) => ({ ...x, adapterKind: source === 'mock' ? 'mock' : source === 'off' ? 'off' : source === 'engine-error' ? 'engine-error' : a.kind, outputState: 'idle', unlockFileIgnored: !!(a && a.unlockFileIgnored),
+                         loopback: source === 'engine' && a && a.loopback ? { room: a.loopback.room ?? null, label: a.loopback.label ?? a.loopback.room ?? null, sinkNone: false } : null }));   // QE loopback: banner + telemetry
     syncGovernor();
     // engine events: context lost/closed/suspended → stop; errors (gate trip, device lost, tab hidden) → stop + banner;
     // any disarm by the engine (e.g. heartbeat trip) → the checklist must be completed again (UI follows the governor)
@@ -570,7 +571,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     disarm();
     closeProgramme();
     try { if (adapter && adapter.close) await adapter.close(); } catch { /* closing never fails visibly */ }
-    setAudio((a) => ({ ...a, status: 'closed', openInfo: null, checked: null, error: null, errorCode: null, liveAmbient: null }));
+    setAudio((a) => ({ ...a, status: 'closed', openInfo: null, checked: null, error: null, errorCode: null, liveAmbient: null, ...(a.loopback ? { loopback: { ...a.loopback, sinkNone: false } } : {}) }));
     syncGovernor();
   }
 
@@ -581,7 +582,8 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
       const info = await adapter.open({ outputId, inputId, inputChannel });
       const d = get().audio.devices;
       const outL = d.outputs.find((x) => x.id === outputId)?.label ?? null, inL = d.inputs.find((x) => x.id === inputId)?.label ?? null;
-      setAudio((a) => ({ ...a, status: 'open', openInfo: info, selected: { outputId, inputId, inputChannel } }));
+      setAudio((a) => ({ ...a, status: 'open', openInfo: info, selected: { outputId, inputId, inputChannel },
+                         ...(a.loopback && adapter.loopback ? { loopback: { room: adapter.loopback.room ?? null, label: adapter.loopback.label ?? adapter.loopback.room ?? null, sinkNone: adapter.loopback.sinkNone === true } } : {}) }));   // AD PL-1: verified no-device context
       const hasMeasurements = (get().session?.measurementIds || []).length > 0;
       applySetup({ outputLabel: outL, inputLabel: inL, ...(hasMeasurements ? {} : { sampleRate: info.sampleRate }) });   // D-035: one rate per session
       syncGovernor();

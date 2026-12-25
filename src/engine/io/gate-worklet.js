@@ -10,7 +10,7 @@ class GateProcessor extends AudioWorkletProcessor {
     this.core = new GateCore(sampleRate);
     this.port.onmessage = ({ data }) => {
       if (data?.type === 'arm') this.core.arm(currentTime);
-      else if (data?.type === 'heartbeat') this.core.heartbeat(currentTime);
+      else if (data?.type === 'heartbeat') this.core.heartbeat(currentTime, data.sentMs ?? null);
       else if (data?.type === 'stop') this.core.stop(data.reason ?? 'stop');
       else if (data?.type === 'disarm') this.core.disarm();
       else if (data?.type === 'expect') { try { this.core.expect(data.dbfs); } catch { this.core.trip('watchdog:bad-expectation'); } }

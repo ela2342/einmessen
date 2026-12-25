@@ -206,6 +206,17 @@ export const ROOMS = {
   slip: { driftPpm: 8, insertions: [{ atS: 17, samples: -1 }], channels: { 0: { delayMs: 10 }, 1: { delayMs: 12.5 }, 2: { delayMs: 13.37, filters: SUB } } },
   clip: { channels: { 0: { delayMs: 10, gain: 200 }, 1: { delayMs: 12.5 }, 2: { delayMs: 13.37, filters: SUB } } },
   silent: { channels: {} },
+  // QE (loopback + sim, BUG-102 repro): a noisy home room like the D-060 cases — pink room noise −72 dBFS breathing at
+  // 1 Hz by ±9 dB, speaker→mic coupling −46 dB (the mic reads low), so holds see 'noisy' and the margin is small
+  'living-room-noisy': {
+    label: 'living room, noisy',                                       // shown in the loopback banner (ux-spec §3.9.1)
+    noise: { kind: 'modulated', rmsDbfs: -72, color: 'pink', modHz: 1, depthDb: 9, seed: 5 },
+    channels: {
+      0: { delayMs: 10, gain: 0.005, filters: [{ type: 'hp', fHz: 60 }, { type: 'peak', fHz: 2000, q: 2, gainDb: 6 }], tail: { rt60S: 0.5, levelDb: -10 } },
+      1: { delayMs: 10.6, gain: 0.0045, filters: [{ type: 'hp', fHz: 60 }], tail: { rt60S: 0.5, levelDb: -10 } },
+      2: { delayMs: 11.5, gain: 0.01, filters: [{ type: 'lp', fHz: 120 }, { type: 'lp', fHz: 120 }, { type: 'hp', fHz: 25 }], tail: { rt60S: 0.6, levelDb: -12 } },
+    },
+  },
   // QE (verify E2E): a chain WITHOUT its filters — like ideal, plus a deterministic +10 dB presence bump over ≥ 4 adjacent
   // thirds (≈ 3–6 kHz) on outs 0/1, so a verify run against a prediction from ideal/default is 'verify-implausible'
   unfiltered: { noise: { rmsDbfs: -100, color: 'white', seed: 1 }, channels: {
