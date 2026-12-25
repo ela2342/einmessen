@@ -119,17 +119,21 @@ html, body { overflow-x: hidden; }
 .control-panel .panel-inspector { border-top: 1px solid var(--border); }
 .control-panel .main { overflow: visible; }
 /* §12.7: the readout row on top of the stage (88 px; 64 px below 820 px tall), the spectrum fills the rest */
-.stage > .dock.stage { grid-template-columns: minmax(0, 1fr); grid-template-rows: 88px minmax(0, 1fr); }
-.stage > .dock .dock-spl { flex-direction: row; align-items: center; gap: var(--sp-4); border-right: 0; border-bottom: 1px solid var(--border); padding: 0 var(--sp-3); }
+/* the row is AT LEAST 88/64 px and grows with its content: at 1024 px the SPL badge and the gain warning were cut off */
+.stage > .dock.stage { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(88px, auto) minmax(0, 1fr); }
+.stage > .dock .dock-spl { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 2px var(--sp-4); border-right: 0; border-bottom: 1px solid var(--border); padding: 4px var(--sp-3); overflow: visible; }
+.stage > .dock .dock-spl .spl-cal, .stage > .dock .dock-spl .spl-warn { flex: 1 1 240px; min-width: 0; }
 .stage > .dock .dock-spl .spl-big { font-size: 56px; line-height: 1; }
-@media (max-height: 819px) { .stage > .dock.stage { grid-template-rows: 64px minmax(0, 1fr); } .stage > .dock .dock-spl .spl-big { font-size: 40px; } }
+@media (max-height: 819px) { .stage > .dock.stage { grid-template-rows: minmax(64px, auto) minmax(0, 1fr); } .stage > .dock .dock-spl .spl-big { font-size: 40px; } }
 .stage-header { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-1) var(--sp-2); border-bottom: 1px solid var(--border); background: var(--bg-panel); flex-wrap: wrap; }
 .stage-header .dash-remeasure { padding: 0; }
 /* QE STOP matrix (lane/ui): nothing in the control panel may be wider than the panel; long start labels wrap */
 .control-panel, .control-panel .main { overflow-x: hidden; }
 .control-panel .main { min-width: 0; }
 .control-panel .two-col { grid-template-columns: minmax(0, 1fr) !important; }
-.control-panel .btn { white-space: normal; max-width: 100%; text-align: left; }
+.control-panel .btn { white-space: normal; max-width: 100%; text-align: left; height: auto; min-height: var(--ctl-h); padding-top: 3px; padding-bottom: 3px; line-height: 1.3; }   /* a wrapped label grows the button (it touched the edges) */
+.control-panel .btn.small { height: auto; min-height: 22px; padding-top: 2px; padding-bottom: 2px; }
+.control-panel .status { white-space: normal; max-width: 100%; }   /* status notes wrap in the narrow panel (one was cut off at 1024 px) */
 .control-panel .start-wrap { display: inline-flex; flex-wrap: wrap; max-width: 100%; }
 .control-panel .row { flex-wrap: wrap; min-width: 0; }
 .control-panel > .collapse-btn { pointer-events: auto; }
