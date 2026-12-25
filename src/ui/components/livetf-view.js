@@ -142,7 +142,7 @@ export function LiveTfMain() {
     </div>
     ${lt.warning ? html`<div class="msg warn" role="alert" data-testid="live-warning"><span class="glyph" aria-hidden="true">!</span>
       <span>No interaction for almost 10 minutes: the live TF stops in ${Math.round((lt.warning.inMs || 30000) / 1000)} s.</span>
-      <span class="action"><${Button} kind="small" tip="ctl.live-extend" testid="live-keep" onClick=${() => services.liveTf.userAction()}>Keep running</${Button}></span></div>` : null}
+      <span class="action"><${Button} kind="small" tip="term.live-tf" testid="live-keep" onClick=${() => services.liveTf.userAction()}>Keep running</${Button}></span></div>` : null}
     <div class="plot-area live-plot">${tab === 'tf'
       ? (panels.length ? html`<${PlotStack} panels=${panels} xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${true} syncKey="livetf" heading="Live TF" testid="live-tf-plot" />`
         : html`<div class="lane-empty dim small">${running ? 'Collecting the first frames… (≈ 1.4 s each)' : 'Start the live TF to see the response of one driver, updated every frame. It never makes a take.'}</div>`)
@@ -156,7 +156,7 @@ export function LiveTfMain() {
         source=${{ layer: 'tf', driverId: did, out, averaging: String(lt.averaging ?? 4) }} onClick=${() => services.liveTf && services.liveTf.userAction()} />
       <${Button} kind="quiet small" tip="term.reference-trace" testid="live-compare" aria-expanded=${cmpOpen}
         onClick=${() => { services.liveTf && services.liveTf.userAction(); setCmpOpen(!cmpOpen); }}>Compare ▾</${Button}>
-      ${running ? html`<${Button} kind="" tip="ctl.live-extend" testid="live-extend"
+      ${running ? html`<${Button} kind="" tip="term.live-tf" testid="live-extend"
         disabled=${rampNowV ? `Wait until the level has ramped up (${Math.ceil(rampNowV.leftS)} s).` : false} onClick=${(e) => { Promise.resolve(services.liveTf.extendFromButton(e)).then((r) => { if (!r.ok) store.set((s) => ({ ...s, liveTf: { ...(s.liveTf || {}), error: r.reason } })); }); }}>+120 s</${Button}><${ChainCheck} outs=${[out]} testid="live-extend-chain" />
         <span class="num small" data-testid="live-status"><span data-tip="metric.live-frames" tabindex="0" data-testid="live-frames" data-tip-value=${sourceLine('liveFrames', { value: `${ev && Number.isFinite(ev.nEff) ? Math.floor(ev.nEff) : 0} frames averaged` })}>frame ${ev && Number.isFinite(ev.nEff) ? Math.floor(ev.nEff) : 0}</span> · <span data-tip="metric.time-left" tabindex="0" data-tip-value=${`${clock(left)} left until the live TF stops by itself (+120 s extends it).`}>${clock(left)} left</span></span>` : null}
       ${!running && lt.stopReason ? html`<span class="dim small" data-testid="live-stopped">${lt.stopReason === 'level-change'

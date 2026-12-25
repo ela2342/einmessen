@@ -222,12 +222,11 @@ Acceptance criteria to be defined with the UX concept (ux-spec); the dashboard (
 - [ ] Continuously updating transfer function per frame (one period, about 1.4 s) with magnitude, phase (bulk delay removed), coherence and IR/ETC; exponential averaging over frames (1/2/4/8/16/infinity, default 4), variable smoothing by default
 - [ ] Delay from the averaged response, smoothed with the averaging time tau (default 4 periods), with a Freeze button; no separate delay finder (engine-spec E-54a v1.19)
 - [ ] Coherence display: blank below 0.5, fade from 0.5 to 0.9, full at >= 0.9; the label always names the frame length ("coherence (1.4 s frames)"), never on one axis with the measurement's block coherence
-- [ ] Programs run at most 120 s and stop by themselves; an explicit seamless "+120 s" continues at the end of the current program; no auto-continuation; each program is checked by the governor; level locked while it plays; hidden-tab stop and all watchdogs apply. (An AD challenge on the fade-less continuation is still open.)
+- [ ] The live TF continues on its own while it plays (one engineer carries the microphone around, the other monitors): no per-120 s click and no inactivity timer; it stops only on the watchdog, a stalled-checks stop (LC-1) or STOP; each program is checked by the governor; the level is locked while it plays; hidden-tab stop and all watchdogs apply (owner decision, 2026-12-25)
 - [ ] Never produces takes or design inputs; a live result can only be kept as a snapshot reference trace; a live TF through the playback system is a qualitative check, never a verify measurement
 - [ ] Reachable via Measure mode `Measure | Verify | Live`; dock context lane `Live TF {driver}` in every view, selected automatically when it starts (a context change, navigation never stops output); the dashboard response panel can show it at full size
 - [ ] Compare overlays: target, previous take of a position, prediction at a position, reference traces
 - [ ] Tooltips on every term (D-038), including coherence and frame length
-- [ ] Live mode stops by itself after 10 minutes without user interaction, after a visible 30 s warning (engine-spec E-54a v1.19); in v1 it is defense in depth, unreachable thanks to the 120 s cap, and testable via a sim-only hook
 - [ ] Programme reference (music as the reference, drift tracking between two input clocks) = P2, later; not part of v1
 
 **DoD:**
@@ -551,6 +550,7 @@ Owner (verbatim): No verbatim quote recorded: found in the first live runs (the 
 - [ ] A high reading never loosens anything (MP-3)
 - [ ] The warning names the effect (MP-4): a mic reading low moves the loudness backstop up and shrinks the safety margin, not only "check your mic's input volume"; it shows before any sound and in the ladder result
 - [ ] The QE's dress rehearsal includes the mic reading 10, 15 and 20 dB low and asserts the warning, relative mode and the tightening
+- [ ] BS-1 (AD section 111) is a condition on recording the mic's self-noise: recording it drops the 15 dB mic-limit tightening, so an SPL-defined mic limit (about 91 dB SPL for the room profile, tighten-only) must land first; until then the self-noise is not recorded and the 15 dB tightening stays
 
 **DoD:**
 - [ ] Code written
@@ -566,7 +566,7 @@ Owner (verbatim): No verbatim quote recorded: found in the first live runs (the 
 
 Owner (verbatim): "This is supposed to be a tool for audio engineers. Every time safety prevents something, there should be the possibility to say 'I understand and accept the risk', with ample visual indication to the override being active. Nothing worse than a tool trying to be smarter than you under pressure when the show starts in ten minutes." (D-064)
 
-**Status:** selected (owner decision D-064; design draft in architecture sections 16 and 18)
+**Status:** selected (owner decision D-064; owner-requested priority 2026-12-25; design draft in architecture sections 16 and 18)
 **Depends on:** US-001 (governor), US-002 (UI), the architect, UX and AD designs
 **Blocks:** M2
 **Decisions:** D-064, D-058, D-033, D-056
@@ -575,11 +575,12 @@ Owner (verbatim): "This is supposed to be a tool for audio engineers. Every time
 **Build state (2026-12-24, PM, from status.md and defects.md):** Design draft v3 (architect) with AD risk notes; the implementation is in the parked override build (/tmp/worker-ui-park/override) and is on the deferred backlog; not built in the tree.
 
 **Acceptance criteria:**
+- [ ] FIRST (owner-requested priority, 2026-12-25; owner: "I explicitly asked for an override option. Can I override the -35 dBFS? Or the -20?"): the two overrides she named: 'level-cap' (above the -20 dBFS hard cap) and 'black-box-cap' (above -35 dBFS for undescribed outputs), after BUG-102 and BUG-101; worker-engine builds the registry and the grant flow (architecture 16 and 18.4), worker-ui wires `lane/override`, the AD reviews; then the rest of the override list
 - [ ] Every refusal or stop rule offers an override, after a plain-words statement of what is overridden and the risk, per the inventory in architecture 16.2 (rules the architect proposes as not overridable are an owner decision: output device no-fallback, sample-rate mismatch, provenance, gate dead-man; the cut-only export rule)
 - [ ] Override row 'black-box-cap' (architecture 16.2; per the owner, via the architect): the black-box cap BB-1 (at most -35 dBFS for outputs without a speaker description) is overridable like every block: raise-to at most -20 dBFS, or further only together with the level-cap override
 - [ ] One override registry in the engine, in memory only, a #private governor field with a single grantOverride(rule, params, assertion) method that verifies the assertion itself; no other write path (a static check by the QE)
 - [ ] Scope: per rule and per page session; ends on reload, session change, device change, close() or "End override"; never persisted, exported as a setting, or copied by session import
-- [ ] Granting is one dialog plus one human-verifying touch (the OS biometric/WebAuthn prompt); never possible for agents or automation (CLAUDE.md rule, like the at-rig box and the attestation)
+- [ ] Granting is the dialog plus a plain "I understand and accept the risk" button; never possible for agents or automation: no grants in agent sessions (CLAUDE.md rule, like the at-rig box and the attestation)
 - [ ] While any override is active it is conspicuous and persistent: a coloured frame around the app, a banner "Safety override active: {rules}, End all", the window title prefixed with a warning mark, the output band and STOP area badged, the safety chip red; "End override" is always one click and never needs verification
 - [ ] Every result carries the overrides active at its time (measurements, ladder results, designs, exports with meta.json and a README line, live and preview runs); telemetry events override-granted, override-ended, allowed-under-override
 - [ ] The override build is reviewed by the AD (which rules, scoping, logging) and tested by the QE (no other write path; agents cannot grant; the visual state)
@@ -609,7 +610,7 @@ Owner (her exact words name her interface and her virtual device and are omitted
 
 **Acceptance criteria:**
 - [ ] Output profiles are local per output (key = the output identity: device id + label + channel), stored in the browser profile, never exported and never imported: a session from elsewhere never brings trust with it (architecture 17.1)
-- [ ] A chain-gain record counts only if it was approved by a human with the same human barrier as overrides, carries a signature over its values verified at every load and arm, matches the output key and every signed value; a stored flag means nothing; versions never go backwards (T1, T3, T6, T7)
+- [ ] A chain-gain record counts only if the owner approved it through the same plain confirmation dialog as overrides, and it matches the output key and every stored value; a stored flag alone means nothing; versions never go backwards; the trust model of architecture section 17 follows the plain-button grant (the architect revises it)
 - [ ] An unknown or changed output means an unknown gain: confirmed-power drivers are refused (no source), everything else starts at -50 dBFS and the ladder measures before anything louder; the ladder's acoustic lower bound voids a record that is too low for the session (T4)
 - [ ] Agents can use approved records but never create, change or approve them (a static check, T8)
 - [ ] The owner's current code constants (reference sha, per-output gains, attestation URL) become her approved output-profile records, created once by her, and are then deleted from the code; tests use fixtures, never real rig values in code (BUG-079)
@@ -641,7 +642,7 @@ Owner (verbatim): Owner escalation 2026-12-24: "Another day wasted, and not a si
 
 **Acceptance criteria:**
 - [ ] One operator attestation covers the Main L ladder and measurement sequence for the same outputs
-- [ ] It is cleared by STOP, disarm, a device or topology change, a different output set, or 10 minutes
+- [ ] It lasts the session and is cleared only by STOP, any stop, a disarm, a device, topology or mic change, "I changed the amp gain", a different output set, or the chain-changed detection (owner decision, 2026-12-25: no time limit)
 - [ ] "Start" means the owner's safety statements, start and that one attestation; the QE (or a setup step) does open audio, the mic and the session
 - [ ] The attestation is never clicked by agents (CLAUDE.md); the QE harness asserts it is not set by automation
 - [ ] Decision (team-lead; AD section 85 N3 stands): any stop clears the attestation. A recovery re-ladder after a more-than +10 dB watchdog (c) trip at some position therefore needs a fresh operator attestation (one click, rare; the owner takes a fresh look after something went wrong). The normal multi-position flow (no trip) runs on the one sequence attestation. Position runs never evaluate chain-gain-changed; only the ladder at the MLP does (AE E-94 v1.92)
@@ -799,34 +800,6 @@ Owner (verbatim): "Default setup is no speaker setup - pure room correction on a
 - [ ] BUG-033 reading (confirmed by the architect, architecture section 3.1): the governor's arm() keeps requiring a topology object, and without a speaker setup the UI supplies the black-box topology (one full-range channel per output), so the governor is never topology-less; the verified BUG-033 rule is not weakened (the AD's confirmation is still open)
 - [ ] The UI's design service never uses a hard-coded rig fallback (BUG-081 second leak, `LEGACY_EDGES`): without a topology it passes black-box params
 - [ ] Tooltips and plain-language texts explain what a black-box channel means (D-038, D-054)
-
-**DoD:**
-- [ ] Code written
-- [ ] Statically validated (lint, types, syntax)
-- [ ] Tested (unit, integration, E2E per project)
-- [ ] Deployed and verified: not applicable (deploy-verify disabled)
-
-## US-026: Reading the REAPER chain live is an optional feature
-
-**As** an audio engineer,
-**I want** the live reading of my REAPER chain to be optional, not a requirement for a session,
-**so that** the session does not depend on a tool that kept breaking on hand-set faders and slow answers, and I attest the chain myself.
-
-Owner (verbatim): "I think we just drop the silly 'reading reaper live' thing." (D-061)
-
-**Status:** selected (owner decision D-061; the optional form is open)
-**Depends on:** US-020 (one attestation), US-019 (per-setup profiles)
-**Blocks:** none
-**Decisions:** D-061, D-057, D-018, D-020
-**Links:** decisions.md D-061, D-057; BUG-076 (fader tolerance), BUG-077 (speed), OP-1/OP-2; architecture section 17
-**Roadmap:** off the critical path; M2 or later (an owner decision about its form)
-**Build state (2026-12-24, PM, from status.md and defects.md):** Dropped for the current sessions; the open items (BUG-076, BUG-077, OP-1/OP-2) are deferred.
-
-**Acceptance criteria:**
-- [ ] For a session the owner attests the chain herself ("I have just checked the amplifier chain"; agents never click it); no light watch, no agent REAPER reads, no P6 audio-dropout test (D-061)
-- [ ] SAFE-2 uses the committed reference gain constants (until the per-setup profiles replace them, US-019); the cap, the ramp, the peak gate, the acoustic watchdog, the ladder and the absolute mic limits stay active
-- [ ] Open owner decision, to be made after the run: whether live REAPER reading stays in the product as an option and in what form; if it stays: the fader tolerance (BUG-076: quieter is fine, louder bounded, mutes/FX/routing exact), the speed (BUG-077), OP-1 and OP-2, and the unused reference b758b8a2
-- [ ] If it stays, it is per-setup data (US-019), never a code constant, and agents never write or approve it
 
 **DoD:**
 - [ ] Code written

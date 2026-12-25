@@ -15,9 +15,11 @@ import { decodeGolden } from '../../../src/contracts/golden-codec.js';
 
 const client = createEngineClient({ mode: 'inline' }), opened = [];
 after(async () => { for (const a of opened) await a.close(); });
+// the synthetic golden mic (no AGain field: E-80 v1.116 assumes the nominal 18 dB as REW does → 'provisional', SPL mode)
 const micCal = decodeGolden(JSON.parse(readFileSync(new URL('../../../src/contracts/golden/mic-cal.json', import.meta.url), 'utf8')));
 const room = (gainDb, noiseDb = -72) => ({ driftPpm: 8, noise: { kind: 'modulated', rmsDbfs: noiseDb, color: 'pink', modHz: 1, depthDb: 9, seed: 24 },
   channels: { 0: { delayMs: 9, gain: Math.pow(10, gainDb / 20), filters: [{ type: 'hp', fHz: 90 }] } } });
+// (BUG-101: the corrected E-80 offset reads 9 dB higher, so the SPL-mode room is 9 dB lower in dBFS than before — the same SPLs)
 async function run(r, { cal = micCal, target } = {}) {
   const a = createSimAdapter({ room: r, speed: 20, inputLabel: 'Umik-1  Gain: 18dB', governor: new SafetyGovernor({ policy: createSafetyPolicy({ capDbfsRms: -20, attestationAboveDbfsRms: -10 }) }) }); opened.push(a);
   await a.open(); a.governor.arm(a.deviceKey(), { topology: simpleTopology() });
@@ -30,14 +32,14 @@ async function run(r, { cal = micCal, target } = {}) {
 
 test('E-93 (1) SPL mode (plausible cal, the hiss test passes): the ladder stops rising at 75 dB SPL with m ≥ +20; limitedBy target-spl; a lower target stops no later', async () => {
   assert.equal(LADDER_TARGET_SPL_DB, 75);
-  const { res } = await run(room(-12, -60));
+  const { res } = await run(room(-21, -69));
   assert.ok(res.ok, `${res.code} ${res.message}`);
   assert.equal(res.micCheck.mode, 'spl');
   const c = res.channels[0];
   assert.equal(c.limitedBy.code, 'target-spl');
   assert.ok(c.limitedBy.splDb >= 75 && c.limitedBy.splDb < 77 && c.limitedBy.marginDb >= 20, JSON.stringify(c.limitedBy));
   assert.ok(c.confirmedDbfs < -20, `stopped at ${c.confirmedDbfs}`);
-  const lower = (await run(room(-12, -60), { target: 70 })).res.channels[0];
+  const lower = (await run(room(-21, -69), { target: 70 })).res.channels[0];
   assert.ok(lower.confirmedDbfs <= c.confirmedDbfs + 1e-9, `${lower.confirmedDbfs} vs ${c.confirmedDbfs}`);
   // the option is capped at the hearing max (81 with the golden cal's provisional SPL)
   const capped = (await run(room(-5, -50), { target: 100 })).res.channels[0];
@@ -80,4 +82,11 @@ test('E-93 v1.90 (tonight): an unmeasured mic unit → the 15 dB tightening unco
   const { Watchdog } = await import('../../../src/engine/io/watchdog.js');
   const wd = new Watchdog(48000); wd.setTightening(15); wd.arm(0); wd.setTightening(0);
   assert.equal(wd.tightenDb, 15, 'never loosened');
+});
+
+test("E-80 v1.110 (BUG-101): a cal at another stated gain ('provisional-gain') never drives the SPL target: relative mode", async () => {
+  const { res } = await run(room(-21, -69), { cal: { ...micCal, againDb: 0 } });
+  assert.ok(res.ok, `${res.code} ${res.message}`);
+  assert.equal(res.micCheck.mode, 'relative');
+  assert.notEqual(res.channels[0].limitedBy?.code, 'target-spl');
 });

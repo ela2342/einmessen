@@ -1264,19 +1264,6 @@ Critical and high defects block DoD.
 
 **Fix direction (to be decided by the architect and the AD):** a fader tolerance: quieter is OK, louder is bounded, and SAFE-2 uses the bound; mutes, FX and routing stay exact.
 
-## BUG-077: The light chain check slowed to 14-16 s per cycle, over its 10 s period (2026-12-24)
-
-**Severity:** low-medium (recorded as low; it puts a safety follow-up budget at risk)
-**Status:** open
-**Found in:** the light chain check in watch mode (`tests/live/`)
-**Affects:** live runs above -35 dBFS: the 30 s GO follow-up budget
-**Found by:** the live session 2026-12-24 (via team-lead)
-**Owner:** QE
-
-**Description:** The light chain check slowed to 14-16 s per cycle (9.8 s this morning; 17 overruns of the 10 s period). That puts the 30 s GO follow-up budget during runs above -35 dBFS at risk.
-
-**Root cause:** unknown (REAPER load?).
-
 ## BUG-078: After a watchdog (c) trip the ladder stop is labelled 'sudden-onset' although the coherent level did not jump (2026-12-24)
 
 **Severity:** medium
@@ -1483,21 +1470,6 @@ Critical and high defects block DoD.
 
 **Description:** Under D-061 there is no GO file, and the poll keeps asking for it: about 80 console 404s.
 
-## BUG-091: An armed output stays armed indefinitely with nobody at the page (2026-12-24)
-
-**Severity:** medium (safety item; it does not block the freeze)
-**Status:** open (proposal for the AD and the architect to judge)
-**Found in:** the governor's arm state (worker-engine) and the UI note (UX text)
-**Affects:** US-001 (safety), US-020 (the sequence attestation lapses after 10 minutes, the arm itself never does), US-002
-**Found by:** the QE: the owner's :8765 page was still armed at about 21:26 from her 21:03 safety check, after she had gone to bed; the QE disarmed it
-**Owner:** worker-engine (the governor), with a UI text from the UX specialist
-
-**Description:** The arm never lapses. The sequence attestation expires after 10 minutes, but an armed output with nobody at the page stays armed indefinitely.
-
-**Proposal (to be judged by the AD and the architect):** auto-disarm (output off, audio closed) after N minutes with no sound and no user input, with a visible "output disarmed after inactivity" note. No owner question.
-
-**Update (architect, AD section 100):** the 10-minute idle auto-disarm is built now (overridable per D-064; input by agents does not count as activity). ID-2 is an open owner question (re-confirm the arming statements after 60 minutes armed, regardless of activity; recommendation yes, overridable); it is not built until she answers.
-
 ## BUG-092: After the ladder, the Measure start is refused with 'chain-attestation-required': the sequence attestation does not reach the measurement in the page flow (2026-12-24)
 
 **Severity:** high (it blocks the S1 page rehearsal and the goal: no take, no result card)
@@ -1593,3 +1565,82 @@ Critical and high defects block DoD.
 **Description:** The measurement plan should make every take long enough for each speaker's first full position-check window (the sub needs 4 s), so that a normal take never ends up 'position-check-missing'.
 
 **Update (worker-engine, via team-lead):** the shortest normal measurement already runs far longer than 4 s after the ramp, so a normal take cannot be too short. **Next step:** one test (worker-engine, after the morning) confirming that the shortest plan the UI can start completes the position check on every output, the sub included. If it does, close this defect as not needed.
+
+## BUG-098: With a calibration loaded, the level gauge in the Safety & Level panel still shows dBFS RMS (2026-12-25)
+
+**Severity:** medium
+**Status:** open (not for the live session in progress; after it, on `lane/ui`)
+**Found in:** the Safety & Level panel's level gauge (worker-ui)
+**Affects:** US-015 (levels in dB SPL), US-028 (the calibration state), US-002; D-063 and D-052; related to BUG-089
+**Found by:** the owner, in the live session of 2026-12-25 (via team-lead)
+**Owner:** the UX specialist (decides the display), worker-ui (builds it)
+
+**Description:** With a calibration loaded, the level gauge in the Safety & Level panel still shows dBFS RMS. She expects dB SPL there too (D-063: "use actual loudness"), like the spectrum since BUG-089.
+
+**Display question (for the UX):** dB SPL as the main figure, with the dBFS level, in which the safety caps are expressed, as the second line? The safety limits stay in dBFS (D-063 electrical layer).
+
+**Decided (UX, ux-spec v1.139; with worker-ui for after BUG-101/102):** with a calibration the level gauge shows "approx. x dB SPL (Z)" as the main figure; the second line shows the mic input in dBFS RMS and peak; the bar and its limit marks stay in dBFS, because the safety limits are electrical. The SPL is only right once BUG-101's constant is fixed.
+
+## BUG-099: The live telemetry lacks the input settings and SPL warning fields needed to diagnose SPL issues (2026-12-25)
+
+**Severity:** medium
+**Status:** open (after the live session)
+**Found in:** the live telemetry (D-059): the engine events and the UI poster
+**Affects:** US-027 (telemetry), US-015 and US-028 (the SPL readings); BUG-086
+**Found by:** the AE, via team-lead; the owner's SPL gap in the live session of 2026-12-25 (einmessen 28.9 against REW 38.0 dB(A)) could not be decided from telemetry
+**Owner:** the QE and worker-engine
+
+**Description:** The telemetry lacks the fields needed to diagnose SPL issues. Add `capture.inputSettings` (noise suppression, auto gain control and echo cancellation as `getSettings` reports them), `rawInputOk`, `splStatus` / `splWarnings` (mic-gain-unknown, mismatch), the input device label and `micChannel`, logged at the session start and on any change.
+
+**Context:** the owner's SPL gap live today (einmessen 28.9 against REW 38.0 dB(A)) could not be decided from telemetry.
+
+## BUG-100: The SPL meter's weighting cannot be switched to Z or C: the control is not visible (2026-12-25)
+
+**Severity:** medium
+**Status:** open (after the live session)
+**Found in:** the SPL meter (the monitor dock and dashboard SLM)
+**Affects:** US-002 (D-042 SPL meter), US-010 (SPL tile: weighting A/C/Z and time F/S), US-015
+**Found by:** the owner, live (via team-lead): she could not compare dB(Z) with REW
+**Owner:** the UX specialist and worker-ui
+
+**Description:** The SPL meter's weighting cannot be switched to Z (or C), because the control is not visible, so she could not compare dB(Z) with REW.
+
+**Expected:** the SLM has a visible A / C / Z weighting choice, and the S / F time weighting shown next to the value.
+
+**Decided (UX, ux-spec v1.139; with worker-ui for after BUG-101/102):** visible "A, C, Z" and "Slow, Fast" segmented controls under the SPL figure (dock and dashboard), so she can match REW; in the strip dock the weighting letter is a cycling button.
+
+## BUG-101: E-80 uses a nominal mic sensitivity that is 8.99 dB off from REW's convention, so every SPL reading is 8.99 dB low (2026-12-25)
+
+**Severity:** high (it affects every SPL figure)
+**Status:** open (the fix after the live session; the AE records E-80 as provisional until verified)
+**Found in:** `cal.js` (one constant) and engine-spec E-80
+**Affects:** US-015, US-028 (all dB SPL readings), BUG-086, BUG-099; D-052
+**Found by:** the AE's live diagnosis (via team-lead); it explains the owner's gap of einmessen 28.9 against REW 38.0 dB(A)
+**Owner:** worker-engine (the constant); the AE (the spec and the verification)
+
+**Description:** E-80 uses a nominal mic sensitivity of -18 dBFS where REW's convention is -26.99 dBFS (= -30 + 3.0103; REW's dBFSAt94dBSPL for her file decomposes exactly as -30 + 3.01 + Sens Factor). So all einmessen SPL readings are 8.99 dB low.
+
+**Fix:** one constant in `cal.js` (worker-engine), after the live session. The AE records E-80 as provisional, verified by the steady-pink LAeq comparison (|delta| <= 0.5 dB, plus a repeat 10 dB quieter within 0.3 dB).
+
+**Safety:** the fix raises the readings (the safe direction). Tonight relative mode is forced, so the dBFS limits are unaffected. **Side effect (the AE):** E-93's room-fallback judgement was made on the low readings; recheck it.
+
+**AE spec (engine-spec v1.110 to v1.113):** S_nom -18 -> -26.99 dBFS (reproduces REW's convention exactly; sigma = +1 confirmed; her room now reads about 38 dB(A)). Verification: steady pink at about 70 dB, REW A-weighted Leq over 10 s against einmessen's LAeq over 10 s: |delta| <= 0.5 dB verified; a repeat 10 dB quieter within 0.3. Gain rule (v1.110): S_nom shifts 1:1 with the header AGain; AGain != 18 is display only; no AGain means no SPL unless the user enters the gain. BS-1 (v1.111): (b)_eff = min(-25 - tightening, dBFS(hard stop - 4)), about 91 dB SPL (-34.4 dBFS) for the room profile, tighten only. E-93 recheck (v1.113): the earlier "mic reads low" came from this constant error.
+
+**Acceptance (AE, 2026-12-25; sim/unit, no owner needed, before the next live session):** (a) for a UMIK header (synthetic Sens Factor, AGain 18) the derived dBFS-at-94 equals REW's formula (-30 + 3.0103 + Sens Factor) within 0.001 dB; (b) every SPL readout uses the same offset: the SLM (LAS/LAF/Leq/LCpeak), the RTA bands, the room-noise figure and the ladder's room dB(A); checked against one synthetic signal, all within 0.1 dB of each other. **Live verification (one owner step, 2 minutes):** steady pink (the REW generator or Main L) at about 70 dB; REW's SPL meter A-weighted Leq over 10 s against einmessen's LAeq over the same 10 s; |delta| <= 0.5 dB closes BUG-101 and sets splVerified; a repeat 10 dB quieter must agree within 0.3 dB; if a delta of about 3 dB remains, it is the REW dBFS convention: the AE adjusts by exactly 3.01 dB and re-checks.
+
+## BUG-102: The ladder freezes at the second program; errors are swallowed instead of surfaced with their real reason (2026-12-25)
+
+**Severity:** high (it ended today's live session without a measurement)
+**Status:** open (priority 1 for worker-engine)
+**Found in:** the level ladder's second program (the live WORKER analysis path); the error handling around it
+**Affects:** US-001, US-020 (the sequence), US-014; the GOAL
+**Found by:** the live session of 2026-12-25 (via team-lead)
+**Owner:** worker-engine (the AD's LC-1 for the rule)
+
+**Description:** The ladder freezes at the second programme. The root cause is the AD's LC-1: the ladder only rises while the checks are alive (it needs the live checks to keep running). Errors are swallowed and not surfaced with their real reason.
+
+**Fix direction:** per the AD's LC-1, and errors surfaced with their real reason instead of being swallowed. **Why it slipped through (corrected by the QE):** the page rehearsals already use the Worker client (`ladder.js` picks 'worker' whenever Worker exists); only the QE's Node harness runs inline. The untested piece is the WebAudio ADAPTER (AudioWorklet capture to MessagePort, the gate worklet, real scheduling), whose check payloads reach the UI's `onRamp` callback, where worker-engine located the throw.
+
+**Proposed test (QE, awaiting the team-lead's go; nobody builds before it):** a `?audio=loopback` mode: the real WebAudio adapter with its output wired into an in-browser simulated room, and that room's output fed in as the mic. Nothing reaches a speaker, there is a test-only output identity, and the "Simulated room" banner shows. worker-engine builds it (AD review); the QE adds the e2e mode and the L to R freeze repro.
+
+**Loopback mode builder (team-lead):** worker-live builds the `?audio=loopback` mode, with worker-engine and the AD reviewing; the QE adds the e2e mode.

@@ -86,9 +86,13 @@ export async function sha256Hex(text) {
 
 // ---- E-80 (engine-spec v1.41, D-052/D-053): dB SPL from the cal file — DISPLAY ONLY (every safety limit stays dBFS) ----
 export const SPL_SINE_REF_DB = 10 * Math.log10(2);                   // E-01 sample RMS → AES17 sine reference (+3.01 dB)
-export const SPL_REF_DB = 94, SPL_NOMINAL_SENS_DBFS = -18;            // miniDSP nominal: 94 dB SPL at 1 kHz → −18 dBFS
-export const SPL_SIGMA_PROVISIONAL = 1;                              // the Sens Factor sign, provisional until verified (D-053)
-export const SPL_DEFAULT_CAL_GAIN_DB = 18;                           // E-80 v1.42: G_cal without AGain = the UMIK-1 default
+// E-80 v1.109 (BUG-101, REW API dBFSAt94dBSPL): S_nom = −30 + 10·log10 2 = −26.9897 dBFS at the nominal gain (REW's
+// convention; was −18, which read ≈ 9 dB low). v1.110 gain rule: a gain stage before the converter acts 1:1 →
+// S_nom(G) = S_nom + (G − 18). Only G = 18 is confirmed against REW: other gains → 'provisional-gain' (display only).
+export const SPL_REF_DB = 94, SPL_NOMINAL_SENS_DBFS = -30 + 10 * Math.log10(2), SPL_NOMINAL_GAIN_DB = 18;
+export const SPL_SIGMA_PROVISIONAL = 1;                              // the Sens Factor sign (σ = +1 confirmed against REW, v1.109)
+/** E-80 v1.110: the nominal sensitivity (dBFS at 94 dB SPL, 1 kHz, sine reference) at gain G dB. */
+export const splNominalSensDbfs = (gainDb) => SPL_NOMINAL_SENS_DBFS + (gainDb - SPL_NOMINAL_GAIN_DB);
 /** E-80 v1.42: the mic gain from an input device label ("Umik-1  Gain: 18dB") → dB, or null. */
 export function micGainFromLabel(label) {
   const m = /Gain:\s*(-?\d+(?:\.\d+)?)\s*dB/i.exec(String(label ?? ''));
@@ -103,21 +107,31 @@ export function calibratorK({ micCal, calibratorDbSpl, toneLevelDbfs, toneHz = 1
 }
 
 /**
- * E-80: the SPL offset of a mic cal on a given input. L_SPL = L_E01 + 3.01 − cal(1 kHz) + K, K = 94 + 18 − σ·SensFactor
- * (provisional, σ = +1), or from micCal.splVerified when it matches the cal (sha256 + serial) AND the input (device label
- * + channel, architect: the preamp chain belongs to the verification) AND the mic gain G_dev (v1.42): method 'rew' → its
- * σ, 'calibrator' → its kDb. v1.42 gain check: G_dev from the device label, G_cal = AGain ?? 18 dB; G_dev ≠ G_cal →
- * 'mic-gain-mismatch', no label gain → 'mic-gain-unknown'; both keep the status provisional, never compensated.
- * → { offsetDb (for raw, un-calibrated levels: the SLM), offsetCalibratedDb (for levels with the cal curve already applied
- *    per bin: + cal(1 kHz) back), status: 'provisional'|'verified'|null, sigma, warnings: string[] }.
- * No cal / no Sens Factor (and no valid calibrator verification) → offsets null, status null (dBFS only).
+ * E-80: the SPL offset of a mic cal on a given input. L_SPL = L_E01 + 3.01 − cal(1 kHz) + K, K = 94 − S_nom(G) − σ·SensFactor
+ * (v1.109/v1.110: S_nom(G) = −26.9897 + (G − 18), G = the cal's gain: header AGain, else the user-entered gain —
+ * micCal.userGainDb or the `userGainDb` option),
+ * or from micCal.splVerified when it matches the cal (sha256 + serial) AND the input (device label + channel, architect:
+ * the preamp chain belongs to the verification) AND the mic gain G_dev (v1.42): method 'rew' → its σ, 'calibrator' → its kDb.
+ * Status: 'verified' | 'provisional' (G = 18, REW-confirmed convention) | 'provisional-gain' (G ≠ 18: the gain rule is
+ * extrapolated — DISPLAY ONLY, never for SPL targets or SPL hearing limits) | null (no cal / no Sens Factor).
+ * v1.116: no AGain and no user gain → the nominal 18 dB is assumed, as REW does: 'provisional' + info 'gain-assumed-18'.
+ * v1.42 gain check: G_dev from the device label; G_dev ≠ G → 'mic-gain-mismatch', no label gain → 'mic-gain-unknown'; both
+ * only warn, never compensated.
+ * → { offsetDb (raw, un-calibrated levels: the SLM), offsetCalibratedDb (levels with the cal curve applied per bin:
+ *    + cal(1 kHz) back), status, sigma, gainDb (G used), warnings: string[], infos: string[] ('gain-assumed-18') }.
  */
-export function splCalibration(micCal, { input = null } = {}) {
-  const none = (warnings = []) => Object.freeze({ offsetDb: null, offsetCalibratedDb: null, status: null, sigma: null, warnings: Object.freeze(warnings) });
+export function splCalibration(micCal, { input = null, userGainDb = null } = {}) {
+  const none = (warnings = []) => Object.freeze({ offsetDb: null, offsetCalibratedDb: null, status: null, sigma: null, gainDb: null, warnings: Object.freeze(warnings), infos: Object.freeze([]) });
   if (!micCal || !micCal.f?.length) return none();
   const warnings = [];
   const cal1k = calDbAt(micCal, 1000), sf = Number.isFinite(micCal.sensFactorDb) ? micCal.sensFactorDb : null;
-  const gDev = micGainFromLabel(input?.label), gCal = Number.isFinite(micCal.againDb) ? micCal.againDb : SPL_DEFAULT_CAL_GAIN_DB;
+  // the cal's gain (v1.116): the header AGain, else the user's entry (stored on the cal, or passed in), else the nominal
+  // 18 dB assumed as REW does (info 'gain-assumed-18')
+  const userG = Number.isFinite(micCal.userGainDb) ? micCal.userGainDb : Number.isFinite(userGainDb) ? userGainDb : null;
+  const gainAssumed = !Number.isFinite(micCal.againDb) && userG === null;
+  const gCal = Number.isFinite(micCal.againDb) ? micCal.againDb : userG ?? SPL_NOMINAL_GAIN_DB;
+  const infos = gainAssumed ? ['gain-assumed-18'] : [];
+  const gDev = micGainFromLabel(input?.label);
   const gainIssue = gDev === null ? 'mic-gain-unknown' : Math.abs(gDev - gCal) > 1e-9 ? 'mic-gain-mismatch' : null;
   let v = micCal.splVerified ?? null;
   if (v) {
@@ -128,17 +142,21 @@ export function splCalibration(micCal, { input = null } = {}) {
   }
   let K = null, status = null, sigma = null;
   if (v?.method === 'calibrator' && Number.isFinite(v.kDb)) { K = v.kDb; status = 'verified'; }
-  else if (v?.method === 'rew' && (v.sigma === 1 || v.sigma === -1) && sf !== null) { sigma = v.sigma; K = SPL_REF_DB - SPL_NOMINAL_SENS_DBFS - sigma * sf; status = 'verified'; }
-  else if (sf !== null) { sigma = SPL_SIGMA_PROVISIONAL; K = SPL_REF_DB - SPL_NOMINAL_SENS_DBFS - sigma * sf; status = 'provisional'; }
+  else if (v?.method === 'rew' && (v.sigma === 1 || v.sigma === -1) && sf !== null) { sigma = v.sigma; K = SPL_REF_DB - splNominalSensDbfs(gCal) - sigma * sf; status = 'verified'; }
+  else if (sf !== null) {
+    sigma = SPL_SIGMA_PROVISIONAL; K = SPL_REF_DB - splNominalSensDbfs(gCal) - sigma * sf;
+    status = Math.abs(gCal - SPL_NOMINAL_GAIN_DB) < 1e-9 ? 'provisional' : 'provisional-gain';
+  }
   if (K === null) return none(warnings);
-  if (gainIssue) warnings.push(gainIssue);                            // status provisional, no automatic compensation
+  if (gainIssue) warnings.push(gainIssue);                            // no automatic compensation
   const offsetDb = SPL_SINE_REF_DB - cal1k + K;
-  return Object.freeze({ offsetDb, offsetCalibratedDb: offsetDb + cal1k, status, sigma, warnings: Object.freeze(warnings) });
+  return Object.freeze({ offsetDb, offsetCalibratedDb: offsetDb + cal1k, status, sigma, gainDb: gCal, warnings: Object.freeze(warnings), infos: Object.freeze(infos) });
 }
 
 /** Warning texts (display). */
 export const SPL_WARNING_TEXTS = Object.freeze({
-  'mic-gain-mismatch': "the mic's gain setting (device label) differs from the cal file's (AGain, or 18 dB): the SPL is off by the difference and stays unverified — set the gain to match",
+  'mic-gain-mismatch': "the mic's gain setting (device label) differs from the cal file's gain (AGain in its header, or the gain you entered): the SPL is off by the difference and stays unverified — set the gain to match",
+  'gain-assumed-18': "The calibration file doesn't state the mic's gain setting; assuming the standard 18 dB, as REW does.",
   'mic-gain-unknown': "the mic's gain setting is not in the device label: SPL from the cal file assumes the cal file's gain and stays unverified",
   'spl-verification-other-cal': 'the stored SPL verification belongs to another cal file: SPL from the cal file, not yet verified',
   'spl-verification-other-input': 'the stored SPL verification was made on another input (device/channel): SPL from the cal file, not yet verified',

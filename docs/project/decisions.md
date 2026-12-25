@@ -327,7 +327,7 @@ as policy data, not hard-coded. The owner-specific checks (REAPER snapshot, ladd
 **Decision:** Owner: "Hardcode the limit for now, so nothing bad happens during unsupervised testing. Later we build a mechanism to ramp
 up volumes gradually, calculate max RMS, etc." → The strict profile (D-007: pink/multi-noise, ≤ −35 dBFS RMS/ch, D-026 device, ch 1–3) is
 **the only profile**; `PRODUCT_PROFILE_AVAILABLE = false` stays; no UI/URL/console path raises the limit. The local unlock file (D-014, ceiling −30)
-stays as it is. No Touch ID/WebAuthn now. The product level mechanism (gradual ramp-up, max-RMS calculation, SPL watchdog, auto level) is
+stays as it is. No Touch ID/WebAuthn (confirmed 2026-12-25: none at all, also not for overrides). The product level mechanism (gradual ramp-up, max-RMS calculation, SPL watchdog, auto level) is
 **later** (a separate story).
 **Impact:** Architect: §11 records Q1/Q2 as "later"; nothing is built for product mode. The acoustic watchdog (AD DS32-3) is allowed as an
 additional tightening.
@@ -539,14 +539,9 @@ Features not yet built are labelled "planned" in their texts. The live frame cou
 **Context:** under D-056/CC20-1 and AD §46 only an exact match to the approved D-018/D-028 reference counts as a chain-check GO above −35 dBFS ("quieter" no longer suffices, because a changed track chunk can hide automation). The current REAPER state differs from the 2026-12-22 22:10 reference (Tops +0.65 dB, Sub −0.09 dB, Main Mix −43.6 dB; tracks 6/7 as the reference).
 **Decision (owner):** "Yes, current state": the QE takes a new read-only snapshot of REAPER exactly as it is now, which becomes the approved reference. The old reference file is kept for history, not deleted. The reference fingerprint constant in the engine's safety policy (architecture §3.1) is updated to the new snapshot's hash in the same change, reviewed by the AD. Thermal context (AE, rig-facts-from-mugge.md): at this state −20 dBFS pink gives ≈ 0.6 W into the tops (rated 7 W).
 
-**Executed (2026-12-24, owner at the rig):** the 12-23 attempt was refused because REAPER's transport was running. It turned out the "Live performance mode Clean" project's transport had been rolling since ~20:00 the day before; the owner stopped it.
-- **Snapshot:** read-only `--reference` at 12:05 local; sha256 664821e0…1aac before the approval note.
-- **Routing:** diagonal. Out 1 → Tops L (ADAT 1), out 2 → Tops R (ADAT 2), out 3 → Sub (ADAT 3).
-- **Effects:** no enabled FX on einmessen's paths (ReaVerbs bypassed; the Main Mix ReaEQ is off-path, because Main Mix is muted).
-- **Chain gain** (+18 dBu default): +21.54 / +21.54 / +28.28 dB. Tops L_max −14.06 dBFS, so it doesn't bind under the −20 cap.
-- **Owner confirmations (verbatim choices):** "Yes, approve" (this state is the reference); amp knobs "Unchanged, leave as is"; Mixxx "Yes, silent" during measurements, including its headphone cue, which feeds the sub.
+**Executed (2026-12-24, owner at the rig):** an earlier attempt was refused because REAPER's transport was running; the owner stopped it. The QE took the read-only reference snapshot; routing one-to-one per output, no enabled FX on einmessen's paths, the per-output chain gains measured (the values are the owner's rig data and live in local profile data, BUG-079). The owner confirmed this state as the reference, her amplifier settings as unchanged, and other audio apps as silent during measurements.
 
-Owner, after the session: the PA4504 knobs are at half and have been all along, consistent with "unchanged". The chain-gain constant assumes full knob, so the real gain is lower (safe direction). The ladder's low acoustic margin at 3 m mic distance fits.
+Owner, after the session: her amplifier gain knobs had been below full all along, so the real chain gain is lower than the constant assumes (the safe direction).
 
 Next: the QE writes the approval note (which changes the file, so the sha is recomputed afterwards). worker-engine then sets chainReferenceSha + chainReferenceGainDbByOut together; the AD reviews; the CM commits.
 
@@ -589,10 +584,10 @@ Next: the QE writes the approval note (which changes the file, so the sha is rec
 - **Process:** the AE rules the exact thresholds (E-70c), worker-engine builds it, and the QE reproduces the live case in sim (a speaker below the room noise at −50, an idle room swinging ±10 dB at LF, a 3 m-like level) and proves no false stops while real onsets and wrong speakers are still caught. The AD reviews. A prerequisite for the next live run.
 
 ## D-061: No live REAPER reading for today's session; the owner attests the chain herself (2026-12-24)
-**Context:** after the 13:3x reference re-take (sha b758b8a2…, gains 21.85/21.85/27.87, not yet in the engine) the light chain check had slowed to 19 s per round (REAPER answers every call in ≈ 60 ms instead of 30 ms), which made every run above −35 dBFS fail its follow-up. The QE built a 4-connection light check (6.7 s, AD §75 P1–P5), with the audio-dropout test P6 still pending. The exact-match rule had already blocked the run twice over hand-set faders (BUG-076).
+**Context:** after a reference re-take of the owner's chain (her fingerprint and gains are local profile data, not in the engine), REAPER reading during the session had become slow enough to fail runs above −35 dBFS, and the exact-match rule had already blocked runs over hand-set faders (BUG-076).
 **Decision (owner, verbatim):** "I think we just drop the silly 'reading reaper live' thing."
-**For today's session:** no light watch, no P6, no agent REAPER reads. Above −35 dBFS the owner attests the chain herself ("I have just checked the amplifier chain"; agents never click it). SAFE-2 uses the committed reference gain constants (21.54/21.54/28.28 dB; the measured state is within +0.31 dB, and the −20 dBFS cap binds by ≈ 5.7 dB). Still active: the cap, the ramp, the peak gate, SAFE-2, the acoustic watchdog, the ladder (presence, identity, linearity) and the absolute mic limits.
-**Open (owner to decide after the run):** whether live REAPER reading stays in the product as an option, and in what form (BUG-076 fader tolerance, BUG-077 speed, OP-1/OP-2, the unused reference b758b8a2…).
+**For her sessions:** no REAPER reading at all. Above −35 dBFS the owner attests the chain herself ("I have just checked the amplifier chain"; agents never click it). SAFE-2 uses the approved reference gain constants (BUG-079: to move into local profile data). Still active: the cap, the ramp, the peak gate, SAFE-2, the acoustic watchdog, the ladder (presence, identity, linearity) and the absolute mic limits.
+**Resolved (owner, 2026-12-25):** "I don't want the watch mode for reaper." No REAPER watching in the product. Only a one-off read-only check before an agent run plays remains (agent harness, never during her sessions).
 
 ## D-062: einmessen must work in a normal, noisy room (2026-12-24)
 **Context:** the live ladder of 14:11–14:14 UTC false-stopped on Main L at −32.3 dBFS. A room transient (broadband +24 dB, the coherent level flat) tripped watchdog rule (c), which step 1 of E-70e had deliberately left unchanged.
@@ -634,3 +629,16 @@ Next: the QE writes the approval note (which changes the file, so the sha is rec
 - **Safety still applies to black-box outputs:** cap, ramp, ladder, watchdog. Without protection data only the cap applies (SAFE-2 refuses nothing that it doesn't know).
 **Process:** the architect, AE and worker-design adapt BUG-081 (no 'topology-required' refusal; a black-box default), worker-ui adapts the Setup flow (topology optional, off by default), and the UX texts follow.
 **Addendum (owner, same day), the black-box cap:** the AD (§92) required a cap of ≤ −35 dBFS for outputs without a speaker description (BB-1) plus an HF-only ladder check (BB-2, E-97). Asked whether to keep the cap, the owner answered: "Can I defer to the decision that EVERYTHING needs to be overridable?" So BB-1 and BB-2 are the default, and both are overridable per D-064 (arch §16.2: 'black-box-cap' raise-to ≤ −20 dBFS, beyond only with the level-cap override). The per-output "full-range" confirmation is not built. Stories: US-025, US-018.
+
+## D-066: Published on GitHub Pages, self-contained and usable offline (2026-12-25)
+**Owner:** "Can we build a gh action that build the SPA and publishes it on github?"; "can't we bake everything in, instead of depending on a third party CDN?"; "Checksums and build time downloads are fine. Just want to make sure the result works offline."; service worker: "Yes, approved."
+- **Publishing:** a GitHub Actions workflow tests (static, unit, sim) and publishes main to https://ela2342.github.io/einmessen/. Pages is enabled with source = GitHub Actions (owner, 2026-12-25).
+- **No third party at runtime:** Pyodide and its packages are baked into the published site. The build downloads them and verifies them against SHA-256 checksums committed to the repo; any mismatch fails the deploy. The runtime jsdelivr fallback is removed. Pyodide's (MPL-2.0) and numpy's (BSD-3-Clause) licences are published with it.
+- **Offline:** a service worker precaches the whole built site, versioned by commit. It activates only once every einmessen tab is closed, never mid-session. It only exists on the built site and never registers under tests/serve.py (:8765, :8790, test servers).
+- **Unchanged:** real audio still needs an explicit `?audio=live`; all protection stays in the engine.
+
+## D-067: No review log in the repo; the AD reports to the authors (2026-12-25)
+**Owner:** asked "Why is the devil's advocate editing files in the repo?"; offered (A) the AD reports only to the authors and the log leaves the repo, or (B) keep docs/challenges.md as the AD's file: "A is fine."
+- The AD sends each finding and verdict as a message to the author (and the CM), naming the commit hash. The author records what matters in the document that owns it (spec, architecture, defects).
+- docs/challenges.md is removed once the rules it holds that are still in force (cited as "AD §N" across docs, CLAUDE.md and code comments) have moved into their owning documents. The architect does that after BUG-102 has landed; lane/ad is not merged.
+- The AD's role is unchanged: it reviews the final merge-ready hash of safety-touching lanes, and its OK is the CM's gate for those.

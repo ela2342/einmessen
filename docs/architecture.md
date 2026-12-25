@@ -256,7 +256,7 @@ is caught only acoustically (chain-gain-changed, +3 dB), not by the REAPER check
 unchanged since the reference" in her own words, recorded by the orchestrator (test-plan §5.2 item 9g).
 - A GO's `chainGainDbByOut` (when the harness provides it) is a **cross-check only**: higher than the constant for any
   output ⇒ NO-GO. Absent ⇒ no cross-check, nothing else changes.
-- `L_max = min(cap, f(reference gain))`, recomputed at every start and follow-up — no state for disarm/re-arm to reset.
+- `L_max = min(cap, f(reference gain))`, recomputed at every start — no state for disarm/re-arm to reset.
 - **Constant `null` ⇒ SG-3/SG-6: a driver with confirmed power data is refused entirely, at every level** — not only above
   −35 (the gap below −35 was the problem: ≈ 8× rated power at −35 for an L_max < −50, AE). Drivers without confirmed power
   data are unaffected (cap only).
@@ -326,11 +326,12 @@ required HP 0 and SAFE-2 n/a, full-band pink could reach −20 dBFS into an unde
   **not** built.
 
 **Chain attestation above the old cap (D-056 amendment CC20-1; AD §44 AT-1…AT-3, binding):** the strict policy carries
-`attestationAboveDbfsRms: −35`. Any program start (ladder step, run, live-TF chunk **including every Extend**, preview) whose
-target level on any channel is above −35 dBFS RMS needs a fresh attestation, else `SafetyError('chain-attestation-
+`attestationAboveDbfsRms: −35`. Any program start (ladder step, run, the start of a live TF, preview) whose
+target level on any channel is above −35 dBFS RMS needs a fresh attestation (a live TF's automatic continuation chunks
+are covered by the running program's attestation), else `SafetyError('chain-attestation-
 required')`; programs ≤ −35 are unaffected. Two sources:
 - **`chain-check` — pulled, not pushed (AT-1):** the QE live harness (outside the browser) runs the D-018/D-020 read-only
-  REAPER snapshot and writes `{ source: 'chain-check', mode: 'full' | 'light', verdict, snapshotSha, takenAt, referenceSha, nonce,
+  REAPER snapshot and writes `{ source: 'chain-check', verdict, snapshotSha, takenAt, referenceSha, nonce,
   chainGainDbByOut? /* SAFE-2 per-driver limit */ }` to one served file — path is strict-policy
   data `chainAttestationUrl` (this machine: `tests/live/out/chain-go.json`, **git-ignored**, written only by the harness;
   **never under `local/`**, which is owner-only). The read path exists only when the policy sets `chainAttestationUrl`
@@ -346,20 +347,10 @@ required')`; programs ≤ −35 are unaffected. Two sources:
     any edit); changing it requires an owner decision recorded in `decisions.md` plus AD review, and the QE preflight flags
     any diff that touches it. (No value in the repo is technically agent-proof; the premise is agent mistakes, not
     manipulation.)
-  - **Start vs. while playing (AD §46 CW-2/CW-3):** only a **`mode: 'full'`** GO (≤ 60 s, unconsumed nonce) may *start* a
-    program above −35. While such a program plays, the engine **re-reads the file every ≤ 5 s** (tiny `no-store` fetch, no
-    consumption) and accepts `full` or `light` as a follow-up; if the file is missing, NO-GO, or its `takenAt` is older than
-    30 s, it stops the program with the normal 50 ms ramp-down and `'chain-attestation-lost'` — so a fader raise mid-ladder
-    stops output within ≤ 25 s, not only at the next start. `light` is never accepted for a start. (Operator attestations
-    have no follow-up; they cover only the start they were made for.)
-  - **Timing budget (QE measurement, 2026-12-23):** full check ≈ 17 s (only while silent; `takenAt` = snapshot *start*, so a
-    full GO is ≈ 17 s old when written → ≈ 43 s of the 60 s start window remain); light check ≈ 4.3 s (AD CW-6 minimal set),
-    run with `--watch 15` → follow-up age ≤ ≈ 19 s against the 30 s staleness limit. Any harness change that pushes the
-    light age past ~25 s needs a re-check of these margins.
-  - **Granularity:** per *program start*, not per click — a ladder (~132 s, several channel programs) or a multi-step run
-    needs a fresh attestation before every program above −35. The harness therefore runs a read-only re-attest loop during
-    a live session (a new snapshot + nonce at least every 20 s), which the AD reviews with the harness. No page code is written
-  during live sound (D-024), a stale file is caught by time, a GO can't be reused.
+  - **Agent runs only, one-off and silent:** the harness takes the read-only snapshot **before it plays** (≈ 17 s, only
+    while nothing plays; `takenAt` = snapshot start) and writes one GO; the engine accepts it for the next start only.
+    The chain is never read while a programme plays and never during the owner's own sessions. No page code is written
+    during live sound (D-024), a stale file is caught by time, a GO can't be reused.
 - **`operator` — supervised human use:** `governor.attestChain({ source: 'operator', verdict: 'GO' })` from a deliberate
   per-start UI action ("I have just checked the amplifier chain"); time-stamped by the engine, valid ≤ 60 s, **consumed by
   the next start above −35 even if that start is refused** (AT-2), reset by STOP/disarm/device or topology change.
@@ -372,7 +363,7 @@ required')`; programs ≤ −35 are unaffected. Two sources:
   rule (a fresh full GO before every start above −35).
 - **Waiting in silence (engine flow, worker-engine Q2, ratified):** before each program above −35 (each channel ramp and the
   joint step) the sequence enters state `waiting-chain` — **nothing plays**. It proceeds as soon as a valid attestation
-  exists: either the engine's own poll of the chain file (every ≤ 2 s) finds a fresh **full** GO with an unconsumed nonce
+  exists: either the engine's own poll of the chain file (every ≤ 2 s) finds a fresh GO with an unconsumed nonce
   (agent runs — no UI click needed), or the optional `beforeProgram({ outs, levelDbfs, index, joint }) → boolean` hook
   resolves after an operator attestation. The engine then re-validates (pull/consume) and only then starts; room-noise
   capture follows, also silent. **Engine-held maximum wait: 180 s** → the sequence ends with `'chain-wait-timeout'`
@@ -393,22 +384,6 @@ own envelope gain `g_i` **removes its pre-scheduled fade-out too**, so the adapt
 fade-out (and keep `src.stop`)** in the same call — the CC-1/CC-4 invariant "a fade-out + stop ≤ 120 s ahead is always
 scheduled" must hold after a hold. The decrease itself may be immediate or a short ramp (AE). The `playing` event gets an
 update `hold: { levelDbfs, atFrame }`.
-
-**Idle auto-disarm (BUG-091; ruled with the AD, challenges.md §100):** the governor holds an engine-side timer: after
-**10 min** with nothing playing or scheduled **and** no arming-relevant operator activity, it **disarms the output only**
-(statements and attestation cleared; mic and live analysis keep running) and emits `disarmed { reason: 'idle' }`; the UI
-shows "Output disarmed after 10 minutes without activity — run the safety check again to play". Re-arming = the normal
-checklist.
-- **Activity** = `governor.noteActivity()`, called by the UI **only** for input on output-relevant controls (the output
-  band, STOP, the start buttons, the level fields) — not any page input; it can only postpone, never re-arm; it is
-  **ignored in agent sessions** (`?agent=1`), because Playwright/CDP input is `isTrusted` and an agent working in the page
-  would otherwise keep the owner's output armed all night (ID-1). Live monitoring is not activity.
-- **Absolute bound (ID-2) — owner question, not built:** re-confirm the arming statements after 60 min armed regardless of
-  activity (orchestrator recommends yes, overridable per D-064); recorded in status.md; built only after her answer.
-- **Overridable (orchestrator ruling, D-064):** `idle-disarm` is overridable like every rule — per session, with the
-  conspicuous indication, never by agents. The AD's concern (ID-3: it covers the absent operator, like the dead-man gate)
-  was considered and overruled by D-064.
-- Background-tab throttling may delay the disarm by ≈ 1 min — acceptable (ID-4).
 
 **SafetyGovernor** (in `adapter.js`, used by every adapter, also unit-tested in Node):
 - **Armed only after the safety acknowledgement** (`governor.arm(deviceKey)`, called by the UI when the before-any-sound
@@ -1692,6 +1667,13 @@ channels + watchdogs.
   an unmatched channel yields `input-unmatched`, so the result is never silently empty.
   `PredictResult.timing` per input: `{ tPeakS, edges: [{ edge, fcHz, gdXoMinusRefMs }] }`, informational (AE to confirm
   the band; the shape is fixed). Contract: `validateVerifyComparison` next to `validatePredictResult` (worker-engine, golden).
+- **`predictionMask`** (US-024, the live monitor; worker-design, ratified): `designClient.predictionMask(design, {
+  positionId?, measurementId? }) → PredictionMask { schemaVersion: 1, designVersion, positionId | null, measurementId |
+  null, atMeasuredPosition, grid: { f }, average: { bandHz: [lo, hi], excluded: [{ loHz, hiHz, reason }], predictedDb },
+  inputs: { [inputId]: same }, notes: [{ code, text }] }`, `reason ∈ design-dip:<driver> | position-null |
+  stimulus-hp:<driver>`. It is the **static half of `compareVerify`** — both use one implementation of the exclusions and
+  the comparison band, so live judging = verify judging. Contract: `validatePredictionMask` in `src/contracts/design.js`
+  + a golden (A19, worker-engine's `make-golden.mjs`).
 - **Verify safety (AE, US-012):** verify plays full-band pink into the playback system's *inputs* and relies on the external
   filters being loaded. Two additions:
   - **Governor verify mode:** besides `setTopology` (RT-1) the governor holds a **feed map** `governor.setFeedMap({ [inputId]:
@@ -1721,15 +1703,16 @@ channels + watchdogs.
   - `programme-input`: the reference is a second input (the playback system's input, e.g. a virtual loopback channel)
     while the music comes from elsewhere → **einmessen plays nothing** → safety-neutral. Two inputs = independent clocks →
     drift handling per AE.
-- **Output under D-033 (stimulus mode):** no `loop` (v1 rule stays). A live-TF program is finite, `maxDurationS ≤ 120 s`;
-  **Extend** (explicit user action) schedules the next program **seamlessly** at the exact end frame (periodic noise →
-  phase-continuous), each program separately checked by the governor (provenance, E-12, cap) — the strict profile is
+- **Output under D-033 (stimulus mode):** no `loop` (v1 rule stays). Internally a live TF is a sequence of finite chunks (`maxDurationS ≤ 120 s` each); the engine
+  **continues it automatically** while it plays — the next chunk is scheduled **seamlessly** at the exact end frame
+  (periodic noise → phase-continuous, no audible gap), with **no user action**, until the user stops it; each chunk is
+  separately checked by the governor (provenance, E-12, cap) — the strict profile is
   untouched (pink, ≤ −20 dBFS RMS/ch since D-056, ch 1–3; > −35 needs a fresh chain attestation, CC20-1).
   **Continuation chunks (governor exception, E-54; AD challenge challenges.md §19 CC-1…CC-4 adopted):** a fade at the seam
   would break the steady state, so the new chunk has no fade-in — under these rules only:
   - **Per-chunk gain (CC-1):** graph `src_i → g_i → master → gate → destination`. Each chunk pre-schedules on its *own*
     `g_i` at creation: fade-in (or constant 1.0 for a continuation), fade-out and `src_i.stop` at its end. `master` stays at
-    1 and is used only for STOP/ramp-down. Order for Extend: (1) build chunk B completely (its own fade-out/stop scheduled),
+    1 and is used only for STOP/ramp-down. Order for a continuation: (1) build chunk B completely (its own fade-out/stop scheduled),
     (2) cancel `g_A`'s fade-out in `try/catch`; an exception in (2) → `B.stop(now)` (A then fades out as scheduled). No hang
     window: synchronous JS only fails by exception (caught); a hung main thread is caught by the dead-man gate.
   - **Unforgeable handle (CC-2):** continuation handles are adapter-issued, frozen, registered in a module-private
@@ -1737,14 +1720,15 @@ channels + watchdogs.
     since it was issued, `startFrame === handle.endFrame`, request ≥ 1 s before A's fade-out start (on `currentTime`). The
     governor receives the continuation info from the adapter, never from the program. Provenance includes the sequence phase
     offset `(endA − startA) mod L`; B is regenerated bit-identically from plan + offset.
-  - **One user action per Extend (CC-3):** no auto-extend, no timer — otherwise it is a loop by the back door. Agents: the
-    QE harness caps total live-TF output at 10 min per session.
+  - **Agent runs only:** the QE harness caps total live-TF output at 10 min per agent session (a harness limit, not a
+    product limit). For people the live TF runs until STOP; the watchdog and the stalled-checks stop (LC-1) stay.
   - **Invariant (CC-4):** at every moment the scheduled stop is ≤ 120 s ahead on the audio clock — so B's duration is capped
     at `120 s − (endA − now)`.
   - Tests (T4-W): continuation + blocked main thread → gate trip; STOP during a continuation → both chunks stop; forged,
-    reused or stale handle → refused; Extend after a gate trip → refused.
+    reused or stale handle → refused; continuation after a gate trip → refused; a live TF runs continuously with no gap and no
+    user action until STOP.
   If a continuation can't be made gap-free, the AE's rule applies (windows across the seam are discarded) — never a silent
-  fade-less *start*. Without Extend it auto-stops. Level check stays 30 s. Acoustic + output
+  fade-less *start*. Level check stays 30 s. Acoustic + output
   watchdogs active. Agents may use it within D-007 like any pink output.
 - **Pipeline:** new live-worker layer (§13.1) `live.subscribe({ layer: 'tf', reference: 'stimulus' | 'programme-input',
   driverId?, fft, averaging, delayMs }, cb)` → events `{ fHz, magDb, phaseDeg, coherence, delayMs }` at ≤ 10 Hz,
@@ -1894,7 +1878,7 @@ never stops anything; only correlated evidence stops) and the frozen SAFE-2 rule
      + a small margin [AE], 115), converted to dBFS through the cal — changing the gain can't move it silently;
   2. it never exceeds the **rig-derived Pe_max-equivalent mic level** (R-2: L_max of the weakest confirmed driver + the
      ladder's acoustic reference gain, both measured at this gain); where that isn't evaluable, the room profile applies;
-  3. a **chain-check attestation with live follow-up** (R-1) — never operator-only;
+  3. a **chain-check attestation** (R-1) — never operator-only;
   4. never selected by agents or automation.
   Without (1)–(3) v1 keeps (b) at −25 dBFS and the UI explains that louder venues aren't available yet.
 
@@ -1949,7 +1933,7 @@ Owner request: "both mics go to the same location, a measurement is taken throug
     - **MS-3:** `swapInput` is engine-bound to a **branded mic-vs-mic sequence handle**, never a general API; outside the
       sequence → refuse and disarm (else it would be a general bypass of "a device change disarms").
     - **MS-4:** only while nothing is scheduled. **MS-5:** the replay handle carries R1's exact levels, single use per take;
-      trims can only lower. **MS-6:** the sequence attestation covers R1–D–R2 within its 10 min; any stop code clears it.
+      trims can only lower. **MS-6:** the sequence attestation covers R1–D–R2 for the session; any stop code clears it.
       **MS-7:** R9 holds.
   - **D's take replays R1's electrical levels exactly** (same stimulus, same per-channel dBFS, no ladder rise above R1's
     final level): the acoustic exposure at the spot is then the one R's limits protected. Reason: D's gain is unknown before
@@ -1971,38 +1955,24 @@ Owner request: "both mics go to the same location, a measurement is taken throug
 
 Status: **DRAFT v3** (architect, 2026-12-24), docs only. AD risk notes in §16.5; UX in ux-spec v1.95 §5.7; AE fact check pending. Owner principle: "Every time safety prevents something, there should be the
 possibility to say 'I understand and accept the risk', with ample visual indication to the override being active."
-Relation to D-058 ("no unlock path"): file, URL, setting and console stay forbidden; D-064 adds **one** path — a deliberate,
-human-verified operator action in the UI (orchestrator to record the supersession).
+Relation to D-058 ("no unlock path"): file, URL, setting and console stay forbidden; D-064 adds **one** path — a deliberate
+operator action in the UI (orchestrator to record the supersession).
 
 ### 16.1 Mechanism
 - **One override registry in the engine**, in memory only, as a **`#private` field** of the governor with a single
-  `grantOverride(rule, params, assertion)` method that verifies the assertion itself (AD H1: a plain object would be
-  writable from the console with no assertion; a QE static check asserts no other write path).
-  Entry: `{ grantedAt, kind: 'disable' | 'raise-to', value?, assertionId }`. Every refusal/stop check consults it; an active override turns the refusal
+  `grantOverride(rule, params)` method (AD H1: a plain object would be writable from the console; a QE static check
+  asserts no other write path and no grant call outside the dialog handler).
+  Entry: `{ grantedAt, kind: 'disable' | 'raise-to', value? }`. Every refusal/stop check consults it; an active override turns the refusal
   into **"allowed under override"** (the check still runs, its result is recorded as `overridden`).
 - **Scope:** per rule, per page session. Ends on reload, session change, device change, `close()`, or an explicit "End
   override". Never persisted, never exported as a setting, never copied by session import.
-- **Granting = one dialog + one touch** (orchestrator correction — minimal friction "when the show starts in ten
-  minutes"): (1) a dialog that names the rule, what will be allowed and the concrete risk in plain words, with the button
-  **"I understand and accept the risk"** (no typed confirmation); (2) the OS biometric prompt — a **WebAuthn
-  platform-authenticator assertion with `userVerification: 'required'`** (Touch ID / Windows Hello), credential registered
-  by the operator — as the agent barrier. No platform authenticator → overrides are unavailable on that machine (shown,
-  never faked).
-- **"Override all blocks for this session"**: one clearly marked action (same dialog listing every rule + one touch) that
-  grants every overridable rule at once; same scope and end conditions; the indication says "ALL safety blocks
-  overridden".
-- **Agents can't — what is technical and what isn't (AD H2/H3/H5, challenges.md §80):** step (2) is an OS dialog that
-  page clicks can't complete, **but** CDP `WebAuthn.addVirtualAuthenticator` (reachable from the playwright-mcp browser)
-  can register *and* assert silently with UV. Therefore: registration requires platform attachment **plus a verified
-  direct attestation** (known platform AAGUID/root), key changes need a new attested registration [feasibility in Chrome
-  to be verified; if platform attestation isn't available, this layer is weaker and the owner is told]; the WebAuthn
-  challenge contains the rule code and a nonce. Overrides are **refused** (not just labelled) in agent sessions
-  (`?agent=1`, set by every harness). Stated plainly: in-page checks can be patched by a script, so WebAuthn stops
-  *accidental* clicks, not a deliberately scripted agent — the real barrier against agents is the CLAUDE.md rule plus the
-  QE static check, as for all agent-forbidden actions. In addition: the engine refuses any grant
-  without a fresh assertion bound to the rule code and a nonce; the QE static check asserts no code path grants without it;
-  D-024 stays (no page code during live sound). The premise "agent mistakes, not manipulation" applies — a CDP virtual
-  authenticator would need a deliberately registered credential.
+- **Granting = one dialog:** it names the rule, what will be allowed and the concrete risk in plain words, with the
+  button **"I understand and accept the risk"**.
+- **"Override all blocks for this session"**: one clearly marked action (the same dialog listing every rule) that grants
+  every overridable rule at once; same scope and end conditions; the indication says "ALL safety blocks overridden".
+- **Agents never grant:** overrides are **refused** in agent sessions (`?agent=1`, set by every harness); the CLAUDE.md
+  rule plus the QE static check (no grant call outside the dialog handler) are the barrier, as for all agent-forbidden
+  actions; D-024 stays (no page code during live sound).
 - **Parameters:** `disable` (the rule doesn't block) or `raise-to` (the rule's limit is replaced by an operator-chosen value,
   e.g. cap −20 → −12 dBFS). `raise-to` values stay bounded by physics/correctness ceilings where one exists (0 dBFS
   digital full scale; the device's real channel count).
@@ -2026,8 +1996,7 @@ human-verified operator action in the UI (orchestrator to record the supersessio
 | Sample-rate policy | disable (any rate the program builders support) | a rate *mismatch* program ↔ context: architect proposes not overridable (it mis-places the HP) — **owner question** |
 | Stimulus protection HP (E-03b), `unprotected-hf-driver`, `protection-unconfirmed` | disable per driver | |
 | SAFE-2 per-driver Pe limit; no-source refusal (SG-6) | disable per driver | |
-| Chain attestation > −35 (CC20-1), `chain-wait-timeout`, `chain-routing-not-diagonal`, `chain-attestation-lost` | disable | |
-| Idle auto-disarm `idle-disarm` (10 min, BUG-091) | disable (per session) | AD ID-3 concern considered; overridable per D-064 (orchestrator) |
+| Chain attestation > −35 (CC20-1), `chain-wait-timeout`, `chain-routing-not-diagonal` | disable | |
 | Arming checklist (`not armed`) | — | not a block: it *is* the operator's acknowledgement |
 | Ladder handle required (WD-1) / ladder before runs | disable (run without ladder; then watchdog (c) has no expectation → (c) off) | |
 | Mic input rule (WD-2: explicit, ≠ output, not a loopback device, ambient ≥ −110) | disable | (c)/(b) then see whatever the input delivers |
@@ -2069,7 +2038,7 @@ human-verified operator action in the UI (orchestrator to record the supersessio
   single-instance lock, STOP / ramp-down integrity, the gate's output peak trip (−3 dBFS), policy immutability, and the
   `?audio=live` guard.
 
-**Per-rule risks (AD Q1–Q15):**
+**Per-rule risks (AD Q1–Q14):**
 - Q1 cap raise-to: stay bounded by SAFE-2's L_max unless SAFE-2 is overridden too; show the watts.
 - Q2 ramp: keep a minimum ramp even under override.
 - Q3 output device (the most dangerous): an **output whose chain gain einmessen hasn't learned or approved** can be
@@ -2085,16 +2054,9 @@ human-verified operator action in the UI (orchestrator to record the supersessio
 - Q11 watchdog (a)/(b): the only fast guard when attestation is operator-only.
 - Q12 accepting "unexpected speaker".
 - Q13 venues (§15.8).
-- Q14 combinations: refuse a set that leaves no fast layer on; one assertion per override; show the summed consequence
-  — this conflicts with "override all blocks for this session" (owner to weigh).
-- Q15 lifetime: dangerous overrides expire per program or after N minutes rather than per page session.
+- Q14 combinations: show the summed consequence of the active overrides as a warning (warn only).
 - Low risk: measurement validity, verify plausibility, preview taps (boosts); D-002 cut-only — method or safety? (it affects
   mugge's levels later).
-
-**Friction vs. spoofing (AD H4 vs. the orchestrator's correction):** the OS prompt is generic ("einmessen wants to verify
-you"); the AD wants the rule named in the same modal plus a trusted keyboard input before the assertion; the orchestrator
-dropped the typed confirmation for speed. Owner to choose: one button + touch (fast), or one key press + touch (the
-dialog then can't be "clicked through" by an accidental click).
 
 ## 17. Chain data per setup, not in code (DESIGN DRAFT — owner: "einmessen shouldn't even know about that")
 
@@ -2108,22 +2070,23 @@ fingerprint and gains in code — against D-032 (universal; her rig is only the 
   `output:<outputKey>` — **local to this browser profile, never exported, never imported** (a session from elsewhere
   never brings trust with it).
 - Record: `{ outputKey, chainGain: { db, source: 'approved', basis: 'external-snapshot' |
-  'measured' | 'manual', approvedAt, assertionId } | null, chainReference: { kind: 'external-snapshot', referenceSha,
-  attestationUrl, approvedAt, assertionId } | null }`.
+  'measured' | 'manual', approvedAt, version } | null, chainReference: { kind: 'external-snapshot', referenceSha,
+  attestationUrl, approvedAt } | null }`.
 - `chainReference` replaces the code constants for setups that have an external chain check (the owner's REAPER harness is
   one example); setups without one simply have none (operator attestation per start, §3.1).
 
 ### 17.2 Trust model (replaces "the code constant is the only trusted source")
-- **Trusted = approved by a human, signed, bound, and unchanged (AD §82):** a record counts only if (a) it was approved with
-  the same human barrier as overrides (one dialog + WebAuthn platform assertion, §16.1; honest limits H2/H3); (b) **T1:** it
-  carries a WebAuthn signature over `{ outputKey, per-out gains, chainReferenceSha, attestation path, cap, version,
-  approvedAt }`, verified against the attested platform key at **every load and every arm** — a stored flag means nothing
-  (page script can write IDB); (c) its `outputKey` matches; (d) every signed value is exactly the current one.
+- **Trusted = approved by the operator, bound, and unchanged (AD §82, revised for a plain confirmation):** a record counts
+  only if (a) the operator approved it through the **same plain dialog as overrides** ("I understand and accept the
+  risk", showing the value, its derivation and the resulting watts per driver); agents never approve (refused with
+  `?agent=1`, static check — the same barrier as overrides); (b) its `outputKey` matches; (c) every approved value is
+  exactly the current one (any edit voids it, IC-4 pattern). Honestly stated: page script could
+  write IDB — the premise is agent mistakes, not manipulation, and the T4 acoustic check below is the independent guard.
   **T3:** `outputKey` names only the first hop (e.g. the virtual device into the DAW); the same key can lead to another amp,
   venue or knob position — so where a chain harness exists the record is bound to its `chainReferenceSha`; downstream
-  hardware is verifiable only acoustically (T4). **T6:** `version` is in the signed payload; the engine refuses a version
-  lower than the highest it has seen for that `outputKey` (signCount is often 0, so an old lower-gain record could be
-  replayed). **T7:** the attestation path is same-origin with a fixed relative pattern, never absolute.
+  hardware is verifiable only acoustically (T4). **T6:** a monotonic `version` per `outputKey`; the engine refuses a version
+  lower than the highest it has seen (so an old lower-gain record isn't silently brought back). **T7:** the attestation
+  path is same-origin with a fixed relative pattern, never absolute.
 - **Unknown or changed output ⇒ unknown gain:** no record, a different `outputKey`, or a voided approval ⇒ SAFE-2 "no
   source": confirmed-power drivers refused (SG-6); everything else starts at **−50 dBFS** and the ladder measures before
   anything louder.
@@ -2138,14 +2101,19 @@ fingerprint and gains in code — against D-032 (universal; her rig is only the 
   e(Z) ≤ 1.35 at Z ≥ 25 + 0.3 dB level attribution, rounded up; efficiency credits are already inside the lower bound) →
   the record is **void for the session** (a false void only fails closed). Since record changes no
   longer pass an AD review, this is the only independent check.
+- **Design input for when §17 resumes (AD §82, team-lead 2026-12-25):** with no signatures, T1 checks only a record's
+  binding (`outputKey`, `chainReferenceSha`) and its version. **T4 is therefore mandatory**: it must pass before every use
+  of a record above −35 dBFS, with X ≤ 3 dB. A record without a T4 pass in this session counts as **unknown**
+  (SG-6, start ≤ −50 dBFS). Open when it resumes: X ≤ 3 dB against the 6 dB allowance with a provisional cal above, which
+  would mean a provisional cal can never enable a record (AE to confirm).
 - **Precedence:** as in §3.1 (one trusted value per output); a GO's gain remains a cross-check (higher ⇒ NO-GO).
 - **Agents (T8):** they can *use* approved records, never create, change or approve them (static check). Note: the
-  playwright-mcp browser has its own IDB, so agent runs above −35 would need the owner to approve inside that profile
-  (prompt fatigue, §80 H4/H5) — owner question below.
+  playwright-mcp browser has its own IDB, so agent runs above −35 would need the owner to approve inside that profile —
+  owner question below.
 
 ### 17.3 Migration
-- The current code constants become the owner's **approved output-profile records**, created once by her (one dialog +
-  Touch ID) from today's values; then the constants are deleted from code. Tests use fixtures (`qeOutputProfile()`), never
+- The current code constants become the owner's **approved output-profile records**, created once by her (the plain
+  approval dialog) from today's values; then the constants are deleted from code. Tests use fixtures (`qeOutputProfile()`), never
   real rig values in code.
 - `chainAttestationUrl` moves into `chainReference.attestationUrl`; the harness file stays where it is.
 - Until migrated: unchanged behaviour (the frozen §3.1 rule), flagged as known debt.
@@ -2155,7 +2123,7 @@ fingerprint and gains in code — against D-032 (universal; her rig is only the 
    ladder + T4".
 2. **T5 value provenance:** tool-computed where possible (from an external chain check); otherwise typed with a shown
    derivation (full-scale voltage, amp gain, path → total) and the resulting L_max in watts per driver in the dialog.
-3. **T8 agents above −35:** allow the owner to approve records inside the agent browser profile (an extra Touch ID there),
+3. **T8 agents above −35:** allow the owner to approve records inside the agent browser profile (the plain dialog there),
    or keep agent runs ≤ −35 dBFS?
 ## 18. Implementation plan for §16 (overrides) and §17 (per-setup chain data, BUG-079)
 
@@ -2166,74 +2134,68 @@ Status: ready to build after the dress rehearsal is green. Docs only. Owner ques
 | Lane | File (new / changed) | Content |
 |---|---|---|
 | E | `src/contracts/overrides.js` (new) | `OVERRIDE_RULES` registry `{ code: { kind: 'disable' \| 'raise-to', bound?, excludedByDefault } }`, `Override` typedef, `validateOverrideGrant()` |
-| E | `src/contracts/output-profile.js` (new) | `OutputProfile` typedef; `signedPayload(record)` canonical bytes `{ outputKey, gainsByOut, chainReferenceSha, attestationPath, cap, version, approvedAt }`; `validateOutputProfile()`; T7 path pattern |
-| E | `src/engine/io/webauthn.js` (new) | `register({ platformOnly, uv: 'required', attestation: 'direct' })` + attestation/AAGUID verification; `assert({ challenge })`; `verifySignature(publicKey, payload, sig)` (WebCrypto ES256) |
-| E | `src/engine/io/adapter.js` (governor) | `#overrides` private registry; `grantOverride(code, params, assertion)`, `endOverride(code)`, `endAll()`, `activeOverrides()`; only while silent; refused with `?agent=1`; every check consults it and reports `overridden`; `#profiles`: `loadOutputProfile(record)` (verify signature at load and every arm, T1; version ≥ highest seen, T6; outputKey + chainReferenceSha binding, T3), replaces `STRICT_POLICY.chainReference*` / `chainAttestationUrl`; T4 session check after the ladder (X = 6 / 3 dB) |
+| E | `src/contracts/output-profile.js` (new) | `OutputProfile` typedef; `approvedFields(record)` canonical form `{ outputKey, gainsByOut, chainReferenceSha, attestationPath, cap, version, approvedAt }`; `validateOutputProfile()`; T7 path pattern |
+| E | `src/engine/io/adapter.js` (governor) | `#overrides` private registry; `grantOverride(code, params)`, `endOverride(code)`, `endAll()`, `activeOverrides()`; only while silent; refused with `?agent=1`; every check consults it and reports `overridden`; `#profiles`: `loadOutputProfile(record)` (approved values unchanged at load and every arm; version ≥ highest seen, T6; outputKey + chainReferenceSha binding, T3), replaces `STRICT_POLICY.chainReference*` / `chainAttestationUrl`; T4 session check after the ladder (X = 6 / 3 dB) |
 | E | `src/engine/index.js` | export the above; events `override-granted/-ended`, `allowed-under-override`, `profile-void` |
 | D | `src/design/client.js` | attach `overrides` (from the engine) to `DesignResult` |
-| U | `src/store/db.js`, `src/store/export-filters.js` | settings keys `output:<outputKey>` (signed record, never exported/imported), `output-version:<outputKey>`; `overrides` into `meta.json` + README line; session export keeps override *history* only |
-| U | `src/ui/components/override-*.js`, `src/ui/components/output-profiles.js`, `src/styles` | grant dialog (one button + touch, H4 default), "override all for this session", global indication (frame, strip, banner, title, badges), "Override…" next to each refusal, End controls; safety panel "Output profiles" with approval dialog (T5 derivation + watts) — ux-spec §5.7 |
+| U | `src/store/db.js`, `src/store/export-filters.js` | settings keys `output:<outputKey>` (approved record, never exported/imported), `output-version:<outputKey>`; `overrides` into `meta.json` + README line; session export keeps override *history* only |
+| U | `src/ui/components/override-*.js`, `src/ui/components/output-profiles.js`, `src/styles` | grant dialog (one button "I understand and accept the risk"), "override all for this session", global indication (frame, strip, banner, title, badges), "Override…" next to each refusal, End controls; safety panel "Output profiles" with approval dialog (T5 derivation + watts) — ux-spec §5.7 |
 | Q | `tests/unit/engine/overrides.test.js`, `…/output-profile.test.js`, `tests/e2e/override_flow.py`, static checks in `tests/run.js` | below |
 
 ### 18.2 Tasks, order, blockers
 | # | Task | Lane | Depends on | Blocked by owner question? → default |
 |---|---|---|---|---|
-| T0 | **Spike:** WebAuthn platform attestation in Chrome on macOS (direct attestation, AAGUID available?) and whether CDP virtual authenticators can be told apart | E + Q | — | gates the barrier strength; if not feasible → owner is told (§16.1 H2), build continues with UV-only |
 | T1 | Contracts `overrides.js`, `output-profile.js` + golden fixtures | E | — | no |
-| T2 | `webauthn.js` | E | T0 | §16.5 H4 (button vs key press) affects UI only |
-| T3 | Governor override registry + per-rule hooks (disable / raise-to, bounds) | E | T1, T2 | §16.5 exclusions + Q1–Q15 → **default: all proposed exclusions excluded; bounds per AD (cap ≤ SAFE-2 L_max, HP-off ≤ −50, device override ⇒ gain unknown ⇒ ≤ −50); dangerous overrides expire per program (Q15)** |
-| T4 | Governor output profiles (T1/T3/T6/T7 checks, unknown ⇒ SG-6 / −50, T4 session check) replacing the code constants behind a flag | E | T1, T2 | §17.4-1 → **default: lower gain = loosening ⇒ fresh ladder + T4**; §17.4-3 → **default: agent runs ≤ −35** |
+| T3 | Governor override registry + per-rule hooks (disable / raise-to, bounds) | E | T1 | §16.5 exclusions + Q1–Q14 → **default: all proposed exclusions excluded; bounds per AD (cap ≤ SAFE-2 L_max, HP-off ≤ −50, device override ⇒ gain unknown ⇒ ≤ −50); overrides last the session (D-064)** |
+| T4 | Governor output profiles (T1/T3/T6/T7 checks, unknown ⇒ SG-6 / −50, T4 session check) replacing the code constants behind a flag | E | T1 | §17.4-1 → **default: lower gain = loosening ⇒ fresh ladder + T4**; §17.4-3 → **default: agent runs ≤ −35** |
 | T5 | Recording: overrides in all results, meta, logs | E, D, U | T3 | no |
-| T6 | UI override dialog + indication + Override… placements | U | T3 | H4 → default one button + touch |
+| T6 | UI override dialog + indication + Override… placements | U | T3 | no |
 | T7 | UI output-profile approval (derivation + watts) | U | T4 | §17.4-2 → **default: computed from the chain check where possible, else typed with shown derivation** |
 | T8 | QE tests + static checks | Q | T3–T7 | no |
-| T9 | **Migration at an owner session:** she approves today's values as her output profile (Touch ID); flag on; delete `STRICT_POLICY.chainReference*` / `chainAttestationUrl` from code | E + owner | T4, T7, D-057 reference | owner presence |
+| T9 | **Migration at an owner session:** she approves today's values as her output profile (the plain approval dialog); flag on; delete `STRICT_POLICY.chainReference*` / `chainAttestationUrl` from code | E + owner | T4, T7, D-057 reference | owner presence |
 
-**T0 result (desk research, 2026-12-24) — status: UNVERIFIED** (from memory of the research agent; no web access was
-available in that run; confirm against the sources before relying on it):
-- Chrome's own Touch ID ("Chrome profile") credentials: `packed` **self-attestation** (no x5c), AAGUID
-  `adce0002-35bc-c60a-648b-0b25f1f05503` ("Chrome on Mac") — no vendor root, proves no hardware. Google Password Manager
-  passkeys: `none`, AAGUID `ea9b8d66-4d01-1d21-3ce4-b6b48cb575d4`. iCloud Keychain via the macOS provider: `none`, AAGUID
-  zero or `fbfc3007-154e-4ecc-8c0b-6e020557d7bd`; the `apple` format with an Apple root only for managed devices.
-- CDP virtual authenticator: `packed` with a fixed Chromium test batch certificate and test AAGUID
-  `01020304-0506-0708-0102-030405060708` (CTAP2); AAGUID/certificate apparently **not** selectable via CDP options;
-  `isUserVerified: true` + `automaticPresenceSimulation` passes UV silently.
-- **Conclusion:** a default CDP authenticator is distinguishable by AAGUID / test certificate, but real Touch ID offers **no
-  hardware-rooted attestation to require**, so the check is a hint against casual automation, **not** a security boundary
-  (W3C WebAuthn §6.5, §13.4; matches AD §80 H3). Design consequence: require a platform credential whose AAGUID is a known
-  platform value and refuse the Chromium test AAGUID/certificate; state honestly that this stops accidents and default
-  automation only.
-- Sources to confirm: Chromium `device/fido/mac/make_credential_operation.mm`, `device/fido/mac/util.mm`,
-  `device/fido/virtual_fido_device.cc`, `device/fido/virtual_ctap2_device.cc`, `device/fido/enclave/`;
-  https://chromedevtools.github.io/devtools-protocol/tot/WebAuthn/ ;
-  https://github.com/passkeydeveloper/passkey-authenticator-aaguids ; W3C WebAuthn Level 3 §6.5 / §13.4; Apple
-  "Supporting passkeys" developer docs.
-
-Build order: T0 → (T1 ∥ T0) → T2 → T3 → T4 → T5 → T6 ∥ T7 → T8 → T9. One worker-engine lane (T1–T5, all in
+Build order: T1 → T3 → T4 → T5 → T6 ∥ T7 → T8 → T9. One worker-engine lane (T1–T5, all in
 `src/contracts` + `src/engine`), worker-ui after the APIs (T6/T7, store part of T5), QE alongside.
 
 ### 18.4 Kickoff after S2 — ready task list for D-064 (overrides)
 §17 (per-setup profiles) follows after D-064; the tasks below are D-064 only. Defaults for open owner questions as in
-§18.2. Each task is done when its acceptance tests (in brackets) pass in `tests/run.js unit sim` and the AD has reviewed
+§18.2. Each task is done when its acceptance tests (in brackets) pass in `tests/run.js unit sim` on a clean detached checkout
+of a named commit hash (test-plan §1.0) and the AD has reviewed
 the safety-touching ones.
 
 | Order | Who | Task | Acceptance |
 |---|---|---|---|
-| 1 | QE (web access) | confirm the T0 sources (Chromium `device/fido/mac/*`, `virtual_*device.cc`, CDP WebAuthn domain, AAGUID list) — note in §18 T0 | T0 marked verified / corrected |
-| 2 | worker-engine | `src/contracts/overrides.js`: `OVERRIDE_RULES` from the §16.2 inventory incl. `black-box-cap` (BB-1, raise-to ≤ −20 unless the cap is overridden too); `excludedByDefault: true` for the §16.5 proposed exclusions; bounds per §18.2 defaults; `validateOverrideGrant` + golden | contracts unit tests; every refusal code in the engine maps to a rule or an explicit "not overridable" entry (static) |
-| 3 | worker-engine | `src/engine/io/webauthn.js`: register (platform, UV required, attestation direct), refuse the Chromium test AAGUID/cert, assert with a challenge `{ rule, nonce }`, verify ES256 | register refuses a CDP-default credential (unit with a fixture); assertion with a wrong rule/nonce refused |
-| 4 | worker-engine | governor `#overrides` + `grantOverride/endOverride/endAll/activeOverrides`; only while silent; `?agent=1` refuses; every check consults it and reports `overridden`; Q15 expiry per program for dangerous rules; events `override-granted/-ended`, `allowed-under-override` | §18.3 override list (forged/stale assertion, while playing, agent session, bounds, expiry, End always works) |
-| 5 | worker-engine + worker-design | recording: `overrides` in measurement `analysis`, ladder results, live/preview runs; `DesignResult.overrides` | each result type carries the active overrides (unit) |
-| 6 | worker-ui | store: `overrides` + README line in `meta.json` / export; session export keeps history only | export/meta unit tests; import never restores an active override |
-| 7 | worker-ui | UI per ux-spec §5.7: "Override…" next to each refusal (only while silent), the one-dialog + touch grant, "override all for this session", the global indication (frame, strip, banner, title, badges), End controls | e2e in sim with a stubbed authenticator: grant → indication visible → End → gone; no Override… while playing |
-| 8 | QE | static checks (no other write path to the registry; no grant without assertion; agent flag in every harness URL) + e2e | `tests/run.js static`, e2e green |
+| 1 | worker-engine | `src/contracts/overrides.js`: `OVERRIDE_RULES` from the §16.2 inventory incl. `black-box-cap` (BB-1, raise-to ≤ −20 unless the cap is overridden too); `excludedByDefault: true` for the §16.5 proposed exclusions; bounds per §18.2 defaults; `validateOverrideGrant` + golden | contracts unit tests; every refusal code in the engine maps to a rule or an explicit "not overridable" entry (static) |
+| 2 | worker-engine | governor `#overrides` + `grantOverride/endOverride/endAll/activeOverrides`; only while silent; `?agent=1` refuses; every check consults it and reports `overridden`; overrides last the session (D-064); events `override-granted/-ended`, `allowed-under-override` | §18.3 override list (while playing, agent session, bounds, End always works) |
+| 3 | worker-engine + worker-design | recording: `overrides` in measurement `analysis`, ladder results, live/preview runs; `DesignResult.overrides` | each result type carries the active overrides (unit) |
+| 4 | worker-ui | store: `overrides` + README line in `meta.json` / export; session export keeps history only | export/meta unit tests; import never restores an active override |
+| 5 | worker-ui | UI per ux-spec §5.7: "Override…" next to each refusal (only while silent), the one-dialog grant ("I understand and accept the risk"), "override all for this session", the global indication (frame, strip, banner, title, badges), End controls | e2e in sim (owner-role test session, not `?agent=1`): grant → indication visible → End → gone; no Override… while playing |
+| 6 | QE | static checks (no other write path to the registry; no grant call outside the dialog handler; agent flag in every harness URL) + e2e | `tests/run.js static`, e2e green |
+
+### 18.5 Freeze exception: the first two overrides only (`level-cap`, `black-box-cap`) — lane/override
+Owner: "I explicitly asked for an override option. Can I override the −35 dBFS? Or the −20?" Everything else in §16 stays
+paused. Minimal slice:
+- **Contracts (worker-engine):** `OVERRIDE_RULES` with exactly two entries — `level-cap` (raise-to, value ≤ 0 dBFS; still
+  bounded by SAFE-2's L_max where confirmed power data exists) and `black-box-cap` (raise-to ≤ the active level cap, or
+  further only together with `level-cap`).
+- **Governor (worker-engine):** `#overrides` private registry, `grantOverride(code, { value })`, `endOverride`,
+  `endAll`, `activeOverrides()`; granted only while silent; refused with `?agent=1`; lasts the session (ends on reload,
+  session or device change, `close()`, End); the cap checks read the overridden value; ramp, ladder, watchdog, gate and
+  chain attestation unchanged; events `override-granted/-ended`; `analysis.overrides` on measurements and ladder results.
+- **Human barrier:** the grant dialog ("I understand and accept the risk", plain-words risk incl. the watts where known).
+  The agent barrier is `?agent=1` + the CLAUDE.md rule + a QE static check (no grant call outside the dialog handler).
+- **UI (worker-ui):** "Override…" on the two refusals (only while silent), a target-level field, the conspicuous indication
+  while active (frame, banner "Safety override active: level cap raised to −12 dBFS · End", window-title prefix,
+  output-band badge), End always one click; results and exports show "made under override".
+- **Tests:** grant refused while playing / with `?agent=1`; raise-to honoured and bounded (SAFE-2, ≤ 0 dBFS, black-box ≤
+  level cap unless both); ends on reload/device change; End works while playing; results carry `overrides`.
 
 ### 18.3 Test list (minimum)
-- Overrides: grant refused without/with stale/foreign assertion; refused while playing; refused with `?agent=1`; no write
+- Overrides: grant refused while playing; refused with `?agent=1`; no write
   path besides `grantOverride` (static); each rule's `disable`/`raise-to` honoured within its bound; excluded rules can't
-  be granted; override ends on reload/session/device/close; "override all" grants all overridable only; Q15 expiry per
-  program; every result/meta/log carries `overrides`; End always works, also while playing.
-- Profiles: unsigned/edited/foreign-outputKey/lower-version record ⇒ void; signature re-verified at every arm; unknown
+  be granted; override ends on reload/session/device/close; "override all" grants all overridable only; every
+  result/meta/log carries `overrides`; End always works, also while playing.
+- Profiles: unapproved/edited/foreign-outputKey/lower-version record ⇒ void; approved values re-checked at every arm; unknown
   output ⇒ confirmed-power driver refused, others start ≤ −50; T4: implied lower bound > record + X ⇒ void for the session;
   GO gain > record ⇒ NO-GO; attestation path absolute ⇒ refused; agents can't create/approve (static); the code constants
   are gone after T9 (static).
@@ -2298,7 +2260,7 @@ device; the sim's and the mock adapter's default labels name it and her interfac
 - **DP-5:** label **and** channel count must both match; both are owner-authored.
 - **Relation to D-058** ("no file changes the strict policy"): this is a narrow, orchestrator-recorded exception — the file
   can only lift "no device" to the listed devices, and the device list today is code that agents could edit just the same;
-  §17's signed per-output profiles replace the file later (then without any file). [Orchestrator to record.]
+  §17's approved per-output profiles replace the file later (then without any file). [Orchestrator to record.]
 - **Sim and mock:** neutral labels ("Sim output (16 ch)", "Mock interface", "Mock loopback"); the sim policy used in tests
   allows the sim's own label via a test fixture, never via the shipped policy. The rig values move to the QE's private
   deny-list (§19.1).
