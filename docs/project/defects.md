@@ -1872,6 +1872,8 @@ Critical and high defects block DoD.
 
 **Update (team lead):** not reproduced in 2 runs; likely the same long tasks as BUG-116 (a late-registered capture); confirmed once the harness logs the gap reason.
 
+**Cause found (worker-live, judged by the AE; via team-lead):** the gap reason string is 'capture overlap': Chrome re-ran `process()` for a quantum under audio-thread load, and the re-delivered copy had different samples, so the replay de-dup (E-17a) stopped the ladder. This supersedes the 'registered late' suspect above. It is not loopback-only: on a real input the copy may differ too, so it is a live risk of a spurious stop (not a safety risk; it fails closed). **Fix (worker-engine, in its one change set):** the ladder drops the second copy and continues; measurements keep stopping (E-93 later). worker-live's loopback replay (`d684a85`) is held, so the gate keeps exercising the live case.
+
 ## BUG-116: In the loopback S2 run, position P1 was stopped by gate-heartbeat-missed; the sim runs show main-thread tasks of 232 and 237 ms at the measurement start (BUG-095 class) (2026-12-25)
 
 **Severity:** high (a measurement is stopped by the heartbeat watchdog in the sim at load 8 to 11; gate before the next owner build; same class as BUG-095)
