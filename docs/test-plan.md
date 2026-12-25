@@ -39,6 +39,8 @@ Every failing test is named in the runner's summary (`failing tests:` with `file
 
 **Touched-test set for engine files** (worker-live and team lead, 2026-12-25; main CI went red on run 51811958507): a new or moved file under `src/engine` adds `tests/unit/engine/rpc.test.js` to the touched-test set, because it imports every `src/engine` and `src/contracts` module in Node. The case: `loopback-noise-worklet.js` had a top-level `AudioWorkletProcessor`, which does not exist in Node, and broke that import; the fix is on `lane/loopback` `3938e94`. A worklet file must register its processor only inside the worklet scope.
 
+**The owner-build gate also runs in GitHub CI** (worker-live, 2026-12-25): `gh workflow run gate.yml -f app=<commit> [-f harness=<ref>]` runs loopback, sim and layout in parallel on the runner (headless Chromium, the neutral topology fixture `tests/fixtures/rew-reference-topology.json`, never the private one); logs and screenshots are run artefacts; a SKIP fails the job. `gate.yml` lands with `lane/ci-gate` `89a3262`.
+
 ### 1.1 Pyodide feasibility (decision of this plan)
 
 - **Pyodide in Node (npm package `pyodide`) is rejected.** It needs `npm install` (we have no npm workflow) and downloads

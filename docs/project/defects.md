@@ -1914,3 +1914,18 @@ Critical and high defects block DoD.
 **Description:** the screenshots of a run with `E2E_TOPOLOGY` go into the same `E2E_HASH` folder as the owner-topology run and overwrite its files.
 
 **Expected:** the screenshots get a topology suffix, so no run overwrites another run's evidence (the team lead's screenshot check of the owner build depends on them).
+
+## BUG-120: Ladder: after the first channel's early-stop hold, the next channel's ramp does not rise on the WebAudio path (2026-12-25)
+
+**Severity:** high (likely the "second speaker" live bug: the level search stops working on the second speaker; gate before the next owner build)
+**Status:** open
+**Found in:** the loopback (real WebAudio path) ladder, main `c193645` (CI gate run 51823638788 plus 3 local runs; dump `/tmp/worker-live/ladder-loop.json`); suspect: the HOLD-1 hold state (`webaudio-chunk.js` `applyHold` / `pb.holdAt`)
+**Affects:** US-001, US-005 (the ladder over all speakers); README "Status" (the known second-speaker problem)
+**Found by:** worker-live (via team-lead)
+**Owner:** worker-engine (in its one change set)
+
+**Description:** the first channel (Tops L in the fixture topology) early-stops at -50 dBFS (margin 33.7 dB) and is confirmed. The second channel (Tops R) starts 2.3 dB below L at -50 (in-band -53.0), yet at the -35 top its coherent level at the mic is still about -53 dBFS (margin 31.3 dB), so the verdict is 'chain-too-quiet' ("the level rise could not be checked even once", slopePassed null). The room is not the cause: a probe puts the per-channel levels within 3 dB. The sim cannot show it, because there R early-stops too. Hypothesis: the HOLD-1 hold state (`applyHold` / `pb.holdAt` in `webaudio-chunk.js`) carries into the next program's envelope, so the second channel's ramp never rises on the real WebAudio path.
+
+**Expected:** the second and every later channel's ramp rises like the first one's; each channel's program starts with a clean envelope.
+
+**Tests:** a loopback ladder over at least two channels where the first early-stops (the case above) and the second reaches its own stop or the top with a checked slope; a unit test of the envelope reset between programs in the chunk player; the gate's S1 run on the fixed hash.
