@@ -64,13 +64,9 @@ class FromTakes(unittest.TestCase):
         cls.source = src
         cls.ms, cls.topo, cls.cal = d["measurements"], d["topology"], d.get("micCal")
         cls.params = d.get("params") or {}               # resolveParams() output per preset, if the rehearsal dumps it
-        cls.ok = [m for m in cls.ms if m.get("status", "ok") == "ok"
-                  and (m.get("analysis") or {}).get("verification") != "unverified"]
-        # a dump with ONLY unverified takes (e.g. E-26b unreliable under the stimulus HP): design them via the user's
-        # "use anyway" (D-047 measurementOverrides), as the SPA would after that choice, and expect the warning
-        cls.use_anyway = not cls.ok
-        if cls.use_anyway:
-            cls.ok = [m for m in cls.ms if m.get("status", "ok") == "ok"]
+        # the basic flow (owner, feature freeze 2026-12-25): the design runs on VERIFIED takes, without "use anyway".
+        # Since the E-26b fix (2c29889) the rehearsal takes are verified; an unverified one is a regression (worker-engine)
+        cls.ok = [m for m in cls.ms if m.get("status", "ok") == "ok"]
 
     def design(self, preset):
         if preset in self.params:                        # the SPA's own resolveParams() output: exactly its request
@@ -82,9 +78,14 @@ class FromTakes(unittest.TestCase):
                 p["micCalId"] = self.cal["id"]
             else:
                 p["allowUncalibrated"] = True
-        if self.use_anyway:
-            p["measurementOverrides"] = {m["id"]: {"useUnverified": True} for m in self.ok}
         return ed.design(self.ms, p, self.cal, internal=True)
+
+    def test_takes_are_verified(self):
+        """The design inputs of the basic flow are verified takes (no "use anyway" needed); 'unverified' here means the
+        E-26b slip check regressed (a worker-engine defect), not a design question."""
+        bad = [(m["positionId"], (m.get("analysis") or {}).get("verification")) for m in self.ok
+               if (m.get("analysis") or {}).get("verification") != "verified"]
+        self.assertEqual(bad, [], "unverified design takes in the rehearsal dump (E-26b regression?)")
 
     def test_presets(self):
         for preset in ("dj", "dj-lowlatency", "live"):
@@ -125,8 +126,8 @@ class FromTakes(unittest.TestCase):
                 for w in r["warnings"]:                                                                    # 7
                     self.assertIsNone(BAD.search(w), w)
                     self.assertFalse(w.startswith(("alignment-band-empty", "cut-only-trim-excessive")), w)
-                if self.use_anyway:
-                    self.assertTrue(any(w.startswith("design-uses-unverified-take") for w in r["warnings"]))
+                self.assertFalse(any(w.startswith(("design-uses-unverified-take", "unverified-takes-excluded"))
+                                     for w in r["warnings"]), preset)
                 n = len(r["positions"])                                                                    # 8
                 codes = {w.split(":")[0] for w in r["warnings"]}
                 self.assertEqual("few-positions" in codes, n < 3)

@@ -116,8 +116,6 @@ class ExportChain(unittest.TestCase):
     def chain(self, case, preset, layout):
         f = self.src
         p, session = getattr(self, case)(preset)
-        if f.use_anyway:
-            p["measurementOverrides"] = {m["id"]: {"useUnverified": True} for m in f.ok}
         p["measurementIds"] = [m["id"] for m in f.ok]
         js, arrays, r = wire_design(f.ms, p, f.cal)
         self.assertTrue(r["checks"]["cutOnlyPass"], (case, preset))
