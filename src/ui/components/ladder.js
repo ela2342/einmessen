@@ -10,7 +10,7 @@ import { useLoudness } from './loudness.js';   // D-063
 import { ladderTargetLabel } from '../state/loudness.js';
 import { num, hhmm, clock } from '../format.js';
 import { chClass } from '../state/selectors.js';
-import { ladderVerdictText, referenceResetText, ladderWarningText, ladderDriverNotes, DRIVER_NOTE_CODES, ladderLimitedText, ladderStopText, ladderOuts, LADDER_NONE_CHOSEN, LADDER_FOR_TIP, ladderReplacesText } from '../services/ladder.js';
+import { ladderStopShort, ladderVerdictText, referenceResetText, ladderWarningText, ladderDriverNotes, DRIVER_NOTE_CODES, ladderLimitedText, ladderStopText, ladderOuts, LADDER_NONE_CHOSEN, LADDER_FOR_TIP, ladderReplacesText } from '../services/ladder.js';
 
 /** Ladder validity for the current setup (async engine check), re-evaluated when anything it depends on changes. */
 export function useLadderStatus() {
@@ -129,14 +129,14 @@ export function LadderBlock({ compact = false } = {}) {
           <span role="cell" class="lg-end small">${(() => {
             const v = ladderVerdictText(lad.result?.channels?.[c.out]);   // E-70c: the full chip is in the result list below
             return v ? html`<span class=${v.ok ? 'ok' : 'err'}>${v.ok ? '✓' : '✕'}</span>`
-              : r.status === 'ok' ? html`<span class="ok">✓ ok</span>` : r.status === 'failed' ? html`<span class="err">✕ ${lad.error?.code || 'stopped'}</span>` : '';
+              : r.status === 'ok' ? html`<span class="ok">✓ ok</span>` : r.status === 'failed' ? html`<span class="err" data-tip="term.level-ladder" data-tip-value=${lad.error?.text || undefined} tabindex="0" data-testid=${`ladder-row-stop-${c.out}`}>✕ ${ladderStopShort(lad.error?.code)}</span>` : '';
           })()}</span>
         </div>`;
       })}
       ${lad.joint ? html`<div class="lg-row lg-joint" role="row" data-testid="ladder-row-joint" data-status=${lad.joint.status}>
         <span role="rowheader" class="small" data-tip="term.level-ladder" tabindex="0" data-tip-value="All drivers together at the top level: checks the sum in the room.">All together</span>
         <span role="cell" class=${`lg-cell lg-joint-cell num${lad.joint.status === 'running' ? ' now' : lad.joint.status === 'ok' ? ' done' : ''}`}>${lad.joint.status === 'running' && rp && (rp.out === null || rp.out === undefined) ? html`${rp.phase === 'ramp' ? '↗ ' : ''}${num(rp.levelDbfs, 0)} → mic ${num(rp.micDbfs, 1)}` : lad.joint.status === 'ok' ? '✓' : ''}</span>
-        <span role="cell" class="lg-end small">${lad.joint.status === 'ok' ? html`<span class="ok">✓ ok</span>` : lad.joint.status === 'failed' ? html`<span class="err">✕ ${lad.error?.code || 'stopped'}</span>` : ''}</span>
+        <span role="cell" class="lg-end small">${lad.joint.status === 'ok' ? html`<span class="ok">✓ ok</span>` : lad.joint.status === 'failed' ? html`<span class="err" data-tip="term.level-ladder" data-tip-value=${lad.error?.text || undefined} tabindex="0" data-testid="ladder-row-stop-joint">✕ ${ladderStopShort(lad.error?.code)}</span>` : ''}</span>
       </div>` : null}
     </div>`; })() : null}
     ${lad.phase === 'running' && lad.micCheck && !(lad.result && (lad.result.warnings.includes('mic-implausibly-quiet') || lad.result.warnings.includes('mic-reads-low'))) ? html`<div class="small warn-text" role="status" data-testid="ladder-mic-check">${ladderWarningText('mic-implausibly-quiet', [], { ...lad.micCheck, micLabel: micName })}</div>` : null}

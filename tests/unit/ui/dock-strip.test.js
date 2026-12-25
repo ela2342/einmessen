@@ -27,3 +27,14 @@ test('BUG-100: the strip SPL column fits its content (the switches are never cli
   assert.match(css, /\.dock\.strip\s*\{\s*grid-template-columns:\s*max-content minmax\(0, 1fr\);/);
   assert.match(css, /\.dock\.strip \.spl-choices\s*\{[^}]*flex-direction:\s*column/);
 });
+
+test('team-lead/AD (heartbeat trips under load): live events are coalesced into one flush per animation frame; the stale note keys on any event', () => {
+  const i = src.indexOf('const sub = subscribeLive(services.audio.adapter, (x) => {');
+  assert.ok(i > 0);
+  const cb = src.slice(i, src.indexOf('},', i));
+  assert.match(cb, /pending = x; lastAt = Date\.now\(\);/, 'every event records its receipt time');
+  assert.match(cb, /if \(!scheduled\) scheduled = raf\(flush\);/, 'and schedules at most one flush');
+  assert.doesNotMatch(cb, /liveMeterListeners|liveSlmListeners|setLive\(/, 'no listener call or render per event');
+  assert.match(src, /setLive\(\{ \.\.\.x, at: lastAt \}\)/);
+  assert.match(src, /const staleS = open && live && Number\.isFinite\(live\.at\)/, 'the stale note follows the pipeline, not the chosen figure (UX v1.177: Z-wide warm-up is not a dead feed)');
+});
