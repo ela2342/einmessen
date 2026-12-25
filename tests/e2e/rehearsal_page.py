@@ -67,6 +67,39 @@ def assert_sim(page):
 ENABLED = "(t) => { const e = document.querySelector('[data-testid=' + t + ']'); return e && !e.disabled && e.getAttribute('aria-disabled') !== 'true'; }"
 CTX = "(await import('/src/ui/context.js'))"
 
+# AD (2026-12-25): "long-task max < 200 ms" doesn't prove "no heartbeat gap ≥ 200 ms" (back-to-back tasks, GC, rendering).
+# Record the gate heartbeat SENDS themselves (the WebAudio adapter posts { type: 'heartbeat' } to the gate worklet every
+# 50 ms): every postMessage of that type gets a performance.now() stamp. Real WebAudio path only (loopback / live).
+HEARTBEAT_INIT = """(() => { window.__qeBeat = []; const P = MessagePort.prototype, orig = P.postMessage;
+  P.postMessage = function (msg, ...rest) { if (msg && msg.type === 'heartbeat') window.__qeBeat.push(performance.now()); return orig.call(this, msg, ...rest); }; })();"""
+HB_FAIL_MS, HB_WARN_P99_MS = 200, 120
+
+
+def heartbeat_report(page, label):
+    """Heartbeat send gaps while a programme plays → FAIL any gap ≥ 200 ms, WARN p99 ≥ 120 ms; INFO for the whole session."""
+    beats = page.evaluate("() => window.__qeBeat || []"); pl = page.evaluate("() => window.__qePlay || []")
+    if len(beats) < 3:
+        print(f"INFO  heartbeat ({label}): {len(beats)} sends recorded (no WebAudio gate on this path)"); return None
+    spans, start = [], None
+    for t, k in pl + [[beats[-1] + 1, None]]:
+        if k and start is None:
+            start = t
+        elif not k and start is not None:
+            spans.append((start, t)); start = None
+    gaps_all = [b - a for a, b in zip(beats, beats[1:])]
+    gaps_play = [b - a for a, b in zip(beats, beats[1:]) if any(s0 <= a and b <= s1 for s0, s1 in spans)]
+    def q(xs, p):
+        xs = sorted(xs); return round(xs[min(len(xs) - 1, int(p * len(xs)))], 1) if xs else 0.0
+    rep = {"sends": len(beats), "playGaps": len(gaps_play), "playMax": round(max(gaps_play), 1) if gaps_play else 0.0,
+           "playP99": q(gaps_play, 0.99), "allMax": round(max(gaps_all), 1), "allP99": q(gaps_all, 0.99)}
+    print(f"INFO  heartbeat send gaps ({label}): {json.dumps(rep)}")
+    check(f"heartbeat ({label}): no send gap ≥ {HB_FAIL_MS} ms while a programme plays (the gate's 200 ms dead-man)",
+          rep["playMax"] < HB_FAIL_MS, json.dumps(rep))
+    if rep["playP99"] >= HB_WARN_P99_MS:
+        print(f"WARN  heartbeat ({label}): p99 send gap {rep['playP99']} ms ≥ {HB_WARN_P99_MS} ms while playing — little margin to the 200 ms trip")
+    return rep
+
+
 # loopback diagnostics: record every AudioContext and sample its clock against wall time once a second (does the render
 # clock under sinkId 'none' run slow? then a wall-clock backstop fires before an audio-time end)
 CLOCK_INIT = """(() => { const AC = window.AudioContext; if (!AC) return; window.__qeCtx = []; window.__qeClock = [];
@@ -379,6 +412,7 @@ def main():
         ctx.add_init_script(LONGTASK_INIT)
         if AUDIO == "loopback":
             ctx.add_init_script(CLOCK_INIT)
+            ctx.add_init_script(HEARTBEAT_INIT)
         page = ctx.new_page()
         errors = []
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
@@ -413,6 +447,7 @@ def main():
             G.hero(page, "einmessen-dashboard")
             print(f"INFO  screenshots: {G.screens_dir()}")
         long_report(page, "S1", dump=os.environ.get("E2E_LONGTASK_DUMP"))
+        heartbeat_report(page, "S1")
         print("INFO  ladder rows:", json.dumps(rows))
         if AUDIO == "loopback":
             print("INFO  AudioContext clock vs wall time (ratio 1.0 = real time):", json.dumps(clock_report(page)))
