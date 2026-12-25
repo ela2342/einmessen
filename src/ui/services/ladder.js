@@ -123,8 +123,20 @@ export function ladderAbortText(fail, nameOf = (o) => `output ${o + 1}`, { lastL
       text = '✕ Stopped: the input hears no room at all (digital loopback or dead input?). Choose the measurement mic as input, then repeat.'; break;
     case 'ladder-stale':
       text = '✕ Stopped: the audio session changed during the ladder. Repeat it.'; break;
-    case 'aborted':
-      text = '✕ Level ladder stopped. Nothing else plays; repeat it when ready.'; break;
+    case 'aborted': {   // ux-spec v1.181 (BUG-129): the engine names the source; one line per source, else the plain stop
+      const m = String(fail.message || '');
+      const ctxState = /audio context (\w+)/.exec(m);
+      text = ctxState ? `✕ Level ladder stopped: the browser stopped einmessen's audio (the audio context is ${ctxState[1]}). Nothing else plays. Reopen audio, then repeat the level ladder.`
+        : /tab hidden/.test(m) ? "✕ Level ladder stopped: einmessen's tab was hidden (another tab or window in front), and einmessen stops all sound while it's hidden. Nothing else plays. Come back to this tab, then repeat the level ladder."
+        : /output device lost/.test(m) ? '✕ Level ladder stopped: the audio output device disappeared (unplugged, switched off or changed by the system). Nothing else plays. Reconnect it, reopen audio, then repeat the level ladder.'
+        : '✕ Level ladder stopped. Nothing else plays; repeat it when ready.';
+      break;
+    }
+    case 'programme-input-lost': {   // ux-spec v1.181 (BUG-129): only with a programme input open during a ladder
+      const ended = /ended/.test(String(fail.message || ''));
+      text = `✕ Level ladder stopped: the programme input (the music feed einmessen listens to) ${ended ? 'ended' : 'disappeared'}. Nothing else plays. Reconnect it, or close it in Setup, then repeat the level ladder.`;
+      break;
+    }
     case 'driver-limit-unknown-gain': case 'driver-limit-below-floor': case 'level-above-driver-limit':   // SAFE-2 (architecture §3.1, ux-spec §5.6)
       text = driverLimitText(fail.code, { driver, limitDbfs: Number.isFinite(fail.limitDbfs) ? fail.limitDbfs : Number.isFinite(fail.details?.limitDbfs) ? fail.details.limitDbfs : null, levelDbfs: lv, out: Number.isInteger(out) ? out : null }); break;
     default:
@@ -563,6 +575,7 @@ export function ladderStopShort(code) {
 
 /** Per-driver result chip per verdict (ux-spec v1.47 §5.6). */
 export const LADDER_VERDICT_SHORT = {
+  'programme-input-lost': 'input lost',   // ux-spec v1.181 (the aborted sources keep 'stopped')
   'chain-too-quiet': 'too quiet', 'ladder-no-signal': 'no sound', 'sudden-onset': 'came on abruptly', 'unexpected-speaker': 'wrong speaker?',
   'noisy-room': 'room too noisy', 'chain-gain-changed': 'louder than reference', 'ladder-nonlinear': 'not in step', 'ladder-peak': 'peak too high',
   'ladder-loud': 'louder than expected', 'watchdog-tripped': 'stopped by watchdog',

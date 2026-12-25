@@ -78,3 +78,17 @@ test('ux-spec v1.180 (BUG-129): output-peak-tripped reads as einmessen\'s fault,
   assert.equal(measurementCodeText('output-peak-tripped', { peakDbfs: -18, allowedDbfs: -21.5 }), "einmessen's own output peaked higher than this run was checked for (−18.0 dBFS, allowed −21.5 dBFS): a fault in einmessen, not in your chain. Keep the session file and report it; do the before-any-sound checklist again before measuring.");
   assert.doesNotMatch(measurementCodeText('output-peak-tripped'), /\(/);
 });
+
+test('ux-spec v1.181 (BUG-129): the aborted sources and programme-input-lost read in plain words; chips stopped / input lost', async () => {
+  const { ladderAbortText } = await import('../../../src/ui/services/ladder.js');
+  const T = (code, message) => ladderAbortText({ code, channel: 0, message }, () => 'Tops L').text;
+  assert.equal(T('aborted', 'audio context suspended'), "✕ Level ladder stopped: the browser stopped einmessen's audio (the audio context is suspended). Nothing else plays. Reopen audio, then repeat the level ladder.");
+  assert.match(T('aborted', 'tab hidden'), /^✕ Level ladder stopped: einmessen's tab was hidden/);
+  assert.match(T('aborted', 'output device lost'), /^✕ Level ladder stopped: the audio output device disappeared/);
+  assert.equal(T('aborted', 'stopped by the user'), '✕ Level ladder stopped. Nothing else plays; repeat it when ready.', 'your own stop: unchanged');
+  assert.match(T('programme-input-lost', 'programme input device lost'), /the programme input \(the music feed einmessen listens to\) disappeared\. Nothing else plays\. Reconnect it, or close it in Setup/);
+  assert.match(T('programme-input-lost', 'programme input ended'), /listens to\) ended\./);
+  assert.equal(ladderStopShort('programme-input-lost'), 'input lost');
+  assert.equal(ladderStopShort('aborted'), 'stopped');
+  for (const c of ['gate-tripped', 'output-peak-tripped', 'programme-input-lost', 'aborted']) assert.doesNotMatch(T(c, ''), new RegExp(`\\(${c}\\)`), `${c} never shows raw`);
+});
