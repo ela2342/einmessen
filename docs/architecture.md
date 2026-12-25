@@ -188,12 +188,12 @@ No deep imports across modules (`src/ui/**` may not import `src/engine/analysis.
       // refuses (throws) unless the context really plays to outputId: verifies ctx.sinkId === outputId and the device
       // label; NEVER falls back to the default output (AD A-2).
       // Input (AD WD-2): `inputId` is REQUIRED — no silent default-input fallback; the opened track's deviceId/label is
-      // verified. Input device rule is policy data; strict: input ≠ output device and input label NOT /^BlackHole/
+      // verified. Input device rule is policy data; strict: input ≠ output device and input label NOT a virtual loopback device
       // (a loopback input would let the ladder and the acoustic watchdog see the electrical signal, i.e. no acoustic
       // protection). Plausibility in the ladder: ambient ≥ −110 dBFS RMS over 1 s of pre-roll (E-14b v1.15),
       // otherwise refuse "no acoustic input".
       // This rule applies ONLY to the measurement-mic input (capture, ladder, acoustic watchdog). Programme inputs —
-      // dashboard/programme RTA (§13.2), US-007 programme reference, US-009 — may be BlackHole, even the output device
+      // dashboard/programme RTA (§13.2), US-007 programme reference, US-009 — may be a virtual loopback device, even the output device
       // with disjoint channels (D-036/D-039); they never feed the ladder or the watchdog. Takes the single-instance audio lock
       // (navigator.locks 'einmessen-audio', ifAvailable) — a second tab can view but not open audio (AD A-12).
       // OpenInfo = { sampleRate, maxOutChannels, inputSettings: { echoCancellation, noiseSuppression,
@@ -233,10 +233,10 @@ independent of the main thread). The gate worklet above implements D-011 (4); `o
 **SafetyPolicy** (`io/safety-policy.js`, D-011/D-014, AD A-3) — **strict by default**, so D-007 holds without anyone clicking anything:
 `capDbfsRms −20` (**D-056**, was −35; the acoustic margin stays in REAPER), `signalTypes {pink, multinoise}`,
 `channels {0,1,2}`, output label must match
-`/^BlackHole 16ch( \(Virtual\))?$/` exactly **and** the device must report `maxChannelCount === 16` (**D-026**,
-supersedes D-025; AD SP-5: `/^BlackHole/` also matched
-"BlackHole 2ch" and aggregate/multi-output devices; the real Chrome label is "BlackHole 16ch (Virtual)").
-A differently named BlackHole is refused (no unlock path, D-058).
+the test profile's output-label rule **exactly** (an anchored pattern for the test rig's virtual loopback device, including
+Chrome's "(Virtual)" suffix; the value lives in the strict policy data) **and** the device must report the expected
+channel count (**D-026**, supersedes D-025; AD SP-5: a prefix match also admitted the same driver's smaller variant and
+aggregate/multi-output devices). Any other device is refused (no unlock path, D-058).
 **No unlock path at all (D-058, AD §47 SAFE-1; supersedes D-011(2)/D-014's unlock file and D-056 amendment 2):** no
 file, setting, URL or console call can change **any** part of the strict policy — labels, channels, channel counts, levels,
 signal types. (Even widening labels/channels could admit an output whose chain gain einmessen doesn't know — at the same
@@ -271,11 +271,12 @@ unchanged since the reference" in her own words, recorded by the orchestrator (t
   rig is diagonal (e.g. L/R also routed into the sub track for the music path would fail); the QE reports the actual routing
   matrix from the snapshot at the next session, and a NO-GO there is an owner decision (change the routing, or build the
   later gain-matrix support).
-- **V_FS default:** the constant uses the stricter ADA8200 reference level **+18 dBu** (6.15 V; higher gain → lower L_max);
-  "confirm the ADA8200 reference level (+16 or +18 dBu)" is on the owner's D-057 checklist.
+- **V_FS default:** the constant uses the stricter of the two documented reference levels of the owner's
+  interface, **+18 dBu** (6.15 V; higher gain → lower L_max); "confirm the interface's reference level (+16 or +18 dBu)" is
+  on the owner's D-057 checklist.
 **Confirmations are bound (AD §54 IC-2; format ruled 2026-12-24):** `drivers[].protectionConfirmed` and
 `drivers[].peMaxConfirmed` are either absent or `{ confirmedAt: ISO, outputKey: string, value }` — `outputKey` =
-the **output** identity (AD IC-4): output **deviceId** (Chrome's per-origin/profile id — the label "BlackHole 16ch" alone is
+the **output** identity (AD IC-4): output **deviceId** (Chrome's per-origin/profile id — a virtual device's label alone is
 identical on every machine) + label + channel `out` + driver id; *not* the input (the speakers and amp sit behind the
 output, a new mic changes nothing there). `value` covers **all** confirmed fields: protection → `{ protectionHpHz }`, power
 → `{ peMaxW, zMinOhm }`. A confirmation counts only if `outputKey` matches the current arming **and** every field in `value`
@@ -1017,7 +1018,7 @@ length (D-005); > 4 GB refused. The reader accepts fmt 16/18/40 (extensible), fl
 | A3 | Sim without cyclic prefix/drift correction must fail S3 (guards against regressions that silently disable them, L-P01) | L-P01 | tests/sim |
 | A4 | SNR/coherence: S5/S6/S7 — SNR_avg at 1/3 oct = truth ± 2 dB where SNR_true ≥ 0 dB (mains + sub, white/pink/red noise); actual error ⟨\|H̄−H\|²⟩ = ⟨N̄⟩ ± 2 dB; silent channel 0 ± 1.5 dB; sub quality independent of HF noise | L-P02, E-35…E-37a | tests/sim |
 | A5 | Capture frame-aligned to playback start; clock slip → `clock-discontinuity`, invalid (S11a); capture gap → abort (S11b); clip → invalid (S11c) | E-17, E-18, E-26, AD A-4 | tests/sim |
-| A6 | Governor: rejects > cap (actual buffer RMS), fades ≤ 50 ms, auto-stops, STOP/Esc from every view. Default policy strict (pink/multinoise, ≤ −20 dBFS RMS (D-056), ch 1–3, BlackHole only; programs > −35 need a fresh chain attestation, CC20-1) without any unlock; open() refuses when sinkId can't be verified; gate mutes within 250 ms when the main thread stops sending heartbeats (simulated long task); capture path has no route to destination; second tab can't open audio; hidden tab stops output | D-007, CLAUDE.md, AD A-1/2/3/12/13/14 | tests/unit/engine + tests/e2e |
+| A6 | Governor: rejects > cap (actual buffer RMS), fades ≤ 50 ms, auto-stops, STOP/Esc from every view. Default policy strict (pink/multinoise, ≤ −20 dBFS RMS (D-056), ch 1–3, the test profile's output device only; programs > −35 need a fresh chain attestation, CC20-1) without any unlock; open() refuses when sinkId can't be verified; gate mutes within 250 ms when the main thread stops sending heartbeats (simulated long task); capture path has no route to destination; second tab can't open audio; hidden tab stops output | D-007, CLAUDE.md, AD A-1/2/3/12/13/14 | tests/unit/engine + tests/e2e |
 | A7 | Live acceptance **A1–A9 of engine-spec §9** (D-007 limits; mic not moved between runs, AD A-17): repeatability R−L ≤ 0.01 ms / Sub−L ≤ 0.02 ms, L/R Q10 ≥ 25 dB, sub ≥ 15 dB, E-37b ≥ 50 dB (provisional thresholds, AE reviews after the first run) | US-001, engine-spec §9 | tests/e2e (hardware, opt-in) |
 | A8 | (Expected `cutOnlyTrimDb = 0` for EA/EA0; a non-zero trim is reported as a defect, not absorbed.) Design on rew-api `design/irs.npz` (7 pos) with roll-off model from `old_position_1/irs.npz` (`shelfDb` 5), the owner's mic cal fixture: preset dj reproduces `FIR_EA_*.wav`, preset dj-lowlatency `FIR_EA0_*.wav`. Tolerances (AE): delay and polarity identical; L0 ± 0.01 dB; filter ≤ 0.01 dB / ≤ 0.1° (28 Hz–20 kHz where \|H\| > −40 dB); max\|Δtap\| ≤ 1e-6·max\|tap\|; length and pre-delay identical; maxGainDb ≤ 0 (10 Hz–20 kHz). SPL offset not reproduced | US-003, METHOD | tests/py/validation (CPython) and once in Pyodide (tests/browser) |
 | A9 | Cut-only by construction (trim, `cutOnlyTrimDb`) and checked: max gain ≤ 0.0 dB exactly over the **full band 0–24 kHz** (D-002 "at any frequency", CLAUDE.md) after windowing, exact DFT, on float64 and on the exported float32 taps; export blocked otherwise. If EA/EA0 fail only outside 10 Hz–20 kHz, that's a defect for the AE, not a tolerance change | D-002 | tests/py/unit + tests/e2e |
@@ -1081,7 +1082,7 @@ workers touch disjoint file sets (§2), so the three lanes run in parallel.
 | Q4 | Design regression A8–A10 (CPython), A17 (sim from irs.npz → engine → design) | D1/D3, Q3, E5 |
 | Q5 | Safety tests A6 (unit + E2E) | E4, U1 |
 | Q6 | E2E flows in sim mode: setup → measure 3 positions → analyze → design dj + dj-lowlatency + live → compare → export → reimport (A12–A16) | U4–U8 |
-| Q7 | Hardware smoke A7 (D-007 limits, opt-in, BlackHole only) | E5, U5 |
+| Q7 | Hardware smoke A7 (D-007 limits, opt-in, the test profile's output device only) | E5, U5 |
 
 ### Order: walking skeleton first (AD A-16)
 
@@ -1127,7 +1128,7 @@ fixes the model and the boundaries.
 
 | Item | Where | Owner-setup assumption | Classification |
 |---|---|---|---|
-| Strict safety policy: BlackHole label + `maxChannelCount === 16`, channels 0–2, −20 dBFS RMS (D-056; was −35), pink only | D-007, D-011, D-014, D-026; §3.1 SafetyPolicy | the owner's routing | → **automation profile data** |
+| Strict safety policy: the test rig's virtual-device label + channel count, channels 0–2, −20 dBFS RMS (D-056; was −35), pink only | D-007, D-011, D-014, D-026; §3.1 SafetyPolicy | the owner's routing | → **automation profile data** |
 | Unlock via `local/safety-unlock.json` | D-011, D-014; §3.1 | owner is the only human user | → **removed entirely (D-058)**; the engine ignores the file |
 | REAPER read-only chain snapshot + level ladder, whitelist | D-018, D-020, D-028, D-031 | REAPER behind an aggregate device | → **QE live harness only** (already outside the product code) |
 | Topology: 2 mains (L, R) + 1 sub, roles `L`/`R`/`Sub`, design rejects > 1 sub | §4.2 `channels`, design-spec §4 | 2.1 system | → routing matrix (D-034, §11.2) |
@@ -1138,7 +1139,7 @@ fixes the model and the boundaries.
 | Playback profile `reaper-stereo-to-mono-sub` (+6 dB sub) | §6 gains statement, METHOD §10 | REAPER stereo→mono | → one optional example profile; gains statement generic |
 | Mic: the owner's USB measurement mic (2-ch device, use ch 0) and its cal file | engine-spec E-16/E-40, fixtures | UMIK-1 | already generic (any REW/miniDSP cal, input channel selectable); fixture stays a fixture |
 | 48 kHz only | E-02, all formats | owner's chain at 48 kHz | → device rate 44.1/48/96 (D-035, §11.2) |
-| Guidance/wording mentioning REAPER/BlackHole | ux-spec (checklist, examples) | owner | → UX: generic wording, owner setup only in the test profile |
+| Guidance/wording mentioning the owner's DAW / virtual device | ux-spec (checklist, examples) | owner | → UX: generic wording, owner setup only in the test profile |
 
 ### 11.2 Decided target picture
 
@@ -1461,7 +1462,7 @@ No streaming convolution graph in v1. Instead:
   interface, but `'file'` and `'device'` are refused by `preview.render`/`play` in v1. Rules already fixed for US-009:
   - files: render-then-play only; the governor checks the maximum over the whole rendered file (float WAVs can exceed 1.0;
     ~20 dB programme dynamics; PV-5);
-  - device input: the **same device as the output is allowed** (owner: BlackHole in and out). Feedback protection =
+  - device input: the **same device as the output is allowed** (owner: the same virtual device in and out). Feedback protection =
     **disjoint channels** — the set of input channels read ∩ the set of output channels written must be empty, else refuse —
     plus the acoustic and output watchdogs. A device-input path is inherently streaming, so for US-009 it needs PV-3
     (streaming output watchdog with AE thresholds: peak ≤ cap + 15 dB, RMS windows short and long) — design work then.
@@ -1557,8 +1558,8 @@ channels + watchdogs.
   analysis worklet (0 outputs) → the live worker. Permission is per origin (one prompt covers both); Chrome resamples each
   input to the context rate; **the two inputs have independent clocks** — irrelevant for RTA/SPL, relevant for US-007's
   dual-channel TF (drift handling needed there). The single-instance lock covers output only; inputs are per tab.
-- Analysing an input plays nothing, so it is outside D-036 (which is about *playing* programme). BlackHole as the programme
-  input while einmessen outputs to BlackHole is fine for analysis (read-only), but the UI labels which channels are
+- Analysing an input plays nothing, so it is outside D-036 (which is about *playing* programme). A virtual loopback device as the
+  programme input while einmessen outputs to the same device is fine for analysis (read-only), but the UI labels which channels are
   einmessen's own output (D-036 disjoint-channel rule applies when US-009 ever *plays* programme).
 - Channel count: getUserMedia on macOS may deliver ≤ 2 channels; the dashboard handles 1–2 programme channels.
 - **API (worker-engine proposal, ratified 2026-12-23):** `adapter.openProgrammeInput({ inputId, channels: [0] | [0, 1] })` →
@@ -1575,7 +1576,7 @@ channels + watchdogs.
     refused (`programme-overlaps-mic`). On the same device einmessen opens **one** `getUserMedia` stream with the channels
     both need and splits it (`ChannelSplitter`) — the mic channel to the capture worklet, the programme channels to the
     programme worklet; if the browser delivers fewer channels than needed → refused (`input-channels-unavailable`; Chrome on
-    macOS may cap at 2). The mic rule (WD-2: explicit, not the output device, not BlackHole, ambient ≥ −110 dBFS) is
+    macOS may cap at 2). The mic rule (WD-2: explicit, not the output device, not a loopback device, ambient ≥ −110 dBFS) is
     unchanged. The programme input never feeds the ladder or the acoustic watchdog.
   - Live: `createLive().attachProgramme(adapter)` follows open/close; layers `programme-rta { channel: 0 | 1 | 'sum' (power
     sum), bands, weighting }` and `programme-slm` with the rta/slm event shapes plus `source: 'programme'`. P1 (AE method):
@@ -1717,7 +1718,7 @@ channels + watchdogs.
 - **Two reference modes:**
   - `stimulus`: einmessen plays generated periodic pink on one driver output (single channel, no Hadamard) → output-
     producing → governor path like a level check.
-  - `programme-input`: the reference is a second input (the playback system's input, e.g. a BlackHole loopback channel)
+  - `programme-input`: the reference is a second input (the playback system's input, e.g. a virtual loopback channel)
     while the music comes from elsewhere → **einmessen plays nothing** → safety-neutral. Two inputs = independent clocks →
     drift handling per AE.
 - **Output under D-033 (stimulus mode):** no `loop` (v1 rule stays). A live-TF program is finite, `maxDurationS ≤ 120 s`;
@@ -2029,7 +2030,7 @@ human-verified operator action in the UI (orchestrator to record the supersessio
 | Idle auto-disarm `idle-disarm` (10 min, BUG-091) | disable (per session) | AD ID-3 concern considered; overridable per D-064 (orchestrator) |
 | Arming checklist (`not armed`) | — | not a block: it *is* the operator's acknowledgement |
 | Ladder handle required (WD-1) / ladder before runs | disable (run without ladder; then watchdog (c) has no expectation → (c) off) | |
-| Mic input rule (WD-2: explicit, ≠ output, not BlackHole, ambient ≥ −110) | disable | (c)/(b) then see whatever the input delivers |
+| Mic input rule (WD-2: explicit, ≠ output, not a loopback device, ambient ≥ −110) | disable | (c)/(b) then see whatever the input delivers |
 | Watchdog (a) mic peak, (b) mic RMS, (c) correlated > expected + 10, (d) sensor lost | disable per sub-rule | |
 | Hearing limits / venue profile (§15.8) | raise-to (≤ the 115 dB SPL ceiling?) [owner question] | |
 | Ladder verdicts (no-signal, unexpected-speaker, sudden-onset, …) | accept the verdict and continue | |
