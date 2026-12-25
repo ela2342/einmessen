@@ -1870,7 +1870,7 @@ Critical and high defects block DoD.
 ## BUG-115: On the loopback path the level ladder stops at -30 dBFS with the capture-dropout stop (2026-12-25)
 
 **Severity:** high (the real WebAudio path cannot complete a ladder; gate before the next owner build)
-**Status:** open (gate: fixed before the next owner build)
+**Status:** proven on loopback with her fixture on `9c6d9c6` (0 capture gaps in 4 runs, her room green end to end); closed functionally (the AD); live verification stays pending her next run (L-P24)
 **Found in:** the loopback (real WebAudio, no-device sink) run of the QE's owner-build gate on main `b17a871`, scenario S1 (log `/tmp/qe-owner-gate-loop.log`)
 **Affects:** US-001, US-005 (the owner's ladder, which uses the same WebAudio path); the loopback rehearsal gate (D-049, L-P16)
 **Found by:** quality-engineer (the owner gate), via team-lead
@@ -1985,7 +1985,7 @@ Critical and high defects block DoD.
 ## BUG-123: After a short early flush the capture worklet stamps the next chunk 128 frames too early (the source of BUG-115) (2026-12-25)
 
 **Severity:** high (it is the source of BUG-115, the ladder's capture-gap stop on the real WebAudio path; follow-up required by the AD)
-**Status:** open (the source fix is a follow-up; worker-engine's assembler restamp in engine-fix is a mitigation for the ladder's check streams only)
+**Status:** fixed on main `4e4ee5b` (engine-fix `9c6d9c6`: the worklet's own frame clock), proven on loopback with her fixture (0 gaps in 4 runs); live verification pending her next run (L-P24)
 **Found in:** the capture worklet (worker-live's probe on `f261833`): after a short early flush of 3072 frames the next chunk is stamped 128 frames too early; the chunk stamps run (1571840, 3072) then (1574784, 128) then (1575040, 4096), where the second should start at 1574912
 **Affects:** US-001, US-005 (every measurement path that reads the capture stream); BUG-115
 **Found by:** worker-live (the probe), via team-lead
@@ -2013,3 +2013,39 @@ Critical and high defects block DoD.
 **Fix:** more lead for the ladder's check streams only (for example 0.3 to 0.5 s), never accepting a late start (the AD's rule).
 
 **Tests:** the loopback ladder over all channels with early-stops passes on the fixed hash; a unit test that a registration with a late start is still refused; a count of 'capture-late' stops in the gate log (zero expected). If it does not recur on `9c6d9c6`, it stays here as a low item.
+
+**Gate (team lead, 2026-12-25):** goes before her build.
+
+## BUG-125: In loud rooms, after a green ladder and joint step, P1 is refused: "level ladder out of date: -50 above the joint-confirmed -51.6, limited by mic headroom" (2026-12-25)
+
+**Severity:** medium-high (it fails closed, but a loud room cannot get from the ladder to the first measurement; not her room, which is green end to end)
+**Status:** open (worker-ui; the AD: the governor's refusal is correct)
+**Found in:** loopback, default room, `9c6d9c6`; the CI gate run 51835163642 was red on it (worker-live's proof)
+**Affects:** US-001, US-005, US-014 (room-noise robustness: it must work in a normal noisy room, D-060/D-062); BUG-124 (same set)
+**Found by:** worker-live (the proof on `9c6d9c6`), via team-lead
+**Owner:** worker-ui (corrected by team-lead, 2026-12-25: the AD ruled that the governor's refusal is correct and the UI must propose the confirmed joint-step levels as run levels via per-channel trims, never a plan level above the confirmed one); the AD reviews
+
+**Description:** in a loud room, after a green ladder and joint step, the first position P1 is refused with the message "level ladder out of date: -50 above the joint-confirmed -51.6, limited by mic headroom". The measurement level (-50) is above the level the joint step confirmed (-51.6), because the mic headroom limited the joint step; the check treats the ladder as out of date. It fails closed.
+
+**Expected (the AD's ruling):** the governor's refusal stays. The UI proposes the confirmed joint-step levels as the run levels, through per-channel trims, and never a plan level above the confirmed one; the position then runs at the confirmed level.
+
+**Tests:** the loopback loud-room case passes end to end on the fixed hash (ladder, joint step, P1); a UI test that the plan after a headroom-limited joint step never exceeds the confirmed level (the governor's refusal is unchanged); the CI gate's loud room case green.
+
+**How (the AD):** the UI applies the joint-confirmed levels from `ladderSummary(handle).sets` as the run levels; the governor's refusal is right and stays unchanged.
+
+## BUG-126: The stale-stamp limit of 8 quanta has thin headroom: up to 7 stale quanta per batch were observed (2026-12-25)
+
+**Severity:** low-medium (a stop limit with almost no headroom would turn a slightly worse load into a stop; it fails closed)
+**Status:** open (worker-engine, with BUG-124; decided: the limit goes to 16 quanta, with the maximum observed per run logged)
+**Found in:** the ladder's capture assembler restamp (engine-fix), observed up to 7 stale quanta per batch on loopback (`9c6d9c6`)
+**Affects:** BUG-115 / BUG-123 (the stamping); the ladder's check streams
+**Found by:** worker-live (the proof on `9c6d9c6`), via team-lead
+**Owner:** worker-engine (with BUG-124); the AD agreed the new limit (16)
+
+**Description:** the limit on stale-stamped quanta is 8; up to 7 were observed per batch, so a little more load would exceed it and stop a ladder that is otherwise fine.
+
+**Expected:** a limit with real headroom over the observed maximum (the value is the AD's call with worker-engine), and a counter in the telemetry that shows how close each run came to it. After BUG-123's source fix the restamp path should never be taken at all.
+
+**Tests:** a unit test of the new limit; the loopback runs log the maximum stale quanta per batch.
+
+**Gate (team lead, 2026-12-25):** goes before her build.

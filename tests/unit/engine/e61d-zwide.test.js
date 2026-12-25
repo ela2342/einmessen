@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { calShapeDb, CalShapeFilter, CAL_SHAPE_BANDS } from '../../../src/engine/live/calshape.js';
 import { SoundLevelMeter, SLM_WEIGHTINGS, SLM_BAND_TEXT } from '../../../src/engine/live/slm.js';
 import { LiveCore } from '../../../src/engine/live/live.js';
+import * as engine from '../../../src/engine/index.js';
 import { parseMicCal, calDbAt } from '../../../src/engine/cal.js';
 import { rfft, irfft } from '../../../src/engine/dsp/fft.js';
 import { mulberry32 } from '../../lib/rng.js';
@@ -98,4 +99,10 @@ test('E-61d: A and C are unaffected (no wide variant), every reading tags its we
   const x = Float64Array.from({ length: 48000 }, (_, i) => Math.sin(i / 7) * 0.1);
   a.push(x); b.push(x);
   assert.equal(a.read().levelDbfs, b.read().levelDbfs);
+});
+
+test('E-61d: the engine entry exports the SLM weightings and band texts (the UI offers Z wide only from these)', () => {
+  assert.equal(engine.SLM_WEIGHTINGS, SLM_WEIGHTINGS);
+  assert.equal(engine.SLM_BAND_TEXT, SLM_BAND_TEXT);
+  assert.ok(engine.SLM_WEIGHTINGS.includes('Zwide'));
 });
