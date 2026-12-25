@@ -32,7 +32,8 @@ export function splReading(slm, slot, { weighting = 'A', verified = null, gainDb
 export function splBadge(status, verified = null, { gainDb = null } = {}) {
   if (status === 'verified') {
     const date = verified && verified.createdAt ? ` · ${String(verified.createdAt).slice(0, 10)}` : '';
-    const how = `calibrator, ${(verified && verified.note) || '94 dB @ 1 kHz'}`;   // ux-spec v1.159: the calibrator is the only check
+    // ux-spec v1.159: the calibrator is the only check; a record saved by the removed REW flow is never called a calibrator
+    const how = verified && verified.method !== 'calibrator' ? 'checked' : `calibrator, ${(verified && verified.note) || '94 dB @ 1 kHz'}`;
     return { text: `dB SPL (${how})${date}`, tip: 'term.db-spl', state: 'verified' };
   }
   if (status === 'provisional') return { text: '≈ dB SPL (from the cal file)', tip: 'term.spl-estimate', state: 'provisional' };

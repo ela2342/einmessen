@@ -27,6 +27,7 @@ test('calibrator-checked: no ≈, badge names the calibrator and date; no REW wo
   assert.deepEqual([r.value, r.unit, r.approx], [79, 'dB(C)', false]);
   assert.equal(r.badge.text, 'dB SPL (calibrator, 94 dB @ 1 kHz) · 2026-12-23');
   assert.equal(splBadge('provisional').text, '≈ dB SPL (from the cal file)');
+  assert.equal(splBadge('verified', { method: 'rew', sigma: 1, createdAt: '2026-12-23' }).text, 'dB SPL (checked) · 2026-12-23', 'an old REW record is not called a calibrator');
   assert.ok(!/REW|verified/.test(splBadge('provisional-gain', null, { gainDb: 12 }).value), 'the provisional-gain value line says "checked with a calibrator"');
   assert.equal(splBadge('verified', { method: 'calibrator', kDb: 1.2, createdAt: '2026-12-24', note: '114 dB @ 1 kHz' }).text, 'dB SPL (calibrator, 114 dB @ 1 kHz) · 2026-12-24');
 });
