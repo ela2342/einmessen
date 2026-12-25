@@ -1,6 +1,6 @@
 # Measurement engine: method specification (US-001)
 
-Owner: audio-engineer. Status: v1.135, 2026-12-25 (v1.135: ladder stops deleted except ladder-loud/-peak/-no-signal (owner); v1.134: the identity check ('unexpected-speaker') deleted, owner; v1.133 withdrawn; v1.132: SB-1 'sub-unverified' deadline at −40; v1.131: acceptance per the built behaviour; open item for a wrong driver on a described sub; v1.130: detection-limit bound for the mirror case and SB-1; v1.129: per-block lag validity for the lag spread; v1.128: E-61d source of the Z-wide 2 Hz; v1.127: two Z variants, IEC default + REW-compatible wide (owner), BUG-106; v1.126: energy early stop gated by the confirm rule, BUG-120; v1.125: black-box checks in noisy rooms: detection-limit bound, longer M window; v1.124: E-61d leading hypothesis (Z definition < 10 Hz); v1.123: E-61b slope tolerance ±10 % within IEC; live match wording; v1.122: REW cross-check removed (owner), calibrator only; v1.121: AGain ≠ 18 → no shift (Sens Factor includes the gain), display only; v1.120: E-80 S_nom derivation with sources; v1.119: E-61c readout ≥ 5 Hz / G hop, E-61d Z band open; v1.118: E-61b IEC time weighting, BUG-103; v1.117: 'unsupported-gain' only for an unreadable AGain; v1.116: no AGain → assume 18 dB as REW; v1.115: owner decision — live TF auto-stop and Extend click deleted, ladder 30 min limit deleted; v1.114: checks-stalled consolidated with AD §112; v1.113: E-93 recheck after the S_nom fix; v1.112: check-loop liveness, fail closed; v1.111: BS-1 SPL-derived (b) bound; v1.110: E-80 gain rule; v1.109: E-80 S_nom −26.99 per REW; v1.108: narrow-search watches; v1.107: E-97 scope main only; v1.106: live delay validity by median, first arrival, two-device drift; v1.105: E-61a latency and sensitivity check; v1.104: E-96 implementation parameters; v1.103: E-61a cal-shaped SPL meter and per-band SPL; v1.102: E-17a replayed-quantum de-dup; v1.101: REW cross-check in LAeq; v1.100: E-97 without the −40 hold in v1; v1.99: E-26b band with stimulus HP; v1.98: E-97 HF-only check for black-box outputs; v1.97: programme-reference live TF requirements; v1.96: E-96 live quality indicator; v1.95: position stop latched, PS-1 ramp check; v1.94: coherent position stop, chain-changed-since-ladder, drift band with HP; v1.93: AD JS-1/PC-1; mic-vs-mic on two input devices; v1.92: chain-gain check ladder-only at the MLP; v1.91: E-94 joint step + multi-position, E-95 SPL target + mic-vs-mic; v1.90: unconditional 15 dB tightening + relative mode until hiss measured; mic-headroom stop; v1.89: fallback tightening below 28 dB(A) until hiss is measured; v1.88: MP-2 fallback 15 dB; v1.87: MP-2 fallback 10 dB, R9 unit data, BR-4 before rejection, rehearsal bursts in real level; v1.86: E-93 revised to AD §84; v1.85: E-93 loudness stop, mic plausibility, block-wise robustness; v1.84: −25 dBFS ≈ 89–91 dB SPL per E-80 (wording); v1.83: E-92 R items deferred, AD R-1…R-4; v1.82: E-92 noisy-room audit of all acoustic rules, D-062; v1.81: emergence allowance per window; v1.80: sub Z thresholds 16.5; v1.79: band-relative Z thresholds, sub 4 s, (c) waiver at +30, onset by Z; v1.78: Z-based confirmation, m only for low-margin; v1.77: E-70e AD EE-1…EE-4; v1.76: low-margin wording, einmessen-side remedy first; v1.75: silent start is the normal case; v1.74: E-70e ladder below the room noise, D-060; v1.73: chain-gain per-channel tracking, ReaEQ bound; v1.72: SG-8 diagonal routing, V_FS +18 dBu, chain-gain range; v1.71: SAFE-2 aligned to architecture §3.1 frozen (constant only, null = refused); v1.70: chain-gain formula; v1.69: SG-3 resolved, above −35 only; v1.68: SAFE-2 gain = reference constant only, GO cross-check, SG-5 binding; v1.67: pulled GO as source, SG-3 operator scope pending the AD; v1.66: SAFE-2 SG-1…SG-4 accepted, sources by run kind; v1.65: SAFE-2 estimate sources, refusal not clamp; v1.64: SAFE-2 floor rule at arm() with an estimated chain gain; v1.63: SAFE-2 input ranges and refusals, BUG-069; v1.62: ladder validity wording aligned with v1.56 raise-only trims; v1.61: preamble bound per policy channel count, total ≤ 180 s; v1.60: no unlock path (D-058), cap −20 in §0/E-11; v1.59: derived preamble bound; v1.58: HOLD-1 early-stop hold; v1.57: E-70c check windows, chain-gain measure; v1.56: handle valid for quieter trims; v1.55: E-70d ladder gap; v1.54: run levels from the confirmed levels; v1.53: SAFE-2 per-driver limit formula; v1.52: E-90 ladder early stop, level-above-confirmed; v1.51: E-70c implementation parameters; v1.50: owner tops protection HP 100 Hz; v1.49: protection-unconfirmed for any way; v1.48: owner-rig thermal check, any confirmed protection HP, per-driver guard; v1.47: E90-1 per-program gate peak, E90-2 cross-references; v1.46: E-90 cap −20 dBFS, D-056; v1.45: E-70c result fields; v1.44: E-70c EC-1…EC-3; v1.43: E-70c quiet chain, sudden onset, noisy room; v1.42: E-80 mic gain rule; v1.41: E-80 precisions; v1.40: RA-7 floor on the sum; v1.39: E-70b preview lead-in, implementation details; v1.38: E-70b no-signal abort, scope, oracle; v1.37: E-80 dB SPL from the cal file, OI-1 resolved provisionally; v1.36: strictRamp default ON, D-050 amendment 2; v1.35: E-70a channel sum, handle, Extend, gain stages; v1.34: E-70 gradual level increase, D-050; v1.33: E-26b consistency gating; v1.32: E-26d slip location; v1.31: E-26c verification status, D-047; v1.30: E-25 behaviour, E-26 no verdict when unreliable; v1.29: E-25 known limit; v1.28: E-25 correlation-based validity; v1.27: E-19 matched-filter arrival; v1.26: E-03b exact boundary; v1.25: E-03b engine enforcement; v1.24: E-51 recovery bound; v1.23: E-51 slip test against the older fit; v1.22: E-51 known limit (superseded); v1.21: §12b programme-input analysis; v1.20: E-51 frame resampling, E-52a formulas, E-54b; v1.19: E-54a live TF details; v1.18: −50 dBFS before the ladder; v1.17: ladder max age, ambient floor; v1.16: E-14b mic-silent; v1.15: E-14b expected-level formula, ladder validity; v1.14: §12 live TF E-50…E-57; v1.13: E-03b stimulus protection high-pass; v1.12: E-44 interim pass without resampling; v1.11: §11 E-44 interim results; v1.10: E-03.7a excerpt scaling; v1.9: rates 44.1/48/96 kHz §0.1, E-14b acoustic watchdog; v1.8: E-12a signal-shape checks; v1.7: B = 1 iteration at high drift; v1.6: B = 1 pass 1 via segment IR peaks; v1.5: drift pass 1 at block level, E-26b identical-segment check; v1.4: worker-engine findings: E-23 template, E-28 refinement, peak interpolation, E-21c margin, E-38 factor; v1.3: A0 level ladder, E-26 known limitation; v1.1: aligned with D-011/D-014/D-015 and the architect consultation; v1.2: AD challenge §4 and the row-product ruling; changes marked v1.1/v1.2). Audience: worker-engine (implements), quality-engineer (derives tests),
+Owner: audio-engineer. Status: v1.136, 2026-12-26 (v1.136: §14 continuous measurement, shifted copies of one sequence, replaces the Hadamard blocks for measurements (owner decision on the measured comparison); v1.135: ladder stops deleted except ladder-loud/-peak/-no-signal (owner); v1.134: the identity check ('unexpected-speaker') deleted, owner; v1.133 withdrawn; v1.132: SB-1 'sub-unverified' deadline at −40; v1.131: acceptance per the built behaviour; open item for a wrong driver on a described sub; v1.130: detection-limit bound for the mirror case and SB-1; v1.129: per-block lag validity for the lag spread; v1.128: E-61d source of the Z-wide 2 Hz; v1.127: two Z variants, IEC default + REW-compatible wide (owner), BUG-106; v1.126: energy early stop gated by the confirm rule, BUG-120; v1.125: black-box checks in noisy rooms: detection-limit bound, longer M window; v1.124: E-61d leading hypothesis (Z definition < 10 Hz); v1.123: E-61b slope tolerance ±10 % within IEC; live match wording; v1.122: REW cross-check removed (owner), calibrator only; v1.121: AGain ≠ 18 → no shift (Sens Factor includes the gain), display only; v1.120: E-80 S_nom derivation with sources; v1.119: E-61c readout ≥ 5 Hz / G hop, E-61d Z band open; v1.118: E-61b IEC time weighting, BUG-103; v1.117: 'unsupported-gain' only for an unreadable AGain; v1.116: no AGain → assume 18 dB as REW; v1.115: owner decision — live TF auto-stop and Extend click deleted, ladder 30 min limit deleted; v1.114: checks-stalled consolidated with AD §112; v1.113: E-93 recheck after the S_nom fix; v1.112: check-loop liveness, fail closed; v1.111: BS-1 SPL-derived (b) bound; v1.110: E-80 gain rule; v1.109: E-80 S_nom −26.99 per REW; v1.108: narrow-search watches; v1.107: E-97 scope main only; v1.106: live delay validity by median, first arrival, two-device drift; v1.105: E-61a latency and sensitivity check; v1.104: E-96 implementation parameters; v1.103: E-61a cal-shaped SPL meter and per-band SPL; v1.102: E-17a replayed-quantum de-dup; v1.101: REW cross-check in LAeq; v1.100: E-97 without the −40 hold in v1; v1.99: E-26b band with stimulus HP; v1.98: E-97 HF-only check for black-box outputs; v1.97: programme-reference live TF requirements; v1.96: E-96 live quality indicator; v1.95: position stop latched, PS-1 ramp check; v1.94: coherent position stop, chain-changed-since-ladder, drift band with HP; v1.93: AD JS-1/PC-1; mic-vs-mic on two input devices; v1.92: chain-gain check ladder-only at the MLP; v1.91: E-94 joint step + multi-position, E-95 SPL target + mic-vs-mic; v1.90: unconditional 15 dB tightening + relative mode until hiss measured; mic-headroom stop; v1.89: fallback tightening below 28 dB(A) until hiss is measured; v1.88: MP-2 fallback 15 dB; v1.87: MP-2 fallback 10 dB, R9 unit data, BR-4 before rejection, rehearsal bursts in real level; v1.86: E-93 revised to AD §84; v1.85: E-93 loudness stop, mic plausibility, block-wise robustness; v1.84: −25 dBFS ≈ 89–91 dB SPL per E-80 (wording); v1.83: E-92 R items deferred, AD R-1…R-4; v1.82: E-92 noisy-room audit of all acoustic rules, D-062; v1.81: emergence allowance per window; v1.80: sub Z thresholds 16.5; v1.79: band-relative Z thresholds, sub 4 s, (c) waiver at +30, onset by Z; v1.78: Z-based confirmation, m only for low-margin; v1.77: E-70e AD EE-1…EE-4; v1.76: low-margin wording, einmessen-side remedy first; v1.75: silent start is the normal case; v1.74: E-70e ladder below the room noise, D-060; v1.73: chain-gain per-channel tracking, ReaEQ bound; v1.72: SG-8 diagonal routing, V_FS +18 dBu, chain-gain range; v1.71: SAFE-2 aligned to architecture §3.1 frozen (constant only, null = refused); v1.70: chain-gain formula; v1.69: SG-3 resolved, above −35 only; v1.68: SAFE-2 gain = reference constant only, GO cross-check, SG-5 binding; v1.67: pulled GO as source, SG-3 operator scope pending the AD; v1.66: SAFE-2 SG-1…SG-4 accepted, sources by run kind; v1.65: SAFE-2 estimate sources, refusal not clamp; v1.64: SAFE-2 floor rule at arm() with an estimated chain gain; v1.63: SAFE-2 input ranges and refusals, BUG-069; v1.62: ladder validity wording aligned with v1.56 raise-only trims; v1.61: preamble bound per policy channel count, total ≤ 180 s; v1.60: no unlock path (D-058), cap −20 in §0/E-11; v1.59: derived preamble bound; v1.58: HOLD-1 early-stop hold; v1.57: E-70c check windows, chain-gain measure; v1.56: handle valid for quieter trims; v1.55: E-70d ladder gap; v1.54: run levels from the confirmed levels; v1.53: SAFE-2 per-driver limit formula; v1.52: E-90 ladder early stop, level-above-confirmed; v1.51: E-70c implementation parameters; v1.50: owner tops protection HP 100 Hz; v1.49: protection-unconfirmed for any way; v1.48: owner-rig thermal check, any confirmed protection HP, per-driver guard; v1.47: E90-1 per-program gate peak, E90-2 cross-references; v1.46: E-90 cap −20 dBFS, D-056; v1.45: E-70c result fields; v1.44: E-70c EC-1…EC-3; v1.43: E-70c quiet chain, sudden onset, noisy room; v1.42: E-80 mic gain rule; v1.41: E-80 precisions; v1.40: RA-7 floor on the sum; v1.39: E-70b preview lead-in, implementation details; v1.38: E-70b no-signal abort, scope, oracle; v1.37: E-80 dB SPL from the cal file, OI-1 resolved provisionally; v1.36: strictRamp default ON, D-050 amendment 2; v1.35: E-70a channel sum, handle, Extend, gain stages; v1.34: E-70 gradual level increase, D-050; v1.33: E-26b consistency gating; v1.32: E-26d slip location; v1.31: E-26c verification status, D-047; v1.30: E-25 behaviour, E-26 no verdict when unreliable; v1.29: E-25 known limit; v1.28: E-25 correlation-based validity; v1.27: E-19 matched-filter arrival; v1.26: E-03b exact boundary; v1.25: E-03b engine enforcement; v1.24: E-51 recovery bound; v1.23: E-51 slip test against the older fit; v1.22: E-51 known limit (superseded); v1.21: §12b programme-input analysis; v1.20: E-51 frame resampling, E-52a formulas, E-54b; v1.19: E-54a live TF details; v1.18: −50 dBFS before the ladder; v1.17: ladder max age, ambient floor; v1.16: E-14b mic-silent; v1.15: E-14b expected-level formula, ladder validity; v1.14: §12 live TF E-50…E-57; v1.13: E-03b stimulus protection high-pass; v1.12: E-44 interim pass without resampling; v1.11: §11 E-44 interim results; v1.10: E-03.7a excerpt scaling; v1.9: rates 44.1/48/96 kHz §0.1, E-14b acoustic watchdog; v1.8: E-12a signal-shape checks; v1.7: B = 1 iteration at high drift; v1.6: B = 1 pass 1 via segment IR peaks; v1.5: drift pass 1 at block level, E-26b identical-segment check; v1.4: worker-engine findings: E-23 template, E-28 refinement, peak interpolation, E-21c margin, E-38 factor; v1.3: A0 level ladder, E-26 known limitation; v1.1: aligned with D-011/D-014/D-015 and the architect consultation; v1.2: AD challenge §4 and the row-product ruling; changes marked v1.1/v1.2). Audience: worker-engine (implements), quality-engineer (derives tests),
 architect (data contract). Sources: `../rew-api/design/METHOD.md` (the reference), `spike/index.html`, `spike/README.md`,
 `spike/sim_t4.js`, D-002, D-006, D-007.
 
@@ -61,6 +61,8 @@ metadata uses this convention and says so in a tooltip.
 
 ## 1. Stimulus
 
+**(v1.136)** Measurement takes use §14: one sequence (E-03), played by every output as a shifted copy. The Hadamard sign pattern (§1.2), the segment timeline (§1.3), the window constraint (§2.3), block-wise drift estimation (§3.1), block separation (§4.1), B blocks (§5.1), free rows (§5.5) and interim block results (§11b) below describe the replaced method and no longer apply to measurements.
+
 ### 1.1 Periodic pink noise per channel
 - **E-03 (MUST)** Generation per channel c, deterministic:
   1. PRNG = mulberry32(seed_c) (as in the spike). Default seed_c = 4242 + 17·c. Seeds go into the metadata.
@@ -110,7 +112,7 @@ metadata uses this convention and says so in a tooltip.
   it in 16–20 Hz and 20–21 kHz keeps 20 Hz–20 kHz completely untapered (the sub roll-off model in METHOD §8 uses 27–38 Hz,
   HP22 needs 20 Hz+). Energy in 16–20 Hz is 3% of the total (−15 dB). At −35 dBFS that's about −50 dBFS into the sub, which is harmless.
 
-### 1.2 Hadamard sign pattern and segments
+### 1.2 Hadamard sign pattern and segments **[v1.136: replaced for measurements by §14]**
 - **E-07 (MUST)** Sylvester matrix: H_M[i][j] = (−1)^popcount(i AND j). Channel c gets row r_c from the table below (**row 0 stays unused**
   **[Δ D-006: spike gave channel 1 row 0]**). (v1.2) M = 4: rows {1, 2, 3}. M = 8 (4 channels): rows **{1, 2, 4, 7}**, so every pairwise product
   (1⊕2 = 3, 1⊕4 = 5, 1⊕7 = 6, 2⊕4 = 6, 2⊕7 = 5, 4⊕7 = 3) lands on an unused row at no extra cost. Triple products land on used rows
@@ -133,7 +135,7 @@ metadata uses this convention and says so in a tooltip.
   Precondition (already a measurement rule): one output per speaker, no digital summing of measured channels into another speaker's feed.
   If the chain did sum (e.g. sub fed from L+R), the linear crosstalk would be the far bigger error anyway.
 
-### 1.3 Timeline, duration, fades
+### 1.3 Timeline, duration, fades **[v1.136: replaced for measurements by §14]**
 ```
 r:   −T_preroll … 0 | seg 0: [prefix|analysis] seg 1 … seg S−1 | suffix | postroll (recording only)
 gain:      0        | ramp 0→1 in the first T_fade of seg 0's prefix  …  1  …  ramp 1→0 in the last T_fade of the suffix
@@ -226,7 +228,7 @@ gain:      0        | ramp 0→1 in the first T_fade of seg 0's prefix  …  1  
   **D_shift = round(D_env − T_pre·fs)** (§2.3). After that, IR index i means absolute time (D_shift + i)/fs, with no wrap-around ambiguity.
   The latency may be any size, as long as the post-roll covers it (E-21).
 
-### 2.3 Analysis windows and the window constraint
+### 2.3 Analysis windows and the window constraint **[v1.136: replaced for measurements by §14]** (slot guard: E-101)
 - **E-20 (MUST)** Analysed window of segment s: recording samples [2Ls + L + D_shift, 2Ls + 2L + D_shift).
 - Constraint (all channels; D_c = arrival of channel c, T_ir = time until channel c's IR has decayed to the noise floor or −60 dB, T_pc = channel c's
   non-causal part, e.g. FIR pre-ringing):
@@ -247,7 +249,7 @@ The mic (UMIK-1) and the output (BlackHole/REAPER/USBStreamer) have separate clo
 is a linear lag trend (spike: 7.9 / 8.07 ppm, REW 5–11 ppm). The spec must handle up to ±100 ppm (about 157 samples over 33 s). Within one analysed period
 the lag moves by ε·L (6.5 samples at 100 ppm, 0.5 at 8 ppm). Without correction this smears the HF and breaks the separation (spike sim: about 30 dB instead of 65 dB).
 
-### 3.1 Estimation (pass 1)
+### 3.1 Estimation (pass 1) **[v1.136: replaced for measurements by §14]** (drift: E-104; E-27/E-28 stay)
 - **E-22 (MUST)** For each channel c and segment s: Y_s = FFT_L(window s), Z_cs = σ_cs·Y_s, h_cs = IFFT(Z_cs/X_c over the stimulus band, 0 elsewhere).
   The other channels show up here as uncorrelated noise; that's expected.
 - **E-23 (MUST, v1.5)** Lag estimation, depending on pass and B (worker-engine findings, both reproduced in their sim):
@@ -340,7 +342,7 @@ the lag moves by ε·L (6.5 samples at 100 ppm, 0.5 at 8 ppm). Without correctio
 
 ## 4. Separation and transfer function
 
-### 4.1 Per block and averaged
+### 4.1 Per block and averaged **[v1.136: replaced for measurements by §14]**
 - **E-29 (MUST)** On y′, per block b (segments s = bM … bM+M−1):
   Z_cb(k) = (1/M)·Σ_s σ_cs·Y_s(k);  **H_cb(k) = Z_cb(k)·e^(−j2πk·D_shift/L) / X_c(k)** for k_lo ≤ k ≤ k_hi, otherwise 0.
   The phase factor turns the shifted window back into absolute timing on the L-grid. Exact for integer D_shift, and only valid together with t0 (E-33).
@@ -384,7 +386,7 @@ See §6. H̄_c^cal = H̄_c·K(f), with K = 10^(−cal(f)/20), applied by design 
 
 ## 5. SNR and coherence per frequency (from block-to-block variation)
 
-### 5.1 Per bin (MUST, E-35)
+### 5.1 Per bin (MUST, E-35) **[v1.136: for measurements B := P periods, E-105]**
 For each channel c and bin k (inside the band), with B ≥ 2:
 
 | Quantity | Formula | Meaning |
@@ -432,7 +434,7 @@ is so much higher than the per-bin SNR, and why the two must never be compared.
   20·log10(peak|īr| / sqrt(mean over the whole period of the block-to-block variance of ir / B)). Only meaningful for broadband channels; the UI shows it
   only in diagnostics.
 
-### 5.5 Free Hadamard rows (MAY, E-38)
+### 5.5 Free Hadamard rows (MAY, E-38) **[v1.136: replaced for measurements by §14]**
 (v1.1) Spare rows ≠ 0 (e.g. 2 channels on M = 4 → row 3) carry pure noise: a valid independent noise estimate, σ²_b = |Z_row,b|²/|X_c|² per block (v1.4: no extra 1/M, because Z already carries the 1/M of E-29; consistent with E-39), used as the B = 1 fallback. Row 0 carries noise **plus** even-order distortion and is never used as a noise estimate.
 Row 0 (and with C < M−1 any other unused row) carries no linear signal. Z_0b = (1/M)·Σ_s H_M[s][0]·Y_s = the sum of noise and even-order distortion, as an
 output spectrum (dBFS per bin). Compared with the noise expected from σ² (|X_c|²·σ² converted to output units), a surplus = distortion indicator
@@ -897,7 +899,7 @@ If they're not met, the threshold is **not** lowered silently; the PM/AE decide.
 ---
 
 ## 10. Out of scope here
-Log sweeps, the continuous live TF (US-007), multi-position averaging and head-position weighting (design pipeline), the mugge adapter (US-006),
+Log sweeps, multi-position averaging and head-position weighting (design pipeline), the mugge adapter (US-006),
 absolute SPL (Sens Factor is only stored).
 
 ## 11. Departures from D-006 / US-001 acceptance criteria (decision needed, AE recommendation)
@@ -907,7 +909,7 @@ absolute SPL (Sens Factor is only stored).
 4. **Analysis windows shifted by D_shift** (from the arrival detection): latency doesn't have to be < period any more (only decay + spread + pre-window).
 5. US-001 AC "in-band SNR L/R ≥ 50 dB" refers to the broadband IR peak/noise metric (spike). Per-frequency quality is in E-37a/A5 (Q10 ≥ 25 dB); the two must not be confused (§5.3).
 
-## 11b. Interim results during a run (D-040, v1.12; contract: architecture §3.4)
+## 11b. Interim results during a run (D-040, v1.12; contract: architecture §3.4) **[v1.136: replaced for measurements by §14]** (live feed: E-107)
 - **E-44 (MUST) Interim pass** after each complete block b (C = 1: after each analysed segment). Target < 1 s after block end, so **no resampling**:
   1. Provisional drift ε_b = fit over **all segment lags so far** (b = 1: segment IR peaks per E-23 B = 1 method, without iteration; b ≥ 2: block lags + segment lags).
   2. Drift handling per segment in the frequency domain: Y_s ← Y_s · e^(+j2πk·ε_b·t_s/L) (removes the lag between segments, the dominant error). The smear inside
@@ -1036,3 +1038,171 @@ absolute SPL (Sens Factor is only stored).
     4. Store per cal file (SERNO + SHA-256) and input gain: `splVerified {method: 'calibrator', K, calibratorDb, fHz, date}` → label "dB SPL (checked with a calibrator)".
        Afterwards L_SPL = L_E01 + 3.01 − cal(1 kHz) + K, which takes precedence over the formula (K replaces 94 − S_nom − σ·SensFactor).
 - **OI-2 (cal order, architecture §10 item 4):** after vs before the IR window. It stays "after" (A8 bit-exact) until the AE has reviewed the AD measurement.
+
+## 14. Continuous measurement: shifted copies of one sequence (v1.136, MUST; replaces the Hadamard blocks for measurements)
+
+**Decision (owner, 2026-12-25, via the team lead, on the AE's measured comparison):** "Whenever AE comes back, build the recommendation." The team lead confirmed
+method (c) on the measured numbers. The evidence is in `docs/notes/continuous-estimator/` (comparison.md, shifted.py, hadamard_sliding.py, ls_deconv.py,
+drift_correct.mjs, bench2.mjs; lane/spec 9f850a9). This section is authoritative for every measurement take, and takes precedence over §1.2, §1.3, §2.3, §3.1,
+§4.1, §5.1 (B blocks), §5.5 and §11b, which describe the replaced Hadamard block method. The Hadamard measurement path is removed when §14 is built; there is
+no dual path. The ladder (A0, E-70…) and its stimulus are not changed by this section.
+
+**In plain words:** all outputs play the same pink noise sequence at the same time, each one delayed by its own fixed amount Δ, around a loop of length L.
+Because the sequence repeats every L samples, any L samples of the mic recording can be deconvolved against that one known sequence. The result contains
+every output's impulse response side by side, output c in its own time slot [c·Δ, c·Δ + Δ). Every output plays full-band all the time, so the crossover
+regions of sub and tops are excited at the same time, as in real use. A new result is available on every hop. The take runs until the owner stops it.
+
+**E-100 (MUST) Stimulus.**
+- One periodic pink sequence x of length L: E-03 steps 1–8 unchanged, with one seed (seed₀ = 4242). That covers crest, rotation, Float32 and the E-05
+  reference X = FFT_L of the Float32 period actually written.
+- Outputs are numbered c = 0 … C−1 in the measurement order. Output c plays its own copy, circularly delayed by c·Δ:
+  x_c[n] = g_c · (HP_c ∗ x)[(n − c·Δ) mod L].
+  - g_c is the confirmed level of output c (ladder, E-70).
+  - HP_c is its E-03b stimulus protection high-pass (in the spectrum, zero phase). It is unchanged: mandatory where E-03b says so, and any confirmed
+    protectionHpHz applies.
+- The program is one multi-channel buffer of one period L, played in a loop by sample-exact continuation (E-54: same plan and level, no fade at the seam).
+  It goes through the governor like any program.
+- Start: normal fade-in T_fade at the confirmed levels, with no slow ramp (D-050 amendment 3).
+- End: normal fade-out T_fade on STOP or "finish take", or on any existing stop (E-14b watchdog, checks-stalled, governor refusal, device/topology/mic change).
+- No time limit and no automatic end.
+
+**E-101 (MUST) Δ, L and the slot guard.**
+- Slot budget for every output c: **T_pre + (D_c − D_min) + T_tail ≤ Δ/fs**.
+  - D_c is output c's arrival (E-102). D_c − D_min is the distance and latency spread; 17 m = 50 ms.
+  - T_pre is the pre-guard for non-causal parts: the zero-phase stimulus high-pass, a phase-corrected FIR it is measured through.
+    Default **0.1 s**, at least max non-causal + 20 ms. Use 0.6 s when measuring through a 500 ms linear-phase FIR (as §0).
+  - T_tail is the reverb tail that fits before the next slot begins.
+- **Leakage rule (measured, comparison.md):** the tail of output c that runs past the end of its slot lands in slot c+1.
+  - Leakage ≈ **−60 · T_tail / RT dB**, re output c+1's response. RT is the reverb time.
+  - The sim matches this within 2 dB. Δ = 0.30 / 0.46 / 0.60 / 0.91 s gave −36 / −54 / −72 / −75 dB at RT 0.5, and −22 / −34 / −45 / −67 dB at RT 0.8.
+  - The sim floor is about −75 dB, from the reference band edges.
+  - The last slot leaks into slot 0 (circular).
+- **Choice of L (per rate):**
+  - Δ_min = 0.9 s. **L = the smallest power of two with floor(L/C)/fs ≥ Δ_min**, and **Δ = floor(L/C)** samples.
+  - The spare L − C·Δ samples (< C) go to the end of the last slot.
+  - Resulting values:
+
+    | Outputs C | 44.1 / 48 kHz: L | Δ at 48 kHz | Reaction time L/fs at 48 kHz | 96 kHz: L |
+    |---|---|---|---|---|
+    | 1 | 65 536 | — (one slot = L) | 1.37 s | 131 072 |
+    | 2–3 | 131 072 | 1.37 s / 0.91 s | 2.73 s | 262 144 |
+    | 4–6 | 262 144 | 1.37 / 1.09 / 0.91 s | 5.46 s | 524 288 |
+    | 7 | 524 288 | 1.56 s | 10.9 s | 1 048 576 |
+
+  - With C = 3 at 48 kHz and the defaults, T_tail = 0.91 − 0.1 − spread s. That is ≈ 0.8 s, so leakage ≤ −60 dB at RT 0.8.
+  - C = 1 is today's live-TF signal (§12 mode (a)), and §14 then is §12 with a stored take.
+- **Data only, no rule:** after each period the engine reports per output tailDb, the energy in the last 50 ms of its slot re its peak (as E-21 (b)). The
+  result shows it, e.g. "the room's reverb reaches the next output's slot at about x dB". There is no warning threshold, no stop and no automatic change of L.
+  A longer L for very reverberant rooms is a labelled proposal for the owner, not part of this section.
+
+**E-102 (MUST) Arrival and slot alignment.**
+- Arrival per output: E-19 (matched filter of the recording against output c's own played signal from t = 0), with the **lag range [0, Δ)**.
+  - Why that range: another output c′ contains the same sequence shifted by (c′ − c)·Δ mod L, so its false match lies at lags ≥ Δ.
+  - Hence the requirement: every arrival D_c < Δ (system latency plus distance; Δ ≥ 0.9 s).
+  - An arrival outside the range has no valid peak, so it gets the existing E-19 outcome for that output. There is no new rule.
+  - The E-19 peak validity criterion (≥ 15 dB) is unchanged.
+- D_min = min over valid outputs of D_c; **D_shift = round(D_min − T_pre·fs)** (as §2.2).
+- After the D_shift rotation, output c's response sits in slot c, **h_c[i] = h̃[(c·Δ + i) mod L]**, i = 0 … Δ−1. Its index i means absolute time (D_shift + i)/fs on
+  output c's own time axis. **t0S = D_shift/fs for every output** (the E-33 contract, unchanged).
+- tPeakS / t_onset / polarity per output per E-34 on h_c.
+
+**E-103 (MUST) Analysis per hop.**
+- **Hop:** max(1024, L/128) samples at 44.1/48 kHz, and twice that at 96 kHz. That gives 1024 for L ≤ 131 072 (21.3 ms at 48 kHz, ≈ 47 new results per second).
+- **First valid window:** ends ≥ startFrame + T_fade + D_max + T_tail,max + L (steady state: every output's response has filled one whole period), as E-54a.
+- **Per hop**, the newest L-long window with start o:
+  - It is read at the drift model positions (E-104).
+  - Y_n = FFT_L(window).
+  - **H̃_n(k) = Y_n(k)·e^(−j2πk·(o − D_shift)/L) / X(k)** for k_lo ≤ k ≤ k_hi, else 0 (as E-50/E-29).
+  - h̃_n = IFFT_L(H̃_n · W), with W the E-32 band taper.
+  - Slots per E-102.
+  - Per output: **H_c,n = DFT_Ns(h_c,n zero-padded) / (g_c · |HP_c|)**, Ns = the next power of two ≥ Δ. Its valid band is the E-03b valid band of that output.
+- The slot is a rectangular cut, as simulated. It holds ≥ 0.9 s, so the design window (METHOD §3: −20 … +500 ms around t_ref) lies fully inside it
+  whenever T_pre ≥ 20 ms.
+- **CPU (measured, engine FFT, node 24, 3 outputs):** 3.2 / 7.1 / 16.1 ms per hop at L = 65 536 / 131 072 / 262 144. That is 15 / 33 / 75 % of one core at a
+  1024 hop, and ≈ 37 % at the L/128 hop for L = 262 144. It runs in a worker, never on the audio thread.
+
+**E-104 (MUST) Drift: continuous lag tracking + the existing resampler.**
+- **Live:** E-51 unchanged, applied to the combined H̃_n.
+  - Drift model m(τ) = τ + a + b·τ.
+  - Every window is read at the model positions with the E-27 Kaiser kernel (per rate, §0.1).
+  - Each window's lag is measured against the running average of H̃, in bins ≤ 2 kHz, recorded at the window centre.
+  - a and b are refit by a line over the last 30 s. The ρ gate, warm-up and slip handling (v1.23/v1.24 refinements) are as written.
+  - The lag is measured on the combined response, all slots together, so every output contributes.
+- **Stored take:**
+  - ε = the fit over the whole take's lags.
+  - The **original** recording is resampled with E-27 (y′[j] = y(j·(1+ε)) from the playback start), once, with a residual check as E-28 (re-fit on y′,
+    resample the original with ε + ε_res, ≤ 2 iterations, |ε_res| ≤ 0.001 ppm).
+  - A slip found by the E-51 slip test: the lag model takes the step into a from that point (as E-51). Windows straddling the step are not used, and the
+    rest of the take is used.
+- **Why this is required (measured, comparison.md):** uncorrected, 20 ppm leaves +4 dB error at 2–16 kHz in one window. The engine resampler with known ε
+  restores −74 … −85 dB at 20 and 100 ppm. ε read from the recording over only 5.5 s (20.10 vs 20 ppm) left −46 dB at 2–16 kHz after re-aligning the
+  constant delay. A longer tracking baseline lowers it.
+- **Take verification status (D-047, E-26c):**
+  - `verified` iff ≥ 80 % of the take's windows had a reliable lag (ρ ≥ 0.5) and the slip test was reliable (common lag σ ≤ 0.1 samples).
+  - Otherwise `unverified` with the reasons 'lag-unreliable' / 'slip-detection-unreliable'. The existing D-047 handling applies (never auto-kept, Redo
+    proposed).
+  - A detected slip is not 'invalid' any more (it is repaired as above). It is recorded as info 'clock-slip-repaired' and doesn't by itself make the take
+    unverified.
+  - Nothing here stops the take.
+
+**E-105 (MUST) Quality from the period-to-period variation.**
+- The stored take uses every complete, slip-free, steady-state period p = 1 … P:
+  - the non-overlapping L-windows on y′, aligned to the period grid;
+  - per output, H_c,p, as E-103.
+- **E-35 applies with B := P:**
+  - H̄_c = mean over p;
+  - σ²(k) = 1/(P−1)·Σ|H_c,p − H̄_c|²;
+  - N̄ = σ²/P, Ŝ, SNR_avg, SNR_per (period) = Ŝ/σ², γ² = SNR_per/(1 + SNR_per).
+- E-36 smoothing, E-37 resolution SNR and E-37a Q10 are unchanged.
+- P ≥ 2 is needed for a quality figure. With P < 2 the take has no SNR yet and shows "collecting", as E-52, with no other consequence.
+- **Noise (measured, room noise 10 dB below the speakers, RT 0.5):**
+  - one window: about −10 dB;
+  - 3 periods (8.2 s): −14 dB;
+  - averaging gains 3 dB per doubling of the take, as the old method did for the same time.
+- What σ² contains: room noise, time variance (people, air, a moving mic) and residual jitter.
+- What it does **not** contain (E-106): deterministic, periodic errors such as distortion and the tail leakage of E-101.
+
+**E-106 (MUST, display only) Known property: distortion spreads into every slot.**
+- One output's harmonic distortion is periodic with L but not correlated with the sequence. After deconvolution it is spread evenly over the whole period,
+  so into every output's slot.
+- Measured (comparison.md, one output with 2nd- and 3rd-order products at about −40 / −28 dB re its signal), the products appear:
+  - in its own slot at −40 … −45 dB (2nd order) and −30 dB (3rd order, mostly the correlated part, a real level change);
+  - in the other outputs' slots at −39 … −46 dB (2nd order) and −33 … −45 dB (3rd order).
+- Because it repeats every period, it is **not** visible in σ² or γ².
+- **Display only:** the result's method note states this property in plain words (UX wording). No detector, warning, threshold or stop is attached to it.
+- (Under the old method, 2nd order was rejected into the unused Hadamard row. That advantage is given up with the owner's decision.)
+
+**E-107 (MUST) Live per-output TF and coherence feed (US-007 / architecture §14 contract; the UI renders at its own rate, ≤ 60 fps).**
+- Per hop and per output c, the engine publishes:
+  - **magDb and phase** of the averaged H̄_c (E-52 exponential averaging of H_c,n; τ options 1, 2, 4, 8, 16 periods and ∞; **default 2 periods**,
+    5.46 s at L = 131 072);
+  - **coherence γ²_c** (E-52 / E-52a with N_eff counted in independent periods L);
+  - **latestDb**, the magnitude of the newest window H_c,n alone, which reacts within one period L (2.73 s at L = 131 072);
+  - **delayMs** (E-53 on h_c);
+  - **tailDb** (E-101);
+  - **lag / ε** (E-104).
+- Display smoothing per E-54a.
+- "Reset averaging" as E-51. Every hop is a fresh window. Averaging and coherence follow τ; the newest window follows L.
+- The same feed drives the measurement screen and the live view. A stored take is the E-105 result over the take's periods.
+
+**E-108 (MUST) Safety layers unchanged.**
+- Every program goes through governor.arm/check: E-90 cap, SAFE-2 per-driver limits, E-03b minHp with the existing refusals.
+- Per-output levels are the confirmed ladder levels, raise-only rules as before.
+- The E-14b acoustic watchdog uses the existing channel-sum expectation (E-70a: the power sum of the outputs playing).
+- The gate, checks-stalled, STOP/Esc, T_stop and the E-18 clip rule are unchanged.
+- This section adds **no** stop, warning, threshold, hold or confirmation.
+
+**E-109 (MUST) Acceptance (sim, QE; numbers from the committed sims; tolerances leave margin over the measured values).**
+- 3 outputs, 48 kHz, L = 131 072, T_pre = 0.1 s, arrival spread 10 ms, reference band as comparison.md. Bands 40–200 / 200–2k / 2k–16k Hz.
+- **(1) Separation, no noise, no drift:**
+  - RT 0.5: crosstalk ≤ −65 dB and own error ≤ −65 dB in every band;
+  - RT 0.8: crosstalk ≤ −55 dB.
+- **(2) Drift 20 and 100 ppm** (mic resampled by a reference kernel, the engine's own tracking and E-27), 30 s take: own error ≤ −40 dB at 2–16 kHz and
+  ≤ −55 dB below 2 kHz, after removing the constant delay a.
+- **(3) Room noise** 10 dB below the speakers, 10 s take: own error ≤ −12 dB, and the E-105 SNR agrees with the measured error within 3 dB per 1/3 octave.
+- **(4) Reaction:** a −6 dB step on output 1. latestDb shows ≥ 5.5 dB of it within L + T_tail + hop ≤ 3.7 s, and the averaged curve within that plus 3τ.
+  Outputs 0 and 2 move by ≤ 0.1 dB.
+- **(5) Live feed:** one result per hop with no gaps over 10 min. CPU ≤ 40 % of one core in node at 1024 hop (measured 33 %).
+- **(6) Long take:** 30 min open-ended in sim, no automatic end, STOP fades out within T_stop.
+- **(7) Distortion property (E-106):** 2nd-order product on output 0 at −40 dB. The other outputs' slots show it at −40 ± 6 dB, and γ² is unaffected (≥ 0.99).
+  This documents the property; it is not a defect.
