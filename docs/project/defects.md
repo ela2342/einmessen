@@ -1309,7 +1309,7 @@ Critical and high defects block DoD.
 
 **More leaks (worker-design, via team-lead):** `src/contracts/golden/make-golden.mjs` generates the owner topology (rig values in `src/`); `predict-result-position.json` and `verify-comparison.json` carry `drv-tops-l` and `xo-200`; `docs/architecture.md` line 650 names `topology-owner.json`. **Direction:** the golden test vectors move to `tests/fixtures`, or use a neutral made-up topology (for example a 2.1 at 120 Hz), with nothing rig-specific under `src/`. **Owners:** worker-engine, after S2 part 1 (not tonight); the architect fixes architecture section 650; worker-design does the `topology-owner.json` move once the change manager has re-staged lane/design.
 
-**Open part (deferred by worker-engine):** the owner's mic sensitivity -1.378 in `tests/unit/engine/spl.test.js` and `tests/unit/ui/spl.test.js` must be neutralised before the repo goes public.
+**Open part (deferred by worker-engine):** the owner's mic sensitivity value in `tests/unit/engine/spl.test.js` and `tests/unit/ui/spl.test.js` must be neutralised before the repo goes public.
 **Ruling (team-lead, to the QE):** the committed rig-leak check must be structural, not a list of her values; an optional deny-list lives in an uncommitted local file.
 
 ## BUG-080: Session telemetry silently switches off at the server's 32 MiB file cap (2026-12-24)

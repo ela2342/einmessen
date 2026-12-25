@@ -129,11 +129,11 @@ Rule: every new owner decision gets its story in the same step it is recorded (s
 | D-064 operator overrides (US-018) | off the critical path; interleaved as needed | |
 | OP-1 / OP-2 | only if live REAPER reading returns (D-061) | |
 | T4-W tap harness | before S3 if the WebAudio path needs it for the supervised Verify | |
-| GitHub repo and push | as soon as the owner creates the repo | 180+ local commits are unpushed |
+| GitHub repo and push | done (private repo, main pushed) | going public: the owner's scan decision and the licence |
 
 ## Open owner decisions
 
-1. GitHub: create the repo ela2342/einmessen or run `gh auth login`; then the local commits are pushed.
+1. GitHub: the repo exists and is private (github.com/ela2342/einmessen), main is pushed. Going public waits on the owner's scan decision (author name/e-mail, team-protocol paths, rig facts; BUG-079 rest incl. the owner's mic sensitivity value; the README BUG-093 warning) and the licence choice.
 2. S2 and S3 timing, and that she is available for them (S3: a supervised Verify, REW operated by her, and her second mic for the mic-vs-mic run).
 3. D-064: the override scope; whether live REAPER reading stays in the product (D-061).
 4. D-015 review; UX-1 to UX-5; US-013 priority; where bug reports go.
