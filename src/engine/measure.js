@@ -116,7 +116,7 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
     }
     if (abortReason) {
       await Promise.allSettled([captureP, cap.done, playback?.done].filter(Boolean));
-      adapter.governor.endSequenceAttestation?.(`measurement-${abortReason.code}`);   // AD §85 N1: a failed run ends it
+      if (abortReason.code !== 'checks-stalled') adapter.governor.endSequenceAttestation?.(`measurement-${abortReason.code}`);   // AD §85 N1 (EF-1: not on checks-stalled)
       return abortedMeasurement(plan, abortReason.code, abortReason.message, fullMeta);
     }
     clearInterval(progressTimer); progressTimer = null;

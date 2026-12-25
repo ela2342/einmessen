@@ -91,6 +91,7 @@ export const MEASUREMENT_ERRORS = Object.freeze({
   // E-94 v1.94/v1.95 (AE; AD §91)
   'position-much-louder': 'E-94: a channel\'s coherent level at the mic was > +10 dB above the level check\'s prediction (during the ramp: + e(Z)); stopped like a watchdog trip (chain or mic position changed)',
   'position-watch-failed': 'E-94 (AD §106 WS-A): the coherent position check failed while the run was playing; stopped (fail closed)',
+  'checks-stalled': 'E-70e v1.114 (BUG-102): no completed level/position check within 2 check intervals (≈ 1 s) while the programme expected checks; latched stop, no resume (repeat the step)',
   'chain-changed-since-ladder': 'E-94 v1.94: the run\'s coherent level (the ladder\'s matched filter, presence band) is more than T above the level check\'s prediction (T = 3 dB + e(Z) at the level-check spot, 10 dB elsewhere): the chain got louder since the level check',
 });
 

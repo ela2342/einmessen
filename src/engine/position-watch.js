@@ -11,7 +11,8 @@
 
 import { bandPresence, PRESENCE_PEAK_DB } from './presence.js';
 import { envelopeDbAt } from './io/adapter.js';
-import { coherentErrDb, PRESENCE_CONSECUTIVE, streamCapture } from './ladder.js';
+import { coherentErrDb, PRESENCE_CONSECUTIVE, streamCapture, LADDER_STALL_INTERVALS } from './ladder.js';
+import { CAPTURE_CHUNK_FRAMES } from './io/gate-constants.js';
 
 export const POSITION_STOP_DB = 10, POSITION_LOUDER_DB = 6, POSITION_QUIETER_DB = 10, POSITION_CHECK_S = 0.5;
 const MAX_LAG_S = 1.5, FADE_S = 0.05;
@@ -45,12 +46,15 @@ export function startPositionWatch({ adapter, refs, program, playback, startFram
   }));
   const levelAt = (o, k) => program.levelDbfsRms[o] + envelopeDbAt(env, Math.max(0, k));   // dBFS played by out at frame k
   let nextCheck = Math.min(...outs.map((o) => st[o].CW)), over = false, pending = false, lastX = null, lastFilled = 0, settle;
+  const firstDue = nextCheck;
+  let lastCheckFrame = null, liveness = null, unpace = () => {}, streamEnded = false;
   const result = new Promise((r) => { settle = r; });
   // AD §106 WS-B: evaluated only if no check failed AND every channel got its position check (a cancel before that — the
   // 5 s bound, an abort — is NOT evaluated)
   const finish = () => {
     if (over) return;
     over = true;
+    clearInterval(liveness); unpace();
     try { stream.cancel(); } catch { /* ended */ }
     const missing = outs.filter((o) => !st[o].done), complete = !missing.length;
     settle({ perOut, infos, evaluated: !failed && complete, missing: missing.map(Number),
@@ -68,6 +72,7 @@ export function startPositionWatch({ adapter, refs, program, playback, startFram
   const step = (x, filled) => {
     if (over || filled < nextCheck) return false;
     const bEnd = nextCheck, o = outs[outIdx], s = st[o], ref = refs[o];
+    lastCheckFrame = adapter.nowFrame?.() ?? null;                        // E-70e v1.114: a check ran (liveness)
     outIdx++;
     const last = outIdx >= outs.length;
     if (last) { outIdx = 0; nextCheck += C; }
@@ -128,8 +133,35 @@ export function startPositionWatch({ adapter, refs, program, playback, startFram
     if (!over && filled >= nextCheck) { pending = true; setTimeout(() => { pending = false; onData(lastX, lastFilled); }, 0); }
   };
   const drain = () => { if (over || !lastX) return holdOpenForTest ? undefined : finish(); if (safeStep(lastX, lastFilled)) setTimeout(drain, 0); else if (!holdOpenForTest) finish(); };
+  // AD HD-2 (as in the ladder): on the sim the clock waits for the checks; a real device has no pace()
+  // only while checks are expected: until every channel's position check is done (and never past the watch's stream)
+  const expecting = () => !over && playing && !streamEnded && !outs.every((q) => st[q].done);
+  unpace = adapter.pace?.(() => (expecting() ? startFrame + nextCheck + CAPTURE_CHUNK_FRAMES + Math.round(0.1 * fs) : Infinity)) ?? (() => {});
   const stream = streamCapture(adapter, startFrame, nFrames, onData);
-  stream.done.then(() => setTimeout(drain, 0), () => finish());
+  // fail closed (BUG-102): the watch's stream failing while the run plays stops it with the real reason
+  stream.done.then(() => { streamEnded = true; setTimeout(drain, 0); }, (e) => {
+    streamEnded = true;
+    if (!over && playing && e?.code !== 'aborted') {
+      failed = `its recording stream failed: ${e?.message ?? e}`;
+      try { console.error('einmessen position watch: the check stream failed, run stopped:', e); } catch { /* no console */ }
+      try { onTrip('position-watch-failed', `the position check failed while playing (${failed}): stopped to be safe (E-94)`); } catch { /* the trip path is the adapter's */ }
+    }
+    finish();
+  });
+  // E-70e v1.114 'checks-stalled' (AD/AE, BUG-102): a measurement programme expects its position checks from the start of
+  // the ramp until every channel's check is done. An independent timer outside the analysis chain: no completed check
+  // within two check intervals (≈ 1 s; the first is due one window after the start) → the latched STOP 'checks-stalled'
+  // (through the coherent trip path; the run then ends unverified and its sequence attestation with it). No resume.
+  const STALL_FRAMES = Math.round(LADDER_STALL_INTERVALS * C);
+  liveness = setInterval(() => {
+    if (!expecting() || typeof adapter.nowFrame !== 'function') { if (over || !playing || streamEnded || outs.every((q) => st[q].done)) clearInterval(liveness); return; }
+    const nowF = adapter.nowFrame(), since = lastCheckFrame ?? (startFrame + firstDue);
+    if (nowF - since <= STALL_FRAMES) return;
+    failed = `no completed position check for ${((nowF - since) / fs).toFixed(1)} s while the run played`;
+    try { console.error(`einmessen position watch: checks stalled (${failed}), run stopped`); } catch { /* no console */ }
+    try { onTrip('checks-stalled', `the position check's analysis stopped (${failed}): stopped to be safe, repeat the run`); } catch { /* the trip path is the adapter's */ }
+    finish();
+  }, 100);
   return { result, cancel: finish };
 }
 

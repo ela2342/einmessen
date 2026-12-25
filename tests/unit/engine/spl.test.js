@@ -35,7 +35,7 @@ test('E-80 v1.109 provisional (AGain 18): L_SPL = L_E01 + 3.01 + 94 − S_nom �
   assert.ok(Math.abs(splCalibration(c2).offsetDb - (s.offsetDb + calDbAt(c, 1000) - 2)) < 1e-9);
   // no Sens Factor / no cal → dBFS only
   const noSf = { ...c, sensFactorDb: null };
-  assert.equal(splCalibration(noSf).offsetDb, null); assert.equal(splCalibration(noSf).status, null);
+  assert.equal(splCalibration(noSf).offsetDb, null); assert.equal(splCalibration(noSf).status, 'no-sensitivity');
   assert.equal(splCalibration(null).offsetDb, null);
 });
 
@@ -85,6 +85,22 @@ test('E-80 v1.116 acceptance: the committed fixture tests/fixtures/mic/7161942.t
   assert.equal(s.status, 'provisional'); assert.deepEqual([...s.infos], ['gain-assumed-18']);
   const at94 = dbfsAt94(s, c);
   assert.ok(Math.abs(at94 - (-28.3677)) < 0.001, `${at94.toFixed(4)} vs REW −28.3677`);
+});
+
+test("E-80 v1.117: an AGain line present but unreadable (\"AGain =abc\", \"AGain =99dB\") → 'unsupported-gain' unless a user gain; no Sens Factor → 'no-sensitivity'", async () => {
+  for (const hdr of ['"AGain =abc"\n', '"AGain =99dB"\n']) {
+    const c = await cal(-1.378, hdr), s = splCalibration(c, { input: IN });
+    assert.equal(s.status, 'unsupported-gain', hdr); assert.equal(s.offsetDb, null); assert.equal(s.offsetCalibratedDb, null);
+    assert.deepEqual([...s.warnings], ['mic-gain-unsupported']); assert.deepEqual([...s.infos], []);
+    const u = splCalibration(c, { input: IN, userGainDb: 18 });
+    assert.equal(u.status, 'provisional', `${hdr}: a user gain overrides`); assert.ok(Number.isFinite(u.offsetDb));
+  }
+  assert.ok(SPL_WARNING_TEXTS['mic-gain-unsupported']);
+  assert.equal((await cal(-1.378, '"AGain =abc"\n')).againUnreadable, true);
+  assert.equal((await cal(-1.378, AG18)).againUnreadable, undefined);
+  const noSf = splCalibration({ ...(await cal()), sensFactorDb: null }, { input: IN });
+  assert.equal(noSf.status, 'no-sensitivity'); assert.equal(noSf.offsetDb, null);
+  assert.equal(splCalibration(null).status, null, 'no cal at all: null');
 });
 
 test('E-80 v1.42 mic gain: G_dev from the label vs G_cal = the AGain — match → no warning; mismatch/unknown → warning, never compensated', async () => {
