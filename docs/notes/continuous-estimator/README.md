@@ -16,7 +16,10 @@ Current method:
   with and without room noise. `conv`: iterations needed, with and without the preconditioner. `slide`: a 10 s window
   sliding by 0.1 s with a warm start. `fdaf`: the cheap continuous alternative (a partitioned frequency-domain adaptive
   filter, as in echo cancellers).
-- `bench2.mjs`: (c) CPU per hop for (a), (b) and the adaptive filter, using the engine's own FFT (src/engine/dsp/fft.js).
+- `shifted.py <sep|noise|dist|drift1|drift2>`: (c) circularly shifted copies of one periodic sequence, compared with (a)
+  and (b) in the same sim: separation vs Δ and RT, room noise, where distortion lands, drift (drift1 writes the mic
+  signal, `drift_correct.mjs` corrects it with the engine's resampler, drift2 analyses). Results: `comparison.md`.
+- `bench2.mjs`: CPU per hop for (a), (b), (c) and the adaptive filter, using the engine's own FFT (src/engine/dsp/fft.js).
 
 Rejected variants (record only):
 - `mimo.py <noise_dB>`: random noise per output plus MIMO H1 (Welch, Hann, 65536, 50 %).

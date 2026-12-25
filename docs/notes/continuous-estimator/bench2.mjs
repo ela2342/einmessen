@@ -60,3 +60,17 @@ function time(fn, n) { for (let i = 0; i < 3; i++) fn(); const t0 = performance.
   }, 40);
   console.log(`(b') adaptive filter (FDAF), 3 outputs, 32 partitions: ${ms.toFixed(2)} ms per 1024-sample hop -> ${(100 * ms / 21.3).toFixed(0)} % of one core`);
 }
+// (c) circularly shifted copies of one sequence: per hop one rfft of the newest L-long window, multiply by the
+//     precomputed conj(X)·T/|X|² (one complex multiply per bin, the window's circular shift folded in as a rotation),
+//     one irfft, then one rfft per output of its Δ slot (size L/2, the next power of two above Δ = L/3) for its TF.
+for (const L of [65536, 131072, 262144]) {
+  const K = L / 2 + 1, y = rnd(L), Gr = rnd(K), Gi = rnd(K);
+  const ms = time(() => {
+    const Y = rfft(y, L), sh = 4321;
+    for (let k = 0; k < K; k++) { const a = 2 * Math.PI * k * sh / L, c = Math.cos(a), s = Math.sin(a);
+      const r = Y.re[k] * Gr[k] - Y.im[k] * Gi[k], i = Y.re[k] * Gi[k] + Y.im[k] * Gr[k]; Y.re[k] = r * c - i * s; Y.im[k] = r * s + i * c; }
+    const h = irfft(Y.re, Y.im, L); const D = Math.floor(L / 3);
+    for (let c = 0; c < C; c++) rfft(h.subarray(c * D, (c + 1) * D), L / 2);
+  }, 20);
+  console.log(`(c) shifted copies, L=${L}, 3 outputs: ${ms.toFixed(2)} ms per hop -> ${(100 * ms / 21.3).toFixed(0)} % of one core at a 1024-sample hop`);
+}
