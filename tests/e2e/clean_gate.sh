@@ -12,13 +12,16 @@ set -e
 A=${1:?usage: clean_gate.sh <app-hash> <port> [sim|realtime|loopback]} P=${2:?port} MODE=${3:-sim}
 HROOT=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 H=$(git -C "$HROOT" rev-parse --short HEAD)
-dirty() { git -C "$1" status --porcelain --untracked-files=normal | grep -v '^?? tests/fixtures/private$' || true; }
+dirty() { git -C "$1" status --porcelain --untracked-files=normal | grep -v -e '^?? tests/fixtures/private$' -e '^?? vendor/pyodide$' || true; }
 [ -z "$(dirty "$HROOT")" ] || { echo "ABORT harness checkout $HROOT is not clean:"; dirty "$HROOT"; exit 1; }
 AD=/tmp/qe-app-$A
 [ -d "$AD" ] || git -C "$HROOT" worktree add --detach "$AD" "$A" >/dev/null
 A=$(git -C "$AD" rev-parse --short HEAD)
 [ -z "$(dirty "$AD")" ] || { echo "ABORT app checkout $AD is not clean:"; dirty "$AD"; exit 1; }
 [ ! -e "$AD/local/safety-unlock.json" ] || { echo "ABORT $AD/local/safety-unlock.json exists"; exit 1; }
+# the git-ignored vendored Pyodide (the design needs it; no CDN fallback any more), linked like tests/test_hash.sh does
+VEND=${EINMESSEN_PYODIDE_DIR:-$HOME/hacks/einmessen/vendor/pyodide}
+[ -e "$AD/vendor/pyodide" ] || { [ -d "$VEND" ] && ln -s "$VEND" "$AD/vendor/pyodide"; } || echo "WARN no vendored Pyodide at $VEND: the design will fail"
 # the private (git-ignored) topology fixture, read-only, from the main tree
 PRIV=${EINMESSEN_PRIVATE_FIXTURES:-$HOME/hacks/einmessen/tests/fixtures/private}
 [ -e "$HROOT/tests/fixtures/private" ] || ln -s "$PRIV" "$HROOT/tests/fixtures/private"
