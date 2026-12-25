@@ -262,18 +262,6 @@ test('E-70e (D-060): a deaf path aborts with ladder-no-signal at −35 (never ea
   void maxLv;
 });
 
-test('E-70: a non-linear path (+2 dB per dB above −44 dBFS) → ladder-nonlinear; the output never goes > 1 dB above the first implausible reading', async () => {
-  const room = { ...RAMP_ROOM, expander: { aboveDbfs: -44, dbPerDb: 2 } };
-  const a = await sim(room, { speed: 5 });                              // slow virtual clock: the bound is about the engine, not sim lag under load
-  const reads = [];
-  const r = await runLevelLadder({ adapter: a, client: createEngineClient({ mode: 'inline' }), channels: buildPlan({ channels: [{ out: 0 }] }).channels, onRamp: (x) => reads.push(x) });
-  assert.equal(r.ok, false); assert.equal(r.code, 'ladder-nonlinear', `${r.code} ${r.message}`);
-  const stop = a.lastPlayback.stopFrame, lvStop = -35 + 20 * Math.log10(a.outputGainAt(stop));
-  // the first implausible reading: the first window whose last-3-dB rise is > 5 dB (the expander makes it 6)
-  assert.ok(r.levelDbfs < -40.5, `detected at ${r.levelDbfs}`);
-  assert.ok(lvStop <= r.levelDbfs + 1 + 1e-6, `stopped at ${lvStop.toFixed(2)} dBFS, detected at ${r.levelDbfs.toFixed(2)}`);
-});
-
 test('a loud path (clip room) stops in the first hold, at −50 dBFS; pink sets only as the ladder\'s joint step; pre-ladder rules unchanged', async () => {
   const a = await sim({ ...ROOMS.clip, noise: { rmsDbfs: -80, color: 'pink', seed: 5 } }, { speed: 20 });
   const r = await runLevelLadder({ adapter: a, client: createEngineClient({ mode: 'inline' }), channels: buildPlan({ channels: [{ out: 0 }] }).channels });

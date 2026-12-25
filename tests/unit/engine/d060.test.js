@@ -60,14 +60,6 @@ test('D-060 dead path / presence false positive: no speaker in the noisy room �
   assert.ok(lvAt(pb.stopFrame) <= -35 + 0.7 + 0.3, `played up to ${lvAt(pb.stopFrame).toFixed(2)} at STOP`);
 });
 
-test('D-060: a real nonlinearity after presence is still caught (coherent slope ±2 dB, judged once m ≥ +10 — AE)', async () => {
-  for (const above of [-40, -30]) {
-    const { res } = await run(room(0.03, { expander: { aboveDbfs: above, dbPerDb: 4 } }));
-    assert.equal(res.code, 'ladder-nonlinear', `expander above ${above}: ${res.code} ${res.message}`);
-    assert.ok(res.levelDbfs < -21, `caught at ${res.levelDbfs} (before the top)`);
-  }
-});
-
 test('D-060 / EE-1 scope: the governor has no E-70e code; the watchdog only gained the adapter-gated (c) suspension (no ladder state in it)', () => {
   const src = (p) => readFileSync(new URL(`../../../src/engine/${p}`, import.meta.url), 'utf8');
   assert.doesNotMatch(src('io/adapter.js'), /E-70e|isPresent|presRun|suspendRelative/, 'governor');
@@ -76,36 +68,6 @@ test('D-060 / EE-1 scope: the governor has no E-70e code; the watchdog only gain
 });
 
 // AD §68 (ii): an amp waking from standby, and a +12 dB chain step while present, still stop (sim hooks standby / gainStep)
-test('D-060 / AD §68 L3a: an amp in standby until −45 that wakes with m ≈ +15 → sudden-onset (emergence rule) or a watchdog stop — never confirmed', async () => {
-  const quietRoomNoisy = { driftPpm: 8, noise: { rmsDbfs: -80, color: 'pink', seed: 3 }, channels: { 0: { delayMs: 10, gain: 0.05, filters: [{ type: 'hp', fHz: 60 }], standby: { belowDbfs: -45 } } } };
-  for (const r of [quietRoomNoisy, room(0.8, {})]) {   // m at the wake-up ≈ +11 (quiet room) / ≈ +13 (noisy room); below +10 is EE-3 (accepted)
-    if (r !== quietRoomNoisy) r.channels[0].standby = { belowDbfs: -45 };
-    const { res } = await run(r);
-    assert.equal(res.code, 'sudden-onset', `${res.code} ${res.message}`);
-    assert.ok(!res.handle);
-  }
-});
-
-test('D-060 / AD §68 L3b: a +12 dB chain-gain step while present → stopped (coherent onset/slope or the watchdog) — never confirmed', async () => {
-  for (const r of [{ driftPpm: 8, noise: { rmsDbfs: -80, color: 'pink', seed: 3 }, channels: { 0: { delayMs: 10, gain: 0.05, filters: [{ type: 'hp', fHz: 60 }], gainStep: { atS: 20, db: 12 } } } },
-                   room(0.3, {})]) {
-    if (!r.channels[0].gainStep) r.channels[0].gainStep = { atS: 20, db: 12 };
-    const { res } = await run(r);
-    assert.ok(['sudden-onset', 'ladder-nonlinear', 'watchdog-tripped'].includes(res.code), `${res.code} ${res.message}`);
-    assert.ok(!res.handle);
-  }
-});
-
-test('D-060 / AD §70: L3b in a quiet room — a chain step while present (Z ≥ 25) → +12 dB: sudden-onset (the watchdog (c) is the faster detector); +9 dB (below (c)): stopped by the coherent rules (onset or slope)', async () => {
-  for (const [db, codes, how] of [[12, ['sudden-onset', 'ladder-nonlinear'], /coherent|watchdog/], [9, ['sudden-onset', 'ladder-nonlinear'], /coherent/]]) {   // EE-1: (c) waits for m ≥ +10, so the coherent rules often come first (AD §70: any stop)
-    const r = { driftPpm: 8, noise: { rmsDbfs: -80, color: 'pink', seed: 3 }, channels: { 0: { delayMs: 10, gain: 0.05, filters: [{ type: 'hp', fHz: 60 }], gainStep: { atS: 20, db } } } };
-    const { res } = await run(r);
-    assert.ok(codes.includes(res.code), `+${db}: ${res.code} ${res.message}`);
-    assert.match(res.message, how, `+${db}: ${res.message}`);
-    assert.ok(!res.handle);
-  }
-});
-
 test('D-060 (AE, run 3): a room NOT flagged noisy (stationary noise), speaker below it at −50 → no false onset/nonlinear stop; the coherent path judges', async () => {
   for (const g of [0.003, 0.01, 0.03]) {
     const r = { driftPpm: 8, noise: { rmsDbfs: -66, color: 'pink', seed: 11 }, channels: { 0: { delayMs: 9, gain: g, filters: [{ type: 'hp', fHz: 90 }], tail: { rt60S: 0.5, levelDb: -12 } } } };

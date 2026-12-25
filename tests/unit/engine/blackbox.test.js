@@ -52,18 +52,6 @@ test('BB-1: a ladder on a black-box output tops out at −35 (asked −30), neve
   } finally { await a.close(); }
 });
 
-test("BB-2 (E-97): a bare tweeter (HP 1.5 kHz) on a black-box output → 'hf-only-output' at ≤ −45 dBFS", async () => {
-  const room = { driftPpm: 8, noise: { rmsDbfs: -80, color: 'pink', seed: 3 }, channels: { 0: { delayMs: 10, gain: 1, filters: [{ type: 'hp', fHz: 1500 }, { type: 'hp', fHz: 1500 }] } } };
-  const { a, governor } = await open(room);
-  try {
-    governor.arm(a.deviceKey(), { topology: blackBoxTopology([0]) });
-    const lad = await runLevelLadder({ adapter: a, client, channels: buildPlan({ channels: [{ out: 0, kind: 'main' }] }).channels, levelDbfsRms: -35 });
-    assert.equal(lad.ok, false);
-    assert.equal(lad.code, 'hf-only-output', `${lad.code} ${lad.message}`);
-    assert.ok(lad.levelDbfs <= -45, `stopped at ${lad.levelDbfs}`);
-  } finally { await a.close(); }
-});
-
 test('BB-2: a dead black-box output → ladder-no-signal at −35, unchanged', async () => {
   const { a, governor } = await open({ noise: { rmsDbfs: -80, color: 'pink', seed: 3 }, channels: {} });
   try {

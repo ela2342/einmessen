@@ -39,3 +39,13 @@ test("owner: 'unexpected-speaker' is gone from the engine (code list and every s
     assert.doesNotMatch(src, /stopWith\('unexpected-speaker'|identityDb|IDENTITY_SUB_MIN_DB|IDENTITY_MAIN_MAX_DB|identityPassed|sbCheck/, f);
   }
 });
+
+// owner (2026-12-25, team-lead): "Every single one of these rules is a failure to deliver a measurement under pressure in a
+// real life situation." — the ladder stops she never asked for are deleted too; the safety limits stay.
+test('owner: the unrequested ladder stops are deleted (sudden-onset, noisy-room, chain-gain-changed, ladder-/joint-nonlinear, hf-only-*); the limits stay', () => {
+  assert.deepEqual([...LADDER_CODES].sort(), ['chain-too-quiet', 'ladder-no-signal', 'watchdog-tripped']);
+  const src = readFileSync(new URL('../../../src/engine/ladder.js', import.meta.url), 'utf8');
+  for (const code of ['unexpected-speaker', 'sudden-onset', 'noisy-room', 'chain-gain-changed', 'ladder-nonlinear', 'joint-nonlinear', 'hf-only-output', 'hf-only-unverified'])
+    assert.doesNotMatch(src, new RegExp(`(stopWith|fail)\\('${code}'`), code);
+  for (const kept of ['ladder-loud', 'ladder-peak', 'ladder-no-signal']) assert.match(src, new RegExp(`stopWith\\('${kept}'`), kept);
+});
