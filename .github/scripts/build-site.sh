@@ -6,7 +6,8 @@ set -euo pipefail
 OUT="${1:?usage: build-site.sh <out-dir> <commit-sha>}"; SHA="${2:?usage: build-site.sh <out-dir> <commit-sha>}"
 [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "commit must be a full 40-hex sha, got '$SHA'" >&2; exit 1; }
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-"$ROOT/src/design/tools/fetch-pyodide.sh" --verify >/dev/null    # the pinned runtime, or fail
+"$ROOT/src/design/tools/fetch-pyodide.sh" --verify >/dev/null \
+  || { echo "vendor/pyodide does not match the committed manifest: run src/design/tools/fetch-pyodide.sh" >&2; exit 1; }
 rm -rf "$OUT"; mkdir -p "$OUT/vendor"
 cp "$ROOT/index.html" "$ROOT/LICENSE" "$OUT/"
 cp -R "$ROOT/src" "$OUT/src"
