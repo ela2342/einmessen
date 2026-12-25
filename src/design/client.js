@@ -2,7 +2,7 @@
 // Top level is DOM/Worker-free; the Worker is created on first use only (never while audio plays: the UI gates calls).
 import { decode, encode, cloneArrays } from './marshal.js';
 import {
-  FS_ROOT, PRESETS_URL, PY_FILES, PYODIDE_CDN_URL, PYODIDE_LOCAL_URL, PYODIDE_PACKAGES, WORKER_URL,
+  FS_ROOT, PRESETS_URL, PY_FILES, PYODIDE_LOCAL_URL, PYODIDE_MISSING, PYODIDE_PACKAGES, WORKER_URL,
 } from './config.js';
 
 const BASE_URL = new URL('./', import.meta.url).href;
@@ -29,7 +29,7 @@ export function overridesSnapshot(getOverrides) {
 }
 
 /**
- * @param {{ workerUrl?: string, localUrl?: string, cdnUrl?: string, fetchImpl?: typeof fetch,
+ * @param {{ workerUrl?: string, localUrl?: string, fetchImpl?: typeof fetch,
  *           getOverrides?: () => Array<{ rule: string, kind: string, value?: any, grantedAt: string }> }} [opts]
  *   getOverrides: the engine's activeOverrides (D-064); every DesignResult records the overrides active when it was
  *   requested (architecture §16.3). Without it, results carry overrides: [].
@@ -92,7 +92,7 @@ export function createDesignClient(opts = {}) {
     ready = post({
       op: 'init',
       config: {
-        localUrl: opts.localUrl ?? PYODIDE_LOCAL_URL, cdnUrl: opts.cdnUrl ?? PYODIDE_CDN_URL,
+        localUrl: opts.localUrl ?? PYODIDE_LOCAL_URL, missing: PYODIDE_MISSING,
         packages: PYODIDE_PACKAGES, fsRoot: FS_ROOT, files: PY_FILES, baseUrl: BASE_URL,
       },
     }).catch((e) => { terminate('error', e); throw e; });
@@ -155,7 +155,7 @@ export function createDesignClient(opts = {}) {
       }
       return structuredClone(presets);
     },
-    /** Starts Pyodide (lazy otherwise). Resolves to { source: 'local'|'cdn', version, pyodideVersion }. */
+    /** Starts Pyodide (lazy otherwise). Resolves to { source: 'local', version, pyodideVersion }. */
     load: () => ensure(),
     /** Sends the IRs once per session; the worker caches the windowed spectra. The client keeps a reference (no
      *  copy) so it can replay the load after a hard cancel/respawn. */

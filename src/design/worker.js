@@ -1,7 +1,7 @@
 /* Design worker (classic worker, architecture §4.1): loads Pyodide + numpy, mounts einmessen_design into the
  * Pyodide FS, and forwards calls to py/pyodide_entry.py. No design logic here.
  *
- * in : { id, op: 'init', config: { localUrl, cdnUrl, packages, fsRoot, files, baseUrl } }
+ * in : { id, op: 'init', config: { localUrl, missing, packages, fsRoot, files, baseUrl } }
  *      { id, op: 'call', json, arrays }                  arrays: TypedArray[] (transferred by the client)
  * out: { type: 'status', status, source?, detail? }      status: loading-runtime | loading-packages | ready | running | error
  *      { id, ok: true, json, arrays }                     arrays: TypedArray[] (transferred)
@@ -21,11 +21,8 @@ function tryImport(url) {
 
 async function init(cfg) {
   status('loading-runtime');
-  let source = 'local', indexURL = cfg.localUrl;
-  if (!tryImport(cfg.localUrl)) {
-    source = 'cdn'; indexURL = cfg.cdnUrl;
-    if (!tryImport(cfg.cdnUrl)) throw new Error('Pyodide not available (neither vendor/pyodide/ nor CDN)');
-  }
+  const source = 'local', indexURL = cfg.localUrl;                  // vendor/pyodide/ only: nothing from another origin
+  if (!tryImport(cfg.localUrl)) throw new Error(cfg.missing || 'Pyodide not available: vendor/pyodide/ is missing (run src/design/tools/fetch-pyodide.sh)');
   status('loading-runtime', { source, indexURL });
   py = await self.loadPyodide({ indexURL });
   status('loading-packages', { source });
