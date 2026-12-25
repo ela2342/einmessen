@@ -45,6 +45,22 @@ def assert_sim(page):
 ENABLED = "(t) => { const e = document.querySelector('[data-testid=' + t + ']'); return e && !e.disabled && e.getAttribute('aria-disabled') !== 'true'; }"
 CTX = "(await import('/src/ui/context.js'))"
 
+# loopback diagnostics: record every AudioContext and sample its clock against wall time once a second (does the render
+# clock under sinkId 'none' run slow? then a wall-clock backstop fires before an audio-time end)
+CLOCK_INIT = """(() => { const AC = window.AudioContext; if (!AC) return; window.__qeCtx = []; window.__qeClock = [];
+  window.AudioContext = class extends AC { constructor(...a) { super(...a); window.__qeCtx.push(this); } };
+  setInterval(() => { for (const [i, c] of window.__qeCtx.entries()) if (c.state === 'running')
+    window.__qeClock.push([i, performance.now(), c.currentTime]); }, 1000); })();"""
+
+
+def clock_report(page):
+    """→ per context: wall s, audio s, ratio audio/wall over the sampled span (1.000 = real time)."""
+    return page.evaluate("""() => { const by = {}; for (const [i, w, a] of (window.__qeClock || [])) (by[i] = by[i] || []).push([w, a]);
+      return Object.fromEntries(Object.entries(by).map(([i, v]) => { const [w0, a0] = v[0], [w1, a1] = v[v.length - 1];
+        let worst = 1; for (let k = 1; k < v.length; k++) { const r = (v[k][1] - v[k - 1][1]) / ((v[k][0] - v[k - 1][0]) / 1000); if (Math.abs(r - 1) > Math.abs(worst - 1)) worst = r; }
+        return [i, { wallS: +((w1 - w0) / 1000).toFixed(1), audioS: +(a1 - a0).toFixed(1), ratio: w1 > w0 ? +((a1 - a0) / ((w1 - w0) / 1000)).toFixed(4) : null, worst1s: +worst.toFixed(3), n: v.length }]; })); }""")
+
+
 LONGTASK_INIT = """window.__qeLong = []; try { new PerformanceObserver((l) => { for (const e of l.getEntries()) window.__qeLong.push([e.startTime, e.duration]); })
     .observe({ type: 'longtask', buffered: true }); } catch (e) { window.__qeLongErr = String(e); }"""
 
@@ -317,9 +333,13 @@ def main():
                                     + os.environ.get("E2E_CHROME_ARGS", "").split())     # e.g. --enable-logging=stderr --v=1
         ctx = browser.new_context()
         ctx.add_init_script(LONGTASK_INIT)
+        if AUDIO == "loopback":
+            ctx.add_init_script(CLOCK_INIT)
         page = ctx.new_page()
         errors = []
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+        errors_all = []
+        page.on("console", lambda m: errors_all.append(m.text) if m.type in ("error", "warning") else None)
         clog = os.environ.get("E2E_CONSOLE_LOG")                       # optional: every console line (warn/info too) to a file
         if clog:
             cf = open(clog, "w", buffering=1)
@@ -350,6 +370,10 @@ def main():
             print(f"INFO  screenshots: {G.screens_dir()}")
         long_report(page, "S1", dump=os.environ.get("E2E_LONGTASK_DUMP"))
         print("INFO  ladder rows:", json.dumps(rows))
+        if AUDIO == "loopback":
+            print("INFO  AudioContext clock vs wall time (ratio 1.0 = real time):", json.dumps(clock_report(page)))
+            hb = [e for e in errors_all if "heartbeat-missed trace" in e]
+            print(f"INFO  gate heartbeat traces: {len(hb)}" + ("".join(f"\nINFO  trace: {t[:3000]}" for t in hb[:3])))
         bad = [e for e in errors if "safety-unlock.json" not in e and "404" not in e]
         check("console: no errors besides the known 404s", not bad, " | ".join(bad[:3]))
         browser.close()
