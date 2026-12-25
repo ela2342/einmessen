@@ -172,3 +172,18 @@ test('index.js exports requiredStimulusHpHz (the UI never mirrors E-03b)', async
   const e = await import('../../../src/engine/index.js');
   assert.equal(typeof e.requiredStimulusHpHz, 'function');
 });
+
+test('PredictionMask (US-024, architecture §13.5): the golden validates; reasons, bands, statusBandHz and the position rules are checked', async () => {
+  const { validatePredictionMask } = await import('../../../src/contracts/design.js');
+  const g = load('prediction-mask.json');
+  ok(validatePredictionMask(g));
+  bad(validatePredictionMask({ ...g, average: { ...g.average, excluded: [{ loHz: 10, hiHz: 20, reason: 'guess' }] } }), /reason/);
+  bad(validatePredictionMask({ ...g, average: { ...g.average, excluded: [{ loHz: 30, hiHz: 20, reason: 'position-null' }] } }), /loHz > hiHz/);
+  bad(validatePredictionMask({ ...g, average: { ...g.average, statusBandHz: [200, 12000] } }), /statusBandHz/);   // at a measured position = bandHz
+  ok(validatePredictionMask({ ...g, atMeasuredPosition: false, measurementId: null, average: { ...g.average, statusBandHz: [200, 12000] } }));
+  bad(validatePredictionMask({ ...g, atMeasuredPosition: false, measurementId: null, average: { ...g.average, statusBandHz: [20, 12000] } }), /inside/);
+  bad(validatePredictionMask({ ...g, atMeasuredPosition: true, measurementId: null }), /atMeasuredPosition/);
+  bad(validatePredictionMask({ ...g, inputs: {} }), /at least one/);
+  bad(validatePredictionMask({ ...g, inputs: { 'in-L': { ...g.inputs['in-L'], predictedDb: new Float32Array(3) } } }), /predictedDb/);
+  ok(validatePredictionMask({ ...g, inputs: { 'in-L': { ...g.inputs['in-L'], excluded: [{ loHz: 50, hiHz: 80, reason: 'stimulus-hp:drv-1' }] } } }));
+});

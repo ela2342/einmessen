@@ -238,6 +238,47 @@ export function validatePredictResult(r) {
   return c.result();
 }
 
+/** PredictionMask (US-024 live monitor; the static half of compareVerify, design-spec F-111). */
+const MASK_REASON = /^(design-dip:.+|position-null|stimulus-hp:.+)$/;
+export function validatePredictionMask(r) {
+  const c = new Checker();
+  if (!c.obj(r, 'predictionMask')) return c.result();
+  c.num(r.schemaVersion, 'schemaVersion', { min: 1, max: 1 });
+  c.str(r.designVersion, 'designVersion');
+  c.str(r.positionId, 'positionId', { nullable: true });
+  c.str(r.measurementId, 'measurementId', { nullable: true });
+  c.bool(r.atMeasuredPosition, 'atMeasuredPosition');
+  if (r.atMeasuredPosition === true && (r.positionId === null || r.measurementId === null)) c.fail('atMeasuredPosition', 'true needs positionId and measurementId');
+  if (r.atMeasuredPosition === false && r.measurementId !== null) c.fail('measurementId', 'must be null when not at a measured position');
+  let n;
+  if (c.obj(r.grid, 'grid') && c.f32(r.grid.f, 'grid.f')) n = r.grid.f.length;
+  const entry = (e, q) => {
+    if (!c.obj(e, q)) return;
+    if (c.range(e.bandHz, `${q}.bandHz`) === false) return;
+    c.f32(e.predictedDb, `${q}.predictedDb`, n !== undefined ? { length: n } : {});
+    if (c.arr(e.excluded, `${q}.excluded`)) e.excluded.forEach((x, i) => {
+      const p = `${q}.excluded[${i}]`;
+      if (!c.obj(x, p)) return;
+      c.num(x.loHz, `${p}.loHz`, { min: 0 }); c.num(x.hiHz, `${p}.hiHz`, { min: 0 });
+      if (typeof x.loHz === 'number' && typeof x.hiHz === 'number' && x.loHz > x.hiHz) c.fail(p, 'loHz > hiHz');
+      if (typeof x.reason !== 'string' || !MASK_REASON.test(x.reason)) c.fail(`${p}.reason`, `expected design-dip:<driver> | position-null | stimulus-hp:<driver>, got ${JSON.stringify(x.reason)}`);
+    });
+  };
+  entry(r.average, 'average');
+  // E-96: the band the live STATUS uses (200 Hz–… against the predicted average; = bandHz at a measured position)
+  if (r.average && c.range(r.average.statusBandHz, 'average.statusBandHz') !== false && Array.isArray(r.average.bandHz)) {
+    const [s0, s1] = r.average.statusBandHz, [b0, b1] = r.average.bandHz;
+    if (s0 < b0 || s1 > b1) c.fail('average.statusBandHz', 'must lie inside average.bandHz');
+    if (r.atMeasuredPosition === true && (s0 !== b0 || s1 !== b1)) c.fail('average.statusBandHz', 'equals bandHz at a measured position');
+  }
+  if (c.obj(r.inputs, 'inputs')) {
+    if (!Object.keys(r.inputs).length) c.fail('inputs', 'at least one entry');
+    for (const [k, v] of Object.entries(r.inputs)) entry(v, `inputs.${k}`);
+  }
+  if (c.arr(r.notes, 'notes')) r.notes.forEach((x, i) => { if (c.obj(x, `notes[${i}]`)) { c.str(x.code, `notes[${i}].code`); c.str(x.text, `notes[${i}].text`); } });
+  return c.result();
+}
+
 /**
  * VerifyComparison (US-012, architecture §13.5): computed in Python only (compareVerify). Curves on the design grid.
  */
