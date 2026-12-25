@@ -311,21 +311,20 @@ required HP 0 and SAFE-2 n/a, full-band pink could reach −20 dBFS into an unde
 target level on any channel is above −35 dBFS RMS needs a fresh attestation (a live TF's automatic continuation chunks
 are covered by the running program's attestation), else `SafetyError('chain-attestation-
 required')`; programs ≤ −35 are unaffected. One source:
-- **`operator`:** `governor.attestChain({ source: 'operator', verdict: 'GO' })` from a deliberate
-  per-start UI action ("I have just checked the amplifier chain"); time-stamped by the engine, valid ≤ 60 s, **consumed by
-  the next start above −35 even if that start is refused** (AT-2), reset by STOP/disarm/device or topology change.
-- **Human sequences (ruling with the AD, challenges.md §50; option A):** an operator attestation covers exactly **one**
-  program start — no per-sequence or time-window exemption (both would let a mid-sequence fader raise go unnoticed). A
-  human multi-program ladder/run **pauses before each program above −35** and asks again. OA-5: the dialog names what
-  starts next (output/driver, target level, "above −35 dBFS") and offers no "for the whole ladder" / "don't ask again"
-  (static check by the QE). OA-6: the pause falls into the silence *between* programs — the dialog never keeps a program
-  playing or prolongs a ramp; without a confirmation the sequence **ends** (no timeout-continue).
-- **Waiting in silence (engine flow, worker-engine Q2, ratified):** before each program above −35 (each channel ramp and the
-  joint step) the sequence enters state `waiting-chain` — **nothing plays**. It proceeds as soon as the optional
+- **`operator`, one per sequence (US-020):** `governor.attestChain({ source: 'operator', verdict: 'GO', scope: { outs } })`
+  from one deliberate UI action ("I have just checked the amplifier chain") covers the ladder steps and the measurements on
+  those outputs for the session, with **no time limit** (owner decision 2026-12-25); never preview or live TF, which need
+  their own per-start attestation (`attestChain` without `scope`: valid ≤ 60 s, consumed by the next start above −35 even
+  if that start is refused, AT-2). The sequence attestation is cleared by STOP, any stop or refusal code (except a latched
+  `checks-stalled` stop, KS-1/EF-1), disarm, a device, topology or mic change, a different output set, "I changed the amp
+  gain", or the chain-changed detection; `chain-attestation-cleared { reason }` is emitted and the UI says what ended it.
+  `governor.sequenceCovers(outs)` lets the ladder skip its wait before a program the attestation already covers.
+- **Waiting in silence (engine flow, worker-engine Q2, ratified):** before a program above −35 that no valid attestation
+  covers, the sequence enters state `waiting-chain` — **nothing plays**. It proceeds as soon as the optional
   `beforeProgram({ outs, levelDbfs, index, joint }) → boolean` hook resolves after an operator attestation. The engine
-  then re-validates (consume) and only then starts; room-noise
+  then re-validates and only then starts; room-noise
   capture follows, also silent. **Engine-held maximum wait: 180 s** → the sequence ends with `'chain-wait-timeout'`
-  (consistent with OA-6: no confirmation → end, never continue). The UI exposes the state (e.g. testid
+  (no confirmation → end, never continue). The UI exposes the state (e.g. testid
   `ladder-waiting-chain-check`) so the operator can see it.
 - **Audit (AT-2):** the `playing` event and the log carry `chainAttestation { source, at }`.
 - The engine can't verify the chain itself (D-032); the operator action makes the check impossible to forget.
@@ -1835,7 +1834,8 @@ never stops anything; only correlated evidence stops) and the frozen SAFE-2 rule
   2. it never exceeds the **rig-derived Pe_max-equivalent mic level** (R-2: L_max of the weakest confirmed driver + the
      ladder's acoustic reference gain, both measured at this gain); where that isn't evaluable, the room profile applies;
   3. a **non-operator chain attestation** (R-1) — never operator-only; no such source exists any more (§19.4), so this
-     condition can't be met today;
+     condition can't be met today; these unlock conditions were the team's, not the owner's, and are redesigned as a
+     proposal to her when venue targets come back after the freeze;
   4. never selected by agents or automation.
   Without (1)–(3) v1 keeps (b) at −25 dBFS and the UI explains that louder venues aren't available yet.
 
