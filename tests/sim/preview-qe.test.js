@@ -2,6 +2,7 @@
 // Independent of tests/unit/engine/preview.test.js: own filters (Kaiser-windowed sinc, tests/lib), own convolution oracle,
 // own band analysis. Pure Node, sim adapter only, no device, nothing under local/.
 import test from 'node:test';
+import { withDriversDescribed } from '../../src/contracts/session.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { render, play, toWav, sourceLevelRule, PREVIEW_MAX_S } from '../../src/engine/io/preview.js';
@@ -14,7 +15,7 @@ import { convolve, rspectrum, besselI0, db10, db20 } from '../lib/signal.js';
 import { RAMP_ROOM } from '../unit/engine/_ladder.js';
 
 const fs = 48000;
-const topo = () => ({ ...decodeGolden(JSON.parse(readFileSync(new URL('../fixtures/rew-reference-topology.json', import.meta.url), 'utf8'))), described: { at: '2026-01-01T00:00:00.000Z', by: 'fixture' } });   // BB-3: a described fixture (BUG-079: fixture under tests/)
+const topo = () => withDriversDescribed(decodeGolden(JSON.parse(readFileSync(new URL('../fixtures/rew-reference-topology.json', import.meta.url), 'utf8'))));   // BB-3 (AD §108): described per driver (BUG-079: fixture under tests/)
 const src = (o = {}) => ({ kind: 'pink', levelDbfsRms: -38.5, durationS: 2, ...o });   // below the owner rule (−38.01)
 
 // ---- QE filters: Kaiser-windowed sinc (β 8), linear phase, scaled so the dense-FFT maximum is exactly `peakDb` (cut only)

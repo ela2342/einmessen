@@ -1,6 +1,7 @@
 // RT-1 (AD challenges.md §26, high): the engine is the authority for the stimulus protection HP (E-03b). The governor
 // holds a frozen copy of the topology (arm/setTopology) and refuses every path whose HP is below the engine's minimum.
 import test, { after } from 'node:test';
+import { withDriversDescribed } from '../../../src/contracts/session.js';
 import { simpleTopology } from '../../../src/engine/io/topology-guard.js';
 import assert from 'node:assert/strict';
 import { SafetyGovernor, pinkProgram, liveTfProgram, programFromPlan } from '../../../src/engine/io/adapter.js';
@@ -15,8 +16,7 @@ import { bound, withId } from './_confirm.js';
 const fs = 48000;
 /** 2-way + sub, mono: woofer 0 (200…2000 Hz), tweeter 1 (≥ 2 kHz, confirmed protection 900 Hz → min = XO/2 = 1000 Hz), sub 2. */
 function topo3(o = {}) {
-  return bound({
-    described: { at: '2026-01-01T00:00:00.000Z', by: 'fixture' },   // BB-3: a described fixture
+  return bound(withDriversDescribed({   // BB-3 / AD §108: a described fixture, per driver
     inputs: [{ id: 'in-M', name: 'M', refDriver: 'drv-w' }],
     drivers: [
       { id: 'drv-w', name: 'Woofer', out: 0, way: 'low', protectionHpHz: null, band: { low: 'xo-200', high: 'xo-2k' }, trimDb: 0, group: 'main' },
@@ -27,7 +27,7 @@ function topo3(o = {}) {
             { id: 'hp-22', kind: 'protect-hp', fcHz: 22, type: 'lr', order: 8, phase: 'zero' }],
     routes: [{ input: 'in-M', driver: 'drv-w', gainDb: 0 }, { input: 'in-M', driver: 'drv-t', gainDb: 0 }, { input: 'in-M', driver: 'drv-sub', gainDb: 0 }],
     timingRefDriver: 'drv-w',
-  });   // IC-2: `true` → the binding for the sim output
+  }));   // IC-2: `true` → the binding for the sim output
 }
 const CTX = { outputLabel: 'BlackHole 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: fs };
 const armed = (t = topo3()) => { const g = withId(new SafetyGovernor()); g.arm('k', { topology: t }); return g; };

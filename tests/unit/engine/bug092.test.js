@@ -12,7 +12,7 @@ import { runMeasurement } from '../../../src/engine/measure.js';
 import { createEngineClient } from '../../../src/engine/client.js';
 import { buildPlan, SafetyGovernor, SIM_ROOMS } from '../../../src/engine/index.js';
 import { createSafetyPolicy } from '../../../src/engine/io/safety-policy.js';
-import { topologyFromChannels } from '../../../src/contracts/session.js';
+import { topologyFromChannels, withDriversDescribed } from '../../../src/contracts/session.js';
 import { quietRoom, confirmedPlan } from './_ladder.js';
 
 const client = createEngineClient({ mode: 'inline' }), opened = [];
@@ -21,7 +21,7 @@ const CH = [{ out: 0, role: 'L', kind: 'main', name: 'L', trimDb: 0 }, { out: 1,
 const withTrims = (t) => CH.map((c, i) => ({ ...c, trimDb: t[i] }));
 // on the S2 lane (BB-3 / D-065): a DESCRIBED channel-list setup with explicit fixture edges, so it plays above −35 at all
 const EDGES = { xoHz: 120, xoOrder: 4, hpHz: 30, hpOrder: 8 };
-const topo = (ch) => ({ ...topologyFromChannels(ch, 0, EDGES), described: { at: '2026-01-01T00:00:00.000Z', by: 'fixture' } });
+const topo = (ch) => withDriversDescribed(topologyFromChannels(ch, 0, EDGES));
 
 test('BUG-092 page path: ladder L → R → Sub → joint on ONE attestation, the auto-trim rewrite (lower trims), then the Measure start → ok', async () => {
   const a = createSimAdapter({ room: quietRoom(SIM_ROOMS.default), speed: 50, governor: new SafetyGovernor({ policy: createSafetyPolicy({ capDbfsRms: -20, attestationAboveDbfsRms: -35 }) }) }); opened.push(a);

@@ -1,5 +1,6 @@
 // §13.5 verify safety (architect; QE conditions): feed map { inputId: out } in the governor; verify plans bound to it.
 import test from 'node:test';
+import { withDriversDescribed } from '../../../src/contracts/session.js';
 import assert from 'node:assert/strict';
 import { SafetyGovernor, programFromPlan, pinkProgram } from '../../../src/engine/io/adapter.js';
 import { buildPlan } from '../../../src/engine/plan.js';
@@ -20,7 +21,7 @@ const stereo = () => { const t = simpleTopology(); t.inputs = [{ id: 'in-L', nam
   t.routes = [{ input: 'in-L', driver: 'drv-0', gainDb: 0 }, { input: 'in-R', driver: 'drv-1', gainDb: 0 }, { input: 'in-L', driver: 'drv-2', gainDb: 0 }, { input: 'in-R', driver: 'drv-2', gainDb: 0 }]; return t; };
 /** 2-way + sub on in-M (woofer 0, tweeter 1 confirmed 900 Hz, XO 2 kHz); hf: + in-T feeding only a protected HF driver on out 3. */
 function twoWay({ hf = false } = {}) {
-  const t = { described: { at: '2026-01-01T00:00:00.000Z', by: 'fixture' },   // BB-3: a described fixture
+  const t = {
     inputs: [{ id: 'in-M', name: 'M', refDriver: 'drv-w' }],
     drivers: [{ id: 'drv-w', name: 'W', out: 0, way: 'low', protectionHpHz: null, band: { low: 'xo-200', high: 'xo-2k' }, trimDb: 0, group: 'm' },
               { id: 'drv-t', name: 'T', out: 1, way: 'high', protectionHpHz: 900, protectionConfirmed: true, band: { low: 'xo-2k', high: null }, trimDb: 0, group: 'm' },
@@ -35,7 +36,7 @@ function twoWay({ hf = false } = {}) {
     t.edges.push({ id: 'hp-2k', kind: 'protect-hp', fcHz: 2000, type: 'lr', order: 4, phase: 'zero' });
     t.routes.push({ input: 'in-T', driver: 'drv-hf', gainDb: 0 });
   }
-  return bound(t);
+  return bound(withDriversDescribed(t));   // BB-3 / AD §108: a described fixture, per driver
 }
 /** A contract-valid PredictResult (golden) with flat 0 dB per input, optionally + bumpDb over [f1, f2]. */
 function predict(inputs, bump = null) {

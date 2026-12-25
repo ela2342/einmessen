@@ -1,6 +1,7 @@
 // QE IC-2 / IC-4 (AD §54, architecture §3.1 "Confirmations are bound"; QE conditions 1–4 + 7): independent attacks on the
 // confirmation bindings, beyond worker-engine's tests/unit/engine/confirm.test.js. Pure Node, no device, no sound.
 import test from 'node:test';
+import { withDriversDescribed } from '../../src/contracts/session.js';
 import assert from 'node:assert/strict';
 import { SafetyGovernor, pinkProgram, STRICT_POLICY } from '../../src/engine/index.js';
 import { safe2Governor } from '../lib/attest.js';
@@ -15,8 +16,7 @@ const UNCONF = ['protection-unconfirmed', 'tweeter-unconfirmed'];
 
 // mono 2-way + sub; tweeter (out 1) XO 3 kHz, protection 1200 Hz confirmed → required 1500 Hz (as rt1-qe)
 function topo(tw = {}) {
-  return {
-    described: { at: '2026-01-01T00:00:00.000Z', by: 'fixture' },   // BB-3: a described fixture
+  return withDriversDescribed({   // BB-3 (AD §108): a described fixture, per driver
     inputs: [{ id: 'i', name: 'M', refDriver: 'w' }],
     drivers: [
       { id: 'w', name: 'W', out: 0, way: 'low', protectionHpHz: null, band: { low: 'x1', high: 'x2' }, trimDb: 0, group: 'm' },
@@ -27,7 +27,7 @@ function topo(tw = {}) {
             { id: 'hp', kind: 'protect-hp', fcHz: 25, type: 'lr', order: 8, phase: 'zero' }],
     routes: [{ input: 'i', driver: 'w', gainDb: 0 }, { input: 'i', driver: 't', gainDb: 0 }, { input: 'i', driver: 's', gainDb: 0 }],
     timingRefDriver: 'w',
-  };
+  });
 }
 const tweeter = (t) => t.drivers.find((d) => d.id === 't');
 const boundTopo = (identity = A, tw = {}) => { const t = topo(tw); tweeter(t).protectionConfirmed = bindConfirmation({ identity, driver: tweeter(t), kind: 'protection' }); return t; };

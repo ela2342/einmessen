@@ -87,8 +87,22 @@ test('BB-3 (AD §97): bare full-range drivers WITHOUT a described marker are bla
   const { topologyDescribed } = await import('../../../src/contracts/session.js');
   const bare = simpleTopology([{ out: 0, kind: 'main' }, { out: 1, kind: 'main' }], { described: false });
   assert.deepEqual(topologyDescribed(bare), { 0: false, 1: false });
-  assert.deepEqual(topologyDescribed({ ...bare, described: { at: '2026-12-24T20:00:00Z', by: 'editor' } }), { 0: true, 1: true });
-  assert.deepEqual(topologyDescribed({ ...bare, described: { at: 'nope', by: 'editor' } }), { 0: false, 1: false }, 'a malformed marker never describes');
+  // AD §108 BB3-1: a WHOLE-TOPOLOGY marker (e.g. a stray field from an import) never lifts anything; the marker is per driver
+  assert.deepEqual(topologyDescribed({ ...bare, described: { at: '2026-12-24T20:00:00Z', by: 'editor' } }), { 0: false, 1: false }, 'a whole-topology marker is ignored');
+  const mark = { at: '2026-12-24T20:00:00Z', by: 'editor' };
+  assert.deepEqual(topologyDescribed({ ...bare, drivers: [{ ...bare.drivers[0], described: mark }, bare.drivers[1]] }), { 0: true, 1: false }, 'per output: only the marked one');
+  assert.deepEqual(topologyDescribed({ ...bare, drivers: bare.drivers.map((d) => ({ ...d, described: { at: 'nope', by: 'editor' } })) }), { 0: false, 1: false }, 'a malformed marker never describes');
+  // BB3-2: a completed description — every driver on the output marked, typed, and protected where the rule needs it
+  const two = { ...bare, drivers: [{ ...bare.drivers[0], described: mark }, { ...bare.drivers[1], out: 0, described: undefined }] };
+  assert.equal(topologyDescribed(two)[0], false, 'one unmarked driver on the output keeps it black-box');
+  const hp = { ...bare, drivers: [{ ...bare.drivers[0], described: mark, protectionHpHz: 300 }, bare.drivers[1]] };
+  assert.equal(topologyDescribed(hp)[0], false, 'a protection HP without its confirmation is no completed description');
+  const noWay = { ...bare, drivers: [{ ...bare.drivers[0], described: mark, way: undefined }, bare.drivers[1]] };
+  assert.equal(topologyDescribed(noWay)[0], false, 'a driver without an explicit way is no completed description');
+  const { topologyDescribedDetail } = await import('../../../src/contracts/session.js');
+  assert.deepEqual(topologyDescribedDetail(hp)[0].missing, [{ driverId: 'drv-0', what: 'protection-hp' }]);
+  assert.deepEqual(topologyDescribedDetail(noWay)[0].missing.map((m) => m.what), ['way']);
+  assert.deepEqual(topologyDescribedDetail(bare)[1], { described: false, missing: [{ driverId: 'drv-1', what: 'marker' }] });
   const { a, governor } = await open('ideal');
   try {
     governor.arm(a.deviceKey(), { topology: bare });
@@ -99,7 +113,7 @@ test('BB-3 (AD §97): bare full-range drivers WITHOUT a described marker are bla
     assert.throws(() => governor.check(pinkProgram({ out: 0, levelDbfsRms: -30, durationS: 1 }), ctx), (e) => e.code === 'black-box-cap');
     // an owner-confirmed protection (IC-2 bound to this output) describes that output even without the marker
     const { ownerRigTopology } = await import('../../lib/topology.js');
-    const t = ownerRigTopology({ identity: a.outputIdentity() }); delete t.described;
+    const t = ownerRigTopology({ identity: a.outputIdentity() }); delete t.described; t.drivers.forEach((x) => { delete x.described; });
     const d = topologyDescribed(t, a.outputIdentity());
     assert.equal(d[0], true); assert.equal(d[1], true);
   } finally { await a.close(); }

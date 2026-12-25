@@ -1,10 +1,11 @@
 import { bindTopology } from './confirm.js';
+import { withDriversDescribed } from '../../src/contracts/session.js';
 
 // QE test topology (AD TG-1 §28: the governor only arms with a topology). Mirrors the owner's 2.1 rig on outputs 1–3:
 // L/R full-range mains (lower edge = the 120 Hz sub crossover) and a sub (25 Hz protection HP). No mid/high driver, so no
 // stimulus-HP minimum on any output: tests that are not about RT-1 keep their programs unchanged.
 export function qeTopology() {
-  return {
+  return withDriversDescribed({   // BB-3 (AD §97/§108): a described QE fixture, PER DRIVER (a whole-topology marker is ignored)
     inputs: [{ id: 'in-L', name: 'L', refDriver: 'drv-l' }, { id: 'in-R', name: 'R', refDriver: 'drv-r' }],
     drivers: [
       { id: 'drv-l', name: 'L', out: 0, way: 'full', protectionHpHz: null, band: { low: 'xo-sub', high: null }, trimDb: 0, group: 'Mains' },
@@ -16,8 +17,7 @@ export function qeTopology() {
     routes: [{ input: 'in-L', driver: 'drv-l', gainDb: 0 }, { input: 'in-R', driver: 'drv-r', gainDb: 0 },
              { input: 'in-L', driver: 'drv-sub', gainDb: 0 }, { input: 'in-R', driver: 'drv-sub', gainDb: 0 }],
     timingRefDriver: 'drv-l',
-    described: { at: '2026-12-24T00:00:00.000Z', by: 'fixture' },   // BB-3 (AD §97): a described QE fixture, not black-box
-  };
+  }, { at: '2026-12-24T00:00:00.000Z', by: 'fixture' });
 }
 
 /** Arm a governor (or an adapter's governor) for device `key` with the QE topology. */
