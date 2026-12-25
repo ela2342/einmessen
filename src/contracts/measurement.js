@@ -43,8 +43,7 @@ import { Checker, isIsoDate } from './validate.js';
  * @property {number|null} tOnsetS
  * @property {1|-1|null} polarity
  * @property {number|null} polarityConfidence
- * @property {Float32Array|null} lagPerBlockSamples   per-block lag; NaN = too little signal to time that block (E-37a v1.129)
- * @property {number|null} [lagSpreadSamples]      max − min over the timeable blocks; null = fewer than 2 (E-37a v1.129)
+ * @property {Float32Array|null} lagPerBlockSamples
  * @property {{usefulBandHz:[number,number], q10Db:number, q50Db:number, coverage:number, irPeakToNoiseDb:number,
  *             grade:'good'|'ok'|'weak'|'unusable', arrival?:'found'|'no-signal', arrivalPeakToRmsDb?:number}|null} quality
  */
@@ -254,7 +253,6 @@ export function validateMeasurement(m, opts = {}) {
       if (ch.polarity !== 1 && ch.polarity !== -1) c.fail(`${q}.polarity`, 'must be 1 or −1');
       c.num(ch.polarityConfidence, `${q}.polarityConfidence`, { min: 0, max: 1 });
       c.f32(ch.lagPerBlockSamples, `${q}.lagPerBlockSamples`, { length: m.plan?.blocks });
-      if (ch.lagSpreadSamples !== undefined) c.num(ch.lagSpreadSamples, `${q}.lagSpreadSamples`, { nullable: true, min: 0 });   // older records lack it
       if (c.obj(ch.quality, `${q}.quality`)) {
         c.range(ch.quality.usefulBandHz, `${q}.quality.usefulBandHz`);
         for (const k of ['q10Db', 'q50Db', 'irPeakToNoiseDb']) c.num(ch.quality[k], `${q}.quality.${k}`);

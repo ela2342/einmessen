@@ -42,7 +42,6 @@ export function toMeasurement({ result, error, plan, recording, meta = {} }) {
     tOnsetS: c.onsetIdx == null ? null : t0S + c.onsetIdx / fs,
     polarity: c.polarity, polarityConfidence: c.polarityConfidence,
     lagPerBlockSamples: c.lagPerBlockSamples,
-    lagSpreadSamples: c.lagSpreadSamples,             // E-37a v1.129: null = fewer than 2 timeable blocks
     quality: { ...c.quality, usefulBandHz: [...c.quality.usefulBandHz] },
   }));
   const ref = channels.find((c) => c.out === plan.timingRef.out);
