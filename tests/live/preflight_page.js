@@ -19,5 +19,13 @@ async () => {
     item("safety policy kind is 'strict'", g.policy === 'strict', String(g.policy));
     item('hard cap reported by the engine', Number.isFinite(g.capDbfs), String(g.capDbfs));
   }
+  // D-068 route pin (agent runs only): report the opened output's identity; tests/live/route_pin.py compares it with the
+  // owner's approved route from git-ignored local data. Read-only: nothing here selects or opens a device.
+  try {
+    const st = (await import('/src/ui/context.js')).store.get(), a = st.audio || {};
+    const id = a.selected?.outputId ?? null, dev = (a.devices?.outputs || []).find((x) => x.id === id);
+    out.push('ROUTE ' + JSON.stringify({ status: a.status ?? null, deviceId: id, label: dev?.label ?? st.session?.setup?.outputLabel ?? null,
+      maxOutChannels: a.openInfo?.maxOutChannels ?? null }));
+  } catch (e) { item('output identity readable (route pin)', false, String(e)); }
   return out.join('\n');
 }

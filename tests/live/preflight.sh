@@ -19,6 +19,10 @@ else ok "debug Chrome profiles: $(echo "$profiles" | xargs -n1 basename | tr '\n
 if lsof -nP -iTCP:9222 -sTCP:LISTEN >/dev/null 2>&1; then bad "something listens on 127.0.0.1:9222"; else ok "nothing on 9222"; fi
 # (d) no unlock file
 if test -e local/safety-unlock.json; then bad "local/safety-unlock.json exists"; else ok "no local/safety-unlock.json"; fi
+# D-068 route pin (agent runs): the owner's approved route must exist as local data; the page's ROUTE line is then checked
+# with tests/live/route_pin.py (exact label + channel count). Missing = NO-GO for agent sound.
+ar=${EINMESSEN_APPROVED_ROUTE:-tests/fixtures/private/approved-route.json}
+if test -e "$ar"; then ok "approved route present ($ar); check the page's ROUTE line with tests/live/route_pin.py"; else bad "no approved route ($ar): agent runs may not play (D-068); the owner or worker-engine provides it"; fi
 # browser lock: report only (the harness takes it atomically itself)
 if test -e /tmp/einmessen-browser.lock; then note "browser lock held: $(cat /tmp/einmessen-browser.lock)"; else ok "browser lock free"; fi
 # MX-1: Mixxx (report; the owner's confirmation comes via the team lead)
