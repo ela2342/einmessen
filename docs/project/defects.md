@@ -1803,3 +1803,29 @@ Critical and high defects block DoD.
 **Expected:** the A / C / Z and Slow / Fast switches are visible, labelled and clickable at every supported viewport, including 1440x780 and 1366x768; nothing is clipped.
 
 **Tests:** a UI check at 1440x780, 1366x768, 1280x720 and 1440x900 that counts the visible weighting and time-weighting controls and checks that no element's text is clipped; screenshots of each main view at those sizes before the next owner build (L-P20).
+
+## BUG-112: The output choice is limited to BlackHole; no other output can be chosen (2026-12-25)
+
+**Severity:** high (a violation of "einmessen is universal, no dependency on her setup"; with any other interface the tool is unusable)
+**Status:** open (gate: fixed before the next owner build; file:line follows from the architect's diagnosis)
+**Found in:** the output selection (UI and/or the strict policy's output label pattern; to be confirmed)
+**Affects:** US-019, US-025 (no dependency on a concrete setup); BUG-079 (rig names in product code), arch 19.4 (device names out of code)
+**Found by:** the owner, live (via team-lead): "not allow me to choose any output but blackhole"
+**Owner:** worker-ui and/or worker-engine, after the architect's diagnosis (team lead assigns)
+
+**Description:** the output selection offers or accepts only a BlackHole device. Likely cause: a device-name pattern in the strict safety policy or the UI that is her rig's virtual device (the BUG-079 pattern). Not yet diagnosed; the architect is diagnosing and will send file:line.
+
+**Expected:** any output device the browser offers can be chosen; any limits come from what the user declares about the output (levels, protection), never from a device name. Tests use synthetic device labels; a test must prove an arbitrary label is selectable.
+
+## BUG-113: The "Verify against REW..." button is in the UI although the owner rejected it (2026-12-25)
+
+**Severity:** medium (a rejected feature that must be deleted; gate before the next owner build)
+**Status:** open (gate: removed before the next owner build)
+**Found in:** the UI (the "Verify against REW..." button), ux-spec, glossary, and anything in the engine-spec or code that exists only for it
+**Affects:** US-015 and US-028 (the REW cross-check is done by the SLM comparison rig under tests/, not in the app); D-052
+**Found by:** the owner, live (via team-lead): "should not be there" (she did not ask for it)
+**Owner:** the UX specialist (ux-spec and glossary), then worker-ui (the UI and its code); the audio engineer checks the engine-spec for text and code that exist only for the button
+
+**Description:** the owner never asked for this button and wants it gone. Per her rule, a rejected feature is deleted completely, not shelved: removed from the UI, the ux-spec, the glossary, and the engine-spec and code if anything exists only for it. This is a deletion, not a hiding of the button. The REW comparison itself stays a test rig (owner, 2026-12-25: "Build a rig for comparison, don't change and ship the whole app for this"); the rig is not part of the app.
+
+**Expected:** no "Verify against REW" text or control in the app; spec and glossary without it; no code only it uses. A test (or a grep check) that the text is gone. User stories that name the button get the criterion removed (the PM checks the stories once the UX confirms the scope).
