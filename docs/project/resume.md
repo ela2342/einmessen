@@ -28,7 +28,9 @@ working setup. The lane table at the end is a snapshot with a date; trust `git` 
   `git worktree add ~/hacks/einmessen-wt/<lane> lane/<lane>`. Nobody works in main's working tree.
 - **Servers:** always `python3 -I tests/serve.py <port>`.
   - **:8765, the owner's live page:** served from a detached worktree `~/hacks/einmessen-live` at the commit chosen for
-    her. Move it only per the dress-rehearsal rule (mic-only SPL checks excepted, see status.md).
+    her. Move it only per the dress-rehearsal rule (mic-only SPL checks excepted, see status.md). Always check what
+    it serves with `git -C ~/hacks/einmessen-live log -1` (or `curl localhost:8765/version.json`), never a remembered
+    hash.
   - **:8790, the preview:** a `git archive` of `preview/all` in `/tmp/einmessen-preview-<hash>`, with `vendor/pyodide`
     linked.
   - **Lanes use their own ports** (e.g. the SLM rig on 8794).
@@ -61,7 +63,7 @@ working setup. The lane table at the end is a snapshot with a date; trust `git` 
 |---|---|---|---|
 | lane/engine-fix | worker-engine | BUG-102 (checks-stalled stop, guarded callbacks, real-worklet test), BS-1, worklet multi-stream fix | merge main, proportional tests or CI, AD's final review, then main |
 | lane/loopback | worker-live | loopback audio mode (real WebAudio path, sinkId none) | merge main after engine-fix lands, then the QE's gate rehearsal on that hash under `slot.sh --quiet` |
-| :8765 | team lead | 4ae5c87 (SPL fix only; the ladder still has BUG-102) | the rehearsed build after both rows above |
+| :8765 | team lead | 4ae5c87 (SPL fix only; the ladder still has BUG-102 and BUG-107: don't use the ladder on it) | the rehearsed build after both rows above |
 
 **In parallel:**
 
