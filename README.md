@@ -8,7 +8,7 @@ The name is the German word audio engineers use for exactly this job: tuning a P
 
 ![einmessen: filter variants with latency and pre-ringing, the per-channel correction and the predicted response](docs/images/einmessen-design.png)
 
-**Try it in your browser** (Chrome; nothing to install; offline use after the first visit is coming with the next deploy):
+**Try it in your browser** (Chrome; nothing to install, and after the first visit it also works offline):
 
 - **[Simulated room](https://ela2342.github.io/einmessen/?audio=sim):** the whole workflow with a simulated room and
   speakers, no hardware and no sound.
