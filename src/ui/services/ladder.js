@@ -30,9 +30,8 @@ export function marginPhrase(m) {
 }
 /** ux-spec v1.146: the engine's confirmGate (why it isn't confirmed) → 'type' | 'rise' | 'detect'. */
 export function confirmGateKind(g, code = null) {
-  if (code === 'type' || code === 'rise' || code === 'detect') return code;   // the engine's stable confirmGateCode
+  if (code === 'rise' || code === 'detect') return code;   // the engine's stable confirmGateCode
   const t = String(g || '');
-  if (/speaker type/.test(t)) return 'type';
   if (/level rise/.test(t)) return 'rise';
   return 'detect';
 }
@@ -56,11 +55,6 @@ export function ladderAbortText(fail, nameOf = (o) => `output ${o + 1}`, { lastL
       text = `✕ Stopped: the mic peaked at ${r1(last?.peakDbfs)} dBFS on ${driver} at ${level} dBFS. Lower the amp gain or move the mic away, then repeat.`; break;
     case 'ladder-loud':
       text = `✕ Stopped: ${driver} was louder at the mic than expected at ${level} dBFS (${r1(last ? last.rmsDbfs + 25 : NaN)} dB over). Check the amplifier gain before going on.`; break;
-    case 'ladder-nonlinear': {
-      const a = steps[steps.length - 2], b = last;
-      const dOut = a && b ? b.inBandDbfs - a.inBandDbfs : NaN, dIn = a && b ? b.levelDbfs - a.levelDbfs : 5;
-      text = `✕ Stopped: ${driver} didn't get louder in step with the level (${r1(dIn)} dB more in, ${r1(dOut)} dB at the mic). Something in the chain may limit or switch. Check it, then repeat.`; break;
-    }
     // E-70c, ux-spec v1.47 §5.6 abort texts ({level} = the top hold level, {cap} = the live cap)
     case 'chain-too-quiet': {
       // ux-spec v1.146: three texts by the engine's confirmGate; the margin is information only (value line), no 10 dB rule
@@ -68,27 +62,11 @@ export function ladderAbortText(fail, nameOf = (o) => `output ${o + 1}`, { lastL
       const m = cr.marginDb;
       const kind = confirmGateKind(cr.confirmGate, cr.confirmGateCode);
       const L = Number.isFinite(fail.levelDbfs) ? r1(fail.levelDbfs) : level;
-      const head = kind === 'type' ? `✕ Not confirmed: einmessen couldn't check that ${driver} plays the expected kind of sound.`
-        : kind === 'rise' ? `✕ Not confirmed: ${driver}'s signal stayed too weak to check that it rises properly with the level.`
+      const head = kind === 'rise' ? `✕ Not confirmed: ${driver}'s signal stayed too weak to check that it rises properly with the level.`
           : `✕ Not confirmed: einmessen couldn't clearly detect ${driver}'s test signal even at its top level (${L} dBFS).`;
       text = `${head} Allow a higher level (Highest digital level, up to ${Number.isFinite(capDbfs) ? r0(capDbfs) : 'the cap'} dBFS), or try again in a quieter moment. More amplifier gain or a closer mic would also help.`;
       if (Number.isFinite(m)) valueLine = `${r0(m)} dB relative to the room noise in its band`;
       break;
-    }
-    case 'sudden-onset': {
-      const x = /\+([\d.]+) dB/.exec(String(fail.message || ''));
-      text = `✕ Stopped: ${driver} came on abruptly (+${x ? r1(Number(x[1])) : '—'} dB at the mic within 0.5 s, far more than the level rose). An amplifier waking from standby, a noise gate or an expander does that. Switch it off, or repeat now that the amplifier is awake.`; break;
-    }
-    case 'unexpected-speaker': {
-      const way = wayOf(out);
-      text = `✕ Stopped: the sound from this output doesn't fit a ${way || 'speaker of its type'} (too much bass or treble for that kind of speaker). Is it wired to another speaker? Check the cabling and routing (Identify helps), then repeat.`; break;
-    }
-    case 'noisy-room':
-      text = `✕ Stopped: the room is too noisy to check that ${driver} rises steadily, so einmessen didn't go louder. Pause the music or talking, then repeat.`; break;
-    case 'chain-gain-changed': {
-      const x = /([\d.]+) dB/.exec(String(fail.message || ''));
-      text = x ? `✕ Stopped: ${driver} is ${r1(Number(x[1]))} dB louder at the mic than the stored reference for this rig, before going higher. An amplifier knob or a fader may have been turned up. Check them against your reference setting, then repeat.`
-        : `✕ Stopped: ${driver} is louder at the mic than the stored reference for this rig, before going higher. An amplifier knob or a fader may have been turned up. Check them against your reference setting, then repeat.`; break;
     }
     case 'ladder-no-signal':
       text = `✕ Stopped: no sound from ${driver} reached the mic at −40 dBFS. Check the routing, the amplifier (on, not muted) and the speaker cable, then repeat.`; break;
@@ -484,7 +462,7 @@ export function joinNames(names = []) {
 export function ladderWarningText(code, drivers = [], micCheck = null) {
   const list = Array.isArray(drivers) ? drivers.filter(Boolean) : [drivers].filter(Boolean);
   const who = list.length ? joinNames(list) : 'A speaker', plural = list.length > 1;
-  if (code === 'noisy-room') return "! The room isn't quiet (music or talking?). einmessen now checks the rise more strictly and may stop. Pause the noise for a clean result.";
+  if (code === 'noisy-room') return "! The room isn't quiet (music or talking?). Pause the noise for a clean result.";   // ux-spec v1.184: a note only, nothing stops on it
   if (code === 'mic-implausibly-quiet' || code === 'mic-reads-low') return micCheckText(micCheck) || micPlausibilityText({ lowByDb: 15, micName: micCheck?.micLabel || null }).replace(/^! The mic seems to read about 15 dB too low:/, '! The mic seems to read too low:');   // no numbers from the engine: the v1.101 text without {d}
   if (code === 'silent-at-start') return `ⓘ ${who} ${plural ? "aren't" : "isn't"} audible yet at the start level (−50 dBFS). That's normal for quiet setups; the ramp goes on and checks again at −40.`;
   return String(code);
@@ -576,8 +554,7 @@ export function ladderStopShort(code) {
 /** Per-driver result chip per verdict (ux-spec v1.47 §5.6). */
 export const LADDER_VERDICT_SHORT = {
   'programme-input-lost': 'input lost',   // ux-spec v1.181 (the aborted sources keep 'stopped')
-  'chain-too-quiet': 'too quiet', 'ladder-no-signal': 'no sound', 'sudden-onset': 'came on abruptly', 'unexpected-speaker': 'wrong speaker?',
-  'noisy-room': 'room too noisy', 'chain-gain-changed': 'louder than reference', 'ladder-nonlinear': 'not in step', 'ladder-peak': 'peak too high',
+  'chain-too-quiet': 'too quiet', 'ladder-no-signal': 'no sound', 'ladder-peak': 'peak too high',
   'ladder-loud': 'louder than expected', 'watchdog-tripped': 'stopped by watchdog',
 };
 

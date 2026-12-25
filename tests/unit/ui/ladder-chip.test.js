@@ -92,3 +92,16 @@ test('ux-spec v1.181 (BUG-129): the aborted sources and programme-input-lost rea
   assert.equal(ladderStopShort('aborted'), 'stopped');
   for (const c of ['gate-tripped', 'output-peak-tripped', 'programme-input-lost', 'aborted']) assert.doesNotMatch(T(c, ''), new RegExp(`\\(${c}\\)`), `${c} never shows raw`);
 });
+
+test('owner (hotfix-sub, ux-spec v1.183/v1.184): the deleted ladder stops have no text or chip left in the UI', () => {
+  const ladderSrc = readFileSync(new URL('../../../src/ui/services/ladder.js', import.meta.url), 'utf8');
+  const mt = readFileSync(new URL('../../../src/ui/measurement-texts.js', import.meta.url), 'utf8');
+  for (const c of ['unexpected-speaker', 'sudden-onset', 'chain-gain-changed', 'ladder-nonlinear', 'joint-nonlinear', 'sub-unverified', 'hf-only-output', 'hf-only-unverified']) {
+    assert.doesNotMatch(ladderSrc, new RegExp(`case '${c}'`), `${c}: stop text deleted`);
+    assert.equal(Object.hasOwn(LADDER_VERDICT_SHORT, c), false, `${c}: chip deleted`);
+  }
+  assert.doesNotMatch(ladderSrc, /case 'noisy-room'/, 'noisy-room: the stop text is deleted (the note stays)');
+  assert.equal(Object.hasOwn(LADDER_VERDICT_SHORT, 'noisy-room'), false);
+  assert.doesNotMatch(ladderSrc, /speaker type|plays the expected kind of sound/, "the confirm gate's speaker-type case is deleted");
+  assert.doesNotMatch(mt, /jointNonlinearText/);
+});
