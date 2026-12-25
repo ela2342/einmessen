@@ -25,7 +25,7 @@ import { CAPTURE_CHUNK_FRAMES } from './io/gate-constants.js';
 // registration message comes on top. The ladder's check streams (ramp, step, ambient windows) start this far ahead;
 // a ladder check never needs a start sooner. Measurements keep the 0.3 s capture lead.
 export const LADDER_CAPTURE_LEAD_S = 0.6;
-import { bandPresence, identityDb, identityBounds, PRESENCE_WINDOW_S, IDENTITY_LOW_HZ, IDENTITY_HIGH_HZ } from './presence.js';
+import { bandPresence, identityDb, identityBounds, PRESENCE_WINDOW_S, PRESENCE_MAX_LAG_S, IDENTITY_LOW_HZ, IDENTITY_HIGH_HZ } from './presence.js';
 import { rfft } from './dsp/fft.js';
 import { isVerifyReference, plausibilityRules, checkPlausibility, PLAUSIBILITY } from './verify.js';
 import { NoiseEstimator } from './roomnoise.js';
@@ -465,7 +465,7 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
     const hfCheck = !joint && (chs[0].kind ?? 'main') !== 'sub' && !!adapter.governor.isBlackBoxOutput?.(chs[0].out);
     const bandsFor0 = joint ? { in: [40, 5000] } : kind === 'sub' ? { in: BANDS.sub, low: IDENTITY_LOW_HZ, high: IDENTITY_HIGH_HZ } : { in: BANDS.main, low: IDENTITY_LOW_HZ, high: IDENTITY_HIGH_HZ };
     const bandsFor = hfCheck ? { ...bandsFor0, hfM: HF_CHECK_M_HZ, hfH: HF_CHECK_H_HZ } : bandsFor0;
-    const hf = { mRun: 0, hRun: 0, mLowRun: 0, passed: false, mWinS: null };   // v1.125 (2a): M's long window, once grown
+    const hf = { mRun: 0, hRun: 0, mLowRun: 0, passed: false, mWinS: null, mLong: null, mLongBusy: false };   // v1.125 (2a): M's long window, once grown
     // AD §103 SB-1: a 'sub' on a BLACK-BOX output is unverified — its identity is judged from the FIRST check, not only once
     // the sub band is present (a tweeter gives nothing at 40–120 Hz, so presence would never come and the ramp would run
     // full-band pink into it): 1–4 kHz present (2 consecutive) while the sub band is absent, or D < +10 → unexpected-speaker
@@ -621,12 +621,21 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
           // v1.125 (2a): H present but M absent at −45 / −42 → M in a 4 s / 8 s window (it stays grown); its level belongs to
           // the gain at ITS window's centre − D (v1.58), moved to the 2 s window's gain so D_MH compares like with like
           for (const [from, wS] of HF_M_LONG_WINDOWS) if (ph.present && !pm.present && lvEnd >= from - 1e-9 && (hf.mWinS ?? 0) < wS) hf.mWinS = wS;
+          // team-lead (BUG-095): the long correlation (≤ 9.5 s of audio, ≈ 20 ms unthrottled) runs in the engine worker, one at
+          // a time; a check uses the latest result from at most 2 checks back (its level moved to this check's 2 s window)
           if (hf.mWinS !== null) {
             const W = Math.min(b, Math.round(hf.mWinS * fs));
-            if (W > CW) {
-              const pl = bandPresence(x.subarray(b - W, b), b - W, refAt, fs, { hfM: HF_CHECK_M_HZ }).hfM;
-              pm = { ...pl, levelDbfs: pl.levelDbfs + (heardAt(b - CW / 2) - heardAt(b - W / 2)) };
-              cr.hfMWindowS = W / fs;
+            if (W > CW && !hf.mLongBusy) {
+              hf.mLongBusy = true;
+              const bAt = b, a0 = b - W, Mlag = Math.round(PRESENCE_MAX_LAG_S * fs), xr = new Float64Array(W + Mlag);
+              refAt.fill(a0 - Mlag, xr);
+              client.presence(x.subarray(a0, b), a0, xr, fs, { hfM: HF_CHECK_M_HZ })
+                .then((r) => { hf.mLong = { pres: r.hfM, b: bAt, W }; }, () => { /* a failed long window: the 2 s one stays */ })
+                .finally(() => { hf.mLongBusy = false; });
+            }
+            if (hf.mLong && b - hf.mLong.b <= 2 * C) {
+              pm = { ...hf.mLong.pres, levelDbfs: hf.mLong.pres.levelDbfs + (heardAt(b - CW / 2) - heardAt(hf.mLong.b - hf.mLong.W / 2)) };
+              cr.hfMWindowS = hf.mLong.W / fs;
             }
           }
           hf.mRun = pm.present ? hf.mRun + 1 : 0; hf.hRun = ph.present ? hf.hRun + 1 : 0; hf.mLowRun = pm.peakDb < PRESENCE_LOST_Z_DB ? hf.mLowRun + 1 : 0;
