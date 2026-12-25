@@ -149,7 +149,15 @@ def hero(page, name):
     if b.count() and b.first.is_visible():
         b.first.get_by_role("button", name="OK", exact=True).click(); page.wait_for_timeout(300)
     page.evaluate("() => document.activeElement && document.activeElement.blur && document.activeElement.blur()")
-    page.mouse.move(1438, 450); page.wait_for_timeout(2500)            # let the live spectrum fill in
+    # park the mouse where no tooltip opens (#tooltip stays hidden), then let the live spectrum fill in
+    tip_open = "() => { const t = document.getElementById('tooltip'); return !!t && !t.hidden && getComputedStyle(t).display !== 'none'; }"
+    for x, y in ((720, 4), (1438, 4), (1438, 899 - int(os.environ.get('E2E_HERO_CROP_BOTTOM', '0') or 0)), (1, 899), (1438, 450)):
+        page.mouse.move(x, y); page.wait_for_timeout(900)
+        if not page.evaluate(tip_open):
+            break
+    page.wait_for_timeout(1600)
+    if page.evaluate(tip_open):
+        print("WARN  hero shot: a tooltip is still open")
     crop = int(os.environ.get("E2E_HERO_CROP_BOTTOM", "0"))           # e.g. 24: hide the status bar's device label
     p = os.path.join(d, f"{name}.png")
     page.screenshot(path=p, clip={"x": 0, "y": 0, "width": 1440, "height": 900 - crop} if crop else None)
