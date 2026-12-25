@@ -351,7 +351,9 @@ export function createSimAdapter(opts = {}) {
   // (≈ 15 ms per 0.5 s); the sim's speed× clock under CPU load otherwise outran them by tens of virtual seconds (the
   // early-stop decision arrived after the program had ended). Frozen, the clock re-bases so it never jumps afterwards.
   let vBase = 0, wBase = 0, vLast = 0, frozenSince = null, frozenCap = null;
-  const PACE_MAX_FREEZE_MS = 2000;
+  // BUG-114 (gate under load 16–19): 2 s released the pace while a busy machine was merely slow, so the virtual clock ran
+  // ahead of the checks and the E-70e stall stop fired in the sim only; 10 s still ends a real deadlock (a dead stream)
+  const PACE_MAX_FREEZE_MS = 10000;
   const pacers = new Set();
   const nowFrame = () => {
     if (!open) return 0;
@@ -359,7 +361,7 @@ export function createSimAdapter(opts = {}) {
       let v = vBase + (Date.now() - wBase) / 1000 * speed * fs;
       if (pacers.size) {
         let cap = Infinity; for (const p of pacers) { try { cap = Math.min(cap, p()); } catch { /* a broken pacer never stops the clock */ } }
-        // a pace is never a deadlock: frozen for > 2 s of real time without the consumer moving its cap → the clock runs on
+        // a pace is never a deadlock: frozen for > PACE_MAX_FREEZE_MS of real time without the consumer moving its cap → the clock runs on
         if (v > cap && !(frozenSince !== null && Date.now() - frozenSince > PACE_MAX_FREEZE_MS && cap === frozenCap)) {
           if (cap !== frozenCap) { frozenCap = cap; frozenSince = Date.now(); }
           v = Math.max(cap, vLast); vBase = v; wBase = Date.now();
