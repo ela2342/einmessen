@@ -23,6 +23,11 @@ const T = {
   'recording-too-short': 'The recording is shorter than planned. Measure again.',
   'raw-input-not-confirmed': 'The browser didn’t confirm a raw mic input: echo cancellation, noise suppression or auto gain may be on, or the sample rate doesn’t match the session.',
   aborted: 'Stopped before the end; nothing was analysed.',
+  'output-peak-tripped': (m) => {   // ux-spec v1.180 (BUG-129)
+    const pk = m?.peakDbfs ?? m?.details?.peakDbfs, al = m?.allowedDbfs ?? m?.details?.allowedDbfs;
+    const nums = Number.isFinite(pk) && Number.isFinite(al) ? ` (${num(pk, 1)} dBFS, allowed ${num(al, 1)} dBFS)` : '';
+    return `einmessen's own output peaked higher than this run was checked for${nums}: a fault in einmessen, not in your chain. Keep the session file and report it; do the before-any-sound checklist again before measuring.`;
+  },
   'gate-tripped': "einmessen's page stopped answering for a moment, so the output's safety gate muted the run to be safe. Close other heavy programs, then measure again.",   // ux-spec v1.178
   'watchdog-tripped': 'The acoustic watchdog muted the output: the mic heard much more than expected, or nothing at all.',
   'checks-stalled': 'The safety checks during playback stopped keeping up, so einmessen stopped to be safe. Close other heavy programs, then repeat.',   // ux-spec v1.148 (BUG-102)

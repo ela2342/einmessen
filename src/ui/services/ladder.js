@@ -106,6 +106,11 @@ export function ladderAbortText(fail, nameOf = (o) => `output ${o + 1}`, { lastL
         : `✕ Stopped by the acoustic watchdog on ${driver}${atLevel}. Check the chain, then repeat the level ladder.`; break;
     case 'gate-tripped':
       text = gateTrippedText(driver, atLevel); break;
+    case 'output-peak-tripped': {   // ux-spec v1.180 (BUG-129): einmessen's own output peaked above what it was checked for
+      const pk = Number.isFinite(fail.peakDbfs) ? fail.peakDbfs : fail.details?.peakDbfs, al = Number.isFinite(fail.allowedDbfs) ? fail.allowedDbfs : fail.details?.allowedDbfs;
+      const nums = Number.isFinite(pk) && Number.isFinite(al) ? ` (${r1(pk)} dBFS, allowed ${r1(al)} dBFS)` : '';
+      text = `✕ Stopped on ${driver}${atLevel}: einmessen's own output peaked higher than this test was checked for${nums}, so the output was muted and disabled. Nothing was saved. That points to a fault in einmessen, not in your chain: keep the session file and report it to ${REPORT_TARGET}. Do the before-any-sound checklist again before playing anything.`; break;
+    }
     case 'ladder-busy':   // ux-spec (UX OK): the engine refuses a second ladder on the same adapter
       text = '✕ Not started: a level ladder is already running. Wait for it to finish, or press STOP to end it.'; break;
     case 'capture-late':   // BUG-056: einmessen's own timing, not the computer or the chain (UX final text)

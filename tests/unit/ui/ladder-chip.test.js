@@ -68,3 +68,13 @@ test('AD condition: the "page stopped answering" text never replaces a loud watc
   assert.equal(ladderAbortText(f('something-else'), nameOf, { gateTripped: true, gateFirst: true }).text, gateTrippedText('Tops L', ' at −53.4 dBFS'), 'unknown reason, gate first → the gate text');
   assert.match(ladderAbortText(f('mic-silent'), nameOf, { gateTripped: false }).text, /acoustic watchdog/, 'no gate trip → the watchdog text');
 });
+
+test('ux-spec v1.180 (BUG-129): output-peak-tripped reads as einmessen\'s fault, with the numbers when known', async () => {
+  const { ladderAbortText } = await import('../../../src/ui/services/ladder.js');
+  const { measurementCodeText } = await import('../../../src/ui/measurement-texts.js');
+  const t = ladderAbortText({ code: 'output-peak-tripped', channel: 0, levelDbfs: -40, peakDbfs: -18.04, allowedDbfs: -21.5 }, () => 'Tops L').text;
+  assert.equal(t, "✕ Stopped on Tops L at −40.0 dBFS: einmessen's own output peaked higher than this test was checked for (−18.0 dBFS, allowed −21.5 dBFS), so the output was muted and disabled. Nothing was saved. That points to a fault in einmessen, not in your chain: keep the session file and report it to the einmessen issue tracker (github.com/ela2342/einmessen/issues). Do the before-any-sound checklist again before playing anything.");
+  assert.match(ladderAbortText({ code: 'output-peak-tripped', channel: 0 }, () => 'Tops L').text, /^✕ Stopped on Tops L: einmessen's own output peaked higher than this test was checked for, so/);
+  assert.equal(measurementCodeText('output-peak-tripped', { peakDbfs: -18, allowedDbfs: -21.5 }), "einmessen's own output peaked higher than this run was checked for (−18.0 dBFS, allowed −21.5 dBFS): a fault in einmessen, not in your chain. Keep the session file and report it; do the before-any-sound checklist again before measuring.");
+  assert.doesNotMatch(measurementCodeText('output-peak-tripped'), /\(/);
+});
