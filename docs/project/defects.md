@@ -1420,6 +1420,7 @@ Critical and high defects block DoD.
 
 **Description:** The SPL display uses only the 1 kHz offset of the calibration, so the Z reading under-reads for broadband signals. REW reads about 4 dB above einmessen. The steady-pink LAeq check against REW is pending.
 
+**Update:** the 4 dB above is the state before the E-80 fix (BUG-101). After the fix the Z reading is still off, now in the other direction: see BUG-106.
 
 ## BUG-087: The calibration "Load" button is swallowed by Playwright's file-chooser interception (2026-12-24)
 
@@ -1695,4 +1696,15 @@ Critical and high defects block DoD.
 **Owner:** worker-ui
 
 **Description:** In the Design view the dock spectrum says "No sound from the mic yet. Open audio in Setup, or check that the mic is connected." while the LAS next to it shows a live 41.9 dB(A). The two disagree.
+
+## BUG-106: After the SPL fix the Z reading is about 6 dB too low (2026-12-25)
+
+**Severity:** medium (the dB(A) level agrees with REW; the Z reading does not)
+**Status:** open
+**Found in:** the SPL readout in Z weighting (engine live path, E-61/E-80; the cal-curve shape E-61a/E-61b)
+**Affects:** US-015, US-028, US-010 (the SPL meter, D-042); BUG-086 was the pre-fix state
+**Found by:** the owner, live on :8765, build 4ae5c87 (after the SPL fix): "Oh, and the Z reading is now 6dB too low."
+**Owner:** the AE (spec; it already has this as a new Z defect), then worker-engine
+
+**Description:** After the E-80 fix (BUG-101, verified live on 4ae5c87) the Z reading is about 6 dB too low against REW. BUG-086's "REW reads about 4 dB above" was the pre-fix state. The weighting of the 0.1 dB agreement in the live check was not stated by the owner.
 

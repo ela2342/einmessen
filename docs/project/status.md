@@ -30,6 +30,8 @@ Re-run plan: CM commits the QE harness → a detached worktree of that hash for 
 
 **`lane/spec` (the AE's engine-spec lane) had lost the AE's v1.109 to v1.117 content in `47653cf`** (the file was v1.108 again). It is restored in `6ba12b9` (the content of `6f337a4` plus E-61b, and the E-80 formula line says -26.99); the E-61b addendum follows on top. `47653cf` must not be the one merged; the change manager has been told.
 
+**BUG-106 (medium, the AE then worker-engine):** after the SPL fix the Z reading is about 6 dB too low (owner, live on build `4ae5c87`: "Oh, and the Z reading is now 6dB too low."); BUG-086's 4 dB was the pre-fix state. The README (lane/lead `9dedb0d`) says: in a live side-by-side check the levels agreed within 0.1 dB (the weighting is not stated, because the owner did not state it), dB(Z) reads about 6 dB low, and the meter falls more slowly than REW's (BUG-103).
+
 ## FEATURE FREEZE (owner, 2026-12-25) until the basic flow works live with her
 
 The owner: "I hate how you wasted time building features actively making this a nuisance to work with, while at the same time not even getting the bare minimum right. An SPL level!"
