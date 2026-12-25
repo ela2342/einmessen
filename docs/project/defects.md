@@ -1998,3 +1998,18 @@ Critical and high defects block DoD.
 **Tests:** a unit test of the worklet's stamping across a short early flush, using the numbers above (the stamp after the flush is 1574912); a loopback run with the restamp counter at zero.
 
 **Note (team lead):** worker-engine's commits `a21d434` and `5fc5cc5` say "BUG-121" but mean BUG-115 (BUG-121 is the black-box noisy-room defect).
+
+## BUG-124: In loopback the Sub ladder stopped with 'capture-late': the stream registration reached the audio thread 64 frames after its start (2026-12-25)
+
+**Severity:** medium (it fails closed, but it stops a normal ladder; a BUG-095-class main-thread and port latency under load; before her build if it recurs on `9c6d9c6`)
+**Status:** open (worker-engine's own small set after engine-fix)
+**Found in:** the loopback run, default room, `e0951b7`, run 1 (the Sub ladder); related to BUG-095 and BUG-116 (main-thread work under load) and BUG-115 (the capture-gap family)
+**Affects:** US-001, US-005 (the ladder's check streams); the loopback gate
+**Found by:** the loopback gate run on `e0951b7` (via team-lead)
+**Owner:** worker-engine, a small set after engine-fix; the AD reviews (a safety path: the late-start check)
+
+**Description:** the Sub ladder stopped with 'capture-late': the stream registration reached the audio thread 64 frames after its start, although the main thread's 150 ms lead check had passed. The windows follow tightly when channels early-stop, so there is little slack. It fails closed.
+
+**Fix:** more lead for the ladder's check streams only (for example 0.3 to 0.5 s), never accepting a late start (the AD's rule).
+
+**Tests:** the loopback ladder over all channels with early-stops passes on the fixed hash; a unit test that a registration with a late start is still refused; a count of 'capture-late' stops in the gate log (zero expected). If it does not recur on `9c6d9c6`, it stays here as a low item.
