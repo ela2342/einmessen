@@ -49,6 +49,7 @@ her words, dated.
 - **Commit often, without waiting for her** (2026-12-22: "Keep committing. This is how you roll back if you break
   something by accident."). In this repo the CM may fast-forward main and push without asking her each time (2026-12-24:
   "Merge as you see fit"); 2026-12-25: "Just go ahead and ship."
+- **She only tests main** (2026-12-25: "unless there's a good reason, I don't ever want to test anything but main."). Her live page, Pages, rehearsals and UI gates run on main commits only; no preview builds of unlanded lanes. A test mode or feature she should see lands on main first.
 - **Keep building while she's away**: freeze a ready live build in its own worktree and keep working.
 - **The test, branch and review rules** (commit first; one branch per worker; workers test, the CM orchestrates;
   proportional tests; full tiers only in CI or on her request; CI as the report; one review on the final hash; reviewers
