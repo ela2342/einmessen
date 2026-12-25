@@ -276,7 +276,7 @@ def measure(page, pos_index=0, attest_before=0):
             card_t = rc.first.inner_text()                   # capture now: auto-keep (3 s) replaces it with the last-run line
             unv = tid(page, "result-unverified").count() > 0
             if os.environ.get("E2E_UI_GATE", "1") == "1" and pos_index == 0:
-                G.check_controls(page, "result card", G.RESULT, check)   # Keep / Discard while the card is up
+                G.check_controls(page, "result card", G.RESULT, check, sizes=[(1440, 900)])   # Keep / Discard while the card is up (one size: auto-keep after 3 s)
             break
         page.wait_for_timeout(250)
     diag = page.evaluate("""() => ({ alerts: [...document.querySelectorAll('[role=alert]')].map((e) => e.innerText.slice(0, 200)),

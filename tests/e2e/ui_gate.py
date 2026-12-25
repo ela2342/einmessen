@@ -89,8 +89,22 @@ def check_raw_codes(page, view, check):
     return [] if ok else [f"{view}: raw codes {[h['code'] for h in r['hits']]}"]
 
 
-def check_controls(page, view, specs, check):
-    """→ list of problems; also reports each through `check` (PASS/FAIL lines)."""
+# the control checks run at every one of these viewports (team lead, 2026-12-25: the A/C/Z switch was missing below ~900 px
+# height, the compact dock; a 1440×900 MacBook with Chrome's toolbars is ≈ 1440×780)
+GATE_SIZES = [(1440, 900), (1366, 768)]
+
+
+def check_controls(page, view, specs, check, sizes=None):
+    """Run `specs` at each viewport in `sizes` (default GATE_SIZES), then restore 1440×900. → problems (also via `check`)."""
+    probs = []
+    for w, h in (sizes or GATE_SIZES):
+        page.set_viewport_size({"width": w, "height": h}); page.wait_for_timeout(400)
+        probs += _check_controls_once(page, f"{view} @{w}x{h}", specs, check)
+    page.set_viewport_size({"width": 1440, "height": 900}); page.wait_for_timeout(200)
+    return probs
+
+
+def _check_controls_once(page, view, specs, check):
     probs = []
     for name, loc_fn, expect, *rest in specs:
         reveal = rest[0] if rest else None
