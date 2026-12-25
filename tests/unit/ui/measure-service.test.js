@@ -411,3 +411,13 @@ test('ux-spec v1.148: checks-stalled names the driver and the stall time; v1.149
   const parts = reportParts(`report it to ${REPORT_TARGET}.`);
   assert.deepEqual(parts.map((p) => (typeof p === 'string' ? p : p.link)), ['report it to the einmessen issue tracker (', REPORT_URL, ').']);
 });
+
+test('E-v1.129 (ux-spec v1.175): lag spread null from the engine (blocks too weak to time) shows — and never a number', async () => {
+  const { lagSpread: L } = await import('../../../src/ui/services/measure.js');
+  assert.equal(L({ lagSpreadSamples: null, lagPerBlockSamples: [0, 3] }), null, "the engine's null wins over the per-block lags");
+  assert.equal(L({ lagSpreadSamples: 0.25, lagPerBlockSamples: [0, 3] }), 0.25);
+  assert.equal(L({ lagPerBlockSamples: [1, -0.5, 2] }), 2.5, 'older takes without the field: computed as before');
+  assert.equal(L({}), null);
+  const { sourceLine } = await import('../../../src/ui/sourceline.js');
+  assert.match(sourceLine('lagSpread', { value: '—' }), /too little signal to time on its own/);
+});

@@ -96,8 +96,12 @@ export function summarize(m) {
   };
 }
 
-/** Lag spread in samples (max − min of the per-block lags). */
+/**
+ * Lag spread in samples (max − min of the per-block lags). The engine's own lagSpreadSamples wins when present: null there
+ * means the single blocks were too weak to time (E-v1.129, a noisy room) → shown as '—', never a number, no grade cap.
+ */
 export function lagSpread(ch) {
+  if (ch && Object.hasOwn(ch, 'lagSpreadSamples')) return Number.isFinite(ch.lagSpreadSamples) ? ch.lagSpreadSamples : null;
   const l = ch.lagPerBlockSamples;
   if (!l || !l.length) return null;
   let lo = Infinity, hi = -Infinity;
