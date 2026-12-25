@@ -107,6 +107,10 @@ html, body { overflow-x: hidden; }
 .stage > .dock { flex: 1; height: auto; min-height: 0; border-top: 0; }
 .stage > .dock .live-lane { min-height: 220px; }
 .stage > .dock .context-lane { height: 40%; min-height: 120px; }
+/* US-022 gap 4 (§12.7): too short for a 220 px spectrum plus the lower lane → `Spectrum | Live TF` tabs, one lane at a time */
+.stage > .dock .dock-lanes.tabbed .lane-tabs { flex: none; align-self: flex-start; margin: 2px var(--sp-2); }
+.stage > .dock .dock-lanes.tabbed .live-lane, .stage > .dock .dock-lanes.tabbed .context-lane { min-height: 0; height: auto; flex: 1; }
+.stage > .dock .dock-lanes.tab-spectrum .context-lane, .stage > .dock .dock-lanes.tab-lower .live-lane { display: none; }
 .stage-splitter { grid-area: split; cursor: col-resize; background: var(--border); }
 .stage-splitter:hover, .stage-splitter:focus-visible { background: var(--accent, var(--border-strong)); outline: none; }
 .control-panel { grid-area: panel; min-width: 0; min-height: 0; overflow: auto; background: var(--bg-panel); border-left: 1px solid var(--border); position: relative; }

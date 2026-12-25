@@ -6,6 +6,7 @@ import { REPORT_LINE } from '../report.js';   // ux-spec §3.10 (10)
 import { micPlausibilityText } from '../measurement-texts.js';   // GOAL (2)
 import { loudnessState } from '../state/loudness.js';   // D-063
 import { driverLimitText } from '../state/topology.js';   // SAFE-2 texts
+import { chipNow } from './driver-chips.js';   // US-022 readout chips
 
 const STEP_S = 2, GAP_S = 0.5, LEAD_S = 0.3, AMBIENT_S = 1;
 
@@ -227,7 +228,8 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
               const live = [...(rows[rp.out].live || [])];
               if (rp.phase === 'hold' && Number.isFinite(rp.rmsDbfs)) live[0] = rp.rmsDbfs;
               if (rp.phase === 'top' && Number.isFinite(rp.rmsDbfs)) live[Math.max(1, (l.steps || []).length - 1)] = rp.rmsDbfs;
-              rows[rp.out] = { ...rows[rp.out], status: 'running', live };
+              const now = chipNow(rp);   // US-022: the readout row's per-driver chip (coherent level, margin); kept while not heard
+              rows[rp.out] = { ...rows[rp.out], status: 'running', live, ...(now ? { now } : {}) };
             }
             const joint = rp.out === null || rp.out === undefined ? { status: 'running', levelDbfs: rp.levelDbfs, micDbfs: rp.rmsDbfs, phase: rp.phase } : l.joint || null;
             return { ...l, rows, joint, ramp: { out: rp.out ?? null, outs: rp.outs, levelDbfs: rp.levelDbfs, micDbfs: rp.rmsDbfs, phase: rp.phase } };

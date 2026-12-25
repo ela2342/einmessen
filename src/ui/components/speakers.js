@@ -15,6 +15,7 @@ import { num } from '../format.js';
 import { validateTopology } from '../../contracts/session.js';
 import * as T from '../state/topology.js';
 import { genTip } from '../tips-gen.js';
+import { markEditedDrivers, describedGaps, gapLine, GAP_TEXT } from '../state/described.js';   // AD §108 BB3-1…BB3-4
 
 const VIEW_KEY = 'einmessen.routingView';
 const IDENTIFY_ASK_MS = 60_000;
@@ -107,9 +108,9 @@ export function SpeakersRouting() {
       clearTimeout(undoTimer.current);
       undoTimer.current = setTimeout(() => setUndo(null), 15_000);
     }
-    // D-065 / BB-3: the described marker is per output and per completed description (AD §108); written once the
-    // contracts support it (worker-engine), never globally
-    writeTopology(next);
+    // D-065 / AD §108: the described marker is PER DRIVER: set on the drivers this edit assigned or changed, cleared
+    // where a way or protection HP was removed (BB3-4); never globally. topologyDescribed() judges each output.
+    writeTopology(markEditedDrivers(topo, next));
   };
   const doUndo = () => { if (undo) { writeTopology(undo.topology); setUndo(null); } };
   const pickView = (v) => { setView(v); try { localStorage.setItem(VIEW_KEY, v); } catch { /* private mode */ } };
@@ -369,8 +370,9 @@ function GuideMe({ topo, opts, setup, allowed, maxOut, blockedWhy, onApply, onCl
 function SpeakerCards(ctx) {
   const { topo, commit, opts } = ctx;
   const pal = T.speakerPalette(topo);
+  const gaps = describedGaps(topo, T.confirmIdentity());   // ux-spec v1.134 §9.0 / AD §108: what each output still needs
   return html`<div class="speaker-cards">
-    ${(topo.speakers || []).map((sp) => html`<${SpeakerCard} key=${sp.id} sp=${sp} palette=${pal[sp.id]} ...${ctx} />`)}
+    ${(topo.speakers || []).map((sp) => html`<${SpeakerCard} key=${sp.id} sp=${sp} palette=${pal[sp.id]} gaps=${gaps} ...${ctx} />`)}
     <div class="speaker-card add-card" data-testid="speaker-add">
       <div class="card-title dim">+ Speaker</div>
       ${Object.keys(T.WAYS_BY_KIND).map((k) => html`<${Button} kind="quiet small" tip="ctl.speaker-add" value=${`${T.KIND_LABEL[k]}: ${T.WAYS_BY_KIND[k].map((w) => T.WAY_LABEL[w]).join(' + ')}`}
@@ -379,7 +381,7 @@ function SpeakerCards(ctx) {
   </div>`;
 }
 
-function SpeakerCard({ sp, palette, topo, issues, commit, setup, asking, setAsking, edgeOpen, setEdgeOpen, allowed, maxOut, blockedWhy, played, checkCurrent }) {
+function SpeakerCard({ sp, palette, gaps = {}, topo, issues, commit, setup, asking, setAsking, edgeOpen, setEdgeOpen, allowed, maxOut, blockedWhy, played, checkCurrent }) {
   const drivers = sp.drivers.map((id) => topo.drivers.find((d) => d.id === id)).filter(Boolean);
   const plays = new Set(drivers.length ? T.inputsOf(topo, drivers[0].id) : []);
   const cardIssues = issuesFor(issues, null, sp.id);
@@ -411,6 +413,17 @@ function SpeakerCard({ sp, palette, topo, issues, commit, setup, asking, setAski
         data-testid=${`plays-${sp.name}-${i.name}`} onClick=${() => togglePlay(i.id)}>${i.name}</button>`)}
       ${shared ? html`<span class="dim small" data-tip="term.shared-driver" tabindex="0">Σ ${[...plays].map((id) => topo.inputs.find((i) => i.id === id)?.name).join(' + ')}</span>` : null}
     </div>
+    ${(() => {   // §9.0: "at most −35 dBFS until described · Low: choose what it is · …"; each part focuses the field it names
+      const g = gapLine(drivers, gaps, (d) => T.WAY_LABEL[d.way]);
+      if (!g) return null;
+      const focus = (id) => {
+        const row = document.querySelector(`[data-driver-id="${CSS.escape(id)}"]`);
+        if (!row) return;
+        const f = row.querySelector('input:not([type=hidden]), select, button') || row;
+        row.scrollIntoView({ block: 'nearest' }); f.focus();
+      };
+      return html`<div class="small dim described-gap" role="note" data-testid=${`described-gap-${sp.name}`}>${GAP_TEXT.lead}${g.parts.map((p) => html` · <button type="button" class="link small" key=${p.driverId} data-missing=${p.missing} data-tip="term.black-box" onClick=${() => focus(p.driverId)}>${p.text}</button>`)}</div>`;
+    })()}
     ${drivers.map((d) => html`<${WayRow} key=${d.id} d=${d} sp=${sp} topo=${topo} issues=${issues} commit=${commit} setup=${setup}
       asking=${asking} setAsking=${setAsking} edgeOpen=${edgeOpen} setEdgeOpen=${setEdgeOpen} allowed=${allowed} maxOut=${maxOut} blockedWhy=${blockedWhy} played=${played} checkCurrent=${checkCurrent} />`)}
     <${MiniStrip} topo=${topo} drivers=${drivers} />
@@ -457,7 +470,7 @@ function WayRow({ d, sp, topo, issues, commit, setup, asking, setAsking, edgeOpe
   const hp = ch && ch.stimulusHpHz != null ? ch.stimulusHpHz : null;
   const isAsking = asking && asking.driverId === d.id && Date.now() - asking.at < IDENTIFY_ASK_MS;
   const identify = () => { const r = services.audio.start('identify', d.out); if (r && r.ok !== false) setAsking({ driverId: d.id, at: Date.now() }); };
-  return html`<div class=${`way-row way-${d.way}${checkCurrent === d.id ? ' check-current' : ''}`} data-testid=${`way-${d.name}`} data-issue=${worst(list.filter((i) => i.code !== 'shared-driver')) || undefined}>
+  return html`<div class=${`way-row way-${d.way}${checkCurrent === d.id ? ' check-current' : ''}`} data-testid=${`way-${d.name}`} data-driver-id=${d.id} tabindex="-1" data-issue=${worst(list.filter((i) => i.code !== 'shared-driver')) || undefined}>
     <div class="way-main">
       <span class=${`way-swatch pattern-${T.wayPattern(d.way)}`} aria-hidden="true"></span>
       <span class="way-name" data-tip="term.way" tabindex="0">${sp.drivers.length > 1 ? T.WAY_LABEL[d.way] : d.name}</span>

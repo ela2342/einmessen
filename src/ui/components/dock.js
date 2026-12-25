@@ -21,6 +21,9 @@ import { SnapshotButton, SnapshotChips, snapshotSeries } from './snapshots.js';
 import { chClass, diffRefChip, statusLines, designChangeWhat } from '../state/selectors.js';
 import { useLadderStatus } from './ladder.js';
 import { activeTakeMap } from '../state/takes.js';
+import { driverChips } from '../services/driver-chips.js';   // US-022 gap 3
+import { loudnessState } from '../state/loudness.js';
+import { stageLaneTabs, laneTabLabels } from '../state/stage-lanes.js';   // US-022 gap 4
 import { ColourSpectrum, SpectrumLook, SpectrumShow, SentSpectrum } from './spectrum.js';   // US-021, ux-spec v1.94 §10.2.1b
 
 const SLOTS = ['ls', 'leq', 'peak'];
@@ -80,7 +83,7 @@ function useSplTexts() {
   return t || {};
 }
 
-function SplBlock({ live, size }) {
+function SplBlock({ live, size, splOffsetDb = null }) {
   const a = useStore((s) => s.audio);
   const [slot0, setSlot] = useState('ls');
   const [undo, setUndo] = useState(null);
@@ -108,6 +111,9 @@ function SplBlock({ live, size }) {
   };
   const clip = slm?.clipAt;
   const chs = useStore((s) => s.session?.setup?.channels || []);
+  // ux-spec §12.7 readout row: during a ladder one chip per driver with its current coherent level (display only)
+  const ladder = useStore((s) => s.ladder);
+  const chips = size !== 'strip' ? driverChips({ ladder, channels: chs, splOffsetDb }) : [];
   // ux-spec §5.6 dock: "● Ladder Sub · −41 dBFS · step 4"; BUG-047: level and step only from the checked 'playing' event
   const bn = bandNow(a.playing, a.checked, chs, services.audio && services.audio.nowFrame ? services.audio.nowFrame() : null, a.openInfo?.sampleRate || 48000);
   const run = !bn ? null : a.playing && a.playing.kind === 'measure' ? `● RUN ${a.playing.label.replace(/^Measure /, '')}`
@@ -140,6 +146,7 @@ function SplBlock({ live, size }) {
       ${dinLimitLines(slm).map((l) => html`<div key=${l.id} class=${l.state === 'error' ? 'err' : l.state === 'warn' ? 'warn' : 'dim'} data-state=${l.state} data-testid=${`spl-din-${l.id}`}
         data-tip=${l.state === 'needs-spl' ? 'term.spl-estimate' : 'ctl.din-15905'} tabindex="0">${l.text}${l.partial ? ' (less than 30 min so far)' : ''}</div>`)}
     </div>` : null}
+    ${chips.length ? html`<div class="spl-drivers small" role="status" data-testid="spl-driver-chips">${chips.map((c) => html`<span key=${c.out} class=${`chip num${c.heard ? '' : ' dim'}`} data-tip="term.above-room" data-tip-value=${c.tipValue} tabindex="0" data-testid=${`spl-driver-${c.out}`} data-heard=${c.heard ? 'true' : 'false'}>${c.text}</span>`)}</div>` : null}
     ${size !== 'strip' ? html`<div class="spl-secondary small">${others.map((o) => html`<span><span data-tip=${genTip('slm', L[o])} tabindex="0">${L[o]}</span>${din && o === 'peak' ? ' max' : ''} <span class="num">${(() => { const r = read(o); return r.value !== null && r.value !== undefined ? num(r.value, 1) : '—'; })()}</span></span>`)}</div>
       <div class="spl-clip small"><button type="button" class=${`clip-led${clip ? ' on' : ''}`} aria-label=${clip ? 'Clip: click to clear' : 'No clip'}
         data-tip="term.clip-led" data-tip-value=${clip ? `last clip ${hhmm(clip)}` : 'no clip since reset'} onClick=${() => services.live?.clearClip()}>●</button> clip
@@ -315,6 +322,17 @@ export function Dock({ stage = false } = {}) {
   const setLook = (v) => { setUi({ spectrumLook: v }); services.db && services.db.setSetting('spectrumLook', v); };
   // US-023 (ux-spec §12.7): Heard · Sent · Both, default Heard, remembered per browser (Colour look only in v1)
   const show = useStore((s) => (['sent', 'both'].includes(s.ui.spectrumShow) ? s.ui.spectrumShow : 'heard'));
+  // US-022 gap 4 (§12.7): the lanes' height decides whether the lower lane fits under a ≥ 220 px spectrum or becomes a tab
+  const lanesRef = useRef(null);
+  const [lanesH, setLanesH] = useState(null);
+  const [laneTab, setLaneTab] = useState('spectrum');
+  useEffect(() => {
+    const el = lanesRef.current;
+    if (!stage || !el || typeof ResizeObserver !== 'function') return undefined;
+    const ro = new ResizeObserver(() => setLanesH(Math.round(el.clientHeight)));
+    ro.observe(el); setLanesH(Math.round(el.clientHeight));
+    return () => ro.disconnect();
+  }, [stage, size]);
   const setShow = (v) => { setUi({ spectrumShow: v }); services.db && services.db.setSetting('spectrumShow', v); };
   const traces = useStore((s) => s.traces);   // §14 snapshots (dashboard RTA / Diff)
   const [respShow, setRespShow] = useState({ measured: true, predicted: true, target: true });
@@ -372,6 +390,9 @@ export function Dock({ stage = false } = {}) {
     if (!micCal || !eng || typeof eng.splCalibration !== 'function') return null;
     try { const sp = eng.splCalibration(micCal, { input: { label: inLabel, channel: inCh } }); return Number.isFinite(sp.offsetCalibratedDb) ? sp : null; } catch { return null; }
   }, [micCal, eng, inLabel, inCh]);
+  // the chips' dB SPL: the engine's target-stop rule (coherent level + raw offset), only in the loudness 'spl' mode
+  const micCheckNow = useStore((s) => s.ladder?.micCheck || s.ladder?.result?.micCheck || null);
+  const chipOffsetDb = splAxis && Number.isFinite(splAxis.offsetDb) && loudnessState({ micCal, micCheck: micCheckNow }).mode === 'spl' ? splAxis.offsetDb : null;
   const livePanels = useMemo(() => {
     const rta = live?.rta;
     const off = splAxis && rta && rta.calibrated ? splAxis.offsetCalibratedDb : 0;
@@ -450,7 +471,7 @@ export function Dock({ stage = false } = {}) {
       : html`<div class="lane-empty dim small">No design yet — the response (measured, predicted, target) appears here after Design.</div>`;
     return html`<section class="dock max dashboard" aria-label="Dashboard" data-testid="dashboard">
       <div class="dash-tiles">
-        <div class="dash-tile spl-tile"><${SplBlock} live=${live} size="max" /><${DashCaption} id="spl" /></div>
+        <div class="dash-tile spl-tile"><${SplBlock} live=${live} size="max" splOffsetDb=${chipOffsetDb} /><${DashCaption} id="spl" /></div>
         <div class="dash-tile"><div class="tile-title" data-tip="ctl.mic-meter" tabindex="0">Meters</div><${MicMeter} guide=${false} />
           <${ProgrammeMeter} live=${live} /><${DashCaption} id="meters" /></div>
         <div class="dash-tile"><div class="tile-title" data-tip="term.monitor-dock" tabindex="0">Status</div><${DashCaption} id="status" /><${DashStatus} /></div>
@@ -485,8 +506,10 @@ export function Dock({ stage = false } = {}) {
       </div>
     </section>`;
   }
+  const tabbed = stageLaneTabs({ stage, hasLower: !!ctx, lanesH });
+  const tabLabels = laneTabLabels(ctx);
   return html`<section ref=${dockRef} class=${`dock ${size}${stage ? ' stage' : overlay ? ' overlay' : ''}`} aria-label="Monitor dock" data-testid="dock" data-size=${size} data-overlay=${overlay ? 'true' : undefined}>
-    <${SplBlock} live=${live} size=${size} />
+    <${SplBlock} live=${live} size=${size} splOffsetDb=${chipOffsetDb} />
     <div class="dock-pane">
       <div class="dock-head small">
         <span data-tip="term.monitor-dock" tabindex="0" class="dim">Spectrum</span>
@@ -498,7 +521,9 @@ export function Dock({ stage = false } = {}) {
         <span class="spacer"></span>
         ${stage ? null : html`<button type="button" class="btn quiet small" aria-label=${size === 'strip' ? 'Normal size' : 'Strip size'} data-tip="ctl.dock-size" onClick=${() => setSize(size === 'strip' ? 'normal' : 'strip')}>${size === 'strip' ? '▔' : '▁'}</button>`}
       </div>
-      ${size !== 'strip' ? html`<div class="dock-lanes">
+      ${size !== 'strip' ? html`<div ref=${lanesRef} class=${`dock-lanes${tabbed ? ` tabbed tab-${laneTab}` : ''}`} data-testid="dock-lanes" data-tabbed=${tabbed ? 'true' : undefined}>
+        ${tabbed ? html`<div class="segmented lane-tabs small" role="tablist" aria-label="Stage lanes">${[['spectrum', tabLabels.spectrum], ['lower', tabLabels.lower]].map(([k, l]) => html`<button type="button" role="tab" key=${k}
+          aria-selected=${laneTab === k} aria-pressed=${laneTab === k} data-tip=${k === 'spectrum' ? 'term.live-lane' : ctx && ctx.live ? 'term.live-tf' : 'term.context-lane'} data-testid=${`lane-tab-${k}`} onClick=${() => setLaneTab(k)}>${l}</button>`)}</div>` : null}
         <div class=${`live-lane${look === 'colour' && show === 'both' ? ' both' : ''}`}>${open && look === 'colour' && show !== 'heard' ? html`${show === 'both' ? html`<${SentSpectrum} />` : null}${show === 'sent' ? html`<${SentSpectrum} />` : html`<div class="heard-pane"><div class="pane-label small dim">Heard by the mic</div><${ColourSpectrum} open=${open} liveGen=${liveGen} splOffsetDb=${splAxis ? splAxis.offsetCalibratedDb : null} unitName=${!splAxis ? 'dBFS' : splAxis.status === 'verified' ? 'dB SPL' : '≈ dB SPL'} /></div>`}` : open && look === 'colour' ? html`<${ColourSpectrum} open=${open} liveGen=${liveGen} splOffsetDb=${splAxis ? splAxis.offsetCalibratedDb : null} unitName=${!splAxis ? 'dBFS' : splAxis.status === 'verified' ? 'dB SPL' : '≈ dB SPL'} />` : open && livePanels.length ? html`<${PlotStack} panels=${livePanels} xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${false} syncKey="dock" heading="Live lane" testid="dock-live" />`
           : open ? html`<div class="lane-empty dim small">${live?.source === 'stand-in' ? 'Live spectrum needs the live analyser.' : 'Waiting for the live spectrum…'}</div>`
           : html`<div class="lane-empty small">Audio not open — the live spectrum and SPL appear here. <${Button} kind="small" tip="ctl.open-audio" testid="dock-open-audio"

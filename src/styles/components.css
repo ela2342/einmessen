@@ -388,6 +388,8 @@ input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px
 .spl-unit:hover { color: var(--text); }
 .spl-menu { display: flex; gap: var(--sp-2); margin: 2px 0; }
 .spl-secondary { display: flex; gap: var(--sp-3); margin-top: 4px; color: var(--text-dim); }
+/* US-022 §12.7: per-driver coherent-level chips in the readout row during a ladder; wrap, never widen the row */
+.spl-drivers { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; max-width: 100%; }
 .spl-clip { display: flex; align-items: center; gap: 4px; margin-top: 2px; color: var(--text-dim); }
 .clip-led { border: 0; background: transparent; color: var(--text-micro); cursor: pointer; padding: 0; font-size: 12px; }
 .clip-led.on { color: var(--error); }

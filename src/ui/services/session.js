@@ -28,10 +28,12 @@ export function stripConfirmations(data) {
     const x = { ...d };
     if ('protectionConfirmed' in x) x.protectionConfirmed = false;
     if ('peMaxConfirmed' in x) x.peMaxConfirmed = false;
+    delete x.described;                         // AD §108 BB3-4/BB3-5: an imported marker never lifts the black-box cap
     return x;
   });
+  const { described: tDescribed, ...tRest } = t; void tDescribed;   // a whole-topology marker is ignored anyway; never kept
   // BUG-068: remember which drivers lost a confirmation through this import, so the re-confirm prompt can say why
-  return { ...data, session: { ...data.session, importedAt: new Date().toISOString(), importedUnconfirmed: [...new Set([...(data.session.importedUnconfirmed || []), ...stripped])], setup: { ...setupNoRef, topology: { ...t, drivers } } } };
+  return { ...data, session: { ...data.session, importedAt: new Date().toISOString(), importedUnconfirmed: [...new Set([...(data.session.importedUnconfirmed || []), ...stripped])], setup: { ...setupNoRef, topology: { ...tRest, drivers } } } };
 }
 const SAVE_DEBOUNCE_MS = 400;
 
