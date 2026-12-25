@@ -17,10 +17,12 @@ test('real cal file without AGain: dB SPL is shown and the gain-assumed-18 note 
   assert.equal(notes[0].value, 'Gain from: assumed (18 dB); the cal file has no AGain line');
 });
 
+const PTS = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000].map((f) => `${f}\t0`).join('\n');
+
 test('cal file with AGain: no note; without a sensitivity value: the no-sensitivity note (term.sensitivity)', () => {
-  const withGain = parseMicCal('"Sens Factor =-1.378dB, AGain =18dB, SERNO: X"\n10\t0\n1000\t0\n20000\t0\n', 'x.txt');
+  const withGain = parseMicCal(`"Sens Factor =-1.378dB, AGain =18dB, SERNO: X"\n${PTS}\n`, 'x.txt');
   assert.deepEqual(calNotes(withGain, splCalibration(withGain)), []);
-  const noSens = parseMicCal('"SERNO: Y"\n10\t0\n1000\t0\n20000\t0\n', 'y.txt');
+  const noSens = parseMicCal(`"SERNO: Y"\n${PTS}\n`, 'y.txt');
   assert.deepEqual(calNotes(noSens, splCalibration(noSens)).map((n) => [n.code, n.tip]), [['no-sensitivity', 'term.sensitivity']]);
   assert.deepEqual(calNotes(null, null), []);
 });
