@@ -55,9 +55,10 @@ test('E-37a v1.129 (AE acceptance): a deliberate 3-sample jump in one block of a
   const spread = lagSpreadOf(lags);
   assert.ok(Math.abs(spread - 3) < 0.05, `spread ${spread}: reported; > 0.5 → 'block-lag-step' and the grade cap`);
   // the same jump buried in noise (Ŝ ≪ N̄ in every bin) → not timeable, no spread
-  let seed = 12345; const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648 - 0.5; };
-  const noisy = blocks.map((b) => ({ re: b.re.map((x) => x + 60 * rnd()), im: b.im.map((y) => y + 60 * rnd()) }));
+  let a = 7;                                                          // mulberry32 (an LCG's structured low bits correlate)
+  const rnd = () => { a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296 - 0.5; };
+  const noisy = blocks.map((b) => ({ re: b.re.map((x) => x + 200 * rnd()), im: b.im.map((y) => y + 200 * rnd()) }));
   const nl = blockLags(noisy, re, im, new Float64Array(h + 1).fill(1), new Float64Array(h + 1).fill(900), [150, 12000], kLo, kHi, L, fs);
-  assert.ok(lagSpreadOf(nl) === null || lagSpreadOf(nl) <= 2, `noisy lags ${[...nl]}`);
+  assert.ok([...nl].every(Number.isNaN), `noisy lags ${[...nl]}: none timeable`); assert.equal(lagSpreadOf(nl), null);
   assert.equal(lagSpreadOf([NaN, 1.5, NaN]), null, 'fewer than 2 timeable blocks → null');
 });
