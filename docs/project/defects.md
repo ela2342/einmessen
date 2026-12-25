@@ -1677,6 +1677,8 @@ Critical and high defects block DoD.
 
 **Likely single cause found in the code (AE, `calshape.js`; spec E-61c, `lane/spec` `c4e1d6b`):** the calibration-shape FIR runs in 0.34 s blocks, so the SLM steps about every 0.34 s and lags about 0.5 s; that reads about 2 dB high during a Slow decay, i.e. it "decays slower". **Rule E-61c (also the owner's request that the readout update 5 times per second):** filter hop at most 0.1 s, readout at least 5 Hz, latency at most 0.3 s; it is not a UI throttle (the UI runs at 15 fps and the engine at 20 Hz). **Owner:** worker-engine, after BUG-102. All causes stay hypotheses until the comparison rig (see BUG-106) delivers.
 
+**Cause confirmed in simulation (audio-engineer; worker-design's SLM rig, lane/slm-rig `9686a8e`, reviewed and approved to run):** with the cal-shape filter on, einmessen's value steps every 0.34 s, lags 0.50 s and reads +2.1 dB high 0.5 s after a drop; Fast with G reads +17 dB at 0.5 s. The Slow slope itself is correct at 4.2 dB/s. With the filter off: 0.085 s steps, 0.08 s lag. A and Z levels match their definitions within 0.1 dB. So E-61c stands: worker-engine shortens the filter hop to 0.1 s or less, or goes minimum-phase, after BUG-102. Not yet verified on the rig live.
+
 ## BUG-104: The Dashboard STATUS card still shows "Ladder (valid 30 min)": the deleted 30-minute ladder staleness is still in the code (2026-12-25)
 
 **Severity:** low
@@ -1712,10 +1714,12 @@ Critical and high defects block DoD.
 
 **Spec E-61d (AE, `lane/spec` `c4e1d6b`):** A matches, Z reads about 6 dB low against REW; the cause sits below about 100 Hz: our 10 Hz high-pass, the +/-12 dB calibration clamp, or the hold below the calibration file's range. Target: LZ equals REW within 0.5 dB. The variant is decided by worker-design's comparison rig (the AE sent worker-design the exact measurement list: rate, decay slopes and lags, Z variants against REW, a 1 Hz to 20 kHz spectrum; the AE reviews its final hash); the implementer comes after the rig data. All causes stay hypotheses until then.
 
+**Status (audio-engineer):** the sim rig shows A and Z match their definitions within 0.1 dB, so the -6 dB needs the live room data (energy below 20 Hz). The live rig run waits only for the AD's REW OK.
+
 ## BUG-107: A STOP pressed between Start and beginExternal does not cancel the ladder start; the ladder plays afterwards (2026-12-25)
 
 **Severity:** medium (a safety-relevant STOP gap, in a short window)
-**Status:** open (gate: fixed before the next owner build)
+**Status:** fixed on main `b1420b5` (worker-ui, AD binding OK); verification pending: the owner-build gate rehearsal
 **Found in:** `src/ui/services/ladder.js`: `runOnce` awaits `getEngine` after Start; a STOP in that window is not seen
 **Affects:** US-001, US-002 (STOP must always work; D-051); related to BUG-102 (its join guard itself is fine)
 **Found by:** Advocatus Diaboli, on main `1538747` (sent to worker-ui, the owner, via the change manager)
@@ -1730,7 +1734,7 @@ Critical and high defects block DoD.
 ## BUG-108: The UI's backstop timer ignores the strictRamp preamble, so a measurement is stopped about 40 s early with "Nothing was saved" (2026-12-25)
 
 **Severity:** high (under strictRamp, which is every agent arming and every arming without the at-rig box, a normal measurement cannot complete)
-**Status:** open (fix by worker-ui; diagnosis by the architect)
+**Status:** fixed on main `b1420b5` and `f35bd23` (the backstop cap) by worker-ui, AD binding OK; verification pending: the QE's realtime before/after and the owner-build gate rehearsal. `livetf.js:60` was checked by worker-ui: not affected
 **Found in:** `src/ui/services/measure.js` lines 272-273 (`beginExternal`), the same in `src/ui/services/verify.js` lines 185-186; the backstop itself is `src/ui/services/audio.js:371`
 **Affects:** US-001, US-002, US-012 (measurement and verify under strictRamp); the rehearsal gate
 **Found by:** the loopback rehearsal (log `/tmp/qe-loop-95c3628.log`), app `95c3628`; diagnosed read-only by the architect
@@ -1745,3 +1749,5 @@ Critical and high defects block DoD.
 **Tests:** (1) a fast unit test: a UI measure-service test with a stub engine whose `plannedPreamble` returns 41 s and whose `runMeasurement` resolves after preamble + play on a fake clock; assert `stopAll('backstop')` is never called and a result card appears; minimal version: a spy on `beginExternal` asserting `outputEndsS >= preamble + 0.3 + preroll + playS`. (2) The real-adapter path: the sim adapter at speed 1, or the WebAudio loopback at 3 outputs at -30 dBFS under strictRamp (about 75 s; in the heavy rehearsal tier). (3) Test-gap note: any wall-clock timer in the UI is unchecked by sim runs at speed above 1; the rehearsal should run at least one measurement at simspeed=1, or the backstop should run on the adapter's frame clock.
 
 **Owner exposure (team-lead, per the architect):** keep high. The owner is only unaffected if she ticks "I'm at the rig" after a confirmed ladder (preamble 0). With strictRamp, the default, her measurement would hit it as well.
+
+**Independent confirmation (worker-live; the QE's loopback diagnostic `c1a24e6`):** the same root cause found separately: `src/ui/services/measure.js:273` sets the UI backstop (outputEndsS + 2 s, wall clock) from the plan timeline without the governor's ramp preamble, so the run is stopped about (preamble - 2 s) before its output ends; the same pattern is in `verify.js:186`; also check `livetf.js:60`. Repro: `/tmp/worker-live/measure-backstop-repro.test.js` (fails on main `101751f`: backstop 23.7 s, output end 31.7 s, preamble 8.0 s). Not a loopback artefact: the none-sink audio clock measured at 0.99989 times wall time.
