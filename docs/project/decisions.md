@@ -636,3 +636,9 @@ Next: the QE writes the approval note (which changes the file, so the sha is rec
 - **No third party at runtime:** Pyodide and its packages are baked into the published site. The build downloads them and verifies them against SHA-256 checksums committed to the repo; any mismatch fails the deploy. The runtime jsdelivr fallback is removed. Pyodide's (MPL-2.0) and numpy's (BSD-3-Clause) licences are published with it.
 - **Offline:** a service worker precaches the whole built site, versioned by commit. It activates only once every einmessen tab is closed, never mid-session. It only exists on the built site and never registers under tests/serve.py (:8765, :8790, test servers).
 - **Unchanged:** real audio still needs an explicit `?audio=live`; all protection stays in the engine.
+
+## D-067: No review log in the repo; the AD reports to the authors (2026-12-25)
+**Owner:** asked "Why is the devil's advocate editing files in the repo?"; offered (A) the AD reports only to the authors and the log leaves the repo, or (B) keep docs/challenges.md as the AD's file: "A is fine."
+- The AD sends each finding and verdict as a message to the author (and the CM), naming the commit hash. The author records what matters in the document that owns it (spec, architecture, defects).
+- docs/challenges.md is removed once the rules it holds that are still in force (cited as "AD §N" across docs, CLAUDE.md and code comments) have moved into their owning documents. The architect does that after BUG-102 has landed; lane/ad is not merged.
+- The AD's role is unchanged: it reviews the final merge-ready hash of safety-touching lanes, and its OK is the CM's gate for those.
