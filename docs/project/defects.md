@@ -13,7 +13,7 @@ Critical and high defects block DoD.
 **Found by:** Advocatus Diaboli, review of the engine safety path (`docs/challenges.md` section 12, SP-1)
 **Owner:** worker-engine
 
-**Description:** `governor.policy` is writable and `createSafetyPolicy()` is exported, so any module or console code can set a policy with arbitrary device and channels (e.g. directly to the the audio interface, bypassing REAPER's gain staging), contradicting D-011/D-014. Demanded: do not export `createSafetyPolicy` to the browser (Node-only factory), private `#policy` with getter only and a frozen instance, adapter remembers the policy at `open()` and refuses `play()` on mismatch, plus a test. Residual risk (hand-written console code can create its own AudioContext) to be documented; during live tests `browser_evaluate` is read-only.
+**Description:** `governor.policy` is writable and `createSafetyPolicy()` is exported, so any module or console code can set a policy with arbitrary device and channels (e.g. directly to the audio interface, bypassing the DAW's gain staging), contradicting D-011/D-014. Demanded: do not export `createSafetyPolicy` to the browser (Node-only factory), private `#policy` with getter only and a frozen instance, adapter remembers the policy at `open()` and refuses `play()` on mismatch, plus a test. Residual risk (hand-written console code can create its own AudioContext) to be documented; during live tests `browser_evaluate` is read-only.
 
 **Root cause:** see challenges.md section 12 SP-1.
 
@@ -322,7 +322,7 @@ Critical and high defects block DoD.
 **Found by:** Advocatus Diaboli, review of E-14b (`docs/challenges.md` section 21, WD-2)
 **Owner:** worker-engine
 
-**Description:** `open()` without `inputId` takes the default input (silent input fallback, `deviceId: undefined`). With a loopback device (the virtual audio device) as the input, the "mic" sees the electrical loopback: the ladder passes (exactly +5 dB per step), rule (c) is perfectly predictable, so there is no acoustic protection and the measurement is worthless.
+**Description:** `open()` without `inputId` takes the default input (silent input fallback, `deviceId: undefined`). With a virtual loopback device as the input, the "mic" sees the electrical loopback: the ladder passes (exactly +5 dB per step), rule (c) is perfectly predictable, so there is no acoustic protection and the measurement is worthless.
 
 **Root cause:** the watchdog assumes "input = acoustic mic" and nothing checks it. AD demand: (a) `inputId` required, no default input; (b) strict policy: input label differs from the output label and does not match `/^<virtual-device-prefix>/` (owner setup: UMIK-1, as policy data, D-032); (c) ladder plausibility: ambient is not digital zero (`ambientMs > 0`) and above a minimum floor (AE value), otherwise `ladder-no-acoustic-input`.
 
@@ -908,7 +908,7 @@ Critical and high defects block DoD.
 **Found by:** quality-engineer, live run 2026-12-23
 **Owner:** worker-ui (proposed), with the UX specialist and the AD consulted
 
-**Description:** The output device select pre-selects `outs[0]` without the user choosing. In the live run that was the laptop's built-in speakers. In another device order it could be a direct interface such as the the audio interface, which bypasses REAPER's attenuation.
+**Description:** The output device select pre-selects `outs[0]` without the user choosing. In the live run that was the laptop's built-in speakers. In another device order it could be a direct interface such as the audio interface itself, which bypasses the DAW's attenuation.
 
 **Expected:** an explicit output choice, as WD-2 already requires for the mic (a placeholder, and Open audio disabled until a choice is made).
 
@@ -1301,7 +1301,7 @@ Critical and high defects block DoD.
 **Found by:** the owner (via team-lead)
 **Owner:** the architect (design), then worker-engine
 
-**Description:** `safety-policy.js` hard-codes the owner's rig: `chainReferenceSha` (a fingerprint of the owner's chain), `chainReferenceGainDbByOut` (the owner's per-output reference gains) (D-057). That violates the rule that her rig is only the test profile (einmessen is universal, D-032). The owner's prompt, verbatim: "the audio interface vs. Blackhole. That is a detail of my setup, einmessen shouldn't even know about that."
+**Description:** `safety-policy.js` hard-codes the owner's rig: `chainReferenceSha` (a fingerprint of the owner's chain), `chainReferenceGainDbByOut` (the owner's per-output reference gains) (D-057). That violates the rule that her rig is only the test profile (einmessen is universal, D-032). The owner's point (her exact words name her interface and her virtual device and are omitted here): which interface and which virtual device her rig uses is a detail of her setup, and einmessen should not even know about it.
 
 **Fix direction:** per-setup data (per output device and channel), with the trust model kept (architecture section 3.1).
 
@@ -1311,6 +1311,8 @@ Critical and high defects block DoD.
 
 **Open part (deferred by worker-engine):** the owner's mic sensitivity value in `tests/unit/engine/spl.test.js` and `tests/unit/ui/spl.test.js` must be neutralised before the repo goes public.
 **Ruling (team-lead, to the QE):** the committed rig-leak check must be structural, not a list of her values; an optional deny-list lives in an uncommitted local file.
+
+**Widened (team-lead):** the owner's virtual-device and audio-interface labels are in product code: `safety-policy.js` (the strict policy's output label pattern and the mic deny pattern), `sim.js` (its default output label) and `mock-adapter.js` (its strict pattern and the mock device labels). **Design (the architect):** the agent allow-list moves to the per-machine profile, and with no profile agents get no output device. **Owners:** worker-engine and worker-ui, with AD review; built after the morning. It must be done before going public.
 
 ## BUG-080: Session telemetry silently switches off at the server's 32 MiB file cap (2026-12-24)
 
