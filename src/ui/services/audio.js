@@ -227,7 +227,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
         // the governor-checked level that was playing (never the UI's intent, BUG-047)
         const lvWd = ck && ck.playing ? Math.max(...ck.outs.map((o) => ck.levelDbfsRms[o]).filter(Number.isFinite)) : null;
         disarmedBy = `watchdog-${e.reason || '?'}`;   // the engine disarmed before emitting; the start buttons name the cause
-        stopAll('watchdog');   // AD KS-1: the governor alone decides whether the attestation survives (synchronous: inside the stall event)
+        stopAll('watchdog', { code: e.reason === 'checks-stalled' ? 'checks-stalled' : 'watchdog-tripped' });   // AD KS-1: the governor alone decides whether the attestation survives (synchronous: inside the stall event)
         store.set((s) => {
           let n = setIn(s, ['ui', 'banner'], { kind: 'error', text: watchdogText(e.reason, driver, Number.isFinite(lvWd) ? lvWd : null), code: `watchdog-tripped (${e.reason || '?'})` });
           return n;
@@ -250,7 +250,8 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
   }
 
   /** Emergency stop: synchronous, idempotent, safe when nothing plays. Returns true if something was stopped. */
-  function stopAll(reason = 'button') {
+  /** detail (optional, for the stop listeners): e.g. { code } of the engine stop that caused it. */
+  function stopAll(reason = 'button', detail = null) {
     if (adapter) adapter.stopAll();                        // first, before anything else
     stopGen++;                                             // a start still awaiting its chain attestation is cancelled
     if (get().audio.chainCheck) setChainCheck(null, 'cancelled');   // §5.6: STOP cancels a pending chain check
@@ -259,7 +260,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     if (current) { clearTimeout(current.backstop); const pb = current.playback; current = null; try { pb.stop(reason); } catch { /* idempotent */ } }
     const cd = get().audio.countdown;
     if (cd && cd.timer) clearTimeout(cd.timer);
-    for (const fn of stopListeners) { try { fn(reason, had); } catch { /* never block a stop */ } }   // also when silent (analysing)
+    for (const fn of stopListeners) { try { fn(reason, had, detail); } catch { /* never block a stop */ } }   // also when silent (analysing)
     if (!had) return false;
     clearTimeout(stoppedTimer);
     setAudio((a) => ({ ...a, playing: null, countdown: null, outputState: 'stopped', stopReason: reason, stoppedAt: Date.now() }));
