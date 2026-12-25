@@ -142,6 +142,8 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
   let stoppedTimer = 0;
   let disarmedBy = null;             // the governor's last disarm reason ('watchdog-…' → WATCHDOG_REARM_WHY); null once armed
   let disarmRisk = null;             // its structured risk { code, … } for a riskier setup change (display only)
+  let lastGateTripAt = 0;            // when the output gate last muted because the main thread stopped answering (ms)
+  let lastWatchdogAt = 0;            // when the acoustic watchdog last tripped (ms): the order of the two decides the stop text
   let lastRaiseAt = -Infinity;
   const stopListeners = new Set();   // notified after every effective stop (reason): the measure service discards its run
   const watchdogListeners = new Set();   // E-14b trips (the ladder service invalidates its handle)
@@ -242,6 +244,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
         const driver = pl && pl.names && pl.names.length === 1 ? pl.names[0] : null;
         // the governor-checked level that was playing (never the UI's intent, BUG-047)
         const lvWd = ck && ck.playing ? Math.max(...ck.outs.map((o) => ck.levelDbfsRms[o]).filter(Number.isFinite)) : null;
+        lastWatchdogAt = Date.now();
         disarmedBy = `watchdog-${e.reason || '?'}`;   // the engine disarmed before emitting; the start buttons name the cause
         stopAll('watchdog', { code: e.reason === 'checks-stalled' ? 'checks-stalled' : 'watchdog-tripped' });   // AD KS-1: the governor alone decides whether the attestation survives (synchronous: inside the stall event)
         store.set((s) => {
@@ -252,6 +255,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
         syncGovernor();
         return;
       }
+      if (e && e.code === 'gate-tripped') lastGateTripAt = Date.now();   // AD: the gate muted first (heartbeat missed); the watchdog may trip after it
       stopAll(e && e.code === 'aborted' && /hidden/.test(e.message || '') ? 'hidden' : 'device');
       const known = e && safetyCodeText(e.code, e);   // D-056 (b): chain check lost, output gate tripped (§5.6)
       store.set((s) => setIn(s, ['ui', 'banner'], { kind: 'error', text: known || `Output stopped: ${e && e.message ? e.message : 'audio error'}.`, ...(known ? { code: e.code } : {}) }));
@@ -714,6 +718,10 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     setCeilingSource: (fn) => { ceilingSource = fn; }, applyLadderLevels, ceilingLevel,
     /** Is output on `out` covered by a valid ladder? (no source configured = no ladder rule, e.g. the UI mock) */
     hasLadder: (out) => !ladderSource || !!ladderSource('identify', out),
+    /** AD (gate red): the time of the last output-gate trip (heartbeat missed), 0 if none. */
+    get lastGateTripAt() { return lastGateTripAt; },
+    /** AD: the time of the last acoustic watchdog trip, 0 if none. */
+    get lastWatchdogAt() { return lastWatchdogAt; },
     init, stopAll, start, blockReason, prepareAttestation, needsAttestation, useChainCheck, chainCheckValid, sequenceAttestation, sequenceCovers, needsChainPause, chainPause, continueChainPause, cancelChainPause, maxLevel: (outs) => { if (!get().session || !outs || !outs.length) return null; const l = channelLevels(outs); return Math.max(...outs.map((o) => l[o])); }, get stopGeneration() { return stopGen; }, beginExternal, countdown, onStop: (fn) => { stopListeners.add(fn); return () => stopListeners.delete(fn); }, setLevel, setTrim, onSessionOpened, restoreLevel, listDevices, refreshPermission, requestPermission, closeAudio, open, arm, disarm,
     /** E-70: the adapter's frame clock (display of the ramp only); null when audio is closed. */
     nowFrame: () => { try { return adapter && adapter.raw && adapter.raw.nowFrame ? adapter.raw.nowFrame() : null; } catch { return null; } },
