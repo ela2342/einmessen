@@ -84,11 +84,43 @@ class Telemetry(unittest.TestCase):
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5); c.request("OPTIONS", "/telemetry")
         r = c.getresponse(); r.read(); c.close(); self.assertEqual(r.status, 405, "no CORS preflight")
 
-    def test_file_cap(self):
+    def test_file_cap_rotates(self):
+        # BUG-080 (live 2026-12-24, twice): at the per-file cap the file is rotated to .part<N>.jsonl and appending goes on (no 507)
         serve.TELEMETRY_MAX_FILE = 600
         self.assertEqual(self.post(self.batch([{"x": "a" * 100}])), 204)
-        self.assertEqual(self.post(self.batch([{"x": "a" * 400}])), 507, "over the per-file cap")
-        self.assertEqual(len(self.lines("s1")), 1, "nothing appended once capped")
+        self.assertEqual(self.post(self.batch([{"x": "a" * 400}])), 204, "over the per-file cap → rotated, still accepted")
+        self.assertEqual(len(self.lines("s1")), 1, "the new file holds only the new batch")
+        part1 = os.path.join(serve.TELEMETRY_DIR, "telemetry-s1.part1.jsonl")
+        self.assertTrue(os.path.exists(part1), "the full file was kept as part1")
+        with open(part1, encoding="utf-8") as fh:
+            self.assertEqual([json.loads(l)["rec"]["x"][:1] for l in fh], ["a"], "part1 holds the earlier record, unchanged")
+        self.assertEqual(self.post(self.batch([{"x": "b" * 400}])), 204)
+        self.assertEqual(self.post(self.batch([{"x": "c" * 400}])), 204)
+        parts = sorted(f for f in os.listdir(serve.TELEMETRY_DIR) if f.startswith("telemetry-s1.part"))
+        self.assertEqual(parts, ["telemetry-s1.part1.jsonl", "telemetry-s1.part2.jsonl", "telemetry-s1.part3.jsonl"], parts)
+        self.assertEqual(len(self.lines("s1")), 1)
+        # another session's files are untouched, and the total cap (AD TM-2) still refuses once reached, parts included
+        old = serve.TELEMETRY_MAX_TOTAL
+        try:
+            used = sum(os.path.getsize(os.path.join(serve.TELEMETRY_DIR, f)) for f in os.listdir(serve.TELEMETRY_DIR))
+            serve.TELEMETRY_MAX_TOTAL = used + 50
+            self.assertEqual(self.post(self.batch([{"x": "d" * 400}])), 507, "rotation never bypasses the total cap")
+        finally:
+            serve.TELEMETRY_MAX_TOTAL = old
+
+    def test_rotation_skips_existing_parts_and_symlinks(self):
+        serve.TELEMETRY_MAX_FILE = 600
+        os.makedirs(serve.TELEMETRY_DIR, exist_ok=True)
+        with open(os.path.join(serve.TELEMETRY_DIR, "telemetry-s1.part1.jsonl"), "w", encoding="utf-8") as fh:
+            fh.write("keep\n")
+        os.symlink(os.path.join(self.dir, "elsewhere"), os.path.join(serve.TELEMETRY_DIR, "telemetry-s1.part2.jsonl"))
+        self.assertEqual(self.post(self.batch([{"x": "a" * 100}])), 204)
+        self.assertEqual(self.post(self.batch([{"x": "a" * 400}])), 204)
+        with open(os.path.join(serve.TELEMETRY_DIR, "telemetry-s1.part1.jsonl"), encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), "keep\n", "an existing part is never overwritten")
+        self.assertTrue(os.path.islink(os.path.join(serve.TELEMETRY_DIR, "telemetry-s1.part2.jsonl")), "a symlinked name is skipped, not followed")
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "elsewhere")), "nothing written through the symlink")
+        self.assertTrue(os.path.exists(os.path.join(serve.TELEMETRY_DIR, "telemetry-s1.part3.jsonl")), "the next free part")
 
     def test_ad_tm_items(self):
         # TM-1: a trailing newline in the session id never names a file
