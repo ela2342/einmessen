@@ -1929,3 +1929,20 @@ Critical and high defects block DoD.
 **Expected:** the second and every later channel's ramp rises like the first one's; each channel's program starts with a clean envelope.
 
 **Tests:** a loopback ladder over at least two channels where the first early-stops (the case above) and the second reaches its own stop or the top with a checked slope; a unit test of the envelope reset between programs in the chunk player; the gate's S1 run on the fixed hash.
+
+## BUG-121: The black-box speaker checks fail for a normal undescribed rig in a normal noisy room ('hf-only-unverified', sub identity) (2026-12-25)
+
+**Severity:** high (the black-box default (D-065) is what an undescribed rig gets; "it must work in a normal noisy room", D-060/D-062; found in the sim room 'living-room-noisy'; gate before the next owner build to be confirmed by the team lead)
+**Status:** open (nothing is built before the AD's OK; for 2b not before the owner's answer)
+**Found in:** the black-box checks in the ladder (BB-2 HF-only check, the sub identity check) in the sim room 'living-room-noisy'
+**Affects:** US-025 (black-box default), US-014 (room-noise robustness); D-060, D-062, D-065
+**Found by:** audio-engineer (via the AE's message; the team lead has the details)
+**Owner:** worker-engine, the AD reviews
+
+**Description:** both checks require detecting a band that the room's noise legitimately hides, so for a normal undescribed rig in a normal noisy room they fail: 'hf-only-unverified' and the sub identity check.
+
+**Fix direction (AE):**
+1. The sub identity treats an undetected band at its detection limit as an upper bound: method only.
+2. (a) A longer correlation window for the 200 to 500 Hz band: method only. (b) If needed, moving the HF-only deadline from -40 dBFS to the -35 dBFS cap with a hold: **this changes a safety condition, so the AD and an owner question come first** (not built before both).
+
+**Tests:** the black-box checks pass in 'living-room-noisy' and other normal noisy sim rooms, and still stop for a real tweeter (the sim's bare-tweeter fixture); the AD's conditions are written as tests.
