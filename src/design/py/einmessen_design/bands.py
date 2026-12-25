@@ -58,10 +58,10 @@ def _open_f6(M3, fl, thr, core, direction, floor_hz, ceil_hz):
 def _m1_on_grid(M3, fl):
     """M smoothed to 1 octave, from M3 on the log grid (power mean over ±½ oct); used when the caller has no M1."""
     P, lf = 10 ** (np.asarray(M3, dtype=float) / 10), np.log2(fl)
-    c = np.concatenate([[0.0], np.cumsum(P)])
     lo = np.searchsorted(lf, lf - 0.5, side="left")
     hi = np.searchsorted(lf, lf + 0.5, side="right")
-    return 10 * np.log10((c[hi] - c[lo]) / (hi - lo))
+    # a direct window mean: a running-sum difference cancels to 0 where P is ~170 dB below the curve's peak
+    return 10 * np.log10(np.array([P[a:b].mean() for a, b in zip(lo, hi)]))
 
 
 def f6_points(M3, fl, lo_hz, hi_hz, valid_from_hz=None, open_low=False, open_high=False, M1=None):

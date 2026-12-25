@@ -40,6 +40,9 @@ DEV_TOL_DB, TIMING_TOL_MS, SNR_MIN_DB, NULL_DB = 1.5, 0.25, 20.0, 10.0
 TIMING_BAND_FC, POLARITY_BAND_FC, REF_BAND_FC = (0.3, 0.75), (0.45, 1.0), (1.33, 3.3)
 POLARITY_MIN_RHO = 0.3                         # |ρ| below → 'polarity-inconclusive' (F-112b)
 GUIDE_HZ, ALIGN_HZ, GD_REF_HZ = (35.0, 12500.0), (500.0, 2000.0), (1000.0, 4000.0)
+# engine-spec E-96 (AE): against the predicted AVERAGE (no take at the mic's position) the live status is judged from
+# 200 Hz only (the bass varies ≈ ±10 dB between seats; below it is information only)
+AVERAGE_STATUS_FROM_HZ = 200.0
 
 
 def verify_window(params):
@@ -252,6 +255,99 @@ def _match_inputs(vm, plan, input_map):
     return out, unmatched
 
 
+def _compare_band(design, plan, feeding):
+    """F-111 comparison band: union of the feeding drivers' correction bands ∩ GUIDE_HZ."""
+    corr_bands = {d: tuple(v["correctionHz"]) for d, v in (design.get("bands") or {}).items()}
+    params = design["params"]
+    cb = [corr_bands[d] for d in feeding if d in corr_bands]
+    if not cb:
+        cb = [tuple(params["correction"]["bandsHz"].get(d) or params["correction"]["bandsHz"][plan.kind(d)])
+              for d in feeding]
+    return max(GUIDE_HZ[0], min(b[0] for b in cb)), min(GUIDE_HZ[1], max(b[1] for b in cb))
+
+
+def _static_exclusions(design, feeding, fl, grid, pred6, hw):
+    """F-111 exclusions that don't depend on the verify/live measurement: (a) the design's level.dipsHz of the feeding
+    drivers, (b) position nulls of the 1/6-oct prediction (> NULL_DB below its 1-oct running median, ± 1/12 oct; only
+    with a take, pred6 not None), (d) E-03b: below a driver's validFromHz where its filter still passes (|Hw| > −20 dB;
+    only with Hw). One implementation for compare_verify and prediction_mask."""
+    level = design.get("level") or {}
+    excl = []
+    for d in feeding:
+        for a, b in (level.get("dipsHz") or {}).get(d, []):
+            excl.append({"loHz": float(a), "hiHz": float(b), "reason": f"design-dip:{d}"})
+    if pred6 is not None:
+        lf = np.log2(fl)
+        med = np.array([np.median(pred6[(lf >= x - 0.5) & (lf <= x + 0.5)]) for x in lf])
+        null = pred6 < med - NULL_DB
+        grow = np.zeros_like(null)
+        for k in np.flatnonzero(null):
+            grow |= np.abs(lf - lf[k]) <= 1 / 12
+        excl += _bands_from_mask(grow, fl, "position-null")
+    vfrom = design.get("validFromHz") or {}
+    if hw is not None:
+        for d in feeding:
+            vf = vfrom.get(d)
+            if vf and d in hw:
+                h = db_pow(smooth(abs(hw[d]) ** 2, grid.f, fl, 1 / 3))
+                excl += _bands_from_mask((fl < vf) & (h > -20), fl, f"stimulus-hp:{d}")
+    return excl
+
+
+def prediction_mask(measurements, design, mic_cal, position_id=None, measurement_id=None, cache=None):
+    """PredictionMask (US-024 live monitor): the static half of compare_verify, computed once per design × position, so
+    live judging and Verify use identical rules (F-111). Per input and for the 'average' (what a mic hears with the
+    whole programme playing): the comparison band, the excluded bands with reasons, and the 1/6-oct predicted response
+    on FL. With a design take at position_id: that position's prediction (atMeasuredPosition true, position nulls
+    excluded); otherwise the design's predicted average (no position nulls, like compare_verify's 'average' source).
+    Low SNR is the live side's (per frame)."""
+    params, filters = design["params"], design["filters"]
+    plan = topology.resolve(params, measurements)
+    pz, notes = None, []
+    if position_id is not None:
+        pz = _prediction(measurements, params, filters, mic_cal, position_id, measurement_id, cache)
+        if pz in ("unverified", "invalid"):
+            notes.append(_note("take-" + pz))
+            pz = None
+        if pz is None:
+            notes.append(_note("average-no-take"))
+    fl = pz["grid"].fl if pz is not None else np.asarray(design["grid"]["f"], dtype=float)
+    grid = pz["grid"] if pz is not None else None
+    routed = [i for i in plan.inputs if plan.of_input[i["id"]]]
+    inputs, avg_pow, all_feeding, all_excl = {}, [], [], []
+    if pz is None:
+        pa = np.asarray(design["curves"]["predictedAverage"], dtype=float)
+    for i in routed:
+        iid = i["id"]
+        feeding = [d for d, _ in plan.of_input[iid]]
+        all_feeding += [d for d in feeding if d not in all_feeding]
+        if pz is not None and iid in pz["Z"]:
+            P = abs(pz["Z"][iid]) ** 2
+            pred6 = db_pow(smooth(P, grid.f, fl, 1 / 6))
+            avg_pow.append(10 ** (pred6 / 10))
+            excl = _static_exclusions(design, feeding, fl, grid, pred6, pz["Hw"])
+            key = pz["keys"][iid]
+        else:
+            pred6 = pa
+            excl = _static_exclusions(design, feeding, fl, grid, None, None)
+            key = "+".join(feeding) if plan.legacy else iid
+        lo, hi = _compare_band(design, plan, feeding)
+        inputs[key] = {"bandHz": [float(lo), float(hi)], "excluded": excl, "predictedDb": _f32(pred6)}
+        all_excl += [e for e in excl if e not in all_excl]
+    if pz is not None and avg_pow:
+        avg = db_pow(np.mean(avg_pow, axis=0))          # power mean over the inputs at this position (as F-87 averages)
+    else:
+        avg = pa
+    lo, hi = _compare_band(design, plan, all_feeding)
+    s_lo = lo if pz is not None else max(lo, AVERAGE_STATUS_FROM_HZ)          # E-96
+    return {"schemaVersion": 1, "designVersion": DESIGN_VERSION, "positionId": position_id,
+            "measurementId": None if pz is None else pz["m"]["id"], "atMeasuredPosition": pz is not None,
+            "grid": {"f": _f32(fl)},
+            "average": {"bandHz": [float(lo), float(hi)], "statusBandHz": [float(s_lo), float(hi)], "excluded": all_excl,
+                        "predictedDb": _f32(avg)},
+            "inputs": inputs, "notes": notes}
+
+
 def compare_verify(measurements, design, mic_cal, verify_measurement, position_id=None, measurement_id=None,
                    mic_at_position=True, cache=None, input_map=None):
     """VerifyComparison: per input deviation (1/3 oct), exclusions with reasons, pass/fail, timing and polarity."""
@@ -283,8 +379,6 @@ def compare_verify(measurements, design, mic_cal, verify_measurement, position_i
         pred3_avg = np.interp(np.log2(fl), np.log2(avg_fl), _resmooth_log(avg, avg_fl, 1 / 3))
     if not mic_at_position:
         notes.append(_note("timing-informational"))
-    level = design.get("level") or {}
-    corr_bands = {d: tuple(v["correctionHz"]) for d, v in (design.get("bands") or {}).items()}
     out, any_snr = {}, False
     matched, unmatched = _match_inputs(vm, plan, input_map)
     if unmatched:
@@ -307,35 +401,11 @@ def compare_verify(measurements, design, mic_cal, verify_measurement, position_i
         else:
             Z, pred3, pred6 = None, pred3_avg, None
         # band of the comparison: union of the feeding drivers' correction bands ∩ 35 Hz–12.5 kHz
-        cb = [corr_bands[d] for d in feeding if d in corr_bands]
-        if not cb:
-            cb = [tuple(params["correction"]["bandsHz"].get(d) or params["correction"]["bandsHz"][plan.kind(d)])
-                  for d in feeding]
-        lo = max(GUIDE_HZ[0], min(b[0] for b in cb))
-        hi = min(GUIDE_HZ[1], max(b[1] for b in cb))
+        lo, hi = _compare_band(design, plan, feeding)
         inband = (fl >= lo) & (fl <= hi)
-        # exclusions (a) design dips, (b) position nulls of the prediction, (c) low SNR of the verify measurement
-        excl = []
-        for d in feeding:
-            for a, b in (level.get("dipsHz") or {}).get(d, []):
-                excl.append({"loHz": float(a), "hiHz": float(b), "reason": f"design-dip:{d}"})
-        if pred6 is not None:
-            lf = np.log2(fl)
-            med = np.array([np.median(pred6[(lf >= x - 0.5) & (lf <= x + 0.5)]) for x in lf])
-            null = pred6 < med - NULL_DB
-            grow = np.zeros_like(null)
-            for k in np.flatnonzero(null):
-                grow |= np.abs(lf - lf[k]) <= 1 / 12
-            excl += _bands_from_mask(grow, fl, "position-null")
-        # (d) E-03b: below a driver's valid band (stimulus protection HP) its design data aren't the driver; exclude
-        # where that driver's filter still passes signal (|Hw| > −20 dB)
-        vfrom = design.get("validFromHz") or {}
-        if pz is not None:
-            for d in feeding:
-                vf = vfrom.get(d)
-                if vf and d in pz["Hw"]:
-                    hw = db_pow(smooth(abs(pz["Hw"][d]) ** 2, grid.f, fl, 1 / 3))
-                    excl += _bands_from_mask((fl < vf) & (hw > -20), fl, f"stimulus-hp:{d}")
+        # exclusions (a) design dips, (b) position nulls of the prediction, (d) stimulus HP: the static part, shared
+        # with prediction_mask (live judging, US-024); (c) low SNR of the verify measurement below
+        excl = _static_exclusions(design, feeding, fl, grid, pred6, pz["Hw"] if pz is not None else None)
         snr = spectra.snr_beta_db(ch, fl, grid.sr)
         if snr is None:
             any_snr = True

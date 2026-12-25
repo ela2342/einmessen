@@ -87,6 +87,7 @@ const SIM_OUTPUT_LABEL = 'Sim output (16 ch)';   // §19: a neutral sim output l
               predicted: null, predictedAverage: null, predictedMinusTarget: null, systemGroupDelayMedianMs: curve(1) },
     warnings: ['design-uses-unverified-take'],
     unverifiedTakes: { used: [{ measurementId: 'golden-m2', positionId: 'P2', reasons: ['single-block'] }], excluded: [] },   // D-047
+    overrides: [], inputOverrides: [],                                                                                         // D-064 (§16.3)
   });
 }
 
@@ -146,6 +147,17 @@ write('topology-example.json', EXAMPLE_TOPOLOGY);
   write('predict-result-average.json', { ...base, source: 'average', measurementId: null,
     inputs: { 'in-L': { magDb6: curve(-1), magDb3: curve(-1) } }, drivers: null, timing: null,
     notes: [{ code: 'average-no-take', text: 'No design-input take at this position: deviations below 300 Hz are expected.' }] });
+}
+
+// --- PredictionMask (US-024 live monitor, architecture §13.5; worker-design's predictionMask): the example topology's ids
+{
+  const n = 8, f = Float32Array.from({ length: n }, (_, i) => 20 * 2 ** i), curve = (v) => new Float32Array(n).fill(v);
+  const excluded = [{ loHz: 60, hiHz: 70, reason: 'design-dip:drv-3' }, { loHz: 18, hiHz: 30, reason: 'position-null' }];
+  write('prediction-mask.json', { schemaVersion: 1, designVersion: 'golden', positionId: 'P1', measurementId: 'golden-m1', atMeasuredPosition: true,
+    grid: { f },
+    average: { bandHz: [35, 12000], statusBandHz: [35, 12000], excluded, predictedDb: curve(-1) },
+    inputs: { 'in-L': { bandHz: [35, 12000], excluded, predictedDb: curve(-1) }, 'in-R': { bandHz: [35, 12000], excluded: [], predictedDb: curve(-1.2) } },
+    notes: [] });
 }
 
 // --- VerifyComparison (US-012, architecture §13.5)
