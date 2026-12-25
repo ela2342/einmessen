@@ -96,7 +96,7 @@ export function ladderAbortText(fail, nameOf = (o) => `output ${o + 1}`, { lastL
     case 'checks-stalled': {   // ux-spec v1.148 (BUG-102): the engine's checks stalled while the programme played
       const sec = /for ([\d.]+) s/.exec(String(fail.message || ''));
       const who = out === null || out === undefined ? 'the test signal' : driver;
-      text = `✕ Stopped: einmessen's safety checks stopped keeping up while ${who} played (no result for ${sec ? r1(Number(sec[1])) : '—'} s), so the sound was stopped to be safe. Nothing was saved. This usually means the computer was too busy: close other heavy programs or tabs, then repeat the step. If it happens again, keep the session file and report it to ${REPORT_TARGET}.`; break;
+      text = `✕ Stopped: einmessen's safety checks stopped keeping up while ${who} played${sec ? ` (no result for ${r1(Number(sec[1]))} s)` : ''}, so the sound was stopped to be safe. Nothing was saved. This usually means the computer was too busy: close other heavy programs or tabs, then repeat the step. If it happens again, keep the session file and report it to ${REPORT_TARGET}.`; break;
     }
     case 'watchdog-tripped':
       text = `✕ Stopped by the acoustic watchdog on ${driver}${atLevel}. Check the chain, then repeat the level ladder.`; break;
@@ -170,6 +170,11 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
   }
   const get = () => store.get();
   const setL = (fn) => store.set((s) => ({ ...s, ladder: fn(s.ladder || { phase: 'idle' }) }));
+  /** A ladder display callback threw: log it loudly (never rethrow into the engine; it keeps judging and fails closed itself). */
+  const uiCallbackFailed = (where, e) => {
+    if (typeof console !== 'undefined') console.error(`ladder ${where} display update failed`, e);
+    try { setL((l) => ({ ...l, uiError: { where, message: e && e.message ? e.message : String(e), at: Date.now() } })); } catch { /* nothing more to do */ }
+  };
 
   function info(eng, outs = null) {
     const full = planFor(eng);
@@ -193,7 +198,16 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
     try { const x = info(eng, ladderOuts(get().session?.setup)); return { steps: x.steps, totalS: x.totalS, channels: x.plan.channels.map((c) => c.out) }; } catch { return null; }
   }
 
-  async function run() {
+  // BUG-102 (team-lead): run() awaits the engine before the program starts, so a second click in that gap started a second
+  // engine ladder on the same adapter. Synchronous guard before any await: a call while one is in flight joins it.
+  let inflight = null;
+  function run() {
+    if (inflight) return inflight;
+    inflight = runOnce().finally(() => { inflight = null; });
+    return inflight;
+  }
+
+  async function runOnce() {
     const s = get().session;
     const outs = ladderOuts(s.setup);
     if (!outs.length) return { ok: false, refused: true, reason: LADDER_NONE_CHOSEN };
@@ -243,13 +257,16 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
           setL((l) => ({ ...l, micCheck: mc }));
         }),
         // E-70: the ramp between the two holds (every 0.5 s); out null = the joint step with all channels
-        onRamp: (rp) => {
+        // worker-engine (live ladder stall): a display callback must never throw into the engine's ladder loop. Every row
+        // access is null-safe (a row missing from l.rows is (re)created) and the whole update is caught and logged.
+        onRamp: (rp) => { try {
           if (ctl !== myCtl) return;
           setL((l) => {
-            const rows = { ...l.rows };
-            if (rp.out === null || rp.out === undefined) { for (const o of outs) if (rows[o].status === 'running') rows[o] = { ...rows[o], status: 'ok' }; }
+            const rows = { ...(l.rows || {}) };
+            for (const o of [...outs, ...(rp.out === null || rp.out === undefined ? [] : [rp.out])]) if (!rows[o]) rows[o] = { steps: [], status: 'pending' };
+            if (rp.out === null || rp.out === undefined) { for (const o of outs) if (rows[o] && rows[o].status === 'running') rows[o] = { ...rows[o], status: 'ok' }; }
             else {
-              for (const o of outs) if (o !== rp.out && rows[o].status === 'running') rows[o] = { ...rows[o], status: 'ok' };
+              for (const o of outs) if (o !== rp.out && rows[o] && rows[o].status === 'running') rows[o] = { ...rows[o], status: 'ok' };
               // the live mic level of the running hold (index 0 = start hold, last = top hold), kept until the engine's
               // onStep result for that hold arrives (it reports both when the driver's program ends)
               const live = [...(rows[rp.out].live || [])];
@@ -260,15 +277,16 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
             const joint = rp.out === null || rp.out === undefined ? { status: 'running', levelDbfs: rp.levelDbfs, micDbfs: rp.rmsDbfs, phase: rp.phase } : l.joint || null;
             return { ...l, rows, joint, ramp: { out: rp.out ?? null, outs: rp.outs, levelDbfs: rp.levelDbfs, micDbfs: rp.rmsDbfs, phase: rp.phase } };
           });
-        },
-        onStep: (st) => {
+        } catch (e) { uiCallbackFailed('onRamp', e); } },
+        onStep: (st) => { try {
           if (ctl !== myCtl) return;
           setL((l) => {
-            const rows = { ...l.rows, [st.out]: { ...l.rows[st.out], steps: [...(l.rows[st.out]?.steps || []), st], status: 'running' } };
-            for (const o of outs) if (o !== st.out && rows[o].status === 'running') rows[o] = { ...rows[o], status: 'ok' };
+            const r0 = (l.rows || {})[st.out] || { steps: [], status: 'pending' };
+            const rows = { ...(l.rows || {}), [st.out]: { ...r0, steps: [...(r0.steps || []), st], status: 'running' } };
+            for (const o of outs) if (o !== st.out && rows[o] && rows[o].status === 'running') rows[o] = { ...rows[o], status: 'ok' };
             return { ...l, rows, current: { out: st.out, step: rows[st.out].steps.length, levelDbfs: st.levelDbfs, micDbfs: st.rmsDbfs } };
           });
-        } });
+        } catch (e) { uiCallbackFailed('onStep', e); } } });
     } catch (e) {
       res = { ok: false, code: e && e.code ? e.code : 'error', message: e && e.message ? e.message : String(e), channel: null, levelDbfs: null };
     } finally {

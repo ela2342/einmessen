@@ -81,7 +81,7 @@ function useSplTexts() {
   return t || {};
 }
 
-function SplBlock({ live, size, notes = [] }) {
+function SplBlock({ live, size, notes = [], gainDb = null, micGainDb = null }) {
   const a = useStore((s) => s.audio);
   const [slot0, setSlot] = useState('ls');
   const [undo, setUndo] = useState(null);
@@ -99,7 +99,7 @@ function SplBlock({ live, size, notes = [] }) {
   const wNow = spl.weighting || 'A', tNow = spl.time || 'S';   // BUG-100: the visible choice
   const verified = useStore((s) => (s.micCal && s.session && s.micCal.id === s.session.setup.micCalId ? s.micCal.splVerified || null : null));
   const splTexts = useSplTexts();
-  const read = (sl) => splReading(slm, sl, { weighting: spl.weighting || 'A', verified });
+  const read = (sl) => splReading(slm, sl, { weighting: spl.weighting || 'A', verified, gainDb });
   const R = read(slot);
   const big = R.value;
   const others = slots.filter((x) => x !== slot);
@@ -134,13 +134,13 @@ function SplBlock({ live, size, notes = [] }) {
           <div class="segmented" role="group" aria-label="Time weighting">${[['S', 'Slow'], ['F', 'Fast']].map(([t, l]) => html`<button type="button" key=${t} aria-pressed=${tNow === t} data-tip="term.time-weighting" data-testid=${`spl-time-${t}`} onClick=${() => setSpl({ time: t })}>${l}</button>`)}</div>
         </div>`}
     ${R.spl ? html`<div class="spl-cal small" data-testid="spl-cal" data-state=${R.badge.state}>
-      <span class=${R.badge.state === 'verified' ? 'ok' : 'dim'} data-tip=${R.badge.tip} tabindex="0" data-testid="spl-badge">${R.badge.text}</span>
+      <span class=${R.badge.state === 'verified' ? 'ok' : 'dim'} data-tip=${R.badge.tip} data-tip-value=${R.badge.value} tabindex="0" data-testid="spl-badge">${R.badge.text}</span>
       ${open && Number.isFinite(R.dbfs) ? html`<span class="dim num" data-tip="term.dbfs-rms" tabindex="0" data-testid="spl-dbfs"> · ${num(R.dbfs, 1)} ${R.dbfsUnit}</span>` : null}
       ${R.badge.state === 'provisional' && size !== 'strip' ? html` <${Button} kind="quiet small" tip="ctl.spl-verify" testid="spl-verify-open" onClick=${() => setUi({ dialog: { kind: 'spl-verify', method: 'rew' } })}>Verify against REW…</${Button}>
         <${Button} kind="quiet small" tip="ctl.spl-verify" testid="spl-calibrate-open" onClick=${() => setUi({ dialog: { kind: 'spl-verify', method: 'calibrator' } })}>Calibrate…</${Button}>` : null}
     </div>` : null}
     ${notes.length && size !== 'strip' ? html`<div class="spl-notes small dim" data-testid="spl-cal-notes">${notes.map((n) => html`<div key=${n.code} data-code=${n.code} data-tip=${n.tip} data-tip-value=${n.value} tabindex="0">${n.text}</div>`)}</div>` : null}
-    ${slm && slm.splWarnings && slm.splWarnings.length ? html`<div class="spl-warn small warn" data-testid="spl-warnings">${splWarningLines(slm.splWarnings, splTexts).map((t) => html`<div key=${t} data-tip="term.spl-estimate" data-tip-value=${`! ${t}`} tabindex="0">! ${t}</div>`)}</div>` : null}
+    ${slm && slm.splWarnings && slm.splWarnings.length ? html`<div class="spl-warn small warn" data-testid="spl-warnings">${splWarningLines(slm.splWarnings, splTexts, { micGainDb, calGainDb: gainDb }).map((t) => html`<div key=${t} data-tip="term.spl-estimate" data-tip-value=${`! ${t}`} tabindex="0">! ${t}</div>`)}</div>` : null}
     ${menu && size !== 'strip' ? html`<div class="spl-menu small" role="group" aria-label="SPL preset">
       <div class="segmented" role="group" aria-label="Preset"><span class="dim">Preset:</span>${[[false, 'none'], [true, 'DIN 15905-5']].map(([on, l]) => html`<button type="button" aria-pressed=${din === on} data-tip="ctl.din-15905" data-testid=${on ? 'spl-preset-din' : 'spl-preset-none'} onClick=${() => setPreset(on)}>${l}</button>`)}</div>
     </div>` : null}
@@ -384,6 +384,9 @@ export function Dock() {
     try { sp = eng && typeof eng.splCalibration === 'function' ? eng.splCalibration(micCal, { input: { label: inLabel, channel: inCh } }) : null; } catch { sp = null; }
     return calNotes(micCal, sp);
   }, [micCal, eng, inLabel, inCh]);
+  // ux-spec v1.154: the cal file's gain (badge) and the mic's gain from its device label (mismatch text)
+  const calGainNow = splAxis && Number.isFinite(splAxis.gainDb) ? splAxis.gainDb : null;
+  const micGainNow = (() => { try { return eng && typeof eng.micGainFromLabel === 'function' ? eng.micGainFromLabel(inLabel) : null; } catch { return null; } })();
   const livePanels = useMemo(() => {
     const rta = live?.rta;
     const off = splAxis && rta && rta.calibrated ? splAxis.offsetCalibratedDb : 0;
@@ -462,7 +465,7 @@ export function Dock() {
       : html`<div class="lane-empty dim small">No design yet — the response (measured, predicted, target) appears here after Design.</div>`;
     return html`<section class="dock max dashboard" aria-label="Dashboard" data-testid="dashboard">
       <div class="dash-tiles">
-        <div class="dash-tile spl-tile"><${SplBlock} live=${live} size="max" notes=${calNotesNow} /><${DashCaption} id="spl" /></div>
+        <div class="dash-tile spl-tile"><${SplBlock} live=${live} size="max" notes=${calNotesNow} gainDb=${calGainNow} micGainDb=${micGainNow} /><${DashCaption} id="spl" /></div>
         <div class="dash-tile"><div class="tile-title" data-tip="ctl.mic-meter" tabindex="0">Meters</div><${MicMeter} guide=${false} />
           <${ProgrammeMeter} live=${live} /><${DashCaption} id="meters" /></div>
         <div class="dash-tile"><div class="tile-title" data-tip="term.monitor-dock" tabindex="0">Status</div><${DashCaption} id="status" /><${DashStatus} /></div>
@@ -498,7 +501,7 @@ export function Dock() {
     </section>`;
   }
   return html`<section ref=${dockRef} class=${`dock ${size}${overlay ? ' overlay' : ''}`} aria-label="Monitor dock" data-testid="dock" data-size=${size} data-overlay=${overlay ? 'true' : undefined}>
-    <${SplBlock} live=${live} size=${size} notes=${calNotesNow} />
+    <${SplBlock} live=${live} size=${size} notes=${calNotesNow} gainDb=${calGainNow} micGainDb=${micGainNow} />
     <div class="dock-pane">
       <div class="dock-head small">
         <span data-tip="term.monitor-dock" tabindex="0" class="dim">Spectrum</span>

@@ -31,3 +31,18 @@ test('ux-spec v1.151: ladder-checks-failed has its stop text with the report tar
   assert.match(t, /^✕ Stopped: einmessen's level-check analysis failed \(an internal error\), so nothing was confirmed/);
   assert.match(t, /report it to the einmessen issue tracker/);
 });
+
+test('ux-spec v1.154/1.155: provisional-gain badge names the cal gain; mic-gain-mismatch in UI words; v1.148 no bracket without seconds', async () => {
+  const { splBadge, splWarningLines } = await import('../../../src/ui/state/spl.js');
+  const b = splBadge('provisional-gain', null, { gainDb: 24 });
+  assert.equal(b.text, '≈ dB SPL (estimated: the cal file was made at 24 dB mic gain, not the standard 18 dB)');
+  assert.equal(b.state, 'provisional');
+  assert.match(b.value, /^The file states a mic gain other than the standard 18 dB\./);
+  assert.deepEqual(splWarningLines(['mic-gain-mismatch'], {}, { micGainDb: 18, calGainDb: 24 }),
+    ["! Your mic is set to 18 dB gain, but its calibration file was made at 24 dB, so the dB SPL is off by about 6 dB. Set the mic's gain to 24 dB, or load the file made for 18 dB."]);
+  assert.deepEqual(splWarningLines(['mic-gain-mismatch'], { 'mic-gain-mismatch': 'engine text' }), ['Engine text.'], 'without numbers: the engine text');
+  const L = await import('../../../src/ui/services/ladder.js');
+  const t = L.ladderAbortText({ code: 'checks-stalled', channel: 0, message: 'stopped' }, () => 'Main L').text;
+  assert.match(t, /while Main L played, so the sound was stopped/);
+  assert.doesNotMatch(t, /no result for —/);
+});
