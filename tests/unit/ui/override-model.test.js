@@ -41,18 +41,16 @@ test('dialog: single rule (raise-to has a field with its ceiling), all rules', (
   assert.equal(all.rules.length, Object.keys(OVERRIDE_RULES).length);
 });
 
-test('grant flow: cancel and a failed check change nothing; a confirmed check grants; raise-to needs a value ≤ ceiling', async () => {
+test('grant flow: cancel changes nothing; the accept button grants; raise-to needs a value ≤ ceiling', async () => {
   const reg = createStubRegistry({ now: () => 1000 });
-  let answer = null;
-  const flow = createGrantFlow({ registry: reg, authenticate: async () => answer });
-  flow.open('chain-check'); flow.cancel();
+  const flow = createGrantFlow({ registry: reg, allowAll: true });
+  flow.open('black-box-cap', { cap: -20 }); flow.cancel();
   assert.equal(reg.list().length, 0);
-  flow.open('chain-check');
-  assert.equal((await flow.confirm()).ok, false);
-  assert.equal(flow.state().error, OVERRIDE_TEXT.notConfirmed); assert.equal(reg.list().length, 0);
-  answer = { id: 'a1' };
-  assert.equal((await flow.confirm()).ok, true);
-  assert.deepEqual(reg.list(), [{ rule: 'chain-check', kind: 'disable', grantedAt: 1000 }]);
+  flow.open('black-box-cap', { cap: -20 });
+  assert.equal((await flow.confirm({ value: -15 })).ok, false, 'black-box above the active cap');
+  assert.match(flow.state().error, /up to −20 dBFS/);
+  assert.equal((await flow.confirm({ value: -25 })).ok, true);
+  assert.deepEqual(reg.list(), [{ rule: 'black-box-cap', kind: 'raise-to', value: -25, grantedAt: 1000 }]);
   flow.open('level-cap');
   assert.equal((await flow.confirm({ value: 3 })).ok, false, 'above 0 dBFS');
   assert.match(flow.state().error, /up to 0 dBFS/);
@@ -63,16 +61,31 @@ test('grant flow: cancel and a failed check change nothing; a confirmed check gr
   reg.endAll(); assert.equal(reg.all(), false); assert.equal(reg.list().length, 0);
 });
 
-test('grant flow: refused while playing, in agent sessions and without an authenticator; the stub refuses without an assertion', async () => {
+test('grant flow: refused while playing and in agent sessions; an engine refusal grants nothing', async () => {
   const reg = createStubRegistry();
   let playing = true, agent = false;
-  const flow = createGrantFlow({ registry: reg, authenticate: async () => ({ id: 'x' }), isPlaying: () => playing, isAgent: () => agent });
-  assert.deepEqual(flow.open('chain-check'), { ok: false, reason: OVERRIDE_TEXT.stopFirst });
+  const flow = createGrantFlow({ registry: reg, isPlaying: () => playing, isAgent: () => agent });
+  assert.deepEqual(flow.open('level-cap'), { ok: false, reason: OVERRIDE_TEXT.stopFirst });
   playing = false; agent = true;
-  assert.equal(flow.open('chain-check').reason, OVERRIDE_TEXT.agent);
+  assert.equal(flow.open('level-cap').reason, OVERRIDE_TEXT.agent);
   agent = false;
-  const none = createGrantFlow({ registry: createStubRegistry({ available: false }), authenticate: async () => ({}) });
-  assert.equal(none.disabledReason(), OVERRIDE_TEXT.noAuthenticator);
-  assert.throws(() => reg.grant('chain-check', { kind: 'disable' }, null), /assertion/);
-  assert.throws(() => reg.grantAll(undefined), /assertion/);
+  const refusing = createGrantFlow({ registry: { ...createStubRegistry(), grant() { throw new Error('refused'); } } });
+  refusing.open('level-cap');
+  assert.equal((await refusing.confirm({ value: -12 })).ok, false);
+  assert.equal(refusing.state().error, OVERRIDE_TEXT.notConfirmed);
+});
+
+test('§18.5 slice: only level-cap and black-box-cap open; override-all paused', async () => {
+  const { ACTIVE_RULES, ceilingOf } = await import('../../../src/ui/override/model.js');
+  assert.deepEqual([...ACTIVE_RULES], ['level-cap', 'black-box-cap']);
+  const granted = [];
+  const reg = { available: () => ({ ok: true }), list: () => [], all: () => false, on: () => () => {}, grant: (r, p) => granted.push([r, p]) };
+  const flow = createGrantFlow({ registry: reg });
+  assert.equal(flow.open('chain-check').ok, false);
+  assert.equal(flow.openAll().ok, false);
+  assert.equal(flow.open('level-cap').ok, true);
+  assert.equal((await flow.confirm({ value: -12 })).ok, true);
+  assert.deepEqual(granted, [['level-cap', { kind: 'raise-to', value: -12 }]]);
+  assert.equal(ceilingOf('black-box-cap', { cap: -12 }), -12);              // a raised level cap raises the black-box ceiling
+  assert.equal(ceilingOf('level-cap'), 0);
 });

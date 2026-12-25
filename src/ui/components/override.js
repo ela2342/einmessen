@@ -1,5 +1,5 @@
 // D-064 override UI components (ux-spec §5.7). WIP on lane/override: not mounted anywhere yet.
-// Display + the grant dialog shell only; the registry and authenticate() come from the engine later (stub until then).
+// Display + the grant dialog; the registry comes from the engine (engine-registry.js).
 import { html } from '../html.js';
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { Button } from './ui.js';
@@ -49,7 +49,7 @@ export function OverrideButton({ flow, rule, vars, onOpen }) {
     onClick=${() => { const r = flow.open(rule, vars); if (r.ok && onOpen) onOpen(); }}>${OVERRIDE_TEXT.button}</${Button}>`;
 }
 
-/** (2) grant dialog shell: Cancel has default focus; Enter never confirms; the accept button starts authenticate(). */
+/** (2) grant dialog: Cancel has default focus; Enter never confirms; the accept button grants. */
 export function GrantDialog({ flow, onClose }) {
   const st = flow.state();
   const cancelRef = useRef(null);

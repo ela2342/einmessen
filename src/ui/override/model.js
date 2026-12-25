@@ -1,9 +1,9 @@
 // D-064 safety overrides, UI model (ux-spec §5.7 v1.97+, architecture §16). WIP on lane/override: not wired into the app yet.
 // Pure: no DOM, no store. The engine registry comes later; `createStubRegistry` stands in with the same interface:
 //   list() → [{ rule, kind: 'disable'|'raise-to', value?, grantedAt }] · all() → bool · available() → { ok, reason? }
-//   grant(rule, params, assertion) · grantAll(assertion) · end(rule) · endAll() · on(cb) → off
-// The UI never grants by itself: every grant goes through the dialog and `authenticate()` (WebAuthn in the engine; the
-// stub refuses without an assertion). Overrides are refused while output plays and in agent sessions (?agent=1).
+//   grant(rule, params) · grantAll() · end(rule) · endAll() · on(cb) → off
+// The UI never grants by itself: every grant goes through the dialog and its "I understand and accept the risk" button.
+// Overrides are refused while output plays and in agent sessions (?agent=1).
 
 /** §5.7 (3) rules: name (title), does (what the rule does), allows (with the override), risk(v), kind, ceiling. */
 export const OVERRIDE_RULES = Object.freeze({
@@ -45,15 +45,26 @@ export const OVERRIDE_RULES = Object.freeze({
     risk: (v) => `This take is kept although ${v.reason ?? '{reason}'}. Its results may be wrong, and a design from it may correct problems that don't exist. It's marked “accepted with warnings” everywhere.` },
   'preview-checks': { name: 'Preview checks', does: 'Refuses previews that boost above 0 dB.', allows: 'Preview may play boosting filters or routes.', kind: 'disable',
     risk: () => 'Preview plays filters or routes that boost above 0 dB. The output can be louder than the test level and may clip.' },
-  // BUG-091 / ux-spec v1.125 (architect): the 10-minute idle disarm, overridable per session
-  'idle-disarm': { name: 'Idle switch-off', does: 'Switches sound output off after 10 minutes without use.', allows: 'Output stays armed while nobody uses the page.', kind: 'disable',
-    risk: () => 'Output stays armed while nobody is at the page. Anyone who touches a start button later, or a script, can start sound without the before-any-sound check being fresh.' },
   // ux-spec v1.128: the D-065 black-box cap (≤ −35 dBFS for outputs without a speaker description)
-  'black-box-cap': { name: 'Black-box level limit', does: 'Plays outputs without a speaker description at most −35 dBFS.', allows: 'The output may play above −35 dBFS.', kind: 'disable',
-    risk: (v) => `einmessen may play ${v.driver ?? '{driver}'} above −35 dBFS although it knows nothing about the speaker behind that output. It gets no test-signal high-pass and no power limit from einmessen, only your PA's own protection, if it has any. Still active: the level cap (−20 dBFS), the slow ramp, the level check (including its check that the output isn't a bare tweeter: it must play low frequencies too, which says nothing about how much power the speaker takes) and the mic watchdog.` },   // ux-spec v1.129
+  // architecture §18.5: raise-to, bounded by the ACTIVE level cap (vars.cap: −20, or the raised value while 'level-cap' is overridden)
+  'black-box-cap': { name: 'Black-box level limit', does: 'Plays outputs without a speaker description at most −35 dBFS.', allows: 'The output may play above −35 dBFS, up to the new limit.', kind: 'raise-to', unit: 'dBFS', ceilingFrom: 'cap',
+    risk: (v) => `einmessen may play ${v.driver ?? '{driver}'} up to ${v.value ?? '{value}'} dBFS instead of −35, although it knows nothing about the speaker behind that output. It gets no test-signal high-pass and no power limit from einmessen, only your PA's own protection, if it has any. Still active: the level cap (${v.cap ?? '{cap}'} dBFS), the slow ramp, the level check (including its check that the output isn't a bare tweeter: it must play low frequencies too, which says nothing about how much power the speaker takes) and the mic watchdog.` },
   'verify-plausibility': { name: 'Verify plausibility', does: 'Stops Verify when the response doesn\'t match the filters.', allows: 'Verify continues.', kind: 'disable',
     risk: () => 'Verify continues although the quiet check found that the response doesn\'t match the filters. The filters may not be loaded, and tweeters may get unfiltered bass.' },
 });
+
+/** architecture §18.5 freeze exception: only these two are offered now (owner: "Can I override the −35 dBFS? Or the −20?"). */
+export const ACTIVE_RULES = Object.freeze(['level-cap', 'black-box-cap']);
+export const isActiveRule = (rule) => ACTIVE_RULES.includes(rule);
+
+/** The value ceiling of a raise-to rule: fixed (level-cap: 0 dBFS) or from the context (black-box-cap: the active cap). */
+export function ceilingOf(rule, vars = {}) {
+  const r = OVERRIDE_RULES[rule];
+  if (!r || r.kind !== 'raise-to') return null;
+  if (r.ceilingFrom) return Number.isFinite(vars[r.ceilingFrom]) ? vars[r.ceilingFrom] : null;
+  return Number.isFinite(r.ceiling) ? r.ceiling : null;
+}
+const fmtDb = (v) => String(v).replace('-', '−');
 
 export const OVERRIDE_TEXT = Object.freeze({
   lasts: 'Lasts until you end it, reload the page, or change the session or device. Everything made meanwhile is marked.',
@@ -64,8 +75,6 @@ export const OVERRIDE_TEXT = Object.freeze({
   notConfirmed: "Not confirmed: the override wasn't turned on.",
   stopFirst: 'Stop first to change safety rules.',
   button: '⚠ Override… (I understand and accept the risk)',
-  setup: 'Set up override confirmation: einmessen asks your computer to register Touch ID / Windows Hello for overrides, so a person (not a script) confirms each one. It stays on this computer.',
-  noAuthenticator: "Overrides need Touch ID or Windows Hello on this computer, so a person confirms them. None is set up here, so overrides aren't available.",
   agent: "Overrides aren't available in an automated session: only a person at this computer can accept a safety risk.",   // ux-spec v1.102
   allMarked: '⚠ made with all safety blocks overridden',
 });
@@ -109,7 +118,7 @@ export function grantDialog(rule, vars = {}) {
   const r = OVERRIDE_RULES[rule];
   if (!r) return null;
   return { title: `Override: ${r.name}`, does: r.does, allows: r.allows, risk: r.risk(vars), lasts: OVERRIDE_TEXT.lasts, accept: OVERRIDE_TEXT.accept,
-    field: r.kind === 'raise-to' ? { label: 'New limit:', unit: r.unit || '', ceiling: Number.isFinite(r.ceiling) ? `up to ${String(r.ceiling).replace('-', '−')} ${r.unit}` : null } : null,
+    field: r.kind === 'raise-to' ? { label: 'New limit:', unit: r.unit || '', ceiling: Number.isFinite(ceilingOf(rule, vars)) ? `up to ${fmtDb(ceilingOf(rule, vars))} ${r.unit}` : null } : null,
     allLink: OVERRIDE_TEXT.allLink };
 }
 export function grantAllDialog(vars = {}) {
@@ -117,34 +126,32 @@ export function grantAllDialog(vars = {}) {
 }
 
 /**
- * Grant flow: open → (value for raise-to) → confirm() → authenticate(challenge) → registry.grant(…). Cancel or a failed
- * check: nothing changes, the dialog shows OVERRIDE_TEXT.notConfirmed. Refused while playing and in agent sessions.
- * deps: { registry, authenticate(rule) → Promise<assertion|null>, isPlaying() → bool, isAgent() → bool }
+ * Grant flow: open → (value for raise-to) → confirm() → registry.grant(…). Cancel or an engine refusal: nothing changes,
+ * the dialog shows OVERRIDE_TEXT.notConfirmed. Refused while playing and in agent sessions.
+ * deps: { registry, isPlaying() → bool, isAgent() → bool }
  */
-export function createGrantFlow({ registry, authenticate, isPlaying = () => false, isAgent = () => false }) {
+export function createGrantFlow({ registry, isPlaying = () => false, isAgent = () => false, allowAll = false }) {
   let st = { open: false };
-  const blocked = () => (isAgent() ? OVERRIDE_TEXT.agent : isPlaying() ? OVERRIDE_TEXT.stopFirst : (() => { const a = registry.available(); return a.ok ? null : a.reason || OVERRIDE_TEXT.noAuthenticator; })());
+  const blocked = () => (isAgent() ? OVERRIDE_TEXT.agent : isPlaying() ? OVERRIDE_TEXT.stopFirst : (() => { const a = registry.available(); return a.ok ? null : a.reason || OVERRIDE_TEXT.notConfirmed; })());
   return {
     state: () => st,
     /** why `Override…` is disabled right now, or null. */
     disabledReason: blocked,
-    open(rule, vars = {}) { const why = blocked(); if (why) return { ok: false, reason: why }; st = { open: true, rule, vars, error: null, busy: false }; return { ok: true }; },
-    openAll(vars = {}) { const why = blocked(); if (why) return { ok: false, reason: why }; st = { open: true, rule: '*', vars, error: null, busy: false }; return { ok: true }; },
+    open(rule, vars = {}) { const why = blocked(); if (why) return { ok: false, reason: why }; if (!isActiveRule(rule)) return { ok: false, reason: 'not-available' }; st = { open: true, rule, vars, error: null, busy: false }; return { ok: true }; },
+    // §18.5: 'override all' stays paused with the rest of §16 until the owner widens the slice
+    openAll(vars = {}) { const why = blocked(); if (why) return { ok: false, reason: why }; if (!allowAll) return { ok: false, reason: 'not-available' }; st = { open: true, rule: '*', vars, error: null, busy: false }; return { ok: true }; },
     cancel() { st = { open: false }; },
     async confirm({ value } = {}) {
       if (!st.open || st.busy) return { ok: false };
       const why = blocked(); if (why) { st = { ...st, error: why }; return { ok: false, reason: why }; }
       const r = OVERRIDE_RULES[st.rule];
-      if (st.rule !== '*' && r.kind === 'raise-to' && !(Number.isFinite(value) && (!Number.isFinite(r.ceiling) || value <= r.ceiling))) {
-        st = { ...st, error: `Enter a new limit${Number.isFinite(r.ceiling) ? ` up to ${String(r.ceiling).replace('-', '−')} ${r.unit}` : ''}.` }; return { ok: false };
+      const ceil = st.rule === '*' ? null : ceilingOf(st.rule, st.vars);
+      if (st.rule !== '*' && r.kind === 'raise-to' && !(Number.isFinite(value) && (!Number.isFinite(ceil) || value <= ceil))) {
+        st = { ...st, error: `Enter a new limit${Number.isFinite(ceil) ? ` up to ${fmtDb(ceil)} ${r.unit}` : ''}.` }; return { ok: false };
       }
-      st = { ...st, busy: true, error: null };
-      let assertion = null;
-      try { assertion = await authenticate(st.rule); } catch { assertion = null; }
-      if (!assertion) { st = { ...st, busy: false, error: OVERRIDE_TEXT.notConfirmed }; return { ok: false, reason: OVERRIDE_TEXT.notConfirmed }; }
       try {
-        if (st.rule === '*') registry.grantAll(assertion);
-        else registry.grant(st.rule, r.kind === 'raise-to' ? { kind: 'raise-to', value } : { kind: 'disable' }, assertion);
+        if (st.rule === '*') registry.grantAll();
+        else registry.grant(st.rule, r.kind === 'raise-to' ? { kind: 'raise-to', value } : { kind: 'disable' });
       } catch (e) { st = { ...st, busy: false, error: OVERRIDE_TEXT.notConfirmed }; return { ok: false, reason: e && e.message }; }
       st = { open: false };
       return { ok: true };
@@ -152,16 +159,15 @@ export function createGrantFlow({ registry, authenticate, isPlaying = () => fals
   };
 }
 
-/** Stub registry with the engine's planned interface (architecture §16.1). Grants need an assertion; nothing persists. */
+/** Stub registry with the engine's planned interface (architecture §16.1). Nothing persists. */
 export function createStubRegistry({ now = () => Date.now(), available = true } = {}) {
   let entries = [], all = false;
   const subs = new Set(), emit = (ev) => subs.forEach((cb) => { try { cb(ev); } catch { /* listener */ } });
-  const need = (a) => { if (!a) throw Object.assign(new Error('override needs a fresh assertion'), { code: 'override-unverified' }); };
   return {
     list: () => entries.map((e) => ({ ...e })), all: () => all,
-    available: () => (available ? { ok: true } : { ok: false, reason: OVERRIDE_TEXT.noAuthenticator }),
-    grant(rule, params, assertion) { need(assertion); if (!OVERRIDE_RULES[rule]) throw new Error(`unknown rule ${rule}`); entries = [...entries.filter((e) => e.rule !== rule), { rule, kind: params.kind, ...(params.value !== undefined ? { value: params.value } : {}), grantedAt: now() }]; emit({ type: 'override-granted', rule }); },
-    grantAll(assertion) { need(assertion); all = true; entries = []; emit({ type: 'override-granted', rule: '*' }); },
+    available: () => (available ? { ok: true } : { ok: false, reason: OVERRIDE_TEXT.notConfirmed }),
+    grant(rule, params) { if (!OVERRIDE_RULES[rule]) throw new Error(`unknown rule ${rule}`); entries = [...entries.filter((e) => e.rule !== rule), { rule, kind: params.kind, ...(params.value !== undefined ? { value: params.value } : {}), grantedAt: now() }]; emit({ type: 'override-granted', rule }); },
+    grantAll() { all = true; entries = []; emit({ type: 'override-granted', rule: '*' }); },
     end(rule) { entries = entries.filter((e) => e.rule !== rule); emit({ type: 'override-ended', rule }); },
     endAll(why = 'user') { const had = all || entries.length; all = false; entries = []; if (had) emit({ type: 'override-ended', rule: '*', why }); },
     on(cb) { subs.add(cb); return () => subs.delete(cb); },
