@@ -4,7 +4,8 @@
     python3 -I tests/live/slm_compare/rig_server.py [port] [--no-rew]      # default 8794; then open
     http://localhost:8794/tests/live/slm_compare/index.html
 
-  GET  <path>           static files from the repo root (Cache-Control: no-store), 127.0.0.1 only
+  GET  <path>           static files from the repo root (Cache-Control: no-store), 127.0.0.1 only; never local/,
+                        tests/fixtures/private/, tests/live/out/ or .git (404, AD: the owner's private files stay unserved)
   GET  /rig/rew         ONE read-only GET /spl-meter/1/levels through rew_read.py's whitelist → {ok, body, error, tMidMs,
                         rttMs}; at most one REW request per 200 ms across all clients (a faster call gets the last answer
                         again, marked cached), so REW never sees more than 5 Hz (--no-rew: {ok: false, error: 'rew-disabled'},
@@ -18,8 +19,8 @@ Limits: log ≤ 512 MiB, audio ≤ 4 GiB per session (then 507, nothing appended
 Test hooks (offline tests with a mocked REW only): EINMESSEN_RIG_REW_PORT (localhost still enforced by rew_read),
 EINMESSEN_RIG_OUT (output directory).
 """
-import functools, http.server, json, os, re, subprocess, sys, threading, time
-from urllib.parse import parse_qs, urlsplit
+import functools, http.server, json, os, posixpath, re, subprocess, sys, threading, time
+from urllib.parse import parse_qs, unquote, urlsplit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
@@ -28,6 +29,14 @@ import rew_read  # noqa: E402
 
 OUT = os.environ.get("EINMESSEN_RIG_OUT") or os.path.join(ROOT, "tests", "live", "out")
 SID = re.compile(r"^[A-Za-z0-9-]{1,64}$")
+PRIVATE_PREFIXES = ("/local/", "/tests/fixtures/private/", "/tests/live/out/", "/.git/")
+
+
+def is_private(url_path):
+    """True for a request path inside a never-served directory, after decoding and normalising (no ../ or %2e tricks)."""
+    p = posixpath.normpath("/" + unquote(url_path).lstrip("/"))
+    p = p + "/" if not p.endswith("/") else p
+    return any(p.startswith(x) for x in PRIVATE_PREFIXES) or p in ("/local/", "/.git/") or "/.git/" in p
 MAX_BODY, MAX_LOG, MAX_AUDIO = 8 << 20, 512 << 20, 4 << 30
 REW_MIN_INTERVAL_S = 0.2                                    # ≤ 5 Hz towards REW, whatever the clients do
 _lock, _rew_lock = threading.Lock(), threading.Lock()
@@ -97,6 +106,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return self._json(200, _rew_last["resp"])
         if u.path.startswith("/rig/"):
             return self._json(404, {"error": "unknown"})
+        if is_private(u.path):
+            return self._json(404, {"error": "not served"})
         return super().do_GET()
 
     def do_POST(self):

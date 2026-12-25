@@ -4,7 +4,7 @@ shipped LiveCore + cal, G on and off, as the page). No REW, no audio device, not
 
     nix develop ~/hacks/rew-api --command python3 -I tests/py/test_slm_rig.py -v
 """
-import http.server, json, os, shutil, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.request
+import http.server, json, os, shutil, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request
 
 import numpy as np
 
@@ -152,6 +152,17 @@ class RigServer(unittest.TestCase):
         self.assertEqual([(e["frame"], e["offsetSamples"], e["n"]) for e in idx], [(100, 0, 10), (110, 10, 10)])
         self.assertEqual(A.segments(idx), [(100, 0, 20)])
         self.assertEqual(A.segments(idx + [{"seq": 2, "frame": 500, "offsetSamples": 20, "n": 10}]), [(100, 0, 20), (500, 20, 10)])
+
+    def test_private_paths_are_never_served(self):
+        """AD (low): local/, tests/fixtures/private/, tests/live/out/ and .git are 404, also via ../ or %-encoding."""
+        for p in ("/local/safety-unlock.json", "/tests/fixtures/private/x.txt", "/tests/live/out/slm-1.jsonl", "/.git/config",
+                  "/tests/../local/x", "/%6cocal/x", "/tests/fixtures/%70rivate/x", "/tests/live/slm_compare/../out/x",
+                  "/local", "/sub/.git/HEAD"):
+            self.assertTrue(self.rs.is_private(urllib.parse.urlsplit(p).path), p)
+            self.assertEqual(self.req(p)[0], 404, p)
+        for p in ("/tests/live/slm_compare/index.html", "/tests/fixtures/mic/7161942.txt", "/src/engine/cal.js", "/localish.txt"):
+            self.assertFalse(self.rs.is_private(p), p)
+        self.assertEqual(self.req("/tests/live/slm_compare/index.html")[0], 200)
 
     def test_refusals(self):
         self.assertEqual(self.req("/rig/log?session=../x", b"{}")[0], 400)

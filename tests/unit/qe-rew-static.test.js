@@ -63,6 +63,12 @@ function rigToolProblems(s) {
   if (rest) p.push(`WHITELIST literal holds more than ("GET", "<path>") pairs: ${rest.slice(0, 60)}`);
   if (JSON.stringify([...pairs].sort()) !== JSON.stringify(RIG_WHITELIST)) p.push(`WHITELIST is not exactly the reviewed list: ${pairs.join(', ')}`);
   if ([...s.matchAll(/\.request\(/g)].length !== 1) p.push('not exactly one .request( call');
+  // QE hardening: the one request takes method and path from build() in the same function, so a refactor can't call
+  // .request with literals and bypass the runtime whitelist guard
+  const fn = s.match(/^def get\([^)]*\):\n([\s\S]*?)(?=^\S)/m);
+  const body = fn ? fn[1] : '';
+  const b = body.search(/^\s+method, p, headers = build\("GET", path\)$/m), r = body.search(/\.request\(method, p, headers=headers\)/);
+  if (b < 0 || r < 0 || b > r) p.push('the request does not take method/path from build() before .request(method, p, …)');
   const code = s.replace(/"""[\s\S]*?"""/g, '').replace(/#.*$/gm, '');
   const st = code.search(/^def selftest\(/m);
   const nl = st < 0 ? -1 : code.indexOf('\n', st);                                  // end of the def line
@@ -94,6 +100,8 @@ test('RE-3 exception (static): the checker catches a changed whitelist, an extra
   assert.ok(rigToolProblems(s.replace('("GET", "/audio/samplerate")', '("GET", "/audio/samplerate"), ("GET", "/measurements")')).length, 'an extra GET');
   assert.ok(rigToolProblems(s.replace('("GET", "/audio/samplerate")', '("GET", "/audio/samplerate"), *EXTRA')).length, 'a non-literal entry');
   assert.ok(rigToolProblems(s.replace('("GET", "/audio/samplerate")', '("PUT", "/audio/samplerate")')).length, 'a PUT in the whitelist');
+  assert.ok(rigToolProblems(s.replace('c.request(method, p, headers=headers)', 'c.request("GET", "/x", headers=headers)'))
+    .some((x) => /build\(\)/.test(x)), 'a request with literals instead of build()');
   assert.deepEqual(rigToolProblems(s), [], 'the real file passes');
 });
 
