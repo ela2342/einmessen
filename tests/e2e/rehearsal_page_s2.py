@@ -144,7 +144,11 @@ def main():
             elif i:
                 mv = move_mic(page, i)
                 R.check(f"P{i + 1}: the sim mic moved inside the same audio session (H-1)", mv.get("ok") is True, json.dumps(mv))
-            card, m = R.measure(page, i, attest)
+            try:
+                card, m = R.measure(page, i, attest)
+            except Exception as e:                                   # e.g. measure-start never enabled (a refused plan)
+                R.check(f"P{i + 1}: measurement ran", False, f"{type(e).__name__}: {str(e).splitlines()[0][:120]}")
+                break
             takes.append(m)
             R.check(f"P{i + 1}: take ok + verified", (m or {}).get("status") == "ok" and (m or {}).get("verification") == "verified", json.dumps(m))
         glog = page.evaluate(f"""async () => {{ const g = {R.CTX}.services.audio?.adapter?.raw?.governor; return g ? g.log.filter((e) => /attest|refused/.test(e.type)).map((e) => JSON.stringify(e).slice(0, 200)) : []; }}""")
