@@ -182,6 +182,47 @@ class ServerProcess(unittest.TestCase):
             p.terminate(); p.wait(5); p.stdout.close(); shutil.rmtree(out, ignore_errors=True)
 
 
+class NoRewBeforeStart(unittest.TestCase):
+    """AD RW-1: REW is read only while a comparison the owner started is open: nothing at import, at server start, or when
+    the page and its modules load; the page reads REW only from inside start() (after the Start click)."""
+
+    def test_server_sends_nothing_until_the_page_asks(self):
+        import socket
+        MockRew.seen = []
+        rew = serve(MockRew)
+        with socket.socket() as so:
+            so.bind(("127.0.0.1", 0)); port = so.getsockname()[1]
+        out = tempfile.mkdtemp(prefix="slm-rw1-")
+        env = dict(os.environ, EINMESSEN_RIG_OUT=out, EINMESSEN_RIG_REW_PORT=str(rew.server_address[1]))
+        p = subprocess.Popen([sys.executable, "-I", os.path.join(RIG, "rig_server.py"), str(port)], env=env,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        try:
+            self.assertIn("REW on", p.stdout.readline())
+            time.sleep(1.0)
+            for path in ("/tests/live/slm_compare/index.html", "/tests/live/slm_compare/rig.js",
+                         "/tests/live/slm_compare/rigcore.js", "/rig/version"):
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=5) as r:
+                    r.read()
+            self.assertEqual(MockRew.seen, [], "REW was contacted before the page asked")
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/rig/rew", timeout=5) as r:
+                self.assertTrue(json.loads(r.read())["ok"])
+            self.assertEqual(MockRew.seen, [("GET", "/spl-meter/1/levels")])
+        finally:
+            p.terminate(); p.wait(5); p.stdout.close(); rew.shutdown(); rew.server_close()
+            shutil.rmtree(out, ignore_errors=True)
+
+    def test_page_reads_rew_only_inside_start(self):
+        js = open(os.path.join(RIG, "rig.js"), encoding="utf-8").read()
+        a = js.index("async function start()")
+        b = js.index("\n}\n", a)
+        for m in ("/rig/rew", "/rig/rew-session"):
+            pos = [i for i in range(len(js)) if js.startswith(f"'{m}'", i)]
+            self.assertTrue(pos, m)
+            self.assertTrue(all(a < i < b for i in pos), f"{m} used outside start()")
+        self.assertIn("$('start').addEventListener('click'", js[b:])                  # start() runs only on the click
+        self.assertEqual(js[b:].count("start()"), 1)
+
+
 class Reference(unittest.TestCase):
     def test_weighting_table(self):
         """IEC 61672-1 Table 3 values, at the exact base-10 frequencies 1000·10^(n/10) the table refers to."""
@@ -274,11 +315,17 @@ class EndToEnd(unittest.TestCase):
         cal = R.parse_cal(open(CAL, encoding="latin-1").read())
         refs, _ = A.reference_series(meta, cls.x, [(cls.frame0, 0, len(cls.x))], cal, kinds="Z", variants=("iii",))
         tr, vr = refs["ref_iii_ZS"]
+        ts, sh = refs["short_iii_Z"]
+        e_cum = np.cumsum(10 ** (sh / 10)) * 10 ** (0.5 / 10)                  # REW's running energy: + 0.5 dB, 0.3 s late
+        t_rew0 = tr[0] + 0.3
         with open(out, "a") as fh:
             for tq in np.arange(tr[0] + 0.5, tr[-1], 0.2):
+                k = int(np.searchsorted(ts, tq - 0.3, side="right"))
+                leq = 10 * np.log10(e_cum[k - 1] / k)
                 fh.write(json.dumps({"kind": "rew", "wall": tq * 1000, "ok": True,
-                                     "body": {"splWeighting": "Z", "filter": "Slow", "spl": float(np.interp(tq - 0.3, tr, vr)) + 0.5,
-                                              "elapsedTime": tq * 1000}}) + "\n")
+                                     "body": {"splWeighting": "Z", "leqWeighting": "Z", "filter": "Slow",
+                                              "spl": float(np.interp(tq - 0.3, tr, vr)) + 0.5, "leq": float(leq),
+                                              "elapsedTime": float((tq - t_rew0) * 1000)}}) + "\n")
         cls.rep, cls.md = A.analyze(out, cal_text=open(CAL, encoding="latin-1").read())
 
     @classmethod
@@ -290,15 +337,26 @@ class EndToEnd(unittest.TestCase):
             self.assertTrue(os.path.exists(os.path.join(self.d, "syn" + ext)), ext)
         self.assertEqual(self.rep["rewSettingsSeen"], ["ZS"])
         self.assertEqual(self.rep["gapsInAudio"], 0)
-        for h in ("(d) Sanity", "(c) Against REW", "(a) Readout", "(b) BUG-103", "Lag behind"):
+        for h in ("(d) Sanity", "(c) Leq over identical 10 s windows", "(c, secondary)", "(a) Readout", "(b) BUG-103", "Lag behind"):
             self.assertIn(h, self.md)
 
     def test_the_mocked_rew_is_measured_correctly(self):
         """The analysis recovers what was put into the synthetic REW: −0.5 dB vs ref_iii, 0.3 s late, 5 updates/s."""
-        self.assertAlmostEqual(self.rep["vsRew"]["ZS"]["ref_iii_ZS"]["median"], -0.5, delta=0.05)
+        self.assertAlmostEqual(self.rep["vsRew"]["ZS"]["ref_iii_ZS"]["median"], -0.5, delta=0.05)     # secondary (steady)
         self.assertAlmostEqual(self.rep["lagS"]["ZS"]["rew_ZS"], 0.3, delta=0.05)
         self.assertAlmostEqual(self.rep["readout"]["rew_ZS"]["changesPerS"], 5.0, delta=0.3)
         self.assertAlmostEqual(self.rep["readout"]["rew_ZS"]["medianS"], 0.2, delta=0.01)
+
+    def test_leq_windows(self):
+        """AE (c) primary: Leq over identical 10 s windows. The synthetic REW (+0.5 dB, 0.3 s late) comes out at +0.5;
+        every source has windows; variant i vs iii shows only the clamp/band difference."""
+        lw = self.rep["leqWindows"]
+        self.assertGreaterEqual(lw["count"], 7)
+        self.assertAlmostEqual(lw["vsRew"]["Z"]["ref_iii_Z"]["median"], -0.5, delta=0.05)
+        for k in "ACZ":
+            for n in ("em_on", "em_off", "ref_i", "ref_ii", "ref_nocal"):
+                self.assertIsNotNone(lw["vsRef"][k][f"{n}_{k}"], (n, k))
+        self.assertIn("(c) Leq over identical 10 s windows", self.md)
 
     def test_decay_event_and_the_reference_rates(self):
         """The 30 dB drop at 35 s (audio time = + frame0/fs) is found; the reference itself decays at the IEC rates, with

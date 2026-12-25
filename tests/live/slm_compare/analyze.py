@@ -25,7 +25,8 @@ GRID_HZ = 50.0
 MAIN = "iii"                                            # the headline reference: full cal, no clamp, no HP
 EXPECTED_DECAY = {"S": 10 * np.log10(np.e) / 1.0, "F": 10 * np.log10(np.e) / 0.125}   # 4.34 / 34.7 dB/s
 EVENT_DROP_DB, EVENT_WITHIN_S = 15.0, 0.3              # AE (b): the reference falls ≥ 15 dB within 0.3 s
-WINDOW_S, STEADY_RANGE_DB = 10.0, 1.0                   # AE (c): 10 s windows; steady = reference range < 1 dB
+WINDOW_S = 10.0                                         # AE (c): identical, time-aligned 10 s windows
+STEADY_RANGE_DB = {"A": 1.0, "C": 2.0, "Z": 2.0}         # secondary filter, on the weighting's own Slow reference (AE)
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 
@@ -170,14 +171,37 @@ def stat(d):
     return {"n": int(len(d)), "median": float(np.median(d)), "p10": float(np.percentile(d, 10)), "p90": float(np.percentile(d, 90))}
 
 
-def windows(t, ref):
-    """Non-overlapping 10 s windows where the reference's range is < 1 dB → list of index slices."""
+def windows(t, ref, range_db):
+    """Non-overlapping 10 s windows where the reference's range is < range_db → list of index slices."""
     n = int(WINDOW_S * GRID_HZ)
     out = []
     for i in range(0, len(t) - n + 1, n):
         r = ref[i:i + n]
-        if np.all(np.isfinite(r)) and r.max() - r.min() < STEADY_RANGE_DB:
+        if np.all(np.isfinite(r)) and r.max() - r.min() < range_db:
             out.append(slice(i, i + n))
+    return out
+
+
+def energy_curve(times, leq_db, n_since_start):
+    """(t, E) with E = 10^(Leq/10)·n: the accumulated energy behind a running Leq (n = samples or ms since its start)."""
+    times, leq_db, n = (np.asarray(x, float) for x in (times, leq_db, n_since_start))
+    m = np.isfinite(times) & np.isfinite(leq_db) & np.isfinite(n) & (n > 0)
+    o = np.argsort(times[m])
+    return times[m][o], (10 ** (leq_db[m] / 10) * n[m])[o], n[m][o]
+
+
+def window_leq(curve, edges):
+    """Leq per window [edges[i], edges[i+1]) from an energy curve: ΔE/Δn between the window edges (linear in time);
+    NaN where the curve doesn't cover both edges."""
+    t, E, n = curve
+    out = np.full(len(edges) - 1, np.nan)
+    if len(t) < 2:
+        return out
+    Ei, ni = np.interp(edges, t, E), np.interp(edges, t, n)
+    cover = (edges >= t[0]) & (edges <= t[-1])
+    for i in range(len(edges) - 1):
+        if cover[i] and cover[i + 1] and ni[i + 1] > ni[i]:
+            out[i] = 10 * np.log10((Ei[i + 1] - Ei[i]) / (ni[i + 1] - ni[i]))
     return out
 
 
@@ -192,11 +216,14 @@ def analyze(jsonl, cal_text=None):
     refs, ref_leq = reference_series(meta, audio, segs, cal)
 
     em = {(g, s): ([], []) for g in ("on", "off") for s in SERIES}
+    em_run = {(g, s): ([], []) for g in ("on", "off") for s in SERIES}          # (at, running Leq) for the 10 s windows
     em_leq = {}
     for r in recs:
         if r.get("kind") == "em" and r.get("level") is not None:
             key = (r.get("g", "on"), r["s"])
             em[key][0].append(r["at"]); em[key][1].append(r["level"])
+            if r.get("leq") is not None:
+                em_run[key][0].append(r["at"]); em_run[key][1].append(r["leq"])
             em_leq[f"{key[0]}_{key[1]}"] = r.get("leq")
     tmap = clock_map(recs, fs)
     rew = [r for r in recs if r.get("kind") == "rew" and r.get("ok") and r.get("body")]
@@ -240,7 +267,7 @@ def analyze(jsonl, cal_text=None):
     rep["levelVsRefDb"], rep["lagS"], rep["leqDb"] = {}, {}, {}
     for s in SERIES:
         ref = G[f"ref_{MAIN}_{s}"]
-        W = windows(t, G[f"ref_{MAIN}_{s[0]}S"])                        # steadiness judged on the Slow reference
+        W = windows(t, G[f"ref_{MAIN}_{s[0]}S"], STEADY_RANGE_DB[s[0]])  # steadiness judged on the Slow reference
         per = lambda name: stat([np.nanmedian(G[name][w] - ref[w]) for w in W])
         rep["levelVsRefDb"][s] = {"windows": len(W), **{n: per(n) for n in srcs(s) if n != f"ref_{MAIN}_{s}"}}
         rep["lagS"][s] = {n: lag_s(ref, G[n], 1 / GRID_HZ) for n in srcs(s) if n.startswith(("em_", "rew_"))}
@@ -256,17 +283,56 @@ def analyze(jsonl, cal_text=None):
             e["series"][s] = {n: event_metrics(t, i_ev, G[n], G[f"ref_{MAIN}_{s}"], s[1]) for n in srcs(s)}
         rep["decay"]["events"].append(e)
 
-    # (c) the Z gap: steady 10 s windows vs REW (for the setting REW shows), and the 1/3-oct spectrum from 1 Hz
+    # (c) primary (AE): Leq over identical, time-aligned 10 s windows: einmessen (from its running Leq; G on/off), the
+    # reference variants (from the 20 ms energies) and REW (from its running Leq and elapsedTime), per weighting
+    edges = np.arange(np.ceil((t[0] if len(t) else 0) / WINDOW_S) * WINDOW_S, (t[-1] if len(t) else 0), WINDOW_S)
+    fs_ = float(fs)
+    lw = {}
+    first_t = (segs[0][0] / fs_) if segs else 0.0
+    for (g, s), (at, lq) in em_run.items():
+        if s[1] != "S" or not at:
+            continue                                                       # Leq doesn't depend on S/F: use the S meter
+        at = np.asarray(at, float)
+        lw[f"em_{g}_{s[0]}"] = window_leq(energy_curve(at, lq, (at - first_t) * fs_), edges)
+    for v in R.VARIANTS:
+        for k in "ACZ":
+            tt, sh = refs[f"short_{v}_{k}"]
+            if len(tt):
+                p = 10 ** (sh / 10)
+                n = np.arange(1, len(p) + 1, dtype=float)
+                lw[f"ref_{v}_{k}"] = window_leq((tt, np.cumsum(p), n), edges)
+    rew_leq = {}
+    for r, tr in zip(rew, rew_t):
+        b = r["body"]
+        if b.get("leq") is not None and b.get("elapsedTime"):
+            rew_leq.setdefault(b.get("leqWeighting") or b.get("splWeighting"), ([], [], []))
+            rew_leq[b.get("leqWeighting") or b.get("splWeighting")][0].append(tr)
+            rew_leq[b.get("leqWeighting") or b.get("splWeighting")][1].append(b["leq"])
+            rew_leq[b.get("leqWeighting") or b.get("splWeighting")][2].append(b["elapsedTime"])
+    for k, (tr, lq, el) in rew_leq.items():
+        lw[f"rew_{k}"] = window_leq(energy_curve(tr, lq, el), edges)
+    rep["leqWindows"] = {"windowS": WINDOW_S, "count": int(max(0, len(edges) - 1)), "vsRef": {}, "vsRew": {}}
+    for k in "ACZ":
+        ref = lw.get(f"ref_{MAIN}_{k}")
+        if ref is None:
+            continue
+        rep["leqWindows"]["vsRef"][k] = {n: stat(lw[n] - ref) for n in lw if n.endswith(f"_{k}") and n != f"ref_{MAIN}_{k}"}
+        if f"rew_{k}" in lw:
+            rv = lw[f"rew_{k}"]
+            rep["leqWindows"]["vsRew"][k] = {n: stat(lw[n] - rv) for n in lw if n.endswith(f"_{k}") and n != f"rew_{k}"}
+
+    # (c) secondary: instantaneous levels vs REW on steady windows (per weighting: its own Slow reference, A < 1 dB,
+    # C/Z < 2 dB), and the 1/3-oct spectrum from 1 Hz
     rep["vsRew"] = {}
     for key in rew_by:
         if key not in SERIES:
             continue
-        W = windows(t, G[f"ref_{MAIN}_{key[0]}S"])
+        W = windows(t, G[f"ref_{MAIN}_{key[0]}S"], STEADY_RANGE_DB[key[0]])
         rv = G[f"rew_{key}"]
         rep["vsRew"][key] = {"windows": len(W), **{n: stat([np.nanmedian(G[n][w] - rv[w]) for w in W])
                                                    for n in srcs(key) if n != f"rew_{key}"}}
     steady_runs = []
-    Wz = windows(t, G[f"ref_{MAIN}_ZS"]) if len(t) else []
+    Wz = windows(t, G[f"ref_{MAIN}_ZS"], STEADY_RANGE_DB["Z"]) if len(t) else []
     for w in Wz:                                                          # merge adjacent windows into runs
         if steady_runs and steady_runs[-1][1] == w.start:
             steady_runs[-1][1] = w.stop
@@ -286,7 +352,9 @@ def analyze(jsonl, cal_text=None):
         rep["spectrum"]["over"] = "steady passages" if pieces else "the whole recording (no steady passage ≥ 11 s)"
 
     # (d) sanity: A of einmessen vs REW
-    rep["sanityA"] = {k: (rep["vsRew"][k].get(f"em_on_{k}") or {}).get("median") for k in rep["vsRew"] if k[0] == "A"}
+    rep["sanityA"] = {f"{k} (instantaneous)": (rep["vsRew"][k].get(f"em_on_{k}") or {}).get("median") for k in rep["vsRew"] if k[0] == "A"}
+    if "A" in rep["leqWindows"]["vsRew"]:
+        rep["sanityA"]["Aeq (10 s windows)"] = (rep["leqWindows"]["vsRew"]["A"].get("em_on_A") or {}).get("median")
 
     with open(base + ".aligned.csv", "w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
@@ -318,7 +386,14 @@ def to_md(rep):
          f"({rep['splStatus']}). REW: {rep['rewReads']} reads ok / {rep['rewFailures']} failed, set to {', '.join(rep['rewSettingsSeen']) or '–'}.", "",
          "## (d) Sanity: LA einmessen − REW (should be within 0.1 dB)", ""]
     L += [f"- L{k}: {_f(v)} dB" for k, v in rep["sanityA"].items()] or ["- REW is not on A in this session."]
-    L += ["", "## (c) Against REW, steady 10 s windows (dB, median [p10…p90] over the windows)", ""]
+    lwr = rep["leqWindows"]
+    L += ["", f"## (c) Leq over identical 10 s windows ({lwr['count']} windows; dB, median [p10…p90])", ""]
+    for k, d in lwr["vsRew"].items():
+        L.append(f"Against REW's L{k}eq:")
+        L += [f"- {n} − REW: {_cell(v)}" for n, v in d.items()]
+    for k, d in lwr["vsRef"].items():
+        L.append(f"Against ref_iii L{k}eq: " + "; ".join(f"{n} {_cell(v)}" for n, v in d.items()))
+    L += ["", "## (c, secondary) Instantaneous levels against REW on steady 10 s windows (A < 1 dB, C/Z < 2 dB range)", ""]
     for k, d in rep["vsRew"].items():
         L.append(f"L{k} ({d['windows']} windows):")
         L += [f"- {n} − REW: {_cell(v)}" for n, v in d.items() if n != "windows"]

@@ -28,7 +28,9 @@ URL parameters: `?mic=<regex on the input's label>` (default `umik`), `&cal=<rep
 `nix develop ~/hacks/rew-api --command python3 -I tests/live/slm_compare/analyze.py tests/live/out/<session>.jsonl`
 → `<session>.aligned.csv` (all series on a 10 Hz grid), `<session>.report.{md,json}`:
 
-- the level difference per weighting/time on steady passages: einmessen − ref, REW − ref, einmessen − REW;
+- the level comparison (AE): Leq over identical, time-aligned 10 s windows for einmessen (G on/off), every reference
+  variant and REW (primary); instantaneous levels on steady windows as a secondary figure (A < 1 dB, C/Z < 2 dB range of
+  the weighting's own Slow reference);
 - reference variants (AE): (i) einmessen's band (cal shape ±12 dB, 10 Hz HP, 20 kHz LP), (ii) full cal + 10 Hz HP,
   (iii) full cal with only a 1 Hz DC block (the main reference), and no cal shape;
 - a 1/3-oct spectrum from 1 Hz with the full cal (energy below 10 Hz, 10–20 Hz and below the cal file's first point);
@@ -56,4 +58,7 @@ meta, so levels are compared rather than the SPL formula re-derived.
 | `reference.py`, `analyze.py` | the independent reference and the report |
 | `replay.mjs` | the offline einmessen replay |
 
-Tests: `tests/py/test_slm_rig.py` (offline: mocked REW, synthetic session).
+REW is read only while a comparison the owner started is open: nothing at import or server start, only after the
+page's Start click, and nothing once the tab is closed (AD RW-1).
+
+Tests: `tests/py/test_slm_rig.py` (offline and self-contained: mocked REW, synthetic session; CI job `slm-rig`).

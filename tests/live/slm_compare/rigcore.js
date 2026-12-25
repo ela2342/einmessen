@@ -32,7 +32,8 @@ export class RigCore {
   #onEmit(g, id, ev) {
     const level = g === 'on' && ev.spl ? ev.spl.levelDb : (this.offset !== null ? ev.levelDbfs + this.offset : ev.levelDbfs);
     const leq = g === 'on' && ev.spl ? ev.spl.leqDb : (this.offset !== null ? ev.leqDbfs + this.offset : ev.leqDbfs);
-    this.records.push({ kind: 'em', g, s: id, at: r3(ev.at), level: r3(level), leq: r3(leq), levelDbfs: r3(ev.levelDbfs),
+    // leq unrounded: the analysis differences the running Leq into 10 s windows (AE), which needs full precision
+    this.records.push({ kind: 'em', g, s: id, at: ev.at, level: r3(level), leq: Number.isFinite(leq) ? leq : null, levelDbfs: r3(ev.levelDbfs),
                         calShape: !!ev.calShape, dropped: ev.dropped || 0, wall: this.wall });
   }
   /** One capture chunk. wallMs: the page's clock when the chunk arrived (performance.timeOrigin + now). */

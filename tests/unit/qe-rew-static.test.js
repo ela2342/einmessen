@@ -44,6 +44,34 @@ test('RE-3 (static): nothing imports, spawns or references the tool (it is run o
   assert.deepEqual(hits, [], `references to the tool:\n  ${hits.join('\n  ')}`);
 });
 
+const RIG_WHITELIST = ['GET /audio/driver', 'GET /audio/input-cal', 'GET /audio/java/input-channel', 'GET /audio/java/input-device',
+  'GET /audio/samplerate', 'GET /spl-meter/1/configuration', 'GET /spl-meter/1/levels', 'GET /spl-meter/commands',
+  'GET /spl-meter/filters', 'GET /spl-meter/weightings'];
+
+/**
+ * The rig client's source → list of problems (empty = OK). QE conditions (2026-12-25): (1) the WHITELIST literal is compared
+ * as a whole: its content is exactly the reviewed ("GET", "<path>") pairs, nothing else, so a new endpoint is always a
+ * visible diff; (2) the write-verb exemption is limited to the body of `def selftest`, not the rest of the file;
+ * (3) exactly one .request( call.
+ */
+function rigToolProblems(s) {
+  const p = [];
+  const wl = s.match(/WHITELIST = frozenset\(\{([\s\S]*?)\}\)/);
+  if (!wl) return ['no WHITELIST = frozenset({...}) literal'];
+  const pairs = [...wl[1].matchAll(/\("([A-Za-z]+)", "([^"]+)"\)/g)].map((m) => `${m[1]} ${m[2]}`);
+  const rest = wl[1].replace(/\("([A-Za-z]+)", "([^"]+)"\)/g, '').replace(/[\s,]/g, '');
+  if (rest) p.push(`WHITELIST literal holds more than ("GET", "<path>") pairs: ${rest.slice(0, 60)}`);
+  if (JSON.stringify([...pairs].sort()) !== JSON.stringify(RIG_WHITELIST)) p.push(`WHITELIST is not exactly the reviewed list: ${pairs.join(', ')}`);
+  if ([...s.matchAll(/\.request\(/g)].length !== 1) p.push('not exactly one .request( call');
+  const code = s.replace(/"""[\s\S]*?"""/g, '').replace(/#.*$/gm, '');
+  const st = code.search(/^def selftest\(/m);
+  const nl = st < 0 ? -1 : code.indexOf('\n', st);                                  // end of the def line
+  const nxt = nl < 0 ? -1 : code.slice(nl).search(/\n\S/);                           // the next top-level line
+  const outside = st < 0 ? code : code.slice(0, st) + (nxt < 0 ? '' : code.slice(nl + nxt + 1));
+  if (/["'](PUT|POST|DELETE|PATCH)["']/.test(outside)) p.push('a write method outside the selftest');
+  return p;
+}
+
 test('RE-3 exception (static): the rig client is imported only by the rig server and its offline tests', () => {
   const hits = [];
   for (const f of FILES) {
@@ -51,19 +79,22 @@ test('RE-3 exception (static): the rig client is imported only by the rig server
     readFileSync(join(ROOT, f), 'utf8').split('\n').forEach((l, i) => { if (/\brew_read\b/.test(l)) hits.push(`${f}:${i + 1} ${l.trim().slice(0, 100)}`); });
   }
   assert.deepEqual(hits, [], `references to the rig client:\n  ${hits.join('\n  ')}`);
+  assert.match(readFileSync(join(ROOT, RIG_USER), 'utf8'), /^import rew_read\b/m, 'the rig server is its importer');
 });
 
-test('RE-3 exception (static): the rig client has a fixed whitelist of GETs, one request call and no other method', () => {
+test('RE-3 exception (static): the rig client has exactly the reviewed GET whitelist, one request call, no write method', () => {
+  assert.deepEqual(rigToolProblems(readFileSync(join(ROOT, RIG_TOOL), 'utf8')), []);
+});
+
+test('RE-3 exception (static): the checker catches a changed whitelist, an extra request and a write verb outside selftest', () => {
   const s = readFileSync(join(ROOT, RIG_TOOL), 'utf8');
-  const wl = s.match(/WHITELIST = frozenset\(\{([\s\S]*?)\}\)/);
-  assert.ok(wl, 'a WHITELIST literal');
-  const pairs = [...wl[1].matchAll(/\("([A-Z]+)", "([^"]+)"\)/g)].map((m) => `${m[1]} ${m[2]}`);
-  assert.deepEqual(pairs.sort(), ['GET /audio/driver', 'GET /audio/input-cal', 'GET /audio/java/input-channel', 'GET /audio/java/input-device',
-    'GET /audio/samplerate', 'GET /spl-meter/1/configuration', 'GET /spl-meter/1/levels', 'GET /spl-meter/commands',
-    'GET /spl-meter/filters', 'GET /spl-meter/weightings'], 'exactly the reviewed GETs');
-  assert.equal([...s.matchAll(/\.request\(/g)].length, 1, 'one request call');
-  const code = s.replace(/"""[\s\S]*?"""/g, '').replace(/#.*$/gm, '').split('def selftest')[0];
-  assert.doesNotMatch(code, /["'](PUT|POST|DELETE|PATCH)["']/, 'no other method outside the selftest');
+  const inject = (code) => s.replace(/\ndef probe\(/, `\n${code}\n\n\ndef probe(`);
+  assert.ok(rigToolProblems(inject('def put(c):\n    c.request("PUT", "/spl-meter/1/configuration")')).some((x) => /write method|request/.test(x)), 'PUT outside selftest');
+  assert.ok(rigToolProblems(inject('M = "POST"')).some((x) => /write method/.test(x)), 'a POST constant');
+  assert.ok(rigToolProblems(s.replace('("GET", "/audio/samplerate")', '("GET", "/audio/samplerate"), ("GET", "/measurements")')).length, 'an extra GET');
+  assert.ok(rigToolProblems(s.replace('("GET", "/audio/samplerate")', '("GET", "/audio/samplerate"), *EXTRA')).length, 'a non-literal entry');
+  assert.ok(rigToolProblems(s.replace('("GET", "/audio/samplerate")', '("PUT", "/audio/samplerate")')).length, 'a PUT in the whitelist');
+  assert.deepEqual(rigToolProblems(s), [], 'the real file passes');
 });
 
 test('RE-3 (static): the tool itself contains exactly one whitelisted GET and no other method', () => {
