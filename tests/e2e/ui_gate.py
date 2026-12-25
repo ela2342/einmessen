@@ -143,9 +143,16 @@ def hero(page, name):
         return None
     os.makedirs(d, exist_ok=True)
     page.set_viewport_size({"width": 1440, "height": 900})
+    # the one-time "session from before speaker descriptions became optional" notice contradicts a described session in
+    # builds before worker-ui's banner fix: dismiss it with its own OK, as the user would (team lead: show nothing misleading)
+    b = page.locator("[data-testid=banner]", has_text="before speaker descriptions became optional")
+    if b.count() and b.first.is_visible():
+        b.first.get_by_role("button", name="OK", exact=True).click(); page.wait_for_timeout(300)
     page.evaluate("() => document.activeElement && document.activeElement.blur && document.activeElement.blur()")
     page.mouse.move(1438, 450); page.wait_for_timeout(2500)            # let the live spectrum fill in
-    p = os.path.join(d, f"{name}.png"); page.screenshot(path=p)
+    crop = int(os.environ.get("E2E_HERO_CROP_BOTTOM", "0"))           # e.g. 24: hide the status bar's device label
+    p = os.path.join(d, f"{name}.png")
+    page.screenshot(path=p, clip={"x": 0, "y": 0, "width": 1440, "height": 900 - crop} if crop else None)
     print(f"INFO  hero shot: {p}")
     return p
 
