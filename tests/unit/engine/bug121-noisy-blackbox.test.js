@@ -59,6 +59,11 @@ test('v1.125 (black-box, living-room-noisy): a main on the sub output still stop
   assert.equal(r.code, 'unexpected-speaker', `${r.code} ${r.message}`);
   assert.ok(r.levelDbfs <= -45, `stopped at ${r.levelDbfs}`);
   assert.doesNotMatch(String(r.message), /Infinity/);
+  // v1.130 acceptance: a tweeter on the (black-box) sub output stops before −40 — its C(HF) rises with the output while the
+  // sub band's limit stays at the room's bass noise
+  const tw = await ladder(withRoom({ 2: { ...NOISY.channels[0], filters: tweeter } }), blackBox, [{ out: 2, kind: 'sub' }]);
+  assert.equal(tw.code, 'unexpected-speaker', `${tw.code} ${tw.message}`);
+  assert.ok(tw.levelDbfs < -40, `stopped at ${tw.levelDbfs}`);
 });
 
 // ⚑ AE question (reported): in this room (speaker → mic −46 dB) a bare tweeter never reaches Z_H ≥ 30 with M provably
