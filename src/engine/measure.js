@@ -133,7 +133,7 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
       // AD §96: the ladder handle records where it ran (runLevelLadder meta.positionId); an explicit flag still wins
       const lp = refs.ladderPositionId ?? null;
       const atLadderPosition = meta.atLadderPosition ?? (lp !== null ? meta.positionId === lp : meta.positionId == null);
-      const cc = chainChangedCheck({ recording, program, refs, prerollFrames: tl.preroll, atLadderPosition });
+      const cc = await chainChangedCheck({ recording, program, refs, prerollFrames: tl.preroll, atLadderPosition });
       m.analysis.chainCheck = cc.perOut;
       if (cc.quieter.length && !m.analysis.warnings.includes('chain-quieter-than-ladder')) m.analysis.warnings.push('chain-quieter-than-ladder');
       if (cc.louder.length) {

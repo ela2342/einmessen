@@ -53,12 +53,17 @@ export function startPositionWatch({ adapter, refs, program, playback, startFram
     try { onTrip('position-much-louder', msg); } catch { /* the trip path is the adapter's */ }
     finish();
   };
-  const checkOne = (x, filled) => {
-    if (over || filled < nextCheck) return;
-    const bEnd = nextCheck; nextCheck += C;
-    for (const o of outs) {
-      const s = st[o], ref = refs[o];
-      if (s.done || bEnd < s.CW) continue;
+  // ONE channel per main-thread task (team-lead: no task > 50 ms; a 4 s sub window alone is ≈ 45 ms, a 3-channel check in
+  // one task ≈ 100 ms — BUG-094: the sim's interim pass starved, and live it would eat into the gate's 200 ms heartbeat)
+  let outIdx = 0;
+  /** one unit of work: channel outs[outIdx] at window end nextCheck → true if something was done. */
+  const step = (x, filled) => {
+    if (over || filled < nextCheck) return false;
+    const bEnd = nextCheck, o = outs[outIdx], s = st[o], ref = refs[o];
+    outIdx++;
+    const last = outIdx >= outs.length;
+    if (last) { outIdx = 0; nextCheck += C; }
+    if (!s.done && bEnd >= s.CW) {
       const a = bEnd - s.CW, pr = bandPresence(x.subarray(a, bEnd), a, s.refAt, fs, { in: ref.bandHz }).in;
       if (pr.present && pr.peakDb >= ref.zSlope) { s.run++; s.delay = pr.lagFrames; } else s.run = 0;
       if (!s.present && s.run >= PRESENCE_CONSECUTIVE) s.present = true;
@@ -67,40 +72,44 @@ export function startPositionWatch({ adapter, refs, program, playback, startFram
       const dev = pr.present ? pr.levelDbfs - expected : null;
       onEvent({ out: Number(o), phase: atLevel ? 'level' : 'ramp', present: s.present, zDb: pr.peakDb, coherentDbfs: pr.present ? pr.levelDbfs : null, expectedDbfs: expected, deltaDb: dev });
       if (!atLevel) {                                                    // PS-1
-        if (s.present && pr.present && pr.peakDb >= ref.zSlope && dev > POSITION_STOP_DB + coherentErrDb(pr.peakDb)) return trip(o, dev, pr.peakDb, 'ramp');
-        continue;
+        if (s.present && pr.present && pr.peakDb >= ref.zSlope && dev > POSITION_STOP_DB + coherentErrDb(pr.peakDb)) { trip(o, dev, pr.peakDb, 'ramp'); return true; }
+      } else {
+        // the position check (first window fully at the run level)
+        s.done = true;
+        if (!pr.present || pr.peakDb < PRESENCE_PEAK_DB) { perOut[o] = { deltaDb: null, zDb: pr.peakDb, verdict: 'unverified' }; infos.push({ code: 'position-unverified', out: Number(o) }); }
+        else if (pr.peakDb >= ref.zSlope && dev > POSITION_STOP_DB) { trip(o, dev, pr.peakDb, 'level'); return true; }
+        else {
+          const verdict = dev > POSITION_LOUDER_DB ? 'louder' : dev < -POSITION_QUIETER_DB ? 'quieter' : 'ok';
+          perOut[o] = { deltaDb: dev, zDb: pr.peakDb, verdict };
+          if (verdict === 'louder') infos.push({ code: 'position-louder', out: Number(o), deltaDb: dev });
+          if (verdict === 'quieter') infos.push({ code: 'position-quieter', out: Number(o), deltaDb: dev });
+          if (pr.peakDb < ref.zConfirm) infos.push({ code: 'position-unverified', out: Number(o) });   // the ladder expectation stays (PC-1)
+        }
       }
-      // the position check (first window fully at the run level)
-      s.done = true;
-      if (!pr.present || pr.peakDb < PRESENCE_PEAK_DB) { perOut[o] = { deltaDb: null, zDb: pr.peakDb, verdict: 'unverified' }; infos.push({ code: 'position-unverified', out: Number(o) }); continue; }
-      if (pr.peakDb >= ref.zSlope && dev > POSITION_STOP_DB) return trip(o, dev, pr.peakDb, 'level');
-      const verdict = dev > POSITION_LOUDER_DB ? 'louder' : dev < -POSITION_QUIETER_DB ? 'quieter' : 'ok';
-      perOut[o] = { deltaDb: dev, zDb: pr.peakDb, verdict };
-      if (verdict === 'louder') infos.push({ code: 'position-louder', out: Number(o), deltaDb: dev });
-      if (verdict === 'quieter') infos.push({ code: 'position-quieter', out: Number(o), deltaDb: dev });
-      if (pr.peakDb < ref.zConfirm) infos.push({ code: 'position-unverified', out: Number(o) });   // the ladder expectation stays (PC-1)
     }
-    if (outs.every((o) => st[o].done)) {
+    if (last && outs.every((q) => st[q].done)) {
       // v1.93 PC-1 (AD): quieter positions TIGHTEN (c): the signal expectation is lowered by max(0, Y − e(Z)) — one
       // expectation covers the channel sum, so by the smallest such lowering over the channels, and only if every
       // channel was judged with Z ≥ Z_confirm (otherwise the ladder expectation stays). Tighten only; BR-2 floor stays.
-      const lows = outs.map((o) => { const r = perOut[o]; return r && r.deltaDb !== null && r.zDb >= refs[o].zConfirm ? Math.max(0, -r.deltaDb - coherentErrDb(r.zDb)) : null; });
+      const lows = outs.map((q) => { const r = perOut[q]; return r && r.deltaDb !== null && r.zDb >= refs[q].zConfirm ? Math.max(0, -r.deltaDb - coherentErrDb(r.zDb)) : null; });
       if (lows.every((v) => v !== null)) {
         const d = Math.min(...lows);
         if (d > 0) { const got = playback.lowerSignalExpectation?.(d) ?? 0; infos.push({ code: 'position-tightened', lowerDb: d, applied: got }); }
       }
       finish();
     }
+    return true;
   };
-  // ≤ one check per task (no main-thread task > 50 ms), a backlog continues in the next task
+  // one unit per task; a backlog continues in the next task (setTimeout 0), never in a synchronous loop
   const onData = (x, filled) => {
     lastX = x; lastFilled = filled;
     if (pending || over) return;
-    checkOne(x, filled);
+    step(x, filled);
     if (!over && filled >= nextCheck) { pending = true; setTimeout(() => { pending = false; onData(lastX, lastFilled); }, 0); }
   };
+  const drain = () => { if (over || !lastX) return finish(); if (step(lastX, lastFilled)) setTimeout(drain, 0); else finish(); };
   const stream = streamCapture(adapter, startFrame, nFrames, onData);
-  stream.done.then(() => { while (!over && lastX && lastFilled >= nextCheck) checkOne(lastX, lastFilled); finish(); }, () => finish());
+  stream.done.then(() => setTimeout(drain, 0), () => finish());
   return { result, cancel: finish };
 }
 
@@ -112,7 +121,10 @@ export function startPositionWatch({ adapter, refs, program, playback, startFram
  * verdict: 'ok'|'louder'|'quieter'|'unverified' } }, louder: [out], quieter: [out] }.
  * recording: the analysed recording (pre-roll, then content frame 0…); program: programFromPlan (no preamble).
  */
-export function chainChangedCheck({ recording, program, refs, prerollFrames, atLadderPosition = true, windows = 3 }) {
+const yieldTask = () => new Promise((r) => setTimeout(r, 0));
+// async: one matched-filter window per main-thread task (BUG-094: 9 windows in one task ≈ 300 ms would starve the gate's
+// 200 ms heartbeat on a live page right after the run)
+export async function chainChangedCheck({ recording, program, refs, prerollFrames, atLadderPosition = true, windows = 3 }) {
   const fs = program.sampleRate, L = program.periodSamples, n = program.playFrames, M = Math.round(MAX_LAG_S * fs), F = Math.round(FADE_S * fs);
   const perOut = {}, louder = [], quieter = [];
   for (const [oKey, ref] of Object.entries(refs)) {
@@ -126,6 +138,7 @@ export function chainChangedCheck({ recording, program, refs, prerollFrames, atL
     for (let w = 0; w < windows; w++) {
       const j0 = Math.round(first + (windows > 1 ? (last - first) * w / (windows - 1) : 0)), r0 = prerollFrames + j0;
       if (r0 + CW > recording.length) continue;
+      await yieldTask();
       const pr = bandPresence(recording.subarray(r0, r0 + CW), j0, refAt, fs, { in: ref.bandHz }).in;
       if (pr.present) res.push(pr);
     }
