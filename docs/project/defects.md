@@ -1888,7 +1888,7 @@ Critical and high defects block DoD.
 
 **Update (gate run 51831933019 on `f261833`, via team-lead):** still red on the loopback path; root cause: a frame-stamp shift in the capture worklet (worker-engine); BUG-122 (the raw code on the chip) was found in the same run.
 
-**Source filed as BUG-123:** after a short early flush the capture worklet stamps the next chunk 128 frames too early; worker-engine's assembler restamp (in engine-fix) handles it for the ladder's check streams only; the AD requires the source fix as a follow-up (BUG-123). Note: worker-engine's commits `a21d434`, `5fc5cc5` and `8fef744` (`lane/engine-fix`) and the test file `bug121-restamp.test.js` say "bug121" by mistake: they are BUG-115's fix (the misstamped chunk is held and placed at its true frames, for the check streams only). BUG-121 stays the AE's black-box defect.
+**Source filed as BUG-123:** after a short early flush the capture worklet stamps the next chunk 128 frames too early; worker-engine's assembler restamp (in engine-fix) handles it for the ladder's check streams only; the AD requires the source fix as a follow-up (BUG-123). Note: worker-engine's commits `a21d434`, `5fc5cc5` and `8fef744` (`lane/engine-fix`) say "bug121" by mistake (the test file `bug121-restamp.test.js`, too; worker-engine's `eb7cd40` renamed it to `tests/unit/engine/bug115-restamp.test.js` and fixed the comments; the history is not rewritten): they are BUG-115's fix (the misstamped chunk is held and placed at its true frames, for the check streams only). BUG-121 stays the AE's black-box defect.
 
 ## BUG-116: In the loopback S2 run, position P1 was stopped by gate-heartbeat-missed; the sim runs show main-thread tasks of 232 and 237 ms at the measurement start (BUG-095 class) (2026-12-25)
 
