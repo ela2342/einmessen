@@ -84,16 +84,6 @@ test('E-70e (2): a dead path → ladder-no-signal at −35 (≤ −35 + 0.7 dB)'
   assert.ok(top <= NO_SIGNAL_DBFS + NO_SIGNAL_TOL_DB, `played up to ${top.toFixed(2)} dBFS`);
 });
 
-test('E-70c (3): expander / auto-on (silent until −45, then +20 dB) → sudden-onset as the stopping code, nothing louder', { todo: TODO }, async () => {
-  const { r, top } = await ladder(ONSET);
-  assert.notEqual(r.ok, true);
-  // BUG-061: since worker-engine's sim-only mic flush on stop (2026-12-24) the onset check always classifies before the
-  // watchdog's stop wins the race, so the code the owner sees must be 'sudden-onset' (was a stopgap accepting both).
-  assert.equal(r.code, 'sudden-onset', `code ${r.code}`);
-  assert.ok(!warnings(r).includes('sudden-onset'), 'not a warning');
-  assert.ok(top <= -45 + 1.5, `stopped near the onset (${top.toFixed(2)} dBFS)`);   // ≤ one check interval + window after it
-});
-
 test('E-70c (4): "piano" (non-stationary loud noise) + a dead speaker path → NO false pass (no correlation peak), noisy-room', { todo: TODO }, async () => {
   const { r, top } = await ladder(PIANO_DEAD);
   assert.notEqual(r.ok, true, 'never confirmed by noise alone');

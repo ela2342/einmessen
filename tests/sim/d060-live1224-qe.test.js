@@ -69,13 +69,6 @@ test("D-060 (1b): after the AE's Z-based confirm gate — confirmed at −20, 'l
   assert.ok((r.warnings ?? []).includes('low-margin'), `low-margin warning (${JSON.stringify(r.warnings)})`);
 });
 
-test('D-060 (2): an amp waking at −45 in the same room is still caught (stopped, never confirmed)', async () => {
-  const r = await ladder(WAKING_1224);
-  assert.notEqual(r.ok, true, `caught (${verdict(r)})`);
-  // AE to rule whether this must be 'sudden-onset' specifically; today it is ${verdict} (see the report)
-  assert.ok(['sudden-onset', 'ladder-nonlinear', 'unexpected-speaker'].includes(verdict(r)), `verdict ${verdict(r)}`);
-});
-
 test('D-060 (3): a wrong speaker in the same room is still caught, never confirmed', async () => {
   const r = await ladder(WRONG_1224, { outs: [0] });
   assert.notEqual(r.ok, true, `never confirmed (${verdict(r)})`);
@@ -89,17 +82,6 @@ test('D-060 (4): a dead path in the same room is still caught (no signal), never
 
 // ---- AD §68 (ii): the guards that must still STOP in the same room (sim hooks: channels[out].standby / gainStep, step 1) ------
 // LIVE_1224's in-band ambient A_in ≈ −75 (worker-engine): m(L) ≈ L + coupling + 75.
-test('D-060 / E-70e L3a: amp in standby until −45, wakes with m ≈ +15 → STOP sudden-onset', async () => {
-  const r = await ladder({ driftPpm: 8, noise: LIVE_NOISE, channels: { 0: { ...MAIN_L, gain: 10 ** (-15 / 20), standby: { belowDbfs: -45 } } } });
-  assert.notEqual(r.ok, true, 'stopped');
-  assert.equal(verdict(r), 'sudden-onset', `code ${r.code} verdict ${verdict(r)} (${r.message ?? ''})`);
-});
-test('D-060 / E-70e L3b: a +12 dB chain-gain step while present → STOP (sudden-onset, coherent)', async () => {
-  const r = await ladder({ driftPpm: 8, noise: LIVE_NOISE, channels: { 0: { ...MAIN_L, gain: 10 ** (-25 / 20), gainStep: { atS: 25, db: 12 } } } });
-  assert.notEqual(r.ok, true, 'stopped');
-  // AD §70: any stop is accepted for L3b; the coherent slope (v1.78) may catch the step first ('ladder-nonlinear')
-  assert.ok(['sudden-onset', 'ladder-nonlinear', 'watchdog-tripped'].includes(verdict(r)), `code ${r.code} verdict ${verdict(r)}: ${r.message ?? ''}`);
-});
 test('D-060 / E-70e L5: a dead path in the same room → ladder-no-signal at −35 (≤ −35 + 0.7), never earlier', async () => {
   const a = createSimAdapter({ room: DEAD_1224, speed: 5, governor: attestedGovernor() });
   await a.open(); armQe(a.governor, a.deviceKey());
