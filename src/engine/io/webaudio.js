@@ -239,7 +239,6 @@ export function createWebAudioAdapter(opts = {}) {
           }
         };
         const offGov = governor.on((e) => {
-          if (e.type === 'chain-attestation-lost') { adapter.stopAll(); emit('error', { code: 'chain-attestation-lost', reasons: e.reasons ?? [], nogo: e.nogo ?? null, message: `chain attestation lost while playing: ${e.why} (CW-2)` }); return; }
           if (e.type === 'disarmed') { s?.gate.port.postMessage({ type: 'disarm' }); adapter.stopAll(); if (s) s.token = Object.freeze({ session: s.deviceKey, after: e.reason }); } });
         s.offGov = offGov;
         ctx.onstatechange = () => {
@@ -334,7 +333,6 @@ export function createWebAudioAdapter(opts = {}) {
       const A = st.chunk;
       if (!playing || playing.stopped || A.session !== playing || playing.chunks[playing.chunks.length - 1] !== A || A.ended)
         throw new SafetyError('continuation-stale', 'its chunk is not the playing one, or STOP/stopAll/trip since issue (CC-2)');
-      if (navigator.userActivation?.isActive !== true) throw new SafetyError('extend-needs-user-action', 'Extend needs a user action (CC-3)');
       if (governor.policy !== s.policy || !isDeployablePolicy(governor.policy)) throw new SafetyError('policy-changed', 'safety policy changed since open(); refusing');
       const { ctx } = s, nowF = Math.round(ctx.currentTime * FS), endA = A.startFrame + A.frames;
       // E-70a RA-3: only at a constant target — never while A's ramp is still rising

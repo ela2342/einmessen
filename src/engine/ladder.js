@@ -75,7 +75,6 @@ export function ladderDurationS(n, plannedTop = LADDER_TOP_DBFS, fs = 48000) {
   const step = (sumDbfs) => LADDER_AMBIENT_E70C_S + CAPTURE_LEAD_S + strictPreambleS(sumDbfs, fs, LADDER_PRE_HOLD_S) + LADDER_HOLD_S + 0.3 + LADDER_GAP_S;
   return n * step(top) + (n > 1 ? step(top + 10 * Math.log10(n)) : 0);   // RA-7: the joint step ramps from a −50 dBFS SUM
 }
-export const LADDER_MAX_AGE_MS = 30 * 60 * 1000;                       // AE v1.17
 export const LADDER_AMBIENT_FLOOR_DBFS = -110;                         // AE v1.17 (acoustic-input check)
 export const PRE_LADDER_MAX_DBFS = -50;                                 // AE v1.18: before a valid ladder, per channel
 export const PRE_LADDER_MAX_S = 2;                                      // Identify-length bursts only; level check needs a ladder
@@ -139,9 +138,22 @@ export function ladderSummary(handle) {
   if (!d || d.kind !== 'run') return null;
   const channels = {};
   for (const [out, c] of Object.entries(d.channels)) channels[out] = { kind: c.kind, trimDb: c.trimDb, stimulusHpHz: c.stimulusHpHz,
-    refLevelDbfs: c.refLevelDbfs, confirmedDbfs: c.confirmedDbfs ?? null, marginDb: c.marginDb ?? null, ambientDbfs: db10(c.ambientMs), ambientP95Dbfs: Number.isFinite(c.ambientP95Ms) ? db10(c.ambientP95Ms) : null, steps: c.steps.map((s) => ({ ...s })) };
+    refLevelDbfs: c.refLevelDbfs, confirmedDbfs: c.confirmedDbfs ?? null, marginDb: c.marginDb ?? null,
+    zDb: c.coherentZDb ?? null, zConfirmDb: c.zThresholds?.confirm ?? (c.kind === 'sub' ? SUB_Z_THRESHOLD_DB : CONFIRM_MIN_Z_DB), ambientDbfs: db10(c.ambientMs), ambientP95Dbfs: Number.isFinite(c.ambientP95Ms) ? db10(c.ambientP95Ms) : null, steps: c.steps.map((s) => ({ ...s })) };
   return { at: new Date(d.createdAtWallMs).toISOString(), sampleRate: d.sampleRate, deviceKey: d.deviceKey, positionId: d.positionId ?? null, channels,
            sets: (d.sets ?? []).map((st) => ({ outs: [...st.outs], levels: { ...st.levels }, ...(st.limitedBy ? { limitedBy: { ...st.limitedBy } } : {}) })), referenceInvalidated: structuredClone(d.referenceInvalidated ?? []) };
+}
+
+/**
+ * AE / ux-spec v1.147 §5.6 (the > 20 dB spread rule): would output `out` still be clearly detected at `levelDbfs`, i.e.
+ * Δ = confirmed − level below its confirmed level? Predicted Z = Z_confirm,measured − Δ ≥ the channel's confirm threshold
+ * (mains 25, sub 16.5). → { detectable, predictedZDb, zConfirmDb } | null (no confirmed level for that output).
+ */
+export function ladderDetectableAt(handle, out, levelDbfs) {
+  const c = ladderSummary(handle)?.channels?.[out];
+  if (!c || !Number.isFinite(c.confirmedDbfs) || !Number.isFinite(c.zDb) || !Number.isFinite(levelDbfs)) return null;
+  const predictedZDb = c.zDb - Math.max(0, c.confirmedDbfs - levelDbfs);
+  return { detectable: predictedZDb >= c.zConfirmDb, predictedZDb, zConfirmDb: c.zConfirmDb };
 }
 
 function stats(x, fs, band) {
@@ -897,11 +909,15 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
       cr.zDb = zConf;
       // (c) is waived at m ≥ +30 (an early stop at the first checks leaves no 6 dB of rise to judge; the margin itself is the
       // proof, as before v1.78) — PROPOSAL pending the AE's confirmation
-      const why0 = !cr.identityPassed ? 'its speaker type could not be checked' : !cr.slopePassed && mCoh < LOW_MARGIN_FULL_DB ? 'the level rise could not be checked even once' : zConf < (cr.zThresholds?.confirm ?? CONFIRM_MIN_Z_DB) ? `the test signal is too weak at the mic (Z ${zConf.toFixed(1)} dB < ${(cr.zThresholds?.confirm ?? CONFIRM_MIN_Z_DB).toFixed(1)})` : null;
-      if (why0) {
+      const zNeed = cr.zThresholds?.confirm ?? CONFIRM_MIN_Z_DB;
+      const gate0 = !cr.identityPassed ? 'type' : !cr.slopePassed && mCoh < LOW_MARGIN_FULL_DB ? 'rise' : zConf < zNeed ? 'detect' : null;
+      if (gate0) {
+        const why0 = gate0 === 'type' ? 'its speaker type could not be checked' : gate0 === 'rise' ? 'the level rise could not be checked even once'
+          : `the test signal is too weak at the mic (Z ${zConf.toFixed(1)} dB < ${zNeed.toFixed(1)})`;
         referenceInvalidated.push({ out: ch.out, by: 'chain-too-quiet', at: new Date().toISOString() });   // EC-3
-        cr.confirmGate = why0;
-        return fail('chain-too-quiet', `at ${topC.toFixed(1)} dBFS this speaker is only ${marginDb.toFixed(1)} dB above the room noise: raise the test level (up to ${policy.capDbfsRms} dBFS) or the amplifier gain, and repeat the level check`, ch, topC);
+        cr.confirmGate = why0; cr.confirmGateCode = gate0;              // worker-ui: a stable code ('type' | 'rise' | 'detect')
+        // AE (v1.78): the message says the real reason — the confirm gate (Z, slope, identity), never "x dB above the room"
+        return fail('chain-too-quiet', `at ${topC.toFixed(1)} dBFS this speaker could not be confirmed: ${why0}. Raise the test level (up to ${policy.capDbfsRms} dBFS) or the amplifier gain, and repeat the level check`, ch, topC);
       }
       if (mCoh < LOW_MARGIN_FULL_DB) {
         const bPlan = Math.max(1, plannedBlocks), need = Math.ceil(bPlan * Math.pow(10, (LOW_MARGIN_FULL_DB - mCoh) / 10) - 1e-9), blocks = Math.min(need, MAX_BLOCKS);
@@ -1014,7 +1030,7 @@ function checkRun(d, adapter) {
   if (d.token !== adapter.sessionToken) throw new SafetyError('ladder-stale', 'ladder ran in another audio session (reopen, device change or watchdog trip): run it again');
   if (d.deviceKey !== adapter.deviceKey() || d.sampleRate !== adapter.openInfo?.sampleRate) throw new SafetyError('ladder-stale', 'ladder ran on another device or rate');
   if (d.policy !== adapter.governor.policy) throw new SafetyError('ladder-stale', 'the safety policy changed since the ladder');
-  if (now() - d.createdAtMs > LADDER_MAX_AGE_MS) throw new SafetyError('ladder-stale', 'ladder older than 30 min: run it again');
+  // owner 2026-12-25: no time limit — a ladder stays valid until one of the change triggers above (or a trim/HP/kind change)
 }
 
 /**

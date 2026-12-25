@@ -61,13 +61,12 @@ export const MAX_TOTAL_S = 180;
 /** team-lead (GOAL): one operator attestation covers a whole sequence (ladder + measurement) for at most 10 min. */
 /** AD EF-1/KS-1: the disarm reason of the latched 'checks-stalled' stop (the adapters' trip path: `watchdog-${reason}`). */
 export const STALL_DISARM_REASON = 'watchdog-checks-stalled';
-export const SEQUENCE_ATTEST_MS = 10 * 60 * 1000;
 /**
  * AD §57 NG-3/NG-4: a NO-GO file → { codes, takenAt, ageS }: every code known to SAFETY_ERROR_CODES (CHAIN_NOGO_CODES), an
  * unknown or empty list → ['chain-nogo-unknown'] (still NO-GO); takenAt as written (ISO or null) and its age in s now.
  */
 export const CHAIN_NOGO_CODES = Object.freeze(['chain-routing-not-diagonal', 'chain-routing-unknown', 'chain-differs-from-reference', 'chain-unreadable',
-  'chain-not-stopped', 'no-reference', 'reference-not-approved', 'watch-stopped']);
+  'chain-not-stopped', 'no-reference', 'reference-not-approved']);
 export function noGoInfo(f, now = Date.now()) {
   const rs = goReasons(f), codes = rs.filter((c) => CHAIN_NOGO_CODES.includes(c));
   const t = Date.parse(f?.takenAt);
@@ -291,7 +290,6 @@ function claimedMaxLevel(program) {
   } catch { /* fall through */ }
   return -Infinity;
 }
-export const CHAIN_FOLLOW_UP_MS = 5000;                 // CW-2: re-read the GO file every ≤ 5 s while attested output plays
 export const OUTPUT_PEAK_CEILING_DBFS = -3;             // E-90/E90-1: the gate's absolute output-peak ceiling
 export const EXPECTED_PEAK_MARGIN_DB = 1;               // E90-1: per program, the checked buffer peak + 1 dB
 /** E90-1: the gate's per-program output-peak limit (linear): max |sample| of the checked buffers + 1 dB, ≤ −3 dBFS. */
@@ -379,18 +377,17 @@ export class SafetyGovernor {
   #topo = null; #topoHash = null; #minHp = null; #busy = new Set(); #feedMap = null;   // RT-1: private frozen topology + per-output minimum HP
   #strictRamp = true;                                                  // AD ST-2: ON for every arming; off only via arm(…, { strictRamp: false })
   // D-056 / AD §43–§46 chain attestation: operator GO (pushed) and the chain-check GO file (PULLED from the policy's URL)
-  #att = { operator: null, file: null, consumed: new Set(), followTimer: null, sequence: null };
-  #fetchGo; #clock; #opForPreview = null; #followMs = CHAIN_FOLLOW_UP_MS;
+  #att = { operator: null, file: null, consumed: new Set(), sequence: null };
+  #fetchGo; #clock; #opForPreview = null;
   /**
    * opts.attestationFetch(url) → Promise<object | null> (tests/sim: inject; browser default: fetch no-store of the policy
    * URL relative to the repo root), opts.clock() → ms (default Date.now; the engine's own clock for the GO file's age).
    */
-  constructor({ policy = STRICT_POLICY, attestationFetch, clock, followUpMs } = {}) {
+  constructor({ policy = STRICT_POLICY, attestationFetch, clock } = {}) {
     if (!isPolicy(policy)) throw new SafetyError('invalid-policy', 'SafetyGovernor: policy must come from safety-policy.js');
     this.#policy = policy;
     this.#clock = typeof clock === 'function' ? clock : () => Date.now();
     this.#fetchGo = typeof attestationFetch === 'function' ? attestationFetch : defaultGoFetch;
-    if (Number.isFinite(followUpMs) && followUpMs > 0) this.#followMs = Math.min(followUpMs, CHAIN_FOLLOW_UP_MS);   // tests: only shorter
     Object.freeze(this);
   }
   get policy() { return this.#policy; }
@@ -620,7 +617,7 @@ export class SafetyGovernor {
     else one(pv.out, pv.stimulusHpHz ?? null, pv.kind === 'live-tf' ? 'live TF' : 'pink');
   }
 
-  // ---- chain attestation (D-056, architecture §3.1, AD AT-1…AT-3, CW-2/CW-3) ----------------------------------------
+  // ---- chain attestation (D-056, architecture §3.1, AD AT-1…AT-3) ---------------------------------------------------
   /** The policy level above which a program needs a fresh chain attestation. */
   get attestationAboveDbfsRms() { return this.#policy.attestationAboveDbfsRms; }
   /**
@@ -633,15 +630,16 @@ export class SafetyGovernor {
     if (scope !== undefined) {
       // team-lead (GOAL, AD §85 N1/N3/N4): ONE operator attestation for a whole sequence (the ladder, then the measurement)
       // on exactly these outputs — not consumed by a start; cleared by STOP, disarm, any refusal/stop/failure, a device /
-      // topology / input change, another output set, "I changed the amplifier gain", or SEQUENCE_ATTEST_MS (10 min)
+      // topology / input change, another output set, "I changed the amplifier gain". It lasts the session (owner,
+      // 2026-12-25: no time lapse — a long live show must not lose it)
       const outs = Array.isArray(scope?.outs) ? [...new Set(scope.outs)] : null;
       if (!outs || !outs.length || !outs.every((o) => Number.isInteger(o) && this.#policy.channels.includes(o)))
         throw new SafetyError('chain-attestation-invalid', 'scope.outs must list the outputs of the sequence (policy channels)');
       if (!this.armed) throw new SafetyError('not-armed', 'a sequence attestation needs an armed session');
       const at = this.#clock();
       this.#att.operator = null;
-      this.#att.sequence = Object.freeze({ source: 'operator', at, expiresAt: at + SEQUENCE_ATTEST_MS, outs: Object.freeze(outs.sort((a, b) => a - b)), deviceKey: this.#armedKey, identity: this.#armedIdentity });
-      this.#emit({ type: 'chain-attestation', source: 'operator', at, scope: { outs: this.#att.sequence.outs, kind: 'sequence' }, expiresAt: this.#att.sequence.expiresAt });
+      this.#att.sequence = Object.freeze({ source: 'operator', at, outs: Object.freeze(outs.sort((a, b) => a - b)), deviceKey: this.#armedKey, identity: this.#armedIdentity });
+      this.#emit({ type: 'chain-attestation', source: 'operator', at, scope: { outs: this.#att.sequence.outs, kind: 'sequence' } });
       return this.#att.sequence;
     }
     this.#att.operator = Object.freeze({ source: 'operator', at: this.#clock() });
@@ -674,7 +672,7 @@ export class SafetyGovernor {
     }
     const t = Date.parse(f.takenAt), age = this.#clock() - t;
     if (!Number.isFinite(t)) return 'takenAt missing or invalid';
-    if (age > (start ? 60000 : 30000) || age < -5000) return `the chain check is ${(age / 1000).toFixed(0)} s old (≤ ${start ? 60 : 30} s)`;
+    if (age > 60000 || age < -5000) return `the chain check is ${(age / 1000).toFixed(0)} s old (≤ 60 s)`;
     const cr = this.#chainRef();
     if (!cr.sha || f.referenceSha !== cr.sha) return 'the chain check ran against another reference state (referenceSha)';
     // §3.1 FINAL: the GO's chain gain (when the harness provides it) is a CROSS-CHECK against the approved reference only:
@@ -687,8 +685,7 @@ export class SafetyGovernor {
         if (chainGainValid(ref?.[out]) && v > ref[out] + 1e-9) return `the chain gain in the GO for output ${Number(out) + 1} (${v.toFixed(2)} dB) is above the approved reference (${ref[out].toFixed(2)} dB) — NO-GO`;
       }
     }
-    if (start && f.mode !== 'full') return `a '${f.mode ?? 'unknown'}' check can't start a program (only 'full', CW-3)`;
-    if (!start && f.mode !== 'full' && f.mode !== 'light') return `mode ${f.mode ?? 'missing'}`;
+    if (f.mode !== 'full') return `a '${f.mode ?? 'unknown'}' check can't start a program (only a 'full' check)`;
     if (start && (typeof f.nonce !== 'string' || !f.nonce || this.#att.consumed.has(f.nonce))) return 'this GO was already used (nonce) or has none';
     return null;
   }
@@ -701,15 +698,12 @@ export class SafetyGovernor {
     // refusal, gain-changed) clears it and the latch
     if (this.#stallLatch && (reason === 'stop' || reason === 'disarm')) { /* kept */ }
     else this.#clearSequence(reason);
-    if (this.#att.followTimer) { clearInterval(this.#att.followTimer); this.#att.followTimer = null; }
     void reason;
   }
-  /** The sequence attestation (display: "approved for Main L · m:ss left"): { source, at, expiresAt, outs, remainingS } | null. */
+  /** The sequence attestation (display: "approved for Main L"): { source, at, outs } | null. Lasts the session. */
   get sequenceAttestation() {
     const q = this.#att.sequence; if (!q) return null;
-    const left = q.expiresAt - this.#clock();
-    if (left <= 0) { this.#clearSequence('expired'); return null; }
-    return Object.freeze({ source: q.source, at: q.at, expiresAt: q.expiresAt, outs: q.outs, remainingS: left / 1000 });
+    return Object.freeze({ source: q.source, at: q.at, outs: q.outs });
   }
   /**
    * Live 2026-12-24 (team-lead hotfix 2): does the active sequence attestation cover a program on `outs` (valid, same
@@ -719,7 +713,6 @@ export class SafetyGovernor {
   sequenceCovers(outs) {
     const q = this.#att.sequence;
     if (!q || !Array.isArray(outs) || !outs.length) return false;
-    if (this.#clock() > q.expiresAt) { this.#clearSequence('expired'); return false; }
     if (q.deviceKey !== this.#armedKey || q.identity !== this.#armedIdentity) return false;
     return outs.every((o) => q.outs.includes(o));
   }
@@ -737,18 +730,16 @@ export class SafetyGovernor {
     // the sequence attestation covers ladder steps and the measurement on ITS outputs, while valid (never preview / live TF)
     const q = this.#att.sequence;
     if (q) {
-      if (this.#clock() > q.expiresAt) this.#clearSequence('expired');
-      else if (q.deviceKey !== this.#armedKey || q.identity !== this.#armedIdentity) this.#clearSequence('device-changed');
+      if (q.deviceKey !== this.#armedKey || q.identity !== this.#armedIdentity) this.#clearSequence('device-changed');
       else if (outs && (kind === 'pink' || kind === 'pink-set' || kind === 'plan') && outs.every((o) => q.outs.includes(o))) {
         this.#att.operator = null;
-        return Object.freeze({ source: 'operator', at: q.at, scope: 'sequence', expiresAt: q.expiresAt });
+        return Object.freeze({ source: 'operator', at: q.at, scope: 'sequence' });
       } else if (outs && !outs.every((o) => q.outs.includes(o))) this.#clearSequence('other-outputs');
     }
     this.#att.operator = null;                                           // AD AT-5: whatever was claimed, a start above the level uses it up
     const f = this.#att.file;
     if (f && !this.#goFileIssue(f, { start: true })) {
       this.#att.consumed.add(f.nonce); this.#att.file = null;
-      this.#startFollowUp();
       return Object.freeze({ source: 'chain-check', at: Date.parse(f.takenAt), snapshotSha: f.snapshotSha ?? null, mode: f.mode,
                              ...(f.chainGainDbByOut && typeof f.chainGainDbByOut === 'object' ? { chainGainDbByOut: Object.freeze({ ...f.chainGainDbByOut }) } : {}) });
     }
@@ -814,23 +805,6 @@ export class SafetyGovernor {
     return best ? Object.freeze(best) : null;
   }
 
-  /** CW-2: while a chain-check-attested program plays, re-read the file every ≤ 5 s; a lost GO stops the output. */
-  #startFollowUp() {
-    if (this.#att.followTimer) clearInterval(this.#att.followTimer);
-    const busy = () => { for (const fn of this.#busy) { try { if (fn()) return true; } catch { return true; } } return false; };
-    let first = true;
-    const t = setInterval(async () => {
-      if (!first && !busy()) { clearInterval(t); if (this.#att.followTimer === t) this.#att.followTimer = null; return; }
-      first = false;
-      let f = null;
-      try { f = await this.#fetchGo(this.#chainRef().url); } catch { f = null; }
-      if (this.#att.followTimer !== t) return;                          // superseded/cleared meanwhile
-      const why = f && typeof f === 'object' ? this.#goFileIssue(f, { start: false }) : 'the GO file is missing';
-      if (why) { clearInterval(t); this.#att.followTimer = null; this.#emit({ type: 'chain-attestation-lost', why, reasons: f && typeof f === 'object' ? goReasons(f) : [], ...(f && typeof f === 'object' && f.verdict !== 'GO' ? { nogo: noGoInfo(f) } : {}) }); }
-    }, this.#followMs);
-    t.unref?.();
-    this.#att.followTimer = t;
-  }
 
   /** Called by the UI after the before-any-sound checklist; deviceKey = hash(outputId, inputId, sinkId). */
   /**

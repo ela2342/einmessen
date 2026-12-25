@@ -33,7 +33,6 @@ function pinkGen(seed, color = 'pink') {
  *         liveStream: 'real' (default: indicative mic at real-time rate on its own clock) | 'audio' (US-007: every frame,
  *           stamped on the adapter's audio clock, through the room IRs with global mic drift/insertions),
  *         liveDropAtS (live-stream gap injection, relative to livePort() creation),
- *         userActivation: () => boolean (CC-3 stand-in for navigator.userActivation.isActive; default: that, else false),
  *         programme: { levelDbfs, color, seed } (§13.2 generated programme on any input's non-mic channels),
  *         inputChannels (2: channels every sim input delivers, like Chrome on macOS) }
  */
@@ -181,7 +180,6 @@ export function createSimAdapter(opts = {}) {
       pb.stopFrame = Math.max(pb.startFrame, f); pb.finish('stopped');
     }
   }
-  const userActive = opts.userActivation ?? (() => globalThis.navigator?.userActivation?.isActive === true);
 
   /** Schedule one chunk (governor-checked program) at `start` in `chain`; returns the public Playback. */
   function schedule(checked, start, chain, prev = null, ladder = null) {
@@ -496,7 +494,6 @@ export function createSimAdapter(opts = {}) {
       if (st.used) throw new SafetyError('continuation-used', 'continuation handle already used (CC-2)');
       const A = st.pb, chain = A.chain;
       if (A !== playback || A.finished || chain.stopped || A.stopFrame !== null) throw new SafetyError('continuation-stale', 'its chunk is not the playing one, or STOP/stopAll/trip since issue (CC-2)');
-      if (!userActive()) throw new SafetyError('extend-needs-user-action', 'Extend needs a user action (CC-3)');
       const now = nowFrame(), endA = A.startFrame + A.durationFrames;
       // E-70a RA-3: only at a constant target — never while A's ramp is still rising
       if (A.checked.envelope && now < A.startFrame + A.checked.envelope.rampEndFrame) throw new SafetyError('extend-during-ramp', 'Extend only once the ramp has reached the level (E-70a RA-3)');
@@ -708,7 +705,6 @@ export function createSimAdapter(opts = {}) {
   // like the WebAudio adapter: a disarm (topology change, watchdog, checklist) stops everything and renews the session
   // token, so ladder and continuation handles of the old state are stale
   governor.on((e) => {
-    if (e.type === 'chain-attestation-lost' && open) { adapter.stopAll(); emit('error', { code: 'chain-attestation-lost', reasons: e.reasons ?? [], nogo: e.nogo ?? null, message: `chain attestation lost while playing: ${e.why} (CW-2)` }); return; }
     if (e.type === 'disarmed' && open) { adapter.stopAll(); if (!String(e.reason).startsWith('watchdog-')) token = Object.freeze({ session: 'sim', after: e.reason }); } });
   return adapter;
 }
