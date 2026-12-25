@@ -176,9 +176,12 @@ async function captureWindow(adapter, client, startFrame, nFrames, what = 'captu
   if (!Number.isInteger(startFrame) || !Number.isInteger(nFrames) || nFrames <= 0)
     throw Object.assign(new Error(`ladder ${what}: non-integer capture window (start ${startFrame}, frames ${nFrames}, rate ${adapter.openInfo?.sampleRate}); engine modules out of sync (stale cache)?`), { code: 'internal' });
   const { port1, port2 } = new MessageChannel();
-  const p = client.capture(startFrame, nFrames, port1);
+  const p = client.capture(startFrame, nFrames, port1, { tolerateRerun: true });   // BUG-115: a check window, no data kept
   const cap = adapter.capture(startFrame, nFrames, port2);
-  try { return (await p).samples; } catch (e) { cap?.end?.(); throw e; }   // CL-1: never leave the stream running
+  let r;
+  try { r = await p; } catch (e) { cap?.end?.(); throw e; }          // CL-1: never leave the stream running
+  if (r.rerunFrames > 0) { try { tEvent('ladder-rerun-dropped', { what, quanta: r.rerunFrames / 128 }); } catch { /* telemetry off */ } }
+  return r.samples;
 }
 
 const sleepVirtual = (adapter, frames) => new Promise((r) => { const end = adapter.nowFrame() + frames; const t = () => (adapter.nowFrame() >= end ? r() : setTimeout(t, 5)); t(); });
@@ -191,7 +194,7 @@ export function streamCapture(adapter, startFrame, nFrames, onData) {
   if (!Number.isInteger(startFrame) || !Number.isInteger(nFrames) || nFrames <= 0)
     throw Object.assign(new Error(`ladder stream: non-integer capture window (start ${startFrame}, frames ${nFrames})`), { code: 'internal' });
   const { port1, port2 } = new MessageChannel();
-  const asm = new CaptureAssembler(startFrame, nFrames);
+  const asm = new CaptureAssembler(startFrame, nFrames, { tolerateRerun: true });   // BUG-115: check windows only, no data kept
   let settle;
   const done = new Promise((resolve, reject) => { settle = { resolve, reject }; });
   let over = false;
@@ -208,7 +211,8 @@ export function streamCapture(adapter, startFrame, nFrames, onData) {
   port1.start?.();
   const cap = adapter.capture(startFrame, nFrames, port2);
   done.catch(() => cap?.end?.());                                      // CL-1: a cancelled/failed stream ends at the worklet too
-  return { done, cancel: () => end(settle.reject, Object.assign(new Error('capture cancelled'), { code: 'aborted' })) };
+  return { done, cancel: () => end(settle.reject, Object.assign(new Error('capture cancelled'), { code: 'aborted' })),
+           stats: () => ({ rerunFrames: asm.rerunFrames, duplicateFrames: asm.duplicateFrames }) };
 }
 
 /**
@@ -745,6 +749,7 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
       try { pb.stop(); } catch { /* stopped */ }
     });
     const [x, how] = await Promise.all([cap.done.catch((e) => e), pb.done]).finally(() => { unpace(); clearInterval(liveness); });
+    { const st = cap.stats?.(); if (st?.rerunFrames > 0) { try { tEvent('ladder-rerun-dropped', { outs: chs.map((c) => c.out), quanta: st.rerunFrames / 128 }); } catch { /* telemetry off */ } } }   // BUG-115
     if (early && !why) why = { code: 'early', lv: early.lv };          // the program ended before the held window (never expected)
     const lvNow = why?.lv ?? null;
     // our own latched 'checks-stalled' stop also arrives as a watchdog trip: it is reported as what it is

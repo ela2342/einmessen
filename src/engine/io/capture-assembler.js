@@ -15,7 +15,13 @@ export class CaptureAssembler {
    * are received and gap-checked as usual but NOT stored; the recording continues seamlessly after them, so index i is
    * adapter frame startFrame + i for frames before fromFrame and startFrame + frames + i after it.
    */
-  constructor(startFrame, nFrames, { excise = null } = {}) {
+  /*
+   * opts.tolerateRerun (BUG-115, AE): for check-only streams that keep no data (the ladder's check windows) — a WHOLE-quanta
+   * overlap ≤ DUP_MAX_FRAMES whose samples DIFFER (Chrome re-ran process() for those quanta under load; a live input can
+   * deliver another copy) keeps the first copy and drops the second (counted in rerunFrames). Measurements never set it:
+   * there such an overlap stays 'capture-gap'.
+   */
+  constructor(startFrame, nFrames, { excise = null, tolerateRerun = false } = {}) {
     if (!Number.isInteger(startFrame) || !Number.isInteger(nFrames) || nFrames <= 0) throw new Error('CaptureAssembler: integer frames');
     if (excise && !(Number.isInteger(excise.fromFrame) && Number.isInteger(excise.frames) && excise.frames >= 0 && excise.fromFrame >= startFrame && excise.fromFrame <= startFrame + nFrames))
       throw new Error('CaptureAssembler: excise { fromFrame, frames } must be integers inside the window');
@@ -28,6 +34,8 @@ export class CaptureAssembler {
     this.peak = 0;
     this.tail = null;               // the last ≤ DUP_MAX_FRAMES raw frames received { frame, data } (duplicate check)
     this.duplicateFrames = 0;       // frames dropped as an exact replay of already received quanta (live 2026-12-24)
+    this.tolerateRerun = !!tolerateRerun;
+    this.rerunFrames = 0;           // BUG-115: frames of a differing re-run dropped (tolerateRerun only)
   }
 
   get done() { return this.filled >= this.nFrames; }
@@ -42,9 +50,11 @@ export class CaptureAssembler {
     // else (a partial quantum, different samples, a longer overlap, a gap) stays 'capture-gap' (never repaired).
     if (this.nextFrame !== null && frame < this.nextFrame) {
       const k = this.nextFrame - frame;
-      if (k % QUANTUM === 0 && k <= DUP_MAX_FRAMES && this.#isReplay(frame, data, Math.min(k, data.length))) {
+      const replay = k % QUANTUM === 0 && k <= DUP_MAX_FRAMES && this.#isReplay(frame, data, Math.min(k, data.length));
+      const rerun = !replay && this.tolerateRerun && k % QUANTUM === 0 && k <= DUP_MAX_FRAMES && frame >= (this.tail?.frame ?? Infinity);
+      if (replay || rerun) {
         const dup = Math.min(k, data.length);
-        this.duplicateFrames += dup;
+        if (replay) this.duplicateFrames += dup; else this.rerunFrames += dup;
         if (dup === data.length) return;                                 // the whole chunk was a replay
         return this.push(this.nextFrame, data.subarray(k));
       }

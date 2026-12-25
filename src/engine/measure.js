@@ -7,6 +7,7 @@ import { isLadderHandle, plannedPreamble, measurementReference } from './ladder.
 import { startPositionWatch, chainChangedCheck } from './position-watch.js';
 import { COHERENT_TRIP_REASONS } from './io/gate-constants.js';
 import { timeline } from './stimulus.js';
+import { tEvent } from './telemetry-bus.js';
 import { stimulusSpectrum } from './interim.js';
 
 const WATCH_SETTLE_MS = 5000;   // the bounded wait for the position watch after the analysis
@@ -112,6 +113,8 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
       recording = res.samples;
       replayedQuanta = Math.round((res.duplicateFrames ?? 0) / 128);  // E-17a (AE v1.102): shown on the take
     } catch (e) {
+      // BUG-115: a measurement keeps every sample, so a re-delivered quantum with other samples stays a 'capture-gap' stop (counted)
+      if (e?.code === 'capture-gap' && /overlap/.test(e?.message ?? '')) { try { tEvent('measurement-overlap-stop', { message: e.message }); } catch { /* telemetry off */ } }
       abort(e?.code === 'capture-gap' || e?.code === 'capture-late' ? e.code : abortReason?.code ?? 'aborted', e?.message ?? String(e));
     }
     if (abortReason) {
