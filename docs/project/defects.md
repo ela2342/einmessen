@@ -1665,7 +1665,7 @@ Critical and high defects block DoD.
 **Found in:** the SLM time weighting (`src/engine/live/slm.js` and the E-80/SLM spec)
 **Affects:** US-010 / D-042 (the SPL meter), US-015; the owner compares the meter with REW
 **Found by:** the owner, live on :8765 (build 4ae5c87, mic only): "REW and einmessen measurements within a tenth of a dB. Differences in decay though."
-**Owner:** worker-engine (the test) and worker-ui (the display); the AE wrote the rule and the acceptance test (E-61b)
+**Owner:** worker-design (reassigned by team-lead, 2026-12-25, to unserialise worker-engine; includes E-61c, the filter hop); worker-ui only if the cause is in the on-screen value (E-61b suspect 1); the AE wrote the rule and the acceptance test (E-61b)
 
 **Description:** The SLM time weighting decays differently from REW. Likely cause, to be confirmed: Slow/Fast is not implemented as IEC 61672 exponential time weighting (tau = 1 s for Slow, 0.125 s for Fast), but as a window or block average, or with a different tau.
 
@@ -1710,7 +1710,7 @@ Critical and high defects block DoD.
 **Found in:** the SPL readout in Z weighting (engine live path, E-61/E-80; the cal-curve shape E-61a/E-61b)
 **Affects:** US-015, US-028, US-010 (the SPL meter, D-042); BUG-086 was the pre-fix state
 **Found by:** the owner, live on :8765, build 4ae5c87 (after the SPL fix): "Oh, and the Z reading is now 6dB too low."
-**Owner:** the AE (spec; it already has this as a new Z defect), then worker-engine
+**Owner:** worker-design (reassigned by team-lead, 2026-12-25; from the SLM rig's data), with the AE for the spec (E-61d)
 
 **Description:** After the E-80 fix (BUG-101, verified live on 4ae5c87) the Z reading is about 6 dB too low against REW. BUG-086's "REW reads about 4 dB above" was the pre-fix state. The weighting of the 0.1 dB agreement in the live check was not stated by the owner.
 
@@ -1762,7 +1762,7 @@ Critical and high defects block DoD.
 **Status:** open
 **Found in:** unit tier on CI (run 51792388896 on `a2bcc71`; log `/tmp/worker-live/ci-51792388896.log`)
 **Found by:** worker-live
-**Owner:** worker-engine, owner and coordinator, AFTER lane/engine-fix lands (not on the critical path). For each of the six tests worker-engine checks the file's owner: tests in its own files it fixes itself; tests in QE files (qe-*, tests/sim/*-qe) or UI files go to the QE or worker-ui with a short note. Per-test owners below are worker-live's first reading (team lead, 2026-12-25). When CI is green, worker-live switches ci.yml back to push: '**'.
+**Owner:** worker-live, owner and coordinator (reassigned from worker-engine by team-lead, 2026-12-25, to unserialise worker-engine; it is not on the critical path). For each of the six tests worker-live checks the file's owner: tests in worker-engine's files go to worker-engine with a short note; tests in QE files (qe-*, tests/sim/*-qe) or UI files go to the QE or worker-ui with a short note. Per-test owners below are worker-live's first reading (team lead, 2026-12-25). When CI is green, worker-live switches ci.yml back to push: '**'.
 
 **Description:** six tests assume more CPU or wall-clock speed than a 4-vCPU runner gives:
 - E-70e L2b 'the same burst ABOVE -25 dBFS RMS for 300 ms or more: the absolute limit (b) still stops' (worker-engine, QE)
