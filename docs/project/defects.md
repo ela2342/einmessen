@@ -1835,3 +1835,18 @@ Critical and high defects block DoD.
 **Description:** the owner never asked for this button and wants it gone. Per her rule, a rejected feature is deleted completely, not shelved: removed from the UI, the ux-spec, the glossary, and the engine-spec and code if anything exists only for it. This is a deletion, not a hiding of the button. The REW comparison itself stays a test rig (owner, 2026-12-25: "Build a rig for comparison, don't change and ship the whole app for this"); the rig is not part of the app.
 
 **Expected:** no "Verify against REW" text or control in the app; spec and glossary without it; no code only it uses. A test (or a grep check) that the text is gone. User stories that name the button get the criterion removed (the PM checks the stories once the UX confirms the scope).
+
+## BUG-114: A checks-stalled stop during the P1 measurement never reaches the UI: no result and no failure for 900 s (2026-12-25)
+
+**Severity:** high (a stop that the user cannot see; the page hangs silently during a measurement)
+**Status:** open (gate: fixed before the next owner build)
+**Found in:** the position watch's new checks-stalled stop (engine) and its path to the UI (to be diagnosed); seen on main `ce96129`
+**Affects:** US-001, US-005 (measurement flow); the stall rule E-70e (v1.114) and the position watch (E-94)
+**Found by:** quality-engineer (the UI gate on main `ce96129`; log `/tmp/qe-gate-6c3b56e.log`), via team-lead
+**Owner:** worker-engine, ahead of BUG-112; worker-ui if the missing piece turns out to be in the UI
+
+**Description:** in S1 (sim, machine load 16-19), the position watch's new 'checks-stalled' stop fired during the P1 measurement. Afterwards the page showed no result and no failure for 900 s: the stop never reached the UI. Whether the stop itself is a sim-load artefact is under investigation (the stall timer is wall-clock, 2 check intervals, about 1 s, and a loaded sim machine can delay checks); the missing report is a defect either way.
+
+**Expected:** any stop during a measurement, whatever its reason, ends with a visible state within a few seconds: a plain message naming the reason, "Nothing was saved" where true, and the controls back (a failure card, never a silent page). A stall stop in sim under load must not fire spuriously: check whether the timer counts wall-clock against a sim running slower than real time (the BUG-108 class: sim speed against wall-clock timers).
+
+**Tests:** a unit or sim test that forces a 'checks-stalled' stop during a position measurement and asserts the UI shows the stop reason and a re-enabled start button within 5 s; a rehearsal run of S1 at machine load similar to the gate's, with no spurious stall.
