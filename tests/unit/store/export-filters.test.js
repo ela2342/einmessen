@@ -120,7 +120,8 @@ test('filter export ignores DesignResult.diagnostics', async () => {
 
 test('legacy groups tops/sub keep the old file names (FIR_EA_Tops.wav); missing group → Mains/Sub', async () => {
   const { groupName } = await import('../../../src/store/export-filters.js');
-  assert.equal(groupName('tops', 'main'), 'Tops'); assert.equal(groupName('sub', 'sub'), 'Sub');
+  assert.equal(groupName('tops', 'main'), 'Tops'); assert.equal(groupName('sub', 'sub'), 'Sub');   // BUG-079: generic title-case, no list of rig names
+  assert.equal(groupName('fills', 'main'), 'Fills'); assert.equal(groupName('Delay line', 'main'), 'Delay line');
   assert.equal(groupName(undefined, 'main'), 'Mains'); assert.equal(groupName('', 'sub'), 'Sub'); assert.equal(groupName(' Fills ', 'main'), 'Fills');
   const legacy = { ...session, setup: { channels: session.setup.channels.map((c) => ({ ...c, group: c.kind === 'sub' ? 'sub' : 'tops' })) } };
   assert.deepEqual(planFiles(design({ label: 'EA' }), { session: legacy }).files.map((f) => f.name), ['FIR_EA_Tops.wav', 'FIR_EA_Sub.wav']);

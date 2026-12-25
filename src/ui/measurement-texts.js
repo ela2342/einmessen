@@ -2,7 +2,7 @@
 // contracts strings are engine descriptions with spec references; the UI never shows them (ux-spec §14 P1-3: no spec
 // references in the UI). Pure: no DOM, no store (Node-testable). Texts reviewed by the UX Specialist.
 
-import { REPORT_LINE } from './report.js';   // ux-spec §3.10 (10)
+import { REPORT_LINE, REPORT_TARGET } from './report.js';   // ux-spec §3.10 (10)
 import { num } from './format.js';
 
 const T = {
@@ -42,7 +42,33 @@ const T = {
     return `The test signal is ${x !== null ? `only ${num(x, 0)} dB` : 'less than 10 dB'} above the room noise, so the results are noisier. Raise the level or lower the room noise.`;
   },
   'block-lag-step': 'The timing jumped between blocks (possibly a slip in the last segment). Measure again.',
+  // AD §106 WS-A (ux-spec v1.130: "position check", never "level check" = the ladder)
+  'position-watch-failed': (m) => { const P = m && m.positionId ? m.positionId : 'this position';
+    return `✕ Stopped: einmessen couldn't keep watching the speakers' level at the mic during this run (an internal error), so it stopped to be safe. Nothing was saved. Measure ${P} again; if it repeats, keep the session file and report it to ${REPORT_TARGET}.`; },
+  'position-check-missing': (m) => { const P = m && m.positionId ? m.positionId : 'this position';   // ux-spec v1.132
+    const outs = (m && m.analysis && Array.isArray(m.analysis.positionCheckMissing)) ? m.analysis.positionCheckMissing : [];
+    const names = outs.map((o) => { const c = ((m && m.channels) || []).find((x) => x.out === o); return (c && (c.name || c.role)) || `output ${o + 1}`; });
+    const who = names.length ? `${names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0]} at ${P}` : P;
+    return `! The position check for ${who} couldn't be completed (it compares the speaker's level here with the level check; often because the computer was busy right after the run), so this take is unverified and left out of designs unless you use it anyway. Measure ${P} again if you can.`; },
+  // E-94 (ux-spec v1.104/v1.116): position and chain checks, per driver from analysis.positionCheck / chainCheck
+  'position-much-louder': (m) => positionLine('position-much-louder', m, 'positionCheck', (c) => c.verdict === 'much-louder'),
+  'chain-changed-since-ladder': (m) => positionLine('chain-changed-since-ladder', m, 'chainCheck', (c) => Number.isFinite(c.deltaDb) && Number.isFinite(c.toleranceDb) && c.deltaDb > c.toleranceDb),
+  'position-louder': (m) => positionLine('position-louder', m, 'positionCheck', (c) => c.verdict === 'louder'),
+  'position-quieter': (m) => positionLine('position-quieter', m, 'positionCheck', (c) => c.verdict === 'quieter'),
+  'position-unverified': (m) => positionLine('position-unverified', m, 'positionCheck', (c) => c.verdict === 'unverified'),
+  'chain-quieter-than-ladder': (m) => positionLine('chain-quieter-than-ladder', m, 'chainCheck', (c) => Number.isFinite(c.deltaDb) && Number.isFinite(c.toleranceDb) && c.deltaDb < -c.toleranceDb),
 };
+
+/** The drivers a check flags (names from the take's channels), as one line per code; a generic line without details. */
+function positionLine(code, m, key, pick) {
+  const per = m && m.analysis && m.analysis[key] ? m.analysis[key] : {};
+  const chans = (m && m.channels) || [];
+  const hits = Object.entries(per).filter(([, c]) => c && pick(c));
+  const nameOf = (o) => { const c = chans.find((x) => x.out === Number(o)); return (c && (c.name || c.role)) || `output ${Number(o) + 1}`; };
+  const pos = m && m.positionId ? m.positionId : null;
+  if (!hits.length) return positionCheckText(code, { pos });
+  return hits.map(([o, c]) => positionCheckText(code, { pos, driver: nameOf(o), x: c.deltaDb, tol: c.toleranceDb, atLadderPosition: m.meta ? m.meta.atLadderPosition : undefined })).join(' ');
+}
 
 /** Short labels for the warning chips on the result card. */
 const SHORT = {
@@ -50,6 +76,9 @@ const SHORT = {
   'drift-residual-high': 'drift residual', 'slip-detection-unreliable': 'unverified', 'arrival-ambiguous': 'arrival ambiguous',
   'arrival-outside-window': 'arrival outside window', 'decay-longer-than-window': 'long decay', 'noise-from-ambient': 'noise from pre-roll',
   'noise-from-spare-row': 'noise from spare row', 'block-lag-step': 'timing jump',
+  'position-watch-failed': 'position watch failed', 'position-check-missing': 'position not checked',
+  'position-much-louder': 'position much louder', 'chain-changed-since-ladder': 'chain turned up', 'position-louder': 'position louder', 'position-quieter': 'position quieter',
+  'position-unverified': 'position not compared', 'chain-quieter-than-ladder': 'chain quieter',
   'capture-late': 'recording started late', 'capture-gap': 'audio dropout',
 };
 
@@ -115,6 +144,7 @@ export function positionCheckText(code, v = {}) {
     default: return null;
   }
 }
+
 /** Joint step (ladder): joint-nonlinear abort and the mic-headroom info (ux-spec v1.105). */
 export const jointNonlinearText = (driver, x) => `✕ Stopped: ${driver || 'a speaker'} didn't get louder as expected when all speakers played together (${Number.isFinite(x) ? num(Math.abs(x), 1) : '?'} dB off). Something shared, such as an amplifier, a limiter or a sagging power supply, may be compressing. Check it, then repeat the level check.`;
 export const micHeadroomText = (x) => `ⓘ All speakers were turned down by ${Number.isFinite(x) ? num(Math.abs(x), 1) : '?'} dB together, so the mic doesn't overload when they play at once; their balance stays the same.`;
@@ -129,3 +159,4 @@ export function sentDeficitDb(spec) {
   let p = 0; for (const d of spec.dbfs) if (Number.isFinite(d)) p += 10 ** (d / 10);
   return p > 0 ? spec.levelDbfsRms - 10 * Math.log10(p) : null;
 }
+

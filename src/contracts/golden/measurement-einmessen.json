@@ -46,7 +46,7 @@
  },
  "capture": {
   "inputLabel": "sim mic",
-  "outputLabel": "BlackHole 16ch (sim)",
+  "outputLabel": "Sim output (16 ch)",
   "inputSettings": {
    "echoCancellation": false,
    "noiseSuppression": false,

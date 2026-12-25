@@ -55,11 +55,11 @@ test('the level comes from the governor, not from the caller: a forged levelDbfs
 
 test('verify ladder (LD-4): steps carry verifyInputId and ladderStep.verify; the probe step is flagged', async () => {
   const twoWay = { inputs: [{ id: 'in-M', name: 'M', refDriver: 'drv-w' }],
-    drivers: [{ id: 'drv-w', name: 'W', out: 0, way: 'low', protectionHpHz: null, band: { low: 'xo-200', high: 'xo-2k' }, trimDb: 0, group: 'm' },
+    drivers: [{ id: 'drv-w', name: 'W', out: 0, way: 'low', protectionHpHz: null, band: { low: 'xo-1', high: 'xo-2k' }, trimDb: 0, group: 'm' },
               { id: 'drv-t', name: 'T', out: 1, way: 'high', protectionHpHz: 900, protectionConfirmed: true, band: { low: 'xo-2k', high: null }, trimDb: 0, group: 'm' },
-              { id: 'drv-s', name: 'S', out: 2, way: 'sub', protectionHpHz: null, band: { low: 'hp-22', high: 'xo-200' }, trimDb: 0, group: 's' }],
-    edges: [{ id: 'xo-200', kind: 'crossover', fcHz: 200, type: 'lr', order: 4, phase: 'zero' }, { id: 'xo-2k', kind: 'crossover', fcHz: 2000, type: 'lr', order: 4, phase: 'zero' },
-            { id: 'hp-22', kind: 'protect-hp', fcHz: 22, type: 'lr', order: 8, phase: 'zero' }],
+              { id: 'drv-s', name: 'S', out: 2, way: 'sub', protectionHpHz: null, band: { low: 'hp-1', high: 'xo-1' }, trimDb: 0, group: 's' }],
+    edges: [{ id: 'xo-1', kind: 'crossover', fcHz: 200, type: 'lr', order: 4, phase: 'zero' }, { id: 'xo-2k', kind: 'crossover', fcHz: 2000, type: 'lr', order: 4, phase: 'zero' },
+            { id: 'hp-1', kind: 'protect-hp', fcHz: 22, type: 'lr', order: 8, phase: 'zero' }],
     routes: [{ input: 'in-M', driver: 'drv-w', gainDb: 0 }, { input: 'in-M', driver: 'drv-t', gainDb: 0 }, { input: 'in-M', driver: 'drv-s', gainDb: 0 }], timingRefDriver: 'drv-w' };
   const a = createSimAdapter({ room: RAMP_ROOM, speed: 400, governor: new SafetyGovernor({ policy: createSafetyPolicy({ capDbfsRms: -35 }) }) }); await a.open();
   a.governor.setFeedMap({ 'in-M': 0 }); a.governor.arm(a.deviceKey(), { topology: bound(twoWay) });
@@ -94,12 +94,12 @@ test('live-TF Extend: chunk 0 and chunk 1 each emit; one playing:false at the en
 test('preview multi-out: one event with every output and its rendered (checked) level', async () => {
   const { render, play } = await import('../../../src/engine/io/preview.js');
   const { maxGainDb } = await import('../../../src/contracts/taps.js');
-  const topo = decodeGolden(JSON.parse(readFileSync(new URL('../../fixtures/rew-reference-topology.json', import.meta.url), 'utf8')));
+  const topo = { ...decodeGolden(JSON.parse(readFileSync(new URL('../../../src/contracts/golden/topology-example.json', import.meta.url), 'utf8'))), described: { at: '2026-01-01T00:00:00.000Z', by: 'fixture' } };   // BB-3: a described fixture
   const fs = 48000, lp = (n, fc) => { const h = new Float64Array(n), m = (n - 1) / 2; for (let i = 0; i < n; i++) { const x = i - m, s = x === 0 ? 2 * fc / fs : Math.sin(2 * Math.PI * fc / fs * x) / (Math.PI * x); h[i] = s * (0.54 - 0.46 * Math.cos(2 * Math.PI * i / (n - 1))); } return h; };
   const scaleTo = (h, db) => { const t = Float32Array.from(h); const g = Math.pow(10, (db - maxGainDb(t, fs).maxGainDb) / 20); return Float32Array.from(t, (v) => v * g); };
   const l = lp(2401, 200), hp = Float64Array.from(l, (v, i) => (i === 1200 ? 1 : 0) - v);
   const f = (out, driver, taps) => ({ out, role: driver, driver, taps: scaleTo(taps, -0.2), sampleRate: fs, preDelaySamples: 1200, lengthSamples: taps.length });
-  const design = { filters: [f(0, 'drv-tops-l', hp), f(1, 'drv-tops-r', hp), f(2, 'drv-sub', l)], checks: { cutOnlyPass: true } };
+  const design = { filters: [f(0, 'drv-1', hp), f(1, 'drv-2', hp), f(2, 'drv-3', l)], checks: { cutOnlyPass: true } };
   const { a, evs } = await sim({}, topo);
   const ladder = await withLadder(a, [{ out: 0, kind: 'main' }, { out: 1, kind: 'main' }, { out: 2, kind: 'sub' }]);
   evs.length = 0;

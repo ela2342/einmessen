@@ -41,7 +41,11 @@ test('sequence attestation is cleared by: another output, a refusal, STOP/disarm
   assert.equal(code(g, -19), 'level-above-cap'); assert.equal(g.sequenceAttestation, null, 'any refusal ends it');
   ({ g } = rig()); att(g); g.clearChainAttestation('stop'); assert.equal(g.sequenceAttestation, null, 'STOP');
   ({ g } = rig()); att(g); g.disarm('t'); assert.equal(g.sequenceAttestation, null, 'disarm');
-  ({ g } = rig()); att(g); const t2 = simpleTopology(); t2.drivers[0].trimDb = -3; g.setTopology(t2); assert.equal(g.sequenceAttestation, null, 'topology change');
+  // BUG-092: a LOWERED trim keeps it (the ladder's auto-apply), a raised trim or a routing change ends it
+  ({ g } = rig()); att(g); const t1 = simpleTopology(); t1.drivers[0].trimDb = -3; g.setTopology(t1); assert.ok(g.sequenceAttestation, 'a lowered trim keeps it');
+  ({ g } = rig()); att(g); const t2a = simpleTopology(); t2a.drivers[0].trimDb = -6; g.setTopology(t2a); assert.ok(g.sequenceAttestation);
+  const t2 = simpleTopology(); t2.drivers[0].trimDb = -3; g.setTopology(t2); assert.equal(g.sequenceAttestation, null, 'a raised trim (−6 → −3) ends it');
+  ({ g } = rig()); att(g); const t3 = simpleTopology(); t3.routes[0].gainDb = -3; g.setTopology(t3); assert.equal(g.sequenceAttestation, null, 'a routing change ends it');
   assert.throws(() => rig().g.attestChain({ source: 'operator', verdict: 'GO', scope: { outs: [7] } }), (e) => e.code === 'chain-attestation-invalid');   // qe-allow-operator-attest: refusal of a bad scope
 });
 

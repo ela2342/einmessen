@@ -50,6 +50,17 @@ export class Watchdog {
    */
   suspendRelative(on) { this.relSuspended = !!on; }
   /**
+   * E-94 v1.93 PC-1 (AD): a quieter measurement position lowers the SIGNAL part of the env-mode (c) expectation by db
+   * (> 0) for the rest of the program — tighten only (a smaller value never raises it again), the room-p95 floor (BR-2)
+   * stays. Other modes: no effect. → the active lowering (dB).
+   */
+  lowerSignalExpectation(db) {
+    if (!this.env || this.env.mode !== 'env' || !(Number.isFinite(db) && db > 0)) return this.env?.sigLowerDb ?? 0;
+    const d = Math.min(db, 60);
+    if (d > (this.env.sigLowerDb ?? 0)) { this.env.sigLowerDb = d; this.env.sigMs0 ??= this.env.sigMs; this.env.sigMs = this.env.sigMs0 * Math.pow(10, -d / 10); }
+    return this.env.sigLowerDb;
+  }
+  /**
    * Live hotfix 3 (2026-12-24, D-062, AD pre-criteria): the rules judge only while a program plays — from the gate's arm
    * for it until its scheduled end + the fade + the max chain latency (the adapter passes that end; continuations extend
    * it, nothing shortens it). After it, room noise in the idle mic (or while the ladder waits between programs) never

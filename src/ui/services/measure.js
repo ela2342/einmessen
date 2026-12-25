@@ -43,7 +43,7 @@ export const isUnverified = (m) => !!m && (m.verification === 'unverified' || m.
 /** Plain-language verification reasons (AE): 'single-block' → "only one block measured", slip checks → "too noisy …". */
 export function verificationReasonText(reasons = []) {
   const T = { 'single-block': 'only one block measured', 'slip-detection-unreliable:E-26': 'too noisy to check for a lost sample',
-    'slip-detection-unreliable:E-26b': 'too noisy to check the timing between segments' };
+    'slip-detection-unreliable:E-26b': 'too noisy to check the timing between segments', 'position-check-missing': 'the position check couldn\'t be completed' };
   return [...new Set((reasons || []).map((r) => T[r] || (String(r).startsWith('slip-detection-unreliable') ? 'too noisy to check for a lost sample' : String(r))))].join('; ');
 }
 
