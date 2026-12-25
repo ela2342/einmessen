@@ -136,7 +136,7 @@ function SplBlock({ live, size, splOffsetDb = null }) {
       ${R.badge.state === 'provisional' && size !== 'strip' ? html` <${Button} kind="quiet small" tip="ctl.spl-verify" testid="spl-verify-open" onClick=${() => setUi({ dialog: { kind: 'spl-verify', method: 'rew' } })}>Verify against REW…</${Button}>
         <${Button} kind="quiet small" tip="ctl.spl-verify" testid="spl-calibrate-open" onClick=${() => setUi({ dialog: { kind: 'spl-verify', method: 'calibrator' } })}>Calibrate…</${Button}>` : null}
     </div>` : null}
-    ${slm && slm.splWarnings && slm.splWarnings.length ? html`<div class="spl-warn small warn" data-testid="spl-warnings">${splWarningLines(slm.splWarnings, splTexts).map((t) => html`<div key=${t} data-tip="term.spl-estimate" tabindex="0">! ${t}</div>`)}</div>` : null}
+    ${slm && slm.splWarnings && slm.splWarnings.length ? html`<div class="spl-warn small warn" data-testid="spl-warnings">${splWarningLines(slm.splWarnings, splTexts).map((t) => html`<div key=${t} data-tip="term.spl-estimate" data-tip-value=${`! ${t}`} tabindex="0">! ${t}</div>`)}</div>` : null}
     ${menu ? html`<div class="spl-menu small" role="group" aria-label="SPL weighting and time">
       <div class="segmented" role="group" aria-label="Frequency weighting">${['A', 'C', 'Z'].map((w) => html`<button type="button" aria-pressed=${spl.weighting === w} data-tip="term.weighting" onClick=${() => setSpl({ weighting: w })}>${w}</button>`)}</div>
       <div class="segmented" role="group" aria-label="Time weighting">${[['F', 'Fast'], ['S', 'Slow']].map(([t, l]) => html`<button type="button" aria-pressed=${spl.time === t} data-tip="term.time-weighting" onClick=${() => setSpl({ time: t })}>${l}</button>`)}</div>
