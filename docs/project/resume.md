@@ -9,9 +9,9 @@ working setup. The lane table at the end is a snapshot with a date; trust `git` 
    proportion, CI, reviews).
 2. `.claude/team/owner-agreements.md`: the owner's standing preferences, the rejected features and how to talk to her.
 3. `.claude/team/config.md` (the team shape and roles), `consultation-matrix.md`, and `lessons-learned.md` (L-P16 to
-   L-P19 are the newest).
+   L-P21 are the newest).
 4. `docs/project/status.md`: what's in flight, the open owner questions, and the proposals awaiting her.
-5. `docs/project/decisions.md` (D-001 to D-067) and `defects.md` (open BUGs, with owners).
+5. `docs/project/decisions.md` (D-001 to D-068) and `defects.md` (open BUGs, with owners).
 
 ## 2. Machine setup
 - **Clone:** `git clone https://github.com/ela2342/einmessen.git ~/hacks/einmessen`, then `git fetch origin` to get
@@ -31,8 +31,7 @@ working setup. The lane table at the end is a snapshot with a date; trust `git` 
     her. Move it only per the dress-rehearsal rule (mic-only SPL checks excepted, see status.md). Always check what
     it serves with `git -C ~/hacks/einmessen-live log -1` (or `curl localhost:8765/version.json`), never a remembered
     hash.
-  - **:8790, the preview:** a `git archive` of `preview/all` in `/tmp/einmessen-preview-<hash>`, with `vendor/pyodide`
-    linked.
+  - There is no preview server any more: the owner only tests main (owner-agreements.md).
   - **Lanes use their own ports** (e.g. the SLM rig on 8794).
 - **Test tooling:**
   - `tests/slot.sh` is the machine-wide test semaphore (6 slots / `--heavy` 3 / `--quiet` all; on main since 27bc339).
@@ -49,41 +48,29 @@ working setup. The lane table at the end is a snapshot with a date; trust `git` 
 - **Everything not pushed to origin is lost on another machine.** The CM pushes every lane to origin, after the push
   scan, at least at the end of each working block.
 
-## 4. Snapshot of the lanes (2026-12-25, ~14:40 local)
-- **main 10565d4** (pushed) has:
-  - the SPL fix BUG-101 (verified live within 0.1 dB of REW on 4ae5c87);
-  - the README with its screenshot;
-  - worker-ui's ui-main fixes;
-  - all of today's rules, decisions and records.
+## 4. Snapshot of the lanes (2026-12-25, evening)
+- **main b17a871** (pushed, frozen for the QE's owner-build gate) has everything from the earlier snapshot plus:
+  engine-fix (BUG-102, BS-1, KS-1), BUG-107, BUG-108, BUG-111 and BUG-113 (c79adea), BUG-103 latency (b8fb2ca),
+  E-80 v1.121 (e2e16b6), the retirement of stored 'rew' verifications (59af383) and the loopback mode.
+- **GitHub Pages** is live with the offline service worker (pages.yml deploys without a test gate until CI is fixed).
+- **:8765** still serves 4ae5c87 (SPL fix only; don't use the ladder on it). It moves to the gated main commit plus
+  BUG-114.
 
-**Critical path to the owner's next live session (ladder → measurement → result with real sound):**
-
-| Lane | Owner | State | Next |
-|---|---|---|---|
-| lane/engine-fix | worker-engine | BUG-102 (checks-stalled stop, guarded callbacks, real-worklet test), BS-1, worklet multi-stream fix | merge main, proportional tests or CI, AD's final review, then main |
-| lane/loopback | worker-live | loopback audio mode (real WebAudio path, sinkId none) | merge main after engine-fix lands, then the QE's gate rehearsal on that hash under `slot.sh --quiet` |
-| :8765 | team lead | 4ae5c87 (SPL fix only; the ladder still has BUG-102 and BUG-107: don't use the ladder on it) | the rehearsed build after both rows above |
-
-**In parallel:**
+**Order after the gate report** (code lanes ff-only first, then docs lanes no-ff):
 
 | Lane | Owner | State |
 |---|---|---|
-| lane/pages | worker-live | GitHub Pages deploy, baked-in Pyodide, offline service worker, ci.yml. Pushed. Open: the AD's SW-1 (no SW on loopback origins plus a :8765 preflight check), the browser acceptance in CI |
-| lane/slm-rig | worker-design | SLM comparison rig (einmessen vs REW read-only vs an IEC reference) for BUG-103, BUG-106 and the 5 Hz readout. The AD's RE-3 exception scope is OK (RW-1/RW-2) |
-| lane/spec | audio-engineer | engine-spec v1.109–v1.121 (E-80 derivation with sources, the gain rule, E-61b/c/d). Don't merge 47653cf. Land after a PM docs review |
-| lane/ux | ux-specialist | ux-spec v1.155 (gain texts) |
-| lane/ui | worker-ui | preview-only extras (banner fix, labels) |
-| lane/qe-harness | quality-engineer | 6-slot semaphore (424bd51), hero-shot harness |
-| lane/pm, lane/arch, lane/lead | PM, architect, team lead | docs; land often |
-| preview/all 733b32a | CM | the preview merge for :8790 |
+| lane/ui-main | worker-ui | nav rework + BUG-114 UI fix (38c80c2, AD OK). A text reorder from the UX follows; UX OK on the final hash. Lands first |
+| lane/qe-harness | quality-engineer | page-rehearsal harness (50525e6) |
+| lane/slm-rig | worker-design | SLM comparison rig (74f3754). Parked live use until the owner is back at the rig (BUG-106 data) |
+| lane/bug110 | worker-live | export README driver-id warnings (86900ba, UX OK) |
+| lane/bug109 | worker-live | CI sharded over 4 runners (fca65d8); then ci.yml goes back to running on push |
+| lane/engine-fix | worker-engine | ONE change set (WIP 89f228c): BUG-114 sim pacing, BUG-112/D-068 device choice with `local/output-profiles.json`, the timer and watch-mode removals, the AE's two ladder fixes. One test, one AD review, one landing. D-064 overrides follow as the next set |
+| lane/spec, lane/arch, lane/pm, lane/lead, lane/ux | AE, architect, PM, team lead, UX | docs, land no-ff after the code lanes |
 
-**Parked or obsolete:**
-- lane/bb3 (BB-3, WIP; under the freeze) and lane/override (D-064 overrides; next after BUG-102) are parked.
-- lane/engine-s2, lane/live, lane/docs (superseded by lane/spec), lane/qe (WIP on an old base), lane/cm (holds the
-  dropped 3615211, delete it) and lane/ad (not merged, D-067) are stale. Ask the owning worker before reusing any of
-  them, and delete them once confirmed.
+**Parked or obsolete:** lane/bb3, lane/override (D-064, after engine-fix), and the stale lanes listed in the previous
+snapshot (lane/engine-s2, lane/live, lane/docs, lane/qe, lane/cm, lane/ad): ask the owning worker, then delete.
 
-**Next after the critical path:**
-- worker-engine: the timer and watch-mode code removals, BUG-104, BUG-103 and E-61c (5 Hz readout, filter latency),
-  BUG-106 (Z) from the rig data, E-80 v1.121 and 'unsupported-gain', then D-064 on lane/override.
-- The architect: retire docs/challenges.md per D-067, after the next live build.
+**Open owner questions** (none blocking) are in status.md: the SW update notice, black-box and left/right alignment,
+the watchdog attestation reset, the minimum-phase cal shape, chain constants as a file or a setup entry, the room-noise
+hint, and a REW-like wide-band Z if the rig confirms BUG-106's hypothesis.
