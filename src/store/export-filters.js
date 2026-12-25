@@ -53,9 +53,9 @@ export const sanitizeName = (s) => safeName(s ?? '', 'variant');
  * names (FIR_EA_Tops.wav) stay; free text is used as typed; only a missing group falls back to 'Mains'/'Sub' (orchestrator).
  */
 export function groupName(group, kind) {
+  // BUG-079 (generic, no rig names): a lower-case group id is shown title-cased; otherwise the user's own text as it is
   const g = typeof group === 'string' ? group.trim() : '';
-  if (g === 'tops') return 'Tops';
-  if (g === 'sub') return 'Sub';
+  if (g && g === g.toLowerCase()) return g.charAt(0).toUpperCase() + g.slice(1);
   return g || (kind === 'sub' ? 'Sub' : 'Mains');
 }
 
