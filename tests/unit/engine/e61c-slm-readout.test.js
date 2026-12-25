@@ -83,3 +83,30 @@ for (const g of [true, false]) {
     }
   });
 }
+
+/** A 1 kHz tone through LiveCore (A, as published); burst: on for burstS, ending on a chunk boundary (so the published
+ *  reading at the burst's end is the true maximum, also with G: its L/2 delay is a whole number of hops). → max reading. */
+function tone({ withCal, timeWeighting, burstS = null }) {
+  const fs = 48000, chunk = 4096, n = 6 * fs, ev = [];
+  const end = 40 * chunk, start = burstS === null ? 0 : end - Math.round(burstS * fs);
+  const core = new LiveCore({ fs, emit: (id, e) => ev.push(e) });
+  core.subscribe('slm', { layer: 'slm', weighting: 'A', timeWeighting });
+  if (withCal) core.setMicCal(micCal);
+  for (let f = 0; f < n; f += chunk) {
+    const d = new Float32Array(Math.min(chunk, n - f));
+    for (let i = 0; i < d.length; i++) { const k = f + i; d[i] = burstS === null || (k >= start && k < end) ? 0.1 * Math.sin(2 * Math.PI * 1000 * k / fs) : 0; }
+    core.push(f, d);
+  }
+  return burstS === null ? ev.filter((e) => e.at > 5).map((e) => e.levelDbfs).reduce((a, b) => a + b) / ev.filter((e) => e.at > 5).length
+    : Math.max(...ev.map((e) => e.levelDbfs));
+}
+
+for (const g of [true, false]) {
+  test(`E-61b tone burst (IEC): 200 ms at 1 kHz reads 10·log10(1 − e^(−T/τ)) below the steady tone, ±1 dB, G ${g ? 'on' : 'off'}`, () => {
+    for (const [tw, tau] of [['S', 1], ['F', 0.125]]) {
+      const steady = tone({ withCal: g, timeWeighting: tw }), burst = tone({ withCal: g, timeWeighting: tw, burstS: 0.2 });
+      const want = 10 * Math.log10(1 - Math.exp(-0.2 / tau));            // S −7.4 dB, F −0.94 dB
+      assert.ok(Math.abs(burst - steady - want) <= 1, `${tw}: ${(burst - steady).toFixed(2)} dB vs ${want.toFixed(2)} dB`);
+    }
+  });
+}
