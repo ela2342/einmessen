@@ -284,8 +284,9 @@ export function Dock() {
   const route = useStore((s) => s.route);
   const ctxKey = useStore((s) => `${s.route}|${s.design.selectedId}|${s.design.compareId}|${Object.keys(s.designs || {}).length}|${(s.session?.designIds || []).join(',')}|${Object.values(s.designs || {}).map((d) => d.result?.createdAt).join(',')}`);
   const [live, setLive] = useState(null);
-  const [liveGen, setLiveGen] = useState(0);   // a new live pipeline per subscription (weighting/time change, reopen)
+  const [liveGen, setLiveGen] = useState(0);   // a new live pipeline per subscription (audio reopen)
   const splSetting = useStore((s) => s.ui.spl || SPL_DEFAULT);
+  const splNow = useRef(splSetting); splNow.current = splSetting;   // the pipeline starts on the current choice; later changes go through select()
   const hidden = useRef(false);
   useEffect(() => {
     if (!open || !services.audio.adapter) { setLive(null); return undefined; }
@@ -298,14 +299,16 @@ export function Dock() {
       if (st !== undefined && st !== amb) { amb = st; store.set((s) => ({ ...s, audio: { ...s.audio, liveAmbient: st } })); }
       const t = performance.now(); if (hidden.current || t - last < 66) return; last = t; setLive({ ...x, at: Date.now() });   // ux-spec v1.157: receipt time (stale state)
     },   // ≤ 15 fps
-      { weighting: splSetting.weighting, time: splSetting.time });
+      { weighting: splNow.current.weighting, time: splNow.current.time });
     services.live = sub;
     try { services.telemetry?.attach(sub.engineLive || null); } catch { /* D-059: observer only */ }
     setLiveGen((n) => n + 1);   // the new pipeline needs the mic cal again (SPL offset + calibrated RTA)
     const vis = () => { hidden.current = document.visibilityState === 'hidden'; };
     document.addEventListener('visibilitychange', vis);
     return () => { try { services.telemetry?.attach(null); } catch { /* observer only */ } sub.unsubscribe(); services.live = null; store.set((s) => ({ ...s, audio: { ...s.audio, liveAmbient: null } })); document.removeEventListener('visibilitychange', vis); };
-  }, [open, adapterKind, splSetting.weighting, splSetting.time]);
+  }, [open, adapterKind]);
+  // BUG-100 follow-up: A/C/Z and Slow/Fast switch the running pipeline's figure at once (all combinations run already)
+  useEffect(() => { if (services.live && services.live.select) services.live.select({ weighting: splSetting.weighting, time: splSetting.time }); }, [splSetting.weighting, splSetting.time]);
   // §12.4 Measure, idle: the last take of the selected position, per driver (1/6 oct), as the context lane
   const takeId = useStore((s) => {
     if (s.route !== 'measure' || s.measure.phase !== 'idle') return null;
