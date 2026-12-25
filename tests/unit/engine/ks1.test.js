@@ -40,8 +40,8 @@ test("KS-1 (the real order): stall → disarm → engine stopAll → the UI's ba
   assert.equal(g.sequenceAttestation, null, 'after re-arm a STOP clears it (N3)');
 });
 
-test('KS-1: while latched, a clear for another reason (device loss, topology change, gain-changed, another trip) clears it and ends the latch', async () => {
-  for (const act of [(g) => g.disarm('device-lost'), (g) => g.clearChainAttestation('topology'), (g) => g.endSequenceAttestation('gain-changed'), (g) => g.disarm('watchdog-mic-rms-abs')]) {
+test('KS-1: while latched, a clear for another reason (device loss, topology change, gain-changed, another trip) clears it and ends the latch', async () => {   // qe-allow-gainchange: governor unit test of the 'gain-changed' clear reason (no control, no ladder)
+  for (const act of [(g) => g.disarm('device-lost'), (g) => g.clearChainAttestation('topology'), (g) => g.endSequenceAttestation('gain-changed'), (g) => g.disarm('watchdog-mic-rms-abs')]) {   // qe-allow-gainchange: governor unit test of the 'gain-changed' clear reason (no control, no ladder)
     const g = rig();
     g.disarm(STALL_DISARM_REASON);
     act(g);
