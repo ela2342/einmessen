@@ -1660,7 +1660,7 @@ Critical and high defects block DoD.
 
 **Conditions for the final hash of `lane/engine-fix` (AD, R10):** EF-1: a 'checks-stalled' stop latches (disarm) and re-arming is one click, but it does NOT end the session attestation; stops that can mean a chain change (watchdog, coherent onset or position, chain-changed, refusals) still clear it. EF-3: the early-stop (HOLD-1) hold ends with the programme, with no continuation after `early`, with a test. Low item (not blocking, `f9086fb`): a duplicate measurement-stream id in the worklet overwrites without closing the old port; close first if the id exists.
 
-**See BUG-120 (team lead, 2026-12-25):** the cause of this live failure (12:01 and 12:03: L's checks ran, then R got exactly one check and nothing more) is very likely the early-stop hold record lost in the ladder. BUG-102's fix only made the failure safe.
+**See BUG-120 (team lead, 2026-12-25):** the cause of this live failure (12:01 and 12:03: L's checks ran, then R got exactly one check and nothing more) is very likely the energy early stop firing before any confirmable state (BUG-120). BUG-102's fix only made the failure safe.
 
 ## BUG-103: The SPL meter's time weighting decays differently from REW (2026-12-25)
 
@@ -1684,6 +1684,8 @@ Critical and high defects block DoD.
 **Likely single cause found in the code (AE, `calshape.js`; spec E-61c, `lane/spec` `c4e1d6b`):** the calibration-shape FIR runs in 0.34 s blocks, so the SLM steps about every 0.34 s and lags about 0.5 s; that reads about 2 dB high during a Slow decay, i.e. it "decays slower". **Rule E-61c (also the owner's request that the readout update 5 times per second):** filter hop at most 0.1 s, readout at least 5 Hz, latency at most 0.3 s; it is not a UI throttle (the UI runs at 15 fps and the engine at 20 Hz). **Owner:** worker-engine, after BUG-102. All causes stay hypotheses until the comparison rig (see BUG-106) delivers.
 
 **Cause confirmed in simulation (audio-engineer; worker-design's SLM rig, lane/slm-rig `9686a8e`, reviewed and approved to run):** with the cal-shape filter on, einmessen's value steps every 0.34 s, lags 0.50 s and reads +2.1 dB high 0.5 s after a drop; Fast with G reads +17 dB at 0.5 s. The Slow slope itself is correct at 4.2 dB/s. With the filter off: 0.085 s steps, 0.08 s lag. A and Z levels match their definitions within 0.1 dB. So E-61c stands: worker-engine shortens the filter hop to 0.1 s or less, or goes minimum-phase, after BUG-102. Not yet verified on the rig live.
+
+**Verified live (audio-engineer, the live rig interim, 2026-12-25):** the readout fix is confirmed: 0.085 s per update.
 
 ## BUG-104: The Dashboard STATUS card still shows "Ladder (valid 30 min)": the deleted 30-minute ladder staleness is still in the code (2026-12-25)
 
@@ -1710,7 +1712,7 @@ Critical and high defects block DoD.
 ## BUG-106: After the SPL fix the Z reading is about 6 dB too low (2026-12-25)
 
 **Severity:** medium (the dB(A) level agrees with REW; the Z reading does not)
-**Status:** open
+**Status:** decided by the owner (2026-12-25): a Z variant switch, IEC Z the default, plus a REW-compatible wide-band Z (US-031); closes with US-031; no change to the IEC Z
 **Found in:** the SPL readout in Z weighting (engine live path, E-61/E-80; the cal-curve shape E-61a/E-61b)
 **Affects:** US-015, US-028, US-010 (the SPL meter, D-042); BUG-086 was the pre-fix state
 **Found by:** the owner, live on :8765, build 4ae5c87 (after the SPL fix): "Oh, and the Z reading is now 6dB too low."
@@ -1723,6 +1725,14 @@ Critical and high defects block DoD.
 **Status (audio-engineer):** the sim rig shows A and Z match their definitions within 0.1 dB, so the -6 dB needs the live room data (energy below 20 Hz). The live rig run waits only for the AD's REW OK.
 
 **Leading hypothesis (worker-design's synthetic analysis; engine-spec v1.124, lane/spec `5415cd0`):** a definition difference, not an error against IEC. With the committed cal file, einmessen's Z (LR4 high-pass at 10 Hz, the +-12 dB clamp, the hold) is within about 0.5 dB of IEC Z (flat 10 Hz to 20 kHz) in every synthetic room, rumble included; the clamp never acts (max G +5.75 dB); the hold matters only with content below 10 Hz. A -6 dB gap needs a meter that also counts energy below 10 Hz, and REW's SPL meter reports highPassActive: false (infrasound about 25 dB above the pink in 3 to 10 Hz would give about -6 dB). To be confirmed by the rig (1/3 octave from 1 Hz; einmessen vs REW read-only). If confirmed it is an owner question, not a fix (see status.md).
+
+**Confirmed live (audio-engineer, the live rig interim, 2026-12-25):** a large share of the room's energy lies below 10 Hz. REW's Z counts it; einmessen's IEC Z (10 Hz to 20 kHz) does not. The reference computed with einmessen's band matches einmessen, the full-band reference matches REW, and A agrees within 0.06 dB. So it is a definition difference, not an error against IEC. The owner question in status.md is now unconditional. Recommendation: keep the IEC Z, labelled "Z (10 Hz-20 kHz)", with a note that REW's Z is wider.
+
+**The REW-like alternative, concrete (AE, from worker-design's fit on the rig snapshot; evidence once the script and report are committed):** REW's Z behaves like the full cal plus a 1st-order high-pass at about 2 Hz (median +0.02 dB against REW over 23 windows). So the alternative to keeping the IEC Z is an additional wide-band Z from about 2 Hz that matches REW; it is a feature, only on her request. The AE's recommendation is unchanged: keep the IEC Z.
+
+**Numbers from worker-design (via the AE; interim, 8.5 minutes of the owner's rig session, rig and einmessen code on main `333639a`, REW Z/Slow with its high-pass off; tools committed on `lane/slm-rig` `12a5f75`; the final report follows when she closes the tab; the rig-specific values stay out of the repo docs):** einmessen's dB(A) is correct within 0.1 dB of an independent IEC reference; einmessen's dB(Z) reads about 5 dB below REW's (median -5.0 dB over 10 s Leq windows). Fitted: REW's Z equals the full mic cal plus a 1st-order high-pass at 2.02 Hz (per 10 s window 1.5 to 2.4 Hz; the remaining difference only +-0.13 dB over 49 windows). This supersedes the earlier 23-window figure.
+
+**Decided (owner, 2026-12-25):** "Ok, this is a good explanation. A way to switch between IEC and REW would probably help. IEC is the default, of course." The work is US-031: the IEC Z (10 Hz to 20 kHz) stays the default; a REW-compatible wide-band Z (full cal plus a first-order cut at about 2 Hz) is added; a switch chooses. Owners: the AE (E-61d, reviews the method), worker-design (engine, `lane/z-variant`), the UX specialist (texts), worker-ui (UI after engine-fix lands if files overlap). Not on the critical path to her measurement build. BUG-106 closes with US-031.
 
 ## BUG-107: A STOP pressed between Start and beginExternal does not cancel the ladder start; the ladder plays afterwards (2026-12-25)
 
@@ -1932,7 +1942,7 @@ Critical and high defects block DoD.
 
 **Tests:** a loopback ladder over at least two channels where the first early-stops (the case above) and the second reaches its own stop or the top with a checked slope; a unit test of the envelope reset between programs in the chunk player; the gate's S1 run on the fixed hash.
 
-**Cause found (worker-live's probe, via team-lead):** the playback is fine. `ladder.js` applies the early-stop hold, then loses its record when no held window fits, so the verdict treats the channel as if it reached the top. This replaces the HOLD-1 envelope hypothesis above. **Very likely the owner's 12:01 and 12:03 live failure** (R got exactly one check), which BUG-102 only made fail safe: link BUG-102. **Closing rule (L-P24):** BUG-120 stays open until a test reproduces her symptom on the loopback path before the fix and passes after it.
+**Cause found (worker-engine, confirmed by the AE; via team-lead):** the energy early stop fired before any confirmable state: a reverberant tail adds energy but no coherence, so at the start hold the in-band energy margin m was already at +30 while the coherent margin m_coh was below +30 and no slope verdict existed yet; the held level was then refused ('chain-too-quiet', "the level rise could not be checked even once"). The fix (engine-spec v1.126; worker-engine's change set): the energy early stop fires only where the confirm gate can pass (a passed slope verdict, or m_coh at +30 or more); otherwise the ramp continues within every limit. This replaces both earlier hypotheses (the HOLD-1 envelope, and worker-live's 'hold record lost in `ladder.js`', which was a hypothesis from the dump). **Very likely the owner's 12:01 and 12:03 live failure** (R got exactly one check), which BUG-102 only made fail safe: link BUG-102. **Closing rule (L-P24):** BUG-120 stays open until a test reproduces her symptom on the loopback path before the fix and passes after it. The proof is worker-live's loopback run with her fixture in the default room on the final hash: the symptom (the next channel gets one check, then a wrong verdict) must be gone.
 
 ## BUG-121: The black-box speaker checks fail for a normal undescribed rig in a normal noisy room ('hf-only-unverified', sub identity) (2026-12-25)
 

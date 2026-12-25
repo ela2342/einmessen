@@ -652,3 +652,12 @@ Next: the QE writes the approval note (which changes the file, so the sha is rec
 - Owner of the change: worker-engine (policy and adapters), after lane/engine-fix lands; worker-ui for texts; the QE for tests and the agent-run pin; the AD reviews. Defect: BUG-112.
 
 **Amendment (owner, 2026-12-25 evening: "Exactly. Drop that file."):** there is no `local/output-profiles.json`. An output's chain gain (how much mixer and amplifiers amplify it) is an optional per-output field in Setup → Speakers & routing, next to the power data, entered by the user and stored with the topology. SAFE-2 SG-6 is unchanged: confirmed power data plus a chain gain gives the dBFS limit; confirmed power data without one is refused. No range checks, confirmations or displays around the entered value (owner-agreements: she is the operator). Agents never fill the field (CLAUDE.md). The file was a detour of the team lead's: the old rule that agents may not enter a chain gain had been turned into "nobody can enter one in the app" (L-P23).
+
+## D-069: Two Z variants, IEC by default (2026-12-25)
+**Context:** BUG-106. Live on her rig, einmessen's dB(Z) read about 5 dB below REW's. The comparison rig showed it is a
+definition difference: IEC Z ends at 10 Hz, while REW's Z with its high-pass off counts infrasound down to about 2 Hz
+(fitted: full cal plus a first-order high-pass at ≈ 2 Hz). dB(A) agreed with an independent IEC reference.
+**Decision (owner, 2026-12-25):** "A way to switch between IEC and REW would probably help. IEC is the default, of
+course." einmessen offers two Z variants: IEC Z (10 Hz–20 kHz, the default) and a REW-compatible wide-band Z. Every
+reading and export names its variant. A and C stay IEC. Built as US-031 (AE spec E-61d, worker-design engine,
+the UX texts, worker-ui UI); not on the critical path to her measurement build. BUG-106 closes with it.
