@@ -123,7 +123,11 @@ export class LiveCore {
     if (s?.layer === 'programme-diff' && o && 'ambient' in o) s.inst.setAmbient(o.ambient);
   }
   subscribeMeter(id, { layer, bands = 3, weighting, timeWeighting = 'F', averaging = 'F', peakHold = false }) {
-    if (layer === 'slm') this.subs.set(id, { layer, inst: new SoundLevelMeter({ fs: this.fs, weighting: weighting ?? 'A', timeWeighting }), lastEmit: -Infinity });
+    if (layer === 'slm') {
+      const inst = new SoundLevelMeter({ fs: this.fs, weighting: weighting ?? 'A', timeWeighting });
+      if (this.micCal) inst.setMicCal(this.micCal);                        // E-61a: the cal shape before the weighting
+      this.subs.set(id, { layer, inst, lastEmit: -Infinity });
+    }
     else if (layer === 'rta') {
       const inst = new Rta({ fs: this.fs, bands, weighting: weighting ?? 'Z', averaging, peakHold });
       if (this.micCal) inst.setMicCal(this.micCal);
@@ -146,7 +150,7 @@ export class LiveCore {
   setMicCal(micCal, input = null) {
     this.micCal = micCal ?? null; this.ambientCache = new Map();         // ambient bands re-formed with the new cal
     this.spl = splCalibration(this.micCal, { input }); this.splOffsetDb = this.spl.offsetDb;
-    for (const s of this.subs.values()) if (s.layer === 'rta' || s.layer === 'programme-diff') s.inst.setMicCal(this.micCal);
+    for (const s of this.subs.values()) if (s.layer === 'rta' || s.layer === 'programme-diff' || s.layer === 'slm') s.inst.setMicCal(this.micCal);   // E-61a: the SLM too
     for (const s of this.subs.values()) if (s.programme) s.inst.setMicCal(this.micCal);   // US-024 programme-input TF (display + quality in the cal'd domain)
   }
 

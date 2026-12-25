@@ -513,7 +513,7 @@ export function channelsFromTopology(t, hpFor = () => null) {
 
 // The ONE legacy channel map → topology projection lives in src/contracts/session.js (architecture §11.2; shared with the
 // engine). Re-exported here unchanged so UI callers keep their imports.
-export { topologyFromChannels, legacyDriverId, legacyInputMap, LEGACY_EDGES } from '../../contracts/session.js';
+export { topologyFromChannels, legacyDriverId, legacyInputMap, blackBoxTopology, topologyDescribed, describedMarkerValid } from '../../contracts/session.js';   // D-065: no LEGACY_EDGES
 
 // ------------------------------------------------------------------------------------------------- validation texts
 

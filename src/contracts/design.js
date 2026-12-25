@@ -28,6 +28,8 @@ export const DESIGN_CODES = Object.freeze({
   'take-invalid': "note: a take used for the prediction/verification has status ≠ 'ok'",
   // D-065 (worker-design): no speaker setup → each output is one full-range channel
   'full-range-default': 'info: no speaker setup; every output is corrected as one full-range channel (no crossover, alignment or protection)',
+  // F-87a (design-spec v1.37): a make-up proposal above +12 dB is not proposed (makeupDb null)
+  'makeup-implausible': 'warning: the outputs\' levels differ too much to propose a make-up gain (> +12 dB); makeupDb is null',
 });
 const PHASES = ['zero', 'minimum'];
 

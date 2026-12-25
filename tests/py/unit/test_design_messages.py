@@ -65,7 +65,7 @@ class Messages(unittest.TestCase):
         import test_design_topology as tt
         p = c.params_for("EA"); p["fir"]["preS"] = 0.3
         self.design("fir-truncation-large", p)
-        p = c.reference_preset("live"); p = c.with_cal_params(p); p["topology"] = tt.owner_topology("EA")
+        p = c.reference_preset("live"); p = c.with_cal_params(p); p["topology"] = tt.reference_topology("EA")
         p["crossover"] = dict(p["crossover"], fcHz=250); p["phaseCorrection"]["modelSource"] = "self"
         r = self.design("phase-mismatch + legacy-xo-ignored", p)
         self.assertTrue(any(w.startswith("legacy-xo-ignored") for w in r["warnings"]))

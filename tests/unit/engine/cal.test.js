@@ -15,8 +15,8 @@ test('A21 golden: parser reproduces f/db of every golden cal file', () => {
     assert.deepEqual(Array.from(m.f), c.f, `${name} f`);
     assert.deepEqual(Array.from(m.db), c.db, `${name} db`);
   }
-  const u = parseMicCal(golden.cals['synthetic-umik'].text);
-  assert.equal(u.sensFactorDb, -1.378); assert.equal(u.serial, '0000000');
+  const u = parseMicCal(golden.cals['synthetic-mic'].text);   // BUG-079 §19: synthetic header values
+  assert.equal(u.sensFactorDb, -2); assert.equal(u.againDb, 20); assert.equal(u.serial, '0000000');
 });
 
 test('A21 golden: calDbAt (log2-linear, held edges) = Python within 0.001 dB', () => {

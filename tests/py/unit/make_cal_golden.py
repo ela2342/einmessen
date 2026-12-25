@@ -4,8 +4,8 @@
     nix develop ~/hacks/rew-api --command python3 -I tests/py/unit/make_cal_golden.py [OUT.json]   (default: stdout)
 
 Python side = einmessen_design.spectra (the design's only cal code). Everything is synthetic and deterministic, so the
-golden can be committed (the owner's UMIK file is private, status.md S-4):
-  cals          two cal files as text (a UMIK-style one with a "Sens Factor" header, comma rows, irregular spacing;
+golden can be committed (real mic cal files are private, status.md S-4; BUG-079: no real header values here):
+  cals          two cal files as text (one with a "Sens Factor" header, comma rows, irregular spacing;
                 and a constant +3.000 dB one) + their parsed (f, db)
   interpolation cal(f) in dB at frequencies incl. both held edges, exact file points and mid-points (log2 f, linear dB)
   measurement   a deterministic IR (formula below, stored too) → raw |H| (rfft, nfft = len) and calibrated |H|·10^(−cal/20)
@@ -27,7 +27,7 @@ SR = 48000
 TOL_DB = 0.001
 
 CAL_TEXT = "\n".join(
-    ['"Sens Factor =-1.378dB, AGain =18dB, SERNO: 0000000"'] +
+    ['"Sens Factor =-2.000dB, AGain =20dB, SERNO: 0000000"'] +
     [f"{f:g}{sep}{d:.4f}" for f, d, sep in [
         (10.0, -5.7576, "\t"), (12.5, -4.9, "\t"), (20.0, -2.25, ", "), (31.7, -1.1, "\t"), (63.0, -0.4, " "),
         (125.0, -0.1, "\t"), (1000.0, 0.0, "\t"), (2500.0, 0.35, "\t"), (5000.0, 1.2, "\t"), (8000.0, 1.8, ","),
@@ -48,9 +48,9 @@ def ir():
 
 
 def main():
-    cals = {"synthetic-umik": ed.parse_cal_text(CAL_TEXT), "plus3": ed.parse_cal_text(PLUS3_TEXT)}
-    texts = {"synthetic-umik": CAL_TEXT, "plus3": PLUS3_TEXT}
-    cf = cals["synthetic-umik"]["f"]
+    cals = {"synthetic-mic": ed.parse_cal_text(CAL_TEXT), "plus3": ed.parse_cal_text(PLUS3_TEXT)}
+    texts = {"synthetic-mic": CAL_TEXT, "plus3": PLUS3_TEXT}
+    cf = cals["synthetic-mic"]["f"]
     mids = np.sqrt(cf[:-1] * cf[1:])
     freqs = np.unique(np.concatenate([[0.5, 1, 5, 9.9], cf, mids, [21000, 23000, 24000]]))
     interp = {k: spectra.cal_db_on(freqs, c).tolist() for k, c in cals.items()}

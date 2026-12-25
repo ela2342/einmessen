@@ -48,6 +48,21 @@ def telemetry_path(session_id):
     return os.path.join(TELEMETRY_DIR, f"telemetry-{sid}.jsonl")
 
 
+def rotate_telemetry(path):
+    """BUG-080: move a full telemetry file aside to the next free .part<N>.jsonl (caller holds _telemetry_lock). → True/False."""
+    base = path[:-len(".jsonl")]
+    for n in range(1, 10000):
+        part = f"{base}.part{n}.jsonl"
+        if os.path.lexists(part):
+            continue
+        try:
+            os.rename(path, part)
+            return True
+        except OSError:
+            return False
+    return False
+
+
 class NoStore(http.server.SimpleHTTPRequestHandler):
     def _reply(self, code, body=b""):
         self.send_response(code)
@@ -93,8 +108,13 @@ class NoStore(http.server.SimpleHTTPRequestHandler):
                 return self._reply(403, b"telemetry file is a symlink")
             size = os.path.getsize(path) if os.path.exists(path) else 0
             total = sum(os.path.getsize(f) for f in glob.glob(os.path.join(TELEMETRY_DIR, "telemetry-*.jsonl")) if not os.path.islink(f))
-            if size + len(data_b) > TELEMETRY_MAX_FILE or total + len(data_b) > TELEMETRY_MAX_TOTAL:
+            if total + len(data_b) > TELEMETRY_MAX_TOTAL:                  # AD TM-2: the disk bound stays absolute (parts count)
                 return self._reply(507, b"telemetry cap reached")
+            if size and size + len(data_b) > TELEMETRY_MAX_FILE:
+                # BUG-080: rotate instead of refusing: the full file becomes telemetry-<sid>.part<N>.jsonl (N = next free; '.' is
+                # not a session-id character, so a part never collides with another session's file) and appending goes on
+                if not rotate_telemetry(path):
+                    return self._reply(507, b"telemetry rotation failed")
             if data_b:
                 os.makedirs(TELEMETRY_DIR, exist_ok=True)
                 fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o644)

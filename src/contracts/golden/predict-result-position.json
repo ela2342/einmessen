@@ -33,17 +33,17 @@
   }
  },
  "drivers": {
-  "drv-tops-l": {
+  "drv-1": {
    "magDb3": {
     "$f32": "AAAAwAAAAMAAAADAAAAAwAAAAMAAAADAAAAAwAAAAMA="
    }
   },
-  "drv-tops-r": {
+  "drv-2": {
    "magDb3": {
     "$f32": "AAAAwAAAAMAAAADAAAAAwAAAAMAAAADAAAAAwAAAAMA="
    }
   },
-  "drv-sub": {
+  "drv-3": {
    "magDb3": {
     "$f32": "AADAwAAAwMAAAMDAAADAwAAAwMAAAMDAAADAwAAAwMA="
    }
@@ -54,8 +54,8 @@
    "tPeakS": 0.0105,
    "edges": [
     {
-     "edge": "xo-200",
-     "fcHz": 200,
+     "edge": "xo-1",
+     "fcHz": 120,
      "gdXoMinusRefMs": 0.4
     }
    ]

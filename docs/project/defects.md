@@ -13,7 +13,7 @@ Critical and high defects block DoD.
 **Found by:** Advocatus Diaboli, review of the engine safety path (`docs/challenges.md` section 12, SP-1)
 **Owner:** worker-engine
 
-**Description:** `governor.policy` is writable and `createSafetyPolicy()` is exported, so any module or console code can set a policy with arbitrary device and channels (e.g. directly to the USBStreamer, bypassing REAPER's gain staging), contradicting D-011/D-014. Demanded: do not export `createSafetyPolicy` to the browser (Node-only factory), private `#policy` with getter only and a frozen instance, adapter remembers the policy at `open()` and refuses `play()` on mismatch, plus a test. Residual risk (hand-written console code can create its own AudioContext) to be documented; during live tests `browser_evaluate` is read-only.
+**Description:** `governor.policy` is writable and `createSafetyPolicy()` is exported, so any module or console code can set a policy with arbitrary device and channels (e.g. directly to the audio interface, bypassing the DAW's gain staging), contradicting D-011/D-014. Demanded: do not export `createSafetyPolicy` to the browser (Node-only factory), private `#policy` with getter only and a frozen instance, adapter remembers the policy at `open()` and refuses `play()` on mismatch, plus a test. Residual risk (hand-written console code can create its own AudioContext) to be documented; during live tests `browser_evaluate` is read-only.
 
 **Root cause:** see challenges.md section 12 SP-1.
 
@@ -78,7 +78,7 @@ Critical and high defects block DoD.
 
 **Verified:** AD re-review "SP-1..SP-6 fixed and checked" (challenges.md section 15). QE Q-POLICY tests `tests/sim/safety-attacks.test.js` + `tests/sim/safety-live-page.test.js` (green; SP-1 setter/test-only/forged policy, SP-2 provenance/sine/single-sample, SP-3 fades/playFrames/periodSamples, D-026 labels/channel count).
 
-## BUG-005: SP-5: output device match too broad (exact name '^BlackHole 16ch$') (2026-12-22)
+## BUG-005: SP-5: output device match too broad (the exact virtual-device label is required) (2026-12-22)
 
 **Severity:** medium
 **Status:** verified
@@ -87,7 +87,7 @@ Critical and high defects block DoD.
 **Found by:** Advocatus Diaboli, review of the engine safety path (`docs/challenges.md` section 12, SP-5)
 **Owner:** worker-engine
 
-**Description:** The pattern `'^BlackHole'` also matches 'BlackHole 2ch' and user-named aggregate/multi-output devices that could route directly into the interface. Demanded: strict policy `^BlackHole 16ch$` (D-007).
+**Description:** The pattern `'^<virtual-device-prefix>'` also matches '<other virtual device>' and user-named aggregate/multi-output devices that could route directly into the interface. Demanded: a strict policy matching the exact virtual-device label (D-007).
 
 **Root cause:** see challenges.md section 12 SP-5.
 
@@ -322,9 +322,9 @@ Critical and high defects block DoD.
 **Found by:** Advocatus Diaboli, review of E-14b (`docs/challenges.md` section 21, WD-2)
 **Owner:** worker-engine
 
-**Description:** `open()` without `inputId` takes the default input (silent input fallback, `deviceId: undefined`). With a loopback device (BlackHole) as the input, the "mic" sees the electrical loopback: the ladder passes (exactly +5 dB per step), rule (c) is perfectly predictable, so there is no acoustic protection and the measurement is worthless.
+**Description:** `open()` without `inputId` takes the default input (silent input fallback, `deviceId: undefined`). With a virtual loopback device as the input, the "mic" sees the electrical loopback: the ladder passes (exactly +5 dB per step), rule (c) is perfectly predictable, so there is no acoustic protection and the measurement is worthless.
 
-**Root cause:** the watchdog assumes "input = acoustic mic" and nothing checks it. AD demand: (a) `inputId` required, no default input; (b) strict policy: input label differs from the output label and does not match `/^BlackHole/` (owner setup: UMIK-1, as policy data, D-032); (c) ladder plausibility: ambient is not digital zero (`ambientMs > 0`) and above a minimum floor (AE value), otherwise `ladder-no-acoustic-input`.
+**Root cause:** the watchdog assumes "input = acoustic mic" and nothing checks it. AD demand: (a) `inputId` required, no default input; (b) strict policy: input label differs from the output label and does not match `/^<virtual-device-prefix>/` (owner setup: UMIK-1, as policy data, D-032); (c) ladder plausibility: ambient is not digital zero (`ambientMs > 0`) and above a minimum floor (AE value), otherwise `ladder-no-acoustic-input`.
 
 **Fix:** worker-engine (see commit history).
 
@@ -908,7 +908,7 @@ Critical and high defects block DoD.
 **Found by:** quality-engineer, live run 2026-12-23
 **Owner:** worker-ui (proposed), with the UX specialist and the AD consulted
 
-**Description:** The output device select pre-selects `outs[0]` without the user choosing. In the live run that was "Standard - MacBook speakers". In another device order it could be a direct interface such as the USBStreamer, which bypasses REAPER's attenuation.
+**Description:** The output device select pre-selects `outs[0]` without the user choosing. In the live run that was the laptop's built-in speakers. In another device order it could be a direct interface such as the audio interface itself, which bypasses the DAW's attenuation.
 
 **Expected:** an explicit output choice, as WD-2 already requires for the mic (a placeholder, and Open audio disabled until a choice is made).
 
@@ -972,7 +972,7 @@ Critical and high defects block DoD.
 **Found by:** quality-engineer, live run 2026-12-23 evening (owner present, D-049/D-055)
 **Owner:** worker-engine
 
-**Description:** Attempt 3: Main L ramped to the -35 dBFS hold, then the ladder failed with `capture-gap: capture started late: first chunk at 244173952 > start 244173152`, i.e. the window's requested start was 800 frames (16.7 ms at 48 kHz) before the first delivered capture chunk. Real WebAudio adapter, BlackHole 16ch / UMIK-1, base latency 21.3 ms, output latency 43 ms. Not seen in the sim.
+**Description:** Attempt 3: Main L ramped to the -35 dBFS hold, then the ladder failed with `capture-gap: capture started late: first chunk at 244173952 > start 244173152`, i.e. the window's requested start was 800 frames (16.7 ms at 48 kHz) before the first delivered capture chunk. Real WebAudio adapter, the virtual audio device / UMIK-1, base latency 21.3 ms, output latency 43 ms. Not seen in the sim.
 
 **Expected:** hold windows scheduled at or after the capture's real start, or a defined tolerance, so a late first chunk never aborts a valid ladder.
 
@@ -1301,14 +1301,23 @@ Critical and high defects block DoD.
 **Found by:** the owner (via team-lead)
 **Owner:** the architect (design), then worker-engine
 
-**Description:** `safety-policy.js` hard-codes the owner's rig: `chainReferenceSha` 9062ec8a..., `chainReferenceGainDbByOut` 21.54 / 21.54 / 28.28 (D-057). That violates the rule that her rig is only the test profile (einmessen is universal, D-032). The owner's prompt, verbatim: "USBStreamer vs. Blackhole. That is a detail of my setup, einmessen shouldn't even know about that."
+**Description:** `safety-policy.js` hard-codes the owner's rig: `chainReferenceSha` (a fingerprint of the owner's chain), `chainReferenceGainDbByOut` (the owner's per-output reference gains) (D-057). That violates the rule that her rig is only the test profile (einmessen is universal, D-032). The owner's point (her exact words name her interface and her virtual device and are omitted here): which interface and which virtual device her rig uses is a detail of her setup, and einmessen should not even know about it.
 
 **Fix direction:** per-setup data (per output device and channel), with the trust model kept (architecture section 3.1).
+
+**Another leak (found by worker-design, via team-lead):** `src/contracts/golden/topology-owner.json` (the owner topology) is in `src/`, plus `owner_*` helper names in `tests/py/unit/test_design_topology.py`. worker-design moves it to `tests/fixtures/rew-reference-topology.json` with neutral names (lane: design; worker-engine reviews).
+
+**More leaks (worker-design, via team-lead):** `src/contracts/golden/make-golden.mjs` generates the owner topology (rig values in `src/`); `predict-result-position.json` and `verify-comparison.json` carry her tops' driver id and her crossover label; `docs/architecture.md` line 650 names `topology-owner.json`. **Direction:** the golden test vectors move to `tests/fixtures`, or use a neutral made-up topology (for example a 2.1 at 120 Hz), with nothing rig-specific under `src/`. **Owners:** worker-engine, after S2 part 1 (not tonight); the architect fixes architecture section 650; worker-design does the `topology-owner.json` move once the change manager has re-staged lane/design.
+
+**Open part (deferred by worker-engine):** the owner's mic sensitivity value in `tests/unit/engine/spl.test.js` and `tests/unit/ui/spl.test.js` must be neutralised before the repo goes public.
+**Ruling (team-lead, to the QE):** the committed rig-leak check must be structural, not a list of her values; an optional deny-list lives in an uncommitted local file.
+
+**Widened (team-lead):** the owner's virtual-device and audio-interface labels are in product code: `safety-policy.js` (the strict policy's output label pattern and the mic deny pattern), `sim.js` (its default output label) and `mock-adapter.js` (its strict pattern and the mock device labels). **Design (the architect):** the agent allow-list moves to the per-machine profile, and with no profile agents get no output device. **Owners:** worker-engine and worker-ui, with AD review; built after the morning. It must be done before going public.
 
 ## BUG-080: Session telemetry silently switches off at the server's 32 MiB file cap (2026-12-24)
 
 **Severity:** medium
-**Status:** open
+**Status:** partially fixed (the QE half is done; the worker-ui half is queued for after the morning)
 **Found in:** the telemetry poster (worker-ui) and `tests/serve.py` (QE)
 **Affects:** US-001 / US-002 (live-run evidence: a long session silently loses telemetry)
 **Found by:** team-lead (a long live session)
@@ -1317,6 +1326,12 @@ Critical and high defects block DoD.
 **Description:** The session telemetry hit the server's 32 MiB per-file cap after about 2 hours (about 18 MiB per hour at 4 records per second, even while idle). The server answers 507, and the poster then switches off for good, so a long session silently loses telemetry.
 
 **Fix direction:** rotate files, or warn visibly, and lower the idle rate.
+
+**Recurrence (QE, 2026-12-25):** the telemetry file silently stopped at its 32 MiB cap twice (the QE rotated it by hand both times). The defect is still open; it is a recurring item for the list.
+
+**Two parts (QE, 2026-12-25):**
+(1) QE half, DONE (commit request with the change manager, main only, for the S2 re-freeze): `tests/serve.py` rotates the file to `.part<N>.jsonl` at the 32 MiB cap and keeps accepting; the 128 MiB total cap stays. Tests are green.
+(2) worker-ui half, QUEUED for after the morning (team-lead): the idle record rate is too high (about 18 MiB per hour), and the page's poster switches telemetry off for good after any non-2xx; it should retry or back off, and say so.
 
 ## BUG-081: `src/design/presets.json` carries the owner's rig as product defaults (same class as BUG-079) (2026-12-24)
 
@@ -1329,7 +1344,13 @@ Critical and high defects block DoD.
 
 **Description:** The presets carry the owner's rig as product defaults: channels L/R/Sub (legacy); crossover fcHz 200 / order 4; subHighpass fcHz 22 / order 8; phaseCorrection rolloffTopHz 38 / fitLoHz 27 / slopeDbPerOct 40 (her amp's subsonic at 28 Hz); correction/level bandsHz main 150-12000 / 250-10000 and sub 30-250 / 32-180; alignment.bandHz 90-400 (= 0.45/2 x her 200 Hz crossover). A design without a topology silently assumes her rig.
 
-**Fix:** the presets keep only method values; the rig values go into the owner profile / test fixture; without a topology the design refuses ('topology-required'); A8 runs from the fixture, bit-exact.
+**Fix:** the presets keep only method values; the rig values go into the owner profile / test fixture; without a topology the design does not refuse: per D-065 every output is treated as a black-box full-range channel (one common level, no crossover, alignment or all-pass assumptions; correction bands come from the measured response, F-81c on an open edge, never from presets); a speaker topology is optional extra knowledge that enables more; A8 runs from the fixture, bit-exact.
+
+**Related (worker-design, for worker-ui after tonight):** until the presets are cleaned, a design straight from the preset without `params.topology` fails for a single Main L take with "no channel for driver 'R'". The UI's design service must always resolve the session topology into `params.topology`, never use the bare preset.
+
+**Second leak (found by worker-design, via team-lead):** `src/ui/services/design.js` `resolveParams` falls back to hard-coded crossover and high-pass values (`LEGACY_EDGES`) for old sessions. Owner: worker-ui, after S1. **Fix direction (D-065):** no fallback rig values: `LEGACY_EDGES` is replaced by black-box params (each output one black-box full-range channel), and there is no refusal.
+
+**Update (D-065, 2026-12-24):** the earlier fix direction ("'topology-required' plus a prompt") is superseded: without a topology every output is a black-box full-range channel (pure room correction); architecture sections 4.2 and 11.2. The architect, AE and worker-design adapt BUG-081; worker-ui adapts the Setup flow (topology optional, off by default).
 
 ## BUG-082: A single main with stimulusHpHz 100 always measures 'invalid' / 'no-valid-drift-channel', even in a clean room (2026-12-24)
 
@@ -1345,4 +1366,204 @@ Critical and high defects block DoD.
 **Repro:** `node --test --test-name-pattern="rehearsal finding" tests/sim/rehearsal-qe.test.js` (red).
 
 **Note:** the "+12 dB during the measurement" fault case is not discriminating until this is fixed.
+
+## BUG-083: The browser replays a capture quantum, giving a capture-gap (E-17a) (2026-12-24)
+
+**Severity:** high
+**Status:** fixed, live verification pending (QE page rehearsal and the morning session)
+**Found in:** capture path on the WebAudio adapter (worker-engine)
+**Affects:** US-001 (the live ladder and measurement)
+**Found by:** the live session of 2026-12-24 evening (via team-lead)
+**Owner:** worker-engine
+
+**Description:** A capture-gap at the live ladder came from the browser replaying a quantum (related to BUG-056).
+
+**Fix:** worker-engine, E-17a.
+
+**Fix:** committed in 441df92 (replay de-dup, worker-engine), AD-OK'd.
+
+## BUG-084: The sequence attestation did not cover the L to R step (pullChainAttestation saw only the GO file) (2026-12-24)
+
+**Severity:** high
+**Status:** verified (page, same rehearsal on 2c29889; the live session is the final check)
+**Found in:** `pullChainAttestation` (worker-engine)
+**Affects:** US-020 (one attestation per sequence), US-001
+**Found by:** the live session of 2026-12-24 evening (via team-lead)
+**Owner:** worker-engine
+
+**Description:** The one attestation for a sequence did not cover the step from Main L to Main R: `pullChainAttestation` saw only the GO file and not the sequence attestation. Under D-061 the owner attests; the sequence must carry over.
+
+**Fix:** committed in 441df92 (the attestation across the plan, worker-engine), AD-OK'd.
+
+**Page-verified** by the same rehearsal run on `2c29889` (14/14).
+
+## BUG-085: The idle mic-limit trip under the tightening stops the waiting ladder (a D-062 violation) (2026-12-24)
+
+**Severity:** high (it stopped tonight's run)
+**Status:** verified (page, same rehearsal on 2c29889; the live session is the final check)
+**Found in:** mic absolute limits under the MP-2 tightening (worker-engine)
+**Affects:** US-014 (D-062: room noise never stops anything), US-017
+**Found by:** the live session of 2026-12-24 evening (via team-lead)
+**Owner:** worker-engine (the AD reviews, section 98)
+
+**Description:** While the ladder is waiting (idle), the tightened mic limit trips on the room and stops it. Room noise must never stop a ladder (D-062).
+
+**Fix:** committed in 441df92 (the idle mic limits, worker-engine), AD-OK'd (section 98 criteria).
+
+**Page-verified** by the same rehearsal run on `2c29889` (14/14).
+
+## BUG-086: The SPL display uses only the 1 kHz offset, so Z under-reads; REW reads about 4 dB higher (2026-12-24)
+
+**Severity:** medium
+**Status:** open (the AE specs the cal-curve shape, E-61; the steady-pink LAeq check is pending)
+**Found in:** SPL readout (engine live path, E-61/E-80)
+**Affects:** US-015, US-028 (the dB SPL readings)
+**Found by:** the live session of 2026-12-24 evening (via team-lead)
+**Owner:** AE (spec), worker-engine
+
+**Description:** The SPL display uses only the 1 kHz offset of the calibration, so the Z reading under-reads for broadband signals. REW reads about 4 dB above einmessen. The steady-pink LAeq check against REW is pending.
+
+
+## BUG-087: The calibration "Load" button is swallowed by Playwright's file-chooser interception (2026-12-24)
+
+**Severity:** low
+**Status:** fixed (drag-and-drop and paste fallback)
+**Found in:** Setup, microphone calibration load (worker-ui)
+**Affects:** US-028 (load the calibration)
+**Found by:** the live session of 2026-12-24 evening (via team-lead)
+**Owner:** worker-ui
+
+**Description:** In the Playwright browser the file-chooser interception swallowed the "Load" click, so no calibration could be loaded.
+
+**Fix:** a drag-and-drop and a paste fallback.
+
+
+## BUG-088: The UI ladder cannot select channels (2026-12-24)
+
+**Severity:** medium
+**Status:** open
+**Found in:** Setup, level ladder controls (worker-ui)
+**Affects:** US-002, US-020 (the sequence), US-001
+**Found by:** the live session of 2026-12-24 evening (via team-lead)
+**Owner:** worker-ui
+
+**Description:** The UI ladder cannot select which channels to run, which the sequence (Main L, Main R, Sub) needs.
+
+**Progress (worker-ui, via team-lead):** built on `lane/ui` and with the change manager. Limitation: a new ladder replaces the previous ladder result (one engine handle per run), so separate single-speaker ladders do not add up. Morning rule: tick all speakers and run ONE ladder; use a single-speaker ladder only to re-check one speaker, then measure just that one. Post-M6 backlog (worker-engine and the AD, it touches the joint step): ladder results from separate runs combine.
+
+## BUG-089: The spectrum shows dBFS although a calibration is loaded (2026-12-24)
+
+**Severity:** medium
+**Status:** fixed (commit 441df92); verification pending
+**Found in:** dock and dashboard spectrum (worker-ui)
+**Affects:** US-021, US-022, US-028 (the calibration state), D-052
+**Found by:** the live session of 2026-12-24 evening (via team-lead)
+**Owner:** worker-ui
+
+**Description:** The spectrum is drawn in dBFS even with a calibration loaded; with a calibration it must show approx. dB SPL (D-052).
+
+**Fix:** the spectrum in dB SPL when a cal is loaded, in commit 441df92 (worker-ui).
+
+## BUG-090: About 80 console 404s from the GO-file poll under D-061 (2026-12-24)
+
+**Severity:** low
+**Status:** open
+**Found in:** the chain-check GO-file poll (worker-ui / worker-engine)
+**Affects:** console cleanliness (the QE's console checks), D-061
+**Found by:** the live session of 2026-12-24 evening (via team-lead)
+**Owner:** worker-ui / worker-engine
+
+**Description:** Under D-061 there is no GO file, and the poll keeps asking for it: about 80 console 404s.
+
+## BUG-091: An armed output stays armed indefinitely with nobody at the page (2026-12-24)
+
+**Severity:** medium (safety item; it does not block the freeze)
+**Status:** open (proposal for the AD and the architect to judge)
+**Found in:** the governor's arm state (worker-engine) and the UI note (UX text)
+**Affects:** US-001 (safety), US-020 (the sequence attestation lapses after 10 minutes, the arm itself never does), US-002
+**Found by:** the QE: the owner's :8765 page was still armed at about 21:26 from her 21:03 safety check, after she had gone to bed; the QE disarmed it
+**Owner:** worker-engine (the governor), with a UI text from the UX specialist
+
+**Description:** The arm never lapses. The sequence attestation expires after 10 minutes, but an armed output with nobody at the page stays armed indefinitely.
+
+**Proposal (to be judged by the AD and the architect):** auto-disarm (output off, audio closed) after N minutes with no sound and no user input, with a visible "output disarmed after inactivity" note. No owner question.
+
+**Update (architect, AD section 100):** the 10-minute idle auto-disarm is built now (overridable per D-064; input by agents does not count as activity). ID-2 is an open owner question (re-confirm the arming statements after 60 minutes armed, regardless of activity; recommendation yes, overridable); it is not built until she answers.
+
+## BUG-092: After the ladder, the Measure start is refused with 'chain-attestation-required': the sequence attestation does not reach the measurement in the page flow (2026-12-24)
+
+**Severity:** high (it blocks the S1 page rehearsal and the goal: no take, no result card)
+**Status:** verified (page rehearsal on 2c29889)
+**Found in:** the page flow from the ladder to the first measurement (the attestation handover: worker-engine's sequence attestation and worker-ui's flow)
+**Affects:** US-020 (one attestation per sequence), US-001, US-002; the GOAL (S1 rehearsal); related to BUG-084
+**Found by:** quality-engineer, the S1 page rehearsal on commit 441df92
+**Owner:** worker-engine and worker-ui
+
+**Description:** The ladder (L/R/Sub plus the joint step, one attestation) passes. The following Measure start is refused with 'chain-attestation-required', so there is no take and no result card. The sequence attestation does not reach the measurement in the page flow. BUG-084 was committed in 441df92 (attestation across the plan) and AD-OK'd, but the page rehearsal shows the measurement step is still not covered.
+
+**Close condition:** the S1 page rehearsal passes through to a result card with exactly one attestation.
+
+**Verified (page):** the QE's page rehearsal on the frozen build `2c29889` passed 14/14 (the live tree is frozen at `2c29889`; the morning gate is met).
+
+## BUG-093: On main, a tweeter or HF-only driver can get full-band pink at levels it may not survive (AD section 103 addendum) (2026-12-25)
+
+**Severity:** high
+**Status:** open (the fix is the S2 package: BB-1/BB-2/BB-3 plus SB-1; not on main yet)
+**Found in:** the governor's output rules on main (worker-engine)
+**Affects:** US-001 (safety: speaker protection), US-025 (black-box default), US-019; the public-readiness list
+**Found by:** Advocatus Diaboli (`docs/challenges.md` section 103 addendum), via team-lead
+**Owner:** worker-engine and the AD
+
+**Description:** On main a tweeter or an HF-only driver can get full-band pink at levels it may not survive: (i) on an output marked 'sub', up to -35 dBFS; (ii) on an output declared as a full-range main without protection data, up to -20 dBFS, because the main identity rule passes it.
+
+**Fix:** the S2 package (BB-1, BB-2, BB-3 plus SB-1).
+
+**Scope of the risk:** not a blocker for the owner's morning freeze: her rig has no HF-only drivers, and the tops carry the confirmed HP. The frozen build is safe for the owner's rig only.
+
+**Public readiness:** until the S2 package lands on main, the README must warn "don't use with separately wired tweeters or passive-crossover-less HF drivers"; the change manager's public-readiness scan item includes that warning.
+
+## BUG-094: Flaky test "BUG-016: the sim streams capture chunks in virtual real time" fails under full-tier load (2026-12-25)
+
+**Severity:** low
+**Status:** open (worker-engine, after the morning gate)
+**Found in:** `tests/unit/engine/interim.test.js` (the BUG-016 streaming test)
+**Affects:** test reliability (a flake is a defect per test plan section 1); it must not become a test we learn to ignore
+**Found by:** the full tier runs: it failed twice tonight (`lane/engine-s2` a2c3f62, and the main merge 9de80d0 at 29 s) and passes alone (via team-lead)
+**Owner:** worker-engine
+
+**Description:** Under full-tier load the test fails; alone it passes. Either the timing assertion is too tight under load, or the run really is slow.
+
+**Related:** BUG-073, whose named candidates included this same test (`interim.test.js:124`, "BUG-016"); this is a recurrence. Fix direction as for BUG-034, BUG-066 and BUG-073: make the assertion independent of machine load (count chunks and virtual time, not wall-clock), or establish that the run really is slow.
+
+**Recurrence (change manager, 2026-12-25):** in the commit of the docs (`1f4ff5f`) the unit tier failed 760/1 on the first run, on this test, at a load average of 15; the rerun was 761/0.
+
+## BUG-095: The S2 position watch costs about 17 ms of main thread per channel every 0.5 s during a measurement (2026-12-25)
+
+**Severity:** low to medium (a performance item; harmless at 1x on the owner's Mac)
+**Status:** open (after M6)
+**Found in:** the S2 position watch on `lane/engine-s2` (worker-engine)
+**Affects:** US-001 (multi-position measurement, M3); test reliability
+**Found by:** team-lead (via a profile)
+**Owner:** worker-engine, with the AE for a cheaper search that keeps the Z values comparable
+
+**Description:** The position watch costs about 17 ms of main thread per channel every 0.5 s during a measurement: about 3.5 % CPU live, and more with more channels. It is harmless at 1x on the owner's Mac, but it starved the sim at speed 10: the BUG-016 streaming test (BUG-094) goes red on `lane/engine-s2`; it is now mitigated by running that test at speed 5.
+
+**Related:** BUG-094 (the flaky BUG-016 streaming test).
+
+**Fix direction:** a cheaper search that keeps the Z values comparable (the AE agrees the method).
+
+**Follow-up (worker-engine's measurement, via team-lead):** a long main-thread task can eat into the gate's 200 ms heartbeat. The position watch is now split one channel per task, so the p99 lag is about 66 ms. The ladder's joint-step per-channel loop still runs as one task and needs the same split. Follow-up for worker-engine, **medium, before any rig with more than 3 channels** (this part is safety-adjacent because of the heartbeat; it may need the AD's look).
+
+## BUG-096: The first merged-tree sim run on 7335e89 hung (2285 s against about 305 s normally), the rerun was green (2026-12-25)
+
+**Severity:** medium
+**Status:** open (cause unknown; worker-engine is checking the code path)
+**Found in:** the sim tier on the merged tree `7335e89`
+**Affects:** test reliability; possibly a real defect (an await that never settles) from the task split
+**Found by:** the change manager's full tier run (via team-lead)
+**Owner:** worker-engine
+
+**Description:** The first merged-tree sim run on `7335e89` hung: 2285 s against about 305 s normally, with no result count. The rerun was green. The cause is unknown: either machine load, or a real await-never-settles path introduced by the task split (BUG-095 follow-up).
+
+**Next step:** worker-engine checks the code path; the change manager keeps full logs from now on. Promote to a high defect if it recurs or the path is confirmed.
 

@@ -131,7 +131,8 @@ def _f6_lo(plan, d, smoothed_power, grid, band_info, valid_from):
         return info["f6Hz"][0]
     lo, hi = band_rules._prelim(plan.edge(d, "low"), plan.edge(d, "high"))
     return band_rules.f6_points(db_pow(smoothed_power(d, 1 / 3)), grid.fl, lo, hi, valid_from.get(d),
-                                open_low=plan.edge(d, "low") is None)[1]
+                                open_low=plan.edge(d, "low") is None, open_high=plan.edge(d, "high") is None,
+                                M1=db_pow(smoothed_power(d, 1.0)))[1]
 
 
 def _check_fixed_options(params):
@@ -157,9 +158,14 @@ def _check_fixed_options(params):
         raise ValueError("level.common = false is not supported (one level for all channels, METHOD §5)")
 
 
+MAKEUP_MAX_DB = 12.0                            # design-spec F-87a (v1.37)
+
+
 def _channels_for(m, plan, drivers):
-    """ChannelResult per driver: matched by driverId, else by output (architecture §11.2)."""
-    by_drv = {c["driverId"]: c for c in m["channels"] if c.get("driverId")}
+    """ChannelResult per driver: matched by driverId, else by output (architecture §11.2). The D-065 black box
+    synthesises its drivers per output (drv-{out+1}), so there the output is the identity: takes from a session that
+    had a speaker setup carry that setup's driverIds, which name nothing in the black box."""
+    by_drv = {} if getattr(plan, "blackbox", False) else {c["driverId"]: c for c in m["channels"] if c.get("driverId")}
     by_out = {c["out"]: c for c in m["channels"]}
     out = {}
     for d in drivers:
@@ -268,7 +274,8 @@ def analyse(measurements, params, mic_cal=None, cache=None):
         cb = topology.driver_band_defaults(plan, d, "correction", params)
         if lb is None or cb is None:                                         # F-81 derived from edges + f6
             der = band_rules.derive(plan.edge(d, "low"), plan.edge(d, "high"),
-                                    db_pow(smoothed_power(d, 1 / 3)), grid.fl, valid_from[d])
+                                    db_pow(smoothed_power(d, 1 / 3)), grid.fl, valid_from[d],
+                                    M1=db_pow(smoothed_power(d, 1.0)))
             lb, cb = lb or der["level"], cb or der["correction"]
             band_info[d] = {"source": "derived", "f6Hz": list(der["f6"]), "inBandDb": der["inBandDb"]}
         else:
@@ -767,6 +774,10 @@ def design(measurements, params, mic_cal=None, internal=False, cache=None, diagn
     mk = params["makeup"]
     makeup, makeup_raw = predict.makeup_db(a["X"], Hw, a["positions"], refs, grid, a["widths"], mk["bandHz"],
                                            mk["roundDb"])
+    if makeup > MAKEUP_MAX_DB:                  # F-87a: > +12 dB on cut-only filters is never a real room correction
+        warnings.append(f"makeup-implausible: the make-up would be {makeup:+.1f} dB; the levels of the outputs differ too "
+                        "much to propose a make-up gain; check the level-outlier warning or the speaker setup (F-87a)")
+        makeup = None
     terms = {i["id"]: [(d, g) for d, g in plan.of_input[i["id"]] if d in Hw] for i in plan.inputs}
     keys = {i: ("+".join(d for d, _ in t) if legacy else i) for i, t in terms.items()}
     pr = predict.predictions_routed(a["X"], Hw, a["positions"], terms, keys, grid,

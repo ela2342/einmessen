@@ -14,7 +14,7 @@ import { convolve, rspectrum, besselI0, db10, db20 } from '../lib/signal.js';
 import { RAMP_ROOM } from '../unit/engine/_ladder.js';
 
 const fs = 48000;
-const topo = () => decodeGolden(JSON.parse(readFileSync(new URL('../../src/contracts/golden/topology-owner.json', import.meta.url), 'utf8')));
+const topo = () => ({ ...decodeGolden(JSON.parse(readFileSync(new URL('../fixtures/rew-reference-topology.json', import.meta.url), 'utf8'))), described: { at: '2026-01-01T00:00:00.000Z', by: 'fixture' } });   // BB-3: a described fixture (BUG-079: fixture under tests/)
 const src = (o = {}) => ({ kind: 'pink', levelDbfsRms: -38.5, durationS: 2, ...o });   // below the owner rule (−38.01)
 
 // ---- QE filters: Kaiser-windowed sinc (β 8), linear phase, scaled so the dense-FFT maximum is exactly `peakDb` (cut only)

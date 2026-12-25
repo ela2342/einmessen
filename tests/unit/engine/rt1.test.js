@@ -16,6 +16,7 @@ const fs = 48000;
 /** 2-way + sub, mono: woofer 0 (200…2000 Hz), tweeter 1 (≥ 2 kHz, confirmed protection 900 Hz → min = XO/2 = 1000 Hz), sub 2. */
 function topo3(o = {}) {
   return bound({
+    described: { at: '2026-01-01T00:00:00.000Z', by: 'fixture' },   // BB-3: a described fixture
     inputs: [{ id: 'in-M', name: 'M', refDriver: 'drv-w' }],
     drivers: [
       { id: 'drv-w', name: 'Woofer', out: 0, way: 'low', protectionHpHz: null, band: { low: 'xo-200', high: 'xo-2k' }, trimDb: 0, group: 'main' },

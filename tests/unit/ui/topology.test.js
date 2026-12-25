@@ -96,19 +96,28 @@ test('projection to setup.channels: owner-equivalent roles L/R/Sub, driverId, st
   assert.ok(p2.every((c) => c.role === c.name));   // non-legacy drivers keep their names as role
 });
 
-test('legacy channel map → equivalent topology (2.1), validates clean', () => {
+test('legacy channel map → black-box topology (D-065), validates clean; explicit edges give the 2.1 shape', () => {
   const ch = [{ out: 0, role: 'L', kind: 'main', name: 'L', group: 'Mains', trimDb: 0, chainGainDb: null },
     { out: 1, role: 'R', kind: 'main', name: 'R', group: 'Mains', trimDb: -1, chainGainDb: null },
     { out: 2, role: 'Sub', kind: 'sub', name: 'Sub', group: 'Sub', trimDb: 0, chainGainDb: -27 }];
   const t = T.topologyFromChannels(ch, 0);
   assert.deepEqual(errors(t), []);
-  // the legacy design's crossover and sub HP (presets: 200 Hz LR4, 22 Hz LR8), so the first edit doesn't change the design
-  assert.deepEqual(t.edges.map((e) => [e.kind, e.fcHz, e.order]).sort(), [['crossover', 200, 4], ['protect-hp', 22, 8]]);
-  assert.equal(T.topologyFromChannels(ch, 0, { xoHz: 120 }).edges.find((e) => e.kind === 'crossover').fcHz, 120);
+  // D-065: no rig defaults: a plain channel list is a black box (full-range drivers, no edges, a sub included)
+  assert.deepEqual(t.edges, []);
+  assert.ok(t.drivers.every((d) => d.blackBox === true && !d.protectionHpHz));
+  // only all four edge values give the crossover shape (e.g. from a design's params); no fallback for missing ones
+  const xt = T.topologyFromChannels(ch, 0, { xoHz: 120, xoOrder: 4, hpHz: 22, hpOrder: 8 });
+  assert.deepEqual(xt.edges.map((e) => [e.kind, e.fcHz, e.order]).sort(), [['crossover', 120, 4], ['protect-hp', 22, 8]]);
   assert.equal(t.drivers.find((d) => d.out === 1).trimDb, -1);
   assert.equal(t.drivers.find((d) => d.out === 2).chainGainDb, -27);
   const back = T.channelsFromTopology(t).channels;
-  assert.deepEqual(back.map((c) => [c.out, c.role, c.kind, c.trimDb]), ch.map((c) => [c.out, c.role, c.kind, c.trimDb]));
+  assert.deepEqual(back.map((c) => [c.out, c.role, c.trimDb]), ch.map((c) => [c.out, c.role, c.trimDb]));
+});
+
+test('D-065: a black-box sub keeps kind "sub" through the projection (ladder band, plan, export groups)', () => {
+  const ch = [{ out: 0, role: 'L', kind: 'main', name: 'L', trimDb: 0 }, { out: 2, role: 'Sub', kind: 'sub', name: 'Sub', trimDb: 0 }];
+  const back = T.channelsFromTopology(T.topologyFromChannels(ch, 0)).channels;
+  assert.deepEqual(back.map((c) => c.kind), ['main', 'sub']);
 });
 
 test('issue texts (§9.4) are plain language and name the entities', () => {

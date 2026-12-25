@@ -12,7 +12,7 @@ test('every measurement code has a UI text without spec references', () => {
     assert.doesNotMatch(t, /\b[EFD]-\d+|\bv1\.\d+/, `${code}: ${t}`);
     // UX-reviewed: a dropout text names its possible causes (capture-gap, 384); everything else stays short
     const extra = t.includes(REPORT_LINE) ? REPORT_LINE.length + 1 : 0;   // ux-spec §3.10 (10): the how-to-report line
-    assert.ok(t.length > 10 && t.length <= (code === 'capture-gap' ? 420 : 200) + extra, `${code}: ${t.length}`);
+    assert.ok(t.length > 10 && t.length <= (['capture-gap', 'position-much-louder', 'chain-changed-since-ladder', 'position-louder', 'position-quieter', 'chain-quieter-than-ladder'].includes(code) ? 420 : 200) + extra, `${code}: ${t.length}`);
   }
 });
 

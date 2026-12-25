@@ -36,6 +36,7 @@ export class GateCore {
   expectEnvelope(spec) { this.wd.expectEnvelope(spec); }
   /** E-70e EE-1: rule (c) suspended / active for the playing LADDER program (the adapter decides from the program's handle). */
   suspendRelative(on) { this.wd.suspendRelative(on); }
+  lowerSignalExpectation(db) { return this.wd.lowerSignalExpectation(db); }   // E-94 PC-1 (tighten only)
   /** Hotfix 3 (D-062): the mic rules judge only until this audio time (the program's end + fade + chain latency). */
   activeUntil(atS) { this.wd.setActiveUntil(atS); }
   /** E-93 MP-2: the session's (a)/(b) tightening (dB, only up). */

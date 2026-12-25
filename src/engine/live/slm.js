@@ -1,10 +1,11 @@
 // Sound level meter (architecture §13.1, AE ruling): weighted per-sample signal, exponential time weighting F (125 ms)
 // / S (1 s), Leq since reset, rolling Leq_T (T = 1/5/15/30/60 min) from a ring of 1 s Leq values, LCpeak (C-weighted
 // SAMPLE peak since reset). Levels in dBFS (E-01: sample RMS); E-80: read({ splOffsetDb }) adds the SPL values (display
-// only; the offset comes from cal.js splCalibration, ONE rule). The SLM ignores
-// the mic cal frequency curve in v1 (≤ 0.5 dB on A/C-weighted programme, AE). Pure; Node-testable.
+// only; the offset comes from cal.js splCalibration, ONE rule). E-61a (v1.103): with a mic cal the signal first passes the
+// cal SHAPE filter G (calshape.js: relative to 1 kHz, ±12 dB, Z band) — the 1 kHz value stays in the offset. Pure.
 
 import { WeightingFilter } from './weighting.js';
+import { CalShapeFilter } from './calshape.js';
 
 export const TIME_CONSTANTS_S = Object.freeze({ F: 0.125, S: 1 });
 export const LEQ_T_MIN = Object.freeze([1, 5, 15, 30, 60]);
@@ -27,7 +28,15 @@ export class SoundLevelMeter {
     this.sum = 0; this.n = 0; this.peak = 0;
     this.secAcc = 0; this.secN = 0; this.secCount = 0; this.secHead = 0; this.sec.fill(0);
   }
-  push(x) {
+  /** E-61a: the cal shape G before the weighting (null → off). Restarts the filters' state; Leq etc. keep running. */
+  setMicCal(micCal) { this.g = micCal ? new CalShapeFilter(micCal, this.fs) : null; }
+  push(xRaw) {
+    for (let i = 0; i < xRaw.length; i++) {                              // unweighted RAW sample peak, rolling ~100 ms (R4)
+      const ax = Math.abs(xRaw[i]); if (ax > this.segPeak) this.segPeak = ax;
+      if (++this.segN >= this.segLen) { this.seg[this.segHead] = this.segPeak; this.segHead = (this.segHead + 1) % 10; this.segPeak = 0; this.segN = 0; }
+    }
+    const x = this.g ? this.g.process(xRaw) : xRaw;                      // E-61a (delayed by the FIR; display only)
+    if (!x.length) return;
     const y = this.w.process(x), yc = this.c.process(x), a = this.alpha, spS = this.fs;
     let ms = this.ms;
     for (let i = 0; i < y.length; i++) {
@@ -40,8 +49,6 @@ export class SoundLevelMeter {
         this.secCount = Math.min(this.secCount + 1, this.sec.length); this.secAcc = 0; this.secN = 0;
       }
       const p = Math.abs(yc[i]); if (p > this.peak) this.peak = p;
-      const ax = Math.abs(x[i]); if (ax > this.segPeak) this.segPeak = ax;   // unweighted sample peak, rolling ~100 ms (R4)
-      if (++this.segN >= this.segLen) { this.seg[this.segHead] = this.segPeak; this.segHead = (this.segHead + 1) % 10; this.segPeak = 0; this.segN = 0; }
     }
     this.ms = ms;
   }
@@ -66,6 +73,6 @@ export class SoundLevelMeter {
              weighting: this.weighting, timeWeighting: this.timeWeighting, levelDbfs: db10(this.ms),
              leqDbfs: db10(this.n ? this.sum / this.n : 0), leqT, lcpeakDbfs: this.peak > 0 ? 20 * Math.log10(this.peak) : -Infinity,
              peakRecentDbfs: (() => { let m = this.segPeak; for (const v of this.seg) if (v > m) m = v; return m > 0 ? 20 * Math.log10(m) : -Infinity; })(),
-             peakKind: 'sample', splOffsetDb: o, calibrated: false };
+             peakKind: 'sample', splOffsetDb: o, calibrated: !!this.g, calShape: !!this.g };
   }
 }

@@ -188,12 +188,12 @@ No deep imports across modules (`src/ui/**` may not import `src/engine/analysis.
       // refuses (throws) unless the context really plays to outputId: verifies ctx.sinkId === outputId and the device
       // label; NEVER falls back to the default output (AD A-2).
       // Input (AD WD-2): `inputId` is REQUIRED — no silent default-input fallback; the opened track's deviceId/label is
-      // verified. Input device rule is policy data; strict: input ≠ output device and input label NOT /^BlackHole/
+      // verified. Input device rule is policy data; strict: input ≠ output device and input label NOT a virtual loopback device
       // (a loopback input would let the ladder and the acoustic watchdog see the electrical signal, i.e. no acoustic
       // protection). Plausibility in the ladder: ambient ≥ −110 dBFS RMS over 1 s of pre-roll (E-14b v1.15),
       // otherwise refuse "no acoustic input".
       // This rule applies ONLY to the measurement-mic input (capture, ladder, acoustic watchdog). Programme inputs —
-      // dashboard/programme RTA (§13.2), US-007 programme reference, US-009 — may be BlackHole, even the output device
+      // dashboard/programme RTA (§13.2), US-007 programme reference, US-009 — may be a virtual loopback device, even the output device
       // with disjoint channels (D-036/D-039); they never feed the ladder or the watchdog. Takes the single-instance audio lock
       // (navigator.locks 'einmessen-audio', ifAvailable) — a second tab can view but not open audio (AD A-12).
       // OpenInfo = { sampleRate, maxOutChannels, inputSettings: { echoCancellation, noiseSuppression,
@@ -233,10 +233,10 @@ independent of the main thread). The gate worklet above implements D-011 (4); `o
 **SafetyPolicy** (`io/safety-policy.js`, D-011/D-014, AD A-3) — **strict by default**, so D-007 holds without anyone clicking anything:
 `capDbfsRms −20` (**D-056**, was −35; the acoustic margin stays in REAPER), `signalTypes {pink, multinoise}`,
 `channels {0,1,2}`, output label must match
-`/^BlackHole 16ch( \(Virtual\))?$/` exactly **and** the device must report `maxChannelCount === 16` (**D-026**,
-supersedes D-025; AD SP-5: `/^BlackHole/` also matched
-"BlackHole 2ch" and aggregate/multi-output devices; the real Chrome label is "BlackHole 16ch (Virtual)").
-A differently named BlackHole is refused (no unlock path, D-058).
+the test profile's output-label rule **exactly** (an anchored pattern for the test rig's virtual loopback device, including
+Chrome's "(Virtual)" suffix; the value lives in the strict policy data) **and** the device must report the expected
+channel count (**D-026**, supersedes D-025; AD SP-5: a prefix match also admitted the same driver's smaller variant and
+aggregate/multi-output devices). Any other device is refused (no unlock path, D-058).
 **No unlock path at all (D-058, AD §47 SAFE-1; supersedes D-011(2)/D-014's unlock file and D-056 amendment 2):** no
 file, setting, URL or console call can change **any** part of the strict policy — labels, channels, channel counts, levels,
 signal types. (Even widening labels/channels could admit an output whose chain gain einmessen doesn't know — at the same
@@ -271,11 +271,12 @@ unchanged since the reference" in her own words, recorded by the orchestrator (t
   rig is diagonal (e.g. L/R also routed into the sub track for the music path would fail); the QE reports the actual routing
   matrix from the snapshot at the next session, and a NO-GO there is an owner decision (change the routing, or build the
   later gain-matrix support).
-- **V_FS default:** the constant uses the stricter ADA8200 reference level **+18 dBu** (6.15 V; higher gain → lower L_max);
-  "confirm the ADA8200 reference level (+16 or +18 dBu)" is on the owner's D-057 checklist.
+- **V_FS default:** the constant uses the stricter of the two documented reference levels of the owner's
+  interface, **+18 dBu** (6.15 V; higher gain → lower L_max); "confirm the interface's reference level (+16 or +18 dBu)" is
+  on the owner's D-057 checklist.
 **Confirmations are bound (AD §54 IC-2; format ruled 2026-12-24):** `drivers[].protectionConfirmed` and
 `drivers[].peMaxConfirmed` are either absent or `{ confirmedAt: ISO, outputKey: string, value }` — `outputKey` =
-the **output** identity (AD IC-4): output **deviceId** (Chrome's per-origin/profile id — the label "BlackHole 16ch" alone is
+the **output** identity (AD IC-4): output **deviceId** (Chrome's per-origin/profile id — a virtual device's label alone is
 identical on every machine) + label + channel `out` + driver id; *not* the input (the speakers and amp sit behind the
 output, a new mic changes nothing there). `value` covers **all** confirmed fields: protection → `{ protectionHpHz }`, power
 → `{ peMaxW, zMinOhm }`. A confirmation counts only if `outputKey` matches the current arming **and** every field in `value`
@@ -301,6 +302,28 @@ only while silent (`'busy'`), refuses validation errors / `'unprotected-hf-drive
 `requiredStimulusHpHz` exactly (`'stimulus-hp-required'`); previews: rendered for the governor's topology
 (`'preview-binding'`) plus HP mask (`'preview-hp-mask'`) · `adapter.play({ provenance })` — the governor itself generates
 the program from provenance. Verify plans use the feed map instead (§13.5).
+**Arming without a speaker description (D-065 vs BUG-033; AD verdict pending):** the governor needs to know **which
+outputs may play** (the selected output set and their identities), not the speakers behind them. `arm()` therefore always
+receives a topology, and without a user one that is the **black-box topology** (`blackBoxTopology(channels)`: one
+full-range driver per *selected* output, no edges, no protection data) — this satisfies BUG-033's intent (no playing to
+unknown or unselected outputs: `output-not-in-topology` still refuses every other output). On black-box outputs only the
+cap (plus ramp, ladder, watchdog) applies; `requiredHpByOutput()` is 0 for them; SAFE-2 doesn't apply (no confirmed power
+data). An empty output selection still can't arm (`no-outputs-selected`).
+**AD condition (challenges.md §92, binding):** this keeps BUG-033's *routing* intent but not its *protection* intent — with
+required HP 0 and SAFE-2 n/a, full-band pink could reach −20 dBFS into an undeclared tweeter or a small top. Therefore:
+- **black-box outputs are capped at ≤ −35 dBFS RMS** (the unattested region) until a speaker description exists for them;
+- the ladder adds an **HF-only check** (a tweeter-like response — energy only at high frequencies — → `unexpected-speaker`
+  stop), per the AE; the existing full-range identity rule (D ≤ +15) only catches too much bass.
+- **BB-3 (AD §97, fail-safe default):** "black-box" is the **default**, not a flag the caller must remember. A driver counts
+  as *described* only if it carries an explicit user-description marker set by the Speakers editor (`described: true`) or
+  confirmed protection / way data entered by the user; every other driver — including topologies built without
+  `blackBoxTopology()`, imported or old sessions — is black-box and capped at ≤ −35. Test: full-range drivers with no
+  marker and no protection data → −35.
+- **BUG-033 / US-025 reading (confirmed):** the governor keeps requiring a topology object at `arm()`; under D-065 the UI
+  supplies the black-box topology when the user hasn't described speakers.
+- **Owner answer (deferring to D-064):** BB-1 (black-box cap ≤ −35) and BB-2 (HF-only check) stand as the default; BB-1 is
+  **overridable** like every block ("I understand and accept the risk", §16). The per-output "full-range" confirmation is
+  **not** built.
 
 **Chain attestation above the old cap (D-056 amendment CC20-1; AD §44 AT-1…AT-3, binding):** the strict policy carries
 `attestationAboveDbfsRms: −35`. Any program start (ladder step, run, live-TF chunk **including every Extend**, preview) whose
@@ -370,6 +393,22 @@ own envelope gain `g_i` **removes its pre-scheduled fade-out too**, so the adapt
 fade-out (and keep `src.stop`)** in the same call — the CC-1/CC-4 invariant "a fade-out + stop ≤ 120 s ahead is always
 scheduled" must hold after a hold. The decrease itself may be immediate or a short ramp (AE). The `playing` event gets an
 update `hold: { levelDbfs, atFrame }`.
+
+**Idle auto-disarm (BUG-091; ruled with the AD, challenges.md §100):** the governor holds an engine-side timer: after
+**10 min** with nothing playing or scheduled **and** no arming-relevant operator activity, it **disarms the output only**
+(statements and attestation cleared; mic and live analysis keep running) and emits `disarmed { reason: 'idle' }`; the UI
+shows "Output disarmed after 10 minutes without activity — run the safety check again to play". Re-arming = the normal
+checklist.
+- **Activity** = `governor.noteActivity()`, called by the UI **only** for input on output-relevant controls (the output
+  band, STOP, the start buttons, the level fields) — not any page input; it can only postpone, never re-arm; it is
+  **ignored in agent sessions** (`?agent=1`), because Playwright/CDP input is `isTrusted` and an agent working in the page
+  would otherwise keep the owner's output armed all night (ID-1). Live monitoring is not activity.
+- **Absolute bound (ID-2) — owner question, not built:** re-confirm the arming statements after 60 min armed regardless of
+  activity (orchestrator recommends yes, overridable per D-064); recorded in status.md; built only after her answer.
+- **Overridable (orchestrator ruling, D-064):** `idle-disarm` is overridable like every rule — per session, with the
+  conspicuous indication, never by agents. The AD's concern (ID-3: it covers the absent operator, like the dead-man gate)
+  was considered and overruled by D-064.
+- Background-tab throttling may delay the disarm by ≈ 1 min — acceptable (ID-4).
 
 **SafetyGovernor** (in `adapter.js`, used by every adapter, also unit-tested in Node):
 - **Armed only after the safety acknowledgement** (`governor.arm(deviceKey)`, called by the UI when the before-any-sound
@@ -645,9 +684,20 @@ choices (phases, target, smoothing, level/correction rules, AP policy, FIR lengt
 carry `channels`, crossover/HP frequencies and orders, `bandsHz.main/sub`, `alignment.bandHz`, or the roll-off model's
 `rolloffTopHz` / `fitLoHz` (speaker-specific; derived from the topology edges and measured −6 dB points per §11.2 / AE).
 `bandsHz` stays as an empty per-driver override map `{}`. `phaseCorrection.enabled` in a preset means "enable if the
-METHOD §8 validation passes", never "on regardless". A design with neither `params.topology` nor legacy `channels` → error
-`topology-required` ("set up Speakers & routing"); stored legacy designs keep running (snapshot params). The owner's rig
-lives only in her session topology and, for A8, in test fixtures (`tests/py/unit/`, `topology-owner.json`).
+METHOD §8 validation passes", never "on regardless". **Default = no speaker setup (D-065, supersedes the `topology-required` refusal):** without a user topology every output
+is a **black-box full-range channel** — `blackBoxTopology(channels)`: one input per output, one driver per output with
+`way: 'full'` (or **`way: 'sub'`** where the channel's kind is `'sub'` — a hint only: it keeps the ladder's sub band and
+identity rule and round-trips through `channelsFromTopology`; still no edges, no protection, `blackBox: true`, black-box
+under BB-3), **open band edges** (`band.low/high = null`, bands from its own measured −6 dB points, F-81c), routes 1:1, no
+crossover, no sub alignment, no protection HP, AP off. The design corrects each output cut-only for the room; a topology
+is optional extra knowledge that enables crossovers, alignment, shared drivers and protection. Level across black-box
+outputs (AE): **one common L0** — all black-box outputs are treated as **one component** (a black box usually plays one
+system; per-output L0 would leave an L/R imbalance uncorrected); F-82 `level-outlier` (> 6 dB from the median) with its
+exclude option covers unrelated outputs such as a monitor. **Makeup common** (F-87 over all outputs). No alignment/delay;
+correction and level bands from F-81c; AP/roll-off **off** (F-86, even if f6_lo < 60 Hz); stimulus HP only where a
+protection is confirmed. Stored legacy designs keep running (snapshot
+params). The owner's rig
+lives only in her session topology and, for A8, in the committed regression fixture `tests/fixtures/rew-reference-topology.json` (§19); the contract golden uses a neutral example (`src/contracts/golden/topology-example.json`).
 Presets (design-spec v1.1, AE; D-003): **`dj` = rew-api EA** (field values below); **`dj-lowlatency` = EA0**
 (`phaseCorrection.enabled=false`, `subHighpass.phase='minimum'`, `fir.preS=0.05`); **`live`** = new: everything minimum phase
 (`crossover.phase='minimum'`, `subHighpass.phase='minimum'`), phase correction off, `fir.preS=0.002`, `fir.fadeInS=0.001`, `alignment.delayRangeMs=[-8, 8]`, latency per filter
@@ -968,9 +1018,9 @@ length (D-005); > 4 GB refused. The reader accepts fmt 16/18/40 (extensible), fl
 | A3 | Sim without cyclic prefix/drift correction must fail S3 (guards against regressions that silently disable them, L-P01) | L-P01 | tests/sim |
 | A4 | SNR/coherence: S5/S6/S7 — SNR_avg at 1/3 oct = truth ± 2 dB where SNR_true ≥ 0 dB (mains + sub, white/pink/red noise); actual error ⟨\|H̄−H\|²⟩ = ⟨N̄⟩ ± 2 dB; silent channel 0 ± 1.5 dB; sub quality independent of HF noise | L-P02, E-35…E-37a | tests/sim |
 | A5 | Capture frame-aligned to playback start; clock slip → `clock-discontinuity`, invalid (S11a); capture gap → abort (S11b); clip → invalid (S11c) | E-17, E-18, E-26, AD A-4 | tests/sim |
-| A6 | Governor: rejects > cap (actual buffer RMS), fades ≤ 50 ms, auto-stops, STOP/Esc from every view. Default policy strict (pink/multinoise, ≤ −20 dBFS RMS (D-056), ch 1–3, BlackHole only; programs > −35 need a fresh chain attestation, CC20-1) without any unlock; open() refuses when sinkId can't be verified; gate mutes within 250 ms when the main thread stops sending heartbeats (simulated long task); capture path has no route to destination; second tab can't open audio; hidden tab stops output | D-007, CLAUDE.md, AD A-1/2/3/12/13/14 | tests/unit/engine + tests/e2e |
+| A6 | Governor: rejects > cap (actual buffer RMS), fades ≤ 50 ms, auto-stops, STOP/Esc from every view. Default policy strict (pink/multinoise, ≤ −20 dBFS RMS (D-056), ch 1–3, the test profile's output device only; programs > −35 need a fresh chain attestation, CC20-1) without any unlock; open() refuses when sinkId can't be verified; gate mutes within 250 ms when the main thread stops sending heartbeats (simulated long task); capture path has no route to destination; second tab can't open audio; hidden tab stops output | D-007, CLAUDE.md, AD A-1/2/3/12/13/14 | tests/unit/engine + tests/e2e |
 | A7 | Live acceptance **A1–A9 of engine-spec §9** (D-007 limits; mic not moved between runs, AD A-17): repeatability R−L ≤ 0.01 ms / Sub−L ≤ 0.02 ms, L/R Q10 ≥ 25 dB, sub ≥ 15 dB, E-37b ≥ 50 dB (provisional thresholds, AE reviews after the first run) | US-001, engine-spec §9 | tests/e2e (hardware, opt-in) |
-| A8 | (Expected `cutOnlyTrimDb = 0` for EA/EA0; a non-zero trim is reported as a defect, not absorbed.) Design on rew-api `design/irs.npz` (7 pos) with roll-off model from `old_position_1/irs.npz` (`shelfDb` 5), cal `7161942.txt`: preset dj reproduces `FIR_EA_*.wav`, preset dj-lowlatency `FIR_EA0_*.wav`. Tolerances (AE): delay and polarity identical; L0 ± 0.01 dB; filter ≤ 0.01 dB / ≤ 0.1° (28 Hz–20 kHz where \|H\| > −40 dB); max\|Δtap\| ≤ 1e-6·max\|tap\|; length and pre-delay identical; maxGainDb ≤ 0 (10 Hz–20 kHz). SPL offset not reproduced | US-003, METHOD | tests/py/validation (CPython) and once in Pyodide (tests/browser) |
+| A8 | (Expected `cutOnlyTrimDb = 0` for EA/EA0; a non-zero trim is reported as a defect, not absorbed.) Design on rew-api `design/irs.npz` (7 pos) with roll-off model from `old_position_1/irs.npz` (`shelfDb` 5), the owner's mic cal fixture: preset dj reproduces `FIR_EA_*.wav`, preset dj-lowlatency `FIR_EA0_*.wav`. Tolerances (AE): delay and polarity identical; L0 ± 0.01 dB; filter ≤ 0.01 dB / ≤ 0.1° (28 Hz–20 kHz where \|H\| > −40 dB); max\|Δtap\| ≤ 1e-6·max\|tap\|; length and pre-delay identical; maxGainDb ≤ 0 (10 Hz–20 kHz). SPL offset not reproduced | US-003, METHOD | tests/py/validation (CPython) and once in Pyodide (tests/browser) |
 | A9 | Cut-only by construction (trim, `cutOnlyTrimDb`) and checked: max gain ≤ 0.0 dB exactly over the **full band 0–24 kHz** (D-002 "at any frequency", CLAUDE.md) after windowing, exact DFT, on float64 and on the exported float32 taps; export blocked otherwise. If EA/EA0 fail only outside 10 Hz–20 kHz, that's a defect for the AE, not a tolerance change | D-002 | tests/py/unit + tests/e2e |
 | A10 | FIR vs ideal (EA, pre 500 ms): mains ≤ 0.02 dB / 0.1°, sub ≤ 0.09 dB / 1.3° (28 Hz–20 kHz) | METHOD §9 | tests/py/unit |
 | A11 | 57,600-tap filters design, export and re-import bit-exactly | D-005 | tests/unit/store + tests/py/validation |
@@ -1032,7 +1082,7 @@ workers touch disjoint file sets (§2), so the three lanes run in parallel.
 | Q4 | Design regression A8–A10 (CPython), A17 (sim from irs.npz → engine → design) | D1/D3, Q3, E5 |
 | Q5 | Safety tests A6 (unit + E2E) | E4, U1 |
 | Q6 | E2E flows in sim mode: setup → measure 3 positions → analyze → design dj + dj-lowlatency + live → compare → export → reimport (A12–A16) | U4–U8 |
-| Q7 | Hardware smoke A7 (D-007 limits, opt-in, BlackHole only) | E5, U5 |
+| Q7 | Hardware smoke A7 (D-007 limits, opt-in, the test profile's output device only) | E5, U5 |
 
 ### Order: walking skeleton first (AD A-16)
 
@@ -1078,7 +1128,7 @@ fixes the model and the boundaries.
 
 | Item | Where | Owner-setup assumption | Classification |
 |---|---|---|---|
-| Strict safety policy: BlackHole label + `maxChannelCount === 16`, channels 0–2, −20 dBFS RMS (D-056; was −35), pink only | D-007, D-011, D-014, D-026; §3.1 SafetyPolicy | the owner's routing | → **automation profile data** |
+| Strict safety policy: the test rig's virtual-device label + channel count, channels 0–2, −20 dBFS RMS (D-056; was −35), pink only | D-007, D-011, D-014, D-026; §3.1 SafetyPolicy | the owner's routing | → **automation profile data** |
 | Unlock via `local/safety-unlock.json` | D-011, D-014; §3.1 | owner is the only human user | → **removed entirely (D-058)**; the engine ignores the file |
 | REAPER read-only chain snapshot + level ladder, whitelist | D-018, D-020, D-028, D-031 | REAPER behind an aggregate device | → **QE live harness only** (already outside the product code) |
 | Topology: 2 mains (L, R) + 1 sub, roles `L`/`R`/`Sub`, design rejects > 1 sub | §4.2 `channels`, design-spec §4 | 2.1 system | → routing matrix (D-034, §11.2) |
@@ -1087,9 +1137,9 @@ fixes the model and the boundaries.
 | XO 200 Hz L-R4, sub HP L-R8 22 Hz, roll-off model 38/27/40 dB/oct/−60, alignment band 90–400 Hz, level/correction bands (250–10k / 32–180; 150–12k / 30–250) | presets.json (dj / dj-lowlatency / live), design-spec §3–§4 | the owner's speakers and amp subsonic | → **example values**; bands must follow the user's XO/HP (AE) |
 | Export layout `tops-sub` (`FIR_<v>_Tops.wav` 2 ch + `FIR_<v>_Sub.wav`) | §6, US-005 AC | 2.1 | → generic channel groups; `tops-sub` = one predefined grouping |
 | Playback profile `reaper-stereo-to-mono-sub` (+6 dB sub) | §6 gains statement, METHOD §10 | REAPER stereo→mono | → one optional example profile; gains statement generic |
-| Mic: UMIK-1 (2-ch device, use ch 0), cal file 7161942 | engine-spec E-16/E-40, fixtures | UMIK-1 | already generic (any REW/miniDSP cal, input channel selectable); fixture stays a fixture |
+| Mic: the owner's USB measurement mic (2-ch device, use ch 0) and its cal file | engine-spec E-16/E-40, fixtures | UMIK-1 | already generic (any REW/miniDSP cal, input channel selectable); fixture stays a fixture |
 | 48 kHz only | E-02, all formats | owner's chain at 48 kHz | → device rate 44.1/48/96 (D-035, §11.2) |
-| Guidance/wording mentioning REAPER/BlackHole | ux-spec (checklist, examples) | owner | → UX: generic wording, owner setup only in the test profile |
+| Guidance/wording mentioning the owner's DAW / virtual device | ux-spec (checklist, examples) | owner | → UX: generic wording, owner setup only in the test profile |
 
 ### 11.2 Decided target picture
 
@@ -1175,8 +1225,11 @@ TopologyIssue = { code, severity: 'error' | 'warning' | 'info', entity: 'input' 
   `timingRefOut` are a **derived projection**, recomputed in the same update as every topology edit (per driver:
   `{ out, role, kind: way === 'sub' ? 'sub' : 'main', name, group, trimDb, chainGainDb, stimulusHpHz:
   requiredStimulusHpHz(d, t), driverId }`), so measure/ladder/identify/live keep working unchanged. `role` = `L`/`R`/`Sub`
-  when the topology is legacy-equivalent, otherwise the (unique) driver name. Legacy sessions without a topology: the editor
-  shows `topologyFromChannels(channels)` and writes it on the first edit. **New sessions start empty** (`channels: []`, no topology; UX P0-1,
+  when the topology is legacy-equivalent, otherwise the (unique) driver name. Legacy sessions without a topology: since **D-065** the effective
+  topology is the **black-box** projection (`blackBoxTopology`, same `drv-{out+1}` ids as B', `way: 'full'`, or `'sub'` as a
+  hint for sub channels, no edges) — the legacy `LEGACY_EDGES` (200 Hz / 22 Hz) default is **removed** (it was the owner's
+  rig, BUG-079 class); a channel's old `kind: 'sub'` no longer implies a crossover, only the ladder's sub band. The Speakers editor is optional and off by default; writing a topology is an
+  explicit user action. **New sessions start empty** (`channels: []`, no topology; UX P0-1,
   D-032 — the owner rig is only a test fixture via explicit options); an empty setup reads as "not started" and blocks
   Measure. Stored/imported sessions are never migrated or rewritten on load.
   **One legacy projection (ratified 2026-12-23, worker-ui B'):** `topologyFromChannels(channels, timingRefOut, { xoHz, xoOrder,
@@ -1278,7 +1331,10 @@ TopologyIssue = { code, severity: 'error' | 'warning' | 'info', entity: 'input' 
   (crossover / protective HP / open) reproduces the owner values. **One measurement per driver and position serves every
   input that feeds it.**
   - **Level:** one L0 per **connected component** of the routing graph (a shared driver couples its inputs; one target
-    per input would contradict itself at the shared driver); outlier rule `level-outlier` per driver.
+    per input would contradict itself at the shared driver); outlier rule `level-outlier` per driver (> 6 dB from the
+    component's median) with the **exclude option** `params.level.excludeFromTarget: [driverId…]` (optional, default `[]`;
+    session-scoped ids, not remapped): those drivers are still corrected against the common target but don't enter the
+    component's min L0; the result records `level.excludedFromTarget`, the warning reads "excluded from the common level".
   - **Alignment:** chained outward from the driver containing 1 kHz, pair-wise at each shared crossover over
     [0.45, 2]·fc; a shared driver gets one delay/polarity scored over all feeding inputs (generalises "sub vs L and R").
   - **Causality:** one latency offset per component; **AP** identical within a component and only after the METHOD §8
@@ -1406,7 +1462,7 @@ No streaming convolution graph in v1. Instead:
   interface, but `'file'` and `'device'` are refused by `preview.render`/`play` in v1. Rules already fixed for US-009:
   - files: render-then-play only; the governor checks the maximum over the whole rendered file (float WAVs can exceed 1.0;
     ~20 dB programme dynamics; PV-5);
-  - device input: the **same device as the output is allowed** (owner: BlackHole in and out). Feedback protection =
+  - device input: the **same device as the output is allowed** (owner: the same virtual device in and out). Feedback protection =
     **disjoint channels** — the set of input channels read ∩ the set of output channels written must be empty, else refuse —
     plus the acoustic and output watchdogs. A device-input path is inherently streaming, so for US-009 it needs PV-3
     (streaming output watchdog with AE thresholds: peak ≤ cap + 15 dB, RMS windows short and long) — design work then.
@@ -1502,8 +1558,8 @@ channels + watchdogs.
   analysis worklet (0 outputs) → the live worker. Permission is per origin (one prompt covers both); Chrome resamples each
   input to the context rate; **the two inputs have independent clocks** — irrelevant for RTA/SPL, relevant for US-007's
   dual-channel TF (drift handling needed there). The single-instance lock covers output only; inputs are per tab.
-- Analysing an input plays nothing, so it is outside D-036 (which is about *playing* programme). BlackHole as the programme
-  input while einmessen outputs to BlackHole is fine for analysis (read-only), but the UI labels which channels are
+- Analysing an input plays nothing, so it is outside D-036 (which is about *playing* programme). A virtual loopback device as the
+  programme input while einmessen outputs to the same device is fine for analysis (read-only), but the UI labels which channels are
   einmessen's own output (D-036 disjoint-channel rule applies when US-009 ever *plays* programme).
 - Channel count: getUserMedia on macOS may deliver ≤ 2 channels; the dashboard handles 1–2 programme channels.
 - **API (worker-engine proposal, ratified 2026-12-23):** `adapter.openProgrammeInput({ inputId, channels: [0] | [0, 1] })` →
@@ -1520,7 +1576,7 @@ channels + watchdogs.
     refused (`programme-overlaps-mic`). On the same device einmessen opens **one** `getUserMedia` stream with the channels
     both need and splits it (`ChannelSplitter`) — the mic channel to the capture worklet, the programme channels to the
     programme worklet; if the browser delivers fewer channels than needed → refused (`input-channels-unavailable`; Chrome on
-    macOS may cap at 2). The mic rule (WD-2: explicit, not the output device, not BlackHole, ambient ≥ −110 dBFS) is
+    macOS may cap at 2). The mic rule (WD-2: explicit, not the output device, not a loopback device, ambient ≥ −110 dBFS) is
     unchanged. The programme input never feeds the ladder or the acoustic watchdog.
   - Live: `createLive().attachProgramme(adapter)` follows open/close; layers `programme-rta { channel: 0 | 1 | 'sum' (power
     sum), bands, weighting }` and `programme-slm` with the rta/slm event shapes plus `source: 'programme'`. P1 (AE method):
@@ -1662,7 +1718,7 @@ channels + watchdogs.
 - **Two reference modes:**
   - `stimulus`: einmessen plays generated periodic pink on one driver output (single channel, no Hadamard) → output-
     producing → governor path like a level check.
-  - `programme-input`: the reference is a second input (the playback system's input, e.g. a BlackHole loopback channel)
+  - `programme-input`: the reference is a second input (the playback system's input, e.g. a virtual loopback channel)
     while the music comes from elsewhere → **einmessen plays nothing** → safety-neutral. Two inputs = independent clocks →
     drift handling per AE.
 - **Output under D-033 (stimulus mode):** no `loop` (v1 rule stays). A live-TF program is finite, `maxDurationS ≤ 120 s`;
@@ -1761,8 +1817,8 @@ never stops anything; only correlated evidence stops) and the frozen SAFE-2 rule
 - **Mic headroom stays in dBFS at the mic ADC** (E-92 limits): it protects the measurement input, not the listener.
 - **Hearing limits in dB SPL, only tightening, on the total** (power sum of the playing drivers' coherent levels **+3 dB**
   reverb allowance, so a joint step can't exceed them): **maximum target 85 dB SPL**; **hard coherent stop at ≥ 95 dB SPL**
-  (≈ 47 min at a 3 dB exchange rate; 100 is too permissive). With the UMIK at 18 dB gain the coherent −25 dBFS mic limit
-  already sits at ≈ 87–91 dB SPL, so the SPL stop matters for less sensitive mic/gain setups.
+  (≈ 47 min at a 3 dB exchange rate; 100 is too permissive). With a typical USB measurement mic at its default gain the coherent −25 dBFS mic
+  limit already sits at ≈ 87–91 dB SPL, so the SPL stop matters for less sensitive mic/gain setups.
 - **Provisional margin 4 dB** (unresolved Sens Factor sign OI-1 = 2.76 dB + ≈ 1 dB cal tolerance): provisional limits =
   target max **81**, hard stop **91**. After OI-1 is verified: 1 dB margin. E-80 rule stays: mic gain ≠ the cal's gain →
   no SPL at all (relative mode).
@@ -1868,6 +1924,45 @@ Owner request: "both mics go to the same location, a measurement is taken throug
 - **UI flow [UX]:** Setup → Microphone → "Calibrate this mic against a calibrated one": choose R, place both (picture:
   capsules within 1 cm, same direction, fixed stand), measure R, swap, measure D, swap back, measure R; show the curve with
   its uncertainty band, then "Use as calibration for D".
+- **R and D on different input devices (owner's S3 case: R = USB measurement mic, D = analog mic on an interface input):**
+  - **Each take is a self-contained measurement** on its own input: drift is corrected per run and the cal uses only
+    magnitudes |H_D| / |H_R| at the same spot, so different clocks and latencies between the devices **don't matter** (no
+    cross-run timing is needed). The R1 vs R2 repeat gate stays within one device.
+  - **Input-only swap inside the wizard (team-lead correction; AD conditions below):** R → D → R must not cost the owner a new
+    checklist, attestation and ladder per swap. Inside the mic-vs-mic wizard only the **input** changes; the output path is
+    identical. Rule: `adapter.swapInput({ inputId, inputChannel })` — allowed only while silent and only inside a
+    mic-vs-mic sequence; it **keeps the output armed**, the operator's statements and the sequence attestation. The ladder
+    handle (WD-1) is re-bound as a **replay handle**: the same per-channel levels as R1's ladder result, no rise. The watchdog
+    **re-baselines** from the new take itself (AE, engine-spec v1.93 E-95): rule (c)'s expectation = D's own coherent level
+    in its first 2 s (Z-gated) + 10 dB; E-14b (a)/(b) stay active as they are (a very sensitive D may trip them — the fix is
+    a lower preamp gain). No extra SPL watch is needed: replaying R1's exact levels keeps the SPL at the spot known from R1. **D plays exactly R1's levels; R2 equals R1's levels.** Any *output*
+    change still disarms and re-arms as today.
+    **AD conditions (challenges.md §89, adopted):**
+    - **MS-1 (mandatory):** R2 must match R1 per channel on the coherent level within ±(1 dB + e(Z)); otherwise
+      `'chain-changed-during-run'` and D's data is discarded (re-baselining alone could absorb a chain change made around the
+      swap — indistinguishable from D's unknown sensitivity).
+    - **MS-2:** k = C_D − C_R1 at the same electrical level. k < 0 → shift D's (a)/(b) and the (c) expectation **down** by
+      |k|; k > 0 → keep R's thresholds, **never loosen** (a louder chain would also look like k > 0). Without enough Z →
+      MP-2's 15 dB tightening.
+    - **WD-2 re-runs in full** at every swap (explicit, ≠ output, no loopback, ambient ≥ −110, verified deviceId, raw input),
+      plus watchdog (d) from D's first quantum.
+    - **MS-3:** `swapInput` is engine-bound to a **branded mic-vs-mic sequence handle**, never a general API; outside the
+      sequence → refuse and disarm (else it would be a general bypass of "a device change disarms").
+    - **MS-4:** only while nothing is scheduled. **MS-5:** the replay handle carries R1's exact levels, single use per take;
+      trims can only lower. **MS-6:** the sequence attestation covers R1–D–R2 within its 10 min; any stop code clears it.
+      **MS-7:** R9 holds.
+  - **D's take replays R1's electrical levels exactly** (same stimulus, same per-channel dBFS, no ladder rise above R1's
+    final level): the acoustic exposure at the spot is then the one R's limits protected. Reason: D's gain is unknown before
+    the result, so E-14b (b) in dBFS at D's input could sit at a higher SPL (the hidden-limit-raise risk of §15.8).
+  - **Input channel:** D may be on any interface input; the measurement path must select it (`open({ inputChannel })`, E-16
+    currently assumes channel 0 — the USB mic's first channel), and `getUserMedia` needs an explicit **`channelCount`** to
+    reach channels > 1 on macOS multi-channel inputs (AE). Inputs the browser still can't deliver → clear refusal. The
+    input device must run at the **session rate** (D-035); the same raw constraints (EC/NS/AGC off) as for R. Nothing else in
+    the engine assumes a USB mic — the miniDSP header parsing applies only to R's cal file (AE).
+  - **Gain:** an analog preamp knob is not readable; the wizard asks the user to note the gain (dB or knob position) and
+    records it as D's `againDb`/note; the cal and its sensitivity are **valid only at that gain**, and the UI says so. einmessen
+    can't detect a later knob change (the ladder can't tell mic gain from speaker gain) — a quick R→D re-check is the remedy.
+    Phantom power (48 V) is the user's business; the texts mention it ("condenser mics need phantom power on that input").
 - **Later (optional):** simultaneous two-mic measurement with **swap substitution** (measure, swap positions, measure,
   average) — better at LF and faster, worse at HF (capsule-spacing combs above ≈ 5 kHz); needs the dual-input drift
   handling (US-007). Not needed for v1.
@@ -1922,6 +2017,8 @@ human-verified operator action in the UI (orchestrator to record the supersessio
 | Rule (code) | Override does | Notes |
 |---|---|---|
 | Level cap `level-above-cap` (−20, D-056) | raise-to (≤ 0 dBFS) | ramp rate still applies unless overridden too |
+| Black-box cap `black-box-cap` (≤ −35 until a speaker description — `described: true`, BB-3 — BB-1, AD §92) | raise-to (≤ the normal cap −20, or further only with the level-cap override) | owner chose override instead of a per-output confirmation |
+| HF-only ladder check `unexpected-speaker` (tweeter-like, BB-2) | accept the verdict and continue | part of the ladder verdicts row |
 | Ramp rate (≤ 6 dB / 10 s, D-050) | disable / raise-to (dB/s) | |
 | Signal types (pink/multinoise) | disable (allow sweeps; programme = US-009) | |
 | Allowed channels 0–2 | raise-to (any device channel) | |
@@ -1930,9 +2027,10 @@ human-verified operator action in the UI (orchestrator to record the supersessio
 | Stimulus protection HP (E-03b), `unprotected-hf-driver`, `protection-unconfirmed` | disable per driver | |
 | SAFE-2 per-driver Pe limit; no-source refusal (SG-6) | disable per driver | |
 | Chain attestation > −35 (CC20-1), `chain-wait-timeout`, `chain-routing-not-diagonal`, `chain-attestation-lost` | disable | |
+| Idle auto-disarm `idle-disarm` (10 min, BUG-091) | disable (per session) | AD ID-3 concern considered; overridable per D-064 (orchestrator) |
 | Arming checklist (`not armed`) | — | not a block: it *is* the operator's acknowledgement |
 | Ladder handle required (WD-1) / ladder before runs | disable (run without ladder; then watchdog (c) has no expectation → (c) off) | |
-| Mic input rule (WD-2: explicit, ≠ output, not BlackHole, ambient ≥ −110) | disable | (c)/(b) then see whatever the input delivers |
+| Mic input rule (WD-2: explicit, ≠ output, not a loopback device, ambient ≥ −110) | disable | (c)/(b) then see whatever the input delivers |
 | Watchdog (a) mic peak, (b) mic RMS, (c) correlated > expected + 10, (d) sensor lost | disable per sub-rule | |
 | Hearing limits / venue profile (§15.8) | raise-to (≤ the 115 dB SPL ceiling?) [owner question] | |
 | Ladder verdicts (no-signal, unexpected-speaker, sudden-onset, …) | accept the verdict and continue | |
@@ -1947,6 +2045,13 @@ human-verified operator action in the UI (orchestrator to record the supersessio
 ### 16.3 Recording
 - Every result carries `overrides: [{ rule, kind, value?, grantedAt }]` active at its time: measurements (`analysis`),
   ladder results, designs (`result`), exports (`meta.json` + a prominent README line), live/preview runs.
+- **Field names (ratified):** measurements carry `analysis.overrides: [{ rule, kind, value?, grantedAt }]` (worker-engine);
+  `DesignResult.overrides` = the overrides active at design time (snapshot before any work; an unreadable override state
+  refuses the run); **`DesignResult.inputOverrides = [{ measurementId, rule, kind, grantedAt }]`** = the overrides under which
+  its input takes were made or accepted (collected **in the Python design** from the inputs' `analysis.overrides`, because only there is the final input set
+  known after the invalid/unverified exclusions; always present, `[]` when none; malformed → fail closed), with the
+  warning `design-input-overridden` ("N take(s) were taken/accepted under an operator override"). Export `meta.json` and
+  README name both.
 - Telemetry/log events `override-granted` / `override-ended` / `allowed-under-override` (with the rule's check result).
 - Session export keeps the *history* (what was overridden when), never an active override.
 
@@ -2107,6 +2212,22 @@ available in that run; confirm against the sources before relying on it):
 Build order: T0 → (T1 ∥ T0) → T2 → T3 → T4 → T5 → T6 ∥ T7 → T8 → T9. One worker-engine lane (T1–T5, all in
 `src/contracts` + `src/engine`), worker-ui after the APIs (T6/T7, store part of T5), QE alongside.
 
+### 18.4 Kickoff after S2 — ready task list for D-064 (overrides)
+§17 (per-setup profiles) follows after D-064; the tasks below are D-064 only. Defaults for open owner questions as in
+§18.2. Each task is done when its acceptance tests (in brackets) pass in `tests/run.js unit sim` and the AD has reviewed
+the safety-touching ones.
+
+| Order | Who | Task | Acceptance |
+|---|---|---|---|
+| 1 | QE (web access) | confirm the T0 sources (Chromium `device/fido/mac/*`, `virtual_*device.cc`, CDP WebAuthn domain, AAGUID list) — note in §18 T0 | T0 marked verified / corrected |
+| 2 | worker-engine | `src/contracts/overrides.js`: `OVERRIDE_RULES` from the §16.2 inventory incl. `black-box-cap` (BB-1, raise-to ≤ −20 unless the cap is overridden too); `excludedByDefault: true` for the §16.5 proposed exclusions; bounds per §18.2 defaults; `validateOverrideGrant` + golden | contracts unit tests; every refusal code in the engine maps to a rule or an explicit "not overridable" entry (static) |
+| 3 | worker-engine | `src/engine/io/webauthn.js`: register (platform, UV required, attestation direct), refuse the Chromium test AAGUID/cert, assert with a challenge `{ rule, nonce }`, verify ES256 | register refuses a CDP-default credential (unit with a fixture); assertion with a wrong rule/nonce refused |
+| 4 | worker-engine | governor `#overrides` + `grantOverride/endOverride/endAll/activeOverrides`; only while silent; `?agent=1` refuses; every check consults it and reports `overridden`; Q15 expiry per program for dangerous rules; events `override-granted/-ended`, `allowed-under-override` | §18.3 override list (forged/stale assertion, while playing, agent session, bounds, expiry, End always works) |
+| 5 | worker-engine + worker-design | recording: `overrides` in measurement `analysis`, ladder results, live/preview runs; `DesignResult.overrides` | each result type carries the active overrides (unit) |
+| 6 | worker-ui | store: `overrides` + README line in `meta.json` / export; session export keeps history only | export/meta unit tests; import never restores an active override |
+| 7 | worker-ui | UI per ux-spec §5.7: "Override…" next to each refusal (only while silent), the one-dialog + touch grant, "override all for this session", the global indication (frame, strip, banner, title, badges), End controls | e2e in sim with a stubbed authenticator: grant → indication visible → End → gone; no Override… while playing |
+| 8 | QE | static checks (no other write path to the registry; no grant without assertion; agent flag in every harness URL) + e2e | `tests/run.js static`, e2e green |
+
 ### 18.3 Test list (minimum)
 - Overrides: grant refused without/with stale/foreign assertion; refused while playing; refused with `?agent=1`; no write
   path besides `grantOverride` (static); each rule's `disable`/`raise-to` honoured within its bound; excluded rules can't
@@ -2116,6 +2237,42 @@ Build order: T0 → (T1 ∥ T0) → T2 → T3 → T4 → T5 → T6 ∥ T7 → T8
   output ⇒ confirmed-power driver refused, others start ≤ −50; T4: implied lower bound > record + X ⇒ void for the session;
   GO gain > record ⇒ NO-GO; attestation path absolute ⇒ refused; agents can't create/approve (static); the code constants
   are gone after T9 (static).
+
+## 19. BUG-079: neutralising the contract goldens (plan for worker-engine + owners of the dependents)
+
+Goal: `src/contracts/golden/*` and `make-golden.mjs` carry **no rig values** (CLAUDE.md, D-032): no owner crossover/HP,
+no owner roll-off model, no owner speaker names, no real device labels, no real mic-cal header numbers. The actual values to
+remove are listed only in the QE's private deny-list under `tests/fixtures/private/` (git-ignored), never in a spec.
+The goldens are **shape fixtures** (A19/A21): their values are arbitrary but must be valid and identical in JS and Python.
+The owner's data stays only where it is test-profile data: the A8 reproduction (generated, uncommitted) and
+`tests/fixtures/private/` (git-ignored).
+
+### 19.1 Per file (worker-engine, `src/contracts/golden/` + `make-golden.mjs`)
+| File | Rig values today | Neutral replacement |
+|---|---|---|
+| `topology-owner.json` | the owner's 2.1: her crossover and sub-HP frequencies and her speaker group names | **rename → `topology-example.json`**: a generic 2.1 with the *same structure and ids* (inputs `in-L/in-R`, drivers `drv-1/2/3`, one crossover edge + one protect-hp edge, shared sub): crossover **120 Hz**, sub HP **30 Hz**, names "Left", "Right", "Sub", `protectionHpHz` only where the shape needs it |
+| `design-params-dj/-dj-lowlatency/-live.json` | `fcHz` 200 / 22, `rolloffTopHz` 38 (+ fitLo 27), `bandsHz.main/sub`, `channels` L/R/Sub, `name` "EA" | mirror the rig-free presets (§4.2): no crossover/HP freqs, no roll-off model values, `bandsHz: {}`; `params.topology` = the example topology; `name` "example-dj" etc. |
+| `design-result.json` | owner edges in its `params`; curves possibly from owner data | regenerate from a **sim run** on the example topology (sim room, fixed seed); keep only the shape |
+| `predict-result-position.json`, `verify-comparison.json` | `fcHz` 200 in edges / timing | regenerate from the example topology |
+| `session.json`, `measurement-einmessen.json` | `outputLabel` = the owner's virtual-device label (with "(sim)") | `'Sim output (16 ch)'` (metadata only; check no test compares it with the sim adapter's label) |
+| `mic-cal.json`, `a21-cal-golden.json` (+ `tests/py/unit/make_cal_golden.py`, worker-design) | header with the owner's mic sensitivity and gain (serial already zeroed), key named after her mic model | header `Sens Factor =-2.000dB, AGain =20dB, SERNO: 0000000`, key **`synthetic-mic`**; regenerate the JS and Python sides together |
+| `make-golden.mjs` | the above literals | the neutral literals; one source for all goldens |
+
+### 19.2 Dependents to update (same package, by their owners)
+- worker-engine: `tests/unit/engine/{topology,preview,playing-event,cal}.test.js` → `topology-example.json`, `synthetic-mic`.
+- worker-design (in flight, lane/design): the A8 seat topology moves to the **committed** regression fixture
+  `tests/fixtures/rew-reference-topology.json` (neutral name, plus worker-design's guard); `test_design_topology.py`'s A8
+  gate reads it (A8 still needs the uncommitted REW data and skips without it); its non-A8 tests use the example topology.
+  `make_cal_golden.py` → `synthetic-mic`.
+- QE: `tests/sim/preview-qe.test.js`, `tests/browser/preview_equiv.html` → `topology-example.json`.
+
+### 19.3 What stays bit-exact
+- **A8 (EA / EA0 vs rew-api):** unchanged numbers — it runs on the owner's seat data and `rew-reference-topology.json`,
+  exactly the values the old golden had (moved, not changed).
+- **A19 / A21 cross-language checks:** JS and Python validate/compute the **same regenerated** goldens → still equal; the
+  values change once.
+- Everything else asserting golden *values* (not shapes) gets the new values in the same commit; a grep of `src/contracts/golden/` against the QE's private deny-list (`tests/fixtures/private/`) must come back empty
+  (a static check, QE).
 
 ## 10. Open questions
 All interface questions are resolved (AE ruling 2026-12-22, UX review, AD challenge). Remaining items need no architecture

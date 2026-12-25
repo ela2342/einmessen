@@ -1,0 +1,96 @@
+{
+ "inputs": [
+  {
+   "id": "in-L",
+   "name": "L",
+   "refDriver": "drv-1"
+  },
+  {
+   "id": "in-R",
+   "name": "R",
+   "refDriver": "drv-2"
+  }
+ ],
+ "drivers": [
+  {
+   "id": "drv-1",
+   "name": "Left",
+   "out": 0,
+   "way": "full",
+   "protectionHpHz": null,
+   "band": {
+    "low": "xo-1",
+    "high": null
+   },
+   "trimDb": 0,
+   "group": "Mains"
+  },
+  {
+   "id": "drv-2",
+   "name": "Right",
+   "out": 1,
+   "way": "full",
+   "protectionHpHz": null,
+   "band": {
+    "low": "xo-1",
+    "high": null
+   },
+   "trimDb": 0,
+   "group": "Mains"
+  },
+  {
+   "id": "drv-3",
+   "name": "Sub",
+   "out": 2,
+   "way": "sub",
+   "protectionHpHz": null,
+   "band": {
+    "low": "hp-1",
+    "high": "xo-1"
+   },
+   "trimDb": 0,
+   "group": "Sub"
+  }
+ ],
+ "edges": [
+  {
+   "id": "xo-1",
+   "kind": "crossover",
+   "fcHz": 120,
+   "type": "lr",
+   "order": 4,
+   "phase": "zero"
+  },
+  {
+   "id": "hp-1",
+   "kind": "protect-hp",
+   "fcHz": 30,
+   "type": "lr",
+   "order": 8,
+   "phase": "zero"
+  }
+ ],
+ "routes": [
+  {
+   "input": "in-L",
+   "driver": "drv-1",
+   "gainDb": 0
+  },
+  {
+   "input": "in-R",
+   "driver": "drv-2",
+   "gainDb": 0
+  },
+  {
+   "input": "in-L",
+   "driver": "drv-3",
+   "gainDb": 0
+  },
+  {
+   "input": "in-R",
+   "driver": "drv-3",
+   "gainDb": 0
+  }
+ ],
+ "timingRefDriver": "drv-1"
+}

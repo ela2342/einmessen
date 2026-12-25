@@ -8,7 +8,8 @@ import { setupHash, inputsFingerprint, takeState, activeTakes, dependencyStates,
 
 const golden = () => decodeGolden(JSON.parse(readFileSync(new URL('../../../src/contracts/golden/measurement-einmessen.json', import.meta.url), 'utf8')));
 const CH = [{ out: 0, role: 'L', kind: 'main', name: 'L' }, { out: 1, role: 'R', kind: 'main', name: 'R' }, { out: 2, role: 'Sub', kind: 'sub', name: 'Sub', chainGainDb: -27 }];
-const topo = (ch = CH) => topologyFromChannels(ch, 0);
+const EDGES = { xoHz: 120, xoOrder: 4, hpHz: 30, hpOrder: 8 };   // D-065: explicit fixture edges (no default rig values)
+const topo = (ch = CH) => topologyFromChannels(ch, 0, EDGES);
 const take = (o = {}) => ({ ...golden(), id: 'm-1', positionId: 'P1', take: 1, createdAt: '2026-12-23T10:00:00.000Z', ...o });
 
 test('setupHash: results-relevant fields only — a rename / group / speaker name / a TRIM changes nothing (architect §13.4); chain gain, XO, rate, cal do', () => {
@@ -18,7 +19,7 @@ test('setupHash: results-relevant fields only — a rename / group / speaker nam
   const trim = structuredClone(t); trim.drivers[1].trimDb = -1;
   assert.equal(setupHash({ topology: trim, sampleRate: 48000, micCalId: 'c1' }), h, 'a trim is divided out of H: same hash');
   const cg = structuredClone(t); cg.drivers[1].chainGainDb = (cg.drivers[1].chainGainDb ?? -27) + 1;
-  const xo = structuredClone(t); xo.edges.find((e) => e.kind === 'crossover').fcHz = 120;
+  const xo = structuredClone(t); xo.edges.find((e) => e.kind === 'crossover').fcHz = 150;
   for (const [o, why] of [[{ topology: cg, sampleRate: 48000, micCalId: 'c1' }, 'chain gain'], [{ topology: xo, sampleRate: 48000, micCalId: 'c1' }, 'XO'],
     [{ topology: t, sampleRate: 96000, micCalId: 'c1' }, 'rate'], [{ topology: t, sampleRate: 48000, micCalId: 'c2' }, 'cal']]) assert.notEqual(setupHash(o), h, why);
   assert.equal(fnv('a'), 'e40c292c');
@@ -111,7 +112,7 @@ test('engine snapshots for the take rules: plan.channels[].chainGainDb and captu
 });
 
 test('inputsFingerprint canonicalises params.topology (architect §13.4): rename/regroup/speakers → same; a trim too (ruling extended: no design input); a protection HP → different', () => {
-  const t = topologyFromChannels(CH, 0), params = { measurementIds: ['m-1'], template: 'dj', topology: t };
+  const t = topologyFromChannels(CH, 0, EDGES), params = { measurementIds: ['m-1'], template: 'dj', topology: t };
   const fp = inputsFingerprint(params, { 'm-1': 'v' }, 'h');
   const ren = structuredClone(t); ren.drivers[0].name = 'Left top'; ren.drivers[1].group = 'Front'; ren.inputs[0].name = 'Links'; ren.speakers = [{ id: 'x', name: 'Box', kind: 'full', drivers: ['drv-1'] }];
   assert.equal(inputsFingerprint({ ...params, topology: ren }, { 'm-1': 'v' }, 'h'), fp);

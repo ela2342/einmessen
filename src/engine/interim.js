@@ -11,6 +11,7 @@ import { logGrid, smoothPowers } from './dsp/smoothing.js';
 import { median } from './dsp/stats.js';
 import { channelStimulus, segmentSign, stimulusBins, timeline } from './stimulus.js';
 import { pass0, bandQuality, USEFUL_BAND_BY_KIND, _internal } from './analysis.js';
+import { bandCentres, BAND_FRACTIONS } from './live/rta.js';
 
 const { windowStarts, segmentSpectra, blockDrift, peakDrift } = _internal;
 const db10 = (x) => 10 * Math.log10(Math.max(x, 1e-300));
@@ -28,6 +29,51 @@ function thirdsDbfs(re, im, L, fs) {
     for (let k = Math.ceil(fc * Math.pow(2, -1 / 6) / df); k <= Math.floor(fc * Math.pow(2, 1 / 6) / df); k++) s += re[k] ** 2 + im[k] ** 2;
     return db10(2 * s / (L * L));                                      // one-sided power → mean square (E-01 convention)
   });
+}
+
+/** Band powers (dBFS, one-sided → mean square, Σ bands = mean square in range) of a period spectrum on 1/b-oct centres. */
+function bandsDbfs(re, im, L, fs, fc, b) {
+  const df = fs / L, half = Math.pow(2, 1 / (2 * b));
+  return Float32Array.from(fc, (f) => {
+    let s = 0;
+    for (let k = Math.max(1, Math.ceil(f / half / df)); k <= Math.min(L / 2 - 1, Math.floor(f * half / df)); k++) s += re[k] ** 2 + im[k] ** 2;
+    return db10(2 * s / (L * L));
+  });
+}
+
+/**
+ * US-023 (read-only tap, display only): the spectrum of the signal einmessen SENDS to an output, on the same band centres
+ * as the live mic RTA (live/rta.js bandCentres; default 1/24 oct, 20 Hz–20 kHz, worker-ui; 1/3 for the Plot look).
+ * Exact for the periodic stimulus (its period's spectrum: seed, band, protection HP, trim, the plan level); nothing is
+ * captured or played. Digital dBFS RMS per band at the output, before the amplifier chain, never SPL.
+ * source: a plan (MeasurementPlan) or an engine program (programFromPlan / pinkProgram: its provenance).
+ * → { [out]: { fHz, dbfs, levelDbfsRms, out, hpHz, bands, source: 'stimulus', calibrated: false } }
+ * While a ramp plays, shift by adapter.outputLevelNow() − levelDbfsRms (the governor's envelope).
+ */
+export function stimulusBandSpectrum(source, { bands = 24, rangeHz = [20, 20000] } = {}) {
+  if (!BAND_FRACTIONS.includes(bands)) throw new Error(`bands must be one of ${BAND_FRACTIONS}`);
+  const plan = source?.provenance?.kind === 'plan' ? source.provenance.plan : source?.channels && source?.periodSamples ? source : null;
+  const out = {};
+  if (plan) {
+    const L = plan.periodSamples, fs = plan.sampleRate, fc = bandCentres(bands, rangeHz[0], rangeHz[1]);
+    for (const ch of plan.channels) {
+      const lv = plan.levelDbfsRms + (ch.trimDb ?? 0);
+      const st = channelStimulus({ seed: ch.seed, L, fs, bandHz: plan.stimulusBandHz, hpHz: ch.stimulusHpHz ?? null, levelDbfsRms: lv, version: plan.stimulusVersion });
+      out[String(ch.out)] = Object.freeze({ fHz: Float32Array.from(fc), dbfs: bandsDbfs(st.Xre, st.Xim, L, fs, fc, bands), levelDbfsRms: lv, out: ch.out,
+                                            hpHz: ch.stimulusHpHz ?? null, bands, source: 'stimulus', calibrated: false });
+    }
+    return out;
+  }
+  const pv = source?.provenance;
+  if (pv?.kind === 'pink' || pv?.kind === 'pink-set') {
+    const L = source.periodSamples, fs = source.sampleRate, fc = bandCentres(bands, rangeHz[0], rangeHz[1]);
+    for (const [o, b] of source.buffers) {
+      const n = Math.min(L, b.length), X = rfft(b, L, 0);              // one period (or the zero-padded excerpt), level as written
+      out[String(o)] = Object.freeze({ fHz: Float32Array.from(fc), dbfs: bandsDbfs(X.re, X.im, L, fs, fc, bands).map((v) => v - 10 * Math.log10(n / L)),
+                                       levelDbfsRms: source.levelDbfsRms[o], out: o, hpHz: pv.stimulusHpHz ?? null, bands, source: 'stimulus', calibrated: false });
+    }
+  }
+  return out;
 }
 
 /** 1/3-octave stimulus spectrum per channel in dBFS (power of the written period per band), for the 'prepare' event. */

@@ -141,7 +141,14 @@ test('A21 for the live RTA: cal applied per bin before banding; constant +3 dB c
   const raw = run(null), cal = run(plus3);
   assert.equal(raw.calibrated, false); assert.equal(raw.micCalSha, null);
   assert.equal(cal.calibrated, true); assert.equal(cal.micCalSha, 'a'.repeat(64));
-  for (let i = 0; i < raw.dbfs.length; i++) assert.ok(Math.abs(cal.dbfs[i] - raw.dbfs[i] + 3) <= 0.001, `${raw.fHz[i]} Hz: ${cal.dbfs[i] - raw.dbfs[i]}`);
+  // E-61a (v1.103): G also carries the Z band (LR4 HP 10 Hz, LP 20 kHz): exact −3.000 where it is flat (150 Hz–6 kHz),
+  // elsewhere −3 plus at most the Z band's attenuation over the band
+  const { calShapeDb } = await import('../../../src/engine/live/calshape.js');
+  for (let i = 0; i < raw.dbfs.length; i++) {
+    const d = cal.dbfs[i] - raw.dbfs[i], f = raw.fHz[i];
+    if (f >= 150 && f <= 6000) assert.ok(Math.abs(d + 3) <= 0.001, `${f} Hz: ${d}`);
+    else { const zMin = Math.min(calShapeDb(null, f / Math.pow(2, 1 / 12)), calShapeDb(null, f * Math.pow(2, 1 / 12))); assert.ok(d <= -3 + 0.001 && d >= -3 + zMin - 0.05, `${f} Hz: ${d} (Z band ≥ ${zMin.toFixed(2)})`); }
+  }
 });
 
 test('R4: programSpectrum for pink programs (pink: flat per 1/3 oct at level − 14.9 dB), ambientSpectrum in the first block, SLM peakRecentDbfs', async () => {

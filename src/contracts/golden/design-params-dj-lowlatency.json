@@ -1,7 +1,7 @@
 {
  "schemaVersion": 1,
  "preset": "dj-lowlatency",
- "name": "EA0",
+ "name": "example-dj-lowlatency",
  "measurementIds": [
   "golden-m1",
   "golden-m2"
