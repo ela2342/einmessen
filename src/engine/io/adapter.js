@@ -164,7 +164,9 @@ export function envelopeIssue(env, { fs, fadeFrames, startMaxDb, endFrame }) {
  */
 export function safetyContentKey(t) {
   const strip = (o, keys) => { const c = { ...o }; for (const k of keys) delete c[k]; return c; };
-  return JSON.stringify({ ...t,
+  const { outChainGainDb, ...rest } = t;                               // D-068: compared directionally in #topoChanged (like trims)
+  void outChainGainDb;
+  return JSON.stringify({ ...rest,
     drivers: (t.drivers ?? []).map((d) => strip(d, ['name', 'group', 'trimDb'])),
     inputs: (t.inputs ?? []).map((i) => strip(i, ['name'])),
     speakers: (t.speakers ?? []).map((sp) => strip(sp, ['name'])) });
@@ -521,7 +523,7 @@ export class SafetyGovernor {
   /**
    * BUG-092 (live page flow 2026-12-24, AD OK): has the topology changed in a way that matters for safety? The content is
    * compared without the display-only fields (driver / input / speaker names, driver group) and without the driver trims;
-   * a trim that only DECREASES (or stays) keeps the state — the ladder's end-of-run auto-apply lowers the trims inside a
+   * a trim that only DECREASES (or stays) keeps the state (D-068: likewise a chain gain that only RISES or is removed) — the ladder's end-of-run auto-apply lowers the trims inside a
    * rebuilt black-box topology — while ANY trim increase counts as a change (a user edit can raise). Everything else
    * (outputs, drivers, ways, edges, routes, protection and power data and their confirmations, the described marker) is
    * compared exactly. No previous topology → changed.
@@ -530,7 +532,11 @@ export class SafetyGovernor {
     if (!this.#topo) return true;
     if (safetyContentKey(next.topology) !== safetyContentKey(this.#topo)) return true;
     const old = new Map((this.#topo.drivers ?? []).map((d) => [d.id, d.trimDb ?? 0]));
-    return (next.topology.drivers ?? []).some((d) => (d.trimDb ?? 0) > (old.get(d.id) ?? 0) + 1e-9);
+    if ((next.topology.drivers ?? []).some((d) => (d.trimDb ?? 0) > (old.get(d.id) ?? 0) + 1e-9)) return true;
+    // D-068, the trim rule for the chain gain (team-lead): a LOWER or newly entered gain (a higher power limit) is a change;
+    // a higher or removed one (a more cautious limit / confirmed drivers refused again) changes nothing
+    const og = this.#topo.outChainGainDb ?? {}, ng = next.topology.outChainGainDb ?? {};
+    return Object.entries(ng).some(([k, v]) => Number.isFinite(v) && (!Number.isFinite(og[k]) || v < og[k] - 1e-9));
   }
   /** Adapters register their "something is playing" state (setTopology is refused while it is true). */
   bindActivity(fn) { if (typeof fn === 'function') this.#busy.add(fn); }

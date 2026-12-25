@@ -1,6 +1,7 @@
 // D-068 (owner 2026-12-25, architecture §3.1/§19.4): the chain gain for SAFE-2 is the user's own per-output setup value,
 // topology.outChainGainDb { [out]: dB }, stored with the topology. Present → L_max = min(cap, 10·log10(Pe/4·Z) − gain);
 // absent → that output's confirmed-power drivers are refused (SG-6). No rig chain data in shipped code. Neutral fixtures.
+// qe-allow-operator-attest: governor unit tests of the attestation on topology edits (never live)
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { SafetyGovernor, pinkProgram } from '../../../src/engine/io/adapter.js';
@@ -38,10 +39,14 @@ test('D-068: the field is shape-checked only (a finite number per output index),
   }
 });
 
-test('D-068: a lower or newly entered chain gain is a riskier topology change (disarm); a higher one stays armed', () => {
-  const g = gov(topo(30));
-  g.setTopology(topo(35)); assert.equal(g.armed, true, 'higher gain: a lower power limit');
-  g.setTopology(topo(25)); assert.equal(g.armed, false, 'lower gain: a higher power limit');
+test('D-068 (the trim rule): a lower or newly entered chain gain disarms and ends the attestation; a higher or removed one changes nothing', () => {
+  const att = (g) => g.attestChain({ source: 'operator', verdict: 'GO', scope: { outs: [0] } });   // qe-allow-operator-attest: governor unit test
+  const g = gov(topo(30)); att(g);
+  g.setTopology(topo(35)); assert.equal(g.armed, true, 'higher gain: a lower power limit'); assert.ok(g.sequenceAttestation, 'attestation kept');
+  g.setTopology(topo()); assert.equal(g.armed, true, 'removed: confirmed drivers refused again'); assert.ok(g.sequenceAttestation, 'attestation kept');
+  g.setTopology(topo(25)); assert.equal(g.armed, false, 'newly entered after removal: a higher power limit');
+  const k = gov(topo(30)); att(k);
+  k.setTopology(topo(25)); assert.equal(k.armed, false, 'lower gain: a higher power limit'); assert.equal(k.sequenceAttestation, null, 'attestation ended');
   const h = gov(topo()); h.setTopology(topo(30)); assert.equal(h.armed, false, 'newly entered');
 });
 
