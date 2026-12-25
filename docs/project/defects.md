@@ -1677,6 +1677,8 @@ Critical and high defects block DoD.
 
 **Likely single cause found in the code (AE, `calshape.js`; spec E-61c, `lane/spec` `c4e1d6b`):** the calibration-shape FIR runs in 0.34 s blocks, so the SLM steps about every 0.34 s and lags about 0.5 s; that reads about 2 dB high during a Slow decay, i.e. it "decays slower". **Rule E-61c (also the owner's request that the readout update 5 times per second):** filter hop at most 0.1 s, readout at least 5 Hz, latency at most 0.3 s; it is not a UI throttle (the UI runs at 15 fps and the engine at 20 Hz). **Owner:** worker-engine, after BUG-102. All causes stay hypotheses until the comparison rig (see BUG-106) delivers.
 
+**Cause confirmed in simulation (audio-engineer; worker-design's SLM rig, lane/slm-rig `9686a8e`, reviewed and approved to run):** with the cal-shape filter on, einmessen's value steps every 0.34 s, lags 0.50 s and reads +2.1 dB high 0.5 s after a drop; Fast with G reads +17 dB at 0.5 s. The Slow slope itself is correct at 4.2 dB/s. With the filter off: 0.085 s steps, 0.08 s lag. A and Z levels match their definitions within 0.1 dB. So E-61c stands: worker-engine shortens the filter hop to 0.1 s or less, or goes minimum-phase, after BUG-102. Not yet verified on the rig live.
+
 ## BUG-104: The Dashboard STATUS card still shows "Ladder (valid 30 min)": the deleted 30-minute ladder staleness is still in the code (2026-12-25)
 
 **Severity:** low
@@ -1711,6 +1713,8 @@ Critical and high defects block DoD.
 **Description:** After the E-80 fix (BUG-101, verified live on 4ae5c87) the Z reading is about 6 dB too low against REW. BUG-086's "REW reads about 4 dB above" was the pre-fix state. The weighting of the 0.1 dB agreement in the live check was not stated by the owner.
 
 **Spec E-61d (AE, `lane/spec` `c4e1d6b`):** A matches, Z reads about 6 dB low against REW; the cause sits below about 100 Hz: our 10 Hz high-pass, the +/-12 dB calibration clamp, or the hold below the calibration file's range. Target: LZ equals REW within 0.5 dB. The variant is decided by worker-design's comparison rig (the AE sent worker-design the exact measurement list: rate, decay slopes and lags, Z variants against REW, a 1 Hz to 20 kHz spectrum; the AE reviews its final hash); the implementer comes after the rig data. All causes stay hypotheses until then.
+
+**Status (audio-engineer):** the sim rig shows A and Z match their definitions within 0.1 dB, so the -6 dB needs the live room data (energy below 20 Hz). The live rig run waits only for the AD's REW OK.
 
 ## BUG-107: A STOP pressed between Start and beginExternal does not cancel the ladder start; the ladder plays afterwards (2026-12-25)
 
