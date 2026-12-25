@@ -1763,7 +1763,7 @@ Critical and high defects block DoD.
 ## BUG-109: Six unit tests fail on the GitHub runner (4 vCPU): timing and wall-clock assumptions; the unit tier also exceeds 15 minutes (2026-12-25)
 
 **Severity:** medium (it blocks turning CI back on, and CI is meant to be the report for lane hashes)
-**Status:** open
+**Status:** fixed by worker-live on `lane/bug109` `458f3a7` (CI sharded over 4 runners, `ci.yml` back to push '**'; green full run `51805882477`; team lead OK, landing as .github only); verification: CI green on main
 **Found in:** unit tier on CI (run 51792388896 on `a2bcc71`; log `/tmp/worker-live/ci-51792388896.log`)
 **Found by:** worker-live
 **Owner:** worker-live, owner and coordinator (reassigned from worker-engine by team-lead, 2026-12-25, to unserialise worker-engine; it is not on the critical path). For each of the six tests worker-live checks the file's owner: tests in worker-engine's files go to worker-engine with a short note; tests in QE files (qe-*, tests/sim/*-qe) or UI files go to the QE or worker-ui with a short note. Per-test owners below are worker-live's first reading (team lead, 2026-12-25). When CI is green, worker-live switches ci.yml back to push: '**'.
@@ -1815,7 +1815,7 @@ Critical and high defects block DoD.
 **Found in:** `src/engine/io/safety-policy.js` (the strict policy) and its enforcement points (below)
 **Affects:** US-019, US-025 (no dependency on a concrete setup); BUG-079 (rig names in product code), arch 19.4 (device names out of code)
 **Found by:** the owner, live (via team-lead): "not allow me to choose any output but blackhole"
-**Owner:** worker-engine (policy and adapters), next after engine-fix lands, ahead of the timer removals; the QE for the tests that encode the lock and the agent-run route pin in the harness; worker-ui for the texts; the AD reviews (team lead, D-068)
+**Owner:** worker-engine (policy and adapters), in worker-engine's ONE change set with the timer removals (WIP `4d17dae` on `lane/engine-fix`, the QE's and worker-ui's patches folded in, one AD review); the QE for the tests that encode the lock and the agent-run route pin in the harness; worker-ui for the texts; the AD reviews (team lead, D-068)
 
 **Description:** the output selection offers or accepts only a BlackHole device. Likely cause: a device-name pattern in the strict safety policy or the UI that is her rig's virtual device (the BUG-079 pattern). Not yet diagnosed; the architect is diagnosing and will send file:line.
 
