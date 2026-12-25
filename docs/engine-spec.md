@@ -1018,13 +1018,10 @@ absolute SPL (Sens Factor is only stored).
     - Note: only a calibrator (94/114 dB) checks the sensitivity and the gain assumption themselves.
   - **Display:** primary "≈ x dB(C) SPL" with the label **"≈ dB SPL (from the cal file, not yet verified)"**; dBFS secondary. No cal file, no SensFactor, or an unknown format →
     dBFS only. **All safety limits stay in dBFS, unchanged** (E-11, E-14b, A0, E-70); SPL is display only.
-  - **Verification procedure (owner present, D-039.2; einmessen never controls REW):**
-    1. The owner starts REW by hand, input = the UMIK-1, loads the same cal file (REW reads the SensFactor), opens the SPL meter: C weighting, Slow, Leq.
-    2. einmessen plays pink on one channel by the normal rules (ladder, ramp, ≤ −35 dBFS) for ≥ 20 s; both apps read the same UMIK at the same time (CoreAudio shares the input).
-    3. The owner reads REW's 10 s LCeq; einmessen shows its ≈ LCeq over the same 10 s. Δ = einmessen − REW.
-    4. |Δ| ≤ 0.5 dB → verified. Δ ≈ +2.8 dB → the sign is wrong (σ = −1), flip and repeat. Another Δ → the convention offset is wrong (e.g. 3.01): report it to the AE, don't fudge it.
-    5. Repeat once at −40 dBFS (linearity, Δ the same within 0.3 dB).
-    6. Store per cal file (SERNO + SHA-256): `splVerified {method: 'rew', deltaDb, sigma, date}` → label "dB SPL (verified against REW, ±1 dB)".
-    - Alternatively, a calibrator: 94 dB at 1 kHz on the UMIK; einmessen reads L_E01 (Z, 10 s) → K = 94 − (L_E01 + 3.01), stored as `splVerified {method: 'calibrator', K}`;
-      afterwards L_SPL = L_E01 + 3.01 + K, which takes precedence over the formula (K replaces 94 − S_nom − σ·SensFactor).
+  - **Verification procedure (v1.122: calibrator only; the REW comparison was removed by the owner):**
+    1. Fit a 94 dB (or 114 dB) calibrator at 1 kHz on the mic; einmessen plays nothing.
+    2. einmessen reads the tone's L_E01 (Z, Leq over 10 s).
+    3. K = L_cal − (L_E01 + 3.01 − cal(f_cal)) (v1.41), L_cal = the calibrator's nominal level, f_cal its frequency.
+    4. Store per cal file (SERNO + SHA-256) and input gain: `splVerified {method: 'calibrator', K, calibratorDb, fHz, date}` → label "dB SPL (checked with a calibrator)".
+       Afterwards L_SPL = L_E01 + 3.01 − cal(1 kHz) + K, which takes precedence over the formula (K replaces 94 − S_nom − σ·SensFactor).
 - **OI-2 (cal order, architecture §10 item 4):** after vs before the IR window. It stays "after" (A8 bit-exact) until the AE has reviewed the AD measurement.
