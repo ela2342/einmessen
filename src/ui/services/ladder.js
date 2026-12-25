@@ -91,6 +91,8 @@ export function ladderAbortText(fail, nameOf = (o) => `output ${o + 1}`, { lastL
     }
     case 'ladder-no-signal':
       text = `✕ Stopped: no sound from ${driver} reached the mic at −40 dBFS. Check the routing, the amplifier (on, not muted) and the speaker cable, then repeat.`; break;
+    case 'ladder-checks-failed':   // ux-spec v1.151 (BUG-102): any other failure of the check stream
+      text = `✕ Stopped: einmessen's level-check analysis failed (an internal error), so nothing was confirmed and the sound was stopped. Repeat the level check; if it happens again, keep the session file and report it to ${REPORT_TARGET}.`; break;
     case 'checks-stalled': {   // ux-spec v1.148 (BUG-102): the engine's checks stalled while the programme played
       const sec = /for ([\d.]+) s/.exec(String(fail.message || ''));
       const who = out === null || out === undefined ? 'the test signal' : driver;

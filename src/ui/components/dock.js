@@ -11,7 +11,7 @@ import { FREQ_PRESETS, liveWindow, diffYRange } from '../plot/data.js';
 import { num, hhmm, int, ms as fmtMs, freqRange } from '../format.js';
 import { subscribeLive, limitedBands, splLabels } from '../services/live.js';
 import { genTip } from '../tips-gen.js';
-import { splReading, splWarningLines, dinLimitLines } from '../state/spl.js';
+import { splReading, splWarningLines, dinLimitLines, calNotes } from '../state/spl.js';
 import { engine } from '../services/engine.js';
 import { bandNow } from '../services/ladder.js';
 import { channelCurves } from '../analyze/compute.js';
@@ -81,7 +81,7 @@ function useSplTexts() {
   return t || {};
 }
 
-function SplBlock({ live, size }) {
+function SplBlock({ live, size, notes = [] }) {
   const a = useStore((s) => s.audio);
   const [slot0, setSlot] = useState('ls');
   const [undo, setUndo] = useState(null);
@@ -139,6 +139,7 @@ function SplBlock({ live, size }) {
       ${R.badge.state === 'provisional' && size !== 'strip' ? html` <${Button} kind="quiet small" tip="ctl.spl-verify" testid="spl-verify-open" onClick=${() => setUi({ dialog: { kind: 'spl-verify', method: 'rew' } })}>Verify against REW…</${Button}>
         <${Button} kind="quiet small" tip="ctl.spl-verify" testid="spl-calibrate-open" onClick=${() => setUi({ dialog: { kind: 'spl-verify', method: 'calibrator' } })}>Calibrate…</${Button}>` : null}
     </div>` : null}
+    ${notes.length && size !== 'strip' ? html`<div class="spl-notes small dim" data-testid="spl-cal-notes">${notes.map((n) => html`<div key=${n.code} data-code=${n.code} data-tip=${n.tip} data-tip-value=${n.value} tabindex="0">${n.text}</div>`)}</div>` : null}
     ${slm && slm.splWarnings && slm.splWarnings.length ? html`<div class="spl-warn small warn" data-testid="spl-warnings">${splWarningLines(slm.splWarnings, splTexts).map((t) => html`<div key=${t} data-tip="term.spl-estimate" data-tip-value=${`! ${t}`} tabindex="0">! ${t}</div>`)}</div>` : null}
     ${menu && size !== 'strip' ? html`<div class="spl-menu small" role="group" aria-label="SPL preset">
       <div class="segmented" role="group" aria-label="Preset"><span class="dim">Preset:</span>${[[false, 'none'], [true, 'DIN 15905-5']].map(([on, l]) => html`<button type="button" aria-pressed=${din === on} data-tip="ctl.din-15905" data-testid=${on ? 'spl-preset-din' : 'spl-preset-none'} onClick=${() => setPreset(on)}>${l}</button>`)}</div>
@@ -376,6 +377,13 @@ export function Dock() {
     if (!micCal || !eng || typeof eng.splCalibration !== 'function') return null;
     try { const sp = eng.splCalibration(micCal, { input: { label: inLabel, channel: inCh } }); return Number.isFinite(sp.offsetCalibratedDb) ? sp : null; } catch { return null; }
   }, [micCal, eng, inLabel, inCh]);
+  // ux-spec v1.152/v1.153: the cal notes (18 dB assumed, no sensitivity) next to the SPL value
+  const calNotesNow = useMemo(() => {
+    if (!micCal) return [];
+    let sp = null;
+    try { sp = eng && typeof eng.splCalibration === 'function' ? eng.splCalibration(micCal, { input: { label: inLabel, channel: inCh } }) : null; } catch { sp = null; }
+    return calNotes(micCal, sp);
+  }, [micCal, eng, inLabel, inCh]);
   const livePanels = useMemo(() => {
     const rta = live?.rta;
     const off = splAxis && rta && rta.calibrated ? splAxis.offsetCalibratedDb : 0;
@@ -454,7 +462,7 @@ export function Dock() {
       : html`<div class="lane-empty dim small">No design yet — the response (measured, predicted, target) appears here after Design.</div>`;
     return html`<section class="dock max dashboard" aria-label="Dashboard" data-testid="dashboard">
       <div class="dash-tiles">
-        <div class="dash-tile spl-tile"><${SplBlock} live=${live} size="max" /><${DashCaption} id="spl" /></div>
+        <div class="dash-tile spl-tile"><${SplBlock} live=${live} size="max" notes=${calNotesNow} /><${DashCaption} id="spl" /></div>
         <div class="dash-tile"><div class="tile-title" data-tip="ctl.mic-meter" tabindex="0">Meters</div><${MicMeter} guide=${false} />
           <${ProgrammeMeter} live=${live} /><${DashCaption} id="meters" /></div>
         <div class="dash-tile"><div class="tile-title" data-tip="term.monitor-dock" tabindex="0">Status</div><${DashCaption} id="status" /><${DashStatus} /></div>
@@ -490,7 +498,7 @@ export function Dock() {
     </section>`;
   }
   return html`<section ref=${dockRef} class=${`dock ${size}${overlay ? ' overlay' : ''}`} aria-label="Monitor dock" data-testid="dock" data-size=${size} data-overlay=${overlay ? 'true' : undefined}>
-    <${SplBlock} live=${live} size=${size} />
+    <${SplBlock} live=${live} size=${size} notes=${calNotesNow} />
     <div class="dock-pane">
       <div class="dock-head small">
         <span data-tip="term.monitor-dock" tabindex="0" class="dim">Spectrum</span>

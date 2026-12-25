@@ -81,3 +81,22 @@ export function gaugeSpl(rmsDbfs, sp) {
   return { prefix: verified ? '' : '≈ ', value: rmsDbfs + sp.offsetDb, unit: 'dB SPL (Z)' };
 }
 export const GAUGE_SPL_TIP = "≈ dB SPL from your cal file's sensitivity, not yet checked; the limits use the dBFS input level.";
+
+/**
+ * ux-spec v1.152/v1.153 (E-80 v1.116/v1.117): plain notes at the SPL value about the cal file (no warning colour, no
+ * block). micCal = the session's cal; sp = the engine's splCalibration() for this input (or null).
+ * → [{ code, text, tip, value? }]
+ */
+export const CAL_NOTE_TEXT = Object.freeze({
+  'gain-assumed-18': "ⓘ Your calibration file doesn't state the mic's gain, so einmessen assumes the standard 18 dB, as REW does. If your mic runs at another gain, the dB SPL is off by the difference.",
+  'no-sensitivity': 'ⓘ This calibration file has no sensitivity value, so it corrects the frequency response only; levels are shown relative to the room.',
+});
+export function calNotes(micCal, sp) {
+  if (!micCal) return [];
+  const out = [];
+  if (sp && Array.isArray(sp.infos) && sp.infos.includes('gain-assumed-18')) {
+    out.push({ code: 'gain-assumed-18', text: CAL_NOTE_TEXT['gain-assumed-18'], tip: 'term.mic-gain', value: 'Gain from: assumed (18 dB); the cal file has no AGain line' });
+  }
+  if (!Number.isFinite(micCal.sensFactorDb)) out.push({ code: 'no-sensitivity', text: CAL_NOTE_TEXT['no-sensitivity'], tip: 'term.sensitivity' });
+  return out;
+}
