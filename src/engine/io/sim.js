@@ -691,7 +691,7 @@ export function createSimAdapter(opts = {}) {
       const f = nowFrame();
       playInfo.tripFrame = f; playInfo.tripReason = reason;
       stopChain(ch, f);
-      governor.disarm(`watchdog-${reason}`);
+      governor.disarm(`watchdog-${reason}`, { keepSequence: reason === 'checks-stalled' });   // AD EF-1
       token = Object.freeze({ session: 'sim', after: reason });
       emit('error', { code: 'watchdog-tripped', reason, message: message ?? `acoustic watchdog tripped: ${reason} (E-94)` });
       return true;

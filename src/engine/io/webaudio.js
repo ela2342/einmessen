@@ -219,15 +219,16 @@ export function createWebAudioAdapter(opts = {}) {
             emit('error', { code: 'output-peak-tripped', peakDbfs: db(data.peak), allowedDbfs: db(data.limit), message: `output gate muted: the output reached ${db(data.peak).toFixed(1)} dBFS, allowed ${db(data.limit).toFixed(1)} dBFS (wrong audio graph?)` });
           } else if (String(data.reason).startsWith('watchdog:')) {
             const reason = data.reason.slice(9);
-            governor.disarm(`watchdog-${reason}`);                     // latched: the checklist must be completed again
+            const keepSequence = reason === 'checks-stalled';          // AD EF-1: a stalled check loop keeps the session attestation
+            governor.disarm(`watchdog-${reason}`, { keepSequence });   // latched: the checklist must be completed again
             if (s) s.token = Object.freeze({ session: s.deviceKey, after: reason });   // every ladder handle is now stale
-            adapter.stopAll();
+            adapter.stopAll({ keepSequence });
             emit('error', { code: 'watchdog-tripped', reason, message: `acoustic watchdog tripped: ${reason} (E-14b)` });
           }
         };
         const offGov = governor.on((e) => {
           if (e.type === 'chain-attestation-lost') { adapter.stopAll(); emit('error', { code: 'chain-attestation-lost', reasons: e.reasons ?? [], nogo: e.nogo ?? null, message: `chain attestation lost while playing: ${e.why} (CW-2)` }); return; }
-          if (e.type === 'disarmed') { s?.gate.port.postMessage({ type: 'disarm' }); adapter.stopAll(); if (s) s.token = Object.freeze({ session: s.deviceKey, after: e.reason }); } });
+          if (e.type === 'disarmed') { s?.gate.port.postMessage({ type: 'disarm' }); adapter.stopAll({ keepSequence: !!e.keepSequence }); if (s) s.token = Object.freeze({ session: s.deviceKey, after: e.reason }); } });
         s.offGov = offGov;
         ctx.onstatechange = () => {
           emit('state', ctx.state);
@@ -478,8 +479,8 @@ export function createWebAudioAdapter(opts = {}) {
       s.gate.port.postMessage({ type: 'stop', reason: `watchdog:${reason}` });
       return true;
     },
-    stopAll() {
-      governor.clearChainAttestation('stop');                           // D-056: STOP resets every pending attestation
+    stopAll({ keepSequence = false } = {}) {
+      governor.clearChainAttestation('stop', { keepSequence });         // D-056: STOP resets every pending attestation (EF-1: not on checks-stalled)
       if (!s) return;
       s.gate.port.postMessage({ type: 'stop', reason: 'stopAll' });
       rampDown();

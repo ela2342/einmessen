@@ -39,7 +39,7 @@ test('BUG-102 (her signature): onRamp throws on the 2nd speaker\'s 2nd check →
   } finally { console.error = orig; await a.close(); }
 });
 
-test("BUG-102 / E-70e v1.114: the 2nd programme's check stream goes silent → 'checks-stalled' within ≈ 1 s, held, latched stop, the attestation ended", async () => {
+test("BUG-102 / E-70e v1.114: the 2nd programme's check stream goes silent → 'checks-stalled' within ≈ 1 s, held, latched stop, the session attestation kept (EF-1)", async () => {
   const { a, governor } = await rig(2);   // speed 2: the 100 ms liveness tick = 0.2 s of programme
   a.pace = () => () => {};      // no sim pacing: on a device the clock runs on although the checks stop (the paced sim clock would wait for them)
   const capture = a.capture.bind(a);
@@ -58,12 +58,17 @@ test("BUG-102 / E-70e v1.114: the 2nd programme's check stream goes silent → '
       onRamp: (rp) => { if (rp.out === 1) { checksOut1++; lastCheckAt = a.nowFrame(); } } });
     assert.equal(lad.ok, false);
     assert.equal(lad.code, 'checks-stalled', `${lad.code} ${lad.message}`);
+    assert.ok(lad.stalledS >= 0.95 && lad.stalledS < 2, `stalledS ${lad.stalledS} (numeric, for the UI text)`);
     assert.ok(checksOut1 >= 3, `the 2nd programme had completed checks before the stall (${checksOut1})`);
     const pi = a.lastPlayback, stop = pi.stopFrame, idle = (stop - lastCheckAt) / 48000;
     assert.ok(stop !== null && idle >= 0.95 && idle < 1.5, `stopped ${idle.toFixed(2)} s after the last completed check (rule: 2 × 0.5 s)`);
     assert.equal(pi.tripReason, 'checks-stalled', 'the latched stop (coherent trip path)');
     assert.equal(governor.armed, false, 'latched: disarmed, re-arm needed');
-    assert.equal(governor.sequenceAttestation, null, 'the sequence attestation ended');
+    const seq = governor.sequenceAttestation;
+    assert.ok(seq, 'AD EF-1: the session attestation is kept');
+    armQe(governor, a.deviceKey());                                         // re-arming is the one click
+    assert.equal(governor.armed, true);
+    assert.equal(governor.sequenceCovers([...seq.outs]), true, 'the repeated step needs no new attestation');
     assert.ok(errs.some((e) => /checks stalled/.test(e)), 'on the console');
   } finally { console.error = orig; closePorts(); await a.close(); }
 });
@@ -153,4 +158,22 @@ test('AD (HOLD-1): the stream going silent during the early-stop hold → stoppe
     assert.equal(lad.ok, false); assert.equal(lad.code, 'checks-stalled', `${lad.code} ${lad.message}`);
     assert.ok(stalledAt !== null && a.lastPlayback.stopFrame - stalledAt < 2 * 48000, `stopped ${((a.lastPlayback.stopFrame - stalledAt) / 48000).toFixed(2)} s after the stream went silent`);
   } finally { console.error = orig; closePorts(); await a.close(); }
+});
+
+test("AD: the 'ladder-busy' flag is released on every exit — after a ladder that throws and after one refused by the governor, the next ladder starts normally", async () => {
+  const { a, governor } = await rig();
+  const play = a.play.bind(a);
+  try {
+    for (const inject of [() => { throw new TypeError('injected internal error'); }, () => { throw Object.assign(new Error('injected refusal'), { code: 'level-above-cap' }); }]) {
+      a.play = () => inject();
+      let r = null;
+      try { r = await runLevelLadder({ adapter: a, client, channels: buildPlan({ channels: [CH[0]] }).channels, levelDbfsRms: -35, beforeProgram: attest(governor) }); } catch (e) { r = { threw: e.message }; }
+      assert.ok(r.threw || r.ok === false, JSON.stringify(r));
+      a.play = play;
+      if (!governor.armed) armQe(governor, a.deviceKey());
+      const next = await runLevelLadder({ adapter: a, client, channels: buildPlan({ channels: [CH[0]] }).channels, levelDbfsRms: -35, beforeProgram: attest(governor) });
+      assert.notEqual(next.code, 'ladder-busy', 'released');
+      assert.equal(next.ok, true, `${next.code} ${next.message}`);
+    }
+  } finally { a.play = play; await a.close(); }
 });

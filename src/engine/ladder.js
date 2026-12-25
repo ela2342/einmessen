@@ -276,7 +276,8 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
   const infos = [], infoOuts = {};
   const addInfo = (code, out) => { if (!infos.includes(code)) infos.push(code); const l = (infoOuts[code] ??= []); if (!l.includes(out)) l.push(out); };
   const fail = (code, message, ch, levelDbfs) => {
-    try { adapter.governor.endSequenceAttestation?.(`ladder-${code}`); } catch { /* no governor support */ }   // AD §85 N1: any ladder failure ends it
+    // AD §85 N1: any ladder failure ends it — except 'checks-stalled' (AD EF-1: a latched stop, the user repeats the step)
+    if (code !== 'checks-stalled') { try { adapter.governor.endSequenceAttestation?.(`ladder-${code}`); } catch { /* no governor support */ } }
     tEvent('ladder-stop', { code, message, channel: ch?.out ?? null, levelDbfs: levelDbfs ?? null });
     for (const h of issued) data.get(h).dead = true;
     if (ch && e70[ch.out]) { e70[ch.out].verdict = e70[ch.out].verdict ?? code; e70[ch.out].confirmed = false; }
@@ -705,7 +706,7 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
       if (k < 0 || k >= N) return;
       const since = lastCheckFrame ?? (pb.startFrame + W);             // the first check is due one window after the start
       if (nowF - since <= STALL_FRAMES) return;
-      why = { code: 'checks-stalled', message: `the level check's analysis stopped (no completed check for ${((nowF - since) / fs).toFixed(1)} s while the programme played): stopped to be safe, repeat the step`, lv: lastCheckLv };
+      why = { code: 'checks-stalled', stalledS: (nowF - since) / fs, message: `the level check's analysis stopped (no completed check for ${((nowF - since) / fs).toFixed(1)} s while the programme played): stopped to be safe, repeat the step`, lv: lastCheckLv };
       try { console.error('einmessen ladder: checks stalled, programme stopped'); } catch { /* no console */ }
       try { tEvent('ladder-checks-stalled', { outs: chs.map((c) => c.out), lastCheckedDbfs: lastCheckLv, idleS: (nowF - since) / fs }); } catch { /* telemetry off */ }
       if (lastCheckLv !== null) { try { pb.holdAt(lastCheckLv, { chainDelayS: delay / fs }); } catch { /* hold not possible: the stop follows */ } }
@@ -735,7 +736,7 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
     if (early && !why) why = { code: 'early', lv: early.lv };          // the program ended before the held window (never expected)
     const lvNow = why?.lv ?? null;
     // our own latched 'checks-stalled' stop also arrives as a watchdog trip: it is reported as what it is
-    if (why?.code === 'checks-stalled') { cr.verdict = why.code; return { failed: fail(why.code, why.message, joint ? null : chs[0], lvNow) }; }
+    if (why?.code === 'checks-stalled') { cr.verdict = why.code; const f = fail(why.code, why.message, joint ? null : chs[0], lvNow); f.stalledS = why.stalledS; return { failed: f }; }   // worker-ui: a numeric field
     if (tripped) {
       // E-70e (D-060, BUG live 2026-12-24): the watchdog stopped it. 'sudden-onset' ONLY if OUR coherent level jumped (the
       // E-70e threshold ΔG + 6 + e₁ + e₂ against the window one coherent window earlier); a broadband jump with the

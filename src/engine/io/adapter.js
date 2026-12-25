@@ -669,9 +669,9 @@ export class SafetyGovernor {
     return null;
   }
   /** STOP / disarm / device or topology change: every pending attestation is gone (consumed nonces stay consumed). */
-  clearChainAttestation(reason = 'stop') {
+  clearChainAttestation(reason = 'stop', { keepSequence = false } = {}) {
     this.#att.operator = null; this.#att.file = null;
-    this.#clearSequence(reason);
+    if (!keepSequence) this.#clearSequence(reason);                      // AD EF-1: a 'checks-stalled' stop keeps it
     if (this.#att.followTimer) { clearInterval(this.#att.followTimer); this.#att.followTimer = null; }
     void reason;
   }
@@ -803,7 +803,11 @@ export class SafetyGovernor {
   }
 
   /** Called by the UI after the before-any-sound checklist; deviceKey = hash(outputId, inputId, sinkId). */
-  disarm(reason = 'disarm') { this.clearChainAttestation('disarm'); this.#strictRamp = true; if (this.#armedKey !== null) { this.#armedKey = null; this.#emit({ type: 'disarmed', reason }); } }
+  /** keepSequence (AD EF-1): the latched 'checks-stalled' stop disarms but keeps the owner's session attestation. */
+  disarm(reason = 'disarm', { keepSequence = false } = {}) {
+    this.clearChainAttestation('disarm', { keepSequence }); this.#strictRamp = true;
+    if (this.#armedKey !== null) { this.#armedKey = null; this.#emit({ type: 'disarmed', reason, keepSequence }); }
+  }
 
   /** Regenerate the program from its provenance under this governor's policy (SP-2). */
   #regenerate(program, continuation = false) {
