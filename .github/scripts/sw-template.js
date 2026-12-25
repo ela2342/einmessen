@@ -4,15 +4,27 @@
 //   cache: 'reload' and checked against its build-time SHA-256; any failure → the install fails, the old version stays.
 // - fetch: same-origin GETs are cache-first from this one cache (navigations → index.html); anything not in the
 //   manifest goes to the network uncached. Other origins are not touched.
+// - AD SW-1: on a loopback origin (localhost, 127.x, ::1, *.localhost) the worker does nothing: it unregisters itself,
+//   deletes its caches and passes every request through (a locally previewed build never keeps serving old code).
 // - No skipWaiting, no clients.claim: a new version takes over only after every einmessen tab has closed, so a running
 //   measurement never mixes modules of two versions. activate deletes the other einmessen-* caches.
 const SHA = __SHA__;
 const MANIFEST = __MANIFEST__;                     // [[path relative to the scope, sha256 hex], …]
 const CACHE = `einmessen-${SHA}`;
 const scope = () => self.registration.scope;
+const isLoopbackHost = (hostname) => {
+  const h = String(hostname ?? '').toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  return h === 'localhost' || h.endsWith('.localhost') || /^127(\.\d{1,3}){3}$/.test(h) || h === '::1' || h === '0:0:0:0:0:0:0:1' || h === '0.0.0.0';
+};
+const LOOPBACK = isLoopbackHost(self.location.hostname);
+const retire = async () => {                       // SW-1: remove this worker and every einmessen cache on this origin
+  for (const k of await caches.keys()) if (k.startsWith('einmessen-')) await caches.delete(k);
+  await self.registration.unregister();
+};
 const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
 
 self.addEventListener('install', (event) => {
+  if (LOOPBACK) { event.waitUntil(retire()); return; }
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE);
     try {
@@ -32,12 +44,14 @@ self.addEventListener('install', (event) => {
 });
 
 self.addEventListener('activate', (event) => {
+  if (LOOPBACK) { event.waitUntil(retire()); return; }
   event.waitUntil((async () => {
     for (const k of await caches.keys()) if (k.startsWith('einmessen-') && k !== CACHE) await caches.delete(k);
   })());
 });
 
 self.addEventListener('fetch', (event) => {
+  if (LOOPBACK) return;                             // SW-1: never answer from a cache on a loopback origin
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
