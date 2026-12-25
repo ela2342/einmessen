@@ -28,12 +28,11 @@ function pinkGen(seed, color = 'pink') {
 }
 
 /**
- * opts: { room: name | SimRoom config, governor, speed (virtual s per real s, default 50), outputLabel ('BlackHole 16ch'),
+ * opts: { room: name | SimRoom config, governor, speed (virtual s per real s, default 50), outputLabel ('Sim output'),
  *         inputLabel, dropChunkAtS (capture-gap injection, S11b), captureLatencyS (D1: late worklet registration), maxOutChannels (16), sampleRate (48000),
  *         liveStream: 'real' (default: indicative mic at real-time rate on its own clock) | 'audio' (US-007: every frame,
  *           stamped on the adapter's audio clock, through the room IRs with global mic drift/insertions),
  *         liveDropAtS (live-stream gap injection, relative to livePort() creation),
- *         userActivation: () => boolean (CC-3 stand-in for navigator.userActivation.isActive; default: that, else false),
  *         programme: { levelDbfs, color, seed } (§13.2 generated programme on any input's non-mic channels),
  *         inputChannels (2: channels every sim input delivers, like Chrome on macOS) }
  */
@@ -52,10 +51,10 @@ export function createSimAdapter(opts = {}) {
   const speed = opts.speed ?? 50;
   const listeners = { state: new Set(), error: new Set(), devicechange: new Set(), playing: new Set(), permissionchange: new Set(), held: new Set() };
   const emit = (ev, x) => { for (const cb of listeners[ev]) cb(x); };
-  const devices = { inputs: [{ id: 'sim-in', label: opts.inputLabel ?? 'Sim mic (UMIK-1 model)' },
-                             { id: 'sim-loop', label: opts.outputLabel ?? 'BlackHole 16ch' },          // the output device as an input (loopback)
+  const devices = { inputs: [{ id: 'sim-in', label: opts.inputLabel ?? 'Sim mic' },
+                             { id: 'sim-loop', label: opts.outputLabel ?? 'Sim output' },              // the output device as an input (loopback)
                              { id: 'sim-line', label: 'Sim line input' }],
-                    outputs: [{ id: 'sim-out', label: opts.outputLabel ?? 'BlackHole 16ch' }] };   // passes the strict label rule (D-026)
+                    outputs: [{ id: 'sim-out', label: opts.outputLabel ?? 'Sim output' }] };   // a neutral label (D-068: no device-name rule)
   let open = null, t0Real = 0, playback = null, outputTap = null, playInfo = null, playSeq = 0;
   let token = null;                                                    // WD-1 session token: new per open(), renewed on trip
   const history = [];                                                   // recent playbacks (a capture renders the ones it belongs to)
@@ -181,7 +180,6 @@ export function createSimAdapter(opts = {}) {
       pb.stopFrame = Math.max(pb.startFrame, f); pb.finish('stopped');
     }
   }
-  const userActive = opts.userActivation ?? (() => globalThis.navigator?.userActivation?.isActive === true);
 
   /** Schedule one chunk (governor-checked program) at `start` in `chain`; returns the public Playback. */
   function schedule(checked, start, chain, prev = null, ladder = null) {
@@ -351,7 +349,9 @@ export function createSimAdapter(opts = {}) {
   // (≈ 15 ms per 0.5 s); the sim's speed× clock under CPU load otherwise outran them by tens of virtual seconds (the
   // early-stop decision arrived after the program had ended). Frozen, the clock re-bases so it never jumps afterwards.
   let vBase = 0, wBase = 0, vLast = 0, frozenSince = null, frozenCap = null;
-  const PACE_MAX_FREEZE_MS = 2000;
+  // BUG-114 (gate under load 16–19): 2 s released the pace while a busy machine was merely slow, so the virtual clock ran
+  // ahead of the checks and the E-70e stall stop fired in the sim only; 10 s still ends a real deadlock (a dead stream)
+  const PACE_MAX_FREEZE_MS = 10000;
   const pacers = new Set();
   const nowFrame = () => {
     if (!open) return 0;
@@ -359,7 +359,7 @@ export function createSimAdapter(opts = {}) {
       let v = vBase + (Date.now() - wBase) / 1000 * speed * fs;
       if (pacers.size) {
         let cap = Infinity; for (const p of pacers) { try { cap = Math.min(cap, p()); } catch { /* a broken pacer never stops the clock */ } }
-        // a pace is never a deadlock: frozen for > 2 s of real time without the consumer moving its cap → the clock runs on
+        // a pace is never a deadlock: frozen for > PACE_MAX_FREEZE_MS of real time without the consumer moving its cap → the clock runs on
         if (v > cap && !(frozenSince !== null && Date.now() - frozenSince > PACE_MAX_FREEZE_MS && cap === frozenCap)) {
           if (cap !== frozenCap) { frozenCap = cap; frozenSince = Date.now(); }
           v = Math.max(cap, vLast); vBase = v; wBase = Date.now();
@@ -491,7 +491,6 @@ export function createSimAdapter(opts = {}) {
       if (st.used) throw new SafetyError('continuation-used', 'continuation handle already used (CC-2)');
       const A = st.pb, chain = A.chain;
       if (A !== playback || A.finished || chain.stopped || A.stopFrame !== null) throw new SafetyError('continuation-stale', 'its chunk is not the playing one, or STOP/stopAll/trip since issue (CC-2)');
-      if (!userActive()) throw new SafetyError('extend-needs-user-action', 'Extend needs a user action (CC-3)');
       const now = nowFrame(), endA = A.startFrame + A.durationFrames;
       // E-70a RA-3: only at a constant target — never while A's ramp is still rising
       if (A.checked.envelope && now < A.startFrame + A.checked.envelope.rampEndFrame) throw new SafetyError('extend-during-ramp', 'Extend only once the ramp has reached the level (E-70a RA-3)');
@@ -703,7 +702,6 @@ export function createSimAdapter(opts = {}) {
   // like the WebAudio adapter: a disarm (topology change, watchdog, checklist) stops everything and renews the session
   // token, so ladder and continuation handles of the old state are stale
   governor.on((e) => {
-    if (e.type === 'chain-attestation-lost' && open) { adapter.stopAll(); emit('error', { code: 'chain-attestation-lost', reasons: e.reasons ?? [], nogo: e.nogo ?? null, message: `chain attestation lost while playing: ${e.why} (CW-2)` }); return; }
     if (e.type === 'disarmed' && open) { adapter.stopAll(); if (!String(e.reason).startsWith('watchdog-')) token = Object.freeze({ session: 'sim', after: e.reason }); } });
   return adapter;
 }

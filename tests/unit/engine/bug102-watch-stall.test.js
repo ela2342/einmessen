@@ -39,3 +39,35 @@ test("E-70e v1.114: the position watch's stream goes silent during the ramp → 
     assert.ok(errs.some((e) => /checks stalled/.test(e)), 'the real reason on the console');
   } finally { console.error = orig; for (const p of relays) { try { p.close(); } catch { /* closed */ } } await adapter.close(); }
 });
+
+test("BUG-114: with the UI's options (interim passes on, progress events) a stall stop ends the run promise promptly with a visible 'checks-stalled' failure", async () => {
+  const chans = [{ out: 0, role: 'L' }, { out: 1, role: 'R' }];
+  const adapter = createSimAdapter({ room: 'default', speed: 2 });
+  const orig = console.error; console.error = () => {};
+  const relays = [];
+  try {
+    await adapter.open(); adapter.governor.arm(adapter.deviceKey(), { topology: simpleTopology([{ out: 0, kind: 'main' }, { out: 1, kind: 'main' }]) });
+    const ladder = await withLadder(adapter, chans);
+    adapter.pace = () => () => {};
+    const capture = adapter.capture.bind(adapter);
+    let calls = 0;
+    adapter.capture = (startFrame, nFrames, port) => {
+      if (++calls !== 2) return capture(startFrame, nFrames, port);
+      const mc = new MessageChannel(); relays.push(mc.port1, mc.port2); let k = 0;
+      mc.port1.onmessage = ({ data }) => { if (k++ < 60) port.postMessage(data); };
+      mc.port1.start?.();
+      return capture(startFrame, nFrames, mc.port2);
+    };
+    let stoppedAt = null, lastPhase = null;
+    adapter.on('error', (e) => { if (e?.reason === 'checks-stalled') { stoppedAt = Date.now(); adapter.stopAll(); } });   // the UI's synchronous STOP
+    const m = await runMeasurement({ adapter, ladder, client: createEngineClient({ mode: 'inline' }), plan: confirmedPlan(ladder, { channels: chans }), interim: true,
+      onProgress: (p) => { lastPhase = p.phase ?? p.type; } });
+    assert.ok(stoppedAt !== null, 'the stall stop fired');
+    const settleMs = Date.now() - stoppedAt;
+    assert.ok(settleMs < 3000, `the run promise settled ${settleMs} ms after the stop`);
+    assert.equal(m.status, 'aborted');
+    assert.deepEqual(m.analysis.errors, ['checks-stalled']);
+    assert.ok(m.analysis.errorMessages?.length || m.analysis.errors.length, 'a visible failure');
+    void lastPhase;
+  } finally { console.error = orig; for (const p of relays) { try { p.close(); } catch { /* closed */ } } await adapter.close(); }
+});

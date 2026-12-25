@@ -25,7 +25,29 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  resolve:                             # a short hash (or a branch/tag) → the full commit; a clear error if it doesn't exist
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      app: ${{ steps.r.outputs.app }}
+      harness: ${{ steps.r.outputs.harness }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: r
+        env:
+          APP: ${{ inputs.app }}
+          HARNESS: ${{ inputs.harness || 'main' }}
+        run: |
+          resolve() { git rev-parse --verify --quiet "$1^{commit}" || git rev-parse --verify --quiet "origin/$1^{commit}"; }
+          app=$(resolve "$APP") || { echo "::error::app '$APP' is not a commit, branch or tag in this repository (pushed?)"; exit 1; }
+          har=$(resolve "$HARNESS") || { echo "::error::harness '$HARNESS' is not a commit, branch or tag in this repository"; exit 1; }
+          echo "app=$app" >> "$GITHUB_OUTPUT"; echo "harness=$har" >> "$GITHUB_OUTPUT"
+          echo "app $APP → $app · harness $HARNESS → $har"
+
   gate:
+    needs: resolve
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -36,12 +58,12 @@ jobs:
       - name: app checkout (clean, at the commit)
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.app || github.sha }}
+          ref: ${{ needs.resolve.outputs.app }}
           path: app
       - name: harness checkout
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.harness || 'main' }}
+          ref: ${{ needs.resolve.outputs.harness }}
           path: harness
       - uses: actions/setup-node@v4
         with:
@@ -67,7 +89,7 @@ jobs:
           E2E_REHEARSAL: '1'
           E2E_UI_GATE: '1'
           E2E_BASE: http://127.0.0.1:8790
-          E2E_HASH: ${{ inputs.app || github.sha }}-${{ matrix.mode }}
+          E2E_HASH: ${{ needs.resolve.outputs.app }}-${{ matrix.mode }}
           E2E_SESSION_NAME: Living room
           E2E_TOPOLOGY: ${{ github.workspace }}/harness/tests/fixtures/rew-reference-topology.json
           MODE: ${{ matrix.mode }}
@@ -91,7 +113,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: gate-${{ inputs.app || github.sha }}-${{ matrix.mode }}
+          name: gate-${{ needs.resolve.outputs.app }}-${{ matrix.mode }}
           path: |
             gate-${{ matrix.mode }}.log
             serve.log

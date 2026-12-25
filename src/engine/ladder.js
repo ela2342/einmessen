@@ -75,7 +75,6 @@ export function ladderDurationS(n, plannedTop = LADDER_TOP_DBFS, fs = 48000) {
   const step = (sumDbfs) => LADDER_AMBIENT_E70C_S + CAPTURE_LEAD_S + strictPreambleS(sumDbfs, fs, LADDER_PRE_HOLD_S) + LADDER_HOLD_S + 0.3 + LADDER_GAP_S;
   return n * step(top) + (n > 1 ? step(top + 10 * Math.log10(n)) : 0);   // RA-7: the joint step ramps from a −50 dBFS SUM
 }
-export const LADDER_MAX_AGE_MS = 30 * 60 * 1000;                       // AE v1.17
 export const LADDER_AMBIENT_FLOOR_DBFS = -110;                         // AE v1.17 (acoustic-input check)
 export const PRE_LADDER_MAX_DBFS = -50;                                 // AE v1.18: before a valid ladder, per channel
 export const PRE_LADDER_MAX_S = 2;                                      // Identify-length bursts only; level check needs a ladder
@@ -139,9 +138,22 @@ export function ladderSummary(handle) {
   if (!d || d.kind !== 'run') return null;
   const channels = {};
   for (const [out, c] of Object.entries(d.channels)) channels[out] = { kind: c.kind, trimDb: c.trimDb, stimulusHpHz: c.stimulusHpHz,
-    refLevelDbfs: c.refLevelDbfs, confirmedDbfs: c.confirmedDbfs ?? null, marginDb: c.marginDb ?? null, ambientDbfs: db10(c.ambientMs), ambientP95Dbfs: Number.isFinite(c.ambientP95Ms) ? db10(c.ambientP95Ms) : null, steps: c.steps.map((s) => ({ ...s })) };
+    refLevelDbfs: c.refLevelDbfs, confirmedDbfs: c.confirmedDbfs ?? null, marginDb: c.marginDb ?? null,
+    zDb: c.coherentZDb ?? null, zConfirmDb: c.zThresholds?.confirm ?? (c.kind === 'sub' ? SUB_Z_THRESHOLD_DB : CONFIRM_MIN_Z_DB), ambientDbfs: db10(c.ambientMs), ambientP95Dbfs: Number.isFinite(c.ambientP95Ms) ? db10(c.ambientP95Ms) : null, steps: c.steps.map((s) => ({ ...s })) };
   return { at: new Date(d.createdAtWallMs).toISOString(), sampleRate: d.sampleRate, deviceKey: d.deviceKey, positionId: d.positionId ?? null, channels,
            sets: (d.sets ?? []).map((st) => ({ outs: [...st.outs], levels: { ...st.levels }, ...(st.limitedBy ? { limitedBy: { ...st.limitedBy } } : {}) })), referenceInvalidated: structuredClone(d.referenceInvalidated ?? []) };
+}
+
+/**
+ * AE / ux-spec v1.147 §5.6 (the > 20 dB spread rule): would output `out` still be clearly detected at `levelDbfs`, i.e.
+ * Δ = confirmed − level below its confirmed level? Predicted Z = Z_confirm,measured − Δ ≥ the channel's confirm threshold
+ * (mains 25, sub 16.5). → { detectable, predictedZDb, zConfirmDb } | null (no confirmed level for that output).
+ */
+export function ladderDetectableAt(handle, out, levelDbfs) {
+  const c = ladderSummary(handle)?.channels?.[out];
+  if (!c || !Number.isFinite(c.confirmedDbfs) || !Number.isFinite(c.zDb) || !Number.isFinite(levelDbfs)) return null;
+  const predictedZDb = c.zDb - Math.max(0, c.confirmedDbfs - levelDbfs);
+  return { detectable: predictedZDb >= c.zConfirmDb, predictedZDb, zConfirmDb: c.zConfirmDb };
 }
 
 function stats(x, fs, band) {
@@ -164,9 +176,13 @@ async function captureWindow(adapter, client, startFrame, nFrames, what = 'captu
   if (!Number.isInteger(startFrame) || !Number.isInteger(nFrames) || nFrames <= 0)
     throw Object.assign(new Error(`ladder ${what}: non-integer capture window (start ${startFrame}, frames ${nFrames}, rate ${adapter.openInfo?.sampleRate}); engine modules out of sync (stale cache)?`), { code: 'internal' });
   const { port1, port2 } = new MessageChannel();
-  const p = client.capture(startFrame, nFrames, port1);
+  const p = client.capture(startFrame, nFrames, port1, { tolerateRerun: true });   // BUG-115: a check window, no data kept
   const cap = adapter.capture(startFrame, nFrames, port2);
-  try { return (await p).samples; } catch (e) { cap?.end?.(); throw e; }   // CL-1: never leave the stream running
+  let r;
+  try { r = await p; } catch (e) { cap?.end?.(); throw e; }          // CL-1: never leave the stream running
+  if (r.rerunFrames > 0) { try { tEvent('ladder-rerun-dropped', { what, quanta: r.rerunFrames / 128 }); } catch { /* telemetry off */ } }
+  if (r.restampedFrames > 0) { try { tEvent('ladder-chunk-restamped', { what, quanta: r.restampedFrames / 128 }); } catch { /* telemetry off */ } }   // BUG-115 (part 2)
+  return r.samples;
 }
 
 const sleepVirtual = (adapter, frames) => new Promise((r) => { const end = adapter.nowFrame() + frames; const t = () => (adapter.nowFrame() >= end ? r() : setTimeout(t, 5)); t(); });
@@ -179,7 +195,7 @@ export function streamCapture(adapter, startFrame, nFrames, onData) {
   if (!Number.isInteger(startFrame) || !Number.isInteger(nFrames) || nFrames <= 0)
     throw Object.assign(new Error(`ladder stream: non-integer capture window (start ${startFrame}, frames ${nFrames})`), { code: 'internal' });
   const { port1, port2 } = new MessageChannel();
-  const asm = new CaptureAssembler(startFrame, nFrames);
+  const asm = new CaptureAssembler(startFrame, nFrames, { tolerateRerun: true });   // BUG-115: check windows only, no data kept
   let settle;
   const done = new Promise((resolve, reject) => { settle = { resolve, reject }; });
   let over = false;
@@ -196,7 +212,8 @@ export function streamCapture(adapter, startFrame, nFrames, onData) {
   port1.start?.();
   const cap = adapter.capture(startFrame, nFrames, port2);
   done.catch(() => cap?.end?.());                                      // CL-1: a cancelled/failed stream ends at the worklet too
-  return { done, cancel: () => end(settle.reject, Object.assign(new Error('capture cancelled'), { code: 'aborted' })) };
+  return { done, cancel: () => end(settle.reject, Object.assign(new Error('capture cancelled'), { code: 'aborted' })),
+           stats: () => ({ rerunFrames: asm.rerunFrames, restampedFrames: asm.restampedFrames, duplicateFrames: asm.duplicateFrames }) };
 }
 
 /**
@@ -333,7 +350,7 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
     // fresh FULL chain-check GO appears (the engine polls the file every ≤ 2 s — agent runs need no click) or the caller's
     // beforeProgram resolves true (the operator path, after attestChain('operator')); false → 'aborted'; 180 s →
     // 'chain-wait-timeout'. Nothing plays while waiting; the GO is re-validated (pull/consume) only at the start itself.
-    if (top > (adapter.governor.attestationAboveDbfsRms ?? Infinity) && (beforeProgram || adapter.governor.policy.chainAttestationUrl)) {
+    if (top > (adapter.governor.attestationAboveDbfsRms ?? Infinity) && (beforeProgram || adapter.governor.chainAttestationUrl)) {
       // scope: what to pass to attestChain({ source: 'operator', verdict: 'GO', scope }) so ONE attestation covers this
       // ladder and the measurement on the same outputs (team-lead GOAL item 0, AD §85 N1)
       const info = { outs: chs.map((c) => c.out), levelDbfs: top, index: stepIndex + 1, joint, scope: { outs: channels.map((c) => c.out) } };
@@ -494,7 +511,7 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
         chunks.push({ ms: seg.ms, lv: lvSeg, a: b - C });
         // E-90: an early-stop candidate (in-band P_sig ≥ ambient + 30 dB) also gets its presence, so the identity and chain-gain
         // checks below judge the confirmed level even below −40 (an early stop never confirms an unchecked speaker)
-        const earlyCand = !joint && !noisy && a >= delay + F && sig >= Math.pow(10, EARLY_STOP_MARGIN_DB / 10) * amb.inBand;
+        const earlyCandEnergy = !joint && !noisy && a >= delay + F && sig >= Math.pow(10, EARLY_STOP_MARGIN_DB / 10) * amb.inBand;
         // E-70b/c: the −40 checks trigger on the level at the window's END (a one-period window centres 0.68 s ≈ 0.4 dB
         // back; the QE bound is −40 + 0.7 dB for everything played)
         const lvEnd = heardAt(b), atFloor10 = lvEnd >= RAMP_FLOOR_DBFS + LADDER_NO_SIGNAL_RISE_DB - 1e-9;
@@ -512,6 +529,12 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
         const hearingHit = !joint && isPresent && splNow !== null && splNow + HEARING_COHERENT_EXTRA_DB >= hearingMax;
         // E-70e (3) / E-93: the +30 early stop on the COHERENT margin, in every mode (the energy one below stays too)
         const cohEarly = !joint && isPresent && mCohNow !== null && mCohNow >= EARLY_STOP_MARGIN_DB;
+        // BUG-120 (loopback, worker-live's probe): the ENERGY early stop fired at m_energy ≥ +30 while the coherent margin
+        // was just below +30 and no slope verdict had passed yet; the confirm gate (AE v1.78: a slope verdict, or m_coh ≥ +30
+        // when none can be made) then refused the held level ('the level rise could not be checked even once') — a dead
+        // end on any well-coupled speaker. The energy early stop now only fires where the confirm gate can pass: after a
+        // passed slope verdict, or at m_coh ≥ LOW_MARGIN_FULL_DB. Otherwise the ramp goes on (within every limit).
+        const earlyCand = earlyCandEnergy && (cr.slopePassed === true || (mCohNow !== null && mCohNow >= LOW_MARGIN_FULL_DB));
         // E-93 v1.90: the mic's own headroom — the check-window broadband RMS reaching the active (b) threshold − 6 dB
         const headroomRaw = st.rmsDbfs >= bEff - MIC_HEADROOM_DB;
         const headroomHit = !joint && headroomRaw, jointHeadroom = joint && headroomRaw;   // E-94: the joint step on the SUM
@@ -697,7 +720,7 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
     // E-70e v1.114 'checks-stalled' (AD/AE consolidated, BUG-102): a ladder programme expects its checks for its WHOLE
     // duration (incl. the joint step). An independent timer, outside the analysis chain: no COMPLETED check within two
     // check intervals (≈ 1 s; the first one is due one window after the start) → hold at the last checked level at once,
-    // then a latched STOP 'checks-stalled' (the failure ends the sequence attestation). No resume: the step is repeated.
+    // then a latched STOP 'checks-stalled' (latched: re-arm needed; the session attestation is kept, AD EF-1/KS-1). No resume: the step is repeated.
     let lastCheckFrame = null, lastCheckLv = null;
     const STALL_FRAMES = Math.round(LADDER_STALL_INTERVALS * LADDER_CHECK_S * fs);
     const liveness = setInterval(() => {
@@ -733,6 +756,8 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
       try { pb.stop(); } catch { /* stopped */ }
     });
     const [x, how] = await Promise.all([cap.done.catch((e) => e), pb.done]).finally(() => { unpace(); clearInterval(liveness); });
+    { const st = cap.stats?.(); if (st?.rerunFrames > 0) { try { tEvent('ladder-rerun-dropped', { outs: chs.map((c) => c.out), quanta: st.rerunFrames / 128 }); } catch { /* telemetry off */ } }   // BUG-115
+      if (st?.restampedFrames > 0) { try { tEvent('ladder-chunk-restamped', { outs: chs.map((c) => c.out), quanta: st.restampedFrames / 128 }); } catch { /* telemetry off */ } } }   // BUG-115 (part 2)
     if (early && !why) why = { code: 'early', lv: early.lv };          // the program ended before the held window (never expected)
     const lvNow = why?.lv ?? null;
     // our own latched 'checks-stalled' stop also arrives as a watchdog trip: it is reported as what it is
@@ -897,11 +922,15 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
       cr.zDb = zConf;
       // (c) is waived at m ≥ +30 (an early stop at the first checks leaves no 6 dB of rise to judge; the margin itself is the
       // proof, as before v1.78) — PROPOSAL pending the AE's confirmation
-      const why0 = !cr.identityPassed ? 'its speaker type could not be checked' : !cr.slopePassed && mCoh < LOW_MARGIN_FULL_DB ? 'the level rise could not be checked even once' : zConf < (cr.zThresholds?.confirm ?? CONFIRM_MIN_Z_DB) ? `the test signal is too weak at the mic (Z ${zConf.toFixed(1)} dB < ${(cr.zThresholds?.confirm ?? CONFIRM_MIN_Z_DB).toFixed(1)})` : null;
-      if (why0) {
+      const zNeed = cr.zThresholds?.confirm ?? CONFIRM_MIN_Z_DB;
+      const gate0 = !cr.identityPassed ? 'type' : !cr.slopePassed && mCoh < LOW_MARGIN_FULL_DB ? 'rise' : zConf < zNeed ? 'detect' : null;
+      if (gate0) {
+        const why0 = gate0 === 'type' ? 'its speaker type could not be checked' : gate0 === 'rise' ? 'the level rise could not be checked even once'
+          : `the test signal is too weak at the mic (Z ${zConf.toFixed(1)} dB < ${zNeed.toFixed(1)})`;
         referenceInvalidated.push({ out: ch.out, by: 'chain-too-quiet', at: new Date().toISOString() });   // EC-3
-        cr.confirmGate = why0;
-        return fail('chain-too-quiet', `at ${topC.toFixed(1)} dBFS this speaker is only ${marginDb.toFixed(1)} dB above the room noise: raise the test level (up to ${policy.capDbfsRms} dBFS) or the amplifier gain, and repeat the level check`, ch, topC);
+        cr.confirmGate = why0; cr.confirmGateCode = gate0;              // worker-ui: a stable code ('type' | 'rise' | 'detect')
+        // AE (v1.78): the message says the real reason — the confirm gate (Z, slope, identity), never "x dB above the room"
+        return fail('chain-too-quiet', `at ${confLevel.toFixed(1)} dBFS this speaker could not be confirmed: ${why0}. Raise the test level (up to ${policy.capDbfsRms} dBFS) or the amplifier gain, and repeat the level check`, ch, confLevel);
       }
       if (mCoh < LOW_MARGIN_FULL_DB) {
         const bPlan = Math.max(1, plannedBlocks), need = Math.ceil(bPlan * Math.pow(10, (LOW_MARGIN_FULL_DB - mCoh) / 10) - 1e-9), blocks = Math.min(need, MAX_BLOCKS);
@@ -1014,7 +1043,7 @@ function checkRun(d, adapter) {
   if (d.token !== adapter.sessionToken) throw new SafetyError('ladder-stale', 'ladder ran in another audio session (reopen, device change or watchdog trip): run it again');
   if (d.deviceKey !== adapter.deviceKey() || d.sampleRate !== adapter.openInfo?.sampleRate) throw new SafetyError('ladder-stale', 'ladder ran on another device or rate');
   if (d.policy !== adapter.governor.policy) throw new SafetyError('ladder-stale', 'the safety policy changed since the ladder');
-  if (now() - d.createdAtMs > LADDER_MAX_AGE_MS) throw new SafetyError('ladder-stale', 'ladder older than 30 min: run it again');
+  // owner 2026-12-25: no time limit — a ladder stays valid until one of the change triggers above (or a trim/HP/kind change)
 }
 
 /**

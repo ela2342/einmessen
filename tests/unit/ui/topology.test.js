@@ -434,10 +434,12 @@ test('BUG-069 SAFE-2 power data: entered → confirmed (bound to the output and 
   T.setConfirmIdentity(() => ID);
   // L_max only with a chain gain (AE: owner tops 7 W, 3.2 Ω, +22.6 dB → −15.1 dBFS); otherwise "not applied"
   assert.ok(Math.abs(T.powerLimitDbfs(dd(), 22.6) + 15.1) < 0.05);
-  // ux-spec v1.82: one source (the approved reference chain gain); shown rounded down
-  assert.equal(T.powerLimitText(-27.25, 'confirmed', { cap: -20 }), 'Limit −27.3 dBFS (from the approved reference chain)');
+  // ux-spec v1.166 (owner): one source (this output's entered chain gain); shown rounded down
+  assert.equal(T.powerLimitText(-27.25, 'confirmed', { cap: -20 }), "Limit −27.3 dBFS (from your power data and this output's chain gain)");
   assert.equal(T.powerLimitText(T.powerLimitDbfs(dd(), 22.6), 'confirmed', { cap: -20 }), "Limit −20.0 dBFS (level cap; the power limit −15.2 dBFS isn't reached)", 'the cap binds (−15.12 rounded down)');
-  assert.match(T.powerLimitText(null, 'confirmed', { driver: 'Top L High' }), /^✕ Doesn't play: Top L High has confirmed power data, but the approved reference chain gain isn't set yet\./);
+  assert.equal(T.powerLimitText(null, 'confirmed', { driver: 'Top L High', out: 1 }), '✕ Doesn\'t play: Top L High has confirmed power data, but no chain gain is entered for output 2 (how much your mixer, processor and amplifier raise it), so einmessen can\'t work out which test level stays within the driver\'s rating. Two ways out: enter this output\'s chain gain in Setup → Speakers & routing, next to the power data; or press "Remove power data" for Top L High, so it plays without a power limit and only the level cap applies.');
+  assert.equal(T.POWER_CONFIRM_BLOCKS, 'Without a chain gain for this output, confirming blocks this driver. Enter it next to the power data.');
+  assert.equal(T.CHAIN_GAIN_HINT, 'Optional. Only used for drivers with confirmed power data: einmessen then keeps them within a quarter of their rating.');
   assert.equal(T.powerLimitText(null, 'unconfirmed'), 'No power limit: the level cap applies.');
   assert.match(safetyCodeText('driver-limit-unknown-gain', { details: { out: 1 } }, () => 'Top L High'), /^✕ Doesn't play: Top L High has confirmed power data/);
   // plausibility warnings, never a refusal
@@ -448,4 +450,36 @@ test('BUG-069 SAFE-2 power data: entered → confirmed (bound to the output and 
   assert.equal(safetyCodeText('level-above-driver-limit', { details: { out: 1, levelDbfs: -20, limitDbfs: -27.25 } }, () => 'Top L High'), "✕ Not started: −20.0 dBFS is above Top L High's power limit (−27.3 dBFS, a quarter of its rated power). Lower the level or that driver's trim to −27.3 dBFS or below. Nothing was played.");
   assert.equal(T.driverLimitText('driver-limit-stop', { driver: 'Top L High', limitDbfs: -27.25 }), "ⓘ Limited to −27.3 dBFS by Top L High's power rating.");
   T.setConfirmIdentity(() => null);
+});
+
+test('owner 2026-12-25 (architecture §19.4): the chain gain is topology.outChainGainDb per output; no range check; clearing removes it', () => {
+  const t0 = { drivers: [{ id: 'a', out: 0 }, { id: 'b', out: 0 }, { id: 'c', out: 1 }], outChainGainDb: { 1: 3 } };
+  assert.equal(T.chainGainOf(t0, 0), null);
+  const t1 = T.setChainGain(t0, 0, 31.5);
+  assert.deepEqual(t1.outChainGainDb, { 0: 31.5, 1: 3 }, 'keyed by the output (a decimal string), shared by its drivers');
+  assert.equal(t0.outChainGainDb[0], undefined, 'immutable');
+  assert.ok(t1.drivers.every((d) => d.chainGainDb === undefined), 'drivers[].chainGainDb (measurement metadata) untouched');
+  assert.equal(T.chainGainOf(t1, 0), 31.5); assert.equal(T.chainGainOf(t1, 1), 3);
+  assert.equal(T.chainGainOf(T.setChainGain(t1, 0, -80), 0), -80, 'any number counts (no range warning)');
+  const t2 = T.setChainGain(T.setChainGain(t1, 0, NaN), 1, null);
+  assert.equal(T.chainGainOf(t2, 0), null, 'empty → not entered');
+  assert.equal(t2.outChainGainDb, undefined, 'the last value cleared → no field');
+});
+
+test('owner 2026-12-25 (static): the output-profile file is gone from the UI; the chain gain field has no confirm button or dialog', async () => {
+  const { readFileSync } = await import('node:fs');
+  const sp = readFileSync(new URL('../../../src/ui/components/speakers.js', import.meta.url), 'utf8');
+  const body = sp.slice(sp.indexOf('function ChainGainField('), sp.indexOf('function PowerData('));
+  assert.ok(body.length > 0);
+  assert.doesNotMatch(body, /Button|confirm|dialog|setUi\(\{ dialog/i, 'no confirm button or dialog on her value');
+  for (const f of ['state/topology.js', 'services/ladder.js', 'services/audio.js', 'components/speakers.js'])
+    assert.doesNotMatch(readFileSync(new URL(`../../../src/ui/${f}`, import.meta.url), 'utf8'), /output-profiles|outputProfile|approved reference chain/, f);
+});
+
+test('architect (BUG-112): a session import keeps outChainGainDb; the power confirmation is stripped, so the gain binds only after her own confirm', async () => {
+  const { stripConfirmations } = await import('../../../src/ui/services/session.js');
+  const t = { drivers: [{ id: 'd1', out: 0, peMaxW: 10, zMinOhm: 4, peMaxConfirmed: { confirmedAt: 'x', outputKey: 'k', value: {} } }], outChainGainDb: { 0: 30 } };
+  const out = stripConfirmations({ session: { id: 'S', setup: { topology: t } } }).session.setup.topology;
+  assert.deepEqual(out.outChainGainDb, { 0: 30 });
+  assert.equal(out.drivers[0].peMaxConfirmed, false);
 });

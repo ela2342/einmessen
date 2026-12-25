@@ -178,7 +178,7 @@ test('ladder texts: abort reasons per ux-spec §5.6, stale "what", watchdog bann
   assert.equal(ladderValidity(cur, raw, plan, { now: 2000 }).state, 'ok');
   assert.equal(ladderValidity(cur, { ...raw, sessionToken: 't2' }, plan, { now: 2000 }).what, 'audio was reopened');
   assert.equal(ladderValidity(cur, { ...raw, deviceKey: () => 'x' }, plan, { now: 2000 }).what, 'audio device changed');
-  assert.equal(ladderValidity(cur, raw, plan, { now: 1000 + 31 * 60 * 1000 }).what, 'older than 30 min');
+  assert.equal(ladderValidity(cur, raw, plan, { now: 1000 + 31 * 60 * 1000 }).state, 'ok', 'BUG-104: no age limit');
   assert.equal(ladderValidity(cur, raw, { ...plan, channels: [{ out: 0, kind: 'main', trimDb: 0, stimulusHpHz: 2000 }] }, { now: 2000 }).what, 'protection high-pass of output 1 changed');
   assert.equal(ladderValidity({ ...cur, invalidatedBy: 'watchdog' }, raw, plan, { now: 2000 }).what, 'acoustic watchdog tripped');
   assert.match(watchdogText('mic-rms-expected', 'Sub'), /much louder than expected on Sub\. Nothing saved/);
@@ -189,7 +189,6 @@ test('shortWhat: engine ladderCheck reasons → short chip text', async () => {
   const { shortWhat } = await import('../../../src/ui/services/measure.js');
   assert.equal(shortWhat('trim of output 2 changed since the ladder'), 'trim of output 2 changed');
   assert.equal(shortWhat('ladder ran in another audio session (reopen, device change or watchdog trip): run it again'), 'audio was reopened');
-  assert.equal(shortWhat('ladder older than 30 min: run it again'), 'older than 30 min');
   assert.equal(shortWhat('output 3 was not part of the ladder'), 'output 3 not in the ladder');
 });
 

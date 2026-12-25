@@ -64,11 +64,26 @@ const ARM_TEXT = {
 /** ux-spec v1.61 §5.6 (D-056 step (b)): chain attestation and output-gate texts. */
 export const CHAIN_CHECK_WHY = 'Above −35 dBFS, each start needs a fresh chain check: look at your amplifiers and faders, then click “I have just checked the amplifier chain”.';
 export const CHAIN_CHECK_VALID_MS = 60000;
-const mmss = (x) => `${Math.floor(x / 60)}:${String(Math.floor(x % 60)).padStart(2, '0')}`;
-/** ux-spec v1.105 §1.5 (US-020): the engine's sequence attestation as the operator sees it. */
-export const sequenceText = (q) => `✓ Chain approved by you · valid for this sequence · ${mmss(Math.max(0, Math.ceil(q.remainingS)))} left`;
+/** ux-spec §1.5 (US-020; owner 2026-12-25: no time limit): the engine's sequence attestation as the operator sees it. */
+export const sequenceText = () => '✓ Chain approved by you · valid for this sequence';
 /** Live bug 2026-12-24 (QE): after a watchdog trip the governor is disarmed; the start buttons say why, not just "safety check". */
 export const WATCHDOG_REARM_WHY = 'Run the safety check again (output was disabled by the acoustic watchdog).';
+/**
+ * A riskier setup change disarms (worker-engine): the 'disarmed' event's risk { code, out?, old?, new? } (out 0-based) →
+ * the start buttons' reason (ux-spec v1.168/v1.169 §5.6). The engine's own reason text is never shown; unknown → the general line.
+ */
+export function topologyRearmWhy(risk) {
+  const c = risk && risk.code, n = risk && Number.isInteger(risk.out) ? risk.out + 1 : null;
+  const hz = (x) => String(Math.round(x * 10) / 10);
+  if (c === 'chain-gain-entered' && n) return `Run the safety check again: you entered a chain gain for output ${n}, so its driver may now play louder than before.`;
+  if (c === 'chain-gain-lowered' && n) return `Run the safety check again: you lowered output ${n}'s chain gain, so its driver may now play louder than before.`;
+  if (c === 'new-output' && n) return `Run the safety check again: you added output ${n}, and it hasn't been checked yet.`;
+  if (c === 'protection-hp-lowered' && n && Number.isFinite(risk.old) && Number.isFinite(risk.new)) return `Run the safety check again: you lowered output ${n}'s protection high-pass from ${hz(risk.old)} Hz to ${hz(risk.new)} Hz, so more bass now reaches that driver.`;
+  if (c === 'protection-hp-removed' && n && Number.isFinite(risk.old)) return `Run the safety check again: you removed output ${n}'s protection high-pass (${hz(risk.old)} Hz), so more bass now reaches that driver.`;
+  if (c === 'black-box-described' && n) return `Run the safety check again: you described the speaker on output ${n}, so it's no longer held to the −35 dBFS limit for undescribed outputs and may play louder than before.`;
+  if (c === 'topology-removed') return "Run the safety check again: you removed the speaker description, so einmessen's older rules for outputs apply again and a speaker may play louder than before.";
+  return 'Run the safety check again: a change in Speakers & routing can let a speaker play louder than before.';
+}
 /** ux-spec v1.88 §5.6 (AD §57 NG-2/NG-3; QE-checked against chain_snapshot.py): reason lines appended to the chain-check texts (nogo.codes, else reasons). A NO-GO
  * file carries only {source, verdict, reasons, takenAt} (NG-2): the texts never name the program or what differed. */
 const CHAIN_REASON_TEXT = {
@@ -79,7 +94,6 @@ const CHAIN_REASON_TEXT = {
   'chain-not-stopped': "Reason: your playback software is playing, paused or recording. Stop its transport, then start again (einmessen plays through input monitoring, which works with the transport stopped).",
   'no-reference': "Reason: there's no approved reference setting of your playback software to compare with, so the check can't confirm the chain is safe. The rig's owner has to record and approve one first.",
   'reference-not-approved': "Reason: the reference setting of your playback software exists but isn't approved by the rig's owner, or has changed since it was approved. Above −35 dBFS nothing starts until a reference is approved.",
-  'watch-stopped': "Reason: the test rig's background chain check (the watcher) was stopped, so the chain can't be confirmed while playing. Whoever runs the test rig restarts it there (chain_snapshot.py --watch 12), then start again.",
   'chain-nogo-unknown': `Reason: the chain check said no without a reason einmessen knows. Treat the chain as unsafe: check it, and if it repeats, keep the session file and report it to ${REPORT_TARGET}.`,
 };
 const pad2 = (n) => String(n).padStart(2, '0');
@@ -99,7 +113,7 @@ function chainReasons(e) {
   return lines.length && nogo ? [...lines, chainCheckAgeText(nogo)] : lines;
 }
 export function safetyCodeText(code, e = {}, nameOf = null) {
-  if (code === 'chain-attestation-required' || code === 'chain-attestation-lost') {
+  if (code === 'chain-attestation-required') {
     const base = safetyCodeBase(code, e, nameOf), extra = chainReasons(e);
     return extra.length ? `${base} ${extra.join(' ')}` : base;
   }
@@ -109,11 +123,10 @@ function safetyCodeBase(code, e = {}, nameOf = null) {
   if (code === 'driver-limit-below-floor' || code === 'level-above-driver-limit' || code === 'driver-limit-unknown-gain') {   // SAFE-2 (BUG-069, ux-spec §5.6)
     const out = e.details?.out ?? e.out;
     const driver = Number.isInteger(out) ? (nameOf ? nameOf(out) : `output ${out + 1}`) : 'this driver';
-    return driverLimitText(code, { driver, limitDbfs: Number.isFinite(e.details?.limitDbfs) ? e.details.limitDbfs : null, levelDbfs: Number.isFinite(e.details?.levelDbfs) ? e.details.levelDbfs : null });
+    return driverLimitText(code, { driver, limitDbfs: Number.isFinite(e.details?.limitDbfs) ? e.details.limitDbfs : null, levelDbfs: Number.isFinite(e.details?.levelDbfs) ? e.details.levelDbfs : null, out: Number.isInteger(out) ? out : null });
   }
   if (code === 'chain-attestation-required') return '✕ Not started: above −35 dBFS each start needs a fresh chain check (within the last 60 s). Look at your amplifiers and faders, click “I have just checked the amplifier chain”, then start again. Nothing was played.';
   if (code === 'chain-attestation-invalid') return '✕ Not started: the chain check couldn\'t be used (internal error). Nothing was played. Check the chain again and retry; if it repeats, keep the session file and report it. ' + REPORT_LINE;
-  if (code === 'chain-attestation-lost') return '✕ Stopped: the test rig\'s automatic chain check no longer reports the chain as safe (it changed, or the check is too old). Output faded out; this run was discarded. Check the chain, then start again.';
   if (code === 'output-peak-tripped') {
     const nums = Number.isFinite(e.peakDbfs) && Number.isFinite(e.allowedDbfs) ? ` (${e.peakDbfs.toFixed(1).replace('-', '−')} dBFS, allowed ${e.allowedDbfs.toFixed(1).replace('-', '−')} dBFS)` : '';
     return `✕ Stopped: einmessen's own output peaked higher than this program was checked for${nums}. Output is off and disabled; nothing was saved. That points to a fault in einmessen, not in your chain: keep the session file and report it. ${REPORT_LINE} Do the before-any-sound checklist again before playing anything.`;
@@ -128,6 +141,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
   let current = null;                // { playback, kind, backstop }
   let stoppedTimer = 0;
   let disarmedBy = null;             // the governor's last disarm reason ('watchdog-…' → WATCHDOG_REARM_WHY); null once armed
+  let disarmRisk = null;             // its structured risk { code, … } for a riskier setup change (display only)
   let lastRaiseAt = -Infinity;
   const stopListeners = new Set();   // notified after every effective stop (reason): the measure service discards its run
   const watchdogListeners = new Set();   // E-14b trips (the ladder service invalidates its handle)
@@ -138,15 +152,17 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
   const get = () => store.get();
   const setAudio = (fn) => store.set((s) => ({ ...s, audio: fn(s.audio) }));
   const policy = () => adapter.governor.policy;
+  // BUG-112 (D-068): the rig's chain-check file is a governor field now (never in the policy)
+  const chainUrl = () => { try { const g = adapter.raw && adapter.raw.governor; return (g && g.chainAttestationUrl) || adapter.governor.chainAttestationUrl || null; } catch { return null; } };
   const capDbfs = () => policy().capDbfsRms;
-  // D-056 step (b): sync starts above this level (live TF, +120 s, level check) pull the chain-check GO right before
+  // D-056 step (b): sync starts above this level (live TF, level check) pull the chain-check GO right before
   const attestAbove = () => (Number.isFinite(adapter.governor.attestationAboveDbfsRms) ? adapter.governor.attestationAboveDbfsRms : -35);
   const needsAttestation = (maxLevelDbfs) => Number.isFinite(maxLevelDbfs) && maxLevelDbfs > attestAbove() + 1e-9;
   // The operator's chain check, as the governor reported it (its 'chain-attestation' event): display + start gating only.
   // Never persisted, never pre-set (OA-1); used up by the next start above the level, cancelled by STOP/disarm/routing.
   const chainCheckValid = () => { const c = get().audio.chainCheck; return !!(c && Date.now() - c.atMs < CHAIN_CHECK_VALID_MS); };
   /** US-020: the engine's one operator attestation for a whole sequence (ladder + measurement), or null. Display + start rules only. */
-  const sequenceAttestation = () => { try { const g = adapter && adapter.raw && adapter.raw.governor; const q = g && g.sequenceAttestation; return q && q.remainingS > 0 ? q : null; } catch { return null; } };
+  const sequenceAttestation = () => { try { const g = adapter && adapter.raw && adapter.raw.governor; const q = g && g.sequenceAttestation; return q || null; } catch { return null; } };   // lasts the session (owner 2026-12-25)
   const sequenceCovers = (outs = []) => { const q = sequenceAttestation(); return !!q && Array.isArray(q.outs) && outs.length > 0 && outs.every((o) => q.outs.includes(o)); };
   let chainTimer = null;
   function setChainCheck(v, note = null) {
@@ -162,7 +178,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
    * whole sequence". Callers only call this between programs (nothing plays). With a chain-check file nothing pauses.
    */
   let pause = null;
-  function needsChainPause(maxLevelDbfs) { return needsAttestation(maxLevelDbfs) && !policy().chainAttestationUrl && !chainCheckValid(); }
+  function needsChainPause(maxLevelDbfs) { return needsAttestation(maxLevelDbfs) && !chainUrl() && !chainCheckValid(); }
   function chainPause({ driver, out, levelDbfs, scope = null }) {
     if (pause) pause.resolve(false);
     return new Promise((resolve) => {
@@ -242,9 +258,9 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
       syncGovernor();
     });
     a.governor.on && a.governor.on((ev) => {
-      if (ev && ev.type === 'chain-attestation' && ev.source === 'operator') setChainCheck({ atMs: Date.now(), engineAt: ev.at, ...(ev.scope ? { scope: ev.scope, expiresAt: ev.expiresAt } : {}) });
+      if (ev && ev.type === 'chain-attestation' && ev.source === 'operator') setChainCheck({ atMs: Date.now(), engineAt: ev.at, ...(ev.scope ? { scope: ev.scope } : {}) });
       if (ev && ev.type === 'chain-attestation-cleared') setAudio((a) => ({ ...a, sequenceTick: (a.sequenceTick || 0) + 1 }));   // US-020: the display follows the engine
-      if (ev && ev.type === 'disarmed') { disarmedBy = typeof ev.reason === 'string' ? ev.reason : 'disarm'; setChainCheck(null, 'cancelled'); if (pause) pause.resolve(false); }
+      if (ev && ev.type === 'disarmed') { disarmedBy = typeof ev.reason === 'string' ? ev.reason : 'disarm'; disarmRisk = ev.risk && typeof ev.risk === 'object' ? ev.risk : null; setChainCheck(null, 'cancelled'); if (pause) pause.resolve(false); }
       if (ev && (ev.type === 'disarmed' || ev.type === 'armed')) syncGovernor();
     });
   }
@@ -310,7 +326,11 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
   function blockReason({ outs = [], kind, ignoreChain = false } = {}) {
     const a = get().audio;
     if (!adapter || a.status !== 'open') return 'Open audio in Setup first.';
-    if (!adapter.governor.armed) return /^watchdog-/.test(disarmedBy || '') ? WATCHDOG_REARM_WHY : 'Complete the safety check first.';
+    if (!adapter.governor.armed) {
+      if (/^watchdog-/.test(disarmedBy || '')) return WATCHDOG_REARM_WHY;
+      if (/^topology-risk: /.test(disarmedBy || '')) return topologyRearmWhy(disarmRisk);   // e.g. a chain gain entered or lowered
+      return 'Complete the safety check first.';
+    }
     const cb = kind !== 'ladder' && kind !== 'identify' && ceilingSource && ceilingSource();
     if (cb && cb.block) return cb.block;   // AE Q1: speakers more than 20 dB apart at the mic (§5.6 v1.65)
     // UX B1: name the drivers that sit on outputs the profile blocks (Measure plays them all)
@@ -325,7 +345,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     // D-056 (b), ux-spec v1.61 §5.6: above the attestation level a start needs a fresh check. Without a chain-check file in
     // the profile only the operator's own click can provide it (with one, the engine pulls the file at the start).
     // The ladder plays to its own top (E-70, ≤ −35 today), so its output level doesn't count here.
-    if (kind !== 'ladder' && !ignoreChain && outs.length && needsAttestation(Math.max(...outs.map((o) => levels[o]))) && !policy().chainAttestationUrl && !chainCheckValid() && !sequenceCovers(outs)) return CHAIN_CHECK_WHY;
+    if (kind !== 'ladder' && !ignoreChain && outs.length && needsAttestation(Math.max(...outs.map((o) => levels[o]))) && !chainUrl() && !chainCheckValid() && !sequenceCovers(outs)) return CHAIN_CHECK_WHY;
     const err = adapter.governor.check({ signalType: kind === 'measure' || kind === 'verify' ? 'multinoise' : 'pink', channels: outs, levelsDbfs: levels, maxDurationS: 1 });
     if (err && err.code !== 'not-armed' && err.code !== 'not-open') return `Not allowed by the safety policy: ${err.message}`;
     // ux-spec §9.D / E-03b: drivers that need the stimulus protection HP (and unconfirmed tweeters) never play without it
@@ -364,7 +384,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     if (get().audio.stopReason) setAudio((a) => ({ ...a, stopReason: null }));
   }
 
-  function beginExternal({ kind, label, outs, levelDbfs, durationS, outputEndsS = durationS }, stop) {
+  function beginExternal({ kind, label, outs, levelDbfs, durationS, outputEndsS = durationS, openEnded = false }, stop) {   // openEnded: runs until stopped (live TF); the band shows the elapsed time
     const s = get().session;
     const chs = outs.map((o) => s.setup.channels.find((c) => c.out === o));
     const entry = { playback: { stop }, kind };
@@ -374,7 +394,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     clearStaleStop();
     setAudio((a) => ({ ...a, refusal: null, countdown: null, outputState: 'playing',
       playing: { kind, outs, channels: chs.map((c, i) => (c ? c.role : String(outs[i] + 1))), names: chs.map((c, i) => (c ? c.name : String(outs[i] + 1))),
-        levelDbfs, startedAt: Date.now(), durationS, label } }));
+        levelDbfs, startedAt: Date.now(), durationS, label, ...(openEnded ? { openEnded: true } : {}) } }));
     return {
       end: () => onEnded(entry), active: () => current === entry,
       /** Live TF Extend: the output now ends `outputEndsS` from now; the backstop and the band follow (never longer). */
@@ -636,7 +656,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
       syncGovernor();
       return false;
     }
-    disarmedBy = null;
+    disarmedBy = null; disarmRisk = null;
     setAudio((a) => ({ ...a, armError: null }));
     lastTopoHash = topo ? JSON.stringify(topo) : null;
     store.set((st) => (st.ui.banner && /^Speakers & routing changed/.test(st.ui.banner.text || '') ? setIn(st, ['ui', 'banner'], null) : st));

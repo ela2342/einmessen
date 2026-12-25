@@ -1644,7 +1644,7 @@ Critical and high defects block DoD.
 ## BUG-102: The ladder freezes at the second program; errors are swallowed instead of surfaced with their real reason (2026-12-25)
 
 **Severity:** high (it ended today's live session without a measurement)
-**Status:** mitigated only: the safe checks-stalled stop landed (the failure now stops safely), but the cause of the live failure is BUG-120; stays open until a test reproduces her symptom on the loopback path and passes after the BUG-120 fix (L-P24)
+**Status:** mitigated (fails closed, now naming the reason 'ladder-stream-failed'); open. It closes when the cause is named (her next run's 'ladder-stream-failed' reason, or a reproduction) and is covered by a test; one passing live run does not close an intermittent bug (team lead, L-P24)
 **Found in:** the level ladder's second program (the live WORKER analysis path); the error handling around it
 **Affects:** US-001, US-020 (the sequence), US-014; the GOAL
 **Found by:** the live session of 2026-12-25 (via team-lead)
@@ -1660,7 +1660,7 @@ Critical and high defects block DoD.
 
 **Conditions for the final hash of `lane/engine-fix` (AD, R10):** EF-1: a 'checks-stalled' stop latches (disarm) and re-arming is one click, but it does NOT end the session attestation; stops that can mean a chain change (watchdog, coherent onset or position, chain-changed, refusals) still clear it. EF-3: the early-stop (HOLD-1) hold ends with the programme, with no continuation after `early`, with a test. Low item (not blocking, `f9086fb`): a duplicate measurement-stream id in the worklet overwrites without closing the old port; close first if the id exists.
 
-**See BUG-120 (team lead, 2026-12-25):** the cause of this live failure (12:01 and 12:03: L's checks ran, then R got exactly one check and nothing more) is very likely the energy early stop firing before any confirmable state (BUG-120). BUG-102's fix only made the failure safe.
+**Cause of her 12:01 and 12:03 failure (worker-engine's check of her telemetry, via team-lead; it corrects the earlier link to BUG-120):** in both runs L did not early-stop (it confirmed through the slope), so BUG-120 is NOT the cause. R's programme played to its end, then the step aborted ("did not complete") with one ladder record: R's capture stream failed silently at R's start. That path is addressed by BUG-115 (re-run quanta tolerated in the ladder), the multi-stream worklet fix and BUG-102 (fail-closed, now with the reason 'ladder-stream-failed'). BUG-102 stays open as "mitigated" until her next live run either passes or names the reason.
 
 ## BUG-103: The SPL meter's time weighting decays differently from REW (2026-12-25)
 
@@ -1712,7 +1712,7 @@ Critical and high defects block DoD.
 ## BUG-106: After the SPL fix the Z reading is about 6 dB too low (2026-12-25)
 
 **Severity:** medium (the dB(A) level agrees with REW; the Z reading does not)
-**Status:** cause confirmed live by the rig interim (a definition difference, not an error: see the end of this entry); open as an owner question, not a fix
+**Status:** decided by the owner (2026-12-25): a Z variant switch, IEC Z the default, plus a REW-compatible wide-band Z (US-031); closes with US-031; no change to the IEC Z
 **Found in:** the SPL readout in Z weighting (engine live path, E-61/E-80; the cal-curve shape E-61a/E-61b)
 **Affects:** US-015, US-028, US-010 (the SPL meter, D-042); BUG-086 was the pre-fix state
 **Found by:** the owner, live on :8765, build 4ae5c87 (after the SPL fix): "Oh, and the Z reading is now 6dB too low."
@@ -1729,6 +1729,10 @@ Critical and high defects block DoD.
 **Confirmed live (audio-engineer, the live rig interim, 2026-12-25):** a large share of the room's energy lies below 10 Hz. REW's Z counts it; einmessen's IEC Z (10 Hz to 20 kHz) does not. The reference computed with einmessen's band matches einmessen, the full-band reference matches REW, and A agrees within 0.06 dB. So it is a definition difference, not an error against IEC. The owner question in status.md is now unconditional. Recommendation: keep the IEC Z, labelled "Z (10 Hz-20 kHz)", with a note that REW's Z is wider.
 
 **The REW-like alternative, concrete (AE, from worker-design's fit on the rig snapshot; evidence once the script and report are committed):** REW's Z behaves like the full cal plus a 1st-order high-pass at about 2 Hz (median +0.02 dB against REW over 23 windows). So the alternative to keeping the IEC Z is an additional wide-band Z from about 2 Hz that matches REW; it is a feature, only on her request. The AE's recommendation is unchanged: keep the IEC Z.
+
+**Numbers from worker-design (via the AE; interim, 8.5 minutes of the owner's rig session, rig and einmessen code on main `333639a`, REW Z/Slow with its high-pass off; tools committed on `lane/slm-rig` `12a5f75`; the final report follows when she closes the tab; the rig-specific values stay out of the repo docs):** einmessen's dB(A) is correct within 0.1 dB of an independent IEC reference; einmessen's dB(Z) reads about 5 dB below REW's (median -5.0 dB over 10 s Leq windows). Fitted: REW's Z equals the full mic cal plus a 1st-order high-pass at 2.02 Hz (per 10 s window 1.5 to 2.4 Hz; the remaining difference only +-0.13 dB over 49 windows). This supersedes the earlier 23-window figure.
+
+**Decided (owner, 2026-12-25):** "Ok, this is a good explanation. A way to switch between IEC and REW would probably help. IEC is the default, of course." The work is US-031: the IEC Z (10 Hz to 20 kHz) stays the default; a REW-compatible wide-band Z (full cal plus a first-order cut at about 2 Hz) is added; a switch chooses. Owners: the AE (E-61d, reviews the method), worker-design (engine, `lane/z-variant`), the UX specialist (texts), worker-ui (UI after engine-fix lands if files overlap). Not on the critical path to her measurement build. BUG-106 closes with US-031.
 
 ## BUG-107: A STOP pressed between Start and beginExternal does not cancel the ladder start; the ladder plays afterwards (2026-12-25)
 
@@ -1882,6 +1886,10 @@ Critical and high defects block DoD.
 
 **Cause found (worker-live, judged by the AE; via team-lead):** the gap reason string is 'capture overlap': Chrome re-ran `process()` for a quantum under audio-thread load, and the re-delivered copy had different samples, so the replay de-dup (E-17a) stopped the ladder. This supersedes the 'registered late' suspect above. It is not loopback-only: on a real input the copy may differ too, so it is a live risk of a spurious stop (not a safety risk; it fails closed). **Fix (worker-engine, in its one change set):** the ladder drops the second copy and continues; measurements keep stopping (E-93 later). worker-live's loopback replay (`d684a85`) is held, so the gate keeps exercising the live case.
 
+**Update (gate run 51831933019 on `f261833`, via team-lead):** still red on the loopback path; root cause: a frame-stamp shift in the capture worklet (worker-engine); BUG-122 (the raw code on the chip) was found in the same run.
+
+**Source filed as BUG-123:** after a short early flush the capture worklet stamps the next chunk 128 frames too early; worker-engine's assembler restamp (in engine-fix) handles it for the ladder's check streams only; the AD requires the source fix as a follow-up (BUG-123). Note: worker-engine's commits `a21d434`, `5fc5cc5` and `8fef744` (`lane/engine-fix`) say "bug121" by mistake (the test file `bug121-restamp.test.js`, too; worker-engine's `eb7cd40` renamed it to `tests/unit/engine/bug115-restamp.test.js` and fixed the comments; the history is not rewritten): they are BUG-115's fix (the misstamped chunk is held and placed at its true frames, for the check streams only). BUG-121 stays the AE's black-box defect.
+
 ## BUG-116: In the loopback S2 run, position P1 was stopped by gate-heartbeat-missed; the sim runs show main-thread tasks of 232 and 237 ms at the measurement start (BUG-095 class) (2026-12-25)
 
 **Severity:** high (a measurement is stopped by the heartbeat watchdog in the sim at load 8 to 11; gate before the next owner build; same class as BUG-095)
@@ -1938,7 +1946,7 @@ Critical and high defects block DoD.
 
 **Tests:** a loopback ladder over at least two channels where the first early-stops (the case above) and the second reaches its own stop or the top with a checked slope; a unit test of the envelope reset between programs in the chunk player; the gate's S1 run on the fixed hash.
 
-**Cause found (worker-engine, confirmed by the AE; via team-lead):** the energy early stop fired before any confirmable state: a reverberant tail adds energy but no coherence, so at the start hold the in-band energy margin m was already at +30 while the coherent margin m_coh was below +30 and no slope verdict existed yet; the held level was then refused ('chain-too-quiet', "the level rise could not be checked even once"). The fix (engine-spec v1.126; worker-engine's change set): the energy early stop fires only where the confirm gate can pass (a passed slope verdict, or m_coh at +30 or more); otherwise the ramp continues within every limit. This replaces both earlier hypotheses (the HOLD-1 envelope, and worker-live's 'hold record lost in `ladder.js`', which was a hypothesis from the dump). **Very likely the owner's 12:01 and 12:03 live failure** (R got exactly one check), which BUG-102 only made fail safe: link BUG-102. **Closing rule (L-P24):** BUG-120 stays open until a test reproduces her symptom on the loopback path before the fix and passes after it. The proof is worker-live's loopback run with her fixture in the default room on the final hash: the symptom (the next channel gets one check, then a wrong verdict) must be gone.
+**Cause found (worker-engine, confirmed by the AE; via team-lead):** the energy early stop fired before any confirmable state: a reverberant tail adds energy but no coherence, so at the start hold the in-band energy margin m was already at +30 while the coherent margin m_coh was below +30 and no slope verdict existed yet; the held level was then refused ('chain-too-quiet', "the level rise could not be checked even once"). The fix (engine-spec v1.126; worker-engine's change set): the energy early stop fires only where the confirm gate can pass (a passed slope verdict, or m_coh at +30 or more); otherwise the ramp continues within every limit. This replaces both earlier hypotheses (the HOLD-1 envelope, and worker-live's 'hold record lost in `ladder.js`', which was a hypothesis from the dump). **Not her morning failure (correction, team lead):** worker-engine checked her 12:01 and 12:03 telemetry: in both runs L did not early-stop, so BUG-120 cannot be the cause of that failure; it is a separate real defect, found on the loopback path and fixed in engine-fix. Her failure is BUG-102 / BUG-115 (see BUG-102). **Closing rule (L-P24):** BUG-120 stays open until a test reproduces her symptom on the loopback path before the fix and passes after it. The proof is worker-live's loopback run with her fixture in the default room on the final hash: the symptom (the next channel gets one check, then a wrong verdict) must be gone.
 
 ## BUG-121: The black-box speaker checks fail for a normal undescribed rig in a normal noisy room ('hf-only-unverified', sub identity) (2026-12-25)
 
@@ -1958,3 +1966,50 @@ Critical and high defects block DoD.
 **Acceptance (AE):** in 'living-room-noisy', a black-box full-range output and a black-box sub output confirm; a bare tweeter and a main on a sub output still stop.
 
 **Tests:** the black-box checks pass in 'living-room-noisy' and other normal noisy sim rooms, and still stop for a real tweeter (the sim's bare-tweeter fixture); the AD's conditions are written as tests.
+
+## BUG-122: The ladder result chip shows the raw engine code ("capture-gap Tops L") instead of a readable text (2026-12-25)
+
+**Severity:** low-medium (it is a UI text defect: a user sees an engine code, which breaks the rule that every text is for a smart 18-year-old, D-054)
+**Status:** open (owner: worker-ui right after engine-fix lands; the UX reviews the text)
+**Found in:** the ladder result chip in the UI; found by the owner-build gate's raw-code scan on `f261833` (CI run 51831933019)
+**Affects:** US-001, US-020 (the ladder); D-054 (no jargon, every text explained)
+**Found by:** the gate (quality-engineer), via team-lead
+**Owner:** worker-ui, right after engine-fix lands; the UX specialist reviews the text
+
+**Description:** the chip shows "capture-gap" followed by the output name, with a cross mark, instead of a plain sentence that names the cause and what to do.
+
+**Expected:** every ladder stop reason maps to a readable text in the UI (ux-spec section 6.2 pattern); the raw code appears only in the log. The gate's raw-code scan stays and must pass.
+
+**Tests:** the gate's raw-code scan on the fixed hash (no engine code text on any main view); a unit test that every ladder stop reason has a text.
+
+## BUG-123: After a short early flush the capture worklet stamps the next chunk 128 frames too early (the source of BUG-115) (2026-12-25)
+
+**Severity:** high (it is the source of BUG-115, the ladder's capture-gap stop on the real WebAudio path; follow-up required by the AD)
+**Status:** open (the source fix is a follow-up; worker-engine's assembler restamp in engine-fix is a mitigation for the ladder's check streams only)
+**Found in:** the capture worklet (worker-live's probe on `f261833`): after a short early flush of 3072 frames the next chunk is stamped 128 frames too early; the chunk stamps run (1571840, 3072) then (1574784, 128) then (1575040, 4096), where the second should start at 1574912
+**Affects:** US-001, US-005 (every measurement path that reads the capture stream); BUG-115
+**Found by:** worker-live (the probe), via team-lead
+**Owner:** worker-engine (the AD requires the source fix as a follow-up); the AD reviews
+
+**Description:** the worklet's stamping of the chunk after a short early flush is off by one quantum (128 frames). The engine's assembler restamp (in engine-fix, worker-engine) handles it for the ladder's check streams only; the other streams still see the shifted stamp, and the restamp hides the source.
+
+**Expected:** the worklet stamps every chunk with the true frame position; after the source fix the assembler restamp path becomes a counted, never-taken branch (a counter in the telemetry that must stay at zero).
+
+**Tests:** a unit test of the worklet's stamping across a short early flush, using the numbers above (the stamp after the flush is 1574912); a loopback run with the restamp counter at zero.
+
+**Note (team lead):** worker-engine's commits `a21d434` and `5fc5cc5` say "BUG-121" but mean BUG-115 (BUG-121 is the black-box noisy-room defect).
+
+## BUG-124: In loopback the Sub ladder stopped with 'capture-late': the stream registration reached the audio thread 64 frames after its start (2026-12-25)
+
+**Severity:** medium (it fails closed, but it stops a normal ladder; a BUG-095-class main-thread and port latency under load; before her build if it recurs on `9c6d9c6`)
+**Status:** open (worker-engine's own small set after engine-fix)
+**Found in:** the loopback run, default room, `e0951b7`, run 1 (the Sub ladder); related to BUG-095 and BUG-116 (main-thread work under load) and BUG-115 (the capture-gap family)
+**Affects:** US-001, US-005 (the ladder's check streams); the loopback gate
+**Found by:** the loopback gate run on `e0951b7` (via team-lead)
+**Owner:** worker-engine, a small set after engine-fix; the AD reviews (a safety path: the late-start check)
+
+**Description:** the Sub ladder stopped with 'capture-late': the stream registration reached the audio thread 64 frames after its start, although the main thread's 150 ms lead check had passed. The windows follow tightly when channels early-stop, so there is little slack. It fails closed.
+
+**Fix:** more lead for the ladder's check streams only (for example 0.3 to 0.5 s), never accepting a late start (the AD's rule).
+
+**Tests:** the loopback ladder over all channels with early-stops passes on the fixed hash; a unit test that a registration with a late start is still refused; a count of 'capture-late' stops in the gate log (zero expected). If it does not recur on `9c6d9c6`, it stays here as a low item.

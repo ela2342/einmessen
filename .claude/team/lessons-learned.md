@@ -73,9 +73,9 @@ flag, a mode), ask: would a normal user of this tool expect it? If not, it is a 
 ## L-P24: a live symptom is fixed only when a test reproduces it (2026-12-25)
 At 12:01 and 12:03 the owner's ladder failed live: L's checks ran, then R got exactly one check and nothing more. The
 team lead asked for the cause at the L→R switch with a test on the real audio path. What landed was BUG-102 (a safe
-checks-stalled stop), and it was accepted as the fix without a test reproducing her symptom. The real cause (the
-early-stop hold record lost in the ladder, BUG-120) surfaced six hours later in the CI gate. Owner: "Didn't you find that
-bug, like, 8 hours ago already?" **Rule:** a bug from a live session closes only when a test reproduces the owner's exact
-symptom before the fix and passes after it, on the path she used. A fix that only makes the failure safe is a
-mitigation; the bug stays open until the cause is found.
-
+checks-stalled stop), and it was accepted as the fix without a test reproducing her symptom. In the evening the team
+lead then attributed her failure to BUG-120 (a ladder decision bug found in the CI gate) without checking her telemetry;
+worker-engine's check showed it didn't fit (L hadn't early-stopped; R's capture stream had failed silently). Owner:
+"Didn't you find that bug, like, 8 hours ago already?" **Rule:** a bug from a live session closes only when a test
+reproduces the owner's exact symptom before the fix and passes after it, on the path she used. One passing live run doesn't close an intermittent bug. A fix that only makes the failure safe is a mitigation; the bug stays open until the cause is found. Before
+linking a new finding to her symptom, check it against her telemetry.
