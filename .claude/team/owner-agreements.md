@@ -34,7 +34,7 @@ her words, dated.
   - the REAPER watch mode;
   - Touch ID / WebAuthn.
 - **The feature freeze (2026-12-25)** holds until the basic flow works live: a correct SPL, a ladder over all speakers,
-  P1–P3, design and export. Allowed meanwhile: defect fixes, the timer removals, loopback mode, the D-064 overrides
+  P1–P3, design and export. Allowed meanwhile: defect fixes (named by her: BUG-101, BUG-102, BUG-098 SPL on the gauge, BUG-100 the visible weighting switch), the timer removals, loopback mode, the D-064 overrides
   ('level-cap', 'black-box-cap'), and anything she asks for herself (GitHub Pages and offline: D-066; the 5 Hz SPL
   readout; the SPL comparison rig).
 - **Universal, not her rig** (2026-12-22: "einmessen is supposed to be universal, independent of concrete setup.").
