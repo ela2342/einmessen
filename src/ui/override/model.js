@@ -45,6 +45,9 @@ export const OVERRIDE_RULES = Object.freeze({
     risk: (v) => `This take is kept although ${v.reason ?? '{reason}'}. Its results may be wrong, and a design from it may correct problems that don't exist. It's marked “accepted with warnings” everywhere.` },
   'preview-checks': { name: 'Preview checks', does: 'Refuses previews that boost above 0 dB.', allows: 'Preview may play boosting filters or routes.', kind: 'disable',
     risk: () => 'Preview plays filters or routes that boost above 0 dB. The output can be louder than the test level and may clip.' },
+  // BUG-091 / ux-spec v1.125 (architect): the 10-minute idle disarm, overridable per session
+  'idle-disarm': { name: 'Idle switch-off', does: 'Switches sound output off after 10 minutes without use.', allows: 'Output stays armed while nobody uses the page.', kind: 'disable',
+    risk: () => 'Output stays armed while nobody is at the page. Anyone who touches a start button later, or a script, can start sound without the before-any-sound check being fresh.' },
   // ux-spec v1.128: the D-065 black-box cap (≤ −35 dBFS for outputs without a speaker description)
   'black-box-cap': { name: 'Black-box level limit', does: 'Plays outputs without a speaker description at most −35 dBFS.', allows: 'The output may play above −35 dBFS.', kind: 'disable',
     risk: (v) => `einmessen may play ${v.driver ?? '{driver}'} above −35 dBFS although it knows nothing about the speaker behind that output. It gets no test-signal high-pass and no power limit from einmessen, only your PA's own protection, if it has any. Still active: the level cap (−20 dBFS), the slow ramp, the level check (including its check that the output isn't a bare tweeter: it must play low frequencies too, which says nothing about how much power the speaker takes) and the mic watchdog.` },   // ux-spec v1.129
