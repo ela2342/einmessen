@@ -4,7 +4,7 @@
     python3 -I tests/live/slm_compare/rew_read.py --selftest       # offline: only the whitelisted GETs can be built
     python3 -I tests/live/slm_compare/rew_read.py --probe          # one GET of each whitelisted path (diagnosis)
 
-Safety design (as tests/live/rew_input_cal.py):
+Safety design (the same pattern as the existing one-GET REW tool in tests/live/):
   - stdlib only (http.client); method and path are constants checked against WHITELIST (and a pattern) before a byte is
     sent. Only GET; no body, no query string, no headers beyond Host/Accept, no redirects followed, 2 s timeout,
     127.0.0.1/localhost only.
