@@ -2133,3 +2133,33 @@ Critical and high defects block DoD.
 **Fix (AE, engine-spec v1.133):** (a) D is computed on transfer gains: the coherent level minus the stimulus energy in each band (this removes pink noise's bias of about -1 dB against the narrower sub band); (b) the sub threshold becomes D of 0 dB or more (was +10); the mains rule keeps +15 on the normalised D; the black-box SB-1 rules and the v1.125 and v1.130 detection-limit bounds use the same constant. In the sim: a real unfiltered sub gives +5.5 to +20, a full-range main on the sub output about -5, a tweeter or small top far below 0. A big full-range main with strong room gain might pass, and the AE notes that it can take full-band pink at ladder levels, while the drivers at risk (tweeters, small tops) have no bass and still stop.
 
 **Tests:** an unfiltered sub (2nd-order roll-off at 1.5 kHz) confirms; a tweeter, a small top and a full-range main (HP 60 Hz) on the sub output still stop 'unexpected-speaker'; the loopback ladder with her fixture on the fixed hash; the AD's review.
+
+## BUG-132: serve.py's total telemetry cap counts the rotated parts, so a long session silently hits 128 MiB and all telemetry stops (2026-12-25)
+
+**Severity:** medium-high (it lost the diagnostics of her live ladder stop; found read-only on the owner's live server)
+**Status:** open (fix after the sub hotfix, BUG-131; a workaround is applied: the old files were moved into `tests/live/out/archive/`, which the glob does not look into)
+**Found in:** `tests/serve.py`: `POST /telemetry` is refused with 507 "telemetry cap reached" once the sum of all `tests/live/out/telemetry-*.jsonl` plus the batch would exceed `TELEMETRY_MAX_TOTAL` = 128 MiB (AD TM-2)
+**Affects:** the live diagnostics (US-027); BUG-080 (the rotation)
+**Found by:** worker-live (read-only on the owner's live server), via team-lead
+**Owner:** worker-live (it wrote the endpoint's checks with the AD, TM-1 to TM-4); the AD reviews the fix
+
+**Description:** the glob includes BUG-080's rotated `telemetry-<sid>.partN.jsonl` files, so rotation never frees anything, and after about 4 parts of 32 MiB all telemetry stops. Her live server (:8765) reached 134,217,273 of 134,217,728 bytes at 13:22 UTC, and from then on every batch was refused. Lost because of it: the ladder-stop event with D, and the per-check presence data for her Sub 'unexpected-speaker' stop on `2ae7040`.
+
+**Fix direction (owners decide; no new behaviour without the owner's say-so):** exclude the rotated parts from the cap, or delete or archive the oldest part instead of refusing.
+
+**Tests:** a serve.py test with a fake output folder whose rotated parts exceed 128 MiB: a new batch is accepted; the cap still bounds the live files.
+
+## BUG-133: The page's telemetry poster turns itself off for good after one failed POST, with nothing shown or logged (2026-12-25)
+
+**Severity:** medium (the page looks connected and then goes silent on its first real batch; the queued records are lost)
+**Status:** open (fix after the sub hotfix, BUG-131)
+**Found in:** `src/ui/services/telemetry.js` (lines 61 to 63 at `2ae7040`): a POST that is not ok, such as a 507, calls `off()`, which empties the queue and disables the poster for the rest of the page load
+**Affects:** the live diagnostics (US-027); BUG-132 (the 507 that triggered it)
+**Found by:** worker-live (read-only on the owner's live server), via team-lead
+**Owner:** worker-ui (`src/ui/services`)
+
+**Description:** the start-up probe posts an empty batch, which still passes at a full cap (0 bytes added), so the page looks connected and then goes silent on its first real batch. Only a reload restarts it, and the records queued at the failure are gone. Nothing is shown and nothing is logged.
+
+**Fix direction (owners decide; no new behaviour without the owner's say-so):** keep the queue and retry with backoff after a 5xx, and/or say on the page that diagnostics are not being recorded.
+
+**Tests:** a unit test of the poster: after a 507 the queue is kept and a later batch is retried; the page-level status tells that diagnostics are off.
