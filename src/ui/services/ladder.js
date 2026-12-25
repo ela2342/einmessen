@@ -2,7 +2,7 @@
 // E-70: per driver a hold at −50, a 0.6 dB/s ramp, a hold at the top, then all together; the mic must follow. Required before any measurement; the result is stored in the session
 // (session.setup.levelLadder) and checked for staleness by the engine (expectedMicDbfs → 'ladder-stale').
 // Output goes through the audio service as an external playback, so STOP/Esc/hidden tab abort it like any other.
-import { REPORT_LINE } from '../report.js';   // ux-spec §3.10 (10)
+import { REPORT_LINE, REPORT_TARGET } from '../report.js';   // ux-spec §3.10 (10)
 import { micPlausibilityText } from '../measurement-texts.js';   // GOAL (2)
 import { loudnessState } from '../state/loudness.js';   // D-063
 import { driverLimitText } from '../state/topology.js';   // SAFE-2 texts
@@ -91,6 +91,11 @@ export function ladderAbortText(fail, nameOf = (o) => `output ${o + 1}`, { lastL
     }
     case 'ladder-no-signal':
       text = `✕ Stopped: no sound from ${driver} reached the mic at −40 dBFS. Check the routing, the amplifier (on, not muted) and the speaker cable, then repeat.`; break;
+    case 'checks-stalled': {   // ux-spec v1.148 (BUG-102): the engine's checks stalled while the programme played
+      const sec = /for ([\d.]+) s/.exec(String(fail.message || ''));
+      const who = out === null || out === undefined ? 'the test signal' : driver;
+      text = `✕ Stopped: einmessen's safety checks stopped keeping up while ${who} played (no result for ${sec ? r1(Number(sec[1])) : '—'} s), so the sound was stopped to be safe. Nothing was saved. This usually means the computer was too busy: close other heavy programs or tabs, then repeat the step. If it happens again, keep the session file and report it to ${REPORT_TARGET}.`; break;
+    }
     case 'watchdog-tripped':
       text = `✕ Stopped by the acoustic watchdog on ${driver}${atLevel}. Check the chain, then repeat the level ladder.`; break;
     case 'capture-late':   // BUG-056: einmessen's own timing, not the computer or the chain (UX final text)
