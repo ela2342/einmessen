@@ -1644,7 +1644,7 @@ Critical and high defects block DoD.
 ## BUG-102: The ladder freezes at the second program; errors are swallowed instead of surfaced with their real reason (2026-12-25)
 
 **Severity:** high (it ended today's live session without a measurement)
-**Status:** open (priority 1 for worker-engine)
+**Status:** mitigated only: the safe checks-stalled stop landed (the failure now stops safely), but the cause of the live failure is BUG-120; stays open until a test reproduces her symptom on the loopback path and passes after the BUG-120 fix (L-P24)
 **Found in:** the level ladder's second program (the live WORKER analysis path); the error handling around it
 **Affects:** US-001, US-020 (the sequence), US-014; the GOAL
 **Found by:** the live session of 2026-12-25 (via team-lead)
@@ -1659,6 +1659,8 @@ Critical and high defects block DoD.
 **Loopback mode builder (team-lead):** worker-live builds the `?audio=loopback` mode, with worker-engine and the AD reviewing; the QE adds the e2e mode.
 
 **Conditions for the final hash of `lane/engine-fix` (AD, R10):** EF-1: a 'checks-stalled' stop latches (disarm) and re-arming is one click, but it does NOT end the session attestation; stops that can mean a chain change (watchdog, coherent onset or position, chain-changed, refusals) still clear it. EF-3: the early-stop (HOLD-1) hold ends with the programme, with no continuation after `early`, with a test. Low item (not blocking, `f9086fb`): a duplicate measurement-stream id in the worklet overwrites without closing the old port; close first if the id exists.
+
+**See BUG-120 (team lead, 2026-12-25):** the cause of this live failure (12:01 and 12:03: L's checks ran, then R got exactly one check and nothing more) is very likely the early-stop hold record lost in the ladder. BUG-102's fix only made the failure safe.
 
 ## BUG-103: The SPL meter's time weighting decays differently from REW (2026-12-25)
 
@@ -1929,6 +1931,8 @@ Critical and high defects block DoD.
 **Expected:** the second and every later channel's ramp rises like the first one's; each channel's program starts with a clean envelope.
 
 **Tests:** a loopback ladder over at least two channels where the first early-stops (the case above) and the second reaches its own stop or the top with a checked slope; a unit test of the envelope reset between programs in the chunk player; the gate's S1 run on the fixed hash.
+
+**Cause found (worker-live's probe, via team-lead):** the playback is fine. `ladder.js` applies the early-stop hold, then loses its record when no held window fits, so the verdict treats the channel as if it reached the top. This replaces the HOLD-1 envelope hypothesis above. **Very likely the owner's 12:01 and 12:03 live failure** (R got exactly one check), which BUG-102 only made fail safe: link BUG-102. **Closing rule (L-P24):** BUG-120 stays open until a test reproduces her symptom on the loopback path before the fix and passes after it.
 
 ## BUG-121: The black-box speaker checks fail for a normal undescribed rig in a normal noisy room ('hf-only-unverified', sub identity) (2026-12-25)
 
