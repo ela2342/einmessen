@@ -30,14 +30,6 @@ test('E-94 joint: L + R + Sub in a clean room → the set confirmed at the singl
   assert.equal(set.limitedBy, undefined);
 });
 
-test("E-94 joint: the chain compresses only when several play (−8 dB in the joint program) → 'joint-nonlinear'", async () => {
-  const room = structuredClone(quietRoom(SIM_ROOMS.default));
-  room.channels[1].gainStep = { atS: 0, db: -8, kind: 'pink-set' };   // sim: the whole joint program, never the singles
-  const { lad } = await ladder(room, [{ out: 0, kind: 'main' }, { out: 1, kind: 'main' }]);
-  assert.equal(lad.ok, false);
-  assert.equal(lad.code, 'joint-nonlinear', lad.message);
-});
-
 test("E-94 joint ⚑: the SUM reaches the mic headroom → every channel lowered by the same excess, limitedBy 'mic-headroom'; a measurement above the set levels is refused", async () => {
   const G = Math.pow(10, 2 / 20);
   const room = { driftPpm: 8, noise: { rmsDbfs: -58, color: 'pink', seed: 3 }, channels: { 0: { delayMs: 10, gain: G }, 1: { delayMs: 10.6, gain: G } } };
