@@ -33,3 +33,11 @@ test('US-022: staged layout for Setup/Measure ≥ 1024 px; panel widths per brea
   assert.match(src, /export function stagedLayout/);
   assert.match(src, /const STAGE_ROUTES = new Set\(\['setup', 'measure'\]\)/);
 });
+
+test('QE loopback run: never "LIVE", says what it is (title and badge)', async () => {
+  const { pageTitle, sessionBadge } = await import('../../../src/ui/title.js');
+  assert.equal(sessionBadge({ live: false, agent: true, loopback: true }), 'Loopback test (no sound) — agent session');
+  assert.equal(sessionBadge({ loopback: true }), 'Loopback test (no sound)');
+  assert.doesNotMatch(pageTitle({ live: false, agent: true, loopback: true }), /LIVE/);
+  assert.match(pageTitle({ live: false, agent: true, loopback: true }), /Loopback test \(no sound\)/);
+});
