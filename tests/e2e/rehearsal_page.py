@@ -224,6 +224,11 @@ def run_ladder(page):
     return attest, rows
 
 
+def ended_by_alert(al):
+    """An alert that means no result will come: refused, failed, or stopped (e.g. the UI backstop's "Nothing was saved")."""
+    return any(k in al for k in ("failed", "Not started", "Nothing was saved", "Stopped by", "stopped by"))
+
+
 def measure(page, pos_index=0, attest_before=0):
     """Measure one position from the Measure page. → (card text, take summary | None)."""
     attest = attest_before
@@ -246,8 +251,8 @@ def measure(page, pos_index=0, attest_before=0):
             check("measurement: no extra attestation needed after the ladder", False, "a pause panel appeared before the measurement")
             break
         al = " ".join(page.evaluate("() => [...document.querySelectorAll('[role=alert]')].map((e) => e.innerText)"))
-        if "failed" in al or "Not started" in al:
-            break                                                    # refused or failed: no result will come
+        if ended_by_alert(al):
+            break                                                    # refused, failed or stopped: no result will come
         rc = tid(page, "result-card")
         if rc.count():
             card_t = rc.first.inner_text()                   # capture now: auto-keep (3 s) replaces it with the last-run line
@@ -264,7 +269,7 @@ def measure(page, pos_index=0, attest_before=0):
     print("INFO  after the measurement:", json.dumps(diag)[:900])
     # a hang (e.g. the capture worklet's single measurement stream taken over by the position watch, live adapter only)
     # shows as no card, no failure alert, until the time limit
-    check("measurement: ended (a result card or a failure) before the time limit", bool(card_t) or "failed" in al or "Not started" in al,
+    check("measurement: ended (a result card or a failure) before the time limit", bool(card_t) or ended_by_alert(al),
           f"{time.time() - t1:.0f} s · {AUDIO}")
     glog = page.evaluate(f"""async () => {{ const a = {CTX}.services.audio; const g = a && a.adapter && a.adapter.raw && a.adapter.raw.governor;
         const L = g ? (g.log || (typeof g.events === 'function' ? g.events() : null)) : null;
