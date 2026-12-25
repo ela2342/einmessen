@@ -4,6 +4,7 @@ export const SAFETY_ERROR_CODES = Object.freeze({
   'not-armed': 'governor not armed: complete the before-any-sound checklist',
   'arm': 'arm() called without a device key',
   'device-changed': 'armed for a different device; re-arm',
+  'output-not-the-chosen-device': 'D-068: the audio context does not play to the output device the user chose (no silent fallback)',
   'channel-not-allowed': 'output channel not allowed by the active policy',
   'channel-missing': 'the device has no such output channel',
   'signal-not-allowed': 'signal type not allowed by the active policy',

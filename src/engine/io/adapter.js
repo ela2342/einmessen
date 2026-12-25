@@ -371,7 +371,10 @@ export class SafetyGovernor {
   #identityFn = null; #armedIdentity = null;
   #micTightenDb = 0;   // E-93 (AE v1.90, AD MP-2/MP-3): the session's watchdog (a)/(b) tightening, set by the ladder's mic check, only up
   #micRmsFloorDbfs = null;   // E-93 v1.111 (AD §111 BS-1): the SPL-derived (b) floor for this audio session, only down
-  #stallLatch = false;   // AD KS-1: set by disarm('watchdog-checks-stalled'); held until the next arm() or a clear for another reason
+  #stallLatch = false;
+  // D-068 / architecture §19.4: the output's chain data for THIS audio session — from the owner's local/output-profiles.json
+  // when the opened device matches exactly one profile (set only by the adapters' open(), cleared on close); never policy
+  #outputChain = null;   // AD KS-1: set by disarm('watchdog-checks-stalled'); held until the next arm() or a clear for another reason
   // IC-2/IC-4: #identityFn = the adapter's output identity { deviceId, label } (never caller data)
   #topo = null; #topoHash = null; #minHp = null; #busy = new Set(); #feedMap = null;   // RT-1: private frozen topology + per-output minimum HP
   #strictRamp = true;                                                  // AD ST-2: ON for every arming; off only via arm(…, { strictRamp: false })
@@ -454,6 +457,27 @@ export class SafetyGovernor {
   /** E-93: tighten the acoustic watchdog's (a) peak / (b) RMS by db (0…15) for this audio session — only ever up (MP-3). */
   tightenMic(db) { if (Number.isFinite(db) && db > this.#micTightenDb) { this.#micTightenDb = Math.min(15, db); this.#emit({ type: 'mic-tightened', db: this.#micTightenDb }); } return this.#micTightenDb; }
   get micTighteningDb() { return this.#micTightenDb; }
+  /**
+   * D-068 (adapters only, in open()/close(); static check): the opened output's chain data from the owner's local profile
+   * file, or null (unknown: SG-6). { gainDbByOut: { [out]: dB }, referenceSha|null, attestationUrl|null } — frozen copy.
+   */
+  attachOutputChain(chain) {
+    if (chain === null || chain === undefined) { this.#outputChain = null; return; }
+    const gains = {};
+    for (const [k, v] of Object.entries(chain.gainDbByOut ?? {})) if (/^\d+$/.test(k) && Number.isFinite(v)) gains[k] = v;
+    this.#outputChain = Object.freeze({ gains: Object.freeze(gains), sha: typeof chain.referenceSha === 'string' ? chain.referenceSha : null,
+                                        url: typeof chain.attestationUrl === 'string' ? chain.attestationUrl : null });
+  }
+  /** Display: is chain data from a local output profile in use for this session (no values: the file is the owner's)? */
+  get outputChainKnown() { return this.#outputChain !== null; }
+  /** The chain-check GO file this session can pull (from the matched profile; test policies may name one), or null. */
+  get chainAttestationUrl() { return this.#chainRef().url; }
+  /** The chain data in force: the session's matched output profile, else a TEST policy's fields (the strict one has none). */
+  #chainRef() {
+    if (this.#outputChain) return this.#outputChain;
+    const P = this.#policy;
+    return { gains: P.chainReferenceGainDbByOut ?? null, sha: P.chainReferenceSha ?? null, url: P.chainAttestationUrl ?? null };
+  }
   /**
    * E-93 v1.111 (AD §111 BS-1): with a valid cal for the current gain, (b) is also bounded by dBFS(the venue's hard-stop
    * SPL − 4): set by the ladder's mic check, only ever down, never above −25. → the floor (dBFS) or null.
@@ -630,7 +654,7 @@ export class SafetyGovernor {
    * preview, Extend) must await it right before. → { ok, why? }. Never throws.
    */
   async pullChainAttestation() {
-    const url = this.#policy.chainAttestationUrl;
+    const url = this.#chainRef().url;
     if (!url) { this.#att.file = null; return { ok: false, why: 'no chain-check file in this profile' }; }
     let f = null;
     try { f = await this.#fetchGo(url); } catch { f = null; }
@@ -651,11 +675,12 @@ export class SafetyGovernor {
     const t = Date.parse(f.takenAt), age = this.#clock() - t;
     if (!Number.isFinite(t)) return 'takenAt missing or invalid';
     if (age > (start ? 60000 : 30000) || age < -5000) return `the chain check is ${(age / 1000).toFixed(0)} s old (≤ ${start ? 60 : 30} s)`;
-    if (!this.#policy.chainReferenceSha || f.referenceSha !== this.#policy.chainReferenceSha) return 'the chain check ran against another reference state (referenceSha)';
+    const cr = this.#chainRef();
+    if (!cr.sha || f.referenceSha !== cr.sha) return 'the chain check ran against another reference state (referenceSha)';
     // §3.1 FINAL: the GO's chain gain (when the harness provides it) is a CROSS-CHECK against the approved reference only:
     // an entry that is not a plausible finite gain, or higher than the reference's for that output ⇒ NO-GO
     if (f.chainGainDbByOut !== undefined && f.chainGainDbByOut !== null) {
-      const g = f.chainGainDbByOut, ref = this.#policy.chainReferenceGainDbByOut;
+      const g = f.chainGainDbByOut, ref = cr.gains;
       if (typeof g !== 'object' || Array.isArray(g)) return 'chainGainDbByOut is not an object (NO-GO)';
       for (const [out, v] of Object.entries(g)) {
         if (!chainGainValid(v)) return `the chain gain in the GO for output ${Number(out) + 1} is not a plausible number (NO-GO)`;
@@ -767,7 +792,7 @@ export class SafetyGovernor {
     const any = Number.isFinite(d.peMaxW) || Number.isFinite(d.zMinOhm), has = Number.isFinite(d.peMaxW) && Number.isFinite(d.zMinOhm);
     if (!any) return { kind: 'none' };
     if (!has || !driverConfirmed(d, 'power', this.#identity())) return { kind: 'unconfirmed' };
-    const g = this.#policy.chainReferenceGainDbByOut?.[d.out];
+    const g = this.#chainRef().gains?.[d.out];
     if (!chainGainValid(g)) return { kind: 'unknown-gain' };
     return { kind: 'limit', limitDbfs: 10 * Math.log10((d.peMaxW / 4) * d.zMinOhm) - g, gainDb: g };
   }
@@ -798,7 +823,7 @@ export class SafetyGovernor {
       if (!first && !busy()) { clearInterval(t); if (this.#att.followTimer === t) this.#att.followTimer = null; return; }
       first = false;
       let f = null;
-      try { f = await this.#fetchGo(this.#policy.chainAttestationUrl); } catch { f = null; }
+      try { f = await this.#fetchGo(this.#chainRef().url); } catch { f = null; }
       if (this.#att.followTimer !== t) return;                          // superseded/cleared meanwhile
       const why = f && typeof f === 'object' ? this.#goFileIssue(f, { start: false }) : 'the GO file is missing';
       if (why) { clearInterval(t); this.#att.followTimer = null; this.#emit({ type: 'chain-attestation-lost', why, reasons: f && typeof f === 'object' ? goReasons(f) : [], ...(f && typeof f === 'object' && f.verdict !== 'GO' ? { nogo: noGoInfo(f) } : {}) }); }

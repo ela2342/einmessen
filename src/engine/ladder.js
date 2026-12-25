@@ -333,7 +333,7 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
     // fresh FULL chain-check GO appears (the engine polls the file every ≤ 2 s — agent runs need no click) or the caller's
     // beforeProgram resolves true (the operator path, after attestChain('operator')); false → 'aborted'; 180 s →
     // 'chain-wait-timeout'. Nothing plays while waiting; the GO is re-validated (pull/consume) only at the start itself.
-    if (top > (adapter.governor.attestationAboveDbfsRms ?? Infinity) && (beforeProgram || adapter.governor.policy.chainAttestationUrl)) {
+    if (top > (adapter.governor.attestationAboveDbfsRms ?? Infinity) && (beforeProgram || adapter.governor.chainAttestationUrl)) {
       // scope: what to pass to attestChain({ source: 'operator', verdict: 'GO', scope }) so ONE attestation covers this
       // ladder and the measurement on the same outputs (team-lead GOAL item 0, AD §85 N1)
       const info = { outs: chs.map((c) => c.out), levelDbfs: top, index: stepIndex + 1, joint, scope: { outs: channels.map((c) => c.out) } };

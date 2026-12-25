@@ -2,7 +2,7 @@
 // window/WebAudio until createWebAudioAdapter() / open() is called.
 //
 // Safety properties (D-007, D-011, D-014, AD A-1/A-2/A-12/A-13/A-14):
-// - open() refuses unless ctx.sinkId === outputId AND the device label passes the policy; NEVER falls back to the
+// - open() refuses unless ctx.sinkId === the chosen output's id (an OS-default alias resolved to its device, D-068); NEVER falls back to the
 //   default output. Single-instance lock 'einmessen-audio' (a second tab can't open audio).
 // - Graph (CC-1): src_i → g_i → master → gate worklet → destination. Each chunk pre-schedules its OWN fades and stop on
 //   g_i; master stays at 1 and is used only for STOP/ramp-down. The gate is the ONLY input of destination. The capture
@@ -21,12 +21,21 @@ import { watchSpec } from './watchdog.js';
 import { SafetyError } from './safety-error.js';
 import { isDeployablePolicy, micInputAllowed, programmeInputAllowed, sampleRateAllowed, KNOWN_SAMPLE_RATES } from './safety-policy.js';
 import { assertAdapterAllowed } from './audio-mode.js';
+import { resolveOutputChain } from './output-profiles.js';
 import { assertLiveVerifyAllowed } from './verify-gate.js';
 import { GATE_WORKLET_URL, createGateNode, createChunkNodes, scheduleChunkAutomation, applyHold, holdMessage } from './webaudio-chunk.js';
 import { playingEvent, notPlayingEvent } from './playing-event.js';
 import { GATE_HEARTBEAT_MS, CAPTURE_PROCESSOR_NAME, GATE_FADE_MS, CAPTURE_MIN_LEAD_S, COHERENT_TRIP_REASONS, WATCHDOG_IDLE_TAIL_S } from './gate-constants.js';
 
 const T_STOP = GATE_FADE_MS / 1000;
+const ALIASES = new Set(['default', 'communications']);
+/** The chosen output entry; an alias ('default'/'communications') resolves to the concrete device of the same group. */
+export function resolveAlias(outputs, id) {
+  const chosen = outputs.find((d) => d.id === id);
+  if (!chosen || !ALIASES.has(id)) return chosen;
+  const real = outputs.filter((d) => !ALIASES.has(d.id) && chosen.groupId && d.groupId === chosen.groupId);
+  return real.length === 1 ? real[0] : undefined;                      // not resolvable → 'output device not found' (no fallback)
+}
 const continuations = new WeakMap();                                   // CC-2: handle → { chunk, used } (module-private)
 let captureSeq = 0;                                                    // CL-1: measurement-stream ids (worklet 'end' by id)
 
@@ -114,7 +123,7 @@ export function createWebAudioAdapter(opts = {}) {
     async listDevices() {
       const devs = await navigator.mediaDevices.enumerateDevices();
       return { inputs: devs.filter((d) => d.kind === 'audioinput').map((d) => ({ id: d.deviceId, label: d.label })),
-               outputs: devs.filter((d) => d.kind === 'audiooutput').map((d) => ({ id: d.deviceId, label: d.label })) };
+               outputs: devs.filter((d) => d.kind === 'audiooutput').map((d) => ({ id: d.deviceId, label: d.label, groupId: d.groupId ?? null })) };
     },
 
     /**
@@ -128,23 +137,26 @@ export function createWebAudioAdapter(opts = {}) {
       if (s) throw new Error('adapter already open');
       const policy = governor.policy;                                 // remembered: play() refuses if it changes (SP-1)
       if (!isDeployablePolicy(policy)) throw new SafetyError('policy-not-deployable', 'only the strict policy or the owner unlock file may drive real audio output');
-      if (!outputId || outputId === 'default') throw new SafetyError('sink-not-verified', 'an explicit output device is required (no default output)');
+      // D-068 (owner: the OS default device is a valid choice): any device the user explicitly chooses, the system default
+      // included; no silent fallback — the context must really play to the chosen device (checked after open)
+      if (!outputId) throw new SafetyError('sink-not-verified', 'an output device must be chosen (no silent fallback)');
       // WD-2: the measurement mic must be chosen explicitly (no default-input fallback)
       if (!inputId || inputId === 'default') throw new SafetyError('input-required', 'an explicit measurement-mic input is required (no default input)');
       const release = await acquireLock('einmessen-audio');
       let ctx = null, stream = null;
       try {
         const { outputs, inputs } = await adapter.listDevices();
-        const out = outputs.find((d) => d.id === outputId);
+        // Chrome's 'default' / 'communications' alias → the concrete device behind it (same groupId), resolved now
+        const out = resolveAlias(outputs, outputId);
         const inp = inputs.find((d) => d.id === inputId);
         if (!inp) throw new SafetyError('input-not-verified', 'measurement-mic input not found (no fallback)');
-        const why = micInputAllowed(policy, { id: inputId, label: inp.label }, out ? { id: outputId, label: out.label } : null);
+        const why = micInputAllowed(policy, { id: inputId, label: inp.label }, out ? { id: out.id, label: out.label } : null);
         if (why) throw new SafetyError('input-not-allowed', why);
         if (!out) throw new SafetyError('sink-not-verified', 'output device not found (no fallback)');
         // D-068: any output device the browser offers (no name rule); it must be chosen explicitly and verified as the sink
-        try { ctx = new AudioContext({ ...(sampleRate === 'device' ? {} : { sampleRate }), latencyHint: 'playback', sinkId: outputId }); }
+        try { ctx = new AudioContext({ ...(sampleRate === 'device' ? {} : { sampleRate }), latencyHint: 'playback', sinkId: out.id }); }
         catch (e) { throw new SafetyError('sink-not-verified', `AudioContext with sinkId failed (${e.message}); refusing (no fallback)`); }
-        if (ctx.sinkId !== outputId) throw new SafetyError('sink-not-verified', `context plays to "${ctx.sinkId || 'default'}", not the selected output; refusing`);
+        if (ctx.sinkId !== out.id) throw new SafetyError('output-not-the-chosen-device', `the audio context plays to "${ctx.sinkId || 'default'}", not the chosen output "${out.label}"; refusing`);
         if (sampleRate !== 'device' && ctx.sampleRate !== sampleRate) throw new SafetyError('sample-rate', `AudioContext runs at ${ctx.sampleRate} Hz, requested ${sampleRate}`);
         if (!KNOWN_SAMPLE_RATES.includes(ctx.sampleRate) || !sampleRateAllowed(policy, ctx.sampleRate))
           throw new SafetyError('sample-rate', `the device runs at ${ctx.sampleRate} Hz; the ${policy.kind} policy allows ${policy.sampleRates.map((r) => `${r / 1000} kHz`).join(', ')} (set the device's rate in the OS audio settings)`);
@@ -189,14 +201,17 @@ export function createWebAudioAdapter(opts = {}) {
         const analyser = new AnalyserNode(ctx, { fftSize: 4096, channelCount: 1, channelCountMode: 'explicit' });
         micSplit.connect(analyser, micChannel, 0);                    // analyser is a sink, not connected onwards
         const outLabel = out.label;
+        // D-068 / §19.4: the owner's chain data for exactly this device (local/output-profiles.json), else unknown (SG-6)
+        const oc = await resolveOutputChain({ outputLabel: outLabel, maxOutChannels: maxOut });
+        governor.attachOutputChain(oc.chain);
         const inLabel = (await adapter.listDevices()).inputs.find((d) => d.id === st.deviceId)?.label ?? track.label;
-        const deviceKey = `${outputId}|${st.deviceId ?? inputId ?? ''}|${ctx.sinkId}`;
+        const deviceKey = `${out.id}|${st.deviceId ?? inputId ?? ''}|${ctx.sinkId}`;
         const token = Object.freeze({ session: deviceKey, opened: Date.now() });
-        s = { ctx, stream, track, master, gate, capture, analyser, release, nOut, deviceKey, policy, token, micSrc, micSplit, micChannel, inputId,
+        s = { ctx, stream, track, master, gate, capture, analyser, release, nOut, deviceKey, policy, token, micSrc, micSplit, micChannel, inputId, outputId: out.id,
               graphInfo: { destinationInputs: ['gate'], captureOutputs: capture.numberOfOutputs, gateOutputs: gate.numberOfOutputs },
               info: { sampleRate: ctx.sampleRate, maxOutChannels: maxOut, usedOutChannels: nOut, inputSettings: st,
                       baseLatencyS: ctx.baseLatency ?? 0, outputLatencyS: ctx.outputLatency ?? 0, rawInputOk,
-                      outputLabel: outLabel, inputLabel: inLabel, deviceKey, micChannel } };
+                      outputLabel: outLabel, inputLabel: inLabel, deviceKey, micChannel, outputProfile: oc.outputProfile } };
         // IC-2/IC-4: confirmations bind to the output ACTUALLY in use — the context's current sink (a setSinkId or a
         // device change shows here) and its label; '' / 'default' / 'communications' never confirm anything
         governor.attachOutputIdentity(() => adapter.outputIdentity());
@@ -240,7 +255,7 @@ export function createWebAudioAdapter(opts = {}) {
         s.onDeviceChange = async () => {
           const { outputs: o2, inputs: i2 } = await adapter.listDevices();
           if (s?.prog && !i2.some((d) => d.id === s.prog.info.deviceId)) { adapter.closeProgrammeInput(); emit('error', { code: 'programme-input-lost', message: 'programme input device lost' }); }
-          if (!o2.some((d) => d.id === outputId)) { governor.disarm('device-lost'); adapter.stopAll(); emit('error', { code: 'aborted', message: 'output device lost' }); }
+          if (!o2.some((d) => d.id === s?.outputId)) { governor.disarm('device-lost'); adapter.stopAll(); emit('error', { code: 'aborted', message: 'output device lost' }); }
           emit('devicechange', null);
         };
         document.addEventListener('visibilitychange', s.onVisibility);
@@ -250,6 +265,7 @@ export function createWebAudioAdapter(opts = {}) {
         emit('state', 'open');
         return s.info;
       } catch (e) {
+        governor.attachOutputChain(null);
         stream?.getTracks().forEach((t) => t.stop());
         try { await ctx?.close(); } catch { /* ignore */ }
         release();
@@ -263,6 +279,7 @@ export function createWebAudioAdapter(opts = {}) {
       adapter.closeProgrammeInput();
       adapter.stopAll();
       governor.disarm('adapter-close');
+      governor.attachOutputChain(null);                                // D-068: the chain data belongs to this audio session only
       teardownGlobal();
       s.offGov?.();
       s.capture.port.postMessage({ type: 'end', role: 'live' });

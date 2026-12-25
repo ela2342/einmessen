@@ -65,21 +65,13 @@ export const STRICT_POLICY = make({
   // BUG-055 / D-068: the rates a LIVE device may run at: every D-035 rate. Every program must match the open rate.
   sampleRates: [...KNOWN_SAMPLE_RATES],
   // D-056 / AD §43–§46 (architecture §3.1): every program with a target above this level on any channel needs a fresh
-  // chain attestation (governor.attestChain operator GO, or the PULLED chain-check GO file at chainAttestationUrl, whose
-  // referenceSha must equal chainReferenceSha — a hard constant: sha256 of tests/live/reference/chain_reference.json as
-  // approved by the owner, D-028; value from the QE). Only this machine's strict profile names the file.
+  // chain attestation (governor.attestChain operator GO, or a PULLED chain-check GO file). D-068 / §19.4: the chain data
+  // (the GO file's path, its reference fingerprint, the per-output chain gains for SAFE-2) is NOT in the policy: it comes
+  // from the owner's local/output-profiles.json for the opened device only (io/output-profiles.js → governor session).
   attestationAboveDbfsRms: -35,
-  // v1.48 (AE, test profile): the owner-rig acoustic reference { [out]: { gainDb } } (coherent in-band mic level − played
-  // level) from an owner-approved ladder in the REAPER reference state; null = 'not evaluable' (never "passed")
+  // v1.48 (AE, test profile): an acoustic reference { [out]: { gainDb } } from an owner-approved ladder; null = 'not
+  // evaluable' (never "passed")
   acousticReference: null,
-  chainAttestationUrl: 'tests/live/out/chain-go.json',
-  chainReferenceSha: '9062ec8a8096c0421dc4ba4cabee482e0995f902e3c95d6ba10806cb0deb9855',   // D-057: tests/live/reference/chain_reference.json, owner-approved 2026-12-24
-  // SAFE-2 trusted chain gain (architecture §3.1 FINAL, AD §55, SG-5/SG-6): { [out]: dB } from the chain snapshot of the
-  // approved reference (D-057), owner-approved, changed ONLY together with chainReferenceSha. It is the electrical gain
-  // from the einmessen sample level to the speaker terminals and INCLUDES the DAC and amplifier gain — rig facts, never
-  // measured, confidence LOW. An amplifier-knob change is NOT caught by the REAPER chain check, only acoustically
-  // (chain-gain-changed, +3 dB). null = not set yet ⇒ every driver with confirmed power data is refused at every level.
-  chainReferenceGainDbByOut: { 0: 21.54, 1: 21.54, 2: 28.28 },     // from the same file (chain_gain.py, V_FS +18 dBu); changed only with the sha
   // WD-2 (architecture §3.1): the MEASUREMENT MIC must be an acoustic input — not the output device, not a loopback
   micInputRule: { denyLabelPatterns: [], forbidOutputDevice: true, requireVerifiedDeviceId: true },   // D-068: no device-name rule
   // programme inputs (§13.2, US-007, US-009) may be loopbacks, even the output device with disjoint channels (D-036/D-039)
@@ -162,9 +154,9 @@ function fromLimits(limits) {
     sampleRates: l.sampleRates ?? STRICT_POLICY.sampleRates,
     attestationAboveDbfsRms: l.attestationAboveDbfsRms ?? STRICT_POLICY.attestationAboveDbfsRms,
     chainAttestationUrl: 'chainAttestationUrl' in l ? l.chainAttestationUrl : null,      // test policies: no file unless given
-    chainReferenceSha: 'chainReferenceSha' in l ? l.chainReferenceSha : STRICT_POLICY.chainReferenceSha,
+    chainReferenceSha: 'chainReferenceSha' in l ? l.chainReferenceSha : null,
     acousticReference: l.acousticReference ?? null,
-    chainReferenceGainDbByOut: 'chainReferenceGainDbByOut' in l ? l.chainReferenceGainDbByOut : STRICT_POLICY.chainReferenceGainDbByOut,
+    chainReferenceGainDbByOut: 'chainReferenceGainDbByOut' in l ? l.chainReferenceGainDbByOut : null,   // test policies: none unless given
     micInputRule: STRICT_POLICY.micInputRule,                           // not widenable by the unlock file
     programmeInputRule: STRICT_POLICY.programmeInputRule,
     source: 'test factory (not deployable)',
