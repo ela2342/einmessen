@@ -37,10 +37,13 @@ export function splBadge(status, verified = null, { gainDb = null } = {}) {
   }
   if (status === 'provisional') return { text: '≈ dB SPL (from the cal file, not yet verified)', tip: 'term.spl-estimate', state: 'provisional' };
   // ux-spec v1.154/v1.155 (E-80 v1.121): the cal file states a gain other than 18 dB → an estimate, display only
-  if (status === 'provisional-gain') return { text: `≈ dB SPL (estimated: the cal file was made at ${Number.isFinite(gainDb) ? String(Math.round(gainDb)) : '—'} dB mic gain, not the standard 18 dB)`, tip: 'term.spl-estimate', state: 'provisional',
+  if (status === 'provisional-gain') return { text: Number.isFinite(gainDb) ? `≈ dB SPL (estimated: the cal file was made at ${Math.round(gainDb)} dB mic gain, not the standard 18 dB)` : '≈ dB SPL (estimated: the cal file states a mic gain other than the standard 18 dB)', tip: 'term.spl-estimate', state: 'provisional',
     value: "The file states a mic gain other than the standard 18 dB. How that affects its sensitivity isn't documented, so this dB SPL is an estimate and is shown only: loudness targets and hearing limits measure relative to the room until it's checked against REW or a calibrator." };
   return { text: 'relative — no SPL calibration', tip: 'term.db-rel', state: 'none' };
 }
+
+/** The tooltip key of an SPL warning line (ux-spec v1.154: the gain mismatch explains the mic gain). */
+export const splWarningTip = (code) => (code === 'mic-gain-mismatch' ? 'term.mic-gain' : 'term.spl-estimate');
 
 /** Display lines for the engine's SPL warnings (SPL_WARNING_TEXTS from the engine; unknown codes as they are). */
 export function splWarningLines(codes = [], texts = {}, { micGainDb = null, calGainDb = null } = {}) {
@@ -48,7 +51,7 @@ export function splWarningLines(codes = [], texts = {}, { micGainDb = null, calG
     // ux-spec v1.154: the gain mismatch in the UI's own words (with the numbers), not the engine's fragment
     if (c === 'mic-gain-mismatch' && Number.isFinite(micGainDb) && Number.isFinite(calGainDb)) {
       const m = Math.round(micGainDb), k = Math.round(calGainDb);
-      return `! Your mic is set to ${m} dB gain, but its calibration file was made at ${k} dB, so the dB SPL is off by about ${Math.abs(m - k)} dB. Set the mic's gain to ${k} dB, or load the file made for ${m} dB.`;
+      return `Your mic is set to ${m} dB gain, but its calibration file was made at ${k} dB, so the dB SPL is off by about ${Math.abs(m - k)} dB. Set the mic's gain to ${k} dB, or load the file made for ${m} dB.`;
     }
     const t = texts[c];
     return t ? `${t.charAt(0).toUpperCase()}${t.slice(1)}.` : String(c);

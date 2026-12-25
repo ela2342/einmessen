@@ -40,8 +40,13 @@ test('ux-spec v1.154/1.155: provisional-gain badge names the cal gain; mic-gain-
   assert.equal(b.text, '≈ dB SPL (estimated: the cal file was made at 24 dB mic gain, not the standard 18 dB)');
   assert.equal(b.state, 'provisional');
   assert.match(b.value, /^The file states a mic gain other than the standard 18 dB\./);
+  assert.equal(splBadge('provisional-gain').text, '≈ dB SPL (estimated: the cal file states a mic gain other than the standard 18 dB)');
+  const { splWarningTip } = await import('../../../src/ui/state/spl.js');
+  assert.deepEqual([splWarningTip('mic-gain-mismatch'), splWarningTip('mic-gain-unknown')], ['term.mic-gain', 'term.spl-estimate']);
+  const busy = (await import('../../../src/ui/services/ladder.js')).ladderAbortText({ code: 'ladder-busy' }, () => 'x').text;
+  assert.equal(busy, '✕ Not started: a level ladder is already running. Wait for it to finish, or press STOP to end it.');
   assert.deepEqual(splWarningLines(['mic-gain-mismatch'], {}, { micGainDb: 18, calGainDb: 24 }),
-    ["! Your mic is set to 18 dB gain, but its calibration file was made at 24 dB, so the dB SPL is off by about 6 dB. Set the mic's gain to 24 dB, or load the file made for 18 dB."]);
+    ["Your mic is set to 18 dB gain, but its calibration file was made at 24 dB, so the dB SPL is off by about 6 dB. Set the mic's gain to 24 dB, or load the file made for 18 dB."]);
   assert.deepEqual(splWarningLines(['mic-gain-mismatch'], { 'mic-gain-mismatch': 'engine text' }), ['Engine text.'], 'without numbers: the engine text');
   const L = await import('../../../src/ui/services/ladder.js');
   const t = L.ladderAbortText({ code: 'checks-stalled', channel: 0, message: 'stopped' }, () => 'Main L').text;

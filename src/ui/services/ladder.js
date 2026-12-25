@@ -100,6 +100,8 @@ export function ladderAbortText(fail, nameOf = (o) => `output ${o + 1}`, { lastL
     }
     case 'watchdog-tripped':
       text = `✕ Stopped by the acoustic watchdog on ${driver}${atLevel}. Check the chain, then repeat the level ladder.`; break;
+    case 'ladder-busy':   // ux-spec (UX OK): the engine refuses a second ladder on the same adapter
+      text = '✕ Not started: a level ladder is already running. Wait for it to finish, or press STOP to end it.'; break;
     case 'capture-late':   // BUG-056: einmessen's own timing, not the computer or the chain (UX final text)
       text = `✕ Stopped${atLevel}: einmessen started the recording too late. That's on our side, not your computer; nothing else plays. Repeat the level ladder. If it repeats, keep the session file and report it. ${REPORT_LINE}`; break;
     case 'capture-gap':   // a real dropout in the audio stream (or the mic disappeared)
