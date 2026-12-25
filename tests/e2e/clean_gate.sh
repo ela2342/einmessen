@@ -34,7 +34,7 @@ for i in {1..40}; do curl -s -o /dev/null "http://127.0.0.1:$P/index.html" && br
 echo "=== START $(date -u +%H:%M:%SZ) · harness $H (clean) · app $A (clean, $AD) on :$P · $MODE · load $(sysctl -n vm.loadavg)"
 export PLAYWRIGHT_BROWSERS_PATH=$(nix build --no-link --print-out-paths nixpkgs#playwright-driver.browsers)
 EXPR='let p = (builtins.getFlake "nixpkgs").legacyPackages.${builtins.currentSystem}; in p.python3.withPackages (ps: [ps.playwright])'
-export E2E_REHEARSAL=1 E2E_BASE=http://127.0.0.1:$P E2E_HASH=$A E2E_UI_GATE=1 E2E_SESSION_NAME=${E2E_SESSION_NAME:-Living room}
+export E2E_REHEARSAL=1 E2E_BASE=http://127.0.0.1:$P E2E_HASH=$A${E2E_TOPOLOGY:+-$(basename "${E2E_TOPOLOGY%.json}")} E2E_UI_GATE=1 E2E_SESSION_NAME=${E2E_SESSION_NAME:-Living room}
 cd "$HROOT"
 if [ "$MODE" = loopback ]; then
   export E2E_AUDIO=loopback E2E_ROOM=${E2E_ROOM:-living-room-noisy} E2E_HASH=$A-loopback   # own screenshot folder

@@ -262,7 +262,10 @@ def run_ladder(page):
     check("ladder: the joint step ran", joint.count() > 0 and (joint.first.get_attribute("data-status") or "") not in ("", "pending", "aborted"),
           joint.first.get_attribute("data-status") if joint.count() else "no joint row")
     check("ladder: no stop / error text", not err_t, err_t[:200] + " " + " | ".join(res)[:200])
-    check("attestation: exactly ONE for the whole plan (US-020)", attest == 1, f"{attest}")
+    # US-020: one attestation for the whole plan. A topology without protection data (the neutral CI fixture) is a black box
+    # capped at −35, which needs none: then at most one (D-065 / BB-1).
+    check("attestation: exactly ONE for the whole plan (US-020)" if OWNER_FIXTURE else "attestation: at most ONE for the whole plan (black-box fixture: none needed)",
+          attest == 1 if OWNER_FIXTURE else attest <= 1, f"{attest}")
     return attest, rows
 
 

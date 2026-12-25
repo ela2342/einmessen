@@ -149,7 +149,8 @@ def main():
             R.check(f"P{i + 1}: take ok + verified", (m or {}).get("status") == "ok" and (m or {}).get("verification") == "verified", json.dumps(m))
         glog = page.evaluate(f"""async () => {{ const g = {R.CTX}.services.audio?.adapter?.raw?.governor; return g ? g.log.filter((e) => /attest|refused/.test(e.type)).map((e) => JSON.stringify(e).slice(0, 200)) : []; }}""")
         n_att = sum(1 for e in glog if '"chain-attestation"' in e)
-        R.check("sequence: ONE attestation for the ladder plan + all three positions", n_att == 1 and not any("cleared" in e or "refused" in e for e in glog), json.dumps(glog)[:600])
+        R.check("sequence: ONE attestation for the ladder plan + all three positions" if R.OWNER_FIXTURE else "sequence: at most ONE attestation (black-box fixture: none needed)",
+                (n_att == 1 if R.OWNER_FIXTURE else n_att <= 1) and not any("cleared" in e or "refused" in e for e in glog), json.dumps(glog)[:600])
         trips = page.evaluate(f"""async () => {{ const g = {R.CTX}.services.audio?.adapter?.raw?.governor; return g ? g.log.filter((e) => /trip|heartbeat/.test(JSON.stringify(e))).map((e) => JSON.stringify(e).slice(0, 200)) : []; }}""")
         R.check("no gate trip / 'heartbeat-missed' around the takes (sim: no worklet gate; live-only risk, AD §105)", not trips, json.dumps(trips)[:300])
         n = page.evaluate(f"async () => Object.values({R.CTX}.store.get().measurements || {{}}).filter((m) => m.status === 'ok').length")
