@@ -18,9 +18,13 @@ export function runWindow(tl, sampleRate, preambleS = 0) {
  * The engine's first 'playing' progress carries its real preamble; when it differs from the planned one, the window is
  * re-armed from it. → { outputEndsS (from now), durationS } or null (nothing to change).
  */
-export function rearmFromProgress(p, tl, sampleRate, plannedPre = 0) {
+// AD (low, 149acc4): belt and braces against a bad progress value — the engine bounds program + preamble at 180 s
+// (adapter MAX_TOTAL_S, PR-2) plus its fade; the re-armed output window never exceeds that (+ the capture lead)
+export const ENGINE_MAX_TOTAL_S = 180, ENGINE_FADE_S = 0.05;
+export function rearmFromProgress(p, tl, sampleRate, plannedPre = 0, { maxTotalS = ENGINE_MAX_TOTAL_S } = {}) {
   if (!p || p.phase !== 'playing' || !Number.isFinite(p.preambleS) || Math.abs(p.preambleS - plannedPre) < 0.05) return null;
   const el = Number.isFinite(p.elapsedS) ? p.elapsedS : 0;
   const w = runWindow(tl, sampleRate, p.preambleS);
-  return { outputEndsS: Math.max(0, w.outputEndsS - el), durationS: Number.isFinite(p.totalS) ? p.totalS : w.durationS };
+  const cap = 0.3 + maxTotalS + ENGINE_FADE_S;
+  return { outputEndsS: Math.min(cap, Math.max(0, w.outputEndsS - el)), durationS: Math.min(cap, Number.isFinite(p.totalS) ? p.totalS : w.durationS) };
 }
