@@ -81,7 +81,7 @@ reproduces the owner's exact symptom before the fix and passes after it, on the 
 linking a new finding to her symptom, check it against her telemetry.
 
 ## L-P25: every stop condition is a way to fail a real measurement (2026-12-25)
-Owner: "Every single one of these rules is a failure to deliver a measurement under pressure in a real life situation." and "The time, energy and tokens that went into building such a useless feature. I weep." The team (AD proposals, AE thresholds, worker builds) added nine level-ladder stops nobody asked for. They were tested only in a simulator, where the sub was low-passed and the room was well behaved. The first time one ran on a real rig, a correctly wired, unfiltered sub, it stopped her session. All nine are now deleted.
+Owner: "Every single one of these rules is a failure to deliver a measurement under pressure in a real life situation." The team (AD proposals, AE thresholds, worker builds) added nine level-ladder stops nobody asked for. They were tested only in a simulator, where the sub was low-passed and the room was well behaved. The first time one ran on a real rig, a correctly wired, unfiltered sub, it stopped her session. All nine are now deleted.
 - A new stop, refusal or threshold is a feature. It needs her yes before anyone specifies or builds it, whoever proposes it.
 - A reviewer's job is to find wrong assumptions, not to add rules (owner: "Their job is to detect incorrect assumptions, not to produce bullshit safety rules.").
 - Before a check can stop a live run, ask: what does it do on a normal, imperfect real rig (no crossover yet, a noisy room, an amp waking up)? If the simulator can't show that case, the check isn't ready.
