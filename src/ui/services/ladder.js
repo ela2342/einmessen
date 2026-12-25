@@ -41,7 +41,7 @@ export function confirmGateKind(g, code = null) {
  * Abort text per ux-spec §5.6 (cause + action). `fail` = the engine's { code, message, channel, levelDbfs, partial };
  * `nameOf(out)` → driver name. Returns { text, code, raw }.
  */
-export function ladderAbortText(fail, nameOf = (o) => `output ${o + 1}`, { lastLevelDbfs = null, lastOut = null, wayOf = () => null, capDbfs = null, gateTripped = false } = {}) {
+export function ladderAbortText(fail, nameOf = (o) => `output ${o + 1}`, { lastLevelDbfs = null, lastOut = null, wayOf = () => null, capDbfs = null, gateTripped = false, gateFirst = false } = {}) {
   const out = fail.channel ?? lastOut;
   const driver = out === null || out === undefined ? 'the speakers' : nameOf(out);
   const steps = fail.partial?.channels?.[out]?.steps || [];
@@ -102,7 +102,7 @@ export function ladderAbortText(fail, nameOf = (o) => `output ${o + 1}`, { lastL
     case 'watchdog-tripped':
       // AD (gate red): when the output gate muted first (the page stopped answering), the watchdog only saw the silence after
       // it: name the real cause (ux-spec v1.178), not the chain
-      text = gateTripped ? gateTrippedText(driver, atLevel)
+      text = gateTripped && gateCaused(fail, gateFirst) ? gateTrippedText(driver, atLevel)
         : `✕ Stopped by the acoustic watchdog on ${driver}${atLevel}. Check the chain, then repeat the level ladder.`; break;
     case 'gate-tripped':
       text = gateTrippedText(driver, atLevel); break;
@@ -341,7 +341,7 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
       setL((l) => ({ ...l, phase: 'failed', result, current: null, ramp: null, chainWait: null, error: { text, code: 'chain-pause-ended' } }));
       return { ok: false, reason: text, code: 'chain-pause-ended' };
     }
-    const err = ladderAbortText(res, nameOf, { lastLevelDbfs: lr ? lr.levelDbfs : null, lastOut: lr && lr.out !== null && lr.out !== undefined ? lr.out : null, wayOf, capDbfs: audio.adapter.governor?.policy?.capDbfsRms, gateTripped: (audio.lastGateTripAt || 0) >= ladderStartedAt });
+    const err = ladderAbortText(res, nameOf, { lastLevelDbfs: lr ? lr.levelDbfs : null, lastOut: lr && lr.out !== null && lr.out !== undefined ? lr.out : null, wayOf, capDbfs: audio.adapter.governor?.policy?.capDbfsRms, gateTripped: (audio.lastGateTripAt || 0) >= ladderStartedAt, gateFirst: (audio.lastGateTripAt || 0) >= ladderStartedAt && (audio.lastGateTripAt || 0) <= (audio.lastWatchdogAt || Infinity) });
     setL((l) => ({ ...l, phase: 'failed', result, current: null, ramp: null, joint: l.joint && l.joint.status === 'running' && res.channel === null ? { ...l.joint, status: 'failed' } : l.joint, error: err,
       rows: Object.fromEntries(Object.entries(l.rows).map(([o, r]) => [o, Number(o) === res.channel ? { ...r, status: 'failed' } : r])) }));
     return { ok: false, reason: err.text, code: res.code };
@@ -531,6 +531,19 @@ export function confirmedFromSummary(summary) {
   return Object.keys(conf).length ? { confirmed: conf, margin, headroomDb, jointLowerDb } : null;
 }
 
+/** AD condition: the watchdog trips that mean the mic heard too much (a safety message must never point away from them). */
+export const LOUD_WATCHDOG_REASONS = Object.freeze(['mic-peak', 'mic-rms-abs', 'mic-rms-expected']);
+const SILENT_WATCHDOG_REASONS = ['mic-lost', 'mic-silent'];
+/**
+ * AD: a watchdog stop is explained by an earlier gate trip only when the watchdog saw the sound GONE (mic-silent/-lost:
+ * the gate had muted it), or, for any other non-loud reason, when the gate trip came first. A loud trip never is.
+ */
+export function gateCaused(fail, gateFirst = false) {
+  const m = String((fail && (fail.reason || fail.message)) || '');
+  if (LOUD_WATCHDOG_REASONS.some((r) => m.includes(r))) return false;
+  if (SILENT_WATCHDOG_REASONS.some((r) => m.includes(r))) return true;
+  return !!gateFirst;
+}
 /** AD (gate red), ux-spec v1.178: the ladder stop when the output gate muted because einmessen's page stopped answering (it wins over the watchdog trip that follows). */
 export const gateTrippedText = (driver, atLevel = '') => `✕ Stopped on ${driver}${atLevel}: einmessen's page stopped answering for a moment, so the output's safety gate muted the sound to be safe. This usually means the computer was too busy: close other heavy programs or tabs, then repeat the level ladder. If it happens again, keep the session file and report it to ${REPORT_TARGET}.`;
 

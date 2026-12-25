@@ -37,7 +37,7 @@ test('AD (gate red): a watchdog stop after the output gate muted (page too busy)
   const nameOf = () => 'Tops L';
   const plain = ladderAbortText({ code: 'watchdog-tripped', channel: 0, levelDbfs: -53.4 }, nameOf).text;
   assert.match(plain, /^✕ Stopped by the acoustic watchdog on Tops L at −53\.4 dBFS\. Check the chain/);
-  const busy = ladderAbortText({ code: 'watchdog-tripped', channel: 0, levelDbfs: -53.4 }, nameOf, { gateTripped: true }).text;
+  const busy = ladderAbortText({ code: 'watchdog-tripped', channel: 0, levelDbfs: -53.4, message: 'acoustic watchdog tripped: mic-silent (E-14b)' }, nameOf, { gateTripped: true }).text;
   assert.equal(busy, gateTrippedText('Tops L', ' at −53.4 dBFS'));
   assert.equal(busy, "✕ Stopped on Tops L at −53.4 dBFS: einmessen's page stopped answering for a moment, so the output's safety gate muted the sound to be safe. This usually means the computer was too busy: close other heavy programs or tabs, then repeat the level ladder. If it happens again, keep the session file and report it to the einmessen issue tracker (github.com/ela2342/einmessen/issues).");
   assert.doesNotMatch(busy, /Check the chain/);
@@ -53,4 +53,18 @@ test("team-lead: a stopped driver's chip never says ok (2ae7040 showed '✕ ok' 
     const v = ladderVerdictText({ verdict: c, confirmed: false });
     assert.doesNotMatch(v.text, /\bok\b/, `${c} → ${v.text}`);
   }
+});
+
+test('AD condition: the "page stopped answering" text never replaces a loud watchdog trip; silent ones and a gate-first order get it', async () => {
+  const { ladderAbortText, gateTrippedText, LOUD_WATCHDOG_REASONS } = await import('../../../src/ui/services/ladder.js');
+  const nameOf = () => 'Tops L';
+  const f = (reason) => ({ code: 'watchdog-tripped', channel: 0, levelDbfs: -53.4, message: `acoustic watchdog tripped: ${reason} (E-14b)` });
+  for (const r of LOUD_WATCHDOG_REASONS) {
+    const t = ladderAbortText(f(r), nameOf, { gateTripped: true, gateFirst: true }).text;
+    assert.match(t, /^✕ Stopped by the acoustic watchdog on Tops L/, `${r}: the loud trip keeps its own text even when a gate trip came first`);
+  }
+  for (const r of ['mic-silent', 'mic-lost']) assert.equal(ladderAbortText(f(r), nameOf, { gateTripped: true }).text, gateTrippedText('Tops L', ' at −53.4 dBFS'), r);
+  assert.match(ladderAbortText(f('something-else'), nameOf, { gateTripped: true, gateFirst: false }).text, /acoustic watchdog/, 'unknown reason, gate after → the watchdog text');
+  assert.equal(ladderAbortText(f('something-else'), nameOf, { gateTripped: true, gateFirst: true }).text, gateTrippedText('Tops L', ' at −53.4 dBFS'), 'unknown reason, gate first → the gate text');
+  assert.match(ladderAbortText(f('mic-silent'), nameOf, { gateTripped: false }).text, /acoustic watchdog/, 'no gate trip → the watchdog text');
 });
