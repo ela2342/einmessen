@@ -42,6 +42,8 @@ test('BUG-102 (her signature): onRamp throws on the 2nd speaker\'s 2nd check →
 test("BUG-102 / E-70e v1.114: the 2nd programme's check stream goes silent → 'checks-stalled' within ≈ 1 s, held, latched stop, the session attestation kept (EF-1)", async () => {
   const { a, governor } = await rig(2);   // speed 2: the 100 ms liveness tick = 0.2 s of programme
   a.pace = () => () => {};      // no sim pacing: on a device the clock runs on although the checks stop (the paced sim clock would wait for them)
+  let attests = 0; const att0 = attest(governor); const attestCount = (info) => { attests++; return att0(info); };
+  const cleared = []; governor.on((e) => { if (e.type === 'chain-attestation-cleared') cleared.push(e.reason); });
   const capture = a.capture.bind(a);
   let longStreams = 0, lastCheckAt = null, checksOut1 = 0;
   a.capture = (startFrame, nFrames, port) => {                           // stall injector: the 2nd ramp stream delivers 40 chunks (≈ 3.4 s), then nothing
@@ -54,7 +56,7 @@ test("BUG-102 / E-70e v1.114: the 2nd programme's check stream goes silent → '
   };
   const errs = []; const orig = console.error; console.error = (...x) => errs.push(x.map(String).join(' '));
   try {
-    const lad = await runLevelLadder({ adapter: a, client, channels: buildPlan({ channels: CH }).channels, levelDbfsRms: -35, beforeProgram: attest(governor),
+    const lad = await runLevelLadder({ adapter: a, client, channels: buildPlan({ channels: CH }).channels, levelDbfsRms: -30, beforeProgram: attestCount,
       onRamp: (rp) => { if (rp.out === 1) { checksOut1++; lastCheckAt = a.nowFrame(); } } });
     assert.equal(lad.ok, false);
     assert.equal(lad.code, 'checks-stalled', `${lad.code} ${lad.message}`);
@@ -64,8 +66,9 @@ test("BUG-102 / E-70e v1.114: the 2nd programme's check stream goes silent → '
     assert.ok(stop !== null && idle >= 0.95 && idle < 1.5, `stopped ${idle.toFixed(2)} s after the last completed check (rule: 2 × 0.5 s)`);
     assert.equal(pi.tripReason, 'checks-stalled', 'the latched stop (coherent trip path)');
     assert.equal(governor.armed, false, 'latched: disarmed, re-arm needed');
+    assert.ok(attests >= 1, 'the programmes above −35 were attested');
     const seq = governor.sequenceAttestation;
-    assert.ok(seq, 'AD EF-1: the session attestation is kept');
+    assert.ok(seq, `AD EF-1: the session attestation is kept (cleared: ${JSON.stringify(cleared)})`);
     armQe(governor, a.deviceKey());                                         // re-arming is the one click
     assert.equal(governor.armed, true);
     assert.equal(governor.sequenceCovers([...seq.outs]), true, 'the repeated step needs no new attestation');

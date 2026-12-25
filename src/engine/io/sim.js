@@ -696,7 +696,7 @@ export function createSimAdapter(opts = {}) {
       emit('error', { code: 'watchdog-tripped', reason, message: message ?? `acoustic watchdog tripped: ${reason} (E-94)` });
       return true;
     },
-    stopAll() { governor.clearChainAttestation('stop'); if (playback && !playback.chain.finished) stopChain(playback.chain); },   // D-056: STOP resets attestations
+    stopAll({ keepSequence = false } = {}) { governor.clearChainAttestation('stop', { keepSequence }); if (playback && !playback.chain.finished) stopChain(playback.chain); },   // D-056: STOP resets attestations
     on(ev, cb) { listeners[ev].add(cb); return () => listeners[ev].delete(cb); },
   };
   governor.bindActivity(() => adapter.isPlaying);
@@ -704,6 +704,6 @@ export function createSimAdapter(opts = {}) {
   // token, so ladder and continuation handles of the old state are stale
   governor.on((e) => {
     if (e.type === 'chain-attestation-lost' && open) { adapter.stopAll(); emit('error', { code: 'chain-attestation-lost', reasons: e.reasons ?? [], nogo: e.nogo ?? null, message: `chain attestation lost while playing: ${e.why} (CW-2)` }); return; }
-    if (e.type === 'disarmed' && open) { adapter.stopAll(); if (!String(e.reason).startsWith('watchdog-')) token = Object.freeze({ session: 'sim', after: e.reason }); } });
+    if (e.type === 'disarmed' && open) { adapter.stopAll({ keepSequence: !!e.keepSequence }); if (!String(e.reason).startsWith('watchdog-')) token = Object.freeze({ session: 'sim', after: e.reason }); } });
   return adapter;
 }

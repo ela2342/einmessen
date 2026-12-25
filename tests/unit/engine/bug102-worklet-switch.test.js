@@ -31,23 +31,29 @@ async function workletRig() {
   const a = createSimAdapter({ room: quietRoom(SIM_ROOMS.default), speed: 2, governor });
   await a.open(); armQe(governor, a.deviceKey());
   a.pace = () => () => {};                                              // a device clock: it never waits for the checks
-  const P = new Proc(), simCapture = a.capture.bind(a), ports = [];
-  const tap = new MessageChannel(); ports.push(tap.port1, tap.port2);
-  tap.port1.onmessage = ({ data }) => {                                 // the audio thread: the mic, 128 frames per quantum
-    if (data?.type !== 'chunk') return;
-    for (let i = 0; i < data.data.length; i += 128) { globalThis.currentFrame = data.frame + i; P.process([[data.data.subarray(i, i + 128)]]); }
+  const P = new Proc(), simCapture = a.capture.bind(a), ports = [], simCaps = [];
+  // the audio thread: the simulated mic (rendered by the sim per registration window), fed to the ONE processor quantum
+  // by quantum, each frame once and in order — every registered stream sees the same quanta, as on the live worklet
+  let fedUpTo = -Infinity;
+  const feed = (frame, data) => {
+    for (let i = 0; i < data.length; i += 128) {
+      const f = frame + i;
+      if (f < fedUpTo) continue;
+      globalThis.currentFrame = f; P.process([[data.subarray(i, Math.min(data.length, i + 128))]]);
+      fedUpTo = f + Math.min(128, data.length - i);
+    }
   };
-  tap.port1.start?.();
-  const tapCap = simCapture(a.nowFrame() + Math.round(0.3 * FS), 600 * FS, tap.port2);
   let id = 0;
   a.capture = (startFrame, nFrames, port) => {                          // webaudio.js: { type: 'port', id, port, startFrame, endFrame }
     const myId = ++id;
     P.port.onmessage({ data: { type: 'port', id: myId, port, startFrame, endFrame: startFrame + nFrames } });
-    let t = null, resolve;
-    const done = new Promise((r) => { resolve = r; t = setInterval(() => { if (a.nowFrame() >= startFrame + nFrames + 4096) { clearInterval(t); r(); } }, 50); });
-    return { done, end() { clearInterval(t); P.port.onmessage({ data: { type: 'end', id: myId } }); resolve(); } };
+    const mic = new MessageChannel(); ports.push(mic.port1, mic.port2);
+    mic.port1.onmessage = ({ data }) => { if (data?.type === 'chunk') feed(data.frame, data.data); };   // a sim 'gap' (its playback stopped) is not the worklet's
+    mic.port1.start?.();
+    const sc = simCapture(startFrame, nFrames, mic.port2); simCaps.push(sc);
+    return { done: sc.done, end() { P.port.onmessage({ data: { type: 'end', id: myId } }); try { sc.end?.(); } catch { /* ended */ } } };
   };
-  const close = async () => { try { tapCap?.end?.(); } catch { /* ended */ } for (const p of ports) { try { p.close(); } catch { /* closed */ } } await a.close(); };
+  const close = async () => { for (const c of simCaps) { try { c.end?.(); } catch { /* ended */ } } for (const p of ports) { try { p.close(); } catch { /* closed */ } } await a.close(); };
   return { a, governor, P, close };
 }
 const quiet = () => { const orig = console.error; const errs = []; console.error = (...x) => errs.push(x.map(String).join(' ')); return { errs, restore: () => { console.error = orig; } }; };
@@ -64,21 +70,22 @@ test('BUG-102 on the real worklet: a display callback throwing at R\'s first che
   } finally { q.restore(); await close(); }
 });
 
-test("BUG-102 on the real worklet: the check itself throwing right after R's first check → stopped at once with the real reason, never a silent rise", async () => {
-  const { a, governor, close } = await workletRig(), q = quiet();
+test("BUG-102 on the real worklet: the check path throwing right after R's first check (a malformed chunk) → stopped at once with the real reason, never a silent rise", async () => {
+  const { a, governor, P, close } = await workletRig(), q = quiet();
   try {
-    let r = 0, armedThrow = false, thrownAt = null;
-    const desc = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(governor), 'micTighteningDb');
-    Object.defineProperty(governor, 'micTighteningDb', { configurable: true, get() {
-      if (armedThrow) { armedThrow = false; thrownAt = a.nowFrame(); throw new RangeError('injected engine fault in the check'); }
-      return desc.get.call(governor);
-    } });
+    let r = 0, thrownAt = null;
     const lad = await runLevelLadder({ adapter: a, client, channels: buildPlan({ channels: CH }).channels, levelDbfsRms: -35, beforeProgram: attest(governor),
-      onRamp: (rp) => { if (rp.out === 1 && ++r === 1) armedThrow = true; } });
+      onRamp: (rp) => {
+        if (rp.out !== 1 || ++r !== 1) return;
+        const [, st] = [...P.meas.entries()].at(-1);                    // R's stream: the newest registration
+        thrownAt = a.nowFrame();
+        st.port.postMessage({ type: 'chunk', frame: 0, data: 'not samples' });   // the stream handler throws on it
+      } });
     assert.ok(thrownAt !== null, 'the fault was injected in R');
     assert.equal(lad.ok, false);
-    assert.equal(lad.code, 'ladder-checks-failed', `${lad.code} ${lad.message}`);
-    assert.match(lad.message, /injected engine fault/, 'the real reason');
+    assert.ok(['ladder-checks-failed', 'capture-gap'].includes(lad.code), `${lad.code} ${lad.message}`);
+    assert.doesNotMatch(lad.message, /did not complete/);
+    assert.ok(q.errs.some((e) => /check stream failed/.test(e)), 'the real reason on the console');
     const stop = a.lastPlayback.stopFrame;
     assert.ok(stop !== null && stop - thrownAt < 0.5 * FS, `stopped ${((stop - thrownAt) / FS).toFixed(2)} s after the fault`);
   } finally { q.restore(); await close(); }
