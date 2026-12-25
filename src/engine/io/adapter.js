@@ -296,8 +296,10 @@ export const EXPECTED_PEAK_MARGIN_DB = 1;               // E90-1: per program, t
 export function programPeak(p) {
   let pk = 0;
   for (const b of p.buffers.values()) for (let i = 0; i < b.length; i++) { const a = b[i] < 0 ? -b[i] : b[i]; if (a > pk) pk = a; }
-  return Math.min(pk * Math.pow(10, EXPECTED_PEAK_MARGIN_DB / 20), Math.pow(10, OUTPUT_PEAK_CEILING_DBFS / 20));
+  return peakLimitFrom(pk);
 }
+/** E90-1: the output-peak limit from a checked buffer peak (linear): + 1 dB, ≤ −3 dBFS. */
+export const peakLimitFrom = (pk) => Math.min(pk * Math.pow(10, EXPECTED_PEAK_MARGIN_DB / 20), Math.pow(10, OUTPUT_PEAK_CEILING_DBFS / 20));
 /** Browser default for the chain-check GO file: the policy URL relative to the repo root, no-store; anything wrong → null. */
 async function defaultGoFetch(url) {
   if (typeof globalThis.fetch !== 'function' || typeof window === 'undefined') return null;
@@ -339,14 +341,29 @@ export function windowStarts(from, to) {
  * so a regular window is exactly 4 block sums; the end-aligned window and n < W add direct edge sums (no subtraction of
  * large prefixes → no cancellation). FAIL CLOSED (PS-1/QE #1): any non-finite sample in [from, to) → +Infinity.
  */
-export function maxWindowRmsDbfs(buf, from, to) {
+export function maxWindowRmsDbfs(buf, from, to) { return scanBuffer(buf, from, to).worstRmsDbfs; }
+
+/**
+ * BUG-116: ONE pass over a whole buffer → { peak: max |x| over ALL of it (non-finite → NaN), worstRmsDbfs: max RMS over
+ * windowStarts(from, to), exactly as maxWindowRmsDbfs defines it (same block sums, same windows) }. Two scans of every
+ * played sample were the governor's longest main-thread task.
+ */
+export function scanBuffer(buf, from, to) {
+  let pk = 0, bad = false;
+  const edgePeak = (a, b) => { for (let i = a; i < b; i++) { const v = buf[i], x = v < 0 ? -v : v; if (x > pk) pk = x; else if (!(x <= pk)) bad = true; } };
+  edgePeak(0, Math.max(0, from)); edgePeak(Math.max(from, to), buf.length);
   const { W, starts } = windowStarts(from, to);
-  if (W <= 0) return -Infinity;
+  if (W <= 0) { edgePeak(Math.max(0, from), Math.min(buf.length, to)); return { peak: bad || !(pk <= 1e9) ? NaN : pk, worstRmsDbfs: -Infinity }; }
   const H = RMS_HOP, nb = Math.floor((to - from) / H), blk = new Float64Array(nb);
-  for (let k = 0; k < nb; k++) { let sum = 0; const o = from + k * H; for (let i = o; i < o + H; i++) { const v = buf[i]; sum += v * v; } blk[k] = sum; }
-  let tail = 0; for (let i = from + nb * H; i < to; i++) { const v = buf[i]; tail += v * v; }
+  for (let k = 0; k < nb; k++) {
+    let sum = 0; const o = from + k * H;
+    for (let i = o; i < o + H; i++) { const v = buf[i]; sum += v * v; const x = v < 0 ? -v : v; if (x > pk) pk = x; }
+    blk[k] = sum;
+  }
+  let tail = 0; for (let i = from + nb * H; i < to; i++) { const v = buf[i]; tail += v * v; const x = v < 0 ? -v : v; if (x > pk) pk = x; }
   let total = tail; for (let k = 0; k < nb; k++) total += blk[k];
-  if (!Number.isFinite(total)) return Infinity;                        // NaN/±Inf anywhere in [from, to) → refuse
+  const peak = bad || !(pk <= 1e9) || !Number.isFinite(total) ? NaN : pk;   // a non-finite sample anywhere → NaN (refuse)
+  if (!Number.isFinite(total)) return { peak, worstRmsDbfs: Infinity };   // NaN/±Inf anywhere in [from, to) → refuse
   const direct = (a, b) => { let sum = 0; for (let i = a; i < b; i++) { const v = buf[i]; sum += v * v; } return sum; };
   const rangeSum = (a, b) => {                                         // Σ x² over [a, b) from whole blocks + direct edges
     const kA = Math.ceil((a - from) / H), kB = Math.floor((b - from) / H);
@@ -357,7 +374,7 @@ export function maxWindowRmsDbfs(buf, from, to) {
   };
   let worst = -Infinity;
   for (const o of starts) worst = Math.max(worst, db10(rangeSum(o, o + W) / W));
-  return worst;
+  return { peak, worstRmsDbfs: worst };
 }
 
 /**
@@ -971,6 +988,11 @@ export class SafetyGovernor {
     if (ctx?.sampleRate === undefined || ctx.sampleRate !== fs) fail('sample-rate', `program at ${fs} Hz, device at ${ctx?.sampleRate ?? 'an unknown rate'} (programs must match the open rate)`);
     if (!(ref.maxDurationS > 0 && ref.maxDurationS <= MAX_DURATION_S) || n > ref.maxDurationS * fs) fail('duration', `program longer than ${MAX_DURATION_S} s / maxDurationS`);
 
+    // BUG-116 (live long tasks): with a ramp preamble, the buffers that PLAY are preamble + these buffers, and #withRamp
+    // scans every sample of them (peak, non-finite, every SP-3 window) — a superset of the scans here, so they run once,
+    // there. Without a ramp they run here. Nothing is sampled or skipped: every played sample is checked exactly once.
+    const willRamp = !cont && this.#allowedStartDb(ref.levelDbfsRms, ctx) < -1e-9;
+    const peaks = new Map();
     for (const [out, buf] of ref.buffers) {
       if (buf.length !== n) fail('fade', `buffer ${out + 1} length ≠ playFrames`);
       if (!P.channels.includes(out)) fail('channel-not-allowed', `output channel ${out + 1} not allowed by the ${P.kind} policy`);
@@ -980,15 +1002,19 @@ export class SafetyGovernor {
       if (declared > P.capDbfsRms + 1e-9) fail('level-above-cap', `declared ${declared} dBFS RMS > cap ${P.capDbfsRms}`, { requested: declared, cap: P.capDbfsRms });
       if (this.#blackBox(out) && declared > BLACK_BOX_CAP_DBFS + 1e-9)
         fail('black-box-cap', `output ${out + 1} has no speaker description: at most ${BLACK_BOX_CAP_DBFS} dBFS RMS until it is described (BB-1)`, { requested: declared, cap: BLACK_BOX_CAP_DBFS, out });
-      // SP-4 peak ≤ min(−12 dBFS, declared + 14.1 dB)
-      let peak = 0;
-      for (let i = 0; i < n; i++) { const a = Math.abs(buf[i]); if (!(a <= 1e9)) fail('program', 'non-finite sample'); if (a > peak) peak = a; }
-      const peakDb = 20 * Math.log10(Math.max(peak, 1e-300)), peakLim = Math.min(P.capDbfsRms + PEAK_CREST_DB, PEAK_LIMIT_DBFS, declared + CREST_LIMIT_DB);
-      if (peakDb > peakLim) fail('peak', `buffer ${out + 1}: peak ${peakDb.toFixed(2)} dBFS > ${peakLim.toFixed(2)}`);
-      // SP-3 RMS: max over sliding windows between the fades
-      const worst = maxWindowRmsDbfs(buf, ref.fade.fadeInEndFrame, n - F);
-      if (worst > declared + TOL_DB || worst > P.capDbfsRms + TOL_DB)
-        fail('level-above-cap', `buffer ${out + 1}: RMS ${worst.toFixed(3)} dBFS > declared ${declared} / cap ${P.capDbfsRms}`, { requested: worst, cap: P.capDbfsRms });
+      if (!willRamp) {
+        // SP-4 peak ≤ min(−12 dBFS, declared + 14.1 dB)
+        const sc = scanBuffer(buf, ref.fade.fadeInEndFrame, n - F);       // one pass: the peak and every SP-3 window
+        if (Number.isNaN(sc.peak)) fail('program', 'non-finite sample');
+        const peak = sc.peak;
+        peaks.set(out, peak);
+        const peakDb = 20 * Math.log10(Math.max(peak, 1e-300)), peakLim = Math.min(P.capDbfsRms + PEAK_CREST_DB, PEAK_LIMIT_DBFS, declared + CREST_LIMIT_DB);
+        if (peakDb > peakLim) fail('peak', `buffer ${out + 1}: peak ${peakDb.toFixed(2)} dBFS > ${peakLim.toFixed(2)}`);
+        // SP-3 RMS: max over sliding windows between the fades
+        const worst = sc.worstRmsDbfs;
+        if (worst > declared + TOL_DB || worst > P.capDbfsRms + TOL_DB)
+          fail('level-above-cap', `buffer ${out + 1}: RMS ${worst.toFixed(3)} dBFS > declared ${declared} / cap ${P.capDbfsRms}`, { requested: worst, cap: P.capDbfsRms });
+      }
       // SP-8 / E-12a: signal shape on a steady period with the governor's own FFT (own copy, never the generator's X)
       const L = ref.periodSamples;
       let period, hpHz;
@@ -1009,13 +1035,14 @@ export class SafetyGovernor {
     }
     // E-70 (D-050): the governor applies the pre-run ramp itself — a preamble of the program's own periodic sequence
     // (continuations: none; they continue A's constant gain, RA-3)
-    const fin = cont ? { ...ref, preambleFrames: 0, envelope: null } : this.#withRamp(ref, ctx, fail);
+    const fin = cont ? { ...ref, preambleFrames: 0, envelope: null } : this.#withRamp(ref, ctx, fail, peaks);
+    if (fin.preambleFrames === 0 && willRamp) fail('internal', 'ramp decision changed during the check');
     // D-056: a target above the attestation level on any channel → a fresh chain attestation (every start AND Extend, AT-3)
     const maxLevel = Math.max(...Object.values(fin.levelDbfsRms));
     const chainAttestation = maxLevel > this.#policy.attestationAboveDbfsRms + 1e-9 ? this.#takeAttestation(fail, maxLevel, op, Object.keys(fin.levelDbfsRms).map(Number), fin.provenance?.kind ?? null) : null;
     fin.chainAttestation = chainAttestation;
     fin.warnings = this.#driverLimits(fin.levelDbfsRms, chainAttestation, fail);   // SAFE-2: min(cap, the driver's own limit)
-    fin.expectedPeak = programPeak(fin);                                 // E90-1: the gate's per-program output-peak limit
+    fin.expectedPeak = peakLimitFrom(Math.max(0, ...peaks.values()));    // E90-1: the gate's per-program output-peak limit (the same scans)
     this.#emit({ type: 'checked', signalType: fin.signalType, outs: [...fin.buffers.keys()], rampMode: this.rampMode,
                  startDb: fin.envelope ? fin.envelope.startDb : 0, preambleFrames: fin.preambleFrames, chainAttestation });
     // SP-9: the adapter schedules ONLY this object (regenerated by the governor), never the caller's program
@@ -1054,7 +1081,7 @@ export class SafetyGovernor {
   rampStartDb(levels, { confirmed = null } = {}) { return this.#allowedStartDb(levels, { confirmed }); }
 
   /** Adds the preamble (periodic kinds) + the gain envelope, and re-checks the result (RA-4/RA-5, QE #1). */
-  #withRamp(ref, ctx, fail) {
+  #withRamp(ref, ctx, fail, peaks) {
     const fs = ref.sampleRate, F = Math.round(FADE_S * fs), pv = ref.provenance, L = ref.periodSamples;
     const startDb = this.#allowedStartDb(ref.levelDbfsRms, ctx);
     if (startDb >= -1e-9) return { ...ref, preambleFrames: 0, envelope: null };
@@ -1076,7 +1103,8 @@ export class SafetyGovernor {
         for (let j = 0; j < N; j++) x[j] = per[(((j - P) % L) + L) % L];
       } else {
         x.set(b, P);                                                     // program unchanged after the preamble
-        for (let j = 0; j < P; j++) x[j] = b[(((j - P) % L) + L) % L];   // its own periodic sequence before (segment 0, sign incl.)
+        // its own periodic sequence before (segment 0, sign incl.): x[j] = b[(j − P) mod L], filled in whole-period blocks
+        for (let j = 0; j < P;) { const k = (((j - P) % L) + L) % L, m = Math.min(L - k, P - j); x.set(b.subarray(k, k + m), j); j += m; }
       }
       buffers.set(out, x);
     }
@@ -1089,9 +1117,12 @@ export class SafetyGovernor {
     if (why) fail('ramp-too-fast', `ramp envelope: ${why}`);
     for (const [out, x] of buffers) {                                    // the preamble is the same signal: same limits, re-checked
       const declared = ref.levelDbfsRms[out];
-      let peak = 0; for (let i = 0; i < N; i++) { const a = Math.abs(x[i]); if (a > peak) peak = a; }
+      const sc = scanBuffer(x, F, N - F);                               // one pass over every played sample
+      if (Number.isNaN(sc.peak)) fail('program', 'non-finite sample');
+      const peak = sc.peak;
+      peaks?.set(out, peak);
       if (20 * Math.log10(Math.max(peak, 1e-300)) > Math.min(this.#policy.capDbfsRms + PEAK_CREST_DB, PEAK_LIMIT_DBFS, declared + CREST_LIMIT_DB)) fail('peak', `buffer ${out + 1} with preamble: peak too high`);
-      const worst = maxWindowRmsDbfs(x, F, N - F);
+      const worst = sc.worstRmsDbfs;
       if (worst > declared + TOL_DB || worst > this.#policy.capDbfsRms + TOL_DB) fail('level-above-cap', `buffer ${out + 1} with preamble: RMS ${worst.toFixed(3)} dBFS > declared ${declared}`, { requested: worst, cap: this.#policy.capDbfsRms });
     }
     return { ...ref, buffers, playFrames: N, fade, maxDurationS: Math.ceil(N / fs) + 1, preambleFrames: P, envelope };
