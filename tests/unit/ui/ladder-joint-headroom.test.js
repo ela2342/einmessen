@@ -28,7 +28,17 @@ test('E-94: the proposal then puts every run level at or below the set level (pl
 test('E-94: single-output sets and sets at or above the own confirmed level change nothing; no sets → as before', () => {
   assert.deepEqual(confirmedFromSummary({ channels: summary.channels, sets: [{ outs: [0], levels: { 0: -60 } }] }).confirmed, { 0: -50, 1: -50, 2: -50 });
   assert.deepEqual(confirmedFromSummary({ channels: summary.channels, sets: [{ outs: [0, 1], levels: { 0: -48, 1: -50 } }] }).confirmed, { 0: -50, 1: -50, 2: -50 });
+  const other = confirmedFromSummary({ channels: summary.channels, sets: [{ outs: [0, 1], levels: { 0: -53, 1: -53 }, limitedBy: { code: 'joint-loud' } }] });
+  assert.deepEqual([other.confirmed[0], other.headroomDb, other.jointLowerDb], [-53, null, 3], 'another reason → its own note, never unexplained');
+  const noBy = confirmedFromSummary({ channels: summary.channels, sets: [{ outs: [0, 1], levels: { 0: -52, 1: -52 } }] });
+  assert.equal(noBy.jointLowerDb, 2);
   const none = confirmedFromSummary({ channels: summary.channels });
   assert.deepEqual(none.confirmed, { 0: -50, 1: -50, 2: -50 }); assert.equal(none.headroomDb, null);
   assert.equal(confirmedFromSummary(null), null);
+});
+
+test('BUG-125 (AD gap): the note text for a joint set lowered for another reason', async () => {
+  const { jointLowerText, micHeadroomText } = await import('../../../src/ui/measurement-texts.js');
+  assert.equal(jointLowerText(3), 'ⓘ All speakers were turned down by 3.0 dB together, because the level ladder confirmed them lower when playing together.');
+  assert.match(micHeadroomText(1.6), /^ⓘ All speakers were turned down by 1\.6 dB together, so the mic doesn't overload/);
 });

@@ -3,7 +3,7 @@
 // (session.setup.levelLadder) and checked for staleness by the engine (expectedMicDbfs → 'ladder-stale').
 // Output goes through the audio service as an external playback, so STOP/Esc/hidden tab abort it like any other.
 import { REPORT_LINE, REPORT_TARGET } from '../report.js';   // ux-spec §3.10 (10)
-import { micPlausibilityText, measurementCodeShortOrNull, micHeadroomText } from '../measurement-texts.js';   // GOAL (2); BUG-122 chips; E-94 joint headroom
+import { micPlausibilityText, measurementCodeShortOrNull, micHeadroomText, jointLowerText } from '../measurement-texts.js';   // GOAL (2); BUG-122 chips; E-94 joint headroom
 import { loudnessState } from '../state/loudness.js';   // D-063
 import { driverLimitText } from '../state/topology.js';   // SAFE-2 texts
 
@@ -358,7 +358,8 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
     if (!block) audio.applyLadderLevels(p);
     blockText = block;
     // E-94 / ux-spec v1.105: the joint step turned all speakers down together (mic headroom): say so with the levels
-    const head = Number.isFinite(cn.headroomDb) && cn.headroomDb > 0.05 ? [micHeadroomText(cn.headroomDb)] : [];
+    const head = Number.isFinite(cn.headroomDb) && cn.headroomDb > 0.05 ? [micHeadroomText(cn.headroomDb)]
+      : Number.isFinite(cn.jointLowerDb) && cn.jointLowerDb > 0.05 ? [jointLowerText(cn.jointLowerDb)] : [];   // never an unexplained lower level
     return { text: block ? null : ladderLevelsText(p), notes: block ? [] : [...head, ...notes], block };
   }
   let blockText = null, pausedBefore = null;
@@ -498,12 +499,13 @@ export const DRIVER_NOTE_CODES = Object.freeze(['low-margin', 'late-presence']);
  * played together in the joint step and it stopped early (mic headroom), the SET's levels are lower than each output's
  * own confirmed level, and the governor holds a measurement (which plays them together) to the set's levels. So the run
  * levels follow the lower of the two: an output's confirmed level = min(its own, every joint set's level for it). The
- * margin above the room shrinks by the same amount. headroomDb = how far the joint step turned them down (display).
+ * margin above the room shrinks by the same amount. headroomDb / jointLowerDb = how far the joint step turned them down
+ * because of the mic's headroom / for any other reason (display: each gets its note).
  */
 export function confirmedFromSummary(summary) {
   if (!summary || !summary.channels) return null;
   const conf = {}, margin = {};
-  let headroomDb = null;
+  let headroomDb = null, jointLowerDb = null;
   for (const [o, c] of Object.entries(summary.channels)) {
     if (c && Number.isFinite(c.confirmedDbfs)) conf[o] = c.confirmedDbfs;
     if (c && Number.isFinite(c.marginDb)) margin[o] = c.marginDb;
@@ -516,10 +518,11 @@ export function confirmedFromSummary(summary) {
       const d = conf[o] - l;
       if (Number.isFinite(margin[o])) margin[o] -= d;
       if (st.limitedBy && st.limitedBy.code === 'mic-headroom') headroomDb = Math.max(headroomDb ?? 0, d);
+      else jointLowerDb = Math.max(jointLowerDb ?? 0, d);
       conf[o] = l;
     }
   }
-  return Object.keys(conf).length ? { confirmed: conf, margin, headroomDb } : null;
+  return Object.keys(conf).length ? { confirmed: conf, margin, headroomDb, jointLowerDb } : null;
 }
 
 /**
