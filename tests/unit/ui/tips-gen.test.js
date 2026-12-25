@@ -53,3 +53,12 @@ test('tipFor: generated keys carry the base learn text; "? Explain" opens the ba
   assert.equal(tipFor('gen:nofamily|x'), undefined);
   for (const base of ['term.slm-figure', 'term.level-unit', 'term.oct-fraction', 'term.lr-order', 'term.hp-lp']) assert.ok(TIPS[base], base);
 });
+
+test('ux-spec v1.172: Z wide figures and units get generated tooltips', async () => {
+  const { slmFigureTip, levelUnitTip } = await import('../../../src/ui/tips-gen.js');
+  assert.match(slmFigureTip('LZwS').short, /^LZwS: sound Level, Z-weighted, wide \(unweighted from about 2 Hz, like REW\), Slow/);
+  assert.ok(slmFigureTip('LZweq'));
+  assert.match(levelUnitTip('≈ dB(Z wide)').short, /Z-weighted, wide \(unweighted from about 2 Hz, like REW\)/);
+  assert.doesNotMatch(levelUnitTip('≈ dB(Z wide)').short, /\) \(/, 'no two bracket pairs in a row');
+  assert.match(levelUnitTip('dBFS(Z wide)').short, /Z wide/);
+});
