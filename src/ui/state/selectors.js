@@ -241,10 +241,16 @@ const PROBLEM = new Set(['warn', 'stale', 'error']);
  * spec order. `band` = bandNow(...) (BUG-047: the checked level only).
  * → [{ key, sev: 'ok'|'none'|'live'|'warn'|'stale'|'error', text, go: { route, section? } }]
  */
+/** The safety policy as the operator reads it: never "owner unlock" for a policy that isn't one (QE loopback run). */
+export const LOOPBACK_LABEL = 'Loopback test (no sound)';
+export function policyLabel(kind) {
+  return kind === 'strict' ? 'strict' : kind === 'loopback' ? LOOPBACK_LABEL : 'owner unlock';
+}
+
 export function statusLines({ band = null, playingKind = null, policy = 'strict', capDbfs = -35, sampleRate = null, cal = false, ladder = null,
   variant = null, design = null, exportState = null, roomNoise = null, liveAmbient = null, nowMs = Date.now() }) {
   const L = [];
-  const pol = policy === 'strict' ? 'strict' : 'owner unlock';
+  const pol = policyLabel(policy);
   const runView = playingKind === 'measure' || playingKind === 'liveTf' || playingKind === 'verify' ? { route: 'measure' } : { route: 'setup', section: 'safety' };
   L.push(band
     ? { key: 'output', sev: 'live', text: `● PLAYING · ${band.label}${band.checked ? ` · ${band.ramp ? 'ramping up ' : ''}${num(band.levelDbfs, 1)} dBFS${band.ramp ? ` → ${num(band.ramp.toDbfs, 0)}` : band.perOut.length > 1 ? ' max' : ''}${band.stepText ? ` (${band.stepText})` : ''}` : ''}`, go: runView }

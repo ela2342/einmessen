@@ -156,3 +156,11 @@ test('§10.2: the dashboard opens by default only for a complete setup (routing 
   assert.equal(setupComplete({ ...s, setup: { ...s.setup, channels: [] } }, { m1: {} }), false, 'no routing');
   assert.equal(setupComplete(null, {}), false);
 });
+
+test('policyLabel: strict, the loopback test policy, else owner unlock (never "owner unlock" for loopback)', async () => {
+  const { policyLabel, statusLines } = await import('../../../src/ui/state/selectors.js');
+  assert.equal(policyLabel('strict'), 'strict');
+  assert.equal(policyLabel('loopback'), 'Loopback test (no sound)');
+  assert.equal(policyLabel('owner-unlock'), 'owner unlock');
+  assert.match(statusLines({ policy: 'loopback', capDbfs: -20 }).find((l) => l.key === 'output').text, /Loopback test \(no sound\) · cap −20/);
+});

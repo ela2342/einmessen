@@ -84,14 +84,15 @@ function GuideNext() {
 
 export function TopBar() {
   const live = useStore((s) => !!s.audio.playing);
-  const realAudio = useStore((s) => s.audio.adapterKind === 'webaudio');
+  const loopback = useStore((s) => !!s.audio.loopback);   // QE loopback: WebAudio adapter, no output device
+  const realAudio = useStore((s) => s.audio.adapterKind === 'webaudio' && !s.audio.loopback);
   const agent = useStore((s) => s.ui.agentSession === true);
   useEffect(() => {   // ux-spec §2.4: title + favicon amber dot while playing; QE (4): LIVE / agent session in the title
-    document.title = pageTitle({ playing: live, live: realAudio, agent });
+    document.title = pageTitle({ playing: live, live: realAudio, agent, loopback });
     const fav = document.getElementById('favicon');
     if (fav) fav.href = live ? FAVICON_LIVE : FAVICON_IDLE;
-  }, [live, realAudio, agent]);
-  const badge = sessionBadge({ live: realAudio, agent });
+  }, [live, realAudio, agent, loopback]);
+  const badge = sessionBadge({ live: realAudio, agent, loopback });
   const busy = useStore((s) => s.measure.phase === 'analysing' || s.design.workerStatus === 'running');
   // BUG-020 / UX L1 (generic): collapse the step names whenever the left group doesn't fit next to the output band at its
   // ACTUAL width (any band kind, any viewport). Measured on the expanded layout: expand again as soon as the full names fit.
