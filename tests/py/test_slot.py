@@ -36,22 +36,48 @@ class SlotTest(unittest.TestCase):
             time.sleep(0.1)
         self.fail(f"{n} slots not held: {self.status()}")
 
-    def test_two_slots_third_waits(self):
-        self.start("sleep", "3"); self.start("sleep", "3"); self.wait_held(2)
+    def test_six_slots_seventh_waits(self):
+        for _ in range(6):
+            self.start("sleep", "3")
+        self.wait_held(6)
         t = time.time(); r = self.run_("true")
         self.assertEqual(r.returncode, 0)
-        self.assertGreater(time.time() - t, 1.0, "the third command must wait for a free slot")
+        self.assertGreater(time.time() - t, 1.0, "the seventh command must wait for a free slot")
 
     def test_exit_code_passes_through(self):
         self.assertEqual(self.run_("sh", "-c", "exit 3").returncode, 3)
 
-    def test_heavy_takes_both_and_the_tiers_lock_then_releases(self):
-        p = self.start("--heavy", "sleep", "2"); self.wait_held(2)
+    def test_heavy_takes_three_slots_and_the_tiers_lock_then_releases(self):
+        p = self.start("--heavy", "sleep", "3"); self.wait_held(3)
+        time.sleep(0.5)
+        self.assertEqual(self.status().count("slot-selftest pid"), 3, "heavy holds exactly 3 slots")
         self.assertIn("tiers.lock: slot-selftest", self.status())
+        for _ in range(3):
+            self.start("sleep", "2")
+        self.wait_held(6)                                   # three singles run beside a heavy run
         t = time.time(); self.assertEqual(self.run_("true").returncode, 0)
-        self.assertGreater(time.time() - t, 0.5, "a single run waits while a heavy run holds both slots")
+        self.assertGreater(time.time() - t, 0.5, "a fourth single waits while heavy + 3 singles hold all 6")
         p.wait(10)
         self.assertFalse(os.path.exists(self.env["EINMESSEN_TIERS_LOCK"]), "the tiers lock is removed afterwards")
+
+    def test_quiet_drains_then_takes_all_slots(self):
+        s1 = self.start("sleep", "3"); self.wait_held(1)
+        q = self.start("--quiet", "sleep", "2")
+        t = time.time()
+        while "draining for" not in self.status() and time.time() - t < 5:
+            time.sleep(0.1)
+        self.assertIn("draining for", self.status(), "quiet marks the drain while it waits")
+        late = self.start("true")                           # a new single must NOT start during the drain
+        time.sleep(1.0)
+        self.assertIsNone(late.poll(), "a new single waits while a quiet run drains the machine")
+        s1.wait(10)
+        self.wait_held(6)                                   # quiet now holds every slot
+        self.assertIn("tiers.lock: slot-selftest", self.status())
+        q.wait(10)
+        late.wait(15)
+        self.assertEqual(late.returncode, 0, "the waiting single runs after the quiet run")
+        self.assertFalse(os.path.exists(self.env["EINMESSEN_TIERS_LOCK"]))
+        self.assertNotIn("draining for", self.status())
 
     def test_heavy_waiting_for_tiers_lock_holds_no_slot(self):
         os.mkdir(self.env["EINMESSEN_TIERS_LOCK"])
