@@ -1957,7 +1957,7 @@ Critical and high defects block DoD.
 ## BUG-121: The black-box speaker checks fail for a normal undescribed rig in a normal noisy room ('hf-only-unverified', sub identity) (2026-12-25)
 
 **Severity:** medium-high (undescribed black-box outputs, the D-065 default, cannot pass the ladder's black-box checks in a normal noisy room; her rig is described, so it does not gate her build; D-060/D-062: it must work in a normal noisy room)
-**Status:** open. Gate before einmessen is offered to anyone with undescribed speakers; NOT a gate for her next build (her rig is described, so the black-box checks do not run for her). Nothing is built before the AD's OK; for 2b not before the owner's answer
+**Status:** closed by deletion: the black-box checks ('hf-only-output', 'hf-only-unverified', 'sub-unverified') were deleted by the owner's decision of 2026-12-25 (see BUG-131); nothing to fix
 **Found in:** the black-box checks in the ladder (BB-2 HF-only check, the sub identity check) in the sim room 'living-room-noisy'
 **Affects:** US-025 (black-box default), US-014 (room-noise robustness); D-060, D-062, D-065
 **Found by:** audio-engineer (via the AE's message; the team lead has the details)
@@ -2135,6 +2135,8 @@ Critical and high defects block DoD.
 **Lesson:** a team-added stop condition (the identity check) ran first on her live rig and stopped her real, correctly wired sub, against the no-features-without-owner rule. Behaviour she did not ask for is a labelled proposal, not a build.
 
 **Tests:** the 'unexpected-speaker' code, its texts and its tests are gone; a grep check that the code is absent; her real sub passes the ladder on loopback with her fixture; the other stops ('ladder-loud', 'ladder-peak', 'ladder-no-signal') still stop as before.
+
+**Wider decision (owner, 2026-12-25, later the same day):** "Every single one of these rules is a failure to deliver a measurement under pressure in a real life situation." The deletion covers all the team-added ladder stops: 'unexpected-speaker', 'sudden-onset', 'noisy-room', 'chain-gain-changed', 'ladder-nonlinear', 'joint-nonlinear', 'hf-only-output', 'hf-only-unverified' and 'sub-unverified' (lane/hotfix-sub). Kept: 'ladder-loud', 'ladder-peak', 'ladder-no-signal', the engine caps, the ramp, the watchdog, the gate and STOP. This also closes BUG-121 (the black-box checks failing in a noisy room): the checks are gone.
 
 ## BUG-132: serve.py's total telemetry cap counts the rotated parts, so a long session silently hits 128 MiB and all telemetry stops (2026-12-25)
 
