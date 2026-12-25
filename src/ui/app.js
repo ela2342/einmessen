@@ -188,16 +188,17 @@ async function boot() {
   window.addEventListener('keydown', onGlobalKey, true);   // once, at start, never removed (Esc = STOP)
   const q = new URLSearchParams(location.search);
   const simSpeed = Number(q.get('simspeed'));
-  // AD ruling (architecture §3.1): ?audio=live → WebAudio, ?audio=sim → simulated room, nothing → audio off
+  // AD ruling (architecture §3.1): ?audio=live → WebAudio, ?audio=sim → simulated room, nothing → audio off;
+  // ?audio=loopback (QE, BUG-102) → the WebAudio adapter into an in-browser simulated room (the engine refuses it on :8765)
   const audioParam = q.get('audio');
   if (q.get('agent') === '1') setUi({ agentSession: true });   // QE (4): a label in the title/top bar only, never a mode
-  const { adapter, source, error: engineError } = await resolveAdapter(audioParam === 'live' ? 'webaudio' : audioParam === 'sim' ? 'sim' : audioParam === 'mock' ? 'mock' : null,
+  const { adapter, source, error: engineError } = await resolveAdapter(audioParam === 'live' || audioParam === 'loopback' ? 'webaudio' : audioParam === 'sim' ? 'sim' : audioParam === 'mock' ? 'mock' : null,
     { speed: Number.isFinite(simSpeed) && simSpeed > 0 ? simSpeed : 1, room: q.get('room') || undefined, liveStream: 'audio' });   // sim: live stream on the audio clock (the dock and the live TF hear playback, US-007)
   services.audio.init(adapter, source);
   // D-059 (AD §64): telemetry to the page's own test server only (tests/serve.py), off without it; observer only
   try {
     const poster = createTelemetryPoster({ location: window.location, fetch: window.fetch.bind(window),
-      page: () => ({ appVersion: APP_VERSION, sessionId: store.get().session?.id ?? null }) });
+      page: () => ({ appVersion: APP_VERSION, sessionId: store.get().session?.id ?? null, ...(store.get().audio.loopback ? { audioMode: 'loopback' } : {}) }) });
     services.telemetry = createTelemetryService({ audio: services.audio, poster });
     services.telemetry.attach(null);
   } catch { services.telemetry = null; }
