@@ -4,7 +4,7 @@
 #
 #   git worktree add --detach /tmp/qe-harness-<h> <h> && cd /tmp/qe-harness-<h>
 #   EINMESSEN_AGENT=<name> tests/slot.sh --quiet tests/e2e/clean_gate.sh <app-hash> <port> [sim|realtime|loopback]
-#   sim = S1 + S2 at simspeed 20; realtime = S1 at simspeed 1 (wall-clock timers, BUG-108); loopback = S1 + S2 (P1–P3, design, export) on the real WebAudio path;
+#   sim = S1 + S2 at simspeed 20; realtime = S1 at simspeed 1 (wall-clock timers, BUG-108); loopback = S1 + S2 (P1–P3, design, export) on the real WebAudio path, in the noisy AND the default room (E2E_ROOM="r1 r2" to choose);
 #   layout = the SLM switch sweep over every view and laptop size (tests/e2e/slm_layout.py)
 #
 # Refuses to start if either checkout has modified or untracked files, and re-checks both at the end. The log names both
@@ -36,9 +36,13 @@ export PLAYWRIGHT_BROWSERS_PATH=$(nix build --no-link --print-out-paths nixpkgs#
 EXPR='let p = (builtins.getFlake "nixpkgs").legacyPackages.${builtins.currentSystem}; in p.python3.withPackages (ps: [ps.playwright])'
 export E2E_REHEARSAL=1 E2E_BASE=http://127.0.0.1:$P E2E_HASH=$A${E2E_TOPOLOGY:+-$(basename "${E2E_TOPOLOGY%.json}")} E2E_UI_GATE=1 E2E_SESSION_NAME=${E2E_SESSION_NAME:-Living room}
 cd "$HROOT"
+ROOMS=(${=E2E_ROOM:-default})
 if [ "$MODE" = loopback ]; then
-  export E2E_AUDIO=loopback E2E_ROOM=${E2E_ROOM:-living-room-noisy} E2E_HASH=$A-loopback   # own screenshot folder
-  FILES=(tests/e2e/rehearsal_page.py tests/e2e/rehearsal_page_s2.py)   # her whole session: ladder, P1–P3, design, export
+  # her whole session (ladder, P1–P3, design, export) in EVERY room: a quiet room early-stops the ladder, a noisy one doesn't
+  # (worker-live 2026-12-25: "first channel early-stops → next channel's ramp doesn't rise" hid in the noisy room only)
+  export E2E_AUDIO=loopback
+  ROOMS=(${=E2E_ROOM:-living-room-noisy default})
+  FILES=(tests/e2e/rehearsal_page.py tests/e2e/rehearsal_page_s2.py)
 elif [ "$MODE" = layout ]; then          # the SLM layout sweep: every view at 1440×780, 1366×768, 1280×720, 1440×900
   FILES=(tests/e2e/slm_layout.py)
 elif [ "$MODE" = realtime ]; then        # S1 (ladder + one position) in the sim at simspeed=1: wall-clock timers see real time
@@ -48,8 +52,11 @@ else
   FILES=(tests/e2e/rehearsal_page.py tests/e2e/rehearsal_page_s2.py)
 fi
 rc=0
-for f in $FILES; do
-  echo "=== $f"; nix shell --impure --expr "$EXPR" --command python3 -I -B "$f" || rc=1
+for room in $ROOMS; do
+  if [ "$MODE" = loopback ]; then export E2E_ROOM=$room E2E_HASH=$A-loopback-$room; echo "=== room $room"; fi
+  for f in $FILES; do
+    echo "=== $f"; nix shell --impure --expr "$EXPR" --command python3 -I -B "$f" || rc=1
+  done
 done
 echo "=== still clean: harness $([ -z "$(dirty "$HROOT")" ] && echo yes || echo NO) · app $([ -z "$(dirty "$AD")" ] && echo yes || echo NO)"
 echo "=== END $(date -u +%H:%M:%SZ) · harness $H · app $A · rc $rc · load $(sysctl -n vm.loadavg)"

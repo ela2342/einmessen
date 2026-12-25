@@ -1313,6 +1313,8 @@ Critical and high defects block DoD.
 
 **Decision D-068 (2026-12-25, with BUG-112):** her chain constants (the reference fingerprint, the per-output gains and the attestation URL in the strict policy) move out of the code; **decided by the owner (2026-12-25): the chain gain is an optional per-output field in Setup, stored with the topology, and there is no local profile file**; an output without that field takes the 'unknown device' path (SG-6, start at most -50 dBFS, the black-box cap, strictRamp, the watchdog). The sim and mock device labels become neutral. Owner of the change: worker-engine, after engine-fix lands.
 
+**Leftovers (quality-engineer, 2026-12-25):** two test files outside the QE's lane still carry the owner's device names: `tests/unit/ui/topology.test.js` (line 7 a device id and the label 'BlackHole 16ch', and line 366 the same label; owner worker-ui) and `tests/unit/store/codec.test.js` (line 19 an output label 'BlackHole 16ch' and an input label 'UMIK-1'; owner: worker-ui, as for the other file; team lead, 2026-12-25). Suggested neutral fixtures, as the QE's files now use: 'Example Interface 16ch', 'example-out-16', 'Example Mic'. The QE's own files are clean (`tests/lib/confirm.js` neutralised in `d7d93e6`).
+
 ## BUG-080: Session telemetry silently switches off at the server's 32 MiB file cap (2026-12-24)
 
 **Severity:** medium
@@ -2049,3 +2051,18 @@ Critical and high defects block DoD.
 **Tests:** a unit test of the new limit; the loopback runs log the maximum stale quanta per batch.
 
 **Gate (team lead, 2026-12-25):** goes before her build.
+
+## BUG-127: In the normal monitor dock at 1440x780 the SPL block's last line (the calibration badge and notes) is cut off at the dock's bottom edge (2026-12-25)
+
+**Severity:** low-medium (a visible half-cut line on her real viewport; the block scrolls, so nothing is lost; it is the kind of defect the UI gate's screenshot check exists for, L-P20)
+**Status:** open (the fix is in worker-ui's current `lane/ui-main` set, with the Z variant, BUG-122 and BUG-125)
+**Found in:** the normal monitor dock at 1440x780, the SPL block: the line below the A / C / Z and Slow / Fast rows ("approx. dB SPL (from the cal file)" with the dBFS part, then the cal notes) is cut at the bottom edge of the dock
+**Affects:** US-002, US-010, US-015 (the SPL readout); related to BUG-111 (the compact strip at small heights, fixed) and BUG-100
+**Found by:** worker-ui (via team-lead); pre-existing
+**Owner:** worker-ui; the UX specialist reviews and decides whether the line moves into a tooltip or stays visible
+
+**Description:** at her real viewport (about 1440x780) the visible state of the dock shows a half-cut line at the bottom of the SPL block, below the A / C / Z and Slow / Fast rows. The block scrolls, so the content is reachable, but nothing tells the user and the cut line looks like a fault.
+
+**Expected:** no half-cut line in the visible state at 1440x780, 1366x768 and 1440x900: either the block fits, or the line moves into a tooltip (the UX decides), or the scroll position ends on a whole line.
+
+**Tests:** the UI gate's layout sweep (the four sizes) with a check that no text line is cut at a container's bottom edge in the dock; a screenshot of the dock at 1440x780 in the gate artefacts.
