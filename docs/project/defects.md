@@ -2100,8 +2100,8 @@ Critical and high defects block DoD.
 
 ## BUG-130: A described sub's ladder plays sub band only, so a main or tweeter wrongly wired to that output gets bass up to -35 dBFS before the stop (wiring gap) (2026-12-25)
 
-**Severity:** to be set by the AD (safety; pending). Not a regression: the same on main, found in engine-bb's acceptance
-**Status:** open (safety; a proposal for the owner after the AD; nothing is built before her answer)
+**Severity:** low (the AD, 2026-12-25: not a blocker; a main on the sub output is harmless at -35 dBFS; the only hazard is a bare tweeter or compression driver AND an extreme chain gain AND a skipped Identify step). Not a regression: the same on main, found in engine-bb's acceptance
+**Status:** open, low; the Identify step is enough for now (README: "einmessen believes what you tell it"); the probe is a proposal to the owner after the feature freeze, put to her by the team lead; nothing is built before her answer
 **Found in:** the ladder's identity check for a described sub (engine-spec E-97/EC-1, v1.130 and v1.131)
 **Affects:** US-025 (described outputs), US-001; the protection of a tweeter or a main wired to a sub output (SAFE-2 context)
 **Found by:** the audio engineer (via team-lead); found in engine-bb's acceptance
@@ -2114,3 +2114,5 @@ Critical and high defects block DoD.
 **Proposal for the owner (after the AD):** a brief low-level 1 to 4 kHz probe at about -50 to -45 dBFS at the start of the sub's ladder, so the identity check has a band to compare. Alternatives named by the AE: an explicit "Identify" step. Nothing is built before her answer.
 
 **Tests (if built):** in 'living-room-noisy' with a described 2.1 setup, the sub confirms; a main and a tweeter wired to the sub output stop at the probe level, before any bass above the probe's level; a described sub with no HF driver still passes.
+
+**The AD's conditions for the probe (b), if she says yes:** 1 to 4 kHz at -45 dBFS or lower, for at most the first 2 checks; the bass ramp waits at -45 for its verdict; the same detection-limit bounds rule, with the AE re-deriving the +10 dB threshold for the mixed stimulus; and a sim test that a real sub's own 1 to 4 kHz does not trip it.
