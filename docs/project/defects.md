@@ -1888,3 +1888,27 @@ Critical and high defects block DoD.
 **Tests:** the S2 sim rehearsal passes on the fixed hash with the longest main-thread task below the limit; a unit test of the slicing; the long-task log in the gate report.
 
 **Cause named (worker-live's CPU profile on main `0b70554`, under normal load; via team-lead):** `SafetyGovernor.check` (`adapter.js:933`) inside `play()` (`webaudio.js:329`) does a synchronous full-buffer ramp plus peak/RMS scan: 244 ms at the measurement start and 120 to 158 ms per ladder step. It is a live risk, not only a gate artefact. **Fix (worker-engine, in its one change set):** the check stays complete; only where and when it runs changes (target: no main-thread task of 150 ms or more).
+
+## BUG-118: Pyflakes leftovers in older tests/e2e files, which the static tier does not catch (2026-12-25)
+
+**Severity:** low
+**Status:** open (low priority; the number 117 is skipped on purpose: it was withdrawn)
+**Found in:** `tests/e2e/live_checks.py:142` (an f-string without placeholders); `monitor_checks.py:16` (an unused `json` import) and `:339` (an unused `idle`); `routing_checks.py:11` (an unused `time` import); `verify_flow.py:13` (an unused `time` import) and `:118`, `:203` (unused `played`, `dpage`)
+**Found by:** quality-engineer (via team-lead)
+**Owner:** quality-engineer
+
+**Description:** the static tier does not run pyflakes on the older e2e files; these leftovers show up when it is run by hand.
+
+**Expected:** the leftovers are removed; consider running pyflakes in the static tier so new ones are caught (a proposal to the QE, not a requirement).
+
+## BUG-119: With E2E_TOPOLOGY, clean_gate's screenshots overwrite the owner-topology run's (same E2E_HASH folder) (2026-12-25)
+
+**Severity:** low
+**Status:** open (low priority)
+**Found in:** the QE harness, `clean_gate` with `E2E_TOPOLOGY` set
+**Found by:** quality-engineer (via team-lead)
+**Owner:** quality-engineer
+
+**Description:** the screenshots of a run with `E2E_TOPOLOGY` go into the same `E2E_HASH` folder as the owner-topology run and overwrite its files.
+
+**Expected:** the screenshots get a topology suffix, so no run overwrites another run's evidence (the team lead's screenshot check of the owner build depends on them).
