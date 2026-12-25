@@ -51,6 +51,10 @@ meta, so levels are compared rather than the SPL formula re-derived.
 10 Hz high-pass, the ±12 dB clamp, the hold below the cal file's range) costs against the IEC Z reference; its table is
 pinned in `tests/py/test_z_candidates.py`, which also checks the emulation against einmessen's real LiveCore code.
 
+`rew_edge.py` (BUG-106 / E-61d) fits REW's effective lower band edge from a session: the full-cal Z level per 10 s window
+behind candidate Butterworth high-passes, against REW's window Leq; tested in `tests/py/test_rew_edge.py` (it recovers a
+known edge from synthetic data).
+
 ## Files
 
 | File | Role |
