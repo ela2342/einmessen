@@ -1929,3 +1929,22 @@ Critical and high defects block DoD.
 **Expected:** the second and every later channel's ramp rises like the first one's; each channel's program starts with a clean envelope.
 
 **Tests:** a loopback ladder over at least two channels where the first early-stops (the case above) and the second reaches its own stop or the top with a checked slope; a unit test of the envelope reset between programs in the chunk player; the gate's S1 run on the fixed hash.
+
+## BUG-121: The black-box speaker checks fail for a normal undescribed rig in a normal noisy room ('hf-only-unverified', sub identity) (2026-12-25)
+
+**Severity:** medium-high (undescribed black-box outputs, the D-065 default, cannot pass the ladder's black-box checks in a normal noisy room; her rig is described, so it does not gate her build; D-060/D-062: it must work in a normal noisy room)
+**Status:** open (nothing is built before the AD's OK; for 2b not before the owner's answer)
+**Found in:** the black-box checks in the ladder (BB-2 HF-only check, the sub identity check) in the sim room 'living-room-noisy'
+**Affects:** US-025 (black-box default), US-014 (room-noise robustness); D-060, D-062, D-065
+**Found by:** audio-engineer (via the AE's message; the team lead has the details)
+**Owner:** worker-engine, the AD reviews; the NEXT change set, with the D-064 overrides, not the current one (team lead, 2026-12-25)
+
+**Description:** both checks require detecting a band that the room's noise legitimately hides, so for a normal undescribed rig in a normal noisy room they fail: 'hf-only-unverified' and the sub identity check.
+
+**Fix (AE's verdict, via team-lead):**
+1. The sub identity check fails when the 1 to 4 kHz band is absent; fix: an absent band counts at its detection limit (an upper bound): method only.
+2. (a) The HF-only check's M band (200 to 500 Hz) is detected too late before the -40 dBFS deadline; fix: a longer M correlation window from -45 dBFS: method only. (b) Move the deadline (to the -35 dBFS cap with a hold) only if (a) is not enough, and then as an owner question; it changes a safety condition, so the AD and the owner first, nothing built before.
+
+**Acceptance (AE):** in 'living-room-noisy', a black-box full-range output and a black-box sub output confirm; a bare tweeter and a main on a sub output still stop.
+
+**Tests:** the black-box checks pass in 'living-room-noisy' and other normal noisy sim rooms, and still stop for a real tweeter (the sim's bare-tweeter fixture); the AD's conditions are written as tests.
