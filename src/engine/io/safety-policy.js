@@ -88,6 +88,8 @@ export const STRICT_POLICY = make({
  */
 export const LOOPBACK_OUTPUT = Object.freeze({ id: 'loopback-out', label: 'einmessen loopback (no sound)' });
 export const LOOPBACK_INPUT = Object.freeze({ id: 'loopback-in', label: 'einmessen loopback mic' });
+/** The loopback context's rate when none is requested (the sim rooms' and the A8 reference rate). */
+export const LOOPBACK_SAMPLE_RATE = 48000;
 const loopbackBrand = new WeakSet();
 export const LOOPBACK_POLICY = (() => {
   // D-068: no label rule — the adapter opens only the loopback identities in loopback mode (it refuses any other id)
