@@ -15,6 +15,7 @@ import json, os, sys, time
 from playwright.sync_api import sync_playwright
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rehearsal_page as R
+import ui_gate as G
 from owner_rig import create_session
 
 URL = R.URL
@@ -66,6 +67,7 @@ def blackbox_flow(page):
     page.evaluate("location.hash = '#/'"); page.wait_for_timeout(500)
     create_session(page, name=f"QE e2e black box {time.strftime('%H:%M:%S')}")
     page.wait_for_url("**#/setup")
+    R.assert_sim(page)
     page.evaluate("""async (ch) => { const c = await import('/src/ui/context.js');
         c.services.session.update((s) => { const { topology, ...rest } = s.setup; return { ...s, setup: { ...rest, channels: ch } }; }); }""", BB_CHANNELS)
     # the audio of the previous session may still be open (a session switch need not close it): open only if offered
@@ -115,7 +117,7 @@ def main():
         page.goto(URL)
         if os.environ.get("E2E_S2_ONLY_BLACKBOX") == "1":                # item (3): the black-box session alone
             page.get_by_test_id("new-session-name").wait_for(state="visible", timeout=15000)   # the page must have rendered first
-            R.assert_sim(page); R.watch_programmes(page)
+            R.watch_programmes(page)                                     # (the sim indicator appears with a session: blackbox_flow asserts it)
             bb_rows, bb_take, bb_res = blackbox_flow(page)
             print("INFO  black-box design:", json.dumps(bb_res)[:1200])
             R.check("black box: the design computed without error", bool(bb_res) and all(not v["error"] and v["status"] != "error" for v in bb_res.values()), json.dumps(bb_res)[:400])
@@ -126,7 +128,7 @@ def main():
             R.long_report(page, "black-box session", dump=os.environ.get("E2E_LONGTASK_DUMP"), gate=False)
             browser.close(); failed = [r for r in R.results if not r[1]]
             print(f"rehearsal_page_s2: {len(R.results) - len(failed)}/{len(R.results)} passed (black box only)"); return 1 if failed else 0
-        create_session(page)
+        create_session(page, os.environ.get("E2E_SESSION_NAME"))
         page.wait_for_url("**#/setup")
         R.assert_sim(page)
         R.setup(page, topo)
@@ -153,6 +155,16 @@ def main():
             print(f"rehearsal_page_s2: {len(R.results) - len(failed)}/{len(R.results)} passed (stopped after the takes)"); return 1 if failed else 0
         res = design(page)
         print("INFO  design:", json.dumps(res)[:1500])
+        if os.environ.get("E2E_UI_GATE", "1") == "1":
+            G.check_controls(page, "design", G.DESIGN, R.check); G.shoot(page, "S2", "design"); G.hero(page, "einmessen-design")
+            page.evaluate("location.hash = '#/dashboard'"); page.wait_for_timeout(800)
+            G.hero(page, "einmessen-dashboard-design")                  # the Dashboard once a design exists (Response filled)
+            page.evaluate("location.hash = '#/design'"); page.wait_for_timeout(800)
+            page.evaluate("location.hash = '#/export'"); page.wait_for_timeout(800)
+            G.check_controls(page, "export", G.EXPORT, R.check); G.shoot(page, "S2", "export")
+            page.evaluate("location.hash = '#/measure'"); page.wait_for_timeout(500)
+            G.shoot(page, "S2", "measure")
+            print(f"INFO  screenshots: {G.screens_dir()}")
         R.check("design: the default variants computed without error", bool(res) and all(v["status"] == "done" or (v["status"] not in ("error",) and not v["error"]) for v in res.values()), json.dumps(res)[:400])
         for name, v in res.items():
             R.check(f"design {name}: cut-only (max gain ≤ 0 dB on the float32 taps, every driver)", v["cutOnly"] is True and all(g <= 0 for g in _vals(v["maxGainDb"])), json.dumps(v["maxGainDb"])[:200])
