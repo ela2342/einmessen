@@ -50,7 +50,7 @@ question to the owner.
 - **#24, E-21 arrival spread** > 0.5 s: becomes warning 'arrival-spread'. The analysis proceeds, and E-21 (a)/(b) give their usual warnings per channel.
 - **E-26 clock slip:** handled separately (worker-engine), and in §14 it is repaired as info.
 - **What still makes a take 'invalid':** only a result with nothing to compute. That is an aborted run (never analysed, E-14), 'no-signal' (no arrival on
-  any channel) and, until §14 lands, the recording-length / latency-window impossibilities of E-21 (c). An 'invalid' take can still be kept (UI); it just
+  any channel) and, for 'hadamard' takes, the recording-length / latency-window impossibilities of E-21 (c). An 'invalid' take can still be kept (UI); it just
   has no curves.
 - **#8, ux-spec §5.6 "speakers differ by more than 20 dB at the mic"** (my AE ruling, withdrawn): it doesn't block a start. The quieter speaker plays at
   its trim limit with less SNR, shown in its result, as a note.
@@ -1215,7 +1215,7 @@ regions of sub and tops are excited at the same time, as in real use. A new resu
   - in the other outputs' slots at −39 … −46 dB (2nd order) and −33 … −45 dB (3rd order).
 - Because it repeats every period, it is **not** visible in σ² or γ².
 - **Display only:** the result's method note states this property in plain words (UX wording). No detector, warning, threshold or stop is attached to it.
-- (Under the old method, 2nd order was rejected into the unused Hadamard row. That advantage is given up with the owner's decision.)
+- (In the Hadamard method, 2nd order is rejected into the unused Hadamard row. 'cont' takes don't have that advantage.)
 
 **E-107 (MUST) Live per-output TF and coherence feed (US-007 / architecture §14 contract; the UI renders at its own rate, ≤ 60 fps).**
 - Per hop and per output c, the engine publishes:
