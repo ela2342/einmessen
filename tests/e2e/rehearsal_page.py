@@ -328,6 +328,19 @@ def ended_by_alert(al):
 def finish_continuous(page, pos_index):
     """A continuous take runs until Finish take: wait until the status shows CONT_LOOPS loops, then press Finish take."""
     t0 = time.time(); loops = 0; limit = 600.0                             # outer cap; tightened once the loop length is known
+    # the take must start counting from 0: the status may still show the previous take for a moment (seen on 2e1ecee: P2
+    # read "3 loops" at 0 s and finished an empty take). Wait until this take's own count is below N first.
+    first_txt, fresh = None, False
+    while time.time() - t0 < 30:
+        st = page.locator("[data-testid=cont-status]")
+        txt = st.first.inner_text() if st.count() else ""
+        first_txt = first_txt or txt
+        m = re.search(r"(\d+)\s+loops?", txt)
+        if m and int(m.group(1)) < CONT_LOOPS:
+            fresh = True; break
+        page.wait_for_timeout(200)
+    check(f"P{pos_index + 1} continuous: the take's loop count starts below {CONT_LOOPS} (no stale count from the previous take)", fresh,
+          f"first status seen: {first_txt!r}")
     while time.time() - t0 < limit:
         st = page.locator("[data-testid=cont-status]")
         txt = st.first.inner_text() if st.count() else ""
