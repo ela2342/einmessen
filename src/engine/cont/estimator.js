@@ -20,6 +20,8 @@ export const CONT_DRIFT_FIT_S = 30;
 export const CONT_LAG_MAX_HZ = 2000;
 export const CONT_LAG_MIN_RHO = 0.5;
 export const CONT_ARRIVAL_MIN_PEAK_DB = 15;        // E-19's validity criterion, per slot
+/** E-107 feed: the IR-derived fields (delay, tail, polarity) are recomputed every this many hops (≈ 0.2 s at a 1024 hop). */
+export const CONT_TIMING_EVERY = 10;
 const FADE_S = 0.05;
 const INTERP_HW = 2 * HALF_WIDTH;
 const WARMUP_FRAMES = 10;
@@ -271,7 +273,10 @@ export class ContEstimator {
                    driftPpm: this.lags.length >= 3 || this.warm ? this.model.b * 1e6 : null, lagSamples: this.model.a, fHz: Float32Array.from(f), dShift: this.dShift };
     if (this.n === 0) return { ...base, outputs: this.outs.map((o) => ({ out: o.out, magDb: null, phaseDeg: null, coherence: null, latestDb: null, delayMs: null, tailDb: null })) };
     const pre = (x) => { const q = new Float64Array(x.length + 1); for (let i = 0; i < x.length; i++) q[i + 1] = q[i] + x[i]; return q; };
-    const res = this.results();
+    // the slow parts (each output's IR: its peak refinement, delay, tail, polarity) are refreshed every
+    // CONT_TIMING_EVERY hops (≈ 0.2 s at a 1024 hop); the spectra, γ², latestDb and Q10 are fresh on every hop
+    if (!this.resCache || this.n - this.resCache.n >= CONT_TIMING_EVERY || this.n < this.resCache.n) this.resCache = { n: this.n, res: this.results() };
+    const res = this.resCache.res;
     const outputs = this.outs.map((o, i) => {
       const p = this.per[i], r = res[i], bulk = (r.peakSamples ?? 0) / fs;
       const pw = new Float64Array(Ks), cr = new Float64Array(Ks), ci = new Float64Array(Ks), lw = new Float64Array(Ks);
