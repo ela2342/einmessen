@@ -20,6 +20,8 @@ const T = {
   'capture-late': "einmessen started the recording too late. That's on our side, not your computer; nothing was saved. Measure again. If it repeats, keep the session file and report it. " + REPORT_LINE,
   'no-signal': 'No test signal found at the microphone: check the output routing, the mic and the input selection.',
   'latency-exceeds-postroll': 'The system delay is longer than the recording allows. Check for extra latency in the playback chain (large buffers, plug-ins).',
+  'clock-slip-repaired': 'ⓘ A clock slip (one or more audio samples lost or doubled) was found and repaired. The loop during which it happened was left out; the rest of the take is used.',   // ux-spec v1.205 (E-104, note only)
+  'lag-unreliable': 'ⓘ The timing could only be followed reliably in part of the take (under 80 %), so the clock-drift correction rests on less data. If the highs look off, measure again in a quieter moment.',   // ux-spec v1.204
   'arrival-spread': "! The speakers' arrival times differ by more than 0.5 s, which is unusual (a long delay somewhere in the chain?). The analysis continued; check the arrival times in the result.",   // ux-spec v1.192
   'arrival-before-window': 'The sound arrived earlier than the analysis allows. Measure again.',
   'no-valid-drift-channel': 'Too much noise to determine the clock drift between output and mic. Raise the level or reduce the noise.',
@@ -88,7 +90,7 @@ const SHORT = {
   'arrival-outside-window': 'arrival outside window', 'decay-longer-than-window': 'long decay', 'noise-from-ambient': 'noise from pre-roll',
   'noise-from-spare-row': 'noise from spare row', 'block-lag-step': 'timing jump',
   'position-watch-failed': 'position watch failed', 'position-check-missing': 'position not checked',
-  'position-much-louder': 'position much louder', 'chain-changed-since-ladder': 'chain turned up', 'chain-louder-than-ladder': 'chain louder', 'drift-uncertain': 'drift uncertain', 'position-louder': 'position louder', 'position-quieter': 'position quieter',
+  'position-much-louder': 'position much louder', 'chain-changed-since-ladder': 'chain turned up', 'chain-louder-than-ladder': 'chain louder', 'clock-slip-repaired': 'slip repaired', 'lag-unreliable': 'timing partly tracked', 'drift-uncertain': 'drift uncertain', 'position-louder': 'position louder', 'position-quieter': 'position quieter',
   'position-unverified': 'position not compared', 'chain-quieter-than-ladder': 'chain quieter',
   'capture-late': 'recording started late', 'capture-gap': 'audio dropout',
 };
