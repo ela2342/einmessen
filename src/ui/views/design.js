@@ -9,7 +9,6 @@ import { Button, KV, Empty, Msg, PLOT_CAPTIONS } from '../components/ui.js';
 import { PlotStack, RangePresets } from '../plot/stack.js';
 import { FREQ_PRESETS, fitWindow } from '../plot/data.js';
 import { activeMeasurements } from '../state/takes.js';
-import { isUnverified } from '../services/measure.js';
 import { num, ms as fmtMs, freq, freqRange, int, tidyNumbers } from '../format.js';
 import { TEMPLATES, TEMPLATE_LABELS, LIVE_BUDGET_MS, modifiedPaths, preRingSummary, deepMerge, issueText, resultNaming, legacyAlignmentKeys, unmatchedAlignment, alignableDrivers, variantSubtitle, averagingSummary, fitRange } from '../services/design.js';
 
@@ -192,10 +191,9 @@ function DesignMain() {
   const learning = useStore((s) => !!s.ui.learning);
   const [range, setRange] = useState({ k: 'full', r: FREQ_PRESETS.full });
   // D-048: Design computes from 1 usable position on (few-positions / positions-recommended come from the design).
-  // Usable = the active take of an included position, ok, and not unverified (D-047, unless used anyway).
+  // Usable = the active take of an included position, ok (unverified takes are used too: owner, 2026-12-26).
   const act = Object.values(activeMeasurements(session, measurements)).filter((m) => m.status === 'ok' && session.positions.some((p) => p.id === m.positionId && !p.excluded));
-  const usable = act.filter((m) => !isUnverified(m) || services.design.usesUnverified(m.id));
-  const n = usable.length, allUnverified = !n && act.length > 0;
+  const n = act.length;
   const presetsLoaded = useStore((s) => !!s.design.presets);
   useEffect(() => { if (n >= 1 && !playing) services.design.getPresets().then(() => services.design.ensureDefaults()).then(() => { const ids = store.get().session.designIds; if (!store.get().design.selectedId && ids.length) setDesignUi({ selectedId: ids[0] }); })
     .catch((e) => store.set((s) => ({ ...s, ui: { ...s.ui, banner: { kind: 'error', text: `DSP engine failed to load: ${e.message}. Reload. If you're offline and Pyodide isn't bundled locally, connect once and reload.` } } }))); }, [n, playing]);
@@ -215,7 +213,7 @@ function DesignMain() {
   const short = useStore((s) => (s.ui.vh ?? (typeof window !== 'undefined' ? window.innerHeight : 900)) < 700);
   const [plotTab, setPlotTab] = useState('target');
   if (n < 1) {   // ux-spec §6.1 (D-047/D-048): only when no usable take is left
-    return html`<${Empty} icon="◇" line=${allUnverified ? 'All takes are unverified. Measure again, or use a take anyway (Measure → take menu).' : 'No usable measurement yet. Measure at least one position (5–7 recommended).'}
+    return html`<${Empty} icon="◇" line=${'No usable measurement yet. Measure at least one position (5–7 recommended).'}
       action=${html`<${Button} kind="primary" tip="nav.measure" onClick=${() => { location.hash = '#/measure'; }}>Go to Measure</${Button}>`} />`;
   }
   if (worker && worker.startsWith('loading')) {

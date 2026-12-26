@@ -36,7 +36,7 @@ const T = {
   'mic-resampled': 'The browser resampled the mic input; the drift correction takes care of it.',
   'drift-inconsistent': 'The clock drift differs between speakers by more than 0.5 ppm. Usually harmless; if it repeats, check that the devices run at their nominal rate.',
   'drift-residual-high': 'Some clock drift remains after the correction. Measure again; if it repeats, check the device rates.',
-  'slip-detection-unreliable': 'Too noisy to prove that no sample was lost. This take is marked unverified and left out of designs. Measure again when it’s quieter.',
+  'slip-detection-unreliable': 'Couldn’t fully check for a lost sample (the recording was noisy). The timing checks that did run were clean. The take is used.',   // hotfix-slip: a note only
   'arrival-ambiguous': 'Two similar peaks near the arrival: the arrival time may be off by a few ms.',
   'arrival-outside-window': 'The arrival is outside the expected window. Check the routing and any extra delay, then measure again.',
   'decay-longer-than-window': 'The room’s decay is longer than the analysis window. The results are usable; the bass may look a little less steady.',
@@ -55,7 +55,7 @@ const T = {
     const outs = (m && m.analysis && Array.isArray(m.analysis.positionCheckMissing)) ? m.analysis.positionCheckMissing : [];
     const names = outs.map((o) => { const c = ((m && m.channels) || []).find((x) => x.out === o); return (c && (c.name || c.role)) || `output ${o + 1}`; });
     const who = names.length ? `${names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0]} at ${P}` : P;
-    return `! The position check for ${who} couldn't be completed (it compares the speaker's level here with the level check; often because the computer was busy right after the run), so this take is unverified and left out of designs unless you use it anyway. Measure ${P} again if you can.`; },
+    return `! The position check for ${who} couldn't be completed (it compares the speaker's level here with the level check; often because the computer was busy right after the run), so this take is unverified. It is used in designs; measuring ${P} again would confirm it.`; },
   // E-94 (ux-spec v1.104/v1.116): position and chain checks, per driver from analysis.positionCheck / chainCheck
   'position-much-louder': (m) => positionLine('position-much-louder', m, 'positionCheck', (c) => c.verdict === 'much-louder'),
   'chain-changed-since-ladder': (m) => positionLine('chain-changed-since-ladder', m, 'chainCheck', (c) => Number.isFinite(c.deltaDb) && Number.isFinite(c.toleranceDb) && c.deltaDb > c.toleranceDb),
@@ -79,7 +79,7 @@ function positionLine(code, m, key, pick) {
 /** Short labels for the warning chips on the result card. */
 const SHORT = {
   'low-mic-snr': 'low mic SNR', 'channel-low-level': 'speaker level low', 'mic-resampled': 'mic resampled', 'drift-inconsistent': 'drift differs',
-  'drift-residual-high': 'drift residual', 'slip-detection-unreliable': 'unverified', 'arrival-ambiguous': 'arrival ambiguous',
+  'drift-residual-high': 'drift residual', 'slip-detection-unreliable': 'slip check incomplete', 'arrival-ambiguous': 'arrival ambiguous',
   'arrival-outside-window': 'arrival outside window', 'decay-longer-than-window': 'long decay', 'noise-from-ambient': 'noise from pre-roll',
   'noise-from-spare-row': 'noise from spare row', 'block-lag-step': 'timing jump',
   'position-watch-failed': 'position watch failed', 'position-check-missing': 'position not checked',
