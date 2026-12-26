@@ -1,0 +1,99 @@
+// ux-spec v1.200 §10.3.6 (D-070, US-032): the continuous take's live view, pure parts. The feed is the engine's E-107
+// event (live layer 'cont', ≤ 10 Hz); nothing here stops, warns, refuses or holds anything (E-108): quality is shown only.
+
+import { num } from '../format.js';
+
+/** E-101: the loop (period) length L/fs in seconds, from the plan or the feed. */
+export function loopSeconds(planOrFeed) {
+  const p = planOrFeed && (planOrFeed.plan || planOrFeed);
+  if (!p) return null;
+  const L = p.L ?? p.periodSamples, fs = p.sampleRate;
+  return Number.isFinite(L) && Number.isFinite(fs) && fs > 0 ? L / fs : null;
+}
+
+const mmss = (s) => { const t = Math.max(0, Math.floor(s)); return `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`; };
+const oneDec = (s) => (s >= 10 ? num(s, 0) : num(s, 1));
+
+/** Status line: `Continuous · {k} loops · {mm:ss} · changes show within {L} s`. */
+export function contStatusText({ loops, elapsedS, loopS }) {
+  const k = Number.isFinite(loops) ? Math.max(0, Math.floor(loops)) : 0;
+  return `Continuous · ${k} loop${k === 1 ? '' : 's'} · ${mmss(elapsedS || 0)}${Number.isFinite(loopS) ? ` · changes show within ${oneDec(loopS)} s` : ''}`;
+}
+
+/** `settles in about {3τ} s` (3 × the chosen loops × the loop length; ∞ has no settling time). */
+export function settleText(averaging, loopS) {
+  if (averaging === 'inf' || !Number.isFinite(averaging) || !Number.isFinite(loopS)) return null;
+  return `settles in about ${num(Math.round(3 * averaging * loopS), 0)} s`;
+}
+
+export const CONT_AVERAGING_CHOICES = Object.freeze([1, 2, 4, 8, 16, 'inf']);
+export const CONT_DEFAULT_AVERAGING = 2;
+export const averagingLabel = (a) => (a === 'inf' ? '∞' : `${a}`);
+
+/** The method note (result card and Analyze inspector, E-106), display only. */
+export const CONT_METHOD_NOTE = "How this was measured: all speakers played at once, each with its own shifted copy of one test signal. One speaker's distortion spreads as a faint floor into every speaker's result (about −40 dB for 1 % distortion). It repeats every loop, so the coherence doesn't show it.";
+
+/** The reverb line per output (tailDb, E-101), information only. */
+export function reverbText(tailDb) {
+  return Number.isFinite(tailDb) ? `ⓘ The room's reverb reaches the next speaker's slot at about ${num(tailDb, 0)} dB.` : null;
+}
+
+/** A take's method (architecture §3.3a): absent ⇒ 'hadamard'. */
+export const takeMethod = (m) => (m && m.plan && m.plan.method === 'cont' ? 'cont' : 'hadamard');
+export const isContTake = (m) => takeMethod(m) === 'cont';
+
+/**
+ * Right-column rows per output: { out, name, delay, polarity, quality, reverb }. outputs = feed.outputs; names(out) → name;
+ * snrDb(o) (optional) → the loop-to-loop SNR once ≥ 2 loops ran; before that `collecting`.
+ */
+export function contRows(feed, names, snrDb = () => null) {
+  const collecting = !feed || feed.status !== 'running';
+  return ((feed && feed.outputs) || []).map((o) => {
+    const q = collecting ? null : snrDb(o);
+    return { out: o.out, name: names(o.out),
+      delay: Number.isFinite(o.delayMs) ? `${num(o.delayMs, 2)} ms` : '—',
+      polarity: o.polarity === 1 ? '+' : o.polarity === -1 ? '−' : '—',
+      quality: collecting ? 'collecting' : Number.isFinite(q) ? `SNR ${num(q, 0)} dB` : '—',
+      reverb: reverbText(o.tailDb) };
+  });
+}
+
+/**
+ * Plot panels from one feed: one magnitude panel (per output: the average, faded by coherence, and the newest window as a
+ * thin faint line behind it), an optional phase panel, and one coherence strip per output (labelled with its name).
+ * outs: [{ out, name, role }] (the colours follow role/driver as everywhere).
+ */
+export function contPanels(feed, outs, { phase = false } = {}) {
+  if (!feed || !feed.fHz || !Array.isArray(feed.outputs)) return [];
+  const x = feed.fHz, meta = new Map(outs.map((o) => [o.out, o]));
+  const mag = [], ph = [], coh = [];
+  for (const o of feed.outputs) {
+    const m = meta.get(o.out) || { name: `output ${o.out + 1}`, role: String(o.out + 1) };
+    const base = { channelRole: m.role, source: 'live', x };
+    if (o.latestDb) mag.push({ ...base, id: `cont-l-${o.out}`, role: 'interim', alpha: 0.35, y: o.latestDb, label: `${m.name} · newest loop` });
+    if (o.magDb) mag.push({ ...base, id: `cont-m-${o.out}`, role: 'average', y: o.magDb, coherence: o.coherence || undefined, label: m.name });
+    if (phase && o.phaseDeg) ph.push({ ...base, id: `cont-p-${o.out}`, role: 'average', y: o.phaseDeg, coherence: o.coherence || undefined, label: `${m.name} phase` });
+    if (o.coherence) coh.push({ id: `cont-c-${o.out}`, kind: 'coh', height: 1, minPx: 40, unit: m.name, label: m.name, series: [{ ...base, id: `cont-cs-${o.out}`, role: 'average', y: o.coherence, label: `${m.name} coherence` }] });
+  }
+  const panels = [];
+  if (mag.length) panels.push({ id: 'cont-mag', kind: 'mag', height: 5, window: 50, series: mag });
+  if (ph.length) panels.push({ id: 'cont-ph', kind: 'phase', height: 2, series: ph });
+  return [...panels, ...coh];
+}
+
+/** The coherence strips read `collecting` until 2 loops have run. */
+export const cohCollecting = (feed) => !feed || feed.status !== 'running';
+
+/**
+ * ≤ 60 fps, drop frames rather than queue (team-lead): a latest-value latch flushed on the next animation frame.
+ * push(ev) never queues; the callback sees only the newest event of each frame.
+ */
+export function latestPerFrame(cb, { raf = globalThis.requestAnimationFrame?.bind(globalThis) ?? ((f) => setTimeout(f, 16)), caf = globalThis.cancelAnimationFrame?.bind(globalThis) ?? clearTimeout } = {}) {
+  let pending = null, handle = 0, dropped = 0;
+  const flush = () => { handle = 0; const x = pending; pending = null; if (x !== null) cb(x); };
+  return {
+    push(ev) { if (pending !== null) dropped++; pending = ev; if (!handle) handle = raf(flush); },
+    cancel() { if (handle) caf(handle); handle = 0; pending = null; },
+    get dropped() { return dropped; },
+  };
+}

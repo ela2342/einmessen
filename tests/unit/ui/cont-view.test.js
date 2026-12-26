@@ -1,0 +1,56 @@
+// ux-spec v1.200 §10.3.6: the continuous take's live view, pure parts (status line, settling, rows, panels, frame drop).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { loopSeconds, contStatusText, settleText, contRows, contPanels, latestPerFrame, reverbText, isContTake, CONT_METHOD_NOTE, CONT_AVERAGING_CHOICES, CONT_DEFAULT_AVERAGING } from '../../../src/ui/state/cont.js';
+
+const f = Float32Array.from([100, 1000, 10000]);
+const out = (o, over = {}) => ({ out: o, magDb: Float32Array.from([-30, -31, -32]), latestDb: Float32Array.from([-29, -31, -33]), phaseDeg: Float32Array.from([0, 10, 20]),
+  coherence: Float32Array.from([0.9, 0.95, 0.8]), delayMs: 3.456, polarity: 1, tailDb: -42.4, ...over });
+
+test('status line and settling: loops, mm:ss, loop length from the plan', () => {
+  assert.equal(loopSeconds({ L: 131072, sampleRate: 48000 }).toFixed(2), '2.73');
+  assert.equal(contStatusText({ loops: 7, elapsedS: 75.4, loopS: 2.73 }), 'Continuous · 7 loops · 01:15 · changes show within 2.7 s');
+  assert.equal(contStatusText({ loops: 1, elapsedS: 3, loopS: 11 }), 'Continuous · 1 loop · 00:03 · changes show within 11 s');
+  assert.equal(settleText(2, 2.73), 'settles in about 16 s');
+  assert.equal(settleText('inf', 2.73), null);
+  assert.deepEqual([...CONT_AVERAGING_CHOICES], [1, 2, 4, 8, 16, 'inf']); assert.equal(CONT_DEFAULT_AVERAGING, 2);
+});
+
+test('right column: delay, polarity, collecting before 2 loops, SNR after, the reverb line', () => {
+  const names = (o) => ['Main L', 'Main R', 'Sub'][o];
+  const c = contRows({ status: 'collecting', outputs: [out(0), out(2, { polarity: -1, delayMs: null, tailDb: null })] }, names);
+  assert.deepEqual(c.map((r) => [r.name, r.delay, r.polarity, r.quality]), [['Main L', '3.46 ms', '+', 'collecting'], ['Sub', '—', '−', 'collecting']]);
+  assert.equal(c[0].reverb, "ⓘ The room's reverb reaches the next speaker's slot at about −42 dB."); assert.equal(c[1].reverb, null);
+  const r = contRows({ status: 'running', outputs: [out(1)] }, names, () => 27.6);
+  assert.equal(r[0].quality, 'SNR 28 dB');
+  assert.equal(reverbText(NaN), null);
+});
+
+test('panels: one magnitude plot (average faded by coherence, newest loop thin behind), phase on demand, one strip per output', () => {
+  const outs = [{ out: 0, name: 'Main L', role: 'L' }, { out: 1, name: 'Sub', role: 'Sub' }];
+  const p = contPanels({ status: 'running', fHz: f, outputs: [out(0), out(1)] }, outs);
+  assert.deepEqual(p.map((x) => x.kind), ['mag', 'coh', 'coh']);
+  assert.deepEqual(p[0].series.map((s) => s.id), ['cont-l-0', 'cont-m-0', 'cont-l-1', 'cont-m-1']);
+  assert.ok(p[0].series[1].coherence, 'the average fades by coherence');
+  assert.equal(p[0].series[0].role, 'interim'); assert.ok(p[0].series[0].alpha < 1);
+  assert.deepEqual(p.slice(1).map((x) => x.unit), ['Main L', 'Sub']);
+  assert.deepEqual(contPanels({ status: 'running', fHz: f, outputs: [out(0)] }, outs, { phase: true }).map((x) => x.kind), ['mag', 'phase', 'coh']);
+  assert.deepEqual(contPanels({ status: 'collecting', fHz: f, outputs: [out(0, { coherence: null })] }, outs).map((x) => x.kind), ['mag'], 'no strip curve before 2 loops');
+  assert.deepEqual(contPanels(null, outs), []);
+});
+
+test('≤ 60 fps, frames dropped rather than queued', () => {
+  const seen = []; const q = [];
+  const l = latestPerFrame((e) => seen.push(e), { raf: (fn) => { q.push(fn); return q.length; }, caf: () => {} });
+  l.push(1); l.push(2); l.push(3);
+  assert.equal(q.length, 1, 'one animation frame requested');
+  q.shift()();
+  assert.deepEqual(seen, [3]); assert.equal(l.dropped, 2);
+  l.push(4); q.shift()(); assert.deepEqual(seen, [3, 4]);
+});
+
+test('method: absent ⇒ hadamard; the method note text', () => {
+  assert.equal(isContTake({ plan: { method: 'cont' } }), true);
+  assert.equal(isContTake({ plan: {} }), false); assert.equal(isContTake(null), false);
+  assert.match(CONT_METHOD_NOTE, /^How this was measured: all speakers played at once/);
+});
