@@ -73,8 +73,8 @@ class Unverified(unittest.TestCase):
             ed.design([], c.params_for("EA0"), c.cal())
         ms = mark(c.measurements("new"), {m["positionId"] for m in c.measurements("new")})
         for m in ms:
-            m["status"] = "invalid"
-        with self.assertRaisesRegex(ValueError, "no-usable-take: every measurement is invalid"):
+            m["status"] = "invalid"; m["channels"] = []
+        with self.assertRaisesRegex(ValueError, "no-usable-take: no measurement carries data"):
             ed.design(ms, c.params_for("EA0"), c.cal())
 
     def test_single_position_still_allowed(self):
@@ -96,20 +96,42 @@ class Unverified(unittest.TestCase):
         r = ed.design(ms, c.params_for("EA0"), c.cal())
         self.assertFalse(any(w.startswith(("few-positions", "positions-recommended")) for w in r["warnings"]))
 
-    def test_invalid_takes_excluded(self):
-        """Only status 'ok' takes enter a design (worker-design check of tonight's flow): invalid/aborted takes are left out
-        with a warning; none left → no-usable-take; predict falls back to the average with note 'take-invalid'."""
+    def test_invalid_take_with_data_is_used_with_a_note(self):
+        """AE audit #28 (owner 2026-12-26): a take that isn't 'ok' but carries data is used at its position, with the
+        warning design-uses-invalid-take naming its errors; predict uses it too, with the note 'take-invalid'."""
         ms = copy.deepcopy(list(c.measurements("new")))
         ms[2]["status"] = "invalid"
+        ms[2]["analysis"] = dict(ms[2].get("analysis") or {}, errors=["chain-changed-since-ladder"])
+        pos = ms[2]["positionId"]
+        r = ed.design(ms, c.params_for("EA0"), c.cal())
+        self.assertIn(pos, r["positions"])
+        self.assertTrue(any(w.startswith(f"design-uses-invalid-take: This design uses 1 take(s)") and
+                            f"{pos}: chain-changed-since-ladder" in w for w in r["warnings"]), r["warnings"])
+        self.assertFalse(any(w.startswith("invalid-takes-excluded") for w in r["warnings"]))
+        base = c.einmessen_result("EA0")
+        for a, b in zip(r["filters"], base["filters"]):                     # the same data → the same design
+            np.testing.assert_array_equal(a["taps"], b["taps"])
+        pr = ed.predict_at(ms, base["params"], base["filters"], c.cal(), pos)
+        self.assertEqual(pr["source"], "position")
+        self.assertEqual([n["code"] for n in pr["notes"]], ["take-invalid"])
+
+    def test_takes_without_data_are_left_out(self):
+        """aborted / refused takes (no channels) are listed as excluded; only none with data at all → no-usable-take;
+        an invalid take at a position that also has an 'ok' take is left out (one take per position)."""
+        ms = copy.deepcopy(list(c.measurements("new")))
+        ms[2]["status"] = "aborted"; ms[2]["channels"] = []
         r = ed.design(ms, c.params_for("EA0"), c.cal())
         self.assertNotIn(ms[2]["positionId"], r["positions"])
-        self.assertTrue(any(w.startswith("invalid-takes-excluded: 1 take(s) with status invalid") for w in r["warnings"]))
+        self.assertTrue(any(w.startswith("invalid-takes-excluded: 1 take(s) with status aborted") for w in r["warnings"]))
+        dup = copy.deepcopy(ms[0]); dup["id"] = "dup"; dup["status"] = "invalid"
+        r = ed.design(ms + [dup], c.params_for("EA0"), c.cal())
+        self.assertEqual(r["positions"].count(ms[0]["positionId"]), 1)
+        self.assertTrue(any("invalid-takes-excluded: 2 take(s)" in w for w in r["warnings"]))
         for m in ms:
-            m["status"] = "aborted"
-        with self.assertRaisesRegex(ValueError, "no-usable-take: every measurement is aborted"):
+            m["status"] = "invalid"; m["channels"] = []
+        with self.assertRaisesRegex(ValueError, "no-usable-take: no measurement carries data"):
             ed.design(ms, c.params_for("EA0"), c.cal())
         base = c.einmessen_result("EA0")
-        ms[0]["status"] = "invalid"
         pr = ed.predict_at(ms, base["params"], base["filters"], c.cal(), ms[0]["positionId"],
                            predicted_average=base["curves"]["predictedAverage"], grid_f=base["grid"]["f"])
         self.assertEqual([n["code"] for n in pr["notes"]], ["take-invalid", "average-no-take"])

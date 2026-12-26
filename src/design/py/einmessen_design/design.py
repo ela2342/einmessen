@@ -101,11 +101,22 @@ def _select(measurements, params):
         ms = list(measurements)
     if not ms:
         raise ValueError("no measurements")
-    invalid = [m for m in ms if m.get("status", "ok") != "ok"]          # only status 'ok' takes are design inputs
-    ms = [m for m in ms if m.get("status", "ok") == "ok"]
-    if invalid and not ms:
-        raise ValueError(f"no-usable-take: every measurement is {'/'.join(sorted({m.get('status') for m in invalid}))} "
-                         f"({', '.join(m['positionId'] for m in invalid)}); re-measure these positions")
+    # owner 2026-12-26 (AE audit #28): a take that isn't 'ok' but carries data (channels) is used, with a note, at a
+    # position that has no 'ok' take; takes without data (aborted, analysis refused) can't be used and are listed
+    ok = [m for m in ms if m.get("status", "ok") == "ok"]
+    ok_pos = {m["positionId"] for m in ok}
+    with_data = [m for m in ms if m.get("status", "ok") != "ok" and _has_data(m) and m["positionId"] not in ok_pos]
+    per_pos = {}
+    for m in with_data:
+        per_pos.setdefault(m["positionId"], []).append(m)
+    used_bad = [v[-1] for v in per_pos.values()]                         # the last one per position (newest)
+    used_ids = {m["id"] for m in ok} | {m["id"] for m in used_bad}
+    invalid = [m for m in ms if m["id"] not in used_ids]
+    ms = [m for m in ms if m["id"] in used_ids]                          # keep the given order (averaging order)
+    if not ms:
+        raise ValueError(f"no-usable-take: no measurement carries data (every one is "
+                         f"{'/'.join(sorted({m.get('status') for m in invalid}))}: "
+                         f"{', '.join(m['positionId'] for m in invalid)}); measure these positions again")
     used_unv, excl_unv = unverified_takes(ms), []                        # unverified takes are used (owner, 2026-12-26)
     srs = {m["sampleRate"] for m in ms}
     if len(srs) != 1:
@@ -119,7 +130,14 @@ def _select(measurements, params):
         if (m.get("cal") or {}).get("applied"):
             raise ValueError(f"measurement {m['id']}: already calibrated; measurements must be raw (D-016)")
     return ms, srs.pop(), used_unv, excl_unv, [{"measurementId": m["id"], "positionId": m["positionId"],
-                                                "status": m.get("status")} for m in invalid]
+                                                "status": m.get("status")} for m in invalid], [
+        {"measurementId": m["id"], "positionId": m["positionId"], "status": m.get("status"),
+         "errors": list((m.get("analysis") or {}).get("errors") or [])} for m in used_bad]
+
+
+def _has_data(m):
+    """a take carries data when it has at least one channel with an impulse response (aborted/refused takes have none)."""
+    return any(isinstance(ch, dict) and ch.get("ir") is not None for ch in (m.get("channels") or []))
 
 
 def _peak_time(ch, t0, sr):
@@ -137,11 +155,10 @@ def _peak_time(ch, t0, sr):
 
 
 def _resolve_cal(params, mic_cal):
-    """Calibration actually applied: params.micCalId selects it; no id → only with allowUncalibrated (D-016)."""
+    """Calibration actually applied: params.micCalId selects it; no id → uncalibrated (owner 2026-12-26, AE audit
+    #30: never a refusal; the design says so in 'design-uncalibrated'). allowUncalibrated is accepted and ignored."""
     cal_id = params.get("micCalId")
     if cal_id is None:
-        if not params.get("allowUncalibrated"):
-            raise ValueError("no mic calibration (micCalId null): refused unless allowUncalibrated is set")
         return None
     if mic_cal is None:
         raise ValueError(f"micCalId {cal_id!r} set, but no calibration data was loaded")
@@ -236,10 +253,17 @@ def analyse(measurements, params, mic_cal=None, cache=None):
     window on the FFT grid (bit-identical to design_fir.fr()). Whether it is used is decided by params.micCalId.
     cache: optional dict kept by the caller for one fixed (measurements, mic_cal) pair; windowed spectra are reused
     across runs whose FFT size, sample rate, IR window and calibration agree."""
-    ms, sr, used_unv, excl_unv, invalid = _select(measurements, params)
+    ms, sr, used_unv, excl_unv, invalid, used_bad = _select(measurements, params)
     plan = topology.resolve(params, ms)
     _check_fixed_options(params)
     cal = _resolve_cal(params, mic_cal)
+    pre_warnings = []
+    if cal is None:                                                     # AE audit #30
+        pre_warnings.append("design-uncalibrated: No mic calibration file is loaded, so this design also corrects the "
+                            "mic's own frequency response, as if it were part of the room. Measurement mics are "
+                            "usually close to flat from about 50 Hz to 10 kHz, so the correction may be a few dB off "
+                            "outside that range. Load the mic's calibration file and design again for a calibrated "
+                            "result.")
     grid = make_grid(params, sr)
     cal_inv = None if cal is None else 10 ** (-spectra.cal_db_on(grid.f, cal) / 20)
     positions = [m["positionId"] for m in ms]
@@ -267,8 +291,11 @@ def analyse(measurements, params, mic_cal=None, cache=None):
     bass = (params.get("weighting") or {}).get("bass") or {}
     if bass.get("enabled"):
         cl = [p for p in positions if float(bass.get("positions", {}).get(p, 0.0)) > 0]
-        if len(cl) < 3 or "MLP" not in cl:
-            raise ValueError(f"weighting.bass: needs ≥ 3 cluster positions including MLP, got {cl} (design-spec F-11)")
+        if len(cl) < 3 or "MLP" not in cl:                              # AE audit #33: fall back, never refuse
+            pre_warnings.append(f"bass-weighting-off: The bass weighting needs at least 3 positions around the main "
+                                f"listening position (MLP) including the MLP itself, but this design has "
+                                f"{', '.join(cl) or 'none'}. The bass is averaged over all positions equally instead.")
+            params = dict(params, weighting=dict(params.get("weighting") or {}, bass=dict(bass, enabled=False)))
     avg = Averager(positions, params.get("weighting"), grid.f)
     widths = width_oct(grid.fl, params["smoothing"])
     def smoothed_power(d, width):
@@ -315,9 +342,19 @@ def analyse(measurements, params, mic_cal=None, cache=None):
                 b = lb if name == "level" else cb
                 if b[0] < valid_from[d]:
                     nb = (valid_from[d], b[1])
-                    if nb[0] >= nb[1]:
-                        raise ValueError(f"band-empty-stimulus-hp: driver {d} {name} band {b[0]:.0f}–{b[1]:.0f} Hz lies "
-                                         f"below its valid band (from {valid_from[d]:.0f} Hz, E-03b)")
+                    if nb[0] >= nb[1]:                                   # AE audit #31: skip, never refuse
+                        what = ("no room correction for it" if name == "correction" else
+                                "its level is not matched to the others (it keeps the level of its group)")
+                        band_warnings.append(f"band-empty-stimulus-hp: driver {d} {name} band "
+                                             f"{b[0]:.0f}–{b[1]:.0f} Hz lies entirely below what the measurement could "
+                                             f"hear (from {valid_from[d]:.0f} Hz, the test signal's protection "
+                                             f"high-pass, E-03b), so {what}. Lower the protection high-pass to "
+                                             "measure that range.")
+                        if name == "level":
+                            lb = None
+                        else:
+                            cb = None
+                        continue
                     band_warnings.append(f"band-clipped-stimulus-hp: driver {d} {name} band starts at "
                                          f"{nb[0]:.0f} Hz instead of {b[0]:.0f} Hz (stimulus protection HP, E-03b)")
                     if name == "level":
@@ -325,29 +362,47 @@ def analyse(measurements, params, mic_cal=None, cache=None):
                     else:
                         cb = nb
         bands[d] = {"level": lb, "correction": cb}
-        band_info[d].update(correctionHz=[float(cb[0]), float(cb[1])], levelHz=[float(lb[0]), float(lb[1])])
+        band_info[d].update(correctionHz=None if cb is None else [float(cb[0]), float(cb[1])],
+                            levelHz=None if lb is None else [float(lb[0]), float(lb[1])])
     levels, dips, dip_mask, use_mask = {}, {}, {}, {}
+    no_level = set()
     for d in drivers:
+        if bands[d]["level"] is None:                                      # AE audit #31: set from its group below
+            no_level.add(d)
+            dips[d], dip_mask[d], use_mask[d] = [], np.zeros(len(grid.fl), bool), np.zeros(len(grid.fl), bool)
+            continue
         excl = None if snr[d] is None else snr[d] < lowsnr.HOLD_DB
         levels[d], dips[d], dip_mask[d], use_mask[d] = target.channel_level(M[d], S, grid.fl, grid.ppo,
                                                                             bands[d]["level"], lvp, excl)
     comps = []
     excl_target = set(lvp.get("excludeFromTarget") or [])                    # F-82 exclude option (level-outlier)
     for comp in plan.components:
-        counted = [d for d in comp["drivers"] if d not in excl_target]
-        if not counted:
+        counted = [d for d in comp["drivers"] if d not in excl_target and d not in no_level]
+        if not counted and any(d not in no_level for d in comp["drivers"]):
             raise ValueError(f"level.excludeFromTarget excludes every driver of component {comp['id']} "
                              f"({', '.join(comp['drivers'])}); at least one must set the target level")
-        L0c = min(levels[d] for d in counted)                               # F-82: one target per component
+        if counted:
+            L0c = min(levels[d] for d in counted)                           # F-82: one target per component
+        else:                                                               # no driver has a level band (#31)
+            known = [lv for lv in levels.values()]
+            L0c = min(known) if known else 0.0
+            band_warnings.append(f"level-unmatched: no driver of {comp['id']} has a level band the measurement could "
+                                 "hear, so its level is taken from the other outputs (or left as measured).")
+        for d in comp["drivers"]:
+            if d in no_level:
+                levels[d] = L0c
         comps.append({**comp, "L0": L0c, "T": L0c + S})
 
     comp_of = {d: c for c in comps for d in c["drivers"]}
-    C = {d: correction.cut_only(comp_of[d]["T"], M[d], grid.fl, bands[d]["correction"], cp["boxcarPoints"])
+    C = {d: (np.ones(len(grid.fl)) if bands[d]["correction"] is None else       # #31: no correction band → flat
+             correction.cut_only(comp_of[d]["T"], M[d], grid.fl, bands[d]["correction"], cp["boxcarPoints"]))
          for d in drivers}
     # F-89b (2/3): hold the correction flat where the take can't hear (SNR_β < 10 dB), warn where it's < 20 dB
     snr_info = {}
     for d in drivers:
         if snr[d] is None:
+            continue
+        if bands[d]["correction"] is None:
             continue
         C[d] = C[d] * lowsnr.hold_gain(snr[d], grid.fl)
         lo, hi = bands[d]["correction"]
@@ -390,10 +445,10 @@ def analyse(measurements, params, mic_cal=None, cache=None):
                                    anchors="explicit" if "fitLoHz" in pc else "derived")
         R_self[c["id"]] = rolloff.rolloff_model(M[lowest], c["T"], grid, pcx)
     first = comps[0]
-    return dict(usedUnverified=used_unv, excludedUnverified=excl_unv, invalidTakes=invalid, grid=grid, measurements=ms, positions=positions, plan=plan, drivers=drivers, X=X, M=M, S=S,
+    return dict(usedUnverified=used_unv, excludedUnverified=excl_unv, invalidTakes=invalid, usedInvalid=used_bad, grid=grid, measurements=ms, positions=positions, plan=plan, drivers=drivers, X=X, M=M, S=S,
                 comps=comps, comp_of=comp_of, lowDriver=low_driver, T=first["T"], L0=first["L0"], levels=levels, dips=dips,
                 dipMask=dip_mask, levelMask=use_mask, C=C, R_self=R_self[first["id"]], R_by_comp=R_self,
-                snrInfo=snr_info, bands=bands, bandInfo=band_info, validFrom=valid_from, bandWarnings=band_warnings, tPeak=t_peak, averager=avg, widths=widths, cal=cal)
+                snrInfo=snr_info, bands=bands, bandInfo=band_info, validFrom=valid_from, bandWarnings=pre_warnings + band_warnings, tPeak=t_peak, averager=avg, widths=widths, cal=cal)
 
 
 def rolloff_model(measurements, params, mic_cal=None, shelf_db=5.0, cache=None):
@@ -549,11 +604,18 @@ def design(measurements, params, mic_cal=None, internal=False, cache=None, diagn
         warnings.append(f"design-input-overridden: {len(takes)} take(s) used by this design were taken or accepted under "
                         f"an operator override ({', '.join(pos)}; {', '.join(rules)}). Their data may be wrong; "
                         "re-measure without the override for a result you can rely on (D-064).")
+    if a["usedInvalid"]:                                                # AE audit #28 (owner 2026-12-26)
+        u = a["usedInvalid"]
+        why = "; ".join(f"{x['positionId']}: {', '.join(x['errors']) or x['status']}" for x in u)
+        warnings.append(f"design-uses-invalid-take: This design uses {len(u)} take(s) the measurement marked as not ok "
+                        f"({why}). Their data is used as measured; the result at those positions may be off. Measure "
+                        "them again for a result you can rely on.")
     if a["invalidTakes"]:
         e = a["invalidTakes"]
         warnings.append(f"invalid-takes-excluded: {len(e)} take(s) with status "
                         f"{'/'.join(sorted({x['status'] for x in e}))} were left out "
-                        f"({', '.join(x['positionId'] for x in e)}); only valid takes enter a design")
+                        f"({', '.join(x['positionId'] for x in e)}): they carry no data, or their position has a "
+                        "valid take")
     for d in drivers:                                                   # F-81b: test-signal protection ≠ music protection
         php = plan.by_id[d].get("protectionHpHz")
         lo = plan.edge(d, "low")
@@ -675,10 +737,12 @@ def design(measurements, params, mic_cal=None, internal=False, cache=None, diagn
                 continue
             if vf > al_d["bandHz"][0]:
                 width = np.log2(al_d["bandHz"][1] / vf) if vf < al_d["bandHz"][1] else 0.0
-                if width < 0.5:
-                    raise ValueError(f"alignment-band-empty: {d} at {fc} Hz: only {width:.2f} oct of the alignment band "
-                                     f"lie above the valid band (from {vf:.0f} Hz, E-03b); lower the stimulus protection "
-                                     f"HP or set alignment.manual[{d!r}] (F-89)")
+                if width < 0.5:                                         # AE audit #32: skip the pair, never refuse
+                    warnings.append(f"alignment-band-empty: {d} at {fc} Hz: not time-aligned (delay 0, polarity +): "
+                                    f"only {width:.2f} oct of its alignment band lie above what the measurement could "
+                                    f"hear (from {vf:.0f} Hz, the test signal's protection high-pass, E-03b). Lower "
+                                    f"the protection high-pass, or set the delay and polarity by hand (F-89).")
+                    continue
                 if width < 1.0:
                     warnings.append(f"alignment-band-narrow: {d} at {fc} Hz: alignment over {vf:.0f}–"
                                     f"{al_d['bandHz'][1]:.0f} Hz only ({width:.2f} oct; stimulus protection HP)")
@@ -767,8 +831,11 @@ def design(measurements, params, mic_cal=None, internal=False, cache=None, diagn
             Hw[r] = Hw[r] * g
         g32 = {r: fir.max_gain_padded(_f32(y), grid.sr, gb) for r, y in taps.items()}
         # F-42: a trim ≥ −0.5 dB is silent (the value is in checks.cutOnlyTrimDb); only larger trims are reported
-        if trim_db < -3.0:
-            warnings.append("cut-only-trim-excessive: trim below −3 dB is a design defect; export blocked (F-42)")
+        if trim_db < -3.0:                                                  # AE audit #36: a warning, export allowed
+            warnings.append(f"cut-only-trim-excessive: all channels are turned down by {trim_db:+.2f} dB (the filters "
+                            f"would otherwise boost by up to {worst:+.2f} dB somewhere). The filters still only cut and "
+                            "can be exported; you lose that much loudness. Usually fir.preS is too short for the phase "
+                            "correction (F-42).")
         elif trim_db < -0.5:
             warnings.append(f"cut-only-trim-large: all channels trimmed by {trim_db:+.2f} dB (max gain was "
                             f"{worst:+.2f} dB); usually fir.preS too short for the phase correction (F-42)")
@@ -794,8 +861,7 @@ def design(measurements, params, mic_cal=None, internal=False, cache=None, diagn
             f"{r} {chk['firErrorDb'][r]:.2f} dB/{chk['firErrorDeg'][r]:.1f}°" for r in chk["firErrorDb"])
             + f" (> {FIR_TRUNC_DB} dB or > {FIR_TRUNC_DEG}°; fir.preS/postS too short, F-45)")
     chk["cutOnlyPass"] = bool(all(v <= 0.0 for v in chk["maxGainDb"].values())
-                              and all(v <= 0.0 for v in chk["maxGainDbFloat32"].values())
-                              and trim_db >= -3.0)
+                              and all(v <= 0.0 for v in chk["maxGainDbFloat32"].values()))   # #36: trim no longer counts
     if not chk["cutOnlyPass"]:
         warnings.append("cut-only-violated: export must be blocked (D-002)")
 
@@ -866,7 +932,9 @@ def design(measurements, params, mic_cal=None, internal=False, cache=None, diagn
             warnings.append(f"exclude-unknown-driver: level.excludeFromTarget names {', '.join(unknown)}, "
                             "which is not a driver of this design")
     result = {
-        "schemaVersion": 1, "designVersion": DESIGN_VERSION, "params": params,
+        # AE audit #30: an uncalibrated design records that it was made uncalibrated (the contract's micCal null rule)
+        "schemaVersion": 1, "designVersion": DESIGN_VERSION,
+        "params": params if cal is not None else dict(params, allowUncalibrated=True),
         "createdAt": None, "runtimeMs": None,
         "positions": list(a["positions"]),
         "unverifiedTakes": {"used": a["usedUnverified"], "excluded": a["excludedUnverified"]},   # F-120 (D-047)

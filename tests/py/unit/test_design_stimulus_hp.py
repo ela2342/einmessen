@@ -60,12 +60,16 @@ class StimulusHp(unittest.TestCase):
         self.assertTrue(r["checks"]["cutOnlyPass"])
 
     def test_alignment_narrow_empty_manual(self):
-        """F-89: 1/2–1 oct → warning; < 1/2 oct → error alignment-band-empty, unless alignment.manual[driver]."""
+        """F-89: 1/2–1 oct → warning; < 1/2 oct → warning alignment-band-empty and that pair is not aligned (delay 0,
+        polarity +; AE audit #32), unless alignment.manual[driver]."""
         need()
         r = self.run_hp(400)                                                 # valid from 267 Hz: 0.58 oct up to 400
         self.assertTrue(any(w.startswith("alignment-band-narrow") for w in r["warnings"]), r["warnings"])
-        with self.assertRaisesRegex(ValueError, "alignment-band-empty"):
-            self.run_hp(500)                                                 # valid from 333 Hz: 0.26 oct
+        r = self.run_hp(500)                                                 # valid from 333 Hz: 0.26 oct
+        self.assertTrue(any(w.startswith("alignment-band-empty: Sub at") and "not time-aligned" in w
+                            for w in r["warnings"]), r["warnings"])
+        self.assertFalse(any(q["driver"] == "Sub" for q in (r["alignment"] or {}).get("pairs", [])))
+        self.assertTrue(r["checks"]["cutOnlyPass"])
         p = c.params_for("EA0")
         p["alignment"]["manual"] = {"Sub": {"delaySamples": -50, "polarity": 1}}
         r = ed.design(v2(c.measurements("new"), {0: 500, 1: 500}), p, c.cal())
@@ -89,10 +93,14 @@ class StimulusHp(unittest.TestCase):
         self.assertTrue(any(w.startswith("alignment-low-snr") for w in r["warnings"]), r["warnings"])
         self.assertFalse(any(w.startswith("alignment-low-snr") for w in c.einmessen_result("EA0")["warnings"]))
 
-    def test_band_empty_refused(self):
+    def test_band_empty_is_skipped_with_a_warning(self):
+        """AE audit #31: a band entirely below the valid band is skipped for that driver (warning), never refused."""
         need()
-        with self.assertRaisesRegex(ValueError, "band-empty-stimulus-hp"):
-            self.run_hp(16000)                                               # valid from 10.7 kHz > level band top 10 kHz
+        r = self.run_hp(16000)                                               # valid from 10.7 kHz > level band top 10 kHz
+        ws = [w for w in r["warnings"] if w.startswith("band-empty-stimulus-hp:")]
+        self.assertTrue(ws, r["warnings"])
+        self.assertTrue(all("lies entirely below what the measurement could hear" in w for w in ws), ws)
+        self.assertTrue(r["checks"]["cutOnlyPass"])
 
     def test_derived_f6_not_below_valid(self):
         need()
@@ -114,6 +122,29 @@ class StimulusHp(unittest.TestCase):
             sh = [e for e in v["excluded"] if e["reason"].startswith("stimulus-hp")]
             self.assertTrue(sh)
             self.assertTrue(all(e["hiHz"] < 200 for e in sh), sh)
+
+
+class NotesNotRefusals(unittest.TestCase):
+    """AE audit #30–#33 (owner 2026-12-26, a warning never blocks the next step): the designs that used to be refused
+    are complete results that pass the DesignResult contract (as the SPA decodes them), and cut-only holds."""
+
+    def test_results_pass_the_contract(self):
+        need()
+        import test_design_prediction_mask as pm
+        cases = {"band-empty (#31)": StimulusHp.run_hp(None, 16000), "alignment-band-empty (#32)": StimulusHp.run_hp(None, 500)}
+        p = c.params_for("EA"); p["weighting"]["bass"].update(enabled=True, positions={"MLP": 1, "P5": 1})
+        cases["bass-weighting-off (#33)"] = ed.design(list(c.measurements("new")), p, c.cal())
+        cases["design-uncalibrated (#30)"] = ed.design(list(c.measurements("new")), c.reference_preset("dj"), c.cal())
+        for name, r in cases.items():
+            if r.get("micCal") and r["micCal"].get("sha256") is None:       # the test cal fixture carries no hash
+                r = dict(r, micCal=dict(r["micCal"], sha256="0" * 64))
+            v = pm.node_validate(r, "validateDesignResult")
+            # a design without any aligned pair has alignment null, like the D-065 full-range design; the contract
+            # wants an object there (open, reported to worker-engine/team-lead 2026-12-26). Nothing else may fail.
+            known = ["alignment: expected an object"] if r["alignment"] is None else []
+            self.assertEqual(v["errors"], known, name)
+            self.assertTrue(r["checks"]["cutOnlyPass"], name)
+            self.assertTrue(all(v <= 0.0 for v in r["checks"]["maxGainDb"].values()), name)
 
 
 if __name__ == "__main__":
