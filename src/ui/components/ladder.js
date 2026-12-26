@@ -137,7 +137,7 @@ export function LadderBlock({ compact = false } = {}) {
     </div>`; })() : null}
     ${lad.phase === 'running' && lad.micCheck && !(lad.result && (lad.result.warnings.includes('mic-implausibly-quiet') || lad.result.warnings.includes('mic-reads-low'))) ? html`<div class="small warn-text" role="status" data-testid="ladder-mic-check">${ladderWarningText('mic-implausibly-quiet', [], { ...lad.micCheck, micLabel: micName })}</div>` : null}
     ${lad.phase === 'running' && lad.chainWait ? html`<div class="small warn-text" role="status" data-testid="ladder-chain-wait">Waiting in silence for the test rig's chain check before ${lad.chainWait.driver} (output ${lad.chainWait.outs.map((o) => o + 1).join(', ')}, up to ${num(lad.chainWait.levelDbfs, 1)} dBFS). Nothing plays. You can also check it yourself.</div>` : null}
-    ${ended && lad.levels && (lad.levels.text || lad.levels.block) ? html`<div class=${`small ladder-levels${lad.levels.block ? ' warn-text' : ''}`} data-testid="ladder-levels" role="status">${lad.levels.block || lad.levels.text}
+    ${ended && lad.levels && lad.levels.text ? html`<div class="small ladder-levels" data-testid="ladder-levels" role="status">${lad.levels.text}
       ${(lad.levels.notes || []).map((n) => html`<div class="dim">${n}</div>`)}</div>` : null}
     ${ended && lad.result && Object.keys(lad.result.channels || {}).length ? html`<ul class="ladder-results small" data-testid="ladder-results" aria-label="Level ladder result per driver">
       ${chans.filter((c) => lad.result.channels[c.out]).map((c) => {

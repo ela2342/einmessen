@@ -14,6 +14,10 @@ const sig = (x) => {
 const rnd = (x) => Number(Number(x).toPrecision(2));
 const hz = (x) => (Number.isFinite(Number(x)) ? freq(Number(Number(x).toPrecision(3))) : '—');
 const pick = (re, s, i = 1) => { const m = re.exec(s); return m ? m[i] : null; };
+/** ux-spec v1.194 §5.4: the line under the design heading without a mic cal. */
+export const DESIGNED_UNCALIBRATED_TEXT = "ⓘ Designed without a mic calibration file: the curves include the mic's own response (for measurement mics usually small, mostly at the highest and lowest frequencies). Load the mic's cal file in Setup to correct for it.";
+/** ux-spec v1.193: the design note and the variant card's tooltip when no mic cal is loaded. */
+export const UNCALIBRATED_TEXT = 'No mic calibration loaded: the curves include the mic\'s own response (for measurement mics usually small, mostly at the highest and lowest frequencies). Load the mic\'s calibration file for a more accurate result.';
 
 /** code → { sev, text(p, ctx), action? } ; p = parsed params, ctx = { nameOf(driverId), fs } */
 const T = {
@@ -95,10 +99,10 @@ const T = {
     parse: (s) => ({ d: pick(/driver (\S+) /, s), f: pick(/starts at ([\d.]+) Hz/, s) }),
     text: (p, c) => `Correction for ${c.nameOf(p.d)} starts at ${hz(p.f)}: below that the measurement had no usable signal (stimulus limit).`,
   },
-  'band-empty-stimulus-hp': {
-    sev: 'error',
+  'band-empty-stimulus-hp': {   // ux-spec v1.192: a warning, the export isn't blocked
+    sev: 'warning',
     parse: (s) => ({ d: pick(/driver (\S+) /, s), lo: pick(/band ([\d.]+)–/, s), hi: pick(/–([\d.]+) Hz lies/, s) }),
-    text: (p, c) => `No correction for ${c.nameOf(p.d)}: its band ${p.lo && p.hi ? freqRange(Number(p.lo), Number(p.hi)) : '—'} lies below the valid measured range (stimulus limit). Check the stimulus limit and the crossover.`,
+    text: (p, c) => `No correction for ${c.nameOf(p.d)}: its band ${p.lo && p.hi ? freqRange(Number(p.lo), Number(p.hi)) : '—'} lies below the valid measured range (stimulus limit), so it plays uncorrected there (and doesn't count toward the common level if its level band is affected). Check the stimulus limit and the crossover.`,
     action: { label: (p, c) => `Open ${c.nameOf(p.d)} in Setup`, kind: 'setup-driver' },
   },
   'cut-only-trim': {
@@ -111,9 +115,46 @@ const T = {
     text: (p, c) => `The cut-only trim is unusually large (${c.trimDb !== undefined ? sig(Math.abs(c.trimDb)) : '—'} dB). Usually the latency (pre-delay) is too short for the phase correction: increase it, or turn the phase correction off.`,
     action: { label: 'Open Filter settings', kind: 'filter-settings' },
   },
-  'cut-only-trim-excessive': {
-    sev: 'error',
-    text: () => 'Internal error: the filters needed more than 3 dB of trim to stay cut-only. Export is blocked. This is a bug, not a setting; please keep the session file.',
+  'cut-only-trim-excessive': {   // ux-spec v1.193: a warning; the export is fine (every filter is still cut-only)
+    sev: 'warning', parse: (s) => ({ trim: pick(/cut-only-trim-excessive:\D*?([\d.]+)\s*dB/, s) }),
+    text: (p, c) => { const t = p.trim !== null && p.trim !== undefined ? num(Math.abs(Number(p.trim)), 1) : Number.isFinite(c.trimDb) ? num(Math.abs(c.trimDb), 1) : '—'; return `The filters needed ${t} dB of trim to stay cut-only, more than 3 dB, which is unusual. Everything plays ${t} dB quieter as a result. The export is fine, because every filter is still cut-only; a longer latency (pre-delay) or turning the phase correction off usually makes the trim smaller.`; },
+  },
+  'alignment-skipped': {   // ux-spec v1.192 (replaces alignment-band-empty once design.py emits it)
+    sev: 'warning',
+    parse: (s) => ({ d: pick(/alignment-skipped: (\S+) at/, s), fc: pick(/ at ([\d.]+) Hz/, s), reason: pick(/ Hz:\s*([^;.]+)/, s) }),
+    text: (p, c) => `${c.nameOf(p.d)} at ${hz(p.fc)} isn't aligned automatically (${p.reason || 'too little valid band near the crossover'}), so it plays with no extra delay and normal polarity. Set delay and polarity manually if you want them.`,
+    action: { label: 'Set alignment manually', kind: 'manual-alignment' },
+  },
+  'invalid-take-used': {   // ux-spec v1.192: an old-rule invalid take is used (those checks are notes now)
+    sev: 'warning', parse: (s) => ({ pos: pick(/invalid-take-used:\s*([^(:;]+?)\s*[(:]/, s), codes: pick(/\(([^)]*)\)/, s) }),
+    text: (p) => `${p.pos || 'A position'}: a take marked invalid by an older einmessen rule${p.codes ? ` (${p.codes})` : ''} is used, because those checks are notes now. Look at its curves in Analyze.`,
+    action: { label: 'Open Analyze', kind: 'analyze' },
+  },
+  'invalid-takes-excluded': {   // ux-spec v1.192: takes without any recorded curves are skipped
+    sev: 'info', parse: (s) => ({ n: pick(/invalid-takes-excluded:\s*(\d+)/, s), pos: pick(/left out \(([^)]*)\)/, s) || pick(/skipped \(([^)]*)\)/, s) }),
+    text: (p) => `${p.pos || 'Some positions'}: ${p.n === '1' ? 'a take' : 'takes'} without any recorded curves ${p.n === '1' ? 'is' : 'are'} skipped; there's nothing in them to use.`,
+    action: { label: 'Go to Measure', kind: 'measure' },
+  },
+  uncalibrated: {   // ux-spec v1.193/v1.199 (#30: no confirmation); reason tags per design.py (design-notes 7007648)
+    sev: 'warning',
+    parse: (s) => ({ why: pick(/uncalibrated:\s*(cal-not-loaded|cal-mismatch):/, s), id: pick(/uncalibrated:\s*cal-(?:not-loaded|mismatch):\s*([^:\s]+)\s*:/, s), id2: pick(/this design asks for ([^)\s]+)\)/, s) }),
+    text: (p, c) => {
+      const nm = (id) => (id && c.calName ? c.calName(id) : null) || id || 'the calibration';
+      const mid = "the curves include the mic's own response (for measurement mics usually small, mostly at the highest and lowest frequencies). Load the right mic's calibration file in Setup.";
+      if (p.why === 'cal-not-loaded') return `The calibration file ${nm(p.id)} that these measurements used isn't loaded, so the design runs without it: ${mid}`;
+      if (p.why === 'cal-mismatch') return `The loaded calibration ${nm(p.id)} belongs to another mic than these measurements (they used ${nm(p.id2)}), so the design runs without it: ${mid}`;
+      return UNCALIBRATED_TEXT;
+    },
+    action: { label: 'Load calibration', kind: 'load-cal' },
+  },
+  'level-unmatched': {   // ux-spec v1.198; design.py: "level-unmatched: c<k> (<driver ids>): …" (design-notes 6fe9708)
+    sev: 'warning', parse: (s) => ({ drivers: (pick(/level-unmatched:\s*\S+\s*\(([^)]*)\)/, s) || '').split(',').map((x) => x.trim()).filter(Boolean) }),
+    text: (p, c) => `${p.drivers.length ? [...new Set(p.drivers.map((d) => c.nameOf(d)))].join(' + ') : 'A speaker'}: none of its drivers could be heard in its level band (all of them lie below their protection high-pass), so its level is set from the quietest of the other speakers (or left at 0 dB if there are none), not from its own measurement. Check the protection high-pass and the crossover in Speakers & routing.`,
+    action: { label: 'Open Setup → Speakers', kind: 'setup-speakers' },
+  },
+  'bass-weighting-skipped': {   // ux-spec v1.192
+    sev: 'warning', text: () => 'Bass from head cluster is on, but there are fewer than 3 cluster positions including the main listening position, so the bass uses the plain average of all positions.',
+    action: { label: 'Go to Measure', kind: 'measure' },
   },
   'cut-only-violated': {
     sev: 'error',
