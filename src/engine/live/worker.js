@@ -29,7 +29,7 @@ self.onmessage = ({ data: m }) => {
       for (const [id, o] of subs) if (!isProg(o)) core.subscribe(id, o);
       core.setMicCal(micCal, input); core.link(prog);
       port = m.port;
-      micQ = new ChunkQueue({ fs: m.fs, process: (d) => core?.push(d.frame, d.data), hold: () => !!core?.ambientJobs?.size, onDrop: onDrop('mic') });
+      micQ = new ChunkQueue({ fs: m.fs, process: (d, o) => core?.push(d.frame, d.data, o), hold: () => !!core?.ambientJobs?.size, onDrop: onDrop('mic') });
       port.onmessage = ({ data }) => { if (data?.type === 'chunk') micQ.push(data); };
       port.start?.();
     } else if (m.op === 'stop') { port?.close?.(); port = null; core = null; micQ?.clear(); micQ = null; }

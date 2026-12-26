@@ -165,13 +165,16 @@ export class LiveCore {
     for (const s of this.subs.values()) if (s.programme) s.inst.setMicCal(this.micCal);   // US-024 programme-input TF (display + quality in the cal'd domain)
   }
 
-  /** Feed one chunk { frame, data }. Gaps (missed chunks, worker behind) are counted, never filled. */
-  push(frame, data) {
+  /**
+   * Feed one chunk { frame, data }. Gaps (missed chunks, worker behind) are counted, never filled. opts.behind (the worker's
+   * queue holds more audio): the 'cont' layer stores the samples and skips its due hops (v1.141 E-103: newest window only).
+   */
+  push(frame, data, { behind = false } = {}) {
     if (this.nextFrame !== null && frame !== this.nextFrame) {
       if (frame > this.nextFrame) this.dropped += frame - this.nextFrame;
       else return;                                                      // overlap/old chunk: ignore
     }
-    for (const s of this.subs.values()) if (s.layer === 'tf' || s.layer === 'cont') (s.programme ? s.inst.pushMic(frame, data) : s.inst.push(frame, data));   // own ring, own gap handling
+    for (const s of this.subs.values()) if (s.layer === 'tf' || s.layer === 'cont') (s.programme ? s.inst.pushMic(frame, data) : s.layer === 'cont' ? s.inst.push(frame, data, { behind }) : s.inst.push(frame, data));   // own ring, own gap handling
     this.nextFrame = frame + data.length;
     const R = this.ring, N = R.length;
     for (let i = 0; i < data.length; i++) { R[this.head] = data[i]; this.head = (this.head + 1) % N; }
