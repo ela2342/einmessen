@@ -106,6 +106,9 @@ export class ContEstimator {
    * queued; the next push that isn't behind analyses its newest windows. So the live view never lags behind the sound.
    */
   push(frame, data, { behind = false } = {}) {
+    // BUG-137 (a live view that subscribes after the take started): nothing before the first sample received exists in the
+    // ring, so no window may reach back before it (it would read zeros and corrupt the lag reference)
+    if (this.newest === null) this.gapEnd = Math.max(this.gapEnd, frame);
     if (this.newest !== null && frame !== this.newest) { if (frame < this.newest) return; this.gap(this.newest, frame); }
     const R = this.R;
     for (let i = 0; i < data.length; i++) this.ring[(frame + i) % R] = data[i];
