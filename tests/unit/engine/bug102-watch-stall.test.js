@@ -9,7 +9,7 @@ import { runMeasurement } from '../../../src/engine/measure.js';
 import { createEngineClient } from '../../../src/engine/client.js';
 import { withLadder, confirmedPlan } from './_ladder.js';
 
-test("E-70e v1.114: the position watch's stream goes silent during the ramp → 'checks-stalled' within ≈ 1 s, latched, the run aborted", async () => {
+test("E-70e v1.114: the position watch's stream goes silent before its check is done → 'checks-stalled' within ≈ 1 s, latched, the run aborted", async () => {
   const chans = [{ out: 0, role: 'L' }, { out: 1, role: 'R' }];
   const adapter = createSimAdapter({ room: 'default', speed: 2 });
   const errs = []; const orig = console.error; console.error = (...x) => errs.push(x.map(String).join(' '));
@@ -23,7 +23,7 @@ test("E-70e v1.114: the position watch's stream goes silent during the ramp → 
     adapter.capture = (startFrame, nFrames, port) => {                    // the run registers its recording, then the watch's stream
       if (++calls !== 2) return capture(startFrame, nFrames, port);
       const mc = new MessageChannel(); relays.push(mc.port1, mc.port2); let k = 0;
-      mc.port1.onmessage = ({ data }) => { if (k++ < 60) port.postMessage(data); };   // ≈ 5 s of the ramp, then silence
+      mc.port1.onmessage = ({ data }) => { if (k++ < 36) port.postMessage(data); };   // ≈ 3 s (owner: no measurement ramp; before the position check is done), then silence
       mc.port1.start?.();
       return capture(startFrame, nFrames, mc.port2);
     };
@@ -54,7 +54,7 @@ test("BUG-114: with the UI's options (interim passes on, progress events) a stal
     adapter.capture = (startFrame, nFrames, port) => {
       if (++calls !== 2) return capture(startFrame, nFrames, port);
       const mc = new MessageChannel(); relays.push(mc.port1, mc.port2); let k = 0;
-      mc.port1.onmessage = ({ data }) => { if (k++ < 60) port.postMessage(data); };
+      mc.port1.onmessage = ({ data }) => { if (k++ < 36) port.postMessage(data); };   // ≈ 3 s: before the position check is done (no measurement ramp)
       mc.port1.start?.();
       return capture(startFrame, nFrames, mc.port2);
     };

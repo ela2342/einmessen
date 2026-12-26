@@ -80,7 +80,7 @@ export function startPositionWatch({ adapter, refs, program, playback, startFram
       const a = bEnd - s.CW, pr = bandPresence(x.subarray(a, bEnd), a, s.refAt, fs, { in: ref.bandHz }).in;
       if (pr.present && pr.peakDb >= ref.zSlope) { s.run++; s.delay = pr.lagFrames; } else s.run = 0;
       if (!s.present && s.run >= PRESENCE_CONSECUTIVE) s.present = true;
-      const atLevel = a - s.delay >= P;                                 // the whole window heard at the run level
+      const atLevel = a - s.delay >= Math.max(P, L);                    // the whole window heard at the run level (owner: no preamble after a confirmed ladder → clear of the start's fade and arrival by one period)
       const expected = ref.coherentDbfs + (levelAt(o, Math.round((a + bEnd) / 2) - s.delay) - ref.confirmedDbfs);
       const dev = pr.present ? pr.levelDbfs - expected : null;
       onEvent({ out: Number(o), phase: atLevel ? 'level' : 'ramp', present: s.present, zDb: pr.peakDb, coherentDbfs: pr.present ? pr.levelDbfs : null, expectedDbfs: expected, deltaDb: dev });
