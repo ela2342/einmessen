@@ -542,8 +542,9 @@ Nothing new is required of a Hadamard measurement.
   `ambientDbfs`, `peakDbfs`, `stimulus.perChannel`, `engineVersion`, `warnings`, `errors`. **New optional block**
   `analysis.cont = { periods: P, slotSamples: Δ, hopSamples, tailDbByOut: { [out]: dB }, lagReliableFraction,
   slipsRepaired }` (display only, E-101/E-104).
-- **Codes:** warning `'clock-slip-repaired'` (E-104 info); verification reason `'lag-unreliable'` (E-104, next to
-  `'slip-detection-unreliable'`); the D-047 verified/unverified handling is unchanged.
+- **Codes:** `'lag-unreliable'`, `'slip-detection-unreliable'` and `'clock-slip-repaired'` are **warnings (notes) only**
+  (engine-spec v1.139): they never make a take unverified and add no verification reason; a warning never blocks the next
+  step.
 - **`recording` / `capture` / `timeRefS` / takes:** unchanged conventions (raw original capture, index 0 = r = −preroll; US-011
   may drop it). A long take is a large recording; nothing new limits it.
 - **Consumers:** design, analyse, export and the store read the fields above and need no change; the Measure view shows
