@@ -200,7 +200,7 @@ export class ContEstimator {
       const need = this.startFrame + this.F + Dmax + this.L;
       if (t < need) { this.nextT = Math.max(this.nextT, need); return; }
     }
-    if (this.n === 0) { this.firstT = t; this.accumulate(Hr, Hi, 0); return; }
+    if (this.n === 0) { this.firstT = t; this.lagRefT ??= t + this.L / 2; this.accumulate(Hr, Hi, 0); return; }   // lagRefT: where the lag model is 0 (BUG-137)
     const tc = t + this.L / 2, before = this.model.a + this.model.b * tc, r = this.residualLag(Hr, Hi);
     if (!(this.lastRho >= CONT_LAG_MIN_RHO)) { this.lagLog.push({ tc, rho: this.lastRho, used: false }); this.accumulate(Hr, Hi, 0); return; }
     const old = this.lags.filter((q) => q[0] <= tc - this.L);
@@ -309,8 +309,18 @@ export class ContEstimator {
       const tailDb = this.n && best > 0 ? 10 * Math.log10(Math.max(e / n50, 1e-300) / (best * best)) : null;
       return { out: o.out, slot: o.slot, re: p.re, im: p.im, P: p.P, ir: h, peakIdx: i0, peakSamples: t, tailDb, validFromHz: o.validFromHz, k0: o.k0, k1: o.k1,
                polarity: this.n && best > 0 ? Math.sign(h[i0]) : null,
-               delayMs: t === null ? null : (this.dShift + t) / fs * 1000 };
+               // BUG-137 (AE: live delayMs 0.375 ms above the stored tPeakS): the live windows are aligned to the clock of the
+               // first analysed window (the lag model is 0 there), so the drift up to it sits in the IR. Referred to the take's
+               // own r = 0 (startFrame, E-27's origin for the stored take) by the model's lag between the two: same axis as tPeakS
+               delayMs: t === null ? null : (this.dShift + t + this.lagAtStart()) / fs * 1000 };
     });
+  }
+
+  /** BUG-137: the drift-model lag at the take's start relative to the lag reference (the first window): b·(startFrame − τ₀). */
+  lagAtStart() {
+    if (this.lagRefT === undefined || !(this.lags.length >= 3 || this.warm)) return 0;
+    const { a, b } = this.model;
+    return (a + b * this.startFrame) - (a + b * this.lagRefT);
   }
 
   /** The E-107 feed: per output magDb/phase of H̄_c, γ²_c, latestDb, delayMs, tailDb; lag / ε. */
