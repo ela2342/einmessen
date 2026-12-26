@@ -1551,6 +1551,8 @@ Critical and high defects block DoD.
 
 **Progress (team lead, 2026-12-26): engine-loop `c577572` lands.** The ladder's pink programmes play as one looped, pre-rotated period, and the governor scans them analytically (an equivalence test against a full scan; the AD OK'd it; the loopback capture comparison shows lag, z and the confirmed level unchanged). At 4x CPU the whole ladder now passes, joint step included, for the first time (main stopped on the Sub before). **Still open:** the measurement start (a 559 ms task at 4x CPU: `buildProgram` 134 ms, `scanBuffer` 107 ms, the fft 89 ms, `createChunkNodes` 43 ms) and about 70 ms of the Dock's `programSpectrum` rfft during the ladder. **Owners:** worker-engine, with worker-ui for the Dock.
 
+**See BUG-135 (high):** on a slower machine (the CI runner, no throttling) the measurement start blocks about 300 ms, the gate trips and no take is stored.
+
 ## BUG-096: The first merged-tree sim run on 7335e89 hung (2285 s against about 305 s normally), the rerun was green (2026-12-25)
 
 **Severity:** medium
@@ -2188,3 +2190,18 @@ Critical and high defects block DoD.
 **Fix:** the handlers only enqueue; one chunk is processed per task, yielding to control messages; the oldest backlog is dropped beyond a bound and counted. While a Setup room-noise capture (`captureAmbient`) runs, nothing is dropped (the capture is short, so the queue may grow), and dropping resumes afterwards (team lead's decision: no 'capture-gap' failure, because a failure she would have to repeat is a new refusal of the kind she has rejected). No new behaviour for the owner.
 
 **Tests:** a worker test with a deliberate backlog: a subscribe posted behind it is handled within one chunk; the dropped count is reported; during a room-noise capture nothing is dropped, and dropping resumes after it.
+
+## BUG-135: On a slower machine (the GitHub runner) main blocks about 300 ms at the measurement start, the gate trips, and no take is stored (2026-12-26)
+
+**Severity:** high (anyone whose computer is about as slow as the runner cannot take a measurement: the ladder passes, then P1 stops every time; her Mac is fast enough, she measured on `8d4722a`, so her live sessions are not affected today)
+**Status:** open (the BUG-095 measurement-start step on `lane/engine-mstart`)
+**Found in:** the CI gate, loopback mode, default room, no CPU throttling: main `0619844` (run 51913794124) and `lane/engine-mstart` `a7d17bf` (run 51913787571)
+**Affects:** US-001, US-005 (multi-position measurement); BUG-095 (the same class: main-thread work at the measurement start)
+**Found by:** worker-live (via team-lead)
+**Owner:** worker-engine (with worker-ui if the fix touches `ui/services/measure.js`)
+
+**Description:** P1 fails in both rehearsals (S1 and S2) on both hashes with "output gate muted: main thread unresponsive (heartbeat missed)", the governor disarmed 'gate-heartbeat-missed', take stored: false, and no measurement-summary. The gate's own trip trace shows the last heartbeat, then 200 ms (the trip), with the trip seen on the main thread 290 to 331 ms after the last beat sent. The blocking task, from the 4x CPU profile: the start (`ui/services/measure.js:259`) calling `runMeasurement` (`engine/measure.js:40`), made up of `programFromPlan` (`io/adapter.js:179`) calling `buildProgram` (`stimulus.js`), which builds the whole measurement buffer; the governor's plan check (`scanBuffer`, or `matchesLayout` on `a7d17bf`); and `createChunkNodes` (`io/webaudio-chunk.js:27`).
+
+**Expected:** no main-thread task of 150 ms or more at the measurement start on the runner without throttling; a take is stored.
+
+**Acceptance (team lead):** a take stored on CI unthrottled in S1 and S2; the capture comparison against her last good live numbers where possible; the paired 4x CPU profile against main.
