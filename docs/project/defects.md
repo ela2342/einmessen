@@ -2193,6 +2193,8 @@ Critical and high defects block DoD.
 
 **Tests:** a worker test with a deliberate backlog: a subscribe posted behind it is handled within one chunk; the dropped count is reported; during a room-noise capture nothing is dropped, and dropping resumes after it.
 
+**Symptom in the sim (QE, 2026-12-26; owner worker-ui for the display side, low):** at sim speed 20x the dashboard's live spectrum never draws ("No sound from the mic yet"), because the live-analysis worker saturates and never sees the new spectrum subscription (worker-ui's finding; this is the same cause). At 1x and in loopback it draws. It is sim-only: her live page is not affected. The gate takes the dashboard screenshot from loopback instead (harness `e01a0fa`, landing in `83b65fd`). No separate defect: it is closed by the BUG-134 fix.
+
 ## BUG-135: On a slower machine (the GitHub runner) main blocks about 300 ms at the measurement start, the gate trips, and no take is stored (2026-12-26)
 
 **Severity:** high (anyone whose computer is about as slow as the runner cannot take a measurement: the ladder passes, then P1 stops every time; her Mac is fast enough, she measured on `8d4722a`, so her live sessions are not affected today)
