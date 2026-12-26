@@ -25,8 +25,9 @@ test('governor: a continuous chunk regenerates from its plan as layouts; cap, ta
   // tampering: a plan whose sequence or slots don't regenerate
   const bad = { ...p, delta: p.delta - 1 };
   assert.throws(() => g.check(contProgram({ plan: bad, durationS: 10 }), CTX), (e) => e.code === 'provenance');
-  // above the cap (strict −35)
-  assert.throws(() => g.check(contProgram({ plan: buildContPlan({ channels: [{ out: 0, levelDbfsRms: -20 }] }), durationS: 10 }), CTX), (e) => e.code === 'level-above-cap');
+  // above the policy's cap
+  const cap = g.policy.capDbfsRms;
+  assert.throws(() => g.check(contProgram({ plan: buildContPlan({ channels: [{ out: 0, levelDbfsRms: cap + 1 }] }), durationS: 10 }), CTX), (e) => e.code === 'level-above-cap');
   // the exact continuation passes; another plan as the "continuation" is refused
   const B = continuationProgram(c, 10);
   const cb = g.check(B, { ...CTX, continuation: { prev: c } });
