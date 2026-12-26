@@ -60,13 +60,13 @@ class StimulusHp(unittest.TestCase):
         self.assertTrue(r["checks"]["cutOnlyPass"])
 
     def test_alignment_narrow_empty_manual(self):
-        """F-89: 1/2–1 oct → warning; < 1/2 oct → warning alignment-band-empty and that pair is not aligned (delay 0,
+        """F-89: 1/2–1 oct → warning; < 1/2 oct → warning alignment-skipped and that pair is not aligned (delay 0,
         polarity +; AE audit #32), unless alignment.manual[driver]."""
         need()
         r = self.run_hp(400)                                                 # valid from 267 Hz: 0.58 oct up to 400
         self.assertTrue(any(w.startswith("alignment-band-narrow") for w in r["warnings"]), r["warnings"])
         r = self.run_hp(500)                                                 # valid from 333 Hz: 0.26 oct
-        self.assertTrue(any(w.startswith("alignment-band-empty: Sub at") and "not time-aligned" in w
+        self.assertTrue(any(w.startswith("alignment-skipped: Sub at") and "plays with delay 0 and normal polarity" in w
                             for w in r["warnings"]), r["warnings"])
         self.assertFalse(any(q["driver"] == "Sub" for q in (r["alignment"] or {}).get("pairs", [])))
         self.assertTrue(r["checks"]["cutOnlyPass"])
@@ -131,10 +131,10 @@ class NotesNotRefusals(unittest.TestCase):
     def test_results_pass_the_contract(self):
         need()
         import test_design_prediction_mask as pm
-        cases = {"band-empty (#31)": StimulusHp.run_hp(None, 16000), "alignment-band-empty (#32)": StimulusHp.run_hp(None, 500)}
+        cases = {"band-empty (#31)": StimulusHp.run_hp(None, 16000), "alignment-skipped (#32)": StimulusHp.run_hp(None, 500)}
         p = c.params_for("EA"); p["weighting"]["bass"].update(enabled=True, positions={"MLP": 1, "P5": 1})
-        cases["bass-weighting-off (#33)"] = ed.design(list(c.measurements("new")), p, c.cal())
-        cases["design-uncalibrated (#30)"] = ed.design(list(c.measurements("new")), c.reference_preset("dj"), c.cal())
+        cases["bass-weighting-skipped (#33)"] = ed.design(list(c.measurements("new")), p, c.cal())
+        cases["uncalibrated (#30)"] = ed.design(list(c.measurements("new")), c.reference_preset("dj"), c.cal())
         for name, r in cases.items():
             if r.get("micCal") and r["micCal"].get("sha256") is None:       # the test cal fixture carries no hash
                 r = dict(r, micCal=dict(r["micCal"], sha256="0" * 64))

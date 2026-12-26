@@ -156,7 +156,7 @@ class D3OnEA(unittest.TestCase):
         self.assertLess(r["checks"]["cutOnlyTrimDb"], -3.0)
         self.assertTrue(r["checks"]["cutOnlyPass"])
         self.assertTrue(all(v <= 0.0 for v in r["checks"]["maxGainDb"].values()))
-        self.assertTrue(any(w.startswith("cut-only-trim-excessive: all channels are turned down by") for w in r["warnings"]))
+        self.assertTrue(any(w.startswith("cut-only-trim-excessive: -") for w in r["warnings"]))
         self.assertFalse(any(w.startswith("cut-only-violated") for w in r["warnings"]))
 
     def test_gain_check_is_padded_full_band(self):
@@ -173,7 +173,7 @@ class D3OnEA(unittest.TestCase):
             p = c.params_for("EA")
             p["weighting"]["bass"].update(enabled=True, positions=cl)
             r = ed.design(list(c.measurements("new")), p, c.cal())         # AE audit #33: unweighted + warning
-            self.assertTrue(any(w.startswith("bass-weighting-off: The bass weighting needs at least 3 positions")
+            self.assertTrue(any(w.startswith("bass-weighting-skipped: The bass weighting needs at least 3 positions")
                                 for w in r["warnings"]), cl)
             q = c.params_for("EA"); q["weighting"]["bass"]["enabled"] = False
             ref = ed.design(list(c.measurements("new")), q, c.cal())        # = the design without bass weighting

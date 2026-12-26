@@ -224,7 +224,7 @@ class Validation(unittest.TestCase):
             ed.design(ms, p, cal)
         p = c.with_cal_params(c.reference_preset("dj")); p["weighting"]["bass"]["enabled"] = True   # no cluster positions
         r = ed.design(ms, p, cal)                                            # AE audit #33: a warning, not a refusal
-        self.assertTrue(any(w.startswith("bass-weighting-off") for w in r["warnings"]))
+        self.assertTrue(any(w.startswith("bass-weighting-skipped") for w in r["warnings"]))
         p = c.with_cal_params(c.reference_preset("dj")); p["phaseCorrection"]["modelSource"] = "override"
         with self.assertRaises(ValueError):
             ed.design(ms, p, cal)
@@ -246,18 +246,18 @@ class Validation(unittest.TestCase):
             ed.design(ms, p, cal)
 
     def test_calibration_rules(self):
-        """D-016 / A21, AE audit #30: no cal → an uncalibrated design with the note design-uncalibrated (never refused,
+        """D-016 / A21, AE audit #30: no cal → an uncalibrated design with the note uncalibrated (never refused,
         allowUncalibrated ignored); a set id must match; calibrated input refused."""
         c.require(c.NEW_NPZ, c.CAL)
         ms, cal = list(c.measurements("new")), c.cal()
         r = ed.design(ms, c.reference_preset("dj"), cal)                     # micCalId null in the preset
-        self.assertTrue(any(w.startswith("design-uncalibrated: No mic calibration file is loaded") for w in r["warnings"]))
+        self.assertTrue(any(w.startswith("uncalibrated: No mic calibration loaded") for w in r["warnings"]))
         p = c.reference_preset("dj"); p["allowUncalibrated"] = True
         r2 = ed.design(ms, p, cal)
         for a, b in zip(r["filters"], r2["filters"]):                        # the flag changes nothing any more
             np.testing.assert_array_equal(a["taps"], b["taps"])
         r3 = ed.design(ms, c.with_cal_params(c.reference_preset("dj")), cal)
-        self.assertFalse(any(w.startswith("design-uncalibrated") for w in r3["warnings"]))
+        self.assertFalse(any(w.startswith("uncalibrated") for w in r3["warnings"]))
         p = c.reference_preset("dj"); p["micCalId"] = "other"
         with self.assertRaisesRegex(ValueError, "does not match"):
             ed.design(ms, p, cal)

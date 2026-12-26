@@ -156,7 +156,7 @@ def _peak_time(ch, t0, sr):
 
 def _resolve_cal(params, mic_cal):
     """Calibration actually applied: params.micCalId selects it; no id → uncalibrated (owner 2026-12-26, AE audit
-    #30: never a refusal; the design says so in 'design-uncalibrated'). allowUncalibrated is accepted and ignored."""
+    #30: never a refusal; the design says so in 'uncalibrated'). allowUncalibrated is accepted and ignored."""
     cal_id = params.get("micCalId")
     if cal_id is None:
         return None
@@ -259,7 +259,7 @@ def analyse(measurements, params, mic_cal=None, cache=None):
     cal = _resolve_cal(params, mic_cal)
     pre_warnings = []
     if cal is None:                                                     # AE audit #30
-        pre_warnings.append("design-uncalibrated: No mic calibration file is loaded, so this design also corrects the "
+        pre_warnings.append("uncalibrated: No mic calibration loaded: the curves include the mic's own response, so this design also corrects the "
                             "mic's own frequency response, as if it were part of the room. Measurement mics are "
                             "usually close to flat from about 50 Hz to 10 kHz, so the correction may be a few dB off "
                             "outside that range. Load the mic's calibration file and design again for a calibrated "
@@ -292,7 +292,7 @@ def analyse(measurements, params, mic_cal=None, cache=None):
     if bass.get("enabled"):
         cl = [p for p in positions if float(bass.get("positions", {}).get(p, 0.0)) > 0]
         if len(cl) < 3 or "MLP" not in cl:                              # AE audit #33: fall back, never refuse
-            pre_warnings.append(f"bass-weighting-off: The bass weighting needs at least 3 positions around the main "
+            pre_warnings.append(f"bass-weighting-skipped: The bass weighting needs at least 3 positions around the main "
                                 f"listening position (MLP) including the MLP itself, but this design has "
                                 f"{', '.join(cl) or 'none'}. The bass is averaged over all positions equally instead.")
             params = dict(params, weighting=dict(params.get("weighting") or {}, bass=dict(bass, enabled=False)))
@@ -606,10 +606,10 @@ def design(measurements, params, mic_cal=None, internal=False, cache=None, diagn
                         "re-measure without the override for a result you can rely on (D-064).")
     if a["usedInvalid"]:                                                # AE audit #28 (owner 2026-12-26)
         u = a["usedInvalid"]
-        why = "; ".join(f"{x['positionId']}: {', '.join(x['errors']) or x['status']}" for x in u)
-        warnings.append(f"design-uses-invalid-take: This design uses {len(u)} take(s) the measurement marked as not ok "
-                        f"({why}). Their data is used as measured; the result at those positions may be off. Measure "
-                        "them again for a result you can rely on.")
+        codes = list(dict.fromkeys(c for x in u for c in (x["errors"] or [x["status"]])))
+        warnings.append(f"invalid-take-used: {', '.join(x['positionId'] for x in u)} ({', '.join(codes)}): "
+                        f"{len(u)} take(s) marked as not ok are used, because those checks are notes now. Their data "
+                        "is used as measured; the result at those positions may be off.")
     if a["invalidTakes"]:
         e = a["invalidTakes"]
         warnings.append(f"invalid-takes-excluded: {len(e)} take(s) with status "
@@ -738,10 +738,12 @@ def design(measurements, params, mic_cal=None, internal=False, cache=None, diagn
             if vf > al_d["bandHz"][0]:
                 width = np.log2(al_d["bandHz"][1] / vf) if vf < al_d["bandHz"][1] else 0.0
                 if width < 0.5:                                         # AE audit #32: skip the pair, never refuse
-                    warnings.append(f"alignment-band-empty: {d} at {fc} Hz: not time-aligned (delay 0, polarity +): "
-                                    f"only {width:.2f} oct of its alignment band lie above what the measurement could "
-                                    f"hear (from {vf:.0f} Hz, the test signal's protection high-pass, E-03b). Lower "
-                                    f"the protection high-pass, or set the delay and polarity by hand (F-89).")
+                    # the reason runs up to the first ';' (the UI shows it): no decimal point in it
+                    warnings.append(f"alignment-skipped: {d} at {fc} Hz: too little of its alignment band lies above what "
+                                    f"the measurement could hear (from {vf:.0f} Hz, the test signal's protection "
+                                    f"high-pass); only {width:.2f} oct are usable, so it plays with delay 0 and normal "
+                                    f"polarity. Lower the protection high-pass, or set the delay and polarity by hand "
+                                    f"(F-89, E-03b).")
                     continue
                 if width < 1.0:
                     warnings.append(f"alignment-band-narrow: {d} at {fc} Hz: alignment over {vf:.0f}–"
@@ -832,7 +834,7 @@ def design(measurements, params, mic_cal=None, internal=False, cache=None, diagn
         g32 = {r: fir.max_gain_padded(_f32(y), grid.sr, gb) for r, y in taps.items()}
         # F-42: a trim ≥ −0.5 dB is silent (the value is in checks.cutOnlyTrimDb); only larger trims are reported
         if trim_db < -3.0:                                                  # AE audit #36: a warning, export allowed
-            warnings.append(f"cut-only-trim-excessive: all channels are turned down by {trim_db:+.2f} dB (the filters "
+            warnings.append(f"cut-only-trim-excessive: {trim_db:+.2f} dB of trim on all channels (the filters "
                             f"would otherwise boost by up to {worst:+.2f} dB somewhere). The filters still only cut and "
                             "can be exported; you lose that much loudness. Usually fir.preS is too short for the phase "
                             "correction (F-42).")

@@ -98,15 +98,14 @@ class Unverified(unittest.TestCase):
 
     def test_invalid_take_with_data_is_used_with_a_note(self):
         """AE audit #28 (owner 2026-12-26): a take that isn't 'ok' but carries data is used at its position, with the
-        warning design-uses-invalid-take naming its errors; predict uses it too, with the note 'take-invalid'."""
+        warning invalid-take-used naming its errors; predict uses it too, with the note 'take-invalid'."""
         ms = copy.deepcopy(list(c.measurements("new")))
         ms[2]["status"] = "invalid"
         ms[2]["analysis"] = dict(ms[2].get("analysis") or {}, errors=["chain-changed-since-ladder"])
         pos = ms[2]["positionId"]
         r = ed.design(ms, c.params_for("EA0"), c.cal())
         self.assertIn(pos, r["positions"])
-        self.assertTrue(any(w.startswith(f"design-uses-invalid-take: This design uses 1 take(s)") and
-                            f"{pos}: chain-changed-since-ladder" in w for w in r["warnings"]), r["warnings"])
+        self.assertTrue(any(w.startswith(f"invalid-take-used: {pos} (chain-changed-since-ladder): 1 take(s)") for w in r["warnings"]), r["warnings"])
         self.assertFalse(any(w.startswith("invalid-takes-excluded") for w in r["warnings"]))
         base = c.einmessen_result("EA0")
         for a, b in zip(r["filters"], base["filters"]):                     # the same data → the same design
