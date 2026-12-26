@@ -100,11 +100,20 @@ export class ContEstimator {
 
   pos(tau) { return tau + this.model.a + this.model.b * tau; }
 
-  push(frame, data) {
+  /**
+   * Feed mic samples (adapter frames). opts.behind (v1.141 E-103, "keeping up with real time"): more audio is already
+   * waiting (the live worker's queue isn't empty) — the samples are stored, the hops due now are SKIPPED (counted), never
+   * queued; the next push that isn't behind analyses its newest windows. So the live view never lags behind the sound.
+   */
+  push(frame, data, { behind = false } = {}) {
     if (this.newest !== null && frame !== this.newest) { if (frame < this.newest) return; this.gap(this.newest, frame); }
     const R = this.R;
     for (let i = 0; i < data.length; i++) this.ring[(frame + i) % R] = data[i];
     this.newest = frame + data.length;
+    if (behind && this.dShift !== null) {                               // skip every hop due now (the arrivals need one first window)
+      while (Math.ceil(this.pos(this.nextT + this.L)) + INTERP_HW + 1 <= this.newest) { this.nextT += this.hop; this.skippedHops = (this.skippedHops ?? 0) + 1; }
+      return;
+    }
     while (Math.ceil(this.pos(this.nextT + this.L)) + INTERP_HW + 1 <= this.newest) {
       const t = this.nextT;
       this.nextT += this.hop;
@@ -308,7 +317,7 @@ export class ContEstimator {
   read() {
     const fs = this.fs, Ns = this.Ns, dfs = fs / Ns, f = this.fGrid, G = f.length, Ks = Ns / 2 + 1, N = this.nEff;
     const status = this.n === 0 ? 'waiting' : N < 2 ? 'collecting' : 'running';
-    const base = { layer: 'cont', status, hops: this.hops, frames: this.n, nEff: N, loops: Math.floor(N), periodS: this.L / fs, averaging: this.averaging, warnings: [...this.warnings], discarded: this.discarded,
+    const base = { layer: 'cont', status, hops: this.hops, skippedHops: this.skippedHops ?? 0, frames: this.n, nEff: N, loops: Math.floor(N), periodS: this.L / fs, averaging: this.averaging, warnings: [...this.warnings], discarded: this.discarded,
                    driftPpm: this.lags.length >= 3 || this.warm ? this.model.b * 1e6 : null, lagSamples: this.model.a, fHz: Float32Array.from(f), dShift: this.dShift };
     if (this.n === 0) return { ...base, outputs: this.outs.map((o) => ({ out: o.out, magDb: null, phaseDeg: null, coherence: null, latestDb: null, delayMs: null, tailDb: null })) };
     // the slow parts (each output's IR: its peak refinement, delay, tail, polarity) are refreshed every

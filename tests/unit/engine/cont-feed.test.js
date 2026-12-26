@@ -34,3 +34,32 @@ test('E-107: one event per hop, with Q10 per output (null before 2 loops), loops
   const perS = fs / plan.hop;
   t.diagnostic(`per event: read ${readMs.toFixed(2)} ms, clone ${cloneMs.toFixed(3)} ms; ${perS.toFixed(1)} events/s → ${(perS * (readMs + cloneMs) / 10).toFixed(1)} % of a core`);
 });
+
+test('v1.141 E-103: behind (more audio queued) → the due hops are skipped, never queued; the next push analyses the newest window', () => {
+  const plan = buildContPlan({ channels: [0, 1].map((out) => ({ out, levelDbfsRms: -30 })) });
+  const frames = 5 * plan.L, lay = contLayouts(plan, frames), y = new Float64Array(frames);
+  [ir(480, 1), ir(600, 0.8)].forEach((h, i) => { const v = fftConvolve(Float64Array.from(renderLayout(lay.get(i))), h); for (let j = 0; j < frames; j++) y[j] += v[j]; });
+  const evs = [], core = new LiveCore({ fs, emit: (id, e) => evs.push(e) });
+  core.subscribe('c', { layer: 'cont', reference: { plan, startFrame: 0 }, averaging: 2 });
+  const C = 4096, chunks = []; for (let o = 0; o < frames; o += C) chunks.push([o, Float32Array.from(y.subarray(o, Math.min(frames, o + C)))]);
+  const half = Math.floor(chunks.length * 0.6);
+  for (let i = 0; i < half; i++) core.push(...chunks[i]);                // keeps up
+  const before = evs.length;
+  for (let i = half; i < chunks.length - 1; i++) core.push(...chunks[i], { behind: true });   // a backlog: stored, skipped
+  assert.equal(evs.length, before, 'nothing analysed while behind');
+  core.push(...chunks.at(-1));                                            // caught up: the newest windows only
+  const last = evs.at(-1), inst = core.subs.get('c').inst;
+  assert.ok(evs.length > before && evs.length - before <= Math.ceil(C / plan.hop), `only the newest chunk's hops (${evs.length - before})`);
+  assert.ok(last.hopFrame + plan.L > frames - C - plan.hop, `the newest window (${last.hopFrame + plan.L} of ${frames})`);
+  assert.ok(last.skippedHops > 0 && inst.skippedHops === last.skippedHops, `skipped ${last.skippedHops}`);
+  assert.equal(last.status !== 'waiting', true);
+});
+
+test('v1.141 E-103: the live worker\'s queue tells the core it is behind (more chunks waiting)', async () => {
+  const { ChunkQueue } = await import('../../../src/engine/live/chunk-queue.js');
+  const seen = [], tasks = [];
+  const q = new ChunkQueue({ fs, process: (d, o) => seen.push(o.behind), schedule: (f) => tasks.push(f) });
+  for (let i = 0; i < 3; i++) q.push({ frame: i * 128, data: new Float32Array(128) });
+  while (tasks.length) tasks.shift()();
+  assert.deepEqual(seen, [true, true, false]);
+});
