@@ -108,15 +108,15 @@ test('the worklet: its clock is the capture\'s (stale currentFrame stamps don\'t
 });
 
 test('the governor builds the layouts from the plan; a caller-materialised plan must match them bit for bit; the checked program carries them', () => {
-  const plan = buildPlan({ channels: CHANS, blocks: 1, levelDbfsRms: -50 });   // at the floor: no ramp
+  const plan = buildPlan({ channels: CHANS, blocks: 1, levelDbfsRms: -50 });
   const g = governor();
   const spec = g.check({ provenance: { kind: 'plan', plan } }, CTX);
-  assert.ok(spec.layouts && spec.layouts.size === 3 && spec.preambleFrames === 0);
-  const full = buildProgram(plan);
-  for (const [o, b] of full.buffers) bitsEqual(spec.buffers.get(o), b, `checked buffers view, out ${o}`);
+  assert.ok(spec.layouts && spec.layouts.size === 3);
+  const full = buildProgram(plan), P = spec.preambleFrames;            // strictRamp: 3 × −50 dBFS sum above the floor → a preamble
+  for (const [o, b] of full.buffers) bitsEqual(spec.buffers.get(o).subarray(P), b, `checked buffers view after the preamble, out ${o}`);
   const caller = programFromPlan(plan);
   const ok = g.check(caller, CTX);
-  for (const [o, lay] of ok.layouts) bitsEqual(renderLayout(lay), full.buffers.get(o), `legacy caller, out ${o}`);
+  for (const [o, lay] of ok.layouts) bitsEqual(renderLayout(lay).subarray(P), full.buffers.get(o), `legacy caller, out ${o}`);
   const bad = programFromPlan(plan); const b1 = Float32Array.from(bad.buffers.get(1)); b1[123456] = -b1[123456]; bad.buffers.set(1, b1);
   assert.throws(() => g.check(bad, CTX), (e) => e.code === 'provenance');
   // the layout objects in the checked program are the governor's (frozen), not the caller's
