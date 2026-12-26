@@ -234,7 +234,7 @@ export async function runLevelLadder(opts) {
   if (adapter) activeLadders.add(adapter);
   try { return await runLevelLadderOnce(opts); } finally { if (adapter) activeLadders.delete(adapter); }
 }
-async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}, onRamp = () => {}, signal, plausibility, micCal = null, gainChangedOuts,
+async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}, onRamp = () => {}, signal, plausibility, micCal = null,
                                       levelDbfsRms = LADDER_TOP_DBFS, beforeProgram = null, onWaiting = () => {}, chainWaitMs, plannedBlocks = PLAN_DEFAULTS.blocks,
                                       targetSplDb = LADDER_TARGET_SPL_DB, meta = {} }) {
   // live 2026-12-25 (Main R stall): a DISPLAY callback must never stop or stall the ladder. A throw inside onRamp/onStep
@@ -310,15 +310,8 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
     return { ok: false, code, message, channel: ch?.out ?? null, levelDbfs: levelDbfs ?? null, warnings: [...warnings], warningOuts: structuredClone(warningOuts), channels: structuredClone(e70),
              referenceInvalidated: structuredClone(referenceInvalidated), micCheck };
   };
-  // AD §40 AG-2: "I changed the amplifier gain" for exactly these outputs — an option of THIS run only (never persisted),
-  // only while armed; AG-3: recorded as referenceInvalidated { out, by, at } in the result and the summary
-  if (gainChangedOuts !== undefined) {
-    if (!Array.isArray(gainChangedOuts) || !gainChangedOuts.every((o) => channels.some((c) => c.out === o)))
-      return { ok: false, code: 'ladder-options-invalid', message: 'gainChangedOuts must list outputs of this ladder', channel: null, levelDbfs: null };
-    if (!adapter.governor.armed) return { ok: false, code: 'not-armed', message: 'gainChangedOuts only within the current arming', channel: null, levelDbfs: null };
-    for (const o of new Set(gainChangedOuts)) referenceInvalidated.push({ out: o, by: 'gain-changed', at: new Date().toISOString() });
-    adapter.governor.endSequenceAttestation?.('gain-changed');           // AD §85 N3: "I changed the amplifier gain" ends a sequence attestation
-  }
+  // (the "I changed the amplifier gain" ladder option is deleted — team-lead/owner 2026-12-26: with the chain-gain
+  // stop gone the stored acoustic reference decides nothing)
   let stepIndex = 0;
   // E-70d (AE, AD WD-FL-1): the gap between programs = max(0.5 s, D_chain + 0.5 s) — the tail (latency + fade + decay)
   // must be gone before the next watchdog window starts with its low expectation. D_chain from the last correlation,
