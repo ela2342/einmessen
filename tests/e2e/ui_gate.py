@@ -114,6 +114,22 @@ def check_no_rew(page, view, check):
     return [] if not hits else [f"{view}: REW {hits[:3]}"]
 
 
+TIMED_VALIDITY_JS = r"""() => { const t = document.body.innerText.replace(/\s+/g, ' ');
+  const re = /\b(valid|expires?|stale)\b[^.·|]{0,24}?\b\d+\s*(s|sec|seconds?|min|minutes?|h|hours?)\b/gi;
+  return [...t.matchAll(re)].map((m) => t.slice(Math.max(0, m.index - 30), m.index + m[0].length + 10)).slice(0, 5); }"""
+
+
+def check_no_timed_ladder(page, view, check):
+    """Owner 2026-12-25: no time limits (the ladder's 30-min staleness, the 10-min lapses are deleted) — so no visible text may
+    give a ladder or an attestation a time-based validity ("valid 30 min", "expires in 10 min", "stale after …")."""
+    try:
+        hits = page.evaluate(TIMED_VALIDITY_JS)
+    except Exception as e:
+        check(f"UI gate {view}: no time-based validity text", False, f"{type(e).__name__}: {str(e)[:120]}"); return [f"{view}: validity scan error"]
+    check(f"UI gate {view}: no time-based validity text (no timers, owner)", not hits, " | ".join(hits))
+    return [] if not hits else [f"{view}: timed validity {hits[:2]}"]
+
+
 def check_controls(page, view, specs, check, sizes=None):
     """Run `specs` at each viewport in `sizes` (default GATE_SIZES), then restore 1440×900. → problems (also via `check`)."""
     probs = []
@@ -160,7 +176,7 @@ def _check_controls_once(page, view, specs, check):
                 probs.append(f"{view}: {name} {detail[:160]}")
         except Exception as e:
             probs.append(f"{view}: {name} error {type(e).__name__}"); check(f"UI gate {view}: {name}", False, f"{type(e).__name__}: {str(e)[:120]}")
-    return probs + check_raw_codes(page, view, check) + check_no_rew(page, view, check)
+    return probs + check_raw_codes(page, view, check) + check_no_rew(page, view, check) + check_no_timed_ladder(page, view, check)
 
 
 def shoot(page, label, view, restore=(1440, 900)):
