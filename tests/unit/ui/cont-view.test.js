@@ -68,3 +68,10 @@ test('ux-spec v1.203: SNR source for a cont take, the Loop readout, "—" with i
   assert.equal(NOT_USED_IN_CONT, 'Not used in a continuous take.');
   assert.equal(contPeriods({ channels: [{ blocks: 4 }] }), 4);
 });
+
+test('ux-spec v1.204: the two cont-take notes and their chips', async () => {
+  const { measurementCodeText: T, measurementCodeShort: S } = await import('../../../src/ui/measurement-texts.js');
+  assert.equal(T('clock-slip-repaired'), 'ⓘ A clock slip (a lost or doubled audio sample) was found and repaired. The loops right next to it were left out; the rest of the take is used.');
+  assert.match(T('lag-unreliable'), /^ⓘ The timing could only be followed reliably in part of the take \(under 80 %\)/);
+  assert.equal(S('clock-slip-repaired'), 'slip repaired'); assert.equal(S('lag-unreliable'), 'timing partly tracked');
+});
