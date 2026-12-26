@@ -66,3 +66,18 @@ test('BUG-095: channelPeriod is channelStimulus\'s period bit-exactly (without t
     for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) assert.fail(`sample ${i}: ${a[i]} ≠ ${b[i]}`);
   }
 });
+
+test('BUG-095 (AD): one pink-unit key → one unit forever — a second prime under a cached key is refused (the shape verdict cached per key stays valid)', async () => {
+  const { primePinkUnit, periodicPinkUnit } = await import('../../../src/engine/stimulus.js');
+  const params = { seed: 777001, L: 65536, fs: 48000, bandHz: [16, 21000], version: 1, hpHz: null };   // a key no other test uses
+  const a = { x: new Float64Array(65536).fill(0.25), seed: 777001, seedRequested: 777001, rotation: 0, crestDb: 12, version: 1, hpHz: null };
+  const b = { ...a, x: new Float64Array(65536).fill(-0.5) };
+  assert.equal(primePinkUnit(params, a), true, 'the first prime is taken');
+  assert.equal(periodicPinkUnit(params), a);
+  assert.equal(primePinkUnit(params, b), false, 'a different unit under the same key is refused');
+  assert.equal(periodicPinkUnit(params), a, 'the first unit stays');
+  const local = { ...params, seed: 777002 };
+  const built = periodicPinkUnit(local);                                // computed here first
+  assert.equal(primePinkUnit(local, { ...a, seed: 777002 }), false, 'a locally built unit is never replaced');
+  assert.equal(periodicPinkUnit(local), built);
+});

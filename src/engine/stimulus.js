@@ -39,7 +39,11 @@ export const pinkUnitKey = ({ seed, L, fs, bandHz, version = 1, hpHz = null }) =
  */
 export function primePinkUnit(params, unit) {
   if (!unit || !(unit.x instanceof Float64Array) || unit.x.length !== params.L) return false;
-  pinkCache.set(pinkUnitKey(params), unit);
+  const key = pinkUnitKey(params);
+  // AD (engine-095): one key → one unit, forever — the first unit stays (the governor caches a PASSED shape verdict per key,
+  // so a replaced unit would ride on a check it never had)
+  if (pinkCache.has(key)) return false;
+  pinkCache.set(key, unit);
   return true;
 }
 
