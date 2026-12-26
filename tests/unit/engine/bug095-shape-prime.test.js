@@ -78,3 +78,23 @@ test('worker-live (×4 telemetry, crest NaN): the rpc pinkUnits reply is transfe
   const v = msgs.find((m) => m.id === 2 && m.ok).result;
   assert.deepEqual(v.map((x) => x.issues), [[], []], JSON.stringify(v));
 });
+
+test('AD: after a ladder\'s pinkUnits in the SAME engine core (reply detached), a Blocks analysis of a default plan equals one made before it', async () => {
+  const { createEngineCore, transferablesOf } = await import('../../../src/engine/rpc-core.js');
+  const { buildPlan } = await import('../../../src/engine/plan.js');
+  const { buildProgram, timeline, fadeGainAt } = await import('../../../src/engine/stimulus.js');
+  const { SimRoom } = await import('../../../src/engine/io/sim-room.js');
+  // a default plan uses exactly the ladder's unit keys (seed 4242 + 17·out, L 65536, band 16–21000 Hz, v1)
+  const plan = buildPlan({ channels: [{ out: 3, role: 'L', kind: 'main' }], blocks: 2 });
+  const prog = buildProgram(plan), tl = timeline(plan);
+  const rec = new SimRoom({ channels: { 3: { delayMs: 10 } }, noise: { rmsDbfs: -90, color: 'pink', seed: 2 } }).render(prog.buffers, -tl.preroll, tl.recFrames, (i) => fadeGainAt(prog.fade, i));
+  const run = async (core, id) => { const msgs = []; await core.handle({ id, op: 'analyse', args: { recording: Float32Array.from(rec), plan, meta: { keepRecording: false } } }, (m) => msgs.push(m)); return msgs.find((m) => m.id === id && m.ok).result; };
+  const before = await run(createEngineCore(), 1);
+  const core = createEngineCore(), msgs = [];
+  await core.handle({ id: 2, op: 'pinkUnits', args: { params: [{ seed: 4242 + 17 * 3, L: 65536, fs, bandHz: [16, 21000], version: 1, hpHz: null }] } }, (m) => msgs.push(m));
+  for (const buf of transferablesOf(msgs.find((m) => m.id === 2).result)) structuredClone(buf, { transfer: [buf] });   // detached, as postMessage does
+  const after = await run(core, 3);
+  assert.equal(after.status, 'ok', JSON.stringify(after.analysis?.errors));
+  assert.equal(after.channels[0].tPeakS, before.channels[0].tPeakS);
+  assert.deepEqual(after.channels[0].ir, before.channels[0].ir, 'the analysis is the same as without the ladder before it');
+});
