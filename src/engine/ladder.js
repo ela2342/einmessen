@@ -1059,6 +1059,29 @@ function firstArrival(chs) {
   const a = chs.map((c) => c?.arrivalS);
   return a.length && a.every((v) => Number.isFinite(v) && v >= 0) ? Math.min(...a) : null;
 }
+/** §14: planParts for a continuous plan — per channel its own (confirmed) level instead of plan level + trim. */
+function contParts(d, plan) {
+  let amb = 0, sum = 0;
+  for (const ch of plan.channels) {
+    const c = d.channels[ch.out];
+    if (!d.outs.has(ch.out) || !c) throw new SafetyError('ladder-stale', `output ${ch.out + 1} was not part of the ladder`);
+    assertConfirmed(c, ch.out, ch.levelDbfsRms);
+    if ((c.stimulusHpHz ?? null) !== (ch.stimulusHpHz ?? null)) throw new SafetyError('ladder-stale', `stimulus HP of output ${ch.out + 1} changed since the ladder`);
+    if (c.kind !== ch.kind) throw new SafetyError('ladder-stale', `kind of output ${ch.out + 1} changed since the ladder`);
+    amb = Math.max(amb, c.ambientP95Ms ?? c.ambientMs);
+    sum += channelPower(c, ch.levelDbfsRms);
+  }
+  if (plan.channels.length > 1) for (const st of d.sets ?? []) {          // E-94 ⚑: a headroom-limited joint step caps the set
+    if (!st.limitedBy || !plan.channels.every((ch) => st.outs.includes(ch.out))) continue;
+    for (const ch of plan.channels) {
+      const cap = st.levels[ch.out];
+      if (Number.isFinite(cap) && ch.levelDbfsRms > cap + 1e-9)
+        throw new SafetyError('level-above-confirmed', `${ch.levelDbfsRms.toFixed(1)} dBFS on output ${ch.out + 1} is above what the level ladder confirmed for these outputs playing together (${cap.toFixed(1)} dBFS, limited by the mic's headroom); lower the level to it.`,
+          { out: ch.out, levelDbfsRms: ch.levelDbfsRms, confirmedDbfs: cap, limitedBy: st.limitedBy.code });
+    }
+  }
+  return { ambMs: amb, sigMs: sum, arrivalS: firstArrival(plan.channels.map((ch) => d.channels[ch.out])) };
+}
 const planExpectation = (d, plan) => { const p = planParts(d, plan); return db10(p.ambMs + p.sigMs); };
 
 /**
@@ -1101,6 +1124,16 @@ export function resolveLadderWatch(handle, checked, adapter) {
     throw new SafetyError('ladder-untrusted', 'not an engine-issued ladder handle (copied, serialised or forged)');
   const pv = checked.provenance;
   const parts = (p) => ({ expected: db10(p.ambMs + p.sigMs), ambMs: p.ambMs, sigMs: p.sigMs, arrivalS: p.arrivalS ?? null });
+  // engine-spec §14 (E-108): a continuous measurement — a RUN handle of this session, every output confirmed at ≥ its level
+  // (same kind and HP as at the ladder), the measurement's channel-sum expectation (E-70a), the earliest arrival for (c)
+  if (pv?.kind === 'cont') {
+    if (!handle) throw new SafetyError('ladder-required', 'a measurement needs the level ladder of this audio session (E-14b c)');
+    const d = data.get(handle);
+    if (d.kind !== 'run') throw new SafetyError('ladder-untrusted', 'a step handle cannot start a measurement');
+    if (d.verify) throw new SafetyError('ladder-stale', 'a verify ladder cannot start a design measurement');
+    checkRun(d, adapter);
+    return parts(contParts(d, pv.plan));
+  }
   if (checked.signalType === 'multinoise') {
     if (!handle) throw new SafetyError('ladder-required', 'a measurement needs the level ladder of this audio session (E-14b c)');
     const d = data.get(handle);

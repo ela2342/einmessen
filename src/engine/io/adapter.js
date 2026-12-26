@@ -20,6 +20,7 @@ import { WATCHDOG_RMS_ABS_DBFS } from './watchdog.js';
 import { STRICT_POLICY, isPolicy } from './safety-policy.js';
 import { buildProgram, channelPeriod, periodicPinkUnit, pinkUnitKey, planLayouts } from '../stimulus.js';
 import { freezeLayout, prependLayout, renderLayout } from './layout-player-core.js';
+import { buildContPlan, contLayouts } from '../cont/stimulus.js';
 import { signalShapeIssues, crestDb, CREST_MIN_DB, CREST_MAX_DB } from './signal-shape.js';
 import { buildPlan } from '../plan.js';
 import { verifyRender } from './preview-brand.js';
@@ -63,7 +64,7 @@ export function primeShapePassed({ seed, L, fs, bandHz, version = 1, hpHz = null
 /** Tests only: forget the passed verdicts (so a test sees the governor's own check again). */
 export function _clearShapePassed() { SHAPE_PASSED.clear(); }
 // owner (2026-12-25): the program kinds that start at their level after a confirmed ladder (no strictRamp preamble)
-const NO_RAMP_AFTER_LADDER = new Set(['plan', 'live-tf']);
+const NO_RAMP_AFTER_LADDER = new Set(['plan', 'live-tf', 'cont']);
 export const RAMP_FLOOR_DBFS = -50;          // a start may jump (50 ms fade) only up to here (strictRamp), per output
 export const RAMP_RATE_DB_PER_S = 0.6;       // ≤ 6 dB per 10 s, exponential (constant dB/s)
 export const RAMP_CHECK_STEP_S = 0.01;       // RA-4: the governor samples the envelope every 10 ms
@@ -316,11 +317,50 @@ export function liveTfProgram({ out, levelDbfsRms, durationS, seed = 4242 + 17 *
            provenance: { kind: 'live-tf', out, levelDbfsRms, durationS, seed, stimulusHpHz, phaseOffset, sampleRate } };
 }
 
+/**
+ * engine-spec §14 (E-100): one chunk of a continuous measurement — every output of the plan plays the one sequence,
+ * delayed by its slot (layouts, never materialised; the layout player plays them). durationS ≤ 120 s per chunk (CC-4);
+ * the take is open-ended by sample-exact continuations (E-54): phaseOffset = the base sequence's phase at the chunk's
+ * first content frame. Fades: T_fade in (not for a continuation) and out, as every program.
+ */
+export function contProgram({ plan, durationS, phaseOffset = 0 }, { continuation = false } = {}) {
+  if (plan?.kind !== 'cont') throw new SafetyError('program', 'continuous measurement: a continuous plan is required');
+  const fs = plan.sampleRate, L = plan.L;
+  if (!(typeof durationS === 'number' && durationS >= LIVE_TF_MIN_S && durationS <= MAX_DURATION_S))
+    throw new SafetyError('duration', `continuous chunk: durationS must be ${LIVE_TF_MIN_S}…${MAX_DURATION_S} s`);
+  if (!(Number.isInteger(phaseOffset) && phaseOffset >= 0 && phaseOffset < L)) throw new SafetyError('program', 'continuous chunk: phaseOffset must be an integer in [0, L)');
+  const n = Math.round(durationS * fs), F = Math.round(FADE_S * fs);
+  const lay = contLayouts(plan, n), layouts = new Map(), levelDbfsRms = {};
+  for (const c of plan.channels) {
+    const l = lay.get(c.out);
+    layouts.set(c.out, freezeLayout({ ...l, phase: (((l.phase + phaseOffset) % L) + L) % L }));
+    levelDbfsRms[c.out] = c.levelDbfsRms;
+  }
+  return { signalType: 'multinoise', layouts, levelDbfsRms, periodSamples: L,
+           fade: { fadeFrames: F, fadeInEndFrame: continuation ? 0 : F, fadeOutStartFrame: n - F, endFrame: n },
+           playFrames: n, loop: false, maxDurationS: Math.min(MAX_DURATION_S, Math.ceil(durationS)), sampleRate: fs,
+           provenance: { kind: 'cont', plan, durationS, phaseOffset } };
+}
+
+/**
+ * E-54: the caller-side program of the continuation of a checked chunk A (live TF or continuous measurement): the same
+ * parameters, phase (A.phase + A's content frames) mod L, no fade-in. The governor checks it as the continuation of A.
+ */
+export function continuationProgram(prev, durationS) {
+  const pv = prev.provenance, phaseOffset = (pv.phaseOffset + prev.playFrames - (prev.preambleFrames ?? 0)) % prev.periodSamples;
+  if (pv.kind === 'live-tf') return liveTfProgram({ out: pv.out, levelDbfsRms: pv.levelDbfsRms, durationS, seed: pv.seed, sampleRate: pv.sampleRate, stimulusHpHz: pv.stimulusHpHz, phaseOffset }, { continuation: true });
+  if (pv.kind === 'cont') return contProgram({ plan: pv.plan, durationS, phaseOffset }, { continuation: true });
+  throw new SafetyError('continuation-mismatch', 'only a live-TF or a continuous chunk can be continued (E-54)');
+}
+/** The program kinds that run as sample-exact continuation chains (E-54). */
+export const CONTINUED_KINDS = Object.freeze(new Set(['live-tf', 'cont']));
+
 /** The highest level a program CLAIMS (before regeneration) — only to decide whether an operator GO is consumed (AT-2). */
 function claimedMaxLevel(program) {
   const pv = program?.provenance;
   try {
     if (pv?.kind === 'plan') return Number(pv.plan?.levelDbfsRms);
+    if (pv?.kind === 'cont') return Math.max(...(pv.plan?.channels ?? []).map((c) => Number(c.levelDbfsRms)));
     if (pv?.kind === 'preview-render') return Math.max(...Object.values(pv.render?.rms ?? {}).map(Number));
     if (pv && typeof pv.levelDbfsRms === 'number') return pv.levelDbfsRms;
   } catch { /* fall through */ }
@@ -750,6 +790,10 @@ export class SafetyGovernor {
         one(ch.out, ch.stimulusHpHz ?? null, 'measurement');
       }
     } else if (pv.kind === 'pink-set') for (const c of pv.channels) one(c.out, c.stimulusHpHz ?? null, 'pink set');
+    else if (pv.kind === 'cont') for (const c of pv.plan.channels) {
+      if (c.driverId !== undefined) { const d = byId.get(c.driverId); if (!d || d.out !== c.out) fail('driver-mismatch', `continuous channel out ${c.out + 1}: driver ${c.driverId} is not on that output in the governor's topology`); }
+      one(c.out, c.stimulusHpHz ?? null, 'continuous measurement');
+    }
     else one(pv.out, pv.stimulusHpHz ?? null, pv.kind === 'live-tf' ? 'live TF' : 'pink');
   }
 
@@ -967,7 +1011,18 @@ export class SafetyGovernor {
         throw new SafetyError('level-above-cap', `live-TF level ${levelDbfsRms} dBFS RMS > cap ${this.#policy.capDbfsRms}`, { requested: levelDbfsRms, cap: this.#policy.capDbfsRms });
       return liveTfProgram({ out, levelDbfsRms, durationS, seed, stimulusHpHz, phaseOffset, sampleRate }, { continuation });
     }
-    if (continuation) throw new SafetyError('continuation-mismatch', 'only a live-TF chunk can be a continuation (E-54)');
+    if (pv.kind === 'cont') {
+      // §14: the plan is rebuilt from its channels under the engine's own rules (sizes, sequence, slots) and must be the same
+      const p = pv.plan;
+      if (!p || p.kind !== 'cont' || !Array.isArray(p.channels)) throw new SafetyError('provenance', 'continuous: plan missing');
+      for (const c of p.channels) if (!(typeof c.levelDbfsRms === 'number' && c.levelDbfsRms <= this.#policy.capDbfsRms + 1e-9))
+        throw new SafetyError('level-above-cap', `continuous output ${c.out + 1}: ${c.levelDbfsRms} dBFS RMS > cap ${this.#policy.capDbfsRms}`, { requested: c.levelDbfsRms, cap: this.#policy.capDbfsRms });
+      const plan = buildContPlan({ channels: p.channels.map((c) => ({ out: c.out, kind: c.kind, levelDbfsRms: c.levelDbfsRms, stimulusHpHz: c.stimulusHpHz ?? null, ...(c.driverId ? { driverId: c.driverId } : {}) })),
+                                   sampleRate: p.sampleRate, tPreS: p.tPreS });
+      if (JSON.stringify(plan) !== JSON.stringify(p)) throw new SafetyError('provenance', 'continuous: the plan does not regenerate (sizes, sequence or slots differ)');
+      return contProgram({ plan, durationS: pv.durationS, phaseOffset: pv.phaseOffset }, { continuation });
+    }
+    if (continuation) throw new SafetyError('continuation-mismatch', 'only a live-TF or a continuous chunk can be a continuation (E-54)');
     if (pv.kind === 'plan') {
       const plan = buildPlan(pv.plan, { policy: this.#policy });         // re-validated: cap, channels, fade, rows
       return layoutProgramFromPlan(plan);                                // BUG-095 (B): layouts, never materialised
@@ -1085,10 +1140,12 @@ export class SafetyGovernor {
     const cont = ctx?.continuation ?? null;
     if (cont) {
       const prev = cont.prev, a = prev?.provenance, b = program?.provenance;
-      if (!prev || !this.#issued.has(prev) || a?.kind !== 'live-tf') fail('continuation-mismatch', 'continuation of a chunk this governor did not check, or not a live-TF chunk');
-      if (b?.kind !== 'live-tf') fail('continuation-mismatch', 'only a live-TF chunk can be a continuation (E-54)');
-      for (const k of ['out', 'levelDbfsRms', 'seed', 'sampleRate']) if (b[k] !== a[k]) fail('continuation-mismatch', `continuation: ${k} differs from the playing chunk`);
-      if ((b.stimulusHpHz ?? null) !== (a.stimulusHpHz ?? null)) fail('continuation-mismatch', 'continuation: stimulusHpHz differs from the playing chunk');
+      if (!prev || !this.#issued.has(prev) || !CONTINUED_KINDS.has(a?.kind)) fail('continuation-mismatch', 'continuation of a chunk this governor did not check, or not a live-TF / continuous chunk');
+      if (b?.kind !== a.kind) fail('continuation-mismatch', 'a continuation is of the same kind as the playing chunk (E-54)');
+      if (a.kind === 'live-tf') {
+        for (const k of ['out', 'levelDbfsRms', 'seed', 'sampleRate']) if (b[k] !== a[k]) fail('continuation-mismatch', `continuation: ${k} differs from the playing chunk`);
+        if ((b.stimulusHpHz ?? null) !== (a.stimulusHpHz ?? null)) fail('continuation-mismatch', 'continuation: stimulusHpHz differs from the playing chunk');
+      } else if (JSON.stringify(b.plan) !== JSON.stringify(a.plan)) fail('continuation-mismatch', 'continuation: the continuous plan (outputs, levels, HPs, sequence) differs from the playing chunk');
       // E-70: A's preamble sits BEFORE A's phaseOffset point → A's content frames = playFrames − preambleFrames
       if (b.phaseOffset !== (a.phaseOffset + prev.playFrames - (prev.preambleFrames ?? 0)) % prev.periodSamples) fail('continuation-mismatch', 'continuation: sequence phase is not (A.phase + A.frames) mod L');
     }
@@ -1164,7 +1221,10 @@ export class SafetyGovernor {
       // SP-8 / E-12a: signal shape on a steady period with the governor's own FFT (own copy, never the generator's X)
       const L = ref.periodSamples;
       let period, hpHz, shapeSeed = null;
-      if (ref.provenance.kind === 'plan') {
+      if (ref.provenance.kind === 'cont') {                             // §14: the output's copy of the one sequence (its HP)
+        period = lay.period;
+        hpHz = ref.provenance.plan.channels.find((c) => c.out === out)?.stimulusHpHz ?? null;
+      } else if (ref.provenance.kind === 'plan') {
         period = layOk ? lay.period : buf.slice(L, 2 * L);               // segment 0, second period: no fades
         const pc = ref.provenance.plan.channels.find((c) => c.out === out);
         hpHz = pc?.stimulusHpHz ?? null;
@@ -1182,7 +1242,8 @@ export class SafetyGovernor {
       // BUG-095 (worker-live, ×4 profile on c4894f5: signalShapeIssues' FFT, up to 94 ms per play at ×4): the shape of a periodic
       // pink unit is a property of the unit (level only scales it), so a PASSED verdict is kept per unit key; a
       // measurement period (taken from the buffer itself) is always checked
-      const shapeKey = ref.provenance.kind === 'plan'
+      const shapeKey = ref.provenance.kind === 'cont' ? `cont|${ref.provenance.plan.seed}|${ref.provenance.plan.rotation}|${L}|${fs}|${hpHz}`
+        : ref.provenance.kind === 'plan'
         ? (layOk ? pinkUnitKey({ seed: shapeSeed, L, fs, bandHz: ref.provenance.plan.stimulusBandHz, version: ref.provenance.plan.stimulusVersion, hpHz }) : null)
         : pinkUnitKey({ seed: shapeSeed, L, fs, bandHz: [16, 21000], version: hpHz !== null ? 2 : 1, hpHz });
       const shape = shapeKey !== null && SHAPE_PASSED.has(shapeKey) ? [] : signalShapeIssues(period, fs, [16, 21000], hpHz);
@@ -1264,7 +1325,7 @@ export class SafetyGovernor {
     const n = ref.playFrames, N = n + P;
     const tot = totalDurationIssue(n, P, fs);
     if (tot) fail('duration', tot);
-    if (pv.kind === 'live-tf' && N > MAX_DURATION_S * fs) fail('duration', `live-TF chunk of ${(n / fs).toFixed(1)} s + ${(P / fs).toFixed(1)} s ramp preamble: the scheduled stop would be > ${MAX_DURATION_S} s ahead (CC-4); choose a shorter chunk`);
+    if (CONTINUED_KINDS.has(pv.kind) && N > MAX_DURATION_S * fs) fail('duration', `${pv.kind === 'cont' ? 'continuous' : 'live-TF'} chunk of ${(n / fs).toFixed(1)} s + ${(P / fs).toFixed(1)} s ramp preamble: the scheduled stop would be > ${MAX_DURATION_S} s ahead (CC-4); choose a shorter chunk`);
     // BUG-095 option 1 (team-lead, AD): a periodic program (pink, pink-set, live TF — the governor's own regenerated
     // buffers, periodic in L by construction, VERIFIED here) is not materialised with its preamble: it plays as ONE looped
     // period x[j] = per[(j + phase) mod L], and the scans below run on that period (scanPeriodic ≡ scanBuffer of the

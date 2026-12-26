@@ -2,7 +2,7 @@
 // time, output through a SimRoom. Pure JS (no DOM/WebAudio); works in Node and the browser. Capture chunks go to a
 // MessagePort exactly like the capture worklet's, so the engine worker path is identical.
 
-import { SafetyGovernor, programGainAt, envelopeGainAt, holdFor, holdExpectDelayS, liveTfProgram, MAX_DURATION_S, LIVE_TF_MIN_S, levelNowOf, loopBuffer } from './adapter.js';
+import { SafetyGovernor, programGainAt, envelopeGainAt, holdFor, holdExpectDelayS, continuationProgram, CONTINUED_KINDS, MAX_DURATION_S, LIVE_TF_MIN_S, levelNowOf, loopBuffer } from './adapter.js';
 import { interpAt, kernelForRate } from '../dsp/resample.js';
 import { fftConvolve, MicStream, LazyConv, burstGainAt } from './sim-room.js';
 import { resolveLadderWatch, ladderConfirmation, ladderStepInfo } from '../ladder.js';
@@ -201,7 +201,7 @@ export function createSimAdapter(opts = {}) {
     pb.holdAt = (levelDbfs, { chainDelayS } = {}) => {
       if (pb.finished || chain.stopped || pb.stopFrame !== null) throw new SafetyError('hold-not-now', 'the program is not playing');
       if (pb.hold) throw new SafetyError('hold-not-now', 'already holding');
-      if (pb.program.provenance?.kind === 'live-tf') throw new SafetyError('hold-not-now', 'no hold on live-TF chunks (continuations own their fades)');
+      if (CONTINUED_KINDS.has(pb.program.provenance?.kind)) throw new SafetyError('hold-not-now', 'no hold on continued chunks (live TF, continuous: continuations own their fades)');
       const f = Math.max(nowFrame(), chain.wdFrame ?? 0) + 128, i = f - pb.startFrame;   // the next quantum not yet judged/rendered
       const { holdDb } = holdFor(pb.program, i, levelDbfs);
       pb.hold = { i, g: Math.pow(10, holdDb / 20), db: holdDb, levelDbfs, atFrame: f };
@@ -232,7 +232,7 @@ export function createSimAdapter(opts = {}) {
     playback = pb;
     history.push(pb); if (history.length > 8) history.shift();
     outputTap = checked;                                               // QE Q-PROV: exactly the regenerated program
-    if (checked.provenance.kind === 'live-tf') {                         // CC-2: adapter-issued, frozen, single use
+    if (CONTINUED_KINDS.has(checked.provenance.kind)) {                  // CC-2: adapter-issued, frozen, single use
       pb.handle = Object.freeze({ kind: 'einmessen-continuation', endFrame });
       continuations.set(pb.handle, { pb, used: false });
     }
@@ -502,9 +502,7 @@ export function createSimAdapter(opts = {}) {
       if (!program) {
         const d = durationS ?? Math.floor((maxFrames - Math.round(0.5 * fs)) / fs);
         if (!(d >= LIVE_TF_MIN_S)) throw new SafetyError('duration', `Extend: at most ${(maxFrames / fs).toFixed(1)} s possible now (CC-4)`);
-        const pv = A.checked.provenance;
-        program = liveTfProgram({ out: pv.out, levelDbfsRms: pv.levelDbfsRms, durationS: d, seed: pv.seed, sampleRate: pv.sampleRate, stimulusHpHz: pv.stimulusHpHz,
-                                  phaseOffset: (pv.phaseOffset + A.durationFrames - (A.checked.preambleFrames ?? 0)) % A.checked.periodSamples }, { continuation: true });
+        program = continuationProgram(A.checked, d);                    // E-54: live TF or §14 continuous, same phase rule
       }
       const checked = governor.check(program, { outputLabel: open.out.label, deviceKey: open.deviceKey, maxOutChannels: open.info.maxOutChannels, sampleRate: fs,
                                                 continuation: { prev: A.checked } });

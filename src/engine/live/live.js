@@ -9,11 +9,12 @@ import { Rta, rtaSizes, frameSpectrum } from './rta.js';
 import { THIRDS } from '../interim.js';
 import { AMBIENT_MAX_AGE_MS } from './programme.js';
 import { LiveTf, TF_HOP_S } from './tf.js';
+import { ContEstimator } from '../cont/estimator.js';
 import { ProgrammeDiff } from './programme.js';
 import { ProgrammeTf } from './progtf.js';
 
 export const LIVE_MAX_RATE_HZ = 20;
-export const LIVE_LAYERS = Object.freeze(['slm', 'rta', 'programme-rta', 'programme-slm', 'programme-diff', 'tf']);
+export const LIVE_LAYERS = Object.freeze(['slm', 'rta', 'programme-rta', 'programme-slm', 'programme-diff', 'tf', 'cont']);
 export const PROGRAMME_LAYERS = Object.freeze(['programme-rta', 'programme-slm']);
 const DIFF_MAX_RATE_HZ = 5;
 export const TF_MAX_RATE_HZ = 10;
@@ -45,6 +46,15 @@ export class LiveCore {
       if (o.reference !== 'stimulus') throw Object.assign(new Error(`tf: unknown reference '${o.reference}' ('stimulus' or 'programme-input')`), { code: 'layer-unavailable' });
       const inst = new LiveTf({ fs: this.fs, stimulus: o.stimulus, averaging: o.averaging, smoothing: o.smoothing, etc: o.etc, delayMs: o.delayMs ?? null });
       this.subs.set(id, { layer: 'tf', inst, lastEmit: -Infinity, lastWall: -Infinity });
+      return;
+    }
+    if (o?.layer === 'cont') {
+      // engine-spec §14 (E-107): the continuous estimator of a running continuous measurement (its session's reference:
+      // { plan, startFrame, latencyFrames, endFrame }); a fresh result per hop, emitted ≤ 10 Hz
+      const r = o.reference ?? {};
+      const inst = new ContEstimator({ plan: r.plan, startFrame: r.startFrame, latencyFrames: r.latencyFrames ?? 0, endFrame: r.endFrame ?? Infinity,
+                                       averaging: o.averaging ?? undefined, smoothing: o.smoothing ?? 'live' });
+      this.subs.set(id, { layer: 'cont', inst, lastEmit: -Infinity, lastWall: -Infinity });
       return;
     }
     if (o?.layer === 'programme-diff') {
@@ -115,11 +125,11 @@ export class LiveCore {
              dbaFs, spl: splForDbaFs(dbaFs, !!this.micCal, this.spl ?? splCalibration(this.micCal)) };
   }
   /** tf: user "Reset averaging" (drift model kept). */
-  resetAveraging(id) { const s = this.subs.get(id); if (s?.layer === 'tf') s.inst.resetAveraging(); }
+  resetAveraging(id) { const s = this.subs.get(id); if (s?.layer === 'tf' || s?.layer === 'cont') s.inst.resetAveraging(); }
   /** Change a running subscription without resetting it (tf: endFrame/seams after Extend/STOP, frozen delayMs, smoothing, etc). */
   update(id, o) {
     const s = this.subs.get(id);
-    if (s?.layer === 'tf') s.inst.update(o);
+    if (s?.layer === 'tf' || s?.layer === 'cont') s.inst.update(o);
     if (s?.layer === 'programme-diff' && o && 'ambient' in o) s.inst.setAmbient(o.ambient);
   }
   subscribeMeter(id, { layer, bands = 3, weighting, timeWeighting = 'F', averaging = 'F', peakHold = false }) {
@@ -143,7 +153,7 @@ export class LiveCore {
     if (s?.programme) this.programme?.progTfs.delete(s.inst);
     this.subs.delete(id);
   }
-  reset(layer) { for (const s of this.subs.values()) if (!layer || s.layer === layer) (s.layer === 'tf' ? s.inst.resetAveraging() : s.inst.reset()); }
+  reset(layer) { for (const s of this.subs.values()) if (!layer || s.layer === layer) (s.layer === 'tf' || s.layer === 'cont' ? s.inst.resetAveraging() : s.inst.reset()); }
   /**
    * Mic cal: the RTA applies it per bin before banding (calibrated: true, micCalSha). The SLM ignores the cal curve shape
    * in v1 (AE) and gets the E-80 SPL offset (cal.js splCalibration; input = { label, channel } binds a verification).
@@ -161,7 +171,7 @@ export class LiveCore {
       if (frame > this.nextFrame) this.dropped += frame - this.nextFrame;
       else return;                                                      // overlap/old chunk: ignore
     }
-    for (const s of this.subs.values()) if (s.layer === 'tf') (s.programme ? s.inst.pushMic(frame, data) : s.inst.push(frame, data));   // own ring, own gap handling
+    for (const s of this.subs.values()) if (s.layer === 'tf' || s.layer === 'cont') (s.programme ? s.inst.pushMic(frame, data) : s.inst.push(frame, data));   // own ring, own gap handling
     this.nextFrame = frame + data.length;
     const R = this.ring, N = R.length;
     for (let i = 0; i < data.length; i++) { R[this.head] = data[i]; this.head = (this.head + 1) % N; }
@@ -192,6 +202,11 @@ export class LiveCore {
       if (s.layer === 'programme-diff') {
         if (rtaDue && this.filled >= R.length - 8192) s.inst.micFrame(R, this.head, tS);
         if (tS - s.lastEmit >= 1 / DIFF_MAX_RATE_HZ) { s.lastEmit = tS; this.emit(id, { ...s.inst.read(), at: tS, dropped: this.dropped }); }
+        continue;
+      }
+      if (s.layer === 'cont') {                                         // §14: every hop is computed; the display gets ≤ 10 Hz
+        const w = wallNow();
+        if (s.inst.n > 0 && tS - s.lastEmit >= TF_HOP_S - 1e-9 && w - s.lastWall >= 1000 / TF_MAX_RATE_HZ) { s.lastEmit = tS; s.lastWall = w; this.emit(id, { ...s.inst.read(), at: tS, dropped: this.dropped }); }
         continue;
       }
       if (s.layer === 'tf') {
