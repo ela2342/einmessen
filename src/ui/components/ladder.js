@@ -19,18 +19,15 @@ export function useLadderStatus() {
     return `${s.audio.status}|${s.audio.openInfo?.sampleRate}|${u?.levelLadder?.at}|${u?.levelLadder?.invalidatedBy}|${(u?.channels || []).map((c) => `${c.out}:${c.trimDb || 0}:${c.stimulusHpHz ?? ''}:${c.driverId || ''}:${c.kind}`).join(',')}|${u?.topology ? JSON.stringify(u.topology.outProtection || {}) : ''}|${s.audio.governor.topoTick || 0}|${s.ladder?.phase}|${s.ladder?.tick}|${s.audio.openInfo?.sampleRate}|${s.audio.governor.armed}`;
   });
   const [st, setSt] = useState(null);
-  const [tick, setTick] = useState(0);
-  useEffect(() => { const t = setInterval(() => setTick((n) => n + 1), 30000); return () => clearInterval(t); }, []);   // 30-min expiry shows up
-  useEffect(() => { let on = true; services.measure.ladderStatus().then((x) => { if (on) setSt(x); }); return () => { on = false; }; }, [key, tick]);
+  useEffect(() => { let on = true; services.measure.ladderStatus().then((x) => { if (on) setSt(x); }); return () => { on = false; }; }, [key]);
   return st;
 }
 
 function LadderChip({ st }) {
   if (!st) return null;
   if (st.state === 'ok') {
-    const left = st.at ? Math.max(0, Math.ceil((30 * 60 * 1000 - (Date.now() - Date.parse(st.at))) / 60000)) : null;   // §5.6 v1.21: 30-min expiry
     return html`<span class="status ok" data-tip="term.ladder-stale" tabindex="0" data-testid="ladder-status" data-state="ok"
-      data-tip-value=${sourceLine('ladderExpiry', { value: left !== null ? `valid for another ${left} min` : null })}>✓ Level ladder ok ${hhmm(st.at)} — valid for this setup</span>`;
+      data-tip-value=${sourceLine('ladderExpiry')}>✓ Level ladder ok ${hhmm(st.at)} — valid for this setup</span>`;
   }
   if (st.state === 'stale') return html`<span class="status warn" data-tip="term.ladder-stale" tabindex="0" data-testid="ladder-status" data-state="stale">↻ ${st.reason}</span>`;
   const last = store.get().session?.setup?.levelLadder?.at;   // plain summary of the last ladder (reference only, WD-1)
