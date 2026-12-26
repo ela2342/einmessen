@@ -1527,7 +1527,7 @@ Critical and high defects block DoD.
 ## BUG-095: The S2 position watch costs about 17 ms of main thread per channel every 0.5 s during a measurement (2026-12-25)
 
 **Severity:** medium-high (raised: the ladder-phase tasks reach about 180 ms on both builds, about 20 ms under the gate's 200 ms heartbeat; originally a low-to-medium performance item, harmless at 1x on the owner's Mac)
-**Status:** REOPENED with a target (2026-12-25, team lead; the AD's analysis of the CI gate run 51841212154)
+**Status:** open; partly improved by engine-095 (landing); three gaps over 200 ms remain in the governor's `check()` (below)
 **Found in:** the S2 position watch on `lane/engine-s2` (worker-engine)
 **Affects:** US-001 (multi-position measurement, M3); test reliability
 **Found by:** team-lead (via a profile)
@@ -1546,6 +1546,8 @@ Critical and high defects block DoD.
 **Reopened (the AD's analysis of gate 51841212154, via team-lead; the AD's analysis, not a lane regression):** the heartbeat send gaps are 172 to 207 ms during the ladder on main code (main-thread work of 150 to 200 ms, p95 159 to 172 ms). The gate mutes the output at the heartbeat limit, and on slower machines the watchdog then trips. The safety layers are right and stay. **Owner:** worker-live profiles and names the tasks; the fix goes to the code's owner (worker-engine or worker-ui). **Target:** heartbeat send gap p99 under 120 ms on the CI runner. **Gate check (the QE adds it):** FAIL at a gap of 200 ms or more, WARN at p99 of 120 ms or more. Related: BUG-116 (the `SafetyGovernor.check` scan), BUG-124 (capture-late), BUG-115.
 
 **Causes named (worker-live's profile at 4x CPU on the CI runner, runs 51845252959, 51846616456 and 51846566393; via team-lead):** every heartbeat gap above 200 ms is one of three engine ladder tasks on the main thread: the ambient stats FFT, the presence checks (including the first-use FFT plans) and `shortP`. The same on main and on both ui-main builds. **Engine fix (worker-engine, its next set after engine-bb):** move the ladder analysis into the engine worker and pre-warm the FFT plans. **UI side (worker-ui, in the ui-main set):** BUG-127's dock fit adds a periodic forced layout, and the topbar's MutationObserver forces layout on every header text change. **Target unchanged:** heartbeat send gap p99 under 120 ms and no gap of 200 ms or more at 4x CPU.
+
+**engine-095 lands as an improvement (team lead, 2026-12-26):** at 4x CPU the p99 heartbeat gap is 96.6 ms against the 120 ms target, and the gaps over 120 ms fall from 15 to 6. **Remaining cause:** three gaps over 200 ms remain, all in the governor's `check()` during `play()`: `signalShapeIssues`' rfft (up to 94 ms at 4x CPU), `#withRamp`'s buffer build (101 ms for the joint set) and `scanBuffer` (22 to 65 ms). The next step touches the safety path, so worker-engine brings a proposal to the team lead first. The bug stays open until no gap reaches 200 ms at 4x CPU.
 
 ## BUG-096: The first merged-tree sim run on 7335e89 hung (2285 s against about 305 s normally), the rerun was green (2026-12-25)
 

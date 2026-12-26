@@ -232,7 +232,6 @@ export function designChangeWhat(stored, current) {
   return names.length ? names.slice(0, 2).join(', ') + (names.length > 2 ? ` +${names.length - 2}` : '') : 'setup changed';
 }
 
-const LADDER_VALID_MS = 30 * 60 * 1000;
 const NOISE_STALE_MS = 30 * 60 * 1000;
 const PROBLEM = new Set(['warn', 'stale', 'error']);
 
@@ -257,10 +256,8 @@ export function statusLines({ band = null, playingKind = null, policy = 'strict'
     : { key: 'output', sev: 'none', text: `○ Output off · ${pol} · cap ${num(capDbfs, 0)}`, go: { route: 'setup', section: 'safety' } });
   L.push({ key: 'rate', sev: cal ? 'ok' : 'warn', text: `${sampleRate ? `${int(sampleRate)} Hz` : 'audio closed'} · ${cal ? 'Cal ✓' : 'Cal ! none'}`,
     go: { route: 'setup', section: cal ? 'devices' : 'mic' } });
-  if (ladder && ladder.state === 'ok') {
-    const left = ladder.at ? Math.max(0, Math.ceil((LADDER_VALID_MS - (nowMs - Date.parse(ladder.at))) / 60000)) : null;
-    L.push({ key: 'ladder', sev: 'ok', text: `Ladder ✓${left !== null ? ` (valid ${left} min)` : ''}`, go: { route: 'setup', section: 'safety' } });
-  } else if (ladder && ladder.state === 'stale') L.push({ key: 'ladder', sev: 'stale', text: '↻ ladder out of date', go: { route: 'setup', section: 'safety' } });
+  if (ladder && ladder.state === 'ok') L.push({ key: 'ladder', sev: 'ok', text: 'Ladder ✓', go: { route: 'setup', section: 'safety' } });
+  else if (ladder && ladder.state === 'stale') L.push({ key: 'ladder', sev: 'stale', text: '↻ ladder out of date', go: { route: 'setup', section: 'safety' } });
   else L.push({ key: 'ladder', sev: 'none', text: '— ladder needed', go: { route: 'setup', section: 'safety' } });
   L.push(variant
     ? { key: 'variant', sev: 'ok', text: `Variant ${variant.label}${Number.isFinite(variant.latencyMs) ? ` · latency ${fmtMs(variant.latencyMs)}` : ''}`, go: { route: 'design', designId: variant.id } }
