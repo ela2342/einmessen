@@ -69,7 +69,7 @@ export function ContLive() {
       <aside class="cont-rows small" aria-label="Per output"><div class="cont-mic" data-testid="cont-mic"><${MicMeter} guide=${false} /></div>${rows.map((r) => html`<div class="cont-row" key=${r.out} data-testid=${`cont-row-${r.out}`}>
         <b>${r.name}</b>
         <span data-tip="term.arrival" tabindex="0">${r.delay}</span>
-        <span data-tip="term.polarity" tabindex="0">${r.polarity}</span>
+        <span data-tip="term.polarity" tabindex="0" data-testid=${`cont-polarity-${r.out}`}>polarity ${r.polarity}</span>
         <span data-tip="term.q10" tabindex="0">${r.quality}</span>
         ${r.reverb ? html`<div class="dim">${r.reverb}</div>` : null}</div>`)}</aside>
     </div>
