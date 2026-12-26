@@ -212,7 +212,14 @@ function ResultCard({ pr }) {
   const [left, setLeft] = useState(null);
   const keepRef = useRef(null);
   const unv = isUnverified(m);   // D-047: shown as information; the take is used like any other (owner, 2026-12-26)
-  useEffect(() => { const el = keepRef.current; if (el) { el.focus({ preventScroll: true }); if (el.scrollIntoView) el.scrollIntoView({ block: 'nearest' }); } }, [m]);   // default focus: Keep (starts nothing), and in view
+  useEffect(() => {   // default focus: Keep (starts nothing), and in view once the view around it has settled (1366×768)
+    const el = keepRef.current; if (!el) return undefined;
+    el.focus({ preventScroll: true });
+    const show = () => { if (el.isConnected && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' }); };
+    const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 16);
+    raf(() => raf(show)); const t = setTimeout(show, 400);
+    return () => clearTimeout(t);
+  }, [m]);
   useEffect(() => {
     if (!pr.autoKeepAt) { setLeft(null); return undefined; }
     const t = setInterval(() => setLeft(Math.max(0, Math.ceil((pr.autoKeepAt - Date.now()) / 1000))), 200);
