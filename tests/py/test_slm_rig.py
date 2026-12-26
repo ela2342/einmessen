@@ -20,6 +20,11 @@ CAL = os.path.join(REPO, "tests", "fixtures", "mic", "7161942.txt")
 FS = 48000
 
 
+def _read(path, encoding="utf-8"):
+    with open(path, encoding=encoding) as fh:
+        return fh.read()
+
+
 def node():
     n = shutil.which("node")
     return [n] if n else ["nix", "shell", "nixpkgs#nodejs", "--command", "node"]
@@ -72,7 +77,7 @@ class RewWhitelist(unittest.TestCase):
         self.assertFalse(r["ok"]); self.assertIn("unreachable", r["error"])
 
     def test_no_write_method_in_the_code(self):
-        src = open(os.path.join(RIG, "rew_read.py"), encoding="utf-8").read()
+        src = _read(os.path.join(RIG, "rew_read.py"))
         body = src.split("def selftest")[0]
         for m in ('"POST"', '"PUT"', '"DELETE"', '"PATCH"'):
             self.assertNotIn(m, body, m)
@@ -102,7 +107,8 @@ class RigServer(unittest.TestCase):
             with urllib.request.urlopen(r, timeout=10) as resp:
                 return resp.status, resp.read()
         except urllib.error.HTTPError as e:
-            return e.code, e.read()
+            with e:                                                     # close it (the py tier fails on unraisables)
+                return e.code, e.read()
 
     def test_rew_proxy_reads_levels_and_rate_limits(self):
         code, b = self.req("/rig/rew")
@@ -141,14 +147,14 @@ class RigServer(unittest.TestCase):
     def test_log_and_audio_sinks(self):
         code, _ = self.req("/rig/log?session=s-1", json.dumps({"records": [{"kind": "meta", "fs": FS}, {"kind": "em", "s": "AS"}]}).encode())
         self.assertEqual(code, 200)
-        lines = [json.loads(l) for l in open(os.path.join(self.out, "s-1.jsonl"))]
+        lines = [json.loads(l) for l in _read(os.path.join(self.out, "s-1.jsonl")).splitlines()]
         self.assertEqual([l["kind"] for l in lines], ["meta", "em"]); self.assertIn("rx", lines[0])
         x = np.arange(10, dtype="<f4")
         for seq in (0, 1):
             code, _ = self.req(f"/rig/audio?session=s-1&seq={seq}&frame={100 + 10 * seq}", x.tobytes(), "application/octet-stream")
             self.assertEqual(code, 200)
         self.assertEqual(np.fromfile(os.path.join(self.out, "s-1.f32"), "<f4").tolist(), x.tolist() * 2)
-        idx = [json.loads(l) for l in open(os.path.join(self.out, "s-1.f32.jsonl"))]
+        idx = [json.loads(l) for l in _read(os.path.join(self.out, "s-1.f32.jsonl")).splitlines()]
         self.assertEqual([(e["frame"], e["offsetSamples"], e["n"]) for e in idx], [(100, 0, 10), (110, 10, 10)])
         self.assertEqual(A.segments(idx), [(100, 0, 20)])
         self.assertEqual(A.segments(idx + [{"seq": 2, "frame": 500, "offsetSamples": 20, "n": 10}]), [(100, 0, 20), (500, 20, 10)])
@@ -239,7 +245,7 @@ class NoRewBeforeStart(unittest.TestCase):
             shutil.rmtree(out, ignore_errors=True)
 
     def test_page_reads_rew_only_inside_start(self):
-        js = open(os.path.join(RIG, "rig.js"), encoding="utf-8").read()
+        js = _read(os.path.join(RIG, "rig.js"))
         a = js.index("async function start()")
         b = js.index("\n}\n", a)
         for m in ("/rig/rew", "/rig/rew-session"):
@@ -270,7 +276,7 @@ class Reference(unittest.TestCase):
             self.assertLess(float(np.max(err[lo])), 0.5, (kind, fc[lo][np.argmax(err[lo])]))
 
     def test_variants(self):
-        cal = R.parse_cal(open(CAL, encoding="latin-1").read())
+        cal = R.parse_cal(_read(CAL, "latin-1"))
         f = np.array([5.0, 10.0, 20.0, 1000.0])
         g = R.g_db(cal, f, "iii")
         self.assertAlmostEqual(float(R.g_db(cal, np.array([1000.0]), "iii")[0]), 0.0, places=9)
@@ -338,8 +344,8 @@ class EndToEnd(unittest.TestCase):
                                      CAL, str(FS), out, "Umik-1  Gain: 18dB"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
         if r.returncode:
             raise AssertionError(r.stderr[-2000:])
-        meta = json.loads(open(out).readline())
-        cal = R.parse_cal(open(CAL, encoding="latin-1").read())
+        meta = json.loads(_read(out).split("\n", 1)[0])
+        cal = R.parse_cal(_read(CAL, "latin-1"))
         refs, _ = A.reference_series(meta, cls.x, [(cls.frame0, 0, len(cls.x))], cal, kinds="Z", variants=("iii",))
         tr, vr = refs["ref_iii_ZS"]
         ts, sh = refs["short_iii_Z"]
@@ -353,7 +359,7 @@ class EndToEnd(unittest.TestCase):
                                      "body": {"splWeighting": "Z", "leqWeighting": "Z", "filter": "Slow",
                                               "spl": float(np.interp(tq - 0.3, tr, vr)) + 0.5, "leq": float(leq),
                                               "elapsedTime": float((tq - t_rew0) * 1000)}}) + "\n")
-        cls.rep, cls.md = A.analyze(out, cal_text=open(CAL, encoding="latin-1").read())
+        cls.rep, cls.md = A.analyze(out, cal_text=_read(CAL, "latin-1"))
 
     @classmethod
     def tearDownClass(cls):
