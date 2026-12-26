@@ -443,7 +443,13 @@ def main():
         if gate:
             G.check_controls(page, "measure", G.MEASURE, check); G.shoot(page, "S1", "measure")
             page.evaluate("location.hash = '#/dashboard'"); page.wait_for_timeout(800)
-            G.check_controls(page, "dashboard", G.DASHBOARD, check); G.shoot(page, "S1", "dashboard")
+            G.check_controls(page, "dashboard", G.DASHBOARD, check)
+            # the dashboard's live spectrum doesn't draw at simspeed 20 (the live-analysis worker saturates; worker-ui), so its
+            # screenshot comes from the loopback run (or simspeed 1), which shows what she'd see (team lead 2026-12-26)
+            if AUDIO == "loopback" or SIMSPEED == "1":
+                G.shoot(page, "S1", "dashboard")
+            else:
+                print("INFO  dashboard screenshot skipped at simspeed " + SIMSPEED + ": take it from the loopback run")
             G.hero(page, "einmessen-dashboard")
             print(f"INFO  screenshots: {G.screens_dir()}")
         long_report(page, "S1", dump=os.environ.get("E2E_LONGTASK_DUMP"))
