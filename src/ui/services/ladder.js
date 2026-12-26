@@ -529,7 +529,7 @@ export const LADDER_VERDICT_SHORT = {
   'ladder-loud': 'louder than expected', 'watchdog-tripped': 'stopped by watchdog',
 };
 
-/** "✓ confirmed · 18 dB above room noise" / "✕ too quiet" from r.channels[out] ({ verdict, marginDb, confirmed }); else null. */
+/** "✓ confirmed · 18 dB above room noise" / "✓ confirmed · low confidence" / "✕ {stop}" from r.channels[out] ({ verdict, marginDb, confirmed }); else null. */
 export function ladderVerdictText(v) {
   if (!v || !v.verdict) return null;
   // ux-spec v1.145: a negative margin is normal (detected by correlation below the room noise)
