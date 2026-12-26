@@ -5,7 +5,8 @@
 #   git worktree add --detach /tmp/qe-harness-<h> <h> && cd /tmp/qe-harness-<h>
 #   EINMESSEN_AGENT=<name> tests/slot.sh --quiet tests/e2e/clean_gate.sh <app-hash> <port> [sim|realtime|loopback]
 #   sim = S1 + S2 at simspeed 20; realtime = S1 at simspeed 1 (wall-clock timers, BUG-108); loopback = S1 + S2 (P1–P3, design, export) on the real WebAudio path, in the noisy AND the default room (E2E_ROOM="r1 r2" to choose);
-#   layout = the SLM switch sweep over every view and laptop size (tests/e2e/slm_layout.py)
+#   layout = the SLM switch sweep over every view and laptop size (tests/e2e/slm_layout.py);
+#   E2E_PART=s1|s2 limits sim/realtime/loopback to one of the two rehearsal files
 #
 # Refuses to start if either checkout has modified or untracked files, and re-checks both at the end. The log names both
 # hashes. Optional env: E2E_HERO_DIR (README shots), E2E_SESSION_NAME (default "Living room"), E2E_ROOM.
@@ -51,6 +52,11 @@ elif [ "$MODE" = realtime ]; then        # S1 (ladder + one position) in the sim
 else
   FILES=(tests/e2e/rehearsal_page.py tests/e2e/rehearsal_page_s2.py)
 fi
+# E2E_PART=s1|s2: run only that file (so each part fits one foreground call of ≤ 10 min and is reported the moment it ends)
+case "${E2E_PART:-}" in
+  s1) FILES=(tests/e2e/rehearsal_page.py) ;;
+  s2) FILES=(tests/e2e/rehearsal_page_s2.py) ;;
+esac
 rc=0
 for room in $ROOMS; do
   if [ "$MODE" = loopback ]; then export E2E_ROOM=$room E2E_HASH=$A-loopback-$room; echo "=== room $room"; fi
