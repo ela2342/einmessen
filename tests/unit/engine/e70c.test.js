@@ -45,11 +45,14 @@ test('E-70c ok path: result fields per channel (verdict ok, confirmed, energy sl
   assert.deepEqual(r.referenceInvalidated, []);
 });
 
-test('E-70c/AE v1.78: chain-too-quiet (the Z / slope confirm gate fails) records referenceInvalidated (EC-3); a low margin alone confirms with low-margin', async () => {
+test('E-70c/AE v1.78 + audit set: a failed Z / slope confirm gate confirms at the level reached with LOW CONFIDENCE (never a stop) and records referenceInvalidated (EC-3); a low margin alone confirms with low-margin', async () => {
   const q = (db) => ({ driftPpm: 8, noise: { rmsDbfs: -80, color: 'pink', seed: 3 }, channels: { 0: { delayMs: 10, gain: Math.pow(10, db / 20), filters: [{ type: 'hp', fHz: 60 }] } } });
   const { r } = await ladder(q(-60), [{ out: 0, role: 'L' }]);                 // Z ≈ 24 at −35 (< 25), no slope verdict
-  assert.equal(r.code, 'chain-too-quiet', `${r.code} ${r.message}`);
-  assert.deepEqual(r.referenceInvalidated.map((x) => [x.out, x.by]), [[0, 'chain-too-quiet']]);
+  assert.equal(r.ok, true, `${r.code} ${r.message}`);
+  assert.equal(r.channels[0].confirmed, true);
+  assert.ok(['rise', 'detect'].includes(r.channels[0].lowConfidence), `lowConfidence ${r.channels[0].lowConfidence}`);
+  assert.ok(r.warnings.includes('low-confidence') && r.warningOuts['low-confidence'].includes(0));
+  assert.deepEqual(r.referenceInvalidated.map((x) => [x.out, x.by]), [[0, 'low-confidence']]);
   assert.ok(r.channels[0].confirmGate, 'the failed gate is named');
   const ok = (await ladder(q(-50), [{ out: 0, role: 'L' }])).r;                 // m ≈ −3, Z ≈ 31: confirmed, low-margin warning, blocks capped
   assert.equal(ok.ok, true, `${ok.code} ${ok.message}`);

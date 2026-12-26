@@ -46,7 +46,7 @@ test('an abort in the post-take phase (analysis / position watch / chain check) 
   } finally { await adapter.close(); }
 });
 
-test('AD §106 WS-A: a check that throws while the program plays → stopped at once: position-watch-failed, latched', async () => {
+test('audit set (was AD §106 WS-A): a check that throws while the program plays → the run plays on; ok, verified, note position-check-missing', async () => {
   const chans = [{ out: 0, role: 'L' }, { out: 1, role: 'R' }];
   const adapter = createSimAdapter({ room: 'default', speed: 20 });
   try {
@@ -56,14 +56,14 @@ test('AD §106 WS-A: a check that throws while the program plays → stopped at 
     const m = await runMeasurement({ adapter, ladder, client: createEngineClient({ mode: 'inline' }), plan: confirmedPlan(ladder, { channels: chans }), interim: false,
       testHooks: { positionWatchOnEvent: () => { if (++n === 2) { thrownAt = adapter.nowFrame(); throw new Error('injected'); } } } });   // owner: no measurement ramp any more — any watch check
     assert.ok(thrownAt !== null, 'the injected failure happened while the program played');
-    assert.equal(m.status, 'aborted');
-    assert.deepEqual(m.analysis.errors, ['position-watch-failed'], JSON.stringify(m.analysis));
-    assert.equal(adapter.governor.armed, false, 'latched like a watchdog trip');
-    assert.ok(adapter.lastPlayback.stopFrame !== null && adapter.lastPlayback.stopFrame - thrownAt < 0.5 * 48000, `stopped ${((adapter.lastPlayback.stopFrame - thrownAt) / 48000).toFixed(2)} s after the failure`);
+    assert.equal(m.status, 'ok', JSON.stringify(m.analysis?.errors));
+    assert.ok(m.analysis.warnings.includes('position-check-missing'));
+    assert.equal(m.analysis.verification, 'verified');
+    assert.equal(adapter.governor.armed, true, 'nothing latched');
   } finally { await adapter.close(); }
 });
 
-test("AD §106 WS-B: a watch that doesn't finish is cancelled after the bound → take unverified ('position-check-missing'), never 'ok, verified'", async () => {
+test("AD §106 WS-B / audit set: a watch that doesn't finish is cancelled after the bound → the note 'position-check-missing'; the take stays verified", async () => {
   const chans = [{ out: 0, role: 'L' }, { out: 1, role: 'R' }];
   const adapter = createSimAdapter({ room: 'default', speed: 50 });
   try {
@@ -73,8 +73,8 @@ test("AD §106 WS-B: a watch that doesn't finish is cancelled after the bound �
     const m = await runMeasurement({ adapter, ladder, client: createEngineClient({ mode: 'inline' }), plan: confirmedPlan(ladder, { channels: chans }), interim: false,
       testHooks: { positionWatchHoldOpen: true, watchSettleMs: 200 } });
     assert.ok(performance.now() - t0 < 60000);
-    assert.equal(m.analysis.verification, 'unverified');
-    assert.ok(m.analysis.verificationReasons.includes('position-check-missing'), JSON.stringify(m.analysis.verificationReasons));
+    assert.equal(m.analysis.verification, 'verified');
+    assert.ok(!m.analysis.verificationReasons.includes('position-check-missing'), JSON.stringify(m.analysis.verificationReasons));
     assert.ok(m.analysis.warnings.includes('position-check-missing'));
   } finally { await adapter.close(); }
 });

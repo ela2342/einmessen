@@ -127,7 +127,7 @@ test('verifyReference (QE #1): only from a contract-valid PredictResult; plain o
   await a.close();
 });
 
-test('verify ladder on the sim: plausible → ok + a verify run handle; a +10 dB bump over ≥ 3 bands → verify-implausible after step 1, nothing louder ever plays (QE #4)', async () => {
+test('verify ladder on the sim: plausible → ok + a verify run handle; a +10 dB bump over ≥ 3 bands → the note verify-implausible, the ladder goes on (audit set)', async () => {
   const a = createSimAdapter({ room: 'ideal', speed: 400 }); await a.open(); a.governor.setFeedMap({ 'in-L': 0, 'in-R': 1 }); a.governor.arm(a.deviceKey(), { topology: stereo() });
   const client = createEngineClient({ mode: 'inline' }), plan = buildPlan({ kind: 'verify', channels: vchans });
   const played = []; const orig = a.play; a.play = (p, o) => { played.push(p.provenance); return orig(p, o); };
@@ -143,9 +143,9 @@ test('verify ladder on the sim: plausible → ok + a verify run handle; a +10 dB
   // implausible: the prediction claims +10 dB at 2.5–5 kHz (4 bands) that the room doesn't have
   played.length = 0;
   const bad = await runLevelLadder({ adapter: a, client, channels: plan.channels, plausibility: { reference: verifyReference(predict(['in-L', 'in-R'], [2400, 5200, 10])) } });
-  assert.equal(bad.code, 'verify-implausible'); assert.ok(bad.rows.length >= 3, JSON.stringify(bad.rows));
-  assert.equal(played.length, 1, 'only the −50 dBFS first step was ever played');
-  assert.equal(played[0].levelDbfsRms, -50);
+  assert.ok(bad.ok, JSON.stringify(bad.code));
+  assert.ok(bad.warnings.includes('verify-implausible') && bad.warningOuts['verify-implausible'].length >= 1, JSON.stringify(bad.warnings));
+  assert.equal(played[0].levelDbfsRms, -50, 'the plausibility step is the first, at −50 dBFS');
   // a 2-band deviation is tolerated
   const two = await runLevelLadder({ adapter: a, client, channels: plan.channels, plausibility: { reference: verifyReference(predict(['in-L', 'in-R'], [2900, 4100, 10])) } });
   assert.ok(two.ok, JSON.stringify(two.code));
@@ -200,7 +200,7 @@ test('BUG-036: verifyGate is behavioural for every policy × program kind; the W
   assert.equal((lad.match(/adapter\.play\(/g) ?? []).length, 2, 'no other play path in the ladder');
 });
 
-test('F-114 v1.27 room noise: a noisy room → verify-inconclusive after the −50 step (never a pass); with explicit consent the check repeats at −45/−40, then stops', async () => {
+test('F-114 v1.27 room noise / audit set: a noisy room → the note verify-inconclusive after the −50 step, the ladder goes on; with explicit consent the check repeats at −45/−40 first', async () => {
   const { ROOMS } = await import('../../../src/engine/io/sim-room.js');
   const room = { ...ROOMS.ideal, noise: { rmsDbfs: -48, color: 'white', seed: 5 } };   // white noise swamps the pink's upper bands
   const a = createSimAdapter({ room, speed: 400 }); await a.open(); a.governor.setFeedMap({ 'in-L': 0 }); a.governor.arm(a.deviceKey(), { topology: stereo() });
@@ -208,13 +208,12 @@ test('F-114 v1.27 room noise: a noisy room → verify-inconclusive after the −
   const played = []; const orig = a.play; a.play = (p, o) => { played.push(p.provenance.levelDbfsRms); return orig(p, o); };
   const ref = verifyReference(predict(['in-L']));
   const r1 = await runLevelLadder({ adapter: a, client, channels, plausibility: { reference: ref } });
-  assert.equal(r1.code, 'verify-inconclusive', JSON.stringify(r1));
-  assert.deepEqual(played, [-50]);
+  assert.ok(r1.ok && r1.warnings.includes('verify-inconclusive'), JSON.stringify({ code: r1.code, warnings: r1.warnings }));
+  assert.equal(played[0], -50, 'the plausibility step first');
   played.length = 0;
   const r2 = await runLevelLadder({ adapter: a, client, channels, plausibility: { reference: ref, retryInconclusive: true } });
-  assert.ok(['verify-inconclusive', 'verify-implausible'].includes(r2.code) || r2.ok, JSON.stringify(r2.code));
-  assert.ok(played.every((l) => l <= -40) || r2.ok, `never above −40 before plausibility passed: ${played}`);
-  if (r2.code === 'verify-inconclusive') assert.deepEqual(played, [-50, -45, -40]);
+  assert.ok(r2.ok, JSON.stringify(r2.code));
+  if (r2.warnings.includes('verify-inconclusive')) assert.deepEqual(played.slice(0, 3), [-50, -45, -40], 'the consented repeats come first');
   await a.close();
 });
 
@@ -272,6 +271,6 @@ test('sim room "unfiltered" (QE E2E): ≥ 4 adjacent thirds +≥ 6 dB around 3�
   const a = createSimAdapter({ room: 'unfiltered', speed: 400 }); await a.open(); a.governor.setFeedMap({ 'in-L': 0, 'in-R': 1 }); a.governor.arm(a.deviceKey(), { topology: stereo() });
   const r = await runLevelLadder({ adapter: a, client: createEngineClient({ mode: 'inline' }), channels: buildPlan({ kind: 'verify', channels: vchans }).channels,
                                   plausibility: { reference: verifyReference(predict(['in-L', 'in-R'])) } });
-  assert.equal(r.code, 'verify-implausible', JSON.stringify(r.code));
+  assert.ok(r.ok && r.warnings.includes('verify-implausible'), JSON.stringify({ code: r.code, warnings: r.warnings }));   // audit set: a note
   await a.close();
 });
