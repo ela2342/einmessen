@@ -153,8 +153,7 @@ export function positionCheckText(code, v = {}) {
   }
 }
 
-/** Joint step (ladder): joint-nonlinear abort and the mic-headroom info (ux-spec v1.105). */
-export const jointNonlinearText = (driver, x) => `✕ Stopped: ${driver || 'a speaker'} didn't get louder as expected when all speakers played together (${Number.isFinite(x) ? num(Math.abs(x), 1) : '?'} dB off). Something shared, such as an amplifier, a limiter or a sagging power supply, may be compressing. Check it, then repeat the level check.`;
+/** Joint step (ladder): the mic-headroom info (ux-spec v1.105). */
 /** BUG-125 (team-lead/AD; ux-spec v1.174): the joint step lowered the levels for another reason than mic headroom. */
 export const jointLowerText = (x) => `ⓘ All speakers were turned down by ${Number.isFinite(x) ? num(Math.abs(x), 1) : '?'} dB together, because the level ladder stopped earlier with all of them playing at once than with each alone. Their balance stays the same; measure as usual.`;
 export const micHeadroomText = (x) => `ⓘ All speakers were turned down by ${Number.isFinite(x) ? num(Math.abs(x), 1) : '?'} dB together, so the mic doesn't overload when they play at once; their balance stays the same.`;
