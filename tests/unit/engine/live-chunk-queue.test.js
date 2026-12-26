@@ -24,7 +24,7 @@ test('a control message queued behind 50 chunk messages is handled after at most
   assert.deepEqual(done, [...done].sort((a, b) => a - b));
 });
 
-test('a display backlog beyond the bound drops the OLDEST chunks and counts them; the core counts the gap', () => {
+test('a display backlog beyond the bound drops the OLDEST chunks and counts them; the newest audio wins', () => {
   const el = loop(), core = new LiveCore({ fs, emit: () => {} });
   let dropped = 0;
   const q = new ChunkQueue({ fs, process: (c) => core.push(c.frame, c.data), schedule: el.post, onDrop: (n) => { dropped += n; } });
@@ -33,7 +33,7 @@ test('a display backlog beyond the bound drops the OLDEST chunks and counts them
   assert.ok(q.frames <= LIVE_BACKLOG_MAX_S * fs + N, `bounded: ${q.frames}`);
   assert.ok(dropped > 0 && dropped === q.droppedFrames, `counted: ${dropped}`);
   el.run();
-  assert.equal(core.dropped, dropped, 'the core counts the same gap as dropped frames (never filled)');
+  assert.equal(core.nextFrame, 100 * N, 'the newest audio reached the core (the gap is a frame jump, counted by the core, never filled)');
   assert.equal(q.q.length, 0);
 });
 
