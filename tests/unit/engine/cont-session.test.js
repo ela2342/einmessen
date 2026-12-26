@@ -42,7 +42,9 @@ test('governor: a continuous chunk regenerates from its plan as layouts; cap, ta
 });
 
 test('session on the sim: open-ended by its own continuations; the live "cont" layer gives each output\'s delay; STOP ends it', async () => {
-  const a = createSimAdapter({ room: 'ideal', speed: 20, liveStream: 'audio' });
+  // speed 10: the inline live estimator shares this thread; at 20× its work could delay the 100 ms continuation timer past
+  // the 5 s (0.25 s wall) lead under load (a sim artefact — on the page the live worker is its own thread)
+  const a = createSimAdapter({ room: 'ideal', speed: 10, liveStream: 'audio' });
   await a.open(); a.governor.arm(a.deviceKey(), { topology: topo() });
   try {
     const chans = [{ out: 0, kind: 'main' }, { out: 1, kind: 'main' }, { out: 2, kind: 'main' }];
