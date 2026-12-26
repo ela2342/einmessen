@@ -42,7 +42,7 @@ export function startContinuous({ adapter, ladder, plan, durationS, record = nul
     const i = rec.windows.length, start = f0 - rec.P0 + i * W, { port1, port2 } = new MessageChannel();
     const w = { start, frames: W, samples: null };
     w.p = record.client.capture(start, W, port1).then((r) => { w.samples = r.samples; }, (e) => { if (e?.code !== 'aborted') rec.failed ??= e; });
-    w.cap = adapter.capture(start, W, port2);
+    w.cap = adapter.capture(start, W, port2, { throughStop: true });   // finish() fades the output; the recorder records the tail
     rec.windows.push(w);
   };
   if (rec) { addWindow(); addWindow(); }                               // the next window is always registered ahead
