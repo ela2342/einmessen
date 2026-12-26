@@ -42,23 +42,15 @@ const T = {
     text: (p) => `5–7 positions recommended${p.n ? ` (this design has ${p.n})` : ''}.`,
     short: '5–7 positions recommended', action: { label: 'Go to Measure', kind: 'measure' },
   },
-  'design-uses-unverified-take': {
-    sev: 'warning', parse: (s) => ({ n: pick(/uses (\d+) take/, s), pos: pick(/inconclusive \(([^)]*)\)/, s) }),
-    text: (p) => `This design uses ${p.n || 'an'} unverified take${p.n && p.n !== '1' ? 's' : ''}${p.pos ? ` (${p.pos})` : ''}: their clock-slip check was inconclusive. Measure those positions again if you can.`,
+  'design-uses-unverified-take': {   // hotfix-unverified: information only; the takes are used
+    sev: 'info', parse: (s) => ({ n: pick(/uses (\d+) take/, s), pos: pick(/inconclusive \(([^)]*)\)/, s) }),
+    text: (p) => `This design uses ${p.n || 'an'} unverified take${p.n && p.n !== '1' ? 's' : ''}${p.pos ? ` (${p.pos})` : ''}. They are used as measured; measuring those positions again would confirm them.`,
     short: 'uses unverified takes', action: { label: 'Go to Measure', kind: 'measure' },
   },
-  'unverified-takes-excluded': {
-    sev: 'warning', parse: (s) => ({ n: pick(/excluded:\s*(\d+)/, s), pos: pick(/were excluded \(([^)]*)\)/, s) }),
-    text: (p) => `${p.n || 'Some'} unverified take${p.n === '1' ? ' was' : 's were'} left out${p.pos ? ` (${p.pos})` : ''}. Measure those positions again, or use a take anyway (Measure → take menu).`,
-    short: 'unverified takes left out', action: { label: 'Go to Measure', kind: 'measure' },
-  },
-  'no-usable-take': {
-    sev: 'error', parse: (s) => ({ n: pick(/(\d+) unverified take/, s), pos: pick(/were excluded \(([^)]*)\)/, s) }),
-    text: (p) => `No usable take: the remaining take${p.n === '1' ? ' is' : 's are'} unverified${p.pos ? ` (${p.pos})` : ''}. Measure again, or use a take anyway.`,
+  'no-usable-take': {   // only when every take is invalid (design.py _select)
+    sev: 'error', parse: (s) => ({ status: pick(/every measurement is ([^\s(]+)/, s), pos: pick(/every measurement is [^(]*\(([^)]*)\)/, s) }),
+    text: (p) => `No usable take: every take is ${p.status || 'invalid'}${p.pos ? ` (${p.pos})` : ''}. Measure again.`,
     short: 'no usable take', action: { label: 'Go to Measure', kind: 'measure' },
-  },
-  'override-unknown-measurement': {
-    sev: 'info', text: () => 'A "use anyway" choice names a take that is no longer a design input; it is ignored.',
   },
   'rolloff-self-with-cluster': {
     sev: 'warning',
