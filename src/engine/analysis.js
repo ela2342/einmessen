@@ -512,7 +512,10 @@ export function analyse(recording, plan, opts = {}) {
     return Object.assign(new AnalysisError('clock-discontinuity', `${what} between t = ${iv[0].toFixed(2)} s and ${iv[1].toFixed(2)} s`), { slipIntervalS: iv }); };
   const slipError = (sl) => slipErr(sl, `clock discontinuity / dropout (${sl.sizeSamples.toFixed(2)} samples)`);
   if (est.slip?.slip) throw slipError(est.slip);
-  if (est.slip?.unreliable) { warnings.push('slip-detection-unreliable'); unverified.add('slip-detection-unreliable:E-26'); }
+  // hotfix-slip (owner at the rig, 2026-12-26: every clean take came out 'clock slip inconclusive'): an inconclusive slip
+  // test is a warning note only; it no longer makes the take unverified (D-047's slip-unverified status is withdrawn).
+  // A detected slip still refuses the take (clock-discontinuity, above and below).
+  if (est.slip?.unreliable) warnings.push('slip-detection-unreliable');
   if (B === 1) unverified.add('single-block');                         // E-26c: slip freedom not provable with one block
   // E-23 v1.6: with B = 1 a disagreement > 0.5 ppm between channels means ε is not determinable — never report a wrong ε
   if (B === 1 && est.inconsistent) throw new AnalysisError('drift-not-determinable', 'drift not determinable with B = 1, use B ≥ 2');
@@ -531,17 +534,17 @@ export function analyse(recording, plan, opts = {}) {
         // E-26 (v1.2) on the drift-corrected segment lags, without crosstalk removal (a slip corrupts Z̄_d)
         const sl = estimateDrift(Ys, plan, stim, M, kLo, kHi, L, tCentres, validity, false).slip;
         if (sl?.slip) throw slipError(sl);
-        if (sl?.unreliable) { if (!warnings.includes('slip-detection-unreliable')) warnings.push('slip-detection-unreliable'); unverified.add('slip-detection-unreliable:E-26'); }
+        if (sl?.unreliable && !warnings.includes('slip-detection-unreliable')) warnings.push('slip-detection-unreliable');   // a note only (hotfix-slip)
         // BUG-082 sibling (rehearsal 2026-12-24, AE v1.94 drift-band rule): the pair lags are whitened by 1/|X_0|², so the
         // band starts at channel 0's E-03b valid band (≥ hpHz / 1.5) — below it its stop band amplifies the noise
         const ps = pairSlip(Ys, M, { re: stim[0].Xre, im: stim[0].Xim }, driftKLo(plan.channels[0], kLo, L, fs), kHi, L);
-        if (ps.unreliable) { if (!warnings.includes('slip-detection-unreliable')) warnings.push('slip-detection-unreliable'); unverified.add('slip-detection-unreliable:E-26b'); }
+        if (ps.unreliable && !warnings.includes('slip-detection-unreliable')) warnings.push('slip-detection-unreliable');   // a note only (hotfix-slip)
         // E-26b v1.33 (iii): with a reliable E-26, the pair verdict must overlap E-26's best-step range, else no verdict
         if (ps.slip && sl && !sl.unreliable && sl.bracket) {
           const e = intervalOf(sl.bracket), q = intervalOf(ps.bracket);
           if (!(q[0] <= e[1] && e[0] <= q[1])) { ps.slip = false; ps.unreliable = true; }
         }
-        if (ps.unreliable && !ps.slip) { if (!warnings.includes('slip-detection-unreliable')) warnings.push('slip-detection-unreliable'); unverified.add('slip-detection-unreliable:E-26b'); }
+        if (ps.unreliable && !ps.slip && !warnings.includes('slip-detection-unreliable')) warnings.push('slip-detection-unreliable');   // a note only
         if (ps.slip) throw slipErr(ps, `lag step between identical segments: clock slip or mic moved (${ps.stepSamples.toFixed(2)} samples, E-26b)`);
         slipStat = { k: sl?.segment ?? null, type: sl?.type ?? null, sizeSamples: sl?.sizeSamples ?? null, sigma: sl?.sigma ?? null, pairRange: ps.rangeSamples ?? null };
       }

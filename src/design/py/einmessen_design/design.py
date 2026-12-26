@@ -36,23 +36,12 @@ def is_unverified(m):
     return ((m.get("analysis") or {}).get("verification")) == "unverified"
 
 
-def filter_unverified(ms, params):
-    """F-120: unverified takes are excluded unless params.measurementOverrides[id].useUnverified.
-    Returns (kept, usedUnverified, excludedUnverified)."""
-    ov = params.get("measurementOverrides") or {}
-    kept, used, excl = [], [], []
-    for m in ms:
-        if is_unverified(m):
-            rec = {"measurementId": m["id"], "positionId": m["positionId"],
-                   "reasons": list((m.get("analysis") or {}).get("verificationReasons") or [])}
-            if (ov.get(m["id"]) or {}).get("useUnverified"):
-                used.append(rec)
-                kept.append(m)
-            else:
-                excl.append(rec)
-            continue
-        kept.append(m)
-    return kept, used, excl
+def unverified_takes(ms):
+    """F-120 (owner, 2026-12-26: "while a warning is good, it should never stop me from doing the next steps, like
+    calculating filters"): unverified takes are design inputs like verified ones. Returns one record per unverified take
+    among ms, for result.unverifiedTakes.used and the information note; nothing is ever excluded for it."""
+    return [{"measurementId": m["id"], "positionId": m["positionId"],
+             "reasons": list((m.get("analysis") or {}).get("verificationReasons") or [])} for m in ms if is_unverified(m)]
 
 
 def _iso_time(s):
@@ -117,11 +106,7 @@ def _select(measurements, params):
     if invalid and not ms:
         raise ValueError(f"no-usable-take: every measurement is {'/'.join(sorted({m.get('status') for m in invalid}))} "
                          f"({', '.join(m['positionId'] for m in invalid)}); re-measure these positions")
-    ms, used_unv, excl_unv = filter_unverified(ms, params)
-    if not ms:
-        raise ValueError(f"no-usable-take: no usable measurement left; {len(excl_unv)} unverified take(s) "
-                         f"were excluded ({', '.join(e['positionId'] for e in excl_unv)}). Re-measure, or include them "
-                         "explicitly (measurementOverrides[id].useUnverified, F-120)")
+    used_unv, excl_unv = unverified_takes(ms), []                        # unverified takes are used (owner, 2026-12-26)
     srs = {m["sampleRate"] for m in ms}
     if len(srs) != 1:
         raise ValueError(f"mixed sample rates: {sorted(srs)}")
@@ -553,8 +538,9 @@ def design(measurements, params, mic_cal=None, internal=False, cache=None, diagn
     if a["usedUnverified"]:                                             # F-121
         u = a["usedUnverified"]
         warnings.append(f"design-uses-unverified-take: This design uses {len(u)} take(s) whose clock-slip check was "
-                        f"inconclusive ({', '.join(x['positionId'] for x in u)}). A hidden sample slip would distort the "
-                        "separation, mainly above 1 kHz. Re-measure these positions for a verified result.")
+                        f"inconclusive ({', '.join(x['positionId'] for x in u)}). They are used as measured. For your "
+                        "information: if a sample slip did happen in one of them, it would mainly blur the separation "
+                        "above 1 kHz; measuring these positions again would confirm them.")
     input_ovr = _input_overrides(a["measurements"])
     if input_ovr:                                                       # D-064: the data may be wrong, say so
         takes = list(dict.fromkeys(o["measurementId"] for o in input_ovr))
@@ -568,10 +554,6 @@ def design(measurements, params, mic_cal=None, internal=False, cache=None, diagn
         warnings.append(f"invalid-takes-excluded: {len(e)} take(s) with status "
                         f"{'/'.join(sorted({x['status'] for x in e}))} were left out "
                         f"({', '.join(x['positionId'] for x in e)}); only valid takes enter a design")
-    if a["excludedUnverified"]:
-        e = a["excludedUnverified"]
-        warnings.append(f"unverified-takes-excluded: {len(e)} unverified take(s) were excluded "
-                        f"({', '.join(x['positionId'] for x in e)}); the design uses the remaining positions (F-120)")
     for d in drivers:                                                   # F-81b: test-signal protection ≠ music protection
         php = plan.by_id[d].get("protectionHpHz")
         lo = plan.edge(d, "low")
@@ -587,10 +569,6 @@ def design(measurements, params, mic_cal=None, internal=False, cache=None, diagn
                         "listening area.")
     elif n_pos <= 4:
         warnings.append(f"positions-recommended: {n_pos} positions; 5–7 positions recommended.")
-    known = {m["id"] for m in measurements}
-    for mid in (params.get("measurementOverrides") or {}):
-        if mid not in known:
-            warnings.append(f"override-unknown-measurement: measurementOverrides refers to {mid}, which is not loaded")
 
     for d, c in a["C"].items():
         if np.max(c) > 0:
