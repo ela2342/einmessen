@@ -6,7 +6,7 @@ import { plannedPreambleS, runWindow, rearmFromProgress } from './run-window.js'
 import { setIn } from '../state/store.js';
 import { safetyCodeText } from './audio.js';
 import { legacyDriverId } from '../state/topology.js';
-import { nextTakeNumber, rawDropCandidates, activeMeasurements } from '../state/takes.js';
+import { nextTakeNumber, rawDropCandidates, activeTakeMap } from '../state/takes.js';
 import { newTakeChecks } from '../../contracts/dependencies.js';
 
 /** BUG-114: stops the app makes for safety (not the user's STOP): the run's late engine result still lands as its failure. */
@@ -367,7 +367,7 @@ export function createMeasureService({ store, audio, db, toast, getEngine, getLa
     const pr = get().measure.pendingResult;
     if (!pr) return;
     const record = pr.measurement.status === 'invalid';   // team-lead 2026-12-26: kept as a record only
-    const prevActive = (activeMeasurements(get().session, get().measurements)[pr.measurement.positionId] || {}).id || null;
+    const prevActive = activeTakeMap(get().session, get().measurements)[pr.measurement.positionId] || null;
     // US-011: a re-measure never replaces: the new run becomes take n+1 and the position's active take; older takes stay
     const take = nextTakeNumber(get().measurements, pr.measurement.positionId);
     const m = { ...pr.measurement, take };
