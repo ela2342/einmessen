@@ -464,8 +464,8 @@ function MeasureInspectorExact() {
     <div class="kv"><span class="k" data-tip="ctl.measure-method" tabindex="0">Method</span>
       <span class="v"><div class="segmented mini" role="group" aria-label="Method" data-testid="measure-method">${[['cont', 'Continuous'], ['blocks', 'Blocks']].map(([k, l]) => html`<button type="button" aria-pressed=${method === k} data-tip="ctl.measure-method" data-tip-reason=${lockedAll || undefined} aria-disabled=${lockedAll ? 'true' : undefined} data-testid=${`measure-method-${k}`} onClick=${() => setMethod(k)}>${l}</button>`)}</div></span></div>
     ${method === 'cont' ? html`<${KV} k="Loop" v=${(isContTake(last) && loopReadout(last)) || plannedLoopText(session.setup.channels.length, store.get().audio.openInfo?.sampleRate || 48000, engMod && engMod.contSizes)} tip="term.cont-take" />
-      <${KV} k="Stimulus" v="Periodic pink noise (shifted copies, continuous)" tip="term.cont-take" />
-      <${KV} k="Duration" v="Runs until you press Finish take" tip="ctl.finish-take" />` : null}
+      <div class="panel-pad small" data-testid="cont-run-lines"><div data-tip="term.cont-take" tabindex="0"><span class="dim">Stimulus</span> Periodic pink noise (shifted copies, continuous)</div>
+        <div data-tip="ctl.finish-take" tabindex="0"><span class="dim">Duration</span> Runs until you press Finish take</div></div>` : null}
     ${method === 'cont' ? null : html`<div class="panel-pad">
       <div class="kv"><span class="k" data-tip="term.block" tabindex="0">Blocks</span>
         <span class="v"><label class="field numeric" data-tip="ctl.blocks" data-tip-reason=${locked || undefined}>
