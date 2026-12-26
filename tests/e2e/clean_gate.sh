@@ -51,6 +51,7 @@ elif [ "$MODE" = realtime ]; then        # S1 (ladder + one position) in the sim
   FILES=(tests/e2e/rehearsal_page.py)
 else
   FILES=(tests/e2e/rehearsal_page.py tests/e2e/rehearsal_page_s2.py)
+  BLOCKS_PASS=1                          # plus one S1 with Method: Blocks (the Hadamard path), when the page offers the choice
 fi
 # E2E_PART=s1|s2: run only that file (so each part fits one foreground call of ≤ 10 min and is reported the moment it ends)
 case "${E2E_PART:-}" in
@@ -64,6 +65,10 @@ for room in $ROOMS; do
     echo "=== $f"; nix shell --impure --expr "$EXPR" --command python3 -I -B "$f" || rc=1
   done
 done
+if [ -n "${BLOCKS_PASS:-}" ] && [ -z "${E2E_PART:-}" ] && [ -z "${E2E_METHOD:-}" ] && grep -q 'measure-method-' "$AD/src/ui/views/measure.js" 2>/dev/null; then
+  echo "=== tests/e2e/rehearsal_page.py (Method: Blocks)"
+  E2E_METHOD=blocks E2E_HASH=$E2E_HASH-blocks nix shell --impure --expr "$EXPR" --command python3 -I -B tests/e2e/rehearsal_page.py || rc=1
+fi
 echo "=== still clean: harness $([ -z "$(dirty "$HROOT")" ] && echo yes || echo NO) · app $([ -z "$(dirty "$AD")" ] && echo yes || echo NO)"
 echo "=== END $(date -u +%H:%M:%SZ) · harness $H · app $A · rc $rc · load $(sysctl -n vm.loadavg)"
 exit $rc
