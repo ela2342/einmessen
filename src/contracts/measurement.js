@@ -87,6 +87,7 @@ export const MEASUREMENT_ERRORS = Object.freeze({
   'raw-input-not-confirmed': 'E-16: EC/NS/AGC not reported off',
   'aborted': 'E-14: stopped (STOP/Esc, hidden tab, device loss, gate trip, …); never analysed',
   'gate-tripped': 'output gate muted during the run (heartbeat lost)',
+  'player-failed': 'the measurement player on the audio thread failed during the run (BUG-095); never analysed',
   'watchdog-tripped': 'E-14b: acoustic watchdog muted the output (mic peak ≥ −6 dBFS, RMS > −25 dBFS or > expected + 10 dB, mic lost/silent)',
   'internal': 'unexpected engine error',
   // E-94 v1.94/v1.95 (AE; AD §91)

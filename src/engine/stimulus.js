@@ -218,6 +218,23 @@ export function buildProgram(plan, opts = {}) {
            fade: { fadeFrames: tl.fade, fadeInEndFrame: tl.fade, fadeOutStartFrame: playFrames - tl.fade, endFrame: playFrames } };
 }
 
+/**
+ * BUG-095 (B) (team-lead: "never materialise the plan"): the plan's played outputs as LAYOUTS — per output the scaled
+ * period (channelPeriod, the same unit buildProgram writes) and planSegments' gain per segment — without building the
+ * buffers. renderLayout(planLayouts(plan).get(out)) ≡ buildProgram(plan).buffers.get(out), bit for bit (tested).
+ * → { layouts: Map<out, { period, phase, segments, frames }>, playFrames, timeline, fade }.
+ */
+export function planLayouts(plan) {
+  const tl = timeline(plan), layouts = new Map();
+  for (const ch of plan.channels) {
+    const { period } = channelPeriod({ seed: ch.seed, L: tl.L, fs: plan.sampleRate, bandHz: plan.stimulusBandHz, hpHz: ch.stimulusHpHz ?? null,
+                                       levelDbfsRms: plan.levelDbfsRms + (ch.trimDb ?? 0), version: plan.stimulusVersion });
+    layouts.set(ch.out, { period, ...planSegments(tl, ch.row), frames: tl.playFrames });
+  }
+  return { layouts, playFrames: tl.playFrames, timeline: tl,
+           fade: { fadeFrames: tl.fade, fadeInEndFrame: tl.fade, fadeOutStartFrame: tl.playFrames - tl.fade, endFrame: tl.playFrames } };
+}
+
 /** Linear fade-in over the first n samples and fade-out over the last n samples (gain 0 → 1 → 0). */
 export function applyFade(buf, n) {
   const N = buf.length;

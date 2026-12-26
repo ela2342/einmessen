@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { scanBuffer, scanSegmented, matchesLayout, programFromPlan, SafetyGovernor } from '../../../src/engine/io/adapter.js';
-import { buildProgram, timeline, planSegments } from '../../../src/engine/stimulus.js';
+import { buildProgram, timeline, planSegments, planLayouts } from '../../../src/engine/stimulus.js';
 import { buildPlan } from '../../../src/engine/plan.js';
 import { simpleTopology } from '../../../src/engine/io/topology-guard.js';
 
@@ -35,17 +35,17 @@ test('scanSegmented ≡ scanBuffer: sign layouts bit-exact (peak), RMS within 1e
   assert.ok(Number.isNaN(scanSegmented(per, 0, [{ start: 0, end: 200000, gain: 1 }], 200000, F, 200000 - F).peak), 'non-finite refuses');
 });
 
-test('a plan: the governor-built program matches its layout bit-exactly; the analytic scan equals the full scan per output; a tampered sample breaks the match', () => {
+test('a plan: its layouts (planLayouts) are buildProgram\'s buffers bit-exactly; the analytic scan equals the full scan per output; a tampered sample breaks the match', () => {
   const plan = buildPlan({ channels: [{ out: 0, role: 'L' }, { out: 1, role: 'R' }, { out: 2, role: 'Sub', kind: 'sub' }], blocks: 2 });
-  const prog = programFromPlan(plan), n = prog.playFrames;
+  const prog = programFromPlan(plan), n = prog.playFrames, { layouts } = planLayouts(plan);
   for (const [out, b] of prog.buffers) {
-    const lay = prog.segmentLayout.get(out);
+    const lay = layouts.get(out);
     assert.ok(matchesLayout(b, lay.period, lay.phase, lay.segments), `out ${out}: the buffer IS its layout`);
     const a = scanBuffer(b, prog.fade.fadeInEndFrame, n - F), s = scanSegmented(lay.period, lay.phase, lay.segments, n, prog.fade.fadeInEndFrame, n - F);
     assert.equal(s.peak, a.peak, `out ${out}: peak`); assert.ok(Math.abs(s.worstRmsDbfs - a.worstRmsDbfs) < 1e-9, `out ${out}: RMS`);
   }
   const b0 = Float32Array.from(prog.buffers.get(0)); b0[777777] = Math.fround(b0[777777] * 1.0001);
-  const lay = prog.segmentLayout.get(0);
+  const lay = layouts.get(0);
   assert.equal(matchesLayout(b0, lay.period, lay.phase, lay.segments), false);
   // the played program is the analysis program's buffers bit-exactly (only the X_c FFT is skipped)
   const full = buildProgram(plan);

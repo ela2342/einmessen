@@ -10,6 +10,7 @@
 // A SEPARATE instance serves the programme input (§13.2: { type: 'port', role: 'programme', port, channels }): multi-
 // channel chunks, never a measurement or watchdog consumer.
 import { CAPTURE_PROCESSOR_NAME, CAPTURE_CHUNK_FRAMES, MAX_STALE_QUANTA } from './gate-constants.js';
+import { FrameClock } from './frame-clock.js';
 
 export const MAX_MEAS_STREAMS = 4;   // concurrent measurement streams (a run: its recording + its position watch)
 // BUG-123 (worker-live's chunk probe, loopback): under load currentFrame can lag for a render batch — 1 to 3 quanta in a
@@ -73,7 +74,7 @@ class CaptureProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
     this.meas = new Map(); this.anon = 0; this.live = null; this.wd = null; this.prog = null;
-    this.clk = null; this.staleRun = 0; this.staleQuanta = 0; this.staleFrom = null; this.staleLongest = 0;        // BUG-123: the worklet's own frame clock
+    this.clock = new FrameClock(MAX_STALE_QUANTA);                    // BUG-123: the worklet's own frame clock (shared definition, frame-clock.js)
     this.port.onmessage = ({ data }) => {
       if (data?.type === 'watchdog-port') { this.wd = data.port; return; }
       if (data?.type === 'port' && data.role === 'programme') { this.prog?.port.close(); this.prog = new MultiStream(data.port, data.channels); return; }
@@ -95,25 +96,17 @@ class CaptureProcessor extends AudioWorkletProcessor {
       }
     };
   }
-  /** BUG-123: the frame of this quantum — currentFrame, unless it lags behind the frames already processed */
+  /** BUG-123: the frame of this quantum — currentFrame, unless it lags behind the frames already processed (frame-clock.js) */
   frameOf(n) {
-    const cf = currentFrame;
-    let f = cf;
-    if (this.clk !== null && cf < this.clk) {
-      if (this.staleRun === 0) this.staleFrom = this.clk;
-      if (++this.staleRun <= MAX_STALE_QUANTA) { f = this.clk; this.staleQuanta++; }
-      else {                                                           // no stale batch: the clocks disagree → fail closed
-        for (const m of this.meas.values()) { try { m.port.postMessage({ type: 'gap', frame: cf, reason: 'clock-mismatch' }); m.port.close(); } catch { /* consumer gone */ } }
-        this.meas.clear(); this.staleRun = 0;
-        try { this.port.postMessage({ type: 'clock-mismatch', frame: cf, clockFrame: this.clk }); } catch { /* no listener */ }
-      }
-    } else if (this.staleRun > 0) {
-      if (this.staleRun > this.staleLongest) this.staleLongest = this.staleRun;   // AD: the longest run seen, against the limit
-      try { this.port.postMessage({ type: 'stale-stamp', frame: this.staleFrom, quanta: this.staleRun, total: this.staleQuanta, longest: this.staleLongest }); } catch { /* no listener */ }
-      this.staleRun = 0;
+    const cf = currentFrame, r = this.clock.next(cf, n);
+    if (r.mismatch) {                                                  // no stale batch: the clocks disagree → fail closed
+      for (const m of this.meas.values()) { try { m.port.postMessage({ type: 'gap', frame: cf, reason: 'clock-mismatch' }); m.port.close(); } catch { /* consumer gone */ } }
+      this.meas.clear();
+      try { this.port.postMessage({ type: 'clock-mismatch', frame: cf, clockFrame: r.clkBefore }); } catch { /* no listener */ }
+    } else if (r.staleEnded) {
+      try { this.port.postMessage({ type: 'stale-stamp', ...r.staleEnded }); } catch { /* no listener */ }
     }
-    this.clk = f + n;
-    return f;
+    return r.f;
   }
   process(inputs) {
     const x = inputs[0]?.[0], f = this.frameOf(x?.length ?? 128);

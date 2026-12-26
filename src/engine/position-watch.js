@@ -13,18 +13,21 @@ import { bandPresence, PRESENCE_PEAK_DB } from './presence.js';
 import { envelopeDbAt } from './io/adapter.js';
 import { coherentErrDb, PRESENCE_CONSECUTIVE, streamCapture, LADDER_STALL_INTERVALS } from './ladder.js';
 import { CAPTURE_CHUNK_FRAMES } from './io/gate-constants.js';
+import { fillLayout } from './io/layout-player-core.js';
 
 export const POSITION_STOP_DB = 10, POSITION_LOUDER_DB = 6, POSITION_QUIETER_DB = 10, POSITION_CHECK_S = 0.5;
 const MAX_LAG_S = 1.5, FADE_S = 0.05;
 
 /**
- * startPositionWatch({ adapter, refs (ladder measurementReference), program (programFromPlan, before the governor's
- * preamble), playback (adapter.play's result: envelope, preambleFrames), startFrame, onTrip(reason, message), onEvent? })
+ * startPositionWatch({ adapter, refs (ladder measurementReference), program (BUG-095 (B): the PLAYED view — sampleRate,
+ * periodSamples, playFrames (the plan's, without the preamble), levelDbfsRms, layouts (the governor-checked layouts as
+ * played, preamble included)), playback (adapter.play's result: envelope, preambleFrames), startFrame, onTrip(reason,
+ * message), onEvent? })
  * → { result: Promise<{ perOut: { [out]: { deltaDb, zDb, verdict } }, infos: [{ code, out, deltaDb }] }>, cancel() }.
  */
 export function startPositionWatch({ adapter, refs, program, playback, startFrame, onTrip, onEvent = () => {}, holdOpenForTest = false }) {
   const fs = program.sampleRate, L = program.periodSamples, P = playback.preambleFrames ?? 0, env = playback.envelope ?? null;
-  const outs = [...program.buffers.keys()].filter((o) => refs[o]);
+  const outs = [...program.layouts.keys()].filter((o) => refs[o]);
   const perOut = {}, infos = [];
   if (!outs.length) return { result: Promise.resolve({ perOut, infos, evaluated: false }), cancel() {} };
   const N = P + program.playFrames, F = Math.round(FADE_S * fs), C = Math.round(POSITION_CHECK_S * fs);
@@ -32,14 +35,12 @@ export function startPositionWatch({ adapter, refs, program, playback, startFram
   // the mic until the first full window at the run level has been heard (latest arrival 1.5 s), bounded by the program
   const nFrames = Math.min(N, P + Math.round(MAX_LAG_S * fs) + CWmax + C);
   const st = Object.fromEntries(outs.map((o) => {
-    const b = program.buffers.get(o);
+    const lay = program.layouts.get(o);
     const refAt = { fill(k0, out) {                                     // the PLAYED sample of out at program frame k
+      fillLayout(lay, k0, out);                                          // the layout as played (preamble included), 0 outside [0, N)
       for (let j0 = 0; j0 < out.length; j0 += 64) {
         const kc = k0 + j0, g = kc < 0 || kc >= N ? 0 : Math.pow(10, envelopeDbAt(env, kc) / 20);
-        for (let j = j0; j < Math.min(out.length, j0 + 64); j++) {
-          const k = k0 + j;
-          out[j] = k < 0 || k >= N ? 0 : (k < P ? b[(((k - P) % L) + L) % L] : b[k - P]) * g * (k < F ? k / F : 1);
-        }
+        for (let j = j0; j < Math.min(out.length, j0 + 64); j++) { const k = k0 + j; out[j] = k < 0 || k >= N ? 0 : out[j] * g * (k < F ? k / F : 1); }
       }
     } };
     return [o, { refAt, run: 0, present: false, delay: 0, done: false, CW: Math.round(refs[o].windowS * fs) }];
@@ -171,19 +172,20 @@ export function startPositionWatch({ adapter, refs, program, playback, startFram
  * the reverberant energy) vs the ladder's coherent prediction at the played level. T = 3 dB + e(Z_ladder) + e(Z_meas) at
  * the level-check spot, 10 dB elsewhere. → { perOut: { [out]: { coherentDbfs, zDb, expectedDbfs, deltaDb, toleranceDb,
  * verdict: 'ok'|'louder'|'quieter'|'unverified' } }, louder: [out], quieter: [out] }.
- * recording: the analysed recording (pre-roll, then content frame 0…); program: programFromPlan (no preamble).
+ * recording: the analysed recording (pre-roll, then content frame 0…); program: the played view (startPositionWatch);
+ * content frame k is played frame k + preambleFrames, and before frame 0 the first segment continues (periodic).
  */
 const yieldTask = () => new Promise((r) => setTimeout(r, 0));
 // async: one matched-filter window per main-thread task (BUG-094: 9 windows in one task ≈ 300 ms would starve the gate's
 // 200 ms heartbeat on a live page right after the run)
 export async function chainChangedCheck({ recording, program, refs, prerollFrames, atLadderPosition = true, windows = 3 }) {
-  const fs = program.sampleRate, L = program.periodSamples, n = program.playFrames, M = Math.round(MAX_LAG_S * fs), F = Math.round(FADE_S * fs);
+  const fs = program.sampleRate, n = program.playFrames, P = program.preambleFrames ?? 0, M = Math.round(MAX_LAG_S * fs), F = Math.round(FADE_S * fs);
   const perOut = {}, louder = [], quieter = [];
   for (const [oKey, ref] of Object.entries(refs)) {
-    const o = Number(oKey), b = program.buffers.get(o);
-    if (!b) continue;
+    const o = Number(oKey), lay = program.layouts.get(o);
+    if (!lay) continue;
     const CW = Math.round(ref.windowS * fs);
-    const refAt = { fill(k0, out) { for (let j = 0; j < out.length; j++) { const k = k0 + j; out[j] = k >= n ? 0 : k >= 0 ? b[k] : b[((k % L) + L) % L]; } } };
+    const refAt = { fill(k0, out) { fillLayout(lay, k0 + P, out, { extendBefore: true, stopAt: P + n }); } };
     const first = 0, last = n - F - M - CW;                               // content frames; the mic may lag up to 1.5 s
     if (last < first) { perOut[o] = { verdict: 'unverified' }; continue; }
     const res = [];

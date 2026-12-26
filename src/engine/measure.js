@@ -2,7 +2,7 @@
 // Works with any adapter (sim, webaudio) and any engine client (worker, inline). Capture chunks travel adapter →
 // MessagePort → engine (worker), never through a buffer on the main thread.
 
-import { programFromPlan, SafetyError } from './io/adapter.js';
+import { SafetyError } from './io/adapter.js';
 import { isLadderHandle, plannedPreamble, measurementReference } from './ladder.js';
 import { startPositionWatch, chainChangedCheck } from './position-watch.js';
 import { COHERENT_TRIP_REASONS } from './io/gate-constants.js';
@@ -54,7 +54,13 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
   if (!isLadderHandle(ladder)) throw new SafetyError('ladder-untrusted', 'not an engine-issued ladder handle');
   onProgress({ phase: 'prepare' });
   if (interim) onProgress({ type: 'prepare', stimulusSpectrum: stimulusSpectrum(plan) });
-  const program = programFromPlan(plan);
+  // BUG-095 (B) (team-lead: "never materialise the plan"): the caller passes the plan only; the governor builds its layouts
+  // and checks them, the adapter plays exactly those, and the position and chain checks read them back from the playback
+  const program = { provenance: { kind: 'plan', plan } };
+  const levelDbfsRms = Object.fromEntries(plan.channels.map((ch) => [ch.out, plan.levelDbfsRms + (ch.trimDb ?? 0)]));
+  const playedView = (pb) => ({ sampleRate: plan.sampleRate, periodSamples: plan.periodSamples, playFrames: tl.playFrames, levelDbfsRms,
+                                layouts: pb.layouts, preambleFrames: pb.preambleFrames ?? 0 });
+  let played = null;
   if (signal?.aborted) return abortedMeasurement(plan, 'aborted', 'aborted before start', fullMeta);
 
   // E-18 timeline: t0 = now + 0.3 s + pre-roll (frame-exact); capture from t0 − pre-roll to t0 + play + post-roll.
@@ -97,9 +103,11 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
     cap = adapter.capture(capStart, capFrames + preamble, port2);   // ≥ 0.3 s ahead (CAPTURE_LEAD_S)
     playback = adapter.play(program, { startFrame: f0, ladder });   // governor + WD-1 expectation; may throw → abort below
     if ((playback.preambleFrames ?? 0) !== preamble) throw Object.assign(new Error(`internal: planned preamble ${preamble} ≠ played ${playback.preambleFrames}`), { code: 'internal' });
+    if (!playback.layouts) throw Object.assign(new Error('internal: the adapter did not report the played layouts'), { code: 'internal' });
+    played = playedView(playback);
     // E-94 v1.94/v1.95: the coherent position check + PS-1 (real time, through the adapter's latched (c) trip path)
     try { refs = measurementReference(ladder, adapter); } catch { refs = null; }   // play() has validated the handle already
-    if (refs) watch = startPositionWatch({ adapter, refs, program, playback, startFrame: f0,
+    if (refs) watch = startPositionWatch({ adapter, refs, program: played, playback, startFrame: f0,
       onTrip: (reason, message) => { posTrip = { reason, message }; if (!adapter.tripCoherent?.(reason, message)) abort(reason, message); },
       ...(testHooks?.positionWatchOnEvent ? { onEvent: testHooks.positionWatchOnEvent } : {}), holdOpenForTest: !!testHooks?.positionWatchHoldOpen });   // tests only (AD §106)
     const total = (capFrames + preamble) / fs;
@@ -152,7 +160,7 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
       // AD §96: the ladder handle records where it ran (runLevelLadder meta.positionId); an explicit flag still wins
       const lp = refs.ladderPositionId ?? null;
       const atLadderPosition = meta.atLadderPosition ?? (lp !== null ? meta.positionId === lp : meta.positionId == null);
-      const cc = await chainChangedCheck({ recording, program, refs, prerollFrames: tl.preroll, atLadderPosition });
+      const cc = await chainChangedCheck({ recording, program: played, refs, prerollFrames: tl.preroll, atLadderPosition });
       m.analysis.chainCheck = cc.perOut;
       if (cc.quieter.length && !m.analysis.warnings.includes('chain-quieter-than-ladder')) m.analysis.warnings.push('chain-quieter-than-ladder');
       if (cc.louder.length) {
