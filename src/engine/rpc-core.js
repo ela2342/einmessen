@@ -4,7 +4,8 @@
 import { analyse, AnalysisError } from './analysis.js';
 import { toMeasurement } from './result.js';
 import { CaptureAssembler } from './io/capture-assembler.js';
-import { InterimAnalyser, stimulusSpectrum } from './interim.js';
+import { InterimAnalyser, stimulusSpectrum, programSpectrum } from './interim.js';
+import { pinkProgram } from './io/adapter.js';
 import { runLadderDsp, warmLadderDsp, ladderPinkUnits, ladderShapeChecks, fftPlans } from './ladder-dsp.js';
 
 /** Collect the ArrayBuffers of all typed arrays in a value (for postMessage transfer lists), deduplicated. */
@@ -45,6 +46,14 @@ export function createEngineCore() {
     fftPlans(_id, { sizes }) { return fftPlans(sizes); },
     /** BUG-095 (worker-live, 974c842: ≈ 50 ms unthrottled at the measurement start): the interim display's stimulus spectrum. */
     stimulusSpectrum(_id, { plan }) { return stimulusSpectrum(plan); },
+    /**
+     * BUG-095 (worker-live, ×4: the dock's pink-line shape, a 245 ms main-thread task): the 1/3-octave spectrum of a pink
+     * program, exactly programSpectrum(pinkProgram(…)), computed here. Display only: the program is built only to measure
+     * it, never played. → { [out]: { fHz, dbfs } } (fresh arrays; transferring them detaches no cache).
+     */
+    pinkSpectrum(_id, { out, levelDbfsRms, stimulusHpHz = null, durationS = 2, sampleRate = 48000 }) {
+      return programSpectrum(pinkProgram({ out, levelDbfsRms, durationS, stimulusHpHz, sampleRate }));
+    },
     /** args: { recording: Float32Array, plan, meta } → Measurement without ids (status 'ok' | 'invalid'). */
     async analyse(id, { recording, plan, meta = {}, testHooks }, progress) {
       const signal = { aborted: false };
