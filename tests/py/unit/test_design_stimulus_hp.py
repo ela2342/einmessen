@@ -148,11 +148,9 @@ class NotesNotRefusals(unittest.TestCase):
         for name, r in cases.items():
             if r.get("micCal") and r["micCal"].get("sha256") is None:       # the test cal fixture carries no hash
                 r = dict(r, micCal=dict(r["micCal"], sha256="0" * 64))
-            v = pm.node_validate(r, "validateDesignResult")
-            # a design without any aligned pair has alignment null, like the D-065 full-range design; the contract
-            # wants an object there (open, reported to worker-engine/team-lead 2026-12-26). Nothing else may fail.
-            known = ["alignment: expected an object"] if r["alignment"] is None else []
-            self.assertEqual(v["errors"], known, name)
+            # alignment null (no aligned pair, as in the D-065 full-range design) is allowed by the contract since
+            # worker-engine's contracts item (main 9657c98)
+            self.assertEqual(pm.node_validate(r, "validateDesignResult"), {"ok": True, "errors": []}, name)
             self.assertTrue(r["checks"]["cutOnlyPass"], name)
             self.assertTrue(all(v <= 0.0 for v in r["checks"]["maxGainDb"].values()), name)
 
