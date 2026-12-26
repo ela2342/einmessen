@@ -118,6 +118,7 @@ export const MEASUREMENT_WARNINGS = Object.freeze({
 });
 
 /** E-26c reasons for analysis.verification 'unverified'. */
+// 'slip-detection-unreliable:*' is no longer produced (hotfix-slip, 2026-12-26: a warning note only); kept so stored takes stay valid
 export const VERIFICATION_REASONS = Object.freeze(['slip-detection-unreliable:E-26', 'slip-detection-unreliable:E-26b', 'single-block', 'position-check-missing']);
 
 export const MEASUREMENT_CODES = Object.freeze({ ...MEASUREMENT_ERRORS, ...MEASUREMENT_WARNINGS });

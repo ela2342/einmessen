@@ -1,6 +1,8 @@
-"""D-047 / design-spec F-120…F-122: unverified takes (analysis.verification = 'unverified', engine-spec E-26c) are
-excluded by default; included only via params.measurementOverrides[id].useUnverified (result.unverifiedTakes + warning).
-No minimum-positions rule (orchestrator): only "nothing left" is an error.
+"""D-047 / design-spec F-120…F-122, owner 2026-12-26 ("while a warning is good, it should never stop me from doing the
+next steps, like calculating filters"): unverified takes (analysis.verification = 'unverified', engine-spec E-26c) are
+design and verify inputs like verified ones; the result lists them (unverifiedTakes.used) with an information note,
+never an exclusion. The useUnverified override is gone (ignored if still sent). No minimum-positions rule: only "no
+usable take at all" (every take invalid/aborted) is an error.
 
     nix develop ~/hacks/rew-api --command python3 -I tests/py/unit/test_design_unverified.py -v
 """
@@ -12,8 +14,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import design_testlib as c  # noqa: E402
 import einmessen_design as ed  # noqa: E402
 
-TEXT = ("This design uses 1 take(s) whose clock-slip check was inconclusive (P3). A hidden sample slip would distort "
-        "the separation, mainly above 1 kHz. Re-measure these positions for a verified result.")
+TEXT = ("This design uses 1 take(s) whose clock-slip check was inconclusive (P3). They are used as measured. For your "
+        "information: if a sample slip did happen in one of them, it would mainly blur the separation above 1 kHz; "
+        "measuring these positions again would confirm them.")
 
 
 def mark(ms, positions):
@@ -34,33 +37,44 @@ class Unverified(unittest.TestCase):
         self.assertEqual(r["unverifiedTakes"], {"used": [], "excluded": []})
         self.assertFalse(any("unverified" in w for w in r["warnings"]))
 
-    def test_excluded_by_default(self):
+    def test_used_by_default_with_an_information_note(self):
         ms = mark(c.measurements("new"), {"P3"})
         r = ed.design(ms, c.params_for("EA0"), c.cal())
-        self.assertNotIn("P3", r["positions"])
-        self.assertEqual(r["unverifiedTakes"]["excluded"], [{"measurementId": "new:P3", "positionId": "P3",
-                                                             "reasons": ["slip-check-inconclusive"]}])
-        self.assertEqual(r["unverifiedTakes"]["used"], [])
-        self.assertTrue(any(w.startswith("unverified-takes-excluded: 1 unverified take(s) were excluded (P3)")
-                            for w in r["warnings"]))
-        ref = ed.design([m for m in c.measurements("new") if m["positionId"] != "P3"], c.params_for("EA0"), c.cal())
-        for a, b in zip(r["filters"], ref["filters"]):                      # = designing without P3
-            np.testing.assert_array_equal(a["taps"], b["taps"])
-
-    def test_included_by_override(self):
-        ms = mark(c.measurements("new"), {"P3"})
-        p = c.params_for("EA0"); p["measurementOverrides"] = {"new:P3": {"useUnverified": True}}
-        r = ed.design(ms, p, c.cal())
         self.assertIn("P3", r["positions"])
-        self.assertEqual([u["positionId"] for u in r["unverifiedTakes"]["used"]], ["P3"])
+        self.assertEqual(r["unverifiedTakes"], {"used": [{"measurementId": "new:P3", "positionId": "P3",
+                                                          "reasons": ["slip-check-inconclusive"]}], "excluded": []})
         self.assertIn(f"design-uses-unverified-take: {TEXT}", r["warnings"])
+        self.assertFalse(any(w.startswith(("unverified-takes-excluded", "no-usable-take")) for w in r["warnings"]))
         base = c.einmessen_result("EA0")
-        for a, b in zip(r["filters"], base["filters"]):                     # all 7 positions again → EA0 bit-exact
+        for a, b in zip(r["filters"], base["filters"]):                     # all 7 positions → EA0 bit-exact
             np.testing.assert_array_equal(a["taps"], b["taps"])
 
-    def test_nothing_left_is_an_error(self):
+    def test_the_old_override_is_ignored(self):
+        """measurementOverrides (the removed "use anyway") changes nothing, also when it says false or names no take."""
+        ms = mark(c.measurements("new"), {"P3"})
+        ref = ed.design(ms, c.params_for("EA0"), c.cal())
+        for ov in ({"new:P3": {"useUnverified": False}}, {"new:P3": {"useUnverified": True}}, {"nope": {"useUnverified": True}}):
+            p = c.params_for("EA0"); p["measurementOverrides"] = ov
+            r = ed.design(ms, p, c.cal())
+            self.assertEqual(r["positions"], ref["positions"], ov)
+            self.assertFalse(any(w.startswith("override-unknown-measurement") for w in r["warnings"]), ov)
+            for a, b in zip(r["filters"], ref["filters"]):
+                np.testing.assert_array_equal(a["taps"], b["taps"])
+
+    def test_all_unverified_still_designs(self):
         ms = mark(c.measurements("new"), {m["positionId"] for m in c.measurements("new")})
-        with self.assertRaisesRegex(ValueError, r"no-usable-take.*7 unverified take\(s\) were excluded"):
+        r = ed.design(ms, c.params_for("EA0"), c.cal())
+        self.assertEqual(len(r["positions"]), 7)
+        self.assertEqual(len(r["unverifiedTakes"]["used"]), 7)
+        self.assertTrue(any(w.startswith("design-uses-unverified-take: This design uses 7 take(s)") for w in r["warnings"]))
+
+    def test_no_usable_take_only_without_any_valid_take(self):
+        with self.assertRaisesRegex(ValueError, "^no measurements$"):
+            ed.design([], c.params_for("EA0"), c.cal())
+        ms = mark(c.measurements("new"), {m["positionId"] for m in c.measurements("new")})
+        for m in ms:
+            m["status"] = "invalid"
+        with self.assertRaisesRegex(ValueError, "no-usable-take: every measurement is invalid"):
             ed.design(ms, c.params_for("EA0"), c.cal())
 
     def test_single_position_still_allowed(self):
@@ -78,9 +92,9 @@ class Unverified(unittest.TestCase):
             self.assertEqual(bool(codes & {"few-positions", "positions-recommended"}), code is not None, n)
             if code:
                 self.assertIn(code, codes, n)
-        ms = mark(all_ms, {"P2", "P3", "P4", "P5", "P6"})                   # exclusions count: 2 left
+        ms = mark(all_ms, {"P2", "P3", "P4", "P5", "P6"})                   # unverified takes count as positions
         r = ed.design(ms, c.params_for("EA0"), c.cal())
-        self.assertTrue(any(w.startswith("few-positions: 2 position(s)") for w in r["warnings"]))
+        self.assertFalse(any(w.startswith(("few-positions", "positions-recommended")) for w in r["warnings"]))
 
     def test_invalid_takes_excluded(self):
         """Only status 'ok' takes enter a design (worker-design check of tonight's flow): invalid/aborted takes are left out
@@ -111,21 +125,25 @@ class Unverified(unittest.TestCase):
         self.assertTrue(any(w.startswith("phase-correction-not-applicable") for w in r["warnings"]))
         self.assertFalse(any(w.startswith("ap-validation-failed") for w in r["warnings"]))
 
-    def test_unknown_override_warns(self):
-        p = c.params_for("EA0"); p["measurementOverrides"] = {"nope": {"useUnverified": True}}
-        r = ed.design(list(c.measurements("new")), p, c.cal())
-        self.assertTrue(any(w.startswith("override-unknown-measurement") for w in r["warnings"]))
-
-    def test_predict_skips_unverified_take(self):
+    def test_predict_uses_the_unverified_take_with_a_note(self):
         r = c.einmessen_result("EA0")
         ms = mark(c.measurements("new"), {"P3"})
         pr = ed.predict_at(ms, r["params"], r["filters"], c.cal(), "P3",
                            predicted_average=r["curves"]["predictedAverage"], grid_f=r["grid"]["f"])
-        self.assertEqual(pr["source"], "average")
-        self.assertEqual([n["code"] for n in pr["notes"]], ["take-unverified", "average-no-take"])
-        p = dict(r["params"], measurementOverrides={"new:P3": {"useUnverified": True}})
-        pr = ed.predict_at(ms, p, r["filters"], c.cal(), "P3")
         self.assertEqual(pr["source"], "position")
+        self.assertEqual([n["code"] for n in pr["notes"]], ["take-unverified"])
+        self.assertTrue(pr["notes"][0]["text"].startswith("For your information"))
+        ref = ed.predict_at(c.measurements("new"), r["params"], r["filters"], c.cal(), "P3")
+        self.assertEqual(ref["notes"], [])                                  # a verified take: no note
+
+    def test_compare_verify_uses_the_unverified_take_with_a_note(self):
+        import test_design_verify as tv                                     # its synthetic verify measurement
+        r = c.einmessen_result("EA")
+        ms = mark(c.measurements("new"), {"P3"})
+        cv = ed.compare_verify(ms, r, c.cal(), tv.synth_verify(ms, r, "P3"))
+        self.assertEqual(cv["source"], "position")
+        self.assertIn("take-unverified", [n["code"] for n in cv["notes"]])
+        self.assertNotIn("average-no-take", [n["code"] for n in cv["notes"]])
 
 
 if __name__ == "__main__":
