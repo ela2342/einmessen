@@ -67,3 +67,14 @@ test('diagnostic (worker-live): the prime and the governor lookup log their key,
   assert.equal(checks[1].hit, false); assert.ok(checks[1].ms >= 0);
   _clearShapePassed();
 });
+
+test('worker-live (×4 telemetry, crest NaN): the rpc pinkUnits reply is transferred, yet the worker\'s own units stay intact — its next shapeChecks passes', async () => {
+  const { createEngineCore, transferablesOf } = await import('../../../src/engine/rpc-core.js');
+  const core = createEngineCore(), params = [P({ out: 5 }), P({ out: 6, hp: 80 })], msgs = [];
+  await core.handle({ id: 1, op: 'pinkUnits', args: { params } }, (m) => msgs.push(m));
+  const res = msgs.find((m) => m.id === 1 && m.ok).result;
+  for (const buf of transferablesOf(res)) structuredClone(buf, { transfer: [buf] });   // detach, as postMessage does
+  await core.handle({ id: 2, op: 'shapeChecks', args: { params } }, (m) => msgs.push(m));
+  const v = msgs.find((m) => m.id === 2 && m.ok).result;
+  assert.deepEqual(v.map((x) => x.issues), [[], []], JSON.stringify(v));
+});

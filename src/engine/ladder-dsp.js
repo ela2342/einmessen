@@ -59,7 +59,15 @@ export function fftPlans(sizes) { return sizes.map((n) => fftPlanTables(n)); }
  * BUG-095: the ladder's per-channel periodic pink units (E-03), computed in the engine worker before the ladder plays, so
  * the main thread only scales and repeats them (stimulus.js primePinkUnit). params: [{ seed, L, fs, bandHz, version, hpHz }].
  */
-export function ladderPinkUnits(params) { return params.map((p) => periodicPinkUnit(p)); }
+export function ladderPinkUnits(params) {
+  // COPIES (worker-live's ×4 telemetry: every worker shape verdict failed with "crest NaN dB"): the rpc reply TRANSFERS
+  // its typed arrays, and returning the cached units themselves detached this thread's own cache — the next shapeChecks
+  // then checked an empty unit. As fftPlanTables does, the cache stays intact and the copies travel.
+  return params.map((p) => {
+    const u = periodicPinkUnit(p);
+    return { ...u, x: u.x.slice(), ...(u.xUnfiltered ? { xUnfiltered: u.xUnfiltered.slice() } : {}) };
+  });
+}
 
 /**
  * BUG-095 (worker-live, 821c62c ×4: the first play per channel paid ≈ 220 ms for signalShapeIssues' FFT on the main
