@@ -136,13 +136,17 @@ test('atRig (this arming only): after the ladder the confirmed set may start at 
   const single = a.play(pinkProgram({ out: 1, levelDbfsRms: -35, durationS: 2 }), { ladder: lad });   // subset of the set at ≤ the level
   assert.equal(single.preambleFrames, 0);
   single.stop(); await single.done;
-  // re-arm (no option) → strict: the same program ramps from −50 again
+  // re-arm (no option) → strict. Owner (2026-12-25): a MEASUREMENT after a confirmed ladder starts at its level in every ramp
+  // mode; a level-check pink still ramps from −50 under strict
   a.governor.arm(a.deviceKey());
   const again = a.play(programFromPlan(plan), { ladder: lad });
   assert.equal(plannedPreamble({ adapter: a, ladder: lad, plan }).preambleS, again.preambleFrames / fs, 'planning helper = play() under strict');
-  assert.equal(plannedPreamble({ adapter: a, ladder: lad, levels: { 0: -40 } }).preambleS, (F + rampFrames(10, fs)) / fs);
-  assert.ok(again.preambleFrames > 25 * fs && again.rampMode === 'strict');
+  assert.ok(again.preambleFrames === 0 && again.rampMode === 'strict', `measurement preamble ${again.preambleFrames}`);
   again.stop(); await again.done;
+  const pinkStrict = a.play(pinkProgram({ out: 1, levelDbfsRms: -35, durationS: 2 }), { ladder: lad });
+  assert.ok(pinkStrict.preambleFrames > 0, 'a level-check pink keeps the strict ramp');
+  pinkStrict.stop(); await pinkStrict.done;
+  assert.ok(plannedPreamble({ adapter: a, plan }).preambleS > 30, 'without a ladder: unchanged (the strict sum floor)');
 });
 
 test('atRig: a set confirmed only per channel starts at S_conf,single − 10·log10 n (RA-1) and ramps the rest', async () => {
@@ -162,7 +166,7 @@ test('atRig: a set confirmed only per channel starts at S_conf,single − 10·lo
 });
 
 const DEFAULT_QUIET = quietRoom(ROOMS.default);   // E-90: the ladder ramps to the planned −35 (no +30 dB early stop below it)
-test('E-70 analysis: a strict run (25 s preamble cut out) equals an atRig run without preamble (same seed): |H| ±0.05 dB, drift ±0.5 ppm', async () => {
+test('owner (2026-12-25): after a confirmed ladder a measurement has NO preamble in either ramp mode; strict and atRig runs agree (same seed): |H| ±0.05 dB, drift ±0.5 ppm', async () => {
   const client = createEngineClient({ mode: 'inline' }), plan = buildPlan({ channels: chans3, blocks: 2 });
   const run = async (armOpts) => {
     const a = await sim(DEFAULT_QUIET, { speed: 400 }, armOpts);
@@ -173,7 +177,7 @@ test('E-70 analysis: a strict run (25 s preamble cut out) equals an atRig run wi
     return { m, pre };
   };
   const s = await run({}), r = await run({ strictRamp: false });   // qe-allow-atrig: analysis equivalence strict vs atRig (sim)
-  assert.ok(s.pre > 25 && r.pre === 0, `${s.pre} / ${r.pre}`);
+  assert.ok(s.pre === 0 && r.pre === 0, `${s.pre} / ${r.pre}`);
   assert.equal(s.m.status, 'ok', JSON.stringify(s.m.analysis.errors)); assert.equal(r.m.status, 'ok', JSON.stringify(r.m.analysis.errors));
   assert.ok(Math.abs(s.m.analysis.driftPpm - r.m.analysis.driftPpm) < 0.5, `${s.m.analysis.driftPpm} vs ${r.m.analysis.driftPpm}`);
   for (let c = 0; c < 3; c++) {
@@ -288,11 +292,11 @@ test('RA-8: a check() result (even one made with a forged ctx.confirmed) is re-c
   assert.throws(() => a.play(ramped, { ladder: lad }), (e) => ['fade', 'provenance'].includes(e.code), 'a ramped check() result is not a program either');
 });
 
-test('live TF: the scheduled stop stays ≤ 120 s ahead with the preamble (CC-4) — a 120 s chunk at −35 is refused, 90 s plays', async () => {
+test('live TF after a confirmed ladder (owner: no preamble): a 90 s chunk at −35 plays at once, the scheduled stop ≤ 120 s ahead (CC-4)', async () => {
   const a = await sim(RAMP_ROOM, { speed: 400 });
   const lad = await withLadder(a, [{ out: 0, kind: 'main' }]);
-  assert.throws(() => a.play(liveTfProgram({ out: 0, levelDbfsRms: -35, durationS: 120 }), { ladder: lad }), (e) => e.code === 'duration' && /CC-4/.test(e.message));
   const pb = a.play(liveTfProgram({ out: 0, levelDbfsRms: -35, durationS: 90 }), { ladder: lad });
+  assert.equal(pb.preambleFrames, 0);
   assert.ok(pb.durationFrames <= 120 * fs);
   pb.stop(); await pb.done;
 });

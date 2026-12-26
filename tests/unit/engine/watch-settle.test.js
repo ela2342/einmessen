@@ -46,7 +46,7 @@ test('an abort in the post-take phase (analysis / position watch / chain check) 
   } finally { await adapter.close(); }
 });
 
-test('AD §106 WS-A: a check that throws mid-ramp (the program still plays) → stopped at once: position-watch-failed, latched', async () => {
+test('AD §106 WS-A: a check that throws while the program plays → stopped at once: position-watch-failed, latched', async () => {
   const chans = [{ out: 0, role: 'L' }, { out: 1, role: 'R' }];
   const adapter = createSimAdapter({ room: 'default', speed: 20 });
   try {
@@ -54,8 +54,8 @@ test('AD §106 WS-A: a check that throws mid-ramp (the program still plays) → 
     const ladder = await withLadder(adapter, chans);
     let n = 0, thrownAt = null;
     const m = await runMeasurement({ adapter, ladder, client: createEngineClient({ mode: 'inline' }), plan: confirmedPlan(ladder, { channels: chans }), interim: false,
-      testHooks: { positionWatchOnEvent: (ev) => { if (ev.phase === 'ramp' && ++n === 4) { thrownAt = adapter.nowFrame(); throw new Error('injected'); } } } });
-    assert.ok(thrownAt !== null, 'the injected failure happened during the ramp');
+      testHooks: { positionWatchOnEvent: () => { if (++n === 2) { thrownAt = adapter.nowFrame(); throw new Error('injected'); } } } });   // owner: no measurement ramp any more — any watch check
+    assert.ok(thrownAt !== null, 'the injected failure happened while the program played');
     assert.equal(m.status, 'aborted');
     assert.deepEqual(m.analysis.errors, ['position-watch-failed'], JSON.stringify(m.analysis));
     assert.equal(adapter.governor.armed, false, 'latched like a watchdog trip');
