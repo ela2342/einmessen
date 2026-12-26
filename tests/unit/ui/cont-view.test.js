@@ -75,3 +75,19 @@ test('ux-spec v1.204/v1.205: the two cont-take notes and their chips', async () 
   assert.match(T('lag-unreliable'), /^ⓘ The timing could only be followed reliably in part of the take \(under 80 %\)/);
   assert.equal(S('clock-slip-repaired'), 'slip repaired'); assert.equal(S('lag-unreliable'), 'timing partly tracked');
 });
+
+test('ux-spec v1.206: Method Continuous · Blocks (default Continuous, per session), the planned loop from the engine', async () => {
+  const { measureMethod, plannedLoopText } = await import('../../../src/ui/state/cont.js');
+  const { contSizes } = await import('../../../src/engine/cont/stimulus.js');
+  assert.equal(measureMethod({ setup: {} }), 'cont');
+  assert.equal(measureMethod({ setup: { measureMethod: 'blocks' } }), 'blocks');
+  assert.equal(measureMethod(null), 'cont');
+  assert.equal(plannedLoopText(3, 48000, contSizes), 'Loop 2.7 s');
+  assert.equal(plannedLoopText(1, 48000, contSizes), 'Loop 1.4 s');
+  assert.equal(plannedLoopText(3, 48000, null), '—', 'until the engine module is loaded');
+  const fs = await import('node:fs');
+  const mv = fs.readFileSync(new URL('../../../src/ui/views/measure.js', import.meta.url), 'utf8');
+  assert.match(mv, /· continuous · \$\{chans\.map/, 'the start label names the method');
+  assert.match(mv, /Runs until you press Finish take/);
+  assert.match(mv, /Periodic pink noise \(shifted copies, continuous\)/);
+});

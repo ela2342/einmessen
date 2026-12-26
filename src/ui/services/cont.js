@@ -92,7 +92,7 @@ export function createContService({ store, audio, getEngine, getLadder, getLive,
     my.finishing = true;
     setC((c) => ({ ...c, phase: 'analysing' }));
     let m;
-    try { m = await my.finish({ client: getClient(), meta: { positionId: pid } }); }
+    try { m = await my.finish({ client: await getClient(), meta: { positionId: pid } }); }
     catch (e) { teardown(); sess = null; setC((c) => ({ ...c, phase: 'idle', stopReason: 'error', stopMessage: safetyCodeText(e.code, e) || e.message })); return { ok: false, reason: e.message }; }
     teardown(); sess = null;
     setC((c) => ({ ...c, phase: 'idle', stopReason: 'finished' }));

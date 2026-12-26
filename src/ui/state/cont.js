@@ -117,3 +117,15 @@ export function snrFromText(m) {
 export const NOT_USED_IN_CONT = 'Not used in a continuous take.';
 /** ux-spec v1.203: the period readout of a 'cont' take is its loop. */
 export function loopReadout(m) { const s = loopSeconds(m?.plan); return Number.isFinite(s) ? `Loop ${s >= 10 ? num(s, 0) : num(s, 1)} s` : null; }
+
+/** ux-spec v1.206: the session's measurement method; default Continuous (setup.measureMethod 'cont' | 'blocks'). */
+export const measureMethod = (session) => (session?.setup?.measureMethod === 'blocks' ? 'blocks' : 'cont');
+
+/** E-101: `Loop {L} s` as the engine will build it (contSizes from the engine module); '—' until it is loaded. */
+export function plannedLoopText(C, fs, contSizes) {
+  try {
+    const r = typeof contSizes === 'function' && C >= 1 && fs ? contSizes(C, fs) : null;
+    const t = r ? r.L / fs : null;
+    return Number.isFinite(t) ? `Loop ${t >= 10 ? num(t, 0) : num(t, 1)} s` : '—';
+  } catch { return '—'; }
+}
