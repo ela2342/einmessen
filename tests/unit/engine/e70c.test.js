@@ -45,23 +45,6 @@ test('E-70c ok path: result fields per channel (verdict ok, confirmed, energy sl
   assert.deepEqual(r.referenceInvalidated, []);
 });
 
-test('AG-2/AG-3: gainChangedOuts invalidates the reference of exactly those outputs for this run; recorded in the result and summary', async () => {   // qe-allow-gainchange: the engine test of AG-2/AG-3
-  const { a, r } = await ladder('default', [{ out: 0, role: 'L' }], { gainChangedOuts: [0] });   // qe-allow-gainchange: proves the engine option records AG-3
-  assert.equal(r.ok, true);
-  assert.equal(r.referenceInvalidated.length, 1);
-  assert.deepEqual({ ...r.referenceInvalidated[0], at: null }, { out: 0, by: 'gain-changed', at: null });   // qe-allow-gainchange: the engine test of AG-2/AG-3
-  assert.deepEqual(r.summary.referenceInvalidated.map((x) => x.out), [0]);
-  const bad = await runLevelLadder({ adapter: a, client, channels: buildPlan({ channels: [{ out: 0 }] }).channels, gainChangedOuts: [1] });   // qe-allow-gainchange: refusal of a foreign output
-  assert.equal(bad.code, 'ladder-options-invalid');
-  a.governor.disarm('t');
-  const na = await runLevelLadder({ adapter: a, client, channels: buildPlan({ channels: [{ out: 0 }] }).channels, gainChangedOuts: [0] });   // qe-allow-gainchange: only while armed
-  assert.equal(na.code, 'not-armed');
-  // the next run without the option: nothing invalidated (consumed by its one run)
-  a.governor.arm(a.deviceKey());
-  const next = await runLevelLadder({ adapter: a, client, channels: buildPlan({ channels: [{ out: 0 }] }).channels });
-  assert.deepEqual(next.referenceInvalidated, []);
-});
-
 test('E-70c/AE v1.78: chain-too-quiet (the Z / slope confirm gate fails) records referenceInvalidated (EC-3); a low margin alone confirms with low-margin', async () => {
   const q = (db) => ({ driftPpm: 8, noise: { rmsDbfs: -80, color: 'pink', seed: 3 }, channels: { 0: { delayMs: 10, gain: Math.pow(10, db / 20), filters: [{ type: 'hp', fHz: 60 }] } } });
   const { r } = await ladder(q(-60), [{ out: 0, role: 'L' }]);                 // Z ≈ 24 at −35 (< 25), no slope verdict
