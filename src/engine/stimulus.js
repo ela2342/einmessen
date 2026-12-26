@@ -172,13 +172,30 @@ export function timeline(plan) {
  * opts.fadesInBuffer (simulation only, S13) bakes the fade ramps into the buffers.
  * Returns { buffers: Map<out, Float32Array>, perChannel: [...stimulus metadata], playFrames, timeline, fade }.
  */
+/**
+ * BUG-095 (team-lead: written for any "known periodic sequence × known gain per segment", so §14's shifted copies use it
+ * unchanged): the played layout of a plan channel — x[j] = gain_s · period[(j + phase) mod L] for j ∈ segment s. Hadamard:
+ * phase 0, gain = the row's sign per segment, the suffix continuing the last segment's sign.
+ */
+export function planSegments(tl, row) {
+  const { M, S, segSamples, suffix, playFrames } = tl, segs = [];
+  for (let s = 0; s < S; s++) {
+    const g = segmentSign(row, s, M), a = s * segSamples, b = a + segSamples;
+    if (segs.length && segs[segs.length - 1].gain === g) segs[segs.length - 1].end = b; else segs.push({ start: a, end: b, gain: g });
+  }
+  if (suffix > 0) { const g = segmentSign(row, S - 1, M), a = S * segSamples; if (segs.length && segs[segs.length - 1].gain === g) segs[segs.length - 1].end = playFrames; else segs.push({ start: a, end: playFrames, gain: g }); }
+  return { phase: 0, segments: segs };
+}
+
 export function buildProgram(plan, opts = {}) {
   const tl = timeline(plan);
   const { L, M, S, segSamples, suffix, playFrames } = tl;
   const buffers = new Map(), perChannel = [];
+  const analysis = opts.analysis !== false;                            // BUG-095: a program that only PLAYS needs no X_c FFT
   for (const ch of plan.channels) {
-    const st = channelStimulus({ seed: ch.seed, L, fs: plan.sampleRate, bandHz: plan.stimulusBandHz, hpHz: ch.stimulusHpHz ?? null,
-                                 levelDbfsRms: plan.levelDbfsRms + (ch.trimDb ?? 0), version: plan.stimulusVersion });
+    const sp = { seed: ch.seed, L, fs: plan.sampleRate, bandHz: plan.stimulusBandHz, hpHz: ch.stimulusHpHz ?? null,
+                 levelDbfsRms: plan.levelDbfsRms + (ch.trimDb ?? 0), version: plan.stimulusVersion };
+    const st = analysis ? channelStimulus(sp) : { ...channelPeriod(sp), Xre: null, Xim: null, seedRequested: ch.seed };
     const buf = new Float32Array(playFrames);
     const per = plan.periodsPerSegment;
     for (let s = 0; s < S; s++) {
@@ -194,8 +211,8 @@ export function buildProgram(plan, opts = {}) {
     if (opts.fadesInBuffer) applyFade(buf, tl.fade);
     buffers.set(ch.out, buf);
     perChannel.push({ out: ch.out, seed: st.seed, seedRequested: st.seedRequested, rotation: st.rotation,
-                      crestDb: st.crestDb, levelDbfsRms: st.levelDbfsRms, row: ch.row, X: { re: st.Xre, im: st.Xim },
-                      period: st.period });
+                      crestDb: st.crestDb, levelDbfsRms: st.levelDbfsRms, row: ch.row, X: analysis ? { re: st.Xre, im: st.Xim } : null,
+                      period: st.period, layout: planSegments(tl, ch.row) });
   }
   return { buffers, perChannel, playFrames, timeline: tl,
            fade: { fadeFrames: tl.fade, fadeInEndFrame: tl.fade, fadeOutStartFrame: playFrames - tl.fade, endFrame: playFrames } };

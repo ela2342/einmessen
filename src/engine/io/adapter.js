@@ -177,12 +177,14 @@ export function safetyContentKey(t) {
 }
 
 export function programFromPlan(plan) {
-  const p = buildProgram(plan);
+  const p = buildProgram(plan, { analysis: false });                   // BUG-095: a played program needs no analysis FFT
   const levelDbfsRms = {};
   for (const ch of plan.channels) levelDbfsRms[ch.out] = plan.levelDbfsRms + (ch.trimDb ?? 0);
   return { signalType: 'multinoise', buffers: p.buffers, levelDbfsRms, periodSamples: plan.periodSamples, fade: p.fade,
            playFrames: p.playFrames, loop: false, maxDurationS: Math.ceil(p.playFrames / plan.sampleRate) + 1, timeline: p.timeline,
-           sampleRate: plan.sampleRate, provenance: { kind: 'plan', plan: structuredClone(plan) } };
+           sampleRate: plan.sampleRate, provenance: { kind: 'plan', plan: structuredClone(plan) },
+           // BUG-095: each output's played layout (period × gain per segment) — the governor uses only the one it regenerates
+           segmentLayout: new Map(p.perChannel.map((c) => [c.out, Object.freeze({ period: c.period, ...c.layout })])) };
 }
 
 /**
@@ -349,25 +351,62 @@ export function windowStarts(from, to) {
  * to) from prefix sums of per² over two periods (Float64, exact window sums). Equal to scanBuffer of the materialised buffer
  * within float summation error (tested).
  */
-export function scanPeriodic(per, phase, N, from, to) {
+export function scanPeriodic(per, phase, N, from, to) { return scanSegmented(per, phase, [{ start: 0, end: N, gain: 1 }], N, from, to); }
+
+/**
+ * BUG-095 (team-lead: for ANY output whose samples are a known periodic sequence × a known gain per segment — the Hadamard
+ * plan today, §14's shifted copies later): scanBuffer's result for x[j] = gain_s · per[(j + phase) mod L], j ∈ segment s
+ * (segments contiguous over [0, N)), from the one period: the peak over every played sample (|gain_s| × the period's peak
+ * over the phases segment s plays), any non-finite sample or gain → refuse, and the SP-3 RMS over the SAME windowStarts
+ * from prefix sums of per² (Float64), gain² per overlapping segment. Equal to scanBuffer of the materialised stream within
+ * float error (tested; bit-exact for gains ±1).
+ */
+export function scanSegmented(per, phase, segments, N, from, to) {
   const L = per.length;
   scannedSamples += L;
-  let pk = 0, bad = false;
-  const seen = N >= L ? L : N;                                          // the phases actually played
-  for (let m = 0; m < seen; m++) { const v = per[(m + phase) % L], x = v < 0 ? -v : v; if (x > pk) pk = x; else if (!(x <= pk)) bad = true; }
   const pre = new Float64Array(2 * L + 1);                              // Σ per² from phase 0, over two periods
+  let perPk = 0, bad = false;
   for (let i = 0; i < 2 * L; i++) { const v = per[i % L]; pre[i + 1] = pre[i] + v * v; }
+  for (let i = 0; i < L; i++) { const v = per[i], x = v < 0 ? -v : v; if (x > perPk) perPk = x; else if (!(x <= perPk)) bad = true; }
+  if (bad || !Number.isFinite(pre[L]) || !segments.every((sg) => Number.isFinite(sg.gain))) return { peak: NaN, worstRmsDbfs: Infinity };
   const total = pre[L];
-  if (bad || !Number.isFinite(total)) return { peak: NaN, worstRmsDbfs: Infinity };
-  const { W, starts } = windowStarts(from, to);
-  if (W <= 0) return { peak: !(pk <= 1e9) ? NaN : pk, worstRmsDbfs: -Infinity };
-  const sumFrom = (j, len) => {                                         // Σ x² over [j, j + len) of the periodic stream
-    const full = Math.floor(len / L), rest = len - full * L, s0 = (j + phase) % L;
+  const sumFrom = (j, len) => {                                         // Σ per² over [j, j + len) of the unit-gain stream
+    if (len <= 0) return 0;
+    const full = Math.floor(len / L), rest = len - full * L, s0 = (((j + phase) % L) + L) % L;
     return full * total + (pre[s0 + rest] - pre[s0]);
   };
+  let pk = 0;
+  for (const sg of segments) {
+    const a = Math.max(0, sg.start), b = Math.min(N, sg.end), g = Math.abs(sg.gain);
+    if (b <= a || g === 0) continue;
+    let m = 0;
+    if (b - a >= L) m = perPk;
+    else for (let j = a; j < b; j++) { const v = per[(((j + phase) % L) + L) % L], x = v < 0 ? -v : v; if (x > m) m = x; }
+    const p = Math.fround(g * m); if (p > pk) pk = p;
+  }
+  const { W, starts } = windowStarts(from, to);
+  if (W <= 0) return { peak: !(pk <= 1e9) ? NaN : pk, worstRmsDbfs: -Infinity };
   let worst = -Infinity;
-  for (const o of starts) worst = Math.max(worst, db10(sumFrom(o, W) / W));
+  for (const o of starts) {
+    let sum = 0;
+    for (const sg of segments) {
+      const a = Math.max(o, sg.start), b = Math.min(o + W, sg.end);
+      if (b > a) sum += sg.gain * sg.gain * sumFrom(a, b - a);
+    }
+    worst = Math.max(worst, db10(sum / W));
+  }
   return { peak: !(pk <= 1e9) ? NaN : pk, worstRmsDbfs: worst };
+}
+
+/** True if buf is EXACTLY the layout's stream (gain ±1: the period's bits with the sign bit flipped per segment). */
+export function matchesLayout(buf, per, phase, segments) {
+  const L = per.length, b32 = new Uint32Array(buf.buffer, buf.byteOffset, buf.length), p32 = new Uint32Array(per.buffer, per.byteOffset, L);
+  for (const sg of segments) {
+    if (sg.gain !== 1 && sg.gain !== -1) return false;                  // only sign layouts are bit-verified
+    const flip = sg.gain < 0 ? 0x80000000 : 0;
+    for (let j = sg.start; j < sg.end; j++) if (b32[j] !== ((p32[(((j + phase) % L) + L) % L] ^ flip) >>> 0)) return false;
+  }
+  return segments.length > 0 && segments[0].start === 0 && segments[segments.length - 1].end === buf.length;
 }
 
 /** BUG-095: the played stream of a looped program's output, materialised: x[j] = per[(j + phase) mod L], j ∈ [0, N). */
@@ -1053,9 +1092,15 @@ export class SafetyGovernor {
       if (declared > P.capDbfsRms + 1e-9) fail('level-above-cap', `declared ${declared} dBFS RMS > cap ${P.capDbfsRms}`, { requested: declared, cap: P.capDbfsRms });
       if (this.#blackBox(out) && declared > BLACK_BOX_CAP_DBFS + 1e-9)
         fail('black-box-cap', `output ${out + 1} has no speaker description: at most ${BLACK_BOX_CAP_DBFS} dBFS RMS until it is described (BB-1)`, { requested: declared, cap: BLACK_BOX_CAP_DBFS, out });
+      // BUG-095 (worker-live's ×4 profile: the measurement start's full scan, 107 ms at ×4): a plan output the governor
+      // regenerated is EXACTLY its layout (bit-verified: the period's bits, the sign bit per segment) → scanned from the period
+      // (scanSegmented ≡ scanBuffer); anything else → the full scan
+      const lay = ref.provenance.kind === 'plan' ? ref.segmentLayout?.get(out) : null;
+      const layOk = !!lay && matchesLayout(buf, lay.period, lay.phase, lay.segments);
       if (!willRamp) {
         // SP-4 peak ≤ min(−12 dBFS, declared + 14.1 dB)
-        const sc = scanBuffer(buf, ref.fade.fadeInEndFrame, n - F);       // one pass: the peak and every SP-3 window
+        const sc = layOk ? scanSegmented(lay.period, lay.phase, lay.segments, n, ref.fade.fadeInEndFrame, n - F)
+          : scanBuffer(buf, ref.fade.fadeInEndFrame, n - F);              // one pass: the peak and every SP-3 window
         if (Number.isNaN(sc.peak)) fail('program', 'non-finite sample');
         const peak = sc.peak;
         peaks.set(out, peak);
@@ -1071,7 +1116,10 @@ export class SafetyGovernor {
       let period, hpHz, shapeSeed = null;
       if (ref.provenance.kind === 'plan') {
         period = buf.slice(L, 2 * L);                                    // segment 0, second period: no fades
-        hpHz = ref.provenance.plan.channels.find((c) => c.out === out)?.stimulusHpHz ?? null;
+        const pc = ref.provenance.plan.channels.find((c) => c.out === out);
+        hpHz = pc?.stimulusHpHz ?? null;
+        // BUG-095: a bit-verified layout's period IS the channel's unit (× gain): its shape verdict is the unit's (per key)
+        if (layOk) { period = lay.period; shapeSeed = pc.seed; }
       } else {
         // the channel's own stimulus parameters: a pink-set carries them per channel (found while touching this: the joint
         // step's shape check re-derived a period from the set's top-level provenance, which has no seed or HP)
@@ -1084,7 +1132,9 @@ export class SafetyGovernor {
       // BUG-095 (worker-live, ×4 profile on c4894f5: signalShapeIssues' FFT, up to 94 ms per play at ×4): the shape of a periodic
       // pink unit is a property of the unit (level only scales it), so a PASSED verdict is kept per unit key; a
       // measurement period (taken from the buffer itself) is always checked
-      const shapeKey = ref.provenance.kind === 'plan' ? null : pinkUnitKey({ seed: shapeSeed, L, fs, bandHz: [16, 21000], version: hpHz !== null ? 2 : 1, hpHz });
+      const shapeKey = ref.provenance.kind === 'plan'
+        ? (layOk ? pinkUnitKey({ seed: shapeSeed, L, fs, bandHz: ref.provenance.plan.stimulusBandHz, version: ref.provenance.plan.stimulusVersion, hpHz }) : null)
+        : pinkUnitKey({ seed: shapeSeed, L, fs, bandHz: [16, 21000], version: hpHz !== null ? 2 : 1, hpHz });
       const shape = shapeKey !== null && SHAPE_PASSED.has(shapeKey) ? [] : signalShapeIssues(period, fs, [16, 21000], hpHz);
       if (shapeKey !== null && !shape.length) { SHAPE_PASSED.add(shapeKey); if (SHAPE_PASSED.size > 256) SHAPE_PASSED.delete(SHAPE_PASSED.values().next().value); }
       if (shape.length) fail('signal-shape', `buffer ${out + 1}: ${shape.join('; ')}`);
