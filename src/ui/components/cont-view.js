@@ -50,7 +50,7 @@ export function ContLive() {
       ${running ? html`<${Button} kind="primary small" tip="ctl.finish-take" testid="cont-finish" onClick=${() => services.cont.finish()}>■ Finish take</${Button}>` : null}
     </div>
     <div class="cont-body">
-      <div class="plot-area cont-plot">${panels.length ? html`<${PlotStack} panels=${panels} xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${true} syncKey="cont" heading="Continuous take" testid="cont-plot" />`
+      <div class="plot-area cont-plot" style=${`--cont-strips:${outs.length}`}>${panels.length ? html`<${PlotStack} panels=${panels} xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${true} syncKey="cont" heading="Continuous take" testid="cont-plot" />`
         : html`<div class="dim small panel-pad" data-testid="cont-waiting">${running ? 'collecting' : ''}</div>`}
         ${cohCollecting(feed) && running ? html`<div class="dim small" data-tip="term.coherence" tabindex="0" data-testid="cont-coh-collecting">collecting</div>` : null}</div>
       <aside class="cont-rows small" aria-label="Per output">${rows.map((r) => html`<div class="cont-row" key=${r.out} data-testid=${`cont-row-${r.out}`}>
