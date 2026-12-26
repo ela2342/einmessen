@@ -21,7 +21,7 @@ test('E-107: one event per hop, with Q10 per output (null before 2 loops), loops
   core.subscribe('c', { layer: 'cont', reference: { plan, startFrame: 0 }, averaging: 2 });
   for (let o = 0; o < frames; o += 4096) core.push(o, Float32Array.from(y.subarray(o, Math.min(frames, o + 4096))));
   const inst = core.subs.get('c').inst;
-  assert.equal(evs.length, inst.n, 'one event per analysed hop');
+  assert.equal(evs.length, inst.accumulated, 'one event per analysed hop');
   const hops = evs.map((e) => e.hopFrame);
   for (let i = 1; i < hops.length; i++) assert.equal(hops[i] - hops[i - 1], plan.hop, 'consecutive hops, no gaps');
   const last = evs.at(-1);

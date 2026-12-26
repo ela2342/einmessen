@@ -240,7 +240,7 @@ export class ContEstimator {
     });
     this.S2 = (1 - a) ** 2 * this.S2 + a * a;
     this.n++;
-    this.newHops.push(this.lastHopT);
+    this.newHops.push(this.lastHopT); this.accumulated = (this.accumulated ?? 0) + 1;
   }
 
   /** The stimulus times of the hops analysed since the last call (the live layer emits one event per hop, E-107). */
