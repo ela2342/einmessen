@@ -6,7 +6,7 @@ import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createSimAdapter } from '../../../src/engine/io/sim.js';
 import { SafetyGovernor, pinkProgram, pinkSetProgram, liveTfProgram, programFromPlan, envelopeIssue, envelopeDbAt, rampFrames,
-         strictPreambleS, RAMP_FLOOR_DBFS, RAMP_RATE_DB_PER_S } from '../../../src/engine/io/adapter.js';
+         strictPreambleS, RAMP_FLOOR_DBFS, RAMP_RATE_DB_PER_S, loopBuffer } from '../../../src/engine/io/adapter.js';
 import { simpleTopology } from '../../../src/engine/io/topology-guard.js';
 import { Watchdog, watchSpec } from '../../../src/engine/io/watchdog.js';
 import { runLevelLadder, ladderDurationS, plannedPreamble, LADDER_CAPTURE_LEAD_S } from '../../../src/engine/ladder.js';
@@ -63,7 +63,10 @@ test('E-70: the governor ramps a pink program from −50 dBFS at ≤ 0.6 dB/s as
   assert.equal(c.preambleFrames, F + R); assert.equal(c.playFrames, p.playFrames + F + R);
   assert.deepEqual(e.knots.map((k) => [...k]), [[F, -15], [F + R, 0]]);
   assert.equal(e.fromDbfs, -50); assert.equal(e.toDbfs, -35); assert.ok(e.rateDbPerS <= RAMP_RATE_DB_PER_S && e.rateDbPerS > 0.5999);
-  const x = c.buffers.get(1), y = p.buffers.get(1);
+  // BUG-095 option 1: the ramped periodic program comes back as ONE looped period (+ its phase); the played stream is
+  // per[(j + phase) mod L] — materialised here to check it bit-exactly
+  assert.ok(c.periodLoop && c.buffers.get(1).length === 65536, 'one looped period');
+  const x = loopBuffer(c.buffers.get(1), c.periodLoop.phase, c.playFrames), y = p.buffers.get(1);
   for (let i = 0; i < y.length; i += 101) assert.equal(x[c.preambleFrames + i], y[i]);
   for (let j = 0; j < c.preambleFrames; j += 97) assert.equal(x[j], x[j + 65536], 'the preamble is the same periodic sequence');
   assert.equal(c.fade.fadeInEndFrame, F); assert.equal(c.fade.fadeOutStartFrame, c.playFrames - F);
