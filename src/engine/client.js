@@ -62,6 +62,8 @@ export function createEngineClient({ mode = 'worker' } = {}) {
     },
     /** BUG-095: pre-warm the ladder's FFT plans in the engine worker. */
     warm(fs, opts = {}) { return call('warm', { fs }, [], opts).promise; },
+    /** BUG-095: the ladder's periodic pink units, built in the engine worker. */
+    pinkUnits(params, opts = {}) { return call('pinkUnits', { params }, [], opts).promise; },
     terminate() {
       worker?.terminate();
       for (const [, p] of pending) p.reject(Object.assign(new Error('engine terminated'), { code: 'aborted' }));

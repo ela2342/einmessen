@@ -18,7 +18,7 @@
 import { SafetyError } from './safety-error.js';
 import { WATCHDOG_RMS_ABS_DBFS } from './watchdog.js';
 import { STRICT_POLICY, isPolicy } from './safety-policy.js';
-import { buildProgram, channelStimulus, periodicPinkUnit } from '../stimulus.js';
+import { buildProgram, channelPeriod, periodicPinkUnit } from '../stimulus.js';
 import { signalShapeIssues, crestDb, CREST_MIN_DB, CREST_MAX_DB } from './signal-shape.js';
 import { buildPlan } from '../plan.js';
 import { verifyRender } from './preview-brand.js';
@@ -207,7 +207,7 @@ export function pinkProgram({ out, levelDbfsRms, durationS, seed = 4242 + 17 * o
     const g = Math.pow(10, levelDbfsRms / 20) / Math.sqrt(s / (n - 2 * fadeFrames));
     for (let i = 0; i < n; i++) buf[i] = u.x[i] * g;
   } else {
-    const st = channelStimulus({ seed, L: periodSamples, fs: sampleRate, bandHz: [16, 21000], levelDbfsRms, version, hpHz: stimulusHpHz });
+    const st = channelPeriod({ seed, L: periodSamples, fs: sampleRate, bandHz: [16, 21000], levelDbfsRms, version, hpHz: stimulusHpHz });   // BUG-095: no analysis FFT for a played period
     for (let i = 0; i < n; i++) buf[i] = st.period[i % periodSamples];
   }
   return { signalType: 'pink', buffers: new Map([[out, buf]]), levelDbfsRms: { [out]: levelDbfsRms }, periodSamples,
@@ -239,7 +239,7 @@ export function pinkSetProgram({ channels, levelDbfsRms, durationS, sampleRate =
     if (hp !== null && !(typeof hp === 'number' && hp >= 20 && hp <= 10000)) throw new SafetyError('program', 'pink set: stimulusHpHz must be 20…10000 Hz or null');
     if (!Number.isInteger(seed)) throw new SafetyError('program', 'pink set: integer seeds');
     seen.add(out);
-    const st = channelStimulus({ seed, L, fs: sampleRate, bandHz: [16, 21000], levelDbfsRms: lc, version: hp !== null ? 2 : 1, hpHz: hp });
+    const st = channelPeriod({ seed, L, fs: sampleRate, bandHz: [16, 21000], levelDbfsRms: lc, version: hp !== null ? 2 : 1, hpHz: hp });   // BUG-095
     const buf = new Float32Array(n); for (let i = 0; i < n; i++) buf[i] = st.period[i % L];
     buffers.set(out, buf); levels[out] = lc;
     chs.push({ out, seed, stimulusHpHz: hp, ...(lc !== levelDbfsRms ? { levelDbfsRms: lc } : {}) });
@@ -272,7 +272,7 @@ export function liveTfProgram({ out, levelDbfsRms, durationS, seed = 4242 + 17 *
   const n = Math.round(durationS * sampleRate);
   if (n > MAX_DURATION_S * sampleRate) throw new SafetyError('duration', `live TF chunk longer than ${MAX_DURATION_S} s`);
   const version = stimulusHpHz !== null ? 2 : 1;
-  const st = channelStimulus({ seed, L, fs: sampleRate, bandHz: [16, 21000], levelDbfsRms, version, hpHz: stimulusHpHz });
+  const st = channelPeriod({ seed, L, fs: sampleRate, bandHz: [16, 21000], levelDbfsRms, version, hpHz: stimulusHpHz });   // BUG-095
   const buf = new Float32Array(n);
   for (let i = 0; i < n; i++) buf[i] = st.period[(phaseOffset + i) % L];
   const F = Math.round(FADE_S * sampleRate);
@@ -1035,7 +1035,7 @@ export class SafetyGovernor {
         hpHz = ref.provenance.plan.channels.find((c) => c.out === out)?.stimulusHpHz ?? null;
       } else {
         hpHz = ref.provenance.stimulusHpHz ?? null;
-        period = channelStimulus({ seed: ref.provenance.seed, L, fs, bandHz: [16, 21000], levelDbfsRms: declared,
+        period = channelPeriod({ seed: ref.provenance.seed, L, fs, bandHz: [16, 21000], levelDbfsRms: declared,   // BUG-095: the period only
                                    version: hpHz !== null ? 2 : 1, hpHz }).period;
       }
       const shape = signalShapeIssues(period, fs, [16, 21000], hpHz);
@@ -1116,7 +1116,7 @@ export class SafetyGovernor {
         // a scaled excerpt (E-03.7a) is shorter than a period: with a preamble the whole program is the standard periodic
         // stream at the declared level, the last n frames = period[0 … n)
         const hp = pv.stimulusHpHz ?? null;
-        const per = channelStimulus({ seed: pv.seed, L, fs, bandHz: [16, 21000], levelDbfsRms: pv.levelDbfsRms, version: hp !== null ? 2 : 1, hpHz: hp }).period;
+        const per = channelPeriod({ seed: pv.seed, L, fs, bandHz: [16, 21000], levelDbfsRms: pv.levelDbfsRms, version: hp !== null ? 2 : 1, hpHz: hp }).period;   // BUG-095
         for (let j = 0; j < N; j++) x[j] = per[(((j - P) % L) + L) % L];
       } else {
         x.set(b, P);                                                     // program unchanged after the preamble

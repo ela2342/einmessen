@@ -40,3 +40,29 @@ test('AD: the worker stops answering during the ramp → the ladder returns (che
   assert.ok(['checks-stalled', 'ladder-checks-failed'].includes(r.code), `${r.code}: ${r.message}`);
   assert.equal(playing, false);
 });
+
+// BUG-095 (worker-live's 4× profile on 77f151d: the programme build at each ramp start, pinkProgram > channelStimulus >
+// periodicPinkUnit + an analysis FFT nobody needs): the units are computed in the engine worker before the ladder plays and
+// primed into the main thread's cache; a played period no longer computes the analysis FFT.
+test('BUG-095: the ladder primes its channels\' pink units from the engine worker before the first sound (bounded: a hung call does not stop it)', { timeout: 60000 }, async () => {
+  const c = createEngineClient({ mode: 'inline' });
+  const seen = [];
+  const spy = { ...c, pinkUnits: (params, opts) => { seen.push(params); return c.pinkUnits(params, opts); } };
+  const { r } = await ladderWith(spy);
+  assert.equal(r.ok, true, `${r.code} ${r.message}`);
+  assert.equal(seen.length, 1);
+  assert.deepEqual(seen[0].map((p) => [p.seed, p.L, p.fs, p.version]), [[4242, 65536, 48000, 1]]);
+  const hung = { ...c, pinkUnits: () => new Promise(() => {}) };
+  const { r: r2 } = await ladderWith(hung);
+  assert.equal(r2.ok, true, `a hung pinkUnits only costs time: ${r2.code} ${r2.message}`);
+});
+
+test('BUG-095: channelPeriod is channelStimulus\'s period bit-exactly (without the analysis FFT)', async () => {
+  const { channelPeriod, channelStimulus } = await import('../../../src/engine/stimulus.js');
+  for (const hpHz of [null, 100]) {
+    const p = { seed: 4259, L: 65536, fs: 48000, bandHz: [16, 21000], levelDbfsRms: -35, version: hpHz ? 2 : 1, hpHz };
+    const a = channelPeriod(p).period, b = channelStimulus(p).period;
+    assert.equal(a.length, b.length);
+    for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) assert.fail(`sample ${i}: ${a[i]} ≠ ${b[i]}`);
+  }
+});

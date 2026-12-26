@@ -3,6 +3,7 @@
 // runs in the engine worker (rpc op 'ladderDsp') and, for tests and the inline client, anywhere. Node and browser.
 import { rfft } from './dsp/fft.js';
 import { bandPresence, PRESENCE_MAX_LAG_S, PRESENCE_WINDOW_S } from './presence.js';
+import { periodicPinkUnit } from './stimulus.js';
 
 const db10 = (x) => 10 * Math.log10(Math.max(x, 1e-300));
 
@@ -49,3 +50,9 @@ export function warmLadderDsp(fs, windowsS = [PRESENCE_WINDOW_S, 4]) {
   }
   return windowsS;
 }
+
+/**
+ * BUG-095: the ladder's per-channel periodic pink units (E-03), computed in the engine worker before the ladder plays, so
+ * the main thread only scales and repeats them (stimulus.js primePinkUnit). params: [{ seed, L, fs, bandHz, version, hpHz }].
+ */
+export function ladderPinkUnits(params) { return params.map((p) => periodicPinkUnit(p)); }

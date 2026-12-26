@@ -38,6 +38,8 @@ import { NoiseEstimator } from './roomnoise.js';
 import { STRICT_POLICY } from './io/safety-policy.js';
 import { tPublish, tEvent } from './telemetry-bus.js';
 import { PLAN_DEFAULTS } from './plan.js';
+import { primePinkUnit } from './stimulus.js';
+import { PERIOD_SAMPLES_BY_RATE } from '../contracts/constants.js';
 import { splCalibration } from './cal.js';
 import { WeightingFilter } from './live/weighting.js';
 import { WATCHDOG_RMS_ABS_DBFS } from './io/watchdog.js';
@@ -343,6 +345,14 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
   };
   // BUG-095: plans built before the first check (bounded too: a cold plan only costs time, a hung worker never blocks)
   try { await bounded(client.warm?.(fs) ?? Promise.resolve(), LADDER_DSP_MIN_BOUND_MS); } catch { /* the batches carry their own bound */ }
+  // BUG-095 (worker-live's 4× profile: the programme build at each ramp start, ≈ 70 ms unthrottled): the channels' periodic
+  // pink units are computed in the engine worker before the first sound and put into this thread's cache (pure and
+  // deterministic: the same unit the programme would build). Bounded; on any failure the programme builds them itself.
+  try {
+    const params = channels.map((c) => ({ seed: 4242 + 17 * c.out, L: PERIOD_SAMPLES_BY_RATE[fs], fs, bandHz: [16, 21000], version: c.stimulusHpHz != null ? 2 : 1, hpHz: c.stimulusHpHz ?? null }));
+    const units = client.pinkUnits ? await bounded(client.pinkUnits(params), LADDER_DSP_MIN_BOUND_MS * 2) : [];
+    units.forEach((u, i) => primePinkUnit(params[i], u));
+  } catch { /* the programme builds its own units */ }
   // E-70c: the ambient = the median of the 0.5 s windows of 2 s of silence; their spread > 6 dB → 'noisy-room'
   const ambientOf = async (band, out = null) => {
     const x = await captureWindow(adapter, client, adapter.nowFrame() + Math.round(LADDER_CAPTURE_LEAD_S * fs), Math.round(LADDER_AMBIENT_E70C_S * fs), 'ambient');
@@ -529,13 +539,13 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
         worked = true;
         const a = nextCheck - W, b = nextCheck; nextCheck += C;
         if (signal?.aborted) { why = { code: 'aborted', message: 'ladder stopped' }; break; }
-        // BUG-095: this check's whole spectral work in one worker batch (window stats, presence, the 0.5 s segment, the
-        // joint step's per-channel presences); the rules below run on its results exactly as before
+        // BUG-095: this check's whole spectral work in one worker batch (window stats, presence, the joint step's per-channel
+        // presences); the rules below run on its results exactly as before
         const jointDue = joint && jointRefs.length ? jointRefs.filter((jr) => b >= jr.CW) : [];
-        const rs = await dsp(x, [{ kind: 'stats', a, b, band }, presTask(b), { kind: 'stats', a: b - C, b, band },
+        const rs = await dsp(x, [{ kind: 'stats', a, b, band }, presTask(b),
           ...jointDue.map((jr) => ({ kind: 'presence', a: b - jr.CW, b, bands: { in: jr.band }, ref: jr.refAt }))]);
         if (why) break;                                                   // stopped meanwhile (STOP, a trip, stalled)
-        const jointPres = new Map(jointDue.map((jr, i) => [jr, rs[3 + i].in]));
+        const jointPres = new Map(jointDue.map((jr, i) => [jr, rs[2 + i].in]));
         const st = rs[0], lv = heardAt((a + b) / 2), sig = Math.max(st.inBand - amb.inBand, 0);
         const phase = env && b <= env.rampStartFrame ? 'hold' : env && (a + b) / 2 < env.rampEndFrame ? 'ramp' : 'top';
         // E-70e (D-060): presence on EVERY check (a start below the room noise is the normal case); computed before the

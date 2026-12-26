@@ -27,12 +27,26 @@ export function stimulusBins(L, fs, bandHz) {
 /** LR4 high-pass magnitude x⁴/(1+x⁴), x = f/fc (E-03b; zero phase). */
 export const lr4HpMag = (f, fc) => { const x4 = Math.pow(f / fc, 4); return x4 / (1 + x4); };
 
+/** The cache key of a periodic pink unit (the same parameters always give the same unit, bit-exactly). */
+export const pinkUnitKey = ({ seed, L, fs, bandHz, version = 1, hpHz = null }) => `${version}|${seed}|${L}|${fs}|${bandHz[0]}|${bandHz[1]}|${hpHz}`;
+
+/**
+ * BUG-095 (worker-live's 4× profile: the ladder's programme build on the main thread at each ramp start): put a unit computed
+ * elsewhere (the engine worker, same code) into this thread's cache. The unit is pure and deterministic in its parameters,
+ * so the cached copy is the one periodicPinkUnit would compute here.
+ */
+export function primePinkUnit(params, unit) {
+  if (!unit || !(unit.x instanceof Float64Array) || unit.x.length !== params.L) return false;
+  pinkCache.set(pinkUnitKey(params), unit);
+  return true;
+}
+
 export function periodicPinkUnit({ seed, L, fs, bandHz, version = 1, hpHz = null }) {
   if (version !== 1 && version !== 2) throw new Error(`unknown stimulusVersion ${version}`);
   if (version === 1 && hpHz != null) throw new Error('stimulusVersion 1 has no protection high-pass');
   if (hpHz != null && !(hpHz > 0)) throw new Error('hpHz must be > 0');
   // v2 channels without an HP are generated exactly as v1 (only shaped channels differ)
-  const key = `${version}|${seed}|${L}|${fs}|${bandHz[0]}|${bandHz[1]}|${hpHz}`;
+  const key = pinkUnitKey({ seed, L, fs, bandHz, version, hpHz });
   const hit = pinkCache.get(key);
   if (hit) return hit;
   const { kLo, kHi } = stimulusBins(L, fs, bandHz);
@@ -93,6 +107,15 @@ export function channelStimulus({ seed, L, fs, bandHz, levelDbfsRms, version = 1
   const X = rfft(period, L);
   return { period, Xre: X.re, Xim: X.im, seed: u.seed, seedRequested: u.seedRequested, rotation: u.rotation,
            crestDb: u.crestDb, levelDbfsRms, hpHz: u.hpHz };
+}
+
+/** The Float32 period of channel c only (as channelStimulus, without the analysis FFT): for programs that only play it. */
+export function channelPeriod({ seed, L, fs, bandHz, levelDbfsRms, version = 1, hpHz = null }) {
+  const u = periodicPinkUnit({ seed, L, fs, bandHz, version, hpHz });
+  const g = Math.pow(10, levelDbfsRms / 20);
+  const period = new Float32Array(L);
+  for (let i = 0; i < L; i++) period[i] = u.x[i] * g;
+  return { period, seed: u.seed, rotation: u.rotation, crestDb: u.crestDb, levelDbfsRms, hpHz: u.hpHz };
 }
 
 /** Sylvester Hadamard entry H_M[i][j] = (−1)^popcount(i AND j) (E-07). */
