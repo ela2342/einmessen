@@ -3,9 +3,11 @@
 // event at the frame rate (state/cont.js latestPerFrame). No timer, no automatic end, no new stop, warning, threshold,
 // hold or refusal (E-108): the safety layers are the existing ones (governor, watchdog, gate, STOP). Finish → the stored
 // take (plan.method 'cont') goes to the result card like every take; STOP / Esc discards it.
-// Engine API (worker-engine, lane/engine-cont): contPlanFromLadder(handle, outs) | buildContPlan, startContinuous,
-// session.finish({ client, meta }) → Measurement, session.stop(), session.subscribe(live, opts, cb).
+// Engine API (worker-engine, engine-cont a91a37b): buildContPlan({ channels: [{ out, kind, levelDbfsRms, stimulusHpHz, driverId }],
+// sampleRate }), startContinuous({ adapter, ladder, plan, durationS, record: { client, roles, timingRefOut, driverIds } }),
+// session.finish(meta) → Measurement (plan.method 'cont'), session.stop() discards, session.subscribe(live, opts, cb).
 import { safetyCodeText } from './audio.js';
+import { confirmedFromSummary } from './ladder.js';
 import { latestPerFrame, CONT_DEFAULT_AVERAGING, CONT_AVERAGING_CHOICES, loopSeconds } from '../state/cont.js';
 
 export const CONT_FIRST_CHUNK_S = 120;
@@ -29,12 +31,20 @@ export function createContService({ store, audio, getEngine, getLadder, getLive,
     return null;
   }
 
+  /**
+   * The plan at the level the user set (level + trim), never above what the ladder confirmed for that output when all play
+   * together (confirmedFromSummary: own level and every joint set, BUG-125). The governor checks it again and refuses
+   * anything above; nothing here raises a level.
+   */
   function planFor(eng, outs) {
-    const lad = getLadder();
-    const chans = get().session.setup.channels.filter((c) => outs.includes(c.out));
-    const extra = chans.map((c) => ({ out: c.out, kind: c.kind, stimulusHpHz: c.stimulusHpHz ?? null, driverId: c.driverId || undefined }));
-    if (typeof eng.contPlanFromLadder === 'function') return eng.contPlanFromLadder(lad.handle, outs, extra);
-    return null;   // the UI never computes the levels itself (worker-engine: contPlanFromLadder)
+    const lad = getLadder(), setup = get().session.setup;
+    const conf = confirmedFromSummary(lad.summary || (eng.ladderSummary ? eng.ladderSummary(lad.handle) : null));
+    const channels = setup.channels.filter((c) => outs.includes(c.out)).map((c) => {
+      const eff = setup.levelDbfsRms + Math.max(-20, Math.min(0, c.trimDb || 0));
+      const top = conf && Number.isFinite(conf.confirmed?.[c.out]) ? conf.confirmed[c.out] : null;
+      return { out: c.out, kind: c.kind, levelDbfsRms: top === null ? eff : Math.min(eff, top), stimulusHpHz: c.stimulusHpHz ?? null, ...(c.driverId ? { driverId: c.driverId } : {}) };
+    });
+    return eng.buildContPlan({ channels, sampleRate: audio.adapter.raw.openInfo?.sampleRate || 48000 });
   }
 
   async function start(positionId) {
@@ -44,11 +54,15 @@ export function createContService({ store, audio, getEngine, getLadder, getLive,
     const pend = get().measure?.phase === 'review' ? get().measure.pendingResult : null;
     if (pend && measure && measure.keep) await measure.keep({ pendingHint: true });   // v1.192: a pending take never blocks
     const eng = await getEngine();
-    if (!eng || typeof eng.startContinuous !== 'function') return { ok: false, reason: ENGINE_MISSING };
+    if (!eng || typeof eng.startContinuous !== 'function' || typeof eng.buildContPlan !== 'function') return { ok: false, reason: ENGINE_MISSING };
     let plan;
     try { plan = planFor(eng, outs); } catch (e) { return { ok: false, reason: safetyCodeText(e.code, e) || e.message, code: e.code }; }
     if (!plan) return { ok: false, reason: ENGINE_MISSING };
-    try { sess = eng.startContinuous({ adapter: audio.adapter.raw, ladder: getLadder().handle, plan, durationS: CONT_FIRST_CHUNK_S }); }
+    const setup = get().session.setup;
+    const record = { client: await getClient(), roles: Object.fromEntries(setup.channels.filter((c) => outs.includes(c.out)).map((c) => [c.out, c.role])),
+      timingRefOut: setup.timingRefOut ?? setup.channels.find((c) => c.kind === 'main')?.out ?? outs[0],
+      driverIds: Object.fromEntries(setup.channels.filter((c) => outs.includes(c.out) && c.driverId).map((c) => [c.out, c.driverId])) };
+    try { sess = eng.startContinuous({ adapter: audio.adapter.raw, ladder: getLadder().handle, plan, durationS: CONT_FIRST_CHUNK_S, record }); }
     catch (e) { sess = null; return { ok: false, reason: safetyCodeText(e.code, e) || e.message, code: e.code }; }
     const my = sess, names = new Map(get().session.setup.channels.map((c) => [c.out, c.name]));
     const top = Math.max(...plan.channels.map((c) => c.levelDbfsRms));
@@ -92,7 +106,7 @@ export function createContService({ store, audio, getEngine, getLadder, getLive,
     my.finishing = true;
     setC((c) => ({ ...c, phase: 'analysing' }));
     let m;
-    try { m = await my.finish({ client: await getClient(), meta: { positionId: pid } }); }
+    try { m = await my.finish({ positionId: pid }); }
     catch (e) { teardown(); sess = null; setC((c) => ({ ...c, phase: 'idle', stopReason: 'error', stopMessage: safetyCodeText(e.code, e) || e.message })); return { ok: false, reason: e.message }; }
     teardown(); sess = null;
     setC((c) => ({ ...c, phase: 'idle', stopReason: 'finished' }));

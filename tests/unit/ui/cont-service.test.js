@@ -8,7 +8,7 @@ import { makeSession } from '../../../src/ui/services/session.js';
 import { makePositions } from '../../../src/ui/services/measure.js';
 import { LRSUB } from './fixtures.js';
 
-function rig({ blockReason = () => null, ladder = { handle: {} }, finishResult = { status: 'ok', channels: [], plan: { method: 'cont' } } } = {}) {
+function rig({ blockReason = () => null, ladder = { handle: {}, summary: { channels: { 0: { confirmedDbfs: -42 }, 1: { confirmedDbfs: -30 }, 2: { confirmedDbfs: -30 } } } }, finishResult = { status: 'ok', channels: [], plan: { method: 'cont' } } } = {}) {
   const session = { ...makeSession('t', undefined, { channels: LRSUB }), positions: makePositions() };
   const store = createStore({ ...initialState(), session });
   const ended = []; const ext = [];
@@ -24,20 +24,26 @@ function rig({ blockReason = () => null, ladder = { handle: {} }, finishResult =
     finish: async () => finishResult,
   };
   const calls = [];
-  const eng = { contPlanFromLadder: (h, outs) => { calls.push(['plan', outs]); return { kind: 'cont', sampleRate: 48000, L: 131072, channels: outs.map((o) => ({ out: o, levelDbfsRms: -40 })) }; },
-    startContinuous: (o) => { calls.push(['start', o.durationS]); return session0; } };
+  const eng = { buildContPlan: ({ channels, sampleRate }) => { calls.push(['plan', channels]); return { kind: 'cont', sampleRate, L: 131072, channels }; },
+    startContinuous: (o) => { calls.push(['start', o.durationS, o.record]); return session0; } };
   const reviewed = [], kept = [];
   const measure = { toReview: (m) => reviewed.push(m), keep: async (o) => kept.push(o) };
   const frames = [];
-  const svc = createContService({ store, audio, getEngine: async () => eng, getLadder: () => ladder, getLive: () => ({}), measure,
+  const svc = createContService({ store, audio, getEngine: async () => eng, getLadder: () => ladder, getLive: () => ({}), measure, getClient: async () => 'client',
     raf: (fn) => { frames.push(fn); return frames.length; }, caf: () => {} });
   return { store, svc, session0, subs, calls, reviewed, kept, ended, ext, frames, isStopped: () => stopped };
 }
 
-test('start: the plan comes from the ladder (the UI never computes levels); the band is open-ended; averaging 2 by default', async () => {
+test('start: the plan plays the set level, never above the ladder-confirmed level; the take is recorded; band open-ended; averaging 2', async () => {
   const r = rig();
+  r.store.set((s) => ({ ...s, session: { ...s.session, setup: { ...s.session.setup, levelDbfsRms: -35 } } }));
   assert.deepEqual(await r.svc.start('P1'), { ok: true });
-  assert.deepEqual(r.calls[0], ['plan', [0, 1, 2]]);
+  const ch = r.calls[0][1];
+  assert.deepEqual(ch.map((c) => c.out), [0, 1, 2]);
+  const want = (o) => Math.min(-35 + Math.max(-20, Math.min(0, r.store.get().session.setup.channels.find((c) => c.out === o).trimDb || 0)), o === 0 ? -42 : -30);
+  assert.deepEqual(ch.map((c) => c.levelDbfsRms), [0, 1, 2].map(want));
+  assert.ok(ch.every((c) => c.levelDbfsRms <= (c.out === 0 ? -42 : -30)), 'never above the confirmed level');
+  assert.equal(r.calls[1][2].client, 'client'); assert.ok(r.calls[1][2].roles);
   assert.equal(r.ext[0].kind, 'cont'); assert.equal(r.ext[0].openEnded, true);
   assert.deepEqual(r.subs[0], ['sub', { averaging: 2 }]);
   assert.equal(r.store.get().cont.phase, 'running'); assert.equal(r.store.get().cont.loopS.toFixed(2), '2.73');
