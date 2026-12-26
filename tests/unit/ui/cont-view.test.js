@@ -56,3 +56,15 @@ test('method: absent ⇒ hadamard; the method note text', () => {
   assert.equal(isContTake({ plan: {} }), false); assert.equal(isContTake(null), false);
   assert.match(CONT_METHOD_NOTE, /^How this was measured: all speakers played at once/);
 });
+
+test('ux-spec v1.203: SNR source for a cont take, the Loop readout, "—" with its tooltip', async () => {
+  const { snrFromText, loopReadout, NOT_USED_IN_CONT, contPeriods } = await import('../../../src/ui/state/cont.js');
+  const m = { plan: { method: 'cont', periodSamples: 131072, sampleRate: 48000 }, analysis: { cont: { periods: 9 } }, channels: [{ noiseSource: 'periods', blocks: 9 }] };
+  assert.equal(snrFromText(m), 'SNR from: loop-to-loop variation (9 loops)');
+  assert.equal(snrFromText({ ...m, analysis: { cont: { periods: 1 } }, channels: [{ noiseSource: null, blocks: 1 }] }), null, 'from loop 2');
+  assert.equal(snrFromText({ plan: {}, channels: [{ noiseSource: 'blocks' }] }), null, 'Hadamard takes keep their own texts');
+  assert.equal(loopReadout(m), 'Loop 2.7 s');
+  assert.equal(loopReadout({ plan: { method: 'cont', periodSamples: 524288, sampleRate: 48000 } }), 'Loop 11 s');
+  assert.equal(NOT_USED_IN_CONT, 'Not used in a continuous take.');
+  assert.equal(contPeriods({ channels: [{ blocks: 4 }] }), 4);
+});

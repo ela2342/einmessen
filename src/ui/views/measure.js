@@ -17,6 +17,7 @@ import { num, ms as fmtMs, ppm, clock, hhmm, freq, freqRange, samples as fmtSamp
 import { gradeInfo, lagSpread, likelyCause, makePositions, nextPosition, runVerdict, isUnverified, verificationReasonText, positionSequence, sequenceNextText, sequenceDoneText } from '../services/measure.js';
 import { MEASUREMENT_CODES } from '../../contracts/measurement.js';
 import { measurementCodeText, measurementCodeShort, invalidTakeText, invalidKeepTip } from '../measurement-texts.js';
+import { isContTake, snrFromText, NOT_USED_IN_CONT, loopReadout, CONT_METHOD_NOTE, SHORT_TAKE_NOTE, contPeriods } from '../state/cont.js';
 import { startVerb, NO_POSITION_LABEL, NO_POSITION_WHY } from '../state/start-label.js';   // dashboard start label
 import { activeMeasurements, positionTakeInfo, takeValidity, takeInvalidText, takeNoteTexts } from '../state/takes.js';
 import { RunMonitor } from '../components/run-monitor.js';
@@ -248,11 +249,14 @@ function ResultCard({ pr }) {
       <span data-tip="term.drift" tabindex="0" data-tip-value=${m.analysis?.driftPpm !== undefined ? sourceLine('drift', { value: ppm(m.analysis.driftPpm) }) : undefined}>Drift <span class="num">${m.analysis?.driftPpm !== undefined ? ppm(m.analysis.driftPpm) : '—'}</span></span>
       <span data-tip="term.residual-drift" tabindex="0" data-tip-value=${m.analysis?.residualDriftPpm !== undefined ? sourceLine('drift', { value: `residual ${ppm(m.analysis.residualDriftPpm)}` }) : undefined}>residual <span class="num">${m.analysis?.residualDriftPpm !== undefined ? ppm(m.analysis.residualDriftPpm) : '—'}</span></span>
       <span data-tip="term.clipping" tabindex="0">clipping ${m.capture?.clipped ? html`<span class="err-glyph">yes</span>` : 'none'}</span>
+      ${snrFromText(m) ? html`<span data-tip="term.snr-source" tabindex="0" data-testid="result-snr-from">${snrFromText(m)}</span>` : null}
       ${(m.analysis?.warnings || []).map((w) => html`<span class="status warn" data-tip="ctl.measure-warning" tabindex="0" data-tip-value=${codeText(w, m)} data-code=${w}>! ${measurementCodeShort(w)}</span>`)}
     </div>
     ${others.length ? html`<p class="small dim" data-tip="term.take" tabindex="0" data-testid="result-others-invalid">ⓘ ${others.length} take${others.length > 1 ? 's' : ''} of other positions no longer match this setup (${[...new Set(others.map((o) => o.why))][0]}) and are left out of designs. Re-measure them, or restore the setup.</p>` : null}
     ${learning ? html`<p class="verdict">${runVerdict(m, (c) => (session.setup.channels.find((x) => x.out === c.out) || {}).name || c.role)}</p>` : null}
     ${cause ? html`<p class="cause">${cause}</p>` : null}
+    ${isContTake(m) && m.status !== 'invalid' && !(contPeriods(m) >= 2) ? html`<p class="small dim" data-tip="ctl.finish-take" tabindex="0" data-testid="result-short-take">${SHORT_TAKE_NOTE}</p>` : null}
+    ${isContTake(m) ? html`<p class="small dim" data-tip="term.cont-take" tabindex="0" data-testid="result-method-note">${CONT_METHOD_NOTE}</p>` : null}
     ${unv && !invalid ? html`<div class="msg warn" role="status" data-testid="result-unverified"><span class="glyph" aria-hidden="true">◐</span><span>
       <span data-tip="term.unverified-take" data-term="term.unverified-take" tabindex="0">unverified</span>${m.analysis?.verificationReasons?.length ? `: ${verificationReasonText(m.analysis.verificationReasons)}` : ''}. The take is used in designs; measuring again would confirm it.</span></div>` : null}
     <div class="result-actions">
@@ -444,8 +448,9 @@ function MeasureInspectorExact() {
     </div>
     <${KV} k="Channels in run" v=${session.setup.channels.map((c) => c.name).join(' ')} tip="term.multi-noise" />
     <${KV} k="Stimulus" v="Periodic pink (multi-noise)" tip="term.periodic-noise" />
-    <${KV} k="Period" v=${last?.plan ? `${last.plan.periodSamples} samples` : 'auto (per rate)'} tip="term.period" value=${sourceLine('runTime', { value: last?.plan ? `${last.plan.periodSamples} samples` : null })} />
-    <${KV} k="Hadamard order" v=${last?.plan ? String(last.plan.hadamardOrder) : '—'} tip="term.hadamard" value=${sourceLine('runTime', { value: last?.plan ? `order ${last.plan.hadamardOrder}` : null })} />
+    ${isContTake(last) ? html`<${KV} k="Loop" v=${loopReadout(last) || '—'} tip="term.cont-take" />` : null}
+    ${isContTake(last) ? null : html`<${KV} k="Period" v=${last?.plan ? `${last.plan.periodSamples} samples` : 'auto (per rate)'} tip="term.period" value=${sourceLine('runTime', { value: last?.plan ? `${last.plan.periodSamples} samples` : null })} />`}
+    <${KV} k="Hadamard order" v=${isContTake(last) ? '—' : last?.plan ? String(last.plan.hadamardOrder) : '—'} tip="term.hadamard" value=${isContTake(last) ? NOT_USED_IN_CONT : sourceLine('runTime', { value: last?.plan ? `order ${last.plan.hadamardOrder}` : null })} />
     <${KV} k="Log sweep" v="planned" tip="term.log-sweep" cls="dim" />
     ${last ? html`<div class="section-title">Last run (raw)</div>
       <${KV} k="Status" v=${last.status} tip="ctl.measure-warning" />

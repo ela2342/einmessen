@@ -100,3 +100,20 @@ export function latestPerFrame(cb, { raf = globalThis.requestAnimationFrame?.bin
     get dropped() { return dropped; },
   };
 }
+
+/** ux-spec v1.203: the loops a stored 'cont' take averaged (analysis.cont.periods, else a channel's blocks = P). */
+export function contPeriods(m) {
+  const P = m?.analysis?.cont?.periods ?? (m?.channels || []).find((c) => Number.isInteger(c?.blocks))?.blocks;
+  return Number.isInteger(P) ? P : null;
+}
+/** ux-spec v1.203: `SNR from: loop-to-loop variation ({P} loops)` for noiseSource 'periods' (from loop 2), else null. */
+export function snrFromText(m) {
+  if (!isContTake(m)) return null;
+  const P = contPeriods(m);
+  if (!(P >= 2) || !(m.channels || []).some((c) => c && c.noiseSource === 'periods')) return null;
+  return `SNR from: loop-to-loop variation (${P} loops)`;
+}
+/** ux-spec v1.203: Hadamard-only items on a 'cont' take read "—" with this value tooltip. */
+export const NOT_USED_IN_CONT = 'Not used in a continuous take.';
+/** ux-spec v1.203: the period readout of a 'cont' take is its loop. */
+export function loopReadout(m) { const s = loopSeconds(m?.plan); return Number.isFinite(s) ? `Loop ${s >= 10 ? num(s, 0) : num(s, 1)} s` : null; }
