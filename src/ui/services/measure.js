@@ -334,7 +334,12 @@ export function createMeasureService({ store, audio, db, toast, getEngine, getLa
       toast(`Measurement ${positionId} stopped — nothing saved`);
       return;
     }
-    m.id = newId();
+    toReview(m);
+  }
+
+  /** A finished take → the result card (any method: Hadamard here, a continuous take from services/cont.js). */
+  function toReview(m) {
+    m.id = m.id || newId();
     // team-lead 2026-12-26: an unverified take is auto-kept like any good one (a warning never stops the next step)
     const allGood = m.status === 'ok' && m.channels.every((c) => c.quality?.grade === 'good');
     const autoKeepAt = allGood ? Date.now() + AUTO_KEEP_S * 1000 : null;
@@ -417,7 +422,7 @@ export function createMeasureService({ store, audio, db, toast, getEngine, getLa
     if (pr) toast(`Measurement ${pr.measurement.positionId} discarded`);
   }
 
-  return { start, keep, redo, discard, pinTake, cancelAutoKeep, plannedDurationS, planFor, ladderStatus, ladderState: (eng, plan) => ladderState(eng, plan) };
+  return { toReview, start, keep, redo, discard, pinTake, cancelAutoKeep, plannedDurationS, planFor, ladderStatus, ladderState: (eng, plan) => ladderState(eng, plan) };
 }
 
 /** Next position to measure: first non-excluded position without a kept measurement after `after`, else first missing. */

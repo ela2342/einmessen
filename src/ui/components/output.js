@@ -112,7 +112,7 @@ export function LevelControl({ compact = false }) {
   }, [flash && flash.at]);
   if (!session) return null;
   const level = session.setup.levelDbfsRms, cap = a.governor.capDbfs;
-  const locked = a.playing && (a.playing.kind === 'measure' || a.playing.kind === 'identify')
+  const locked = a.playing && (a.playing.kind === 'measure' || a.playing.kind === 'cont' || a.playing.kind === 'identify')
     ? (a.playing.kind === 'measure' ? 'Locked during a measurement run (it would change the stimulus). STOP is the only way to change anything.' : 'Identify uses a fixed level.')
     : null;
   const set = (v) => services.audio.setLevel(v);
