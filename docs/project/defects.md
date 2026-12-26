@@ -2205,3 +2205,18 @@ Critical and high defects block DoD.
 **Expected:** no main-thread task of 150 ms or more at the measurement start on the runner without throttling; a take is stored.
 
 **Acceptance (team lead):** a take stored on CI unthrottled in S1 and S2; the capture comparison against her last good live numbers where possible; the paired 4x CPU profile against main.
+
+## BUG-136: The position watch's bandPresence FFTs run on the main thread in a catch-up burst; the 301 ms heartbeat gap trips the gate and S1's take is lost (2026-12-26)
+
+**Severity:** high (a take is lost on the CI runner without throttling; it is also a risk on her page under load)
+**Status:** open
+**Found in:** `7b4b4c0`, S1 unthrottled on CI: the position watch's `bandPresence` FFTs (`position-watch.js:111-122` calling `presence.js:20`) run on the main thread in a catch-up burst, about 78 ms and 206 ms back to back. The 301 ms heartbeat gap trips the gate, and S1's take is lost. Source: worker-live's 1x trace in run 51951102787
+**Affects:** US-001, US-005 (multi-position measurement); related to BUG-095 and BUG-135 (main-thread work against the heartbeat)
+**Found by:** worker-live (via team-lead)
+**Owner:** worker-engine
+
+**Description:** the position watch catches up on several windows at once, and each `bandPresence` FFT runs synchronously on the main thread. Two back-to-back FFTs block the thread for about 280 ms, past the gate's heartbeat limit.
+
+**Fix direction:** move the analysis into the engine worker, or process one window per task, so the main thread never blocks long enough to miss the heartbeat. The safety layers stay unchanged.
+
+**Tests:** a take stored on CI unthrottled in S1 on the fixed hash; a unit test that the watch never runs more than one window's FFT per task; the paired heartbeat-gap profile against main (no gap of 200 ms or more).

@@ -16,7 +16,7 @@ tolerance ±0.25 ms (informational if the mic is not at P). Polarity: sign(Re Σ
 import numpy as np
 
 from . import spectra, topology
-from .design import DESIGN_VERSION, _driver_spectra, _peak_time, _resolve_cal, is_unverified
+from .design import DESIGN_VERSION, _driver_spectra, _has_data, _peak_time, _resolve_cal, is_unverified
 from .grid import make_grid
 from .predict import group_delay_ms
 from .smoothing import db_pow, smooth
@@ -29,8 +29,9 @@ NOTES = {
     "timing-informational": "The mic is not at the design position: timing is informational only.",
     "take-unverified": "For your information: the design measurement at this position is unverified (its clock-slip "
                        "check was inconclusive). It is used as measured; measuring this position again would confirm it.",
-    "take-invalid": "The design measurement at this position is invalid or aborted and is not used: compared with the "
-                    "predicted average instead. Re-measure this position.",
+    "take-invalid": "For your information: the measurement marked the design take at this position as not ok. Where "
+                    "it carries data it is used as measured (the result there may be off); a take without data is "
+                    "replaced by the predicted average. Measure this position again for a result you can rely on.",
     "polarity-inconclusive": "Polarity could not be judged at a crossover (|ρ| < 0.3); see the magnitude check.",
 }
 DEV_TOL_DB, TIMING_TOL_MS, SNR_MIN_DB, NULL_DB = 1.5, 0.25, 20.0, 10.0
@@ -65,7 +66,10 @@ def _note(code):
 
 def _take_notes(pz):
     """the information note for a used unverified design take (never an exclusion, owner 2026-12-26)."""
-    return [_note("take-unverified")] if isinstance(pz, dict) and is_unverified(pz["m"]) else []
+    if not isinstance(pz, dict):
+        return []
+    return ([_note("take-invalid")] if pz["m"].get("status", "ok") != "ok" else []) + \
+           ([_note("take-unverified")] if is_unverified(pz["m"]) else [])
 
 
 def _take(measurements, position_id, measurement_id, params=None):
@@ -82,8 +86,8 @@ def _take(measurements, position_id, measurement_id, params=None):
     m = ms[0]
     if m.get("kind", "design") == "verify":
         raise ValueError(f"predict: measurement {m['id']} is a verify measurement, not a design input")
-    if m.get("status", "ok") != "ok":
-        return "invalid"                                                # an invalid/aborted take is never a predict take
+    if m.get("status", "ok") != "ok" and not _has_data(m):
+        return "invalid"                                                # no data (aborted/refused): the average instead
     return m                                                            # unverified takes are used (owner, 2026-12-26)
 
 

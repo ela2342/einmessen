@@ -517,7 +517,7 @@ export function createSimAdapter(opts = {}) {
      * Render the mic signal for [startFrame, startFrame + nFrames) and post it as frame-stamped chunks on `port`
      * once the virtual clock has passed the end. Returns { done: Promise<void> }.
      */
-    capture(startFrame, nFrames, port) {
+    capture(startFrame, nFrames, port, copts = {}) {   // copts.throughStop (§14 recorder): a stop of its playback is no gap (the worklet records on)
       if (!open) throw new SafetyError('not-open', 'adapter not open');
       const end = startFrame + nFrames;
       // BUG-013/BUG-008: a capture belongs to the playbacks that were running when it was created or started after it —
@@ -548,7 +548,7 @@ export function createSimAdapter(opts = {}) {
           if (ended) { resolve(); return; }                                // CL-1: ended by its owner (abort)
           if (!open) { port.postMessage({ type: 'gap', frame: 0, reason: 'closed' }); resolve(); return; }   // adapter closed mid-capture
           const pbs = mine();
-          const stopped = pbs.find((p) => p.stopFrame != null && p.stopFrame < end);
+          const stopped = copts.throughStop ? null : pbs.find((p) => p.stopFrame != null && p.stopFrame < end);
           if (stopped && nowFrame() >= stopped.stopFrame) {
             // flush the mic up to the stop frame first (like the worklet, which has delivered it by then): a consumer that
             // classifies why it stopped (E-70c sudden-onset) must see the audio before the stop, whatever the sim's load

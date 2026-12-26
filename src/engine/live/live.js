@@ -204,9 +204,8 @@ export class LiveCore {
         if (tS - s.lastEmit >= 1 / DIFF_MAX_RATE_HZ) { s.lastEmit = tS; this.emit(id, { ...s.inst.read(), at: tS, dropped: this.dropped }); }
         continue;
       }
-      if (s.layer === 'cont') {                                         // §14: every hop is computed; the display gets ≤ 10 Hz
-        const w = wallNow();
-        if (s.inst.n > 0 && tS - s.lastEmit >= TF_HOP_S - 1e-9 && w - s.lastWall >= 1000 / TF_MAX_RATE_HZ) { s.lastEmit = tS; s.lastWall = w; this.emit(id, { ...s.inst.read(), at: tS, dropped: this.dropped }); }
+      if (s.layer === 'cont') {                                         // §14 E-107 (owner: 60 Hz refresh): one event per hop, no throttle
+        for (const t of s.inst.takeHops()) this.emit(id, { ...s.inst.read(), at: (t + s.inst.L) / this.fs, hopFrame: t, dropped: this.dropped });
         continue;
       }
       if (s.layer === 'tf') {

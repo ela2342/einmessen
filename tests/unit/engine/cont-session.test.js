@@ -67,3 +67,29 @@ test('session on the sim: open-ended by its own continuations; the live "cont" l
     live.close();
   } finally { await a.close(); }
 });
+
+test('finish (E-105, §3.3a): a recorded session fades out and analyses into a valid Measurement (plan.method cont); STOP discards', async () => {
+  const { createEngineClient } = await import('../../../src/engine/client.js');
+  const { validateMeasurement } = await import('../../../src/contracts/measurement.js');
+  const a = createSimAdapter({ room: 'ideal', speed: 20 });
+  await a.open(); a.governor.arm(a.deviceKey(), { topology: topo() });
+  try {
+    const chans = [{ out: 0, kind: 'main' }, { out: 1, kind: 'main' }];
+    const ladder = await withLadder(a, chans);
+    const plan = buildContPlan({ channels: chans.map((c) => ({ out: c.out, kind: c.kind, levelDbfsRms: confirmedOf(ladder, c.out) })) });
+    const client = createEngineClient({ mode: 'inline' });
+    const s = startContinuous({ adapter: a, ladder, plan, durationS: CONT_FIRST_CHUNK_MIN_S, record: { client, roles: { 0: 'L', 1: 'R' }, timingRefOut: 0 } });
+    const until = s.reference.startFrame + 4 * plan.L + fs;
+    await new Promise((r) => { const t = () => (a.nowFrame() >= until ? r() : setTimeout(t, 5)); t(); });
+    const m = await s.finish({ positionId: 'P1' });
+    const v = validateMeasurement(m); assert.ok(v.ok, v.errors.join('\n'));
+    assert.equal(m.status, 'ok', JSON.stringify(m.analysis?.errors)); assert.equal(m.plan.method, 'cont');
+    assert.ok(m.analysis.cont.periods >= 2, `periods ${m.analysis.cont.periods}`);
+    [10, 12.5].forEach((d, i) => assert.ok(Math.abs(m.channels[i].tPeakS * 1000 - d) < 0.1, `out ${i} tPeakS ${m.channels[i].tPeakS}`));
+    assert.equal(s.status.reason, 'finished');
+    // STOP discards: no finish possible afterwards without a recorder
+    const s2 = startContinuous({ adapter: a, ladder, plan, durationS: CONT_FIRST_CHUNK_MIN_S });
+    s2.stop();
+    await assert.rejects(() => s2.finish(), (e) => e.code === 'program');
+  } finally { await a.close(); }
+});

@@ -12,7 +12,7 @@ import { refinePeak } from '../dsp/peak.js';
 import { interpAt, kernelForRate, HALF_WIDTH } from '../dsp/resample.js';
 import { logGrid, binWindow } from '../dsp/smoothing.js';
 import { stimulusBins, lr4HpMag } from '../stimulus.js';
-import { taper } from '../analysis.js';
+import { taper, bandQuality, USEFUL_BAND_BY_KIND } from '../analysis.js';
 import { contSequence, contReference, CONT_BAND_HZ, CONT_AVERAGING, CONT_DEFAULT_AVERAGING } from './stimulus.js';
 
 export const CONT_SLIP_SAMPLES = 0.5;
@@ -20,6 +20,8 @@ export const CONT_DRIFT_FIT_S = 30;
 export const CONT_LAG_MAX_HZ = 2000;
 export const CONT_LAG_MIN_RHO = 0.5;
 export const CONT_ARRIVAL_MIN_PEAK_DB = 15;        // E-19's validity criterion, per slot
+/** E-107 feed: the IR-derived fields (delay, tail, polarity) are recomputed every this many hops (≈ 0.2 s at a 1024 hop). */
+export const CONT_TIMING_EVERY = 10;
 const FADE_S = 0.05;
 const INTERP_HW = 2 * HALF_WIDTH;
 const WARMUP_FRAMES = 10;
@@ -70,7 +72,7 @@ export class ContEstimator {
     this.model = { a: 0, b: 0 }; this.kernel = kernelForRate(fs);
     this.dShift = null; this.arrivals = null;
     this.fGrid = logGrid(20, 20000, 48).filter((f) => f < fs / 2);
-    this.warnings = new Set(); this.discarded = 0; this.hops = 0; this.lagLog = []; this.slips = [];
+    this.warnings = new Set(); this.discarded = 0; this.hops = 0; this.lagLog = []; this.slips = []; this.newHops = [];
     this.maxTailS = maxTailS;
     this.resetAverage();
   }
@@ -152,6 +154,7 @@ export class ContEstimator {
   }
 
   hopAt(t) {
+    this.lastHopT = t;
     const { Hr, Hi } = this.combined(t);
     this.hops++;
     if (this.dShift === null) {
@@ -239,7 +242,11 @@ export class ContEstimator {
     });
     this.S2 = (1 - a) ** 2 * this.S2 + a * a;
     this.n++;
+    this.newHops.push(this.lastHopT); this.accumulated = (this.accumulated ?? 0) + 1;
   }
+
+  /** The stimulus times of the hops analysed since the last call (the live layer emits one event per hop, E-107). */
+  takeHops() { const h = this.newHops; this.newHops = []; return h; }
 
   get nEff() { return this.n ? (1 / this.S2) * this.hop / this.L : 0; }
 
@@ -262,11 +269,14 @@ export class ContEstimator {
   read() {
     const fs = this.fs, Ns = this.Ns, dfs = fs / Ns, f = this.fGrid, G = f.length, Ks = Ns / 2 + 1, N = this.nEff;
     const status = this.n === 0 ? 'waiting' : N < 2 ? 'collecting' : 'running';
-    const base = { layer: 'cont', status, hops: this.hops, frames: this.n, nEff: N, averaging: this.averaging, warnings: [...this.warnings], discarded: this.discarded,
+    const base = { layer: 'cont', status, hops: this.hops, frames: this.n, nEff: N, loops: Math.floor(N), periodS: this.L / fs, averaging: this.averaging, warnings: [...this.warnings], discarded: this.discarded,
                    driftPpm: this.lags.length >= 3 || this.warm ? this.model.b * 1e6 : null, lagSamples: this.model.a, fHz: Float32Array.from(f), dShift: this.dShift };
     if (this.n === 0) return { ...base, outputs: this.outs.map((o) => ({ out: o.out, magDb: null, phaseDeg: null, coherence: null, latestDb: null, delayMs: null, tailDb: null })) };
     const pre = (x) => { const q = new Float64Array(x.length + 1); for (let i = 0; i < x.length; i++) q[i + 1] = q[i] + x[i]; return q; };
-    const res = this.results();
+    // the slow parts (each output's IR: its peak refinement, delay, tail, polarity) are refreshed every
+    // CONT_TIMING_EVERY hops (≈ 0.2 s at a 1024 hop); the spectra, γ², latestDb and Q10 are fresh on every hop
+    if (!this.resCache || this.n - this.resCache.n >= CONT_TIMING_EVERY || this.n < this.resCache.n) this.resCache = { n: this.n, res: this.results() };
+    const res = this.resCache.res;
     const outputs = this.outs.map((o, i) => {
       const p = this.per[i], r = res[i], bulk = (r.peakSamples ?? 0) / fs;
       const pw = new Float64Array(Ks), cr = new Float64Array(Ks), ci = new Float64Array(Ks), lw = new Float64Array(Ks);
@@ -289,7 +299,16 @@ export class ContEstimator {
         const raw = PP > 0 ? P2 / PP : 0;
         coherence[g] = N < 2 ? NaN : Math.max(0, Math.min(1, (N * raw - 1) / (N - 1)));
       }
-      return { out: o.out, magDb, phaseDeg, coherence: N < 2 ? null : coherence, latestDb, delayMs: r.delayMs, tailDb: r.tailDb, polarity: r.polarity,
+      // E-37a Q10 per output from the loop-to-loop variation (ux-spec v1.201): N̄ = (P − |H̄|²)/N_eff over the useful band
+      let q10Db = null;
+      if (N >= 2) {
+        const H2 = new Float64Array(Ks), Nb = new Float64Array(Ks);
+        for (let k = o.k0; k <= o.k1; k++) { H2[k] = pw[k]; Nb[k] = Math.max(p.P[k] - pw[k], 0) / N; }
+        let band = USEFUL_BAND_BY_KIND[o.kind] ?? [20, 20000];
+        band = [Math.max(band[0], o.validFromHz), band[1]];
+        q10Db = bandQuality(H2, Nb, band, Ns, fs).q10Db;
+      }
+      return { out: o.out, magDb, phaseDeg, coherence: N < 2 ? null : coherence, latestDb, q10Db, delayMs: r.delayMs, tailDb: r.tailDb, polarity: r.polarity,
                validFromHz: o.validFromHz, arrival: this.arrivals?.[i] ?? null };
     });
     return { ...base, outputs };

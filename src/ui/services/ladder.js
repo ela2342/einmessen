@@ -28,13 +28,6 @@ export function marginPhrase(m) {
   const v = Math.round(m);
   return v >= 0 ? `${v} dB above the room noise in its band` : `its test signal is clearly detected, but ${-v} dB below the room noise in its band`;
 }
-/** ux-spec v1.146: the engine's confirmGate (why it isn't confirmed) → 'type' | 'rise' | 'detect'. */
-export function confirmGateKind(g, code = null) {
-  if (code === 'rise' || code === 'detect') return code;   // the engine's stable confirmGateCode
-  const t = String(g || '');
-  if (/level rise/.test(t)) return 'rise';
-  return 'detect';
-}
 
 /**
  * Abort text per ux-spec §5.6 (cause + action). `fail` = the engine's { code, message, channel, levelDbfs, partial };
@@ -56,18 +49,6 @@ export function ladderAbortText(fail, nameOf = (o) => `output ${o + 1}`, { lastL
     case 'ladder-loud':
       text = `✕ Stopped: ${driver} was louder at the mic than expected at ${level} dBFS (${r1(last ? last.rmsDbfs + 25 : NaN)} dB over). Check the amplifier gain before going on.`; break;
     // E-70c, ux-spec v1.47 §5.6 abort texts ({level} = the top hold level, {cap} = the live cap)
-    case 'chain-too-quiet': {
-      // ux-spec v1.146: three texts by the engine's confirmGate; the margin is information only (value line), no 10 dB rule
-      const cr = fail.channels?.[out] || {};
-      const m = cr.marginDb;
-      const kind = confirmGateKind(cr.confirmGate, cr.confirmGateCode);
-      const L = Number.isFinite(fail.levelDbfs) ? r1(fail.levelDbfs) : level;
-      const head = kind === 'rise' ? `✕ Not confirmed: ${driver}'s signal stayed too weak to check that it rises properly with the level.`
-          : `✕ Not confirmed: einmessen couldn't clearly detect ${driver}'s test signal even at its top level (${L} dBFS).`;
-      text = `${head} Allow a higher level (Highest digital level, up to ${Number.isFinite(capDbfs) ? r0(capDbfs) : 'the cap'} dBFS), or try again in a quieter moment. More amplifier gain or a closer mic would also help.`;
-      if (Number.isFinite(m)) valueLine = `${r0(m)} dB relative to the room noise in its band`;
-      break;
-    }
     case 'ladder-no-signal':
       text = `✕ Stopped: no sound from ${driver} reached the mic at −40 dBFS. Check the routing, the amplifier (on, not muted) and the speaker cable, then repeat.`; break;
     case 'ladder-checks-failed':   // ux-spec v1.151 (BUG-102): any other failure of the check stream
@@ -534,7 +515,7 @@ export function ladderStopShort(code) {
 /** Per-driver result chip per verdict (ux-spec v1.47 §5.6). */
 /**
  * ux-spec v1.192 (engine-spec v1.137 §0a): an output confirmed at the top level the ramp reached, with a weak check, is
- * information, never a stop. reasonCode = the engine's confirmGateCode ('detect' | 'rise'). Wired when the engine emits it.
+ * information, never a stop. reasonCode = channels[out].lowConfidence ('detect' | 'rise'), warning 'low-confidence'.
  */
 export const LOW_CONFIDENCE_CHIP = '✓ confirmed · low confidence';
 export function lowConfidenceText(driver, levelDbfs, reasonCode) {
@@ -544,7 +525,7 @@ export function lowConfidenceText(driver, levelDbfs, reasonCode) {
 
 export const LADDER_VERDICT_SHORT = {
   'programme-input-lost': 'input lost',   // ux-spec v1.181 (the aborted sources keep 'stopped')
-  'chain-too-quiet': 'too quiet', 'ladder-no-signal': 'no sound', 'ladder-peak': 'peak too high',
+  'ladder-no-signal': 'no sound', 'ladder-peak': 'peak too high',
   'ladder-loud': 'louder than expected', 'watchdog-tripped': 'stopped by watchdog',
 };
 
@@ -553,6 +534,7 @@ export function ladderVerdictText(v) {
   if (!v || !v.verdict) return null;
   // ux-spec v1.145: a negative margin is normal (detected by correlation below the room noise)
   const mTxt = !Number.isFinite(v.marginDb) ? '' : Math.round(v.marginDb) >= 0 ? ` · ${r0(v.marginDb)} dB above room noise` : ` · detected ${r0(-v.marginDb)} dB below room noise`;
+  if (v.confirmed && (v.lowConfidence === 'rise' || v.lowConfidence === 'detect')) return { ok: true, text: LOW_CONFIDENCE_CHIP };   // ux-spec v1.192
   if (v.verdict === 'ok' && v.confirmed) return { ok: true, text: `✓ confirmed${Number.isFinite(v.confirmedDbfs) ? ` at ${r0(v.confirmedDbfs)} dBFS` : ''}${mTxt}` };
   return { ok: false, text: `✕ ${ladderStopShort(v.verdict)}` };
 }
