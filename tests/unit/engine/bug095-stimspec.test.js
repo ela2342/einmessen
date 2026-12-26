@@ -20,3 +20,9 @@ test('runMeasurement asks the engine client for it (the local call is only the f
   assert.match(src, /client\.stimulusSpectrum\(plan\)\.then/);
   assert.match(src, /if \(client\.stimulusSpectrum\)[\s\S]{0,300}else onProgress\(\{ type: 'prepare', stimulusSpectrum: stimulusSpectrum\(plan\) \}\)/);
 });
+
+test('AD: no late prepare after ANY exit — runOver is set on the early abort and in the finally path', () => {
+  const src = readFileSync(new URL('../../../src/engine/measure.js', import.meta.url), 'utf8');
+  assert.match(src, /if \(signal\?\.aborted\) \{ runOver = true; return abortedMeasurement\(plan, 'aborted', 'aborted before start'/);
+  assert.match(src, /\} finally \{\n    runOver = true;/);
+});

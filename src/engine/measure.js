@@ -68,7 +68,7 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
   const playedView = (pb) => ({ sampleRate: plan.sampleRate, periodSamples: plan.periodSamples, playFrames: tl.playFrames, levelDbfsRms,
                                 layouts: pb.layouts, preambleFrames: pb.preambleFrames ?? 0 });
   let played = null;
-  if (signal?.aborted) return abortedMeasurement(plan, 'aborted', 'aborted before start', fullMeta);
+  if (signal?.aborted) { runOver = true; return abortedMeasurement(plan, 'aborted', 'aborted before start', fullMeta); }
 
   // E-18 timeline: t0 = now + 0.3 s + pre-roll (frame-exact); capture from t0 − pre-roll to t0 + play + post-roll.
   // E-70 (strictRamp): the governor may put a preamble (P frames of the plan's own periodic sequence, ramped from −50 dBFS)
@@ -192,6 +192,7 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
     await Promise.allSettled([captureP, playback?.done].filter(Boolean));
     throw e;                                                         // SafetyError etc.: refused, no sound
   } finally {
+    runOver = true;                                                    // AD: every exit (ok, abort, error) ends 'prepare'
     if (progressTimer) clearInterval(progressTimer);
     offErr?.();
     signal?.removeEventListener('abort', onAbort);
