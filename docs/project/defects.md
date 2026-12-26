@@ -2245,3 +2245,16 @@ Critical and high defects block DoD.
 **Tests:** a sim test that compares the live delay to the stored take's arrival for all outputs over a long take (the difference stays within one sample and does not grow); the drift case at 8 ppm.
 
 **Cosmetic follow-up (the UX, worker-ui):** the bare "+" for polarity in the right column should read "polarity +".
+
+## BUG-138: Since `c4894f5` the ladder's pink-unit rpc reply detached the engine worker's cache, so sim verify results may be wrong (2026-12-26)
+
+**Severity:** low (sim verify only; her real takes are not affected: each other service has its own worker, and live verify is refused)
+**Status:** fixed on `lane/engine-prime` `c2a7da3` (not yet on main at the time of writing); the sim verify results made between `c4894f5` and the engine-prime landing must be re-run
+**Found in:** `services/verify.js` shares one engine client between the verify ladder and the verify measurement; since `c4894f5` (2026-12-26 01:27 +0100) the ladder's pink-unit rpc reply detached the engine worker's cache
+**Affects:** the verify flow in the sim (the QE's verify runs and rehearsals) between `c4894f5` and the landing of engine-prime
+**Found by:** team-lead (via worker-engine's engine-prime work)
+**Owner:** worker-engine (fixed); the QE re-runs the affected sim verify results
+
+**Description:** since `c4894f5` the reply of the ladder's pink-unit rpc detached the engine worker's cache. `services/verify.js` shares one engine client between the verify ladder and the verify measurement, so sim verify results between `c4894f5` and the engine-prime landing may be wrong. Her real takes are not affected: each other service has its own worker, and live verify is refused.
+
+**Action:** re-run the sim verify results made in that window; verify the fix with the engine-prime cache test.
