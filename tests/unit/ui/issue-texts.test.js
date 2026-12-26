@@ -16,8 +16,10 @@ test('every §6.2 code has a template; unknown codes fall back', () => {
 test('templates carry names, rounded numbers and the action', () => {
   const a = T('ap-validation-failed (error-too-large): component c0: self roll-off model not confirmed (GD error 30.7 % > 10 %, [18.20813719614425, 24.76306658675618] Hz); phase correction off (F-86a). Use an override/profile.');
   assert.equal(a.sev, 'warning'); assert.match(a.text, /group-delay error 31 % at 18–25 Hz, limit 10 %/); assert.equal(a.action.label, 'Choose roll-off profile');
-  const e = T("ValueError: alignment-band-empty: 2 at 200 Hz: only 0.31 oct of the alignment band lie above the valid band (from 133 Hz, E-03b)");
-  assert.equal(e.sev, 'error'); assert.match(e.text, /^Automatic alignment of Sub at 200 Hz isn't possible/); assert.equal(e.action.kind, 'manual-alignment');
+  const e = T("alignment-skipped: 2 at 200 Hz: too little valid band near the crossover; only 0.31 oct are usable, so it plays with delay 0 and normal polarity.");
+  assert.equal(e.sev, 'warning'); assert.match(e.text, /^Sub at 200\s?Hz isn't aligned automatically \(too little valid band near the crossover\), so it plays with no extra delay/u); assert.equal(e.action.kind, 'manual-alignment');
+  const old = T("ValueError: alignment-band-empty: 2 at 200 Hz: only 0.31 oct of the alignment band lie above the valid band (from 133 Hz, E-03b)");
+  assert.equal(old.sev, 'warning', 'a stored older result reads as the new note'); assert.match(old.text, /^Sub at 200\s?Hz isn't aligned automatically/u);
   const b = T('band-empty-stimulus-hp: driver 0 correction band 20–60 Hz lies below its valid band (from 133 Hz, E-03b)');
   assert.match(b.text, /No correction for L: its band 20–60 Hz/); assert.equal(b.action.label, 'Open L in Setup');
   assert.match(T('alignment-manual: 2 delay 48 samples, polarity -1 set by the user (not scanned)').text, /Delay \(1\.0 ms\) and polarity \(inverted\) of Sub/);

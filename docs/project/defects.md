@@ -1553,6 +1553,8 @@ Critical and high defects block DoD.
 
 **See BUG-135 (high):** on a slower machine (the CI runner, no throttling) the measurement start blocks about 300 ms, the gate trips and no take is stored.
 
+**Update (2026-12-26):** on main's `7b4b4c0` code, unthrottled on CI, takes were stored in 2 of 3 runs; run 51955440860 tripped the gate in S1 (345 ms) and S2 (226 ms). The class stays open: see BUG-135 and BUG-136.
+
 ## BUG-096: The first merged-tree sim run on 7335e89 hung (2285 s against about 305 s normally), the rerun was green (2026-12-25)
 
 **Severity:** medium
@@ -2206,6 +2208,8 @@ Critical and high defects block DoD.
 
 **Acceptance (team lead):** a take stored on CI unthrottled in S1 and S2; the capture comparison against her last good live numbers where possible; the paired 4x CPU profile against main.
 
+**Update (2026-12-26):** on main's `7b4b4c0` code, unthrottled on CI, takes were stored in 2 of 3 runs; run 51955440860 tripped the gate in S1 (345 ms) and S2 (226 ms) with 'gate-heartbeat-missed'. Better than before, not fixed: see BUG-136, whose acceptance is 3 of 3 runs.
+
 ## BUG-136: The position watch's bandPresence FFTs run on the main thread in a catch-up burst; the 301 ms heartbeat gap trips the gate and S1's take is lost (2026-12-26)
 
 **Severity:** high (a take is lost on the CI runner without throttling; it is also a risk on her page under load)
@@ -2220,3 +2224,5 @@ Critical and high defects block DoD.
 **Fix direction:** move the analysis into the engine worker, or process one window per task, so the main thread never blocks long enough to miss the heartbeat. The safety layers stay unchanged.
 
 **Tests:** a take stored on CI unthrottled in S1 on the fixed hash; a unit test that the watch never runs more than one window's FFT per task; the paired heartbeat-gap profile against main (no gap of 200 ms or more).
+
+**Update (team lead, 2026-12-26): intermittent, about 1 in 3, on main's `7b4b4c0` code, unthrottled on CI.** Takes were stored in 2 of 3 runs. Run 51955440860 tripped the gate in both S1 (345 ms) and S2 (226 ms) with 'gate-heartbeat-missed' and no take stored. It is an improvement over the earlier main, which stored none, but it is not fixed. **The acceptance is now 3 of 3 runs** with a take stored in S1 and S2.

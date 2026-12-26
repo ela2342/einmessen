@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { SafetyGovernor, contProgram, continuationProgram } from '../../../src/engine/io/adapter.js';
 import { simpleTopology } from '../../../src/engine/io/topology-guard.js';
 import { buildContPlan } from '../../../src/engine/cont/stimulus.js';
-import { startContinuous, CONT_FIRST_CHUNK_MIN_S } from '../../../src/engine/cont/session.js';
+import { startContinuous, contPlanFromLadder, CONT_FIRST_CHUNK_MIN_S } from '../../../src/engine/cont/session.js';
 import { createSimAdapter } from '../../../src/engine/io/sim.js';
 import { createLive } from '../../../src/engine/live/client.js';
 import { withLadder, confirmedOf } from './_ladder.js';
@@ -47,7 +47,8 @@ test('session on the sim: open-ended by its own continuations; the live "cont" l
   try {
     const chans = [{ out: 0, kind: 'main' }, { out: 1, kind: 'main' }, { out: 2, kind: 'main' }];
     const ladder = await withLadder(a, chans);
-    const plan = buildContPlan({ channels: chans.map((c) => ({ out: c.out, kind: c.kind, levelDbfsRms: confirmedOf(ladder, c.out) })) });
+    const plan = contPlanFromLadder(ladder, [0, 1, 2]);                 // worker-ui: the levels come from the ladder
+    plan.channels.forEach((c) => assert.ok(c.levelDbfsRms <= confirmedOf(ladder, c.out) + 1e-9 && c.levelDbfsRms > confirmedOf(ladder, c.out) - 10, `out ${c.out}: ${c.levelDbfsRms}`));
     const live = createLive({ mode: 'inline' }); live.attach(a);
     const s = startContinuous({ adapter: a, ladder, plan, durationS: CONT_FIRST_CHUNK_MIN_S });
     const evs = [], chunks = [];

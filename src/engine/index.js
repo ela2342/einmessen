@@ -54,5 +54,5 @@ export { display };
 export { createTelemetry, TELEMETRY_VERSION } from './telemetry.js';   // D-059: read-only live telemetry
 // engine-spec §14 (architecture §3.3a): the continuous measurement — plan, session (open-ended), stored take
 export { buildContPlan, contSizes, CONT_AVERAGING, CONT_DEFAULT_AVERAGING } from './cont/stimulus.js';
-export { startContinuous, CONT_CONTINUE_LEAD_S } from './cont/session.js';
+export { startContinuous, contPlanFromLadder, CONT_CONTINUE_LEAD_S } from './cont/session.js';
 export { measurementPlanOfCont } from './cont/take.js';
