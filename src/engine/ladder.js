@@ -825,13 +825,13 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
           const pc = checkPlausibility({ x: res.x.subarray(Math.round(0.5 * fs)), fs, program: res.prog, ref: plausibility.reference.perInput[ch.inputId], micCal,
                                          probeHpHz: probeHp, ambient, rules });
           r.plausibility = { status: pc.status, offsetDb: pc.offsetDb, rows: pc.rows, inconclusive: pc.inconclusive, evaluated: pc.evaluated, probeHpHz: probeHp, levelDbfs: level };
-          // audit set (owner: a warning never blocks the next step): an implausible verify spectrum is a NOTE on the result
-          // (verify-implausible, with its rows); the ladder goes on (the governor's stimulus HP, the ramp and the watchdog stay)
-          if (pc.status === 'implausible') { r.plausibility.note = `${pc.rows.length} band(s) > ${rules.maxDevDb} dB off the prediction (${pc.rows.map((q) => `${Math.round(q.fHz)} Hz ${q.devDb.toFixed(1)} dB`).join(', ')})`; warn('verify-implausible', ch.out); passedAt = level; break; }
+          // audit set: KEPT as a stop — it guards sound safety (F-114: on an input that feeds a tweeter through the playback
+          // chain, the probe with the tweeter's HP proves the filter — and its protective HP — is loaded before the full band plays)
+          if (pc.status === 'implausible') { const f = fail('verify-implausible', `input ${ch.inputId}: ${pc.rows.length} band(s) > ${rules.maxDevDb} dB off the prediction (${pc.rows.map((q) => `${Math.round(q.fHz)} Hz ${q.devDb.toFixed(1)} dB`).join(', ')})`, ch, level); f.rows = pc.rows; return f; }
           if (pc.status === 'ok') { passedAt = level; break; }
           await sleepVirtual(adapter, gapFrames());
         }
-        if (passedAt === null) warn('verify-inconclusive', ch.out);     // audit set: too quiet to check the filters → a note, the ladder goes on
+        if (passedAt === null) { const f = fail('verify-inconclusive', `input ${ch.inputId}: too quiet against the room noise to check the filters (${r.plausibility.evaluated} band(s) evaluable): raise nothing, check the routing`, ch, levels[levels.length - 1]); f.plausibility = r.plausibility; return f; }   // audit set: kept (as verify-implausible: the full band only after a passed check)
         await sleepVirtual(adapter, gapFrames());
       }
       const rec = (level, st) => { const step = { levelDbfs: level, rmsDbfs: st.rmsDbfs, peakDbfs: st.peakDbfs, inBandDbfs: db10(Math.max(st.inBand - amb.inBand, 1e-300)) }; r.steps.push(step); onStep({ out: ch.out, ...step }); };
