@@ -16,7 +16,7 @@ import { readyToMeasure, setupStatus, chClass, channelProblems } from '../state/
 import { num, ms as fmtMs, ppm, clock, hhmm, freq, freqRange, samples as fmtSamples } from '../format.js';
 import { gradeInfo, lagSpread, likelyCause, makePositions, nextPosition, runVerdict, isUnverified, verificationReasonText, positionSequence, sequenceNextText, sequenceDoneText } from '../services/measure.js';
 import { MEASUREMENT_CODES } from '../../contracts/measurement.js';
-import { measurementCodeText, measurementCodeShort } from '../measurement-texts.js';
+import { measurementCodeText, measurementCodeShort, invalidTakeText, invalidKeepTip } from '../measurement-texts.js';
 import { startVerb, NO_POSITION_LABEL, NO_POSITION_WHY } from '../state/start-label.js';   // dashboard start label
 import { activeMeasurements, positionTakeInfo, takeValidity, takeInvalidText, takeNoteTexts } from '../state/takes.js';
 import { RunMonitor } from '../components/run-monitor.js';
@@ -200,6 +200,7 @@ function levelAboveText(err) {
 
 function codeText(code, m = null) { return measurementCodeText(code, m, MEASUREMENT_CODES[code]); }
 
+
 function ResultCard({ pr }) {
   const m = pr.measurement;
   const learning = useStore((s) => !!s.ui.learning);
@@ -223,7 +224,7 @@ function ResultCard({ pr }) {
   return html`<section class=${`card result-card${invalid ? ' invalid' : ''}`} data-testid="result-card" onPointerDown=${(e) => pr.autoKeepAt && deferUntilPressEnds(() => services.measure.cancelAutoKeep(), e)}>
     <header class="result-head"><h3>Result ${m.positionId}</h3>
       ${invalid ? html`<span class="status error">✕ invalid</span>` : null}</header>
-    ${invalid ? (m.analysis?.errors || []).map((e) => html`<${Msg} kind="error" text=${codeText(e, m)} fix="Measurement invalid — Redo." />`) : null}
+    ${invalid ? html`<${Msg} kind="error" text=${invalidTakeText(m)} />` : null}
     <table class="table result-table">
       <thead><tr><th></th><th data-tip="term.grade" tabindex="0">Grade</th><th data-tip="term.q10" tabindex="0" class="r">Q10</th>
         <th data-tip="term.lag-spread" tabindex="0" class="r">Lag spread</th><th data-tip="term.arrival" tabindex="0" class="r">Arrival</th>
@@ -255,8 +256,7 @@ function ResultCard({ pr }) {
     ${unv && !invalid ? html`<div class="msg warn" role="status" data-testid="result-unverified"><span class="glyph" aria-hidden="true">◐</span><span>
       <span data-tip="term.unverified-take" data-term="term.unverified-take" tabindex="0">unverified</span>${m.analysis?.verificationReasons?.length ? `: ${verificationReasonText(m.analysis.verificationReasons)}` : ''}. The take is used in designs; measuring again would confirm it.</span></div>` : null}
     <div class="result-actions">
-      <button type="button" ref=${keepRef} class=${`btn ${invalid ? '' : 'primary'}`} data-tip="ctl.keep" aria-disabled=${invalid ? 'true' : undefined}
-        data-tip-reason=${invalid ? 'An invalid run can\'t be kept. Redo it.' : undefined} data-testid="keep" onClick=${() => { if (!invalid) services.measure.keep().then(() => document.getElementById('guide-heading')?.focus()); }}>
+      <button type="button" ref=${keepRef} class="btn primary" data-tip="ctl.keep" data-tip-value=${invalid ? invalidKeepTip(m) : undefined} data-testid="keep" onClick=${() => services.measure.keep().then(() => document.getElementById('guide-heading')?.focus())}>
         Keep${left !== null ? html` <span class="num">(${left})</span>` : null}</button>
       <${Button} tip="ctl.redo" onClick=${() => services.measure.redo()} testid="redo">Redo</${Button}>
       <${Button} kind="quiet" tip="ctl.discard" onClick=${() => services.measure.discard()} testid="discard">Discard</${Button}>

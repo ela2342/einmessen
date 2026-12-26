@@ -69,8 +69,8 @@ export function resolveParams(variant, preset, session, measurements) {
   p.topology = t;
   // F-89 manual alignment keys stored by legacy role ('Sub') → the projection's driver id
   if (legacy && p.alignment?.manual) p.alignment.manual = legacyAlignmentKeys(p.alignment.manual, session.setup.channels);
-  // consent to design uncalibrated only means anything without a cal: with a cal it's false (QE pass 4 item 4)
-  p.allowUncalibrated = !!variant.allowUncalibrated && !p.micCalId;
+  // #30 (owner rule, ux-spec v1.192): no confirmation; without a cal the design simply runs uncalibrated (with its note)
+  p.allowUncalibrated = !p.micCalId;
   p.name = variant.label;
   p.preset = variant.template;
   const posIds = ms.map((m) => m.positionId);
@@ -272,7 +272,6 @@ export function createDesignService({ store, db, toast, loadClient, newId = () =
     const st = get(), v = st.designs[id];
     const params = currentParams(id);
     if (!params) return;
-    if (!params.micCalId && !params.allowUncalibrated) { setDesign((d) => ({ ...d, variants: { ...d.variants, [id]: { status: 'needs-confirm' } } })); return; }
     if (params.measurementIds.length < 1) { setDesign((d) => ({ ...d, variants: { ...d.variants, [id]: { status: 'error', error: 'No usable measurements.' } } })); return; }
     setDesign((d) => ({ ...d, variants: { ...d.variants, [id]: { status: 'running' } } }));
     try {
@@ -354,11 +353,8 @@ export function createDesignService({ store, db, toast, loadClient, newId = () =
   });
 
   /** Confirm "design without calibration" for every variant of the session (explicit, ux-spec §1.4). */
-  function allowUncalibratedAll() {
-    for (const id of get().session.designIds || []) { update(id, { allowUncalibrated: true }); runVariant(id); }
-  }
 
-  return { allowUncalibratedAll, ensureClient, getPresets, ensureDefaults, addVariant, runVariant, setParam, resetParam, undo, removeVariant, update, isStale, currentParams, predict, compareVerify };
+  return { ensureClient, getPresets, ensureDefaults, addVariant, runVariant, setParam, resetParam, undo, removeVariant, update, isStale, currentParams, predict, compareVerify };
 }
 
 // ---------------------------------------------------------------------------------------------------- issue texts
