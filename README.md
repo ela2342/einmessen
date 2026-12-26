@@ -159,7 +159,8 @@ every screen. For speakers you describe, einmessen can add a protective high-pas
 keep the test signal below the power the driver is rated for.
 
 > **einmessen believes what you tell it about your speakers.** An output you haven't described is treated cautiously:
-> it is limited to −35 dBFS and checked for a bare tweeter before the level rises. If you describe an output as
+> it is limited to −35 dBFS. einmessen doesn't check by ear what kind of speaker is connected, so a bare tweeter on
+> an undescribed output gets full-range noise up to that limit. If you describe an output as
 > full-range but it is actually a tweeter, or a driver that needs a protective high-pass, einmessen may play deep bass
 > into it at up to −20 dBFS. Describe tweeters as tweeters, with their high-pass.
 

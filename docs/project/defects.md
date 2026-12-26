@@ -1527,7 +1527,7 @@ Critical and high defects block DoD.
 ## BUG-095: The S2 position watch costs about 17 ms of main thread per channel every 0.5 s during a measurement (2026-12-25)
 
 **Severity:** medium-high (raised: the ladder-phase tasks reach about 180 ms on both builds, about 20 ms under the gate's 200 ms heartbeat; originally a low-to-medium performance item, harmless at 1x on the owner's Mac)
-**Status:** REOPENED with a target (2026-12-25, team lead; the AD's analysis of the CI gate run 51841212154)
+**Status:** open; partly improved by engine-095 (landing); three gaps over 200 ms remain in the governor's `check()` (below)
 **Found in:** the S2 position watch on `lane/engine-s2` (worker-engine)
 **Affects:** US-001 (multi-position measurement, M3); test reliability
 **Found by:** team-lead (via a profile)
@@ -1544,6 +1544,14 @@ Critical and high defects block DoD.
 **Update (team-lead, 2026-12-25):** raised to medium-high. The ladder-phase tasks reach about 180 ms on both builds, about 20 ms under the gate's 200 ms heartbeat. worker-engine attributes and splits them after the morning.
 
 **Reopened (the AD's analysis of gate 51841212154, via team-lead; the AD's analysis, not a lane regression):** the heartbeat send gaps are 172 to 207 ms during the ladder on main code (main-thread work of 150 to 200 ms, p95 159 to 172 ms). The gate mutes the output at the heartbeat limit, and on slower machines the watchdog then trips. The safety layers are right and stay. **Owner:** worker-live profiles and names the tasks; the fix goes to the code's owner (worker-engine or worker-ui). **Target:** heartbeat send gap p99 under 120 ms on the CI runner. **Gate check (the QE adds it):** FAIL at a gap of 200 ms or more, WARN at p99 of 120 ms or more. Related: BUG-116 (the `SafetyGovernor.check` scan), BUG-124 (capture-late), BUG-115.
+
+**Causes named (worker-live's profile at 4x CPU on the CI runner, runs 51845252959, 51846616456 and 51846566393; via team-lead):** every heartbeat gap above 200 ms is one of three engine ladder tasks on the main thread: the ambient stats FFT, the presence checks (including the first-use FFT plans) and `shortP`. The same on main and on both ui-main builds. **Engine fix (worker-engine, its next set after engine-bb):** move the ladder analysis into the engine worker and pre-warm the FFT plans. **UI side (worker-ui, in the ui-main set):** BUG-127's dock fit adds a periodic forced layout, and the topbar's MutationObserver forces layout on every header text change. **Target unchanged:** heartbeat send gap p99 under 120 ms and no gap of 200 ms or more at 4x CPU.
+
+**engine-095 lands as an improvement (team lead, 2026-12-26):** at 4x CPU the p99 heartbeat gap is 96.6 ms against the 120 ms target, and the gaps over 120 ms fall from 15 to 6. **Remaining cause:** three gaps over 200 ms remain, all in the governor's `check()` during `play()`: `signalShapeIssues`' rfft (up to 94 ms at 4x CPU), `#withRamp`'s buffer build (101 ms for the joint set) and `scanBuffer` (22 to 65 ms). The next step touches the safety path, so worker-engine brings a proposal to the team lead first. The bug stays open until no gap reaches 200 ms at 4x CPU.
+
+**Progress (team lead, 2026-12-26): engine-loop `c577572` lands.** The ladder's pink programmes play as one looped, pre-rotated period, and the governor scans them analytically (an equivalence test against a full scan; the AD OK'd it; the loopback capture comparison shows lag, z and the confirmed level unchanged). At 4x CPU the whole ladder now passes, joint step included, for the first time (main stopped on the Sub before). **Still open:** the measurement start (a 559 ms task at 4x CPU: `buildProgram` 134 ms, `scanBuffer` 107 ms, the fft 89 ms, `createChunkNodes` 43 ms) and about 70 ms of the Dock's `programSpectrum` rfft during the ladder. **Owners:** worker-engine, with worker-ui for the Dock.
+
+**See BUG-135 (high):** on a slower machine (the CI runner, no throttling) the measurement start blocks about 300 ms, the gate trips and no take is stored.
 
 ## BUG-096: The first merged-tree sim run on 7335e89 hung (2285 s against about 305 s normally), the rerun was green (2026-12-25)
 
@@ -1694,13 +1702,15 @@ Critical and high defects block DoD.
 ## BUG-104: The Dashboard STATUS card still shows "Ladder (valid 30 min)": the deleted 30-minute ladder staleness is still in the code (2026-12-25)
 
 **Severity:** low
-**Status:** open (to be removed with worker-engine's queued timer removal)
+**Status:** reopened (still on main `9d2cfba`); fix on `lane/ui-main` `bbc5042`, awaiting CI, the gate and the UX review
 **Found in:** the Dashboard STATUS card text (preview build 18d728f, sim)
 **Affects:** US-020 / US-010; the owner's decision that the 10-minute and 30-minute timers go
 **Found by:** quality-engineer (screenshot `/tmp/qe-hero-18d728f/einmessen-dashboard.png`)
-**Owner:** worker-engine (the timer removal must also remove this text)
+**Owner:** worker-ui (the UI texts, the constant and the re-check); worker-engine only for two stale comments in the engine; the UX edits the spec example
 
 **Description:** The owner deleted the ladder's 30-minute staleness; the Dashboard STATUS card still shows "Ladder (valid 30 min)", so the timer (or its text) is still in the code.
+
+**Update (worker-ui, found by team-lead in the QE's gate screenshots of main `9d2cfba`):** the dashboard status read "Ladder (valid 30 min)", and the Setup ladder chip's tooltip read "valid for another N min". The engine dropped the 30-minute staleness in `b3c4396`, but the UI countdown (`selectors.js` `LADDER_VALID_MS`, `components/ladder.js`) and the spec's section 10.2.3 example stayed. The fix, `lane/ui-main` `bbc5042`, deletes the texts, the constant and the 30 s re-check, and adds the test `tests/unit/ui/ladder-no-expiry.test.js`; the UX edits section 10.2.3. The engine's comments at `ladder.js:16-17` and `:90` still say "expires after 30 min": stale comments only, worker-engine's.
 
 ## BUG-105: The dock spectrum says "No sound from the mic yet" while the LAS next to it shows a live level (2026-12-25)
 
@@ -1955,7 +1965,7 @@ Critical and high defects block DoD.
 ## BUG-121: The black-box speaker checks fail for a normal undescribed rig in a normal noisy room ('hf-only-unverified', sub identity) (2026-12-25)
 
 **Severity:** medium-high (undescribed black-box outputs, the D-065 default, cannot pass the ladder's black-box checks in a normal noisy room; her rig is described, so it does not gate her build; D-060/D-062: it must work in a normal noisy room)
-**Status:** open. Gate before einmessen is offered to anyone with undescribed speakers; NOT a gate for her next build (her rig is described, so the black-box checks do not run for her). Nothing is built before the AD's OK; for 2b not before the owner's answer
+**Status:** closed by deletion: the black-box checks ('hf-only-output', 'hf-only-unverified', 'sub-unverified') were deleted by the owner's decision of 2026-12-25 (see BUG-131); nothing to fix
 **Found in:** the black-box checks in the ladder (BB-2 HF-only check, the sub identity check) in the sim room 'living-room-noisy'
 **Affects:** US-025 (black-box default), US-014 (room-noise robustness); D-060, D-062, D-065
 **Found by:** audio-engineer (via the AE's message; the team lead has the details)
@@ -2082,3 +2092,116 @@ Critical and high defects block DoD.
 **Expected:** after a watchdog stop the chip names the stop in a readable text and does not say "ok" (the ladder-stop texts follow the same pattern as BUG-122: every stop reason has a readable text).
 
 **Tests:** a unit test that the chip after a watchdog stop never shows "ok"; the gate's screenshot of the stop state.
+
+## BUG-129: The ladder ends under the watchdog's stop code for every audio error, gate trips included, and a later error overwrites the earlier one (2026-12-25)
+
+**Severity:** low-medium (a mislabelled stop: no safety impact, but telemetry and texts then name the wrong cause)
+**Status:** open (worker-engine, its next small set; the UI's ordering logic on `lane/ui-main` `99f87af` stays as the display rule)
+**Found in:** `src/engine/ladder.js:293` (the AD's analysis)
+**Affects:** US-001, US-005 (the ladder's stop reasons); BUG-122 (readable stop texts), BUG-128
+**Found by:** the AD, via team-lead
+**Owner:** worker-engine (next small set)
+
+**Description:** `ladder.js:293` ends the ladder under the watchdog's stop code for every audio error, gate trips included, and a later error overwrites the earlier one. So the CI "acoustic watchdog" stops on Tops L were probably gate trips under the watchdog's label.
+
+**Expected:** the stop code carries the first real cause (for example 'gate-tripped' against a watchdog reason); a later error never overwrites the first; telemetry and texts do not depend on the UI reconstructing the order. The UI's ordering logic stays as the display rule.
+
+**Tests:** a unit test where a gate trip is followed by a watchdog error: the stop code is the gate trip, and the reverse order gives the watchdog reason; the CI gate's stop-reason scan names the true cause.
+
+## BUG-130: A described sub's ladder plays sub band only, so a main or tweeter wrongly wired to that output gets bass up to -35 dBFS before the stop (wiring gap) (2026-12-25)
+
+**Severity:** low (the AD, 2026-12-25: not a blocker; a main on the sub output is harmless at -35 dBFS; the only hazard is a bare tweeter or compression driver AND an extreme chain gain AND a skipped Identify step). Not a regression: the same on main, found in engine-bb's acceptance
+**Status:** closed, superseded by the owner's decision (2026-12-25): the tweeter-on-a-sub-output case is no longer checked by design, because the identity stop is deleted (BUG-131). Only the AE's note stays: the human check, the Identify step. (The premise that a described sub gets a sub-band-only stimulus was also found wrong: the code gives it full-band pink with a 22 Hz high-pass.)
+**Found in:** the ladder's identity check for a described sub (engine-spec E-97/EC-1, v1.130 and v1.131)
+**Affects:** US-025 (described outputs), US-001; the protection of a tweeter or a main wired to a sub output (SAFE-2 context)
+**Found by:** the audio engineer (via team-lead); found in engine-bb's acceptance
+**Owner:** the AD (the safety assessment); the owner decides on the proposal; worker-engine builds only after both
+
+**Description:** for a described sub, the ladder plays the sub band only (up to 120 Hz). A main or tweeter wrongly wired to that output therefore gets bass up to -35 dBFS before the 'ladder-no-signal' stop, because the identity check has no HF to compare.
+
+**Mitigation now:** the Identify step's human check (the person confirms what is connected before the level rises).
+
+**Proposal for the owner (after the AD):** a brief low-level 1 to 4 kHz probe at about -50 to -45 dBFS at the start of the sub's ladder, so the identity check has a band to compare. Alternatives named by the AE: an explicit "Identify" step. Nothing is built before her answer.
+
+**Tests (if built):** in 'living-room-noisy' with a described 2.1 setup, the sub confirms; a main and a tweeter wired to the sub output stop at the probe level, before any bass above the probe's level; a described sub with no HF driver still passes.
+
+**The AD's conditions for the probe (b), if she says yes:** 1 to 4 kHz at -45 dBFS or lower, for at most the first 2 checks; the bass ramp waits at -45 for its verdict; the same detection-limit bounds rule, with the AE re-deriving the +10 dB threshold for the mixed stimulus; and a sim test that a real sub's own 1 to 4 kHz does not trip it.
+
+## BUG-131: The owner's real, correctly wired sub stopped with 'unexpected-speaker' live: the sub identity threshold of +10 dB is too strict for a full-band stimulus (2026-12-25)
+
+**Severity:** high (a live false stop on her real sub blocks her ladder; gate before her next live run)
+**Status:** to be fixed by DELETION (owner decision, 2026-12-25): the 'unexpected-speaker' stop is deleted completely, for mains and subs, on `lane/hotfix-sub` (worker-engine); the v1.133 retune (`lane/spec` `c2c92fa`) is withdrawn; no AD review for this fix (owner override): it lands on green CI plus the team lead's read of the diff
+**Found in:** the sub identity check in the ladder (engine-spec E-70c, EC-1); live 2026-12-25
+**Affects:** US-001, US-005 (the ladder over all speakers), US-025; the sub identity, SB-1 and the v1.125/v1.130 detection-limit bounds (the same threshold constant)
+**Found by:** the owner, live (via the audio engineer)
+**Owner:** worker-engine (`lane/hotfix-sub`); the audio engineer replaces `c2c92fa` with the deletion in the engine-spec
+
+**Description:** before any crossover exists, a sub's ladder stimulus is full-band pink noise, and a real unfiltered sub radiates up to 1 to 2 kHz (cone and cabinet). In the AE's sim the identity difference D is +4.5 to +19 dB depending on the sub's natural roll-off, so the +10 dB threshold stopped real subs ('unexpected-speaker').
+
+**Decision (owner, 2026-12-25):** she ruled the identity check a feature she never asked for: "IT'S A USELESS FEATURE". The fix is to delete the 'unexpected-speaker' stop completely, for mains and subs, not to retune the threshold (the AE's v1.133 retune from +10 to 0 dB, with D on transfer gains, is withdrawn).
+
+**Lesson:** a team-added stop condition (the identity check) ran first on her live rig and stopped her real, correctly wired sub, against the no-features-without-owner rule. Behaviour she did not ask for is a labelled proposal, not a build.
+
+**Tests:** the 'unexpected-speaker' code, its texts and its tests are gone; a grep check that the code is absent; her real sub passes the ladder on loopback with her fixture; the other stops ('ladder-loud', 'ladder-peak', 'ladder-no-signal') still stop as before.
+
+**Wider decision (owner, 2026-12-25, later the same day):** "Every single one of these rules is a failure to deliver a measurement under pressure in a real life situation." The deletion covers all the team-added ladder stops: 'unexpected-speaker', 'sudden-onset', 'noisy-room', 'chain-gain-changed', 'ladder-nonlinear', 'joint-nonlinear', 'hf-only-output', 'hf-only-unverified' and 'sub-unverified' (lane/hotfix-sub). Kept: 'ladder-loud', 'ladder-peak', 'ladder-no-signal', the engine caps, the ramp, the watchdog, the gate and STOP. This also closes BUG-121 (the black-box checks failing in a noisy room): the checks are gone.
+
+## BUG-132: serve.py's total telemetry cap counts the rotated parts, so a long session silently hits 128 MiB and all telemetry stops (2026-12-25)
+
+**Severity:** medium-high (it lost the diagnostics of her live ladder stop; found read-only on the owner's live server)
+**Status:** open (fix after the sub hotfix, BUG-131; a workaround is applied: the old files were moved into `tests/live/out/archive/`, which the glob does not look into)
+**Found in:** `tests/serve.py`: `POST /telemetry` is refused with 507 "telemetry cap reached" once the sum of all `tests/live/out/telemetry-*.jsonl` plus the batch would exceed `TELEMETRY_MAX_TOTAL` = 128 MiB (AD TM-2)
+**Affects:** the live diagnostics (US-027); BUG-080 (the rotation)
+**Found by:** worker-live (read-only on the owner's live server), via team-lead
+**Owner:** worker-live (it wrote the endpoint's checks with the AD, TM-1 to TM-4); the AD reviews the fix
+
+**Description:** the glob includes BUG-080's rotated `telemetry-<sid>.partN.jsonl` files, so rotation never frees anything, and after about 4 parts of 32 MiB all telemetry stops. Her live server (:8765) reached 134,217,273 of 134,217,728 bytes at 13:22 UTC, and from then on every batch was refused. Lost because of it: the ladder-stop event with D, and the per-check presence data for her Sub 'unexpected-speaker' stop on `2ae7040`.
+
+**Fix direction (owners decide; no new behaviour without the owner's say-so):** exclude the rotated parts from the cap, or delete or archive the oldest part instead of refusing.
+
+**Tests:** a serve.py test with a fake output folder whose rotated parts exceed 128 MiB: a new batch is accepted; the cap still bounds the live files.
+
+## BUG-133: The page's telemetry poster turns itself off for good after one failed POST, with nothing shown or logged (2026-12-25)
+
+**Severity:** medium (the page looks connected and then goes silent on its first real batch; the queued records are lost)
+**Status:** open (fix after the sub hotfix, BUG-131)
+**Found in:** `src/ui/services/telemetry.js` (lines 61 to 63 at `2ae7040`): a POST that is not ok, such as a 507, calls `off()`, which empties the queue and disables the poster for the rest of the page load
+**Affects:** the live diagnostics (US-027); BUG-132 (the 507 that triggered it)
+**Found by:** worker-live (read-only on the owner's live server), via team-lead
+**Owner:** worker-ui (`src/ui/services`)
+
+**Description:** the start-up probe posts an empty batch, which still passes at a full cap (0 bytes added), so the page looks connected and then goes silent on its first real batch. Only a reload restarts it, and the records queued at the failure are gone. Nothing is shown and nothing is logged.
+
+**Fix direction (owners decide; no new behaviour without the owner's say-so):** keep the queue and retry with backoff after a 5xx, and/or say on the page that diagnostics are not being recorded.
+
+**Tests:** a unit test of the poster: after a 507 the queue is kept and a later batch is retried; the page-level status tells that diagnostics are off.
+
+## BUG-134: The live-analysis worker never processes new subscription control messages once it falls behind real time (2026-12-26)
+
+**Severity:** low-medium (the live display stalls; on a slow machine it can happen at 1x; it does not touch measurements or the ladder)
+**Status:** open (worker-engine, low priority, after engine-mstart)
+**Found in:** `src/engine/live/worker.js`: mic and programme chunks are processed inside their MessagePort handlers, so a growing audio backlog queues ahead of the subscribe and update messages
+**Affects:** the live display (RTA, SPL readout, live TF, programme TF) and Setup's room-noise capture; US-007, US-024. Not the measurements or the ladder
+**Found by:** worker-ui (via worker-engine, team-lead)
+**Owner:** worker-engine
+
+**Description:** at sim speed 20x (the worker busy 99 % of wall time) the client posted subscriptions 14, 15 and 16, and the worker logged none of them. On a slow machine the same could happen at 1x.
+
+**Fix:** the handlers only enqueue; one chunk is processed per task, yielding to control messages; the oldest backlog is dropped beyond a bound and counted. While a Setup room-noise capture (`captureAmbient`) runs, nothing is dropped (the capture is short, so the queue may grow), and dropping resumes afterwards (team lead's decision: no 'capture-gap' failure, because a failure she would have to repeat is a new refusal of the kind she has rejected). No new behaviour for the owner.
+
+**Tests:** a worker test with a deliberate backlog: a subscribe posted behind it is handled within one chunk; the dropped count is reported; during a room-noise capture nothing is dropped, and dropping resumes after it.
+
+## BUG-135: On a slower machine (the GitHub runner) main blocks about 300 ms at the measurement start, the gate trips, and no take is stored (2026-12-26)
+
+**Severity:** high (anyone whose computer is about as slow as the runner cannot take a measurement: the ladder passes, then P1 stops every time; her Mac is fast enough, she measured on `8d4722a`, so her live sessions are not affected today)
+**Status:** open (the BUG-095 measurement-start step on `lane/engine-mstart`)
+**Found in:** the CI gate, loopback mode, default room, no CPU throttling: main `0619844` (run 51913794124) and `lane/engine-mstart` `a7d17bf` (run 51913787571)
+**Affects:** US-001, US-005 (multi-position measurement); BUG-095 (the same class: main-thread work at the measurement start)
+**Found by:** worker-live (via team-lead)
+**Owner:** worker-engine (with worker-ui if the fix touches `ui/services/measure.js`)
+
+**Description:** P1 fails in both rehearsals (S1 and S2) on both hashes with "output gate muted: main thread unresponsive (heartbeat missed)", the governor disarmed 'gate-heartbeat-missed', take stored: false, and no measurement-summary. The gate's own trip trace shows the last heartbeat, then 200 ms (the trip), with the trip seen on the main thread 290 to 331 ms after the last beat sent. The blocking task, from the 4x CPU profile: the start (`ui/services/measure.js:259`) calling `runMeasurement` (`engine/measure.js:40`), made up of `programFromPlan` (`io/adapter.js:179`) calling `buildProgram` (`stimulus.js`), which builds the whole measurement buffer; the governor's plan check (`scanBuffer`, or `matchesLayout` on `a7d17bf`); and `createChunkNodes` (`io/webaudio-chunk.js:27`).
+
+**Expected:** no main-thread task of 150 ms or more at the measurement start on the runner without throttling; a take is stored.
+
+**Acceptance (team lead):** a take stored on CI unthrottled in S1 and S2; the capture comparison against her last good live numbers where possible; the paired 4x CPU profile against main.

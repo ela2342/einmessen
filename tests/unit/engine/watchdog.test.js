@@ -143,10 +143,10 @@ test('WD-1: before the ladder pink ≤ −50 dBFS and ≤ 2 s only (AE v1.18); t
   await a.close();
 });
 
-test('sim: +20 dB mid-run (40 s: after the ≈ 30 s RA-7 ramp preamble) → watchdog trips during playback, gate at 0 within 50 ms + 1 quantum, run aborted with the reason, latched', async () => {
+test('sim: +20 dB mid-run (at 40 s, after every ladder program; no measurement preamble since the owner\'s 2026-12-25 change) → watchdog trips during playback, gate at 0 within 50 ms + 1 quantum, run aborted with the reason, latched', async () => {
   const room = { noise: { rmsDbfs: -80, color: 'pink', seed: 2 }, channels: { 0: { delayMs: 10, gain: 0.05 }, 1: { delayMs: 11, gain: 0.05 } }, loudStep: { atS: 40, db: 20 } };   // after every ladder program (joint step 34.1 s)
   const adapter = createSimAdapter({ room, speed: 50 }); await adapter.open(); adapter.governor.arm(adapter.deviceKey(), { topology: simpleTopology() });
-  const client = createEngineClient({ mode: 'inline' }), plan = buildPlan({ channels: [{ out: 0, role: 'L' }, { out: 1, role: 'R' }] });
+  const client = createEngineClient({ mode: 'inline' }), plan = buildPlan({ channels: [{ out: 0, role: 'L' }, { out: 1, role: 'R' }], blocks: 5 });   // long enough to contain 40 s without a preamble
   const ladder = await withLadder(adapter, plan.channels);
   // AD WD-FL-1: the step lands INSIDE the program (relative to its actual start, from the 'playing' event), and the sim
   // watchdog judges every quantum before the program may end (deterministic under any load)

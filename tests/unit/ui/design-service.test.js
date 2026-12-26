@@ -189,7 +189,7 @@ test('§10.2.3 Status tile: statusLines texts, links, problems first; designChan
   assert.deepEqual(ok.map((l) => l.key), ['output', 'rate', 'ladder', 'variant', 'design', 'export', 'noise'], 'spec order when all is fine');
   assert.equal(ok[0].text, '○ Output off · strict · cap −35');
   assert.match(ok[1].text, /^48\s000 Hz · Cal ✓$/u);
-  assert.equal(ok[2].text, 'Ladder ✓ (valid 22 min)');
+  assert.equal(ok[2].text, 'Ladder ✓', 'no time limit on a ladder (owner, 2026-12-25)');
   assert.match(ok[3].text, /^Variant DJ · latency 500/);
   assert.equal(ok[6].text, 'Room noise ✓ 12 min ago');
   assert.deepEqual(ok[3].go, { route: 'design', designId: 'v1' });

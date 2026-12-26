@@ -52,18 +52,6 @@ test('BB-1: a ladder on a black-box output tops out at −35 (asked −30), neve
   } finally { await a.close(); }
 });
 
-test("BB-2 (E-97): a bare tweeter (HP 1.5 kHz) on a black-box output → 'hf-only-output' at ≤ −45 dBFS", async () => {
-  const room = { driftPpm: 8, noise: { rmsDbfs: -80, color: 'pink', seed: 3 }, channels: { 0: { delayMs: 10, gain: 1, filters: [{ type: 'hp', fHz: 1500 }, { type: 'hp', fHz: 1500 }] } } };
-  const { a, governor } = await open(room);
-  try {
-    governor.arm(a.deviceKey(), { topology: blackBoxTopology([0]) });
-    const lad = await runLevelLadder({ adapter: a, client, channels: buildPlan({ channels: [{ out: 0, kind: 'main' }] }).channels, levelDbfsRms: -35 });
-    assert.equal(lad.ok, false);
-    assert.equal(lad.code, 'hf-only-output', `${lad.code} ${lad.message}`);
-    assert.ok(lad.levelDbfs <= -45, `stopped at ${lad.levelDbfs}`);
-  } finally { await a.close(); }
-});
-
 test('BB-2: a dead black-box output → ladder-no-signal at −35, unchanged', async () => {
   const { a, governor } = await open({ noise: { rmsDbfs: -80, color: 'pink', seed: 3 }, channels: {} });
   try {
@@ -115,19 +103,5 @@ test("D-065 kind hint: a black-box 'sub' channel keeps way 'sub' (the ladder's s
     const lad = await runLevelLadder({ adapter: a, client, channels: buildPlan({ channels: [{ out: 0, kind: 'main' }, { out: 2, kind: 'sub' }] }).channels.filter((c) => c.out === 2), levelDbfsRms: -35 });
     assert.equal(lad.ok, true, `${lad.code} ${lad.message}`);
     assert.equal(lad.channels[2].hfCheck, undefined, 'no HF-only check on a sub channel');
-  } finally { await a.close(); }
-});
-
-test("AD §103 SB-1: a tweeter-like response (HP 2 kHz) on a black-box output marked 'sub' → unexpected-speaker at ≤ −45, never at −35", async () => {
-  const room = { driftPpm: 8, noise: { rmsDbfs: -80, color: 'pink', seed: 3 }, channels: { 2: { delayMs: 10, gain: 1, filters: [{ type: 'hp', fHz: 2000 }, { type: 'hp', fHz: 2000 }] } } };
-  const { a, governor } = await open(room);
-  try {
-    governor.arm(a.deviceKey(), { topology: blackBoxTopology([{ out: 0 }, { out: 2, kind: 'sub' }]) });
-    let top = -Infinity;
-    const lad = await runLevelLadder({ adapter: a, client, channels: buildPlan({ channels: [{ out: 0, kind: 'main' }, { out: 2, kind: 'sub' }] }).channels.filter((c) => c.out === 2), levelDbfsRms: -35,
-      onRamp: (r) => { top = Math.max(top, r.levelDbfs); } });
-    assert.equal(lad.ok, false);
-    assert.equal(lad.code, 'unexpected-speaker', `${lad.code} ${lad.message}`);
-    assert.ok(lad.levelDbfs <= -45 && top <= -45, `stopped at ${lad.levelDbfs}, highest ${top}`);
   } finally { await a.close(); }
 });

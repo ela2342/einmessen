@@ -18,7 +18,7 @@
 import { SafetyError } from './safety-error.js';
 import { WATCHDOG_RMS_ABS_DBFS } from './watchdog.js';
 import { STRICT_POLICY, isPolicy } from './safety-policy.js';
-import { buildProgram, channelStimulus, periodicPinkUnit } from '../stimulus.js';
+import { buildProgram, channelPeriod, periodicPinkUnit, pinkUnitKey } from '../stimulus.js';
 import { signalShapeIssues, crestDb, CREST_MIN_DB, CREST_MAX_DB } from './signal-shape.js';
 import { buildPlan } from '../plan.js';
 import { verifyRender } from './preview-brand.js';
@@ -44,6 +44,10 @@ const TOL_DB = 0.01;
 const db10 = (x) => 10 * Math.log10(Math.max(x, 1e-300));
 
 // ---- E-70 / E-70a / E-70b (D-050, v1.34…v1.38): gradual level increase ------------------------------------------------
+// BUG-095: pink unit keys whose E-12a shape check PASSED in this thread (the unit is pure and deterministic, the check level-free)
+const SHAPE_PASSED = new Set();
+// owner (2026-12-25): the program kinds that start at their level after a confirmed ladder (no strictRamp preamble)
+const NO_RAMP_AFTER_LADDER = new Set(['plan', 'live-tf']);
 export const RAMP_FLOOR_DBFS = -50;          // a start may jump (50 ms fade) only up to here (strictRamp), per output
 export const RAMP_RATE_DB_PER_S = 0.6;       // ≤ 6 dB per 10 s, exponential (constant dB/s)
 export const RAMP_CHECK_STEP_S = 0.01;       // RA-4: the governor samples the envelope every 10 ms
@@ -207,7 +211,7 @@ export function pinkProgram({ out, levelDbfsRms, durationS, seed = 4242 + 17 * o
     const g = Math.pow(10, levelDbfsRms / 20) / Math.sqrt(s / (n - 2 * fadeFrames));
     for (let i = 0; i < n; i++) buf[i] = u.x[i] * g;
   } else {
-    const st = channelStimulus({ seed, L: periodSamples, fs: sampleRate, bandHz: [16, 21000], levelDbfsRms, version, hpHz: stimulusHpHz });
+    const st = channelPeriod({ seed, L: periodSamples, fs: sampleRate, bandHz: [16, 21000], levelDbfsRms, version, hpHz: stimulusHpHz });   // BUG-095: no analysis FFT for a played period
     for (let i = 0; i < n; i++) buf[i] = st.period[i % periodSamples];
   }
   return { signalType: 'pink', buffers: new Map([[out, buf]]), levelDbfsRms: { [out]: levelDbfsRms }, periodSamples,
@@ -239,7 +243,7 @@ export function pinkSetProgram({ channels, levelDbfsRms, durationS, sampleRate =
     if (hp !== null && !(typeof hp === 'number' && hp >= 20 && hp <= 10000)) throw new SafetyError('program', 'pink set: stimulusHpHz must be 20…10000 Hz or null');
     if (!Number.isInteger(seed)) throw new SafetyError('program', 'pink set: integer seeds');
     seen.add(out);
-    const st = channelStimulus({ seed, L, fs: sampleRate, bandHz: [16, 21000], levelDbfsRms: lc, version: hp !== null ? 2 : 1, hpHz: hp });
+    const st = channelPeriod({ seed, L, fs: sampleRate, bandHz: [16, 21000], levelDbfsRms: lc, version: hp !== null ? 2 : 1, hpHz: hp });   // BUG-095
     const buf = new Float32Array(n); for (let i = 0; i < n; i++) buf[i] = st.period[i % L];
     buffers.set(out, buf); levels[out] = lc;
     chs.push({ out, seed, stimulusHpHz: hp, ...(lc !== levelDbfsRms ? { levelDbfsRms: lc } : {}) });
@@ -272,7 +276,7 @@ export function liveTfProgram({ out, levelDbfsRms, durationS, seed = 4242 + 17 *
   const n = Math.round(durationS * sampleRate);
   if (n > MAX_DURATION_S * sampleRate) throw new SafetyError('duration', `live TF chunk longer than ${MAX_DURATION_S} s`);
   const version = stimulusHpHz !== null ? 2 : 1;
-  const st = channelStimulus({ seed, L, fs: sampleRate, bandHz: [16, 21000], levelDbfsRms, version, hpHz: stimulusHpHz });
+  const st = channelPeriod({ seed, L, fs: sampleRate, bandHz: [16, 21000], levelDbfsRms, version, hpHz: stimulusHpHz });   // BUG-095
   const buf = new Float32Array(n);
   for (let i = 0; i < n; i++) buf[i] = st.period[(phaseOffset + i) % L];
   const F = Math.round(FADE_S * sampleRate);
@@ -336,6 +340,41 @@ export function windowStarts(from, to) {
   for (let o = from; o + W <= to; o += RMS_HOP) starts.push(o);
   if (starts[starts.length - 1] !== to - W) starts.push(to - W);
   return { W, starts };
+}
+
+/**
+ * BUG-095 option 1 (team-lead, AD): the scanBuffer result of a PERIODIC played buffer x[j] = per[(j + phase) mod L],
+ * j ∈ [0, N), computed from its one period: the peak over every played sample (all phases appear when N ≥ L, else exactly
+ * the played ones), any non-finite sample → NaN / +Infinity like scanBuffer, and the SP-3 RMS over the SAME windowStarts(from,
+ * to) from prefix sums of per² over two periods (Float64, exact window sums). Equal to scanBuffer of the materialised buffer
+ * within float summation error (tested).
+ */
+export function scanPeriodic(per, phase, N, from, to) {
+  const L = per.length;
+  scannedSamples += L;
+  let pk = 0, bad = false;
+  const seen = N >= L ? L : N;                                          // the phases actually played
+  for (let m = 0; m < seen; m++) { const v = per[(m + phase) % L], x = v < 0 ? -v : v; if (x > pk) pk = x; else if (!(x <= pk)) bad = true; }
+  const pre = new Float64Array(2 * L + 1);                              // Σ per² from phase 0, over two periods
+  for (let i = 0; i < 2 * L; i++) { const v = per[i % L]; pre[i + 1] = pre[i] + v * v; }
+  const total = pre[L];
+  if (bad || !Number.isFinite(total)) return { peak: NaN, worstRmsDbfs: Infinity };
+  const { W, starts } = windowStarts(from, to);
+  if (W <= 0) return { peak: !(pk <= 1e9) ? NaN : pk, worstRmsDbfs: -Infinity };
+  const sumFrom = (j, len) => {                                         // Σ x² over [j, j + len) of the periodic stream
+    const full = Math.floor(len / L), rest = len - full * L, s0 = (j + phase) % L;
+    return full * total + (pre[s0 + rest] - pre[s0]);
+  };
+  let worst = -Infinity;
+  for (const o of starts) worst = Math.max(worst, db10(sumFrom(o, W) / W));
+  return { peak: !(pk <= 1e9) ? NaN : pk, worstRmsDbfs: worst };
+}
+
+/** BUG-095: the played stream of a looped program's output, materialised: x[j] = per[(j + phase) mod L], j ∈ [0, N). */
+export function loopBuffer(per, phase, N) {
+  const L = per.length, x = new Float32Array(N);
+  for (let j = 0; j < N;) { const k = (j + phase) % L, m = Math.min(L - k, N - j); x.set(per.subarray(k, k + m), j); j += m; }
+  return x;
 }
 
 /**
@@ -737,7 +776,7 @@ export class SafetyGovernor {
     this.#att.sequence = null;
     this.#emit({ type: 'chain-attestation-cleared', kind: 'sequence', reason });
   }
-  /** Public: the ladder ('ladder-failed', 'gain-changed') and the adapters end a sequence explicitly. */
+  /** Public: the ladder ('ladder-failed') and the adapters end a sequence explicitly. */
   endSequenceAttestation(reason = 'ended') { this.#clearSequence(reason); }
   /** Consume an attestation for a start above the level (in check()); → { source, at, snapshotSha? } or fail. */
   #takeAttestation(fail, maxLevel, op, outs = null, kind = null) {
@@ -1003,7 +1042,7 @@ export class SafetyGovernor {
     // BUG-116 (live long tasks): with a ramp preamble, the buffers that PLAY are preamble + these buffers, and #withRamp
     // scans every sample of them (peak, non-finite, every SP-3 window) — a superset of the scans here, so they run once,
     // there. Without a ramp they run here. Nothing is sampled or skipped: every played sample is checked exactly once.
-    const willRamp = !cont && this.#allowedStartDb(ref.levelDbfsRms, ctx) < -1e-9;
+    const willRamp = !cont && this.#allowedStartDb(ref.levelDbfsRms, ctx, ref.provenance?.kind) < -1e-9;
     const peaks = new Map();
     for (const [out, buf] of ref.buffers) {
       if (buf.length !== n) fail('fade', `buffer ${out + 1} length ≠ playFrames`);
@@ -1029,16 +1068,25 @@ export class SafetyGovernor {
       }
       // SP-8 / E-12a: signal shape on a steady period with the governor's own FFT (own copy, never the generator's X)
       const L = ref.periodSamples;
-      let period, hpHz;
+      let period, hpHz, shapeSeed = null;
       if (ref.provenance.kind === 'plan') {
         period = buf.slice(L, 2 * L);                                    // segment 0, second period: no fades
         hpHz = ref.provenance.plan.channels.find((c) => c.out === out)?.stimulusHpHz ?? null;
       } else {
-        hpHz = ref.provenance.stimulusHpHz ?? null;
-        period = channelStimulus({ seed: ref.provenance.seed, L, fs, bandHz: [16, 21000], levelDbfsRms: declared,
+        // the channel's own stimulus parameters: a pink-set carries them per channel (found while touching this: the joint
+        // step's shape check re-derived a period from the set's top-level provenance, which has no seed or HP)
+        const pc = ref.provenance.kind === 'pink-set' ? (ref.provenance.channels.find((c) => c.out === out) ?? {}) : ref.provenance;
+        hpHz = pc.stimulusHpHz ?? null;
+        shapeSeed = pc.seed ?? (4242 + 17 * out);
+        period = channelPeriod({ seed: shapeSeed, L, fs, bandHz: [16, 21000], levelDbfsRms: declared,   // BUG-095: the period only — from the shared (possibly worker-primed) cache, the same unit that plays (AD): the checks below judge that content
                                    version: hpHz !== null ? 2 : 1, hpHz }).period;
       }
-      const shape = signalShapeIssues(period, fs, [16, 21000], hpHz);
+      // BUG-095 (worker-live, ×4 profile on c4894f5: signalShapeIssues' FFT, up to 94 ms per play at ×4): the shape of a periodic
+      // pink unit is a property of the unit (level only scales it), so a PASSED verdict is kept per unit key; a
+      // measurement period (taken from the buffer itself) is always checked
+      const shapeKey = ref.provenance.kind === 'plan' ? null : pinkUnitKey({ seed: shapeSeed, L, fs, bandHz: [16, 21000], version: hpHz !== null ? 2 : 1, hpHz });
+      const shape = shapeKey !== null && SHAPE_PASSED.has(shapeKey) ? [] : signalShapeIssues(period, fs, [16, 21000], hpHz);
+      if (shapeKey !== null && !shape.length) { SHAPE_PASSED.add(shapeKey); if (SHAPE_PASSED.size > 256) SHAPE_PASSED.delete(SHAPE_PASSED.values().next().value); }
       if (shape.length) fail('signal-shape', `buffer ${out + 1}: ${shape.join('; ')}`);
       if (ref.provenance.kind === 'pink' && n - 2 * F < L) {                       // excerpt: crest on the scaled excerpt
         const cr = crestDb(buf, F, n - F);
@@ -1077,12 +1125,18 @@ export class SafetyGovernor {
    * resolved (ctx.confirmed; RA-1/RA-2): a confirmed set ⊇ outputs at ≥ the levels → full level; else the sum may start at
    * the weakest confirmed single level (S_conf,single, i.e. −10·log10 n per channel at equal levels).
    */
-  #allowedStartDb(levels, ctx) {
+  #allowedStartDb(levels, ctx, kind = null) {
     const outs = Object.keys(levels).map(Number);
     const Sprog = db10(outs.reduce((a, o) => a + Math.pow(10, levels[o] / 10), 0));
     const strict = Math.min(0, RAMP_FLOOR_DBFS - Sprog);
-    if (this.#strictRamp) return strict;
     const c = ctx?.confirmed;
+    // owner (2026-12-25): "That slow ramp is fine for the initial level finding. It is not needed for the measurement." After
+    // a confirmed ladder (its RUN handle) a measurement (verify included) or a live TF starts at its level with the normal fade, in
+    // every ramp mode, if each output plays at ≤ its confirmed level (single, or a confirmed set's level); the ladder's own
+    // programs (step handles) and anything without a confirmed ladder keep the ramp
+    if (NO_RAMP_AFTER_LADDER.has(kind) && c?.kind === 'run' && outs.length && outs.every((o) => (typeof c.singles?.[o] === 'number' && levels[o] <= c.singles[o] + 1e-9)
+      || (c.sets ?? []).some((st) => typeof st.levels?.[o] === 'number' && levels[o] <= st.levels[o] + 1e-9))) return 0;
+    if (this.#strictRamp) return strict;
     if (!c || typeof c !== 'object') return strict;
     const set = (c.sets ?? []).find((st) => outs.every((o) => typeof st.levels?.[o] === 'number' && st.levels[o] >= levels[o] - 1e-9));
     if (set) return 0;
@@ -1095,12 +1149,12 @@ export class SafetyGovernor {
    * Display/planning only (worker-ui: durations from the engine): the start (dB rel. to the levels, ≤ 0) the governor
    * would give these per-output levels now, with the adapter-resolved confirmation. Enforcement stays in check().
    */
-  rampStartDb(levels, { confirmed = null } = {}) { return this.#allowedStartDb(levels, { confirmed }); }
+  rampStartDb(levels, { confirmed = null, kind = 'plan' } = {}) { return this.#allowedStartDb(levels, { confirmed }, kind); }
 
   /** Adds the preamble (periodic kinds) + the gain envelope, and re-checks the result (RA-4/RA-5, QE #1). */
   #withRamp(ref, ctx, fail, peaks) {
     const fs = ref.sampleRate, F = Math.round(FADE_S * fs), pv = ref.provenance, L = ref.periodSamples;
-    const startDb = this.#allowedStartDb(ref.levelDbfsRms, ctx);
+    const startDb = this.#allowedStartDb(ref.levelDbfsRms, ctx, pv?.kind);
     if (startDb >= -1e-9) return { ...ref, preambleFrames: 0, envelope: null };
     const H = Math.round((pv.preHoldS ?? 0) * fs), R = rampFrames(-startDb, fs), P = F + H + R;
     const maxP = maxPreambleS(this.#policy);
@@ -1109,14 +1163,34 @@ export class SafetyGovernor {
     const tot = totalDurationIssue(n, P, fs);
     if (tot) fail('duration', tot);
     if (pv.kind === 'live-tf' && N > MAX_DURATION_S * fs) fail('duration', `live-TF chunk of ${(n / fs).toFixed(1)} s + ${(P / fs).toFixed(1)} s ramp preamble: the scheduled stop would be > ${MAX_DURATION_S} s ahead (CC-4); choose a shorter chunk`);
+    // BUG-095 option 1 (team-lead, AD): a periodic program (pink, pink-set, live TF — the governor's own regenerated
+    // buffers, periodic in L by construction, VERIFIED here) is not materialised with its preamble: it plays as ONE looped
+    // period x[j] = per[(j + phase) mod L], and the scans below run on that period (scanPeriodic ≡ scanBuffer of the
+    // materialised buffer). A buffer that isn't exactly periodic is materialised as before.
+    const periodic = new Map(), phase = (((-P) % L) + L) % L;
+    if (pv.kind === 'pink' || pv.kind === 'pink-set' || pv.kind === 'live-tf') {
+      for (const [out, b] of ref.buffers) {
+        let per = null;
+        if (pv.kind === 'pink' && n - 2 * F < L) {
+          const hp = pv.stimulusHpHz ?? null;
+          per = channelPeriod({ seed: pv.seed, L, fs, bandHz: [16, 21000], levelDbfsRms: pv.levelDbfsRms, version: hp !== null ? 2 : 1, hpHz: hp }).period;
+        } else if (b.length >= L) {
+          const x32 = new Uint32Array(b.buffer, b.byteOffset, b.length);
+          let ok = true; for (let i = L; i < b.length && ok; i++) if (x32[i] !== x32[i - L]) ok = false;   // b[i] ≡ b[i − L], bit-exact
+          if (ok) per = Float32Array.from(b.subarray(0, L));
+        }
+        if (!per) { periodic.clear(); break; }
+        periodic.set(out, per);
+      }
+    }
     const buffers = new Map();
-    for (const [out, b] of ref.buffers) {
+    if (!periodic.size) for (const [out, b] of ref.buffers) {
       const x = new Float32Array(N);
       if (pv.kind === 'pink' && n - 2 * F < L) {
         // a scaled excerpt (E-03.7a) is shorter than a period: with a preamble the whole program is the standard periodic
         // stream at the declared level, the last n frames = period[0 … n)
         const hp = pv.stimulusHpHz ?? null;
-        const per = channelStimulus({ seed: pv.seed, L, fs, bandHz: [16, 21000], levelDbfsRms: pv.levelDbfsRms, version: hp !== null ? 2 : 1, hpHz: hp }).period;
+        const per = channelPeriod({ seed: pv.seed, L, fs, bandHz: [16, 21000], levelDbfsRms: pv.levelDbfsRms, version: hp !== null ? 2 : 1, hpHz: hp }).period;   // BUG-095
         for (let j = 0; j < N; j++) x[j] = per[(((j - P) % L) + L) % L];
       } else {
         x.set(b, P);                                                     // program unchanged after the preamble
@@ -1132,9 +1206,9 @@ export class SafetyGovernor {
     const fade = { fadeFrames: F, fadeInEndFrame: F, fadeOutStartFrame: N - F, endFrame: N };
     const why = envelopeIssue(envelope, { fs, fadeFrames: F, startMaxDb: startDb, endFrame: N });
     if (why) fail('ramp-too-fast', `ramp envelope: ${why}`);
-    for (const [out, x] of buffers) {                                    // the preamble is the same signal: same limits, re-checked
+    const scanned = periodic.size ? [...periodic].map(([out, per]) => [out, scanPeriodic(per, phase, N, F, N - F)]) : [...buffers].map(([out, x]) => [out, scanBuffer(x, F, N - F)]);
+    for (const [out, sc] of scanned) {                                   // the preamble is the same signal: same limits, re-checked
       const declared = ref.levelDbfsRms[out];
-      const sc = scanBuffer(x, F, N - F);                               // one pass over every played sample
       if (Number.isNaN(sc.peak)) fail('program', 'non-finite sample');
       const peak = sc.peak;
       peaks?.set(out, peak);
@@ -1142,6 +1216,7 @@ export class SafetyGovernor {
       const worst = sc.worstRmsDbfs;
       if (worst > declared + TOL_DB || worst > this.#policy.capDbfsRms + TOL_DB) fail('level-above-cap', `buffer ${out + 1} with preamble: RMS ${worst.toFixed(3)} dBFS > declared ${declared}`, { requested: worst, cap: this.#policy.capDbfsRms });
     }
+    if (periodic.size) return { ...ref, buffers: periodic, periodLoop: Object.freeze({ periodFrames: L, phase }), playFrames: N, fade, maxDurationS: Math.ceil(N / fs) + 1, preambleFrames: P, envelope };
     return { ...ref, buffers, playFrames: N, fade, maxDurationS: Math.ceil(N / fs) + 1, preambleFrames: P, envelope };
   }
 

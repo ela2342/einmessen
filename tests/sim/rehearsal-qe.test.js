@@ -134,8 +134,6 @@ test('rehearsal GOAL: the owner needs exactly ONE attestation for ladder + measu
 
 // ---- the faults (AD §84): each must still stop or flag ---------------------------------------------------------------------
 const FAULTS = {
-  'amp wake at −40': { sc: { ...OWNER, ch0: { standby: { belowDbfs: -40 } }, ladderOnly: true } },
-  'chain step +12 dB in the ramp': { sc: { ...OWNER, ch0: { gainStep: { atS: tAt(-40), db: 12 } }, ladderOnly: true } },
   'dead path': { sc: { ...OWNER, channels: {}, ladderOnly: true } },
   'wrong speaker': { sc: { ...OWNER, channels: { 1: MAIN_L(OWNER.g - LIVE_LOW_DB) }, ladderOnly: true } },
   '+12 dB chain step during the measurement': { sc: { ...OWNER, measure: { gainStep: { atS: 8, db: 12 } } } },

@@ -159,7 +159,7 @@ export function LevelControl({ compact = false }) {
         onClick=${() => set(level + d)}>${d > 0 ? '+' : '−'}${Math.abs(d)}</${Button}>`)}
       <span class="dim small" data-tip="term.hard-cap" tabindex="0">Cap <span class="num">${num(cap, 0)}</span> · ${policyLabel(a.governor.policy)}</span>
     </div>
-    ${ladLevels && (ladLevels.text || ladLevels.block) ? html`<div class=${`small ${ladLevels.block ? 'warn-text' : 'dim'}`} data-testid="level-from-ladder" data-tip="term.level-ladder" tabindex="0">${ladLevels.block || ladLevels.text}</div>` : null}
+    ${ladLevels && ladLevels.text ? html`<div class="small dim" data-testid="level-from-ladder" data-tip="term.level-ladder" tabindex="0">${ladLevels.text}</div>` : null}
     ${flash && flash.reason === 'confirmed' && Date.now() - flash.at < 8000 ? html`<div class="small warn-text" role="status" data-testid="level-confirmed-stop">${flash.text}</div>` : null}
     ${restore ? html`<div class="level-restore small"><span>Level reset to <span class="num">${num(level, 1)}</span> after reload (was <span class="num">${num(restore.from, 1)}</span>)</span>
       <${Button} kind="small quiet" tip="ctl.restore-level" disabled=${locked} onClick=${() => services.audio.restoreLevel()}>Restore ${num(restore.from, 1)}</${Button}></div>` : null}

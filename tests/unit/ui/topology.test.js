@@ -4,7 +4,7 @@ import * as T from '../../../src/ui/state/topology.js';
 import { validateTopology, bindConfirmation } from '../../../src/contracts/session.js';
 
 // IC-2/IC-4: confirmations are bound to an output identity (a specific device, not the system default)
-const ID = { deviceId: 'dev-blackhole-16', label: 'BlackHole 16ch' };
+const ID = { deviceId: 'example-out-16', label: 'Example Interface 16ch' };
 const bind = (t, id, hz) => bindConfirmation({ identity: ID, driver: { ...t.drivers.find((d) => d.id === id), protectionHpHz: hz }, kind: 'protection' });
 import { requiredStimulusHpHz } from '../../../src/engine/plan.js';
 
@@ -363,7 +363,7 @@ test('IC-2/IC-4 (AD §54): a confirmation is valid only for this output, this dr
   const st = () => T.protectionStatus(t.drivers.find((d) => d.id === hi.id));
   assert.equal(st().state, 'confirmed');
   T.setConfirmIdentity(() => ({ deviceId: 'dev-other', label: 'USB interface' }));
-  assert.deepEqual(st(), { state: 'reconfirm', reason: 'device', device: 'BlackHole 16ch' }, 'another output device');
+  assert.deepEqual(st(), { state: 'reconfirm', reason: 'device', device: 'Example Interface 16ch' }, 'another output device');
   T.setConfirmIdentity(() => null);
   assert.equal(st().state, 'confirmed', 'audio closed: the value still matches (the governor re-checks at every start)');
   T.setConfirmIdentity(() => ID);

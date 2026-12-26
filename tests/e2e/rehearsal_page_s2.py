@@ -112,6 +112,8 @@ def main():
         browser = p.chromium.launch(headless=True, args=["--mute-audio", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"])
         ctx = browser.new_context(viewport={"width": 1440, "height": 900})
         ctx.add_init_script(R.LONGTASK_INIT)          # team-lead (AD §105 task split): main-thread longtasks, the sim's heartbeat proxy
+        if R.AUDIO == "loopback":
+            ctx.add_init_script(R.HEARTBEAT_INIT)     # the gate heartbeat sends themselves (AD: gaps, not only long tasks)
         page = ctx.new_page()
         errors = []
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
@@ -160,6 +162,7 @@ def main():
         n = page.evaluate(f"async () => Object.values({R.CTX}.store.get().measurements || {{}}).filter((m) => m.status === 'ok').length")
         R.check("takes: three positions stored", n >= 3, str(n))
         R.long_report(page, "S2 her session", dump=os.environ.get("E2E_LONGTASK_DUMP"))
+        R.heartbeat_report(page, "S2 her session")
         if os.environ.get("E2E_S2_STOP_AFTER_TAKES") == "1":            # playback longtask numbers only (team-lead), skip design + black box
             browser.close(); failed = [r for r in R.results if not r[1]]
             print(f"rehearsal_page_s2: {len(R.results) - len(failed)}/{len(R.results)} passed (stopped after the takes)"); return 1 if failed else 0
