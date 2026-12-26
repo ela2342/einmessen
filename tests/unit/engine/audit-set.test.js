@@ -16,7 +16,7 @@ const fs = 48000, Q = 128;
 const quantum = (dbfs) => { const a = Math.pow(10, dbfs / 20); return { s: a * a * Q, p: a * 1.4, n: Q }; };
 function feed(w, fromS, toS, dbfs) {
   const q = quantum(dbfs);
-  for (let t = fromS; t < toS; t += Q / fs) { const r = w.quantum(q.s, q.p, q.n, t + Q / fs); if (r) return { r, t }; }
+  for (let t = fromS; t + Q / fs <= toS + 1e-12; t += Q / fs) { const r = w.quantum(q.s, q.p, q.n, t + Q / fs); if (r) return { r, t: t + Q / fs }; }   // t: the quantum's end (its audio time)
   return null;
 }
 
