@@ -1,6 +1,6 @@
 # Filter design: method specification (US-003)
 
-Owner: audio-engineer. Status: v1.38, 2026-12-24 (v1.38: F-81c two-pass level, open high edge bands; v1.37: F-81c core = 1-oct maximum, open upper edge; F-87a make-up guard; v1.36: F-81c f6_lo for open low edges; v1.35: F-89b level exclusion, noise subtraction after smoothing; v1.34: F-89b correction under low SNR; v1.33: F-30a derived roll-off anchors; v1.32: F-115 re-check thresholds; v1.31: F-81b music-unprotected; v1.30: F-123 few-positions, D-048; v1.29: F-122 corrected; v1.28: §15 unverified takes; v1.27: room noise in the plausibility check; v1.26: verify refused under automation; v1.25: F-114 tweeter-safe plausibility probe; v1.24: F-114 verify safety; v1.23: HP-mask floor −50 dB; v1.22: F-106 (4) HP mask; v1.21: F-105b preview level reject; v1.20: F-106 (1) against the actual mix; v1.19: F-105a whole-program RMS; v1.18: F-106 preview signal shape; v1.17: preview only after the ladder; v1.16: F-105 preview source/fades; v1.15: F-89 stimulus HP in the design; v1.14: F-112 cross-spectrum timing, F-113 verify window; v1.13: §14 US-012; v1.12: F-86a boundary rule; v1.11: F-81 factors 1.0/1.08; v1.10: F-86a metric = band-mean GD; v1.9: F-83a, F-86a; v1.8: F-45 threshold 0.3 dB; v1.7: FL cap 0.96·fs/2, F-92 metric, rate results; v1.6: F-93 tap length limit; v1.5: §11 routing matrix D-034, §12 rates D-035, §13 US-008 preview; v1.4: live values confirmed, F-44.4 binding, latency/null definitions; v1.3: F-60 resolution, F-45 truncation warning, reference values; v1.1: AD challenge §11, DS-1…DS-4; v1.2: orchestrator ruling on DS-1: live ≤ 10 ms, EA0 = `dj-lowlatency`). Normative for worker-design (D1–D3) and the QE. Reference method:
+Owner: audio-engineer. Status: v1.39, 2026-12-26 (v1.39: §0a warnings never block the design or export (owner): invalid/unverified takes used, uncalibrated, empty bands, alignment and bass weighting skipped with warnings, F-42 trim no export block; v1.38: F-81c two-pass level, open high edge bands; v1.37: F-81c core = 1-oct maximum, open upper edge; F-87a make-up guard; v1.36: F-81c f6_lo for open low edges; v1.35: F-89b level exclusion, noise subtraction after smoothing; v1.34: F-89b correction under low SNR; v1.33: F-30a derived roll-off anchors; v1.32: F-115 re-check thresholds; v1.31: F-81b music-unprotected; v1.30: F-123 few-positions, D-048; v1.29: F-122 corrected; v1.28: §15 unverified takes; v1.27: room noise in the plausibility check; v1.26: verify refused under automation; v1.25: F-114 tweeter-safe plausibility probe; v1.24: F-114 verify safety; v1.23: HP-mask floor −50 dB; v1.22: F-106 (4) HP mask; v1.21: F-105b preview level reject; v1.20: F-106 (1) against the actual mix; v1.19: F-105a whole-program RMS; v1.18: F-106 preview signal shape; v1.17: preview only after the ladder; v1.16: F-105 preview source/fades; v1.15: F-89 stimulus HP in the design; v1.14: F-112 cross-spectrum timing, F-113 verify window; v1.13: §14 US-012; v1.12: F-86a boundary rule; v1.11: F-81 factors 1.0/1.08; v1.10: F-86a metric = band-mean GD; v1.9: F-83a, F-86a; v1.8: F-45 threshold 0.3 dB; v1.7: FL cap 0.96·fs/2, F-92 metric, rate results; v1.6: F-93 tap length limit; v1.5: §11 routing matrix D-034, §12 rates D-035, §13 US-008 preview; v1.4: live values confirmed, F-44.4 binding, latency/null definitions; v1.3: F-60 resolution, F-45 truncation warning, reference values; v1.1: AD challenge §11, DS-1…DS-4; v1.2: orchestrator ruling on DS-1: live ≤ 10 ms, EA0 = `dj-lowlatency`). Normative for worker-design (D1–D3) and the QE. Reference method:
 `../rew-api/design/METHOD.md` + `../rew-api/scripts/design_fir.py` (the "original"). Field names: `docs/architecture.md` v1.0.2 §4.
 Decisions: D-002 (cut only), D-003 (variants), D-004 (pre-ringing), D-005 (long filters), D-016 (cal model), D-019 (curves calibrated,
 equal trim). Requirements are numbered `F-xx`; MUST/SHOULD/MAY as in `engine-spec.md`.
@@ -20,6 +20,32 @@ pipeline reproduces the original bit-faithfully (A8: delay/polarity identical, L
 Every extension in this document is a no-op in that configuration, including the cut-only trim (EA/EA0: 0 dB).
 
 ---
+
+## 0a. Warnings never block the design or the export (v1.39, owner decision; overrides every rule below that produces these outcomes)
+
+"while a warning is good, it should never stop me from doing the next steps, like calculating filters." (owner, 2026-12-26). The only design or export
+blocks left are D-002 (a filter > 0 dB anywhere after windowing → export blocked, cutOnlyPass false) and genuine data inconsistencies that make a
+computation impossible: mixed sample rates, two takes for one position, a verify take as a design input, already-calibrated data, a driver without a
+channel, and no usable take at all. Everything else is a warning on the DesignResult (`warnings[]` / `issues[]`, shown on the variant card and in the
+export meta):
+
+- **#28, take status:** every take with channels is a design input, whatever its status. Stored takes marked 'invalid' by rules that are now warnings
+  (engine-spec §0a) are used, with warning **'invalid-take-used'** naming the position and the stored error codes. Takes without channels can't contribute
+  and are skipped, with warning 'invalid-takes-excluded'.
+- **F-120/F-121, unverified takes:** included by default. `measurementOverrides[id].useUnverified` is no longer needed. The F-121 warning
+  'design-uses-unverified-take' stays.
+- **#30, F-02 / D-016 (no mic calibration):** the design runs uncalibrated without asking (allowUncalibrated is no longer required), with warning
+  **'uncalibrated'**: "No mic calibration loaded: the curves include the mic's own response." The result records micCal = null as before.
+- **#31, F-89 'band-empty-stimulus-hp':**
+  - A correction band entirely below the driver's valid band → that driver gets no correction (C = 0), with warning 'band-empty-stimulus-hp'.
+  - A level band entirely below → that driver doesn't count toward the common level (as excludeFromTarget), with the same warning.
+  - The design never raises for this.
+- **#32, F-89 'alignment-band-empty':** that pair gets no automatic alignment (delay 0, polarity +). That is never silent: warning
+  **'alignment-skipped'** with the reason. alignment.manual still overrides it.
+- **#33, F-11 bass weighting** with fewer than 3 cluster positions including the MLP: it falls back to unweighted for the bass, with warning
+  'bass-weighting-skipped'.
+- **#36, F-42 trim < −3 dB:** warning 'cut-only-trim-excessive' only. It no longer sets cutOnlyPass false and no longer blocks the export, because the trimmed
+  filter is cut-only. cutOnlyPass = the D-002 checks (maxGainDb and maxGainDbFloat32 ≤ 0) alone.
 
 ## 1. Inputs and spectra
 - **F-01** Input: Measurements with **uncalibrated** ir, `t0S`, `timeRefS` (einmessen: engine-spec E-33; REW import: t0S = startTime,
