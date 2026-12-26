@@ -366,7 +366,7 @@ function RunPanel() {
   // UX §14 P1-5: one header line while running (what plays + progress); the ladder chip is hidden then
   const runWhat = html`<span class="run-what"><span class="live-dot" aria-hidden="true">●</span> ${meas.phase === 'analysing' ? 'Analysing' : meas.phase === 'countdown' ? 'Starting' : 'Measuring'} ${p ? p.id : ''}${' · '}${chans.map((c) => c.name).join(' ')} · <span class="num">${num(session.setup.levelDbfsRms, 0)}</span> dBFS</span>`;
   return html`<section class="card run-panel" data-testid="run-panel" data-phase=${meas.phase}>
-    ${monitorShown(meas) ? null : html`<${MicMeter} />`}
+    ${monitorShown(meas) || contPhase !== 'idle' ? null : html`<${MicMeter} />`}
     ${running || contPhase !== 'idle' ? null : html`<${LadderStatusRow} />`}
     ${running && !(meas.phase === 'playing' && meas.progress) ? html`<div class="run-header small" data-testid="run-header">${runWhat}<span class="dim">Esc stops</span></div>` : null}
     ${!running && contPhase === 'idle' && p && !seq.all ? html`<div class="small" data-testid="seq-confirm">${sequenceNextText(p).confirm}</div>` : null}

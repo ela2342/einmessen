@@ -6,6 +6,7 @@ import { html } from '../html.js';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { useStore, services } from '../context.js';
 import { Button } from './ui.js';
+import { MicMeter } from './meter.js';
 import { PlotStack } from '../plot/stack.js';
 import { FREQ_PRESETS } from '../plot/data.js';
 import { contPlotFit, contPanels, contRows, contStatusText, settleText, CONT_AVERAGING_CHOICES, CONT_DEFAULT_AVERAGING, averagingLabel, cohCollecting } from '../state/cont.js';
@@ -65,7 +66,7 @@ export function ContLive() {
       <div class="plot-area cont-plot" ref=${plotRef} style=${`height:${fit.heightPx}px`} data-strip-px=${fit.stripPx}>${panels.length ? html`<${PlotStack} panels=${panels} xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${true} syncKey="cont" heading="Continuous take" testid="cont-plot" />`
         : html`<div class="dim small panel-pad" data-testid="cont-waiting">${running ? 'collecting' : ''}</div>`}
         ${cohCollecting(feed) && running ? html`<div class="dim small" data-tip="term.coherence" tabindex="0" data-testid="cont-coh-collecting">collecting</div>` : null}</div>
-      <aside class="cont-rows small" aria-label="Per output">${rows.map((r) => html`<div class="cont-row" key=${r.out} data-testid=${`cont-row-${r.out}`}>
+      <aside class="cont-rows small" aria-label="Per output"><div class="cont-mic" data-testid="cont-mic"><${MicMeter} guide=${false} /></div>${rows.map((r) => html`<div class="cont-row" key=${r.out} data-testid=${`cont-row-${r.out}`}>
         <b>${r.name}</b>
         <span data-tip="term.arrival" tabindex="0">${r.delay}</span>
         <span data-tip="term.polarity" tabindex="0">${r.polarity}</span>

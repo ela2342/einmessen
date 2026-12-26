@@ -265,3 +265,4 @@ kbd.micro { font-family: var(--font-num); font-size: 9.5px; color: var(--text-mi
 .cont-live .cont-row > b { grid-column: 1 / -1; }
 .cont-live .cont-row > .dim { grid-column: 1 / -1; }
 @media (max-width: 1023px) { .cont-live .cont-body { grid-template-columns: 1fr; } }
+.cont-live .cont-mic .meter { margin: 0; }
