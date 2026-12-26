@@ -22,7 +22,7 @@ function rig({ measurements = {}, positions = makePositions() } = {}) {
   const rows = new Map(Object.values(measurements).map((m) => [m.id, { ...m, recording: m.hasRecording ? { x: 1 } : null }]));
   const db = { measurements: { put: async (m) => { rows.set(m.id, m); }, get: async (id) => rows.get(id), delete: async (id) => { rows.delete(id); } } };
   const toasts = [];
-  const audio = { blockReason: () => null, adapter: { raw: null } };
+  const audio = { blockReason: () => null, adapter: { raw: null }, onStop: () => () => {} };
   const measure = createMeasureService({ store, audio, db, toast: (t) => toasts.push(t), getEngine: async () => null, newId: () => 'new' });
   return { store, measure, rows, toasts };
 }
@@ -71,7 +71,8 @@ test('static: unverified takes auto-keep; no review/spread/keep blocks; no uncal
   assert.doesNotMatch(dv, /allow-uncalibrated|refuses uncalibrated/);
   assert.doesNotMatch(ds, /needs-confirm/);
   const ex = read('src/ui/views/export.js');
-  assert.doesNotMatch(ex, /exports never run while sound is playing/);
+  const dl = ex.split('\n').find((l) => l.includes('testid="download-session"'));
+  assert.ok(dl && !/disabled=/.test(dl), '#39: the session download has no disabled state');
 });
 
 test('#30: without a mic cal the design params always allow an uncalibrated run', () => {
