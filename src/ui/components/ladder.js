@@ -27,7 +27,7 @@ function LadderChip({ st }) {
   if (!st) return null;
   if (st.state === 'ok') {
     return html`<span class="status ok" data-tip="term.ladder-stale" tabindex="0" data-testid="ladder-status" data-state="ok"
-      data-tip-value=${sourceLine('ladderExpiry')}>✓ Level ladder ok ${hhmm(st.at)} — valid for this setup</span>`;
+      data-tip-value=${sourceLine('ladderValidity')}>✓ Level ladder ok ${hhmm(st.at)} — valid for this setup</span>`;
   }
   if (st.state === 'stale') return html`<span class="status warn" data-tip="term.ladder-stale" tabindex="0" data-testid="ladder-status" data-state="stale">↻ ${st.reason}</span>`;
   const last = store.get().session?.setup?.levelLadder?.at;   // plain summary of the last ladder (reference only, WD-1)
