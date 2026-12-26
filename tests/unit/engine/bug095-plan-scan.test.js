@@ -56,7 +56,7 @@ test('a plan: the governor-built program matches its layout bit-exactly; the ana
 
 test('the governor checks a plan through the layout (same verdict as before): a valid plan passes', () => {
   const g = new SafetyGovernor(); g.arm('k', { topology: simpleTopology([{ out: 0, kind: 'main' }, { out: 1, kind: 'main' }, { out: 2, kind: 'main' }]) });
-  const plan = buildPlan({ channels: [{ out: 0, role: 'L' }, { out: 1, role: 'R' }, { out: 2, role: 'X' }], blocks: 1, levelDbfsRms: -50 });
+  const plan = buildPlan({ channels: [{ out: 0, role: 'L' }], blocks: 1, levelDbfsRms: -50 });   // at the floor: no ramp → check()'s own scan
   const c = g.check(programFromPlan(plan), { outputLabel: 'Sim output', deviceKey: 'k', maxOutChannels: 8, sampleRate: fs });
-  assert.equal(c.playFrames, programFromPlan(plan).playFrames);
+  assert.equal(c.preambleFrames, 0); assert.equal(c.playFrames, programFromPlan(plan).playFrames);
 });
