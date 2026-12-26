@@ -48,3 +48,22 @@ test('measurement summary (AE): the signs of the IR peak and the second lobe', (
   assert.equal(s.channels[0].ir.peakIdx, 480); assert.equal(s.channels[0].ir.peakSign, -1);
   assert.equal(s.channels[0].ir.secondIdx, 1200); assert.equal(s.channels[0].ir.secondSign, 1);
 });
+
+test('diagnostic (worker-live): the prime and the governor lookup log their key, the verdict and hit/miss (telemetry only)', async () => {
+  const { tRead, tReset } = await import('../../../src/engine/telemetry-bus.js');
+  const { SafetyGovernor, pinkProgram } = await import('../../../src/engine/io/adapter.js');
+  const { simpleTopology } = await import('../../../src/engine/io/topology-guard.js');
+  _clearShapePassed(); tReset();
+  const p = P({ out: 0 });
+  assert.equal(primeShapePassed(p, []), true);
+  const g = new SafetyGovernor(); g.arm('k', { topology: simpleTopology([{ out: 0, kind: 'main' }, { out: 1, kind: 'main' }]) });
+  const CTX = { outputLabel: 'Sim output', deviceKey: 'k', maxOutChannels: 8, sampleRate: fs };
+  g.check(pinkProgram({ out: 0, levelDbfsRms: -50, durationS: 2 }), CTX);
+  g.check(pinkProgram({ out: 1, levelDbfsRms: -50, durationS: 2 }), CTX);
+  const ev = tRead().events;
+  const prime = ev.find((e) => e.kind === 'shape-prime'), checks = ev.filter((e) => e.kind === 'shape-check');
+  assert.equal(prime.pass, true);
+  assert.equal(checks[0].key, prime.key); assert.equal(checks[0].hit, true, 'the primed key is the key check() looks up');
+  assert.equal(checks[1].hit, false); assert.ok(checks[1].ms >= 0);
+  _clearShapePassed();
+});
