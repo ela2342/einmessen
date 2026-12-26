@@ -66,6 +66,8 @@ export function createEngineClient({ mode = 'worker' } = {}) {
     pinkUnits(params, opts = {}) { return call('pinkUnits', { params }, [], opts).promise; },
     /** BUG-095: FFT plan tables of the given sizes, built in the engine worker (copies; install with fft.js primeFftPlan). */
     fftPlans(sizes, opts = {}) { return call('fftPlans', { sizes }, [], opts).promise; },
+    /** BUG-095: the plan's 1/3-octave stimulus spectrum (interim.js stimulusSpectrum), computed in the engine worker. */
+    stimulusSpectrum(plan, opts = {}) { return call('stimulusSpectrum', { plan }, [], opts).promise; },
     terminate() {
       worker?.terminate();
       for (const [, p] of pending) p.reject(Object.assign(new Error('engine terminated'), { code: 'aborted' }));

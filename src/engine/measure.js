@@ -53,7 +53,14 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
   if (!ladder) throw new SafetyError('ladder-required', 'a measurement needs the level ladder of this audio session (E-14b c)');
   if (!isLadderHandle(ladder)) throw new SafetyError('ladder-untrusted', 'not an engine-issued ladder handle');
   onProgress({ phase: 'prepare' });
-  if (interim) onProgress({ type: 'prepare', stimulusSpectrum: stimulusSpectrum(plan) });
+  // BUG-095 (worker-live, 974c842: 60 % of the remaining start task — channelStimulus' FFT per channel): the interim display's
+  // stimulus spectrum is computed in the engine worker and reported when it arrives (display only; never delays the start).
+  // A client without the op (old inline tests) computes it here, as before.
+  let runOver = false;                                                 // no late 'prepare' after the run's end
+  if (interim) {
+    if (client.stimulusSpectrum) client.stimulusSpectrum(plan).then((sp) => { if (!runOver) try { onProgress({ type: 'prepare', stimulusSpectrum: sp }); } catch { /* display only */ } }, () => {});
+    else onProgress({ type: 'prepare', stimulusSpectrum: stimulusSpectrum(plan) });
+  }
   // BUG-095 (B) (team-lead: "never materialise the plan"): the caller passes the plan only; the governor builds its layouts
   // and checks them, the adapter plays exactly those, and the position and chain checks read them back from the playback
   const program = { provenance: { kind: 'plan', plan } };
@@ -176,6 +183,7 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
     if (m.status !== 'ok') adapter.governor.endSequenceAttestation?.(`measurement-${m.status}`);   // AD §85 N1
     // diagnostics for defect reports (worker-live, team-lead OK): one small summary per finished analysis, never shown
     try { tEvent('measurement-summary', measurementSummary(m, { take: meta.take ?? null })); } catch { /* telemetry never affects the run */ }
+    runOver = true;
     onProgress({ phase: 'done' });
     if (interim) onProgress({ type: 'done', measurement: m });
     return m;

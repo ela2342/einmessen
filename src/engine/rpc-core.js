@@ -4,7 +4,7 @@
 import { analyse, AnalysisError } from './analysis.js';
 import { toMeasurement } from './result.js';
 import { CaptureAssembler } from './io/capture-assembler.js';
-import { InterimAnalyser } from './interim.js';
+import { InterimAnalyser, stimulusSpectrum } from './interim.js';
 import { runLadderDsp, warmLadderDsp, ladderPinkUnits, fftPlans } from './ladder-dsp.js';
 
 /** Collect the ArrayBuffers of all typed arrays in a value (for postMessage transfer lists), deduplicated. */
@@ -41,6 +41,8 @@ export function createEngineCore() {
     pinkUnits(_id, { params }) { return ladderPinkUnits(params); },
     /** BUG-095: FFT plan tables built here and handed to the main thread (fft.js primeFftPlan), so it builds none at the ladder start. */
     fftPlans(_id, { sizes }) { return fftPlans(sizes); },
+    /** BUG-095 (worker-live, 974c842: ≈ 50 ms unthrottled at the measurement start): the interim display's stimulus spectrum. */
+    stimulusSpectrum(_id, { plan }) { return stimulusSpectrum(plan); },
     /** args: { recording: Float32Array, plan, meta } → Measurement without ids (status 'ok' | 'invalid'). */
     async analyse(id, { recording, plan, meta = {}, testHooks }, progress) {
       const signal = { aborted: false };
