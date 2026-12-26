@@ -77,7 +77,7 @@ export function contPanels(feed, outs, { phase = false, stripPx = 40 } = {}) {
     if (o.latestDb) mag.push({ ...base, id: `cont-l-${o.out}`, role: 'interim', alpha: 0.35, y: o.latestDb, label: `${m.name} · newest loop`, legendGroup: lg, legendHidden: true });
     if (o.magDb) mag.push({ ...base, id: `cont-m-${o.out}`, role: 'average', y: o.magDb, coherence: o.coherence || undefined, label: m.name, legendGroup: lg });
     if (phase && o.phaseDeg) ph.push({ ...base, id: `cont-p-${o.out}`, role: 'average', y: o.phaseDeg, coherence: o.coherence || undefined, label: `${m.name} phase` });
-    if (o.coherence) coh.push({ id: `cont-c-${o.out}`, kind: 'coh', height: 1, minPx: stripPx, unit: m.name, label: m.name, series: [{ ...base, id: `cont-cs-${o.out}`, role: 'average', y: o.coherence, label: `${m.name} coherence` }] });
+    if (o.coherence) coh.push({ id: `cont-c-${o.out}`, kind: 'coh', height: 1, minPx: stripPx, unit: m.name, label: m.name, series: [{ ...base, id: `cont-cs-${o.out}`, role: 'average', y: o.coherence, label: `${m.name} coherence`, legendGroup: lg, legendHidden: true }] });
   }
   const panels = [];
   if (mag.length) panels.push({ id: 'cont-mag', kind: 'mag', height: 5, minPx: 180, window: 50, series: mag });

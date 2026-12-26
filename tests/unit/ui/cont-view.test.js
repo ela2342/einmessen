@@ -101,6 +101,7 @@ test('UX v1.206 review: strips stay visible — magnitude gives way to 180 px, t
   const p = contPanels({ status: 'running', fHz: Float32Array.from([100, 1000]), outputs: [{ out: 0, magDb: Float32Array.from([0, 0]), latestDb: Float32Array.from([0, 0]), coherence: Float32Array.from([1, 1]) }] }, [{ out: 0, name: 'Main L', role: 'L' }], { stripPx: 28 });
   assert.deepEqual(p[0].series.map((s) => [s.legendGroup, !!s.legendHidden]), [['cont:0', true], ['cont:0', false]]);
   assert.equal(p[1].minPx, 28);
+  assert.deepEqual([p[1].series[0].legendGroup, p[1].series[0].legendHidden], ['cont:0', true], 'the strip toggles with its output');
   const { groupKey } = await import('../../../src/ui/plot/styles.js');
   assert.equal(groupKey(p[0].series[0]), groupKey(p[0].series[1]), 'one toggle for both lines');
 });
