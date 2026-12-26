@@ -149,7 +149,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
   const watchdogListeners = new Set();   // E-14b trips (the ladder service invalidates its handle)
   let stopGen = 0;                       // D-056 (b): bumped by every stopAll; an awaited start re-checks it
   let ladderSource = null;               // (kind, out) → engine ladder handle or null
-  let ceilingSource = null;              // AE Q1 / E-90: () → { confirmed: {out: dBFS}, block: text|null } while the ladder is valid
+  let ceilingSource = null;              // AE Q1 / E-90: () → { confirmed: {out: dBFS} } while the ladder is valid
 
   const get = () => store.get();
   const setAudio = (fn) => store.set((s) => ({ ...s, audio: fn(s.audio) }));
@@ -335,8 +335,6 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
       if (/^topology-risk: /.test(disarmedBy || '')) return topologyRearmWhy(disarmRisk);   // e.g. a chain gain entered or lowered
       return 'Complete the safety check first.';
     }
-    const cb = kind !== 'ladder' && kind !== 'identify' && ceilingSource && ceilingSource();
-    if (cb && cb.block) return cb.block;   // AE Q1: speakers more than 20 dB apart at the mic (§5.6 v1.65)
     // UX B1: name the drivers that sit on outputs the profile blocks (Measure plays them all)
     const tp = get().session && get().session.setup.topology;
     const allowedMap = a.governor && a.governor.allowed;
@@ -373,7 +371,6 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     }
     if (a.playing || a.countdown) return 'Stop the current output first.';
     if (kind === 'levelCheck' && ladderSource && !ladderSource(kind, outs[0])) return 'Run the level ladder first.';
-    if (kind === 'measure' && get().measure.phase === 'review') return 'Keep or discard the last result first.';
     if (kind === 'measure' && get().measure.phase === 'analysing') return 'The last run is still being analysed.';
     return null;
   }

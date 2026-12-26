@@ -118,7 +118,6 @@ export function stepBadges(state) {
   if (designs.length) {
     const vs = state.design?.variants || {};
     if (Object.values(vs).some((v) => v.status === 'error')) out.design = { glyph: '✕', cls: 'error', text: 'a variant failed' };
-    else if (Object.values(vs).some((v) => v.status === 'needs-confirm')) out.design = { glyph: '!', cls: 'warn', text: 'needs calibration or confirmation' };
     else if (designs.some((d) => d.stale)) out.design = { glyph: '↻', cls: 'stale', text: 'out of date' };
     else if (designs.some((d) => d.result?.checks && !d.result.checks.cutOnlyPass)) out.design = { glyph: '✕', cls: 'error', text: 'cut-only check failed' };
     else out.design = { glyph: '✓', cls: 'ok', text: `${designs.length} variants` };

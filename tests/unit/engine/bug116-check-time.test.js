@@ -43,12 +43,15 @@ test('BUG-116: every played sample is scanned exactly once (measurement with a s
   const plan = buildPlan({ channels: [{ out: 0, kind: 'main' }, { out: 1, kind: 'main' }, { out: 2, kind: 'sub' }], levelDbfsRms: -30, blocks: 3 });
   const m = visits(programFromPlan(plan));
   assert.ok(m.c.preambleFrames / 48000 > 40, `a long strict ramp (${(m.c.preambleFrames / 48000).toFixed(1)} s)`);
-  assert.equal(m.n, played(m.c), 'measurement: each played sample once');
+  // BUG-095 (B): a plan is its layouts (one period per output × its signs) — the preamble included, scanned from that period
+  assert.ok(m.c.layouts, 'a layout program');
+  assert.equal(m.n, 65536 * m.c.layouts.size, 'measurement: one period per output, analytically (the preamble is the same layout)');
   const j = visits(pinkSetProgram({ channels: [{ out: 0 }, { out: 1 }, { out: 2 }], levelDbfsRms: -35, durationS: 2, preHoldS: 2 }));
   assert.equal(j.n, played(j.c), 'joint ladder step: each played sample once');
   // no ramp: a level at the floor → the program plays as built, scanned once in check() itself
   const flat = buildPlan({ channels: [{ out: 0, kind: 'main' }], levelDbfsRms: -50, blocks: 1 });
   const f = visits(programFromPlan(flat));
-  assert.equal(f.c.preambleFrames, 0); assert.equal(f.n, played(f.c), 'no ramp: each played sample once');
+  // BUG-095: a plan output is its layout, scanned from its ONE period (scanSegmented ≡ scanBuffer, bug095-plan-scan.test.js)
+  assert.equal(f.c.preambleFrames, 0); assert.equal(f.n, 65536 * f.c.layouts.size, 'no ramp: one period per output, analytically');
   t.diagnostic(`check ms (logged, not asserted): measurement ${m.ms.toFixed(0)}, joint step ${j.ms.toFixed(0)}, flat ${f.ms.toFixed(0)}`);
 });

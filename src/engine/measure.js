@@ -2,7 +2,7 @@
 // Works with any adapter (sim, webaudio) and any engine client (worker, inline). Capture chunks travel adapter →
 // MessagePort → engine (worker), never through a buffer on the main thread.
 
-import { programFromPlan, SafetyError } from './io/adapter.js';
+import { SafetyError } from './io/adapter.js';
 import { isLadderHandle, plannedPreamble, measurementReference } from './ladder.js';
 import { startPositionWatch, chainChangedCheck } from './position-watch.js';
 import { COHERENT_TRIP_REASONS } from './io/gate-constants.js';
@@ -53,9 +53,22 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
   if (!ladder) throw new SafetyError('ladder-required', 'a measurement needs the level ladder of this audio session (E-14b c)');
   if (!isLadderHandle(ladder)) throw new SafetyError('ladder-untrusted', 'not an engine-issued ladder handle');
   onProgress({ phase: 'prepare' });
-  if (interim) onProgress({ type: 'prepare', stimulusSpectrum: stimulusSpectrum(plan) });
-  const program = programFromPlan(plan);
-  if (signal?.aborted) return abortedMeasurement(plan, 'aborted', 'aborted before start', fullMeta);
+  // BUG-095 (worker-live, 974c842: 60 % of the remaining start task — channelStimulus' FFT per channel): the interim display's
+  // stimulus spectrum is computed in the engine worker and reported when it arrives (display only; never delays the start).
+  // A client without the op (old inline tests) computes it here, as before.
+  let runOver = false;                                                 // no late 'prepare' after the run's end
+  if (interim) {
+    if (client.stimulusSpectrum) client.stimulusSpectrum(plan).then((sp) => { if (!runOver) try { onProgress({ type: 'prepare', stimulusSpectrum: sp }); } catch { /* display only */ } }, () => {});
+    else onProgress({ type: 'prepare', stimulusSpectrum: stimulusSpectrum(plan) });
+  }
+  // BUG-095 (B) (team-lead: "never materialise the plan"): the caller passes the plan only; the governor builds its layouts
+  // and checks them, the adapter plays exactly those, and the position and chain checks read them back from the playback
+  const program = { provenance: { kind: 'plan', plan } };
+  const levelDbfsRms = Object.fromEntries(plan.channels.map((ch) => [ch.out, plan.levelDbfsRms + (ch.trimDb ?? 0)]));
+  const playedView = (pb) => ({ sampleRate: plan.sampleRate, periodSamples: plan.periodSamples, playFrames: tl.playFrames, levelDbfsRms,
+                                layouts: pb.layouts, preambleFrames: pb.preambleFrames ?? 0 });
+  let played = null;
+  if (signal?.aborted) { runOver = true; return abortedMeasurement(plan, 'aborted', 'aborted before start', fullMeta); }
 
   // E-18 timeline: t0 = now + 0.3 s + pre-roll (frame-exact); capture from t0 − pre-roll to t0 + play + post-roll.
   // E-70 (strictRamp): the governor may put a preamble (P frames of the plan's own periodic sequence, ramped from −50 dBFS)
@@ -80,10 +93,10 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
     try { cap?.end?.(); } catch { /* already ended */ }              // CL-1 (AD §41): no worklet stream left running
     try { watch?.cancel(); } catch { /* ended */ }
   };
-  let posTrip = null, watch = null, refs = null;
+  let watch = null, refs = null;
   // E-94 v1.95: a coherent (c) stop of the position check / PS-1 aborts with its own code
   const offErr = adapter.on('error', (e) => (e?.code === 'watchdog-tripped' && COHERENT_TRIP_REASONS.includes(e?.reason)
-    ? abort(e.reason, posTrip?.message ?? e.message ?? e.reason) : abort(e?.code ?? 'aborted', e?.message ?? 'adapter error')));
+    ? abort(e.reason, e.message ?? e.reason) : abort(e?.code ?? 'aborted', e?.message ?? 'adapter error')));
   const onAbort = () => abort('aborted', 'stopped by the user');
   signal?.addEventListener('abort', onAbort, { once: true });
   let progressTimer = null;
@@ -97,10 +110,11 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
     cap = adapter.capture(capStart, capFrames + preamble, port2);   // ≥ 0.3 s ahead (CAPTURE_LEAD_S)
     playback = adapter.play(program, { startFrame: f0, ladder });   // governor + WD-1 expectation; may throw → abort below
     if ((playback.preambleFrames ?? 0) !== preamble) throw Object.assign(new Error(`internal: planned preamble ${preamble} ≠ played ${playback.preambleFrames}`), { code: 'internal' });
-    // E-94 v1.94/v1.95: the coherent position check + PS-1 (real time, through the adapter's latched (c) trip path)
+    if (!playback.layouts) throw Object.assign(new Error('internal: the adapter did not report the played layouts'), { code: 'internal' });
+    played = playedView(playback);
+    // E-94 v1.94/v1.95: the coherent position check (real time; audit set: notes only, it never stops the run)
     try { refs = measurementReference(ladder, adapter); } catch { refs = null; }   // play() has validated the handle already
-    if (refs) watch = startPositionWatch({ adapter, refs, program, playback, startFrame: f0,
-      onTrip: (reason, message) => { posTrip = { reason, message }; if (!adapter.tripCoherent?.(reason, message)) abort(reason, message); },
+    if (refs) watch = startPositionWatch({ adapter, refs, program: played, playback, startFrame: f0,
       ...(testHooks?.positionWatchOnEvent ? { onEvent: testHooks.positionWatchOnEvent } : {}), holdOpenForTest: !!testHooks?.positionWatchHoldOpen });   // tests only (AD §106)
     const total = (capFrames + preamble) / fs;
     onProgress({ phase: 'playing', elapsedS: 0, totalS: total, preambleS: preamble / fs });
@@ -135,11 +149,10 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
     const settleMs = testHooks?.watchSettleMs ?? WATCH_SETTLE_MS;
     const pos = watch ? await Promise.race([watch.result, new Promise((r) => setTimeout(r, settleMs))])
       .then((v) => v ?? (watch.cancel(), watch.result.then((r) => ({ ...r, evaluated: false, error: r.error ?? `the position check didn't finish within ${(settleMs / 1000).toFixed(1)} s` })))) : null;
-    // AD §106 WS-A: a position check that failed after the recording → a warning and the take unverified (never graded ok)
+    // audit set (owner: a warning never blocks): a position check that didn't complete is a NOTE ('position-check-missing');
+    // the take stays verified
     if (m.analysis && pos && !pos.evaluated) {                         // WS-B: ANY not-evaluated watch (error, timeout, cancel)
       if (!m.analysis.warnings.includes('position-check-missing')) m.analysis.warnings.push('position-check-missing');
-      m.analysis.verification = 'unverified';
-      m.analysis.verificationReasons = [...new Set([...(m.analysis.verificationReasons ?? []), 'position-check-missing'])];
       m.analysis.positionCheckMissing = [...(pos.missing ?? [])];      // outputs whose position check never ran (UI text)
     }
     if (m.analysis && pos?.evaluated) {
@@ -152,13 +165,12 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
       // AD §96: the ladder handle records where it ran (runLevelLadder meta.positionId); an explicit flag still wins
       const lp = refs.ladderPositionId ?? null;
       const atLadderPosition = meta.atLadderPosition ?? (lp !== null ? meta.positionId === lp : meta.positionId == null);
-      const cc = await chainChangedCheck({ recording, program, refs, prerollFrames: tl.preroll, atLadderPosition });
+      const cc = await chainChangedCheck({ recording, program: played, refs, prerollFrames: tl.preroll, atLadderPosition });
       m.analysis.chainCheck = cc.perOut;
       if (cc.quieter.length && !m.analysis.warnings.includes('chain-quieter-than-ladder')) m.analysis.warnings.push('chain-quieter-than-ladder');
-      if (cc.louder.length) {
-        m.status = 'invalid'; m.analysis.errors.push('chain-changed-since-ladder');
-        (m.analysis.errorMessages ??= []).push(`output(s) ${cc.louder.map((o) => o + 1).join(', ')} ${cc.louder.length > 1 ? 'are' : 'is'} louder at the mic than the level check predicted (${cc.louder.map((o) => `+${cc.perOut[o].deltaDb.toFixed(1)} dB`).join(', ')}): the chain changed since the level check; run the level check again`);
-      }
+      // audit set: louder than the level check predicted → a NOTE ('chain-louder-than-ladder', analysis.chainCheck has the
+      // per-output deltas); the take stays valid
+      if (cc.louder.length && !m.analysis.warnings.includes('chain-louder-than-ladder')) m.analysis.warnings.push('chain-louder-than-ladder');
     }
     let peak = 0; for (let i = 0; i < recording.length; i++) { const a = Math.abs(recording[i]); if (a > peak) peak = a; }
     m.capture = { ...capMeta, peakDbfs: 20 * Math.log10(Math.max(peak, 1e-12)), clipped: peak >= 0.99, replayedQuantaDropped: replayedQuanta };
@@ -168,6 +180,7 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
     if (m.status !== 'ok') adapter.governor.endSequenceAttestation?.(`measurement-${m.status}`);   // AD §85 N1
     // diagnostics for defect reports (worker-live, team-lead OK): one small summary per finished analysis, never shown
     try { tEvent('measurement-summary', measurementSummary(m, { take: meta.take ?? null })); } catch { /* telemetry never affects the run */ }
+    runOver = true;
     onProgress({ phase: 'done' });
     if (interim) onProgress({ type: 'done', measurement: m });
     return m;
@@ -176,6 +189,7 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
     await Promise.allSettled([captureP, playback?.done].filter(Boolean));
     throw e;                                                         // SafetyError etc.: refused, no sound
   } finally {
+    runOver = true;                                                    // AD: every exit (ok, abort, error) ends 'prepare'
     if (progressTimer) clearInterval(progressTimer);
     offErr?.();
     signal?.removeEventListener('abort', onAbort);

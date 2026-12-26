@@ -41,13 +41,13 @@ test('D-047/D-048 issue templates parse the design strings (no raw codes, positi
   assert.equal(f.sev, 'warning'); assert.match(f.text, /^Fewer than 3 measurement positions \(2\)/); assert.equal(f.short, 'few positions'); assert.equal(f.action.kind, 'measure');
   const r = designIssue('positions-recommended: 4 positions; 5–7 positions recommended.');
   assert.equal(r.sev, 'info'); assert.equal(r.text, '5–7 positions recommended (this design has 4).');
-  const u = designIssue('design-uses-unverified-take: This design uses 2 take(s) whose clock-slip check was inconclusive (P2, P4). A hidden sample slip');
-  assert.equal(u.text, 'This design uses 2 unverified takes (P2, P4): their clock-slip check was inconclusive. Measure those positions again if you can.');
-  const e = designIssue('unverified-takes-excluded: 1 unverified take(s) were excluded (P3); the design uses the remaining positions (F-120)');
-  assert.match(e.text, /^1 unverified take was left out \(P3\)/); assert.doesNotMatch(e.text, /F-120/);
-  const n = designIssue('ValueError: no-usable-take: no usable measurement left; 3 unverified take(s) were excluded (P1, P2, P3). Re-measure, or include them explicitly (measurementOverrides[id].useUnverified, F-120)');
-  assert.equal(n.sev, 'error'); assert.equal(n.text, 'No usable take: the remaining takes are unverified (P1, P2, P3). Measure again, or use a take anyway.');
-  assert.equal(designIssue('override-unknown-measurement: x').sev, 'info');
+  // hotfix-unverified (owner, 2026-12-26): unverified takes are used; the note is information, nothing is excluded
+  const u = designIssue('design-uses-unverified-take: This design uses 2 take(s) whose clock-slip check was inconclusive (P2, P4). They are used as measured. For your information: if a sample slip did happen');
+  assert.equal(u.sev, 'info');
+  assert.equal(u.text, 'This design uses 2 unverified takes (P2, P4). They are used as measured; measuring those positions again would confirm them.');
+  const n = designIssue('ValueError: no-usable-take: every measurement is invalid (P1, P3); re-measure these positions');
+  assert.equal(n.sev, 'error'); assert.equal(n.text, 'No usable take: every take is invalid (P1, P3). Measure again.');
+  for (const t of [u, n]) assert.doesNotMatch(t.text, /anyway|left out|excluded/);
 });
 
 test('music-unprotected (v1.45 §6.2, F-81b): driver name and limit from the engine message, Setup action', () => {
@@ -64,31 +64,33 @@ test('AE Q1: confirmed-level proposal via trims (common = max confirmed, floored
   assert.equal(p.levelDbfs, -41.2);
   assert.deepEqual(p.trims, { 0: -3.4, 1: -3.7, 2: 0 });
   assert.deepEqual(p.lines.map((l) => l.levelDbfs), [-44.6, -44.9, -41.2]);
-  assert.deepEqual([p.below, p.blocked, p.kept], [[], [], []]);
+  assert.deepEqual([p.below, p.kept], [[], []]);
+  assert.equal(p.blocked, undefined, 'ux-spec v1.191: a spread never blocks');
   const q = confirmedLevelProposal({ levelDbfs: -35, channels: [{ out: 0, name: 'L', trimDb: -12 }, { out: 1, name: 'R', trimDb: 0 }], confirmed: { 0: -40, 1: -40 } });
   assert.deepEqual(q.lines.map((l) => l.levelDbfs), [-47, -40]); assert.deepEqual(q.kept, ['L']);
   // > 20 dB spread: the common level drops to min + 20; the loudest plays below its confirmed level
   const r = confirmedLevelProposal({ levelDbfs: -35, channels: ch, confirmed: { 0: -70, 1: -44, 2: -44 }, margin: { 0: 30, 1: 30, 2: 35 } });
   assert.equal(r.levelDbfs, -50); assert.deepEqual(r.lines.map((l) => l.levelDbfs), [-70, -50, -50]);
-  assert.deepEqual(r.below.map((b) => [b.name, b.db]), [['R', 6], ['Sub', 6]]); assert.deepEqual(r.blocked, []);
-  // … and if that costs a channel its last 10 dB above the room noise: blocked
-  const b = confirmedLevelProposal({ levelDbfs: -35, channels: ch, confirmed: { 0: -70, 1: -44, 2: -44 }, margin: { 0: 30, 1: 14, 2: 35 } });
-  assert.deepEqual(b.blocked, ['R']);
+  assert.deepEqual(r.below.map((b) => [b.name, b.db]), [['R', 6], ['Sub', 6]]);
   assert.equal(confirmedLevelProposal({ levelDbfs: -35, channels: ch, confirmed: {} }), null);
 });
 
-test('ux-spec v1.65 §5.6: notes and block text for the 20 dB trim limit', async () => {
+test('ux-spec v1.191 §5.6: the 20 dB trim limit is a note, never a block', async () => {
   const { confirmedLevelProposal, confirmedLevelNotes } = await import('../../../src/ui/services/ladder.js');
   const channels = [{ out: 0, name: 'L', trimDb: 0 }, { out: 1, name: 'R', trimDb: 0 }, { out: 2, name: 'Sub', trimDb: 0 }];
   const confirmed = { 0: -70, 1: -44, 2: -44 };
   const r = confirmedLevelProposal({ levelDbfs: -35, channels, confirmed, margin: { 0: 30, 1: 30, 2: 35 } });
   const n = confirmedLevelNotes(r, { channels, confirmed, margin: { 0: 30, 1: 30, 2: 35 } });
-  assert.deepEqual(n.notes, ['R plays 6.0 dB below its confirmed level, because the trims only reach 20 dB and L needs all of it. It\'s still 24 dB above the room noise.',
-    'Sub plays 6.0 dB below its confirmed level, because the trims only reach 20 dB and L needs all of it. It\'s still 29 dB above the room noise.']);
-  assert.equal(n.block, null);
+  assert.deepEqual(n.notes, ['ⓘ The speakers differ by more than 20 dB at the mic (L −70.0, R −44.0, Sub −44.0 dBFS); R plays 6.0 dB below its confirmed level, still 24 dB above the room noise.',
+    'ⓘ The speakers differ by more than 20 dB at the mic (L −70.0, R −44.0, Sub −44.0 dBFS); Sub plays 6.0 dB below its confirmed level, still 29 dB above the room noise.']);
+  assert.equal(n.block, undefined, 'no block');
+  // formerly blocked (R would be < 10 dB above the room noise): still only a note
   const b = confirmedLevelProposal({ levelDbfs: -35, channels, confirmed, margin: { 0: 30, 1: 14, 2: 35 } });
-  assert.equal(confirmedLevelNotes(b, { channels, confirmed }).block, '✕ The speakers differ by more than 20 dB at the mic (L −70.0, R −44.0, Sub −44.0 dBFS), so R would be less than 10 dB above the room noise. Check the levels and gains in the chain, then repeat the level ladder.');
-  assert.doesNotMatch(confirmedLevelNotes(r, { channels, confirmed }).notes[0], /room noise/, 'no margin → last sentence dropped');
+  const nb = confirmedLevelNotes(b, { channels, confirmed, margin: { 0: 30, 1: 14, 2: 35 } });
+  assert.equal(nb.block, undefined); assert.match(nb.notes[0], /R plays 6\.0 dB below its confirmed level, still 8 dB above the room noise\.$/);
+  const neg = confirmedLevelNotes(b, { channels, confirmed, margin: { 0: 30, 1: 4, 2: 35 } });
+  assert.match(neg.notes[0], /R plays 6\.0 dB below its confirmed level, now 2 dB below the room noise\.$/, 'v1.195: m < 0');
+  assert.match(confirmedLevelNotes(r, { channels, confirmed }).notes[0], /below its confirmed level\.$/, 'no margin → the room-noise clause is dropped');
 });
 
 test('confirmedLevelProposal never plays a channel above its confirmed level (rounding floors, worker-engine)', async () => {

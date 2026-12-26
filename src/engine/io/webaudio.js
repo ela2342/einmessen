@@ -28,7 +28,7 @@ import { isDeployablePolicy, micInputAllowed, programmeInputAllowed, sampleRateA
 import { assertAdapterAllowed, audioMode } from './audio-mode.js';
 import { createLoopbackRoom, loopbackRoomFromSearch, loopbackRoomLabel } from './loopback-room.js';
 import { assertLiveVerifyAllowed } from './verify-gate.js';
-import { GATE_WORKLET_URL, createGateNode, createChunkNodes, scheduleChunkAutomation, applyHold, holdMessage } from './webaudio-chunk.js';
+import { GATE_WORKLET_URL, LAYOUT_PLAYER_WORKLET_URL, createGateNode, createChunkNodes, scheduleChunkAutomation, applyHold, holdMessage } from './webaudio-chunk.js';
 import { playingEvent, notPlayingEvent } from './playing-event.js';
 import { tEvent } from '../telemetry-bus.js';
 import { GATE_HEARTBEAT_MS, CAPTURE_PROCESSOR_NAME, GATE_FADE_MS, CAPTURE_MIN_LEAD_S, COHERENT_TRIP_REASONS, WATCHDOG_IDLE_TAIL_S, MAX_STALE_QUANTA } from './gate-constants.js';
@@ -226,6 +226,7 @@ export function createWebAudioAdapter(opts = {}) {
         if (!rawInputOk) throw new SafetyError('raw-input-not-confirmed', `input processing (echo cancellation, noise suppression, auto gain) not reported off: ${JSON.stringify(st)}`);
         await ctx.audioWorklet.addModule(GATE_WORKLET_URL);
         await ctx.audioWorklet.addModule(new URL('./capture-worklet.js', import.meta.url));
+        await ctx.audioWorklet.addModule(LAYOUT_PLAYER_WORKLET_URL);          // BUG-095 (B): a failed load fails open() — no fallback
         const disc = { channelCount: nOut, channelCountMode: 'explicit', channelInterpretation: 'discrete' };
         const master = new GainNode(ctx, { gain: 0, ...disc });
         const gate = createGateNode(ctx, nOut);
@@ -289,7 +290,8 @@ export function createWebAudioAdapter(opts = {}) {
             governor.disarm(`watchdog-${reason}`);                     // latched (AD EF-1/KS-1: the governor keeps the attestation for checks-stalled)
             if (s) s.token = Object.freeze({ session: s.deviceKey, after: reason });   // every ladder handle is now stale
             adapter.stopAll();
-            emit('error', { code: 'watchdog-tripped', reason, message: `acoustic watchdog tripped: ${reason} (E-14b)` });
+            const diag = Number.isFinite(data.measuredDbfs) ? { expectedDbfs: data.expectedDbfs ?? null, measuredDbfs: data.measuredDbfs, tripAtS: data.atS ?? null, relativeFromS: data.relativeFromS ?? null } : {};
+            emit('error', { code: 'watchdog-tripped', reason, message: `acoustic watchdog tripped: ${reason} (E-14b)`, ...diag });
           }
         };
         const offGov = governor.on((e) => {
@@ -365,6 +367,13 @@ export function createWebAudioAdapter(opts = {}) {
       gate.port.postMessage({ type: 'expect-peak', peak: program.expectedPeak });   // E90-1: this program's output-peak limit
       if (spec.mode === 'const') gate.port.postMessage({ type: 'expect', dbfs: spec.dbfs });   // watchdog rule (c) for this playback (after arm: arm resets)
       else gate.port.postMessage({ type: 'expect-env', spec });
+      // audit set (live 10:11:17; AD, team-lead): rule (c) judges from when this programme's sound can first reach the mic:
+      // its first sample + the ladder's measured output → mic lag (output latency + air path + input latency, the earliest
+      // among the playing outputs); without a measured lag, + the output latency (base + output). arm resets it, so it is
+      // always THIS programme's start, never a previous one's
+      const lat = (Number.isFinite(ctx.outputLatency) ? ctx.outputLatency : 0) + (Number.isFinite(ctx.baseLatency) ? ctx.baseLatency : 0);
+      gate.port.postMessage({ type: 'relative-from', atS: t0 + (Number.isFinite(watch?.arrivalS) ? watch.arrivalS : lat) });
+      s.lastProbe = null;                                              // telemetry: never report the previous programme's expectation
       // E-70e EE-1: a LADDER program (engine-issued step handle) starts with rule (c) suspended; the ladder re-enables it
       if (ladderStepInfo(ladder)) gate.port.postMessage({ type: 'relative', suspended: true });
       gate.port.postMessage({ type: 'tighten', db: governor.micTighteningDb ?? 0 });   // E-93 MP-2: the session's (a)/(b) tightening
@@ -573,13 +582,20 @@ export function createWebAudioAdapter(opts = {}) {
     const n = program.playFrames;
     // E-70 (RA-4) envelope on its own stage e_i (src → e → g → master), the fades on g_i, src.start/stop at once (E-10):
     // webaudio-chunk.js (the same code runs in the QE's OfflineAudioContext check)
-    const { src, e, g } = createChunkNodes(ctx, program, nOut, FS);
+    const { src, e, g } = createChunkNodes(ctx, program, nOut, FS, t0);   // a layout program: the player, its start fixed at t0
     g.connect(master);
     const fd = program.fade;
     const { end, fadeOutStartS } = scheduleChunkAutomation({ src, e, g }, program, t0, FS);
     const chunk = { src, g, program, startFrame: Math.round(t0 * FS), frames: n, session, ended: false, continued: false };
     let resolveChunk;
     const done = new Promise((r) => { resolveChunk = r; });
+    // BUG-095 (B, AD): a player fault is never silent — stop everything and fail the run with its own code (the measurement
+    // aborts; nothing silent is stored as a take). onended follows (LayoutPlayerSource).
+    if (program.layouts) src.onerror = () => {
+      try { console.error('einmessen layout player: process() failed; playback stopped'); } catch { /* no console */ }
+      adapter.stopAll();
+      emit('error', { code: 'aborted', message: 'the measurement player on the audio thread failed; playback was stopped (player-failed)' });
+    };
     src.onended = () => {
       chunk.ended = true; src.disconnect(); e?.disconnect(); g.disconnect();
       resolveChunk(session.stopped ? 'stopped' : chunk.continued ? 'continued' : 'ended');
@@ -615,7 +631,8 @@ export function createWebAudioAdapter(opts = {}) {
     const pub = Object.freeze({ startFrame: chunk.startFrame, durationFrames: n, stop: () => { if (playing === session) playing.stop(); }, done, holdAt, setRelativeWatch, lowerSignalExpectation,
                                 continuation: handle, fadeOutStartFrame: chunk.startFrame + fd.fadeOutStartFrame,
                                 preambleFrames: program.preambleFrames ?? 0, programStartFrame: chunk.startFrame + (program.preambleFrames ?? 0),
-                                envelope: program.envelope ?? null, rampMode: program.rampMode });
+                                envelope: program.envelope ?? null, rampMode: program.rampMode,
+                                layouts: program.layouts ?? null });   // BUG-095 (B): the checked layouts as played (position/chain checks)
     session.stop = () => { session.stopped = true; rampDown(); };
     return prev ? { public: pub, chunk } : pub;
   }

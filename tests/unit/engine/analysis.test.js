@@ -72,8 +72,9 @@ test('E-26 v1.2 slipTest: clean lags with noise → no slip; 1-sample step / edg
   assert.ok(slipTest(noisy, t).unreliable);
 });
 
-test('E-18 clipping → input-clipping; no signal → no-signal', () => {
-  assert.throws(() => run({ channels: { 0: { delayMs: 10, gain: 200 } } }, {}, [{ out: 0, role: 'L' }]).res(), (e) => e.code === 'input-clipping');
+test('E-18 clipping → analysed and flagged input-clipping (audit set: kept, never refused); no signal → no-signal', () => {
+  const c = run({ channels: { 0: { delayMs: 10, gain: 200 } } }, {}, [{ out: 0, role: 'L' }]).res();
+  assert.ok(c.warnings.includes('input-clipping'), `warnings ${c.warnings}`); assert.ok(c.peakDbfs >= 20 * Math.log10(0.99));
   assert.throws(() => run({ channels: {} }, {}, [{ out: 0, role: 'L' }]).res(), (e) => e.code === 'no-signal');
 });
 
@@ -124,13 +125,15 @@ test('S16-like: 1 and 2 channels of equal gain at ±100 ppm, B = 1 and B = 3 →
   }
 });
 
-test('E-23 v1.6: B = 1 with channels disagreeing by > 0.5 ppm → drift-not-determinable (never a wrong ε)', () => {
+test('E-23 v1.6 / audit set: B = 1 with channels disagreeing by > 0.5 ppm → analysed with the best estimate and the note drift-uncertain', () => {
   const plan = buildPlan({ channels: [{ out: 0, role: 'L' }, { out: 1, role: 'R' }], blocks: 1 });
   const prog = buildProgram(plan), tl = timeline(plan), g = (i) => fadeGainAt(prog.fade, i);
   const a = new SimRoom({ driftPpm: 8, channels: { 0: { delayMs: 10 } } }).render(prog.buffers, -tl.preroll, tl.recFrames, g);
   const b = new SimRoom({ driftPpm: 10, channels: { 1: { delayMs: 11 } } }).render(prog.buffers, -tl.preroll, tl.recFrames, g);
   const rec = Float32Array.from(a, (v, i) => v + b[i]);
-  assert.throws(() => analyse(rec, plan), (e) => e.code === 'drift-not-determinable');
+  const r = analyse(rec, plan);
+  assert.ok(r.warnings.includes('drift-uncertain'), `warnings ${r.warnings}`);
+  assert.ok(r.driftPpm >= 7 && r.driftPpm <= 11, `the best estimate lies between the channels' drifts: ${r.driftPpm}`);
 });
 
 test('S17-like (D-035): 44.1 and 96 kHz — drift, t_peak, Q10 as at 48 kHz; plan constants per rate', () => {
