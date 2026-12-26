@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { audioModeFromSearch, adapterAllowed, LIVE_PAGE_PORT } from '../../../src/engine/io/audio-mode.js';
 import { STRICT_POLICY, LOOPBACK_POLICY, LOOPBACK_OUTPUT, LOOPBACK_INPUT, isDeployablePolicy, isLoopbackPolicy, micInputAllowed, loadSafetyPolicy } from '../../../src/engine/io/safety-policy.js';
-import { ROOMS } from '../../../src/engine/io/sim-room.js';
+import { ROOMS, channelIR, delayIR } from '../../../src/engine/io/sim-room.js';
 import { loopbackRoomFromSearch, loopbackRoomLabel, biquadOptions, tailIr } from '../../../src/engine/io/loopback-room.js';
 
 test('parser: ?audio=loopback is loopback except on the live page port 8765', () => {
@@ -59,4 +59,20 @@ test('room helpers: WebAudio biquad Q conventions; the tail IR as channelIR buil
   const e = (a, b) => { let s = 0; for (let i = a; i < b; i++) s += h[i] * h[i]; return s; };
   const ratioDb = 10 * Math.log10(e(96, 96 + 4800) / e(96 + 4800, 96 + 9600));
   assert.ok(Math.abs(ratioDb - 60 * 0.1 / 0.5) < 2, `decay ${ratioDb} dB per 0.1 s (rt60 0.5 s → 12)`);
+});
+
+test('tail IR: sample-equal to the tail SimRoom\'s channelIR adds (same seed stream; polarity undone, AE 2026-12-26)', () => {
+  // channelIR = delayIR(delay) [+ filters] + tail; with delayMs 0 and no filters the delay kernel ends at k ≤ 32, before
+  // the tail's start (2 ms = 96 samples), so channelIR − delayIR is exactly the tail
+  const fs = 48000, tail = { rt60S: 0.4, levelDb: -12, startMs: 2 };
+  for (const [seed, polarity, gain] of [[3, 1, 1], [3, -1, 1], [12, -1, 0.5]]) {
+    const desc = { delayMs: 0, gain, polarity, tail, lengthS: 0.5 };
+    const full = channelIR(desc, fs, seed), direct = delayIR(0, gain * polarity, full.length);
+    // loopback: GainNode (gain · polarity) → convolver(tailIr(…, polarity)) → the tail is gain · polarity² · tailIr
+    const h = tailIr(tail, fs, 0.5, seed, polarity);
+    assert.equal(h.length, full.length);
+    let worst = 0;
+    for (let i = 0; i < h.length; i++) worst = Math.max(worst, Math.abs(gain * polarity * h[i] - (full[i] - direct[i])));
+    assert.ok(worst < 1e-7, `seed ${seed} polarity ${polarity}: max |Δ| ${worst} (Float32 rounding only)`);
+  }
 });

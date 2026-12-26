@@ -1553,6 +1553,8 @@ Critical and high defects block DoD.
 
 **See BUG-135 (high):** on a slower machine (the CI runner, no throttling) the measurement start blocks about 300 ms, the gate trips and no take is stored.
 
+**Update (2026-12-26):** on main's `7b4b4c0` code, unthrottled on CI, takes were stored in 2 of 3 runs; run 51955440860 tripped the gate in S1 (345 ms) and S2 (226 ms). The class stays open: see BUG-135 and BUG-136.
+
 ## BUG-096: The first merged-tree sim run on 7335e89 hung (2285 s against about 305 s normally), the rerun was green (2026-12-25)
 
 **Severity:** medium
@@ -2191,6 +2193,8 @@ Critical and high defects block DoD.
 
 **Tests:** a worker test with a deliberate backlog: a subscribe posted behind it is handled within one chunk; the dropped count is reported; during a room-noise capture nothing is dropped, and dropping resumes after it.
 
+**Symptom in the sim (QE, 2026-12-26; owner worker-ui for the display side, low):** at sim speed 20x the dashboard's live spectrum never draws ("No sound from the mic yet"), because the live-analysis worker saturates and never sees the new spectrum subscription (worker-ui's finding; this is the same cause). At 1x and in loopback it draws. It is sim-only: her live page is not affected. The gate takes the dashboard screenshot from loopback instead (harness `e01a0fa`, landing in `83b65fd`). No separate defect: it is closed by the BUG-134 fix.
+
 ## BUG-135: On a slower machine (the GitHub runner) main blocks about 300 ms at the measurement start, the gate trips, and no take is stored (2026-12-26)
 
 **Severity:** high (anyone whose computer is about as slow as the runner cannot take a measurement: the ladder passes, then P1 stops every time; her Mac is fast enough, she measured on `8d4722a`, so her live sessions are not affected today)
@@ -2205,3 +2209,22 @@ Critical and high defects block DoD.
 **Expected:** no main-thread task of 150 ms or more at the measurement start on the runner without throttling; a take is stored.
 
 **Acceptance (team lead):** a take stored on CI unthrottled in S1 and S2; the capture comparison against her last good live numbers where possible; the paired 4x CPU profile against main.
+
+**Update (2026-12-26):** on main's `7b4b4c0` code, unthrottled on CI, takes were stored in 2 of 3 runs; run 51955440860 tripped the gate in S1 (345 ms) and S2 (226 ms) with 'gate-heartbeat-missed'. Better than before, not fixed: see BUG-136, whose acceptance is 3 of 3 runs.
+
+## BUG-136: The position watch's bandPresence FFTs run on the main thread in a catch-up burst; the 301 ms heartbeat gap trips the gate and S1's take is lost (2026-12-26)
+
+**Severity:** high (a take is lost on the CI runner without throttling; it is also a risk on her page under load)
+**Status:** open
+**Found in:** `7b4b4c0`, S1 unthrottled on CI: the position watch's `bandPresence` FFTs (`position-watch.js:111-122` calling `presence.js:20`) run on the main thread in a catch-up burst, about 78 ms and 206 ms back to back. The 301 ms heartbeat gap trips the gate, and S1's take is lost. Source: worker-live's 1x trace in run 51951102787
+**Affects:** US-001, US-005 (multi-position measurement); related to BUG-095 and BUG-135 (main-thread work against the heartbeat)
+**Found by:** worker-live (via team-lead)
+**Owner:** worker-engine
+
+**Description:** the position watch catches up on several windows at once, and each `bandPresence` FFT runs synchronously on the main thread. Two back-to-back FFTs block the thread for about 280 ms, past the gate's heartbeat limit.
+
+**Fix direction:** move the analysis into the engine worker, or process one window per task, so the main thread never blocks long enough to miss the heartbeat. The safety layers stay unchanged.
+
+**Tests:** a take stored on CI unthrottled in S1 on the fixed hash; a unit test that the watch never runs more than one window's FFT per task; the paired heartbeat-gap profile against main (no gap of 200 ms or more).
+
+**Update (team lead, 2026-12-26): intermittent, about 1 in 3, on main's `7b4b4c0` code, unthrottled on CI.** Takes were stored in 2 of 3 runs. Run 51955440860 tripped the gate in both S1 (345 ms) and S2 (226 ms) with 'gate-heartbeat-missed' and no take stored. It is an improvement over the earlier main, which stored none, but it is not fixed. **The acceptance is now 3 of 3 runs** with a take stored in S1 and S2.

@@ -184,7 +184,8 @@ export function createSimAdapter(opts = {}) {
   /** Schedule one chunk (governor-checked program) at `start` in `chain`; returns the public Playback. */
   function schedule(checked, start, chain, prev = null, ladder = null) {
     // SP-9/SP-11: schedule only private copies of the governor's regenerated buffers
-    // (BUG-095: a looped program — one period + its phase — is materialised here; the sim is a test adapter)
+    // (BUG-095: a looped program — one period + its phase — is materialised here; the sim is a test adapter; a layout
+    // program's buffers view renders its layouts with the player's own code, layout-player-core.js)
     const program = { ...checked, buffers: new Map([...checked.buffers].map(([k, v]) => [k, checked.periodLoop ? loopBuffer(v, checked.periodLoop.phase, checked.playFrames) : Float32Array.from(v)])) };
     let resolveDone;
     const pb = {
@@ -244,7 +245,7 @@ export function createSimAdapter(opts = {}) {
     return Object.freeze({ startFrame: pb.startFrame, durationFrames: pb.durationFrames, stop: pb.stop, done: pb.done, holdAt: pb.holdAt, setRelativeWatch, lowerSignalExpectation,
                            continuation: pb.handle, fadeOutStartFrame: start + program.fade.fadeOutStartFrame,
                            preambleFrames: checked.preambleFrames ?? 0, programStartFrame: start + (checked.preambleFrames ?? 0),
-                           envelope: checked.envelope ?? null, rampMode: checked.rampMode });
+                           envelope: checked.envelope ?? null, rampMode: checked.rampMode, layouts: checked.layouts ?? null });   // BUG-095 (B)
   }
 
   /**
