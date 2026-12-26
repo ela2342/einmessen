@@ -3,7 +3,8 @@
 // runs in the engine worker (rpc op 'ladderDsp') and, for tests and the inline client, anywhere. Node and browser.
 import { rfft, fftPlanTables } from './dsp/fft.js';
 import { bandPresence, PRESENCE_MAX_LAG_S, PRESENCE_WINDOW_S } from './presence.js';
-import { periodicPinkUnit } from './stimulus.js';
+import { periodicPinkUnit, channelPeriod } from './stimulus.js';
+import { signalShapeIssues } from './io/signal-shape.js';
 
 const db10 = (x) => 10 * Math.log10(Math.max(x, 1e-300));
 
@@ -59,3 +60,13 @@ export function fftPlans(sizes) { return sizes.map((n) => fftPlanTables(n)); }
  * the main thread only scales and repeats them (stimulus.js primePinkUnit). params: [{ seed, L, fs, bandHz, version, hpHz }].
  */
 export function ladderPinkUnits(params) { return params.map((p) => periodicPinkUnit(p)); }
+
+/**
+ * BUG-095 (worker-live, 821c62c ×4: the first play per channel paid ≈ 220 ms for signalShapeIssues' FFT on the main
+ * thread): the governor's E-12a shape check of each ladder channel's period — the SAME function on the SAME deterministic
+ * unit (channelPeriod at the channel's level) — run here before the ladder plays. → [{ issues: string[] }] per param.
+ * params: [{ seed, L, fs, bandHz, version, hpHz, levelDbfsRms }].
+ */
+export function ladderShapeChecks(params) {
+  return params.map((p) => ({ issues: signalShapeIssues(channelPeriod(p).period, p.fs, p.bandHz, p.hpHz ?? null) }));
+}

@@ -5,7 +5,7 @@ import { analyse, AnalysisError } from './analysis.js';
 import { toMeasurement } from './result.js';
 import { CaptureAssembler } from './io/capture-assembler.js';
 import { InterimAnalyser, stimulusSpectrum } from './interim.js';
-import { runLadderDsp, warmLadderDsp, ladderPinkUnits, fftPlans } from './ladder-dsp.js';
+import { runLadderDsp, warmLadderDsp, ladderPinkUnits, ladderShapeChecks, fftPlans } from './ladder-dsp.js';
 
 /** Collect the ArrayBuffers of all typed arrays in a value (for postMessage transfer lists), deduplicated. */
 export function transferablesOf(value, out = new Set()) {
@@ -39,6 +39,8 @@ export function createEngineCore() {
     warm(_id, { fs }) { return warmLadderDsp(fs); },
     /** BUG-095: the ladder's periodic pink units (pure, deterministic), so the main thread doesn't build them during a ramp. */
     pinkUnits(_id, { params }) { return ladderPinkUnits(params); },
+    /** BUG-095: the governor's E-12a shape check of the ladder's pink units, run here (ladder-dsp.js ladderShapeChecks). */
+    shapeChecks(_id, { params }) { return ladderShapeChecks(params); },
     /** BUG-095: FFT plan tables built here and handed to the main thread (fft.js primeFftPlan), so it builds none at the ladder start. */
     fftPlans(_id, { sizes }) { return fftPlans(sizes); },
     /** BUG-095 (worker-live, 974c842: ≈ 50 ms unthrottled at the measurement start): the interim display's stimulus spectrum. */

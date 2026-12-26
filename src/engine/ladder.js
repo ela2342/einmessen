@@ -17,7 +17,7 @@
 // 30 min. Callers never pass numbers: the ADAPTER asks resolveLadderExpectation(handle, checkedProgram, adapter) for the
 // watchdog expectation of a program the governor has regenerated. Ladder steps use single-use step handles.
 
-import { pinkProgram, pinkSetProgram, SafetyError, envelopeDbAt, RAMP_FLOOR_DBFS, RAMP_RATE_DB_PER_S, strictPreambleS, rampFrames } from './io/adapter.js';
+import { pinkProgram, pinkSetProgram, SafetyError, envelopeDbAt, RAMP_FLOOR_DBFS, RAMP_RATE_DB_PER_S, strictPreambleS, rampFrames, primeShapePassed } from './io/adapter.js';
 import { CaptureAssembler } from './io/capture-assembler.js';
 import { CAPTURE_CHUNK_FRAMES } from './io/gate-constants.js';
 // BUG-124 (worker-live, loopback e0951b7: the Sub ladder's check stream 'registered-late' by 64 frames although the
@@ -358,7 +358,13 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
     const params = channels.map((c) => ({ seed: 4242 + 17 * c.out, L: PERIOD_SAMPLES_BY_RATE[fs], fs, bandHz: [16, 21000], version: c.stimulusHpHz != null ? 2 : 1, hpHz: c.stimulusHpHz ?? null }));
     const units = client.pinkUnits ? await bounded(client.pinkUnits(params), LADDER_DSP_MIN_BOUND_MS * 2) : [];
     units.forEach((u, i) => primePinkUnit(params[i], u));
-  } catch { /* the programme builds its own units */ }
+    // BUG-095 (worker-live, ×4: ≈ 220 ms per channel's first play): the governor's E-12a shape check of these units, run in
+    // the engine worker (the same function, the same unit at the channel's top level); only a pass is recorded (primeShapePassed)
+    if (client.shapeChecks) {
+      const verdicts = await bounded(client.shapeChecks(params.map((p, i) => ({ ...p, levelDbfsRms: topFor(channels[i]) }))), LADDER_DSP_MIN_BOUND_MS * 2);
+      verdicts.forEach((v, i) => primeShapePassed(params[i], v?.issues));
+    }
+  } catch { /* the programme builds its own units; the governor checks them itself */ }
   // E-70c: the ambient = the median of the 0.5 s windows of 2 s of silence; their spread > 6 dB → 'noisy-room'
   const ambientOf = async (band, out = null) => {
     const x = await captureWindow(adapter, client, adapter.nowFrame() + Math.round(LADDER_CAPTURE_LEAD_S * fs), Math.round(LADDER_AMBIENT_E70C_S * fs), 'ambient');

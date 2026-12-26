@@ -47,6 +47,21 @@ const db10 = (x) => 10 * Math.log10(Math.max(x, 1e-300));
 // ---- E-70 / E-70a / E-70b (D-050, v1.34…v1.38): gradual level increase ------------------------------------------------
 // BUG-095: pink unit keys whose E-12a shape check PASSED in this thread (the unit is pure and deterministic, the check level-free)
 const SHAPE_PASSED = new Set();
+/**
+ * BUG-095 (worker-live: ≈ 220 ms at ×4 on each ladder channel's first play): a PASSED E-12a verdict for a periodic pink
+ * unit, computed in the engine worker by the same function on the same deterministic unit (ladder-dsp.js
+ * ladderShapeChecks) — the trust model of the primed pink units (primePinkUnit) and FFT plans (primeFftPlan). Only a pass
+ * (an empty issue list) is recorded; anything else leaves the check to the governor. → true when recorded.
+ */
+export function primeShapePassed({ seed, L, fs, bandHz, version = 1, hpHz = null }, issues) {
+  if (!Array.isArray(issues) || issues.length !== 0) return false;
+  if (!Number.isInteger(seed) || !Number.isInteger(L) || !Number.isFinite(fs) || !Array.isArray(bandHz) || bandHz.length !== 2) return false;
+  SHAPE_PASSED.add(pinkUnitKey({ seed, L, fs, bandHz, version, hpHz }));
+  if (SHAPE_PASSED.size > 256) SHAPE_PASSED.delete(SHAPE_PASSED.values().next().value);
+  return true;
+}
+/** Tests only: forget the passed verdicts (so a test sees the governor's own check again). */
+export function _clearShapePassed() { SHAPE_PASSED.clear(); }
 // owner (2026-12-25): the program kinds that start at their level after a confirmed ladder (no strictRamp preamble)
 const NO_RAMP_AFTER_LADDER = new Set(['plan', 'live-tf']);
 export const RAMP_FLOOR_DBFS = -50;          // a start may jump (50 ms fade) only up to here (strictRamp), per output
