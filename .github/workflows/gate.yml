@@ -20,6 +20,10 @@ on:
         description: 'profile run (BUG-095): CDP CPU throttle rate for rehearsal_page.py in loopback + sim, e.g. 4; empty = a normal gate run'
         required: false
         default: ''
+      simspeed:
+        description: 'sim mode speed (E2E_SIMSPEED): 1 = real time (needed for the Continuous take, QE 2026-12-26: at 20x the loop count never moves), 20 = the old fast run'
+        required: false
+        default: '1'
       room:
         description: 'loopback room (?room=), default the default room; e.g. living-room-noisy (with the neutral fixture it stops at the black-box checks)'
         required: false
@@ -106,6 +110,7 @@ jobs:
           E2E_CPU_THROTTLE: ${{ inputs.cpu_throttle }}
           E2E_PROFILE_DIR: ${{ github.workspace }}/profile/${{ matrix.mode }}
           LOOPBACK_ROOM: ${{ inputs.room || 'default' }}
+          SIM_SPEED: ${{ inputs.simspeed || '1' }}
         run: |
           set -o pipefail
           app=$(git -C ../app rev-parse --short HEAD); har=$(git rev-parse --short HEAD)
@@ -116,7 +121,7 @@ jobs:
             # too); the owner-like room stays in the QE's local gate with the private, described fixture
             loopback) export E2E_AUDIO=loopback E2E_ROOM="$LOOPBACK_ROOM"; files="tests/e2e/rehearsal_page.py tests/e2e/rehearsal_page_s2.py" ;;
             layout)   files="tests/e2e/slm_layout.py" ;;
-            *)        files="tests/e2e/rehearsal_page.py tests/e2e/rehearsal_page_s2.py" ;;
+            *)        export E2E_SIMSPEED="$SIM_SPEED"; files="tests/e2e/rehearsal_page.py tests/e2e/rehearsal_page_s2.py" ;;
           esac
           rc=0
           for f in $files; do
