@@ -84,3 +84,14 @@ test('only the existing start rules apply; a pending take is kept first (never b
   await p.svc.start('P2');
   assert.deepEqual(p.kept, [{ pendingHint: true }]);
 });
+
+test('QE: a new take starts with no feed — never the previous take\'s loops or curves', async () => {
+  const r = rig(); await r.svc.start('P1');
+  const seen = []; r.svc.onFeed((e) => seen.push(e));
+  r.session0.feed({ n: 1, loops: 3 }); r.frames.shift()();
+  assert.equal(r.svc.latest().loops, 3);
+  await r.svc.finish();
+  await r.svc.start('P2');
+  assert.equal(r.svc.latest(), null, 'cleared at the start');
+  assert.equal(seen[seen.length - 1], null, 'the view is told at once');
+});

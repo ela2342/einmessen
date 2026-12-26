@@ -69,6 +69,7 @@ export function createContService({ store, audio, getEngine, getLadder, getLive,
     // the band shows the elapsed time only (open-ended); the backstop follows each engine-continued part
     handle = audio.beginExternal({ kind: 'cont', label: `Measure ${positionId} · continuous · ${outs.map((o) => names.get(o) || o + 1).join(' ')}`, outs, levelDbfs: top,
       durationS: CONT_FIRST_CHUNK_S, outputEndsS: CONT_FIRST_CHUNK_S + 0.5, openEnded: true }, () => { my.stop(); });
+    publish(null);   // QE: a new take never shows the previous take's feed (loops, curves, Q10) for a moment
     setC((c) => ({ ...c, phase: 'running', positionId, startedAt: Date.now(), loopS: loopSeconds(plan), stopReason: null, stopMessage: null }));
     latch = latestPerFrame((ev) => { if (sess === my) publish(ev); }, { ...(raf ? { raf } : {}), ...(caf ? { caf } : {}) });
     offs = [my.on('chunk', (x) => onChunk(my, x)), my.on('stopped', (x) => ended(my, x))];
