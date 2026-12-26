@@ -1,6 +1,7 @@
-// BUG-114 (QE gate, 2026-12-25): a safety stop from the engine during a measurement (the checks-stalled watchdog trip,
-// which makes the audio service call stopAll('watchdog')) must end the run in a visible state: back to idle with a
-// failure for the position, never stuck in 'playing'. Sim only (no sound); the stall is made like the engine's own test.
+// BUG-114 (QE gate, 2026-12-25): a safety stop from the engine during a measurement (a latched watchdog trip, which makes
+// the audio service call stopAll('watchdog')) must end the run in a visible state: back to idle with a failure for the
+// position, never stuck in 'playing'. Sim only (no sound). The trip comes through the adapter's own latched path
+// (tripCoherent 'checks-stalled'), not through the measurement's position watch, which the engine audit set deletes.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createStore, initialState } from '../../../src/ui/state/store.js';
@@ -35,28 +36,14 @@ async function setup() {
   return { store, audio, measure, bridge, toasts };
 }
 
-/** The engine test's stall: the device clock runs on, the position watch's capture stream goes silent after ≈ 5 s. */
-function stallChecks(raw, relays) {
-  raw.pace = () => () => {};
-  const capture = raw.capture.bind(raw);
-  let calls = 0;
-  raw.capture = (startFrame, nFrames, port) => {
-    if (++calls !== 2) return capture(startFrame, nFrames, port);
-    const mc = new MessageChannel(); relays.push(mc.port1, mc.port2); let k = 0;
-    mc.port1.onmessage = ({ data }) => { if (k++ < 60) port.postMessage(data); };
-    mc.port1.start?.();
-    return capture(startFrame, nFrames, mc.port2);
-  };
-}
-
 test('BUG-114: a checks-stalled safety stop during a measurement ends in idle with a visible failure, never stuck in playing', { skip, timeout: 90000 }, async () => {
   const { store, audio, measure, bridge } = await setup();
-  const relays = [];
   const orig = console.error; console.error = () => {};
   try {
-    stallChecks(audio.adapter.raw, relays);
     assert.ok((await measure.start('P1')).ok);
-    assert.ok(await waitFor(() => store.get().measure.phase === 'playing', 20000), 'the run started');
+    assert.ok(await waitFor(() => store.get().measure.phase === 'playing' && store.get().audio.playing, 20000), 'the run started');
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(audio.adapter.raw.tripCoherent('checks-stalled', 'test: stalled checks'), true, 'a running program was tripped');
     const stopped = await waitFor(() => store.get().audio.stopReason === 'watchdog', 30000);
     assert.ok(stopped, `the stall stop fired (phase ${store.get().measure.phase})`);
     const t0 = Date.now();
@@ -67,7 +54,7 @@ test('BUG-114: a checks-stalled safety stop during a measurement ends in idle wi
     await new Promise((r) => setTimeout(r, 4000));   // the engine's (aborted) result arrives meanwhile
     assert.equal(store.get().measure.errors.P1.code, 'checks-stalled', `still the stall after the engine result: ${JSON.stringify(store.get().measure.errors.P1)} banner ${JSON.stringify(store.get().ui.banner)}`);
     assert.equal(store.get().measure.phase, 'idle');
-  } finally { console.error = orig; for (const p of relays) { try { p.close(); } catch { /* closed */ } } await bridge.close(); }
+  } finally { console.error = orig; await bridge.close(); }
 });
 
 test('BUG-114: a user STOP still discards quietly (no failure from the late engine result)', { skip, timeout: 90000 }, async () => {

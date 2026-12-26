@@ -2,12 +2,11 @@
 // step when our speaker is near or below the room noise (rehearsal fault: +12 dB inside the strictRamp, m ≈ 0…+7), so each
 // channel's mic component that is correlated with ITS played stimulus (the ladder's matched filter, presence band, the
 // ladder's window) is compared with the ladder's coherent reference scaled to the played level:
-//  · PS-1, during the ramp preamble: once the channel is present (2 consecutive windows, Z ≥ Z_slope), every 0.5 s check,
-//    coherent level > expected + 10 dB + e(Z) → stop 'position-much-louder';
-//  · the position check, the first window fully at the run level: > +10 dB (Z ≥ Z_slope) → stop 'position-much-louder';
-//    > +6 dB → info 'position-louder'; < −10 dB → info 'position-quieter'; Z < Z_confirm → info 'position-unverified'.
-// A stop goes through the adapter's normal (c) trip path (latched: disarm, every ladder handle stale, the run aborted, the
-// sequence attestation ended). While absent: no judgement (absolute limits only). Display/stop only, never raises anything.
+//  · the position check, the first window fully at the run level: > +6 dB → info 'position-louder'; < −10 dB → info
+//    'position-quieter'; Z < Z_confirm → info 'position-unverified'.
+// Audit set (owner: a warning never blocks): the watch NEVER stops the run — PS-1's ramp stop, the 'position-much-louder'
+// stop, 'position-watch-failed' and its 'checks-stalled' are deleted; a failed or stalled watch ends unevaluated (the take
+// gets the note 'position-check-missing'). The E-14b watchdog stays. Display only, never raises anything.
 
 import { bandPresence, PRESENCE_PEAK_DB } from './presence.js';
 import { envelopeDbAt } from './io/adapter.js';
@@ -21,11 +20,10 @@ const MAX_LAG_S = 1.5, FADE_S = 0.05;
 /**
  * startPositionWatch({ adapter, refs (ladder measurementReference), program (BUG-095 (B): the PLAYED view — sampleRate,
  * periodSamples, playFrames (the plan's, without the preamble), levelDbfsRms, layouts (the governor-checked layouts as
- * played, preamble included)), playback (adapter.play's result: envelope, preambleFrames), startFrame, onTrip(reason,
- * message), onEvent? })
+ * played, preamble included)), playback (adapter.play's result: envelope, preambleFrames), startFrame, onEvent? })
  * → { result: Promise<{ perOut: { [out]: { deltaDb, zDb, verdict } }, infos: [{ code, out, deltaDb }] }>, cancel() }.
  */
-export function startPositionWatch({ adapter, refs, program, playback, startFrame, onTrip, onEvent = () => {}, holdOpenForTest = false }) {
+export function startPositionWatch({ adapter, refs, program, playback, startFrame, onEvent = () => {}, holdOpenForTest = false }) {
   const fs = program.sampleRate, L = program.periodSamples, P = playback.preambleFrames ?? 0, env = playback.envelope ?? null;
   const outs = [...program.layouts.keys()].filter((o) => refs[o]);
   const perOut = {}, infos = [];
@@ -60,12 +58,6 @@ export function startPositionWatch({ adapter, refs, program, playback, startFram
     const missing = outs.filter((o) => !st[o].done), complete = !missing.length;
     settle({ perOut, infos, evaluated: !failed && complete, missing: missing.map(Number),
       ...(failed ? { error: failed } : !complete ? { error: `the position check did not finish (it didn't reach output ${missing.map((o) => Number(o) + 1).join(', ')})` } : {}) }); };
-  const trip = (o, dev, z, phase) => {
-    perOut[o] = { deltaDb: dev, zDb: z, verdict: 'much-louder', phase };
-    const msg = `output ${Number(o) + 1} is ${dev.toFixed(1)} dB louder at the mic than the level check predicted (${phase === 'ramp' ? 'during the ramp' : 'at the run level'}): the chain or the mic position changed (E-94)`;
-    try { onTrip('position-much-louder', msg); } catch { /* the trip path is the adapter's */ }
-    finish();
-  };
   // ONE channel per main-thread task (team-lead: no task > 50 ms; a 4 s sub window alone is ≈ 45 ms, a 3-channel check in
   // one task ≈ 100 ms — BUG-094: the sim's interim pass starved, and live it would eat into the gate's 200 ms heartbeat)
   let outIdx = 0;
@@ -85,13 +77,10 @@ export function startPositionWatch({ adapter, refs, program, playback, startFram
       const expected = ref.coherentDbfs + (levelAt(o, Math.round((a + bEnd) / 2) - s.delay) - ref.confirmedDbfs);
       const dev = pr.present ? pr.levelDbfs - expected : null;
       onEvent({ out: Number(o), phase: atLevel ? 'level' : 'ramp', present: s.present, zDb: pr.peakDb, coherentDbfs: pr.present ? pr.levelDbfs : null, expectedDbfs: expected, deltaDb: dev });
-      if (!atLevel) {                                                    // PS-1
-        if (s.present && pr.present && pr.peakDb >= ref.zSlope && dev > POSITION_STOP_DB + coherentErrDb(pr.peakDb)) { trip(o, dev, pr.peakDb, 'ramp'); return true; }
-      } else {
+      if (atLevel) {
         // the position check (first window fully at the run level)
         s.done = true;
         if (!pr.present || pr.peakDb < PRESENCE_PEAK_DB) { perOut[o] = { deltaDb: null, zDb: pr.peakDb, verdict: 'unverified' }; infos.push({ code: 'position-unverified', out: Number(o) }); }
-        else if (pr.peakDb >= ref.zSlope && dev > POSITION_STOP_DB) { trip(o, dev, pr.peakDb, 'level'); return true; }
         else {
           const verdict = dev > POSITION_LOUDER_DB ? 'louder' : dev < -POSITION_QUIETER_DB ? 'quieter' : 'ok';
           perOut[o] = { deltaDb: dev, zDb: pr.peakDb, verdict };
@@ -116,14 +105,13 @@ export function startPositionWatch({ adapter, refs, program, playback, startFram
   };
   // one unit per task; a backlog continues in the next task (setTimeout 0), never in a synchronous loop
   // a throwing check must never leave `result` unsettled (runMeasurement awaits it): any error ends the watch, recorded
-  // AD §106 WS-A (fail closed): while the program still PLAYS, a failed check stops it through the normal latched path
-  // ('position-watch-failed'); after the recording the result settles with evaluated: false (the take is then unverified)
+  // a failed check ends the watch unevaluated (the take gets the note 'position-check-missing'); the run plays on
   let failed = null, playing = true;
   Promise.resolve(playback.done).then(() => { playing = false; }, () => { playing = false; });
   const safeStep = (x, filled) => {
     try { return step(x, filled); } catch (e) {
       failed = e?.message ?? String(e);
-      if (playing && !over) { try { onTrip('position-watch-failed', `the position check failed while playing (${failed}): stopped to be safe (E-94)`); } catch { /* the trip path is the adapter's */ } }
+      try { console.warn('einmessen position watch: a check failed; the watch ends unevaluated:', failed); } catch { /* no console */ }
       finish(); return false;
     }
   };
@@ -139,28 +127,24 @@ export function startPositionWatch({ adapter, refs, program, playback, startFram
   const expecting = () => !over && playing && !streamEnded && !outs.every((q) => st[q].done);
   unpace = adapter.pace?.(() => (expecting() ? startFrame + nextCheck + CAPTURE_CHUNK_FRAMES + Math.round(0.1 * fs) : Infinity)) ?? (() => {});
   const stream = streamCapture(adapter, startFrame, nFrames, onData);
-  // fail closed (BUG-102): the watch's stream failing while the run plays stops it with the real reason
+  // the watch's stream failing ends the watch unevaluated (a note on the take); the run plays on
   stream.done.then(() => { streamEnded = true; setTimeout(drain, 0); }, (e) => {
     streamEnded = true;
     if (!over && playing && e?.code !== 'aborted') {
       failed = `its recording stream failed: ${e?.message ?? e}`;
-      try { console.error('einmessen position watch: the check stream failed, run stopped:', e); } catch { /* no console */ }
-      try { onTrip('position-watch-failed', `the position check failed while playing (${failed}): stopped to be safe (E-94)`); } catch { /* the trip path is the adapter's */ }
+      try { console.warn('einmessen position watch: the check stream failed; the watch ends unevaluated:', e); } catch { /* no console */ }
     }
     finish();
   });
-  // E-70e v1.114 'checks-stalled' (AD/AE, BUG-102): a measurement programme expects its position checks from the start of
-  // the ramp until every channel's check is done. An independent timer outside the analysis chain: no completed check
-  // within two check intervals (≈ 1 s; the first is due one window after the start) → the latched STOP 'checks-stalled'
-  // (through the coherent trip path; the run then ends unverified and its sequence attestation with it). No resume.
+  // BUG-102 liveness: no completed check within two check intervals (≈ 1 s) → the watch ends unevaluated (a note on the
+  // take; audit set: never a stop). It also releases the sim's pace() so a stalled watch can't hold the virtual clock.
   const STALL_FRAMES = Math.round(LADDER_STALL_INTERVALS * C);
   liveness = setInterval(() => {
     if (!expecting() || typeof adapter.nowFrame !== 'function') { if (over || !playing || streamEnded || outs.every((q) => st[q].done)) clearInterval(liveness); return; }
     const nowF = adapter.nowFrame(), since = lastCheckFrame ?? (startFrame + firstDue);
     if (nowF - since <= STALL_FRAMES) return;
     failed = `no completed position check for ${((nowF - since) / fs).toFixed(1)} s while the run played`;
-    try { console.error(`einmessen position watch: checks stalled (${failed}), run stopped`); } catch { /* no console */ }
-    try { onTrip('checks-stalled', `the position check's analysis stopped (${failed}): stopped to be safe, repeat the run`); } catch { /* the trip path is the adapter's */ }
+    try { console.warn(`einmessen position watch: checks stalled (${failed}); the watch ends unevaluated`); } catch { /* no console */ }
     finish();
   }, 100);
   return { result, cancel: finish };

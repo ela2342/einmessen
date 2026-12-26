@@ -79,7 +79,7 @@ export const TOP_MARGIN_DB = 10, NOISY_SPREAD_DB = 6;
 export const LADDER_AMBIENT_E70C_S = 2, AMBIENT_WINDOW_S = 0.5, AMBIENT_SPREAD_WINDOW_S = 0.1;   // spread on 0.1 s windows: speech/music swing faster than 0.5 s
 export const EARLY_STOP_MARGIN_DB = 30, CHAIN_GAIN_TOL_DB = 3;
 export const CHAIN_WAIT_MAX_MS = 180000, CHAIN_POLL_MS = 2000;       // architect §3.1: the engine-held maximum wait, the file poll        // E-90 v1.52 ("as needed"), v1.48 (acoustic gain cross-check)
-export const LADDER_CODES = Object.freeze(['chain-too-quiet', 'ladder-no-signal', 'watchdog-tripped']);
+export const LADDER_CODES = Object.freeze(['ladder-no-signal', 'watchdog-tripped']);   // audit set: 'chain-too-quiet' is the 'low-confidence' warning now
 /**
  * Display (worker-ui): expected ladder duration (s) for n channels ramping to `plannedTop` (the planned level + trim, clamped
  * to the strict cap; strictRamp; + the joint step if n > 1). An early stop (E-90) only shortens it; chain waits aren't counted.
@@ -842,11 +842,13 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
           const pc = checkPlausibility({ x: res.x.subarray(Math.round(0.5 * fs)), fs, program: res.prog, ref: plausibility.reference.perInput[ch.inputId], micCal,
                                          probeHpHz: probeHp, ambient, rules });
           r.plausibility = { status: pc.status, offsetDb: pc.offsetDb, rows: pc.rows, inconclusive: pc.inconclusive, evaluated: pc.evaluated, probeHpHz: probeHp, levelDbfs: level };
+          // audit set: KEPT as a stop — it guards sound safety (F-114: on an input that feeds a tweeter through the playback
+          // chain, the probe with the tweeter's HP proves the filter — and its protective HP — is loaded before the full band plays)
           if (pc.status === 'implausible') { const f = fail('verify-implausible', `input ${ch.inputId}: ${pc.rows.length} band(s) > ${rules.maxDevDb} dB off the prediction (${pc.rows.map((q) => `${Math.round(q.fHz)} Hz ${q.devDb.toFixed(1)} dB`).join(', ')})`, ch, level); f.rows = pc.rows; return f; }
           if (pc.status === 'ok') { passedAt = level; break; }
           await sleepVirtual(adapter, gapFrames());
         }
-        if (passedAt === null) { const f = fail('verify-inconclusive', `input ${ch.inputId}: too quiet against the room noise to check the filters (${r.plausibility.evaluated} band(s) evaluable): raise nothing, check the routing`, ch, levels[levels.length - 1]); f.plausibility = r.plausibility; return f; }
+        if (passedAt === null) { const f = fail('verify-inconclusive', `input ${ch.inputId}: too quiet against the room noise to check the filters (${r.plausibility.evaluated} band(s) evaluable): raise nothing, check the routing`, ch, levels[levels.length - 1]); f.plausibility = r.plausibility; return f; }   // audit set: kept (as verify-implausible: the full band only after a passed check)
         await sleepVirtual(adapter, gapFrames());
       }
       const rec = (level, st) => { const step = { levelDbfs: level, rmsDbfs: st.rmsDbfs, peakDbfs: st.peakDbfs, inBandDbfs: db10(Math.max(st.inBand - amb.inBand, 1e-300)) }; r.steps.push(step); onStep({ out: ch.out, ...step }); };
@@ -882,12 +884,15 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
       const zNeed = cr.zThresholds?.confirm ?? CONFIRM_MIN_Z_DB;
       const gate0 = !cr.slopePassed && mCoh < LOW_MARGIN_FULL_DB ? 'rise' : zConf < zNeed ? 'detect' : null;   // the speaker-type gate is deleted with 'unexpected-speaker'
       if (gate0) {
+        // audit set (owner: a warning never blocks): the speaker is confirmed at the level reached, with LOW CONFIDENCE —
+        // channels[out].lowConfidence = 'rise' | 'detect' and the warning 'low-confidence' (warningOuts) — never a stop. Its
+        // coherent reference is too weak to compare against later (EC-3: the position/chain checks skip this output)
         const why0 = gate0 === 'rise' ? 'the level rise could not be checked even once'
           : `the test signal is too weak at the mic (Z ${zConf.toFixed(1)} dB < ${zNeed.toFixed(1)})`;
-        referenceInvalidated.push({ out: ch.out, by: 'chain-too-quiet', at: new Date().toISOString() });   // EC-3
+        referenceInvalidated.push({ out: ch.out, by: 'low-confidence', at: new Date().toISOString() });   // EC-3
         cr.confirmGate = why0; cr.confirmGateCode = gate0;              // worker-ui: a stable code ('rise' | 'detect')
-        // AE (v1.78): the message says the real reason — the confirm gate (Z, slope), never "x dB above the room"
-        return fail('chain-too-quiet', `at ${confLevel.toFixed(1)} dBFS this speaker could not be confirmed: ${why0}. Raise the test level (up to ${policy.capDbfsRms} dBFS) or the amplifier gain, and repeat the level check`, ch, confLevel);
+        cr.lowConfidence = gate0;
+        warn('low-confidence', ch.out);
       }
       if (mCoh < LOW_MARGIN_FULL_DB) {
         const bPlan = Math.max(1, plannedBlocks), need = Math.ceil(bPlan * Math.pow(10, (LOW_MARGIN_FULL_DB - mCoh) / 10) - 1e-9), blocks = Math.min(need, MAX_BLOCKS);
@@ -900,6 +905,9 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
       // E-94 v1.94/v1.95: the coherent level at the confirm level and its Z (presence band, the ladder's window) — the
       // reference of the measurement's position check / PS-1 and the post-hoc 'chain-changed-since-ladder' check
       r.coherentDbfs = res.presTop.in.levelDbfs; r.coherentZDb = zConf; r.zThresholds = cr.zThresholds ? { ...cr.zThresholds } : null;
+      // audit set (AD, team-lead): the measured output → mic lag of this output (programme frame → captured frame: output
+      // latency + air path + input latency, from the correlation) — the watchdog's rule (c) judges from the first arrival on
+      r.arrivalS = res.presTop.in.present && Number.isFinite(res.presTop.in.lagFrames) && res.presTop.in.lagFrames >= 0 ? res.presTop.in.lagFrames / fs : null;
       cr.confirmedDbfs = confLevel; cr.early = !!res.early;
       if (res.early?.by) cr.limitedBy = res.early.by;                     // D-063: why the ladder stopped below its top
       tEvent('ladder-channel', { out: ch.out, ...cr });
@@ -1039,7 +1047,17 @@ function planParts(d, plan) {
     }
   }
   // the existing additive form P_c + room p95 (≥ max(P_c, room p95), ≤ 3 dB above it; the env-mode ramp keeps working)
-  return { ambMs: amb, sigMs: sum };
+  return { ambMs: amb, sigMs: sum, arrivalS: firstArrival(plan.channels.map((ch) => d.channels[ch.out])) };
+}
+
+/**
+ * Audit set (AD, team-lead): the earliest measured output → mic lag among the playing outputs (s) — the first moment
+ * einmessen's sound can reach the mic (the EARLIEST arrival: from then on (c) must judge, whichever output it is). null
+ * when an output has no measured lag (the adapter falls back to its output latency).
+ */
+function firstArrival(chs) {
+  const a = chs.map((c) => c?.arrivalS);
+  return a.length && a.every((v) => Number.isFinite(v) && v >= 0) ? Math.min(...a) : null;
 }
 const planExpectation = (d, plan) => { const p = planParts(d, plan); return db10(p.ambMs + p.sigMs); };
 
@@ -1082,7 +1100,7 @@ export function resolveLadderWatch(handle, checked, adapter) {
   if (handle !== undefined && handle !== null && !brand.has(handle))
     throw new SafetyError('ladder-untrusted', 'not an engine-issued ladder handle (copied, serialised or forged)');
   const pv = checked.provenance;
-  const parts = (p) => ({ expected: db10(p.ambMs + p.sigMs), ambMs: p.ambMs, sigMs: p.sigMs });
+  const parts = (p) => ({ expected: db10(p.ambMs + p.sigMs), ambMs: p.ambMs, sigMs: p.sigMs, arrivalS: p.arrivalS ?? null });
   if (checked.signalType === 'multinoise') {
     if (!handle) throw new SafetyError('ladder-required', 'a measurement needs the level ladder of this audio session (E-14b c)');
     const d = data.get(handle);
@@ -1159,5 +1177,5 @@ export function resolveLadderWatch(handle, checked, adapter) {
   if (!c || c.refLevelDbfs === null) throw new SafetyError('ladder-stale', `output ${out + 1} was not part of the ladder`);
   if ((c.stimulusHpHz ?? null) !== hp) throw new SafetyError('ladder-stale', `stimulus HP of output ${out + 1} differs from the ladder`);
   assertConfirmed(c, out, level);
-  return parts({ ambMs: c.ambientMs, sigMs: channelPower(c, level) });
+  return parts({ ambMs: c.ambientMs, sigMs: channelPower(c, level), arrivalS: firstArrival([c]) });
 }

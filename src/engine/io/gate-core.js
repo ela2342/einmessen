@@ -39,6 +39,8 @@ export class GateCore {
   lowerSignalExpectation(db) { return this.wd.lowerSignalExpectation(db); }   // E-94 PC-1 (tighten only)
   /** Hotfix 3 (D-062): the mic rules judge only until this audio time (the program's end + fade + chain latency). */
   activeUntil(atS) { this.wd.setActiveUntil(atS); }
+  /** Audit set: rule (c) judged only from atS (the programme's start + output latency) on. */
+  relativeFrom(atS) { this.wd.setRelativeFrom(atS); }
   /** E-93 MP-2: the session's (a)/(b) tightening (dB, only up). */
   tighten(db) { this.wd.setTightening(db); }
   /** E-93 v1.111 BS-1: the session's SPL-derived (b) floor (dBFS, only down). */
@@ -47,7 +49,8 @@ export class GateCore {
   micQuantum(sumSq, peak, n, nowS) {
     if (!this.armed || this.tripped) return;
     const r = this.wd.quantum(sumSq, peak, n, nowS);
-    if (r) this.trip(`watchdog:${r}`);
+    // diagnostic (audit set, live 10:11:17): the expectation and the 300 ms mic RMS AT the trip, from the watchdog itself
+    if (r) { const e = this.wd.expectedAt(nowS, 0, 0); this.trip(`watchdog:${r}`, { atS: nowS, expectedDbfs: Number.isFinite(e) ? e : null, measuredDbfs: this.wd.rms300Dbfs(), relativeFromS: Number.isFinite(this.wd.relativeFromS) ? this.wd.relativeFromS : null }); }
   }
   /** sentMs: the main thread's performance.now() at send (diagnostic only: the trace of the last 64 beats). */
   heartbeat(nowS, sentMs = null) {
