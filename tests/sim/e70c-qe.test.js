@@ -84,6 +84,16 @@ test('E-70e (2): a dead path → ladder-no-signal at −35 (≤ −35 + 0.7 dB)'
   assert.ok(top <= NO_SIGNAL_DBFS + NO_SIGNAL_TOL_DB, `played up to ${top.toFixed(2)} dBFS`);
 });
 
+// Owner 2026-12-25 ("every single one of these rules is a failure to deliver a measurement under pressure"): the ladder's
+// sudden-onset stop is deleted. The protection that STAYS is the watchdog: an expander that jumps +20 dB above −45 must still
+// end in a stop, by the watchdog, and nothing louder may play (worker-engine, hotfix-sub: 'watchdog-tripped').
+test('E-70c (3) after the owner deletion: expander / auto-on (silent until −45, then +20 dB) → still stopped, by the watchdog, nothing louder', async () => {
+  const { r, top } = await ladder(ONSET);
+  assert.notEqual(r.ok, true, 'never confirmed through a +20 dB jump');
+  assert.equal(r.code, 'watchdog-tripped', `code ${r.code}: the kept protection stops it`);
+  assert.ok(top <= -45 + 1.5, `stopped near the onset (${top.toFixed(2)} dBFS)`);
+});
+
 test('E-70c (4): "piano" (non-stationary loud noise) + a dead speaker path → NO false pass (no correlation peak), noisy-room', { todo: TODO }, async () => {
   const { r, top } = await ladder(PIANO_DEAD);
   assert.notEqual(r.ok, true, 'never confirmed by noise alone');
