@@ -310,27 +310,46 @@ export class ContEstimator {
     const base = { layer: 'cont', status, hops: this.hops, frames: this.n, nEff: N, loops: Math.floor(N), periodS: this.L / fs, averaging: this.averaging, warnings: [...this.warnings], discarded: this.discarded,
                    driftPpm: this.lags.length >= 3 || this.warm ? this.model.b * 1e6 : null, lagSamples: this.model.a, fHz: Float32Array.from(f), dShift: this.dShift };
     if (this.n === 0) return { ...base, outputs: this.outs.map((o) => ({ out: o.out, magDb: null, phaseDeg: null, coherence: null, latestDb: null, delayMs: null, tailDb: null })) };
-    const pre = (x) => { const q = new Float64Array(x.length + 1); for (let i = 0; i < x.length; i++) q[i + 1] = q[i] + x[i]; return q; };
     // the slow parts (each output's IR: its peak refinement, delay, tail, polarity) are refreshed every
     // CONT_TIMING_EVERY hops (≈ 0.2 s at a 1024 hop); the spectra, γ², latestDb and Q10 are fresh on every hop
-    if (!this.resCache || this.n - this.resCache.n >= CONT_TIMING_EVERY || this.n < this.resCache.n) this.resCache = { n: this.n, res: this.results() };
+    if (!this.resCache || this.n - this.resCache.n >= CONT_TIMING_EVERY || this.n < this.resCache.n) {
+      const res = this.results();
+      // the bulk-delay rotation per bin (for the phase display) changes with the timing only: computed here, not per event
+      const rot = res.map((r, i) => {
+        const o = this.outs[i], bulk = (r.peakSamples ?? 0) / fs, c = new Float64Array(Ks), sn = new Float64Array(Ks);
+        for (let k = o.k0; k <= o.k1; k++) { const ph = 2 * Math.PI * k * dfs * bulk; c[k] = Math.cos(ph); sn[k] = Math.sin(ph); }
+        return { c, sn };
+      });
+      this.resCache = { n: this.n, res, rot };
+    }
     const res = this.resCache.res;
+    // the grid's bin windows per output (they depend on the smoothing only): computed once per smoothing setting
+    if (this.winCache?.smoothing !== this.smoothing) {
+      this.winCache = { smoothing: this.smoothing, per: this.outs.map((o) => f.map((fg) => {
+        const oct = this.smoothing === 'live' ? liveSmoothingOct(fg) : this.smoothing;
+        const [k0, k1] = binWindow(fg, oct, dfs, Ks, 1, o.k0, o.k1);
+        return fg < o.validFromHz || k1 < k0 ? null : [k0, k1];
+      })) };
+    }
+    const buf = (this.readBuf ??= Array.from({ length: 5 }, () => new Float64Array(Ks + 1)));
     const outputs = this.outs.map((o, i) => {
-      const p = this.per[i], r = res[i], bulk = (r.peakSamples ?? 0) / fs;
-      const pw = new Float64Array(Ks), cr = new Float64Array(Ks), ci = new Float64Array(Ks), lw = new Float64Array(Ks);
+      const p = this.per[i], r = res[i], { c, sn } = this.resCache.rot[i], win = this.winCache.per[i];
+      const [sp, sP, sr, si, sl] = buf;
+      // prefix sums over the output's valid bins only (index k + 1 ↔ bins ≤ k), reusable buffers, no per-bin trig
+      sp[o.k0] = sP[o.k0] = sr[o.k0] = si[o.k0] = sl[o.k0] = 0;
       for (let k = o.k0; k <= o.k1; k++) {
-        pw[k] = p.re[k] ** 2 + p.im[k] ** 2;
-        const ph = 2 * Math.PI * k * dfs * bulk, c = Math.cos(ph), sn = Math.sin(ph);
-        cr[k] = p.re[k] * c - p.im[k] * sn; ci[k] = p.re[k] * sn + p.im[k] * c;
-        lw[k] = p.lre ? p.lre[k] ** 2 + p.lim[k] ** 2 : 0;
+        const re = p.re[k], im = p.im[k];
+        sp[k + 1] = sp[k] + re * re + im * im;
+        sP[k + 1] = sP[k] + p.P[k];
+        sr[k + 1] = sr[k] + re * c[k] - im * sn[k];
+        si[k + 1] = si[k] + re * sn[k] + im * c[k];
+        sl[k + 1] = sl[k] + (p.lre ? p.lre[k] * p.lre[k] + p.lim[k] * p.lim[k] : 0);
       }
-      const [sp, sP, sr, si, sl] = [pw, p.P, cr, ci, lw].map(pre);
       const magDb = new Float32Array(G), phaseDeg = new Float32Array(G), coherence = new Float32Array(G), latestDb = new Float32Array(G);
       for (let g = 0; g < G; g++) {
-        const oct = this.smoothing === 'live' ? liveSmoothingOct(f[g]) : this.smoothing;
-        const [k0, k1] = binWindow(f[g], oct, dfs, Ks, 1, o.k0, o.k1);
-        if (f[g] < o.validFromHz || k1 < k0) { magDb[g] = NaN; phaseDeg[g] = NaN; coherence[g] = NaN; latestDb[g] = NaN; continue; }
-        const m = k1 - k0 + 1, P2 = (sp[k1 + 1] - sp[k0]) / m, PP = (sP[k1 + 1] - sP[k0]) / m;
+        const w = win[g];
+        if (!w) { magDb[g] = NaN; phaseDeg[g] = NaN; coherence[g] = NaN; latestDb[g] = NaN; continue; }
+        const [k0, k1] = w, m = k1 - k0 + 1, P2 = (sp[k1 + 1] - sp[k0]) / m, PP = (sP[k1 + 1] - sP[k0]) / m;
         magDb[g] = 10 * Math.log10(Math.max(P2, 1e-30));
         latestDb[g] = 10 * Math.log10(Math.max((sl[k1 + 1] - sl[k0]) / m, 1e-30));
         phaseDeg[g] = Math.atan2((si[k1 + 1] - si[k0]) / m, (sr[k1 + 1] - sr[k0]) / m) * 180 / Math.PI;
@@ -340,8 +359,8 @@ export class ContEstimator {
       // E-37a Q10 per output from the loop-to-loop variation (ux-spec v1.201): N̄ = (P − |H̄|²)/N_eff over the useful band
       let q10Db = null;
       if (N >= 2) {
-        const H2 = new Float64Array(Ks), Nb = new Float64Array(Ks);
-        for (let k = o.k0; k <= o.k1; k++) { H2[k] = pw[k]; Nb[k] = Math.max(p.P[k] - pw[k], 0) / N; }
+        const H2 = (this.qH2 ??= new Float64Array(Ks)), Nb = (this.qNb ??= new Float64Array(Ks));
+        for (let k = o.k0; k <= o.k1; k++) { const pw = p.re[k] * p.re[k] + p.im[k] * p.im[k]; H2[k] = pw; Nb[k] = Math.max(p.P[k] - pw, 0) / N; }
         let band = USEFUL_BAND_BY_KIND[o.kind] ?? [20, 20000];
         band = [Math.max(band[0], o.validFromHz), band[1]];
         q10Db = bandQuality(H2, Nb, band, Ns, fs).q10Db;
