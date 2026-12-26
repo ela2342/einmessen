@@ -325,7 +325,7 @@ export class ContEstimator {
     const res = this.resCache.res;
     // the grid's bin windows per output (they depend on the smoothing only): computed once per smoothing setting
     if (this.winCache?.smoothing !== this.smoothing) {
-      this.winCache = { smoothing: this.smoothing, per: this.outs.map((o) => f.map((fg) => {
+      this.winCache = { smoothing: this.smoothing, per: this.outs.map((o) => Array.from(f, (fg) => {   // (f is typed: .map would coerce)
         const oct = this.smoothing === 'live' ? liveSmoothingOct(fg) : this.smoothing;
         const [k0, k1] = binWindow(fg, oct, dfs, Ks, 1, o.k0, o.k1);
         return fg < o.validFromHz || k1 < k0 ? null : [k0, k1];
