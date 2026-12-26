@@ -1,0 +1,294 @@
+// engine-spec §14 (v1.136) E-102…E-107: the continuous estimator — every output plays the same periodic sequence,
+// circularly delayed by c·Δ; ANY L samples of the mic recording (steady state) deconvolved against that one sequence hold
+// every output's impulse response side by side, output c in slot [c·Δ, c·Δ + Δ) (after the D_shift rotation). A fresh
+// result per hop. Pure (no DOM/WebAudio); it runs in the engine worker. The machinery is the live TF's (live/tf.js,
+// E-50…E-54a): the drift model m(τ) = τ + a + b·τ with lag tracking against the running average (E-51), the Kaiser
+// kernel reads (E-27), exponential averaging with N_eff in independent periods (E-52).
+// Quality findings are data only (tailDb, warnings): nothing here stops, refuses or blocks anything (E-108).
+
+import { rfft, irfft } from '../dsp/fft.js';
+import { lineFit } from '../dsp/stats.js';
+import { refinePeak } from '../dsp/peak.js';
+import { interpAt, kernelForRate, HALF_WIDTH } from '../dsp/resample.js';
+import { logGrid, binWindow } from '../dsp/smoothing.js';
+import { stimulusBins, lr4HpMag } from '../stimulus.js';
+import { taper } from '../analysis.js';
+import { contSequence, contReference, CONT_BAND_HZ, CONT_AVERAGING, CONT_DEFAULT_AVERAGING } from './stimulus.js';
+
+export const CONT_SLIP_SAMPLES = 0.5;
+export const CONT_DRIFT_FIT_S = 30;
+export const CONT_LAG_MAX_HZ = 2000;
+export const CONT_LAG_MIN_RHO = 0.5;
+export const CONT_ARRIVAL_MIN_PEAK_DB = 15;        // E-19's validity criterion, per slot
+const FADE_S = 0.05;
+const INTERP_HW = 2 * HALF_WIDTH;
+const WARMUP_FRAMES = 10;
+const nextPow2 = (n) => { let p = 1; while (p < n) p *= 2; return p; };
+const liveSmoothingOct = (f) => (f < 300 ? 1 / 24 : f < 2000 ? 1 / 12 : 1 / 6);
+
+/**
+ * new ContEstimator({ plan (buildContPlan), startFrame (adapter frame of the programme's first sample, stimulus phase 0),
+ *   latencyFrames? (a lower bound for the first window, E-103), averaging (periods | 'inf', default 2), smoothing ('live' |
+ *   octave fraction), endFrame? }). push(frame, data) feeds mic samples (adapter frames); each due hop is analysed.
+ *   read() → the E-107 feed (per output). results() → the per-output averages (for tests and the stored take).
+ */
+export class ContEstimator {
+  constructor({ plan, startFrame, latencyFrames = 0, averaging = CONT_DEFAULT_AVERAGING, smoothing = 'live', endFrame = Infinity, maxTailS = null }) {
+    if (plan?.kind !== 'cont') throw Object.assign(new Error('cont estimator: a continuous plan is required'), { code: 'cont-plan' });
+    if (!Number.isInteger(startFrame)) throw Object.assign(new Error('cont estimator: startFrame (integer) required'), { code: 'cont-plan' });
+    if (!CONT_AVERAGING.includes(averaging)) throw Object.assign(new Error(`cont estimator: averaging one of ${CONT_AVERAGING.join('/')}`), { code: 'cont-plan' });
+    const fs = this.fs = plan.sampleRate, L = this.L = plan.L, D = this.delta = plan.delta, C = this.C = plan.channels.length;
+    this.plan = plan; this.startFrame = startFrame; this.endFrame = endFrame; this.smoothing = smoothing;
+    const seq = contSequence({ L, fs, hps: plan.channels.map((c) => c.stimulusHpHz) });
+    if (seq.seed !== plan.seed) throw Object.assign(new Error('cont estimator: the plan\'s sequence does not regenerate'), { code: 'cont-plan' });
+    const X = contReference(seq, fs), { kLo, kHi } = stimulusBins(L, fs, CONT_BAND_HZ), K = L / 2 + 1, df = fs / L;
+    this.kLo = kLo; this.kHi = kHi;
+    // the reciprocal of X, the E-32 band taper W, and |X|² weights for the lag (E-51)
+    this.Xinv = { re: new Float64Array(K), im: new Float64Array(K) }; this.wX = new Float64Array(K); this.W = new Float64Array(K);
+    for (let k = kLo; k <= kHi; k++) {
+      const p = X.Xre[k] ** 2 + X.Xim[k] ** 2;
+      if (p > 0) { this.Xinv.re[k] = X.Xre[k] / p; this.Xinv.im[k] = -X.Xim[k] / p; this.wX[k] = p; }
+      this.W[k] = taper(k * df, CONT_BAND_HZ);
+    }
+    this.kLag = Math.min(kHi, Math.max(kLo + 64, Math.floor(CONT_LAG_MAX_HZ * L / fs)));
+    // per output: the slot DFT size, its valid band (E-03b: ≥ HP/1.5) and the magnitude correction g_c·|HP_c|
+    const Ns = this.Ns = nextPow2(D), Ks = Ns / 2 + 1, dfs = fs / Ns;
+    this.outs = plan.channels.map((c) => {
+      const g = Math.pow(10, c.levelDbfsRms / 20), hp = c.stimulusHpHz, valid = hp != null ? hp / 1.5 : CONT_BAND_HZ[0];
+      const k0 = Math.max(1, Math.ceil(Math.max(valid, CONT_BAND_HZ[0]) / dfs)), k1 = Math.min(Ks - 1, Math.floor(CONT_BAND_HZ[1] / dfs));
+      const inv = new Float64Array(Ks);
+      for (let k = k0; k <= k1; k++) { const m = g * (hp != null ? lr4HpMag(k * dfs, hp) : 1); inv[k] = m > 0 ? 1 / m : 0; }
+      return { out: c.out, slot: c.slot, kind: c.kind, validFromHz: valid, k0, k1, inv };
+    });
+    this.hop = plan.hop; this.averaging = averaging;
+    this.alpha = averaging === 'inf' ? 0 : 1 - Math.exp(-this.hop / (averaging * L));
+    this.F = Math.round(FADE_S * fs); this.tPre = Math.round(plan.tPreS * fs);
+    // E-103 first valid window: after the fade, the latency and one full period (the tail is covered once D is known)
+    this.minStart = startFrame + this.F + Math.max(0, Math.round(latencyFrames)) + L;
+    this.nextT = this.minStart;
+    this.R = 2 * L + 4 * 4096 + this.hop; this.ring = new Float32Array(this.R); this.newest = null; this.gapEnd = -Infinity;
+    this.model = { a: 0, b: 0 }; this.kernel = kernelForRate(fs);
+    this.dShift = null; this.arrivals = null;
+    this.fGrid = logGrid(20, 20000, 48).filter((f) => f < fs / 2);
+    this.warnings = new Set(); this.discarded = 0; this.hops = 0; this.lagLog = [];
+    this.maxTailS = maxTailS;
+    this.resetAverage();
+  }
+
+  resetAverage() {
+    const K = this.L / 2 + 1, Ks = this.Ns / 2 + 1;
+    this.Hre = new Float64Array(K); this.Him = new Float64Array(K); this.n = 0; this.S2 = 0;   // combined H̃ (lag reference)
+    this.per = this.outs.map(() => ({ re: new Float64Array(Ks), im: new Float64Array(Ks), P: new Float64Array(Ks), lre: null, lim: null }));
+    this.lags = []; this.slipCandidate = 0; this.warm = false;
+  }
+
+  /** "Reset averaging" (E-51): the averages restart; the drift model, its lags, the warm-up and D_shift stay. */
+  resetAveraging() { const { lags, warm, model } = this; this.resetAverage(); this.lags = lags; this.warm = warm; this.model = model; }
+
+  update({ endFrame, averaging, smoothing } = {}) {
+    if (endFrame !== undefined) this.endFrame = endFrame ?? Infinity;
+    if (smoothing !== undefined) this.smoothing = smoothing;
+    if (averaging !== undefined && CONT_AVERAGING.includes(averaging)) { this.averaging = averaging; this.alpha = averaging === 'inf' ? 0 : 1 - Math.exp(-this.hop / (averaging * this.L)); }
+  }
+
+  gap(from, to) { this.gapEnd = Math.max(this.gapEnd, to); this.warnings.add('capture-gap'); }
+
+  pos(tau) { return tau + this.model.a + this.model.b * tau; }
+
+  push(frame, data) {
+    if (this.newest !== null && frame !== this.newest) { if (frame < this.newest) return; this.gap(this.newest, frame); }
+    const R = this.R;
+    for (let i = 0; i < data.length; i++) this.ring[(frame + i) % R] = data[i];
+    this.newest = frame + data.length;
+    while (Math.ceil(this.pos(this.nextT + this.L)) + INTERP_HW + 1 <= this.newest) {
+      const t = this.nextT;
+      this.nextT += this.hop;
+      const p0 = Math.floor(this.pos(t)) - INTERP_HW;
+      if (p0 < this.newest - R + 1) { this.discarded++; continue; }
+      if (p0 < this.gapEnd) { this.discarded++; continue; }
+      if (t + this.L > this.endFrame - this.F) continue;
+      this.hopAt(t);
+    }
+  }
+
+  window(t) {
+    const L = this.L, R = this.R, y = new Float64Array(L), { a, b } = this.model;
+    if (a === 0 && b === 0) { for (let i = 0; i < L; i++) y[i] = this.ring[(t + i) % R]; return y; }
+    const p0 = Math.floor(this.pos(t)) - INTERP_HW, p1 = Math.ceil(this.pos(t + L)) + INTERP_HW, lin = new Float64Array(p1 - p0 + 1);
+    for (let i = 0; i < lin.length; i++) lin[i] = this.ring[(((p0 + i) % R) + R) % R];
+    for (let i = 0; i < L; i++) y[i] = interpAt(lin, this.pos(t + i) - p0, this.kernel);
+    return y;
+  }
+
+  /** The combined H̃ of the window starting at stimulus time t (phase o = t − startFrame mod L, E-103). */
+  combined(t) {
+    const L = this.L, Y = rfft(this.window(t), L), o = (((t - this.startFrame) % L) + L) % L;
+    const Hr = new Float64Array(L / 2 + 1), Hi = new Float64Array(L / 2 + 1);
+    for (let k = this.kLo; k <= this.kHi; k++) {
+      const ph = -2 * Math.PI * ((k * o) % L) / L, c = Math.cos(ph), sn = Math.sin(ph);
+      const ar = Y.re[k] * this.Xinv.re[k] - Y.im[k] * this.Xinv.im[k], ai = Y.re[k] * this.Xinv.im[k] + Y.im[k] * this.Xinv.re[k];
+      Hr[k] = ar * c - ai * sn; Hi[k] = ar * sn + ai * c;
+    }
+    return { Hr, Hi };
+  }
+
+  /** E-102: arrivals per output from one combined response — the peak of |h̃| in [c·Δ, c·Δ + Δ) (lag range [0, Δ)). */
+  locate(Hr, Hi) {
+    const L = this.L, D = this.delta, h = irfft(Hr.map((v, k) => v * this.W[k]), Hi.map((v, k) => v * this.W[k]), L);
+    const arr = this.outs.map((o) => {
+      const a = o.slot * D, b = Math.min(L, a + D);
+      let i0 = a, best = -1, ss = 0;
+      for (let i = a; i < b; i++) { const v = Math.abs(h[i]); ss += v * v; if (v > best) { best = v; i0 = i; } }
+      const rms = Math.sqrt(ss / (b - a)), peakDb = 20 * Math.log10(Math.max(best, 1e-300) / Math.max(rms, 1e-300));
+      return { out: o.out, valid: peakDb >= CONT_ARRIVAL_MIN_PEAK_DB, lagSamples: i0 - a, peakToRmsDb: peakDb };
+    });
+    const v = arr.filter((x) => x.valid);
+    if (!v.length) return null;
+    const Dmin = Math.min(...v.map((x) => x.lagSamples));
+    return { arrivals: arr, dShift: Math.round(Dmin - this.tPre) };
+  }
+
+  hopAt(t) {
+    const { Hr, Hi } = this.combined(t);
+    this.hops++;
+    if (this.dShift === null) {
+      const loc = this.locate(Hr, Hi);
+      if (!loc) { this.discarded++; return; }
+      this.dShift = loc.dShift; this.arrivals = loc.arrivals;
+      // E-103: the first valid window ends ≥ start + fade + D_max + one period (every response has filled a period)
+      const Dmax = Math.max(...loc.arrivals.filter((x) => x.valid).map((x) => x.lagSamples));
+      const need = this.startFrame + this.F + Dmax + this.L;
+      if (t < need) { this.nextT = Math.max(this.nextT, need); return; }
+    }
+    if (this.n === 0) { this.firstT = t; this.accumulate(Hr, Hi, 0); return; }
+    const tc = t + this.L / 2, before = this.model.a + this.model.b * tc, r = this.residualLag(Hr, Hi);
+    if (!(this.lastRho >= CONT_LAG_MIN_RHO)) { this.lagLog.push({ tc, rho: this.lastRho, used: false }); this.accumulate(Hr, Hi, 0); return; }
+    const old = this.lags.filter((q) => q[0] <= tc - this.L);
+    let ref = this.model;
+    if (old.length >= 10) { const f = lineFit(old.map((q) => q[0] - old[0][0]), old.map((q) => q[1])); ref = { a: f.a - f.b * old[0][0], b: f.b }; }
+    const dev = before + r - (ref.a + ref.b * tc);
+    if (this.lags.length >= 10 && Math.abs(dev) > CONT_SLIP_SAMPLES + 1e-9) {
+      if (++this.slipCandidate >= 2) {                                  // E-104: the step goes into a; the windows straddling it are dropped
+        this.warnings.add('clock-slip-repaired');
+        this.model = { a: before + r - ref.b * tc, b: ref.b };
+        this.lags = []; this.slipCandidate = 0;
+        this.resetAveraging(); this.nextT = t + this.L;
+        return;
+      }
+      if (this.warm) this.accumulate(Hr, Hi, 0);
+      return;
+    }
+    this.slipCandidate = 0;
+    this.lags.push([tc, before + r]); this.lagLog.push({ tc, rho: this.lastRho, used: true, lag: before + r });
+    while (this.lags.length && this.lags[0][0] < tc - CONT_DRIFT_FIT_S * this.fs) this.lags.shift();
+    if (this.lags.length >= 3) { const f = lineFit(this.lags.map((q) => q[0] - this.lags[0][0]), this.lags.map((q) => q[1])); this.model = { a: f.a - f.b * this.lags[0][0], b: f.b }; }
+    const corr = (this.lags.length >= 3 ? this.model.a + this.model.b * tc : before + r) - before;
+    if (!this.warm && this.lags.length >= WARMUP_FRAMES) { const keep = this.lags; this.resetAverage(); this.lags = keep; this.warm = true; this.firstT = t; }
+    this.accumulate(Hr, Hi, corr);
+  }
+
+  /** E-51: residual lag (samples) of the combined H̃ against its running average (|X|²-weighted, ≤ 2 kHz). */
+  residualLag(Hr, Hi) {
+    const L = this.L, K = L / 2 + 1, Cr = new Float64Array(K), Ci = new Float64Array(K);
+    let sr = 0, si = 0, e1 = 0, e2 = 0;
+    for (let k = this.kLo; k <= this.kLag; k++) {
+      Cr[k] = (Hr[k] * this.Hre[k] + Hi[k] * this.Him[k]) * this.wX[k]; Ci[k] = (Hi[k] * this.Hre[k] - Hr[k] * this.Him[k]) * this.wX[k];
+      sr += Cr[k]; si += Ci[k]; e1 += (Hr[k] ** 2 + Hi[k] ** 2) * this.wX[k]; e2 += (this.Hre[k] ** 2 + this.Him[k] ** 2) * this.wX[k];
+    }
+    this.lastRho = e1 > 0 && e2 > 0 ? Math.sqrt((sr * sr + si * si) / (e1 * e2)) : 0;
+    const r = irfft(Cr, Ci, L);
+    let m = 0, best = -Infinity;
+    for (let i = -64; i <= 64; i++) { const v = r[(i + L) % L]; if (v > best) { best = v; m = i; } }
+    let num = 0, den = 0;
+    for (let k = this.kLo; k <= this.kLag; k++) {
+      const ph = 2 * Math.PI * ((k * m) % L) / L, c = Math.cos(ph), sn = Math.sin(ph);
+      const re = Cr[k] * c - Ci[k] * sn, im = Cr[k] * sn + Ci[k] * c;
+      const w = Math.hypot(re, im); if (!(w > 0)) continue;
+      num += w * k * Math.atan2(im, re); den += w * k * k;
+    }
+    return m + (den > 0 ? -(num / den) * L / (2 * Math.PI) : 0);
+  }
+
+  /** Per-output slot spectra H_c,n of a combined H̃ (E-102/E-103): taper, IFFT, rotate by D_shift, cut, DFT_Ns, ÷ g_c|HP_c|. */
+  slots(Hr, Hi) {
+    const L = this.L, D = this.delta, Ns = this.Ns, h = irfft(Hr.map((v, k) => v * this.W[k]), Hi.map((v, k) => v * this.W[k]), L);
+    return this.outs.map((o) => {
+      const s = new Float64Array(Ns), a = o.slot * D + this.dShift;
+      for (let i = 0; i < D; i++) s[i] = h[(((a + i) % L) + L) % L];
+      const S = rfft(s, Ns);
+      for (let k = 0; k < S.re.length; k++) { const g = k >= o.k0 && k <= o.k1 ? o.inv[k] : 0; S.re[k] *= g; S.im[k] *= g; }
+      return { re: S.re, im: S.im, h: s };
+    });
+  }
+
+  accumulate(Hr, Hi, lag) {
+    const L = this.L, a = this.averaging === 'inf' ? 1 / (this.n + 1) : Math.max(this.alpha, 1 / (this.n + 1));
+    if (lag !== 0) for (let k = this.kLo; k <= this.kHi; k++) {
+      const ph = 2 * Math.PI * ((k * lag) % L) / L, c = Math.cos(ph), sn = Math.sin(ph), t = Hr[k] * c - Hi[k] * sn;
+      Hi[k] = Hr[k] * sn + Hi[k] * c; Hr[k] = t;
+    }
+    for (let k = this.kLo; k <= this.kHi; k++) { this.Hre[k] += a * (Hr[k] - this.Hre[k]); this.Him[k] += a * (Hi[k] - this.Him[k]); }
+    const sl = this.slots(Hr, Hi);
+    sl.forEach((s, i) => {
+      const p = this.per[i];
+      for (let k = 0; k < s.re.length; k++) { p.re[k] += a * (s.re[k] - p.re[k]); p.im[k] += a * (s.im[k] - p.im[k]); p.P[k] += a * (s.re[k] ** 2 + s.im[k] ** 2 - p.P[k]); }
+      p.lre = s.re; p.lim = s.im; p.lh = s.h;
+    });
+    this.S2 = (1 - a) ** 2 * this.S2 + a * a;
+    this.n++;
+  }
+
+  get nEff() { return this.n ? (1 / this.S2) * this.hop / this.L : 0; }
+
+  /** Per output: the averaged spectrum and IR, its peak (samples into the slot), tail energy (E-101). */
+  results() {
+    const fs = this.fs, Ns = this.Ns, D = this.delta, n50 = Math.round(0.05 * fs);
+    return this.outs.map((o, i) => {
+      const p = this.per[i], h = irfft(p.re, p.im, Ns);
+      let i0 = 0, best = -1; for (let j = 0; j < D; j++) { const v = Math.abs(h[j]); if (v > best) { best = v; i0 = j; } }
+      const t = this.n ? refinePeak(p.re, p.im, o.k0, o.k1, Ns, i0, 24).t : null;
+      let e = 0; for (let j = D - n50; j < D; j++) e += h[j] * h[j];
+      const tailDb = this.n && best > 0 ? 10 * Math.log10(Math.max(e / n50, 1e-300) / (best * best)) : null;
+      return { out: o.out, slot: o.slot, re: p.re, im: p.im, P: p.P, ir: h, peakIdx: i0, peakSamples: t, tailDb, validFromHz: o.validFromHz, k0: o.k0, k1: o.k1,
+               polarity: this.n && best > 0 ? Math.sign(h[i0]) : null,
+               delayMs: t === null ? null : (this.dShift + t) / fs * 1000 };
+    });
+  }
+
+  /** The E-107 feed: per output magDb/phase of H̄_c, γ²_c, latestDb, delayMs, tailDb; lag / ε. */
+  read() {
+    const fs = this.fs, Ns = this.Ns, dfs = fs / Ns, f = this.fGrid, G = f.length, Ks = Ns / 2 + 1, N = this.nEff;
+    const status = this.n === 0 ? 'waiting' : N < 2 ? 'collecting' : 'running';
+    const base = { layer: 'cont', status, hops: this.hops, frames: this.n, nEff: N, averaging: this.averaging, warnings: [...this.warnings], discarded: this.discarded,
+                   driftPpm: this.lags.length >= 3 || this.warm ? this.model.b * 1e6 : null, lagSamples: this.model.a, fHz: Float32Array.from(f), dShift: this.dShift };
+    if (this.n === 0) return { ...base, outputs: this.outs.map((o) => ({ out: o.out, magDb: null, phaseDeg: null, coherence: null, latestDb: null, delayMs: null, tailDb: null })) };
+    const pre = (x) => { const q = new Float64Array(x.length + 1); for (let i = 0; i < x.length; i++) q[i + 1] = q[i] + x[i]; return q; };
+    const res = this.results();
+    const outputs = this.outs.map((o, i) => {
+      const p = this.per[i], r = res[i], bulk = (r.peakSamples ?? 0) / fs;
+      const pw = new Float64Array(Ks), cr = new Float64Array(Ks), ci = new Float64Array(Ks), lw = new Float64Array(Ks);
+      for (let k = o.k0; k <= o.k1; k++) {
+        pw[k] = p.re[k] ** 2 + p.im[k] ** 2;
+        const ph = 2 * Math.PI * k * dfs * bulk, c = Math.cos(ph), sn = Math.sin(ph);
+        cr[k] = p.re[k] * c - p.im[k] * sn; ci[k] = p.re[k] * sn + p.im[k] * c;
+        lw[k] = p.lre ? p.lre[k] ** 2 + p.lim[k] ** 2 : 0;
+      }
+      const [sp, sP, sr, si, sl] = [pw, p.P, cr, ci, lw].map(pre);
+      const magDb = new Float32Array(G), phaseDeg = new Float32Array(G), coherence = new Float32Array(G), latestDb = new Float32Array(G);
+      for (let g = 0; g < G; g++) {
+        const oct = this.smoothing === 'live' ? liveSmoothingOct(f[g]) : this.smoothing;
+        const [k0, k1] = binWindow(f[g], oct, dfs, Ks, 1, o.k0, o.k1);
+        if (f[g] < o.validFromHz || k1 < k0) { magDb[g] = NaN; phaseDeg[g] = NaN; coherence[g] = NaN; latestDb[g] = NaN; continue; }
+        const m = k1 - k0 + 1, P2 = (sp[k1 + 1] - sp[k0]) / m, PP = (sP[k1 + 1] - sP[k0]) / m;
+        magDb[g] = 10 * Math.log10(Math.max(P2, 1e-30));
+        latestDb[g] = 10 * Math.log10(Math.max((sl[k1 + 1] - sl[k0]) / m, 1e-30));
+        phaseDeg[g] = Math.atan2((si[k1 + 1] - si[k0]) / m, (sr[k1 + 1] - sr[k0]) / m) * 180 / Math.PI;
+        const raw = PP > 0 ? P2 / PP : 0;
+        coherence[g] = N < 2 ? NaN : Math.max(0, Math.min(1, (N * raw - 1) / (N - 1)));
+      }
+      return { out: o.out, magDb, phaseDeg, coherence: N < 2 ? null : coherence, latestDb, delayMs: r.delayMs, tailDb: r.tailDb, polarity: r.polarity,
+               validFromHz: o.validFromHz, arrival: this.arrivals?.[i] ?? null };
+    });
+    return { ...base, outputs };
+  }
+}

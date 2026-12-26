@@ -1,0 +1,130 @@
+// engine-spec §14 (v1.136) E-100/E-101: the continuous measurement's stimulus and plan. ONE periodic pink sequence x of
+// length L (E-03 steps with seed₀ = 4242); output c plays its own copy, circularly delayed by c·Δ:
+//   x_c[n] = g_c · (HP_c ∗ x)[(n − c·Δ) mod L]
+// g_c = the output's confirmed level, HP_c its E-03b stimulus protection high-pass (zero phase, in the spectrum, as the v2
+// generator: same phases, no renormalisation). Pure; Node and browser. No rig values: everything comes from the plan.
+
+import { irfft, rfft } from '../dsp/fft.js';
+import { mulberry32 } from '../dsp/prng.js';
+import { stimulusBins, lr4HpMag, CREST_MAX_DB } from '../stimulus.js';
+import { SAMPLE_RATES } from '../../contracts/constants.js';
+
+export const CONT_SEED = 4242;
+export const CONT_DELTA_MIN_S = 0.9;              // E-101: Δ ≥ 0.9 s
+export const CONT_T_PRE_S = 0.1;                  // E-101: default pre-guard
+export const CONT_BAND_HZ = Object.freeze([16, 21000]);
+export const CONT_AVERAGING = Object.freeze([1, 2, 4, 8, 16, 'inf']);   // E-107 τ in periods
+export const CONT_DEFAULT_AVERAGING = 2;
+
+/** E-101: L = the smallest power of two with floor(L/C)/fs ≥ Δ_min; Δ = floor(L/C). */
+export function contSizes(C, fs) {
+  if (!Number.isInteger(C) || C < 1) throw Object.assign(new Error('cont: at least one output'), { code: 'cont-plan' });
+  if (!SAMPLE_RATES.includes(fs)) throw Object.assign(new Error(`cont: rate ${fs} not one of ${SAMPLE_RATES.join('/')}`), { code: 'cont-plan' });
+  let L = 1024;
+  while (Math.floor(L / C) / fs < CONT_DELTA_MIN_S) L *= 2;
+  return { L, delta: Math.floor(L / C) };
+}
+
+/** E-103: hop = max(1024, L/128) at 44.1/48 kHz, twice that at 96 kHz. */
+export const contHop = (L, fs) => Math.max(1024, L / 128) * (fs === 96000 ? 2 : 1);
+
+const seqCache = new Map();
+
+/**
+ * The ONE sequence (E-100): pink, RMS 1, rotated (E-04) so sample 0 is the best zero crossing, and its HP-shaped copies
+ * for every HP the plan uses. E-03.6 (crest ≤ 14 dB) must hold for EVERY played copy, so the seed advances from 4242
+ * until all of them pass (deterministic). → { seed, rotation, x: Float64Array, shaped: Map<hpHz, Float64Array> }.
+ */
+export function contSequence({ L, fs, hps = [], seed0 = CONT_SEED, bandHz = CONT_BAND_HZ }) {
+  const hpList = [...new Set(hps.filter((h) => h != null))].sort((a, b) => a - b);
+  const key = `${seed0}|${L}|${fs}|${bandHz[0]}|${bandHz[1]}|${hpList.join(',')}`;
+  const hit = seqCache.get(key);
+  if (hit) return hit;
+  const { kLo, kHi } = stimulusBins(L, fs, bandHz), df = fs / L;
+  for (let attempt = 0, s = seed0; attempt < 1000; attempt++, s++) {
+    const rnd = mulberry32(s);
+    const re = new Float64Array(L / 2 + 1), im = new Float64Array(L / 2 + 1);
+    for (let k = kLo; k <= kHi; k++) { const ph = 2 * Math.PI * rnd(), m = 1 / Math.sqrt(k * df); re[k] = m * Math.cos(ph); im[k] = m * Math.sin(ph); }
+    const x = irfft(re, im, L);
+    let ss = 0; for (let i = 0; i < L; i++) ss += x[i] * x[i];
+    const g = 1 / Math.sqrt(ss / L);
+    for (let i = 0; i < L; i++) x[i] *= g;
+    const crest = (v) => { let s2 = 0, pk = 0; for (let i = 0; i < L; i++) { s2 += v[i] * v[i]; const a = Math.abs(v[i]); if (a > pk) pk = a; } return 20 * Math.log10(pk / Math.sqrt(s2 / L)); };
+    if (crest(x) > CREST_MAX_DB) continue;
+    const shaped = new Map();
+    let ok = true;
+    for (const hp of hpList) {
+      const r2 = Float64Array.from(re), i2 = Float64Array.from(im);
+      for (let k = kLo; k <= kHi; k++) { const h = lr4HpMag(k * df, hp); r2[k] *= h; i2[k] *= h; }
+      const y = irfft(r2, i2, L);
+      for (let i = 0; i < L; i++) y[i] *= g;                            // the scale of the unfiltered (as the v2 generator)
+      if (crest(y) > CREST_MAX_DB) { ok = false; break; }
+      shaped.set(hp, y);
+    }
+    if (!ok) continue;
+    // E-04 on the base sequence: one rotation for all copies (they are one sequence)
+    let best = 0, bestV = Infinity;
+    for (let r = 0; r < L; r++) {
+      const a = x[r], b = x[(r - 1 + L) % L];
+      if (!(a === 0 || (a > 0) !== (b > 0))) continue;
+      const v = Math.abs(a) + Math.abs(a - b);
+      if (v < bestV) { bestV = v; best = r; }
+    }
+    const rot = (v) => { const o = new Float64Array(L); for (let i = 0; i < L; i++) o[i] = v[(i + best) % L]; return o; };
+    const out = Object.freeze({ seed: s, rotation: best, x: rot(x), shaped: new Map([...shaped].map(([h, y]) => [h, rot(y)])) });
+    seqCache.set(key, out);
+    if (seqCache.size > 16) seqCache.delete(seqCache.keys().next().value);
+    return out;
+  }
+  throw new Error('contSequence: no seed with acceptable crest factor');
+}
+
+/** The Float32 period output c writes: g_c · (HP_c ∗ x), unrotated by c·Δ (the delay is the layout's phase). */
+export function contPeriod(seq, hpHz, levelDbfsRms) {
+  const src = hpHz == null ? seq.x : seq.shaped.get(hpHz);
+  if (!src) throw new Error(`contPeriod: no copy for HP ${hpHz}`);
+  const g = Math.pow(10, levelDbfsRms / 20), L = src.length, p = new Float32Array(L);
+  for (let i = 0; i < L; i++) p[i] = src[i] * g;
+  return p;
+}
+
+/**
+ * E-05 for §14: the reference X = FFT_L of the BASE sequence as written (Float32, unit level), and per output the
+ * magnitude correction g_c·|HP_c(f)| the slot is divided by (E-103).
+ */
+export function contReference(seq, fs) {
+  const L = seq.x.length, x32 = Float32Array.from(seq.x), X = rfft(x32, L);
+  return { Xre: X.re, Xim: X.im, L, fs };
+}
+
+/**
+ * The continuous plan (E-100/E-101). channels: [{ out, kind, levelDbfsRms (the CONFIRMED level), stimulusHpHz, driverId? }]
+ * in measurement order (slot c = index). → { kind: 'cont', sampleRate, L, delta, hop, tPreS, seed, rotation, channels }.
+ */
+export function buildContPlan({ channels, sampleRate = 48000, tPreS = CONT_T_PRE_S }) {
+  if (!Array.isArray(channels) || !channels.length) throw Object.assign(new Error('cont: no channels'), { code: 'cont-plan' });
+  const outs = channels.map((c) => c.out);
+  if (new Set(outs).size !== outs.length || !outs.every((o) => Number.isInteger(o) && o >= 0)) throw Object.assign(new Error('cont: outputs must be distinct integers ≥ 0'), { code: 'cont-plan' });
+  for (const c of channels) {
+    if (!(typeof c.levelDbfsRms === 'number' && Number.isFinite(c.levelDbfsRms))) throw Object.assign(new Error(`cont: output ${c.out + 1} needs its confirmed level`), { code: 'cont-plan' });
+    if (c.stimulusHpHz != null && !(c.stimulusHpHz >= 20 && c.stimulusHpHz <= 10000)) throw Object.assign(new Error(`cont: output ${c.out + 1}: stimulus HP 20…10000 Hz`), { code: 'cont-plan' });
+  }
+  if (!(tPreS >= 0.02 && tPreS <= 1)) throw Object.assign(new Error('cont: tPreS 0.02…1 s'), { code: 'cont-plan' });
+  const { L, delta } = contSizes(channels.length, sampleRate);
+  const seq = contSequence({ L, fs: sampleRate, hps: channels.map((c) => c.stimulusHpHz ?? null) });
+  return Object.freeze({ kind: 'cont', sampleRate, L, delta, hop: contHop(L, sampleRate), tPreS, seed: seq.seed, rotation: seq.rotation,
+    channels: Object.freeze(channels.map((c, i) => Object.freeze({ out: c.out, kind: c.kind ?? 'main', levelDbfsRms: c.levelDbfsRms, stimulusHpHz: c.stimulusHpHz ?? null,
+      slot: i, ...(c.driverId ? { driverId: c.driverId } : {}) }))) });
+}
+
+/**
+ * The played layouts of a continuous plan over `frames` frames (layout-player-core.js form): output c = its period with
+ * phase (−c·Δ) mod L, one segment of gain 1. → Map<out, { period, phase, segments, frames }>.
+ */
+export function contLayouts(plan, frames) {
+  const seq = contSequence({ L: plan.L, fs: plan.sampleRate, hps: plan.channels.map((c) => c.stimulusHpHz) });
+  if (seq.seed !== plan.seed || seq.rotation !== plan.rotation) throw Object.assign(new Error('cont: the plan\'s sequence does not regenerate'), { code: 'cont-plan' });
+  const L = plan.L;
+  return new Map(plan.channels.map((c) => [c.out, { period: contPeriod(seq, c.stimulusHpHz, c.levelDbfsRms), phase: (((-c.slot * plan.delta) % L) + L) % L,
+                                                    segments: [{ start: 0, end: frames, gain: 1 }], frames }]));
+}
