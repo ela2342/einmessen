@@ -18,7 +18,7 @@
 import { SafetyError } from './safety-error.js';
 import { WATCHDOG_RMS_ABS_DBFS } from './watchdog.js';
 import { STRICT_POLICY, isPolicy } from './safety-policy.js';
-import { buildProgram, channelPeriod, periodicPinkUnit } from '../stimulus.js';
+import { buildProgram, channelPeriod, periodicPinkUnit, pinkUnitKey } from '../stimulus.js';
 import { signalShapeIssues, crestDb, CREST_MIN_DB, CREST_MAX_DB } from './signal-shape.js';
 import { buildPlan } from '../plan.js';
 import { verifyRender } from './preview-brand.js';
@@ -44,6 +44,8 @@ const TOL_DB = 0.01;
 const db10 = (x) => 10 * Math.log10(Math.max(x, 1e-300));
 
 // ---- E-70 / E-70a / E-70b (D-050, v1.34…v1.38): gradual level increase ------------------------------------------------
+// BUG-095: pink unit keys whose E-12a shape check PASSED in this thread (the unit is pure and deterministic, the check level-free)
+const SHAPE_PASSED = new Set();
 export const RAMP_FLOOR_DBFS = -50;          // a start may jump (50 ms fade) only up to here (strictRamp), per output
 export const RAMP_RATE_DB_PER_S = 0.6;       // ≤ 6 dB per 10 s, exponential (constant dB/s)
 export const RAMP_CHECK_STEP_S = 0.01;       // RA-4: the governor samples the envelope every 10 ms
@@ -1029,16 +1031,25 @@ export class SafetyGovernor {
       }
       // SP-8 / E-12a: signal shape on a steady period with the governor's own FFT (own copy, never the generator's X)
       const L = ref.periodSamples;
-      let period, hpHz;
+      let period, hpHz, shapeSeed = null;
       if (ref.provenance.kind === 'plan') {
         period = buf.slice(L, 2 * L);                                    // segment 0, second period: no fades
         hpHz = ref.provenance.plan.channels.find((c) => c.out === out)?.stimulusHpHz ?? null;
       } else {
-        hpHz = ref.provenance.stimulusHpHz ?? null;
-        period = channelPeriod({ seed: ref.provenance.seed, L, fs, bandHz: [16, 21000], levelDbfsRms: declared,   // BUG-095: the period only — from the shared (possibly worker-primed) cache, the same unit that plays (AD): the checks below judge that content
+        // the channel's own stimulus parameters: a pink-set carries them per channel (found while touching this: the joint
+        // step's shape check re-derived a period from the set's top-level provenance, which has no seed or HP)
+        const pc = ref.provenance.kind === 'pink-set' ? (ref.provenance.channels.find((c) => c.out === out) ?? {}) : ref.provenance;
+        hpHz = pc.stimulusHpHz ?? null;
+        shapeSeed = pc.seed ?? (4242 + 17 * out);
+        period = channelPeriod({ seed: shapeSeed, L, fs, bandHz: [16, 21000], levelDbfsRms: declared,   // BUG-095: the period only — from the shared (possibly worker-primed) cache, the same unit that plays (AD): the checks below judge that content
                                    version: hpHz !== null ? 2 : 1, hpHz }).period;
       }
-      const shape = signalShapeIssues(period, fs, [16, 21000], hpHz);
+      // BUG-095 (worker-live, ×4 profile on c4894f5: signalShapeIssues' FFT, up to 94 ms per play at ×4): the shape of a periodic
+      // pink unit is a property of the unit (level only scales it), so a PASSED verdict is kept per unit key; a
+      // measurement period (taken from the buffer itself) is always checked
+      const shapeKey = ref.provenance.kind === 'plan' ? null : pinkUnitKey({ seed: shapeSeed, L, fs, bandHz: [16, 21000], version: hpHz !== null ? 2 : 1, hpHz });
+      const shape = shapeKey !== null && SHAPE_PASSED.has(shapeKey) ? [] : signalShapeIssues(period, fs, [16, 21000], hpHz);
+      if (shapeKey !== null && !shape.length) { SHAPE_PASSED.add(shapeKey); if (SHAPE_PASSED.size > 256) SHAPE_PASSED.delete(SHAPE_PASSED.values().next().value); }
       if (shape.length) fail('signal-shape', `buffer ${out + 1}: ${shape.join('; ')}`);
       if (ref.provenance.kind === 'pink' && n - 2 * F < L) {                       // excerpt: crest on the scaled excerpt
         const cr = crestDb(buf, F, n - F);

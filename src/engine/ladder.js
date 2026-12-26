@@ -33,6 +33,7 @@ const bounded = (p, ms) => new Promise((resolve, reject) => {
 });
 import { PRESENCE_WINDOW_S, PRESENCE_MAX_LAG_S, IDENTITY_LOW_HZ, IDENTITY_HIGH_HZ } from './presence.js';
 import { stats } from './ladder-dsp.js';
+import { rfft } from './dsp/fft.js';
 import { isVerifyReference, plausibilityRules, checkPlausibility, PLAUSIBILITY } from './verify.js';
 import { NoiseEstimator } from './roomnoise.js';
 import { STRICT_POLICY } from './io/safety-policy.js';
@@ -338,6 +339,7 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
   };
   // BUG-095: plans built before the first check (bounded too: a cold plan only costs time, a hung worker never blocks)
   try { await bounded(client.warm?.(fs) ?? Promise.resolve(), LADDER_DSP_MIN_BOUND_MS); } catch { /* the batches carry their own bound */ }
+  try { rfft(new Float32Array(PERIOD_SAMPLES_BY_RATE[fs]), PERIOD_SAMPLES_BY_RATE[fs]); } catch { /* only a warm-up */ }   // BUG-095: the governor's shape-check FFT plan, built before the first sound (≈ 11 ms at ×4)
   // BUG-095 (worker-live's 4× profile: the programme build at each ramp start, ≈ 70 ms unthrottled): the channels' periodic
   // pink units are computed in the engine worker before the first sound and put into this thread's cache (pure and
   // deterministic: the same unit the programme would build). Bounded; on any failure the programme builds them itself.
