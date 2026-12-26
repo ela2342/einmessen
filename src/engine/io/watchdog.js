@@ -70,8 +70,9 @@ export class Watchdog {
    */
   /**
    * Audit set (live 2026-12-26, 10:11:17: rule (c) stopped a live TF 151 ms before its first sample, on room sound): rule
-   * (c) — "louder than this programme's expectation" — is judged only from audio time atS on (the programme's start plus
-   * the output latency); before it einmessen plays nothing, so room sound can't be its fault. Rules (a), (b), (d) always.
+   * (c) — "louder than this programme's expectation" — is judged only from audio time atS on: when the programme's sound
+   * can first reach the mic (its first sample + the measured output → mic lag; the adapter computes it). Before that the
+   * mic can't hear einmessen yet. Rules (a), (b), (d) always.
    */
   setRelativeFrom(atS) { if (Number.isFinite(atS)) this.relativeFromS = atS; }
   setActiveUntil(atS) {

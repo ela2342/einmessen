@@ -18,10 +18,10 @@ const MAX_LAG_S = 1.5, FADE_S = 0.05;
 
 /**
  * startPositionWatch({ adapter, refs (ladder measurementReference), program (programFromPlan, before the governor's
- * preamble), playback (adapter.play's result: envelope, preambleFrames), startFrame, onTrip(reason, message), onEvent? })
+ * preamble), playback (adapter.play's result: envelope, preambleFrames), startFrame, onEvent? })
  * → { result: Promise<{ perOut: { [out]: { deltaDb, zDb, verdict } }, infos: [{ code, out, deltaDb }] }>, cancel() }.
  */
-export function startPositionWatch({ adapter, refs, program, playback, startFrame, onTrip, onEvent = () => {}, holdOpenForTest = false }) {
+export function startPositionWatch({ adapter, refs, program, playback, startFrame, onEvent = () => {}, holdOpenForTest = false }) {
   const fs = program.sampleRate, L = program.periodSamples, P = playback.preambleFrames ?? 0, env = playback.envelope ?? null;
   const outs = [...program.buffers.keys()].filter((o) => refs[o]);
   const perOut = {}, infos = [];

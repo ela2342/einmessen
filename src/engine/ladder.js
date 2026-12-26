@@ -888,6 +888,9 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
       // E-94 v1.94/v1.95: the coherent level at the confirm level and its Z (presence band, the ladder's window) — the
       // reference of the measurement's position check / PS-1 and the post-hoc 'chain-changed-since-ladder' check
       r.coherentDbfs = res.presTop.in.levelDbfs; r.coherentZDb = zConf; r.zThresholds = cr.zThresholds ? { ...cr.zThresholds } : null;
+      // audit set (AD, team-lead): the measured output → mic lag of this output (programme frame → captured frame: output
+      // latency + air path + input latency, from the correlation) — the watchdog's rule (c) judges from the first arrival on
+      r.arrivalS = res.presTop.in.present && Number.isFinite(res.presTop.in.lagFrames) && res.presTop.in.lagFrames >= 0 ? res.presTop.in.lagFrames / fs : null;
       cr.confirmedDbfs = confLevel; cr.early = !!res.early;
       if (res.early?.by) cr.limitedBy = res.early.by;                     // D-063: why the ladder stopped below its top
       tEvent('ladder-channel', { out: ch.out, ...cr });
@@ -1027,7 +1030,17 @@ function planParts(d, plan) {
     }
   }
   // the existing additive form P_c + room p95 (≥ max(P_c, room p95), ≤ 3 dB above it; the env-mode ramp keeps working)
-  return { ambMs: amb, sigMs: sum };
+  return { ambMs: amb, sigMs: sum, arrivalS: firstArrival(plan.channels.map((ch) => d.channels[ch.out])) };
+}
+
+/**
+ * Audit set (AD, team-lead): the earliest measured output → mic lag among the playing outputs (s) — the first moment
+ * einmessen's sound can reach the mic (the EARLIEST arrival: from then on (c) must judge, whichever output it is). null
+ * when an output has no measured lag (the adapter falls back to its output latency).
+ */
+function firstArrival(chs) {
+  const a = chs.map((c) => c?.arrivalS);
+  return a.length && a.every((v) => Number.isFinite(v) && v >= 0) ? Math.min(...a) : null;
 }
 const planExpectation = (d, plan) => { const p = planParts(d, plan); return db10(p.ambMs + p.sigMs); };
 
@@ -1070,7 +1083,7 @@ export function resolveLadderWatch(handle, checked, adapter) {
   if (handle !== undefined && handle !== null && !brand.has(handle))
     throw new SafetyError('ladder-untrusted', 'not an engine-issued ladder handle (copied, serialised or forged)');
   const pv = checked.provenance;
-  const parts = (p) => ({ expected: db10(p.ambMs + p.sigMs), ambMs: p.ambMs, sigMs: p.sigMs });
+  const parts = (p) => ({ expected: db10(p.ambMs + p.sigMs), ambMs: p.ambMs, sigMs: p.sigMs, arrivalS: p.arrivalS ?? null });
   if (checked.signalType === 'multinoise') {
     if (!handle) throw new SafetyError('ladder-required', 'a measurement needs the level ladder of this audio session (E-14b c)');
     const d = data.get(handle);
@@ -1147,5 +1160,5 @@ export function resolveLadderWatch(handle, checked, adapter) {
   if (!c || c.refLevelDbfs === null) throw new SafetyError('ladder-stale', `output ${out + 1} was not part of the ladder`);
   if ((c.stimulusHpHz ?? null) !== hp) throw new SafetyError('ladder-stale', `stimulus HP of output ${out + 1} differs from the ladder`);
   assertConfirmed(c, out, level);
-  return parts({ ambMs: c.ambientMs, sigMs: channelPower(c, level) });
+  return parts({ ambMs: c.ambientMs, sigMs: channelPower(c, level), arrivalS: firstArrival([c]) });
 }

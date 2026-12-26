@@ -23,7 +23,7 @@ test('a throwing check ends the watch: result settles (evaluated false, error re
   const program = pinkProgram({ out: 0, levelDbfsRms: -50, durationS: 6 });
   const refs = { 0: { kind: 'main', bandHz: [200, 5000], windowS: 2, coherentDbfs: -70, coherentZDb: 30, confirmedDbfs: -50, zSlope: 20, zConfirm: 25 } };
   const w = startPositionWatch({ adapter: fakeAdapter(), refs, program, playback: { preambleFrames: 0, envelope: null }, startFrame: 0,
-    onTrip: () => {}, onEvent: () => { throw new Error('boom'); } });
+    onEvent: () => { throw new Error('boom'); } });
   const r = await Promise.race([w.result, new Promise((res) => setTimeout(() => res('TIMEOUT'), 3000))]);
   assert.notEqual(r, 'TIMEOUT', 'the watch result never settled');
   assert.equal(r.evaluated, false); assert.match(r.error, /boom/);
@@ -82,7 +82,7 @@ test("AD §106 WS-B / audit set: a watch that doesn't finish is cancelled after 
 test('AD §106 WS-C: a take shorter than one sub window (no full window at the run level) → not evaluated, error names it', async () => {
   const program = pinkProgram({ out: 2, levelDbfsRms: -50, durationS: 3 });          // 3 s < the sub's 4 s window
   const refs = { 2: { kind: 'sub', bandHz: [40, 120], windowS: 4, coherentDbfs: -70, coherentZDb: 20, confirmedDbfs: -50, zSlope: 16.5, zConfirm: 16.5 } };
-  const w = startPositionWatch({ adapter: fakeAdapter(), refs, program, playback: { preambleFrames: 0, envelope: null, done: Promise.resolve() }, startFrame: 0, onTrip: () => {} });
+  const w = startPositionWatch({ adapter: fakeAdapter(), refs, program, playback: { preambleFrames: 0, envelope: null, done: Promise.resolve() }, startFrame: 0 });
   const r = await Promise.race([w.result, new Promise((res) => setTimeout(() => res('TIMEOUT'), 3000))]);
   assert.notEqual(r, 'TIMEOUT');
   assert.equal(r.evaluated, false, 'a channel without its position check is never evaluated');

@@ -56,3 +56,22 @@ test('contracts: the former errors are take notes (warnings); the deleted stops 
   for (const w of ['input-clipping', 'arrival-spread', 'drift-uncertain', 'chain-louder-than-ladder', 'position-check-missing']) assert.ok(w in MEASUREMENT_WARNINGS, w);
   for (const old of ['position-much-louder', 'position-watch-failed', 'chain-changed-since-ladder', 'no-valid-drift-channel', 'drift-not-determinable']) assert.ok(old in MEASUREMENT_CODES, old);
 });
+
+test('rule (c) starts at the first ARRIVAL: the ladder records each output\'s measured output → mic lag, the watch gives the earliest among the playing outputs', async () => {
+  const { createSimAdapter } = await import('../../../src/engine/io/sim.js');
+  const { simpleTopology } = await import('../../../src/engine/io/topology-guard.js');
+  const { resolveLadderWatch } = await import('../../../src/engine/ladder.js');
+  const { withLadder, confirmedPlan } = await import('./_ladder.js');
+  const a = createSimAdapter({ room: 'default', speed: 20 });
+  try {
+    await a.open(); a.governor.arm(a.deviceKey(), { topology: simpleTopology([{ out: 0, kind: 'main' }, { out: 1, kind: 'main' }]) });
+    const chans = [{ out: 0, role: 'L' }, { out: 1, role: 'R' }];
+    const ladder = await withLadder(a, chans);
+    const plan = confirmedPlan(ladder, { channels: chans });
+    const w = resolveLadderWatch(ladder, { signalType: 'multinoise', provenance: { kind: 'plan', plan } }, a);   // reads the plan only
+    assert.ok(Number.isFinite(w.arrivalS) && w.arrivalS > 0 && w.arrivalS < 1.5, `arrivalS ${w.arrivalS}`);
+    // a watchdog started at that arrival: room sound inside [t0, t0 + arrival) never trips (c)
+    const wd = new Watchdog(fs); wd.arm(0); wd.expect(-60); wd.setRelativeFrom(0.3 + w.arrivalS);
+    assert.equal(feed(wd, 0, 0.3 + w.arrivalS, -40), null);
+  } finally { await a.close(); }
+});
