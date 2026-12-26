@@ -137,7 +137,16 @@ export function startContinuous({ adapter, ladder, plan, durationS, record = nul
       rec.closed = true;
       const need = rec.windows.filter((w) => w.start < recEnd);
       for (const w of rec.windows.filter((x) => x.start >= recEnd)) { try { w.cap?.end?.(); } catch { /* ended */ } }
-      await Promise.all(need.map((w) => w.p));                         // the last window completes ≤ 2 s after the tail
+      // the last window completes ≤ 2 s (one window) after the tail; never wait forever (worker-ui's page run: finish()
+      // hung): past the bound, finish rejects with the windows that never arrived (a 'capture-gap', not a silent hang)
+      const boundMs = Math.max(0, (need[need.length - 1].start + W - adapter.nowFrame()) / fs * 1000) / (adapter.speed ?? 1) + 10000;
+      let timer;
+      const timedOut = await Promise.race([Promise.all(need.map((w) => w.p)).then(() => false), new Promise((r) => { timer = setTimeout(() => r(true), boundMs); })]);
+      clearTimeout(timer);
+      if (timedOut) {
+        const missing = need.filter((w) => !w.samples).map((w) => `${((w.start - r0) / fs).toFixed(1)} s`);
+        throw Object.assign(new Error(`the take's recording didn't complete: ${missing.length} capture window(s) never arrived (at ${missing.join(', ')} into the recording)`), { code: 'capture-gap' });
+      }
       if (rec.failed) throw rec.failed;
       if (need.some((w) => !w.samples)) throw Object.assign(new Error('the take\'s recording is incomplete'), { code: 'capture-gap' });
       const n = recEnd - r0, recording = new Float32Array(n);

@@ -6,7 +6,7 @@
 // kernel reads (E-27), exponential averaging with N_eff in independent periods (E-52).
 // Quality findings are data only (tailDb, warnings): nothing here stops, refuses or blocks anything (E-108).
 
-import { rfft, irfft } from '../dsp/fft.js';
+import { rfft, irfft, twiddles } from '../dsp/fft.js';
 import { lineFit } from '../dsp/stats.js';
 import { refinePeak } from '../dsp/peak.js';
 import { interpAt, kernelForRate, HALF_WIDTH } from '../dsp/resample.js';
@@ -22,6 +22,8 @@ export const CONT_LAG_MIN_RHO = 0.5;
 export const CONT_ARRIVAL_MIN_PEAK_DB = 15;        // E-19's validity criterion, per slot
 /** E-107 feed: the IR-derived fields (delay, tail, polarity) are recomputed every this many hops (≈ 0.2 s at a 1024 hop). */
 export const CONT_TIMING_EVERY = 10;
+/** The window ring (E-51 reads): cached samples are re-read once the model moved them by more than this. */
+export const CONT_RING_TOL_SAMPLES = 0.01;
 const FADE_S = 0.05;
 const INTERP_HW = 2 * HALF_WIDTH;
 const WARMUP_FRAMES = 10;
@@ -93,7 +95,7 @@ export class ContEstimator {
     if (averaging !== undefined && CONT_AVERAGING.includes(averaging)) { this.averaging = averaging; this.alpha = averaging === 'inf' ? 0 : 1 - Math.exp(-this.hop / (averaging * this.L)); }
   }
 
-  gap(from, to) { this.gapEnd = Math.max(this.gapEnd, to); this.warnings.add('capture-gap'); }
+  gap(from, to) { this.gapEnd = Math.max(this.gapEnd, to); this.warnings.add('capture-gap'); this.rsTo = null; }
 
   pos(tau) { return tau + this.model.a + this.model.b * tau; }
 
@@ -113,12 +115,34 @@ export class ContEstimator {
     }
   }
 
+  /**
+   * The L-sample window for stimulus samples [t, t + L), read at the drift-model positions (E-51/E-27). Performance (QE's
+   * soak: 22 ms per hop, 9.7 ms of it re-interpolating the whole window every hop): each stimulus sample is interpolated
+   * ONCE, with the model current when it is first needed, into a stimulus-time ring; consecutive windows overlap by L − hop.
+   * The model moves by far less than a sample over one window once tracked; its residual is the next lag measurement's.
+   * A slip (the step into a) or a gap restarts the ring.
+   */
   window(t) {
     const L = this.L, R = this.R, y = new Float64Array(L), { a, b } = this.model;
-    if (a === 0 && b === 0) { for (let i = 0; i < L; i++) y[i] = this.ring[(t + i) % R]; return y; }
-    const p0 = Math.floor(this.pos(t)) - INTERP_HW, p1 = Math.ceil(this.pos(t + L)) + INTERP_HW, lin = new Float64Array(p1 - p0 + 1);
-    for (let i = 0; i < lin.length; i++) lin[i] = this.ring[(((p0 + i) % R) + R) % R];
-    for (let i = 0; i < L; i++) y[i] = interpAt(lin, this.pos(t + i) - p0, this.kernel);
+    this.rs ??= new Float64Array(R);
+    // the cached samples were read with the model rsModel: once the current model places any sample of this window more
+    // than CONT_RING_TOL_SAMPLES elsewhere (the warm-up fit, a refit), the ring restarts — a window never mixes models by more
+    const m0 = this.rsModel, off = (tau) => (m0 ? Math.abs(a - m0.a + (b - m0.b) * tau) : Infinity);
+    if (this.rsTo === undefined || this.rsTo === null || t < this.rsFrom || this.rsTo < t || Math.max(off(t), off(t + L)) > CONT_RING_TOL_SAMPLES) {
+      this.rsFrom = t; this.rsTo = t; this.rsModel = { a, b };
+    }
+    const from = this.rsTo, to = t + L;
+    if (to > from) {
+      if (a === 0 && b === 0) for (let tau = from; tau < to; tau++) this.rs[tau % R] = this.ring[tau % R];
+      else {
+        const p0 = Math.floor(this.pos(from)) - INTERP_HW, p1 = Math.ceil(this.pos(to)) + INTERP_HW, lin = new Float64Array(p1 - p0 + 1);
+        for (let i = 0; i < lin.length; i++) lin[i] = this.ring[(((p0 + i) % R) + R) % R];
+        for (let tau = from; tau < to; tau++) this.rs[tau % R] = interpAt(lin, this.pos(tau) - p0, this.kernel);
+      }
+      this.rsTo = to;
+    }
+    if (this.rsTo - this.rsFrom > R - this.hop) this.rsFrom = this.rsTo - (R - this.hop);
+    for (let i = 0; i < L; i++) y[i] = this.rs[(t + i) % R];
     return y;
   }
 
@@ -127,10 +151,10 @@ export class ContEstimator {
 
   /** The combined H̃ of an L-sample window y that faces stimulus time t (the stored take reads its periods with it). */
   combinedOf(y, t) {
-    const L = this.L, Y = rfft(y, L), o = (((t - this.startFrame) % L) + L) % L;
+    const L = this.L, Y = rfft(y, L), o = (((t - this.startFrame) % L) + L) % L, h = L / 2, tw = (this.tw ??= twiddles(L));
     const Hr = new Float64Array(L / 2 + 1), Hi = new Float64Array(L / 2 + 1);
     for (let k = this.kLo; k <= this.kHi; k++) {
-      const ph = -2 * Math.PI * ((k * o) % L) / L, c = Math.cos(ph), sn = Math.sin(ph);
+      const m = (k * o) % L, c = m < h ? tw.cos[m] : -tw.cos[m - h], sn = m < h ? tw.sin[m] : -tw.sin[m - h];   // e^(−j2πko/L)
       const ar = Y.re[k] * this.Xinv.re[k] - Y.im[k] * this.Xinv.im[k], ai = Y.re[k] * this.Xinv.im[k] + Y.im[k] * this.Xinv.re[k];
       Hr[k] = ar * c - ai * sn; Hi[k] = ar * sn + ai * c;
     }
@@ -139,7 +163,7 @@ export class ContEstimator {
 
   /** E-102: arrivals per output from one combined response — the peak of |h̃| in [c·Δ, c·Δ + Δ) (lag range [0, Δ)). */
   locate(Hr, Hi) {
-    const L = this.L, D = this.delta, h = irfft(Hr.map((v, k) => v * this.W[k]), Hi.map((v, k) => v * this.W[k]), L);
+    const L = this.L, D = this.delta, h = this.tapered(Hr, Hi);
     const arr = this.outs.map((o) => {
       const a = o.slot * D, b = Math.min(L, a + D);
       let i0 = a, best = -1, ss = 0;
@@ -175,7 +199,7 @@ export class ContEstimator {
     const dev = before + r - (ref.a + ref.b * tc);
     if (this.lags.length >= 10 && Math.abs(dev) > CONT_SLIP_SAMPLES + 1e-9) {
       if (++this.slipCandidate >= 2) {                                  // E-104: the step goes into a; the windows straddling it are dropped
-        this.warnings.add('clock-slip-repaired'); this.slips.push(tc);
+        this.warnings.add('clock-slip-repaired'); this.slips.push(tc); this.rsTo = null;
         this.model = { a: before + r - ref.b * tc, b: ref.b };
         this.lags = []; this.slipCandidate = 0;
         this.resetAveraging(); this.nextT = t + this.L;
@@ -202,9 +226,15 @@ export class ContEstimator {
       sr += Cr[k]; si += Ci[k]; e1 += (Hr[k] ** 2 + Hi[k] ** 2) * this.wX[k]; e2 += (this.Hre[k] ** 2 + this.Him[k] ** 2) * this.wX[k];
     }
     this.lastRho = e1 > 0 && e2 > 0 ? Math.sqrt((sr * sr + si * si) / (e1 * e2)) : 0;
-    const r = irfft(Cr, Ci, L);
-    let m = 0, best = -Infinity;
-    for (let i = -64; i <= 64; i++) { const v = r[(i + L) % L]; if (v > best) { best = v; m = i; } }
+    // the integer part (a cross-correlation peak, one inverse FFT of L) only while the model isn't tracked yet, after a
+    // large residual, and every 16th hop as a check; otherwise the residual is sub-sample and the phase slope alone gives it
+    let m = 0;
+    this.lagHops = (this.lagHops ?? 0) + 1;
+    if (!this.warm || !(Math.abs(this.lastResidual ?? Infinity) < 0.3) || this.lagHops % 16 === 0) {
+      const r = irfft(Cr, Ci, L);
+      let best = -Infinity;
+      for (let i = -64; i <= 64; i++) { const v = r[(i + L) % L]; if (v > best) { best = v; m = i; } }
+    }
     let num = 0, den = 0;
     for (let k = this.kLo; k <= this.kLag; k++) {
       const ph = 2 * Math.PI * ((k * m) % L) / L, c = Math.cos(ph), sn = Math.sin(ph);
@@ -212,12 +242,20 @@ export class ContEstimator {
       const w = Math.hypot(re, im); if (!(w > 0)) continue;
       num += w * k * Math.atan2(im, re); den += w * k * k;
     }
-    return m + (den > 0 ? -(num / den) * L / (2 * Math.PI) : 0);
+    const res = m + (den > 0 ? -(num / den) * L / (2 * Math.PI) : 0);
+    this.lastResidual = res;
+    return res;
   }
 
   /** Per-output slot spectra H_c,n of a combined H̃ (E-102/E-103): taper, IFFT, rotate by D_shift, cut, DFT_Ns, ÷ g_c|HP_c|. */
+  tapered(Hr, Hi) {
+    const K = Hr.length, tr = (this.tR ??= new Float64Array(K)), ti = (this.tI ??= new Float64Array(K));
+    for (let k = 0; k < K; k++) { const w = this.W[k]; tr[k] = Hr[k] * w; ti[k] = Hi[k] * w; }
+    return irfft(tr, ti, this.L);
+  }
+
   slots(Hr, Hi) {
-    const L = this.L, D = this.delta, Ns = this.Ns, h = irfft(Hr.map((v, k) => v * this.W[k]), Hi.map((v, k) => v * this.W[k]), L);
+    const L = this.L, D = this.delta, Ns = this.Ns, h = this.tapered(Hr, Hi);
     return this.outs.map((o) => {
       const s = new Float64Array(Ns), a = o.slot * D + this.dShift;
       for (let i = 0; i < D; i++) s[i] = h[(((a + i) % L) + L) % L];
@@ -256,7 +294,7 @@ export class ContEstimator {
     return this.outs.map((o, i) => {
       const p = this.per[i], h = irfft(p.re, p.im, Ns);
       let i0 = 0, best = -1; for (let j = 0; j < D; j++) { const v = Math.abs(h[j]); if (v > best) { best = v; i0 = j; } }
-      const t = this.n ? refinePeak(p.re, p.im, o.k0, o.k1, Ns, i0, 24).t : null;
+      const t = this.n ? refinePeak(p.re, p.im, o.k0, o.k1, Ns, i0, 14).t : null;   // ±0.002 samples: plenty for a display
       let e = 0; for (let j = D - n50; j < D; j++) e += h[j] * h[j];
       const tailDb = this.n && best > 0 ? 10 * Math.log10(Math.max(e / n50, 1e-300) / (best * best)) : null;
       return { out: o.out, slot: o.slot, re: p.re, im: p.im, P: p.P, ir: h, peakIdx: i0, peakSamples: t, tailDb, validFromHz: o.validFromHz, k0: o.k0, k1: o.k1,
@@ -272,27 +310,46 @@ export class ContEstimator {
     const base = { layer: 'cont', status, hops: this.hops, frames: this.n, nEff: N, loops: Math.floor(N), periodS: this.L / fs, averaging: this.averaging, warnings: [...this.warnings], discarded: this.discarded,
                    driftPpm: this.lags.length >= 3 || this.warm ? this.model.b * 1e6 : null, lagSamples: this.model.a, fHz: Float32Array.from(f), dShift: this.dShift };
     if (this.n === 0) return { ...base, outputs: this.outs.map((o) => ({ out: o.out, magDb: null, phaseDeg: null, coherence: null, latestDb: null, delayMs: null, tailDb: null })) };
-    const pre = (x) => { const q = new Float64Array(x.length + 1); for (let i = 0; i < x.length; i++) q[i + 1] = q[i] + x[i]; return q; };
     // the slow parts (each output's IR: its peak refinement, delay, tail, polarity) are refreshed every
     // CONT_TIMING_EVERY hops (≈ 0.2 s at a 1024 hop); the spectra, γ², latestDb and Q10 are fresh on every hop
-    if (!this.resCache || this.n - this.resCache.n >= CONT_TIMING_EVERY || this.n < this.resCache.n) this.resCache = { n: this.n, res: this.results() };
+    if (!this.resCache || this.n - this.resCache.n >= CONT_TIMING_EVERY || this.n < this.resCache.n) {
+      const res = this.results();
+      // the bulk-delay rotation per bin (for the phase display) changes with the timing only: computed here, not per event
+      const rot = res.map((r, i) => {
+        const o = this.outs[i], bulk = (r.peakSamples ?? 0) / fs, c = new Float64Array(Ks), sn = new Float64Array(Ks);
+        for (let k = o.k0; k <= o.k1; k++) { const ph = 2 * Math.PI * k * dfs * bulk; c[k] = Math.cos(ph); sn[k] = Math.sin(ph); }
+        return { c, sn };
+      });
+      this.resCache = { n: this.n, res, rot };
+    }
     const res = this.resCache.res;
+    // the grid's bin windows per output (they depend on the smoothing only): computed once per smoothing setting
+    if (this.winCache?.smoothing !== this.smoothing) {
+      this.winCache = { smoothing: this.smoothing, per: this.outs.map((o) => Array.from(f, (fg) => {   // (f is typed: .map would coerce)
+        const oct = this.smoothing === 'live' ? liveSmoothingOct(fg) : this.smoothing;
+        const [k0, k1] = binWindow(fg, oct, dfs, Ks, 1, o.k0, o.k1);
+        return fg < o.validFromHz || k1 < k0 ? null : [k0, k1];
+      })) };
+    }
+    const buf = (this.readBuf ??= Array.from({ length: 5 }, () => new Float64Array(Ks + 1)));
     const outputs = this.outs.map((o, i) => {
-      const p = this.per[i], r = res[i], bulk = (r.peakSamples ?? 0) / fs;
-      const pw = new Float64Array(Ks), cr = new Float64Array(Ks), ci = new Float64Array(Ks), lw = new Float64Array(Ks);
+      const p = this.per[i], r = res[i], { c, sn } = this.resCache.rot[i], win = this.winCache.per[i];
+      const [sp, sP, sr, si, sl] = buf;
+      // prefix sums over the output's valid bins only (index k + 1 ↔ bins ≤ k), reusable buffers, no per-bin trig
+      sp[o.k0] = sP[o.k0] = sr[o.k0] = si[o.k0] = sl[o.k0] = 0;
       for (let k = o.k0; k <= o.k1; k++) {
-        pw[k] = p.re[k] ** 2 + p.im[k] ** 2;
-        const ph = 2 * Math.PI * k * dfs * bulk, c = Math.cos(ph), sn = Math.sin(ph);
-        cr[k] = p.re[k] * c - p.im[k] * sn; ci[k] = p.re[k] * sn + p.im[k] * c;
-        lw[k] = p.lre ? p.lre[k] ** 2 + p.lim[k] ** 2 : 0;
+        const re = p.re[k], im = p.im[k];
+        sp[k + 1] = sp[k] + re * re + im * im;
+        sP[k + 1] = sP[k] + p.P[k];
+        sr[k + 1] = sr[k] + re * c[k] - im * sn[k];
+        si[k + 1] = si[k] + re * sn[k] + im * c[k];
+        sl[k + 1] = sl[k] + (p.lre ? p.lre[k] * p.lre[k] + p.lim[k] * p.lim[k] : 0);
       }
-      const [sp, sP, sr, si, sl] = [pw, p.P, cr, ci, lw].map(pre);
       const magDb = new Float32Array(G), phaseDeg = new Float32Array(G), coherence = new Float32Array(G), latestDb = new Float32Array(G);
       for (let g = 0; g < G; g++) {
-        const oct = this.smoothing === 'live' ? liveSmoothingOct(f[g]) : this.smoothing;
-        const [k0, k1] = binWindow(f[g], oct, dfs, Ks, 1, o.k0, o.k1);
-        if (f[g] < o.validFromHz || k1 < k0) { magDb[g] = NaN; phaseDeg[g] = NaN; coherence[g] = NaN; latestDb[g] = NaN; continue; }
-        const m = k1 - k0 + 1, P2 = (sp[k1 + 1] - sp[k0]) / m, PP = (sP[k1 + 1] - sP[k0]) / m;
+        const w = win[g];
+        if (!w) { magDb[g] = NaN; phaseDeg[g] = NaN; coherence[g] = NaN; latestDb[g] = NaN; continue; }
+        const [k0, k1] = w, m = k1 - k0 + 1, P2 = (sp[k1 + 1] - sp[k0]) / m, PP = (sP[k1 + 1] - sP[k0]) / m;
         magDb[g] = 10 * Math.log10(Math.max(P2, 1e-30));
         latestDb[g] = 10 * Math.log10(Math.max((sl[k1 + 1] - sl[k0]) / m, 1e-30));
         phaseDeg[g] = Math.atan2((si[k1 + 1] - si[k0]) / m, (sr[k1 + 1] - sr[k0]) / m) * 180 / Math.PI;
@@ -302,8 +359,8 @@ export class ContEstimator {
       // E-37a Q10 per output from the loop-to-loop variation (ux-spec v1.201): N̄ = (P − |H̄|²)/N_eff over the useful band
       let q10Db = null;
       if (N >= 2) {
-        const H2 = new Float64Array(Ks), Nb = new Float64Array(Ks);
-        for (let k = o.k0; k <= o.k1; k++) { H2[k] = pw[k]; Nb[k] = Math.max(p.P[k] - pw[k], 0) / N; }
+        const H2 = (this.qH2 ??= new Float64Array(Ks)), Nb = (this.qNb ??= new Float64Array(Ks));
+        for (let k = o.k0; k <= o.k1; k++) { const pw = p.re[k] * p.re[k] + p.im[k] * p.im[k]; H2[k] = pw; Nb[k] = Math.max(p.P[k] - pw, 0) / N; }
         let band = USEFUL_BAND_BY_KIND[o.kind] ?? [20, 20000];
         band = [Math.max(band[0], o.validFromHz), band[1]];
         q10Db = bandQuality(H2, Nb, band, Ns, fs).q10Db;
