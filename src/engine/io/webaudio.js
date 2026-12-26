@@ -289,7 +289,8 @@ export function createWebAudioAdapter(opts = {}) {
             governor.disarm(`watchdog-${reason}`);                     // latched (AD EF-1/KS-1: the governor keeps the attestation for checks-stalled)
             if (s) s.token = Object.freeze({ session: s.deviceKey, after: reason });   // every ladder handle is now stale
             adapter.stopAll();
-            emit('error', { code: 'watchdog-tripped', reason, message: `acoustic watchdog tripped: ${reason} (E-14b)` });
+            const diag = Number.isFinite(data.measuredDbfs) ? { expectedDbfs: data.expectedDbfs ?? null, measuredDbfs: data.measuredDbfs, tripAtS: data.atS ?? null, relativeFromS: data.relativeFromS ?? null } : {};
+            emit('error', { code: 'watchdog-tripped', reason, message: `acoustic watchdog tripped: ${reason} (E-14b)`, ...diag });
           }
         };
         const offGov = governor.on((e) => {
@@ -365,6 +366,10 @@ export function createWebAudioAdapter(opts = {}) {
       gate.port.postMessage({ type: 'expect-peak', peak: program.expectedPeak });   // E90-1: this program's output-peak limit
       if (spec.mode === 'const') gate.port.postMessage({ type: 'expect', dbfs: spec.dbfs });   // watchdog rule (c) for this playback (after arm: arm resets)
       else gate.port.postMessage({ type: 'expect-env', spec });
+      // audit set (live 10:11:17): rule (c) judges only from this programme's first sample + the output latency on — before it
+      // einmessen is silent (arm resets it, so it is always THIS programme's start, never a previous one's)
+      gate.port.postMessage({ type: 'relative-from', atS: t0 + (Number.isFinite(ctx.outputLatency) ? ctx.outputLatency : 0) });
+      s.lastProbe = null;                                              // telemetry: never report the previous programme's expectation
       // E-70e EE-1: a LADDER program (engine-issued step handle) starts with rule (c) suspended; the ladder re-enables it
       if (ladderStepInfo(ladder)) gate.port.postMessage({ type: 'relative', suspended: true });
       gate.port.postMessage({ type: 'tighten', db: governor.micTighteningDb ?? 0 });   // E-93 MP-2: the session's (a)/(b) tightening

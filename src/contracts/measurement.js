@@ -73,27 +73,26 @@ import { Checker, isIsoDate } from './validate.js';
 
 /** Stable codes (errors make a run invalid/aborted; warnings don't). Text for tooltips lives in the UI (tips.js). */
 export const MEASUREMENT_ERRORS = Object.freeze({
-  'input-clipping': 'E-18: input sample ≥ 0.99 FS',
   'clock-discontinuity': 'E-26/E-26b: clock slip / dropout, or lag step between identical segments (mic moved); no repair',
   'capture-gap': 'E-17: gap or overlap in the capture stream (run aborted)',
   'capture-late': 'E-17 (D1): the capture start had passed when the audio thread received it (start too close to now; run aborted)',
   'no-signal': 'E-19 v1.27: No test signal found at the microphone: check the output routing, the mic and the input selection.',
   'latency-exceeds-postroll': 'E-21c: last analysed window ends after the recording (− 50 ms margin)',
-  'arrival-spread': 'E-21: channel arrivals differ by more than 0.5 s',
   'arrival-before-window': 'E-20: analysis window would start before the recording',
-  'no-valid-drift-channel': 'E-25 v1.28: Too much noise to determine the clock drift between output and mic. Raise the level or reduce the noise.',
-  'drift-not-determinable': 'E-23: B = 1 and the channels disagree by > 0.5 ppm; measure with B ≥ 2',
+  // audit set (owner: a warning never blocks, 2026-12-26): no longer produced (now the warning 'drift-uncertain'); kept so stored takes stay valid
+  'no-valid-drift-channel': 'E-25 v1.28 (no longer produced): too much noise to determine the clock drift',
+  'drift-not-determinable': 'E-23 (no longer produced): B = 1 and the channels disagree by > 0.5 ppm',
   'recording-too-short': 'recording shorter than the plan',
   'raw-input-not-confirmed': 'E-16: EC/NS/AGC not reported off',
   'aborted': 'E-14: stopped (STOP/Esc, hidden tab, device loss, gate trip, …); never analysed',
   'gate-tripped': 'output gate muted during the run (heartbeat lost)',
   'watchdog-tripped': 'E-14b: acoustic watchdog muted the output (mic peak ≥ −6 dBFS, RMS > −25 dBFS or > expected + 10 dB, mic lost/silent)',
   'internal': 'unexpected engine error',
-  // E-94 v1.94/v1.95 (AE; AD §91)
-  'position-much-louder': 'E-94: a channel\'s coherent level at the mic was > +10 dB above the level check\'s prediction (during the ramp: + e(Z)); stopped like a watchdog trip (chain or mic position changed)',
-  'position-watch-failed': 'E-94 (AD §106 WS-A): the coherent position check failed while the run was playing; stopped (fail closed)',
+  // E-94 v1.94/v1.95 (AE; AD §91) — audit set: the position watch never stops a run; no longer produced, kept for stored takes
+  'position-much-louder': 'E-94 (no longer produced): a channel\'s coherent level at the mic was > +10 dB above the level check\'s prediction; the run was stopped',
+  'position-watch-failed': 'E-94 (no longer produced): the coherent position check failed while the run was playing; the run was stopped',
   'checks-stalled': 'E-70e v1.114 (BUG-102): no completed level/position check within 2 check intervals (≈ 1 s) while the programme expected checks; latched stop, no resume (repeat the step)',
-  'chain-changed-since-ladder': 'E-94 v1.94: the run\'s coherent level (the ladder\'s matched filter, presence band) is more than T above the level check\'s prediction (T = 3 dB + e(Z) at the level-check spot, 10 dB elsewhere): the chain got louder since the level check',
+  'chain-changed-since-ladder': 'E-94 v1.94 (no longer produced: now the warning chain-louder-than-ladder; kept for stored takes): the chain got louder since the level check',
 });
 
 export const MEASUREMENT_WARNINGS = Object.freeze({
@@ -113,12 +112,18 @@ export const MEASUREMENT_WARNINGS = Object.freeze({
   'position-louder': 'E-94: this position is > 6 dB louder for a channel than where the level check ran (fine; re-run the level check if you moved much closer)',
   'position-quieter': 'E-94: this position is > 10 dB quieter for a channel than where the level check ran (lower margin; more blocks help)',
   'position-unverified': 'E-94: the position check could not judge a channel (test signal too weak at the mic)',
-  'position-check-missing': 'E-94 (AD §106 WS-A): the position check could not be completed for this take (the take is unverified)',
+  'position-check-missing': 'E-94: the position check could not be completed for this take (a note; the take stays verified)',
+  // audit set (owner, 2026-12-26: a warning never blocks): former errors, now notes on a valid take
+  'input-clipping': 'E-18: an input sample reached ≥ 0.99 FS; the take is kept and flagged as clipped (analysis.peakDbfs, capture.peakDbfs)',
+  'arrival-spread': 'E-21: channel arrivals differ by more than 0.5 s (analysed; check the routing and the latency)',
+  'drift-uncertain': 'E-23/E-25: the clock drift could not be determined reliably (too noisy, or B = 1 with disagreeing channels); the best estimate is used',
+  'chain-louder-than-ladder': 'E-94 v1.94: the run\'s coherent level is more than T above the level check\'s prediction for an output (analysis.chainCheck[out]); the chain may have got louder since the level check',
   'chain-quieter-than-ladder': 'E-94 v1.94: the run\'s coherent level is more than T below the level check\'s prediction (the chain got quieter, or the mic moved away)',
 });
 
 /** E-26c reasons for analysis.verification 'unverified'. */
-// 'slip-detection-unreliable:*' is no longer produced (hotfix-slip, 2026-12-26: a warning note only); kept so stored takes stay valid
+// 'slip-detection-unreliable:*' (hotfix-slip) and 'position-check-missing' (audit set) are no longer produced (notes only);
+// kept so stored takes stay valid
 export const VERIFICATION_REASONS = Object.freeze(['slip-detection-unreliable:E-26', 'slip-detection-unreliable:E-26b', 'single-block', 'position-check-missing']);
 
 export const MEASUREMENT_CODES = Object.freeze({ ...MEASUREMENT_ERRORS, ...MEASUREMENT_WARNINGS });

@@ -28,6 +28,7 @@ export class Watchdog {
   }
   reset() {
     this.activeUntilS = Infinity;                                        // hotfix 3: judged only while a program plays (+ tail)
+    this.relativeFromS = -Infinity;                                      // audit set: rule (c) only once the programme's sound can be out
     this.armed = false; this.expectedDbfs = null; this.env = null; this.holdC = null; this.relSuspended = false; this.head = 0; this.count = 0; this.winS = 0; this.winN = 0;
     this.ring.fill(0); this.ringN.fill(0);
     this.lastQuantumS = -Infinity; this.zeroSinceS = null; this.tripped = null;
@@ -67,6 +68,12 @@ export class Watchdog {
    * it, nothing shortens it). After it, room noise in the idle mic (or while the ladder waits between programs) never
    * trips: the window RMS is still computed (telemetry). Until the first call: judged (Infinity, fail-safe).
    */
+  /**
+   * Audit set (live 2026-12-26, 10:11:17: rule (c) stopped a live TF 151 ms before its first sample, on room sound): rule
+   * (c) — "louder than this programme's expectation" — is judged only from audio time atS on (the programme's start plus
+   * the output latency); before it einmessen plays nothing, so room sound can't be its fault. Rules (a), (b), (d) always.
+   */
+  setRelativeFrom(atS) { if (Number.isFinite(atS)) this.relativeFromS = atS; }
   setActiveUntil(atS) {
     if (!Number.isFinite(atS)) return;
     this.activeUntilS = Number.isFinite(this.activeUntilS) ? Math.max(this.activeUntilS, atS) : atS;
@@ -139,7 +146,7 @@ export class Watchdog {
     const rms = this.rms300Dbfs();
     if (rms > this.rmsAbsDbfs()) return (this.tripped = 'mic-rms-abs');   // (b)_eff (MP-2 tightening, BS-1 floor)
     const exp = this.expectedAt(nowS, sumSq, n);                       // (hold-mode accumulation continues while suspended)
-    if (exp !== null && !this.relSuspended && rms > exp + WATCHDOG_EXPECTED_MARGIN_DB) return (this.tripped = 'mic-rms-expected');
+    if (exp !== null && !this.relSuspended && nowS >= this.relativeFromS && rms > exp + WATCHDOG_EXPECTED_MARGIN_DB) return (this.tripped = 'mic-rms-expected');
     return this.poll(nowS);
   }
   /** Time-based rules (d), also called when no quantum arrives. */
