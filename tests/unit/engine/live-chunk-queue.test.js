@@ -28,11 +28,12 @@ test('a display backlog beyond the bound drops the OLDEST chunks and counts them
   const el = loop(), core = new LiveCore({ fs, emit: () => {} });
   let dropped = 0;
   const q = new ChunkQueue({ fs, process: (c) => core.push(c.frame, c.data), schedule: el.post, onDrop: (n) => { dropped += n; } });
-  for (let k = 0; k < 100; k++) q.push(chunk(k));                         // ≈ 8.5 s queued without a pump (the worker is behind)
+  q.push(chunk(0)); el.run();                                             // the core has seen frame 0
+  for (let k = 1; k < 100; k++) q.push(chunk(k));                         // ≈ 8.4 s queued without a pump (the worker is behind)
   assert.ok(q.frames <= LIVE_BACKLOG_MAX_S * fs + N, `bounded: ${q.frames}`);
   assert.ok(dropped > 0 && dropped === q.droppedFrames, `counted: ${dropped}`);
   el.run();
-  assert.ok(core.dropped >= 0, 'the core saw a frame gap (counted as dropped, never filled)');
+  assert.equal(core.dropped, dropped, 'the core counts the same gap as dropped frames (never filled)');
   assert.equal(q.q.length, 0);
 });
 
