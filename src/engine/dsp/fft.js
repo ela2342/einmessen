@@ -23,6 +23,43 @@ function plan(n) {
   return p;
 }
 
+/**
+ * BUG-095: copies of the size-n plan tables (built here if needed), so a plan can be built in the engine worker and
+ * handed to another thread (the copies are transferred; this thread's own plan stays intact).
+ */
+export function fftPlanTables(n) {
+  const p = plan(n);
+  return { n, rev: p.rev.slice(), cos: p.cos.slice(), sin: p.sin.slice() };
+}
+
+/** BUG-095: whether this thread already has the size-n plan. */
+export function hasFftPlan(n) { return plans.has(n); }
+
+/**
+ * BUG-095: install plan tables from fftPlanTables(n) built in another thread. Never replaces a cached plan. Checks the
+ * shape and a spread of entries against this thread's own formulas (bit reversal, Math.cos/Math.sin); on any mismatch
+ * nothing is installed and the plan is built here on first use. → true when the tables were installed.
+ */
+export function primeFftPlan(t) {
+  const n = t?.n;
+  if (!(n >= 2) || (n & (n - 1)) || plans.has(n)) return false;
+  const half = n >> 1, bits = Math.round(Math.log2(n));
+  if (!(t.rev instanceof Uint32Array) || t.rev.length !== n) return false;
+  if (!(t.cos instanceof Float64Array) || t.cos.length !== half || !(t.sin instanceof Float64Array) || t.sin.length !== half) return false;
+  const stride = Math.max(1, Math.floor(half / 256));
+  for (let k = 0; k < half; k += stride) {
+    const a = -2 * Math.PI * k / n;
+    if (t.cos[k] !== Math.cos(a) || t.sin[k] !== Math.sin(a)) return false;
+  }
+  for (let i = 0; i < n; i += stride) {
+    let r = 0;
+    for (let b = 0, v = i; b < bits; b++, v >>= 1) r = (r << 1) | (v & 1);
+    if (t.rev[i] !== r) return false;
+  }
+  plans.set(n, { n, rev: t.rev, cos: t.cos, sin: t.sin });
+  return true;
+}
+
 /** In-place complex FFT. Forward: X_k = Σ x_n e^(−j2πkn/N). Inverse (inverse=true) includes the 1/N scale. */
 export function fft(re, im, inverse = false) {
   const n = re.length;

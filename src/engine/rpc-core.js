@@ -5,7 +5,7 @@ import { analyse, AnalysisError } from './analysis.js';
 import { toMeasurement } from './result.js';
 import { CaptureAssembler } from './io/capture-assembler.js';
 import { InterimAnalyser } from './interim.js';
-import { runLadderDsp, warmLadderDsp, ladderPinkUnits } from './ladder-dsp.js';
+import { runLadderDsp, warmLadderDsp, ladderPinkUnits, fftPlans } from './ladder-dsp.js';
 
 /** Collect the ArrayBuffers of all typed arrays in a value (for postMessage transfer lists), deduplicated. */
 export function transferablesOf(value, out = new Set()) {
@@ -39,6 +39,8 @@ export function createEngineCore() {
     warm(_id, { fs }) { return warmLadderDsp(fs); },
     /** BUG-095: the ladder's periodic pink units (pure, deterministic), so the main thread doesn't build them during a ramp. */
     pinkUnits(_id, { params }) { return ladderPinkUnits(params); },
+    /** BUG-095: FFT plan tables built here and handed to the main thread (fft.js primeFftPlan), so it builds none at the ladder start. */
+    fftPlans(_id, { sizes }) { return fftPlans(sizes); },
     /** args: { recording: Float32Array, plan, meta } → Measurement without ids (status 'ok' | 'invalid'). */
     async analyse(id, { recording, plan, meta = {}, testHooks }, progress) {
       const signal = { aborted: false };

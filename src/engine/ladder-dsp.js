@@ -1,7 +1,7 @@
 // BUG-095 (worker-live's 4× profile: the heartbeat gaps ≥ 200 ms were the ladder's own DSP on the main thread — the
 // ambient stats, every check's presence correlation and the trip's short windows): the ladder's spectral work, pure, so it
 // runs in the engine worker (rpc op 'ladderDsp') and, for tests and the inline client, anywhere. Node and browser.
-import { rfft } from './dsp/fft.js';
+import { rfft, fftPlanTables } from './dsp/fft.js';
 import { bandPresence, PRESENCE_MAX_LAG_S, PRESENCE_WINDOW_S } from './presence.js';
 import { periodicPinkUnit } from './stimulus.js';
 
@@ -50,6 +50,9 @@ export function warmLadderDsp(fs, windowsS = [PRESENCE_WINDOW_S, 4]) {
   }
   return windowsS;
 }
+
+/** BUG-095: the FFT plan tables of the given sizes (fft.js fftPlanTables), built here for the main thread's governor. */
+export function fftPlans(sizes) { return sizes.map((n) => fftPlanTables(n)); }
 
 /**
  * BUG-095: the ladder's per-channel periodic pink units (E-03), computed in the engine worker before the ladder plays, so

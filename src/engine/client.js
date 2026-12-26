@@ -64,6 +64,8 @@ export function createEngineClient({ mode = 'worker' } = {}) {
     warm(fs, opts = {}) { return call('warm', { fs }, [], opts).promise; },
     /** BUG-095: the ladder's periodic pink units, built in the engine worker. */
     pinkUnits(params, opts = {}) { return call('pinkUnits', { params }, [], opts).promise; },
+    /** BUG-095: FFT plan tables of the given sizes, built in the engine worker (copies; install with fft.js primeFftPlan). */
+    fftPlans(sizes, opts = {}) { return call('fftPlans', { sizes }, [], opts).promise; },
     terminate() {
       worker?.terminate();
       for (const [, p] of pending) p.reject(Object.assign(new Error('engine terminated'), { code: 'aborted' }));
