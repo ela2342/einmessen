@@ -276,15 +276,9 @@ test('live-run texts: capture-gap has its own cause/action; the watchdog shows t
 test('E-70c ladder texts (ux-spec v1.47 §5.6): stop codes carry their numbers; chips; warnings; reference reset (EC-3)', async () => {
   const L = await import('../../../src/ui/services/ladder.js');
   const nameOf = (o) => ({ 0: 'Main L', 1: 'Main R', 2: 'Sub' }[o]);
-  // ux-spec v1.146: chain-too-quiet by the engine's confirmGate; the margin only in the value line
-  const tq = (gate, m = 6.4) => L.ladderAbortText({ code: 'chain-too-quiet', channel: 2, levelDbfs: -35, channels: { 2: { verdict: 'chain-too-quiet', marginDb: m, confirmed: false, confirmGate: gate } } }, nameOf, { capDbfs: -35 });
-  const q = tq('the test signal is too weak at the mic (Z 12.0 dB < 25.0)');
-  assert.equal(q.text, "✕ Not confirmed: einmessen couldn't clearly detect Sub's test signal even at its top level (−35.0 dBFS). Allow a higher level (Highest digital level, up to −35 dBFS), or try again in a quieter moment. More amplifier gain or a closer mic would also help.");
-  assert.equal(q.value, '6 dB relative to the room noise in its band');
-  assert.match(tq('the level rise could not be checked even once').text, /^✕ Not confirmed: Sub's signal stayed too weak to check that it rises properly/);
-  assert.equal(tq('x', -3.2).value, '−3 dB relative to the room noise in its band');
-  assert.doesNotMatch(q.text, /at least 10 dB|blocks/);
-  assert.match(L.ladderAbortText({ code: 'chain-too-quiet', channel: 2, channels: {} }, nameOf).text, /up to the cap dBFS|up to the cap/);
+  // engine audit set: 'chain-too-quiet' is no stop any more; a weak check is the 'low-confidence' note (ux-spec v1.192)
+  assert.equal(L.LADDER_VERDICT_SHORT['chain-too-quiet'], undefined);
+  assert.deepEqual(L.ladderVerdictText({ verdict: 'ok', confirmed: true, lowConfidence: 'detect', marginDb: 3 }), { ok: true, text: '✓ confirmed · low confidence' });
   assert.match(L.ladderAbortText({ code: 'ladder-no-signal', channel: 1, levelDbfs: -40 }, nameOf).text, /no sound from Main R reached the mic at −40 dBFS/);
   assert.deepEqual(L.ladderVerdictText({ verdict: 'ok', marginDb: 18.44, confirmed: true }), { ok: true, text: '✓ confirmed · 18 dB above room noise' });
   assert.equal(L.ladderVerdictText({ verdict: 'ok', marginDb: 18.44, confirmed: true, confirmedDbfs: -28 }).text, '✓ confirmed at −28 dBFS · 18 dB above room noise');
@@ -296,7 +290,6 @@ test('E-70c ladder texts (ux-spec v1.47 §5.6): stop codes carry their numbers; 
   assert.equal(notes[2].text, "! Sub's test signal is clearly detected, but 5 dB below the room noise in its band. The measurement will be noisy: use 10 blocks.");
   assert.match(L.ladderDriverNotes('late-presence', [2], { 2: { presenceAtDb: -42.3 } }, nameOf)[0].text, /only became detectable at −42\.3 dBFS, because the room is louder than Sub/);
   assert.equal(L.levelAboveConfirmedText({ levelDbfs: -25, driver: 'Sub', confirmedDbfs: -28, marginDb: 31.6 }), '✕ Not started: −25 dBFS is above what the level ladder confirmed for Sub (−28 dBFS), which already gives 32 dB above the room noise. Lower the level to −28 dBFS. If a region of the result is still noisy (often the deep bass), use more blocks instead of more level.');
-  assert.deepEqual(L.ladderVerdictText({ verdict: 'chain-too-quiet', marginDb: 6.1, confirmed: false }), { ok: false, text: '✕ too quiet' });
   assert.equal(L.ladderVerdictText(undefined), null);
   assert.match(L.ladderWarningText('silent-at-start', 'Sub'), /^ⓘ Sub isn't audible yet at the start level \(−50 dBFS\)/);
   assert.match(L.ladderWarningText('silent-at-start', ['Main L', 'Main R', 'Sub']), /^ⓘ Main L, Main R and Sub aren't audible yet/);

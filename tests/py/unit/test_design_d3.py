@@ -146,15 +146,18 @@ class D3OnEA(unittest.TestCase):
         self.assertFalse(any("trim-large" in w for w in r["warnings"]))
 
     def test_cut_only_trim_thresholds(self):
-        """F-42: trim < −0.5 dB → warning cut-only-trim-large; < −3 dB → error, export blocked."""
+        """F-42: trim < −0.5 dB → warning cut-only-trim-large; < −3 dB → warning cut-only-trim-excessive, export still
+        allowed (AE audit #36: cutOnlyPass is the gain check only; the trimmed filters are cut-only)."""
         need()
         r = self._boosted(1.5)
         self.assertTrue(r["checks"]["cutOnlyPass"])
         self.assertTrue(any(w.startswith("cut-only-trim-large") for w in r["warnings"]))
         r = self._boosted(4.0)
         self.assertLess(r["checks"]["cutOnlyTrimDb"], -3.0)
-        self.assertFalse(r["checks"]["cutOnlyPass"])
-        self.assertTrue(any(w.startswith("cut-only-trim-excessive") for w in r["warnings"]))
+        self.assertTrue(r["checks"]["cutOnlyPass"])
+        self.assertTrue(all(v <= 0.0 for v in r["checks"]["maxGainDb"].values()))
+        self.assertTrue(any(w.startswith("cut-only-trim-excessive: -") for w in r["warnings"]))
+        self.assertFalse(any(w.startswith("cut-only-violated") for w in r["warnings"]))
 
     def test_gain_check_is_padded_full_band(self):
         need()
@@ -169,8 +172,13 @@ class D3OnEA(unittest.TestCase):
         for cl in ({"MLP": 1, "P5": 1}, {"P2": 1, "P5": 1, "P6": 1}):
             p = c.params_for("EA")
             p["weighting"]["bass"].update(enabled=True, positions=cl)
-            with self.assertRaisesRegex(ValueError, "F-11"):
-                ed.design(list(c.measurements("new")), p, c.cal())
+            r = ed.design(list(c.measurements("new")), p, c.cal())         # AE audit #33: unweighted + warning
+            self.assertTrue(any(w.startswith("bass-weighting-skipped: The bass weighting needs at least 3 positions")
+                                for w in r["warnings"]), cl)
+            q = c.params_for("EA"); q["weighting"]["bass"]["enabled"] = False
+            ref = ed.design(list(c.measurements("new")), q, c.cal())        # = the design without bass weighting
+            for a, b in zip(r["filters"], ref["filters"]):
+                np.testing.assert_array_equal(a["taps"], b["taps"])
 
 
 class Truncation(unittest.TestCase):
