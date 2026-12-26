@@ -776,7 +776,7 @@ export class SafetyGovernor {
     this.#att.sequence = null;
     this.#emit({ type: 'chain-attestation-cleared', kind: 'sequence', reason });
   }
-  /** Public: the ladder ('ladder-failed', 'gain-changed') and the adapters end a sequence explicitly. */
+  /** Public: the ladder ('ladder-failed') and the adapters end a sequence explicitly. */
   endSequenceAttestation(reason = 'ended') { this.#clearSequence(reason); }
   /** Consume an attestation for a start above the level (in check()); → { source, at, snapshotSha? } or fail. */
   #takeAttestation(fail, maxLevel, op, outs = null, kind = null) {

@@ -100,4 +100,3 @@ export function bandPresence(y, a, refAt, fs, bands, { maxLagS = PRESENCE_MAX_LA
   }
   return out;
 }
-

@@ -105,4 +105,3 @@ test("D-065 kind hint: a black-box 'sub' channel keeps way 'sub' (the ladder's s
     assert.equal(lad.channels[2].hfCheck, undefined, 'no HF-only check on a sub channel');
   } finally { await a.close(); }
 });
-
