@@ -70,7 +70,7 @@ export class ContEstimator {
     this.model = { a: 0, b: 0 }; this.kernel = kernelForRate(fs);
     this.dShift = null; this.arrivals = null;
     this.fGrid = logGrid(20, 20000, 48).filter((f) => f < fs / 2);
-    this.warnings = new Set(); this.discarded = 0; this.hops = 0; this.lagLog = [];
+    this.warnings = new Set(); this.discarded = 0; this.hops = 0; this.lagLog = []; this.slips = [];
     this.maxTailS = maxTailS;
     this.resetAverage();
   }
@@ -121,8 +121,11 @@ export class ContEstimator {
   }
 
   /** The combined H̃ of the window starting at stimulus time t (phase o = t − startFrame mod L, E-103). */
-  combined(t) {
-    const L = this.L, Y = rfft(this.window(t), L), o = (((t - this.startFrame) % L) + L) % L;
+  combined(t) { return this.combinedOf(this.window(t), t); }
+
+  /** The combined H̃ of an L-sample window y that faces stimulus time t (the stored take reads its periods with it). */
+  combinedOf(y, t) {
+    const L = this.L, Y = rfft(y, L), o = (((t - this.startFrame) % L) + L) % L;
     const Hr = new Float64Array(L / 2 + 1), Hi = new Float64Array(L / 2 + 1);
     for (let k = this.kLo; k <= this.kHi; k++) {
       const ph = -2 * Math.PI * ((k * o) % L) / L, c = Math.cos(ph), sn = Math.sin(ph);
@@ -169,7 +172,7 @@ export class ContEstimator {
     const dev = before + r - (ref.a + ref.b * tc);
     if (this.lags.length >= 10 && Math.abs(dev) > CONT_SLIP_SAMPLES + 1e-9) {
       if (++this.slipCandidate >= 2) {                                  // E-104: the step goes into a; the windows straddling it are dropped
-        this.warnings.add('clock-slip-repaired');
+        this.warnings.add('clock-slip-repaired'); this.slips.push(tc);
         this.model = { a: before + r - ref.b * tc, b: ref.b };
         this.lags = []; this.slipCandidate = 0;
         this.resetAveraging(); this.nextT = t + this.L;

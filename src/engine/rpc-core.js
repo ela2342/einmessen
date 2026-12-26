@@ -1,7 +1,10 @@
 // Engine RPC handlers, shared by the module worker (worker.js) and the inline client (Node, tests). Pure: no Worker,
 // DOM or WebAudio. Protocol (architecture §3.4): { id, op, args } → { id, ok, result | error }, plus { id, progress }.
 
-import { analyse, AnalysisError } from './analysis.js';
+import { analyse as analyseHadamard, AnalysisError } from './analysis.js';
+import { analyseCont } from './cont/take.js';
+// §3.3a: the plan's method picks the analysis (absent ⇒ 'hadamard'); both return the same internal result shape
+const analyse = (rec, plan, opts) => (plan?.method === 'cont' ? analyseCont(rec, plan, opts) : analyseHadamard(rec, plan, opts));
 import { toMeasurement } from './result.js';
 import { CaptureAssembler } from './io/capture-assembler.js';
 import { InterimAnalyser, stimulusSpectrum } from './interim.js';
