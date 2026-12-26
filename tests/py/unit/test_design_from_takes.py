@@ -125,7 +125,7 @@ class FromTakes(unittest.TestCase):
                                      sorted(rt["input"] for rt in self.topo["routes"] if rt["driver"] == d))
                 for w in r["warnings"]:                                                                    # 7
                     self.assertIsNone(BAD.search(w), w)
-                    self.assertFalse(w.startswith(("alignment-band-empty", "cut-only-trim-excessive")), w)
+                    self.assertFalse(w.startswith(("alignment-band-empty", "alignment-skipped", "cut-only-trim-excessive")), w)
                 self.assertFalse(any(w.startswith(("design-uses-unverified-take", "unverified-takes-excluded"))
                                      for w in r["warnings"]), preset)
                 n = len(r["positions"])                                                                    # 8
