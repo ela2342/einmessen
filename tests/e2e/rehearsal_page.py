@@ -327,12 +327,15 @@ def ended_by_alert(al):
 
 def finish_continuous(page, pos_index):
     """A continuous take runs until Finish take: wait until the status shows CONT_LOOPS loops, then press Finish take."""
-    t0 = time.time(); loops = 0
-    while time.time() - t0 < 600:
+    t0 = time.time(); loops = 0; limit = 600.0                             # outer cap; tightened once the loop length is known
+    while time.time() - t0 < limit:
         st = page.locator("[data-testid=cont-status]")
         txt = st.first.inner_text() if st.count() else ""
         m = re.search(r"(\d+)\s+loops?", txt)
         loops = int(m.group(1)) if m else 0
+        ls = re.search(r"changes show within\s+([\d.]+)\s*s", txt)          # the loop length (AD: bound the wait by the take)
+        if ls:
+            limit = min(600.0, CONT_LOOPS * float(ls.group(1)) * 3 + 60)
         if loops >= CONT_LOOPS:
             break
         al = " ".join(page.evaluate("() => [...document.querySelectorAll('[role=alert]')].map((e) => e.innerText)"))
