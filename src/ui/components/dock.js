@@ -10,6 +10,7 @@ import { PlotStack } from '../plot/stack.js';
 import { FREQ_PRESETS, liveWindow, diffYRange } from '../plot/data.js';
 import { num, hhmm, int, ms as fmtMs, freqRange } from '../format.js';
 import { subscribeLive, limitedBands, splLabels, engineWeighting, Z_BAND_TEXT } from '../services/live.js';
+import { pinkShape, cachedPinkShape, shiftSpectrum, PINK_REF_DBFS } from '../services/pink-line.js';
 import { genTip } from '../tips-gen.js';
 import { splReading, splWarningLines, splWarningTip, dinLimitLines, calNotes, SPL_WARNINGS_AS_NOTES } from '../state/spl.js';
 import { honouredCal } from '../state/splverify.js';
@@ -417,11 +418,24 @@ export function Dock() {
   });
   const [eng, setEng] = useState(null);
   useEffect(() => { engine().then(setEng).catch(() => {}); }, []);
+  // BUG-095: the shape is computed once per output/HP off the render path (idle callback), each level only shifts it
+  const shapeKey = pinkKey ? (([o, , hp]) => `${o}|${hp}`)(pinkKey.split('|')) : null;
+  const [shape, setShape] = useState(null);   // { key, spec }
+  useEffect(() => {
+    if (!shapeKey || !eng || !eng.programSpectrum || !eng.pinkProgram) return undefined;
+    const [o, hp] = shapeKey.split('|'), out = Number(o), hpHz = hp ? Number(hp) : null;
+    const have = cachedPinkShape(eng, out, hpHz);
+    if (have) { setShape({ key: shapeKey, spec: have }); return undefined; }
+    let on = true;
+    const run = () => { if (!on) return; try { setShape({ key: shapeKey, spec: pinkShape(eng, out, hpHz) }); } catch { setShape(null); } };
+    const ric = globalThis.requestIdleCallback;
+    const id = ric ? ric(run, { timeout: 1000 }) : setTimeout(run, 0);
+    return () => { on = false; if (ric) globalThis.cancelIdleCallback(id); else clearTimeout(id); };
+  }, [shapeKey, eng]);
   const pinkStimulus = useMemo(() => {
-    if (!pinkKey || !eng || !eng.programSpectrum || !eng.pinkProgram) return null;
-    const [out, lvl, hp] = pinkKey.split('|');
-    try { return eng.programSpectrum(eng.pinkProgram({ out: Number(out), levelDbfsRms: Number(lvl), durationS: 2, stimulusHpHz: hp ? Number(hp) : null })); } catch { return null; }
-  }, [pinkKey, eng]);
+    if (!pinkKey || !shape || shape.key !== shapeKey) return null;
+    return shiftSpectrum(shape.spec, Number(pinkKey.split('|')[1]) - PINK_REF_DBFS);
+  }, [pinkKey, shape, shapeKey]);
   const stimulus = runStimulus || pinkStimulus;
   // UX R4: the pre-roll ambient of the current run as a dashed grey reference (first block event)
   const runAmbient = useStore((s) => (s.measure.phase === 'playing' || s.measure.phase === 'analysing' ? s.measure.monitor?.ambient : null));
