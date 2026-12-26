@@ -37,7 +37,7 @@ const liveSmoothingOct = (f) => (f < 300 ? 1 / 24 : f < 2000 ? 1 / 12 : 1 / 6);
  *   read() → the E-107 feed (per output). results() → the per-output averages (for tests and the stored take).
  */
 export class ContEstimator {
-  constructor({ plan, startFrame, latencyFrames = 0, averaging = CONT_DEFAULT_AVERAGING, smoothing = 'live', endFrame = Infinity, maxTailS = null }) {
+  constructor({ plan, startFrame, latencyFrames = 0, averaging = CONT_DEFAULT_AVERAGING, smoothing = 'live', endFrame = Infinity, maxTailS = null, hop = null, lagOnly = false }) {
     if (plan?.kind !== 'cont') throw Object.assign(new Error('cont estimator: a continuous plan is required'), { code: 'cont-plan' });
     if (!Number.isInteger(startFrame)) throw Object.assign(new Error('cont estimator: startFrame (integer) required'), { code: 'cont-plan' });
     if (!CONT_AVERAGING.includes(averaging)) throw Object.assign(new Error(`cont estimator: averaging one of ${CONT_AVERAGING.join('/')}`), { code: 'cont-plan' });
@@ -64,7 +64,8 @@ export class ContEstimator {
       for (let k = k0; k <= k1; k++) { const m = g * (hp != null ? lr4HpMag(k * dfs, hp) : 1); inv[k] = m > 0 ? 1 / m : 0; }
       return { out: c.out, slot: c.slot, kind: c.kind, validFromHz: valid, k0, k1, inv };
     });
-    this.hop = plan.hop; this.averaging = averaging;
+    // hop / lagOnly: the stored take's lag track (take.js) needs neither the live hop nor the per-output slots
+    this.hop = hop ?? plan.hop; this.lagOnly = lagOnly; this.averaging = averaging;
     this.alpha = averaging === 'inf' ? 0 : 1 - Math.exp(-this.hop / (averaging * L));
     this.F = Math.round(FADE_S * fs); this.tPre = Math.round(plan.tPreS * fs);
     // E-103 first valid window: after the fade, the latency and one full period (the tail is covered once D is known)
@@ -272,7 +273,7 @@ export class ContEstimator {
       Hi[k] = Hr[k] * sn + Hi[k] * c; Hr[k] = t;
     }
     for (let k = this.kLo; k <= this.kHi; k++) { this.Hre[k] += a * (Hr[k] - this.Hre[k]); this.Him[k] += a * (Hi[k] - this.Him[k]); }
-    const sl = this.slots(Hr, Hi);
+    const sl = this.lagOnly ? [] : this.slots(Hr, Hi);
     sl.forEach((s, i) => {
       const p = this.per[i];
       for (let k = 0; k < s.re.length; k++) { p.re[k] += a * (s.re[k] - p.re[k]); p.im[k] += a * (s.im[k] - p.im[k]); p.P[k] += a * (s.re[k] ** 2 + s.im[k] ** 2 - p.P[k]); }
