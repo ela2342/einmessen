@@ -49,6 +49,8 @@ test('BUG-116: every played sample is scanned exactly once (measurement with a s
   // no ramp: a level at the floor → the program plays as built, scanned once in check() itself
   const flat = buildPlan({ channels: [{ out: 0, kind: 'main' }], levelDbfsRms: -50, blocks: 1 });
   const f = visits(programFromPlan(flat));
-  assert.equal(f.c.preambleFrames, 0); assert.equal(f.n, played(f.c), 'no ramp: each played sample once');
+  // BUG-095: a plan output is bit-verified against its layout (every sample compared) and scanned from its ONE period
+  // (scanSegmented ≡ scanBuffer, bug095-plan-scan.test.js) — the scan counter counts that period
+  assert.equal(f.c.preambleFrames, 0); assert.equal(f.n, 65536 * f.c.buffers.size, 'no ramp: one period per output, analytically');
   t.diagnostic(`check ms (logged, not asserted): measurement ${m.ms.toFixed(0)}, joint step ${j.ms.toFixed(0)}, flat ${f.ms.toFixed(0)}`);
 });
