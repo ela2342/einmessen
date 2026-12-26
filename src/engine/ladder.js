@@ -290,7 +290,16 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
   const ladderId = {}, issued = [];
   const result = { channels: {}, sets: [] };
   let tripped = null;
-  const off = adapter.on('error', (e) => { tripped = e; });
+  // BUG-129 (AD): the FIRST adapter error is the cause (a gate trip mutes the output, and the watchdog's 'mic-silent' that
+  // follows must not relabel it); the stop carries that error's own code, 'watchdog-tripped' only for a watchdog trip
+  const off = adapter.on('error', (e) => { tripped ??= e; });
+  const tripCode = (t) => (typeof t?.code === 'string' && t.code ? t.code : 'watchdog-tripped');
+  const tripFail = (ch, lv) => {
+    const code = tripCode(tripped), f = fail(code, tripped.message, ch, lv);
+    f.reason = tripped.reason ?? null;
+    if (Number.isFinite(tripped.peakDbfs)) f.details = { peakDbfs: tripped.peakDbfs, allowedDbfs: tripped.allowedDbfs ?? null };   // output-peak-tripped
+    return f;
+  };
   // team-lead: the warnings name their output(s): warningOuts { code: [out, …] } (null = the joint step's set)
   const warnings = [], warningOuts = {}, e70 = {}, referenceInvalidated = [];
   const warn = (code, out) => { if (!warnings.includes(code)) warnings.push(code); const l = (warningOuts[code] ??= []); if (!l.includes(out)) l.push(out); };
@@ -716,12 +725,13 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
     // our own latched 'checks-stalled' stop also arrives as a watchdog trip: it is reported as what it is
     if (why?.code === 'checks-stalled') { cr.verdict = why.code; const f = fail(why.code, why.message, joint ? null : chs[0], lvNow); f.stalledS = why.stalledS; return { failed: f }; }   // worker-ui: a numeric field
     if (tripped) {
+      if (tripCode(tripped) !== 'watchdog-tripped') { cr.verdict = tripCode(tripped); return { failed: tripFail(chs[0], lvNow) }; }   // BUG-129: a gate trip, a lost device… as what it is
       // the watchdog stopped it (the 'sudden-onset' relabelling of a watchdog trip is deleted with the stop, owner)
       cr.verdict = 'watchdog-tripped'; cr.cause = /mic-rms-expected/.test(tripped.message ?? '') ? 'room-transient' : null;
       const f = fail('watchdog-tripped', cr.cause === 'room-transient'
         ? `${tripped.message}: the microphone got much louder, but not from this speaker (its test signal didn't change) — a loud sound in the room? Repeat the level check in a quiet moment`
         : tripped.message, chs[0], lvNow);
-      f.cause = cr.cause; return { failed: f };
+      f.cause = cr.cause; f.reason = tripped.reason ?? null; return { failed: f };
     }
     chainDelayFrames = delay > 0 ? delay : chainDelayFrames;
     if (why?.code === 'early') return { early, presTop: early.heldPres ?? early.pres, holdStart, holdTop: early.held ?? early.st, startLevel: env ? top + env.startDb : top };
@@ -783,7 +793,7 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
         const pb = adapter.play(prog, { startFrame: adapter.nowFrame() + Math.round(LADDER_CAPTURE_LEAD_S * fs), ladder: stepHandle });   // BUG-124
         const capP = captureWindow(adapter, client, pb.startFrame + (pb.preambleFrames ?? 0), Math.round(LADDER_STEP_S * fs), `step ${level} dBFS`);
         const [x, how] = await Promise.all([capP.catch((e) => e), pb.done]);
-        if (tripped) return { failed: fail('watchdog-tripped', tripped.message, ch, level) };
+        if (tripped) return { failed: tripFail(ch, level) };              // BUG-129: its own code
         if (how !== 'ended' || !(x instanceof Float32Array)) return { failed: fail('aborted', 'ladder step did not complete', ch, level) };
         const st = stats(x.subarray(Math.round(0.5 * fs)), fs, band);
         onStep({ out: ch.out, levelDbfs: level, rmsDbfs: st.rmsDbfs, peakDbfs: st.peakDbfs, probe: !record || undefined, plausibility: true });

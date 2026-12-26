@@ -50,6 +50,6 @@ export const SOURCE_LINES = {
   "Sens Factor": "From your cal file, as written there (the mic maker measured it); einmessen doesn't measure it. Until it's checked with a calibrator, the reading is marked ≈. Used only for the `≈ dB SPL` estimate, never for safety.",
   "Stimulus limit (stim HP)": "Set by you and einmessen: the higher of your confirmed value (data sheet) and half the lower crossover, for tweeters, mids and drivers crossed at 500 Hz or above; any other driver with a confirmed protection high-pass gets that value. Test noise to the driver is rolled off below it (−6 dB there, about −25 dB an octave lower).",
   "Protection floor": "Calculated by einmessen: the highest stimulus limit any driver ever had on this output, kept even after the routing changes, until you lower it.",
-  "Ladder expiry": "Calculated: at once on a reload or when the device, the routing, the safety policy or a stimulus limit changes, or a trim is raised (lowering keeps it valid).",
+  "Ladder validity": "Calculated: at once on a reload or when the device, the routing, the safety policy or a stimulus limit changes, or a trim is raised (lowering keeps it valid).",
   "Watchdog reasons": "Checked by the safety layer on every 128-sample block: mic peak above −10 dBFS while the level rises (ramp checks) and above −6 dBFS always (watchdog), mic RMS above −25 dBFS for 300 ms, more than 10 dB above the expected level, or the mic lost/silent for 200 ms.",
 };
