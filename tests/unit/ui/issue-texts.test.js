@@ -41,13 +41,13 @@ test('D-047/D-048 issue templates parse the design strings (no raw codes, positi
   assert.equal(f.sev, 'warning'); assert.match(f.text, /^Fewer than 3 measurement positions \(2\)/); assert.equal(f.short, 'few positions'); assert.equal(f.action.kind, 'measure');
   const r = designIssue('positions-recommended: 4 positions; 5–7 positions recommended.');
   assert.equal(r.sev, 'info'); assert.equal(r.text, '5–7 positions recommended (this design has 4).');
-  const u = designIssue('design-uses-unverified-take: This design uses 2 take(s) whose clock-slip check was inconclusive (P2, P4). A hidden sample slip');
-  assert.equal(u.text, 'This design uses 2 unverified takes (P2, P4): their clock-slip check was inconclusive. Measure those positions again if you can.');
-  const e = designIssue('unverified-takes-excluded: 1 unverified take(s) were excluded (P3); the design uses the remaining positions (F-120)');
-  assert.match(e.text, /^1 unverified take was left out \(P3\)/); assert.doesNotMatch(e.text, /F-120/);
-  const n = designIssue('ValueError: no-usable-take: no usable measurement left; 3 unverified take(s) were excluded (P1, P2, P3). Re-measure, or include them explicitly (measurementOverrides[id].useUnverified, F-120)');
-  assert.equal(n.sev, 'error'); assert.equal(n.text, 'No usable take: the remaining takes are unverified (P1, P2, P3). Measure again, or use a take anyway.');
-  assert.equal(designIssue('override-unknown-measurement: x').sev, 'info');
+  // hotfix-unverified (owner, 2026-12-26): unverified takes are used; the note is information, nothing is excluded
+  const u = designIssue('design-uses-unverified-take: This design uses 2 take(s) whose clock-slip check was inconclusive (P2, P4). They are used as measured. For your information: if a sample slip did happen');
+  assert.equal(u.sev, 'info');
+  assert.equal(u.text, 'This design uses 2 unverified takes (P2, P4). They are used as measured; measuring those positions again would confirm them.');
+  const n = designIssue('ValueError: no-usable-take: every measurement is invalid (P1, P3); re-measure these positions');
+  assert.equal(n.sev, 'error'); assert.equal(n.text, 'No usable take: every take is invalid (P1, P3). Measure again.');
+  for (const t of [u, n]) assert.doesNotMatch(t.text, /anyway|left out|excluded/);
 });
 
 test('music-unprotected (v1.45 §6.2, F-81b): driver name and limit from the engine message, Setup action', () => {
