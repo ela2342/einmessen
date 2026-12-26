@@ -8,6 +8,7 @@ import { startPositionWatch, chainChangedCheck } from './position-watch.js';
 import { COHERENT_TRIP_REASONS } from './io/gate-constants.js';
 import { timeline } from './stimulus.js';
 import { tEvent } from './telemetry-bus.js';
+import { measurementSummary } from './measurement-summary.js';
 import { stimulusSpectrum } from './interim.js';
 
 const WATCH_SETTLE_MS = 5000;   // the bounded wait for the position watch after the analysis
@@ -165,6 +166,8 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
     if (m.analysis && Number.isFinite(micRate) && micRate !== info.sampleRate && !m.analysis.warnings.includes('mic-resampled'))
       m.analysis.warnings.push('mic-resampled');
     if (m.status !== 'ok') adapter.governor.endSequenceAttestation?.(`measurement-${m.status}`);   // AD §85 N1
+    // diagnostics for defect reports (worker-live, team-lead OK): one small summary per finished analysis, never shown
+    try { tEvent('measurement-summary', measurementSummary(m, { take: meta.take ?? null })); } catch { /* telemetry never affects the run */ }
     onProgress({ phase: 'done' });
     if (interim) onProgress({ type: 'done', measurement: m });
     return m;
