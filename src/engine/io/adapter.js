@@ -343,6 +343,41 @@ export function windowStarts(from, to) {
 }
 
 /**
+ * BUG-095 option 1 (team-lead, AD): the scanBuffer result of a PERIODIC played buffer x[j] = per[(j + phase) mod L],
+ * j ∈ [0, N), computed from its one period: the peak over every played sample (all phases appear when N ≥ L, else exactly
+ * the played ones), any non-finite sample → NaN / +Infinity like scanBuffer, and the SP-3 RMS over the SAME windowStarts(from,
+ * to) from prefix sums of per² over two periods (Float64, exact window sums). Equal to scanBuffer of the materialised buffer
+ * within float summation error (tested).
+ */
+export function scanPeriodic(per, phase, N, from, to) {
+  const L = per.length;
+  scannedSamples += L;
+  let pk = 0, bad = false;
+  const seen = N >= L ? L : N;                                          // the phases actually played
+  for (let m = 0; m < seen; m++) { const v = per[(m + phase) % L], x = v < 0 ? -v : v; if (x > pk) pk = x; else if (!(x <= pk)) bad = true; }
+  const pre = new Float64Array(2 * L + 1);                              // Σ per² from phase 0, over two periods
+  for (let i = 0; i < 2 * L; i++) { const v = per[i % L]; pre[i + 1] = pre[i] + v * v; }
+  const total = pre[L];
+  if (bad || !Number.isFinite(total)) return { peak: NaN, worstRmsDbfs: Infinity };
+  const { W, starts } = windowStarts(from, to);
+  if (W <= 0) return { peak: !(pk <= 1e9) ? NaN : pk, worstRmsDbfs: -Infinity };
+  const sumFrom = (j, len) => {                                         // Σ x² over [j, j + len) of the periodic stream
+    const full = Math.floor(len / L), rest = len - full * L, s0 = (j + phase) % L;
+    return full * total + (pre[s0 + rest] - pre[s0]);
+  };
+  let worst = -Infinity;
+  for (const o of starts) worst = Math.max(worst, db10(sumFrom(o, W) / W));
+  return { peak: !(pk <= 1e9) ? NaN : pk, worstRmsDbfs: worst };
+}
+
+/** BUG-095: the played stream of a looped program's output, materialised: x[j] = per[(j + phase) mod L], j ∈ [0, N). */
+export function loopBuffer(per, phase, N) {
+  const L = per.length, x = new Float32Array(N);
+  for (let j = 0; j < N;) { const k = (j + phase) % L, m = Math.min(L - k, N - j); x.set(per.subarray(k, k + m), j); j += m; }
+  return x;
+}
+
+/**
  * Max RMS (dBFS) over windowStarts(from, to). Perf (b) (AD §34, QE): one pass of block sums of x² with block = RMS_HOP,
  * so a regular window is exactly 4 block sums; the end-aligned window and n < W add direct edge sums (no subtraction of
  * large prefixes → no cancellation). FAIL CLOSED (PS-1/QE #1): any non-finite sample in [from, to) → +Infinity.
@@ -1128,8 +1163,28 @@ export class SafetyGovernor {
     const tot = totalDurationIssue(n, P, fs);
     if (tot) fail('duration', tot);
     if (pv.kind === 'live-tf' && N > MAX_DURATION_S * fs) fail('duration', `live-TF chunk of ${(n / fs).toFixed(1)} s + ${(P / fs).toFixed(1)} s ramp preamble: the scheduled stop would be > ${MAX_DURATION_S} s ahead (CC-4); choose a shorter chunk`);
+    // BUG-095 option 1 (team-lead, AD): a periodic program (pink, pink-set, live TF — the governor's own regenerated
+    // buffers, periodic in L by construction, VERIFIED here) is not materialised with its preamble: it plays as ONE looped
+    // period x[j] = per[(j + phase) mod L], and the scans below run on that period (scanPeriodic ≡ scanBuffer of the
+    // materialised buffer). A buffer that isn't exactly periodic is materialised as before.
+    const periodic = new Map(), phase = (((-P) % L) + L) % L;
+    if (pv.kind === 'pink' || pv.kind === 'pink-set' || pv.kind === 'live-tf') {
+      for (const [out, b] of ref.buffers) {
+        let per = null;
+        if (pv.kind === 'pink' && n - 2 * F < L) {
+          const hp = pv.stimulusHpHz ?? null;
+          per = channelPeriod({ seed: pv.seed, L, fs, bandHz: [16, 21000], levelDbfsRms: pv.levelDbfsRms, version: hp !== null ? 2 : 1, hpHz: hp }).period;
+        } else if (b.length >= L) {
+          const x32 = new Uint32Array(b.buffer, b.byteOffset, b.length);
+          let ok = true; for (let i = L; i < b.length && ok; i++) if (x32[i] !== x32[i - L]) ok = false;   // b[i] ≡ b[i − L], bit-exact
+          if (ok) per = Float32Array.from(b.subarray(0, L));
+        }
+        if (!per) { periodic.clear(); break; }
+        periodic.set(out, per);
+      }
+    }
     const buffers = new Map();
-    for (const [out, b] of ref.buffers) {
+    if (!periodic.size) for (const [out, b] of ref.buffers) {
       const x = new Float32Array(N);
       if (pv.kind === 'pink' && n - 2 * F < L) {
         // a scaled excerpt (E-03.7a) is shorter than a period: with a preamble the whole program is the standard periodic
@@ -1151,9 +1206,9 @@ export class SafetyGovernor {
     const fade = { fadeFrames: F, fadeInEndFrame: F, fadeOutStartFrame: N - F, endFrame: N };
     const why = envelopeIssue(envelope, { fs, fadeFrames: F, startMaxDb: startDb, endFrame: N });
     if (why) fail('ramp-too-fast', `ramp envelope: ${why}`);
-    for (const [out, x] of buffers) {                                    // the preamble is the same signal: same limits, re-checked
+    const scanned = periodic.size ? [...periodic].map(([out, per]) => [out, scanPeriodic(per, phase, N, F, N - F)]) : [...buffers].map(([out, x]) => [out, scanBuffer(x, F, N - F)]);
+    for (const [out, sc] of scanned) {                                   // the preamble is the same signal: same limits, re-checked
       const declared = ref.levelDbfsRms[out];
-      const sc = scanBuffer(x, F, N - F);                               // one pass over every played sample
       if (Number.isNaN(sc.peak)) fail('program', 'non-finite sample');
       const peak = sc.peak;
       peaks?.set(out, peak);
@@ -1161,6 +1216,7 @@ export class SafetyGovernor {
       const worst = sc.worstRmsDbfs;
       if (worst > declared + TOL_DB || worst > this.#policy.capDbfsRms + TOL_DB) fail('level-above-cap', `buffer ${out + 1} with preamble: RMS ${worst.toFixed(3)} dBFS > declared ${declared}`, { requested: worst, cap: this.#policy.capDbfsRms });
     }
+    if (periodic.size) return { ...ref, buffers: periodic, loop: Object.freeze({ periodFrames: L, phase }), playFrames: N, fade, maxDurationS: Math.ceil(N / fs) + 1, preambleFrames: P, envelope };
     return { ...ref, buffers, playFrames: N, fade, maxDurationS: Math.ceil(N / fs) + 1, preambleFrames: P, envelope };
   }
 
