@@ -8,7 +8,7 @@ import { useStore, services, store, setUi } from '../context.js';
 import { Button, KV, Empty, Msg, PLOT_CAPTIONS } from '../components/ui.js';
 import { PlotStack, RangePresets } from '../plot/stack.js';
 import { FREQ_PRESETS, fitWindow } from '../plot/data.js';
-import { activeMeasurements } from '../state/takes.js';
+import { activeMeasurements, takeNotes, chainGainNoteText } from '../state/takes.js';
 import { UNCALIBRATED_TEXT, DESIGNED_UNCALIBRATED_TEXT } from '../issue-texts.js';
 import { num, ms as fmtMs, freq, freqRange, int, tidyNumbers } from '../format.js';
 import { TEMPLATES, TEMPLATE_LABELS, LIVE_BUDGET_MS, modifiedPaths, preRingSummary, deepMerge, issueText, resultNaming, legacyAlignmentKeys, unmatchedAlignment, alignableDrivers, variantSubtitle, averagingSummary, fitRange } from '../services/design.js';
@@ -31,6 +31,12 @@ function maxGain(result) {
   let best = null;
   for (const [role, v] of Object.entries(g)) if (!best || v > best.db) best = { role, db: v, f: result.checks.maxGainAtHz?.[role] };
   return best;
+}
+
+/** #27 (ux-spec v1.194): a chain-gain note for every active take, as a design issue line (info; the take is used). */
+function chainGainIssues(session) {
+  const ms = store.get().measurements;
+  return Object.values(activeMeasurements(session, ms)).flatMap((m) => takeNotes(session, m).map((n) => chainGainNoteText(n, session)).filter(Boolean).map((t) => `chain-gain-changed-since-take: ${m.positionId}: ${t}`));
 }
 
 /** Context for the §6.2 issue templates: driver id → name, rate, trim, max gain. */
@@ -97,7 +103,7 @@ function VariantCard({ v, selected, compare }) {
     </div>
     ${overBudget ? html`<div class="vc-warn">! ${num(latMax, 1)} ms > ${v.latencyBudgetMs} ms live budget</div>` : null}
     ${pass === false ? html`<div class="vc-err">✕ Internal error: the cut-only check failed. Export is blocked. This is a bug, not a setting.</div>` : null}
-    ${[...unmatchedAlignment(services.design.currentParams(v.id)), ...(r.warnings || [])].map((w) => { const it = issueText(w, ictx); return html`<div class=${SEV_CLASS[it.sev] || 'vc-warn'} data-tip="ctl.design-warning" tabindex="0" data-tip-value=${it.short ? `${it.text} (${it.code}: ${w})` : `${it.code}: ${w}`} data-code=${it.code}>${SEV_GLYPH[it.sev] || '!'} ${it.short || it.text}</div>`; })}` : status?.status !== 'running' ? html`<div class="dim small">Not computed yet.</div>` : null}
+    ${[...unmatchedAlignment(services.design.currentParams(v.id)), ...chainGainIssues(session), ...(r.warnings || [])].map((w) => { const it = issueText(w, ictx); return html`<div class=${SEV_CLASS[it.sev] || 'vc-warn'} data-tip="ctl.design-warning" tabindex="0" data-tip-value=${it.short ? `${it.text} (${it.code}: ${w})` : `${it.code}: ${w}`} data-code=${it.code}>${SEV_GLYPH[it.sev] || '!'} ${it.short || it.text}</div>`; })}` : status?.status !== 'running' ? html`<div class="dim small">Not computed yet.</div>` : null}
   </button>`;
 }
 

@@ -152,6 +152,10 @@ const T = {
     text: (p, c) => `${p.drivers.length ? [...new Set(p.drivers.map((d) => c.nameOf(d)))].join(' + ') : 'A speaker'}: none of its drivers could be heard in its level band (all of them lie below their protection high-pass), so its level is set from the quietest of the other speakers (or left at 0 dB if there are none), not from its own measurement. Check the protection high-pass and the crossover in Speakers & routing.`,
     action: { label: 'Open Setup → Speakers', kind: 'setup-speakers' },
   },
+  'chain-gain-changed-since-take': {   // #27 (ux-spec v1.194): built by the UI from takeState notes ("<code>: <pos>: <text>")
+    sev: 'info', parse: (s) => ({ pos: pick(/chain-gain-changed-since-take:\s*([^:]+):/, s), t: pick(/chain-gain-changed-since-take:\s*[^:]+:\s*(.*)$/, s) }),
+    text: (p) => `${p.pos ? `${p.pos}: ` : ''}${p.t || ''}`,
+  },
   'bass-weighting-skipped': {   // ux-spec v1.192
     sev: 'warning', text: () => 'Bass from head cluster is on, but there are fewer than 3 cluster positions including the main listening position, so the bass uses the plain average of all positions.',
     action: { label: 'Go to Measure', kind: 'measure' },

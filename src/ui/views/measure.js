@@ -18,7 +18,7 @@ import { gradeInfo, lagSpread, likelyCause, makePositions, nextPosition, runVerd
 import { MEASUREMENT_CODES } from '../../contracts/measurement.js';
 import { measurementCodeText, measurementCodeShort, invalidTakeText, invalidKeepTip } from '../measurement-texts.js';
 import { startVerb, NO_POSITION_LABEL, NO_POSITION_WHY } from '../state/start-label.js';   // dashboard start label
-import { activeMeasurements, positionTakeInfo, takeValidity, takeInvalidText, takeNoteTexts } from '../state/takes.js';
+import { activeMeasurements, positionTakeInfo, takeValidity, takeInvalidText, takeNoteTexts, takeNotes, chainGainNoteText } from '../state/takes.js';
 import { RunMonitor } from '../components/run-monitor.js';
 
 const updateSession = (fn) => services.session.update(fn);
@@ -107,6 +107,7 @@ export function PositionList({ caption = null } = {}) {
             data-tip-value=${`Take ${ti.takeNo} is active; ${ti.count - 1} older take${ti.count > 2 ? 's are' : ' is'} kept in this session.`}>t${ti.takeNo}</span>` : null}</span>
           ${(() => { const v = m ? takeValidity(session, m) : null; const why = takeInvalidText(v, session); return why ? html`<span class="take-fallback take-invalid small" data-tip="term.take" tabindex="0" data-testid=${`take-invalid-${p.id}`}
             data-tip-value=${`Left out of designs and averages: ${why}. Measure this position again, or restore the setup.`}>✕ invalid: ${why}</span>` : null; })()}
+          ${m ? takeNotes(session, m).map((n) => chainGainNoteText(n, session)).filter(Boolean).map((t, i) => html`<span class="take-fallback small dim" key=${`cg-${i}`} data-tip="term.take" tabindex="0" data-tip-value=${t} data-testid=${`take-chain-gain-${p.id}`}>ⓘ chain gain changed</span>`) : null}
           ${m && m.pinned ? html`<span class="small" data-tip="term.pin-take" tabindex="0" data-testid=${`pinned-${p.id}`} data-tip-value="This take keeps its raw recording when a newer take replaces it.">📌</span>` : null}
           ${takeNoteTexts(takeChecks[p.id], p.id).map((n) => html`<span class=${`take-fallback small ${n.kind === 'warn' ? 'warn-text' : 'dim'}`} key=${n.code} data-tip="term.take" tabindex="0" data-testid=${`take-note-${p.id}`}>${n.text}</span>`)}
           ${ti.fallback ? html`<span class="take-fallback warn-text small" data-tip="term.take" tabindex="0" data-testid=${`take-fallback-${p.id}`}
@@ -251,6 +252,7 @@ function ResultCard({ pr }) {
       ${(m.analysis?.warnings || []).map((w) => html`<span class="status warn" data-tip="ctl.measure-warning" tabindex="0" data-tip-value=${codeText(w, m)} data-code=${w}>! ${measurementCodeShort(w)}</span>`)}
     </div>
     ${others.length ? html`<p class="small dim" data-tip="term.take" tabindex="0" data-testid="result-others-invalid">ⓘ ${others.length} take${others.length > 1 ? 's' : ''} of other positions no longer match this setup (${[...new Set(others.map((o) => o.why))][0]}) and are left out of designs. Re-measure them, or restore the setup.</p>` : null}
+    ${Object.values(activeMeasurements(session, measurements)).filter((x) => x.positionId !== m.positionId).flatMap((x) => takeNotes(session, x).map((n) => chainGainNoteText(n, session)).filter(Boolean).map((t) => `${x.positionId}: ${t}`)).map((t) => html`<p class="small dim" data-tip="term.take" tabindex="0" data-testid="result-chain-gain">${t}</p>`)}
     ${learning ? html`<p class="verdict">${runVerdict(m, (c) => (session.setup.channels.find((x) => x.out === c.out) || {}).name || c.role)}</p>` : null}
     ${cause ? html`<p class="cause">${cause}</p>` : null}
     ${unv && !invalid ? html`<div class="msg warn" role="status" data-testid="result-unverified"><span class="glyph" aria-hidden="true">◐</span><span>

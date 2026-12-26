@@ -120,3 +120,19 @@ test('ux-spec v1.198/v1.199: uncalibrated reason variants, level-unmatched names
   assert.equal(lu.sev, 'warning'); assert.equal(lu.action.kind, 'setup-speakers');
   assert.match(designIssue('cut-only-trim-excessive: -4.10 dB of trim on all channels').text, /^The filters needed 4\.1 dB of trim/);
 });
+
+test('#27 (ux-spec v1.194): a chain-gain change is a note on the take, the take stays valid and used', async () => {
+  const { takeNotes, chainGainNoteText, takeValidity } = await import('../../../src/ui/state/takes.js');
+  const { designIssue } = await import('../../../src/ui/issue-texts.js');
+  const session = { ...makeSession('t', undefined, { channels: LRSUB }), positions: makePositions() };
+  const drv = session.setup.topology ? session.setup.topology.drivers[0] : null;
+  const n = { code: 'chain-gain-changed', driverId: drv ? drv.id : 'drv-1', fromDb: -27, toDb: -24.5 };
+  const t = chainGainNoteText(n, session);
+  assert.match(t, /^ⓘ The chain gain entered for .+ changed since this take \(−27\.0 → −24\.5 dB\)\. The take is still used as measured\. If the amplifier chain itself changed, measure again: the take's levels reflect the old setting\.$/);
+  assert.match(chainGainNoteText({ ...n, fromDb: null }, session), /\(none → −24\.5 dB\)/);
+  assert.equal(chainGainNoteText({ code: 'other' }, session), null);
+  assert.deepEqual(takeNotes(session, null), []);
+  void takeValidity;
+  const it = designIssue(`chain-gain-changed-since-take: P2: ${t}`);
+  assert.equal(it.sev, 'info'); assert.equal(it.text, `P2: ${t}`);
+});
