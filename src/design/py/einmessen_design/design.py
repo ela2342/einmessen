@@ -386,7 +386,7 @@ def analyse(measurements, params, mic_cal=None, cache=None):
         else:                                                               # no driver has a level band (#31)
             known = [lv for lv in levels.values()]
             L0c = min(known) if known else 0.0
-            band_warnings.append(f"level-unmatched: no driver of {comp['id']} has a level band the measurement could "
+            band_warnings.append(f"level-unmatched: {comp['id']}: no driver of it has a level band the measurement could "
                                  "hear, so its level is taken from the other outputs (or left as measured).")
         for d in comp["drivers"]:
             if d in no_level:

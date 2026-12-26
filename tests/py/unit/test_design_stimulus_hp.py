@@ -128,6 +128,16 @@ class NotesNotRefusals(unittest.TestCase):
     """AE audit #30–#33 (owner 2026-12-26, a warning never blocks the next step): the designs that used to be refused
     are complete results that pass the DesignResult contract (as the SPA decodes them), and cut-only holds."""
 
+    def test_no_audible_level_band_in_a_component(self):
+        """#31 edge: no driver of a component has a level band the measurement could hear → 'level-unmatched:
+        <componentId>: …' (ux-spec v1.196), the design completes and stays cut-only."""
+        need()
+        r = ed.design(v2(c.measurements("new"), {0: 16000, 1: 16000, 2: 16000}), c.params_for("EA0"), c.cal())
+        ws = [w for w in r["warnings"] if w.startswith("level-unmatched: ")]
+        self.assertTrue(ws, r["warnings"])
+        self.assertRegex(ws[0], r"^level-unmatched: \S+: no driver of it has a level band")
+        self.assertTrue(r["checks"]["cutOnlyPass"])
+
     def test_results_pass_the_contract(self):
         need()
         import test_design_prediction_mask as pm

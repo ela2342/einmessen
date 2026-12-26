@@ -138,11 +138,18 @@ class BassBlend(unittest.TestCase):
             self.assertAlmostEqual(mb[r][i], mid, delta=0.05, msg=f"{r}: α = 0.5 at 150 Hz (power blend)")
 
     def test_cluster_validation(self):
+        # owner rule "a warning never blocks the next step" (team lead, AE audit 2026-12-26): an invalid bass cluster (< 3
+        # positions, or no MLP) no longer refuses; the design falls back to unweighted bass, bit-exact, with a warning
+        off = run("EA", lambda p: None)
         for bad in ({"MLP": 1.0, "P2": 1.0}, {"P2": 1.0, "P3": 1.0, "P4": 1.0}):
             def m(p, bad=bad):
                 p["weighting"]["bass"].update(enabled=True, positions=bad)
-            with self.assertRaises(ValueError, msg=f"cluster {bad} must be refused (F-11)"):
-                run("EA", m)
+            res = run("EA", m)
+            self.assertTrue(any(str(w).startswith("bass-weighting-skipped") for w in res["warnings"]),
+                            f"cluster {bad}: the 'bass-weighting-skipped' warning, got {res['warnings']}")
+            for r in ("L", "R", "Sub"):
+                a, b = np.asarray(res["curves"]["measured"][r], dtype=float), np.asarray(off["curves"]["measured"][r], dtype=float)
+                self.assertTrue(np.array_equal(a, b), f"cluster {bad}, {r}: bit-exact to bass weighting off")
 
 
 class CutOnlyTrim(unittest.TestCase):
@@ -214,8 +221,11 @@ class CalRefusal(unittest.TestCase):
     def test_refusals(self):
         def no_id(p):
             p["micCalId"] = None; p.pop("allowUncalibrated", None)
-        with self.assertRaises(ValueError):
-            run("EA", no_id)
+        # owner rule "a warning never blocks the next step": no cal id → the design runs uncalibrated with a warning
+        un = run("EA", no_id)
+        self.assertTrue(any(str(w).startswith("uncalibrated") for w in un["warnings"]), f"the 'uncalibrated' warning, got {un['warnings']}")
+        self.assertIsNone(un["micCal"], "no cal applied")
+        self.assertIs(un["params"].get("allowUncalibrated"), True, "the result says it ran uncalibrated")
         def wrong(p):
             p["micCalId"] = "some-other-mic"
         with self.assertRaises(ValueError):
