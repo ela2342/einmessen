@@ -341,8 +341,11 @@ def finish_continuous(page, pos_index):
         if m and int(m.group(1)) < CONT_LOOPS:
             fresh = True; break
         page.wait_for_timeout(200)
-    check(f"P{pos_index + 1} continuous: the take's loop count starts below {CONT_LOOPS} (no stale count from the previous take)", fresh,
-          f"first status seen: {first_txt!r}")
+    # AD: judge the FIRST status (she sees it at 0 s and may press Finish then); the wait above only lets the run go on
+    m0 = re.search(r"(\d+)\s+loops?", first_txt or "")
+    first_count = int(m0.group(1)) if m0 else 0                          # no count shown yet counts as fine
+    check(f"P{pos_index + 1} continuous: the take's FIRST status shows a count below {CONT_LOOPS} (no stale count from the previous take)",
+          first_count < CONT_LOOPS, f"first status seen: {first_txt!r}; fresh count reached: {fresh}")
     while time.time() - t0 < limit:
         st = page.locator("[data-testid=cont-status]")
         txt = st.first.inner_text() if st.count() else ""
