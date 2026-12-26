@@ -2185,6 +2185,6 @@ Critical and high defects block DoD.
 
 **Description:** at sim speed 20x (the worker busy 99 % of wall time) the client posted subscriptions 14, 15 and 16, and the worker logged none of them. On a slow machine the same could happen at 1x.
 
-**Fix:** the handlers only enqueue; one chunk is processed per task, yielding to control messages; the oldest backlog is dropped beyond a bound and counted. A Setup room-noise capture (`captureAmbient`) that spans a drop fails with 'capture-gap' instead of joining non-contiguous audio. No new behaviour for the owner.
+**Fix:** the handlers only enqueue; one chunk is processed per task, yielding to control messages; the oldest backlog is dropped beyond a bound and counted. While a Setup room-noise capture (`captureAmbient`) runs, nothing is dropped (the capture is short, so the queue may grow), and dropping resumes afterwards (team lead's decision: no 'capture-gap' failure, because a failure she would have to repeat is a new refusal of the kind she has rejected). No new behaviour for the owner.
 
-**Tests:** a worker test with a deliberate backlog: a subscribe posted behind it is handled within one chunk; the dropped count is reported; a capture spanning a drop ends 'capture-gap'.
+**Tests:** a worker test with a deliberate backlog: a subscribe posted behind it is handled within one chunk; the dropped count is reported; during a room-noise capture nothing is dropped, and dropping resumes after it.
