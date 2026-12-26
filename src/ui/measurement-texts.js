@@ -23,7 +23,12 @@ const T = {
   'recording-too-short': 'The recording is shorter than planned. Measure again.',
   'raw-input-not-confirmed': 'The browser didn’t confirm a raw mic input: echo cancellation, noise suppression or auto gain may be on, or the sample rate doesn’t match the session.',
   aborted: 'Stopped before the end; nothing was analysed.',
-  'gate-tripped': 'The output safety gate muted the run. Measure again.',
+  'output-peak-tripped': (m) => {   // ux-spec v1.180 (BUG-129)
+    const pk = m?.peakDbfs ?? m?.details?.peakDbfs, al = m?.allowedDbfs ?? m?.details?.allowedDbfs;
+    const nums = Number.isFinite(pk) && Number.isFinite(al) ? ` (${num(pk, 1)} dBFS, allowed ${num(al, 1)} dBFS)` : '';
+    return `einmessen's own output peaked higher than this run was checked for${nums}: a fault in einmessen, not in your chain. Keep the session file and report it; do the before-any-sound checklist again before measuring.`;
+  },
+  'gate-tripped': "einmessen's page stopped answering for a moment, so the output's safety gate muted the run to be safe. Close other heavy programs, then measure again.",   // ux-spec v1.178
   'watchdog-tripped': 'The acoustic watchdog muted the output: the mic heard much more than expected, or nothing at all.',
   'checks-stalled': 'The safety checks during playback stopped keeping up, so einmessen stopped to be safe. Close other heavy programs, then repeat.',   // ux-spec v1.148 (BUG-102)
   internal: 'Unexpected engine error. Measure again; if it repeats, keep the session file.',
@@ -98,6 +103,8 @@ export function measurementCodeText(code, m = null, fallback = null) {
 
 /** Chip label for a warning code. */
 export function measurementCodeShort(code) { return SHORT[code] || String(code).replace(/-/g, ' '); }
+/** The chip label only when there is a real one (never the code made readable by replacing dashes). */
+export function measurementCodeShortOrNull(code) { return Object.hasOwn(SHORT, code) ? SHORT[code] : null; }
 
 export const MEASUREMENT_TEXT_CODES = Object.keys(T);
 
@@ -146,8 +153,9 @@ export function positionCheckText(code, v = {}) {
   }
 }
 
-/** Joint step (ladder): joint-nonlinear abort and the mic-headroom info (ux-spec v1.105). */
-export const jointNonlinearText = (driver, x) => `✕ Stopped: ${driver || 'a speaker'} didn't get louder as expected when all speakers played together (${Number.isFinite(x) ? num(Math.abs(x), 1) : '?'} dB off). Something shared, such as an amplifier, a limiter or a sagging power supply, may be compressing. Check it, then repeat the level check.`;
+/** Joint step (ladder): the mic-headroom info (ux-spec v1.105). */
+/** BUG-125 (team-lead/AD; ux-spec v1.174): the joint step lowered the levels for another reason than mic headroom. */
+export const jointLowerText = (x) => `ⓘ All speakers were turned down by ${Number.isFinite(x) ? num(Math.abs(x), 1) : '?'} dB together, because the level ladder stopped earlier with all of them playing at once than with each alone. Their balance stays the same; measure as usual.`;
 export const micHeadroomText = (x) => `ⓘ All speakers were turned down by ${Number.isFinite(x) ? num(Math.abs(x), 1) : '?'} dB together, so the mic doesn't overload when they play at once; their balance stays the same.`;
 /** US-023 sent-pane tooltip addition when a protection HP applies (ux-spec v1.116): x computed from the stimulus itself. */
 export function sentHpNote(hpHz, xDb) {

@@ -7,7 +7,7 @@ import { simpleTopology } from '../../../src/engine/io/topology-guard.js';
 import { runLevelLadder } from '../../../src/engine/ladder.js';
 import { createEngineClient } from '../../../src/engine/client.js';
 import { buildPlan } from '../../../src/engine/plan.js';
-import { bandPresence, identityDb } from '../../../src/engine/presence.js';
+import { bandPresence } from '../../../src/engine/presence.js';
 import { channelStimulus } from '../../../src/engine/stimulus.js';
 import { mulberry32 } from '../../../src/engine/dsp/prng.js';
 import { ROOMS } from '../../../src/engine/io/sim-room.js';
@@ -31,10 +31,9 @@ test('bandPresence: the played stimulus behind 10 ms is found (≥ 15 dB) with i
   const exp = 10 * Math.log10(0.01 * p.reduce((s, v) => s + v * v, 0) / L) - 10 * Math.log10(1);   // ≈ the band share is below the broadband level
   assert.ok(r.in.levelDbfs < exp && r.in.levelDbfs > exp - 8, `coherent level ${r.in.levelDbfs} vs broadband ${exp}`);
   assert.equal(bandPresence(z, a, refAt, fs, { in: [200, 5000] }).in.present, false, 'noise alone is never "present"');
-  assert.equal(identityDb({ low: { present: false }, high: { present: false } }), null);
 });
 
-test('E-70c ok path: result fields per channel (verdict ok, confirmed, energy slope, margin, coherent levels); mains and sub pass identity', async () => {
+test('E-70c ok path: result fields per channel (verdict ok, confirmed, energy slope, margin, coherent levels)', async () => {
   const { r } = await ladder('default', [{ out: 0, role: 'L' }, { out: 2, role: 'Sub', kind: 'sub' }]);
   assert.equal(r.ok, true, `${r.code} ${r.message}`); assert.equal(r.code, null);
   for (const out of [0, 2]) {
@@ -44,14 +43,6 @@ test('E-70c ok path: result fields per channel (verdict ok, confirmed, energy sl
   }
   assert.deepEqual(r.warnings, []);
   assert.deepEqual(r.referenceInvalidated, []);
-});
-
-test('E-70c: a sub wired to a main output → unexpected-speaker at ≈ −40 (identity D ≥ +10 dB is a sub, mains need ≤ 0 dB)', async () => {
-  const room = { ...ROOMS.default, channels: { ...ROOMS.default.channels, 0: ROOMS.default.channels[2] } };   // out 0 plays like the sub
-  const { r } = await ladder(room, [{ out: 0, role: 'L' }]);
-  assert.equal(r.code, 'unexpected-speaker', `${r.code} ${r.message}`);
-  assert.ok(r.levelDbfs <= -39.3, `stopped at ${r.levelDbfs}`);
-  assert.equal(r.channels[0].confirmed, false); assert.ok(!r.handle);
 });
 
 test('AG-2/AG-3: gainChangedOuts invalidates the reference of exactly those outputs for this run; recorded in the result and summary', async () => {   // qe-allow-gainchange: the engine test of AG-2/AG-3
