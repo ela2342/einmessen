@@ -32,9 +32,9 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.a
 
 def load(jsonl):
     base = jsonl[:-len(".jsonl")]
-    recs = [json.loads(l) for l in open(jsonl, encoding="utf-8") if l.strip()]
+    recs = [json.loads(l) for l in R.read_text(jsonl, "utf-8").splitlines() if l.strip()]
     meta = next(r for r in recs if r.get("kind") == "meta")
-    idx = [json.loads(l) for l in open(base + ".f32.jsonl", encoding="utf-8")] if os.path.exists(base + ".f32.jsonl") else []
+    idx = [json.loads(l) for l in R.read_text(base + ".f32.jsonl", "utf-8").splitlines() if l.strip()] if os.path.exists(base + ".f32.jsonl") else []
     audio = np.fromfile(base + ".f32", dtype="<f4") if os.path.exists(base + ".f32") else np.zeros(0, np.float32)
     return base, meta, recs, idx, audio
 
@@ -210,7 +210,7 @@ def analyze(jsonl, cal_text=None):
     fs = meta["fs"]
     if cal_text is None and meta.get("calName"):
         p = os.path.join(REPO, "tests", "fixtures", "mic", meta["calName"])
-        cal_text = open(p, encoding="latin-1").read() if os.path.exists(p) else None
+        cal_text = R.read_text(p) if os.path.exists(p) else None
     cal = R.parse_cal(cal_text) if cal_text else None
     segs = segments(idx)
     refs, ref_leq = reference_series(meta, audio, segs, cal)
