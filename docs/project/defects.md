@@ -2173,3 +2173,18 @@ Critical and high defects block DoD.
 **Fix direction (owners decide; no new behaviour without the owner's say-so):** keep the queue and retry with backoff after a 5xx, and/or say on the page that diagnostics are not being recorded.
 
 **Tests:** a unit test of the poster: after a 507 the queue is kept and a later batch is retried; the page-level status tells that diagnostics are off.
+
+## BUG-134: The live-analysis worker never processes new subscription control messages once it falls behind real time (2026-12-26)
+
+**Severity:** low-medium (the live display stalls; on a slow machine it can happen at 1x; it does not touch measurements or the ladder)
+**Status:** open (worker-engine, low priority, after engine-mstart)
+**Found in:** `src/engine/live/worker.js`: mic and programme chunks are processed inside their MessagePort handlers, so a growing audio backlog queues ahead of the subscribe and update messages
+**Affects:** the live display (RTA, SPL readout, live TF, programme TF) and Setup's room-noise capture; US-007, US-024. Not the measurements or the ladder
+**Found by:** worker-ui (via worker-engine, team-lead)
+**Owner:** worker-engine
+
+**Description:** at sim speed 20x (the worker busy 99 % of wall time) the client posted subscriptions 14, 15 and 16, and the worker logged none of them. On a slow machine the same could happen at 1x.
+
+**Fix:** the handlers only enqueue; one chunk is processed per task, yielding to control messages; the oldest backlog is dropped beyond a bound and counted. A Setup room-noise capture (`captureAmbient`) that spans a drop fails with 'capture-gap' instead of joining non-contiguous audio. No new behaviour for the owner.
+
+**Tests:** a worker test with a deliberate backlog: a subscribe posted behind it is handled within one chunk; the dropped count is reported; a capture spanning a drop ends 'capture-gap'.
