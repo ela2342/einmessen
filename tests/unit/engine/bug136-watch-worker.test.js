@@ -18,10 +18,11 @@ const room = () => ({ driftPpm: 8, mic: { unknownHiss: true }, noise: { rmsDbfs:
 
 test('BUG-136: every presence correlation of the watch and the chain check goes to the engine client, one at a time; the verdicts stand', async () => {
   const base = createEngineClient({ mode: 'inline' });
-  let calls = 0, inFlight = 0, maxInFlight = 0, watchTasks = [];
+  let calls = 0, inFlight = 0, maxInFlight = 0, watchTasks = [], maxX = 0, maxRef = 0;
   const client = { ...base, ladderDsp: async (args) => {
     calls++; inFlight++; maxInFlight = Math.max(maxInFlight, inFlight);
     watchTasks.push(args.tasks.length);
+    maxX = Math.max(maxX, args.x.length); maxRef = Math.max(maxRef, ...args.refs.map((r) => r.ref.length));
     await new Promise((r) => setTimeout(r, 5));                          // a worker answers later
     try { return await base.ladderDsp(args); } finally { inFlight--; }
   } };
@@ -40,7 +41,9 @@ test('BUG-136: every presence correlation of the watch and the chain check goes 
     assert.equal(m.status, 'ok', JSON.stringify(m.analysis?.errors));
     assert.ok(calls >= 2, `the checks went to the engine client (${calls} calls)`);
     assert.equal(maxInFlight, 1, 'one check in flight at a time');
-    assert.ok(watchTasks.slice(0, -1).every((n) => n === 1), `one window per watch check: ${watchTasks}`);   // the last call: the chain check's batch
+    assert.ok(watchTasks.every((n) => n === 1), `one window per call (watch and chain check): ${watchTasks}`);
+    // AD: the main thread's copy per call is ONE window (CW ≤ 4 s) and its reference CW + M (M = 1.5 s), never the whole take
+    assert.ok(maxX <= 4 * FS && maxRef <= 5.5 * FS, `per call: x ${maxX} frames, ref ${maxRef} frames`);
     assert.equal(m.analysis.positionCheck?.[0]?.verdict, 'ok', JSON.stringify(m.analysis.positionCheck));
     assert.equal(m.analysis.chainCheck?.[0]?.verdict, 'ok', JSON.stringify(m.analysis.chainCheck));
   } finally { await a.close(); }

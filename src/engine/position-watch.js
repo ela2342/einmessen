@@ -98,7 +98,7 @@ export function startPositionWatch({ adapter, client = null, refs, program, play
     if (last) { outIdx = 0; nextCheck += C; }
     if (s.done || bEnd < s.CW) return Promise.resolve(afterCheck(last));
     const a = bEnd - s.CW;
-    const job = { x: Float32Array.from(x.subarray(a, bEnd)), x0: a, refs: [refFor(s.refAt, a, bEnd, fs)], fs, tasks: [{ kind: 'presence', a, b: bEnd, bands: { in: ref.bandHz }, ref: 0 }] };
+    const job = { x: x.slice(a, bEnd), x0: a, refs: [refFor(s.refAt, a, bEnd, fs)], fs, tasks: [{ kind: 'presence', a, b: bEnd, bands: { in: ref.bandHz }, ref: 0 }] };
     return presenceBatch(client, job).then(([res]) => { if (!over) judge(o, s, ref, a, bEnd, res.in); return afterCheck(last); });
   };
   /** the check's verdict on the main thread (cheap): presence run, the position check at the first window at level. */
@@ -215,15 +215,15 @@ export async function chainChangedCheck({ recording, program, refs, prerollFrame
       const j0 = Math.round(first + (windows > 1 ? (last - first) * w / (windows - 1) : 0)), r0 = prerollFrames + j0;
       if (r0 + CW <= recording.length) wins.push([j0, r0]);
     }
-    if (client?.ladderDsp && wins.length) {
-      // one batch: x = the recording span of all windows, on the content-frame axis (x0 = the first window's j0)
-      const jA = wins[0][0], jB = wins[wins.length - 1][0] + CW, x = Float32Array.from(recording.subarray(prerollFrames + jA, prerollFrames + jB));
-      const rr = refFor(refAt, jA, jB, fs);
-      await yieldTask();                                                 // a task boundary per output (an abort / STOP gets in)
+    if (client?.ladderDsp) for (const [j0, r0] of wins) {
+      // AD (BUG-136): ONE window per call and per task — the main thread copies CW samples and fills CW + M reference
+      // samples per window (never the whole take), with a task boundary before each
+      await yieldTask();
       try {
-        const out = await presenceBatch(client, { x, x0: jA, refs: [rr], fs, tasks: wins.map(([j0]) => ({ kind: 'presence', a: j0, b: j0 + CW, bands: { in: ref.bandHz }, ref: 0 })) });
-        for (const r of out) if (r.in.present) res.push(r.in);
-      } catch { /* the check couldn't run: this output stays unverified (a note) */ }
+        const [r] = await presenceBatch(client, { x: recording.slice(r0, r0 + CW), x0: j0, refs: [refFor(refAt, j0, j0 + CW, fs)], fs,
+                                                  tasks: [{ kind: 'presence', a: j0, b: j0 + CW, bands: { in: ref.bandHz }, ref: 0 }] });
+        if (r.in.present) res.push(r.in);
+      } catch { /* the check couldn't run: this window counts as not present (the output may end unverified, a note) */ }
     } else for (const [j0, r0] of wins) {
       await yieldTask();
       const pr = bandPresence(recording.subarray(r0, r0 + CW), j0, refAt, fs, { in: ref.bandHz }).in;
