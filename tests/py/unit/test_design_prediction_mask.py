@@ -94,13 +94,14 @@ class PredictionMask(unittest.TestCase):
                 self.assertFalse(any(e["reason"] == "position-null" for e in v["excluded"]), pos)   # nulls are per position
                 self.assertTrue(all(e["reason"].startswith(REASONS) for e in v["excluded"]))
 
-    def test_unverified_take_falls_back_with_note(self):
+    def test_unverified_take_is_used_with_a_note(self):
+        """owner 2026-12-26: an unverified take is used (information note), never replaced by the average."""
         ms = copy.deepcopy(self.ms)
         m = next(x for x in ms if x["positionId"] == "P3")
-        m["analysis"] = dict(m.get("analysis") or {}, verification="unverified")
+        m["analysis"] = dict(m.get("analysis") or {}, verification="unverified", verificationReasons=["slip-check-inconclusive"])
         mk = ed.prediction_mask(ms, self.r, c.cal(), "P3")
-        self.assertFalse(mk["atMeasuredPosition"])
-        self.assertEqual([n["code"] for n in mk["notes"]], ["take-unverified", "average-no-take"])
+        self.assertTrue(mk["atMeasuredPosition"])
+        self.assertEqual([n["code"] for n in mk["notes"]], ["take-unverified"])
 
     def test_black_box_design(self):
         r = ed.design(self.ms, c.with_cal_params(ed.preset("dj")), c.cal())
