@@ -219,6 +219,7 @@ export async function chainChangedCheck({ recording, program, refs, prerollFrame
       // one batch: x = the recording span of all windows, on the content-frame axis (x0 = the first window's j0)
       const jA = wins[0][0], jB = wins[wins.length - 1][0] + CW, x = Float32Array.from(recording.subarray(prerollFrames + jA, prerollFrames + jB));
       const rr = refFor(refAt, jA, jB, fs);
+      await yieldTask();                                                 // a task boundary per output (an abort / STOP gets in)
       try {
         const out = await presenceBatch(client, { x, x0: jA, refs: [rr], fs, tasks: wins.map(([j0]) => ({ kind: 'presence', a: j0, b: j0 + CW, bands: { in: ref.bandHz }, ref: 0 })) });
         for (const r of out) if (r.in.present) res.push(r.in);
