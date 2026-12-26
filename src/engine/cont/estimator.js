@@ -22,6 +22,8 @@ export const CONT_LAG_MIN_RHO = 0.5;
 export const CONT_ARRIVAL_MIN_PEAK_DB = 15;        // E-19's validity criterion, per slot
 /** E-107 feed: the IR-derived fields (delay, tail, polarity) are recomputed every this many hops (≈ 0.2 s at a 1024 hop). */
 export const CONT_TIMING_EVERY = 10;
+/** The window ring (E-51 reads): cached samples are re-read once the model moved them by more than this. */
+export const CONT_RING_TOL_SAMPLES = 0.01;
 const FADE_S = 0.05;
 const INTERP_HW = 2 * HALF_WIDTH;
 const WARMUP_FRAMES = 10;
@@ -123,7 +125,12 @@ export class ContEstimator {
   window(t) {
     const L = this.L, R = this.R, y = new Float64Array(L), { a, b } = this.model;
     this.rs ??= new Float64Array(R);
-    if (this.rsTo === undefined || this.rsTo === null || t < this.rsFrom || this.rsTo < t) { this.rsFrom = t; this.rsTo = t; }
+    // the cached samples were read with the model rsModel: once the current model places any sample of this window more
+    // than CONT_RING_TOL_SAMPLES elsewhere (the warm-up fit, a refit), the ring restarts — a window never mixes models by more
+    const m0 = this.rsModel, off = (tau) => (m0 ? Math.abs(a - m0.a + (b - m0.b) * tau) : Infinity);
+    if (this.rsTo === undefined || this.rsTo === null || t < this.rsFrom || this.rsTo < t || Math.max(off(t), off(t + L)) > CONT_RING_TOL_SAMPLES) {
+      this.rsFrom = t; this.rsTo = t; this.rsModel = { a, b };
+    }
     const from = this.rsTo, to = t + L;
     if (to > from) {
       if (a === 0 && b === 0) for (let tau = from; tau < to; tau++) this.rs[tau % R] = this.ring[tau % R];
