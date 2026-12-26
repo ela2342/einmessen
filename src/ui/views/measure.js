@@ -212,7 +212,7 @@ function ResultCard({ pr }) {
   const [left, setLeft] = useState(null);
   const keepRef = useRef(null);
   const unv = isUnverified(m);   // D-047: shown as information; the take is used like any other (owner, 2026-12-26)
-  useEffect(() => { const el = keepRef.current; if (el) el.focus(); }, [m]);   // default focus: Keep (starts nothing)
+  useEffect(() => { const el = keepRef.current; if (el) { el.focus({ preventScroll: true }); if (el.scrollIntoView) el.scrollIntoView({ block: 'nearest' }); } }, [m]);   // default focus: Keep (starts nothing), and in view
   useEffect(() => {
     if (!pr.autoKeepAt) { setLeft(null); return undefined; }
     const t = setInterval(() => setLeft(Math.max(0, Math.ceil((pr.autoKeepAt - Date.now()) / 1000))), 200);
@@ -260,7 +260,6 @@ function ResultCard({ pr }) {
     ${learning ? html`<p class="verdict">${runVerdict(m, (c) => (session.setup.channels.find((x) => x.out === c.out) || {}).name || c.role)}</p>` : null}
     ${cause ? html`<p class="cause">${cause}</p>` : null}
     ${isContTake(m) && m.status !== 'invalid' && !(contPeriods(m) >= 2) ? html`<p class="small dim" data-tip="ctl.finish-take" tabindex="0" data-testid="result-short-take">${SHORT_TAKE_NOTE}</p>` : null}
-    ${isContTake(m) ? html`<p class="small dim" data-tip="term.cont-take" tabindex="0" data-testid="result-method-note">${CONT_METHOD_NOTE}</p>` : null}
     ${unv && !invalid ? html`<div class="msg warn" role="status" data-testid="result-unverified"><span class="glyph" aria-hidden="true">◐</span><span>
       <span data-tip="term.unverified-take" data-term="term.unverified-take" tabindex="0">unverified</span>${m.analysis?.verificationReasons?.length ? `: ${verificationReasonText(m.analysis.verificationReasons)}` : ''}. The take is used in designs; measuring again would confirm it.</span></div>` : null}
     <div class="result-actions">
@@ -269,6 +268,7 @@ function ResultCard({ pr }) {
       <${Button} tip="ctl.redo" onClick=${() => services.measure.redo()} testid="redo">Redo</${Button}>
       <${Button} kind="quiet" tip="ctl.discard" onClick=${() => services.measure.discard()} testid="discard">Discard</${Button}>
     </div>
+    ${isContTake(m) ? html`<p class="small dim" data-tip="term.cont-take" tabindex="0" data-testid="result-method-note">${CONT_METHOD_NOTE}</p>` : null}
   </section>`;
 }
 
