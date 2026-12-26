@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createStore, initialState } from '../../../src/ui/state/store.js';
-import { createMeasureService, makePositions, pendingKeptText } from '../../../src/ui/services/measure.js';
+import { createMeasureService, makePositions, keptToastText } from '../../../src/ui/services/measure.js';
 import { makeSession } from '../../../src/ui/services/session.js';
 import { resolveParams } from '../../../src/ui/services/design.js';
 import { invalidTakeText } from '../../../src/ui/measurement-texts.js';
@@ -35,8 +35,10 @@ test('#12: starting the next measurement keeps the pending take (toast), it neve
   await measure.start('P2');   // the engine is missing here, so the start itself fails afterwards: the keep came first
   assert.equal(store.get().measure.pendingResult, null);
   assert.ok(store.get().session.measurementIds.includes('new'));
-  assert.equal(toasts[0], pendingKeptText('P1'));
-  assert.equal(pendingKeptText('P3'), "P3 kept. Delete it in its ⋯ menu if you don't want it.");
+  assert.equal(toasts[0], "Kept P1. Delete it in its ⋯ menu if you don't want it.");
+  assert.equal(keptToastText('P3', { take: 2, pendingHint: true }), "Kept P3 (take 2, now active). Delete it in its ⋯ menu if you don't want it.");
+  assert.equal(keptToastText('P3', { record: true }), 'Kept P3 as a record (invalid, no curves).');
+  assert.equal(keptToastText('P3'), 'Kept P3');
 });
 
 test('#25: an invalid take is kept as a record: stored, not the active take, no older raw data dropped', async () => {
@@ -48,7 +50,7 @@ test('#25: an invalid take is kept as a record: stored, not the active take, no 
   assert.ok(st.session.measurementIds.includes('new'), 'stored');
   assert.equal(st.session.positions.find((p) => p.id === 'P1').activeTakeId, 'old', 'the valid take stays active');
   assert.ok(rows.get('old').recording, 'the older take keeps its raw recording');
-  assert.match(invalidTakeText({ analysis: { errors: ['aborted'] } }), /^✕ invalid: .+\. It has no curves, so it adds nothing to a design\.$/);
+  assert.match(invalidTakeText({ analysis: { errors: ['aborted'] } }), /^✕ Measurement invalid \(.+\): it has no curves, so designs can't use it\. Redo it, or keep it as a record\.$/);
 });
 
 test('a valid take still becomes the active take when kept', async () => {

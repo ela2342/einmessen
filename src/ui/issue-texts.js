@@ -14,6 +14,8 @@ const sig = (x) => {
 const rnd = (x) => Number(Number(x).toPrecision(2));
 const hz = (x) => (Number.isFinite(Number(x)) ? freq(Number(Number(x).toPrecision(3))) : '—');
 const pick = (re, s, i = 1) => { const m = re.exec(s); return m ? m[i] : null; };
+/** ux-spec v1.194 §5.4: the line under the design heading without a mic cal. */
+export const DESIGNED_UNCALIBRATED_TEXT = "ⓘ Designed without a mic calibration file: the curves include the mic's own response (for measurement mics usually small, mostly at the highest and lowest frequencies). Load the mic's cal file in Setup to correct for it.";
 /** ux-spec v1.193: the design note and the variant card's tooltip when no mic cal is loaded. */
 export const UNCALIBRATED_TEXT = 'No mic calibration loaded: the curves include the mic\'s own response (for measurement mics usually small, mostly at the highest and lowest frequencies). Load the mic\'s calibration file for a more accurate result.';
 

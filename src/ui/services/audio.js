@@ -371,7 +371,7 @@ export function createAudioService({ store, toast, adapter = null, adapterSource
     }
     if (a.playing || a.countdown) return 'Stop the current output first.';
     if (kind === 'levelCheck' && ladderSource && !ladderSource(kind, outs[0])) return 'Run the level ladder first.';
-    if (kind === 'measure' && get().measure.phase === 'analysing') return 'Analysing the last run…';
+    if (kind === 'measure' && get().measure.phase === 'analysing') return 'The last run is still being analysed.';
     return null;
   }
 

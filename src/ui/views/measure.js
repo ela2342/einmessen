@@ -16,7 +16,7 @@ import { readyToMeasure, setupStatus, chClass, channelProblems } from '../state/
 import { num, ms as fmtMs, ppm, clock, hhmm, freq, freqRange, samples as fmtSamples } from '../format.js';
 import { gradeInfo, lagSpread, likelyCause, makePositions, nextPosition, runVerdict, isUnverified, verificationReasonText, positionSequence, sequenceNextText, sequenceDoneText } from '../services/measure.js';
 import { MEASUREMENT_CODES } from '../../contracts/measurement.js';
-import { measurementCodeText, measurementCodeShort, invalidTakeText } from '../measurement-texts.js';
+import { measurementCodeText, measurementCodeShort, invalidTakeText, invalidKeepTip } from '../measurement-texts.js';
 import { startVerb, NO_POSITION_LABEL, NO_POSITION_WHY } from '../state/start-label.js';   // dashboard start label
 import { activeMeasurements, positionTakeInfo, takeValidity, takeInvalidText, takeNoteTexts } from '../state/takes.js';
 import { RunMonitor } from '../components/run-monitor.js';
@@ -256,7 +256,7 @@ function ResultCard({ pr }) {
     ${unv && !invalid ? html`<div class="msg warn" role="status" data-testid="result-unverified"><span class="glyph" aria-hidden="true">◐</span><span>
       <span data-tip="term.unverified-take" data-term="term.unverified-take" tabindex="0">unverified</span>${m.analysis?.verificationReasons?.length ? `: ${verificationReasonText(m.analysis.verificationReasons)}` : ''}. The take is used in designs; measuring again would confirm it.</span></div>` : null}
     <div class="result-actions">
-      <button type="button" ref=${keepRef} class="btn primary" data-tip="ctl.keep" data-testid="keep" onClick=${() => services.measure.keep().then(() => document.getElementById('guide-heading')?.focus())}>
+      <button type="button" ref=${keepRef} class="btn primary" data-tip="ctl.keep" data-tip-value=${invalid ? invalidKeepTip(m) : undefined} data-testid="keep" onClick=${() => services.measure.keep().then(() => document.getElementById('guide-heading')?.focus())}>
         Keep${left !== null ? html` <span class="num">(${left})</span>` : null}</button>
       <${Button} tip="ctl.redo" onClick=${() => services.measure.redo()} testid="redo">Redo</${Button}>
       <${Button} kind="quiet" tip="ctl.discard" onClick=${() => services.measure.discard()} testid="discard">Discard</${Button}>

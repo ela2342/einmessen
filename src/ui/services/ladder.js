@@ -606,7 +606,7 @@ export function confirmedLevelNotes(p, { channels = [], confirmed = {}, margin =
   const list = `${outs.map((o) => `${nm(o)} ${r1(confirmed[o])}`).join(', ')} dBFS`;
   const notes = p.below.map((b) => {
     const m = Number.isFinite(margin[b.out]) ? margin[b.out] - b.db : null;
-    return `ⓘ The speakers differ by more than 20 dB at the mic (${list}); ${b.name} plays ${r1(b.db)} dB below its confirmed level${m !== null ? `, still ${r0(m)} dB above the room noise` : ''}.`;
+    return `ⓘ The speakers differ by more than 20 dB at the mic (${list}); ${b.name} plays ${r1(b.db)} dB below its confirmed level${m === null ? '' : m >= 0 ? `, still ${r0(m)} dB above the room noise` : `, now ${r0(-m)} dB below the room noise`}.`;
   });
   return { notes };
 }

@@ -88,6 +88,8 @@ test('ux-spec v1.191 §5.6: the 20 dB trim limit is a note, never a block', asyn
   const b = confirmedLevelProposal({ levelDbfs: -35, channels, confirmed, margin: { 0: 30, 1: 14, 2: 35 } });
   const nb = confirmedLevelNotes(b, { channels, confirmed, margin: { 0: 30, 1: 14, 2: 35 } });
   assert.equal(nb.block, undefined); assert.match(nb.notes[0], /R plays 6\.0 dB below its confirmed level, still 8 dB above the room noise\.$/);
+  const neg = confirmedLevelNotes(b, { channels, confirmed, margin: { 0: 30, 1: 4, 2: 35 } });
+  assert.match(neg.notes[0], /R plays 6\.0 dB below its confirmed level, now 2 dB below the room noise\.$/, 'v1.195: m < 0');
   assert.match(confirmedLevelNotes(r, { channels, confirmed }).notes[0], /below its confirmed level\.$/, 'no margin → the room-noise clause is dropped');
 });
 

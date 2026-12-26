@@ -176,8 +176,11 @@ export function sentDeficitDb(spec) {
 }
 
 
-/** ux-spec v1.192 §10.3.2: an invalid take can be kept (as a record); it shows its reason. */
+const invalidWhy = (m) => [...new Set((m?.analysis?.errors || []).map((e) => measurementCodeShort(e)))].join(', ') || 'no result';
+/** ux-spec v1.194 §10.3.2: the Keep tooltip value for an invalid run. */
+export function invalidKeepTip(m) { return `Keeps this run as a record. It's invalid (${invalidWhy(m)}) and has no curves, so designs can't use it; the position's active take stays as it was.`; }
+/** ux-spec v1.194 §10.3.2: an invalid take can be kept (as a record); it shows its reason. */
 export function invalidTakeText(m) {
-  const why = [...new Set((m?.analysis?.errors || []).map((e) => measurementCodeShort(e)))].join(', ') || 'no result';
-  return `✕ invalid: ${why}. It has no curves, so it adds nothing to a design.`;
+  const why = invalidWhy(m);
+  return `✕ Measurement invalid (${why}): it has no curves, so designs can't use it. Redo it, or keep it as a record.`;
 }

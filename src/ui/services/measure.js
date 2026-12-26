@@ -262,7 +262,7 @@ export function createMeasureService({ store, audio, db, toast, getEngine, getLa
     const why = audio.blockReason({ outs, kind: 'measure' });
     if (why) return { ok: false, reason: why };
     const pend = get().measure.phase === 'review' ? get().measure.pendingResult : null;
-    if (pend) { await keep({ toastText: pendingKeptText(pend.measurement.positionId) }); }
+    if (pend) await keep({ pendingHint: true });
     const eng = await getEngine();
     if (!eng || !audio.adapter.raw) return { ok: false, reason: "The measurement engine didn't load. Reload the page (Shift+Reload); if it stays, the banner above says why." };
     let plan;
@@ -362,7 +362,7 @@ export function createMeasureService({ store, audio, db, toast, getEngine, getLa
     setMeasure((x) => (x.pendingResult && x.pendingResult.autoKeepAt ? { ...x, pendingResult: { ...x.pendingResult, autoKeepAt: null } } : x));
   }
 
-  async function keep({ toastText = null } = {}) {
+  async function keep({ pendingHint = false } = {}) {
     clearTimeout(autoKeepTimer);
     const pr = get().measure.pendingResult;
     if (!pr) return;
@@ -392,7 +392,7 @@ export function createMeasureService({ store, audio, db, toast, getEngine, getLa
       return { ...st, measurements, measure: { ...st.measure, phase: 'idle', pendingResult: null, monitor: null, lastRun: lastRunSummary(m, nameOf), takeChecks: { ...(st.measure.takeChecks || {}), [m.positionId]: checks }, activePositionId: nextPosition(sess, measurements, m.positionId) },
         session: { ...sess, positions, measurementIds, updatedAt: new Date().toISOString() } };
     });
-    toast(toastText || (record ? keptRecordText(m.positionId) : take > 1 ? `Kept ${m.positionId} (take ${take}, now active)` : `Kept ${m.positionId}`));
+    toast(keptToastText(m.positionId, { take, record, pendingHint }));
   }
 
   /** US-011 Pin take: keep (or let go) the raw recording of this take when a newer one replaces it. */
@@ -489,7 +489,9 @@ export function ladderMissingText(names) {
   return `Run the level ladder for ${list} first.`;
 }
 
-/** ux-spec v1.192 §10.3.2: the toast when starting the next measurement keeps a pending take. */
-export const pendingKeptText = (pid) => `${pid} kept. Delete it in its ⋯ menu if you don't want it.`;
-/** An invalid take kept as a record (team-lead 2026-12-26): stored, not the active take. */
-export const keptRecordText = (pid) => `Kept ${pid} as a record (invalid; not used in designs)`;
+/** ux-spec v1.194 §10.3.2 / §13: the Keep toast; pendingHint = the next start kept it; record = an invalid run. */
+export function keptToastText(pid, { take = 1, record = false, pendingHint = false } = {}) {
+  if (record) return `Kept ${pid} as a record (invalid, no curves).`;
+  const base = take > 1 ? `Kept ${pid} (take ${take}, now active)` : `Kept ${pid}`;
+  return pendingHint ? `${base}. Delete it in its ⋯ menu if you don't want it.` : base;
+}

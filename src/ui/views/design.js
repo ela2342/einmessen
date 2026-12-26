@@ -9,7 +9,7 @@ import { Button, KV, Empty, Msg, PLOT_CAPTIONS } from '../components/ui.js';
 import { PlotStack, RangePresets } from '../plot/stack.js';
 import { FREQ_PRESETS, fitWindow } from '../plot/data.js';
 import { activeMeasurements } from '../state/takes.js';
-import { UNCALIBRATED_TEXT } from '../issue-texts.js';
+import { UNCALIBRATED_TEXT, DESIGNED_UNCALIBRATED_TEXT } from '../issue-texts.js';
 import { num, ms as fmtMs, freq, freqRange, int, tidyNumbers } from '../format.js';
 import { TEMPLATES, TEMPLATE_LABELS, LIVE_BUDGET_MS, modifiedPaths, preRingSummary, deepMerge, issueText, resultNaming, legacyAlignmentKeys, unmatchedAlignment, alignableDrivers, variantSubtitle, averagingSummary, fitRange } from '../services/design.js';
 
@@ -231,6 +231,7 @@ function DesignMain() {
       <span class="dim small" data-tip="metric.measured-design-window" tabindex="0" data-testid="design-basis">before = measured as the design uses it (IR window −20…+500 ms)</span>
       ${uncal ? html`<span class="status warn" data-tip="term.uncalibrated" tabindex="0">! uncalibrated</span>` : null}
     </div>
+    ${uncal ? html`<p class="small dim" data-tip="term.uncalibrated" tabindex="0" data-testid="designed-uncalibrated">${DESIGNED_UNCALIBRATED_TEXT}</p>` : null}
     ${status === 'error' ? (() => {
       const err = store.get().design.variants[sel].error, it = issueText(err, issueCtx(session, null));
       return html`<${Msg} kind="error" text=${it.code && it.text && !/^Design message/.test(it.text) ? it.text : `${it.text} ${tidyNumbers(err)}`}
