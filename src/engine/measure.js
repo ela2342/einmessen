@@ -114,7 +114,7 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
     played = playedView(playback);
     // E-94 v1.94/v1.95: the coherent position check (real time; audit set: notes only, it never stops the run)
     try { refs = measurementReference(ladder, adapter); } catch { refs = null; }   // play() has validated the handle already
-    if (refs) watch = startPositionWatch({ adapter, refs, program: played, playback, startFrame: f0,
+    if (refs) watch = startPositionWatch({ adapter, client, refs, program: played, playback, startFrame: f0,
       ...(testHooks?.positionWatchOnEvent ? { onEvent: testHooks.positionWatchOnEvent } : {}), holdOpenForTest: !!testHooks?.positionWatchHoldOpen });   // tests only (AD §106)
     const total = (capFrames + preamble) / fs;
     onProgress({ phase: 'playing', elapsedS: 0, totalS: total, preambleS: preamble / fs });
@@ -165,7 +165,7 @@ export async function runMeasurement({ adapter, client, plan, signal, onProgress
       // AD §96: the ladder handle records where it ran (runLevelLadder meta.positionId); an explicit flag still wins
       const lp = refs.ladderPositionId ?? null;
       const atLadderPosition = meta.atLadderPosition ?? (lp !== null ? meta.positionId === lp : meta.positionId == null);
-      const cc = await chainChangedCheck({ recording, program: played, refs, prerollFrames: tl.preroll, atLadderPosition });
+      const cc = await chainChangedCheck({ recording, program: played, refs, prerollFrames: tl.preroll, atLadderPosition, client });
       m.analysis.chainCheck = cc.perOut;
       if (cc.quieter.length && !m.analysis.warnings.includes('chain-quieter-than-ladder')) m.analysis.warnings.push('chain-quieter-than-ladder');
       // audit set: louder than the level check predicted → a NOTE ('chain-louder-than-ladder', analysis.chainCheck has the
