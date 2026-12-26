@@ -586,7 +586,7 @@ export function createWebAudioAdapter(opts = {}) {
     if (program.layouts) src.onerror = () => {
       try { console.error('einmessen layout player: process() failed; playback stopped'); } catch { /* no console */ }
       adapter.stopAll();
-      emit('error', { code: 'player-failed', message: 'the measurement player on the audio thread failed; playback was stopped' });
+      emit('error', { code: 'aborted', message: 'the measurement player on the audio thread failed; playback was stopped (player-failed)' });
     };
     src.onended = () => {
       chunk.ended = true; src.disconnect(); e?.disconnect(); g.disconnect();
