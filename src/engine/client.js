@@ -70,6 +70,8 @@ export function createEngineClient({ mode = 'worker' } = {}) {
     fftPlans(sizes, opts = {}) { return call('fftPlans', { sizes }, [], opts).promise; },
     /** BUG-095: the plan's 1/3-octave stimulus spectrum (interim.js stimulusSpectrum), computed in the engine worker. */
     stimulusSpectrum(plan, opts = {}) { return call('stimulusSpectrum', { plan }, [], opts).promise; },
+    /** BUG-095: programSpectrum(pinkProgram({ out, levelDbfsRms, stimulusHpHz, durationS, sampleRate })) in the engine worker (the dock's pink line). */
+    pinkSpectrum(args, opts = {}) { return call('pinkSpectrum', { ...args }, [], opts).promise; },
     terminate() {
       worker?.terminate();
       for (const [, p] of pending) p.reject(Object.assign(new Error('engine terminated'), { code: 'aborted' }));
