@@ -6,16 +6,26 @@
 
 import { contProgram, strictPreambleS, MAX_DURATION_S, LIVE_TF_MIN_S } from '../io/adapter.js';
 import { SafetyError } from '../io/safety-error.js';
+import { CAPTURE_LEAD_S } from '../io/gate-constants.js';
+import { measurementPlanOfCont } from './take.js';
+
+/** The stored take's recorder: consecutive capture windows of this length, assembled in the engine worker. */
+export const CONT_RECORD_WINDOW_S = 2;
+export const CONT_RECORD_TAIL_S = 0.2;               // recorded after the output's end (the room's tail, as a post-roll)
 
 export const CONT_CONTINUE_LEAD_S = 5;                 // the next chunk is scheduled this long before the current one's end
 export const CONT_FIRST_CHUNK_MIN_S = CONT_CONTINUE_LEAD_S + 3;
 
 /**
- * startContinuous({ adapter, ladder, plan (buildContPlan, at the confirmed levels), durationS? (first chunk) })
- * → session { reference, status, stop(), on(event, cb), subscribe(live, opts, cb) }.
+ * startContinuous({ adapter, ladder, plan (buildContPlan, at the confirmed levels), durationS? (first chunk),
+ *   record?: { client, tPrerollS = 0.5, roles?, timingRefOut?, driverIds? } })
+ * → session { reference, status, stop(), finish(meta?) (with record), on(event, cb), subscribe(live, opts, cb) }.
+ * record: the take is recorded (pre-roll + the whole take + a 0.2 s tail) in consecutive capture windows the engine worker
+ * assembles; finish() fades the output out (as STOP) and analyses the take (E-105, architecture §3.3a) → a Measurement.
+ * stop() discards.
  * Events: 'chunk' { startFrame, endFrame }, 'stopped' { reason: 'user'|'stopped'|'ended'|'error', code?, message? }.
  */
-export function startContinuous({ adapter, ladder, plan, durationS }) {
+export function startContinuous({ adapter, ladder, plan, durationS, record = null }) {
   if (plan?.kind !== 'cont') throw new SafetyError('program', 'a continuous plan is required');
   const fs = adapter.openInfo?.sampleRate;
   if (!fs) throw new SafetyError('not-open', 'adapter not open');
@@ -24,7 +34,21 @@ export function startContinuous({ adapter, ladder, plan, durationS }) {
   const maxA = Math.max(LIVE_TF_MIN_S, Math.floor(MAX_DURATION_S - strictPreambleS(top, fs) - 0.5));
   let d = Math.min(durationS ?? maxA, maxA);
   if (d < CONT_FIRST_CHUNK_MIN_S) d = Math.min(CONT_FIRST_CHUNK_MIN_S, Math.max(maxA, LIVE_TF_MIN_S));
-  const first = adapter.play(contProgram({ plan, durationS: d }), { ladder });
+  const rec = record ? { P0: Math.round((record.tPrerollS ?? 0.5) * fs), windows: [], failed: null } : null;
+  // with a recorder the start is chosen here: the pre-roll's first frame must still be ≥ CAPTURE_LEAD_S ahead (D1)
+  const f0 = rec ? adapter.nowFrame() + Math.round(CAPTURE_LEAD_S * fs) + rec.P0 : undefined;
+  const W = Math.round(CONT_RECORD_WINDOW_S * fs);
+  const addWindow = () => {
+    const i = rec.windows.length, start = f0 - rec.P0 + i * W, { port1, port2 } = new MessageChannel();
+    const w = { start, frames: W, samples: null };
+    w.p = record.client.capture(start, W, port1).then((r) => { w.samples = r.samples; }, (e) => { if (e?.code !== 'aborted') rec.failed ??= e; });
+    w.cap = adapter.capture(start, W, port2);
+    rec.windows.push(w);
+  };
+  if (rec) { addWindow(); addWindow(); }                               // the next window is always registered ahead
+  let first;
+  try { first = adapter.play(contProgram({ plan, durationS: d }), { ladder, ...(f0 !== undefined ? { startFrame: f0 } : {}) }); }
+  catch (e) { if (rec) for (const w of rec.windows) { try { w.cap?.end?.(); } catch { /* ended */ } } throw e; }
   const info = adapter.openInfo, contentStart = first.programStartFrame ?? first.startFrame;
   const listeners = new Map();
   const emit = (ev, x) => { for (const cb of listeners.get(ev) ?? []) { try { cb(x); } catch { /* listeners never block safety */ } } };
@@ -44,6 +68,10 @@ export function startContinuous({ adapter, ladder, plan, durationS }) {
     else finish('ended');
   });
   const timer = setInterval(() => {
+    if (rec && !rec.closed) {                                           // keep one capture window registered ahead
+      const lastW = rec.windows[rec.windows.length - 1];
+      if (adapter.nowFrame() >= lastW.start - W / 2) addWindow();
+    }
     if (stopped) return;
     const nowF = adapter.nowFrame(), c = current;
     const rampEnd = c.envelope ? c.startFrame + c.envelope.rampEndFrame : c.startFrame;
@@ -58,6 +86,7 @@ export function startContinuous({ adapter, ladder, plan, durationS }) {
   }, 100);
   timer.unref?.();
   track(first);
+  const closeRecorder = () => { rec.closed = true; for (const w of rec.windows) { try { w.cap?.end?.(); } catch { /* ended */ } } };
   const session = {
     /** The estimator's reference: the plan, the frame of content phase 0, the latency lower bound, the current end. */
     get reference() {
@@ -71,6 +100,29 @@ export function startContinuous({ adapter, ladder, plan, durationS }) {
       current.stop();
       push({ endFrame: Math.min(endFrame(), adapter.nowFrame()) });
       finish('user');
+      if (rec) closeRecorder();                                         // STOP discards the take
+    },
+    /**
+     * Finish the take (E-105): the output fades out as on STOP, the recorder runs CONT_RECORD_TAIL_S past it, and the
+     * recording (pre-roll, the take, the tail) is analysed in the engine client → Promise<Measurement> (plan.method 'cont').
+     */
+    async finish(meta = {}) {
+      if (!rec) throw new SafetyError('program', 'this continuous session was started without a recorder');
+      const endF = Math.min(endFrame(), adapter.nowFrame() + Math.round(0.05 * fs));
+      if (!stopped) { reason = 'finished'; current.stop(); push({ endFrame: endF }); finish('finished'); }
+      const recEnd = endF + Math.round(CONT_RECORD_TAIL_S * fs), r0 = f0 - rec.P0;
+      while (rec.windows[rec.windows.length - 1].start + W < recEnd) addWindow();
+      rec.closed = true;
+      const need = rec.windows.filter((w) => w.start < recEnd);
+      for (const w of rec.windows.filter((x) => x.start >= recEnd)) { try { w.cap?.end?.(); } catch { /* ended */ } }
+      await Promise.all(need.map((w) => w.p));                         // the last window completes ≤ 2 s after the tail
+      if (rec.failed) throw rec.failed;
+      if (need.some((w) => !w.samples)) throw Object.assign(new Error('the take\'s recording is incomplete'), { code: 'capture-gap' });
+      const n = recEnd - r0, recording = new Float32Array(n);
+      for (const w of need) if (w.samples) recording.set(w.samples.subarray(0, Math.min(w.samples.length, n - (w.start - r0))), w.start - r0);
+      // the take's content (stimulus phase 0) starts at contentStart (after any governor preamble): that is the pre-roll's end
+      const mplan = measurementPlanOfCont(plan, { tPrerollS: (contentStart - r0) / fs, roles: record.roles, timingRefOut: record.timingRefOut, driverIds: record.driverIds });
+      return record.client.analyse(recording, mplan, { meta });
     },
     on(ev, cb) { if (!listeners.has(ev)) listeners.set(ev, new Set()); listeners.get(ev).add(cb); return () => listeners.get(ev).delete(cb); },
     /** live.subscribe({ layer: 'cont', reference }) for this session; continuations and STOP are forwarded. */
