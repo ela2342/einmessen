@@ -59,7 +59,7 @@ test('EE-1 classification: with our speaker dominating ((c) active), a loud room
 });
 
 test('EE-1a/EE-1b: only LADDER programs get the switch — a level-check pink (run handle) has no setRelativeWatch and keeps (c); a measurement with a +12 dB step still trips (c)', async () => {
-  const a = await sim(QUIET({}, { gainStep: { atS: 40, db: 12 } }), 50);
+  const a = await sim(QUIET({}, { gainStep: { atS: 10, db: 12, kind: 'plan' } }), 50);   // the step inside the measurement only (no measurement ramp now, owner)
   const lad = await withLadder(a, [{ out: 0, kind: 'main' }]);
   const pb = a.play(pinkProgram({ out: 0, levelDbfsRms: -50, durationS: 2 }), { ladder: lad });
   assert.equal(pb.setRelativeWatch, undefined, 'no suspension switch outside the ladder');

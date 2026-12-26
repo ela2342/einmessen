@@ -38,20 +38,14 @@ const seamsOf = (s) => s.reference?.seams || [];
 // ramp) so they test what they are about; the ramp case is its own test.
 const LV = -50;
 
-test('E-70: live TF at −45 ramps from −50 (≤ 0.6 dB/s); the engine continuation B starts at the end of A, at constant gain 1', async () => {
+test('E-70: after a confirmed ladder live TF at −45 starts at its level (no ramp preamble, owner 2026-12-25); the engine continuation B starts at the end of A, at constant gain 1', async () => {
   const { a, ladder } = await sim();
   const s = startLiveTf({ adapter: a, ladder, out: 0, levelDbfsRms: -45, durationS: 20 });
   try {
     const pb = a.lastPlayback, fs = a.openInfo.sampleRate;
-    const env = pb.envelope;
-    assert.ok(env && Number.isFinite(env.rampEndFrame), 'chunk A carries a ramp envelope');
-    const rampEnd = env.rampEndFrame >= pb.startFrame ? env.rampEndFrame : pb.startFrame + env.rampEndFrame;
-    // applied level (target −45 + gain) every 10 ms: starts ≤ −50, never rises faster than 0.6 dB/s (+1 %), reaches −45
-    const lv = []; for (let f = pb.startFrame + Math.round(0.05 * fs); f < rampEnd + fs; f += 480) { const g = a.outputGainAt(f); if (g > 0) lv.push(-45 + 20 * Math.log10(g)); }
-    assert.ok(lv[0] <= -50 + 0.05, `starts at ${lv[0].toFixed(2)} dBFS`);
-    let worst = 0; for (let i = 100; i < lv.length; i++) worst = Math.max(worst, lv[i] - lv[i - 100]);   // rise per 1 s
-    assert.ok(worst <= 0.6 * 1.01 + 1e-9, `rise ${worst.toFixed(3)} dB per s`);
-    assert.ok(Math.abs(lv[lv.length - 1] + 45) < 0.01, `reaches −45 (${lv[lv.length - 1].toFixed(3)})`);
+    assert.equal(pb.preambleFrames ?? 0, 0, 'no ramp preamble after a confirmed ladder'); assert.equal(pb.envelope, null);
+    const fs50 = Math.round(0.05 * fs);   // past the 50 ms fade-in
+    for (const f of [pb.startFrame + fs50 + 1, pb.startFrame + fs]) assert.equal(a.outputGainAt(f), 1, `at its level from the start (frame ${f - pb.startFrame})`);
     await waitFor(() => s.status.chunks.length >= 2);
     const ch = s.status.chunks, seam = ch[1].startFrame;
     assert.equal(seam, ch[0].endFrame, 'B starts exactly at A\'s end');
