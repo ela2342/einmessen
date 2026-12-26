@@ -312,7 +312,7 @@ SETUP = STOP + [("safety check / close audio", lambda p: p.locator("[data-testid
                 ("ladder start", _tid("ladder-start"), "present"),
                 ("Highest level (details)", _tid("highest-level"), "present")] + SLM
 MEASURE = STOP + [("measure start", _tid("measure-start"), "present"), ("positions list", lambda p: p.get_by_role("listbox", name="Positions"), "present"),
-                  ("blocks", _tid("blocks"), "present")] + SLM
+                  ("blocks (Blocks) or the Method switch (Continuous: no block count)", lambda p: p.locator("[data-testid=blocks]:visible, [data-testid=measure-method]:visible"), "present")] + SLM
 RESULT = STOP + [("Keep", _tid("keep"), "enabled"), ("Discard", _tid("discard"), "enabled")]
 DESIGN = STOP + [("design variant chips", lambda p: p.locator("[data-testid^=variant-]:visible"), "present"),
                  ("design plot", _tid("design-plot"), "present"), ("design prediction", _tid("design-prediction"), "present")]

@@ -16,6 +16,7 @@
 // then checked on the regenerated values (fade exactly 50 ms, sliding-window RMS, crest-limited peak).
 
 import { SafetyError } from './safety-error.js';
+import { tEvent } from '../telemetry-bus.js';
 import { WATCHDOG_RMS_ABS_DBFS } from './watchdog.js';
 import { STRICT_POLICY, isPolicy } from './safety-policy.js';
 import { buildProgram, channelPeriod, periodicPinkUnit, pinkUnitKey, planLayouts } from '../stimulus.js';
@@ -55,14 +56,20 @@ const SHAPE_PASSED = new Set();
  * (an empty issue list) is recorded; anything else leaves the check to the governor. → true when recorded.
  */
 export function primeShapePassed({ seed, L, fs, bandHz, version = 1, hpHz = null }, issues) {
+  // diagnostic (worker-live, ×4 trace: the worker's verdicts arrived in 47 ms, yet the first plays re-checked): which key
+  // was primed, and whether the verdict was a pass — telemetry only, never affects the result
+  const key = Array.isArray(bandHz) ? pinkUnitKey({ seed, L, fs, bandHz, version, hpHz }) : null;
+  try { tEvent('shape-prime', { key, pass: Array.isArray(issues) && issues.length === 0, issue: Array.isArray(issues) ? (issues[0] ?? null) : 'no verdict' }); } catch { /* telemetry off */ }
   if (!Array.isArray(issues) || issues.length !== 0) return false;
   if (!Number.isInteger(seed) || !Number.isInteger(L) || !Number.isFinite(fs) || !Array.isArray(bandHz) || bandHz.length !== 2) return false;
-  SHAPE_PASSED.add(pinkUnitKey({ seed, L, fs, bandHz, version, hpHz }));
+  SHAPE_PASSED.add(key);
   if (SHAPE_PASSED.size > 256) SHAPE_PASSED.delete(SHAPE_PASSED.values().next().value);
   return true;
 }
 /** Tests only: forget the passed verdicts (so a test sees the governor's own check again). */
 export function _clearShapePassed() { SHAPE_PASSED.clear(); }
+/** Tests only: how many passed verdicts are recorded. */
+export function _shapePassedCount() { return SHAPE_PASSED.size; }
 // owner (2026-12-25): the program kinds that start at their level after a confirmed ladder (no strictRamp preamble)
 const NO_RAMP_AFTER_LADDER = new Set(['plan', 'live-tf', 'cont']);
 export const RAMP_FLOOR_DBFS = -50;          // a start may jump (50 ms fade) only up to here (strictRamp), per output
@@ -1246,7 +1253,10 @@ export class SafetyGovernor {
         : ref.provenance.kind === 'plan'
         ? (layOk ? pinkUnitKey({ seed: shapeSeed, L, fs, bandHz: ref.provenance.plan.stimulusBandHz, version: ref.provenance.plan.stimulusVersion, hpHz }) : null)
         : pinkUnitKey({ seed: shapeSeed, L, fs, bandHz: [16, 21000], version: hpHz !== null ? 2 : 1, hpHz });
-      const shape = shapeKey !== null && SHAPE_PASSED.has(shapeKey) ? [] : signalShapeIssues(period, fs, [16, 21000], hpHz);
+      const shapeHit = shapeKey !== null && SHAPE_PASSED.has(shapeKey), shapeT0 = shapeHit ? 0 : (globalThis.performance?.now?.() ?? 0);
+      const shape = shapeHit ? [] : signalShapeIssues(period, fs, [16, 21000], hpHz);
+      // diagnostic (as primeShapePassed): the key looked up, hit or miss, and the main thread's cost on a miss
+      try { tEvent('shape-check', { programKind: ref.provenance.kind, out, key: shapeKey, hit: shapeHit, ms: shapeHit ? 0 : (globalThis.performance?.now?.() ?? 0) - shapeT0 }); } catch { /* telemetry off */ }
       if (shapeKey !== null && !shape.length) { SHAPE_PASSED.add(shapeKey); if (SHAPE_PASSED.size > 256) SHAPE_PASSED.delete(SHAPE_PASSED.values().next().value); }
       if (shape.length) fail('signal-shape', `buffer ${out + 1}: ${shape.join('; ')}`);
       if (ref.provenance.kind === 'pink' && n - 2 * F < L) {                       // excerpt: crest on the scaled excerpt
