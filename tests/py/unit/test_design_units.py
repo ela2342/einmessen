@@ -257,20 +257,21 @@ class Validation(unittest.TestCase):
         r2 = ed.design(ms, p, cal)
         for a, b in zip(r["filters"], r2["filters"]):                        # the flag changes nothing any more
             np.testing.assert_array_equal(a["taps"], b["taps"])
+        self.assertTrue(any(w.startswith("uncalibrated: No mic calibration loaded") for w in r["warnings"]))   # no tag
         r3 = ed.design(ms, c.with_cal_params(c.reference_preset("dj")), cal)
         self.assertFalse(any(w.startswith("uncalibrated") for w in r3["warnings"]))
         # design-spec v1.40 §0a: a cal that isn't loaded or belongs to another mic → uncalibrated, with the reason
         p = c.reference_preset("dj"); p["micCalId"] = "other"
         rm = ed.design(ms, p, cal)
         self.assertIsNone(rm["micCal"]); self.assertIs(rm["params"]["allowUncalibrated"], True)
-        self.assertTrue(any(w.startswith(f"uncalibrated: No mic calibration applied: the loaded calibration {cal['id']} "
+        self.assertTrue(any(w.startswith(f"uncalibrated: cal-mismatch: {cal['id']}: No mic calibration applied: the loaded calibration {cal['id']} "
                                          "belongs to another mic") for w in rm["warnings"]), rm["warnings"])
         for a, b in zip(rm["filters"], r["filters"]):                       # = the design without a cal
             np.testing.assert_array_equal(a["taps"], b["taps"])
         p = c.reference_preset("dj"); p["micCalId"] = c.CAL_ID
         rn = ed.design(ms, p, None)
         self.assertIsNone(rn["micCal"])
-        self.assertTrue(any(w.startswith(f"uncalibrated: No mic calibration applied: the calibration file {c.CAL_ID} "
+        self.assertTrue(any(w.startswith(f"uncalibrated: cal-not-loaded: {c.CAL_ID}: No mic calibration applied: the calibration file {c.CAL_ID} "
                                          "isn't loaded") for w in rn["warnings"]), rn["warnings"])
         bad = [dict(m) for m in ms]; bad[0]["cal"] = {"applied": True}
         with self.assertRaisesRegex(ValueError, "already calibrated"):

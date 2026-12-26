@@ -266,10 +266,14 @@ def analyse(measurements, params, mic_cal=None, cache=None):
     cal, cal_why = _cal_status(params, mic_cal)
     pre_warnings = []
     if cal is None:                                                     # AE audit #30, design-spec v1.40 §0a
+        # form (worker-ui parses it): "uncalibrated: <text>" for no cal; "uncalibrated: cal-not-loaded: <micCalId>: …"
+        # and "uncalibrated: cal-mismatch: <loaded micCal id>: …" for the two inconsistencies (ids = einmessen micCal ids)
         why = {"none": "No mic calibration loaded",
-               "missing": f"No mic calibration applied: the calibration file {params.get('micCalId')} isn't loaded",
-               "mismatch": f"No mic calibration applied: the loaded calibration {(mic_cal or {}).get('id')} belongs to "
-                           f"another mic (this design asks for {params.get('micCalId')})"}[cal_why]
+               "missing": f"cal-not-loaded: {params.get('micCalId')}: No mic calibration applied: the calibration file "
+                          f"{params.get('micCalId')} isn't loaded",
+               "mismatch": f"cal-mismatch: {(mic_cal or {}).get('id')}: No mic calibration applied: the loaded "
+                           f"calibration {(mic_cal or {}).get('id')} belongs to another mic (this design asks for "
+                           f"{params.get('micCalId')})"}[cal_why]
         pre_warnings.append(f"uncalibrated: {why}: the curves include the mic's own response, so this design also "
                             "corrects the mic's own frequency response, as if it were part of the room. Measurement "
                             "mics are usually close to flat from about 50 Hz to 10 kHz, so the correction may be a few "
