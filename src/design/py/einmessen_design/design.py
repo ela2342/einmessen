@@ -154,17 +154,24 @@ def _peak_time(ch, t0, sr):
     return t0 + (i + d) / sr
 
 
-def _resolve_cal(params, mic_cal):
-    """Calibration actually applied: params.micCalId selects it; no id → uncalibrated (owner 2026-12-26, AE audit
-    #30: never a refusal; the design says so in 'uncalibrated'). allowUncalibrated is accepted and ignored."""
+def _cal_status(params, mic_cal):
+    """(calibration applied, reason it isn't). Owner rule (2026-12-26) and design-spec v1.40 §0a: never a refusal. No
+    micCalId → uncalibrated; a micCalId whose data isn't loaded, or a loaded calibration with another id, is the same as
+    no cal for the design (a wrong mic's curve is never applied). reason: None (calibrated) | 'none' | 'missing' |
+    'mismatch'. allowUncalibrated is accepted and ignored."""
     cal_id = params.get("micCalId")
     if cal_id is None:
-        return None
+        return None, "none"
     if mic_cal is None:
-        raise ValueError(f"micCalId {cal_id!r} set, but no calibration data was loaded")
+        return None, "missing"
     if mic_cal.get("id") is not None and mic_cal["id"] != cal_id:
-        raise ValueError(f"micCalId {cal_id!r} does not match the loaded calibration {mic_cal['id']!r}")
-    return mic_cal
+        return None, "mismatch"
+    return mic_cal, None
+
+
+def _resolve_cal(params, mic_cal):
+    """Calibration actually applied (None = uncalibrated, see _cal_status)."""
+    return _cal_status(params, mic_cal)[0]
 
 
 ROLLOFF_FIT_FACTOR, ROLLOFF_TOP_FACTOR, ROLLOFF_MAX_F6_HZ = 0.93, 1.36, 60.0     # design-spec F-30a
@@ -256,14 +263,18 @@ def analyse(measurements, params, mic_cal=None, cache=None):
     ms, sr, used_unv, excl_unv, invalid, used_bad = _select(measurements, params)
     plan = topology.resolve(params, ms)
     _check_fixed_options(params)
-    cal = _resolve_cal(params, mic_cal)
+    cal, cal_why = _cal_status(params, mic_cal)
     pre_warnings = []
-    if cal is None:                                                     # AE audit #30
-        pre_warnings.append("uncalibrated: No mic calibration loaded: the curves include the mic's own response, so this design also corrects the "
-                            "mic's own frequency response, as if it were part of the room. Measurement mics are "
-                            "usually close to flat from about 50 Hz to 10 kHz, so the correction may be a few dB off "
-                            "outside that range. Load the mic's calibration file and design again for a calibrated "
-                            "result.")
+    if cal is None:                                                     # AE audit #30, design-spec v1.40 §0a
+        why = {"none": "No mic calibration loaded",
+               "missing": f"No mic calibration applied: the calibration file {params.get('micCalId')} isn't loaded",
+               "mismatch": f"No mic calibration applied: the loaded calibration {(mic_cal or {}).get('id')} belongs to "
+                           f"another mic (this design asks for {params.get('micCalId')})"}[cal_why]
+        pre_warnings.append(f"uncalibrated: {why}: the curves include the mic's own response, so this design also "
+                            "corrects the mic's own frequency response, as if it were part of the room. Measurement "
+                            "mics are usually close to flat from about 50 Hz to 10 kHz, so the correction may be a few "
+                            "dB off outside that range. Load the mic's calibration file and design again for a "
+                            "calibrated result.")
     grid = make_grid(params, sr)
     cal_inv = None if cal is None else 10 ** (-spectra.cal_db_on(grid.f, cal) / 20)
     positions = [m["positionId"] for m in ms]

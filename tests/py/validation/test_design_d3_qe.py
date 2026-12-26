@@ -228,8 +228,11 @@ class CalRefusal(unittest.TestCase):
         self.assertIs(un["params"].get("allowUncalibrated"), True, "the result says it ran uncalibrated")
         def wrong(p):
             p["micCalId"] = "some-other-mic"
-        with self.assertRaises(ValueError):
-            run("EA", wrong)
+        # design-spec v1.40 §0a: a loaded cal of another mic is never applied, and never a refusal → uncalibrated
+        wr = run("EA", wrong)
+        self.assertIsNone(wr["micCal"], "a wrong mic's curve is never applied")
+        self.assertTrue(any(str(w).startswith("uncalibrated") and "belongs to another mic" in str(w) for w in wr["warnings"]),
+                        f"the 'uncalibrated' warning with the reason, got {wr['warnings']}")
         res = R.result("EA")
         self.assertEqual(res["micCal"]["id"], R.cal_id(1.0)); self.assertTrue(res["micCal"].get("sha256") is None or len(res["micCal"]["sha256"]) == 64)
 

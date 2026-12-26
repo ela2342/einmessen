@@ -246,8 +246,9 @@ class Validation(unittest.TestCase):
             ed.design(ms, p, cal)
 
     def test_calibration_rules(self):
-        """D-016 / A21, AE audit #30: no cal → an uncalibrated design with the note uncalibrated (never refused,
-        allowUncalibrated ignored); a set id must match; calibrated input refused."""
+        """D-016 / A21, AE audit #30, design-spec v1.40 §0a: no cal, a cal that isn't loaded, or one of another mic → an
+        uncalibrated design with the note 'uncalibrated' naming the reason (never refused, allowUncalibrated ignored);
+        already-calibrated input stays refused (a data inconsistency)."""
         c.require(c.NEW_NPZ, c.CAL)
         ms, cal = list(c.measurements("new")), c.cal()
         r = ed.design(ms, c.reference_preset("dj"), cal)                     # micCalId null in the preset
@@ -258,12 +259,19 @@ class Validation(unittest.TestCase):
             np.testing.assert_array_equal(a["taps"], b["taps"])
         r3 = ed.design(ms, c.with_cal_params(c.reference_preset("dj")), cal)
         self.assertFalse(any(w.startswith("uncalibrated") for w in r3["warnings"]))
+        # design-spec v1.40 §0a: a cal that isn't loaded or belongs to another mic → uncalibrated, with the reason
         p = c.reference_preset("dj"); p["micCalId"] = "other"
-        with self.assertRaisesRegex(ValueError, "does not match"):
-            ed.design(ms, p, cal)
+        rm = ed.design(ms, p, cal)
+        self.assertIsNone(rm["micCal"]); self.assertIs(rm["params"]["allowUncalibrated"], True)
+        self.assertTrue(any(w.startswith(f"uncalibrated: No mic calibration applied: the loaded calibration {cal['id']} "
+                                         "belongs to another mic") for w in rm["warnings"]), rm["warnings"])
+        for a, b in zip(rm["filters"], r["filters"]):                       # = the design without a cal
+            np.testing.assert_array_equal(a["taps"], b["taps"])
         p = c.reference_preset("dj"); p["micCalId"] = c.CAL_ID
-        with self.assertRaisesRegex(ValueError, "no calibration data"):
-            ed.design(ms, p, None)
+        rn = ed.design(ms, p, None)
+        self.assertIsNone(rn["micCal"])
+        self.assertTrue(any(w.startswith(f"uncalibrated: No mic calibration applied: the calibration file {c.CAL_ID} "
+                                         "isn't loaded") for w in rn["warnings"]), rn["warnings"])
         bad = [dict(m) for m in ms]; bad[0]["cal"] = {"applied": True}
         with self.assertRaisesRegex(ValueError, "already calibrated"):
             ed.design(bad, c.with_cal_params(c.reference_preset("dj")), cal)
