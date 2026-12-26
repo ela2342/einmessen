@@ -6,7 +6,7 @@
 // kernel reads (E-27), exponential averaging with N_eff in independent periods (E-52).
 // Quality findings are data only (tailDb, warnings): nothing here stops, refuses or blocks anything (E-108).
 
-import { rfft, irfft } from '../dsp/fft.js';
+import { rfft, irfft, twiddles } from '../dsp/fft.js';
 import { lineFit } from '../dsp/stats.js';
 import { refinePeak } from '../dsp/peak.js';
 import { interpAt, kernelForRate, HALF_WIDTH } from '../dsp/resample.js';
@@ -151,10 +151,10 @@ export class ContEstimator {
 
   /** The combined H̃ of an L-sample window y that faces stimulus time t (the stored take reads its periods with it). */
   combinedOf(y, t) {
-    const L = this.L, Y = rfft(y, L), o = (((t - this.startFrame) % L) + L) % L;
+    const L = this.L, Y = rfft(y, L), o = (((t - this.startFrame) % L) + L) % L, h = L / 2, tw = (this.tw ??= twiddles(L));
     const Hr = new Float64Array(L / 2 + 1), Hi = new Float64Array(L / 2 + 1);
     for (let k = this.kLo; k <= this.kHi; k++) {
-      const ph = -2 * Math.PI * ((k * o) % L) / L, c = Math.cos(ph), sn = Math.sin(ph);
+      const m = (k * o) % L, c = m < h ? tw.cos[m] : -tw.cos[m - h], sn = m < h ? tw.sin[m] : -tw.sin[m - h];   // e^(−j2πko/L)
       const ar = Y.re[k] * this.Xinv.re[k] - Y.im[k] * this.Xinv.im[k], ai = Y.re[k] * this.Xinv.im[k] + Y.im[k] * this.Xinv.re[k];
       Hr[k] = ar * c - ai * sn; Hi[k] = ar * sn + ai * c;
     }
@@ -294,7 +294,7 @@ export class ContEstimator {
     return this.outs.map((o, i) => {
       const p = this.per[i], h = irfft(p.re, p.im, Ns);
       let i0 = 0, best = -1; for (let j = 0; j < D; j++) { const v = Math.abs(h[j]); if (v > best) { best = v; i0 = j; } }
-      const t = this.n ? refinePeak(p.re, p.im, o.k0, o.k1, Ns, i0, 24).t : null;
+      const t = this.n ? refinePeak(p.re, p.im, o.k0, o.k1, Ns, i0, 14).t : null;   // ±0.002 samples: plenty for a display
       let e = 0; for (let j = D - n50; j < D; j++) e += h[j] * h[j];
       const tailDb = this.n && best > 0 ? 10 * Math.log10(Math.max(e / n50, 1e-300) / (best * best)) : null;
       return { out: o.out, slot: o.slot, re: p.re, im: p.im, P: p.P, ir: h, peakIdx: i0, peakSamples: t, tailDb, validFromHz: o.validFromHz, k0: o.k0, k1: o.k1,
