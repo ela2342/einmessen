@@ -249,7 +249,7 @@ export function statusLines({ band = null, playingKind = null, policy = 'strict'
   variant = null, design = null, exportState = null, roomNoise = null, liveAmbient = null, nowMs = Date.now() }) {
   const L = [];
   const pol = policyLabel(policy);
-  const runView = playingKind === 'measure' || playingKind === 'liveTf' || playingKind === 'verify' ? { route: 'measure' } : { route: 'setup', section: 'safety' };
+  const runView = playingKind === 'measure' || playingKind === 'cont' || playingKind === 'liveTf' || playingKind === 'verify' ? { route: 'measure' } : { route: 'setup', section: 'safety' };
   L.push(band
     ? { key: 'output', sev: 'live', text: `● PLAYING · ${band.label}${band.checked ? ` · ${band.ramp ? 'ramping up ' : ''}${num(band.levelDbfs, 1)} dBFS${band.ramp ? ` → ${num(band.ramp.toDbfs, 0)}` : band.perOut.length > 1 ? ' max' : ''}${band.stepText ? ` (${band.stepText})` : ''}` : ''}`, go: runView }
     : { key: 'output', sev: 'none', text: `○ Output off · ${pol} · cap ${num(capDbfs, 0)}`, go: { route: 'setup', section: 'safety' } });

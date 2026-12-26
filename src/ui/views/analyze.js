@@ -1,4 +1,5 @@
 // Step 3 — Analyze (ux-spec §1.6, §4): plot stack (magnitude, phase, GD, SNR) + Impulse/ETC tab, overlays, readout.
+import { snrFromText, isContTake, CONT_METHOD_NOTE } from '../state/cont.js';   // ux-spec v1.200/v1.203
 import { html } from '../html.js';
 import { sourceLine } from '../sourceline.js';   // ux-spec §3.9.1/§3.9.2
 import { useState, useEffect, useMemo, useRef } from 'preact/hooks';
@@ -294,9 +295,11 @@ function AnalyzeInspector() {
         <${KV} k="Relative delay" v=${ch === ref ? 'reference' : rel !== null ? `${fmtMs(rel, { sign: true })} re ${analyzeName(data, keyOf(ref))}` : '—'} tip="term.relative-delay" value=${rel !== null ? sourceLine('arrival', { value: `${num(rel, 4)} ms` }) : undefined} />
         <${KV} k="Polarity" v=${ch?.polarity === -1 ? 'inverted' : ch?.polarity === 1 ? 'normal' : '—'} tip="term.polarity" value=${sourceLine('polarity', { value: Number.isFinite(ch?.polarityConfidence) ? `confidence ${num(ch.polarityConfidence * 100, 0)} %` : null })} />
         <${KV} k="Q10" v=${ch?.quality?.q10Db !== undefined && ch?.quality?.q10Db !== null ? `${num(ch.quality.q10Db, 1)} dB` : '—'} tip="term.q10" value=${ch?.quality?.q10Db !== undefined && ch?.quality?.q10Db !== null ? sourceLine('q10', { value: `${num(ch.quality.q10Db, 2)} dB` }) : undefined} />
+        ${snrFromText(rec) ? html`<${KV} k="SNR from" v=${snrFromText(rec).replace(/^SNR from: /, '')} tip="term.snr-source" />` : null}
         ${sp ? html`<${KV} k=${`Spread @ ${freq(cur.x)}`} v=${`${num(sp.min, 1)} … ${num(sp.max, 1)} dB · σ ${num(sp.sigma, 1)}`} tip="term.sigma" value=${sourceLine('spread', { value: `σ ${num(sp.sigma, 2)} dB` })} />` : null}
       </div>`;
-    })}`;
+    })}
+    ${Object.values(data.records).some((m) => isContTake(m)) ? html`<p class="panel-pad small dim" data-tip="term.cont-take" tabindex="0" data-testid="analyze-method-note">${CONT_METHOD_NOTE}</p>` : null}`;
 }
 
 function selectIds(s) {

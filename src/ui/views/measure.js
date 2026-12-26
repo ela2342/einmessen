@@ -17,9 +17,12 @@ import { num, ms as fmtMs, ppm, clock, hhmm, freq, freqRange, samples as fmtSamp
 import { gradeInfo, lagSpread, likelyCause, makePositions, nextPosition, runVerdict, isUnverified, verificationReasonText, positionSequence, sequenceNextText, sequenceDoneText } from '../services/measure.js';
 import { MEASUREMENT_CODES } from '../../contracts/measurement.js';
 import { measurementCodeText, measurementCodeShort, invalidTakeText, invalidKeepTip } from '../measurement-texts.js';
+import { isContTake, snrFromText, NOT_USED_IN_CONT, loopReadout, CONT_METHOD_NOTE, SHORT_TAKE_NOTE, contPeriods, measureMethod, plannedLoopText } from '../state/cont.js';
 import { startVerb, NO_POSITION_LABEL, NO_POSITION_WHY } from '../state/start-label.js';   // dashboard start label
 import { activeMeasurements, positionTakeInfo, takeValidity, takeInvalidText, takeNoteTexts, takeNotes, chainGainNoteText } from '../state/takes.js';
 import { RunMonitor } from '../components/run-monitor.js';
+import { ContLive } from '../components/cont-view.js';
+import { engine } from '../services/engine.js';
 
 const updateSession = (fn) => services.session.update(fn);
 /** ux-spec v1.103 M3: the sequence over the active takes (one hook for the list, the card and the run panel). */
@@ -209,7 +212,14 @@ function ResultCard({ pr }) {
   const [left, setLeft] = useState(null);
   const keepRef = useRef(null);
   const unv = isUnverified(m);   // D-047: shown as information; the take is used like any other (owner, 2026-12-26)
-  useEffect(() => { const el = keepRef.current; if (el) el.focus(); }, [m]);   // default focus: Keep (starts nothing)
+  useEffect(() => {   // default focus: Keep (starts nothing), and in view once the view around it has settled (1366×768)
+    const el = keepRef.current; if (!el) return undefined;
+    el.focus({ preventScroll: true });
+    const show = () => { if (el.isConnected && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' }); };
+    const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 16);
+    raf(() => raf(show)); const t = setTimeout(show, 400);
+    return () => clearTimeout(t);
+  }, [m]);
   useEffect(() => {
     if (!pr.autoKeepAt) { setLeft(null); return undefined; }
     const t = setInterval(() => setLeft(Math.max(0, Math.ceil((pr.autoKeepAt - Date.now()) / 1000))), 200);
@@ -249,12 +259,14 @@ function ResultCard({ pr }) {
       <span data-tip="term.drift" tabindex="0" data-tip-value=${m.analysis?.driftPpm !== undefined ? sourceLine('drift', { value: ppm(m.analysis.driftPpm) }) : undefined}>Drift <span class="num">${m.analysis?.driftPpm !== undefined ? ppm(m.analysis.driftPpm) : '—'}</span></span>
       <span data-tip="term.residual-drift" tabindex="0" data-tip-value=${m.analysis?.residualDriftPpm !== undefined ? sourceLine('drift', { value: `residual ${ppm(m.analysis.residualDriftPpm)}` }) : undefined}>residual <span class="num">${m.analysis?.residualDriftPpm !== undefined ? ppm(m.analysis.residualDriftPpm) : '—'}</span></span>
       <span data-tip="term.clipping" tabindex="0">clipping ${m.capture?.clipped ? html`<span class="err-glyph">yes</span>` : 'none'}</span>
+      ${snrFromText(m) ? html`<span data-tip="term.snr-source" tabindex="0" data-testid="result-snr-from">${snrFromText(m)}</span>` : null}
       ${(m.analysis?.warnings || []).map((w) => html`<span class="status warn" data-tip="ctl.measure-warning" tabindex="0" data-tip-value=${codeText(w, m)} data-code=${w}>! ${measurementCodeShort(w)}</span>`)}
     </div>
     ${others.length ? html`<p class="small dim" data-tip="term.take" tabindex="0" data-testid="result-others-invalid">ⓘ ${others.length} take${others.length > 1 ? 's' : ''} of other positions no longer match this setup (${[...new Set(others.map((o) => o.why))][0]}) and are left out of designs. Re-measure them, or restore the setup.</p>` : null}
     ${Object.values(activeMeasurements(session, measurements)).filter((x) => x.positionId !== m.positionId).flatMap((x) => takeNotes(session, x).map((n) => chainGainNoteText(n, session)).filter(Boolean).map((t) => `${x.positionId}: ${t}`)).map((t) => html`<p class="small dim" data-tip="term.take" tabindex="0" data-testid="result-chain-gain">${t}</p>`)}
     ${learning ? html`<p class="verdict">${runVerdict(m, (c) => (session.setup.channels.find((x) => x.out === c.out) || {}).name || c.role)}</p>` : null}
     ${cause ? html`<p class="cause">${cause}</p>` : null}
+    ${isContTake(m) && m.status !== 'invalid' && !(contPeriods(m) >= 2) ? html`<p class="small dim" data-tip="ctl.finish-take" tabindex="0" data-testid="result-short-take">${SHORT_TAKE_NOTE}</p>` : null}
     ${unv && !invalid ? html`<div class="msg warn" role="status" data-testid="result-unverified"><span class="glyph" aria-hidden="true">◐</span><span>
       <span data-tip="term.unverified-take" data-term="term.unverified-take" tabindex="0">unverified</span>${m.analysis?.verificationReasons?.length ? `: ${verificationReasonText(m.analysis.verificationReasons)}` : ''}. The take is used in designs; measuring again would confirm it.</span></div>` : null}
     <div class="result-actions">
@@ -263,6 +275,7 @@ function ResultCard({ pr }) {
       <${Button} tip="ctl.redo" onClick=${() => services.measure.redo()} testid="redo">Redo</${Button}>
       <${Button} kind="quiet" tip="ctl.discard" onClick=${() => services.measure.discard()} testid="discard">Discard</${Button}>
     </div>
+    ${isContTake(m) ? html`<p class="small dim" data-tip="term.cont-take" tabindex="0" data-testid="result-method-note">${CONT_METHOD_NOTE}</p>` : null}
   </section>`;
 }
 
@@ -301,19 +314,23 @@ function useMeasureStart() {
   const lad = useLadderStatus();
   const why = !p ? 'Choose a position first.' : services.audio.blockReason({ outs: chans.map((c) => c.out), kind: 'measure' })
     || (lad && lad.state !== 'ok' ? lad.reason : null) || (durS === null ? 'The measurement engine is not ready.' : null);
-  const run = async () => { const r = await services.measure.start(p.id); if (!r.ok) store.set((s) => ({ ...s, measure: { ...s.measure, errors: { ...s.measure.errors, [p.id]: { code: 'refused', message: r.reason } } } })); };
-  return { session, meas, durS, p, chans, why, run };
+  const method = measureMethod(session);
+  const run = async () => { const r = method === 'cont' && services.cont ? await services.cont.start(p.id) : await services.measure.start(p.id); if (!r.ok) store.set((s) => ({ ...s, measure: { ...s.measure, errors: { ...s.measure.errors, [p.id]: { code: 'refused', message: r.reason } } } })); };
+  return { session, meas, durS, p, chans, why, run, method };
 }
 
 /** ux-spec §10.2.6 (P1): the dashboard's labelled re-measure button; same rules as Measure, compact progress, result in Measure. */
 export function RemeasureButton() {
-  const { session, meas, durS, p, chans, why, run } = useMeasureStart();
+  const { session, meas, durS, p, chans, why, run, method } = useMeasureStart();
+  const contPhase = useStore((s) => (s.cont ? s.cont.phase : 'idle'));
   if (!session.positions.length) return null;
-  const running = meas.phase === 'countdown' || meas.phase === 'playing' || meas.phase === 'analysing';
+  const running = meas.phase === 'countdown' || meas.phase === 'playing' || meas.phase === 'analysing' || contPhase !== 'idle';
   const err = p ? meas.errors[p.id] : null;
   // team-lead: "Re-measure" only for a position that has an active take, else "Measure"; no position → say so (ux-spec v1.152)
   const verb = startVerb(session, store.get().measurements, p);
-  const label = !p ? NO_POSITION_LABEL : html`${verb} ${p.id} · ${chans.map((c) => c.name).join(' ')} · <span class="num">${num(session.setup.levelDbfsRms, 0)}</span> dBFS · <span class="num">${durS !== null ? Math.round(durS) : '—'}</span> s`;
+  const label = !p ? NO_POSITION_LABEL : method === 'cont'
+    ? html`${verb} ${p.id} · continuous · ${chans.map((c) => c.name).join(' ')} · <span class="num">${num(session.setup.levelDbfsRms, 0)}</span> dBFS`
+    : html`${verb} ${p.id} · ${chans.map((c) => c.name).join(' ')} · <span class="num">${num(session.setup.levelDbfsRms, 0)}</span> dBFS · <span class="num">${durS !== null ? Math.round(durS) : '—'}</span> s`;
   const frac = meas.progress && meas.progress.totalS > 0 && Number.isFinite(meas.progress.elapsedS) ? Math.min(1, meas.progress.elapsedS / meas.progress.totalS) : null;
   return html`<div class="dash-remeasure panel-pad" data-testid="dash-remeasure" data-phase=${meas.phase}>
     ${running ? html`<div class="small" role="status"><span class="live-dot" aria-hidden="true">●</span> ${meas.phase === 'analysing' ? 'Analysing' : meas.phase === 'countdown' ? 'Starting' : 'Measuring'} ${p ? p.id : ''}
@@ -337,19 +354,24 @@ function skipTo(s, id) {
 }
 
 function RunPanel() {
-  const { session, meas, durS, p, chans, why, run } = useMeasureStart();
+  const { session, meas, durS, p, chans, why, run, method } = useMeasureStart();
   const seq = useSequence();
-  const label = html`Measure ${p ? p.id : '—'} · ${chans.map((c) => c.name).join(' ')} · <span class="num">${num(session.setup.levelDbfsRms, 0)}</span> dBFS · <span class="num">${durS !== null ? Math.round(durS) : '—'}</span> s`;
+  const contPhase = useStore((s) => (s.cont ? s.cont.phase : 'idle'));
+  // ux-spec v1.206: `▶ Measure P{n} · continuous · L R Sub · −40 dBFS`, or as before with blocks and duration
+  const label = method === 'cont'
+    ? html`Measure ${p ? p.id : '—'} · continuous · ${chans.map((c) => c.name).join(' ')} · <span class="num">${num(session.setup.levelDbfsRms, 0)}</span> dBFS`
+    : html`Measure ${p ? p.id : '—'} · ${session.setup.blocks} blocks · <span class="num">${durS !== null ? Math.round(durS) : '—'}</span> s · ${chans.map((c) => c.name).join(' ')} · <span class="num">${num(session.setup.levelDbfsRms, 0)}</span> dBFS`;
   const err = p ? meas.errors[p.id] : null;
   const running = meas.phase === 'countdown' || meas.phase === 'playing' || meas.phase === 'analysing';
   // UX §14 P1-5: one header line while running (what plays + progress); the ladder chip is hidden then
   const runWhat = html`<span class="run-what"><span class="live-dot" aria-hidden="true">●</span> ${meas.phase === 'analysing' ? 'Analysing' : meas.phase === 'countdown' ? 'Starting' : 'Measuring'} ${p ? p.id : ''}${' · '}${chans.map((c) => c.name).join(' ')} · <span class="num">${num(session.setup.levelDbfsRms, 0)}</span> dBFS</span>`;
+  if (contPhase !== 'idle') return null;   // a continuous take: ContLive holds the controls, the mic meter and the status
   return html`<section class="card run-panel" data-testid="run-panel" data-phase=${meas.phase}>
-    ${monitorShown(meas) ? null : html`<${MicMeter} />`}
-    ${running ? null : html`<${LadderStatusRow} />`}
+    ${monitorShown(meas) || contPhase !== 'idle' ? null : html`<${MicMeter} />`}
+    ${running || contPhase !== 'idle' ? null : html`<${LadderStatusRow} />`}
     ${running && !(meas.phase === 'playing' && meas.progress) ? html`<div class="run-header small" data-testid="run-header">${runWhat}<span class="dim">Esc stops</span></div>` : null}
-    ${!running && p && !seq.all ? html`<div class="small" data-testid="seq-confirm">${sequenceNextText(p).confirm}</div>` : null}
-    <div class=${`row start-row${meas.phase === 'countdown' || meas.phase === 'playing' || meas.phase === 'analysing' ? ' hidden' : ''}`}>
+    ${!running && contPhase === 'idle' && p && !seq.all ? html`<div class="small" data-testid="seq-confirm">${sequenceNextText(p).confirm}</div>` : null}
+    <div class=${`row start-row${meas.phase === 'countdown' || meas.phase === 'playing' || meas.phase === 'analysing' || contPhase !== 'idle' ? ' hidden' : ''}`}>
       <${StartButton} label=${label} reason=${why} tip="ctl.measure-start" testid="measure-start" chainOuts=${chans.map((c) => c.out)}
         value=${durS !== null ? `Multi-noise on ${chans.map((c) => `ch ${c.out + 1}`).join(', ')}, ${num(session.setup.levelDbfsRms, 1)} dBFS RMS per channel, ${num(durS, 1)} s` : undefined}
         run=${run} />
@@ -390,6 +412,7 @@ function MeasureMain() {
 }
 
 function MeasureMainExact() {
+  const contPhase = useStore((s) => (s.cont ? s.cont.phase : 'idle'));
   const ready = useStore(readyToMeasure);
   const st = useStore(setupStatus);
   const session = useStore((s) => s.session);
@@ -415,12 +438,14 @@ function MeasureMainExact() {
   void measurements;
   // UX §14 P1-10: a new session gets its positions in the effect above; until then a neutral state, not "All positions measured"
   if (!session.positions.length) return html`<div class="measure"><${ModeSwitch} /><div class="dim small measure-loading" data-testid="measure-loading" role="status"><span class="spinner" aria-hidden="true"></span> Preparing positions…</div></div>`;
-  const running = meas.phase === 'countdown' || meas.phase === 'playing' || meas.phase === 'analysing';
+  const running = meas.phase === 'countdown' || meas.phase === 'playing' || meas.phase === 'analysing' || contPhase !== 'idle';
   const showMonitor = monitorShown(meas);
+  const contShown = contPhase !== 'idle';
   return html`<div class="measure"><${ModeSwitch} />
     ${running ? html`<${GuidanceLine} />` : html`<${Guidance} />`}
     <${RunPanel} />
     ${showMonitor ? html`<${RunMonitor} />` : null}
+    ${contShown ? html`<${ContLive} />` : null}
     ${meas.phase === 'review' && meas.pendingResult ? html`<${ResultCard} pr=${meas.pendingResult} />` : null}
   </div>`;
 }
@@ -437,17 +462,29 @@ function MeasureInspectorExact() {
   const last = meas.pendingResult?.measurement;
   const locked = meas.phase !== 'idle' ? 'Locked while a run is in progress or under review.' : false;
   const setBlocks = (b) => services.session.update((s) => ({ ...s, setup: { ...s.setup, blocks: Math.max(1, Math.min(10, b)) } }));
+  const contPhase = useStore((s) => (s.cont ? s.cont.phase : 'idle'));
+  const lockedAll = locked || (contPhase !== 'idle' ? 'Locked while a take is in progress.' : false);
+  const method = measureMethod(session);
+  const [engMod, setEngMod] = useState(null);
+  useEffect(() => { engine().then(setEngMod).catch(() => {}); }, []);
+  const setMethod = (v) => { if (!lockedAll) services.session.update((s) => ({ ...s, setup: { ...s.setup, measureMethod: v } })); };
   return html`<div class="section-title">Run parameters</div>
-    <div class="panel-pad">
+    <div class="kv"><span class="k" data-tip="ctl.measure-method" tabindex="0">Method</span>
+      <span class="v"><div class="segmented mini" role="group" aria-label="Method" data-testid="measure-method">${[['cont', 'Continuous'], ['blocks', 'Blocks']].map(([k, l]) => html`<button type="button" aria-pressed=${method === k} data-tip="ctl.measure-method" data-tip-reason=${lockedAll || undefined} aria-disabled=${lockedAll ? 'true' : undefined} data-testid=${`measure-method-${k}`} onClick=${() => setMethod(k)}>${l}</button>`)}</div></span></div>
+    ${method === 'cont' ? html`<${KV} k="Loop" v=${(isContTake(last) && loopReadout(last)) || plannedLoopText(session.setup.channels.length, store.get().audio.openInfo?.sampleRate || 48000, engMod && engMod.contSizes)} tip="term.cont-take" />
+      <div class="panel-pad small" data-testid="cont-run-lines"><div data-tip="term.cont-take" tabindex="0"><span class="dim">Stimulus</span> Periodic pink noise (shifted copies, continuous)</div>
+        <div data-tip="ctl.finish-take" tabindex="0"><span class="dim">Duration</span> Runs until you press Finish take</div></div>` : null}
+    ${method === 'cont' ? null : html`<div class="panel-pad">
       <div class="kv"><span class="k" data-tip="term.block" tabindex="0">Blocks</span>
         <span class="v"><label class="field numeric" data-tip="ctl.blocks" data-tip-reason=${locked || undefined}>
           <input type="number" min="1" max="10" step="1" value=${session.setup.blocks} readOnly=${!!locked} aria-label="Blocks" data-testid="blocks"
             onChange=${(e) => setBlocks(parseInt(e.target.value, 10) || 3)} /></label></span></div>
-    </div>
+    </div>`}
     <${KV} k="Channels in run" v=${session.setup.channels.map((c) => c.name).join(' ')} tip="term.multi-noise" />
-    <${KV} k="Stimulus" v="Periodic pink (multi-noise)" tip="term.periodic-noise" />
-    <${KV} k="Period" v=${last?.plan ? `${last.plan.periodSamples} samples` : 'auto (per rate)'} tip="term.period" value=${sourceLine('runTime', { value: last?.plan ? `${last.plan.periodSamples} samples` : null })} />
-    <${KV} k="Hadamard order" v=${last?.plan ? String(last.plan.hadamardOrder) : '—'} tip="term.hadamard" value=${sourceLine('runTime', { value: last?.plan ? `order ${last.plan.hadamardOrder}` : null })} />
+    ${method === 'cont' ? null : html`<${KV} k="Stimulus" v="Periodic pink (multi-noise + Hadamard)" tip="term.periodic-noise" />`}
+    ${isContTake(last) && method !== 'cont' ? html`<${KV} k="Loop" v=${loopReadout(last) || '—'} tip="term.cont-take" />` : null}
+    ${isContTake(last) || method === 'cont' ? null : html`<${KV} k="Period" v=${last?.plan ? `${last.plan.periodSamples} samples` : 'auto (per rate)'} tip="term.period" value=${sourceLine('runTime', { value: last?.plan ? `${last.plan.periodSamples} samples` : null })} />`}
+    <${KV} k="Hadamard order" v=${isContTake(last) || method === 'cont' ? '—' : last?.plan ? String(last.plan.hadamardOrder) : '—'} tip="term.hadamard" value=${isContTake(last) || method === 'cont' ? NOT_USED_IN_CONT : sourceLine('runTime', { value: last?.plan ? `order ${last.plan.hadamardOrder}` : null })} />
     <${KV} k="Log sweep" v="planned" tip="term.log-sweep" cls="dim" />
     ${last ? html`<div class="section-title">Last run (raw)</div>
       <${KV} k="Status" v=${last.status} tip="ctl.measure-warning" />

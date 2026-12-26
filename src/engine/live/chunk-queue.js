@@ -28,7 +28,7 @@ export class ChunkQueue {
   pump() {
     this.pending = false;
     const it = this.q.shift();
-    if (it) { this.frames -= lenOf(it); this.process(it); }
+    if (it) { this.frames -= lenOf(it); this.process(it, { behind: this.q.length > 0 }); }   // behind: more audio waits (v1.141 E-103)
     this.#trim(); this.#kick();
   }
 }

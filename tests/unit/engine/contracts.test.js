@@ -22,6 +22,7 @@ test('golden codec round-trips Float32/Float64 bit-exactly', () => {
 
 test('A19 golden fixtures validate', () => {
   ok(validateMeasurement(load('measurement-einmessen.json'), { requireIds: true }));
+  ok(validateMeasurement(load('measurement-cont.json'), { requireIds: true }));   // architecture §3.3a: a continuous take (plan.method 'cont')
   ok(validateMeasurement(load('measurement-rew-import.json'), { requireIds: true }));
   for (const p of ['dj', 'dj-lowlatency', 'live']) ok(validateDesignParams(load(`design-params-${p}.json`)));
   ok(validateDesignResult(load('design-result.json')));

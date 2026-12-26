@@ -19,7 +19,7 @@
 //   ctx.destination, and the room's output is the mic (no getUserMedia). Only the loopback test policy and the loopback
 //   identities are accepted there; in live mode that policy is refused as non-deployable.
 
-import { SafetyGovernor, liveTfProgram, MAX_DURATION_S, LIVE_TF_MIN_S, levelNowOf } from './adapter.js';
+import { SafetyGovernor, continuationProgram, CONTINUED_KINDS, MAX_DURATION_S, LIVE_TF_MIN_S, levelNowOf } from './adapter.js';
 import { resolveLadderWatch, ladderConfirmation, ladderStepInfo } from '../ladder.js';
 import { watchSpec } from './watchdog.js';
 import { SafetyError } from './safety-error.js';
@@ -405,9 +405,7 @@ export function createWebAudioAdapter(opts = {}) {
       if (durationS !== undefined && !(Math.round(durationS * FS) <= maxFrames)) throw new SafetyError('duration', 'the continuation would schedule the stop > 120 s ahead (CC-4)');
       const d = durationS ?? Math.floor((maxFrames - Math.round(0.5 * FS)) / FS);
       if (!(d >= LIVE_TF_MIN_S)) throw new SafetyError('duration', `Extend: at most ${(maxFrames / FS).toFixed(1)} s possible now (CC-4)`);
-      const pv = A.program.provenance;
-      const programB = liveTfProgram({ out: pv.out, levelDbfsRms: pv.levelDbfsRms, durationS: d, seed: pv.seed, sampleRate: pv.sampleRate, stimulusHpHz: pv.stimulusHpHz,
-                                       phaseOffset: (pv.phaseOffset + A.frames - (A.program.preambleFrames ?? 0)) % A.program.periodSamples }, { continuation: true });
+      const programB = continuationProgram(A.program, d);               // E-54: live TF or §14 continuous, same phase rule
       const checked = governor.check(programB, { outputLabel: s.info.outputLabel, deviceKey: s.deviceKey, maxOutChannels: s.info.maxOutChannels, sampleRate: FS,
                                                  continuation: { prev: A.program } });
       if (checked.playFrames > maxFrames) throw new SafetyError('duration', 'the continuation would schedule the stop > 120 s ahead (CC-4)');
@@ -614,7 +612,7 @@ export function createWebAudioAdapter(opts = {}) {
     const holdAt = (levelDbfs, { chainDelayS } = {}) => {
       if (!s || playing !== session || session.stopped || chunk.ended) throw new SafetyError('hold-not-now', 'the program is not playing');
       if (held) throw new SafetyError('hold-not-now', 'already holding');
-      if (program.provenance.kind === 'live-tf') throw new SafetyError('hold-not-now', 'no hold on live-TF chunks (continuations own their fades)');
+      if (CONTINUED_KINDS.has(program.provenance.kind)) throw new SafetyError('hold-not-now', 'no hold on continued chunks (live TF, continuous: continuations own their fades)');
       const t = s.ctx.currentTime + 128 / FS;
       const { holdDb, atFrame: f } = applyHold({ e, g }, program, chunk.startFrame, t, levelDbfs, { fs: FS, fadeOutStartS, end });
       s.gate.port.postMessage(holdMessage(t, holdDb, chainDelayS));
@@ -623,7 +621,7 @@ export function createWebAudioAdapter(opts = {}) {
       return held;
     };
     let handle = null;
-    if (program.provenance.kind === 'live-tf') { handle = Object.freeze({ kind: 'einmessen-continuation', endFrame: chunk.startFrame + n }); continuations.set(handle, { chunk, used: false }); }
+    if (CONTINUED_KINDS.has(program.provenance.kind)) { handle = Object.freeze({ kind: 'einmessen-continuation', endFrame: chunk.startFrame + n }); continuations.set(handle, { chunk, used: false }); }
     // EE-1: only a ladder program's playback can switch rule (c) (active = our speaker dominates)
     const setRelativeWatch = ladderStepInfo(ladder) ? (active) => { if (s && playing === session) s.gate.port.postMessage({ type: 'relative', suspended: !active }); } : undefined;
     // E-94 PC-1: a measurement (plan) program may only TIGHTEN its (c) signal expectation (quieter position)

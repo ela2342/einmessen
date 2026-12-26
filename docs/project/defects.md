@@ -2195,6 +2195,8 @@ Critical and high defects block DoD.
 
 **Symptom in the sim (QE, 2026-12-26; owner worker-ui for the display side, low):** at sim speed 20x the dashboard's live spectrum never draws ("No sound from the mic yet"), because the live-analysis worker saturates and never sees the new spectrum subscription (worker-ui's finding; this is the same cause). At 1x and in loopback it draws. It is sim-only: her live page is not affected. The gate takes the dashboard screenshot from loopback instead (harness `e01a0fa`, landing in `83b65fd`). No separate defect: it is closed by the BUG-134 fix.
 
+**Second sim-only symptom (QE, 2026-12-26):** in the sim at sim speed 20x a Continuous take's loop count never moves ("0 loops after 84 s"), so `Finish take` never appears. At 1x it counts normally (3 loops in about 15 s). Same cause (the live worker starved at 20x). The harness runs Continuous at 1x by default from `lane/qe-harness` `6d02b8c` on. The BUG-134 fix closes it; her live page is not affected at 1x.
+
 ## BUG-135: On a slower machine (the GitHub runner) main blocks about 300 ms at the measurement start, the gate trips, and no take is stored (2026-12-26)
 
 **Severity:** high (anyone whose computer is about as slow as the runner cannot take a measurement: the ladder passes, then P1 stops every time; her Mac is fast enough, she measured on `8d4722a`, so her live sessions are not affected today)
@@ -2228,3 +2230,35 @@ Critical and high defects block DoD.
 **Tests:** a take stored on CI unthrottled in S1 on the fixed hash; a unit test that the watch never runs more than one window's FFT per task; the paired heartbeat-gap profile against main (no gap of 200 ms or more).
 
 **Update (team lead, 2026-12-26): intermittent, about 1 in 3, on main's `7b4b4c0` code, unthrottled on CI.** Takes were stored in 2 of 3 runs. Run 51955440860 tripped the gate in both S1 (345 ms) and S2 (226 ms) with 'gate-heartbeat-missed' and no take stored. It is an improvement over the earlier main, which stored none, but it is not fixed. **The acceptance is now 3 of 3 runs** with a take stored in S1 and S2.
+
+## BUG-137: In the continuous take's live view the per-output delay reads about 0.375 ms (18 samples) higher than the stored take's arrival (2026-12-26)
+
+**Severity:** medium (display only: the stored take and the design are unaffected)
+**Status:** open (worker-engine; fixed right after the engine-prime cache test; the continuous set lands with it recorded)
+**Found in:** the continuous take's live view, `lane/ui-cont` `7243812`, sim 'default' room
+**Affects:** US-032 (the live per-output view); engine-spec E-34 (peak arrival) and E-104 (drift)
+**Found by:** team-lead (via a sim check); the AE confirms that both numbers are E-34 peak arrivals by spec, so it is an offset bug in the live path
+**Owner:** worker-engine
+
+**Description:** the live per-output delay reads higher than the stored take's arrival for all three outputs: Tops L 10.38 against 10.0 ms, Tops R 10.98 against 10.6 ms, Sub 15.16 against 14.8 ms (an offset of about 0.375 ms, 18 samples). Two causes are suspected: the drift model's accumulated lag is not removed in the live path (it would grow by about 8 microseconds per second at 8 ppm), or a fixed 18-sample index offset.
+
+**Expected:** the live delay equals the stored take's arrival (E-34), with no offset and no growth over the take.
+
+**Tests:** a sim test that compares the live delay to the stored take's arrival for all outputs over a long take (the difference stays within one sample and does not grow); the drift case at 8 ppm.
+
+**Cosmetic follow-up (the UX, worker-ui):** the bare "+" for polarity in the right column should read "polarity +".
+
+## BUG-138: Since `c4894f5` the ladder's pink-unit rpc reply detached the engine worker's cache, so sim verify results may be wrong (2026-12-26)
+
+**Severity:** low (sim verify only; her real takes are not affected: each other service has its own worker, and live verify is refused)
+**Status:** fixed on `lane/engine-prime` `c2a7da3` (not yet on main at the time of writing); the sim verify results made between `c4894f5` and the engine-prime landing must be re-run
+**Found in:** `services/verify.js` shares one engine client between the verify ladder and the verify measurement; since `c4894f5` (2026-12-26 01:27 +0100) the ladder's pink-unit rpc reply detached the engine worker's cache
+**Affects:** the verify flow in the sim (the QE's verify runs and rehearsals) between `c4894f5` and the landing of engine-prime
+**Found by:** team-lead (via worker-engine's engine-prime work)
+**Owner:** worker-engine (fixed); the QE re-runs the affected sim verify results
+
+**Description:** since `c4894f5` the reply of the ladder's pink-unit rpc detached the engine worker's cache. `services/verify.js` shares one engine client between the verify ladder and the verify measurement, so sim verify results between `c4894f5` and the engine-prime landing may be wrong. Her real takes are not affected: each other service has its own worker, and live verify is refused.
+
+**Action:** re-run the sim verify results made in that window; verify the fix with the engine-prime cache test.
+
+**Detail (worker-engine, agreed by the AD and team-lead):** `c4894f5` is "BUG-095: the ladder's pink units are built in the engine worker". Each ladder emptied the pink-unit cache of the engine worker it ran in, because the rpc reply transferred the cached units. A verify take whose unit keys matched a ladder unit was then analysed on an emptied unit: silently wrong, while the status stayed 'ok'. **Reach:** sim verify runs on the page only. Live verify is refused under every policy (D-046), and design takes, interim results and the live TF run in other workers, so they were not affected. **Action:** re-run the sim verify results made between `c4894f5` and the landing of `lane/engine-prime` (`c2a7da3`, the fix plus tests).

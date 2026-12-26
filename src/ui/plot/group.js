@@ -572,6 +572,7 @@ export class PlotGroup {
     const groups = new Map();
     for (const p of this.panels.values()) for (const s of p.cfg.series) {
       const k = groupKey(s);
+      if (s.legendHidden) continue;   // drawn and toggled with its group, but never its own chip
       if (!groups.has(k)) groups.set(k, { k, s, label: s.role === 'position' || s.role === 'mlp' ? `${channelName(s.channelRole)} positions` : traceLabel(s) });
     }
     this.legendEl.replaceChildren();

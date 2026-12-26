@@ -32,6 +32,12 @@ export function fftPlanTables(n) {
   return { n, rev: p.rev.slice(), cos: p.cos.slice(), sin: p.sin.slice() };
 }
 
+/**
+ * The size-n plan's twiddles e^(−j2πk/n), k < n/2 (read-only views; callers must not write): e^(−j2πm/n) for any m is
+ * (cos[m], sin[m]) for m < n/2 and (−cos[m − n/2], −sin[m − n/2]) above. §14: the per-hop phase rotation without trig calls.
+ */
+export function twiddles(n) { const p = plan(n); return { cos: p.cos, sin: p.sin }; }
+
 /** BUG-095: whether this thread already has the size-n plan. */
 export function hasFftPlan(n) { return plans.has(n); }
 

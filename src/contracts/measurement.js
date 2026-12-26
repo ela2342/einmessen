@@ -108,6 +108,9 @@ export const MEASUREMENT_WARNINGS = Object.freeze({
   'noise-from-spare-row': 'E-38: B = 1, noise from a spare Hadamard row',
   'low-mic-snr': 'E-19 v1.27: test signal less than 10 dB above the room noise over the first block (analysed; results noisier)',
   'block-lag-step': 'E-31: per-block lags jump after correction (possible slip in the last segment)',
+  // engine-spec §14 / architecture §3.3a (v1.139): notes only — a take with them stays verified
+  'clock-slip-repaired': 'E-104: a clock slip was found and repaired (the lag model took the step; the windows across it were left out)',
+  'lag-unreliable': 'E-104: fewer than 80 % of the take\'s windows had a reliable lag (rho ≥ 0.5): the drift estimate rests on fewer windows',
   // E-94 position check (first window at the run level), info only
   'position-louder': 'E-94: this position is > 6 dB louder for a channel than where the level check ran (fine; re-run the level check if you moved much closer)',
   'position-quieter': 'E-94: this position is > 10 dB quieter for a channel than where the level check ran (lower margin; more blocks help)',
@@ -131,8 +134,56 @@ export const MEASUREMENT_CODES = Object.freeze({ ...MEASUREMENT_ERRORS, ...MEASU
 const FORBIDDEN_CHANNEL_KEYS = ['hRaw', 'calApplied', 'cal', 'irCal', 'hCal'];
 const FORBIDDEN_TOP_KEYS = ['cal', 'calApplied'];
 
+/** §3.3a: the measurement method of a plan; absent ⇒ 'hadamard' (every stored session). */
+export const planMethod = (p) => (p?.method === undefined ? 'hadamard' : p.method);
+const HADAMARD_ONLY_PLAN_KEYS = ['hadamardOrder', 'hadamardRows', 'periodsPerSegment', 'blocks', 'tSuffixS', 'tPostrollS'];
+
+/** §3.3a: the plan of a continuous take (engine-spec §14, E-100/E-101). */
+function validateContPlan(c, p, path) {
+  c.oneOf(p.sampleRate, SAMPLE_RATES, `${path}.sampleRate`);
+  c.num(p.stimulusVersion, `${path}.stimulusVersion`, { int: true, min: 1, max: 2 });
+  for (const k of HADAMARD_ONLY_PLAN_KEYS) if (k in p) c.fail(`${path}.${k}`, "a Hadamard key in a 'cont' plan (field-invalid, §3.3a)");
+  const C = Array.isArray(p.channels) ? p.channels.length : 0;
+  if (!(Number.isInteger(p.periodSamples) && p.periodSamples >= 1024 && (p.periodSamples & (p.periodSamples - 1)) === 0)) c.fail(`${path}.periodSamples`, 'a power of two (E-101)');
+  else if (C && SAMPLE_RATES.includes(p.sampleRate)) {                 // E-101: the smallest power of two with floor(L/C)/fs ≥ 0.9 s
+    let L = 1024; while (Math.floor(L / C) / p.sampleRate < 0.9) L *= 2;
+    if (p.periodSamples !== L) c.fail(`${path}.periodSamples`, `must be ${L} for ${C} output(s) at ${p.sampleRate} Hz (E-101)`);
+    if (p.slotSamples !== Math.floor(p.periodSamples / C)) c.fail(`${path}.slotSamples`, 'must be floor(L / C) (E-101)');
+  }
+  c.num(p.seed, `${path}.seed`, { int: true });
+  c.range(p.stimulusBandHz, `${path}.stimulusBandHz`);
+  c.range(p.validBandHz, `${path}.validBandHz`);
+  c.num(p.levelDbfsRms, `${path}.levelDbfsRms`, { max: -20 });
+  if (c.arr(p.channels, `${path}.channels`)) {
+    if (!p.channels.length) c.fail(`${path}.channels`, 'empty');
+    const slots = new Set();
+    p.channels.forEach((ch, i) => {
+      const q = `${path}.channels[${i}]`;
+      if (!c.obj(ch, q)) return;
+      c.num(ch.out, `${q}.out`, { int: true, min: 0 });
+      c.str(ch.role, `${q}.role`);
+      c.oneOf(ch.kind, CHANNEL_KINDS, `${q}.kind`);
+      c.num(ch.slot, `${q}.slot`, { int: true, min: 0, max: C - 1 });
+      if (slots.has(ch.slot)) c.fail(`${q}.slot`, 'duplicate'); slots.add(ch.slot);
+      for (const k of ['row', 'seed']) if (k in ch) c.fail(`${q}.${k}`, "a Hadamard key in a 'cont' plan (field-invalid, §3.3a)");
+      if (ch.trimDb !== undefined) c.num(ch.trimDb, `${q}.trimDb`, { min: -40, max: 0 });
+      if (ch.stimulusHpHz !== undefined && ch.stimulusHpHz !== null) c.num(ch.stimulusHpHz, `${q}.stimulusHpHz`, { min: 20, max: 10000 });
+      if (ch.chainGainDb !== undefined) c.num(ch.chainGainDb, `${q}.chainGainDb`, { nullable: true });
+    });
+  }
+  if (c.obj(p.timingRef, `${path}.timingRef`) && Array.isArray(p.channels)) {
+    const ref = p.channels.find((ch) => ch.out === p.timingRef.out);
+    if (!ref) c.fail(`${path}.timingRef`, 'not one of the channels');
+    else if (ref.kind !== 'main') c.fail(`${path}.timingRef`, 'must be a main channel');
+  }
+  for (const k of ['tPrerollS', 'tPreS', 'tFadeS']) c.num(p[k], `${path}.${k}`, { min: 0 });
+  if (p.kind !== undefined) c.oneOf(p.kind, ['design'], `${path}.kind`);
+}
+
 function validatePlan(c, p, path) {
   if (!c.obj(p, path)) return;
+  if (p.method !== undefined) c.oneOf(p.method, ['hadamard', 'cont'], `${path}.method`);
+  if (p.method === 'cont') return validateContPlan(c, p, path);
   c.oneOf(p.sampleRate, SAMPLE_RATES, `${path}.sampleRate`);
   c.num(p.stimulusVersion, `${path}.stimulusVersion`, { int: true, min: 1, max: 2 });
   if (Array.isArray(p.channels) && (p.stimulusVersion === 2) !== p.channels.some((ch) => ch?.stimulusHpHz != null))
@@ -229,7 +280,8 @@ export function validateMeasurement(m, opts = {}) {
   else if (m.timeRefS !== null && m.timeRefS !== undefined) c.num(m.timeRefS, 'timeRefS');
   if (c.arr(m.channels, 'channels')) {
     if (m.status === 'ok' && !m.channels.length) c.fail('channels', 'status ok needs channels');
-    const L = m.plan?.periodSamples;
+    const cont = planMethod(m.plan) === 'cont';                         // §3.3a
+    const L = cont ? (m.plan?.slotSamples ? 2 ** Math.ceil(Math.log2(m.plan.slotSamples)) : undefined) : m.plan?.periodSamples;   // 'cont': Ns = nextPow2(Δ)
     const outs = new Set();
     m.channels.forEach((ch, i) => {
       const q = `channels[${i}]`;
@@ -243,25 +295,28 @@ export function validateMeasurement(m, opts = {}) {
       c.f32(ch.ir, `${q}.ir`, L ? { length: L } : {});
       c.num(ch.t0S, `${q}.t0S`);
       if (ch.validFromHz !== undefined) c.num(ch.validFromHz, `${q}.validFromHz`, { min: 0 });   // optional for older measurements
-      c.num(ch.blocks, `${q}.blocks`, { int: true, min: 0, max: 10 });
+      c.num(ch.blocks, `${q}.blocks`, { int: true, min: 0, ...(cont ? {} : { max: 10 }) });   // 'cont': blocks = P, no upper bound
       const nb = ch.ir instanceof Float32Array ? ch.ir.length / 2 + 1 : undefined;
       if (imported) {
         for (const k of ['sigma2Raw', 'ambientNoiseRaw', 'quality']) if (ch[k] !== null && ch[k] !== undefined) c.fail(`${q}.${k}`, 'must be null for rew-import');
         return;
       }
-      c.num(ch.row, `${q}.row`, { int: true, min: 1 });
+      if (cont) { if (ch.row !== null) c.fail(`${q}.row`, "null in a 'cont' take"); c.num(ch.slot, `${q}.slot`, { int: true, min: 0 }); }
+      else c.num(ch.row, `${q}.row`, { int: true, min: 1 });
+      const collecting = cont && ch.blocks < 2 && m.status === 'ok';     // E-105: P < 2 → no noise figure yet ("collecting")
       if (m.plan?.kind === 'verify') { c.str(ch.inputId, `${q}.inputId`); if (ch.driverId !== null) c.fail(`${q}.driverId`, 'must be null in a verify run'); }
       else { if (ch.inputId !== undefined) c.fail(`${q}.inputId`, 'only in verify runs'); if (ch.driverId !== undefined) c.str(ch.driverId, `${q}.driverId`); }
-      c.f32(ch.sigma2Raw, `${q}.sigma2Raw`, { length: nb, nullable: m.status !== 'ok' });
+      if (collecting) { for (const k of ['sigma2Raw', 'quality', 'noiseSource']) if (ch[k] !== null) c.fail(`${q}.${k}`, "null while P < 2 ('cont')"); }
+      else c.f32(ch.sigma2Raw, `${q}.sigma2Raw`, { length: nb, nullable: m.status !== 'ok' });
       c.f32(ch.ambientNoiseRaw, `${q}.ambientNoiseRaw`, { length: nb, nullable: true });
-      c.oneOf(ch.noiseSource, ['blocks', 'spare-row', 'ambient'], `${q}.noiseSource`);
+      if (!collecting) c.oneOf(ch.noiseSource, cont ? ['periods'] : ['blocks', 'spare-row', 'ambient'], `${q}.noiseSource`);
       c.num(ch.tPeakS, `${q}.tPeakS`);
       c.num(ch.tOnsetS, `${q}.tOnsetS`, { nullable: true });
       if (ch.polarity !== 1 && ch.polarity !== -1) c.fail(`${q}.polarity`, 'must be 1 or −1');
       c.num(ch.polarityConfidence, `${q}.polarityConfidence`, { min: 0, max: 1 });
-      c.f32(ch.lagPerBlockSamples, `${q}.lagPerBlockSamples`, { length: m.plan?.blocks });
+      c.f32(ch.lagPerBlockSamples, `${q}.lagPerBlockSamples`, { length: cont ? ch.blocks : m.plan?.blocks });
       if (ch.lagSpreadSamples !== undefined) c.num(ch.lagSpreadSamples, `${q}.lagSpreadSamples`, { nullable: true, min: 0 });   // older records lack it
-      if (c.obj(ch.quality, `${q}.quality`)) {
+      if (!collecting && c.obj(ch.quality, `${q}.quality`)) {
         c.range(ch.quality.usefulBandHz, `${q}.quality.usefulBandHz`);
         for (const k of ['q10Db', 'q50Db', 'irPeakToNoiseDb']) c.num(ch.quality[k], `${q}.quality.${k}`);
         c.num(ch.quality.coverage, `${q}.quality.coverage`, { min: 0, max: 1 });

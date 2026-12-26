@@ -192,7 +192,11 @@ test('BUG-036: verifyGate is behavioural for every policy × program kind; the W
   const play = src.slice(src.indexOf('    play(program, { startFrame, ladder } = {}) {'), src.indexOf('    extend(handle'));
   assert.ok(play.indexOf('assertLiveVerifyAllowed(program, governor.policy);') > play.indexOf('governor.check(') && play.indexOf('assertLiveVerifyAllowed(') < play.indexOf('scheduleChunk('));
   const ext = src.slice(src.indexOf('    extend(handle'), src.indexOf('    /** Live-analysis port'));
-  assert.match(ext, /liveTfProgram\(/, 'extend builds only live-TF continuations');
+  // §14: extend builds continuations only through continuationProgram, which continues ONLY live-TF and continuous chunks
+  assert.match(ext, /continuationProgram\(A\.program, d\)/, 'extend builds only live-TF / continuous continuations');
+  const { continuationProgram } = await import('../../../src/engine/io/adapter.js');
+  assert.throws(() => continuationProgram({ provenance: programFromPlan(vplan(vchans)).provenance, playFrames: 48000, periodSamples: 65536 }, 5), (e) => e.code === 'continuation-mismatch');
+  assert.throws(() => continuationProgram({ provenance: pinkProgram({ out: 0, levelDbfsRms: -50, durationS: 2, verifyInputId: 'in-L' }).provenance, playFrames: 48000, periodSamples: 65536 }, 5), (e) => e.code === 'continuation-mismatch');
   assert.equal((src.match(/scheduleChunk\(/g) ?? []).length, 3, 'scheduleChunk: definition + play + extend only');
   const lad = readFileSync(new URL('../../../src/engine/ladder.js', import.meta.url), 'utf8');
   // BUG-124: both ladder play paths (ramp steps and plausibility steps) pass an explicit startFrame
