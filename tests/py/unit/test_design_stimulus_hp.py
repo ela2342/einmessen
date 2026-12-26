@@ -135,7 +135,7 @@ class NotesNotRefusals(unittest.TestCase):
         r = ed.design(v2(c.measurements("new"), {0: 16000, 1: 16000, 2: 16000}), c.params_for("EA0"), c.cal())
         ws = [w for w in r["warnings"] if w.startswith("level-unmatched: ")]
         self.assertTrue(ws, r["warnings"])
-        self.assertRegex(ws[0], r"^level-unmatched: \S+: no driver of it has a level band")
+        self.assertRegex(ws[0], r"^level-unmatched: \S+ \(L, R, Sub\): no driver of it has a level band")
         self.assertTrue(r["checks"]["cutOnlyPass"])
 
     def test_results_pass_the_contract(self):
