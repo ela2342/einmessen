@@ -185,7 +185,7 @@ export function createSimAdapter(opts = {}) {
   function schedule(checked, start, chain, prev = null, ladder = null) {
     // SP-9/SP-11: schedule only private copies of the governor's regenerated buffers
     // (BUG-095: a looped program — one period + its phase — is materialised here; the sim is a test adapter)
-    const program = { ...checked, buffers: new Map([...checked.buffers].map(([k, v]) => [k, checked.loop ? loopBuffer(v, checked.loop.phase, checked.playFrames) : Float32Array.from(v)])) };
+    const program = { ...checked, buffers: new Map([...checked.buffers].map(([k, v]) => [k, checked.periodLoop ? loopBuffer(v, checked.periodLoop.phase, checked.playFrames) : Float32Array.from(v)])) };
     let resolveDone;
     const pb = {
       seq: ++playSeq, startFrame: start, durationFrames: program.playFrames, program, checked, chain, stopFrame: null, finished: false,

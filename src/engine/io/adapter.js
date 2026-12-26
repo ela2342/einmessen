@@ -1216,7 +1216,7 @@ export class SafetyGovernor {
       const worst = sc.worstRmsDbfs;
       if (worst > declared + TOL_DB || worst > this.#policy.capDbfsRms + TOL_DB) fail('level-above-cap', `buffer ${out + 1} with preamble: RMS ${worst.toFixed(3)} dBFS > declared ${declared}`, { requested: worst, cap: this.#policy.capDbfsRms });
     }
-    if (periodic.size) return { ...ref, buffers: periodic, loop: Object.freeze({ periodFrames: L, phase }), playFrames: N, fade, maxDurationS: Math.ceil(N / fs) + 1, preambleFrames: P, envelope };
+    if (periodic.size) return { ...ref, buffers: periodic, periodLoop: Object.freeze({ periodFrames: L, phase }), playFrames: N, fade, maxDurationS: Math.ceil(N / fs) + 1, preambleFrames: P, envelope };
     return { ...ref, buffers, playFrames: N, fade, maxDurationS: Math.ceil(N / fs) + 1, preambleFrames: P, envelope };
   }
 
