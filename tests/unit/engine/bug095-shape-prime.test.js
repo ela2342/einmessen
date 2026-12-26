@@ -98,3 +98,18 @@ test('AD: after a ladder\'s pinkUnits in the SAME engine core (reply detached), 
   assert.equal(after.channels[0].tPeakS, before.channels[0].tPeakS);
   assert.deepEqual(after.channels[0].ir, before.channels[0].ir, 'the analysis is the same as without the ladder before it');
 });
+
+test('team-lead: the other readers of the pink cache (interim pass, live TF) get the full unit after a detached pinkUnits reply in the same thread', async () => {
+  const { createEngineCore, transferablesOf } = await import('../../../src/engine/rpc-core.js');
+  const { buildPlan } = await import('../../../src/engine/plan.js');
+  const { InterimAnalyser } = await import('../../../src/engine/interim.js');
+  const { LiveTf } = await import('../../../src/engine/live/tf.js');
+  const core = createEngineCore(), msgs = [], out = 4;
+  await core.handle({ id: 1, op: 'pinkUnits', args: { params: [{ seed: 4242 + 17 * out, L: 65536, fs, bandHz: [16, 21000], version: 1, hpHz: null }] } }, (m) => msgs.push(m));
+  for (const buf of transferablesOf(msgs[0].result)) structuredClone(buf, { transfer: [buf] });
+  const ia = new InterimAnalyser(buildPlan({ channels: [{ out, role: 'L', kind: 'main' }], blocks: 2 }));
+  assert.equal(ia.stim[0].period.length, 65536);
+  assert.ok(ia.stim[0].period.every(Number.isFinite) && ia.stim[0].period.some((v) => v !== 0), 'the interim pass reads a full period');
+  const tf = new LiveTf({ fs, stimulus: { seed: 4242 + 17 * out, levelDbfsRms: -40, L: 65536, startFrame: 0 } });
+  assert.ok(tf.Xre.every(Number.isFinite) && tf.Xre.some((v) => v !== 0), 'the live TF reads a full reference');
+});
