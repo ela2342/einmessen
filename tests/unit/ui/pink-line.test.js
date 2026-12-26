@@ -41,3 +41,25 @@ test('the dock no longer builds a pink program during a render', () => {
   assert.doesNotMatch(src, /eng\.programSpectrum\(\s*eng\.pinkProgram/, 'no direct program + spectrum in the dock');
   assert.match(src, /requestIdleCallback/, 'the one shape computation runs in an idle callback');
 });
+
+test('BUG-095 (×4 trace, 245 ms): the shape comes from the engine worker — same values, one request per key, retried after a failure', async () => {
+  const { pinkShapeRemote } = await import('../../../src/ui/services/pink-line.js');
+  const { createEngineClient } = await import('../../../src/engine/client.js');
+  const client = createEngineClient({ mode: 'inline' });
+  for (const hp of [null, 80]) {
+    const got = (await pinkShapeRemote(client, 1, hp, 48000))['1'], want = pinkShape(engine, 1, hp)['1'];
+    assert.deepEqual([...got.fHz], [...want.fHz]);
+    want.dbfs.forEach((v, i) => assert.ok(Number.isFinite(v) ? Math.abs(got.dbfs[i] - v) < 1e-6 : !Number.isFinite(got.dbfs[i]), `hp ${hp} band ${i}`));
+  }
+  let calls = 0, fail = true;
+  const fake = { pinkSpectrum: async () => { calls += 1; if (fail) throw new Error('worker busy'); return { 0: { fHz: [1], dbfs: [0] } }; } };
+  const a = pinkShapeRemote(fake, 0, null), b = pinkShapeRemote(fake, 0, null);
+  assert.equal(a, b, 'concurrent renders share one request');
+  await assert.rejects(a);
+  fail = false;
+  assert.deepEqual(await pinkShapeRemote(fake, 0, null), { 0: { fHz: [1], dbfs: [0] } });
+  assert.equal(calls, 2, 'asked again after the failure, then cached');
+  await pinkShapeRemote(fake, 0, null); assert.equal(calls, 2);
+  const src = fs.readFileSync(path.join(ROOT, 'src/ui/components/dock.js'), 'utf8');
+  assert.match(src, /pinkShapeRemote\(c, out, hpHz, fsNow\)/, 'the dock asks the engine worker first');
+});
