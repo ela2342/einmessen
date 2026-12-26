@@ -80,7 +80,8 @@ test('drift (E-104): a 20 ppm mic clock is tracked (ε within 0.3 ppm) and the a
   const est = new ContEstimator({ plan, startFrame: 0, averaging: 'inf' });
   feed(est, y);
   const ppm = est.read().driftPpm;
-  assert.ok(Math.abs(ppm - 20) < 0.3, `ε ${ppm} ppm`);
+  // resampleDrift(y, +ε) reads the mic ε faster (y(i·(1+ε))): its lag shrinks by ε per sample → the model's b = −ε (as live/tf.js)
+  assert.ok(Math.abs(ppm + 20) < 0.3, `ε ${ppm} ppm`);
   const ref = new ContEstimator({ plan, startFrame: 0, averaging: 'inf' }); feed(ref, mic(plan, irs, frames));
   const a = est.read().outputs, b = ref.read().outputs, f = est.fGrid;
   for (let c = 0; c < 2; c++) for (let g = 0; g < f.length; g++) if (f[g] >= 200 && f[g] <= 8000)
