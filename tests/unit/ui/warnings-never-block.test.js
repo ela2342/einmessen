@@ -136,3 +136,11 @@ test('#27 (ux-spec v1.194): a chain-gain change is a note on the take, the take 
   const it = designIssue(`chain-gain-changed-since-take: P2: ${t}`);
   assert.equal(it.sev, 'info'); assert.equal(it.text, `P2: ${t}`);
 });
+
+test('UX v1.199 nit: level-unmatched names the speaker card when one holds all the drivers', async () => {
+  const { designIssue } = await import('../../../src/ui/issue-texts.js');
+  const msg = 'level-unmatched: c0 (drv-w, drv-t): no driver of it has a level band the measurement could hear, …';
+  const sp = (ids) => (ids.every((id) => ['drv-w', 'drv-t'].includes(id)) ? 'Main L' : null);
+  assert.match(designIssue(msg, { nameOf: (d) => d, speakerName: sp }).text, /^Main L: none of its drivers/);
+  assert.match(designIssue(msg, { nameOf: (d) => ({ 'drv-w': 'Woofer', 'drv-t': 'Tweeter' }[d]), speakerName: () => null }).text, /^Woofer \+ Tweeter: /);
+});

@@ -149,7 +149,7 @@ const T = {
   },
   'level-unmatched': {   // ux-spec v1.198; design.py: "level-unmatched: c<k> (<driver ids>): …" (design-notes 6fe9708)
     sev: 'warning', parse: (s) => ({ drivers: (pick(/level-unmatched:\s*\S+\s*\(([^)]*)\)/, s) || '').split(',').map((x) => x.trim()).filter(Boolean) }),
-    text: (p, c) => `${p.drivers.length ? [...new Set(p.drivers.map((d) => c.nameOf(d)))].join(' + ') : 'A speaker'}: none of its drivers could be heard in its level band (all of them lie below their protection high-pass), so its level is set from the quietest of the other speakers (or left at 0 dB if there are none), not from its own measurement. Check the protection high-pass and the crossover in Speakers & routing.`,
+    text: (p, c) => `${(p.drivers.length && c.speakerName && c.speakerName(p.drivers)) || (p.drivers.length ? [...new Set(p.drivers.map((d) => c.nameOf(d)))].join(' + ') : 'A speaker')}: none of its drivers could be heard in its level band (all of them lie below their protection high-pass), so its level is set from the quietest of the other speakers (or left at 0 dB if there are none), not from its own measurement. Check the protection high-pass and the crossover in Speakers & routing.`,
     action: { label: 'Open Setup → Speakers', kind: 'setup-speakers' },
   },
   'chain-gain-changed-since-take': {   // #27 (ux-spec v1.194): built by the UI from takeState notes ("<code>: <pos>: <text>")

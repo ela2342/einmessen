@@ -45,7 +45,10 @@ function issueCtx(session, r) {
   const mg = r ? maxGain(r) : null;
   const mc = store.get().micCal;   // ux-spec v1.199: a cal id → its name as Setup shows it (only the loaded one is known)
   const calName = (id) => (mc && mc.id === id ? mc.name || (mc.serial ? `mic ${mc.serial}` : null) : null);
-  return { nameOf, calName, fs: r?.filters?.[0]?.sampleRate || session?.setup?.sampleRate || 48000, trimDb: r?.checks?.cutOnlyTrimDb, maxGain: mg ? { db: mg.db, f: mg.f } : null };
+  // UX (v1.199 nit): the speaker card's name when all of the component's drivers sit in one speaker; else driver names
+  const sps = (r?.params?.topology || session?.setup?.topology)?.speakers || [];
+  const speakerName = (ids) => { const sp = sps.find((x) => ids.every((id) => (x.drivers || []).includes(id))); return sp ? sp.name || null : null; };
+  return { nameOf, calName, speakerName, fs: r?.filters?.[0]?.sampleRate || session?.setup?.sampleRate || 48000, trimDb: r?.checks?.cutOnlyTrimDb, maxGain: mg ? { db: mg.db, f: mg.f } : null };
 }
 const SEV_GLYPH = { error: '✕', warning: '!', info: 'ⓘ' };
 const SEV_CLASS = { error: 'vc-err', warning: 'vc-warn', info: 'vc-info' };
