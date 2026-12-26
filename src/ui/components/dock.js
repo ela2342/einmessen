@@ -10,7 +10,7 @@ import { PlotStack } from '../plot/stack.js';
 import { FREQ_PRESETS, liveWindow, diffYRange } from '../plot/data.js';
 import { num, hhmm, int, ms as fmtMs, freqRange } from '../format.js';
 import { subscribeLive, limitedBands, splLabels, engineWeighting, Z_BAND_TEXT } from '../services/live.js';
-import { pinkShape, cachedPinkShape, shiftSpectrum, PINK_REF_DBFS } from '../services/pink-line.js';
+import { pinkShape, cachedPinkShape, pinkShapeRemote, shiftSpectrum, PINK_REF_DBFS } from '../services/pink-line.js';
 import { genTip } from '../tips-gen.js';
 import { splReading, splWarningLines, splWarningTip, dinLimitLines, calNotes, SPL_WARNINGS_AS_NOTES } from '../state/spl.js';
 import { honouredCal } from '../state/splverify.js';
@@ -418,20 +418,36 @@ export function Dock() {
   });
   const [eng, setEng] = useState(null);
   useEffect(() => { engine().then(setEng).catch(() => {}); }, []);
-  // BUG-095: the shape is computed once per output/HP off the render path (idle callback), each level only shifts it
+  // BUG-095: the shape comes from the engine worker (client.pinkSpectrum), once per output/HP/rate; each level only shifts
+  // it. Without that op (an older engine): computed locally once, in an idle callback, as before.
   const shapeKey = pinkKey ? (([o, , hp]) => `${o}|${hp}`)(pinkKey.split('|')) : null;
   const [shape, setShape] = useState(null);   // { key, spec }
+  const fsNow = useStore((s) => s.audio.openInfo?.sampleRate ?? 48000);
   useEffect(() => {
-    if (!shapeKey || !eng || !eng.programSpectrum || !eng.pinkProgram) return undefined;
+    if (!shapeKey) return undefined;
     const [o, hp] = shapeKey.split('|'), out = Number(o), hpHz = hp ? Number(hp) : null;
-    const have = cachedPinkShape(eng, out, hpHz);
-    if (have) { setShape({ key: shapeKey, spec: have }); return undefined; }
     let on = true;
-    const run = () => { if (!on) return; try { setShape({ key: shapeKey, spec: pinkShape(eng, out, hpHz) }); } catch { setShape(null); } };
-    const ric = globalThis.requestIdleCallback;
-    const id = ric ? ric(run, { timeout: 1000 }) : setTimeout(run, 0);
-    return () => { on = false; if (ric) globalThis.cancelIdleCallback(id); else clearTimeout(id); };
-  }, [shapeKey, eng]);
+    const client = services.measure && services.measure.engineClient ? services.measure.engineClient() : null;
+    if (client) {
+      Promise.resolve(client).then((c) => {
+        if (!on) return undefined;
+        if (c && typeof c.pinkSpectrum === 'function') return pinkShapeRemote(c, out, hpHz, fsNow).then((spec) => { if (on) setShape({ key: shapeKey, spec }); });
+        return local();
+      }).catch(() => { if (on) local(); });
+      return () => { on = false; };
+    }
+    return local();
+    function local() {   // an engine without client.pinkSpectrum
+      if (!eng || !eng.programSpectrum || !eng.pinkProgram) return undefined;
+      const have = cachedPinkShape(eng, out, hpHz);
+      if (have) { setShape({ key: shapeKey, spec: have }); return undefined; }
+      let alive = true;
+      const run = () => { if (!alive || !on) return; try { setShape({ key: shapeKey, spec: pinkShape(eng, out, hpHz) }); } catch { setShape(null); } };
+      const ric = globalThis.requestIdleCallback;
+      const id = ric ? ric(run, { timeout: 1000 }) : setTimeout(run, 0);
+      return () => { alive = false; if (ric) globalThis.cancelIdleCallback(id); else clearTimeout(id); };
+    }
+  }, [shapeKey, eng, fsNow]);
   const pinkStimulus = useMemo(() => {
     if (!pinkKey || !shape || shape.key !== shapeKey) return null;
     return shiftSpectrum(shape.spec, Number(pinkKey.split('|')[1]) - PINK_REF_DBFS);

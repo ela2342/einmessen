@@ -23,6 +23,23 @@ export function pinkShape(eng, out, hpHz) {
   return m.get(k);
 }
 
+/**
+ * BUG-095 (worker-live's ×4 trace: pinkShape was a 245 ms main-thread task): the shape from the engine worker
+ * (client.pinkSpectrum, identical to programSpectrum(pinkProgram(…))). One request per client, output, HP and rate; the
+ * promise is cached, so concurrent renders share it. → Promise<{ [out]: { fHz, dbfs } }> at PINK_REF_DBFS.
+ */
+const remote = new WeakMap();   // engine client → Map('out|hp|fs' → Promise)
+export function pinkShapeRemote(client, out, hpHz, sampleRate = 48000) {
+  let m = remote.get(client);
+  if (!m) { m = new Map(); remote.set(client, m); }
+  const k = `${keyOf(out, hpHz)}|${sampleRate}`;
+  if (!m.has(k)) {
+    const p = client.pinkSpectrum({ out, levelDbfsRms: PINK_REF_DBFS, stimulusHpHz: hpHz ?? null, durationS: 2, sampleRate });
+    m.set(k, p.catch((e) => { m.delete(k); throw e; }));   // a failed request may be asked again
+  }
+  return m.get(k);
+}
+
 /** { [out]: { fHz, dbfs } } shifted by db (the program level minus PINK_REF_DBFS). */
 export function shiftSpectrum(spec, db) {
   const o = {};
