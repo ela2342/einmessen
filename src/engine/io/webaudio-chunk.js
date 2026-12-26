@@ -4,6 +4,13 @@
 import { holdFor, holdExpectDelayS } from './adapter.js';
 import { GATE_PROCESSOR_NAME } from './gate-constants.js';
 
+/** per rotated so that its sample 0 is per[phase] (the looped program's first played sample). */
+function rotated(per, phase) {
+  const L = per.length, r = new Float32Array(L);
+  r.set(per.subarray(phase), 0); r.set(per.subarray(0, phase), L - phase);
+  return r;
+}
+
 /** The gate worklet module (load with ctx.audioWorklet.addModule(GATE_WORKLET_URL)). */
 export const GATE_WORKLET_URL = new URL('./gate-worklet.js', import.meta.url);
 
@@ -20,11 +27,14 @@ export function createGateNode(ctx, nOut) {
 export function createChunkNodes(ctx, program, nOut, fs = ctx.sampleRate) {
   // BUG-095 option 1: a looped program (the governor's periodic program with its preamble, program.loop) is ONE period on
   // loop, started at its phase — the played stream x[j] = per[(j + phase) mod L] without materialising preamble + buffer
+  // AD (engine-loop): no fractional positions — the period is ROTATED by its phase here, and the source loops the WHOLE
+  // buffer (loopStart = loopEnd = 0 → the buffer's integer length) from offset 0, so every played sample is exactly
+  // per[(j + phase) mod L]; a seconds-valued offset or loopEnd (L/fs is not exact in binary) could make Chrome interpolate
   const n = program.periodLoop ? program.periodLoop.periodFrames : program.playFrames;
   const buf = new AudioBuffer({ length: n, numberOfChannels: nOut, sampleRate: fs });   // zero-initialised
-  for (const [out, data] of program.buffers) buf.copyToChannel(data, out);
+  for (const [out, data] of program.buffers) buf.copyToChannel(program.periodLoop ? rotated(data, program.periodLoop.phase) : data, out);
   const disc = { channelCount: nOut, channelCountMode: 'explicit', channelInterpretation: 'discrete' };
-  const src = new AudioBufferSourceNode(ctx, { buffer: buf, ...disc, ...(program.periodLoop ? { loop: true, loopStart: 0, loopEnd: n / fs } : {}) });
+  const src = new AudioBufferSourceNode(ctx, { buffer: buf, ...disc, ...(program.periodLoop ? { loop: true } : {}) });
   const g = new GainNode(ctx, { gain: 0, ...disc });
   let e = null;
   if (program.envelope) { e = new GainNode(ctx, { gain: 0, ...disc }); src.connect(e); e.connect(g); } else src.connect(g);
@@ -51,7 +61,7 @@ export function scheduleChunkAutomation({ src, e, g }, program, t0, fs) {
   else g.gain.setValueAtTime(1, t0);                                  // continuation: constant 1.0 from its first sample
   g.gain.setValueAtTime(1, fadeOutStartS);
   g.gain.linearRampToValueAtTime(0, end);
-  src.start(t0, program.periodLoop ? program.periodLoop.phase / fs : 0);          // a looped program starts at its phase (BUG-095)
+  src.start(t0);                                                      // (a looped program: its phase is in the rotated buffer)
   src.stop(end + 0.01);
   return { t0, end, fadeOutStartS };
 }

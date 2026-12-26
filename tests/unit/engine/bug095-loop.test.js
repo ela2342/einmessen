@@ -60,8 +60,13 @@ test('webaudio-chunk: a looped program becomes ONE period on loop, started at it
   const g = new SafetyGovernor(); g.arm('k', { topology: simpleTopology() });
   const c = g.check(pinkProgram({ out: 1, levelDbfsRms: -35, durationS: 10 }), CTX);
   const nodes = createChunkNodes({ sampleRate: fs }, c, 2, fs);
-  assert.equal(nodes.src.buffer.length, 65536); assert.equal(nodes.src.loop, true); assert.equal(nodes.src.loopEnd, 65536 / fs);
+  // AD: no fractional positions — the whole buffer loops (no loopStart/loopEnd in seconds) from offset 0, and the buffer is
+  // the period rotated by its phase, so every played sample is exactly the materialised stream's
+  assert.equal(nodes.src.buffer.length, 65536); assert.equal(nodes.src.loop, true);
+  assert.equal(nodes.src.loopStart, undefined); assert.equal(nodes.src.loopEnd, undefined);
   scheduleChunkAutomation(nodes, c, 1, fs);
-  assert.deepEqual(nodes.src.started, [1, c.periodLoop.phase / fs]);
+  assert.deepEqual(nodes.src.started, [1, undefined]);
+  const per = c.buffers.get(1), ch = nodes.src.buffer.ch[1], x = loopBuffer(per, c.periodLoop.phase, c.playFrames);
+  for (let j = 0; j < c.playFrames; j += 211) assert.equal(ch[j % 65536], x[j], `played frame ${j} = the materialised stream`);
   assert.ok(Math.abs(nodes.src.stopped - (1 + c.playFrames / fs + 0.01)) < 1e-9, 'stops at the program end (+10 ms), as before');
 });
