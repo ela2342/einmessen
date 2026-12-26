@@ -42,7 +42,8 @@ test('§3.3a: a continuous take (P ≥ 2) analyses into a valid Measurement — 
   assert.equal(m.status, 'ok'); assert.equal(m.plan.method, 'cont'); assert.equal(m.analysis.verification, 'verified');
   const P = m.analysis.cont.periods, Ns = 65536;
   assert.ok(P >= 3, `periods ${P}`);
-  assert.ok(Math.abs(m.analysis.driftPpm + 10) < 0.5 || Math.abs(m.analysis.driftPpm - 10) < 0.5, `drift ${m.analysis.driftPpm}`);
+  // the Hadamard path's convention: driftPpm = the ε the recording is resampled by; a mic read 10 ppm fast (y(j·(1+10e-6))) → −10
+  assert.ok(Math.abs(m.analysis.driftPpm + 10) < 0.5, `drift ${m.analysis.driftPpm}`);
   m.channels.forEach((c, i) => {
     assert.equal(c.ir.length, Ns); assert.equal(c.blocks, P); assert.equal(c.noiseSource, 'periods'); assert.equal(c.row, null); assert.equal(c.slot, i);
     assert.equal(c.sigma2Raw.length, Ns / 2 + 1); assert.equal(c.lagPerBlockSamples.length, P);
