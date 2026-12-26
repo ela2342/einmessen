@@ -37,7 +37,9 @@ function maxGain(result) {
 function issueCtx(session, r) {
   const nameOf = resultNaming(r, session).name;
   const mg = r ? maxGain(r) : null;
-  return { nameOf, fs: r?.filters?.[0]?.sampleRate || session?.setup?.sampleRate || 48000, trimDb: r?.checks?.cutOnlyTrimDb, maxGain: mg ? { db: mg.db, f: mg.f } : null };
+  const mc = store.get().micCal;   // ux-spec v1.199: a cal id → its name as Setup shows it (only the loaded one is known)
+  const calName = (id) => (mc && mc.id === id ? mc.name || (mc.serial ? `mic ${mc.serial}` : null) : null);
+  return { nameOf, calName, fs: r?.filters?.[0]?.sampleRate || session?.setup?.sampleRate || 48000, trimDb: r?.checks?.cutOnlyTrimDb, maxGain: mg ? { db: mg.db, f: mg.f } : null };
 }
 const SEV_GLYPH = { error: '✕', warning: '!', info: 'ⓘ' };
 const SEV_CLASS = { error: 'vc-err', warning: 'vc-warn', info: 'vc-info' };

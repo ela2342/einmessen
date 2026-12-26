@@ -107,3 +107,16 @@ test('ux-spec v1.192/v1.193 note texts: take warnings, ladder low confidence, de
   assert.equal(designIssue('band-empty-stimulus-hp: driver drv-1 band 20–40 Hz lies below').sev, 'warning');
   assert.equal(designIssue('bass-weighting-skipped: fewer than 3').sev, 'warning');
 });
+
+test('ux-spec v1.198/v1.199: uncalibrated reason variants, level-unmatched names the drivers, trim one decimal', async () => {
+  const { designIssue, UNCALIBRATED_TEXT } = await import('../../../src/ui/issue-texts.js');
+  assert.equal(designIssue("uncalibrated: No mic calibration loaded: the curves include …").text, UNCALIBRATED_TEXT);
+  const nl = designIssue("uncalibrated: cal-not-loaded: cal-7: No mic calibration applied: the calibration file cal-7 isn't loaded: the curves …", { calName: (id) => (id === 'cal-7' ? 'UMIK 7000001' : null) });
+  assert.equal(nl.text, "The calibration file UMIK 7000001 that these measurements used isn't loaded, so the design runs without it: the curves include the mic's own response (for measurement mics usually small, mostly at the highest and lowest frequencies). Load the right mic's calibration file in Setup.");
+  const mm = designIssue("uncalibrated: cal-mismatch: cal-2: No mic calibration applied: the loaded calibration cal-2 belongs to another mic (this design asks for cal-7): the curves …");
+  assert.match(mm.text, /^The loaded calibration cal-2 belongs to another mic than these measurements \(they used cal-7\), so the design runs without it: /);
+  const lu = designIssue('level-unmatched: c0 (drv-sub, drv-top): no driver of it has a level band the measurement could hear, …', { nameOf: (d) => ({ 'drv-sub': 'Sub', 'drv-top': 'Top' }[d]) });
+  assert.match(lu.text, /^Sub \+ Top: none of its drivers could be heard in its level band .* Check the protection high-pass and the crossover in Speakers & routing\.$/);
+  assert.equal(lu.sev, 'warning'); assert.equal(lu.action.kind, 'setup-speakers');
+  assert.match(designIssue('cut-only-trim-excessive: -4.10 dB of trim on all channels').text, /^The filters needed 4\.1 dB of trim/);
+});
