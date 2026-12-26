@@ -20,3 +20,5 @@ export const WATCHDOG_IDLE_TAIL_S = 1.5;
 // BUG-123 (capture worklet): currentFrame lagging behind the worklet's own clock for more than this many quanta in a row is
 // no stale render batch → 'clock-mismatch' (fail closed). AD: 16 = double the longest run seen in loopback (7, noisy room).
 export const MAX_STALE_QUANTA = 16;
+// BUG-095 (B): the layout player worklet (layout-player-worklet.js) — plays a governor-checked layout from its own frame clock
+export const LAYOUT_PLAYER_PROCESSOR_NAME = 'einmessen-layout-player';
