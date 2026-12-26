@@ -20,12 +20,13 @@ export function splReading(slm, slot, { weighting = 'A', verified = null, gainDb
   const dbfs = Number.isFinite(slotDbfs(slm, slot)) ? slotDbfs(slm, slot) : null;
   const status = slm ? slm.splStatus ?? null : null;
   const v = slotSpl(slm, slot) ?? null;
-  const dbfsUnit = `dBFS(${w})`;
+  const wl = w === 'Zwide' ? 'Z wide' : w;   // ux-spec v1.172: the Z variant in the unit
+  const dbfsUnit = `dBFS(${wl})`;
   if (!status || !Number.isFinite(v)) {
     return { value: dbfs, unit: dbfsUnit, approx: false, spl: false, dbfs, dbfsUnit, badge: splBadge(null) };
   }
   const approx = status !== 'verified';
-  return { value: v, unit: `${approx ? '≈ ' : ''}dB(${w})`, approx, spl: true, dbfs, dbfsUnit, badge: splBadge(status, verified, { gainDb }) };
+  return { value: v, unit: `${approx ? '≈ ' : ''}dB(${wl})`, approx, spl: true, dbfs, dbfsUnit, badge: splBadge(status, verified, { gainDb }) };
 }
 
 /** The calibration badge (ux-spec §10.2.1). `verified` = micCal.splVerified when the engine reports 'verified'. */

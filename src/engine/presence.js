@@ -96,30 +96,8 @@ export function bandPresence(y, a, refAt, fs, bands, { maxLagS = PRESENCE_MAX_LA
     const exOv = eTot > 0 ? ex * eOv / eTot : 0;                         // the band's share of it (stationary pink spectrum)
     const pkL = pkLevel ?? pk;
     const levelDbfs = exOv > 0 && pkL !== 0 ? 10 * Math.log10((pkL * pkL) / (exOv * n)) : -Infinity;   // P_coh = g²·Ex/n, g = peak/Ex
-    // v1.125 (1): an absent band's coherent level is bounded by its detection limit — the level a correlation peak would have
-    // at Z = PRESENCE_PEAK_DB in this window (correlation RMS × 10^(15/20), in the same units as levelDbfs)
-    const limDbfs = exOv > 0 && rms > 0 ? 10 * Math.log10((rms * Math.pow(10, PRESENCE_PEAK_DB / 20)) ** 2 / (exOv * n)) : Infinity;
-    out[name] = { present: peakDb >= PRESENCE_PEAK_DB, peakDb, levelDbfs, limDbfs, lagFrames: lag };
+    out[name] = { present: peakDb >= PRESENCE_PEAK_DB, peakDb, levelDbfs, lagFrames: lag };
   }
   return out;
 }
 
-/**
- * v1.125 (1): bounds on D = C(40–120 Hz) − C(1–4 kHz) when a band is absent (its C ≤ its detection limit): → { lo, hi }
- * (−∞ / +∞ = unbounded), or null when both bands are absent. Both present → lo = hi = D.
- */
-export function identityBounds(pres) {
-  const lo = pres.low, hi = pres.high;
-  if (!lo?.present && !hi?.present) return null;
-  if (lo?.present && hi?.present) { const d = lo.levelDbfs - hi.levelDbfs; return { lo: d, hi: d }; }
-  if (lo?.present) return { lo: lo.levelDbfs - (hi?.limDbfs ?? Infinity), hi: Infinity };   // HF absent: D ≥ C_low − C_high,lim
-  return { lo: -Infinity, hi: (lo?.limDbfs ?? Infinity) - hi.levelDbfs };                   // LF absent: D ≤ C_low,lim − C_high
-}
-
-/** The ladder's identity metric D = C(40–120 Hz) − C(1–4 kHz) on coherent levels (absent band → ±∞ side). */
-export function identityDb(pres) {
-  const lo = pres.low, hi = pres.high;
-  const l = lo?.present ? lo.levelDbfs : -Infinity, h = hi?.present ? hi.levelDbfs : -Infinity;
-  if (l === -Infinity && h === -Infinity) return null;
-  return l - h;
-}
