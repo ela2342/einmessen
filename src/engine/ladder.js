@@ -442,22 +442,6 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
         }
       }
     } };
-    // E-94 (v1.91): the joint step is judged PER CHANNEL on its own stimulus (the channels' stimuli are uncorrelated, so
-    // their coherent levels separate): expected = its single-channel coherent level scaled to the joint level
-    const jointRefs = joint && levels ? chs.map((c) => {
-      const single = result.channels[c.out], b = prog.buffers.get(c.out);
-      if (!single || !Number.isFinite(single.coherentDbfs) || !b) return null;
-      const sub = (c.kind ?? 'main') === 'sub';
-      const at = { fill(k0, out) {
-        for (let j0 = 0; j0 < out.length; j0 += 64) {
-          const kc = k0 + j0, g = kc < 0 || kc >= N ? 0 : Math.pow(10, envelopeDbAt(env, kc) / 20);
-          for (let j = j0; j < Math.min(out.length, j0 + 64); j++) { const k = k0 + j; out[j] = k < 0 || k >= N ? 0 : b[(((k - P) % L) + L) % L] * g * (k < F ? k / F : 1); }
-        }
-      } };
-      return { out: c.out, refAt: at, band: sub ? BANDS.sub : BANDS.main, CW: Math.round((sub ? SUB_PRESENCE_WINDOW_S : PRESENCE_WINDOW_S) * fs),
-               zSlope: single.zThresholds?.slope ?? (sub ? SUB_Z_THRESHOLD_DB : SLOPE_MIN_Z_DB), cohSingle: single.coherentDbfs, zSingle: single.coherentZDb ?? 0,
-               confSingle: single.confirmedDbfs, top: levels[c.out], run: 0, delay: 0, worst: null };
-    }).filter(Boolean) : [];
     const kind = joint ? 'set' : (chs[0].kind ?? 'main');
     // AE v1.79: band-relative Z thresholds from the processing gain PG = 10·log10(B·T): Z_slope = min(20, PG − 5),
     // Z_confirm = min(25, PG − 5) (mains 2 s ≈ 40 dB → 20/25; sub 4 s ≈ 25 dB → 20/20)
@@ -532,13 +516,11 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
         worked = true;
         const a = nextCheck - W, b = nextCheck; nextCheck += C;
         if (signal?.aborted) { why = { code: 'aborted', message: 'ladder stopped' }; break; }
-        // BUG-095: this check's whole spectral work in one worker batch (window stats, presence, the joint step's per-channel
-        // presences); the rules below run on its results exactly as before
-        const jointDue = joint && jointRefs.length ? jointRefs.filter((jr) => b >= jr.CW) : [];
-        const rs = await dsp(x, [{ kind: 'stats', a, b, band }, presTask(b),
-          ...jointDue.map((jr) => ({ kind: 'presence', a: b - jr.CW, b, bands: { in: jr.band }, ref: jr.refAt }))]);
+        // BUG-095: this check's whole spectral work in one worker batch (window stats, presence); the rules below run on its
+        // results exactly as before. (The joint step's per-channel presences fed only the deleted 'joint-nonlinear' stop and
+        // went with it.)
+        const rs = await dsp(x, [{ kind: 'stats', a, b, band }, presTask(b)]);
         if (why) break;                                                   // stopped meanwhile (STOP, a trip, stalled)
-        const jointPres = new Map(jointDue.map((jr, i) => [jr, rs[2 + i].in]));
         const st = rs[0], lv = heardAt((a + b) / 2), sig = Math.max(st.inBand - amb.inBand, 0);
         const phase = env && b <= env.rampStartFrame ? 'hold' : env && (a + b) / 2 < env.rampEndFrame ? 'ramp' : 'top';
         // E-70e (D-060): presence on EVERY check (a start below the room noise is the normal case); computed before the
@@ -638,22 +620,6 @@ async function runLevelLadderOnce({ adapter, client, channels, onStep = () => {}
               if (d > CHAIN_GAIN_TOL_DB) { cr.chainGainCheck = 'changed'; cr.chainGainDeltaDb = d; }   // data only: the 'chain-gain-changed' stop is deleted (owner)
             }
           }
-        }
-        // E-94 joint step: per channel, coherent level vs its single-channel coherent gain × the joint level; beyond
-        // ±(2 + e(Z₁) + e(Z₂)) → 'joint-nonlinear' naming the channel (a shared amp or limiter compressing only when several play)
-        if (joint && jointRefs.length) {
-          let jn = null;
-          for (const jr of jointRefs) {
-            if (b < jr.CW) continue;
-            const pc = jointPres.get(jr);                                // BUG-095: from this check's worker batch
-            if (pc.present && pc.peakDb >= jr.zSlope) { jr.run++; jr.delay = pc.lagFrames; } else { jr.run = 0; continue; }
-            if (jr.run < PRESENCE_CONSECUTIVE || b - jr.CW < jr.delay + F) continue;
-            const lvc = jr.top + envelopeDbAt(env, Math.round(b - jr.CW / 2 - jr.delay));
-            const dev = pc.levelDbfs - (jr.cohSingle + lvc - jr.confSingle), tol = 2 + coherentErrDb(jr.zSingle) + coherentErrDb(pc.peakDb);
-            if (!jr.worst || Math.abs(dev) > Math.abs(jr.worst.deltaDb)) jr.worst = { deltaDb: dev, toleranceDb: tol, levelDbfs: lvc };
-            if (Math.abs(dev) > tol && !jn) jn = { jr, dev, tol, lvc };
-          }
-          if (jn) cr.jointNonlinear = { out: jn.jr.out, deltaDb: jn.dev, toleranceDb: jn.tol };   // data only: the 'joint-nonlinear' stop is deleted (owner)
         }
         // E-94 ⚑: mic headroom on the SUM of the joint step (the E-93 (1b) rule): stop rising; every channel's run level is
         // lowered by the same excess (keeps the balance), limitedBy 'mic-headroom' for the set

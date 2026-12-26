@@ -1035,7 +1035,7 @@ export class SafetyGovernor {
         hpHz = ref.provenance.plan.channels.find((c) => c.out === out)?.stimulusHpHz ?? null;
       } else {
         hpHz = ref.provenance.stimulusHpHz ?? null;
-        period = channelPeriod({ seed: ref.provenance.seed, L, fs, bandHz: [16, 21000], levelDbfsRms: declared,   // BUG-095: the period only
+        period = channelPeriod({ seed: ref.provenance.seed, L, fs, bandHz: [16, 21000], levelDbfsRms: declared,   // BUG-095: the period only — from the shared (possibly worker-primed) cache, the same unit that plays (AD): the checks below judge that content
                                    version: hpHz !== null ? 2 : 1, hpHz }).period;
       }
       const shape = signalShapeIssues(period, fs, [16, 21000], hpHz);

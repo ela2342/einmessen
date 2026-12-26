@@ -32,8 +32,10 @@ export const pinkUnitKey = ({ seed, L, fs, bandHz, version = 1, hpHz = null }) =
 
 /**
  * BUG-095 (worker-live's 4× profile: the ladder's programme build on the main thread at each ramp start): put a unit computed
- * elsewhere (the engine worker, same code) into this thread's cache. The unit is pure and deterministic in its parameters,
- * so the cached copy is the one periodicPinkUnit would compute here.
+ * elsewhere (the engine worker, same code) into this thread's cache. The unit is pure and deterministic in its parameters.
+ * NOTE (AD): once primed, every user of this cache — the programmes AND the governor's own period re-derivation in check()
+ * / #withRamp — gets this same unit; there is no independent re-derivation. The governor's safety rests on what it measures
+ * on the PLAYED content (scanBuffer peak/RMS/non-finite, signal shape, crest), never on that cross-check.
  */
 export function primePinkUnit(params, unit) {
   if (!unit || !(unit.x instanceof Float64Array) || unit.x.length !== params.L) return false;
