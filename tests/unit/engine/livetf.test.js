@@ -1,5 +1,5 @@
 // US-007 live TF, stimulus mode: estimator (E-50…E-53, E-54a) on synthetic streams with known truth, and the output side
-// (liveTfProgram, governor continuation rules, sim adapter Extend CC-1…CC-4, WD-4, inactivity auto-stop) on the sim.
+// (liveTfProgram, governor continuation rules, sim adapter continuations CC-1…CC-4, WD-4, the engine's own continuation) on the sim.
 import test, { after } from 'node:test';
 import { simpleTopology } from '../../../src/engine/io/topology-guard.js';
 import assert from 'node:assert/strict';
@@ -12,7 +12,8 @@ import { mulberry32 } from '../../../src/engine/dsp/prng.js';
 import { createSimAdapter } from '../../../src/engine/io/sim.js';
 import { SafetyGovernor, liveTfProgram, programFromPlan } from '../../../src/engine/io/adapter.js';
 import { buildPlan } from '../../../src/engine/plan.js';
-import { startLiveTf, liveIdleFromSearch, LIVE_TF_INACTIVITY_MS } from '../../../src/engine/livetf.js';
+import { createSafetyPolicy } from '../../../src/engine/io/safety-policy.js';
+import { startLiveTf, LIVE_TF_CONTINUE_LEAD_S, LIVE_TF_FIRST_CHUNK_MIN_S } from '../../../src/engine/livetf.js';
 import { createLive } from '../../../src/engine/live/client.js';
 import { _setLadderClock } from '../../../src/engine/ladder.js';
 import { withLadder, RAMP_ROOM } from './_ladder.js';   // E-90: RAMP_ROOM confirms −35
@@ -156,14 +157,14 @@ test('LiveCore: tf layer at ≤ 10 Hz; unknown references refused (programme-inp
 
 test('liveTfProgram: one output, 2…120 s, phase-continuous buffers; governor regenerates it; fade-less start refused', () => {
   const g = new SafetyGovernor(); g.arm('k', { topology: simpleTopology() });
-  const ctx = { outputLabel: 'BlackHole 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: fs };
+  const ctx = { outputLabel: 'Example Interface 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: fs };
   const p = liveTfProgram({ out: 1, levelDbfsRms: -40, durationS: 10, phaseOffset: 1000 });
   const c = g.check(p, ctx);
   assert.equal(c.provenance.kind, 'live-tf');
   assert.equal(c.buffers.size, 1);
   assert.throws(() => liveTfProgram({ out: 0, levelDbfsRms: -40, durationS: 121 }), (e) => e.code === 'duration');
   assert.throws(() => liveTfProgram({ out: [0, 1], levelDbfsRms: -40, durationS: 10 }), (e) => e.code === 'live-tf-outputs');
-  assert.throws(() => g.check(liveTfProgram({ out: 5, levelDbfsRms: -40, durationS: 10 }), ctx), (e) => e.code === 'channel-not-allowed');
+  assert.throws(() => g.check(liveTfProgram({ out: 5, levelDbfsRms: -40, durationS: 10 }), ctx), (e) => e.code === 'output-not-in-topology', 'D-068: the topology bounds the outputs');
   assert.throws(() => g.check(liveTfProgram({ out: 0, levelDbfsRms: -19, durationS: 10 }), ctx), (e) => e.code === 'level-above-cap');   // E-90: cap −20
   // a program built as a continuation, presented without the adapter's continuation context → refused (fade)
   assert.throws(() => g.check(liveTfProgram({ out: 0, levelDbfsRms: -40, durationS: 10 }, { continuation: true }), ctx), (e) => e.code === 'fade');
@@ -172,9 +173,26 @@ test('liveTfProgram: one output, 2…120 s, phase-continuous buffers; governor r
   assert.throws(() => g.check(two, ctx), (e) => e.code === 'provenance');
 });
 
+test('AD LT-1: a live TF above −35 with ONE operator attestation continues ≥ 3 times (the continuations inherit it); a new start needs a new one', () => {
+  const g = new SafetyGovernor({ policy: createSafetyPolicy({ capDbfsRms: -20, attestationAboveDbfsRms: -35 }) }); g.arm('k', { topology: simpleTopology() });
+  const ctx = { outputLabel: 'Example Interface 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: fs };
+  const base = { out: 0, levelDbfsRms: -30, durationS: 10, seed: 77 };
+  assert.throws(() => g.check(liveTfProgram(base), ctx), (e) => e.code === 'chain-attestation-required', 'above −35 without an attestation');
+  g.attestChain({ source: 'operator', verdict: 'GO' });   // qe-allow-operator-attest: governor unit test of the live-TF attestation (never live)
+  let prev = g.check(liveTfProgram(base), ctx);
+  assert.equal(prev.chainAttestation.source, 'operator');
+  let phase = (prev.playFrames - prev.preambleFrames) % L;
+  for (let i = 0; i < 3; i++) {
+    const next = g.check(liveTfProgram({ ...base, durationS: 5, phaseOffset: phase }, { continuation: true }), { ...ctx, continuation: { prev } });
+    assert.equal(next.chainAttestation, prev.chainAttestation, `continuation ${i + 1} inherits the session's attestation`);
+    phase = (phase + next.playFrames) % L; prev = next;                 // a continuation has no preamble
+  }
+  assert.throws(() => g.check(liveTfProgram(base), ctx), (e) => e.code === 'chain-attestation-required', 'a new start (after a STOP) needs a new attestation');
+});
+
 test('governor continuation (QE #1): only the exact continuation of a governor-checked chunk; everything else refused', () => {
   const g = new SafetyGovernor(); g.arm('k', { topology: simpleTopology() });
-  const ctx = { outputLabel: 'BlackHole 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: fs };
+  const ctx = { outputLabel: 'Example Interface 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: fs };
   const base = { out: 0, levelDbfsRms: -40, durationS: 10, seed: 77, stimulusHpHz: 300 };
   const A = g.check(liveTfProgram(base), ctx);
   const ph = (A.playFrames - A.preambleFrames) % L;                    // E-70: A's ramp preamble precedes its phaseOffset point
@@ -198,12 +216,11 @@ test('governor continuation (QE #1): only the exact continuation of a governor-c
 const opened = [];
 after(async () => { for (const a of opened) await a.close(); });       // a failing test must not leave sim timers running
 async function simLive(extra = {}) {
-  let active = true;
-  const a = createSimAdapter({ room: RAMP_ROOM, speed: 20, liveStream: 'audio', userActivation: () => active, ...extra });
+  const a = createSimAdapter({ room: RAMP_ROOM, speed: 20, liveStream: 'audio', ...extra });
   opened.push(a);
   await a.open(); a.governor.arm(a.deviceKey(), { topology: simpleTopology() });
   const ladder = await withLadder(a, [{ out: 0, kind: 'main' }]);
-  return { a, ladder, setActive: (v) => { active = v; } };
+  return { a, ladder };
 }
 const waitFrame = (a, f) => new Promise((r) => { const t = () => (a.nowFrame() >= f ? r() : setTimeout(t, 2)); t(); });
 
@@ -229,15 +246,12 @@ test('Extend (CC-1…CC-4, E-54) at the floor (no ramp): bit-exact seamless outp
   await a.close();
 });
 
-test('Extend refusals: forged/copied/reused/stale handle, no user action, < 1 s before fade-out, CC-4 duration, after stopAll/trip', async () => {
-  const { a, ladder, setActive } = await simLive();
+test('continuation refusals: forged/copied/reused/stale handle, < 1 s before fade-out, CC-4 duration, after stopAll/trip (no user action needed: E-54 v1.115)', async () => {
+  const { a, ladder } = await simLive();
   const A = a.play(liveTfProgram({ out: 0, levelDbfsRms: -50, durationS: 10 }), { ladder });
   assert.throws(() => a.extend({ ...A.continuation }), (e) => e.code === 'continuation-untrusted');
   assert.throws(() => a.extend(JSON.parse(JSON.stringify(A.continuation))), (e) => e.code === 'continuation-untrusted');
   assert.throws(() => a.extend(Object.freeze({ kind: 'einmessen-continuation', endFrame: A.startFrame + A.durationFrames })), (e) => e.code === 'continuation-untrusted');
-  setActive(false);
-  assert.throws(() => a.extend(A.continuation), (e) => e.code === 'extend-needs-user-action');
-  setActive(true);
   // CC-4: A ends ~10 s ahead → B ≤ 110 s
   assert.throws(() => a.extend(A.continuation, { durationS: 115 }), (e) => e.code === 'duration');
   const B = a.extend(A.continuation, { durationS: 3 });
@@ -271,15 +285,15 @@ test('QE #2: STOP right after Extend and shortly before the seam → nothing sou
   }
 });
 
-test('QE #3 / WD-4: Extend re-checks the ladder (30 min age, token); the watchdog is not re-armed and keeps its expectation', async () => {
+test('QE #3 / WD-4: a continuation re-checks the ladder (token) but has no age limit (owner 2026-12-25); the watchdog is not re-armed and keeps its expectation', async () => {
   const { a, ladder } = await simLive();
   let t = 0; _setLadderClock(() => t);
   try {
-    // the ladder was created on the real clock; with t = 0 its age is "negative" → valid; jump to 30:01 after A started
     const A = a.play(liveTfProgram({ out: 0, levelDbfsRms: -50, durationS: 5 }), { ladder });
-    t = 1e15;                                                           // far beyond 30 min
-    assert.throws(() => a.extend(A.continuation, { durationS: 3 }), (e) => e.code === 'ladder-stale');
-    A.stop(); await A.done;
+    t = 1e15;                                                           // far beyond the old 30 min
+    const B = a.extend(A.continuation, { durationS: 3 });
+    assert.ok(B, 'no ladder age limit');
+    B.stop(); await B.done;
   } finally { _setLadderClock(null); }
   // WD-4: a loud step inside B trips the SAME watchdog (armed once at A's start) → whole chain stops
   const { a: a2, ladder: l2 } = await simLive({ room: { ...(await import('../../../src/engine/io/sim-room.js')).ROOMS.ideal, loudStep: { atS: 31, db: 30 } } });   // after every 29.1 s ladder program
@@ -293,16 +307,16 @@ test('QE #3 / WD-4: Extend re-checks the ladder (30 min age, token); the watchdo
   await a2.close(); await a.close();
 });
 
-test('session + live worker on the sim (audio-clock stream): TF of the ideal room channel 1 (10 ms, gain 1), Extend forwarded, no takes', async () => {
+test('session + live worker on the sim (audio-clock stream): TF of the ideal room channel 1 (10 ms, gain 1), the engine continues by itself, no takes', async () => {
   const { a, ladder } = await simLive({ room: 'ideal' });               // the ideal room's exact 10 ms / 0 dB truth; E-90: at its confirmed −50
   const live = createLive({ mode: 'inline' }); live.attach(a);
-  const s = startLiveTf({ adapter: a, ladder, out: 0, levelDbfsRms: -50, durationS: 6 });
-  const evs = [];
+  const s = startLiveTf({ adapter: a, ladder, out: 0, levelDbfsRms: -50, durationS: LIVE_TF_FIRST_CHUNK_MIN_S });
+  const evs = [], chunks = [];
+  s.on('chunk', (c) => chunks.push(c));
   s.subscribeTf(live, { averaging: 4 }, (e) => evs.push(e));
-  await waitFrame(a, s.reference.startFrame + 2 * fs);
-  s.extend({ durationS: 4 });
-  assert.deepEqual(s.reference.seams, [s.reference.startFrame + 6 * fs]);
-  await waitFrame(a, s.reference.startFrame + 9 * fs);
+  await waitFrame(a, s.reference.startFrame + (LIVE_TF_FIRST_CHUNK_MIN_S + 3) * fs);
+  assert.ok(chunks.length >= 1, 'E-54 v1.115: the engine scheduled the continuation itself');
+  assert.equal(s.reference.seams[0], s.reference.startFrame + LIVE_TF_FIRST_CHUNK_MIN_S * fs, 'seamless: the seam at the end of the first chunk');
   s.stop();
   // the sim's live stream renders lazily within a time budget and may lag the virtual clock on a loaded machine
   // (worker-ui: flaky 2/4): wait for the analysis to catch up instead of a fixed sleep
@@ -316,25 +330,39 @@ test('session + live worker on the sim (audio-clock stream): TF of the ideal roo
   assert.equal(s.status.reason, 'user');
   // QE #7: nothing take-like: events are display data only
   for (const k of ['ir', 'sigma2Raw', 'kind', 'takeId']) assert.ok(!(k in last));
-  assert.throws(() => s.extend(), (e) => e.code === 'live-tf-stopped');
+  assert.equal(typeof s.extend, 'undefined', 'no Extend click (owner 2026-12-25)');
   live.close(); await a.close();
 });
 
-test('inactivity auto-stop (AE): warning 30 s before, stop with reason inactivity; keepAlive pushes the deadline; no restart after stop', async () => {
+test('E-54 v1.115 (owner 2026-12-25): no inactivity stop, no keepAlive — the run continues chunk after chunk until STOP; a refused continuation ends it with reason error', async () => {
   const { a, ladder } = await simLive();
-  // generous margins (worker-ui: flaky under load): first warning due at 1000 ms, keepAlive at ~100 ms moves it to ~1100 ms
-  const s = startLiveTf({ adapter: a, ladder, out: 0, levelDbfsRms: -40, inactivityMs: 1500, warningMs: 500 });   // default A: 120 s − the ramp preamble
-  const ev = [], t0 = Date.now();
-  s.on('live-stop-warning', (e) => ev.push(['warn', e.inMs])); s.on('stopped', (e) => ev.push(['stopped', e.reason]));
-  await new Promise((r) => setTimeout(r, 100)); const tKeep = Date.now(); s.keepAlive();
-  await new Promise((r) => setTimeout(r, 300));
-  if (Date.now() - tKeep < 1000) assert.equal(ev.length, 0, 'keepAlive moved the deadline');
-  while (!ev.some((e) => e[0] === 'stopped') && Date.now() - t0 < 10000) await new Promise((r) => setTimeout(r, 50));
-  assert.deepEqual(ev, [['warn', 500], ['stopped', 'inactivity']]);
-  assert.ok(Date.now() - tKeep >= 1500 - 20, 'not before the deadline counted from keepAlive');
-  s.keepAlive();
-  assert.equal(s.status.running, false);
-  assert.throws(() => startLiveTf({ adapter: a, ladder, out: 0, levelDbfsRms: -40, inactivityMs: 11 * 60 * 1000 }), (e) => e.code === 'program');
+  const s = startLiveTf({ adapter: a, ladder, out: 0, levelDbfsRms: -50, durationS: 7 });
+  assert.equal(typeof s.keepAlive, 'undefined');
+  const chunks = [], stops = [];
+  s.on('chunk', (c) => chunks.push(c)); s.on('stopped', (e) => stops.push(e));
+  // the first chunk: 7 s; with a 5 s lead the engine continues it (≈ 115 s chunks, CC-4); wait until past the first end
+  await waitFrame(a, s.reference.outputStartFrame + 8 * fs);
+  assert.ok(chunks.length >= 1 && stops.length === 0, `continued (chunks ${chunks.length}, stops ${JSON.stringify(stops)})`);
+  assert.ok(s.status.running);
+  assert.ok(chunks[0].endFrame - a.nowFrame() <= 120 * fs, 'CC-4: never more than 120 s scheduled ahead');
+  s.stop();
+  assert.deepEqual(stops, [{ reason: 'user' }]);
+  await waitFrame(a, a.nowFrame() + 1 * fs);                             // the stop's fade has ended
+  // QE finding: a requested first chunk shorter than the lead is lengthened, so the run continues instead of ending
+  const s3 = startLiveTf({ adapter: a, ladder, out: 0, levelDbfsRms: -50, durationS: 3 }), c3 = [], st3 = [];
+  s3.on('chunk', (c) => c3.push(c)); s3.on('stopped', (e) => st3.push(e));
+  assert.ok(s3.status.chunks[0].endFrame - s3.status.chunks[0].startFrame >= LIVE_TF_FIRST_CHUNK_MIN_S * fs, 'the first chunk is at least the minimum');
+  const t3 = Date.now(); while (!c3.length && !st3.length && Date.now() - t3 < 15000) await new Promise((r) => setTimeout(r, 50));
+  assert.ok(c3.length >= 1 && st3.length === 0, `continued (chunks ${c3.length}, stops ${JSON.stringify(st3)})`);
+  s3.stop();
+  await waitFrame(a, a.nowFrame() + 1 * fs);
+  // a refused continuation (here: the governor disarmed) ends the run with 'error' and its reason
+  const s2 = startLiveTf({ adapter: a, ladder, out: 0, levelDbfsRms: -50, durationS: 7 }), st2 = [];
+  s2.on('stopped', (e) => st2.push(e));
+  a.extend = () => { throw Object.assign(new Error('refused for the test'), { code: 'not-armed' }); };
+  const t0 = Date.now(); while (!st2.length && Date.now() - t0 < 10000) await new Promise((r) => setTimeout(r, 50));
+  assert.equal(st2[0]?.reason, 'error'); assert.equal(st2[0].code, 'not-armed'); assert.match(st2[0].message, /refused for the test/);
+  assert.equal(LIVE_TF_CONTINUE_LEAD_S, 5);
   assert.throws(() => startLiveTf({ adapter: a, ladder, out: 0 }), (e) => e.code === 'level-missing');
   await a.close();
 });
@@ -351,28 +379,11 @@ test('resetAveraging (AE E-51 v1.24): H̄/P/N_eff restart, the drift model and i
   assert.equal(tf.read().status, 'waiting');
 });
 
-test('?liveIdleS= test lever: only under audio=sim; a non-sim adapter always gets the 10 min limit', async () => {
-  assert.equal(liveIdleFromSearch('?audio=sim&liveIdleS=20', 'sim'), 20);
-  for (const [q, m] of [['?audio=live&liveIdleS=20', 'live'], ['?liveIdleS=20', 'off'], ['?liveIdleS=20', 'node'], ['?audio=sim&liveIdleS=2', 'sim'],
-    ['?audio=sim&liveIdleS=601', 'sim'], ['?audio=sim&liveIdleS=1e1', 'sim'], ['?audio=sim&liveIdleS=20&liveIdleS=30', 'sim']]) assert.equal(liveIdleFromSearch(q, m), null, `${q} ${m}`);
-  const { a, ladder } = await simLive();
-  // a "real" adapter (kind ≠ sim): any passed inactivity is ignored → the session does NOT stop after 300 ms
-  const fake = Object.create(a, { kind: { value: 'webaudio' } });
-  const s = startLiveTf({ adapter: fake, ladder, out: 0, levelDbfsRms: -40, durationS: 10, inactivityMs: 300, warningMs: 100 });
-  const ev = []; s.on('live-stop-warning', () => ev.push('warn')); s.on('stopped', (e) => ev.push(e.reason));
-  await new Promise((r) => setTimeout(r, 500));
-  assert.deepEqual(ev, [], 'ignored outside the sim');
-  s.stop(); await a.close();
-  assert.equal(LIVE_TF_INACTIVITY_MS, 600000);
-});
-
-test('E-70a RA-3: Extend is refused while A ramps; after the ramp B continues at A\'s constant gain, seamless, phase across the preamble', async () => {
+test('E-70a RA-3 (no preamble after a confirmed ladder, owner): B continues A at its constant gain, seamless, phase continuous', async () => {
   const { a, ladder } = await simLive({ speed: 20 });
   const A = a.play(liveTfProgram({ out: 0, levelDbfsRms: -40, durationS: 30, phaseOffset: 123 }), { ladder });   // long: an overshooting poll under load stays ≥ 1 s before the fade-out
-  assert.ok(A.preambleFrames > 0 && A.envelope.rampEndFrame === A.preambleFrames, 'live TF ramps over the whole preamble');
-  assert.ok(Math.abs(A.envelope.fromDbfs + 50) < 1e-9 && A.envelope.rateDbPerS <= 0.6);
-  assert.throws(() => a.extend(A.continuation, { durationS: 3 }), (e) => e.code === 'extend-during-ramp');
-  await waitFrame(a, A.startFrame + A.envelope.rampEndFrame + 2400);
+  assert.equal(A.preambleFrames, 0, 'no ramp preamble after a confirmed ladder'); assert.equal(A.envelope, null);
+  await waitFrame(a, A.startFrame + 2400);
   const B = a.extend(A.continuation, { durationS: 3 });
   const seam = A.startFrame + A.durationFrames;
   assert.equal(B.startFrame, seam);
@@ -381,18 +392,16 @@ test('E-70a RA-3: Extend is refused while A ramps; after the ramp B continues at
   const c0 = A.programStartFrame;                                       // phase = phaseOffset at the content start
   for (let f = seam - 3000; f < seam + 3000; f++) assert.equal(a.outputSample(0, f), st.period[(123 + f - c0) % L], `frame ${f}`);
   assert.equal(a.outputGainAt(seam - 1), 1); assert.equal(a.outputGainAt(seam), 1);
-  // the preamble is the same periodic sequence, continuous into the content
-  for (let f = c0 - 2000; f < c0 + 2000; f += 7) assert.ok(Math.abs(a.outputSample(0, f) - st.period[(((123 + f - c0) % L) + L) % L] * a.outputGainAt(f)) < 1e-7);
   A.stop(); await B.done;
   await a.close();
 });
 
-test('E-70: startLiveTf references the content start (TF frames only after the ramp); default A fits CC-4 with the preamble', async () => {
+test('owner (2026-12-25): after a confirmed ladder startLiveTf plays at its level at once (no ramp preamble); the content starts with the output; A fits CC-4', async () => {
   const { a, ladder } = await simLive({ speed: 100 });
   const s = startLiveTf({ adapter: a, ladder, out: 0, levelDbfsRms: -40 });
   const r = s.reference, ch = s.status.chunks[0];
   assert.equal(r.outputStartFrame, ch.startFrame);
-  assert.ok(r.startFrame > r.outputStartFrame && r.rampEndFrame === r.startFrame, JSON.stringify(r));
+  assert.ok(r.startFrame === r.outputStartFrame && r.rampEndFrame === r.startFrame, JSON.stringify(r));
   assert.ok(ch.endFrame - ch.startFrame <= 120 * fs, `scheduled ${(ch.endFrame - ch.startFrame) / fs} s ≤ 120 s`);
   s.stop(); await a.close();
 });

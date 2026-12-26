@@ -2,7 +2,7 @@
 // window/WebAudio until createWebAudioAdapter() / open() is called.
 //
 // Safety properties (D-007, D-011, D-014, AD A-1/A-2/A-12/A-13/A-14):
-// - open() refuses unless ctx.sinkId === outputId AND the device label passes the policy; NEVER falls back to the
+// - open() refuses unless ctx.sinkId === the chosen output's id (an OS-default alias resolved to its device, D-068); NEVER falls back to the
 //   default output. Single-instance lock 'einmessen-audio' (a second tab can't open audio).
 // - Graph (CC-1): src_i → g_i → master → gate worklet → destination. Each chunk pre-schedules its OWN fades and stop on
 //   g_i; master stays at 1 and is used only for STOP/ramp-down. The gate is the ONLY input of destination. The capture
@@ -23,16 +23,25 @@ import { SafetyGovernor, liveTfProgram, MAX_DURATION_S, LIVE_TF_MIN_S, levelNowO
 import { resolveLadderWatch, ladderConfirmation, ladderStepInfo } from '../ladder.js';
 import { watchSpec } from './watchdog.js';
 import { SafetyError } from './safety-error.js';
-import { outputLabelAllowed, isDeployablePolicy, micInputAllowed, programmeInputAllowed, sampleRateAllowed, KNOWN_SAMPLE_RATES,
-         isLoopbackPolicy, LOOPBACK_OUTPUT, LOOPBACK_INPUT } from './safety-policy.js';
+import { isDeployablePolicy, micInputAllowed, programmeInputAllowed, sampleRateAllowed, KNOWN_SAMPLE_RATES,
+         isLoopbackPolicy, LOOPBACK_OUTPUT, LOOPBACK_INPUT, LOOPBACK_SAMPLE_RATE } from './safety-policy.js';
 import { assertAdapterAllowed, audioMode } from './audio-mode.js';
 import { createLoopbackRoom, loopbackRoomFromSearch, loopbackRoomLabel } from './loopback-room.js';
 import { assertLiveVerifyAllowed } from './verify-gate.js';
 import { GATE_WORKLET_URL, createGateNode, createChunkNodes, scheduleChunkAutomation, applyHold, holdMessage } from './webaudio-chunk.js';
 import { playingEvent, notPlayingEvent } from './playing-event.js';
-import { GATE_HEARTBEAT_MS, CAPTURE_PROCESSOR_NAME, GATE_FADE_MS, CAPTURE_MIN_LEAD_S, COHERENT_TRIP_REASONS, WATCHDOG_IDLE_TAIL_S } from './gate-constants.js';
+import { tEvent } from '../telemetry-bus.js';
+import { GATE_HEARTBEAT_MS, CAPTURE_PROCESSOR_NAME, GATE_FADE_MS, CAPTURE_MIN_LEAD_S, COHERENT_TRIP_REASONS, WATCHDOG_IDLE_TAIL_S, MAX_STALE_QUANTA } from './gate-constants.js';
 
 const T_STOP = GATE_FADE_MS / 1000;
+const ALIASES = new Set(['default', 'communications']);
+/** The chosen output entry; an alias ('default'/'communications') resolves to the concrete device of the same group. */
+export function resolveAlias(outputs, id) {
+  const chosen = outputs.find((d) => d.id === id);
+  if (!chosen || !ALIASES.has(id)) return chosen;
+  const real = outputs.filter((d) => !ALIASES.has(d.id) && chosen.groupId && d.groupId === chosen.groupId);
+  return real.length === 1 ? real[0] : undefined;                      // not resolvable → 'output device not found' (no fallback)
+}
 /** Loopback mode (captured at module load like the audio mode itself). */
 const LOOPBACK = audioMode() === 'loopback';
 /** The policy may drive this adapter: live → deployable only; loopback → the loopback test policy only. */
@@ -146,7 +155,7 @@ export function createWebAudioAdapter(opts = {}) {
       if (LOOPBACK) return { inputs: [{ ...LOOPBACK_INPUT }], outputs: [{ ...LOOPBACK_OUTPUT }] };   // the test identities only, no device access
       const devs = await navigator.mediaDevices.enumerateDevices();
       return { inputs: devs.filter((d) => d.kind === 'audioinput').map((d) => ({ id: d.deviceId, label: d.label })),
-               outputs: devs.filter((d) => d.kind === 'audiooutput').map((d) => ({ id: d.deviceId, label: d.label })) };
+               outputs: devs.filter((d) => d.kind === 'audiooutput').map((d) => ({ id: d.deviceId, label: d.label, groupId: d.groupId ?? null })) };
     },
 
     /**
@@ -164,34 +173,35 @@ export function createWebAudioAdapter(opts = {}) {
       const roomName = LOOPBACK ? loopbackRoomFromSearch(globalThis.location?.search) : null;
       if (LOOPBACK && !roomName) throw new SafetyError('loopback-room', 'loopback: unknown ?room= (use a SIM_ROOMS name)');
       if (LOOPBACK && (outputId !== LOOPBACK_OUTPUT.id || inputId !== LOOPBACK_INPUT.id)) throw new SafetyError('sink-not-verified', 'loopback mode opens only the loopback test identities');
-      if (!outputId || outputId === 'default') throw new SafetyError('sink-not-verified', 'an explicit output device is required (no default output)');
+      // D-068 (owner: the OS default device is a valid choice): any device the user explicitly chooses, the system default
+      // included; no silent fallback — the context must really play to the chosen device (checked after open)
+      if (!outputId) throw new SafetyError('sink-not-verified', 'an output device must be chosen (no silent fallback)');
       // WD-2: the measurement mic must be chosen explicitly (no default-input fallback)
       if (!inputId || inputId === 'default') throw new SafetyError('input-required', 'an explicit measurement-mic input is required (no default input)');
       const release = await acquireLock('einmessen-audio');
       let ctx = null, stream = null, room = null;
       try {
         const { outputs, inputs } = await adapter.listDevices();
-        const out = outputs.find((d) => d.id === outputId);
+        // Chrome's 'default' / 'communications' alias → the concrete device behind it (same groupId), resolved now
+        const out = resolveAlias(outputs, outputId);
         const inp = inputs.find((d) => d.id === inputId);
         if (!inp) throw new SafetyError('input-not-verified', 'measurement-mic input not found (no fallback)');
-        const why = micInputAllowed(policy, { id: inputId, label: inp.label }, out ? { id: outputId, label: out.label } : null);
+        const why = micInputAllowed(policy, { id: inputId, label: inp.label }, out ? { id: out.id, label: out.label } : null);
         if (why) throw new SafetyError('input-not-allowed', why);
         if (!out) throw new SafetyError('sink-not-verified', 'output device not found (no fallback)');
-        if (!outputLabelAllowed(governor.policy, out.label)) throw new SafetyError('output-not-allowed', `output "${out.label}" not allowed by the ${governor.policy.kind} policy`);
+        // D-068: any output device the browser offers (no name rule); it must be chosen explicitly and verified as the sink
         // loopback: no device rate exists → the policy's first rate unless a rate was requested
-        if (LOOPBACK && sampleRate === 'device') sampleRate = policy.sampleRates[0];
-        try { ctx = new AudioContext({ ...(sampleRate === 'device' ? {} : { sampleRate }), latencyHint: 'playback', sinkId: LOOPBACK ? { type: 'none' } : outputId }); }
+        if (LOOPBACK && sampleRate === 'device') sampleRate = policy.sampleRates.includes(LOOPBACK_SAMPLE_RATE) ? LOOPBACK_SAMPLE_RATE : policy.sampleRates[0];
+        try { ctx = new AudioContext({ ...(sampleRate === 'device' ? {} : { sampleRate }), latencyHint: 'playback', sinkId: LOOPBACK ? { type: 'none' } : out.id }); }
         catch (e) { throw new SafetyError('sink-not-verified', `AudioContext with sinkId failed (${e.message}); refusing (no fallback)`); }
         if (LOOPBACK && ctx.sinkId?.type !== 'none') throw new SafetyError('sink-not-verified', 'loopback: the context does not report sinkId { type: "none" }; refusing');
-        if (!LOOPBACK && ctx.sinkId !== outputId) throw new SafetyError('sink-not-verified', `context plays to "${ctx.sinkId || 'default'}", not the selected output; refusing`);
+        if (!LOOPBACK && ctx.sinkId !== out.id) throw new SafetyError('output-not-the-chosen-device', `the audio context plays to "${ctx.sinkId || 'default'}", not the chosen output "${out.label}"; refusing`);
         if (sampleRate !== 'device' && ctx.sampleRate !== sampleRate) throw new SafetyError('sample-rate', `AudioContext runs at ${ctx.sampleRate} Hz, requested ${sampleRate}`);
         if (!KNOWN_SAMPLE_RATES.includes(ctx.sampleRate) || !sampleRateAllowed(policy, ctx.sampleRate))
           throw new SafetyError('sample-rate', `the device runs at ${ctx.sampleRate} Hz; the ${policy.kind} policy allows ${policy.sampleRates.map((r) => `${r / 1000} kHz`).join(', ')} (set the device's rate in the OS audio settings)`);
         FS = ctx.sampleRate;
         // loopback: no device, so the room takes exactly the policy's channels (destination stays untouched)
         const maxOut = LOOPBACK ? Math.max(...governor.policy.channels) + 1 : ctx.destination.maxChannelCount;
-        if (policy.requiredMaxChannelCount != null && maxOut !== policy.requiredMaxChannelCount)
-          throw new SafetyError('channel-count', `output reports ${maxOut} channels, the ${policy.kind} policy requires ${policy.requiredMaxChannelCount} (D-026)`);
         const nOut = Math.min(maxOut, Math.max(...governor.policy.channels) + 1);
         if (!LOOPBACK) {
           ctx.destination.channelCount = nOut;
@@ -229,6 +239,14 @@ export function createWebAudioAdapter(opts = {}) {
         const micSplit = new ChannelSplitterNode(ctx, { numberOfOutputs: Math.max(1, st.channelCount ?? 1) });
         micSrc.connect(micSplit);
         micSplit.connect(capture, micChannel, 0);                     // no output → no route to destination (E-15)
+        // BUG-123: the worklet stamps from its own frame clock while currentFrame lags; each stale run is counted here
+        capture.port.onmessage = ({ data }) => {
+          if (data?.type === 'stale-stamp') { try { tEvent('capture-stale-stamp', { frame: data.frame, quanta: data.quanta, total: data.total, longest: data.longest, limit: MAX_STALE_QUANTA }); } catch { /* telemetry off */ } }
+          else if (data?.type === 'clock-mismatch') {
+            try { console.error('einmessen capture: currentFrame stayed behind the worklet clock; the recordings were stopped (capture-gap)', data); } catch { /* no console */ }
+            try { tEvent('capture-clock-mismatch', { frame: data.frame, clockFrame: data.clockFrame }); } catch { /* telemetry off */ }
+          }
+        };
         { // E-14b: dedicated capture → gate channel for the acoustic watchdog (audio thread to audio thread)
           const { port1, port2 } = new MessageChannel();
           capture.port.postMessage({ type: 'watchdog-port', port: port1 }, [port1]);
@@ -238,9 +256,9 @@ export function createWebAudioAdapter(opts = {}) {
         micSplit.connect(analyser, micChannel, 0);                    // analyser is a sink, not connected onwards
         const outLabel = out.label;
         const inLabel = (await adapter.listDevices()).inputs.find((d) => d.id === st.deviceId)?.label ?? track.label;
-        const deviceKey = `${outputId}|${st.deviceId ?? inputId ?? ''}|${LOOPBACK ? 'loopback' : ctx.sinkId}`;
+        const deviceKey = `${out.id}|${st.deviceId ?? inputId ?? ''}|${LOOPBACK ? 'loopback' : ctx.sinkId}`;
         const token = Object.freeze({ session: deviceKey, opened: Date.now() });
-        s = { ctx, stream, track, master, gate, capture, analyser, release, nOut, deviceKey, policy, token, micSrc, micSplit, micChannel, inputId, room,
+        s = { ctx, stream, track, master, gate, capture, analyser, release, nOut, deviceKey, policy, token, micSrc, micSplit, micChannel, inputId, outputId: out.id, room,
               graphInfo: { destinationInputs: LOOPBACK ? [] : ['gate'], loopback: LOOPBACK ? room.info : null, captureOutputs: capture.numberOfOutputs, gateOutputs: gate.numberOfOutputs },
               info: { sampleRate: ctx.sampleRate, maxOutChannels: maxOut, usedOutChannels: nOut, inputSettings: st,
                       baseLatencyS: ctx.baseLatency ?? 0, outputLatencyS: ctx.outputLatency ?? 0, rawInputOk,
@@ -271,11 +289,11 @@ export function createWebAudioAdapter(opts = {}) {
             governor.disarm(`watchdog-${reason}`);                     // latched (AD EF-1/KS-1: the governor keeps the attestation for checks-stalled)
             if (s) s.token = Object.freeze({ session: s.deviceKey, after: reason });   // every ladder handle is now stale
             adapter.stopAll();
-            emit('error', { code: 'watchdog-tripped', reason, message: `acoustic watchdog tripped: ${reason} (E-14b)` });
+            const diag = Number.isFinite(data.measuredDbfs) ? { expectedDbfs: data.expectedDbfs ?? null, measuredDbfs: data.measuredDbfs, tripAtS: data.atS ?? null, relativeFromS: data.relativeFromS ?? null } : {};
+            emit('error', { code: 'watchdog-tripped', reason, message: `acoustic watchdog tripped: ${reason} (E-14b)`, ...diag });
           }
         };
         const offGov = governor.on((e) => {
-          if (e.type === 'chain-attestation-lost') { adapter.stopAll(); emit('error', { code: 'chain-attestation-lost', reasons: e.reasons ?? [], nogo: e.nogo ?? null, message: `chain attestation lost while playing: ${e.why} (CW-2)` }); return; }
           if (e.type === 'disarmed') { s?.gate.port.postMessage({ type: 'disarm' }); adapter.stopAll(); if (s) s.token = Object.freeze({ session: s.deviceKey, after: e.reason }); } });
         s.offGov = offGov;
         ctx.onstatechange = () => {
@@ -291,7 +309,7 @@ export function createWebAudioAdapter(opts = {}) {
         s.onDeviceChange = async () => {
           const { outputs: o2, inputs: i2 } = await adapter.listDevices();
           if (s?.prog && !i2.some((d) => d.id === s.prog.info.deviceId)) { adapter.closeProgrammeInput(); emit('error', { code: 'programme-input-lost', message: 'programme input device lost' }); }
-          if (!o2.some((d) => d.id === outputId)) { governor.disarm('device-lost'); adapter.stopAll(); emit('error', { code: 'aborted', message: 'output device lost' }); }
+          if (!o2.some((d) => d.id === s?.outputId)) { governor.disarm('device-lost'); adapter.stopAll(); emit('error', { code: 'aborted', message: 'output device lost' }); }
           emit('devicechange', null);
         };
         document.addEventListener('visibilitychange', s.onVisibility);
@@ -348,6 +366,13 @@ export function createWebAudioAdapter(opts = {}) {
       gate.port.postMessage({ type: 'expect-peak', peak: program.expectedPeak });   // E90-1: this program's output-peak limit
       if (spec.mode === 'const') gate.port.postMessage({ type: 'expect', dbfs: spec.dbfs });   // watchdog rule (c) for this playback (after arm: arm resets)
       else gate.port.postMessage({ type: 'expect-env', spec });
+      // audit set (live 10:11:17; AD, team-lead): rule (c) judges from when this programme's sound can first reach the mic:
+      // its first sample + the ladder's measured output → mic lag (output latency + air path + input latency, the earliest
+      // among the playing outputs); without a measured lag, + the output latency (base + output). arm resets it, so it is
+      // always THIS programme's start, never a previous one's
+      const lat = (Number.isFinite(ctx.outputLatency) ? ctx.outputLatency : 0) + (Number.isFinite(ctx.baseLatency) ? ctx.baseLatency : 0);
+      gate.port.postMessage({ type: 'relative-from', atS: t0 + (Number.isFinite(watch?.arrivalS) ? watch.arrivalS : lat) });
+      s.lastProbe = null;                                              // telemetry: never report the previous programme's expectation
       // E-70e EE-1: a LADDER program (engine-issued step handle) starts with rule (c) suspended; the ladder re-enables it
       if (ladderStepInfo(ladder)) gate.port.postMessage({ type: 'relative', suspended: true });
       gate.port.postMessage({ type: 'tighten', db: governor.micTighteningDb ?? 0 });   // E-93 MP-2: the session's (a)/(b) tightening
@@ -370,7 +395,6 @@ export function createWebAudioAdapter(opts = {}) {
       const A = st.chunk;
       if (!playing || playing.stopped || A.session !== playing || playing.chunks[playing.chunks.length - 1] !== A || A.ended)
         throw new SafetyError('continuation-stale', 'its chunk is not the playing one, or STOP/stopAll/trip since issue (CC-2)');
-      if (navigator.userActivation?.isActive !== true) throw new SafetyError('extend-needs-user-action', 'Extend needs a user action (CC-3)');
       if (governor.policy !== s.policy || !policyOk(governor.policy)) throw new SafetyError('policy-changed', 'safety policy changed since open(); refusing');
       const { ctx } = s, nowF = Math.round(ctx.currentTime * FS), endA = A.startFrame + A.frames;
       // E-70a RA-3: only at a constant target — never while A's ramp is still rising

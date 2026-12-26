@@ -10,8 +10,8 @@ import { qeTopology } from '../lib/topology.js';
 import { safe2Governor } from '../lib/attest.js';
 
 const FS = 48000;
-const ID = Object.freeze({ deviceId: 'qe-dev-safe2', label: 'BlackHole 16ch' });
-const CTX = { outputLabel: 'BlackHole 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: FS };
+const ID = Object.freeze({ deviceId: 'qe-dev-safe2', label: 'Example Interface 16ch' });
+const CTX = { outputLabel: 'Example Interface 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: FS };
 const lMax = (pe, z, g) => 10 * Math.log10((pe / 4) * z) - g;
 const code = (fn) => { try { return { code: 'ok', v: fn() }; } catch (e) { return { code: e.code ?? e.name, details: e.details, e }; } };
 const pink = (out, lv) => pinkProgram({ out, levelDbfsRms: lv, durationS: 1, sampleRate: FS });

@@ -7,7 +7,11 @@ import { num } from './format.js';
 
 const T = {
   // errors (the run is invalid or aborted)
-  'input-clipping': 'The mic input clipped. Lower the output level or the mic gain, then measure again.',
+  'input-clipping': (m) => {   // ux-spec v1.192/v1.193: a take warning (peak ≥ 0.99 FS), the take is kept and computed
+    const p = Number.isFinite(m?.capture?.peakDbfs) ? m.capture.peakDbfs : Number.isFinite(m?.analysis?.peakDbfs) ? m.analysis.peakDbfs : null;
+    return `! The mic input clipped${p !== null ? ` (peak ${num(p, 1)} dBFS)` : ''}: the result has extra distortion. Keep it if it looks fine, or lower the output level or the mic gain by about 6 dB and measure again.`;
+  },
+  'drift-uncertain': "! einmessen couldn't measure the clock drift between output and mic reliably, so it used its best estimate. That mostly affects the high frequencies: the higher the frequency, the less exact the result. Above 10 kHz it's marked preliminary.",   // ux-spec v1.193
   'clock-discontinuity': 'A clock slip or dropout was detected, or the mic moved during the run. Measure again.',
   // UX final texts after BUG-056 (worker-engine root cause: capture-late is ours, capture-gap is a real dropout)
   'capture-gap': (m) => (/microphone track ended/i.test(String(m?.message ?? m?.analysis?.errorMessages?.[0] ?? ''))
@@ -16,14 +20,19 @@ const T = {
   'capture-late': "einmessen started the recording too late. That's on our side, not your computer; nothing was saved. Measure again. If it repeats, keep the session file and report it. " + REPORT_LINE,
   'no-signal': 'No test signal found at the microphone: check the output routing, the mic and the input selection.',
   'latency-exceeds-postroll': 'The system delay is longer than the recording allows. Check for extra latency in the playback chain (large buffers, plug-ins).',
-  'arrival-spread': 'The speakers’ sound arrives more than 0.5 s apart. Check the routing and any delays in the chain.',
+  'arrival-spread': "! The speakers' arrival times differ by more than 0.5 s, which is unusual (a long delay somewhere in the chain?). The analysis continued; check the arrival times in the result.",   // ux-spec v1.192
   'arrival-before-window': 'The sound arrived earlier than the analysis allows. Measure again.',
   'no-valid-drift-channel': 'Too much noise to determine the clock drift between output and mic. Raise the level or reduce the noise.',
   'drift-not-determinable': 'The clock drift can’t be determined from one block. Measure with at least 2 blocks.',
   'recording-too-short': 'The recording is shorter than planned. Measure again.',
   'raw-input-not-confirmed': 'The browser didn’t confirm a raw mic input: echo cancellation, noise suppression or auto gain may be on, or the sample rate doesn’t match the session.',
   aborted: 'Stopped before the end; nothing was analysed.',
-  'gate-tripped': 'The output safety gate muted the run. Measure again.',
+  'output-peak-tripped': (m) => {   // ux-spec v1.180 (BUG-129)
+    const pk = m?.peakDbfs ?? m?.details?.peakDbfs, al = m?.allowedDbfs ?? m?.details?.allowedDbfs;
+    const nums = Number.isFinite(pk) && Number.isFinite(al) ? ` (${num(pk, 1)} dBFS, allowed ${num(al, 1)} dBFS)` : '';
+    return `einmessen's own output peaked higher than this run was checked for${nums}: a fault in einmessen, not in your chain. Keep the session file and report it; do the before-any-sound checklist again before measuring.`;
+  },
+  'gate-tripped': "einmessen's page stopped answering for a moment, so the output's safety gate muted the run to be safe. Close other heavy programs, then measure again.",   // ux-spec v1.178
   'watchdog-tripped': 'The acoustic watchdog muted the output: the mic heard much more than expected, or nothing at all.',
   'checks-stalled': 'The safety checks during playback stopped keeping up, so einmessen stopped to be safe. Close other heavy programs, then repeat.',   // ux-spec v1.148 (BUG-102)
   internal: 'Unexpected engine error. Measure again; if it repeats, keep the session file.',
@@ -31,7 +40,7 @@ const T = {
   'mic-resampled': 'The browser resampled the mic input; the drift correction takes care of it.',
   'drift-inconsistent': 'The clock drift differs between speakers by more than 0.5 ppm. Usually harmless; if it repeats, check that the devices run at their nominal rate.',
   'drift-residual-high': 'Some clock drift remains after the correction. Measure again; if it repeats, check the device rates.',
-  'slip-detection-unreliable': 'Too noisy to prove that no sample was lost. This take is marked unverified and left out of designs. Measure again when it’s quieter.',
+  'slip-detection-unreliable': "Couldn't fully check for a lost audio sample (the recording was noisy). The timing checks that did run were clean. The take is used.",   // hotfix-slip: a note only (ux-spec v1.190)
   'arrival-ambiguous': 'Two similar peaks near the arrival: the arrival time may be off by a few ms.',
   'arrival-outside-window': 'The arrival is outside the expected window. Check the routing and any extra delay, then measure again.',
   'decay-longer-than-window': 'The room’s decay is longer than the analysis window. The results are usable; the bass may look a little less steady.',
@@ -50,13 +59,14 @@ const T = {
     const outs = (m && m.analysis && Array.isArray(m.analysis.positionCheckMissing)) ? m.analysis.positionCheckMissing : [];
     const names = outs.map((o) => { const c = ((m && m.channels) || []).find((x) => x.out === o); return (c && (c.name || c.role)) || `output ${o + 1}`; });
     const who = names.length ? `${names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0]} at ${P}` : P;
-    return `! The position check for ${who} couldn't be completed (it compares the speaker's level here with the level check; often because the computer was busy right after the run), so this take is unverified and left out of designs unless you use it anyway. Measure ${P} again if you can.`; },
+    return `! The position check for ${who} couldn't be completed (it compares the speaker's level here with the level check; often because the computer was busy right after the run). The take is used as measured; measuring ${P} again would confirm it.`; },   // ux-spec v1.192
   // E-94 (ux-spec v1.104/v1.116): position and chain checks, per driver from analysis.positionCheck / chainCheck
   'position-much-louder': (m) => positionLine('position-much-louder', m, 'positionCheck', (c) => c.verdict === 'much-louder'),
   'chain-changed-since-ladder': (m) => positionLine('chain-changed-since-ladder', m, 'chainCheck', (c) => Number.isFinite(c.deltaDb) && Number.isFinite(c.toleranceDb) && c.deltaDb > c.toleranceDb),
   'position-louder': (m) => positionLine('position-louder', m, 'positionCheck', (c) => c.verdict === 'louder'),
   'position-quieter': (m) => positionLine('position-quieter', m, 'positionCheck', (c) => c.verdict === 'quieter'),
   'position-unverified': (m) => positionLine('position-unverified', m, 'positionCheck', (c) => c.verdict === 'unverified'),
+  'chain-louder-than-ladder': (m) => positionLine('chain-louder-than-ladder', m, 'chainCheck', (c) => Number.isFinite(c.deltaDb) && Number.isFinite(c.toleranceDb) && c.deltaDb > c.toleranceDb),   // ux-spec v1.192
   'chain-quieter-than-ladder': (m) => positionLine('chain-quieter-than-ladder', m, 'chainCheck', (c) => Number.isFinite(c.deltaDb) && Number.isFinite(c.toleranceDb) && c.deltaDb < -c.toleranceDb),
 };
 
@@ -74,11 +84,11 @@ function positionLine(code, m, key, pick) {
 /** Short labels for the warning chips on the result card. */
 const SHORT = {
   'low-mic-snr': 'low mic SNR', 'channel-low-level': 'speaker level low', 'mic-resampled': 'mic resampled', 'drift-inconsistent': 'drift differs',
-  'drift-residual-high': 'drift residual', 'slip-detection-unreliable': 'unverified', 'arrival-ambiguous': 'arrival ambiguous',
+  'drift-residual-high': 'drift residual', 'slip-detection-unreliable': 'slip check incomplete', 'arrival-ambiguous': 'arrival ambiguous',
   'arrival-outside-window': 'arrival outside window', 'decay-longer-than-window': 'long decay', 'noise-from-ambient': 'noise from pre-roll',
   'noise-from-spare-row': 'noise from spare row', 'block-lag-step': 'timing jump',
   'position-watch-failed': 'position watch failed', 'position-check-missing': 'position not checked',
-  'position-much-louder': 'position much louder', 'chain-changed-since-ladder': 'chain turned up', 'position-louder': 'position louder', 'position-quieter': 'position quieter',
+  'position-much-louder': 'position much louder', 'chain-changed-since-ladder': 'chain turned up', 'chain-louder-than-ladder': 'chain louder', 'drift-uncertain': 'drift uncertain', 'position-louder': 'position louder', 'position-quieter': 'position quieter',
   'position-unverified': 'position not compared', 'chain-quieter-than-ladder': 'chain quieter',
   'capture-late': 'recording started late', 'capture-gap': 'audio dropout',
 };
@@ -98,6 +108,8 @@ export function measurementCodeText(code, m = null, fallback = null) {
 
 /** Chip label for a warning code. */
 export function measurementCodeShort(code) { return SHORT[code] || String(code).replace(/-/g, ' '); }
+/** The chip label only when there is a real one (never the code made readable by replacing dashes). */
+export function measurementCodeShortOrNull(code) { return Object.hasOwn(SHORT, code) ? SHORT[code] : null; }
 
 export const MEASUREMENT_TEXT_CODES = Object.keys(T);
 
@@ -141,13 +153,15 @@ export function positionCheckText(code, v = {}) {
     case 'position-much-louder': return `✕ Stopped: ${P} is ${x} dB louder for ${D} than where the level check ran, more than the safety margin allows. Nothing was saved. If you moved the mic much closer to a speaker, run the level check again; otherwise check whether an amplifier or fader was turned up.`;
     // v1.116 (AE): fires only when louder; quieter is only the warning below
     case 'chain-changed-since-ladder': return `✕ This take can't be used: ${D} played ${x} dB louder than the level check predicted for this level (more than ${tol} dB), so something in the chain was turned up (a fader, an amplifier). Nothing was saved. Check the chain, run the level check again, then measure ${P} again.`;
+    case 'chain-louder-than-ladder': return `! ${D} played ${x} dB louder than the level check predicted for this level: the chain changed since the level check. Run the level check again if that wasn't intended.`;
     case 'chain-quieter-than-ladder': return `! ${D} played ${x} dB quieter than at the level check. If you turned something down on purpose${v.atLadderPosition === false ? ', or this position is simply farther from the speaker' : ''}, that's fine; otherwise check the chain.`;
     default: return null;
   }
 }
 
-/** Joint step (ladder): joint-nonlinear abort and the mic-headroom info (ux-spec v1.105). */
-export const jointNonlinearText = (driver, x) => `✕ Stopped: ${driver || 'a speaker'} didn't get louder as expected when all speakers played together (${Number.isFinite(x) ? num(Math.abs(x), 1) : '?'} dB off). Something shared, such as an amplifier, a limiter or a sagging power supply, may be compressing. Check it, then repeat the level check.`;
+/** Joint step (ladder): the mic-headroom info (ux-spec v1.105). */
+/** BUG-125 (team-lead/AD; ux-spec v1.174): the joint step lowered the levels for another reason than mic headroom. */
+export const jointLowerText = (x) => `ⓘ All speakers were turned down by ${Number.isFinite(x) ? num(Math.abs(x), 1) : '?'} dB together, because the level ladder stopped earlier with all of them playing at once than with each alone. Their balance stays the same; measure as usual.`;
 export const micHeadroomText = (x) => `ⓘ All speakers were turned down by ${Number.isFinite(x) ? num(Math.abs(x), 1) : '?'} dB together, so the mic doesn't overload when they play at once; their balance stays the same.`;
 /** US-023 sent-pane tooltip addition when a protection HP applies (ux-spec v1.116): x computed from the stimulus itself. */
 export function sentHpNote(hpHz, xDb) {
@@ -161,3 +175,12 @@ export function sentDeficitDb(spec) {
   return p > 0 ? spec.levelDbfsRms - 10 * Math.log10(p) : null;
 }
 
+
+const invalidWhy = (m) => [...new Set((m?.analysis?.errors || []).map((e) => measurementCodeShort(e)))].join(', ') || 'no result';
+/** ux-spec v1.194 §10.3.2: the Keep tooltip value for an invalid run. */
+export function invalidKeepTip(m) { return `Keeps this run as a record. It's invalid (${invalidWhy(m)}) and has no curves, so designs can't use it; the position's active take stays as it was.`; }
+/** ux-spec v1.194 §10.3.2: an invalid take can be kept (as a record); it shows its reason. */
+export function invalidTakeText(m) {
+  const why = invalidWhy(m);
+  return `✕ Measurement invalid (${why}): it has no curves, so designs can't use it. Redo it, or keep it as a record.`;
+}

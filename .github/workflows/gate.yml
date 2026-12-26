@@ -1,0 +1,121 @@
+# The QE's owner-build gate in CI (headless Chromium on the runner; nothing on the local machine): loopback (the real
+# WebAudio adapter into the in-browser simulated room, no device), sim (S1 + S2) and layout (the SLM sweep over every view
+# and laptop size), in parallel, on one app commit, with logs and screenshots as artefacts. The topology is the NEUTRAL
+# fixture (tests/fixtures/rew-reference-topology.json), never the owner's private one: the repo and its artefacts are public.
+# A red run on a real defect is the gate doing its job (first runs: BUG-095 longtasks in sim; BUG-115 + the second-channel
+# ramp in loopback).
+name: gate
+
+on:
+  workflow_dispatch:                   # gh workflow run gate.yml -f app=<commit> [-f harness=<ref>]
+    inputs:
+      app:
+        description: 'app commit to gate (full or short hash)'
+        required: true
+      harness:
+        description: 'harness ref (tests/e2e), default main'
+        required: false
+        default: 'main'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gate-${{ inputs.app || github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  resolve:                             # a short hash (or a branch/tag) → the full commit; a clear error if it doesn't exist
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      app: ${{ steps.r.outputs.app }}
+      harness: ${{ steps.r.outputs.harness }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: r
+        env:
+          APP: ${{ inputs.app }}
+          HARNESS: ${{ inputs.harness || 'main' }}
+        run: |
+          resolve() { git rev-parse --verify --quiet "$1^{commit}" || git rev-parse --verify --quiet "origin/$1^{commit}"; }
+          app=$(resolve "$APP") || { echo "::error::app '$APP' is not a commit, branch or tag in this repository (pushed?)"; exit 1; }
+          har=$(resolve "$HARNESS") || { echo "::error::harness '$HARNESS' is not a commit, branch or tag in this repository"; exit 1; }
+          echo "app=$app" >> "$GITHUB_OUTPUT"; echo "harness=$har" >> "$GITHUB_OUTPUT"
+          echo "app $APP → $app · harness $HARNESS → $har"
+
+  gate:
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [loopback, sim, layout]
+    steps:
+      - name: app checkout (clean, at the commit)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.app }}
+          path: app
+      - name: harness checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.harness }}
+          path: harness
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Playwright + Chromium
+        run: |
+          python -m pip install --quiet playwright
+          python -m playwright install --with-deps chromium
+      - name: Pyodide (pinned manifest) into the app
+        working-directory: app
+        run: src/design/tools/fetch-pyodide.sh
+      - name: serve the app (tests/serve.py, no-store)
+        working-directory: app
+        run: |
+          nohup python3 -I tests/serve.py 8790 > ../serve.log 2>&1 &
+          for _ in $(seq 1 40); do curl -sf -o /dev/null http://127.0.0.1:8790/index.html && break; sleep 0.25; done
+      - name: gate ${{ matrix.mode }}
+        working-directory: harness
+        env:
+          E2E_REHEARSAL: '1'
+          E2E_UI_GATE: '1'
+          E2E_BASE: http://127.0.0.1:8790
+          E2E_HASH: ${{ needs.resolve.outputs.app }}-${{ matrix.mode }}
+          E2E_SESSION_NAME: Living room
+          E2E_TOPOLOGY: ${{ github.workspace }}/harness/tests/fixtures/rew-reference-topology.json
+          MODE: ${{ matrix.mode }}
+        run: |
+          set -o pipefail
+          app=$(git -C ../app rev-parse --short HEAD); har=$(git rev-parse --short HEAD)
+          echo "=== app $app · harness $har · $MODE"
+          case "$MODE" in
+            # the default room: with the neutral (protection-less = black-box) fixture the owner-like 'living-room-noisy'
+            # stops at the black-box checks (−46 dB coupling under −72 dBFS pink: hf-only-unverified / sub identity, in the sim
+            # too); the owner-like room stays in the QE's local gate with the private, described fixture
+            loopback) export E2E_AUDIO=loopback E2E_ROOM=default; files="tests/e2e/rehearsal_page.py tests/e2e/rehearsal_page_s2.py" ;;
+            layout)   files="tests/e2e/slm_layout.py" ;;
+            *)        files="tests/e2e/rehearsal_page.py tests/e2e/rehearsal_page_s2.py" ;;
+          esac
+          rc=0
+          for f in $files; do echo "=== $f"; python3 -I -B "$f" 2>&1 | tee -a "../gate-$MODE.log" || rc=1; done
+          if grep -q '^SKIP ' "../gate-$MODE.log"; then echo "::error::a gate file skipped (fixture or opt-in missing)"; rc=1; fi
+          exit $rc
+      - name: artefacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gate-${{ needs.resolve.outputs.app }}-${{ matrix.mode }}
+          path: |
+            gate-${{ matrix.mode }}.log
+            serve.log
+            harness/tests/reports/e2e/screens/
+          if-no-files-found: warn

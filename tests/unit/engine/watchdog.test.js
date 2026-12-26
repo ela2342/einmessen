@@ -96,7 +96,7 @@ test('WD-1: no free numbers — multinoise without a handle, a number, null, a J
   await a.close();
 });
 
-test('WD-1: stale handles — another adapter, reopen, after a trip, 31 min old, HP/kind changed, outputs not covered; a quieter trim keeps it (AE v1.56), a louder level is refused', async () => {
+test('WD-1: stale handles — another adapter, reopen, after a trip, HP/kind changed (no age limit), outputs not covered; a quieter trim keeps it (AE v1.56), a louder level is refused', async () => {
   const mk = async () => { const a = createSimAdapter({ room: RAMP_ROOM, speed: 400 }); await a.open(); a.governor.arm(a.deviceKey(), { topology: simpleTopology() }); return a; };
   const a = await mk(), b = await mk();
   const h = await withLadder(a, [{ out: 0 }, { out: 1 }]);
@@ -110,7 +110,7 @@ test('WD-1: stale handles — another adapter, reopen, after a trip, 31 min old,
   assert.throws(() => a.play(plan([{ out: 0, stimulusHpHz: 500 }, { out: 1 }]), { ladder: h }), (e) => e.code === 'ladder-stale');
   assert.throws(() => a.play(plan([{ out: 0, kind: 'sub', role: 'Sub' }, { out: 1 }]), { ladder: h }), (e) => e.code === 'ladder-stale');
   const t = performance.now(); _setLadderClock(() => t + 31 * 60 * 1000);
-  try { assert.throws(() => a.play(plan([{ out: 0 }, { out: 1 }]), { ladder: h }), (e) => e.code === 'ladder-stale'); } finally { _setLadderClock(null); }
+  try { const p = a.play(plan([{ out: 0 }, { out: 1 }]), { ladder: h }); assert.ok(p, 'no age limit (owner 2026-12-25)'); a.stopAll(); await p.done; } finally { _setLadderClock(null); }
   const { ladderCheck } = await import('../../../src/engine/ladder.js');
   assert.deepEqual(ladderCheck(h, buildPlan({ channels: [{ out: 0 }, { out: 1 }] }), a), { ok: true });
   assert.deepEqual(ladderCheck(h, buildPlan({ channels: [{ out: 0, trimDb: -6 }, { out: 1 }] }), a), { ok: true });
@@ -143,10 +143,10 @@ test('WD-1: before the ladder pink ≤ −50 dBFS and ≤ 2 s only (AE v1.18); t
   await a.close();
 });
 
-test('sim: +20 dB mid-run (40 s: after the ≈ 30 s RA-7 ramp preamble) → watchdog trips during playback, gate at 0 within 50 ms + 1 quantum, run aborted with the reason, latched', async () => {
+test('sim: +20 dB mid-run (at 40 s, after every ladder program; no measurement preamble since the owner\'s 2026-12-25 change) → watchdog trips during playback, gate at 0 within 50 ms + 1 quantum, run aborted with the reason, latched', async () => {
   const room = { noise: { rmsDbfs: -80, color: 'pink', seed: 2 }, channels: { 0: { delayMs: 10, gain: 0.05 }, 1: { delayMs: 11, gain: 0.05 } }, loudStep: { atS: 40, db: 20 } };   // after every ladder program (joint step 34.1 s)
   const adapter = createSimAdapter({ room, speed: 50 }); await adapter.open(); adapter.governor.arm(adapter.deviceKey(), { topology: simpleTopology() });
-  const client = createEngineClient({ mode: 'inline' }), plan = buildPlan({ channels: [{ out: 0, role: 'L' }, { out: 1, role: 'R' }] });
+  const client = createEngineClient({ mode: 'inline' }), plan = buildPlan({ channels: [{ out: 0, role: 'L' }, { out: 1, role: 'R' }], blocks: 5 });   // long enough to contain 40 s without a preamble
   const ladder = await withLadder(adapter, plan.channels);
   // AD WD-FL-1: the step lands INSIDE the program (relative to its actual start, from the 'playing' event), and the sim
   // watchdog judges every quantum before the program may end (deterministic under any load)
@@ -189,19 +189,20 @@ test('ladder on the sim: A0 steps per channel; a run with its handle passes; an 
   await adapter.close();
 });
 
-test('WD-2: digital-zero / dead ambient → ladder-no-acoustic-input; a loopback or the output device as mic → input-not-allowed', async () => {
+test('WD-2: digital-zero / dead ambient → ladder-no-acoustic-input; the output device as mic → input-not-allowed (D-068: no device-name rule)', async () => {
   const dead = createSimAdapter({ room: { channels: { 0: { delayMs: 10 } } }, speed: 400 }); await dead.open(); dead.governor.arm(dead.deviceKey(), { topology: simpleTopology() });
   const r = await runLevelLadder({ adapter: dead, client: createEngineClient({ mode: 'inline' }), channels: buildPlan({ channels: [{ out: 0 }] }).channels });
   assert.equal(r.code, 'ladder-no-acoustic-input');
   await dead.close();
-  for (const inputLabel of ['BlackHole 2ch', 'BlackHole 16ch', 'BlackHole 16ch (Virtual)']) {
-    const a = createSimAdapter({ room: 'ideal', inputLabel });
-    await assert.rejects(a.open(), (e) => e.code === 'input-not-allowed', inputLabel);
+  {
+    const a = createSimAdapter({ room: 'ideal', inputLabel: 'Sim output' });   // the mic named like the output device
+    await assert.rejects(a.open(), (e) => e.code === 'input-not-allowed', 'same label as the output');
   }
   const { micInputAllowed, STRICT_POLICY } = await import('../../../src/engine/io/safety-policy.js');
   assert.match(micInputAllowed(STRICT_POLICY, { id: 'x', label: 'USB Audio' }, { id: 'x', label: 'Other' }), /output device/);
   assert.match(micInputAllowed(STRICT_POLICY, { id: 'm', label: 'Same' }, { id: 'o', label: 'Same' }), /output device/);
-  assert.equal(micInputAllowed(STRICT_POLICY, { id: 'm', label: 'Umik-1  Gain: 18dB' }, { id: 'o', label: 'BlackHole 16ch' }), null);
+  assert.equal(micInputAllowed(STRICT_POLICY, { id: 'm', label: 'Umik-1  Gain: 18dB' }, { id: 'o', label: 'Any Interface' }), null);
+  assert.equal(micInputAllowed(STRICT_POLICY, { id: 'v', label: 'Virtual Loopback 2ch' }, { id: 'o', label: 'Any Interface' }), null, 'D-068: a name never refuses; a digital loopback is caught by the ambient floor (above)');
   assert.equal(STRICT_POLICY.programmeInputRule.forbidOutputDevice, false, 'programme inputs keep their own (open) rule');
 });
 

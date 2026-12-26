@@ -51,6 +51,19 @@ meta, so levels are compared rather than the SPL formula re-derived.
 10 Hz high-pass, the ±12 dB clamp, the hold below the cal file's range) costs against the IEC Z reference; its table is
 pinned in `tests/py/test_z_candidates.py`, which also checks the emulation against einmessen's real LiveCore code.
 
+`rew_edge.py` (BUG-106 / E-61d) fits REW's effective lower band edge from a session: the full-cal Z level per 10 s window
+behind candidate Butterworth high-passes, against REW's window Leq; tested in `tests/py/test_rew_edge.py` (it recovers a
+known edge from synthetic data).
+
+`zwide_replay.mjs` + `zwide_check.py` (E-61d) are the Z wide acceptance against REW (AE: ±0.2 dB median over Leq
+windows): the replay runs a session's audio through the shipped LiveCore (Z and Zwide, S, the session's cal and input),
+the check forms 30 s window Leqs from both meters' running energy (REW: its cumulative Leq × elapsed time) and also
+reports the aligned instantaneous Slow difference. Tested on a synthetic infrasound session in
+`tests/py/test_zwide_check.py`. The recordings themselves stay in the git-ignored `tests/live/out/`:
+
+    node tests/live/slm_compare/zwide_replay.mjs tests/live/out/<session> /tmp/<session>.zwide.json
+    nix develop ~/hacks/rew-api --command python3 -I tests/live/slm_compare/zwide_check.py tests/live/out/<session>.jsonl /tmp/<session>.zwide.json [report.json]
+
 ## Files
 
 | File | Role |
@@ -61,6 +74,7 @@ pinned in `tests/py/test_z_candidates.py`, which also checks the emulation again
 | `rew_read.py` | the read-only REW client: a fixed whitelist of GETs, nothing else can be built |
 | `reference.py`, `analyze.py` | the independent reference and the report |
 | `replay.mjs` | the offline einmessen replay |
+| `zwide_replay.mjs`, `zwide_check.py` | the E-61d Z wide check against REW (window Leqs) |
 
 REW is read only while a comparison the owner started is open: nothing at import or server start, only after the
 page's Start click, and nothing once the tab is closed (AD RW-1).

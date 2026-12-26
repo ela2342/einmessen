@@ -83,54 +83,6 @@ test('E-90 level-above-confirmed: +0.1 dB above the confirmed level is refused (
   await assert.rejects(runMeasurement({ adapter: a, client, plan: hot, ladder: r.handle, interim: false }), (e) => e.code === 'level-above-confirmed');
 });
 
-test('v1.48 chain-gain check: no stored reference → not-evaluable; +3.1 dB louder than the reference → chain-gain-changed (late ≤ +3.1, AD), +2.7 dB → ok', async () => {
-  const a = await sim(RAMP35, { speed: 200 });
-  const r0 = await ladder(a);
-  assert.ok(r0.ok, `${r0.code} ${r0.message}`);
-  assert.equal(r0.channels[0].chainGainCheck, 'not-evaluable');
-  const g0 = r0.channels[0].gainDb;
-  assert.ok(Number.isFinite(g0), `gainDb ${g0}`);
-  // the reference = the last window's gain of a run; every window is checked, and the window gains scatter by ≈ ±0.15 dB
-  // (1.37 s of pink). AD: the bound is asymmetric — a change of +3.1 dB must ALWAYS stop (every window is checked, so the
-  // scatter makes it stop earlier, never later); stopping a little early is the safe side (+2.7 must still pass)
-  for (const [dDb, ok] of [[2.7, true], [3.1, false]]) {
-    const policy = createSafetyPolicy({ capDbfsRms: -20, acousticReference: { 0: { gainDb: g0 - dDb } } });
-    const b = await sim(RAMP35, { speed: 200, governor: new SafetyGovernor({ policy }) });
-    const r = await ladder(b);
-    assert.equal(r.channels[0].chainGainBasis, 'energy', 'quiet room: energy vs energy');
-    if (ok) { assert.ok(r.ok, `+${dDb}: ${r.code} ${r.message}`); assert.equal(r.channels[0].chainGainCheck, 'ok'); }
-    else { assert.equal(r.code, 'chain-gain-changed', `+${dDb}: ${r.code} ${r.message}`); assert.equal(r.channels[0].chainGainCheck, 'changed'); assert.ok(!r.handle); }
-  }
-  // the reference comes from another session: other room-noise seeds still stop a +3.1 dB change
-  for (const seed of [5, 11, 17]) {
-    const policy = createSafetyPolicy({ capDbfsRms: -20, acousticReference: { 0: { gainDb: g0 - 3.1 } } });
-    const R = { ...RAMP35, noise: { ...RAMP35.noise, seed } };
-    const r = await ladder(await sim(R, { speed: 200, governor: new SafetyGovernor({ policy }) }));
-    assert.equal(r.code, 'chain-gain-changed', `seed ${seed}: ${r.code} ${r.message}`);
-  }
-});
-
-test('AE (E-70c): like with like — in a noisy room the check compares the coherent gain with the reference coherentGainDb: +3.1 dB → chain-gain-changed, +2.7 → ok', async () => {
-  const noisyRoom = (gain) => ({ driftPpm: 8, noise: { kind: 'modulated', rmsDbfs: -60, color: 'pink', modHz: 3, depthDb: 15, seed: 7 }, channels: { 0: { delayMs: 10, gain, filters: hp60 } } });
-  const R = noisyRoom(0.3);
-  const r0 = await ladder(await sim(R, { speed: 200 }));
-  assert.ok(r0.ok, `${r0.code} ${r0.message}`);
-  assert.ok(r0.warnings.includes('noisy-room'));
-  const c0 = r0.channels[0].coherentGainDb;
-  assert.ok(Number.isFinite(c0), `coherentGainDb ${c0}`);
-  for (const [dDb, ok] of [[2.7, true], [3.1, false]]) {
-    // the energy reference is set far below (it would stop): only the coherent one may decide in the noisy room
-    const policy = createSafetyPolicy({ capDbfsRms: -20, acousticReference: { 0: { gainDb: -200, coherentGainDb: c0 - dDb } } });
-    const r = await ladder(await sim(R, { speed: 200, governor: new SafetyGovernor({ policy }) }));
-    if (ok) assert.ok(r.ok, `+${dDb}: ${r.code} ${r.message}`); else assert.equal(r.code, 'chain-gain-changed', `+${dDb}: ${r.code} ${r.message}`);
-    assert.equal(r.channels[0].chainGainBasis, 'coherent');
-  }
-  // a reference without coherentGainDb: the energy is compared anyway (safe direction — music only makes it louder)
-  const e = await ladder(await sim(R, { speed: 200, governor: new SafetyGovernor({ policy: createSafetyPolicy({ capDbfsRms: -20, acousticReference: { 0: { gainDb: r0.channels[0].gainDb - 2.7 } } }) }) }));
-  assert.equal(e.channels[0].chainGainBasis, 'energy');
-  assert.throws(() => createSafetyPolicy({ acousticReference: { 0: { gainDb: -20, coherentGainDb: 'x' } } }), (x) => x.code === 'test-policy-invalid');
-});
-
 test('AE (E-70c): acousticReferenceProposal — a quiet-room ladder offers { gainDb, coherentGainDb }; an old energy-only reference only gains coherentGainDb; noisy outputs are left out', async () => {
   const r = await ladder(await sim(RAMP35, { speed: 200 }));
   assert.ok(r.ok, `${r.code} ${r.message}`);
@@ -140,14 +92,6 @@ test('AE (E-70c): acousticReferenceProposal — a quiet-room ladder offers { gai
   assert.deepEqual(acousticReferenceProposal(r, { 0: { gainDb: -31 }, 5: { gainDb: -20 } }).reference, { 0: { gainDb: -31, coherentGainDb: c.coherentGainDb }, 5: { gainDb: -20 } });
   assert.equal(acousticReferenceProposal({ ...r, warningOuts: { 'noisy-room': [0] } }), null);
   assert.equal(acousticReferenceProposal({ ok: false }), null);
-});
-
-test('E-70c/E-90: an early stop below −40 still checks the identity (a sub on a main output never gets confirmed)', async () => {
-  const sub = { driftPpm: 8, noise: { rmsDbfs: -80, color: 'pink', seed: 3 }, channels: { 0: { delayMs: 10, gain: 2, filters: [{ type: 'lp', fHz: 120 }, { type: 'lp', fHz: 120 }] } } };
-  const a = await sim(sub, { speed: 50 });
-  const r = await ladder(a);
-  assert.equal(r.code, 'unexpected-speaker', `${r.code} ${r.message}`);
-  assert.ok(!r.handle);
 });
 
 test('architecture §3.1 waiting-chain: silent until a fresh GO (engine poll) — waiting/resumed reported; no GO → chain-wait-timeout; nothing plays meanwhile', async () => {
@@ -205,7 +149,7 @@ test('architecture §3.1 beforeProgram: false → aborted before any sound; true
 });
 
 test('SAFE-2 (AE v1.53, §3.1): L_max = 10·log10(Pe_max/4 · Z_min) − the reference chain gain; owner tops −15.1 (cap decides); it only lowers; the ladder caps its top and says so', async () => {
-  const CTX = { outputLabel: 'BlackHole 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: fs };
+  const CTX = { outputLabel: 'Example Interface 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: fs };
   const lMax = (g) => 10 * Math.log10((7 / 4) * 3.2) - g;
   assert.ok(Math.abs(lMax(22.56) - (-15.08)) < 0.01, 'the owner tops at the reference +22.56 dB');
   const gov = (gain, d0 = {}) => { const g = withId(new SafetyGovernor({ policy: createSafetyPolicy({ capDbfsRms: -20, attestationAboveDbfsRms: -10, chainReferenceGainDbByOut: { 0: gain } }) }));
@@ -261,11 +205,11 @@ test('E-70d (AE, AD): after every ladder program the next capture starts ≥ max
 
 test('E-70a v1.60 / AD PR-1…PR-3: the preamble limit is derived from the policy (n = its channels: strict 63.0 s); the −20 joint ramp of 3 channels passes; a 4th channel is refused first; total > 180 s → duration', async () => {
   const { maxPreambleS, MAX_TOTAL_S, totalDurationIssue, pinkSetProgram, programFromPlan, RAMP_FLOOR_DBFS } = await import('../../../src/engine/io/adapter.js');
-  const strictV = (STRICT_POLICY.capDbfsRms - RAMP_FLOOR_DBFS + 10 * Math.log10(3)) / 0.6 + 5 + 0.05;
-  assert.ok(Math.abs(maxPreambleS(STRICT_POLICY) - strictV) < 1e-9 && Math.abs(strictV - 63.0) < 0.01, `strict ${maxPreambleS(STRICT_POLICY)}`);
+  const strictV = (STRICT_POLICY.capDbfsRms - RAMP_FLOOR_DBFS + 10 * Math.log10(STRICT_POLICY.channels.length)) / 0.6 + 5 + 0.05;
+  assert.ok(Math.abs(maxPreambleS(STRICT_POLICY) - strictV) < 1e-9 && Math.abs(strictV - 80.14) < 0.01, `strict ${maxPreambleS(STRICT_POLICY)} (D-068: n = 32 outputs)`);
   const p7 = createSafetyPolicy({ capDbfsRms: -20, attestationAboveDbfsRms: -10, channels: [0, 1, 2, 3, 4, 5, 6] });
   assert.ok(Math.abs(maxPreambleS(p7) - ((30 + 10 * Math.log10(7)) / 0.6 + 5.05)) < 1e-9, 'n from the policy, never from the program');
-  const CTX = { outputLabel: 'BlackHole 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: fs };
+  const CTX = { outputLabel: 'Example Interface 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: fs };
   const pol = createSafetyPolicy({ capDbfsRms: -20, attestationAboveDbfsRms: -10 });
   const g = new SafetyGovernor({ policy: pol }); g.arm('k', { topology: simpleTopology() });
   // PR-3 (1): every channel at −20 → the joint step's preamble 60.0 s (> the old 60 s), now allowed

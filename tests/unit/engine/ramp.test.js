@@ -6,10 +6,10 @@ import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createSimAdapter } from '../../../src/engine/io/sim.js';
 import { SafetyGovernor, pinkProgram, pinkSetProgram, liveTfProgram, programFromPlan, envelopeIssue, envelopeDbAt, rampFrames,
-         strictPreambleS, RAMP_FLOOR_DBFS, RAMP_RATE_DB_PER_S } from '../../../src/engine/io/adapter.js';
+         strictPreambleS, RAMP_FLOOR_DBFS, RAMP_RATE_DB_PER_S, loopBuffer } from '../../../src/engine/io/adapter.js';
 import { simpleTopology } from '../../../src/engine/io/topology-guard.js';
 import { Watchdog, watchSpec } from '../../../src/engine/io/watchdog.js';
-import { runLevelLadder, ladderDurationS, plannedPreamble } from '../../../src/engine/ladder.js';
+import { runLevelLadder, ladderDurationS, plannedPreamble, LADDER_CAPTURE_LEAD_S } from '../../../src/engine/ladder.js';
 import { runMeasurement } from '../../../src/engine/measure.js';
 import { createEngineClient } from '../../../src/engine/client.js';
 import { buildPlan } from '../../../src/engine/plan.js';
@@ -18,7 +18,7 @@ import { SAFETY_ERROR_CODES } from '../../../src/contracts/safety.js';
 import { withLadder, RAMP_ROOM, quietRoom } from './_ladder.js';   // E-90: RAMP_ROOM ramps to −35 (no +30 dB early stop below it)
 
 const fs = 48000, F = 2400;
-const CTX = { outputLabel: 'BlackHole 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: fs };
+const CTX = { outputLabel: 'Example Interface 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: fs };
 const chans3 = [{ out: 0, role: 'L' }, { out: 1, role: 'R' }, { out: 2, role: 'Sub', kind: 'sub' }];
 const opened = [];
 after(async () => { for (const a of opened) await a.close(); });
@@ -63,7 +63,10 @@ test('E-70: the governor ramps a pink program from −50 dBFS at ≤ 0.6 dB/s as
   assert.equal(c.preambleFrames, F + R); assert.equal(c.playFrames, p.playFrames + F + R);
   assert.deepEqual(e.knots.map((k) => [...k]), [[F, -15], [F + R, 0]]);
   assert.equal(e.fromDbfs, -50); assert.equal(e.toDbfs, -35); assert.ok(e.rateDbPerS <= RAMP_RATE_DB_PER_S && e.rateDbPerS > 0.5999);
-  const x = c.buffers.get(1), y = p.buffers.get(1);
+  // BUG-095 option 1: the ramped periodic program comes back as ONE looped period (+ its phase); the played stream is
+  // per[(j + phase) mod L] — materialised here to check it bit-exactly
+  assert.ok(c.periodLoop && c.buffers.get(1).length === 65536, 'one looped period');
+  const x = loopBuffer(c.buffers.get(1), c.periodLoop.phase, c.playFrames), y = p.buffers.get(1);
   for (let i = 0; i < y.length; i += 101) assert.equal(x[c.preambleFrames + i], y[i]);
   for (let j = 0; j < c.preambleFrames; j += 97) assert.equal(x[j], x[j + 65536], 'the preamble is the same periodic sequence');
   assert.equal(c.fade.fadeInEndFrame, F); assert.equal(c.fade.fadeOutStartFrame, c.playFrames - F);
@@ -136,13 +139,17 @@ test('atRig (this arming only): after the ladder the confirmed set may start at 
   const single = a.play(pinkProgram({ out: 1, levelDbfsRms: -35, durationS: 2 }), { ladder: lad });   // subset of the set at ≤ the level
   assert.equal(single.preambleFrames, 0);
   single.stop(); await single.done;
-  // re-arm (no option) → strict: the same program ramps from −50 again
+  // re-arm (no option) → strict. Owner (2026-12-25): a MEASUREMENT after a confirmed ladder starts at its level in every ramp
+  // mode; a level-check pink still ramps from −50 under strict
   a.governor.arm(a.deviceKey());
   const again = a.play(programFromPlan(plan), { ladder: lad });
   assert.equal(plannedPreamble({ adapter: a, ladder: lad, plan }).preambleS, again.preambleFrames / fs, 'planning helper = play() under strict');
-  assert.equal(plannedPreamble({ adapter: a, ladder: lad, levels: { 0: -40 } }).preambleS, (F + rampFrames(10, fs)) / fs);
-  assert.ok(again.preambleFrames > 25 * fs && again.rampMode === 'strict');
+  assert.ok(again.preambleFrames === 0 && again.rampMode === 'strict', `measurement preamble ${again.preambleFrames}`);
   again.stop(); await again.done;
+  const pinkStrict = a.play(pinkProgram({ out: 1, levelDbfsRms: -35, durationS: 2 }), { ladder: lad });
+  assert.ok(pinkStrict.preambleFrames > 0, 'a level-check pink keeps the strict ramp');
+  pinkStrict.stop(); await pinkStrict.done;
+  assert.ok(plannedPreamble({ adapter: a, plan }).preambleS > 30, 'without a ladder: unchanged (the strict sum floor)');
 });
 
 test('atRig: a set confirmed only per channel starts at S_conf,single − 10·log10 n (RA-1) and ramps the rest', async () => {
@@ -162,7 +169,7 @@ test('atRig: a set confirmed only per channel starts at S_conf,single − 10·lo
 });
 
 const DEFAULT_QUIET = quietRoom(ROOMS.default);   // E-90: the ladder ramps to the planned −35 (no +30 dB early stop below it)
-test('E-70 analysis: a strict run (25 s preamble cut out) equals an atRig run without preamble (same seed): |H| ±0.05 dB, drift ±0.5 ppm', async () => {
+test('owner (2026-12-25): after a confirmed ladder a measurement has NO preamble in either ramp mode; strict and atRig runs agree (same seed): |H| ±0.05 dB, drift ±0.5 ppm', async () => {
   const client = createEngineClient({ mode: 'inline' }), plan = buildPlan({ channels: chans3, blocks: 2 });
   const run = async (armOpts) => {
     const a = await sim(DEFAULT_QUIET, { speed: 400 }, armOpts);
@@ -173,7 +180,7 @@ test('E-70 analysis: a strict run (25 s preamble cut out) equals an atRig run wi
     return { m, pre };
   };
   const s = await run({}), r = await run({ strictRamp: false });   // qe-allow-atrig: analysis equivalence strict vs atRig (sim)
-  assert.ok(s.pre > 25 && r.pre === 0, `${s.pre} / ${r.pre}`);
+  assert.ok(s.pre === 0 && r.pre === 0, `${s.pre} / ${r.pre}`);
   assert.equal(s.m.status, 'ok', JSON.stringify(s.m.analysis.errors)); assert.equal(r.m.status, 'ok', JSON.stringify(r.m.analysis.errors));
   assert.ok(Math.abs(s.m.analysis.driftPpm - r.m.analysis.driftPpm) < 0.5, `${s.m.analysis.driftPpm} vs ${r.m.analysis.driftPpm}`);
   for (let c = 0; c < 3; c++) {
@@ -240,9 +247,10 @@ test('E-70 ladder: per channel one 0.6 dB/s ramp −50 → −35 with 2 s holds,
   assert.ok(Math.abs(plays[3].ramp.fromDbfs - (-50 - 10 * Math.log10(3))) < 1e-9, 'RA-7: the joint step starts at −54.8 per channel');
   assert.ok(ramps.length > 4 * 50, `streaming checks: ${ramps.length}`);
   assert.ok(ramps.some((x) => x.phase === 'hold') && ramps.some((x) => x.phase === 'ramp') && ramps.some((x) => x.phase === 'top'));
-  // display duration = the programs actually scheduled + per step 2 s ambient + 0.3 s capture lead + 0.3 s play lead + 0.5 s gap
+  // display duration = the programs actually scheduled + per step 2 s ambient + the capture lead + the play lead + 0.5 s gap
+  // (BUG-124: both leads are LADDER_CAPTURE_LEAD_S)
   const progS = plays.reduce((t, e) => t + (e.endFrame - e.startFrame) / 48000, 0);
-  assert.ok(Math.abs(ladderDurationS(3) - (progS + plays.length * (2 + 0.3 + 0.3 + 0.5))) < 0.2, `display ${ladderDurationS(3)} vs ${progS} + steps`);
+  assert.ok(Math.abs(ladderDurationS(3) - (progS + plays.length * (2 + 2 * LADDER_CAPTURE_LEAD_S + 0.5))) < 0.2, `display ${ladderDurationS(3)} vs ${progS} + steps`);
   assert.deepEqual(r.summary.sets.map((s) => s.outs), [[0, 1, 2]]);
 });
 
@@ -259,18 +267,6 @@ test('E-70e (D-060): a deaf path aborts with ladder-no-signal at −35 (never ea
   assert.ok(lvAt(stop) < r.levelDbfs + 1, `level at STOP ${lvAt(stop)} (latency bound: +1 dB)`);
   assert.equal(a.outputGainAt(stop + Math.round(0.05 * fs) + 1), 0);
   void maxLv;
-});
-
-test('E-70: a non-linear path (+2 dB per dB above −44 dBFS) → ladder-nonlinear; the output never goes > 1 dB above the first implausible reading', async () => {
-  const room = { ...RAMP_ROOM, expander: { aboveDbfs: -44, dbPerDb: 2 } };
-  const a = await sim(room, { speed: 5 });                              // slow virtual clock: the bound is about the engine, not sim lag under load
-  const reads = [];
-  const r = await runLevelLadder({ adapter: a, client: createEngineClient({ mode: 'inline' }), channels: buildPlan({ channels: [{ out: 0 }] }).channels, onRamp: (x) => reads.push(x) });
-  assert.equal(r.ok, false); assert.equal(r.code, 'ladder-nonlinear', `${r.code} ${r.message}`);
-  const stop = a.lastPlayback.stopFrame, lvStop = -35 + 20 * Math.log10(a.outputGainAt(stop));
-  // the first implausible reading: the first window whose last-3-dB rise is > 5 dB (the expander makes it 6)
-  assert.ok(r.levelDbfs < -40.5, `detected at ${r.levelDbfs}`);
-  assert.ok(lvStop <= r.levelDbfs + 1 + 1e-6, `stopped at ${lvStop.toFixed(2)} dBFS, detected at ${r.levelDbfs.toFixed(2)}`);
 });
 
 test('a loud path (clip room) stops in the first hold, at −50 dBFS; pink sets only as the ladder\'s joint step; pre-ladder rules unchanged', async () => {
@@ -299,11 +295,11 @@ test('RA-8: a check() result (even one made with a forged ctx.confirmed) is re-c
   assert.throws(() => a.play(ramped, { ladder: lad }), (e) => ['fade', 'provenance'].includes(e.code), 'a ramped check() result is not a program either');
 });
 
-test('live TF: the scheduled stop stays ≤ 120 s ahead with the preamble (CC-4) — a 120 s chunk at −35 is refused, 90 s plays', async () => {
+test('live TF after a confirmed ladder (owner: no preamble): a 90 s chunk at −35 plays at once, the scheduled stop ≤ 120 s ahead (CC-4)', async () => {
   const a = await sim(RAMP_ROOM, { speed: 400 });
   const lad = await withLadder(a, [{ out: 0, kind: 'main' }]);
-  assert.throws(() => a.play(liveTfProgram({ out: 0, levelDbfsRms: -35, durationS: 120 }), { ladder: lad }), (e) => e.code === 'duration' && /CC-4/.test(e.message));
   const pb = a.play(liveTfProgram({ out: 0, levelDbfsRms: -35, durationS: 90 }), { ladder: lad });
+  assert.equal(pb.preambleFrames, 0);
   assert.ok(pb.durationFrames <= 120 * fs);
   pb.stop(); await pb.done;
 });

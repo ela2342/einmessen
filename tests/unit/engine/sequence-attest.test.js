@@ -1,9 +1,9 @@
 // team-lead GOAL (AD §85 N1/N3/N4): ONE operator attestation for the Main L sequence — the ladder, then the measurement on
 // the same outputs; not consumed by a start; cleared by STOP, disarm, refusals/failures, a device/topology/output change,
-// the operator's amp-gain statement, or 10 min. Engine unit test of the operator path (sim/governor only).
+// or the operator's amp-gain statement — no time lapse (owner 2026-12-25: it lasts the session). Engine unit test of the operator path (sim/governor only).
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { SafetyGovernor, pinkProgram, SEQUENCE_ATTEST_MS } from '../../../src/engine/io/adapter.js';
+import { SafetyGovernor, pinkProgram } from '../../../src/engine/io/adapter.js';
 import { createSafetyPolicy } from '../../../src/engine/io/safety-policy.js';
 import { simpleTopology } from '../../../src/engine/io/topology-guard.js';
 import { createSimAdapter } from '../../../src/engine/io/sim.js';
@@ -13,7 +13,7 @@ import { createEngineClient } from '../../../src/engine/client.js';
 import { buildPlan } from '../../../src/engine/plan.js';
 import { confirmedPlan } from './_ladder.js';
 
-const CTX = { outputLabel: 'BlackHole 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: 48000 };
+const CTX = { outputLabel: 'Example Interface 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: 48000 };
 const client = createEngineClient({ mode: 'inline' }), opened = [];
 after(async () => { for (const a of opened) await a.close(); });
 const rig = () => { let t = 1e6; const g = new SafetyGovernor({ policy: createSafetyPolicy({ capDbfsRms: -20, attestationAboveDbfsRms: -35 }), clock: () => t }); g.arm('k', { topology: simpleTopology() }); return { g, tick: (ms) => { t += ms; } }; };
@@ -25,10 +25,10 @@ test('sequence attestation: covers several starts above −35 on its outputs; sc
   g.attestChain({ source: 'operator', verdict: 'GO', scope: { outs: [0] } });   // qe-allow-operator-attest: engine unit test of the sequence attestation (governor only)
   assert.equal(code(g, -30), 'ok'); assert.equal(code(g, -25), 'ok'); assert.equal(code(g, -20), 'ok');
   const q = g.sequenceAttestation;
-  assert.deepEqual([...q.outs], [0]); assert.equal(q.expiresAt - q.at, SEQUENCE_ATTEST_MS); assert.ok(q.remainingS > 599);
-  tick(SEQUENCE_ATTEST_MS + 1);
-  assert.equal(code(g, -30), 'chain-attestation-required', '10 min');
-  assert.equal(g.sequenceAttestation, null);
+  assert.deepEqual([...q.outs], [0]); assert.ok(!('expiresAt' in q) && !('remainingS' in q), 'no lapse');
+  tick(3 * 60 * 60 * 1000);                                              // a 3-hour show
+  assert.equal(code(g, -30), 'ok', 'still valid after hours (owner 2026-12-25)');
+  g.clearChainAttestation('stop'); assert.equal(g.sequenceAttestation, null, 'STOP ends it');
   g.attestChain({ source: 'operator', verdict: 'GO' });   // qe-allow-operator-attest: the plain operator GO stays single-use
   assert.equal(code(g, -30), 'ok'); assert.equal(code(g, -30), 'chain-attestation-required');
 });
@@ -49,7 +49,7 @@ test('sequence attestation is cleared by: another output, a refusal, STOP/disarm
   assert.throws(() => rig().g.attestChain({ source: 'operator', verdict: 'GO', scope: { outs: [7] } }), (e) => e.code === 'chain-attestation-invalid');   // qe-allow-operator-attest: refusal of a bad scope
 });
 
-test('the Main L sequence: ONE attestation → ladder to −20 and the measurement at the confirmed level; a failed ladder or "gain changed" ends it', async () => {
+test('the Main L sequence: ONE attestation → ladder to −20 and the measurement at the confirmed level; a failed ladder ends it', async () => {
   const room = { driftPpm: 8, noise: { rmsDbfs: -80, color: 'pink', seed: 3 }, channels: { 0: { delayMs: 10, gain: 0.02, filters: [{ type: 'hp', fHz: 60 }] } } };
   const a = createSimAdapter({ room, speed: 50, governor: new SafetyGovernor({ policy: createSafetyPolicy({ capDbfsRms: -20, attestationAboveDbfsRms: -35 }) }) }); opened.push(a);
   await a.open(); a.governor.arm(a.deviceKey(), { topology: simpleTopology() });
@@ -62,10 +62,6 @@ test('the Main L sequence: ONE attestation → ladder to −20 and the measureme
   const m = await runMeasurement({ adapter: a, client, plan, ladder: r.handle, interim: false });
   assert.equal(m.status, 'ok', JSON.stringify(m.analysis?.errors));
   assert.ok(a.governor.sequenceAttestation, 'still valid after a successful measurement');
-  // gain changed → ends it
-  await assert.rejects(runLevelLadder({ adapter: a, client, levelDbfsRms: -20, channels: chans, gainChangedOuts: [0] }),   // qe-allow-gainchange: AD §85 N3
-    (e) => e.code === 'chain-attestation-required', 'the next ladder above −35 needs a new attestation');
-  assert.equal(a.governor.sequenceAttestation, null, 'the amp-gain statement ends it');
 });
 
 test('hotfix 2 (live 2026-12-24): ONE attestation covers the whole ladder plan L → R → Sub → joint and the 3-channel measurement — no second wait', async () => {

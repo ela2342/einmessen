@@ -3,7 +3,7 @@
 // (session.setup.levelLadder) and checked for staleness by the engine (expectedMicDbfs → 'ladder-stale').
 // Output goes through the audio service as an external playback, so STOP/Esc/hidden tab abort it like any other.
 import { REPORT_LINE, REPORT_TARGET } from '../report.js';   // ux-spec §3.10 (10)
-import { micPlausibilityText } from '../measurement-texts.js';   // GOAL (2)
+import { micPlausibilityText, measurementCodeShortOrNull, micHeadroomText, jointLowerText } from '../measurement-texts.js';   // GOAL (2); BUG-122 chips; E-94 joint headroom
 import { loudnessState } from '../state/loudness.js';   // D-063
 import { driverLimitText } from '../state/topology.js';   // SAFE-2 texts
 
@@ -29,9 +29,9 @@ export function marginPhrase(m) {
   return v >= 0 ? `${v} dB above the room noise in its band` : `its test signal is clearly detected, but ${-v} dB below the room noise in its band`;
 }
 /** ux-spec v1.146: the engine's confirmGate (why it isn't confirmed) → 'type' | 'rise' | 'detect'. */
-export function confirmGateKind(g) {
+export function confirmGateKind(g, code = null) {
+  if (code === 'rise' || code === 'detect') return code;   // the engine's stable confirmGateCode
   const t = String(g || '');
-  if (/speaker type/.test(t)) return 'type';
   if (/level rise/.test(t)) return 'rise';
   return 'detect';
 }
@@ -40,7 +40,7 @@ export function confirmGateKind(g) {
  * Abort text per ux-spec §5.6 (cause + action). `fail` = the engine's { code, message, channel, levelDbfs, partial };
  * `nameOf(out)` → driver name. Returns { text, code, raw }.
  */
-export function ladderAbortText(fail, nameOf = (o) => `output ${o + 1}`, { lastLevelDbfs = null, lastOut = null, wayOf = () => null, capDbfs = null } = {}) {
+export function ladderAbortText(fail, nameOf = (o) => `output ${o + 1}`, { lastLevelDbfs = null, lastOut = null, wayOf = () => null, capDbfs = null, gateTripped = false, gateFirst = false } = {}) {
   const out = fail.channel ?? lastOut;
   const driver = out === null || out === undefined ? 'the speakers' : nameOf(out);
   const steps = fail.partial?.channels?.[out]?.steps || [];
@@ -55,39 +55,18 @@ export function ladderAbortText(fail, nameOf = (o) => `output ${o + 1}`, { lastL
       text = `✕ Stopped: the mic peaked at ${r1(last?.peakDbfs)} dBFS on ${driver} at ${level} dBFS. Lower the amp gain or move the mic away, then repeat.`; break;
     case 'ladder-loud':
       text = `✕ Stopped: ${driver} was louder at the mic than expected at ${level} dBFS (${r1(last ? last.rmsDbfs + 25 : NaN)} dB over). Check the amplifier gain before going on.`; break;
-    case 'ladder-nonlinear': {
-      const a = steps[steps.length - 2], b = last;
-      const dOut = a && b ? b.inBandDbfs - a.inBandDbfs : NaN, dIn = a && b ? b.levelDbfs - a.levelDbfs : 5;
-      text = `✕ Stopped: ${driver} didn't get louder in step with the level (${r1(dIn)} dB more in, ${r1(dOut)} dB at the mic). Something in the chain may limit or switch. Check it, then repeat.`; break;
-    }
     // E-70c, ux-spec v1.47 §5.6 abort texts ({level} = the top hold level, {cap} = the live cap)
     case 'chain-too-quiet': {
       // ux-spec v1.146: three texts by the engine's confirmGate; the margin is information only (value line), no 10 dB rule
       const cr = fail.channels?.[out] || {};
       const m = cr.marginDb;
-      const kind = confirmGateKind(cr.confirmGate);
+      const kind = confirmGateKind(cr.confirmGate, cr.confirmGateCode);
       const L = Number.isFinite(fail.levelDbfs) ? r1(fail.levelDbfs) : level;
-      const head = kind === 'type' ? `✕ Not confirmed: einmessen couldn't check that ${driver} plays the expected kind of sound.`
-        : kind === 'rise' ? `✕ Not confirmed: ${driver}'s signal stayed too weak to check that it rises properly with the level.`
+      const head = kind === 'rise' ? `✕ Not confirmed: ${driver}'s signal stayed too weak to check that it rises properly with the level.`
           : `✕ Not confirmed: einmessen couldn't clearly detect ${driver}'s test signal even at its top level (${L} dBFS).`;
       text = `${head} Allow a higher level (Highest digital level, up to ${Number.isFinite(capDbfs) ? r0(capDbfs) : 'the cap'} dBFS), or try again in a quieter moment. More amplifier gain or a closer mic would also help.`;
       if (Number.isFinite(m)) valueLine = `${r0(m)} dB relative to the room noise in its band`;
       break;
-    }
-    case 'sudden-onset': {
-      const x = /\+([\d.]+) dB/.exec(String(fail.message || ''));
-      text = `✕ Stopped: ${driver} came on abruptly (+${x ? r1(Number(x[1])) : '—'} dB at the mic within 0.5 s, far more than the level rose). An amplifier waking from standby, a noise gate or an expander does that. Switch it off, or repeat now that the amplifier is awake.`; break;
-    }
-    case 'unexpected-speaker': {
-      const way = wayOf(out);
-      text = `✕ Stopped: the sound from this output doesn't fit a ${way || 'speaker of its type'} (too much bass or treble for that kind of speaker). Is it wired to another speaker? Check the cabling and routing (Identify helps), then repeat.`; break;
-    }
-    case 'noisy-room':
-      text = `✕ Stopped: the room is too noisy to check that ${driver} rises steadily, so einmessen didn't go louder. Pause the music or talking, then repeat.`; break;
-    case 'chain-gain-changed': {
-      const x = /([\d.]+) dB/.exec(String(fail.message || ''));
-      text = x ? `✕ Stopped: ${driver} is ${r1(Number(x[1]))} dB louder at the mic than the stored reference for this rig, before going higher. An amplifier knob or a fader may have been turned up. Check them against your reference setting, then repeat.`
-        : `✕ Stopped: ${driver} is louder at the mic than the stored reference for this rig, before going higher. An amplifier knob or a fader may have been turned up. Check them against your reference setting, then repeat.`; break;
     }
     case 'ladder-no-signal':
       text = `✕ Stopped: no sound from ${driver} reached the mic at −40 dBFS. Check the routing, the amplifier (on, not muted) and the speaker cable, then repeat.`; break;
@@ -99,7 +78,17 @@ export function ladderAbortText(fail, nameOf = (o) => `output ${o + 1}`, { lastL
       text = `✕ Stopped: einmessen's safety checks stopped keeping up while ${who} played${sec ? ` (no result for ${r1(Number(sec[1]))} s)` : ''}, so the sound was stopped to be safe. Nothing was saved. This usually means the computer was too busy: close other heavy programs or tabs, then repeat the step. If it happens again, keep the session file and report it to ${REPORT_TARGET}.`; break;
     }
     case 'watchdog-tripped':
-      text = `✕ Stopped by the acoustic watchdog on ${driver}${atLevel}. Check the chain, then repeat the level ladder.`; break;
+      // AD (gate red): when the output gate muted first (the page stopped answering), the watchdog only saw the silence after
+      // it: name the real cause (ux-spec v1.178), not the chain
+      text = gateTripped && gateCaused(fail, gateFirst) ? gateTrippedText(driver, atLevel)
+        : `✕ Stopped by the acoustic watchdog on ${driver}${atLevel}. Check the chain, then repeat the level ladder.`; break;
+    case 'gate-tripped':
+      text = gateTrippedText(driver, atLevel); break;
+    case 'output-peak-tripped': {   // ux-spec v1.180 (BUG-129): einmessen's own output peaked above what it was checked for
+      const pk = Number.isFinite(fail.peakDbfs) ? fail.peakDbfs : fail.details?.peakDbfs, al = Number.isFinite(fail.allowedDbfs) ? fail.allowedDbfs : fail.details?.allowedDbfs;
+      const nums = Number.isFinite(pk) && Number.isFinite(al) ? ` (${r1(pk)} dBFS, allowed ${r1(al)} dBFS)` : '';
+      text = `✕ Stopped on ${driver}${atLevel}: einmessen's own output peaked higher than this test was checked for${nums}, so the output was muted and disabled. Nothing was saved. That points to a fault in einmessen, not in your chain: keep the session file and report it to ${REPORT_TARGET}. Do the before-any-sound checklist again before playing anything.`; break;
+    }
     case 'ladder-busy':   // ux-spec (UX OK): the engine refuses a second ladder on the same adapter
       text = '✕ Not started: a level ladder is already running. Wait for it to finish, or press STOP to end it.'; break;
     case 'capture-late':   // BUG-056: einmessen's own timing, not the computer or the chain (UX final text)
@@ -112,10 +101,22 @@ export function ladderAbortText(fail, nameOf = (o) => `output ${o + 1}`, { lastL
       text = '✕ Stopped: the input hears no room at all (digital loopback or dead input?). Choose the measurement mic as input, then repeat.'; break;
     case 'ladder-stale':
       text = '✕ Stopped: the audio session changed during the ladder. Repeat it.'; break;
-    case 'aborted':
-      text = '✕ Level ladder stopped. Nothing else plays; repeat it when ready.'; break;
+    case 'aborted': {   // ux-spec v1.181 (BUG-129): the engine names the source; one line per source, else the plain stop
+      const m = String(fail.message || '');
+      const ctxState = /audio context (\w+)/.exec(m);
+      text = ctxState ? `✕ Level ladder stopped: the browser stopped einmessen's audio (the audio context is ${ctxState[1]}). Nothing else plays. Reopen audio, then repeat the level ladder.`
+        : /tab hidden/.test(m) ? "✕ Level ladder stopped: einmessen's tab was hidden (another tab or window in front), and einmessen stops all sound while it's hidden. Nothing else plays. Come back to this tab, then repeat the level ladder."
+        : /output device lost/.test(m) ? '✕ Level ladder stopped: the audio output device disappeared (unplugged, switched off or changed by the system). Nothing else plays. Reconnect it, reopen audio, then repeat the level ladder.'
+        : '✕ Level ladder stopped. Nothing else plays; repeat it when ready.';
+      break;
+    }
+    case 'programme-input-lost': {   // ux-spec v1.181 (BUG-129): only with a programme input open during a ladder
+      const ended = /ended/.test(String(fail.message || ''));
+      text = `✕ Level ladder stopped: the programme input (the music feed einmessen listens to) ${ended ? 'ended' : 'disappeared'}. Nothing else plays. Reconnect it, or close it in Setup, then repeat the level ladder.`;
+      break;
+    }
     case 'driver-limit-unknown-gain': case 'driver-limit-below-floor': case 'level-above-driver-limit':   // SAFE-2 (architecture §3.1, ux-spec §5.6)
-      text = driverLimitText(fail.code, { driver, limitDbfs: Number.isFinite(fail.limitDbfs) ? fail.limitDbfs : Number.isFinite(fail.details?.limitDbfs) ? fail.details.limitDbfs : null, levelDbfs: lv }); break;
+      text = driverLimitText(fail.code, { driver, limitDbfs: Number.isFinite(fail.limitDbfs) ? fail.limitDbfs : Number.isFinite(fail.details?.limitDbfs) ? fail.details.limitDbfs : null, levelDbfs: lv, out: Number.isInteger(out) ? out : null }); break;
     default:
       text = `✕ Level ladder stopped on ${driver}${atLevel} (${fail.code || 'error'}). Repeat it; if it happens again, keep the session file.`;
   }
@@ -148,30 +149,15 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
   const current = () => cur;
   const invalidate = (by) => { if (cur && !cur.invalidatedBy) { cur = { ...cur, invalidatedBy: by }; setL((l) => ({ ...l, invalidated: by, tick: (l.tick || 0) + 1 })); } };
   // a closed/reopened audio session renews the engine token: the handle is gone with it
-  // E-70c AG-2: deliberate per-channel options for the NEXT ladder run only (set by one onClick in components/ladder.js).
-  // Memory only, never persisted; consumed by the next run; dropped when the audio session ends or another session opens.
-  let nextOpts = {};
-  const publishNext = () => setL((l) => ({ ...l, next: Object.fromEntries(Object.entries(nextOpts).map(([k, v]) => [k, [...v]])) }));
-  const clearNext = () => { if (Object.keys(nextOpts).length) { nextOpts = {}; publishNext(); } };
   let lastStatus = store.get().audio?.status, lastSession = store.get().session?.id, lastArmed = store.get().audio?.governor?.armed === true;
   store.subscribe((s) => {
     const armedNow = s.audio?.governor?.armed === true;   // ux-spec v1.47: the note is cleared by any disarm
-    if (armedNow !== lastArmed) { lastArmed = armedNow; if (!armedNow) clearNext(); }
+    if (armedNow !== lastArmed) lastArmed = armedNow;
     const st = s.audio?.status;
-    if (st !== lastStatus) { lastStatus = st; if (st !== 'open') { if (cur) invalidate('audio closed'); clearNext(); } }
+    if (st !== lastStatus) { lastStatus = st; if (st !== 'open' && cur) invalidate('audio closed'); }
     const sid = s.session?.id;
-    if (sid !== lastSession) { lastSession = sid; clearNext(); }
+    if (sid !== lastSession) lastSession = sid;
   });
-  /** Adds output lists for the next run, e.g. { someOption: [out] } (merged per key; generic, the caller names the option). */
-  function queueNext(opts) {
-    for (const [k, v] of Object.entries(opts || {})) if (Array.isArray(v)) nextOpts[k] = [...new Set([...(nextOpts[k] || []), ...v])];
-    publishNext();
-  }
-  /** Takes one output back out of every queued list. */
-  function unqueueNext(out) {
-    for (const k of Object.keys(nextOpts)) { nextOpts[k] = nextOpts[k].filter((o) => o !== out); if (!nextOpts[k].length) delete nextOpts[k]; }
-    publishNext();
-  }
   const get = () => store.get();
   const setL = (fn) => store.set((s) => ({ ...s, ladder: fn(s.ladder || { phase: 'idle' }) }));
   /** A ladder display callback threw: log it loudly (never rethrow into the engine; it keeps judging and fails closed itself). */
@@ -212,6 +198,7 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
   }
 
   async function runOnce() {
+    const ladderStartedAt = Date.now();   // AD: a gate trip after this point explains a watchdog stop of this ladder
     const s = get().session;
     const outs = ladderOuts(s.setup);
     if (!outs.length) return { ok: false, refused: true, reason: LADDER_NONE_CHOSEN };
@@ -231,20 +218,16 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
     const myCtl = new AbortController();
     ctl = myCtl;
     cur = null;   // a new ladder replaces the old handle, whatever its outcome
-    // AG-2: the queued per-channel options apply to this run only (outputs of this ladder only), then they are gone
-    const extra = Object.fromEntries(Object.entries(nextOpts).map(([k, v]) => [k, v.filter((o) => outs.includes(o))]).filter(([, v]) => v.length));
-    nextOpts = {};
     const handle = audio.beginExternal({ kind: 'ladder', label: 'Level ladder', outs, levelDbfs: x.steps[x.steps.length - 1], durationS: x.totalS,
       outputEndsS: x.totalS + 1 }, () => myCtl.abort());
     const t0 = Date.now();
     let endsAt = t0 + (x.totalS + 1) * 1000, waitAt = null, remS = 0;   // D-056 chain waits shift the backstop
-    blockText = null;   // a new ladder decides afresh (AE Q1)
     pausedBefore = null;
-    setL(() => ({ phase: 'running', invalidated: null, next: {}, result: null, levels: null, rows: Object.fromEntries(outs.map((o) => [o, { steps: [], status: 'pending' }])), current: { out: outs[0], step: 0 },
+    setL(() => ({ phase: 'running', invalidated: null, result: null, levels: null, rows: Object.fromEntries(outs.map((o) => [o, { steps: [], status: 'pending' }])), current: { out: outs[0], step: 0 },
       steps: x.steps, error: null, startedAt: Date.now(), totalS: x.totalS, ramp: null, joint: outs.length > 1 ? { status: 'pending' } : null }));
     let res;
     try {
-      res = await eng.runLevelLadder({ adapter: audio.adapter.raw, client, channels: x.plan.channels, signal: myCtl.signal, ...extra,
+      res = await eng.runLevelLadder({ adapter: audio.adapter.raw, client, channels: x.plan.channels, signal: myCtl.signal,
         levelDbfsRms: x.plan.levelDbfsRms,   // E-90: the ramp goes to the planned level (+ trim, ≤ cap) or stops earlier
         // D-063 / E-93: the session's mic cal (E-80 one rule in the engine): the SPL target and the mic check need it; without
         // a cal (or with an implausible one) the engine stops at room + 30 dB as before (AD §93 OK)
@@ -334,21 +317,16 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
       setL((l) => ({ ...l, phase: 'failed', result, current: null, ramp: null, chainWait: null, error: { text, code: 'chain-pause-ended' } }));
       return { ok: false, reason: text, code: 'chain-pause-ended' };
     }
-    const err = ladderAbortText(res, nameOf, { lastLevelDbfs: lr ? lr.levelDbfs : null, lastOut: lr && lr.out !== null && lr.out !== undefined ? lr.out : null, wayOf, capDbfs: audio.adapter.governor?.policy?.capDbfsRms });
+    const err = ladderAbortText(res, nameOf, { lastLevelDbfs: lr ? lr.levelDbfs : null, lastOut: lr && lr.out !== null && lr.out !== undefined ? lr.out : null, wayOf, capDbfs: audio.adapter.governor?.policy?.capDbfsRms, gateTripped: (audio.lastGateTripAt || 0) >= ladderStartedAt, gateFirst: (audio.lastGateTripAt || 0) >= ladderStartedAt && (audio.lastGateTripAt || 0) <= (audio.lastWatchdogAt || Infinity) });
     setL((l) => ({ ...l, phase: 'failed', result, current: null, ramp: null, joint: l.joint && l.joint.status === 'running' && res.channel === null ? { ...l.joint, status: 'failed' } : l.joint, error: err,
       rows: Object.fromEntries(Object.entries(l.rows).map(([o, r]) => [o, Number(o) === res.channel ? { ...r, status: 'failed' } : r])) }));
     return { ok: false, reason: err.text, code: res.code };
   }
 
-  /** The ladder's confirmed level per output (valid ladder only). */
+  /** The ladder's confirmed level per output (valid ladder only); see confirmedFromSummary. */
   function confirmedNow() {
-    if (!cur || cur.invalidatedBy || !cur.summary || !cur.summary.channels) return null;
-    const conf = {}, margin = {};
-    for (const [o, c] of Object.entries(cur.summary.channels)) {
-      if (c && Number.isFinite(c.confirmedDbfs)) conf[o] = c.confirmedDbfs;
-      if (c && Number.isFinite(c.marginDb)) margin[o] = c.marginDb;
-    }
-    return Object.keys(conf).length ? { confirmed: conf, margin } : null;
+    if (!cur || cur.invalidatedBy) return null;
+    return confirmedFromSummary(cur.summary);
   }
   function applyConfirmed(outs) {
     const cn = confirmedNow(), s = get().session;
@@ -358,12 +336,14 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
     if (!above) return null;                 // everything already at or below its confirmed level: nothing to set
     const p = confirmedLevelProposal({ levelDbfs: s.setup.levelDbfsRms, channels, confirmed: cn.confirmed, margin: cn.margin });
     if (!p) return null;
-    const { notes, block } = confirmedLevelNotes(p, { channels, confirmed: cn.confirmed, margin: cn.margin });
-    if (!block) audio.applyLadderLevels(p);
-    blockText = block;
-    return { text: block ? null : ladderLevelsText(p), notes: block ? [] : notes, block };
+    const { notes } = confirmedLevelNotes(p, { channels, confirmed: cn.confirmed, margin: cn.margin });
+    audio.applyLadderLevels(p);
+    // E-94 / ux-spec v1.105: the joint step turned all speakers down together (mic headroom): say so with the levels
+    const head = Number.isFinite(cn.headroomDb) && cn.headroomDb > 0.05 ? [micHeadroomText(cn.headroomDb)]
+      : Number.isFinite(cn.jointLowerDb) && cn.jointLowerDb > 0.05 ? [jointLowerText(cn.jointLowerDb)] : [];   // never an unexplained lower level
+    return { text: ladderLevelsText(p), notes: [...head, ...notes] };
   }
-  let blockText = null, pausedBefore = null;
+  let pausedBefore = null;
   /**
    * Architecture §3.1 A, OA-5/OA-6, ux-spec v1.62 §5.6: the ladder's per-program wait in silence. beforeProgram = the
    * operator path (the pause panel; true only after a fresh check + Continue); onWaiting = display, and a GO file that
@@ -383,11 +363,11 @@ export function createLadderService({ store, audio, getEngine, planFor }) {
       },
     };
   }
-  if (audio.setCeilingSource) audio.setCeilingSource(() => { const cn = confirmedNow(); return cn ? { confirmed: cn.confirmed, block: blockText } : null; });
+  if (audio.setCeilingSource) audio.setCeilingSource(() => { const cn = confirmedNow(); return cn ? { confirmed: cn.confirmed } : null; });
 
   function stop() { if (ctl) ctl.abort(); }
 
-  return { run, stop, plannedInfo, current, invalidate, queueNext, unqueueNext, chainHooks };
+  return { run, stop, plannedInfo, current, invalidate, chainHooks };
 }
 
 const KIND_LABEL = { plan: 'Measurement', pink: 'Pink noise', 'live-tf': 'Live TF', 'preview-render': 'Preview' };
@@ -462,7 +442,7 @@ export function joinNames(names = []) {
 export function ladderWarningText(code, drivers = [], micCheck = null) {
   const list = Array.isArray(drivers) ? drivers.filter(Boolean) : [drivers].filter(Boolean);
   const who = list.length ? joinNames(list) : 'A speaker', plural = list.length > 1;
-  if (code === 'noisy-room') return "! The room isn't quiet (music or talking?). einmessen now checks the rise more strictly and may stop. Pause the noise for a clean result.";
+  if (code === 'noisy-room') return "! The room isn't quiet (music or talking?). Pause the noise for a clean result.";   // ux-spec v1.184: a note only, nothing stops on it
   if (code === 'mic-implausibly-quiet' || code === 'mic-reads-low') return micCheckText(micCheck) || micPlausibilityText({ lowByDb: 15, micName: micCheck?.micLabel || null }).replace(/^! The mic seems to read about 15 dB too low:/, '! The mic seems to read too low:');   // no numbers from the engine: the v1.101 text without {d}
   if (code === 'silent-at-start') return `ⓘ ${who} ${plural ? "aren't" : "isn't"} audible yet at the start level (−50 dBFS). That's normal for quiet setups; the ramp goes on and checks again at −40.`;
   return String(code);
@@ -495,10 +475,76 @@ export function ladderDriverNotes(code, outs = [], channels = {}, nameOf = (o) =
 }
 export const DRIVER_NOTE_CODES = Object.freeze(['low-margin', 'late-presence']);
 
+/**
+ * The ladder's confirmed level per output from its summary (or null). E-94 (team-lead, AD placement): when several outputs
+ * played together in the joint step and it stopped early (mic headroom), the SET's levels are lower than each output's
+ * own confirmed level, and the governor holds a measurement (which plays them together) to the set's levels. So the run
+ * levels follow the lower of the two: an output's confirmed level = min(its own, every joint set's level for it). The
+ * margin above the room shrinks by the same amount. headroomDb / jointLowerDb = how far the joint step turned them down
+ * because of the mic's headroom / for any other reason (display: each gets its note).
+ */
+export function confirmedFromSummary(summary) {
+  if (!summary || !summary.channels) return null;
+  const conf = {}, margin = {};
+  let headroomDb = null, jointLowerDb = null;
+  for (const [o, c] of Object.entries(summary.channels)) {
+    if (c && Number.isFinite(c.confirmedDbfs)) conf[o] = c.confirmedDbfs;
+    if (c && Number.isFinite(c.marginDb)) margin[o] = c.marginDb;
+  }
+  for (const st of summary.sets || []) {
+    if (!st || !Array.isArray(st.outs) || st.outs.length < 2 || !st.levels) continue;
+    for (const o of st.outs) {
+      const l = st.levels[o];
+      if (!Number.isFinite(l) || !Number.isFinite(conf[o]) || l >= conf[o] - 1e-9) continue;
+      const d = conf[o] - l;
+      if (Number.isFinite(margin[o])) margin[o] -= d;
+      if (st.limitedBy && st.limitedBy.code === 'mic-headroom') headroomDb = Math.max(headroomDb ?? 0, d);
+      else jointLowerDb = Math.max(jointLowerDb ?? 0, d);
+      conf[o] = l;
+    }
+  }
+  return Object.keys(conf).length ? { confirmed: conf, margin, headroomDb, jointLowerDb } : null;
+}
+
+/** AD condition: the watchdog trips that mean the mic heard too much (a safety message must never point away from them). */
+export const LOUD_WATCHDOG_REASONS = Object.freeze(['mic-peak', 'mic-rms-abs', 'mic-rms-expected']);
+const SILENT_WATCHDOG_REASONS = ['mic-lost', 'mic-silent'];
+/**
+ * AD: a watchdog stop is explained by an earlier gate trip only when the watchdog saw the sound GONE (mic-silent/-lost:
+ * the gate had muted it), or, for any other non-loud reason, when the gate trip came first. A loud trip never is.
+ */
+export function gateCaused(fail, gateFirst = false) {
+  const m = String((fail && (fail.reason || fail.message)) || '');
+  if (LOUD_WATCHDOG_REASONS.some((r) => m.includes(r))) return false;
+  if (SILENT_WATCHDOG_REASONS.some((r) => m.includes(r))) return true;
+  return !!gateFirst;
+}
+/** AD (gate red), ux-spec v1.178: the ladder stop when the output gate muted because einmessen's page stopped answering (it wins over the watchdog trip that follows). */
+export const gateTrippedText = (driver, atLevel = '') => `✕ Stopped on ${driver}${atLevel}: einmessen's page stopped answering for a moment, so the output's safety gate muted the sound to be safe. This usually means the computer was too busy: close other heavy programs or tabs, then repeat the level ladder. If it happens again, keep the session file and report it to ${REPORT_TARGET}.`;
+
+/**
+ * BUG-122: the short chip for a ladder verdict or stop code; never the raw code. The verdict chips, then the measurement
+ * chips (e.g. capture-gap → "audio dropout"), else "stopped". The full text stays in the error line / tooltip.
+ */
+export function ladderStopShort(code) {
+  if (!code) return 'stopped';
+  return (Object.hasOwn(LADDER_VERDICT_SHORT, code) ? LADDER_VERDICT_SHORT[code] : null) ?? measurementCodeShortOrNull(code) ?? 'stopped';
+}
+
 /** Per-driver result chip per verdict (ux-spec v1.47 §5.6). */
+/**
+ * ux-spec v1.192 (engine-spec v1.137 §0a): an output confirmed at the top level the ramp reached, with a weak check, is
+ * information, never a stop. reasonCode = the engine's confirmGateCode ('detect' | 'rise'). Wired when the engine emits it.
+ */
+export const LOW_CONFIDENCE_CHIP = '✓ confirmed · low confidence';
+export function lowConfidenceText(driver, levelDbfs, reasonCode) {
+  const why = reasonCode === 'rise' ? 'its signal stayed too weak to check that it rises properly with the level' : 'its test signal was only weakly detected';
+  return `ⓘ ${driver || 'A speaker'} is confirmed at ${r1(levelDbfs)} dBFS, with low confidence: ${why}. Measuring works at this level; the result shows how clean it is. A quieter moment, more amplifier gain or a closer mic would give a clearer check.`;
+}
+
 export const LADDER_VERDICT_SHORT = {
-  'chain-too-quiet': 'too quiet', 'ladder-no-signal': 'no sound', 'sudden-onset': 'came on abruptly', 'unexpected-speaker': 'wrong speaker?',
-  'noisy-room': 'room too noisy', 'chain-gain-changed': 'louder than reference', 'ladder-nonlinear': 'not in step', 'ladder-peak': 'peak too high',
+  'programme-input-lost': 'input lost',   // ux-spec v1.181 (the aborted sources keep 'stopped')
+  'chain-too-quiet': 'too quiet', 'ladder-no-signal': 'no sound', 'ladder-peak': 'peak too high',
   'ladder-loud': 'louder than expected', 'watchdog-tripped': 'stopped by watchdog',
 };
 
@@ -508,14 +554,9 @@ export function ladderVerdictText(v) {
   // ux-spec v1.145: a negative margin is normal (detected by correlation below the room noise)
   const mTxt = !Number.isFinite(v.marginDb) ? '' : Math.round(v.marginDb) >= 0 ? ` · ${r0(v.marginDb)} dB above room noise` : ` · detected ${r0(-v.marginDb)} dB below room noise`;
   if (v.verdict === 'ok' && v.confirmed) return { ok: true, text: `✓ confirmed${Number.isFinite(v.confirmedDbfs) ? ` at ${r0(v.confirmedDbfs)} dBFS` : ''}${mTxt}` };
-  return { ok: false, text: `✕ ${LADDER_VERDICT_SHORT[v.verdict] || v.verdict}` };
+  return { ok: false, text: `✕ ${ladderStopShort(v.verdict)}` };
 }
 
-/** referenceInvalidated entry → info line (EC-3, ux-spec v1.47 §5.6; blocks nothing). */
-export function referenceResetText(e, nameOf = (o) => `output ${o + 1}`) {
-  const why = e.by === 'chain-too-quiet' ? 'because the chain was too quiet' : 'because you changed the amplifier gain';
-  return `ⓘ ${nameOf(e.out)}: the comparison with the previous session was reset (${why}). A level different from last time is now shown as information only.`;
-}
 
 /**
  * ux-spec v1.52 §5.6: refusal at a measurement start (E-90 'level-above-confirmed'), not a ladder stop. No "repeat the
@@ -529,10 +570,9 @@ export function levelAboveConfirmedText({ levelDbfs, driver, confirmedDbfs, marg
  * AE (QE Q1, step (c)): after a ladder that stopped below the planned level, set each channel's confirmed level via trims.
  * common = min(max confirmed, min confirmed + 20) (trims are limited to 20 dB); trim_c = min(confirmed_c, the user's
  * current effective level) − common (≤ 0: a lower level the user set stays). All rounding floors to 0.1 dB (never louder). A channel that plays below its confirmed
- * level because of the 20 dB limit is listed in `below` ({ name, db }); if that costs a channel its last 10 dB of margin
- * above the room noise (margin_c − db < 10), `blocked` lists the speakers and nothing may start.
+ * level because of the 20 dB limit is listed in `below` ({ name, db }): a note, never a block (ux-spec v1.191).
  * channels: [{ out, name, trimDb }], confirmed: { [out]: dBFS }, margin: { [out]: dB } (optional).
- * → null (nothing confirmed) or { levelDbfs, trims, lines, changed, below, blocked, kept }.
+ * → null (nothing confirmed) or { levelDbfs, trims, lines, changed, below, kept }.
  */
 export function confirmedLevelProposal({ levelDbfs, channels, confirmed, margin = {} }) {
   const rows = (channels || []).filter((c) => Number.isFinite(confirmed?.[c.out]));
@@ -553,25 +593,22 @@ export function confirmedLevelProposal({ levelDbfs, channels, confirmed, margin 
     if (want === confirmed[c.out] && db > 0.25) below.push({ name: c.name, out: c.out, db: Math.round(db * 10) / 10 });   // > rounding (≤ 0.2 dB)
     lines.push({ out: c.out, name: c.name, levelDbfs: Math.round(plays * 10) / 10 });
   }
-  const blocked = below.filter((b) => Number.isFinite(margin[b.out]) && margin[b.out] - b.db < 10).map((b) => b.name);
   const changed = Math.abs(common - levelDbfs) > 1e-9 || rows.some((c) => Math.abs(trims[c.out] - (c.trimDb || 0)) > 1e-9);
-  return { levelDbfs: common, trims, changed, below, blocked, kept, lines };
+  return { levelDbfs: common, trims, changed, below, kept, lines };
 }
 
 /** ux-spec v1.65 §5.6 texts for confirmedLevelProposal (p) with confirmed { out: dBFS } and margin { out: dB } (optional). */
 export function confirmedLevelNotes(p, { channels = [], confirmed = {}, margin = {} } = {}) {
-  if (!p) return { notes: [], block: null };
+  if (!p) return { notes: [] };
   const nm = (o) => (channels.find((c) => c.out === o) || {}).name || `output ${Number(o) + 1}`;
   const outs = Object.keys(p.trims).map(Number);
-  const quietOut = outs.reduce((a, b) => (confirmed[b] < confirmed[a] ? b : a), outs[0]);
+  // ux-spec v1.191 (engine-spec v1.137 §0a): more than 20 dB apart is a note, never a block
+  const list = `${outs.map((o) => `${nm(o)} ${r1(confirmed[o])}`).join(', ')} dBFS`;
   const notes = p.below.map((b) => {
     const m = Number.isFinite(margin[b.out]) ? margin[b.out] - b.db : null;
-    return `${b.name} plays ${r1(b.db)} dB below its confirmed level, because the trims only reach 20 dB and ${nm(quietOut)} needs all of it.${m !== null ? ` It's still ${r0(m)} dB above the room noise.` : ''}`;
+    return `ⓘ The speakers differ by more than 20 dB at the mic (${list}); ${b.name} plays ${r1(b.db)} dB below its confirmed level${m === null ? '' : m >= 0 ? `, still ${r0(m)} dB above the room noise` : `, now ${r0(-m)} dB below the room noise`}.`;
   });
-  const block = p.blocked.length
-    ? `✕ The speakers differ by more than 20 dB at the mic (${outs.map((o) => `${nm(o)} ${r1(confirmed[o])}`).join(', ')} dBFS), so ${joinNames(p.blocked)} would be less than 10 dB above the room noise. Check the levels and gains in the chain, then repeat the level ladder.`
-    : null;
-  return { notes, block };
+  return { notes };
 }
 
 /** ux-spec v1.64 §5.6: the line shown after the ladder set the levels (top of the result list, level control value line). */
@@ -603,7 +640,7 @@ export function ladderLimitedText(ch, driver) {
   const lb = ch && ch.limitedBy;
   if (!lb || lb.code !== 'driver-limit-estimate' || !Number.isFinite(lb.limitDbfs)) return null;
   const l = (Math.floor(lb.limitDbfs * 10 + 1e-9) / 10).toFixed(1).replace('-', '−');   // a limit is shown rounded down
-  return `ⓘ ${driver} went only up to ${l} dBFS: its power limit (a quarter of its rated power, from the approved reference chain).`;
+  return `ⓘ ${driver} went only up to ${l} dBFS: its power limit (a quarter of its rated power, from your power data and this output's chain gain).`;
 }
 
 /**

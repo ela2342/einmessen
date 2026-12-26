@@ -10,7 +10,7 @@ import { useLoudness } from './loudness.js';   // D-063
 import { ladderTargetLabel } from '../state/loudness.js';
 import { num, hhmm, clock } from '../format.js';
 import { chClass } from '../state/selectors.js';
-import { ladderVerdictText, referenceResetText, ladderWarningText, ladderDriverNotes, DRIVER_NOTE_CODES, ladderLimitedText, ladderStopText, ladderOuts, LADDER_NONE_CHOSEN, LADDER_FOR_TIP, ladderReplacesText } from '../services/ladder.js';
+import { ladderStopShort, ladderVerdictText, ladderWarningText, ladderDriverNotes, DRIVER_NOTE_CODES, ladderLimitedText, ladderStopText, ladderOuts, LADDER_NONE_CHOSEN, LADDER_FOR_TIP, ladderReplacesText } from '../services/ladder.js';
 
 /** Ladder validity for the current setup (async engine check), re-evaluated when anything it depends on changes. */
 export function useLadderStatus() {
@@ -19,23 +19,20 @@ export function useLadderStatus() {
     return `${s.audio.status}|${s.audio.openInfo?.sampleRate}|${u?.levelLadder?.at}|${u?.levelLadder?.invalidatedBy}|${(u?.channels || []).map((c) => `${c.out}:${c.trimDb || 0}:${c.stimulusHpHz ?? ''}:${c.driverId || ''}:${c.kind}`).join(',')}|${u?.topology ? JSON.stringify(u.topology.outProtection || {}) : ''}|${s.audio.governor.topoTick || 0}|${s.ladder?.phase}|${s.ladder?.tick}|${s.audio.openInfo?.sampleRate}|${s.audio.governor.armed}`;
   });
   const [st, setSt] = useState(null);
-  const [tick, setTick] = useState(0);
-  useEffect(() => { const t = setInterval(() => setTick((n) => n + 1), 30000); return () => clearInterval(t); }, []);   // 30-min expiry shows up
-  useEffect(() => { let on = true; services.measure.ladderStatus().then((x) => { if (on) setSt(x); }); return () => { on = false; }; }, [key, tick]);
+  useEffect(() => { let on = true; services.measure.ladderStatus().then((x) => { if (on) setSt(x); }); return () => { on = false; }; }, [key]);
   return st;
 }
 
 function LadderChip({ st }) {
   if (!st) return null;
   if (st.state === 'ok') {
-    const left = st.at ? Math.max(0, Math.ceil((30 * 60 * 1000 - (Date.now() - Date.parse(st.at))) / 60000)) : null;   // §5.6 v1.21: 30-min expiry
     return html`<span class="status ok" data-tip="term.ladder-stale" tabindex="0" data-testid="ladder-status" data-state="ok"
-      data-tip-value=${sourceLine('ladderExpiry', { value: left !== null ? `valid for another ${left} min` : null })}>✓ Level ladder ok ${hhmm(st.at)} — valid for this setup</span>`;
+      data-tip-value=${sourceLine('ladderValidity')}>✓ Level ladder ok ${hhmm(st.at)} — valid for this setup</span>`;
   }
   if (st.state === 'stale') return html`<span class="status warn" data-tip="term.ladder-stale" tabindex="0" data-testid="ladder-status" data-state="stale">↻ ${st.reason}</span>`;
   const last = store.get().session?.setup?.levelLadder?.at;   // plain summary of the last ladder (reference only, WD-1)
   return html`<span class="status none" data-tip="term.level-ladder" tabindex="0" data-testid="ladder-status" data-state="none"
-    data-tip-value=${last ? 'The ladder is valid for one audio session (and 30 min); the stored result is only a reference.' : undefined}>${last ? `— Level ladder needed for this audio session (last ok ${hhmm(last)})` : '— Level ladder not run yet'}</span>`;
+    data-tip-value=${last ? 'The ladder is valid for one audio session; the stored result is only a reference.' : undefined}>${last ? `— Level ladder needed for this audio session (last ok ${hhmm(last)})` : '— Level ladder not run yet'}</span>`;
 }
 
 /** Setup §4: start button, progress grid, result chip, abort text. */
@@ -79,7 +76,6 @@ export function LadderBlock({ compact = false } = {}) {
     const names = outs.map((o) => (chans.find((c) => c.out === o) || {}).name).filter(Boolean);
     return names.length ? names : chans.length === 1 ? [chans[0].name] : [];
   };
-  const armed = store.get().audio.governor.armed === true;
   const micName = (() => { const a = store.get().audio, id = a.selected && a.selected.inputId; const d = (a.devices.inputs || []).find((x) => x.id === id); return d ? d.label : null; })();   // GOAL (2): Audio MIDI Setup → {mic}
   const toggle = (o) => services.session.update((x) => { const cur = ladderOuts(x.setup); const next = cur.includes(o) ? cur.filter((v) => v !== o) : [...cur, o];
     return { ...x, setup: { ...x.setup, ladderOuts: next.length === x.setup.channels.length ? null : next } }; });
@@ -129,19 +125,19 @@ export function LadderBlock({ compact = false } = {}) {
           <span role="cell" class="lg-end small">${(() => {
             const v = ladderVerdictText(lad.result?.channels?.[c.out]);   // E-70c: the full chip is in the result list below
             return v ? html`<span class=${v.ok ? 'ok' : 'err'}>${v.ok ? '✓' : '✕'}</span>`
-              : r.status === 'ok' ? html`<span class="ok">✓ ok</span>` : r.status === 'failed' ? html`<span class="err">✕ ${lad.error?.code || 'stopped'}</span>` : '';
+              : r.status === 'ok' ? html`<span class="ok">✓ ok</span>` : r.status === 'failed' ? html`<span class="err" data-tip="term.level-ladder" data-tip-value=${lad.error?.text || undefined} tabindex="0" data-testid=${`ladder-row-stop-${c.out}`}>✕ ${ladderStopShort(lad.error?.code)}</span>` : '';
           })()}</span>
         </div>`;
       })}
       ${lad.joint ? html`<div class="lg-row lg-joint" role="row" data-testid="ladder-row-joint" data-status=${lad.joint.status}>
         <span role="rowheader" class="small" data-tip="term.level-ladder" tabindex="0" data-tip-value="All drivers together at the top level: checks the sum in the room.">All together</span>
         <span role="cell" class=${`lg-cell lg-joint-cell num${lad.joint.status === 'running' ? ' now' : lad.joint.status === 'ok' ? ' done' : ''}`}>${lad.joint.status === 'running' && rp && (rp.out === null || rp.out === undefined) ? html`${rp.phase === 'ramp' ? '↗ ' : ''}${num(rp.levelDbfs, 0)} → mic ${num(rp.micDbfs, 1)}` : lad.joint.status === 'ok' ? '✓' : ''}</span>
-        <span role="cell" class="lg-end small">${lad.joint.status === 'ok' ? html`<span class="ok">✓ ok</span>` : lad.joint.status === 'failed' ? html`<span class="err">✕ ${lad.error?.code || 'stopped'}</span>` : ''}</span>
+        <span role="cell" class="lg-end small">${lad.joint.status === 'ok' ? html`<span class="ok">✓ ok</span>` : lad.joint.status === 'failed' ? html`<span class="err" data-tip="term.level-ladder" data-tip-value=${lad.error?.text || undefined} tabindex="0" data-testid="ladder-row-stop-joint">✕ ${ladderStopShort(lad.error?.code)}</span>` : ''}</span>
       </div>` : null}
     </div>`; })() : null}
     ${lad.phase === 'running' && lad.micCheck && !(lad.result && (lad.result.warnings.includes('mic-implausibly-quiet') || lad.result.warnings.includes('mic-reads-low'))) ? html`<div class="small warn-text" role="status" data-testid="ladder-mic-check">${ladderWarningText('mic-implausibly-quiet', [], { ...lad.micCheck, micLabel: micName })}</div>` : null}
     ${lad.phase === 'running' && lad.chainWait ? html`<div class="small warn-text" role="status" data-testid="ladder-chain-wait">Waiting in silence for the test rig's chain check before ${lad.chainWait.driver} (output ${lad.chainWait.outs.map((o) => o + 1).join(', ')}, up to ${num(lad.chainWait.levelDbfs, 1)} dBFS). Nothing plays. You can also check it yourself.</div>` : null}
-    ${ended && lad.levels && (lad.levels.text || lad.levels.block) ? html`<div class=${`small ladder-levels${lad.levels.block ? ' warn-text' : ''}`} data-testid="ladder-levels" role="status">${lad.levels.block || lad.levels.text}
+    ${ended && lad.levels && lad.levels.text ? html`<div class="small ladder-levels" data-testid="ladder-levels" role="status">${lad.levels.text}
       ${(lad.levels.notes || []).map((n) => html`<div class="dim">${n}</div>`)}</div>` : null}
     ${ended && lad.result && Object.keys(lad.result.channels || {}).length ? html`<ul class="ladder-results small" data-testid="ladder-results" aria-label="Level ladder result per driver">
       ${chans.filter((c) => lad.result.channels[c.out]).map((c) => {
@@ -152,8 +148,7 @@ export function LadderBlock({ compact = false } = {}) {
         return html`<li key=${c.out}><span class=${`chip ch ${chClass(c.role, c)}`}>${c.name}</span>
           ${lim ? html`<span class="dim" data-tip="term.power-limit" tabindex="0" data-testid=${`ladder-limited-${c.out}`}>${lim}</span>` : null}
           ${stopLine ? html`<span class="ok" data-tip="term.level-ladder" tabindex="0" data-testid=${`ladder-stop-${c.out}`}>${stopLine}</span>` : null}
-          ${v ? html`<span class=${v.ok ? 'ok' : 'err'} data-tip="term.expected-level" tabindex="0" data-tip-value=${sourceLine('ladderVerdict', { value: full })} data-testid=${`ladder-verdict-${c.out}`}>${v.text}</span>` : null}
-          <${AmpGainNote} out=${c.out} name=${c.name} lad=${lad} armed=${armed} /></li>`;
+          ${v ? html`<span class=${v.ok ? 'ok' : 'err'} data-tip="term.expected-level" tabindex="0" data-tip-value=${sourceLine('ladderVerdict', { value: full })} data-testid=${`ladder-verdict-${c.out}`}>${v.text}</span>` : null}</li>`;
       })}</ul>` : null}
     ${ended && lad.result && lad.result.warnings.length ? html`<div class="ladder-notes small" data-testid="ladder-warnings">${lad.result.warnings.map((w) => DRIVER_NOTE_CODES.includes(w)
       // ux-spec v1.145: per-driver notes with that driver's numbers (never the raw code)
@@ -162,29 +157,10 @@ export function LadderBlock({ compact = false } = {}) {
       data-tip="term.level-ladder" tabindex="0" data-code=${w}>${ladderWarningText(w, warnDriver(w), { ...(lad.result.micCheck || lad.micCheck || {}), micLabel: micName })}</div>`)}</div>` : null}
     ${ended && lad.result && (lad.result.info || []).some((w) => DRIVER_NOTE_CODES.includes(w)) ? html`<div class="ladder-notes small dim" data-testid="ladder-infos">${lad.result.info.filter((w) => DRIVER_NOTE_CODES.includes(w)).map((w) =>
       ladderDriverNotes(w, lad.result.infoOuts?.[w] || [], lad.result.channels, (o) => (chans.find((c) => c.out === o) || {}).name || `output ${o + 1}`).map((n) => html`<div key=${`i-${w}-${n.out}`} data-tip="term.level-ladder" tabindex="0" data-code=${w}>${n.text}</div>`))}</div>` : null}
-    ${ended && lad.result && lad.result.referenceInvalidated.length ? html`<div class="ladder-notes small dim" data-testid="ladder-reference-reset">${lad.result.referenceInvalidated.map((e) => html`<div key=${`${e.out}-${e.by}`}
-      data-tip="term.level-ladder" tabindex="0">${referenceResetText(e, (o) => (chans.find((c) => c.out === o) || {}).name || `output ${o + 1}`)}</div>`)}</div>` : null}
     ${lad.phase === 'failed' && lad.error ? html`<div class="msg error" role="alert" data-tip="term.level-ladder" tabindex="0" data-tip-value=${`${lad.error.value ? `${lad.error.value} · ` : ''}${lad.error.code}${lad.error.raw ? `: ${lad.error.raw}` : ''}`} data-testid="ladder-error">
       <span><${WithLinks} text=${lad.error.text} /></span></div>` : null}
     ${learning ? html`<div class="learn-caption">The app raises the level slowly, one speaker at a time, and checks that the mic follows. If anything is louder or stranger than expected, it stops.</div>` : null}
   </div>`;
-}
-
-/**
- * E-70c AG-2 (AD §40): "I changed the amplifier gain" for one channel. A separate deliberate control, never pre-set; it only
- * queues the option for that channel's NEXT ladder run in the current arming (memory only, nothing persisted). Agents never
- * click it (CLAUDE.md, AD AG-1). This is the one place in src/ui that names the engine option.
- */
-function AmpGainNote({ out, name, lad, armed }) {
-  const queued = Object.values(lad.next || {}).some((v) => v.includes(out));
-  if (queued) {
-    return html`<span class="ok" data-testid=${`amp-gain-noted-${out}`}>✓ Noted for the next level ladder on ${name}: it won't be compared with the previous session. Only for that one run.</span>
-      <${Button} kind="quiet small" tip="ctl.gain-changed" value="Takes the note back; nothing else changes." onClick=${() => services.ladder.unqueueNext(out)}>undo</${Button}>`;
-  }
-  return html`<${Button} kind="quiet small" tip="ctl.gain-changed" testid=${`amp-gain-changed-${out}`}
-    disabled=${armed ? false : 'Enable output (safety check) first: the note only applies within the current arming.'}
-    onClick=${() => services.ladder.queueNext({ gainChangedOuts: [out] })   // qe-allow-gainchange: AG-2, the single deliberate per-channel action; next run only, never stored
-    }>I changed the amplifier gain</${Button}>`;
 }
 
 /** Measure: compact status row above the start button; the link only navigates. */

@@ -54,8 +54,16 @@ export function createEngineClient({ mode = 'worker' } = {}) {
     },
     /** Start assembling capture chunks arriving on `port` (MessagePort from the capture worklet). */
     capture(startFrame, nFrames, port, opts = {}) {
-      return call('capture', { startFrame, nFrames, port, interimPlan: opts.interimPlan ?? null, excise: opts.excise ?? null }, mode === 'worker' ? [port] : [], opts).promise;
+      return call('capture', { startFrame, nFrames, port, interimPlan: opts.interimPlan ?? null, excise: opts.excise ?? null, tolerateRerun: opts.tolerateRerun === true }, mode === 'worker' ? [port] : [], opts).promise;
     },
+    /** BUG-095: the ladder's DSP batch in the engine worker; args.x and every args.refs[i].ref are TRANSFERRED. */
+    ladderDsp(args, opts = {}) {
+      return call('ladderDsp', args, mode === 'worker' ? [args.x.buffer, ...(args.refs ?? []).map((r) => r.ref.buffer)] : [], opts).promise;
+    },
+    /** BUG-095: pre-warm the ladder's FFT plans in the engine worker. */
+    warm(fs, opts = {}) { return call('warm', { fs }, [], opts).promise; },
+    /** BUG-095: the ladder's periodic pink units, built in the engine worker. */
+    pinkUnits(params, opts = {}) { return call('pinkUnits', { params }, [], opts).promise; },
     terminate() {
       worker?.terminate();
       for (const [, p] of pending) p.reject(Object.assign(new Error('engine terminated'), { code: 'aborted' }));

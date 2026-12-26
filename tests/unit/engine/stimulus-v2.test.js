@@ -12,7 +12,7 @@ import { analyse } from '../../../src/engine/analysis.js';
 import { SimRoom } from '../../../src/engine/io/sim-room.js';
 
 const L = 65536, fs = 48000, band = [16, 21000];
-const ctx = { outputLabel: 'BlackHole 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: 48000 };
+const ctx = { outputLabel: 'Example Interface 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: 48000 };
 const armed = () => { const g = new SafetyGovernor(); g.arm('k', { topology: simpleTopology() }); return g; };
 
 test('v2 generator: v1 phases shaped by |LR4 HP| exactly, no renormalisation, crest on the played signal', () => {

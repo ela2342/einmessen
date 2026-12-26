@@ -70,7 +70,7 @@ test('storage usage text (status bar)', () => {
   assert.equal(storageUsage({ usage: 9, quota: 10 }).warn, true);
 });
 
-test('D-047: unverified helpers; the use-anyway choice becomes params.measurementOverrides', async () => {
+test('D-047: unverified helpers; an unverified take is a design input like any other (owner, 2026-12-26)', async () => {
   const { isUnverified, verificationReasonText, summarize } = await import('../../../src/ui/services/measure.js');
   assert.equal(isUnverified({ analysis: { verification: 'unverified' } }), true);
   assert.equal(isUnverified({ verification: 'verified' }), false);
@@ -79,16 +79,14 @@ test('D-047: unverified helpers; the use-anyway choice becomes params.measuremen
   const sm = summarize({ id: 'x', positionId: 'P1', status: 'ok', channels: [], analysis: { verification: 'unverified', verificationReasons: ['single-block'] }, plan: { channels: [{ out: 0, chainGainDb: -27 }] } });
   assert.equal(sm.verification, 'unverified'); assert.deepEqual(sm.plan.channels, [{ out: 0, chainGainDb: -27 }]);
   const presets = JSON.parse(readFileSync(new URL('../../../src/design/presets.json', import.meta.url), 'utf8'));
-  const { withTakeUseAnyway, takeUseAnyway } = await import('../../../src/ui/services/design.js');
-  const s = withTakeUseAnyway(sess(makePositions()), 'c', true);
-  assert.deepEqual(s.takeOverrides, { c: { useUnverified: true } }, 'session-level user data (architect, option a)');
-  assert.equal(takeUseAnyway(s, 'c'), true);
+  const design = await import('../../../src/ui/services/design.js');
+  assert.equal(design.takeUseAnyway, undefined, 'the use-anyway choice is deleted');
+  assert.equal(design.withTakeUseAnyway, undefined);
+  const s = sess(makePositions());
   const m2 = { ...ms, c: { ...ms.c, verification: 'unverified' } };
   const p = resolveParams({ template: 'dj', label: 'DJ', overrides: {} }, presets.dj, s, m2);
-  assert.deepEqual(p.measurementOverrides, { c: { useUnverified: true } });
-  const off = withTakeUseAnyway(s, 'c', false);
-  assert.equal(off.takeOverrides, undefined, 'the empty map is dropped');
-  assert.equal(resolveParams({ template: 'dj', label: 'DJ', overrides: {} }, presets.dj, off, m2).measurementOverrides, undefined);
+  assert.ok(p.measurementIds.includes('c'), 'the unverified take is a design input');
+  assert.equal(p.measurementOverrides, undefined, 'no override is sent');
 });
 
 test('step 2: a take measured at another rate, or on a driver that moved, is invalid and no design input', async () => {

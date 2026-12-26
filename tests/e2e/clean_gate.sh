@@ -3,21 +3,27 @@
 # detached checkout of <app-hash>. Run it from a clean detached checkout of the harness commit, never from a working tree:
 #
 #   git worktree add --detach /tmp/qe-harness-<h> <h> && cd /tmp/qe-harness-<h>
-#   EINMESSEN_AGENT=<name> tests/slot.sh --quiet tests/e2e/clean_gate.sh <app-hash> <port> [loopback]   (--quiet: timing)
+#   EINMESSEN_AGENT=<name> tests/slot.sh --quiet tests/e2e/clean_gate.sh <app-hash> <port> [sim|realtime|loopback]
+#   sim = S1 + S2 at simspeed 20; realtime = S1 at simspeed 1 (wall-clock timers, BUG-108); loopback = S1 + S2 (P1–P3, design, export) on the real WebAudio path, in the noisy AND the default room (E2E_ROOM="r1 r2" to choose);
+#   layout = the SLM switch sweep over every view and laptop size (tests/e2e/slm_layout.py);
+#   E2E_PART=s1|s2 limits sim/realtime/loopback to one of the two rehearsal files
 #
 # Refuses to start if either checkout has modified or untracked files, and re-checks both at the end. The log names both
 # hashes. Optional env: E2E_HERO_DIR (README shots), E2E_SESSION_NAME (default "Living room"), E2E_ROOM.
 set -e
-A=${1:?usage: clean_gate.sh <app-hash> <port> [loopback]} P=${2:?port} MODE=${3:-sim}
+A=${1:?usage: clean_gate.sh <app-hash> <port> [sim|realtime|loopback|layout]} P=${2:?port} MODE=${3:-sim}
 HROOT=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 H=$(git -C "$HROOT" rev-parse --short HEAD)
-dirty() { git -C "$1" status --porcelain --untracked-files=normal | grep -v '^?? tests/fixtures/private$' || true; }
+dirty() { git -C "$1" status --porcelain --untracked-files=normal | grep -v -e '^?? tests/fixtures/private$' -e '^?? vendor/pyodide$' || true; }
 [ -z "$(dirty "$HROOT")" ] || { echo "ABORT harness checkout $HROOT is not clean:"; dirty "$HROOT"; exit 1; }
 AD=/tmp/qe-app-$A
 [ -d "$AD" ] || git -C "$HROOT" worktree add --detach "$AD" "$A" >/dev/null
 A=$(git -C "$AD" rev-parse --short HEAD)
 [ -z "$(dirty "$AD")" ] || { echo "ABORT app checkout $AD is not clean:"; dirty "$AD"; exit 1; }
 [ ! -e "$AD/local/safety-unlock.json" ] || { echo "ABORT $AD/local/safety-unlock.json exists"; exit 1; }
+# the git-ignored vendored Pyodide (the design needs it; no CDN fallback any more), linked like tests/test_hash.sh does
+VEND=${EINMESSEN_PYODIDE_DIR:-$HOME/hacks/einmessen/vendor/pyodide}
+[ -e "$AD/vendor/pyodide" ] || { [ -d "$VEND" ] && ln -s "$VEND" "$AD/vendor/pyodide"; } || echo "WARN no vendored Pyodide at $VEND: the design will fail"
 # the private (git-ignored) topology fixture, read-only, from the main tree
 PRIV=${EINMESSEN_PRIVATE_FIXTURES:-$HOME/hacks/einmessen/tests/fixtures/private}
 [ -e "$HROOT/tests/fixtures/private" ] || ln -s "$PRIV" "$HROOT/tests/fixtures/private"
@@ -29,17 +35,34 @@ for i in {1..40}; do curl -s -o /dev/null "http://127.0.0.1:$P/index.html" && br
 echo "=== START $(date -u +%H:%M:%SZ) · harness $H (clean) · app $A (clean, $AD) on :$P · $MODE · load $(sysctl -n vm.loadavg)"
 export PLAYWRIGHT_BROWSERS_PATH=$(nix build --no-link --print-out-paths nixpkgs#playwright-driver.browsers)
 EXPR='let p = (builtins.getFlake "nixpkgs").legacyPackages.${builtins.currentSystem}; in p.python3.withPackages (ps: [ps.playwright])'
-export E2E_REHEARSAL=1 E2E_BASE=http://127.0.0.1:$P E2E_HASH=$A E2E_UI_GATE=1 E2E_SESSION_NAME=${E2E_SESSION_NAME:-Living room}
+export E2E_REHEARSAL=1 E2E_BASE=http://127.0.0.1:$P E2E_HASH=$A${E2E_TOPOLOGY:+-$(basename "${E2E_TOPOLOGY%.json}")} E2E_UI_GATE=1 E2E_SESSION_NAME=${E2E_SESSION_NAME:-Living room}
 cd "$HROOT"
+ROOMS=(${=E2E_ROOM:-default})
 if [ "$MODE" = loopback ]; then
-  export E2E_AUDIO=loopback E2E_ROOM=${E2E_ROOM:-living-room-noisy}
+  # her whole session (ladder, P1–P3, design, export) in EVERY room: a quiet room early-stops the ladder, a noisy one doesn't
+  # (worker-live 2026-12-25: "first channel early-stops → next channel's ramp doesn't rise" hid in the noisy room only)
+  export E2E_AUDIO=loopback
+  ROOMS=(${=E2E_ROOM:-living-room-noisy default})
+  FILES=(tests/e2e/rehearsal_page.py tests/e2e/rehearsal_page_s2.py)
+elif [ "$MODE" = layout ]; then          # the SLM layout sweep: every view at 1440×780, 1366×768, 1280×720, 1440×900
+  FILES=(tests/e2e/slm_layout.py)
+elif [ "$MODE" = realtime ]; then        # S1 (ladder + one position) in the sim at simspeed=1: wall-clock timers see real time
+  export E2E_SIMSPEED=1 E2E_HASH=$A-realtime
   FILES=(tests/e2e/rehearsal_page.py)
 else
   FILES=(tests/e2e/rehearsal_page.py tests/e2e/rehearsal_page_s2.py)
 fi
+# E2E_PART=s1|s2: run only that file (so each part fits one foreground call of ≤ 10 min and is reported the moment it ends)
+case "${E2E_PART:-}" in
+  s1) FILES=(tests/e2e/rehearsal_page.py) ;;
+  s2) FILES=(tests/e2e/rehearsal_page_s2.py) ;;
+esac
 rc=0
-for f in $FILES; do
-  echo "=== $f"; nix shell --impure --expr "$EXPR" --command python3 -I -B "$f" || rc=1
+for room in $ROOMS; do
+  if [ "$MODE" = loopback ]; then export E2E_ROOM=$room E2E_HASH=$A-loopback-$room; echo "=== room $room"; fi
+  for f in $FILES; do
+    echo "=== $f"; nix shell --impure --expr "$EXPR" --command python3 -I -B "$f" || rc=1
+  done
 done
 echo "=== still clean: harness $([ -z "$(dirty "$HROOT")" ] && echo yes || echo NO) · app $([ -z "$(dirty "$AD")" ] && echo yes || echo NO)"
 echo "=== END $(date -u +%H:%M:%SZ) · harness $H · app $A · rc $rc · load $(sysctl -n vm.loadavg)"

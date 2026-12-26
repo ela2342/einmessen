@@ -100,11 +100,3 @@ export function bandPresence(y, a, refAt, fs, bands, { maxLagS = PRESENCE_MAX_LA
   }
   return out;
 }
-
-/** The ladder's identity metric D = C(40–120 Hz) − C(1–4 kHz) on coherent levels (absent band → ±∞ side). */
-export function identityDb(pres) {
-  const lo = pres.low, hi = pres.high;
-  const l = lo?.present ? lo.levelDbfs : -Infinity, h = hi?.present ? hi.levelDbfs : -Infinity;
-  if (l === -Infinity && h === -Infinity) return null;
-  return l - h;
-}

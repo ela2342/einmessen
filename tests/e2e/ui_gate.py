@@ -9,7 +9,7 @@ disabled by state). `reveal` (optional) runs first to open a menu/section the co
 """
 import json, os
 
-SIZES = [(1440, 900), (1024, 768)]
+SIZES = [(1440, 780), (1366, 768), (1440, 900)]   # screenshots: her real viewport first (L-P20)
 
 
 def screens_dir():
@@ -89,11 +89,67 @@ def check_raw_codes(page, view, check):
     return [] if ok else [f"{view}: raw codes {[h['code'] for h in r['hits']]}"]
 
 
-def check_controls(page, view, specs, check):
-    """→ list of problems; also reports each through `check` (PASS/FAIL lines)."""
+# the control checks run at every one of these viewports (team lead, 2026-12-25: the A/C/Z switch was missing below ~900 px
+# height, the compact dock; a 1440×900 MacBook with Chrome's toolbars is ≈ 1440×780)
+GATE_SIZES = [(1440, 900), (1440, 780), (1366, 768)]   # 1440×780: the owner's real viewport (team lead)
+
+
+NO_REW_JS = r"""() => { const vis = (e) => { const r = e.getBoundingClientRect(); const cs = getComputedStyle(e);
+    return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none'; };
+  const hits = [];
+  for (const e of document.querySelectorAll('button, a, [role=button], [role=menuitem], label, summary'))
+    if (vis(e) && /\bREW\b/.test(e.innerText || e.getAttribute('aria-label') || '')) hits.push((e.innerText || e.getAttribute('aria-label')).trim().slice(0, 60));
+  const text = document.body.innerText;
+  if (/Verify against REW/i.test(text)) hits.push('text: Verify against REW');
+  return hits; }"""
+
+
+def check_no_rew(page, view, check):
+    """BUG-113 (owner): REW is gone from the UI — no REW button/link/menu entry and no "Verify against REW" text anywhere."""
+    try:
+        hits = page.evaluate(NO_REW_JS)
+    except Exception as e:
+        check(f"UI gate {view}: no REW control or text (BUG-113)", False, f"{type(e).__name__}: {str(e)[:120]}"); return [f"{view}: REW scan error"]
+    check(f"UI gate {view}: no REW control or text (BUG-113)", not hits, " | ".join(hits[:5]))
+    return [] if not hits else [f"{view}: REW {hits[:3]}"]
+
+
+TIMED_VALIDITY_JS = r"""() => { const t = document.body.innerText.replace(/\s+/g, ' ');
+  const re = /\b(valid|expires?|stale)\b[^.·|]{0,24}?\b\d+\s*(s|sec|seconds?|min|minutes?|h|hours?)\b/gi;
+  return [...t.matchAll(re)].map((m) => t.slice(Math.max(0, m.index - 30), m.index + m[0].length + 10)).slice(0, 5); }"""
+
+
+def check_no_timed_ladder(page, view, check):
+    """Owner 2026-12-25: no time limits (the ladder's 30-min staleness, the 10-min lapses are deleted) — so no visible text may
+    give a ladder or an attestation a time-based validity ("valid 30 min", "expires in 10 min", "stale after …")."""
+    try:
+        hits = page.evaluate(TIMED_VALIDITY_JS)
+    except Exception as e:
+        check(f"UI gate {view}: no time-based validity text", False, f"{type(e).__name__}: {str(e)[:120]}"); return [f"{view}: validity scan error"]
+    check(f"UI gate {view}: no time-based validity text (no timers, owner)", not hits, " | ".join(hits))
+    return [] if not hits else [f"{view}: timed validity {hits[:2]}"]
+
+
+def check_controls(page, view, specs, check, sizes=None):
+    """Run `specs` at each viewport in `sizes` (default GATE_SIZES), then restore 1440×900. → problems (also via `check`)."""
+    probs = []
+    for w, h in (sizes or GATE_SIZES):
+        page.set_viewport_size({"width": w, "height": h}); page.wait_for_timeout(400)
+        probs += _check_controls_once(page, f"{view} @{w}x{h}", specs, check)
+    page.set_viewport_size({"width": 1440, "height": 900}); page.wait_for_timeout(200)
+    return probs
+
+
+def _check_controls_once(page, view, specs, check):
     probs = []
     for name, loc_fn, expect, *rest in specs:
         reveal = rest[0] if rest else None
+        if expect == "func":
+            try:
+                probs += loc_fn(page, view, check)
+            except Exception as e:
+                probs.append(f"{view}: {name} error {type(e).__name__}"); check(f"UI gate {view}: {name}", False, f"{type(e).__name__}: {str(e)[:120]}")
+            continue
         try:
             if reveal:
                 reveal(page)
@@ -120,7 +176,7 @@ def check_controls(page, view, specs, check):
                 probs.append(f"{view}: {name} {detail[:160]}")
         except Exception as e:
             probs.append(f"{view}: {name} error {type(e).__name__}"); check(f"UI gate {view}: {name}", False, f"{type(e).__name__}: {str(e)[:120]}")
-    return probs + check_raw_codes(page, view, check)
+    return probs + check_raw_codes(page, view, check) + check_no_rew(page, view, check) + check_no_timed_ladder(page, view, check)
 
 
 def shoot(page, label, view, restore=(1440, 900)):
@@ -177,8 +233,58 @@ def _group_btn(group, label):
 STOP = [("STOP", _tid("stop"), "enabled")]
 # owner 2026-12-25 / UX v1.139 / BUG-100: the weighting (A/C/Z) and time (Fast/Slow) switches are visible directly under the SPL
 # number, WITHOUT opening any menu. Until BUG-100 lands these checks FAIL — the expected failure (named so in the check text).
-SLM = [(f"SLM weighting {w} visible without a menu (expected FAIL until BUG-100)", _group_btn("Frequency weighting", w), "enabled") for w in ("A", "C", "Z")] + \
-      [(f"SLM time {t} visible without a menu (expected FAIL until BUG-100)", _group_btn("Time weighting", t), "enabled") for t in ("Fast", "Slow")]
+def _unit(page):
+    u = page.locator("[data-testid=spl-unit]:visible")
+    return u.first.inner_text().strip() if u.count() else ""
+
+
+def set_weighting(page, w):
+    """Set the dock SLM to weighting `w` the way a user can at this size: the A·C·Z switch (full dock), or the unit line
+    that cycles A → C → Z (the compact strip, BUG-100 ux-spec v1.139). → (ok, how, unit text)."""
+    sw = page.locator(f"[data-testid=spl-weighting-{w}]:visible")
+    if sw.count():
+        sw.first.click(); page.wait_for_timeout(300)
+        return f"({w})" in _unit(page), "switch", _unit(page)
+    u = page.locator("[data-testid=spl-unit]:visible")
+    if not u.count():
+        return False, "no control", ""
+    for _ in range(3):
+        if f"({w})" in _unit(page):
+            break
+        u.first.click(); page.wait_for_timeout(300)
+    return f"({w})" in _unit(page), "unit-line cycle", _unit(page)
+
+
+def _slm_weighting_check(page, view, check):
+    """The owner's ask: she can set Z. Click to Z, see dB(Z) (or dBFS(Z)), then back to A."""
+    ok, how, unit = set_weighting(page, "Z")
+    back, _, unit_a = set_weighting(page, "A")
+    check(f"UI gate {view}: SLM can be set to Z ({how}), the unit then reads (Z), and back to A", ok and back,
+          f"after Z: {unit!r} · after A: {unit_a!r}")
+    return [] if ok and back else [f"{view}: SLM weighting Z not settable ({how}: {unit!r})"]
+
+
+# The weighting switch is checked by FUNCTION (click → the unit changes), not by the presence of one particular widget: the
+# compact strip cycles A → C → Z on the unit line by design. Slow/Fast: the switch where the dock has one (full size).
+def _slm_time_check(page, view, check):
+    """Slow/Fast: a visible switch at every size, and it works (unit line then says Fast, then Slow again). Team lead,
+    BUG-111: the owner's complaint is "the button is not visible"; a missing control in the compact strip is a FAIL."""
+    f = page.locator("[data-testid=spl-time-F]:visible")
+    if not f.count():
+        check(f"UI gate {view}: SLM Slow/Fast switch visible and works (BUG-111)", False, f"no Slow/Fast control at this size — unit {_unit(page)!r}")
+        return [f"{view}: no Slow/Fast switch"]
+    f.first.click(); page.wait_for_timeout(300); fast = "Fast" in _unit(page)
+    page.locator("[data-testid=spl-time-S]:visible").first.click(); page.wait_for_timeout(300); slow = "Slow" in _unit(page)
+    check(f"UI gate {view}: SLM Slow/Fast switch works (unit shows Fast, then Slow)", fast and slow, _unit(page))
+    return [] if fast and slow else [f"{view}: Slow/Fast switch"]
+
+
+# BUG-111 (team lead): VISIBLE, labelled A·C·Z and Slow·Fast switches at every size (presence + hit test + trial click), and
+# the functional checks: Z can be set (switch, or the strip's cycle) and the unit reads (Z); Slow/Fast switches the unit.
+SLM = [(f"SLM weighting {w} switch visible (BUG-111)", _tid(f"spl-weighting-{w}"), "enabled") for w in ("A", "C", "Z")] + \
+      [(f"SLM time {l} switch visible (BUG-111)", _tid(f"spl-time-{t}"), "enabled") for t, l in (("F", "Fast"), ("S", "Slow"))] + \
+      [("SLM weighting → Z", _slm_weighting_check, "func"), ("SLM Slow/Fast", _slm_time_check, "func")]
+
 def open_setup_section(page, sid):
     """Unfold Setup section `sid` (devices, channels, mic, safety, noise) the way a user does: one click on its header."""
     t = page.locator(f"[data-testid=setup-{sid}] .setup-toggle")

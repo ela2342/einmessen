@@ -188,8 +188,7 @@ export class SimRoom {
 }
 
 /** Named rooms for `?audio=sim&room=<name>` and tests. Gains keep the mic well below clipping at −35 dBFS. */
-// E-70c EC-1 (identity on coherent band levels): output 2 is the SUB in every built-in room, so it plays like one (2nd-order
-// low-passes at 120 Hz → 1–4 kHz ≥ 10 dB below 40–120 Hz). A full-range channel planned as 'sub' is 'unexpected-speaker'.
+// output 2 is the SUB in every built-in room, so it plays like one (2nd-order low-passes at 120 Hz)
 const SUB = Object.freeze([{ type: 'lp', fHz: 120 }, { type: 'lp', fHz: 120 }]);
 export const ROOMS = {
   ideal: { noise: { rmsDbfs: -100, color: 'white', seed: 1 }, channels: { 0: { delayMs: 10 }, 1: { delayMs: 12.5, gain: 0.8 }, 2: { delayMs: 13.37, gain: 1.5, filters: SUB } } },   // −100 dBFS: passes the WD-2 ambient floor

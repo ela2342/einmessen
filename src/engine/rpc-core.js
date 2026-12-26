@@ -5,6 +5,7 @@ import { analyse, AnalysisError } from './analysis.js';
 import { toMeasurement } from './result.js';
 import { CaptureAssembler } from './io/capture-assembler.js';
 import { InterimAnalyser } from './interim.js';
+import { runLadderDsp, warmLadderDsp, ladderPinkUnits } from './ladder-dsp.js';
 
 /** Collect the ArrayBuffers of all typed arrays in a value (for postMessage transfer lists), deduplicated. */
 export function transferablesOf(value, out = new Set()) {
@@ -32,6 +33,12 @@ export function createEngineCore() {
   const captures = new Map();     // id → { asm, port, resolve, reject }
 
   const ops = {
+    /** BUG-095: a batch of the ladder's DSP tasks (ladder-dsp.js runLadderDsp) off the main thread. */
+    ladderDsp(_id, args) { return runLadderDsp(args); },
+    /** BUG-095: build the ladder's FFT plans before its first check (here, in the thread that runs them). */
+    warm(_id, { fs }) { return warmLadderDsp(fs); },
+    /** BUG-095: the ladder's periodic pink units (pure, deterministic), so the main thread doesn't build them during a ramp. */
+    pinkUnits(_id, { params }) { return ladderPinkUnits(params); },
     /** args: { recording: Float32Array, plan, meta } → Measurement without ids (status 'ok' | 'invalid'). */
     async analyse(id, { recording, plan, meta = {}, testHooks }, progress) {
       const signal = { aborted: false };
@@ -48,9 +55,9 @@ export function createEngineCore() {
      * args: { startFrame, nFrames, port, interimPlan?, excise? } — assembles worklet chunks from `port` ({ frame, data }) until complete.
      * Rejects with code 'capture-gap' on any gap/overlap (E-17), 'capture-late' if its start had passed (D1). Resolves { samples, frameGaps, peakDbfs }.
      */
-    capture(id, { startFrame, nFrames, port, interimPlan, excise = null }, progress) {
+    capture(id, { startFrame, nFrames, port, interimPlan, excise = null, tolerateRerun = false }, progress) {
       return new Promise((resolve, reject) => {
-        const asm = new CaptureAssembler(startFrame, nFrames, { excise });   // E-70: the measurement preamble is cut out
+        const asm = new CaptureAssembler(startFrame, nFrames, { excise, tolerateRerun });   // E-70: the measurement preamble is cut out; BUG-115: ladder windows only
         // D-040: interim pass on the frames captured so far (read-only; chunks queue on the port meanwhile)
         const interim = interimPlan ? new InterimAnalyser(interimPlan) : null;
         const finish = (fn, v) => { port.onmessage = null; try { port.close?.(); } catch { /* ignore */ } captures.delete(id); fn(v); };
@@ -70,7 +77,7 @@ export function createEngineCore() {
               : Object.assign(new Error(`capture gap at frame ${data.frame} (${data.reason ?? 'missing input'})`), { code: 'capture-gap' }));
             if (asm.done) {
               const r = asm.result();
-              finish(resolve, { ...r, peakDbfs: 20 * Math.log10(Math.max(asm.peak, 1e-12)) });
+              finish(resolve, { ...r, peakDbfs: 20 * Math.log10(Math.max(asm.peak, 1e-12)), rerunFrames: asm.rerunFrames });
             }
           } catch (e) { finish(reject, e); }
         };

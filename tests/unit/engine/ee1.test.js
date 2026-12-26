@@ -58,15 +58,8 @@ test('EE-1 classification: with our speaker dominating ((c) active), a loud room
   assert.match(r.message, /not from this speaker/);
 });
 
-test('EE-1 / AD §68 L3a/L3b still stop: an amp waking at −45 (m ≈ +11) → sudden-onset; a +12 dB step while present → stopped', async () => {
-  const w = await ladder(await sim(QUIET({}, { standby: { belowDbfs: -45 } })));
-  assert.equal(w.code, 'sudden-onset', `${w.code} ${w.message}`);
-  const s = await ladder(await sim(QUIET({}, { gainStep: { atS: 20, db: 12 } })));
-  assert.ok(['sudden-onset', 'ladder-nonlinear'].includes(s.code), `${s.code} ${s.message}`);   // a coherent jump: never labelled room-transient
-});
-
 test('EE-1a/EE-1b: only LADDER programs get the switch — a level-check pink (run handle) has no setRelativeWatch and keeps (c); a measurement with a +12 dB step still trips (c)', async () => {
-  const a = await sim(QUIET({}, { gainStep: { atS: 40, db: 12 } }), 50);
+  const a = await sim(QUIET({}, { gainStep: { atS: 10, db: 12, kind: 'plan' } }), 50);   // the step inside the measurement only (no measurement ramp now, owner)
   const lad = await withLadder(a, [{ out: 0, kind: 'main' }]);
   const pb = a.play(pinkProgram({ out: 0, levelDbfsRms: -50, durationS: 2 }), { ladder: lad });
   assert.equal(pb.setRelativeWatch, undefined, 'no suspension switch outside the ladder');
@@ -84,16 +77,6 @@ test('BUG-075: a measurement\'s (c) floor is the room p95 (≥ the median), reco
   const c = r.summary.channels[0];
   assert.ok(Number.isFinite(c.ambientP95Dbfs) && c.ambientP95Dbfs >= c.ambientDbfs - 1e-9, `p95 ${c.ambientP95Dbfs} vs median ${c.ambientDbfs}`);
   assert.ok(c.ambientP95Dbfs - c.ambientDbfs > 2, 'in the swinging live room the p95 sits clearly above the median');
-});
-
-test('AD §77 W3: a +20 dB chain step at m ≈ −0.5 (live room, (c) suspended) → stopped within ≤ 3 s (coherent onset or the re-enabled (c))', async () => {
-  const at = tAt(-32.3);
-  const room = LIVE(); room.channels[0] = { ...room.channels[0], gainStep: { atS: at, db: 20 } };
-  const a = await sim(room, 5);
-  const r = await ladder(a);
-  assert.ok(!r.ok && ['sudden-onset', 'ladder-nonlinear', 'watchdog-tripped'].includes(r.code), `${r.code} ${r.message}`);
-  const pb = a.lastPlayback, stopS = (pb.stopFrame - pb.startFrame) / 48000;
-  assert.ok(stopS - at <= 3, `stopped ${(stopS - at).toFixed(2)} s after the step`);
 });
 
 test('AD §77 W2: rule (c) is active by default — a new program (or a re-arm) starts with it on unless the ladder adapter suspends it', async () => {

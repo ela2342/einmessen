@@ -18,6 +18,13 @@ URL = f"{BASE}/index.html?audio=sim&simspeed=50"
 results = []
 
 
+def open_highest_level(page):
+    """441df92: the trims live in the closed "Highest level" <details> of Setup §4; open it as a user would."""
+    hl = page.locator("details.highest-level")
+    if hl.count() and hl.first.get_attribute("open") is None:
+        hl.first.locator("summary").first.click(); page.wait_for_timeout(300)
+
+
 def check(name, ok, detail=""):
     results.append((name, bool(ok), detail))
     print(f"{'PASS' if ok else 'FAIL'}  {name}{('  — ' + detail) if detail else ''}", flush=True)
@@ -132,6 +139,7 @@ def main():
               f"{rows} {lerr.inner_text()[:160] if lerr.count() else ''} code={lerr.get_attribute('data-tip-value') if lerr.count() else ''}")
         check("ladder: status ok", attr(page, "ladder-status", "data-state") == "ok")
         # stale after a trim change, ok again after resetting it? (a trim change must invalidate the ladder)
+        open_highest_level(page)
         trim = tid(page, "trim-1")
         trim.fill("-3"); trim.press("Tab")
         page.wait_for_timeout(300)
@@ -146,6 +154,7 @@ def main():
         check("ladder: Measure start disabled while the ladder is stale", (st.get_attribute("aria-disabled") == "true" or st.is_disabled()) and "ladder" in (st.get_attribute("data-tip-reason") or "").lower(),
               st.get_attribute("data-tip-reason") or "")
         page.evaluate("location.hash = '#/setup'")
+        open_highest_level(page)
         trim = tid(page, "trim-1"); trim.fill("0"); trim.press("Tab"); page.wait_for_timeout(300)
         if attr(page, "ladder-status", "data-state") != "ok":
             assert_sim(page)

@@ -24,12 +24,15 @@ let eng = null;
 try { eng = await import('../../../src/engine/index.js'); } catch { /* not there */ }
 const skip = !(eng && eng.createAdapter && eng.pinkProgram) && 'engine index.js not available';
 
-test('policy reasons mirror the strict policy', { skip }, () => {
+test('policy reasons mirror the strict policy; no device-name rule (D-068, BUG-112)', { skip }, () => {
   const P = eng.STRICT_POLICY;
   assert.equal(policyReason(P, { outs: [0], levelsDbfs: { 0: -45 } }), null);
-  assert.match(policyReason(P, { outs: [3], levelsDbfs: { 3: -45 } }), /channel 4 is not allowed/);
+  assert.equal(policyReason(P, { outs: [3], levelsDbfs: { 3: -45 } }), null, 'every output inside the policy channels');
+  const n = P.channels.length;
+  assert.match(policyReason(P, { outs: [n], levelsDbfs: { [n]: -45 } }), new RegExp(`channel ${n + 1} is not allowed .*\\(channels 1–${n} only\\)`));
   assert.match(policyReason(P, { outs: [0], levelsDbfs: { 0: P.capDbfsRms + 5 } }), new RegExp(`above the cap ${P.capDbfsRms}`));
-  assert.match(policyReason(P, { outs: [0], levelsDbfs: {}, outputLabel: 'USBStreamer', outputLabelAllowed: eng.outputLabelAllowed }), /not allowed/);
+  assert.equal(policyReason(P, { outs: [0], levelsDbfs: {}, outputLabel: 'Any interface' }), null, 'a device name never refuses');
+  assert.equal(eng.outputLabelAllowed, undefined);
 });
 
 test('sim: open → arm → level check through the engine governor → STOP', { skip }, async () => {

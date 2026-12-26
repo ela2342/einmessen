@@ -47,7 +47,7 @@ function predict(inputs, bump = null) {
   return p;
 }
 
-const CTX = { outputLabel: 'BlackHole 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: 48000 };
+const CTX = { outputLabel: 'Example Interface 16ch', deviceKey: 'k', maxOutChannels: 16, sampleRate: 48000 };
 const vplan = (chs, policy) => buildPlan({ kind: 'verify', channels: chs }, policy ? { policy } : {});
 const vchans = [{ out: 0, kind: 'main', inputId: 'in-L' }, { out: 1, kind: 'main', inputId: 'in-R' }];
 
@@ -56,7 +56,7 @@ test('codes (QE #5)', () => { for (const c of ['feed-map-invalid', 'feed-map-mis
 test('setFeedMap: validated (ids, policy outs, no output twice), deep-copied + frozen; verify plan bound to it', () => {
   const g = withId(new SafetyGovernor()); g.arm('k', { topology: stereo() });
   assert.throws(() => g.check(programFromPlan(vplan(vchans)), CTX), (e) => e.code === 'feed-map-mismatch', 'no feed map');
-  for (const bad of [null, [], { 'in-L': 5 }, { 'in-L': 0, 'in-R': 0 }, { 'in-L': '0' }, { '': 1 }, new Proxy({}, {})])
+  for (const bad of [null, [], { 'in-L': 40 }, { 'in-L': 0, 'in-R': 0 }, { 'in-L': '0' }, { '': 1 }, new Proxy({}, {})])
     assert.throws(() => g.setFeedMap(bad), (e) => e.code === 'feed-map-invalid', JSON.stringify(bad));
   const src = { 'in-L': 0, 'in-R': 1 };
   g.disarm(); const fm = g.setFeedMap(src); g.arm('k');
@@ -195,8 +195,8 @@ test('BUG-036: verifyGate is behavioural for every policy × program kind; the W
   assert.match(ext, /liveTfProgram\(/, 'extend builds only live-TF continuations');
   assert.equal((src.match(/scheduleChunk\(/g) ?? []).length, 3, 'scheduleChunk: definition + play + extend only');
   const lad = readFileSync(new URL('../../../src/engine/ladder.js', import.meta.url), 'utf8');
-  assert.match(lad, /adapter\.play\(prog, \{ ladder: stepHandle \}\)/, 'ladder ramp steps go through adapter.play');
-  assert.match(lad, /adapter\.play\(prog, \{ startFrame: [^}]*, ladder: stepHandle \}\)/, 'ladder plausibility steps go through adapter.play');
+  // BUG-124: both ladder play paths (ramp steps and plausibility steps) pass an explicit startFrame
+  assert.equal((lad.match(/adapter\.play\(prog, \{ startFrame: [^}]*, ladder: stepHandle \}\)/g) ?? []).length, 2, 'ladder ramp and plausibility steps go through adapter.play');
   assert.equal((lad.match(/adapter\.play\(/g) ?? []).length, 2, 'no other play path in the ladder');
 });
 

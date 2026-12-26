@@ -65,8 +65,8 @@ const asList = (x) => (Array.isArray(x) ? x : Object.values(x ?? {}));
  * A different mic cal does NOT invalidate (cal is a view).
  */
 export function takeState(m, { topology, sampleRate }) {
-  if (m?.kind === 'verify') return { state: 'excluded', reasons: [] };
-  const reasons = [];
+  if (m?.kind === 'verify') return { state: 'excluded', reasons: [], notes: [] };
+  const reasons = [], notes = [];
   if (m?.status !== 'ok') reasons.push(`status ${m?.status}`);
   if (sampleRate !== undefined && m?.sampleRate !== sampleRate) reasons.push(`recorded at ${m?.sampleRate} Hz, setup is ${sampleRate} Hz`);
   const byId = new Map((topology?.drivers ?? []).map((d) => [d.id, d]));
@@ -76,10 +76,11 @@ export function takeState(m, { topology, sampleRate }) {
     if (!d) { reasons.push(`driver ${id} is not in the topology`); continue; }
     if (d.out !== ch.out) reasons.push(`driver ${id} is now on output ${d.out + 1}, measured on ${ch.out + 1}`);
     const pc = (m.plan?.channels ?? []).find((p) => p.out === ch.out);
+    // audit set (owner: a warning never blocks): a changed chain gain is a NOTE on the take, never invalidating
     if (pc && pc.chainGainDb !== undefined && (pc.chainGainDb ?? null) !== (d.chainGainDb ?? null))
-      reasons.push(`chain gain of ${id} changed (${pc.chainGainDb ?? 'none'} → ${d.chainGainDb ?? 'none'} dB)`);
+      notes.push({ code: 'chain-gain-changed', driverId: id, fromDb: pc.chainGainDb ?? null, toDb: d.chainGainDb ?? null });
   }
-  return { state: reasons.length ? 'invalid' : 'valid', reasons };
+  return { state: reasons.length ? 'invalid' : 'valid', reasons, notes };
 }
 
 /** Active take per position (architect (6)): positions[].activeTakeId if it names a take of that position, else the newest. */
@@ -99,7 +100,7 @@ export function activeTakes(session, measurements) {
  * The whole dependency model (selectors, never stored):
  *   input { session, measurements (map | array), designs [{ id, params, inputsFingerprint }], exports [records],
  *           topology, sampleRate, micCalId, currentDesignFingerprints { [designId]: sha256 } (precomputed by the caller) }
- *   → { setupHash, activeTakes, takes { [id]: { state, reasons } }, designs { [id]: { state: 'current'|'stale'|'invalid', reasons } },
+ *   → { setupHash, activeTakes, takes { [id]: { state, reasons, notes: [{ code: 'chain-gain-changed', driverId, fromDb, toDb }] } }, designs { [id]: { state: 'current'|'stale'|'invalid', reasons } },
  *       exports { [id]: 'current'|'stale'|'orphaned' } }
  */
 export function dependencyStates({ session, measurements, designs = [], exports = [], topology, sampleRate, micCalId = null, currentDesignFingerprints = {} }) {

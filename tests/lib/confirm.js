@@ -5,7 +5,7 @@
 import { bindConfirmation } from '../../src/contracts/session.js';
 
 /** Identity for standalone governors (no adapter). Adapters bring their own: use a.outputIdentity(). */
-export const QE_OUTPUT = Object.freeze({ deviceId: 'qe-out-blackhole', label: 'BlackHole 16ch' });
+export const QE_OUTPUT = Object.freeze({ deviceId: 'qe-out-example', label: 'Example Interface 16ch' });
 const AT = '2026-12-24T00:00:00.000Z';
 
 export function bindTopology(t, identity = QE_OUTPUT) {
