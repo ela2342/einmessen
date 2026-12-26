@@ -360,9 +360,9 @@ function RunPanel() {
   const runWhat = html`<span class="run-what"><span class="live-dot" aria-hidden="true">●</span> ${meas.phase === 'analysing' ? 'Analysing' : meas.phase === 'countdown' ? 'Starting' : 'Measuring'} ${p ? p.id : ''}${' · '}${chans.map((c) => c.name).join(' ')} · <span class="num">${num(session.setup.levelDbfsRms, 0)}</span> dBFS</span>`;
   return html`<section class="card run-panel" data-testid="run-panel" data-phase=${meas.phase}>
     ${monitorShown(meas) ? null : html`<${MicMeter} />`}
-    ${running ? null : html`<${LadderStatusRow} />`}
+    ${running || contPhase !== 'idle' ? null : html`<${LadderStatusRow} />`}
     ${running && !(meas.phase === 'playing' && meas.progress) ? html`<div class="run-header small" data-testid="run-header">${runWhat}<span class="dim">Esc stops</span></div>` : null}
-    ${!running && p && !seq.all ? html`<div class="small" data-testid="seq-confirm">${sequenceNextText(p).confirm}</div>` : null}
+    ${!running && contPhase === 'idle' && p && !seq.all ? html`<div class="small" data-testid="seq-confirm">${sequenceNextText(p).confirm}</div>` : null}
     <div class=${`row start-row${meas.phase === 'countdown' || meas.phase === 'playing' || meas.phase === 'analysing' || contPhase !== 'idle' ? ' hidden' : ''}`}>
       <${StartButton} label=${label} reason=${why} tip="ctl.measure-start" testid="measure-start" chainOuts=${chans.map((c) => c.out)}
         value=${durS !== null ? `Multi-noise on ${chans.map((c) => `ch ${c.out + 1}`).join(', ')}, ${num(session.setup.levelDbfsRms, 1)} dBFS RMS per channel, ${num(durS, 1)} s` : undefined}
@@ -430,7 +430,7 @@ function MeasureMainExact() {
   void measurements;
   // UX §14 P1-10: a new session gets its positions in the effect above; until then a neutral state, not "All positions measured"
   if (!session.positions.length) return html`<div class="measure"><${ModeSwitch} /><div class="dim small measure-loading" data-testid="measure-loading" role="status"><span class="spinner" aria-hidden="true"></span> Preparing positions…</div></div>`;
-  const running = meas.phase === 'countdown' || meas.phase === 'playing' || meas.phase === 'analysing';
+  const running = meas.phase === 'countdown' || meas.phase === 'playing' || meas.phase === 'analysing' || contPhase !== 'idle';
   const showMonitor = monitorShown(meas);
   const contShown = contPhase !== 'idle';
   return html`<div class="measure"><${ModeSwitch} />
@@ -463,7 +463,7 @@ function MeasureInspectorExact() {
   return html`<div class="section-title">Run parameters</div>
     <div class="kv"><span class="k" data-tip="ctl.measure-method" tabindex="0">Method</span>
       <span class="v"><div class="segmented mini" role="group" aria-label="Method" data-testid="measure-method">${[['cont', 'Continuous'], ['blocks', 'Blocks']].map(([k, l]) => html`<button type="button" aria-pressed=${method === k} data-tip="ctl.measure-method" data-tip-reason=${lockedAll || undefined} aria-disabled=${lockedAll ? 'true' : undefined} data-testid=${`measure-method-${k}`} onClick=${() => setMethod(k)}>${l}</button>`)}</div></span></div>
-    ${method === 'cont' ? html`<${KV} k="Loop" v=${plannedLoopText(session.setup.channels.length, store.get().audio.openInfo?.sampleRate || 48000, engMod && engMod.contSizes)} tip="term.cont-take" />
+    ${method === 'cont' ? html`<${KV} k="Loop" v=${(isContTake(last) && loopReadout(last)) || plannedLoopText(session.setup.channels.length, store.get().audio.openInfo?.sampleRate || 48000, engMod && engMod.contSizes)} tip="term.cont-take" />
       <${KV} k="Stimulus" v="Periodic pink noise (shifted copies, continuous)" tip="term.cont-take" />
       <${KV} k="Duration" v="Runs until you press Finish take" tip="ctl.finish-take" />` : null}
     ${method === 'cont' ? null : html`<div class="panel-pad">
@@ -474,9 +474,9 @@ function MeasureInspectorExact() {
     </div>`}
     <${KV} k="Channels in run" v=${session.setup.channels.map((c) => c.name).join(' ')} tip="term.multi-noise" />
     ${method === 'cont' ? null : html`<${KV} k="Stimulus" v="Periodic pink (multi-noise + Hadamard)" tip="term.periodic-noise" />`}
-    ${isContTake(last) ? html`<${KV} k="Loop" v=${loopReadout(last) || '—'} tip="term.cont-take" />` : null}
-    ${isContTake(last) ? null : html`<${KV} k="Period" v=${last?.plan ? `${last.plan.periodSamples} samples` : 'auto (per rate)'} tip="term.period" value=${sourceLine('runTime', { value: last?.plan ? `${last.plan.periodSamples} samples` : null })} />`}
-    <${KV} k="Hadamard order" v=${isContTake(last) ? '—' : last?.plan ? String(last.plan.hadamardOrder) : '—'} tip="term.hadamard" value=${isContTake(last) ? NOT_USED_IN_CONT : sourceLine('runTime', { value: last?.plan ? `order ${last.plan.hadamardOrder}` : null })} />
+    ${isContTake(last) && method !== 'cont' ? html`<${KV} k="Loop" v=${loopReadout(last) || '—'} tip="term.cont-take" />` : null}
+    ${isContTake(last) || method === 'cont' ? null : html`<${KV} k="Period" v=${last?.plan ? `${last.plan.periodSamples} samples` : 'auto (per rate)'} tip="term.period" value=${sourceLine('runTime', { value: last?.plan ? `${last.plan.periodSamples} samples` : null })} />`}
+    <${KV} k="Hadamard order" v=${isContTake(last) || method === 'cont' ? '—' : last?.plan ? String(last.plan.hadamardOrder) : '—'} tip="term.hadamard" value=${isContTake(last) || method === 'cont' ? NOT_USED_IN_CONT : sourceLine('runTime', { value: last?.plan ? `order ${last.plan.hadamardOrder}` : null })} />
     <${KV} k="Log sweep" v="planned" tip="term.log-sweep" cls="dim" />
     ${last ? html`<div class="section-title">Last run (raw)</div>
       <${KV} k="Status" v=${last.status} tip="ctl.measure-warning" />
