@@ -52,7 +52,7 @@ export function measurementPlanOfCont(plan, { roles = {}, timingRefOut = null, t
 // 1024, every output's slots). The track needs only the combined response's lag: a 4× coarser hop, no slots
 export const CONT_TAKE_TRACK_HOP = 4096;
 function track(y, plan, P0, chunk = 1 << 15) {
-  const est = new ContEstimator({ plan, startFrame: P0, averaging: 'inf', hop: Math.max(plan.hop, CONT_TAKE_TRACK_HOP), lagOnly: true });
+  const est = new ContEstimator({ plan, startFrame: P0, averaging: 'inf', hop: Math.max(plan.hop, CONT_TAKE_TRACK_HOP), lagOnly: true, storedTake: true });
   for (let o = 0; o < y.length; o += chunk) est.push(o, Float32Array.from(y.subarray(o, Math.min(y.length, o + chunk))));
   return est;
 }
