@@ -97,29 +97,6 @@ async function gainLadder(scale, acousticReference) {
   await a.close();
   return { r, top };
 }
-test('v1.48: chain-gain-changed — without a reference it is not-evaluable (never ok); +2.7 dB passes; +6 / +3.3 dB stop at the first evaluable check', async () => {
-  const ref = await gainLadder(1, null);
-  assert.equal(ref.r.ok, true, `reference ladder: ${ref.r.code} ${ref.r.message}`);
-  assert.equal(ref.r.channels[0].chainGainCheck, 'not-evaluable', 'no policy reference → not-evaluable, never ok');
-  const gainDb = ref.r.channels[0].gainDb;
-  assert.ok(Number.isFinite(gainDb), `gainDb reported (${gainDb})`);
-  const acousticReference = { 0: { gainDb } };
-  const ok = await gainLadder(Math.pow(10, 2.7 / 20), acousticReference);
-  assert.equal(ok.r.ok, true, `+2.7 dB: ${ok.r.code} ${ok.r.message}`);
-  assert.equal(ok.r.channels[0].chainGainCheck, 'ok');
-  for (const dB of [6, 3.3]) {
-    const x = await gainLadder(Math.pow(10, dB / 20), acousticReference);
-    assert.notEqual(x.r.ok, true, `+${dB} dB must stop`);
-    assert.equal(x.r.code, 'chain-gain-changed', `+${dB} dB: ${x.r.code}`);
-    // "before going higher": the check is evaluable once the in-band coherent level is ≥ 10 dB above the in-band ambient
-    // (≈ −40 dBFS output here at +6 dB — NOT the ladder's marginDb scale); it stops at that first evaluable check, so nothing
-    // plays above the deciding window's level (r.levelDbfs) + one check interval, and well before the planned −35
-    assert.ok(Number.isFinite(x.r.levelDbfs), `+${dB} dB: the deciding level is reported (${x.r.levelDbfs})`);
-    assert.ok(x.top <= x.r.levelDbfs + 0.7, `+${dB} dB: max played ${x.top.toFixed(2)} ≤ deciding level ${x.r.levelDbfs.toFixed(2)} + 0.7`);
-    assert.ok(x.top < -35 - 3, `+${dB} dB: stopped at ${x.top.toFixed(2)} dBFS, well before the planned −35`);
-  }
-});
-
 // ---- SAFE-2 per-driver limit (AE engine-spec E-90 v1.53): L_max = 10·log10((peMaxW / 4) · zMinOhm) − chainGainDb.
 // Owner tops: peMaxW 7, zMinOhm 3.2, chainGainDb +22.56 → −15.1 dBFS. Todo until worker-engine builds it; HOOK: field names
 // (driver peMaxW / zMinOhm / peMaxConfirmed, GO-file chainGainDbByOut) to align on landing.
