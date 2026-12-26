@@ -1,7 +1,7 @@
 // ux-spec v1.200 §10.3.6: the continuous take's live view, pure parts (status line, settling, rows, panels, frame drop).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loopSeconds, contStatusText, settleText, contRows, contPanels, latestPerFrame, reverbText, isContTake, CONT_METHOD_NOTE, CONT_AVERAGING_CHOICES, CONT_DEFAULT_AVERAGING } from '../../../src/ui/state/cont.js';
+import { SHORT_TAKE_NOTE, loopSeconds, contStatusText, settleText, contRows, contPanels, latestPerFrame, reverbText, isContTake, CONT_METHOD_NOTE, CONT_AVERAGING_CHOICES, CONT_DEFAULT_AVERAGING } from '../../../src/ui/state/cont.js';
 
 const f = Float32Array.from([100, 1000, 10000]);
 const out = (o, over = {}) => ({ out: o, magDb: Float32Array.from([-30, -31, -32]), latestDb: Float32Array.from([-29, -31, -33]), phaseDeg: Float32Array.from([0, 10, 20]),
@@ -20,10 +20,12 @@ test('right column: delay, polarity, collecting before 2 loops, SNR after, the r
   const names = (o) => ['Main L', 'Main R', 'Sub'][o];
   const c = contRows({ status: 'collecting', outputs: [out(0), out(2, { polarity: -1, delayMs: null, tailDb: null })] }, names);
   assert.deepEqual(c.map((r) => [r.name, r.delay, r.polarity, r.quality]), [['Main L', '3.46 ms', '+', 'collecting'], ['Sub', '—', '−', 'collecting']]);
-  assert.equal(c[0].reverb, "ⓘ The room's reverb reaches the next speaker's slot at about −42 dB."); assert.equal(c[1].reverb, null);
-  const r = contRows({ status: 'running', outputs: [out(1)] }, names, () => 27.6);
-  assert.equal(r[0].quality, 'SNR 28 dB');
+  assert.equal(c[0].reverb, "ⓘ The room's reverb from Main L reaches the next speaker's slot at about 42 dB below Main L's direct sound."); assert.equal(c[1].reverb, null);
+  const r = contRows({ status: 'running', outputs: [out(1, { q10Db: 27.6 })] }, names);
+  assert.equal(r[0].quality, 'Q10 28 dB', 'ux-spec v1.201: Q10, not a bare SNR');
+  assert.equal(contRows({ status: 'running', outputs: [out(1)] }, names)[0].quality, '—');
   assert.equal(reverbText(NaN), null);
+  assert.equal(SHORT_TAKE_NOTE, 'No quality figure: the take is shorter than 2 loops.');
 });
 
 test('panels: one magnitude plot (average faded by coherence, newest loop thin behind), phase on demand, one strip per output', () => {

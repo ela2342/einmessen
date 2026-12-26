@@ -33,10 +33,13 @@ export const averagingLabel = (a) => (a === 'inf' ? '∞' : `${a}`);
 /** The method note (result card and Analyze inspector, E-106), display only. */
 export const CONT_METHOD_NOTE = "How this was measured: all speakers played at once, each with its own shifted copy of one test signal. One speaker's distortion spreads as a faint floor into every speaker's result (about −40 dB for 1 % distortion). It repeats every loop, so the coherence doesn't show it.";
 
-/** The reverb line per output (tailDb, E-101), information only. */
-export function reverbText(tailDb) {
-  return Number.isFinite(tailDb) ? `ⓘ The room's reverb reaches the next speaker's slot at about ${num(tailDb, 0)} dB.` : null;
+/** The reverb line per output (tailDb, E-101; ux-spec v1.201), information only. tailDb is ≤ 0 (relative to the direct sound). */
+export function reverbText(tailDb, driver = 'this speaker') {
+  return Number.isFinite(tailDb) ? `ⓘ The room's reverb from ${driver} reaches the next speaker's slot at about ${num(Math.abs(tailDb), 0)} dB below ${driver}'s direct sound.` : null;
 }
+
+/** ux-spec v1.201: a take finished before 2 loops is kept without a quality figure. */
+export const SHORT_TAKE_NOTE = 'No quality figure: the take is shorter than 2 loops.';
 
 /** A take's method (architecture §3.3a): absent ⇒ 'hadamard'. */
 export const takeMethod = (m) => (m && m.plan && m.plan.method === 'cont' ? 'cont' : 'hadamard');
@@ -44,17 +47,17 @@ export const isContTake = (m) => takeMethod(m) === 'cont';
 
 /**
  * Right-column rows per output: { out, name, delay, polarity, quality, reverb }. outputs = feed.outputs; names(out) → name;
- * snrDb(o) (optional) → the loop-to-loop SNR once ≥ 2 loops ran; before that `collecting`.
+ * q10Db(o) (optional) → Q10 from the loop-to-loop variation (E-37a) once ≥ 2 loops ran; before that `collecting`.
  */
-export function contRows(feed, names, snrDb = () => null) {
+export function contRows(feed, names, q10Db = (o) => o.q10Db ?? null) {
   const collecting = !feed || feed.status !== 'running';
   return ((feed && feed.outputs) || []).map((o) => {
-    const q = collecting ? null : snrDb(o);
-    return { out: o.out, name: names(o.out),
+    const q = collecting ? null : q10Db(o), name = names(o.out);
+    return { out: o.out, name,
       delay: Number.isFinite(o.delayMs) ? `${num(o.delayMs, 2)} ms` : '—',
       polarity: o.polarity === 1 ? '+' : o.polarity === -1 ? '−' : '—',
-      quality: collecting ? 'collecting' : Number.isFinite(q) ? `SNR ${num(q, 0)} dB` : '—',
-      reverb: reverbText(o.tailDb) };
+      quality: collecting ? 'collecting' : Number.isFinite(q) ? `Q10 ${num(q, 0)} dB` : '—',
+      reverb: reverbText(o.tailDb, name) };
   });
 }
 
