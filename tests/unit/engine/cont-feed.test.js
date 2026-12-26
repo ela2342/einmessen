@@ -63,3 +63,16 @@ test('v1.141 E-103: the live worker\'s queue tells the core it is behind (more c
   while (tasks.length) tasks.shift()();
   assert.deepEqual(seen, [true, true, false]);
 });
+
+test('E-103 lead-in (worker-ui: first event 6–8 s after start): the first event comes once the first steady window is in — ≈ fade + arrival + T_tail + L', () => {
+  const plan = buildContPlan({ channels: [0, 1, 2].map((out) => ({ out, levelDbfsRms: -30 })) });
+  const frames = 3 * plan.L, lay = contLayouts(plan, frames), y = new Float64Array(frames);
+  [ir(480, 1), ir(600, 0.8), ir(700, 1.1)].forEach((h, i) => { const v = fftConvolve(Float64Array.from(renderLayout(lay.get(i))), h); for (let j = 0; j < frames; j++) y[j] += v[j]; });
+  const evs = [], core = new LiveCore({ fs, emit: (id, e) => evs.push(e) });
+  core.subscribe('c', { layer: 'cont', reference: { plan, startFrame: 0 }, averaging: 2 });
+  let firstAt = null;
+  for (let o = 0; o < frames && firstAt === null; o += 1024) { core.push(o, Float32Array.from(y.subarray(o, o + 1024))); if (evs.length) firstAt = (o + 1024) / fs; }
+  const expect = (Math.round(0.05 * fs) + 700 + (plan.delta - Math.round(plan.tPreS * fs)) + plan.L) / fs;
+  assert.ok(firstAt !== null && firstAt <= expect + 0.05, `first event after ${firstAt?.toFixed(2)} s (E-103: ≈ ${expect.toFixed(2)} s)`);
+  assert.ok(firstAt >= expect - 0.05, 'not before the first steady window');
+});

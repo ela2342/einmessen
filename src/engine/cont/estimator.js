@@ -68,8 +68,10 @@ export class ContEstimator {
     this.hop = hop ?? plan.hop; this.lagOnly = lagOnly; this.averaging = averaging;
     this.alpha = averaging === 'inf' ? 0 : 1 - Math.exp(-this.hop / (averaging * L));
     this.F = Math.round(FADE_S * fs); this.tPre = Math.round(plan.tPreS * fs);
-    // E-103 first valid window: after the fade, the latency and one full period (the tail is covered once D is known)
-    this.minStart = startFrame + this.F + Math.max(0, Math.round(latencyFrames)) + L;
+    // E-103 (worker-ui's page run: the first event came 6–8 s after the start): this is the window's START. The first
+    // window to look at starts after the fade and the latency (it only locates the arrivals); the first one analysed is
+    // steady-state, below. (Before, the first START was one period later than E-103 asks: ≈ 2.7 s of lead-in lost.)
+    this.minStart = startFrame + this.F + Math.max(0, Math.round(latencyFrames));
     this.nextT = this.minStart;
     this.R = 2 * L + 4 * 4096 + this.hop; this.ring = new Float32Array(this.R); this.newest = null; this.gapEnd = -Infinity;
     this.model = { a: 0, b: 0 }; this.kernel = kernelForRate(fs);
@@ -198,9 +200,10 @@ export class ContEstimator {
       const loc = this.locate(Hr, Hi);
       if (!loc) { this.discarded++; return; }
       this.dShift = loc.dShift; this.arrivals = loc.arrivals;
-      // E-103: the first valid window ends ≥ start + fade + D_max + one period (every response has filled a period)
+      // E-103: the first valid window ENDS ≥ start + fade + D_max + T_tail + L, i.e. it STARTS ≥ start + fade + D_max + T_tail
+      // (every output has played for its arrival and the tail its slot holds: T_tail = Δ − T_pre, E-101)
       const Dmax = Math.max(...loc.arrivals.filter((x) => x.valid).map((x) => x.lagSamples));
-      const need = this.startFrame + this.F + Dmax + this.L;
+      const need = this.startFrame + this.F + Dmax + Math.max(0, this.delta - this.tPre);
       if (t < need) { this.nextT = Math.max(this.nextT, need); return; }
     }
     if (this.n === 0) { this.firstT = t; this.lagRefT ??= t + this.L / 2; this.accumulate(Hr, Hi, 0); return; }   // lagRefT: where the lag model is 0 (BUG-137)
