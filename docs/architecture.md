@@ -511,6 +511,48 @@ arrays as `np.ndarray`), so marshalling is 1:1.
 invalid, E-26 `clock-discontinuity` → invalid (no repair), E-25 `drift-inconsistent`, E-21 window checks, E-16 raw input
 not confirmed → refuse). The list of codes lives in `src/contracts/measurement.js` so the UI can map each to a tooltip.
 
+### 3.3a Continuous take → `Measurement` (method `'cont'`, engine-spec §14; additive)
+A stored continuous take (E-105) is an ordinary `Measurement`; the method is recorded in the plan. **Additive:** the
+Hadamard path stays until the continuous path has worked live for the owner; old sessions validate and design unchanged.
+Nothing new is required of a Hadamard measurement.
+- **Provenance:** `plan.method: 'hadamard' | 'cont'`; **absent ⇒ `'hadamard'`** (every stored session). `source` keeps its
+  meaning (`'einmessen' | 'sim'`).
+- **Plan for `'cont'`** (validated in its own branch of `validatePlan`):
+  `{ method: 'cont', sampleRate, stimulusVersion, periodSamples: L, slotSamples: Δ, seed, stimulusBandHz, validBandHz,
+  levelDbfsRms, channels: [{ out, role, kind, slot, trimDb?, stimulusHpHz?, chainGainDb? }], timingRef, tPrerollS, tPreS,
+  tFadeS }`.
+  - `L` a power of two per the E-101 table (not `PERIOD_SAMPLES_BY_RATE`); `Δ = floor(L/C)`; `slot` = 0 … C−1, unique,
+    the output's position in the measurement order (E-100); one `seed` (one sequence); `tPreS` = T_pre (E-101).
+  - The Hadamard keys (`hadamardOrder`, `hadamardRows`, `periodsPerSegment`, `blocks`, `channels[].row`, `channels[].seed`,
+    `tSuffixS`, `tPostrollS`) are **absent**; their presence in a `'cont'` plan is `field-invalid`.
+- **Per channel (`ChannelResult`), same fields and meaning as today, so design consumes it unchanged:**
+  - `ir` = h_c, the output's slot (Δ samples) zero-padded to **Ns = the next power of two ≥ Δ**; raw; `ir[i]` at
+    `t0S + i/fs`; **`t0S = D_shift/fs`, the same for every output** (E-102). Validator: `ir.length === Ns` for `'cont'`
+    (instead of `L`).
+  - `sigma2Raw` = the per-period variance σ² (E-105) on the Ns/2+1 bins of `ir`; **`blocks` = P**, the number of periods
+    averaged, so design's `N̄ = σ²/blocks` (lowsnr, spectra E-37) is right unchanged. Validator: no upper bound on
+    `blocks` for `'cont'` (Hadamard keeps 1 … 10). P < 2 ⇒ `sigma2Raw: null`, `quality: null`, `noiseSource: null`
+    (E-105 "collecting"); allowed with `status: 'ok'` for `'cont'` only.
+  - `noiseSource: 'periods'` (new value, added to the allowed set; the UI gives it a text).
+  - `row: null`, `slot` (int, = plan's slot). `lagPerBlockSamples` = the lag per averaged period (length P, NaN where not
+    timeable); `lagSpreadSamples` as defined.
+  - `ambientNoiseRaw`, `validFromHz`, `tPeakS`, `tOnsetS`, `polarity`, `polarityConfidence`, `quality` (E-37a shape): as today.
+- **`analysis`:** the required keys keep their meaning — `dShiftSamples` = D_shift, `driftPpm` = ε·10⁶ over the whole take,
+  `residualDriftPpm` = ε_res, `dEnvSamples: 0` (not used by this method), `driftPerChannel` = the common ε per channel,
+  `ambientDbfs`, `peakDbfs`, `stimulus.perChannel`, `engineVersion`, `warnings`, `errors`. **New optional block**
+  `analysis.cont = { periods: P, slotSamples: Δ, hopSamples, tailDbByOut: { [out]: dB }, lagReliableFraction,
+  slipsRepaired }` (display only, E-101/E-104).
+- **Codes:** warning `'clock-slip-repaired'` (E-104 info); verification reason `'lag-unreliable'` (E-104, next to
+  `'slip-detection-unreliable'`); the D-047 verified/unverified handling is unchanged.
+- **`recording` / `capture` / `timeRefS` / takes:** unchanged conventions (raw original capture, index 0 = r = −preroll; US-011
+  may drop it). A long take is a large recording; nothing new limits it.
+- **Consumers:** design, analyse, export and the store read the fields above and need no change; the Measure view shows
+  "—" for Hadamard-only items when `plan.method === 'cont'` (it already tolerates `null`). The live per-output feed is
+  E-107 / §14, not part of this contract.
+- **Tests (worker-engine):** every stored-session fixture (Hadamard, no `method`) still validates; a `'cont'` measurement
+  with P = 1 and with P ≥ 2 validates; Hadamard keys in a `'cont'` plan ⇒ `field-invalid`; design runs on a `'cont'`
+  fixture and on the old goldens unchanged.
+
 ### 3.4 Engine public API (`src/engine/index.js`)
 
 ```js
