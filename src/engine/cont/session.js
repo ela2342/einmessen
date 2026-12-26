@@ -8,6 +8,28 @@ import { contProgram, strictPreambleS, MAX_DURATION_S, LIVE_TF_MIN_S } from '../
 import { SafetyError } from '../io/safety-error.js';
 import { CAPTURE_LEAD_S } from '../io/gate-constants.js';
 import { measurementPlanOfCont } from './take.js';
+import { ladderSummary } from '../ladder.js';
+import { buildContPlan } from './stimulus.js';
+
+/**
+ * The continuous plan at the ladder's confirmed levels (worker-ui: the UI never computes levels). outs: the outputs in
+ * measurement order, numbers or { out, driverId? }. Per output: the ladder's kind and stimulus HP, its confirmed level,
+ * and — several outputs together — at most what a headroom-limited joint step confirmed for them (contParts' rule), so
+ * the governor and the ladder check accept it. → buildContPlan(...) | throws 'ladder-untrusted' without a run handle.
+ */
+export function contPlanFromLadder(handle, outs, { tPreS } = {}) {
+  const sum = ladderSummary(handle);
+  if (!sum) throw new SafetyError('ladder-untrusted', 'a continuous plan needs a finished level ladder (run handle)');
+  const list = outs.map((o) => (typeof o === 'number' ? { out: o } : o));
+  const channels = list.map(({ out, driverId }) => {
+    const c = sum.channels[out];
+    if (!c || typeof c.confirmedDbfs !== 'number') throw new SafetyError('ladder-stale', `output ${out + 1} has no confirmed level from the ladder`);
+    let lv = c.confirmedDbfs;
+    if (list.length > 1) for (const st of sum.sets) if (st.limitedBy && list.every((q) => st.outs.includes(q.out)) && Number.isFinite(st.levels[out])) lv = Math.min(lv, st.levels[out]);
+    return { out, kind: c.kind, levelDbfsRms: lv, stimulusHpHz: c.stimulusHpHz ?? null, ...(driverId ? { driverId } : {}) };
+  });
+  return buildContPlan({ channels, sampleRate: sum.sampleRate, ...(tPreS !== undefined ? { tPreS } : {}) });
+}
 
 /** The stored take's recorder: consecutive capture windows of this length, assembled in the engine worker. */
 export const CONT_RECORD_WINDOW_S = 2;
