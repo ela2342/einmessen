@@ -22,6 +22,7 @@ import { startVerb, NO_POSITION_LABEL, NO_POSITION_WHY } from '../state/start-la
 import { activeMeasurements, positionTakeInfo, takeValidity, takeInvalidText, takeNoteTexts, takeNotes, chainGainNoteText } from '../state/takes.js';
 import { RunMonitor } from '../components/run-monitor.js';
 import { ContLive } from '../components/cont-view.js';
+import { engine } from '../services/engine.js';
 
 const updateSession = (fn) => services.session.update(fn);
 /** ux-spec v1.103 M3: the sequence over the active takes (one hook for the list, the card and the run panel). */
