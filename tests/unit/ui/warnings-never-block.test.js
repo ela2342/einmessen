@@ -10,7 +10,7 @@ import { createStore, initialState } from '../../../src/ui/state/store.js';
 import { createMeasureService, makePositions, pendingKeptText } from '../../../src/ui/services/measure.js';
 import { makeSession } from '../../../src/ui/services/session.js';
 import { resolveParams } from '../../../src/ui/services/design.js';
-import { invalidTakeText } from '../../../src/ui/views/measure.js';
+import { invalidTakeText } from '../../../src/ui/measurement-texts.js';
 import { LRSUB } from './fixtures.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');

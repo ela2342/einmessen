@@ -175,3 +175,9 @@ export function sentDeficitDb(spec) {
   return p > 0 ? spec.levelDbfsRms - 10 * Math.log10(p) : null;
 }
 
+
+/** ux-spec v1.192 §10.3.2: an invalid take can be kept (as a record); it shows its reason. */
+export function invalidTakeText(m) {
+  const why = [...new Set((m?.analysis?.errors || []).map((e) => measurementCodeShort(e)))].join(', ') || 'no result';
+  return `✕ invalid: ${why}. It has no curves, so it adds nothing to a design.`;
+}

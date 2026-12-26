@@ -16,7 +16,7 @@ import { readyToMeasure, setupStatus, chClass, channelProblems } from '../state/
 import { num, ms as fmtMs, ppm, clock, hhmm, freq, freqRange, samples as fmtSamples } from '../format.js';
 import { gradeInfo, lagSpread, likelyCause, makePositions, nextPosition, runVerdict, isUnverified, verificationReasonText, positionSequence, sequenceNextText, sequenceDoneText } from '../services/measure.js';
 import { MEASUREMENT_CODES } from '../../contracts/measurement.js';
-import { measurementCodeText, measurementCodeShort } from '../measurement-texts.js';
+import { measurementCodeText, measurementCodeShort, invalidTakeText } from '../measurement-texts.js';
 import { startVerb, NO_POSITION_LABEL, NO_POSITION_WHY } from '../state/start-label.js';   // dashboard start label
 import { activeMeasurements, positionTakeInfo, takeValidity, takeInvalidText, takeNoteTexts } from '../state/takes.js';
 import { RunMonitor } from '../components/run-monitor.js';
@@ -199,11 +199,7 @@ function levelAboveText(err) {
 }
 
 function codeText(code, m = null) { return measurementCodeText(code, m, MEASUREMENT_CODES[code]); }
-/** ux-spec v1.192 §10.3.2: an invalid take can be kept; it shows its reason. */
-export function invalidTakeText(m) {
-  const why = [...new Set((m?.analysis?.errors || []).map((e) => measurementCodeShort(e)))].join(', ') || 'no result';
-  return `✕ invalid: ${why}. It has no curves, so it adds nothing to a design.`;
-}
+
 
 function ResultCard({ pr }) {
   const m = pr.measurement;
