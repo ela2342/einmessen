@@ -45,7 +45,7 @@ test('pattern and next-position helpers', () => {
   assert.equal(nextPosition(s, { a: { positionId: 'P1' }, b: { positionId: 'P2' } }, 'P7'), 'P3');
 });
 
-test('sim run: playing → analysing → review → keep; band shows the run; next start blocked while in review', { skip, timeout: 60000 }, async () => {
+test('sim run: playing → analysing → review → keep; band shows the run; review never blocks the next start', { skip, timeout: 60000 }, async () => {
   const { store, measure, audio, bridge, saved } = await setup();
   const phases = new Set();
   const off = store.subscribe((s) => phases.add(s.measure.phase));
@@ -61,7 +61,7 @@ test('sim run: playing → analysing → review → keep; band shows the run; ne
   const m = store.get().measure.pendingResult.measurement;
   assert.ok(['ok', 'invalid'].includes(m.status), m.status);
   assert.equal(m.positionId, 'P1'); assert.ok(m.id);
-  assert.equal(audio.blockReason({ outs: [0, 1, 2], kind: 'measure' }), 'Keep or discard the last result first.');
+  assert.equal(audio.blockReason({ outs: [0, 1, 2], kind: 'measure' }), null, 'v1.192: a pending take never blocks (starting keeps it)');
   audio.stopAll('esc');
   assert.equal(store.get().measure.phase, 'review', 'Esc never discards in review');
   await measure.keep();

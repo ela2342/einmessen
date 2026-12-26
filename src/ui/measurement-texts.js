@@ -7,7 +7,11 @@ import { num } from './format.js';
 
 const T = {
   // errors (the run is invalid or aborted)
-  'input-clipping': 'The mic input clipped. Lower the output level or the mic gain, then measure again.',
+  'input-clipping': (m) => {   // ux-spec v1.192/v1.193: a take warning (peak ≥ 0.99 FS), the take is kept and computed
+    const p = Number.isFinite(m?.capture?.peakDbfs) ? m.capture.peakDbfs : Number.isFinite(m?.analysis?.peakDbfs) ? m.analysis.peakDbfs : null;
+    return `! The mic input clipped${p !== null ? ` (peak ${num(p, 1)} dBFS)` : ''}: the result has extra distortion. Keep it if it looks fine, or lower the output level or the mic gain by about 6 dB and measure again.`;
+  },
+  'drift-uncertain': "! einmessen couldn't measure the clock drift between output and mic reliably, so it used its best estimate. That mostly affects the high frequencies: the higher the frequency, the less exact the result. Above 10 kHz it's marked preliminary.",   // ux-spec v1.193
   'clock-discontinuity': 'A clock slip or dropout was detected, or the mic moved during the run. Measure again.',
   // UX final texts after BUG-056 (worker-engine root cause: capture-late is ours, capture-gap is a real dropout)
   'capture-gap': (m) => (/microphone track ended/i.test(String(m?.message ?? m?.analysis?.errorMessages?.[0] ?? ''))
@@ -16,7 +20,7 @@ const T = {
   'capture-late': "einmessen started the recording too late. That's on our side, not your computer; nothing was saved. Measure again. If it repeats, keep the session file and report it. " + REPORT_LINE,
   'no-signal': 'No test signal found at the microphone: check the output routing, the mic and the input selection.',
   'latency-exceeds-postroll': 'The system delay is longer than the recording allows. Check for extra latency in the playback chain (large buffers, plug-ins).',
-  'arrival-spread': 'The speakers’ sound arrives more than 0.5 s apart. Check the routing and any delays in the chain.',
+  'arrival-spread': "! The speakers' arrival times differ by more than 0.5 s, which is unusual (a long delay somewhere in the chain?). The analysis continued; check the arrival times in the result.",   // ux-spec v1.192
   'arrival-before-window': 'The sound arrived earlier than the analysis allows. Measure again.',
   'no-valid-drift-channel': 'Too much noise to determine the clock drift between output and mic. Raise the level or reduce the noise.',
   'drift-not-determinable': 'The clock drift can’t be determined from one block. Measure with at least 2 blocks.',
@@ -55,13 +59,14 @@ const T = {
     const outs = (m && m.analysis && Array.isArray(m.analysis.positionCheckMissing)) ? m.analysis.positionCheckMissing : [];
     const names = outs.map((o) => { const c = ((m && m.channels) || []).find((x) => x.out === o); return (c && (c.name || c.role)) || `output ${o + 1}`; });
     const who = names.length ? `${names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0]} at ${P}` : P;
-    return `! The position check for ${who} couldn't be completed (it compares the speaker's level here with the level check; often because the computer was busy right after the run), so this take is unverified. It's still used in designs; measuring ${P} again would confirm it.`; },
+    return `! The position check for ${who} couldn't be completed (it compares the speaker's level here with the level check; often because the computer was busy right after the run). The take is used as measured; measuring ${P} again would confirm it.`; },   // ux-spec v1.192
   // E-94 (ux-spec v1.104/v1.116): position and chain checks, per driver from analysis.positionCheck / chainCheck
   'position-much-louder': (m) => positionLine('position-much-louder', m, 'positionCheck', (c) => c.verdict === 'much-louder'),
   'chain-changed-since-ladder': (m) => positionLine('chain-changed-since-ladder', m, 'chainCheck', (c) => Number.isFinite(c.deltaDb) && Number.isFinite(c.toleranceDb) && c.deltaDb > c.toleranceDb),
   'position-louder': (m) => positionLine('position-louder', m, 'positionCheck', (c) => c.verdict === 'louder'),
   'position-quieter': (m) => positionLine('position-quieter', m, 'positionCheck', (c) => c.verdict === 'quieter'),
   'position-unverified': (m) => positionLine('position-unverified', m, 'positionCheck', (c) => c.verdict === 'unverified'),
+  'chain-louder-than-ladder': (m) => positionLine('chain-louder-than-ladder', m, 'chainCheck', (c) => Number.isFinite(c.deltaDb) && Number.isFinite(c.toleranceDb) && c.deltaDb > c.toleranceDb),   // ux-spec v1.192
   'chain-quieter-than-ladder': (m) => positionLine('chain-quieter-than-ladder', m, 'chainCheck', (c) => Number.isFinite(c.deltaDb) && Number.isFinite(c.toleranceDb) && c.deltaDb < -c.toleranceDb),
 };
 
@@ -83,7 +88,7 @@ const SHORT = {
   'arrival-outside-window': 'arrival outside window', 'decay-longer-than-window': 'long decay', 'noise-from-ambient': 'noise from pre-roll',
   'noise-from-spare-row': 'noise from spare row', 'block-lag-step': 'timing jump',
   'position-watch-failed': 'position watch failed', 'position-check-missing': 'position not checked',
-  'position-much-louder': 'position much louder', 'chain-changed-since-ladder': 'chain turned up', 'position-louder': 'position louder', 'position-quieter': 'position quieter',
+  'position-much-louder': 'position much louder', 'chain-changed-since-ladder': 'chain turned up', 'chain-louder-than-ladder': 'chain louder', 'drift-uncertain': 'drift uncertain', 'position-louder': 'position louder', 'position-quieter': 'position quieter',
   'position-unverified': 'position not compared', 'chain-quieter-than-ladder': 'chain quieter',
   'capture-late': 'recording started late', 'capture-gap': 'audio dropout',
 };
@@ -148,6 +153,7 @@ export function positionCheckText(code, v = {}) {
     case 'position-much-louder': return `✕ Stopped: ${P} is ${x} dB louder for ${D} than where the level check ran, more than the safety margin allows. Nothing was saved. If you moved the mic much closer to a speaker, run the level check again; otherwise check whether an amplifier or fader was turned up.`;
     // v1.116 (AE): fires only when louder; quieter is only the warning below
     case 'chain-changed-since-ladder': return `✕ This take can't be used: ${D} played ${x} dB louder than the level check predicted for this level (more than ${tol} dB), so something in the chain was turned up (a fader, an amplifier). Nothing was saved. Check the chain, run the level check again, then measure ${P} again.`;
+    case 'chain-louder-than-ladder': return `! ${D} played ${x} dB louder than the level check predicted for this level: the chain changed since the level check. Run the level check again if that wasn't intended.`;
     case 'chain-quieter-than-ladder': return `! ${D} played ${x} dB quieter than at the level check. If you turned something down on purpose${v.atLadderPosition === false ? ', or this position is simply farther from the speaker' : ''}, that's fine; otherwise check the chain.`;
     default: return null;
   }

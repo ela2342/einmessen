@@ -9,6 +9,7 @@ import { Button, KV, Empty, Msg, PLOT_CAPTIONS } from '../components/ui.js';
 import { PlotStack, RangePresets } from '../plot/stack.js';
 import { FREQ_PRESETS, fitWindow } from '../plot/data.js';
 import { activeMeasurements } from '../state/takes.js';
+import { UNCALIBRATED_TEXT } from '../issue-texts.js';
 import { num, ms as fmtMs, freq, freqRange, int, tidyNumbers } from '../format.js';
 import { TEMPLATES, TEMPLATE_LABELS, LIVE_BUDGET_MS, modifiedPaths, preRingSummary, deepMerge, issueText, resultNaming, legacyAlignmentKeys, unmatchedAlignment, alignableDrivers, variantSubtitle, averagingSummary, fitRange } from '../services/design.js';
 
@@ -75,7 +76,7 @@ function VariantCard({ v, selected, compare }) {
     ${status?.status === 'running' ? html`<div class="vc-busy"><span class="spinner"></span> computing…</div>` : null}
     ${status?.status === 'queued' ? html`<div class="vc-busy dim">queued until output ends</div>` : null}
     ${status?.status === 'error' ? html`<div class="vc-err" data-tip="ctl.design-warning" tabindex="0" data-tip-value=${`${issueText(status.error).code || 'error'}: ${status.error}`}>✕ ${issueText(status.error, ictx).text}</div>` : null}
-    ${status?.status === 'needs-confirm' ? html`<div class="vc-warn">! needs calibration or your confirmation</div>` : null}
+    ${!session.setup.micCalId ? html`<div class="vc-warn" data-tip="term.uncalibrated" tabindex="0" data-tip-value=${UNCALIBRATED_TEXT} data-testid="vc-uncalibrated">! uncalibrated</div>` : null}
     ${stale ? html`<div class="status stale">↻ Out of date — recomputing</div>` : null}
     ${r ? html`<div class="vc-grid">
       <span class="k" data-tip="metric.latency">Latency</span>
@@ -230,8 +231,6 @@ function DesignMain() {
       <span class="dim small" data-tip="metric.measured-design-window" tabindex="0" data-testid="design-basis">before = measured as the design uses it (IR window −20…+500 ms)</span>
       ${uncal ? html`<span class="status warn" data-tip="term.uncalibrated" tabindex="0">! uncalibrated</span>` : null}
     </div>
-    ${uncal && !v.allowUncalibrated ? html`<${Msg} kind="warn" text="No mic calibration: the design refuses uncalibrated measurements unless you confirm it."
-      action=${html`<${Button} kind="small" tip="ctl.allow-uncalibrated" onClick=${() => services.design.allowUncalibratedAll()} testid="allow-uncalibrated">Design without calibration</${Button}>`} />` : null}
     ${status === 'error' ? (() => {
       const err = store.get().design.variants[sel].error, it = issueText(err, issueCtx(session, null));
       return html`<${Msg} kind="error" text=${it.code && it.text && !/^Design message/.test(it.text) ? it.text : `${it.text} ${tidyNumbers(err)}`}
