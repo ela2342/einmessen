@@ -252,7 +252,9 @@ class Snapshot(unittest.TestCase):
         # WS-1: the file the GO binds to is the one whose sha is chainReferenceSha, and chainReferenceGainDbByOut is that file's
         # gain (set together). Skips until chain_reference.json exists; then red until the engine constants are set from it.
         import json, re
-        if "chainReferenceSha:" not in open(cs.POLICY_JS, encoding="utf-8").read().split("export const STRICT_POLICY", 1)[-1].split("});", 1)[0]:
+        with open(cs.POLICY_JS, encoding="utf-8") as fh:                # closed at once (an open handle is a ResourceWarning → red py tier)
+            policy_js = fh.read()
+        if "chainReferenceSha:" not in policy_js.split("export const STRICT_POLICY", 1)[-1].split("});", 1)[0]:
             self.skipTest("D-068: the strict policy carries no chain constants any more (they come from a matched local output profile)")
         if not os.path.exists(REAL_REFERENCE):
             self.skipTest("no chain_reference.json yet (D-057 pending)")
