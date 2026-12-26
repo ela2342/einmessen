@@ -15,6 +15,16 @@ export const CONT_T_PRE_S = 0.1;                  // E-101: default pre-guard
 export const CONT_BAND_HZ = Object.freeze([16, 21000]);
 export const CONT_AVERAGING = Object.freeze([1, 2, 4, 8, 16, 'inf']);   // E-107 τ in periods
 export const CONT_DEFAULT_AVERAGING = 2;
+/** The governor's SP-3 RMS window (adapter.js RMS_WINDOW; equality is tested): the declared level bounds every such window. */
+export const CONT_RMS_WINDOW = 65536;
+
+/** The largest RMS (linear) of any circular window of length W over one period v (exact, every start). */
+function maxWindowRms(v, W) {
+  const L = v.length, pre = new Float64Array(2 * L + 1);
+  for (let i = 0; i < 2 * L; i++) pre[i + 1] = pre[i] + v[i % L] * v[i % L];
+  let m = 0; for (let o = 0; o < L; o++) m = Math.max(m, pre[o + W] - pre[o]);
+  return Math.sqrt(m / W);
+}
 
 /** E-101: L = the smallest power of two with floor(L/C)/fs ≥ Δ_min; Δ = floor(L/C). */
 export function contSizes(C, fs) {
@@ -70,8 +80,14 @@ export function contSequence({ L, fs, hps = [], seed0 = CONT_SEED, bandHz = CONT
       const v = Math.abs(a) + Math.abs(a - b);
       if (v < bestV) { bestV = v; best = r; }
     }
-    const rot = (v) => { const o = new Float64Array(L); for (let i = 0; i < L; i++) o[i] = v[(i + best) % L]; return o; };
-    const out = Object.freeze({ seed: s, rotation: best, x: rot(x), shaped: new Map([...shaped].map(([h, y]) => [h, rot(y)])) });
+    // SP-3: with L > the governor's RMS window, a window of the period can be a little louder than the period's mean. The
+    // copies are scaled so that NO window of any copy exceeds RMS 1, i.e. the declared level is an upper bound of every
+    // window (they play ≈ 0.1 dB below it on average; the ladder confirmed the level for the louder of the two)
+    const W = Math.min(CONT_RMS_WINDOW, L);
+    const worst = Math.max(maxWindowRms(x, W), ...[...shaped.values()].map((y) => maxWindowRms(y, W)));
+    const norm = worst > 1 ? 1 / worst : 1;
+    const rot = (v) => { const o = new Float64Array(L); for (let i = 0; i < L; i++) o[i] = v[(i + best) % L] * norm; return o; };
+    const out = Object.freeze({ seed: s, rotation: best, scale: norm, x: rot(x), shaped: new Map([...shaped].map(([h, y]) => [h, rot(y)])) });
     seqCache.set(key, out);
     if (seqCache.size > 16) seqCache.delete(seqCache.keys().next().value);
     return out;

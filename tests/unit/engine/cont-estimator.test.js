@@ -54,6 +54,18 @@ test('E-101: L, Δ and the hop per output count and rate', () => {
   assert.ok(contSequence({ L: plan.L, fs, hps: [] }).seed >= 4242);
 });
 
+test('SP-3: no RMS window (the governor\'s length) of any copy exceeds the declared level; the window length is the governor\'s', async () => {
+  const { RMS_WINDOW } = await import('../../../src/engine/io/adapter.js');
+  const { CONT_RMS_WINDOW } = await import('../../../src/engine/cont/stimulus.js');
+  assert.equal(CONT_RMS_WINDOW, RMS_WINDOW);
+  const seq = contSequence({ L: 131072, fs, hps: [60, 1000] });
+  for (const v of [seq.x, ...seq.shaped.values()]) {
+    const L = v.length, W = 65536; let s = 0; for (let i = 0; i < W; i++) s += v[i] ** 2;
+    let worst = s; for (let o = 1; o < L; o++) { s += v[(o + W - 1) % L] ** 2 - v[o - 1] ** 2; worst = Math.max(worst, s); }
+    assert.ok(Math.sqrt(worst / W) <= 1 + 1e-12, `max window RMS ${Math.sqrt(worst / W)}`);
+  }
+});
+
 test('separation and timing (E-109 (1), RT 0.5): own error and crosstalk ≤ −55 dB in 200 Hz–16 kHz; arrivals and delays per output', () => {
   const plan = buildContPlan({ channels: [{ out: 0, levelDbfsRms: -30 }, { out: 1, levelDbfsRms: -30 }, { out: 2, levelDbfsRms: -30 }] });
   const irs = [roomIr(10, 0.5, 1, 1), roomIr(12.5, 0.5, 0.8, 2), roomIr(20, 0.5, 1.2, 3)];
