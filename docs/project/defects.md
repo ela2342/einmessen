@@ -1696,13 +1696,15 @@ Critical and high defects block DoD.
 ## BUG-104: The Dashboard STATUS card still shows "Ladder (valid 30 min)": the deleted 30-minute ladder staleness is still in the code (2026-12-25)
 
 **Severity:** low
-**Status:** open (to be removed with worker-engine's queued timer removal)
+**Status:** reopened (still on main `9d2cfba`); fix on `lane/ui-main` `bbc5042`, awaiting CI, the gate and the UX review
 **Found in:** the Dashboard STATUS card text (preview build 18d728f, sim)
 **Affects:** US-020 / US-010; the owner's decision that the 10-minute and 30-minute timers go
 **Found by:** quality-engineer (screenshot `/tmp/qe-hero-18d728f/einmessen-dashboard.png`)
-**Owner:** worker-engine (the timer removal must also remove this text)
+**Owner:** worker-ui (the UI texts, the constant and the re-check); worker-engine only for two stale comments in the engine; the UX edits the spec example
 
 **Description:** The owner deleted the ladder's 30-minute staleness; the Dashboard STATUS card still shows "Ladder (valid 30 min)", so the timer (or its text) is still in the code.
+
+**Update (worker-ui, found by team-lead in the QE's gate screenshots of main `9d2cfba`):** the dashboard status read "Ladder (valid 30 min)", and the Setup ladder chip's tooltip read "valid for another N min". The engine dropped the 30-minute staleness in `b3c4396`, but the UI countdown (`selectors.js` `LADDER_VALID_MS`, `components/ladder.js`) and the spec's section 10.2.3 example stayed. The fix, `lane/ui-main` `bbc5042`, deletes the texts, the constant and the 30 s re-check, and adds the test `tests/unit/ui/ladder-no-expiry.test.js`; the UX edits section 10.2.3. The engine's comments at `ladder.js:16-17` and `:90` still say "expires after 30 min": stale comments only, worker-engine's.
 
 ## BUG-105: The dock spectrum says "No sound from the mic yet" while the LAS next to it shows a live level (2026-12-25)
 
