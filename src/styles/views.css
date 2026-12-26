@@ -259,7 +259,7 @@ kbd.micro { font-family: var(--font-num); font-size: 9.5px; color: var(--text-mi
    per-output column on the right (220 px, as the run monitor); the status/averaging row wraps on narrow widths */
 .cont-live .cont-head { flex-wrap: wrap; gap: 8px; align-items: center; }
 .cont-live .cont-body { display: grid; grid-template-columns: minmax(0, 1fr) 220px; gap: 12px; margin-top: 8px; }
-.cont-live .cont-plot { height: calc(300px + var(--cont-strips, 3) * 40px); min-height: 300px; }
+.cont-live .cont-plot { min-height: 0; }   /* the height comes from contPlotFit (strips always visible, UX) */
 .cont-live .cont-rows { display: flex; flex-direction: column; gap: 8px; }
 .cont-live .cont-row { display: grid; grid-template-columns: 1fr auto auto; gap: 2px 8px; }
 .cont-live .cont-row > b { grid-column: 1 / -1; }

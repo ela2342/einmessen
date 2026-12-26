@@ -3,12 +3,12 @@
 // output; status line, averaging, Reset averaging; right column per output; ■ Finish take. Display only: it adds no stop,
 // warning, threshold, hold or confirmation (E-108).
 import { html } from '../html.js';
-import { useEffect, useMemo, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { useStore, services } from '../context.js';
 import { Button } from './ui.js';
 import { PlotStack } from '../plot/stack.js';
 import { FREQ_PRESETS } from '../plot/data.js';
-import { contPanels, contRows, contStatusText, settleText, CONT_AVERAGING_CHOICES, CONT_DEFAULT_AVERAGING, averagingLabel, cohCollecting } from '../state/cont.js';
+import { contPlotFit, contPanels, contRows, contStatusText, settleText, CONT_AVERAGING_CHOICES, CONT_DEFAULT_AVERAGING, averagingLabel, cohCollecting } from '../state/cont.js';
 
 /** The latest feed event (outside the store; drawn at the frame rate, older events dropped by the service). */
 export function useContFeed() {
@@ -31,7 +31,19 @@ export function ContLive() {
   const chans = session.setup.channels;
   const outs = chans.map((ch) => ({ out: ch.out, name: ch.name, role: ch.role }));
   const name = (o) => (chans.find((ch) => ch.out === o) || {}).name || `output ${o + 1}`;
-  const panels = useMemo(() => contPanels(feed, outs, { phase }), [feed, phase, chans]);
+  const plotRef = useRef(null);
+  const [avail, setAvail] = useState(null);
+  useLayoutEffect(() => {   // the px from the plot's top to the bottom of the visible scrolling area (the dock stays where it is)
+    const el = plotRef.current; if (!el) return undefined;
+    const scroller = (() => { for (let p = el.parentElement; p; p = p.parentElement) { const o = getComputedStyle(p).overflowY; if (o === 'auto' || o === 'scroll') return p; } return null; })();
+    const measure = () => { const top = el.getBoundingClientRect().top, bottom = scroller ? scroller.getBoundingClientRect().bottom : window.innerHeight; setAvail(Math.floor(bottom - top - 8)); };
+    measure();
+    window.addEventListener('resize', measure);
+    const ro = typeof ResizeObserver === 'function' && scroller ? new ResizeObserver(measure) : null; if (ro) ro.observe(scroller);
+    return () => { window.removeEventListener('resize', measure); if (ro) ro.disconnect(); };
+  }, [c.phase]);
+  const fit = contPlotFit(avail, outs.length, { phase });
+  const panels = useMemo(() => contPanels(feed, outs, { phase, stripPx: fit.stripPx }), [feed, phase, chans, fit.stripPx]);
   const rows = contRows(feed, name);
   const avg = c.averaging ?? CONT_DEFAULT_AVERAGING;
   const loops = feed && Number.isFinite(feed.loops) ? feed.loops : feed && Number.isFinite(feed.nEff) ? Math.floor(feed.nEff) : 0;
@@ -50,7 +62,7 @@ export function ContLive() {
       ${running ? html`<${Button} kind="primary small" tip="ctl.finish-take" testid="cont-finish" onClick=${() => services.cont.finish()}>■ Finish take</${Button}>` : null}
     </div>
     <div class="cont-body">
-      <div class="plot-area cont-plot" style=${`--cont-strips:${outs.length}`}>${panels.length ? html`<${PlotStack} panels=${panels} xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${true} syncKey="cont" heading="Continuous take" testid="cont-plot" />`
+      <div class="plot-area cont-plot" ref=${plotRef} style=${`height:${fit.heightPx}px`} data-strip-px=${fit.stripPx}>${panels.length ? html`<${PlotStack} panels=${panels} xRange=${FREQ_PRESETS.full} resetRange=${FREQ_PRESETS.full} fade=${true} syncKey="cont" heading="Continuous take" testid="cont-plot" />`
         : html`<div class="dim small panel-pad" data-testid="cont-waiting">${running ? 'collecting' : ''}</div>`}
         ${cohCollecting(feed) && running ? html`<div class="dim small" data-tip="term.coherence" tabindex="0" data-testid="cont-coh-collecting">collecting</div>` : null}</div>
       <aside class="cont-rows small" aria-label="Per output">${rows.map((r) => html`<div class="cont-row" key=${r.out} data-testid=${`cont-row-${r.out}`}>

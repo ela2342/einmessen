@@ -91,3 +91,16 @@ test('ux-spec v1.206: Method Continuous · Blocks (default Continuous, per sessi
   assert.match(mv, /Runs until you press Finish take/);
   assert.match(mv, /Periodic pink noise \(shifted copies, continuous\)/);
 });
+
+test('UX v1.206 review: strips stay visible — magnitude gives way to 180 px, then strips 40 → 28 px; one legend chip per output', async () => {
+  const { contPlotFit, contPanels } = await import('../../../src/ui/state/cont.js');
+  assert.deepEqual(contPlotFit(600, 3), { heightPx: 56 + 300 + 123, stripPx: 40 }, 'room enough: the ideal 300 px');
+  assert.deepEqual(contPlotFit(380, 3), { heightPx: 380, stripPx: 40 }, 'the magnitude panel gives way');
+  assert.deepEqual(contPlotFit(300, 3), { heightPx: 56 + 180 + 87, stripPx: 28 }, 'below 180 px + 40 px strips: 28 px strips');
+  assert.equal(contPlotFit(null, 2).stripPx, 40);
+  const p = contPanels({ status: 'running', fHz: Float32Array.from([100, 1000]), outputs: [{ out: 0, magDb: Float32Array.from([0, 0]), latestDb: Float32Array.from([0, 0]), coherence: Float32Array.from([1, 1]) }] }, [{ out: 0, name: 'Main L', role: 'L' }], { stripPx: 28 });
+  assert.deepEqual(p[0].series.map((s) => [s.legendGroup, !!s.legendHidden]), [['cont:0', true], ['cont:0', false]]);
+  assert.equal(p[1].minPx, 28);
+  const { groupKey } = await import('../../../src/ui/plot/styles.js');
+  assert.equal(groupKey(p[0].series[0]), groupKey(p[0].series[1]), 'one toggle for both lines');
+});

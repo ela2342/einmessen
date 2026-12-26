@@ -135,6 +135,7 @@ export function traceLabel(s) {
 
 /** Legend group key: one chip per channel + role (positions of one channel share a chip). */
 export function groupKey(s) {
+  if (s.legendGroup) return s.legendGroup;   // several lines under one legend chip (e.g. a continuous take's average + newest loop)
   const st = TRACE_STYLES[s.role] || TRACE_STYLES.average;
   if (st.colour !== 'channel') return s.role;
   const r = s.role === 'mlp' ? 'position' : s.role;

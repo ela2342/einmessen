@@ -66,20 +66,21 @@ export function contRows(feed, names, q10Db = (o) => o.q10Db ?? null) {
  * thin faint line behind it), an optional phase panel, and one coherence strip per output (labelled with its name).
  * outs: [{ out, name, role }] (the colours follow role/driver as everywhere).
  */
-export function contPanels(feed, outs, { phase = false } = {}) {
+export function contPanels(feed, outs, { phase = false, stripPx = 40 } = {}) {
   if (!feed || !feed.fHz || !Array.isArray(feed.outputs)) return [];
   const x = feed.fHz, meta = new Map(outs.map((o) => [o.out, o]));
   const mag = [], ph = [], coh = [];
   for (const o of feed.outputs) {
     const m = meta.get(o.out) || { name: `output ${o.out + 1}`, role: String(o.out + 1) };
     const base = { channelRole: m.role, source: 'live', x };
-    if (o.latestDb) mag.push({ ...base, id: `cont-l-${o.out}`, role: 'interim', alpha: 0.35, y: o.latestDb, label: `${m.name} · newest loop` });
-    if (o.magDb) mag.push({ ...base, id: `cont-m-${o.out}`, role: 'average', y: o.magDb, coherence: o.coherence || undefined, label: m.name });
+    const lg = `cont:${o.out}`;   // UX v1.206 review: one chip per output toggles both of its lines
+    if (o.latestDb) mag.push({ ...base, id: `cont-l-${o.out}`, role: 'interim', alpha: 0.35, y: o.latestDb, label: `${m.name} · newest loop`, legendGroup: lg, legendHidden: true });
+    if (o.magDb) mag.push({ ...base, id: `cont-m-${o.out}`, role: 'average', y: o.magDb, coherence: o.coherence || undefined, label: m.name, legendGroup: lg });
     if (phase && o.phaseDeg) ph.push({ ...base, id: `cont-p-${o.out}`, role: 'average', y: o.phaseDeg, coherence: o.coherence || undefined, label: `${m.name} phase` });
-    if (o.coherence) coh.push({ id: `cont-c-${o.out}`, kind: 'coh', height: 1, minPx: 40, unit: m.name, label: m.name, series: [{ ...base, id: `cont-cs-${o.out}`, role: 'average', y: o.coherence, label: `${m.name} coherence` }] });
+    if (o.coherence) coh.push({ id: `cont-c-${o.out}`, kind: 'coh', height: 1, minPx: stripPx, unit: m.name, label: m.name, series: [{ ...base, id: `cont-cs-${o.out}`, role: 'average', y: o.coherence, label: `${m.name} coherence` }] });
   }
   const panels = [];
-  if (mag.length) panels.push({ id: 'cont-mag', kind: 'mag', height: 5, window: 50, series: mag });
+  if (mag.length) panels.push({ id: 'cont-mag', kind: 'mag', height: 5, minPx: 180, window: 50, series: mag });
   if (ph.length) panels.push({ id: 'cont-ph', kind: 'phase', height: 2, series: ph });
   return [...panels, ...coh];
 }
@@ -128,4 +129,19 @@ export function plannedLoopText(C, fs, contSizes) {
     const t = r ? r.L / fs : null;
     return Number.isFinite(t) ? `Loop ${t >= 10 ? num(t, 0) : num(t, 1)} s` : '—';
   } catch { return '—'; }
+}
+
+/**
+ * UX (v1.206 review): the coherence strips stay visible without scrolling; the magnitude panel gives way down to 180 px,
+ * then the strips drop from 40 to 28 px. avail = the px from the plot's top to the bottom of the visible main area;
+ * chrome = legend + x axis. → { heightPx, stripPx } (heightPx never below what 180 px + 28 px strips need).
+ */
+export const CONT_MAG_MIN_PX = 180, CONT_MAG_IDEAL_PX = 300;
+export function contPlotFit(avail, nStrips, { chrome = 56, phase = false } = {}) {
+  const ph = phase ? 100 : 0;
+  const need = (strip, mag) => chrome + mag + ph + nStrips * (strip + 1);
+  const stripPx = Number.isFinite(avail) && avail < need(40, CONT_MAG_MIN_PX) ? 28 : 40;
+  const lo = need(stripPx, CONT_MAG_MIN_PX), hi = need(stripPx, CONT_MAG_IDEAL_PX);
+  const heightPx = Number.isFinite(avail) ? Math.max(lo, Math.min(hi, Math.floor(avail))) : hi;
+  return { heightPx, stripPx };
 }
