@@ -49,3 +49,26 @@ test('E-103 v1.141: a behind stretch skips hops (counted), never queues them; th
   const worst = Math.max(...evs.map((e) => e.at - (e.hopFrame + L)));
   assert.ok(worst <= CH + plan.hop, `no growing lag: worst ${worst} frames`);
 });
+
+test('E-103 v1.141 (AD corner): behind from the take\'s start (before the first window) → no catch-up burst; the first result is the newest window', () => {
+  const plan = buildContPlan({ channels: [0, 1, 2].map((out) => ({ out, levelDbfsRms: -30 })) });
+  const L = plan.L, lay = contLayouts(plan, 3 * L);
+  const per = [0, 1, 2].map((i) => Float64Array.from(renderLayout(lay.get(i))));
+  const arrival = [480, 600, 700], gain = [1, 0.8, 1.1];
+  let newest = 0; const evs = [];
+  const core = new LiveCore({ fs, emit: (id, e) => evs.push({ hopFrame: e.hopFrame, at: newest }) });
+  core.subscribe('c', { layer: 'cont', reference: { plan, startFrame: 0 }, averaging: 2 });
+  const buf = new Float32Array(CH); let whileBehind = 0, firstPush = null;
+  for (let o = 0; o < 15 * fs; o += CH) {
+    for (let j = 0; j < CH; j++) { const f = o + j; let y = 0; for (let c = 0; c < 3; c++) { const k = f - arrival[c]; if (k >= 0) y += gain[c] * per[c][k % L]; } buf[j] = y; }
+    newest = o + CH; const behind = o < 5 * fs, before = evs.length;
+    core.push(o, buf, { behind });
+    if (behind) whileBehind += evs.length - before;
+    else if (firstPush === null && evs.length > before) firstPush = { n: evs.length - before, last: evs[evs.length - 1] };
+  }
+  assert.equal(whileBehind, 0, 'nothing analysed while behind');
+  assert.ok(firstPush, 'results after the stretch');
+  assert.ok(firstPush.n <= 2, `no catch-up burst: the first push after the stretch emits ${firstPush.n} result(s)`);
+  const lag = firstPush.last.at - (firstPush.last.hopFrame + L);
+  assert.ok(lag >= 0 && lag <= CH + plan.hop, `its result is the newest window (lag ${lag} frames ≤ ${CH + plan.hop})`);
+});
