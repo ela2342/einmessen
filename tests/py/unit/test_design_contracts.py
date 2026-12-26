@@ -76,6 +76,28 @@ class Contracts(unittest.TestCase):
         self.assertEqual(res["micCal"]["sha256"], mc["sha256"])
         self.assertEqual(len(res["filters"]), len(m["channels"]))
 
+    def test_continuous_measurement_runs_through_the_design(self):
+        """architecture §3.3a: a continuous take (plan.method 'cont', 1 output, L = Δ = 65536 → ir of Ns = 65536 samples,
+        blocks = P = 5 periods, noiseSource 'periods') is a design input as is: one cut-only filter, no refusal."""
+        m = load("measurement-cont.json")
+        mc = load("mic-cal.json")
+        self.assertEqual(m["plan"]["method"], "cont")
+        self.assertEqual([len(ch["ir"]) for ch in m["channels"]], [65536])
+        p = load("design-params-dj-lowlatency.json")
+        p["measurementIds"] = [m["id"]]
+        p["micCalId"] = mc["id"]
+        p["channels"] = [{"out": ch["out"], "role": ch["role"], "kind": ch["kind"]} for ch in m["channels"]]
+        p["phaseCorrection"]["modelSource"] = "self"
+        res = ed.design([m], p, {"id": mc["id"], "f": mc["f"], "db": mc["db"], "sha256": mc["sha256"]})
+        self.assertTrue(res["checks"]["cutOnlyPass"])
+        self.assertTrue(all(v <= 0.0 for v in res["checks"]["maxGainDb"].values()))
+        self.assertEqual(len(res["filters"]), 1)
+        self.assertEqual(res["micCal"]["sha256"], mc["sha256"])
+        codes = {w.split(":")[0] for w in res["warnings"]}
+        self.assertIn("full-range-default", codes)                  # no speaker setup in the fixture (D-065)
+        self.assertIn("few-positions", codes)                       # one position
+        self.assertFalse(codes & {"uncalibrated", "invalid-take-used", "no-usable-take"}, res["warnings"])
+
     def test_design_result_shape(self):
         """Our DesignResult has the golden's keys (+ diagnostics, our D-PAR hook) at every documented level."""
         g = load("design-result.json")
